@@ -1,0 +1,97 @@
+# Ringmaster on the homelab
+
+Where Ringmaster runs, how a person reaches it, and how to deploy it again.
+
+## Where it runs
+
+On the owner's workstation (portable, `spy4x-mini-pc`), next to the old dashboard of
+`spy4x/ringmaster`, which it does not touch:
+
+| What               | Value                                                                    |
+| ------------------ | ------------------------------------------------------------------------ |
+| Compose project    | `ringmaster` (containers `ringmaster-api`, `ringmaster-db` and the rest) |
+| Directory          | `/home/spy4x/apps/ringmaster-next`, outside Syncthing                    |
+| The SPA and API    | `https://runs-next.antonshubin.com`                                      |
+| The admin app      | `https://runs-next-admin.antonshubin.com`                                |
+| Profiles           | `admin,files`                                                            |
+| Postgres, Valkey   | `127.0.0.1:5442`, `127.0.0.1:6390`                                       |
+| Env file           | `infra/envs/.env.prod`, committed as `.env.prod.age`                     |
+
+The age key that decrypts `.env.prod.age` lives in `.age/key.txt` of the main checkout and in the
+owner's password manager. Seed's own env files in `infra/envs/` stay encrypted with Seed's key.
+
+## How a person reaches it
+
+Nothing of Ringmaster or its proxy listens beyond loopback: not for the internet, the home network
+or the VPN. The path of a request:
+
+1. Cloudflare DNS points both hosts at the cloud server, which passes them through (SNI) to
+   Pangolin.
+2. Pangolin asks for its own sign-in (SSO) first, then sends the request down the newt tunnel to
+   `https://127.0.0.1:443` on portable.
+3. There the machine's shared Seed Traefik, container `traefik` on the `proxy` network, routes by
+   host name to the SPA, the API or the admin app. It has no certificate for these hosts and serves
+   its default one; Pangolin does not check the certificate of a target.
+
+All of it is declared in the `homelab` repository: `servers/portable/configs/newt/blueprint.yaml`
+(the Pangolin resources and their SSO), `servers/cloud/configs/traefik/dynamic/02-pangolin.yml`
+(the SNI routes) and `servers/home/configs/gatus.yml` (the uptime checks).
+`servers/portable/configs/newt/README.md` lists the steps outside that repository.
+
+The shared Traefik is the one every Seed development stack on this machine uses. It runs from the
+directory above, with `PROXY_HTTPS_HOST_PORT=127.0.0.1:443` and `PROXY_HTTP_HOST_PORT=127.0.0.1:80`,
+so it answers on loopback only. **It must stay on loopback**: on `0.0.0.0` anyone on the same
+network as this machine (home, a café's Wi-Fi, the VPN) reaches both hosts without Pangolin's
+sign-in. Check it:
+
+```sh
+sudo ss -ltnp | grep -E ':(80|443) '   # every line must show 127.0.0.1
+```
+
+While it is stopped, both hosts answer with an error and Gatus alerts. Start it again here, never
+from a worktree that may be deleted:
+
+```sh
+cd /home/spy4x/apps/ringmaster-next && deno task proxy:start
+```
+
+## Deploy again
+
+From a checkout of `main`, with the age key in place:
+
+```sh
+deno task env:decrypt
+deno task deploy
+```
+
+`env:decrypt` exits with 1 and "no identity matched" for the three files still on Seed's key
+(`.env.age`, `.env.backup.age`, `.env.prod.stale-2026-01.age`); it writes `.env.prod` all the same,
+so run the two commands one after the other, not joined with `&&`.
+
+The deploy reaches this machine over SSH as `spy4x@localhost`, copies the files to the directory
+above and runs `deno task compose up -d --build` there.
+
+This machine runs Fedora with SELinux on, and the web push key the deploy makes
+(`infra/configs/vapid.json`) gets a label containers may not read, so the API stops at start with
+"Permission denied" on `./vapid.json`. After a deploy that made the key (the first, or one after it
+was deleted), give it the container label and restart the API and the worker:
+
+```sh
+cd /home/spy4x/apps/ringmaster-next &&
+  chcon -t container_file_t infra/configs/vapid.json &&
+  docker restart ringmaster-api ringmaster-worker
+```
+
+## The operator
+
+The owner is the only operator. To make one, on this machine:
+
+```sh
+cd /home/spy4x/apps/ringmaster-next &&
+  deno task compose exec worker deno task operator:create <address>
+```
+
+Sign-up is not closed yet: Seed has no switch that closes it and keeps the SPA
+([spy4x/seed#704](https://github.com/spy4x/seed/issues/704)). Until then, two things keep strangers
+out: Pangolin's sign-in in front of both hosts (true only while the proxy stays on loopback), and
+no mail server, so no sign-up code is ever mailed.

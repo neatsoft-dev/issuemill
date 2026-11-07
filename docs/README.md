@@ -18,6 +18,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 ## Guides
 
 - [Deploy to a server](deploy.md): from a fresh server to a healthy deployment with HTTPS.
+- [Ringmaster on the homelab](homelab.md): where this instance runs, how a person reaches it, and
+  deploying it again.
 - [Deploy an update](deploy-updates.md): every deploy after the first, and rolling back.
 - [HTTPS certificates](certificates.md): how each host gets its certificate, and retrying one.
 - [Give operators access](operator-access.md): the first administrator, roles, and opening
