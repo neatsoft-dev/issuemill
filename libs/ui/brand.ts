@@ -4,4 +4,4 @@
  * admin app's brand mark and tab titles. The browser specs read it too, so a product that renames
  * itself here passes them unchanged. It has no imports, so the Vite config and Playwright load it.
  */
-export const PRODUCT_NAME = `Seed`
+export const PRODUCT_NAME = `Ringmaster`

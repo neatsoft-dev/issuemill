@@ -1,9 +1,23 @@
-# AGENTS.md — Seed
+# AGENTS.md — Ringmaster
 
 The global agent instructions own Git Flow, review and cleanup; this file adds what is specific
 to this repo. Every doc is listed in [docs/README.md](docs/README.md).
 
-In Seed's own repository, also read `AGENTS.seed.md`. A product deletes that file and this line.
+## This repository
+
+Ringmaster rebuilt on Seed: a realtime panel over the owner's agent runs on this machine. Only the
+owner will sign in (closing sign-up is
+[ringmaster#64](https://github.com/spy4x/ringmaster/issues/64)). The old instance in [spy4x/ringmaster](https://github.com/spy4x/ringmaster) keeps
+running until the handover.
+
+It is a product built on Seed. `.seed/commit` records the last Seed commit it took, and
+`.seed/skip` the Seed paths it never takes. Seed's later changes arrive as a patch, as
+[docs/products.md](docs/products.md) says.
+
+The rebuild plan, its steps and its safety rules:
+[the "Rebuild plan" comment on spy4x/ringmaster#21](https://github.com/spy4x/ringmaster/issues/21#issuecomment-6712891615).
+Each step has its own issue in spy4x/ringmaster, titled "Rebuild <n>: …":
+[the step issues](https://github.com/spy4x/ringmaster/issues?q=is%3Aissue%20in%3Atitle%20%22Rebuild%22).
 
 ## Commands
 
