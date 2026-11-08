@@ -7,7 +7,6 @@ import {
   FIRST_GROUP_NAMES,
   NAME_POOLS,
   PERSONAL_NOTES,
-  SENT_ISSUES,
   SMALL_THEMES,
   type Theme,
   THEMES,
@@ -19,7 +18,7 @@ import {
 /**
  * The fake data of the public demo and the development seed (docs/demo.md): people with months of
  * sign-ins on their own devices, groups with members, tags, notes and invitations written by
- * several people over weeks, the groups' subscriptions, the newsletter, and what an operator did.
+ * several people over weeks, the groups' subscriptions, and what an operator did.
  * Pure and deterministic: one `seed` and `now` always give the same data, so a test can pin it and
  * each night can use a new seed. Every time is in minutes before `now` (`…Ago`) or after it
  * (`…In`). Every address is on `example.com` and every IP address in a range reserved for
@@ -31,7 +30,7 @@ export const HOUR = 60
 export const DAY = 24 * HOUR
 
 /** How much the demo holds. */
-export const FAKE_COUNTS = { users: 140, subscribers: 90 } as const
+export const FAKE_COUNTS = { users: 140 } as const
 
 /** A way in besides the password, as `auth_keys.method` names it. */
 export type FakeProvider = `oauth:google` | `oauth:github`
@@ -124,18 +123,12 @@ export interface FakeSubscription {
 export type FakeOperatorAction =
   | { kind: `blocked` | `password-reset` | `sessions-ended`; user: number; ago: number }
   | { kind: `refund` | `time-given`; subscription: number; ago: number; note: string }
-  | { kind: `users-exported` | `subscribers-exported`; ago: number }
+  | { kind: `users-exported`; ago: number }
 
 export interface FakeDemoData {
   users: FakeUser[]
   groups: FakeGroup[]
   subscriptions: FakeSubscription[]
-  /** Addresses on the newsletter list, and when each confirmed. */
-  subscribers: { email: string; ago: number }[]
-  /** Addresses that left the list, and when. */
-  unsubscribed: { email: string; ago: number }[]
-  /** Issues sent to the list, newest first. */
-  issues: { issue: string; subject: string; sentAgo: number; failed: number }[]
   /** The operator's own sign-ins and actions, for the development seed. */
   operator: { joinedAgo: number; signIns: number[]; actions: FakeOperatorAction[] }
 }
@@ -648,42 +641,7 @@ function fakeSubscriptions(tools: Tools, groups: readonly FakeGroup[]): FakeSubs
   })
 }
 
-/** The newsletter: members and readers joining over four months, sends, a few who left. */
-function fakeNewsletter(
-  tools: Tools,
-  now: Date,
-  users: readonly FakeUser[],
-  taken: Set<string>,
-): Pick<FakeDemoData, `subscribers` | `unsubscribed` | `issues`> {
-  const { int, chance, pick, sample, between } = tools
-  const issues = SENT_ISSUES.map((sent, n) => ({
-    issue: sent.issue,
-    subject: sent.subject,
-    sentAgo: sent.daysAgo * DAY + int(0, 5 * HOUR),
-    failed: n === 1 ? 1 : 0,
-  }))
-  const readerDay = () =>
-    chance(0.25) ? Math.max(0, pick(SENT_ISSUES).daysAgo - int(0, 2)) : recentDay(tools, now, 120)
-  const members = sample(groupPeople(users).filter((i) => users[i].blockedAgo === null), 28)
-  const subscribers = members.map((i) => ({
-    email: users[i].email,
-    ago: between(users[i].joinedAgo - 10, 30),
-  }))
-  const names = new Set<string>()
-  while (subscribers.length < FAKE_COUNTS.subscribers) {
-    subscribers.push({
-      email: uniquePerson(tools, names, taken).email,
-      ago: minuteOf(tools, readerDay()),
-    })
-  }
-  const unsubscribed = Array.from({ length: 5 }, () => ({
-    email: uniquePerson(tools, names, taken).email,
-    ago: minuteOf(tools, Math.max(0, pick(SENT_ISSUES).daysAgo - int(0, 3))),
-  }))
-  return { subscribers, unsubscribed, issues }
-}
-
-/** What the operator did: blocked people, a reset, a refund, time given, two exports. */
+/** What the operator did: blocked people, a reset, a refund, time given, an export. */
 function fakeOperator(
   tools: Tools,
   now: Date,
@@ -718,13 +676,12 @@ function fakeOperator(
     note: `An extra week while they move their notes over from a shared drive.`,
   })
   actions.push({ kind: `users-exported`, ago: int(3, 9) * DAY + int(0, DAY) })
-  actions.push({ kind: `subscribers-exported`, ago: int(10, 25) * DAY + int(0, DAY) })
   return { joinedAgo: 210 * DAY, signIns, actions }
 }
 
 /**
  * Builds the demo's population from `seed`, with every time counted back from `now`: the fake
- * people, one group of theirs per theme, the subscriptions, the newsletter and what an operator
+ * people, one group of theirs per theme, the subscriptions and what an operator
  * did. The same seed and `now` always give the same data; the names depend on `seed` alone.
  */
 export function fakeDemoData(seed: number, now: Date): FakeDemoData {
@@ -770,10 +727,9 @@ export function fakeDemoData(seed: number, now: Date): FakeDemoData {
   })
   // The newest small group came from an export file: its owner moved it over from elsewhere.
   small[small.length - 1].imported = true
-  const newsletter = fakeNewsletter(tools, now, users, taken)
   const operator = fakeOperator(tools, now, users, subscriptions)
   addPasskeys(randomTools(seed + PASSKEY_SEED_OFFSET), users)
-  return { users, groups: [...groups, ...small], subscriptions, ...newsletter, operator }
+  return { users, groups: [...groups, ...small], subscriptions, operator }
 }
 
 /** Passkeys draw from a stream of their own, so adding them moved no other fake row. */

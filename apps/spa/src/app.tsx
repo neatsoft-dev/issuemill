@@ -46,7 +46,6 @@ import { SignInCodeView } from "./views/SignInCodeView.tsx"
 import { GuestTakenView, KeepView, TryView } from "./views/GuestViews.tsx"
 import { ForgotPasswordView } from "./views/PasswordResetView.tsx"
 import { GroupsView } from "./views/GroupsView.tsx"
-import { SubscribeView, SubscriptionConfirmView, UnsubscribeView } from "./views/SubscribeViews.tsx"
 import { GroupEditorView, GroupPage } from "./views/GroupEditorView.tsx"
 import { GroupImportView } from "./views/GroupImportView.tsx"
 import { NotificationsView } from "./views/NotificationsView.tsx"
@@ -146,9 +145,6 @@ const PAGES: {
   "/forgot-password": () => <ForgotPasswordView />,
   // The reset once mailed a link to this page; the code step lives on `/forgot-password`.
   "/reset-password": () => <Redirect to={SCREEN_PATHS.forgotPassword} replace />,
-  "/subscribe": () => <SubscribeView />,
-  "/subscribe/confirm": () => <SubscriptionConfirmView />,
-  "/unsubscribe": () => <UnsubscribeView />,
   "/groups": () => <GroupsView />,
   "/groups/new": () => <GroupEditorView key="new" />,
   "/groups/import": () => <GroupImportView />,

@@ -11,7 +11,6 @@ import type {
   UserSignedOutEvent,
 } from "@api/cqrs/events.ts"
 import type { AppDbBase } from "@api/services/db-base.ts"
-import type { SubscribersSetup } from "@server/subscribers/subscribers.ts"
 import type { APIContext } from "../../_types.ts"
 
 /** The answer to anyone below operator, on every path: the area does not exist for them. */
@@ -22,8 +21,6 @@ export interface AdminModuleContext {
   db: AppDbBase
   /** The raw client, for the reads and library stores `db` does not wrap. */
   sql: postgres.Sql
-  /** The mail subscriptions' keys, or `null` when they are off. */
-  subscribers: SubscribersSetup | null
   /** The normal per-user budget the session routes spend too. Every module route spends it. */
   limit: MiddlewareHandler<APIContext>
   /**
@@ -49,14 +46,9 @@ export interface AdminModuleContext {
   build: { version: string | null; commit: string | null }
   /**
    * The public website's address from `MPA_DOMAIN` (`readSiteUrl`), or `null` while it is not
-   * deployed. Read on its own, so it holds while the newsletter is off.
+   * deployed.
    */
   siteUrl: string | null
-  /**
-   * When the LinkedIn sign-in expires (`LINKEDIN_TOKEN_EXPIRES_AT`, `readLinkedinExpiry`), or
-   * `null` when unset. Only the date: the token never reaches the API. Left out, it is `null`.
-   */
-  linkedinExpiresAt?: string | null
   /** The payment provider for the billing module; `provider` is `null` while billing is off. */
   billing: {
     provider: Required<BillingProvider> | null

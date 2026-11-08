@@ -98,17 +98,12 @@ so a refusal, a 404 and a 500 carry them too. A WebSocket upgrade passes through
 | ------------------------------------------------------- | --------------------- | -------------------------------------------------------- |
 | `default-src`, `script-src`, `style-src`, `connect-src` | `'self'`              | Always.                                                  |
 | `img-src`                                               | `'self'`, `data:`     | Always.                                                  |
-| `img-src`                                               | also `https:`         | On a blog post's page, `/blog/<slug>` in any language.   |
 | `script-src`, `connect-src`                             | also the Umami origin | With `MPA_UMAMI_ORIGIN` set ([Analytics](analytics.md)). |
 | `form-action`                                           | `'self'`              | Always.                                                  |
 | `form-action`                                           | also the SPA's origin | When `MPA_DOMAIN` differs from `DOMAIN`.                 |
 | `object-src`                                            | `'none'`              | Always.                                                  |
 | `base-uri`                                              | `'self'`              | Always.                                                  |
 | `frame-ancestors`                                       | `'none'`              | Always.                                                  |
-
-A post's cover and the images in its body are `https:` addresses wherever the operator keeps them
-([Blog](blog.md)). Only operators write posts, and an image runs no code. Every other page, the
-blog's index included, keeps `img-src 'self' data:`.
 
 No page has an inline script: the script that wakes a page's islands is a file from the site's own
 origin, so `'self'` covers it. The pricing page's form posts to the MPA, which redirects to the

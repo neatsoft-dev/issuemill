@@ -16,10 +16,8 @@ personal data, and the tracker honours Do Not Track. The demo app (the SPA) coun
 
    Set both or neither: the website refuses to start with one alone. The id is written into every
    page, so it is not a secret.
-3. Create the goals and funnels below in Umami (Reports). Their names are the convention; Umami
-   matches nothing by name.
-4. Update the privacy page (`apps/mpa/routes/[[lang]]/privacy.tsx`) if your setup differs: it describes
-   this one.
+3. Create the goals below in Umami (Reports). Their names are the convention; Umami matches
+   nothing by name.
 
 With both values set, every page loads two deferred scripts: Umami's `/script.js` from
 `MPA_UMAMI_ORIGIN`, and the website's own `/analytics.js`. The content security policy then
@@ -28,8 +26,7 @@ allows that origin in `script-src` and `connect-src`, and nowhere else
 (`data-domains`), so a local copy run with production values sends nothing. Umami drops known bots
 on its server. Pages work the same without either script.
 
-A page whose address carries a `token` (a newsletter mail's confirm or unsubscribe link) loads
-neither script, so the token never reaches Umami. The page it redirects to after the click has no
+A page whose address carries a `token` loads neither script, so the token never reaches Umami. The page it redirects to after the click has no
 token, and is counted.
 
 ## How events are sent
@@ -38,62 +35,31 @@ token, and is counted.
   with properties as `data-umami-event-<name>`. Umami sends them; no code of ours runs.
 - **Links the shared header and footer draw**, which take no attributes: `/analytics.js` names a
   click on a link without `data-umami-event` from where it goes (the list below).
-- **Forms, a page shown, and the video**: `/analytics.js`, from the markers
-  `data-analytics-submit` (with `data-analytics-field`), `data-analytics-view` and
-  `data-analytics-video`.
+- **A page shown**: `/analytics.js`, from the marker `data-analytics-view`.
 
 Event names are kebab-case. Umami stores the page of every event, so a name never repeats the page.
 
 ## Events
 
-<!-- Seed's own site: see docs/start-a-product.md (hire-me, compare-source) -->
+| Event           | Properties    | When                                                              |
+| --------------- | ------------- | ----------------------------------------------------------------- |
+| `sign-in`       | `from`        | A link to the app's sign-in                                       |
+| `app-link`      | `from`        | Any other link into the app                                       |
+| `github`        | `from`        | A link into the GitHub repository                                 |
+| `outbound-link` | `url`, `from` | Any other link to another site                                    |
+| `internal-link` | `to`, `from`  | A link within the website                                         |
+| `not-found`     | `path`        | The 404 page                                                      |
+| `error-page`    | `path`        | The 500 page                                                      |
 
-| Event                     | Properties                    | When                                                                                 |
-| ------------------------- | ----------------------------- | ------------------------------------------------------------------------------------ |
-| `try-demo`                | `from`                        | A link to the demo's sign-up: header, hero, closing band, 404 page, footer           |
-| `sign-in`                 | `from`                        | The footer's link to the demo's sign-in                                              |
-| `github`                  | `from`                        | A link into the GitHub repository that names no other event                          |
-| `read-code`               | `from`                        | A link to a part of the code or its docs ("Read the code", the deploy guide)         |
-| `hire-me`                 | `from`                        | A button or link to antonshubin.com's MVP page                                      |
-| `compare-source`          | `product`                     | A source link of a compared product on `/compare`                                    |
-| `on-this-page`            | `section`                     | A link of the "On this page" list (`/features`, `/privacy`, `/terms`)                |
-| `outbound-link`           | `url`, `from`                 | Any other link to another site                                                       |
-| `internal-link`           | `to`, `from`                  | A link within the website that names no event (header, footer, cards, text links)    |
-| `pricing-plan`            | `planId`                      | A demo plan's "Try in the demo" form on `/pricing`                                   |
-| `newsletter-subscribe`    |                               | A newsletter form submitted (home page, footer, `/subscribe`)                        |
-| `newsletter-sent`         | `path`                        | The page that says the confirm mail is on its way                                    |
-| `newsletter-confirmed`    | `path`                        | The page after the confirm link worked                                               |
-| `newsletter-unsubscribed` | `path`                        | The page after an unsubscribe                                                        |
-| `not-found`               | `path`                        | The 404 page                                                                         |
-| `error-page`              | `path`                        | The 500 page                                                                         |
-| `admin-video-play`        |                               | The first play of the admin panel video in a page view                               |
-| `admin-video-progress`    | `percent` (25, 50, 75, 100)   | Each quarter of the video watched, once per page view                                |
-| `admin-video-ended`       |                               | The video played to its end                                                          |
-| `admin-video-download`    | `from` (`player`, `transcript`) | A link to the MP4                                                                  |
-| `admin-transcript-jump`   |                               | "Read what the video shows" on `/admin`                                              |
-| `features-admin-video`    | `from` (`lead`, `still`)      | A link from `/features` to the video on `/admin`                                     |
-| `home-admin-card`         |                               | The admin card on the home page                                                      |
+`from` names the place on the page: `header`, `footer`, or the `id` of the nearest element in the
+content that has one.
 
-`from` names the place on the page: `header`, `footer`, `hero`, `cta` (the closing band), or a
-section's own name. For a link `/analytics.js` names, it is `header`, `footer`, or the `id` of the
-nearest element that has one.
+## Goals
 
-## Goals and funnels
-
-These exist in the Umami of seedsaas.com. A product built on Seed creates its own.
-
-| Report                                                  | What it counts                                    |
-| ------------------------------------------------------- | ------------------------------------------------- |
-| Goal: `try-demo`                                        | Clicks on "Try the demo", from every place        |
-| Goal: `github`                                          | Clicks through to the repository                  |
-| Goal: `newsletter-sent`                                 | Newsletter sign-ups the API accepted              |
-| Goal: `newsletter-confirmed`                            | Newsletter sign-ups confirmed from the mail       |
-| Goal: `admin-video-ended`                               | The admin panel video watched to the end          |
-| Funnel: any page (`/*`) → `try-demo`, 60 minutes        | Of all visitors, how many try the demo            |
-| Funnel: `/admin` → `admin-video-play` → `admin-video-ended`, 60 minutes | Of the visitors to `/admin`, how many start and finish the video |
-
-The demo's sign-up page is not a funnel step: the SPA loads no tracker, so Umami never sees it.
-`try-demo` is the last step the website can see.
+| Report          | What it counts                     |
+| --------------- | ---------------------------------- |
+| Goal: `sign-in` | Clicks through to the app's sign-in |
+| Goal: `github`  | Clicks through to the repository   |
 
 ## Stats in the admin app
 

@@ -22,22 +22,10 @@ default, never a value to keep for a secret.
 | `DENO_LOG`             | How much the API and the worker log: `info`, or `debug`, which logs every request.                           | `info`             | [Load tests](load-tests.md)                    |
 | `COMPOSE_BAKE`         | Docker Compose's own setting: build the images with Bake.                                                    | `true`             |                                                |
 | `COMPOSE_PROFILES`     | The optional parts Compose starts, comma-separated. The profiles are below.                                  | `monitoring,files` |                                                |
-| `MPA_DOMAIN`           | The website's host, with the `mpa` profile. The API and the worker link to it; empty without the website.    | empty              | [The three apps](apps.md#deploy-the-website)   |
+| `MPA_DOMAIN`           | The website's host, with the `mpa` profile. The API links to it; empty without the website.                   | empty              | [The three apps](apps.md#deploy-the-website)   |
 | `MPA_REDIRECT_RULE`    | Production only: a Traefik rule for hosts redirected to `MPA_DOMAIN`. Empty matches nothing.                 | empty              | [Certificates](certificates.md)                |
 | `MPA_UMAMI_ORIGIN`     | The website's self-hosted Umami. Set both Umami values or neither.                                           | empty              | [Analytics](analytics.md)                      |
 | `MPA_UMAMI_WEBSITE_ID` | The website's id in that Umami. It is public.                                                                | empty              | [Analytics](analytics.md)                      |
-| `INDEXNOW_KEY`         | The website's IndexNow key, 8 to 128 letters, digits and dashes. Public. Empty turns IndexNow off.           | empty              | [Blog](blog.md#indexnow)                       |
-| `DEVTO_API_KEY`        | A Dev.to API key, read by the worker. Secret. Set, it copies each live post to Dev.to once. Empty turns it off. | empty              | [Blog](blog.md#the-devto-cross-post)           |
-| `MASTODON_ACCESS_TOKEN` | A Mastodon access token (`write:statuses`), read by the worker. Secret. Empty keeps Mastodon manual. | empty | [Blog](blog.md#automatic-posts) |
-| `MASTODON_INSTANCE_URL` | The `https` address of the token's Mastodon server; the token is sent only there. Empty keeps Mastodon manual. | empty | [Blog](blog.md#automatic-posts) |
-| `BLUESKY_IDENTIFIER` | The Bluesky handle the worker posts as. Set it with the app password. | empty | [Blog](blog.md#automatic-posts) |
-| `BLUESKY_APP_PASSWORD` | A Bluesky app password, read by the worker. Secret. Empty keeps Bluesky manual. | empty | [Blog](blog.md#automatic-posts) |
-| `BLUESKY_SERVICE` | Another Bluesky server than `https://bsky.social`. | empty | [Blog](blog.md#automatic-posts) |
-| `HASHNODE_TOKEN` | A Hashnode personal access token, read by the worker. Secret. Empty keeps Hashnode manual. | empty | [Blog](blog.md#automatic-posts) |
-| `HASHNODE_PUBLICATION_ID` | The Hashnode publication the worker publishes to. | empty | [Blog](blog.md#automatic-posts) |
-| `LINKEDIN_ACCESS_TOKEN` | From `deno task linkedin:sign-in`, read by the worker. Secret. Empty keeps LinkedIn manual. | empty | [Blog](blog.md#linkedin) |
-| `LINKEDIN_MEMBER_ID` | From `deno task linkedin:sign-in`: the profile the worker posts on. | empty | [Blog](blog.md#linkedin) |
-| `LINKEDIN_TOKEN_EXPIRES_AT` | From `deno task linkedin:sign-in`: when the sign-in runs out (ISO 8601). The admin warns 14 days before. | empty | [Blog](blog.md#linkedin) |
 | `ADMIN_DOMAIN`         | The admin app's host, with the `admin` profile. Empty turns the operator area off.                           | `admin.localhost`  | [The three apps](apps.md#deploy-the-admin-app) |
 
 | Profile           | What it starts                                                                   | Guide                                   |
@@ -221,16 +209,6 @@ Use Stripe's test-mode keys outside production.
 
 Tracking links are on with the catalog once `MPA_DOMAIN` is set. Without the Umami values they go
 straight to the item, still tagged with `utm_source`.
-
-## Mail subscriptions
-
-| Variable                       | What it does                                                                                                                  | Example | Guide                           |
-| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- | ------- | ------------------------------- |
-| `SUBSCRIBERS_SECRET`           | Signs every confirm and unsubscribe link. At least 32 printable characters, not the cookie secret: `openssl rand -base64 48`. | empty   | [Architecture](architecture.md) |
-| `SUBSCRIBERS_PREVIOUS_SECRETS` | After a rotation, the earlier secrets, comma-separated. They only check old links.                                            | empty   | [Architecture](architecture.md) |
-
-Unset in production, the secret turns subscriptions off. With `ENV=dev`, unset signs with a public
-development value.
 
 ## Sign-in providers
 

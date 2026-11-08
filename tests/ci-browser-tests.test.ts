@@ -220,9 +220,9 @@ Deno.test("a pull request that changes only the API runs no Lighthouse and still
   expect(order[stageOf(order, `e2e-smoke`)]).toEqual([`e2e-smoke`])
 })
 
-Deno.test("a pull request that changes the website, a published guide or the lockfile runs Lighthouse", async () => {
+Deno.test("a pull request that changes the website, its catalog or the lockfile runs Lighthouse", async () => {
   const ci = await workflow()
-  for (const file of [`apps/mpa/routes/index.tsx`, `docs/billing.md`, `deno.lock`]) {
+  for (const file of [`apps/mpa/routes/index.tsx`, `i18n/site/en.ts`, `deno.lock`]) {
     const steps = blockingSteps(ci, `deno task lighthouse`, `pull_request`, `main`, [file])
     expect({ file, steps }).toEqual({ file, steps: [`lighthouse`] })
   }

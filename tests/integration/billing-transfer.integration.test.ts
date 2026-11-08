@@ -224,7 +224,6 @@ Deno.test("transfer of a subscribed group moves its billing to the new owner", a
         sql,
         NO_MAIL,
         provider,
-        null,
         0,
         true,
         null,

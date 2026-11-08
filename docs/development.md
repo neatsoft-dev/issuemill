@@ -48,14 +48,11 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `admin:dev`, `admin:build`   | Starts or builds the admin app                                                                  |
 | `mpa:dev`, `mpa:build`       | Starts or builds the public website                                                             |
 | `mpa:start`, `mpa:check`     | Serves the built website, or checks it                                                          |
-| `changelog`                  | Reads the git history into `apps/mpa/changelog.json` for `/changelog`                           |
 | `lighthouse`                 | Measures the built website against its Lighthouse budget                                        |
 | **Operate**                  |                                                                                                 |
 | `deploy`                     | Copies the production files to the server and starts them ([deploy](deploy.md))                 |
 | `user:role`                  | Gives a person a role by their address ([apps](apps.md#the-admin-app))                          |
 | `operator:create`            | Creates an administrator without mail ([access](operator-access.md#the-first-operator))         |
-| `linkedin:sign-in` | Signs in to LinkedIn and prints the env lines the worker posts with ([blog](blog.md#linkedin)) |
-| `subscribers:send`           | Queues an issue for a mailing list, in the worker container ([below](#mailing-list-issues))     |
 | `env:encrypt`, `env:decrypt` | Encrypts or decrypts the env files ([below](#env-files))                                        |
 | `env:status`, `env:keygen`   | Lists the env files and whether a key is present, or makes a new key                            |
 | **Other**                    |                                                                                                 |
@@ -105,16 +102,6 @@ deno task env:encrypt
 ```
 
 Keep a copy of the key in a password manager.
-
-## Mailing list issues
-
-`subscribers:send` runs in the worker container. It takes a list and an issue file:
-
-```sh
-deno task subscribers:send news issue.json
-```
-
-The file's format is in [Mail subscriptions](architecture.md#mail-subscriptions).
 
 ## Next
 

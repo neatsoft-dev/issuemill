@@ -17,18 +17,6 @@ export interface State {
   webAppOrigin: string
   /** The origin of the SPA, the product itself, as `MpaConfig.apiOrigin`: links to the app use it. */
   spaOrigin: string
-  /** Whether the API takes newsletter subscriptions; `false` hides every newsletter form. */
-  newsletter: boolean
-  /**
-   * Whether the blog has a live post (`blogLinkMiddleware`); `false` hides the Blog link and the
-   * RSS link from every page.
-   */
-  blog?: boolean
-  /**
-   * The languages with a live post (`blogLinkMiddleware`): the language links never send a reader
-   * to the blog of a language outside it, which would be empty. Missing counts as none.
-   */
-  blogLanguages?: ReadonlySet<Language>
   /**
    * Where people reach the product (`contactLinksMiddleware`), in the operator's order; the footer
    * lists them and the home page's structured data names them. Missing or empty shows none.

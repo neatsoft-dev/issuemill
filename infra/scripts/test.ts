@@ -31,12 +31,10 @@ const TIMING_SENSITIVE = [
 ]
 
 /**
- * libs/ui's interaction tests load happy-dom, whose WebSocket package reads the two WS_* variables;
- * the blog's tests read Seed's own posts.
+ * libs/ui's interaction tests load happy-dom, whose WebSocket package reads the two WS_* variables.
  */
 const APP_FLAGS = [
   `--allow-env=WS_NO_BUFFER_UTIL,WS_NO_UTF_8_VALIDATE`,
-  `--allow-read=libs/server/blog/seed-posts`,
 ]
 
 export const GROUPS: TestGroup[] = [
@@ -61,11 +59,6 @@ export const GROUPS: TestGroup[] = [
       `--allow-read=.`,
     ],
     paths: [`apps/mpa`],
-    ignore: [`apps/mpa/changelog-start.test.ts`],
-  },
-  {
-    flags: [`--allow-read`, `--allow-write`, `--allow-run=git`],
-    paths: [`apps/mpa/changelog-start.test.ts`],
   },
   // Each test below reads files, so it runs with its own read grant.
   {

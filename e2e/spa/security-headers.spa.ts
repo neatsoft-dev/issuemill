@@ -62,7 +62,7 @@ test("nginx sends the security headers with the page, a script, the worker, the 
   expect(asset.status()).toBe(200)
   expectSecurityHeaders(asset)
 
-  // These three have a header of their own, which in nginx drops the inherited ones.
+  // These two have a header of their own, which in nginx drops the inherited ones.
   const worker = await request.get("/sw.js")
   expect(worker.status()).toBe(200)
   expectSecurityHeaders(worker)
@@ -72,11 +72,6 @@ test("nginx sends the security headers with the page, a script, the worker, the 
   expect(settings.status()).toBe(200)
   expectSecurityHeaders(settings)
   expect(header(settings, "cache-control")).toBe("no-cache")
-
-  const tokenPage = await request.get("/unsubscribe?list=news&token=abc")
-  expect(tokenPage.status()).toBe(200)
-  expectSecurityHeaders(tokenPage)
-  expect(header(tokenPage, "cache-control")).toBe("no-store")
 
   // nginx's own error page: it refuses a POST to a static file.
   const refused = await request.post("/favicon.ico")

@@ -149,7 +149,6 @@ Deno.test("seats of a group billed per member follow its members", async (t) => 
       sql,
       NO_MAIL,
       provider,
-      null,
       0,
       true,
       null,

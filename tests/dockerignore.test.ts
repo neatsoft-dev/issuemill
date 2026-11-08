@@ -7,7 +7,6 @@
 
 import { expect } from "@std/expect"
 import { fromFileUrl } from "@std/path"
-import { DOC_SLUGS } from "../apps/mpa/docs-site.ts"
 
 const ROOT = fromFileUrl(new URL("../", import.meta.url))
 
@@ -81,33 +80,29 @@ Deno.test("keeps the server's env files and key files out of every build context
   }
 })
 
-Deno.test("lets in the demo video the home page plays, and keeps its raw take and recipe out", async () => {
+Deno.test("keeps the demo video, its raw take and its recipe out of every build context", async () => {
   const rules = await Deno.readTextFile(`${ROOT}.dockerignore`)
   for (
-    const [path, ignored] of [
-      ["media/demo/demo.webm", false],
-      ["media/demo/demo.mp4", false],
-      ["media/demo/.take/take.mkv", true],
-      ["media/demo/music.opus", true],
-      ["media/demo/poster.webp", true],
-      ["media/demo/recipe/record.ts", true],
-    ] as const
+    const path of [
+      "media/demo/demo.webm",
+      "media/demo/.take/take.mkv",
+      "media/demo/recipe/record.ts",
+    ]
   ) {
-    expect({ path, ignored: isIgnored(rules, path) }).toEqual({ path, ignored })
+    expect({ path, ignored: isIgnored(rules, path) }).toEqual({ path, ignored: true })
   }
 })
 
-Deno.test("deploys the demo video files the build context lets in", async () => {
-  // The server builds the MPA image from what rsync copied; a file missing there is a 500 on `/`.
-  const include = (await Deno.readTextFile(`${ROOT}infra/deploy/include.txt`)).split("\n")
-  for (const path of ["media/", "media/demo/", "media/demo/demo.webm", "media/demo/demo.mp4"]) {
-    expect({ path, deployed: include.includes(path) }).toEqual({ path, deployed: true })
-  }
-})
-
-Deno.test("keeps the browser tests' folders out of every build context", async () => {
+Deno.test("keeps the browser tests out of every build context", async () => {
   const rules = await Deno.readTextFile(`${ROOT}.dockerignore`)
-  for (const path of ["e2e/fixtures/users.ts", "e2e/results/trace.zip", "e2e/spa/page.ts"]) {
+  for (
+    const path of [
+      "e2e/notes.e2e.ts",
+      "e2e/fixtures/users.ts",
+      "e2e/results/trace.zip",
+      "e2e/spa/page.ts",
+    ]
+  ) {
     expect({ path, ignored: isIgnored(rules, path) }).toEqual({ path, ignored: true })
   }
 })
@@ -130,7 +125,6 @@ Deno.test("still sends what the images need", async () => {
       "libs/ui/frame.tsx",
       "infra/scripts/db-migrate.ts",
       "deno.lock",
-      "e2e/plan-limits.e2e.ts",
     ]
   ) {
     expect({ path, ignored: isIgnored(rules, path) }).toEqual({ path, ignored: false })
@@ -176,24 +170,10 @@ Deno.test("deploys every folder the image builds from", async () => {
   }
 })
 
-Deno.test("sends exactly the published guides of docs/, and deploys each one", async () => {
-  // The website renders these (PUBLISHED_DOCS); the internal docs, such as the handoff, stay out.
+Deno.test("keeps every doc out of the build context: the website renders none", async () => {
   const rules = await Deno.readTextFile(`${ROOT}.dockerignore`)
-  const include = (await Deno.readTextFile(`${ROOT}infra/deploy/include.txt`)).split("\n")
-  const sent = [...rules.matchAll(/^!docs\/(.+)$/gm)].map((match) => match[1]).sort()
-  expect(sent).toEqual([...DOC_SLUGS.map((slug) => `${slug}.md`), "token-api.md"].sort())
-  for (const slug of DOC_SLUGS) {
-    const path = `docs/${slug}.md`
-    expect({ path, ignored: isIgnored(rules, path) }).toEqual({ path, ignored: false })
-    expect({ path, deployed: include.includes(path) }).toEqual({ path, deployed: true })
-  }
-  for (const path of ["docs/handoff.md", "docs/design/ui-layout.md", "docs/README.md"]) {
+  expect(rules.split("\n").filter((line) => line.startsWith("!docs"))).toEqual([])
+  for (const path of ["docs/token-api.md", "docs/handoff.md", "docs/README.md"]) {
     expect({ path, ignored: isIgnored(rules, path) }).toEqual({ path, ignored: true })
   }
-})
-
-Deno.test("lets the changelog the build reads into the build context", async () => {
-  // `deno task changelog` writes it before the build; it is gitignored, not dockerignored.
-  const rules = await Deno.readTextFile(`${ROOT}.dockerignore`)
-  expect(isIgnored(rules, "apps/mpa/changelog.json")).toBe(false)
 })

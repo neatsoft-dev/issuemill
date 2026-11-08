@@ -37,7 +37,7 @@ async function home(links: unknown) {
     )
   }) as typeof globalThis.fetch
   const handler = new App<State>()
-    .use(pageMiddleware(config, fetch, () => false))
+    .use(pageMiddleware(config, fetch))
     .use(await contactLinksMiddleware(config, fetch))
     .appWrapper(view(AppWrapper))
     .route("/", { component: view(Home) })
@@ -80,14 +80,12 @@ describe("contact links on the website", () => {
     expect(JSON.stringify(organization?.sameAs)).not.toContain("zalo")
   })
 
-  it("names the organization as the site's publisher once it has links, else the person", async () => {
+  it("names the organization as the site's publisher once it has links, and no publisher before", async () => {
     const publisher = (graph: Record<string, unknown>[]) =>
       graph.find((node) => node["@type"] === "WebSite")?.publisher
     expect(publisher(jsonLdGraph(await home(LINKS))))
       .toEqual({ "@id": "https://www.example.com/#organization" })
-    expect(publisher(jsonLdGraph(await home([])))).toEqual({
-      "@id": "https://antonshubin.com/#person",
-    })
+    expect(publisher(jsonLdGraph(await home([])))).toBeUndefined()
   })
 
   it("draws no Contact column and no organization while there are no links", async () => {

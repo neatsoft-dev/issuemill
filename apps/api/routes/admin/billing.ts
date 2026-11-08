@@ -70,7 +70,7 @@ export interface AdminBillingSettings {
   graceDays: number
   /** The provider's dashboard, for the link on a customer's page, or `null`. */
   dashboardUrl: string | null
-  /** The public website's pricing page, or `null` while `MPA_DOMAIN` is unset. */
+  /** The public website's pricing page: always `null`, since Ringmaster's website has none. */
   pricingUrl: string | null
 }
 
@@ -465,7 +465,7 @@ export function adminBillingSettings(context: AdminModuleContext): AdminBillingS
     provider: billing.provider,
     graceDays: billing.graceDays,
     dashboardUrl: billing.dashboardUrl,
-    pricingUrl: context.siteUrl === null ? null : `${context.siteUrl}/pricing`,
+    pricingUrl: null,
   }
 }
 

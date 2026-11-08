@@ -2,9 +2,8 @@
 # The Lighthouse check of the public website (`deno task lighthouse`): every page in
 # lighthouserc.json must score, in Lighthouse mobile, at least 95 for performance and 100 for
 # accessibility, best practices and SEO, the median of three runs ("Design gate" in the global
-# agent rules). Starts the blog API stand-in (blog-api.ts) on 48412, the built MPA (`deno task
-# mpa:build` first) on port 48410, nginx with gzip in
-# front of it on 48411 (nginx.conf), and Lighthouse CI. Reports land in .lighthouseci/.
+# agent rules). Starts the built MPA (`deno task mpa:build` first) on port 48410, nginx with gzip
+# in front of it on 48411 (nginx.conf), and Lighthouse CI. Reports land in .lighthouseci/.
 # CI runs this script (.woodpecker/ci.yml); run it the same way on a machine, from the repository
 # root. Needs nginx, and a Chromium: `CHROME_PATH`, or the newest one Playwright installed.
 set -euo pipefail
@@ -46,17 +45,11 @@ wait_for() { # <name> <pid> <url>
   return 1
 }
 
-# The blog's pages read the API: blog-api.ts answers its public routes with the run's own fixture
-# posts ($HERE/posts/), so /blog and a post are measured with content, and a product that deletes
-# Seed's posts changes nothing here. Every other API address answers 404, and the pages render
-# without it.
-# The servers outlive every Lighthouse run: 54 runs took over 20 minutes on a loaded CI host.
-timeout -k 5 2400 deno run --allow-net=127.0.0.1 --allow-read="$HERE/posts" "$HERE/blog-api.ts" 48412 >"$SCRATCH/api.log" 2>&1 &
-PIDS+=($!)
-wait_for api "${PIDS[-1]}" http://127.0.0.1:48412/api/blog/posts
-
+# The servers outlive every Lighthouse run: a loaded CI host can take minutes per page.
+# No API runs: the one call the website makes (its contact links) fails fast at a closed port,
+# and the page renders without them.
 # Production mode, with example hosts.
-ENV=prod DOMAIN=app.example.com MPA_DOMAIN=www.example.com API_URL=http://127.0.0.1:48412 \
+ENV=prod DOMAIN=app.example.com MPA_DOMAIN=www.example.com API_URL=http://127.0.0.1:9 \
   timeout -k 5 2400 deno serve --allow-all --port 48410 --host 127.0.0.1 apps/mpa/dist/server.js \
   >"$SCRATCH/mpa.log" 2>&1 &
 PIDS+=($!)

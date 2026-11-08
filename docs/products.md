@@ -55,7 +55,7 @@ product's first pull request:
    `AGENTS.md` and `CLAUDE.md` that name it. List `AGENTS.seed.md` in `.seed/skip`. Then add what
    is specific to the product to `AGENTS.md`. A sync never touches `AGENTS.md`.
 4. Remove or replace what belongs to Seed's own website and its author:
-   [the checklist](start-a-product.md).
+   [the checklist](https://github.com/spy4x/seed/blob/main/docs/start-a-product.md).
 
 ## Take Seed's changes
 
@@ -108,5 +108,5 @@ It never ships a local version to move later.
 
 ## Next
 
-- [Start a product: what belongs to Seed's own website](start-a-product.md)
+- [Start a product: what belongs to Seed's own website](https://github.com/spy4x/seed/blob/main/docs/start-a-product.md)
 - [Deploy](deploy.md)

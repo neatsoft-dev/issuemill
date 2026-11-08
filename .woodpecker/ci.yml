@@ -93,9 +93,9 @@ steps:
     # Three checks that share the checkout, one after another in this one step, beside
     # `integration` (see the top of this file):
     # - build: the SPA builds for production (apps/spa/dist).
-    # - e2e-mpa: the MPA's browser tests. With JavaScript turned off, a visitor subscribes to the
-    #   newsletter, confirms and unsubscribes through the mailed links. e2e/mpa/run.sh migrates,
-    #   starts the API, the worker and the MPA, on a host apart from the app's, in a database of
+    # - e2e-mpa: the MPA's browser tests: the home page in every language, its links and headers.
+    #   e2e/mpa/run.sh migrates,
+    #   starts the API and the MPA, on a host apart from the app's, in a database of
     #   its own (`template_e2e`), so it shares nothing with `integration`, which uses
     #   `template_test` at the same time. `DB_NAME` below is only the database the scripts connect
     #   to first.
@@ -163,9 +163,8 @@ steps:
     # scored 0.74 to 0.97 on code that scores 0.99 on an idle machine. It costs about two minutes
     # of wall time. It builds the MPA itself, so it measures no leftover of an earlier step.
     # A pull request runs it only when it changes a file the built website comes from (#821): the
-    # MPA, what its module graph imports (libs/ui, libs/domain, four libs/server members, the
-    # catalogs, the guides docs-site.ts publishes), the two API files of its stand-in blog API, and
-    # the manifests, the lockfile and this file. A push to `main` and a tag always run it. Woodpecker
+    # MPA, what its module graph imports (libs/ui, libs/domain, the catalogs), and the manifests,
+    # the lockfile and this file. A push to `main` and a tag always run it. Woodpecker
     # applies `path` to pull requests and pushes only, and runs the step when the forge lists no
     # changed file.
     image: mcr.microsoft.com/playwright:v1.57.0-noble@sha256:3bed4b1a12f2338642f3d8cba28e291deef3c66bd4a964bbeb3e57bbff511dbd
@@ -175,14 +174,7 @@ steps:
           - apps/mpa/**
           - libs/ui/**
           - libs/domain/**
-          - libs/server/blog/**
-          - libs/server/jobs/**
-          - libs/server/mail/**
-          - libs/server/subscribers/**
-          - apps/api/routes/blog.ts
-          - apps/api/services/error-response.ts
           - i18n/**
-          - docs/*.md
           - deno.json
           - deno.jsonc
           - deno.lock

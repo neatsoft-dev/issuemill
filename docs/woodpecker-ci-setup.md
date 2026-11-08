@@ -50,9 +50,8 @@ performance falls when another step shares the CPU.
   `apps/mpa/lighthouse/lighthouserc.json`. It starts when every step before it has ended, and the
   e2e steps wait for it, so nothing else of the pipeline runs beside it. A push to `main` and a tag
   always run it. A pull request runs it only when it changes a file the website is built from: the
-  `path` list of the step in `ci.yml` (`apps/mpa`, `libs/ui`, `libs/domain`, the `libs/server`
-  members the website imports, the two API files its stand-in blog API serves, `i18n`, the guides
-  in `docs/*.md`, the manifests, `deno.lock` and `ci.yml` itself). A new import of the website from another folder adds that folder to the list.
+  `path` list of the step in `ci.yml` (`apps/mpa`, `libs/ui`, `libs/domain`, `i18n`, the
+  manifests, `deno.lock` and `ci.yml` itself). A new import of the website from another folder adds that folder to the list.
   The e2e steps depend on it as optional, so they still run when it is skipped.
 - `e2e-smoke` runs the product's smoke set on every pull request and tag:
   `deno task e2e:local --smoke --max-failures=3`, the script a developer runs, against the Postgres

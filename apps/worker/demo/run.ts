@@ -4,8 +4,6 @@ import { randomBase64Url } from "@spy4x/platform/tokens"
 import { ADMIN_MIN_ROLE, UserRole } from "@domain/identity"
 import { DEV_ADMIN_EMAIL } from "@server/auth/demo-accounts.ts"
 import { startRepeatingJobs } from "@server/jobs/wiring.ts"
-import { queueDueBlogJobs } from "@server/blog/blog-publish-job.ts"
-import type { SubscribersSetup } from "@server/subscribers/subscribers.ts"
 import { AppDbBase } from "../../api/services/db-base.ts"
 import type { DemoAdmin } from "./options.ts"
 import { demoDataSeed } from "./reset.ts"
@@ -60,7 +58,7 @@ export async function isDemoSeeded(
  */
 export async function resetDemo(
   sql: postgres.Sql,
-  options: { subscribers: SubscribersSetup | null; admin: DemoAdmin | null },
+  options: { admin: DemoAdmin | null },
   now = new Date(),
 ): Promise<void> {
   await wipeDatabase(sql)
@@ -74,10 +72,7 @@ export async function resetDemo(
     pepper: randomBase64Url(32),
     adminPassword: null,
     dataSeed: demoDataSeed(now),
-    subscribers: options.subscribers,
     now,
   })
   await startRepeatingJobs(sql, now)
-  // The wipe keeps the blog but empties the job table: scheduled posts get their jobs back.
-  await queueDueBlogJobs(sql)
 }

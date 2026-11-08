@@ -48,8 +48,8 @@ export const API_TIMEOUT_MS = 10_000
  * MPA's own; any other value, `null` included, passes on unchanged for the API to judge.
  *
  * A failed call is told to `log` as its method, its path without the query, and the kind of
- * failure. The error itself is never logged: it names the full address, and a newsletter call's
- * query holds the visitor's token.
+ * failure. The error itself is never logged: it names the full address, whose query can hold a
+ * token.
  */
 export function createApi(
   {

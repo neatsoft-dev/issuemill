@@ -59,7 +59,7 @@ Traefik gets the certificate for `MPA_DOMAIN` the same way as for `DOMAIN`.
 
 | Variable        | What it does                                                         |
 | --------------- | -------------------------------------------------------------------- |
-| `MPA_DOMAIN`    | The website's host. Also points the newsletter's mailed links at it. |
+| `MPA_DOMAIN`    | The website's host. The catalog's tracking links open there.       |
 | `API_URL`       | Where the website's server reaches the API. Compose sets it.         |
 | `ENV`, `DOMAIN` | The same values as the API's.                                        |
 

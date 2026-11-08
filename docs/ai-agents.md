@@ -11,9 +11,8 @@ from Seed, add features to it and check its own work.
 | ------------------- | ------------------------------------------------------------------------------------------------------------- |
 | `AGENTS.md`         | The rules for any agent on the product: where UI code goes, how to add a feature, what must change together. |
 | `CLAUDE.md`         | `@AGENTS.md` for the same rules as every other agent, and `@AGENTS.seed.md`, which a product deletes.         |
-| `docs/`             | The guides this site publishes. `docs/handoff.md` maps the repository and lists its traps.                    |
-| `/llms.txt`         | The website's summary for AI assistants: what the product is and every public page.                           |
-| `AGENTS.seed.md`    | Rules for Seed's own repository only. A product deletes it, as [Start a product](start-a-product.md) says.    |
+| `docs/`             | The guides. `docs/handoff.md` maps the repository and lists its traps.                                        |
+| `AGENTS.seed.md`    | Rules for Seed's own repository only. A product deletes it, as [Start a product](https://github.com/spy4x/seed/blob/main/docs/start-a-product.md) says.    |
 
 Most agents load `AGENTS.md` by themselves. Point the agent at a guide in `docs/` when its task
 has one.
@@ -28,7 +27,7 @@ Create my new product "Acme" from https://github.com/spy4x/seed and run it local
 
 It creates the repository from the template, then runs `deno task init` and `deno task dev`. Then
 have it follow [Building a product on Seed](products.md#start-a-product), which ends with the
-[checklist](start-a-product.md) of what belongs to Seed's own website.
+[checklist](https://github.com/spy4x/seed/blob/main/docs/start-a-product.md) of what belongs to Seed's own website.
 
 ## Add a feature
 

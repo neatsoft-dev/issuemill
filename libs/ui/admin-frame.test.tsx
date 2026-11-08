@@ -88,7 +88,7 @@ const modules = [
   { name: "Users", href: "/users", Icon: IconUsers },
   { name: "Groups", href: "/groups", Icon: IconFolder },
   { name: "Billing", href: "/billing", Icon: IconCreditCard },
-  { name: "Newsletter", href: "/newsletter", Icon: IconMail },
+  { name: "Contact links", href: "/contact-links", Icon: IconMail },
   { name: "Audit log", href: "/audit", Icon: IconShieldCheck },
   { name: "System", href: "/system", Icon: IconServer },
   { name: "API tokens", href: "/api-tokens", Icon: IconKey },
@@ -186,7 +186,7 @@ describe("AdminShell", () => {
     expect(find("[data-e2e=rail-shell-more]").textContent).toContain("Admin")
     expect(find("[data-e2e=rail-shell-dialog] h2").textContent).toBe("Admin")
     expect(entryLabels("[data-e2e=rail-shell-dialog]")).toEqual([
-      "Newsletter",
+      "Contact links",
       "Audit log",
       "System",
       "API tokens",

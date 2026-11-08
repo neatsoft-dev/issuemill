@@ -13,16 +13,14 @@ Seed ships two web apps over the same API, with different jobs.
   `DOMAIN`.
 - **The MPA** (`apps/mpa`, Preact on a small Fresh-compatible layer built with Vite:
   [the website's server](website-server.md)) is the product's public website. It holds the home
-  page, pricing, the privacy and terms pages, the blog, the newsletter, `robots.txt`,
-  `sitemap.xml` and `llms.txt`. Its sign-in and sign-up links open the SPA.
+  page, `robots.txt` and `sitemap.xml`. Its sign-in link opens the SPA.
 
 In the SPA, people see each other's changes live over a WebSocket
 ([ADR 002](decisions/002-realtime-transport-and-sync.md)). It also works offline
 ([the offline guide](offline.md)).
 
 The MPA renders every page on the server, and every page works with JavaScript turned off. It has
-no session and never touches the database. It asks the API over HTTP for the blog's posts, the
-contact links, a few settings flags and the newsletter's sign-ups.
+no session and never touches the database. It asks the API over HTTP for the contact links.
 
 The website's end-to-end test runs in CI on every pull request. To run it locally, start Postgres
 and Valkey, then run `e2e/mpa/run.sh`; the script's header says what it needs.
@@ -41,22 +39,17 @@ Traefik gets the certificate for `MPA_DOMAIN` the same way as for `DOMAIN`.
 
 | Variable        | What it does                                                         |
 | --------------- | -------------------------------------------------------------------- |
-| `MPA_DOMAIN`    | The website's host. Also points the newsletter's mailed links at it. |
+| `MPA_DOMAIN`    | The website's host. The catalog's tracking links open there.       |
 | `API_URL`       | Where the website's server reaches the API. Compose sets it.         |
 | `ENV`, `DOMAIN` | The same values as the API's.                                        |
 
 The website refuses to start without any of them. Set `MPA_DOMAIN` only together with the `mpa`
-profile: the API and the worker build links to it, and without the website those links lead
-nowhere.
+profile: the API builds links to it, and without the website those links lead nowhere.
 
 Optional settings go with the website. `MPA_REDIRECT_RULE` sends other hosts, such as the
 `www` one, to `MPA_DOMAIN`
 ([Redirect other hosts](certificates.md#redirect-other-hosts-to-the-website)).
 `MPA_UMAMI_ORIGIN` and `MPA_UMAMI_WEBSITE_ID` turn on visitor statistics ([Analytics](analytics.md)).
-`INDEXNOW_KEY`, which the worker reads too, tells search engines when a blog post changes
-([IndexNow](blog.md#indexnow)). `DEVTO_API_KEY`, read by the worker, copies each live post to
-Dev.to once ([the Dev.to cross-post](blog.md#the-devto-cross-post)); the Mastodon, Bluesky,
-Hashnode and LinkedIn keys post it there ([automatic posts](blog.md#automatic-posts)).
 [Settings](settings.md) lists them all.
 
 The API accepts a form only from `DOMAIN`'s origin. The website first refuses any post that does

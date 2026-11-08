@@ -61,16 +61,12 @@ Deno.test("the fake people's names and addresses depend on the seed alone", () =
 Deno.test("fake demo data has unique names and addresses, all on example.com", () => {
   const data = fakeDemoData(1, NOW)
   expect(data.users).toHaveLength(FAKE_COUNTS.users)
-  expect(data.subscribers).toHaveLength(FAKE_COUNTS.subscribers)
   const invitees = data.groups.flatMap((group) => group.invitations.map((i) => i.email))
   const users = data.users.map((user) => user.email)
   expect(new Set(users).size).toBe(users.length)
   const names = data.users.map((user) => `${user.firstName} ${user.lastName}`)
   expect(new Set(names).size).toBe(names.length)
-  const listed = data.subscribers.map((s) => s.email)
-  const left = data.unsubscribed.map((s) => s.email)
-  expect(new Set([...listed, ...left]).size).toBe(listed.length + left.length)
-  for (const address of [...users, ...invitees.filter(Boolean), ...listed, ...left]) {
+  for (const address of [...users, ...invitees.filter(Boolean)]) {
     expect(address).toMatch(/^[a-z0-9.]+@example\.com$/)
   }
 })
@@ -255,15 +251,6 @@ Deno.test("the operator refunds a paid subscription and gives a trial more time"
   if (refund?.kind !== `refund` || time?.kind !== `time-given`) return
   expect(subscriptions[refund.subscription].paymentsAgo.length).toBeGreaterThan(0)
   expect(subscriptions[time.subscription].status).toBe(BillingStatus.Trialing)
-})
-
-Deno.test("the newsletter grows over months and has three sent issues", () => {
-  const { subscribers, issues } = fakeDemoData(1, NOW)
-  expect(issues.map((issue) => issue.subject)).toHaveLength(3)
-  const joined = (from: number, to: number) =>
-    subscribers.filter((s) => s.ago >= from * DAY && s.ago < to * DAY).length
-  // More people joined in the last month than in the month two months before.
-  expect(joined(0, 30)).toBeGreaterThan(joined(60, 90) * 1.5)
 })
 
 /** Nobody is in a group twice, the owner is not also a member, and note tags are the group's. */

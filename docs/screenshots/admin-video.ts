@@ -20,7 +20,7 @@
  *    http://app.localhost and the admin app at http://admin.localhost).
  * 2. Seed its database fresh: `ENV=dev deno task db:reset` with the values in docs/local-stack.md,
  *    then restart the API and the worker, which lose their database connection in the reset.
- *    The video shows the seed's fake example.com people, groups, customers and subscribers.
+ *    The video shows the seed's fake example.com people, groups and customers.
  * 3. Run the API as a release build runs: with `APP_VERSION` (the version, such as `v2.0.0`) and
  *    `APP_COMMIT` (the commit being recorded) in its environment, which System shows. The
  *    development compose file does not pass them, so add them for the recording, for example
@@ -368,7 +368,6 @@ const SCREENS = [
   ["/", "Dashboard"],
   ["/users", "Users"],
   ["/groups", "Groups"],
-  ["/newsletter", "Newsletter"],
   ["/audit", "Audit log"],
   ["/billing", "Billing"],
   ["/system", "System"],
@@ -723,21 +722,7 @@ async function play(
   })
   await unzoom(page)
 
-  // 8. Newsletter: its numbers and how the list grew, slightly zoomed in.
-  await clickLike(page, pointer, page.getByRole("link", { name: "Newsletter" }), H)
-  await page.getByRole("heading", { level: 1, name: "Newsletter" }).waitFor()
-  await page.locator("[data-e2e=admin-newsletter-chart]").waitFor()
-  await moveLike(page, pointer, { x: 1100, y: 700 })
-  await shot("Newsletter subscribers and sent issues", async () => {
-    await pause(page, 300)
-    const title = await box(page.locator("[data-e2e=admin-newsletter-title]"))
-    const chart = await box(page.locator("[data-e2e=admin-newsletter-chart]"))
-    await zoomOn(page, union(title, chart), 1)
-    await pause(page, 3000)
-  })
-  await unzoom(page)
-
-  // 9. System: from its title to the second row of services, which ends where the caption starts.
+  // 8. System: from its title to the second row of services, which ends where the caption starts.
   // The third row, the API build, runs under the caption: three rows would need a zoom below 1×.
   await clickLike(page, pointer, page.getByRole("link", { name: "System" }), H)
   await page.getByRole("heading", { level: 1, name: "System" }).waitFor()
@@ -755,7 +740,7 @@ async function play(
   await moveLike(page, pointer, { x: 1100, y: 690 })
   await shot("The health of every service", () => pause(page, 3000))
 
-  // 10. The same screen switches to light, from the operator's account menu, zoomed in on it.
+  // 9. The same screen switches to light, from the operator's account menu, zoomed in on it.
   await shot("Light and dark", async () => {
     await pause(page, 100)
     await clickInPlace(page, pointer, page.locator(ACCOUNT_MENU))
@@ -769,7 +754,7 @@ async function play(
     await pause(page, 1300)
   })
 
-  // 11. End card.
+  // 10. End card.
   await card({ title: "Free and MIT-licensed. The code is on GitHub." })
   await shot(null, () => pause(page, 3000))
 

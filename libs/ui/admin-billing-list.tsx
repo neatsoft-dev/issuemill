@@ -39,6 +39,7 @@ import {
   seatsOf,
 } from "@domain/billing"
 import { adminGroupPersonName } from "./admin-groups-list.tsx"
+import { REPOSITORY_URL } from "./brand.ts"
 import { type Navigate, ScreenForm } from "./progressive.tsx"
 import { useFormat, When } from "@spy4x/preact-ui/format"
 import type { Formatters } from "@spy4x/time/format"
@@ -54,9 +55,8 @@ export const ADMIN_BILLING_PATHS = {
   customer: (groupId: string) => `/billing/${encodeURIComponent(groupId)}`,
 } as const
 
-// Seed's own site: see docs/start-a-product.md
 /** Where the billing setup is described, for the action of the "Billing is off" state. */
-export const ADMIN_BILLING_SETUP_URL = `https://github.com/spy4x/seed/blob/main/docs/billing.md`
+export const ADMIN_BILLING_SETUP_URL = `${REPOSITORY_URL}/blob/main/docs/billing.md`
 
 /**
  * What each billing action is called in the audit log and on the person page, as a catalog key per

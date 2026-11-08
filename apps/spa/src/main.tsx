@@ -11,7 +11,7 @@ import { loadRuntimeConfig } from "./runtime-config.ts"
 import { install } from "./install.ts"
 import { configureModules } from "./modules.ts"
 import { themeStore } from "./state/theme.ts"
-import { demoMode, devBuild, guestMode, siteOrigin, siteOriginOf } from "./state/demo.ts"
+import { demoMode, devBuild, guestMode } from "./state/demo.ts"
 import { kept, languages } from "./i18n.ts"
 import { pickLanguage } from "@platform/i18n.ts"
 import { LANGUAGES } from "@domain/identity"
@@ -32,7 +32,6 @@ configureModules(config)
 demoMode.value = config.demo === true
 devBuild.value = import.meta.env.DEV === true
 guestMode.value = config.guest !== false
-siteOrigin.value = siteOriginOf(config.site, config.env)
 
 // Without a DSN this does nothing and the page makes no request to any tracker.
 startErrorReporting(

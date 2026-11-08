@@ -50,7 +50,7 @@ screens were redesigned against these rules in October 2026.
    actions", a three-dots icon button with that accessible name) on the right. On a phone the title
    stays on one line, truncating if it must, and the actions stay beside it as icon buttons with
    accessible names — never stacked awkwardly under a two-line title. The signed-out screens
-   (sign-in, sign-up, password reset, the newsletter) are a centred card with the `h1` inside its
+   (sign-in, sign-up, password reset) are a centred card with the `h1` inside its
    header instead.
 8. **Mobile first.** Design the 375 px layout first; touch targets at least 44 px; nothing scrolls
    sideways. The desktop layout is the same content with more room, not a different screen.

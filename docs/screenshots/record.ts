@@ -1,4 +1,3 @@
-// Seed's own site: see docs/start-a-product.md
 /**
  * Records the README screenshots, the sign-up GIF and the GitHub social preview image from a
  * running app, with neutral demo data.
@@ -200,17 +199,16 @@ async function socialPreview(browser: Browser, profile: Uint8Array): Promise<Uin
       <div class="grid"></div><div class="glow"></div>
       <div class="shot"><img src="${dataUrl(profile)}" alt=""></div>
       <div class="copy">
-        <p class="eyebrow">Open-source SaaS foundation</p>
-        <h1>The groundwork of your SaaS, already built.</h1>
-        <p class="sub">Seed · open source · MIT · one server you rent</p>
+        <p class="eyebrow">Agent runs, live</p>
+        <h1>Every headless Claude Code run, live in one panel.</h1>
+        <p class="sub">Ringmaster · a private panel on your own machine</p>
       </div>
       <footer>
         <span class="brand"><svg width="40" height="40" viewBox="0 0 32 32" aria-hidden="true">
-          <path d="M16 29V15" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" />
-          <path d="M16 17C16 10 11 6 4 6c0 7 5 11 12 11Z" fill="#4ade80" />
-          <path d="M16 14c0-6 4.5-10 12-10 0 6.5-4.5 10-12 10Z" fill="#a78bfa" />
-        </svg>Seed</span>
-        <span class="domain">seedsaas.com</span>
+          <circle cx="16" cy="16" r="10" fill="none" stroke="#5eead4" stroke-width="3" />
+          <circle cx="23.07" cy="8.93" r="3" fill="#5eead4" />
+        </svg>Ringmaster</span>
+        <span class="domain">github.com/spy4x/ringmaster-next</span>
       </footer></body></html>`)
     await page.locator("img").evaluate((img: HTMLImageElement) => img.decode())
     await page.evaluate(() => document.fonts.ready)

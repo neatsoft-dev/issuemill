@@ -832,13 +832,7 @@ services:
       - UMAMI_API_TOKEN=${UMAMI_API_TOKEN:-}
       # The website's id in Umami: with the two above, the admin app's Stats page (docs/analytics.md).
       - MPA_UMAMI_WEBSITE_ID=${MPA_UMAMI_WEBSITE_ID:-}
-      # When the LinkedIn sign-in runs out (docs/blog.md): the admin warns 14 days before. Only the
-      # date: the API never gets the token.
-      - LINKEDIN_TOKEN_EXPIRES_AT=${LINKEDIN_TOKEN_EXPIRES_AT:-}
-      # Mail subscriptions: the API checks the links the worker signs. Unset → off in production.
-      - SUBSCRIBERS_SECRET=${SUBSCRIBERS_SECRET:-}
-      - SUBSCRIBERS_PREVIOUS_SECRETS=${SUBSCRIBERS_PREVIOUS_SECRETS:-}
-      # The website's host, when it is deployed: the mailed confirm and unsubscribe links open there.
+      # The website's host, when it is deployed: the catalog's tracking links open there.
       - MPA_DOMAIN=${MPA_DOMAIN:-}
       # The admin app's host, when it is deployed: the operator area (/api/admin) answers there only.
       - ADMIN_DOMAIN=${ADMIN_DOMAIN:-}
@@ -912,7 +906,7 @@ services:
       args:
         - DENO_VERSION=${DENO_VERSION}
         - BASE_IMAGE=${PROJECT}/deno-base:${DENO_VERSION}
-    command: [ 'deno', 'run', '--allow-sys', '--allow-env', '--allow-net', '--allow-read=/tmp/images,libs/server/blog/seed-posts', '--allow-write=/tmp/images', '--allow-run=vips,vipsheader', 'apps/worker/+main.ts' ]
+    command: [ 'deno', 'run', '--allow-sys', '--allow-env', '--allow-net', '--allow-read=/tmp/images', '--allow-write=/tmp/images', '--allow-run=vips,vipsheader', 'apps/worker/+main.ts' ]
     volumes:
       - ../../apps:/app/apps:z
       - ../../libs:/app/libs:z
@@ -945,27 +939,6 @@ services:
       - STRIPE_PRICE_PRO_YEARLY=${STRIPE_PRICE_PRO_YEARLY:-}
       - BILLING_GRACE_DAYS=${BILLING_GRACE_DAYS:-}
       - BILLING_TRIAL_REQUIRES_CARD=${BILLING_TRIAL_REQUIRES_CARD:-}
-      # Mail subscriptions: the API checks the links the worker signs. Unset → off in production.
-      - SUBSCRIBERS_SECRET=${SUBSCRIBERS_SECRET:-}
-      - SUBSCRIBERS_PREVIOUS_SECRETS=${SUBSCRIBERS_PREVIOUS_SECRETS:-}
-      # The website's host, when it is deployed: the mailed confirm and unsubscribe links open there.
-      - MPA_DOMAIN=${MPA_DOMAIN:-}
-      # IndexNow (docs/blog.md): with MPA_DOMAIN, a blog post's change is announced. Unset → off.
-      - INDEXNOW_KEY=${INDEXNOW_KEY:-}
-      # Dev.to (docs/blog.md): with MPA_DOMAIN, a live post is cross-posted once. Unset → off.
-      - DEVTO_API_KEY=${DEVTO_API_KEY:-}
-      # Automatic posts (docs/blog.md): with MPA_DOMAIN, a live post goes by itself to each channel
-      # with "Post automatically" on whose keys are set. Unset → that kind stays manual.
-      - MASTODON_ACCESS_TOKEN=${MASTODON_ACCESS_TOKEN:-}
-      - MASTODON_INSTANCE_URL=${MASTODON_INSTANCE_URL:-}
-      - BLUESKY_IDENTIFIER=${BLUESKY_IDENTIFIER:-}
-      - BLUESKY_APP_PASSWORD=${BLUESKY_APP_PASSWORD:-}
-      - BLUESKY_SERVICE=${BLUESKY_SERVICE:-}
-      - HASHNODE_TOKEN=${HASHNODE_TOKEN:-}
-      - HASHNODE_PUBLICATION_ID=${HASHNODE_PUBLICATION_ID:-}
-      - LINKEDIN_ACCESS_TOKEN=${LINKEDIN_ACCESS_TOKEN:-}
-      - LINKEDIN_MEMBER_ID=${LINKEDIN_MEMBER_ID:-}
-      - LINKEDIN_TOKEN_EXPIRES_AT=${LINKEDIN_TOKEN_EXPIRES_AT:-}
       # The public demo (docs/demo.md): `true` wipes and seeds the database every night and gives
       # every new account sample groups. Unset → off.
       - DEMO_MODE=${DEMO_MODE:-}
@@ -1027,8 +1000,6 @@ services:
       # The public demo (docs/demo.md) shows its line on the sign-in and sign-up pages.
       - SPA_DEMO=${DEMO_MODE:-}
       - SPA_GUEST=${GUEST_MODE:-}
-      # The website's host, for the legal pages the line under "Try it now" links to (#224).
-      - SPA_SITE=${MPA_DOMAIN:-}
     volumes:
       - ../../apps:/app/apps:z
       - ../../libs:/app/libs:z
@@ -1087,8 +1058,6 @@ services:
       # Optional, together: the website's Umami (docs/analytics.md). Empty loads no tracker.
       - MPA_UMAMI_ORIGIN=${MPA_UMAMI_ORIGIN:-}
       - MPA_UMAMI_WEBSITE_ID=${MPA_UMAMI_WEBSITE_ID:-}
-      # IndexNow (docs/blog.md): served at /<key>.txt, the same key the worker pings with.
-      - INDEXNOW_KEY=${INDEXNOW_KEY:-}
       # Not `http://api`: on the shared `proxy` network that name is any project's API.
       - API_URL=http://${PROJECT}-api:${API_PORT}
       - DENO_LOG=${DENO_LOG}

@@ -34,10 +34,10 @@ describe("createApi", () => {
       fetch,
     })
 
-    await api.call("POST", "/api/subscribers", { email: "ada@example.com", list: "news" })
+    await api.call("POST", "/api/contact-links", { name: "Ada" })
 
     const [sent] = seen
-    expect(sent.url).toBe("http://api:8000/api/subscribers")
+    expect(sent.url).toBe("http://api:8000/api/contact-links")
     expect(Object.fromEntries(sent.headers)).toEqual({
       "content-type": "application/json",
       origin: "https://app.example.com",
@@ -45,7 +45,7 @@ describe("createApi", () => {
       "user-agent": "test-browser",
       "x-real-ip": "192.0.2.7",
     })
-    expect(await sent.json()).toEqual({ email: "ada@example.com", list: "news" })
+    expect(await sent.json()).toEqual({ name: "Ada" })
   })
 
   it("swaps only the page's own origin for the API's when given origins", async () => {
@@ -63,7 +63,7 @@ describe("createApi", () => {
         origins,
         fetch,
       })
-        .call("POST", "/api/subscribers")
+        .call("POST", "/api/contact-links")
       return seen[0].headers.get("origin")
     }
 
@@ -84,7 +84,7 @@ describe("createApi", () => {
       fetch,
     })
 
-    await api.call("GET", "/api/subscribers/confirm")
+    await api.call("GET", "/api/contact-links")
 
     expect(seen[0].headers.get("x-real-ip")).toBe("198.51.100.4")
     expect(seen[0].headers.get("x-forwarded-for")).toBe("198.51.100.4")
@@ -92,8 +92,8 @@ describe("createApi", () => {
 })
 
 describe("createApi without an API that answers", () => {
-  const tokenRequest = new Request("https://www.example.com/subscribe/confirm")
-  const path = "/api/subscribers/confirm?list=news&token=token-from-the-link"
+  const tokenRequest = new Request("https://www.example.com/")
+  const path = "/api/contact-links?language=de&key=a-secret-key"
 
   it("answers 502 when the API cannot be reached, and logs the call without its query", async () => {
     const logged: string[] = []
@@ -107,7 +107,7 @@ describe("createApi without an API that answers", () => {
     })
 
     expect(await api.call("GET", path)).toEqual({ status: 502, body: null })
-    expect(logged).toEqual(["API call failed: GET /api/subscribers/confirm (TypeError)"])
+    expect(logged).toEqual(["API call failed: GET /api/contact-links (TypeError)"])
   })
 
   it("gives up on an API that does not answer within the timeout, with 504", async () => {
@@ -128,7 +128,7 @@ describe("createApi without an API that answers", () => {
     })
 
     expect(await api.call("GET", path)).toEqual({ status: 504, body: null })
-    expect(logged).toEqual(["API call failed: GET /api/subscribers/confirm (timeout)"])
+    expect(logged).toEqual(["API call failed: GET /api/contact-links (timeout)"])
   })
 })
 

@@ -99,8 +99,8 @@ To test, open a group's **Billing** tab as its owner and press **Start 14-day fr
 
 A plan sells a year too once its entry in `PLANS` has a `yearlyAmount`, in the currency's smallest
 unit: `4000` is $40.00. Seed's own Pro has none, so it is sold monthly only. With a yearly price,
-the Billing tab offers a Monthly/Yearly choice, `/pricing` shows both prices and the saving, and
-the admin panel names each subscription's period.
+the Billing tab offers a Monthly/Yearly choice and the admin panel names each subscription's
+period.
 
 1. Set `yearlyAmount` on the plan in `PLANS`.
 2. In Stripe, add a yearly price to the same product. Copy its id into `STRIPE_PRICE_PRO_YEARLY`.

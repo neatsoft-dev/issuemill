@@ -1,14 +1,16 @@
 import type { JSX } from "preact"
 import { REPOSITORY_URL, SITE_NAME } from "../brand.ts"
-import { DARK_MEDIA } from "../components/shot.tsx"
 import { DEFAULT_LANGUAGE, siteTranslator } from "../languages.ts"
 import type { State } from "../utils.ts"
 import { define } from "../utils.ts"
 
+/** When the page shows its dark palette: the device asks for dark and `/theme.js` can run. */
+const DARK_MEDIA = `(prefers-color-scheme: dark) and (scripting: enabled)`
+
 /**
  * The document around every page. `data-theme="ink"` picks the near-black dark palette, which
  * applies only once `/theme.js` adds `dark` for a device that asks for it; without JavaScript the
- * page stays light, and so do its pictures and the browser's frame (`DARK_MEDIA`). The script is a
+ * page stays light, and so does the browser's frame (`DARK_MEDIA`). The script is a
  * file, not inline, because the content security policy allows scripts from this origin only.
  *
  * The page's language (`State.language`, from its address) sets `lang` and `dir`. The words come
@@ -56,8 +58,8 @@ export default define.page(function App({ Component, state, url }) {
  * Umami's tracker and the website's own events (`/analytics.js`), when analytics is on
  * (`docs/analytics.md`). Both are files from origins the content security policy names, deferred,
  * so no page waits for them or needs them. The tracker counts only on the website's own host and
- * honours Do Not Track. A page whose address carries a token (a newsletter link) loads neither, so
- * the token never reaches the analytics.
+ * honours Do Not Track. A page whose address carries a token loads neither, so the token never
+ * reaches the analytics.
  */
 function AnalyticsScripts({ state, url }: { state: State; url: URL }): JSX.Element | null {
   const analytics = state.analytics

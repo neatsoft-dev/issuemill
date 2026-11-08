@@ -31,6 +31,7 @@ import {
   type WebsiteStatsResponse,
 } from "@domain/identity"
 import { ADMIN_CATALOG_PATHS } from "./admin-catalog.tsx"
+import { REPOSITORY_URL } from "./brand.ts"
 import { countAxisTop } from "./admin-dashboard-screen.tsx"
 import { useAdminText } from "./i18n.ts"
 import type { Navigate } from "./progressive.tsx"
@@ -39,9 +40,8 @@ import type { Navigate } from "./progressive.tsx"
 export const ADMIN_STATS_PATH = `/stats`
 
 /** Where turning Stats on is described, for the "Stats are off" state. */
-// Seed's own site: see docs/start-a-product.md
 export const ADMIN_STATS_SETUP_URL =
-  `https://github.com/spy4x/seed/blob/main/docs/analytics.md#stats-in-the-admin-app`
+  `${REPOSITORY_URL}/blob/main/docs/analytics.md#stats-in-the-admin-app`
 
 /** How long a first load waits before it draws the skeleton, so a fast answer never flashes one. */
 export const STATS_SKELETON_DELAY_MS = 300

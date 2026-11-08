@@ -87,8 +87,7 @@ DB_HOST=127.0.0.1 DB_PORT=5432 DB_USER=<user> DB_PASS=<password> DB_NAME=<name> 
 
 ## Demo data
 
-`db:seed` fills a database with fake people, groups, tags, notes, invitations and newsletter
-subscribers. It also adds `admin@example.com`, an administrator who signs in to the
+`db:seed` fills a database with fake people, groups, tags, notes and invitations. It also adds `admin@example.com`, an administrator who signs in to the
 [admin app](apps.md#the-admin-app) with no second factor.
 
 ```sh

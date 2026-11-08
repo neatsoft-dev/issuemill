@@ -8,7 +8,7 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [Get started](get-started.md): run Seed on your machine in four commands.
 - [Building a product on Seed](products.md): start a product, take Seed's later changes, give
   back to Seed.
-- [Start a product: what belongs to Seed's own website](start-a-product.md): what a new product
+- [Start a product: what belongs to Seed's own website](https://github.com/spy4x/seed/blob/main/docs/start-a-product.md), on Seed: what a new product
   deletes, replaces or sets.
 - [Run the local stack](local-stack.md): run Seed on your machine with demo data, and reset it.
 - [Add your first feature](first-feature.md): a new kind of record, from the database to the screen.
@@ -45,7 +45,6 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   panel; off unless a product turns it on.
 - [Website analytics](analytics.md): count the public website's visits and clicks in a
   self-hosted Umami.
-- [The blog](blog.md): write, schedule and publish posts in the admin app.
 - [The public demo](demo.md): the demo server, its sample data and nightly wipe, and what a
   database change updates.
 - [Background jobs](jobs.md): add a job, queue a run, repeat it, and what happens when it fails.

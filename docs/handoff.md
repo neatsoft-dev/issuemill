@@ -10,10 +10,8 @@
 
 ## What this repository is
 
-Seed, a SaaS starter. It ships the public website (seedsaas.com), the product and its admin
-panel, and every new product starts as a copy of it ([products.md](products.md)). What only
-Seed's own site and demo need is listed in `AGENTS.seed.md`; anything specific to one product
-does not belong here. Code any project could reuse lives in the JSR packages of
+Ringmaster, built on Seed, a SaaS starter: a public page, the product and its admin panel
+([products.md](products.md)). Code any project could reuse lives in the JSR packages of
 `spy4x/ts-libs` and `spy4x/preact-components`.
 
 ## Ground rules
@@ -44,7 +42,7 @@ apps/spa      Preact + Vite PWA: the product. Commands go over the socket (over 
               it working offline.
 apps/mpa      Preact SSR (`@spy4x/preact-server`). The public website: server-rendered,
               works without JavaScript, no session. Calls the API over HTTP (API_URL) for
-              the newsletter only; in compose under the `mpa` profile.
+              the contact links only; in compose under the `mpa` profile.
 apps/admin    Preact + Vite. The operator area on its own host (ADMIN_DOMAIN), one module per
               area (apps/admin/src/modules). In compose under the `admin` profile.
 apps/worker   Drains outbox_events and announces group changes (pg_notify); sweeps
@@ -55,17 +53,17 @@ libs/platform  what the SPA and the admin app share: i18n.ts (the interface lang
                catalogs) and shortcuts.ts (keyboard shortcuts). Every other primitive comes
                from spy4x/ts-libs on JSR (@spy4x/platform, @spy4x/server, @spy4x/realtime and
                the rest).
-libs/domain    one member per aggregate: api-tokens, billing, blog, catalog, contact-links,
-               groups, identity, notes, notifications, subscribers, tags (enums, policy,
+libs/domain    one member per aggregate: api-tokens, billing, catalog, contact-links,
+               groups, identity, notes, notifications, tags (enums, policy,
                commands and queries), plus errors (the API's one error body).
                May depend on platform only.
 libs/server    db (migrations and schema.sql), auth, files, jobs, mail and telegram, and one
-               Postgres member per aggregate: api-tokens, billing, blog (docs/blog.md), catalog,
-               contact-links, groups, notes, notifications, subscribers, tags.
+               Postgres member per aggregate: api-tokens, billing, catalog,
+               contact-links, groups, notes, notifications, tags.
                Database access, outbox, key-value store, config, request logging and the sign-in
                core come from @spy4x/server/*.
 libs/ui        The product screens (alias @ui/) of the SPA and the admin app; the MPA renders
-               only the newsletter's. See AGENTS.md.
+               none. See AGENTS.md.
 ```
 
 ## What is decided (and must not be quietly re-litigated)
@@ -75,10 +73,9 @@ ADR 002 is recent and reverses part of ADR 001. In short:
 - `apps/spa` speaks **WebSocket** for mutations, queries and realtime. It uses
   REST only for bootstrap and the auth endpoints that must exist before a socket
   can open.
-- `apps/mpa` is the public website, not a second client of the product (spy4x/template#265): home
-  page, pricing (from the `PLANS` catalog), privacy, terms, `robots.txt`, `sitemap.xml`, `llms.txt`
-  and the newsletter. It speaks REST only, for the newsletter, and has no session; its sign-in and
-  sign-up links open the SPA at `DOMAIN`.
+- `apps/mpa` is the public website, not a second client of the product (spy4x/template#265): one home
+  page, `robots.txt` and `sitemap.xml`. It speaks REST only, for the contact links, and has no
+  session; its sign-in link opens the SPA at `DOMAIN`.
 - **`apps/mpa` no longer runs on Fresh** (spy4x/seed#623, 2026-11-04). It runs on
   `@spy4x/preact-server` (spy4x/preact-components), a small layer with Fresh 2's API shape on web
   standards, built by Vite into `apps/mpa/dist/` ([website-server.md](website-server.md)). The

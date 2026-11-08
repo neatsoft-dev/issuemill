@@ -63,9 +63,9 @@ const REGISTRY = [
     handler: noop,
   }),
   defineJob({
-    kind: `blog.publish`,
-    label: `Publish a blog post`,
-    cannotCancel: `Unschedule the post on the Blog page.`,
+    kind: `note.reminder`,
+    label: `Note reminder`,
+    cannotCancel: `Clear the reminder on the note.`,
     handler: noop,
   }),
   defineJob({
@@ -340,12 +340,12 @@ describe(`jobs routes`, () => {
   }
 
   it(`refuses to cancel a kind the registry marks, with its reason, and says so on its page`, async () => {
-    const waiting = { ...failed, kind: `blog.publish`, state: AdminJobState.Scheduled }
+    const waiting = { ...failed, kind: `note.reminder`, state: AdminJobState.Scheduled }
     const { app } = buildApp({ outcome: AdminJobActionOutcome.NotCancellable, record: waiting })
     const response = await send(app, `POST`, `/jobs/${JOB_ID}/cancel`)
 
     expect(response.status).toBe(409)
-    expect((await apiError(response)).message).toBe(`Unschedule the post on the Blog page.`)
+    expect((await apiError(response)).message).toBe(`Clear the reminder on the note.`)
     expect((await (await send(app, `GET`, `/jobs/${JOB_ID}`)).json()).cancellable).toBe(false)
     expect((await (await send(buildApp().app, `GET`, `/jobs/${JOB_ID}`)).json()).cancellable)
       .toBe(true)

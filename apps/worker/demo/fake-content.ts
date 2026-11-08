@@ -3,7 +3,7 @@ import type { TagColor } from "@domain/tags"
 /**
  * The words and names the demo's fake data is built from (docs/demo.md): people's names by
  * culture, one theme per group with notes that each read as their own, the browsers people sign in
- * with, and the newsletter's sent issues. Data only; `fake-data.ts` picks from it.
+ * with. Data only; `fake-data.ts` picks from it.
  */
 
 /** First and last names that belong together, one pool per Western culture. */
@@ -136,7 +136,7 @@ export const THEMES: readonly Theme[] = [
     name: `Marketing`,
     members: [5, 8],
     tags: [
-      { name: `blog`, color: `#c2410c` },
+      { name: `website`, color: `#c2410c` },
       { name: `social`, color: `#1d4ed8` },
       { name: `launch`, color: `#7e22ce` },
     ],
@@ -147,7 +147,7 @@ export const THEMES: readonly Theme[] = [
           `Open with the problem in one sentence, then the 40-second video, then three things a reader can do on day one. Pricing goes last.`,
       },
       {
-        title: `Newsletter topics for next month`,
+        title: `Talk topics for next month`,
         body:
           `- How a support team uses tags\n- A customer story from the beta\n- Keyboard shortcuts nobody knows about`,
       },
@@ -641,17 +641,6 @@ export const DEVICES: readonly string[] = [
 
 /** The video person's two browsers: Firefox on Windows and Safari on an iPhone. */
 export const VIDEO_PERSON_DEVICES = [0, 1] as const
-
-/** The newsletter's sent issues, newest first: the issue's id, its subject, days since it went. */
-export const SENT_ISSUES: readonly { issue: string; subject: string; daysAgo: number }[] = [
-  { issue: `search-first-time`, subject: `Search that finds it the first time`, daysAgo: 5 },
-  {
-    issue: `hand-a-group-over`,
-    subject: `Hand a group over without losing a thing`,
-    daysAgo: 34,
-  },
-  { issue: `tags-and-colours`, subject: `Tags, colours and a calmer list`, daysAgo: 63 },
-]
 
 /** What people rename their first group, "Personal", to. */
 export const FIRST_GROUP_NAMES = [

@@ -118,17 +118,4 @@ export default {
   "BillingNoticeMail.planWhat":
     "「{group}」の{plan}プランは解約され、<strong>{date}</strong>に終了します。その後、グループは無料プランに切り替わります。",
   "BillingNoticeMail.planNext": "気が変わりましたか？それまでにグループのページで更新できます。",
-  "SubscriberConfirmMail.subject": "{host}の購読を確認してください",
-  "SubscriberConfirmMail.asked":
-    "このメールアドレスで、{host}からのお知らせの購読が申し込まれました。",
-  "SubscriberConfirmMail.within": "3日以内に確認すると、配信が始まります。",
-  "SubscriberConfirmMail.button": "購読を確認",
-  "SubscriberConfirmMail.ignore":
-    "お心当たりがない場合は、このメールを無視してください。今後メールが届くことはありません。",
-  "SubscriberWelcomeMail.subject": "{host}の購読が完了しました",
-  "SubscriberWelcomeMail.subscribed": "{host}からのお知らせの購読が完了しました。",
-  "SubscriberWelcomeMail.reason": "このメールは、{host}で購読を申し込まれた方にお送りしています。",
-  "SubscriberWelcomeMail.unsubscribe": "購読解除",
-  "SubscriberIssue.reason": "このメールは、{host}で購読を申し込まれた方にお送りしています。",
-  "SubscriberIssue.readPost": "記事を読む",
 } satisfies Catalog

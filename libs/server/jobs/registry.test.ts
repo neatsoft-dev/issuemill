@@ -2,13 +2,6 @@ import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import type postgres from "postgres"
 import { ONE_DAY_IN_MILLISECONDS } from "@spy4x/platform/universal/time-constants"
-import {
-  BLOG_CROSSPOST_JOB,
-  BLOG_INDEXNOW_JOB,
-  BLOG_POST_JOBS,
-  BLOG_PUBLISH_JOB,
-  BLOG_SHARE_RESULTS_JOB,
-} from "@domain/blog"
 import { BILLING_NOTICE_JOBS } from "../billing/billing-notices.ts"
 import { SEAT_SYNC_JOB } from "../billing/seat-sync.ts"
 import {
@@ -31,11 +24,6 @@ import { SIGN_IN_CODE_MAIL_JOB } from "./sign-in-code-mail.ts"
 import { STARTER_DATA_JOB } from "./starter-data.ts"
 import { IMAGE_PROCESS_JOB, IMAGE_WIDTHS_JOB } from "../files/images.ts"
 import { TELEGRAM_NOTIFICATION_JOB } from "./telegram-notification.ts"
-import {
-  SUBSCRIBER_CONFIRM_MAIL_JOB,
-  SUBSCRIBER_SEND_ISSUE_JOB,
-  SUBSCRIBER_WELCOME_MAIL_JOB,
-} from "./subscriber-mail.ts"
 import { defineJob, describeRepeat, jobLabel, JOBS } from "./registry.ts"
 import { createOutboxProcessor, repeatSchedules } from "./wiring.ts"
 
@@ -60,14 +48,6 @@ const QUEUED_KINDS = [
   DATA_EXPORT_EXPIRE_JOB,
   TELEGRAM_NOTIFICATION_JOB,
   ...Object.values(BILLING_NOTICE_JOBS),
-  SUBSCRIBER_CONFIRM_MAIL_JOB,
-  SUBSCRIBER_WELCOME_MAIL_JOB,
-  SUBSCRIBER_SEND_ISSUE_JOB,
-  BLOG_PUBLISH_JOB,
-  BLOG_INDEXNOW_JOB,
-  BLOG_CROSSPOST_JOB,
-  BLOG_SHARE_RESULTS_JOB,
-  ...Object.values(BLOG_POST_JOBS),
 ]
 
 const noop = () => async () => {}
@@ -84,15 +64,15 @@ describe(`job registry`, () => {
     for (const job of JOBS) {
       expect({ kind: job.kind, sendsMail: job.sendsMail === true }).toEqual({
         kind: job.kind,
-        sendsMail: job.kind.endsWith(`-mail`) || job.kind === SUBSCRIBER_SEND_ISSUE_JOB,
+        sendsMail: job.kind.endsWith(`-mail`),
       })
     }
   })
 
-  it(`repeats the nightly cleanup at 03:00 UTC and the sharing results read hourly`, () => {
+  it(`repeats the nightly cleanup at 03:00 UTC`, () => {
     expect(repeatSchedules(JOBS)).toEqual({
       repeatEveryMs: {},
-      repeatCron: { [OUTBOX_CLEANUP_JOB]: `0 3 * * *`, [BLOG_SHARE_RESULTS_JOB]: `17 * * * *` },
+      repeatCron: { [OUTBOX_CLEANUP_JOB]: `0 3 * * *` },
     })
     expect(describeRepeat({ cron: `17 * * * *` })).toBe(`Every hour at minute 17`)
   })
@@ -108,8 +88,8 @@ describe(`defineJob`, () => {
     for (const kind of [`cleanup`, `Mail.send`, `a.b c`, `a.${`b`.repeat(63)}`]) {
       expect(() => defineJob({ kind, label: `Job`, handler: noop })).toThrow(RangeError)
     }
-    expect(defineJob({ kind: `blog.publish`, label: `Publish`, handler: noop }).kind)
-      .toBe(`blog.publish`)
+    expect(defineJob({ kind: `note.publish`, label: `Publish`, handler: noop }).kind)
+      .toBe(`note.publish`)
   })
 
   it(`refuses a blank label, a repeat under a second, a cron it cannot read and a bad table`, () => {
@@ -145,7 +125,7 @@ describe(`createOutboxProcessor`, () => {
     const job = defineJob({ kind: `reports.daily`, label: `Daily report`, handler: noop })
     const sql = {} as postgres.Sql
     const mail = { store: {} as never, sender: null, brand: { webAppUrl: `` }, log: () => {} }
-    expect(() => createOutboxProcessor(sql, mail, null, null, 0, true, null, [job, job]))
+    expect(() => createOutboxProcessor(sql, mail, null, 0, true, null, [job, job]))
       .toThrow(`Two jobs share a kind: reports.daily`)
   })
 })

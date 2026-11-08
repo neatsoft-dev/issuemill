@@ -96,16 +96,4 @@ export default {
   "BillingNoticeMail.planWhat":
     "“{group}”的 {plan} 套餐已取消，将于<strong>{date}</strong>结束，之后群组会转为免费版。",
   "BillingNoticeMail.planNext": "改变主意了？在此之前到群组页面续订即可。",
-  "SubscriberConfirmMail.subject": "确认订阅 {host}",
-  "SubscriberConfirmMail.asked": "有人用这个邮箱订阅了 {host} 的动态。",
-  "SubscriberConfirmMail.within": "请在三天内确认，之后就会开始收到邮件。",
-  "SubscriberConfirmMail.button": "确认订阅",
-  "SubscriberConfirmMail.ignore":
-    "如果这不是你本人的操作，请忽略这封邮件，我们不会给你发送任何内容。",
-  "SubscriberWelcomeMail.subject": "你已订阅 {host}",
-  "SubscriberWelcomeMail.subscribed": "你已订阅 {host} 的动态。",
-  "SubscriberWelcomeMail.reason": "你收到这封邮件，是因为你在 {host} 订阅了邮件简报。",
-  "SubscriberWelcomeMail.unsubscribe": "退订",
-  "SubscriberIssue.reason": "你收到这封邮件，是因为你在 {host} 订阅了邮件简报。",
-  "SubscriberIssue.readPost": "阅读全文",
 } satisfies Catalog

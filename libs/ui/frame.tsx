@@ -6,7 +6,6 @@ import {
   IconClock,
   IconDocumentText,
   IconSearch,
-  IconSprout,
   IconUsers,
 } from "@spy4x/preact-icons"
 import {
@@ -15,6 +14,7 @@ import {
   type AppShellItem,
 } from "@spy4x/preact-system/app-shell"
 import { RailEntry, type RailItem } from "@spy4x/preact-system/rail"
+import { IconRingmaster } from "./brand-icon.tsx"
 import { BrandMark } from "@spy4x/preact-ui/brand-mark"
 import { Button } from "@spy4x/preact-ui/button"
 import { Link } from "@spy4x/preact-ui/link"
@@ -283,8 +283,7 @@ function Brand({ navigate }: { navigate?: Navigate }): JSX.Element {
       navigate={navigate}
       class="flex shrink-0 items-center gap-2 rounded-md"
     >
-      {/* Seed's own site: see docs/start-a-product.md */}
-      <BrandMark Icon={IconSprout} name={PRODUCT_NAME} />
+      <BrandMark Icon={IconRingmaster} name={PRODUCT_NAME} />
     </Link>
   )
 }

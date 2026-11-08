@@ -2,18 +2,12 @@ import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { App, asset, setStaticFiles } from "@spy4x/preact-server"
 import { h } from "preact"
-import { handler as subscribe } from "./routes/[[lang]]/subscribe/index.ts"
-import { handler as subscriptionConfirm } from "./routes/[[lang]]/subscribe/confirm.ts"
-import { handler as unsubscribe } from "./routes/[[lang]]/unsubscribe.ts"
 import {
-  indexNowKeyMiddleware,
-  newsletterPageMiddleware,
   pageMiddleware,
   securityHeadersMiddleware,
   staticFilesMiddleware,
   UNVERSIONED_FILE_CACHE,
 } from "./middleware.ts"
-import { REPOSITORY_URL } from "./brand.ts"
 import type { MpaConfig } from "./config.ts"
 import type { State } from "./utils.ts"
 
@@ -41,16 +35,15 @@ function fakeApi(answer: (path: string, method: string) => Response) {
   return { calls, fetch: fetch as typeof globalThis.fetch }
 }
 
-function appWith(fetch: typeof globalThis.fetch, newsletter: () => boolean = () => true) {
+/** The page middleware around one page and one post that reaches the API. */
+function appWith(fetch: typeof globalThis.fetch) {
   return new App<State>()
-    .use(pageMiddleware(config, fetch, newsletter))
+    .use(pageMiddleware(config, fetch))
     .get("/page", (ctx) => ctx.html("<p>page</p>"))
-    .get("{/:lang}?/subscribe", subscribe.GET!)
-    .post("{/:lang}?/subscribe", subscribe.POST!)
-    .get("{/:lang}?/subscribe/confirm", subscriptionConfirm.GET!)
-    .post("{/:lang}?/subscribe/confirm", subscriptionConfirm.POST!)
-    .get("{/:lang}?/unsubscribe", unsubscribe.GET!)
-    .post("{/:lang}?/unsubscribe", unsubscribe.POST!)
+    .post("/act", async (ctx) => {
+      await ctx.state.api.call("POST", "/api/act")
+      return new Response(null, { status: 204 })
+    })
     .handler()
 }
 
@@ -76,16 +69,11 @@ function formPost(path: string, fields: Record<string, string>, headers = sameOr
 }
 
 describe("pageMiddleware", () => {
-  const subscription = { email: "ada@example.com", list: "news" }
-
-  it("refuses a subscription another site posts before the API hears of it", async () => {
-    const { calls, fetch } = fakeApi(() => Response.json({}, { status: 202 }))
+  it("refuses a post another site sends before the API hears of it", async () => {
+    const { calls, fetch } = fakeApi(() => Response.json({}))
 
     const response = await appWith(fetch)(
-      formPost("/subscribe", subscription, {
-        origin: "https://attacker.example",
-        "sec-fetch-site": "cross-site",
-      }),
+      formPost("/act", {}, { origin: "https://attacker.example", "sec-fetch-site": "cross-site" }),
       info,
     )
 
@@ -93,51 +81,25 @@ describe("pageMiddleware", () => {
     expect(calls).toEqual([])
   })
 
-  it("lets the site's own subscribe form through to the API", async () => {
-    const { calls, fetch } = fakeApi(() => Response.json({}, { status: 202 }))
+  it("lets the site's own post through to the API", async () => {
+    const { calls, fetch } = fakeApi(() => Response.json({}))
 
-    const response = await appWith(fetch)(formPost("/subscribe", subscription), info)
+    const response = await appWith(fetch)(formPost("/act", {}), info)
 
-    expect(response.status).not.toBe(403)
-    expect(calls.map((call) => call.path)).toEqual(["/api/subscribers"])
+    expect(response.status).toBe(204)
+    expect(calls.map((call) => call.path)).toEqual(["/api/act"])
   })
 
   it("lets a same-origin post under no-referrer through, whose origin is null", async () => {
-    const { calls, fetch } = fakeApi(() => Response.json({}, { status: 202 }))
+    const { calls, fetch } = fakeApi(() => Response.json({}))
 
     const response = await appWith(fetch)(
-      formPost("/subscribe", subscription, { origin: "null", "sec-fetch-site": "same-origin" }),
+      formPost("/act", {}, { origin: "null", "sec-fetch-site": "same-origin" }),
       info,
     )
 
-    expect(response.status).not.toBe(403)
+    expect(response.status).toBe(204)
     expect(calls).toHaveLength(1)
-  })
-
-  it("answers a form over the size cap with 413 and never calls the API", async () => {
-    const { calls, fetch } = fakeApi(() => Response.json({}))
-
-    const response = await appWith(fetch)(
-      formPost("/subscribe", { email: "x".repeat(300 * 1024), list: "news" }),
-      info,
-    )
-
-    expect(response.status).toBe(413)
-    expect(calls).toEqual([])
-  })
-
-  it("answers 400 to a post whose body is not a form and never calls the API", async () => {
-    const { calls, fetch } = fakeApi(() => Response.json({}))
-    const request = new Request(`${config.webAppOrigin}/subscribe`, {
-      method: "POST",
-      headers: { ...sameOrigin, "content-type": "application/json" },
-      body: JSON.stringify({ email: "ada@example.com", list: "news" }),
-    })
-
-    const response = await appWith(fetch)(request, info)
-
-    expect(response.status).toBe(400)
-    expect(calls).toEqual([])
   })
 
   it("lets a browser keep a page but revalidate it before showing it again", async () => {
@@ -155,13 +117,12 @@ describe("securityHeadersMiddleware", () => {
     const { fetch } = fakeApi(() => Response.json({}))
     return new App<State>()
       .use(await securityHeadersMiddleware(appConfig))
-      .use(pageMiddleware(appConfig, fetch, () => true))
+      .use(pageMiddleware(appConfig, fetch))
       .get("/page", (ctx) => ctx.html("<p>page</p>"))
       .get("/rendered", (ctx) => ctx.render(h("p", null, "page")))
       .get("/broken", () => {
         throw new Error("a route failed")
       })
-      .post("{/:lang}?/subscribe", subscribe.POST!)
       .handler()
   }
 
@@ -178,22 +139,6 @@ describe("securityHeadersMiddleware", () => {
       "max-age=15552000; includeSubDomains",
     )
   }
-
-  it("allows https: images on a blog post's page in every language, and nowhere else (#416)", async () => {
-    const app = await securedApp()
-    const imgSrc = async (path: string) => {
-      const response = await app(new Request(`${config.webAppOrigin}${path}`), info)
-      await response.body?.cancel()
-      return response.headers.get("content-security-policy")?.match(/img-src [^;]*/)?.[0]
-    }
-
-    for (const path of ["/blog/a-post", "/de/blog/a-post"]) {
-      expect(await imgSrc(path)).toBe("img-src 'self' data: https:")
-    }
-    for (const path of ["/", "/page", "/blog", "/de/blog", "/pricing", "/blogs/a-post"]) {
-      expect(await imgSrc(path)).toBe("img-src 'self' data:")
-    }
-  })
 
   it("sends the policy, nosniff, no-referrer, the frame ban and HSTS with a page", async () => {
     const response = await (await securedApp())(new Request(`${config.webAppOrigin}/page`), info)
@@ -247,10 +192,7 @@ describe("securityHeadersMiddleware", () => {
 
   it("sends them with the refusal of a post from another site", async () => {
     const response = await (await securedApp())(
-      formPost("/subscribe", { email: "ada@example.com", list: "news" }, {
-        origin: "https://attacker.example",
-        "sec-fetch-site": "cross-site",
-      }),
+      formPost("/page", {}, { origin: "https://attacker.example", "sec-fetch-site": "cross-site" }),
       info,
     )
 
@@ -258,7 +200,7 @@ describe("securityHeadersMiddleware", () => {
     expectSecurityHeaders(response)
   })
 
-  it("lets a form on a website with its own domain redirect to the SPA, and nowhere else", async () => {
+  it("keeps every source to its own origin on a website with its own domain", async () => {
     const website = { ...config, webAppOrigin: "https://www.example.com" }
 
     const response = await (await securedApp(website))(
@@ -266,9 +208,7 @@ describe("securityHeadersMiddleware", () => {
       info,
     )
 
-    expect(response.headers.get("content-security-policy")).toBe(
-      policy.replace("form-action 'self'", "form-action 'self' https://app.example.com"),
-    )
+    expect(response.headers.get("content-security-policy")).toBe(policy)
   })
 
   it("allows the Umami origin to load its tracker and take its events, and nothing more", async () => {
@@ -287,319 +227,6 @@ describe("securityHeadersMiddleware", () => {
   })
 })
 
-describe("the subscription pages", () => {
-  /**
-   * A fake API that answers every call with `answer(url)`. Records each call's full URL, query
-   * included, and its body.
-   */
-  function subscribersApi(answer: (url: URL) => Response) {
-    const calls: { method: string; url: string; body: unknown }[] = []
-    const fetch = async (input: string | URL | Request, init?: RequestInit) => {
-      const request = new Request(input, init)
-      const url = new URL(request.url)
-      const text = await request.text()
-      calls.push({
-        method: request.method,
-        url: url.pathname + url.search,
-        body: text ? JSON.parse(text) : null,
-      })
-      return answer(url)
-    }
-    const apiCalls = () => calls
-    return { apiCalls, fetch: fetch as typeof globalThis.fetch }
-  }
-  const token = { list: "news", token: "token-from-the-link" }
-  const tokenQuery = new URLSearchParams(token).toString()
-
-  it("asks the API for a confirm link with the address and the list, then redirects to a page that says it is on its way", async () => {
-    const { apiCalls, fetch } = subscribersApi(() => Response.json({}, { status: 202 }))
-    const app = appWith(fetch)
-
-    const response = await app(
-      formPost("/subscribe", { email: "ada@example.com", list: "news" }),
-      info,
-    )
-
-    expect(apiCalls()).toEqual([
-      { method: "POST", url: "/api/subscribers", body: { email: "ada@example.com", list: "news" } },
-    ])
-    // A reload of the page the browser lands on is a GET: it asks the API for nothing.
-    expect(response.status).toBe(303)
-    expect(response.headers.get("location")).toBe("/subscribe?state=sent")
-    const landed = await app(new Request(`${config.webAppOrigin}/subscribe?state=sent`), info)
-    expect(landed.status).toBe(200)
-    expect(await landed.text()).toContain("Check your inbox")
-    expect(apiCalls()).toHaveLength(1)
-  })
-
-  it("names the page's language in the subscribe form and forwards it to the API, so the mails use it (#527)", async () => {
-    const { apiCalls, fetch } = subscribersApi(() => Response.json({}, { status: 202 }))
-    const app = appWith(fetch)
-
-    const page = await (await app(new Request(`${config.webAppOrigin}/de/subscribe`), info)).text()
-    expect(page).toMatch(/<input[^>]*name="language"[^>]*value="de"/)
-    await app(
-      formPost("/de/subscribe", { email: "ada@example.com", list: "news", language: "de" }),
-      info,
-    )
-
-    expect(apiCalls()).toEqual([{
-      method: "POST",
-      url: "/api/subscribers",
-      body: { email: "ada@example.com", list: "news", language: "de" },
-    }])
-  })
-
-  const refusals: { status: number; code: string; error: string; retryAfter: string | null }[] = [
-    { status: 400, code: "bad_request", error: "Enter a valid e-mail address", retryAfter: null },
-    { status: 429, code: "rate_limited", error: "Too many requests", retryAfter: "30" },
-    { status: 503, code: "internal", error: "Mail subscriptions are off", retryAfter: null },
-  ]
-  for (const refusal of refusals) {
-    it(`shows a subscription the API refuses with ${refusal.status} as refused: its status, its message and the address still in the form`, async () => {
-      const { fetch } = subscribersApi(() =>
-        Response.json({ error: { code: refusal.code, message: refusal.error } }, {
-          status: refusal.status,
-          headers: refusal.retryAfter === null ? {} : { "retry-after": refusal.retryAfter },
-        })
-      )
-
-      const response = await appWith(fetch)(
-        formPost("/subscribe", { email: "ada@example.com", list: "news" }),
-        info,
-      )
-
-      expect(response.status).toBe(refusal.status)
-      expect(response.headers.get("location")).toBeNull()
-      expect(response.headers.get("retry-after")).toBe(refusal.retryAfter)
-      const page = await response.text()
-      expect(page).toContain(refusal.error)
-      expect(page).toContain(`value="ada@example.com"`)
-      expect(page).not.toContain("Check your inbox")
-    })
-  }
-
-  it("shows the address a confirm link holds, sends no Referer and keeps the page out of caches", async () => {
-    const { apiCalls, fetch } = subscribersApi(() =>
-      Response.json({ state: "confirm", email: "ada@example.com" })
-    )
-
-    const response = await appWith(fetch)(
-      new Request(`${config.webAppOrigin}/subscribe/confirm?${tokenQuery}`),
-      info,
-    )
-
-    expect(apiCalls()).toEqual([
-      { method: "GET", url: `/api/subscribers/confirm?${tokenQuery}`, body: null },
-    ])
-    expect(response.status).toBe(200)
-    expect(response.headers.get("referrer-policy")).toBe("no-referrer")
-    expect(response.headers.get("cache-control")).toBe("no-store")
-    const page = await response.text()
-    expect(page).toContain("ada@example.com")
-    expect(page).toContain(`name="token" value="token-from-the-link"`)
-  })
-
-  it("confirms with the link's list and token, then redirects to the page without the token", async () => {
-    const { apiCalls, fetch } = subscribersApi(() => Response.json({ state: "done" }))
-
-    const response = await appWith(fetch)(formPost("/subscribe/confirm", token), info)
-
-    expect(apiCalls()).toEqual([{ method: "POST", url: "/api/subscribers/confirm", body: token }])
-    expect(response.status).toBe(303)
-    expect(response.headers.get("location")).toBe("/subscribe/confirm?state=done")
-  })
-
-  it("confirms with the language of the confirm page, so the welcome mail uses it (#527)", async () => {
-    const { apiCalls, fetch } = subscribersApi(() => Response.json({ state: "done" }))
-
-    await appWith(fetch)(formPost("/es/subscribe/confirm", { ...token, language: "es" }), info)
-
-    expect(apiCalls()).toEqual([{
-      method: "POST",
-      url: "/api/subscribers/confirm",
-      body: { ...token, language: "es" },
-    }])
-  })
-
-  it("shows an expired confirm link with the API's status and offers a new one", async () => {
-    const { fetch } = subscribersApi(() =>
-      Response.json(
-        { error: { code: "bad_request", message: "This link has expired.", reason: "expired" } },
-        { status: 400 },
-      )
-    )
-
-    const response = await appWith(fetch)(formPost("/subscribe/confirm", token), info)
-
-    expect(response.status).toBe(400)
-    expect(await response.text()).toContain("This link has expired")
-  })
-
-  it("shows whom an unsubscribe link names, sends no Referer and keeps the page out of caches", async () => {
-    const { apiCalls, fetch } = subscribersApi(() =>
-      Response.json({ state: "confirm", email: "ada@example.com" })
-    )
-
-    const response = await appWith(fetch)(
-      new Request(`${config.webAppOrigin}/unsubscribe?${tokenQuery}`),
-      info,
-    )
-
-    expect(apiCalls()).toEqual([
-      { method: "GET", url: `/api/subscribers/unsubscribe/preview?${tokenQuery}`, body: null },
-    ])
-    expect(response.status).toBe(200)
-    expect(response.headers.get("referrer-policy")).toBe("no-referrer")
-    expect(response.headers.get("cache-control")).toBe("no-store")
-    expect(await response.text()).toContain("ada@example.com")
-  })
-
-  it("unsubscribes with the token in the API call's query, then redirects without the token", async () => {
-    const { apiCalls, fetch } = subscribersApi(() => Response.json({ state: "done" }))
-
-    const response = await appWith(fetch)(formPost("/unsubscribe", token), info)
-
-    expect(apiCalls()).toEqual([
-      { method: "POST", url: `/api/subscribers/unsubscribe?${tokenQuery}`, body: null },
-    ])
-    expect(response.status).toBe(303)
-    expect(response.headers.get("location")).toBe("/unsubscribe?state=done")
-  })
-
-  it("keeps the page's language prefix in the address each finished step redirects to", async () => {
-    const { fetch } = subscribersApi(() => Response.json({ state: "done" }, { status: 202 }))
-    const app = appWith(fetch)
-    const steps = [
-      [
-        formPost("/de/subscribe", { email: "ada@example.com", list: "news" }),
-        "/de/subscribe?state=sent",
-      ],
-      [formPost("/ar/subscribe/confirm", token), "/ar/subscribe/confirm?state=done"],
-      [formPost("/pt-BR/unsubscribe", token), "/pt-BR/unsubscribe?state=done"],
-    ] as const
-
-    for (const [request, location] of steps) {
-      const response = await app(request, info)
-      expect(response.status, request.url).toBe(303)
-      expect(response.headers.get("location"), request.url).toBe(location)
-    }
-  })
-
-  it("passes the API's 429 and Retry-After on when unsubscribes come too fast", async () => {
-    const { fetch } = subscribersApi(() =>
-      Response.json(
-        { error: { code: "rate_limited", message: "Too many tries.", reason: "limited" } },
-        { status: 429, headers: { "retry-after": "30" } },
-      )
-    )
-
-    const response = await appWith(fetch)(formPost("/unsubscribe", token), info)
-
-    expect(response.status).toBe(429)
-    expect(response.headers.get("retry-after")).toBe("30")
-    expect(await response.text()).toContain("Couldn't unsubscribe")
-  })
-})
-
-describe("the subscription pages without an API behind them", () => {
-  const token = { list: "news", token: "token-from-the-link" }
-  const tokenQuery = new URLSearchParams(token).toString()
-  /** What Deno's `fetch` rejects with when nothing listens: the message names the full address. */
-  const unreachable = ((input: string | URL | Request) =>
-    Promise.reject(
-      new TypeError(`error sending request for url (${new Request(input).url})`),
-    )) as typeof globalThis.fetch
-
-  const requests: [string, () => Request][] = [
-    [
-      "a subscribe request",
-      () => formPost("/subscribe", { email: "ada@example.com", list: "news" }),
-    ],
-    ["a confirm link", () => new Request(`${config.webAppOrigin}/subscribe/confirm?${tokenQuery}`)],
-    ["a confirm", () => formPost("/subscribe/confirm", token)],
-    ["an unsubscribe link", () => new Request(`${config.webAppOrigin}/unsubscribe?${tokenQuery}`)],
-    ["an unsubscribe", () => formPost("/unsubscribe", token)],
-  ]
-  for (const [name, request] of requests) {
-    it(`answers ${name} with the page's own error inside the site's frame, and logs neither the token nor the address`, async () => {
-      let response = new Response()
-      const logged = await errorLog(async () => {
-        response = await appWith(unreachable)(request(), info)
-      })
-
-      expect(response.status).toBe(502)
-      expect(response.headers.get("content-type")).toContain("text/html")
-      const page = await response.text()
-      expect(page).toContain(`data-e2e="site-brand"`)
-      expect(page).toMatch(/Couldn't (send the link|confirm your subscription|unsubscribe you)/)
-      expect(logged).toHaveLength(1)
-      expect(logged[0]).toMatch(
-        /^API call failed: (GET|POST) \/api\/subscribers[a-z/]* \(TypeError\)$/,
-      )
-      expect(logged.join()).not.toContain("token-from-the-link")
-      expect(logged.join()).not.toContain("ada@example.com")
-    })
-  }
-})
-
-describe("the subscription pages while subscriptions are off", () => {
-  const token = { list: "news", token: "token-from-the-link" }
-  const tokenQuery = new URLSearchParams(token).toString()
-  const off = () => false
-
-  const requests: [string, () => Request][] = [
-    ["the subscribe page", () => new Request(`${config.webAppOrigin}/subscribe`)],
-    [
-      "a subscribe request",
-      () => formPost("/subscribe", { email: "ada@example.com", list: "news" }),
-    ],
-    ["a confirm link", () => new Request(`${config.webAppOrigin}/subscribe/confirm?${tokenQuery}`)],
-    ["a confirm", () => formPost("/subscribe/confirm", token)],
-    ["an unsubscribe link", () => new Request(`${config.webAppOrigin}/unsubscribe?${tokenQuery}`)],
-    ["an unsubscribe", () => formPost("/unsubscribe", token)],
-  ]
-  for (const [name, request] of requests) {
-    it(`answers ${name} with a heading, a notice that the newsletter is off, a next step, no form, and no call to the API`, async () => {
-      const { calls, fetch } = fakeApi(() => Response.json({ error: "off" }, { status: 503 }))
-
-      const response = await appWith(fetch, off)(request(), info)
-
-      expect(response.status).toBe(503)
-      const page = await response.text()
-      expect(page).toContain("The newsletter is off")
-      expect(page).toMatch(/<h1\b[^>]*>The Seed newsletter<\/h1>/)
-      expect(page.match(/<a [^>]*data-e2e="newsletter-off-releases"[^>]*>/)?.[0]).toContain(
-        `href="${REPOSITORY_URL}/releases"`,
-      )
-      expect(page).toContain(`data-e2e="site-brand"`)
-      expect(page).not.toContain("<form")
-      expect(page).not.toContain("Try again in a minute")
-      expect(calls).toEqual([])
-    })
-  }
-
-  it("takes the API's word that subscriptions are off before the first page, wired as the website starts", async () => {
-    const asked: string[] = []
-    const api = ((input: string | URL | Request) => {
-      asked.push(new URL(new Request(input).url).pathname)
-      return Promise.resolve(Response.json({ enabled: false }))
-    }) as typeof globalThis.fetch
-
-    const handler = new App<State>()
-      .use(await newsletterPageMiddleware(config, api))
-      .get("{/:lang}?/subscribe", subscribe.GET!)
-      .handler()
-    const response = await handler(new Request(`${config.webAppOrigin}/subscribe`), info)
-
-    expect(response.status).toBe(503)
-    const page = await response.text()
-    expect(page).toContain("The newsletter is off")
-    expect(page).not.toContain("<form")
-    expect(asked).toEqual(["/api/subscribers"])
-  })
-})
-
 describe("an MPA on its own domain", () => {
   const ownDomain = { ...config, webAppOrigin: "https://www.example.com" }
 
@@ -611,9 +238,9 @@ describe("an MPA on its own domain", () => {
       return Promise.resolve(Response.json({}))
     }
     const handler = new App<State>()
-      .use(pageMiddleware(ownDomain, fetch as typeof globalThis.fetch, () => true))
+      .use(pageMiddleware(ownDomain, fetch as typeof globalThis.fetch))
       .post("/act", async (ctx) => {
-        await ctx.state.api.call("POST", "/api/subscribers")
+        await ctx.state.api.call("POST", "/api/act")
         return new Response(null, { status: 204 })
       })
       .handler()
@@ -639,19 +266,6 @@ describe("an MPA on its own domain", () => {
 
     expect(response.status).toBe(403)
     expect(seen).toEqual([])
-  })
-
-  it(`links "Try the demo" to the app's /try at DOMAIN, not to the website's own host`, async () => {
-    const response = await new App<State>()
-      .use(pageMiddleware(ownDomain, fakeApi(() => Response.json({})).fetch, () => true))
-      .get("{/:lang}?/subscribe", subscribe.GET!)
-      .handler()(new Request(`${ownDomain.webAppOrigin}/subscribe`), info)
-
-    const page = await response.text()
-    expect(page).toMatch(
-      new RegExp(`<a [^>]*href="${ownDomain.apiOrigin}/try"[^>]*>Try the demo</a>`),
-    )
-    expect(page).not.toContain(`href="${ownDomain.webAppOrigin}/try"`)
   })
 
   it("passes an origin of null on unchanged for the API to judge", async () => {
@@ -703,36 +317,5 @@ describe("staticFilesMiddleware", () => {
     expect(response.status).toBe(200)
     expect(response.headers.get("cache-control")).toBe(UNVERSIONED_FILE_CACHE)
     expect(UNVERSIONED_FILE_CACHE).toBe("public, max-age=3600")
-  })
-})
-
-describe("indexNowKeyMiddleware", () => {
-  const KEY = "0123abcd-ef45"
-  function keyApp(indexNowKey?: string) {
-    return new App<State>()
-      .use(indexNowKeyMiddleware({ indexNowKey }))
-      .get("/*", () => new Response("not found", { status: 404 }))
-      .handler()
-  }
-
-  it("serves the key as plain text at /<key>.txt, as IndexNow asks", async () => {
-    const response = await keyApp(KEY)(new Request(`${config.webAppOrigin}/${KEY}.txt`), info)
-
-    expect(response.status).toBe(200)
-    expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8")
-    expect(await response.text()).toBe(KEY)
-  })
-
-  it("serves no key file without a key, and nothing at any other address", async () => {
-    for (
-      const [app, path] of [[keyApp(), `/${KEY}.txt`], [keyApp(), "/undefined.txt"], [
-        keyApp(KEY),
-        "/other.txt",
-      ]] as const
-    ) {
-      const response = await app(new Request(`${config.webAppOrigin}${path}`), info)
-      expect(response.status, path).toBe(404)
-      await response.body?.cancel()
-    }
   })
 })

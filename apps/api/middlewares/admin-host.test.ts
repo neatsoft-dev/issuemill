@@ -130,11 +130,10 @@ describe("admin host gate without the SPA", () => {
 
   it("keeps the website's routes on the web app's host", async () => {
     const app = buildSpaOffApp()
-    for (const path of ["/api/health", "/api/blog", "/api/contact-links", "/api/subscribers"]) {
+    for (const path of ["/api/health", "/api/contact-links"]) {
       expect({ path, status: await statusOf(app, `http://app.example.com${path}`) })
         .toEqual({ path, status: 200 })
     }
-    expect(await statusOf(app, "http://app.example.com/api/authors")).toBe(200)
   })
 
   it("leaves the account routes open with the SPA on, as before", async () => {

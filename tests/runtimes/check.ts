@@ -4,8 +4,7 @@
  *
  * - `api <api origin> <app origin>`: `/api/health` answers 200, a guest account starts, and a
  *   WebSocket opens at `/api/ws` with the guest's session, as the SPA opens it.
- * - `website <origin>`: the home page renders, its stylesheet is served, and a video answers a
- *   byte range with 206, which Safari needs to play it.
+ * - `website <origin>`: the home page renders and its stylesheet is served.
  *
  * Exits with 1 and the reason on the first check that fails.
  */
@@ -60,7 +59,7 @@ async function checkApi(api: string, app: string): Promise<void> {
   socket.close()
 }
 
-/** The home page renders with its stylesheet, and a video answers a byte range. */
+/** The home page renders with its stylesheet. */
 async function checkWebsite(origin: string): Promise<void> {
   const home = await fetch(`${origin}/`)
   const html = await home.text()
@@ -71,13 +70,6 @@ async function checkWebsite(origin: string): Promise<void> {
   const css = await fetch(new URL(stylesheet, origin))
   await css.body?.cancel()
   expect(css.status === 200, `GET ${stylesheet} answered ${css.status}`)
-
-  const video = await fetch(`${origin}/video/demo.mp4`, { headers: { range: `bytes=0-99` } })
-  const bytes = await video.arrayBuffer()
-  expect(
-    video.status === 206 && bytes.byteLength === 100,
-    `GET /video/demo.mp4 with a range answered ${video.status} with ${bytes.byteLength} bytes`,
-  )
 }
 
 const [kind, ...origins] = Deno.args

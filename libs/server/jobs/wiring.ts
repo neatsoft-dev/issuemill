@@ -12,7 +12,6 @@ import { SeatSyncPublisher } from "../billing/seat-sync.ts"
 import { GroupChangeNotifier } from "../groups/group-change-notify.ts"
 import type { StarterDataPlan } from "./starter-data.ts"
 import type { PasswordResetMailDeps } from "./password-reset-mail.ts"
-import type { SubscribersSetup } from "../subscribers/subscribers.ts"
 import { JOB_RETRY } from "./job-failures.ts"
 import { JOB_AGGREGATE, JOB_AGGREGATE_ID, LEGACY_JOB_AGGREGATE_ID } from "./jobs.ts"
 import { type JobDefinition, type JobDeps, JOBS } from "./registry.ts"
@@ -41,19 +40,11 @@ import type { ServerFiles } from "../files/files.ts"
  * cleanup step that throws stops no other step, and a cleanup that is given up still writes the
  * next night's run.
  *
- * With `subscribers`, the subscriber jobs sign and mail confirm links, welcomes and issues. Without
- * it, they drop what they find.
- *
  * `jobs` is {@link JOBS} unless a test passes its own list. `files` is where the data export jobs
  * keep the person's file; without it they fail and are retried (docs/data-export.md). With
  * `telegram`, a notification also goes to the person's linked Telegram chat; without it,
  * those jobs send nothing. `imageScratch` is where image processing writes its files;
- * without it, those jobs fail and are retried. With `indexNow`, the `blog.indexnow` job tells
- * IndexNow that a post's addresses changed; without it, that job sends nothing. With
- * `crosspost`, a live post is cross-posted to Dev.to once; without it, it is skipped.
- * `fetcher` is how `blog.publish` asks the website whether a post is live; tests pass a fake.
- * With `shareResults`, the hourly `blog.share-results` job reads each posted copy's numbers;
- * without it, that job reads nothing.
+ * without it, those jobs fail and are retried.
  *
  * @throws Error when two jobs share a kind: one handler would silently replace the other.
  */
@@ -61,7 +52,6 @@ export function createOutboxProcessor(
   sql: postgres.Sql,
   mail: Omit<PasswordResetMailDeps, "sql">,
   provider: BillingProvider | null = null,
-  subscribers: SubscribersSetup | null = null,
   graceDays = 0,
   trialRequiresCard = true,
   sampleData: StarterDataPlan["sampleData"] = null,
@@ -69,29 +59,18 @@ export function createOutboxProcessor(
   files: ServerFiles | null = null,
   telegram: JobDeps["telegram"] = null,
   imageScratch: JobDeps["imageScratch"] = null,
-  indexNow: JobDeps["indexNow"] = null,
-  crosspost: JobDeps["crosspost"] = null,
-  fetcher: JobDeps["fetch"] = globalThis.fetch,
-  shareResults: JobDeps["shareResults"] = null,
-  autoPost: JobDeps["autoPost"] = undefined,
 ): OutboxProcessor {
   const notifier = new GroupChangeNotifier(sql)
   const deps: JobDeps = {
     sql,
     mail,
     provider,
-    subscribers,
     graceDays,
     trialRequiresCard,
     sampleData,
     files,
     telegram,
     imageScratch,
-    indexNow,
-    crosspost,
-    shareResults,
-    autoPost,
-    fetch: fetcher,
   }
   const kinds = jobs.map((job) => job.kind)
   const twice = kinds.filter((kind, index) => kinds.indexOf(kind) !== index)

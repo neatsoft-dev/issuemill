@@ -10,68 +10,23 @@ import fr from "../../i18n/site/fr.ts"
 import ja from "../../i18n/site/ja.ts"
 import zhCn from "../../i18n/site/zh-CN.ts"
 
-/**
- * One page per language: its address, the English page's address (`x-default`), its
- * direction and its heading from the language's catalog.
- */
+/** The home page in each language: its address, its direction and its heading from the catalog. */
 const PAGES = [
-  {
-    language: `en`,
-    path: `/pricing`,
-    english: `/pricing`,
-    dir: `ltr`,
-    heading: en[`PricingHero.title`],
-  },
-  {
-    language: `ru`,
-    path: `/ru/features`,
-    english: `/features`,
-    dir: `ltr`,
-    heading: ru[`FeaturesHero.title`],
-  },
-  { language: `es`, path: `/es`, english: `/`, dir: `ltr`, heading: es[`HomeHero.title`] },
-  {
-    language: `de`,
-    path: `/de/pricing`,
-    english: `/pricing`,
-    dir: `ltr`,
-    heading: de[`PricingHero.title`],
-  },
-  {
-    language: `pt-BR`,
-    path: `/pt-BR/compare`,
-    english: `/compare`,
-    dir: `ltr`,
-    heading: ptBr[`Compare.heroTitle`],
-  },
-  {
-    language: `ar`,
-    path: `/ar/admin`,
-    english: `/admin`,
-    dir: `rtl`,
-    heading: ar[`AdminTour.heroTitle`],
-  },
-  { language: `fr`, path: `/fr`, english: `/`, dir: `ltr`, heading: fr[`HomeHero.title`] },
-  {
-    language: `ja`,
-    path: `/ja/pricing`,
-    english: `/pricing`,
-    dir: `ltr`,
-    heading: ja[`PricingHero.title`],
-  },
-  {
-    language: `zh-CN`,
-    path: `/zh-CN/features`,
-    english: `/features`,
-    dir: `ltr`,
-    heading: zhCn[`FeaturesHero.title`],
-  },
+  { language: `en`, path: `/`, dir: `ltr`, heading: en[`HomeHero.title`] },
+  { language: `ru`, path: `/ru`, dir: `ltr`, heading: ru[`HomeHero.title`] },
+  { language: `es`, path: `/es`, dir: `ltr`, heading: es[`HomeHero.title`] },
+  { language: `de`, path: `/de`, dir: `ltr`, heading: de[`HomeHero.title`] },
+  { language: `pt-BR`, path: `/pt-BR`, dir: `ltr`, heading: ptBr[`HomeHero.title`] },
+  { language: `ar`, path: `/ar`, dir: `rtl`, heading: ar[`HomeHero.title`] },
+  { language: `fr`, path: `/fr`, dir: `ltr`, heading: fr[`HomeHero.title`] },
+  { language: `ja`, path: `/ja`, dir: `ltr`, heading: ja[`HomeHero.title`] },
+  { language: `zh-CN`, path: `/zh-CN`, dir: `ltr`, heading: zhCn[`HomeHero.title`] },
 ] as const
 
 test.describe(`the website in every language, without JavaScript`, () => {
   test.use({ javaScriptEnabled: false })
 
-  for (const { language, path, english, dir, heading } of PAGES) {
+  for (const { language, path, dir, heading } of PAGES) {
     test(`${path} answers in ${language}, with its own canonical address and every alternate`, async ({ page }) => {
       const response = await page.goto(path)
 
@@ -84,51 +39,39 @@ test.describe(`the website in every language, without JavaScript`, () => {
       await expect(page.locator(`link[rel=alternate][hreflang]`)).toHaveCount(10)
       const fallback = await page.locator(`link[rel=alternate][hreflang=x-default]`)
         .getAttribute(`href`)
-      expect(new URL(fallback!).pathname).toBe(english)
+      expect(new URL(fallback!).pathname).toBe(`/`)
     })
   }
 
   test(`the footer's language picker opens the same page in another language`, async ({ page }) => {
-    await page.goto(`/ar/pricing`)
+    await page.goto(`/ar`)
     await page.locator(`[data-e2e=site-languages] a[hreflang=de]`).click()
 
-    await expect(page).toHaveURL(/\/de\/pricing$/)
-    await expect(page.getByRole(`heading`, { level: 1 })).toHaveText(de[`PricingHero.title`])
+    await expect(page).toHaveURL(/\/de$/)
+    await expect(page.getByRole(`heading`, { level: 1 })).toHaveText(de[`HomeHero.title`])
   })
 
   test(`the header's language menu opens the same page in another language`, async ({ page }) => {
-    await page.goto(`/pricing`)
+    await page.goto(`/`)
     const menu = page.locator(`[data-e2e=site-header-languages]`)
     await menu.locator(`summary`).click()
     await menu.locator(`a[hreflang=zh-CN]`).click()
 
-    await expect(page).toHaveURL(/\/zh-CN\/pricing$/)
-    await expect(page.getByRole(`heading`, { level: 1 })).toHaveText(zhCn[`PricingHero.title`])
+    await expect(page).toHaveURL(/\/zh-CN$/)
+    await expect(page.getByRole(`heading`, { level: 1 })).toHaveText(zhCn[`HomeHero.title`])
   })
 
-  test(`a legal page stays English at a translated address and says so`, async ({ page }) => {
-    await page.goto(`/de/terms`)
-
-    await expect(page.locator(`[data-e2e=english-only]`)).toHaveText(
-      de[`LegalPage.englishOnly`],
-    )
-    await expect(page.locator(`link[rel=alternate][hreflang]`)).toHaveCount(0)
-  })
-
-  test(`/en/pricing answers 301 to /pricing, and /xx/pricing answers 404`, async ({ request }) => {
-    const english = await request.get(`/en/pricing`, { maxRedirects: 0 })
+  test(`/en answers 301 to /, and /xx answers 404`, async ({ request }) => {
+    const english = await request.get(`/en`, { maxRedirects: 0 })
     expect(english.status()).toBe(301)
-    expect(english.headers()[`location`]).toBe(`/pricing`)
+    expect(english.headers()[`location`]).toBe(`/`)
 
-    expect((await request.get(`/xx/pricing`, { maxRedirects: 0 })).status()).toBe(404)
+    expect((await request.get(`/xx`, { maxRedirects: 0 })).status()).toBe(404)
   })
 
   test(`an address with a trailing slash answers 301 to the address without it`, async ({ request }) => {
     for (
-      const [path, target] of [[`/pricing/`, `/pricing`], [`/de/pricing/`, `/de/pricing`], [
-        `/de/`,
-        `/de`,
-      ]]
+      const [path, target] of [[`/de/`, `/de`], [`/zh-CN/`, `/zh-CN`]]
     ) {
       const answer = await request.get(path, { maxRedirects: 0 })
       expect(answer.status(), path).toBe(301)

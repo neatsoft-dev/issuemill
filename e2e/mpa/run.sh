@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Runs the MPA's browser tests (`e2e/mpa`) against a stack made here: migrates the database, starts
-# the API and the worker, builds and starts the MPA on its own host, puts the API and a stand-in for
-# the SPA behind the app's host (`e2e/mpa/proxy.ts`, `e2e/mpa/spa-shell.ts`) and runs Playwright.
-# The two hosts differ, as in production, so a mailed link that names the wrong one fails a test.
+# the API, builds and starts the MPA on its own host, puts the API and a stand-in for the SPA
+# behind the app's host (`e2e/mpa/proxy.ts`, `e2e/mpa/spa-shell.ts`) and runs Playwright. The two
+# hosts differ, as in production, so a link that names the wrong one fails a test.
 # CI runs this script (.woodpecker/ci.yml); run it the same way on a machine.
 #
 # Needs from the environment: a Postgres and a Valkey that are already running, as `DB_HOST`,
@@ -124,16 +124,6 @@ API_HOST=127.0.0.1 API_PORT="$API_PORT" deno run --allow-all apps/api/+main.ts \
   >"$SCRATCH/api.log" 2>&1 &
 PIDS+=($!)
 wait_for api "${PIDS[-1]}" "http://127.0.0.1:$API_PORT/api/health"
-
-# The worker sends the newsletter mails the subscribe spec reads back through /api/test/last-mail.
-deno run --allow-all apps/worker/+main.ts >"$SCRATCH/worker.log" 2>&1 &
-PIDS+=($!)
-for _ in $(seq 1 120); do
-  grep -q "Worker started" "$SCRATCH/worker.log" && break
-  kill -0 "${PIDS[-1]}" 2>/dev/null || { echo "worker stopped"; tail -n 40 "$SCRATCH/worker.log"; exit 1; }
-  sleep 0.5
-done
-grep -q "Worker started" "$SCRATCH/worker.log" || { echo "worker did not start within 60 s"; exit 1; }
 
 deno run --allow-net=127.0.0.1 --allow-env=SPA_PORT e2e/mpa/spa-shell.ts \
   >"$SCRATCH/spa-shell.log" 2>&1 &

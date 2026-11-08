@@ -2,20 +2,13 @@
 import deno from "@deno/vite-plugin"
 import tailwindcss from "@tailwindcss/vite"
 import { defineConfig } from "vite"
-import { fromFileUrl, relative, SEPARATOR } from "@std/path"
-import { walk } from "@std/fs/walk"
+import { fromFileUrl } from "@std/path"
 import {
   denoModuleIds,
   npmSpecifiers,
   preactThemeCss,
   requireComponentCss,
 } from "@spy4x/preact-theme/vite"
-import {
-  BROWSER_SUITE_FOLDER,
-  countBrowserSuites,
-  COUNTED_FOLDERS,
-  countTestFiles,
-} from "./repo-facts.ts"
 import { website } from "@spy4x/preact-server/vite"
 
 /**
@@ -29,47 +22,11 @@ const REQUIRED_SELECTORS = [
   ".focus\\:not-sr-only",
   ".sm\\:justify-end",
   ".sm\\:flex-wrap",
-  // Flips preact-icons' sideways arrows under dir="rtl"; rtl.test.ts checks the icons carry it.
+  // Flips preact-icons' sideways arrows under dir="rtl".
   ".\\[\\&\\:dir\\(rtl\\)\\]\\:\\[transform\\:scaleX\\(-1\\)\\]",
 ]
 
-/** Every file under the counted folders and the browser suites' folder, relative to the repository root (`repo-facts.ts`). */
-async function repositoryFiles(): Promise<string[]> {
-  const root = fromFileUrl(new URL("../../", import.meta.url))
-  const paths: string[] = []
-  for (const folder of [...COUNTED_FOLDERS, BROWSER_SUITE_FOLDER]) {
-    const entries = walk(`${root}${folder}`, {
-      includeDirs: false,
-      skip: [/node_modules/, /dist/],
-    })
-    for await (const entry of entries) {
-      paths.push(relative(root, entry.path).split(SEPARATOR).join("/"))
-    }
-  }
-  return paths
-}
-
-/**
- * What `deno task changelog` wrote (`changelog-write.ts`), as JSON text, or `null` when it has not
- * run: the changelog then shows its empty state and the docs no date.
- */
-async function changelogData(): Promise<string> {
-  try {
-    return await Deno.readTextFile(new URL(`./changelog.json`, import.meta.url))
-  } catch (error) {
-    if (error instanceof Deno.errors.NotFound) return `null`
-    throw error
-  }
-}
-
 export default defineConfig({
-  define: await repositoryFiles().then(async (files) => ({
-    // The site's proof numbers, counted from the files the build sees (`repo-facts.ts`).
-    __SEED_TEST_FILES__: JSON.stringify(countTestFiles(files)),
-    __SEED_BROWSER_SUITES__: JSON.stringify(countBrowserSuites(files)),
-    // The changelog and the docs' dates (`changelog.ts`).
-    __SEED_CHANGELOG__: await changelogData(),
-  })),
   plugins: [
     {
       name: "markdown-text",

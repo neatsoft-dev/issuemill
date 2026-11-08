@@ -1,9 +1,8 @@
 /**
- * The translator of the public website's words (the `site` namespace): the MPA's pages and
- * the newsletter screens it renders. Inside the website it is the page's, from the nearest
- * `I18nContext`. Without a provider, as in a test that renders one screen, it is the site's
- * English. Inside the SPA, whose catalogs leave the site's words out, a key the app's translator
- * does not know reads in the site's English too, so a newsletter screen there never shows a key.
+ * The translator of the public website's words (the `site` namespace): the MPA's pages. Inside
+ * the website it is the page's, from the nearest `I18nContext`. Without a provider, as in a test
+ * that renders one screen, it is the site's English. A key the page's translator does not know
+ * reads in the site's English too, so a page never shows a key.
  *
  * @module
  */
@@ -20,7 +19,7 @@ export function siteEnglishText(): Translator<string> {
   return siteEnglish
 }
 
-/** The translator of the website's pages and of the newsletter screens (the `site` namespace). */
+/** The translator of the website's pages (the `site` namespace). */
 export function useSiteText(): Translator<string> {
   const translator = useT()
   const english = siteEnglishText()
