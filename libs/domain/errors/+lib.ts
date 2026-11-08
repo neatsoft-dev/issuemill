@@ -16,12 +16,14 @@ import { REALTIME_ERROR_CODES, type RealtimeErrorCode } from "@spy4x/realtime"
 import { fieldErrorsSchema } from "@spy4x/validation"
 import type { ApiTokenErrorCode } from "@domain/api-tokens"
 import type { BillingErrorCode, PlanErrorCode } from "@domain/billing"
+import type { BlogErrorCode, BlogSharingErrorCode } from "@domain/blog"
 import type { CatalogErrorCode } from "@domain/catalog"
 import type { ContactLinkErrorCode } from "@domain/contact-links"
 import type { GroupErrorCode, InvitationErrorCode } from "@domain/groups"
 import type { AccessErrorCode, GUEST_REFUSAL_CODE, PictureErrorCode } from "@domain/identity"
 import type { AttachmentErrorCode, NoteErrorCode } from "@domain/notes"
 import type { NotificationErrorCode } from "@domain/notifications"
+import type { SubscriberTokenRefusal } from "@domain/subscribers"
 import type { TagErrorCode } from "@domain/tags"
 
 /** The closed list of error codes, the same on every transport. */
@@ -66,6 +68,8 @@ export type ErrorReason =
   | typeof GUEST_REFUSAL_CODE
   | ApiTokenErrorCode
   | BillingErrorCode
+  | BlogErrorCode
+  | BlogSharingErrorCode
   | CatalogErrorCode
   | ContactLinkErrorCode
   | GroupErrorCode
@@ -75,6 +79,7 @@ export type ErrorReason =
   | NotificationErrorCode
   | PictureErrorCode
   | PlanErrorCode
+  | SubscriberTokenRefusal
   | TagErrorCode
 
 /** The arktype type of every error body the API sends. Nothing else may ride in it. */

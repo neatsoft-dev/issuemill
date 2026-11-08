@@ -18,7 +18,7 @@ import {
   AdminBillingClaimOutcome,
   type AdminBillingRecord,
 } from "@server/billing/admin-billing.ts"
-import { readSiteUrl } from "@api/services/site-url.ts"
+import { readSiteUrl } from "@server/subscribers/subscribers.ts"
 import type { APIContext } from "../../_types.ts"
 import { buildAuthData } from "../../_testing/fake-auth.ts"
 import {

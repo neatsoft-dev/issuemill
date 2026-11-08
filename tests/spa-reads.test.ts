@@ -16,6 +16,11 @@ const SPA_SOURCE = "apps/spa/src/"
 const LIBRARY = "@spy4x/platform/api"
 /** The two files that are the one way: the wrapper, and the bound request it sends every call through. */
 const THE_ONE_WAY = ["apps/spa/src/state/api.ts", "apps/spa/src/state/realtime-call.ts"]
+/**
+ * Files that may call the browser's `fetch`: the newsletter's routes are public and have no
+ * session, so there is no user to name.
+ */
+const PUBLIC_REQUESTS = ["apps/spa/src/state/subscribers.ts"]
 
 /** Whether `source` imports a value, not only types, from the library's REST module. */
 function importsTheLibraryFunction(source: string): boolean {
@@ -78,7 +83,7 @@ Deno.test("no SPA file reads or writes with the browser's fetch", async () => {
     for (const call of browserFetchCalls(source)) {
       // `fetch()` with no arguments is a method of a store's own port, not the browser's.
       if (call.trim() === "") continue
-      callers.push(file)
+      if (!PUBLIC_REQUESTS.includes(file)) callers.push(file)
     }
   }
   expect(callers).toEqual([])

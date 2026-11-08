@@ -45,6 +45,7 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   panel; off unless a product turns it on.
 - [Website analytics](analytics.md): count the public website's visits and clicks in a
   self-hosted Umami.
+- [The blog](blog.md): write, schedule and publish posts in the admin app.
 - [The public demo](demo.md): the demo server, its sample data and nightly wipe, and what a
   database change updates.
 - [Background jobs](jobs.md): add a job, queue a run, repeat it, and what happens when it fails.

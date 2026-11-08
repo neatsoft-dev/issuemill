@@ -93,9 +93,9 @@ const ROUTES: { method: string; path: string; body?: unknown }[] = [
 ]
 
 describe(`operator area: contact-link routes`, () => {
-  it(`is in the registry after the billing, so the API mounts it in the rail's order`, () => {
+  it(`is in the registry after the blog, so the API mounts it in the rail's order`, () => {
     const ids = ADMIN_API_MODULES.map((module) => module.id)
-    expect(ids.indexOf(`contact-links`)).toBe(ids.indexOf(`billing`) + 1)
+    expect(ids.indexOf(`contact-links`)).toBe(ids.indexOf(`blog`) + 1)
   })
 
   for (const route of ROUTES) {

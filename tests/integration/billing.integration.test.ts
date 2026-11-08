@@ -1239,6 +1239,7 @@ Deno.test("billing notices reach the owner through the worker's queue", async (t
             log: (line) => logged.push(line),
           },
           null,
+          null,
           7,
         )
 
@@ -1299,6 +1300,7 @@ Deno.test("billing notices reach the owner through the worker's queue", async (t
             log: () => {},
           },
           null,
+          null,
           0,
           false,
         )
@@ -1339,6 +1341,7 @@ Deno.test("billing notices reach the owner through the worker's queue", async (t
             brand: { webAppUrl: "http://app.localhost" },
             log: () => {},
           },
+          null,
           null,
           7,
         )

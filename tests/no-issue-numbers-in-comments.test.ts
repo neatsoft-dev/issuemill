@@ -82,8 +82,8 @@ Deno.test(`no comment under apps, libs or e2e cites an issue number`, async () =
       found.push(...citationsIn(path, await Deno.readTextFile(`${ROOT}${path}`)))
     }
   }
-  // A wrong root or a too-greedy skip must not pass by reading nothing: over 1,000 sources today.
-  expect(parsed).toBeGreaterThan(1000)
+  // A wrong root or a too-greedy skip must not pass by reading nothing: over 1,100 sources today.
+  expect(parsed).toBeGreaterThan(1100)
   expect(found).toEqual([])
 })
 

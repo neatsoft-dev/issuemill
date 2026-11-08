@@ -122,4 +122,20 @@ export default {
     "Das Abo von „{group}“ für {plan} wurde gekündigt und endet am <strong>{date}</strong>. Danach wechselt die Gruppe in den kostenlosen Tarif.",
   "BillingNoticeMail.planNext":
     "Doch anders überlegt? Verlängere es bis dahin auf der Seite der Gruppe.",
+  "SubscriberConfirmMail.subject": "Bestätige dein Abo des Newsletters von {host}",
+  "SubscriberConfirmMail.asked":
+    "Jemand hat diese E-Mail-Adresse für Neuigkeiten von {host} angemeldet.",
+  "SubscriberConfirmMail.within":
+    "Bestätige innerhalb von drei Tagen, damit du die Neuigkeiten bekommst.",
+  "SubscriberConfirmMail.button": "Bestätigen",
+  "SubscriberConfirmMail.ignore":
+    "Warst du das nicht? Dann ignoriere diese E-Mail einfach. Wir schicken dir nichts.",
+  "SubscriberWelcomeMail.subject": "Du hast den Newsletter von {host} abonniert",
+  "SubscriberWelcomeMail.subscribed": "Ab jetzt bekommst du Neuigkeiten von {host}.",
+  "SubscriberWelcomeMail.reason":
+    "Du bekommst diese E-Mail, weil du den Newsletter von {host} abonniert hast.",
+  "SubscriberWelcomeMail.unsubscribe": "Abbestellen",
+  "SubscriberIssue.reason":
+    "Du bekommst diese E-Mail, weil du den Newsletter von {host} abonniert hast.",
+  "SubscriberIssue.readPost": "Beitrag lesen",
 } satisfies Catalog

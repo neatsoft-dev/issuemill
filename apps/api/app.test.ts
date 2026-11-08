@@ -246,13 +246,13 @@ describe("the API's app", () => {
     })
     app.post("/auth/password/sign-up", (c) => c.json({ success: true }))
     app.post("/auth/password/check", (c) => c.json({ success: true }))
-    app.get("/contact-links", (c) => c.json({ links: [] }))
+    app.get("/blog", (c) => c.json({ posts: [] }))
     const status = async (url: string) => (await app.request(url, { method: "POST" })).status
 
     expect(await status("http://local/api/auth/password/sign-up")).toBe(404)
     expect(await status("http://admin.local/api/auth/password/sign-up")).toBe(404)
     expect(await status("http://local/api/auth/password/check")).toBe(404)
     expect(await status("http://admin.local/api/auth/password/check")).toBe(200)
-    expect((await app.request("http://local/api/contact-links")).status).toBe(200)
+    expect((await app.request("http://local/api/blog")).status).toBe(200)
   })
 })

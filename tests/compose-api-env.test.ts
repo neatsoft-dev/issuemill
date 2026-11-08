@@ -4,7 +4,8 @@
  * and have no `env_file`, so a variable a process reads reaches its container only when it is
  * listed there. This holds the billing variables (`docs/billing.md`, "Settings") to both lists:
  * the worker reads the same billing setup to change a per-member subscription's quantity. Only the
- * API verifies webhooks, so only the API container receives the webhook signing secret.
+ * API verifies webhooks, so only the API container receives the webhook signing secret. Both
+ * receive the subscriber secrets: the worker signs the links the API checks.
  */
 
 import { expect } from "@std/expect"
@@ -51,11 +52,30 @@ Deno.test("the worker reads the billing setup without webhooks", async () => {
   expect(worker).toMatch(/webhooks: false,/)
 })
 
-// Without it the catalog's tracking links stay off: they need the website's address
-// (`libs/server/catalog/tracking.ts`).
-Deno.test("the api container receives the website's host", async () => {
-  expect(await environmentOf("api")).toContain("MPA_DOMAIN")
-})
+for (const service of ["api", "worker"]) {
+  Deno.test(`the ${service} container receives both subscriber secrets`, async () => {
+    const names = await environmentOf(service)
+
+    expect(names).toContain("SUBSCRIBERS_SECRET")
+    expect(names).toContain("SUBSCRIBERS_PREVIOUS_SECRETS")
+  })
+}
+
+// Without it both would build the mailed newsletter links on the SPA's host, where the confirm
+// and unsubscribe pages need JavaScript.
+for (const service of ["api", "worker"]) {
+  Deno.test(`the ${service} container receives the website's host`, async () => {
+    expect(await environmentOf(service)).toContain("MPA_DOMAIN")
+  })
+}
+
+// Without it the worker would never ping IndexNow, or the website would serve no key file for the
+// engines to check the pings against (docs/blog.md).
+for (const service of ["worker", "mpa"]) {
+  Deno.test(`the ${service} container receives the IndexNow key`, async () => {
+    expect(await environmentOf(service)).toContain("INDEXNOW_KEY")
+  })
+}
 
 Deno.test("the api container receives the error tracker's DSN", async () => {
   expect(await environmentOf("api")).toContain("ERROR_REPORT_DSN")

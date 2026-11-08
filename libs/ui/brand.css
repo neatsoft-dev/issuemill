@@ -104,9 +104,20 @@
 /* Ringmaster's one hue, teal at 200° (#156165), in every app: clear of the status hues and at
    least 30° from the owner's other apps (Seed 305°, Financy 262°). Its chroma is the most sRGB holds
    at that lightness, and a white label reads at 7:1 on it. `--color-accent` is set too, so the dark
-   palette, ink included, draws its buttons, rings and selected states from the same teal. The admin
-   app differs from the product only by the "Admin" badge beside the mark. */
+   palette, ink included, draws its buttons, rings and selected states from the same teal.
+   `--color-primary-muted` (accent text such as `text-primary`, and field focus rings) is a lighter
+   teal in each palette, which reads on its background. The admin app differs from the product only
+   by the "Admin" badge beside the mark. */
 :root {
   --color-primary: oklch(0.45 0.07 200);
   --color-accent: oklch(0.45 0.07 200);
+  --color-primary-muted: oklch(0.5 0.085 200);
+}
+.dark {
+  --color-primary-muted: oklch(0.78 0.1 200);
+}
+@media (prefers-color-scheme: dark) {
+  [data-theme-auto] {
+    --color-primary-muted: oklch(0.78 0.1 200);
+  }
 }

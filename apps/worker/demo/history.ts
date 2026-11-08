@@ -18,16 +18,19 @@ import { currencyDecimals } from "@spy4x/platform/universal/money"
 import { AuthAuditEventType, SIGN_IN_LINK_METHOD } from "@domain/identity"
 import { PASSKEY_METHOD, passkeyIdentifier } from "@server/auth/passkeys.ts"
 import { periodCharge } from "@server/billing/fake-payments.ts"
+import { DEFAULT_SUBSCRIBER_LIST } from "@domain/subscribers"
+import { isExampleAddress } from "@spy4x/email/address"
 import { BACKUP_TARGET_DATABASE } from "@server/jobs/admin-system.ts"
 import { WELCOME_NOTE_BODY, WELCOME_NOTE_TITLE } from "@server/jobs/starter-data.ts"
 import { PostgresNoteRepository } from "@server/notes/postgres-note-repository.ts"
+import { createListCrypto, type SubscribersSetup } from "@server/subscribers/subscribers.ts"
 import { operatorIdentifier } from "../../api/services/admin.ts"
 import { DAY, type FakeDemoData, type FakeUser, HOUR } from "./fake-data.ts"
 
 /**
  * The history the demo's seed writes after its accounts and groups exist (docs/demo.md): when each
  * person joined and signed in, from which browser, their open sessions and second factors, the
- * groups' subscriptions and the provider's events, and what an operator
+ * groups' subscriptions and the provider's events, the newsletter's sends, and what an operator
  * did. Raw SQL, because nothing in the app writes the past: each row is what the app's own code
  * would have written at that time. Nothing here calls a provider or mails anyone.
  */
@@ -461,6 +464,64 @@ export async function writeBilling(
 }
 
 /**
+ * The newsletter list, keyed as the subscribe flow keys it, and the send log of each issue: who it
+ * went to then, by the keyed marks the log keeps, those who left later included. The subscriber
+ * tables survive the demo's wipe, because the website's sign-up is real, so this first deletes
+ * the fake rows an earlier seed wrote: every subscriber on a domain reserved for examples, which
+ * no real person can confirm, and the sends of the fake issues. Running it again leaves the same
+ * rows. It writes no unsubscribe: those rows hold only keyed marks, so a later seed could not tell
+ * its own from a real person's, and they would pile up.
+ */
+export async function writeNewsletter(
+  sql: postgres.Sql,
+  data: FakeDemoData,
+  setup: SubscribersSetup,
+  at: At,
+): Promise<void> {
+  const list = DEFAULT_SUBSCRIBER_LIST
+  const crypto = await createListCrypto(setup, list)
+  const listed = await sql<
+    { email: string }[]
+  >`SELECT email FROM subscribers WHERE list_id = ${list}`
+  const fake = listed.map((row) => row.email).filter(isExampleAddress)
+  if (fake.length > 0) {
+    await sql`DELETE FROM subscribers WHERE list_id = ${list} AND email IN ${sql(fake)}`
+  }
+  const issues = data.issues.map((issue) => issue.issue)
+  if (issues.length > 0) {
+    await sql`DELETE FROM subscriber_sends WHERE list_id = ${list} AND issue IN ${sql(issues)}`
+  }
+  for (const { email, ago } of data.subscribers) {
+    await sql`
+      INSERT INTO subscribers (list_id, email, key, subscribed_at)
+      VALUES (${list}, ${email}, ${await crypto.subscriberKey(email)}, ${at(ago)})
+      ON CONFLICT DO NOTHING
+    `
+  }
+  const marks = new Map<string, string>()
+  for (const { email } of [...data.subscribers, ...data.unsubscribed]) {
+    marks.set(email, await crypto.unsubscribeMark(email))
+  }
+  for (const issue of data.issues) {
+    // Everyone on the list that day, those who left later included.
+    const audience = [
+      ...data.subscribers.filter((s) => s.ago > issue.sentAgo),
+      ...data.unsubscribed.filter((s) => s.ago < issue.sentAgo),
+    ].map((s) => marks.get(s.email)!)
+    const recipients = audience.slice(issue.failed)
+    await sql`
+      INSERT INTO subscriber_sends (
+        list_id, issue, subject, started_at, audience, recipients, sent, failed, completed_at
+      ) VALUES (
+        ${list}, ${issue.issue}, ${issue.subject}, ${at(issue.sentAgo)}, ${audience},
+        ${recipients}, ${recipients.length}, ${issue.failed}, ${at(issue.sentAgo - 4)}
+      )
+      ON CONFLICT DO NOTHING
+    `
+  }
+}
+
+/**
  * What the development administrator did: their own sign-ins, the people they blocked, a reset
  * mail, ended sessions, a refund, time given, and two exports, each on the trail the admin app
  * writes it to. Their account moves to `data.operator.joinedAgo` when `created` says the seed just
@@ -540,6 +601,19 @@ export async function writeOperator(
       case `users-exported`:
         audits.push(audit(operatorId, AuthAuditEventType.USERS_EXPORTED, when, who, desk))
         break
+      case `subscribers-exported`: {
+        const count = data.subscribers.filter((s) => s.ago > action.ago).length
+        audits.push(
+          audit(
+            operatorId,
+            AuthAuditEventType.NEWSLETTER_SUBSCRIBERS_EXPORTED,
+            when,
+            `${DEFAULT_SUBSCRIBER_LIST}:${count}`,
+            desk,
+          ),
+        )
+        break
+      }
     }
   }
   await insertAudits(sql, audits)

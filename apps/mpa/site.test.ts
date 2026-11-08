@@ -33,9 +33,9 @@ const neverCalled = () => Promise.reject(new Error("the website called the API")
 const view = (component: unknown) => component as Parameters<App<State>["appWrapper"]>[0]
 
 /** The website's pages behind its middleware and its `_app` document, as in production. */
-function siteWith(siteConfig: MpaConfig = config) {
+function siteWith(siteConfig: MpaConfig = config, newsletter = false) {
   return new App<State>()
-    .use(pageMiddleware(siteConfig, neverCalled))
+    .use(pageMiddleware(siteConfig, neverCalled, () => newsletter))
     .appWrapper(view(AppWrapper))
     .layout("*", view(Layout))
     .get("/robots.txt", robots.GET!)
@@ -46,6 +46,8 @@ function siteWith(siteConfig: MpaConfig = config) {
     .handler()
 }
 const handler = siteWith()
+/** The same website with mail subscriptions on. */
+const withNewsletter = siteWith(config, true)
 /** The same website counting visits in a Umami. */
 const UMAMI = {
   origin: "https://stats.example.com",
@@ -114,12 +116,21 @@ describe("the public website", () => {
     expect(html).not.toContain("<video")
   })
 
-  it("names no other product: no Seed, no prices, no newsletter and no blog", async () => {
+  it("names no other product and no prices, and no newsletter or blog while both are off", async () => {
     for (const language of SITE_LANGUAGES) {
       const { html } = await page(localePath(language, "/"))
 
       expect(html, language).not.toMatch(/\bSeed\b|seedsaas|\$\d|newsletter|subscribe|\/blog/i)
     }
+  })
+
+  it("shows the newsletter form in the home page's footer while subscriptions are on, posting to the subscribe page", async () => {
+    const { html } = await page("/", withNewsletter)
+    const footer = html.slice(html.indexOf("<footer"))
+
+    expect(footer).toContain(`<form method="post" action="/subscribe"`)
+    expect(footer).toContain(`data-e2e="footer-subscribe-email"`)
+    expect((await page("/")).html).not.toContain(`action="/subscribe"`)
   })
 
   it("keeps every title within 60 characters, naming Ringmaster once, and every description within 155", async () => {
@@ -186,25 +197,29 @@ describe("the public website", () => {
     const text = await response.text()
 
     expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8")
+    // The pages a mailed link opens are kept out; everything else is open.
+    const rules = "Disallow: /subscribe/confirm\nDisallow: /unsubscribe\nAllow: /\n"
     for (const agent of ["*", "OAI-SearchBot", "PerplexityBot", "Claude-SearchBot", "Bingbot"]) {
-      expect(text, agent).toContain(`User-agent: ${agent}\nAllow: /\n`)
+      expect(text, agent).toContain(`User-agent: ${agent}\n${rules}`)
     }
-    expect(text).not.toContain("Disallow")
+    expect(text).not.toMatch(/Disallow: \/\n/)
     expect(text).toContain(`Sitemap: ${site}/sitemap.xml`)
   })
 
-  it("lists the home page in the sitemap once per language, at the website's own origin", async () => {
-    const response = await handler(new Request(`${site}/sitemap.xml`), info)
-    const xml = await response.text()
-
-    expect(response.headers.get("content-type")).toBe("application/xml; charset=utf-8")
-    const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => match[1])
-    expect(locs).toEqual(
-      SITE_PAGES.flatMap(({ path }) =>
+  it("lists the home page in the sitemap once per language, and the newsletter page only while subscriptions are on", async () => {
+    const locsOf = async (app: typeof handler) => {
+      const response = await app(new Request(`${site}/sitemap.xml`), info)
+      expect(response.headers.get("content-type")).toBe("application/xml; charset=utf-8")
+      return [...(await response.text()).matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1])
+    }
+    const addresses = (paths: string[]) =>
+      paths.flatMap((path) =>
         SITE_LANGUAGES.map((language) => `${site}${localePath(language, path)}`)
-      ),
-    )
-    expect(xml).toContain(`<lastmod>${SITE_PAGES[0].updated}`)
+      )
+
+    expect(await locsOf(handler)).toEqual(addresses(["/"]))
+    expect(await locsOf(withNewsletter)).toEqual(addresses(["/", "/subscribe"]))
+    expect(SITE_PAGES.map(({ path }) => path)).toEqual(["/", "/subscribe"])
   })
 
   it("loads no tracker and no script of its own while analytics is off", async () => {

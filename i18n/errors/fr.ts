@@ -158,12 +158,19 @@ export default {
   "Reason.LINK_NOT_FOUND": "Ce lien n’existe plus.",
   "Reason.MEMBER_NOT_FOUND": "Cette personne n’est pas membre du groupe.",
   "Reason.MFA_REQUIRED": "Saisissez d’abord votre code à usage unique.",
+  "Reason.HAS_SHARES": "Ce canal a des partages, vous pouvez seulement l’archiver.",
   "Reason.NAME_MISMATCH": "Ce n’est pas le nom du groupe. Saisissez-le exactement comme affiché.",
+  "Reason.NAME_TAKEN": "Un autre canal utilise déjà ce nom.",
+  "Reason.NEWSLETTER_OFF": "La newsletter est désactivée : impossible d’envoyer ceci par e-mail.",
   "Reason.NOTE_FULL": "Cette note a atteint le nombre maximal de fichiers. Retirez-en un d’abord.",
   "Reason.NOTE_NOT_FOUND": "Cette note n’existe plus.",
   "Reason.NOTHING_TO_MOVE": "Il n’y a rien à déplacer.",
   "Reason.NOTIFICATION_NOT_FOUND": "Cette notification n’existe plus.",
+  "Reason.NOT_DRAFT_OR_SCHEDULED": "Cet article de blog est déjà publié.",
+  "Reason.NOT_AUTOMATIC":
+    "Ce canal ne publie pas tout seul. Activez d’abord « Publier automatiquement ».",
   "Reason.NOT_PUBLISHED": "Ce n’est pas publié.",
+  "Reason.NOT_SCHEDULED": "Cet article de blog n’est pas programmé.",
   "Reason.NO_SUBSCRIPTION": "Ce groupe n’a pas d’abonnement.",
   "Reason.ORDER_STALE":
     "La liste a changé depuis le chargement de la page. Rechargez-la et réessayez.",
@@ -178,6 +185,8 @@ export default {
   "Reason.PICTURE_NOT_FOUND": "Cette image n’existe plus.",
   "Reason.PLAN_FEATURE_MISSING": "Le forfait du groupe n’inclut pas cette fonctionnalité.",
   "Reason.PLAN_LIMIT_REACHED": "Le groupe a atteint la limite de son forfait.",
+  "Reason.POST_NOT_FOUND": "Cet article de blog n’existe plus.",
+  "Reason.REVISION_NOT_FOUND": "Cette version précédente n’existe plus.",
   "Reason.PROVIDER_ERROR": "Le prestataire de paiement n’a pas répondu. Réessayez.",
   "Reason.REQUEST_ORIGIN_INVALID":
     "Impossible de vérifier l’origine de cette requête. Rechargez la page et réessayez.",
@@ -186,7 +195,11 @@ export default {
   "Reason.SEARCH_RATE_LIMITED": "Trop de recherches. Patientez une minute et réessayez.",
   "Reason.SEAT_PRICE_NOT_ACCEPTED":
     "Confirmez que chaque nouveau membre s’ajoute à la facture du groupe.",
+  "Reason.SHARE_NOT_FOUND": "Ce partage n’existe plus.",
+  "Reason.SLUG_LOCKED":
+    "L’adresse est verrouillée une fois l’article publié. Utilisez « Changer l’URL » pour la changer.",
   "Reason.SLUG_TAKEN": "Cette adresse est déjà prise. Choisissez-en une autre.",
+  "Reason.SLUG_UNCHANGED": "C’est déjà l’adresse actuelle.",
   "Reason.SOURCE_NOT_FOUND": "Cette source n’existe plus.",
   "Reason.SUBSCRIPTION_RENEWS": "Résiliez l’abonnement du groupe avant de le transférer.",
   "Reason.TAG_LIMIT_REACHED":
@@ -197,6 +210,8 @@ export default {
   "Reason.TOKEN_NOT_FOUND": "Ce jeton n’existe plus.",
   "Reason.TOKEN_SCOPE": "Ce jeton n’a pas l’autorisation de faire cela.",
   "Reason.TOO_MANY": "La limite est atteinte. Supprimez-en un d’abord.",
+  "Reason.TOO_MANY_CHANNELS":
+    "Il n’y a plus de place pour d’autres canaux. Supprimez-en un d’abord.",
   "Reason.TOO_MANY_LINKS": "Il n’y a plus de place pour d’autres liens. Retirez-en un d’abord.",
   "Reason.TOO_MANY_TOKENS": "Il n’y a plus de place pour d’autres jetons. Révoquez-en un d’abord.",
   "Reason.TOO_SOON": "Vous l’avez demandé il y a moins d’un jour. Réessayez demain.",
@@ -205,12 +220,18 @@ export default {
   "Reason.UPLOADS_PENDING": "Attendez d’abord la fin des imports en cours.",
   "Reason.UPLOAD_BUDGET": "Vous avez atteint la limite d’imports par heure. Réessayez plus tard.",
   "Reason.UPLOAD_NOT_FOUND": "Cet import n’existe plus.",
+  "Reason.UTM_SOURCE_TAKEN": "Un autre canal utilise déjà cette étiquette de source.",
   "Reason.USER_NOT_ACTIVE": "Ce compte n’est pas actif.",
   "Reason.VERSION_CONFLICT":
     "Quelqu’un d’autre a modifié cet élément. Rechargez pour voir ses modifications.",
   "Reason.expired": "Ce lien a expiré.",
+  "Reason.invalid": "Ce lien n’est pas valide.",
+  "Reason.limited": "Trop de tentatives. Patientez un moment et réessayez.",
+  "Reason.not-recognised": "Nous ne reconnaissons pas ce lien.",
   "Reason.provider_refused": "Le prestataire de paiement a refusé l’opération. Rien n’a changé.",
   "Reason.result_unknown":
     "Le prestataire de paiement ne nous a pas répondu. Consultez la page de facturation avant de réessayer.",
   "Reason.validation": "Certains champs sont à corriger. Vérifiez-les et réessayez.",
+  "Reason.TRANSLATION_INVALID":
+    "Cet article ne peut pas être une traduction de celui-ci. Choisissez un article original dans une autre langue, ou aucun.",
 } satisfies Catalog

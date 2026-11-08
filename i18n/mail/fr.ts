@@ -129,4 +129,18 @@ export default {
     "Le forfait {plan} de « {group} » a été résilié et se termine le <strong>{date}</strong>. Le groupe passera ensuite au forfait Gratuit.",
   "BillingNoticeMail.planNext":
     "Vous avez changé d’avis ? Renouvelez-le sur la page du groupe avant cette date.",
+  "SubscriberConfirmMail.subject": "Confirmez votre abonnement à {host}",
+  "SubscriberConfirmMail.asked":
+    "Quelqu’un a inscrit cette adresse e-mail pour recevoir les nouvelles de {host}.",
+  "SubscriberConfirmMail.within": "Confirmez dans les trois jours pour commencer à les recevoir.",
+  "SubscriberConfirmMail.button": "Confirmer",
+  "SubscriberConfirmMail.ignore":
+    "Si vous n’êtes pas à l’origine de cette demande, ignorez cet e-mail. Nous ne vous enverrons rien.",
+  "SubscriberWelcomeMail.subject": "Vous êtes abonné à {host}",
+  "SubscriberWelcomeMail.subscribed": "Vous êtes abonné aux nouvelles de {host}.",
+  "SubscriberWelcomeMail.reason":
+    "Vous recevez cet e-mail parce que vous vous êtes abonné sur {host}.",
+  "SubscriberWelcomeMail.unsubscribe": "Se désabonner",
+  "SubscriberIssue.reason": "Vous recevez cet e-mail parce que vous vous êtes abonné sur {host}.",
+  "SubscriberIssue.readPost": "Lire l’article",
 } satisfies Catalog

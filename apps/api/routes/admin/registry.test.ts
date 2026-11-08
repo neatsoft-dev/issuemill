@@ -25,7 +25,7 @@ describe(`operator area registry`, () => {
     const off = app(false)
     const { ids } = await (await off.request(`/modules`)).json()
     expect(ids).not.toContain(`catalog`)
-    expect(ids).toContain(`users`)
+    expect(ids).toContain(`blog`)
     expect((await off.request(`/catalog`)).status).toBe(404)
   })
 

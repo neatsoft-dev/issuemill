@@ -44,6 +44,6 @@ it("collects the modules' person tabs in registry order, each id once and none t
 it("shows the catalog only once the API lists it among the modules that are on", () => {
   const ids = (on: string[]) => shownModules(ADMIN_MODULES, new Set(on)).map((module) => module.id)
   expect(ids([])).not.toContain("catalog")
-  expect(ids([])).toContain("users")
+  expect(ids([])).toContain("blog")
   expect(ids(["catalog"])).toContain("catalog")
 })

@@ -48,24 +48,27 @@ both to a screen.
 The three apps have different jobs. The SPA (`apps/spa`) is the product: everything a signed-in
 person does happens there. The admin app (`apps/admin`) is the operator area, on a host of its own.
 The MPA (`apps/mpa`, Preact on a small Fresh-compatible layer built with Vite) is the product's
-public website: the home page. It has no session, links to the SPA for sign-in and sign-up, and
-renders no `libs/ui` screen.
+public website: the home page, the blog and the newsletter. It has no session, links to the SPA for
+sign-in, and renders no `libs/ui` screen except the newsletter's (`subscribe-screen.tsx`).
 
 **The MPA's pages work without JavaScript.** Every page is rendered on the server, and every action
-is a real `<form method="post" action="…">` or `<a href="…">`.
+is a real `<form method="post" action="…">` or `<a href="…">`. The newsletter screens keep that
+rule because the MPA renders them; their form actions are listed in `FORM_ACTIONS`
+(`libs/ui/progressive.tsx`).
 
 Every `libs/ui` component follows this contract. A part marked **open** is not met yet; its issue
 says what is missing. Do not copy the gap into a new screen.
 
 - **For the SPA, and allowed to rely on JavaScript.** Menus, dialogs and disclosures are fine; a
-  screen need not render every form open.
+  screen need not render every form open. The exception is the newsletter screens above.
 - **Pure.** Props in, callbacks out. No store, no `fetch`, no router, no `window`, `document` or
   `location` at render, no import from an app. Links take an optional `navigate` port instead of a
   router. `tests/ui-boundary.test.ts` walks `libs/ui` and runs preact-components' rule
   (`@spy4x/preact-system/boundary`) over every module, with this repository's app aliases.
 - **Built on preact-components' forms.** A form here is `ScreenForm` (`libs/ui/progressive.tsx`):
   `EnhancedForm` with its status taken from the screen's `pending` prop, so a pending form is
-  disabled and refuses a second submit. A form takes its submit over with `onSubmit`. A screen whose whole form the library already has draws that
+  disabled and refuses a second submit. A form takes its submit over with `onSubmit`; only the
+  newsletter's pass `action` too. A screen whose whole form the library already has draws that
   instead: the sign-in screens (`AuthScreen`, `AdminSignInScreen`) use preact-system's `AuthForm`,
   and the billing screens use `PlanCard`'s and `PricingTable`'s forms and a `<form>`, each inside a
   `<fieldset>` that `pending` disables, whose submits the app takes over with `onChoose` and
@@ -83,7 +86,8 @@ says what is missing. Do not copy the gap into a new screen.
 - **Tested.** Each screen has an interaction test that types, submits through its callback and
   checks where focus goes, in a happy-dom page (`libs/ui/*.test.tsx`, such as
   `interactions.test.tsx` and `notes.test.tsx`). The auth screens also have a server-render test
-  that finds a plain link for every step between them (`libs/ui/screens.test.tsx`).
+  that finds a plain link for every step between them, and the newsletter screens one that finds a
+  working form or link for every action (`libs/ui/screens.test.tsx`).
 
 ## Adding a feature
 
@@ -116,6 +120,11 @@ sample data for every new account and a nightly wipe, turned on by `DEMO_MODE=tr
 A change that adds, edits or removes a table, a column or anything else in the database structure
 updates the demo's wipe and seed in the same PR, as that doc's "When the database changes" says,
 so the demo keeps working and shows the new feature.
+
+## Blog
+
+The owner writes posts in the admin app: [docs/blog.md](docs/blog.md). How to write a post: the
+shared `blog-post` skill.
 
 ## Handoff
 

@@ -32,7 +32,7 @@ const guarded = new App<State>()
 
 /** Real pages behind the website's middleware, `_app` and root layout, as in production. */
 const pages = new App<State>()
-  .use(pageMiddleware(config, () => Promise.reject(new Error(`no API`))))
+  .use(pageMiddleware(config, () => Promise.reject(new Error(`no API`)), () => false))
   .appWrapper(view(AppWrapper))
   .layout("*", view(Layout))
   .route("/", { component: view(Home) })
@@ -41,7 +41,7 @@ const pages = new App<State>()
 
 /** The guard behind the website's middleware, with the home page at both its addresses. */
 const routed = new App<State>()
-  .use(pageMiddleware(config, () => Promise.reject(new Error(`no API`))))
+  .use(pageMiddleware(config, () => Promise.reject(new Error(`no API`)), () => false))
   .get("/", (ctx) => ctx.text(`home`))
   .get("{/:lang}?/page", languageMiddleware, (ctx) => ctx.text(`page`))
   .post("{/:lang}?/page", languageMiddleware, (ctx) => ctx.text(`posted`))

@@ -8,3 +8,6 @@ export const SITE_ICON = IconRingmaster
 
 /** Where the source lives: the footer's source link points here. */
 export { REPOSITORY_URL } from "@ui/brand.ts"
+
+/** The author's own site: the person behind Ringmaster in JSON-LD, such as a blog post's publisher. */
+export const AUTHOR_URL = `https://antonshubin.com`

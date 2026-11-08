@@ -78,20 +78,37 @@ import { createHealthRoute } from "./routes/health.ts"
 import { isCacheConnected, kv } from "./services/cache.ts"
 import { files } from "./services/files.ts"
 import { s3ServerFiles } from "@server/files/files.ts"
+import { readLinkedinExpiry } from "@server/blog/blog-post-linkedin-job.ts"
 import { readCatalogSetup } from "@server/catalog/setup.ts"
 import { createUmamiLinks, DEFAULT_ITEM_PATH, readTrackingSetup } from "@server/catalog/tracking.ts"
 import { readWebsiteStatsSetup } from "./services/website-stats.ts"
-import { readSiteUrl } from "./services/site-url.ts"
 import { createPublicCatalogReads, createPublicCatalogRoute } from "./routes/catalog.ts"
 import { createRedisRateLimitStore } from "@spy4x/server/kv"
 import { enqueueEmailCodeMail } from "@server/jobs/email-code-mail.ts"
 import { mailOffWarning, readMailSetup } from "@server/mail/mail.ts"
+import { createSubscribersRoute } from "./routes/subscribers.ts"
+import { createPublicBlogReads, createPublicBlogRoute } from "./routes/blog.ts"
 import {
   createPublicContactLinksRead,
   createPublicContactLinksRoute,
 } from "./routes/contact-links.ts"
+import { createSubscriberRateLimits } from "./middlewares/subscriber-rate-limits.ts"
+import { createPublicReadRateLimit } from "./middlewares/public-read-rate-limit.ts"
 import { DEFAULT_PROXY_HOSTS } from "./middlewares/proxy-peer.ts"
 import { createProxyPeers } from "@spy4x/server/http/trusted-proxy"
+import {
+  enqueueSubscriberMail,
+  rememberSubscriberLanguage,
+  SUBSCRIBER_CONFIRM_MAIL_JOB,
+  SUBSCRIBER_WELCOME_MAIL_JOB,
+} from "@server/jobs/subscriber-mail.ts"
+import {
+  createRecipientLimitKey,
+  readSiteUrl,
+  readSubscribersSetup,
+  subscribersOffWarning,
+} from "@server/subscribers/subscribers.ts"
+import { createPostgresSubscriberStore } from "@spy4x/server/subscribers/postgres"
 import { createErrorReporter } from "@spy4x/platform"
 import { processEnv } from "@spy4x/platform/server/process"
 import { readTelegramSetup, telegramOffNote } from "@server/telegram/setup.ts"
@@ -244,6 +261,10 @@ app.route(
     signDownload: files.signDownload,
   }),
 )
+// The mail subscriptions' keys, read once for the public routes and the operator area.
+const subscribersSetup = readSubscribersSetup(processEnv, config.isDev ? "dev" : "prod")
+const subscribersWarning = subscribersOffWarning(subscribersSetup)
+if (subscribersWarning) log(subscribersWarning)
 // The catalog: off unless CATALOG=true. Its photos pass through the API to the file store.
 // Its tracking links need the website's address, and count visits in Umami when it is set.
 const siteUrl = readSiteUrl(processEnv, config.isDev ? "dev" : "prod")
@@ -266,7 +287,9 @@ app.route(
     modules: adminModuleRoutes({
       db,
       sql,
+      subscribers: subscribersSetup,
       siteUrl,
+      linkedinExpiresAt: readLinkedinExpiry(processEnv),
       limit: rateLimits.normal,
       resetByAddress: rateLimits.resetByAddress,
       emit,
@@ -473,6 +496,18 @@ app.route(
     expectedOrigin,
   }),
 )
+// The public website reads the blog's live posts; drafts and scheduled posts are never answered.
+app.route(
+  "/blog",
+  createPublicBlogRoute(
+    createPublicBlogReads(sql),
+    createPublicReadRateLimit({
+      store: (keyPrefix) => createRedisRateLimitStore(kv, { keyPrefix }),
+      onStoreError: (error) =>
+        log("error: public read rate limit store failed and was let pass", error),
+    }),
+  ),
+)
 // The public website names the contact links in its footer and its structured data.
 app.route("/contact-links", createPublicContactLinksRoute(createPublicContactLinksRead(sql)))
 // The public website shows the catalog's published items, while the catalog is on.
@@ -492,6 +527,30 @@ if (catalogSetup.on) {
     ),
   )
 }
+// Visitors subscribe to mail. The worker signs and sends every mail; this checks the links.
+app.route(
+  "/subscribers",
+  createSubscribersRoute({
+    setup: subscribersSetup,
+    store: (list) => createPostgresSubscriberStore(sql, { listId: list }),
+    webAppUrl: config.webAppUrl,
+    rateLimits: createSubscriberRateLimits({
+      ...config.rateLimiter,
+      store: (keyPrefix) => createRedisRateLimitStore(kv, { keyPrefix }),
+      // Without a setup every subscriber route answers 503 before it spends a budget.
+      recipientKey: subscribersSetup
+        ? await createRecipientLimitKey(subscribersSetup)
+        : () => Promise.reject(new Error("subscriptions are off")),
+    }),
+    requestConfirmMail: (list, email, language) =>
+      enqueueSubscriberMail(sql, SUBSCRIBER_CONFIRM_MAIL_JOB, list, email, language),
+    requestWelcomeMail: (list, email, language) =>
+      enqueueSubscriberMail(sql, SUBSCRIBER_WELCOME_MAIL_JOB, list, email, language),
+    rememberLanguage: (list, email, language) =>
+      rememberSubscriberLanguage(sql, list, email, language),
+    log: console,
+  }),
+)
 if (config.isDev) {
   const { createDevRoute } = await import("./routes/dev.ts")
   app.route(

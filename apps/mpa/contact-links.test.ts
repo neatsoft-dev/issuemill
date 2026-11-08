@@ -37,7 +37,7 @@ async function home(links: unknown) {
     )
   }) as typeof globalThis.fetch
   const handler = new App<State>()
-    .use(pageMiddleware(config, fetch))
+    .use(pageMiddleware(config, fetch, () => false))
     .use(await contactLinksMiddleware(config, fetch))
     .appWrapper(view(AppWrapper))
     .route("/", { component: view(Home) })

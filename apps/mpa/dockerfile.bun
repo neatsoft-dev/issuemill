@@ -2,8 +2,9 @@
 # apps/mpa/dockerfile.prod (infra/compose/compose.runtime-bun.yml, docs/apps.md).
 #
 # Deno builds the site with Vite (`deno task mpa:build`, into apps/mpa/dist) and bundles the
-# healthcheck; the final image holds Bun and the build. npm packages are inside the build; the
-# image installs none. Build context is the repository root. Images pinned by digest.
+# healthcheck; the final image holds Bun, the build and the files the server reads from disk: the
+# pictures of the demo's blog posts. npm packages are inside the build; the image installs none.
+# Build context is the repository root. Images pinned by digest.
 
 FROM docker.io/denoland/deno:alpine-2.9.7@sha256:8ce780168429c4bf5962652e6cbea3fd45254ae902069e90585fb33f74c56968 AS build
 WORKDIR /app
@@ -18,6 +19,9 @@ RUN deno install --frozen && \
 FROM docker.io/oven/bun:1.4.4-alpine@sha256:4cf82f5686b196504fe119db3fcd9185b191f82ece82c40680e597228ec6070a
 WORKDIR /app
 COPY --from=build --chown=1000:1000 /app/apps/mpa/dist ./apps/mpa/dist
+# Read at run time (seed-post-files.ts), from the same places as in the repository.
+COPY --from=build --chown=1000:1000 /app/libs/server/blog/seed-posts/covers ./libs/server/blog/seed-posts/covers
+COPY --from=build --chown=1000:1000 /app/libs/server/blog/seed-posts/og ./libs/server/blog/seed-posts/og
 USER 1000:1000
 
 ENV MPA_PORT=8080

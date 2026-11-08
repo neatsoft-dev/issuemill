@@ -10,11 +10,13 @@
     "./libs/domain/billing",
     "./libs/domain/groups",
     "./libs/domain/identity",
+    "./libs/domain/blog",
     "./libs/domain/contact-links",
     "./libs/domain/catalog",
     "./libs/domain/notes",
     "./libs/domain/tags",
     "./libs/domain/notifications",
+    "./libs/domain/subscribers",
     "./libs/domain/errors",
     "./libs/server/api-tokens",
     "./libs/server/auth",
@@ -23,11 +25,13 @@
     "./libs/server/groups",
     "./libs/server/jobs",
     "./libs/server/mail",
+    "./libs/server/blog",
     "./libs/server/contact-links",
     "./libs/server/catalog",
     "./libs/server/notes",
     "./libs/server/tags",
     "./libs/server/notifications",
+    "./libs/server/subscribers",
     "./libs/server/telegram",
     "./libs/ui"
   ],
@@ -57,8 +61,9 @@
       "command": "deno run --allow-all apps/api/+main.ts",
       "description": "Starts the API without reloading"
     },
+    // the bundles read the demo's blog posts from dist/server/seed-posts (apps/api/dockerfile.node, apps/api/dockerfile.bun)
     "server:build": {
-      "command": "deno bundle --platform deno -o dist/server/api.js apps/api/+main.ts && deno bundle --platform deno -o dist/server/worker.js apps/worker/+main.ts && deno bundle --platform deno -o dist/server/migrate.js infra/scripts/db-migrate.ts && deno bundle --platform deno -o dist/server/healthcheck.js apps/healthcheck.ts",
+      "command": "deno bundle --platform deno -o dist/server/api.js apps/api/+main.ts && deno bundle --platform deno -o dist/server/worker.js apps/worker/+main.ts && deno bundle --platform deno -o dist/server/migrate.js infra/scripts/db-migrate.ts && deno bundle --platform deno -o dist/server/healthcheck.js apps/healthcheck.ts && rm -rf dist/server/seed-posts && cp -r libs/server/blog/seed-posts dist/server/seed-posts",
       "description": "Bundles the API, worker, migration and healthcheck into dist/server for Node and Bun"
     },
     "api:node": {
@@ -142,8 +147,12 @@
       "description": "Drops, migrates and seeds a development database (ENV=dev only)"
     },
     "db:seed": {
-      "command": "deno run -N=$DB_HOST:$DB_PORT -E ./infra/scripts/seed-data.ts",
+      "command": "deno run -N=$DB_HOST:$DB_PORT -E -R=./libs/server/blog/seed-posts ./infra/scripts/seed-data.ts",
       "description": "Adds the demo data and the development administrator"
+    },
+    "subscribers:send": {
+      "command": "deno run -N -E -R ./apps/worker/subscribers-send.ts",
+      "description": "Queues an issue for a mailing list; run it in the worker container (docs/development.md)"
     },
     "user:role": {
       "command": "deno run -N -E -R ./apps/worker/user-role.ts",
@@ -157,6 +166,14 @@
       "command": "deno run -R=i18n -W=i18n i18n/stamp.ts",
       "description": "Records which English each translation was made from (i18n/TRANSLATING.md)"
     },
+    "blog:cover": {
+      "command": "deno run -E=OPENAI_API_KEY -N=api.openai.com -R=libs/server/blog/seed-posts/covers -W=libs/server/blog/seed-posts/covers --allow-run=magick libs/server/blog/seed-posts/covers/blog-cover.ts",
+      "description": "Makes a blog post's cover with the OpenAI Images API: <slug> <scene> (libs/server/blog/seed-posts/covers/README.md)"
+    },
+    "blog:social": {
+      "command": "deno run -R=./libs/server/blog/seed-posts ./infra/scripts/blog-social.ts",
+      "description": "Prints the LinkedIn, Telegram and X texts of one of Seed's own posts: <slug> (docs/blog.md)"
+    },
     "deps:check": {
       "command": "deno outdated -r",
       "description": "Lists outdated dependencies"
@@ -168,6 +185,10 @@
     "update:ubuntu": {
       "command": "sudo apt update && sudo apt full-upgrade -y && sudo apt autoremove -y && sudo apt clean && sudo apt --fix-broken install && sudo do-release-upgrade",
       "description": "Upgrades the packages of an Ubuntu server, with sudo"
+    },
+    "linkedin:sign-in": {
+      "command": "deno run -E=LINKEDIN_CLIENT_ID,LINKEDIN_CLIENT_SECRET,LINKEDIN_REDIRECT_PORT -N=www.linkedin.com,api.linkedin.com,127.0.0.1 ./infra/scripts/linkedin-sign-in.ts",
+      "description": "Signs in to LinkedIn for the blog's automatic posts and prints the three env lines (docs/blog.md)"
     },
     "vapid-key:create": {
       "command": "deno run -W=infra/configs/vapid.json ./infra/scripts/vapid-keys-create.ts",
@@ -269,7 +290,7 @@
       "description": "Unit tests in parallel; prints failures and one summary line. Paths run only those files; CI=true or --verbose prints everything"
     },
     "test:integration": {
-      "command": "ENV=test deno test --no-prompt -E -N -R=./libs/server/db/migrations,./libs/server/db/schema.sql tests/integration",
+      "command": "ENV=test deno test --no-prompt -E -N -R=./libs/server/db/migrations,./libs/server/db/schema.sql,./libs/server/blog/seed-posts tests/integration",
       "description": "Integration tests against your Postgres and Valkey"
     },
     "e2e": {
@@ -335,11 +356,13 @@
     "@domain/billing": "./libs/domain/billing/+lib.ts",
     "@domain/groups": "./libs/domain/groups/+lib.ts",
     "@domain/identity": "./libs/domain/identity/+lib.ts",
+    "@domain/blog": "./libs/domain/blog/+lib.ts",
     "@domain/contact-links": "./libs/domain/contact-links/+lib.ts",
     "@domain/catalog": "./libs/domain/catalog/+lib.ts",
     "@domain/notes": "./libs/domain/notes/+lib.ts",
     "@domain/tags": "./libs/domain/tags/+lib.ts",
     "@domain/notifications": "./libs/domain/notifications/+lib.ts",
+    "@domain/subscribers": "./libs/domain/subscribers/+lib.ts",
     "@domain/errors": "./libs/domain/errors/+lib.ts",
     "@server/api-tokens/": "./libs/server/api-tokens/",
     "@server/auth/": "./libs/server/auth/",
@@ -348,11 +371,13 @@
     "@server/groups/": "./libs/server/groups/",
     "@server/jobs/": "./libs/server/jobs/",
     "@server/mail/": "./libs/server/mail/",
+    "@server/blog/": "./libs/server/blog/",
     "@server/contact-links/": "./libs/server/contact-links/",
     "@server/catalog/": "./libs/server/catalog/",
     "@server/notes/": "./libs/server/notes/",
     "@server/tags/": "./libs/server/tags/",
     "@server/notifications/": "./libs/server/notifications/",
+    "@server/subscribers/": "./libs/server/subscribers/",
     "@server/telegram/": "./libs/server/telegram/",
     "@platform/": "./libs/platform/",
     "@i18n/": "./i18n/",
@@ -417,6 +442,8 @@
     "@std/encoding": "jsr:@std/encoding@1.0.11",
     "@std/jsonc": "jsr:@std/jsonc@1.0.3",
     "@std/yaml": "jsr:@std/yaml@1.3.0",
+    // Seed's own blog posts are Markdown files with YAML front matter (libs/server/blog/seed-posts).
+    "@std/front-matter": "jsr:@std/front-matter@1.0.9",
     "@playwright/test": "npm:@playwright/test@1.57.0",
     "playwright": "npm:playwright@1.57.0",
     // The website's browser tests check each page with axe-core (e2e/mpa).

@@ -153,13 +153,22 @@ export default {
   "Reason.LINK_NOT_FOUND": "Diesen Link gibt es nicht mehr.",
   "Reason.MEMBER_NOT_FOUND": "Diese Person ist kein Mitglied der Gruppe.",
   "Reason.MFA_REQUIRED": "Gib zuerst deinen Einmalcode ein.",
+  "Reason.HAS_SHARES":
+    "Über diesen Kanal wurde schon geteilt, daher kannst du ihn nur archivieren.",
   "Reason.NAME_MISMATCH":
     "Das ist nicht der Name der Gruppe. Tippe ihn genau so ab, wie er angezeigt wird.",
+  "Reason.NAME_TAKEN": "Diesen Namen hat schon ein anderer Kanal.",
+  "Reason.NEWSLETTER_OFF":
+    "Der Newsletter ist ausgeschaltet, deshalb geht das nicht per E-Mail raus.",
   "Reason.NOTE_FULL": "An diese Notiz passen keine weiteren Dateien. Entferne zuerst eine.",
   "Reason.NOTE_NOT_FOUND": "Diese Notiz gibt es nicht mehr.",
   "Reason.NOTHING_TO_MOVE": "Es gibt nichts zu verschieben.",
   "Reason.NOTIFICATION_NOT_FOUND": "Diese Benachrichtigung gibt es nicht mehr.",
+  "Reason.NOT_DRAFT_OR_SCHEDULED": "Dieser Beitrag ist schon veröffentlicht.",
+  "Reason.NOT_AUTOMATIC":
+    "Dieser Kanal postet nicht von selbst. Schalte zuerst „Automatisch posten“ ein.",
   "Reason.NOT_PUBLISHED": "Das ist nicht veröffentlicht.",
+  "Reason.NOT_SCHEDULED": "Dieser Beitrag ist nicht geplant.",
   "Reason.NO_SUBSCRIPTION": "Diese Gruppe hat kein Abo.",
   "Reason.ORDER_STALE":
     "Die Liste hat sich seit dem Laden der Seite geändert. Lade sie neu und versuche es noch einmal.",
@@ -175,6 +184,8 @@ export default {
   "Reason.PICTURE_NOT_FOUND": "Dieses Bild gibt es nicht mehr.",
   "Reason.PLAN_FEATURE_MISSING": "Das ist im Tarif der Gruppe nicht enthalten.",
   "Reason.PLAN_LIMIT_REACHED": "Die Gruppe hat das Limit ihres Tarifs erreicht.",
+  "Reason.POST_NOT_FOUND": "Diesen Beitrag gibt es nicht mehr.",
+  "Reason.REVISION_NOT_FOUND": "Diese frühere Fassung gibt es nicht mehr.",
   "Reason.PROVIDER_ERROR": "Der Zahlungsanbieter antwortet nicht. Versuche es noch einmal.",
   "Reason.REQUEST_ORIGIN_INVALID":
     "Wir konnten nicht prüfen, woher diese Anfrage kommt. Lade die Seite neu und versuche es noch einmal.",
@@ -184,7 +195,11 @@ export default {
     "Zu viele Suchen. Warte eine Minute und versuche es dann noch einmal.",
   "Reason.SEAT_PRICE_NOT_ACCEPTED":
     "Bestätige, dass jedes neue Mitglied die Rechnung der Gruppe erhöht.",
+  "Reason.SHARE_NOT_FOUND": "Diesen geteilten Eintrag gibt es nicht mehr.",
+  "Reason.SLUG_LOCKED":
+    "Nach dem Veröffentlichen ist die Adresse gesperrt. Ändere sie über „URL ändern“.",
   "Reason.SLUG_TAKEN": "Diese Adresse ist schon vergeben. Nimm bitte eine andere.",
+  "Reason.SLUG_UNCHANGED": "Das ist schon die aktuelle Adresse.",
   "Reason.SOURCE_NOT_FOUND": "Diese Quelle gibt es nicht mehr.",
   "Reason.SUBSCRIPTION_RENEWS": "Kündige das Abo der Gruppe, bevor du sie überträgst.",
   "Reason.TAG_LIMIT_REACHED": "Diese Gruppe kann keine weiteren Tags haben. Lösche zuerst einen.",
@@ -194,6 +209,7 @@ export default {
   "Reason.TOKEN_NOT_FOUND": "Dieses Token gibt es nicht mehr.",
   "Reason.TOKEN_SCOPE": "Dieses Token darf das nicht.",
   "Reason.TOO_MANY": "Hier ist alles voll. Lösche zuerst einen Eintrag.",
+  "Reason.TOO_MANY_CHANNELS": "Mehr Kanäle passen nicht. Lösche zuerst einen.",
   "Reason.TOO_MANY_LINKS": "Mehr Links passen nicht. Entferne zuerst einen.",
   "Reason.TOO_MANY_TOKENS": "Mehr Tokens passen nicht. Widerrufe zuerst eines.",
   "Reason.TOO_SOON":
@@ -204,12 +220,18 @@ export default {
   "Reason.UPLOAD_BUDGET":
     "Du hast das stündliche Upload-Limit erreicht. Versuche es später noch einmal.",
   "Reason.UPLOAD_NOT_FOUND": "Diesen Upload gibt es nicht mehr.",
+  "Reason.UTM_SOURCE_TAKEN": "Diesen Quell-Tag hat schon ein anderer Kanal.",
   "Reason.USER_NOT_ACTIVE": "Dieses Konto ist nicht aktiv.",
   "Reason.VERSION_CONFLICT":
     "Jemand anderes hat das geändert. Lade die Seite neu, um die Änderungen zu sehen.",
   "Reason.expired": "Dieser Link ist abgelaufen.",
+  "Reason.invalid": "Dieser Link ist ungültig.",
+  "Reason.limited": "Zu viele Versuche. Warte eine Weile und versuche es dann noch einmal.",
+  "Reason.not-recognised": "Diesen Link kennen wir nicht.",
   "Reason.provider_refused": "Der Zahlungsanbieter hat abgelehnt. Es hat sich nichts geändert.",
   "Reason.result_unknown":
     "Vom Zahlungsanbieter kam keine Antwort. Schau auf der Abrechnungsseite nach, bevor du es noch einmal versuchst.",
   "Reason.validation": "Einige Felder stimmen noch nicht. Prüfe sie und versuche es noch einmal.",
+  "Reason.TRANSLATION_INVALID":
+    "Dieser Beitrag kann keine Übersetzung des gewählten Beitrags sein. Wähle einen Originalbeitrag in einer anderen Sprache oder keinen.",
 } satisfies Catalog

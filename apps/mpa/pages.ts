@@ -1,4 +1,5 @@
 import { HOME_HEAD, HOME_UPDATED } from "./routes/index.tsx"
+import { SUBSCRIBE_HEAD, SUBSCRIBE_UPDATED } from "./subscribers.tsx"
 
 /** One public page, as `sitemap.xml` describes it. */
 export interface SitePage {
@@ -15,10 +16,20 @@ export interface SitePage {
   updated: string
 }
 
+/** A page entry from its head, so the title and description are written once, on the page. */
+function sitePage(
+  path: string,
+  head: { title: string; description: string },
+  updated: string,
+): SitePage {
+  return { path, title: head.title, description: head.description, updated }
+}
+
 /**
- * The website's public pages. It lives apart from `site.tsx` because it reads every page's head,
+ * The website's public pages; the blog's are listed apart, from the API (`blog.ts`). It lives apart from `site.tsx` because it reads every page's head,
  * and every page imports `site.tsx`.
  */
 export const SITE_PAGES: readonly SitePage[] = [
-  { path: `/`, title: HOME_HEAD.title, description: HOME_HEAD.description, updated: HOME_UPDATED },
+  sitePage(`/`, HOME_HEAD, HOME_UPDATED),
+  sitePage(`/subscribe`, SUBSCRIBE_HEAD, SUBSCRIBE_UPDATED),
 ]

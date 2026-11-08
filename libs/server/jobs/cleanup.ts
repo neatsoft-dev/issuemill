@@ -18,6 +18,7 @@ import { removeExpiredAuthChallenges } from "./auth-challenges.ts"
 import { removeExpiredSignUps } from "./sign-up-code-mail.ts"
 import { removeStaleSignInCodeRequests } from "./sign-in-code-mail.ts"
 import { removeStalePasswordResetRequests } from "./password-reset-mail.ts"
+import { removeStaleSubscriptionRequests } from "./subscriber-mail.ts"
 import { removeStaleTelegramMessages } from "./telegram-notification.ts"
 import { OUTBOX_RETENTION_DAYS } from "./jobs.ts"
 import type { ServerFiles } from "../files/files.ts"
@@ -67,6 +68,10 @@ export function cleanupSteps(
     ["remove expired codes", async () => {
       const codes = await removeExpiredAuthChallenges(sql)
       if (codes > 0) console.log(`Removed ${codes} expired code(s)`)
+    }],
+    ["remove unsent subscription requests", async () => {
+      const staleSubs = await removeStaleSubscriptionRequests(sql)
+      if (staleSubs > 0) console.log(`Removed ${staleSubs} unsent subscription request(s)`)
     }],
     ["purge deleted groups", async () => {
       const groups = await purgeDeletedGroups(sql)

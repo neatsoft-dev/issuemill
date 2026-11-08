@@ -3,8 +3,10 @@ import { describe, it } from "@std/testing/bdd"
 import type { VNode } from "preact"
 import { renderToString } from "preact-render-to-string"
 import { AuthScreen, type AuthScreenProps } from "./auth-screen.tsx"
-import { SCREEN_PATHS } from "./progressive.tsx"
+import { FORM_ACTIONS, SCREEN_PATHS } from "./progressive.tsx"
 import { ForgotPasswordScreen, ResetPasswordScreen } from "./password-reset-screen.tsx"
+import { subscribeSchema, subscriptionConfirmSchema, unsubscribeSchema } from "@domain/subscribers"
+import { SubscribeForm, SubscriptionConfirmScreen, UnsubscribeScreen } from "./subscribe-screen.tsx"
 
 /** One `<form>` in rendered HTML: its attributes and the names of the fields it submits. */
 interface RenderedForm {
@@ -50,6 +52,17 @@ function noScriptSurface(node: VNode): NoScriptSurface {
     .filter(([tag]) => !/\sdisabled(\s|=|>)/.test(tag))
     .map(([tag]) => attribute(tag, "data-e2e") ?? "(unnamed)")
   return { forms, links, scriptOnlyButtons }
+}
+
+/** The keys an API schema accepts, sorted: what a form's field names must be. */
+function schemaKeys(schema: { props: readonly { key: string | symbol }[] }): string[] {
+  return schema.props.map((prop) => String(prop.key)).sort()
+}
+
+function formAt(surface: NoScriptSurface, action: string): RenderedForm {
+  const form = surface.forms.find((candidate) => candidate.action === action)
+  if (!form) throw new Error(`no form posts to ${action}; forms: ${JSON.stringify(surface.forms)}`)
+  return form
 }
 
 const authDefaults: AuthScreenProps = {
@@ -133,6 +146,117 @@ describe("ResetPasswordScreen links", () => {
   })
 })
 
+describe("SubscribeForm without JavaScript", () => {
+  const props = { email: "", onEmailChange: () => {}, list: "news", error: null, pending: false }
+
+  it("posts the address and the list to the subscribe route", () => {
+    const node = <SubscribeForm {...props} sent={false} />
+    const surface = noScriptSurface(node)
+    expect(surface.forms).toEqual([
+      { action: FORM_ACTIONS.subscribe, method: "post", fields: schemaKeys(subscribeSchema) },
+    ])
+    expect(surface.scriptOnlyButtons).toEqual([])
+    expect(renderToString(node)).toContain(`name="list" value="news"`)
+  })
+
+  it("says the link is on its way and asks nothing more once it is sent", () => {
+    const surface = noScriptSurface(<SubscribeForm {...props} sent />)
+    expect(surface.forms).toEqual([])
+  })
+})
+
+describe("SubscriptionConfirmScreen without JavaScript", () => {
+  const props = {
+    state: "confirm" as const,
+    list: "news",
+    token: "token-from-the-link",
+    error: null,
+    pending: false,
+  }
+
+  it("posts the link's list and token to the confirm route", () => {
+    const node = <SubscriptionConfirmScreen {...props} />
+    const surface = noScriptSurface(node)
+    expect(surface.forms).toEqual([
+      {
+        action: FORM_ACTIONS.subscribeConfirm,
+        method: "post",
+        fields: schemaKeys(subscriptionConfirmSchema),
+      },
+    ])
+    expect(surface.scriptOnlyButtons).toEqual([])
+    const html = renderToString(node)
+    expect(html).toContain(`name="list" value="news"`)
+    expect(html).toContain(`name="token" value="token-from-the-link"`)
+  })
+
+  it("keeps the form after a failed confirm, so the click can be tried again", () => {
+    const surface = noScriptSurface(<SubscriptionConfirmScreen {...props} state="error" />)
+    expect(formAt(surface, FORM_ACTIONS.subscribeConfirm).fields)
+      .toEqual(schemaKeys(subscriptionConfirmSchema))
+  })
+
+  it("offers a new link instead of a form when the link expired, broke or lacks its token", () => {
+    for (
+      const broken of [{ state: "expired" as const }, { state: "invalid" as const }, { token: "" }]
+    ) {
+      const surface = noScriptSurface(<SubscriptionConfirmScreen {...props} {...broken} />)
+      expect(surface.forms).toEqual([])
+      expect(surface.links).toEqual([SCREEN_PATHS.subscribe])
+    }
+  })
+
+  it("asks nothing more once the subscription is confirmed, and links nowhere unless told", () => {
+    const surface = noScriptSurface(<SubscriptionConfirmScreen {...props} state="done" />)
+    expect(surface.forms).toEqual([])
+    expect(surface.links).toEqual([])
+  })
+
+  it("links onward once the subscription is confirmed when given a link", () => {
+    const node = (
+      <SubscriptionConfirmScreen
+        {...props}
+        state="done"
+        onward={{ href: "/catalog", label: "Back to the catalog" }}
+      />
+    )
+    expect(noScriptSurface(node).links).toEqual(["/catalog"])
+    expect(renderToString(node)).toContain("Back to the catalog")
+  })
+})
+
+describe("UnsubscribeScreen without JavaScript", () => {
+  const props = {
+    state: "confirm" as const,
+    list: "news",
+    token: "token-from-the-link",
+    error: null,
+    pending: false,
+  }
+
+  it("posts the link's list and token to the unsubscribe route", () => {
+    const node = <UnsubscribeScreen {...props} />
+    const surface = noScriptSurface(node)
+    expect(surface.forms).toEqual([
+      { action: FORM_ACTIONS.unsubscribe, method: "post", fields: schemaKeys(unsubscribeSchema) },
+    ])
+    expect(surface.scriptOnlyButtons).toEqual([])
+    expect(renderToString(node)).toContain(`name="token" value="token-from-the-link"`)
+  })
+
+  it("links to subscribing again once the address is removed", () => {
+    const surface = noScriptSurface(<UnsubscribeScreen {...props} state="done" />)
+    expect(surface.forms).toEqual([])
+    expect(surface.links).toEqual([SCREEN_PATHS.subscribe])
+  })
+
+  it("shows no form for a link it does not recognise", () => {
+    for (const broken of [{ state: "not-recognised" as const }, { token: "" }]) {
+      expect(noScriptSurface(<UnsubscribeScreen {...props} {...broken} />).forms).toEqual([])
+    }
+  })
+})
+
 describe("signed-out cards' layout", () => {
   const forms = {
     "sign-in": <AuthScreen {...authDefaults} />,
@@ -141,6 +265,28 @@ describe("signed-out cards' layout", () => {
       <ForgotPasswordScreen
         email=""
         onEmailChange={() => {}}
+        error={null}
+        pending={false}
+      />
+    ),
+    "subscription-confirm": (
+      <SubscriptionConfirmScreen
+        state="confirm"
+        list="news"
+        token="t"
+        error={null}
+        pending={false}
+      />
+    ),
+    "unsubscribe": (
+      <UnsubscribeScreen state="confirm" list="news" token="t" error={null} pending={false} />
+    ),
+    "subscribe": (
+      <SubscribeForm
+        email=""
+        onEmailChange={() => {}}
+        list="news"
+        sent={false}
         error={null}
         pending={false}
       />
@@ -160,11 +306,22 @@ describe("signed-out cards' layout", () => {
     }
   })
 
-  it("leaves the width of every signed-out form to the frame", () => {
+  it("leaves the width to the frame, except the subscribe form the website sets in a wide band", () => {
     for (const [name, node] of Object.entries(forms)) {
       const widths = renderToString(node).match(/\bmax-w-[\w-]+|\bmx-auto\b/g) ?? []
-      expect({ name, widths }).toEqual({ name, widths: [] })
+      expect({ name, widths }).toEqual({ name, widths: name === "subscribe" ? ["max-w-md"] : [] })
     }
+    const sent = renderToString(
+      <SubscribeForm
+        email=""
+        onEmailChange={() => {}}
+        list="news"
+        sent
+        error={null}
+        pending={false}
+      />,
+    )
+    expect(sent.match(/\bmax-w-[\w-]+/g)).toEqual(["max-w-md"])
   })
 
   it("spans the card with the one way onward when there is nothing to fill in", () => {
@@ -180,6 +337,9 @@ describe("signed-out cards' layout", () => {
           pending={false}
           onStartOver={() => {}}
         />
+      ),
+      "unsubscribed": (
+        <UnsubscribeScreen state="done" list="news" token="t" error={null} pending={false} />
       ),
     }
     for (const [name, node] of Object.entries(pages)) {

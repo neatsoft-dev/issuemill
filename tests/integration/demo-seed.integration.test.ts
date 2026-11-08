@@ -11,6 +11,8 @@ import { postgresFakePayments } from "@server/billing/fake-payments.ts"
 import { readOnboarding } from "@server/auth/onboarding.ts"
 import { createOutboxProcessor } from "@server/jobs/wiring.ts"
 import { createPostgresAuthStore } from "@spy4x/server/auth/postgres"
+import { createListCrypto, DEV_SUBSCRIBERS_SECRET } from "@server/subscribers/subscribers.ts"
+import { createPostgresSubscriberStore } from "@spy4x/server/subscribers/postgres"
 import { AppDbBase } from "../../apps/api/services/db-base.ts"
 import { type AppAuthState, createSignIn } from "../../apps/api/services/sign-in.ts"
 import { EmailChangeOutcome } from "../../apps/api/services/email-change.ts"
@@ -31,7 +33,10 @@ import {
   seedWorkspace,
 } from "../../apps/worker/demo/seed.ts"
 import { KEPT_TABLES, wipeDatabase } from "../../apps/worker/demo/wipe.ts"
+import { readSeedPosts, upsertSeedPosts } from "@server/blog/seed-posts.ts"
+import { denoFileSystem } from "@spy4x/platform/server/deno-fs"
 import { SAMPLE_CONTACT_LINKS, seedSampleContactLinks } from "@server/contact-links/sample-links.ts"
+import { SAMPLE_CHANNELS, seedSampleSharing } from "@server/blog/sample-sharing.ts"
 import { isDemoSeeded, resetDemo } from "../../apps/worker/demo/run.ts"
 import { demoDataSeed } from "../../apps/worker/demo/reset.ts"
 import { sendEmailCode } from "@server/auth/email-verification.ts"
@@ -41,6 +46,9 @@ import { SessionStatus } from "@spy4x/server/sign-in"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { BILLING_AUDIT_EVENTS, BillingStatus, findPlan, PRO_PLAN_ID } from "@domain/billing"
 import { AuthAuditEventType } from "@domain/identity"
+import { DEFAULT_SUBSCRIBER_LIST } from "@domain/subscribers"
+import { isExampleAddress } from "@spy4x/email/address"
+import { SENT_ISSUES } from "../../apps/worker/demo/fake-content.ts"
 import { readAdminStats } from "@server/auth/admin-stats.ts"
 import {
   listAdminBillingCustomers,
@@ -48,6 +56,10 @@ import {
   readAdminBillingRecord,
 } from "@server/billing/admin-billing.ts"
 import { readLastBackup } from "@server/jobs/admin-system.ts"
+import {
+  listAdminNewsletterSends,
+  readAdminNewsletterStats,
+} from "@server/subscribers/admin-newsletter.ts"
 import { SAMPLE_CATALOG_ITEMS, SAMPLE_CATALOG_SOURCES } from "@server/catalog/sample-catalog.ts"
 
 /**
@@ -63,12 +75,14 @@ const MIGRATIONS_DIR = "libs/server/db/migrations"
 const PEPPER = "integration-test-only-pepper-0123456789"
 const COOKIE_SECRET = "integration-test-only-cookie-secret-0123456789"
 const PASSWORD = "Passw0rd!"
+const SUBSCRIBERS = { secret: DEV_SUBSCRIBERS_SECRET, previousSecrets: [] }
 /** The moment the seed's history counts back from: now, so the database's own clock agrees. */
 const NOW = new Date()
 const OPTIONS: DemoSeedOptions = {
   pepper: PEPPER,
   adminPassword: null,
   dataSeed: 7,
+  subscribers: SUBSCRIBERS,
   now: NOW,
 }
 /** What `deno task db:seed` passes in development: the administrator too. */
@@ -112,6 +126,7 @@ interface Counts extends postgres.Row {
   notes: number
   tags: number
   invitations: number
+  subscribers: number
   activeSessions: number
   passkeys: number
 }
@@ -125,6 +140,7 @@ async function count(sql: postgres.Sql): Promise<Counts> {
       (SELECT COUNT(*)::int FROM notes) AS notes,
       (SELECT COUNT(*)::int FROM tags) AS tags,
       (SELECT COUNT(*)::int FROM group_invitations) AS invitations,
+      (SELECT COUNT(*)::int FROM subscribers) AS subscribers,
       (SELECT COUNT(*)::int FROM auth_sessions WHERE status = ${SessionStatus.Active})
         AS active_sessions,
       (SELECT COUNT(*)::int FROM auth_passkeys) AS passkeys
@@ -203,6 +219,7 @@ async function drainJobs(
   const processor = createOutboxProcessor(
     sql,
     mail,
+    null,
     null,
     0,
     true,
@@ -312,6 +329,7 @@ Deno.test("the demo seed fills the database with the fake data", async () => {
       name: data.groups.find((group) => group.imported)!.name,
       kinds: [`group.imported`],
     }])
+    expect(counts.subscribers).toBe(FAKE_COUNTS.subscribers)
     expect(counts.activeSessions).toBe(
       data.users.reduce((sum, user) => sum + user.sessions.length, 0),
     )
@@ -486,12 +504,33 @@ Deno.test("the demo seed fails when sign-up refuses an account that does not exi
   })
 })
 
-Deno.test("the wipe empties every table but the kept ones, keeps the contact links, queues every stored file for deletion, and never reuses an id", async () => {
+Deno.test("the wipe empties every table but the kept ones, keeps the blog, its old addresses, its earlier versions, where it was shared and the contact links, queues every stored file for deletion, and never reuses an id", async () => {
   await withSchema(async (sql) => {
     await seedDemo(new AppDbBase({ sql }), sql, OPTIONS)
     await sql`INSERT INTO backup_status (target, succeeded_at) VALUES ('database', now())`
     const [{ before }] = await sql<{ before: number }[]>`SELECT max(id) AS before FROM users`
+    // The website's real posts, loaded from their files.
+    const seedPosts = await readSeedPosts(denoFileSystem)
+    await upsertSeedPosts(sql, seedPosts)
+    // A live post moved with "Change URL": its old address is the website's too (#418).
+    await sql`
+      UPDATE blog_posts SET slug = slug || '-moved'
+      WHERE id = (SELECT id FROM blog_posts WHERE published_at IS NOT NULL ORDER BY id LIMIT 1)
+    `
+    // An operator's earlier version of a post, which History brings back (#418).
+    await sql`
+      INSERT INTO blog_post_revisions (
+        id, post_id, slug, title, description, body_md, language, saved_by_id, saved_by_name
+      )
+      SELECT ${uuidV7()}, id, slug, title, description, body_md, language, ${before}, 'Maya Chen'
+      FROM blog_posts ORDER BY id LIMIT 1
+    `
     await seedSampleContactLinks(sql)
+    // Where the posts were shared, seeded twice: the second run adds nothing.
+    await seedSampleSharing(sql)
+    await seedSampleSharing(sql)
+    // A website reader who left: the seed writes no unsubscribes, so this is the kept row.
+    await websiteReader(sql, `left@seed.test`, { leaves: true })
     // A visitor's sample groups, whose files' objects the wipe queues for deletion.
     await signUpVisitor(sql, "wiped@example.net")
     await drainJobs(sql)
@@ -535,14 +574,83 @@ Deno.test("the wipe empties every table but the kept ones, keeps the contact lin
       }
     }
 
+    const [{ posts }] = await sql<
+      { posts: number }[]
+    >`SELECT COUNT(*)::int AS posts FROM blog_posts`
+    expect(posts).toBe(seedPosts.length)
+    const [{ redirects }] = await sql<
+      { redirects: number }[]
+    >`SELECT COUNT(*)::int AS redirects FROM blog_slug_redirects`
+    expect(redirects).toBe(1)
+    const [{ revisions }] = await sql<
+      { revisions: number }[]
+    >`SELECT COUNT(*)::int AS revisions FROM blog_post_revisions`
+    expect(revisions).toBe(1)
     const [{ links }] = await sql<
       { links: number }[]
     >`SELECT COUNT(*)::int AS links FROM contact_links`
     expect(links).toBe(SAMPLE_CONTACT_LINKS.length)
+    const [shared] = await sql<{ channels: number; shares: number; results: number }[]>`
+      SELECT (SELECT COUNT(*)::int FROM blog_channels) AS channels,
+        (SELECT COUNT(*)::int FROM blog_post_shares) AS shares,
+        (SELECT COUNT(*)::int FROM blog_share_results) AS results
+    `
+    expect(shared).toEqual({ channels: SAMPLE_CHANNELS.length, shares: 2, results: 1 })
 
     await seedDemo(new AppDbBase({ sql }), sql, OPTIONS)
     const [{ after }] = await sql<{ after: number }[]>`SELECT min(id) AS after FROM users`
     expect(after).toBeGreaterThan(before)
+  })
+})
+
+/** Subscribes `email` to the newsletter as the website's confirm link does, and unsubscribes it. */
+async function websiteReader(sql: postgres.Sql, email: string, { leaves = false } = {}) {
+  const list = DEFAULT_SUBSCRIBER_LIST
+  const crypto = await createListCrypto(SUBSCRIBERS, list)
+  const store = createPostgresSubscriberStore(sql, { listId: list })
+  const mark = await crypto.unsubscribeMark(email)
+  const at = new Date()
+  await store.add({
+    email,
+    key: await crypto.subscriberKey(email),
+    mark,
+    issuedAt: at.getTime(),
+    at,
+  })
+  if (leaves) await store.remove({ email, mark, at, pruneBefore: new Date(0) })
+  return mark
+}
+
+Deno.test("a real newsletter subscriber survives two nightly resets, which leave the same 90 fake subscribers", async () => {
+  await withSchema(async (sql) => {
+    const list = DEFAULT_SUBSCRIBER_LIST
+    await resetDemo(sql, { subscribers: SUBSCRIBERS, admin: null }, DAY)
+    await websiteReader(sql, `reader@seed.test`)
+    const left = await websiteReader(sql, `left@seed.test`, { leaves: true })
+    await sql`
+      INSERT INTO subscriber_sends (list_id, issue, subject, started_at)
+      VALUES (${list}, 'welcome-post', 'Welcome', now())
+    `
+
+    // Two nights: the second day's fake people are others, so yesterday's must go.
+    await resetDemo(sql, { subscribers: SUBSCRIBERS, admin: null }, DAY)
+    await resetDemo(
+      sql,
+      { subscribers: SUBSCRIBERS, admin: null },
+      new Date("2026-10-21T12:00:00Z"),
+    )
+
+    const emails = (await sql<{ email: string }[]>`
+      SELECT email FROM subscribers WHERE list_id = ${list}
+    `).map((row) => row.email)
+    expect(emails.filter((email) => !isExampleAddress(email))).toEqual([`reader@seed.test`])
+    expect(emails.filter(isExampleAddress).length).toBe(FAKE_COUNTS.subscribers)
+    const marks = await sql<{ mark: string }[]>`SELECT mark FROM subscriber_unsubscribes`
+    expect(marks.map((row) => row.mark)).toEqual([left])
+    const sends = await sql<{ issue: string }[]>`SELECT issue FROM subscriber_sends ORDER BY issue`
+    expect(sends.map((row) => row.issue)).toEqual(
+      [`welcome-post`, ...SENT_ISSUES.map((sent) => sent.issue)].sort(),
+    )
   })
 })
 
@@ -552,7 +660,7 @@ Deno.test("an operator account left in the demo makes the worker seed it again",
     await seedDemo(new AppDbBase({ sql }), sql, { ...DEV_OPTIONS, dataSeed: 20261020 })
     expect(await isDemoSeeded(sql, DAY)).toBe(false)
 
-    await resetDemo(sql, { admin: null }, DAY)
+    await resetDemo(sql, { subscribers: SUBSCRIBERS, admin: null }, DAY)
     expect(await isDemoSeeded(sql, DAY)).toBe(true)
     expect(await sql`SELECT 1 FROM auth_keys WHERE email = ${DEV_ADMIN_EMAIL}`).toHaveLength(0)
   })
@@ -561,7 +669,7 @@ Deno.test("an operator account left in the demo makes the worker seed it again",
 Deno.test("the reset wipes, seeds again and schedules the nightly cleanup", async () => {
   await withSchema(async (sql) => {
     expect(await isDemoSeeded(sql, DAY)).toBe(false)
-    await resetDemo(sql, { admin: null }, DAY)
+    await resetDemo(sql, { subscribers: SUBSCRIBERS, admin: null }, DAY)
     const first = await count(sql)
     expect(await isDemoSeeded(sql, DAY)).toBe(true)
     // The next day's population is not there yet, so a start then seeds at once.
@@ -569,7 +677,7 @@ Deno.test("the reset wipes, seeds again and schedules the nightly cleanup", asyn
     expect(await sql`SELECT 1 FROM users WHERE role >= ${UserRole.OPERATOR}`).toHaveLength(0)
 
     await signUpVisitor(sql, "visitor@example.net")
-    await resetDemo(sql, { admin: null }, DAY)
+    await resetDemo(sql, { subscribers: SUBSCRIBERS, admin: null }, DAY)
 
     expect(await count(sql)).toEqual(first)
     const cleanup = await sql`SELECT 1 FROM outbox_events WHERE event_kind = ${OUTBOX_CLEANUP_JOB}`
@@ -582,7 +690,7 @@ const DEMO_ADMIN = { pepper: PEPPER, password: PASSWORD }
 
 Deno.test("the reset seeds the private administrator, who signs in with the API's pepper", async () => {
   await withSchema(async (sql) => {
-    await resetDemo(sql, { admin: DEMO_ADMIN }, DAY)
+    await resetDemo(sql, { subscribers: SUBSCRIBERS, admin: DEMO_ADMIN }, DAY)
 
     expect(await canSignIn(sql, DEV_ADMIN_EMAIL, PASSWORD)).toBe(true)
     const account = await accountOf(sql, DEV_ADMIN_EMAIL)
@@ -599,14 +707,14 @@ Deno.test("the reset seeds the private administrator, who signs in with the API'
     expect(await readLastBackup(sql)).toBeNull()
 
     // The next reset wipes it and makes it again, with the same password.
-    await resetDemo(sql, { admin: DEMO_ADMIN }, DAY)
+    await resetDemo(sql, { subscribers: SUBSCRIBERS, admin: DEMO_ADMIN }, DAY)
     expect(await canSignIn(sql, DEV_ADMIN_EMAIL, PASSWORD)).toBe(true)
   })
 })
 
 Deno.test("with the private administrator, any other operator still makes the worker seed again", async () => {
   await withSchema(async (sql) => {
-    await resetDemo(sql, { admin: DEMO_ADMIN }, DAY)
+    await resetDemo(sql, { subscribers: SUBSCRIBERS, admin: DEMO_ADMIN }, DAY)
     await signUpVisitor(sql, "visitor@example.net")
     await new AppDbBase({ sql }).admin.setRoleByAddress(
       "visitor@example.net",
@@ -620,7 +728,7 @@ Deno.test("with the private administrator, any other operator still makes the wo
 
 Deno.test("a demo without the private administrator is seeded again once it is configured", async () => {
   await withSchema(async (sql) => {
-    await resetDemo(sql, { admin: null }, DAY)
+    await resetDemo(sql, { subscribers: SUBSCRIBERS, admin: null }, DAY)
 
     expect(await isDemoSeeded(sql, DAY, false)).toBe(true)
     expect(await isDemoSeeded(sql, DAY, true)).toBe(false)
@@ -726,6 +834,22 @@ Deno.test("the demo seed's history fills the admin panel's screens", async (t) =
         expect(ids.every(({ id }) => /^(sub|cus|evt)_fake[0-9a-f]+$/.test(id))).toBe(true)
       },
     )
+
+    await t.step("the newsletter grows over time and has three sent issues", async () => {
+      const stats = await readAdminNewsletterStats(sql, DEFAULT_SUBSCRIBER_LIST, NOW)
+      expect(stats.confirmed).toBe(FAKE_COUNTS.subscribers)
+      expect(stats.issues).toBe(3)
+      const sizes = stats.subscribersPerDay.map((day) => day.count)
+      expect(sizes[0]).toBeLessThan(sizes[sizes.length - 1])
+      const sends = await listAdminNewsletterSends(sql, DEFAULT_SUBSCRIBER_LIST, 10)
+      expect(sends).toHaveLength(3)
+      for (const send of sends) {
+        expect(send.completedAt).not.toBeNull()
+        expect(send.sent).toBeGreaterThan(0)
+      }
+      // Older issues went to fewer people.
+      expect(sends[0].recipients!).toBeGreaterThan(sends[2].recipients!)
+    })
 
     await t.step(
       "the video's person has two sessions: Firefox on Windows and Safari on iPhone",

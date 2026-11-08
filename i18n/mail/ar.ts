@@ -130,4 +130,15 @@ export default {
   "BillingNoticeMail.planWhat":
     "أُلغيت خطة {plan} في المجموعة «{group}»، وتنتهي في <strong>{date}</strong>، ثم تنتقل المجموعة إلى الخطة المجانية.",
   "BillingNoticeMail.planNext": "غيّرت رأيك؟ جدّد الخطة من صفحة المجموعة قبل ذلك التاريخ.",
+  "SubscriberConfirmMail.subject": "أكّد اشتراكك في أخبار {host}",
+  "SubscriberConfirmMail.asked": "سُجّل هذا البريد الإلكتروني لتلقّي أخبار {host}.",
+  "SubscriberConfirmMail.within": "أكّد الاشتراك خلال ثلاثة أيام لتبدأ في تلقّيها.",
+  "SubscriberConfirmMail.button": "تأكيد الاشتراك",
+  "SubscriberConfirmMail.ignore": "إذا لم تطلب ذلك، فتجاهل هذه الرسالة، ولن نرسل إليك شيئًا.",
+  "SubscriberWelcomeMail.subject": "اشتركت في أخبار {host}",
+  "SubscriberWelcomeMail.subscribed": "أنت الآن مشترك في أخبار {host}.",
+  "SubscriberWelcomeMail.reason": "وصلتك هذه الرسالة لأنك اشتركت في أخبار {host}.",
+  "SubscriberWelcomeMail.unsubscribe": "إلغاء الاشتراك",
+  "SubscriberIssue.reason": "وصلتك هذه الرسالة لأنك اشتركت في أخبار {host}.",
+  "SubscriberIssue.readPost": "اقرأ المقال",
 } satisfies Catalog

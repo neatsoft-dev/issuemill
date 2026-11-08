@@ -20,8 +20,8 @@ You need:
 | `apps/api`    | Hono: REST, the call route, the WebSocket, auth and CQRS dispatch                  |
 | `apps/worker` | Runs the outbox jobs: mail, Telegram notices, data exports and the nightly cleanup |
 
-The MPA has no session. It reads the API for the contact links. [Seed's apps](apps.md) says which
-apps a product keeps.
+The MPA has no session. It reads the API for the blog, contact links and the newsletter. [Seed's
+apps](apps.md) says which apps a product keeps.
 
 ## The data
 
@@ -54,6 +54,47 @@ Generic code comes from the `@spy4x/*` packages on JSR, pinned to an exact versi
 `@spy4x/preact-*`.
 
 Every group, including the one made at sign-up, uses one authorization and sync model.
+
+## Mail subscriptions
+
+Visitors join a mailing list through `@spy4x/server/subscribers`. Ringmaster ships one list, `news`. A
+product adds more in `SUBSCRIBER_LISTS` (`libs/domain/subscribers`), with no schema change.
+
+The API writes a `subscription_requests` row and an outbox job. Only the worker signs links and
+sends mail, as with a password reset.
+
+| Job                        | Queued by                                         | The worker                                          |
+| -------------------------- | ------------------------------------------------- | --------------------------------------------------- |
+| `subscribers.confirm-mail` | `POST /api/subscribers`, alike for any address    | Signs the confirm token, sends, deletes the request |
+| `subscribers.welcome-mail` | A successful confirm                              | Sends the welcome, if the address is still listed   |
+| `subscribers.send-issue`   | `deno task subscribers:send <list> <issue.json>`  | Sends the issue; a retry mails only who missed it   |
+
+| Setting                        | What it does                                                    |
+| ------------------------------ | --------------------------------------------------------------- |
+| `SUBSCRIBERS_SECRET`           | Signs every link. At least 32 printable characters              |
+| `SUBSCRIBERS_PREVIOUS_SECRETS` | Comma-separated, optional. Still verifies links from before a rotation |
+
+The secret, and every previous one, must differ from `AUTH_COOKIE_SECRET`. So rotating cookies
+keeps every sent unsubscribe link working. Each list signs with its own key, derived from the
+secret. Make one with `openssl rand -base64 48`.
+
+Production refuses the public development secret. Without a secret there, the routes answer 503
+and the worker drops subscriber jobs.
+
+- **Pages.** `/subscribe`, `/subscribe/confirm` and `/unsubscribe` exist in the SPA and the MPA.
+  Token pages answer `Cache-Control: no-store` and send no `Referer`. A finished step leaves the
+  token out of the address.
+- **One-click unsubscribe.** `POST /api/subscribers/unsubscribe` is the RFC 8058 target. A mail
+  client's post passes, and a cross-site browser post gets 403. It accepts only the version 2
+  tokens the worker signs.
+- **Rate limits.** Per address on subscribing and on every token check, and three confirm mails an
+  hour per e-mail address. Valkey keys the budget by an HMAC, so it holds no address.
+- **Cleanup.** The nightly cleanup removes requests older than a day.
+
+**Issues.** `subscribers:send` runs in the worker container and reads `{ id, subject, preheader?,
+blocks }`. Each block is a `heading`, a `paragraph`, a `list` or a `button`. Rerunning the same
+`id` mails only who has not got it. In development the mail lands in `dev_mail`, without the
+`List-Unsubscribe` header.
 
 ## Operation budget
 

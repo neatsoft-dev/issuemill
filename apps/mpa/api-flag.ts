@@ -3,7 +3,7 @@ export const API_FLAG_TTL_MS = 60_000
 
 /**
  * How long a value that never had an answer waits before the API is asked again, such as when the
- * website starts before the API: the contact links appear seconds after the API is up, not a minute.
+ * website starts before the API: the Blog link appears seconds after the API is up, not a minute.
  */
 export const API_FLAG_RETRY_MS = 5_000
 
@@ -23,10 +23,17 @@ export interface ApiValue<T> {
   refresh(): Promise<void>
 }
 
+/** One yes-or-no fact the website keeps from the API, such as whether the newsletter is on. */
+export interface ApiFlag {
+  /** {@link ApiValue.current} of a yes-or-no fact. */
+  isOn(): boolean
+  refresh(): Promise<void>
+}
+
 /** What {@link createApiValue} asks, and how it reads the answer. */
 export interface ApiValueOptions<T> {
   apiUrl: string
-  /** The API's `GET` address that answers the fact, such as `/api/contact-links`. */
+  /** The API's `GET` address that answers the fact, such as `/api/subscribers`. */
   path: `/api/${string}`
   /** The value before the API has answered at all. */
   initial: T
@@ -39,6 +46,9 @@ export interface ApiValueOptions<T> {
   retryMs?: number
   timeoutMs?: number
 }
+
+/** What {@link createApiFlag} asks, and how it reads the answer. */
+export type ApiFlagOptions = ApiValueOptions<boolean>
 
 /**
  * A fact the website asks the API at most once per `ttlMs`. When the API cannot be reached, or
@@ -98,4 +108,10 @@ export function createApiValue<T>(
     },
     refresh,
   }
+}
+
+/** {@link createApiValue} of a yes-or-no fact. */
+export function createApiFlag(options: ApiFlagOptions): ApiFlag {
+  const value = createApiValue(options)
+  return { isOn: value.current, refresh: value.refresh }
 }

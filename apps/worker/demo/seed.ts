@@ -9,6 +9,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { DEV_ADMIN_EMAIL } from "@server/auth/demo-accounts.ts"
 import { type AuditEventInput, writeAuditEvent } from "@server/groups/audit.ts"
 import { PostgresInvitationRepository } from "@server/groups/postgres-invitation-repository.ts"
+import type { SubscribersSetup } from "@server/subscribers/subscribers.ts"
 import type { AppDbBase } from "../../api/services/db-base.ts"
 import type { ServerFiles } from "@server/files/files.ts"
 import { attachmentObjectKey } from "@domain/notes"
@@ -28,6 +29,7 @@ import {
   orderIdsByTime,
   writeBilling,
   writeDevelopmentBackup,
+  writeNewsletter,
   writeOperator,
   writePeople,
 } from "./history.ts"
@@ -47,6 +49,8 @@ export interface DemoSeedOptions {
   adminPassword: string | null
   /** Picks the fake data; the same seed gives the same data. */
   dataSeed: number
+  /** Signs the subscriber keys; `null` seeds no subscribers. */
+  subscribers: SubscribersSetup | null
   /** The moment every time of the fake data counts back from; the current time by default. */
   now?: Date
 }
@@ -125,6 +129,7 @@ export async function seedDemo(
     true,
   )
   const subscriptions = await writeBilling(sql, data, groupIds, at)
+  if (options.subscribers) await writeNewsletter(sql, data, options.subscribers, at)
   // The shop's sample items, for a product that turns the catalog on (docs/catalog.md).
   await seedSampleCatalog(sql, at(0))
   if (admin) {

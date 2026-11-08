@@ -141,12 +141,19 @@ export default {
   "Reason.LINK_NOT_FOUND": "このリンクはもう存在しません。",
   "Reason.MEMBER_NOT_FOUND": "この人はグループのメンバーではありません。",
   "Reason.MFA_REQUIRED": "先にワンタイムコードを入力してください。",
+  "Reason.HAS_SHARES": "このチャンネルには共有の記録があるため、アーカイブのみできます。",
   "Reason.NAME_MISMATCH": "グループ名が一致しません。表示されているとおりに入力してください。",
+  "Reason.NAME_TAKEN": "この名前はほかのチャンネルで使われています。",
+  "Reason.NEWSLETTER_OFF": "ニュースレターがオフのため、メールで送信できません。",
   "Reason.NOTE_FULL": "このメモに添付できるファイルは上限に達しています。先に1つ外してください。",
   "Reason.NOTE_NOT_FOUND": "このメモはもう存在しません。",
   "Reason.NOTHING_TO_MOVE": "移動するものはありません。",
   "Reason.NOTIFICATION_NOT_FOUND": "この通知はもう存在しません。",
+  "Reason.NOT_DRAFT_OR_SCHEDULED": "この記事はすでに公開されています。",
+  "Reason.NOT_AUTOMATIC":
+    "このチャンネルは自動で投稿しません。先に「自動で投稿する」をオンにしてください。",
   "Reason.NOT_PUBLISHED": "まだ公開されていません。",
+  "Reason.NOT_SCHEDULED": "この記事は予約されていません。",
   "Reason.NO_SUBSCRIPTION": "このグループにはサブスクリプションがありません。",
   "Reason.ORDER_STALE":
     "ページを読み込んだ後にリストが変更されました。再読み込みしてから、もう一度お試しください。",
@@ -162,6 +169,8 @@ export default {
   "Reason.PICTURE_NOT_FOUND": "この画像はもう存在しません。",
   "Reason.PLAN_FEATURE_MISSING": "グループのプランにはこの機能が含まれていません。",
   "Reason.PLAN_LIMIT_REACHED": "グループのプランの上限に達しました。",
+  "Reason.POST_NOT_FOUND": "この記事はもう存在しません。",
+  "Reason.REVISION_NOT_FOUND": "この以前の版はもう存在しません。",
   "Reason.PROVIDER_ERROR": "決済サービスから応答がありませんでした。もう一度お試しください。",
   "Reason.REQUEST_ORIGIN_INVALID":
     "このリクエストの送信元を確認できませんでした。ページを再読み込みして、もう一度お試しください。",
@@ -170,7 +179,11 @@ export default {
   "Reason.SEARCH_RATE_LIMITED": "検索回数が多すぎます。1分ほど待ってから、もう一度お試しください。",
   "Reason.SEAT_PRICE_NOT_ACCEPTED":
     "メンバーを追加するたびにグループの請求額が増えることを確認してください。",
+  "Reason.SHARE_NOT_FOUND": "この共有の記録はもう存在しません。",
+  "Reason.SLUG_LOCKED":
+    "記事を公開するとアドレスは固定されます。変更するには「URLを変更」を使ってください。",
   "Reason.SLUG_TAKEN": "このアドレスはすでに使われています。別のものを選んでください。",
+  "Reason.SLUG_UNCHANGED": "すでにそのアドレスになっています。",
   "Reason.SOURCE_NOT_FOUND": "このソースはもう存在しません。",
   "Reason.SUBSCRIPTION_RENEWS": "グループを譲渡する前に、サブスクリプションを解約してください。",
   "Reason.TAG_LIMIT_REACHED":
@@ -181,6 +194,7 @@ export default {
   "Reason.TOKEN_NOT_FOUND": "このトークンはもう存在しません。",
   "Reason.TOKEN_SCOPE": "このトークンにはこの操作の権限がありません。",
   "Reason.TOO_MANY": "上限に達しています。先に1つ削除してください。",
+  "Reason.TOO_MANY_CHANNELS": "これ以上チャンネルを追加できません。先に1つ削除してください。",
   "Reason.TOO_MANY_LINKS": "これ以上リンクを追加できません。先に1つ外してください。",
   "Reason.TOO_MANY_TOKENS": "これ以上トークンを追加できません。先に1つ取り消してください。",
   "Reason.TOO_SOON": "前回のリクエストから1日経っていません。明日もう一度お試しください。",
@@ -190,12 +204,18 @@ export default {
   "Reason.UPLOAD_BUDGET":
     "1時間あたりのアップロード上限に達しました。しばらくしてからお試しください。",
   "Reason.UPLOAD_NOT_FOUND": "このアップロードはもう存在しません。",
+  "Reason.UTM_SOURCE_TAKEN": "このソースタグはほかのチャンネルで使われています。",
   "Reason.USER_NOT_ACTIVE": "このアカウントは有効ではありません。",
   "Reason.VERSION_CONFLICT":
     "ほかの人がこの内容を変更しました。再読み込みすると変更内容を確認できます。",
   "Reason.expired": "このリンクは期限切れです。",
+  "Reason.invalid": "このリンクは無効です。",
+  "Reason.limited": "試行回数が多すぎます。しばらく待ってから、もう一度お試しください。",
+  "Reason.not-recognised": "このリンクは認識できません。",
   "Reason.provider_refused": "決済サービスに拒否されました。何も変更されていません。",
   "Reason.result_unknown":
     "決済サービスから応答を受け取れませんでした。もう一度試す前に、請求ページを確認してください。",
   "Reason.validation": "修正が必要な項目があります。確認して、もう一度お試しください。",
+  "Reason.TRANSLATION_INVALID":
+    "この記事を、選んだ記事の翻訳にすることはできません。別の言語の元記事を選ぶか、何も選ばないでください。",
 } satisfies Catalog

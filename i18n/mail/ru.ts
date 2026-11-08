@@ -129,4 +129,16 @@ export default {
   "BillingNoticeMail.planWhat":
     "Тариф {plan} для группы «{group}» отменён и закончится <strong>{date}</strong>. После этого группа перейдёт на бесплатный тариф.",
   "BillingNoticeMail.planNext": "Передумали? Продлите его на странице группы до этой даты.",
+  "SubscriberConfirmMail.subject": "Подтвердите подписку на {host}",
+  "SubscriberConfirmMail.asked": "Кто-то подписал эту почту на новости {host}.",
+  "SubscriberConfirmMail.within": "Подтвердите подписку в течение трёх дней, чтобы получать их.",
+  "SubscriberConfirmMail.button": "Подтвердить",
+  "SubscriberConfirmMail.ignore":
+    "Если это были не вы, просто не обращайте внимания на письмо. Мы ничего не будем вам присылать.",
+  "SubscriberWelcomeMail.subject": "Вы подписались на {host}",
+  "SubscriberWelcomeMail.subscribed": "Вы подписались на новости {host}.",
+  "SubscriberWelcomeMail.reason": "Вы получили это письмо, потому что подписались на {host}.",
+  "SubscriberWelcomeMail.unsubscribe": "Отписаться",
+  "SubscriberIssue.reason": "Вы получили это письмо, потому что подписались на {host}.",
+  "SubscriberIssue.readPost": "Читать пост",
 } satisfies Catalog

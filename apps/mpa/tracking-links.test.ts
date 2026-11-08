@@ -31,7 +31,7 @@ function site(answers: Record<string, () => Response>) {
     )
   }) as typeof globalThis.fetch
   const handler = new App<State>()
-    .use(pageMiddleware(config, fetch))
+    .use(pageMiddleware(config, fetch, () => false))
     .get("/s/:code", trackingLink.GET!)
     .handler()
   const get = (path: string) => handler(new Request(`${config.webAppOrigin}${path}`), info)

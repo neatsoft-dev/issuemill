@@ -6,6 +6,8 @@ import { statsAdminModule } from "./stats.ts"
 import { usersAdminModule } from "./users.ts"
 import { groupsAdminModule } from "./groups.ts"
 import { billingAdminModule } from "./billing.ts"
+import { newsletterAdminModule } from "./newsletter.ts"
+import { blogAdminModule } from "./blog.ts"
 import { contactLinksAdminModule } from "./contact-links.ts"
 import { catalogAdminModule } from "./catalog.ts"
 import { auditAdminModule } from "./audit.ts"
@@ -23,6 +25,8 @@ export const ADMIN_API_MODULES: readonly AdminApiModule[] = [
   usersAdminModule,
   groupsAdminModule,
   billingAdminModule,
+  newsletterAdminModule,
+  blogAdminModule,
   contactLinksAdminModule,
   catalogAdminModule,
   auditAdminModule,

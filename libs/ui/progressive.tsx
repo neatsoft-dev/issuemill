@@ -8,6 +8,20 @@ import { safeRedirectPath } from "@spy4x/net/redirect-path"
  */
 export type Navigate = (href: string) => void
 
+/**
+ * Where the forms of the public mailing-list pages post when no JavaScript takes them over: the
+ * MPA's routes. Each form's field names match the API schema of the same action. Every other
+ * screen is the SPA's, takes its submit over in code and posts nowhere.
+ */
+export const FORM_ACTIONS = {
+  /** Asks for a confirm link to join a mailing list: `{ email, list }`. */
+  subscribe: "/subscribe",
+  /** Confirms a subscription with its link's token: `{ list, token }`. */
+  subscribeConfirm: "/subscribe/confirm",
+  /** Leaves a mailing list with its link's token: `{ list, token }`. */
+  unsubscribe: "/unsubscribe",
+} as const
+
 /** Where the notes pages live. */
 export const NOTE_PATHS = {
   /** The list. */
@@ -69,6 +83,8 @@ export const SCREEN_PATHS = {
    * address waits for one.
    */
   email: "/profile/account?verify",
+  /** Asks for the address to send news to. */
+  subscribe: "/subscribe",
 } as const
 
 /** The profile's sections, in the order its navigation lists them. */

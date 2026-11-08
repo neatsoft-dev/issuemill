@@ -112,4 +112,16 @@ export default {
   "BillingNoticeMail.planWhat":
     'The {plan} plan of "{group}" was cancelled and ends on <strong>{date}</strong>. Then the group moves to the free plan.',
   "BillingNoticeMail.planNext": "Changed your mind? Renew it on the group's page before then.",
+  "SubscriberConfirmMail.subject": "Confirm your subscription to {host}",
+  "SubscriberConfirmMail.asked": "Someone signed this email up for news from {host}.",
+  "SubscriberConfirmMail.within": "Confirm within three days to start getting it.",
+  "SubscriberConfirmMail.button": "Confirm",
+  "SubscriberConfirmMail.ignore":
+    "If you didn't ask for this, ignore this email. We won't send you anything.",
+  "SubscriberWelcomeMail.subject": "You're subscribed to {host}",
+  "SubscriberWelcomeMail.subscribed": "You're subscribed to news from {host}.",
+  "SubscriberWelcomeMail.reason": "You're getting this email because you subscribed at {host}.",
+  "SubscriberWelcomeMail.unsubscribe": "Unsubscribe",
+  "SubscriberIssue.reason": "You're getting this email because you subscribed at {host}.",
+  "SubscriberIssue.readPost": "Read the post",
 } satisfies Catalog

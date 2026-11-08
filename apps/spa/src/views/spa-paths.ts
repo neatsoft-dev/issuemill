@@ -24,6 +24,9 @@ export const SPA_ROUTES = {
   "/totp": { open: true },
   "/forgot-password": { open: true },
   "/reset-password": { open: true },
+  "/subscribe": { open: true },
+  "/subscribe/confirm": { open: true },
+  "/unsubscribe": { open: true },
   "/groups": { open: false },
   // Before `/groups/:groupId`, which would take "new" for a group's id.
   "/groups/new": { open: false },
