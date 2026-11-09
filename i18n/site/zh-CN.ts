@@ -27,6 +27,13 @@ export default {
   "HomeHero.source": "查看源代码",
   "HomeDemo.title": "演示视频",
   "HomeDemo.soon": "面板的简短视频即将在这里发布。",
+  "SiteNav.hireHint": "（打开 antonshubin.com）",
+  "SiteFooter.help": "团队服务",
+  "SiteFooter.hire": "与 Anton 合作",
+  "TeamHandoff.title": "想让你的团队也这样工作吗？",
+  "TeamHandoff.text":
+    "我是 Anton，我每天都是这样工作的：AI 智能体遵循成文的规则，评审在合并前检查每一处改动，花费始终控制在你设定的预算之内。我可以在你团队的代码仓库里搭建同样的工作流。",
+  "TeamHandoff.cta": "和我聊聊你的团队",
   "Blog.allPosts": "全部文章",
   "Blog.allTopics": "全部主题",
   "Blog.alsoIn": "其他语言：<links></links>",

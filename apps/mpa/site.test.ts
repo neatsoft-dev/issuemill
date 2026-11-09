@@ -9,6 +9,7 @@ import { handler as theme } from "./routes/theme.js.ts"
 import { handler as sitemap } from "./routes/sitemap.xml.ts"
 import { pageMiddleware } from "./middleware.ts"
 import { REPOSITORY_URL } from "./site.tsx"
+import { HIRE_PAGE_URL } from "./hire.ts"
 import { SITE_PAGES } from "./pages.ts"
 import { localePath, SITE_LANGUAGES } from "./languages.ts"
 import type { MpaConfig } from "./config.ts"
@@ -114,6 +115,25 @@ describe("the public website", () => {
     expect(html).toContain(`data-e2e="home-demo-slot"`)
     expect(html).toContain("A short video of the panel will be here soon.")
     expect(html).not.toContain("<video")
+  })
+
+  it("offers teams Anton's help after the demo, from a home page band and the footer, both linking to his booking page", async () => {
+    const { html } = await page("/")
+    const band = html.slice(
+      html.indexOf(`aria-labelledby="team-title"`),
+      html.indexOf("</section>", html.indexOf(`aria-labelledby="team-title"`)),
+    )
+    const footer = html.slice(html.indexOf("<footer"))
+    const href = HIRE_PAGE_URL.replaceAll("&", "&amp;")
+
+    expect(HIRE_PAGE_URL).toBe(
+      "https://antonshubin.com/book?utm_source=ringmaster&utm_medium=referral&utm_campaign=team-ai-workflow",
+    )
+    expect(html.indexOf(`data-e2e="home-demo-slot"`)).toBeLessThan(html.indexOf(`id="team-title"`))
+    expect(band).toContain("Want your team to work this way?")
+    expect(hrefOf(linkNamed(band, "Talk to me about your team (opens antonshubin.com)"))).toBe(href)
+    expect(band).toContain(`data-umami-event="hire-me"`)
+    expect(hrefOf(linkNamed(footer, "Work with Anton (opens antonshubin.com)"))).toBe(href)
   })
 
   it("names no other product and no prices, and no newsletter or blog while both are off", async () => {

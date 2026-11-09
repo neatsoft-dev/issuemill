@@ -28,6 +28,13 @@ export default {
   "HomeHero.source": "عرض الشيفرة المصدرية",
   "HomeDemo.title": "فيديو توضيحي",
   "HomeDemo.soon": "سيظهر هنا قريبًا فيديو قصير للوحة.",
+  "SiteNav.hireHint": "(يفتح antonshubin.com)",
+  "SiteFooter.help": "للفرق",
+  "SiteFooter.hire": "اعمل مع أنطون",
+  "TeamHandoff.title": "هل تريد أن يعمل فريقك بهذه الطريقة؟",
+  "TeamHandoff.text":
+    "أنا أنطون، وهكذا أعمل كل يوم: وكلاء الذكاء الاصطناعي يتّبعون قواعد مكتوبة، ومراجِع يفحص كل تغيير قبل دمجه، والإنفاق يبقى ضمن الميزانية التي تحدّدها أنت. أُعِدّ سير العمل نفسه في مستودعات فريقك.",
+  "TeamHandoff.cta": "تحدّث معي عن فريقك",
   "Blog.allPosts": "كل المقالات",
   "Blog.allTopics": "كل المواضيع",
   "Blog.alsoIn": "متوفرة أيضًا باللغات: <links></links>",

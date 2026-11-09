@@ -30,6 +30,13 @@ export default {
   "HomeHero.source": "Quellcode ansehen",
   "HomeDemo.title": "Demovideo",
   "HomeDemo.soon": "Hier erscheint bald ein kurzes Video des Panels.",
+  "SiteNav.hireHint": "(öffnet antonshubin.com)",
+  "SiteFooter.help": "Für Teams",
+  "SiteFooter.hire": "Mit Anton arbeiten",
+  "TeamHandoff.title": "Soll dein Team auch so arbeiten?",
+  "TeamHandoff.text":
+    "Ich bin Anton und arbeite jeden Tag genau so: KI-Agenten folgen schriftlichen Regeln, ein Reviewer prüft jede Änderung vor dem Merge, und die Kosten bleiben im Budget, das du festlegst. Denselben Workflow richte ich in den Repositories deines Teams ein.",
+  "TeamHandoff.cta": "Sprich mit mir über dein Team",
   "Blog.allPosts": "Alle Beiträge",
   "Blog.allTopics": "Alle Themen",
   "Blog.alsoIn": "Auch verfügbar auf: <links></links>",

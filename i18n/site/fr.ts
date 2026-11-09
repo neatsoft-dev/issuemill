@@ -30,6 +30,13 @@ export default {
   "HomeHero.source": "Voir le code source",
   "HomeDemo.title": "Vidéo de démonstration",
   "HomeDemo.soon": "Une courte vidéo du tableau de bord sera bientôt ici.",
+  "SiteNav.hireHint": "(ouvre antonshubin.com)",
+  "SiteFooter.help": "Pour les équipes",
+  "SiteFooter.hire": "Travailler avec Anton",
+  "TeamHandoff.title": "Envie que votre équipe travaille ainsi ?",
+  "TeamHandoff.text":
+    "Je suis Anton, et c’est ainsi que je travaille chaque jour : des agents IA suivent des règles écrites, un relecteur vérifie chaque modification avant sa fusion, et les dépenses restent dans le budget que vous fixez. Je mets en place le même workflow sur les dépôts de votre équipe.",
+  "TeamHandoff.cta": "Parlons de votre équipe",
   "Blog.allPosts": "Tous les articles",
   "Blog.allTopics": "Tous les thèmes",
   "Blog.alsoIn": "Aussi disponible en : <links></links>",

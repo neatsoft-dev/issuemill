@@ -28,6 +28,13 @@ export default {
   "HomeHero.source": "View the source",
   "HomeDemo.title": "Demo video",
   "HomeDemo.soon": "A short video of the panel will be here soon.",
+  "SiteNav.hireHint": "(opens antonshubin.com)",
+  "SiteFooter.help": "For teams",
+  "SiteFooter.hire": "Work with Anton",
+  "TeamHandoff.title": "Want your team to work this way?",
+  "TeamHandoff.text":
+    "I'm Anton, and this is how I work every day: AI agents follow written rules, a reviewer checks every change before it merges, and spending stays within a budget you set. I set up the same workflow on your team's repositories.",
+  "TeamHandoff.cta": "Talk to me about your team",
   "Blog.allPosts": "All posts",
   "Blog.allTopics": "All topics",
   "Blog.alsoIn": "Also in: <links></links>",

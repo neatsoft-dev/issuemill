@@ -19,6 +19,7 @@ import { FORM_ACTIONS, SCREEN_PATHS } from "@ui/progressive.tsx"
 import { BLOG_PATH, RSS_PATH } from "./blog.ts"
 import { AUTHOR_URL, REPOSITORY_URL, SITE_ICON, SITE_NAME } from "./brand.ts"
 import { contactFooterLinks } from "./contact-links.ts"
+import { HIRE_PAGE_URL } from "./hire.ts"
 import {
   DEFAULT_LANGUAGE,
   isSiteLanguage,
@@ -295,8 +296,8 @@ function siteFormat(language: Language): Formatters {
 const SITE_FORMATS = new Map<Language, Formatters>()
 
 /**
- * The footer's link columns: the blog once a post is live, the way in, the source, and, once the
- * operator has added any, the contact links.
+ * The footer's link columns: the blog once a post is live, the way in, the source, Anton's offer to
+ * set the workflow up for a team, and, once the operator has added any, the contact links.
  */
 function footerGroups(
   t: Translator<string>,
@@ -322,6 +323,15 @@ function footerGroups(
         { label: t.t(`SiteFooter.source`), href: REPOSITORY_URL, external: true },
         { label: t.t(`SiteFooter.issue`), href: `${REPOSITORY_URL}/issues`, external: true },
       ],
+    },
+    {
+      title: t.t(`SiteFooter.help`),
+      links: [{
+        label: t.t(`SiteFooter.hire`),
+        href: HIRE_PAGE_URL,
+        external: true,
+        externalHint: t.t(`SiteNav.hireHint`),
+      }],
     },
     ...contact,
   ]

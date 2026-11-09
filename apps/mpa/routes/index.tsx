@@ -6,6 +6,7 @@ import { WindowFrame } from "@spy4x/preact-ui/window-frame"
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import { siteEnglishText } from "@ui/site-text.ts"
 import { Band } from "../components/band.tsx"
+import { TeamHandoff } from "../components/team-handoff.tsx"
 import { organizationId, organizationJsonLd } from "../contact-links.ts"
 import { SITE_LANGUAGES } from "../languages.ts"
 import {
@@ -26,7 +27,7 @@ export function homeHead(t: Translator<string>): { title: string; description: s
 }
 
 /** The day the home page's content last changed: the sitemap's `lastmod`. Change it with it. */
-export const HOME_UPDATED = `2026-11-08`
+export const HOME_UPDATED = `2026-11-09`
 
 /** The home page's head in English, for the page list. */
 export const HOME_HEAD = homeHead(siteEnglishText())
@@ -110,9 +111,9 @@ function DemoSlot(): JSX.Element {
 }
 
 /**
- * The home page, the website's one page: what Ringmaster is, the way to sign in, and the place of
- * the demo video. `/` in the default language and `/<language>` in every other
- * (`routes/[lang]/index.tsx`).
+ * The home page, the website's one page: what Ringmaster is, the way to sign in, the place of
+ * the demo video, and the way to have Anton set the same workflow up for a team. `/` in the
+ * default language and `/<language>` in every other (`routes/[lang]/index.tsx`).
  */
 export default define.page(function Home({ state }) {
   const { t } = useSite()
@@ -124,6 +125,7 @@ export default define.page(function Home({ state }) {
     <SiteFrame state={state} path="/" head={head}>
       <Hero signIn={spaLinks(state.spaOrigin).signIn} />
       <DemoSlot />
+      <TeamHandoff />
     </SiteFrame>
   )
 })

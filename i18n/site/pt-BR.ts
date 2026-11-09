@@ -31,6 +31,13 @@ export default {
   "HomeHero.source": "Ver o código-fonte",
   "HomeDemo.title": "Vídeo de demonstração",
   "HomeDemo.soon": "Em breve, um vídeo curto do painel aparecerá aqui.",
+  "SiteNav.hireHint": "(abre antonshubin.com)",
+  "SiteFooter.help": "Para times",
+  "SiteFooter.hire": "Trabalhe com o Anton",
+  "TeamHandoff.title": "Quer que o seu time trabalhe assim?",
+  "TeamHandoff.text":
+    "Sou o Anton e trabalho assim todos os dias: agentes de IA seguem regras escritas, um revisor confere cada mudança antes do merge e o gasto fica dentro do orçamento que você define. Eu configuro o mesmo fluxo de trabalho nos repositórios do seu time.",
+  "TeamHandoff.cta": "Fale comigo sobre o seu time",
   "Blog.allPosts": "Todos os posts",
   "Blog.allTopics": "Todos os tópicos",
   "Blog.alsoIn": "Também disponível em: <links></links>",

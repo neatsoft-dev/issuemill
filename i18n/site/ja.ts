@@ -31,6 +31,13 @@ export default {
   "HomeHero.source": "ソースコードを見る",
   "HomeDemo.title": "デモ動画",
   "HomeDemo.soon": "パネルの短い動画をまもなくここに掲載します。",
+  "SiteNav.hireHint": "（antonshubin.comが開きます）",
+  "SiteFooter.help": "チーム向け",
+  "SiteFooter.hire": "Antonに依頼する",
+  "TeamHandoff.title": "チームでもこの働き方を取り入れませんか？",
+  "TeamHandoff.text":
+    "Antonです。私は毎日この方法で仕事をしています。AIエージェントは明文化されたルールに従い、レビュアーがマージ前にすべての変更を確認し、費用はあなたが決めた予算内に収まります。同じワークフローを、あなたのチームのリポジトリに導入します。",
+  "TeamHandoff.cta": "チームについて相談する",
   "Blog.allPosts": "すべての記事",
   "Blog.allTopics": "すべてのトピック",
   "Blog.alsoIn": "他の言語：<links></links>",
