@@ -188,4 +188,148 @@ export default {
   "PricingWays.status": "尚未开放",
   "PricingNext.newsletter": "订阅，开放时通知你",
   "PricingNext.blog": "在博客上关注开发进展",
+  "SiteNav.features": "功能",
+  "Features.title": "{site} 的功能：让 Claude Code 处理你的 GitHub Issue",
+  "Features.description":
+    "{site} 用代码挑选 GitHub Issue，每个 Issue 运行一个无头模式的 Claude Code 主管，合并前经过评审，达到每日预算后不再启动新的运行。",
+  "FeaturesHero.title": "你没在看的时候，{site} 在做什么",
+  "FeaturesHero.lead":
+    "{site} 用无头模式的 Claude Code 处理你的 GitHub Issue，每次运行一个 Issue。下一个 Issue 由代码挑选，评审代理在合并前检查每一处改动，每日预算给开销封顶。只有需要你做决定时，它才会找你。",
+  "FeaturesHero.note":
+    "它今天就是这样运行的：在我自己的机器上，用我自己的 Claude Code 订阅。源代码尚未公开，注册也未开放。",
+  "FeaturesFlow.title": "一个 Issue 的流程",
+  "FeaturesFlow.issue": "你在 GitHub 上创建 Issue",
+  "FeaturesFlow.queue": "代码把它排进队列",
+  "FeaturesFlow.lead": "一次主管运行来实现它",
+  "FeaturesFlow.review": "评审代理检查它",
+  "FeaturesFlow.merge": "合并，或者来问你",
+  "FeaturesList.more": "了解原理",
+  "Feature.queue.title": "由代码决定的 Issue 队列",
+  "Feature.queue.lead":
+    "下一个 Issue 由代码挑选，而不是模型。优先级标签、里程碑和 GitHub 的“blocked by”关联决定顺序，所以不会有运行去做还做不了的工作。",
+  "Feature.queue.fact1": "紧急 Issue 和工具障碍优先，然后是最近到期的里程碑，最后是待办列表。",
+  "Feature.queue.fact2": "被未关闭 Issue 阻塞的 Issue 会等待，阻塞项关闭后自动回到队列。",
+  "Feature.queue.fact3":
+    "只读的规划运行可以调整队列顺序、建议“blocked by”关联，但绝不会新增 Issue。",
+  "Feature.leads.title": "每个 Issue 一个主管，合并前必经评审",
+  "Feature.leads.lead":
+    "每个 Issue 都有自己的无头 Claude Code 会话，也就是主管。它评估工作量，给实现者下达任务，只有在另一个独立的评审代理批准改动后才合并。",
+  "Feature.leads.fact1": "每次运行都是一个 systemd 单元，期限 3 小时，内存和进程数都有上限。",
+  "Feature.leads.fact2": "一个拉取请求装不下的 Issue 会被缩减到第一步，其余部分另开新 Issue。",
+  "Feature.leads.fact3": "每轮修改都由一个拿着完整任务说明的新实现者完成，之后再做一次新的评审。",
+  "Feature.limits.title": "每个项目的主管数量上限，在面板中设置",
+  "Feature.limits.lead":
+    "你在面板中设定每个项目能同时运行几个主管，范围 0 到 10。新项目从 0 开始：在你开口之前，那里什么都不会运行。",
+  "Feature.limits.fact1": "调低上限不会停掉正在运行的主管，只有新的启动需要等待。",
+  "Feature.limits.fact2": "可选的总上限限制所有项目合计的主管数量。",
+  "Feature.limits.fact3": "带有 exclusive 标签的 Issue 在其项目中单独运行。",
+  "Feature.budget.title": "每日预算，以及每个会话的花费",
+  "Feature.budget.lead":
+    "当今天的运行用完每日预算后，不会再启动新的运行。这台机器上的每个 Claude Code 会话都记录在一个 SQLite 数据库里，附带每次 API 调用的花费。",
+  "Feature.budget.fact1": "预算是软上限：已开始的运行总会跑完。",
+  "Feature.budget.fact2": "花费超过 100 美元的运行会发送紧急推送，并继续运行。",
+  "Feature.budget.fact3": "状态行显示过去 7 天每 100 美元合并的 Issue 数。",
+  "Feature.handoffs.title": "暂停的运行从中断处继续",
+  "Feature.handoffs.lead":
+    "一次只剩等待 CI 的运行，会留下交接说明后暂停：完成了什么、还差什么、在哪里。这个 Issue 的下一次运行正好从那里开始。",
+  "Feature.handoffs.fact1": "暂停的 Issue 会回到队列最前面。",
+  "Feature.handoffs.fact2": "只要它的拉取请求还有检查在进行，这个 Issue 就会被跳过并留在队列中。",
+  "Feature.handoffs.fact3": "失败两次的 Issue 会被阻塞，免得它反复回来。",
+  "Feature.waiting.title": "等你处理：只有该由你做的决定",
+  "Feature.waiting.lead":
+    "面板上的一张卡片列出只有你能做的事：运行请求的决定、带有 manual 或 needs-decision 标签的 Issue、评审未通过的拉取请求，以及别人创建的一切。",
+  "Feature.waiting.fact1": "出现新的决定时，会通过 ntfy 推送，附带卡片链接。",
+  "Feature.waiting.fact2": "你的回答会让这个 Issue 回到队列最前面，你的原话写进它的交接说明。",
+  "Feature.waiting.fact3": "你的回答还会作为评论发到拉取请求或 Issue 上。",
+  "Feature.retro.title": "经验记录、每日复盘和晨间摘要",
+  "Feature.retro.lead":
+    "当一次运行浪费了时间，比如等待 CI、评审被拒或任务说明有误，它会记下一条经验。每天早上，一次只读的复盘评估浪费，并为改进流程创建 Issue。",
+  "Feature.retro.fact1": "新的运行会在任务说明中读到最新的 20 条未关闭经验。",
+  "Feature.retro.fact2": "复盘每天最多创建两项流程改进，并根据数据保留或撤销上周的改进。",
+  "Feature.retro.fact3": "晨间摘要列出合并了什么、花了多少、哪些失败了，以及哪些在等你。",
+  "FeaturesNotYet.title": "尚未完成",
+  "FeaturesNotYet.machine":
+    "它只在一台机器上运行，就是我的机器。目前还没有安装程序、镜像或公开的源代码。",
+  "FeaturesNotYet.claude": "它只驱动无头模式的 Claude Code。",
+  "FeaturesNotYet.github": "它只支持 GitHub 仓库。",
+  "FeaturesFaq.title": "关于它能做什么的问题",
+  "FeaturesFaq.sourceQuestion": "我可以自己部署吗？",
+  "FeaturesFaq.sourceAnswer":
+    "暂时不行。代码将以 AGPL-3.0 开源，之后会推出托管云服务。目前仓库是私有的，也没有公开镜像，所以没有可安装的东西。",
+  "FeaturesFaq.agentQuestion": "它运行哪个编程代理？",
+  "FeaturesFaq.agentAnswer":
+    "无头模式的 Claude Code，使用我自己的订阅。每次运行都会得到任务说明、模型、推理强度和期限。",
+  "FeaturesFaq.mergeQuestion": "它会在没人参与时合并吗？",
+  "FeaturesFaq.mergeAnswer":
+    "会，前提是另一个独立的评审代理已经批准改动。只有规则把决定留给人时才会问人：在真正不同的选项之间做选择、任何 revert 都撤销不了的操作，或来自外部人员的内容。",
+  "FeaturePage.updated": "更新于 <time>{date}</time>",
+  "FeaturePage.what": "你会得到什么",
+  "FeaturePage.how": "工作原理",
+  "FeaturePage.limits": "它不做什么",
+  "FeaturePage.questions": "常见问题",
+  "FeaturePage.others": "其他功能",
+  "FeaturePage.all": "查看全部功能",
+  "FeaturePageMissing.title": "这里没有功能页面",
+  "FeaturePageMissing.description": "这个地址可能已经过时。所有功能都在功能页面上。",
+  "FeaturePageMissing.action": "查看全部功能",
+  "FeaturePage.queue.title": "{site} 如何为 Claude Code 挑选下一个 GitHub Issue",
+  "FeaturePage.queue.description":
+    "队列是代码，而不是提示词：优先级标签、最近到期的里程碑和 GitHub 的 blocked-by 关联，决定无头 Claude Code 的工作顺序。",
+  "FeaturePage.queue.h1": "由代码而不是模型决定的 Issue 队列",
+  "FeaturePage.queue.answer":
+    "{site} 读取你的 GitHub Issue，并用代码排序：紧急 Issue 和障碍优先，然后是最近到期的里程碑，最后是待办列表。被另一个未关闭 Issue 阻塞的 Issue 会等它关闭。模型可以建议更好的顺序，但不能增加工作。",
+  "FeaturePage.queue.how1":
+    "每一轮都会读取你登记的所有项目中未关闭的 Issue，并排除不该交给运行的内容：其他作者的 Issue、带有 manual 或 needs-decision 标签的 Issue，以及已被其他运行认领的 Issue。",
+  "FeaturePage.queue.how2":
+    "认领 Issue 之前，它会从 GitHub 实时重新读取阻塞项。只要有未关闭的阻塞项，这个 Issue 就进入等待状态，并与该阻塞项关联。一旦 GitHub 显示阻塞项已关闭，或 Issue 有了变化，它就回到队列。",
+  "FeaturePage.queue.how3":
+    "队列变化时，一次规划运行会读取候选项。它可以调整顺序，并建议候选项之间的 blocked-by 关联。它以只读方式运行，期限 20 分钟，最多花 5 美元，代码会检查它的回答：它能移动 Issue，但永远不能新增。",
+  "FeaturePage.queue.limits":
+    "它只处理由所有者自己的 GitHub 账号创建的 Issue。较晚里程碑中的 Issue 要排队等待，带有 p1-critical 或 p1-tooling 标签的除外。",
+  "FeaturePage.queue.q1": "模型能决定接下来运行什么吗？",
+  "FeaturePage.queue.a1":
+    "只能在限定范围内。规划运行可以调整代码已经选出的 Issue 的顺序，并建议 blocked-by 关联。如果给出的顺序中有代码没选的 Issue，就会被忽略。",
+  "FeaturePage.queue.q2": "被阻塞的 Issue 会怎样？",
+  "FeaturePage.queue.a2":
+    "它会等待，不启动运行，也不计入尝试次数。每一轮都会重新检查它的阻塞项，阻塞项一关闭，它就回到队列。",
+  "FeaturePage.leads.title": "每个 Issue 一个 Claude Code 主管，合并前必经评审",
+  "FeaturePage.leads.description":
+    "每个 GitHub Issue 都有自己的无头 Claude Code 主管。它给实现者下达任务，只有另一个独立的评审代理批准后，改动才会合并。",
+  "FeaturePage.leads.h1": "每个 Issue 一个主管，每次合并前都有评审",
+  "FeaturePage.leads.answer":
+    "{site} 为每个 Issue 启动一个无头 Claude Code 会话，也就是主管。主管评估工作量，给实现者子代理下达任务，再把完成的改动交给另一个独立的评审子代理。只有评审通过的内容才会合并。",
+  "FeaturePage.leads.how1":
+    "一次运行就是以 systemd 用户单元启动的 Claude Code，带有任务说明、模型和 3 小时期限。单元从外部限制内存和进程，所以即使运行卡住，也会按时结束。",
+  "FeaturePage.leads.how2":
+    "主管先检查 Issue。如果它需要不止一个拉取请求，就缩减到第一步，后续步骤各自另开 Issue，并按顺序关联。",
+  "FeaturePage.leads.how3":
+    "评审要求修改时，主管会启动一个拿着完整任务说明和评审意见的新实现者，然后再做一次新的评审。一个主管只处理自己的那个 Issue，从不批量处理。",
+  "FeaturePage.leads.limits":
+    "评审者也是代理：它依照成文的规则检查改动，规则没覆盖到的地方它会漏掉。这些规则是我的，为我的仓库而写。",
+  "FeaturePage.leads.q1": "谁来合并拉取请求？",
+  "FeaturePage.leads.a1":
+    "评审者批准改动后，由主管合并。代码合入前没人手动阅读：评审者就是那道关卡。",
+  "FeaturePage.leads.q2": "运行出问题时，什么能让它停下？",
+  "FeaturePage.leads.a2":
+    "它的期限，以及 systemd 从外部设定的内存和进程上限。另外，连续两次运行失败会暂停整个循环，并发送紧急推送。",
+  "FeaturePage.budget.title": "无头 Claude Code 的每日预算与花费追踪",
+  "FeaturePage.budget.description":
+    "在 {site} 的面板中为 Claude Code 运行设置每日预算。每个会话的花费按 API 调用记录在 SQLite 数据库中。",
+  "FeaturePage.budget.h1": "每日预算，以及每个会话的花费",
+  "FeaturePage.budget.answer":
+    "在 {site} 的面板中，你以整数美元设置每日预算。今天的运行用完它之后，不会再启动新的运行。这台机器上的每个 Claude Code 会话，无论是否无头，都会连同每次 API 调用的花费记录在 SQLite 数据库中，你的开销一条查询就能看到。",
+  "FeaturePage.budget.how1":
+    "每次启动前，调度器会把今天各次运行的花费加起来，与预算比较；预算每次都会重新读取，所以修改立刻生效。当达到会话用量上限的 90% 或每周上限的 95% 时，它也会停止启动运行。",
+  "FeaturePage.budget.how2":
+    "导入器读取每份 Claude Code 记录（包括子代理），把每次 API 调用连同花费一起保存。它还会按会话统计评审轮数、返工和等待 CI 的时间，让你看清钱花在了哪里。",
+  "FeaturePage.budget.how3":
+    "花费超过 100 美元的运行会发送紧急推送。每天早上，摘要会列出当天的开销和每 100 美元合并的 Issue 数。",
+  "FeaturePage.budget.limits":
+    "预算是软上限：已开始的运行总会跑完，所以某一天可能会超出。调用价格未知的模型不计入总额，而是计为未定价。",
+  "FeaturePage.budget.q1": "预算会在运行中途叫停吗？",
+  "FeaturePage.budget.a1":
+    "不会。它只阻止新的运行启动。正在进行的运行会跑完，如果有运行超过 100 美元，会推送通知你。",
+  "FeaturePage.budget.q2": "数据存放在哪里？",
+  "FeaturePage.budget.a2":
+    "存放在运行 {site} 的机器上的 SQLite 数据库中，位于只有其用户能读取的文件夹里，每晚做一次加密备份。不会向任何地方发送数据。",
 } satisfies Catalog

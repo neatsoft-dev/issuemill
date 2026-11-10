@@ -556,13 +556,14 @@ describe("a blog post", () => {
     })
   })
 
-  it("links no feature page under the byline, whatever feature the post names: the website has none", async () => {
+  it("links no feature page under the byline, whatever feature the post names", async () => {
     for (const relatedFeature of [`realtime`, null, `no-such-feature`]) {
       const { body } = await (await blogSite(answers({ ...FULL, relatedFeature }))).get(
         "/blog/cron-jobs",
       )
       expect(body).not.toContain(`data-e2e="blog-post-feature"`)
-      expect(body).not.toContain(`/features`)
+      // The header and the footer link the features overview; no feature's own page is linked.
+      expect(body).not.toContain(`/features/`)
     }
   })
 

@@ -196,4 +196,159 @@ export default {
   "PricingWays.status": "Not open yet",
   "PricingNext.newsletter": "Subscribe to hear when it opens",
   "PricingNext.blog": "Follow the build on the blog",
+  "SiteNav.features": "Features",
+  "Features.title": "{site} features: Claude Code on your GitHub issues",
+  "Features.description":
+    "{site} picks GitHub issues in code, runs one headless Claude Code lead per issue with a reviewer before merge, and stops new runs at a daily budget.",
+  "FeaturesHero.title": "What {site} does while you are not watching",
+  "FeaturesHero.lead":
+    "{site} works through your GitHub issues with headless Claude Code, one issue per run. Code picks the next issue, a reviewer agent checks every change before it merges, and a daily budget caps the spend. You hear from it when a decision is yours.",
+  "FeaturesHero.note":
+    "This is what runs on my own machine today, on my own Claude Code subscription. The source is not public yet, and sign-up is closed.",
+  "FeaturesFlow.title": "How one issue moves through it",
+  "FeaturesFlow.issue": "You file an issue on GitHub",
+  "FeaturesFlow.queue": "Code puts it in the queue",
+  "FeaturesFlow.lead": "A lead run builds it",
+  "FeaturesFlow.review": "A reviewer agent checks it",
+  "FeaturesFlow.merge": "It merges, or asks you",
+  "FeaturesList.more": "How it works",
+  "Feature.queue.title": "An issue queue picked in code",
+  "Feature.queue.lead":
+    'The next issue is chosen by code, not by a model. Priority labels, milestones and GitHub\'s "blocked by" links set the order, so no run starts on work that cannot be done yet.',
+  "Feature.queue.fact1":
+    "Urgent issues and tooling obstacles come first, then the milestone due first, then the backlog.",
+  "Feature.queue.fact2":
+    "An issue blocked by an open issue waits, and comes back by itself once the blocker closes.",
+  "Feature.queue.fact3":
+    'A read-only planning run may reorder the queue and propose "blocked by" links, but never add an issue.',
+  "Feature.leads.title": "One lead per issue, with a reviewer before merge",
+  "Feature.leads.lead":
+    "Each issue gets its own headless Claude Code session, the lead. It sizes the issue, briefs an implementer, and merges only after a separate reviewer agent passes the change.",
+  "Feature.leads.fact1":
+    "Every run is a systemd unit with a 3-hour deadline and caps on memory and processes.",
+  "Feature.leads.fact2":
+    "An issue too big for one pull request is cut to its first step, and the rest is filed as new issues.",
+  "Feature.leads.fact3":
+    "A fix round is a fresh implementer with the full brief, followed by a fresh review.",
+  "Feature.limits.title": "Lead limits per project, set on the dashboard",
+  "Feature.limits.lead":
+    "You decide on the dashboard how many leads may run at once in each project, from 0 to 10. A new project starts at 0, so nothing runs there until you say so.",
+  "Feature.limits.fact1": "Lowering a limit stops no running lead: only new starts wait.",
+  "Feature.limits.fact2": "An optional ceiling caps the leads across all projects.",
+  "Feature.limits.fact3": "An issue labelled exclusive runs alone in its project.",
+  "Feature.budget.title": "A daily budget, and the cost of every session",
+  "Feature.budget.lead":
+    "Once today's runs have spent the daily budget you set, no new run starts. Every Claude Code session on the machine is copied into one SQLite database, with the cost of each API call.",
+  "Feature.budget.fact1": "The budget is soft: a run that has started always finishes.",
+  "Feature.budget.fact2": "A run that passes $100 sends one urgent push, and keeps going.",
+  "Feature.budget.fact3": "The status line shows merged issues per $100 over the last 7 days.",
+  "Feature.handoffs.title": "Parked runs that pick up where they stopped",
+  "Feature.handoffs.lead":
+    "A run that would only sit and wait for CI parks instead, with a handoff: what is done, what is left, and where. The next run on that issue starts from it.",
+  "Feature.handoffs.fact1": "A parked issue goes back to the front of the queue.",
+  "Feature.handoffs.fact2":
+    "While its pull request still has a pending check, the issue is skipped and stays queued.",
+  "Feature.handoffs.fact3": "Two failed attempts block an issue, so it stops coming back.",
+  "Feature.waiting.title": "Waiting on you: only the decisions that are yours",
+  "Feature.waiting.lead":
+    "One card on the dashboard lists what only you can do: a decision a run asked for, an issue labelled manual or needs-decision, a pull request whose review failed, and anything opened by someone else.",
+  "Feature.waiting.fact1": "A new decision sends one push through ntfy, with a link to the card.",
+  "Feature.waiting.fact2":
+    "Your answer puts the issue back at the front of the queue, with your words in its handoff.",
+  "Feature.waiting.fact3":
+    "Your answer is also posted as a comment on the pull request or the issue.",
+  "Feature.retro.title": "Lessons, a daily retro and a morning digest",
+  "Feature.retro.lead":
+    "When a run loses time, on a CI wait, a rejected review or a wrong brief, it records a lesson. Every morning a read-only retro run ranks the waste and files fixes for the flow.",
+  "Feature.retro.fact1": "New runs read the 20 newest open lessons in their brief.",
+  "Feature.retro.fact2":
+    "The retro files at most two flow fixes a day, and keeps or reverts last week's fixes by the numbers.",
+  "Feature.retro.fact3":
+    "A morning digest lists what merged, what it cost, what failed and what waits on you.",
+  "FeaturesNotYet.title": "Not built yet",
+  "FeaturesNotYet.machine":
+    "It runs on one machine, mine. There is no installer, no image and no public source yet.",
+  "FeaturesNotYet.claude": "It drives Claude Code only, in headless mode.",
+  "FeaturesNotYet.github": "It works on GitHub repositories only.",
+  "FeaturesFaq.title": "Questions about what it does",
+  "FeaturesFaq.sourceQuestion": "Can I run it myself?",
+  "FeaturesFaq.sourceAnswer":
+    "Not yet. The code will open under the AGPL-3.0, and a hosted cloud comes after that. Today the repository is private and no image is public, so there is nothing to install.",
+  "FeaturesFaq.agentQuestion": "Which coding agent does it run?",
+  "FeaturesFaq.agentAnswer":
+    "Claude Code, in headless mode, on my own subscription. Each run gets a brief, a model, an effort level and a deadline.",
+  "FeaturesFaq.mergeQuestion": "Does it merge without a human?",
+  "FeaturesFaq.mergeAnswer":
+    "Yes, once a separate reviewer agent has passed the change. A person is asked only for what the rules leave to them: a choice between real options, a step a revert cannot undo, or anything from an outside author.",
+  "FeaturePage.updated": "Updated <time>{date}</time>",
+  "FeaturePage.what": "What you get",
+  "FeaturePage.how": "How it works",
+  "FeaturePage.limits": "What it does not do",
+  "FeaturePage.questions": "Questions",
+  "FeaturePage.others": "Other features",
+  "FeaturePage.all": "See every feature",
+  "FeaturePageMissing.title": "There's no feature page here",
+  "FeaturePageMissing.description":
+    "The address may be old. Every feature is on the features page.",
+  "FeaturePageMissing.action": "See every feature",
+  "FeaturePage.queue.title": "How {site} picks the next GitHub issue for Claude Code",
+  "FeaturePage.queue.description":
+    "The queue is code, not a prompt: priority labels, the milestone due first and GitHub's blocked-by links set the order headless Claude Code works in.",
+  "FeaturePage.queue.h1": "An issue queue that code picks, not a model",
+  "FeaturePage.queue.answer":
+    "{site} reads your GitHub issues and orders them in code: urgent issues and obstacles first, then the milestone due first, then the backlog. An issue that another open issue blocks waits until that one closes. A model may suggest a better order, but it cannot add work.",
+  "FeaturePage.queue.how1":
+    "Each pass reads the open issues of every project you registered. It leaves out what is not for a run: issues by other authors, issues labelled manual or needs-decision, and issues another run has claimed.",
+  "FeaturePage.queue.how2":
+    "Before it claims an issue, it reads the issue's blockers live from GitHub. An open blocker sends the issue to waiting, linked to the blocker. Once GitHub shows the blocker closed, or the issue changed, the issue goes back into the queue.",
+  "FeaturePage.queue.how3":
+    "When the queue changes, a planning run reads the candidates. It may reorder them and propose blocked-by links between them. It runs read-only, with a 20-minute deadline and $5 at most, and code checks its answer: it can move an issue, never add one.",
+  "FeaturePage.queue.limits":
+    "It picks only issues filed by the owner's own GitHub account. An issue in a later milestone waits for its turn, unless it carries the p1-critical or p1-tooling label.",
+  "FeaturePage.queue.q1": "Can a model decide what runs next?",
+  "FeaturePage.queue.a1":
+    "Only within limits. The planning run may reorder the issues code already picked and propose blocked-by links. An order that names an issue code did not pick is ignored.",
+  "FeaturePage.queue.q2": "What happens to a blocked issue?",
+  "FeaturePage.queue.a2":
+    "It waits, with no run started and no attempt counted. Each pass checks its blockers again, and it returns to the queue once they close.",
+  "FeaturePage.leads.title": "One Claude Code lead per issue, with a reviewer before merge",
+  "FeaturePage.leads.description":
+    "Each GitHub issue gets its own headless Claude Code lead. It briefs an implementer, and the change merges only after a separate reviewer agent passes it.",
+  "FeaturePage.leads.h1": "One lead per issue, and a reviewer before every merge",
+  "FeaturePage.leads.answer":
+    "{site} starts one headless Claude Code session per issue: the lead. The lead sizes the issue, briefs an implementer subagent, and sends the finished change to a separate reviewer subagent. Only a change the reviewer passes is merged.",
+  "FeaturePage.leads.how1":
+    "A run is Claude Code started as a systemd user unit, with its brief, its model and a 3-hour deadline. The unit caps memory and processes from outside the run, so a stuck run still ends on time.",
+  "FeaturePage.leads.how2":
+    "The lead checks the issue first. One that needs more than one pull request is cut to its first step, and the later steps are filed as issues of their own, linked in order.",
+  "FeaturePage.leads.how3":
+    "When the reviewer asks for changes, the lead starts a fresh implementer with the full brief and the review, then a fresh review. A lead works on its one issue only, never a batch.",
+  "FeaturePage.leads.limits":
+    "The reviewer is an agent too: it checks the change against written rules, and it misses what those rules do not cover. The rules are mine, written for my repositories.",
+  "FeaturePage.leads.q1": "Who merges the pull request?",
+  "FeaturePage.leads.a1":
+    "The lead, once the reviewer has passed the change. Nobody reads the code by hand before it lands: the reviewer is the check.",
+  "FeaturePage.leads.q2": "What stops a run that goes wrong?",
+  "FeaturePage.leads.a2":
+    "Its deadline, and the memory and process caps that systemd sets from outside. Two failed runs in a row also pause the whole loop and send an urgent push.",
+  "FeaturePage.budget.title": "Daily budget and cost tracking for headless Claude Code",
+  "FeaturePage.budget.description":
+    "Set a daily budget for Claude Code runs on the {site} dashboard. Every session's cost is measured per API call in one SQLite database.",
+  "FeaturePage.budget.h1": "A daily budget, and the cost of every session",
+  "FeaturePage.budget.answer":
+    "You set a daily budget in whole dollars on the {site} dashboard. Once today's runs have spent it, no new run starts. Every Claude Code session on the machine, headless or not, is copied into one SQLite database with the cost of each API call, so spend is one query away.",
+  "FeaturePage.budget.how1":
+    "Before each start, the dispatcher adds up what today's runs cost and compares it with the budget, which it reads fresh every time, so a change applies at once. It also stops starting runs at 90% of the session's usage limit or 95% of the week's.",
+  "FeaturePage.budget.how2":
+    "An importer reads every Claude Code transcript, subagents included, and stores each API call with its cost. For each session it also counts review rounds, rework and the time spent waiting on CI, so you can see where the money went.",
+  "FeaturePage.budget.how3":
+    "A run that passes $100 sends one urgent push. Every morning a digest shows the day's spend and the merged issues per $100.",
+  "FeaturePage.budget.limits":
+    "The budget is soft: a run that started always finishes, so a day can end above it. A call to a model with no known price stays out of the sum and is counted as unpriced.",
+  "FeaturePage.budget.q1": "Does the budget stop a run halfway?",
+  "FeaturePage.budget.a1":
+    "No. It only keeps new runs from starting. A running run finishes, and a push tells you if one passes $100.",
+  "FeaturePage.budget.q2": "Where is the data kept?",
+  "FeaturePage.budget.a2":
+    "In one SQLite database on the machine that runs {site}, in a folder only its user can read, with an encrypted nightly backup. Nothing is sent anywhere.",
 } satisfies Catalog

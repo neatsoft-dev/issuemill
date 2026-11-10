@@ -1,13 +1,12 @@
 import type { ComponentChildren, JSX } from "preact"
 import { Badge } from "@spy4x/preact-ui/badge"
-import { Button } from "@spy4x/preact-ui/button"
 import { PageHero } from "@spy4x/preact-ui/page-hero"
 import type { Language } from "@domain/identity"
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import { siteEnglishText } from "@ui/site-text.ts"
 import { Band } from "../../components/band.tsx"
 import { TeamHandoff } from "../../components/team-handoff.tsx"
-import { BLOG_PATH } from "../../blog.ts"
+import { FollowButton } from "../../components/follow-button.tsx"
 import {
   SITE_NAME,
   siteBreadcrumbsJsonLd,
@@ -76,12 +75,7 @@ function WayCard(
  * post; else none. Never a sign-up or a trial.
  */
 export default define.page(function Pricing({ state }) {
-  const { t, language, href } = useSite()
-  const follow = state.newsletter
-    ? { to: `/subscribe`, label: t.t(`PricingNext.newsletter`), event: `newsletter` }
-    : state.blog
-    ? { to: BLOG_PATH, label: t.t(`PricingNext.blog`), event: `blog` }
-    : undefined
+  const { t, language } = useSite()
   const head: SitePageHead = {
     ...pricingHead(t),
     jsonLd: pricingJsonLd(t, state.webAppOrigin, language),
@@ -117,18 +111,7 @@ export default define.page(function Pricing({ state }) {
               {t.t(`PricingWays.cloudText`)}
             </WayCard>
           </div>
-          {follow && (
-            <div>
-              <Button
-                href={href(follow.to)}
-                data-e2e="pricing-follow"
-                data-umami-event={follow.event}
-                data-umami-event-from="pricing"
-              >
-                {follow.label}
-              </Button>
-            </div>
-          )}
+          <FollowButton state={state} from="pricing" />
         </div>
       </Band>
       <TeamHandoff from="pricing" />

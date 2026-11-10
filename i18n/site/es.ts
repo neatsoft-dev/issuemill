@@ -208,4 +208,164 @@ export default {
   "PricingWays.status": "Aún no disponible",
   "PricingNext.newsletter": "Suscríbete para saber cuándo abre",
   "PricingNext.blog": "Sigue la construcción en el blog",
+  "SiteNav.features": "Funciones",
+  "Features.title": "Funciones de {site}: Claude Code con tus issues de GitHub",
+  "Features.description":
+    "{site} elige issues de GitHub mediante código, lanza un lead de Claude Code headless por issue con revisión antes del merge y deja de lanzar ejecuciones al llegar al presupuesto diario.",
+  "FeaturesHero.title": "Qué hace {site} mientras no miras",
+  "FeaturesHero.lead":
+    "{site} trabaja tus issues de GitHub con Claude Code en modo headless, una issue por ejecución. El código elige la siguiente issue, un agente revisor comprueba cada cambio antes del merge y un presupuesto diario limita el gasto. Solo te avisa cuando una decisión es tuya.",
+  "FeaturesHero.note":
+    "Así funciona hoy, en mi propia máquina y con mi propia suscripción de Claude Code. El código fuente aún no es público y el registro está cerrado.",
+  "FeaturesFlow.title": "El recorrido de una issue",
+  "FeaturesFlow.issue": "Abres una issue en GitHub",
+  "FeaturesFlow.queue": "El código la pone en la cola",
+  "FeaturesFlow.lead": "Una ejecución lead la construye",
+  "FeaturesFlow.review": "Un agente revisor la comprueba",
+  "FeaturesFlow.merge": "Se hace merge, o te pregunta",
+  "FeaturesList.more": "Cómo funciona",
+  "Feature.queue.title": "Una cola de issues que decide el código",
+  "Feature.queue.lead":
+    "La siguiente issue la elige el código, no un modelo. Las etiquetas de prioridad, los hitos y los enlaces «blocked by» de GitHub fijan el orden, así que ninguna ejecución empieza un trabajo que aún no se puede hacer.",
+  "Feature.queue.fact1":
+    "Primero van las issues urgentes y los obstáculos de herramientas, luego el próximo hito que vence y después el backlog.",
+  "Feature.queue.fact2":
+    "Una issue bloqueada por otra issue abierta espera y vuelve sola cuando se cierra el bloqueo.",
+  "Feature.queue.fact3":
+    "Una ejecución de planificación de solo lectura puede reordenar la cola y proponer enlaces «blocked by», pero nunca añadir una issue.",
+  "Feature.leads.title": "Un lead por issue, con revisión antes del merge",
+  "Feature.leads.lead":
+    "Cada issue tiene su propia sesión de Claude Code headless, el lead. Mide el tamaño del trabajo, prepara las instrucciones de un implementador y solo hace merge cuando un agente revisor aparte aprueba el cambio.",
+  "Feature.leads.fact1":
+    "Cada ejecución es una unidad de systemd con un plazo de 3 horas y límites de memoria y de procesos.",
+  "Feature.leads.fact2":
+    "Una issue demasiado grande para un pull request se reduce a su primer paso; el resto se abre como issues nuevas.",
+  "Feature.leads.fact3":
+    "Una ronda de corrección es un implementador nuevo con las instrucciones completas, seguida de una revisión nueva.",
+  "Feature.limits.title": "Límites de leads por proyecto, en el panel",
+  "Feature.limits.lead":
+    "En el panel decides cuántos leads pueden ejecutarse a la vez en cada proyecto, de 0 a 10. Un proyecto nuevo empieza en 0: allí no se ejecuta nada hasta que lo digas.",
+  "Feature.limits.fact1":
+    "Bajar un límite no detiene ningún lead en marcha: solo esperan los arranques nuevos.",
+  "Feature.limits.fact2": "Un tope opcional limita los leads de todos los proyectos juntos.",
+  "Feature.limits.fact3": "Una issue con la etiqueta exclusive se ejecuta sola en su proyecto.",
+  "Feature.budget.title": "Un presupuesto diario y el coste de cada sesión",
+  "Feature.budget.lead":
+    "Cuando las ejecuciones de hoy han gastado tu presupuesto diario, no empieza ninguna nueva. Cada sesión de Claude Code de la máquina queda en una base de datos SQLite, con el coste de cada llamada a la API.",
+  "Feature.budget.fact1": "El presupuesto es flexible: una ejecución iniciada siempre termina.",
+  "Feature.budget.fact2": "Una ejecución que pasa de 100 $ envía un aviso urgente y sigue.",
+  "Feature.budget.fact3":
+    "La línea de estado muestra las issues con merge por cada 100 $ de los últimos 7 días.",
+  "Feature.handoffs.title": "Ejecuciones en pausa que siguen donde lo dejaron",
+  "Feature.handoffs.lead":
+    "Una ejecución que solo esperaría a la CI se pone en pausa con un traspaso: qué está hecho, qué falta y dónde. La siguiente ejecución de esa issue empieza justo ahí.",
+  "Feature.handoffs.fact1": "Una issue en pausa vuelve al principio de la cola.",
+  "Feature.handoffs.fact2":
+    "Mientras una comprobación de su pull request siga en curso, la issue se salta y se queda en la cola.",
+  "Feature.handoffs.fact3":
+    "Dos intentos fallidos bloquean una issue, para que no vuelva una y otra vez.",
+  "Feature.waiting.title": "Esperándote: solo las decisiones que son tuyas",
+  "Feature.waiting.lead":
+    "Una tarjeta del panel muestra lo que solo tú puedes hacer: una decisión que pidió una ejecución, una issue con la etiqueta manual o needs-decision, un pull request con la revisión fallida y todo lo que abrió otra persona.",
+  "Feature.waiting.fact1":
+    "Una decisión nueva envía un aviso por ntfy, con un enlace a la tarjeta.",
+  "Feature.waiting.fact2":
+    "Tu respuesta devuelve la issue al principio de la cola, con tus palabras en su traspaso.",
+  "Feature.waiting.fact3":
+    "Tu respuesta también se publica como comentario en el pull request o en la issue.",
+  "Feature.retro.title": "Lecciones, una retro diaria y un resumen por la mañana",
+  "Feature.retro.lead":
+    "Cuando una ejecución pierde tiempo, esperando a la CI, por una revisión rechazada o por unas instrucciones equivocadas, apunta una lección. Cada mañana, una retro de solo lectura mide el desperdicio y abre issues para mejorar el flujo.",
+  "Feature.retro.fact1":
+    "Las ejecuciones nuevas leen en sus instrucciones las 20 lecciones abiertas más recientes.",
+  "Feature.retro.fact2":
+    "La retro abre como mucho dos mejoras del flujo al día, y conserva o descarta las de la semana pasada según los números.",
+  "Feature.retro.fact3":
+    "Un resumen por la mañana muestra qué se hizo merge, cuánto costó, qué falló y qué te espera.",
+  "FeaturesNotYet.title": "Aún no está hecho",
+  "FeaturesNotYet.machine":
+    "Funciona en una sola máquina, la mía. Todavía no hay instalador, ni imagen, ni código fuente público.",
+  "FeaturesNotYet.claude": "Solo maneja Claude Code, en modo headless.",
+  "FeaturesNotYet.github": "Solo funciona con repositorios de GitHub.",
+  "FeaturesFaq.title": "Preguntas sobre lo que hace",
+  "FeaturesFaq.sourceQuestion": "¿Puedo alojarlo yo mismo?",
+  "FeaturesFaq.sourceAnswer":
+    "Todavía no. El código se abrirá bajo AGPL-3.0, y después llegará una nube alojada. Hoy el repositorio es privado y no hay ninguna imagen pública, así que no hay nada que instalar.",
+  "FeaturesFaq.agentQuestion": "¿Qué agente de código ejecuta?",
+  "FeaturesFaq.agentAnswer":
+    "Claude Code en modo headless, con mi propia suscripción. Cada ejecución recibe unas instrucciones, un modelo, un nivel de esfuerzo y un plazo.",
+  "FeaturesFaq.mergeQuestion": "¿Hace merge sin una persona?",
+  "FeaturesFaq.mergeAnswer":
+    "Sí, cuando un agente revisor aparte ha aprobado el cambio. Solo se pregunta a una persona cuando las reglas se lo reservan: elegir entre opciones reales, un paso que ningún revert deshace o algo que viene de alguien externo.",
+  "FeaturePage.updated": "Actualizado el <time>{date}</time>",
+  "FeaturePage.what": "Qué obtienes",
+  "FeaturePage.how": "Cómo funciona",
+  "FeaturePage.limits": "Lo que no hace",
+  "FeaturePage.questions": "Preguntas",
+  "FeaturePage.others": "Otras funciones",
+  "FeaturePage.all": "Ver todas las funciones",
+  "FeaturePageMissing.title": "Aquí no hay ninguna página de función",
+  "FeaturePageMissing.description":
+    "Puede que la dirección sea antigua. Todas las funciones están en la página de funciones.",
+  "FeaturePageMissing.action": "Ver todas las funciones",
+  "FeaturePage.queue.title": "Cómo elige {site} la siguiente issue de GitHub para Claude Code",
+  "FeaturePage.queue.description":
+    "La cola es código, no un prompt: las etiquetas de prioridad, el próximo hito que vence y los enlaces blocked-by de GitHub fijan el orden en que trabaja Claude Code headless.",
+  "FeaturePage.queue.h1": "Una cola de issues que decide el código, no un modelo",
+  "FeaturePage.queue.answer":
+    "{site} lee tus issues de GitHub y las ordena mediante código: primero las urgentes y los obstáculos, luego el próximo hito que vence y después el backlog. Una issue bloqueada por otra issue abierta espera a que esta se cierre. Un modelo puede proponer un orden mejor, pero no añadir trabajo.",
+  "FeaturePage.queue.how1":
+    "Cada pasada lee las issues abiertas de todos los proyectos que registraste. Deja fuera lo que no es para una ejecución: issues de otros autores, issues con la etiqueta manual o needs-decision e issues que otra ejecución ya tomó.",
+  "FeaturePage.queue.how2":
+    "Antes de tomar una issue, vuelve a leer sus bloqueos en directo desde GitHub. Un bloqueo abierto deja la issue en espera, enlazada a él. Cuando GitHub muestra el bloqueo cerrado, o la issue ha cambiado, vuelve a la cola.",
+  "FeaturePage.queue.how3":
+    "Cuando la cola cambia, una ejecución de planificación lee las candidatas. Puede reordenarlas y proponer enlaces blocked-by entre ellas. Funciona en solo lectura, con un plazo de 20 minutos y 5 $ como máximo, y el código comprueba su respuesta: puede mover una issue, pero nunca añadirla.",
+  "FeaturePage.queue.limits":
+    "Solo toma las issues que abrió la propia cuenta de GitHub del dueño. Una issue de un hito posterior espera su turno, salvo que lleve la etiqueta p1-critical o p1-tooling.",
+  "FeaturePage.queue.q1": "¿Puede un modelo decidir qué se ejecuta después?",
+  "FeaturePage.queue.a1":
+    "Solo dentro de unos límites. La ejecución de planificación puede reordenar las issues que el código ya eligió y proponer enlaces blocked-by. Un orden que nombra una issue que el código no eligió se ignora.",
+  "FeaturePage.queue.q2": "¿Qué pasa con una issue bloqueada?",
+  "FeaturePage.queue.a2":
+    "Espera, sin ejecución iniciada ni intento contado. Cada pasada vuelve a comprobar sus bloqueos, y regresa a la cola en cuanto se cierran.",
+  "FeaturePage.leads.title": "Un lead de Claude Code por issue, con revisión antes del merge",
+  "FeaturePage.leads.description":
+    "Cada issue de GitHub tiene su propio lead de Claude Code headless. Prepara las instrucciones de un implementador, y el cambio solo se hace merge cuando un agente revisor aparte lo aprueba.",
+  "FeaturePage.leads.h1": "Un lead por issue y una revisión antes de cada merge",
+  "FeaturePage.leads.answer":
+    "{site} lanza una sesión de Claude Code headless por issue: el lead. El lead mide el tamaño del trabajo, prepara las instrucciones de un subagente implementador y entrega el cambio terminado a un subagente revisor aparte. Solo se hace merge de lo que el revisor aprueba.",
+  "FeaturePage.leads.how1":
+    "Una ejecución es Claude Code lanzado como unidad de usuario de systemd, con unas instrucciones, un modelo y un plazo de 3 horas. La unidad limita la memoria y los procesos desde fuera, así que hasta una ejecución colgada termina a su hora.",
+  "FeaturePage.leads.how2":
+    "El lead revisa primero la issue. Si necesita más de un pull request, se reduce a su primer paso, y los pasos siguientes se abren como issues propias, enlazadas en orden.",
+  "FeaturePage.leads.how3":
+    "Cuando el revisor pide cambios, el lead lanza un implementador nuevo con las instrucciones completas y la revisión, y después una revisión nueva. Un lead trabaja solo en su issue, nunca en un lote.",
+  "FeaturePage.leads.limits":
+    "El revisor también es un agente: comprueba el cambio frente a reglas escritas y se le escapa lo que esas reglas no cubren. Las reglas son mías, escritas para mis repositorios.",
+  "FeaturePage.leads.q1": "¿Quién hace merge del pull request?",
+  "FeaturePage.leads.a1":
+    "El lead, cuando el revisor ha aprobado el cambio. Nadie lee el código a mano antes de que llegue: el revisor es el filtro.",
+  "FeaturePage.leads.q2": "¿Qué detiene una ejecución que se tuerce?",
+  "FeaturePage.leads.a2":
+    "Su plazo y los límites de memoria y de procesos que systemd fija desde fuera. Además, dos ejecuciones fallidas seguidas pausan todo el ciclo y envían un aviso urgente.",
+  "FeaturePage.budget.title": "Presupuesto diario y control de costes para Claude Code headless",
+  "FeaturePage.budget.description":
+    "Fija en el panel de {site} un presupuesto diario para las ejecuciones de Claude Code. El coste de cada sesión se registra por llamada a la API en una base de datos SQLite.",
+  "FeaturePage.budget.h1": "Un presupuesto diario y el coste de cada sesión",
+  "FeaturePage.budget.answer":
+    "En el panel de {site} fijas un presupuesto diario en dólares enteros. Cuando las ejecuciones de hoy lo han gastado, no empieza ninguna nueva. Cada sesión de Claude Code de la máquina, headless o no, queda en una base de datos SQLite con el coste de cada llamada a la API, así que tu gasto está a una consulta de distancia.",
+  "FeaturePage.budget.how1":
+    "Antes de cada arranque, el despachador suma lo que costaron las ejecuciones de hoy y lo compara con el presupuesto, que lee de nuevo cada vez: un cambio se aplica al momento. También deja de arrancar ejecuciones al 90 % del límite de uso de la sesión o al 95 % del límite semanal.",
+  "FeaturePage.budget.how2":
+    "Un importador lee cada transcripción de Claude Code, subagentes incluidos, y guarda cada llamada a la API con su coste. Por sesión cuenta también las rondas de revisión, el retrabajo y el tiempo de espera de la CI, para que veas adónde fue el dinero.",
+  "FeaturePage.budget.how3":
+    "Una ejecución que pasa de 100 $ envía un aviso urgente. Cada mañana, un resumen muestra el gasto del día y las issues con merge por cada 100 $.",
+  "FeaturePage.budget.limits":
+    "El presupuesto es flexible: una ejecución iniciada siempre termina, así que un día puede pasarse. Una llamada a un modelo sin precio conocido no entra en el total y se cuenta como sin precio.",
+  "FeaturePage.budget.q1": "¿El presupuesto detiene una ejecución a medias?",
+  "FeaturePage.budget.a1":
+    "No. Solo impide que empiecen ejecuciones nuevas. Una ejecución en marcha termina, y un aviso te informa si alguna pasa de 100 $.",
+  "FeaturePage.budget.q2": "¿Dónde están los datos?",
+  "FeaturePage.budget.a2":
+    "En una base de datos SQLite en la máquina donde funciona {site}, en una carpeta que solo su usuario puede leer, con una copia de seguridad cifrada cada noche. No se envía nada a ningún sitio.",
 } satisfies Catalog

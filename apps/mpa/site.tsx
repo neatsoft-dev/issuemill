@@ -260,6 +260,7 @@ export function SiteFrame(
           </a>
         }
         links={[
+          { label: t.t(`SiteNav.features`), href: href(`/features`) },
           { label: t.t(`SiteNav.docs`), href: href(DOCS_PATH) },
           ...(blog ? [{ label: t.t(`SiteNav.blog`), href: href(BLOG_PATH) }] : []),
           { label: t.t(`SiteNav.pricing`), href: href(`/pricing`) },
@@ -341,6 +342,7 @@ function footerGroups(
     {
       title: t.t(`SiteFooter.product`),
       links: [
+        { label: t.t(`SiteNav.features`), href: href(`/features`) },
         ...(blog ? [{ label: t.t(`SiteNav.blog`), href: href(BLOG_PATH) }] : []),
         { label: t.t(`SiteNav.pricing`), href: href(`/pricing`) },
         { label: t.t(`SiteFooter.changelog`), href: href(CHANGELOG_PATH) },

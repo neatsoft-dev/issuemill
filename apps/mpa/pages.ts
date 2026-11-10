@@ -1,6 +1,10 @@
 import { API_DOCS_HEAD, API_DOCS_PATH } from "./api-docs.ts"
 import { HOME_HEAD, HOME_UPDATED } from "./routes/index.tsx"
 import { PRICING_HEAD, PRICING_UPDATED } from "./routes/[[lang]]/pricing.tsx"
+import { FEATURES_HEAD } from "./routes/[[lang]]/features.tsx"
+import { featurePageHead } from "./routes/[[lang]]/features/[slug].tsx"
+import { FEATURE_PAGES, featurePath, FEATURES_PATH, FEATURES_UPDATED } from "./features-data.ts"
+import { siteEnglishText } from "@ui/site-text.ts"
 import { PRIVACY_HEAD } from "./routes/[[lang]]/privacy.tsx"
 import { TERMS_HEAD } from "./routes/[[lang]]/terms.tsx"
 import { SUBSCRIBE_HEAD, SUBSCRIBE_UPDATED } from "./subscribers.tsx"
@@ -68,6 +72,10 @@ const DOC_PAGES: readonly SitePage[] = DOC_SLUGS.map((slug) => {
  */
 export const SITE_PAGES: readonly SitePage[] = [
   sitePage(`/`, HOME_HEAD, HOME_UPDATED),
+  sitePage(FEATURES_PATH, FEATURES_HEAD, FEATURES_UPDATED),
+  ...FEATURE_PAGES.map(({ page }) =>
+    sitePage(featurePath(page.slug), featurePageHead(siteEnglishText(), page), FEATURES_UPDATED)
+  ),
   sitePage(`/pricing`, PRICING_HEAD, PRICING_UPDATED),
   sitePage(API_DOCS_PATH, API_DOCS_HEAD, API_DOCS_HEAD.updated, true),
   sitePage(DOCS_PATH, DOCS_HEAD, day(DOC_PAGES.map(({ updated }) => updated).sort().at(-1)), true),

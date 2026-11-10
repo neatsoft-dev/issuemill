@@ -5,6 +5,8 @@ import AppWrapper from "./routes/_app.tsx"
 import Layout from "./routes/_layout.tsx"
 import Home, { HOME_HEAD } from "./routes/index.tsx"
 import Pricing from "./routes/[[lang]]/pricing.tsx"
+import Features from "./routes/[[lang]]/features.tsx"
+import { handler as feature } from "./routes/[[lang]]/features/[slug].tsx"
 import Privacy, { PRIVACY_HEAD } from "./routes/[[lang]]/privacy.tsx"
 import Terms, { TERMS_HEAD } from "./routes/[[lang]]/terms.tsx"
 import ApiDocs from "./routes/[[lang]]/docs/api.tsx"
@@ -60,6 +62,10 @@ function siteWith(siteConfig: MpaConfig = config, newsletter = false, blog = fal
     .route("/", { component: view(Home) })
     .route("/pricing", { component: view(Pricing) })
     .route("/:lang/pricing", { component: view(Pricing) })
+    .route("/features", { component: view(Features) })
+    .route("/:lang/features", { component: view(Features) })
+    .get("/features/:slug", feature.GET!)
+    .get("/:lang/features/:slug", feature.GET!)
     .route("/privacy", { component: view(Privacy) })
     .route("/terms", { component: view(Terms) })
     .route("/docs/api", { component: view(ApiDocs) })
@@ -261,7 +267,7 @@ describe("the public website", () => {
     expect(text).toContain(`Sitemap: ${site}/sitemap.xml`)
   })
 
-  it("lists the home page in the sitemap once per language, and the newsletter page only while subscriptions are on", async () => {
+  it("lists the home page, the features and their pages in the sitemap once per language, and the newsletter page only while subscriptions are on", async () => {
     const locsOf = async (app: typeof handler) => {
       const response = await app(new Request(`${site}/sitemap.xml`), info)
       expect(response.headers.get("content-type")).toBe("application/xml; charset=utf-8")
@@ -274,14 +280,22 @@ describe("the public website", () => {
 
     // A translated page is listed in every language; an English-only one once.
     const english = (paths: string[]) => paths.map((path) => `${site}${path}`)
+    const translated = [
+      "/",
+      "/features",
+      "/features/issue-queue",
+      "/features/reviewer-gate",
+      "/features/cost-tracking",
+      "/pricing",
+    ]
     const docs = [`/docs/api`, `/docs`, ...DOC_SLUGS.map((slug) => `/docs/${slug}`), `/changelog`]
 
     expect(await locsOf(handler)).toEqual([
-      ...addresses(["/", "/pricing"]),
+      ...addresses(translated),
       ...english([...docs, "/privacy", "/terms"]),
     ])
     expect(await locsOf(withNewsletter)).toEqual([
-      ...addresses(["/", "/pricing"]),
+      ...addresses(translated),
       ...english(docs),
       ...addresses(["/subscribe"]),
       ...english(["/privacy", "/terms"]),
@@ -504,12 +518,12 @@ describe("the public website", () => {
     expect(off).toContain(`${site}/terms)`)
   })
 
-  it("names no other product and no MIT licence, and links no sign-up or trial on any public page", async () => {
+  it("names no other product and no MIT licence, and links no sign-up, trial, comparison or admin page on any public page", async () => {
     for (const { path } of SITE_PAGES) {
       const { html } = await page(path, withNewsletter)
 
       expect(html, path).not.toMatch(
-        /\bSeed\b|seedsaas|\bMIT\b|\/sign-up|\/try\b|\/features|\/compare|\/admin\b/,
+        /\bSeed\b|seedsaas|\bMIT\b|\/sign-up|\/try\b|\/compare|\/admin\b/,
       )
     }
   })

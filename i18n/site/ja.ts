@@ -208,4 +208,164 @@ export default {
   "PricingWays.status": "公開前",
   "PricingNext.newsletter": "購読して公開のお知らせを受け取る",
   "PricingNext.blog": "開発の様子をブログで見る",
+  "SiteNav.features": "機能",
+  "Features.title": "{site} の機能：GitHub の Issue を Claude Code で片づける",
+  "Features.description":
+    "{site} はコードで GitHub の Issue を選び、Issue ごとにヘッドレスの Claude Code リードを1つ走らせ、マージ前にレビューを通し、1日の予算に達したら新しい実行を止めます。",
+  "FeaturesHero.title": "見ていない間に {site} がしていること",
+  "FeaturesHero.lead":
+    "{site} は GitHub の Issue をヘッドレスモードの Claude Code で、1回の実行につき1件ずつ処理します。次の Issue はコードが選び、レビュー担当のエージェントがマージ前にすべての変更を確認し、1日の予算が支出に上限をかけます。あなたが呼ばれるのは、判断があなたのものになったときだけです。",
+  "FeaturesHero.note":
+    "今はこの形で、私自身のマシンと私自身の Claude Code サブスクリプションで動いています。ソースコードはまだ公開しておらず、登録も受け付けていません。",
+  "FeaturesFlow.title": "Issue が通る流れ",
+  "FeaturesFlow.issue": "GitHub で Issue を作る",
+  "FeaturesFlow.queue": "コードがキューに入れる",
+  "FeaturesFlow.lead": "リードの実行が作る",
+  "FeaturesFlow.review": "レビュー担当のエージェントが確認する",
+  "FeaturesFlow.merge": "マージされるか、あなたに確認が来る",
+  "FeaturesList.more": "仕組みを見る",
+  "Feature.queue.title": "コードが決める Issue キュー",
+  "Feature.queue.lead":
+    "次の Issue を選ぶのはモデルではなくコードです。優先度ラベル、マイルストーン、GitHub の「blocked by」リンクが順番を決めるので、まだ手を付けられない作業で実行が始まることはありません。",
+  "Feature.queue.fact1":
+    "緊急の Issue とツールの障害が最初、次に期日が最も近いマイルストーン、その後にバックログです。",
+  "Feature.queue.fact2":
+    "未解決の Issue にブロックされた Issue は待機し、ブロックしている Issue が閉じると自動で戻ってきます。",
+  "Feature.queue.fact3":
+    "読み取り専用の計画用の実行はキューを並べ替え、「blocked by」リンクを提案できますが、Issue を追加することはありません。",
+  "Feature.leads.title": "Issue ごとに1つのリード、マージ前にはレビュー",
+  "Feature.leads.lead":
+    "Issue ごとに専用のヘッドレス Claude Code セッション、つまりリードが付きます。リードは作業量を見積もり、実装担当に指示を渡し、別のレビュー担当エージェントが変更を承認したときだけマージします。",
+  "Feature.leads.fact1":
+    "各実行は systemd のユニットで、期限は3時間、メモリとプロセスに上限があります。",
+  "Feature.leads.fact2":
+    "1つのプルリクエストに収まらない Issue は最初の一歩に絞られ、残りは新しい Issue として起票されます。",
+  "Feature.leads.fact3":
+    "修正ラウンドでは、指示をすべて持った新しい実装担当が作業し、その後に新しいレビューが行われます。",
+  "Feature.limits.title": "プロジェクトごとのリード数の上限をダッシュボードで設定",
+  "Feature.limits.lead":
+    "各プロジェクトで同時に動かせるリードの数を、ダッシュボードで0から10の間で決めます。新しいプロジェクトは0から始まるので、あなたが指示するまで何も動きません。",
+  "Feature.limits.fact1":
+    "上限を下げても動いているリードは止まりません。待つのは新しい開始だけです。",
+  "Feature.limits.fact2":
+    "任意の全体上限で、すべてのプロジェクトを合わせたリード数を制限できます。",
+  "Feature.limits.fact3":
+    "exclusive ラベルの付いた Issue は、そのプロジェクトで単独で実行されます。",
+  "Feature.budget.title": "1日の予算と、セッションごとのコスト",
+  "Feature.budget.lead":
+    "今日の実行が1日の予算を使い切ると、新しい実行は始まりません。マシン上のすべての Claude Code セッションは、API 呼び出しごとのコスト付きで SQLite データベースに記録されます。",
+  "Feature.budget.fact1": "予算はソフトな上限です。始まった実行は必ず最後まで走ります。",
+  "Feature.budget.fact2": "100ドルを超えた実行は緊急プッシュを送り、そのまま続きます。",
+  "Feature.budget.fact3":
+    "ステータス行には、直近7日間の100ドルあたりのマージ済み Issue 数が出ます。",
+  "Feature.handoffs.title": "中断した実行は、止まったところから再開",
+  "Feature.handoffs.lead":
+    "CI を待つだけになる実行は、代わりに引き継ぎメモを残して中断します。何が終わり、何が残り、どこにあるか。その Issue の次の実行はちょうどそこから始まります。",
+  "Feature.handoffs.fact1": "中断した Issue はキューの先頭に戻ります。",
+  "Feature.handoffs.fact2":
+    "プルリクエストのチェックが実行中の間、その Issue は飛ばされ、キューに残ります。",
+  "Feature.handoffs.fact3": "2回失敗した Issue はブロックされ、何度も戻ってくることはありません。",
+  "Feature.waiting.title": "あなた待ち：あなたが決めるべきことだけ",
+  "Feature.waiting.lead":
+    "ダッシュボードのカードには、あなたにしかできないことが並びます。実行が求めた判断、manual または needs-decision ラベルの付いた Issue、レビューに落ちたプルリクエスト、そして他の人が作ったものすべてです。",
+  "Feature.waiting.fact1":
+    "新しい判断が必要になると、カードへのリンク付きで ntfy からプッシュが届きます。",
+  "Feature.waiting.fact2":
+    "あなたの回答で Issue はキューの先頭に戻り、その言葉が引き継ぎメモに入ります。",
+  "Feature.waiting.fact3":
+    "あなたの回答は、プルリクエストまたは Issue にコメントとしても投稿されます。",
+  "Feature.retro.title": "教訓、毎日のふりかえり、朝のダイジェスト",
+  "Feature.retro.lead":
+    "CI 待ち、却下されたレビュー、間違った指示などで実行が時間を失うと、教訓を書き残します。毎朝、読み取り専用のふりかえりが無駄を評価し、流れを改善する Issue を起票します。",
+  "Feature.retro.fact1": "新しい実行は、未解決の教訓のうち最新の20件を指示の中で読みます。",
+  "Feature.retro.fact2":
+    "ふりかえりが起票する流れの改善は1日に最大2件で、前週の改善は数字を見て残すか取り消すかを決めます。",
+  "Feature.retro.fact3":
+    "朝のダイジェストには、マージされたもの、かかった費用、失敗したもの、あなたを待っているものが載ります。",
+  "FeaturesNotYet.title": "まだできていないこと",
+  "FeaturesNotYet.machine":
+    "動いているのは1台のマシン、私のマシンだけです。インストーラーもイメージも公開ソースもまだありません。",
+  "FeaturesNotYet.claude": "操作できるのはヘッドレスモードの Claude Code だけです。",
+  "FeaturesNotYet.github": "対応しているのは GitHub のリポジトリだけです。",
+  "FeaturesFaq.title": "できることについての質問",
+  "FeaturesFaq.sourceQuestion": "自分でホストできますか？",
+  "FeaturesFaq.sourceAnswer":
+    "まだできません。コードは AGPL-3.0 で公開し、その後にホスト型のクラウドを用意する予定です。今はリポジトリが非公開で、公開イメージもないため、インストールできるものはありません。",
+  "FeaturesFaq.agentQuestion": "どのコーディングエージェントを動かしますか？",
+  "FeaturesFaq.agentAnswer":
+    "ヘッドレスモードの Claude Code を、私自身のサブスクリプションで動かします。各実行には指示、モデル、effort レベル、期限が与えられます。",
+  "FeaturesFaq.mergeQuestion": "人間なしでマージしますか？",
+  "FeaturesFaq.mergeAnswer":
+    "はい。別のレビュー担当エージェントが変更を承認した後です。人間に確認するのは、ルールがその判断を人間に委ねているときだけです。本当に異なる選択肢の中から選ぶとき、revert で元に戻せない操作のとき、外部の人から来たものを扱うときです。",
+  "FeaturePage.updated": "更新日：<time>{date}</time>",
+  "FeaturePage.what": "できること",
+  "FeaturePage.how": "仕組み",
+  "FeaturePage.limits": "しないこと",
+  "FeaturePage.questions": "質問",
+  "FeaturePage.others": "ほかの機能",
+  "FeaturePage.all": "すべての機能を見る",
+  "FeaturePageMissing.title": "この機能ページはありません",
+  "FeaturePageMissing.description":
+    "アドレスが古いのかもしれません。すべての機能は機能ページにまとまっています。",
+  "FeaturePageMissing.action": "すべての機能を見る",
+  "FeaturePage.queue.title": "{site} が Claude Code に渡す次の GitHub Issue を選ぶ仕組み",
+  "FeaturePage.queue.description":
+    "キューはプロンプトではなくコードです。優先度ラベル、期日が最も近いマイルストーン、GitHub の blocked-by リンクが、ヘッドレス Claude Code の作業順を決めます。",
+  "FeaturePage.queue.h1": "モデルではなくコードが決める Issue キュー",
+  "FeaturePage.queue.answer":
+    "{site} は GitHub の Issue を読み、コードで並べます。緊急の Issue と障害が最初、次に期日が最も近いマイルストーン、その後にバックログです。別の未解決 Issue にブロックされた Issue は、それが閉じるまで待ちます。モデルはより良い順番を提案できますが、作業を追加することはできません。",
+  "FeaturePage.queue.how1":
+    "毎回の巡回で、登録したすべてのプロジェクトの未解決 Issue を読みます。実行の対象でないものは外します。他の作成者の Issue、manual または needs-decision ラベルの付いた Issue、すでに別の実行が担当している Issue です。",
+  "FeaturePage.queue.how2":
+    "Issue を担当する前に、そのブロッカーを GitHub からその場で読み直します。未解決のブロッカーがあれば、Issue はそのブロッカーに紐づいた待機状態になります。GitHub でブロッカーが閉じたと分かるか、Issue が変わると、キューに戻ります。",
+  "FeaturePage.queue.how3":
+    "キューが変わると、計画用の実行が候補を読みます。並べ替えと、候補どうしの blocked-by リンクの提案ができます。読み取り専用で、期限は20分、費用は最大5ドル。答えはコードが確認します。Issue を動かすことはできても、追加することはできません。",
+  "FeaturePage.queue.limits":
+    "対象になるのは、オーナー自身の GitHub アカウントが作った Issue だけです。後のマイルストーンの Issue は順番を待ちます。ただし p1-critical または p1-tooling ラベルが付いたものは別です。",
+  "FeaturePage.queue.q1": "次に何を実行するかをモデルが決められますか？",
+  "FeaturePage.queue.a1":
+    "決められるのは一定の範囲内だけです。計画用の実行は、コードがすでに選んだ Issue を並べ替え、blocked-by リンクを提案できます。コードが選んでいない Issue を含む順番は無視されます。",
+  "FeaturePage.queue.q2": "ブロックされた Issue はどうなりますか？",
+  "FeaturePage.queue.a2":
+    "実行は始まらず、試行回数にも数えられないまま待ちます。毎回の巡回でブロッカーを確認し直し、それが閉じるとすぐキューに戻ります。",
+  "FeaturePage.leads.title": "Issue ごとに1つの Claude Code リード、マージ前にはレビュー",
+  "FeaturePage.leads.description":
+    "GitHub の Issue ごとに専用のヘッドレス Claude Code リードが付きます。リードは実装担当に指示を渡し、変更は別のレビュー担当エージェントが承認したときだけマージされます。",
+  "FeaturePage.leads.h1": "Issue ごとに1つのリード、すべてのマージの前にレビュー",
+  "FeaturePage.leads.answer":
+    "{site} は Issue ごとにヘッドレスの Claude Code セッションを1つ起動します。それがリードです。リードは作業量を見積もり、実装担当のサブエージェントに指示を渡し、できあがった変更を別のレビュー担当サブエージェントに回します。マージされるのは、レビュー担当が承認したものだけです。",
+  "FeaturePage.leads.how1":
+    "1回の実行は、systemd のユーザーユニットとして起動した Claude Code です。指示、モデル、3時間の期限が付きます。メモリとプロセスはユニットが外側から制限するので、固まった実行でも時間どおりに終わります。",
+  "FeaturePage.leads.how2":
+    "リードはまず Issue を確認します。プルリクエストが2つ以上必要なら最初の一歩に絞り、後の手順はそれぞれ独立した Issue として起票して順番にリンクします。",
+  "FeaturePage.leads.how3":
+    "レビュー担当が修正を求めると、リードは指示とレビューをすべて持たせた新しい実装担当を起動し、その後に新しいレビューを行います。リードが扱うのは自分の1件だけで、まとめて処理することはありません。",
+  "FeaturePage.leads.limits":
+    "レビュー担当もエージェントです。書かれたルールに照らして変更を確認するため、ルールが扱っていないことは見落とします。ルールは私のもので、私のリポジトリ向けに書いたものです。",
+  "FeaturePage.leads.q1": "プルリクエストは誰がマージしますか？",
+  "FeaturePage.leads.a1":
+    "レビュー担当が変更を承認した後、リードがマージします。取り込まれる前に人がコードを読むことはありません。レビュー担当がその関門です。",
+  "FeaturePage.leads.q2": "おかしくなった実行は何が止めますか？",
+  "FeaturePage.leads.a2":
+    "実行の期限と、systemd が外側からかけるメモリとプロセスの上限です。さらに、2回続けて失敗するとループ全体が一時停止し、緊急プッシュが届きます。",
+  "FeaturePage.budget.title": "ヘッドレス Claude Code の1日の予算とコスト管理",
+  "FeaturePage.budget.description":
+    "{site} のダッシュボードで Claude Code の実行に1日の予算を設定します。各セッションのコストは API 呼び出しごとに SQLite データベースへ記録されます。",
+  "FeaturePage.budget.h1": "1日の予算と、セッションごとのコスト",
+  "FeaturePage.budget.answer":
+    "{site} のダッシュボードで、1日の予算をドル単位の整数で設定します。今日の実行がそれを使い切ると、新しい実行は始まりません。マシン上のすべての Claude Code セッションは、ヘッドレスかどうかにかかわらず、API 呼び出しごとのコスト付きで SQLite データベースに記録されるので、支出はクエリ1つで分かります。",
+  "FeaturePage.budget.how1":
+    "起動のたびに、ディスパッチャーは今日の実行にかかった費用を合計し、毎回読み直す予算と比べます。そのため変更はすぐに反映されます。セッションの利用上限の90%、または週の上限の95%に達したときも、新しい実行を始めません。",
+  "FeaturePage.budget.how2":
+    "インポーターはサブエージェントを含むすべての Claude Code のトランスクリプトを読み、API 呼び出しを1件ずつコスト付きで保存します。セッションごとにレビューの回数、手戻り、CI の待ち時間も数えるので、お金がどこに消えたかが見えます。",
+  "FeaturePage.budget.how3":
+    "100ドルを超えた実行は緊急プッシュを送ります。毎朝のダイジェストには、その日の支出と100ドルあたりのマージ済み Issue 数が載ります。",
+  "FeaturePage.budget.limits":
+    "予算はソフトな上限です。始まった実行は必ず最後まで走るので、日によっては超えることがあります。価格の分からないモデルへの呼び出しは合計に入らず、価格なしとして数えられます。",
+  "FeaturePage.budget.q1": "予算は途中で実行を止めますか？",
+  "FeaturePage.budget.a1":
+    "止めません。新しい実行が始まらなくなるだけです。動いている実行は最後まで走り、100ドルを超えたものがあればプッシュで知らせます。",
+  "FeaturePage.budget.q2": "データはどこに保存されますか？",
+  "FeaturePage.budget.a2":
+    "{site} が動いているマシン上の SQLite データベースです。そのユーザーしか読めないフォルダーに置かれ、毎晩暗号化されたバックアップを取ります。どこにも何も送りません。",
 } satisfies Catalog
