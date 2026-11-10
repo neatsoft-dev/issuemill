@@ -83,7 +83,7 @@ function siteWith(siteConfig: MpaConfig = config, newsletter = false, blog = fal
 const handler = siteWith()
 /** The same website with mail subscriptions on. */
 const withNewsletter = siteWith(config, true)
-/** The same website with a live blog post and subscriptions off. */
+/** The same website with a live blog post, so the header links the blog. */
 const withBlog = siteWith(config, false, true)
 /** The same website counting visits in a Umami. */
 const UMAMI = {
@@ -150,12 +150,15 @@ describe("the public website", () => {
     expect(html.match(/<title>/g)).toHaveLength(1)
   })
 
-  it("keeps a marked place for the demo video and plays no video until one is recorded", async () => {
+  it("keeps a marked place for the demo video, named once, and plays no video until one is recorded", async () => {
     const { html } = await page("/")
 
     expect(html).toContain(`data-e2e="home-demo-slot"`)
     expect(html).toContain("A short video of the panel will be here soon.")
     expect(html).not.toContain("<video")
+    // The band's heading is its one name: no caption repeats it to a screen reader.
+    expect(html.match(/Demo video/g)).toHaveLength(1)
+    expect(html).toContain(`<h2 id="demo-title"`)
   })
 
   it("offers teams Anton's help after the demo, from a home page band and the footer, both linking to his booking page", async () => {
@@ -229,6 +232,46 @@ describe("the public website", () => {
     ])
     expect(body.slice(0, body.indexOf("<main")).match(/<header\b/g)).toHaveLength(1)
     expect(body.slice(body.indexOf("</main>")).match(/<footer\b/g)).toHaveLength(1)
+  })
+
+  it("draws no phone menu in the header, with the source as a named icon link and features, docs, blog and pricing as text links hidden on phones", async () => {
+    for (const app of [handler, withBlog]) {
+      const { html } = await page("/", app)
+      const header = html.slice(html.indexOf("<header"), html.indexOf("</header>"))
+      const github = header.match(/<a\b[^>]*data-e2e="site-github"[^>]*>/)?.[0]
+
+      expect(header).not.toContain("site-header-menu-button")
+      expect(header).not.toContain("site-header-panel")
+      expect(hrefOf(github)).toBe(REPOSITORY_URL)
+      expect(github).toContain(`aria-label="GitHub"`)
+      expect(github).toContain("size-11")
+      expect(header.match(/<a\b[^>]*data-e2e="site-sign-in"[^>]*>/)?.[0]).toContain(
+        "max-sm:min-h-11",
+      )
+      for (
+        const [name, path] of [["Features", "/features"], ["Docs", "/docs"], [
+          "Pricing",
+          "/pricing",
+        ]]
+      ) {
+        expect(linkNamed(header, name)).toContain("aria-[current=page]:bg-hover")
+        expect(hrefOf(linkNamed(header, name))).toBe(path)
+      }
+      // The text links sit in one named <nav>, which is hidden below md.
+      expect(header).toMatch(/<nav aria-label="Main navigation" class="[^"]*max-md:hidden/)
+      const blog = linkNamed(header, "Blog")
+      if (app === withBlog) {
+        expect(hrefOf(blog)).toBe("/blog")
+      } else expect(blog).toBeUndefined()
+    }
+  })
+
+  it("marks the header link of the page you are on as current, and only that one", async () => {
+    const { html } = await page("/pricing")
+    const header = html.slice(html.indexOf("<header"), html.indexOf("</header>"))
+
+    expect(linkNamed(header, "Pricing")).toContain(`aria-current="page"`)
+    expect(linkNamed(header, "Docs")).not.toContain(`aria-current`)
   })
 
   it("describes the home page as the site about one software entity with its source code", async () => {

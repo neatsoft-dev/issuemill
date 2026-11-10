@@ -49,7 +49,7 @@ test("a page loads the tracker from the Umami origin and the website's own event
 test("counts the shared header's GitHub and Sign in links as clicked in the header", async ({ page }) => {
   await page.goto("/")
   await stayOnPage(page, "click")
-  await page.getByRole("banner").getByRole("link", { name: "GitHub" }).first().click()
+  await page.getByRole("banner").getByRole("link", { name: "GitHub" }).click()
   await page.locator("[data-e2e=site-sign-in]").click()
 
   expect(await events(page)).toEqual([

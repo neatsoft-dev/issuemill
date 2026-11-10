@@ -12,7 +12,7 @@ import { LanguagePicker } from "@spy4x/preact-ui/language-picker"
 import { OnThisPage, type OnThisPageLink } from "@spy4x/preact-ui/on-this-page"
 import { SEOHead } from "@spy4x/preact-system/seo-head"
 import { SiteFooter, type SiteFooterGroup } from "@spy4x/preact-system/site-footer"
-import { SiteHeader } from "@spy4x/preact-system/site-header"
+import { isCurrentLink, SiteHeader } from "@spy4x/preact-system/site-header"
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import { breadcrumbListJsonLd } from "@spy4x/platform/universal/seo"
 import { createFormatters, type Formatters } from "@spy4x/time/format"
@@ -195,10 +195,11 @@ export interface SiteFrameProps {
 
 /**
  * The frame of every page of the public website: its head tags, a link that skips to the content,
- * the header with the blog (once a post is live), the language menu and the way to sign in, the
- * content as full-width bands, and the footer with the source, the language links and, while the
- * API takes subscriptions, the newsletter form. Every link and form works with JavaScript turned
- * off, and every link to another page of the site keeps the page's language.
+ * the header with features, the docs, the blog (once a post is live), pricing, the language
+ * menu, the source and the way to sign in, the content as full-width bands, and the footer with the
+ * source, the language links and, while the API takes subscriptions, the newsletter form. Every
+ * link and form works with JavaScript turned off, and every link to another page of the site keeps
+ * the page's language.
  */
 export function SiteFrame(
   { state, path, head, footerNewsletter = true, children }: SiteFrameProps,
@@ -253,21 +254,45 @@ export function SiteFrame(
       </a>
       <SiteHeader
         class="lg:sticky lg:top-0 lg:z-20"
-        currentPath={href(path)}
         brand={
-          <a href={href(`/`)} class="rounded-control" data-e2e="site-brand">
+          <a
+            href={href(`/`)}
+            class="flex items-center rounded-control max-sm:min-h-11"
+            data-e2e="site-brand"
+          >
             <BrandMark Icon={SITE_ICON} name={SITE_NAME} />
           </a>
         }
-        links={[
-          { label: t.t(`SiteNav.features`), href: href(`/features`) },
-          { label: t.t(`SiteNav.docs`), href: href(DOCS_PATH) },
-          ...(blog ? [{ label: t.t(`SiteNav.blog`), href: href(BLOG_PATH) }] : []),
-          { label: t.t(`SiteNav.pricing`), href: href(`/pricing`) },
-          { label: t.t(`SiteNav.github`), href: REPOSITORY_URL, Icon: IconGitHub },
-        ]}
+        // No `links`: with them the header draws a phone menu whose button is below 44 px. The
+        // header's controls fit a 390 px phone instead, each at least 44 px tall there; the text
+        // links wait for `md`, since the footer links them all too.
         actions={
-          <>
+          <div class="flex items-center gap-1 sm:gap-3">
+            <nav
+              aria-label={t.t(`SiteNav.label`)}
+              class="flex items-center gap-1 max-md:hidden sm:gap-3"
+            >
+              {[
+                { label: t.t(`SiteNav.features`), href: href(`/features`), e2e: `site-features` },
+                { label: t.t(`SiteNav.docs`), href: href(DOCS_PATH), e2e: `site-docs` },
+                ...(blog
+                  ? [{ label: t.t(`SiteNav.blog`), href: href(BLOG_PATH), e2e: `site-blog` }]
+                  : []),
+                { label: t.t(`SiteNav.pricing`), href: href(`/pricing`), e2e: `site-pricing` },
+              ].map((link) => (
+                <Button
+                  key={link.href}
+                  href={link.href}
+                  variant="ghost"
+                  aria-current={isCurrentLink(link.href, href(path)) ? `page` : undefined}
+                  // The current page's link keeps the hover fill, so sighted visitors see it too.
+                  class="aria-[current=page]:bg-hover"
+                  data-e2e={link.e2e}
+                >
+                  {link.label}
+                </Button>
+              ))}
+            </nav>
             <div data-e2e="site-header-languages">
               <LanguagePicker
                 mode="menu"
@@ -276,10 +301,21 @@ export function SiteFrame(
                 href={languageHref}
               />
             </div>
-            <Button href={spa.signIn} size="sm" data-e2e="site-sign-in">
+            <Button
+              href={REPOSITORY_URL}
+              variant="icon"
+              size="none"
+              aria-label={t.t(`SiteNav.github`)}
+              title={t.t(`SiteNav.github`)}
+              class="size-11 sm:size-9"
+              data-e2e="site-github"
+            >
+              <IconGitHub class="size-5" aria-hidden="true" />
+            </Button>
+            <Button href={spa.signIn} class="max-sm:min-h-11" data-e2e="site-sign-in">
               {t.t(`SiteFrame.signIn`)}
             </Button>
-          </>
+          </div>
         }
       />
       <main id="main" tabIndex={-1} class="outline-none">

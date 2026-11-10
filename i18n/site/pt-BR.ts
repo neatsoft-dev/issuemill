@@ -2,6 +2,7 @@ import type { Catalog } from "@spy4x/platform/universal/i18n"
 
 export default {
   "SiteNav.github": "GitHub",
+  "SiteNav.label": "Navegação principal",
   "SiteFrame.skip": "Pular para o conteúdo",
   "SiteFooter.pitch":
     "Um painel ao vivo das execuções headless do Claude Code em issues do GitHub.",

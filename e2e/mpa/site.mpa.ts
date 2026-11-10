@@ -46,6 +46,42 @@ test("the home page fits a 375 px phone without sideways scrolling", async ({ pa
   expect(pageWidth).toBeLessThanOrEqual(375)
 })
 
+test("on a 390 px phone the header has no menu and every control in it is at least 44 px", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto("/")
+
+  const header = page.getByRole("banner")
+  await expect(header.locator("[data-e2e=site-header-menu-button]")).toHaveCount(0)
+  await expect(header.getByRole("link", { name: "GitHub" })).toBeVisible()
+  const targets = await header.locator("a, button, summary").filter({ visible: true }).evaluateAll(
+    (elements) =>
+      elements.map((element) => {
+        const box = element.getBoundingClientRect()
+        const name = element.textContent?.trim() || element.getAttribute("aria-label")
+        return {
+          name,
+          width: Math.round(box.width),
+          height: Math.round(box.height),
+          right: box.right,
+        }
+      }),
+  )
+  expect(targets.length).toBeGreaterThanOrEqual(4)
+  for (const target of targets) {
+    expect(target.width, JSON.stringify(target)).toBeGreaterThanOrEqual(44)
+    expect(target.height, JSON.stringify(target)).toBeGreaterThanOrEqual(44)
+    expect(target.right, JSON.stringify(target)).toBeLessThanOrEqual(390)
+  }
+})
+
+test("on a 1440 × 900 screen the hero and the demo video's place leave the next band's heading in view", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto("/")
+
+  await expect(page.locator("[data-e2e=home-demo-slot]")).toBeInViewport()
+  await expect(page.locator("#team-title")).toBeInViewport({ ratio: 1 })
+})
+
 test("a keyboard user skips the header: the first Tab shows the skip link and Enter lands on the content", async ({ page }) => {
   await page.goto("/")
 

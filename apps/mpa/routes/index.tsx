@@ -86,20 +86,23 @@ function Hero({ signIn }: { signIn: string }): JSX.Element {
 }
 
 /**
- * The demo video's place. There is no video yet, so the frame says so in words instead of showing
- * a picture that pretends to play. When the video is recorded (the `demo-video` skill), it
- * replaces the placeholder inside the frame.
+ * The demo video's place. There is no video yet, so a small frame says so in words instead of a
+ * video-sized box that pretends to play and fills the first screen. The band's visible heading is
+ * its one name. When the video is recorded (the `demo-video` skill), it replaces the placeholder
+ * inside the frame, at the video's own aspect ratio.
  */
 function DemoSlot(): JSX.Element {
   const { t } = useSite()
   return (
-    <Band labelledBy="demo-title" class="pt-0 lg:pt-0">
-      <h2 id="demo-title" class="sr-only">{t.t(`HomeDemo.title`)}</h2>
-      <div class="mx-auto w-full max-w-240">
-        <WindowFrame variant="plain" caption={t.t(`HomeDemo.title`)}>
+    <Band labelledBy="demo-title" width="3xl" class="pt-0 lg:pt-0">
+      <div class="flex flex-col gap-3">
+        <h2 id="demo-title" class="text-center text-sm font-medium text-muted">
+          {t.t(`HomeDemo.title`)}
+        </h2>
+        <WindowFrame variant="plain">
           {/* The demo video goes here. */}
           <div
-            class="flex aspect-video items-center justify-center bg-surface px-6 text-center text-muted"
+            class="flex items-center justify-center bg-surface px-6 py-12 text-center text-muted"
             data-e2e="home-demo-slot"
           >
             <p class="text-pretty">{t.t(`HomeDemo.soon`)}</p>

@@ -65,26 +65,36 @@ for (
   }
 }
 
-for (const width of [390, 1440]) {
-  test(`a visitor at ${width} px opens Docs from the header and starts with the deploy guide`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 900 })
-    await page.goto("/")
-    if (width < 1024) await page.locator("header summary").last().click()
-    const nav = page.getByRole("navigation", { name: "Main navigation" }).filter({ visible: true })
-    await nav.getByRole("link", { name: "Docs", exact: true }).click()
+test("a visitor at 1440 px opens Docs from the header and starts with the deploy guide", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto("/")
+  const nav = page.getByRole("navigation", { name: "Main navigation" })
+  await nav.getByRole("link", { name: "Docs", exact: true }).click()
 
-    await expect(page).toHaveURL(/\/docs$/)
-    await page.locator("[data-e2e=docs-first]").getByRole("link", { name: "Deploy to a server" })
-      .click()
-    await expect(page).toHaveURL(/\/docs\/deploy$/)
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Deploy to a server")
-    if (width < 1024) await page.locator("header summary").last().click()
-    await expect(nav.getByRole("link", { name: "Docs", exact: true })).toHaveAttribute(
-      "aria-current",
-      "true",
-    )
-  })
-}
+  await expect(page).toHaveURL(/\/docs$/)
+  await expect(nav.getByRole("link", { name: "Docs", exact: true })).toHaveAttribute(
+    "aria-current",
+    "page",
+  )
+  await page.locator("[data-e2e=docs-first]").getByRole("link", { name: "Deploy to a server" })
+    .click()
+  await expect(page).toHaveURL(/\/docs\/deploy$/)
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Deploy to a server")
+})
+
+// A 390 px phone's header has no text links (site.mpa.ts), so Docs is in the footer there.
+test("a visitor at 390 px opens Docs from the footer and starts with the deploy guide", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto("/")
+  await expect(page.getByRole("navigation", { name: "Main navigation" })).toBeHidden()
+  await page.getByRole("contentinfo").getByRole("link", { name: "Docs", exact: true }).click()
+
+  await expect(page).toHaveURL(/\/docs$/)
+  await page.locator("[data-e2e=docs-first]").getByRole("link", { name: "Deploy to a server" })
+    .click()
+  await expect(page).toHaveURL(/\/docs\/deploy$/)
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Deploy to a server")
+})
 
 test("a reader moves from the docs index to a guide, through its sections, to the next guide", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })

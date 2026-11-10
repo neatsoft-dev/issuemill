@@ -2,6 +2,7 @@ import type { Catalog } from "@spy4x/platform/universal/i18n"
 
 export default {
   "SiteNav.github": "GitHub",
+  "SiteNav.label": "主导航",
   "SiteFrame.skip": "跳到正文",
   "SiteFooter.pitch": "实时查看处理 GitHub issue 的无头 Claude Code 运行的面板。",
   "SiteFooter.contact": "联系",

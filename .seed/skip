@@ -58,6 +58,7 @@ apps/spa/public/favicon.ico
 apps/spa/public/favicon.svg
 apps/spa/public/img/android
 apps/spa/public/img/pwa
+docs/design/brief.md
 docs/start-a-product.md
 e2e/mpa/admin.mpa.ts
 e2e/mpa/compare.mpa.ts
