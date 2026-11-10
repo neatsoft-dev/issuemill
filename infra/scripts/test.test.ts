@@ -24,6 +24,7 @@ Deno.test("runs every group in parallel but the serial one, with its ignored fil
     `--parallel`,
     `--allow-env=DENO_DEPLOYMENT_ID,GITHUB_SHA,CI_COMMIT_SHA`,
     `--allow-read=.`,
+    `--ignore=apps/mpa/changelog-start.test.ts`,
     `--filter=x`,
     `apps/mpa/a.test.ts`,
   ])

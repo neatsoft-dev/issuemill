@@ -28,6 +28,10 @@ default, never a value to keep for a secret.
 | `MPA_UMAMI_WEBSITE_ID` | The website's id in that Umami. It is public.                                                                | empty              | [Analytics](analytics.md)                      |
 | `ADMIN_DOMAIN`         | The admin app's host, with the `admin` profile. Empty turns the operator area off.                           | `admin.localhost`  | [The three apps](apps.md#deploy-the-admin-app) |
 
+### Compose profiles
+
+Each profile in `COMPOSE_PROFILES` starts one optional part of the stack.
+
 | Profile           | What it starts                                                                   | Guide                                   |
 | ----------------- | -------------------------------------------------------------------------------- | --------------------------------------- |
 | `monitoring`      | This project's VictoriaMetrics, VictoriaLogs, Grafana, vmalert and Alertmanager. | [The stack](stack.md#monitoring)        |
@@ -115,8 +119,11 @@ rules.
 
 To send to another server, take `monitoring` out of `COMPOSE_PROFILES` and set the two addresses.
 
-The first six pairs below are optional: the values shown are Compose's defaults. The last four have
-no default, so keep them in the env file.
+### Container limits
+
+Each monitoring container has a CPU and a memory limit. The first six pairs below are optional:
+the values shown are Compose's defaults. The last four have no default, so keep them in the env
+file.
 
 | Containers (CPU, memory limit)                               | Value         |
 | ------------------------------------------------------------ | ------------- |

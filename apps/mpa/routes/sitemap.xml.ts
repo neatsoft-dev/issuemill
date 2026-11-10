@@ -7,24 +7,28 @@ import { define } from "../utils.ts"
 import { localePath, SITE_LANGUAGES } from "../languages.ts"
 
 /**
- * Lists the website's public pages, each once per language (`/`, `/de`, …) at its address on this
- * website's own origin, with the day it last changed and its language versions (`hreflang`), as
- * its own head names them. The newsletter page is left out while subscriptions are off. The blog's
- * index in each language with a live post follows, then each post at its own language's address,
- * with the day it was published or last significantly updated; with no live post, or while the
- * API cannot answer, the blog is left out.
+ * Lists the website's public pages, each at its address on this website's own origin, with the
+ * day it last changed. A page is listed once per language (`/pricing`,
+ * `/de/pricing`, …), except one that is English at every address: the legal pages and the API
+ * reference, the docs and the changelog are listed at their English address only; every other page
+ * names its language versions (`hreflang`), as its own head does. The newsletter page is left out while
+ * subscriptions are off. The blog's index in each language with a live post follows, then each
+ * post at its own language's address, with the day it was published or last significantly
+ * updated; with no live post, or while the API cannot answer, the blog is left out.
  */
 export const handler = define.handlers({
   async GET(ctx) {
     const origin = ctx.state.webAppOrigin
+    const everyLanguage = (path: string, oneLanguage = false) =>
+      oneLanguage ? [path] : SITE_LANGUAGES.map((language) => localePath(language, path))
     const body = sitemapXml([
       ...SITE_PAGES
         .filter(({ path }) => ctx.state.newsletter || path !== FORM_ACTIONS.subscribe)
-        .flatMap(({ path, updated }) => {
-          const alternates = languageAlternates(origin, path, {})
+        .flatMap(({ path, updated, oneLanguage }) => {
+          const alternates = languageAlternates(origin, path, { oneLanguage })
             .map(({ hreflang, href }) => ({ lang: hreflang, url: href }))
-          return SITE_LANGUAGES.map((language) => ({
-            url: `${origin}${localePath(language, path)}`,
+          return everyLanguage(path, oneLanguage).map((address) => ({
+            url: `${origin}${address}`,
             lastmod: new Date(`${updated}T00:00:00Z`),
             ...(alternates.length > 0 ? { alternates } : {}),
           }))

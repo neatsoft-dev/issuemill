@@ -25,9 +25,21 @@ variables:
     - event: pull_request
       path:
         # What .dockerignore lets into the build context, the Dockerfiles among apps/, and this
-        # file. This product's website reads no docs, e2e suites or demo video, so .dockerignore
-        # keeps those out and so does this list.
+        # file: the guides the website publishes and the demo video it serves count; the other
+        # docs, the e2e suites and the video's raw take stay out.
         - apps/**
+        - docs/token-api.md
+        - docs/deploy.md
+        - docs/certificates.md
+        - docs/operator-access.md
+        - docs/releases.md
+        - docs/backups.md
+        - docs/restore.md
+        - docs/settings.md
+        - docs/api-errors.md
+        - docs/security-headers.md
+        - media/demo/demo.webm
+        - media/demo/demo.mp4
         - libs/**
         - i18n/**
         - infra/**
@@ -189,8 +201,8 @@ steps:
     # `main` and stays there more than a day, the full run goes back on pull requests.
     # A pull request runs it only when it changes a file the built website comes from (#821): the
     # MPA, what its module graph imports (libs/ui, libs/domain, four libs/server members, the
-    # catalogs), the two API files of its stand-in blog API, and the manifests, the lockfile and
-    # this file. A push to `main` and a tag always run it. Woodpecker
+    # catalogs, the published guides in docs/), the two API files of its stand-in blog API, and the
+    # manifests, the lockfile and this file. A push to `main` and a tag always run it. Woodpecker
     # applies `path` to pull requests and pushes only, and runs the step when the forge lists no
     # changed file.
     image: mcr.microsoft.com/playwright:v1.57.0-noble@sha256:3bed4b1a12f2338642f3d8cba28e291deef3c66bd4a964bbeb3e57bbff511dbd
@@ -206,6 +218,7 @@ steps:
           - libs/server/subscribers/**
           - apps/api/routes/blog.ts
           - apps/api/services/error-response.ts
+          - docs/*.md
           - i18n/**
           - deno.json
           - deno.jsonc

@@ -48,6 +48,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `admin:dev`, `admin:build`   | Starts or builds the admin app                                                                  |
 | `mpa:dev`, `mpa:build`       | Starts or builds the public website                                                             |
 | `mpa:start`, `mpa:check`     | Serves the built website, or checks it                                                          |
+| `changelog`                  | Reads the git history into `apps/mpa/changelog.json` for `/changelog`                           |
 | `lighthouse`                 | Measures the built website against its Lighthouse budget                                        |
 | **Operate**                  |                                                                                                 |
 | `deploy`                     | Copies the production files to the server and starts them ([deploy](deploy.md))                 |

@@ -26,7 +26,24 @@ const REQUIRED_SELECTORS = [
   ".\\[\\&\\:dir\\(rtl\\)\\]\\:\\[transform\\:scaleX\\(-1\\)\\]",
 ]
 
+/**
+ * What `deno task changelog` wrote (`changelog-write.ts`), as JSON text, or `null` when it has not
+ * run: the changelog then shows its empty state and the docs no date.
+ */
+async function changelogData(): Promise<string> {
+  try {
+    return await Deno.readTextFile(new URL(`./changelog.json`, import.meta.url))
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) return `null`
+    throw error
+  }
+}
+
 export default defineConfig({
+  define: {
+    // The changelog and the docs' dates (`changelog.ts`).
+    __SEED_CHANGELOG__: await changelogData(),
+  },
   plugins: [
     {
       name: "markdown-text",

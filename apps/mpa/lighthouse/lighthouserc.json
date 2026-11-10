@@ -5,9 +5,17 @@
         "http://127.0.0.1:48411/",
         "http://127.0.0.1:48411/de",
         "http://127.0.0.1:48411/ar",
+        "http://127.0.0.1:48411/pricing",
+        "http://127.0.0.1:48411/privacy",
+        "http://127.0.0.1:48411/docs/api",
+        "http://127.0.0.1:48411/docs",
+        "http://127.0.0.1:48411/docs/deploy",
+        "http://127.0.0.1:48411/docs/settings",
+        "http://127.0.0.1:48411/changelog",
         "http://127.0.0.1:48411/subscribe",
         "http://127.0.0.1:48411/blog",
-        "http://127.0.0.1:48411/blog/how-the-website-speed-check-works"
+        "http://127.0.0.1:48411/blog/how-the-website-speed-check-works",
+        "http://127.0.0.1:48411/es/pricing"
       ],
       "numberOfRuns": 3,
       "settings": {

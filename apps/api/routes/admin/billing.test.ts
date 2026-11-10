@@ -18,7 +18,7 @@ import {
   AdminBillingClaimOutcome,
   type AdminBillingRecord,
 } from "@server/billing/admin-billing.ts"
-import { readSiteUrl } from "@server/subscribers/subscribers.ts"
+import { readSiteUrl, readSubscribersSetup } from "@server/subscribers/subscribers.ts"
 import type { APIContext } from "../../_types.ts"
 import { buildAuthData } from "../../_testing/fake-auth.ts"
 import {
@@ -455,17 +455,20 @@ describe(`operator billing routes`, () => {
     expect((await response.json()).pricingUrl).toBe(`https://www.example.com/pricing`)
   })
 
-  it(`links no pricing page, with MPA_DOMAIN set too: the website has none`, () => {
-    // Built as apps/api/index.ts builds it, in production.
+  it(`links the website's pricing page whenever MPA_DOMAIN is set, with the newsletter off too`, () => {
+    // Built as apps/api/index.ts builds it, in production without SUBSCRIBERS_SECRET.
     const context = (vars: Record<string, string>) => {
       const env = { get: (name: string) => vars[name] }
       return {
+        subscribers: readSubscribersSetup(env, `prod`),
         siteUrl: readSiteUrl(env, `prod`),
         billing: { provider: {}, graceDays: 7, dashboardUrl: null },
       } as unknown as AdminModuleContext
     }
 
-    expect(adminBillingSettings(context({ MPA_DOMAIN: `www.example.com` }))?.pricingUrl).toBe(null)
+    expect(adminBillingSettings(context({ MPA_DOMAIN: `www.example.com` }))?.pricingUrl).toBe(
+      `https://www.example.com/pricing`,
+    )
     expect(adminBillingSettings(context({}))?.pricingUrl).toBe(null)
   })
 })

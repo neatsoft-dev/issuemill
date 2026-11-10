@@ -14,7 +14,20 @@ test("a visitor without JavaScript reads what Ringmaster is and follows Sign in 
   await expect(page).toHaveURL(/\/sign-in$/)
 })
 
-test("robots.txt points crawlers at a sitemap that lists the home page", async ({ request, baseURL }) => {
+test("a visitor without JavaScript goes from the home page to pricing and reads that nothing is open yet", async ({ page }) => {
+  await page.goto("/")
+  await page.getByRole("navigation", { name: "Main navigation" }).first()
+    .getByRole("link", { name: "Pricing" }).click()
+
+  await expect(page).toHaveURL("/pricing")
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "Free to run yourself, once the source opens",
+  )
+  await expect(page.locator("main").getByText("Not open yet", { exact: true })).toHaveCount(2)
+  await expect(page.locator("main a[href*='sign-up'], main a[href*='/docs/deploy']")).toHaveCount(0)
+})
+
+test("robots.txt points crawlers at a sitemap that lists the home page and pricing", async ({ request, baseURL }) => {
   const robots = await request.get("/robots.txt")
   expect(robots.ok()).toBe(true)
   expect(await robots.text()).toContain(`Sitemap: ${new URL(baseURL!).origin}/sitemap.xml`)
@@ -22,6 +35,7 @@ test("robots.txt points crawlers at a sitemap that lists the home page", async (
   const sitemap = await request.get("/sitemap.xml")
   expect(sitemap.ok()).toBe(true)
   expect(await sitemap.text()).toContain(`<loc>${new URL(baseURL!).origin}/</loc>`)
+  expect(await sitemap.text()).toContain(`<loc>${new URL(baseURL!).origin}/pricing</loc>`)
 })
 
 test("the home page fits a 375 px phone without sideways scrolling", async ({ page }) => {

@@ -61,6 +61,11 @@ export const GROUPS: TestGroup[] = [
       `--allow-read=.`,
     ],
     paths: [`apps/mpa`],
+    ignore: [`apps/mpa/changelog-start.test.ts`],
+  },
+  {
+    flags: [`--allow-read`, `--allow-write`, `--allow-run=git`],
+    paths: [`apps/mpa/changelog-start.test.ts`],
   },
   // Each test below reads files, so it runs with its own read grant.
   {

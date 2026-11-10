@@ -261,7 +261,7 @@ Deno.test("a pull request that changes no file of an image builds none, and a pu
     const file of [
       `docs/screenshots/a.png`,
       `docs/billing.md`,
-      `media/demo/demo.webm`,
+      `media/demo/music.opus`,
       `e2e/notes.e2e.ts`,
       `README.md`,
       `tests/x.test.ts`,
@@ -278,10 +278,12 @@ Deno.test("a pull request that changes no file of an image builds none, and a pu
   }
 })
 
-Deno.test("a pull request that changes an app, a library, a Dockerfile or the lockfile builds all four images", async () => {
+Deno.test("a pull request that changes an app, a library, a published guide, the demo video, a Dockerfile or the lockfile builds all four images", async () => {
   const files = [
     `apps/api/dockerfile.node`,
     `apps/mpa/routes/index.tsx`,
+    `docs/deploy.md`,
+    `media/demo/demo.webm`,
     `libs/server/db/x.ts`,
     `i18n/de.json`,
     `deno.lock`,

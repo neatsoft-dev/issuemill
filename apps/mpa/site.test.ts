@@ -4,13 +4,24 @@ import { App } from "@spy4x/preact-server"
 import AppWrapper from "./routes/_app.tsx"
 import Layout from "./routes/_layout.tsx"
 import Home, { HOME_HEAD } from "./routes/index.tsx"
+import Pricing from "./routes/[[lang]]/pricing.tsx"
+import Privacy, { PRIVACY_HEAD } from "./routes/[[lang]]/privacy.tsx"
+import Terms, { TERMS_HEAD } from "./routes/[[lang]]/terms.tsx"
+import ApiDocs from "./routes/[[lang]]/docs/api.tsx"
+import DocsIndex from "./routes/[[lang]]/docs/index.tsx"
+import { handler as doc } from "./routes/[[lang]]/docs/[slug].tsx"
+import { handler as changelog } from "./routes/[[lang]]/changelog.tsx"
+import { handler as changelogFeed } from "./routes/changelog.xml.ts"
+import { handler as llms } from "./routes/llms.txt.ts"
+import { handler as subscribe } from "./routes/[[lang]]/subscribe/index.ts"
 import { handler as robots } from "./routes/robots.txt.ts"
 import { handler as theme } from "./routes/theme.js.ts"
 import { handler as sitemap } from "./routes/sitemap.xml.ts"
 import { pageMiddleware } from "./middleware.ts"
-import { REPOSITORY_URL } from "./site.tsx"
+import { REPOSITORY_URL, SITE_NAME } from "./site.tsx"
 import { HIRE_PAGE_URL } from "./hire.ts"
 import { SITE_PAGES } from "./pages.ts"
+import { DOC_SLUGS } from "./docs-site.ts"
 import { localePath, SITE_LANGUAGES } from "./languages.ts"
 import type { MpaConfig } from "./config.ts"
 import type { State } from "./utils.ts"
@@ -34,21 +45,40 @@ const neverCalled = () => Promise.reject(new Error("the website called the API")
 const view = (component: unknown) => component as Parameters<App<State>["appWrapper"]>[0]
 
 /** The website's pages behind its middleware and its `_app` document, as in production. */
-function siteWith(siteConfig: MpaConfig = config, newsletter = false) {
+function siteWith(siteConfig: MpaConfig = config, newsletter = false, blog = false) {
   return new App<State>()
     .use(pageMiddleware(siteConfig, neverCalled, () => newsletter))
+    .use((ctx) => {
+      ctx.state.blog = blog
+      return ctx.next()
+    })
     .appWrapper(view(AppWrapper))
     .layout("*", view(Layout))
     .get("/robots.txt", robots.GET!)
     .get("/theme.js", theme.GET!)
     .get("/sitemap.xml", sitemap.GET!)
     .route("/", { component: view(Home) })
+    .route("/pricing", { component: view(Pricing) })
+    .route("/:lang/pricing", { component: view(Pricing) })
+    .route("/privacy", { component: view(Privacy) })
+    .route("/terms", { component: view(Terms) })
+    .route("/docs/api", { component: view(ApiDocs) })
+    .route("/docs", { component: view(DocsIndex) })
+    .get("/docs/:slug", doc.GET!)
+    .get("/:lang/docs/:slug", doc.GET!)
+    .get("/changelog", changelog.GET!)
+    .get("/changelog.xml", changelogFeed.GET!)
+    .get("/llms.txt", llms.GET!)
+    .get("/subscribe", subscribe.GET!)
+    // Last: a language's home page would answer every one-segment address above it.
     .route("/:lang", { component: view(Home) })
     .handler()
 }
 const handler = siteWith()
 /** The same website with mail subscriptions on. */
 const withNewsletter = siteWith(config, true)
+/** The same website with a live blog post and subscriptions off. */
+const withBlog = siteWith(config, false, true)
 /** The same website counting visits in a Umami. */
 const UMAMI = {
   origin: "https://stats.example.com",
@@ -78,6 +108,11 @@ function hrefOf(tag: string | undefined): string | undefined {
 
 function headingOne(html: string): string | undefined {
   return html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/)?.[1].replace(/<[^>]+>/g, "").trim()
+}
+
+/** The first `<tag>` element of `html`, with its content, or `undefined`. */
+function element(html: string, tag: string): string | undefined {
+  return html.match(new RegExp(`<${tag}\\b[\\s\\S]*?</${tag}>`))?.[0]
 }
 
 /** The `content` of the `<meta>` whose `property` or `name` is `key`. */
@@ -237,9 +272,20 @@ describe("the public website", () => {
         SITE_LANGUAGES.map((language) => `${site}${localePath(language, path)}`)
       )
 
-    expect(await locsOf(handler)).toEqual(addresses(["/"]))
-    expect(await locsOf(withNewsletter)).toEqual(addresses(["/", "/subscribe"]))
-    expect(SITE_PAGES.map(({ path }) => path)).toEqual(["/", "/subscribe"])
+    // A translated page is listed in every language; an English-only one once.
+    const english = (paths: string[]) => paths.map((path) => `${site}${path}`)
+    const docs = [`/docs/api`, `/docs`, ...DOC_SLUGS.map((slug) => `/docs/${slug}`), `/changelog`]
+
+    expect(await locsOf(handler)).toEqual([
+      ...addresses(["/", "/pricing"]),
+      ...english([...docs, "/privacy", "/terms"]),
+    ])
+    expect(await locsOf(withNewsletter)).toEqual([
+      ...addresses(["/", "/pricing"]),
+      ...english(docs),
+      ...addresses(["/subscribe"]),
+      ...english(["/privacy", "/terms"]),
+    ])
   })
 
   it("loads no tracker and no script of its own while analytics is off", async () => {
@@ -258,5 +304,213 @@ describe("the public website", () => {
     expect(tracker).toContain(`data-domains="www.example.com"`)
     expect(tracker).toContain(`data-do-not-track="true"`)
     expect(html.indexOf("stats.example.com/script.js")).toBeLessThan(html.indexOf("/analytics.js"))
+  })
+  it("says on /pricing what Ringmaster does and that neither its AGPL-3.0 source nor its cloud is open yet, with nothing to buy", async () => {
+    const { status, html } = await page("/pricing")
+    const main = element(html, "main")!
+
+    expect(status).toBe(200)
+    expect(headingOne(html)).toBe("Free to run yourself, once the source opens")
+    expect(main).toContain("a live panel over headless Claude Code runs on GitHub issues")
+    expect(main).toContain("Its source will open under AGPL-3.0")
+    expect(main.match(/>Not open yet</g)).toHaveLength(2)
+    expect(main).not.toMatch(/<form\b|\$\d|sign-up"|\/sign-up|\/try\b|trial|\/docs\/deploy/i)
+  })
+
+  it("leads from /pricing to the newsletter while it is on, else to the blog while it has a post, else nowhere", async () => {
+    const actions = async (app: typeof handler) =>
+      element((await page("/pricing", app)).html, "main")!.match(/data-e2e="pricing-follow"/g) ?? []
+
+    const news = element((await page("/pricing", withNewsletter)).html, "main")!
+    expect(hrefOf(linkNamed(news, "Subscribe to hear when it opens"))).toBe("/subscribe")
+    const blog = element((await page("/pricing", withBlog)).html, "main")!
+    expect(hrefOf(linkNamed(blog, "Follow the build on the blog"))).toBe("/blog")
+    expect(await actions(withNewsletter)).toHaveLength(1)
+    expect(await actions(handler)).toEqual([])
+  })
+
+  it("keeps the pricing page's links in its language", async () => {
+    const { html } = await page("/de/pricing", withNewsletter)
+
+    expect(html).toContain(`<link rel="canonical" href="${site}/de/pricing"`)
+    expect(html).toContain(`href="/de/subscribe"`)
+  })
+
+  it("offers only the software, at no cost, in the pricing page's structured data", async () => {
+    const graph = jsonLdGraph((await page("/pricing")).html)
+    const software = graph.find((entity) => entity["@id"] === `${site}/#software`)
+
+    expect(software?.offers).toEqual({ "@type": "Offer", price: 0, priceCurrency: "USD" })
+  })
+
+  it("roots every page's breadcrumb trail at the home page's full address", async () => {
+    // The home page is the root itself, and the newsletter page has no structured data.
+    for (const { path } of SITE_PAGES.filter(({ path }) => path !== "/" && path !== "/subscribe")) {
+      const crumbs = jsonLdGraph((await page(path)).html)
+        .find((entity) => entity["@type"] === "BreadcrumbList")
+
+      expect((crumbs?.itemListElement as unknown[] | undefined)?.[0], path).toEqual({
+        "@type": "ListItem",
+        position: 1,
+        name: SITE_NAME,
+        item: `${site}/`,
+      })
+    }
+  })
+
+  for (const [path, title] of [["/privacy", "Privacy"], ["/terms", "Terms"]]) {
+    it(`answers ${path} in English at every address, with its canonical in English`, async () => {
+      const { status, html } = await page(path)
+      const graph = jsonLdGraph(html)
+
+      expect(status).toBe(200)
+      expect(headingOne(html)).toBe(title)
+      expect(html).toContain(`<link rel="canonical" href="${site}${path}"`)
+      expect(html).not.toMatch(/<link [^>]*hreflang=/)
+      expect(graph.find((entity) => entity["@type"] === "WebPage")).toMatchObject({
+        url: `${site}${path}`,
+        isPartOf: { "@id": `${site}/#website` },
+      })
+    })
+  }
+
+  it("says on /terms that the code is under AGPL-3.0, and on /privacy that nobody but the owner signs in", async () => {
+    expect(element((await page("/terms")).html, "main")).toContain("AGPL-3.0")
+    expect(element((await page("/privacy")).html, "main")).toContain("only its owner signs in")
+  })
+
+  it("shows on each legal page the same day its sitemap entry carries", async () => {
+    const day = new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeZone: "UTC" })
+    for (
+      const [path, updated] of [["/privacy", PRIVACY_HEAD.updated], ["/terms", TERMS_HEAD.updated]]
+    ) {
+      const { html } = await page(path)
+
+      expect(html, path).toContain(`Last updated ${day.format(new Date(`${updated}T00:00:00Z`))}`)
+    }
+  })
+
+  it("says on the privacy page that visits are counted in a self-hosted Umami without cookies", async () => {
+    const counted = (await page("/privacy", withAnalytics)).html
+    const off = (await page("/privacy")).html
+
+    expect(counted).toContain("counts visits with Umami, which I host myself")
+    expect(counted).toContain("If your browser sends Do Not Track, nothing is counted.")
+    expect(off).toContain("This website keeps no visitor statistics.")
+    expect(off).not.toContain("Umami")
+  })
+
+  it("links the docs, the API docs, the changelog, pricing and both legal pages from every page's footer", async () => {
+    const footer = element((await page("/")).html, "footer")!
+
+    expect(hrefOf(linkNamed(footer, "Docs"))).toBe("/docs")
+    expect(hrefOf(linkNamed(footer, "API docs"))).toBe("/docs/api")
+    expect(hrefOf(linkNamed(footer, "Changelog"))).toBe("/changelog")
+    expect(hrefOf(linkNamed(footer, "Pricing"))).toBe("/pricing")
+    expect(hrefOf(linkNamed(footer, "Privacy"))).toBe("/privacy")
+    expect(hrefOf(linkNamed(footer, "Terms"))).toBe("/terms")
+  })
+
+  it("shows the API reference from docs/token-api.md, with its sections", async () => {
+    const { status, html } = await page("/docs/api")
+
+    expect(status).toBe(200)
+    expect(headingOne(html)).toBe("API reference")
+    expect(html).toContain(`<h2 id="quick-start">Quick start</h2>`)
+    expect(hrefOf(linkNamed(html, "Quick start"))).toBe("#quick-start")
+  })
+
+  it("leads /docs with the deploy guide, then lists every published guide and the API reference", async () => {
+    const { status, html } = await page("/docs")
+    const groups = [...html.matchAll(/<h2 id="docs-[^"]*"[^>]*>([\s\S]*?)<\/h2>/g)]
+      .map((m) => m[1].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim())
+    const first = /<section[^>]*data-e2e="docs-first"[\s\S]*?<\/section>/.exec(html)![0]
+
+    expect(status).toBe(200)
+    expect(headingOne(html)).toBe(`${SITE_NAME} docs`)
+    expect(groups).toEqual([`New to ${SITE_NAME}?`, "Self-host", "Reference"])
+    expect(hrefOf(linkNamed(first, "Deploy to a server"))).toBe("/docs/deploy")
+    for (const slug of DOC_SLUGS) expect(html, slug).toContain(`href="/docs/${slug}"`)
+    expect(html).toMatch(/<a href="\/docs\/api"[^>]*><span[^>]*>API reference<\/span>/)
+  })
+
+  it("draws a guide in English at a translated address, with its canonical in English", async () => {
+    const { status, html } = await page("/de/docs/deploy")
+
+    expect(status).toBe(200)
+    expect(headingOne(html)).toBe("Deploy to a server")
+    expect(html).toContain(`data-e2e="english-only"`)
+    expect(html).toContain(`<link rel="canonical" href="${site}/docs/deploy"`)
+    expect(html).not.toContain("Also on the website")
+  })
+
+  it("answers 404 for an internal doc, as for an unknown one, with the way to the docs", async () => {
+    for (const path of ["/docs/handoff", "/docs/aggregates", "/docs/no-such-doc"]) {
+      const { status, html } = await page(path)
+
+      expect(status, path).toBe(404)
+      expect(headingOne(html), path).toBe("This doc isn't here")
+      expect(html, path).toContain(`href="/docs"`)
+    }
+  })
+
+  it("shows the changelog's empty state and feed, and promises no copy to run before the source opens", async () => {
+    const { status, html } = await page("/changelog")
+
+    expect(status).toBe(200)
+    expect(html).toContain(`data-e2e="changelog-empty"`)
+    expect(html).toContain(`Its source will open under AGPL-3.0`)
+    expect(html).not.toContain(`href="/docs/deploy"`)
+    expect(html).toMatch(
+      /<link rel="alternate" type="application\/rss\+xml"[^>]*href="https:\/\/www\.example\.com\/changelog\.xml"/,
+    )
+  })
+
+  it("serves the changelog feed as RSS under the product's name, and names it in robots.txt", async () => {
+    const response = await handler(new Request(`${site}/changelog.xml`), info)
+    const xml = await response.text()
+    const robots = await (await handler(new Request(`${site}/robots.txt`), info)).text()
+
+    expect(response.headers.get("content-type")).toBe("application/rss+xml; charset=utf-8")
+    expect(xml).toContain(`<title>${SITE_NAME} changelog</title>`)
+    expect(xml).toContain(`<link>${site}/changelog</link>`)
+    expect(robots).toContain(`# Changelog feed: ${site}/changelog.xml`)
+    expect(robots).not.toContain("video-sitemap")
+  })
+
+  it("takes each page's title and description in the page list from the page's own head", async () => {
+    for (const { path, title, description } of SITE_PAGES) {
+      const { html } = await page(path, withNewsletter)
+
+      expect(metaContent(html, "description"), path).toBe(description)
+      const shown = html.match(/<title>([^<]*)<\/title>/)![1].replaceAll("&#39;", "'")
+      expect(shown.startsWith(title), `${path}: ${shown}`).toBe(true)
+    }
+  })
+
+  it("lists every public page in llms.txt, the code under AGPL-3.0, and the newsletter only while it is on", async () => {
+    const text = await (await withNewsletter(new Request(`${site}/llms.txt`), info)).text()
+    const off = await (await handler(new Request(`${site}/llms.txt`), info)).text()
+
+    expect(text).toMatch(new RegExp(`^# ${SITE_NAME}\n\n> `))
+    for (const { path, title, description } of SITE_PAGES) {
+      expect(text, path).toContain(`- [${title}](${site}${path}): ${description}\n`)
+    }
+    expect(text).toContain(
+      `(${REPOSITORY_URL}): The code, the README and the docs, under the AGPL-3.0`,
+    )
+    expect(text).not.toMatch(/\bSeed\b|MIT/)
+    expect(off).not.toContain(`${site}/subscribe)`)
+    expect(off).toContain(`${site}/terms)`)
+  })
+
+  it("names no other product and no MIT licence, and links no sign-up or trial on any public page", async () => {
+    for (const { path } of SITE_PAGES) {
+      const { html } = await page(path, withNewsletter)
+
+      expect(html, path).not.toMatch(
+        /\bSeed\b|seedsaas|\bMIT\b|\/sign-up|\/try\b|\/features|\/compare|\/admin\b/,
+      )
+    }
   })
 })

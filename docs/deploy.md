@@ -110,6 +110,9 @@ Let's Encrypt checks each host over port 80, so the records must resolve before 
    `0.0.0.0:443` would leave IPv6 visitors out.
 
 3. Leave `backup` out of `COMPOSE_PROFILES` for now: you set it up after the first deploy.
+
+### Secrets
+
 4. Give every secret a value of its own:
 
    | Secrets                                                                                     | Command                         |

@@ -48,8 +48,9 @@ both to a screen.
 The three apps have different jobs. The SPA (`apps/spa`) is the product: everything a signed-in
 person does happens there. The admin app (`apps/admin`) is the operator area, on a host of its own.
 The MPA (`apps/mpa`, Preact on a small Fresh-compatible layer built with Vite) is the product's
-public website: the home page, the blog and the newsletter. It has no session, links to the SPA for
-sign-in, and renders no `libs/ui` screen except the newsletter's (`subscribe-screen.tsx`).
+public website: the home page, pricing, the docs and the API reference, the changelog, the legal
+pages, the blog and the newsletter. It has no session, links to the SPA for sign-in, and renders
+no `libs/ui` screen except the newsletter's (`subscribe-screen.tsx`).
 
 **The MPA's pages work without JavaScript.** Every page is rendered on the server, and every action
 is a real `<form method="post" action="…">` or `<a href="…">`. The newsletter screens keep that

@@ -6,10 +6,11 @@ import { useSite } from "../use-site.tsx"
 import { Band } from "./band.tsx"
 
 /**
- * The home page's band for team leads who want Ringmaster's way of working on their own
- * repositories, set up by Anton: it sends them to his contact page on antonshubin.com.
+ * The band for team leads who want Ringmaster's way of working on their own repositories, set up
+ * by Anton: it sends them to his contact page on antonshubin.com. `from` names the page in the
+ * click's Umami event.
  */
-export function TeamHandoff(): JSX.Element {
+export function TeamHandoff({ from = `home` }: { from?: string }): JSX.Element {
   const { t } = useSite()
   return (
     <Band tone="accent" labelledBy="team-title">
@@ -27,7 +28,7 @@ export function TeamHandoff(): JSX.Element {
           class="shrink-0"
           data-e2e="home-team"
           data-umami-event="hire-me"
-          data-umami-event-from="home"
+          data-umami-event-from={from}
         >
           {t.t(`TeamHandoff.cta`)} <IconExternalLink class="size-5" aria-hidden="true" />
           <span class="sr-only">{t.t(`SiteNav.hireHint`)}</span>

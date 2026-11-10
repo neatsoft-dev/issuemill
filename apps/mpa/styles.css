@@ -13,6 +13,13 @@
 /* Seed's fonts and purple, shared with the product and the admin app. */
 @import "../../libs/ui/brand.css";
 
+/* A doc table's scroll region (`Prose`) holds links to guides on GitHub, whose hidden " (on GitHub)"
+   text is `sr-only`, so absolutely positioned. Positioned, the region clips that text too; static,
+   the text escapes it and a phone scrolls the whole page sideways. */
+[data-prose-table] {
+  position: relative;
+}
+
 /* A faint 32 px line grid behind the hero, fading out downwards. Decoration only. */
 .site-grid {
   background-image:

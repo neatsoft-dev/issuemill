@@ -131,6 +131,11 @@
       "command": "deno task mpa:build && bun apps/mpa/dist/start.js",
       "description": "Builds the public website and serves it on Bun"
     },
+    // runs before every MPA image build
+    "changelog": {
+      "command": "deno run -R=. -W=apps/mpa/changelog.json -E=CI --allow-run=git apps/mpa/changelog-write.ts",
+      "description": "Reads the git history into apps/mpa/changelog.json for /changelog and the docs' dates"
+    },
     "lighthouse": {
       "command": "apps/mpa/lighthouse/run.sh",
       "description": "Measures the built website against its Lighthouse budget (apps/mpa/lighthouse/run.sh)"
@@ -232,9 +237,10 @@
       "command": "docker compose -f ./infra/compose/compose.proxy.yml --env-file ./infra/envs/.env down",
       "description": "Stops Traefik"
     },
+    // the server builds the MPA image from the files sent, so the changelog is written first
     "deploy": {
-      "command": "deno run -R=./infra --allow-run=git,rsync,ssh ./infra/scripts/deploy.ts",
-      "description": "Copies the production files to the server and starts them"
+      "command": "deno task changelog && deno run -R=./infra --allow-run=git,rsync,ssh ./infra/scripts/deploy.ts",
+      "description": "Writes the changelog, then copies the production files to the server and starts them"
     },
     "env:encrypt": {
       "command": "deno run --no-prompt -R -W=. @spy4x/server/env-age64/cli encrypt",

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Starts the API, the worker and the website on each runtime in turn (Deno, Node, Bun) and checks
 # that they work (#623): the API answers and opens a WebSocket for a guest, the worker starts, and
-# the website renders its home page with its stylesheet (tests/runtimes/check.ts). CI runs this script (.woodpecker/ci.yml, step `runtimes`); run it the
+# the website renders its home page with its stylesheet and serves a video by byte range
+# (tests/runtimes/check.ts). CI runs this script (.woodpecker/ci.yml, step `runtimes`); run it the
 # same way on a machine, from the repository root.
 #
 # Needs `deno`, `node` and `bun` on the PATH, and a Postgres and a Valkey that are already running,
@@ -153,7 +154,7 @@ for runtime in $RUNTIMES; do
   wait_for website "${PIDS[-1]}" "http://$MPA_DOMAIN/health"
   deno run --allow-net=127.0.0.1 tests/runtimes/check.ts website "http://$MPA_DOMAIN" ||
     { tail -n 40 "$SCRATCH/website.log"; exit 1; }
-  echo "website: home page and stylesheet"
+  echo "website: home page, stylesheet and video"
 
   stop_all
 done

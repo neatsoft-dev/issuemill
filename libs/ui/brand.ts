@@ -7,6 +7,3 @@ export const PRODUCT_NAME = `Ringmaster`
 
 /** Where the source lives: the website's source link points here. */
 export const REPOSITORY_URL = `https://github.com/spy4x/ringmaster-next`
-
-/** The API reference, `docs/token-api.md` on the repository: the website has no docs pages. */
-export const API_DOCS_URL = `${REPOSITORY_URL}/blob/main/docs/token-api.md`

@@ -5,7 +5,8 @@ import { UnsavedGuard } from "@spy4x/preact-ui/unsaved-guard"
 import { API_TOKEN_OFFLINE, ApiTokenNewScreen } from "@ui/api-token-new-screen.tsx"
 import { profilePath } from "@ui/progressive.tsx"
 import { useAppText } from "@ui/i18n.ts"
-import { API_DOCS_URL } from "@ui/brand.ts"
+import { siteOrigin } from "../state/demo.ts"
+import { apiDocsHref } from "./api-docs-href.ts"
 import { apiTokensHttp, type ApiTokensStore, createApiTokensStore } from "../state/api-tokens.ts"
 import { groupsStore } from "../state/groups.ts"
 import { isSpaPath } from "./spa-paths.ts"
@@ -83,7 +84,7 @@ export function ApiTokenNewView(
         }}
         onDone={done}
         navigate={navigate}
-        docsHref={API_DOCS_URL}
+        docsHref={apiDocsHref(siteOrigin.value)}
       />
       <UnsavedGuard
         when={created !== null || filledIn}

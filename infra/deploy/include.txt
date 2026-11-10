@@ -3,6 +3,25 @@ libs/***
 # The language catalogs both apps build from (i18n/TRANSLATING.md).
 i18n/***
 infra/***
+# The MPA renders the API reference and the published guides from these files
+# (apps/mpa/api-docs.ts, PUBLISHED_DOCS in apps/mpa/docs-site.ts).
+docs/
+docs/token-api.md
+docs/deploy.md
+docs/certificates.md
+docs/operator-access.md
+docs/releases.md
+docs/backups.md
+docs/restore.md
+docs/settings.md
+docs/api-errors.md
+docs/security-headers.md
+# The video route serves Seed's demo video (apps/mpa/routes/video/[file].ts), for the byte-range
+# check in tests/runtimes/ until Ringmaster has its own demo; no page plays it.
+media/
+media/demo/
+media/demo/demo.webm
+media/demo/demo.mp4
 .dockerignore
 Dockerfile.base
 README.md
