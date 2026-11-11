@@ -1,0 +1,124 @@
+/**
+ * A run of the new engine (docs/engine-runs.md): its shape, the finite sets it uses and the names
+ * that keep it apart from the old instance's `agent-run-<id>` units and state.
+ *
+ * @module
+ */
+
+/** What a run may do. The numbers are stored in `runs.mode`. */
+export enum Mode {
+  /** No edits: `dontAsk` permissions, the write tools refused, only `--allow` tools allowed. */
+  Read = 1,
+  /** Every tool, without prompts. */
+  Write = 2,
+}
+
+/** Where a run stands. The numbers are stored in `runs.status`. */
+export enum RunStatus {
+  Running = 1,
+  Done = 2,
+  Parked = 3,
+  Blocked = 4,
+  Waiting = 5,
+  Failed = 6,
+  /** systemd stopped the unit at its `RuntimeMaxSec` deadline. */
+  Timeout = 7,
+  /** The CLI stopped at `--max-budget-usd`. */
+  Budget = 8,
+  /** The CLI stopped at `--max-turns`. */
+  Turns = 9,
+  /** Stopped by `stop --now`, or after a graceful stop's grace period. */
+  Stopped = 10,
+}
+
+/** What a `run_events` row records. The numbers are stored in `run_events.kind`. */
+export enum RunEventKind {
+  Start = 1,
+  Error = 2,
+  /** One tool call: the tool's name and its description, never its command. */
+  Tool = 3,
+  /** A graceful stop was asked: the flag file exists. */
+  StopRequest = 4,
+  /** The unit was stopped at once. */
+  Stop = 5,
+  End = 6,
+}
+
+/** The lowercase name of each status, as the CLI prints it. */
+export const STATUS_NAMES: Record<RunStatus, string> = {
+  [RunStatus.Running]: `running`,
+  [RunStatus.Done]: `done`,
+  [RunStatus.Parked]: `parked`,
+  [RunStatus.Blocked]: `blocked`,
+  [RunStatus.Waiting]: `waiting`,
+  [RunStatus.Failed]: `failed`,
+  [RunStatus.Timeout]: `timeout`,
+  [RunStatus.Budget]: `budget`,
+  [RunStatus.Turns]: `turns`,
+  [RunStatus.Stopped]: `stopped`,
+}
+
+/** One run as the `runs` table stores it. */
+export interface Run {
+  id: string
+  name: string
+  mode: Mode
+  model: string
+  effort: string
+  cwd: string
+  deadlineSec: number
+  budgetMicros: number
+  maxTurns: number
+  /** Tools a read-only run may use besides the read tools (`--allowedTools`). */
+  allow: string[]
+  startedAt: Date
+  endedAt: Date | null
+  status: RunStatus
+  activity: string | null
+  costMicros: number | null
+  turns: number | null
+  /** The run's structured answer plus the CLI result event's `subtype`; null until it ends. */
+  result: Record<string, unknown> | null
+}
+
+/** How long a graceful stop waits for the run to wrap up before the supervisor stops it at once. */
+export const GRACEFUL_STOP_SEC = 600
+
+/** How often the supervisor reads new events into the database. */
+export const INGEST_POLL_MS = 60_000
+
+/**
+ * Variables a run's process keeps; everything else the user manager holds is dropped. `HOME`
+ * reaches Claude Code's sign-in, `PATH` the `claude` binary.
+ */
+export const KEPT_ENV = [
+  `PATH`,
+  `HOME`,
+  `USER`,
+  `LANG`,
+  `XDG_RUNTIME_DIR`,
+  `DBUS_SESSION_BUS_ADDRESS`,
+] as const
+
+/** A run's systemd unit. Never `agent-run-<id>`: those are the old instance's. */
+export function unitName(id: string): string {
+  return `ringmaster-next-run-${id}.service`
+}
+
+/** The folder of a run's files (`prompt.md`, `events.jsonl`, `stderr.log`, the stop flag). */
+export function runDir(runsDir: string, id: string): string {
+  return `${runsDir}/${id}`
+}
+
+/** The files of one run, inside {@link runDir}. */
+export function runFiles(runsDir: string, id: string) {
+  const dir = runDir(runsDir, id)
+  return {
+    dir,
+    prompt: `${dir}/prompt.md`,
+    events: `${dir}/events.jsonl`,
+    stderr: `${dir}/stderr.log`,
+    /** While it exists, a hook shows its text to the model after every tool call. */
+    stopFlag: `${dir}/stop`,
+  }
+}

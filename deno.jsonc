@@ -31,6 +31,7 @@
     "./libs/server/catalog",
     "./libs/server/imports",
     "./libs/server/engine-mirror",
+    "./libs/server/engine-runs",
     "./libs/server/notes",
     "./libs/server/tags",
     "./libs/server/notifications",
@@ -153,6 +154,10 @@
     "engine:mirror": {
       "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N=$DB_HOST:$DB_PORT -R=$ENGINE_SQLITE_PATH ./infra/scripts/engine-mirror.ts",
       "description": "Copies the old engine's SQLite tables into the engine_ tables, once (docs/engine-mirror.md)"
+    },
+    "engine:run": {
+      "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N -R -W --allow-run ./infra/scripts/engine-run.ts",
+      "description": "Starts, supervises, stops and reports the new engine's runs (docs/engine-runs.md)"
     },
     "engine:compare": {
       "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N=$DB_HOST:$DB_PORT -R=$ENGINE_SQLITE_PATH ./infra/scripts/engine-compare.ts",
@@ -310,6 +315,10 @@
       "command": "ENV=test deno test --no-prompt -E -N -R=./libs/server/db/migrations,./libs/server/db/schema.sql,./libs/server/blog/seed-posts tests/integration",
       "description": "Integration tests against your Postgres and Valkey"
     },
+    "test:engine-systemd": {
+      "command": "bash tests/engine-systemd/proof.sh",
+      "description": "Host only: proves engine runs on the real systemd user manager (docs/engine-runs.md)"
+    },
     "e2e": {
       "command": "PLAYWRIGHT_HTML_OUTPUT_DIR=./e2e/report deno run -A --node-modules-dir npm:playwright@1.57.0 test",
       "description": "Browser tests against the stack `dev` started"
@@ -394,6 +403,7 @@
     "@server/catalog/": "./libs/server/catalog/",
     "@server/imports/": "./libs/server/imports/",
     "@server/engine-mirror/": "./libs/server/engine-mirror/",
+    "@server/engine-runs/": "./libs/server/engine-runs/",
     "@server/notes/": "./libs/server/notes/",
     "@server/tags/": "./libs/server/tags/",
     "@server/notifications/": "./libs/server/notifications/",

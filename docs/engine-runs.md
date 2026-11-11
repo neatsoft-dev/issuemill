@@ -1,0 +1,115 @@
+# Engine runs
+
+The new engine's runs: one headless `claude` per run, each in its own systemd user unit, recorded
+in this instance's Postgres. It is the first part of the rebuilt engine
+([spy4x/ringmaster#54](https://github.com/spy4x/ringmaster/issues/54)). It starts a run only when
+someone types `start`: there is no queue, no timer and no lead run on an issue yet.
+
+**You need:** this instance's Postgres with its migrations applied, a systemd user manager
+(`systemctl --user`), and `claude` on the `PATH`.
+
+## What it does
+
+1. `start` adds a row to `runs` (status `running`), writes the brief to the run's folder, and
+   starts the unit `ringmaster-next-run-<id>.service` with `systemd-run --user`.
+2. The unit's main process is `engine:run supervise <id>`. It runs `claude -p` in an empty
+   environment plus the kept variables (below), with the brief on its input and its stream of
+   events appended to `events.jsonl`. About once a minute it reads the new events into Postgres:
+   the tools used (`run_events`), the latest text (`activity`) and a cost estimate.
+3. When the unit ends for any reason, systemd runs `engine:run finish <id>` (`ExecStopPost`). It
+   reads the last events and records the status, the cost, the turns, the structured answer and
+   the end time. A second `finish` changes nothing.
+
+The run id is a UUID version 7 and is also `claude`'s `--session-id`. Money is in micros (one
+millionth of a dollar). The cost is `claude`'s own total when its result came, and the estimate
+from the events otherwise (a run killed at its deadline).
+
+**The status** is one of: `running`, then `done`, `parked`, `blocked` or `waiting` (the answer's
+own status), `failed` (no valid result), `timeout` (killed at the deadline), `budget` (spent
+`--budget-usd`), `turns` (used `--max-turns`) or `stopped` (`stop`).
+
+**Read mode** (`--mode read`) runs with `--permission-mode dontAsk` and refuses `Edit`, `Write`
+and `NotebookEdit`; `--allow` adds tools it may use without asking. **Write mode** runs with
+`bypassPermissions`.
+
+## Commands
+
+Every command prints one JSON line, `{ "success": true, "output": … }` or
+`{ "success": false, "error": … }`. A bad argument exits with 2 and starts nothing.
+
+| Command                                 | What it does                                                                       |
+| --------------------------------------- | ---------------------------------------------------------------------------------- |
+| `deno task engine:run start …`          | Starts a run; prints its id and unit                                               |
+| `deno task engine:run wait <id>`        | Waits for the run's end (`--timeout`, default 1h): exit 0 done, 3 blocked, 4 other |
+| `deno task engine:run stop <id>`        | Asks the run to wrap up and park; after 10 minutes it is stopped at once           |
+| `deno task engine:run stop <id> --now`  | Stops the unit at once and waits for it to go                                      |
+| `deno task engine:run status [<id>]`    | One run, or the runs still going                                                   |
+| `engine:run supervise <id>`, `finish`   | Run by the unit only                                                               |
+
+`wait` exits with 124 when the run still runs at its timeout. `status` closes a row whose unit is
+gone without a `finish` (as `stopped` after a stop, `failed` otherwise); a row under a minute old,
+or one whose unit systemd cannot report, stays `running`.
+
+`start` takes:
+
+| Flag                     | Default | Meaning                                                               |
+| ------------------------ | ------- | --------------------------------------------------------------------- |
+| `--mode read\|write`     |         | Required. Read refuses the write tools                                |
+| `--model <m>`            |         | Required. `haiku`, `opus`, a full model id                            |
+| `--cwd <dir>`            |         | Required. The absolute folder the run works in                        |
+| `--brief <file>\|-`      |         | Required. The brief, from a file or standard input; at most 1 MiB     |
+| `--name <n>`             | `run`   | A label, up to 100 characters                                         |
+| `--effort <e>`           | medium  | `low`, `medium`, `high`, `xhigh` or `max`                             |
+| `--deadline <d>`         | `2h`    | `90s`, `5m`, `2h`, `1d`; at most 7 days. The unit is killed after it  |
+| `--budget-usd <n>`       | `20`    | Above 0, at most 1000                                                 |
+| `--max-turns <n>`        | `300`   | At most 99999                                                         |
+| `--allow <tool>`         |         | Repeatable: a tool a read run may use, such as `Bash(git log:*)`      |
+
+Example:
+
+```sh
+printf "Reply with status done and summary 'hello'" |
+  deno task engine:run start --mode read --model haiku --cwd "$PWD" --deadline 5m \
+    --budget-usd 0.5 --max-turns 3 --brief -
+deno task engine:run wait <id>
+```
+
+## Variables
+
+| Variable          | Default                                | Meaning                                   |
+| ----------------- | -------------------------------------- | ----------------------------------------- |
+| `DB_*`            | `infra/envs/.env`                      | This instance's Postgres                  |
+| `ENGINE_RUNS_DIR` | `~/.local/state/ringmaster-next/runs`  | Where run folders go; absolute            |
+| `ENGINE_ENV_FILE` | `infra/envs/.env` of this checkout     | The file the units read the DB login from |
+
+The unit gets `DB_HOST`, `DB_PORT`, `ENGINE_RUNS_DIR` and `ENGINE_ENV_FILE` on its command line;
+the database login stays in the env file, so it never shows in `systemctl status`. `claude` gets
+none of them: only `PATH`, `HOME`, `USER`, `LANG`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`
+and `ENGINE_RUN_ID`. A `claude` the unit cannot find means it is not on the `PATH` you start from.
+
+## Units and state
+
+Each unit has `RuntimeMaxSec` set to the deadline, `KillMode=control-group` (so every process the
+run started dies with it), `TasksMax=4000`, `MemoryMax=8G`, `WorkingDirectory` set to `--cwd`, and
+`--collect`, so it disappears once it ends.
+
+Each run's folder is `<ENGINE_RUNS_DIR>/<id>` (mode 700): `prompt.md`, `events.jsonl` and
+`stderr.log` (all 600), and `stop` while a graceful stop is pending.
+
+In Postgres it owns the tables `runs` and `run_events` (`2026_12_16_0006_engine_runs.sql`), and
+never the `engine_*` tables, which the [mirror](engine-mirror.md) keeps equal to the old engine.
+
+## Apart from the old instance
+
+The old engine (`agent-run`, in [spy4x/ringmaster](https://github.com/spy4x/ringmaster)) keeps
+running on the same machine. The new one shares nothing with it: its units are
+`ringmaster-next-run-*`, never `agent-run-*`; its state is under `ringmaster-next`, and
+`ENGINE_RUNS_DIR` is refused inside `~/.local/state/agent-run`; it never opens the old SQLite file.
+
+## The systemd proof
+
+`deno task test:engine-systemd` runs on the host only, never in `check`. It fails when
+`systemd-run --user` or Docker is missing. With a throwaway Postgres and a fake `claude` first on
+the `PATH`, it proves that a short run ends `done` with its cost and answer in Postgres and its
+unit gone, and that a run with a 5s deadline is killed with its child process and recorded as
+`timeout`. It removes its units, container and folder on exit.

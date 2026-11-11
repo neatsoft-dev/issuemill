@@ -1,0 +1,105 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import { parseFlags, runId, startFlags, startInput } from "./flags.ts"
+import { Mode } from "./run.ts"
+import { RUN } from "./testing/sample.ts"
+
+const START = [`--mode`, `read`, `--model`, `haiku`, `--cwd`, `/work`, `--brief`, `-`]
+const flags = (...extra: string[]) => startFlags(parseFlags([...START, ...extra]))
+
+Deno.test(`parseFlags keeps words, the last value and every repeated --allow`, () => {
+  const parsed = parseFlags([`id`, `--now`, `--allow`, `A`, `--allow`, `B`, `--name`, `x`])
+  expect(parsed.rest).toEqual([`id`])
+  expect(parsed.flags.get(`now`)).toEqual([`true`])
+  expect(parsed.flags.get(`allow`)).toEqual([`A`, `B`])
+  expect(() => parseFlags([`--name`])).toThrow(`--name needs a value`)
+})
+
+Deno.test(`start takes the defaults the old engine had`, () => {
+  expect(startInput(flags(), `Do it.`)).toEqual({
+    name: `run`,
+    mode: Mode.Read,
+    model: `haiku`,
+    effort: `medium`,
+    cwd: `/work`,
+    deadlineSec: 7200,
+    budgetMicros: 20_000_000,
+    maxTurns: 300,
+    allow: [],
+    brief: `Do it.`,
+  })
+})
+
+Deno.test(`start reads every flag`, () => {
+  const input = startInput(
+    flags(
+      `--name`,
+      `proof 1`,
+      `--effort`,
+      `low`,
+      `--deadline`,
+      `5m`,
+      `--budget-usd`,
+      `0.5`,
+      `--max-turns`,
+      `3`,
+      `--allow`,
+      `Bash(git log:*)`,
+      `--allow`,
+      `WebFetch`,
+      `--mode`,
+      `write`,
+    ),
+    `x`,
+  )
+  expect(input).toMatchObject({
+    name: `proof 1`,
+    mode: Mode.Write,
+    effort: `low`,
+    deadlineSec: 300,
+    budgetMicros: 500_000,
+    maxTurns: 3,
+    allow: [`Bash(git log:*)`, `WebFetch`],
+  })
+})
+
+Deno.test(`start refuses missing, unknown and malformed flags`, () => {
+  const bad: string[][] = [
+    [`--mode`, `lead`],
+    [`--model`, `Opus; rm -rf /`],
+    [`--cwd`, `relative`],
+    [`--cwd`, `/a%h`],
+    [`--cwd`, `/a\nb`],
+    [`--effort`, `huge`],
+    [`--deadline`, `soon`],
+    [`--budget-usd`, `-1`],
+    [`--budget-usd`, `1e3`],
+    [`--max-turns`, `0`],
+    [`--allow`, ``],
+    [`--allow`, `a\u0000b`],
+    [`--issue`, `x/y#1`],
+    [`--name`, `-x`],
+  ]
+  for (const extra of bad) expect(() => flags(...extra)).toThrow()
+  expect(() => startFlags(parseFlags([`--mode`, `read`, `--model`, `haiku`, `--cwd`, `/w`])))
+    .toThrow(`brief`)
+  expect(() => startFlags(parseFlags([...START, `word`]))).toThrow(`no words`)
+  const allows = Array.from({ length: 101 }, () => [`--allow`, `A`]).flat()
+  expect(() => flags(...allows)).toThrow()
+})
+
+Deno.test(`start refuses an empty brief, a zero budget and a deadline over a week`, () => {
+  expect(() => startInput(flags(), `  \n`)).toThrow(`empty`)
+  expect(() => startInput(flags(`--budget-usd`, `0`), `x`)).toThrow(`budget`)
+  expect(() => startInput(flags(`--budget-usd`, `1000.5`), `x`)).toThrow(`budget`)
+  expect(() => startInput(flags(`--deadline`, `8d`), `x`)).toThrow()
+})
+
+Deno.test(`a run id is one UUID with only the flags the command allows`, () => {
+  expect(runId(parseFlags([RUN.id.toUpperCase()]))).toBe(RUN.id)
+  expect(runId(parseFlags([RUN.id, `--now`]), [`now`])).toBe(RUN.id)
+  expect(() => runId(parseFlags([RUN.id, `--now`]))).toThrow(`unknown flag --now`)
+  expect(() => runId(parseFlags([]))).toThrow(`one run id`)
+  expect(() => runId(parseFlags([RUN.id, RUN.id]))).toThrow(`one run id`)
+  expect(() => runId(parseFlags([`../etc`]))).toThrow(`not a run id`)
+})

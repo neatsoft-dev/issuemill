@@ -1,0 +1,107 @@
+/**
+ * A run's cost so far at API list prices, for a run that ended without the CLI's result event (a
+ * timeout or a stop): the estimate keeps it in the day's spending.
+ *
+ * One API call appears as several stream lines that share a message id, one per content block.
+ * The estimate counts each id once: {@link addCall} replaces a call it saw among the last
+ * {@link RECENT_CALLS} instead of adding it again, so it never holds more than that many ids.
+ *
+ * @module
+ */
+
+/** Dollars per million tokens. */
+interface Rates {
+  input: number
+  output: number
+  cacheRead: number
+}
+
+/** One model's prices; `longPrompt` replaces every rate for a call whose prompt is over `over`. */
+interface Price extends Rates {
+  longPrompt?: Rates & { over: number }
+}
+
+/** API list prices as of 2026-10, keyed by model-id prefix; the longest matching key wins. */
+export const PRICES: Record<string, Price> = {
+  "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.20 },
+  "claude-fable-5-1": { input: 10, output: 50, cacheRead: 0.25 },
+  "claude-opus-5": { input: 5, output: 25, cacheRead: 0.50 },
+  "claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.10 },
+  "claude-sonnet-5": { input: 2, output: 10, cacheRead: 0.20 },
+  "claude-haiku-5-5": {
+    input: 0.10,
+    output: 0.50,
+    cacheRead: 0.01,
+    longPrompt: { over: 100_000, input: 0.50, output: 2.50, cacheRead: 0.05 },
+  },
+  "claude-haiku-4-5": { input: 1, output: 5, cacheRead: 0.10 },
+}
+
+/** A 5-minute cache write costs 1.25 times the input price; a 1-hour write costs twice. */
+const CACHE_WRITE_5M = 1.25
+const CACHE_WRITE_1H = 2
+
+/** How many recent message ids the estimate remembers. */
+export const RECENT_CALLS = 32
+
+/** The token counts of one API call, as the stream's `message.usage` has them. */
+export interface Usage {
+  input_tokens?: number
+  output_tokens?: number
+  cache_read_input_tokens?: number
+  cache_creation_input_tokens?: number
+  cache_creation?: { ephemeral_5m_input_tokens?: number; ephemeral_1h_input_tokens?: number }
+}
+
+/** One API call of a run: its message id, model and usage. */
+export interface Call {
+  id: string
+  model: string
+  usage: Usage
+}
+
+/** The running estimate: its total and the last calls it counted. */
+export interface Estimate {
+  micros: number
+  recent: { id: string; micros: number }[]
+}
+
+/** The price entry for `model`, or undefined when no key is a prefix of it. */
+function priceFor(model: string): Price | undefined {
+  const key = Object.keys(PRICES).filter((prefix) => model.startsWith(prefix))
+    .sort((a, b) => b.length - a.length)[0]
+  return key === undefined ? undefined : PRICES[key]
+}
+
+/** One call's cost in whole micro-dollars; 0 for a model with no price. */
+export function callMicros(model: string, usage: Usage): number {
+  const listed = priceFor(model)
+  if (!listed) return 0
+  const split = usage.cache_creation
+  const write5m = split
+    ? split.ephemeral_5m_input_tokens ?? 0
+    : usage.cache_creation_input_tokens ?? 0
+  const write1h = split?.ephemeral_1h_input_tokens ?? 0
+  const input = usage.input_tokens ?? 0
+  const read = usage.cache_read_input_tokens ?? 0
+  const prompt = input + read + write5m + write1h
+  const rates: Rates = listed.longPrompt && prompt > listed.longPrompt.over
+    ? listed.longPrompt
+    : listed
+  // Rates are dollars per million tokens, so tokens times rate is micro-dollars.
+  return Math.round(
+    input * rates.input + (usage.output_tokens ?? 0) * rates.output + read * rates.cacheRead +
+      write5m * rates.input * CACHE_WRITE_5M + write1h * rates.input * CACHE_WRITE_1H,
+  )
+}
+
+/** The estimate after one more stream line of a call: a repeated id replaces its earlier cost. */
+export function addCall(estimate: Estimate, call: Call): Estimate {
+  const micros = callMicros(call.model, call.usage)
+  const seen = estimate.recent.find((entry) => entry.id === call.id)
+  const others = estimate.recent.filter((entry) => entry.id !== call.id)
+  return {
+    micros: estimate.micros - (seen?.micros ?? 0) + micros,
+    recent: [...others, { id: call.id, micros }].slice(-RECENT_CALLS),
+  }
+}

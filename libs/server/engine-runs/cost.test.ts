@@ -1,0 +1,49 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import { addCall, callMicros, type Estimate, RECENT_CALLS } from "./cost.ts"
+
+const empty: Estimate = { micros: 0, recent: [] }
+const opus = (id: string, output: number) => ({
+  id,
+  model: `claude-opus-5-5`,
+  usage: { output_tokens: output },
+})
+
+Deno.test(`an API call written over two lines counts once`, () => {
+  const once = [opus(`a`, 1_000_000), opus(`a`, 1_000_000)].reduce(addCall, empty)
+  expect(once.micros).toBe(20_000_000)
+  const two = [opus(`a`, 1_000_000), opus(`b`, 500_000)].reduce(addCall, empty)
+  expect(two.micros).toBe(30_000_000)
+})
+
+Deno.test(`a repeated call takes its latest usage, not the sum`, () => {
+  const grown = [opus(`a`, 100), opus(`a`, 1_000_000)].reduce(addCall, empty)
+  expect(grown.micros).toBe(20_000_000)
+})
+
+Deno.test(`the estimate remembers at most the last calls`, () => {
+  const many = Array.from({ length: RECENT_CALLS * 3 }, (_, i) => opus(`m${i}`, 1)).reduce(
+    addCall,
+    empty,
+  )
+  expect(many.recent.length).toBe(RECENT_CALLS)
+  expect(many.micros).toBe(RECENT_CALLS * 3 * 20)
+})
+
+Deno.test(`the longest price prefix wins and an unknown model costs nothing`, () => {
+  // Opus 5.5 is $20 per million output tokens, Opus 5 is $25.
+  expect(callMicros(`claude-opus-5-5-20261001`, { output_tokens: 1_000_000 })).toBe(20_000_000)
+  expect(callMicros(`claude-opus-5`, { output_tokens: 1_000_000 })).toBe(25_000_000)
+  expect(callMicros(`gpt-x`, { output_tokens: 1_000_000 })).toBe(0)
+})
+
+Deno.test(`cache writes and a long Haiku prompt use their own rates`, () => {
+  // 1M input at $4, 1M 5-minute cache writes at 1.25 x $4, 1M 1-hour writes at 2 x $4.
+  expect(callMicros(`claude-opus-5-5`, {
+    input_tokens: 1_000_000,
+    cache_creation: { ephemeral_5m_input_tokens: 1_000_000, ephemeral_1h_input_tokens: 1_000_000 },
+  })).toBe(17_000_000)
+  // Over 100K prompt tokens, Haiku 5.5's input costs $0.50 per million instead of $0.10.
+  expect(callMicros(`claude-haiku-5-5`, { input_tokens: 200_000 })).toBe(100_000)
+  expect(callMicros(`claude-haiku-5-5`, { input_tokens: 100_000 })).toBe(10_000)
+})

@@ -1,0 +1,366 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import postgres from "postgres"
+import { buildPostgresOptions } from "@spy4x/server/db/postgres"
+import { requireDbConnection } from "@spy4x/server/db/testing"
+import type { RunCommandResult } from "@spy4x/platform/server/run-command"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import {
+  activeRuns,
+  type EngineDeps,
+  finish,
+  start,
+  type StartInput,
+  stop,
+  supervise,
+  wait,
+  watchOnce,
+} from "@server/engine-runs/lifecycle.ts"
+import { ingest } from "@server/engine-runs/ingest.ts"
+import {
+  GRACEFUL_STOP_SEC,
+  Mode,
+  RunEventKind,
+  runFiles,
+  RunStatus,
+} from "@server/engine-runs/run.ts"
+import { getRun, ingestState, runEvents, saveIngest } from "@server/engine-runs/store.ts"
+import { type FakeFiles, fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
+import { type FakeRunner, fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
+import { ANSWER, resultLine, spendLine } from "@server/engine-runs/testing/sample.ts"
+import { applyMigrations } from "./migrations.ts"
+
+/**
+ * The run lifecycle (docs/engine-runs.md) on a real Postgres with the runs migration applied, with
+ * a fake runner, fake files and a fake `claude`. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and
+ * `DB_NAME` (recipe in docs/handoff.md); it fails when they are missing rather than skipping.
+ */
+
+const RUNS_MIGRATION = `2026_12_16_0006_engine_runs.sql`
+const RUNS_DIR = `/state/runs`
+const T0 = new Date(`2026-11-12T10:00:00.000Z`)
+
+const INPUT: StartInput = {
+  name: `sample`,
+  mode: Mode.Read,
+  model: `haiku`,
+  effort: `low`,
+  cwd: `/work`,
+  deadlineSec: 300,
+  budgetMicros: 500_000,
+  maxTurns: 3,
+  allow: [],
+  brief: `Reply with status done and summary 'hello'`,
+}
+
+async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
+  const settings = buildPostgresOptions(requireDbConnection())
+  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
+  const schema = `engine_runs_test_${uuidV7().replaceAll(`-`, ``)}`
+  const sql = postgres({
+    ...settings,
+    max: 4,
+    connection: { options: `-c search_path=${schema}` },
+    onnotice: () => {},
+  })
+  try {
+    await admin`CREATE SCHEMA ${admin(schema)}`
+    await applyMigrations(sql, [RUNS_MIGRATION])
+    await body(sql)
+  } finally {
+    await sql.end({ timeout: 5 })
+    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
+    await admin.end({ timeout: 5 })
+  }
+}
+
+/** The engine's deps over fakes; the clock is `clock.at`, and `sleep` moves it. */
+interface World {
+  deps: EngineDeps
+  runner: FakeRunner
+  files: FakeFiles
+  clock: { at: number }
+  /** What the fake `claude` does when the supervisor runs it; answers its exit code. */
+  claude: { run: (events: string) => number }
+  execs: string[][]
+  env: Map<string, string>
+}
+
+function world(sql: postgres.Sql): World {
+  const runner = fakeRunner()
+  const files = fakeFiles()
+  const clock = { at: T0.getTime() }
+  const env = new Map([[`PATH`, `/usr/bin`], [`HOME`, `/home/owner`], [`DB_PASS`, `secret`]])
+  const claude = { run: (_events: string) => 0 }
+  const execs: string[][] = []
+  const deps: EngineDeps = {
+    sql,
+    runner,
+    files,
+    exec(argv) {
+      execs.push(argv)
+      const events = argv.find((arg) => arg.endsWith(`/events.jsonl`))!
+      const code = claude.run(events)
+      return Promise.resolve(
+        { success: code === 0, code, stdout: ``, stderr: `` } as RunCommandResult,
+      )
+    },
+    now: () => new Date(clock.at),
+    sleep(ms, signal) {
+      clock.at += ms
+      // A supervisor's watch would spin forever on a clock that only moves when it sleeps.
+      return signal
+        ? new Promise((resolve) => signal.addEventListener(`abort`, () => resolve()))
+        : Promise.resolve()
+    },
+    env: { get: (name) => env.get(name) },
+    runsDir: RUNS_DIR,
+    self: [`/usr/bin/deno`, `run`, `engine-run.ts`],
+    engineEnv: { DB_HOST: `127.0.0.1` },
+  }
+  return { deps, runner, files, clock, claude, execs, env }
+}
+
+/** Starts a run that must start and answers its id. */
+async function started(w: World): Promise<string> {
+  const outcome = await start(w.deps, INPUT)
+  if (!outcome.body.success) throw new Error(outcome.body.error)
+  return (outcome.body.output as { id: string }).id
+}
+
+const kinds = async (sql: postgres.Sql, id: string) =>
+  (await runEvents(sql, id)).map((event) => event.kind)
+
+Deno.test(`start, supervise and finish record the status, cost, turns and result`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    w.claude.run = (events) => {
+      w.files.append(events, `${spendLine(`msg_1`, 100)}\n${resultLine()}\n`)
+      return 0
+    }
+    const id = await started(w)
+    const spec = w.runner.started[0]
+    expect(spec.main).toEqual([`/usr/bin/deno`, `run`, `engine-run.ts`, `supervise`, id])
+    expect(spec.stopPost).toEqual([`/usr/bin/deno`, `run`, `engine-run.ts`, `finish`, id])
+    expect(spec.env.DB_PASS).toBeUndefined()
+    expect(w.files.text(runFiles(RUNS_DIR, id).prompt)).toBe(INPUT.brief)
+    expect(w.files.modes.get(runFiles(RUNS_DIR, id).dir)).toBe(0o700)
+
+    expect((await supervise(w.deps, id)).code).toBe(0)
+    expect(w.execs[0].join(` `)).not.toContain(`DB_PASS`)
+    w.env.set(`SERVICE_RESULT`, `success`)
+    expect((await finish(w.deps, id)).body).toEqual({
+      success: true,
+      output: { id, status: `done` },
+    })
+
+    const run = (await getRun(sql, id))!
+    expect(run.status).toBe(RunStatus.Done)
+    expect(run.costMicros).toBe(12_300)
+    expect(run.turns).toBe(2)
+    expect(run.result).toEqual({ ...ANSWER, subtype: `success` })
+    expect(run.endedAt).not.toBeNull()
+    expect(await kinds(sql, id)).toEqual([RunEventKind.Start, RunEventKind.End])
+  })
+})
+
+Deno.test(`a unit that cannot start marks the run failed with the reason`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    w.runner.startResult = { success: false, error: `Failed to start transient service unit` }
+    const outcome = await start(w.deps, INPUT)
+    expect(outcome.code).toBe(1)
+    const [row] = await sql`SELECT id FROM runs`
+    const run = (await getRun(sql, row.id))!
+    expect(run.status).toBe(RunStatus.Failed)
+    expect(run.endedAt).not.toBeNull()
+    const events = await runEvents(sql, row.id)
+    expect(events.at(-1)).toMatchObject({
+      kind: RunEventKind.Error,
+      detail: `Failed to start transient service unit`,
+    })
+  })
+})
+
+Deno.test(`stop --now records the stop, stops the unit and closes the run as stopped`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const outcome = await stop(w.deps, id, true)
+    expect(outcome.body).toEqual({ success: true, output: { id, status: `running` } })
+    expect(w.runner.stopped).toEqual([{ id, wait: true }])
+    // The unit's finish runs on its stop and closes the run.
+    w.env.set(`SERVICE_RESULT`, `success`)
+    await finish(w.deps, id)
+    expect((await getRun(sql, id))!.status).toBe(RunStatus.Stopped)
+    expect(await kinds(sql, id)).toEqual([RunEventKind.Start, RunEventKind.Stop, RunEventKind.End])
+  })
+})
+
+Deno.test(`stop --now closes the run itself once the unit is gone without a finish`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    w.clock.at += 61_000
+    await stop(w.deps, id, true)
+    expect((await getRun(sql, id))!.status).toBe(RunStatus.Stopped)
+  })
+})
+
+Deno.test(`a graceful stop writes the wrap-up flag and its event once`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const first = await stop(w.deps, id, false)
+    expect(first.body).toEqual({
+      success: true,
+      output: { id, status: `stopping`, graceSec: GRACEFUL_STOP_SEC },
+    })
+    const flag = runFiles(RUNS_DIR, id).stopFlag
+    expect(w.files.text(flag)).toContain(`graceful stop`)
+    await w.files.remove(flag)
+    await stop(w.deps, id, false)
+    expect(w.files.text(flag)).toBeUndefined()
+    expect(await kinds(sql, id)).toEqual([RunEventKind.Start, RunEventKind.StopRequest])
+    expect(w.runner.stopped).toEqual([])
+  })
+})
+
+Deno.test(`the supervisor stops a run at once when its graceful stop is overdue`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    await stop(w.deps, id, false)
+    const run = (await getRun(sql, id))!
+    w.clock.at += (GRACEFUL_STOP_SEC - 1) * 1000
+    await watchOnce(w.deps, run)
+    expect(w.runner.stopped).toEqual([])
+    w.clock.at += 1000
+    await watchOnce(w.deps, run)
+    await watchOnce(w.deps, run)
+    expect(w.runner.stopped).toEqual([{ id, wait: false }])
+    expect(await kinds(sql, id)).toEqual([
+      RunEventKind.Start,
+      RunEventKind.StopRequest,
+      RunEventKind.Stop,
+    ])
+  })
+})
+
+Deno.test(`a second finish changes nothing`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    w.files.append(runFiles(RUNS_DIR, id).events, `${resultLine()}\n`)
+    w.env.set(`SERVICE_RESULT`, `success`)
+    await finish(w.deps, id)
+    const first = await getRun(sql, id)
+    w.clock.at += 5000
+    w.env.set(`SERVICE_RESULT`, `timeout`)
+    w.files.append(runFiles(RUNS_DIR, id).events, `${resultLine({ total_cost_usd: 9 })}\n`)
+    const again = await finish(w.deps, id)
+    expect(again.body).toEqual({ success: true, output: { id, status: `done` } })
+    expect(await getRun(sql, id)).toEqual(first)
+    expect(await kinds(sql, id)).toEqual([RunEventKind.Start, RunEventKind.End])
+  })
+})
+
+Deno.test(`a run killed at its deadline is recorded as timeout with the estimated cost`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    // Opus 5.5 output at $20 a million: 1000 tokens is $0.02. The same call twice counts once.
+    w.files.append(runFiles(RUNS_DIR, id).events, `${spendLine(`msg_1`, 1000)}\n`.repeat(2))
+    w.env.set(`SERVICE_RESULT`, `timeout`)
+    await finish(w.deps, id)
+    const run = (await getRun(sql, id))!
+    expect(run.status).toBe(RunStatus.Timeout)
+    expect(run.costMicros).toBe(20_000)
+    expect(run.result).toBeNull()
+  })
+})
+
+Deno.test(`finish ignores a SERVICE_RESULT that is not systemd's word`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    w.env.set(`SERVICE_RESULT`, `timeout; reboot`)
+    await finish(w.deps, id)
+    expect((await getRun(sql, id))!.status).toBe(RunStatus.Failed)
+    expect((await runEvents(sql, id)).at(-1)?.detail).toBe(`failed (?)`)
+  })
+})
+
+Deno.test(`a run whose unit is gone without finish is closed as failed, a young one is kept`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    w.runner.states.set(id, { alive: false, result: `signal` })
+    expect((await activeRuns(w.deps)).map((run) => run.id)).toEqual([id])
+    w.clock.at += 61_000
+    expect(await activeRuns(w.deps)).toEqual([])
+    const run = (await getRun(sql, id))!
+    expect(run.status).toBe(RunStatus.Failed)
+    expect((await runEvents(sql, id)).at(-1)?.detail).toContain(`signal`)
+  })
+})
+
+Deno.test(`a run whose unit state is unknown stays running`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    w.runner.states.set(id, null)
+    w.clock.at += 3_600_000
+    expect((await activeRuns(w.deps)).map((run) => run.id)).toEqual([id])
+  })
+})
+
+Deno.test(`wait answers 0 when done, 3 when blocked and 124 while it still runs`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const running = await started(w)
+    const timedOut = await wait(w.deps, running, 30)
+    expect(timedOut.code).toBe(124)
+    expect(w.clock.at - T0.getTime()).toBe(30_000)
+
+    for (const [answer, code] of [[`done`, 0], [`blocked`, 3]] as const) {
+      const id = await started(w)
+      const line = resultLine({ structured_output: { ...ANSWER, status: answer } })
+      w.files.append(runFiles(RUNS_DIR, id).events, `${line}\n`)
+      w.env.set(`SERVICE_RESULT`, `success`)
+      await finish(w.deps, id)
+      expect((await wait(w.deps, id, 30)).code).toBe(code)
+    }
+  })
+})
+
+Deno.test(`ingest reads only new bytes and drops a read whose offset moved`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const events = runFiles(RUNS_DIR, id).events
+    const tool = { type: `tool_use`, name: `Bash`, input: { description: `list`, command: `ls` } }
+    w.files.append(events, `${spendLine(`msg_1`, 10, [tool])}\n`)
+    await ingest(sql, w.files, id, events, w.deps.now, false)
+    const firstOffset = (await ingestState(sql, id))!.offset
+    expect(firstOffset).toBe(w.files.files.get(events)!.length)
+    w.files.append(events, `${spendLine(`msg_2`, 10)}\n`)
+    await ingest(sql, w.files, id, events, w.deps.now, false)
+    expect(w.files.reads.at(-1)?.offset).toBe(firstOffset)
+    const tools = (await runEvents(sql, id)).filter((event) => event.kind === RunEventKind.Tool)
+    expect(tools.map((event) => event.detail)).toEqual([`Bash: list`])
+
+    const state = (await ingestState(sql, id))!
+    const stale = await saveIngest(sql, id, {
+      from: firstOffset,
+      to: firstOffset + 1,
+      estimate: state.estimate,
+      tools: [`Bash: again`],
+      activity: null,
+      outcome: null,
+      at: w.deps.now(),
+    })
+    expect(stale).toBe(false)
+    expect((await ingestState(sql, id))!.offset).toBe(state.offset)
+  })
+})

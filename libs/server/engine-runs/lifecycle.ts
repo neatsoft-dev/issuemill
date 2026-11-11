@@ -1,0 +1,346 @@
+/**
+ * A run's life (docs/engine-runs.md): `start` records it and launches its unit, `supervise` is the
+ * unit's main process and runs Claude Code, `finish` runs after it however it ended, and `stop`,
+ * `wait` and `status` act on runs from outside. Only `start` starts anything: the engine never
+ * starts a run by itself.
+ *
+ * @module
+ */
+import type postgres from "postgres"
+import type { RunCommandResult } from "@spy4x/platform/server/run-command"
+import type { EnvReader } from "@spy4x/platform/server/process"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { claudeArgs, wrapUpText } from "./claude-args.ts"
+import { finalStatus } from "./final-status.ts"
+import type { RunFilesPort } from "./files.ts"
+import { ingest } from "./ingest.ts"
+import {
+  GRACEFUL_STOP_SEC,
+  INGEST_POLL_MS,
+  KEPT_ENV,
+  Mode,
+  type Run,
+  RunEventKind,
+  runFiles,
+  RunStatus,
+  STATUS_NAMES,
+  unitName,
+} from "./run.ts"
+import type { Runner } from "./runner.ts"
+import {
+  addEvent,
+  closeRun,
+  getRun,
+  ingestState,
+  insertRun,
+  lastEvent,
+  runningRuns,
+} from "./store.ts"
+
+/** Everything that touches the machine, injected so the tests run none of it. */
+export interface EngineDeps {
+  sql: postgres.Sql
+  runner: Runner
+  files: RunFilesPort
+  /** Runs a command to its end: the supervisor's `claude`. */
+  exec(argv: string[]): Promise<RunCommandResult>
+  now(): Date
+  /** Waits `ms`, or less when `signal` aborts. */
+  sleep(ms: number, signal?: AbortSignal): Promise<void>
+  env: EnvReader
+  /** The folder of every run's files. */
+  runsDir: string
+  /** The engine's own command line before its subcommand; its first word is an absolute path. */
+  self: string[]
+  /** Variables the engine's own commands in a unit need: where Postgres is, the runs folder. */
+  engineEnv: Record<string, string>
+}
+
+/** A command's outcome: its exit code and the one JSON value it prints. */
+export interface Outcome {
+  code: number
+  body: { success: true; output: unknown } | { success: false; error: string }
+}
+
+const ok = (output: unknown, code = 0): Outcome => ({ code, body: { success: true, output } })
+const fail = (error: string, code = 1): Outcome => ({ code, body: { success: false, error } })
+
+/** A run that is younger than this may still be starting its unit, so it is never closed. */
+const YOUNG_MS = 60_000
+
+/** How often `wait` looks. */
+export const WAIT_POLL_MS = 10_000
+
+/** What `start` takes, checked already (`flags.ts`). */
+export interface StartInput {
+  name: string
+  mode: Mode
+  model: string
+  effort: string
+  cwd: string
+  deadlineSec: number
+  budgetMicros: number
+  maxTurns: number
+  allow: string[]
+  brief: string
+}
+
+/** A run as the CLI prints it. */
+export function runView(run: Run) {
+  return {
+    ...run,
+    status: STATUS_NAMES[run.status],
+    mode: run.mode === Mode.Read ? `read` : `write`,
+  }
+}
+
+/** Kept variables of the engine's own environment, for a unit. */
+function keptEnv(env: EnvReader): Record<string, string> {
+  const kept: Record<string, string> = {}
+  for (const name of KEPT_ENV) {
+    const value = env.get(name)
+    if (value !== undefined) kept[name] = value
+  }
+  return kept
+}
+
+/**
+ * Records a run, writes its brief and launches its unit. A unit that cannot start ends the run as
+ * failed with an error event.
+ */
+export async function start(deps: EngineDeps, input: StartInput): Promise<Outcome> {
+  const run: Run = {
+    id: uuidV7(),
+    name: input.name,
+    mode: input.mode,
+    model: input.model,
+    effort: input.effort,
+    cwd: input.cwd,
+    deadlineSec: input.deadlineSec,
+    budgetMicros: input.budgetMicros,
+    maxTurns: input.maxTurns,
+    allow: input.allow,
+    startedAt: deps.now(),
+    endedAt: null,
+    status: RunStatus.Running,
+    activity: null,
+    costMicros: null,
+    turns: null,
+    result: null,
+  }
+  await insertRun(deps.sql, run)
+  const paths = runFiles(deps.runsDir, run.id)
+  const started = await (async () => {
+    try {
+      await deps.files.makePrivateDir(deps.runsDir)
+      await deps.files.makePrivateDir(paths.dir)
+      await deps.files.writePrivate(paths.prompt, input.brief)
+    } catch (error) {
+      return { success: false, error: `the run's files: ${(error as Error).message}` }
+    }
+    await addEvent(deps.sql, run.id, RunEventKind.Start, input.brief.slice(0, 300), deps.now())
+    return await deps.runner.start({
+      id: run.id,
+      deadlineSec: run.deadlineSec,
+      cwd: run.cwd,
+      env: { ...keptEnv(deps.env), ...deps.engineEnv, ENGINE_RUN_ID: run.id },
+      main: [...deps.self, `supervise`, run.id],
+      stopPost: [...deps.self, `finish`, run.id],
+    })
+  })()
+  if (!started.success) {
+    await closeRun(deps.sql, run.id, RunStatus.Failed, deps.now())
+    await addEvent(deps.sql, run.id, RunEventKind.Error, started.error ?? `no reason`, deps.now())
+    return fail(`the run could not start: ${started.error}`)
+  }
+  return ok({ id: run.id, unit: unitName(run.id) })
+}
+
+/**
+ * The shell line that feeds the brief to `claude` and appends its output to the run's files, which
+ * it creates private (600), as the brief is.
+ */
+const FEED = `umask 077; p=$1 e=$2 r=$3; shift 3; exec "$@" < "$p" >> "$e" 2>> "$r"`
+
+/**
+ * The unit's main process: runs `claude` in an empty environment plus the kept variables, and
+ * about once a minute reads its new events into the database and turns an overdue graceful stop
+ * into an immediate one. Exits with `claude`'s code.
+ */
+export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> {
+  const run = await getRun(deps.sql, id)
+  if (!run) return fail(`no run ${id}`)
+  if (run.status !== RunStatus.Running) return fail(`run ${id} is ${STATUS_NAMES[run.status]}`)
+  const paths = runFiles(deps.runsDir, id)
+  const env = Object.entries({ ...keptEnv(deps.env), ENGINE_RUN_ID: id })
+    .map(([name, value]) => `${name}=${value}`)
+  const child = deps.exec([
+    `/usr/bin/env`,
+    `-i`,
+    ...env,
+    `sh`,
+    `-c`,
+    FEED,
+    `sh`,
+    paths.prompt,
+    paths.events,
+    paths.stderr,
+    ...claudeArgs(run, paths.stopFlag),
+  ])
+  const done = new AbortController()
+  const watch = (async () => {
+    while (!done.signal.aborted) {
+      await deps.sleep(INGEST_POLL_MS, done.signal)
+      if (done.signal.aborted) break
+      await watchOnce(deps, run).catch(() => {})
+    }
+  })()
+  const outcome = await child
+  done.abort()
+  await watch
+  const code = outcome.code < 0 ? 1 : outcome.code
+  return outcome.success
+    ? ok({ id, code })
+    : fail(`claude exited with ${outcome.code}${outcome.error ? `: ${outcome.error}` : ``}`, code)
+}
+
+/**
+ * One minute of supervision: new events into the database, then a graceful stop older than
+ * {@link GRACEFUL_STOP_SEC} becomes an immediate one, without waiting, since this runs inside the
+ * unit it stops.
+ */
+export async function watchOnce(deps: EngineDeps, run: Run): Promise<void> {
+  await ingest(deps.sql, deps.files, run.id, runFiles(deps.runsDir, run.id).events, deps.now, false)
+  const asked = await lastEvent(deps.sql, run.id, RunEventKind.StopRequest)
+  if (!asked || await lastEvent(deps.sql, run.id, RunEventKind.Stop)) return
+  if (deps.now().getTime() - asked.at.getTime() < GRACEFUL_STOP_SEC * 1000) return
+  await stopNow(deps, run.id, `graceful stop deadline passed (${asked.detail})`, false)
+}
+
+/** systemd's `Result` as `ExecStopPost` gets it, or null when it is not one. */
+function serviceResult(env: EnvReader): string | null {
+  const value = env.get(`SERVICE_RESULT`)
+  return value && /^[a-z-]{1,32}$/.test(value) ? value : null
+}
+
+/**
+ * The unit's `ExecStopPost`: reads the last events, then records the status, the cost (the CLI's,
+ * or the estimate when no result came) and the end time. A second call changes nothing.
+ */
+export async function finish(deps: EngineDeps, id: string): Promise<Outcome> {
+  const paths = runFiles(deps.runsDir, id)
+  const before = await getRun(deps.sql, id)
+  if (!before) return fail(`no run ${id}`)
+  if (before.status === RunStatus.Running) {
+    await ingest(deps.sql, deps.files, id, paths.events, deps.now, true)
+  }
+  const run = (await getRun(deps.sql, id))!
+  if (run.status !== RunStatus.Running) return ok({ id, status: STATUS_NAMES[run.status] })
+  const systemd = serviceResult(deps.env)
+  const stopped = await lastEvent(deps.sql, id, RunEventKind.Stop) !== null
+  const status = finalStatus(systemd, run.result, stopped)
+  const estimate = (await ingestState(deps.sql, id))?.estimate.micros ?? 0
+  const cost = run.result ? run.costMicros : estimate || null
+  if (await closeRun(deps.sql, id, status, deps.now(), cost)) {
+    await addEvent(
+      deps.sql,
+      id,
+      RunEventKind.End,
+      `${STATUS_NAMES[status]} (${systemd ?? `?`})`,
+      deps.now(),
+    )
+  }
+  await deps.files.remove(paths.stopFlag).catch(() => {})
+  return ok({ id, status: STATUS_NAMES[(await getRun(deps.sql, id))!.status] })
+}
+
+/** Stops run `id`'s unit at once and records why; the run's `finish` closes it. */
+async function stopNow(
+  deps: EngineDeps,
+  id: string,
+  why: string,
+  wait: boolean,
+): Promise<string | null> {
+  await addEvent(deps.sql, id, RunEventKind.Stop, why, deps.now())
+  const stopped = await deps.runner.stop(id, { wait })
+  return stopped.success ? null : stopped.error ?? `the stop failed`
+}
+
+/**
+ * The runs still going. A row marked running whose unit is gone (it died before `finish` ran) is
+ * closed as stopped or failed. A row under a minute old, or one whose unit systemd cannot report,
+ * is kept rather than guessed.
+ */
+export async function activeRuns(deps: EngineDeps): Promise<Run[]> {
+  const active: Run[] = []
+  for (const run of await runningRuns(deps.sql)) {
+    const state = await deps.runner.status(run.id)
+    const young = deps.now().getTime() - run.startedAt.getTime() < YOUNG_MS
+    if (!state || state.alive || young) {
+      active.push(run)
+      continue
+    }
+    const stopped = await lastEvent(deps.sql, run.id, RunEventKind.Stop)
+    const status = stopped ? RunStatus.Stopped : RunStatus.Failed
+    if (await closeRun(deps.sql, run.id, status, deps.now())) {
+      const why = `${STATUS_NAMES[status]} (unit gone without finish, ${state.result})`
+      await addEvent(deps.sql, run.id, RunEventKind.End, why, deps.now())
+    }
+  }
+  return active
+}
+
+/**
+ * Stops run `id`. Without `now` it asks the run to wrap up and park, once: a stop-request event and
+ * the flag file its hook reads; the supervisor stops it at once after {@link GRACEFUL_STOP_SEC}.
+ * With `now` it stops the unit and waits for it to go.
+ */
+export async function stop(deps: EngineDeps, id: string, now: boolean): Promise<Outcome> {
+  if (!await getRun(deps.sql, id)) return fail(`no run ${id}`, 2)
+  const active = await activeRuns(deps)
+  if (!active.some((run) => run.id === id)) {
+    return ok({ id, status: STATUS_NAMES[(await getRun(deps.sql, id))!.status] })
+  }
+  if (!now) {
+    if (!await lastEvent(deps.sql, id, RunEventKind.StopRequest)) {
+      await addEvent(deps.sql, id, RunEventKind.StopRequest, `engine:run stop`, deps.now())
+      await deps.files.writePrivate(runFiles(deps.runsDir, id).stopFlag, wrapUpText(deps.now()))
+    }
+    return ok({ id, status: `stopping`, graceSec: GRACEFUL_STOP_SEC })
+  }
+  const error = await stopNow(deps, id, `engine:run stop --now`, true)
+  if (error) return fail(`the stop failed: ${error}`)
+  // `finish` normally closes the row; if it never ran, the unit is gone now and this closes it.
+  await activeRuns(deps)
+  return ok({ id, status: STATUS_NAMES[(await getRun(deps.sql, id))!.status] })
+}
+
+/** The exit code `wait` gives a run that ended with `status`. */
+export function waitCode(status: RunStatus): number {
+  if (status === RunStatus.Done) return 0
+  if (status === RunStatus.Blocked) return 3
+  return 4
+}
+
+/**
+ * Waits up to `timeoutSec` for run `id` to end, and answers it: exit code 0 when done, 3 when
+ * blocked, 4 otherwise, and 124 when it still runs at the timeout.
+ */
+export async function wait(deps: EngineDeps, id: string, timeoutSec: number): Promise<Outcome> {
+  const until = deps.now().getTime() + timeoutSec * 1000
+  while (true) {
+    await activeRuns(deps)
+    const run = await getRun(deps.sql, id)
+    if (!run) return fail(`no run ${id}`, 2)
+    if (run.status !== RunStatus.Running) return ok(runView(run), waitCode(run.status))
+    if (deps.now().getTime() >= until) return fail(`run ${id} is still running`, 124)
+    await deps.sleep(Math.min(WAIT_POLL_MS, until - deps.now().getTime()))
+  }
+}
+
+/** One run, or the active runs when no id is given. */
+export async function status(deps: EngineDeps, id: string | undefined): Promise<Outcome> {
+  if (id === undefined) return ok((await activeRuns(deps)).map(runView))
+  const run = await getRun(deps.sql, id)
+  return run ? ok(runView(run)) : fail(`no run ${id}`, 2)
+}

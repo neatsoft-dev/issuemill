@@ -1,0 +1,145 @@
+/**
+ * `deno task engine:run <command>`: the new engine's runs (docs/engine-runs.md). Wires the run
+ * lifecycle to this host: Postgres from the `DB_*` variables, systemd user units, and the runs
+ * folder `ENGINE_RUNS_DIR` (`~/.local/state/ringmaster-next/runs` by default). Prints one JSON line
+ * and exits with the command's code.
+ *
+ * The only module that touches `node:fs` and the Deno binary's path: the lifecycle takes ports.
+ *
+ * @module
+ */
+import { chmod, mkdir, open, rm, writeFile } from "node:fs/promises"
+import { fromFileUrl } from "@std/path"
+import { delay } from "@std/async"
+import { createSqlFromEnv } from "@spy4x/server/db"
+import {
+  type EnvReader,
+  exitProcess,
+  processArgs,
+  processEnv,
+  processStdin,
+} from "@spy4x/platform/server/process"
+import { runCommand } from "@spy4x/platform/server/run-command"
+import { type CliDeps, main as runCli } from "../../libs/server/engine-runs/cli.ts"
+import { readBounded, type RunFilesPort } from "../../libs/server/engine-runs/files.ts"
+import { systemdRunner } from "../../libs/server/engine-runs/systemd-runner.ts"
+import { postgresEnv } from "../../apps/api/services/db-direct.ts"
+
+/** The checkout this script runs from. */
+const ROOT = fromFileUrl(new URL(`../..`, import.meta.url)).replace(/\/$/, ``)
+const SELF = fromFileUrl(import.meta.url)
+
+/**
+ * The permissions of every engine command, the `engine:run` task's and the units' alike:
+ * `tests` in this folder hold the task to them. `--allow-run` is whole, because the supervisor
+ * runs `env`, which runs `claude`.
+ */
+export const PERMISSIONS = [`--no-prompt`, `-E`, `-N`, `-R`, `-W`, `--allow-run`] as const
+
+/** The old instance's state; the runs folder may never be inside it. */
+const OLD_STATE = `/.local/state/agent-run`
+
+/** Where run folders go: `ENGINE_RUNS_DIR`, or `~/.local/state/ringmaster-next/runs`. */
+export function runsDir(env: EnvReader): string {
+  const home = env.get(`HOME`)
+  const dir = env.get(`ENGINE_RUNS_DIR`) ?? (home && `${home}/.local/state/ringmaster-next/runs`)
+  if (!dir || !dir.startsWith(`/`)) throw new Error(`ENGINE_RUNS_DIR (or HOME) must be absolute`)
+  if (home && (dir + `/`).startsWith(`${home}${OLD_STATE}/`)) {
+    throw new Error(`ENGINE_RUNS_DIR is inside the old instance's ${OLD_STATE}`)
+  }
+  return dir.replace(/\/+$/, ``)
+}
+
+/** The env file the units' commands read the database login from. */
+export function envFile(env: EnvReader): string {
+  return env.get(`ENGINE_ENV_FILE`) ?? `${ROOT}/infra/envs/.env`
+}
+
+/** What the engine's own commands in a unit need from this one's environment. */
+export function engineEnv(env: EnvReader): Record<string, string> {
+  const pass: Record<string, string> = {
+    ENGINE_RUNS_DIR: runsDir(env),
+    ENGINE_ENV_FILE: envFile(env),
+  }
+  for (const name of [`DB_HOST`, `DB_PORT`]) {
+    const value = env.get(name)
+    if (value) pass[name] = value
+  }
+  return pass
+}
+
+/** {@link RunFilesPort} over `node:fs`, which Deno, Node and Bun all have. */
+export const hostFiles: RunFilesPort & { readText(path: string, max: number): Promise<Uint8Array> } =
+  {
+    async makePrivateDir(path) {
+      await mkdir(path, { recursive: true })
+      await chmod(path, 0o700)
+    },
+    async writePrivate(path, text) {
+      await writeFile(path, text, { mode: 0o600 })
+      await chmod(path, 0o600)
+    },
+    async readFrom(path, offset, length) {
+      let file
+      try {
+        file = await open(path, `r`)
+      } catch (error) {
+        if ((error as { code?: string }).code === `ENOENT`) return null
+        throw error
+      }
+      try {
+        const size = (await file.stat()).size
+        const buffer = new Uint8Array(Math.max(0, Math.min(length, size - offset)))
+        const { bytesRead } = await file.read(buffer, 0, buffer.length, offset)
+        return buffer.subarray(0, bytesRead)
+      } finally {
+        await file.close()
+      }
+    },
+    async remove(path) {
+      await rm(path, { force: true })
+    },
+    async readText(path, max) {
+      const bytes = await this.readFrom(path, 0, max + 1)
+      if (bytes === null) throw new Error(`no file ${path}`)
+      if (bytes.length > max) throw new Error(`${path} is over ${max} bytes`)
+      return bytes
+    },
+  }
+
+/** Runs one command and answers its exit code. */
+export async function main(args: string[], env: EnvReader = processEnv): Promise<number> {
+  const sql = createSqlFromEnv(postgresEnv(env))
+  if (!sql) {
+    console.log(JSON.stringify({ success: false, error: `Missing environment variable: DB_HOST` }))
+    return 1
+  }
+  try {
+    const deps: CliDeps = {
+      sql,
+      runner: systemdRunner(),
+      files: hostFiles,
+      exec: (argv) => runCommand(argv),
+      now: () => new Date(),
+      sleep: (ms, signal) => delay(ms, { signal }).catch(() => {}),
+      env,
+      runsDir: runsDir(env),
+      self: [Deno.execPath(), `run`, `--env-file=${envFile(env)}`, ...PERMISSIONS, SELF],
+      engineEnv: engineEnv(env),
+      readBrief: (source, max) =>
+        source === `-`
+          ? readBounded((buffer) => processStdin.read(buffer), max)
+          : hostFiles.readText(source, max),
+    }
+    const outcome = await runCli(args, deps)
+    console.log(JSON.stringify(outcome.body))
+    return outcome.code
+  } catch (error) {
+    console.log(JSON.stringify({ success: false, error: (error as Error).message }))
+    return 1
+  } finally {
+    await sql.end({ timeout: 5 })
+  }
+}
+
+if (import.meta.main) exitProcess(await main(processArgs()))

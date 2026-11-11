@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# `deno task test:engine-systemd`: proves the engine's runs on this host's real systemd user
+# manager (docs/engine-runs.md, "The systemd proof"). Host only, never in `check`: it needs
+# `systemd-run --user`, Docker and Deno, and fails loudly when one is missing.
+#
+# It starts a throwaway Postgres, puts a fake `claude` first on PATH, and checks two runs:
+#   a. a short run ends `done`, its cost and result are in Postgres, and its unit is gone;
+#   b. a run with a 5s deadline is killed with its whole process tree and recorded as `timeout`.
+# Units, the container and the temp folder are removed on exit, whatever happens.
+set -euo pipefail
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+command -v systemd-run >/dev/null || fail "no systemd-run on this host"
+systemctl --user show-environment >/dev/null 2>&1 || fail "no systemd user manager (systemctl --user)"
+command -v docker >/dev/null || fail "no docker for the throwaway Postgres"
+
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+TMP=$(mktemp -d)
+NAME="ringmaster-next-proof-$$"
+IDS=()
+cleanup() {
+  for id in "${IDS[@]}"; do
+    systemctl --user stop "ringmaster-next-run-$id.service" >/dev/null 2>&1 || true
+    systemctl --user reset-failed "ringmaster-next-run-$id.service" >/dev/null 2>&1 || true
+  done
+  docker rm -f "$NAME" >/dev/null 2>&1 || true
+  [ -n "$TMP" ] && [ -d "$TMP" ] && find "$TMP" -delete
+}
+trap cleanup EXIT INT TERM
+
+# The throwaway Postgres, on a random local port.
+PASS=$(openssl rand -hex 16)
+docker run -d --rm --name "$NAME" -e POSTGRES_USER=tester -e POSTGRES_PASSWORD="$PASS" \
+  -e POSTGRES_DB=engine_proof -p 127.0.0.1::5432 postgres:18.6-alpine >/dev/null
+for _ in $(seq 60); do
+  docker exec "$NAME" pg_isready -U tester -d engine_proof -h 127.0.0.1 >/dev/null 2>&1 && break
+  sleep 1
+done
+PORT=$(docker port "$NAME" 5432/tcp | head -1 | sed 's/.*://')
+export DB_HOST=127.0.0.1 DB_PORT=$PORT DB_USER=tester DB_PASS=$PASS DB_NAME=engine_proof
+query() { docker exec "$NAME" psql -U tester -d engine_proof -tAc "$1"; }
+(cd "$ROOT" && deno task -q db:migrate >/dev/null)
+
+# The units read the login from this file; the runs live under the temp folder.
+umask 077
+printf 'DB_USER=%s\nDB_PASS=%s\nDB_NAME=%s\n' tester "$PASS" engine_proof > "$TMP/env"
+export ENGINE_ENV_FILE="$TMP/env" ENGINE_RUNS_DIR="$TMP/runs"
+
+# The fake `claude`: answers a short brief at once; a long one starts a child `sleep`, records
+# its PID and sleeps past any deadline.
+mkdir "$TMP/bin" "$TMP/work"
+cat > "$TMP/bin/claude" <<FAKE
+#!/bin/sh
+brief=\$(cat)
+echo '{"type":"assistant","message":{"id":"msg_1","model":"claude-haiku-4-5","usage":{"output_tokens":1000},"content":[]}}'
+if [ "\$brief" = long ]; then
+  sleep 300 &
+  echo \$! > "$TMP/child.pid"
+  echo \$\$ > "$TMP/claude.pid"
+  sleep 300
+fi
+echo '{"type":"result","subtype":"success","total_cost_usd":0.0042,"num_turns":1,"structured_output":{"status":"done","summary":"hello","prs":[],"needs_owner":null,"injection":null,"noticed":[],"alert":null,"good_news":null,"handoff":null,"decision":null}}'
+FAKE
+chmod 700 "$TMP/bin/claude"
+export PATH="$TMP/bin:$PATH"
+
+run() { (cd "$ROOT" && deno task -q engine:run "$@"); }
+field() { sed -n "s/.*\"$1\":\"\\([^\"]*\\)\".*/\\1/p"; }
+
+# Starts a run and sets RUN to its id. Not called in `$(…)`: the trap needs IDS in this shell.
+start_run() {
+  printf '%s' "$1" > "$TMP/$1.md"
+  local out id
+  out=$(run start --mode read --model haiku --cwd "$TMP/work" --deadline "$2" --budget-usd 0.5 \
+    --max-turns 3 --name "proof-$1" --brief "$TMP/$1.md") || fail "start: $out"
+  id=$(echo "$out" | field id)
+  [ -n "$id" ] || fail "no id in: $out"
+  IDS+=("$id")
+  RUN=$id
+}
+
+unit_gone() {
+  local state
+  state=$(systemctl --user show "ringmaster-next-run-$1.service" -p LoadState --value)
+  [ "$state" = not-found ] || fail "unit of $1 is still $state"
+}
+
+echo "a. a short run"
+start_run short 60s
+A=$RUN
+run wait "$A" --timeout 90s >/dev/null || fail "wait $A exited $?"
+row=$(query "SELECT status, cost_micros, turns, result->>'summary' FROM runs WHERE id = '$A'")
+echo "   row: $row (status|cost_micros|turns|summary)"
+[ "$row" = "2|4200|1|hello" ] || fail "short run row is $row"
+unit_gone "$A"
+D="$ENGINE_RUNS_DIR/$A"
+modes=$(stat -c '%a' "$D" "$D/prompt.md" "$D/events.jsonl" "$D/stderr.log" | tr '\n' ' ')
+[ "$modes" = "700 600 600 600 " ] || fail "run folder and file modes are $modes"
+echo "   ok: done, cost and result in Postgres, unit gone, run files private ($modes)"
+
+echo "b. a run past its 5s deadline"
+start_run long 5s
+B=$RUN
+for _ in $(seq 20); do [ -s "$TMP/child.pid" ] && break; sleep 0.5; done
+CHILD=$(cat "$TMP/child.pid") || fail "the fake claude never started its child"
+kill -0 "$CHILD" 2>/dev/null || fail "the child sleep $CHILD is not running before the deadline"
+code=0
+run wait "$B" --timeout 60s >/dev/null || code=$?
+[ "$code" = 4 ] || fail "wait $B exited $code, not 4"
+row=$(query "SELECT status, cost_micros, (SELECT detail FROM run_events WHERE run_id = runs.id AND kind = 6) FROM runs WHERE id = '$B'")
+echo "   row: $row (status|cost_micros|end event)"
+[ "$row" = "7|5000|timeout (timeout)" ] || fail "deadline run row is $row"
+if kill -0 "$CHILD" 2>/dev/null; then fail "the child sleep $CHILD outlived its unit"; fi
+unit_gone "$B"
+echo "   ok: timeout, estimated cost recorded, child sleep $CHILD gone, unit gone"
+echo "PASS"

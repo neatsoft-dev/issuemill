@@ -1,0 +1,184 @@
+/**
+ * The engine's runs in Postgres: the `runs` and `run_events` tables
+ * (`2026_12_16_0006_engine_runs.sql`). Plain queries, one per need; the lifecycle decides.
+ *
+ * @module
+ */
+import type postgres from "postgres"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import type { RunOutcome } from "./answer.ts"
+import type { Estimate } from "./cost.ts"
+import { type Mode, type Run, RunEventKind, RunStatus } from "./run.ts"
+
+/** The longest event detail kept: a brief's start or an error, never a whole file. */
+export const DETAIL_MAX = 500
+
+/** Event rows per insert, well under Postgres's 65,535 parameters a statement. */
+const EVENT_ROWS = 1000
+
+const nullableNumber = (value: unknown) => value === null ? null : Number(value)
+
+function toRun(row: postgres.Row): Run {
+  return {
+    id: row.id,
+    name: row.name,
+    mode: row.mode as Mode,
+    model: row.model,
+    effort: row.effort,
+    cwd: row.cwd,
+    deadlineSec: row.deadline_sec,
+    budgetMicros: Number(row.budget_micros),
+    maxTurns: row.max_turns,
+    allow: row.allow,
+    startedAt: row.started_at,
+    endedAt: row.ended_at,
+    status: row.status as RunStatus,
+    activity: row.activity,
+    costMicros: nullableNumber(row.cost_micros),
+    turns: row.turns,
+    result: row.result,
+  }
+}
+
+/** Adds a run, `running` from `run.startedAt`. */
+export async function insertRun(sql: postgres.Sql, run: Run): Promise<void> {
+  await sql`
+    INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros, max_turns,
+      allow, started_at, status)
+    VALUES (${run.id}, ${run.name}, ${run.mode}, ${run.model}, ${run.effort}, ${run.cwd},
+      ${run.deadlineSec}, ${run.budgetMicros}, ${run.maxTurns}, ${sql.array(run.allow)},
+      ${run.startedAt}, ${RunStatus.Running})`
+}
+
+/** One run, or null. */
+export async function getRun(sql: postgres.Sql, id: string): Promise<Run | null> {
+  const [row] = await sql`SELECT * FROM runs WHERE id = ${id}`
+  return row ? toRun(row) : null
+}
+
+/** The runs marked running, oldest first. */
+export async function runningRuns(sql: postgres.Sql): Promise<Run[]> {
+  const rows = await sql`SELECT * FROM runs WHERE status = ${RunStatus.Running} ORDER BY started_at`
+  return rows.map(toRun)
+}
+
+/** Records one event of run `id`; `detail` is cut to {@link DETAIL_MAX}. */
+export async function addEvent(
+  sql: postgres.Sql,
+  id: string,
+  kind: RunEventKind,
+  detail: string,
+  at: Date,
+): Promise<void> {
+  await sql`INSERT INTO run_events (id, run_id, at, kind, detail)
+    VALUES (${uuidV7()}, ${id}, ${at}, ${kind}, ${detail.slice(0, DETAIL_MAX)})`
+}
+
+/** The latest event of `kind` of run `id`, or null. */
+export async function lastEvent(
+  sql: postgres.Sql,
+  id: string,
+  kind: RunEventKind,
+): Promise<{ at: Date; detail: string } | null> {
+  const [row] = await sql`SELECT at, detail FROM run_events
+    WHERE run_id = ${id} AND kind = ${kind} ORDER BY id DESC LIMIT 1`
+  return row ? { at: row.at, detail: row.detail } : null
+}
+
+/** Run `id`'s events, oldest first. */
+export async function runEvents(
+  sql: postgres.Sql,
+  id: string,
+): Promise<{ at: Date; kind: RunEventKind; detail: string }[]> {
+  const rows = await sql`SELECT at, kind, detail FROM run_events WHERE run_id = ${id} ORDER BY id`
+  return rows.map((row) => ({ at: row.at, kind: row.kind, detail: row.detail }))
+}
+
+/** Where the engine stands in a run's `events.jsonl`. */
+export interface IngestState {
+  offset: number
+  estimate: Estimate
+}
+
+/** The read position and cost estimate of run `id`, or null when there is no such run. */
+export async function ingestState(sql: postgres.Sql, id: string): Promise<IngestState | null> {
+  const [row] = await sql`SELECT events_offset, estimate_micros, estimate_recent FROM runs
+    WHERE id = ${id}`
+  if (!row) return null
+  return {
+    offset: Number(row.events_offset),
+    estimate: { micros: Number(row.estimate_micros), recent: row.estimate_recent },
+  }
+}
+
+/** What one read of `events.jsonl` adds. */
+export interface IngestStep {
+  /** The offset the read started at; the step is dropped when another read moved it. */
+  from: number
+  to: number
+  estimate: Estimate
+  tools: string[]
+  activity: string | null
+  outcome: RunOutcome | null
+  at: Date
+}
+
+/**
+ * Saves one read in one transaction: its tool events, the activity, the result event, the new
+ * offset and estimate. Answers false, and saves nothing, when the offset is no longer `step.from`.
+ */
+export async function saveIngest(
+  sql: postgres.Sql,
+  id: string,
+  step: IngestStep,
+): Promise<boolean> {
+  return await sql.begin(async (tx) => {
+    const moved = await tx`
+      UPDATE runs SET events_offset = ${step.to}, estimate_micros = ${step.estimate.micros},
+        estimate_recent = ${tx.json(step.estimate.recent)},
+        activity = COALESCE(${step.activity}, activity)
+      WHERE id = ${id} AND events_offset = ${step.from}`
+    if (moved.count !== 1) return false
+    if (step.outcome) {
+      await tx`UPDATE runs SET cost_micros = ${step.outcome.costMicros},
+        turns = ${step.outcome.turns}, result = ${
+        tx.json(step.outcome.result as postgres.JSONValue)
+      }
+        WHERE id = ${id}`
+    }
+    for (let start = 0; start < step.tools.length; start += EVENT_ROWS) {
+      const rows = step.tools.slice(start, start + EVENT_ROWS).map((detail) => ({
+        id: uuidV7(),
+        run_id: id,
+        at: step.at,
+        kind: RunEventKind.Tool,
+        detail: detail.slice(0, DETAIL_MAX),
+      }))
+      await tx`INSERT INTO run_events ${tx(rows)}`
+    }
+    return true
+  })
+}
+
+/**
+ * Ends run `id` with `status` and, when given, its cost. Only a running run changes, so a second
+ * call leaves the first one's answer; answers whether this call ended it.
+ */
+export async function closeRun(
+  sql: postgres.Sql,
+  id: string,
+  status: RunStatus,
+  at: Date,
+  costMicros?: number | null,
+): Promise<boolean> {
+  const cost = costMicros === undefined ? sql`cost_micros` : sql`${costMicros}`
+  const done = await sql`UPDATE runs SET status = ${status}, ended_at = ${at}, cost_micros = ${cost}
+    WHERE id = ${id} AND status = ${RunStatus.Running}`
+  return done.count === 1
+}
+
+/** The newest runs first, at most `limit`. */
+export async function recentRuns(sql: postgres.Sql, limit: number): Promise<Run[]> {
+  const rows = await sql`SELECT * FROM runs ORDER BY started_at DESC LIMIT ${limit}`
+  return rows.map(toRun)
+}

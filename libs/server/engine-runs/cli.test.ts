@@ -1,0 +1,51 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import { type CliDeps, main } from "./cli.ts"
+import { RUN } from "./testing/sample.ts"
+
+/** Deps that fail the test when anything but `readBrief` is touched. */
+function untouched(reads: string[] = []): CliDeps {
+  const deps = new Proxy({} as CliDeps, {
+    get(_, name) {
+      if (name === `readBrief`) {
+        return (source: string) => {
+          reads.push(source)
+          return Promise.resolve(new TextEncoder().encode(`Brief.`))
+        }
+      }
+      if (name === `then`) return undefined
+      throw new Error(`touched ${String(name)}`)
+    },
+  })
+  return deps
+}
+
+Deno.test(`a bad command or argument exits 2 with the usage and runs nothing`, async () => {
+  const cases = [
+    [],
+    [`launch`],
+    [`start`, `--mode`, `lead`],
+    [`stop`],
+    [`stop`, RUN.id, `--all`],
+    [`wait`, RUN.id, `--timeout`, `forever`],
+    [`status`, `nope`],
+    [`finish`, RUN.id, `--name`],
+  ]
+  for (const args of cases) {
+    const outcome = await main(args, untouched())
+    expect(outcome.code).toBe(2)
+    expect(outcome.body.success).toBe(false)
+    if (!outcome.body.success) expect(outcome.body.error).toContain(`start --mode read|write`)
+  }
+})
+
+Deno.test(`start reads the brief only once its flags are valid`, async () => {
+  const reads: string[] = []
+  await main([`start`, `--mode`, `read`, `--brief`, `/tmp/b.md`], untouched(reads))
+  expect(reads).toEqual([])
+})
+
+Deno.test(`a failure while a command runs exits 1 with the reason`, async () => {
+  const outcome = await main([`status`, RUN.id], untouched())
+  expect(outcome).toEqual({ code: 1, body: { success: false, error: `touched sql` } })
+})

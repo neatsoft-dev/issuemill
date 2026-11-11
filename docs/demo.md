@@ -109,6 +109,8 @@ updates the demo in the same PR:
 - **Imports** (`imports`, `import_records`, [imports.md](imports.md)) are demo data: the wipe
   empties both, and the seed writes one saved notes import in the first themed group, whose
   batch is a few of its owner's notes (`fromFile` in `fake-data.ts`, `seedImport` in `seed.ts`).
+- **The engine's runs** (`runs`, `run_events`, [engine-runs.md](engine-runs.md)) are wiped like
+  the rest and seeded with nothing: only `engine:run start` on the homelab adds a run.
 - **The engine tables** (`engine_*`, the transcript tables `engine_sessions` to
   `engine_session_prs` included, [engine-mirror.md](engine-mirror.md)) are wiped like the rest and
   seeded with nothing: only the homelab's mirror fills them, and a demo server runs none. The

@@ -25,6 +25,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `db:reset`                   | Drops, migrates and seeds a development database (`ENV=dev` only)                               |
 | `db:upgrade-18`              | Once per server: moves the data from Postgres 16 to 18 ([guide](postgres-18-upgrade.md))        |
 | `engine:mirror`              | One pass of the engine mirror from the old SQLite file ([guide](engine-mirror.md))              |
+| `engine:run`                 | Starts, waits for, stops and reports the engine's runs ([guide](engine-runs.md))                |
 | `engine:compare`             | Compares every dashboard view between the old SQLite file and Postgres ([guide](engine-mirror.md#compare-the-views)) |
 | **Checks and tests**         |                                                                                                 |
 | `check`                      | Lint, format check, type check and unit tests                                                   |
@@ -35,6 +36,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `ts:check`                   | Type check                                                                                      |
 | `test`                       | Unit tests, in parallel; one file or folder too (below the table)                               |
 | `test:integration`           | Integration tests against your Postgres and Valkey                                              |
+| `test:engine-systemd`        | Host only: proves engine runs on the real systemd user manager ([guide](engine-runs.md))        |
 | `test:backup`                | Backs a database up and restores it, in containers of its own                                   |
 | `test:files`                 | The file store against a Garage container of its own                                            |
 | `e2e`                        | Browser tests against the stack `dev` started ([guide](browser-tests.md))                       |

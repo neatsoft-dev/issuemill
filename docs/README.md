@@ -24,6 +24,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   deploying it again.
 - [Mirror the old engine's data](engine-mirror.md): what the mirror copies from the old SQLite
   file, how types map, running it once and checking parity.
+- [Engine runs](engine-runs.md): starting, stopping and watching the new engine's runs in their
+  own systemd units, recorded in Postgres.
 - [Deploy an update](deploy-updates.md): every deploy after the first, and rolling back.
 - [HTTPS certificates](certificates.md): how each host gets its certificate, and retrying one.
 - [Give operators access](operator-access.md): the first administrator, roles, and opening

@@ -1,0 +1,37 @@
+/**
+ * The file port of the engine: a run's folder and files under the runs folder. The adapter on the
+ * host is in `infra/scripts/engine-run.ts`; the tests use `testing/fake-files.ts`.
+ *
+ * @module
+ */
+
+/** File operations the run lifecycle needs. */
+export interface RunFilesPort {
+  /** Creates `path` and its parents; `path` itself gets mode 700 even when it existed. */
+  makePrivateDir(path: string): Promise<void>
+  /** Writes `text` to a file only its owner may read (mode 600), replacing any content. */
+  writePrivate(path: string, text: string): Promise<void>
+  /**
+   * At most `length` bytes of `path` from byte `offset`: empty past the end, null when the file is
+   * absent. Only the bytes asked for are read.
+   */
+  readFrom(path: string, offset: number, length: number): Promise<Uint8Array | null>
+  /** Removes a file; a missing one is not an error. */
+  remove(path: string): Promise<void>
+}
+
+/** Reads at most `max` bytes with `read`; throws when there are more. */
+export async function readBounded(
+  read: (buffer: Uint8Array) => Promise<number | null>,
+  max: number,
+): Promise<Uint8Array> {
+  const all = new Uint8Array(max + 1)
+  let size = 0
+  while (size <= max) {
+    const got = await read(all.subarray(size))
+    if (got === null) break
+    size += got
+  }
+  if (size > max) throw new Error(`more than ${max} bytes`)
+  return all.slice(0, size)
+}
