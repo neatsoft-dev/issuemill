@@ -92,7 +92,11 @@ function link(href: string): (text: string) => JSX.Element {
  */
 export default define.page(function Compare({ state }) {
   const { t, language } = useSite()
-  const head = { ...compareHead(t), jsonLd: compareJsonLd(t, state.webAppOrigin, language) }
+  const head = {
+    ...compareHead(t),
+    og: `compare` as const,
+    jsonLd: compareJsonLd(t, state.webAppOrigin, language),
+  }
   return (
     <SiteFrame state={state} path={COMPARE_PATH} head={head}>
       <CompareBody state={state} />

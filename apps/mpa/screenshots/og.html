@@ -1,0 +1,144 @@
+<!doctype html>
+<!--
+  The Open Graph card of one website page, 1200×630. og.ts opens it with the words in the query
+  string (eyebrow, title, sub) and photographs it. Self-contained: its fonts are the website's own
+  (static/fonts), and nothing loads from outside.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Ringmaster social card</title>
+    <style>
+    @font-face {
+      font-family: "Geist";
+      src: url("/fonts/geist-sans.var.woff2") format("woff2");
+      font-weight: 100 900;
+    }
+    @font-face {
+      font-family: "Geist Mono";
+      src: url("/fonts/geist-mono.var.woff2") format("woff2");
+      font-weight: 100 900;
+    }
+    :root {
+      --bg: #0a0c0c;
+      --text: #f3f5f5;
+      --muted: #a1aaaa;
+      --line: rgba(255, 255, 255, 0.055);
+      /* The brand's teal (libs/ui/brand.css), as the dark theme's accent text. */
+      --accent: oklch(0.78 0.1 200);
+    }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+    }
+    html,
+    body {
+      width: 1200px;
+      height: 630px;
+      overflow: hidden;
+    }
+    body {
+      position: relative;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Geist", sans-serif;
+    }
+    .grid {
+      position: absolute;
+      inset: 0;
+      background-image:
+        linear-gradient(var(--line) 1px, transparent 1px),
+        linear-gradient(90deg, var(--line) 1px, transparent 1px);
+      background-size: 48px 48px;
+      mask-image: radial-gradient(ellipse at 70% 20%, #000 20%, transparent 80%);
+    }
+    .glow {
+      position: absolute;
+      top: -260px;
+      right: -200px;
+      width: 760px;
+      height: 620px;
+      background: radial-gradient(closest-side, oklch(0.55 0.09 200 / 0.5), transparent);
+    }
+    .copy {
+      position: absolute;
+      left: 72px;
+      top: 96px;
+      width: 1056px;
+    }
+    .eyebrow {
+      font-family: "Geist Mono", monospace;
+      font-size: 20px;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--accent);
+    }
+    h1 {
+      margin-top: 28px;
+      font-size: 68px;
+      line-height: 1.06;
+      font-weight: 650;
+      letter-spacing: -0.03em;
+      text-wrap: balance;
+    }
+    .sub {
+      margin-top: 28px;
+      font-size: 26px;
+      line-height: 1.35;
+      color: var(--muted);
+    }
+    footer {
+      position: absolute;
+      left: 72px;
+      right: 72px;
+      bottom: 56px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      font-size: 32px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+    }
+    .by {
+      font-family: "Geist Mono", monospace;
+      font-size: 22px;
+      color: var(--muted);
+    }
+    </style>
+  </head>
+  <body>
+    <div class="grid"></div>
+    <div class="glow"></div>
+    <div class="copy">
+      <p class="eyebrow"></p>
+      <h1></h1>
+      <p class="sub"></p>
+    </div>
+    <footer>
+      <span class="brand">
+        <!-- The favicon's mark (static/favicon.svg). -->
+        <svg width="44" height="44" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="12" fill="#156165" />
+          <g transform="translate(4 4)" fill="none" stroke="#ffffff" stroke-width="2.4">
+            <circle cx="12" cy="12" r="8" />
+            <circle cx="17.66" cy="6.34" r="2.5" fill="#ffffff" stroke="none" />
+          </g>
+        </svg>
+        Ringmaster
+      </span>
+      <span class="by">by Anton Shubin</span>
+    </footer>
+    <script>
+    const query = new URLSearchParams(location.search)
+    document.querySelector(".eyebrow").textContent = query.get("eyebrow") ?? ""
+    document.querySelector("h1").textContent = query.get("title") ?? ""
+    document.querySelector(".sub").textContent = query.get("sub") ?? ""
+    document.body.setAttribute("data-ready", "")
+    </script>
+  </body>
+</html>

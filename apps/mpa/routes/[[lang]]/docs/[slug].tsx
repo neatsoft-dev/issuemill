@@ -59,6 +59,7 @@ export const handler = define.handlers({
             title: docTitle(doc.title),
             description: doc.description,
             oneLanguage: true,
+            og: `docs`,
             ogType: `article`,
             jsonLd: docJsonLd(ctx.state.webAppOrigin, path, doc),
           }}

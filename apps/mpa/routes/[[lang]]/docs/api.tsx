@@ -22,6 +22,7 @@ export default define.page(function ApiDocs({ state }) {
       path={API_DOCS_PATH}
       title="API reference"
       headTitle={API_DOCS_HEAD.title}
+      og="docs"
       description={API_DOCS_HEAD.description}
       updated="23 October 2026"
       sections={sections}

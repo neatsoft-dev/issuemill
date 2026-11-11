@@ -62,6 +62,7 @@ export default define.page(function DocsIndex({ state }) {
       head={{
         ...DOCS_HEAD,
         oneLanguage: true,
+        og: `docs`,
         jsonLd: [
           {
             "@type": `CollectionPage`,

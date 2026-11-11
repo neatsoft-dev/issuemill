@@ -39,6 +39,7 @@ function tokenPageHead(t: Translator<string>): SitePageHead {
     title: t.t(`NewsletterPage.title`),
     description: t.t(`NewsletterPage.description`, { site: SITE_NAME }),
     noindex: true,
+    og: `subscribe`,
   }
 }
 
@@ -53,6 +54,7 @@ export function subscribeHead(t: Translator<string>): SitePageHead {
   return {
     title: t.t(`NewsletterPage.subscribeTitle`, { site: SITE_NAME }),
     description: t.t(`NewsletterPage.subscribeDescription`, { site: SITE_NAME }),
+    og: `subscribe`,
   }
 }
 

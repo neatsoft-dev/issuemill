@@ -10,6 +10,7 @@ import { handler as blogPost, POST_NOT_FOUND } from "./routes/[[lang]]/blog/[slu
 import { handler as rss } from "./routes/rss.xml.ts"
 import { handler as sitemap } from "./routes/sitemap.xml.ts"
 import { BLOG_NAME, blogLinkMiddleware } from "./blog.ts"
+import { ogImageAlt } from "./og-images.ts"
 import { SITE_NAME } from "./brand.ts"
 import { pageMiddleware } from "./middleware.ts"
 import type { State } from "./utils.ts"
@@ -567,11 +568,14 @@ describe("a blog post", () => {
     }
   })
 
-  it("shares no image when the post has no cover, since the website has no image of its own", async () => {
+  it("shares the blog's card on the index and on a post with no cover of its own", async () => {
     const { get } = await blogSite(answers(LONG))
     const { body } = await get("/blog/cron-jobs")
+    const index = (await get("/blog")).body
 
-    expect(metaContent(body, "og:image")).toBeUndefined()
+    expect(metaContent(body, "og:image")).toBe(`${site}/og/blog.png`)
+    expect(metaContent(body, "og:image:alt")).toBe(ogImageAlt(`blog`))
+    expect(metaContent(index, "og:image")).toBe(`${site}/og/blog.png`)
     expect(body).not.toContain(`data-e2e="blog-post-cover"`)
   })
 

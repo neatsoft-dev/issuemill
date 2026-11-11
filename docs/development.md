@@ -71,8 +71,8 @@ those, with their permissions and all their output: `deno task test apps/api/rou
 groups and their permissions are in `infra/scripts/test.ts`.
 
 Each app also has tasks of its own, in its `deno.json`. Run one from the root with
-`deno task --cwd apps/<app> <task>`. The website's `screenshots` and `loops` tasks record its
-pictures and videos.
+`deno task --cwd apps/<app> <task>`. The website's `og` task draws its Open Graph cards
+([how](../apps/mpa/screenshots/README.md)).
 
 ## The smoke set
 

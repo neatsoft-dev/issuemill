@@ -24,6 +24,7 @@ import { handler as sitemap } from "./routes/sitemap.xml.ts"
 import { pageMiddleware } from "./middleware.ts"
 import { REPOSITORY_URL, SITE_NAME } from "./site.tsx"
 import { HIRE_PAGE_URL } from "./hire.ts"
+import { ogImageAlt, type OgImageKey } from "./og-images.ts"
 import { SITE_PAGES } from "./pages.ts"
 import { DOC_SLUGS } from "./docs-site.ts"
 import { localePath, SITE_LANGUAGES, siteTranslator } from "./languages.ts"
@@ -199,6 +200,38 @@ describe("the public website", () => {
     expect(footer).toContain(`<form method="post" action="/subscribe"`)
     expect(footer).toContain(`data-e2e="footer-subscribe-email"`)
     expect((await page("/")).html).not.toContain(`action="/subscribe"`)
+  })
+
+  it("shares each page's own Ringmaster card, 1200×630 with alt text, and the home page's on a page with none", async () => {
+    const cards: [string, OgImageKey, ReturnType<typeof siteWith>?][] = [
+      ["/", "home"],
+      ["/de", "home"],
+      ["/features", "features"],
+      ["/features/issue-queue", "features"],
+      ["/compare", "compare"],
+      ["/pricing", "pricing"],
+      ["/docs", "docs"],
+      [`/docs/${DOC_SLUGS[0]}`, "docs"],
+      ["/docs/api", "docs"],
+      ["/changelog", "changelog"],
+      ["/subscribe", "subscribe", withNewsletter],
+      ["/privacy", "legal"],
+      ["/terms", "legal"],
+      ["/no-such-page", "home"],
+    ]
+    for (const [path, key, app] of cards) {
+      const { html } = await page(path, app)
+      const image = {
+        url: metaContent(html, "og:image"),
+        alt: metaContent(html, "og:image:alt"),
+        width: metaContent(html, "og:image:width"),
+        height: metaContent(html, "og:image:height"),
+      }
+      expect({ path, image }).toEqual({
+        path,
+        image: { url: `${site}/og/${key}.png`, alt: ogImageAlt(key), width: "1200", height: "630" },
+      })
+    }
   })
 
   it("keeps every title within 60 characters, naming Ringmaster once, and every description within 155", async () => {

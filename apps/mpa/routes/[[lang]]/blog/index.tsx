@@ -58,6 +58,7 @@ export const handler = define.handlers({
         path={BLOG_PATH}
         head={{
           ...head,
+          og: `blog`,
           // Nothing to list yet, or a topic with nothing on it: no page worth a search result.
           noindex: posts.length === 0,
           // The indexes of the languages that have posts are this page's language versions.

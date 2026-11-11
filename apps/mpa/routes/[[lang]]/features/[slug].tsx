@@ -56,6 +56,7 @@ export const handler = define.handlers({
           path={featurePath(feature.page.slug)}
           head={{
             ...featurePageHead(t, feature.page),
+            og: `features`,
             ogType: `article`,
             jsonLd: pageJsonLd(t, ctx.state.webAppOrigin, feature, language),
           }}

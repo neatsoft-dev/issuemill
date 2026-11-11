@@ -89,6 +89,7 @@ export default define.page(function Features({ state }) {
   const { t, rich, href, language } = useSite()
   const head = {
     ...featuresHead(t),
+    og: `features` as const,
     jsonLd: featuresJsonLd(t, state.webAppOrigin, language),
   }
   return (

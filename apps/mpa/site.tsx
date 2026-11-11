@@ -24,6 +24,7 @@ import { CHANGELOG_PATH } from "./changelog.ts"
 import { DOCS_PATH } from "./docs-site.ts"
 import { contactFooterLinks } from "./contact-links.ts"
 import { HIRE_PAGE_URL } from "./hire.ts"
+import { OG_IMAGE_SIZE, ogImageAlt, type OgImageKey, ogImageUrl } from "./og-images.ts"
 import {
   DEFAULT_LANGUAGE,
   isSiteLanguage,
@@ -35,6 +36,7 @@ import { useSite } from "./use-site.tsx"
 import type { State } from "./utils.ts"
 
 export { AUTHOR_URL, REPOSITORY_URL, SITE_ICON, SITE_NAME }
+export type { OgImageKey }
 
 /** The SPA's sign-in page: the website has no session, the product signs its owner in. */
 export function spaLinks(spaOrigin: string): { signIn: string } {
@@ -127,7 +129,9 @@ export interface SitePageHead {
    * in, such as the blog's index. Without it, the page's own path in that language.
    */
   elsewhere?: string
-  /** An image of the page's own, such as a blog post's card or cover, for its social previews. */
+  /** The page's Open Graph card, at `/og/<key>.png`: the home page's unless set. */
+  og?: OgImageKey
+  /** An image of the page's own, such as a blog post's card or cover, shared instead of {@link og}. */
   image?: { url: string; alt: string; width?: number; height?: number }
   /** The Open Graph type: `article` for a blog post. Defaults to `website`. */
   ogType?: `website` | `article`
@@ -206,6 +210,7 @@ export function SiteFrame(
 ): JSX.Element {
   const { t, language, href } = useSite()
   const spa = spaLinks(state.spaOrigin)
+  const og = head.og ?? `home`
   const blog = state.blog === true
   const origin = state.webAppOrigin
   // This page in another language: its translated version, or where the page says to go instead;
@@ -225,10 +230,10 @@ export function SiteFrame(
           description={head.description}
           canonical={`${origin}${localePath(head.oneLanguage ? DEFAULT_LANGUAGE : language, path)}`}
           ogType={head.ogType}
-          ogImage={head.image?.url}
-          imageAlt={head.image?.alt}
-          imageWidth={head.image?.width}
-          imageHeight={head.image?.height}
+          ogImage={head.image?.url ?? ogImageUrl(origin, og)}
+          imageAlt={head.image?.alt ?? ogImageAlt(og)}
+          imageWidth={head.image ? head.image.width : OG_IMAGE_SIZE.width}
+          imageHeight={head.image ? head.image.height : OG_IMAGE_SIZE.height}
           siteName={SITE_NAME}
           locale={ogLocale(language)}
           noindex={head.noindex}
@@ -426,6 +431,8 @@ export interface LegalPageProps extends Omit<SiteFrameProps, "head"> {
   sections: readonly { label: string; href: string }[]
   /** A line under the date, such as what the page covers. */
   lead?: ComponentChildren
+  /** The page's Open Graph card: the legal pages' unless set. */
+  og?: OgImageKey
 }
 
 /**
@@ -463,7 +470,8 @@ function legalPageJsonLd(
  * inside `children` get the page's prose styles.
  */
 export function LegalPage(
-  { state, path, title, headTitle, description, updated, sections, lead, children }: LegalPageProps,
+  { state, path, title, headTitle, description, updated, sections, lead, og = `legal`, children }:
+    LegalPageProps,
 ): JSX.Element {
   const { t, language } = useSite()
   const en = siteEnglishText()
@@ -475,6 +483,7 @@ export function LegalPage(
         title: headTitle ?? title,
         description,
         oneLanguage: true,
+        og,
         jsonLd: legalPageJsonLd(state.webAppOrigin, path, title, headTitle ?? title, description),
       }}
     >

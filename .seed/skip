@@ -47,10 +47,14 @@ apps/mpa/routes/index.tsx
 apps/mpa/routes/mvp.ts
 apps/mpa/routes/video-sitemap.xml.ts
 apps/mpa/rtl.test.ts
-apps/mpa/screenshots
+apps/mpa/screenshots/README.md
+apps/mpa/screenshots/blog-og.html
+apps/mpa/screenshots/blog-og.ts
+apps/mpa/screenshots/capture.ts
+apps/mpa/screenshots/loops.ts
 apps/mpa/site.test.ts
 apps/mpa/static/favicon.svg
-apps/mpa/static/og
+apps/mpa/static/og/admin.png
 apps/mpa/static/shots
 apps/mpa/static/video
 apps/spa/public/apple-touch-icon.png

@@ -78,6 +78,7 @@ export default define.page(function Pricing({ state }) {
   const { t, language } = useSite()
   const head: SitePageHead = {
     ...pricingHead(t),
+    og: `pricing`,
     jsonLd: pricingJsonLd(t, state.webAppOrigin, language),
   }
   return (

@@ -74,6 +74,7 @@ export const handler = define.handlers({
           head={{
             ...CHANGELOG_HEAD,
             oneLanguage: true,
+            og: `changelog`,
             jsonLd: [
               {
                 "@type": `WebPage`,

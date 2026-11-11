@@ -83,6 +83,7 @@ export const handler = define.handlers({
           title: post.seoTitle ?? post.title,
           description: post.description,
           ogType: `article`,
+          og: `blog`,
           image: shareImage(origin, post),
           jsonLd: postJsonLd(t, origin, post),
           alternates: [post, ...post.translations].map((version) => ({
