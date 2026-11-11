@@ -27,6 +27,8 @@ export enum ColumnKind {
   Json,
   /** REAL dollars, to INT8 millionths of a dollar, converted exactly. */
   Micros,
+  /** TEXT holding JSON, to TEXT kept as it is, for views that parse it with `::json`. */
+  JsonText,
 }
 
 /** One column: its Postgres name, its SQLite name when that differs, its kind. */
@@ -43,6 +45,9 @@ export interface Column {
 export type MappedValue = string | number | boolean | null
 
 const MICROS_PER_DOLLAR = 1_000_000
+
+/** What a character Postgres cannot hold becomes: U+FFFD, the Unicode replacement character. */
+const REPLACEMENT = `\uFFFD`
 
 /**
  * Postgres refuses the NUL character in TEXT and the `\u0000` escape in JSONB, so a value holding
@@ -100,6 +105,7 @@ const VALIDATORS: Record<ColumnKind, Type> = {
   [ColumnKind.Boolean]: boolean,
   [ColumnKind.Json]: json,
   [ColumnKind.Micros]: micros,
+  [ColumnKind.JsonText]: type(`string.json`),
 }
 
 /**
@@ -116,6 +122,7 @@ export const RECORD_TYPES: Record<ColumnKind, string> = {
   [ColumnKind.Boolean]: `boolean`,
   [ColumnKind.Json]: `text`,
   [ColumnKind.Micros]: `int8`,
+  [ColumnKind.JsonText]: `text`,
 }
 
 /** The arktype type of one column, NULL included when the column allows it. */
@@ -132,7 +139,37 @@ export function mapValue(kind: ColumnKind, value: unknown): MappedValue {
       return value === 1
     case ColumnKind.Micros:
       return Math.round((value as number) * MICROS_PER_DOLLAR)
+    case ColumnKind.JsonText:
+      return readableJson(value as string)
     default:
       return value as MappedValue
   }
+}
+
+/** An escape Postgres's JSON parser refuses to turn into text: NUL, or half a surrogate pair. */
+const UNREADABLE_ESCAPE = /\\u(?:0000|d[89a-f])/i
+
+/** Every string in a parsed JSON value, keys included, with NULs and lone surrogates replaced. */
+function readable(value: unknown): unknown {
+  if (typeof value === `string`) return value.replaceAll(`\0`, REPLACEMENT).toWellFormed()
+  if (Array.isArray(value)) return value.map(readable)
+  if (value && typeof value === `object`) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [readable(key), readable(item)]),
+    )
+  }
+  return value
+}
+
+/**
+ * Valid JSON text as Postgres's `->>` can read it. Postgres refuses the whole document when one
+ * string holds `\u0000` or half a surrogate pair, so such a document is written again with U+FFFD
+ * in their place; any other document, escaped backslashes and whole pairs included, stays byte for
+ * byte as SQLite holds it.
+ */
+export function readableJson(text: string): string {
+  if (!UNREADABLE_ESCAPE.test(text)) return text
+  const parsed = JSON.parse(text)
+  const cleaned = JSON.stringify(readable(parsed))
+  return cleaned === JSON.stringify(parsed) ? text : cleaned
 }

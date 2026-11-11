@@ -12,6 +12,78 @@ import { OLD_ENGINE_DDL } from "./old-schema.ts"
 export const RUN_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530ff2`
 export const OTHER_RUN_ID = `01a1cc62-7632-750d-be7e-f3d10bd7a56e`
 
+/** The transcript sessions: the headless run's, its two subagents', and an interactive one. */
+export const IMPLEMENTER = `${RUN_ID}:a5e1c0de`
+export const REVIEWER = `${RUN_ID}:a7f2c0de`
+export const INTERACTIVE = `01a1cc70-0000-7000-8000-000000000001`
+
+/** A merged pull request the headless run opened first. */
+export const PR_URL = `https://github.com/spy4x/ringmaster-next/pull/23`
+
+const CI_WAIT_INPUT = `{"command":"gh pr checks 23 --watch","description":"Wait for CI"}`
+/** An escaped backslash before `u0000`: not a NUL, so Postgres can read it. */
+const ESCAPED_INPUT = `{"command":"printf '\\\\u0000' | od -c"}`
+
+function session(id: string, values: Partial<SqliteRow>): SqliteRow {
+  return {
+    id,
+    transcript_session: RUN_ID,
+    parent_id: null,
+    is_subagent: 0,
+    agent_type: null,
+    description: null,
+    spawn_tool_use_id: null,
+    project: `ringmaster`,
+    cwd: `/srv/code`,
+    git_branch: `feat/transcript-mirror`,
+    entrypoint: `sdk-cli`,
+    title: null,
+    started_at: `2026-11-11T20:00:00.000Z`,
+    ended_at: `2026-11-11T21:10:00.500Z`,
+    ...values,
+  }
+}
+
+function apiCall(
+  message_id: string,
+  session_id: string,
+  at: string,
+  cost: number | null,
+): SqliteRow {
+  return {
+    message_id,
+    session_id,
+    at,
+    model: `claude-opus-5-5`,
+    input_tokens: 4,
+    output_tokens: 1200,
+    cache_read_tokens: 216_558,
+    cache_write_5m_tokens: 0,
+    cache_write_1h_tokens: 3000,
+    cost_micros: cost,
+  }
+}
+
+function toolCall(id: string, session_id: string, values: Partial<SqliteRow>): SqliteRow {
+  return {
+    id,
+    session_id,
+    name: `Bash`,
+    input: `{"command":"ls"}`,
+    started_at: `2026-11-11T20:20:00.000Z`,
+    ended_at: `2026-11-11T20:20:01.000Z`,
+    duration_ms: 1000,
+    is_error: 0,
+    output: `ok`,
+    resumed_agent_id: null,
+    ...values,
+  }
+}
+
+function message(uuid: string, session_id: string, at: string): SqliteRow {
+  return { uuid, session_id, at, role: `assistant`, message_id: null, model: null, text: `Done.` }
+}
+
 /** A row of a table, by SQLite column name. */
 export type SqliteRow = Record<string, string | number | null>
 
@@ -135,6 +207,188 @@ export const SAMPLE_ROWS: Record<string, SqliteRow[]> = {
     run_id: null,
   }],
   meta: [{ key: `daily_budget_usd`, value: `200` }],
+  sessions: [
+    session(RUN_ID, { title: `Rebuild 3` }),
+    session(IMPLEMENTER, {
+      parent_id: RUN_ID,
+      is_subagent: 1,
+      agent_type: `implementer`,
+      description: `Build the views`,
+      spawn_tool_use_id: `toolu_01spawn`,
+      started_at: `2026-11-11T20:05:00.000Z`,
+      ended_at: `2026-11-11T20:45:00.000Z`,
+    }),
+    session(REVIEWER, {
+      parent_id: RUN_ID,
+      is_subagent: 1,
+      agent_type: `reviewer`,
+      started_at: `2026-11-11T20:50:00.000Z`,
+      ended_at: `2026-11-11T21:00:00.000Z`,
+    }),
+    session(INTERACTIVE, {
+      transcript_session: INTERACTIVE,
+      started_at: `2026-11-11T03:00:00.000Z`,
+      ended_at: `2026-11-11T03:30:00.000Z`,
+    }),
+  ],
+  messages: [
+    message(`01a1cc70-0000-7000-8000-0000000000a1`, RUN_ID, `2026-11-11T20:00:01.000Z`),
+    // 901.25 seconds later: a stall.
+    message(`01a1cc70-0000-7000-8000-0000000000a2`, RUN_ID, `2026-11-11T20:15:02.250Z`),
+    message(`01a1cc70-0000-7000-8000-0000000000a3`, INTERACTIVE, `2026-11-11T03:00:00.000Z`),
+    // 1200.5 seconds later: a stall whose length rounds on its half second.
+    {
+      ...message(`01a1cc70-0000-7000-8000-0000000000a4`, INTERACTIVE, `2026-11-11T03:20:00.500Z`),
+      role: `user`,
+      text: null,
+    },
+    message(`01a1cc70-0000-7000-8000-0000000000a5`, INTERACTIVE, `2026-11-11T03:20:30.000Z`),
+  ],
+  api_calls: [
+    apiCall(`msg_01first`, RUN_ID, `2026-11-11T20:00:02.000Z`, 120_000),
+    {
+      ...apiCall(`msg_01afterci`, RUN_ID, `2026-11-11T20:30:00.000Z`, 33_333),
+      model: `claude-sonnet-5`,
+    },
+    apiCall(`msg_01implementer`, IMPLEMENTER, `2026-11-11T20:10:00.000Z`, 50_001),
+    apiCall(`msg_01interactive`, INTERACTIVE, `2026-11-11T03:00:05.000Z`, 7),
+    apiCall(`msg_01unpriced`, INTERACTIVE, `2026-11-11T03:20:31.000Z`, null),
+  ],
+  tool_calls: [
+    // 61.65 seconds is stored as 61.6499...: SQLite's round() gives 61.6, not 61.7.
+    toolCall(`toolu_01ciwait`, RUN_ID, {
+      input: CI_WAIT_INPUT,
+      ended_at: `2026-11-11T20:21:01.650Z`,
+      duration_ms: 61_650,
+    }),
+    toolCall(`toolu_01agent`, RUN_ID, {
+      name: `Agent`,
+      input: `{"subagent_type":"implementer-xhigh","prompt":"Build it"}`,
+      output: ` \n\tAgent terminated early due to an API error: overloaded`,
+    }),
+    toolCall(`toolu_01resume`, RUN_ID, {
+      name: `SendMessage`,
+      input: `{"to":"a7f2c0de","message":"Check again"}`,
+      duration_ms: 500,
+      resumed_agent_id: `a7f2c0de`,
+    }),
+    toolCall(`toolu_01revert`, RUN_ID, {
+      input: `{"command":"git revert HEAD"}`,
+      started_at: `2026-11-11T20:40:00.000Z`,
+      duration_ms: 2000,
+      is_error: 1,
+    }),
+    // 1.25 seconds is exact in binary, so it rounds up to 1.3. The output holds a NUL, as 4 live
+    // outputs do; node:sqlite reads TEXT only up to it.
+    toolCall(`toolu_01escaped`, INTERACTIVE, {
+      input: ESCAPED_INPUT,
+      started_at: `2026-11-11T03:10:00.000Z`,
+      duration_ms: 1250,
+      output: `bin\0ary`,
+    }),
+    toolCall(`toolu_01repeat`, INTERACTIVE, {
+      input: ESCAPED_INPUT,
+      started_at: `2026-11-11T03:11:00.000Z`,
+      ended_at: null,
+      duration_ms: null,
+      is_error: null,
+      output: null,
+    }),
+    // No duration: the wait lasts until its session ends.
+    toolCall(`toolu_01watch`, IMPLEMENTER, {
+      input: `{"command":"gh run watch 42"}`,
+      started_at: `2026-11-11T20:44:59.123Z`,
+      ended_at: null,
+      duration_ms: null,
+    }),
+    toolCall(`toolu_01read`, IMPLEMENTER, {
+      name: `Read`,
+      input: `{"file_path":"/srv/code/views.sql"}`,
+      duration_ms: 30,
+    }),
+  ],
+  transcript_files: [{
+    path: `/srv/transcripts/${RUN_ID}.jsonl`,
+    session_id: RUN_ID,
+    offset: 642_306,
+    mtime_ms: 1794166108856.0,
+  }],
+  pr_stats: [
+    {
+      url: PR_URL,
+      repo: `spy4x/ringmaster-next`,
+      number: 23,
+      state: `MERGED`,
+      merged_at: `2026-11-11T21:30:00Z`,
+      additions: 54,
+      deletions: 3,
+      checked_at: `2026-11-11T21:31:00.000Z`,
+    },
+    {
+      url: `https://github.com/spy4x/seed/pull/870`,
+      repo: `spy4x/seed`,
+      number: 870,
+      state: `OPEN`,
+      merged_at: null,
+      additions: null,
+      deletions: null,
+      checked_at: `2026-11-11T21:31:00.000Z`,
+    },
+  ],
+  session_prs: [
+    {
+      session_id: RUN_ID,
+      url: PR_URL,
+      repo: `spy4x/ringmaster-next`,
+      number: 23,
+      at: `2026-11-11T20:59:00.000Z`,
+    },
+    { session_id: REVIEWER, url: PR_URL, repo: null, number: null, at: `2026-11-11T21:00:00.000Z` },
+    {
+      session_id: INTERACTIVE,
+      url: `https://github.com/spy4x/seed/pull/870`,
+      repo: `spy4x/seed`,
+      number: 870,
+      at: `2026-11-11T03:25:00.000Z`,
+    },
+  ],
+}
+
+/**
+ * Engine rows the views read beyond {@link SAMPLE_ROWS}: two finished queue items, one held by the
+ * other, and a step link, so `v_output` and `v_goal` count features, steps and dependencies.
+ */
+export const VIEW_ROWS: Record<string, SqliteRow[]> = {
+  queue: [
+    {
+      ...SAMPLE_ROWS.queue[0],
+      issue: `spy4x/ringmaster#49`,
+      status: `done`,
+      waits_on: null,
+      updated_at: `2026-11-11T10:00:00.000Z`,
+    },
+    {
+      ...SAMPLE_ROWS.queue[0],
+      issue: `spy4x/ringmaster#50`,
+      status: `done`,
+      waits_on: null,
+      updated_at: `2026-11-11T21:40:00.000Z`,
+    },
+  ],
+  issue_links: [
+    {
+      ...SAMPLE_ROWS.issue_links[0],
+      from_issue: `spy4x/ringmaster#49`,
+      to_issue: `spy4x/ringmaster#50`,
+      kind: `blocked_by`,
+    },
+    {
+      ...SAMPLE_ROWS.issue_links[0],
+      from_issue: `spy4x/ringmaster#50`,
+      to_issue: `spy4x/ringmaster#21`,
+      kind: `step_of`,
+    },
+  ],
 }
 
 /**
@@ -156,9 +410,9 @@ export function insertRow(db: DatabaseSync, table: string, row: SqliteRow): void
   ).run(...names.map((name) => row[name]))
 }
 
-/** Inserts every row of {@link SAMPLE_ROWS}. */
-export function insertSample(db: DatabaseSync): void {
-  for (const [table, rows] of Object.entries(SAMPLE_ROWS)) {
+/** Inserts every row of {@link SAMPLE_ROWS}, or of the given set. */
+export function insertSample(db: DatabaseSync, sample = SAMPLE_ROWS): void {
+  for (const [table, rows] of Object.entries(sample)) {
     for (const row of rows) insertRow(db, table, row)
   }
 }

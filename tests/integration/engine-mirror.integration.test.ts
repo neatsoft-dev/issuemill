@@ -7,6 +7,7 @@ import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { MIRROR_LOCK, mirrorEngine, type TableReport } from "@server/engine-mirror/mirror.ts"
 import { ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
+import { compareViews, ENGINE_TIME_ZONE, ENGINE_VIEWS } from "@server/engine-mirror/compare.ts"
 import {
   createOldEngine,
   insertRow,
@@ -14,16 +15,20 @@ import {
   OTHER_RUN_ID,
   RUN_ID,
   SAMPLE_ROWS,
+  VIEW_ROWS,
 } from "@server/engine-mirror/testing/old-engine.ts"
 import { applyMigrations } from "./migrations.ts"
 
 /**
- * The engine mirror (docs/engine-mirror.md) from a SQLite database of the old engine's shape into
- * a real Postgres with the engine migration applied. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and
+ * The engine mirror and the view comparison (docs/engine-mirror.md) from a SQLite database of the
+ * old engine's shape into a real Postgres with the engine migrations applied. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and
  * `DB_NAME` (recipe in docs/handoff.md); it fails when they are missing rather than skipping.
  */
 
-const ENGINE_MIGRATION = `2026_12_16_0004_engine_tables.sql`
+const ENGINE_MIGRATIONS = [
+  `2026_12_16_0004_engine_tables.sql`,
+  `2026_12_16_0005_engine_transcripts.sql`,
+]
 
 async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
   const settings = buildPostgresOptions(requireDbConnection())
@@ -37,7 +42,7 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
   })
   try {
     await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql, [ENGINE_MIGRATION])
+    await applyMigrations(sql, ENGINE_MIGRATIONS)
     await body(sql)
   } finally {
     await sql.end({ timeout: 5 })
@@ -102,6 +107,20 @@ Deno.test("the first pass copies every table with its values converted", async (
     expect(waiting.since).toEqual(new Date(`2026-11-10T19:29:27Z`))
     const [hold] = await sql`SELECT source_rowid, load FROM engine_load_holds`
     expect(hold).toEqual({ source_rowid: `1`, load: 16.04 })
+    const [escaped] =
+      await sql`SELECT input, output FROM engine_tool_calls WHERE id = 'toolu_01escaped'`
+    expect(escaped).toEqual({
+      input: SAMPLE_ROWS.tool_calls.find((row) => row.id === `toolu_01escaped`)!.input,
+      // node:sqlite reads TEXT up to its first NUL, so SQLite's own text functions and the mirror
+      // see the same value.
+      output: `bin`,
+    })
+    const [session] =
+      await sql`SELECT is_subagent, started_at FROM engine_sessions WHERE id = ${RUN_ID}`
+    expect(session).toEqual({
+      is_subagent: false,
+      started_at: new Date(`2026-11-11T20:00:00.000Z`),
+    })
     db.close()
   })
 })
@@ -321,6 +340,54 @@ Deno.test("25,000 events and a 1 MB value mirror in seconds, twice", async () =>
     expect(first.events.target).toBe(25_002)
     expect(changed(second)).toEqual([])
     expect(seconds).toBeLessThan(30)
+    db.close()
+  })
+})
+
+/** A database with every sample row, mirrored, with SQLite's days in the homelab's zone. */
+async function mirroredViews(sql: postgres.Sql): Promise<DatabaseSync> {
+  Deno.env.set(`TZ`, ENGINE_TIME_ZONE)
+  const db = createOldEngine()
+  insertSample(db)
+  insertSample(db, VIEW_ROWS)
+  await pass(db, sql)
+  return db
+}
+
+Deno.test("every view gives the same rows in SQLite and in Postgres", async () => {
+  await withSchema(async (sql) => {
+    const db = await mirroredViews(sql)
+    const result = await compareViews(db, sql)
+    expect(result.error).toBeUndefined()
+    expect(result.output.map((line) => line.view)).toEqual(ENGINE_VIEWS)
+    for (const line of result.output) {
+      expect({ view: line.view, onlySqlite: line.onlySqlite, onlyPostgres: line.onlyPostgres })
+        .toEqual({ view: line.view, onlySqlite: [], onlyPostgres: [] })
+      // A view with no rows would compare nothing.
+      expect([line.view, line.sqlite > 0]).toEqual([line.view, true])
+      expect(line.postgres).toBe(line.sqlite)
+    }
+    expect(result.success).toBe(true)
+    // The edges the fixtures hold, seen in Postgres: a day in UTC+7, and SQLite's rounding.
+    const days = await sql`SELECT day FROM v_daily_spend WHERE kind = 'headless'`
+    expect(days.map((row) => row.day)).toEqual([`2026-11-12`])
+    const [wait] = await sql`SELECT sec FROM v_slow_steps WHERE summary = 'Wait for CI'`
+    expect(wait.sec).toBe(61.6)
+    db.close()
+  })
+})
+
+Deno.test("the comparison reports a row that differs, from both sides", async () => {
+  await withSchema(async (sql) => {
+    const db = await mirroredViews(sql)
+    await sql`UPDATE engine_tool_calls SET duration_ms = 61700 WHERE id = 'toolu_01ciwait'`
+    const result = await compareViews(db, sql)
+    expect(result.success).toBe(false)
+    const slow = result.output.find((line) => line.view === `v_slow_steps`)!
+    expect(slow.onlySqlite.map((row) => row.sec)).toEqual([61.6])
+    expect(slow.onlyPostgres.map((row) => row.sec)).toEqual([61.7])
+    const untouched = result.output.find((line) => line.view === `v_stalls`)!
+    expect(untouched.onlySqlite).toEqual([])
     db.close()
   })
 })

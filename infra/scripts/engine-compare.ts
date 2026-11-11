@@ -1,0 +1,42 @@
+/**
+ * `deno task engine:compare`: runs every dashboard view on the old engine's SQLite file,
+ * `ENGINE_SQLITE_PATH` (opened read-only), and on the Postgres the `DB_*` variables name, and
+ * prints one JSON line per view with the rows only one side has (docs/engine-mirror.md). Exits
+ * with 1 when any view differs or a query fails.
+ *
+ * @module
+ */
+import { createSqlFromEnv } from "@spy4x/server/db"
+import { type EnvReader, exitProcess, processEnv, writeStderr } from "@spy4x/platform/server/process"
+import { compareViews, ENGINE_TIME_ZONE } from "../../libs/server/engine-mirror/compare.ts"
+import { postgresEnv } from "../../apps/api/services/db-direct.ts"
+import { engineSqlitePath, openEngineSqlite } from "./engine-mirror.ts"
+
+/** One comparison; answers the exit code. */
+export async function main(env: EnvReader = processEnv): Promise<number> {
+  // SQLite's date(x, 'localtime') reads the process's zone: the homelab's, as the views assume.
+  Deno.env.set(`TZ`, ENGINE_TIME_ZONE)
+  const sql = createSqlFromEnv(postgresEnv(env))
+  if (!sql) {
+    writeStderr(`Missing environment variable: DB_HOST\n`)
+    return 1
+  }
+  let source: ReturnType<typeof openEngineSqlite> | undefined
+  try {
+    source = openEngineSqlite(engineSqlitePath(env))
+    const result = await compareViews(source, sql)
+    for (const line of result.output) console.log(JSON.stringify({ msg: `engine-compare`, ...line }))
+    if (result.error) {
+      writeStderr(`${JSON.stringify({ msg: `engine-compare failed`, error: result.error })}\n`)
+    }
+    return result.success ? 0 : 1
+  } catch (error) {
+    writeStderr(`${JSON.stringify({ msg: `engine-compare failed`, error: String(error) })}\n`)
+    return 1
+  } finally {
+    source?.close()
+    await sql.end({ timeout: 5 })
+  }
+}
+
+if (import.meta.main) exitProcess(await main())

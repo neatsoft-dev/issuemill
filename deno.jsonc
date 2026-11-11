@@ -154,6 +154,10 @@
       "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N=$DB_HOST:$DB_PORT -R=$ENGINE_SQLITE_PATH ./infra/scripts/engine-mirror.ts",
       "description": "Copies the old engine's SQLite tables into the engine_ tables, once (docs/engine-mirror.md)"
     },
+    "engine:compare": {
+      "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N=$DB_HOST:$DB_PORT -R=$ENGINE_SQLITE_PATH ./infra/scripts/engine-compare.ts",
+      "description": "Runs every dashboard view on the old SQLite file and on Postgres and prints the rows that differ (docs/engine-mirror.md)"
+    },
     "db:reset": {
       "command": "deno run -N -E -R=./infra/envs --allow-run=deno ./infra/scripts/db-reset.ts",
       "description": "Drops, migrates and seeds a development database (ENV=dev only)"

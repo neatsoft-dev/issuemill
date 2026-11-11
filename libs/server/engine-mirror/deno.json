@@ -1,6 +1,6 @@
 {
   "tasks": {
-    "check": "deno check columns.ts tables.ts read-snapshot.ts write-table.ts mirror.ts",
-    "test": "deno test columns.test.ts read-snapshot.test.ts"
+    "check": "deno check columns.ts tables.ts read-snapshot.ts write-table.ts mirror.ts compare.ts",
+    "test": "deno test columns.test.ts read-snapshot.test.ts compare.test.ts"
   }
 }

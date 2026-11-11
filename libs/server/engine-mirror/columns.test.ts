@@ -92,3 +92,18 @@ Deno.test("NULL passes only where the column allows it", () => {
   expect(accepts(ColumnKind.Text, null)).toBe(false)
   expect(mapValue(ColumnKind.Boolean, null)).toBe(null)
 })
+
+Deno.test("JSON kept as text stays byte for byte, escaped backslashes and whole pairs included", () => {
+  for (const text of [`{ "a" : 1 }`, `{"command":"printf '\\\\u0000'"}`, `["\\ud83d\\ude00"]`]) {
+    expect(accepts(ColumnKind.JsonText, text)).toBe(true)
+    expect(mapValue(ColumnKind.JsonText, text)).toBe(text)
+  }
+  expect(accepts(ColumnKind.JsonText, `{"a":`)).toBe(false)
+})
+
+Deno.test("JSON kept as text loses only what Postgres cannot read: a NUL or half a surrogate pair", () => {
+  expect(mapValue(ColumnKind.JsonText, `{ "a\\u0000": "b\\u0000c" }`)).toBe(
+    `{"a\uFFFD":"b\uFFFDc"}`,
+  )
+  expect(mapValue(ColumnKind.JsonText, `["\\ud83d", "\\ude00x"]`)).toBe(`["\uFFFD","\uFFFDx"]`)
+})
