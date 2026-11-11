@@ -4,31 +4,23 @@ import { readingMinutes } from "@spy4x/platform/universal/text"
 import { API_DOCS_PATH } from "./api-docs.ts"
 import { REPOSITORY_URL, SITE_NAME } from "./brand.ts"
 import { CHANGELOG } from "./changelog.ts"
-import apiErrors from "../../docs/api-errors.md" with { type: "text" }
-import backups from "../../docs/backups.md" with { type: "text" }
-import certificates from "../../docs/certificates.md" with { type: "text" }
-import deploy from "../../docs/deploy.md" with { type: "text" }
-import operatorAccess from "../../docs/operator-access.md" with { type: "text" }
-import releases from "../../docs/releases.md" with { type: "text" }
-import restore from "../../docs/restore.md" with { type: "text" }
-import securityHeaders from "../../docs/security-headers.md" with { type: "text" }
-import settings from "../../docs/settings.md" with { type: "text" }
-import startWithRingmaster from "../../docs/start-with-ringmaster.md" with { type: "text" }
+import { DOCS_SITE_ORIGIN, PUBLISHED_DOCS } from "./docs-list.ts"
+
+export { DOCS_SITE_ORIGIN, PUBLISHED_DOCS }
 
 /** The docs' index. */
 export const DOCS_PATH = `/docs`
 
-/**
- * The address of the website the docs' own pointer lines name (`docs/*.md`, the README). The
- * guides came from Seed unchanged, and Seed's website publishes them too; this website drops the
- * line from the page it draws.
- */
-export const DOCS_SITE_ORIGIN = `https://seedsaas.com`
-
-/** One published guide: its file under `docs/` without `.md`, and its line on the index. */
+/** One published guide: its file, its address and its line on the index. */
 export interface PublishedDoc {
+  /** The file from the repository's root: `docs/deploy.md`, or `docs/<product>/install.md`. */
+  file: string
+  /** Its address under `/docs/`. */
   slug: string
+  /** Its line on the index. */
   summary: string
+  /** Its Markdown, imported `with { type: "text" }`. */
+  text: string
   /**
    * Written for this website alone, so Seed's website has no copy to point at. Such a file has no
    * pointer line until this website has a public address of its own.
@@ -36,63 +28,10 @@ export interface PublishedDoc {
   own?: true
 }
 
-/**
- * The guides the website publishes at `/docs/<slug>`: how to start, and the ones on running your
- * own copy of Ringmaster. Every other file under `docs/` stays in the repository only: the guides
- * on building with Seed, the handoff, the design and product documents and the decisions. A file
- * listed here needs its import below, its line in `.dockerignore` and `infra/deploy/include.txt`,
- * and the pointer line at its top unless it is `own` (`docs-site.test.ts` checks all four).
- */
-export const PUBLISHED_DOCS: readonly { title: string; docs: readonly PublishedDoc[] }[] = [
-  {
-    title: `Start`,
-    docs: [
-      {
-        slug: `start-with-ringmaster`,
-        summary: `What you can do today, while sign-ups are closed.`,
-        own: true,
-      },
-    ],
-  },
-  {
-    title: `Self-host`,
-    docs: [
-      { slug: `deploy`, summary: `From a fresh server to a healthy deployment with HTTPS.` },
-      { slug: `certificates`, summary: `How each host gets its certificate, and retrying one.` },
-      {
-        slug: `operator-access`,
-        summary: `The first administrator, roles, and opening Grafana.`,
-      },
-      { slug: `releases`, summary: `A version tag publishes the images to Docker Hub.` },
-      { slug: `backups`, summary: `Turn on the daily backup, and rehearse it.` },
-      { slug: `restore`, summary: `Bring back the database, the files and the push keys.` },
-    ],
-  },
-  {
-    title: `Reference`,
-    docs: [
-      { slug: `settings`, summary: `Every variable of the env file.` },
-      { slug: `api-errors`, summary: `The one error body every failed API answer has.` },
-      {
-        slug: `security-headers`,
-        summary: `The headers every answer of the API, SPA and MPA sends.`,
-      },
-    ],
-  },
-]
-
-/** Each published guide's Markdown, by slug. */
-const SOURCES: Readonly<Record<string, string>> = {
-  "api-errors": apiErrors,
-  backups,
-  certificates,
-  deploy,
-  "operator-access": operatorAccess,
-  releases,
-  restore,
-  "security-headers": securityHeaders,
-  settings,
-  "start-with-ringmaster": startWithRingmaster,
+/** One group of the docs' index and side list, such as `Get started`. */
+export interface PublishedDocGroup {
+  title: string
+  docs: readonly PublishedDoc[]
 }
 
 /** One published guide, ready to draw. */
@@ -100,7 +39,7 @@ export interface SiteDoc {
   slug: string
   /** The file's `#` heading. */
   title: string
-  /** The group it is listed under, such as `Start` or `Self-host`. */
+  /** The group it is listed under: `Get started`, `Guides`, `Concepts` or `Reference`. */
   group: string
   /** Its line on the index. */
   summary: string
@@ -121,17 +60,16 @@ export interface SiteDoc {
  * guide of this website alone (`PublishedDoc.own`), which has none.
  */
 export function pointerLine(slug: string): string | undefined {
-  if (PUBLISHED_DOCS.some((group) => group.docs.some((doc) => doc.slug === slug && doc.own))) {
-    return undefined
-  }
+  if (PUBLISHED_GUIDES.some((doc) => doc.slug === slug && doc.own)) return undefined
   const url = `${DOCS_SITE_ORIGIN}${DOCS_PATH}/${slug}`
   return `> Also on the website: [${url.replace(`https://`, ``)}](${url}).`
 }
 
+/** Every published guide, in reading order. */
+export const PUBLISHED_GUIDES: readonly PublishedDoc[] = PUBLISHED_DOCS.flatMap(({ docs }) => docs)
+
 /** Every published slug, in reading order. */
-export const DOC_SLUGS: readonly string[] = PUBLISHED_DOCS.flatMap((group) =>
-  group.docs.map(({ slug }) => slug)
-)
+export const DOC_SLUGS: readonly string[] = PUBLISHED_GUIDES.map(({ slug }) => slug)
 
 const PUBLISHED = new Set(DOC_SLUGS)
 
@@ -148,32 +86,37 @@ const EXTERNAL_MARK =
   `<span aria-hidden="true" data-doc-external=""> ↗</span><span class="sr-only"> (on GitHub)</span>`
 
 /**
- * `html` with each link of the guide `docs/<slug>.md` pointed at its place on the website: a
- * published guide at `localize("/docs/<slug>")`, the API reference at its page, an anchor in the
- * page as it is, a root-absolute address such as `/blog` at that page of the website in the page's
- * language, and any other file of the repository at that file on GitHub at `main`, marked as
- * leaving the site. Links to other sites are left alone.
+ * `html` with each link of the published guide `self` pointed at its place on the website. A
+ * relative link resolves against the folder of `self`'s file (`docs/` without `self`); a link to
+ * a file of `groups` goes to `localize("/docs/<slug>")`, the API reference to its page, an anchor
+ * in the page stays, a root-absolute address such as `/blog` goes to that page of the website in the
+ * page's language, and any other file of the repository goes to that file on GitHub at `main`,
+ * marked as leaving the site. Links to other sites are left alone.
  */
 export function rewriteDocLinks(
   html: string,
   localize: (path: string) => string,
   self?: string,
+  groups: readonly PublishedDocGroup[] = PUBLISHED_DOCS,
 ): string {
+  const guides = groups.flatMap(({ docs }) => docs)
+  const own = guides.find(({ slug }) => slug === self)
+  const base = new URL(own?.file ?? `docs/`, `https://repo.invalid/`)
   return html.replace(
     /<a href="([^"]*)"([^>]*)>([\s\S]*?)<\/a>/g,
     (link, href: string, rest, text) => {
       if (href.startsWith(`#`)) {
-        return self === undefined ? link : `<a href="${siteAnchor(self, href)}"${rest}>${text}</a>`
+        return own === undefined ? link : `<a href="${siteAnchor(own, href)}"${rest}>${text}</a>`
       }
       if (ELSEWHERE.test(href)) return link
-      const target = new URL(href.replaceAll(`&amp;`, `&`), `https://repo.invalid/docs/`)
-      const path = decodeURIComponent(target.pathname)
-      const doc = /^\/docs\/([^/]+)\.md$/.exec(path)?.[1]
-      if (doc !== undefined && isPublishedDoc(doc)) {
+      const target = new URL(href.replaceAll(`&amp;`, `&`), base)
+      const path = decodeURIComponent(target.pathname).slice(1)
+      const doc = guides.find(({ file }) => file === path)
+      if (doc !== undefined) {
         const hash = siteAnchor(doc, target.hash)
-        return `<a href="${localize(`${DOCS_PATH}/${doc}`)}${hash}"${rest}>${text}</a>`
+        return `<a href="${localize(`${DOCS_PATH}/${doc.slug}`)}${hash}"${rest}>${text}</a>`
       }
-      if (path === `/docs/token-api.md`) {
+      if (path === `docs/token-api.md`) {
         return `<a href="${localize(API_DOCS_PATH)}${target.hash}"${rest}>${text}</a>`
       }
       if (href.startsWith(`/`)) {
@@ -201,15 +144,15 @@ function docBody(source: string): string {
 const HEADINGS = new Map<string, MarkdownHeading[]>()
 
 /**
- * `hash` (`#…` or empty) pointed at its heading in the published guide `slug`. The guides are
+ * `hash` (`#…` or empty) pointed at its heading in the published guide `doc`. The guides are
  * written for GitHub, whose anchors drop a `/` that the website's ids turn into a hyphen, so an
  * anchor that names no id here but matches a heading the GitHub way becomes that heading's id.
  */
-function siteAnchor(slug: string, hash: string): string {
+function siteAnchor(doc: PublishedDoc, hash: string): string {
   const anchor = decodeURIComponent(hash.slice(1))
   if (anchor === ``) return hash
-  let headings = HEADINGS.get(slug)
-  if (!headings) HEADINGS.set(slug, headings = renderMarkdown(docBody(SOURCES[slug])).headings)
+  let headings = HEADINGS.get(doc.file)
+  if (!headings) HEADINGS.set(doc.file, headings = renderMarkdown(docBody(doc.text)).headings)
   if (headings.some(({ id }) => id === anchor)) return hash
   const heading = headings.find(({ text }) => githubAnchor(text) === anchor)
   return heading ? `#${heading.id}` : hash
@@ -239,24 +182,23 @@ export function readDoc(slug: string, localize: (path: string) => string): SiteD
   const key = `${localize(``)}:${slug}`
   const cached = CACHE.get(key)
   if (cached) return cached
-  const source = SOURCES[slug]
   const group = PUBLISHED_DOCS.find((entry) => entry.docs.some((doc) => doc.slug === slug))!
-  const title = /^# (.+)$/m.exec(source)?.[1].trim() ?? slug
-  const body = docBody(source)
+  const { file, summary, text } = group.docs.find((entry) => entry.slug === slug)!
+  const title = /^# (.+)$/m.exec(text)?.[1].trim() ?? slug
+  const body = docBody(text)
   const { html, headings } = renderMarkdown(body)
-  const path = `docs/${slug}.md`
   const doc: SiteDoc = {
     slug,
     title,
     group: group.title,
-    summary: group.docs.find((entry) => entry.slug === slug)!.summary,
+    summary,
     description: firstSentence(body) ??
       `${title}: how it works in ${SITE_NAME}, and how to set it up.`,
     html: rewriteDocLinks(html, localize, slug),
     headings,
     minutes: readingMinutes(body),
-    source: path,
-    updated: CHANGELOG.docs[path],
+    source: file,
+    updated: CHANGELOG.docs[file],
   }
   CACHE.set(key, doc)
   return doc

@@ -6,8 +6,7 @@ to this repo. Every doc is listed in [docs/README.md](docs/README.md).
 ## This repository
 
 Ringmaster rebuilt on Seed: a realtime panel over the owner's agent runs on this machine. Only the
-owner will sign in (closing sign-up is
-[ringmaster#64](https://github.com/spy4x/ringmaster/issues/64)). The old instance in [spy4x/ringmaster](https://github.com/spy4x/ringmaster) keeps
+owner signs in: sign-up is closed by `SIGN_UP=invite` ([docs/homelab.md](docs/homelab.md#the-operator)). The old instance in [spy4x/ringmaster](https://github.com/spy4x/ringmaster) keeps
 running until the handover.
 
 It is a product built on Seed. `.seed/commit` records the last Seed commit it took, and

@@ -6,9 +6,12 @@ apps/mpa/admin-modules.test.ts
 apps/mpa/admin-modules.ts
 apps/mpa/admin-video.ts
 apps/mpa/brand.ts
+apps/mpa/catalog.test.ts
+apps/mpa/catalog.ts
 apps/mpa/changelog-overrides.ts
 apps/mpa/components/admin-video.tsx
 apps/mpa/components/architecture-diagram.tsx
+apps/mpa/components/catalog.tsx
 apps/mpa/components/compare-alternatives.tsx
 apps/mpa/components/cta-band.tsx
 apps/mpa/components/feature-loop.tsx
@@ -22,6 +25,7 @@ apps/mpa/components/proof-strip.tsx
 apps/mpa/components/section-intro.tsx
 apps/mpa/components/shot-viewer.tsx
 apps/mpa/components/shot.tsx
+apps/mpa/docs-list.ts
 apps/mpa/feature-pages.test.ts
 apps/mpa/feature-posts.test.ts
 apps/mpa/features-data.tsx
@@ -35,13 +39,16 @@ apps/mpa/loops.ts
 apps/mpa/media
 apps/mpa/repo-facts.test.ts
 apps/mpa/repo-facts.ts
+apps/mpa/routes/[[lang]]/[category]
 apps/mpa/routes/[[lang]]/admin.tsx
+apps/mpa/routes/[[lang]]/catalog
 apps/mpa/routes/[[lang]]/compare.tsx
 apps/mpa/routes/[[lang]]/features
 apps/mpa/routes/[[lang]]/features.tsx
 apps/mpa/routes/[[lang]]/pricing.tsx
 apps/mpa/routes/[[lang]]/privacy.tsx
 apps/mpa/routes/[[lang]]/terms.tsx
+apps/mpa/routes/catalog
 apps/mpa/routes/features
 apps/mpa/routes/index.tsx
 apps/mpa/routes/mvp.ts
@@ -53,6 +60,7 @@ apps/mpa/screenshots/blog-og.ts
 apps/mpa/screenshots/capture.ts
 apps/mpa/screenshots/loops.ts
 apps/mpa/site.test.ts
+apps/mpa/static/catalog-no-photo.svg
 apps/mpa/static/favicon.svg
 apps/mpa/static/og/admin.png
 apps/mpa/static/shots

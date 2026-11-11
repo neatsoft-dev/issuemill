@@ -12,6 +12,7 @@ import {
   firstSentence,
   isPublishedDoc,
   pointerLine,
+  PUBLISHED_GUIDES,
   readDoc,
   rewriteDocLinks,
 } from "./docs-site.ts"
@@ -62,6 +63,42 @@ describe(`rewriteDocLinks`, () => {
       .toBe(`<p><a href="/docs/security-headers#the-spa-s-policy">x</a></p>`)
   })
 
+  it(`resolves the links of a guide in a subfolder of docs/ against that folder`, () => {
+    const guide = (file: string, slug: string, text = `# ${slug}\n`) => ({
+      file,
+      slug,
+      summary: slug,
+      text,
+    })
+    const groups = [{
+      title: `Guides`,
+      docs: [
+        guide(`docs/product/install.md`, `install`),
+        guide(`docs/product/backups.md`, `backups`, `# Backups\n\n## Daily runs\n`),
+        guide(`docs/deploy.md`, `deploy`),
+      ],
+    }]
+    const html = [
+      `backups.md#daily-runs`,
+      `./backups.md`,
+      `../deploy.md`,
+      `../handoff.md`,
+      `../token-api.md`,
+    ]
+      .map((href) => `<a href="${href}">x</a>`).join(``)
+
+    const links = [...rewriteDocLinks(html, german, `install`, groups).matchAll(/href="([^"]*)"/g)]
+      .map((match) => match[1])
+
+    expect(links).toEqual([
+      `/de/docs/backups#daily-runs`,
+      `/de/docs/backups`,
+      `/de/docs/deploy`,
+      `${REPOSITORY_URL}/blob/main/docs/handoff.md`,
+      `/de/docs/api`,
+    ])
+  })
+
   it(`leaves an anchor in the page and a link to another site as they are`, () => {
     expect(rewrite(`#limits`)).toBe(`<p><a href="#limits">x</a></p>`)
     expect(rewrite(`https://stripe.com/docs`)).toBe(
@@ -104,11 +141,12 @@ describe(`the published guides`, () => {
     }
   })
 
-  it(`starts every guide from Seed with its pointer to the website, and this website's own with none`, async () => {
-    for (const slug of DOC_SLUGS) {
-      const source = await Deno.readTextFile(`${ROOT}docs/${slug}.md`)
+  it(`imports every published guide from the file it names, each from Seed starting with its pointer to the website and this website's own with none`, async () => {
+    for (const { file, slug, text } of PUBLISHED_GUIDES) {
+      const source = await Deno.readTextFile(`${ROOT}${file}`)
       const pointer = pointerLine(slug)
-      expect(source.split(`\n`).slice(0, 3), slug).toEqual([
+      expect(text === source, file).toBe(true)
+      expect(source.split(`\n`).slice(0, 3), file).toEqual([
         expect.stringMatching(/^# /),
         ``,
         pointer ?? expect.not.stringMatching(/^> Also on the website/),

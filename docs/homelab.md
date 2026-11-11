@@ -91,7 +91,8 @@ cd /home/spy4x/apps/ringmaster-next &&
   deno task compose exec worker deno task operator:create <address>
 ```
 
-Sign-up is not closed yet: Seed has no switch that closes it and keeps the SPA
-([spy4x/seed#704](https://github.com/spy4x/seed/issues/704)). Until then, two things keep strangers
-out: Pangolin's sign-in in front of both hosts (true only while the proxy stays on loopback), and
-no mail server, so no sign-up code is ever mailed.
+Sign-up is closed: `.env.prod` sets `SIGN_UP=invite`, so the API makes no account without an
+invitation and guest accounts are off ([Who may sign up](deploy.md#who-may-sign-up)). The command
+above still makes the owner's account, since it writes to the database and never asks the API. The
+SPA's screens for signing up with an invitation are
+[spy4x/seed#913](https://github.com/spy4x/seed/issues/913).
