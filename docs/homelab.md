@@ -118,3 +118,37 @@ invitation and guest accounts are off ([Who may sign up](deploy.md#who-may-sign-
 above still makes the owner's account, since it writes to the database and never asks the API. The
 SPA's screens for signing up with an invitation are
 [spy4x/seed#913](https://github.com/spy4x/seed/issues/913).
+
+## The engine mirror
+
+A systemd user timer copies the old engine's data into this instance's Postgres every 5 minutes
+([engine-mirror.md](engine-mirror.md)). Its units are in `infra/systemd/`, and the deploy copies
+them here with the rest of the files.
+
+Install or refresh it after a deploy that brings or changes the units. Each command is safe to run
+again:
+
+```sh
+cd /home/spy4x/apps/ringmaster-next
+systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-mirror.service"
+systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-mirror.timer"
+systemctl --user daemon-reload
+systemctl --user enable --now ringmaster-next-engine-mirror.timer
+```
+
+Run one pass now and read its report:
+
+```sh
+systemctl --user start ringmaster-next-engine-mirror.service
+journalctl --user -u ringmaster-next-engine-mirror.service -n 20 --no-pager
+```
+
+Check that the timer is scheduled and the last pass succeeded:
+
+```sh
+systemctl --user list-timers ringmaster-next-engine-mirror.timer
+systemctl --user status ringmaster-next-engine-mirror.service --no-pager
+```
+
+To stop it, `systemctl --user disable --now ringmaster-next-engine-mirror.timer`. The old engine
+and its file are untouched either way.

@@ -30,6 +30,7 @@
     "./libs/server/contact-links",
     "./libs/server/catalog",
     "./libs/server/imports",
+    "./libs/server/engine-mirror",
     "./libs/server/notes",
     "./libs/server/tags",
     "./libs/server/notifications",
@@ -148,6 +149,10 @@
     "db:migrate": {
       "command": "deno run -N=$DB_HOST:$DB_PORT -E -R=./libs/server/db/migrations ./infra/scripts/db-migrate.ts",
       "description": "Applies the SQL migrations in libs/server/db/migrations"
+    },
+    "engine:mirror": {
+      "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N=$DB_HOST:$DB_PORT -R=$ENGINE_SQLITE_PATH ./infra/scripts/engine-mirror.ts",
+      "description": "Copies the old engine's SQLite tables into the engine_ tables, once (docs/engine-mirror.md)"
     },
     "db:reset": {
       "command": "deno run -N -E -R=./infra/envs --allow-run=deno ./infra/scripts/db-reset.ts",
@@ -384,6 +389,7 @@
     "@server/contact-links/": "./libs/server/contact-links/",
     "@server/catalog/": "./libs/server/catalog/",
     "@server/imports/": "./libs/server/imports/",
+    "@server/engine-mirror/": "./libs/server/engine-mirror/",
     "@server/notes/": "./libs/server/notes/",
     "@server/tags/": "./libs/server/tags/",
     "@server/notifications/": "./libs/server/notifications/",

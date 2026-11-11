@@ -1,0 +1,326 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import postgres from "postgres"
+import type { DatabaseSync } from "node:sqlite"
+import { buildPostgresOptions } from "@spy4x/server/db/postgres"
+import { requireDbConnection } from "@spy4x/server/db/testing"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { MIRROR_LOCK, mirrorEngine, type TableReport } from "@server/engine-mirror/mirror.ts"
+import { ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
+import {
+  createOldEngine,
+  insertRow,
+  insertSample,
+  OTHER_RUN_ID,
+  RUN_ID,
+  SAMPLE_ROWS,
+} from "@server/engine-mirror/testing/old-engine.ts"
+import { applyMigrations } from "./migrations.ts"
+
+/**
+ * The engine mirror (docs/engine-mirror.md) from a SQLite database of the old engine's shape into
+ * a real Postgres with the engine migration applied. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and
+ * `DB_NAME` (recipe in docs/handoff.md); it fails when they are missing rather than skipping.
+ */
+
+const ENGINE_MIGRATION = `2026_12_16_0004_engine_tables.sql`
+
+async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
+  const settings = buildPostgresOptions(requireDbConnection())
+  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
+  const schema = `engine_mirror_test_${uuidV7().replaceAll(`-`, ``)}`
+  const sql = postgres({
+    ...settings,
+    max: 4,
+    connection: { options: `-c search_path=${schema}` },
+    onnotice: () => {},
+  })
+  try {
+    await admin`CREATE SCHEMA ${admin(schema)}`
+    await applyMigrations(sql, [ENGINE_MIGRATION])
+    await body(sql)
+  } finally {
+    await sql.end({ timeout: 5 })
+    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
+    await admin.end({ timeout: 5 })
+  }
+}
+
+/** Runs a pass that must succeed and answers its report by table. */
+async function pass(db: DatabaseSync, sql: postgres.Sql): Promise<Record<string, TableReport>> {
+  const result = await mirrorEngine(db, sql)
+  if (!result.success) throw new Error(`the pass failed: ${result.error}`)
+  return Object.fromEntries(result.output.map((line) => [line.table, line]))
+}
+
+/** Every engine table's rows with each row's `xmin`, the transaction that last wrote it. */
+async function contents(sql: postgres.Sql): Promise<Record<string, unknown[]>> {
+  const all: Record<string, unknown[]> = {}
+  for (const spec of ENGINE_TABLES) {
+    const order = spec.key.map((name) => `"${name}"`).join(`, `)
+    all[spec.target] = await sql.unsafe(
+      `SELECT xmin::text AS xmin, * FROM "${spec.target}" ORDER BY ${order}`,
+    )
+  }
+  return all
+}
+
+const changed = (report: Record<string, TableReport>) =>
+  Object.values(report).filter((line) => line.inserted || line.updated || line.deleted)
+
+Deno.test("the first pass copies every table with its values converted", async () => {
+  await withSchema(async (sql) => {
+    const db = createOldEngine()
+    insertSample(db)
+    const report = await pass(db, sql)
+
+    for (const [table, rows] of Object.entries(SAMPLE_ROWS)) {
+      expect(report[table]).toEqual({
+        table,
+        source: rows.length,
+        target: rows.length,
+        inserted: rows.length,
+        updated: 0,
+        deleted: 0,
+      })
+    }
+    const [run] = await sql`SELECT * FROM engine_runs`
+    expect(run).toMatchObject({
+      id: RUN_ID,
+      budget_micros: `19990000`,
+      allow: [`Bash(gh issue view *)`],
+      result: { status: `done`, summary: `ok` },
+      started_at: new Date(`2026-11-11T20:52:52.552Z`),
+      ended_at: null,
+      events_offset: `74738`,
+    })
+    const [queue] = await sql`SELECT exclusive, waits_on, merges FROM engine_queue`
+    expect(queue).toEqual({ exclusive: true, waits_on: [`spy4x/ringmaster#61`], merges: null })
+    const [link] = await sql`SELECT open FROM engine_issue_links`
+    expect(link.open).toBe(null)
+    const [waiting] = await sql`SELECT since FROM engine_waiting`
+    expect(waiting.since).toEqual(new Date(`2026-11-10T19:29:27Z`))
+    const [hold] = await sql`SELECT source_rowid, load FROM engine_load_holds`
+    expect(hold).toEqual({ source_rowid: `1`, load: 16.04 })
+    db.close()
+  })
+})
+
+Deno.test("a second pass right after the first changes nothing and rewrites no row", async () => {
+  await withSchema(async (sql) => {
+    const db = createOldEngine()
+    insertSample(db)
+    await pass(db, sql)
+    const before = await contents(sql)
+
+    const report = await pass(db, sql)
+    expect(changed(report)).toEqual([])
+    expect(await contents(sql)).toEqual(before)
+    db.close()
+  })
+})
+
+Deno.test("an update and a delete in SQLite reach Postgres, and nothing else moves", async () => {
+  await withSchema(async (sql) => {
+    const db = createOldEngine()
+    insertSample(db)
+    await pass(db, sql)
+
+    db.exec(`UPDATE runs SET status = 'done', ended_at = '2026-11-11T21:00:00.000Z'`)
+    db.exec(`DELETE FROM queue`)
+    insertRow(db, `meta`, { key: `planned_at`, value: `2026-11-11T20:50:47.819Z` })
+    const report = await pass(db, sql)
+
+    expect(
+      changed(report).map(({ table, inserted, updated, deleted }) => ({
+        table,
+        inserted,
+        updated,
+        deleted,
+      })),
+    ).toEqual([
+      { table: `runs`, inserted: 0, updated: 1, deleted: 0 },
+      { table: `queue`, inserted: 0, updated: 0, deleted: 1 },
+      { table: `meta`, inserted: 1, updated: 0, deleted: 0 },
+    ])
+    const [run] = await sql`SELECT status, ended_at FROM engine_runs`
+    expect(run).toEqual({ status: `done`, ended_at: new Date(`2026-11-11T21:00:00.000Z`) })
+    expect(report.queue.target).toBe(0)
+    db.close()
+  })
+})
+
+Deno.test("events follow their SQLite rowids, even when the rows are renumbered", async () => {
+  await withSchema(async (sql) => {
+    const db = createOldEngine()
+    for (const detail of [`one`, `two`, `three`]) {
+      insertRow(db, `events`, {
+        run_id: RUN_ID,
+        at: `2026-11-11T20:55:57.115Z`,
+        kind: `tool`,
+        detail,
+      })
+    }
+    const mirrored = async () =>
+      (await sql`SELECT source_rowid, detail FROM engine_events ORDER BY source_rowid`)
+        .map((row) => ({ ...row }))
+    // A deleted first row leaves a gap: the others keep rowids 2 and 3.
+    db.exec(`DELETE FROM events WHERE detail = 'one'`)
+    await pass(db, sql)
+    expect(await mirrored()).toEqual([
+      { source_rowid: `2`, detail: `two` },
+      { source_rowid: `3`, detail: `three` },
+    ])
+    // Renumbers the two left as VACUUM may: an emptied table hands out rowids from 1 again. (Deno's
+    // SQLite refuses VACUUM itself, which attaches a database.)
+    db.exec(
+      `CREATE TEMP TABLE kept AS SELECT run_id, at, kind, detail FROM events`,
+    )
+    db.exec(`DELETE FROM events`)
+    db.exec(`INSERT INTO events SELECT * FROM kept ORDER BY detail`)
+    const sqliteRows = db.prepare(`SELECT rowid AS source_rowid, detail FROM events ORDER BY rowid`)
+      .all().map((row) => ({ source_rowid: String(row.source_rowid), detail: row.detail }))
+
+    await pass(db, sql)
+    expect(await mirrored()).toEqual(sqliteRows)
+    expect(sqliteRows).toEqual([
+      { source_rowid: `1`, detail: `three` },
+      { source_rowid: `2`, detail: `two` },
+    ])
+    db.close()
+  })
+})
+
+Deno.test("a row that does not validate fails the pass and leaves Postgres as it was", async () => {
+  await withSchema(async (sql) => {
+    const db = createOldEngine()
+    insertSample(db)
+    await pass(db, sql)
+    const before = await contents(sql)
+
+    db.exec(`UPDATE runs SET status = 'done'`)
+    db.exec(`UPDATE lessons SET at = '2026-02-30T00:00:00.000Z'`)
+    const result = await mirrorEngine(db, sql)
+    expect(result.success).toBe(false)
+    expect(result.error).toContain(`lessons row id="01a1cc63-6434-74be-9626-93239735c2a6"`)
+    expect(await contents(sql)).toEqual(before)
+    db.close()
+  })
+})
+
+Deno.test("a row Postgres refuses rolls back every table the pass had written", async () => {
+  await withSchema(async (sql) => {
+    const db = createOldEngine()
+    insertSample(db)
+    await pass(db, sql)
+    const before = await contents(sql)
+
+    // Written before `asks`, so the rollback has something to undo.
+    db.exec(`UPDATE runs SET status = 'done'`)
+    // Too long for the unique index on asks: random letters, so compression cannot shrink it.
+    let seed = 7
+    const question = Array.from({ length: 9000 }, () => {
+      seed = (seed * 1103515245 + 12345) % 2 ** 31
+      return String.fromCharCode(97 + (seed % 26))
+    }).join(``)
+    db.prepare(`UPDATE asks SET question = ?`).run(question)
+    const result = await mirrorEngine(db, sql)
+    expect(result.success).toBe(false)
+    expect(result.error).toContain(`index row`)
+    expect(await contents(sql)).toEqual(before)
+    db.close()
+  })
+})
+
+Deno.test("two asks may trade questions in one pass, as the unique triple is checked at commit", async () => {
+  await withSchema(async (sql) => {
+    const db = createOldEngine()
+    const FIRST = `0190f5c2-0000-7000-8000-00000000000a`
+    const SECOND = `0190f5c2-0000-7000-8000-00000000000b`
+    const ask = SAMPLE_ROWS.asks[0]
+    insertRow(db, `asks`, { ...ask, id: FIRST, question: `first` })
+    insertRow(db, `asks`, { ...ask, id: SECOND, question: `second` })
+    await pass(db, sql)
+
+    // SQLite checks the triple row by row, so the old engine would trade them in three steps.
+    db.exec(`UPDATE asks SET question = 'moving' WHERE id = '${FIRST}'`)
+    db.exec(`UPDATE asks SET question = 'first' WHERE id = '${SECOND}'`)
+    db.exec(`UPDATE asks SET question = 'second' WHERE id = '${FIRST}'`)
+    const report = await pass(db, sql)
+    expect(report.asks.updated).toBe(2)
+    const rows = await sql`SELECT id, question FROM engine_asks ORDER BY id`
+    expect(rows.map((row) => ({ ...row }))).toEqual([
+      { id: FIRST, question: `second` },
+      { id: SECOND, question: `first` },
+    ])
+    db.close()
+  })
+})
+
+Deno.test("an emptied SQLite table empties its Postgres table", async () => {
+  await withSchema(async (sql) => {
+    const db = createOldEngine()
+    insertSample(db)
+    await pass(db, sql)
+    db.exec(`DELETE FROM events`)
+    const report = await pass(db, sql)
+    expect(report.events).toMatchObject({ source: 0, target: 0, deleted: 2 })
+    db.close()
+  })
+})
+
+Deno.test("a pass waits for one already running and then reads the file as it is", async () => {
+  await withSchema(async (sql) => {
+    const db = createOldEngine()
+    insertSample(db)
+    let release!: () => void
+    const released = new Promise<void>((resolve) => release = resolve)
+    let locked!: () => void
+    const isLocked = new Promise<void>((resolve) => locked = resolve)
+    const holder = sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(${MIRROR_LOCK})`
+      locked()
+      await released
+    })
+    await isLocked
+    const waiting = mirrorEngine(db, sql)
+    // Written while the pass waits for the lock: a pass that read before locking misses it.
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    insertRow(db, `meta`, { key: `written_while_waiting`, value: `yes` })
+    release()
+    await holder
+    const result = await waiting
+    expect(result.success).toBe(true)
+    const [row] = await sql`SELECT value FROM engine_meta WHERE key = 'written_while_waiting'`
+    expect(row?.value).toBe(`yes`)
+    db.close()
+  })
+})
+
+Deno.test("25,000 events and a 1 MB value mirror in seconds, twice", async () => {
+  await withSchema(async (sql) => {
+    const db = createOldEngine()
+    insertSample(db)
+    const insert = db.prepare(`INSERT INTO events (run_id, at, kind, detail) VALUES (?, ?, ?, ?)`)
+    db.exec(`BEGIN`)
+    for (let index = 0; index < 25_000; index++) {
+      insert.run(
+        index % 2 ? RUN_ID : OTHER_RUN_ID,
+        `2026-11-11T20:55:57.115Z`,
+        `tool`,
+        `Bash: ${index}`,
+      )
+    }
+    db.exec(`COMMIT`)
+    db.prepare(`UPDATE runs SET activity = ?`).run(`x`.repeat(1_000_000))
+
+    const started = performance.now()
+    const first = await pass(db, sql)
+    const second = await pass(db, sql)
+    const seconds = (performance.now() - started) / 1000
+    expect(first.events.target).toBe(25_002)
+    expect(changed(second)).toEqual([])
+    expect(seconds).toBeLessThan(30)
+    db.close()
+  })
+})

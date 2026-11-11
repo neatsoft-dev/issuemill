@@ -109,6 +109,8 @@ updates the demo in the same PR:
 - **Imports** (`imports`, `import_records`, [imports.md](imports.md)) are demo data: the wipe
   empties both, and the seed writes one saved notes import in the first themed group, whose
   batch is a few of its owner's notes (`fromFile` in `fake-data.ts`, `seedImport` in `seed.ts`).
+- **The engine tables** (`engine_*`, [engine-mirror.md](engine-mirror.md)) are wiped like the
+  rest and seeded with nothing: only the homelab's mirror fills them, and a demo server runs none.
 - **Data exports** need no change: the wipe empties `data_exports`, the seed writes none (a ready
   row would have no file behind it), and the nightly clean-up deletes the files the wipe left in
   the file store. A new table that holds a person's data adds a section to the export instead

@@ -138,6 +138,12 @@ export const GROUPS: TestGroup[] = [
       `--allow-run=git`,
     ],
     paths: [`infra/scripts`],
+    ignore: [`infra/scripts/engine-mirror.test.ts`],
+  },
+  // Builds SQLite files like the old engine's in a temporary directory.
+  {
+    flags: [`--allow-read`, `--allow-write`],
+    paths: [`infra/scripts/engine-mirror.test.ts`],
   },
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-env`, `--allow-run=deno`],
