@@ -36,6 +36,7 @@ apps/mpa/media
 apps/mpa/repo-facts.test.ts
 apps/mpa/repo-facts.ts
 apps/mpa/routes/[[lang]]/admin.tsx
+apps/mpa/routes/[[lang]]/compare.tsx
 apps/mpa/routes/[[lang]]/features
 apps/mpa/routes/[[lang]]/features.tsx
 apps/mpa/routes/[[lang]]/pricing.tsx

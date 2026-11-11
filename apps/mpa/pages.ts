@@ -5,6 +5,8 @@ import { FEATURES_HEAD } from "./routes/[[lang]]/features.tsx"
 import { featurePageHead } from "./routes/[[lang]]/features/[slug].tsx"
 import { FEATURE_PAGES, featurePath, FEATURES_PATH, FEATURES_UPDATED } from "./features-data.ts"
 import { siteEnglishText } from "@ui/site-text.ts"
+import { COMPARE_HEAD } from "./routes/[[lang]]/compare.tsx"
+import { CHECKED_ON, COMPARE_PATH } from "./compare-data.ts"
 import { PRIVACY_HEAD } from "./routes/[[lang]]/privacy.tsx"
 import { TERMS_HEAD } from "./routes/[[lang]]/terms.tsx"
 import { SUBSCRIBE_HEAD, SUBSCRIBE_UPDATED } from "./subscribers.tsx"
@@ -76,6 +78,7 @@ export const SITE_PAGES: readonly SitePage[] = [
   ...FEATURE_PAGES.map(({ page }) =>
     sitePage(featurePath(page.slug), featurePageHead(siteEnglishText(), page), FEATURES_UPDATED)
   ),
+  sitePage(COMPARE_PATH, COMPARE_HEAD, CHECKED_ON),
   sitePage(`/pricing`, PRICING_HEAD, PRICING_UPDATED),
   sitePage(API_DOCS_PATH, API_DOCS_HEAD, API_DOCS_HEAD.updated, true),
   sitePage(DOCS_PATH, DOCS_HEAD, day(DOC_PAGES.map(({ updated }) => updated).sort().at(-1)), true),

@@ -11,6 +11,7 @@ import { Band } from "../../components/band.tsx"
 import { CheckList } from "../../components/features-section.tsx"
 import { FollowButton } from "../../components/follow-button.tsx"
 import { TeamHandoff } from "../../components/team-handoff.tsx"
+import { COMPARE_PATH } from "../../compare-data.ts"
 import { featurePath, FEATURES, FEATURES_PATH, FEATURES_UPDATED } from "../../features-data.ts"
 import {
   PERSON_JSON_LD,
@@ -81,11 +82,11 @@ function featuresJsonLd(t: Translator<string>, origin: string, language: Languag
 
 /**
  * `/features`: what the background lead does today, one card per feature in the order an issue
- * meets them, with a link to the feature's own page where it has one; then what is not there yet,
- * the questions, and the one way to follow it. No sign-up, demo or source link: none is open.
+ * meets them, with a link to the feature's own page where it has one; then what is not there yet
+ * with the way to the comparison, the questions, and the one way to follow it. No sign-up, demo or source link: none is open.
  */
 export default define.page(function Features({ state }) {
-  const { t, language } = useSite()
+  const { t, rich, href, language } = useSite()
   const head = {
     ...featuresHead(t),
     jsonLd: featuresJsonLd(t, state.webAppOrigin, language),
@@ -145,6 +146,13 @@ export default define.page(function Features({ state }) {
             <ul class="flex list-disc flex-col gap-2 ps-6 text-muted">
               {NOT_YET.map((key) => <li key={key} class="text-pretty">{t.t(key)}</li>)}
             </ul>
+            <p class="text-pretty" data-e2e="features-compare">
+              {rich(`FeaturesNotYet.compare`, {
+                compare: (text) => (
+                  <a href={href(COMPARE_PATH)} class="text-primary underline">{text}</a>
+                ),
+              }, { site: SITE_NAME })}
+            </p>
           </div>
         </div>
       </Band>

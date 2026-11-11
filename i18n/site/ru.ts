@@ -364,4 +364,108 @@ export default {
   "FeaturePage.budget.q2": "Где хранятся данные?",
   "FeaturePage.budget.a2":
     "В базе SQLite на машине, где работает {site}, в папке, которую может читать только его пользователь, с зашифрованной ночной резервной копией. Никуда ничего не отправляется.",
+  "FeaturesNotYet.compare":
+    "Нужно что-то, чем можно пользоваться уже сегодня? <compare>Посмотрите, как {site} выглядит на фоне</compare> пяти агентов для кода, которые уже открыты.",
+  "Compare.crumb": "Сравнение",
+  "Compare.title": "{site} или Copilot agent, Codex, Jules и OpenHands",
+  "Compare.description":
+    "{site} рядом с Copilot cloud agent, Claude Code GitHub Actions, Codex, Jules и OpenHands: кто выбирает задачу, кто проверяет и мержит, сколько это стоит.",
+  "Compare.heroTitle": "{site} и ещё пять способов запустить агентов для кода на issues в GitHub",
+  "Compare.heroLead":
+    "Copilot cloud agent, Claude Code GitHub Actions, Codex cloud, Jules и OpenHands превращают задачу в pull request, и начать с любого из них можно уже сегодня. {site} добавляет цикл вокруг агента: сам выбирает следующую issue, отдельный агент-ревьюер одобряет каждое изменение, {site} мержит его и перестаёт запускать новые прогоны, когда дневной бюджет исчерпан. Пока он никому не открыт.",
+  "Compare.heroNote":
+    "Я делаю {site}, поэтому я не беспристрастен. Каждый факт о другом продукте взят с его собственных страниц — ссылки под его карточкой.",
+  "Compare.checked": "Проверено",
+  "Compare.tableTitle": "Что каждый умеет сам",
+  "Compare.caption": "{site} и пять агентов для кода на GitHub, данные на {date}",
+  "Compare.checkedOn": "Проверено {date}",
+  "Compare.partialMeaning":
+    "с ограничениями или настраиваете вы сами — как именно, сказано в примечании",
+  "Compare.noMeaning": "на его страницах не описано",
+  "Compare.method":
+    "В день проверки я прочитал собственные страницы каждого продукта — они перечислены под его карточкой. «Да» значит, что эти страницы это описывают, «Нет» — что не описывают. Столбец {site} — то, что работает на моей машине сегодня.",
+  "Compare.fit":
+    "{site} вам не подойдёт, если он нужен сегодня: пользоваться им пока никто другой не может, он управляет только Claude Code, работает только с GitHub и запущен на одной машине.",
+  "Compare.more": "Все возможности {site} описаны на <features>странице возможностей</features>.",
+  "Compare.fitTitle": "Когда лучше выбрать другой инструмент",
+  "Compare.fitLead":
+    "Все пять открыты уже сегодня. Здесь — когда я сам выбрал бы каждый из них вместо {site}, и страницы, которые я прочитал.",
+  "CompareAlt.price": "Цена",
+  "CompareAlt.runsOn": "Где работает",
+  "CompareAlt.startsFrom": "Как начинается работа",
+  "CompareAlt.pagesRead": "Страницы прочитаны {date}:",
+  "CompareAlt.copilotPick":
+    "Выбирайте его, если вам нужен агент прямо в GitHub уже сегодня, без своей машины, и каждый pull request вы проверяете сами.",
+  "CompareAlt.copilotPrice":
+    "Входит во все платные тарифы Copilot: Pro — $10, Pro+ — $39, Max — $100 в месяц за пользователя. Работа агента расходует GitHub AI credits.",
+  "CompareAlt.copilotRunsOn": "Облако GitHub: песочница, раннер Actions или своё окружение.",
+  "CompareAlt.copilotStarts":
+    "Вы назначаете issue на Copilot или просите в чате. Он открывает pull request и просит вас его проверить.",
+  "CompareAlt.actionPick":
+    "Выбирайте его, если вы уже работаете с Claude Code и хотите сегодня же подключить его к своим issues — в своих файлах workflow.",
+  "CompareAlt.actionPrice":
+    "Сам action бесплатный. Вы платите за минуты GitHub Actions, плюс токены Claude API или ваша подписка Claude.",
+  "CompareAlt.actionRunsOn": "Раннеры GitHub, в workflow вашего репозитория.",
+  "CompareAlt.actionStarts":
+    "@claude в комментарии к issue или pull request, новая issue или любое событие workflow, включая расписание.",
+  "CompareAlt.codexPick":
+    "Выбирайте его, если вы работаете в ChatGPT и хотите раздавать задачи откуда угодно, а pull request открывать сами.",
+  "CompareAlt.codexPrice":
+    "Входит в тарифы ChatGPT — от Free до Pro за $100–500 в месяц. Лимиты зависят от тарифа, кредиты их расширяют.",
+  "CompareAlt.codexRunsOn": "Облако OpenAI, отдельное изолированное окружение на каждую задачу.",
+  "CompareAlt.codexStarts":
+    "Задача, которую вы пишете в ChatGPT, в терминале или в мобильном приложении. На GitHub @codex review просит его проверить pull request.",
+  "CompareAlt.julesPick":
+    "Выбирайте его, если вам нужны модели Gemini на ваших issues в GitHub и много задач одновременно.",
+  "CompareAlt.julesPrice":
+    "15 задач в день, 3 одновременно; уровни Pro и Ultra дают 100 и 300 в день. Цен на его страницах нет.",
+  "CompareAlt.julesRunsOn": "Отдельная виртуальная машина в облаке на каждую задачу.",
+  "CompareAlt.julesStarts":
+    "Промпт в его веб-приложении или метка jules на issue в GitHub. Его pull request вы одобряете и мержите сами.",
+  "CompareAlt.openhandsPick":
+    "Выбирайте его, если вам нужен открытый код, который можно запустить у себя уже сегодня, на GitHub или GitLab, с любой моделью.",
+  "CompareAlt.openhandsPrice":
+    "Agent Canvas бесплатный и с открытым кодом. Teams стоит $500 в месяц до 10 пользователей, Enterprise — по запросу. Ключ к модели — ваш собственный.",
+  "CompareAlt.openhandsRunsOn":
+    "Ваш ноутбук или сервер либо OpenHands Cloud. Teams и Enterprise разворачиваются на вашей инфраструктуре.",
+  "CompareAlt.openhandsStarts":
+    "Метка openhands или комментарий с @openhands в issue на GitHub или GitLab. Он открывает pull request, когда считает issue решённой.",
+  "CompareSource.plans": "Тарифы и цены",
+  "CompareSource.docs": "Документация",
+  "CompareSource.issues": "Назначение issues",
+  "CompareSource.merge": "Agent Merge",
+  "CompareSource.repository": "Репозиторий",
+  "CompareSource.github": "Интеграция с GitHub",
+  "CompareSource.gitlab": "Интеграция с GitLab",
+  "CompareSource.home": "Главная страница",
+  "CompareSource.limits": "Лимиты",
+  "CompareRow.issue": "Берёт работу из issue на GitHub",
+  "CompareRow.queue": "Сам выбирает следующую issue",
+  "CompareRow.queueNote":
+    "Автоматизации Copilot запускают задачи по расписанию или по событиям репозитория, а action Claude выполняет любой промпт по расписанию, но что именно они выберут, пишете вы.",
+  "CompareRow.review": "Второй агент проверяет каждое изменение",
+  "CompareRow.reviewNote":
+    "Copilot, action Claude и Codex проверяют pull requests с помощью ИИ, если это включить; по их страницам это ревью не обязательное условие перед мержем.",
+  "CompareRow.merge": "Сам мержит изменение",
+  "CompareRow.mergeNote":
+    "Agent Merge в Copilot чинит упавшие проверки и конфликты, а затем auto-merge в GitHub мержит, как только выполнены все требования.",
+  "CompareRow.budget": "Останавливается на заданном вами лимите расходов",
+  "CompareRow.budgetNote":
+    "Copilot останавливает платное дополнительное использование на месячном бюджете в долларах, action Claude ограничивает число ходов и время одного прогона, у OpenHands Teams есть управление бюджетом.",
+  "CompareRow.open": "Открыт для новых пользователей сегодня",
+  "CompareRow.source": "Исходный код, который можно запустить у себя",
+  "CompareRow.sourceNote": "Код action Claude открыт, а модель за ним — нет.",
+  "CompareRow.hosts": "Работает не только с GitHub",
+  "CompareRow.hostsNote":
+    "У Claude Code есть отдельная интеграция с GitLab CI/CD. OpenHands работает и с issues в GitLab.",
+  "CompareFaq.title": "Вопросы об этом сравнении",
+  "CompareFaq.neutralQuestion": "Это сравнение беспристрастно?",
+  "CompareFaq.neutralAnswer":
+    "Нет. Я делаю {site}, так что читайте с поправкой на это. Каждый факт о другом продукте взят с его собственных страниц — ссылки под его карточкой, — и «Да» стоит, только если эти страницы это описывают.",
+  "CompareFaq.todayQuestion": "Можно ли пользоваться {site} вместо них уже сегодня?",
+  "CompareFaq.todayAnswer":
+    "Пока нет. Он работает на одной машине — моей, на моей собственной подписке Claude Code. Регистрация закрыта, исходный код не публичный, так что начать сегодня можно с одного из пяти инструментов выше.",
+  "CompareFaq.addsQuestion": "Что умеет {site}, чего не умеют они?",
+  "CompareFaq.addsAnswer":
+    "Он берёт на себя цикл вокруг агента. Код выбирает следующую issue по вашим меткам, майлстоунам и связям «blocked by», отдельный агент-ревьюер одобряет каждое изменение до мержа, а новые прогоны не стартуют, когда исчерпан дневной бюджет. Остальные начинают работу, когда вы их назначаете, ставите метку или упоминаете, и большинство оставляет ревью и мерж вам.",
 } satisfies Catalog

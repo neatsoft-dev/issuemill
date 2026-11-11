@@ -351,4 +351,107 @@ export default {
   "FeaturePage.budget.q2": "أين تُحفظ البيانات؟",
   "FeaturePage.budget.a2":
     "في قاعدة بيانات SQLite على الجهاز الذي يعمل عليه {site}، في مجلد لا يقرؤه إلا مستخدمه، مع نسخة احتياطية مشفرة كل ليلة. لا يُرسل أي شيء إلى أي مكان.",
+  "FeaturesNotYet.compare":
+    "تحتاج إلى أداة تستخدمها اليوم؟ <compare>اطّلع على مقارنة {site}</compare> بخمسة وكلاء برمجة متاحين الآن.",
+  "Compare.crumb": "مقارنة",
+  "Compare.title": "{site} مقابل Copilot agent وCodex وJules وOpenHands",
+  "Compare.description":
+    "{site} بجانب Copilot cloud agent وClaude Code GitHub Actions وCodex وJules وOpenHands: من يختار العمل، ومن يراجع ويدمج، وكم يكلّف.",
+  "Compare.heroTitle": "{site} وخمس طرق أخرى لتشغيل وكلاء البرمجة على مسائل GitHub",
+  "Compare.heroLead":
+    "يحوّل كلٌّ من Copilot cloud agent وClaude Code GitHub Actions وCodex cloud وJules وOpenHands مهمةً إلى طلب سحب، ويمكنك البدء بأيٍّ منها اليوم. أما {site} فيضيف الحلقة المحيطة بالوكيل: يختار المسألة التالية بنفسه، ويوافق وكيل مراجعة منفصل على كل تغيير، ثم يدمجه، ويتوقف عن بدء تشغيلات جديدة عند بلوغ ميزانية يومية. ولم يُفتح لأحد بعد.",
+  "Compare.heroNote":
+    "أنا من يبني {site}، فلست محايدًا. كل معلومة عن منتج آخر مأخوذة من صفحاته هو، وروابطها تحت بطاقته.",
+  "Compare.checked": "تاريخ التحقق",
+  "Compare.tableTitle": "ما يفعله كلٌّ منها وحده",
+  "Compare.caption": "{site} وخمسة وكلاء برمجة لـ GitHub، تم التحقق في {date}",
+  "Compare.checkedOn": "تم التحقق في {date}.",
+  "Compare.partialMeaning": "بقيود، أو تضبطه بنفسك: الملاحظة توضّح الكيفية",
+  "Compare.noMeaning": "غير مذكور في صفحاته",
+  "Compare.method":
+    "قرأت صفحات كل منتج في تاريخ التحقق، وروابطها تحت بطاقته. «نعم» تعني أن تلك الصفحات تذكره، و«لا» تعني أنها لا تذكره. وعمود {site} هو ما يعمل على جهازي اليوم.",
+  "Compare.fit":
+    "{site} ليس لك إن كنت تحتاجه اليوم: لا يستطيع أحد غيري استخدامه بعد، ولا يشغّل إلا Claude Code، ولا يعمل إلا مع GitHub، ويعمل على جهاز واحد.",
+  "Compare.more": "كل ميزة في {site} مشروحة في <features>صفحة الميزات</features>.",
+  "Compare.fitTitle": "متى يكون غيره الخيار الأفضل",
+  "Compare.fitLead":
+    "الخمسة كلها متاحة اليوم. إليك متى أختار كلًّا منها بدلًا من {site}، مع الصفحات التي قرأتها.",
+  "CompareAlt.price": "السعر",
+  "CompareAlt.runsOn": "يعمل على",
+  "CompareAlt.startsFrom": "كيف يبدأ العمل",
+  "CompareAlt.pagesRead": "صفحات قُرئت في {date}:",
+  "CompareAlt.copilotPick":
+    "اختره إن أردت اليوم وكيلًا مدمجًا في GitHub دون جهاز تديره بنفسك، وكنت تراجع كل طلب سحب بنفسك.",
+  "CompareAlt.copilotPrice":
+    "ضمن كل خطط Copilot المدفوعة: Pro بـ 10 $ وPro+ بـ 39 $ وMax بـ 100 $ شهريًا لكل مستخدم. ويستهلك عمله أرصدة GitHub AI.",
+  "CompareAlt.copilotRunsOn": "سحابة GitHub: بيئة معزولة، أو مشغّل Actions، أو بيئة مخصّصة.",
+  "CompareAlt.copilotStarts":
+    "تُسند مسألة إلى Copilot أو تطلب منه في المحادثة. فيفتح طلب سحب ويطلب مراجعتك.",
+  "CompareAlt.actionPick":
+    "اختره إن كنت تستخدم Claude Code بالفعل وتريد تشغيله على مسائلك اليوم، في ملفات workflow تملكها.",
+  "CompareAlt.actionPrice":
+    "الـ action نفسه مجاني. تدفع دقائق GitHub Actions، إضافة إلى رموز Claude API أو اشتراكك في Claude.",
+  "CompareAlt.actionRunsOn": "مشغّلات يستضيفها GitHub، ضمن ملفات workflow في مستودعك.",
+  "CompareAlt.actionStarts":
+    "⁦@claude⁩ في تعليق على مسألة أو طلب سحب، أو مسألة جديدة، أو أي حدث workflow، بما فيه الجدولة.",
+  "CompareAlt.codexPick":
+    "اختره إن كنت تعمل في ChatGPT وتريد تسليم المهام من أي مكان، ثم فتح طلب السحب بنفسك.",
+  "CompareAlt.codexPrice":
+    "مضمّن في خطط ChatGPT، من Free إلى Pro بسعر 100 $ إلى 500 $ شهريًا. تعتمد الحدود على الخطة، وتوسّعها الأرصدة.",
+  "CompareAlt.codexRunsOn": "سحابة OpenAI، في مساحة عمل معزولة لكل مهمة.",
+  "CompareAlt.codexStarts":
+    "مهمة تكتبها في ChatGPT أو الطرفية أو تطبيق الجوال. وعلى GitHub، يطلب ⁦@codex review⁩ منه مراجعة طلب سحب.",
+  "CompareAlt.julesPick":
+    "اختره إن أردت نماذج Gemini على مسائل GitHub الخاصة بك، مع مهام كثيرة تعمل في وقت واحد.",
+  "CompareAlt.julesPrice":
+    "‏15 مهمة يوميًا، 3 منها في وقت واحد؛ ويسمح مستويا Pro وUltra بـ 100 و300 يوميًا. ولا تذكر صفحاته أي سعر.",
+  "CompareAlt.julesRunsOn": "آلة افتراضية في السحابة لكل مهمة.",
+  "CompareAlt.julesStarts":
+    "موجّه في تطبيق الويب الخاص به، أو تسمية jules على مسألة في GitHub. وأنت من يوافق على طلب السحب ويدمجه.",
+  "CompareAlt.openhandsPick":
+    "اختره إن أردت اليوم مصدرًا مفتوحًا تشغّله بنفسك، على GitHub أو GitLab، بالنموذج الذي تختاره.",
+  "CompareAlt.openhandsPrice":
+    "Agent Canvas مجاني ومفتوح المصدر. وTeams بـ 500 $ شهريًا لما يصل إلى 10 مستخدمين، وEnterprise بسعر عند الطلب. وتأتي بمفتاح النموذج الخاص بك.",
+  "CompareAlt.openhandsRunsOn":
+    "حاسوبك أو خادمك، أو OpenHands Cloud. ويُستضاف Teams وEnterprise ذاتيًا.",
+  "CompareAlt.openhandsStarts":
+    "تسمية openhands أو تعليق فيه ⁦@openhands⁩ على مسألة في GitHub أو GitLab. ويفتح طلب سحب حين يرى أن المسألة حُلّت.",
+  "CompareSource.plans": "الخطط والأسعار",
+  "CompareSource.docs": "التوثيق",
+  "CompareSource.issues": "إسناد المسائل",
+  "CompareSource.merge": "Agent Merge",
+  "CompareSource.repository": "المستودع",
+  "CompareSource.github": "التكامل مع GitHub",
+  "CompareSource.gitlab": "التكامل مع GitLab",
+  "CompareSource.home": "الصفحة الرئيسية",
+  "CompareSource.limits": "حدود الاستخدام",
+  "CompareRow.issue": "يبدأ العمل من مسألة في GitHub",
+  "CompareRow.queue": "يختار المسألة التالية بنفسه",
+  "CompareRow.queueNote":
+    "تشغّل أتمتة Copilot المهام وفق جدول أو عند أحداث المستودع، ويشغّل action ‏Claude أي موجّه وفق جدول، لكنك أنت من يكتب ما تختاره.",
+  "CompareRow.review": "وكيل ثانٍ يراجع كل تغيير",
+  "CompareRow.reviewNote":
+    "يراجع Copilot وaction ‏Claude وCodex طلبات السحب بالذكاء الاصطناعي متى فعّلت ذلك؛ ولا تجعل صفحاتها هذه المراجعة شرطًا قبل الدمج.",
+  "CompareRow.merge": "يدمج التغيير بنفسه",
+  "CompareRow.mergeNote":
+    "يصلح Agent Merge في Copilot الفحوص الفاشلة والتعارضات، ثم يدمج الدمج التلقائي في GitHub حين تُستوفى كل المتطلبات.",
+  "CompareRow.budget": "يتوقف عند حد إنفاق تضعه أنت",
+  "CompareRow.budgetNote":
+    "يوقف Copilot الاستخدام الإضافي المدفوع عند ميزانية شهرية بالدولار، ويحدّ action ‏Claude عدد الأدوار والوقت لكل تشغيل، ولدى OpenHands Teams أدوات للتحكم في الميزانية.",
+  "CompareRow.open": "متاح للمستخدمين الجدد اليوم",
+  "CompareRow.source": "كود مصدري تشغّله بنفسك",
+  "CompareRow.sourceNote": "كود action ‏Claude مفتوح المصدر؛ أما النموذج الذي خلفه فليس كذلك.",
+  "CompareRow.hosts": "يعمل خارج GitHub أيضًا",
+  "CompareRow.hostsNote":
+    "لدى Claude Code تكامل منفصل مع GitLab CI/CD. ويعمل OpenHands على مسائل GitLab أيضًا.",
+  "CompareFaq.title": "أسئلة عن هذه المقارنة",
+  "CompareFaq.neutralQuestion": "هل هذه المقارنة محايدة؟",
+  "CompareFaq.neutralAnswer":
+    "لا. أنا من يبني {site}، فاقرأها وأنت تعرف ذلك. كل معلومة عن منتج آخر مأخوذة من صفحاته هو، وروابطها تحت بطاقته، ولا تكون القيمة «نعم» إلا إذا ذكرتها تلك الصفحات.",
+  "CompareFaq.todayQuestion": "هل أستطيع استخدام {site} بدلًا منها اليوم؟",
+  "CompareFaq.todayAnswer":
+    "ليس بعد. يعمل على جهاز واحد، هو جهازي، باشتراكي الخاص في Claude Code. التسجيل مغلق والكود المصدري غير منشور، لذا فما يمكنك البدء به اليوم هو أحد الخمسة أعلاه.",
+  "CompareFaq.addsQuestion": "ما الذي يفعله {site} ولا تفعله هي؟",
+  "CompareFaq.addsAnswer":
+    "يتولى الحلقة المحيطة بالوكيل. يختار الكود المسألة التالية بحسب تسمياتك ومراحلك وروابط «blocked by»، ويوافق وكيل مراجعة منفصل على كل تغيير قبل دمجه، ولا تبدأ تشغيلات جديدة عند بلوغ الميزانية اليومية. أما البقية فتبدأ حين تُسندها أو تضع تسمية أو تذكرها، ومعظمها يترك لك المراجعة والدمج.",
 } satisfies Catalog

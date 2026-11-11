@@ -7,6 +7,8 @@ import Home, { HOME_HEAD } from "./routes/index.tsx"
 import Pricing from "./routes/[[lang]]/pricing.tsx"
 import Features from "./routes/[[lang]]/features.tsx"
 import { handler as feature } from "./routes/[[lang]]/features/[slug].tsx"
+import Compare from "./routes/[[lang]]/compare.tsx"
+import { ALTERNATIVES, COMPARE_PATH } from "./compare-data.ts"
 import Privacy, { PRIVACY_HEAD } from "./routes/[[lang]]/privacy.tsx"
 import Terms, { TERMS_HEAD } from "./routes/[[lang]]/terms.tsx"
 import ApiDocs from "./routes/[[lang]]/docs/api.tsx"
@@ -66,6 +68,8 @@ function siteWith(siteConfig: MpaConfig = config, newsletter = false, blog = fal
     .route("/:lang/features", { component: view(Features) })
     .get("/features/:slug", feature.GET!)
     .get("/:lang/features/:slug", feature.GET!)
+    .route("/compare", { component: view(Compare) })
+    .route("/:lang/compare", { component: view(Compare) })
     .route("/privacy", { component: view(Privacy) })
     .route("/terms", { component: view(Terms) })
     .route("/docs/api", { component: view(ApiDocs) })
@@ -329,6 +333,7 @@ describe("the public website", () => {
       "/features/issue-queue",
       "/features/reviewer-gate",
       "/features/cost-tracking",
+      "/compare",
       "/pricing",
     ]
     const docs = [`/docs/api`, `/docs`, ...DOC_SLUGS.map((slug) => `/docs/${slug}`), `/changelog`]
@@ -561,13 +566,32 @@ describe("the public website", () => {
     expect(off).toContain(`${site}/terms)`)
   })
 
-  it("names no other product and no MIT licence, and links no sign-up, trial, comparison or admin page on any public page", async () => {
+  it("names no Seed and no MIT licence, and links no sign-up, trial or admin page on any public page, the comparison included", async () => {
     for (const { path } of SITE_PAGES) {
       const { html } = await page(path, withNewsletter)
 
-      expect(html, path).not.toMatch(
-        /\bSeed\b|seedsaas|\bMIT\b|\/sign-up|\/try\b|\/compare|\/admin\b/,
-      )
+      expect(html, path).not.toMatch(/\bSeed\b|seedsaas|\bMIT\b|\/sign-up|\/try\b|\/admin\b/)
     }
+  })
+
+  it("names and links the alternatives on the comparison alone, which only the features page links", async () => {
+    // Each alternative's name, and the host of every page its facts were read on.
+    const names = ALTERNATIVES.map(({ name }) => name)
+    const hosts = [
+      ...new Set(
+        ALTERNATIVES.flatMap(({ sources }) => sources.map(({ href }) => new URL(href).host)),
+      ),
+    ].filter((host) => host !== `github.com`)
+    for (const { path } of SITE_PAGES.filter(({ path }) => path !== COMPARE_PATH)) {
+      const { html } = await page(path, withNewsletter)
+
+      for (const other of [...names, ...hosts]) {
+        expect(html, `${path}: ${other}`).not.toContain(other)
+      }
+      if (path !== `/features`) expect(html, path).not.toContain(`/compare`)
+    }
+    const compare = (await page(COMPARE_PATH, withNewsletter)).html
+    for (const name of names) expect(compare).toContain(name)
+    expect((await page(`/features`, withNewsletter)).html).toContain(`href="/compare"`)
   })
 })

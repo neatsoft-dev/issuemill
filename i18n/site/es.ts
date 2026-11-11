@@ -369,4 +369,112 @@ export default {
   "FeaturePage.budget.q2": "¿Dónde están los datos?",
   "FeaturePage.budget.a2":
     "En una base de datos SQLite en la máquina donde funciona {site}, en una carpeta que solo su usuario puede leer, con una copia de seguridad cifrada cada noche. No se envía nada a ningún sitio.",
+  "FeaturesNotYet.compare":
+    "¿Necesitas algo que puedas usar hoy? <compare>Mira cómo se compara {site}</compare> con cinco agentes de programación que ya están abiertos.",
+  "Compare.crumb": "Comparativa",
+  "Compare.title": "{site} vs Copilot agent, Codex, Jules y OpenHands",
+  "Compare.description":
+    "{site} frente a Copilot cloud agent, Claude Code GitHub Actions, Codex, Jules y OpenHands: quién elige el trabajo, quién revisa y hace merge, cuánto cuesta.",
+  "Compare.heroTitle":
+    "{site} y otras cinco formas de poner agentes de programación a trabajar en issues de GitHub",
+  "Compare.heroLead":
+    "Copilot cloud agent, Claude Code GitHub Actions, Codex cloud, Jules y OpenHands convierten cada uno una tarea en un pull request, y puedes empezar con cualquiera hoy mismo. {site} añade el ciclo alrededor del agente: elige la siguiente issue por sí mismo, un agente revisor aparte aprueba cada cambio, hace el merge y deja de lanzar ejecuciones al llegar a un presupuesto diario. Todavía no está abierto a nadie.",
+  "Compare.heroNote":
+    "Yo construyo {site}, así que no soy neutral. Cada dato sobre otro producto sale de sus propias páginas, enlazadas bajo su tarjeta.",
+  "Compare.checked": "Revisado",
+  "Compare.tableTitle": "Qué hace cada uno por sí solo",
+  "Compare.caption": "{site} y cinco agentes de programación para GitHub, revisado el {date}",
+  "Compare.checkedOn": "Revisado el {date}.",
+  "Compare.partialMeaning": "con límites, o configurado por ti: la nota explica cómo",
+  "Compare.noMeaning": "no aparece en sus páginas",
+  "Compare.method":
+    "Leí las páginas de cada producto en la fecha de revisión; están enlazadas bajo su tarjeta. Sí significa que esas páginas lo describen, No que no lo hacen. La columna de {site} es lo que funciona hoy en mi máquina.",
+  "Compare.fit":
+    "{site} no es para ti si lo necesitas hoy: nadie más puede usarlo todavía, solo maneja Claude Code, solo trabaja con GitHub y funciona en una sola máquina.",
+  "Compare.more":
+    "Cada función de {site} se explica en <features>la página de funciones</features>.",
+  "Compare.fitTitle": "Cuándo te conviene más otro",
+  "Compare.fitLead":
+    "Los cinco están abiertos hoy. Aquí cuento cuándo elegiría cada uno en lugar de {site}, con las páginas que leí.",
+  "CompareAlt.price": "Precio",
+  "CompareAlt.runsOn": "Dónde se ejecuta",
+  "CompareAlt.startsFrom": "Cómo empieza el trabajo",
+  "CompareAlt.pagesRead": "Páginas leídas el {date}:",
+  "CompareAlt.copilotPick":
+    "Elígelo si quieres hoy un agente integrado en GitHub, sin máquina propia que mantener, y revisas tú cada pull request.",
+  "CompareAlt.copilotPrice":
+    "En todos los planes de pago de Copilot: Pro 10 $, Pro+ 39 $ y Max 100 $ al mes por usuario. Su trabajo gasta créditos de GitHub AI.",
+  "CompareAlt.copilotRunsOn":
+    "La nube de GitHub: un sandbox, un runner de Actions o un entorno propio.",
+  "CompareAlt.copilotStarts":
+    "Le asignas una issue a Copilot o se lo pides en el chat. Abre un pull request y te pide que lo revises.",
+  "CompareAlt.actionPick":
+    "Elígelo si ya usas Claude Code y quieres ponerlo hoy con tus issues, en archivos de workflow que son tuyos.",
+  "CompareAlt.actionPrice":
+    "La action es gratis. Pagas los minutos de GitHub Actions, más los tokens de la API de Claude o tu suscripción de Claude.",
+  "CompareAlt.actionRunsOn":
+    "Runners alojados en GitHub, dentro de los workflows de tu repositorio.",
+  "CompareAlt.actionStarts":
+    "@claude en un comentario de una issue o un pull request, una issue nueva o cualquier evento de workflow, incluida una programación.",
+  "CompareAlt.codexPick":
+    "Elígelo si trabajas en ChatGPT y quieres delegar tareas desde cualquier sitio y luego abrir tú el pull request.",
+  "CompareAlt.codexPrice":
+    "Incluido en los planes de ChatGPT, de Free a Pro por entre 100 $ y 500 $ al mes. Los límites dependen del plan y los créditos los amplían.",
+  "CompareAlt.codexRunsOn": "La nube de OpenAI, en un espacio de trabajo aislado por tarea.",
+  "CompareAlt.codexStarts":
+    "Una tarea que escribes en ChatGPT, en la terminal o en la app móvil. En GitHub, @codex review le pide que revise un pull request.",
+  "CompareAlt.julesPick":
+    "Elígelo si quieres modelos Gemini en tus issues de GitHub, con muchas tareas a la vez.",
+  "CompareAlt.julesPrice":
+    "15 tareas al día, 3 a la vez; sus niveles Pro y Ultra permiten 100 y 300 al día. Sus páginas no dan precios.",
+  "CompareAlt.julesRunsOn": "Una máquina virtual en la nube por tarea.",
+  "CompareAlt.julesStarts":
+    "Un prompt en su app web o la etiqueta jules en una issue de GitHub. Tú apruebas su pull request y haces el merge.",
+  "CompareAlt.openhandsPick":
+    "Elígelo si quieres hoy código abierto que puedas ejecutar tú mismo, en GitHub o GitLab, con el modelo que prefieras.",
+  "CompareAlt.openhandsPrice":
+    "Agent Canvas es gratis y de código abierto. Teams cuesta 500 $ al mes para hasta 10 usuarios, Enterprise tiene precio a consultar. Pones tu propia clave del modelo.",
+  "CompareAlt.openhandsRunsOn":
+    "Tu portátil o tu servidor, o OpenHands Cloud. Teams y Enterprise se alojan en tu infraestructura.",
+  "CompareAlt.openhandsStarts":
+    "La etiqueta openhands o un comentario con @openhands en una issue de GitHub o GitLab. Abre un pull request cuando considera resuelta la issue.",
+  "CompareSource.plans": "Planes y precios",
+  "CompareSource.docs": "Documentación",
+  "CompareSource.issues": "Asignar issues",
+  "CompareSource.merge": "Agent Merge",
+  "CompareSource.repository": "Repositorio",
+  "CompareSource.github": "Integración con GitHub",
+  "CompareSource.gitlab": "Integración con GitLab",
+  "CompareSource.home": "Página principal",
+  "CompareSource.limits": "Límites de uso",
+  "CompareRow.issue": "Empieza a trabajar a partir de una issue de GitHub",
+  "CompareRow.queue": "Elige la siguiente issue por sí mismo",
+  "CompareRow.queueNote":
+    "Las automatizaciones de Copilot lanzan tareas según una programación o con eventos del repositorio, y la action de Claude ejecuta cualquier prompt según una programación, pero lo que eligen lo escribes tú.",
+  "CompareRow.review": "Un segundo agente revisa cada cambio",
+  "CompareRow.reviewNote":
+    "Copilot, la action de Claude y Codex revisan pull requests con IA cuando lo activas; sus páginas no hacen de esa revisión un requisito antes del merge.",
+  "CompareRow.merge": "Hace el merge por sí mismo",
+  "CompareRow.mergeNote":
+    "Agent Merge de Copilot arregla checks que fallan y conflictos, y luego el auto-merge de GitHub hace el merge cuando se cumplen todos los requisitos.",
+  "CompareRow.budget": "Se detiene en un límite de gasto que tú fijas",
+  "CompareRow.budgetNote":
+    "Copilot detiene el uso extra de pago al llegar a un presupuesto mensual en dólares, la action de Claude limita turnos y tiempo por ejecución, y OpenHands Teams tiene controles de presupuesto.",
+  "CompareRow.open": "Abierto a nuevos usuarios hoy",
+  "CompareRow.source": "Código fuente que puedes ejecutar tú mismo",
+  "CompareRow.sourceNote":
+    "El código de la action de Claude es abierto; el modelo que hay detrás, no.",
+  "CompareRow.hosts": "Funciona más allá de GitHub",
+  "CompareRow.hostsNote":
+    "Claude Code tiene una integración aparte con GitLab CI/CD. OpenHands también trabaja con issues de GitLab.",
+  "CompareFaq.title": "Preguntas sobre esta comparativa",
+  "CompareFaq.neutralQuestion": "¿Es neutral esta comparativa?",
+  "CompareFaq.neutralAnswer":
+    "No. Yo construyo {site}, así que léela sabiéndolo. Cada dato sobre otro producto sale de sus propias páginas, enlazadas bajo su tarjeta, y un valor es Sí solo si esas páginas lo describen.",
+  "CompareFaq.todayQuestion": "¿Puedo usar {site} hoy en lugar de estos?",
+  "CompareFaq.todayAnswer":
+    "Todavía no. Funciona en una sola máquina, la mía, con mi propia suscripción de Claude Code. El registro está cerrado y el código no es público, así que hoy puedes empezar con uno de los cinco de arriba.",
+  "CompareFaq.addsQuestion": "¿Qué hace {site} que ellos no hacen?",
+  "CompareFaq.addsAnswer":
+    "Se encarga del ciclo alrededor del agente. El código elige la siguiente issue según tus etiquetas, hitos y enlaces «blocked by», un agente revisor aparte aprueba cada cambio antes del merge y no se lanzan ejecuciones nuevas al llegar a un presupuesto diario. Los demás empiezan cuando los asignas, les pones una etiqueta o los mencionas, y la mayoría te deja a ti la revisión y el merge.",
 } satisfies Catalog

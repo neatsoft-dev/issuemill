@@ -369,4 +369,110 @@ export default {
   "FeaturePage.budget.q2": "データはどこに保存されますか？",
   "FeaturePage.budget.a2":
     "{site} が動いているマシン上の SQLite データベースです。そのユーザーしか読めないフォルダーに置かれ、毎晩暗号化されたバックアップを取ります。どこにも何も送りません。",
+  "FeaturesNotYet.compare":
+    "今日から使えるものが必要ですか？ <compare>{site} と比べてみてください</compare>。すでに公開されている5つのコーディングエージェントと並べています。",
+  "Compare.crumb": "比較",
+  "Compare.title": "{site} と Copilot agent・Codex・Jules・OpenHands の比較",
+  "Compare.description":
+    "{site} を Copilot cloud agent、Claude Code GitHub Actions、Codex、Jules、OpenHands と比較：誰が作業を選ぶか、誰がレビューしてマージするか、費用はいくらか。",
+  "Compare.heroTitle":
+    "GitHub の Issue でコーディングエージェントを動かす、{site} とほかの5つの方法",
+  "Compare.heroLead":
+    "Copilot cloud agent、Claude Code GitHub Actions、Codex cloud、Jules、OpenHands はどれもタスクを Pull Request に変え、今日からすぐに使い始められます。{site} はエージェントの周りのループを担います。次の Issue を自分で選び、別のレビュー担当エージェントがすべての変更を承認し、マージし、1日の予算に達すると新しい実行を始めません。まだ誰にも公開していません。",
+  "Compare.heroNote":
+    "{site} を作っているのは私なので、中立ではありません。ほかの製品についての情報はすべてその製品自身のページから取り、カードの下にリンクしています。",
+  "Compare.checked": "確認日",
+  "Compare.tableTitle": "それぞれが単体でできること",
+  "Compare.caption": "{site} と GitHub 向けコーディングエージェント5つ（{date} 時点で確認）",
+  "Compare.checkedOn": "{date} に確認しました。",
+  "Compare.partialMeaning": "制限付き、または自分で設定が必要：方法は注記を参照",
+  "Compare.noMeaning": "公式ページに記載なし",
+  "Compare.method":
+    "確認日に各製品の公式ページを読みました。ページはカードの下にリンクしています。「はい」はそれらのページに記載があること、「いいえ」は記載がないことを示します。{site} の列は、今日私のマシンで動いている内容です。",
+  "Compare.fit":
+    "今日すぐ使いたいなら、{site} は向いていません。まだ私以外は使えず、動かせるのは Claude Code だけ、対応は GitHub だけで、1台のマシンで動いています。",
+  "Compare.more": "{site} の機能はすべて<features>機能ページ</features>で説明しています。",
+  "Compare.fitTitle": "ほかのツールのほうが合う場合",
+  "Compare.fitLead":
+    "5つとも今日から使えます。それぞれを {site} より選ぶのはどんなときか、読んだページとあわせて紹介します。",
+  "CompareAlt.price": "料金",
+  "CompareAlt.runsOn": "実行場所",
+  "CompareAlt.startsFrom": "作業の始まり方",
+  "CompareAlt.pagesRead": "{date} に読んだページ：",
+  "CompareAlt.copilotPick":
+    "今日から GitHub に組み込まれたエージェントを使いたい、自分のマシンを用意したくない、Pull Request は自分でレビューする、という場合に向いています。",
+  "CompareAlt.copilotPrice":
+    "Copilot の有料プランすべてに含まれます：Pro は月 $10、Pro+ は月 $39、Max は月 $100（ユーザーあたり）。作業には GitHub AI クレジットを消費します。",
+  "CompareAlt.copilotRunsOn":
+    "GitHub のクラウド：サンドボックス、Actions ランナー、またはカスタム環境。",
+  "CompareAlt.copilotStarts":
+    "Issue を Copilot にアサインするか、チャットで頼みます。Pull Request を開き、あなたにレビューを依頼します。",
+  "CompareAlt.actionPick":
+    "すでに Claude Code を使っていて、自分で管理するワークフローファイルで今日から Issue に使いたい場合に向いています。",
+  "CompareAlt.actionPrice":
+    "Action 自体は無料です。GitHub Actions の利用時間に加えて、Claude API のトークン代か Claude のサブスクリプションが必要です。",
+  "CompareAlt.actionRunsOn": "リポジトリのワークフロー内で、GitHub がホストするランナー。",
+  "CompareAlt.actionStarts":
+    "Issue や Pull Request のコメントでの @claude、新しい Issue、またはスケジュールを含む任意のワークフローイベント。",
+  "CompareAlt.codexPick":
+    "ChatGPT で作業していて、どこからでもタスクを任せ、Pull Request は自分で開きたい場合に向いています。",
+  "CompareAlt.codexPrice":
+    "ChatGPT のプランに含まれます。Free から、月 $100〜$500 の Pro まで。上限はプランによって異なり、クレジットで増やせます。",
+  "CompareAlt.codexRunsOn": "OpenAI のクラウド。タスクごとに分離されたワークスペースで動きます。",
+  "CompareAlt.codexStarts":
+    "ChatGPT、ターミナル、モバイルアプリで書いたタスク。GitHub では @codex review で Pull Request のレビューを頼めます。",
+  "CompareAlt.julesPick":
+    "GitHub の Issue で Gemini のモデルを使い、多くのタスクを同時に動かしたい場合に向いています。",
+  "CompareAlt.julesPrice":
+    "1日15タスク、同時に3つまで。Pro と Ultra では1日100と300まで。公式ページに料金の記載はありません。",
+  "CompareAlt.julesRunsOn": "タスクごとにクラウド上の仮想マシン1台。",
+  "CompareAlt.julesStarts":
+    "Web アプリでのプロンプト、または GitHub の Issue に付けた jules ラベル。Pull Request の承認とマージは自分で行います。",
+  "CompareAlt.openhandsPick":
+    "自分で動かせるオープンソースを今日から使いたい、GitHub でも GitLab でも、好きなモデルで、という場合に向いています。",
+  "CompareAlt.openhandsPrice":
+    "Agent Canvas は無料のオープンソースです。Teams は10ユーザーまで月 $500、Enterprise は要問い合わせ。モデルの API キーは自分で用意します。",
+  "CompareAlt.openhandsRunsOn":
+    "自分のノート PC やサーバー、または OpenHands Cloud。Teams と Enterprise はセルフホストです。",
+  "CompareAlt.openhandsStarts":
+    "GitHub や GitLab の Issue に付けた openhands ラベル、または @openhands を含むコメント。Issue が解決したと判断すると Pull Request を開きます。",
+  "CompareSource.plans": "プランと料金",
+  "CompareSource.docs": "ドキュメント",
+  "CompareSource.issues": "Issue のアサイン",
+  "CompareSource.merge": "Agent Merge",
+  "CompareSource.repository": "リポジトリ",
+  "CompareSource.github": "GitHub 連携",
+  "CompareSource.gitlab": "GitLab 連携",
+  "CompareSource.home": "ホームページ",
+  "CompareSource.limits": "利用上限",
+  "CompareRow.issue": "GitHub の Issue から作業を始める",
+  "CompareRow.queue": "次の Issue を自分で選ぶ",
+  "CompareRow.queueNote":
+    "Copilot のオートメーションはスケジュールやリポジトリのイベントでタスクを実行し、Claude の Action はスケジュールで任意のプロンプトを実行します。ただし何を選ぶかは自分で書く必要があります。",
+  "CompareRow.review": "別のエージェントがすべての変更をレビューする",
+  "CompareRow.reviewNote":
+    "Copilot、Claude の Action、Codex は、有効にすれば AI で Pull Request をレビューします。ただ、公式ページではそのレビューをマージ前の必須条件にしていません。",
+  "CompareRow.merge": "変更を自分でマージする",
+  "CompareRow.mergeNote":
+    "Copilot の Agent Merge は失敗したチェックやコンフリクトを修正し、その後 GitHub の自動マージがすべての条件を満たした時点でマージします。",
+  "CompareRow.budget": "自分で決めた支出上限で止まる",
+  "CompareRow.budgetNote":
+    "Copilot は月ごとのドル建て予算で有料の追加利用を止め、Claude の Action は1回の実行のターン数と時間を制限し、OpenHands Teams には予算管理機能があります。",
+  "CompareRow.open": "今日から新規ユーザーが使える",
+  "CompareRow.source": "自分で動かせるソースコード",
+  "CompareRow.sourceNote":
+    "Claude の Action のコードはオープンソースですが、その裏のモデルは違います。",
+  "CompareRow.hosts": "GitHub 以外でも使える",
+  "CompareRow.hostsNote":
+    "Claude Code には別途 GitLab CI/CD 連携があります。OpenHands は GitLab の Issue にも対応しています。",
+  "CompareFaq.title": "この比較についての質問",
+  "CompareFaq.neutralQuestion": "この比較は中立ですか？",
+  "CompareFaq.neutralAnswer":
+    "いいえ。{site} を作っているのは私なので、その前提で読んでください。ほかの製品の情報はすべてその製品自身のページから取ってカードの下にリンクしており、「はい」はそのページに記載がある場合だけです。",
+  "CompareFaq.todayQuestion": "今日からこれらの代わりに {site} を使えますか？",
+  "CompareFaq.todayAnswer":
+    "まだ使えません。動いているのは1台のマシン、私のマシンだけで、私自身の Claude Code のサブスクリプションで動かしています。登録は受け付けておらず、ソースも公開していないので、今日始めるなら上の5つのどれかです。",
+  "CompareFaq.addsQuestion": "{site} にできて、ほかにできないことは？",
+  "CompareFaq.addsAnswer":
+    "エージェントの周りのループを担うことです。ラベル、マイルストーン、「blocked by」リンクをもとにコードが次の Issue を選び、別のレビュー担当エージェントがマージ前にすべての変更を承認し、1日の予算に達すると新しい実行は始まりません。ほかのツールはアサイン、ラベル、メンションで動き出し、多くはレビューとマージをあなたに任せます。",
 } satisfies Catalog

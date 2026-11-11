@@ -352,4 +352,108 @@ export default {
   "FeaturePage.budget.q2": "Where is the data kept?",
   "FeaturePage.budget.a2":
     "In one SQLite database on the machine that runs {site}, in a folder only its user can read, with an encrypted nightly backup. Nothing is sent anywhere.",
+  "FeaturesNotYet.compare":
+    "Need something you can use today? <compare>See how {site} compares</compare> with five coding agents that are open now.",
+  "Compare.crumb": "Compare",
+  "Compare.title": "{site} vs Copilot agent, Codex, Jules, OpenHands",
+  "Compare.description":
+    "{site} next to Copilot cloud agent, Claude Code GitHub Actions, Codex, Jules and OpenHands: who picks the work, who reviews and merges, what it costs.",
+  "Compare.heroTitle": "{site} and five other ways to run coding agents on GitHub issues",
+  "Compare.heroLead":
+    "Copilot cloud agent, Claude Code GitHub Actions, Codex cloud, Jules and OpenHands each turn a task into a pull request, and you can start with any of them today. {site} adds the loop around the agent: it picks the next issue itself, a separate reviewer agent passes every change, it merges, and it stops new runs at a daily budget. It is not open to anyone yet.",
+  "Compare.heroNote":
+    "I build {site}, so I am not neutral. Every fact about another product comes from its own pages, linked under its card.",
+  "Compare.checked": "Checked",
+  "Compare.tableTitle": "What each one does on its own",
+  "Compare.caption": "{site} and five coding agents for GitHub, checked on {date}",
+  "Compare.checkedOn": "Checked on {date}.",
+  "Compare.partialMeaning": "with limits, or set up by you: the note says how",
+  "Compare.noMeaning": "not described on its pages",
+  "Compare.method":
+    "I read each product's own pages on the check date; they are linked under its card. Yes means those pages describe it, No means they do not. The {site} column is what runs on my machine today.",
+  "Compare.fit":
+    "{site} is not for you if you need it today: nobody else can use it yet, it drives only Claude Code, works only with GitHub, and runs on one machine.",
+  "Compare.more": "Every {site} feature is explained on <features>the features page</features>.",
+  "Compare.fitTitle": "When another one is the better pick",
+  "Compare.fitLead":
+    "All five are open today. Here is when I would pick each one over {site}, with the pages I read.",
+  "CompareAlt.price": "Price",
+  "CompareAlt.runsOn": "Runs on",
+  "CompareAlt.startsFrom": "How work starts",
+  "CompareAlt.pagesRead": "Pages read on {date}:",
+  "CompareAlt.copilotPick":
+    "Pick it if you want an agent built into GitHub today, with no machine to run, and you review each pull request yourself.",
+  "CompareAlt.copilotPrice":
+    "In every paid Copilot plan: Pro $10, Pro+ $39 and Max $100 a month per user. Its work spends GitHub AI credits.",
+  "CompareAlt.copilotRunsOn":
+    "GitHub's cloud: a sandbox, an Actions runner or a custom environment.",
+  "CompareAlt.copilotStarts":
+    "You assign an issue to Copilot, or ask in chat. It opens a pull request and asks for your review.",
+  "CompareAlt.actionPick":
+    "Pick it if you already use Claude Code and want it on your issues today, in workflow files you own.",
+  "CompareAlt.actionPrice":
+    "The action is free. You pay for GitHub Actions minutes, plus Claude API tokens or your Claude subscription.",
+  "CompareAlt.actionRunsOn": "GitHub-hosted runners, in your repository's workflows.",
+  "CompareAlt.actionStarts":
+    "@claude in an issue or pull request comment, a new issue, or any workflow event, a schedule included.",
+  "CompareAlt.codexPick":
+    "Pick it if you work in ChatGPT and want to hand off tasks from anywhere, then open the pull request yourself.",
+  "CompareAlt.codexPrice":
+    "Included in ChatGPT plans, from Free to Pro at $100 to $500 a month. Limits depend on the plan, and credits extend them.",
+  "CompareAlt.codexRunsOn": "OpenAI's cloud, in an isolated workspace per task.",
+  "CompareAlt.codexStarts":
+    "A task you write in ChatGPT, the terminal or the mobile app. On GitHub, @codex review asks it to review a pull request.",
+  "CompareAlt.julesPick":
+    "Pick it if you want Gemini models on your GitHub issues, with many tasks running at once.",
+  "CompareAlt.julesPrice":
+    "15 tasks a day, 3 at once; its Pro and Ultra tiers allow 100 and 300 a day. Its pages list no price.",
+  "CompareAlt.julesRunsOn": "A cloud virtual machine per task.",
+  "CompareAlt.julesStarts":
+    "A prompt in its web app, or the jules label on a GitHub issue. You approve and merge its pull request.",
+  "CompareAlt.openhandsPick":
+    "Pick it if you want open source you can run yourself today, on GitHub or GitLab, with the model of your choice.",
+  "CompareAlt.openhandsPrice":
+    "Agent Canvas is free and open source. Teams is $500 a month for up to 10 users, Enterprise is priced on request. You bring your own model key.",
+  "CompareAlt.openhandsRunsOn":
+    "Your laptop or server, or OpenHands Cloud. Teams and Enterprise are self-hosted.",
+  "CompareAlt.openhandsStarts":
+    "The openhands label or an @openhands comment on a GitHub or GitLab issue. It opens a pull request when it judges the issue solved.",
+  "CompareSource.plans": "Plans and prices",
+  "CompareSource.docs": "Docs",
+  "CompareSource.issues": "Assigning issues",
+  "CompareSource.merge": "Agent Merge",
+  "CompareSource.repository": "Repository",
+  "CompareSource.github": "GitHub integration",
+  "CompareSource.gitlab": "GitLab integration",
+  "CompareSource.home": "Home page",
+  "CompareSource.limits": "Usage limits",
+  "CompareRow.issue": "Starts work from a GitHub issue",
+  "CompareRow.queue": "Picks the next issue itself",
+  "CompareRow.queueNote":
+    "Copilot's automations run tasks on a schedule or on repository events, and the Claude action runs any prompt on a schedule, but you write what they pick.",
+  "CompareRow.review": "A second agent reviews every change",
+  "CompareRow.reviewNote":
+    "Copilot, the Claude action and Codex review pull requests with AI once you turn it on; their pages do not make that review a gate before merge.",
+  "CompareRow.merge": "Merges the change itself",
+  "CompareRow.mergeNote":
+    "Copilot's Agent Merge fixes failing checks and conflicts, and GitHub's auto-merge then merges once every requirement passes.",
+  "CompareRow.budget": "Stops at a spending limit you set",
+  "CompareRow.budgetNote":
+    "Copilot stops paid extra usage at a monthly dollar budget, the Claude action caps turns and time per run, and OpenHands Teams has budgeting controls.",
+  "CompareRow.open": "Open to new users today",
+  "CompareRow.source": "Source code you can run yourself",
+  "CompareRow.sourceNote": "The Claude action's code is open source; the model behind it is not.",
+  "CompareRow.hosts": "Works beyond GitHub",
+  "CompareRow.hostsNote":
+    "Claude Code has a separate GitLab CI/CD integration. OpenHands also works on GitLab issues.",
+  "CompareFaq.title": "Questions about this comparison",
+  "CompareFaq.neutralQuestion": "Is this comparison neutral?",
+  "CompareFaq.neutralAnswer":
+    "No. I build {site}, so read it with that in mind. Every fact about another product comes from its own pages, linked under its card, and a value is Yes only when those pages describe it.",
+  "CompareFaq.todayQuestion": "Can I use {site} instead of these today?",
+  "CompareFaq.todayAnswer":
+    "Not yet. It runs on one machine, mine, on my own Claude Code subscription. Sign-up is closed and the source is not public, so one of the five above is what you can start with today.",
+  "CompareFaq.addsQuestion": "What does {site} do that they do not?",
+  "CompareFaq.addsAnswer":
+    "It runs the loop around the agent. Code picks the next issue from your labels, milestones and blocked-by links, a separate reviewer agent passes every change before it merges, and new runs stop at a daily budget. The others start when you assign, label or mention them, and most leave the review and the merge to you.",
 } satisfies Catalog

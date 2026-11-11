@@ -333,4 +333,106 @@ export default {
   "FeaturePage.budget.q2": "数据存放在哪里？",
   "FeaturePage.budget.a2":
     "存放在运行 {site} 的机器上的 SQLite 数据库中，位于只有其用户能读取的文件夹里，每晚做一次加密备份。不会向任何地方发送数据。",
+  "FeaturesNotYet.compare":
+    "今天就需要能用的工具？<compare>看看 {site} 的对比</compare>，和五款已经开放的编程代理放在一起比。",
+  "Compare.crumb": "对比",
+  "Compare.title": "{site} 对比 Copilot agent、Codex、Jules、OpenHands",
+  "Compare.description":
+    "把 {site} 和 Copilot cloud agent、Claude Code GitHub Actions、Codex、Jules、OpenHands 放在一起：谁挑选任务，谁评审和合并，花费多少。",
+  "Compare.heroTitle": "{site} 与另外五种在 GitHub Issue 上运行编程代理的方式",
+  "Compare.heroLead":
+    "Copilot cloud agent、Claude Code GitHub Actions、Codex cloud、Jules 和 OpenHands 都能把任务变成 Pull Request，今天就能用其中任何一个开始。{site} 补上的是代理外面的那一圈循环：它自己挑选下一个 Issue，由另一个独立的评审代理批准每个改动，然后合并，到达每日预算后不再启动新的运行。它目前还没有向任何人开放。",
+  "Compare.heroNote":
+    "{site} 是我做的，所以我并不中立。关于其他产品的每条信息都来自该产品自己的页面，链接放在它的卡片下方。",
+  "Compare.checked": "核对于",
+  "Compare.tableTitle": "各自本身能做什么",
+  "Compare.caption": "{site} 与五款 GitHub 编程代理，核对于 {date}",
+  "Compare.checkedOn": "核对于 {date}。",
+  "Compare.partialMeaning": "有限制，或需要你自己设置：备注里有说明",
+  "Compare.noMeaning": "其页面没有写明",
+  "Compare.method":
+    "我在核对当天读了每个产品自己的页面，链接放在它的卡片下方。“是”表示这些页面写明了，“否”表示没有写。{site} 这一列是如今在我机器上运行的内容。",
+  "Compare.fit":
+    "如果你今天就要用，{site} 不适合你：目前还没有其他人能用，它只驱动 Claude Code，只支持 GitHub，并且只在一台机器上运行。",
+  "Compare.more": "{site} 的每个功能都在<features>功能页面</features>上有说明。",
+  "Compare.fitTitle": "什么时候另一个更合适",
+  "Compare.fitLead":
+    "这五个今天都已开放。下面是我会在什么情况下选它们而不是 {site}，以及我读过的页面。",
+  "CompareAlt.price": "价格",
+  "CompareAlt.runsOn": "运行在",
+  "CompareAlt.startsFrom": "工作如何开始",
+  "CompareAlt.pagesRead": "页面阅读日期 {date}：",
+  "CompareAlt.copilotPick":
+    "如果你今天就想要一个内置在 GitHub 里的代理，不用自己准备机器，而且每个 Pull Request 都由你自己评审，就选它。",
+  "CompareAlt.copilotPrice":
+    "包含在所有 Copilot 付费套餐中：Pro 每用户每月 $10，Pro+ $39，Max $100。它的工作会消耗 GitHub AI 额度。",
+  "CompareAlt.copilotRunsOn": "GitHub 的云端：沙盒、Actions 运行器或自定义环境。",
+  "CompareAlt.copilotStarts":
+    "你把 Issue 分配给 Copilot，或在聊天里提出请求。它会开一个 Pull Request，并请你评审。",
+  "CompareAlt.actionPick":
+    "如果你已经在用 Claude Code，想今天就让它处理你的 Issue，并且用你自己掌控的 workflow 文件，就选它。",
+  "CompareAlt.actionPrice":
+    "这个 action 本身免费。你要支付 GitHub Actions 分钟数，外加 Claude API 的 token 费用或你的 Claude 订阅。",
+  "CompareAlt.actionRunsOn": "GitHub 托管的运行器，在你仓库的 workflow 中运行。",
+  "CompareAlt.actionStarts":
+    "在 Issue 或 Pull Request 评论中 @claude、新建的 Issue，或任何 workflow 事件，包括定时计划。",
+  "CompareAlt.codexPick":
+    "如果你在 ChatGPT 里工作，想随时随地交出任务，再自己去开 Pull Request，就选它。",
+  "CompareAlt.codexPrice":
+    "包含在 ChatGPT 套餐中，从 Free 到每月 $100–$500 的 Pro。额度取决于套餐，可以用点数扩展。",
+  "CompareAlt.codexRunsOn": "OpenAI 的云端，每个任务一个隔离的工作区。",
+  "CompareAlt.codexStarts":
+    "你在 ChatGPT、终端或手机应用里写下的任务。在 GitHub 上，@codex review 会让它评审一个 Pull Request。",
+  "CompareAlt.julesPick": "如果你想在 GitHub Issue 上用 Gemini 模型，并同时跑很多任务，就选它。",
+  "CompareAlt.julesPrice":
+    "每天 15 个任务，同时 3 个；Pro 和 Ultra 档位每天分别为 100 和 300 个。其页面没有列出价格。",
+  "CompareAlt.julesRunsOn": "每个任务一台云端虚拟机。",
+  "CompareAlt.julesStarts":
+    "在它的网页应用里写提示，或给 GitHub Issue 加上 jules 标签。它的 Pull Request 由你批准并合并。",
+  "CompareAlt.openhandsPick":
+    "如果你今天就想要能自己运行的开源方案，支持 GitHub 或 GitLab，并且用你自己选的模型，就选它。",
+  "CompareAlt.openhandsPrice":
+    "Agent Canvas 免费且开源。Teams 每月 $500，最多 10 个用户；Enterprise 价格需咨询。模型的密钥由你自己提供。",
+  "CompareAlt.openhandsRunsOn":
+    "你的笔记本或服务器，或 OpenHands Cloud。Teams 和 Enterprise 为自托管。",
+  "CompareAlt.openhandsStarts":
+    "给 GitHub 或 GitLab 的 Issue 加上 openhands 标签，或发一条 @openhands 评论。它认为 Issue 已解决时会开一个 Pull Request。",
+  "CompareSource.plans": "套餐与价格",
+  "CompareSource.docs": "文档",
+  "CompareSource.issues": "分配 Issue",
+  "CompareSource.merge": "Agent Merge",
+  "CompareSource.repository": "代码仓库",
+  "CompareSource.github": "GitHub 集成",
+  "CompareSource.gitlab": "GitLab 集成",
+  "CompareSource.home": "首页",
+  "CompareSource.limits": "使用限制",
+  "CompareRow.issue": "从 GitHub Issue 开始工作",
+  "CompareRow.queue": "自己挑选下一个 Issue",
+  "CompareRow.queueNote":
+    "Copilot 的自动化可以按计划或在仓库事件时运行任务，Claude 的 action 可以按计划运行任何提示，但挑选什么要由你来写。",
+  "CompareRow.review": "另一个代理评审每个改动",
+  "CompareRow.reviewNote":
+    "Copilot、Claude 的 action 和 Codex 在你开启后会用 AI 评审 Pull Request；但它们的页面没有把这项评审设为合并前的关卡。",
+  "CompareRow.merge": "自己合并改动",
+  "CompareRow.mergeNote":
+    "Copilot 的 Agent Merge 会修复失败的检查和冲突，之后 GitHub 的自动合并会在所有要求满足时完成合并。",
+  "CompareRow.budget": "在你设定的支出上限处停下",
+  "CompareRow.budgetNote":
+    "Copilot 会在每月美元预算处停止付费的额外用量，Claude 的 action 限制每次运行的轮数和时间，OpenHands Teams 提供预算控制。",
+  "CompareRow.open": "今天向新用户开放",
+  "CompareRow.source": "可以自己运行的源代码",
+  "CompareRow.sourceNote": "Claude 的 action 代码是开源的，但它背后的模型不是。",
+  "CompareRow.hosts": "不止支持 GitHub",
+  "CompareRow.hostsNote":
+    "Claude Code 另有一个 GitLab CI/CD 集成。OpenHands 也能处理 GitLab 上的 Issue。",
+  "CompareFaq.title": "关于这份对比的问题",
+  "CompareFaq.neutralQuestion": "这份对比中立吗？",
+  "CompareFaq.neutralAnswer":
+    "不中立。{site} 是我做的，阅读时请记住这一点。关于其他产品的每条信息都来自其自己的页面，链接在卡片下方；只有这些页面写明了，才会标为“是”。",
+  "CompareFaq.todayQuestion": "我今天能用 {site} 代替它们吗？",
+  "CompareFaq.todayAnswer":
+    "还不能。它只在一台机器上运行，就是我的机器，用的是我自己的 Claude Code 订阅。注册尚未开放，源代码也没有公开，所以今天能上手的是上面五个之一。",
+  "CompareFaq.addsQuestion": "{site} 能做什么是它们做不到的？",
+  "CompareFaq.addsAnswer":
+    "它负责代理外面的那一圈循环。代码根据你的标签、里程碑和“blocked by”关联挑选下一个 Issue，另一个独立的评审代理在合并前批准每个改动，到达每日预算后不再启动新的运行。其他工具要等你分配、加标签或提及才开始，而且大多数把评审和合并留给你。",
 } satisfies Catalog
