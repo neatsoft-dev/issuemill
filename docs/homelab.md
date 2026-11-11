@@ -1,6 +1,6 @@
 # Ringmaster on the homelab
 
-Where Ringmaster runs, how a person reaches it, and how to deploy it again.
+Where Ringmaster runs, how a person reaches it, how to deploy it again and where its backup goes.
 
 ## Where it runs
 
@@ -81,6 +81,28 @@ cd /home/spy4x/apps/ringmaster-next &&
   chcon -t container_file_t infra/configs/vapid.json &&
   docker restart ringmaster-api ringmaster-worker
 ```
+
+## Backups
+
+Seed's `backup` profile ([Backups](backups.md)) stays off here: it needs an S3 bucket away from the
+server, and there is none. Instead the homelab's nightly backup on this machine (rostok's runner,
+19:00 local, from root's crontab) saves the database (`.volumes/postgres18`), the file store
+(`.volumes/garage`) and the web push keys (`infra/configs/vapid.json`) into the restic repository
+`/home/spy4x/sync/backups/ringmaster-next`, which Syncthing copies to the other machines. It stops
+`ringmaster-db` and `ringmaster-garage` for about 20 seconds; the API and the worker reconnect. The
+env file is not in it: it is `infra/envs/.env.prod.age` in this repository.
+
+The config and the restore steps are in the `homelab` repository:
+`servers/portable/configs/backup/ringmaster-next.backup.ts` and `docs/servers/portable.md`,
+"ringmaster-next backed up by the runner". Restore by hand, as written there, not with rostok's
+`restore.ts`, which does not work for this stack (spy4x/rostok#578). List the snapshots:
+
+```sh
+sudo -n sh -c '. /home/spy4x/rostok/backup/.env && RESTIC_PASSWORD="$BACKUPS_PASSWORD" restic -r /home/spy4x/sync/backups/ringmaster-next snapshots'
+```
+
+To restore one in place, follow the steps in that section of `docs/servers/portable.md`. They
+were rehearsed on 2026-11-12 on the live stack, and the original data was put back afterwards.
 
 ## The operator
 
