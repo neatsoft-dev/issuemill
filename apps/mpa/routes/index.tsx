@@ -94,7 +94,7 @@ function Hero({ signIn }: { signIn: string }): JSX.Element {
 function DemoSlot(): JSX.Element {
   const { t } = useSite()
   return (
-    <Band labelledBy="demo-title" width="3xl" class="pt-0 lg:pt-0">
+    <Band id="demo" labelledBy="demo-title" width="3xl" class="pt-0 lg:pt-0">
       <div class="flex flex-col gap-3">
         <h2 id="demo-title" class="text-center text-sm font-medium text-muted">
           {t.t(`HomeDemo.title`)}

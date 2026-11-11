@@ -5,6 +5,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 
 ## Get started
 
+- [Start with Ringmaster](start-with-ringmaster.md): what a visitor can do today, while sign-ups
+  are closed; the website's first guide.
 - [Get started](get-started.md): run Seed on your machine in four commands.
 - [Building a product on Seed](products.md): start a product, take Seed's later changes, give
   back to Seed.

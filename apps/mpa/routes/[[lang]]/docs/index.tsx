@@ -13,9 +13,9 @@ import { define } from "../../../utils.ts"
 
 /** The index's title and description, for its head, the sitemap and `llms.txt`. */
 export const DOCS_HEAD = {
-  title: `${SITE_NAME} docs: run your own copy on a server`,
+  title: `${SITE_NAME} docs: start, then run your own copy`,
   description:
-    `How to deploy, back up and run your own copy of ${SITE_NAME}. The same guides as the repository's docs folder, kept in step with main.`,
+    `How to start with ${SITE_NAME} today, and how to deploy, back up and run your own copy once its source opens. Kept in step with main.`,
 }
 
 /** One card of the index: a guide or the API reference. */
@@ -26,11 +26,12 @@ interface DocCard {
 }
 
 /** The guide the index puts first, above the groups, as the way in for a new reader. */
-export const FIRST_DOC = `deploy`
+export const FIRST_DOC = `start-with-ringmaster`
 
 /**
- * `/docs`: the deploy guide first, as a band with one link, then every other published guide
- * as a card under its group, with the API reference last under Reference.
+ * `/docs`: the start guide first, as a band with one link, then every other published guide
+ * as a card under its group, with the API reference last under Reference. A group left with no
+ * card, such as the start guide's own, is not drawn.
  */
 export default define.page(function DocsIndex({ state }) {
   const { t, language, href } = useSite()
@@ -52,7 +53,7 @@ export default define.page(function DocsIndex({ state }) {
         }]
         : []),
     ],
-  }))
+  })).filter(({ cards }) => cards.length > 0)
   const first = readDoc(FIRST_DOC, href)!
   return (
     <SiteFrame
@@ -89,9 +90,11 @@ export default define.page(function DocsIndex({ state }) {
               {SITE_NAME} docs
             </h1>
             <p class="text-lg text-muted text-pretty">
-              How to deploy, back up and run your own copy of{" "}
-              {SITE_NAME}. The same guides as the repository's <code dir="ltr">docs</code>{" "}
-              folder, kept in step with <code dir="ltr">main</code>.
+              How to start with {SITE_NAME}{" "}
+              today, and how to deploy, back up and run your own copy once its source opens. The
+              same guides as the repository's <code dir="ltr">docs</code> folder, kept in step with
+              {" "}
+              <code dir="ltr">main</code>.
             </p>
           </header>
           <section

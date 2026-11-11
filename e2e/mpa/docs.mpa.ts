@@ -20,6 +20,8 @@ async function accessibilityViolations(page: Page): Promise<string[]> {
 const PAGES = [
   "/changelog",
   "/docs",
+  "/docs/start-with-ringmaster",
+  "/ar/docs/start-with-ringmaster",
   "/docs/deploy",
   "/docs/settings",
   "/ar/docs/settings",
@@ -48,7 +50,15 @@ for (const path of PAGES) {
 
 // The dark theme needs the theme script, so these run with JavaScript, in both colour schemes.
 for (
-  const path of ["/changelog", "/docs", "/docs/deploy", "/docs/settings", "/pricing", "/privacy"]
+  const path of [
+    "/changelog",
+    "/docs",
+    "/docs/start-with-ringmaster",
+    "/docs/deploy",
+    "/docs/settings",
+    "/pricing",
+    "/privacy",
+  ]
 ) {
   for (const colorScheme of ["light", "dark"] as const) {
     for (const width of [390, 1440]) {
@@ -65,7 +75,7 @@ for (
   }
 }
 
-test("a visitor at 1440 px opens Docs from the header and starts with the deploy guide", async ({ page }) => {
+test("a visitor at 1440 px opens Docs from the header and starts with the start guide", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto("/")
   const nav = page.getByRole("navigation", { name: "Main navigation" })
@@ -76,24 +86,24 @@ test("a visitor at 1440 px opens Docs from the header and starts with the deploy
     "aria-current",
     "page",
   )
-  await page.locator("[data-e2e=docs-first]").getByRole("link", { name: "Deploy to a server" })
+  await page.locator("[data-e2e=docs-first]").getByRole("link", { name: "Start with Ringmaster" })
     .click()
-  await expect(page).toHaveURL(/\/docs\/deploy$/)
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Deploy to a server")
+  await expect(page).toHaveURL(/\/docs\/start-with-ringmaster$/)
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Start with Ringmaster")
 })
 
 // A 390 px phone's header has no text links (site.mpa.ts), so Docs is in the footer there.
-test("a visitor at 390 px opens Docs from the footer and starts with the deploy guide", async ({ page }) => {
+test("a visitor at 390 px opens Docs from the footer and starts with the start guide", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto("/")
   await expect(page.getByRole("navigation", { name: "Main navigation" })).toBeHidden()
   await page.getByRole("contentinfo").getByRole("link", { name: "Docs", exact: true }).click()
 
   await expect(page).toHaveURL(/\/docs$/)
-  await page.locator("[data-e2e=docs-first]").getByRole("link", { name: "Deploy to a server" })
+  await page.locator("[data-e2e=docs-first]").getByRole("link", { name: "Start with Ringmaster" })
     .click()
-  await expect(page).toHaveURL(/\/docs\/deploy$/)
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Deploy to a server")
+  await expect(page).toHaveURL(/\/docs\/start-with-ringmaster$/)
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Start with Ringmaster")
 })
 
 test("a reader moves from the docs index to a guide, through its sections, to the next guide", async ({ page }) => {

@@ -16,6 +16,7 @@ docs/restore.md
 docs/settings.md
 docs/api-errors.md
 docs/security-headers.md
+docs/start-with-ringmaster.md
 # The video route serves Seed's demo video (apps/mpa/routes/video/[file].ts), for the byte-range
 # check in tests/runtimes/ until Ringmaster has its own demo; no page plays it.
 media/

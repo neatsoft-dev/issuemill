@@ -13,6 +13,7 @@ import releases from "../../docs/releases.md" with { type: "text" }
 import restore from "../../docs/restore.md" with { type: "text" }
 import securityHeaders from "../../docs/security-headers.md" with { type: "text" }
 import settings from "../../docs/settings.md" with { type: "text" }
+import startWithRingmaster from "../../docs/start-with-ringmaster.md" with { type: "text" }
 
 /** The docs' index. */
 export const DOCS_PATH = `/docs`
@@ -28,16 +29,31 @@ export const DOCS_SITE_ORIGIN = `https://seedsaas.com`
 export interface PublishedDoc {
   slug: string
   summary: string
+  /**
+   * Written for this website alone, so Seed's website has no copy to point at. Such a file has no
+   * pointer line until this website has a public address of its own.
+   */
+  own?: true
 }
 
 /**
- * The guides the website publishes at `/docs/<slug>`: the ones on running your own copy of
- * Ringmaster. Every other file under `docs/` stays in the repository only: the guides on building
- * with Seed, the handoff, the design and product documents and the decisions. A file
+ * The guides the website publishes at `/docs/<slug>`: how to start, and the ones on running your
+ * own copy of Ringmaster. Every other file under `docs/` stays in the repository only: the guides
+ * on building with Seed, the handoff, the design and product documents and the decisions. A file
  * listed here needs its import below, its line in `.dockerignore` and `infra/deploy/include.txt`,
- * and the pointer line at its top (`docs-site.test.ts` checks all four).
+ * and the pointer line at its top unless it is `own` (`docs-site.test.ts` checks all four).
  */
 export const PUBLISHED_DOCS: readonly { title: string; docs: readonly PublishedDoc[] }[] = [
+  {
+    title: `Start`,
+    docs: [
+      {
+        slug: `start-with-ringmaster`,
+        summary: `What you can do today, while sign-ups are closed.`,
+        own: true,
+      },
+    ],
+  },
   {
     title: `Self-host`,
     docs: [
@@ -76,6 +92,7 @@ const SOURCES: Readonly<Record<string, string>> = {
   restore,
   "security-headers": securityHeaders,
   settings,
+  "start-with-ringmaster": startWithRingmaster,
 }
 
 /** One published guide, ready to draw. */
@@ -83,7 +100,7 @@ export interface SiteDoc {
   slug: string
   /** The file's `#` heading. */
   title: string
-  /** The group it is listed under: `Self-host` or `Reference`. */
+  /** The group it is listed under, such as `Start` or `Self-host`. */
   group: string
   /** Its line on the index. */
   summary: string
@@ -99,8 +116,14 @@ export interface SiteDoc {
   updated?: string
 }
 
-/** A guide's pointer to its copy on the website, the line under its heading. */
-export function pointerLine(slug: string): string {
+/**
+ * A guide's pointer to its copy on the website, the line under its heading, or `undefined` for a
+ * guide of this website alone (`PublishedDoc.own`), which has none.
+ */
+export function pointerLine(slug: string): string | undefined {
+  if (PUBLISHED_DOCS.some((group) => group.docs.some((doc) => doc.slug === slug && doc.own))) {
+    return undefined
+  }
   const url = `${DOCS_SITE_ORIGIN}${DOCS_PATH}/${slug}`
   return `> Also on the website: [${url.replace(`https://`, ``)}](${url}).`
 }
@@ -127,7 +150,8 @@ const EXTERNAL_MARK =
 /**
  * `html` with each link of the guide `docs/<slug>.md` pointed at its place on the website: a
  * published guide at `localize("/docs/<slug>")`, the API reference at its page, an anchor in the
- * page as it is, and any other file of the repository at that file on GitHub at `main`, marked as
+ * page as it is, a root-absolute address such as `/blog` at that page of the website in the page's
+ * language, and any other file of the repository at that file on GitHub at `main`, marked as
  * leaving the site. Links to other sites are left alone.
  */
 export function rewriteDocLinks(
@@ -151,6 +175,11 @@ export function rewriteDocLinks(
       }
       if (path === `/docs/token-api.md`) {
         return `<a href="${localize(API_DOCS_PATH)}${target.hash}"${rest}>${text}</a>`
+      }
+      if (href.startsWith(`/`)) {
+        return `<a href="${
+          localize(`${target.pathname}${target.search}`)
+        }${target.hash}"${rest}>${text}</a>`
       }
       const kind = path.endsWith(`/`) ? `tree` : `blob`
       const url = `${REPOSITORY_URL}/${kind}/main${target.pathname}${target.hash}`

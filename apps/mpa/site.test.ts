@@ -26,7 +26,7 @@ import { REPOSITORY_URL, SITE_NAME } from "./site.tsx"
 import { HIRE_PAGE_URL } from "./hire.ts"
 import { SITE_PAGES } from "./pages.ts"
 import { DOC_SLUGS } from "./docs-site.ts"
-import { localePath, SITE_LANGUAGES } from "./languages.ts"
+import { localePath, SITE_LANGUAGES, siteTranslator } from "./languages.ts"
 import type { MpaConfig } from "./config.ts"
 import type { State } from "./utils.ts"
 
@@ -482,7 +482,24 @@ describe("the public website", () => {
     expect(hrefOf(linkNamed(html, "Quick start"))).toBe("#quick-start")
   })
 
-  it("leads /docs with the deploy guide, then lists every published guide and the API reference", async () => {
+  it("draws the start guide at every language's address, in English inside that language's frame", async () => {
+    for (const language of SITE_LANGUAGES) {
+      const path = localePath(language, "/docs/start-with-ringmaster")
+      const { status, html } = await page(path)
+      const englishOnly = siteTranslator(language).t("LegalPage.englishOnly")
+
+      expect(status, path).toBe(200)
+      expect(html, path).toContain(`<html lang="${language}"`)
+      expect(headingOne(html), path).toBe("Start with Ringmaster")
+      if (language === "en") expect(html, path).not.toContain(`data-e2e="english-only"`)
+      else expect(html, path).toContain(englishOnly)
+      expect(hrefOf(linkNamed(html, "The newsletter")), path).toBe(
+        localePath(language, "/subscribe"),
+      )
+    }
+  })
+
+  it("leads /docs with the start guide, then lists every published guide and the API reference", async () => {
     const { status, html } = await page("/docs")
     const groups = [...html.matchAll(/<h2 id="docs-[^"]*"[^>]*>([\s\S]*?)<\/h2>/g)]
       .map((m) => m[1].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim())
@@ -491,7 +508,8 @@ describe("the public website", () => {
     expect(status).toBe(200)
     expect(headingOne(html)).toBe(`${SITE_NAME} docs`)
     expect(groups).toEqual([`New to ${SITE_NAME}?`, "Self-host", "Reference"])
-    expect(hrefOf(linkNamed(first, "Deploy to a server"))).toBe("/docs/deploy")
+    expect(hrefOf(linkNamed(first, "Start with Ringmaster"))).toBe("/docs/start-with-ringmaster")
+    expect(element(html, "main")).not.toMatch(/\bSeed\b|seedsaas/i)
     for (const slug of DOC_SLUGS) expect(html, slug).toContain(`href="/docs/${slug}"`)
     expect(html).toMatch(/<a href="\/docs\/api"[^>]*><span[^>]*>API reference<\/span>/)
   })

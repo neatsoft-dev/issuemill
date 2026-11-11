@@ -4,6 +4,8 @@ import { describe, it } from "@std/testing/bdd"
 import { fromFileUrl } from "@std/path"
 import { renderApiDocs } from "./api-docs.ts"
 import { REPOSITORY_URL } from "./brand.ts"
+import { HIRE_PAGE_URL } from "./hire.ts"
+import { localePath } from "./languages.ts"
 import {
   DOC_SLUGS,
   docNeighbours,
@@ -17,6 +19,8 @@ import {
 const ROOT = fromFileUrl(new URL(`../../`, import.meta.url))
 const english = (path: string) => path
 const german = (path: string) => `/de${path}`
+/** German addresses as the website writes them: the home page is `/de`, not `/de/`. */
+const siteGerman = (path: string) => localePath(`de`, path)
 
 describe(`rewriteDocLinks`, () => {
   const rewrite = (href: string, localize = english, self?: string) =>
@@ -31,6 +35,14 @@ describe(`rewriteDocLinks`, () => {
 
   it(`points the API reference's file at its page`, () => {
     expect(rewrite(`token-api.md#quick-start`)).toBe(`<p><a href="/docs/api#quick-start">x</a></p>`)
+  })
+
+  it(`points a root-absolute address at that page of the website, in the page's language`, () => {
+    expect(rewrite(`/blog`)).toBe(`<p><a href="/blog">x</a></p>`)
+    expect(rewrite(`/blog`, siteGerman)).toBe(`<p><a href="/de/blog">x</a></p>`)
+    expect(rewrite(`/#demo`, siteGerman)).toBe(`<p><a href="/de#demo">x</a></p>`)
+    expect(rewrite(`/subscribe?from=docs`, siteGerman))
+      .toBe(`<p><a href="/de/subscribe?from=docs">x</a></p>`)
   })
 
   it(`points an internal doc and any other file at GitHub, marked as leaving the site`, () => {
@@ -92,15 +104,29 @@ describe(`the published guides`, () => {
     }
   })
 
-  it(`starts every published guide with its pointer to the website`, async () => {
+  it(`starts every guide from Seed with its pointer to the website, and this website's own with none`, async () => {
     for (const slug of DOC_SLUGS) {
       const source = await Deno.readTextFile(`${ROOT}docs/${slug}.md`)
+      const pointer = pointerLine(slug)
       expect(source.split(`\n`).slice(0, 3), slug).toEqual([
         expect.stringMatching(/^# /),
         ``,
-        pointerLine(slug),
+        pointer ?? expect.not.stringMatching(/^> Also on the website/),
       ])
     }
+    expect(pointerLine(`start-with-ringmaster`)).toBeUndefined()
+  })
+
+  it(`leads from the start guide only to the video, the blog, the newsletter and Anton's contact, naming no sign-up, live demo or Seed`, async () => {
+    const doc = readDoc(`start-with-ringmaster`, siteGerman)!
+    const source = await Deno.readTextFile(`${ROOT}docs/start-with-ringmaster.md`)
+    const hrefs = [...doc.html.matchAll(/<a href="([^"]*)"/g)].map(([, href]) => href)
+
+    expect(DOC_SLUGS[0]).toBe(`start-with-ringmaster`)
+    expect(hrefs.sort()).toEqual(
+      [`/de#demo`, `/de/blog`, `/de/subscribe`, HIRE_PAGE_URL.replaceAll(`&`, `&amp;`)].sort(),
+    )
+    expect(source).not.toMatch(/sign[- ]?up|live demo|try it|\bSeed\b/i)
   })
 
   it(`resolves every link of every published guide: a guide and its section, a section here, a file on GitHub`, async () => {
@@ -116,6 +142,7 @@ describe(`the published guides`, () => {
         let ok: boolean
         if (path === ``) ok = hash !== undefined && own.has(hash)
         else if (path === `/docs/api`) ok = hash === undefined || api.has(hash)
+        else if (!path.startsWith(`/docs/`) && path.startsWith(`/`)) ok = await isSitePage(path)
         else if (path.startsWith(`/docs/`)) {
           const target = readDoc(path.slice(`/docs/`.length), english)
           ok = target !== undefined &&
@@ -142,6 +169,18 @@ describe(`the published guides`, () => {
     expect(walk(DOC_SLUGS.at(-1)!, `previous`)).toEqual([...DOC_SLUGS].reverse())
   })
 })
+
+/** Whether a route file draws the website's page at `path`, such as `/blog` or `/`. */
+async function isSitePage(path: string): Promise<boolean> {
+  const routes = `${ROOT}apps/mpa/routes`
+  const page = path.split(`?`)[0].replace(/\/$/, ``)
+  const files = page === `` ? [`${routes}/index.tsx`] : [`.tsx`, `.ts`, `/index.tsx`, `/index.ts`]
+    .map((end) => `${routes}/[[lang]]${page}${end}`)
+  for (const file of files) {
+    if (await Deno.stat(file).then(() => true, () => false)) return true
+  }
+  return false
+}
 
 describe(`firstSentence`, () => {
   it(`takes the first paragraph's first sentence as plain text, past headings and quotes`, () => {
