@@ -11,8 +11,8 @@ On the owner's workstation (portable, `spy4x-mini-pc`), next to the old dashboar
 | ------------------ | ------------------------------------------------------------------------ |
 | Compose project    | `ringmaster` (containers `ringmaster-api`, `ringmaster-db` and the rest) |
 | Directory          | `/home/spy4x/apps/ringmaster-next`, outside Syncthing                    |
-| The SPA and API    | `https://runs-next.antonshubin.com`                                      |
-| The admin app      | `https://runs-next-admin.antonshubin.com`                                |
+| The SPA and API    | `https://ringmaster.antonshubin.com`                                     |
+| The admin app      | `https://ringmaster-admin.antonshubin.com`                               |
 | Profiles           | `admin,files`                                                            |
 | Postgres, Valkey   | `127.0.0.1:5442`, `127.0.0.1:6390`                                       |
 | Env file           | `infra/envs/.env.prod`, committed as `.env.prod.age`                     |
