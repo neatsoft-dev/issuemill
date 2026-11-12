@@ -188,3 +188,32 @@ systemctl --user status ringmaster-next-engine-import.service --no-pager
 
 To stop it, `systemctl --user disable --now ringmaster-next-engine-import.timer`. The transcripts
 are untouched either way.
+
+## The engine dispatcher
+
+A systemd user service runs the new engine's shadow tick as soon as a lead slot frees, after a
+settings change, and every few minutes besides ([engine-queue.md](engine-queue.md#when-a-pass-runs)).
+Each pass writes its decision rows to `tick_decisions` and starts nothing. It reads the mirror's
+tables, so install the mirror first. Its unit sits next to the mirror's in `infra/systemd/`; it
+needs `gh` signed in for this user.
+
+Install or refresh it after a deploy that brings or changes the unit. Each command is safe to run
+again; `restart` makes a running dispatcher load the new code:
+
+```sh
+cd /home/spy4x/apps/ringmaster-next
+systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-dispatcher.service"
+systemctl --user daemon-reload
+systemctl --user enable --now ringmaster-next-engine-dispatcher.service
+systemctl --user restart ringmaster-next-engine-dispatcher.service
+```
+
+Check that it runs and read its passes, one `dispatcher:` line each with the tick's JSON:
+
+```sh
+systemctl --user status ringmaster-next-engine-dispatcher.service --no-pager
+journalctl --user -u ringmaster-next-engine-dispatcher.service -n 20 --no-pager
+```
+
+To stop it, `systemctl --user disable --now ringmaster-next-engine-dispatcher.service`. It ends
+after the pass it is in. The old engine is untouched either way.

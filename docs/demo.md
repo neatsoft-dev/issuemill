@@ -118,7 +118,7 @@ updates the demo in the same PR:
   change.
 - **The engine's queue** (`queue_items`, `tick_decisions`, `queue_projects`, `queue_plan`,
   [engine-queue.md](engine-queue.md)) is wiped like the rest and seeded with nothing: only
-  `engine:tick` on the homelab fills it.
+  `engine:tick` and the dispatcher (`engine:dispatch`) on the homelab fill it.
 - **The engine's pushes** (`pushes`, [engine-pushes.md](engine-pushes.md)) are wiped like the
   rest and seeded with nothing: only the engine on the homelab sends them.
 - **Data exports** need no change: the wipe empties `data_exports`, the seed writes none (a ready

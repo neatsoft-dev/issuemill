@@ -24,7 +24,7 @@ export enum RunMode {
   Plan = 4,
 }
 /** The runs that take a lead slot. */
-const SLOT_MODES = [RunMode.Lead, RunMode.Plan]
+export const SLOT_MODES = [RunMode.Lead, RunMode.Plan]
 /** A parked run's continuation the old engine refused this often is no longer tried. */
 export const MAX_REFUSALS = 2
 /**

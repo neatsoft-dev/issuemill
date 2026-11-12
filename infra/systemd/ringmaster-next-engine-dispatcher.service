@@ -1,0 +1,24 @@
+# The new engine's dispatcher (docs/engine-queue.md, "When a pass runs"): polls the mirror's
+# engine_ tables in this checkout's Postgres and runs one shadow tick per pass, as soon as a lead
+# slot frees. A pass records decision rows and starts nothing; the task may run `gh` and no other
+# program. Install and check it as docs/homelab.md, "The engine dispatcher", says.
+[Unit]
+Description=Ringmaster (next): the engine dispatcher, shadow ticks only
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/apps/ringmaster-next
+# The database credentials come from infra/envs/.env, which `deno task engine:dispatch` loads;
+# these win over the file's DB_HOST and DB_PORT, which name the Compose network, not this host.
+Environment=PATH=%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
+Environment=DB_HOST=127.0.0.1 DB_PORT=5442
+ExecStart=%h/.deno/bin/deno task engine:dispatch
+Restart=on-failure
+RestartSec=30s
+# SIGTERM stops the loop after the current pass; a pass with slow `gh` calls takes a few minutes.
+TimeoutStopSec=5min
+Nice=10
+
+[Install]
+WantedBy=default.target

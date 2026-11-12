@@ -25,7 +25,7 @@ export const PERMISSIONS = [
 ] as const
 
 /** This machine's load, as the old engine reads it; `null` where `/proc/loadavg` is missing. */
-async function machineLoad(): Promise<Load | null> {
+export async function machineLoad(): Promise<Load | null> {
   const text = await runtimeFileSystem.readText(`/proc/loadavg`).catch(() => null)
   return loadOf(text, navigator.hardwareConcurrency)
 }

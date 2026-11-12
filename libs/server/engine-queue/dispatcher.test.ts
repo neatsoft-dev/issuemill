@@ -1,0 +1,233 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import {
+  decide,
+  dispatch,
+  IDLE_PASS_MS,
+  type Memo,
+  POLL_MS,
+  REST_MS,
+  type SignalRows,
+  type Signals,
+  signalsOf,
+  START,
+  WAITING_EVERY_MS,
+} from "./dispatcher.ts"
+import { RunMode } from "./mirror.ts"
+
+const signals = (leads: string[], free = true, settings = `s`): Signals => ({
+  leads,
+  settings,
+  free,
+})
+
+/** Feed `polls` (time in ms, signals) to `decide` from the start; returns when passes started. */
+function passes(polls: [number, Signals][]): number[] {
+  let memo: Memo = START
+  const at: number[] = []
+  for (const [now, s] of polls) {
+    const next = decide(memo, s, now)
+    memo = next.memo
+    if (next.pass) at.push(now)
+  }
+  return at
+}
+
+Deno.test(`the first poll with a free slot starts a pass`, () => {
+  expect(passes([[1_000, signals([])], [4_000, signals([])]])).toEqual([1_000])
+})
+
+Deno.test(`a lead's end starts a pass after the rest, not before`, () => {
+  const t = IDLE_PASS_MS
+  expect(
+    passes([
+      [t, signals([`a`], false)],
+      [t + 3_000, signals([])],
+      [t + 3_000 + REST_MS - 1, signals([])],
+      [t + 3_000 + REST_MS, signals([])],
+      [t + 3_000 + REST_MS + 3_000, signals([])],
+    ]),
+  ).toEqual([t + 3_000 + REST_MS])
+})
+
+Deno.test(`a settings change starts a pass at once, but only with a free slot`, () => {
+  expect(
+    passes([
+      [0, signals([`a`], false, `limit 1`)],
+      [3_000, signals([`a`], false, `limit 0`)],
+      [6_000, signals([`a`], true, `limit 2`)],
+    ]),
+  ).toEqual([6_000])
+})
+
+Deno.test(`a lead that starts starts no pass; a free slot gets one every idle period`, () => {
+  expect(
+    passes([
+      [0, signals([])],
+      [3_000, signals([`a`])],
+      [IDLE_PASS_MS - 1, signals([`a`])],
+      [IDLE_PASS_MS, signals([`a`])],
+    ]),
+  ).toEqual([0, IDLE_PASS_MS])
+})
+
+Deno.test(`no free slot means no pass, whatever ended or changed`, () => {
+  expect(
+    passes([
+      [0, signals([`a`, `b`], false)],
+      [3_000, signals([`b`], false, `paused`)],
+      [3_000 + REST_MS, signals([`b`], false, `paused`)],
+      [IDLE_PASS_MS, signals([`b`], false, `paused`)],
+    ]),
+  ).toEqual([])
+})
+
+Deno.test(`with no free slot, a pass still runs every 10 minutes to refresh Waiting on you`, () => {
+  const t = WAITING_EVERY_MS
+  expect(
+    passes([
+      [t, signals([`a`], false, `paused`)],
+      [t + 3_000, signals([`a`], false, `paused`)],
+      [2 * t - 1, signals([`a`], false, `paused`)],
+      [2 * t, signals([`a`], false, `paused`)],
+    ]),
+  ).toEqual([t, 2 * t])
+})
+
+/** Two registered projects with a limit of 1 each, nothing running, no meta. */
+function rows(): SignalRows {
+  return {
+    meta: [],
+    projects: [{ name: `financy`, leads: 1 }, { name: `ringmaster`, leads: 1 }],
+    limits: [{ project: `financy`, max_leads: 1 }, { project: `ringmaster`, max_leads: 1 }],
+    runs: [],
+  }
+}
+
+const run = (id: string, mode: RunMode, project: string | null, issue: string | null = null) => ({
+  id,
+  project,
+  issue,
+  cwd: `/home/me/sync/code`,
+  mode,
+})
+
+Deno.test(`a slot is free while a registered project runs fewer leads than its limit`, () => {
+  const r = rows()
+  expect(signalsOf(r).free).toBe(true)
+  r.runs.push(run(`a`, RunMode.Lead, `financy`), run(`r`, RunMode.Read, `ringmaster`))
+  expect(signalsOf(r)).toEqual({ leads: [`a`], settings: signalsOf(rows()).settings, free: true })
+  r.runs.push(run(`b`, RunMode.Lead, `ringmaster`))
+  expect(signalsOf(r).free).toBe(false)
+})
+
+Deno.test(`a planning run takes a lead slot, of the project its issue names`, () => {
+  const r = rows()
+  r.runs.push(run(`a`, RunMode.Lead, `financy`), run(`p`, RunMode.Plan, null, `spy4x/ringmaster#7`))
+  expect(signalsOf(r)).toEqual({
+    leads: [`a`, `p`],
+    settings: signalsOf(rows()).settings,
+    free: false,
+  })
+})
+
+Deno.test(`a limit no registered project has, or a project with no limit, frees no slot`, () => {
+  const r = rows()
+  r.projects = [{ name: `financy`, leads: 0 }]
+  r.limits = [{ project: `oko`, max_leads: 3 }]
+  expect(signalsOf(r).free).toBe(false)
+})
+
+Deno.test(`pause and the overall ceiling leave no free slot, and change the settings`, () => {
+  const r = rows()
+  r.runs.push(run(`a`, RunMode.Lead, `financy`))
+  const before = signalsOf(r).settings
+  r.meta = [{ key: `max_leads`, value: `1` }]
+  expect(signalsOf(r).free).toBe(false)
+  expect(signalsOf(r).settings).not.toBe(before)
+  r.meta = [{ key: `max_leads`, value: `2` }]
+  expect(signalsOf(r).free).toBe(true)
+  r.meta = [{ key: `paused`, value: `owner away` }]
+  expect(signalsOf(r).free).toBe(false)
+  expect(signalsOf(r).settings).not.toBe(before)
+  // An empty pause is no pause, as the tick reads it.
+  r.meta = [{ key: `paused`, value: `` }]
+  expect(signalsOf(r).free).toBe(true)
+  r.meta = []
+  expect(signalsOf(r).settings).toBe(before)
+  r.limits[1].max_leads = 0
+  r.projects[1].leads = 0
+  expect(signalsOf(r).free).toBe(false)
+  expect(signalsOf(r).settings).not.toBe(before)
+})
+
+Deno.test(`the settings change with the registered projects and ignore the rows' order`, () => {
+  const r = rows()
+  r.meta = [{ key: `paused`, value: `x` }, { key: `max_leads`, value: `2` }]
+  const reversed = { ...r, meta: [...r.meta].reverse(), projects: [...r.projects].reverse() }
+  reversed.limits = [...r.limits].reverse()
+  expect(signalsOf(reversed).settings).toBe(signalsOf(r).settings)
+  const renamed = { ...r, projects: [r.projects[0], { name: `oko`, leads: 1 }] }
+  expect(signalsOf(renamed).settings).not.toBe(signalsOf(r).settings)
+})
+
+Deno.test(`the loop runs one pass at a time and goes on after a failure`, async () => {
+  const controller = new AbortController()
+  let now = 0
+  let polls = 0
+  let running = 0
+  const log: string[] = []
+  await dispatch({
+    read: () => {
+      polls++
+      if (polls === 2) return Promise.reject(new Error(`database is away`))
+      return Promise.resolve(signals(polls === 1 ? [`a`] : []))
+    },
+    pass: async () => {
+      running++
+      expect(running).toBe(1)
+      await Promise.resolve()
+      running--
+      log.push(`pass at ${now}`)
+      if (now === 0) throw new Error(`tick failed`)
+    },
+    now: () => now,
+    sleep: (ms) => {
+      now += ms
+      if (now >= 4 * POLL_MS) controller.abort()
+      return Promise.resolve()
+    },
+    log: (text) => log.push(text),
+  }, controller.signal)
+  // Poll 3 sees the lead gone; its rest runs out before poll 4, which passes.
+  expect(log).toEqual([
+    `pass at 0`,
+    `dispatcher: tick failed`,
+    `dispatcher: database is away`,
+    `pass at ${3 * POLL_MS}`,
+  ])
+})
+
+Deno.test(`an abort during a pass ends the loop after that pass, with no further poll`, async () => {
+  const controller = new AbortController()
+  const seen: string[] = []
+  await dispatch({
+    read: () => {
+      seen.push(`read`)
+      return Promise.resolve(signals([]))
+    },
+    pass: async () => {
+      seen.push(`pass starts`)
+      controller.abort()
+      await Promise.resolve()
+      seen.push(`pass ends`)
+    },
+    now: () => 0,
+    sleep: () => {
+      seen.push(`sleep`)
+      return Promise.resolve()
+    },
+    log: (text) => seen.push(text),
+  }, controller.signal)
+  expect(seen).toEqual([`read`, `pass starts`, `pass ends`])
+})

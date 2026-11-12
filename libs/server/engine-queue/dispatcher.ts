@@ -1,0 +1,175 @@
+/**
+ * The dispatcher (docs/engine-queue.md, "When a pass runs"): the old engine's
+ * `src/dashboard/dispatcher.ts`, which starts a tick pass as soon as a lead slot frees instead of
+ * on a timer. It polls the mirror's tables and runs one shadow tick per pass, in this process, so
+ * a pass records decision rows and starts nothing.
+ *
+ * @module
+ */
+import type postgres from "postgres"
+import { main as tickMain } from "./cli.ts"
+import { ceilingOf, type RunningRun, runProject, SLOT_MODES } from "./mirror.ts"
+import { ceilingFull } from "./room.ts"
+import type { TickDeps } from "./tick.ts"
+
+/**
+ * How often the mirror is read. The old engine polled its SQLite file every 3 seconds; the mirror
+ * copies it only every 5 minutes, so a faster poll here would find nothing new.
+ */
+export const POLL_MS = 15_000
+/** The rest between a lead's end and the pass that fills its slot. */
+export const REST_MS = 10_000
+/**
+ * A pass while a slot stays free, for what the database cannot signal: a new issue on GitHub, an
+ * issue a waiting item waits on closing, a lease running out.
+ */
+export const IDLE_PASS_MS = 5 * 60_000
+/** A pass while no slot is free, so the tick still refreshes what waits on the owner. */
+export const WAITING_EVERY_MS = 10 * 60_000
+
+/** What the dispatcher reads from the mirror on each poll. */
+export interface Signals {
+  /** The running lead-slot runs' ids. */
+  leads: string[]
+  /** The settings a pass obeys (limits, projects, pause, ceiling), as one comparable string. */
+  settings: string
+  /** Whether a pass could start a lead: not paused, below the ceiling, a project below its limit. */
+  free: boolean
+}
+
+/** What the dispatcher remembers between polls. */
+export interface Memo {
+  seen: Signals | null
+  /** When a rest after a lead's end runs out, or `null` when none is pending. */
+  restUntil: number | null
+  /** When the last pass started; 0 before the first. */
+  lastPass: number
+}
+
+export const START: Memo = { seen: null, restUntil: null, lastPass: 0 }
+
+/** The mirror rows {@link signalsOf} reads. */
+export interface SignalRows {
+  /** The `paused` and `max_leads` rows of `engine_meta`. */
+  meta: { key: string; value: string }[]
+  /** Each registered project's lead limit; 0 when it has no limit row, as the tick reads it. */
+  projects: { name: string; leads: number }[]
+  /** The `engine_project_limits` rows. */
+  limits: { project: string; max_leads: number }[]
+  /** The running runs. */
+  runs: { id: string; project: string | null; issue: string | null; cwd: string; mode: number }[]
+}
+
+/**
+ * The signals in `rows`, counted as the tick counts them: a pause is a non-empty `paused`, the
+ * ceiling is `ceilingFull`, and a run's project is `runProject`.
+ */
+export function signalsOf(rows: SignalRows): Signals {
+  const meta = new Map(rows.meta.map((row) => [row.key, row.value]))
+  const running: (RunningRun & { id: string })[] = rows.runs.map((run) => ({
+    id: run.id,
+    issue: run.issue,
+    project: runProject(run.project, run.issue, run.cwd),
+    lead: SLOT_MODES.includes(run.mode),
+    mode: run.mode,
+    cwd: run.cwd,
+  }))
+  const leads = running.filter((run) => run.lead)
+  const below = rows.projects.some((project) =>
+    leads.filter((run) => run.project === project.name).length < project.leads
+  )
+  const settings = JSON.stringify([
+    [...rows.limits].sort((a, b) => a.project.localeCompare(b.project))
+      .map((row) => [row.project, row.max_leads]),
+    rows.projects.map((project) => project.name).sort(),
+    [...rows.meta].sort((a, b) => a.key.localeCompare(b.key)).map((row) => [row.key, row.value]),
+  ])
+  return {
+    leads: leads.map((run) => run.id).sort(),
+    settings,
+    free: !meta.get(`paused`) &&
+      ceilingFull({ ceiling: ceilingOf(meta.get(`max_leads`)), running }, []) === null && below,
+  }
+}
+
+/**
+ * The signals in the mirror, read in one read-only snapshot. Throws when Postgres or the mirror's
+ * tables are away; the loop logs that and starts no pass.
+ */
+export async function readSignals(sql: postgres.Sql): Promise<Signals> {
+  const rows = await sql.begin(`ISOLATION LEVEL REPEATABLE READ READ ONLY`, async (tx) => ({
+    meta: await tx<SignalRows[`meta`]>`
+      SELECT key, value FROM engine_meta WHERE key IN ('paused', 'max_leads')`,
+    projects: await tx<SignalRows[`projects`]>`
+      SELECT p.name, COALESCE(l.max_leads, 0) AS leads FROM engine_projects p
+        LEFT JOIN engine_project_limits l ON l.project = p.name`,
+    limits: await tx<SignalRows[`limits`]>`SELECT project, max_leads FROM engine_project_limits`,
+    runs: await tx<SignalRows[`runs`]>`
+      SELECT id, project, issue, cwd, mode FROM engine_runs WHERE status = 'running'`,
+  }))
+  return signalsOf(rows)
+}
+
+/**
+ * Whether to start a pass now, given the last memo and this poll's signals, and the next memo.
+ * With a free slot, a pass starts at once on the first poll and after any settings change,
+ * {@link REST_MS} after a lead ends, and {@link IDLE_PASS_MS} after the last pass while a slot
+ * stays free. Without a free slot, a pass starts {@link WAITING_EVERY_MS} after the last one, so
+ * the tick still refreshes "Waiting on you".
+ */
+export function decide(memo: Memo, signals: Signals, now: number): { pass: boolean; memo: Memo } {
+  const ended = memo.seen?.leads.some((id) => !signals.leads.includes(id)) ?? false
+  const restUntil = ended ? now + REST_MS : memo.restUntil
+  const changed = memo.seen === null || memo.seen.settings !== signals.settings
+  const rested = restUntil !== null && now >= restUntil
+  // Not while resting: a slot that frees waits for its rest.
+  const idle = restUntil === null && now - memo.lastPass >= IDLE_PASS_MS
+  // With no free slot, a pass still runs every 10 minutes: the tick reads what waits on the owner
+  // first, then stops at the pause or the limit.
+  const pass = signals.free ? changed || rested || idle : now - memo.lastPass >= WAITING_EVERY_MS
+  return {
+    pass,
+    memo: {
+      seen: signals,
+      restUntil: pass ? null : restUntil,
+      lastPass: pass ? now : memo.lastPass,
+    },
+  }
+}
+
+/** What the loop needs from the machine. */
+export interface DispatcherDeps {
+  /** This poll's signals; throws when the mirror cannot be read. */
+  read(): Promise<Signals>
+  /** Run one pass to its end. */
+  pass(): Promise<void>
+  now(): number
+  /** Waits `ms`, or less when the loop's signal aborts. */
+  sleep(ms: number): Promise<void>
+  log(text: string): void
+}
+
+/**
+ * Poll and start passes until `signal` aborts, one pass at a time: the next poll waits for the
+ * pass to end, and an abort during a pass stops the loop after it. A failed read or pass is logged
+ * and the loop goes on.
+ */
+export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promise<void> {
+  let memo = START
+  while (!signal.aborted) {
+    try {
+      const next = decide(memo, await deps.read(), deps.now())
+      memo = next.memo
+      if (next.pass) await deps.pass()
+    } catch (error) {
+      deps.log(`dispatcher: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    if (!signal.aborted) await deps.sleep(POLL_MS)
+  }
+}
+
+/** One pass: a shadow tick with `deps`, logged as the tick's JSON outcome on one line. */
+export async function shadowPass(deps: TickDeps, log: (text: string) => void): Promise<void> {
+  const outcome = await tickMain([], deps)
+  log(`dispatcher: ${JSON.stringify(outcome.body)}`)
+}

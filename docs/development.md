@@ -29,6 +29,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `engine:run`                 | Starts, waits for, stops and reports the engine's runs ([guide](engine-runs.md))                |
 | `engine:push`                | One push to the engine's own ntfy topic, the test topic until the handover ([guide](engine-pushes.md)) |
 | `engine:tick`                | One shadow tick: builds the queue, records what it would start, starts nothing ([guide](engine-queue.md)) |
+| `engine:dispatch`            | Runs until stopped: a shadow tick as soon as a lead slot frees, starting nothing ([guide](engine-queue.md#when-a-pass-runs)) |
 | `engine:compare`             | Compares every dashboard view, or with `--tables` every transcript table, between the old SQLite file and Postgres ([guide](engine-mirror.md#compare-the-views)) |
 | **Checks and tests**         |                                                                                                 |
 | `check`                      | Lint, format check, type check and unit tests                                                   |

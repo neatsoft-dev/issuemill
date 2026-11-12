@@ -91,8 +91,23 @@ The planning runs and continuations are decisions only: the old engine starts bo
 its own `refused` and `continued` events. The old engine's `AGENT_RUN_PLAN=off` is not ported,
 since this repository has no environment setting for the tick.
 
-Not here yet: the dispatcher (spy4x/ringmaster#186); waiting checks, answers, leases, merges and
-holds (spy4x/ringmaster#56 and later).
+Not here yet: waiting checks, answers, leases, merges and holds (spy4x/ringmaster#56 and later).
+
+## When a pass runs
+
+The dispatcher, `deno task engine:dispatch`, runs passes on the homelab, the way the old
+dashboard's dispatcher runs the old tick ([homelab.md](homelab.md#the-engine-dispatcher)). Every
+15 seconds it reads the mirror: the running lead and planning runs, the project limits, and the
+`paused` and `max_leads` settings. A slot is free when the engine is not paused, the overall
+ceiling is not full, and some registered project runs fewer lead slots than its limit, counted as
+the tick counts them. With a free slot, a pass runs on the first read, at once after a settings
+change, 10 seconds after a lead run ends, and every 5 minutes while the slot stays free. With no
+free slot, a pass still runs every 10 minutes, so what waits on the owner stays fresh. The mirror
+copies the old engine every 5 minutes, so a pass can come that much after the old engine's.
+
+Each pass is one shadow tick in the dispatcher's own process, on its Postgres pool, and logs the
+tick's JSON on one line prefixed `dispatcher:`. The task holds `engine:tick`'s permissions, so it
+may run `gh` and nothing else. SIGTERM or SIGINT stops it after the current pass.
 
 ## Tables
 
@@ -111,6 +126,8 @@ A project set to `shadow = false` still starts nothing: its items get `stopped` 
 `libs/server/engine-queue/`: `mirror.ts` reads the inputs, `stops.ts` the stops, `github.ts` the
 `gh` port, `plan.ts` and `build.ts` the queue, `refs.ts` the blockers in issue text, `stale.ts`
 the stale claims, `room.ts` the lead slots, `parked.ts` the continuations, `planners.ts` the
-planning runs, `tick.ts` the pass, `store.ts` the tables and `cli.ts` the command. The tick takes no runner; `engine:tick` may
-run `gh` and nothing else (`--allow-run=gh`). Tests: the unit tests beside the code, and
-`tests/integration/engine-queue.integration.test.ts` on Postgres.
+planning runs, `tick.ts` the pass, `store.ts` the tables, `cli.ts` the command and `dispatcher.ts`
+when a pass runs. The tick takes no runner; `engine:tick` and `engine:dispatch` may run `gh` and
+nothing else (`--allow-run=gh`). Tests: the unit tests beside the code, and
+`tests/integration/engine-queue.integration.test.ts` and
+`tests/integration/engine-dispatcher.integration.test.ts` on Postgres.

@@ -177,6 +177,10 @@
       "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N=$DB_HOST:$DB_PORT -R=/proc/loadavg --allow-run=gh ./infra/scripts/engine-tick.ts",
       "description": "Runs one shadow tick of the new engine: builds its queue and records what it would start, starting nothing (docs/engine-queue.md)"
     },
+    "engine:dispatch": {
+      "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N=$DB_HOST:$DB_PORT -R=/proc/loadavg --allow-run=gh ./infra/scripts/engine-dispatch.ts",
+      "description": "Runs the new engine's dispatcher until stopped: a shadow tick as soon as a lead slot frees, starting nothing (docs/engine-queue.md)"
+    },
     "engine:compare": {
       "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N=$DB_HOST:$DB_PORT -R=$ENGINE_SQLITE_PATH ./infra/scripts/engine-compare.ts",
       "description": "Runs every dashboard view on the old SQLite file and on Postgres and prints the rows that differ (docs/engine-mirror.md)"

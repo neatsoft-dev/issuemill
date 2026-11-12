@@ -1,0 +1,135 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import postgres from "postgres"
+import { buildPostgresOptions } from "@spy4x/server/db/postgres"
+import { requireDbConnection } from "@spy4x/server/db/testing"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { readSignals, shadowPass } from "@server/engine-queue/dispatcher.ts"
+import { ghCli } from "@server/engine-queue/github.ts"
+import { DecisionKind } from "@server/engine-queue/queue.ts"
+import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
+import { issue } from "@server/engine-queue/testing/sample.ts"
+import { applyMigrations } from "./migrations.ts"
+
+/**
+ * The dispatcher (docs/engine-queue.md, "When a pass runs") on a real Postgres with the mirror's
+ * tables and the queue's, with a fake `gh`. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME`
+ * (recipe in docs/handoff.md); it fails when they are missing rather than skipping.
+ */
+
+const MIGRATIONS = [
+  `2026_12_16_0004_engine_tables.sql`,
+  `2026_12_16_0005_engine_transcripts.sql`,
+  `2026_12_16_0007_engine_queue.sql`,
+  `2026_12_16_0008_tick_decision_kinds.sql`,
+]
+const NOW = new Date(`2026-11-12T05:00:00.000Z`)
+
+async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
+  const settings = buildPostgresOptions(requireDbConnection())
+  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
+  const schema = `engine_dispatcher_test_${uuidV7().replaceAll(`-`, ``)}`
+  const sql = postgres({
+    ...settings,
+    max: 4,
+    connection: { options: `-c search_path=${schema}` },
+    onnotice: () => {},
+  })
+  try {
+    await admin`CREATE SCHEMA ${admin(schema)}`
+    await applyMigrations(sql, MIGRATIONS)
+    await body(sql)
+  } finally {
+    await sql.end({ timeout: 5 })
+    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
+    await admin.end({ timeout: 5 })
+  }
+}
+
+/** Registers `repo`, with a lead limit row of `leads` unless it is `null`. */
+async function project(sql: postgres.Sql, repo: string, leads: number | null) {
+  const name = repo.split(`/`)[1]
+  await sql`INSERT INTO engine_projects (name, repo, added_at, position)
+    VALUES (${name}, ${repo}, ${NOW}, 0)`
+  if (leads !== null) {
+    await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
+      VALUES (${name}, ${leads}, ${NOW})`
+  }
+}
+
+/** Adds a run of the old engine on financy. */
+async function run(sql: postgres.Sql, id: string, mode: number, status = `running`) {
+  await sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, deadline_sec,
+      budget_micros, max_turns, allow, started_at, status, project)
+    VALUES (${id}, 'lead', ${mode}, 'opus', 'medium', '/home/me/sync/code', 600, 1000000, 10,
+      '[]', ${NOW}, ${status}, 'financy')`
+}
+
+Deno.test(`the signals count running lead and planning runs against the mirror's limits`, async () => {
+  await withSchema(async (sql) => {
+    expect(await readSignals(sql)).toEqual({ leads: [], settings: `[[],[],[]]`, free: false })
+    // A registered project with no limit row has 0 leads, as the tick reads it.
+    await project(sql, `spy4x/oko`, null)
+    expect((await readSignals(sql)).free).toBe(false)
+    await project(sql, `spy4x/financy`, 2)
+    expect((await readSignals(sql)).free).toBe(true)
+    const [lead, plan] = [uuidV7(), uuidV7()]
+    await run(sql, lead, 3)
+    await run(sql, uuidV7(), 1)
+    await run(sql, uuidV7(), 3, `done`)
+    expect(await readSignals(sql)).toMatchObject({ leads: [lead], free: true })
+    await run(sql, plan, 4)
+    expect(await readSignals(sql)).toMatchObject({ leads: [lead, plan], free: false })
+    const before = (await readSignals(sql)).settings
+    await sql`INSERT INTO engine_meta (key, value) VALUES ('usage_cache', '{}')`
+    expect((await readSignals(sql)).settings).toBe(before)
+    await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', 'owner away')`
+    expect((await readSignals(sql)).settings).not.toBe(before)
+  })
+})
+
+Deno.test(`a read of a mirror without its tables throws`, async () => {
+  await withSchema(async (sql) => {
+    await sql`DROP TABLE engine_project_limits`
+    await expect(readSignals(sql)).rejects.toThrow(`engine_project_limits`)
+  })
+})
+
+Deno.test(`a pass records the tick's decisions, runs only gh and logs one line`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, `spy4x/financy`, 1)
+    const fake = fakeGh()
+    fake.issues.set(`spy4x/financy`, [issue(1, [`p1-critical`])])
+    for (const repo of [`spy4x/dotfiles`, `spy4x/ringmaster`]) fake.issues.set(repo, [])
+    fake.views.set(`spy4x/financy#1`, fake.view(issue(1, [`p1-critical`]), `spy4x/financy`))
+    const log: string[] = []
+    await shadowPass({
+      sql,
+      github: ghCli(fake.exec),
+      now: () => NOW,
+      load: () => Promise.resolve({ average: 0.5, cpus: 16 }),
+    }, (text) => log.push(text))
+    const rows = await sql<{ kind: number }[]>`SELECT kind FROM tick_decisions`
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows.some((row) => row.kind === DecisionKind.WouldStart)).toBe(true)
+    expect(fake.calls.length).toBeGreaterThan(0)
+    expect(fake.calls.filter((argv) => argv[0] !== `gh`)).toEqual([])
+    expect(log.length).toBe(1)
+    expect(log[0]).toMatch(/^dispatcher: \{"success":true,/)
+  })
+})
+
+Deno.test(`a failed pass logs the tick's error and throws nothing`, async () => {
+  await withSchema(async (sql) => {
+    await sql`DROP TABLE tick_decisions`
+    const log: string[] = []
+    await shadowPass({
+      sql,
+      github: ghCli(fakeGh().exec),
+      now: () => NOW,
+      load: () => Promise.resolve(null),
+    }, (text) => log.push(text))
+    expect(log.length).toBe(1)
+    expect(log[0]).toMatch(/^dispatcher: \{"success":false,"error":/)
+  })
+})
