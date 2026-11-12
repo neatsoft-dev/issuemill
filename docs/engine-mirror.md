@@ -95,6 +95,21 @@ compared as instants, numbers as numbers, and `v_sessions.models` as a set, sinc
 `group_concat(DISTINCT)` order follows its scan. `v_session_rollup.tree_cost_usd` may differ by
 one part in 10⁹: SQLite sums doubles with compensation and Postgres does not.
 
+## Change notifications
+
+A pass that inserted, updated or deleted at least one row sends a Postgres notification on the
+channel `engine_change`, with the payload `{"changed": <rows>}`. It is sent inside the pass's
+transaction, so it goes out at the commit and never after a rollback. An unchanged pass sends
+nothing.
+
+The API listens on that channel. Each notification becomes a hint on the sockets of every
+operator, and an open dashboard reads the overview again
+([engine-overview.md](engine-overview.md#live-updates)). A payload that is not a whole number of
+at least 1 is dropped.
+
+The channel is shared by everything connected to the same database, so a second instance on that
+database hears the same notifications.
+
 ## Size
 
 Measured on a copy of the homelab's file (1,026 sessions, 30,968 timed tool calls) into a local
@@ -142,4 +157,5 @@ Postgres prints the time in its own format; the instant is the same.
 ## Next
 
 - [Ringmaster on the homelab](homelab.md#the-engine-mirror): install and check the timer.
+- [The operator's dashboard](engine-overview.md): what the mirrored data shows.
 - [The rebuild plan](https://github.com/spy4x/ringmaster/issues/21#issuecomment-6712891615).

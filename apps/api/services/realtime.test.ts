@@ -483,6 +483,35 @@ describe("realtime user hints", () => {
   })
 })
 
+describe("Realtime.notifyEngineChange", () => {
+  it("sends the engine hint to the given operators' sockets only", async () => {
+    const h = harness()
+    await h.clock.advance(1_700_000_000_000)
+    const operator = connect(h, 1)
+    const stranger = connect(h, 2)
+
+    expect(h.realtime.notifyEngineChange([1])).toBe(1)
+
+    expect(operator.frames()).toEqual([{
+      kind: "change.hint",
+      groupId: "engine",
+      aggregate: "engine",
+      sequence: 1_700_000_000_000,
+    }])
+    expect(stranger.frames()).toEqual([])
+    h.realtime.shutdown()
+  })
+
+  it("reaches nobody when there is no operator", () => {
+    const h = harness()
+    const socket = connect(h, 1)
+
+    expect(h.realtime.notifyEngineChange([])).toBe(0)
+    expect(socket.frames()).toEqual([])
+    h.realtime.shutdown()
+  })
+})
+
 describe("toRequestError", () => {
   it("maps each domain failure to a closed error code", () => {
     const code = (error: unknown) => toRequestError(error)?.code

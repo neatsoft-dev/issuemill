@@ -1595,6 +1595,7 @@ export default {
   "AdminNav.jobs": "任务",
   "AdminNav.apiTokens": "API 令牌",
   "AdminNav.catalog": "商品目录",
+  "AdminNav.engine": "引擎",
   "AdminNewsletter.doneRemove": "{email} 将不再收到邮件简报。",
   "AdminNewsletter.doneResend": "新的确认邮件正在发送到 {email}。",
   "AdminNewsletter.confirmed": "已确认",

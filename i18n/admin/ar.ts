@@ -1972,6 +1972,7 @@ export default {
   "AdminNav.jobs": "المهام",
   "AdminNav.apiTokens": "الرموز المميزة",
   "AdminNav.catalog": "الكتالوج",
+  "AdminNav.engine": "المحرك",
   "AdminNewsletter.doneRemove": "لن تصل النشرة البريدية بعد الآن إلى {email}.",
   "AdminNewsletter.doneResend": "رسالة تأكيد جديدة في طريقها إلى {email}.",
   "AdminNewsletter.confirmed": "مؤكَّد",

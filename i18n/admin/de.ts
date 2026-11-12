@@ -1789,6 +1789,7 @@ export default {
   "AdminNav.jobs": "Jobs",
   "AdminNav.apiTokens": "API-Tokens",
   "AdminNav.catalog": "Katalog",
+  "AdminNav.engine": "Engine",
   "AdminNewsletter.doneRemove": "{email} bekommt den Newsletter nicht mehr.",
   "AdminNewsletter.doneResend": "Eine neue Bestätigungs-E-Mail an {email} ist unterwegs.",
   "AdminNewsletter.confirmed": "Bestätigt",

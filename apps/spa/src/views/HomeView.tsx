@@ -9,7 +9,8 @@ import {
   PLANS,
 } from "@domain/billing"
 import { GroupRole } from "@domain/groups"
-import { GROUP_PATHS, NOTE_PATHS, SCREEN_PATHS } from "@ui/progressive.tsx"
+import { canOpenAdmin } from "@domain/identity"
+import { DASHBOARD_PATH, GROUP_PATHS, NOTE_PATHS, SCREEN_PATHS } from "@ui/progressive.tsx"
 import { useAppText } from "@ui/i18n.ts"
 import { billingStore } from "../state/billing.ts"
 import { groupsStore } from "../state/groups.ts"
@@ -21,6 +22,8 @@ import { isGuestSession } from "../state/guest.ts"
 export interface Landing {
   /** The person is signed in. */
   signedIn: boolean
+  /** The person may open the operator area, so the dashboard is their home. */
+  operator?: boolean
   /** The person is a guest, who cannot pay. */
   guest: boolean
   /** Every group the person belongs to with their role, or `null` until the list is read. */
@@ -43,11 +46,13 @@ export interface Landing {
  *
  * A person in any group they do not own came for that group, so they never meet the plan, even
  * though sign-up gave them an empty first group of their own. A guest cannot pay. A billing that
- * could not be read opens the notes rather than leave the person on a spinner.
+ * could not be read opens the notes rather than leave the person on a spinner. An operator opens
+ * the dashboard of the old engine's projects, which is what Ringmaster is for.
  */
 export function landingPath(landing: Landing): string | null {
   const plans = landing.plans ?? PLANS
   if (!landing.signedIn) return SCREEN_PATHS.signIn
+  if (landing.operator) return DASHBOARD_PATH
   if (!freePlanAllowsNothing(plans) || landing.guest) return NOTE_PATHS.list
   if (landing.groups === null) return null
   if (landing.groups.some((group) => group.role !== GroupRole.OWNER)) return NOTE_PATHS.list
@@ -77,6 +82,7 @@ export function HomeView() {
   const failure = billingStore.error.value
   const target = landingPath({
     signedIn,
+    operator: canOpenAdmin(sessionState.value.user?.role),
     guest: isGuestSession(),
     groups: groupsStore.loading.value ? null : groupsStore.groups.value,
     selectedGroupId: groupId,

@@ -34,6 +34,7 @@ export default {
   "AttachmentMessages.remove":
     "No se pudo quitar {name}. Revisa tu conexión y vuelve a intentarlo.",
   "AttachmentMessages.linkExpired": "Este enlace caducó. Vuelve a intentarlo.",
+  "Frame.dashboard": "Panel",
   "Frame.overview": "Resumen",
   "Frame.notes": "Notas",
   "Frame.activity": "Actividad",

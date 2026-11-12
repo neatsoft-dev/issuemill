@@ -12,6 +12,7 @@ import { blogModule } from "./blog/module.tsx"
 import { catalogModule } from "./catalog/module.tsx"
 import { contactLinksModule } from "./contact-links/module.tsx"
 import { dashboardModule } from "./dashboard/module.tsx"
+import { engineModule } from "./engine/module.tsx"
 import { groupsModule } from "./groups/module.tsx"
 import { jobsModule } from "./jobs/module.tsx"
 import { newsletterModule } from "./newsletter/module.tsx"
@@ -34,6 +35,7 @@ export const ADMIN_MODULES: readonly AdminModule[] = [
   jobsModule,
   systemModule,
   apiTokensModule,
+  engineModule,
 ]
 
 /** The modules to show: every one that is not optional, and the optional ones `on` lists. */

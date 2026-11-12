@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef } from "preact/hooks"
 import { useSignal } from "@preact/signals"
 import { useLocation, useSearch } from "wouter-preact"
 import { canMutateNotes, canViewActivity } from "@domain/groups"
-import { pictureUrl, shownPictureId } from "@domain/identity"
+import { canOpenAdmin, pictureUrl, shownPictureId } from "@domain/identity"
 import { GROUP_PATHS, NOTE_PATHS, profilePath, SCREEN_PATHS } from "@ui/progressive.tsx"
 import { AppFrame, type ConnectionStatus, PublicFrame as PublicFrameScreen } from "@ui/frame.tsx"
 import { EmailBanner, showsEmailBanner } from "@ui/email-screen.tsx"
@@ -312,6 +312,7 @@ export function AppShell(
       currentPath={location}
       navigate={navigate}
       onSignOut={onSignOut}
+      dashboard={canOpenAdmin(user.role)}
       language={languageChoice()}
     >
       {children}

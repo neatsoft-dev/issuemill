@@ -26,6 +26,7 @@ import { useAppText } from "@ui/i18n.ts"
 import { profileStore } from "./state/profile.ts"
 import { membersStore } from "./state/members.ts"
 import { createChangeCheck, createPull } from "./state/pull.ts"
+import { engineOverviewStore } from "./state/engine-overview.ts"
 import { emailStore } from "./state/email.ts"
 import {
   connectionDisplay,
@@ -51,6 +52,7 @@ import { GroupEditorView, GroupPage } from "./views/GroupEditorView.tsx"
 import { GroupImportView } from "./views/GroupImportView.tsx"
 import { NotificationsView } from "./views/NotificationsView.tsx"
 import { OverviewRedirect, OverviewView } from "./views/OverviewView.tsx"
+import { DashboardView } from "./views/DashboardView.tsx"
 import { HomeView } from "./views/HomeView.tsx"
 import { InstallOffer } from "./views/InstallOffer.tsx"
 import { InvitationView } from "./views/InvitationView.tsx"
@@ -162,6 +164,7 @@ const PAGES: {
   "/groups/:groupId/:tab?": (params) => <GroupPage groupId={params.groupId} tab={params.tab} />,
   "/invite/:token": (params) => <InvitationView key={params.token} token={params.token} />,
   "/notifications": () => <NotificationsView />,
+  "/dashboard": () => <DashboardView />,
   "/overview": () => <OverviewRedirect />,
   "/overview/:groupId": (params) => <OverviewView key={params.groupId} groupId={params.groupId} />,
   "/tags": () => <TagsView />,
@@ -322,6 +325,7 @@ export function App() {
       onboardingStore.reset()
       preferencesState.reset()
       newNoteStore.reset()
+      engineOverviewStore.reset()
       return
     }
     // The REST read is the pull: it runs at start-up, after every reconnect and for every push
@@ -339,6 +343,7 @@ export function App() {
       notifications: notificationsStore,
       onboarding: onboardingStore,
       preferences: preferencesState,
+      engine: engineOverviewStore,
     }
     selectionStore.start(userId)
     // The banner asks for a code while the address waits for one.

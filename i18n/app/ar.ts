@@ -34,6 +34,7 @@ export default {
   "AttachmentMessages.notReallyGif": "الملف {name} ليس صورة GIF فعلًا، لذا لم نُرفقه.",
   "AttachmentMessages.remove": "تعذّرت إزالة {name}. تحقّق من اتصالك وحاول مجددًا.",
   "AttachmentMessages.linkExpired": "انتهت صلاحية هذا الرابط. حاول مجددًا.",
+  "Frame.dashboard": "لوحة المعلومات",
   "Frame.overview": "نظرة عامة",
   "Frame.notes": "الملاحظات",
   "Frame.activity": "النشاط",

@@ -6,6 +6,7 @@
  */
 import type postgres from "postgres"
 import type { SqliteDriver } from "@spy4x/server/db/sqlite"
+import { announceEngineChange } from "./change-notify.ts"
 import { readSnapshot } from "./read-snapshot.ts"
 import { ENGINE_TABLES, type TableSpec } from "./tables.ts"
 import { type WriteCounts, writeTable } from "./write-table.ts"
@@ -31,7 +32,7 @@ export const MIRROR_LOCK = 4_900_049
 
 /**
  * Reads every table from `source` in one snapshot and writes all of them to `sql` in one
- * transaction. A row that does not validate, or a write Postgres refuses, fails the whole pass and
+ * transaction. A pass that changed any row announces it on `ENGINE_CHANGE_CHANNEL` at its commit. A row that does not validate, or a write Postgres refuses, fails the whole pass and
  * changes nothing.
  */
 export async function mirrorEngine(
@@ -52,6 +53,11 @@ export async function mirrorEngine(
         )
         reports.push({ table: spec.source, source: rows.length, target: count, ...counts })
       }
+      const changed = reports.reduce(
+        (sum, report) => sum + report.inserted + report.updated + report.deleted,
+        0,
+      )
+      await announceEngineChange(tx, changed)
       return reports
     })
     return { success: true, output }

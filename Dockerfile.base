@@ -34,6 +34,7 @@ COPY libs/domain/tags/deno.json ./libs/domain/tags/deno.json
 COPY libs/domain/notifications/deno.json ./libs/domain/notifications/deno.json
 COPY libs/domain/subscribers/deno.json ./libs/domain/subscribers/deno.json
 COPY libs/domain/errors/deno.json ./libs/domain/errors/deno.json
+COPY libs/domain/engine/deno.json ./libs/domain/engine/deno.json
 COPY libs/server/api-tokens/deno.json ./libs/server/api-tokens/deno.json
 COPY libs/server/auth/deno.json ./libs/server/auth/deno.json
 COPY libs/server/billing/deno.json ./libs/server/billing/deno.json
@@ -46,6 +47,7 @@ COPY libs/server/jobs/deno.json ./libs/server/jobs/deno.json
 COPY libs/server/mail/deno.json ./libs/server/mail/deno.json
 COPY libs/server/imports/deno.json ./libs/server/imports/deno.json
 COPY libs/server/engine-mirror/deno.json ./libs/server/engine-mirror/deno.json
+COPY libs/server/engine-overview/deno.json ./libs/server/engine-overview/deno.json
 COPY libs/server/engine-runs/deno.json ./libs/server/engine-runs/deno.json
 COPY libs/server/notes/deno.json ./libs/server/notes/deno.json
 COPY libs/server/tags/deno.json ./libs/server/tags/deno.json

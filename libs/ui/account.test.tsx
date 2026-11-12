@@ -371,6 +371,28 @@ describe("AppFrame", () => {
     expect(texts('[data-e2e=rail-shell-tabbar] [data-e2e="rail-shell-entry"]')).toHaveLength(4)
   })
 
+  it("starts an operator's rail with the Dashboard, and leaves it out for anyone else", async () => {
+    await mount(
+      <AppFrame
+        user={ada}
+        onSignOut={() => {}}
+        dashboard
+        groupPicker={{ groups, selectedId: "g-1", onSelect: () => {} }}
+      >
+        page
+      </AppFrame>,
+    )
+    expect(railLabels()).toEqual(["Dashboard", "Overview", "Notes", "Activity", "Groups"])
+    expect(find('[data-e2e=rail-shell-rail] a[data-e2e="rail-shell-entry"]').getAttribute("href"))
+      .toBe("/dashboard")
+    await rerender(
+      <AppFrame user={ada} onSignOut={() => {}}>
+        page
+      </AppFrame>,
+    )
+    expect(railLabels()).not.toContain("Dashboard")
+  })
+
   it("ends the phone bar with Account, counting the unread notifications in its name", async () => {
     await mount(<AppFrame user={ada} onSignOut={() => {}} unreadCount={3}>page</AppFrame>)
     const more = find("[data-e2e=rail-shell-more]")

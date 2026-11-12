@@ -1,4 +1,5 @@
 import type { ReadonlySignal } from "@preact/signals"
+import { ENGINE_CHANGE_GROUP_ID } from "@domain/engine"
 import { userChangeGroupId } from "@domain/identity"
 
 /** What the pull reads and flushes: the stores, as far as the pull needs them. */
@@ -20,6 +21,8 @@ export interface PullDependencies {
   /** The first-steps checklist and the tour, which the person may have closed in another tab.
    * Its `hint` reads only while the page that draws the card is open. */
   onboarding?: { hint(): Promise<void> }
+  /** The dashboard, which reads only while its page is open. */
+  engine?: { refresh(): Promise<void> }
 }
 
 /**
@@ -50,8 +53,14 @@ export function createPull(dependencies: PullDependencies) {
     notifications,
     onboarding,
     preferences,
+    engine,
   } = dependencies
   return async (gap?: { groupId: string }): Promise<void> => {
+    // The hint that the mirror changed the old engine's tables: only the dashboard reads them.
+    if (gap?.groupId === ENGINE_CHANGE_GROUP_ID) {
+      await engine?.refresh()
+      return
+    }
     // The hint for this person's own changes (profile, push devices, selected group, inbox, the
     // first-steps checklist, preferences), sent after a change in another tab or a notification.
     if (gap?.groupId === userChangeGroupId(userId)) {
@@ -73,6 +82,7 @@ export function createPull(dependencies: PullDependencies) {
     // missed one.
     if (!gap) {
       void notifications.refresh()
+      void engine?.refresh().catch(() => {})
       void preferences?.refresh().catch(() => {})
     }
     await Promise.all([selection.refresh(), groups.refresh()])

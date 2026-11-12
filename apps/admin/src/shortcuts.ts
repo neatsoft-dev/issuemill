@@ -17,6 +17,7 @@ export const ADMIN_GO_KEYS: Readonly<Record<string, string>> = {
   jobs: "j",
   system: "s",
   "api-tokens": "k",
+  engine: "e",
 }
 
 /**

@@ -31,6 +31,7 @@ them to it: `apps/admin/src/modules/registry.test.ts` and `apps/api/routes/admin
 | `jobs`          | `/jobs`, `/jobs/:id`                                        | `/jobs*`               |
 | `system`        | `/system`                                                   | `/system*`             |
 | `api-tokens`    | `/api-tokens`                                               | `/api-tokens*`         |
+| `engine`        | `/engine`                                                   | `GET /engine/overview` |
 
 The `api-tokens` module also adds three tabs to a person's page: API tokens, Devices and
 Notifications. It answers them under `/api/admin/users/:id/`.

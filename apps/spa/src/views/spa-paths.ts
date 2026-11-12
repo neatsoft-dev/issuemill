@@ -42,6 +42,8 @@ export const SPA_ROUTES = {
   // An invitation is answered once signed in or signed up.
   "/invite/:token": { open: false },
   "/notifications": { open: false },
+  // The operator's dashboard of the old engine's projects; a person below operator goes home.
+  "/dashboard": { open: false },
   // `/overview` opens the selected group's overview.
   "/overview": { open: false },
   "/overview/:groupId": { open: false },

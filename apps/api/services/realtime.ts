@@ -14,6 +14,7 @@ import { GROUP_AGGREGATE, GroupError } from "@domain/groups"
 import { AccessError, type Actor, PictureError, userChangeGroupId } from "@domain/identity"
 import { AttachmentError, NoteError, NoteVersionConflictError } from "@domain/notes"
 import { TagError, TagVersionConflictError } from "@domain/tags"
+import { ENGINE_AGGREGATE, ENGINE_CHANGE_GROUP_ID } from "@domain/engine"
 import { PlanError, toPlanRefusal } from "@domain/billing"
 import { IdempotencyError } from "@spy4x/server/idempotency"
 import { actorFromAuth } from "../cqrs/actor.ts"
@@ -371,6 +372,23 @@ export class Realtime {
       createHint({
         groupId: userChangeGroupId(userId),
         aggregate: USER_AGGREGATE,
+        sequence: this.#clock.now(),
+      }),
+    )
+  }
+
+  /**
+   * Sends every socket of the given operators the hint that the engine overview changed, so an
+   * open dashboard reads it again. Returns how many sockets it reached. Stamped with the clock like
+   * {@link notifyUserChange}, so each hint makes the page read again.
+   */
+  notifyEngineChange(userIds: readonly number[]): number {
+    if (userIds.length === 0) return 0
+    return this.registry.sendToUsers(
+      userIds.map(String),
+      createHint({
+        groupId: ENGINE_CHANGE_GROUP_ID,
+        aggregate: ENGINE_AGGREGATE,
         sequence: this.#clock.now(),
       }),
     )

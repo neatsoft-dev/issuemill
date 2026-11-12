@@ -1667,6 +1667,7 @@ export default {
   "AdminNav.jobs": "ジョブ",
   "AdminNav.apiTokens": "APIトークン",
   "AdminNav.catalog": "カタログ",
+  "AdminNav.engine": "エンジン",
   "AdminNewsletter.doneRemove": "{email}にはニュースレターが届かなくなりました。",
   "AdminNewsletter.doneResend": "{email}に新しい確認メールを送信しています。",
   "AdminNewsletter.confirmed": "確認済み",

@@ -22,6 +22,7 @@ export default {
   "AttachmentMessages.notReallyGif": "{name}并不是真正的 GIF 图片，因此未添加。",
   "AttachmentMessages.remove": "无法移除{name}。请检查网络连接后重试。",
   "AttachmentMessages.linkExpired": "链接已过期，请重试。",
+  "Frame.dashboard": "仪表盘",
   "Frame.overview": "概览",
   "Frame.notes": "笔记",
   "Frame.activity": "动态",

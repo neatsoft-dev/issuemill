@@ -8,6 +8,8 @@ import { normalizeEmail } from "@spy4x/server/auth"
 import { authEmailSchema, authLoginSchema, UserRole } from "@domain/identity"
 import { GroupRole } from "@domain/groups"
 import { recordAccessChange } from "@server/groups/group-change-log.ts"
+import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { type } from "arktype"
 import type { Sql, Transaction } from "@spy4x/server/db"
 import type { AppDbBase } from "@api/services/db-base.ts"
@@ -77,6 +79,10 @@ export interface DevRouteDeps {
  * starter data request of that user (the welcome note), or 404 when the user does not exist. The
  * e2e sign-up fixture waits for it before it pays for a new group, so the welcome note never
  * depends on which of the two came first.
+ *
+ * `POST /engine-run` with `{ name }` adds a finished lead run of that name, started now and costing
+ * $1.25, to the mirrored engine tables, and announces the change in the same transaction the way a
+ * mirror pass does. The dashboard's e2e spec sees it arrive without a reload. It answers `{ id }`.
  *
  * `GET /free-plan` answers `{ allowsNothing }`: whether billing is on and the free plan allows
  * nothing. The e2e sign-up fixture then puts each new group on the paid plan, so the specs run on
@@ -159,6 +165,27 @@ export function createDevRoute(deps: DevRouteDeps) {
       `
       return c.json({ success: true })
     })
+    .post("/engine-run", async (c) => {
+      if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
+      let body: unknown = null
+      try {
+        body = await readApiJson(c)
+      } catch (_error) {
+        body = null
+      }
+      const validation = validate(engineRunSchema, body)
+      if (validation.error) return validationResponse(c, validation.error.details)
+      const id = uuidV7()
+      await deps.sql.begin(async (tx) => {
+        await tx`
+          INSERT INTO engine_runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+            max_turns, allow, started_at, ended_at, status, cost_micros)
+          VALUES (${id}, ${validation.data.name}, 3, 'opus', 'medium', '/home/e2e/sync/code/seed',
+            600, 5000000, 50, '[]', NOW(), NOW(), 'done', 1250000)`
+        await announceEngineChange(tx, 1)
+      })
+      return c.json({ id })
+    })
     .post("/starter-data", async (c) => {
       const user = await readLogin(c, deps)
       if (user instanceof Response) return user
@@ -212,6 +239,9 @@ const addMemberSchema = authLoginSchema.and({
   groupId: UUID_PATTERN,
   role: type.enumerated(GroupRole.VIEWER, GroupRole.EDITOR, GroupRole.ADMIN),
 })
+
+/** The body of `POST /engine-run`. */
+const engineRunSchema = type({ name: "0 < string <= 100" })
 
 /** The body of `POST /set-role`. */
 const setRoleSchema = authLoginSchema.and({

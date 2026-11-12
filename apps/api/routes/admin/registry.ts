@@ -14,6 +14,7 @@ import { auditAdminModule } from "./audit.ts"
 import { jobsAdminModule } from "./jobs.ts"
 import { systemAdminModule } from "./system.ts"
 import { apiTokensAdminModule } from "./api-tokens.ts"
+import { engineAdminModule } from "./engine.ts"
 
 /**
  * Every module of the operator area's API, in the admin app's sidebar order. A new module is one
@@ -33,6 +34,7 @@ export const ADMIN_API_MODULES: readonly AdminApiModule[] = [
   jobsAdminModule,
   systemAdminModule,
   apiTokensAdminModule,
+  engineAdminModule,
 ]
 
 /** The modules that are on over `context`: every one without `enabled`, and those it allows. */

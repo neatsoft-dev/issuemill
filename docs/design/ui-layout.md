@@ -75,8 +75,10 @@ screens were redesigned against these rules in October 2026.
     jumps past the rail into `<main>`. The admin's rail starts with Dashboard and has no switcher;
     a neutral "Admin" badge under the operator's avatar says where the operator is, and its tables
     use the wide column.
-12. **The rail's middle holds the daily destinations,** at most four so the phone bar keeps its
-    last slot: Overview, Notes, Activity, Groups. Overview opens the selected group's overview.
+12. **The rail's middle holds the daily destinations:** Overview, Notes, Activity, Groups. An
+    operator's rail starts with a fifth, Dashboard, the engine overview and their home. The phone
+    bar shows at most four, so it keeps its last slot; the entries past four move into the
+    Account sheet. Overview opens the selected group's overview.
     Activity is the selected group's log and is left out when there is no selected group or the
     person may not read its log. The profile opens from the account menu's name and address only.
     Tags lives in the account menu, in Notes' "More actions", on `g t` and in the search palette.

@@ -1,0 +1,164 @@
+/** The overview of all projects, as `GET /api/engine/overview` answers it. Times are ISO strings. */
+export interface EngineOverview {
+  /** The moment the overview was read. */
+  now: string
+  /** True when the mirror holds no run and no imported session yet. */
+  empty: boolean
+  banner: BannerFacts
+  /** What the lead's runs that started on the engine's local day cost, in dollars. */
+  todayUsd: number
+  kpis: EngineKpis
+  /** Spend per day by kind of session, for the last {@link DAILY_DAYS} local days. */
+  daily: EngineDaily
+  /** The last {@link RUNS_SHOWN} lead runs, newest first. */
+  runs: EngineRun[]
+  waiting: EngineWaiting
+  queue: EngineQueue
+}
+
+/** How many days the spend card shows. */
+export const DAILY_DAYS = 30
+
+/** How many runs the runs card shows. */
+export const RUNS_SHOWN = 20
+
+/** The key figures. Costs are dollars. */
+export interface EngineKpis {
+  merged7: number
+  cost7: number
+  merged30: number
+  cost30: number
+  runsToday: number
+  runningNow: number
+  failed7: number
+}
+
+/** `days` oldest first; each kind of session has one dollar amount per day. */
+export interface EngineDaily {
+  days: string[]
+  kinds: Record<string, number[]>
+}
+
+/** A run as the banner sees it. */
+export interface BannerRun {
+  id: string
+  /** `owner/repo#n`, when the run worked on an issue. */
+  issue: string | null
+  status: string
+  startedAt: string
+  costUsd: number
+}
+
+/** A lead run of the runs card. */
+export interface EngineRun extends BannerRun {
+  name: string
+  /** The short project name, from the issue or the folder ({@link projectOf}). */
+  project: string
+  /** The old engine's mode: 1 read, 2 write, 3 lead, 4 plan. */
+  mode: number
+  /** The queue item's title of the run's issue. */
+  title: string | null
+  parent: string | null
+  /** The parent run's `owner/repo#n`, when it worked on an issue. */
+  parentIssue: string | null
+  endedAt: string | null
+  /** From the run's transcript; `null` while it has none. */
+  reviewRounds: number | null
+  ciWaitSec: number | null
+}
+
+/** The queue card: how many items have each status, and the open ones in the old order. */
+export interface EngineQueue {
+  counts: Record<string, number>
+  open: EngineQueueItem[]
+}
+
+/** A queue item that is blocked, waiting, claimed or queued. */
+export interface EngineQueueItem {
+  issue: string
+  title: string
+  status: string
+  reason: string | null
+  attempts: number
+  /** The PRs in the answer of the item's last run. */
+  prs: string[]
+  /** The issues (`owner/repo#n`) a waiting item waits on. */
+  waitsOn: string[]
+}
+
+/** The "Waiting on you" card: rows oldest first, and how fresh the GitHub part is. */
+export interface EngineWaiting {
+  rows: WaitingRow[]
+  /** The newest GitHub check; `null` when none was ever made. */
+  checkedAt: string | null
+  failures: WaitingFailure[]
+}
+
+/** One thing only the owner can move: an open ask, or a blocked queue item without one. */
+export interface WaitingRow {
+  project: string
+  /** An ask's kind, or `blocked` for a queue item. */
+  kind: string
+  title: string
+  /** A GitHub ask's address as the engine read it; `null` for every other row. */
+  url: string | null
+  issue: string | null
+  /** The run that asked, or the queue item's last run. */
+  runId: string | null
+  reason: string
+  since: string
+  /** True for an open ask, false for a blocked queue item. */
+  ask: boolean
+}
+
+/** One repository the engine could not read on its last try. */
+export interface WaitingFailure {
+  repo: string
+  at: string
+  error: string
+}
+
+/** The reason of a blocked queue item that has none. */
+export const BLOCKED_REASON = `Failed twice and needs a look.`
+
+/** Everything the "Needs you" banner decides from. */
+export interface BannerFacts {
+  now: string
+  /** The `meta.paused` reason; `null` while the lead runs. */
+  paused: string | null
+  todayUsd: number
+  /** The daily budget in dollars: the stored one, or {@link DAILY_BUDGET_USD}. */
+  budgetUsd: number
+  /** The runs that started in the last 24 hours. */
+  runs: BannerRun[]
+  /** End times of the headless stalls of the last 24 hours. */
+  stalls: string[]
+  /** The newest imported session time; `null` when nothing was ever imported. */
+  lastImport: string | null
+}
+
+/** The daily budget when none valid is stored, in whole dollars. */
+export const DAILY_BUDGET_USD = 300
+
+/** The highest daily budget the old engine accepts, in whole dollars. */
+export const MAX_DAILY_BUDGET_USD = 1000
+
+/**
+ * The daily budget a stored `meta.daily_budget_usd` value means: a whole number of dollars from 0
+ * to {@link MAX_DAILY_BUDGET_USD}, digits only, no sign, no leading zero; anything else, or none,
+ * is {@link DAILY_BUDGET_USD}.
+ */
+export function dailyBudget(stored: string | null): number {
+  if (stored === null || !/^(0|[1-9][0-9]{0,3})$/.test(stored)) return DAILY_BUDGET_USD
+  const usd = Number(stored)
+  return usd <= MAX_DAILY_BUDGET_USD ? usd : DAILY_BUDGET_USD
+}
+
+/**
+ * The group id of the hint that the mirror changed the engine tables: not a real group, so the
+ * SPA's pull reads the overview again instead of a group's notes.
+ */
+export const ENGINE_CHANGE_GROUP_ID = `engine`
+
+/** The aggregate name of the hint with {@link ENGINE_CHANGE_GROUP_ID}. */
+export const ENGINE_AGGREGATE = `engine`

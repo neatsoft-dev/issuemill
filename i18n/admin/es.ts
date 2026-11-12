@@ -1840,6 +1840,7 @@ export default {
   "AdminNav.jobs": "Tareas",
   "AdminNav.apiTokens": "Tokens de API",
   "AdminNav.catalog": "Catálogo",
+  "AdminNav.engine": "Motor",
   "AdminNewsletter.doneRemove": "{email} ya no recibe el boletín.",
   "AdminNewsletter.doneResend": "Un nuevo correo de confirmación va de camino a {email}.",
   "AdminNewsletter.confirmed": "Confirmados",

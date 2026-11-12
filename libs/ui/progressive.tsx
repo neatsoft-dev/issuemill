@@ -159,6 +159,9 @@ export function afterSignIn(next: string | null): string {
   return next ?? SCREEN_PATHS.home
 }
 
+/** The operator's dashboard: the overview of the old engine's projects, and the operator's home. */
+export const DASHBOARD_PATH = "/dashboard"
+
 /** Where the group overview lives: `/overview` opens the selected group's. */
 export const OVERVIEW_PATHS = {
   root: "/overview",

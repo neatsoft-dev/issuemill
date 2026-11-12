@@ -27,6 +27,7 @@ export default {
   "AttachmentMessages.notReallyGif": "{name} isn't really a GIF image, so it wasn't attached.",
   "AttachmentMessages.remove": "Could not remove {name}. Check your connection and try again.",
   "AttachmentMessages.linkExpired": "This link expired. Try again.",
+  "Frame.dashboard": "Dashboard",
   "Frame.overview": "Overview",
   "Frame.notes": "Notes",
   "Frame.activity": "Activity",

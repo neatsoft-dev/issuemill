@@ -26,6 +26,8 @@ import {
 import { createAdminRoute } from "./+routes.ts"
 import { ADMIN_OUTRANKED, ADMIN_SELF, createAdminUsersRoutes } from "./users.ts"
 import { createAdminStatsRoutes } from "./dashboard.ts"
+import { createAdminEngineRoutes } from "./engine.ts"
+import type { EngineOverview } from "@domain/engine"
 import { createAdminWebsiteStatsRoutes } from "./stats.ts"
 import { ADMIN_API_MODULES } from "./registry.ts"
 import { CATALOG_DEFAULT_SETTINGS } from "@domain/catalog"
@@ -121,6 +123,11 @@ function buildApp(
           picture: () => Promise.resolve(null),
           readFile: () => Promise.resolve(null),
         })
+      case `engine`:
+        return createAdminEngineRoutes({
+          limit: passThrough,
+          overview: () => (calls.push(["engine"]), Promise.resolve(ENGINE_OVERVIEW)),
+        })
       case `dashboard`:
         return createAdminStatsRoutes({
           limit: passThrough,
@@ -146,6 +153,12 @@ function buildApp(
   })
   return { app: mountRoute("/admin", route, auth), calls, emitted }
 }
+
+/** What the fake engine read answers. */
+const ENGINE_OVERVIEW = {
+  now: "2026-11-12T10:00:00.000Z",
+  empty: true,
+} as unknown as EngineOverview
 
 /** Every path of the area, and one it does not have. */
 const ROUTES = [
@@ -200,6 +213,7 @@ const ROUTES = [
   })),
   { method: "GET", path: "/admin/website-stats?days=7" },
   { method: "GET", path: "/admin/website-stats/items/0199f0a0-0000-7000-8000-000000000001" },
+  { method: "GET", path: "/admin/engine/overview" },
 ]
 
 function send(
@@ -309,6 +323,7 @@ describe("operator area routes", () => {
       "jobs",
       "system",
       "api-tokens",
+      "engine",
     ])
   })
 
@@ -317,6 +332,14 @@ describe("operator area routes", () => {
     expect((await send(app, ROUTES[2])).status).toBe(200)
     expect((await send(app, { method: "GET", path: "/admin/users/43" })).status).toBe(404)
     expect((await send(app, { method: "GET", path: "/admin/users/abc" })).status).toBe(404)
+  })
+
+  it("answers the engine overview to an operator", async () => {
+    const { app, calls } = buildApp()
+    const response = await send(app, ROUTES.at(-1)!)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual(ENGINE_OVERVIEW)
+    expect(calls).toEqual([["engine"]])
   })
 
   it("answers 404 to an operator on a path the area does not have", async () => {

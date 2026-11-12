@@ -24,6 +24,8 @@ import { createGroupFilesRoute } from "./routes/group-files.ts"
 import { createGroupFileRateLimits } from "./features/groups/file-rate-limits.ts"
 import { createImportsRoute } from "./routes/imports.ts"
 import { createApiTokensRoute } from "./routes/api-tokens.ts"
+import { createEngineRoute } from "./routes/engine.ts"
+import { readEngineOverview } from "@server/engine-overview/read-overview.ts"
 import { createMcpRoute } from "./routes/mcp.ts"
 import { engineReader } from "@server/engine-mirror/tools.ts"
 import { liveUserRole } from "@server/auth/admin-users.ts"
@@ -70,6 +72,7 @@ import { queryBus } from "./services/queryBus.ts"
 import { listenForInboxNews } from "./services/inbox-news.ts"
 import { listenForPictureStates } from "@server/auth/picture-state.ts"
 import { listenForGroupNews } from "./services/group-news.ts"
+import { engineReaders, listenForEngineNews } from "./services/engine-news.ts"
 import { groupListCursor } from "./services/group-list-cursor.ts"
 import { noteListCursor } from "./services/note-list-cursor.ts"
 import { activityCursor } from "./services/activity-cursor.ts"
@@ -239,6 +242,15 @@ app.route(
     limit: rateLimits.normal,
     passwordLimit: rateLimits.strictByUser,
     tokens: apiTokens,
+  }),
+)
+// The old engine's overview for the SPA's dashboard, operators only (docs/engine-overview.md).
+app.route(
+  "/engine",
+  createEngineRoute({
+    auth: signIn.auth,
+    limit: rateLimits.normal,
+    overview: (now) => readEngineOverview(sql, now),
   }),
 )
 // The read-only MCP server over the engine mirror, for an operator's token (docs/mcp.md).
@@ -584,6 +596,8 @@ if (config.isDev) {
 
 // Group changes and access losses announced by Postgres become hints on the open sockets.
 await listenForGroupNews(listenSql, realtime, log)
+// A mirror pass that changed the engine tables becomes a hint on the operators' sockets.
+await listenForEngineNews(listenSql, () => engineReaders(sql), realtime, log)
 // A change to a person's inbox becomes a hint on their sockets; the page reads the count.
 await listenForInboxNews(listenSql, realtime)
 // A picture the worker made ready or refused becomes a hint; the page reads the profile.

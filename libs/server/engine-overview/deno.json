@@ -1,0 +1,6 @@
+{
+  "tasks": {
+    "check": "deno check days.ts json.ts kpis.ts daily.ts runs.ts queue.ts waiting.ts banner.ts read-overview.ts testing/fixture.ts",
+    "test": "deno test days.test.ts json.test.ts daily.test.ts waiting.test.ts runs.test.ts"
+  }
+}

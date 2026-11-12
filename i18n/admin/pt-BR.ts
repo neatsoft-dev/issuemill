@@ -1830,6 +1830,7 @@ export default {
   "AdminNav.jobs": "Tarefas",
   "AdminNav.apiTokens": "Tokens",
   "AdminNav.catalog": "Catálogo",
+  "AdminNav.engine": "Motor",
   "AdminNewsletter.doneRemove": "{email} não recebe mais a newsletter.",
   "AdminNewsletter.doneResend": "Um novo e-mail de confirmação está a caminho de {email}.",
   "AdminNewsletter.confirmed": "Confirmado",

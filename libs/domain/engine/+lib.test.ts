@@ -1,0 +1,178 @@
+import { expect } from "@std/expect"
+import { describe, it } from "@std/testing/bdd"
+import {
+  type BannerFacts,
+  type BannerRun,
+  dailyBudget,
+  githubHref,
+  issueUrl,
+  needsYou,
+  OTHER,
+  prLink,
+  projectLabel,
+  projectOf,
+  WORKSPACE,
+} from "./+lib.ts"
+
+const NOW = `2026-11-12T10:00:00.000Z`
+const HOUR = 60 * 60 * 1000
+const ago = (hours: number) => new Date(Date.parse(NOW) - hours * HOUR).toISOString()
+
+const quiet: BannerFacts = {
+  now: NOW,
+  paused: null,
+  todayUsd: 10,
+  budgetUsd: 300,
+  runs: [],
+  stalls: [],
+  lastImport: ago(1),
+}
+
+const run = (over: Partial<BannerRun> = {}): BannerRun => ({
+  id: `01900000-0000-7000-8000-000000000001`,
+  issue: `spy4x/financy#12`,
+  status: `done`,
+  startedAt: ago(2),
+  costUsd: 5,
+  ...over,
+})
+
+describe(`needsYou`, () => {
+  it(`returns null when nothing needs the owner`, () => {
+    expect(needsYou(quiet)).toBeNull()
+  })
+
+  it(`lists a paused lead as danger`, () => {
+    expect(needsYou({ ...quiet, paused: `owner` })).toEqual({
+      tone: `danger`,
+      items: [{ kind: `paused`, reason: `owner` }],
+    })
+  })
+
+  it(`flags over budget when today's spend reaches the budget exactly`, () => {
+    expect(needsYou({ ...quiet, todayUsd: 300 })?.items).toEqual([
+      { kind: `over-budget`, todayUsd: 300, budgetUsd: 300 },
+    ])
+    expect(needsYou({ ...quiet, todayUsd: 299.99 })).toBeNull()
+  })
+
+  it(`lists a recent failed run and a recent run over 100 dollars, not a cheap good one`, () => {
+    const failed = run({ status: `timeout` })
+    const expensive = run({ costUsd: 100.01 })
+    const banner = needsYou({ ...quiet, runs: [failed, expensive, run({ costUsd: 100 })] })
+    expect(banner?.tone).toBe(`danger`)
+    expect(banner?.items).toEqual([
+      { kind: `run`, run: failed, failed: true, expensive: false },
+      { kind: `run`, run: expensive, failed: false, expensive: true },
+    ])
+  })
+
+  it(`ignores a failed run that started more than a day ago`, () => {
+    expect(needsYou({ ...quiet, runs: [run({ status: `failed`, startedAt: ago(24.01) })] }))
+      .toBeNull()
+    expect(needsYou({ ...quiet, runs: [run({ status: `failed`, startedAt: ago(24) })] })?.items)
+      .toHaveLength(1)
+  })
+
+  it(`counts only the stalls of the last day, as a warning`, () => {
+    expect(needsYou({ ...quiet, stalls: [ago(1), ago(3), ago(30)] })).toEqual({
+      tone: `warning`,
+      items: [{ kind: `stalls`, count: 2 }],
+    })
+  })
+
+  it(`calls an import stale when none exists or the newest is older than a day`, () => {
+    expect(needsYou({ ...quiet, lastImport: null })?.items).toEqual([
+      { kind: `stale-import`, lastImport: null },
+    ])
+    expect(needsYou({ ...quiet, lastImport: ago(25) })?.tone).toBe(`warning`)
+  })
+
+  it(`orders items paused, budget, runs, stalls, import`, () => {
+    const banner = needsYou({
+      now: NOW,
+      paused: `x`,
+      todayUsd: 400,
+      budgetUsd: 300,
+      runs: [run({ status: `failed` })],
+      stalls: [ago(1)],
+      lastImport: null,
+    })
+    expect(banner?.items.map((item) => item.kind)).toEqual([
+      `paused`,
+      `over-budget`,
+      `run`,
+      `stalls`,
+      `stale-import`,
+    ])
+  })
+})
+
+describe(`dailyBudget`, () => {
+  it(`reads a whole number of dollars from 0 to 1000`, () => {
+    expect(dailyBudget(`0`)).toBe(0)
+    expect(dailyBudget(`150`)).toBe(150)
+    expect(dailyBudget(`1000`)).toBe(1000)
+  })
+
+  it(`falls back to 300 for none, signs, fractions, leading zeros and values over 1000`, () => {
+    for (const stored of [null, ``, `-5`, `+5`, `1.5`, `050`, `1001`, `9999`, `abc`, ` 5`]) {
+      expect(dailyBudget(stored)).toBe(300)
+    }
+  })
+})
+
+describe(`projectOf`, () => {
+  it(`takes the repository of the issue first`, () => {
+    expect(projectOf(`spy4x/financy#12`, `/home/u/sync/code/seed`)).toBe(`financy`)
+  })
+
+  it(`takes the folder under sync/code, and the repo of a worktree`, () => {
+    expect(projectOf(null, `/home/u/sync/code/seed/apps`)).toBe(`seed`)
+    expect(projectOf(null, `/home/u/sync/code/worktrees/mig/feat/x`)).toBe(`mig`)
+  })
+
+  it(`names sync/code itself the workspace and anything outside it other`, () => {
+    expect(projectOf(null, `/home/u/sync/code`)).toBe(WORKSPACE)
+    expect(projectOf(`not an issue`, `/tmp/x`)).toBe(OTHER)
+  })
+
+  it(`labels the workspace and other for the screen`, () => {
+    expect(projectLabel(WORKSPACE)).toBe(`Other sessions`)
+    expect(projectLabel(OTHER)).toBe(`Outside ~/sync/code`)
+    expect(projectLabel(`seed`)).toBe(`seed`)
+  })
+})
+
+describe(`links`, () => {
+  it(`builds an issue address only from owner/repo#n`, () => {
+    expect(issueUrl(`spy4x/seed#7`)).toBe(`https://github.com/spy4x/seed/issues/7`)
+    expect(issueUrl(`seed#7`)).toBeNull()
+  })
+
+  it(`links only https://github.com addresses`, () => {
+    expect(githubHref(`https://github.com/spy4x/seed/pull/1`)).toBe(
+      `https://github.com/spy4x/seed/pull/1`,
+    )
+    for (
+      const url of [
+        null,
+        ``,
+        `javascript:alert(1)`,
+        `https://github.com.evil.test/x`,
+        `http://github.com/x`,
+        `https://evil.test/https://github.com/`,
+      ]
+    ) {
+      expect(githubHref(url)).toBeNull()
+    }
+  })
+
+  it(`labels only the owner's pull requests as repo#n`, () => {
+    expect(prLink(`https://github.com/spy4x/seed/pull/9`)).toEqual({
+      href: `https://github.com/spy4x/seed/pull/9`,
+      label: `seed#9`,
+    })
+    expect(prLink(`https://github.com/other/seed/pull/9`)).toBeNull()
+  })
+})

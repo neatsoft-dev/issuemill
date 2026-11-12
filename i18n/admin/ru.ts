@@ -1891,6 +1891,7 @@ export default {
   "AdminNav.jobs": "Задачи",
   "AdminNav.apiTokens": "API-токены",
   "AdminNav.catalog": "Каталог",
+  "AdminNav.engine": "Движок",
   "AdminNewsletter.doneRemove": "{email} больше не получает рассылку.",
   "AdminNewsletter.doneResend": "Новое письмо для подтверждения отправлено на {email}.",
   "AdminNewsletter.confirmed": "Подтверждена",

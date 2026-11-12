@@ -32,6 +32,7 @@ export default {
   "AttachmentMessages.remove":
     "Не удалось убрать {name}. Проверьте подключение к интернету и попробуйте ещё раз.",
   "AttachmentMessages.linkExpired": "Ссылка устарела. Попробуйте ещё раз.",
+  "Frame.dashboard": "Сводка",
   "Frame.overview": "Обзор",
   "Frame.notes": "Заметки",
   "Frame.activity": "История",

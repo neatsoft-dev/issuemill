@@ -1,6 +1,7 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { signal } from "@preact/signals"
+import { ENGINE_CHANGE_GROUP_ID } from "@domain/engine"
 import { userChangeGroupId } from "@domain/identity"
 import { createChangeCheck, createPull } from "./pull.ts"
 
@@ -16,6 +17,7 @@ function harness(
   const calls: string[] = []
   const inbox: string[] = []
   const onboarding: string[] = []
+  const engine: string[] = []
   const groups = signal<readonly { id: string }[]>([{ id: "home" }, { id: "team" }])
   const pull = createPull({
     userId: USER,
@@ -40,8 +42,9 @@ function harness(
     },
     notifications: { refresh: () => Promise.resolve(void inbox.push("notifications")) },
     onboarding: { hint: () => Promise.resolve(void onboarding.push("onboarding")) },
+    engine: { refresh: () => Promise.resolve(void engine.push("engine")) },
   })
-  return { pull, calls, inbox, onboarding }
+  return { pull, calls, inbox, onboarding, engine }
 }
 
 describe("the pull after a hint", () => {
@@ -127,6 +130,22 @@ describe("the pull after a hint", () => {
     await pull({ groupId: "team" })
 
     expect(inbox).toEqual([])
+  })
+
+  it("reads only the dashboard for the engine's hint, and the dashboard too at start-up", async () => {
+    const hint = harness({ open: "home", groupsAfterRead: ["home"] })
+    await hint.pull({ groupId: ENGINE_CHANGE_GROUP_ID })
+    expect(hint.engine).toEqual(["engine"])
+    expect(hint.calls).toEqual([])
+    expect(hint.inbox).toEqual([])
+
+    const start = harness({ open: null, groupsAfterRead: ["home"] })
+    await start.pull()
+    expect(start.engine).toEqual(["engine"])
+
+    const group = harness({ open: null, groupsAfterRead: ["home"] })
+    await group.pull({ groupId: "home" })
+    expect(group.engine).toEqual([])
   })
 })
 

@@ -5,6 +5,7 @@ import {
   IconChartPie,
   IconClock,
   IconDocumentText,
+  IconGrid,
   IconSearch,
   IconUsers,
 } from "@spy4x/preact-icons"
@@ -23,6 +24,7 @@ import type { AccountMenuLanguage } from "@spy4x/preact-system/account-menu"
 import { PRODUCT_NAME } from "./brand.ts"
 import { GroupPicker, type GroupPickerData, GroupSheet } from "./group-picker.tsx"
 import {
+  DASHBOARD_PATH,
   GROUP_PATHS,
   type Navigate,
   NOTE_PATHS,
@@ -41,12 +43,19 @@ import { useAppText } from "./i18n.ts"
  * the phone bar keeps its last slot for the Account sheet. Activity belongs to the selected group and
  * shows only while there is one whose log the person may read. Profile and Tags are in the account
  * menu; Tags is in Notes' "More actions" too. Labels come from `t`, the app's translator.
+ *
+ * An operator's rail starts with the Dashboard, their home: a fifth entry, which the phone bar
+ * moves into the Account sheet with the others that do not fit.
  */
 export function navItems(
   activityGroupId: string | null,
   t: Translator<string>,
+  dashboard = false,
 ): AppShellItem[] {
   return [
+    ...(dashboard
+      ? [{ key: "dashboard", label: t.t("Frame.dashboard"), href: DASHBOARD_PATH, Icon: IconGrid }]
+      : []),
     {
       key: "overview",
       label: t.t("Frame.overview"),
@@ -178,6 +187,7 @@ export function AppFrame(
     shortcuts,
     language,
     wide = false,
+    dashboard = false,
     children,
   }: {
     user: FrameUser
@@ -198,6 +208,8 @@ export function AppFrame(
     language?: AccountMenuLanguage
     /** Gives the page the wider column (64 rem), for a data table that needs it. */
     wide?: boolean
+    /** Shows the operator's Dashboard entry first in the rail. */
+    dashboard?: boolean
     children: ComponentChildren
   },
 ): JSX.Element {
@@ -221,7 +233,7 @@ export function AppFrame(
   }
   return (
     <AppShell
-      items={navItems(activityGroupId, t)}
+      items={navItems(activityGroupId, t, dashboard)}
       currentPath={currentPath}
       navigate={navigate}
       switcher={groupPicker || hasSearch
