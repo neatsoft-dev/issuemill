@@ -1,0 +1,527 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import { Hono, type MiddlewareHandler } from "hono"
+import postgres from "postgres"
+import { AuthAuditEventType, UserRole } from "@domain/identity"
+import { mintApiToken } from "@server/api-tokens/api-tokens.ts"
+import { liveUserRole } from "@server/auth/admin-users.ts"
+import { engineReader } from "@server/engine-mirror/tools.ts"
+import { AppDbBase } from "../../apps/api/services/db-base.ts"
+import { createApiTokens } from "../../apps/api/services/api-tokens.ts"
+import { createMcpRoute } from "../../apps/api/routes/mcp.ts"
+import type { APIContext } from "../../apps/api/_types.ts"
+import { buildPostgresOptions } from "@spy4x/server/db/postgres"
+import { requireDbConnection } from "@spy4x/server/db/testing"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { applyMigrations } from "./migrations.ts"
+
+/**
+ * The MCP server (docs/mcp.md) against a real Postgres with every migration applied, through the
+ * real token lookup and the real engine queries: who gets in, and that each tool answers what the
+ * old dashboard shows for the same rows. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME`
+ * (recipe in docs/handoff.md); it fails when they are missing rather than skipping.
+ */
+
+// 03:00 on 2026-11-12 in Asia/Ho_Chi_Minh (UTC+7), still 2026-11-11 in UTC: today is the local
+// day. Local midnight was 2026-11-11T17:00:00Z.
+const NOW = new Date("2026-11-11T20:00:00.000Z")
+const TOKEN_KEY = "integration-test-only-api-token-key-0123456789"
+const MCP = "http://app.example.com/api/mcp"
+
+async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
+  const settings = buildPostgresOptions(requireDbConnection())
+  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
+  const schema = `mcp_test_${uuidV7().replaceAll("-", "")}`
+  const sql = postgres({
+    ...settings,
+    max: 10,
+    transform: postgres.camel,
+    connection: { options: `-c search_path=${schema}` },
+    onnotice: () => {},
+  })
+  try {
+    await admin`CREATE SCHEMA ${admin(schema)}`
+    await applyMigrations(sql)
+    await body(sql)
+  } finally {
+    await sql.end({ timeout: 5 })
+    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
+    await admin.end({ timeout: 5 })
+  }
+}
+
+/** A person with a group of their own and a token in it; answers the token's secret. */
+async function personWithToken(
+  sql: postgres.Sql,
+  role: UserRole,
+  { expiresAt = null as Date | null, revoked = false } = {},
+): Promise<{ userId: number; tokenId: string; secret: string }> {
+  const [user] = await sql<{ id: number }[]>`INSERT INTO auth_users DEFAULT VALUES RETURNING id`
+  await sql`INSERT INTO users (id, first_name, last_name, role)
+    VALUES (${user.id}, 'Op', '', ${role})`
+  const groupId = uuidV7()
+  await sql`INSERT INTO groups (id, name, owner_user_id) VALUES (${groupId}, 'Home', ${user.id})`
+  const { secret, hash } = await mintApiToken(TOKEN_KEY)
+  const tokenId = uuidV7()
+  await sql`INSERT INTO api_tokens
+      (id, user_id, group_id, name, token_hash, access, expires_at, revoked_at)
+    VALUES (${tokenId}, ${user.id}, ${groupId}, 'mcp', ${hash}, 1, ${expiresAt},
+      ${revoked ? NOW : null})`
+  return { userId: user.id, tokenId, secret }
+}
+
+const passThrough: MiddlewareHandler = async (_c, next) => await next()
+
+/** The route as `index.ts` mounts it, with open rate limits and the clock at {@link NOW}. */
+function buildApp(sql: postgres.Sql) {
+  const tokens = createApiTokens({
+    db: new AppDbBase({ sql }),
+    key: TOKEN_KEY,
+    checkPassword: () => Promise.reject(new Error("not part of this test")),
+    countPasswordCheck: () => Promise.reject(new Error("not part of this test")),
+    mayAuditRefusal: () => Promise.resolve(true),
+    logError: (message, error) => {
+      throw new Error(`${message}: ${error}`)
+    },
+  })
+  const app = new Hono<APIContext>().basePath("/api")
+  app.use("*", async (c, next) => {
+    c.set("requestId", "req-test-1")
+    await next()
+  })
+  app.route(
+    "/mcp",
+    createMcpRoute({
+      authenticate: (c, presented) => tokens.authenticate(c, presented),
+      roleOf: (userId) => liveUserRole(sql, userId),
+      auditRefusal: (c, tokenId, reason) => tokens.auditRefusal(c, tokenId, reason),
+      limitByIp: passThrough,
+      limitByToken: passThrough,
+      reader: engineReader(sql, () => NOW),
+    }),
+  )
+  let id = 1
+  const rpc = (secret: string | null, method: string, params?: unknown) =>
+    app.request(MCP, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        ...(secret === null ? {} : { authorization: `Bearer ${secret}` }),
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: id++, method, params }),
+    })
+  const tool = async (secret: string, name: string, args: unknown = {}) => {
+    const response = await rpc(secret, "tools/call", { name, arguments: args })
+    expect(response.status).toBe(200)
+    const answer = await response.json()
+    if (answer.error) throw new Error(`${name} failed: ${JSON.stringify(answer.error)}`)
+    return JSON.parse(answer.result.content[0].text)
+  }
+  return { rpc, tool }
+}
+
+const R1 = "019a0000-0000-7000-8000-000000000001"
+const R2 = "019a0000-0000-7000-8000-000000000002"
+const R3 = "019a0000-0000-7000-8000-000000000003"
+const R4 = "019a0000-0000-7000-8000-000000000004"
+const R5 = "019a0000-0000-7000-8000-000000000005"
+
+const DECISION_OPTIONS = [{ label: "Ship it", detail: "Merge as is" }, {
+  label: "Wait",
+  detail: "",
+}]
+
+async function run(
+  sql: postgres.Sql,
+  id: string,
+  project: string,
+  startedAt: string,
+  status: string,
+  costMicros: number | null,
+  { issue = null as string | null, result = null as unknown } = {},
+) {
+  await sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, issue, deadline_sec,
+      budget_micros, max_turns, allow, started_at, status, cost_micros, result, project)
+    VALUES (${id}, ${`run ${id.slice(-1)}`}, 2, 'opus', 'medium',
+      ${`/home/u/sync/code/${project}`}, ${issue}, 600, 5000000, 100, '[]'::jsonb,
+      ${startedAt}, ${status}, ${costMicros}, ${result === null ? null : sql.json(result as never)},
+      ${project})`
+}
+
+/**
+ * Runs on both sides of local midnight, a queue with two blocked items, and asks that show, hide
+ * and cover them, as the old dashboard reads them.
+ */
+async function seedEngine(sql: postgres.Sql) {
+  // 23:59:59.999 on 2026-11-11, local.
+  await run(sql, R1, "financy", "2026-11-11T16:59:59.999Z", "done", 1_000_000, {
+    issue: "spy4x/financy#4",
+  })
+  // 00:00 on 2026-11-12, local: today's first run.
+  await run(sql, R2, "financy", "2026-11-11T17:00:00.000Z", "failed", 2_500_000, {
+    issue: "spy4x/financy#1",
+    result: {
+      summary: "Tests red",
+      needs_owner: "Pick a fix",
+      prs: ["https://github.com/spy4x/financy/pull/9"],
+      decision: { question: "Which fix?", context: "Two ways", options: DECISION_OPTIONS },
+    },
+  })
+  await run(sql, R5, "seed", "2026-11-12T05:00:00.000Z", "stopped", null)
+  // 23:59:59 on 2026-11-12, local: today's last run.
+  await run(sql, R3, "seed", "2026-11-12T16:59:59.000Z", "running", 500_000, {
+    issue: "spy4x/seed#2",
+  })
+  // 00:00 on 2026-11-13, local: tomorrow.
+  await run(sql, R4, "seed", "2026-11-12T17:00:00.000Z", "done", 9_000_000)
+
+  await sql`INSERT INTO engine_events (source_rowid, run_id, at, kind, detail) VALUES
+    (1, ${R2}, '2026-11-11T17:00:00Z', 'start', 'the prompt'),
+    (2, ${R2}, '2026-11-11T17:01:00Z', 'tool', 'Bash'),
+    (3, ${R2}, '2026-11-11T17:02:00Z', 'note', 'tests red'),
+    (4, ${R2}, '2026-11-11T17:03:00Z', 'end', 'failed'),
+    (5, ${R1}, '2026-11-11T17:04:00Z', 'note', 'another run')`
+
+  await sql`INSERT INTO engine_queue (issue, title, source, rank, status, reason, attempts, run_id,
+      planned_at, updated_at, waits_on) VALUES
+    ('spy4x/financy#1', 'Fix sync', 'plan', 2, 'blocked', NULL, 2, ${R2},
+      '2026-11-01T00:00:00Z', '2026-11-11T18:00:00Z', NULL),
+    ('spy4x/seed#2', 'Bump libs', 'plan', 1, 'blocked', 'CI red', 2, ${R3},
+      '2026-11-01T00:00:00Z', '2026-11-12T02:00:00Z', '["spy4x/seed#1"]'::jsonb),
+    ('spy4x/financy#3', 'Add export', 'plan', 3, 'queued', NULL, 0, NULL,
+      '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z', NULL),
+    ('spy4x/financy#4', 'Old work', 'plan', 4, 'done', NULL, 1, ${R1},
+      '2026-11-01T00:00:00Z', '2026-11-11T17:30:00Z', NULL)`
+
+  const ask = (
+    id: string,
+    fields: {
+      project: string
+      issue: string | null
+      runId: string | null
+      source: string
+      kind: string
+      question: string
+      options: unknown
+      context: string
+      createdAt: string
+      closedAt?: string
+    },
+  ) =>
+    sql`INSERT INTO engine_asks (id, project, issue, run_id, source, kind, question, options,
+        context, url, created_at, closed_at)
+      VALUES (${id}, ${fields.project}, ${fields.issue}, ${fields.runId}, ${fields.source},
+        ${fields.kind}, ${fields.question}, ${sql.json(fields.options as never)}, ${fields.context},
+        NULL, ${fields.createdAt}, ${fields.closedAt ?? null})`
+  // R2's decision: its queue item is still blocked on R2, so it is open and covers that item.
+  await ask("019a0000-0000-7000-8000-0000000000a1", {
+    project: "financy",
+    issue: "spy4x/financy#1",
+    runId: R2,
+    source: R2,
+    kind: "decision",
+    question: "Which fix?",
+    options: DECISION_OPTIONS,
+    context: "Two ways",
+    createdAt: "2026-11-11T18:30:00Z",
+  })
+  // R1's decision: its queue item moved on to done, so it is hidden.
+  await ask("019a0000-0000-7000-8000-0000000000a2", {
+    project: "financy",
+    issue: "spy4x/financy#4",
+    runId: R1,
+    source: R1,
+    kind: "decision",
+    question: "Stale?",
+    options: DECISION_OPTIONS,
+    context: "",
+    createdAt: "2026-11-11T17:10:00Z",
+  })
+  // An action from a session, the oldest open row.
+  await ask("019a0000-0000-7000-8000-0000000000a3", {
+    project: "seed",
+    issue: null,
+    runId: null,
+    source: "session",
+    kind: "action",
+    question: "Rotate the key",
+    options: [],
+    context: "It leaked",
+    createdAt: "2026-11-10T00:00:00Z",
+  })
+  // Closed: hidden.
+  await ask("019a0000-0000-7000-8000-0000000000a4", {
+    project: "seed",
+    issue: null,
+    runId: null,
+    source: "session",
+    kind: "info",
+    question: "Done already",
+    options: [],
+    context: "",
+    createdAt: "2026-11-09T00:00:00Z",
+    closedAt: "2026-11-09T01:00:00Z",
+  })
+  // R3's decision without valid options: left out, so it does not cover R3's blocked item.
+  await ask("019a0000-0000-7000-8000-0000000000a5", {
+    project: "seed",
+    issue: "spy4x/seed#2",
+    runId: R3,
+    source: R3,
+    kind: "decision",
+    question: "Broken",
+    options: [],
+    context: "",
+    createdAt: "2026-11-12T03:00:00Z",
+  })
+  // A GitHub question without options: shown, asking for text, its context as the reason.
+  await ask("019a0000-0000-7000-8000-0000000000a6", {
+    project: "seed",
+    issue: "spy4x/seed#7",
+    runId: null,
+    source: "github:spy4x/seed#7",
+    kind: "question",
+    question: "Which licence?",
+    options: [],
+    context: "Asked on the issue",
+    createdAt: "2026-11-12T04:00:00Z",
+  })
+  await sql`INSERT INTO engine_waiting_checks (repo, checked_at, error) VALUES
+    ('spy4x/financy', '2026-11-12T09:00:00Z', 'HTTP 502'),
+    ('spy4x/seed', '2026-11-12T09:30:00Z', NULL)`
+}
+
+const ACTION_ROW = {
+  project: "seed",
+  kind: "action",
+  title: "Rotate the key",
+  url: null,
+  issue: null,
+  runId: null,
+  reason: "It leaked",
+  since: "2026-11-10T00:00:00.000Z",
+  ask: { id: "019a0000-0000-7000-8000-0000000000a3", options: [], context: "" },
+}
+const DECISION_ROW = {
+  project: "financy",
+  kind: "decision",
+  title: "Which fix?",
+  url: null,
+  issue: "spy4x/financy#1",
+  runId: R2,
+  reason: "",
+  since: "2026-11-11T18:30:00.000Z",
+  ask: {
+    id: "019a0000-0000-7000-8000-0000000000a1",
+    options: DECISION_OPTIONS,
+    context: "Two ways",
+  },
+}
+const BLOCKED_ROW = {
+  project: "seed",
+  kind: "blocked",
+  title: "Bump libs",
+  url: null,
+  issue: "spy4x/seed#2",
+  runId: R3,
+  reason: "CI red",
+  since: "2026-11-12T02:00:00.000Z",
+  ask: null,
+}
+const QUESTION_ROW = {
+  project: "seed",
+  kind: "question",
+  title: "Which licence?",
+  url: null,
+  issue: "spy4x/seed#7",
+  runId: null,
+  reason: "Asked on the issue",
+  since: "2026-11-12T04:00:00.000Z",
+  ask: { id: "019a0000-0000-7000-8000-0000000000a6", options: [], context: "" },
+}
+
+Deno.test("refuses a call without a live operator token, and audits revoked, expired and below-operator ones", async () => {
+  await withSchema(async (sql) => {
+    const { rpc } = buildApp(sql)
+    const revoked = await personWithToken(sql, UserRole.OPERATOR, { revoked: true })
+    const expired = await personWithToken(sql, UserRole.OPERATOR, {
+      expiresAt: new Date(Date.now() - 60_000),
+    })
+    const viewer = await personWithToken(sql, UserRole.VIEWER)
+    const blocked = await personWithToken(sql, UserRole.ADMIN)
+    await sql`UPDATE users SET blocked_at = now() WHERE id = ${blocked.userId}`
+
+    const status = async (secret: string | null) => {
+      const response = await rpc(secret, "tools/list")
+      expect(response.headers.get("www-authenticate")).toContain("Bearer")
+      return response.status
+    }
+    expect(await status(null)).toBe(401)
+    expect(await status("tpl_not_a_real_token")).toBe(401)
+    expect(await status(`${revoked.secret}x`)).toBe(401)
+    expect(await status(revoked.secret)).toBe(401)
+    expect(await status(expired.secret)).toBe(401)
+    expect(await status(blocked.secret)).toBe(401)
+    expect(await status(viewer.secret)).toBe(403)
+    expect(await liveUserRole(sql, blocked.userId)).toBeNull()
+    expect(await liveUserRole(sql, viewer.userId)).toBe(UserRole.VIEWER)
+    await sql`UPDATE users SET deleted_at = now() WHERE id = ${viewer.userId}`
+    expect(await liveUserRole(sql, viewer.userId)).toBeNull()
+
+    const audits = await sql<{ userId: number; identifier: string }[]>`
+      SELECT user_id, identifier FROM auth_audits
+      WHERE event_type = ${AuthAuditEventType.API_TOKEN_REFUSED} ORDER BY id`
+    expect(audits.map((row) => [row.userId, row.identifier.match(/reason=(\w+)/)?.[1]])).toEqual([
+      [revoked.userId, "revoked"],
+      [expired.userId, "expired"],
+      [viewer.userId, "scope"],
+    ])
+  })
+})
+
+Deno.test("an operator's token initializes and lists the tools", async () => {
+  await withSchema(async (sql) => {
+    const { rpc } = buildApp(sql)
+    const { secret } = await personWithToken(sql, UserRole.OPERATOR)
+    const init = await rpc(secret, "initialize", {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "test", version: "1" },
+    })
+    expect(init.status).toBe(200)
+    expect((await init.json()).result.serverInfo.name).toBe("ringmaster")
+    const list = await (await rpc(secret, "tools/list")).json()
+    expect(list.result.tools.map((tool: { name: string }) => tool.name)).toEqual([
+      "list_runs",
+      "get_run",
+      "queue",
+      "needs_me",
+      "spend",
+    ])
+  })
+})
+
+Deno.test("needs_me answers the old dashboard's waiting rows, oldest first", async () => {
+  await withSchema(async (sql) => {
+    await seedEngine(sql)
+    const { tool } = buildApp(sql)
+    const { secret } = await personWithToken(sql, UserRole.OPERATOR)
+    expect(await tool(secret, "needs_me")).toEqual({
+      rows: [ACTION_ROW, DECISION_ROW, BLOCKED_ROW, QUESTION_ROW],
+      checkedAt: "2026-11-12T09:30:00.000Z",
+      failures: [{ repo: "spy4x/financy", at: "2026-11-12T09:00:00.000Z", error: "HTTP 502" }],
+    })
+    expect(await tool(secret, "needs_me", { project: "seed" })).toEqual({
+      rows: [ACTION_ROW, BLOCKED_ROW, QUESTION_ROW],
+      checkedAt: "2026-11-12T09:30:00.000Z",
+      failures: [],
+    })
+  })
+})
+
+Deno.test("spend counts runs by local day in Asia/Ho_Chi_Minh, today as readTodayUsd does", async () => {
+  await withSchema(async (sql) => {
+    await seedEngine(sql)
+    const { tool } = buildApp(sql)
+    const { secret } = await personWithToken(sql, UserRole.OPERATOR)
+    // The old dashboard's sum: runs started from local midnight to the next local midnight.
+    const [{ spent }] = await sql<{ spent: string }[]>`
+      SELECT sum(cost_micros)::text AS spent FROM engine_runs
+      WHERE started_at >= '2026-11-11T17:00:00Z' AND started_at < '2026-11-12T17:00:00Z'`
+    expect(Number(spent)).toBe(3_000_000)
+
+    expect(await tool(secret, "spend")).toEqual({
+      zone: "Asia/Ho_Chi_Minh",
+      today: { day: "2026-11-12", usd: 3 },
+      since: "2026-11-12",
+      until: "2026-11-12",
+      totalUsd: 3,
+      days: [{ day: "2026-11-12", runs: 3, usd: 3 }],
+      projects: [{ project: "financy", runs: 1, usd: 2.5 }, { project: "seed", runs: 2, usd: 0.5 }],
+    })
+    expect(await tool(secret, "spend", { since: "2026-11-11", until: "2026-11-13" })).toEqual({
+      zone: "Asia/Ho_Chi_Minh",
+      today: { day: "2026-11-12", usd: 3 },
+      since: "2026-11-11",
+      until: "2026-11-13",
+      totalUsd: 13,
+      days: [
+        { day: "2026-11-11", runs: 1, usd: 1 },
+        { day: "2026-11-12", runs: 3, usd: 3 },
+        { day: "2026-11-13", runs: 1, usd: 9 },
+      ],
+      projects: [{ project: "seed", runs: 3, usd: 9.5 }, {
+        project: "financy",
+        runs: 2,
+        usd: 3.5,
+      }],
+    })
+  })
+})
+
+Deno.test("list_runs answers runs newest first, filtered and limited", async () => {
+  await withSchema(async (sql) => {
+    await seedEngine(sql)
+    const { tool } = buildApp(sql)
+    const { secret } = await personWithToken(sql, UserRole.OPERATOR)
+    const ids = async (args: unknown) =>
+      (await tool(secret, "list_runs", args)).runs.map((row: { id: string }) => row.id)
+    expect(await ids({})).toEqual([R4, R3, R5, R2, R1])
+    expect(await ids({ limit: 2 })).toEqual([R4, R3])
+    expect(await ids({ project: "financy" })).toEqual([R2, R1])
+    expect(await ids({ status: "failed" })).toEqual([R2])
+    expect(await ids({ since: "2026-11-11T17:00:00Z", until: "2026-11-12T16:59:59Z" }))
+      .toEqual([R5, R2])
+    expect((await tool(secret, "list_runs", { project: "financy", limit: 1 })).runs).toEqual([{
+      id: R2,
+      name: "run 2",
+      project: "financy",
+      mode: 2,
+      issue: "spy4x/financy#1",
+      title: "Fix sync",
+      status: "failed",
+      startedAt: "2026-11-11T17:00:00.000Z",
+      endedAt: null,
+      costUsd: 2.5,
+    }])
+  })
+})
+
+Deno.test("get_run answers one run with its timeline and parsed result", async () => {
+  await withSchema(async (sql) => {
+    await seedEngine(sql)
+    const { tool } = buildApp(sql)
+    const { secret } = await personWithToken(sql, UserRole.OPERATOR)
+    const { run: detail } = await tool(secret, "get_run", { id: R2 })
+    expect(detail.result).toEqual({
+      summary: "Tests red",
+      needsOwner: "Pick a fix",
+      prs: ["https://github.com/spy4x/financy/pull/9"],
+      decision: { question: "Which fix?", context: "Two ways", options: DECISION_OPTIONS },
+    })
+    expect(detail.events).toEqual([
+      { at: "2026-11-11T17:02:00.000Z", kind: "note", detail: "tests red" },
+      { at: "2026-11-11T17:03:00.000Z", kind: "end", detail: "failed" },
+    ])
+    expect(await tool(secret, "get_run", { id: uuidV7() })).toEqual({ run: null })
+  })
+})
+
+Deno.test("queue answers counts by status and the open items, blocked first by rank", async () => {
+  await withSchema(async (sql) => {
+    await seedEngine(sql)
+    const { tool } = buildApp(sql)
+    const { secret } = await personWithToken(sql, UserRole.OPERATOR)
+    const queue = await tool(secret, "queue")
+    expect(queue.counts).toEqual({ blocked: 2, queued: 1, done: 1 })
+    expect(queue.open.map((item: { issue: string }) => item.issue)).toEqual([
+      "spy4x/seed#2",
+      "spy4x/financy#1",
+      "spy4x/financy#3",
+    ])
+    expect(queue.open[0].waitsOn).toEqual(["spy4x/seed#1"])
+    expect(queue.open[1].prs).toEqual(["https://github.com/spy4x/financy/pull/9"])
+    expect((await tool(secret, "queue", { project: "seed" })).counts).toEqual({ blocked: 1 })
+  })
+})

@@ -1,0 +1,345 @@
+import { expect } from "@std/expect"
+import { describe, it } from "@std/testing/bdd"
+import { Hono } from "hono"
+import { createKvStore } from "@spy4x/platform/rate-limit"
+import { ApiTokenAccess } from "@domain/api-tokens"
+import { UserMFAStatus, UserRole } from "@domain/identity"
+import type { LiveApiToken } from "@server/api-tokens/api-tokens.ts"
+import type { EngineReader } from "@server/engine-mirror/tools.ts"
+import type { RunFilter } from "@server/engine-mirror/read.ts"
+import { apiError } from "../_testing/api-error.ts"
+import { buildAuthData } from "../_testing/fake-auth.ts"
+import type { APIContext } from "../_types.ts"
+import { createTokenRateLimits } from "../middlewares/token-rate-limits.ts"
+import { createMcpRoute } from "./mcp.ts"
+
+/**
+ * The MCP route with a stand-in token lookup and engine reader: who gets in, and what the
+ * protocol and each tool answer. `tests/integration/mcp.integration.test.ts` runs it over real
+ * tokens and real engine rows.
+ */
+
+const MCP = "http://app.example.com/api/mcp"
+const OPERATOR = "tpl_operator0000000000000"
+const VIEWER = "tpl_viewer000000000000000"
+const RUN_ID = "019a0000-0000-7000-8000-000000000001"
+
+function live(id: string, userId: number): LiveApiToken {
+  return {
+    id,
+    userId,
+    userMfa: UserMFAStatus.NOT_CONFIGURED,
+    groupId: "019a0000-0000-7000-8000-0000000000aa",
+    access: ApiTokenAccess.READ,
+  }
+}
+
+const TOKENS = new Map([[OPERATOR, live("token-operator", 1)], [VIEWER, live("token-viewer", 2)]])
+const ROLES = new Map([[1, UserRole.OPERATOR], [2, UserRole.VIEWER]])
+
+function memoryKv() {
+  const entries = new Map<string, unknown>()
+  return createKvStore({
+    backend: {
+      get: (key) => Promise.resolve(entries.get(key)),
+      set: (key, value) => Promise.resolve(void entries.set(key, value)),
+      delete: (key) => Promise.resolve(void entries.delete(key)),
+    },
+  })
+}
+
+/** A reader that records each call and answers fixed rows. */
+function fakeReader() {
+  const calls: string[] = []
+  const filters: RunFilter[] = []
+  const spends: string[] = []
+  const reader: EngineReader = {
+    listRuns: (filter) => (calls.push(`listRuns`), filters.push(filter), Promise.resolve([])),
+    getRun: (id) => (calls.push(`getRun ${id}`), Promise.resolve(null)),
+    queue: (project) => (calls.push(`queue ${project}`), Promise.resolve({ counts: {}, open: [] })),
+    waiting: (project) => (
+      calls.push(`waiting ${project}`), Promise.resolve({ rows: [], checkedAt: null, failures: [] })
+    ),
+    today: () => (calls.push(`today`), Promise.resolve(`2026-11-12`)),
+    spend: (since, until) => {
+      calls.push(`spend`)
+      spends.push(`${since}..${until}`)
+      const micros = since === until ? 1_500_000 : 4_250_000
+      return Promise.resolve({ since, until, totalMicros: micros, days: [], projects: [] })
+    },
+  }
+  return { reader, calls, filters, spends }
+}
+
+function buildApp(limit = 100) {
+  const looked: (string | undefined)[] = []
+  const refusals: string[] = []
+  const stores = new Map<string, ReturnType<typeof memoryKv>>()
+  const limits = createTokenRateLimits({
+    windowMs: 60_000,
+    limit,
+    store: (name) => stores.get(name) ?? stores.set(name, memoryKv()).get(name)!,
+    onStoreError: (error) => {
+      throw error
+    },
+  })
+  const fake = fakeReader()
+  const route = createMcpRoute({
+    authenticate: (_c, presented) => {
+      looked.push(presented)
+      return Promise.resolve(TOKENS.get(presented ?? ``) ?? null)
+    },
+    roleOf: (userId) => Promise.resolve(ROLES.get(userId) ?? null),
+    auditRefusal: (_c, tokenId, reason) => (
+      refusals.push(`${tokenId} ${reason}`), Promise.resolve()
+    ),
+    limitByIp: limits.failuresByIp,
+    limitByToken: limits.byToken,
+    reader: fake.reader,
+  })
+  // A signed-in session, as a browser with a cookie would have: the route must not use it.
+  const app = new Hono<APIContext>().basePath("/api")
+  app.use("*", async (c, next) => {
+    c.set("requestId", "req-test-1")
+    c.set("auth", buildAuthData())
+    await next()
+  })
+  app.route("/mcp", route)
+  return { app, looked, refusals, ...fake }
+}
+
+function headers(authorization?: string): Record<string, string> {
+  return {
+    "content-type": "application/json",
+    accept: "application/json, text/event-stream",
+    "x-real-ip": "198.51.100.7",
+    cookie: "sessionIdToken=1:token",
+    ...(authorization ? { authorization } : {}),
+  }
+}
+
+let nextId = 1
+
+function rpc(app: Hono<APIContext>, method: string, params?: unknown, auth = `Bearer ${OPERATOR}`) {
+  return app.request(MCP, {
+    method: "POST",
+    headers: headers(auth),
+    body: JSON.stringify({ jsonrpc: "2.0", id: nextId++, method, params }),
+  })
+}
+
+interface RpcAnswer {
+  result?: { content?: { type: string; text: string }[] } & Record<string, unknown>
+  error?: { code: number; message: string }
+}
+
+async function call(app: Hono<APIContext>, name: string, args?: unknown): Promise<RpcAnswer> {
+  const response = await rpc(app, "tools/call", { name, arguments: args })
+  expect(response.status).toBe(200)
+  return await response.json()
+}
+
+/** The JSON a tool answered as its one text content. */
+async function toolJson(app: Hono<APIContext>, name: string, args?: unknown): Promise<unknown> {
+  const answer = await call(app, name, args)
+  expect(answer.error).toBeUndefined()
+  return JSON.parse(answer.result!.content![0].text)
+}
+
+describe("MCP route", () => {
+  describe("refuses every call without an operator's live token", () => {
+    it("refuses a call without an Authorization header with 401 and a Bearer challenge", async () => {
+      const { app, calls } = buildApp()
+      const response = await app.request(MCP, {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      })
+      expect(response.status).toBe(401)
+      expect(response.headers.get("www-authenticate")).toBe(`Bearer realm="mcp"`)
+      expect((await apiError(response)).reason).toBe("TOKEN_INVALID")
+      expect(calls).toEqual([])
+    })
+
+    it("refuses a call with only a session cookie, though the session is signed in", async () => {
+      const { app, looked } = buildApp()
+      const response = await app.request(MCP, { method: "POST", headers: headers(), body: "{}" })
+      expect(response.status).toBe(401)
+      expect(looked).toEqual([undefined])
+    })
+
+    it("refuses a malformed Authorization header or an unknown token with 401", async () => {
+      const { app, calls } = buildApp()
+      for (const auth of [`Basic ${btoa("a:b")}`, `Bearer`, `Bearer not-a-token`]) {
+        const response = await rpc(app, "tools/list", undefined, auth)
+        expect(response.status).toBe(401)
+        expect(response.headers.get("www-authenticate")).toContain("Bearer")
+      }
+      expect(calls).toEqual([])
+    })
+
+    it("refuses a live token of an account below operator with 403 and audits it", async () => {
+      const { app, refusals, calls } = buildApp()
+      const response = await rpc(app, "tools/list", undefined, `Bearer ${VIEWER}`)
+      expect(response.status).toBe(403)
+      expect(response.headers.get("www-authenticate")).toContain(`error="insufficient_scope"`)
+      expect((await apiError(response)).reason).toBe("TOKEN_SCOPE")
+      expect(refusals).toEqual(["token-viewer scope"])
+      expect(calls).toEqual([])
+    })
+
+    it("spends the address's budget before the token is looked up", async () => {
+      const { app, looked } = buildApp(2)
+      for (let i = 0; i < 2; i++) {
+        expect((await rpc(app, "tools/list", undefined, "Bearer tpl_guess")).status).toBe(401)
+      }
+      expect((await rpc(app, "tools/list", undefined, "Bearer tpl_guess")).status).toBe(429)
+      expect(looked).toHaveLength(2)
+    })
+  })
+
+  describe("speaks MCP to an operator's token", () => {
+    it("answers initialize with the server's name and its tools capability", async () => {
+      const { app } = buildApp()
+      const response = await rpc(app, "initialize", {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "test", version: "1" },
+      })
+      expect(response.status).toBe(200)
+      const answer: RpcAnswer = await response.json()
+      expect(answer.result!.serverInfo).toEqual({ name: "ringmaster", version: "1.0.0" })
+      expect(answer.result!.capabilities).toMatchObject({ tools: {} })
+    })
+
+    it("lists the five tools, each with an object JSON Schema", async () => {
+      const { app } = buildApp()
+      const answer: RpcAnswer = await (await rpc(app, "tools/list")).json()
+      const tools = answer.result!.tools as { name: string; inputSchema: { type: string } }[]
+      expect(tools.map((tool) => tool.name)).toEqual([
+        "list_runs",
+        "get_run",
+        "queue",
+        "needs_me",
+        "spend",
+      ])
+      for (const tool of tools) expect(tool.inputSchema.type).toBe("object")
+    })
+
+    it("passes list_runs filters to the reader with the default limit", async () => {
+      const { app, filters } = buildApp()
+      await toolJson(app, "list_runs", { project: "financy", since: "2026-11-01T00:00:00Z" })
+      await toolJson(app, "list_runs", { limit: 100, status: "done" })
+      expect(filters).toEqual([
+        { project: "financy", since: new Date("2026-11-01T00:00:00Z"), limit: 20 },
+        { status: "done", limit: 100 },
+      ])
+    })
+
+    it("answers get_run, queue and needs_me from the reader", async () => {
+      const { app, calls } = buildApp()
+      expect(await toolJson(app, "get_run", { id: RUN_ID })).toEqual({ run: null })
+      expect(await toolJson(app, "queue", {})).toEqual({ counts: {}, open: [] })
+      expect(await toolJson(app, "needs_me", { project: "seed" })).toEqual({
+        rows: [],
+        checkedAt: null,
+        failures: [],
+      })
+      expect(calls).toEqual([`getRun ${RUN_ID}`, `queue null`, `waiting seed`])
+    })
+
+    it("answers spend for today by default, in dollars, with today's total", async () => {
+      const { app, spends } = buildApp()
+      expect(await toolJson(app, "spend")).toEqual({
+        zone: "Asia/Ho_Chi_Minh",
+        today: { day: "2026-11-12", usd: 1.5 },
+        since: "2026-11-12",
+        until: "2026-11-12",
+        totalUsd: 1.5,
+        days: [],
+        projects: [],
+      })
+      expect(spends).toEqual(["2026-11-12..2026-11-12"])
+    })
+
+    it("reads today's total apart when spend covers a range up to today", async () => {
+      const { app, spends } = buildApp()
+      const answer = await toolJson(app, "spend", { since: "2026-11-01" }) as Record<
+        string,
+        unknown
+      >
+      expect(answer.totalUsd).toBe(4.25)
+      expect(answer.today).toEqual({ day: "2026-11-12", usd: 1.5 })
+      expect(spends).toEqual(["2026-11-01..2026-11-12", "2026-11-12..2026-11-12"])
+    })
+  })
+
+  describe("answers bad arguments with an MCP error and reads nothing", () => {
+    const BAD: [string, unknown][] = [
+      ["list_runs", { limit: "5" }],
+      ["list_runs", { limit: 0 }],
+      ["list_runs", { limit: 101 }],
+      ["list_runs", { limit: 2.5 }],
+      ["list_runs", { since: "yesterday" }],
+      ["list_runs", { since: "2026-W01" }],
+      ["list_runs", { projekt: "seed" }],
+      ["list_runs", { project: "x".repeat(10_000) }],
+      ["get_run", {}],
+      ["get_run", { id: "not-a-uuid" }],
+      ["queue", { project: 7 }],
+      ["needs_me", { project: "" }],
+      ["spend", { since: "2026-02-30" }],
+      ["spend", { since: "12/11/2026" }],
+      ["spend", { since: "2026-11-12", until: "2026-11-11" }],
+      ["spend", { since: "2025-01-01", until: "2026-11-12" }],
+    ]
+    for (const [name, args] of BAD) {
+      it(`refuses ${name} ${JSON.stringify(args).slice(0, 60)}`, async () => {
+        const { app, calls } = buildApp()
+        const answer = await call(app, name, args)
+        expect(answer.error?.code).toBe(-32602)
+        expect(calls.filter((entry) => entry !== `today`)).toEqual([])
+      })
+    }
+
+    it("refuses an unknown tool with an MCP error", async () => {
+      const { app, calls } = buildApp()
+      const answer = await call(app, "drop_tables", {})
+      expect(answer.error).toEqual({
+        code: -32602,
+        message: expect.stringContaining("Unknown tool"),
+      })
+      expect(calls).toEqual([])
+    })
+
+    it("answers a body that is not JSON with a parse error", async () => {
+      const { app } = buildApp()
+      const response = await app.request(MCP, {
+        method: "POST",
+        headers: headers(`Bearer ${OPERATOR}`),
+        body: "{not json",
+      })
+      expect(response.status).toBe(400)
+      expect(((await response.json()) as RpcAnswer).error?.code).toBe(-32700)
+    })
+
+    it("refuses a body over 64 KiB with 413 before parsing it", async () => {
+      const { app, calls } = buildApp()
+      const response = await app.request(MCP, {
+        method: "POST",
+        headers: headers(`Bearer ${OPERATOR}`),
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: {
+            name: "queue",
+            arguments: { project: "x".repeat(70_000) },
+          },
+        }),
+      })
+      expect(response.status).toBe(413)
+      expect(calls).toEqual([])
+    })
+  })
+})

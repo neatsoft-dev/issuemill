@@ -283,6 +283,17 @@ export async function lockAdminTarget(
   return row ? { role: row.role, blocked: row.blockedAt !== null } : null
 }
 
+/**
+ * The role of the live, unblocked person `userId`, or `null` when there is none: what decides
+ * whether a personal token reaches what only operators may (`apps/api/routes/mcp.ts`).
+ */
+export async function liveUserRole(sql: postgres.Sql, userId: number): Promise<UserRole | null> {
+  const [row] = await sql<{ role: UserRole }[]>`
+    SELECT role FROM users WHERE id = ${userId} AND deleted_at IS NULL AND blocked_at IS NULL
+  `
+  return row?.role ?? null
+}
+
 /** Blocks the person as of `now`, or unblocks them with `null`. */
 export async function setUserBlocked(
   sql: postgres.Sql,

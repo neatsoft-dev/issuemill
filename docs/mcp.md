@@ -1,0 +1,74 @@
+# MCP server
+
+The API runs a read-only [MCP](https://modelcontextprotocol.io) server over the engine mirror
+([engine-mirror.md](engine-mirror.md)), so an MCP client such as Claude Desktop can ask about
+Ringmaster's data: runs, the queue, what waits on you, and spend. It answers the same as the old
+dashboard for the same rows.
+
+**You need:** an account with the operator role or above
+([operator-access.md](operator-access.md)) and a personal API token of that account.
+
+## Quick start
+
+1. In the app, open **Profile → API tokens** and press **New token**. Any group and either access
+   will do: the engine's data belongs to no group. Copy the token; it is shown once.
+2. Start a session and list the tools:
+
+```sh
+export API_TOKEN="<your-token>"
+MCP="https://app.example.com/api/mcp"
+curl -s "$MCP" -H "Authorization: Bearer $API_TOKEN" \
+  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
+curl -s "$MCP" -H "Authorization: Bearer $API_TOKEN" \
+  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+```
+
+3. Call one:
+
+```sh
+curl -s "$MCP" -H "Authorization: Bearer $API_TOKEN" \
+  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"spend","arguments":{}}}'
+```
+
+The answer's `result.content[0].text` is the tool's JSON.
+
+On the homelab the API stands behind Pangolin's sign-in, so a client outside the browser cannot
+reach it yet; [spy4x/ringmaster#173](https://github.com/spy4x/ringmaster/issues/173) opens it on the
+LAN and VPN.
+
+## Tools
+
+| Tool        | Arguments                                                        | Answers                                                                                     |
+| ----------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `list_runs` | `project`, `status`, `since`, `until` (ISO times), `limit` 1–100 | Runs newest first, 20 by default; `since` and `until` bound the start, `until` excluded     |
+| `get_run`   | `id`                                                             | One run, its timeline events and its result: `summary`, `needsOwner`, `decision` and `prs`  |
+| `queue`     | `project`                                                        | Counts by status, and the blocked, waiting, claimed and queued items, blocked first by rank |
+| `needs_me`  | `project`                                                        | Open asks and the blocked items no open ask of their run covers, oldest first               |
+| `spend`     | `since`, `until` (`YYYY-MM-DD`, at most 366 days)                | Cost by day and by project, and today's total, in USD                                       |
+
+Every argument is optional but `get_run`'s `id`. A day is local midnight to local midnight in
+`Asia/Ho_Chi_Minh`, as the old dashboard counts it; `spend` covers today when given no day, and
+`until` defaults to today. A project is the repository name of a run's issue, such as `financy`.
+
+## Who gets in
+
+Every request needs `Authorization: Bearer <token>`; a session cookie is ignored.
+
+| Request                                                              | Answer                                              |
+| -------------------------------------------------------------------- | --------------------------------------------------- |
+| No token, a malformed, revoked or expired one, or a blocked account  | 401 `TOKEN_INVALID`, `WWW-Authenticate: Bearer`     |
+| A live token of an account below operator                            | 403 `TOKEN_SCOPE`                                   |
+| Too many refused requests from one address, or calls with one token  | 429, as the [token API](token-api.md)'s limits      |
+| Unknown tool, or arguments a tool refuses                            | JSON-RPC error `-32602` with the reason             |
+| A body over 64 KiB                                                   | 413                                                 |
+
+A revoked, expired or below-operator token is audited as the token API's refusals are. The server
+is stateless: no session id, and every answer is JSON, never a stream.
+
+## Next
+
+- [API reference](token-api.md): personal tokens and their limits.
+- [Mirror the old engine's data](engine-mirror.md): where the tools' rows come from.

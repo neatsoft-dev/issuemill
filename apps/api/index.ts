@@ -24,6 +24,9 @@ import { createGroupFilesRoute } from "./routes/group-files.ts"
 import { createGroupFileRateLimits } from "./features/groups/file-rate-limits.ts"
 import { createImportsRoute } from "./routes/imports.ts"
 import { createApiTokensRoute } from "./routes/api-tokens.ts"
+import { createMcpRoute } from "./routes/mcp.ts"
+import { engineReader } from "@server/engine-mirror/tools.ts"
+import { liveUserRole } from "@server/auth/admin-users.ts"
 import { mountNotesRoutes } from "./features/notes/switch.ts"
 import { createDataExportRoute } from "./routes/data-export.ts"
 import { createPictureRoute } from "./routes/pictures.ts"
@@ -236,6 +239,18 @@ app.route(
     limit: rateLimits.normal,
     passwordLimit: rateLimits.strictByUser,
     tokens: apiTokens,
+  }),
+)
+// The read-only MCP server over the engine mirror, for an operator's token (docs/mcp.md).
+app.route(
+  "/mcp",
+  createMcpRoute({
+    authenticate: (c, presented) => apiTokens.authenticate(c, presented),
+    roleOf: (userId) => liveUserRole(sql, userId),
+    auditRefusal: (c, tokenId, reason) => apiTokens.auditRefusal(c, tokenId, reason),
+    limitByIp: tokenRateLimits.failuresByIp,
+    limitByToken: tokenRateLimits.byToken,
+    reader: engineReader(sql),
   }),
 )
 // A person's copy of their data: asked for here, built by the worker, kept in the file store.

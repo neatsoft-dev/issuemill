@@ -495,7 +495,10 @@
     "postgres": "npm:postgres@3.4.7",
 
     // server/jobs: the person's data export is a ZIP (#229); no shared library writes one.
-    "fflate": "npm:fflate@0.8.2"
+    "fflate": "npm:fflate@0.8.2",
+
+    // apps/api/routes/mcp.ts: the MCP protocol (docs/mcp.md). Its zod dependency stays inside it.
+    "@modelcontextprotocol/sdk": "npm:@modelcontextprotocol/sdk@1.32.2"
     // #endregion Dependencies
   },
   "exclude": [
