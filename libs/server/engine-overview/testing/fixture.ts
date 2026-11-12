@@ -178,3 +178,88 @@ export function insertProjectFixture(db: DatabaseSync): void {
   insertOverviewFixture(db)
   insertSample(db, PROJECT_ROWS)
 }
+
+/** The first moment the cards across projects count from {@link FIXTURE_NOW}: 7 × 24 hours back. */
+export const ACROSS_SINCE = `2026-11-04T22:00:00.000Z`
+
+/** A millisecond before {@link ACROSS_SINCE}, which the cards across projects leave out. */
+const BEFORE = `2026-11-04T21:59:59.999Z`
+
+const lessonRow = SAMPLE_ROWS.lessons[0]
+const lesson = (id: string, kind: string, minutes: number | null, over = {}): SqliteRow => ({
+  ...lessonRow,
+  id: `01a1cc63-0000-7000-8000-0000000000${id}`,
+  run_id: null,
+  at: `2026-11-10T08:00:00.000Z`,
+  kind,
+  minutes,
+  tokens: null,
+  detail: `${kind} detail`,
+  ...over,
+})
+
+const toolRow = SAMPLE_ROWS.tool_calls[0]
+const ACROSS_SPEND = [
+  // At the cutoff: counted.
+  spend(`01a1cc70-0000-7000-8000-0000000000c1`, `-home-u-sync-code-zond`, ACROSS_SINCE, 300_000),
+  // A millisecond before it: left out, though it would top the card.
+  spend(`01a1cc70-0000-7000-8000-0000000000c2`, `-home-u-sync-code-zond`, BEFORE, 99_000_000),
+]
+
+/**
+ * Rows for the cards across projects, beside {@link PROJECT_ROWS}: lessons of six categories, one
+ * of them CI wait, and lessons the card leaves out (closed, no minutes, too old); a session, a step
+ * that is also a CI wait, a lesson and a run on each side of the 7-day cutoff.
+ */
+export const ACROSS_ROWS: Record<string, SqliteRow[]> = {
+  lessons: [
+    lesson(`d1`, `CI wait`, 5, { detail: `Woodpecker queue`, tokens: 900 }),
+    lesson(`d2`, `review_round`, 3, { detail: `Missed a test`, tokens: 100 }),
+    lesson(`d3`, `Review round`, 2, { detail: `Second round` }),
+    lesson(`d4`, `flaky test`, 4),
+    lesson(`d5`, `docs`, 1.5),
+    lesson(`d6`, `setup`, 1),
+    // Past the card's five, with setup.
+    lesson(`d7`, `retry`, 0.5),
+    lesson(`d8`, `closed`, 50, { status: `closed`, closed_reason: `fixed` }),
+    // No minutes, in a category the card shows: its detail must not count as one more.
+    lesson(`d9`, `docs`, 0, { detail: `no time` }),
+    lesson(`da`, `unmeasured`, null),
+    lesson(`db`, `old`, 40, { at: BEFORE }),
+    // At the cutoff, and long enough to show: counted.
+    lesson(`dc`, `at cutoff`, 6, { at: ACROSS_SINCE }),
+  ],
+  sessions: ACROSS_SPEND.map((row) => row.session),
+  api_calls: ACROSS_SPEND.map((row) => row.call),
+  tool_calls: [{
+    ...toolRow,
+    id: `toolu_01old`,
+    session_id: ACROSS_SPEND[1].session.id,
+    started_at: BEFORE,
+    ended_at: BEFORE,
+    duration_ms: 9_000_000,
+  }, {
+    // The sample's CI-wait command, at the cutoff: a slow step and a measured CI wait.
+    ...toolRow,
+    id: `toolu_01cutoff`,
+    session_id: ACROSS_SPEND[0].session.id,
+    started_at: ACROSS_SINCE,
+    ended_at: ACROSS_SINCE,
+    duration_ms: 100_000,
+  }],
+  runs: [
+    {
+      ...run,
+      id: `01a1b000-0000-7000-8000-0000000000c1`,
+      started_at: ACROSS_SINCE,
+      status: `timeout`,
+    },
+    { ...run, id: `01a1b000-0000-7000-8000-0000000000c2`, started_at: BEFORE, status: `failed` },
+  ],
+}
+
+/** The project pages' fixture and {@link ACROSS_ROWS}. */
+export function insertAcrossFixture(db: DatabaseSync): void {
+  insertProjectFixture(db)
+  insertSample(db, ACROSS_ROWS)
+}

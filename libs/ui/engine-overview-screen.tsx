@@ -12,6 +12,7 @@ import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { Progress } from "@spy4x/preact-ui/progress"
 import { WidgetCard } from "@spy4x/preact-ui/widget-card"
 import { type BannerItem, type EngineOverview, needsYou, projectLabel } from "@domain/engine"
+import { EngineAcrossCards } from "./engine-overview-across.tsx"
 import {
   EngineQueueTable,
   EngineRunsTable,
@@ -55,8 +56,8 @@ export interface EngineOverviewScreenProps {
 /**
  * The overview of all of the old engine's projects, or one project's page: what needs the owner,
  * today's spend against the budget (the overview only), the key figures, the lead runs, spend per
- * day, the queue and what waits on the owner. On the overview each project name with a page links
- * to it. Read-only: answering an ask happens in the old engine until the handover.
+ * day, the queue and what waits on the owner; the overview adds spend by project, time lost, the
+ * slowest steps and the runs' outcomes. On the overview each project name with a page links to it. Read-only: answering an ask happens in the old engine until the handover.
  */
 export function EngineOverviewScreen(
   {
@@ -167,6 +168,9 @@ function OverviewBody(
       >
         <EngineQueueTable items={overview.queue.open} />
       </WidgetCard>
+      {overview.acrossProjects
+        ? <EngineAcrossCards across={overview.acrossProjects} pages={pages} />
+        : null}
     </>
   )
 }

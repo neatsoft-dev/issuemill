@@ -5,13 +5,17 @@
  * @module
  */
 import type postgres from "postgres"
-import type { EngineOverview } from "@domain/engine"
+import type { EngineAcrossProjects, EngineOverview } from "@domain/engine"
 import { readBanner } from "./banner.ts"
 import { readDaily } from "./daily.ts"
 import { readKpis, readTodayUsd } from "./kpis.ts"
+import { readOutcomes } from "./outcomes.ts"
 import { readProjectNames } from "./projects.ts"
 import { readQueue } from "./queue.ts"
 import { readRuns } from "./runs.ts"
+import { readSlowSteps } from "./slow-steps.ts"
+import { readSpend } from "./spend.ts"
+import { readTimeLost } from "./time-lost.ts"
 import { readWaiting } from "./waiting.ts"
 
 /**
@@ -70,5 +74,20 @@ async function readCards(
     runs: await readRuns(db, project),
     waiting: await readWaiting(db, project),
     queue: await readQueue(db, project),
+    acrossProjects: project === null ? await readAcrossProjects(db, now, projects) : null,
+  }
+}
+
+/** The cards only the overview of all projects shows, as the old dashboard had them. */
+async function readAcrossProjects(
+  db: postgres.Sql,
+  now: Date,
+  projects: string[],
+): Promise<EngineAcrossProjects> {
+  return {
+    spend: await readSpend(db, now, projects),
+    timeLost: await readTimeLost(db, now),
+    slowSteps: await readSlowSteps(db, now, projects),
+    outcomes: await readOutcomes(db, now),
   }
 }

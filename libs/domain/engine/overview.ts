@@ -25,6 +25,68 @@ export interface EngineOverview {
   runs: EngineRun[]
   waiting: EngineWaiting
   queue: EngineQueue
+  /** The cards across projects; `null` on a project's page, which never shows them. */
+  acrossProjects: EngineAcrossProjects | null
+}
+
+/** The overview's cards across projects, each over the last {@link ACROSS_DAYS} × 24 hours. */
+export interface EngineAcrossProjects {
+  /** The {@link SPEND_SHOWN} projects whose sessions cost most, most first. */
+  spend: ProjectSpend[]
+  /** The {@link RANKED_SHOWN} kinds of lost time that cost most minutes, most first. */
+  timeLost: TimeLost[]
+  /** The {@link RANKED_SHOWN} slowest tool calls, slowest first. */
+  slowSteps: SlowStep[]
+  /** How many runs ended with each status, most first; a run still going is left out. */
+  outcomes: RunOutcome[]
+}
+
+/** How many days back the cards across projects look, as 24-hour spans. */
+export const ACROSS_DAYS = 7
+
+/** How many projects "Spend by project" shows. */
+export const SPEND_SHOWN = 8
+
+/** How many rows "Time lost" and "Slowest steps" show. */
+export const RANKED_SHOWN = 5
+
+/** One project's sessions: what they cost in dollars, and how many there were. */
+export interface ProjectSpend {
+  /** The short project name ({@link projectOfSlug}); `workspace` and `other` included. */
+  project: string
+  usd: number
+  sessions: number
+}
+
+/** One kind of lost time: open lessons of one category, or the measured CI waits. */
+export interface TimeLost {
+  /** The category's name ({@link categoryName}), such as "CI wait". */
+  label: string
+  /** The first lesson's detail, clipped, with how many more; or "3 waits" with no lesson. */
+  note: string
+  minutes: number
+  /** The lessons' tokens; `null` when none of them recorded any. */
+  tokens: number | null
+  /** What the measured CI waits cost; `null` for any other kind. */
+  usd: number | null
+}
+
+/** One slow tool call. Its input is never read: it can hold prompts or secrets. */
+export interface SlowStep {
+  /** The tool's name, clipped to {@link MAX_TOOL} characters. */
+  tool: string
+  /** The short project name of the call's session. */
+  project: string
+  /** "run #12", "run 3f9a1c" or "own session" ({@link stepRun}). */
+  run: string
+  sec: number
+  failed: boolean
+}
+
+/** How many runs ended with one status. */
+export interface RunOutcome {
+  status: string
+  runs: number
 }
 
 /** How many days the spend card shows. */

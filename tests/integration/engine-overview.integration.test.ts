@@ -11,6 +11,7 @@ import { createOldEngine, insertRow, RUN_ID } from "@server/engine-mirror/testin
 import { readEngineOverview, readEngineProject } from "@server/engine-overview/read-overview.ts"
 import {
   FIXTURE_NOW,
+  insertAcrossFixture,
   insertOverviewFixture,
   insertProjectFixture,
   PROJECT_ROWS,
@@ -185,6 +186,34 @@ Deno.test(`the overview of a mirrored fixture, read through the API's camelCase 
         },
       ],
     })
+
+    // The old dashboard's answer for this fixture, but for one change: a step's project is its
+    // short name, not its folder slug, and the fixture's slug `ringmaster` names no folder.
+    const step = (sec: number, run: string, failed = false) => ({
+      tool: `Bash`,
+      project: `other`,
+      run,
+      sec,
+      failed,
+    })
+    expect(overview.acrossProjects).toEqual({
+      spend: [{ project: `other`, usd: 0.203341, sessions: 4 }],
+      timeLost: [{
+        label: `CI wait`,
+        note: `Waited on CI.`,
+        minutes: 62.5 / 60,
+        tokens: 4200,
+        usd: 0.033333,
+      }],
+      slowSteps: [
+        step(61.6, `run #49`),
+        step(2, `run #49`, true),
+        step(1.3, `own session`),
+        { ...step(1, `run #49`), tool: `Agent` },
+        { ...step(0.5, `run #49`), tool: `SendMessage` },
+      ],
+      outcomes: [{ status: `done`, runs: 1 }, { status: `failed`, runs: 1 }],
+    })
   })
 })
 
@@ -283,6 +312,7 @@ Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numb
     for (const name of [`financy`, `workspace`, `other`]) {
       expect(await readEngineProject(app, now, name), name).toBeNull()
     }
+    for (const page of [seed, caldav]) expect(page?.acrossProjects).toBeNull()
   })
 })
 
@@ -294,6 +324,63 @@ Deno.test(`an empty mirror reads as the first run, with nothing in any card`, as
     expect(overview.queue).toEqual({ counts: {}, open: [] })
     expect(overview.waiting).toEqual({ rows: [], checkedAt: null, failures: [] })
     expect(overview.kpis.runsToday).toBe(0)
+    expect(overview.acrossProjects).toEqual({
+      spend: [],
+      timeLost: [],
+      slowSteps: [],
+      outcomes: [],
+    })
+  })
+})
+
+Deno.test(`the cards across projects count from exactly 7 × 24 hours back, as the old dashboard did`, async () => {
+  await withSchema(async (sql, app) => {
+    await mirrored(sql, insertAcrossFixture)
+    const overview = await readEngineOverview(app, new Date(FIXTURE_NOW))
+    const across = overview.acrossProjects
+    if (!across) throw new Error(`the overview has no cards across projects`)
+    // The old dashboard's rows for this fixture; zond's $99 session a millisecond too old is out.
+    expect(across.spend).toEqual([
+      { project: `financy`, usd: 9, sessions: 1 },
+      { project: `seed`, usd: 3.9, sessions: 3 },
+      { project: `caldav-mcp`, usd: 0.7, sessions: 1 },
+      { project: `zond`, usd: 0.3, sessions: 1 },
+      { project: `other`, usd: 0.203341, sessions: 4 },
+    ])
+    // The lesson at the cutoff counts, the older, closed and timeless ones do not; the CI wait is
+    // the measured 162.5 seconds, the step at the cutoff included, with the lessons' tokens.
+    expect(across.timeLost).toEqual([
+      { label: `At cutoff`, note: `at cutoff detail`, minutes: 6, tokens: null, usd: null },
+      {
+        label: `Review round`,
+        note: `Missed a test (and 1 more)`,
+        minutes: 5,
+        tokens: 100,
+        usd: null,
+      },
+      { label: `Flaky test`, note: `flaky test detail`, minutes: 4, tokens: null, usd: null },
+      {
+        label: `CI wait`,
+        note: `Waited on CI. (and 1 more)`,
+        minutes: 162.5 / 60,
+        tokens: 5100,
+        usd: 0.333333,
+      },
+      { label: `Docs`, note: `docs detail`, minutes: 1.5, tokens: null, usd: null },
+    ])
+    // The 9,000-second step a millisecond too old is out; the one at the cutoff leads.
+    expect(across.slowSteps.map((step) => [step.sec, step.project, step.run])).toEqual([
+      [100, `zond`, `own session`],
+      [61.6, `other`, `run #49`],
+      [2, `other`, `run #49`],
+      [1.3, `other`, `own session`],
+      [1, `other`, `run #49`],
+    ])
+    expect(across.outcomes).toEqual([
+      { status: `done`, runs: 2 },
+      { status: `failed`, runs: 1 },
+      { status: `timeout`, runs: 1 },
+    ])
   })
 })
 

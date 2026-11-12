@@ -7,8 +7,8 @@ import { signUpWithCode } from "./fixtures/sign-up.ts"
 
 /**
  * The operator's dashboard (`/dashboard`, docs/engine-overview.md): sign-in lands there, it passes
- * axe-core and fits a phone and a desktop, and a run the mirror adds shows up without a reload,
- * carried by the database notification and the socket's hint. A project's page
+ * axe-core and fits a phone and a desktop with "Run outcomes" filled in, and a run the mirror adds
+ * shows up without a reload, carried by the database notification and the socket's hint. A project's page
  * (`/dashboard/projects/:name`) opens from the overview and does the same.
  */
 
@@ -70,6 +70,8 @@ test.describe("the operator's dashboard", () => {
     const email = `e2e-dashboard-${uuidV7().slice(-8)}@example.com`
     try {
       await signUpOperator(request, email)
+      // A finished run, so "Run outcomes" has a row when axe-core reads the page.
+      await addSeedRun(request)
       await signIn(page, email, password)
       await expect(page).toHaveURL(`/dashboard`)
       const title = page.locator("[data-e2e=engine-overview-title]")
@@ -77,11 +79,16 @@ test.describe("the operator's dashboard", () => {
       await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
       const today = page.locator("[data-e2e=engine-today-usd]")
       await expect(today).toBeVisible()
+      const outcomes = page.locator("[data-e2e=engine-outcomes]")
+      await expect(outcomes.getByRole("rowheader", { name: "Done" })).toBeVisible()
+      await expect(outcomes.getByRole("table", { name: "How the runs of the last 7 days ended" }))
+        .toBeVisible()
 
       // Tall enough that no row sits under the phone's fixed tab bar (axe-core's target-size).
       for (const width of [390, 1440]) {
         await page.setViewportSize({ width, height: 2400 })
         await gotoApp(page, `/dashboard`, today)
+        await expect(outcomes.getByRole("rowheader", { name: "Done" })).toBeVisible()
         expect(await violationsInMain(page), `/dashboard at ${width} px`).toEqual([])
         expect(await overflow(page), `/dashboard scrolls sideways at ${width} px`)
           .toBeLessThanOrEqual(0)
@@ -122,6 +129,7 @@ test.describe("the operator's dashboard", () => {
       const kpis = page.locator("[data-e2e=engine-kpis]")
       await expect(kpis).toBeVisible()
       await expect(page.locator("[data-e2e=engine-today]")).toHaveCount(0)
+      await expect(page.locator("[data-e2e=engine-outcomes]")).toHaveCount(0)
 
       for (const width of [390, 1440]) {
         await page.setViewportSize({ width, height: 2400 })

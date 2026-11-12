@@ -38,6 +38,18 @@ The wording and the numbers match the old engine's dashboard.
 5. **Lead runs**: the last 20, newest first. Each opens [the run's page](engine-run-page.md).
 6. **Spend per day**: 30 days, one series per kind of session.
 7. **Queue**: counts per status and the open items, blocked first.
+8. **Spend by project, 7 days**: what the sessions of the last 7 × 24 hours cost and how many there
+   were, per project read from the session's folder, the 8 costliest.
+9. **Time lost, 7 days**: open lessons that cost minutes, one row per kind, and the measured CI
+   waits, the 5 longest. The CI-wait row takes the measured waits' time and cost, and a lesson's
+   estimate only when no wait was measured.
+10. **Slowest steps, 7 days**: the 5 longest tool calls, by tool name, project and run. A call's
+    input is never read: it can hold prompts or secrets.
+11. **Run outcomes, 7 days**: the runs that started in the last 7 × 24 hours and have ended,
+    counted per status.
+
+Cards 8 to 11 are on the overview only, as on the old dashboard. Each is a table with its
+numbers in columns, so a screen reader reads every row.
 
 The overview also lists every project with a page under its header, and links each project name in
 "Waiting on you" and in the runs to that page. A group with more than five rows links to the page
@@ -70,7 +82,9 @@ runs the same readers with the project's name. A project is worked out in code f
 or folder, as the old engine did, so the name is never part of a query: the API checks its shape
 with arktype, and the readers compare it with the names they read.
 
-The JSON columns are untrusted, since the old engine wrote them. A decision's options are checked
+The JSON columns are untrusted, since the old engine wrote them. So is a lesson's text and a
+tool's name: the API reads a lesson's kind and a tool's name cut to 100 characters, and a lesson's
+detail to 200, so a huge one costs neither time nor memory, and the page prints them as text. A decision's options are checked
 with arktype, and a bad one leaves that ask out. A list of strings keeps at most 50 entries. The
 queue shows at most 200 open items. A PR or a waiting row links only to `https://github.com/`.
 

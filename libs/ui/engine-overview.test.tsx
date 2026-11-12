@@ -8,7 +8,7 @@ import { Window } from "happy-dom"
 import { render } from "preact"
 import { act } from "preact/test-utils"
 import { renderToString } from "preact-render-to-string"
-import type { EngineOverview, EngineRun, WaitingRow } from "@domain/engine"
+import type { EngineAcrossProjects, EngineOverview, EngineRun, WaitingRow } from "@domain/engine"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { createFormatters } from "@spy4x/time/format"
 import {
@@ -94,6 +94,7 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
         waitsOn: [`spy4x/seed#39`],
       }],
     },
+    acrossProjects: null,
     ...over,
   }
 }
@@ -290,6 +291,137 @@ describe(`EngineOverviewScreen`, () => {
   })
 })
 
+/** A week of the cards across projects: seed has a page, financy none. */
+const ACROSS: EngineAcrossProjects = {
+  spend: [
+    { project: `financy`, usd: 9, sessions: 1 },
+    { project: `seed`, usd: 142.5, sessions: 1200 },
+    { project: `workspace`, usd: 0.2, sessions: 4 },
+  ],
+  timeLost: [
+    { label: `CI wait`, note: `2 waits`, minutes: 26, tokens: null, usd: 4 },
+    {
+      label: `Review round`,
+      note: `<script>alert(1)</script>`,
+      minutes: 5,
+      tokens: 12_400,
+      usd: null,
+    },
+  ],
+  slowSteps: [
+    { tool: `Bash`, project: `seed`, run: `run #301`, sec: 4500, failed: false },
+    { tool: `Agent`, project: `other`, run: `own session`, sec: 45, failed: true },
+  ],
+  outcomes: [{ status: `done`, runs: 3 }, { status: `timeout`, runs: 1 }],
+}
+
+/** The markup of the card stamped `data-e2e="<name>"`, up to the next card. */
+function card(markup: string, name: string): string {
+  const start = markup.indexOf(`data-e2e="${name}"`)
+  if (start === -1) throw new Error(`no card ${name}`)
+  const next = markup.indexOf(`<div role="group"`, start)
+  return markup.slice(start, next === -1 ? undefined : next)
+}
+
+const CARDS = [`engine-spend`, `engine-time-lost`, `engine-slow-steps`, `engine-outcomes`]
+
+describe(`EngineOverviewScreen's cards across projects`, () => {
+  const navigate = () => {}
+  const markup = html(overview({ projects: [`seed`], acrossProjects: ACROSS }), null, { navigate })
+
+  it(`shows the four cards with the old dashboard's titles, after the queue`, () => {
+    const titles = CARDS.map((name) => /<h2[^>]*>([^<]*)</.exec(card(markup, name))?.[1])
+    expect(titles).toEqual([
+      `Spend by project, 7 days`,
+      `Time lost, 7 days`,
+      `Slowest steps, 7 days`,
+      `Run outcomes, 7 days`,
+    ])
+    expect(markup.indexOf(`data-e2e="engine-queue"`)).toBeLessThan(
+      markup.indexOf(`data-e2e="engine-spend"`),
+    )
+  })
+
+  it(`breaks a long unbroken word in a card's rows, never in its headers`, () => {
+    expect(
+      CARDS.map((name) =>
+        /<div class="[^"]*\[&amp;_tbody\]:wrap-anywhere\b[^"]*"><table/.test(card(markup, name))
+      ),
+    )
+      .toEqual([true, true, true, true])
+  })
+
+  it(`gives each card a named table with a header per column, which a screen reader reads`, () => {
+    const headers = (name: string) =>
+      [...card(markup, name).matchAll(/<th scope="col"[^>]*>([^<]*)</g)].map((m) => m[1])
+    expect(CARDS.map((name) => /<table[^>]*aria-label="([^"]*)"/.exec(card(markup, name))?.[1]))
+      .toEqual([
+        `Spend by project, last 7 days`,
+        `Time lost in the last 7 days`,
+        `Slowest steps in the last 7 days`,
+        `How the runs of the last 7 days ended`,
+      ])
+    expect(CARDS.map(headers)).toEqual([
+      [`Project`, `Cost`, `Sessions`],
+      [`What`, `Time`, `Tokens`, `Cost`],
+      [`Step`, `Time`, `Result`],
+      [`Outcome`, `Runs`, `Share`],
+    ])
+  })
+
+  it(`writes each row's numbers in the old dashboard's formats`, () => {
+    expect(text(card(markup, `engine-spend`))).toMatch(/seed .*\$143 1,200/)
+    expect(text(card(markup, `engine-spend`))).toContain(`Other sessions`)
+    expect(text(card(markup, `engine-time-lost`))).toMatch(/CI wait .*2 waits .*26 min – \$4.00/)
+    expect(text(card(markup, `engine-time-lost`))).toMatch(/Review round .*5 min 12,400 –/)
+    expect(text(card(markup, `engine-slow-steps`))).toMatch(
+      /Bash .*seed · run #301 .*1 hr, 15 min OK/,
+    )
+    expect(text(card(markup, `engine-slow-steps`))).toMatch(
+      /Agent .*Outside ~\/sync\/code · own session .*45 sec Failed/,
+    )
+    expect(text(card(markup, `engine-outcomes`))).toMatch(/Done .*3 75% .*Out of time .*1 25%/)
+  })
+
+  it(`shows a lesson's detail as text, never as markup`, () => {
+    expect(card(markup, `engine-time-lost`)).not.toContain(`<script>`)
+    expect(card(markup, `engine-time-lost`)).toContain(`&lt;script>alert(1)&lt;/script>`)
+  })
+
+  it(`links a project with a page to it, and leaves the others as text`, () => {
+    const spend = card(markup, `engine-spend`)
+    expect([...spend.matchAll(/<a [^>]*href="([^"]*)"/g)].map((m) => m[1])).toEqual([
+      `/dashboard/projects/seed`,
+    ])
+  })
+
+  it(`names no project as a link without a router, as in the admin app`, () => {
+    const admin = html(overview({ projects: [`seed`], acrossProjects: ACROSS }))
+    expect(card(admin, `engine-spend`)).not.toContain(`<a `)
+    expect(text(card(admin, `engine-spend`))).toContain(`seed`)
+  })
+
+  it(`says what each card would show when the week has nothing`, () => {
+    const empty = html(overview({
+      acrossProjects: { spend: [], timeLost: [], slowSteps: [], outcomes: [] },
+    }))
+    expect(CARDS.map((name) => card(empty, name).includes(`data-widget-status="empty"`))).toEqual(
+      [true, true, true, true],
+    )
+    expect(CARDS.map((name) => /<p[^>]*>([^<]*)<\/p>/.exec(card(empty, name))?.[1])).toEqual([
+      `No sessions imported yet.`,
+      `None in the last 7 days.`,
+      `None in the last 7 days.`,
+      `No run ended in the last 7 days.`,
+    ])
+  })
+
+  it(`leaves the cards out on a project's page`, () => {
+    const page = html(seedPage(), null, { project: `seed`, navigate })
+    for (const name of CARDS) expect(page).not.toContain(`data-e2e="${name}"`)
+  })
+})
+
 describe(`EngineOverviewScreen of one project`, () => {
   const navigate = () => {}
 
@@ -454,6 +586,33 @@ describe(`EngineOverviewScreen in a browser`, () => {
       `/dashboard/projects/seed`,
     ])
     expect(links(`elsewhere`)).toHaveLength(0)
+    await act(() => render(null, root))
+  })
+
+  it(`opens a project's page from its spend row, without a page load`, async () => {
+    const opened: string[] = []
+    const root = document.createElement(`div`)
+    document.body.append(root)
+    const data = overview({ projects: [`seed`], acrossProjects: ACROSS })
+    await act(() =>
+      render(
+        <FormatContext.Provider value={formats}>
+          <EngineOverviewScreen
+            overview={data}
+            error={null}
+            onRetry={() => {}}
+            links={LINKS}
+            navigate={(href) => opened.push(href)}
+          />
+        </FormatContext.Provider>,
+        root,
+      )
+    )
+    const spend = root.querySelector(`[data-e2e="engine-spend"]`)
+    const link = [...spend!.querySelectorAll(`a`)].find((a) => a.textContent === `seed`)
+    if (!link) throw new Error(`no link to seed's page`)
+    await act(() => link.click())
+    expect(opened).toEqual([`/dashboard/projects/seed`])
     await act(() => render(null, root))
   })
 })

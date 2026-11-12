@@ -3,9 +3,12 @@ import { describe, it } from "@std/testing/bdd"
 import {
   type BannerFacts,
   type BannerRun,
+  categoryName,
+  clip,
   dailyBudget,
   githubHref,
   issueUrl,
+  lessonCategory,
   needsYou,
   OTHER,
   prLink,
@@ -14,6 +17,7 @@ import {
   projectNames,
   projectOf,
   projectOfSlug,
+  stepRun,
   WORKSPACE,
 } from "./+lib.ts"
 
@@ -230,5 +234,31 @@ describe(`links`, () => {
       label: `seed#9`,
     })
     expect(prLink(`https://github.com/other/seed/pull/9`)).toBeNull()
+  })
+})
+
+describe(`across projects`, () => {
+  it(`reads CI wait, ci_wait and ci-wait as one category named "CI wait"`, () => {
+    const categories = [`CI wait`, ` ci_wait `, `ci-wait`, `CI  _wait`].map(lessonCategory)
+    expect(new Set(categories)).toEqual(new Set([`ci-wait`]))
+    expect(categoryName(`ci-wait`)).toBe(`CI wait`)
+  })
+
+  it(`names any other category by its words, capitalised`, () => {
+    expect(categoryName(lessonCategory(`Review_round`))).toBe(`Review round`)
+    // Only the table's own names: `constructor` is a kind like any other.
+    expect(categoryName(`constructor`)).toBe(`Constructor`)
+  })
+
+  it(`clips text past its limit with an ellipsis, and leaves shorter text alone`, () => {
+    expect(clip(`abcdef`, 4)).toBe(`abc…`)
+    expect(clip(`abcd`, 4)).toBe(`abcd`)
+  })
+
+  it(`names a step's run by its issue, the end of its id, or as the session's own`, () => {
+    expect(stepRun(`01900000-0000-7000-8000-000000000310`, `spy4x/seed#301`)).toBe(`run #301`)
+    expect(stepRun(`01900000-0000-7000-8000-000000000310`, null)).toBe(`run 000310`)
+    expect(stepRun(`01900000-0000-7000-8000-000000000310`, `not an issue`)).toBe(`run 000310`)
+    expect(stepRun(null, null)).toBe(`own session`)
   })
 })

@@ -31,6 +31,16 @@ export function duration(seconds: number): string {
   return parts.filter(Boolean).join(`, `)
 }
 
+const shareFormat = new Intl.NumberFormat(`en-US`, { style: `percent`, maximumFractionDigits: 0 })
+
+/** A share of 1 as a whole percent: "25%". */
+export const percent = (share: number): string => shareFormat.format(share)
+
+const countFormat = new Intl.NumberFormat(`en-US`)
+
+/** A count with thousands separators: "12,400". */
+export const count = (value: number): string => countFormat.format(value)
+
 /** "1 item", "3 items". */
 export const plural = (n: number, one: string, many = `${one}s`): string =>
   `${n} ${n === 1 ? one : many}`
@@ -228,4 +238,28 @@ export const TEXT = {
   notFoundTitle: `Project not found`,
   notFoundBody: (name: string) => `No project is called "${name}".`,
   allProjects: `Go to all projects`,
+  spendTitle: `Spend by project, 7 days`,
+  spendLabel: `Spend by project, last 7 days`,
+  projectColumn: `Project`,
+  costColumn: `Cost`,
+  sessionsColumn: `Sessions`,
+  noneThisWeek: `None in the last 7 days.`,
+  timeLostTitle: `Time lost, 7 days`,
+  timeLostLabel: `Time lost in the last 7 days`,
+  whatColumn: `What`,
+  timeColumn: `Time`,
+  tokensColumn: `Tokens`,
+  slowStepsTitle: `Slowest steps, 7 days`,
+  slowStepsLabel: `Slowest steps in the last 7 days`,
+  stepColumn: `Step`,
+  resultColumn: `Result`,
+  stepFailed: `Failed`,
+  stepOk: `OK`,
+  stepNote: (project: string, run: string) => `${project} · ${run}`,
+  outcomesTitle: `Run outcomes, 7 days`,
+  outcomesLabel: `How the runs of the last 7 days ended`,
+  outcomeColumn: `Outcome`,
+  runsColumn: `Runs`,
+  shareColumn: `Share`,
+  noOutcomes: `No run ended in the last 7 days.`,
 } as const
