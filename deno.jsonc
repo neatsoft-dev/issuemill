@@ -40,6 +40,7 @@
     "./libs/server/engine-pushes",
     "./libs/server/engine-report",
     "./libs/server/engine-asks",
+    "./libs/server/engine-lessons",
     "./libs/server/engine-waiting",
     "./libs/server/notes",
     "./libs/server/tags",
@@ -196,6 +197,14 @@
     "engine:report": {
       "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N -R -W --allow-run=gh,gitleaks ./infra/scripts/engine-report.ts",
       "description": "Prints the new engine's daily report of the window, read only from the mirror tables; --since <duration> (24h), --ntfy pushes it only once pushes are live (docs/engine-report.md)"
+    },
+    "engine:lesson": {
+      "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N=$DB_HOST:$DB_PORT ./infra/scripts/engine-lesson.ts",
+      "description": "Records or closes a lesson of the new engine: --kind <k> [--minutes n] [--tokens n] <detail>, --close <id> <reason>, close --kind <k> --reason <text> (docs/engine-lessons.md)"
+    },
+    "engine:retro": {
+      "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N=$DB_HOST:$DB_PORT -R ./infra/scripts/engine-retro.ts",
+      "description": "Runs the new engine's daily retro in shadow mode: expires lessons and prints the retro's brief, starting no run and sending nothing (docs/engine-lessons.md)"
     },
     "engine:compare": {
       "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N=$DB_HOST:$DB_PORT -R=$ENGINE_SQLITE_PATH ./infra/scripts/engine-compare.ts",
@@ -450,6 +459,7 @@
     "@server/engine-pushes/": "./libs/server/engine-pushes/",
     "@server/engine-report/": "./libs/server/engine-report/",
     "@server/engine-asks/": "./libs/server/engine-asks/",
+    "@server/engine-lessons/": "./libs/server/engine-lessons/",
     "@server/engine-waiting/": "./libs/server/engine-waiting/",
     "@server/notes/": "./libs/server/notes/",
     "@server/tags/": "./libs/server/tags/",

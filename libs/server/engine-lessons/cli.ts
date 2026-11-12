@@ -1,0 +1,128 @@
+/**
+ * `deno task engine:lesson`, the old `agent-run lesson` (docs/engine-lessons.md):
+ *
+ * - `--kind <k> [--minutes n] [--tokens n] <detail...>` adds a lesson;
+ * - `--close <id> <reason...>` closes one;
+ * - `close --kind <k> --reason <text>` closes every open lesson of a kind.
+ *
+ * Every check and refusal text is the old command's. Prints nothing itself; the entry script prints
+ * the outcome as one JSON line.
+ *
+ * @module
+ */
+import type postgres from "postgres"
+import { type } from "arktype"
+import type { EnvReader } from "@spy4x/platform/server/process"
+import { addLesson, closeKind, closeLesson } from "./lessons.ts"
+
+/** What the command needs. */
+export interface LessonCliDeps {
+  sql: postgres.Sql
+  env: EnvReader
+  now(): Date
+}
+
+/** A command's outcome: its exit code and the one JSON value it prints. */
+export interface LessonCliOutcome {
+  code: number
+  body: { success: true; output: string } | { success: false; error: string }
+}
+
+/** What the arguments ask for, or why they are refused. */
+export type LessonAction =
+  | {
+    add: { kind: string; minutes: number | null; tokens: number | null; detail: string }
+  }
+  | { close: { id: string; reason: string } }
+  | { closeKind: { kind: string; reason: string } }
+  | { refused: string }
+
+/** Flags that take a value; each keeps its last value. */
+const FLAGS = new Set([`kind`, `minutes`, `tokens`, `close`, `reason`])
+
+/** A run id `ENGINE_RUN_ID` may hold, or a lesson id `--close` names. */
+const Uuid = type(`string.uuid`)
+
+const refused = (reason: string): LessonAction => ({ refused: `refused: ${reason}` })
+
+/**
+ * Splits and checks the arguments, as the old `lesson` and `closeKind` did, in their order. A flag
+ * takes the next argument unless that starts with `--`. The words left over are the detail or the
+ * reason; `close --reason Filed #9` leaves `#9` behind `close`, and it belongs to the reason.
+ */
+export function lessonAction(args: readonly string[]): LessonAction {
+  const flags = new Map<string, string>()
+  const words: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    if (!arg.startsWith(`--`)) {
+      words.push(arg)
+      continue
+    }
+    const name = arg.slice(2)
+    if (!FLAGS.has(name)) return refused(`unknown flag ${arg.slice(0, 40)}`)
+    const value = args[i + 1]
+    if (value === undefined || value.startsWith(`--`)) return refused(`${arg} needs a value`)
+    flags.set(name, value)
+    i++
+  }
+  const text = words.join(` `).trim()
+  const [first, ...more] = text.split(` `)
+  if (first === `close` && flags.has(`reason`)) {
+    const kind = flags.get(`kind`) ?? ``
+    const reason = [flags.get(`reason`), ...more].join(` `).trim()
+    if (!kind || !reason) return refused(`lesson close needs --kind and --reason`)
+    return { closeKind: { kind, reason } }
+  }
+  if (first === `close`) return refused(`lesson close needs --kind <kind> --reason <text>`)
+  if (!text) return refused(`a lesson needs a detail or a reason`)
+  const close = flags.get(`close`)
+  if (close !== undefined) return { close: { id: close, reason: text } }
+  const kind = flags.get(`kind`) ?? ``
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(kind)) return refused(`--kind must be a short slug`)
+  const number = (name: string) => flags.has(name) ? Number(flags.get(name)) : null
+  const minutes = number(`minutes`)
+  const tokens = number(`tokens`)
+  // A token count past the largest safe integer would not survive the database's integer column.
+  const bad = (n: number | null, max: number) => n !== null && !(n >= 0 && n <= max)
+  if (bad(minutes, Number.MAX_VALUE) || bad(tokens, Number.MAX_SAFE_INTEGER)) {
+    return refused(`--minutes and --tokens must be numbers of 0 or more`)
+  }
+  return {
+    add: { kind, minutes, tokens: tokens === null ? null : Math.round(tokens), detail: text },
+  }
+}
+
+/**
+ * Runs the action the arguments ask for. Inside a run (`ENGINE_RUN_ID` holds a run id) a new
+ * lesson names the run. A refusal answers exit code 2 and writes nothing, as the old command's.
+ */
+export async function main(
+  args: readonly string[],
+  deps: LessonCliDeps,
+): Promise<LessonCliOutcome> {
+  const ok = (output: string): LessonCliOutcome => ({ code: 0, body: { success: true, output } })
+  const refuse = (error: string): LessonCliOutcome => ({ code: 2, body: { success: false, error } })
+  const action = lessonAction(args)
+  if (`refused` in action) return refuse(action.refused)
+  if (`closeKind` in action) {
+    const { kind, reason } = action.closeKind
+    const closed = await closeKind(deps.sql, kind, reason)
+    if (closed === 0) return refuse(`refused: no open lesson of kind ${kind}`)
+    return ok(`closed ${closed} ${kind} lessons`)
+  }
+  if (`close` in action) {
+    const { id, reason } = action.close
+    const valid = !(Uuid(id) instanceof type.errors)
+    if (!valid || !await closeLesson(deps.sql, id, reason)) {
+      return refuse(`refused: no open lesson ${id.slice(0, 40)}`)
+    }
+    return ok(`closed ${id}`)
+  }
+  const runId = Uuid(deps.env.get(`ENGINE_RUN_ID`) ?? ``)
+  const id = await addLesson(deps.sql, deps.now(), {
+    ...action.add,
+    runId: runId instanceof type.errors ? null : runId,
+  })
+  return ok(id)
+}

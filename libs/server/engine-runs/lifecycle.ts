@@ -7,12 +7,14 @@
  * @module
  */
 import type postgres from "postgres"
+import { type } from "arktype"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import type { EnvReader } from "@spy4x/platform/server/process"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import type { PushOutcome } from "@server/engine-pushes/push.ts"
 import type { Pusher } from "@server/engine-pushes/send.ts"
 import { answerLink } from "@server/engine-asks/ask.ts"
+import { DENIALS_MAX, recordDenials } from "@server/engine-lessons/lessons.ts"
 import { recordRunAsks } from "./asks.ts"
 import { claudeArgs, wrapUpText } from "./claude-args.ts"
 import { finalStatus } from "./final-status.ts"
@@ -232,12 +234,20 @@ function serviceResult(env: EnvReader): string | null {
   return value && /^[a-z-]{1,32}$/.test(value) ? value : null
 }
 
+const Denied = type(`string[]`)
+
+/** The `denied` lesson details the run's result event kept (`toOutcome`), or none. */
+function deniedOf(run: Run): string[] {
+  const denied = Denied(run.result?.denied)
+  return denied instanceof type.errors ? [] : denied.slice(0, DENIALS_MAX)
+}
+
 /**
  * The unit's `ExecStopPost`: reads the last events, then records the status, the cost (the CLI's,
  * or the estimate when no result came) and the end time. The call that closes the run then sends
  * its pushes (the cost alert when it was not sent yet, and what its answer asks for) and records
- * the asks its answer holds, with one push per new decision. A second call changes and sends
- * nothing.
+ * the asks its answer holds, with one push per new decision, and one `denied` lesson per command
+ * the run was refused. A second call changes and sends nothing.
  */
 export async function finish(deps: EngineDeps, id: string): Promise<Outcome> {
   const paths = runFiles(deps.runsDir, id)
@@ -256,6 +266,7 @@ export async function finish(deps: EngineDeps, id: string): Promise<Outcome> {
   const pushes: PushOutcome[] = []
   const asks: string[] = []
   let askError: string | null = null
+  let lessonError: string | null = null
   if (await closeRun(deps.sql, id, status, deps.now(), cost)) {
     await addEvent(
       deps.sql,
@@ -283,6 +294,14 @@ export async function finish(deps: EngineDeps, id: string): Promise<Outcome> {
       askError = `the run's asks were not recorded: ${(error as Error).message}`.slice(0, 300)
       await addEvent(deps.sql, id, RunEventKind.Error, askError, deps.now())
     }
+    try {
+      await recordDenials(deps.sql, id, deniedOf(ended), deps.now())
+    } catch (error) {
+      // As with the asks: the run stays closed, and the event says what failed.
+      lessonError = `the run's denied lessons were not recorded: ${(error as Error).message}`
+        .slice(0, 300)
+      await addEvent(deps.sql, id, RunEventKind.Error, lessonError, deps.now())
+    }
   }
   await deps.files.remove(paths.stopFlag).catch(() => {})
   const closed = STATUS_NAMES[(await getRun(deps.sql, id))!.status]
@@ -292,6 +311,7 @@ export async function finish(deps: EngineDeps, id: string): Promise<Outcome> {
     ...(pushes.length > 0 ? { pushes } : {}),
     ...(asks.length > 0 ? { asks } : {}),
     ...(askError ? { askError } : {}),
+    ...(lessonError ? { lessonError } : {}),
   })
 }
 

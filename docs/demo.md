@@ -123,6 +123,8 @@ updates the demo in the same PR:
   rest and seeded with nothing: only the engine on the homelab sends them.
 - **The engine's asks** (`asks`, [engine-asks.md](engine-asks.md)) are wiped like the rest and
   seeded with nothing: only an ended run and `engine:ask` on the homelab add them.
+- **The engine's lessons** (`lessons`, [engine-lessons.md](engine-lessons.md)) are wiped like the
+  rest and seeded with nothing: only an ended run and `engine:lesson` on the homelab add them.
 - **The engine's waiting list** (`waiting`, `waiting_checks`, [engine-waiting.md](engine-waiting.md))
   is wiped like the rest and seeded with nothing: only the tick on the homelab reads GitHub into it.
 - **Data exports** need no change: the wipe empties `data_exports`, the seed writes none (a ready

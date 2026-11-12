@@ -1,0 +1,112 @@
+# Engine lessons and the retro
+
+How the new engine records what a run or the owner learned about the flow, and how its daily retro
+reads those lessons, as the old engine's `agent-run lesson` and `agent-run retro` do
+([spy4x/ringmaster#183](https://github.com/spy4x/ringmaster/issues/183)). Lessons go to the
+engine's own `lessons` table; the mirrored `engine_lessons` stays the old engine's.
+
+Until the handover ([spy4x/ringmaster#60](https://github.com/spy4x/ringmaster/issues/60)), the
+retro runs in shadow mode: it expires lessons and prints its brief, and it starts no run, sends no
+push and writes nothing to GitHub. The shadow tick starts nothing either, so no lead brief is built
+at run time yet; the handover wires both briefs to their starts.
+
+**You need:** this instance's Postgres with its migrations applied, and for the retro the mirror
+running ([engine-mirror.md](engine-mirror.md)), since its pause rule reads the mirror's
+`engine_meta`.
+
+## engine:lesson
+
+```sh
+deno task engine:lesson --kind slow-ci --minutes 25 --tokens 4000 "CI took 25 minutes"
+deno task engine:lesson --close <lesson id> "Fixed in spy4x/seed#40"
+deno task engine:lesson close --kind slow-ci --reason "Filed spy4x/seed#41"
+```
+
+| Form                                                  | What it does                              |
+| ----------------------------------------------------- | ----------------------------------------- |
+| `--kind <k> [--minutes n] [--tokens n] <detail...>`   | Adds a lesson; prints its id              |
+| `--close <id> <reason...>`                            | Closes one open lesson                    |
+| `close --kind <k> --reason <text>`                    | Closes every open lesson of the kind      |
+
+The checks are the old command's:
+
+- The kind is a short slug: lowercase letters, digits and dashes, not starting with a dash.
+- `--minutes` and `--tokens` are numbers of 0 or more; tokens are rounded. Tokens above
+  9007199254740991 are refused too, because the column could not hold them.
+- A lesson needs a detail, and `--close` a reason: the words that are not flags.
+- In `close --kind k --reason Filed #9`, the words after `close` belong to the reason.
+- A flag keeps its last value. Unlike the old command, an unknown flag, or a flag with no value,
+  is refused.
+
+Inside a run (`ENGINE_RUN_ID` names a run of this engine) a new lesson records its run; any other
+value records none. It prints one JSON line, `{ "success": true, "output": "<id>" }`, or
+`"closed <id>"`, or `"closed <n> <kind> lessons"`. A refusal (a bad argument, no open lesson with
+that id, no open lesson of that kind) exits with 2, says `refused: <why>` under `error`, and writes
+nothing.
+
+## Denied commands
+
+When `finish` closes a run ([engine-runs.md](engine-runs.md)), each distinct command in its result
+event's `permission_denials` becomes one open lesson of kind `denied`: the tool's name and the
+first 120 characters of the command, on one line. Nothing else of the tool's input is kept,
+because it can hold a secret; the engine drops it while it reads the result event, so it never
+reaches the database. A run adds at most 100 such lessons, and a second `finish` adds none. When
+they cannot be stored, the run still closes: `lessonError` and an error event say why.
+
+## What a brief shows
+
+Open lessons are grouped by kind: most minutes first, then the most open, then the kind. Each line
+reads:
+
+```text
+- slow-ci: 2 open, 25 min, 4000 tokens, newest 2026-11-13. Newest: "CI took 25 minutes"; "x"
+```
+
+Minutes and tokens are left out when they are 0, and the date is the newest lesson's, in UTC.
+The two newest details are quoted: on one line, at most 300 characters, so a detail cannot pass for
+a line of the brief. `None yet.` stands for no open lesson.
+
+A lead run's brief (`leadBrief`) carries the top 5 kinds under `## Open lessons`, after the tick
+template and `## Your issue`. The retro's brief carries every kind. Both are the old engine's
+briefs, byte for byte.
+
+## engine:retro
+
+```sh
+ENGINE_BRIEFS_DIR=/home/spy4x/sync/code/ringmaster/src deno task engine:retro
+```
+
+The daily retro, in this order:
+
+1. It closes, with reason `expired`, every open lesson of a kind that has no lesson, open or
+   closed, from the last 7 days.
+2. It stops when the old engine is paused (`engine_meta` key `paused`), unless the pause starts
+   with `two tick runs failed in a row`: the retro runs to fix that. The day's budget never stops
+   it.
+3. It builds the brief: `agent-retro-brief.md` from `ENGINE_BRIEFS_DIR`, then
+   `## Open lessons by kind` and `## Commands`. Before the handover the brief's places name what is
+   true now: `{{database}}` is a placeholder that says a retro run cannot read the new engine's
+   database yet, `{{state}}` is the engine's runs folder (`ENGINE_RUNS_DIR`), and the commands line
+   says `agent-run` is not wired yet and names `deno task engine:lesson`.
+
+It prints `Expired <n> lessons.`, then either `retro: paused: <reason>` or the shadow line and the
+whole brief, so the journal keeps it. `ENGINE_BRIEFS_DIR` is required, an absolute path; without
+it the retro exits with 1 before it expires anything, on a paused day too. Without the template,
+or when Postgres fails, it exits with 1 as well. It takes no arguments.
+
+The task may reach only Postgres and read files. It may not write files or run any program, and its
+code holds no pusher, so a shadow retro can send no push and write nothing to GitHub. A daily unit
+runs it at 00:05: [install it](homelab.md#the-daily-retro).
+
+## The table
+
+`lessons` (`2026_12_16_0013_engine_lessons.sql`) has the columns of the mirrored
+`engine_lessons`: the run, the time, the kind, the minutes, the tokens, the detail, the status and
+why it was closed. The status is `open` or `closed`, and the table refuses any other. A lesson's run
+is cleared when the run is deleted. Ids are UUID version 7.
+
+## Next
+
+- [Engine runs](engine-runs.md): the `finish` that records a run's denied commands.
+- [Engine report](engine-report.md): the daily report, whose lesson kinds still come from the
+  mirror.

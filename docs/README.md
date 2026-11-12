@@ -36,6 +36,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   mode until the handover, and `engine:report`.
 - [Engine asks](engine-asks.md): what waits on the owner, from an ended run's answer and
   `engine:ask`, and the push a new decision sends.
+- [Engine lessons](engine-lessons.md): lessons from `engine:lesson` and a run's denied commands,
+  the briefs that show them, and the daily retro in shadow mode.
 - [Engine waiting](engine-waiting.md): what waits on the owner on GitHub, read by the tick every
   10 minutes and mirrored into the asks.
 - [Deploy an update](deploy-updates.md): every deploy after the first, and rolling back.

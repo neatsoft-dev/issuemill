@@ -1,0 +1,403 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import postgres from "postgres"
+import { buildPostgresOptions } from "@spy4x/server/db/postgres"
+import { requireDbConnection } from "@spy4x/server/db/testing"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { leadBrief } from "@server/engine-lessons/brief.ts"
+import { main as lessonCli } from "@server/engine-lessons/cli.ts"
+import {
+  BRIEF_LESSON_KINDS,
+  expireLessons,
+  lessonKinds,
+  recordDenials,
+} from "@server/engine-lessons/lessons.ts"
+import { FAILURE_PAUSE, main as retroCli, SHADOW_LINE } from "@server/engine-lessons/retro.ts"
+import { readPaused } from "@server/engine-queue/mirror.ts"
+import { type EngineDeps, finish, start } from "@server/engine-runs/lifecycle.ts"
+import { Mode, runFiles } from "@server/engine-runs/run.ts"
+import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
+import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
+import { resultLine } from "@server/engine-runs/testing/sample.ts"
+import { applyMigrations } from "./migrations.ts"
+
+/**
+ * The engine's lessons and its shadow retro (docs/engine-lessons.md) on a real Postgres with the
+ * mirror's tables, the runs, pushes and lessons migrations applied. Needs `DB_HOST`, `DB_USER`,
+ * `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md); it fails when they are missing rather than
+ * skipping.
+ */
+
+const MIGRATIONS = [
+  `2026_12_16_0004_engine_tables.sql`,
+  `2026_12_16_0006_engine_runs.sql`,
+  `2026_12_16_0009_engine_pushes.sql`,
+  `2026_12_16_0013_engine_lessons.sql`,
+]
+const T0 = new Date(`2026-11-13T03:00:00.000Z`)
+const DAY = 86_400_000
+const RUNS_DIR = `/state/runs`
+const TEMPLATE = `# Retro\n\nRead {{database}}; logs in {{state}}.\n`
+
+async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
+  const settings = buildPostgresOptions(requireDbConnection())
+  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
+  const schema = `engine_lessons_test_${uuidV7().replaceAll(`-`, ``)}`
+  const sql = postgres({
+    ...settings,
+    max: 4,
+    connection: { options: `-c search_path=${schema}` },
+    onnotice: () => {},
+  })
+  try {
+    await admin`CREATE SCHEMA ${admin(schema)}`
+    await applyMigrations(sql, MIGRATIONS)
+    await body(sql)
+  } finally {
+    await sql.end({ timeout: 5 })
+    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
+    await admin.end({ timeout: 5 })
+  }
+}
+
+/** `engine:lesson` with `args` at `now`, inside run `runId` when given. */
+function lesson(sql: postgres.Sql, args: string[], now = T0, runId?: string) {
+  return lessonCli(args, {
+    sql,
+    env: { get: (name) => name === `ENGINE_RUN_ID` ? runId : undefined },
+    now: () => now,
+  })
+}
+
+/** The new lesson's id from a successful `engine:lesson`. */
+async function added(sql: postgres.Sql, args: string[], now = T0, runId?: string) {
+  const outcome = await lesson(sql, args, now, runId)
+  if (!outcome.body.success) throw new Error(outcome.body.error)
+  return outcome.body.output
+}
+
+const rows = (sql: postgres.Sql) =>
+  sql`SELECT id, run_id, kind, minutes, tokens, detail, status, closed_reason FROM lessons
+    ORDER BY id`
+
+/** The engine over fakes; it never runs claude and its pusher fails the test. */
+function engine(sql: postgres.Sql, files = fakeFiles()): EngineDeps {
+  return {
+    sql,
+    runner: fakeRunner(),
+    files,
+    exec: () => Promise.reject(new Error(`no claude in these tests`)),
+    now: () => T0,
+    sleep: () => Promise.resolve(),
+    env: { get: (name) => name === `SERVICE_RESULT` ? `success` : undefined },
+    runsDir: RUNS_DIR,
+    self: [`/usr/bin/deno`, `run`, `engine-run.ts`],
+    engineEnv: {},
+    push: () => Promise.reject(new Error(`no push in these tests`)),
+  }
+}
+
+/** Starts a run whose result event refuses `denials`; `finish` has not run yet. */
+async function runWithDenials(
+  sql: postgres.Sql,
+  denials: unknown[],
+  files = fakeFiles(),
+): Promise<{ id: string; deps: EngineDeps }> {
+  const deps = engine(sql, files)
+  const outcome = await start(deps, {
+    name: `sample`,
+    mode: Mode.Read,
+    model: `haiku`,
+    effort: `low`,
+    cwd: `/work`,
+    deadlineSec: 300,
+    budgetMicros: 500_000,
+    maxTurns: 3,
+    allow: [],
+    brief: `brief`,
+  })
+  if (!outcome.body.success) throw new Error(outcome.body.error)
+  const id = (outcome.body.output as { id: string }).id
+  files.append(
+    runFiles(RUNS_DIR, id).events,
+    `${resultLine({ permission_denials: denials })}\n`,
+  )
+  return { id, deps }
+}
+
+Deno.test(`a lesson recorded with engine:lesson shows in a lead brief's open lessons`, async () => {
+  await withSchema(async (sql) => {
+    const outcome = await lesson(sql, [
+      `--kind`,
+      `slow-ci`,
+      `--minutes`,
+      `12.6`,
+      `--tokens`,
+      `4000.4`,
+      `CI`,
+      `took`,
+      `13 minutes\nfor "one" test`,
+    ])
+    expect(outcome.code).toBe(0)
+    const brief = leadBrief(
+      `# Tick`,
+      {
+        issue: `spy4x/seed#1`,
+        title: `T`,
+        source: `milestone:M`,
+        reason: null,
+        handoff: null,
+        staleClaim: false,
+      },
+      await lessonKinds(sql, BRIEF_LESSON_KINDS),
+    )
+    expect(brief.split(`\n\n## Open lessons\n\n`)[1]).toBe(
+      `- slow-ci: 1 open, 13 min, 4000 tokens, newest 2026-11-13. Newest: "CI took 13 minutes for \\"one\\" test"`,
+    )
+  })
+})
+
+Deno.test(`a lesson has a v7 id, its rounded tokens and the run it was recorded in`, async () => {
+  await withSchema(async (sql) => {
+    const run = await runWithDenials(sql, [])
+    const inRun = await added(
+      sql,
+      [`--kind`, `k`, `--tokens`, `2.5`, `a`],
+      T0,
+      run.id.toUpperCase(),
+    )
+    const unknownRun = await added(sql, [`--kind`, `k`, `b`], T0, uuidV7())
+    const notUuid = await added(sql, [`--kind`, `k`, `c`], T0, `not-a-uuid`)
+    expect(inRun[14]).toBe(`7`)
+    const byId = new Map((await rows(sql)).map((row) => [row.id, row]))
+    expect(byId.get(inRun)).toMatchObject({ run_id: run.id, tokens: `3`, minutes: null })
+    expect(byId.get(unknownRun)!.run_id).toBeNull()
+    expect(byId.get(notUuid)!.run_id).toBeNull()
+  })
+})
+
+Deno.test(`engine:lesson closes one lesson, then refuses it again and an id that is no UUID`, async () => {
+  await withSchema(async (sql) => {
+    const id = await added(sql, [`--kind`, `k`, `a`])
+    expect(await lesson(sql, [`--close`, id, `Filed`, `#9`])).toEqual({
+      code: 0,
+      body: { success: true, output: `closed ${id}` },
+    })
+    expect((await rows(sql))[0]).toMatchObject({ status: `closed`, closed_reason: `Filed #9` })
+    expect(await lesson(sql, [`--close`, id, `again`])).toEqual({
+      code: 2,
+      body: { success: false, error: `refused: no open lesson ${id}` },
+    })
+    expect(await lesson(sql, [`--close`, `n`.repeat(100), `x`])).toEqual({
+      code: 2,
+      body: { success: false, error: `refused: no open lesson ${`n`.repeat(40)}` },
+    })
+    expect((await rows(sql))[0].closed_reason).toBe(`Filed #9`)
+  })
+})
+
+Deno.test(`engine:lesson close --kind closes every open lesson of the kind only`, async () => {
+  await withSchema(async (sql) => {
+    await added(sql, [`--kind`, `k`, `a`])
+    await added(sql, [`--kind`, `k`, `b`])
+    const other = await added(sql, [`--kind`, `other`, `c`])
+    expect(await lesson(sql, [`close`, `--kind`, `k`, `--reason`, `Filed`, `#9`])).toEqual({
+      code: 0,
+      body: { success: true, output: `closed 2 k lessons` },
+    })
+    const all = await rows(sql)
+    expect(all.filter((row) => row.status === `closed`).map((row) => row.closed_reason)).toEqual([
+      `Filed #9`,
+      `Filed #9`,
+    ])
+    expect(all.find((row) => row.id === other)!.status).toBe(`open`)
+    expect(await lesson(sql, [`close`, `--kind`, `k`, `--reason`, `again`])).toEqual({
+      code: 2,
+      body: { success: false, error: `refused: no open lesson of kind k` },
+    })
+  })
+})
+
+Deno.test(`the open kinds come by minutes, then count, then kind, with the newest two details`, async () => {
+  await withSchema(async (sql) => {
+    const at = (minutes: number) => new Date(T0.getTime() + minutes * 60_000)
+    await added(sql, [`--kind`, `b`, `--minutes`, `5`, `b old`], at(0))
+    await added(sql, [`--kind`, `b`, `--minutes`, `5`, `b mid`], at(1))
+    await added(sql, [`--kind`, `b`, `b new`], at(2))
+    await added(sql, [`--kind`, `a`, `--minutes`, `20`, `a one`], at(0))
+    await added(sql, [`--kind`, `c`, `--minutes`, `10`, `c one`], at(0))
+    await added(sql, [`--kind`, `c`, `c two`], at(0))
+    for (const kind of [`f`, `e`, `d`]) await added(sql, [`--kind`, kind, kind], at(0))
+    // A second f: with no minutes, the count puts f before d and e, and inside the cut of 5.
+    await added(sql, [`--kind`, `f`, `f again`], at(0))
+    const closed = await added(sql, [`--kind`, `a`, `--minutes`, `99`, `closed`], at(5))
+    await lesson(sql, [`--close`, closed, `done`])
+    const all = await lessonKinds(sql, null)
+    expect(all.map((kind) => [kind.kind, kind.open, kind.minutes])).toEqual([
+      [`a`, 1, 20],
+      [`b`, 3, 10],
+      [`c`, 2, 10],
+      [`f`, 2, 0],
+      [`d`, 1, 0],
+      [`e`, 1, 0],
+    ])
+    expect(all[1].details).toEqual([`b new`, `b mid`])
+    // Two lessons at the same time: the later id is the newer.
+    expect(all[2].details).toEqual([`c two`, `c one`])
+    expect(all[0].newest).toBe(`2026-11-13`)
+    expect((await lessonKinds(sql, BRIEF_LESSON_KINDS)).map((kind) => kind.kind)).toEqual([
+      `a`,
+      `b`,
+      `c`,
+      `f`,
+      `d`,
+    ])
+  })
+})
+
+Deno.test(`the expiry closes the open lessons of kinds with no lesson for 7 days`, async () => {
+  await withSchema(async (sql) => {
+    const old = new Date(T0.getTime() - 8 * DAY)
+    await added(sql, [`--kind`, `stale`, `a`], old)
+    await added(sql, [`--kind`, `stale`, `b`], new Date(T0.getTime() - 7 * DAY - 1))
+    await added(sql, [`--kind`, `fresh`, `old one`], old)
+    await added(sql, [`--kind`, `fresh`, `new one`], new Date(T0.getTime() - DAY))
+    await added(sql, [`--kind`, `edge`, `exactly 7 days`], new Date(T0.getTime() - 7 * DAY))
+    // A closed lesson of the last 7 days keeps its kind's old open lessons.
+    await added(sql, [`--kind`, `kept`, `old`], old)
+    const recent = await added(sql, [`--kind`, `kept`, `recent`], new Date(T0.getTime() - DAY))
+    await lesson(sql, [`--close`, recent, `fixed`])
+    expect(await expireLessons(sql, T0)).toBe(2)
+    const all = await rows(sql)
+    const status = (detail: string) => all.find((row) => row.detail === detail)
+    expect(status(`a`)).toMatchObject({ status: `closed`, closed_reason: `expired` })
+    expect(status(`b`)).toMatchObject({ status: `closed`, closed_reason: `expired` })
+    for (const detail of [`old one`, `new one`, `exactly 7 days`, `old`]) {
+      expect(status(detail)!.status).toBe(`open`)
+    }
+    expect(status(`recent`)!.closed_reason).toBe(`fixed`)
+    expect(await expireLessons(sql, T0)).toBe(0)
+  })
+})
+
+Deno.test(`a lesson status other than open or closed is refused by the table`, async () => {
+  await withSchema(async (sql) => {
+    const id = await added(sql, [`--kind`, `k`, `a`])
+    await expect(sql`UPDATE lessons SET status = 'gone' WHERE id = ${id}`).rejects.toThrow(
+      `lessons_status_check`,
+    )
+  })
+})
+
+Deno.test(`finish records one denied lesson per refused command, and a rerun adds none`, async () => {
+  await withSchema(async (sql) => {
+    const files = fakeFiles()
+    const { id, deps } = await runWithDenials(sql, [
+      { tool_name: `Bash`, tool_input: { command: `git push --force` } },
+      { tool_name: `Bash`, tool_input: { command: `git  push --force` } },
+      { tool_name: `Bash`, tool_input: { command: `cat ~/.ssh/id_ed25519`, extra: `SECRET` } },
+    ], files)
+    const outcome = await finish(deps, id)
+    expect(outcome.body.success).toBe(true)
+    const denied = await sql`SELECT run_id, kind, detail, status FROM lessons ORDER BY detail`
+    expect(denied).toEqual([
+      { run_id: id, kind: `denied`, detail: `Bash: cat ~/.ssh/id_ed25519`, status: `open` },
+      { run_id: id, kind: `denied`, detail: `Bash: git push --force`, status: `open` },
+    ])
+    expect(JSON.stringify(denied)).not.toContain(`SECRET`)
+    await finish(deps, id)
+    expect(await recordDenials(sql, id, [`Bash: git push --force`], T0)).toBe(0)
+    expect((await sql`SELECT COUNT(*)::int AS n FROM lessons`)[0].n).toBe(2)
+  })
+})
+
+Deno.test(`finish still closes a run whose denied lessons cannot be stored, and says why`, async () => {
+  await withSchema(async (sql) => {
+    const { id, deps } = await runWithDenials(sql, [
+      { tool_name: `Bash`, tool_input: { command: `git push --force` } },
+    ])
+    await sql`DROP TABLE lessons`
+    const outcome = await finish(deps, id)
+    if (!outcome.body.success) throw new Error(outcome.body.error)
+    const output = outcome.body.output as { status: string; lessonError?: string }
+    expect(output.status).not.toBe(`running`)
+    expect(output.lessonError).toContain(`the run's denied lessons were not recorded`)
+    const errors = await sql`SELECT detail FROM run_events WHERE run_id = ${id} AND kind = 2`
+    expect(errors.map((row) => row.detail)).toContain(output.lessonError)
+  })
+})
+
+/** Fails the test when the retro runs a program or makes a request; answers the restore. */
+function forbidOutside(): () => void {
+  const fetch = globalThis.fetch
+  const command = Deno.Command
+  globalThis.fetch = () => {
+    throw new Error(`the retro made a request`)
+  }
+  Object.defineProperty(Deno, `Command`, {
+    configurable: true,
+    value: class {
+      constructor() {
+        throw new Error(`the retro ran a program`)
+      }
+    },
+  })
+  return () => {
+    globalThis.fetch = fetch
+    Object.defineProperty(Deno, `Command`, { configurable: true, value: command })
+  }
+}
+
+/** The shadow retro on `sql`, wired as `engine:retro` wires it, with the template in memory. */
+function retro(sql: postgres.Sql) {
+  return retroCli([], {
+    env: { get: (name) => name === `ENGINE_BRIEFS_DIR` ? `/old/src` : undefined },
+    expire: () => expireLessons(sql, T0),
+    paused: () => readPaused(sql),
+    kinds: () => lessonKinds(sql, null),
+    readText: (path) => Promise.resolve(path === `/old/src/agent-retro-brief.md` ? TEMPLATE : null),
+    state: RUNS_DIR,
+  })
+}
+
+Deno.test(`the shadow retro writes its brief and sends no push and no GitHub write`, async () => {
+  await withSchema(async (sql) => {
+    await added(sql, [`--kind`, `stale`, `gone`], new Date(T0.getTime() - 8 * DAY))
+    for (const kind of [`a`, `b`, `c`, `d`, `e`, `f`]) await added(sql, [`--kind`, kind, kind])
+    const restore = forbidOutside()
+    let outcome
+    try {
+      outcome = await retro(sql)
+    } finally {
+      restore()
+    }
+    expect(outcome.code).toBe(0)
+    expect(outcome.text.startsWith(`Expired 1 lessons.\n${SHADOW_LINE}\n\n# Retro`)).toBe(true)
+    expect(outcome.text).toContain(`logs in ${RUNS_DIR}.`)
+    const lines = outcome.text.split(`## Open lessons by kind\n\n`)[1].split(`\n\n`)[0]
+    expect(lines.split(`\n`).map((line) => line.split(`:`)[0])).toEqual([
+      `- a`,
+      `- b`,
+      `- c`,
+      `- d`,
+      `- e`,
+      `- f`,
+    ])
+    expect((await sql`SELECT COUNT(*)::int AS n FROM pushes`)[0].n).toBe(0)
+  })
+})
+
+Deno.test(`a pause in the mirror stops the retro after the expiry, unless two ticks failed`, async () => {
+  await withSchema(async (sql) => {
+    await added(sql, [`--kind`, `stale`, `gone`], new Date(T0.getTime() - 8 * DAY))
+    await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', 'paused by hand')`
+    expect(await retro(sql)).toEqual({
+      code: 0,
+      text: `Expired 1 lessons.\nretro: paused: paused by hand`,
+    })
+    await sql`UPDATE engine_meta SET value = ${`${FAILURE_PAUSE}: runs x, y`}`
+    expect((await retro(sql)).text).toContain(SHADOW_LINE)
+    await sql`UPDATE engine_meta SET value = ''`
+    expect((await retro(sql)).text).toContain(SHADOW_LINE)
+  })
+})

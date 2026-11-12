@@ -2298,3 +2298,20 @@ CREATE TABLE waiting_checks (
     checked_at TIMESTAMPTZ(3) NOT NULL,
     error TEXT
 );
+
+-- The new engine's lessons (docs/engine-lessons.md): what a run or the owner learned about the
+-- flow, the retro's input.
+CREATE TABLE lessons (
+    id UUID PRIMARY KEY,
+    run_id UUID REFERENCES runs (id) ON DELETE SET NULL,
+    at TIMESTAMPTZ(3) NOT NULL,
+    kind TEXT NOT NULL,
+    minutes FLOAT8,
+    tokens INT8,
+    detail TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open',
+    closed_reason TEXT,
+    CONSTRAINT lessons_status_check CHECK (status IN ('open', 'closed'))
+);
+
+CREATE INDEX lessons_by_kind ON lessons (kind, status, at);

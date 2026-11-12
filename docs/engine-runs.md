@@ -20,7 +20,8 @@ someone types `start`: there is no queue, no timer and no lead run on an issue y
 3. When the unit ends for any reason, systemd runs `engine:run finish <id>` (`ExecStopPost`). It
    reads the last events and records the status, the cost, the turns, the structured answer and
    the end time, then sends the pushes the answer asks for ([engine pushes](engine-pushes.md))
-   and records its asks ([engine asks](engine-asks.md)). A second `finish` changes and sends
+   and records its asks ([engine asks](engine-asks.md)) and one lesson per command it was refused
+   ([engine lessons](engine-lessons.md#denied-commands)). A second `finish` changes and sends
    nothing.
 
 The run id is a UUID version 7 and is also `claude`'s `--session-id`. Money is in micros (one

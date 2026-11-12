@@ -150,6 +150,13 @@ export function planInputOf(value: string): PlanInput | null {
   return input instanceof type.errors ? null : input
 }
 
+/** Why the old engine is paused (`engine_meta` key `paused`), or `null`, as the tick reads it. */
+export async function readPaused(sql: postgres.Sql): Promise<string | null> {
+  const rows = await sql<{ value: string }[]>`
+    SELECT value FROM engine_meta WHERE key = 'paused'`
+  return rows[0]?.value || null
+}
+
 /**
  * What the old engine's runs that started on `now`'s engine day (the homelab's day) have spent, in
  * millionths of a dollar: the old `todayMicros`.

@@ -1,0 +1,11 @@
+# Runs the new engine's shadow retro at 00:05 local time, as the old engine's agent-retro.timer.
+# Persistent=true runs a retro missed while the machine was off as soon as it is back.
+[Unit]
+Description=Ringmaster (next): the new engine's daily retro at 00:05
+
+[Timer]
+OnCalendar=*-*-* 00:05
+Persistent=true
+
+[Install]
+WantedBy=timers.target
