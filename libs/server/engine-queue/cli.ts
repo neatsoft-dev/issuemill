@@ -14,7 +14,7 @@ export interface Outcome {
 }
 
 /** The decision kinds by name, as the output prints them. */
-const KINDS: Record<DecisionKind, string> = {
+export const KINDS: Record<DecisionKind, string> = {
   [DecisionKind.WouldStart]: `would_start`,
   [DecisionKind.Skipped]: `skipped`,
   [DecisionKind.Waiting]: `waiting`,

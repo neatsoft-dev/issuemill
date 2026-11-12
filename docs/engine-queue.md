@@ -3,8 +3,9 @@
 The new engine's queue and its tick, in shadow mode
 ([spy4x/ringmaster#55](https://github.com/spy4x/ringmaster/issues/55)). Each tick works out what
 the old engine's tick would start now and records it as decision rows. It starts nothing: no
-`claude`, no unit, no run. Comparing its decisions with what the old engine did is
-spy4x/ringmaster#175; the handover that lets it start runs is spy4x/ringmaster#60.
+`claude`, no unit, no run. `engine:shadow-report` compares its decisions with what the old engine
+did ([below](#compare-with-the-old-engine)); the handover that lets it start runs is
+spy4x/ringmaster#60.
 
 **You need:** this instance's Postgres with its migrations applied, the mirror filling the
 `engine_*` tables ([engine-mirror.md](engine-mirror.md)), and `gh` signed in on the `PATH`.
@@ -109,6 +110,37 @@ Each pass is one shadow tick in the dispatcher's own process, on its Postgres po
 tick's JSON on one line prefixed `dispatcher:`. The task holds `engine:tick`'s permissions, so it
 may run `gh` and nothing else. SIGTERM or SIGINT stops it after the current pass.
 
+## Compare with the old engine
+
+```sh
+deno task engine:shadow-report --day 2026-11-12             # one JSON line
+deno task engine:shadow-report --day 2026-11-12 --markdown  # a report to post on GitHub
+```
+
+It reads Postgres only, in one read-only snapshot, and runs no program. The day is UTC, from
+00:00 to 24:00. It exits with 0, 1 when the read fails, or 2 for a missing, impossible or extra
+argument, which reads nothing.
+
+- **The window** runs from the day's first tick decision to its last, and the report prints it.
+  The old engine's starts outside it are counted per project, never called differences. A day
+  with no tick decision answers an empty report that says so.
+- **The new engine's choices:** the issues with a `would_start` or `would_continue` row in the
+  window, once each, with the first such row's time, rank and reason.
+- **The old engine's choices:** the issues of its lead runs (`engine_runs` named `tick`) started in
+  the window, with the first start and the number of starts.
+- **Both** holds an issue both chose in the window, whatever the order. An old start up to 10
+  minutes before the new engine's first choice of the issue counts too, even before the window,
+  since the mirror copies every 5 minutes. **Only new** and **only old** hold the rest.
+
+Each issue carries two reasons. The new engine's is its choice; for an issue only the old engine
+started, its latest row on the issue at or before that start (its kind, rank, reason and
+`waits_on`), else a `stopped` row of the tick before the start that holds every project or this
+one, else `no decision row`; with the time of that row. The old engine's is its `engine_queue`
+entry as it stands now (source, rank, status) or `not in the old queue`, plus `after a parked run`
+when its run of the issue before was parked. For an issue only the new engine chose, it also says
+whether the old engine was already running the issue then, the usual reason. The mirrored start
+events are cut to 300 characters and hold no reason, so the report does not read them.
+
 ## Tables
 
 | Table            | What it holds                                                                      |
@@ -126,8 +158,10 @@ A project set to `shadow = false` still starts nothing: its items get `stopped` 
 `libs/server/engine-queue/`: `mirror.ts` reads the inputs, `stops.ts` the stops, `github.ts` the
 `gh` port, `plan.ts` and `build.ts` the queue, `refs.ts` the blockers in issue text, `stale.ts`
 the stale claims, `room.ts` the lead slots, `parked.ts` the continuations, `planners.ts` the
-planning runs, `tick.ts` the pass, `store.ts` the tables, `cli.ts` the command and `dispatcher.ts`
-when a pass runs. The tick takes no runner; `engine:tick` and `engine:dispatch` may run `gh` and
-nothing else (`--allow-run=gh`). Tests: the unit tests beside the code, and
-`tests/integration/engine-queue.integration.test.ts` and
-`tests/integration/engine-dispatcher.integration.test.ts` on Postgres.
+planning runs, `tick.ts` the pass, `store.ts` the tables, `cli.ts` the command, `dispatcher.ts`
+when a pass runs, and `shadow-report.ts` with `shadow-report-cli.ts` the comparison and its
+command. The tick takes no runner; `engine:tick` and `engine:dispatch` may run `gh` and nothing
+else (`--allow-run=gh`), and `engine:shadow-report` runs nothing. Tests: the unit tests beside the
+code, and `tests/integration/engine-queue.integration.test.ts`,
+`tests/integration/engine-dispatcher.integration.test.ts` and
+`tests/integration/engine-shadow-report.integration.test.ts` on Postgres.
