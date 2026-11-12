@@ -1,0 +1,309 @@
+/**
+ * The daily report's text (docs/engine-report.md), ported from the old engine's `digestText` in
+ * `src/agent-run.ts`: the same facts give the same text, byte for byte. Pure: no I/O.
+ *
+ * @module
+ */
+
+/** Run statuses that count as a failed attempt, as in the old engine. */
+export const FAILED = [`failed`, `timeout`, `budget`, `turns`]
+
+/** The longest run text one line quotes. */
+export const QUOTE_MAX = 300
+
+/** What the report reads of a run's structured answer; a missing field is `null`. */
+export interface RunAnswer {
+  summary: string | null
+  prs: string[]
+  goodNews: string | null
+  needsOwner: string | null
+  injection: string | null
+}
+
+/** One run of the window. */
+export interface ReportRun {
+  id: string
+  name: string
+  issue: string | null
+  status: string
+  /** What the run was doing last, while it runs. */
+  activity: string | null
+  /** API-price estimate in millionths of a dollar. */
+  costMicros: number | null
+  /** `null` when the run left no answer, or one the report cannot read. */
+  answer: RunAnswer | null
+}
+
+/** A done queue issue, with its relations from `engine_issue_links`. */
+export interface DoneItem {
+  issue: string
+  title: string
+  /** The PRs its last run reported. */
+  prs: string[]
+  /** The split issue this one is a later step of (its `step_of` link), or `null`. */
+  stepOf: string | null
+  /** The later steps whose `step_of` link names this issue, the split's first step. */
+  steps: string[]
+  /** The queue issues, except dropped ones, that are blocked by this one. */
+  dependents: string[]
+}
+
+/** A blocked queue issue and why, in its run's words. */
+export interface BlockedItem {
+  issue: string
+  reason: string | null
+  runId: string | null
+}
+
+/** A waiting queue issue: why, what it waits on, and the PRs its last run reported. */
+export interface WaitingItem extends BlockedItem {
+  waitsOn: string[]
+  prs: string[]
+}
+
+/** One kind of open lesson: how many, their total cost, and the newest one's text and run. */
+export interface LessonKind {
+  kind: string
+  open: number
+  minutes: number
+  tokens: number
+  detail: string
+  runId: string | null
+}
+
+/** One slow tool call. */
+export interface SlowStep {
+  tool: string
+  summary: string
+  sec: number
+}
+
+/** An open `p1-tooling` issue. */
+export interface Obstacle {
+  issue: string
+  title: string
+}
+
+/** What the report says, read from the mirror tables and `gh`. */
+export interface Digest {
+  since: Date
+  runs: ReportRun[]
+  /** Each run's notes of the window, oldest first, by run id. */
+  notes: Map<string, string[]>
+  done: DoneItem[]
+  blocked: BlockedItem[]
+  waiting: WaitingItem[]
+  lessons: LessonKind[]
+  slow: SlowStep[]
+  /** Open `p1-tooling` issues in every `spy4x/*` repository; `null` when gh could not list them. */
+  obstacles: Obstacle[] | null
+  todayMicros: number
+  /** The daily budget in dollars. */
+  budgetUsd: number
+  paused: string | null
+  /** The ticks of the window that the load hold stopped, oldest first. */
+  loadHolds: { load: number; cpus: number }[]
+}
+
+/** `$12.34` from millionths of a dollar; `$?` for an unknown cost. */
+export function dollars(micros: number | null): string {
+  return micros === null ? `$?` : `$${(micros / 1e6).toFixed(2)}`
+}
+
+/**
+ * Text a run (or any agent) wrote, marked as its words and not the report's: on one line, cut to
+ * {@link QUOTE_MAX} characters, in quotes, after the run id when there is one. A newline or quote
+ * in it cannot start a fake line.
+ */
+export function quoted(id: string | null, text: string): string {
+  const line = text.replace(/\s+/g, ` `).trim()
+  const short = line.length > QUOTE_MAX ? `${line.slice(0, QUOTE_MAX - 1)}…` : line
+  return id ? `run ${id} wrote ${JSON.stringify(short)}` : JSON.stringify(short)
+}
+
+/** A GitHub PR address as `owner/repo#n`; anything else quoted (see {@link quoted}). */
+function prRef(url: string): string {
+  const match = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/.exec(url)
+  return match ? `${match[1]}#${match[2]}` : quoted(null, url)
+}
+
+/** The goal metric, named and scaled as on the dashboard: merged issues per $100 spent. */
+export function goalText(span: string, merged: number, micros: number): string {
+  const value = merged === 0 || micros <= 0 ? `–` : (merged / (micros / 1e6) * 100).toFixed(1)
+  return `Merged issues per $100, ${span}: ${value} (${merged} merged for ${dollars(micros)})`
+}
+
+/**
+ * How a done issue counts: a feature when no queue issue waits on it (so a split's last step is a
+ * feature and a step), a split step when it has a `step_of` link either way, and a dependency
+ * when something waits on it and it is no split step.
+ */
+export function doneKind(item: DoneItem): { feature: boolean; step: boolean; dependency: boolean } {
+  const step = item.stepOf !== null || item.steps.length > 0
+  return {
+    feature: item.dependents.length === 0,
+    step,
+    dependency: !step && !!item.dependents.length,
+  }
+}
+
+/** A lesson kind's count and cost, as `3 open, 40 min, 5000 tokens`. */
+function lessonCost(kind: LessonKind): string {
+  return [
+    `${kind.open} open`,
+    kind.minutes ? `${kind.minutes} min` : null,
+    kind.tokens ? `${kind.tokens} tokens` : null,
+  ].filter(Boolean).join(`, `)
+}
+
+/** The achievements: done issues with their relation and PRs, then the runs' good news. */
+function achievements(d: Digest): string[] {
+  const out = [`Achievements`]
+  for (const item of d.done) {
+    const tag = item.stepOf
+      ? ` (step of ${item.stepOf})`
+      : item.steps.length > 0
+      ? ` (split into ${item.steps.join(`, `)})`
+      : item.dependents.length > 0
+      ? ` (dependency of ${item.dependents.join(`, `)})`
+      : ``
+    out.push(`- ${item.issue} ${item.title}${tag}`, ...item.prs.map((pr) => `  ${pr}`))
+  }
+  const good = d.runs.flatMap((run) =>
+    run.answer?.goodNews ? [`- ${quoted(run.id, run.answer.goodNews)}`] : []
+  )
+  out.push(...good)
+  if (d.done.length === 0 && good.length === 0) out.push(`- none`)
+  return out
+}
+
+/** Spend against the budget, the goal metric, and how the done issues count. */
+function spend(d: Digest): string[] {
+  const windowMicros = d.runs.reduce((sum, run) => sum + (run.costMicros ?? 0), 0)
+  const out = [
+    `Spend: ${dollars(d.todayMicros)} today of $${d.budgetUsd}, ${
+      dollars(windowMicros)
+    } in the window, at API prices.`,
+    goalText(`this window`, d.done.length, windowMicros),
+  ]
+  if (d.done.length > 0) {
+    const kinds = d.done.map(doneKind)
+    const count = (key: keyof ReturnType<typeof doneKind>) => kinds.filter((k) => k[key]).length
+    out.push(
+      `Done: ${d.done.length} issues: ${count(`feature`)} features, ${count(`step`)} split steps, ${
+        count(`dependency`)
+      } dependencies`,
+    )
+  }
+  return out
+}
+
+/** Failed runs and blocked issues; empty when there are none. */
+function failures(d: Digest): string[] {
+  const failed = d.runs.filter((run) => FAILED.includes(run.status))
+  if (failed.length === 0 && d.blocked.length === 0) return []
+  const out = [``, `Failures`]
+  for (const run of failed) {
+    const what = [run.name, run.issue, run.status].filter(Boolean).join(` `)
+    out.push(`- ${what}: ${run.answer?.summary ? quoted(run.id, run.answer.summary) : run.id}`)
+  }
+  for (const item of d.blocked) {
+    out.push(
+      `- blocked ${item.issue}: ${item.reason ? quoted(item.runId, item.reason) : `no reason`}`,
+    )
+  }
+  return out
+}
+
+/** Waiting issues with their PRs and what they wait on; empty when there are none. */
+function waiting(d: Digest): string[] {
+  if (d.waiting.length === 0) return []
+  const out = [``, `Waiting`]
+  for (const item of d.waiting) {
+    const parts = [
+      item.prs.length > 0
+        ? `${item.prs.length > 1 ? `PRs` : `PR`} ${item.prs.map(prRef).join(`, `)}`
+        : null,
+      item.waitsOn.length > 0 ? `waits on ${item.waitsOn.join(`, `)}` : null,
+    ].filter(Boolean)
+    const what = parts.length > 0 ? ` (${parts.join(`; `)})` : ``
+    const reason = item.reason ? quoted(item.runId, item.reason) : `no reason`
+    out.push(`- ${item.issue}${what}: ${reason}`)
+  }
+  return out
+}
+
+/** The open `p1-tooling` issues, or that they could not be read; empty when there are none. */
+function obstacles(d: Digest): string[] {
+  if (d.obstacles === null) {
+    return [``, `Obstacles`, `- the open p1-tooling issues could not be read`]
+  }
+  if (d.obstacles.length === 0) return []
+  return [``, `Obstacles`, ...d.obstacles.map((o) => `- ${o.issue} ${quoted(null, o.title)}`)]
+}
+
+/** Load holds, lesson kinds and slow steps; empty when there are none. */
+function bottlenecks(d: Digest): string[] {
+  if (d.lessons.length === 0 && d.slow.length === 0 && d.loadHolds.length === 0) return []
+  const out = [``, `Bottlenecks`]
+  const last = d.loadHolds.at(-1)
+  if (last) {
+    const at = `the last at load ${last.load} over ${last.cpus} CPUs`
+    out.push(`- load hold: ${d.loadHolds.length} tick(s) started no lead, ${at}`)
+  }
+  for (const lesson of d.lessons) {
+    out.push(`- ${lesson.kind} (${lessonCost(lesson)}): ${quoted(lesson.runId, lesson.detail)}`)
+  }
+  for (const step of d.slow) {
+    out.push(
+      `- slow ${step.tool} ${step.sec}s${step.summary ? `: ${quoted(null, step.summary)}` : ``}`,
+    )
+  }
+  return out
+}
+
+/** Each run of the window with its cost, answer, PRs, notes, asks and current activity. */
+function runs(d: Digest): string[] {
+  if (d.runs.length === 0) return []
+  const out = [``, `Runs`]
+  for (const run of d.runs) {
+    out.push(
+      `- ${
+        [run.name, `(${run.status})`, run.issue, dollars(run.costMicros)].filter(Boolean).join(` `)
+      }`,
+    )
+    const said = (label: string, text: string | null | undefined) => {
+      if (text) out.push(`  ${label}${quoted(run.id, text)}`)
+    }
+    said(``, run.answer?.summary)
+    for (const pr of run.answer?.prs ?? []) out.push(`  PR: ${pr}`)
+    for (const note of d.notes.get(run.id) ?? []) said(`Note: `, note)
+    said(`Needs you: `, run.answer?.needsOwner)
+    said(`Injection reported: `, run.answer?.injection)
+    if (run.status === `running`) said(`Now: `, run.activity)
+  }
+  return out
+}
+
+/**
+ * The report: achievements first, then spend against the daily budget and the goal metric,
+ * failures, waiting items with what they wait on, open `p1-tooling` obstacles, bottlenecks,
+ * whether the loop is paused, and each run of the window with its notes. What a run wrote is
+ * quoted with its id (see {@link quoted}).
+ */
+export function digestText(d: Digest): string {
+  return [
+    `Since ${d.since.toISOString()}:`,
+    ``,
+    ...achievements(d),
+    ``,
+    ...spend(d),
+    ...failures(d),
+    ...waiting(d),
+    ...obstacles(d),
+    ...bottlenecks(d),
+    ``,
+    d.paused ? `The loop is paused: ${quoted(null, d.paused)}` : `The loop is running.`,
+    ...runs(d),
+  ].join(`\n`)
+}

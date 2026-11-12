@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
-import { accountValues, pushTarget } from "./settings.ts"
+import { accountValues, pushesLive, pushTarget } from "./settings.ts"
 import { ACCOUNTS, envOf } from "./testing/fake-ntfy.ts"
 
 Deno.test(`only the three ntfy lines of the account tokens file are read, unquoted`, () => {
@@ -68,4 +68,12 @@ Deno.test(`a refusal never repeats a setting's value`, () => {
     `NTFY_URL=https://n.example.com\nNTFY_TOPIC=real\nNTFY_TOKEN=tk secret with spaces`,
   )
   expect(result).toEqual({ ok: false, reason: `the account tokens file lacks a valid NTFY_TOKEN` })
+})
+
+Deno.test(`pushes are live only when ENGINE_PUSHES_LIVE is true`, () => {
+  expect(pushesLive(envOf({ ENGINE_PUSHES_LIVE: `true` }))).toBe(true)
+  expect(pushesLive(envOf({ ENGINE_PUSHES_LIVE: ` true ` }))).toBe(true)
+  for (const value of [undefined, ``, `false`, `TRUE`, `1`, `yes`]) {
+    expect(pushesLive(envOf({ ENGINE_PUSHES_LIVE: value }))).toBe(false)
+  }
 })

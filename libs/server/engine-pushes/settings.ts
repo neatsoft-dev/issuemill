@@ -76,7 +76,7 @@ export function pushTarget(env: EnvReader, accounts: string | null): TargetResul
   if (account instanceof type.errors) {
     return refuse(`the account tokens file lacks a valid ${keysOf(account)}`)
   }
-  const live = engine.ENGINE_PUSHES_LIVE === `true`
+  const live = pushesLive(env)
   // Compared without case, so a topic that differs only in case is refused too.
   if (!live && topic.toLowerCase() === account.NTFY_TOPIC.toLowerCase()) {
     return refuse(
@@ -92,6 +92,14 @@ export function pushTarget(env: EnvReader, accounts: string | null): TargetResul
       live,
     },
   }
+}
+
+/**
+ * Whether the handover made pushes live (`ENGINE_PUSHES_LIVE=true`). Anything else, unset or
+ * invalid, is the shadow mode before the handover.
+ */
+export function pushesLive(env: EnvReader): boolean {
+  return env.get(`ENGINE_PUSHES_LIVE`)?.trim() === `true`
 }
 
 const refuse = (reason: string): TargetResult => ({ ok: false, reason })

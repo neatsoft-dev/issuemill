@@ -32,6 +32,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   what the old engine would start without starting anything.
 - [Engine pushes](engine-pushes.md): the new engine's ntfy pushes, its test topic until the
   handover, and `engine:push`.
+- [Engine report](engine-report.md): the daily report from the mirror's tables, printed in shadow
+  mode until the handover, and `engine:report`.
 - [Engine asks](engine-asks.md): what waits on the owner, from an ended run's answer and
   `engine:ask`, and the push a new decision sends.
 - [Engine waiting](engine-waiting.md): what waits on the owner on GitHub, read by the tick every

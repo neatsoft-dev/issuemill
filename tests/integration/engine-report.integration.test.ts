@@ -1,0 +1,323 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import postgres from "postgres"
+import { buildPostgresOptions } from "@spy4x/server/db/postgres"
+import { requireDbConnection } from "@spy4x/server/db/testing"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { fitPush } from "@server/engine-pushes/fit.ts"
+import { NTFY_MAX_BYTES, PushKind } from "@server/engine-pushes/push.ts"
+import { pusher } from "@server/engine-pushes/send.ts"
+import {
+  ACCOUNTS,
+  envOf,
+  type FakeNtfy,
+  fakeNtfy,
+} from "@server/engine-pushes/testing/fake-ntfy.ts"
+import { DIGEST_TITLE, main, SHADOW_SKIP } from "@server/engine-report/cli.ts"
+import type { Obstacle, ReportRun } from "@server/engine-report/digest.ts"
+import { readDigest } from "@server/engine-report/read.ts"
+import { EARLY_MICROS, FULL, IDS, NOW, OLD_PRS, RUNS } from "@server/engine-report/testing/facts.ts"
+import { FULL_TEXT, QUIET_TEXT } from "@server/engine-report/testing/golden.ts"
+import { applyMigrations } from "./migrations.ts"
+
+/**
+ * The daily report (docs/engine-report.md) read from a real Postgres holding the mirror's tables:
+ * the facts of `facts.ts` written as mirror rows give the old engine's text in `golden.ts`. Needs
+ * `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md); it fails when they
+ * are missing rather than skipping.
+ */
+
+const MIGRATIONS = [
+  `2026_12_16_0004_engine_tables.sql`,
+  `2026_12_16_0005_engine_transcripts.sql`,
+  `2026_12_16_0006_engine_runs.sql`,
+  `2026_12_16_0009_engine_pushes.sql`,
+  `2026_12_16_0012_digest_push_kind.sql`,
+]
+const at = (iso: string) => new Date(`2026-11-${iso}:00.000Z`)
+
+async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
+  const settings = buildPostgresOptions(requireDbConnection())
+  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
+  const schema = `engine_report_test_${uuidV7().replaceAll(`-`, ``)}`
+  const sql = postgres({
+    ...settings,
+    max: 2,
+    connection: { options: `-c search_path=${schema}` },
+    onnotice: () => {},
+  })
+  try {
+    await admin`CREATE SCHEMA ${admin(schema)}`
+    await applyMigrations(sql, MIGRATIONS)
+    await body(sql)
+  } finally {
+    await sql.end({ timeout: 5 })
+    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
+    await admin.end({ timeout: 5 })
+  }
+}
+
+/** A run's `result` column as the old engine writes it, from the fixture's answer. */
+const resultOf = (run: ReportRun) =>
+  run.answer && {
+    summary: run.answer.summary,
+    prs: run.answer.prs,
+    good_news: run.answer.goodNews,
+    needs_owner: run.answer.needsOwner,
+    injection: run.answer.injection,
+  }
+
+interface RunRow {
+  id: string
+  name: string
+  issue: string | null
+  status: string
+  activity: string | null
+  costMicros: number | null
+  result: unknown
+  start: Date
+  end: Date | null
+}
+
+async function insertRun(sql: postgres.Sql, run: RunRow) {
+  await sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, issue, deadline_sec,
+      budget_micros, max_turns, allow, started_at, ended_at, status, activity, cost_micros, result)
+    VALUES (${run.id}, ${run.name}, 3, 'opus', 'medium', '/home/me/sync/code', ${run.issue}, 600,
+      1000000, 10, '[]', ${run.start}, ${run.end}, ${run.status}, ${run.activity},
+      ${run.costMicros}, ${
+    run.result === null ? null : sql.json(run.result as postgres.JSONValue)
+  })`
+}
+
+/** When each fixture run started and ended: in the order `RUNS` lists them. */
+const TIMES: Record<string, [string, string | null]> = {
+  [IDS.running]: [`11T07:00`, null],
+  [IDS.merged]: [`11T20:00`, `11T21:30`],
+  [IDS.failed]: [`11T22:00`, `11T23:00`],
+  [IDS.timedOut]: [`11T23:30`, `11T23:59`],
+  [IDS.parked]: [`12T00:30`, `12T01:00`],
+  [IDS.retro]: [`12T01:30`, `12T01:45`],
+}
+
+async function queue(
+  sql: postgres.Sql,
+  issue: string,
+  status: string,
+  updated: string,
+  over: { title?: string; reason?: string; runId?: string; waitsOn?: unknown } = {},
+) {
+  await sql`INSERT INTO engine_queue (issue, title, source, rank, status, reason, run_id,
+      planned_at, updated_at, waits_on)
+    VALUES (${issue}, ${over.title ?? `t`}, 'backlog', 1, ${status}, ${over.reason ?? null},
+      ${over.runId ?? null}, ${at(`10T00:00`)}, ${at(updated)},
+      ${over.waitsOn === undefined ? null : sql.json(over.waitsOn as postgres.JSONValue)})`
+}
+
+/** Every fact of `FULL` but the obstacles as mirror rows, with rows the window leaves out. */
+async function insertFull(sql: postgres.Sql) {
+  for (const run of RUNS) {
+    const [start, end] = TIMES[run.id]
+    // The timed-out run's result has another shape: it reads as no answer, as the fixture has.
+    const result = run.id === IDS.timedOut ? { summary: 5 } : resultOf(run)
+    await insertRun(sql, { ...run, result, start: at(start), end: end ? at(end) : null })
+  }
+  const done = { name: `lead`, issue: null, status: `done`, activity: null }
+  await insertRun(sql, {
+    ...done,
+    id: IDS.early,
+    costMicros: EARLY_MICROS,
+    result: null,
+    start: at(`11T18:30`),
+    end: at(`11T19:00`),
+  })
+  await insertRun(sql, {
+    ...done,
+    id: IDS.old,
+    costMicros: 9_000_000,
+    result: { prs: OLD_PRS },
+    start: at(`10T01:00`),
+    end: at(`10T02:00`),
+  })
+
+  const event = (rowid: number, runId: string, time: string, kind: string, detail: string) =>
+    sql`INSERT INTO engine_events (source_rowid, run_id, at, kind, detail)
+      VALUES (${rowid}, ${runId}, ${at(time)}, ${kind}, ${detail})`
+  await event(1, IDS.merged, `11T21:40`, `note`, `Rebased on main`)
+  await event(2, IDS.merged, `11T21:50`, `note`, `Waiting on CI\nagain`)
+  await event(3, IDS.failed, `11T22:30`, `note`, `Gave up`)
+  await event(4, IDS.merged, `11T20:30`, `note`, `Before the window`)
+  await event(5, IDS.merged, `11T22:00`, `continued`, `Not a note`)
+
+  await queue(sql, `spy4x/financy#9`, `done`, `11T20:00`, { title: `Before the window` })
+  await queue(sql, `spy4x/financy#10`, `done`, `11T22:00`, {
+    title: `Budget screen`,
+    runId: IDS.merged,
+  })
+  await queue(sql, `spy4x/financy#20`, `done`, `11T22:10`, { title: `Split: import CSV` })
+  await queue(sql, `spy4x/financy#21`, `done`, `11T22:20`, { title: `Import CSV: parse` })
+  await queue(sql, `spy4x/seed#3`, `done`, `11T22:30`, { title: `Plain feature`, runId: IDS.retro })
+  await queue(sql, `spy4x/financy#12`, `queued`, `11T22:00`)
+  await queue(sql, `spy4x/financy#13`, `dropped`, `11T22:00`)
+  await queue(sql, `spy4x/financy#19`, `blocked`, `11T20:00`, { reason: `Before the window` })
+  await queue(sql, `spy4x/financy#11`, `blocked`, `11T23:00`, {
+    reason: `Needs a decision:\nwhich chart lib?`,
+    runId: IDS.failed,
+  })
+  await queue(sql, `spy4x/financy#14`, `blocked`, `11T23:10`)
+  await queue(sql, `spy4x/seed#5`, `waiting`, `12T01:00`, {
+    reason: `Waits for review`,
+    runId: IDS.parked,
+    waitsOn: [],
+  })
+  await queue(sql, `spy4x/financy#15`, `waiting`, `12T01:10`, {
+    reason: `Needs #16 first`,
+    runId: IDS.old,
+    waitsOn: [`spy4x/financy#16`, `spy4x/seed#2`],
+  })
+  // A `waits_on` of another shape reads as waiting on nothing.
+  await queue(sql, `spy4x/financy#17`, `waiting`, `12T01:20`, { waitsOn: { x: 1 } })
+
+  const link = (from: string, to: string, kind: string) =>
+    sql`INSERT INTO engine_issue_links (from_issue, to_issue, kind, open, seen_at)
+      VALUES (${from}, ${to}, ${kind}, TRUE, ${at(`11T00:00`)})`
+  await link(`spy4x/financy#12`, `spy4x/financy#10`, `blocked_by`)
+  await link(`spy4x/financy#13`, `spy4x/financy#10`, `blocked_by`)
+  await link(`spy4x/financy#22`, `spy4x/financy#20`, `step_of`)
+  await link(`spy4x/financy#21`, `spy4x/financy#20`, `step_of`)
+
+  const lesson = (
+    kind: string,
+    time: string,
+    detail: string,
+    over: { minutes?: number; tokens?: number; runId?: string; status?: string; id?: string } = {},
+  ) =>
+    sql`INSERT INTO engine_lessons (id, run_id, at, kind, minutes, tokens, detail, status)
+      VALUES (${over.id ?? uuidV7()}, ${over.runId ?? null}, ${at(time)}, ${kind},
+        ${over.minutes ?? null}, ${over.tokens ?? null}, ${detail}, ${over.status ?? `open`})`
+  await lesson(`ci-wait`, `10T01:00`, `older`)
+  await lesson(`ci-wait`, `10T02:00`, `older`)
+  await lesson(`ci-wait`, `12T00:00`, `Waited on CI\nfor 20 min`, {
+    minutes: 40,
+    tokens: 5000,
+    runId: IDS.failed,
+  })
+  await lesson(`ci-wait`, `12T02:00`, `closed`, { minutes: 100, status: `closed` })
+  await lesson(`stall`, `11T23:00`, `Stalled 25 min`, { minutes: 25.4, runId: IDS.parked })
+  await lesson(`flaky`, `11T23:00`, `e2e flaked`, { minutes: 10, tokens: 1200 })
+  for (let i = 0; i < 2; i++) await lesson(`slow-gh`, `10T00:00`, `older`)
+  // Two at the same time: the larger id is the newer.
+  await lesson(`slow-gh`, `11T00:00`, `older`, { id: `0199a000-0000-7000-8000-0000000000a1` })
+  await lesson(`slow-gh`, `11T00:00`, `gh took 30 s`, {
+    id: `0199a000-0000-7000-8000-0000000000a2`,
+  })
+  await lesson(`denied`, `11T00:00`, `older`)
+  await lesson(`denied`, `11T01:00`, `rm -rf refused`, { minutes: 0 })
+  // Ties on minutes go to the kind with more open lessons, before the name: `alpha` sorts
+  // first but has the fewest, so it is the one cut.
+  await lesson(`alpha`, `11T01:00`, `the sixth kind is left out`)
+
+  await sql`INSERT INTO engine_sessions (id, transcript_session, is_subagent, project)
+    VALUES ('s1', 's1', FALSE, '-home-me-sync-code-financy')`
+  const step = (id: string, name: string, input: unknown, ms: number, time = `11T22:00`) =>
+    sql`INSERT INTO engine_tool_calls (id, session_id, name, input, started_at, duration_ms)
+      VALUES (${id}, 's1', ${name}, ${JSON.stringify(input)}, ${at(time)}, ${ms})`
+  await step(`t1`, `Bash`, { command: `deno task check` }, 299_600)
+  await step(`t2`, `Agent`, {}, 200_000)
+  await step(`t3`, `Read`, { file_path: `/tmp/x` }, 150_000)
+  await step(`t4`, `Grep`, { pattern: `pattern` }, 120_000)
+  await step(`t5`, `WebFetch`, { url: `https://example.com` }, 90_000)
+  await step(`t6`, `Bash`, { command: `the sixth step is left out` }, 60_000)
+  await step(`t7`, `Bash`, { command: `before the window` }, 999_000, `11T20:00`)
+
+  const hold = (rowid: number, time: string, load: number) =>
+    sql`INSERT INTO engine_load_holds (source_rowid, at, load, cpus)
+      VALUES (${rowid}, ${at(time)}, ${load}, 8)`
+  await hold(1, `11T20:00`, 50)
+  await hold(2, `11T22:00`, 9.25)
+  await hold(3, `11T23:00`, 10.5)
+
+  await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', ${FULL.paused!}),
+    ('daily_budget_usd', '200')`
+}
+
+interface World {
+  ntfy: FakeNtfy
+  report: (args: string[]) => ReturnType<typeof main>
+}
+
+/** The command on `sql` with the real push module on a fake ntfy; `env` holds its settings. */
+function world(
+  sql: postgres.Sql,
+  env: Record<string, string | undefined>,
+  obstacles: Obstacle[] | null = null,
+): World {
+  const ntfy = fakeNtfy()
+  const reader = envOf(env)
+  const now = () => NOW
+  const deps = {
+    now,
+    read: (since: Date, until: Date) => readDigest(sql, since, until),
+    obstacles: () => Promise.resolve(obstacles),
+    env: reader,
+    push: pusher({
+      sql,
+      env: reader,
+      now,
+      fetch: ntfy.fetch,
+      sleep: () => Promise.resolve(),
+      readAccounts: () => Promise.resolve(ACCOUNTS),
+      scan: () => Promise.resolve(true),
+    }),
+  }
+  return { ntfy, report: (args) => main(args, deps) }
+}
+
+Deno.test(`the mirror rows of a full day give the old engine's report`, async () => {
+  await withSchema(async (sql) => {
+    await insertFull(sql)
+    const w = world(sql, {}, FULL.obstacles)
+    expect(await w.report([`--since`, `6h`])).toEqual({ code: 0, text: FULL_TEXT })
+  })
+})
+
+Deno.test(`empty mirror tables give the old engine's quiet report`, async () => {
+  await withSchema(async (sql) => {
+    await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', ''), ('daily_budget_usd', '01')`
+    expect(await world(sql, {}).report([`--since`, `6h`])).toEqual({ code: 0, text: QUIET_TEXT })
+  })
+})
+
+Deno.test(`--ntfy before the handover sends no request and records no push`, async () => {
+  await withSchema(async (sql) => {
+    for (const env of [{}, { ENGINE_NTFY_TOPIC: `engine-test`, ENGINE_PUSHES_LIVE: `false` }]) {
+      const w = world(sql, env)
+      expect(await w.report([`--since`, `6h`, `--ntfy`])).toEqual({
+        code: 0,
+        text: `${QUIET_TEXT}\n\n${SHADOW_SKIP}`,
+      })
+      expect(w.ntfy.taken).toEqual([])
+    }
+    expect(await sql`SELECT id FROM pushes`).toHaveLength(0)
+  })
+})
+
+Deno.test(`--ntfy when live sends one digest push and records it`, async () => {
+  await withSchema(async (sql) => {
+    await insertFull(sql)
+    const live = { ENGINE_NTFY_TOPIC: `engine-test`, ENGINE_PUSHES_LIVE: `true` }
+    const w = world(sql, live, FULL.obstacles)
+    const outcome = await w.report([`--since`, `6h`, `--ntfy`])
+    expect(outcome.text).toBe(`${FULL_TEXT}\n\nPush: sent to the live topic.`)
+    const body = fitPush(FULL_TEXT, NTFY_MAX_BYTES, `deno task engine:report --since 6h`)
+    expect(w.ntfy.taken).toEqual([{
+      url: `https://ntfy.example.com/engine-test`,
+      title: DIGEST_TITLE,
+      priority: `3`,
+      body,
+    }])
+    const rows = await sql`SELECT kind, title, run_id, live FROM pushes`
+    expect([...rows]).toEqual([
+      { kind: PushKind.Digest, title: DIGEST_TITLE, run_id: null, live: true },
+    ])
+  })
+})

@@ -1,0 +1,33 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import { answerOf, waitsOnOf } from "./read.ts"
+
+Deno.test(`a run's result is read as its answer, missing fields as none`, () => {
+  expect(answerOf({ summary: `s`, prs: [`p`], good_news: `g`, alert: `ignored` })).toEqual({
+    summary: `s`,
+    prs: [`p`],
+    goodNews: `g`,
+    needsOwner: null,
+    injection: null,
+  })
+  expect(answerOf({ prs: null, needs_owner: `n`, injection: `i` })).toEqual({
+    summary: null,
+    prs: [],
+    goodNews: null,
+    needsOwner: `n`,
+    injection: `i`,
+  })
+})
+
+Deno.test(`no result, or a result of another shape, reads as no answer`, () => {
+  for (const result of [null, undefined, `text`, 3, { summary: 3 }, { prs: [`a`, 1] }]) {
+    expect(answerOf(result)).toBeNull()
+  }
+})
+
+Deno.test(`waits_on reads as a list of strings, anything else as none`, () => {
+  expect(waitsOnOf([`spy4x/seed#1`, `spy4x/seed#2`])).toEqual([`spy4x/seed#1`, `spy4x/seed#2`])
+  for (const value of [null, `spy4x/seed#1`, { a: 1 }, [`a`, 2]]) {
+    expect(waitsOnOf(value)).toEqual([])
+  }
+})

@@ -151,6 +151,17 @@ export function planInputOf(value: string): PlanInput | null {
 }
 
 /**
+ * What the old engine's runs that started on `now`'s engine day (the homelab's day) have spent, in
+ * millionths of a dollar: the old `todayMicros`.
+ */
+export async function spentToday(sql: postgres.Sql, now: Date): Promise<number> {
+  const [{ spent }] = await sql<{ spent: string }[]>`
+    SELECT COALESCE(SUM(cost_micros), 0) AS spent FROM engine_runs
+     WHERE engine_local_day(started_at) = engine_local_day(${now})`
+  return Number(spent)
+}
+
+/**
  * Reads every input inside the tick's transaction, which is `REPEATABLE READ`, so a mirror pass
  * that lands meanwhile is seen whole or not at all. The parked runs are the old `uncontinued`:
  * top-level lead runs, not named `tick`, that ended `parked` with a non-empty handoff, claimed no
@@ -161,9 +172,6 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     SELECT key, value FROM engine_meta WHERE key IN ${tx(KEYS)} OR key LIKE 'planner_order:%'
        OR key LIKE 'planner_input:%'`
   const meta = new Map(metaRows.map((row) => [row.key, row.value]))
-  const [{ spent }] = await tx<{ spent: string }[]>`
-    SELECT COALESCE(SUM(cost_micros), 0) AS spent FROM engine_runs
-     WHERE engine_local_day(started_at) = engine_local_day(${now})`
   const projects = await tx<{ repo: string; leads: number }[]>`
     SELECT p.repo, COALESCE(l.max_leads, 0) AS leads FROM engine_projects p
       LEFT JOIN engine_project_limits l ON l.project = p.name
@@ -198,7 +206,7 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
   return {
     paused: meta.get(`paused`) || null,
     budgetUsd: budgetOf(meta.get(`daily_budget_usd`)),
-    spentMicros: Number(spent),
+    spentMicros: await spentToday(tx, now),
     ceiling: ceilingOf(meta.get(`max_leads`)),
     usage: usageOf(meta.get(`usage_cache`), now),
     focus,

@@ -1,0 +1,53 @@
+/**
+ * `deno task engine:report [--since <duration>] [--ntfy]`: the new engine's daily report from the
+ * mirror tables, read only (docs/engine-report.md). Wires the command to this host: Postgres from
+ * the `DB_*` variables, `gh` for the obstacles, and the push module as `engine:push` has it. Prints
+ * the report and exits with the command's code. It runs no program but `gh` and `gitleaks`.
+ *
+ * @module
+ */
+import { createSqlFromEnv } from "@spy4x/server/db"
+import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/process"
+import { runCommand } from "@spy4x/platform/server/run-command"
+import { main as reportCli } from "../../libs/server/engine-report/cli.ts"
+import { readObstacles } from "../../libs/server/engine-report/obstacles.ts"
+import { readDigest } from "../../libs/server/engine-report/read.ts"
+import { postgresEnv } from "../../apps/api/services/db-direct.ts"
+import { hostPusher } from "./engine-run.ts"
+
+/**
+ * The `engine:report` task's permissions; `tests` in this folder hold the task to them. The network
+ * is whole because the ntfy server is named in the account tokens file, not here.
+ */
+export const PERMISSIONS = [
+  `--no-prompt`,
+  `-E`,
+  `-N`,
+  `-R`,
+  `-W`,
+  `--allow-run=gh,gitleaks`,
+] as const
+
+/** Prints the report for `args` and answers its exit code. */
+export async function main(args: string[]): Promise<number> {
+  const sql = createSqlFromEnv(postgresEnv(processEnv))
+  if (!sql) {
+    console.log(`Missing environment variable: DB_HOST`)
+    return 1
+  }
+  try {
+    const outcome = await reportCli(args, {
+      now: () => new Date(),
+      read: (since, now) => readDigest(sql, since, now),
+      obstacles: () => readObstacles((argv, { signal }) => runCommand(argv, { signal })),
+      env: processEnv,
+      push: hostPusher(sql, processEnv),
+    })
+    console.log(outcome.text)
+    return outcome.code
+  } finally {
+    await sql.end({ timeout: 5 })
+  }
+}
+
+if (import.meta.main) exitProcess(await main(processArgs()))

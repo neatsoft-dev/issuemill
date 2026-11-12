@@ -13,6 +13,8 @@ export enum PushKind {
   Good = 2,
   /** A new decision waits for the owner: priority default. */
   Ask = 3,
+  /** The daily report (docs/engine-report.md): priority default. */
+  Digest = 4,
 }
 
 /** One push to send. */

@@ -1,0 +1,20 @@
+# The new engine's daily report (docs/engine-report.md): reads the last 24 hours from the mirror's
+# engine_ tables of this checkout's Postgres, read only, and the open p1-tooling issues with
+# /usr/bin/gh, signed in as the user. Until the handover (ENGINE_PUSHES_LIVE=true) --ntfy sends
+# nothing: the report only goes to the journal, so the owner never gets two digests. Started by the
+# timer of the same name; install and check it as docs/homelab.md, "The daily report", says.
+[Unit]
+Description=Ringmaster (next): the new engine's daily report
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/apps/ringmaster-next
+# The database credentials and the push settings come from infra/envs/.env, which
+# `deno task engine:report` loads; these win over the file's DB_HOST and DB_PORT, which name the
+# Compose network, not this host.
+Environment=PATH=%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
+Environment=DB_HOST=127.0.0.1 DB_PORT=5442
+ExecStart=%h/.deno/bin/deno task engine:report --since 24h --ntfy
+TimeoutStartSec=5min
+Nice=10

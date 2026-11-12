@@ -217,3 +217,38 @@ journalctl --user -u ringmaster-next-engine-dispatcher.service -n 20 --no-pager
 
 To stop it, `systemctl --user disable --now ringmaster-next-engine-dispatcher.service`. It ends
 after the pass it is in. The old engine is untouched either way.
+
+## The daily report
+
+A systemd user timer writes the new engine's daily report at 09:00 every day
+([engine-report.md](engine-report.md)). It reads the mirror's tables, so install the mirror first,
+and it needs `gh` signed in for this user. Until the handover it pushes nothing: the report goes to
+the journal only. Its units sit next to the mirror's in `infra/systemd/`.
+
+Install or refresh it after a deploy that brings or changes the units. Each command is safe to run
+again:
+
+```sh
+cd /home/spy4x/apps/ringmaster-next
+systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-report.service"
+systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-report.timer"
+systemctl --user daemon-reload
+systemctl --user enable --now ringmaster-next-engine-report.timer
+```
+
+Make one report now and read it:
+
+```sh
+systemctl --user start ringmaster-next-engine-report.service
+journalctl --user -u ringmaster-next-engine-report.service -n 80 --no-pager
+```
+
+Check that the timer is scheduled and the last report succeeded:
+
+```sh
+systemctl --user list-timers ringmaster-next-engine-report.timer
+systemctl --user status ringmaster-next-engine-report.service --no-pager
+```
+
+To stop it, `systemctl --user disable --now ringmaster-next-engine-report.timer`. The old engine's
+report is untouched either way.

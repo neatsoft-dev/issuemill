@@ -38,6 +38,7 @@
     "./libs/server/engine-runs",
     "./libs/server/engine-queue",
     "./libs/server/engine-pushes",
+    "./libs/server/engine-report",
     "./libs/server/engine-asks",
     "./libs/server/engine-waiting",
     "./libs/server/notes",
@@ -191,6 +192,10 @@
     "engine:shadow-report": {
       "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N=$DB_HOST:$DB_PORT ./infra/scripts/engine-shadow-report.ts",
       "description": "Compares one UTC day of the new engine's shadow tick with the old engine's lead starts, per project, read only; --day <yyyy-mm-dd>, --markdown for a GitHub comment (docs/engine-queue.md)"
+    },
+    "engine:report": {
+      "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N -R -W --allow-run=gh,gitleaks ./infra/scripts/engine-report.ts",
+      "description": "Prints the new engine's daily report of the window, read only from the mirror tables; --since <duration> (24h), --ntfy pushes it only once pushes are live (docs/engine-report.md)"
     },
     "engine:compare": {
       "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N=$DB_HOST:$DB_PORT -R=$ENGINE_SQLITE_PATH ./infra/scripts/engine-compare.ts",
@@ -443,6 +448,7 @@
     "@server/engine-runs/": "./libs/server/engine-runs/",
     "@server/engine-queue/": "./libs/server/engine-queue/",
     "@server/engine-pushes/": "./libs/server/engine-pushes/",
+    "@server/engine-report/": "./libs/server/engine-report/",
     "@server/engine-asks/": "./libs/server/engine-asks/",
     "@server/engine-waiting/": "./libs/server/engine-waiting/",
     "@server/notes/": "./libs/server/notes/",

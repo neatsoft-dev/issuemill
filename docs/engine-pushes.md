@@ -85,5 +85,8 @@ push records its run. It prints one JSON line: `{ "success": true, "output": "se
 topic" }`, or the reason it sent nothing with exit code 1. A bad argument exits with 2 and sends
 nothing.
 
+The daily report pushes through the same module as kind digest
+([engine-report.md](engine-report.md#the-push)).
+
 `fitPush` (`libs/server/engine-pushes/fit.ts`) cuts a longer text to a push's size: whole `- `
 items go from the end, and a last line names how many went and the command that shows them all.
