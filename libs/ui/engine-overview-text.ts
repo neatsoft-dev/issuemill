@@ -56,7 +56,7 @@ export function runName(
 }
 
 /** "Run on #12, <when>": the start time tells two runs of one issue apart. */
-export function runNameAt(run: { issue: string | null }, when: string): string {
+export function runNameAt(run: { issue: string | null; mode?: number }, when: string): string {
   return run.issue ? `${runName(run, when)}, ${when}` : runName(run, when)
 }
 

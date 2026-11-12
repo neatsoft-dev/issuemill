@@ -98,6 +98,8 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
   }
 }
 
+const LINKS = { runHref: (id: string) => `/runs/${id}` }
+
 const formats = createFormatters({ locale: `en-GB`, timeZone: `UTC` })
 
 function html(
@@ -107,7 +109,13 @@ function html(
 ): string {
   return renderToString(
     <FormatContext.Provider value={formats}>
-      <EngineOverviewScreen overview={data} error={error} onRetry={() => {}} {...props} />
+      <EngineOverviewScreen
+        overview={data}
+        error={error}
+        onRetry={() => {}}
+        links={LINKS}
+        {...props}
+      />
     </FormatContext.Provider>,
   )
 }
@@ -136,6 +144,7 @@ describe(`EngineOverviewScreen`, () => {
           error={null}
           onRetry={() => {}}
           title={TEXT.adminTitle}
+          links={LINKS}
         />
       </FormatContext.Provider>,
     )
@@ -172,6 +181,12 @@ describe(`EngineOverviewScreen`, () => {
     expect(markup).toContain(`The lead is paused: two failures.`)
     expect(markup).toContain(`Today's budget is spent: $250 of $200.`)
     expect(markup).toContain(`failed and cost $140.`)
+  })
+
+  it(`links each lead run's title to that run's page`, () => {
+    const markup = html(overview())
+    expect(markup).toContain(`data-e2e="engine-run-link"`)
+    expect(markup).toContain(`href="/runs/${RUN_ID}"`)
   })
 
   it(`shows today's spend against the budget`, () => {
@@ -374,7 +389,12 @@ describe(`EngineOverviewScreen in a browser`, () => {
     document.body.append(root)
     await act(() =>
       render(
-        <EngineOverviewScreen overview={null} error="HTTP 500" onRetry={() => retries++} />,
+        <EngineOverviewScreen
+          overview={null}
+          error="HTTP 500"
+          onRetry={() => retries++}
+          links={LINKS}
+        />,
         root,
       )
     )
@@ -408,6 +428,7 @@ describe(`EngineOverviewScreen in a browser`, () => {
             overview={data}
             error={null}
             onRetry={() => {}}
+            links={LINKS}
             navigate={(href) => opened.push(href)}
           />
         </FormatContext.Provider>,

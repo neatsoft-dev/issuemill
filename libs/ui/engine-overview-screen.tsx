@@ -18,6 +18,7 @@ import {
   EngineWaitingCard,
   ProjectName,
   type ProjectPages,
+  type RunLinks,
 } from "./engine-overview-cards.tsx"
 import { KIND_NAMES, queueCounts, runNameAt, TEXT, usd } from "./engine-overview-text.ts"
 import { DASHBOARD_PATH, type Navigate } from "./progressive.tsx"
@@ -38,6 +39,8 @@ export interface EngineOverviewScreenProps {
   onRetry: () => void
   /** The overview's title; the admin app names it apart from its own home. */
   title?: string
+  /** Where each lead run's row leads. */
+  links: RunLinks
   /** The project whose page this is, or `null` for the overview of all projects. */
   project?: string | null
   /** No project of that name has a page. */
@@ -56,8 +59,16 @@ export interface EngineOverviewScreenProps {
  * to it. Read-only: answering an ask happens in the old engine until the handover.
  */
 export function EngineOverviewScreen(
-  { overview, error, onRetry, title = TEXT.title, project = null, notFound = false, navigate }:
-    EngineOverviewScreenProps,
+  {
+    overview,
+    error,
+    onRetry,
+    title = TEXT.title,
+    links,
+    project = null,
+    notFound = false,
+    navigate,
+  }: EngineOverviewScreenProps,
 ): JSX.Element {
   const back = project === null ? undefined : { href: DASHBOARD_PATH, label: TEXT.title }
   if (project !== null && notFound) {
@@ -100,13 +111,17 @@ export function EngineOverviewScreen(
               <LoadingSkeleton rows={8} />
             </div>
           )
-        : <OverviewBody overview={overview} navigate={navigate} />}
+        : <OverviewBody overview={overview} links={links} navigate={navigate} />}
     </Stack>
   )
 }
 
 function OverviewBody(
-  { overview, navigate }: { overview: EngineOverview; navigate?: Navigate },
+  { overview, links, navigate }: {
+    overview: EngineOverview
+    links: RunLinks
+    navigate?: Navigate
+  },
 ): JSX.Element {
   const now = Date.parse(overview.now)
   const { project } = overview
@@ -133,7 +148,12 @@ function OverviewBody(
         emptyLabel={TEXT.noRunsTitle}
         dataE2E="engine-runs"
       >
-        <EngineRunsTable runs={overview.runs} now={now} pages={project === null ? pages : null} />
+        <EngineRunsTable
+          runs={overview.runs}
+          now={now}
+          links={links}
+          pages={project === null ? pages : null}
+        />
       </WidgetCard>
       <DailyCard overview={overview} />
       <WidgetCard

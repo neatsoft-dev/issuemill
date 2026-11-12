@@ -176,15 +176,40 @@ export function createDevRoute(deps: DevRouteDeps) {
       const validation = validate(engineRunSchema, body)
       if (validation.error) return validationResponse(c, validation.error.details)
       const id = uuidV7()
+      // With an activity line the run is still going, as a run's page shows it.
+      const activity = validation.data.activity ?? null
+      const running = activity !== null
       await deps.sql.begin(async (tx) => {
         await tx`
           INSERT INTO engine_runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
-            max_turns, allow, started_at, ended_at, status, cost_micros)
+            max_turns, allow, started_at, ended_at, status, cost_micros, activity)
           VALUES (${id}, ${validation.data.name}, 3, 'opus', 'medium', '/home/e2e/sync/code/seed',
-            600, 5000000, 50, '[]', NOW(), NOW(), 'done', 1250000)`
+            600, 5000000, 50, '[]', NOW(), ${running ? null : tx`NOW()`},
+            ${running ? `running` : `done`}, 1250000, ${activity})`
         await announceEngineChange(tx, 1)
       })
       return c.json({ id })
+    })
+    // What a mirror pass does when a running run's last words change: rewrite the row and hint.
+    .post("/engine-run/activity", async (c) => {
+      if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
+      let body: unknown = null
+      try {
+        body = await readApiJson(c)
+      } catch (_error) {
+        body = null
+      }
+      const validation = validate(engineActivitySchema, body)
+      if (validation.error) return validationResponse(c, validation.error.details)
+      const changed = await deps.sql.begin(async (tx) => {
+        const rows = await tx`
+          UPDATE engine_runs SET activity = ${validation.data.activity}
+          WHERE id = ${validation.data.id} RETURNING id`
+        await announceEngineChange(tx, rows.length)
+        return rows.length
+      })
+      if (changed === 0) return errorResponse(c, `not_found`, { message: "No such run" })
+      return c.json({ success: true })
     })
     .post("/starter-data", async (c) => {
       const user = await readLogin(c, deps)
@@ -241,7 +266,10 @@ const addMemberSchema = authLoginSchema.and({
 })
 
 /** The body of `POST /engine-run`. */
-const engineRunSchema = type({ name: "0 < string <= 100" })
+const engineRunSchema = type({ name: "0 < string <= 100", "activity?": "0 < string <= 300" })
+
+/** The body of `POST /engine-run/activity`. */
+const engineActivitySchema = type({ id: "string.uuid", activity: "0 < string <= 300" })
 
 /** The body of `POST /set-role`. */
 const setRoleSchema = authLoginSchema.and({

@@ -26,6 +26,7 @@ import { createImportsRoute } from "./routes/imports.ts"
 import { createApiTokensRoute } from "./routes/api-tokens.ts"
 import { createEngineRoute } from "./routes/engine.ts"
 import { readEngineOverview, readEngineProject } from "@server/engine-overview/read-overview.ts"
+import { readEngineRun } from "@server/engine-run/read-run.ts"
 import { createMcpRoute } from "./routes/mcp.ts"
 import { engineReader } from "@server/engine-mirror/tools.ts"
 import { liveUserRole } from "@server/auth/admin-users.ts"
@@ -244,8 +245,8 @@ app.route(
     tokens: apiTokens,
   }),
 )
-// The old engine's overview and project pages for the SPA's dashboard, operators only
-// (docs/engine-overview.md).
+// The old engine's overview, project and run pages for the SPA, operators only
+// (docs/engine-overview.md, docs/engine-run-page.md).
 app.route(
   "/engine",
   createEngineRoute({
@@ -253,6 +254,7 @@ app.route(
     limit: rateLimits.normal,
     overview: (now) => readEngineOverview(sql, now),
     project: (now, name) => readEngineProject(sql, now, name),
+    run: (id, now) => readEngineRun(sql, id, now),
   }),
 )
 // The read-only MCP server over the engine mirror, for an operator's token (docs/mcp.md).

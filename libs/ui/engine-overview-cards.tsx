@@ -1,4 +1,4 @@
-import { Fragment, type JSX } from "preact"
+import type { JSX } from "preact"
 import { Badge } from "@spy4x/preact-ui/badge"
 import { DataTable } from "@spy4x/preact-ui/data-table"
 import { useFormat, When } from "@spy4x/preact-ui/format"
@@ -11,27 +11,29 @@ import {
   type EngineWaiting,
   githubHref,
   issueUrl,
-  prLink,
   projectLabel,
   RUN_ALERT_USD,
   type WaitingRow,
 } from "@domain/engine"
 import {
   duration,
-  issueNumber,
   queueStatus,
   runName,
   runStatus,
-  type StatusLabel,
   TEXT,
   usd,
   waitingBadge,
 } from "./engine-overview-text.ts"
+import { InlineLinks, IssueLink, LINK, PrLink, StatusBadge } from "./engine-parts.tsx"
 import { dashboardProjectPath, type Navigate } from "./progressive.tsx"
 
-/** The house focus ring for inline links. */
-const LINK =
-  `rounded-xs underline underline-offset-2 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-focus`
+/** Where a run's page is, and how to go there without a page load. */
+export interface RunLinks {
+  /** The address of the run's page. */
+  runHref: (id: string) => string
+  /** Follows a link without a page load: the app's router. Left out, the link loads the page. */
+  navigate?: Navigate
+}
 
 /** A group of "Waiting on you" shows at most this many rows. */
 export const WAITING_PER_GROUP = 5
@@ -61,26 +63,17 @@ export function ProjectName(
     : <>{projectLabel(name)}</>
 }
 
-/** The issue as "#12", linked to GitHub when it is an `owner/repo#n`. */
-function IssueLink({ issue }: { issue: string }): JSX.Element {
-  const href = issueUrl(issue)
-  return href ? <a class={LINK} href={href}>{issueNumber(issue)}</a> : <span>{issue}</span>
-}
-
-function StatusBadge({ label }: { label: StatusLabel }): JSX.Element {
-  return (
-    <span title={label.title}>
-      <Badge text={label.text} color={label.color} type="outline" />
-    </span>
-  )
-}
-
 /**
  * The last runs: what each worked on, how long it took, its status and cost, and its project
  * unless `pages` is `null`, as on a project's own page.
  */
 export function EngineRunsTable(
-  { runs, now, pages }: { runs: readonly EngineRun[]; now: number; pages?: ProjectPages | null },
+  { runs, now, links, pages }: {
+    runs: readonly EngineRun[]
+    now: number
+    links: RunLinks
+    pages?: ProjectPages | null
+  },
 ): JSX.Element {
   return (
     <DataTable<EngineRun, `id`>
@@ -96,7 +89,7 @@ export function EngineRunsTable(
         {
           id: `run`,
           header: TEXT.runColumn,
-          render: (run) => <RunCell run={run} now={now} pages={pages} />,
+          render: (run) => <RunCell run={run} now={now} links={links} pages={pages} />,
         },
         {
           // Status and cost share a column: three columns do not fit a 390 px phone.
@@ -126,7 +119,12 @@ export function EngineRunsTable(
 }
 
 function RunCell(
-  { run, now, pages }: { run: EngineRun; now: number; pages?: ProjectPages | null },
+  { run, now, links, pages }: {
+    run: EngineRun
+    now: number
+    links: RunLinks
+    pages?: ProjectPages | null
+  },
 ): JSX.Element {
   const format = useFormat()
   const when = `${format.dayMonth(run.startedAt)} ${format.time(run.startedAt)}`
@@ -142,7 +140,14 @@ function RunCell(
   ].filter(Boolean)
   return (
     <div class="flex min-w-0 flex-col gap-1">
-      <span class="line-clamp-2 font-medium wrap-anywhere">{title}</span>
+      <Link
+        href={links.runHref(run.id)}
+        navigate={links.navigate}
+        class={`line-clamp-2 font-medium wrap-anywhere ${LINK}`}
+        data-e2e="engine-run-link"
+      >
+        {title}
+      </Link>
       <span class="text-xs text-muted">
         {run.issue
           ? (
@@ -162,30 +167,6 @@ function RunCell(
       </span>
     </div>
   )
-}
-
-/** Links after a label, comma-separated: "PRs seed#160, seed#161". */
-function InlineLinks({ label, links }: { label: string; links: JSX.Element[] }): JSX.Element {
-  return (
-    <>
-      {label}
-      {` `}
-      {links.map((link, i) => (
-        <Fragment key={i}>
-          {i > 0 ? `, ` : null}
-          {link}
-        </Fragment>
-      ))}
-    </>
-  )
-}
-
-/** A pull request: a link when it is one of the owner's PRs, else its address as plain text. */
-function PrLink({ url }: { url: string }): JSX.Element {
-  const link = prLink(url)
-  return link
-    ? <a class={LINK} href={link.href}>{link.label}</a>
-    : <span class="wrap-anywhere">{url}</span>
 }
 
 /** The open queue items: the issue, why it stopped, its PRs and what it waits on, and its status. */

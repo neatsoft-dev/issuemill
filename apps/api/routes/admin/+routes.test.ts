@@ -27,7 +27,7 @@ import { createAdminRoute } from "./+routes.ts"
 import { ADMIN_OUTRANKED, ADMIN_SELF, createAdminUsersRoutes } from "./users.ts"
 import { createAdminStatsRoutes } from "./dashboard.ts"
 import { createAdminEngineRoutes } from "./engine.ts"
-import type { EngineOverview } from "@domain/engine"
+import type { EngineOverview, EngineRunPage } from "@domain/engine"
 import { createAdminWebsiteStatsRoutes } from "./stats.ts"
 import { ADMIN_API_MODULES } from "./registry.ts"
 import { CATALOG_DEFAULT_SETTINGS } from "@domain/catalog"
@@ -127,6 +127,10 @@ function buildApp(
         return createAdminEngineRoutes({
           limit: passThrough,
           overview: () => (calls.push(["engine"]), Promise.resolve(ENGINE_OVERVIEW)),
+          run: (id) => (
+            calls.push(["engine-run", id]),
+              Promise.resolve(id === ENGINE_RUN.id ? ENGINE_RUN : null)
+          ),
         })
       case `dashboard`:
         return createAdminStatsRoutes({
@@ -159,6 +163,9 @@ const ENGINE_OVERVIEW = {
   now: "2026-11-12T10:00:00.000Z",
   empty: true,
 } as unknown as EngineOverview
+
+/** The one run the fake engine read knows. */
+const ENGINE_RUN = { id: "01a1cc62-8ac8-75b4-ba95-0229c4530ff2", status: "done" } as EngineRunPage
 
 /** Every path of the area, and one it does not have. */
 const ROUTES = [
@@ -213,6 +220,7 @@ const ROUTES = [
   })),
   { method: "GET", path: "/admin/website-stats?days=7" },
   { method: "GET", path: "/admin/website-stats/items/0199f0a0-0000-7000-8000-000000000001" },
+  { method: "GET", path: `/admin/engine/runs/${ENGINE_RUN.id}` },
   { method: "GET", path: "/admin/engine/overview" },
 ]
 
@@ -340,6 +348,19 @@ describe("operator area routes", () => {
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual(ENGINE_OVERVIEW)
     expect(calls).toEqual([["engine"]])
+  })
+
+  it("answers a run to an operator, and 404 for an unknown run or an id that is no UUID", async () => {
+    const { app, calls } = buildApp()
+    const response = await send(app, ROUTES.at(-2)!)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual(ENGINE_RUN)
+    const unknown = "01a1cc62-8ac8-75b4-ba95-0229c4530fff"
+    const missing = await send(app, { method: "GET", path: `/admin/engine/runs/${unknown}` })
+    expect(missing.status).toBe(404)
+    const bad = await send(app, { method: "GET", path: "/admin/engine/runs/1%27%20OR%201=1" })
+    expect(bad.status).toBe(404)
+    expect(calls).toEqual([["engine-run", ENGINE_RUN.id], ["engine-run", unknown]])
   })
 
   it("answers 404 to an operator on a path the area does not have", async () => {

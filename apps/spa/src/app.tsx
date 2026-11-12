@@ -27,6 +27,7 @@ import { profileStore } from "./state/profile.ts"
 import { membersStore } from "./state/members.ts"
 import { createChangeCheck, createPull } from "./state/pull.ts"
 import { engineOverviewStore } from "./state/engine-overview.ts"
+import { engineRunStore } from "./state/engine-run.ts"
 import { emailStore } from "./state/email.ts"
 import {
   connectionDisplay,
@@ -53,6 +54,7 @@ import { GroupImportView } from "./views/GroupImportView.tsx"
 import { NotificationsView } from "./views/NotificationsView.tsx"
 import { OverviewRedirect, OverviewView } from "./views/OverviewView.tsx"
 import { DashboardView } from "./views/DashboardView.tsx"
+import { RunView } from "./views/RunView.tsx"
 import { HomeView } from "./views/HomeView.tsx"
 import { InstallOffer } from "./views/InstallOffer.tsx"
 import { InvitationView } from "./views/InvitationView.tsx"
@@ -171,6 +173,7 @@ const PAGES: {
       project={params.name}
     />
   ),
+  "/runs/:id": (params) => <RunView key={params.id} id={params.id} />,
   "/overview": () => <OverviewRedirect />,
   "/overview/:groupId": (params) => <OverviewView key={params.groupId} groupId={params.groupId} />,
   "/tags": () => <TagsView />,
@@ -332,6 +335,7 @@ export function App() {
       preferencesState.reset()
       newNoteStore.reset()
       engineOverviewStore.reset()
+      engineRunStore.reset()
       return
     }
     // The REST read is the pull: it runs at start-up, after every reconnect and for every push
@@ -349,7 +353,11 @@ export function App() {
       notifications: notificationsStore,
       onboarding: onboardingStore,
       preferences: preferencesState,
-      engine: engineOverviewStore,
+      // The mirror's hint refreshes whichever engine page is open: the dashboard or a run's page.
+      engine: {
+        refresh: () =>
+          Promise.all([engineOverviewStore.refresh(), engineRunStore.refresh()]).then(() => {}),
+      },
     }
     selectionStore.start(userId)
     // The banner asks for a code while the address waits for one.

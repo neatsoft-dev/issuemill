@@ -35,7 +35,7 @@ The wording and the numbers match the old engine's dashboard.
    budget is `engine_meta.daily_budget_usd`, or $300 when unset or invalid.
 4. **Key figures**: merged issues per $100 over 7 and 30 days, runs today and running now, and
    failed runs over 7 days.
-5. **Lead runs**: the last 20, newest first.
+5. **Lead runs**: the last 20, newest first. Each opens [the run's page](engine-run-page.md).
 6. **Spend per day**: 30 days, one series per kind of session.
 7. **Queue**: counts per status and the open items, blocked first.
 
@@ -81,12 +81,13 @@ queue shows at most 200 open items. A PR or a waiting row links only to `https:/
 2. The API hears it and sends a hint with the group id `engine` to every operator's sockets. The
    hint carries no data.
 3. The SPA reads the open page again, `/api/engine/overview` or `/api/engine/projects/:name`, only
-   while one of the two is open.
+   while one of the two is open, and a run's page reads its run again the same way.
 
 A reconnecting socket pulls everything, the dashboard included, so a change missed while offline
 shows up. There is no polling.
 
 ## Next
 
+- [A run's page](engine-run-page.md)
 - [Mirror the old engine's data](engine-mirror.md)
 - [The rebuild plan](https://github.com/spy4x/ringmaster/issues/21#issuecomment-6712891615)

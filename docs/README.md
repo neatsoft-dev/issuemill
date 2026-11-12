@@ -105,6 +105,7 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [One large group](large-group.md): how one group behaves from a thousand notes to a million.
 - [The operator's dashboard](engine-overview.md): what `/dashboard` shows from the mirrored engine
   data, and how it updates live.
+- [A run's page](engine-run-page.md): what `/runs/:id` shows of one run, and how it updates live.
 
 ## Reference
 

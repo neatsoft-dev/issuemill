@@ -46,3 +46,37 @@ Deno.test("the engine run route refuses a body without a usable name", async () 
     expect(response.status).toBe(400)
   }
 })
+
+Deno.test("the engine run route refuses an empty or overlong activity line", async () => {
+  for (const activity of ["", "x".repeat(301), 7]) {
+    const response = await devRoute(true).request("/engine-run", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "e2e run", activity }),
+    })
+    expect(response.status).toBe(400)
+  }
+})
+
+Deno.test("the engine activity route refuses outside development and writes nothing", async () => {
+  const response = await devRoute(true, false).request("/engine-run/activity", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ id: "01a1cd00-0000-7000-8000-000000000001", activity: "Working." }),
+  })
+  expect(response.status).toBe(403)
+})
+
+Deno.test("the engine activity route refuses a body without a run id or a usable line", async () => {
+  const id = "01a1cd00-0000-7000-8000-000000000001"
+  for (
+    const body of [{ activity: "x" }, { id: "run-1", activity: "x" }, { id }, { id, activity: "" }]
+  ) {
+    const response = await devRoute(true).request("/engine-run/activity", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    })
+    expect(response.status).toBe(400)
+  }
+})

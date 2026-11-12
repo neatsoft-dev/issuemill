@@ -45,6 +45,8 @@ export const SPA_ROUTES = {
   // The operator's dashboard of the old engine's projects; a person below operator goes home.
   "/dashboard": { open: false },
   "/dashboard/projects/:name": { open: false },
+  // One run of the old engine, linked from the dashboard; operator only like the dashboard.
+  "/runs/:id": { open: false },
   // `/overview` opens the selected group's overview.
   "/overview": { open: false },
   "/overview/:groupId": { open: false },

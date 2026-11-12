@@ -1,0 +1,120 @@
+import { expect } from "@std/expect"
+import { describe, it } from "@std/testing/bdd"
+import type { EngineRunPage } from "@domain/engine"
+import { createEngineRunStore, type EngineRunRead } from "./engine-run.ts"
+
+const A = `01a1cd00-0000-7000-8000-00000000000a`
+const B = `01a1cd00-0000-7000-8000-00000000000b`
+const RUN = { id: A, now: `2026-11-12T10:00:00.000Z`, activity: `Claiming #49.` } as EngineRunPage
+
+/** A store whose reads wait until the test settles them, in any order. */
+function store() {
+  const pending: { id: string; settle: (read: EngineRunRead) => void }[] = []
+  const data = createEngineRunStore({
+    read: (id) => new Promise((settle) => pending.push({ id, settle })),
+  })
+  return { data, pending }
+}
+
+describe(`engine run store`, () => {
+  it(`reads nothing while no run's page is open, and reads the run when it opens`, async () => {
+    const { data, pending } = store()
+    await data.refresh()
+    expect(pending).toHaveLength(0)
+    data.open(A)
+    expect(pending.map((p) => p.id)).toEqual([A])
+    pending[0].settle({ ok: true, run: RUN })
+    await Promise.resolve()
+    expect(data.run.value).toBe(RUN)
+  })
+
+  it(`reads again on a refresh while open, and stops once the page closes`, () => {
+    const { data, pending } = store()
+    const close = data.open(A)
+    void data.refresh()
+    expect(pending).toHaveLength(2)
+    close()
+    close()
+    void data.refresh()
+    expect(pending).toHaveLength(2)
+  })
+
+  it(`shows the newer read after a refresh, so a changed activity line replaces the old one`, async () => {
+    const { data, pending } = store()
+    data.open(A)
+    pending[0].settle({ ok: true, run: RUN })
+    await Promise.resolve()
+    void data.refresh()
+    const later = { ...RUN, activity: `Opening the PR.` }
+    pending[1].settle({ ok: true, run: later })
+    await Promise.resolve()
+    expect(data.run.value?.activity).toBe(`Opening the PR.`)
+  })
+
+  it(`keeps the last run and records the reason when a read fails`, async () => {
+    const { data, pending } = store()
+    data.open(A)
+    pending[0].settle({ ok: true, run: RUN })
+    await Promise.resolve()
+    void data.refresh()
+    pending[1].settle({ ok: false, error: `Server error` })
+    await Promise.resolve()
+    expect(data.run.value).toBe(RUN)
+    expect(data.error.value).toBe(`Server error`)
+  })
+
+  it(`records the id of a run the mirror does not hold and shows no run`, async () => {
+    const { data, pending } = store()
+    data.open(A)
+    pending[0].settle({ ok: true, run: RUN })
+    await Promise.resolve()
+    void data.refresh()
+    pending[1].settle({ ok: false, missing: true })
+    await Promise.resolve()
+    expect(data.missing.value).toBe(A)
+    expect(data.run.value).toBeNull()
+  })
+
+  it(`drops an answer that a later read overtook`, async () => {
+    const { data, pending } = store()
+    data.open(A)
+    void data.refresh()
+    const newer = { ...RUN, now: `2026-11-12T10:05:00.000Z` }
+    pending[1].settle({ ok: true, run: newer })
+    await Promise.resolve()
+    pending[0].settle({ ok: true, run: RUN })
+    await Promise.resolve()
+    expect(data.run.value).toBe(newer)
+  })
+
+  it(`clears the last run when another run's page opens, and drops the first run's answer`, async () => {
+    const { data, pending } = store()
+    const close = data.open(A)
+    pending[0].settle({ ok: true, run: RUN })
+    await Promise.resolve()
+    void data.refresh()
+    close()
+    data.open(B)
+    expect(data.run.value).toBeNull()
+    expect(pending.map((p) => p.id)).toEqual([A, A, B])
+    pending[1].settle({ ok: true, run: RUN })
+    await Promise.resolve()
+    expect(data.run.value).toBeNull()
+  })
+
+  it(`drops an answer that arrives after a sign-out reset`, async () => {
+    const { data, pending } = store()
+    data.open(A)
+    data.reset()
+    pending[0].settle({ ok: true, run: RUN })
+    await Promise.resolve()
+    expect(data.run.value).toBeNull()
+  })
+
+  it(`records a read that threw as an error`, async () => {
+    const data = createEngineRunStore({ read: () => Promise.reject(new Error(`offline`)) })
+    data.open(A)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(data.error.value).toBe(`offline`)
+  })
+})

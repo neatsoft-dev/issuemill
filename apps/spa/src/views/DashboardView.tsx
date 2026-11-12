@@ -2,7 +2,7 @@ import { useEffect } from "preact/hooks"
 import { Redirect, useLocation } from "wouter-preact"
 import { canOpenAdmin } from "@domain/identity"
 import { EngineOverviewScreen } from "@ui/engine-overview-screen.tsx"
-import { SCREEN_PATHS } from "@ui/progressive.tsx"
+import { runPath, SCREEN_PATHS } from "@ui/progressive.tsx"
 import { engineOverviewStore as store } from "../state/engine-overview.ts"
 import { sessionState } from "../state/session.ts"
 
@@ -41,6 +41,7 @@ export function DashboardView({ project: param }: { project?: string }) {
       notFound={mine && store.notFound.value}
       onRetry={() => void store.refresh()}
       navigate={navigate}
+      links={{ runHref: runPath, navigate }}
     />
   )
 }

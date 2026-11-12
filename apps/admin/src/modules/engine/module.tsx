@@ -3,19 +3,34 @@ import { useEffect } from "preact/hooks"
 import { IconGrid } from "@spy4x/preact-icons"
 import { EngineOverviewScreen } from "@ui/engine-overview-screen.tsx"
 import { TEXT } from "@ui/engine-overview-text.ts"
+import { EngineRunScreen } from "@ui/engine-run-screen.tsx"
 import type { AdminContext, AdminModule } from "../types.ts"
-import { createEngineState, type EngineState } from "./state.ts"
+import {
+  createEngineRunState,
+  createEngineState,
+  type EngineRunState,
+  type EngineState,
+} from "./state.ts"
 
 /** The Engine page. */
 export const ENGINE_PATH = `/engine`
 
-/** One Engine state per signed-in session. */
-const states = new WeakMap<AdminContext, EngineState>()
+/** The page of one run, linked from the Engine page's lead runs. */
+export const ENGINE_RUN_PATH = `/engine/runs/:id`
 
-function engineState(context: AdminContext): EngineState {
+/** The address of the run `id`'s page. */
+export const engineRunHref = (id: string): string => `/engine/runs/${encodeURIComponent(id)}`
+
+/** One Engine state and one run page state per signed-in session. */
+const states = new WeakMap<AdminContext, { overview: EngineState; run: EngineRunState }>()
+
+function engineStates(context: AdminContext) {
   let state = states.get(context)
   if (!state) {
-    state = createEngineState(context.request)
+    state = {
+      overview: createEngineState(context.request),
+      run: createEngineRunState(context.request),
+    }
     states.set(context, state)
   }
   return state
@@ -23,7 +38,7 @@ function engineState(context: AdminContext): EngineState {
 
 /** The same read-only overview as the SPA's dashboard, read when the page opens. */
 function EngineView({ context }: { context: AdminContext }): JSX.Element {
-  const state = engineState(context)
+  const state = engineStates(context).overview
   useEffect(() => void state.refresh(), [state])
   const read = state.read.value
   return (
@@ -32,6 +47,30 @@ function EngineView({ context }: { context: AdminContext }): JSX.Element {
       error={read.error}
       onRetry={() => void state.refresh()}
       title={TEXT.adminTitle}
+      links={{ runHref: engineRunHref, navigate: context.navigate }}
+    />
+  )
+}
+
+/** The same read-only run page as the SPA's, read when the page opens. */
+function EngineRunView(
+  { context, params }: { context: AdminContext; params: Record<string, string> },
+): JSX.Element {
+  const state = engineStates(context).run
+  const id = params.id ?? ``
+  useEffect(() => void state.load(id), [state, id])
+  const read = state.read.value
+  const current = read.id === id
+  return (
+    <EngineRunScreen
+      run={current ? read.run : null}
+      error={current ? read.error : null}
+      missing={current && read.missing ? id : null}
+      onRetry={() => void state.load(id)}
+      overviewTitle={TEXT.adminTitle}
+      overviewHref={ENGINE_PATH}
+      runHref={engineRunHref}
+      navigate={context.navigate}
     />
   )
 }
@@ -40,5 +79,8 @@ function EngineView({ context }: { context: AdminContext }): JSX.Element {
 export const engineModule: AdminModule = {
   id: `engine`,
   nav: { name: `AdminNav.engine`, href: ENGINE_PATH, Icon: IconGrid },
-  routes: [{ path: ENGINE_PATH, View: EngineView }],
+  routes: [
+    { path: ENGINE_PATH, View: EngineView },
+    { path: ENGINE_RUN_PATH, View: EngineRunView },
+  ],
 }

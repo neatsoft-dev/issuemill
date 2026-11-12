@@ -162,6 +162,12 @@ export function afterSignIn(next: string | null): string {
 /** The operator's dashboard: the overview of the old engine's projects, and the operator's home. */
 export const DASHBOARD_PATH = "/dashboard"
 
+/** One run's page, linked from the dashboard's lead runs. */
+export const RUN_PATH = "/runs/:id"
+
+/** The address of the run `id`'s page. */
+export const runPath = (id: string): string => `/runs/${encodeURIComponent(id)}`
+
 /** One project's page on the operator's dashboard, its name encoded. */
 export const dashboardProjectPath = (name: string): string =>
   `${DASHBOARD_PATH}/projects/${encodeURIComponent(name)}`
