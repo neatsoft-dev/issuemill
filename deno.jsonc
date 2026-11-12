@@ -37,6 +37,7 @@
     "./libs/server/engine-runs",
     "./libs/server/engine-queue",
     "./libs/server/engine-pushes",
+    "./libs/server/engine-asks",
     "./libs/server/notes",
     "./libs/server/tags",
     "./libs/server/notifications",
@@ -172,6 +173,10 @@
     "engine:push": {
       "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N -R -W --allow-run=gitleaks ./infra/scripts/engine-push.ts",
       "description": "Sends one push of the new engine to its own ntfy topic, the test topic until the handover (docs/engine-pushes.md)"
+    },
+    "engine:ask": {
+      "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N -R -W --allow-run=gitleaks ./infra/scripts/engine-ask.ts",
+      "description": "Records one ask of the new engine, what waits on the owner; a new decision sends one push (docs/engine-asks.md)"
     },
     "engine:tick": {
       "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N=$DB_HOST:$DB_PORT -R=/proc/loadavg --allow-run=gh ./infra/scripts/engine-tick.ts",
@@ -431,6 +436,7 @@
     "@server/engine-runs/": "./libs/server/engine-runs/",
     "@server/engine-queue/": "./libs/server/engine-queue/",
     "@server/engine-pushes/": "./libs/server/engine-pushes/",
+    "@server/engine-asks/": "./libs/server/engine-asks/",
     "@server/notes/": "./libs/server/notes/",
     "@server/tags/": "./libs/server/tags/",
     "@server/notifications/": "./libs/server/notifications/",

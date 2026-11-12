@@ -65,6 +65,9 @@ for:
 The injection push names the run and how to read it on the machine, never the injected text. Each
 push ends with the run's PRs, its cost and `Step in: claude --resume <id>`.
 
+The same `finish` records the answer's decision, `needs_owner` and injection as asks, and a new
+decision sends one `<project>: decision needed` push ([engine asks](engine-asks.md#the-push)).
+
 The first time a run's cost passes $100 (the estimate while it runs, the final cost at its end),
 the supervisor or `finish` sends one urgent `<name>: over $100` and adds a run event, so it is
 never sent twice; the run goes on.

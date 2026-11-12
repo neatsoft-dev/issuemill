@@ -121,6 +121,8 @@ updates the demo in the same PR:
   `engine:tick` and the dispatcher (`engine:dispatch`) on the homelab fill it.
 - **The engine's pushes** (`pushes`, [engine-pushes.md](engine-pushes.md)) are wiped like the
   rest and seeded with nothing: only the engine on the homelab sends them.
+- **The engine's asks** (`asks`, [engine-asks.md](engine-asks.md)) are wiped like the rest and
+  seeded with nothing: only an ended run and `engine:ask` on the homelab add them.
 - **Data exports** need no change: the wipe empties `data_exports`, the seed writes none (a ready
   row would have no file behind it), and the nightly clean-up deletes the files the wipe left in
   the file store. A new table that holds a person's data adds a section to the export instead

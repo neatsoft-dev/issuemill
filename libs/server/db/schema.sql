@@ -2255,3 +2255,26 @@ CREATE TABLE pushes (
 );
 
 CREATE INDEX pushes_by_kind ON pushes (kind, at);
+
+-- The new engine's asks (docs/engine-asks.md): everything that waits on the owner, one row per
+-- source, kind and question.
+CREATE TABLE asks (
+    id UUID PRIMARY KEY,
+    project TEXT NOT NULL,
+    issue TEXT,
+    run_id UUID REFERENCES runs (id) ON DELETE SET NULL,
+    source TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    question TEXT NOT NULL,
+    options JSONB NOT NULL DEFAULT '[]',
+    context TEXT NOT NULL DEFAULT '',
+    url TEXT,
+    created_at TIMESTAMPTZ(3) NOT NULL,
+    answer TEXT,
+    answered_at TIMESTAMPTZ(3),
+    closed_at TIMESTAMPTZ(3),
+    commented_at TIMESTAMPTZ(3),
+    CONSTRAINT asks_source_kind_question_key UNIQUE (source, kind, question)
+);
+
+CREATE INDEX asks_open ON asks (closed_at, created_at);

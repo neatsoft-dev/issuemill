@@ -26,7 +26,11 @@ import { applyMigrations } from "./migrations.ts"
  * and `DB_NAME` (recipe in docs/handoff.md); it fails when they are missing rather than skipping.
  */
 
-const MIGRATIONS = [`2026_12_16_0006_engine_runs.sql`, `2026_12_16_0009_engine_pushes.sql`]
+const MIGRATIONS = [
+  `2026_12_16_0006_engine_runs.sql`,
+  `2026_12_16_0009_engine_pushes.sql`,
+  `2026_12_16_0010_engine_asks.sql`,
+]
 const RUNS_DIR = `/state/runs`
 /** 10:00 in the engine's time zone (UTC+7). */
 const T0 = new Date(`2026-11-12T03:00:00.000Z`)
@@ -181,6 +185,8 @@ Deno.test(`an ended run sends what its answer asks for once, however often finis
         id,
         status: `done`,
         pushes: [1, 2, 3].map(() => ({ sent: true, detail: `sent to the test topic` })),
+        // The injection is an ask too (docs/engine-asks.md); it sends no push of its own.
+        asks: [expect.any(String)],
       },
     })
     expect(w.ntfy.taken.map((taken) => taken.title)).toEqual([

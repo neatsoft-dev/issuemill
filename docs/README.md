@@ -32,6 +32,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   what the old engine would start without starting anything.
 - [Engine pushes](engine-pushes.md): the new engine's ntfy pushes, its test topic until the
   handover, and `engine:push`.
+- [Engine asks](engine-asks.md): what waits on the owner, from an ended run's answer and
+  `engine:ask`, and the push a new decision sends.
 - [Deploy an update](deploy-updates.md): every deploy after the first, and rolling back.
 - [HTTPS certificates](certificates.md): how each host gets its certificate, and retrying one.
 - [Give operators access](operator-access.md): the first administrator, roles, and opening
