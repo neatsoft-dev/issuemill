@@ -97,10 +97,11 @@ export async function liveProjects(tx: postgres.TransactionSql): Promise<Set<str
 
 /**
  * Takes the tick's lock for the rest of `tx`, or answers false when another tick holds it, so two
- * ticks never build the queue at once.
+ * ticks never build the queue at once. The key names the schema: an advisory lock spans the
+ * database, and parallel integration tests each run a tick in a schema of their own.
  */
 export async function lockTick(tx: postgres.TransactionSql): Promise<boolean> {
   const [{ locked }] = await tx<{ locked: boolean }[]>`
-    SELECT pg_try_advisory_xact_lock(hashtext('engine-queue-tick')) AS locked`
+    SELECT pg_try_advisory_xact_lock(hashtext('engine-queue-tick:' || current_schema())) AS locked`
   return locked
 }

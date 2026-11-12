@@ -1,0 +1,225 @@
+/**
+ * The tick's GitHub read for "Waiting on you" (docs/engine-waiting.md), ported from the old
+ * engine's `checkWaiting` (`src/waiting.ts`) and its mirror into asks (`src/asks.ts`). It reads
+ * each repository at most every {@link WAITING_EVERY_MS} into `waiting`, mirrors the rows into
+ * `asks` and closes the run decisions whose item moved on. It never throws: every failure becomes
+ * a line of {@link WaitingOutcome.errors}. Nothing here writes to GitHub.
+ *
+ * @module
+ */
+import type postgres from "postgres"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { clipQuestion, DETAIL_MAX, LABEL_MAX } from "@server/engine-asks/ask.ts"
+import type { GitHub } from "@server/engine-queue/github.ts"
+import { TOOLING_REPOS } from "@server/engine-queue/plan.ts"
+import { QueueStatus } from "@server/engine-queue/queue.ts"
+import { classify, refOfUrl, type WaitingItem } from "./classify.ts"
+
+/** The tick reads GitHub at most this often. */
+export const WAITING_EVERY_MS = 10 * 60_000
+
+/** The longest error kept for a repository, in characters. */
+const ERROR_MAX = 300
+
+/** What the read needs: the tick's own deps. */
+export interface WaitingDeps {
+  sql: postgres.Sql
+  github: GitHub
+}
+
+/** What one call did, for the tick's output. */
+export interface WaitingOutcome {
+  /** Whether it read GitHub: false when the last read is under 10 minutes old or still running. */
+  read: boolean
+  /** The repositories read without an error. */
+  repos: number
+  /** The `waiting` rows those reads wrote. */
+  rows: number
+  /** GitHub asks opened, opened again or given new options or reason. */
+  opened: number
+  /** GitHub asks closed: their item left, or its project is no longer read. */
+  closed: number
+  /** Run decisions closed because their item moved on ({@link closeStaleDecisions}). */
+  stale: number
+  /** One line per failure: a repository it could not read, or the step itself. */
+  errors: string[]
+}
+
+const message = (error: unknown) => error instanceof Error ? error.message : String(error)
+
+/**
+ * The read, then {@link closeStaleDecisions}, as of `now`. The read is skipped when the newest
+ * `waiting_checks.checked_at` is under {@link WAITING_EVERY_MS} old, or while another call holds
+ * its session lock. Each repository's read replaces its rows, mirrors them into `asks` and records
+ * its check time, in one transaction; a failed read records its error and keeps its old rows. Rows,
+ * checks and open GitHub asks of repositories no longer read go. Never throws.
+ */
+export async function checkWaiting(deps: WaitingDeps, now: Date): Promise<WaitingOutcome> {
+  const out: WaitingOutcome = {
+    read: false,
+    repos: 0,
+    rows: 0,
+    opened: 0,
+    closed: 0,
+    stale: 0,
+    errors: [],
+  }
+  let lock: postgres.ReservedSql | undefined
+  try {
+    // A session lock on a connection of its own: it is held across the GitHub calls, outside any
+    // transaction, so two overlapping ticks never read GitHub twice.
+    lock = await deps.sql.reserve()
+    const [{ locked }] = await lock<{ locked: boolean }[]>`
+      SELECT pg_try_advisory_lock(hashtext('engine-waiting:' || current_schema())) AS locked`
+    if (locked) {
+      try {
+        await readAll(deps, now, out)
+      } finally {
+        await lock`SELECT pg_advisory_unlock(hashtext('engine-waiting:' || current_schema()))`
+      }
+    }
+  } catch (error) {
+    out.errors.push(`waiting: ${message(error)}`)
+  } finally {
+    lock?.release()
+  }
+  try {
+    out.stale = await closeStaleDecisions(deps.sql, now)
+  } catch (error) {
+    out.errors.push(`waiting: could not close stale decisions: ${message(error)}`)
+  }
+  return out
+}
+
+/** Every registered project's repository, then `TOOLING_REPOS`, once each. */
+async function waitingRepos(sql: postgres.Sql): Promise<string[]> {
+  const rows = await sql<{ repo: string }[]>`
+    SELECT repo FROM engine_projects ORDER BY position, name`
+  return [...new Set([...rows.map((row) => row.repo), ...TOOLING_REPOS])]
+}
+
+const projectOf = (repo: string) => repo.split(`/`)[1]
+
+/** The gated read of every repository, counted into `out`; throws on a database failure. */
+async function readAll(deps: WaitingDeps, now: Date, out: WaitingOutcome): Promise<void> {
+  const { sql, github } = deps
+  const [{ last }] = await sql<{ last: Date | null }[]>`
+    SELECT MAX(checked_at) AS last FROM waiting_checks`
+  if (last && now.getTime() - last.getTime() < WAITING_EVERY_MS) return
+  out.read = true
+  const repos = await waitingRepos(sql)
+  for (const repo of repos) {
+    const project = projectOf(repo)
+    try {
+      const issues = await github.waitingIssues(repo)
+      const pulls = await github.waitingPulls(repo)
+      const rows = classify(project, issues, pulls, now.getTime())
+      const synced = await sql.begin(async (tx) => {
+        await tx`DELETE FROM waiting WHERE project = ${project}`
+        for (const row of rows) {
+          await tx`INSERT INTO waiting (project, kind, title, url, reason, author, since)
+            VALUES (${row.project}, ${row.kind}, ${row.title}, ${row.url}, ${row.reason},
+              ${row.author}, ${new Date(row.since)})
+            ON CONFLICT (project, url) DO NOTHING`
+        }
+        const synced = await syncGithubAsks(tx, project, rows, now)
+        await saveCheck(tx, repo, now, null)
+        return synced
+      })
+      out.opened += synced.opened
+      out.closed += synced.closed
+      out.repos++
+      out.rows += rows.length
+    } catch (error) {
+      const text = message(error).slice(0, ERROR_MAX)
+      await saveCheck(sql, repo, now, text)
+      out.errors.push(`waiting: could not read ${repo}: ${text}`)
+    }
+  }
+  const projects = repos.map(projectOf)
+  await sql`DELETE FROM waiting WHERE project <> ALL(${sql.array(projects)})`
+  await sql`DELETE FROM waiting_checks WHERE repo <> ALL(${sql.array(repos)})`
+  out.closed += await closeGithubAsksOutside(sql, projects, now)
+}
+
+function saveCheck(sql: postgres.Sql, repo: string, now: Date, error: string | null) {
+  return sql`INSERT INTO waiting_checks (repo, checked_at, error) VALUES (${repo}, ${now}, ${error})
+    ON CONFLICT (repo) DO UPDATE SET checked_at = excluded.checked_at, error = excluded.error`
+}
+
+/** A row's options, each label and detail cut to what an ask's option holds. */
+const optionsOf = (row: WaitingItem) =>
+  row.options.map((option) => ({
+    label: option.label.slice(0, LABEL_MAX),
+    detail: option.detail.slice(0, DETAIL_MAX),
+  }))
+
+/**
+ * Mirror `project`'s current GitHub rows into `asks`, as the old engine's `syncGithubAsks` does:
+ * a new row opens an ask sourced `github:<kind>:<url>`, one that went and came back while
+ * unanswered opens again, and an open GitHub ask of the project that is not among `rows` closes.
+ * An unanswered ask takes the row's current options and reason. An ask the owner answered stays
+ * closed. An ask already as the row says is not written, so a second identical read changes
+ * nothing. Answers how many asks it opened or changed, and how many it closed.
+ */
+export async function syncGithubAsks(
+  sql: postgres.Sql,
+  project: string,
+  rows: readonly WaitingItem[],
+  at: Date,
+): Promise<{ opened: number; closed: number }> {
+  const keep = new Set<string>()
+  let opened = 0
+  for (const row of rows) {
+    const source = `github:${row.kind}:${row.url}`
+    const question = clipQuestion(row.title)
+    keep.add(`${source}\n${question}`)
+    const options = sql.json(optionsOf(row))
+    const written = await sql`INSERT INTO asks
+        (id, project, issue, run_id, source, kind, question, options, context, url, created_at)
+      VALUES (${uuidV7()}, ${project}, ${refOfUrl(row.url)}, NULL, ${source}, ${row.kind},
+        ${question}, ${options}, ${row.reason}, ${row.url}, ${new Date(row.since)})
+      ON CONFLICT (source, kind, question) DO UPDATE
+        SET closed_at = NULL, options = excluded.options, context = excluded.context
+      WHERE asks.answered_at IS NULL AND (asks.closed_at IS NOT NULL
+        OR asks.options <> excluded.options OR asks.context <> excluded.context)
+      RETURNING id`
+    opened += written.length
+  }
+  const open = await sql<{ id: string; source: string; question: string }[]>`
+    SELECT id, source, question FROM asks
+     WHERE project = ${project} AND source LIKE 'github:%' AND closed_at IS NULL`
+  const gone = open.filter((ask) => !keep.has(`${ask.source}\n${ask.question}`)).map((a) => a.id)
+  if (gone.length === 0) return { opened, closed: 0 }
+  const closed = await sql`UPDATE asks SET closed_at = ${at}
+    WHERE id = ANY(${sql.array(gone)}::uuid[]) AND closed_at IS NULL RETURNING id`
+  return { opened, closed: closed.length }
+}
+
+/** Closes the open GitHub asks of every project not in `projects`: the tick no longer reads them. */
+export async function closeGithubAsksOutside(
+  sql: postgres.Sql,
+  projects: readonly string[],
+  at: Date,
+): Promise<number> {
+  const closed = await sql`UPDATE asks SET closed_at = ${at}
+    WHERE source LIKE 'github:%' AND closed_at IS NULL
+      AND project <> ALL(${sql.array([...projects])}) RETURNING id`
+  return closed.length
+}
+
+/**
+ * Closes every open decision a run returned (sourced `run:<id>`) whose item moved on: its issue
+ * has no `queue_items` row, or only a dropped one. The old engine closed a decision once its queue
+ * item was no longer `blocked` on that run; the new queue has no blocked status and no run id, so
+ * an item still queued or waiting is the closest sign the answer can still steer it. A decision
+ * that names no issue stays open: nothing tells when it moved on. Answers how many it closed.
+ */
+export async function closeStaleDecisions(sql: postgres.Sql, at: Date): Promise<number> {
+  const closed = await sql`UPDATE asks SET closed_at = ${at}
+    WHERE kind = 'decision' AND source LIKE 'run:%' AND closed_at IS NULL AND issue IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM queue_items q
+        WHERE q.issue = asks.issue AND q.status <> ${QueueStatus.Dropped})
+    RETURNING id`
+  return closed.length
+}

@@ -2,7 +2,9 @@
 
 How the new engine records what waits on the owner: a decision, an action, a reported injection,
 as the old engine's asks do ([spy4x/ringmaster#181](https://github.com/spy4x/ringmaster/issues/181)).
-An ended run's answer and `engine:ask` add them to the `asks` table. A new decision sends one push.
+An ended run's answer and `engine:ask` add them to the `asks` table, and the tick mirrors what waits
+on the owner on GitHub into it ([engine-waiting.md](engine-waiting.md)). A new decision sends one
+push.
 
 Until the handover ([spy4x/ringmaster#60](https://github.com/spy4x/ringmaster/issues/60)), the
 dashboard's "Waiting on you" card still reads the mirrored `engine_asks`, so these asks show in no
@@ -84,4 +86,5 @@ its index entry under Postgres's limit in any script. Ids are UUID version 7.
 ## Next
 
 - [Engine pushes](engine-pushes.md): the push a decision sends.
+- [Engine waiting](engine-waiting.md): the GitHub asks, and when a run's decision closes.
 - [Engine runs](engine-runs.md): the `finish` that records a run's asks.

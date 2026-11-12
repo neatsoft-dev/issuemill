@@ -34,6 +34,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   handover, and `engine:push`.
 - [Engine asks](engine-asks.md): what waits on the owner, from an ended run's answer and
   `engine:ask`, and the push a new decision sends.
+- [Engine waiting](engine-waiting.md): what waits on the owner on GitHub, read by the tick every
+  10 minutes and mirrored into the asks.
 - [Deploy an update](deploy-updates.md): every deploy after the first, and rolling back.
 - [HTTPS certificates](certificates.md): how each host gets its certificate, and retrying one.
 - [Give operators access](operator-access.md): the first administrator, roles, and opening

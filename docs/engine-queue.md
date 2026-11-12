@@ -14,7 +14,7 @@ spy4x/ringmaster#60.
 deno task engine:tick
 ```
 
-It prints one JSON line, `{ "success": true, "output": { "tickId", "decisions", "queue" } }` or
+It prints one JSON line, `{ "success": true, "output": { "tickId", "decisions", "queue", "waiting" } }` or
 `{ "success": false, "error": … }`, and exits with 0, 1 on a failure, or 2 when given an argument.
 
 ## What it reads
@@ -35,11 +35,18 @@ It prints one JSON line, `{ "success": true, "output": { "tickId", "decisions", 
   reaches, its issue, what blocks it, its parent and the issues it needs first. Where a focus
   repository has `in-progress` issues, its open pull requests and each such issue's timeline, to
   find stale claims; for each waiting item, whether the issues it waits on are still open. Every
-  answer is checked against its expected shape, and every call has a deadline. The tick never writes to GitHub.
+  answer is checked against its expected shape, and every call has a deadline. At most every 10
+  minutes, every registered repository's open issues and pull requests for "Waiting on you"
+  ([engine-waiting.md](engine-waiting.md)). The tick never writes to GitHub.
 
 ## One pass
 
-All in one transaction; another tick running at the same time makes this one answer
+First, outside the pass's transaction and before the stops, **what waits on the owner**: GitHub's
+"Waiting on you" read, at most every 10 minutes, mirrored into asks, and the run decisions whose
+item moved on closed ([engine-waiting.md](engine-waiting.md#the-tick-step)). It never fails the
+pass; what it did is the output's `waiting`.
+
+The rest runs in one transaction; another tick running at the same time makes this one answer
 `another tick runs` and write nothing.
 
 1. **The stops**, in the old engine's order: paused, today's spend at the budget, the overall
@@ -92,7 +99,7 @@ The planning runs and continuations are decisions only: the old engine starts bo
 its own `refused` and `continued` events. The old engine's `AGENT_RUN_PLAN=off` is not ported,
 since this repository has no environment setting for the tick.
 
-Not here yet: waiting checks, answers, leases, merges and holds (spy4x/ringmaster#56 and later).
+Not here yet: answers, leases, merges and holds (spy4x/ringmaster#56 and later).
 
 ## When a pass runs
 

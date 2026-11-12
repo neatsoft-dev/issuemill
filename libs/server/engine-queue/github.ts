@@ -63,6 +63,45 @@ export const PullRequest = type({
 })
 export type PullRequest = typeof PullRequest.infer
 
+/** A login, or `null` for a deleted account. */
+const Login = type({ login: `string` }).or(`null`)
+/** A time GitHub wrote, which `Date.parse` reads. */
+const Time = type(`string`).narrow((at) => !Number.isNaN(Date.parse(at)))
+
+/** The fields the "Waiting on you" read takes of an issue (`WaitingIssue`). */
+export const WAITING_ISSUE_FIELDS = `number,title,url,author,labels,body,createdAt,updatedAt`
+/** The fields the "Waiting on you" read takes of a pull request (`WaitingPull`). */
+export const WAITING_PR_FIELDS =
+  `number,title,url,author,createdAt,updatedAt,statusCheckRollup,comments`
+
+/** An open issue as the "Waiting on you" read takes it, with its URL and body. */
+export const WaitingIssue = type({
+  number: `number.integer > 0`,
+  title: `string`,
+  url: `string`,
+  author: Login,
+  labels: type({ name: `string` }).array(),
+  "body?": `string | null`,
+  createdAt: Time,
+  updatedAt: Time,
+})
+export type WaitingIssue = typeof WaitingIssue.infer
+
+/** An open pull request as the "Waiting on you" read takes it: its checks and comments. */
+export const WaitingPull = type({
+  number: `number.integer > 0`,
+  title: `string`,
+  url: `string`,
+  author: Login,
+  createdAt: Time,
+  updatedAt: Time,
+  /** Check runs carry a `conclusion`, commit statuses a `state`. */
+  statusCheckRollup: type({ "conclusion?": `string | null`, "state?": `string | null` }).array()
+    .or(`null`),
+  comments: type({ author: Login, body: `string`, createdAt: Time }).array().or(`null`),
+})
+export type WaitingPull = typeof WaitingPull.infer
+
 /** The `--jq` filter that prints, per timeline page, when `in-progress` was added, as a list. */
 const LABELED_JQ =
   `[.[] | select(.event == "labeled" and .label.name == "in-progress") | .created_at]`
@@ -103,6 +142,10 @@ export interface GitHub {
   openPullRequests(repo: string): Promise<PullRequest[]>
   /** When `ref` last got its `in-progress` label, in milliseconds; 0 when its timeline shows none. */
   inProgressSince(ref: string): Promise<number>
+  /** A repository's open issues with their bodies, at most 200, for "Waiting on you". */
+  waitingIssues(repo: string): Promise<WaitingIssue[]>
+  /** A repository's open pull requests with checks and comments, at most 100. */
+  waitingPulls(repo: string): Promise<WaitingPull[]>
 }
 
 /** {@link GitHub} over `gh`, run through `exec`. */
@@ -210,5 +253,37 @@ export function ghCli(exec: Exec): GitHub {
       return pages.flat().map((at) => Date.parse(at)).filter((at) => at > 0)
         .reduce((last, at) => Math.max(last, at), 0)
     },
+    waitingIssues: (repo) =>
+      gh(
+        [
+          `issue`,
+          `list`,
+          `-R`,
+          repo,
+          `--state`,
+          `open`,
+          `--limit`,
+          `200`,
+          `--json`,
+          WAITING_ISSUE_FIELDS,
+        ],
+        WaitingIssue.array(),
+      ),
+    waitingPulls: (repo) =>
+      gh(
+        [
+          `pr`,
+          `list`,
+          `-R`,
+          repo,
+          `--state`,
+          `open`,
+          `--limit`,
+          `100`,
+          `--json`,
+          WAITING_PR_FIELDS,
+        ],
+        WaitingPull.array(),
+      ),
   }
 }

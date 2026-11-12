@@ -475,7 +475,7 @@ Deno.test(`a tick another tick holds back writes nothing`, async () => {
     await project(sql, FINANCY, 1)
     const fake = github(issue(1, [`p1-critical`]))
     await sql.begin(async (tx) => {
-      await tx`SELECT pg_advisory_xact_lock(hashtext('engine-queue-tick'))`
+      await tx`SELECT pg_advisory_xact_lock(hashtext('engine-queue-tick:' || current_schema()))`
       expect(await main([], deps(sql, fake))).toEqual({
         code: 0,
         body: { success: true, output: { skipped: `another tick runs` } },

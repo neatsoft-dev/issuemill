@@ -2278,3 +2278,23 @@ CREATE TABLE asks (
 );
 
 CREATE INDEX asks_open ON asks (closed_at, created_at);
+
+-- What waits on the owner on GitHub (docs/engine-waiting.md), mirrored into `asks` by the tick.
+CREATE TABLE waiting (
+    project TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    url TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    author TEXT NOT NULL,
+    since TIMESTAMPTZ(3) NOT NULL,
+    PRIMARY KEY (project, url),
+    CONSTRAINT waiting_kind_check
+        CHECK (kind IN ('manual', 'question', 'gate-failed', 'no-green-check', 'outside'))
+);
+
+CREATE TABLE waiting_checks (
+    repo TEXT PRIMARY KEY,
+    checked_at TIMESTAMPTZ(3) NOT NULL,
+    error TEXT
+);

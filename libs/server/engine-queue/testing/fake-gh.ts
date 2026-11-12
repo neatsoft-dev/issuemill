@@ -5,7 +5,7 @@
  * @module
  */
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
-import type { Exec, Issue } from "../github.ts"
+import { type Exec, type Issue, WAITING_ISSUE_FIELDS, WAITING_PR_FIELDS } from "../github.ts"
 
 /** An issue as `gh issue view` answers it, with the URL `gh` adds. */
 export type View = Issue & {
@@ -44,6 +44,13 @@ export interface FakeGh {
    * when missing.
    */
   labeled: Map<string, string[][]>
+  /**
+   * Open issues by repository as the "Waiting on you" read asks for them (`WAITING_ISSUE_FIELDS`);
+   * a repository not here makes that read fail.
+   */
+  waitingIssues: Map<string, unknown[]>
+  /** Open pull requests by repository for the "Waiting on you" read; none when missing. */
+  waitingPulls: Map<string, unknown[]>
   /** Refs and repositories whose every command fails. */
   failing: Set<string>
   /** Raw output by the first four arguments after `gh`, such as `issue list -R x/y`. */
@@ -71,6 +78,8 @@ export function fakeGh(): FakeGh {
     parents: new Map(),
     pulls: new Map(),
     labeled: new Map(),
+    waitingIssues: new Map(),
+    waitingPulls: new Map(),
     failing: new Set(),
     raw: new Map(),
     view: (issue, repo = `spy4x/seed`) => ({
@@ -93,6 +102,15 @@ export function fakeGh(): FakeGh {
 
 function answer(fake: FakeGh, args: string[]): RunCommandResult {
   const json = (value: unknown) => done(JSON.stringify(value))
+  if (args[0] === `issue` && args[1] === `list` && args.includes(WAITING_ISSUE_FIELDS)) {
+    const repo = args[3]
+    const list = fake.waitingIssues.get(repo)
+    return list && !fake.failing.has(repo) ? json(list) : failed(`could not list ${repo}`)
+  }
+  if (args[0] === `pr` && args[1] === `list` && args.includes(WAITING_PR_FIELDS)) {
+    const repo = args[3]
+    return fake.failing.has(repo) ? failed(`HTTP 502`) : json(fake.waitingPulls.get(repo) ?? [])
+  }
   if (args[0] === `issue` && args[1] === `list`) {
     const repo = args[3]
     const list = fake.issues.get(repo)

@@ -7,6 +7,7 @@
  * @module
  */
 import type postgres from "postgres"
+import { WAITING_EVERY_MS } from "@server/engine-waiting/waiting.ts"
 import { main as tickMain } from "./cli.ts"
 import { ceilingOf, type RunningRun, runProject, SLOT_MODES } from "./mirror.ts"
 import { ceilingFull } from "./room.ts"
@@ -25,7 +26,7 @@ export const REST_MS = 10_000
  */
 export const IDLE_PASS_MS = 5 * 60_000
 /** A pass while no slot is free, so the tick still refreshes what waits on the owner. */
-export const WAITING_EVERY_MS = 10 * 60_000
+export { WAITING_EVERY_MS }
 
 /** What the dispatcher reads from the mirror on each poll. */
 export interface Signals {

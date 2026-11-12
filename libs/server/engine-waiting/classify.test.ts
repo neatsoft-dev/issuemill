@@ -1,0 +1,192 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import type { WaitingIssue, WaitingPull } from "@server/engine-queue/github.ts"
+import { classify, parseOptions, REASONS, refOfUrl, saysGateFailed } from "./classify.ts"
+
+// The old engine's cases (`src/waiting.test.ts`), with the same answers.
+
+const NOW = Date.parse(`2026-11-06T18:00:00Z`)
+const minutesAgo = (m: number) => new Date(NOW - m * 60_000).toISOString()
+
+const issue = (number: number, labels: string[], author = `spy4x`): WaitingIssue => ({
+  number,
+  title: `Issue ${number}`,
+  url: `https://github.com/spy4x/financy/issues/${number}`,
+  author: { login: author },
+  labels: labels.map((name) => ({ name })),
+  createdAt: minutesAgo(600),
+  updatedAt: minutesAgo(30),
+})
+
+const pr = (number: number, over: Partial<WaitingPull> = {}): WaitingPull => ({
+  number,
+  title: `PR ${number}`,
+  url: `https://github.com/spy4x/financy/pull/${number}`,
+  author: { login: `spy4x` },
+  createdAt: minutesAgo(600),
+  updatedAt: minutesAgo(120),
+  statusCheckRollup: [],
+  comments: [],
+  ...over,
+})
+
+const kinds = (issues: WaitingIssue[], prs: WaitingPull[]) =>
+  classify(`financy`, issues, prs, NOW).map((row) => [row.url.split(`/`).at(-1), row.kind])
+
+Deno.test(`a manual issue is a manual step, a needs-decision issue a question, others nothing`, () => {
+  expect(
+    kinds([issue(1, [`manual`]), issue(2, [`needs-decision`]), issue(3, [`p2-high`])], []),
+  ).toEqual([[`1`, `manual`], [`2`, `question`]])
+})
+
+Deno.test(`an outsider's issue or PR is listed as outside whatever its labels, with their login`, () => {
+  const rows = classify(
+    `financy`,
+    [issue(4, [`manual`], `stranger`), { ...issue(5, []), author: null }],
+    [pr(5, { author: { login: `dependabot[bot]` } })],
+    NOW,
+  )
+  expect(rows.map((row) => [row.kind, row.author, row.since])).toEqual([
+    [`outside`, `stranger`, minutesAgo(600)],
+    [`outside`, `ghost`, minutesAgo(600)],
+    [`outside`, `dependabot[bot]`, minutesAgo(600)],
+  ])
+  expect(rows[0].reason).toBe(`Opened by stranger. Agents leave it alone until you ask.`)
+})
+
+Deno.test(`an owner PR whose newest comment is an agent's failed-gate comment is gate failed`, () => {
+  const comment = (body: string, login = `spy4x`) => ({
+    author: { login },
+    body,
+    createdAt: minutesAgo(10),
+  })
+  const failed = `<!-- agent -->\nReviewer gate failed twice on the same cause; leaving it open.`
+  expect(
+    kinds([], [
+      pr(6, { comments: [comment(failed)], statusCheckRollup: [{ conclusion: `SUCCESS` }] }),
+      // The owner's own words, an outsider's copy, or an older failure then a newer note: not it.
+      pr(7, {
+        comments: [comment(failed.replace(`<!-- agent -->\n`, ``))],
+        statusCheckRollup: [{ conclusion: `SUCCESS` }],
+      }),
+      pr(8, {
+        comments: [comment(failed, `stranger`)],
+        statusCheckRollup: [{ state: `SUCCESS` }],
+      }),
+      pr(9, {
+        comments: [comment(failed), comment(`<!-- agent -->\nMerged after the fix.`)],
+        statusCheckRollup: [{ conclusion: `SUCCESS` }],
+      }),
+    ]),
+  ).toEqual([[`6`, `gate-failed`]])
+})
+
+Deno.test(`a failed gate is a sentence naming the gate or review and a failure, or needs-fix`, () => {
+  expect(saysGateFailed(`The review failed.`)).toBe(true)
+  expect(saysGateFailed(`Failing: the gate`)).toBe(true)
+  expect(saysGateFailed(`Labelled needs-fix`)).toBe(true)
+  // Different sentences, or "gate" inside another word: not it.
+  expect(saysGateFailed(`The review passed. The deploy failed.`)).toBe(false)
+  expect(saysGateFailed(`The review passed\nA deploy failed`)).toBe(false)
+  expect(saysGateFailed(`The tollgate failed`)).toBe(false)
+})
+
+Deno.test(`an owner PR with no passing check is listed only after an hour without an update`, () => {
+  expect(
+    kinds([], [
+      pr(10, { updatedAt: minutesAgo(60), statusCheckRollup: [{ conclusion: `FAILURE` }] }),
+      pr(11, { updatedAt: minutesAgo(59) }),
+      pr(12, { statusCheckRollup: [{ conclusion: `FAILURE` }, { state: `SUCCESS` }] }),
+      pr(13, { statusCheckRollup: null, comments: null }),
+    ]),
+  ).toEqual([[`10`, `no-green-check`], [`13`, `no-green-check`]])
+})
+
+Deno.test(`a needs-decision issue's A and B options come with the pick first, in every written form`, () => {
+  const body = (options: string, pick: string) =>
+    `## In short\n\n- A note that is no option.\n\n## What I suggest\n\n${options}\n\n${pick}\n\n## Done when\n\n- [ ] A. Not an option either.\n`
+  // A bold label, with a detail that wraps onto the next line.
+  expect(parseOptions(body(
+    `- **A. Keep "Financy".** No work now.\n- **B. Check, then decide.** Run a search,\n  then decide.`,
+    `My pick: B, because the check takes minutes.`,
+  ))).toEqual([
+    { label: `B. Check, then decide`, detail: `Run a search, then decide.` },
+    { label: `A. Keep "Financy"`, detail: `No work now.` },
+  ])
+  // A bold letter only, and a plain letter: the first sentence is the label when it is short.
+  expect(parseOptions(body(
+    `- **A**: keep it uncapped. Consequence: spikes.\n- **B**: a blocker limit. Consequence: one more setting.`,
+    `My pick is **A**.`,
+  ))).toEqual([
+    { label: `A. Keep it uncapped`, detail: `Consequence: spikes.` },
+    { label: `B. A blocker limit`, detail: `Consequence: one more setting.` },
+  ])
+  const long =
+    `Keep Lighthouse on pull requests with one run over three or four key pages and all of them on main`
+  expect(
+    parseOptions(
+      body(`- A. ${long}. Faster.\n- **Option B:** Nightly only.`, `My pick: option A.`),
+    ),
+  ).toEqual([{ label: `A`, detail: `${long}. Faster.` }, { label: `B. Nightly only`, detail: `` }])
+  // Every spacing the old pattern took between "My pick", the colon, the stars and the letter.
+  for (const pick of [`My pick:B`, `my pick  :  ** B`, `My pick **B**`, `My pick is: B`]) {
+    expect(parseOptions(`- A. Yes.\n- B. No.\n\n${pick}`).map((o) => o.label)).toEqual([
+      `B. No`,
+      `A. Yes`,
+    ])
+  }
+})
+
+Deno.test(`no pick, one option, a repeated letter or prose gives no options`, () => {
+  const two = `- A. One way.\n- B. Another way.`
+  expect(parseOptions(two)).toEqual([])
+  expect(parseOptions(`${two}\n\nMy pick: C.`)).toEqual([])
+  expect(parseOptions(`- A. One way.\n\nMy pick: A.`)).toEqual([])
+  expect(parseOptions(`- A. One way.\n- A. Same letter.\n\nMy pick: A.`)).toEqual([])
+  expect(parseOptions(`- A list of things.\n- B. Another.\n\nMy pick: B.`)).toEqual([])
+  expect(parseOptions(`Option A: a window. Option B: full copies. My pick is A.`)).toEqual([])
+  // Indented lists answer several questions in one issue.
+  expect(parseOptions(`- **Wrapper.**\n  - A. Capacitor.\n  - B. Native.\n\nMy pick: A.`))
+    .toEqual([])
+  // With the heading, options outside "What I suggest" are not read.
+  expect(
+    parseOptions(`## In short\n\n- A. Old.\n- B. Older.\n\n## What I suggest\n\nMy pick: A.\n`),
+  ).toEqual([])
+  expect(parseOptions(`- A. Yes.\n- B. No.\n\nMy pick: b.`).map((o) => o.label)).toEqual([
+    `B. No`,
+    `A. Yes`,
+  ])
+})
+
+Deno.test(`a body past GitHub's limit is read only up to it`, () => {
+  const options = `- A. Yes.\n- B. No.\n\n`
+  expect(parseOptions(`${options}My pick: B.`).length).toBe(2)
+  expect(parseOptions(`${options}${` `.repeat(70_000)}My pick: B.`)).toEqual([])
+})
+
+Deno.test(`a pick line built to make the pattern backtrack is read at once`, () => {
+  // Milliseconds here; the old pattern's adjacent \s* backtracked in cubic time over the spaces.
+  const spaces = ` `.repeat(60_000)
+  expect(parseOptions(`- A. Yes.\n- B. No.\n\nMy pick${spaces}:${spaces}Z`)).toEqual([])
+})
+
+Deno.test(`a needs-decision issue with options carries them and asks for a pick`, () => {
+  const [plain, picks] = classify(
+    `financy`,
+    [
+      { ...issue(2, [`needs-decision`]), body: `Which one?` },
+      { ...issue(3, [`needs-decision`]), body: `- A. Yes.\n- B. No.\n\nMy pick: B.` },
+    ],
+    [],
+    NOW,
+  )
+  expect([plain.options, plain.reason]).toEqual([[], REASONS.question])
+  expect(picks.options).toEqual([{ label: `B. No`, detail: `` }, { label: `A. Yes`, detail: `` }])
+  expect(picks.reason).toBe(REASONS.pick)
+})
+
+Deno.test(`an issue or PR address gives its reference, any other address none`, () => {
+  expect(refOfUrl(`https://github.com/spy4x/seed/issues/3`)).toBe(`spy4x/seed#3`)
+  expect(refOfUrl(`https://github.com/spy4x/seed/pull/4`)).toBe(`spy4x/seed#4`)
+  expect(refOfUrl(`https://example.com/spy4x/seed/pull/4`)).toBeNull()
+})

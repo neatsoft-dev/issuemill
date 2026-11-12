@@ -45,6 +45,7 @@ export async function main(args: readonly string[], deps: TickDeps): Promise<Out
           tickId: result.tickId,
           decisions: result.decisions.map((d) => ({ ...d, kind: KINDS[d.kind] })),
           queue: result.lines,
+          waiting: result.waiting,
         },
       },
     }

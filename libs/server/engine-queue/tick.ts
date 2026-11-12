@@ -9,6 +9,7 @@
  */
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { checkWaiting, type WaitingOutcome } from "@server/engine-waiting/waiting.ts"
 import { queueBlockers, replan, requeueWaiting, type Rows, syncExclusive } from "./build.ts"
 import type { GitHub } from "./github.ts"
 import { type Inputs, readInputs } from "./mirror.ts"
@@ -61,11 +62,15 @@ export interface TickDeps {
   load: () => Promise<Load | null>
 }
 
-/** One pass's result: its id, its decisions in order, and the queue changes it made. */
+/**
+ * One pass's result: its id, its decisions in order, the queue changes it made, and what its
+ * "Waiting on you" step did.
+ */
 export interface TickResult {
   tickId: string
   decisions: Decision[]
   lines: string[]
+  waiting: WaitingOutcome
 }
 
 /** A decision before the tick stamps it: `rank` and `waitsOn` default to none. */
@@ -131,7 +136,9 @@ function startReason(item: QueueItem, stale: boolean): string {
 }
 
 /**
- * Runs one pass, in the old engine's order. The stops (paused, budget, the overall ceiling, usage,
+ * Runs one pass, in the old engine's order. First the "Waiting on you" step
+ * (`@server/engine-waiting`), outside the pass's transaction and before the stops, so the list
+ * stays fresh while paused or at a limit; it never fails the pass. Then the stops (paused, budget, the overall ceiling, usage,
  * load), each one `stopped` row that ends the pass. The parked lead runs it would continue
  * (`parked.ts`): `would_continue` or `skipped`, and a full ceiling ends the pass. No project with
  * a lead limit, or a ceiling the continuations filled, ends it with a `stopped` row. Then the
@@ -152,6 +159,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
   const decide: Decide = (decision) => decisions.push({ rank: null, waitsOn: [], ...decision })
   const stop = (reason: string) =>
     decide({ kind: DecisionKind.Stopped, reason, project: null, issue: null })
+  const waiting = await checkWaiting(deps, now)
   return await deps.sql.begin(`ISOLATION LEVEL REPEATABLE READ`, async (tx) => {
     if (!await lockTick(tx)) return null
     const inputs = await readInputs(tx, now)
@@ -194,7 +202,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
     }
     for (const issue of rows.changed) await saveItem(tx, rows.items.get(issue)!, now)
     await insertDecisions(tx, tickId, decisions, now)
-    return { tickId, decisions, lines }
+    return { tickId, decisions, lines, waiting }
   }) as TickResult | null
 }
 
