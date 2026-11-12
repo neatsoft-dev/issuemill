@@ -83,8 +83,11 @@ const timestamp = type(`string`).narrow((value, ctx) => {
 
 const boolean = type(`0 | 1`)
 
+/** A `\u0000` escape that is not itself an escaped backslash followed by `u0000`. */
+const NUL_ESCAPE = /(?<!\\)(?:\\\\)*\\u0000/
+
 const json = type(`string.json`).narrow((value, ctx) =>
-  !value.includes(`\\u0000`) || ctx.reject(`JSON without \\u0000`)
+  !NUL_ESCAPE.test(value) || ctx.reject(`JSON without \\u0000`)
 )
 
 /** Dollars that convert to whole millionths with no remainder. */

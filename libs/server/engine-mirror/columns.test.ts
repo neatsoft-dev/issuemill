@@ -64,6 +64,10 @@ Deno.test("JSON text passes as text, and text that is not JSON or holds \\u0000 
   expect(mapValue(ColumnKind.Json, `[1]`)).toBe(`[1]`)
   expect(accepts(ColumnKind.Json, `{"a":`)).toBe(false)
   expect(accepts(ColumnKind.Json, `"a\\u0000b"`)).toBe(false)
+  expect(accepts(ColumnKind.Json, `"a\\\\\\u0000b"`)).toBe(false)
+  expect(accepts(ColumnKind.Json, `"printf '\\\\u0000'"`)).toBe(true)
+  expect(accepts(ColumnKind.Json, `"a\\\\\\\\u0000b"`)).toBe(true)
+  expect(accepts(ColumnKind.Json, `"a\\\\\\\\\\u0000b"`)).toBe(false)
 })
 
 Deno.test("a UUID is lowercase, so two SQLite keys never become one", () => {
