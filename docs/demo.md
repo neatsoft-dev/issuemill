@@ -116,6 +116,9 @@ updates the demo in the same PR:
   seeded with nothing: only the homelab's mirror fills them, and a demo server runs none. The
   dashboard views (`v_*`) read those tables, so they show no rows on a demo server and need no
   change.
+- **The engine's queue** (`queue_items`, `tick_decisions`, `queue_projects`, `queue_plan`,
+  [engine-queue.md](engine-queue.md)) is wiped like the rest and seeded with nothing: only
+  `engine:tick` on the homelab fills it.
 - **Data exports** need no change: the wipe empties `data_exports`, the seed writes none (a ready
   row would have no file behind it), and the nightly clean-up deletes the files the wipe left in
   the file store. A new table that holds a person's data adds a section to the export instead

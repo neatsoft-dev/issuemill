@@ -1,0 +1,233 @@
+/**
+ * Which issues the queue holds, in which order, picked in code from GitHub's lists, and when to
+ * pick them again: the old engine's `buildPlan`, `ordered`, `projectPlans` and `replanReason`
+ * (`src/agent-queue.ts`). Pure: no I/O.
+ *
+ * @module
+ */
+import type { Issue, Milestone } from "./github.ts"
+
+/** The repositories of tooling and flow fixes, candidates at any time at `p2-high`. */
+export const TOOLING_REPOS = [`spy4x/dotfiles`, `spy4x/ringmaster`]
+/** Labels that keep an issue out of the queue everywhere. */
+const NEVER = [`manual`, `needs-decision`, `in-progress`]
+/** Labels that keep an issue out of the queue outside a milestone. */
+const LOW = [`p4-low`, `p5-someday`]
+/** Sources that stay ahead of every other candidate, in this order, whatever an order says. */
+const FIRST = [`p1`, `p1-tooling`]
+/** The only author whose issues are queued. */
+export const OWNER = `spy4x`
+/** A plan this old is made again, whatever changed. */
+export const PLAN_MAX_AGE_MS = 7 * 86_400_000
+
+/** One planned item: `owner/repo#n`, its title and the group that picked it. */
+export interface Candidate {
+  issue: string
+  title: string
+  source: string
+}
+
+/** A repository's open issues. */
+export interface RepoIssues {
+  repo: string
+  issues: Issue[]
+}
+
+/** A focus repository's open issues and milestones. */
+export interface FocusState extends RepoIssues {
+  milestones: Milestone[]
+}
+
+/** Whether `issue` carries the label `name`. */
+export function hasLabel(issue: Pick<Issue, `labels`>, name: string): boolean {
+  return issue.labels.some((label) => label.name === name)
+}
+
+/** Open milestones, due first, undated last, then by number. */
+export function byDue(milestones: readonly Milestone[]): Milestone[] {
+  const due = (m: Milestone) => m.due_on === null ? Infinity : Date.parse(m.due_on)
+  return [...milestones].sort((a, b) => due(a) - due(b) || a.number - b.number)
+}
+
+/**
+ * Whether an issue may be queued: by `spy4x`, without `manual`, `needs-decision` or
+ * `in-progress`, and outside a milestone not at `p4-low` or `p5-someday`.
+ */
+export function isCandidate(issue: Issue, inMilestone: boolean): boolean {
+  if (issue.author.login !== OWNER) return false
+  const labels = issue.labels.map((label) => label.name)
+  if (labels.some((name) => NEVER.includes(name))) return false
+  return inMilestone || !labels.some((name) => LOW.includes(name))
+}
+
+const oldestFirst = <T extends { createdAt: string }>(list: readonly T[]) =>
+  [...list].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+
+/**
+ * The plan, in order, each group oldest first and no issue twice: `p1-critical` in the focus and
+ * tooling repositories; `p1-tooling` in the same repositories; `p2-high` tooling fixes; the
+ * due-first milestone that still has an issue not waiting in the queue (later ones when it has
+ * none); only when no milestone has such an issue, the focus repository's backlog: issues in no
+ * milestone at `p2-high`, `p3-medium` or no priority. An issue in a milestone that is not the
+ * current one is never planned. `waiting` holds the queue's waiting items.
+ */
+export function buildPlan(
+  focus: FocusState,
+  tooling: readonly RepoIssues[],
+  waiting: ReadonlySet<string>,
+): Candidate[] {
+  const plan: Candidate[] = []
+  const seen = new Set<string>()
+  const key = (repo: string, issue: Issue) => `${repo}#${issue.number}`
+  const add = (repo: string, issue: Issue, source: string) => {
+    const id = key(repo, issue)
+    if (seen.has(id)) return
+    seen.add(id)
+    plan.push({ issue: id, title: issue.title, source })
+  }
+  const tag = ({ repo, issues }: RepoIssues) =>
+    issues.map((issue) => ({ repo, issue, createdAt: issue.createdAt }))
+  const fixes = tooling.filter((group) => group.repo !== focus.repo).flatMap(tag)
+  const urgent = oldestFirst([...tag(focus), ...fixes])
+  for (const { repo, issue } of urgent) {
+    if (hasLabel(issue, `p1-critical`) && isCandidate(issue, false)) add(repo, issue, `p1`)
+  }
+  for (const { repo, issue } of urgent) {
+    if (hasLabel(issue, `p1-tooling`) && isCandidate(issue, false)) {
+      add(repo, issue, `p1-tooling`)
+    }
+  }
+  for (const { repo, issue } of oldestFirst(fixes)) {
+    if (hasLabel(issue, `p2-high`) && isCandidate(issue, false)) add(repo, issue, `tooling`)
+  }
+  for (const milestone of byDue(focus.milestones)) {
+    const issues = oldestFirst(focus.issues).filter((issue) =>
+      issue.milestone?.title === milestone.title && isCandidate(issue, true)
+    )
+    const open = issues.some((issue) => {
+      const id = key(focus.repo, issue)
+      return !seen.has(id) && !waiting.has(id)
+    })
+    if (!open) continue
+    for (const issue of issues) add(focus.repo, issue, `milestone:${milestone.title}`)
+    return plan
+  }
+  for (const issue of oldestFirst(focus.issues)) {
+    if (issue.milestone !== null) continue
+    const priority = issue.labels.find((label) => /^p\d-/.test(label.name))?.name
+    const level = priority === undefined || [`p2-high`, `p3-medium`].includes(priority)
+    if (level && isCandidate(issue, false)) add(focus.repo, issue, `backlog`)
+  }
+  return plan
+}
+
+/**
+ * `plan` in groups: `p1-critical` (`p1`), then `p1-tooling`, then the rest. Within each group the
+ * issues `order` names come first, in that order, then the others in their own order. A ref in
+ * `order` that is not in `plan` is ignored: an order never adds an issue.
+ */
+export function ordered<T extends Candidate>(
+  plan: readonly T[],
+  order: readonly string[] = [],
+): T[] {
+  const group = (c: Candidate) => {
+    const index = FIRST.indexOf(c.source)
+    return index === -1 ? FIRST.length : index
+  }
+  const at = (c: Candidate) => {
+    const index = order.indexOf(c.issue)
+    return index === -1 ? order.length : index
+  }
+  // `sort` is stable: the issues the order leaves out keep their code order.
+  return [...plan].sort((a, b) => group(a) - group(b) || at(a) - at(b))
+}
+
+/**
+ * One plan for several focus repositories, one after the other, in the order listed: each its
+ * {@link buildPlan}, the tooling groups with the first only, ordered by its planning run's stored
+ * order (`orders`, repository → refs), and no issue twice across repositories.
+ */
+export function buildPlans(
+  focus: readonly FocusState[],
+  tooling: readonly RepoIssues[],
+  waiting: ReadonlySet<string>,
+  orders: ReadonlyMap<string, readonly string[]> = new Map(),
+): Candidate[] {
+  const seen = new Set<string>()
+  return focus.flatMap((state, index) => {
+    const own = buildPlan(state, index === 0 ? tooling : [], waiting)
+    const plan = ordered(own, orders.get(state.repo)).filter((c) => !seen.has(c.issue))
+    for (const candidate of plan) seen.add(candidate.issue)
+    return plan
+  })
+}
+
+/** What a plan was made from, as hashes: see {@link planHashes}. */
+export interface PlanHashes {
+  focus: string
+  milestone: string
+  urgent: string
+}
+
+/** The last plan's hashes and when it was made. */
+export interface PlanState extends PlanHashes {
+  plannedAt: Date
+}
+
+async function sha256(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest(`SHA-256`, new TextEncoder().encode(text))
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, `0`)).join(``)
+}
+
+/** The current (due-first) milestone's title and the numbers of its open issues, or `none`. */
+function milestoneKey(state: FocusState): string {
+  const current = byDue(state.milestones)[0]
+  if (!current) return `none`
+  const numbers = state.issues.filter((issue) => issue.milestone?.title === current.title)
+    .map((issue) => issue.number).sort((a, b) => a - b)
+  return `${current.title}:${numbers.join(`,`)}`
+}
+
+/**
+ * The old engine's three plan hashes: `focus` of the focus repositories in order, `milestone` of
+ * each one's current milestone and its open issues, and `urgent` of the candidates that may join
+ * the plan at any time (`p1-critical` and `p1-tooling` in the focus and tooling repositories,
+ * `p2-high` in a tooling repository).
+ */
+export async function planHashes(
+  focus: readonly FocusState[],
+  tooling: readonly RepoIssues[],
+): Promise<PlanHashes> {
+  const urgent = [...focus, ...tooling].flatMap(({ repo, issues }) =>
+    issues.filter((issue) =>
+      isCandidate(issue, false) &&
+      (hasLabel(issue, `p1-critical`) || hasLabel(issue, `p1-tooling`) ||
+        (TOOLING_REPOS.includes(repo) && hasLabel(issue, `p2-high`)))
+    ).map((issue) => `${repo}#${issue.number}`)
+  )
+  return {
+    focus: await sha256(focus.map((state) => state.repo).join(`\n`)),
+    milestone: (await Promise.all(focus.map((state) => sha256(milestoneKey(state))))).join(`,`),
+    urgent: await sha256([...new Set(urgent)].sort().join(`,`)),
+  }
+}
+
+/**
+ * Why the queue must be planned again, or `null` to keep its order, as the old engine decides:
+ * no queued item; no plan yet; another list of focus repositories; another current milestone or
+ * set of its issues; another set of urgent candidates; a plan {@link PLAN_MAX_AGE_MS} old. Any
+ * other change, such as an issue raised from `p4-low` to `p3-medium`, waits for one of these.
+ */
+export function replanReason(
+  queued: number,
+  last: PlanState | null,
+  now: PlanHashes,
+  at: Date,
+): string | null {
+  if (queued === 0) return `no queued item`
+  if (!last || last.focus !== now.focus) return `the project list changed`
+  if (last.milestone !== now.milestone) return `the milestone's issues changed`
+  if (last.urgent !== now.urgent) return `the p1-critical or tooling issues changed`
+  if (at.getTime() - last.plannedAt.getTime() >= PLAN_MAX_AGE_MS) return `the plan is 7 days old`
+  return null
+}

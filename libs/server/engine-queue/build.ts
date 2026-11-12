@@ -1,0 +1,161 @@
+/**
+ * The queue, built from the plan and GitHub: the old engine's `replan` (when `replanReason` in
+ * `plan.ts` gives a reason), `queueBlockers` and `syncExclusive` (`src/agent-queue.ts`, every
+ * tick), on the queue rows in memory. The tick writes the rows it changed in its own transaction.
+ *
+ * @module
+ */
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import type { GitHub, Issue } from "./github.ts"
+import { type Candidate, hasLabel, isCandidate, type RepoIssues } from "./plan.ts"
+import { isUnblock, type QueueItem, QueueStatus, UNBLOCK } from "./queue.ts"
+import { ISSUE_REF, projectOf, repoOf } from "./refs.ts"
+
+/** The queue rows by issue, and the issues whose rows changed. */
+export interface Rows {
+  items: Map<string, QueueItem>
+  changed: Set<string>
+}
+
+/** A new queued row. */
+function newItem(issue: string, title: string, source: string, rank: number): QueueItem {
+  return {
+    id: uuidV7(),
+    issue,
+    project: projectOf(issue),
+    title,
+    source,
+    rank,
+    status: QueueStatus.Queued,
+    reason: null,
+    waitsOn: [],
+    exclusive: false,
+  }
+}
+
+/**
+ * Puts `plan` in the queue, ranked from 1 in its order. A new issue is queued. A queued or dropped
+ * one is queued with its new rank, title and source (a dropped one loses its reason), except that
+ * an unblock item that is not dropped keeps rank 0 and its source. A waiting item keeps its status
+ * and only gets the new title: requeueing it is spy4x/ringmaster#174. A queued item the plan no
+ * longer holds, unless it is an unblock item, is dropped as `no longer a candidate`.
+ */
+export function replan(rows: Rows, plan: readonly Candidate[]): void {
+  const { items, changed } = rows
+  for (const [index, candidate] of plan.entries()) {
+    changed.add(candidate.issue)
+    const item = items.get(candidate.issue)
+    if (!item) {
+      items.set(
+        candidate.issue,
+        newItem(candidate.issue, candidate.title, candidate.source, index + 1),
+      )
+      continue
+    }
+    item.title = candidate.title
+    if (item.status === QueueStatus.Waiting) continue
+    const keep = isUnblock(item.source) && item.status !== QueueStatus.Dropped
+    if (!keep) {
+      item.rank = item.rank === 0 && item.status === QueueStatus.Queued ? 0 : index + 1
+      item.source = candidate.source
+    }
+    if (item.status === QueueStatus.Dropped) item.reason = null
+    item.status = QueueStatus.Queued
+    item.waitsOn = []
+  }
+  const planned = new Set(plan.map((candidate) => candidate.issue))
+  for (const item of items.values()) {
+    if (item.status !== QueueStatus.Queued || planned.has(item.issue) || isUnblock(item.source)) {
+      continue
+    }
+    item.status = QueueStatus.Dropped
+    item.reason = `no longer a candidate`
+    item.waitsOn = []
+    changed.add(item.issue)
+  }
+}
+
+/**
+ * Queues what waiting work in a focus repository (`focus`, `owner/repo`) waits on in another
+ * repository, so a focus project never stalls on another project's issue. Walks each waiting
+ * item's `waitsOn`, and on through what those blockers wait on. Each open `spy4x/` issue found
+ * outside the root item's repository that may be queued (any priority) becomes an item with source
+ * `unblock:<root>` and rank 0, so it goes first and outside its project's lead limit. An existing
+ * queued or dropped row is turned into one; a waiting row is walked through; an unblock row is
+ * left alone. A blocker `gh` cannot read is passed over until the next tick. An unblock item no
+ * walk reaches is released to `backlog` work ranked behind the queue. Returns one line per change.
+ */
+export async function queueBlockers(
+  rows: Rows,
+  github: GitHub,
+  focus: readonly string[],
+): Promise<string[]> {
+  const { items, changed } = rows
+  const work = [...items.values()]
+    .filter((item) =>
+      item.status === QueueStatus.Waiting && !isUnblock(item.source) &&
+      focus.includes(repoOf(item.issue))
+    )
+    .sort((a, b) => a.rank - b.rank || a.issue.localeCompare(b.issue))
+    .map((item) => ({ root: item.issue, waitsOn: item.waitsOn }))
+  const seen = new Set(work.map(({ root }) => root))
+  const lines: string[] = []
+  while (work.length > 0) {
+    const { root, waitsOn } = work.shift()!
+    for (const ref of waitsOn) {
+      if (!ISSUE_REF.test(ref) || !ref.startsWith(`spy4x/`) || seen.has(ref)) continue
+      seen.add(ref)
+      const row = items.get(ref)
+      if (row?.status === QueueStatus.Waiting) {
+        work.push({ root, waitsOn: row.waitsOn })
+        continue
+      }
+      if (repoOf(ref) === repoOf(root)) continue
+      if (row && row.status !== QueueStatus.Dropped && isUnblock(row.source)) continue
+      const issue = await github.viewIssue(ref).catch(() => null)
+      if (!issue || issue.state !== `OPEN` || !isCandidate(issue, true)) continue
+      const source = `${UNBLOCK}${root}`
+      if (row) {
+        Object.assign(row, { title: issue.title, source, rank: 0, status: QueueStatus.Queued })
+        row.reason = null
+      } else {
+        items.set(ref, newItem(ref, issue.title, source, 0))
+      }
+      changed.add(ref)
+      lines.push(`queued ${ref} first: ${root} waits on it`)
+    }
+  }
+  const last = Math.max(0, ...[...items.values()].map((item) => item.rank))
+  let next = last
+  for (const item of items.values()) {
+    if (!isUnblock(item.source) || seen.has(item.issue)) continue
+    const root = item.source.slice(UNBLOCK.length)
+    item.source = `backlog`
+    item.rank = ++next
+    changed.add(item.issue)
+    lines.push(`released ${item.issue}: ${root} no longer waits on it`)
+  }
+  return lines
+}
+
+/**
+ * Mirrors the `exclusive` label onto the queue from the open issues just read: an item whose issue
+ * is open with the label is exclusive, every other item of a repository in `lists` is not. Items of
+ * other repositories keep theirs.
+ */
+export function syncExclusive(rows: Rows, lists: readonly RepoIssues[]): void {
+  for (const { repo, issues } of lists) {
+    const labelled = new Set(
+      issues.filter((issue: Issue) => hasLabel(issue, `exclusive`)).map((issue) =>
+        `${repo}#${issue.number}`
+      ),
+    )
+    for (const item of rows.items.values()) {
+      if (repoOf(item.issue) !== repo) continue
+      const exclusive = labelled.has(item.issue)
+      if (item.exclusive === exclusive) continue
+      item.exclusive = exclusive
+      rows.changed.add(item.issue)
+    }
+  }
+}

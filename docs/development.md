@@ -26,6 +26,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `db:upgrade-18`              | Once per server: moves the data from Postgres 16 to 18 ([guide](postgres-18-upgrade.md))        |
 | `engine:mirror`              | One pass of the engine mirror from the old SQLite file ([guide](engine-mirror.md))              |
 | `engine:run`                 | Starts, waits for, stops and reports the engine's runs ([guide](engine-runs.md))                |
+| `engine:tick`                | One shadow tick: builds the queue, records what it would start, starts nothing ([guide](engine-queue.md)) |
 | `engine:compare`             | Compares every dashboard view between the old SQLite file and Postgres ([guide](engine-mirror.md#compare-the-views)) |
 | **Checks and tests**         |                                                                                                 |
 | `check`                      | Lint, format check, type check and unit tests                                                   |

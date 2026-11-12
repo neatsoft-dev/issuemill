@@ -1,0 +1,170 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import { COMMENTS_MAX, needsFirst, projectOf, refsIn, TEXT_MAX, textBlockers } from "./refs.ts"
+
+const OWN = `spy4x/financy#3`
+const owner = (body: string) => ({ author: { login: `spy4x` }, body })
+
+Deno.test(`a project is its issue's repository name`, () => {
+  expect(projectOf(`spy4x/seed#3`)).toBe(`seed`)
+})
+
+Deno.test(`refsIn reads URLs, owner/repo#n, repo#n and bare #n`, () => {
+  expect(refsIn(`https://github.com/spy4x/seed/issues/6 a/b#1 seed#2 #4 x/y/z#5 /q#6`, OWN))
+    .toEqual([
+      `spy4x/seed#6`,
+      `a/b#1`,
+      `spy4x/seed#2`,
+      `spy4x/financy#4`,
+      `y/z#5`,
+      `spy4x/q#6`,
+    ])
+})
+
+Deno.test(`refsIn never reads the previous reference as a prefix`, () => {
+  expect(refsIn(`#1#2`, OWN)).toEqual([`spy4x/financy#1`, `spy4x/financy#2`])
+})
+
+Deno.test(`needsFirst reads the refs of the "Needs first" paragraph only`, () => {
+  const body = [
+    `Intro names #7.`,
+    ``,
+    `**Needs first:** https://github.com/spy4x/seed/issues/696, spy4x/ts-libs#819, #97,`,
+    `#5 and #5 again, and #3 itself.`,
+    ``,
+    `## Done when`,
+    ``,
+    `- [ ] after #8`,
+  ].join(`\n`)
+  expect(needsFirst(body, OWN)).toEqual([
+    `spy4x/seed#696`,
+    `spy4x/ts-libs#819`,
+    `spy4x/financy#97`,
+    `spy4x/financy#5`,
+  ])
+  expect(needsFirst(`No prerequisites.`, OWN)).toEqual([])
+  expect(needsFirst(`It needs first a design pass, see #40.`, OWN)).toEqual([])
+})
+
+Deno.test(`textBlockers reads each blocker wording, in any case, bold, listed or as a heading`, () => {
+  const body = [
+    `**Blocked by spy4x/preact-components#878**`,
+    `Depends on: #96`,
+    `- builds on #102 and https://github.com/spy4x/seed/issues/7`,
+    `1. Waits on spy4x/ts-libs#5`,
+    `## Blocked by #11`,
+    `> __Depends on__ #12`,
+  ].join(`\n`)
+  expect(textBlockers(body, [], OWN)).toEqual([
+    `spy4x/preact-components#878`,
+    `spy4x/financy#96`,
+    `spy4x/financy#102`,
+    `spy4x/seed#7`,
+    `spy4x/ts-libs#5`,
+    `spy4x/financy#11`,
+    `spy4x/financy#12`,
+  ])
+})
+
+Deno.test(`textBlockers ignores the wordings inside a sentence and the issue itself`, () => {
+  const body = `This was blocked by #4 once.\nIt depends on nothing.\nBlocked by #3.`
+  expect(textBlockers(body, [], OWN)).toEqual([])
+})
+
+Deno.test(`textBlockers takes the refs the object starts with, not those after its sentence`, () => {
+  const body = `Depends on #12. Also see #13 for context and PR #14.\nBlocked by #15; see #16`
+  expect(textBlockers(body, [], OWN)).toEqual([`spy4x/financy#12`, `spy4x/financy#15`])
+})
+
+Deno.test(`textBlockers ignores a ref in parentheses`, () => {
+  expect(textBlockers(`Blocked by: nothing now (was #12)`, [], OWN)).toEqual([])
+  expect(textBlockers(`Blocked by #11 (and #12)`, [], OWN)).toEqual([`spy4x/financy#11`])
+})
+
+Deno.test(`textBlockers reads "Blocked on", "Waiting on" and "Needs" before a ref`, () => {
+  const body =
+    `Blocked on #12\nWaiting on #13\nNeeds: #14\nNeeds a design, see #15\nNeeds first a design #16`
+  expect(textBlockers(body, [], OWN)).toEqual([
+    `spy4x/financy#12`,
+    `spy4x/financy#13`,
+    `spy4x/financy#14`,
+  ])
+})
+
+Deno.test(`textBlockers resolves a bare repo#n to the issue's owner`, () => {
+  expect(textBlockers(`Needs seed#96`, [], OWN)).toEqual([`spy4x/seed#96`])
+})
+
+Deno.test(`textBlockers reads an unchecked task box and skips a checked one`, () => {
+  const body =
+    `- [ ] Blocked by #12\n* [ ] Depends on #13\n- [x] Blocked by #14\n- [X] Waits on #15`
+  expect(textBlockers(body, [], OWN)).toEqual([`spy4x/financy#12`, `spy4x/financy#13`])
+})
+
+Deno.test(`textBlockers skips fenced code in the body and the comments`, () => {
+  const body = [
+    `\`\`\`md`,
+    `Blocked by #12`,
+    `\`\`\``,
+    `**Needs first:** #13`,
+    `~~~`,
+    `#14`,
+    `~~~`,
+    `Depends on #15`,
+  ].join(`\n`)
+  const comments = [owner(`~~~~\nWaits on #16\n~~~\nBuilds on #17\n~~~~\nWaits on #18`)]
+  expect(textBlockers(body, comments, OWN)).toEqual([
+    `spy4x/financy#13`,
+    `spy4x/financy#15`,
+    `spy4x/financy#18`,
+  ])
+})
+
+Deno.test(`textBlockers reads the owner's comments, marker or not, and nobody else's`, () => {
+  const comments = [
+    owner(`<!-- agent -->\nWaits on #20`),
+    owner(`Depends on #21`),
+    { author: { login: `stranger` }, body: `Blocked by #22` },
+    { author: null, body: `Blocked by #23` },
+  ]
+  expect(textBlockers(`**Needs first:** #19`, comments, OWN)).toEqual([
+    `spy4x/financy#19`,
+    `spy4x/financy#20`,
+    `spy4x/financy#21`,
+  ])
+})
+
+Deno.test(`textBlockers reads no further than the text cap and the newest owner comments`, () => {
+  const late = `${`x`.repeat(TEXT_MAX)}\nBlocked by #40`
+  const comments = [owner(`Blocked by #41`), ...Array(COMMENTS_MAX).fill(owner(`Hello`))]
+  expect(textBlockers(late, comments, OWN)).toEqual([])
+})
+
+Deno.test(`textBlockers reads names with _, "and" or "or" in them after any separator`, () => {
+  const body = `__Blocked by__ my_repo#4, or_x/a_b#5 and_more#6 or #7 & _lead#8`
+  expect(textBlockers(body, [], OWN)).toEqual([
+    `spy4x/my_repo#4`,
+    `or_x/a_b#5`,
+    `spy4x/and_more#6`,
+    `spy4x/financy#7`,
+    `spy4x/_lead#8`,
+  ])
+})
+
+Deno.test(`the worst text an issue can hold is read in under two seconds`, () => {
+  // A long word before a ref, a line of spaces and lines of `_` before a lone `#` were the slow
+  // inputs: 14 s, no end, and 18.4 s.
+  const word = `Needs first: ${`a`.repeat(TEXT_MAX - 17)} #1`
+  const spaces = ` `.repeat(TEXT_MAX)
+  const refs = `#1`.repeat(TEXT_MAX / 2)
+  const underscores = Array(65).fill(`Needs ${`_`.repeat(989)}#`).join(`\n`)
+  for (const [body, comments] of [[word, [spaces, refs]], [underscores, [underscores]]]) {
+    const started = performance.now()
+    textBlockers(
+      body as string,
+      Array.from({ length: COMMENTS_MAX }, (_, i) => owner(comments[i % comments.length])),
+      OWN,
+    )
+    expect(performance.now() - started).toBeLessThan(2_000)
+  }
+})

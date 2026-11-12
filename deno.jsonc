@@ -34,6 +34,7 @@
     "./libs/server/engine-mirror",
     "./libs/server/engine-overview",
     "./libs/server/engine-runs",
+    "./libs/server/engine-queue",
     "./libs/server/notes",
     "./libs/server/tags",
     "./libs/server/notifications",
@@ -160,6 +161,10 @@
     "engine:run": {
       "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N -R -W --allow-run ./infra/scripts/engine-run.ts",
       "description": "Starts, supervises, stops and reports the new engine's runs (docs/engine-runs.md)"
+    },
+    "engine:tick": {
+      "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N=$DB_HOST:$DB_PORT -R=/proc/loadavg --allow-run=gh ./infra/scripts/engine-tick.ts",
+      "description": "Runs one shadow tick of the new engine: builds its queue and records what it would start, starting nothing (docs/engine-queue.md)"
     },
     "engine:compare": {
       "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N=$DB_HOST:$DB_PORT -R=$ENGINE_SQLITE_PATH ./infra/scripts/engine-compare.ts",
@@ -408,6 +413,7 @@
     "@server/engine-mirror/": "./libs/server/engine-mirror/",
     "@server/engine-overview/": "./libs/server/engine-overview/",
     "@server/engine-runs/": "./libs/server/engine-runs/",
+    "@server/engine-queue/": "./libs/server/engine-queue/",
     "@server/notes/": "./libs/server/notes/",
     "@server/tags/": "./libs/server/tags/",
     "@server/notifications/": "./libs/server/notifications/",

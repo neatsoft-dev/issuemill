@@ -1,0 +1,105 @@
+/**
+ * The shadow queue in Postgres: `queue_items`, `tick_decisions`, `queue_projects` and `queue_plan`
+ * (`2026_12_16_0007_engine_queue.sql`). Plain queries, one per need; the tick decides. Never an
+ * `engine_*` table: those belong to the mirror.
+ *
+ * @module
+ */
+import type postgres from "postgres"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import type { PlanHashes, PlanState } from "./plan.ts"
+import type { Decision, QueueItem, QueueStatus } from "./queue.ts"
+
+/** Every queue row, lowest rank first. */
+export async function readItems(tx: postgres.TransactionSql): Promise<QueueItem[]> {
+  const rows = await tx`SELECT * FROM queue_items ORDER BY rank, issue`
+  return rows.map((row) => ({
+    id: row.id,
+    issue: row.issue,
+    project: row.project,
+    title: row.title,
+    source: row.source,
+    rank: row.rank,
+    status: row.status as QueueStatus,
+    reason: row.reason,
+    waitsOn: row.waits_on,
+    exclusive: row.exclusive,
+  }))
+}
+
+/** Writes `item`, new or changed, as of `now`. */
+export async function saveItem(
+  tx: postgres.TransactionSql,
+  item: QueueItem,
+  now: Date,
+): Promise<void> {
+  await tx`
+    INSERT INTO queue_items (id, issue, project, title, source, rank, status, reason, waits_on,
+      exclusive, planned_at, updated_at)
+    VALUES (${item.id}, ${item.issue}, ${item.project}, ${item.title}, ${item.source},
+      ${item.rank}, ${item.status}, ${item.reason}, ${tx.array(item.waitsOn)}, ${item.exclusive},
+      ${now}, ${now})
+    ON CONFLICT (issue) DO UPDATE SET title = excluded.title, source = excluded.source,
+      rank = excluded.rank, status = excluded.status, reason = excluded.reason,
+      waits_on = excluded.waits_on, exclusive = excluded.exclusive,
+      updated_at = excluded.updated_at`
+}
+
+/** Adds one tick's decisions, in order, all at `now`. */
+export async function insertDecisions(
+  tx: postgres.TransactionSql,
+  tickId: string,
+  decisions: readonly Decision[],
+  now: Date,
+): Promise<void> {
+  for (const decision of decisions) {
+    await tx`
+      INSERT INTO tick_decisions (id, tick_id, at, project, issue, kind, reason, rank, waits_on)
+      VALUES (${uuidV7()}, ${tickId}, ${now}, ${decision.project}, ${decision.issue},
+        ${decision.kind}, ${decision.reason}, ${decision.rank}, ${tx.array(decision.waitsOn)})`
+  }
+}
+
+/** The last plan's hashes and time, or `null` before the first plan. */
+export async function readPlan(tx: postgres.TransactionSql): Promise<PlanState | null> {
+  const [row] = await tx`SELECT focus_hash, milestone_hash, urgent_hash, planned_at FROM queue_plan`
+  return row
+    ? {
+      focus: row.focus_hash,
+      milestone: row.milestone_hash,
+      urgent: row.urgent_hash,
+      plannedAt: row.planned_at,
+    }
+    : null
+}
+
+/** Records a plan made at `now` from `hashes`. */
+export async function savePlan(
+  tx: postgres.TransactionSql,
+  hashes: PlanHashes,
+  now: Date,
+): Promise<void> {
+  await tx`
+    INSERT INTO queue_plan (id, focus_hash, milestone_hash, urgent_hash, planned_at)
+    VALUES (1, ${hashes.focus}, ${hashes.milestone}, ${hashes.urgent}, ${now})
+    ON CONFLICT (id) DO UPDATE SET focus_hash = excluded.focus_hash,
+      milestone_hash = excluded.milestone_hash, urgent_hash = excluded.urgent_hash,
+      planned_at = excluded.planned_at`
+}
+
+/** The projects set off shadow mode; every other project is in it. */
+export async function liveProjects(tx: postgres.TransactionSql): Promise<Set<string>> {
+  const rows = await tx<{ project: string }[]>`
+    SELECT project FROM queue_projects WHERE NOT shadow`
+  return new Set(rows.map((row) => row.project))
+}
+
+/**
+ * Takes the tick's lock for the rest of `tx`, or answers false when another tick holds it, so two
+ * ticks never build the queue at once.
+ */
+export async function lockTick(tx: postgres.TransactionSql): Promise<boolean> {
+  const [{ locked }] = await tx<{ locked: boolean }[]>`
+    SELECT pg_try_advisory_xact_lock(hashtext('engine-queue-tick')) AS locked`
+  return locked
+}

@@ -1,0 +1,148 @@
+/**
+ * Issue references and the blockers an issue's text names: its "Needs first:" paragraph and its
+ * "Blocked by" lines, ported from the old engine's queue (`src/agent-queue.ts`). Pure: no I/O.
+ *
+ * Every text is untrusted (an issue body or comment). Each one is cut to {@link TEXT_MAX}
+ * characters and no pattern here tries more than one split of a run of characters, so the worst
+ * issue known costs tens of milliseconds: a body and 100 owner comments, each 65 lines of `Needs `,
+ * 989 `_` and `#`, took 9.5 s before that (18.4 s on the reviewer's machine) and takes 25 ms now.
+ *
+ * @module
+ */
+
+/** An issue reference, `owner/repo#n`: group 1 the repository, group 2 the number. */
+export const ISSUE_REF = /^([\w.-]+\/[\w.-]+)#(\d+)$/
+
+/** The longest text read, in characters: GitHub's own limit on a body or a comment. */
+export const TEXT_MAX = 65_536
+
+/** The most comments read per issue, the newest. */
+export const COMMENTS_MAX = 100
+
+/** The longest `owner/repo` looked at before a `#n`: two names of 100 characters and a slash. */
+const PREFIX_MAX = 201
+
+/** The project of `owner/repo#n`: the repository's name, `seed` for `spy4x/seed#3`. */
+export function projectOf(ref: string): string {
+  return ref.slice(ref.indexOf(`/`) + 1, ref.indexOf(`#`))
+}
+
+/** The repository of `owner/repo#n`. */
+export const repoOf = (ref: string): string => ref.slice(0, ref.indexOf(`#`))
+
+/** An issue URL, or a `#n` whose `owner/repo` or `repo` prefix is read backwards from the `#`. */
+const SCAN = /github\.com\/([\w.-]+\/[\w.-]+)\/issues\/(\d+)|#(\d+)/g
+
+/**
+ * The issue references in `text`, as `owner/repo#n`: issue URLs, `owner/repo#n`, `repo#n` (a
+ * repository of `own`'s owner) and bare `#n` (an issue of `own`'s repository). Of a longer path
+ * before the `#`, such as `a/b/c#1`, the last two names count, as the old engine's pattern read it.
+ */
+export function refsIn(text: string, own: string): string[] {
+  const [owner, name] = repoOf(own).split(`/`)
+  const refs: string[] = []
+  let end = 0
+  for (const match of text.matchAll(SCAN)) {
+    if (match[1]) refs.push(`${match[1]}#${match[2]}`)
+    else {
+      let start = match.index
+      const floor = Math.max(end, match.index - PREFIX_MAX)
+      while (start > floor && /[\w./-]/.test(text[start - 1])) start--
+      const parts = text.slice(start, match.index).split(`/`)
+      const repo = parts.at(-1) || ``
+      const by = parts.length > 1 ? parts.at(-2) || `` : ``
+      refs.push(`${repo && by ? by : owner}/${repo || name}#${match[3]}`)
+    }
+    end = match.index + match[0].length
+  }
+  return refs
+}
+
+/**
+ * The issues a body names in its "Needs first:" paragraph (from those words to the next blank
+ * line; the colon keeps prose such as "needs first a design" out), as `owner/repo#n` (see
+ * {@link refsIn}). `own` itself is left out.
+ */
+export function needsFirst(body: string, own: string): string[] {
+  const at = body.search(/needs first\W{0,2}:/i)
+  if (at < 0) return []
+  const text = body.slice(at).split(/\n\s*\n/)[0]
+  return [...new Set(refsIn(text, own))].filter((ref) => ref !== own)
+}
+
+/** One issue reference: an issue URL, `owner/repo#n`, `repo#n` or bare `#n`. */
+const REF = String.raw`(?:(?:https?:\/\/)?github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+` +
+  String.raw`|(?:(?:[\w.-]+\/)?[\w.-]+)?#\d+)`
+
+/**
+ * A line that names blockers: it starts, after an optional quote, list marker (an unchecked task
+ * box `- [ ]` too; a checked one is done and never blocks), heading mark and optional bold, with
+ * "Blocked by", "Blocked on", "Depends on", "Waits on", "Waiting on", "Builds on" or "Needs", in
+ * any case. Group 1 is the rest of the line, the object. Spaces after the bold mark are matched
+ * only after one, so two runs of spaces never overlap: a line of spaces costs linear time.
+ */
+const BLOCKER_LINE = new RegExp(
+  String.raw`^[ \t>]*(?:(?:[-*+][ \t]+\[ \][ \t]+|(?:[-*+]|\d+[.)]|#{1,6})[ \t]+))?` +
+    String.raw`(?:(?:\*\*|__)[ \t]*)?(?:blocked (?:by|on)|depends on|wait(?:s|ing) on|builds on|` +
+    String.raw`needs)(?![a-z])(.*)$`,
+  `gim`,
+)
+
+/**
+ * The references a blocker line's object starts with: a list of them joined by spaces, commas,
+ * colons, bold marks, "and" or "or". The first other word, a sentence end or a parenthesis ends
+ * it, so `Depends on #12. Also see #13` names only #12 and `Blocked by: nothing (was #12)` none.
+ * The separators are taken whole and never given back (a lookahead and its backreference), since
+ * `_`, "and" and "or" also fit a name: the old pattern tried every split of a run of `_`, and a
+ * body of such runs took seconds.
+ */
+const OBJECT_REFS = new RegExp(
+  String.raw`^(?:(?=((?:[\s,:*_&]|\b(?:and|or)\b)*))\1${REF})+`,
+  `i`,
+)
+
+/** The longest object read from one blocker line; a list of references is never longer. */
+const OBJECT_MAX = 1000
+
+/**
+ * `text` with each fenced code block (``` or ~~~, closed by a fence of the same mark at least as
+ * long, or by the end) blanked to empty lines, so neither a blocker line nor a "Needs first:"
+ * paragraph is read from code, and a paragraph never runs across a fence.
+ */
+function unfenced(text: string): string {
+  let fence = ``
+  return text.split(`\n`).map((line) => {
+    const mark = /^[ \t>]*(`{3,}|~{3,})/.exec(line)?.[1]
+    if (mark && (!fence || (mark[0] === fence[0] && mark.length >= fence.length))) {
+      fence = fence ? `` : mark
+      return ``
+    }
+    return fence ? `` : line
+  }).join(`\n`)
+}
+
+/** A comment as `gh issue view --json comments` gives it. */
+export interface Comment {
+  author: { login: string } | null
+  body: string
+}
+
+/**
+ * The issues an issue's text says it waits on, as `owner/repo#n`: its "Needs first:" paragraph
+ * and the references its blocker lines' objects start with, in the body and in the comments by
+ * `spy4x` (only the newest {@link COMMENTS_MAX}). Anyone else's comment is ignored, so an outsider
+ * can never block or unblock work. Fenced code is skipped. `own` itself is left out.
+ */
+export function textBlockers(body: string, comments: readonly Comment[], own: string): string[] {
+  const owners = comments.filter((c) => c.author?.login === `spy4x`).slice(-COMMENTS_MAX)
+  const texts = [body, ...owners.map((c) => c.body)].map((text) =>
+    unfenced(text.slice(0, TEXT_MAX))
+  )
+  const refs = texts.flatMap((text) => [
+    ...needsFirst(text, own),
+    ...[...text.matchAll(BLOCKER_LINE)].flatMap(([, rest]) =>
+      refsIn(OBJECT_REFS.exec(rest.slice(0, OBJECT_MAX))?.[0] ?? ``, own)
+    ),
+  ])
+  return [...new Set(refs)].filter((ref) => ref !== own)
+}

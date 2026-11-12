@@ -1,0 +1,116 @@
+/**
+ * A fake `gh` for the queue's tests: an {@link Exec} that answers the commands `ghCli` sends from
+ * maps the test fills, and records every command it was asked to run, `gh` or not.
+ *
+ * @module
+ */
+import type { RunCommandResult } from "@spy4x/platform/server/run-command"
+import type { Exec, Issue } from "../github.ts"
+
+/** An issue as `gh issue view` answers it, with the URL `gh` adds. */
+export type View = Issue & {
+  state: string
+  body: string
+  comments: { author: { login: string } | null; body: string }[]
+  url: string
+}
+
+/** A REST issue as `gh api` answers it. */
+export interface RestIssue {
+  number: number
+  state: string
+  repository_url: string
+}
+
+/** The fake, with its answers open to the test. */
+export interface FakeGh {
+  exec: Exec
+  /** Every command run, `gh` included as the first word. */
+  calls: string[][]
+  /** Open issues by repository; a repository not here makes `gh issue list` fail. */
+  issues: Map<string, Issue[]>
+  /** Open milestones by repository; none when missing. */
+  milestones: Map<string, unknown[]>
+  /** `gh issue view` answers by `owner/repo#n`; a missing one fails, as a deleted issue does. */
+  views: Map<string, View>
+  /** Blocked-by lists by `owner/repo#n`; none when missing. */
+  blockedBy: Map<string, RestIssue[]>
+  /** Parents by `owner/repo#n`; a missing one fails with a 404. */
+  parents: Map<string, RestIssue>
+  /** Refs and repositories whose every command fails. */
+  failing: Set<string>
+  /** Raw output by the first four arguments after `gh`, such as `issue list -R x/y`. */
+  raw: Map<string, string>
+  /** The view of `issue` in `repo`, open, with an empty body and no comments. */
+  view(issue: Issue, repo?: string): View
+}
+
+const done = (stdout: string): RunCommandResult => ({ success: true, code: 0, stdout, stderr: `` })
+const failed = (stderr: string): RunCommandResult => ({
+  success: false,
+  code: 1,
+  stdout: ``,
+  stderr,
+})
+
+/** A fake `gh` with nothing in it. */
+export function fakeGh(): FakeGh {
+  const fake: FakeGh = {
+    calls: [],
+    issues: new Map(),
+    milestones: new Map(),
+    views: new Map(),
+    blockedBy: new Map(),
+    parents: new Map(),
+    failing: new Set(),
+    raw: new Map(),
+    view: (issue, repo = `spy4x/seed`) => ({
+      ...issue,
+      state: `OPEN`,
+      body: ``,
+      comments: [],
+      url: `https://github.com/${repo}/issues/${issue.number}`,
+    }),
+    exec(argv) {
+      fake.calls.push(argv)
+      if (argv[0] !== `gh`) return Promise.resolve(failed(`${argv[0]}: not found`))
+      const raw = fake.raw.get(argv.slice(1, 5).join(` `))
+      if (raw !== undefined) return Promise.resolve(done(raw))
+      return Promise.resolve(answer(fake, argv.slice(1)))
+    },
+  }
+  return fake
+}
+
+function answer(fake: FakeGh, args: string[]): RunCommandResult {
+  const json = (value: unknown) => done(JSON.stringify(value))
+  if (args[0] === `issue` && args[1] === `list`) {
+    const repo = args[3]
+    const list = fake.issues.get(repo)
+    return list && !fake.failing.has(repo) ? json(list) : failed(`could not list ${repo}`)
+  }
+  if (args[0] === `issue` && args[1] === `view`) {
+    const ref = `${args[4]}#${args[2]}`
+    const view = fake.views.get(ref)
+    if (!view || fake.failing.has(ref)) return failed(`Could not resolve to an issue`)
+    return json(args[6] === `state,url` ? { state: view.state, url: view.url } : view)
+  }
+  const path = args[1] ?? ``
+  const milestones = /^repos\/([^/]+\/[^/]+)\/milestones\?/.exec(path)
+  if (milestones) {
+    if (fake.failing.has(milestones[1])) return failed(`HTTP 502`)
+    return json(fake.milestones.get(milestones[1]) ?? [])
+  }
+  const relation = /^repos\/([^/]+\/[^/]+)\/issues\/(\d+)\/(dependencies\/blocked_by|parent)/
+    .exec(path)
+  if (relation) {
+    const ref = `${relation[1]}#${relation[2]}`
+    if (fake.failing.has(ref)) return failed(`HTTP 502`)
+    if (relation[3] === `parent`) {
+      const parent = fake.parents.get(ref)
+      return parent ? json(parent) : failed(`HTTP 404: Not Found`)
+    }
+    return json(fake.blockedBy.get(ref) ?? [])
+  }
+  return failed(`fake gh does not know: ${args.join(` `)}`)
+}
