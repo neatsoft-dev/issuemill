@@ -20,6 +20,9 @@ import {
   processStdin,
 } from "@spy4x/platform/server/process"
 import { runCommand } from "@spy4x/platform/server/run-command"
+import type postgres from "postgres"
+import { gitleaksScan } from "../../libs/server/engine-pushes/scan.ts"
+import { type Pusher, pusher } from "../../libs/server/engine-pushes/send.ts"
 import { type CliDeps, main as runCli } from "../../libs/server/engine-runs/cli.ts"
 import { readBounded, type RunFilesPort } from "../../libs/server/engine-runs/files.ts"
 import { systemdRunner } from "../../libs/server/engine-runs/systemd-runner.ts"
@@ -61,7 +64,7 @@ export function engineEnv(env: EnvReader): Record<string, string> {
     ENGINE_RUNS_DIR: runsDir(env),
     ENGINE_ENV_FILE: envFile(env),
   }
-  for (const name of [`DB_HOST`, `DB_PORT`]) {
+  for (const name of [`DB_HOST`, `DB_PORT`, `ENGINE_ACCOUNTS_FILE`]) {
     const value = env.get(name)
     if (value) pass[name] = value
   }
@@ -107,6 +110,43 @@ export const hostFiles: RunFilesPort & { readText(path: string, max: number): Pr
     },
   }
 
+/** The longest account tokens file read. */
+const ACCOUNTS_MAX_BYTES = 64 * 1024
+
+/**
+ * The account tokens file the ntfy server and the owner's real topic come from:
+ * `ENGINE_ACCOUNTS_FILE`, or `~/sync/code/homelab/.env.accounts`.
+ */
+export function accountsFile(env: EnvReader): string {
+  const home = env.get(`HOME`) ?? ``
+  return env.get(`ENGINE_ACCOUNTS_FILE`) || `${home}/sync/code/homelab/.env.accounts`
+}
+
+/**
+ * The engine's {@link Pusher} on this host: the account tokens file, `gitleaks` with its text in
+ * the runs folder, and the platform `fetch` (docs/engine-pushes.md).
+ */
+export function hostPusher(sql: postgres.Sql, env: EnvReader): Pusher {
+  const dir = runsDir(env)
+  return pusher({
+    sql,
+    env,
+    now: () => new Date(),
+    fetch: globalThis.fetch,
+    readAccounts: async () =>
+      new TextDecoder().decode(await hostFiles.readText(accountsFile(env), ACCOUNTS_MAX_BYTES)),
+    scan: gitleaksScan({
+      dir,
+      async writePrivate(path, text) {
+        await hostFiles.makePrivateDir(dir)
+        await hostFiles.writePrivate(path, text)
+      },
+      remove: (path) => hostFiles.remove(path),
+      exec: (argv, signal) => runCommand(argv, { signal }),
+    }),
+  })
+}
+
 /** Runs one command and answers its exit code. */
 export async function main(args: string[], env: EnvReader = processEnv): Promise<number> {
   const sql = createSqlFromEnv(postgresEnv(env))
@@ -126,6 +166,7 @@ export async function main(args: string[], env: EnvReader = processEnv): Promise
       runsDir: runsDir(env),
       self: [Deno.execPath(), `run`, `--env-file=${envFile(env)}`, ...PERMISSIONS, SELF],
       engineEnv: engineEnv(env),
+      push: hostPusher(sql, env),
       readBrief: (source, max) =>
         source === `-`
           ? readBounded((buffer) => processStdin.read(buffer), max)

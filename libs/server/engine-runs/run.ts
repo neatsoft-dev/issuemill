@@ -42,6 +42,8 @@ export enum RunEventKind {
   /** The unit was stopped at once. */
   Stop = 5,
   End = 6,
+  /** The run's cost passed `RUN_ALERT_USD`; its one urgent push was sent. */
+  OverAlert = 7,
 }
 
 /** The lowercase name of each status, as the CLI prints it. */

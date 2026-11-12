@@ -1,0 +1,86 @@
+# Engine pushes
+
+How the new engine tells the owner that something needs him: ntfy pushes, as the old engine sends
+them ([spy4x/ringmaster#56](https://github.com/spy4x/ringmaster/issues/56)). Until the handover
+([spy4x/ringmaster#60](https://github.com/spy4x/ringmaster/issues/60)), every push goes to a test
+topic, because the old engine still pushes to the owner's real topic and he would get every push
+twice.
+
+**You need:** this instance's Postgres with its migrations applied, `gitleaks` on the `PATH`, and
+the homelab's account tokens file with `NTFY_URL`, `NTFY_TOPIC` and, when the server asks for one,
+`NTFY_TOKEN`.
+
+## Settings
+
+| Variable               | Default                             | Meaning                                            |
+| ---------------------- | ----------------------------------- | -------------------------------------------------- |
+| `ENGINE_NTFY_TOPIC`    |                                     | The engine's own topic. No push without it         |
+| `ENGINE_PUSHES_LIVE`   | `false`                             | `true` only from the handover on                   |
+| `ENGINE_ACCOUNTS_FILE` | `~/sync/code/homelab/.env.accounts` | Where the server, the token and the real topic are |
+
+They go in `infra/envs/.env`, which the units' commands read too. Of the account tokens file, only
+the `NTFY_URL`, `NTFY_TOPIC` and `NTFY_TOKEN` lines are read; the token is never printed.
+
+**The handover guard.** No request is made, and the command says why, when:
+
+- `ENGINE_NTFY_TOPIC` is empty or not a topic name;
+- the account tokens file cannot be read, or lacks a valid `NTFY_URL` or `NTFY_TOPIC`, since the
+  engine then cannot tell whether its topic is the real one;
+- `ENGINE_NTFY_TOPIC` is the real topic (`NTFY_TOPIC`, in any letter case) and `ENGINE_PUSHES_LIVE`
+  is not `true`.
+
+To try it before the handover, pick a topic nobody else uses, subscribe to it in the ntfy app, and
+set `ENGINE_NTFY_TOPIC` to it. At the handover, set `ENGINE_NTFY_TOPIC` to the real topic and
+`ENGINE_PUSHES_LIVE=true` in the same change that stops the old engine's pushes.
+
+## What a push goes through
+
+1. **The daily cap.** Good news past 3 pushes an engine day (midnight to midnight in the engine's
+   time zone, as the dashboard counts days) is held back and not sent.
+2. **The guard** above.
+3. **The secret scan.** The title and body are written to a private file (mode 600) in the runs
+   folder and scanned with `gitleaks detect --no-git`; the file is removed after. A finding, or a
+   scan that cannot run (no `gitleaks`, over 60 seconds), sends `Push held back` instead, with a
+   body that says to read it on the machine.
+4. **The send**, with `NtfyClient` from `@spy4x/integrations`: priority urgent for an urgent push,
+   default for good news and asks, retried for up to 20 seconds. The client makes the title
+   header-safe, so a non-ASCII character arrives as `?` ([spy4x/ts-libs#928](https://github.com/spy4x/ts-libs/issues/928)). A body is cut to 4096 bytes, where ntfy would
+   turn it into an attachment.
+5. **The record.** A push ntfy took is a row in `pushes` (`2026_12_16_0009_engine_pushes.sql`):
+   when, its kind, the title sent, its run, and whether it went to the live topic.
+
+A push never fails the command that sends it: what went wrong is in its outcome.
+
+## Run pushes
+
+When `finish` closes a run (only that call: a second `finish` sends nothing), the run's answer asks
+for:
+
+| Answer field | Push                                   | Priority |
+| ------------ | -------------------------------------- | -------- |
+| `alert`      | `<name>: alert`, with the alert's text | urgent   |
+| `injection`  | `<name>: injection reported`           | urgent   |
+| `good_news`  | `<name>: good news`, with the text     | default  |
+
+The injection push names the run and how to read it on the machine, never the injected text. Each
+push ends with the run's PRs, its cost and `Step in: claude --resume <id>`.
+
+The first time a run's cost passes $100 (the estimate while it runs, the final cost at its end),
+the supervisor or `finish` sends one urgent `<name>: over $100` and adds a run event, so it is
+never sent twice; the run goes on.
+
+## engine:push
+
+```sh
+deno task engine:push --title "Deploy done" "seed.example.com is on v2"
+printf "CI is red on main" | deno task engine:push --urgent --title "seed: alert" -
+```
+
+`--urgent` sends an urgent push, otherwise it is good news. The body is the one word after the
+flags, or standard input for `-`, at most 4096 bytes. Inside a run (`ENGINE_RUN_ID` is set) the
+push records its run. It prints one JSON line: `{ "success": true, "output": "sent to the test
+topic" }`, or the reason it sent nothing with exit code 1. A bad argument exits with 2 and sends
+nothing.
+
+`fitPush` (`libs/server/engine-pushes/fit.ts`) cuts a longer text to a push's size: whole `- `
+items go from the end, and a last line names how many went and the command that shows them all.

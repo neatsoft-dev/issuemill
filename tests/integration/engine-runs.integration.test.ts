@@ -117,6 +117,7 @@ function world(sql: postgres.Sql): World {
     runsDir: RUNS_DIR,
     self: [`/usr/bin/deno`, `run`, `engine-run.ts`],
     engineEnv: { DB_HOST: `127.0.0.1` },
+    push: () => Promise.resolve({ sent: false, detail: `no pushes in these tests` }),
   }
   return { deps, runner, files, clock, claude, execs, env }
 }

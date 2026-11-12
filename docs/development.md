@@ -27,6 +27,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `engine:mirror`              | One pass of the engine mirror from the old SQLite file ([guide](engine-mirror.md))              |
 | `engine:import`              | One pass of the transcript import from `~/.claude/projects` ([guide](engine-import.md))         |
 | `engine:run`                 | Starts, waits for, stops and reports the engine's runs ([guide](engine-runs.md))                |
+| `engine:push`                | One push to the engine's own ntfy topic, the test topic until the handover ([guide](engine-pushes.md)) |
 | `engine:tick`                | One shadow tick: builds the queue, records what it would start, starts nothing ([guide](engine-queue.md)) |
 | `engine:compare`             | Compares every dashboard view, or with `--tables` every transcript table, between the old SQLite file and Postgres ([guide](engine-mirror.md#compare-the-views)) |
 | **Checks and tests**         |                                                                                                 |

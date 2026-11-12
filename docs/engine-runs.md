@@ -15,10 +15,12 @@ someone types `start`: there is no queue, no timer and no lead run on an issue y
 2. The unit's main process is `engine:run supervise <id>`. It runs `claude -p` in an empty
    environment plus the kept variables (below), with the brief on its input and its stream of
    events appended to `events.jsonl`. About once a minute it reads the new events into Postgres:
-   the tools used (`run_events`), the latest text (`activity`) and a cost estimate.
+   the tools used (`run_events`), the latest text (`activity`) and a cost estimate. The first time
+   the estimate passes $100 it sends one urgent push.
 3. When the unit ends for any reason, systemd runs `engine:run finish <id>` (`ExecStopPost`). It
    reads the last events and records the status, the cost, the turns, the structured answer and
-   the end time. A second `finish` changes nothing.
+   the end time, then sends the pushes the answer asks for ([engine pushes](engine-pushes.md)).
+   A second `finish` changes and sends nothing.
 
 The run id is a UUID version 7 and is also `claude`'s `--session-id`. Money is in micros (one
 millionth of a dollar). The cost is `claude`'s own total when its result came, and the estimate
@@ -82,7 +84,11 @@ deno task engine:run wait <id>
 | `ENGINE_RUNS_DIR` | `~/.local/state/ringmaster-next/runs`  | Where run folders go; absolute            |
 | `ENGINE_ENV_FILE` | `infra/envs/.env` of this checkout     | The file the units read the DB login from |
 
-The unit gets `DB_HOST`, `DB_PORT`, `ENGINE_RUNS_DIR` and `ENGINE_ENV_FILE` on its command line;
+The push settings (`ENGINE_NTFY_TOPIC`, `ENGINE_PUSHES_LIVE`, `ENGINE_ACCOUNTS_FILE`) are in
+[engine pushes](engine-pushes.md).
+
+The unit gets `DB_HOST`, `DB_PORT`, `ENGINE_RUNS_DIR`, `ENGINE_ENV_FILE` and, when set,
+`ENGINE_ACCOUNTS_FILE` on its command line;
 the database login stays in the env file, so it never shows in `systemctl status`. `claude` gets
 none of them: only `PATH`, `HOME`, `USER`, `LANG`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`
 and `ENGINE_RUN_ID`. A `claude` the unit cannot find means it is not on the `PATH` you start from.

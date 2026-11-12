@@ -2157,10 +2157,10 @@ CREATE TABLE run_events (
     id UUID PRIMARY KEY,
     run_id UUID NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
     at TIMESTAMPTZ(3) NOT NULL,
-    -- 1 start, 2 error, 3 tool, 4 stop request, 5 stop, 6 end.
+    -- 1 start, 2 error, 3 tool, 4 stop request, 5 stop, 6 end, 7 over the cost alert.
     kind INT2 NOT NULL,
     detail TEXT NOT NULL,
-    CONSTRAINT run_events_kind_check CHECK (kind BETWEEN 1 AND 6)
+    CONSTRAINT run_events_kind_check CHECK (kind BETWEEN 1 AND 7)
 );
 
 CREATE INDEX run_events_by_run ON run_events (run_id, kind, id);
@@ -2238,3 +2238,20 @@ CREATE TABLE queue_plan (
     planned_at TIMESTAMPTZ(3) NOT NULL,
     CONSTRAINT queue_plan_one_row CHECK (id = 1)
 );
+
+-- The new engine's pushes (docs/engine-pushes.md): one row per push ntfy took.
+CREATE TABLE pushes (
+    id UUID PRIMARY KEY,
+    at TIMESTAMPTZ(3) NOT NULL,
+    -- 1 urgent, 2 good, 3 ask.
+    kind INT2 NOT NULL,
+    -- The title sent: `Push held back` when the secret scan held the text back.
+    title TEXT NOT NULL,
+    -- The run the push is about; NULL for one sent from outside a run.
+    run_id UUID REFERENCES runs (id) ON DELETE SET NULL,
+    -- Sent to the live topic after the handover; FALSE while it is the test topic.
+    live BOOLEAN NOT NULL,
+    CONSTRAINT pushes_kind_check CHECK (kind BETWEEN 1 AND 3)
+);
+
+CREATE INDEX pushes_by_kind ON pushes (kind, at);

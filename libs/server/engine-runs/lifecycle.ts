@@ -10,10 +10,13 @@ import type postgres from "postgres"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import type { EnvReader } from "@spy4x/platform/server/process"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import type { PushOutcome } from "@server/engine-pushes/push.ts"
+import type { Pusher } from "@server/engine-pushes/send.ts"
 import { claudeArgs, wrapUpText } from "./claude-args.ts"
 import { finalStatus } from "./final-status.ts"
 import type { RunFilesPort } from "./files.ts"
 import { ingest } from "./ingest.ts"
+import { answerPushes, warnOver } from "./pushes.ts"
 import {
   GRACEFUL_STOP_SEC,
   INGEST_POLL_MS,
@@ -54,6 +57,8 @@ export interface EngineDeps {
   self: string[]
   /** Variables the engine's own commands in a unit need: where Postgres is, the runs folder. */
   engineEnv: Record<string, string>
+  /** Sends one push to the engine's topic; never throws (`@server/engine-pushes/send.ts`). */
+  push: Pusher
 }
 
 /** A command's outcome: its exit code and the one JSON value it prints. */
@@ -205,12 +210,14 @@ export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> 
 }
 
 /**
- * One minute of supervision: new events into the database, then a graceful stop older than
- * {@link GRACEFUL_STOP_SEC} becomes an immediate one, without waiting, since this runs inside the
- * unit it stops.
+ * One minute of supervision: new events into the database, one urgent push the first time the
+ * cost estimate passes the run alert, then a graceful stop older than {@link GRACEFUL_STOP_SEC}
+ * becomes an immediate one, without waiting, since this runs inside the unit it stops.
  */
 export async function watchOnce(deps: EngineDeps, run: Run): Promise<void> {
   await ingest(deps.sql, deps.files, run.id, runFiles(deps.runsDir, run.id).events, deps.now, false)
+  const estimate = (await ingestState(deps.sql, run.id))?.estimate.micros ?? 0
+  await warnOver(deps.sql, deps.push, run, estimate, `estimate`, deps.now())
   const asked = await lastEvent(deps.sql, run.id, RunEventKind.StopRequest)
   if (!asked || await lastEvent(deps.sql, run.id, RunEventKind.Stop)) return
   if (deps.now().getTime() - asked.at.getTime() < GRACEFUL_STOP_SEC * 1000) return
@@ -225,7 +232,9 @@ function serviceResult(env: EnvReader): string | null {
 
 /**
  * The unit's `ExecStopPost`: reads the last events, then records the status, the cost (the CLI's,
- * or the estimate when no result came) and the end time. A second call changes nothing.
+ * or the estimate when no result came) and the end time. The call that closes the run then sends
+ * its pushes: the cost alert when it was not sent yet, and what its answer asks for. A second call
+ * changes and sends nothing.
  */
 export async function finish(deps: EngineDeps, id: string): Promise<Outcome> {
   const paths = runFiles(deps.runsDir, id)
@@ -241,6 +250,7 @@ export async function finish(deps: EngineDeps, id: string): Promise<Outcome> {
   const status = finalStatus(systemd, run.result, stopped)
   const estimate = (await ingestState(deps.sql, id))?.estimate.micros ?? 0
   const cost = run.result ? run.costMicros : estimate || null
+  const pushes: PushOutcome[] = []
   if (await closeRun(deps.sql, id, status, deps.now(), cost)) {
     await addEvent(
       deps.sql,
@@ -249,9 +259,14 @@ export async function finish(deps: EngineDeps, id: string): Promise<Outcome> {
       `${STATUS_NAMES[status]} (${systemd ?? `?`})`,
       deps.now(),
     )
+    const ended = (await getRun(deps.sql, id))!
+    const over = await warnOver(deps.sql, deps.push, ended, cost ?? 0, `final`, deps.now())
+    if (over) pushes.push(over)
+    for (const push of answerPushes(ended)) pushes.push(await deps.push(push, id))
   }
   await deps.files.remove(paths.stopFlag).catch(() => {})
-  return ok({ id, status: STATUS_NAMES[(await getRun(deps.sql, id))!.status] })
+  const closed = STATUS_NAMES[(await getRun(deps.sql, id))!.status]
+  return ok(pushes.length > 0 ? { id, status: closed, pushes } : { id, status: closed })
 }
 
 /** Stops run `id`'s unit at once and records why; the run's `finish` closes it. */

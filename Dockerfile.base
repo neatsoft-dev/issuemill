@@ -50,6 +50,7 @@ COPY libs/server/engine-mirror/deno.json ./libs/server/engine-mirror/deno.json
 COPY libs/server/engine-overview/deno.json ./libs/server/engine-overview/deno.json
 COPY libs/server/engine-runs/deno.json ./libs/server/engine-runs/deno.json
 COPY libs/server/engine-queue/deno.json ./libs/server/engine-queue/deno.json
+COPY libs/server/engine-pushes/deno.json ./libs/server/engine-pushes/deno.json
 COPY libs/server/engine-import/deno.json ./libs/server/engine-import/deno.json
 COPY libs/server/notes/deno.json ./libs/server/notes/deno.json
 COPY libs/server/tags/deno.json ./libs/server/tags/deno.json

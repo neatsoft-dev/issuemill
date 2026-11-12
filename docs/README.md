@@ -30,6 +30,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   own systemd units, recorded in Postgres.
 - [Engine queue](engine-queue.md): the new engine's queue and tick in shadow mode, recording
   what the old engine would start without starting anything.
+- [Engine pushes](engine-pushes.md): the new engine's ntfy pushes, its test topic until the
+  handover, and `engine:push`.
 - [Deploy an update](deploy-updates.md): every deploy after the first, and rolling back.
 - [HTTPS certificates](certificates.md): how each host gets its certificate, and retrying one.
 - [Give operators access](operator-access.md): the first administrator, roles, and opening
