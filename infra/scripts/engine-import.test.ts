@@ -1,5 +1,6 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
+import { parse } from "@std/jsonc"
 import { hostFiles, projectsDir } from "./engine-import.ts"
 
 const env = (values: Record<string, string>) => ({ get: (name: string) => values[name] })
@@ -37,4 +38,13 @@ Deno.test("the transcripts folder is CLAUDE_PROJECTS_DIR, else ~/.claude/project
   expect(projectsDir(env({ CLAUDE_PROJECTS_DIR: `/x`, HOME: `/h` }))).toBe(`/x`)
   expect(projectsDir(env({ HOME: `/h` }))).toBe(`/h/.claude/projects`)
   expect(() => projectsDir(env({}))).toThrow(`CLAUDE_PROJECTS_DIR`)
+})
+
+Deno.test("the engine:import task may run gh and no other program", async () => {
+  const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
+    tasks: Record<string, { command: string }>
+  }
+  const flags = config.tasks[`engine:import`].command.split(` `)
+    .filter((word) => word.startsWith(`--allow-run`) || word.startsWith(`-A`))
+  expect(flags).toEqual([`--allow-run=gh`])
 })

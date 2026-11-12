@@ -1,15 +1,16 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
-import { ENGINE_TABLES, OLD_ENGINE_TABLES, TRANSCRIPT_TABLES } from "./tables.ts"
+import { ENGINE_TABLES, IMPORTED_TABLES, OLD_ENGINE_TABLES, TRANSCRIPT_TABLES } from "./tables.ts"
 
-Deno.test("the mirror leaves the six transcript tables to the import and keeps PR stats and meta", () => {
+Deno.test("the mirror leaves the six transcript tables and PR stats to the import and keeps meta", () => {
   const mirrored = ENGINE_TABLES.map((spec) => spec.source)
-  expect(TRANSCRIPT_TABLES.map((spec) => spec.source).filter((name) => mirrored.includes(name)))
+  expect(IMPORTED_TABLES.map((spec) => spec.source).filter((name) => mirrored.includes(name)))
     .toEqual([])
   expect(TRANSCRIPT_TABLES.map((spec) => spec.source).sort()).toEqual(
     [`api_calls`, `messages`, `session_prs`, `sessions`, `tool_calls`, `transcript_files`],
   )
-  expect(mirrored).toContain(`pr_stats`)
+  expect(IMPORTED_TABLES.map((spec) => spec.source)).toContain(`pr_stats`)
   expect(mirrored).toContain(`meta`)
+  expect(mirrored.length).toBe(15)
   expect(OLD_ENGINE_TABLES.length).toBe(22)
 })

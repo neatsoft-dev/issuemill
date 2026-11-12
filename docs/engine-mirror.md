@@ -12,7 +12,7 @@ engine's file (`~/.local/state/agent-run/runs.sqlite` on the homelab).
 One pass, every 5 minutes from a systemd timer ([homelab.md](homelab.md#the-engine-mirror)):
 
 1. Opens the SQLite file read-only, so SQLite refuses any write.
-2. Reads all 16 tables in one read transaction, so they come from one moment of the file.
+2. Reads all 15 tables in one read transaction, so they come from one moment of the file.
 3. Checks every row against its column types. One bad row fails the pass, and the error names its
    table and key.
 4. In one Postgres transaction, deletes the rows whose key left SQLite, then inserts new rows and
@@ -27,13 +27,15 @@ reports zeros everywhere. Two passes started together run one after the other.
 
 Each old table `<name>` becomes `engine_<name>` with the same keys, columns and constraints:
 `runs`, `events`, `queue`, `projects`, `project_limits`, `limit_changes`, `budget_changes`,
-`load_holds`, `waiting`, `waiting_checks`, `asks`, `issue_links`, `lessons`, `pushes`, `meta` and
-`pr_stats`. `meta` carries the old engine's `import_since`, which the transcript import starts from.
+`load_holds`, `waiting`, `waiting_checks`, `asks`, `issue_links`, `lessons`, `pushes` and `meta`.
+`meta` carries the old engine's `import_since`, which the transcript import starts from.
 
 The transcript tables `sessions`, `messages`, `api_calls`, `tool_calls`, `transcript_files` and
 `session_prs` have the same shape in Postgres but are not mirrored: the
-[transcript import](engine-import.md) writes them from Claude Code's transcripts. `pr_stats` stays
-here until [spy4x/ringmaster#180](https://github.com/spy4x/ringmaster/issues/180) reads PRs too.
+[transcript import](engine-import.md) writes them from Claude Code's transcripts. Nor is `pr_stats`:
+the import reads it from GitHub ([engine-import.md](engine-import.md#pr-stats)). The mirror never
+deletes rows from a table it does not copy, so the `pr_stats` rows it copied before stay, and the
+import goes on from them.
 Session ids stay `TEXT`: a lead's is `<run id>:<agent id>`, an interactive session's a bare UUID.
 
 `events` and `load_holds` have no key in SQLite. Their rows are keyed by the SQLite rowid, in
@@ -100,8 +102,9 @@ compared as instants, numbers as numbers, and `v_sessions.models` as a set, sinc
 one part in 10⁹: SQLite sums doubles with compensation and Postgres does not.
 
 The views over transcripts read rows the two engines import on their own timers, so they match only
-when both have read the same transcripts. To compare the six transcript tables themselves, add
-`--tables`: `deno task engine:compare --tables` prints one line per table in the same shape.
+when both have read the same transcripts. To compare the six transcript tables and `pr_stats`
+themselves, add `--tables`: `deno task engine:compare --tables` prints one line per table in the
+same shape.
 
 ## Change notifications
 

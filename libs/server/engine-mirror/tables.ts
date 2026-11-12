@@ -163,17 +163,6 @@ export const ENGINE_TABLES: readonly TableSpec[] = [
     { name: `key`, kind: K.Text },
     { name: `value`, kind: K.Text },
   ]),
-  // PR state from GitHub, read by the old engine's import (spy4x/ringmaster#180).
-  table(`pr_stats`, [`url`], [
-    { name: `url`, kind: K.Text },
-    { name: `repo`, kind: K.Text },
-    { name: `number`, kind: K.Int4 },
-    { name: `state`, kind: K.Text, nullable: true },
-    { name: `merged_at`, kind: K.Timestamp, nullable: true },
-    { name: `additions`, kind: K.Int4, nullable: true },
-    { name: `deletions`, kind: K.Int4, nullable: true },
-    { name: `checked_at`, kind: K.Timestamp },
-  ]),
 ]
 
 /**
@@ -249,5 +238,24 @@ export const TRANSCRIPT_TABLES: readonly TableSpec[] = [
   ]),
 ]
 
+/**
+ * PR state from GitHub. The transcript import reads it with `gh` after each pass
+ * (`libs/server/engine-import/pr-stats.ts`), so the mirror no longer copies it; the rows it copied
+ * before stay as the import's starting state.
+ */
+export const PR_STATS_TABLE: TableSpec = table(`pr_stats`, [`url`], [
+  { name: `url`, kind: K.Text },
+  { name: `repo`, kind: K.Text },
+  { name: `number`, kind: K.Int4 },
+  { name: `state`, kind: K.Text, nullable: true },
+  { name: `merged_at`, kind: K.Timestamp, nullable: true },
+  { name: `additions`, kind: K.Int4, nullable: true },
+  { name: `deletions`, kind: K.Int4, nullable: true },
+  { name: `checked_at`, kind: K.Timestamp },
+])
+
+/** Every table the import writes and `engine:compare --tables` checks: the transcripts and PRs. */
+export const IMPORTED_TABLES: readonly TableSpec[] = [...TRANSCRIPT_TABLES, PR_STATS_TABLE]
+
 /** Every table of the old file, for the tests and checks that copy a whole fixture of it. */
-export const OLD_ENGINE_TABLES: readonly TableSpec[] = [...ENGINE_TABLES, ...TRANSCRIPT_TABLES]
+export const OLD_ENGINE_TABLES: readonly TableSpec[] = [...ENGINE_TABLES, ...IMPORTED_TABLES]

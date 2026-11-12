@@ -1,6 +1,6 @@
 /**
  * Maps the import's rows into the values Postgres stores, through the mirror's column kinds
- * (`TRANSCRIPT_TABLES`), so an imported row equals the row the mirror copied from the old file.
+ * (`IMPORTED_TABLES`), so an imported row equals the row the mirror copied from the old file.
  *
  * @module
  */
@@ -13,12 +13,12 @@ import {
   sqliteText,
 } from "@server/engine-mirror/columns.ts"
 import { EngineRowError, type MappedRow } from "@server/engine-mirror/read-snapshot.ts"
-import { type TableSpec, TRANSCRIPT_TABLES } from "@server/engine-mirror/tables.ts"
+import { IMPORTED_TABLES, type TableSpec } from "@server/engine-mirror/tables.ts"
 
-/** A transcript table by its old name. */
+/** A table the import writes, by its old name. */
 export function tableSpec(source: string): TableSpec {
-  const spec = TRANSCRIPT_TABLES.find((candidate) => candidate.source === source)
-  if (!spec) throw new Error(`no transcript table ${source}`)
+  const spec = IMPORTED_TABLES.find((candidate) => candidate.source === source)
+  if (!spec) throw new Error(`no imported table ${source}`)
   return spec
 }
 

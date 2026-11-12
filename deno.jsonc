@@ -157,8 +157,8 @@
     },
     // -R is whole: the task shell has no default for an unset CLAUDE_PROJECTS_DIR. It only reads.
     "engine:import": {
-      "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N=$DB_HOST:$DB_PORT -R ./infra/scripts/engine-import.ts",
-      "description": "Imports what Claude Code's transcripts gained since the last pass into the engine_ transcript tables, once (docs/engine-import.md)"
+      "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N=$DB_HOST:$DB_PORT -R --allow-run=gh ./infra/scripts/engine-import.ts",
+      "description": "Imports what Claude Code's transcripts gained since the last pass into the engine_ transcript tables and reads the linked PRs with gh, once (docs/engine-import.md)"
     },
     "engine:mirror": {
       "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N=$DB_HOST:$DB_PORT -R=$ENGINE_SQLITE_PATH ./infra/scripts/engine-mirror.ts",

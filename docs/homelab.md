@@ -157,7 +157,8 @@ and its file are untouched either way.
 
 A systemd user timer reads what Claude Code's transcripts in `~/.claude/projects` gained into this
 instance's Postgres every 10 minutes ([engine-import.md](engine-import.md)). It only reads the
-transcripts. Its units sit next to the mirror's in `infra/systemd/`.
+transcripts, then reads the linked PRs' state with `gh`, signed in as the user who runs the timer.
+Its units sit next to the mirror's in `infra/systemd/`.
 
 Install or refresh it after a deploy that brings or changes the units. Each command is safe to run
 again:
@@ -170,7 +171,8 @@ systemctl --user daemon-reload
 systemctl --user enable --now ringmaster-next-engine-import.timer
 ```
 
-Run one pass now and read its report, one JSON line with the files, lines and rows it changed:
+Run one pass now and read its report, one JSON line with the files, lines, rows it changed and PRs
+it read:
 
 ```sh
 systemctl --user start ringmaster-next-engine-import.service

@@ -1,6 +1,8 @@
 # One pass of the transcript import (docs/engine-import.md): reads what Claude Code's transcripts
 # under ~/.claude/projects gained since the last pass into the engine_ transcript tables of this
-# checkout's Postgres. It only reads the transcripts. Started by the timer of the same name;
+# checkout's Postgres, then the linked PRs' state from GitHub with /usr/bin/gh, on the PATH below.
+# gh signs in as the user, as for the old engine's agent-import.service in the same user manager.
+# It only reads the transcripts. Started by the timer of the same name;
 # install and check it as docs/homelab.md, "The transcript import", says.
 [Unit]
 Description=Ringmaster (next): import Claude Code transcripts into Postgres

@@ -2,9 +2,10 @@
  * `deno task engine:import`: one pass of the transcript import (docs/engine-import.md). Reads what
  * the Claude Code transcripts under `CLAUDE_PROJECTS_DIR` (`~/.claude/projects` by default) gained
  * since the last pass into the `engine_*` transcript tables of the Postgres the `DB_*` variables
- * name. Prints one JSON line, and exits with 1 when the pass fails.
+ * name, then reads the linked PRs' state from GitHub with `gh`. Prints one JSON line, and exits
+ * with 1 when the pass fails; a PR stats failure only adds a line on standard error.
  *
- * The only module that touches `node:fs`: the import takes the files as a port.
+ * The only module that touches `node:fs` and runs `gh`: the import takes both as ports.
  *
  * @module
  */
@@ -12,8 +13,10 @@ import { open, readdir, stat } from "node:fs/promises"
 import { join } from "@std/path"
 import { createSqlFromEnv } from "@spy4x/server/db"
 import { type EnvReader, exitProcess, processEnv, writeStderr } from "@spy4x/platform/server/process"
+import { runCommand } from "@spy4x/platform/server/run-command"
 import type { TranscriptFiles } from "../../libs/server/engine-import/files.ts"
 import { importTranscripts } from "../../libs/server/engine-import/import.ts"
+import type { Gh } from "../../libs/server/engine-import/pr-stats.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
 
 /** Runs `read`, answering null when the path does not exist. */
@@ -59,6 +62,9 @@ export const hostFiles: TranscriptFiles = {
   },
 }
 
+/** `gh` on this host's `PATH`, killed when `signal` aborts. The task grants `--allow-run=gh` only. */
+export const hostGh: Gh = (args, signal) => runCommand([`gh`, ...args], { signal })
+
 /** The transcripts folder: `CLAUDE_PROJECTS_DIR`, or `~/.claude/projects`. */
 export function projectsDir(env: EnvReader): string {
   const dir = env.get(`CLAUDE_PROJECTS_DIR`)
@@ -81,8 +87,13 @@ export async function main(env: EnvReader = processEnv): Promise<number> {
       sql,
       projectsDir: projectsDir(env),
       now: () => new Date(),
+      gh: hostGh,
     })
     console.log(JSON.stringify({ msg: `engine-import`, ...result.output }))
+    if (result.prStatsError) {
+      const line = { msg: `engine-import PR stats skipped`, error: result.prStatsError }
+      writeStderr(`${JSON.stringify(line)}\n`)
+    }
     if (!result.success) {
       writeStderr(`${JSON.stringify({ msg: `engine-import failed`, error: result.error })}\n`)
       return 1

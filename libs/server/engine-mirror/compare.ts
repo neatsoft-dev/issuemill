@@ -9,7 +9,7 @@ import type postgres from "postgres"
 import type { SqliteDriver } from "@spy4x/server/db/sqlite"
 import { ColumnKind } from "./columns.ts"
 import { readSnapshot } from "./read-snapshot.ts"
-import { type TableSpec, TRANSCRIPT_TABLES } from "./tables.ts"
+import { IMPORTED_TABLES, type TableSpec } from "./tables.ts"
 
 /** Every view the dashboard reads, in the order the report lists them. */
 export const ENGINE_VIEWS: readonly string[] = [
@@ -200,13 +200,13 @@ function kindOf(kind: ColumnKind): Kind {
 /**
  * Reads every table in `tables` from SQLite, mapped as the mirror maps it, and from its Postgres
  * table, and reports each table's differing rows under the Postgres table's name. For the
- * transcript tables, whose columns hold no JSONB: it checks that the transcript import stored what
+ * tables the import writes, whose columns hold no JSONB: it checks that the import stored what
  * the old engine's import stored. Both sides are read inside one snapshot each.
  */
 export async function compareTables(
   source: SqliteDriver,
   sql: postgres.Sql,
-  tables: readonly TableSpec[] = TRANSCRIPT_TABLES,
+  tables: readonly TableSpec[] = IMPORTED_TABLES,
 ): Promise<CompareResult> {
   try {
     const snapshot = await readSnapshot(source, tables)

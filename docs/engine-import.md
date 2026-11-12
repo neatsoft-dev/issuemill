@@ -2,11 +2,11 @@
 
 The transcript import reads Claude Code's session transcripts into this instance's Postgres, so the
 dashboard's spend, sessions and tool calls come from the new engine rather than from the old
-engine's file. It replaces the old engine's `agent-import.ts`, row for row, and only reads the
-transcripts.
+engine's file. It replaces the old engine's `agent-import.ts`, row for row: it only reads the
+transcripts, and then asks GitHub for the state of the PRs they link ([PR stats](#pr-stats)).
 
 **You need:** this instance's Postgres with its migrations applied, reached directly rather than
-through PgBouncer, and read access to `~/.claude/projects`.
+through PgBouncer, read access to `~/.claude/projects`, and `gh` signed in to GitHub.
 
 ## What it does
 
@@ -26,9 +26,12 @@ One pass, every 10 minutes from a systemd timer ([homelab.md](homelab.md#the-tra
    is stored only once the file is read to its end, so a pass stopped between two chunks leaves the
    rest for the next one. An unfinished last line waits for the next pass.
 6. Links each subagent to the session whose tool call spawned it, else to its main session.
-7. Announces on `engine_change` when it changed rows, as the mirror does
+7. Reads up to 50 linked PRs from GitHub into `engine_pr_stats` ([PR stats](#pr-stats)), still
+   under the lock.
+8. Announces on `engine_change` when it changed rows, as the mirror does
    ([engine-mirror.md](engine-mirror.md#change-notifications)).
-8. Prints one JSON line: `{"msg":"engine-import","files":…,"lines":…,"changed":…}`.
+9. Prints one JSON line: `{"msg":"engine-import","files":…,"lines":…,"changed":…,"prs":…}`, where
+   `prs` counts the PRs whose fields came from GitHub.
 
 A failed pass exits with 1. The chunks it wrote stay, and the next pass goes on from them. A pass
 right after another one changes nothing.
@@ -43,6 +46,7 @@ right after another one changes nothing.
 | `engine_tool_calls`       | `tool_use` block               | Kept; a `tool_result` sets its end, error, output (cut to 16 KiB) and `duration_ms`                       |
 | `engine_session_prs`      | `pr-link` line                 | Kept as it is                                                                                            |
 | `engine_transcript_files` | transcript file                | Offset and modification time take the new value                                                          |
+| `engine_pr_stats`         | linked PR                      | `checked_at` takes the new time; state, merge time and size take GitHub's, or keep theirs when it failed |
 
 A line copied into two transcripts, as a resumed session's, belongs to the file read first.
 
@@ -70,6 +74,39 @@ times the line: measured, a 64 MiB line took 0.8 GB and 3.4 s, and a 200 MiB lin
 A 300 MiB line crashed the process, and every later pass would crash on it again. The longest line
 in the homelab's transcripts since 2026-11-06 is 3 MB. A last line with no newline is read whole
 again on every pass until it ends.
+
+## PR stats
+
+After the transcripts, the pass reads the state, merge time and size of linked PRs with
+`gh pr view <number> --repo <repo> --json state,mergedAt,additions,deletions`, as the old engine
+did (`libs/server/engine-import/pr-stats.ts`):
+
+- It reads up to 50 PRs of `engine_session_prs` that are not MERGED or CLOSED in
+  `engine_pr_stats`. Those two states are final, so a merged PR is never asked about again.
+- Never-read PRs go first, then the least recently read, then the PR linked earliest, then by URL
+  compared byte for byte. That is the old engine's SQLite order.
+- A link without a repository or number is never read. A repository that does not look like
+  `owner/name`, which keeps a value such as `--web` from reaching `gh` as a flag, and a number below
+  1 are recorded as checked without calling `gh`.
+- A `gh` failure, a call that takes over 30 seconds, output that is not the JSON above, or a value
+  the column refuses (a merge time that is no ISO 8601 UTC time, a size above 2,147,483,647) only
+  moves the PR's `checked_at`, and it keeps the values it had. An empty `mergedAt` is stored as no
+  merge time.
+- A row counts as changed, and so wakes the dashboard, only when its state, merge time or size
+  changed. A PR read again with the same answer only moves `checked_at`.
+
+The step never fails the pass. When it stops early, as on a database error, the PRs it stored stay,
+and the pass prints `{"msg":"engine-import PR stats skipped","error":…}` on standard error and still
+exits with 0. The task may run `gh` and no other program (`--allow-run=gh`). The systemd unit needs
+nothing more: its `PATH` holds `/usr/bin/gh`, and `gh` signs in as the user who runs the timer, as
+it does for the old engine's `agent-import.service` in the same user manager. Until the old engine
+stops, both read up to 50 PRs every 10 minutes: at most 600 calls an hour, under the 5,000 points
+an hour GitHub gives a signed-in user.
+
+`gh` prints what GitHub returns. The worst output the step accepts is a `state` of any length,
+stored as text: a long one costs its size in memory and in the row. Every 50 calls that hang cost
+25 minutes, more than the unit's 10-minute limit, so systemd stops such a pass; the PRs stored
+before stay, and the next pass reads the rest.
 
 ## Run it once
 
@@ -99,6 +136,13 @@ DB_HOST=127.0.0.1 DB_PORT=5442 ENGINE_SQLITE_PATH=<the old engine's file> \
 ```
 
 It prints one line per table with the rows only one side has, and exits with 1 when any differ.
+`engine_pr_stats` differs even then: each engine stores the time it read a PR in `checked_at`, so
+only the state, merge time and size of its final rows can match.
+
+The PR stats have a parity test of their own,
+`tests/integration/engine-pr-stats.integration.test.ts`: four passes over the linked PRs and `gh` answers of `testing/pr-fixture.ts`, compared with the rows,
+the calls and the counts the old engine's refresh gave for them (`testing/old-pr-stats.ts`, written
+by `testing/old-pr-stats-gen.ts`; its header has the command).
 
 ## Next
 

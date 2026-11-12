@@ -6,7 +6,7 @@ import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { MIRROR_LOCK, mirrorEngine, type TableReport } from "@server/engine-mirror/mirror.ts"
-import { OLD_ENGINE_TABLES, TRANSCRIPT_TABLES } from "@server/engine-mirror/tables.ts"
+import { IMPORTED_TABLES, OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
 import {
   compareTables,
   compareViews,
@@ -400,28 +400,31 @@ Deno.test("the comparison reports a row that differs, from both sides", async ()
   })
 })
 
-Deno.test("the timer's pass leaves the transcript tables to the import and keeps import_since", async () => {
+Deno.test("the timer's pass leaves the transcript tables and PR stats to the import and keeps import_since", async () => {
   await withSchema(async (sql) => {
     const db = createOldEngine()
     insertSample(db)
     insertRow(db, `meta`, { key: `import_since`, value: `2026-11-06T11:27:52.654Z` })
-    // A row only the import wrote: the old file does not have it.
+    // Rows only the import wrote: the old file does not have them, and they stay.
     await sql`INSERT INTO engine_messages (uuid, session_id, at, role)
       VALUES ('imported', 's', '2026-11-12T00:00:00Z', 'user')`
+    await sql`INSERT INTO engine_pr_stats (url, repo, number, checked_at)
+      VALUES ('https://github.com/o/r/pull/1', 'o/r', 1, '2026-11-12T00:00:00Z')`
     const result = await mirrorEngine(db, sql)
     expect(result.success).toBe(true)
     const tables = result.output.map((line) => line.table)
-    for (const spec of TRANSCRIPT_TABLES) expect(tables).not.toContain(spec.source)
-    expect(tables).toContain(`pr_stats`)
+    for (const spec of IMPORTED_TABLES) expect(tables).not.toContain(spec.source)
     const messages = await sql`SELECT uuid FROM engine_messages`
     expect(messages.map((row) => row.uuid)).toEqual([`imported`])
+    const prs = await sql`SELECT url FROM engine_pr_stats`
+    expect(prs.map((row) => row.url)).toEqual([`https://github.com/o/r/pull/1`])
     const [since] = await sql`SELECT value FROM engine_meta WHERE key = 'import_since'`
     expect(since.value).toBe(`2026-11-06T11:27:52.654Z`)
     db.close()
   })
 })
 
-Deno.test("the transcript tables compare equal after a copy, and a changed row shows on both sides", async () => {
+Deno.test("the imported tables compare equal after a copy, and a changed row shows on both sides", async () => {
   await withSchema(async (sql) => {
     const db = createOldEngine()
     insertSample(db)
@@ -430,7 +433,7 @@ Deno.test("the transcript tables compare equal after a copy, and a changed row s
     const same = await compareTables(db, sql)
     expect(same.error).toBeUndefined()
     expect(same.output.map((line) => line.view)).toEqual(
-      TRANSCRIPT_TABLES.map((spec) => spec.target),
+      IMPORTED_TABLES.map((spec) => spec.target),
     )
     for (const line of same.output) expect(line.postgres).toBe(line.sqlite)
     expect(same.success).toBe(true)

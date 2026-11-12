@@ -26,5 +26,5 @@ Deno.test("a value the mirror would refuse throws, naming the table and the row'
   expect(() => mapColumns(tableSpec(`messages`), { uuid: `u-1`, at: `yesterday` }))
     .toThrow(/messages.*uuid="u-1"/)
   expect(() => mapColumns(tableSpec(`messages`), { nope: 1 })).toThrow(`no column nope`)
-  expect(() => tableSpec(`runs`)).toThrow(`no transcript table runs`)
+  expect(() => tableSpec(`runs`)).toThrow(`no imported table runs`)
 })

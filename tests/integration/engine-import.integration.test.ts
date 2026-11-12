@@ -5,6 +5,7 @@ import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { compareTables } from "@server/engine-mirror/compare.ts"
+import { TRANSCRIPT_TABLES } from "@server/engine-mirror/tables.ts"
 import { listenForEngineChanges } from "@server/engine-mirror/change-notify.ts"
 import { createOldEngine, insertRow } from "@server/engine-mirror/testing/old-engine.ts"
 import { IMPORT_LOCK, type ImportOptions, importTranscripts } from "@server/engine-import/import.ts"
@@ -131,7 +132,7 @@ Deno.test("two passes in chunks store the rows the old engine stored for the sam
     for (const [table, rows] of Object.entries(OLD_ROWS)) {
       for (const row of rows) insertRow(old, table, row as Parameters<typeof insertRow>[2])
     }
-    const result = await compareTables(old, sql)
+    const result = await compareTables(old, sql, TRANSCRIPT_TABLES)
     old.close()
     expect(result.error).toBeUndefined()
     for (const line of result.output) {

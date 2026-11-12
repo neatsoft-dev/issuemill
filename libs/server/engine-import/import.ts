@@ -11,6 +11,7 @@ import type { TranscriptFiles } from "./files.ts"
 import { listTranscripts } from "./list.ts"
 import { readMeta } from "./meta.ts"
 import { parseLines } from "./parse.ts"
+import { type Gh, refreshPrStats } from "./pr-stats.ts"
 import { linkSubagents, writeChunk } from "./write.ts"
 
 /** What one pass did. */
@@ -19,8 +20,10 @@ export interface ImportStats {
   files: number
   /** Complete lines read. */
   lines: number
-  /** Transcript rows inserted or changed, subagent links included. */
+  /** Rows inserted or changed, subagent links and PR stats included. */
   changed: number
+  /** PRs whose fields came from GitHub; only when the pass was given `gh`. */
+  prs?: number
 }
 
 /** The outcome of one pass. On failure the chunks written before the error stay. */
@@ -28,6 +31,8 @@ export interface ImportResult {
   success: boolean
   output: ImportStats
   error?: string
+  /** Why the PR stats step stopped early. It never fails the pass. */
+  prStatsError?: string
 }
 
 /** What a pass needs. */
@@ -39,6 +44,10 @@ export interface ImportOptions {
   now: () => Date
   /** Bytes per chunk; tests make it small. */
   chunkBytes?: number
+  /** Runs `gh`. When given, the pass ends by reading linked PRs from GitHub (`pr-stats.ts`). */
+  gh?: Gh
+  /** Milliseconds one `gh` call may take; tests make it small. */
+  ghTimeoutMs?: number
 }
 
 /** Any number, so two passes started together run one after the other. */
@@ -76,7 +85,9 @@ async function fileStates(sql: postgres.Sql) {
  * - the mtime is stored only once the file is read to its end, else 0, so a pass stopped between
  *   two chunks leaves the rest for the next one.
  *
- * Then links each subagent to its parent. A pass that changed rows announces it on
+ * Then links each subagent to its parent and, given `gh`, refreshes the PR stats inside the same
+ * lock, so two passes never read the same PRs at once. A PR stats failure is returned in
+ * `prStatsError` and never fails the pass. A pass that changed rows announces it on
  * `engine_change`, even when it fails after some chunks. A session-level advisory lock, on a
  * connection of its own, makes two passes run one after the other: the database must be
  * Postgres itself, not a pooler in transaction mode.
@@ -120,7 +131,18 @@ export async function importTranscripts(options: ImportOptions): Promise<ImportR
     }
 
     stats.changed += await sql.begin(linkSubagents)
-    return { success: true, output: stats }
+    if (!options.gh) return { success: true, output: stats }
+    const prs = await refreshPrStats({
+      sql,
+      gh: options.gh,
+      now: options.now(),
+      ghTimeoutMs: options.ghTimeoutMs,
+    })
+    stats.prs = prs.output.stored
+    stats.changed += prs.output.changed
+    return prs.success
+      ? { success: true, output: stats }
+      : { success: true, output: stats, prStatsError: prs.error }
   } catch (error) {
     return {
       success: false,
