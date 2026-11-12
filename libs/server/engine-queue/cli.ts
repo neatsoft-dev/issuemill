@@ -20,6 +20,8 @@ const KINDS: Record<DecisionKind, string> = {
   [DecisionKind.Waiting]: `waiting`,
   [DecisionKind.Dropped]: `dropped`,
   [DecisionKind.Stopped]: `stopped`,
+  [DecisionKind.WouldContinue]: `would_continue`,
+  [DecisionKind.WouldPlan]: `would_plan`,
 }
 
 /**

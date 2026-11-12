@@ -37,6 +37,13 @@ export interface FakeGh {
   blockedBy: Map<string, RestIssue[]>
   /** Parents by `owner/repo#n`; a missing one fails with a 404. */
   parents: Map<string, RestIssue>
+  /** Open pull requests by repository; none when missing. */
+  pulls: Map<string, unknown[]>
+  /**
+   * When each `owner/repo#n` got `in-progress`, one list per timeline page; no page holds any
+   * when missing.
+   */
+  labeled: Map<string, string[][]>
   /** Refs and repositories whose every command fails. */
   failing: Set<string>
   /** Raw output by the first four arguments after `gh`, such as `issue list -R x/y`. */
@@ -62,6 +69,8 @@ export function fakeGh(): FakeGh {
     views: new Map(),
     blockedBy: new Map(),
     parents: new Map(),
+    pulls: new Map(),
+    labeled: new Map(),
     failing: new Set(),
     raw: new Map(),
     view: (issue, repo = `spy4x/seed`) => ({
@@ -93,13 +102,26 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     const ref = `${args[4]}#${args[2]}`
     const view = fake.views.get(ref)
     if (!view || fake.failing.has(ref)) return failed(`Could not resolve to an issue`)
+    if (args[6] === `state`) return json({ state: view.state })
     return json(args[6] === `state,url` ? { state: view.state, url: view.url } : view)
+  }
+  if (args[0] === `pr` && args[1] === `list`) {
+    const repo = args[3]
+    return fake.failing.has(repo) ? failed(`HTTP 502`) : json(fake.pulls.get(repo) ?? [])
   }
   const path = args[1] ?? ``
   const milestones = /^repos\/([^/]+\/[^/]+)\/milestones\?/.exec(path)
   if (milestones) {
     if (fake.failing.has(milestones[1])) return failed(`HTTP 502`)
     return json(fake.milestones.get(milestones[1]) ?? [])
+  }
+  const timeline = /^repos\/([^/]+\/[^/]+)\/issues\/(\d+)\/timeline\?/.exec(path)
+  if (timeline) {
+    const ref = `${timeline[1]}#${timeline[2]}`
+    if (fake.failing.has(ref)) return failed(`HTTP 502`)
+    // `--paginate --jq` prints the filter's answer once per page, one line each.
+    const pages = fake.labeled.get(ref) ?? [[]]
+    return done(pages.map((page) => JSON.stringify(page)).join(`\n`) + `\n`)
   }
   const relation = /^repos\/([^/]+\/[^/]+)\/issues\/(\d+)\/(dependencies\/blocked_by|parent)/
     .exec(path)

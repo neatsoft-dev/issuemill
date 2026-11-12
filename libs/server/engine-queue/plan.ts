@@ -33,9 +33,11 @@ export interface RepoIssues {
   issues: Issue[]
 }
 
-/** A focus repository's open issues and milestones. */
+/** A focus repository's open issues, milestones and stale claims (`stale.ts`). */
 export interface FocusState extends RepoIssues {
   milestones: Milestone[]
+  /** Its `in-progress` issues whose claim is stale, `owner/repo#n`; none when missing. */
+  stale?: string[]
 }
 
 /** Whether `issue` carries the label `name`. */
@@ -51,12 +53,14 @@ export function byDue(milestones: readonly Milestone[]): Milestone[] {
 
 /**
  * Whether an issue may be queued: by `spy4x`, without `manual`, `needs-decision` or
- * `in-progress`, and outside a milestone not at `p4-low` or `p5-someday`.
+ * `in-progress`, and outside a milestone not at `p4-low` or `p5-someday`. `ours` passes over
+ * `in-progress`: the old engine's own claim, or a stale one.
  */
-export function isCandidate(issue: Issue, inMilestone: boolean): boolean {
+export function isCandidate(issue: Issue, inMilestone: boolean, ours = false): boolean {
   if (issue.author.login !== OWNER) return false
   const labels = issue.labels.map((label) => label.name)
-  if (labels.some((name) => NEVER.includes(name))) return false
+  const never = ours ? NEVER.filter((name) => name !== `in-progress`) : NEVER
+  if (labels.some((name) => never.includes(name))) return false
   return inMilestone || !labels.some((name) => LOW.includes(name))
 }
 
@@ -69,16 +73,20 @@ const oldestFirst = <T extends { createdAt: string }>(list: readonly T[]) =>
  * due-first milestone that still has an issue not waiting in the queue (later ones when it has
  * none); only when no milestone has such an issue, the focus repository's backlog: issues in no
  * milestone at `p2-high`, `p3-medium` or no priority. An issue in a milestone that is not the
- * current one is never planned. `waiting` holds the queue's waiting items.
+ * current one is never planned. `waiting` holds the queue's waiting items; `ours` the issues whose
+ * `in-progress` label is passed over (`resumable` in `stale.ts`).
  */
 export function buildPlan(
   focus: FocusState,
   tooling: readonly RepoIssues[],
   waiting: ReadonlySet<string>,
+  ours: ReadonlySet<string> = new Set(),
 ): Candidate[] {
   const plan: Candidate[] = []
   const seen = new Set<string>()
   const key = (repo: string, issue: Issue) => `${repo}#${issue.number}`
+  const fits = (repo: string, issue: Issue, inMilestone: boolean) =>
+    isCandidate(issue, inMilestone, ours.has(key(repo, issue)))
   const add = (repo: string, issue: Issue, source: string) => {
     const id = key(repo, issue)
     if (seen.has(id)) return
@@ -90,19 +98,17 @@ export function buildPlan(
   const fixes = tooling.filter((group) => group.repo !== focus.repo).flatMap(tag)
   const urgent = oldestFirst([...tag(focus), ...fixes])
   for (const { repo, issue } of urgent) {
-    if (hasLabel(issue, `p1-critical`) && isCandidate(issue, false)) add(repo, issue, `p1`)
+    if (hasLabel(issue, `p1-critical`) && fits(repo, issue, false)) add(repo, issue, `p1`)
   }
   for (const { repo, issue } of urgent) {
-    if (hasLabel(issue, `p1-tooling`) && isCandidate(issue, false)) {
-      add(repo, issue, `p1-tooling`)
-    }
+    if (hasLabel(issue, `p1-tooling`) && fits(repo, issue, false)) add(repo, issue, `p1-tooling`)
   }
   for (const { repo, issue } of oldestFirst(fixes)) {
-    if (hasLabel(issue, `p2-high`) && isCandidate(issue, false)) add(repo, issue, `tooling`)
+    if (hasLabel(issue, `p2-high`) && fits(repo, issue, false)) add(repo, issue, `tooling`)
   }
   for (const milestone of byDue(focus.milestones)) {
     const issues = oldestFirst(focus.issues).filter((issue) =>
-      issue.milestone?.title === milestone.title && isCandidate(issue, true)
+      issue.milestone?.title === milestone.title && fits(focus.repo, issue, true)
     )
     const open = issues.some((issue) => {
       const id = key(focus.repo, issue)
@@ -116,7 +122,7 @@ export function buildPlan(
     if (issue.milestone !== null) continue
     const priority = issue.labels.find((label) => /^p\d-/.test(label.name))?.name
     const level = priority === undefined || [`p2-high`, `p3-medium`].includes(priority)
-    if (level && isCandidate(issue, false)) add(focus.repo, issue, `backlog`)
+    if (level && fits(focus.repo, issue, false)) add(focus.repo, issue, `backlog`)
   }
   return plan
 }
@@ -143,23 +149,35 @@ export function ordered<T extends Candidate>(
 }
 
 /**
- * One plan for several focus repositories, one after the other, in the order listed: each its
- * {@link buildPlan}, the tooling groups with the first only, ordered by its planning run's stored
- * order (`orders`, repository → refs), and no issue twice across repositories.
+ * Each focus repository's plan, in the order listed: its {@link buildPlan}, the tooling groups
+ * with the first only, ordered by its planning run's stored order (`orders`, repository → refs),
+ * and no issue twice across repositories.
  */
+export function projectPlans(
+  focus: readonly FocusState[],
+  tooling: readonly RepoIssues[],
+  waiting: ReadonlySet<string>,
+  orders: ReadonlyMap<string, readonly string[]> = new Map(),
+  ours: ReadonlySet<string> = new Set(),
+): { repo: string; plan: Candidate[] }[] {
+  const seen = new Set<string>()
+  return focus.map((state, index) => {
+    const own = buildPlan(state, index === 0 ? tooling : [], waiting, ours)
+    const plan = ordered(own, orders.get(state.repo)).filter((c) => !seen.has(c.issue))
+    for (const candidate of plan) seen.add(candidate.issue)
+    return { repo: state.repo, plan }
+  })
+}
+
+/** One plan for several focus repositories: {@link projectPlans}, one after the other. */
 export function buildPlans(
   focus: readonly FocusState[],
   tooling: readonly RepoIssues[],
   waiting: ReadonlySet<string>,
   orders: ReadonlyMap<string, readonly string[]> = new Map(),
+  ours: ReadonlySet<string> = new Set(),
 ): Candidate[] {
-  const seen = new Set<string>()
-  return focus.flatMap((state, index) => {
-    const own = buildPlan(state, index === 0 ? tooling : [], waiting)
-    const plan = ordered(own, orders.get(state.repo)).filter((c) => !seen.has(c.issue))
-    for (const candidate of plan) seen.add(candidate.issue)
-    return plan
-  })
+  return projectPlans(focus, tooling, waiting, orders, ours).flatMap((p) => p.plan)
 }
 
 /** What a plan was made from, as hashes: see {@link planHashes}. */

@@ -24,6 +24,7 @@ export async function readItems(tx: postgres.TransactionSql): Promise<QueueItem[
     reason: row.reason,
     waitsOn: row.waits_on,
     exclusive: row.exclusive,
+    updatedAt: row.updated_at,
   }))
 }
 

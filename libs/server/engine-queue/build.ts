@@ -1,7 +1,7 @@
 /**
- * The queue, built from the plan and GitHub: the old engine's `replan` (when `replanReason` in
- * `plan.ts` gives a reason), `queueBlockers` and `syncExclusive` (`src/agent-queue.ts`, every
- * tick), on the queue rows in memory. The tick writes the rows it changed in its own transaction.
+ * The queue, built from the plan and GitHub: the old engine's `requeueWaiting`, `replan` (when
+ * `replanReason` in `plan.ts` gives a reason), `queueBlockers` and `syncExclusive`
+ * (`src/agent-queue.ts`, every tick), on the queue rows in memory. The tick writes the rows it changed in its own transaction.
  *
  * @module
  */
@@ -10,6 +10,7 @@ import type { GitHub, Issue } from "./github.ts"
 import { type Candidate, hasLabel, isCandidate, type RepoIssues } from "./plan.ts"
 import { isUnblock, type QueueItem, QueueStatus, UNBLOCK } from "./queue.ts"
 import { ISSUE_REF, projectOf, repoOf } from "./refs.ts"
+import { staleClaims } from "./stale.ts"
 
 /** The queue rows by issue, and the issues whose rows changed. */
 export interface Rows {
@@ -30,14 +31,57 @@ function newItem(issue: string, title: string, source: string, rank: number): Qu
     reason: null,
     waitsOn: [],
     exclusive: false,
+    updatedAt: null,
   }
+}
+
+/**
+ * Queues a waiting item again, its reason and `waitsOn` cleared, when its issue's `updatedAt` in
+ * `lists` (the open issues just read) is later than the row's own last write, or when `gh issue
+ * view` shows an issue it waits on as not open (a `gh` error counts as open). An item queued again
+ * while another blocker is still open goes back to waiting when the pass checks it. Returns one
+ * line per item, by rank.
+ */
+export async function requeueWaiting(
+  rows: Rows,
+  github: GitHub,
+  lists: readonly RepoIssues[],
+): Promise<string[]> {
+  const updated = new Map<string, number>(
+    lists.flatMap(({ repo, issues }) =>
+      issues.map((issue) => [`${repo}#${issue.number}`, Date.parse(issue.updatedAt)] as const)
+    ),
+  )
+  const anyClosed = async (refs: readonly string[]) => {
+    for (const ref of refs) if (!await github.isOpen(ref)) return true
+    return false
+  }
+  const waiting = [...rows.items.values()].filter((item) => item.status === QueueStatus.Waiting)
+    .sort((a, b) => a.rank - b.rank || a.issue.localeCompare(b.issue))
+  const lines: string[] = []
+  for (const item of waiting) {
+    const at = updated.get(item.issue)
+    // An unreadable `updatedAt` is NaN, which is never later: the item is not counted as changed.
+    const why = at !== undefined && item.updatedAt !== null && at > item.updatedAt.getTime()
+      ? `its issue changed`
+      : await anyClosed(item.waitsOn)
+      ? `an issue it waits on is closed`
+      : null
+    if (!why) continue
+    item.status = QueueStatus.Queued
+    item.reason = null
+    item.waitsOn = []
+    rows.changed.add(item.issue)
+    lines.push(`queued ${item.issue} again: ${why}`)
+  }
+  return lines
 }
 
 /**
  * Puts `plan` in the queue, ranked from 1 in its order. A new issue is queued. A queued or dropped
  * one is queued with its new rank, title and source (a dropped one loses its reason), except that
  * an unblock item that is not dropped keeps rank 0 and its source. A waiting item keeps its status
- * and only gets the new title: requeueing it is spy4x/ringmaster#174. A queued item the plan no
+ * and only gets the new title, and its stamp: {@link requeueWaiting} queues it again. A queued item the plan no
  * longer holds, unless it is an unblock item, is dropped as `no longer a candidate`.
  */
 export function replan(rows: Rows, plan: readonly Candidate[]): void {
@@ -79,7 +123,8 @@ export function replan(rows: Rows, plan: readonly Candidate[]): void {
  * Queues what waiting work in a focus repository (`focus`, `owner/repo`) waits on in another
  * repository, so a focus project never stalls on another project's issue. Walks each waiting
  * item's `waitsOn`, and on through what those blockers wait on. Each open `spy4x/` issue found
- * outside the root item's repository that may be queued (any priority) becomes an item with source
+ * outside the root item's repository that may be queued (any priority; a stale `in-progress` claim
+ * at `now` counts as free) becomes an item with source
  * `unblock:<root>` and rank 0, so it goes first and outside its project's lead limit. An existing
  * queued or dropped row is turned into one; a waiting row is walked through; an unblock row is
  * left alone. A blocker `gh` cannot read is passed over until the next tick. An unblock item no
@@ -89,6 +134,7 @@ export async function queueBlockers(
   rows: Rows,
   github: GitHub,
   focus: readonly string[],
+  now: Date,
 ): Promise<string[]> {
   const { items, changed } = rows
   const work = [...items.values()]
@@ -113,7 +159,10 @@ export async function queueBlockers(
       if (repoOf(ref) === repoOf(root)) continue
       if (row && row.status !== QueueStatus.Dropped && isUnblock(row.source)) continue
       const issue = await github.viewIssue(ref).catch(() => null)
-      if (!issue || issue.state !== `OPEN` || !isCandidate(issue, true)) continue
+      if (!issue || issue.state !== `OPEN`) continue
+      const stale = hasLabel(issue, `in-progress`) &&
+        (await staleClaims(github, repoOf(ref), [issue], now)).length > 0
+      if (!isCandidate(issue, true, stale)) continue
       const source = `${UNBLOCK}${root}`
       if (row) {
         Object.assign(row, { title: issue.title, source, rank: 0, status: QueueStatus.Queued })

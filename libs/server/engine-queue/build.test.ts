@@ -1,26 +1,13 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
-import { queueBlockers, replan, type Rows, syncExclusive } from "./build.ts"
+import { queueBlockers, replan, requeueWaiting, type Rows, syncExclusive } from "./build.ts"
 import { ghCli } from "./github.ts"
 import { type QueueItem, QueueStatus } from "./queue.ts"
-import { projectOf } from "./refs.ts"
 import { fakeGh } from "./testing/fake-gh.ts"
+import { item } from "./testing/inputs.ts"
 import { issue } from "./testing/sample.ts"
-import { noLeadRoom } from "./tick.ts"
 
-const item = (ref: string, over: Partial<QueueItem> = {}): QueueItem => ({
-  id: ref,
-  issue: ref,
-  project: projectOf(ref),
-  title: ref,
-  source: `backlog`,
-  rank: 1,
-  status: QueueStatus.Queued,
-  reason: null,
-  waitsOn: [],
-  exclusive: false,
-  ...over,
-})
+const NOW = new Date(`2026-11-12T05:00:00Z`)
 const rowsOf = (...items: QueueItem[]): Rows => ({
   items: new Map(items.map((i) => [i.issue, i])),
   changed: new Set(),
@@ -74,7 +61,7 @@ Deno.test(`what a focus item waits on in another repository is queued first, thr
       waitsOn: [`spy4x/seed#7`, `spy4x/seed#8`],
     }),
   )
-  const lines = await queueBlockers(rows, ghCli(fake.exec), [`spy4x/financy`])
+  const lines = await queueBlockers(rows, ghCli(fake.exec), [`spy4x/financy`], NOW)
   expect(lines).toEqual([
     `queued spy4x/seed#7 first: spy4x/financy#2 waits on it`,
     `queued spy4x/oko#5 first: spy4x/financy#1 waits on it`,
@@ -97,7 +84,7 @@ Deno.test(`a blocker in the root's own repository is left to its plan, an unread
       waitsOn: [`spy4x/financy#3`, `spy4x/seed#4`],
     }),
   )
-  expect(await queueBlockers(rows, ghCli(fake.exec), [`spy4x/financy`])).toEqual([])
+  expect(await queueBlockers(rows, ghCli(fake.exec), [`spy4x/financy`], NOW)).toEqual([])
   expect([...rows.items.keys()]).toEqual([`spy4x/financy#1`])
 })
 
@@ -106,7 +93,7 @@ Deno.test(`an unblock item no waiting item reaches is released behind the queue`
     item(`spy4x/seed#1`, { rank: 7 }),
     item(`spy4x/oko#2`, { source: `unblock:spy4x/financy#1`, rank: 0 }),
   )
-  const lines = await queueBlockers(rows, ghCli(fakeGh().exec), [`spy4x/financy`])
+  const lines = await queueBlockers(rows, ghCli(fakeGh().exec), [`spy4x/financy`], NOW)
   expect(lines).toEqual([`released spy4x/oko#2: spy4x/financy#1 no longer waits on it`])
   expect(rows.items.get(`spy4x/oko#2`)).toMatchObject({ source: `backlog`, rank: 8 })
 })
@@ -121,52 +108,65 @@ Deno.test(`the exclusive label is mirrored for the repositories read, others kee
   expect([...rows.items.values()].map((i) => i.exclusive)).toEqual([true, false, true])
 })
 
-const limits = new Map([[`seed`, 2]])
-const running = (issue: string | null, lead = true) => ({ issue, project: `seed`, lead })
-
-Deno.test(`the ceiling stops the pass, the project limit skips, an unblock item passes the limit`, () => {
-  const a = item(`spy4x/seed#1`)
-  const inputs = { ceiling: 3, limits, running: [running(null), running(null)] }
-  expect(noLeadRoom(a, [a], inputs, [])).toEqual({
-    why: `seed has 2 of 2 lead runs`,
-    total: false,
+Deno.test(`a waiting item is queued again when its issue changed after the row or a blocker closed`, async () => {
+  const fake = fakeGh()
+  const github = ghCli(fake.exec)
+  const at = new Date(`2026-11-10T00:00:00Z`)
+  const waiting = (n: number, waitsOn: string[] = [], rank = n) =>
+    item(`spy4x/seed#${n}`, {
+      status: QueueStatus.Waiting,
+      reason: `blocked by ${waitsOn.join(`, `)}`,
+      waitsOn,
+      updatedAt: at,
+      rank,
+    })
+  const changed = { ...issue(1), updatedAt: `2026-11-10T00:00:01Z` }
+  const same = { ...issue(2), updatedAt: at.toISOString() }
+  fake.views.set(`spy4x/oko#8`, { ...fake.view(issue(8), `spy4x/oko`), state: `CLOSED` })
+  fake.views.set(`spy4x/oko#9`, fake.view(issue(9), `spy4x/oko`))
+  const rows = rowsOf(
+    waiting(1, [`spy4x/oko#9`]),
+    waiting(2, [`spy4x/oko#9`]),
+    // 3 waits on an unreadable issue, which counts as open; 4 on a closed one, after an open one.
+    waiting(3, [`spy4x/oko#7`]),
+    waiting(4, [`spy4x/oko#9`, `spy4x/oko#8`], 0),
+    item(`spy4x/seed#5`),
+  )
+  const lines = await requeueWaiting(rows, github, [{
+    repo: `spy4x/seed`,
+    issues: [changed, same],
+  }])
+  expect(lines).toEqual([
+    `queued spy4x/seed#4 again: an issue it waits on is closed`,
+    `queued spy4x/seed#1 again: its issue changed`,
+  ])
+  expect(rows.items.get(`spy4x/seed#1`)).toMatchObject({
+    status: QueueStatus.Queued,
+    reason: null,
+    waitsOn: [],
   })
-  const unblock = item(`spy4x/seed#2`, { source: `unblock:spy4x/financy#1` })
-  expect(noLeadRoom(unblock, [unblock], inputs, [])).toBe(null)
-  expect(noLeadRoom(a, [a], inputs, [item(`spy4x/oko#9`)])).toEqual({
-    why: `3 of 3 lead runs are active overall`,
-    total: true,
-  })
-  expect(noLeadRoom(a, [a], { ...inputs, running: [running(null, false)] }, [])).toBe(null)
+  expect(rows.items.get(`spy4x/seed#2`)?.status).toBe(QueueStatus.Waiting)
+  expect(rows.items.get(`spy4x/seed#3`)?.status).toBe(QueueStatus.Waiting)
+  expect([...rows.changed].sort()).toEqual([`spy4x/seed#1`, `spy4x/seed#4`])
+  // Its own issue changed: none of what it waits on is asked about.
+  expect(fake.calls.filter((argv) => argv.includes(`9`) && argv.includes(`spy4x/oko`)).length)
+    .toBe(2)
 })
 
-Deno.test(`an exclusive item waits for its project's leads and holds the project while queued`, () => {
-  const inputs = { ceiling: null, limits, running: [running(null)] }
-  const own = item(`spy4x/seed#1`, { exclusive: true })
-  expect(noLeadRoom(own, [own], inputs, [])).toEqual({
-    why: `waits for 1 running lead to finish`,
-    total: false,
-  })
-  const other = item(`spy4x/seed#2`)
-  expect(noLeadRoom(other, [own, other], { ...inputs, running: [] }, [])).toEqual({
-    why: `seed runs alone: spy4x/seed#1`,
-    total: false,
-  })
-})
-
-Deno.test(`a never-started exclusive item holds back no other exclusive item, a started one does`, () => {
-  const inputs = { ceiling: null, limits, running: [] }
-  const first = item(`spy4x/seed#1`, { exclusive: true })
-  const second = item(`spy4x/seed#2`, { exclusive: true, rank: 2 })
-  expect(noLeadRoom(second, [first, second], inputs, [])).toBe(null)
-  expect(noLeadRoom(second, [first, second], inputs, [first])).toEqual({
-    why: `waits for 1 running lead to finish`,
-    total: false,
-  })
-  const parked = { ...first, status: QueueStatus.Waiting }
-  const after = { ...inputs, running: [{ issue: first.issue, project: `oko`, lead: false }] }
-  expect(noLeadRoom(second, [parked, second], after, [])).toEqual({
-    why: `seed runs alone: spy4x/seed#1`,
-    total: false,
-  })
+Deno.test(`a blocker with a stale in-progress claim is queued first, a live claim is not`, async () => {
+  const fake = fakeGh()
+  const claimed = (n: number) => fake.view(issue(n, [`in-progress`]), `spy4x/oko`)
+  fake.views.set(`spy4x/oko#4`, claimed(4))
+  fake.views.set(`spy4x/oko#5`, claimed(5))
+  fake.labeled.set(`spy4x/oko#4`, [[`2026-11-10T00:00:00Z`]])
+  fake.labeled.set(`spy4x/oko#5`, [[`2026-11-12T04:00:00Z`]])
+  const rows = rowsOf(
+    item(`spy4x/financy#1`, {
+      status: QueueStatus.Waiting,
+      waitsOn: [`spy4x/oko#4`, `spy4x/oko#5`],
+    }),
+  )
+  expect(await queueBlockers(rows, ghCli(fake.exec), [`spy4x/financy`], NOW)).toEqual([
+    `queued spy4x/oko#4 first: spy4x/financy#1 waits on it`,
+  ])
 })

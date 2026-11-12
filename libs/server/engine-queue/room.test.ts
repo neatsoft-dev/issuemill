@@ -1,0 +1,79 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import { QueueStatus } from "./queue.ts"
+import { ceilingFull, noLeadRoom } from "./room.ts"
+import { item, running } from "./testing/inputs.ts"
+
+const limits = new Map([[`seed`, 2]])
+const run = (issue: string | null, lead = true) => running({ issue, project: `seed`, lead })
+
+Deno.test(`the ceiling stops the pass, the project limit skips, an unblock item passes the limit`, () => {
+  const a = item(`spy4x/seed#1`)
+  const inputs = { ceiling: 3, limits, running: [run(null), run(null)] }
+  expect(noLeadRoom(a, [a], inputs, [])).toEqual({
+    why: `seed has 2 of 2 lead runs`,
+    total: false,
+  })
+  const unblock = item(`spy4x/seed#2`, { source: `unblock:spy4x/financy#1` })
+  expect(noLeadRoom(unblock, [unblock], inputs, [])).toBe(null)
+  expect(noLeadRoom(a, [a], inputs, [item(`spy4x/oko#9`)])).toEqual({
+    why: `3 of 3 lead runs are active overall`,
+    total: true,
+  })
+  expect(noLeadRoom(a, [a], { ...inputs, running: [run(null, false)] }, [])).toBe(null)
+})
+
+Deno.test(`an exclusive item waits for its project's leads and holds the project while queued`, () => {
+  const inputs = { ceiling: null, limits, running: [run(null)] }
+  const own = item(`spy4x/seed#1`, { exclusive: true })
+  expect(noLeadRoom(own, [own], inputs, [])).toEqual({
+    why: `waits for 1 running lead to finish`,
+    total: false,
+  })
+  const other = item(`spy4x/seed#2`)
+  expect(noLeadRoom(other, [own, other], { ...inputs, running: [] }, [])).toEqual({
+    why: `seed runs alone: spy4x/seed#1`,
+    total: false,
+  })
+})
+
+Deno.test(`a never-started exclusive item holds back no other exclusive item, a started one does`, () => {
+  const inputs = { ceiling: null, limits, running: [] }
+  const first = item(`spy4x/seed#1`, { exclusive: true })
+  const second = item(`spy4x/seed#2`, { exclusive: true, rank: 2 })
+  expect(noLeadRoom(second, [first, second], inputs, [])).toBe(null)
+  expect(noLeadRoom(second, [first, second], inputs, [first])).toEqual({
+    why: `waits for 1 running lead to finish`,
+    total: false,
+  })
+  const parked = { ...first, status: QueueStatus.Waiting }
+  const after = {
+    ...inputs,
+    running: [running({ issue: first.issue, project: `oko`, lead: false })],
+  }
+  expect(noLeadRoom(second, [parked, second], after, [])).toEqual({
+    why: `seed runs alone: spy4x/seed#1`,
+    total: false,
+  })
+})
+
+Deno.test(`the ceiling counts the running leads and what the pass would start, and none is unset`, () => {
+  const inputs = { ceiling: 2, running: [run(null), run(null, false)] }
+  expect(ceilingFull(inputs, [])).toBe(null)
+  expect(ceilingFull(inputs, [item(`spy4x/oko#1`)])).toBe(`2 of 2 lead runs are active overall`)
+  expect(ceilingFull({ ...inputs, ceiling: null }, [item(`spy4x/oko#1`)])).toBe(null)
+})
+
+Deno.test(`a run on no issue is held by its project's queued exclusive item`, () => {
+  const inputs = { ceiling: null, limits, running: [] }
+  const planning = { project: `seed`, issue: null, exclusive: false, source: `` }
+  const own = item(`spy4x/seed#1`, { exclusive: true })
+  expect(noLeadRoom(planning, [own], inputs, [])).toEqual({
+    why: `seed runs alone: spy4x/seed#1`,
+    total: false,
+  })
+  expect(noLeadRoom(planning, [], inputs, [planning, planning])).toEqual({
+    why: `seed has 2 of 2 lead runs`,
+    total: false,
+  })
+})

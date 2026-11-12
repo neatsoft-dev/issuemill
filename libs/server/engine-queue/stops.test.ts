@@ -3,30 +3,19 @@ import { expect } from "@std/expect"
 import {
   budgetOf,
   ceilingOf,
-  type Inputs,
+  planInputOf,
   runProject,
   USAGE_MAX_AGE_MS,
   usageOf,
 } from "./mirror.ts"
 import { loadOf, stopReason } from "./stops.ts"
+import { inputs, running } from "./testing/inputs.ts"
 
 const NOW = new Date(`2026-11-12T05:00:00Z`)
 
-const inputs = (over: Partial<Inputs> = {}): Inputs => ({
-  paused: null,
-  budgetUsd: 300,
-  spentMicros: 0,
-  ceiling: null,
-  usage: null,
-  focus: [`spy4x/financy`],
-  limits: new Map([[`financy`, 1]]),
-  orders: new Map(),
-  running: [],
-  ...over,
-})
-const lead = { issue: null, project: `financy`, lead: true }
+const lead = running()
 
-Deno.test(`the stops hold in the old engine's order: pause, budget, ceiling, usage, load, projects`, () => {
+Deno.test(`the stops hold in the old engine's order: pause, budget, ceiling, usage, load`, () => {
   const all = inputs({
     paused: `owner`,
     spentMicros: 300_000_000,
@@ -50,10 +39,8 @@ Deno.test(`the stops hold in the old engine's order: pause, budget, ceiling, usa
   )
   const idle = { ...free, usage: null }
   expect(stopReason(idle, busy)).toBe(`load average 17 over 16 CPUs`)
-  expect(stopReason(idle, null)).toBe(
-    `no registered project has a lead limit above 0; set one on the dashboard`,
-  )
-  expect(stopReason(inputs(), null)).toBe(null)
+  // No project with a lead limit is the tick's stop, after the parked runs.
+  expect(stopReason(idle, null)).toBe(null)
 })
 
 Deno.test(`usage stops at 90% of the session and 95% of the week, not a point below`, () => {
@@ -107,4 +94,21 @@ Deno.test(`a run's project is its column, else its issue's repository, else its 
   expect(runProject(null, null, `/home/me/sync/code/oko`)).toBe(`oko`)
   expect(runProject(null, null, `/home/me/sync/code`)).toBe(`workspace`)
   expect(runProject(null, null, `/tmp`)).toBe(`other`)
+})
+
+Deno.test(`a planning input that is no { at, refs } of owner/repo#n is none`, () => {
+  const good = { at: `2026-11-12T05:00:00.000Z`, refs: [`spy4x/financy#1`] }
+  expect(planInputOf(JSON.stringify(good))).toEqual(good)
+  for (
+    const bad of [
+      `not json`,
+      `null`,
+      JSON.stringify({ ...good, at: `soon` }),
+      JSON.stringify({ ...good, at: 5 }),
+      JSON.stringify({ ...good, refs: [`financy#1`] }),
+      JSON.stringify({ at: good.at }),
+    ]
+  ) {
+    expect(planInputOf(bad)).toBe(null)
+  }
 })

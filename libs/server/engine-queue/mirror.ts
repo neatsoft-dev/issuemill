@@ -15,8 +15,18 @@ import { ISSUE_REF } from "./refs.ts"
 export const DAILY_BUDGET_USD = 300
 /** The highest daily budget the old dashboard accepts. */
 const MAX_DAILY_BUDGET_USD = 1000
-/** The old engine's lead and planning run modes: the runs that take a lead slot. */
-const SLOT_MODES = [3, 4]
+/** The old engine's run modes (`Mode` in its `src/agent-run.ts`). */
+export enum RunMode {
+  Read = 1,
+  Write = 2,
+  Lead = 3,
+  /** A planning run: read-only, and it takes a lead slot of its project. */
+  Plan = 4,
+}
+/** The runs that take a lead slot. */
+const SLOT_MODES = [RunMode.Lead, RunMode.Plan]
+/** A parked run's continuation the old engine refused this often is no longer tried. */
+export const MAX_REFUSALS = 2
 /**
  * A usage reading older than this is unreadable. The old engine reads usage at most every 6
  * minutes and the mirror copies every 5, so a fresh reading can be 11 minutes old here.
@@ -29,9 +39,16 @@ export type Usage = typeof Usage.infer
 
 const UsageCache = type({ at: `number`, usage: Usage })
 const UsageJson = type(`string.json.parse`).pipe((data) => UsageCache(data))
-const Order = type(`string.json.parse`).to(
-  type(`string`).narrow((ref) => ISSUE_REF.test(ref)).array(),
-)
+const Ref = type(`string`).narrow((ref) => ISSUE_REF.test(ref))
+const Order = type(`string.json.parse`).to(Ref.array())
+
+/** What a focus repository's last planning run was given (`planner_input:<repo>`). */
+export const PlanInput = type({
+  at: type(`string`).narrow((at) => !Number.isNaN(Date.parse(at))),
+  refs: Ref.array(),
+})
+export type PlanInput = typeof PlanInput.infer
+const PlanInputJson = type(`string.json.parse`).pipe((data) => PlanInput(data))
 
 /** A run of the old engine that is still running. */
 export interface RunningRun {
@@ -40,6 +57,16 @@ export interface RunningRun {
   project: string
   /** Whether it takes a lead slot: a lead or a planning run. */
   lead: boolean
+  mode: RunMode
+  cwd: string
+}
+
+/** A parked lead run the old engine would continue from its handoff, oldest first. */
+export interface ParkedRun {
+  id: string
+  issue: string | null
+  cwd: string
+  model: string
 }
 
 /** Everything the tick reads from the mirror, from one snapshot. */
@@ -60,10 +87,17 @@ export interface Inputs {
   limits: Map<string, number>
   /** Each focus repository's planning-run order. */
   orders: Map<string, string[]>
+  /** Each focus repository's last planning input; a missing or unreadable one is not here. */
+  planInputs: Map<string, PlanInput>
   running: RunningRun[]
+  /** The parked runs to continue: see {@link readInputs}. */
+  parked: ParkedRun[]
+  /** The issues the old engine's queue claimed for a run (`engine_queue.run_id` set). */
+  claimed: string[]
 }
 
-/** The `meta` keys read; the planner orders are `planner_order:<repo>`. */
+/** The `meta` keys read; the planner orders and inputs are `planner_order:<repo>` and
+ * `planner_input:<repo>`. */
 const KEYS = [`paused`, `max_leads`, `daily_budget_usd`, `usage_cache`]
 
 /**
@@ -110,13 +144,22 @@ export function orderOf(key: string, value: string): string[] {
   return order
 }
 
+/** The planning input a `planner_input:<repo>` value holds, or `null` when it is no such input. */
+export function planInputOf(value: string): PlanInput | null {
+  const input = PlanInputJson(value)
+  return input instanceof type.errors ? null : input
+}
+
 /**
  * Reads every input inside the tick's transaction, which is `REPEATABLE READ`, so a mirror pass
- * that lands meanwhile is seen whole or not at all.
+ * that lands meanwhile is seen whole or not at all. The parked runs are the old `uncontinued`:
+ * top-level lead runs, not named `tick`, that ended `parked` with a non-empty handoff, claimed no
+ * queue item, were never continued and were refused fewer than {@link MAX_REFUSALS} times.
  */
 export async function readInputs(tx: postgres.TransactionSql, now: Date): Promise<Inputs> {
   const metaRows = await tx<{ key: string; value: string }[]>`
-    SELECT key, value FROM engine_meta WHERE key IN ${tx(KEYS)} OR key LIKE 'planner_order:%'`
+    SELECT key, value FROM engine_meta WHERE key IN ${tx(KEYS)} OR key LIKE 'planner_order:%'
+       OR key LIKE 'planner_input:%'`
   const meta = new Map(metaRows.map((row) => [row.key, row.value]))
   const [{ spent }] = await tx<{ spent: string }[]>`
     SELECT COALESCE(SUM(cost_micros), 0) AS spent FROM engine_runs
@@ -131,11 +174,26 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     { project: string | null; issue: string | null; cwd: string; mode: number }[]
   >`
     SELECT project, issue, cwd, mode FROM engine_runs WHERE status = 'running'`
+  const parked = await tx<ParkedRun[]>`
+    SELECT r.id, r.issue, r.cwd, r.model FROM engine_runs r
+     WHERE r.status = 'parked' AND r.mode = ${RunMode.Lead} AND r.parent IS NULL
+       AND r.name <> 'tick' AND COALESCE(r.result ->> 'handoff', '') <> ''
+       AND NOT EXISTS (SELECT 1 FROM engine_queue q WHERE q.run_id = r.id)
+       AND NOT EXISTS (SELECT 1 FROM engine_events e WHERE e.run_id = r.id AND e.kind = 'continued')
+       AND (SELECT COUNT(*) FROM engine_events e WHERE e.run_id = r.id AND e.kind = 'refused')
+         < ${MAX_REFUSALS}
+     ORDER BY r.started_at, r.id`
+  const claimed = await tx<{ issue: string }[]>`
+    SELECT issue FROM engine_queue WHERE run_id IS NOT NULL ORDER BY issue`
   const focus = projects.filter((p) => p.leads > 0).map((p) => p.repo)
   const orders = new Map<string, string[]>()
+  const planInputs = new Map<string, PlanInput>()
   for (const repo of focus) {
     const value = meta.get(`planner_order:${repo}`)
     if (value !== undefined) orders.set(repo, orderOf(`planner_order:${repo}`, value))
+    const input = meta.get(`planner_input:${repo}`)
+    const last = input === undefined ? null : planInputOf(input)
+    if (last) planInputs.set(repo, last)
   }
   return {
     paused: meta.get(`paused`) || null,
@@ -146,10 +204,15 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     focus,
     limits: new Map(limits.map((row) => [row.project, row.max_leads])),
     orders,
+    planInputs,
     running: runs.map((run) => ({
       issue: run.issue,
       project: runProject(run.project, run.issue, run.cwd),
       lead: SLOT_MODES.includes(run.mode),
+      mode: run.mode,
+      cwd: run.cwd,
     })),
+    parked: parked.map((run) => ({ ...run })),
+    claimed: claimed.map((row) => row.issue),
   }
 }

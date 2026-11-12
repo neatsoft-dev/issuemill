@@ -9,29 +9,36 @@
  */
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { queueBlockers, replan, type Rows, syncExclusive } from "./build.ts"
+import { queueBlockers, replan, requeueWaiting, type Rows, syncExclusive } from "./build.ts"
 import type { GitHub } from "./github.ts"
 import { type Inputs, readInputs } from "./mirror.ts"
+import { continueParked } from "./parked.ts"
 import {
   buildPlans,
   type FocusState,
+  hasLabel,
   isCandidate,
   planHashes,
+  projectPlans,
   replanReason,
   type RepoIssues,
   TOOLING_REPOS,
 } from "./plan.ts"
+import { planners } from "./planners.ts"
 import {
   blockedReason,
   type Decision,
   DecisionKind,
   isUnblock,
+  LIVE_LATER,
   type QueueItem,
   QueueStatus,
   UNBLOCK,
 } from "./queue.ts"
-import { textBlockers } from "./refs.ts"
-import { type Load, stopReason } from "./stops.ts"
+import { repoOf, textBlockers } from "./refs.ts"
+import { ceilingFull, noLeadRoom, type Slot } from "./room.ts"
+import { resumable, staleClaims } from "./stale.ts"
+import { type Load, NO_FOCUS, stopReason } from "./stops.ts"
 import {
   insertDecisions,
   liveProjects,
@@ -44,9 +51,6 @@ import {
 
 /** The most "Needs first" issues the tick checks on GitHub for one item, one `gh` call each. */
 export const NEEDS_MAX = 50
-
-/** Why a project off shadow mode still starts nothing. */
-export const LIVE_LATER = `live starts arrive with the handover (spy4x/ringmaster#60)`
 
 /** What the tick needs. */
 export interface TickDeps {
@@ -64,53 +68,31 @@ export interface TickResult {
   lines: string[]
 }
 
-/** Why `item` has no lead slot now, and whether that holds every item (`total`), or `null`. */
-export function noLeadRoom(
-  item: QueueItem,
-  items: Iterable<QueueItem>,
-  inputs: Pick<Inputs, `ceiling` | `limits` | `running`>,
-  started: readonly QueueItem[],
-): { why: string; total: boolean } | null {
-  const leads = [...inputs.running.filter((run) => run.lead), ...started]
-  if (inputs.ceiling !== null && leads.length >= inputs.ceiling) {
-    return { why: `${leads.length} of ${inputs.ceiling} lead runs are active overall`, total: true }
-  }
-  const mine = leads.filter((lead) => lead.project === item.project).length
-  if (item.exclusive && mine > 0) {
-    return { why: `waits for ${mine} running lead${mine === 1 ? `` : `s`} to finish`, total: false }
-  }
-  const isStarted = (h: QueueItem) =>
-    started.some((s) => s.issue === h.issue) || inputs.running.some((r) => r.issue === h.issue)
-  // spy4x/ringmaster#45: an exclusive item holds its project while queued or running. One that
-  // never started holds back no other exclusive item, so two cannot wait on each other forever.
-  const holders = [...items].filter((h) =>
-    h.exclusive && h.project === item.project && h.issue !== item.issue &&
-    (h.status === QueueStatus.Queued || h.status === QueueStatus.Waiting && isStarted(h)) &&
-    (isStarted(h) || !item.exclusive)
-  ).sort((a, b) => a.rank - b.rank || a.issue.localeCompare(b.issue))
-  if (holders.length > 0) {
-    return {
-      why: `${item.project} runs alone: ${holders.map((h) => h.issue).join(`, `)}`,
-      total: false,
-    }
-  }
-  const limit = inputs.limits.get(item.project) ?? 0
-  if (mine >= limit && !isUnblock(item.source)) {
-    return { why: `${item.project} has ${mine} of ${limit} lead runs`, total: false }
-  }
-  return null
-}
+/** A decision before the tick stamps it: `rank` and `waitsOn` default to none. */
+type Decide = (decision: Omit<Decision, `rank` | `waitsOn`> & Partial<Decision>) => void
 
-/** What `item` waits on now, or a reason to drop or skip it, read live from GitHub. */
+/** The decision fields of `item`: its project, issue and rank. */
+const of = (item: QueueItem) => ({ project: item.project, issue: item.issue, rank: item.rank })
+
+/**
+ * What `item` waits on now, or a reason to drop or skip it, read live from GitHub; else `null` and
+ * whether it would be taken on a stale claim. `ours` passes over its `in-progress` label (the old
+ * engine's claim, or a stale one in a focus repository); an unblock item that is not `ours` checks
+ * its own claim, as it may live outside the focus.
+ */
 async function check(
   github: GitHub,
   item: QueueItem,
-): Promise<{ kind: DecisionKind; reason: string; waitsOn?: string[] } | null> {
+  ours: boolean,
+  now: Date,
+): Promise<{ kind: DecisionKind; reason: string; waitsOn?: string[] } | { stale: boolean }> {
   const view = await github.viewIssue(item.issue).catch(() => null)
   if (!view) return { kind: DecisionKind.Dropped, reason: `gh could not read it` }
   if (view.state !== `OPEN`) return { kind: DecisionKind.Dropped, reason: `closed` }
   const inMilestone = item.source.startsWith(`milestone:`) || isUnblock(item.source)
-  if (!isCandidate(view, inMilestone)) {
+  const stale = !ours && isUnblock(item.source) && hasLabel(view, `in-progress`) &&
+    (await staleClaims(github, repoOf(item.issue), [view], now)).length > 0
+  if (!isCandidate(view, inMilestone, ours || stale)) {
     return { kind: DecisionKind.Dropped, reason: `no longer a candidate` }
   }
   const blockers = await github.openBlockedBy(item.issue).catch(() => null)
@@ -134,40 +116,42 @@ async function check(
   if (waitsOn.length > 0) {
     return { kind: DecisionKind.Waiting, reason: blockedReason(waitsOn), waitsOn }
   }
-  return null
+  return { stale }
 }
 
-/** Why the old engine would start `item`. */
-function startReason(item: QueueItem): string {
-  return isUnblock(item.source)
+/** The note a start on a stale claim carries, as the old engine's brief says. */
+export const STALE_NOTE = `its claim is stale (in-progress, no commit or new claim for 24 hours)`
+
+/** Why the old engine would start `item`, and whether it resumes a stale claim. */
+function startReason(item: QueueItem, stale: boolean): string {
+  const why = isUnblock(item.source)
     ? `${item.source.slice(UNBLOCK.length)} waits on it; it runs outside its project's lead limit`
     : `next in the queue: ${item.source}`
+  return stale ? `${why}; ${STALE_NOTE}` : why
 }
 
 /**
- * Runs one pass. In order: the stops (paused, budget, the overall ceiling, usage, load, no project
- * with a lead limit), each one `stopped` row that ends the pass; then the queue, built again from GitHub;
- * then each queued item by rank: `skipped` (no lead slot, or `gh` could not read its blockers),
- * `dropped` (unreadable, closed or no longer a candidate), `waiting` (with its blockers),
- * `stopped` (its project is off shadow mode), else `would_start`, which takes a slot in its project
- * and under the ceiling as a started run would. A full ceiling ends the pass with a `stopped` row;
- * so does a pass that would start nothing. Answers `null` when another tick holds the lock.
- * Throws, writing nothing, when the mirror or a GitHub list cannot be read.
+ * Runs one pass, in the old engine's order. The stops (paused, budget, the overall ceiling, usage,
+ * load), each one `stopped` row that ends the pass. The parked lead runs it would continue
+ * (`parked.ts`): `would_continue` or `skipped`, and a full ceiling ends the pass. No project with
+ * a lead limit, or a ceiling the continuations filled, ends it with a `stopped` row. Then the
+ * queue, built again from GitHub (waiting items queued again first); the planning runs it would
+ * start (`planners.ts`), `would_plan` or `skipped`; then each queued item by rank: `skipped` (no
+ * lead slot, or `gh` could not read its blockers), `dropped` (unreadable, closed or no longer a
+ * candidate), `waiting` (with its blockers), `stopped` (its project is off shadow mode), else
+ * `would_start`. Every would-be start takes a slot in its project and under the ceiling, as a
+ * started run would. A full ceiling ends the pass with a `stopped` row; so does a pass that would
+ * start no queued item. Answers `null` when another tick holds the lock. Throws, writing nothing,
+ * when the mirror or a GitHub list cannot be read.
  */
 export async function tick(deps: TickDeps): Promise<TickResult | null> {
   const now = deps.now()
   const tickId = uuidV7()
   const decisions: Decision[] = []
   const lines: string[] = []
-  const decide = (kind: DecisionKind, reason: string, item?: QueueItem, waitsOn: string[] = []) =>
-    decisions.push({
-      kind,
-      reason,
-      project: item?.project ?? null,
-      issue: item?.issue ?? null,
-      rank: item?.rank ?? null,
-      waitsOn,
-    })
+  const decide: Decide = (decision) => decisions.push({ rank: null, waitsOn: [], ...decision })
+  const stop = (reason: string) =>
+    decide({ kind: DecisionKind.Stopped, reason, project: null, issue: null })
   return await deps.sql.begin(`ISOLATION LEVEL REPEATABLE READ`, async (tx) => {
     if (!await lockTick(tx)) return null
     const inputs = await readInputs(tx, now)
@@ -175,12 +159,38 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
       items: new Map((await readItems(tx)).map((item) => [item.issue, item])),
       changed: new Set(),
     }
-    const stop = stopReason(inputs, await deps.load())
-    if (stop) {
-      decide(DecisionKind.Stopped, stop)
+    const live = await liveProjects(tx)
+    const started: Slot[] = []
+    const reason = stopReason(inputs, await deps.load())
+    if (reason) {
+      stop(reason)
+    } else if (
+      await continueParked(inputs, rows.items.values(), deps.github, started, live, decide)
+    ) {
+      // The ceiling ended the pass: the old engine reads no focus and plans nothing then.
+    } else if (started.length > 0 && ceilingFull(inputs, started)) {
+      stop(ceilingFull(inputs, started)!)
+    } else if (inputs.focus.length === 0) {
+      stop(NO_FOCUS)
     } else {
-      lines.push(...await buildQueue(tx, rows, deps.github, inputs, now))
-      await pass(rows, deps.github, inputs, await liveProjects(tx), decide)
+      const built = await buildQueue(tx, rows, deps.github, inputs, now)
+      lines.push(...built.lines)
+      const plans = projectPlans(
+        built.focus,
+        built.tooling,
+        waitingSet(rows),
+        inputs.orders,
+        built.ours,
+      )
+      for (const decision of planners(plans, inputs, rows.items.values(), started, live, now)) {
+        decide(decision)
+      }
+      await pass(rows, deps.github, inputs, live, {
+        started,
+        ours: built.ours,
+        stale: built.stale,
+        now,
+      }, decide)
     }
     for (const issue of rows.changed) await saveItem(tx, rows.items.get(issue)!, now)
     await insertDecisions(tx, tickId, decisions, now)
@@ -188,10 +198,20 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
   }) as TickResult | null
 }
 
+/** The issues of the queue's waiting items. */
+const waitingSet = (rows: Rows) =>
+  new Set(
+    [...rows.items.values()].filter((item) => item.status === QueueStatus.Waiting).map((item) =>
+      item.issue
+    ),
+  )
+
 /**
- * Reads the focus and tooling repositories and builds the queue: plans it again only when
+ * Reads the focus repositories (with their stale claims) and the tooling repositories and builds
+ * the queue: queues waiting items again ({@link requeueWaiting}); plans it again only when
  * {@link replanReason} gives a reason, else keeps its order; then queues what waiting work waits
- * on and copies the `exclusive` label, every tick.
+ * on and copies the `exclusive` label, every tick. Answers what it read, the issues whose
+ * `in-progress` label may be passed over (`ours`) and the stale claims.
  */
 async function buildQueue(
   tx: postgres.TransactionSql,
@@ -199,13 +219,15 @@ async function buildQueue(
   github: GitHub,
   inputs: Inputs,
   now: Date,
-): Promise<string[]> {
+) {
   const focus: FocusState[] = []
   for (const repo of inputs.focus) {
+    const issues = await github.listIssues(repo)
     focus.push({
       repo,
-      issues: await github.listIssues(repo),
+      issues,
       milestones: await github.listMilestones(repo),
+      stale: await staleClaims(github, repo, issues, now),
     })
   }
   const tooling: RepoIssues[] = []
@@ -215,23 +237,31 @@ async function buildQueue(
       focus.find((state) => state.repo === repo) ?? { repo, issues: await github.listIssues(repo) },
     )
   }
-  const lines: string[] = []
-  const items = [...rows.items.values()]
-  const queued = items.filter((item) => item.status === QueueStatus.Queued).length
+  const stale = new Set(focus.flatMap((state) => state.stale ?? []))
+  const ours = resumable(inputs.claimed, [...stale], inputs.running)
+  const lines = await requeueWaiting(rows, github, [...focus, ...tooling])
+  const queued = [...rows.items.values()].filter((item) => item.status === QueueStatus.Queued)
+    .length
   const hashes = await planHashes(focus, tooling)
   const why = replanReason(queued, await readPlan(tx), hashes, now)
   if (why) {
-    const waiting = new Set(
-      items.filter((item) => item.status === QueueStatus.Waiting).map((item) => item.issue),
-    )
-    const plan = buildPlans(focus, tooling, waiting, inputs.orders)
+    const plan = buildPlans(focus, tooling, waitingSet(rows), inputs.orders, ours)
     replan(rows, plan)
     await savePlan(tx, hashes, now)
     lines.push(`planned ${plan.length} item(s): ${why}`)
   }
-  lines.push(...await queueBlockers(rows, github, inputs.focus))
+  lines.push(...await queueBlockers(rows, github, inputs.focus, now))
   syncExclusive(rows, [...focus, ...tooling])
-  return lines
+  return { lines, focus, tooling, ours, stale }
+}
+
+/** What {@link pass} carries over: the slots taken so far, the claims and the time. */
+interface PassState {
+  started: Slot[]
+  ours: ReadonlySet<string>
+  /** The focus repositories' stale claims. */
+  stale: ReadonlySet<string>
+  now: Date
 }
 
 /** Decides each queued item by rank: see {@link tick}. */
@@ -240,50 +270,64 @@ async function pass(
   github: GitHub,
   inputs: Inputs,
   live: ReadonlySet<string>,
-  decide: (kind: DecisionKind, reason: string, item?: QueueItem, waitsOn?: string[]) => void,
+  state: PassState,
+  decide: Decide,
 ): Promise<void> {
-  const started: QueueItem[] = []
+  let starts = 0
   let skipped = 0
   const queued = [...rows.items.values()].filter((item) => item.status === QueueStatus.Queued)
     .sort((a, b) => a.rank - b.rank || a.issue.localeCompare(b.issue))
   for (const item of queued) {
-    const room = noLeadRoom(item, rows.items.values(), inputs, started)
-    if (room?.total) return decide(DecisionKind.Stopped, room.why)
+    const room = noLeadRoom(item, rows.items.values(), inputs, state.started)
+    if (room?.total) {
+      return decide({ kind: DecisionKind.Stopped, reason: room.why, project: null, issue: null })
+    }
     if (room) {
-      decide(DecisionKind.Skipped, room.why, item)
+      decide({ kind: DecisionKind.Skipped, reason: room.why, ...of(item) })
       skipped++
       continue
     }
-    const found = await check(github, item)
-    if (found?.kind === DecisionKind.Dropped || found?.kind === DecisionKind.Waiting) {
+    const found = await check(github, item, state.ours.has(item.issue), state.now)
+    if (
+      `kind` in found &&
+      (found.kind === DecisionKind.Dropped || found.kind === DecisionKind.Waiting)
+    ) {
       item.status = found.kind === DecisionKind.Dropped ? QueueStatus.Dropped : QueueStatus.Waiting
       item.reason = found.reason
       item.waitsOn = found.waitsOn ?? []
       rows.changed.add(item.issue)
-      decide(found.kind, found.reason, item, item.waitsOn)
+      decide({ kind: found.kind, reason: found.reason, ...of(item), waitsOn: item.waitsOn })
       continue
     }
-    if (found) {
-      decide(found.kind, found.reason, item)
+    if (`kind` in found) {
+      decide({ kind: found.kind, reason: found.reason, ...of(item) })
       skipped++
       continue
     }
     if (inputs.running.some((run) => run.issue === item.issue)) {
-      decide(DecisionKind.Skipped, `another run works on ${item.issue}`, item)
+      decide({
+        kind: DecisionKind.Skipped,
+        reason: `another run works on ${item.issue}`,
+        ...of(item),
+      })
       skipped++
       continue
     }
     if (live.has(item.project)) {
-      decide(DecisionKind.Stopped, LIVE_LATER, item)
+      decide({ kind: DecisionKind.Stopped, reason: LIVE_LATER, ...of(item) })
       skipped++
       continue
     }
-    decide(DecisionKind.WouldStart, startReason(item), item)
-    started.push(item)
+    const stale = state.stale.has(item.issue) || found.stale
+    decide({ kind: DecisionKind.WouldStart, reason: startReason(item, stale), ...of(item) })
+    state.started.push(item)
+    starts++
   }
-  if (started.length > 0) return
-  decide(
-    DecisionKind.Stopped,
-    skipped ? `${skipped} queued item(s) skipped, none started` : `no queued item`,
-  )
+  if (starts > 0) return
+  decide({
+    kind: DecisionKind.Stopped,
+    reason: skipped ? `${skipped} queued item(s) skipped, none started` : `no queued item`,
+    project: null,
+    issue: null,
+  })
 }

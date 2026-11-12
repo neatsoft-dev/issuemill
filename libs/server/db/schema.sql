@@ -2204,13 +2204,13 @@ CREATE TABLE tick_decisions (
     -- NULL for a stop that holds every project.
     project TEXT,
     issue TEXT,
-    -- 1 would_start, 2 skipped, 3 waiting, 4 dropped, 5 stopped.
+    -- 1 would_start, 2 skipped, 3 waiting, 4 dropped, 5 stopped, 6 would_continue, 7 would_plan.
     kind INT2 NOT NULL,
     reason TEXT NOT NULL,
     rank INT4,
     -- The issues a `waiting` decision waits on.
     waits_on TEXT[] NOT NULL DEFAULT '{}',
-    CONSTRAINT tick_decisions_kind_check CHECK (kind BETWEEN 1 AND 5)
+    CONSTRAINT tick_decisions_kind_check CHECK (kind BETWEEN 1 AND 7)
 );
 
 CREATE INDEX tick_decisions_by_tick ON tick_decisions (tick_id, id);

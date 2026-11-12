@@ -9,6 +9,7 @@ import {
   isCandidate,
   PLAN_MAX_AGE_MS,
   planHashes,
+  projectPlans,
   replanReason,
 } from "./plan.ts"
 import { issue } from "./testing/sample.ts"
@@ -256,4 +257,33 @@ Deno.test(`a plan 7 days old plans again, one a millisecond younger does not`, a
   const same: [FocusState[], ReturnType<typeof tooling>] = [[financy()], tooling()]
   expect(await replanAfter(same, same, later(PLAN_MAX_AGE_MS - 1))).toBe(null)
   expect(await replanAfter(same, same, later(PLAN_MAX_AGE_MS))).toBe(`the plan is 7 days old`)
+})
+
+Deno.test(`an in-progress issue is planned only when the claim is passed over, other labels never`, () => {
+  expect(isCandidate(issue(1, [`in-progress`]), false, true)).toBe(true)
+  expect(isCandidate(issue(1, [`in-progress`, `manual`]), false, true)).toBe(false)
+  expect(isCandidate(issue(1, [`p4-low`]), false, true)).toBe(false)
+  const focus = {
+    repo: `spy4x/financy`,
+    issues: [issue(1, [`in-progress`, `p1-critical`]), issue(2, [`in-progress`]), issue(3)],
+    milestones: [],
+  }
+  const ours = new Set([`spy4x/financy#1`, `spy4x/financy#2`])
+  expect(buildPlan(focus, [], none).map((c) => c.issue)).toEqual([`spy4x/financy#3`])
+  expect(buildPlan(focus, [], none, ours).map((c) => [c.issue, c.source])).toEqual([
+    [`spy4x/financy#1`, `p1`],
+    [`spy4x/financy#2`, `backlog`],
+    [`spy4x/financy#3`, `backlog`],
+  ])
+  expect(buildPlans([focus], [], none, new Map(), ours).length).toBe(3)
+})
+
+Deno.test(`each focus repository's plan is kept apart, the tooling fixes with the first`, () => {
+  const financy = { repo: `spy4x/financy`, issues: [issue(1)], milestones: [] }
+  const seed = { repo: `spy4x/seed`, issues: [issue(2), issue(3)], milestones: [] }
+  const plans = projectPlans([financy, seed], fixes(issue(4, [`p2-high`])), none)
+  expect(plans.map(({ repo, plan }) => [repo, plan.map((c) => c.issue)])).toEqual([
+    [`spy4x/financy`, [`spy4x/dotfiles#4`, `spy4x/financy#1`]],
+    [`spy4x/seed`, [`spy4x/seed#2`, `spy4x/seed#3`]],
+  ])
 })

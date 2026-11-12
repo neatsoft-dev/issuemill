@@ -67,3 +67,52 @@ Deno.test(`a missing parent is none`, async () => {
   })
   expect(await github.parent(REF)).toBe(`spy4x/financy#21`)
 })
+
+Deno.test(`an issue counts as open unless gh shows another state; an unreadable one is open`, async () => {
+  const { fake, github } = setup()
+  fake.views.set(`spy4x/seed#1`, fake.view(issue(1)))
+  fake.views.set(`spy4x/seed#2`, { ...fake.view(issue(2)), state: `CLOSED` })
+  fake.views.set(`spy4x/seed#4`, { ...fake.view(issue(4)), state: `MERGED` })
+  expect(await github.isOpen(`spy4x/seed#1`)).toBe(true)
+  expect(await github.isOpen(`spy4x/seed#2`)).toBe(false)
+  expect(await github.isOpen(`spy4x/seed#3`)).toBe(true)
+  expect(await github.isOpen(`spy4x/seed#4`)).toBe(false)
+  expect(await github.isOpen(`spy4x/..#1`)).toBe(true)
+})
+
+Deno.test(`open pull requests are read with what they close and commit, and checked`, async () => {
+  const { fake, github } = setup()
+  const pr = { title: `t`, body: `b`, closingIssuesReferences: null, commits: [] }
+  fake.pulls.set(`spy4x/seed`, [pr])
+  expect(await github.openPullRequests(`spy4x/seed`)).toEqual([pr])
+  expect(fake.calls.at(-1)).toEqual([
+    `gh`,
+    `pr`,
+    `list`,
+    `-R`,
+    `spy4x/seed`,
+    `--state`,
+    `open`,
+    `--limit`,
+    `100`,
+    `--json`,
+    `title,body,closingIssuesReferences,commits`,
+  ])
+  fake.pulls.set(`spy4x/seed`, [{ ...pr, commits: [{ committedDate: 7 }] }])
+  await expect(github.openPullRequests(`spy4x/seed`)).rejects.toThrow(`unexpected shape`)
+})
+
+Deno.test(`the claim's time is the latest in-progress label over every timeline page, else 0`, async () => {
+  const { fake, github } = setup()
+  expect(await github.inProgressSince(REF)).toBe(0)
+  fake.labeled.set(REF, [[`2026-11-01T00:00:00Z`], [], [`2026-11-03T00:00:00Z`, `not a time`]])
+  expect(await github.inProgressSince(REF)).toBe(Date.parse(`2026-11-03T00:00:00Z`))
+  expect(fake.calls.at(-1)?.slice(0, 4)).toEqual([
+    `gh`,
+    `api`,
+    `repos/spy4x/financy/issues/3/timeline?per_page=100`,
+    `--paginate`,
+  ])
+  fake.raw.set(`api repos/spy4x/financy/issues/3/timeline?per_page=100 --paginate --jq`, `[1]\n`)
+  await expect(github.inProgressSince(REF)).rejects.toThrow(`unexpected shape`)
+})

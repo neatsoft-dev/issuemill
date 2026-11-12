@@ -5,10 +5,10 @@ import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { main } from "@server/engine-queue/cli.ts"
-import { ghCli } from "@server/engine-queue/github.ts"
-import { DecisionKind, QueueStatus } from "@server/engine-queue/queue.ts"
-import type { Load } from "@server/engine-queue/stops.ts"
-import { LIVE_LATER, tick } from "@server/engine-queue/tick.ts"
+import { ghCli, type GitHub } from "@server/engine-queue/github.ts"
+import { DecisionKind, LIVE_LATER, QueueStatus } from "@server/engine-queue/queue.ts"
+import { type Load, NO_FOCUS } from "@server/engine-queue/stops.ts"
+import { STALE_NOTE, tick } from "@server/engine-queue/tick.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import { applyMigrations } from "./migrations.ts"
@@ -23,6 +23,7 @@ const MIGRATIONS = [
   `2026_12_16_0004_engine_tables.sql`,
   `2026_12_16_0005_engine_transcripts.sql`,
   `2026_12_16_0007_engine_queue.sql`,
+  `2026_12_16_0008_tick_decision_kinds.sql`,
 ]
 const NOW = new Date(`2026-11-12T05:00:00.000Z`)
 const FINANCY = `spy4x/financy`
@@ -60,6 +61,20 @@ async function project(sql: postgres.Sql, repo: string, leads: number, position 
 const meta = (sql: postgres.Sql, key: string, value: string) =>
   sql`INSERT INTO engine_meta (key, value) VALUES (${key}, ${value})`
 
+/**
+ * Records that the old engine just gave `repo`'s planning run its issues 1 to 100, so no test that
+ * is not about planning decides a planning run.
+ */
+const planned = (sql: postgres.Sql, repo = FINANCY) =>
+  meta(
+    sql,
+    `planner_input:${repo}`,
+    JSON.stringify({
+      at: NOW.toISOString(),
+      refs: Array.from({ length: 100 }, (_, i) => `${repo}#${i + 1}`),
+    }),
+  )
+
 /** Adds a run of the old engine, running unless `status` says otherwise. */
 async function run(
   sql: postgres.Sql,
@@ -71,6 +86,38 @@ async function run(
       ${over.issue ?? null}, 600, 1000000, 10, '[]', ${over.at ?? NOW},
       ${over.status ?? `running`}, ${over.cost ?? null}, 'financy')`
 }
+
+/** Adds a lead run of the old engine that ended parked, with `over` laid over a continuable one. */
+async function parked(
+  sql: postgres.Sql,
+  over: {
+    id?: string
+    name?: string
+    mode?: number
+    issue?: string | null
+    cwd?: string
+    parent?: string | null
+    status?: string
+    result?: unknown
+    at?: Date
+  } = {},
+): Promise<string> {
+  const id = over.id ?? uuidV7()
+  const result = over.result === undefined ? { handoff: `Next: open the PR.` } : over.result
+  await sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, parent, issue,
+      deadline_sec, budget_micros, max_turns, allow, started_at, status, result)
+    VALUES (${id}, ${over.name ?? `lead`}, ${over.mode ?? 3}, 'opus', 'medium',
+      ${over.cwd ?? `/home/me/sync/code/worktrees/financy/feat/x`}, ${over.parent ?? null},
+      ${over.issue ?? null}, 7200, 20000000, 300, '[]', ${over.at ?? NOW},
+      ${over.status ?? `parked`}, ${result === null ? null : sql.json(result as never)})`
+  return id
+}
+
+/** Adds an event of the old engine to run `id`. */
+let rowid = 0
+const event = (sql: postgres.Sql, id: string, kind: string) =>
+  sql`INSERT INTO engine_events (source_rowid, run_id, at, kind, detail)
+    VALUES (${++rowid}, ${id}, ${NOW}, ${kind}, 'x')`
 
 /** The fake `gh` with `issues` open in spy4x/financy, viewable, and empty tooling repositories. */
 function github(...issues: ReturnType<typeof issue>[]): FakeGh {
@@ -164,6 +211,7 @@ Deno.test(`yesterday's spend and a stale usage reading stop nothing`, async () =
 Deno.test(`each queued item is skipped, dropped, waiting or would start, by rank`, async () => {
   await withSchema(async (sql) => {
     await project(sql, FINANCY, 2)
+    await planned(sql)
     await run(sql, { mode: 1, issue: `${FINANCY}#9` })
     const p1 = (n: number) => issue(n, [`p1-critical`])
     const fake = github(p1(1), p1(2), p1(3), p1(4), p1(5), p1(6), p1(7), p1(8), p1(9), p1(10))
@@ -278,6 +326,7 @@ Deno.test(`an item whose "Needs first" names its open parent epic is not held by
 Deno.test(`the queue keeps its order until the old engine would plan again`, async () => {
   await withSchema(async (sql) => {
     await project(sql, FINANCY, 1)
+    await planned(sql)
     // A is queued; the older X is raised from p4-low to p3-medium after the plan.
     const a = issue(5)
     const fake = github(a, issue(1, [`p4-low`]))
@@ -323,6 +372,7 @@ Deno.test(`p2-high fixes in spy4x/dotfiles and spy4x/ringmaster are queued as to
 Deno.test(`a would-start fills the ceiling and the pass stops there`, async () => {
   await withSchema(async (sql) => {
     await project(sql, FINANCY, 5)
+    await planned(sql)
     await meta(sql, `max_leads`, `1`)
     await tick(deps(sql, github(issue(1, [`p1-critical`]), issue(2, [`p1-critical`]))))
     expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
@@ -335,6 +385,7 @@ Deno.test(`a would-start fills the ceiling and the pass stops there`, async () =
 Deno.test(`an exclusive item holds its project: the next item is skipped`, async () => {
   await withSchema(async (sql) => {
     await project(sql, FINANCY, 5)
+    await planned(sql)
     await tick(deps(sql, github(issue(1, [`p1-critical`, `exclusive`]), issue(2, [`p1-critical`]))))
     expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
       [DecisionKind.WouldStart, `${FINANCY}#1`, `next in the queue: p1`],
@@ -346,6 +397,7 @@ Deno.test(`an exclusive item holds its project: the next item is skipped`, async
 Deno.test(`a waiting item's blocker in another repository is queued and would start first`, async () => {
   await withSchema(async (sql) => {
     await project(sql, FINANCY, 1)
+    await planned(sql)
     const fake = github(issue(1, [`p1-critical`]), issue(2))
     fake.blockedBy.set(`${FINANCY}#1`, [
       { number: 4, state: `open`, repository_url: `https://api.github.com/repos/spy4x/seed` },
@@ -446,5 +498,254 @@ Deno.test(`the command takes no argument and prints its decisions by name`, asyn
       success: true,
       output: { decisions: [{ kind: `would_start`, issue: `${FINANCY}#1` }] },
     })
+  })
+})
+
+/**
+ * A {@link GitHub} port over `fake` that fails the test on a call to any method but the reads the
+ * tick makes, and checks every `gh` command it runs is a read: `issue list` or `view`, `pr list`,
+ * or `api` without a method or a field.
+ */
+function readsOnly(fake: FakeGh): GitHub {
+  const github = ghCli(fake.exec)
+  const reads = new Set([
+    `listIssues`,
+    `listMilestones`,
+    `viewIssue`,
+    `openBlockedBy`,
+    `parent`,
+    `isOpenIssue`,
+    `isOpen`,
+    `openPullRequests`,
+    `inProgressSince`,
+  ])
+  return new Proxy(github, {
+    get(target, name) {
+      if (!reads.has(String(name))) throw new Error(`the tick called GitHub.${String(name)}`)
+      return target[name as keyof GitHub]
+    },
+  })
+}
+
+/** Whether `argv` is a `gh` command that only reads. */
+const isRead = (argv: string[]) =>
+  argv[0] === `gh` &&
+  ([`issue list`, `issue view`, `pr list`].includes(argv.slice(1, 3).join(` `)) ||
+    argv[1] === `api` &&
+      !argv.some((arg) => [`-X`, `--method`, `-f`, `-F`, `--field`, `--raw-field`].includes(arg)))
+
+Deno.test(`a parked run and a repository worth planning are decisions, and nothing starts`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 2)
+    // A last planning input with an unreadable time counts as none, though it holds every candidate.
+    await meta(
+      sql,
+      `planner_input:${FINANCY}`,
+      JSON.stringify({ at: `soon`, refs: [`${FINANCY}#1`, `${FINANCY}#2`] }),
+    )
+    const id = await parked(sql, { issue: `${FINANCY}#7` })
+    const fake = github(issue(1), issue(2))
+    fake.views.set(`${FINANCY}#7`, fake.view(issue(7), FINANCY))
+    const before = await sql`SELECT
+      (SELECT COUNT(*)::INT FROM engine_runs) AS runs,
+      (SELECT COUNT(*)::INT FROM engine_events) AS events,
+      (SELECT COUNT(*)::INT FROM engine_queue) AS queue,
+      (SELECT value FROM engine_meta WHERE key = ${`planner_input:${FINANCY}`}) AS input`
+    const result = await tick({ ...deps(sql, fake), github: readsOnly(fake) })
+    expect((await decisions(sql)).map((d) => [d.kind, d.project, d.issue, d.reason])).toEqual([
+      [DecisionKind.WouldContinue, `financy`, `${FINANCY}#7`, `continue parked run ${id}`],
+      [DecisionKind.WouldPlan, `financy`, null, `plan ${FINANCY}: 2 candidates`],
+      [DecisionKind.Skipped, `financy`, `${FINANCY}#1`, `financy has 2 of 2 lead runs`],
+      [DecisionKind.Skipped, `financy`, `${FINANCY}#2`, `financy has 2 of 2 lead runs`],
+      [DecisionKind.Stopped, null, null, `2 queued item(s) skipped, none started`],
+    ])
+    expect(result?.decisions.length).toBe(5)
+    expect(fake.calls.filter((argv) => !isRead(argv))).toEqual([])
+    expect(
+      await sql`SELECT
+      (SELECT COUNT(*)::INT FROM engine_runs) AS runs,
+      (SELECT COUNT(*)::INT FROM engine_events) AS events,
+      (SELECT COUNT(*)::INT FROM engine_queue) AS queue,
+      (SELECT value FROM engine_meta WHERE key = ${`planner_input:${FINANCY}`}) AS input`,
+    )
+      .toEqual(before)
+    const outcome = await main([], { ...deps(sql, fake), github: readsOnly(fake) })
+    const body = outcome.body as { output: { decisions: { kind: string }[] } }
+    expect(body.output.decisions.map((d) => d.kind).slice(0, 2)).toEqual([
+      `would_continue`,
+      `would_plan`,
+    ])
+  })
+})
+
+Deno.test(`only top-level parked lead runs with a handoff, unclaimed, not continued, refused under twice`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 9)
+    await planned(sql)
+    const at = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000)
+    const later = await parked(sql, { at: at(1) })
+    const older = await parked(sql, { at: at(5) })
+    const once = await parked(sql, { at: at(3) })
+    await event(sql, once, `refused`)
+    const twice = await parked(sql)
+    await event(sql, twice, `refused`)
+    await event(sql, twice, `refused`)
+    await event(sql, await parked(sql), `continued`)
+    const claimed = await parked(sql)
+    await sql`INSERT INTO engine_queue (issue, title, source, rank, status, run_id, planned_at,
+        updated_at) VALUES ('spy4x/financy#99', 't', 'backlog', 1, 'claimed', ${claimed}, ${NOW},
+        ${NOW})`
+    await parked(sql, { status: `done` })
+    await parked(sql, { mode: 2 })
+    await parked(sql, { parent: uuidV7() })
+    await parked(sql, { name: `tick` })
+    await parked(sql, { result: { handoff: `` } })
+    await parked(sql, { result: { summary: `no handoff` } })
+    await parked(sql, { result: null })
+    const fake = github()
+    await tick(deps(sql, fake))
+    expect(
+      (await decisions(sql)).filter((d) => d.kind === DecisionKind.WouldContinue).map((d) =>
+        d.reason
+      ),
+    ).toEqual([older, once, later].map((id) => `continue parked run ${id}`))
+  })
+})
+
+Deno.test(`a refused continuation is a skipped row, written nowhere else, and takes no slot`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 1)
+    const id = await parked(sql, { issue: `${FINANCY}#7` })
+    const fake = github(issue(1, [`p1-critical`]))
+    fake.views.set(`${FINANCY}#7`, { ...fake.view(issue(7), FINANCY), author: { login: `x` } })
+    await tick(deps(sql, fake))
+    expect((await decisions(sql)).map((d) => [d.kind, d.reason])).toEqual([
+      [DecisionKind.Skipped, `continue ${id}: spy4x/financy#7 is not by spy4x`],
+      [DecisionKind.WouldStart, `next in the queue: p1`],
+    ])
+    expect(await sql`SELECT COUNT(*)::INT AS n FROM engine_events`).toEqual([{ n: 0 }])
+  })
+})
+
+Deno.test(`continuations that fill the ceiling end the pass before GitHub is read`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 5)
+    await meta(sql, `max_leads`, `1`)
+    const id = await parked(sql)
+    const fake = github(issue(1, [`p1-critical`]))
+    await tick(deps(sql, fake))
+    expect((await decisions(sql)).map((d) => [d.kind, d.reason])).toEqual([
+      [DecisionKind.WouldContinue, `continue parked run ${id}`],
+      [DecisionKind.Stopped, `1 of 1 lead runs are active overall`],
+    ])
+    expect(fake.calls).toEqual([])
+    expect(await items(sql)).toEqual([])
+  })
+})
+
+Deno.test(`a parked run continues before the stop for no project with a lead limit`, async () => {
+  await withSchema(async (sql) => {
+    // oko has a lead limit but is not registered, so it is no focus repository.
+    await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
+      VALUES ('oko', 1, ${NOW})`
+    const id = await parked(sql, { cwd: `/home/me/sync/code/oko` })
+    const fake = github()
+    await tick(deps(sql, fake))
+    expect((await decisions(sql)).map((d) => [d.kind, d.project, d.reason])).toEqual([
+      [DecisionKind.WouldContinue, `oko`, `continue parked run ${id}`],
+      [DecisionKind.Stopped, null, NO_FOCUS],
+    ])
+    expect(fake.calls).toEqual([])
+  })
+})
+
+Deno.test(`a stale claim and the old engine's own claim are planned and would start; a live one is not`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 9)
+    await planned(sql)
+    const claim = (n: number) => issue(n, [`p1-critical`, `in-progress`])
+    const fake = github(claim(3), claim(4), claim(5), claim(6))
+    const old = new Date(NOW.getTime() - 30 * 3600_000).toISOString()
+    const fresh = new Date(NOW.getTime() - 3600_000).toISOString()
+    fake.labeled.set(`${FINANCY}#3`, [[old]])
+    fake.labeled.set(`${FINANCY}#4`, [[fresh]])
+    fake.labeled.set(`${FINANCY}#5`, [[fresh]])
+    fake.labeled.set(`${FINANCY}#6`, [[old]])
+    // 5 is the old engine's own claim; a run of the old engine works on the stale 6.
+    await sql`INSERT INTO engine_queue (issue, title, source, rank, status, run_id, planned_at,
+        updated_at) VALUES (${`${FINANCY}#5`}, 't', 'p1', 1, 'claimed', ${uuidV7()}, ${NOW},
+        ${NOW})`
+    await run(sql, { mode: 1, issue: `${FINANCY}#6` })
+    await tick(deps(sql, fake))
+    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
+      [DecisionKind.WouldStart, `${FINANCY}#3`, `next in the queue: p1; ${STALE_NOTE}`],
+      [DecisionKind.WouldStart, `${FINANCY}#5`, `next in the queue: p1`],
+    ])
+  })
+})
+
+Deno.test(`an unblock item outside the focus checks its own stale claim`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 1)
+    await planned(sql)
+    const fake = github(issue(1, [`p1-critical`]))
+    fake.blockedBy.set(`${FINANCY}#1`, [
+      { number: 4, state: `open`, repository_url: `https://api.github.com/repos/spy4x/seed` },
+    ])
+    fake.views.set(`spy4x/seed#4`, fake.view(issue(4, [`in-progress`]), `spy4x/seed`))
+    fake.labeled.set(`spy4x/seed#4`, [[`2026-11-10T00:00:00Z`]])
+    await tick(deps(sql, fake))
+    const second = await tick(deps(sql, fake))
+    expect(second?.decisions.map((d) => [d.kind, d.issue, d.reason])).toEqual([
+      [
+        DecisionKind.WouldStart,
+        `spy4x/seed#4`,
+        `spy4x/financy#1 waits on it; it runs outside its project's lead limit; ${STALE_NOTE}`,
+      ],
+    ])
+  })
+})
+
+Deno.test(`a waiting item is queued again when what it waits on closes or its issue changes`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 1)
+    const fake = github(issue(1, [`p1-critical`]))
+    const seed4 = {
+      number: 4,
+      state: `open`,
+      repository_url: `https://api.github.com/repos/spy4x/seed`,
+    }
+    fake.blockedBy.set(`${FINANCY}#1`, [seed4])
+    fake.views.set(`spy4x/seed#4`, fake.view(issue(4, [`manual`]), `spy4x/seed`))
+    await tick(deps(sql, fake))
+    expect((await items(sql))[0]).toMatchObject({ status: QueueStatus.Waiting })
+    // Nothing changed: it keeps waiting.
+    const same = await tick(deps(sql, fake))
+    expect(same?.lines.filter((line) => line.includes(`again`))).toEqual([])
+    expect((await items(sql))[0]).toMatchObject({ status: QueueStatus.Waiting })
+    fake.views.set(`spy4x/seed#4`, { ...fake.view(issue(4), `spy4x/seed`), state: `CLOSED` })
+    fake.blockedBy.set(`${FINANCY}#1`, [])
+    const closed = await tick(deps(sql, fake))
+    expect(closed?.lines[0]).toBe(`queued ${FINANCY}#1 again: an issue it waits on is closed`)
+    expect(closed?.decisions.map((d) => d.kind)).toEqual([DecisionKind.WouldStart])
+  })
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 1)
+    const fake = github(issue(1, [`p1-critical`]))
+    fake.blockedBy.set(`${FINANCY}#1`, [
+      { number: 4, state: `open`, repository_url: `https://api.github.com/repos/spy4x/seed` },
+    ])
+    fake.views.set(`spy4x/seed#4`, fake.view(issue(4, [`manual`]), `spy4x/seed`))
+    await tick(deps(sql, fake))
+    const edited = { ...issue(1, [`p1-critical`]), updatedAt: `2026-11-12T05:01:00Z` }
+    fake.issues.set(FINANCY, [edited])
+    const later = { ...deps(sql, fake), now: () => new Date(`2026-11-12T05:02:00Z`) }
+    const changed = await tick(later)
+    expect(changed?.lines[0]).toBe(`queued ${FINANCY}#1 again: its issue changed`)
+    // Still blocked: the pass finds it waiting again.
+    expect(changed?.decisions.map((d) => d.kind)).toEqual([
+      DecisionKind.Waiting,
+      DecisionKind.Stopped,
+    ])
   })
 })

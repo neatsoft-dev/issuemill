@@ -52,6 +52,21 @@ export type IssueView = typeof IssueView.infer
 const RestIssue = type({ number: `number.integer > 0`, state: `string`, repository_url: `string` })
 
 const NeedView = type({ state: `string`, url: `string` })
+const State = type({ state: `string` })
+
+/** An open pull request as `gh pr list` gives it: what it says, closes and commits. */
+export const PullRequest = type({
+  title: `string`,
+  body: `string`,
+  "closingIssuesReferences?": type({ number: `number.integer` }).array().or(`null`),
+  "commits?": type({ committedDate: `string` }).array().or(`null`),
+})
+export type PullRequest = typeof PullRequest.infer
+
+/** The `--jq` filter that prints, per timeline page, when `in-progress` was added, as a list. */
+const LABELED_JQ =
+  `[.[] | select(.event == "labeled" and .label.name == "in-progress") | .created_at]`
+const Times = type(`string[]`)
 
 /** `owner/repo#n` split, refusing a `.` or `..` name, which would walk another API path. */
 function parts(ref: string): [repo: string, n: string] {
@@ -82,26 +97,42 @@ export interface GitHub {
   parent(ref: string): Promise<string | null>
   /** Whether `ref` is an open issue (not a pull request); `false` when GitHub could not say. */
   isOpenIssue(ref: string): Promise<boolean>
+  /** Whether `gh issue view` shows `ref` as open; `true` when GitHub could not say. */
+  isOpen(ref: string): Promise<boolean>
+  /** A repository's open pull requests, at most 100. */
+  openPullRequests(repo: string): Promise<PullRequest[]>
+  /** When `ref` last got its `in-progress` label, in milliseconds; 0 when its timeline shows none. */
+  inProgressSince(ref: string): Promise<number>
 }
 
 /** {@link GitHub} over `gh`, run through `exec`. */
 export function ghCli(exec: Exec): GitHub {
-  const gh = async <T>(args: string[], shape: (data: unknown) => T | type.errors): Promise<T> => {
+  /** Runs `gh args`, checks each JSON document it prints (`lines`: one per line) against `shape`. */
+  const run = async <T>(
+    args: string[],
+    shape: (data: unknown) => T | type.errors,
+    lines = false,
+  ): Promise<T[]> => {
     const name = `gh ${args.slice(0, 2).join(` `)}`
     const out = await exec([`gh`, ...args], { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
     if (!out.success) throw new Error(`${name} failed: ${out.stderr.trim().slice(0, 300)}`)
-    let data: unknown
-    try {
-      data = JSON.parse(out.stdout)
-    } catch {
-      throw new Error(`${name} printed no JSON`)
-    }
-    const checked = shape(data)
-    if (checked instanceof type.errors) {
-      throw new Error(`${name} answered an unexpected shape: ${checked.summary.slice(0, 300)}`)
-    }
-    return checked
+    const texts = lines ? out.stdout.split(`\n`).filter((line) => line.trim()) : [out.stdout]
+    return texts.map((text) => {
+      let data: unknown
+      try {
+        data = JSON.parse(text)
+      } catch {
+        throw new Error(`${name} printed no JSON`)
+      }
+      const checked = shape(data)
+      if (checked instanceof type.errors) {
+        throw new Error(`${name} answered an unexpected shape: ${checked.summary.slice(0, 300)}`)
+      }
+      return checked
+    })
   }
+  const gh = async <T>(args: string[], shape: (data: unknown) => T | type.errors): Promise<T> =>
+    (await run(args, shape))[0]
   const view = (ref: string, fields: string) => {
     const [repo, n] = parts(ref)
     return [`issue`, `view`, n, `-R`, repo, `--json`, fields]
@@ -138,6 +169,46 @@ export function ghCli(exec: Exec): GitHub {
       } catch {
         return false
       }
+    },
+    async isOpen(ref) {
+      try {
+        return (await gh(view(ref, `state`), State)).state === `OPEN`
+      } catch {
+        return true
+      }
+    },
+    openPullRequests: (repo) =>
+      gh(
+        [
+          `pr`,
+          `list`,
+          `-R`,
+          repo,
+          `--state`,
+          `open`,
+          `--limit`,
+          `100`,
+          `--json`,
+          `title,body,closingIssuesReferences,commits`,
+        ],
+        PullRequest.array(),
+      ),
+    async inProgressSince(ref) {
+      const [repo, n] = parts(ref)
+      const pages = await run(
+        [
+          `api`,
+          `repos/${repo}/issues/${n}/timeline?per_page=100`,
+          `--paginate`,
+          `--jq`,
+          LABELED_JQ,
+        ],
+        Times,
+        true,
+      )
+      // An unreadable time is passed over, as the old engine does; a fold takes any number of pages.
+      return pages.flat().map((at) => Date.parse(at)).filter((at) => at > 0)
+        .reduce((last, at) => Math.max(last, at), 0)
     },
   }
 }

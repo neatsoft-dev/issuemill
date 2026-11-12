@@ -8,7 +8,7 @@
 export enum QueueStatus {
   /** The tick may start it, in rank order. */
   Queued = 1,
-  /** It waits on the issues in `waitsOn`; requeueing it arrives with spy4x/ringmaster#174. */
+  /** It waits on the issues in `waitsOn` until `requeueWaiting` (`build.ts`) queues it again. */
   Waiting = 2,
   /** It is no candidate any more; a later plan may queue it again. */
   Dropped = 3,
@@ -26,7 +26,14 @@ export enum DecisionKind {
   Dropped = 4,
   /** The pass ended, or the item's project starts nothing yet. */
   Stopped = 5,
+  /** The old engine would continue a parked lead run, named in the reason, from its handoff. */
+  WouldContinue = 6,
+  /** The old engine would start a planning run on a focus repository, named in the reason. */
+  WouldPlan = 7,
 }
+
+/** Why a project off shadow mode still starts nothing. */
+export const LIVE_LATER = `live starts arrive with the handover (spy4x/ringmaster#60)`
 
 /** The source prefix of an item queued because a waiting item waits on it. */
 export const UNBLOCK = `unblock:`
@@ -52,6 +59,8 @@ export interface QueueItem {
   reason: string | null
   waitsOn: string[]
   exclusive: boolean
+  /** When the row was last written; `null` for a row this tick made. */
+  updatedAt: Date | null
 }
 
 /** One decision row. */

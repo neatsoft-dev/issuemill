@@ -26,6 +26,9 @@ export function loadOf(text: string | null, cpus: number): Load | null {
   return Number.isNaN(average) ? null : { average, cpus }
 }
 
+/** Why nothing starts when no registered project has a lead limit above 0. */
+export const NO_FOCUS = `no registered project has a lead limit above 0; set one on the dashboard`
+
 /** `$12.34` from millionths of a dollar. */
 const dollars = (micros: number) => `$${(micros / 1e6).toFixed(2)}`
 
@@ -33,7 +36,7 @@ const dollars = (micros: number) => `$${(micros / 1e6).toFixed(2)}`
  * Why no lead may start, or `null`, checked in this order: paused; today's spend reached the daily
  * budget; the overall ceiling is reached; session or weekly usage is high (an unreadable usage
  * stops nothing); the 1-minute load average is above the CPU count (an unreadable `load` stops
- * nothing); no registered project has a lead limit above 0.
+ * nothing). {@link NO_FOCUS} is the tick's, after the parked runs, as in the old engine.
  */
 export function stopReason(inputs: Inputs, load: Load | null): string | null {
   if (inputs.paused) return `paused: ${inputs.paused}`
@@ -48,8 +51,5 @@ export function stopReason(inputs: Inputs, load: Load | null): string | null {
   if (usage && usage.session >= SESSION_STOP) return `session usage at ${usage.session}%`
   if (usage && usage.weekly >= WEEKLY_STOP) return `weekly usage at ${usage.weekly}%`
   if (load && load.average > load.cpus) return `load average ${load.average} over ${load.cpus} CPUs`
-  if (inputs.focus.length === 0) {
-    return `no registered project has a lead limit above 0; set one on the dashboard`
-  }
   return null
 }
