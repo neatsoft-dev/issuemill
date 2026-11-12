@@ -25,7 +25,7 @@ import { createGroupFileRateLimits } from "./features/groups/file-rate-limits.ts
 import { createImportsRoute } from "./routes/imports.ts"
 import { createApiTokensRoute } from "./routes/api-tokens.ts"
 import { createEngineRoute } from "./routes/engine.ts"
-import { readEngineOverview } from "@server/engine-overview/read-overview.ts"
+import { readEngineOverview, readEngineProject } from "@server/engine-overview/read-overview.ts"
 import { createMcpRoute } from "./routes/mcp.ts"
 import { engineReader } from "@server/engine-mirror/tools.ts"
 import { liveUserRole } from "@server/auth/admin-users.ts"
@@ -244,13 +244,15 @@ app.route(
     tokens: apiTokens,
   }),
 )
-// The old engine's overview for the SPA's dashboard, operators only (docs/engine-overview.md).
+// The old engine's overview and project pages for the SPA's dashboard, operators only
+// (docs/engine-overview.md).
 app.route(
   "/engine",
   createEngineRoute({
     auth: signIn.auth,
     limit: rateLimits.normal,
     overview: (now) => readEngineOverview(sql, now),
+    project: (now, name) => readEngineProject(sql, now, name),
   }),
 )
 // The read-only MCP server over the engine mirror, for an operator's token (docs/mcp.md).

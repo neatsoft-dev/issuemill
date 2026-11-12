@@ -165,6 +165,12 @@ const PAGES: {
   "/invite/:token": (params) => <InvitationView key={params.token} token={params.token} />,
   "/notifications": () => <NotificationsView />,
   "/dashboard": () => <DashboardView />,
+  "/dashboard/projects/:name": (params) => (
+    <DashboardView
+      key={params.name}
+      project={params.name}
+    />
+  ),
   "/overview": () => <OverviewRedirect />,
   "/overview/:groupId": (params) => <OverviewView key={params.groupId} groupId={params.groupId} />,
   "/tags": () => <TagsView />,

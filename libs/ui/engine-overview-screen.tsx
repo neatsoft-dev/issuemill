@@ -5,14 +5,29 @@ import { Button } from "@spy4x/preact-ui/button"
 import { ErrorState } from "@spy4x/preact-ui/error-state"
 import { useFormat, When } from "@spy4x/preact-ui/format"
 import { Stack } from "@spy4x/preact-ui/layout"
+import { Link } from "@spy4x/preact-ui/link"
 import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
 import { Notice } from "@spy4x/preact-ui/notice"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { Progress } from "@spy4x/preact-ui/progress"
 import { WidgetCard } from "@spy4x/preact-ui/widget-card"
-import { type BannerItem, type EngineOverview, needsYou } from "@domain/engine"
-import { EngineQueueTable, EngineRunsTable, EngineWaitingCard } from "./engine-overview-cards.tsx"
+import { type BannerItem, type EngineOverview, needsYou, projectLabel } from "@domain/engine"
+import {
+  EngineQueueTable,
+  EngineRunsTable,
+  EngineWaitingCard,
+  ProjectName,
+  type ProjectPages,
+} from "./engine-overview-cards.tsx"
 import { KIND_NAMES, queueCounts, runNameAt, TEXT, usd } from "./engine-overview-text.ts"
+import { DASHBOARD_PATH, type Navigate } from "./progressive.tsx"
+
+/** The house focus ring for a link in running text. */
+const LINK =
+  `rounded-xs underline underline-offset-2 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-focus`
+
+/** A link on its own line, not in running text: the house touch target (ui-layout rule 8). */
+const TAP = `inline-flex min-h-11 items-center sm:min-h-9`
 
 export interface EngineOverviewScreenProps {
   /** The overview, or `null` while it loads or when it could not be read. */
@@ -21,23 +36,55 @@ export interface EngineOverviewScreenProps {
   error: string | null
   /** Reads the overview again. */
   onRetry: () => void
-  /** The page's title; the admin app names it apart from its own home. */
+  /** The overview's title; the admin app names it apart from its own home. */
   title?: string
+  /** The project whose page this is, or `null` for the overview of all projects. */
+  project?: string | null
+  /** No project of that name has a page. */
+  notFound?: boolean
+  /**
+   * Follows a link to a project's page or back to the overview without a page load. Left out,
+   * project names are not links, as in the admin app, which has no project pages.
+   */
+  navigate?: Navigate
 }
 
 /**
- * The overview of all of the old engine's projects: what needs the owner, today's spend against
- * the budget, the key figures, the lead runs, spend per day, the queue and what waits on the
- * owner. Read-only: answering an ask happens in the old engine until the handover.
+ * The overview of all of the old engine's projects, or one project's page: what needs the owner,
+ * today's spend against the budget (the overview only), the key figures, the lead runs, spend per
+ * day, the queue and what waits on the owner. On the overview each project name with a page links
+ * to it. Read-only: answering an ask happens in the old engine until the handover.
  */
 export function EngineOverviewScreen(
-  { overview, error, onRetry, title = TEXT.title }: EngineOverviewScreenProps,
+  { overview, error, onRetry, title = TEXT.title, project = null, notFound = false, navigate }:
+    EngineOverviewScreenProps,
 ): JSX.Element {
+  const back = project === null ? undefined : { href: DASHBOARD_PATH, label: TEXT.title }
+  if (project !== null && notFound) {
+    return (
+      <Stack gap="lg">
+        <PageHeader
+          title={TEXT.notFoundTitle}
+          back={back}
+          navigate={navigate}
+          titleDataE2E="engine-overview-title"
+        />
+        <div class="flex max-w-prose flex-col gap-4" data-e2e="engine-project-missing">
+          <p class="wrap-anywhere">{TEXT.notFoundBody(project)}</p>
+          <Link class={`${LINK} ${TAP} self-start`} href={DASHBOARD_PATH} navigate={navigate}>
+            {TEXT.allProjects}
+          </Link>
+        </div>
+      </Stack>
+    )
+  }
   return (
     <Stack gap="lg">
       <PageHeader
-        title={title}
-        subtitle={TEXT.subtitle}
+        title={project === null ? title : projectLabel(project)}
+        subtitle={project === null ? TEXT.subtitle : TEXT.projectSubtitle(projectLabel(project))}
+        back={back}
+        navigate={navigate}
         titleDataE2E="engine-overview-title"
       />
       {overview === null
@@ -53,38 +100,29 @@ export function EngineOverviewScreen(
               <LoadingSkeleton rows={8} />
             </div>
           )
-        : <OverviewBody overview={overview} />}
+        : <OverviewBody overview={overview} navigate={navigate} />}
     </Stack>
   )
 }
 
-function OverviewBody({ overview }: { overview: EngineOverview }): JSX.Element {
+function OverviewBody(
+  { overview, navigate }: { overview: EngineOverview; navigate?: Navigate },
+): JSX.Element {
   const now = Date.parse(overview.now)
+  const { project } = overview
+  const pages: ProjectPages | undefined = navigate
+    ? { pages: overview.projects, navigate }
+    : undefined
   return (
     <>
+      {project === null && pages && overview.projects.length > 0
+        ? <ProjectLinks pages={pages} />
+        : null}
       {overview.empty
         ? <Notice tone="info" title={TEXT.noRunsTitle}>{TEXT.noRunsBody}</Notice>
         : <NeedsYou overview={overview} />}
-      <EngineWaitingCard waiting={overview.waiting} now={now} />
-      <WidgetCard
-        title={TEXT.todayTitle}
-        status="ready"
-        size="stat"
-        loadingLabel={TEXT.loading}
-        dataE2E="engine-today"
-      >
-        <Progress
-          id="engine-today-spent"
-          label={TEXT.spent}
-          value={overview.todayUsd}
-          max={overview.banner.budgetUsd}
-          showValue={false}
-          tone={spendTone(overview.todayUsd, overview.banner.budgetUsd)}
-        />
-        <p class="mt-2 text-sm tabular-nums" data-e2e="engine-today-usd">
-          {TEXT.spentOf(usd(overview.todayUsd), usd(overview.banner.budgetUsd))}
-        </p>
-      </WidgetCard>
+      <EngineWaitingCard waiting={overview.waiting} now={now} project={project} pages={pages} />
+      {project === null ? <TodayCard overview={overview} /> : null}
       <Kpis overview={overview} />
       <WidgetCard
         title={TEXT.runsTitle}
@@ -95,7 +133,7 @@ function OverviewBody({ overview }: { overview: EngineOverview }): JSX.Element {
         emptyLabel={TEXT.noRunsTitle}
         dataE2E="engine-runs"
       >
-        <EngineRunsTable runs={overview.runs} now={now} />
+        <EngineRunsTable runs={overview.runs} now={now} pages={project === null ? pages : null} />
       </WidgetCard>
       <DailyCard overview={overview} />
       <WidgetCard
@@ -110,6 +148,51 @@ function OverviewBody({ overview }: { overview: EngineOverview }): JSX.Element {
         <EngineQueueTable items={overview.queue.open} />
       </WidgetCard>
     </>
+  )
+}
+
+/** Every project with a page, each linked to it. */
+function ProjectLinks({ pages }: { pages: ProjectPages }): JSX.Element {
+  return (
+    <nav
+      aria-labelledby="engine-projects-label"
+      class="flex flex-wrap items-baseline gap-x-4 gap-y-2 text-sm"
+      data-e2e="engine-projects"
+    >
+      <span id="engine-projects-label" class="font-medium text-muted">{TEXT.projects}</span>
+      <ul class="flex flex-wrap gap-x-4 gap-y-2">
+        {pages.pages.map((name) => (
+          <li key={name} class="wrap-anywhere">
+            <ProjectName name={name} pages={pages} class={`${LINK} ${TAP}`} />
+          </li>
+        ))}
+      </ul>
+    </nav>
+  )
+}
+
+/** Today's spend against the daily budget, which is one for all projects. */
+function TodayCard({ overview }: { overview: EngineOverview }): JSX.Element {
+  return (
+    <WidgetCard
+      title={TEXT.todayTitle}
+      status="ready"
+      size="stat"
+      loadingLabel={TEXT.loading}
+      dataE2E="engine-today"
+    >
+      <Progress
+        id="engine-today-spent"
+        label={TEXT.spent}
+        value={overview.todayUsd}
+        max={overview.banner.budgetUsd}
+        showValue={false}
+        tone={spendTone(overview.todayUsd, overview.banner.budgetUsd)}
+      />
+      <p class="mt-2 text-sm tabular-nums" data-e2e="engine-today-usd">
+        {TEXT.spentOf(usd(overview.todayUsd), usd(overview.banner.budgetUsd))}
+      </p>
+    </WidgetCard>
   )
 }
 
@@ -230,7 +313,9 @@ function DailyCard({ overview }: { overview: EngineOverview }): JSX.Element {
         yDomain={[0, Math.max(budget * 1.2, ...Object.values(kinds).flat())]}
         referenceValue={budget}
         referenceLabel={TEXT.budgetLine(usd(budget))}
-        ariaLabel={TEXT.dailyLabel}
+        ariaLabel={overview.project === null
+          ? TEXT.dailyLabel
+          : TEXT.dailyLabelOf(projectLabel(overview.project))}
         height={220}
       />
     </WidgetCard>

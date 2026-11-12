@@ -2,6 +2,7 @@ import { Fragment, type JSX } from "preact"
 import { Badge } from "@spy4x/preact-ui/badge"
 import { DataTable } from "@spy4x/preact-ui/data-table"
 import { useFormat, When } from "@spy4x/preact-ui/format"
+import { Link } from "@spy4x/preact-ui/link"
 import { Notice } from "@spy4x/preact-ui/notice"
 import { WidgetCard } from "@spy4x/preact-ui/widget-card"
 import {
@@ -26,6 +27,7 @@ import {
   usd,
   waitingBadge,
 } from "./engine-overview-text.ts"
+import { dashboardProjectPath, type Navigate } from "./progressive.tsx"
 
 /** The house focus ring for inline links. */
 const LINK =
@@ -36,6 +38,28 @@ export const WAITING_PER_GROUP = 5
 
 /** A newest GitHub check older than this makes the list stale. */
 export const WAITING_STALE_MS = 30 * 60_000
+
+/**
+ * The projects with a page, and the router that follows a link to one. Left out, no project name
+ * is a link.
+ */
+export interface ProjectPages {
+  pages: readonly string[]
+  navigate?: Navigate
+}
+
+/** A project's name, linked to its page when it has one. */
+export function ProjectName(
+  { name, pages, class: className = LINK }: { name: string; pages?: ProjectPages; class?: string },
+): JSX.Element {
+  return pages?.pages.includes(name)
+    ? (
+      <Link class={className} href={dashboardProjectPath(name)} navigate={pages.navigate}>
+        {projectLabel(name)}
+      </Link>
+    )
+    : <>{projectLabel(name)}</>
+}
 
 /** The issue as "#12", linked to GitHub when it is an `owner/repo#n`. */
 function IssueLink({ issue }: { issue: string }): JSX.Element {
@@ -51,9 +75,12 @@ function StatusBadge({ label }: { label: StatusLabel }): JSX.Element {
   )
 }
 
-/** The last runs: what each worked on, how long it took, its status and cost. */
+/**
+ * The last runs: what each worked on, how long it took, its status and cost, and its project
+ * unless `pages` is `null`, as on a project's own page.
+ */
 export function EngineRunsTable(
-  { runs, now }: { runs: readonly EngineRun[]; now: number },
+  { runs, now, pages }: { runs: readonly EngineRun[]; now: number; pages?: ProjectPages | null },
 ): JSX.Element {
   return (
     <DataTable<EngineRun, `id`>
@@ -66,7 +93,11 @@ export function EngineRunsTable(
       rowKey={(run) => run.id}
       rowDataE2E="engine-run"
       columns={[
-        { id: `run`, header: TEXT.runColumn, render: (run) => <RunCell run={run} now={now} /> },
+        {
+          id: `run`,
+          header: TEXT.runColumn,
+          render: (run) => <RunCell run={run} now={now} pages={pages} />,
+        },
         {
           // Status and cost share a column: three columns do not fit a 390 px phone.
           id: `status`,
@@ -94,14 +125,15 @@ export function EngineRunsTable(
   )
 }
 
-function RunCell({ run, now }: { run: EngineRun; now: number }): JSX.Element {
+function RunCell(
+  { run, now, pages }: { run: EngineRun; now: number; pages?: ProjectPages | null },
+): JSX.Element {
   const format = useFormat()
   const when = `${format.dayMonth(run.startedAt)} ${format.time(run.startedAt)}`
   const end = run.endedAt ? Date.parse(run.endedAt) : now
   // A run without an issue has no title of its own: its mode and start time name it.
   const title = run.title ?? (run.issue ? run.name : runName(run, when))
   const details = [
-    projectLabel(run.project),
     run.issue ? when : null,
     duration((end - Date.parse(run.startedAt)) / 1000),
     run.reviewRounds ? TEXT.reviewRounds(run.reviewRounds) : null,
@@ -120,6 +152,12 @@ function RunCell({ run, now }: { run: EngineRun; now: number }): JSX.Element {
             </>
           )
           : null}
+        {pages === null ? null : (
+          <>
+            <ProjectName name={run.project} pages={pages} />
+            {` · `}
+          </>
+        )}
         {details.join(` · `)}
       </span>
     </div>
@@ -222,11 +260,17 @@ export function EngineQueueTable({ items }: { items: readonly EngineQueueItem[] 
 }
 
 /**
- * What waits on the owner, grouped by project with the oldest item's project first, and how fresh
- * the engine's GitHub check is. Read-only: the old engine still takes the answers.
+ * What waits on the owner, and how fresh the engine's GitHub check is. On the overview the rows
+ * are grouped by project with the oldest item's project first; on `project`'s page they are one
+ * list. Read-only: the old engine still takes the answers.
  */
 export function EngineWaitingCard(
-  { waiting, now }: { waiting: EngineWaiting; now: number },
+  { waiting, now, project = null, pages }: {
+    waiting: EngineWaiting
+    now: number
+    project?: string | null
+    pages?: ProjectPages
+  },
 ): JSX.Element {
   const checked = waiting.checkedAt
   const stale = checked !== null && now - Date.parse(checked) > WAITING_STALE_MS
@@ -240,7 +284,9 @@ export function EngineWaitingCard(
     : null
   const caption = waiting.rows.length === 0 ? checkedLine ?? undefined : (
     <>
-      {TEXT.waitingCount(waiting.rows.length, projects)}
+      {project === null
+        ? TEXT.waitingCount(waiting.rows.length, projects)
+        : `${TEXT.items(waiting.rows.length)}.`}
       {checkedLine ? <>{` `}{checkedLine}</> : null}
     </>
   )
@@ -270,14 +316,26 @@ export function EngineWaitingCard(
           </Notice>
         ))}
         {waiting.rows.length === 0
-          ? checked !== null ? <p class="text-sm text-muted">{TEXT.nothingWaiting}</p> : null
-          : <WaitingGroups rows={waiting.rows} now={now} />}
+          ? checked !== null
+            ? (
+              <p class="text-sm text-muted">
+                {project === null
+                  ? TEXT.nothingWaiting
+                  : TEXT.nothingWaitingIn(projectLabel(project))}
+              </p>
+            )
+            : null
+          : project === null
+          ? <WaitingGroups rows={waiting.rows} now={now} pages={pages} />
+          : <WaitingList rows={waiting.rows} now={now} />}
       </div>
     </WidgetCard>
   )
 }
 
-function WaitingGroups({ rows, now }: { rows: readonly WaitingRow[]; now: number }): JSX.Element {
+function WaitingGroups(
+  { rows, now, pages }: { rows: readonly WaitingRow[]; now: number; pages?: ProjectPages },
+): JSX.Element {
   // Rows come oldest first, so a group's first row is its oldest and groups keep that order.
   const groups = new Map<string, WaitingRow[]>()
   for (const row of rows) groups.set(row.project, [...groups.get(row.project) ?? [], row])
@@ -285,22 +343,39 @@ function WaitingGroups({ rows, now }: { rows: readonly WaitingRow[]; now: number
     <div class="flex flex-col gap-6">
       {[...groups].map(([project, items]) => {
         const more = items.length - WAITING_PER_GROUP
+        const page = pages?.pages.includes(project) === true
         return (
           <section key={project} class="flex flex-col gap-1" data-e2e="engine-waiting-group">
             <h3 class="flex flex-wrap items-baseline gap-x-2 font-medium wrap-anywhere">
-              {projectLabel(project)}
+              <ProjectName name={project} pages={pages} />
               <span class="text-sm font-normal text-muted">{TEXT.items(items.length)}</span>
             </h3>
-            <ul class="flex flex-col divide-y divide-border">
-              {items.slice(0, WAITING_PER_GROUP).map((row, i) => (
-                <WaitingLine key={i} row={row} now={now} />
-              ))}
-            </ul>
-            {more > 0 ? <p class="text-sm text-muted">{TEXT.more(more)}</p> : null}
+            <WaitingList rows={items.slice(0, WAITING_PER_GROUP)} now={now} />
+            {more > 0
+              ? page
+                ? (
+                  <Link
+                    class={`${LINK} self-start text-sm`}
+                    href={dashboardProjectPath(project)}
+                    navigate={pages?.navigate}
+                  >
+                    {TEXT.moreOnPage(more, projectLabel(project))}
+                  </Link>
+                )
+                : <p class="text-sm text-muted">{TEXT.more(more)}</p>
+              : null}
           </section>
         )
       })}
     </div>
+  )
+}
+
+function WaitingList({ rows, now }: { rows: readonly WaitingRow[]; now: number }): JSX.Element {
+  return (
+    <ul class="flex flex-col divide-y divide-border">
+      {rows.map((row, i) => <WaitingLine key={i} row={row} now={now} />)}
+    </ul>
   )
 }
 

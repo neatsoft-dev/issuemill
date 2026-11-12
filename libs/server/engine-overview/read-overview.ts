@@ -1,6 +1,6 @@
 /**
- * The overview of all projects, read from the mirrored `engine_*` tables and `v_*` views
- * (docs/engine-overview.md).
+ * The overview of all projects, or of one, read from the mirrored `engine_*` tables and `v_*`
+ * views (docs/engine-overview.md).
  *
  * @module
  */
@@ -9,6 +9,7 @@ import type { EngineOverview } from "@domain/engine"
 import { readBanner } from "./banner.ts"
 import { readDaily } from "./daily.ts"
 import { readKpis, readTodayUsd } from "./kpis.ts"
+import { readProjectNames } from "./projects.ts"
 import { readQueue } from "./queue.ts"
 import { readRuns } from "./runs.ts"
 import { readWaiting } from "./waiting.ts"
@@ -22,19 +23,52 @@ import { readWaiting } from "./waiting.ts"
 export async function readEngineOverview(sql: postgres.Sql, now: Date): Promise<EngineOverview> {
   return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
     const db = tx as unknown as postgres.Sql
-    const todayUsd = await readTodayUsd(db, now)
-    const banner = await readBanner(db, now, todayUsd)
-    const runs = await readRuns(db)
-    return {
-      now: now.toISOString(),
-      empty: runs.length === 0 && banner.lastImport === null,
-      banner,
-      todayUsd,
-      kpis: await readKpis(db, now),
-      daily: await readDaily(db, now),
-      runs,
-      waiting: await readWaiting(db),
-      queue: await readQueue(db),
-    }
+    return await readCards(db, now, null, await readProjectNames(db))
   })
+}
+
+/**
+ * One project's page, read the same way as {@link readEngineOverview}: its cards scoped to
+ * `project`, or `null` when no project of that name has a page.
+ */
+export async function readEngineProject(
+  sql: postgres.Sql,
+  now: Date,
+  project: string,
+): Promise<EngineOverview | null> {
+  return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
+    const db = tx as unknown as postgres.Sql
+    const projects = await readProjectNames(db)
+    return projects.includes(project) ? await readCards(db, now, project, projects) : null
+  })
+}
+
+/**
+ * The cards, of `project` when given. A session's project is read from its folder slug, which
+ * cannot tell a dash in a name from a folder break, so the names of the projects with a page
+ * settle it.
+ */
+async function readCards(
+  db: postgres.Sql,
+  now: Date,
+  project: string | null,
+  projects: string[],
+): Promise<EngineOverview> {
+  const todayUsd = await readTodayUsd(db, now)
+  const banner = await readBanner(db, now, todayUsd, project)
+  const [{ anyRun }] = await db<{ anyRun: boolean }[]>`
+    SELECT EXISTS (SELECT 1 FROM engine_runs) AS "anyRun"`
+  return {
+    now: now.toISOString(),
+    project,
+    projects,
+    empty: !anyRun && banner.lastImport === null,
+    banner,
+    todayUsd,
+    kpis: await readKpis(db, now, project),
+    daily: await readDaily(db, now, project, projects),
+    runs: await readRuns(db, project),
+    waiting: await readWaiting(db, project),
+    queue: await readQueue(db, project),
+  }
 }

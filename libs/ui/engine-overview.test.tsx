@@ -11,7 +11,12 @@ import { renderToString } from "preact-render-to-string"
 import type { EngineOverview, EngineRun, WaitingRow } from "@domain/engine"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { createFormatters } from "@spy4x/time/format"
-import { EngineOverviewScreen, perHundred, spendTone } from "./engine-overview-screen.tsx"
+import {
+  EngineOverviewScreen,
+  type EngineOverviewScreenProps,
+  perHundred,
+  spendTone,
+} from "./engine-overview-screen.tsx"
 import { duration, queueCounts, TEXT, usd } from "./engine-overview-text.ts"
 
 const NOW = `2026-11-12T10:00:00.000Z`
@@ -52,6 +57,8 @@ const row = (over: Partial<WaitingRow> = {}): WaitingRow => ({
 function overview(over: Partial<EngineOverview> = {}): EngineOverview {
   return {
     now: NOW,
+    project: null,
+    projects: [],
     empty: false,
     banner: {
       now: NOW,
@@ -93,13 +100,21 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
 
 const formats = createFormatters({ locale: `en-GB`, timeZone: `UTC` })
 
-function html(data: EngineOverview | null, error: string | null = null): string {
+function html(
+  data: EngineOverview | null,
+  error: string | null = null,
+  props: Partial<EngineOverviewScreenProps> = {},
+): string {
   return renderToString(
     <FormatContext.Provider value={formats}>
-      <EngineOverviewScreen overview={data} error={error} onRetry={() => {}} />
+      <EngineOverviewScreen overview={data} error={error} onRetry={() => {}} {...props} />
     </FormatContext.Provider>,
   )
 }
+
+/** A project page of `seed`, as the API answers it. */
+const seedPage = (over: Partial<EngineOverview> = {}) =>
+  overview({ project: `seed`, projects: [`seed`, `financy`], ...over })
 
 /** The text of the HTML, tags dropped and spaces collapsed. */
 const text = (markup: string) => markup.replace(/<[^>]+>/g, ` `).replace(/\s+/g, ` `)
@@ -260,6 +275,56 @@ describe(`EngineOverviewScreen`, () => {
   })
 })
 
+describe(`EngineOverviewScreen of one project`, () => {
+  const navigate = () => {}
+
+  it(`titles the page with the project's name and links back to the dashboard`, () => {
+    const markup = html(seedPage(), null, { project: `seed`, navigate })
+    expect(/<h1[^>]*>(?:<span[^>]*>)?([^<]*)</.exec(markup)?.[1]).toBe(`seed`)
+    expect(text(markup)).toContain(`Runs, queue and spend for seed`)
+    expect(markup).toMatch(/<a aria-label="Dashboard" data-e2e="page-back" href="\/dashboard"/)
+  })
+
+  it(`leaves out today's budget, the project list and each run's project`, () => {
+    const markup = html(seedPage(), null, { project: `seed`, navigate })
+    expect(markup).not.toContain(`data-e2e="engine-today"`)
+    expect(markup).not.toContain(`data-e2e="engine-projects"`)
+    expect(markup).toContain(`data-e2e="engine-kpis"`)
+    expect(text(markup)).not.toMatch(/#12 · seed ·/)
+    expect(markup).not.toContain(`href="/dashboard/projects/`)
+  })
+
+  it(`lists what waits in one list with its count, and says when nothing does`, () => {
+    const rows = Array.from(
+      { length: 7 },
+      (_, i) => row({ title: `Ask ${i}`, since: ago(400 - i) }),
+    )
+    const markup = html(seedPage({ waiting: { rows, checkedAt: ago(3), failures: [] } }), null, {
+      project: `seed`,
+    })
+    expect(text(markup)).toContain(`7 items.`)
+    expect(markup.match(/data-e2e="engine-waiting-row"/g)).toHaveLength(7)
+    expect(markup).not.toContain(`data-e2e="engine-waiting-group"`)
+    expect(text(html(seedPage(), null, { project: `seed` }))).toContain(
+      `Nothing in seed is waiting on you.`,
+    )
+  })
+
+  it(`names the project in the daily chart's label`, () => {
+    expect(html(seedPage(), null, { project: `seed` })).toContain(
+      `Spend per day for the last 30 days, by kind of session, seed only`,
+    )
+  })
+
+  it(`says no project has that name, and links to all projects`, () => {
+    const markup = html(null, `Project not found`, { project: `gone`, notFound: true, navigate })
+    expect(text(markup)).toContain(`Project not found`)
+    expect(text(markup)).toContain(`No project is called &quot;gone&quot;.`)
+    expect(markup).toMatch(/<a [^>]*min-h-11[^>]*>Go to all projects<\/a>/)
+    expect(markup).not.toContain(`data-e2e="engine-overview-error"`)
+  })
+})
+
 describe(`dashboard formats`, () => {
   it(`writes dollars with cents below $10 only`, () => {
     expect([usd(0), usd(4.2), usd(142.4)]).toEqual([`$0`, `$4.20`, `$142`])
@@ -293,9 +358,10 @@ describe(`dashboard formats`, () => {
 
 describe(`EngineOverviewScreen in a browser`, () => {
   const window = new Window({ url: `http://app.localhost/` })
-  const own = { document: globalThis.document }
+  // A link follows `navigate` only to an address of the page's own origin (`location`).
+  const own = { document: globalThis.document, location: globalThis.location }
   beforeAll(() => {
-    Object.assign(globalThis, { document: window.document })
+    Object.assign(globalThis, { document: window.document, location: window.location })
   })
   afterAll(async () => {
     Object.assign(globalThis, own)
@@ -319,6 +385,54 @@ describe(`EngineOverviewScreen in a browser`, () => {
     if (!button) throw new Error(`no Try again button`)
     await act(() => button.click())
     expect(retries).toBe(1)
+    await act(() => render(null, root))
+  })
+
+  it(`opens a project's page from its name on the overview, without a page load`, async () => {
+    const opened: string[] = []
+    const root = document.createElement(`div`)
+    document.body.append(root)
+    const rows = [
+      row({ project: `my repo`, title: `Merge it`, kind: `action` }),
+      row({ project: `elsewhere`, title: `No page`, kind: `action` }),
+      ...Array.from({ length: 6 }, (_, i) => row({ title: `Ask ${i}`, since: ago(400 - i) })),
+    ]
+    const data = overview({
+      projects: [`my repo`, `seed`],
+      waiting: { rows, checkedAt: ago(3), failures: [] },
+    })
+    await act(() =>
+      render(
+        <FormatContext.Provider value={formats}>
+          <EngineOverviewScreen
+            overview={data}
+            error={null}
+            onRetry={() => {}}
+            navigate={(href) => opened.push(href)}
+          />
+        </FormatContext.Provider>,
+        root,
+      )
+    )
+    const links = (label: string) =>
+      [...root.querySelectorAll(`a`)].filter((a) => a.textContent === label)
+    const nav = root.querySelector(`[data-e2e="engine-projects"]`)
+    expect([...nav!.querySelectorAll(`a`)].map((a) => a.textContent)).toEqual([`my repo`, `seed`])
+    expect([...nav!.querySelectorAll(`a`)].every((a) => a.classList.contains(`min-h-11`))).toBe(
+      true,
+    )
+    for (const link of [...links(`my repo`), ...links(`seed`), ...links(`1 more on seed's page`)]) {
+      await act(() => link.click())
+    }
+    expect(opened).toEqual([
+      `/dashboard/projects/my%20repo`,
+      `/dashboard/projects/my%20repo`,
+      `/dashboard/projects/seed`,
+      `/dashboard/projects/seed`,
+      `/dashboard/projects/seed`,
+      `/dashboard/projects/seed`,
+    ])
+    expect(links(`elsewhere`)).toHaveLength(0)
     await act(() => render(null, root))
   })
 })

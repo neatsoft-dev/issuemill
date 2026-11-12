@@ -219,4 +219,13 @@ export const TEXT = {
   nothingWaiting: `Nothing is waiting on you.`,
   items: (count: number) => plural(count, `item`),
   more: (count: number) => `${count} more`,
+  moreOnPage: (count: number, project: string) => `${count} more on ${project}'s page`,
+  nothingWaitingIn: (project: string) => `Nothing in ${project} is waiting on you.`,
+  projectSubtitle: (project: string) => `Runs, queue and spend for ${project}`,
+  dailyLabelOf: (project: string) =>
+    `Spend per day for the last 30 days, by kind of session, ${project} only`,
+  projects: `Projects`,
+  notFoundTitle: `Project not found`,
+  notFoundBody: (name: string) => `No project is called "${name}".`,
+  allProjects: `Go to all projects`,
 } as const

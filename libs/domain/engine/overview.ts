@@ -1,8 +1,19 @@
-/** The overview of all projects, as `GET /api/engine/overview` answers it. Times are ISO strings. */
+/**
+ * The overview of all projects, as `GET /api/engine/overview` answers it, or of one project, as
+ * `GET /api/engine/projects/:name` does. Times are ISO strings.
+ */
 export interface EngineOverview {
   /** The moment the overview was read. */
   now: string
-  /** True when the mirror holds no run and no imported session yet. */
+  /**
+   * The project the cards are scoped to; `null` for all projects. A project's page has its own key
+   * figures, runs, spend, queue and waiting rows; the banner's runs are its own too, while the
+   * pause, the budget, today's spend, the stalls and the last import stay the engine's.
+   */
+  project: string | null
+  /** The projects that have a page, most runs first ({@link projectNames}). */
+  projects: string[]
+  /** True when the mirror holds no run of any project and no imported session yet. */
   empty: boolean
   banner: BannerFacts
   /** What the lead's runs that started on the engine's local day cost, in dollars. */

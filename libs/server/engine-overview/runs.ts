@@ -46,14 +46,60 @@ export function toEngineRun(row: RunRecord, stats: RunStats | undefined): Engine
   }
 }
 
-/** The last {@link RUNS_SHOWN} runs, newest first, with their queue title and parent's issue. */
-export async function readRuns(sql: postgres.Sql): Promise<EngineRun[]> {
+/** The few columns of a run every card of a project's page filters by. */
+export interface RunFact {
+  id: string
+  issue: string | null
+  /** {@link projectOf} of the run's issue and folder. */
+  project: string
+  status: string
+  startedAt: string
+  costUsd: number
+}
+
+/**
+ * Every run that started at or after `since` (all of them without it), newest first, with its
+ * project. The project comes from the issue and the folder, so a project's runs are picked here,
+ * not in SQL.
+ */
+export async function readRunFacts(
+  sql: postgres.Sql,
+  since: Date | null = null,
+): Promise<RunFact[]> {
+  const rows = await sql<
+    Pick<RunRecord, `id` | `issue` | `cwd` | `status` | `startedAt` | `costMicros`>[]
+  >`
+    SELECT id, issue, cwd, status, started_at AS "startedAt", cost_micros AS "costMicros"
+    FROM engine_runs WHERE ${since === null ? sql`TRUE` : sql`started_at >= ${since}`}
+    ORDER BY started_at DESC, id DESC`
+  return rows.map((row) => ({
+    id: row.id,
+    issue: row.issue,
+    project: projectOf(row.issue, row.cwd),
+    status: row.status,
+    startedAt: row.startedAt.toISOString(),
+    costUsd: usd(row.costMicros),
+  }))
+}
+
+/**
+ * The last {@link RUNS_SHOWN} runs, of `project` when given, newest first, with their queue title
+ * and parent's issue.
+ */
+export async function readRuns(
+  sql: postgres.Sql,
+  project: string | null = null,
+): Promise<EngineRun[]> {
+  const ids = project === null ? null : (await readRunFacts(sql))
+    .filter((run) => run.project === project).slice(0, RUNS_SHOWN).map((run) => run.id)
+  if (ids?.length === 0) return []
   const rows = await sql<RunRecord[]>`
     SELECT r.id, r.name, r.mode, r.cwd, r.parent, p.issue AS "parentIssue", r.issue,
       r.started_at AS "startedAt", r.ended_at AS "endedAt", r.status,
       r.cost_micros AS "costMicros", q.title
     FROM engine_runs r LEFT JOIN engine_queue q ON q.issue = r.issue
       LEFT JOIN engine_runs p ON p.id = r.parent
+    WHERE ${ids === null ? sql`TRUE` : sql`r.id = ANY(${ids}::uuid[])`}
     ORDER BY r.started_at DESC, r.id DESC LIMIT ${RUNS_SHOWN}`
   if (rows.length === 0) return []
   const stats = await sql<RunStats[]>`
@@ -63,20 +109,14 @@ export async function readRuns(sql: postgres.Sql): Promise<EngineRun[]> {
   return rows.map((row) => toEngineRun(row, byId.get(row.id)))
 }
 
-/** The runs that started in the last 24 hours, for the banner. */
-export async function readRecentRuns(sql: postgres.Sql, now: Date): Promise<BannerRun[]> {
+/** The runs that started in the last 24 hours, of `project` when given, for the banner. */
+export async function readRecentRuns(
+  sql: postgres.Sql,
+  now: Date,
+  project: string | null = null,
+): Promise<BannerRun[]> {
   const since = new Date(now.getTime() - 24 * 60 * 60 * 1000)
-  const rows = await sql<
-    Pick<RunRecord, `id` | `issue` | `status` | `startedAt` | `costMicros`>[]
-  >`
-    SELECT id, issue, status, started_at AS "startedAt", cost_micros AS "costMicros"
-    FROM engine_runs
-    WHERE started_at >= ${since} ORDER BY started_at DESC, id DESC`
-  return rows.map((row) => ({
-    id: row.id,
-    issue: row.issue,
-    status: row.status,
-    startedAt: row.startedAt.toISOString(),
-    costUsd: usd(row.costMicros),
-  }))
+  return (await readRunFacts(sql, since))
+    .filter((run) => project === null || run.project === project)
+    .map(({ id, issue, status, startedAt, costUsd }) => ({ id, issue, status, startedAt, costUsd }))
 }

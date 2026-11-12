@@ -1,6 +1,6 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
-import { dailySeries } from "./daily.ts"
+import { dailySeries, projectDailySeries, type SessionSpend } from "./daily.ts"
 
 describe(`dailySeries`, () => {
   const days = [`2026-11-10`, `2026-11-11`, `2026-11-12`]
@@ -26,5 +26,61 @@ describe(`dailySeries`, () => {
     const { kinds } = dailySeries(days, [{ day: `2026-11-10`, kind: `__proto__`, usd: 1 }])
     expect(Object.keys(kinds)).toEqual([`__proto__`])
     expect(({} as Record<string, unknown>)[0]).toBeUndefined()
+  })
+})
+
+describe(`projectDailySeries`, () => {
+  const days = [`2026-11-11`, `2026-11-12`]
+  // 17:00 UTC is midnight of the next day in the engine's zone (UTC+7).
+  const session = (over: Partial<SessionSpend>): SessionSpend => ({
+    project: `-home-u-sync-code-seed`,
+    kind: `headless`,
+    startedAt: new Date(`2026-11-11T10:00:00Z`),
+    usd: 1,
+    ...over,
+  })
+
+  it(`adds up the project's sessions on their engine day, by kind`, () => {
+    expect(projectDailySeries(
+      days,
+      [
+        session({}),
+        session({ usd: 2.5 }),
+        session({ startedAt: new Date(`2026-11-11T17:00:00Z`), usd: 4 }),
+        session({
+          kind: `interactive`,
+          project: `-home-u-sync-code-worktrees-seed-feat-x`,
+          usd: 3,
+        }),
+      ],
+      `seed`,
+      [],
+    )).toEqual({ days, kinds: { headless: [3.5, 4], interactive: [3, 0] } })
+  })
+
+  it(`leaves out another project's sessions, even one whose slug starts with this name`, () => {
+    const kinds = projectDailySeries(
+      days,
+      [
+        session({ project: `-home-u-sync-code-seed-next`, kind: `subagent` }),
+        session({ project: null, kind: `subagent` }),
+        session({ project: `-home-u-sync-code-financy` }),
+      ],
+      `seed`,
+      [`seed`, `seed-next`],
+    ).kinds
+    expect(kinds).toEqual({})
+  })
+
+  it(`gives no series to a kind whose only session is outside the days`, () => {
+    const kinds = projectDailySeries(
+      days,
+      [
+        session({ startedAt: new Date(`2026-11-09T10:00:00Z`) }),
+      ],
+      `seed`,
+      [],
+    ).kinds
+    expect(kinds).toEqual({})
   })
 })

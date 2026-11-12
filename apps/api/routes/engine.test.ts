@@ -12,14 +12,16 @@ import {
   sameOriginWithoutCookieHeaders,
   testSessionGuards,
 } from "../_testing/mutation-requests.ts"
-import { createEngineRoute, ENGINE_NOT_FOUND } from "./engine.ts"
+import { createEngineRoute, ENGINE_NOT_FOUND, PROJECT_NOT_FOUND } from "./engine.ts"
 import { apiError } from "../_testing/api-error.ts"
 
 const NOW = new Date(`2026-11-12T10:00:00.000Z`)
 const overview = { now: NOW.toISOString(), empty: true } as unknown as EngineOverview
+const seedPage = { ...overview, project: `seed` } as EngineOverview
 
 function buildApp(auth: APIContext["Variables"]["auth"] | null, failing = false) {
   const calls: unknown[] = []
+  const projects: [Date, string][] = []
   const limited: string[] = []
   const limit: MiddlewareHandler<APIContext> = async (c, next) => {
     limited.push(c.req.path)
@@ -35,9 +37,18 @@ function buildApp(auth: APIContext["Variables"]["auth"] | null, failing = false)
         ? Promise.reject(new Error(`relation does not exist`))
         : Promise.resolve(overview)
     },
+    project: (now, name) => {
+      projects.push([now, name])
+      if (failing) return Promise.reject(new Error(`relation does not exist`))
+      return Promise.resolve(name === `seed` || name === `my_repo.js-2` ? seedPage : null)
+    },
   })
-  return { app: mountRoute(`/engine`, route, auth), calls, limited }
+  return { app: mountRoute(`/engine`, route, auth), calls, projects, limited }
 }
+
+const operator = buildAuthData({ user: { id: 7, role: UserRole.OPERATOR } })
+const getProject = (app: ReturnType<typeof buildApp>[`app`], name: string) =>
+  app.request(`${API_URL}/engine/projects/${name}`, { headers: sameOriginHeaders })
 
 const get = (app: ReturnType<typeof buildApp>[`app`], headers = sameOriginHeaders) =>
   app.request(`${API_URL}/engine/overview?limit=999999&x=${`a`.repeat(2000)}`, { headers })
@@ -79,5 +90,60 @@ describe(`engine routes`, () => {
     const response = await get(app)
 
     expect(response.status).toBe(500)
+  })
+
+  it(`answers a project's page to an operator, read as of now with the decoded name`, async () => {
+    const { app, projects, limited } = buildApp(operator)
+    const response = await getProject(app, `seed?limit=1`)
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual(seedPage)
+    expect(projects).toEqual([[NOW, `seed`]])
+    expect(limited).toHaveLength(1)
+    await getProject(app, encodeURIComponent(`my_repo.js-2`))
+    expect(projects.at(-1)).toEqual([NOW, `my_repo.js-2`])
+  })
+
+  it(`answers 404 to a name no project with a page has`, async () => {
+    const { app, projects } = buildApp(operator)
+    const response = await getProject(app, `workspace`)
+
+    expect(response.status).toBe(404)
+    expect((await apiError(response)).message).toBe(PROJECT_NOT_FOUND)
+    expect(projects).toEqual([[NOW, `workspace`]])
+  })
+
+  it(`answers 404 to a name that is not a project name and reads nothing`, async () => {
+    const { app, projects } = buildApp(operator)
+    for (
+      const name of [
+        `a`.repeat(65),
+        encodeURIComponent(`seed'; DROP TABLE engine_runs; --`),
+        encodeURIComponent(`../seed`),
+        encodeURIComponent(`seed `),
+        `%E0%A4%A`,
+        `x`.repeat(100_000),
+      ]
+    ) {
+      const response = await getProject(app, name)
+      expect(response.status, name.slice(0, 40)).toBe(404)
+      expect((await apiError(response)).message).toBe(PROJECT_NOT_FOUND)
+    }
+    expect(projects).toEqual([])
+  })
+
+  it(`answers 404 to a viewer for a project page and reads nothing`, async () => {
+    const viewer = buildAuthData({ user: { id: 7, role: UserRole.VIEWER } })
+    const { app, projects, limited } = buildApp(viewer)
+    const response = await getProject(app, `seed`)
+
+    expect(response.status).toBe(404)
+    expect((await apiError(response)).message).toBe(ENGINE_NOT_FOUND)
+    expect([projects, limited]).toEqual([[], []])
+  })
+
+  it(`answers 500 when a project's read fails`, async () => {
+    const { app } = buildApp(operator, true)
+    expect((await getProject(app, `seed`)).status).toBe(500)
   })
 })

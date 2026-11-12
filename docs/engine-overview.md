@@ -1,6 +1,7 @@
 # The operator's dashboard
 
-The dashboard shows an operator every project of the old engine on one page, read from the
+The dashboard shows an operator every project of the old engine on one page, and each project on
+a page of its own, read from the
 [engine mirror](engine-mirror.md) and the [transcript import](engine-import.md), and updates itself
 when a pass of either changes rows.
 
@@ -8,13 +9,17 @@ when a pass of either changes rows.
 
 ## Where it is
 
-| Where                            | What                                                         |
-| -------------------------------- | ------------------------------------------------------------ |
-| SPA, `/dashboard`                | The live page. An operator lands here after sign-in.         |
-| Rail, "Dashboard"                | The first entry, shown to operators only.                    |
-| Admin app, `/engine`             | The same overview, read-only, read once when the page opens. |
-| `GET /api/engine/overview`       | The SPA's read. Anyone below operator gets 404.              |
-| `GET /api/admin/engine/overview` | The admin app's read.                                        |
+| Where                              | What                                                                  |
+| ---------------------------------- | --------------------------------------------------------------------- |
+| SPA, `/dashboard`                  | The live overview. An operator lands here after sign-in.              |
+| SPA, `/dashboard/projects/:name`   | One project's live page. The overview links each project's name here. |
+| Rail, "Dashboard"                  | The first entry, shown to operators only, marked on both pages.       |
+| Admin app, `/engine`               | The same overview, read-only, read once when the page opens.          |
+| `GET /api/engine/overview`         | The SPA's read of the overview. Anyone below operator gets 404.       |
+| `GET /api/engine/projects/:name`   | The SPA's read of a project's page. 404 below operator, too.          |
+| `GET /api/admin/engine/overview`   | The admin app's read.                                                 |
+
+The admin app has no project pages: it shows the overview with project names as plain text.
 
 Seed's own `/overview` page is unchanged.
 
@@ -34,13 +39,36 @@ The wording and the numbers match the old engine's dashboard.
 6. **Spend per day**: 30 days, one series per kind of session.
 7. **Queue**: counts per status and the open items, blocked first.
 
+The overview also lists every project with a page under its header, and links each project name in
+"Waiting on you" and in the runs to that page. A group with more than five rows links to the page
+as "N more on X's page".
+
+### A project's page
+
+A project has a page when it has a run, a queue item, a lead limit or a registration in the old
+engine. "Other sessions" and sessions outside `~/sync/code` have none. The page shows the same
+cards for that project only, with these differences, as the old dashboard had them:
+
+- No "Today's budget" card: the budget is one for all projects.
+- "Needs you" lists only this project's runs; the pause, the spent budget, stalls and the import
+  stay global.
+- "Waiting on you" is one list, not grouped.
+- The runs leave out the project's name.
+- Spend per day counts the project's sessions, by their folder.
+
+An address with a name that has no page, or that is not a name a project can have (letters,
+digits, `.`, `_` and `-`, 1 to 64 characters), shows "Project not found" and a link back to all
+projects.
 Days are the engine's local days, as in the old dashboard. Times on the page use the person's own
 format and time zone.
 
 ## How it reads
 
 The API reads every card in one read-only transaction, so the cards agree with each other while a
-pass commits. The code is in `libs/server/engine-overview/`, one file per card.
+pass commits. The code is in `libs/server/engine-overview/`, one file per card; a project's page
+runs the same readers with the project's name. A project is worked out in code from a run's issue
+or folder, as the old engine did, so the name is never part of a query: the API checks its shape
+with arktype, and the readers compare it with the names they read.
 
 The JSON columns are untrusted, since the old engine wrote them. A decision's options are checked
 with arktype, and a bad one leaves that ask out. A list of strings keeps at most 50 entries. The
@@ -52,7 +80,8 @@ queue shows at most 200 open items. A PR or a waiting row links only to `https:/
    ([engine-mirror.md](engine-mirror.md#change-notifications)).
 2. The API hears it and sends a hint with the group id `engine` to every operator's sockets. The
    hint carries no data.
-3. The SPA reads `/api/engine/overview` again, only while the dashboard is open.
+3. The SPA reads the open page again, `/api/engine/overview` or `/api/engine/projects/:name`, only
+   while one of the two is open.
 
 A reconnecting socket pulls everything, the dashboard included, so a change missed while offline
 shows up. There is no polling.

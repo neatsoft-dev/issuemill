@@ -10,7 +10,10 @@ import {
   OTHER,
   prLink,
   projectLabel,
+  ProjectName,
+  projectNames,
   projectOf,
+  projectOfSlug,
   WORKSPACE,
 } from "./+lib.ts"
 
@@ -141,6 +144,59 @@ describe(`projectOf`, () => {
     expect(projectLabel(WORKSPACE)).toBe(`Other sessions`)
     expect(projectLabel(OTHER)).toBe(`Outside ~/sync/code`)
     expect(projectLabel(`seed`)).toBe(`seed`)
+  })
+})
+
+describe(`projectOfSlug`, () => {
+  const known = [`ringmaster`, `ringmaster-next`, `dot.files`]
+
+  it(`takes the longest known name the slug's rest starts with, so a dash in a name stays`, () => {
+    expect(projectOfSlug(`-home-u-sync-code-ringmaster-next-apps`, known)).toBe(`ringmaster-next`)
+    expect(projectOfSlug(`-home-u-sync-code-ringmaster-src`, known)).toBe(`ringmaster`)
+    expect(projectOfSlug(`-home-u-sync-code-worktrees-ringmaster-next-feat-x`, known))
+      .toBe(`ringmaster-next`)
+  })
+
+  it(`matches a known name with a dot by its dashed slug`, () => {
+    expect(projectOfSlug(`-home-u-sync-code-dot-files`, known)).toBe(`dot.files`)
+  })
+
+  it(`falls back to the rest up to its first dash when no known name fits`, () => {
+    expect(projectOfSlug(`-home-u-sync-code-seed-apps-spa`, known)).toBe(`seed`)
+  })
+
+  it(`names sync/code itself the workspace, and no slug or one outside it other`, () => {
+    expect(projectOfSlug(`-home-u-sync-code`, known)).toBe(WORKSPACE)
+    expect(projectOfSlug(`-tmp-x`, known)).toBe(OTHER)
+    expect(projectOfSlug(null, known)).toBe(OTHER)
+  })
+})
+
+describe(`projectNames`, () => {
+  it(`lists projects with runs by run count, then the rest by name, without workspace or other`, () => {
+    const runs = [
+      { issue: `spy4x/seed#1`, cwd: `/x` },
+      { issue: null, cwd: `/home/u/sync/code/financy` },
+      { issue: null, cwd: `/home/u/sync/code/financy` },
+      { issue: null, cwd: `/home/u/sync/code` },
+      { issue: null, cwd: `/tmp` },
+    ]
+    expect(projectNames(runs, [`spy4x/mig#2`, `spy4x/seed#3`], [`zond`, `caldav`]))
+      .toEqual([`financy`, `seed`, `caldav`, `mig`, `zond`])
+  })
+})
+
+describe(`ProjectName`, () => {
+  it(`accepts the characters of a repository name up to 64 of them`, () => {
+    for (const name of [`seed`, `ringmaster-next`, `dot.files`, `my_repo`, `a`.repeat(64)]) {
+      expect(ProjectName(name)).toBe(name)
+    }
+  })
+
+  it(`refuses an empty or longer name, a slash, a space, a quote and a non-ASCII letter`, () => {
+    for (const name of [``, `a`.repeat(65), `../seed`, `seed x`, `seed'`, `séed`]) {
+      expect(typeof ProjectName(name), name).not.toBe(`string`)
+    }
   })
 })
 

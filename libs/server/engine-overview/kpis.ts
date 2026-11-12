@@ -1,6 +1,9 @@
 import type postgres from "postgres"
-import type { EngineKpis } from "@domain/engine"
+import { type EngineKpis, FAILED_STATUSES } from "@domain/engine"
 import { localDayBounds, localDays } from "./days.ts"
+import { readRunFacts, type RunFact } from "./runs.ts"
+
+const DAY_MS = 24 * 60 * 60 * 1000
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000
 
@@ -18,9 +21,18 @@ export async function readTodayUsd(sql: postgres.Sql, now: Date): Promise<number
 
 /**
  * The key figures: merged issues and spend over 7 and 30 engine days (`v_goal`), runs started
- * today, runs running now, and runs that ended badly in the last 7 × 24 hours.
+ * today, runs running now, and runs that ended badly in the last 7 × 24 hours. `v_goal` has no
+ * project, so a project's figures come from its runs instead ({@link projectKpis}).
  */
-export async function readKpis(sql: postgres.Sql, now: Date): Promise<EngineKpis> {
+export async function readKpis(
+  sql: postgres.Sql,
+  now: Date,
+  project: string | null = null,
+): Promise<EngineKpis> {
+  if (project !== null) {
+    const runs = (await readRunFacts(sql)).filter((run) => run.project === project)
+    return projectKpis(runs, now)
+  }
   const days = localDays(now, 30)
   const [goal] = await sql<{ merged7: number; cost7: number; merged30: number; cost30: number }[]>`
     SELECT
@@ -44,5 +56,32 @@ export async function readKpis(sql: postgres.Sql, now: Date): Promise<EngineKpis
     runsToday: runs.today,
     runningNow: runs.running,
     failed7: runs.failed,
+  }
+}
+
+/**
+ * A project's key figures from its runs, as the old engine computes them: merged issues are the
+ * distinct issues of its runs that ended `done`, cost is what its runs cost, both over the last
+ * 7 and 30 × 24 hours; runs today count from the start of the engine day.
+ */
+export function projectKpis(runs: readonly RunFact[], now: Date): EngineKpis {
+  const since = (days: number) => {
+    const from = new Date(now.getTime() - days * DAY_MS).toISOString()
+    return runs.filter((run) => run.startedAt >= from)
+  }
+  const merged = (list: RunFact[]) =>
+    new Set(list.filter((run) => run.status === `done` && run.issue).map((run) => run.issue)).size
+  const cost = (list: RunFact[]) => list.reduce((sum, run) => sum + run.costUsd, 0)
+  const today = localDayBounds(now).start.toISOString()
+  const week = since(7)
+  const month = since(30)
+  return {
+    merged7: merged(week),
+    cost7: cost(week),
+    merged30: merged(month),
+    cost30: cost(month),
+    runsToday: runs.filter((run) => run.startedAt >= today).length,
+    runningNow: runs.filter((run) => run.status === `running`).length,
+    failed7: week.filter((run) => FAILED_STATUSES.includes(run.status)).length,
   }
 }
