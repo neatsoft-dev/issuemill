@@ -1,0 +1,364 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import postgres from "postgres"
+import { buildPostgresOptions } from "@spy4x/server/db/postgres"
+import { requireDbConnection } from "@spy4x/server/db/testing"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { compareTables } from "@server/engine-mirror/compare.ts"
+import { listenForEngineChanges } from "@server/engine-mirror/change-notify.ts"
+import { createOldEngine, insertRow } from "@server/engine-mirror/testing/old-engine.ts"
+import { IMPORT_LOCK, type ImportOptions, importTranscripts } from "@server/engine-import/import.ts"
+import type { TranscriptFiles } from "@server/engine-import/files.ts"
+import { type MemoryFiles, memoryFiles } from "@server/engine-import/testing/memory-files.ts"
+import {
+  APPENDED,
+  FIRST,
+  FIRST_MTIME,
+  FIXTURE_CHUNK,
+  MAIN_PATH,
+  ROOT,
+  SECOND_MTIME,
+  SINCE,
+  STALE_FILES,
+  STALE_MTIME,
+  STALE_PATH,
+} from "@server/engine-import/testing/fixture.ts"
+import { OLD_ROWS } from "@server/engine-import/testing/old-rows.ts"
+import { applyMigrations } from "./migrations.ts"
+
+/**
+ * The transcript import (docs/engine-import.md) against a real Postgres with the engine migrations
+ * applied, over in-memory transcripts. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe
+ * in docs/handoff.md); it fails when they are missing rather than skipping.
+ */
+
+const ENGINE_MIGRATIONS = [
+  `2026_12_16_0004_engine_tables.sql`,
+  `2026_12_16_0005_engine_transcripts.sql`,
+]
+
+const SESSION = `01a1d100-0000-7000-8000-000000000001`
+const PATH = `${ROOT}/-srv-code-app/${SESSION}.jsonl`
+
+async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
+  const settings = buildPostgresOptions(requireDbConnection())
+  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
+  const schema = `engine_import_test_${uuidV7().replaceAll(`-`, ``)}`
+  const sql = postgres({
+    ...settings,
+    max: 4,
+    connection: { options: `-c search_path=${schema}` },
+    onnotice: () => {},
+  })
+  try {
+    await admin`CREATE SCHEMA ${admin(schema)}`
+    await applyMigrations(sql, ENGINE_MIGRATIONS)
+    await body(sql)
+  } finally {
+    await sql.end({ timeout: 5 })
+    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
+    await admin.end({ timeout: 5 })
+  }
+}
+
+/** One pass at {@link SINCE}; it must succeed. */
+async function pass(sql: postgres.Sql, files: TranscriptFiles, extra: Partial<ImportOptions> = {}) {
+  const result = await importTranscripts({
+    files,
+    sql,
+    projectsDir: ROOT,
+    now: () => new Date(SINCE),
+    ...extra,
+  })
+  if (!result.success) throw new Error(`the pass failed: ${result.error}`)
+  return result.output
+}
+
+function put(files: MemoryFiles, map: Record<string, string>, mtimeMs: number) {
+  for (const [path, text] of Object.entries(map)) files.put(path, text, mtimeMs)
+}
+
+/** A user line at `minute` past 09:00 on 2026-11-02, with a uuid of its own. */
+function userLine(minute: number, text = `line ${minute}`): string {
+  const at = new Date(Date.parse(`2026-11-02T09:00:00.000Z`) + minute * 60_000).toISOString()
+  return `${
+    JSON.stringify({
+      type: `user`,
+      uuid: `m-${minute}`,
+      timestamp: at,
+      message: { role: `user`, content: text },
+    })
+  }\n`
+}
+
+async function count(sql: postgres.Sql, table: string): Promise<number> {
+  const [row] = await sql.unsafe(`SELECT count(*)::int AS n FROM "${table}"`)
+  return row.n
+}
+
+/** Every transcript table's rows with the transaction that last wrote each. */
+async function writes(sql: postgres.Sql): Promise<unknown[]> {
+  const tables = [
+    `engine_sessions`,
+    `engine_messages`,
+    `engine_api_calls`,
+    `engine_tool_calls`,
+    `engine_session_prs`,
+  ]
+  const all = []
+  for (const table of tables) {
+    all.push(await sql.unsafe(`SELECT xmin::text, * FROM "${table}" ORDER BY 2, 3`))
+  }
+  return all
+}
+
+Deno.test("two passes in chunks store the rows the old engine stored for the same transcripts", async () => {
+  await withSchema(async (sql) => {
+    const files = memoryFiles()
+    put(files, FIRST, FIRST_MTIME)
+    put(files, STALE_FILES, STALE_MTIME)
+    expect(await pass(sql, files, { chunkBytes: FIXTURE_CHUNK })).toMatchObject({
+      files: 6,
+      lines: 17,
+    })
+    for (const [path, text] of Object.entries(APPENDED)) files.append(path, text, SECOND_MTIME)
+    expect(await pass(sql, files, { chunkBytes: FIXTURE_CHUNK })).toMatchObject({
+      files: 3,
+      lines: 8,
+    })
+
+    const old = createOldEngine()
+    for (const [table, rows] of Object.entries(OLD_ROWS)) {
+      for (const row of rows) insertRow(old, table, row as Parameters<typeof insertRow>[2])
+    }
+    const result = await compareTables(old, sql)
+    old.close()
+    expect(result.error).toBeUndefined()
+    for (const line of result.output) {
+      expect({ table: line.view, onlyOld: line.onlySqlite, onlyNew: line.onlyPostgres }).toEqual({
+        table: line.view,
+        onlyOld: [],
+        onlyNew: [],
+      })
+      expect(line.postgres).toBeGreaterThan(0)
+    }
+    expect(result.success).toBe(true)
+  })
+})
+
+Deno.test("a second pass changes nothing, and appended lines add only themselves", async () => {
+  await withSchema(async (sql) => {
+    const files = memoryFiles()
+    put(files, FIRST, FIRST_MTIME)
+    const first = await pass(sql, files, { chunkBytes: FIXTURE_CHUNK })
+    expect(first.changed).toBeGreaterThan(0)
+    const before = await writes(sql)
+
+    // Only the main transcript's unfinished last line is read again: its mtime waits for a whole
+    // line, as the old engine's did. Every other file is skipped.
+    files.reads.length = 0
+    expect(await pass(sql, files)).toEqual({ files: 1, lines: 0, changed: 0 })
+    const tail = new TextEncoder().encode(FIRST[MAIN_PATH]).length - 20
+    expect(files.reads.map(([path, offset]) => [path, offset])).toEqual([[MAIN_PATH, tail]])
+    expect(await writes(sql)).toEqual(before)
+
+    // The same bytes under a new mtime: read again from the stored offset, nothing changes.
+    files.put(MAIN_PATH, FIRST[MAIN_PATH], SECOND_MTIME)
+    expect(await pass(sql, files)).toMatchObject({ changed: 0 })
+    expect(await writes(sql)).toEqual(before)
+
+    // Every file read again from its start, as after lost offsets: every row is written again with
+    // the values it has, so none changes and none is rewritten. In one chunk per file: a chunk
+    // boundary between two lines of one API call sets its usage twice, as the old engine did.
+    await sql`DELETE FROM engine_transcript_files`
+    expect(await pass(sql, files)).toMatchObject({
+      lines: 17,
+      changed: 0,
+    })
+    expect(await writes(sql)).toEqual(before)
+
+    const messages = await count(sql, `engine_messages`)
+    files.append(MAIN_PATH, `the rest"}}\n${userLine(1)}`, SECOND_MTIME + 1)
+    const appended = await pass(sql, files)
+    expect(appended).toEqual({ files: 1, lines: 2, changed: 2 })
+    expect(await count(sql, `engine_messages`)).toBe(messages + 1)
+  })
+})
+
+Deno.test("the first pass stores import_since, a stored one is kept, and older entries are dropped", async () => {
+  await withSchema(async (sql) => {
+    const files = memoryFiles()
+    files.put(PATH, userLine(0), FIRST_MTIME)
+    await pass(sql, files)
+    const [first] = await sql`SELECT value FROM engine_meta WHERE key = 'import_since'`
+    expect(first.value).toBe(SINCE)
+
+    await withSchema(async (other) => {
+      // The mirror copied the old engine's moment: the import starts from it, not from now.
+      await other`INSERT INTO engine_meta (key, value) VALUES ('import_since', '2026-11-02T09:00:30.000Z')`
+      files.append(PATH, userLine(1), Date.parse(`2026-11-02T10:00:00.000Z`))
+      await pass(other, files)
+      const [kept] = await other`SELECT value FROM engine_meta WHERE key = 'import_since'`
+      expect(kept.value).toBe(`2026-11-02T09:00:30.000Z`)
+      const rows = await other`SELECT uuid FROM engine_messages`
+      expect(rows.map((row) => row.uuid)).toEqual([`m-1`])
+    })
+  })
+})
+
+Deno.test("a transcript last modified before import_since is never read", async () => {
+  await withSchema(async (sql) => {
+    const files = memoryFiles()
+    put(files, STALE_FILES, STALE_MTIME)
+    expect(await pass(sql, files)).toEqual({ files: 0, lines: 0, changed: 0 })
+    expect(files.reads.filter(([path]) => path === STALE_PATH)).toEqual([])
+    expect(await count(sql, `engine_transcript_files`)).toBe(0)
+  })
+})
+
+Deno.test("a file that shrank is read again from its start without duplicate rows", async () => {
+  await withSchema(async (sql) => {
+    const files = memoryFiles()
+    files.put(PATH, userLine(1) + userLine(2) + userLine(3), FIRST_MTIME)
+    await pass(sql, files)
+    files.put(PATH, userLine(1) + userLine(4), SECOND_MTIME)
+    expect(await pass(sql, files)).toEqual({ files: 1, lines: 2, changed: 2 })
+    const rows = await sql`SELECT uuid FROM engine_messages ORDER BY uuid`
+    expect(rows.map((row) => row.uuid)).toEqual([`m-1`, `m-2`, `m-3`, `m-4`])
+    const [file] =
+      await sql`SELECT "offset"::int AS "offset", mtime_ms FROM engine_transcript_files`
+    expect(file).toEqual({ offset: (userLine(1) + userLine(4)).length, mtime_ms: SECOND_MTIME })
+  })
+})
+
+Deno.test("a file touched without new bytes only has its new mtime recorded", async () => {
+  await withSchema(async (sql) => {
+    const files = memoryFiles()
+    files.put(PATH, userLine(1), FIRST_MTIME)
+    await pass(sql, files)
+    files.put(PATH, userLine(1), SECOND_MTIME)
+    files.reads.length = 0
+    expect(await pass(sql, files)).toEqual({ files: 0, lines: 0, changed: 0 })
+    expect(files.reads).toEqual([])
+    const [file] = await sql`SELECT mtime_ms FROM engine_transcript_files`
+    expect(file.mtime_ms).toBe(SECOND_MTIME)
+  })
+})
+
+Deno.test("a pass stopped between two chunks keeps what it wrote and leaves the rest for the next", async () => {
+  await withSchema(async (sql) => {
+    const files = memoryFiles()
+    files.put(PATH, userLine(1) + userLine(2) + userLine(3), FIRST_MTIME)
+    const chunkBytes = userLine(1).length + 10
+    let reads = 0
+    const failing: TranscriptFiles = {
+      ...files,
+      readFrom(path, offset, length) {
+        if (++reads > 1) return Promise.reject(new Error(`disk gone`))
+        return files.readFrom(path, offset, length)
+      },
+    }
+    const changes: number[] = []
+    const stop = await listenForEngineChanges(sql, {
+      onChange: ({ changed }) => changes.push(changed),
+    })
+    try {
+      const stopped = await importTranscripts({
+        files: failing,
+        sql,
+        projectsDir: ROOT,
+        now: () => new Date(SINCE),
+        chunkBytes,
+      })
+      expect(stopped).toEqual({
+        success: false,
+        output: { files: 1, lines: 1, changed: 2 },
+        error: `disk gone`,
+      })
+      const [file] =
+        await sql`SELECT "offset"::int AS "offset", mtime_ms FROM engine_transcript_files`
+      expect(file).toEqual({ offset: userLine(1).length, mtime_ms: 0 })
+      // A failed pass still announces the rows it changed.
+      await waitFor(() => changes.length > 0)
+      expect(changes).toEqual([2])
+
+      expect(await pass(sql, files, { chunkBytes })).toMatchObject({ lines: 2 })
+      expect(await count(sql, `engine_messages`)).toBe(3)
+    } finally {
+      await stop()
+    }
+  })
+})
+
+Deno.test("a file that returns no bytes, as one emptied after its stat, is read once", async () => {
+  await withSchema(async (sql) => {
+    const files = memoryFiles()
+    files.put(PATH, userLine(1), FIRST_MTIME)
+    let reads = 0
+    const emptied: TranscriptFiles = {
+      ...files,
+      readFrom() {
+        // A second read means the loop retried instead of stopping; fail rather than spin.
+        if (++reads > 1) return Promise.reject(new Error(`read the emptied file again`))
+        return Promise.resolve(new Uint8Array())
+      },
+    }
+    expect(await pass(sql, emptied)).toEqual({ files: 1, lines: 0, changed: 0 })
+    expect(reads).toBe(1)
+  })
+})
+
+Deno.test("a pass that changed rows announces it on engine_change, and an idle one does not", async () => {
+  await withSchema(async (sql) => {
+    const files = memoryFiles()
+    files.put(PATH, userLine(1), FIRST_MTIME)
+    const changes: number[] = []
+    const stop = await listenForEngineChanges(sql, {
+      onChange: ({ changed }) => changes.push(changed),
+    })
+    try {
+      await pass(sql, files)
+      await waitFor(() => changes.length > 0)
+      // The session and its message.
+      expect(changes).toEqual([2])
+      await pass(sql, files)
+      files.put(PATH, userLine(1), SECOND_MTIME)
+      await pass(sql, files)
+      // A round trip after the idle passes: a hint they sent would have arrived before it.
+      await sql`SELECT pg_notify('engine_change', '{"changed":1}')`
+      await waitFor(() => changes.length > 1)
+      expect(changes).toEqual([2, 1])
+    } finally {
+      await stop()
+    }
+  })
+})
+
+Deno.test("a pass waits for one already running before it reads anything", async () => {
+  await withSchema(async (sql) => {
+    const files = memoryFiles()
+    files.put(PATH, userLine(1), FIRST_MTIME)
+    const holder = await sql.reserve()
+    try {
+      await holder`SELECT pg_advisory_lock(${IMPORT_LOCK})`
+      const waiting = pass(sql, files)
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      expect(files.reads).toEqual([])
+      // Written while the pass waits: a pass that read before locking would miss it.
+      files.append(PATH, userLine(2), SECOND_MTIME)
+      await holder`SELECT pg_advisory_unlock(${IMPORT_LOCK})`
+      expect(await waiting).toMatchObject({ lines: 2 })
+    } finally {
+      holder.release()
+    }
+  })
+})
+
+/** Waits up to two seconds for `ready`, then fails. */
+async function waitFor(ready: () => boolean): Promise<void> {
+  const deadline = Date.now() + 2000
+  while (!ready()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting`)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+}

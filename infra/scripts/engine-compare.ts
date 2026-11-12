@@ -4,16 +4,33 @@
  * prints one JSON line per view with the rows only one side has (docs/engine-mirror.md). Exits
  * with 1 when any view differs or a query fails.
  *
+ * With `--tables`, it compares the transcript tables row by row instead (docs/engine-import.md,
+ * "Check parity").
+ *
  * @module
  */
 import { createSqlFromEnv } from "@spy4x/server/db"
-import { type EnvReader, exitProcess, processEnv, writeStderr } from "@spy4x/platform/server/process"
-import { compareViews, ENGINE_TIME_ZONE } from "../../libs/server/engine-mirror/compare.ts"
+import {
+  type EnvReader,
+  exitProcess,
+  processArgs,
+  processEnv,
+  writeStderr,
+} from "@spy4x/platform/server/process"
+import {
+  compareTables,
+  compareViews,
+  ENGINE_TIME_ZONE,
+} from "../../libs/server/engine-mirror/compare.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
 import { engineSqlitePath, openEngineSqlite } from "./engine-mirror.ts"
 
 /** One comparison; answers the exit code. */
-export async function main(env: EnvReader = processEnv): Promise<number> {
+export async function main(
+  env: EnvReader = processEnv,
+  args: readonly string[] = processArgs(),
+): Promise<number> {
+  const tables = args.includes(`--tables`)
   // SQLite's date(x, 'localtime') reads the process's zone: the homelab's, as the views assume.
   Deno.env.set(`TZ`, ENGINE_TIME_ZONE)
   const sql = createSqlFromEnv(postgresEnv(env))
@@ -24,7 +41,7 @@ export async function main(env: EnvReader = processEnv): Promise<number> {
   let source: ReturnType<typeof openEngineSqlite> | undefined
   try {
     source = openEngineSqlite(engineSqlitePath(env))
-    const result = await compareViews(source, sql)
+    const result = tables ? await compareTables(source, sql) : await compareViews(source, sql)
     for (const line of result.output) console.log(JSON.stringify({ msg: `engine-compare`, ...line }))
     if (result.error) {
       writeStderr(`${JSON.stringify({ msg: `engine-compare failed`, error: result.error })}\n`)

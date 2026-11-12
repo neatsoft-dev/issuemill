@@ -1,7 +1,7 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { type } from "arktype"
-import { type Column, ColumnKind, columnValidator, mapValue } from "./columns.ts"
+import { type Column, ColumnKind, columnValidator, mapValue, sqliteText } from "./columns.ts"
 
 function accepts(kind: ColumnKind, value: unknown, nullable = false): boolean {
   const column: Column = { name: `c`, kind, nullable }
@@ -110,4 +110,10 @@ Deno.test("JSON kept as text loses only what Postgres cannot read: a NUL or half
     `{"a\uFFFD":"b\uFFFDc"}`,
   )
   expect(mapValue(ColumnKind.JsonText, `["\\ud83d", "\\ude00x"]`)).toBe(`["\uFFFD","\uFFFDx"]`)
+})
+
+Deno.test("text reads back as from SQLite: cut at its first NUL, half a surrogate pair replaced", () => {
+  expect(sqliteText(`a\uD800b\0c`)).toBe(`a�b`)
+  expect(sqliteText(`\0`)).toBe(``)
+  expect(sqliteText(`plain 😀`)).toBe(`plain 😀`)
 })

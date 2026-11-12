@@ -31,6 +31,7 @@
     "./libs/server/contact-links",
     "./libs/server/catalog",
     "./libs/server/imports",
+    "./libs/server/engine-import",
     "./libs/server/engine-mirror",
     "./libs/server/engine-overview",
     "./libs/server/engine-runs",
@@ -153,6 +154,11 @@
     "db:migrate": {
       "command": "deno run -N=$DB_HOST:$DB_PORT -E -R=./libs/server/db/migrations ./infra/scripts/db-migrate.ts",
       "description": "Applies the SQL migrations in libs/server/db/migrations"
+    },
+    // -R is whole: the task shell has no default for an unset CLAUDE_PROJECTS_DIR. It only reads.
+    "engine:import": {
+      "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N=$DB_HOST:$DB_PORT -R ./infra/scripts/engine-import.ts",
+      "description": "Imports what Claude Code's transcripts gained since the last pass into the engine_ transcript tables, once (docs/engine-import.md)"
     },
     "engine:mirror": {
       "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N=$DB_HOST:$DB_PORT -R=$ENGINE_SQLITE_PATH ./infra/scripts/engine-mirror.ts",
@@ -410,6 +416,7 @@
     "@server/contact-links/": "./libs/server/contact-links/",
     "@server/catalog/": "./libs/server/catalog/",
     "@server/imports/": "./libs/server/imports/",
+    "@server/engine-import/": "./libs/server/engine-import/",
     "@server/engine-mirror/": "./libs/server/engine-mirror/",
     "@server/engine-overview/": "./libs/server/engine-overview/",
     "@server/engine-runs/": "./libs/server/engine-runs/",

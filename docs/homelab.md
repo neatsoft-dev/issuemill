@@ -152,3 +152,37 @@ systemctl --user status ringmaster-next-engine-mirror.service --no-pager
 
 To stop it, `systemctl --user disable --now ringmaster-next-engine-mirror.timer`. The old engine
 and its file are untouched either way.
+
+## The transcript import
+
+A systemd user timer reads what Claude Code's transcripts in `~/.claude/projects` gained into this
+instance's Postgres every 10 minutes ([engine-import.md](engine-import.md)). It only reads the
+transcripts. Its units sit next to the mirror's in `infra/systemd/`.
+
+Install or refresh it after a deploy that brings or changes the units. Each command is safe to run
+again:
+
+```sh
+cd /home/spy4x/apps/ringmaster-next
+systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-import.service"
+systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-import.timer"
+systemctl --user daemon-reload
+systemctl --user enable --now ringmaster-next-engine-import.timer
+```
+
+Run one pass now and read its report, one JSON line with the files, lines and rows it changed:
+
+```sh
+systemctl --user start ringmaster-next-engine-import.service
+journalctl --user -u ringmaster-next-engine-import.service -n 20 --no-pager
+```
+
+Check that the timer is scheduled and the last pass succeeded:
+
+```sh
+systemctl --user list-timers ringmaster-next-engine-import.timer
+systemctl --user status ringmaster-next-engine-import.service --no-pager
+```
+
+To stop it, `systemctl --user disable --now ringmaster-next-engine-import.timer`. The transcripts
+are untouched either way.

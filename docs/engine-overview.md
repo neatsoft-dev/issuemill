@@ -1,7 +1,8 @@
 # The operator's dashboard
 
 The dashboard shows an operator every project of the old engine on one page, read from the
-[engine mirror](engine-mirror.md), and updates itself when a mirror pass changes rows.
+[engine mirror](engine-mirror.md) and the [transcript import](engine-import.md), and updates itself
+when a pass of either changes rows.
 
 **You need:** an account with the operator role or higher, and a database the mirror has filled.
 
@@ -22,8 +23,8 @@ Seed's own `/overview` page is unchanged.
 The wording and the numbers match the old engine's dashboard.
 
 1. **Needs you**: the lead's pause, today's budget when spent, a run that failed or cost over $100
-   in the last 24 hours, stalls of the headless loop in that time, and a mirror import older than a
-   day.
+   in the last 24 hours, stalls of the headless loop in that time, and a transcript import whose newest session is older
+   than a day.
 2. **Waiting on you**: open asks and blocked queue items, grouped by project, read-only.
 3. **Today's budget**: the cost of the runs that started today against the daily budget. The
    budget is `engine_meta.daily_budget_usd`, or $300 when unset or invalid.
@@ -47,7 +48,7 @@ queue shows at most 200 open items. A PR or a waiting row links only to `https:/
 
 ## Live updates
 
-1. A mirror pass that changed rows sends `engine_change`
+1. A mirror or import pass that changed rows sends `engine_change`
    ([engine-mirror.md](engine-mirror.md#change-notifications)).
 2. The API hears it and sends a hint with the group id `engine` to every operator's sockets. The
    hint carries no data.

@@ -73,26 +73,43 @@ function priceFor(model: string): Price | undefined {
   return key === undefined ? undefined : PRICES[key]
 }
 
-/** One call's cost in whole micro-dollars; 0 for a model with no price. */
-export function callMicros(model: string, usage: Usage): number {
-  const listed = priceFor(model)
-  if (!listed) return 0
+/** The token counts of a call, read as the old engine's `session-cost.ts` read them. */
+export function callTokens(usage: Usage) {
   const split = usage.cache_creation
-  const write5m = split
-    ? split.ephemeral_5m_input_tokens ?? 0
-    : usage.cache_creation_input_tokens ?? 0
-  const write1h = split?.ephemeral_1h_input_tokens ?? 0
-  const input = usage.input_tokens ?? 0
-  const read = usage.cache_read_input_tokens ?? 0
-  const prompt = input + read + write5m + write1h
+  return {
+    input: usage.input_tokens ?? 0,
+    output: usage.output_tokens ?? 0,
+    read: usage.cache_read_input_tokens ?? 0,
+    write5m: split ? split.ephemeral_5m_input_tokens ?? 0 : usage.cache_creation_input_tokens ?? 0,
+    write1h: split ? split.ephemeral_1h_input_tokens ?? 0 : 0,
+  }
+}
+
+/**
+ * One call's cost in whole micro-dollars, or null for a model with no price: an unknown model is
+ * unpriced, never free. The arithmetic is the old engine's step for step (each part in dollars,
+ * summed, then rounded), so a transcript import stores the same `cost_micros` it did: summing
+ * micro-dollars first ends one micro apart on some calls.
+ */
+export function callCost(model: string, usage: Usage): number | null {
+  const listed = priceFor(model)
+  if (!listed) return null
+  const t = callTokens(usage)
+  const prompt = t.input + t.read + t.write5m + t.write1h
   const rates: Rates = listed.longPrompt && prompt > listed.longPrompt.over
     ? listed.longPrompt
     : listed
-  // Rates are dollars per million tokens, so tokens times rate is micro-dollars.
-  return Math.round(
-    input * rates.input + (usage.output_tokens ?? 0) * rates.output + read * rates.cacheRead +
-      write5m * rates.input * CACHE_WRITE_5M + write1h * rates.input * CACHE_WRITE_1H,
-  )
+  const dollars = (t.read * rates.cacheRead) / 1_000_000 +
+    (t.write5m * rates.input * CACHE_WRITE_5M + t.write1h * rates.input * CACHE_WRITE_1H) /
+      1_000_000 +
+    (t.output * rates.output) / 1_000_000 +
+    (t.input * rates.input) / 1_000_000
+  return Math.round(dollars * 1_000_000)
+}
+
+/** One call's cost in whole micro-dollars; 0 for a model with no price, as a run's estimate. */
+export function callMicros(model: string, usage: Usage): number {
+  return callCost(model, usage) ?? 0
 }
 
 /** The estimate after one more stream line of a call: a repeated id replaces its earlier cost. */

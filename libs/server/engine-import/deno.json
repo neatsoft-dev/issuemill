@@ -1,0 +1,6 @@
+{
+  "tasks": {
+    "check": "deno check *.ts testing/*.ts",
+    "test": "deno test"
+  }
+}

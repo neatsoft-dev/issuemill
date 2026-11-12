@@ -1,11 +1,15 @@
 /**
  * Runs every dashboard view on the old engine's SQLite file and on the mirror's Postgres, and
- * reports the rows that differ (docs/engine-mirror.md, "Compare the views").
+ * reports the rows that differ (docs/engine-mirror.md, "Compare the views"). Compares the
+ * transcript tables row by row too (docs/engine-import.md, "Check parity").
  *
  * @module
  */
 import type postgres from "postgres"
 import type { SqliteDriver } from "@spy4x/server/db/sqlite"
+import { ColumnKind } from "./columns.ts"
+import { readSnapshot } from "./read-snapshot.ts"
+import { type TableSpec, TRANSCRIPT_TABLES } from "./tables.ts"
 
 /** Every view the dashboard reads, in the order the report lists them. */
 export const ENGINE_VIEWS: readonly string[] = [
@@ -49,6 +53,7 @@ export type ViewRow = Record<string, string | number | null>
 
 /** One view's line of the report. */
 export interface ViewReport {
+  /** The view, or the Postgres table when tables are compared. */
   view: string
   /** Rows in SQLite and in Postgres. */
   sqlite: number
@@ -173,6 +178,54 @@ export async function compareViews(
       } finally {
         await source.exec(`ROLLBACK`)
       }
+    })
+    const differs = output.some((report) => report.onlySqlite.length || report.onlyPostgres.length)
+    return { success: !differs, output }
+  } catch (error) {
+    return {
+      success: false,
+      output: [],
+      error: error instanceof Error ? error.message : String(error),
+    }
+  }
+}
+
+/** The kind a table column is compared as. */
+function kindOf(kind: ColumnKind): Kind {
+  if (kind === ColumnKind.Timestamp) return `time`
+  const numbers = [ColumnKind.Int4, ColumnKind.Int8, ColumnKind.Float8, ColumnKind.Micros]
+  return numbers.includes(kind) ? `number` : `text`
+}
+
+/**
+ * Reads every table in `tables` from SQLite, mapped as the mirror maps it, and from its Postgres
+ * table, and reports each table's differing rows under the Postgres table's name. For the
+ * transcript tables, whose columns hold no JSONB: it checks that the transcript import stored what
+ * the old engine's import stored. Both sides are read inside one snapshot each.
+ */
+export async function compareTables(
+  source: SqliteDriver,
+  sql: postgres.Sql,
+  tables: readonly TableSpec[] = TRANSCRIPT_TABLES,
+): Promise<CompareResult> {
+  try {
+    const snapshot = await readSnapshot(source, tables)
+    const output = await sql.begin(`isolation level repeatable read read only`, async (tx) => {
+      const reports: ViewReport[] = []
+      for (const { spec, rows } of snapshot) {
+        const kinds = new Map(spec.columns.map((column) => [column.name, kindOf(column.kind)]))
+        const names = spec.columns.map((column) => `"${column.name}"`).join(`, `)
+        const target = await tx.unsafe(`SELECT ${names} FROM "${spec.target}"`)
+        const theirs = target.map((row) => shared(row, kinds))
+        const ours = rows.map((row) => shared(row, kinds))
+        reports.push({
+          view: spec.target,
+          sqlite: ours.length,
+          postgres: theirs.length,
+          ...diffRows(spec.target, ours, theirs),
+        })
+      }
+      return reports
     })
     const differs = output.some((report) => report.onlySqlite.length || report.onlyPostgres.length)
     return { success: !differs, output }

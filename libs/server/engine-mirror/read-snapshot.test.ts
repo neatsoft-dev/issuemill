@@ -1,7 +1,7 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { EngineRowError, readSnapshot } from "./read-snapshot.ts"
-import { ENGINE_TABLES } from "./tables.ts"
+import { ENGINE_TABLES, OLD_ENGINE_TABLES } from "./tables.ts"
 import {
   createOldEngine,
   insertRow,
@@ -12,12 +12,12 @@ import {
 
 const byTable = (name: string) => ENGINE_TABLES.filter((spec) => spec.source === name)
 
-Deno.test("every mirrored table is read and mapped from a database of the old shape", async () => {
+Deno.test("every table of the old file is read and mapped from a database of the old shape", async () => {
   const db = createOldEngine()
   insertSample(db)
-  const snapshot = await readSnapshot(db, ENGINE_TABLES)
-  expect(snapshot.map(({ spec, rows }) => [spec.source, rows.length])).toEqual(
-    Object.entries(SAMPLE_ROWS).map(([table, rows]) => [table, rows.length]),
+  const snapshot = await readSnapshot(db, OLD_ENGINE_TABLES)
+  expect(Object.fromEntries(snapshot.map(({ spec, rows }) => [spec.source, rows.length]))).toEqual(
+    Object.fromEntries(Object.entries(SAMPLE_ROWS).map(([table, rows]) => [table, rows.length])),
   )
   const runs = snapshot.find(({ spec }) => spec.source === `runs`)!.rows
   expect(runs[0].budget_micros).toBe(19_990_000)

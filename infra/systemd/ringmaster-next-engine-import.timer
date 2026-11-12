@@ -1,0 +1,11 @@
+# Runs the transcript import every 10 minutes. Persistent=true runs a pass missed while the machine
+# was off as soon as it is back.
+[Unit]
+Description=Ringmaster (next): import Claude Code transcripts every 10 minutes
+
+[Timer]
+OnCalendar=*:0/10
+Persistent=true
+
+[Install]
+WantedBy=timers.target

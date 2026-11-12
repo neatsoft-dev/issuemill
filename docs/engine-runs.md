@@ -97,7 +97,8 @@ Each run's folder is `<ENGINE_RUNS_DIR>/<id>` (mode 700): `prompt.md`, `events.j
 `stderr.log` (all 600), and `stop` while a graceful stop is pending.
 
 In Postgres it owns the tables `runs` and `run_events` (`2026_12_16_0006_engine_runs.sql`), and
-never the `engine_*` tables, which the [mirror](engine-mirror.md) keeps equal to the old engine.
+never the `engine_*` tables, which the [mirror](engine-mirror.md) and the
+[transcript import](engine-import.md) fill.
 
 ## Apart from the old instance
 

@@ -6,8 +6,13 @@ import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { MIRROR_LOCK, mirrorEngine, type TableReport } from "@server/engine-mirror/mirror.ts"
-import { ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
-import { compareViews, ENGINE_TIME_ZONE, ENGINE_VIEWS } from "@server/engine-mirror/compare.ts"
+import { OLD_ENGINE_TABLES, TRANSCRIPT_TABLES } from "@server/engine-mirror/tables.ts"
+import {
+  compareTables,
+  compareViews,
+  ENGINE_TIME_ZONE,
+  ENGINE_VIEWS,
+} from "@server/engine-mirror/compare.ts"
 import {
   createOldEngine,
   insertRow,
@@ -51,9 +56,12 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
   }
 }
 
-/** Runs a pass that must succeed and answers its report by table. */
+/**
+ * Runs a pass over every table of the old file, the transcript tables included, so the fixtures
+ * also prove the mapping the transcript import reuses. It must succeed; answers its report by table.
+ */
 async function pass(db: DatabaseSync, sql: postgres.Sql): Promise<Record<string, TableReport>> {
-  const result = await mirrorEngine(db, sql)
+  const result = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
   if (!result.success) throw new Error(`the pass failed: ${result.error}`)
   return Object.fromEntries(result.output.map((line) => [line.table, line]))
 }
@@ -61,7 +69,7 @@ async function pass(db: DatabaseSync, sql: postgres.Sql): Promise<Record<string,
 /** Every engine table's rows with each row's `xmin`, the transaction that last wrote it. */
 async function contents(sql: postgres.Sql): Promise<Record<string, unknown[]>> {
   const all: Record<string, unknown[]> = {}
-  for (const spec of ENGINE_TABLES) {
+  for (const spec of OLD_ENGINE_TABLES) {
     const order = spec.key.map((name) => `"${name}"`).join(`, `)
     all[spec.target] = await sql.unsafe(
       `SELECT xmin::text AS xmin, * FROM "${spec.target}" ORDER BY ${order}`,
@@ -219,7 +227,7 @@ Deno.test("a row that does not validate fails the pass and leaves Postgres as it
 
     db.exec(`UPDATE runs SET status = 'done'`)
     db.exec(`UPDATE lessons SET at = '2026-02-30T00:00:00.000Z'`)
-    const result = await mirrorEngine(db, sql)
+    const result = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
     expect(result.success).toBe(false)
     expect(result.error).toContain(`lessons row id="01a1cc63-6434-74be-9626-93239735c2a6"`)
     expect(await contents(sql)).toEqual(before)
@@ -243,7 +251,7 @@ Deno.test("a row Postgres refuses rolls back every table the pass had written", 
       return String.fromCharCode(97 + (seed % 26))
     }).join(``)
     db.prepare(`UPDATE asks SET question = ?`).run(question)
-    const result = await mirrorEngine(db, sql)
+    const result = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
     expect(result.success).toBe(false)
     expect(result.error).toContain(`index row`)
     expect(await contents(sql)).toEqual(before)
@@ -388,6 +396,51 @@ Deno.test("the comparison reports a row that differs, from both sides", async ()
     expect(slow.onlyPostgres.map((row) => row.sec)).toEqual([61.7])
     const untouched = result.output.find((line) => line.view === `v_stalls`)!
     expect(untouched.onlySqlite).toEqual([])
+    db.close()
+  })
+})
+
+Deno.test("the timer's pass leaves the transcript tables to the import and keeps import_since", async () => {
+  await withSchema(async (sql) => {
+    const db = createOldEngine()
+    insertSample(db)
+    insertRow(db, `meta`, { key: `import_since`, value: `2026-11-06T11:27:52.654Z` })
+    // A row only the import wrote: the old file does not have it.
+    await sql`INSERT INTO engine_messages (uuid, session_id, at, role)
+      VALUES ('imported', 's', '2026-11-12T00:00:00Z', 'user')`
+    const result = await mirrorEngine(db, sql)
+    expect(result.success).toBe(true)
+    const tables = result.output.map((line) => line.table)
+    for (const spec of TRANSCRIPT_TABLES) expect(tables).not.toContain(spec.source)
+    expect(tables).toContain(`pr_stats`)
+    const messages = await sql`SELECT uuid FROM engine_messages`
+    expect(messages.map((row) => row.uuid)).toEqual([`imported`])
+    const [since] = await sql`SELECT value FROM engine_meta WHERE key = 'import_since'`
+    expect(since.value).toBe(`2026-11-06T11:27:52.654Z`)
+    db.close()
+  })
+})
+
+Deno.test("the transcript tables compare equal after a copy, and a changed row shows on both sides", async () => {
+  await withSchema(async (sql) => {
+    const db = createOldEngine()
+    insertSample(db)
+    insertSample(db, VIEW_ROWS)
+    await pass(db, sql)
+    const same = await compareTables(db, sql)
+    expect(same.error).toBeUndefined()
+    expect(same.output.map((line) => line.view)).toEqual(
+      TRANSCRIPT_TABLES.map((spec) => spec.target),
+    )
+    for (const line of same.output) expect(line.postgres).toBe(line.sqlite)
+    expect(same.success).toBe(true)
+
+    await sql`UPDATE engine_tool_calls SET duration_ms = 61700 WHERE id = 'toolu_01ciwait'`
+    const differs = await compareTables(db, sql)
+    expect(differs.success).toBe(false)
+    const calls = differs.output.find((line) => line.view === `engine_tool_calls`)!
+    expect(calls.onlySqlite.map((row) => row.duration_ms)).toEqual([61650])
+    expect(calls.onlyPostgres.map((row) => row.duration_ms)).toEqual([61700])
     db.close()
   })
 })

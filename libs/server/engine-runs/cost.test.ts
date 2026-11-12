@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
-import { addCall, callMicros, type Estimate, RECENT_CALLS } from "./cost.ts"
+import { addCall, callCost, callMicros, type Estimate, RECENT_CALLS } from "./cost.ts"
 
 const empty: Estimate = { micros: 0, recent: [] }
 const opus = (id: string, output: number) => ({
@@ -46,4 +46,21 @@ Deno.test(`cache writes and a long Haiku prompt use their own rates`, () => {
   // Over 100K prompt tokens, Haiku 5.5's input costs $0.50 per million instead of $0.10.
   expect(callMicros(`claude-haiku-5-5`, { input_tokens: 200_000 })).toBe(100_000)
   expect(callMicros(`claude-haiku-5-5`, { input_tokens: 100_000 })).toBe(10_000)
+})
+
+Deno.test(`a call costs what the old engine stored, rounded after summing dollars`, () => {
+  // Summing micro-dollars first gives 154,410 for this call; the old engine stored 154,409.
+  expect(callCost(`claude-opus-5`, {
+    input_tokens: 25,
+    output_tokens: 1564,
+    cache_read_input_tokens: 181_754,
+    cache_creation: { ephemeral_5m_input_tokens: 2110, ephemeral_1h_input_tokens: 1112 },
+  })).toBe(154_409)
+  // Without the split, every cache write is a 5-minute one.
+  expect(callCost(`claude-opus-5-5`, { cache_creation_input_tokens: 1_000_000 })).toBe(5_000_000)
+})
+
+Deno.test(`an unknown model's call has no cost at all, not a zero one`, () => {
+  expect(callCost(`gpt-x`, { output_tokens: 1_000_000 })).toBe(null)
+  expect(callCost(`claude-opus-5-5`, {})).toBe(0)
 })

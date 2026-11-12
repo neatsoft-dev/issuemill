@@ -176,3 +176,13 @@ export function readableJson(text: string): string {
   const cleaned = JSON.stringify(readable(parsed))
   return cleaned === JSON.stringify(parsed) ? text : cleaned
 }
+
+/**
+ * A string as the mirror read it back from the old file: SQLite stored it as UTF-8, which turned
+ * half a surrogate pair into U+FFFD, and `node:sqlite` returns TEXT up to its first NUL. The
+ * transcript import stores its text this way, so its rows equal the ones the mirror copied.
+ */
+export function sqliteText(value: string): string {
+  const nul = value.indexOf(`\0`)
+  return (nul === -1 ? value : value.slice(0, nul)).toWellFormed()
+}

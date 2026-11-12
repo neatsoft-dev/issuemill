@@ -25,7 +25,7 @@ export interface WriteCounts {
 const quote = (name: string) => `"${name}"`
 
 /** `AS r("id" uuid, ...)`: how `jsonb_to_recordset` types the given columns. */
-function recordShape(spec: TableSpec, names: readonly string[]): string {
+export function recordShape(spec: TableSpec, names: readonly string[]): string {
   const types = names.map((name) => {
     const column = spec.columns.find((candidate) => candidate.name === name)!
     return `${quote(name)} ${RECORD_TYPES[column.kind]}`

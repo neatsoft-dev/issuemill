@@ -5,6 +5,7 @@ import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
+import { OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
 import { createOldEngine, insertRow, RUN_ID } from "@server/engine-mirror/testing/old-engine.ts"
 import { readEngineOverview } from "@server/engine-overview/read-overview.ts"
@@ -62,7 +63,8 @@ async function withSchema(
 async function mirrored(sql: postgres.Sql) {
   const db = createOldEngine()
   insertOverviewFixture(db)
-  const result = await mirrorEngine(db, sql)
+  // The transcript tables too, which the transcript import fills on the homelab.
+  const result = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
   if (!result.success) throw new Error(`the pass failed: ${result.error}`)
   return db
 }

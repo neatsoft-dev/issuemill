@@ -1,6 +1,7 @@
 /**
- * The hint that the mirror changed the `engine_*` tables (docs/engine-mirror.md, "Change
- * notifications"). It carries only how many rows changed: whoever hears it reads the tables again.
+ * The hint that the mirror or the transcript import changed the `engine_*` tables
+ * (docs/engine-mirror.md, "Change notifications"). It carries only how many rows changed:
+ * whoever hears it reads the tables again.
  *
  * @module
  */
@@ -17,12 +18,12 @@ export const engineChangeSchema = type({
   changed: `number.integer & number.safe >= 1`,
 })
 
-/** A mirror pass that inserted, updated or deleted `changed` rows in all. */
+/** A pass that inserted, updated or deleted `changed` rows in all. */
 export type EngineChange = typeof engineChangeSchema.infer
 
 /**
- * Announces `changed` rows on {@link ENGINE_CHANGE_CHANNEL} inside `tx`, so the hint goes out
- * when the pass commits and never when it rolls back. A pass that changed nothing sends nothing.
+ * Announces `changed` rows on {@link ENGINE_CHANGE_CHANNEL}. Inside a transaction the hint goes
+ * out when it commits and never when it rolls back. A pass that changed nothing sends nothing.
  */
 export async function announceEngineChange(
   tx: postgres.Sql | postgres.TransactionSql,

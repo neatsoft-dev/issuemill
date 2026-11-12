@@ -24,6 +24,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   deploying it again.
 - [Mirror the old engine's data](engine-mirror.md): what the mirror copies from the old SQLite
   file, how types map, running it once and checking parity.
+- [Import Claude Code transcripts](engine-import.md): how the transcript tables are read from
+  `~/.claude/projects`, what bad input is skipped, and checking parity with the old importer.
 - [Engine runs](engine-runs.md): starting, stopping and watching the new engine's runs in their
   own systemd units, recorded in Postgres.
 - [Engine queue](engine-queue.md): the new engine's queue and tick in shadow mode, recording

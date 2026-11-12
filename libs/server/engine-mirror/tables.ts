@@ -163,8 +163,28 @@ export const ENGINE_TABLES: readonly TableSpec[] = [
     { name: `key`, kind: K.Text },
     { name: `value`, kind: K.Text },
   ]),
-  // The transcript tables. Their ids are TEXT: a subagent's session is
-  // `<transcript session>:<agent id>`, and messages and tool calls carry the API's own ids.
+  // PR state from GitHub, read by the old engine's import (spy4x/ringmaster#180).
+  table(`pr_stats`, [`url`], [
+    { name: `url`, kind: K.Text },
+    { name: `repo`, kind: K.Text },
+    { name: `number`, kind: K.Int4 },
+    { name: `state`, kind: K.Text, nullable: true },
+    { name: `merged_at`, kind: K.Timestamp, nullable: true },
+    { name: `additions`, kind: K.Int4, nullable: true },
+    { name: `deletions`, kind: K.Int4, nullable: true },
+    { name: `checked_at`, kind: K.Timestamp },
+  ]),
+]
+
+/**
+ * The transcript tables. The transcript import (`libs/server/engine-import`, docs/engine-import.md)
+ * writes them from `~/.claude/projects`, so the mirror no longer copies them. Their columns stay
+ * here: the import maps its rows through them, so it stores what the mirror stored, and
+ * `engine:compare --tables` checks them against the old file.
+ */
+export const TRANSCRIPT_TABLES: readonly TableSpec[] = [
+  // Their ids are TEXT: a subagent's session is `<transcript session>:<agent id>`, and messages
+  // and tool calls carry the API's own ids.
   table(`sessions`, [`id`], [
     { name: `id`, kind: K.Text },
     { name: `transcript_session`, kind: K.Text },
@@ -220,16 +240,6 @@ export const ENGINE_TABLES: readonly TableSpec[] = [
     { name: `offset`, kind: K.Int8 },
     { name: `mtime_ms`, kind: K.Float8 },
   ]),
-  table(`pr_stats`, [`url`], [
-    { name: `url`, kind: K.Text },
-    { name: `repo`, kind: K.Text },
-    { name: `number`, kind: K.Int4 },
-    { name: `state`, kind: K.Text, nullable: true },
-    { name: `merged_at`, kind: K.Timestamp, nullable: true },
-    { name: `additions`, kind: K.Int4, nullable: true },
-    { name: `deletions`, kind: K.Int4, nullable: true },
-    { name: `checked_at`, kind: K.Timestamp },
-  ]),
   table(`session_prs`, [`session_id`, `url`], [
     { name: `session_id`, kind: K.Text },
     { name: `url`, kind: K.Text },
@@ -238,3 +248,6 @@ export const ENGINE_TABLES: readonly TableSpec[] = [
     { name: `at`, kind: K.Timestamp },
   ]),
 ]
+
+/** Every table of the old file, for the tests and checks that copy a whole fixture of it. */
+export const OLD_ENGINE_TABLES: readonly TableSpec[] = [...ENGINE_TABLES, ...TRANSCRIPT_TABLES]
