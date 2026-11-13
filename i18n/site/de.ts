@@ -30,7 +30,14 @@ export default {
   "SiteFrame.signIn": "Anmelden",
   "HomeHero.source": "Quellcode ansehen",
   "HomeDemo.title": "Demovideo",
-  "HomeDemo.soon": "Hier erscheint bald ein kurzes Video des Panels.",
+  "HomeDemo.label":
+    "Das Ringmaster-Panel, ein Video von {seconds} Sekunden mit Musik und ohne Sprache",
+  "HomeDemo.download": "Video herunterladen (MP4, {size})",
+  "HomeDemo.transcriptTitle": "Was das Video zeigt",
+  "HomeDemo.sound": "Unter dem Video läuft Musik. Gesprochen wird nicht.",
+  "HomeDemo.transcriptEnglish":
+    "Das Video und seine Untertitel sind auf Englisch, deshalb auch diese Beschreibung.",
+  "HomeDemo.sampleData": "Alle Projekte, Läufe und Zahlen im Video sind erfunden.",
   "HomeShots.title": "Ein Blick ins Panel",
   "HomeShots.lead":
     "Das sieht der Besitzer nach der Anmeldung – hier mit Beispielläufen aus fünf öffentlichen Projekten.",

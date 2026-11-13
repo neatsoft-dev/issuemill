@@ -48,7 +48,6 @@ apps/mpa/routes/catalog
 apps/mpa/routes/features
 apps/mpa/routes/index.tsx
 apps/mpa/routes/mvp.ts
-apps/mpa/routes/video-sitemap.xml.ts
 apps/mpa/rtl.test.ts
 apps/mpa/screenshots/README.md
 apps/mpa/screenshots/blog-og.html

@@ -7,103 +7,21 @@
  * routes, photographs each screen, encodes the pictures as WebP into `static/shots/`, and deletes
  * the operator again whether or not the run succeeded.
  */
+import { type Browser, type BrowserContext, chromium, type Page, request } from "playwright"
+import { gotoApp } from "../../../e2e/fixtures/app.ts"
 import {
-  type APIRequestContext,
-  type Browser,
-  type BrowserContext,
-  chromium,
-  type Page,
-  request,
-} from "playwright"
-import { gotoApp, signIn } from "../../../e2e/fixtures/app.ts"
-import { signUpWithCode } from "../../../e2e/fixtures/sign-up.ts"
+  cleanupShowcase,
+  REPORTED_ISSUE,
+  signInOperator,
+  stageShowcase,
+} from "../../../e2e/fixtures/showcase.ts"
 
 const APP = Deno.env.get("E2E_APP_URL") ?? `http://app.localhost`
 const MPA = new URL(`..`, import.meta.url).pathname
 const MASTERS = `${MPA}screenshots/.out/masters`
 const SHOTS = `${MPA}static/shots`
 
-const EMAIL = `operator@example.com`
-/** Made per run and never written anywhere. */
-const PASSWORD = `Sd-${crypto.getRandomValues(new Uint32Array(4)).join(``)}`
-const OPERATOR = 2
-const HEADERS = { origin: APP, "sec-fetch-site": `same-origin` }
-
 type StorageState = Awaited<ReturnType<BrowserContext[`storageState`]>>
-
-/** One lead run, as `POST /api/test/engine-run` takes it (apps/api/routes/dev.ts). */
-interface Run {
-  project: string
-  issue: string
-  title: string
-  status: string
-  costMicros: number
-  startedMinutesAgo: number
-  minutes: number
-  model?: string
-  activity?: string
-  summary?: string
-  prs?: string[]
-}
-
-/** The runs the screens show, newest first: the five public projects of the last week. */
-const RUNS: Run[] = [
-  {
-    project: `ringmaster`,
-    issue: `spy4x/ringmaster#164`,
-    title: `Product screenshots for the site`,
-    status: `running`,
-    costMicros: 2_140_000,
-    startedMinutesAgo: 18,
-    minutes: 0,
-    activity: `Encoding the dark dashboard shot at three widths.`,
-  },
-  {
-    // The run whose page is photographed: a finished one, with its report.
-    ...run(`financy`, 88, `Import bank statements from CSV`, `done`, 4.85, 140, 52),
-    summary:
-      `Added a CSV import on the Transactions page. It reads the date, amount and description ` +
-      `columns of the five banks in the issue, shows a preview, and skips rows already imported. ` +
-      `Tests cover each bank's sample file. The PR merged after one review round.`,
-    prs: [`https://github.com/spy4x/financy/pull/89`],
-  },
-  run(`seed`, 412, `Offline search across notes`, `done`, 3.2, 300, 41),
-  {
-    ...run(`ts-libs`, 97, `Retry with backoff in the HTTP client`, `done`, 0.95, 420, 18),
-    model: `sonnet`,
-  },
-  run(`preact-components`, 210, `Keyboard support for the date picker`, `timeout`, 6.4, 610, 90),
-  run(`financy`, 91, `Budgets per category`, `parked`, 2.75, 900, 35),
-  run(`seed`, 415, `Sign in with a passkey`, `done`, 5.1, 1500, 64),
-  run(`financy`, 93, `Recurring transactions`, `blocked`, 1.8, 2000, 22),
-  run(`ringmaster`, 160, `Lessons on the run page`, `done`, 3.95, 2900, 47),
-  run(`ts-libs`, 99, `Typed environment loader`, `done`, 1.1, 4300, 15),
-  run(`financy`, 95, `Split a transaction`, `done`, 3.6, 5200, 44),
-  run(`seed`, 418, `Export users as CSV in the admin panel`, `done`, 2.4, 5800, 33),
-  run(`preact-components`, 214, `Tooltips on the icon rail`, `done`, 0.8, 7000, 12),
-  run(`financy`, 97, `Currency rates at the transaction date`, `failed`, 2.9, 8600, 38),
-]
-
-/** A finished run of `spy4x/<project>#<number>`, costing `usd`. */
-function run(
-  project: string,
-  number: number,
-  title: string,
-  status: string,
-  usd: number,
-  startedMinutesAgo: number,
-  minutes: number,
-): Run {
-  return {
-    project,
-    issue: `spy4x/${project}#${number}`,
-    title,
-    status,
-    costMicros: Math.round(usd * 1_000_000),
-    startedMinutesAgo,
-    minutes,
-  }
-}
 
 /**
  * The screens, each opened at `path`, scrolled so `top` sits at the top when given, and
@@ -135,40 +53,6 @@ const STEADY_CSS = `*, *::before, *::after { caret-color: transparent !important
 
 const failures: string[] = []
 
-/** Throws with the response body unless the response is a 2xx. */
-async function expectOk(
-  what: string,
-  response: { ok(): boolean; status(): number; text(): Promise<string> },
-): Promise<void> {
-  if (!response.ok()) throw new Error(`${what}: ${response.status()} ${await response.text()}`)
-}
-
-/** Signs the operator up, makes them an operator and adds the runs; answers the reported run's id. */
-async function seed(api: APIRequestContext): Promise<string> {
-  await expectOk(
-    `sign-up`,
-    await signUpWithCode(api, `${APP}/api/auth/password/sign-up`, {
-      headers: HEADERS,
-      data: { email: EMAIL, password: PASSWORD },
-    }),
-  )
-  await expectOk(`sign-out`, await api.post(`${APP}/api/auth/sign-out`, { headers: HEADERS }))
-  await expectOk(
-    `set-role`,
-    await api.post(`${APP}/api/test/set-role`, { data: { login: EMAIL, role: OPERATOR } }),
-  )
-  let reportedId = ``
-  // Oldest first, as the mirror would add them.
-  for (const [i, run] of [...RUNS].reverse().entries()) {
-    const response = await api.post(`${APP}/api/test/engine-run`, {
-      data: { name: `lead-${i + 1}`, ...run },
-    })
-    await expectOk(`run ${run.issue}`, response)
-    if (run.summary) reportedId = (await response.json() as { id: string }).id
-  }
-  return reportedId
-}
-
 /** A page in `theme`, signed in when `session` is given, its clock fixed at `now`. */
 async function openPage(
   browser: Browser,
@@ -199,7 +83,7 @@ async function signInOnce(browser: Browser, now: Date): Promise<StorageState> {
   const page = await openPage(browser, `light`, now)
   try {
     page.setDefaultTimeout(120_000)
-    await signIn(page, EMAIL, PASSWORD)
+    await signInOperator(page)
     return await page.context().storageState()
   } finally {
     await page.context().close()
@@ -272,14 +156,11 @@ async function main(): Promise<void> {
   for (const dir of [MASTERS, SHOTS]) await Deno.mkdir(dir, { recursive: true })
   const api = await request.newContext({ baseURL: APP })
   const browser = await chromium.launch()
-  const cleanup = async () => {
-    const response = await api.post(`${APP}/api/test/cleanup-user`, { data: { login: EMAIL } })
-    await expectOk(`cleanup`, response)
-  }
+  const cleanup = () => cleanupShowcase(api, APP)
   try {
     await cleanup()
     try {
-      const runId = await seed(api)
+      const runId = (await stageShowcase(api, APP)).get(REPORTED_ISSUE)!
       const now = new Date()
       const session = await signInOnce(browser, now)
       for (const theme of [`light`, `dark`] as const) {

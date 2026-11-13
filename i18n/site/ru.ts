@@ -30,7 +30,13 @@ export default {
   "SiteFrame.signIn": "Войти",
   "HomeHero.source": "Посмотреть исходный код",
   "HomeDemo.title": "Демо-видео",
-  "HomeDemo.soon": "Скоро здесь появится короткое видео панели.",
+  "HomeDemo.label": "Панель Ringmaster: видео на {seconds} секунд, с музыкой и без голоса",
+  "HomeDemo.download": "Скачать видео (MP4, {size})",
+  "HomeDemo.transcriptTitle": "Что показано в видео",
+  "HomeDemo.sound": "В видео звучит музыка. Голоса нет.",
+  "HomeDemo.transcriptEnglish":
+    "Видео и субтитры на английском, поэтому и это описание на английском.",
+  "HomeDemo.sampleData": "Все проекты, запуски и цифры в видео выдуманы.",
   "HomeShots.title": "Как выглядит панель",
   "HomeShots.lead":
     "То, что владелец видит после входа, — здесь с примерами запусков по пяти открытым проектам.",

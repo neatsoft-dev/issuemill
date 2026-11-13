@@ -19,7 +19,7 @@ Ringmaster's own.
 
 Ringmaster is a realtime panel over headless Claude Code runs: every run, live, in one place, so
 the owner never has to read a terminal to know what his agents are doing. The public website has
-one job: say in five seconds what Ringmaster is, show it (the demo video, once it is recorded),
+one job: say in five seconds what Ringmaster is, show it (the demo video and the screenshots),
 and offer the way to sign in and the source. It is free software under the AGPL-3.0.
 
 ## Voice

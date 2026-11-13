@@ -8,8 +8,6 @@ test("a visitor without JavaScript reads what Ringmaster is and follows Sign in 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
     "Every headless Claude Code run, live in one panel",
   )
-  await expect(page.locator("[data-e2e=home-demo-slot]")).toBeVisible()
-
   await page.locator("[data-e2e=home-sign-in]").click()
   await expect(page).toHaveURL(/\/sign-in$/)
 })
@@ -25,6 +23,42 @@ test("a visitor without JavaScript goes from the home page to pricing and reads 
   )
   await expect(page.locator("main").getByText("Not open yet", { exact: true })).toHaveCount(2)
   await expect(page.locator("main a[href*='sign-up'], main a[href*='/docs/deploy']")).toHaveCount(0)
+})
+
+test("a visitor without JavaScript sees the demo video's poster, a player with both files and its name, and opens its transcript", async ({ page }) => {
+  await page.goto("/")
+  const video = page.locator("[data-e2e=home-demo-video]")
+
+  await expect(video).toBeVisible()
+  await expect(video).toHaveAttribute("aria-label", /^Ringmaster's panel, a video of \d+ seconds/)
+  await expect(video).toHaveAttribute("preload", "none")
+  await expect(video.locator("source")).toHaveCount(2)
+  const poster = await video.getAttribute("poster")
+  const image = await page.request.get(poster!)
+  expect(image.headers()["content-type"]).toBe("image/webp")
+  expect((await image.body()).byteLength).toBeGreaterThan(10_000)
+  for (const source of await video.locator("source").all()) {
+    const file = await page.request.get((await source.getAttribute("src"))!, {
+      headers: { range: "bytes=0-99" },
+    })
+    expect(file.status()).toBe(206)
+  }
+  // Nothing played or loaded the clip before a press.
+  expect(await video.evaluate((v: HTMLVideoElement) => v.paused && v.readyState === 0)).toBe(true)
+
+  const transcript = page.locator("[data-e2e=home-demo-transcript]")
+  await expect(transcript.locator("ol li").first()).toBeHidden()
+  await transcript.getByText("What the video shows").click()
+  await expect(transcript.locator("ol li").first()).toBeVisible()
+})
+
+test("robots.txt points crawlers at the sitemaps, and the video sitemap lists the home page's video", async ({ request, baseURL }) => {
+  const origin = new URL(baseURL!).origin
+  const robots = await request.get("/robots.txt")
+  expect(await robots.text()).toContain(`Sitemap: ${origin}/video-sitemap.xml`)
+  const videos = await (await request.get("/video-sitemap.xml")).text()
+  expect(videos).toContain(`<url><loc>${origin}/</loc><video:video>`)
+  expect(videos).toContain(`<video:content_loc>${origin}/video/demo.mp4</video:content_loc>`)
 })
 
 test("robots.txt points crawlers at a sitemap that lists the home page and pricing", async ({ request, baseURL }) => {
@@ -44,6 +78,10 @@ test("the home page fits a 375 px phone without sideways scrolling", async ({ pa
 
   const pageWidth = await page.evaluate(() => document.documentElement.scrollWidth)
   expect(pageWidth).toBeLessThanOrEqual(375)
+
+  // The transcript's toggle is a touch target too.
+  const toggle = await page.locator("[data-e2e=home-demo-transcript] summary").boundingBox()
+  expect(toggle!.height).toBeGreaterThanOrEqual(44)
 })
 
 test("on a 390 px phone the header has no menu and every control in it is at least 44 px", async ({ page }) => {
@@ -74,12 +112,11 @@ test("on a 390 px phone the header has no menu and every control in it is at lea
   }
 })
 
-test("on a 1440 × 900 screen the hero and the demo video's place leave the next band's heading in view", async ({ page }) => {
+test("on a 1440 × 900 screen the hero and the top of the demo video stay in view", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto("/")
 
-  await expect(page.locator("[data-e2e=home-demo-slot]")).toBeInViewport()
-  await expect(page.locator("#shots-title")).toBeInViewport({ ratio: 1 })
+  await expect(page.locator("[data-e2e=home-demo-video]")).toBeInViewport()
 })
 
 test("a phone visitor without JavaScript sees the dashboard, a project and a run, each within the screen", async ({ page }) => {

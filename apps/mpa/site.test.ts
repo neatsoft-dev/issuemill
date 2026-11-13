@@ -22,6 +22,9 @@ import { handler as subscribe } from "./routes/[[lang]]/subscribe/index.ts"
 import { handler as robots } from "./routes/robots.txt.ts"
 import { handler as theme } from "./routes/theme.js.ts"
 import { handler as sitemap } from "./routes/sitemap.xml.ts"
+import { handler as videoSitemap } from "./routes/video-sitemap.xml.ts"
+import { handler as video } from "./routes/video/[file].ts"
+import { DEMO_VIDEO } from "./demo-video.ts"
 import { pageMiddleware } from "./middleware.ts"
 import { REPOSITORY_URL, SITE_NAME } from "./site.tsx"
 import { HIRE_PAGE_URL } from "./hire.ts"
@@ -63,6 +66,8 @@ function siteWith(siteConfig: MpaConfig = config, newsletter = false, blog = fal
     .get("/robots.txt", robots.GET!)
     .get("/theme.js", theme.GET!)
     .get("/sitemap.xml", sitemap.GET!)
+    .get("/video-sitemap.xml", videoSitemap.GET!)
+    .get("/video/:file", video.GET!)
     .route("/", { component: view(Home) })
     .route("/pricing", { component: view(Pricing) })
     .route("/:lang/pricing", { component: view(Pricing) })
@@ -156,15 +161,96 @@ describe("the public website", () => {
     expect(html.match(/<title>/g)).toHaveLength(1)
   })
 
-  it("keeps a marked place for the demo video, named once, and plays no video until one is recorded", async () => {
+  it("plays the demo video from its poster only on a press, at a fixed size, named by its length and described by its transcript", async () => {
     const { html } = await page("/")
+    const video = element(html, "video")!
+    const open = video.match(/<video\b[^>]*>/)![0]
 
     expect(html).toContain(`data-e2e="home-demo-slot"`)
-    expect(html).toContain("A short video of the panel will be here soon.")
-    expect(html).not.toContain("<video")
+    expect(html.match(/<video\b/g)).toHaveLength(1)
+    expect(open).toContain(`preload="none"`)
+    expect(open).not.toContain(`autoplay`)
+    expect(open).toContain(`controls`)
+    expect(open).toContain(`poster="${DEMO_VIDEO.poster}"`)
+    expect(open).toContain(`width="1280" height="800"`)
+    expect(open).toContain(
+      `aria-label="Ringmaster's panel, a video of ${DEMO_VIDEO.seconds} seconds with music and no speech"`,
+    )
+    expect(open).toContain(`aria-describedby="demo-transcript"`)
+    expect(video).toContain(
+      `<source src="${DEMO_VIDEO.webm}?__v=dev" type="video/webm; codecs=&quot;vp9, opus&quot;"`,
+    )
+    expect(video).toContain(`<source src="${DEMO_VIDEO.mp4}?__v=dev" type="video/mp4"`)
+    expect(hrefOf(linkNamed(video, `Download the video (MP4, ${DEMO_VIDEO.mp4Size})`))).toBe(
+      DEMO_VIDEO.mp4,
+    )
+    const start = html.indexOf(`id="demo-transcript"`)
+    const transcript = html.slice(start, html.indexOf(`</details>`, start))
+    expect(DEMO_VIDEO.transcript.length).toBeGreaterThan(3)
+    for (const line of DEMO_VIDEO.transcript) {
+      expect(transcript).toContain(line.replaceAll(`"`, `&quot;`))
+    }
+    expect(transcript).toContain("Music plays under the video. There is no speech.")
     // The band's heading is its one name: no caption repeats it to a screen reader.
     expect(html.match(/Demo video/g)).toHaveLength(1)
     expect(html).toContain(`<h2 id="demo-title"`)
+  })
+
+  it("says on every other language's home page that the video and its transcript are in English", async () => {
+    expect((await page("/")).html).not.toContain(
+      siteTranslator(`en`).t(`HomeDemo.transcriptEnglish`),
+    )
+    const { html } = await page(localePath(`de`, "/"))
+    expect(html).toContain(siteTranslator(`de`).t(`HomeDemo.transcriptEnglish`))
+    expect(html).toMatch(/<ol lang="en" dir="ltr"/)
+  })
+
+  it("describes the demo video in the home page's structured data, with its files, length and transcript", async () => {
+    const { html } = await page("/")
+    const video = jsonLdGraph(html).find((entity) => entity["@type"] === "VideoObject")
+
+    expect(video).toMatchObject({
+      "@id": `${site}/#video`,
+      name: siteTranslator(`en`).t(`HomeHero.title`),
+      thumbnailUrl: `${site}${DEMO_VIDEO.poster}`,
+      contentUrl: `${site}${DEMO_VIDEO.mp4}`,
+      uploadDate: DEMO_VIDEO.uploadDate,
+      duration: `PT${DEMO_VIDEO.seconds}S`,
+      transcript: DEMO_VIDEO.transcript.join(` `),
+    })
+  })
+
+  it("lists the demo video on the home page in the video sitemap, with its poster, file and length", async () => {
+    const response = await handler(new Request(`${site}/video-sitemap.xml`), info)
+    const xml = await response.text()
+
+    expect(response.headers.get("content-type")).toBe("application/xml; charset=utf-8")
+    expect(xml).toContain(`<url><loc>${site}/</loc><video:video>`)
+    expect(xml).toContain(`<video:thumbnail_loc>${site}${DEMO_VIDEO.poster}</video:thumbnail_loc>`)
+    expect(xml).toContain(`<video:content_loc>${site}${DEMO_VIDEO.mp4}</video:content_loc>`)
+    expect(xml).toContain(
+      `<video:title>Every headless Claude Code run, live in one panel</video:title>`,
+    )
+    expect(xml).toContain(`<video:duration>${DEMO_VIDEO.seconds}</video:duration>`)
+    expect(xml).toContain(
+      `<video:publication_date>${DEMO_VIDEO.uploadDate}</video:publication_date>`,
+    )
+  })
+
+  it("serves the demo video's files and poster from media/demo, the poster as WebP, and nothing else there", async () => {
+    for (const path of [DEMO_VIDEO.webm, DEMO_VIDEO.mp4, DEMO_VIDEO.poster]) {
+      const response = await handler(new Request(`${site}${path}`), info)
+      await response.body?.cancel()
+      expect({ path, status: response.status }).toEqual({ path, status: 200 })
+    }
+    const poster = await handler(new Request(`${site}${DEMO_VIDEO.poster}`), info)
+    await poster.body?.cancel()
+    expect(poster.headers.get("content-type")).toBe("image/webp")
+    for (const name of [`music.opus`, `captions.vtt`, `poster-640.webp`]) {
+      const response = await handler(new Request(`${site}/video/${name}`), info)
+      await response.body?.cancel()
+      expect({ name, status: response.status }).toEqual({ name, status: 404 })
+    }
   })
 
   it("shows the dashboard, a project and a run after the demo, each described and in the page's theme", async () => {
@@ -377,7 +463,7 @@ describe("the public website", () => {
     expect(await response.text()).toContain("prefers-color-scheme")
   })
 
-  it("names each AI search bot in robots.txt with the same rules as every other crawler, and the sitemap", async () => {
+  it("names each AI search bot in robots.txt with the same rules as every other crawler, and both sitemaps", async () => {
     const response = await handler(new Request(`${site}/robots.txt`), info)
     const text = await response.text()
 
@@ -388,7 +474,7 @@ describe("the public website", () => {
       expect(text, agent).toContain(`User-agent: ${agent}\n${rules}`)
     }
     expect(text).not.toMatch(/Disallow: \/\n/)
-    expect(text).toContain(`Sitemap: ${site}/sitemap.xml`)
+    expect(text).toContain(`Sitemap: ${site}/sitemap.xml\nSitemap: ${site}/video-sitemap.xml\n`)
   })
 
   it("lists the home page, the features and their pages in the sitemap once per language, and the newsletter page only while subscriptions are on", async () => {
@@ -632,7 +718,6 @@ describe("the public website", () => {
     expect(xml).toContain(`<title>${SITE_NAME} changelog</title>`)
     expect(xml).toContain(`<link>${site}/changelog</link>`)
     expect(robots).toContain(`# Changelog feed: ${site}/changelog.xml`)
-    expect(robots).not.toContain("video-sitemap")
   })
 
   it("takes each page's title and description in the page list from the page's own head", async () => {

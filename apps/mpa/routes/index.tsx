@@ -4,13 +4,15 @@ import { IconGitHub } from "@spy4x/preact-icons"
 import { Button } from "@spy4x/preact-ui/button"
 import { WindowFrame } from "@spy4x/preact-ui/window-frame"
 import type { Translator } from "@spy4x/platform/universal/i18n"
+import type { Language } from "@domain/identity"
 import { siteEnglishText } from "@ui/site-text.ts"
 import { Band } from "../components/band.tsx"
 import { Shot } from "../components/shot.tsx"
 import { ShotViewer } from "../components/shot-viewer.tsx"
 import { TeamHandoff } from "../components/team-handoff.tsx"
 import { organizationId, organizationJsonLd } from "../contact-links.ts"
-import { SITE_LANGUAGES } from "../languages.ts"
+import { DEMO_VIDEO, DEMO_VIDEO_DURATION } from "../demo-video.ts"
+import { DEFAULT_LANGUAGE, SITE_LANGUAGES } from "../languages.ts"
 import {
   REPOSITORY_URL,
   SITE_NAME,
@@ -35,12 +37,13 @@ export const HOME_UPDATED = `2026-11-13`
 export const HOME_HEAD = homeHead(siteEnglishText())
 
 /**
- * The page's structured data: the site, the software, and the organization with its contact links
- * once there are any.
+ * The page's structured data: the site, the software, the demo video with its transcript, and the
+ * organization with its contact links once there are any.
  */
 function homeJsonLd(
   t: Translator<string>,
   origin: string,
+  language: Language,
   contactLinks: readonly PublicContactLink[],
 ): unknown[] {
   const organization = organizationJsonLd(origin, contactLinks)
@@ -55,8 +58,32 @@ function homeJsonLd(
       about: { "@id": softwareId(origin) },
     },
     softwareJsonLd(origin, t.t(`Home.description`)),
+    demoVideoJsonLd(t, origin, language),
     ...(organization ? [organization] : []),
   ]
+}
+
+/** The demo video as a `VideoObject`, named by the home page's headline. */
+export function demoVideoJsonLd(
+  t: Translator<string>,
+  origin: string,
+  language: Language,
+): unknown {
+  return {
+    "@type": `VideoObject`,
+    "@id": `${origin}/#video`,
+    name: t.t(`HomeHero.title`),
+    description: t.t(`HomeHero.lead`),
+    inLanguage: language,
+    thumbnailUrl: `${origin}${DEMO_VIDEO.poster}`,
+    contentUrl: `${origin}${DEMO_VIDEO.mp4}`,
+    uploadDate: DEMO_VIDEO.uploadDate,
+    duration: DEMO_VIDEO_DURATION,
+    width: DEMO_VIDEO.width,
+    height: DEMO_VIDEO.height,
+    transcript: DEMO_VIDEO.transcript.join(` `),
+    about: { "@id": softwareId(origin) },
+  }
 }
 
 function Hero({ signIn }: { signIn: string }): JSX.Element {
@@ -88,28 +115,50 @@ function Hero({ signIn }: { signIn: string }): JSX.Element {
 }
 
 /**
- * The demo video's place. There is no video yet, so a small frame says so in words instead of a
- * video-sized box that pretends to play and fills the first screen. The band's visible heading is
- * its one name. When the video is recorded (the `demo-video` skill), it replaces the placeholder
- * inside the frame, at the video's own aspect ratio.
+ * The demo video in a plain frame: the native player only, so the page loads no script for it. It
+ * loads nothing but the poster before a click, never starts by itself and works without
+ * JavaScript. Its size is fixed, so nothing moves when the poster arrives. The captions are burned
+ * into the picture; the transcript under it is the video's text for a reader who cannot watch it.
  */
 function DemoSlot(): JSX.Element {
-  const { t } = useSite()
+  const { t, language } = useSite()
   return (
     <Band id="demo" labelledBy="demo-title" width="3xl" class="pt-0 lg:pt-0">
-      <div class="flex flex-col gap-3">
+      <div class="flex flex-col gap-3" data-e2e="home-demo-slot">
         <h2 id="demo-title" class="text-center text-sm font-medium text-muted">
           {t.t(`HomeDemo.title`)}
         </h2>
         <WindowFrame variant="plain">
-          {/* The demo video goes here. */}
-          <div
-            class="flex items-center justify-center bg-surface px-6 py-12 text-center text-muted"
-            data-e2e="home-demo-slot"
+          <video
+            controls
+            preload="none"
+            playsInline
+            poster={DEMO_VIDEO.poster}
+            width={DEMO_VIDEO.width}
+            height={DEMO_VIDEO.height}
+            class="block h-auto w-full bg-canvas focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-400"
+            aria-label={t.t(`HomeDemo.label`, { seconds: DEMO_VIDEO.seconds })}
+            aria-describedby="demo-transcript"
+            data-e2e="home-demo-video"
           >
-            <p class="text-pretty">{t.t(`HomeDemo.soon`)}</p>
-          </div>
+            <source src={DEMO_VIDEO.webm} type={`video/webm; codecs="vp9, opus"`} />
+            <source src={DEMO_VIDEO.mp4} type="video/mp4" />
+            <a href={DEMO_VIDEO.mp4}>{t.t(`HomeDemo.download`, { size: DEMO_VIDEO.mp4Size })}</a>
+          </video>
         </WindowFrame>
+        <details class="text-sm text-muted" data-e2e="home-demo-transcript">
+          <summary class="mx-auto w-fit cursor-pointer rounded-sm py-3 sm:py-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400">
+            {t.t(`HomeDemo.transcriptTitle`)}
+          </summary>
+          <div id="demo-transcript" class="flex flex-col gap-3 pt-2">
+            <p>{t.t(`HomeDemo.sound`)}</p>
+            {language === DEFAULT_LANGUAGE ? null : <p>{t.t(`HomeDemo.transcriptEnglish`)}</p>}
+            <ol lang="en" dir="ltr" class="flex list-decimal flex-col gap-2 ps-6 text-foreground">
+              {DEMO_VIDEO.transcript.map((line) => <li key={line} class="text-pretty">{line}</li>)}
+            </ol>
+            <p>{t.t(`HomeDemo.sampleData`)}</p>
+          </div>
+        </details>
       </div>
     </Band>
   )
@@ -165,7 +214,7 @@ export default define.page(function Home({ state }) {
   const { t } = useSite()
   const head: SitePageHead = {
     ...homeHead(t),
-    jsonLd: homeJsonLd(t, state.webAppOrigin, state.contactLinks ?? []),
+    jsonLd: homeJsonLd(t, state.webAppOrigin, state.language, state.contactLinks ?? []),
   }
   return (
     <SiteFrame state={state} path="/" head={head}>

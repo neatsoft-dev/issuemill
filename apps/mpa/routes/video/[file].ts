@@ -17,15 +17,15 @@ async function folder(paths: readonly string[], name: string): Promise<URL> {
 }
 
 /**
- * `media/demo/` at the repository root: Seed's demo video. No Ringmaster page plays it; it stays for
- * the byte-range check in `tests/runtimes/` until Ringmaster has its own demo. Its one copy stays
- * there (`.dockerignore` lets in only its two files).
+ * `media/demo/` at the repository root: Ringmaster's demo video, which the home page plays, and
+ * its poster (`demo-video.ts`). Their one copy stays there (`.dockerignore` lets in only these
+ * three files).
  */
 const DEMO = await folder([`../../../../media/demo/`, `../../../../../media/demo/`], `media/demo/`)
 
 /** The files this route serves, by name, and their folder; any other name is a 404. */
 export const VIDEO_FILES: Readonly<Record<string, URL>> = Object.fromEntries([
-  ...[`demo.webm`, `demo.mp4`].map((name) => [name, DEMO]),
+  ...[`demo.webm`, `demo.mp4`, `poster.webp`].map((name) => [name, DEMO]),
 ])
 
 /**
@@ -35,7 +35,7 @@ export const VIDEO_FILES: Readonly<Record<string, URL>> = Object.fromEntries([
 const CACHE_CONTROL = `public, max-age=604800, must-revalidate`
 
 /**
- * The website's videos. The server's static files (`@spy4x/preact-server`) ignore `Range`, and
+ * The website's videos and the demo's poster. The server's static files (`@spy4x/preact-server`) ignore `Range`, and
  * Safari plays a video only from a server that answers byte ranges with 206; `serveFile` does, with
  * `ETag` and `If-None-Match`.
  */

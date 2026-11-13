@@ -31,7 +31,14 @@ export default {
   "SiteFrame.signIn": "Entrar",
   "HomeHero.source": "Ver o código-fonte",
   "HomeDemo.title": "Vídeo de demonstração",
-  "HomeDemo.soon": "Em breve, um vídeo curto do painel aparecerá aqui.",
+  "HomeDemo.label":
+    "O painel do Ringmaster, um vídeo de {seconds} segundos com música e sem narração",
+  "HomeDemo.download": "Baixar o vídeo (MP4, {size})",
+  "HomeDemo.transcriptTitle": "O que o vídeo mostra",
+  "HomeDemo.sound": "O vídeo tem música de fundo. Não há narração.",
+  "HomeDemo.transcriptEnglish":
+    "O vídeo e as legendas estão em inglês, por isso esta descrição também.",
+  "HomeDemo.sampleData": "Todos os projetos, execuções e números do vídeo são fictícios.",
   "HomeShots.title": "Por dentro do painel",
   "HomeShots.lead":
     "O que o dono vê depois de entrar, aqui com execuções de exemplo em cinco projetos públicos.",

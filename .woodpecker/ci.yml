@@ -76,6 +76,7 @@ variables:
         - docs/security-headers.md
         - media/demo/demo.webm
         - media/demo/demo.mp4
+        - media/demo/poster.webp
         - libs/**
         - i18n/**
         - infra/**

@@ -74,7 +74,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | **Other**                    |                                                                                                 |
 | `i18n:stamp`                 | Records which English each translation was made from ([i18n](../i18n/TRANSLATING.md))           |
 | `video:admin`                | Records the website's admin panel video from a local stack                                      |
-| `demo-video`                 | Records the README's demo video into `media/demo`                                               |
+| `demo-video`                 | Records the website's demo video into `media/demo`                                              |
 | `deps:check`, `deps:update`  | Lists outdated dependencies, or updates them one by one                                         |
 | `update:ubuntu`              | Upgrades the packages of an Ubuntu server, with `sudo`                                          |
 

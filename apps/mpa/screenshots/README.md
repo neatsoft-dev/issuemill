@@ -33,6 +33,9 @@ exits 1; the others are still written.
 
 ### What it does
 
+The operator and the runs come from `e2e/fixtures/showcase.ts`, which the demo video
+(`media/demo/recipe/`) stages too.
+
 - Signs up one operator, `operator@example.com`, with a sign-up code and a password made per run,
   and makes them the operator (role 2). It deletes the account first and again at the end, even when
   the run fails, through the development route `/api/test/cleanup-user`.

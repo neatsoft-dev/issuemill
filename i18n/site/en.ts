@@ -28,7 +28,13 @@ export default {
   "SiteFrame.signIn": "Sign in",
   "HomeHero.source": "View the source",
   "HomeDemo.title": "Demo video",
-  "HomeDemo.soon": "A short video of the panel will be here soon.",
+  "HomeDemo.label": "Ringmaster's panel, a video of {seconds} seconds with music and no speech",
+  "HomeDemo.download": "Download the video (MP4, {size})",
+  "HomeDemo.transcriptTitle": "What the video shows",
+  "HomeDemo.sound": "Music plays under the video. There is no speech.",
+  "HomeDemo.transcriptEnglish":
+    "The video and its captions are in English, so this description is too.",
+  "HomeDemo.sampleData": "Every project, run and number in the video is made up.",
   "HomeShots.title": "Inside the panel",
   "HomeShots.lead":
     "What its owner sees after signing in, here with sample runs on five public projects.",

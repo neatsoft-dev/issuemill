@@ -81,7 +81,7 @@ Deno.test("keeps the server's env files and key files out of every build context
   }
 })
 
-Deno.test("lets in the demo video the video route serves, and keeps its raw take and recipe out", async () => {
+Deno.test("lets in the demo video and the poster the video route serves, and keeps its raw take, music and recipe out", async () => {
   const rules = await Deno.readTextFile(`${ROOT}.dockerignore`)
   for (
     const [path, ignored] of [
@@ -89,7 +89,9 @@ Deno.test("lets in the demo video the video route serves, and keeps its raw take
       ["media/demo/demo.mp4", false],
       ["media/demo/.take/take.mkv", true],
       ["media/demo/music.opus", true],
-      ["media/demo/poster.webp", true],
+      ["media/demo/poster.webp", false],
+      ["media/demo/poster-640.webp", true],
+      ["media/demo/captions.vtt", true],
       ["media/demo/recipe/record.ts", true],
     ] as const
   ) {
@@ -97,10 +99,18 @@ Deno.test("lets in the demo video the video route serves, and keeps its raw take
   }
 })
 
-Deno.test("deploys the demo video files the build context lets in", async () => {
+Deno.test("deploys the demo video and poster files the build context lets in", async () => {
   // The server builds the MPA image from what rsync copied; a file missing there is a 500 on `/`.
   const include = (await Deno.readTextFile(`${ROOT}infra/deploy/include.txt`)).split("\n")
-  for (const path of ["media/", "media/demo/", "media/demo/demo.webm", "media/demo/demo.mp4"]) {
+  for (
+    const path of [
+      "media/",
+      "media/demo/",
+      "media/demo/demo.webm",
+      "media/demo/demo.mp4",
+      "media/demo/poster.webp",
+    ]
+  ) {
     expect({ path, deployed: include.includes(path) }).toEqual({ path, deployed: true })
   }
 })

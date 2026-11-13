@@ -30,7 +30,14 @@ export default {
   "SiteFrame.signIn": "Se connecter",
   "HomeHero.source": "Voir le code source",
   "HomeDemo.title": "Vidéo de démonstration",
-  "HomeDemo.soon": "Une courte vidéo du tableau de bord sera bientôt ici.",
+  "HomeDemo.label":
+    "Le tableau de bord de Ringmaster, une vidéo de {seconds} secondes avec musique et sans voix",
+  "HomeDemo.download": "Télécharger la vidéo (MP4, {size})",
+  "HomeDemo.transcriptTitle": "Ce que montre la vidéo",
+  "HomeDemo.sound": "Une musique accompagne la vidéo. Personne ne parle.",
+  "HomeDemo.transcriptEnglish":
+    "La vidéo et ses sous-titres sont en anglais, cette description aussi.",
+  "HomeDemo.sampleData": "Tous les projets, exécutions et chiffres de la vidéo sont fictifs.",
   "HomeShots.title": "Le tableau de bord en images",
   "HomeShots.lead":
     "Ce que voit son propriétaire une fois connecté, ici avec des exécutions d'exemple sur cinq projets publics.",

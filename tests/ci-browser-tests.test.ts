@@ -310,6 +310,7 @@ Deno.test("a pull request that changes an app, a library, a published guide, the
     `apps/mpa/routes/index.tsx`,
     `docs/deploy.md`,
     `media/demo/demo.webm`,
+    `media/demo/poster.webp`,
     `libs/server/db/x.ts`,
     `i18n/de.json`,
     `deno.lock`,

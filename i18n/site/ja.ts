@@ -31,7 +31,13 @@ export default {
   "SiteFrame.signIn": "サインイン",
   "HomeHero.source": "ソースコードを見る",
   "HomeDemo.title": "デモ動画",
-  "HomeDemo.soon": "パネルの短い動画をまもなくここに掲載します。",
+  "HomeDemo.label":
+    "Ringmaster のパネルを紹介する {seconds} 秒の動画（音楽あり、ナレーションなし）",
+  "HomeDemo.download": "動画をダウンロード（MP4、{size}）",
+  "HomeDemo.transcriptTitle": "動画の内容",
+  "HomeDemo.sound": "動画には音楽が流れます。ナレーションはありません。",
+  "HomeDemo.transcriptEnglish": "動画と字幕は英語のため、この説明も英語です。",
+  "HomeDemo.sampleData": "動画に出てくるプロジェクト、実行、数値はすべて架空のものです。",
   "HomeShots.title": "パネルの中身",
   "HomeShots.lead":
     "所有者がサインイン後に見る画面です。ここでは 5 つの公開プロジェクトのサンプル実行を表示しています。",
