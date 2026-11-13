@@ -41,6 +41,12 @@ const ENGINE_MIGRATIONS = [
 const SESSION = `01a1d100-0000-7000-8000-000000000001`
 const PATH = `${ROOT}/-srv-code-app/${SESSION}.jsonl`
 
+/** The schema `sql` writes to: change hints of the integration files running beside it name theirs. */
+async function currentSchema(sql: postgres.Sql): Promise<string> {
+  const [{ schema }] = await sql<{ schema: string }[]>`SELECT current_schema() AS schema`
+  return schema
+}
+
 async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
   const settings = buildPostgresOptions(requireDbConnection())
   const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
@@ -259,9 +265,10 @@ Deno.test("a pass stopped between two chunks keeps what it wrote and leaves the 
         return files.readFrom(path, offset, length)
       },
     }
+    const schema = await currentSchema(sql)
     const changes: number[] = []
     const stop = await listenForEngineChanges(sql, {
-      onChange: ({ changed }) => changes.push(changed),
+      onChange: (change) => void (change.schema === schema && changes.push(change.changed)),
     })
     try {
       const stopped = await importTranscripts({
@@ -313,9 +320,10 @@ Deno.test("a pass that changed rows announces it on engine_change, and an idle o
   await withSchema(async (sql) => {
     const files = memoryFiles()
     files.put(PATH, userLine(1), FIRST_MTIME)
+    const schema = await currentSchema(sql)
     const changes: number[] = []
     const stop = await listenForEngineChanges(sql, {
-      onChange: ({ changed }) => changes.push(changed),
+      onChange: (change) => void (change.schema === schema && changes.push(change.changed)),
     })
     try {
       await pass(sql, files)
@@ -326,7 +334,7 @@ Deno.test("a pass that changed rows announces it on engine_change, and an idle o
       files.put(PATH, userLine(1), SECOND_MTIME)
       await pass(sql, files)
       // A round trip after the idle passes: a hint they sent would have arrived before it.
-      await sql`SELECT pg_notify('engine_change', '{"changed":1}')`
+      await sql`SELECT pg_notify('engine_change', json_build_object('changed', 1, 'schema', current_schema())::text)`
       await waitFor(() => changes.length > 1)
       expect(changes).toEqual([2, 1])
     } finally {

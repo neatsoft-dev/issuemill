@@ -132,7 +132,7 @@ same shape.
 ## Change notifications
 
 A pass that inserted, updated or deleted at least one row sends a Postgres notification on the
-channel `engine_change`, with the payload `{"changed": <rows>}`. It is sent inside the pass's
+channel `engine_change`, with the payload `{"changed": <rows>, "schema": "<schema>"}`, the schema it wrote (`current_schema()`), so a listener on a database that other schemas share, such as parallel integration tests, can tell its own notifications apart. It is sent inside the pass's
 transaction, so it goes out at the commit and never after a rollback. An unchanged pass sends
 nothing.
 

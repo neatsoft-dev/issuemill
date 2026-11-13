@@ -130,7 +130,7 @@ async function mirroredSeed(sql: postgres.Sql): Promise<DatabaseSync> {
 }
 
 Deno.test(`an operator adds a repository with a checkout, at lead limit 0, with its audit row`, async () => {
-  await withSchema(async (sql, app) => {
+  await withSchema(async (sql, app, schema) => {
     const operator = await account(sql, UserRole.OPERATOR)
     await recordCheckouts(sql, [`financy`, `seed`], NOW)
     const listener = postgres({
@@ -140,7 +140,10 @@ Deno.test(`an operator adds a repository with a checkout, at lead limit 0, with 
     })
     const notices: string[] = []
     try {
-      await listener.listen(ENGINE_CHANGE_CHANNEL, (payload) => void notices.push(payload))
+      // Only this schema's hints: integration files running in parallel announce on the same channel.
+      await listener.listen(ENGINE_CHANGE_CHANNEL, (payload) => {
+        if (JSON.parse(payload).schema === schema) notices.push(payload)
+      })
       const response = await api(app, { id: operator, role: UserRole.OPERATOR }).add(
         body(`financy`),
       )
@@ -167,7 +170,7 @@ Deno.test(`an operator adds a repository with a checkout, at lead limit 0, with 
       while (notices.length === 0 && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 20))
       }
-      expect(notices.map((payload) => JSON.parse(payload))).toEqual([{ changed: 1 }])
+      expect(notices.map((payload) => JSON.parse(payload))).toEqual([{ changed: 1, schema }])
     } finally {
       await listener.end({ timeout: 5 })
     }

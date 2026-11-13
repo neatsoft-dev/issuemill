@@ -452,11 +452,13 @@ Deno.test(`a mirror with runs but no imported session is not the first run`, asy
 Deno.test(`a pass that changes rows notifies once, and an unchanged pass stays silent`, async () => {
   await withSchema(async (sql) => {
     // The raw channel, not the validating listener, so a payload the listener would drop still counts.
+    // Only this test's schema: integration files running in parallel announce on the same channel.
+    const [{ schema }] = await sql<{ schema: string }[]>`SELECT current_schema() AS schema`
     const heard: number[] = []
-    const listener = await sql.listen(
-      ENGINE_CHANGE_CHANNEL,
-      (payload) => heard.push(JSON.parse(payload).changed),
-    )
+    const listener = await sql.listen(ENGINE_CHANGE_CHANNEL, (payload) => {
+      const hint = JSON.parse(payload)
+      if (hint.schema === schema) heard.push(hint.changed)
+    })
     try {
       const db = await mirrored(sql)
       await until(() => heard.length === 1)

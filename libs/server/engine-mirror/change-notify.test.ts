@@ -17,6 +17,11 @@ function recordingSql() {
 describe(`engine change hint`, () => {
   it(`accepts a positive whole count only`, () => {
     expect(engineChangeSchema({ changed: 3 })).toEqual({ changed: 3 })
+    expect(engineChangeSchema({ changed: 3, schema: `public` })).toEqual({
+      changed: 3,
+      schema: `public`,
+    })
+    expect(engineChangeSchema({ changed: 3, schema: 7 })).toBeInstanceOf(type.errors)
     for (
       const payload of [{ changed: 0 }, { changed: 1.5 }, { changed: `3` }, {}, null, {
         changed: 1,
@@ -32,7 +37,7 @@ describe(`engine change hint`, () => {
     await announceEngineChange(sql, 4)
     expect(calls).toHaveLength(1)
     expect(calls[0]).toContain(ENGINE_CHANGE_CHANNEL)
-    expect(calls[0]).toContain(JSON.stringify({ changed: 4 }))
+    expect(calls[0]).toContain(4)
   })
 
   it(`announces nothing when no row changed`, async () => {
