@@ -42,11 +42,11 @@ afterEach(async () => {
 const run = () => {}
 const ROWS: ShortcutRow[] = [
   { keys: "?", description: `Shortcuts.show`, group: SHORTCUT_GROUPS.general, run },
-  { keys: "mod+k", description: `Shortcuts.search`, group: SHORTCUT_GROUPS.general },
-  { keys: "/", description: `Shortcuts.search`, group: SHORTCUT_GROUPS.general },
+  { keys: "mod+k", description: `Shortcuts.palette`, group: SHORTCUT_GROUPS.general },
+  { keys: "/", description: `Shortcuts.palette`, group: SHORTCUT_GROUPS.general },
   { keys: "esc", description: `Shortcuts.close`, group: SHORTCUT_GROUPS.general },
-  { keys: "g n", description: `Frame.notes`, group: SHORTCUT_GROUPS.goTo, run },
-  { keys: "mod+enter", description: `Shortcuts.addAndOpen`, group: SHORTCUT_GROUPS.newNote },
+  { keys: "g n", description: `Frame.now`, group: SHORTCUT_GROUPS.goTo, run },
+  { keys: "mod+enter", description: `Shortcuts.dateRange`, group: SHORTCUT_GROUPS.page },
 ]
 
 /** The dialog open over `rows`; returns the switch's reports. */
@@ -84,23 +84,23 @@ describe("the Keyboard shortcuts dialog", () => {
     await mount(true)
     expect(listed()).toEqual([
       "Show keyboard shortcuts: ?",
-      "Search notes and groups: Ctrl+K",
-      "Search notes and groups: /",
+      "Open the command palette: Ctrl+K",
+      "Open the command palette: /",
       "Close a dialog or menu: Esc",
-      "Notes: G then N",
-      "Add and open: Ctrl+Enter",
+      "Now: G then N",
+      "Change date range: Ctrl+Enter",
     ])
     const headings = [...document.querySelectorAll("dialog h3")].map((h) => h.textContent)
-    expect(headings).toEqual(["General", "Go to", "In New note"])
+    expect(headings).toEqual(["General", "Go to", "This page"])
     expect(document.querySelector("dialog h2")?.textContent).toBe("Keyboard shortcuts")
   })
 
   it("leaves out the single keys while they are off, and keeps Ctrl K, Escape and Ctrl Enter", async () => {
     await mount(false)
     expect(listed()).toEqual([
-      "Search notes and groups: Ctrl+K",
+      "Open the command palette: Ctrl+K",
       "Close a dialog or menu: Esc",
-      "Add and open: Ctrl+Enter",
+      "Change date range: Ctrl+Enter",
     ])
     expect(document.querySelector("[data-e2e=shortcuts-footer]")?.textContent).toContain(
       "Single-key shortcuts are off on this device.",

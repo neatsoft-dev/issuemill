@@ -41,9 +41,8 @@ test.describe("groups over the socket", () => {
 
       await signIn(page, email, password)
 
-      const nav = page.getByRole("navigation", { name: "Main navigation" })
-      await nav.getByRole("link", { name: "Groups" }).click()
-      await expect(page.getByRole("heading", { level: 1, name: "Groups" })).toBeVisible()
+      // Ringmaster's rail hides Groups; the page opens by its address.
+      await gotoApp(page, "/groups", page.getByRole("heading", { level: 1, name: "Groups" }))
       await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
 
       // The signed-up user starts with a personal group.

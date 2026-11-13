@@ -26,9 +26,18 @@ import { AccountSection } from "./profile-account.tsx"
 import type { ProviderProof } from "./provider-proof.tsx"
 import { createFormatters } from "@spy4x/time/format"
 import { AppFrame, PublicFrame } from "./frame.tsx"
+import { AppShell } from "@spy4x/preact-system/app-shell"
+import { GroupPicker, type GroupPickerData, GroupSheet } from "./group-picker.tsx"
 import { railFocusRing } from "@spy4x/preact-system/rail"
 import { ProfileScreen, type ProfileScreenProps } from "./profile-screen.tsx"
-import { GROUP_PATHS, NOTE_PATHS, profilePath, SCREEN_PATHS } from "./progressive.tsx"
+import {
+  GROUP_PATHS,
+  isHiddenPath,
+  NOTE_PATHS,
+  profilePath,
+  RINGMASTER_PATHS,
+  SCREEN_PATHS,
+} from "./progressive.tsx"
 import { TwoFactorProof } from "./two-factor.ts"
 
 const window = new Window({ url: "http://app.localhost/" })
@@ -274,27 +283,17 @@ async function pickLanguage(name: string): Promise<void> {
 }
 
 describe("AppFrame", () => {
-  const groups = [
-    { id: "g-1", name: "Home", role: GroupRole.OWNER },
-    { id: "g-2", name: "Team", role: GroupRole.VIEWER },
-  ]
-
-  it("has no header bar or brand: the rail holds the switcher, the bell and the account", async () => {
+  it("has no header bar, brand, group switcher or bell: the rail holds the pages and the account", async () => {
     await mount(
-      <AppFrame
-        user={ada}
-        onSignOut={() => {}}
-        unreadCount={0}
-        groupPicker={{ groups, selectedId: "g-1", onSelect: () => {} }}
-      >
+      <AppFrame user={ada} onSignOut={() => {}}>
         <p id="page">page</p>
       </AppFrame>,
     )
 
     expect(document.querySelector("header")).toBe(null)
     expect(document.body.textContent).not.toContain("Ringmaster")
-    expect(find("[data-e2e=rail-shell-top] [data-e2e=group-picker]")).not.toBe(null)
-    expect(find('[data-e2e=rail-shell-bottom] a[href="/notifications"]')).not.toBe(null)
+    expect(document.querySelector("[data-e2e^=group-picker]")).toBe(null)
+    expect(document.querySelector('a[href="/notifications"]')).toBe(null)
     expect(find(ACCOUNT)).not.toBe(null)
     expect(find("#page").closest("main")).not.toBe(null)
   })
@@ -330,11 +329,6 @@ describe("AppFrame", () => {
     expect(document.querySelector(LANGUAGE_ENTRIES)).toBe(null)
   })
 
-  it("leaves the bell out while the unread count is unknown", async () => {
-    await mount(<AppFrame user={ada} onSignOut={() => {}}>page</AppFrame>)
-    expect(document.querySelector('a[href="/notifications"]')).toBe(null)
-  })
-
   it("puts every page in the one centred 48 rem column, and a wide page in 64 rem", async () => {
     await mount(
       <AppFrame user={ada} onSignOut={() => {}}>
@@ -354,67 +348,40 @@ describe("AppFrame", () => {
     expect(column()).not.toContain("max-w-3xl")
   })
 
-  it("lists Overview, Notes, Activity and Groups, with Activity pointing at the selected group", async () => {
-    await mount(
-      <AppFrame
-        user={ada}
-        onSignOut={() => {}}
-        groupPicker={{ groups, selectedId: "g-1", onSelect: () => {} }}
-      >
-        page
-      </AppFrame>,
-    )
+  it("lists exactly Now, Projects, Runs and Spend in the rail and the phone bar, then Account", async () => {
+    await mount(<AppFrame user={ada} onSignOut={() => {}}>page</AppFrame>)
     const rail = '[data-e2e=rail-shell-rail] a[data-e2e="rail-shell-entry"]'
-    expect(railLabels()).toEqual(["Overview", "Notes", "Activity", "Groups"])
+    expect(railLabels()).toEqual(["Now", "Projects", "Runs", "Spend"])
     expect([...document.querySelectorAll(rail)].map((link) => link.getAttribute("href")))
-      .toEqual(["/overview", "/notes", "/groups/g-1/activity", "/groups"])
-    expect(texts('[data-e2e=rail-shell-tabbar] [data-e2e="rail-shell-entry"]')).toHaveLength(4)
-  })
-
-  it("starts an operator's rail with the Dashboard, and leaves it out for anyone else", async () => {
-    await mount(
-      <AppFrame
-        user={ada}
-        onSignOut={() => {}}
-        dashboard
-        groupPicker={{ groups, selectedId: "g-1", onSelect: () => {} }}
-      >
-        page
-      </AppFrame>,
-    )
-    expect(railLabels()).toEqual(["Dashboard", "Overview", "Notes", "Activity", "Groups"])
-    expect(find('[data-e2e=rail-shell-rail] a[data-e2e="rail-shell-entry"]').getAttribute("href"))
-      .toBe("/dashboard")
-    await rerender(
-      <AppFrame user={ada} onSignOut={() => {}}>
-        page
-      </AppFrame>,
-    )
-    expect(railLabels()).not.toContain("Dashboard")
-  })
-
-  it("ends the phone bar with Account, counting the unread notifications in its name", async () => {
-    await mount(<AppFrame user={ada} onSignOut={() => {}} unreadCount={3}>page</AppFrame>)
+      .toEqual(["/", "/projects", "/runs", "/spend"])
+    const tabs = '[data-e2e=rail-shell-tabbar] [data-e2e="rail-shell-entry"]'
+    expect([...document.querySelectorAll(tabs)].map((tab) => tab.getAttribute("href")))
+      .toEqual(["/", "/projects", "/runs", "/spend"])
     const more = find("[data-e2e=rail-shell-more]")
     expect(more.textContent).toContain("Account")
-    expect(more.getAttribute("aria-label")).toBe("Account, 3 unread")
     expect(find("[data-e2e=rail-shell-dialog] h2").textContent).toBe("Account")
   })
 
-  it("leaves Activity out with no selected group, and for a group whose log the person may not read", async () => {
-    const frame = (selectedId: string | null) => (
-      <AppFrame
-        user={ada}
-        onSignOut={() => {}}
-        groupPicker={{ groups, selectedId, onSelect: () => {} }}
-      >
-        page
-      </AppFrame>
+  it("links to none of Seed's hidden features, in the rail, the phone sheet or the account menu", async () => {
+    await mount(<AppFrame user={ada} onSignOut={() => {}}>page</AppFrame>)
+    const hrefs = [...document.querySelectorAll("a[href]")].map((link) =>
+      link.getAttribute("href")!
     )
-    await mount(frame(null))
-    expect(railLabels()).toEqual(["Overview", "Notes", "Groups"])
-    await rerender(frame("g-2"))
-    expect(railLabels()).toEqual(["Overview", "Notes", "Groups"])
+    expect(hrefs.length).toBeGreaterThan(4)
+    expect(hrefs.filter(isHiddenPath)).toEqual([])
+    expect(menuItems(ACCOUNT)).not.toContain("Tags")
+  })
+
+  it("counts what needs the owner on Now, in its badge and its name, and draws no badge at 0", async () => {
+    await mount(<AppFrame user={ada} onSignOut={() => {}} needsYou={3}>page</AppFrame>)
+    const now = find('[data-e2e=rail-shell-rail] a[data-e2e="rail-shell-entry"][href="/"]')
+    expect(now.textContent).toContain("3")
+    expect(now.getAttribute("aria-label")).toBe("Now, 3 items need you")
+    await rerender(<AppFrame user={ada} onSignOut={() => {}} needsYou={1}>page</AppFrame>)
+    expect(now.getAttribute("aria-label")).toBe("Now, 1 item needs you")
+    await rerender(<AppFrame user={ada} onSignOut={() => {}} needsYou={0}>page</AppFrame>)
+    expect(now.getAttribute("aria-label")).not.toContain("need")
+    expect(now.textContent).not.toContain("0")
   })
 
   it("follows a plain click on a navigation entry through navigate, and leaves a Ctrl-click to the browser", async () => {
@@ -422,14 +389,14 @@ describe("AppFrame", () => {
     await mount(
       <AppFrame user={ada} onSignOut={() => {}} navigate={navigate.fn}>page</AppFrame>,
     )
-    const notes = '[data-e2e=rail-shell-rail] a[data-e2e="rail-shell-entry"][href="/notes"]'
+    const runs = '[data-e2e=rail-shell-rail] a[data-e2e="rail-shell-entry"][href="/runs"]'
 
-    expect(await click(notes)).toBe(true)
-    expect(await click(notes, { ctrlKey: true })).toBe(false)
-    expect(navigate.calls).toEqual([["/notes"]])
+    expect(await click(runs)).toBe(true)
+    expect(await click(runs, { ctrlKey: true })).toBe(false)
+    expect(navigate.calls).toEqual([["/runs"]])
   })
 
-  it("marks a list as the page, a note inside it as its section, and nothing for the account's pages", async () => {
+  it("marks a page as the page, a project or run inside it as its section, and nothing for the account's pages", async () => {
     const at = (path: string) => (
       <AppFrame user={ada} onSignOut={() => {}} currentPath={path}>page</AppFrame>
     )
@@ -444,13 +411,18 @@ describe("AppFrame", () => {
     await rerender(at(SCREEN_PATHS.profile))
     expect(document.querySelectorAll(current)).toHaveLength(0)
 
-    await rerender(at(NOTE_PATHS.list))
-    expect(marked("page")).toEqual(["/notes"])
-    await rerender(at("/notes/abc"))
+    await rerender(at(RINGMASTER_PATHS.now))
+    expect(marked("page")).toEqual(["/"])
+    await rerender(at(RINGMASTER_PATHS.runs))
+    expect(marked("page")).toEqual(["/runs"])
+    await rerender(at("/runs/abc"))
     expect(marked("page")).toEqual([])
-    expect(marked("true")).toEqual(["/notes"])
-    await rerender(at("/groups/abc/pricing"))
-    expect(marked("true")).toEqual(["/groups"])
+    expect(marked("true")).toEqual(["/runs"])
+    await rerender(at("/projects/financy"))
+    expect(marked("true")).toEqual(["/projects"])
+    // A hidden page of Seed's marks nothing, Now included.
+    await rerender(at(NOTE_PATHS.list))
+    expect(document.querySelectorAll(current)).toHaveLength(0)
   })
 
   it("says the connection in one live region always, and shows it only while it is down", async () => {
@@ -468,90 +440,23 @@ describe("AppFrame", () => {
     expect(find("[data-e2e=app-shell-offline-strip]").textContent).toBe("Offline")
   })
 
-  /** A stand-in for `SearchPalette`: its root and hidden trigger, noting each time it opens. */
-  function StubSearch({ opened }: { opened: string[] }) {
-    return (
-      <div data-e2e="search-root">
-        <button
-          type="button"
-          aria-haspopup="dialog"
-          class="hidden"
-          onClick={() => {
-            const sheet = document.querySelector<HTMLDialogElement>(
-              "dialog[data-e2e=rail-shell-dialog]",
-            )
-            opened.push(`sheet ${sheet?.open ? "open" : "closed"}`)
-          }}
-        />
-      </div>
-    )
-  }
-
-  it("puts Search under the group switcher in the rail, names its keys, and opens the one palette after the page", async () => {
-    const opened: string[] = []
+  it("draws the palette once, after the page, with no Search cell in the rail or the sheet", async () => {
     await mount(
       <AppFrame
         user={ada}
         onSignOut={() => {}}
-        groupPicker={{ groups, selectedId: "g-1", onSelect: () => {} }}
-        search={<StubSearch opened={opened} />}
+        palette={<div data-e2e="stub-palette" />}
         banner={<p id="banner">b</p>}
       >
         <p id="page">page</p>
       </AppFrame>,
     )
-
-    const cell = find("[data-e2e=rail-shell-top] [data-e2e=shell-search-rail]")
-    const picker = find("[data-e2e=rail-shell-top] [data-e2e^=group-picker]")
-    // The switcher comes first, then the search.
-    expect(picker.compareDocumentPosition(cell) & 4).toBe(4)
-    expect(cell.querySelector("button")?.textContent?.trim()).toBe("Search")
-    // It names the palette's keys, in the tooltip and to a screen reader.
-    expect(cell.querySelector("[data-e2e=rail-shell-tooltip]")?.textContent).toBe("Search (Ctrl K)")
-    expect(cell.querySelector("button")?.getAttribute("aria-keyshortcuts")).toBe("Control+K /")
-    // One palette, after the page: a signed-in page still starts with the banner, then its own.
-    expect(document.querySelectorAll("[data-e2e=search-root]").length).toBe(1)
+    expect(document.querySelectorAll("[data-e2e=stub-palette]").length).toBe(1)
     const column = find("[data-e2e=app-shell-content]")
     expect(column.firstElementChild?.querySelector("#banner")).not.toBe(null)
-    expect(find("#page").compareDocumentPosition(find("[data-e2e=search-root]")) & 4).toBe(4)
-
-    await act(() => {
-      cell.querySelector("button")!.dispatchEvent(
-        new window.MouseEvent("click", { bubbles: true }) as unknown as Event,
-      )
-    })
-    expect(opened).toEqual(["sheet closed"])
-  })
-
-  it("offers Search first in the phone's Account sheet, which closes the sheet and then opens the palette", async () => {
-    const opened: string[] = []
-    await mount(
-      <AppFrame
-        user={ada}
-        onSignOut={() => {}}
-        groupPicker={{ groups, selectedId: "g-1", onSelect: () => {} }}
-        search={<StubSearch opened={opened} />}
-      >
-        <p id="page">page</p>
-      </AppFrame>,
-    )
-    const sheet = find<HTMLDialogElement>("dialog[data-e2e=rail-shell-dialog]")
-    const entry = find("[data-e2e=rail-shell-overlay-top] [data-e2e=shell-search-sheet] button")
-    expect(entry.textContent?.trim()).toBe("Search")
-    expect(entry.className).toContain("min-h-11")
-    const groupSheet = find(
-      "[data-e2e=rail-shell-overlay-top] [aria-labelledby=group-sheet-heading]",
-    )
-    expect(entry.compareDocumentPosition(groupSheet) & 4).toBe(4)
-
-    await act(() => sheet.showModal())
-    await act(async () => {
-      entry.dispatchEvent(new window.MouseEvent("click", { bubbles: true }) as unknown as Event)
-      await new Promise((resolve) => setTimeout(resolve, 10))
-    })
-
-    expect(sheet.open).toBe(false)
-    expect(opened).toEqual(["sheet closed"])
+    expect(find("#page").compareDocumentPosition(find("[data-e2e=stub-palette]")) & 4).toBe(4)
+    expect(document.querySelector("[data-e2e=shell-search-rail]")).toBe(null)
+    expect(document.querySelector("[data-e2e=shell-search-sheet]")).toBe(null)
   })
 
   it("draws the banner at the top of the page's own column on every page", async () => {
@@ -567,17 +472,17 @@ describe("AppFrame", () => {
     }
     await mount(frame(SCREEN_PATHS.profile))
     atTop()
-    await rerender(frame(NOTE_PATHS.list))
+    await rerender(frame(RINGMASTER_PATHS.now))
     atTop()
   })
 
-  it("names the account entry after the person, heads its menu with their name and address, and offers Tags and Sign out with no Profile or Theme item", async () => {
+  it("names the account entry after the person, heads its menu with their name and address, and offers Sign out with no Tags, Profile or Theme item", async () => {
     await mount(<AppFrame user={ada} onSignOut={() => {}}>page</AppFrame>)
     expect(find(ACCOUNT).getAttribute("aria-label")).toBe("Account: Ada Lovelace")
     expect(find("[data-e2e=account-menu-header]").textContent).toContain(
       "Ada Lovelaceada@example.com",
     )
-    expect(menuItems(ACCOUNT)).toEqual([HEADER, "Tags", "Sign out"])
+    expect(menuItems(ACCOUNT)).toEqual([HEADER, "Sign out"])
     expect(document.querySelector("[data-e2e=app-shell-sheet-theme]")).toBe(null)
   })
 
@@ -619,16 +524,45 @@ describe("AppFrame", () => {
     expect(await clickControl(SHEET_ACCOUNT, HEADER)).toBe(true)
     expect(navigate.calls).toEqual([[SCREEN_PATHS.profile], [SCREEN_PATHS.profile]])
   })
+})
+
+/**
+ * The library's shell with the group switcher in its top slot and the phone sheet, as Seed's frame
+ * drew it, with a bell and the account. Ringmaster's `AppFrame` hides the groups, so the switcher's
+ * own tests mount it here.
+ */
+function SwitcherShell(
+  { groupPicker, children }: { groupPicker: GroupPickerData; children: string },
+) {
+  return (
+    <AppShell
+      items={[]}
+      switcher={(place) =>
+        place === "sheet" ? <GroupSheet {...groupPicker} /> : <GroupPicker {...groupPicker} />}
+      notifications={{ href: SCREEN_PATHS.notifications, unread: 0 }}
+      account={{
+        user: { name: "Ada Lovelace" },
+        signOut: { label: "Sign out", onClick: () => {} },
+      }}
+    >
+      {children}
+    </AppShell>
+  )
+}
+
+describe("the group switcher in the shell's switcher slot", () => {
+  const groups = [
+    { id: "g-1", name: "Home", role: GroupRole.OWNER },
+    { id: "g-2", name: "Team", role: GroupRole.VIEWER },
+  ]
 
   it("shows the current group as a 40 px tile with its initial, named for a screen reader, with its role in the rail's own tooltip and the rail's focus ring", async () => {
     await mount(
-      <AppFrame
-        user={ada}
-        onSignOut={() => {}}
+      <SwitcherShell
         groupPicker={{ groups, selectedId: "g-1", onSelect: () => {} }}
       >
         page
-      </AppFrame>,
+      </SwitcherShell>,
     )
     const trigger = find("[data-e2e=group-picker]")
     expect(trigger.tagName).toBe("BUTTON")
@@ -648,13 +582,11 @@ describe("AppFrame", () => {
 
   it("asks to choose a group while none is chosen, in words its name contains", async () => {
     await mount(
-      <AppFrame
-        user={ada}
-        onSignOut={() => {}}
+      <SwitcherShell
         groupPicker={{ groups, selectedId: null, onSelect: () => {} }}
       >
         page
-      </AppFrame>,
+      </SwitcherShell>,
     )
     expect(find("[data-e2e=group-picker]").getAttribute("aria-label")).toBe("Choose a group")
   })
@@ -662,13 +594,11 @@ describe("AppFrame", () => {
   it("switches group from the keyboard: the arrow keys move through the groups, the checked one is current", async () => {
     const select = spy<[string]>()
     await mount(
-      <AppFrame
-        user={ada}
-        onSignOut={() => {}}
+      <SwitcherShell
         groupPicker={{ groups, selectedId: "g-1", onSelect: select.fn }}
       >
         page
-      </AppFrame>,
+      </SwitcherShell>,
     )
     find<HTMLButtonElement>("[data-e2e=group-picker]").focus()
     await enter()
@@ -687,13 +617,11 @@ describe("AppFrame", () => {
   it("does not select the group that is already current again", async () => {
     const select = spy<[string]>()
     await mount(
-      <AppFrame
-        user={ada}
-        onSignOut={() => {}}
+      <SwitcherShell
         groupPicker={{ groups, selectedId: "g-1", onSelect: select.fn }}
       >
         page
-      </AppFrame>,
+      </SwitcherShell>,
     )
     await click("[data-e2e=group-picker]")
     await click("[data-e2e=group-picker-g-1]")
@@ -703,14 +631,11 @@ describe("AppFrame", () => {
   it("lists the groups in the phone's Account sheet, switches on a tap and closes the sheet", async () => {
     const select = spy<[string]>()
     await mount(
-      <AppFrame
-        user={ada}
-        onSignOut={() => {}}
-        unreadCount={0}
+      <SwitcherShell
         groupPicker={{ groups, selectedId: "g-1", onSelect: select.fn }}
       >
         page
-      </AppFrame>,
+      </SwitcherShell>,
     )
     const sheet = "[data-e2e=rail-shell-dialog]"
     await click("[data-e2e=rail-shell-more]")
@@ -730,13 +655,11 @@ describe("AppFrame", () => {
 
   it("draws All groups and New group in the phone's sheet as rows with an icon, like its other entries", async () => {
     await mount(
-      <AppFrame
-        user={ada}
-        onSignOut={() => {}}
+      <SwitcherShell
         groupPicker={{ groups, selectedId: "g-1", onSelect: () => {} }}
       >
         page
-      </AppFrame>,
+      </SwitcherShell>,
     )
     for (const row of ["group-sheet-all", "group-sheet-new"]) {
       const link = find(`[data-e2e=${row}]`)
@@ -753,13 +676,11 @@ describe("AppFrame", () => {
 
   it("makes every group row of the phone's Account sheet at least 44 px tall", async () => {
     await mount(
-      <AppFrame
-        user={ada}
-        onSignOut={() => {}}
+      <SwitcherShell
         groupPicker={{ groups, selectedId: "g-1", onSelect: () => {} }}
       >
         page
-      </AppFrame>,
+      </SwitcherShell>,
     )
     for (
       const row of ["group-sheet-g-1", "group-sheet-g-2", "group-sheet-all", "group-sheet-new"]

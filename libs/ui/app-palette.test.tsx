@@ -1,0 +1,136 @@
+/**
+ * The signed-in shell's command palette: what it lists, the words that find each command, and what
+ * picking one asks the app to do. The palette's own search and keyboard are preact-ui's.
+ */
+import { expect } from "@std/expect"
+import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
+import { Window } from "happy-dom"
+import { render } from "preact"
+import { act } from "preact/test-utils"
+import { createTranslator } from "@spy4x/platform/universal/i18n"
+import app from "@i18n/app/en.ts"
+import appRu from "@i18n/app/ru.ts"
+import { AppPalette, type PaletteChoice, paletteHotkeys, paletteOptions } from "./app-palette.tsx"
+import { isHiddenPath, RINGMASTER_PATHS, SCREEN_PATHS } from "./progressive.tsx"
+
+const EN = createTranslator({ language: `en`, catalogs: [{ source: app }] })
+const RU = createTranslator({ language: `ru`, catalogs: [{ source: app, translation: appRu }] })
+
+const window = new Window({ url: `http://app.localhost/` })
+const own = {
+  document: globalThis.document,
+  getComputedStyle: globalThis.getComputedStyle,
+  HTMLElement: globalThis.HTMLElement,
+}
+
+beforeAll(() => {
+  Object.assign(globalThis, {
+    document: window.document,
+    getComputedStyle: window.getComputedStyle.bind(window),
+    HTMLElement: window.HTMLElement,
+  })
+})
+
+afterAll(async () => {
+  Object.assign(globalThis, own)
+  await window.happyDOM.close()
+})
+
+let root: HTMLElement | null = null
+
+afterEach(async () => {
+  if (root) await act(() => render(null, root!))
+  document.body.innerHTML = ``
+  root = null
+})
+
+describe("paletteOptions", () => {
+  it("lists the four pages, the profile, Keyboard shortcuts and Sign out, each with the spec's aliases", () => {
+    expect(paletteOptions(EN, {}).map((option) => [option.label, option.aliases, option.kbd]))
+      .toEqual([
+        [`Go to Now`, [`Go to Now`, `home`, `live`, `dashboard`], undefined],
+        [`Go to projects`, [`Go to projects`, `repos`, `repositories`], undefined],
+        [`Go to runs`, [`Go to runs`, `sessions`, `history`], undefined],
+        [`Go to spend`, [`Go to spend`, `cost`, `budget`, `money`, `usage`], undefined],
+        [`Go to profile`, [`Go to profile`, `settings`, `account`], undefined],
+        [`Keyboard shortcuts`, [`Keyboard shortcuts`, `keys`, `hotkeys`, `help`], `?`],
+        [`Sign out`, [`Sign out`, `log out`, `logout`], undefined],
+      ])
+  })
+
+  it("asks the app to go to each page, open the shortcuts or sign out", () => {
+    expect(paletteOptions(EN, {}).map((option) => option.choice)).toEqual([
+      { kind: `page`, href: RINGMASTER_PATHS.now },
+      { kind: `page`, href: RINGMASTER_PATHS.projects },
+      { kind: `page`, href: RINGMASTER_PATHS.runs },
+      { kind: `page`, href: RINGMASTER_PATHS.spend },
+      { kind: `page`, href: SCREEN_PATHS.profile },
+      { kind: `shortcuts` },
+      { kind: `sign-out` },
+    ])
+  })
+
+  it("offers nothing that leads to one of Seed's hidden features", () => {
+    const words = paletteOptions(EN, {}).flatMap((option) => [option.label, ...option.aliases!])
+      .join(` `).toLowerCase()
+    for (const hidden of [`note`, `tag`, `group`, `invit`, `billing`, `benchmark`, `newsletter`]) {
+      expect(words).not.toContain(hidden)
+    }
+    const pages = paletteOptions(EN, {}).flatMap((option) =>
+      option.choice.kind === `page` ? [option.choice.href] : []
+    )
+    expect(pages.filter(isHiddenPath)).toEqual([])
+  })
+
+  it("labels each command in the person's language and keeps its English label as an alias", () => {
+    const [now] = paletteOptions(RU, {})
+    expect(now.label).toBe(`Перейти к «Сейчас»`)
+    expect(now.aliases).toContain(`Go to Now`)
+  })
+
+  it("lists the open page's own commands first, and names no single keys while they are off", () => {
+    const options = paletteOptions(EN, {
+      pageCommands: [{ id: `overview-range`, label: `Change date range`, aliases: [] }],
+      singleKeys: false,
+    })
+    expect(options[0].choice).toEqual({ kind: `command`, id: `overview-range` })
+    expect(options.map((option) => option.kbd).filter(Boolean)).toEqual([])
+  })
+})
+
+describe("paletteHotkeys", () => {
+  it("opens with Ctrl K and /, and with Ctrl K alone while single keys are off", () => {
+    expect(paletteHotkeys(true)).toEqual([`mod+k`, `/`])
+    expect(paletteHotkeys(false)).toEqual([`mod+k`])
+  })
+})
+
+describe("AppPalette", () => {
+  it("draws no trigger, opens with Ctrl K and hands the picked command to the app", async () => {
+    const picked: PaletteChoice[] = []
+    root = document.createElement(`div`)
+    document.body.append(root)
+    await act(() => render(<AppPalette onSelect={(choice) => void picked.push(choice)} />, root!))
+    // No trigger: no button outside the closed dialog, which only the keys open.
+    const outside = [...document.querySelectorAll(`button`)].filter((b) => !b.closest(`dialog`))
+    expect(outside.length).toBe(0)
+    expect(document.querySelector(`dialog[open]`) === null).toBe(true)
+    await act(() => {
+      document.body.dispatchEvent(
+        new window.KeyboardEvent(`keydown`, {
+          key: `k`,
+          code: `KeyK`,
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+        }) as unknown as KeyboardEvent,
+      )
+    })
+    expect(document.querySelector(`dialog[open]`) === null).toBe(false)
+    const runs = [...document.querySelectorAll<HTMLElement>(`[role=option]`)]
+      .find((option) => option.textContent?.includes(`Go to runs`))
+    expect(Boolean(runs)).toBe(true)
+    await act(() => runs!.click())
+    expect(picked).toEqual([{ kind: `page`, href: RINGMASTER_PATHS.runs }])
+  })
+})

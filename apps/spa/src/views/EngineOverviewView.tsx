@@ -20,12 +20,12 @@ export function projectParam(param: string): string {
 }
 
 /**
- * Wires `/dashboard`, the operator's home, and `/dashboard/projects/:name`, one project's page, to
- * the engine overview store. The store reads while the page is open, and again on every hint that
- * the mirror changed the old engine's tables. A person below operator has no dashboard and goes to
- * the app's home.
+ * Wires Now (`/`), the operator's home, and `/projects/:name`, one project's page, to the engine
+ * overview store. The store reads while the page is open, and again on every hint that the mirror
+ * changed the old engine's tables. A person below operator has no engine pages and goes to the
+ * app's home.
  */
-export function DashboardView({ project: param }: { project?: string }) {
+export function EngineOverviewView({ project: param }: { project?: string }) {
   const [, navigate] = useLocation()
   const project = param === undefined ? null : projectParam(param)
   const operator = canOpenAdmin(sessionState.value.user?.role)

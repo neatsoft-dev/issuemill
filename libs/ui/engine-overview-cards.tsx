@@ -24,8 +24,8 @@ import {
   usd,
   waitingBadge,
 } from "./engine-overview-text.ts"
-import { InlineLinks, IssueLink, LINK, PrLink, StatusBadge } from "./engine-parts.tsx"
-import { dashboardProjectPath, type Navigate } from "./progressive.tsx"
+import { EngineStatus, InlineLinks, IssueLink, LINK, PrLink } from "./engine-parts.tsx"
+import { type Navigate, projectPath } from "./progressive.tsx"
 
 /** Where a run's page is, and how to go there without a page load. */
 export interface RunLinks {
@@ -35,7 +35,7 @@ export interface RunLinks {
   navigate?: Navigate
 }
 
-/** A group of "Waiting on you" shows at most this many rows. */
+/** A group of "Needs you" shows at most this many rows. */
 export const WAITING_PER_GROUP = 5
 
 /** A newest GitHub check older than this makes the list stale. */
@@ -56,7 +56,7 @@ export function ProjectName(
 ): JSX.Element {
   return pages?.pages.includes(name)
     ? (
-      <Link class={className} href={dashboardProjectPath(name)} navigate={pages.navigate}>
+      <Link class={className} href={projectPath(name)} navigate={pages.navigate}>
         {projectLabel(name)}
       </Link>
     )
@@ -98,7 +98,7 @@ export function EngineRunsTable(
           align: `right`,
           render: (run) => (
             <div class="flex flex-col items-end gap-1">
-              <StatusBadge label={runStatus(run.status)} />
+              <EngineStatus label={runStatus(run.status)} />
               {run.costUsd > RUN_ALERT_USD
                 ? <Badge text={TEXT.over(usd(RUN_ALERT_USD))} color="red" type="filled" />
                 : null}
@@ -233,7 +233,7 @@ export function EngineQueueTable({ items }: { items: readonly EngineQueueItem[] 
         {
           id: `status`,
           header: TEXT.statusColumn,
-          render: (item) => <StatusBadge label={queueStatus(item.status, item.reason)} />,
+          render: (item) => <EngineStatus label={queueStatus(item.status, item.reason)} />,
         },
       ]}
     />
@@ -337,7 +337,7 @@ function WaitingGroups(
                 ? (
                   <Link
                     class={`${LINK} self-start text-sm`}
-                    href={dashboardProjectPath(project)}
+                    href={projectPath(project)}
                     navigate={pages?.navigate}
                   >
                     {TEXT.moreOnPage(more, projectLabel(project))}

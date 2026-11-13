@@ -1,6 +1,6 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
-import { projectParam } from "./DashboardView.tsx"
+import { projectParam } from "./EngineOverviewView.tsx"
 
 describe(`projectParam`, () => {
   it(`decodes what the router leaves encoded`, () => {

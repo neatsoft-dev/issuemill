@@ -354,9 +354,7 @@ test.describe("notes in a shared group", () => {
       await signUp(request, owner)
       const page = await context.newPage()
       await signInOnline(page, owner)
-      await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", {
-        name: "Notes",
-      }).click()
+      await gotoApp(page, "/notes", page.locator("[data-e2e=note-new]"))
       await page.locator("[data-e2e=note-new]").click()
       await expect(page).toHaveURL("/notes/new")
 
@@ -382,13 +380,14 @@ test.describe("notes in a shared group", () => {
       await expect(page).toHaveURL("/notes/new")
       await expect(page.locator("[data-e2e=note-title]")).toHaveValue("Half a thought")
 
-      // A link in the side menu is held back the same way.
+      // A link in the side menu is held back the same way. Runs is the operator's: anyone else is
+      // sent on to their notes.
       await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", {
-        name: "Groups",
+        name: "Runs",
       }).click()
       await expect(dialog).toBeVisible()
       await dialog.getByRole("button", { name: "Leave" }).click()
-      await expect(page).toHaveURL("/groups")
+      await expect(page).toHaveURL("/notes")
 
       // Discarded: the next create page starts empty.
       await gotoApp(page, "/notes/new", page.locator("[data-e2e=shell-ws-status]"))
@@ -437,7 +436,7 @@ test.describe("notes in a shared group", () => {
       await page.locator("[data-e2e=note-body]").focus()
       const chooser = page.waitForEvent("filechooser")
       await page.keyboard.press("Control+k")
-      const palette = page.locator("[data-e2e=search]")
+      const palette = page.locator("[data-e2e=palette]")
       await palette.getByRole("combobox").fill("Attach files")
       await palette.getByRole("option").filter({ hasText: "Attach files to this note" }).click()
       await chooser

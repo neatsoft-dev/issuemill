@@ -135,9 +135,9 @@ describe(`EngineOverviewScreen`, () => {
     expect(markup).toContain(`data-e2e="engine-overview-loading"`)
   })
 
-  it(`titles the page Dashboard, or the title it is given`, () => {
+  it(`titles the page Now, or the title it is given`, () => {
     const title = (markup: string) => /<h1[^>]*>(?:<span[^>]*>)?([^<]*)</.exec(markup)?.[1]
-    expect(title(html(null))).toBe(`Dashboard`)
+    expect(title(html(null))).toBe(`Now`)
     const named = renderToString(
       <FormatContext.Provider value={formats}>
         <EngineOverviewScreen
@@ -152,15 +152,15 @@ describe(`EngineOverviewScreen`, () => {
     expect(title(named)).toBe(`Engine`)
   })
 
-  it(`says nothing needs the owner when the banner is empty`, () => {
-    expect(text(html(overview()))).toContain(`Nothing needs you.`)
+  it(`says there are no alarms when the banner is empty`, () => {
+    expect(text(html(overview()))).toContain(`No alarms.`)
   })
 
   it(`shows the first-run notice instead of the banner while nothing was ever recorded`, () => {
     const markup = text(html(overview({ empty: true })))
     expect(markup).toContain(`No runs yet.`)
     expect(markup).toContain(`The lead starts a run on the next tick, every 30 minutes.`)
-    expect(markup).not.toContain(`Nothing needs you.`)
+    expect(markup).not.toContain(`No alarms.`)
   })
 
   it(`lists the pause, the spent budget and a failed expensive run in the banner`, () => {
@@ -178,7 +178,7 @@ describe(`EngineOverviewScreen`, () => {
         }],
       },
     })))
-    expect(markup).toContain(`Needs you`)
+    expect(markup).toContain(`Alarms`)
     expect(markup).toContain(`The lead is paused: two failures.`)
     expect(markup).toContain(`Today's budget is spent: $250 of $200.`)
     expect(markup).toContain(`failed and cost $140.`)
@@ -229,13 +229,13 @@ describe(`EngineOverviewScreen`, () => {
   })
 
   it(`says nothing waits when GitHub was checked and the list is empty`, () => {
-    expect(text(html(overview()))).toContain(`Nothing is waiting on you.`)
+    expect(text(html(overview()))).toContain(`Nothing needs you.`)
   })
 
   it(`explains an empty list when GitHub was never checked`, () => {
     const markup = text(html(overview({ waiting: { rows: [], checkedAt: null, failures: [] } })))
-    expect(markup).toContain(`Can't show what's waiting on you`)
-    expect(markup).not.toContain(`Nothing is waiting on you.`)
+    expect(markup).toContain(`Can't show what needs you`)
+    expect(markup).not.toContain(`Nothing needs you.`)
   })
 
   it(`warns when the last check is older than 30 minutes, and names a repo it could not read`, () => {
@@ -247,7 +247,7 @@ describe(`EngineOverviewScreen`, () => {
       },
     })))
     expect(markup).toContain(`The tick may have stopped`)
-    expect(markup).toContain(`Could not read GitHub for spy4x/seed`)
+    expect(markup).toContain(`Couldn't read GitHub for spy4x/seed`)
   })
 
   it(`groups waiting rows by project, oldest group first, five rows each and a count of the rest`, () => {
@@ -391,7 +391,7 @@ describe(`EngineOverviewScreen's cards across projects`, () => {
   it(`links a project with a page to it, and leaves the others as text`, () => {
     const spend = card(markup, `engine-spend`)
     expect([...spend.matchAll(/<a [^>]*href="([^"]*)"/g)].map((m) => m[1])).toEqual([
-      `/dashboard/projects/seed`,
+      `/projects/seed`,
     ])
   })
 
@@ -425,11 +425,11 @@ describe(`EngineOverviewScreen's cards across projects`, () => {
 describe(`EngineOverviewScreen of one project`, () => {
   const navigate = () => {}
 
-  it(`titles the page with the project's name and links back to the dashboard`, () => {
+  it(`titles the page with the project's name and links back to Now`, () => {
     const markup = html(seedPage(), null, { project: `seed`, navigate })
     expect(/<h1[^>]*>(?:<span[^>]*>)?([^<]*)</.exec(markup)?.[1]).toBe(`seed`)
     expect(text(markup)).toContain(`Runs, queue and spend for seed`)
-    expect(markup).toMatch(/<a aria-label="Dashboard" data-e2e="page-back" href="\/dashboard"/)
+    expect(markup).toMatch(/<a aria-label="Now" data-e2e="page-back" href="\/"/)
   })
 
   it(`leaves out today's budget, the project list and each run's project`, () => {
@@ -438,7 +438,7 @@ describe(`EngineOverviewScreen of one project`, () => {
     expect(markup).not.toContain(`data-e2e="engine-projects"`)
     expect(markup).toContain(`data-e2e="engine-kpis"`)
     expect(text(markup)).not.toMatch(/#12 · seed ·/)
-    expect(markup).not.toContain(`href="/dashboard/projects/`)
+    expect(markup).not.toContain(`href="/projects/`)
   })
 
   it(`lists what waits in one list with its count, and says when nothing does`, () => {
@@ -453,7 +453,7 @@ describe(`EngineOverviewScreen of one project`, () => {
     expect(markup.match(/data-e2e="engine-waiting-row"/g)).toHaveLength(7)
     expect(markup).not.toContain(`data-e2e="engine-waiting-group"`)
     expect(text(html(seedPage(), null, { project: `seed` }))).toContain(
-      `Nothing in seed is waiting on you.`,
+      `Nothing in seed needs you.`,
     )
   })
 
@@ -531,7 +531,7 @@ describe(`EngineOverviewScreen in a browser`, () => {
       )
     )
     expect(root.querySelector(`[data-e2e="engine-overview-error"]`)?.textContent).toContain(
-      `Can't read the dashboard.`,
+      `Couldn't load Now. Check your connection, then try again.`,
     )
     const button = [...root.querySelectorAll(`button`)].find((b) => b.textContent === `Try again`)
     if (!button) throw new Error(`no Try again button`)
@@ -578,12 +578,12 @@ describe(`EngineOverviewScreen in a browser`, () => {
       await act(() => link.click())
     }
     expect(opened).toEqual([
-      `/dashboard/projects/my%20repo`,
-      `/dashboard/projects/my%20repo`,
-      `/dashboard/projects/seed`,
-      `/dashboard/projects/seed`,
-      `/dashboard/projects/seed`,
-      `/dashboard/projects/seed`,
+      `/projects/my%20repo`,
+      `/projects/my%20repo`,
+      `/projects/seed`,
+      `/projects/seed`,
+      `/projects/seed`,
+      `/projects/seed`,
     ])
     expect(links(`elsewhere`)).toHaveLength(0)
     await act(() => render(null, root))
@@ -612,7 +612,7 @@ describe(`EngineOverviewScreen in a browser`, () => {
     const link = [...spend!.querySelectorAll(`a`)].find((a) => a.textContent === `seed`)
     if (!link) throw new Error(`no link to seed's page`)
     await act(() => link.click())
-    expect(opened).toEqual([`/dashboard/projects/seed`])
+    expect(opened).toEqual([`/projects/seed`])
     await act(() => render(null, root))
   })
 })

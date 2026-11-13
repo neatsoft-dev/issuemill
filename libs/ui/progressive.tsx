@@ -60,8 +60,9 @@ export const API_TOKEN_PATHS = {
 /** The pages these screens link to. */
 export const SCREEN_PATHS = {
   /**
-   * The app's home: where sign-in lands without a `next`. It opens the notes, or the Billing tab for
-   * the owner of a new group when the free plan allows nothing.
+   * The app's home: where sign-in lands without a `next`. The operator's Now; anyone else is sent
+   * on to the notes, or to the Billing tab for the owner of a new group when the free plan allows
+   * nothing.
    */
   home: "/",
   signIn: "/sign-in",
@@ -152,25 +153,55 @@ export function withNext(path: string, next: string | null): string {
 }
 
 /**
- * Where a finished sign-in goes: the checked `next`, or the app's home without one, which decides
- * between the notes and the plan (`apps/spa/src/views/HomeView.tsx`).
+ * Where a finished sign-in goes: the checked `next`, or the app's home without one: the operator's
+ * Now, and for anyone else Seed's choice between the notes and the plan
+ * (`apps/spa/src/views/HomeView.tsx`).
  */
 export function afterSignIn(next: string | null): string {
   return next ?? SCREEN_PATHS.home
 }
 
-/** The operator's dashboard: the overview of the old engine's projects, and the operator's home. */
-export const DASHBOARD_PATH = "/dashboard"
+/** Ringmaster's pages, the four of the rail. Now, the operator's home, is the app's home. */
+export const RINGMASTER_PATHS = {
+  now: "/",
+  projects: "/projects",
+  runs: "/runs",
+  spend: "/spend",
+} as const
 
-/** One run's page, linked from the dashboard's lead runs. */
+/**
+ * The first parts of the addresses of Seed's features that Ringmaster hides: notes, tags, groups
+ * (with their billing and invitations), invitation links, the group overview, guest try and keep,
+ * the newsletter and the benchmark. Their pages, API and tests stay and open by address, but no
+ * rail entry, palette command or link of Ringmaster's screens leads to them.
+ */
+export const HIDDEN_SECTIONS: readonly string[] = [
+  `notes`,
+  `tags`,
+  `groups`,
+  `invite`,
+  `overview`,
+  `try`,
+  `keep`,
+  `subscribe`,
+  `unsubscribe`,
+  `benchmark`,
+]
+
+/** Whether `href` leads into one of Seed's {@link HIDDEN_SECTIONS}. */
+export function isHiddenPath(href: string): boolean {
+  return HIDDEN_SECTIONS.includes(href.split(/[/?#]/)[1] ?? ``)
+}
+
+/** One run's page, linked from Now's lead runs. */
 export const RUN_PATH = "/runs/:id"
 
 /** The address of the run `id`'s page. */
 export const runPath = (id: string): string => `/runs/${encodeURIComponent(id)}`
 
-/** One project's page on the operator's dashboard, its name encoded. */
-export const dashboardProjectPath = (name: string): string =>
-  `${DASHBOARD_PATH}/projects/${encodeURIComponent(name)}`
+/** One project's page, its name encoded. */
+export const projectPath = (name: string): string =>
+  `${RINGMASTER_PATHS.projects}/${encodeURIComponent(name)}`
 
 /** Where the group overview lives: `/overview` opens the selected group's. */
 export const OVERVIEW_PATHS = {

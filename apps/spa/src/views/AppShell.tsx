@@ -2,32 +2,23 @@ import type { ComponentChildren } from "preact"
 import { useEffect, useMemo, useRef } from "preact/hooks"
 import { useSignal } from "@preact/signals"
 import { useLocation, useSearch } from "wouter-preact"
-import { canMutateNotes, canViewActivity } from "@domain/groups"
+import { canMutateNotes } from "@domain/groups"
 import { canOpenAdmin, pictureUrl, shownPictureId } from "@domain/identity"
-import { GROUP_PATHS, NOTE_PATHS, profilePath, SCREEN_PATHS } from "@ui/progressive.tsx"
+import { NOTE_PATHS, profilePath, SCREEN_PATHS } from "@ui/progressive.tsx"
 import { AppFrame, type ConnectionStatus, PublicFrame as PublicFrameScreen } from "@ui/frame.tsx"
 import { EmailBanner, showsEmailBanner } from "@ui/email-screen.tsx"
-import { type SearchChoice, SearchPalette } from "@ui/search-palette.tsx"
+import { AppPalette, type PaletteChoice } from "@ui/app-palette.tsx"
 import { NewNoteDialog } from "@ui/new-note-dialog.tsx"
 import { emailStore } from "../state/email.ts"
 import { signOut } from "../state/auth.ts"
 import { groupsStore } from "../state/groups.ts"
-import { notesStore } from "../state/notes.ts"
-import { notificationsStore } from "../state/notifications.ts"
-import { createNoteSearch } from "../state/search.ts"
+import { needsYouCount, needsYouStore } from "../state/engine-overview.ts"
 import { selectionStore } from "../state/selection.ts"
 import { newNoteStore } from "../state/new-note.ts"
 import { pageCommands, spaShortcutRows } from "./shortcuts.ts"
 import { hasFinePointer, singleKeys, useShortcuts } from "@platform/shortcuts.ts"
 import type { SessionUser } from "../state/session.ts"
-import {
-  callQuery,
-  canCall,
-  currentLayer,
-  reviewConflicts,
-  type UnsentWait,
-  watchUnsentChanges,
-} from "../modules.ts"
+import { reviewConflicts, type UnsentWait, watchUnsentChanges } from "../modules.ts"
 import { signOutRedirect } from "./sign-in-gate.ts"
 import { languageChoice } from "./language-choice.ts"
 import { UnsentSignOut } from "./UnsentSignOut.tsx"
@@ -39,7 +30,7 @@ import {
   isGuestSession,
   nextPacificMidnight,
 } from "../state/guest.ts"
-import { benchmarkOpen, benchmarkPageActions, demoMode } from "../state/demo.ts"
+import { benchmarkPageActions, demoMode } from "../state/demo.ts"
 import { guestRefusal } from "../state/guest-refusal.ts"
 import { GuestRefusalDialog } from "@ui/guest-profile.tsx"
 import { overviewPageActions } from "./OverviewView.tsx"
@@ -68,20 +59,6 @@ function useSignOutNow(): () => void {
     void signOut()
   }
 }
-
-/**
- * The palette's notes: the server's search, or this device's copy when the server cannot be
- * reached, over the groups the person belongs to now.
- */
-const searchNotes = createNoteSearch({
-  canCall,
-  // One try: when the server cannot be reached the device answers at once, without retries.
-  server: (q, signal) => callQuery("note.search", { q }, { attempts: 1, signal }),
-  groupIds: () => groupsStore.groups.value.map((group) => group.id),
-  selectedGroupId: () => selectionStore.groupId.value,
-  loadedNotes: (groupId) => notesStore.groupId.value === groupId ? notesStore.notes.value : null,
-  deviceNotes: async (groupId) => await currentLayer()?.cache.readNotes(groupId) ?? [],
-})
 
 /**
  * The person's own sign-out: at once when nothing waits in the offline queue, as before; otherwise
@@ -204,9 +181,9 @@ function NewNoteLayer({ navigate }: { navigate: (href: string) => void }) {
 }
 
 /**
- * Wires the signed-in `AppFrame` to this app's router, stores and `signOut`: the groups and the
- * selected one for the switcher and the Activity entry, the name and address for the account menu,
- * and the keyboard shortcuts with the New note dialog.
+ * Wires the signed-in `AppFrame` to this app's router, stores and `signOut`: Now's count of what
+ * needs the owner, the name and address for the account menu, the command palette and the keyboard
+ * shortcuts. The New note dialog stays mounted for Seed's notes pages, which open it themselves.
  */
 export function AppShell(
   { user, wsStatus, children }: {
@@ -218,50 +195,36 @@ export function AppShell(
   const [location, navigate] = useLocation()
   const t = useAppText()
   const guest = isGuestSession(user)
+  const operator = canOpenAdmin(user.role)
   const { onSignOut, dialog } = useSignOut(guest)
   // Hidden on this browser once dismissed; the profile keeps its own entry to the same page.
   const bannerHidden = useSignal(guest && isGuestBannerHidden(user.id))
-  const groups = groupsStore.groups.value
-  const current = groups.find((group) => group.id === selectionStore.groupId.value)
   const shortcutsOpen = useSignal(false)
+  // Now's badge reads all projects on every page; only the operator may read the engine.
+  useEffect(() => operator ? needsYouStore.open(null) : undefined, [operator])
   const rows = spaShortcutRows({
     navigate,
     openShortcuts: () => shortcutsOpen.value = true,
-    openNewNote: newNoteStore.show,
-    activityGroupId: current && canViewActivity(current.role) ? current.id : null,
     overviewPage: overviewPageActions.value,
     benchmarkPage: benchmarkPageActions.value,
   })
   useShortcuts(rows, singleKeys.on.value)
-  const open = async (choice: SearchChoice) => {
+  const choose = (choice: PaletteChoice) => {
     if (choice.kind === "page") return navigate(choice.href)
-    if (choice.kind === "new-note") return newNoteStore.show()
-    if (choice.kind === "command") return runPageCommand(choice.id)
-    if (choice.kind === "group") return navigate(GROUP_PATHS.settings(choice.groupId))
-    // Straight to the note: never the editor's "Note in another group" page in between.
-    if (choice.groupId !== selectionStore.groupId.value) {
-      await selectionStore.select(choice.groupId)
-    }
-    navigate(NOTE_PATHS.note(choice.noteId))
+    if (choice.kind === "shortcuts") return shortcutsOpen.value = true
+    if (choice.kind === "sign-out") return onSignOut()
+    runPageCommand(choice.id)
   }
   return (
     <AppFrame
-      search={
-        <SearchPalette
-          searchNotes={searchNotes}
-          groups={groups}
-          currentGroup={current
-            ? { id: current.id, name: current.name, canWrite: canMutateNotes(current.role) }
-            : null}
-          online={wsStatus === "open"}
+      palette={
+        <AppPalette
           pageCommands={pageCommands(t, {
             overview: Boolean(overviewPageActions.value),
             noteEditor: Boolean(noteEditorPageActions.value),
           })}
-          onSelect={(choice) => void open(choice)}
-          slashKey={singleKeys.on.value}
-          guest={guest}
-          benchmark={benchmarkOpen()}
+          onSelect={choose}
+          singleKeys={singleKeys.on.value}
         />
       }
       shortcuts={{
@@ -272,15 +235,6 @@ export function AppShell(
         singleKeys: singleKeys.on.value,
         onSingleKeys: singleKeys.set,
         inMenu: hasFinePointer(),
-      }}
-      groupPicker={{
-        groups: groupsStore.groups.value,
-        selectedId: selectionStore.groupId.value,
-        onSelect: (groupId) => {
-          void selectionStore.select(groupId)
-          // An open note belongs to the group just left.
-          if (location.startsWith(`${NOTE_PATHS.list}/`)) navigate(NOTE_PATHS.list)
-        },
       }}
       user={{
         // With no name and no address the menu would read "User"; a guest is named for what it is.
@@ -308,11 +262,10 @@ export function AppShell(
         ? undefined
         : <EmailBanner status={emailStore.status.value} navigate={navigate} />}
       connection={wsStatus}
-      unreadCount={notificationsStore.unreadCount.value}
+      needsYou={operator ? needsYouCount(needsYouStore.overview.value) : 0}
       currentPath={location}
       navigate={navigate}
       onSignOut={onSignOut}
-      dashboard={canOpenAdmin(user.role)}
       language={languageChoice()}
     >
       {children}

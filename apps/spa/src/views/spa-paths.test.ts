@@ -6,6 +6,7 @@ import { matchRoute, useRouter } from "wouter-preact"
 import { OAUTH_PAGES } from "@domain/identity"
 import {
   announcedPage,
+  dashboardRedirect,
   isMembersOnlyPath,
   isProfilePath,
   isSpaPath,
@@ -187,5 +188,46 @@ describe("announcedPage", () => {
     ) {
       expect(announcedPage(path), path).toBe(path)
     }
+  })
+})
+
+describe("Ringmaster's routes", () => {
+  it("lists Projects, Runs and Spend, a project's page and a run's page in the route table", () => {
+    expect(routeFor("/projects")).toBe("/projects")
+    expect(routeFor("/projects/financy")).toBe("/projects/:name")
+    expect(routeFor("/runs")).toBe("/runs")
+    expect(routeFor("/runs/abc")).toBe("/runs/:id")
+    expect(routeFor("/spend")).toBe("/spend")
+  })
+
+  it("keeps every Ringmaster page for signed-in people", () => {
+    for (const path of ["/projects", "/projects/financy", "/runs", "/runs/abc", "/spend"]) {
+      expect(isMembersOnlyPath(path), path).toBe(true)
+    }
+  })
+
+  it("sends every old dashboard address through the redirect route", () => {
+    expect(routeFor("/dashboard")).toBe("/dashboard")
+    for (const path of ["/dashboard/projects/financy", "/dashboard/anything/else"]) {
+      expect(routeFor(path), path).toBe("/dashboard/*")
+    }
+  })
+})
+
+describe("dashboardRedirect", () => {
+  it("sends the old dashboard to Now, keeping the query", () => {
+    expect(dashboardRedirect("/dashboard")).toBe("/")
+    expect(dashboardRedirect("/dashboard/")).toBe("/")
+    expect(dashboardRedirect("/dashboard?from=mail")).toBe("/?from=mail")
+  })
+
+  it("sends an old project page to the project's new page, keeping the query", () => {
+    expect(dashboardRedirect("/dashboard/projects/financy")).toBe("/projects/financy")
+    expect(dashboardRedirect("/dashboard/projects/my%20app?tab=queue"))
+      .toBe("/projects/my%20app?tab=queue")
+  })
+
+  it("leaves an address that only starts with the same letters as it is", () => {
+    expect(dashboardRedirect("/dashboards")).toBe("/dashboards")
   })
 })

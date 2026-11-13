@@ -61,7 +61,7 @@ test.describe("the interface language", () => {
       const page = await laptop.newPage()
       await signIn(page, email, password)
       await expect(page.locator("html")).toHaveAttribute("lang", "de")
-      await expect(page.getByRole("link", { name: "Notizen" }).first()).toBeVisible()
+      await expect(page.getByRole("link", { name: "Jetzt" }).first()).toBeVisible()
 
       // A new English device follows the account's language once it signs in.
       const phone = await browser.newContext({ locale: "en-GB" })
@@ -69,7 +69,7 @@ test.describe("the interface language", () => {
       const other = await phone.newPage()
       await signIn(other, email, password)
       await expect(other.locator("html")).toHaveAttribute("lang", "de")
-      await expect(other.getByRole("link", { name: "Notizen" }).first()).toBeVisible()
+      await expect(other.getByRole("link", { name: "Jetzt" }).first()).toBeVisible()
 
       // The admin app speaks the operator's language, and shows the person's on their screen.
       const admin = await browser.newContext({ locale: "en-GB" })

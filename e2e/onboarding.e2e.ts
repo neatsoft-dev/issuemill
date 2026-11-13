@@ -48,12 +48,12 @@ const notesHeading = (page: Page) =>
 
 /**
  * Opens the notes list, where the card lives, through the navigation by way of another page, so
- * the card mounts again and reads the steps again.
+ * the card mounts again and reads the steps again: Now, which sends anyone but the operator on to
+ * the notes.
  */
 async function openHome(page: Page): Promise<void> {
-  await nav(page).getByRole("link", { name: "Groups" }).click()
-  await expect(page.getByRole("heading", { level: 1, name: "Groups", exact: true })).toBeVisible()
-  await nav(page).getByRole("link", { name: "Notes" }).click()
+  await nav(page).getByRole("link", { name: "Now" }).click()
+  await expect(page).toHaveURL(/\/notes$/)
   await expect(notesHeading(page)).toBeVisible()
 }
 

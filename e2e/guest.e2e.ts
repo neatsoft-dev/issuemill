@@ -84,9 +84,8 @@ test(`keeping a guest account by e-mail keeps its user id, drops the banner and 
     // The guest's session ended with the keep: a new cookie, and the socket opens on it.
     expect(await sessionCookie()).not.toBe(guestCookie)
     // A screen that asks the server through the socket opens, rather than signing the page out.
-    await page.getByRole(`navigation`, { name: `Main navigation` })
-      .getByRole(`link`, { name: `Overview` }).click()
-    await expect(page.locator(`[data-e2e="overview-widget-notes.added"]`)).toBeVisible()
+    // Ringmaster's rail hides the overview; it opens by its address.
+    await gotoApp(page, `/overview`, page.locator(`[data-e2e="overview-widget-notes.added"]`))
     await expect(page).toHaveURL(/\/overview\/[0-9a-f-]{36}$/)
     await expect(page.locator(`[data-e2e=shell-ws-status]`)).toHaveText(`Online`)
   } finally {

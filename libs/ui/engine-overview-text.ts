@@ -6,6 +6,7 @@
  * @module
  */
 import type { BadgeColor } from "@spy4x/preact-ui/badge"
+import type { StatusMarkStatus } from "@spy4x/preact-ui/status-mark"
 import { FAILED_STATUSES } from "@domain/engine"
 
 const wholeUsd = new Intl.NumberFormat(`en-US`, {
@@ -70,31 +71,40 @@ export function runNameAt(run: { issue: string | null; mode?: number }, when: st
   return run.issue ? `${runName(run, when)}, ${when}` : runName(run, when)
 }
 
-/** A status as a badge, and the line that says what it means. */
+/**
+ * A status as preact-ui's `StatusMark` draws it: its words, the mark's shape and tone, and the line
+ * that says what it means.
+ */
 export interface StatusLabel {
   text: string
-  color: BadgeColor
+  status: StatusMarkStatus
   title?: string
 }
 
-const RUN_STATUS: Record<string, StatusLabel> = {
-  running: { text: `Running`, color: `blue` },
-  done: { text: `Done`, color: `green` },
-  parked: { text: `Parked`, color: `gray` },
-  blocked: { text: `Blocked`, color: `orange` },
-  waiting: { text: `Waiting`, color: `purple` },
-  failed: { text: `Failed`, color: `red` },
-  timeout: { text: `Out of time`, color: `red` },
-  budget: { text: `Budget cap`, color: `red` },
-  turns: { text: `Turn limit`, color: `red` },
-  stopped: { text: `Stopped`, color: `gray` },
+/** A kind of "Needs you" row as a badge. */
+export interface KindLabel {
+  text: string
+  color: BadgeColor
 }
 
-/** A run status's badge; an unknown status shows as it is, red when it is a failure. */
+const RUN_STATUS: Record<string, StatusLabel> = {
+  running: { text: `Running`, status: `running` },
+  done: { text: `Done`, status: `done` },
+  parked: { text: `Parked`, status: `parked` },
+  blocked: { text: `Blocked`, status: `blocked` },
+  waiting: { text: `Waiting`, status: `waiting` },
+  failed: { text: `Failed`, status: `failed` },
+  timeout: { text: `Out of time`, status: `out-of-time` },
+  budget: { text: `Out of budget`, status: `out-of-budget` },
+  turns: { text: `Out of turns`, status: `out-of-turns` },
+  stopped: { text: `Stopped`, status: `stopped` },
+}
+
+/** A run status's mark; an unknown status shows its own word, marked failed when it is a failure. */
 export function runStatus(status: string): StatusLabel {
   return Object.hasOwn(RUN_STATUS, status)
     ? RUN_STATUS[status]
-    : { text: status, color: FAILED_STATUSES.includes(status) ? `red` : `gray` }
+    : { text: status, status: FAILED_STATUSES.includes(status) ? `failed` : `stopped` }
 }
 
 /** The order of the queue's counts; any other status follows. */
@@ -108,32 +118,32 @@ export function queueCounts(counts: Record<string, number>): string {
 }
 
 const QUEUE_STATUS: Record<string, StatusLabel> = {
-  blocked: { text: `Blocked`, color: `orange`, title: `Failed twice. Needs a look.` },
+  blocked: { text: `Blocked`, status: `blocked`, title: `Failed twice. Needs a look.` },
   waiting: {
     text: `Waiting`,
-    color: `purple`,
+    status: `waiting`,
     title: `Waits on other work. Back in the queue once that closes or the issue changes.`,
   },
-  claimed: { text: `Claimed`, color: `blue` },
-  queued: { text: `Queued`, color: `gray` },
+  claimed: { text: `Claimed`, status: `claimed` },
+  queued: { text: `Queued`, status: `queued` },
 }
 
 const PARKED: StatusLabel = {
   text: `Parked`,
-  color: `gray`,
+  status: `parked`,
   title:
     `Stopped early on purpose, for slow CI or a long session. The next run picks up from the handoff below.`,
 }
 
-/** A queue item's badge: "Parked" for a claimed or queued item whose reason says it was parked. */
+/** A queue item's mark: "Parked" for a claimed or queued item whose reason says it was parked. */
 export function queueStatus(status: string, reason: string | null): StatusLabel {
   if (/^parked/i.test(reason ?? ``) && status !== `blocked` && status !== `waiting`) return PARKED
   return Object.hasOwn(QUEUE_STATUS, status)
     ? QUEUE_STATUS[status]
-    : { text: status, color: `gray` }
+    : { text: status, status: `queued` }
 }
 
-const WAITING_BADGES: Record<string, StatusLabel> = {
+const WAITING_BADGES: Record<string, KindLabel> = {
   decision: { text: `Decision`, color: `blue` },
   action: { text: `Action`, color: `blue` },
   injection: { text: `Injection`, color: `red` },
@@ -146,8 +156,8 @@ const WAITING_BADGES: Record<string, StatusLabel> = {
   blocked: { text: `Blocked`, color: `orange` },
 }
 
-/** The badge of a "Waiting on you" row's kind; an unknown kind shows as it is. */
-export function waitingBadge(kind: string): StatusLabel {
+/** The badge of a "Needs you" row's kind; an unknown kind shows as it is. */
+export function waitingBadge(kind: string): KindLabel {
   return Object.hasOwn(WAITING_BADGES, kind) ? WAITING_BADGES[kind] : { text: kind, color: `gray` }
 }
 
@@ -158,18 +168,18 @@ export const KIND_NAMES: Record<string, string> = {
   subagent: `Subagents`,
 }
 
-/** Every fixed string of the dashboard. */
+/** Every fixed string of Now and of a project's page. */
 export const TEXT = {
-  title: `Dashboard`,
+  title: `Now`,
   adminTitle: `Engine`,
-  subtitle: `All projects, from the old engine's mirror`,
-  loading: `Loading the dashboard`,
+  subtitle: `What runs now and what needs you`,
+  loading: `Loading Now`,
   retry: `Try again`,
-  error: `Can't read the dashboard.`,
+  error: `Couldn't load Now. Check your connection, then try again.`,
   noRunsTitle: `No runs yet.`,
   noRunsBody: `The database is ready. The lead starts a run on the next tick, every 30 minutes.`,
-  nothingNeedsYou: `Nothing needs you.`,
-  needsYou: `Needs you`,
+  nothingNeedsYou: `No alarms.`,
+  needsYou: `Alarms`,
   pausedLead: `The lead is paused:`,
   pausedTail: `No new lead starts until you run`,
   unpause: `agent-run unpause`,
@@ -216,21 +226,21 @@ export const TEXT = {
   attempts: (count: number) => `${count} of 2 failed`,
   prs: (count: number) => count > 1 ? `PRs` : `PR`,
   waitsOn: `Waits on`,
-  waitingTitle: `Waiting on you`,
+  waitingTitle: `Needs you`,
   waitingCount: (items: number, projects: number) =>
     `${plural(items, `item`)} in ${plural(projects, `project`)}.`,
   checkedGitHub: `Checked GitHub`,
-  neverCheckedTitle: `Can't show what's waiting on you`,
+  neverCheckedTitle: `Can't show what needs you`,
   neverCheckedBody: `The lead hasn't checked GitHub yet. This list fills in after its next tick.`,
   lastChecked: `Last checked`,
   staleTail: `The tick may have stopped, so this list may be out of date.`,
-  couldNotRead: (repo: string) => `Could not read GitHub for ${repo}`,
+  couldNotRead: (repo: string) => `Couldn't read GitHub for ${repo}`,
   missingTail: `Its items may be missing.`,
-  nothingWaiting: `Nothing is waiting on you.`,
+  nothingWaiting: `Nothing needs you.`,
   items: (count: number) => plural(count, `item`),
   more: (count: number) => `${count} more`,
   moreOnPage: (count: number, project: string) => `${count} more on ${project}'s page`,
-  nothingWaitingIn: (project: string) => `Nothing in ${project} is waiting on you.`,
+  nothingWaitingIn: (project: string) => `Nothing in ${project} needs you.`,
   projectSubtitle: (project: string) => `Runs, queue and spend for ${project}`,
   dailyLabelOf: (project: string) =>
     `Spend per day for the last 30 days, by kind of session, ${project} only`,
@@ -238,6 +248,7 @@ export const TEXT = {
   notFoundTitle: `Project not found`,
   notFoundBody: (name: string) => `No project is called "${name}".`,
   allProjects: `Go to all projects`,
+  goToNow: `Go to Now`,
   spendTitle: `Spend by project, 7 days`,
   spendLabel: `Spend by project, last 7 days`,
   projectColumn: `Project`,

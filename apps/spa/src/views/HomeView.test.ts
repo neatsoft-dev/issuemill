@@ -2,7 +2,7 @@ import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { BillingStatus, type Plan, PRO_PLAN_ID, toGroupBilling } from "@domain/billing"
 import { GroupRole } from "@domain/groups"
-import { DASHBOARD_PATH, GROUP_PATHS, NOTE_PATHS, SCREEN_PATHS } from "@ui/progressive.tsx"
+import { GROUP_PATHS, NOTE_PATHS, SCREEN_PATHS } from "@ui/progressive.tsx"
 import { type Landing, landingPath } from "./HomeView.tsx"
 import { TEST_PLANS, testLimits } from "../../../../libs/domain/billing/test-plans.ts"
 
@@ -94,11 +94,5 @@ describe("landingPath", () => {
   it("sends a signed-out visitor to sign-in, and a person with no group to the notes", () => {
     expect(landingPath(owner({ signedIn: false }))).toBe(SCREEN_PATHS.signIn)
     expect(landingPath(owner({ groups: [], selectedGroupId: null }))).toBe(NOTE_PATHS.list)
-  })
-
-  it("sends an operator to the dashboard without waiting for groups or billing", () => {
-    expect(landingPath(owner({ operator: true, groups: null, billing: undefined })))
-      .toBe(DASHBOARD_PATH)
-    expect(landingPath(owner({ operator: true, signedIn: false }))).toBe(SCREEN_PATHS.signIn)
   })
 })

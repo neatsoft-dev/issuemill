@@ -159,7 +159,7 @@ export interface EngineQueueItem {
   waitsOn: string[]
 }
 
-/** The "Waiting on you" card: rows oldest first, and how fresh the GitHub part is. */
+/** The "Needs you" card: rows oldest first, and how fresh the GitHub part is. */
 export interface EngineWaiting {
   rows: WaitingRow[]
   /** The newest GitHub check; `null` when none was ever made. */

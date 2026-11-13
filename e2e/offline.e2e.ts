@@ -1,8 +1,9 @@
 import { type APIRequestContext, type BrowserContext, type Page } from "@playwright/test"
 import { expect, test } from "./fixtures/stack.ts"
-import { gotoApp, signIn } from "./fixtures/app.ts"
+import { goInApp, gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { payForGroup, signUpWithCode } from "./fixtures/sign-up.ts"
+import { switchGroup } from "./fixtures/groups.ts"
 
 /** The sync line while changes wait or the device is offline; absent once everything is sent. */
 const WAITING = "[data-e2e=offline-status] [data-sync-state]:not([data-sync-state=synced])"
@@ -227,8 +228,8 @@ test.describe("offline notes", () => {
 
       await reloadOffline(context, page)
       await expect(titles).toHaveText(["In the first"])
-      await page.locator("[data-e2e=group-picker]").click()
-      await page.getByRole("menuitemradio", { name: /Offline second/ }).click()
+      await switchGroup(page, "Offline second")
+      await goInApp(page, "/notes")
       await expect(page.locator("[data-e2e=notes-group]")).toHaveText("Offline second")
       await expect(titles).toHaveText(["In the second"])
 

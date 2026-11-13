@@ -80,24 +80,19 @@ const open = (page: Page, path: string) =>
   gotoApp(page, path, page.locator("[data-e2e=shell-ws-status]"))
 
 /**
- * Picks a group from the sidebar's switcher with the keyboard alone: Enter opens it on the first
- * group, the arrow keys move to the one named, Enter chooses it.
+ * Selects the group `groupId` the way the group switcher did: through the API, which tells every
+ * open device of the person over the socket. Ringmaster hides the switcher, and keeps its API.
  */
-async function pickWithKeyboard(page: Page, groupName: string): Promise<void> {
-  await page.locator("[data-e2e=group-picker]").focus()
-  await page.keyboard.press("Enter")
-  const choice = page.getByRole("menuitemradio", { name: new RegExp(groupName) })
-  await expect(choice).toBeVisible()
-  for (let step = 0; step < 10; step++) {
-    if (await choice.evaluate((item) => item === document.activeElement)) break
-    await page.keyboard.press("ArrowDown")
-  }
-  await expect(choice).toBeFocused()
-  await page.keyboard.press("Enter")
+async function select(page: Page, groupId: string): Promise<void> {
+  const selected = await page.request.put(`${apiBase}/api/groups/selected`, {
+    headers,
+    data: { groupId },
+  })
+  expect(selected.ok(), await selected.text()).toBe(true)
 }
 
-test.describe("notes at /notes with a group picker", () => {
-  test("/notes shows only the selected group's notes, and the picker switches groups with the keyboard alone", async ({ browser, request }) => {
+test.describe("notes at /notes for the selected group", () => {
+  test("/notes shows only the selected group's notes, and follows a newly selected group", async ({ browser, request }) => {
     const user = "e2e_picker_keyboard@example.com"
     await cleanup(request, user)
     const context = await browser.newContext({ baseURL: test.info().project.use.baseURL })
@@ -117,7 +112,7 @@ test.describe("notes at /notes with a group picker", () => {
       // Newest change first: the person's note, then the welcome note the worker made.
       await expect(titles).toHaveText(["Only in personal", ...starter])
 
-      await pickWithKeyboard(page, "Team B")
+      await select(page, team)
       await expect(heading(page, "Team B")).toBeVisible()
       await expect(titles).toHaveText(["Only in team"])
       await expect(page).toHaveURL("/notes")
@@ -127,12 +122,6 @@ test.describe("notes at /notes with a group picker", () => {
       await open(page, page.url())
       await expect(heading(page, "Team B")).toBeVisible()
       await expect(titles).toHaveText(["Only in team"])
-
-      // The Groups entry of the navigation opens the groups page, by keyboard.
-      await page.getByRole("navigation", { name: "Main navigation" })
-        .getByRole("link", { name: "Groups" }).focus()
-      await page.keyboard.press("Enter")
-      await expect(page).toHaveURL("/groups")
     } finally {
       await context.close()
       await cleanup(request, user)
@@ -162,7 +151,7 @@ test.describe("notes at /notes with a group picker", () => {
       let phoneLoads = 0
       phone.on("load", () => phoneLoads++)
 
-      await pickWithKeyboard(laptop, "Shared view")
+      await select(laptop, team)
 
       await expect(heading(phone, "Shared view")).toBeVisible({ timeout: 15_000 })
       await expect(phone.locator("[data-e2e=note-item-title]")).toHaveText(["Seen on both"])

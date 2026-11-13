@@ -1,25 +1,17 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
-import {
-  GROUP_PATHS,
-  NOTE_PATHS,
-  OVERVIEW_PATHS,
-  SCREEN_PATHS,
-  TAG_PATHS,
-} from "@ui/progressive.tsx"
+import { isHiddenPath, RINGMASTER_PATHS, SCREEN_PATHS } from "@ui/progressive.tsx"
 import { SHORTCUT_GROUPS } from "@ui/shortcuts.tsx"
 import { createTranslator } from "@spy4x/platform/universal/i18n"
 import app from "@i18n/app/en.ts"
 import appRu from "@i18n/app/ru.ts"
 import { pageCommands, spaShortcutRows } from "./shortcuts.ts"
 
-function rows(activityGroupId: string | null, onOverview = false) {
-  const seen = { navigated: [] as string[], newNote: 0, shortcuts: 0, range: 0, customise: 0 }
+function rows(onOverview = false) {
+  const seen = { navigated: [] as string[], shortcuts: 0, range: 0, customise: 0 }
   const list = spaShortcutRows({
     navigate: (href) => void seen.navigated.push(href),
     openShortcuts: () => void seen.shortcuts++,
-    openNewNote: () => void seen.newNote++,
-    activityGroupId,
     overviewPage: onOverview
       ? { openRange: () => void seen.range++, openCustomise: () => void seen.customise++ }
       : null,
@@ -28,35 +20,47 @@ function rows(activityGroupId: string | null, onOverview = false) {
 }
 
 describe("SPA keyboard shortcuts", () => {
-  it("goes to each section with its g sequence", () => {
-    const { list, seen } = rows("0190a000-0000-7000-8000-000000000001")
-    const goTo = list.filter((row) => row.keys.startsWith("g "))
-    expect(goTo.map((row) => row.keys)).toEqual(["g o", "g n", "g t", "g a", "g g", "g i", "g p"])
+  it("goes to Now, Projects, Runs, Spend and the profile with g n, g p, g r, g s and g ,", () => {
+    const { list, seen } = rows()
+    const goTo = list.filter((row) => row.group === SHORTCUT_GROUPS.goTo)
+    expect(goTo.map((row) => row.keys)).toEqual(["g n", "g p", "g r", "g s", "g ,"])
     for (const row of goTo) row.run!()
     expect(seen.navigated).toEqual([
-      OVERVIEW_PATHS.root,
-      NOTE_PATHS.list,
-      TAG_PATHS.list,
-      GROUP_PATHS.activity("0190a000-0000-7000-8000-000000000001"),
-      SCREEN_PATHS.groups,
-      SCREEN_PATHS.notifications,
+      RINGMASTER_PATHS.now,
+      RINGMASTER_PATHS.projects,
+      RINGMASTER_PATHS.runs,
+      RINGMASTER_PATHS.spend,
       SCREEN_PATHS.profile,
     ])
   })
 
-  it("lists Activity only while the rail shows it", () => {
-    expect(rows(null).list.some((row) => row.keys === "g a")).toBe(false)
+  it("has no key that leads to one of Seed's hidden features, nor New note's n or Undo", () => {
+    const { list, seen } = rows()
+    for (const row of list) row.run?.()
+    expect(seen.navigated.filter(isHiddenPath)).toEqual([])
+    const keys = list.map((row) => row.keys)
+    for (const gone of ["g o", "g t", "g a", "g g", "g i", "n", "mod+z"]) {
+      expect(keys).not.toContain(gone)
+    }
   })
 
-  it("opens New note with n and the list with ?", () => {
-    const { list, seen } = rows(null)
-    list.find((row) => row.keys === "n")!.run!()
+  it("opens the shortcuts list with ?", () => {
+    const { list, seen } = rows()
     list.find((row) => row.keys === "?")!.run!()
-    expect(seen).toEqual({ navigated: [], newNote: 1, shortcuts: 1, range: 0, customise: 0 })
+    expect(seen).toEqual({ navigated: [], shortcuts: 1, range: 0, customise: 0 })
+  })
+
+  it("lists the palette's keys and Escape without binding them here", () => {
+    const listed = rows().list.filter((row) => !row.run).map((row) => [row.keys, row.description])
+    expect(listed).toEqual([
+      ["mod+k", `Shortcuts.palette`],
+      ["/", `Shortcuts.palette`],
+      ["esc", `Shortcuts.close`],
+    ])
   })
 
   it("opens the range picker with d and Customise with c while the overview is open", () => {
-    const { list, seen } = rows(null, true)
+    const { list, seen } = rows(true)
     const page = list.filter((row) => row.group === SHORTCUT_GROUPS.page)
     expect(page.map((row) => [row.keys, row.description])).toEqual([
       ["d", `Shortcuts.dateRange`],
@@ -67,21 +71,16 @@ describe("SPA keyboard shortcuts", () => {
   })
 
   it("binds neither d nor c on another page", () => {
-    const keys = rows(null).list.map((row) => row.keys)
+    const keys = rows().list.map((row) => row.keys)
     expect(keys).not.toContain("d")
     expect(keys).not.toContain("c")
-  })
-
-  it("lists search's keys, Undo's and the New note dialog's without binding them here", () => {
-    const listed = rows(null).list.filter((row) => !row.run).map((row) => row.keys)
-    expect(listed).toEqual(["mod+k", "/", "mod+z", "esc", "enter", "mod+enter"])
   })
 })
 
 /** The `app` catalog in Russian, as the SPA reads it for a person who chose Russian. */
 const RU = createTranslator({ language: `ru`, catalogs: [{ source: app, translation: appRu }] })
 
-describe("the open page's commands in the search palette", () => {
+describe("the open page's commands in the palette", () => {
   it("label the overview's commands in the person's language and keep their English as aliases", () => {
     expect(pageCommands(RU, { overview: true, noteEditor: false })).toEqual([
       { id: "overview-range", label: RU.t(`Shortcuts.dateRange`), aliases: ["Change date range"] },

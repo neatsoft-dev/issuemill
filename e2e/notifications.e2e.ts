@@ -1,6 +1,6 @@
 import { type APIRequestContext, type Page } from "@playwright/test"
 import { expect, test } from "./fixtures/stack.ts"
-import { signIn } from "./fixtures/app.ts"
+import { gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { payForGroup, signUpWithCode } from "./fixtures/sign-up.ts"
 
@@ -26,13 +26,16 @@ async function signUp(request: APIRequestContext, email: string) {
   expect(response.ok(), await response.text()).toBe(true)
 }
 
-/** The rail's Notifications cell; the phone sheet holds a second link to the same page. */
-const bell = (page: Page) => page.locator(`[data-e2e=rail-shell-bottom] a[href="/notifications"]`)
-const bellCount = (page: Page) =>
-  page.locator("[data-e2e=rail-shell-bottom] [data-e2e=rail-shell-counter]")
+/**
+ * Opens the inbox by its address: Ringmaster's rail has no bell. Seed's group notifications stay,
+ * on their page.
+ */
+const openInbox = (page: Page) =>
+  gotoApp(page, "/notifications", page.getByRole("heading", { level: 1, name: "Notifications" }))
+const unread = (page: Page) => page.locator("[data-e2e=notifications-unread]")
 
 test.describe("notifications inbox", () => {
-  test("the bell counts a role change and a removal live, the page lists them, and only their owner can read them", async ({ page, browser, request }) => {
+  test("the inbox lists a role change and a removal live, counts them unread, and only their owner can read them", async ({ page, browser, request }) => {
     const id = uuidV7().slice(-8)
     const owner = `e2e-inbox-owner-${id}@example.com`
     const member = `e2e-inbox-member-${id}@example.com`
@@ -59,8 +62,10 @@ test.describe("notifications inbox", () => {
       ).userId
 
       await signIn(page, member, password)
-      await expect(bell(page)).toHaveAccessibleName("Notifications")
-      await expect(bellCount(page)).toHaveCount(0)
+      await openInbox(page)
+      await expect(page.getByText("You're all caught up.")).toBeVisible()
+      await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
+      const list = page.locator("[data-e2e=notifications-list]")
 
       // Another person's action reaches this open page without a reload.
       const changed = await ownerApi.patch(`${apiBase}/api/groups/${groupId}/members/${memberId}`, {
@@ -68,8 +73,8 @@ test.describe("notifications inbox", () => {
         data: { role: VIEWER },
       })
       expect(changed.status(), await changed.text()).toBe(200)
-      await expect(bell(page)).toHaveAccessibleName("Notifications, 1 unread")
-      await expect(bellCount(page)).toHaveText("1")
+      await expect(list.locator("li")).toHaveCount(1)
+      await expect(unread(page)).toHaveText("1 unread")
 
       const removed = await ownerApi.delete(
         `${apiBase}/api/groups/${groupId}/members/${memberId}`,
@@ -78,12 +83,8 @@ test.describe("notifications inbox", () => {
         },
       )
       expect(removed.status(), await removed.text()).toBe(200)
-      await expect(bell(page)).toHaveAccessibleName("Notifications, 2 unread")
-
-      await bell(page).click()
-      await expect(page).toHaveURL(/\/notifications$/)
-      const list = page.locator("[data-e2e=notifications-list]")
       await expect(list.locator("li")).toHaveCount(2)
+      await expect(unread(page)).toHaveText("2 unread")
       await expect(list.locator("li").nth(0)).toContainText("You were removed from “Team”.")
       await expect(list.locator("li").nth(1)).toContainText("You're now a viewer in “Team”.")
       await expect(list.locator("li").nth(0)).toContainText("Unread:")
@@ -104,20 +105,17 @@ test.describe("notifications inbox", () => {
         return { code, reason, message }
       }
       expect(await refusal(theirs)).toEqual(await refusal(nowhere))
-      await expect(bell(page)).toHaveAccessibleName("Notifications, 2 unread")
+      await page.reload()
+      await expect(unread(page)).toHaveText("2 unread")
 
       // Following a notification's link marks that one read.
       await list.locator("li").nth(0).locator("[data-e2e=notification-link]").click()
       await expect(page).toHaveURL(/\/groups$/)
-      await expect(bell(page)).toHaveAccessibleName("Notifications, 1 unread")
 
-      await page.reload()
-      await expect(bell(page)).toHaveAccessibleName("Notifications, 1 unread")
-      await bell(page).click()
-      await expect(page.locator("[data-e2e=notifications-unread]")).toHaveText("1 unread")
+      await openInbox(page)
+      await expect(unread(page)).toHaveText("1 unread")
       await page.locator("[data-e2e=notifications-read-all]").click()
-      await expect(bell(page)).toHaveAccessibleName("Notifications")
-      await expect(bellCount(page)).toHaveCount(0)
+      await expect(unread(page)).toHaveCount(0)
       await expect(page.locator("[data-e2e=notifications-read-all]")).toHaveCount(0)
       await expect(list.locator("li[data-unread=true]")).toHaveCount(0)
 
@@ -130,16 +128,15 @@ test.describe("notifications inbox", () => {
     }
   })
 
-  test("a person with no notifications sees an empty inbox and a bell without a badge", async ({ page, request }) => {
+  test("a person with no notifications sees an empty inbox with no unread count", async ({ page, request }) => {
     const email = `e2e-inbox-empty-${uuidV7().slice(-8)}@example.com`
     await cleanup(request, email)
     try {
       await signUp(request, email)
       await signIn(page, email, password)
-      await bell(page).click()
-      await expect(page).toHaveURL(/\/notifications$/)
+      await openInbox(page)
       await expect(page.getByText("You're all caught up.")).toBeVisible()
-      await expect(bellCount(page)).toHaveCount(0)
+      await expect(unread(page)).toHaveCount(0)
     } finally {
       await cleanup(request, email, { soft: true })
     }

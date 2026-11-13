@@ -273,7 +273,7 @@ describe(`the notes, tags, search and shortcuts screens in en-XA`, () => {
         <ShortcutsList
           rows={[
             ...generalRows(() => {}),
-            { keys: `n`, description: `Shortcuts.newNoteRow`, group: SHORTCUT_GROUPS.newNote },
+            { keys: `d`, description: `Shortcuts.dateRange`, group: SHORTCUT_GROUPS.page },
           ]}
           open
           onOpen={() => {}}

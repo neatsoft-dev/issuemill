@@ -42,11 +42,16 @@ export const SPA_ROUTES = {
   // An invitation is answered once signed in or signed up.
   "/invite/:token": { open: false },
   "/notifications": { open: false },
-  // The operator's dashboard of the old engine's projects; a person below operator goes home.
-  "/dashboard": { open: false },
-  "/dashboard/projects/:name": { open: false },
-  // One run of the old engine, linked from the dashboard; operator only like the dashboard.
+  // Ringmaster's pages, for the operator; a person below operator goes home. Projects, Runs and
+  // Spend show what is built so far; one project's page and one run's read the old engine.
+  "/projects": { open: false },
+  "/projects/:name": { open: false },
+  "/runs": { open: false },
   "/runs/:id": { open: false },
+  "/spend": { open: false },
+  // The old addresses of Now and of a project's page: each redirects to its new address.
+  "/dashboard": { open: false },
+  "/dashboard/*": { open: false },
   // `/overview` opens the selected group's overview.
   "/overview": { open: false },
   "/overview/:groupId": { open: false },
@@ -64,7 +69,8 @@ export const SPA_ROUTES = {
   "/benchmark": { open: false },
   // The profile: the list of its sections, and one section (`/profile/security`).
   "/profile/:section?": { open: false },
-  // The home page (`HomeView`) opens the notes, or a new owner's plan; signed out, sign-in.
+  // Now: the operator's engine overview. Anyone else is sent on as Seed's home sends them
+  // (`HomeView`): the notes, or a new owner's plan; signed out, sign-in.
   "/": { open: true },
 } as const satisfies Record<string, { open: boolean }>
 
@@ -118,4 +124,14 @@ export function announcedPage(path: string): string {
 /** Whether `path` is the profile or one of its sections. */
 export function isProfilePath(path: string): boolean {
   return section(path) === "profile"
+}
+
+/**
+ * The new address of an old `/dashboard…` one: `/dashboard` was Now (`/`), and
+ * `/dashboard/projects/:name` a project's page (`/projects/:name`). The rest of the path and the
+ * query are kept, so any other old address lands on the page of the same name or on not-found.
+ */
+export function dashboardRedirect(path: string): string {
+  const rest = path.replace(/^\/dashboard(?=$|[/?#])/, ``)
+  return rest === `` || /^[?#]/.test(rest) ? `/${rest}` : rest
 }

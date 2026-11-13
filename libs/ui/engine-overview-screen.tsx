@@ -22,7 +22,7 @@ import {
   type RunLinks,
 } from "./engine-overview-cards.tsx"
 import { KIND_NAMES, queueCounts, runNameAt, TEXT, usd } from "./engine-overview-text.ts"
-import { DASHBOARD_PATH, type Navigate } from "./progressive.tsx"
+import { type Navigate, RINGMASTER_PATHS } from "./progressive.tsx"
 
 /** The house focus ring for a link in running text. */
 const LINK =
@@ -71,7 +71,7 @@ export function EngineOverviewScreen(
     navigate,
   }: EngineOverviewScreenProps,
 ): JSX.Element {
-  const back = project === null ? undefined : { href: DASHBOARD_PATH, label: TEXT.title }
+  const back = project === null ? undefined : { href: RINGMASTER_PATHS.now, label: TEXT.title }
   if (project !== null && notFound) {
     return (
       <Stack gap="lg">
@@ -83,7 +83,7 @@ export function EngineOverviewScreen(
         />
         <div class="flex max-w-prose flex-col gap-4" data-e2e="engine-project-missing">
           <p class="wrap-anywhere">{TEXT.notFoundBody(project)}</p>
-          <Link class={`${LINK} ${TAP} self-start`} href={DASHBOARD_PATH} navigate={navigate}>
+          <Link class={`${LINK} ${TAP} self-start`} href={RINGMASTER_PATHS.now} navigate={navigate}>
             {TEXT.allProjects}
           </Link>
         </div>

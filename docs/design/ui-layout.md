@@ -65,27 +65,23 @@ screens were redesigned against these rules in October 2026.
     its `PageHeader`. `AppFrame` and `AdminShell` are thin wrappers over the library's `AppShell`;
     no app draws `RailShell` itself (`tests/ui-boundary.test.ts`). From `md` the frame is a 72 px
     rail of 48 px icon cells, each named by a tooltip on hover and focus, and the page's column is
-    centred in the rest of the window. The rail's top is the group switcher: a 40 px tile with the
-    current group's mark or initial in a `RailCell`, with the rail's own tooltip (the group and the
-    person's role) and focus ring, opening a short menu of checked items (`DropdownItem checked`)
-    ending with "All groups" and "New group". The bottom zone is the connection while it is not
-    live, "Notifications" with its unread count, and the account: the avatar opening the library's
-    `AccountMenu` (the name and address, which open the profile, then Keyboard shortcuts and Sign
-    out; the theme is chosen on the profile). The admin's menu keeps the theme. The skip link
-    jumps past the rail into `<main>`. The admin's rail starts with Dashboard and has no switcher;
-    a neutral "Admin" badge under the operator's avatar says where the operator is, and its tables
-    use the wide column.
-12. **The rail's middle holds the daily destinations:** Overview, Notes, Activity, Groups. An
-    operator's rail starts with a fifth, Dashboard, the engine overview and their home. The phone
-    bar shows at most four, so it keeps its last slot; the entries past four move into the
-    Account sheet. Overview opens the selected group's overview.
-    Activity is the selected group's log and is left out when there is no selected group or the
-    person may not read its log. The profile opens from the account menu's name and address only.
-    Tags lives in the account menu, in Notes' "More actions", on `g t` and in the search palette.
-    Below `md` the rail becomes a tab bar; its last tab is "Account" ("Admin" in the admin), the
-    avatar with the unread count, opening a sheet with the groups, the destinations that did not
-    fit, Notifications and the account, every row at least 44 px tall. Because the switcher is in
-    that sheet, a group-scoped page names its group as the `PageHeader` subtitle.
+    centred in the rest of the window. The SPA's rail has no group switcher, no search and no
+    notifications bell: Seed's groups, notes and notifications stay reachable by their addresses
+    only. The bottom zone is the connection while it is not live, and the account: the avatar
+    opening the library's `AccountMenu` (the name and address, which open the profile, then
+    Keyboard shortcuts and Sign out; the theme is chosen on the profile). The admin's menu keeps
+    the theme. The skip link jumps past the rail into `<main>`. The admin's rail starts with
+    Dashboard and has no switcher; a neutral "Admin" badge under the operator's avatar says where
+    the operator is, and its tables use the wide column.
+12. **The rail's middle holds Ringmaster's four destinations:** Now (`/`, with a count of what
+    needs the owner), Projects, Runs and Spend. Limits joins them with
+    [spy4x/ringmaster#204](https://github.com/spy4x/ringmaster/issues/204). Seed's notes, tags,
+    groups, invitations, guest accounts, the newsletter, billing and the benchmark keep their code
+    and addresses, but no rail entry, palette command, hotkey or link from Ringmaster's screens.
+    The profile opens from the account menu's name and address, from the palette and on `g ,`.
+    Below `md` the rail becomes a tab bar of the four destinations and a last tab, "Account"
+    ("Admin" in the admin): the avatar, opening a sheet with the account, every row at least
+    44 px tall.
 
 ## Spacing rhythm
 

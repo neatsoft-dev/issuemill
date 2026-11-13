@@ -2,7 +2,7 @@ import { useEffect } from "preact/hooks"
 import { Redirect, useLocation } from "wouter-preact"
 import { canOpenAdmin } from "@domain/identity"
 import { EngineRunScreen } from "@ui/engine-run-screen.tsx"
-import { DASHBOARD_PATH, runPath, SCREEN_PATHS } from "@ui/progressive.tsx"
+import { RINGMASTER_PATHS, runPath, SCREEN_PATHS } from "@ui/progressive.tsx"
 import { engineRunStore } from "../state/engine-run.ts"
 import { sessionState } from "../state/session.ts"
 
@@ -22,7 +22,7 @@ export function RunView({ id }: { id: string }) {
       error={engineRunStore.error.value}
       missing={engineRunStore.missing.value}
       onRetry={() => void engineRunStore.refresh()}
-      overviewHref={DASHBOARD_PATH}
+      overviewHref={RINGMASTER_PATHS.now}
       runHref={runPath}
       navigate={navigate}
     />

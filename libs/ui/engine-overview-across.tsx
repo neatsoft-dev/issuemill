@@ -9,7 +9,7 @@ import { WidgetCard } from "@spy4x/preact-ui/widget-card"
 import { type EngineAcrossProjects, projectLabel } from "@domain/engine"
 import type { ProjectPages } from "./engine-overview-cards.tsx"
 import { count, duration, percent, runStatus, TEXT, usd } from "./engine-overview-text.ts"
-import { dashboardProjectPath } from "./progressive.tsx"
+import { projectPath } from "./progressive.tsx"
 
 /**
  * One hue for every bar: each card ranks one measure, so a colour per rank would say nothing, and
@@ -44,9 +44,7 @@ export function EngineAcrossCards(
           },
           data: across.spend.map((row) => ({
             label: projectLabel(row.project),
-            href: pages?.pages.includes(row.project)
-              ? dashboardProjectPath(row.project)
-              : undefined,
+            href: pages?.pages.includes(row.project) ? projectPath(row.project) : undefined,
             value: row.usd,
             values: [row.sessions],
           })),

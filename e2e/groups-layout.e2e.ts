@@ -1,7 +1,7 @@
 import { type APIRequestContext, type Page } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
 import { expect, test } from "./fixtures/stack.ts"
-import { gotoApp, signIn } from "./fixtures/app.ts"
+import { goInApp, gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { payForGroup, signUpWithCode } from "./fixtures/sign-up.ts"
 
@@ -42,7 +42,7 @@ const overflow = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
 
 test.describe("group screens in the shared column", () => {
-  test("New group in the group switcher opens the create page, which creates the group with every field in one go", async ({ page, request }) => {
+  test("New group on the groups page opens the create page, which creates the group with every field in one go", async ({ page, request }) => {
     const email = "e2e_groups_layout_new@example.com"
     await cleanup(request, email)
     try {
@@ -54,8 +54,8 @@ test.describe("group screens in the shared column", () => {
       await signIn(page, email, password)
       await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
 
-      await page.locator("[data-e2e=group-picker]").click()
-      await page.getByRole("menuitem", { name: "New group" }).click()
+      await goInApp(page, "/groups")
+      await page.locator("[data-e2e=group-new]").click()
       await expect(page).toHaveURL("/groups/new")
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("New group")
       await expect(page.getByRole("dialog")).toHaveCount(0)
@@ -65,8 +65,7 @@ test.describe("group screens in the shared column", () => {
       await expect(page).toHaveURL("/groups")
 
       // Again, through to a created group with a description, a colour and an emoji.
-      await page.locator("[data-e2e=group-picker]").click()
-      await page.getByRole("menuitem", { name: "New group" }).click()
+      await page.locator("[data-e2e=group-new]").click()
       await page.getByLabel("Name").fill("Book club")
       await page.locator("[data-e2e=group-description]").fill("One book a month")
       await page.locator("[data-e2e=group-color]").getByTitle("Purple", { exact: true }).click()

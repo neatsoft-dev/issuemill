@@ -24,7 +24,7 @@ import {
   type RunEvent,
   type RunLink,
 } from "@domain/engine"
-import { AgentText, InlineLinks, IssueLink, LINK, PrLink, StatusBadge } from "./engine-parts.tsx"
+import { AgentText, EngineStatus, InlineLinks, IssueLink, LINK, PrLink } from "./engine-parts.tsx"
 import { duration, runNameAt, runStatus, TEXT, usd } from "./engine-overview-text.ts"
 import {
   endedLine,
@@ -215,7 +215,7 @@ function Report({ run }: { run: EngineRunPage }): JSX.Element {
         )
         : null}
       <div class="flex flex-col items-start gap-2" data-e2e="engine-run-status">
-        <StatusBadge label={runStatus(run.status)} />
+        <EngineStatus label={runStatus(run.status)} />
         <p>
           {running
             ? (
@@ -439,7 +439,7 @@ function facts(
 ) {
   const end = Date.parse(run.endedAt ?? run.now)
   return [
-    { label: RUN_TEXT.status, value: <StatusBadge label={runStatus(run.status)} /> },
+    { label: RUN_TEXT.status, value: <EngineStatus label={runStatus(run.status)} /> },
     { label: RUN_TEXT.issue, value: orMissing(run.issue, (issue) => <IssueLink issue={issue} />) },
     { label: RUN_TEXT.project, value: projectLabel(run.project) },
     {

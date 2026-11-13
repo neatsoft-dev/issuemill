@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page } from "@playwright/test"
 import { type NewGroupPlan, payForGroup } from "./sign-up.ts"
+import { goInApp } from "./app.ts"
 
 /** Page objects for the group pages: the list, the editor and the way to a group's notes. */
 
@@ -8,10 +9,9 @@ function literal(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
-/** Opens the groups page from the main navigation, the way a person gets there. */
+/** Opens the groups page through the app's router: Ringmaster's rail has no Groups entry. */
 export async function openGroups(page: Page): Promise<void> {
-  await page.getByRole("navigation", { name: "Main navigation" })
-    .getByRole("link", { name: "Groups" }).click()
+  await goInApp(page, "/groups")
   await expect(page.getByRole("heading", { level: 1, name: "Groups" })).toBeVisible()
 }
 
@@ -74,10 +74,10 @@ export async function createGroup(
 }
 
 /**
- * Opens the notes of the group named `name`: its page from the groups page, "Switch to this group"
- * in its menu unless it is already the current group, then Notes in the main navigation.
+ * Makes the group named `name` the current one from its page, "Switch to this group" in its menu
+ * unless it is already current: Ringmaster's shell has no group switcher.
  */
-export async function openNotes(page: Page, name: string): Promise<void> {
+export async function switchGroup(page: Page, name: string): Promise<void> {
   await openGroups(page)
   await openGroup(page, name)
   if (await page.locator("[data-e2e=group-current]").count() === 0) {
@@ -85,8 +85,15 @@ export async function openNotes(page: Page, name: string): Promise<void> {
     await page.getByRole("menuitem", { name: "Switch to this group" }).click()
     await expect(page.locator("[data-e2e=group-current]")).toBeVisible()
   }
-  await page.getByRole("navigation", { name: "Main navigation" })
-    .getByRole("link", { name: "Notes" }).click()
+}
+
+/**
+ * Opens the notes of the group named `name`: its page from the groups page, "Switch to this group"
+ * in its menu unless it is already the current group, then the notes through the app's router.
+ */
+export async function openNotes(page: Page, name: string): Promise<void> {
+  await switchGroup(page, name)
+  await goInApp(page, "/notes")
   await expect(page.getByRole("heading", { level: 1, name: "Notes", exact: true })).toBeVisible()
   await expect(page.locator("[data-e2e=notes-group]")).toHaveText(name)
 }

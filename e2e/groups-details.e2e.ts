@@ -112,16 +112,12 @@ test.describe("group details", () => {
         .toContainText("Tokyo, Asia · GMT+9", { timeout: 3_000 })
       expect(loads).toBe(0)
 
-      // The list and the picker show the same mark.
+      // The list shows the same mark.
       await gotoApp(page, "/groups", page.locator("[data-e2e=group-item-name]").first())
       await expect(page.locator(`[data-e2e=group-${groupId}] [data-e2e=group-mark]`))
         .toHaveText("🏠")
       await expect(page.locator(`[data-e2e=group-${groupId}] [data-e2e=group-item-description]`))
         .toContainText("Rent, bills")
-      await page.locator("[data-e2e=group-picker]").click()
-      await expect(
-        page.getByRole("menuitemradio", { name: /Flat/ }).locator("[data-e2e=group-mark]"),
-      ).toHaveText("🏠")
 
       // The same edit, made through the API by a viewer, is refused.
       const refused = await memberPage.request.put(`${apiBase}/api/groups/${groupId}/details`, {

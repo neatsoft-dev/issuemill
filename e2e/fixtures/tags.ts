@@ -1,5 +1,5 @@
 import { type APIRequestContext, expect, type Locator, type Page, test } from "@playwright/test"
-import { gotoApp } from "./app.ts"
+import { goInApp, gotoApp } from "./app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { payForGroup, signUpWithCode } from "./sign-up.ts"
 
@@ -146,10 +146,9 @@ export class TagsPage {
     await expect(this.page).toHaveURL("/tags")
   }
 
-  /** Goes to the notes list through the main navigation: Tags is a destination of its own. */
+  /** Goes to the notes list through the app's router: Ringmaster's rail has no Notes entry. */
   async toNotes(): Promise<void> {
-    await this.page.getByRole("navigation", { name: "Main navigation" })
-      .getByRole("link", { name: "Notes" }).click()
+    await goInApp(this.page, "/notes")
     await expect(this.page).toHaveURL("/notes")
   }
 }

@@ -6,14 +6,16 @@ import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { signUpWithCode } from "./fixtures/sign-up.ts"
 
 /**
- * The keyboard shortcuts of the SPA (spy4x/seed#220): `n` adds a note from any page without
- * leaving it, `g` then a letter goes to a section, and `?` lists them all. Both dialogs pass
+ * The keyboard shortcuts of the SPA: `g` then a letter goes to Now, Projects, Runs, Spend or the
+ * profile, on any keyboard layout and never while the person types in a field; Ctrl K and `/` open
+ * the command palette, and `?` lists every shortcut. The shortcuts dialog and the palette pass
  * axe-core in the light and the dark theme.
  */
 
 const apiBase = "http://app.localhost"
 const headers = { origin: apiBase, "sec-fetch-site": "same-origin" }
 const password = "Passw0rd!"
+const OPERATOR = 2
 
 /** The WCAG A and AA rules axe-core checks a dialog against. */
 const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
@@ -29,7 +31,8 @@ async function cleanup(request: APIRequestContext, email: string): Promise<void>
   expect.soft(response.status(), await response.text()).toBe(200)
 }
 
-async function signUp(request: APIRequestContext, email: string): Promise<void> {
+/** Signs up `email`, then makes them the operator, whose pages the keys open; signed out after. */
+async function signUpOperator(request: APIRequestContext, email: string): Promise<void> {
   const response = await signUpWithCode(request, `${apiBase}/api/auth/password/sign-up`, {
     headers,
     data: { email, password },
@@ -37,6 +40,10 @@ async function signUp(request: APIRequestContext, email: string): Promise<void> 
   expect(response.ok(), await response.text()).toBe(true)
   const signedOut = await request.post(`${apiBase}/api/auth/sign-out`, { headers })
   expect(signedOut.ok(), await signedOut.text()).toBe(true)
+  const promoted = await request.post(`${apiBase}/api/test/set-role`, {
+    data: { login: email, role: OPERATOR },
+  })
+  expect(promoted.ok(), await promoted.text()).toBe(true)
 }
 
 /** Every axe-core violation inside the open modal dialog, as `rule: target` lines. */
@@ -54,60 +61,90 @@ async function press(page: Page, keys: string): Promise<void> {
   for (const key of keys.split(" ")) await page.keyboard.press(key)
 }
 
+/**
+ * Presses the physical keys `codes` on a Russian layout, where they type `keys`: what a browser
+ * sends then, since Playwright's keyboard types the US layout only.
+ */
+async function pressRussian(page: Page, keys: string[], codes: string[]): Promise<void> {
+  await page.evaluate(({ keys, codes }) => {
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    keys.forEach((key, i) =>
+      document.body.dispatchEvent(
+        new KeyboardEvent(`keydown`, { key, code: codes[i], bubbles: true, cancelable: true }),
+      )
+    )
+  }, { keys, codes })
+}
+
 test.describe("keyboard shortcuts", () => {
-  test("n on the Tags page adds a note to the selected group, and the person stays on Tags", async ({ page, request }) => {
-    const email = address("quick-add")
+  test("g n, g p, g r, g s and g , go to each page, also on a Russian layout, and do nothing in a field", async ({ page, request }) => {
+    const email = address("go-to")
     try {
-      await signUp(request, email)
+      await signUpOperator(request, email)
       await signIn(page, email, password)
+      await expect(page).toHaveURL(`/`)
 
-      // `g` then `t` goes to Tags. The first page may still be settling (its group loads and the
-      // address can be replaced once), so the sequence is pressed again until it lands.
-      await expect(page.getByRole("heading", { level: 1 })).toBeVisible()
+      // The first page may still be settling, so the first sequence is pressed until it lands.
       await expect(async () => {
-        await press(page, "g t")
-        await expect(page).toHaveURL(/\/tags$/, { timeout: 1500 })
+        await press(page, "g p")
+        await expect(page).toHaveURL(`/projects`, { timeout: 1500 })
       }).toPass({ timeout: 15_000 })
-      await expect(page.getByRole("heading", { level: 1, name: "Tags" })).toBeVisible()
-
-      await press(page, "n")
-      const dialog = page.locator("[data-e2e=new-note-dialog]")
-      await expect(dialog).toBeVisible()
-      const title = dialog.locator("[data-e2e=new-note-title]")
-      await expect(title).toBeFocused()
-
-      await title.fill("Buy milk")
-      await title.press("Enter")
-      await expect(dialog.locator("[data-e2e=new-note-added]")).toContainText(
-        "Added “Buy milk” to",
-      )
-      await expect(dialog.locator("[data-e2e=new-note-added]")).not.toContainText(
-        "Saved on this device",
-      )
-      // The field is empty and keeps focus, for the next note; the page is still Tags.
-      await expect(title).toHaveValue("")
-      await expect(title).toBeFocused()
-      await expect(page).toHaveURL(/\/tags$/)
-
-      await page.keyboard.press("Escape")
-      await expect(dialog).toBeHidden()
+      await press(page, "g r")
+      await expect(page).toHaveURL(`/runs`)
+      await press(page, "g s")
+      await expect(page).toHaveURL(`/spend`)
+      await press(page, "g ,")
+      await expect(page).toHaveURL(/\/profile(\/account)?$/)
       await press(page, "g n")
-      await expect(page).toHaveURL(/\/notes$/)
-      await expect(page.getByText("Buy milk", { exact: true })).toBeVisible()
+      await expect(page).toHaveURL(`/`)
+
+      // On a Russian layout the same physical keys type п and з: g p.
+      await pressRussian(page, [`п`, `з`], [`KeyG`, `KeyP`])
+      await expect(page).toHaveURL(`/projects`)
+
+      // In the palette's field the letters are text, not shortcuts.
+      await press(page, "Control+k")
+      const palette = page.locator("[data-e2e=palette]")
+      await expect(palette).toBeVisible()
+      await page.keyboard.type("gr")
+      await expect(page).toHaveURL(`/projects`)
+      await page.keyboard.press("Escape")
+      await expect(palette).toBeHidden()
     } finally {
       await cleanup(request, email)
     }
   })
 
-  test("the single-key switch stays under the pointer, and off it unbinds n and the g sequences but not Ctrl K", async ({ page, request }) => {
+  test("? lists every shortcut, its single-key switch stays under the pointer, and off it unbinds the g sequences and / but not Ctrl K", async ({ page, request }) => {
     const email = address("switch")
     try {
-      await signUp(request, email)
+      await signUpOperator(request, email)
       await signIn(page, email, password)
+      await press(page, "?")
+      const list = page.getByRole("dialog", { name: "Keyboard shortcuts" })
+      await expect(list).toBeVisible()
+      for (
+        const text of [
+          "Show keyboard shortcuts",
+          "Open the command palette",
+          "Close a dialog or menu",
+          "Now",
+          "Projects",
+          "Runs",
+          "Spend",
+          "Profile",
+        ]
+      ) {
+        await expect(list.locator("dt").getByText(text, { exact: true }).first()).toBeVisible()
+      }
+      await expect(list.getByText("Notes", { exact: true })).toHaveCount(0)
+      await expect(list.getByText("Tags", { exact: true })).toHaveCount(0)
+      await page.keyboard.press("Escape")
+      await expect(list).toBeHidden()
+
       for (const width of [390, 1440]) {
         await page.setViewportSize({ width, height: 900 })
         await press(page, "?")
-        const list = page.getByRole("dialog", { name: "Keyboard shortcuts" })
         const toggle = list.getByRole("switch", { name: "Single-key shortcuts" })
         await expect(toggle).toBeVisible()
         // The dialog slides in; measure once its opening animation has finished.
@@ -128,28 +165,28 @@ test.describe("keyboard shortcuts", () => {
         await expect(list).toBeHidden()
       }
 
-      // Off, `n` and the `g` sequences do nothing; Ctrl K still opens search.
+      // Off, the `g` sequences and `/` do nothing; Ctrl K still opens the palette.
       await press(page, "?")
-      const list = page.getByRole("dialog", { name: "Keyboard shortcuts" })
       await list.getByRole("switch", { name: "Single-key shortcuts" }).click()
       await page.keyboard.press("Escape")
       await expect(list).toBeHidden()
       const url = page.url()
-      await press(page, "n")
-      await press(page, "g t")
-      await expect(page.locator("[data-e2e=new-note-dialog]")).toBeHidden()
+      await press(page, "g r")
+      await press(page, "/")
+      const palette = page.locator("[data-e2e=palette]")
+      await expect(palette).toBeHidden()
       expect(page.url()).toBe(url)
       await press(page, "Control+k")
-      await expect(page.locator("dialog[data-e2e=search]")).toBeVisible()
+      await expect(palette).toBeVisible()
     } finally {
       await cleanup(request, email)
     }
   })
 
-  test("the shortcuts dialog and the New note dialog, with an error and after an add, pass axe-core in light and dark", async ({ page, request }) => {
+  test("the palette finds a page by its alias, and it and the shortcuts dialog pass axe-core in light and dark", async ({ page, request }) => {
     const email = address("axe")
     try {
-      await signUp(request, email)
+      await signUpOperator(request, email)
       await signIn(page, email, password)
       for (const colorScheme of ["light", "dark"] as const) {
         await page.emulateMedia({ colorScheme })
@@ -162,19 +199,19 @@ test.describe("keyboard shortcuts", () => {
         await page.keyboard.press("Escape")
         await expect(list).toBeHidden()
 
-        await press(page, "n")
-        const dialog = page.locator("[data-e2e=new-note-dialog]")
-        await expect(dialog).toBeVisible()
-        await dialog.locator("[data-e2e=new-note-submit]").click()
-        await expect(dialog.getByText("Enter a title.")).toBeVisible()
-        expect(await violationsInDialog(page), colorScheme).toEqual([])
-        await dialog.locator("[data-e2e=new-note-title]").fill(`Checked in ${colorScheme}`)
-        await dialog.locator("[data-e2e=new-note-title]").press("Enter")
-        await expect(dialog.locator("[data-e2e=new-note-open]")).toBeVisible()
+        await press(page, "/")
+        const palette = page.locator("[data-e2e=palette]")
+        await expect(palette).toBeVisible()
         expect(await violationsInDialog(page), colorScheme).toEqual([])
         await page.keyboard.press("Escape")
-        await expect(dialog).toBeHidden()
+        await expect(palette).toBeHidden()
       }
+
+      // "budget" is one of Spend's aliases: Enter opens the best match.
+      await press(page, "Control+k")
+      await page.keyboard.type("budget")
+      await page.keyboard.press("Enter")
+      await expect(page).toHaveURL(`/spend`)
     } finally {
       await cleanup(request, email)
     }

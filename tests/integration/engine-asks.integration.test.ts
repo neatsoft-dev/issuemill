@@ -234,7 +234,7 @@ Deno.test(`a blocked run's decision and injection become asks once, and the deci
     })
     const decided = w.ntfy.taken.filter((taken) => taken.title === `seed: decision needed`)
     expect(decided.map((taken) => taken.body)).toEqual([
-      `Ship v2?\nAnswer: https://rm.example.com/dashboard`,
+      `Ship v2?\nAnswer: https://rm.example.com/`,
     ])
     expect((await pushRows(sql)).filter((row) => row.kind === PushKind.Ask)).toEqual([
       { kind: PushKind.Ask, title: `seed: decision needed`, run_id: id },

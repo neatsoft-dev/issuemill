@@ -1,10 +1,6 @@
-import {
-  GROUP_PATHS,
-  NOTE_PATHS,
-  OVERVIEW_PATHS,
-  SCREEN_PATHS,
-  TAG_PATHS,
-} from "@ui/progressive.tsx"
+import { RINGMASTER_PATHS, SCREEN_PATHS } from "@ui/progressive.tsx"
+import { GO_TO_KEYS } from "@ui/frame.tsx"
+import { PROFILE_KEYS } from "@ui/app-palette.tsx"
 import { generalRows, SHORTCUT_GROUPS, type ShortcutRow } from "@ui/shortcuts.tsx"
 import type { PageCommand } from "@ui/search-palette.tsx"
 import { englishText } from "@ui/message.ts"
@@ -14,9 +10,6 @@ import type { Translator } from "@spy4x/platform/universal/i18n"
 export interface SpaShortcutPorts {
   navigate: (href: string) => void
   openShortcuts: () => void
-  openNewNote: () => void
-  /** The group whose Activity the rail shows, or `null` while it shows none. */
-  activityGroupId: string | null
   /** The overview's own keys while it is open; `null` or left out on every other page. */
   overviewPage?: { openRange(): void; openCustomise(): void } | null
   /** The benchmark page's keys while it is open; `null` or left out on every other page. */
@@ -25,12 +18,13 @@ export interface SpaShortcutPorts {
 
 /**
  * The SPA's keyboard shortcuts, the one list the "Keyboard shortcuts" dialog shows and the frame
- * binds, each described by a key of the `app` catalog. Search's keys, the New note dialog's and Undo's (`useUndoToast`) are bound where they act
- * and listed here; Activity is listed and bound only while the rail shows it, and the overview's
- * `d` and `c` only while it is open, and the benchmark's `r` and `c` only while it is.
+ * binds, each described by a key of the `app` catalog: `?` and Escape, the palette's keys, which
+ * the palette binds itself and this list only names, and a `g` sequence for each page of the rail
+ * and for the profile. Seed's hidden pages keep their own keys while they are open: the overview's
+ * `d` and `c`, and the benchmark's `r` and `c`.
  */
 export function spaShortcutRows(ports: SpaShortcutPorts): ShortcutRow[] {
-  const { general, goTo, newNote, page } = SHORTCUT_GROUPS
+  const { general, goTo, page } = SHORTCUT_GROUPS
   const go = (keys: string, description: string, href: string): ShortcutRow => ({
     keys,
     description,
@@ -40,20 +34,14 @@ export function spaShortcutRows(ports: SpaShortcutPorts): ShortcutRow[] {
   const [show, close] = generalRows(ports.openShortcuts)
   return [
     show,
-    { keys: "mod+k", description: `Shortcuts.search`, group: general },
-    { keys: "/", description: `Shortcuts.search`, group: general },
-    { keys: "n", description: `Shortcuts.newNoteRow`, group: general, run: ports.openNewNote },
-    { keys: "mod+z", description: `Shortcuts.undo`, group: general },
+    { keys: "mod+k", description: `Shortcuts.palette`, group: general },
+    { keys: "/", description: `Shortcuts.palette`, group: general },
     close,
-    go("g o", `Frame.overview`, OVERVIEW_PATHS.root),
-    go("g n", `Frame.notes`, NOTE_PATHS.list),
-    go("g t", `Frame.tags`, TAG_PATHS.list),
-    ...(ports.activityGroupId === null
-      ? []
-      : [go("g a", `Frame.activity`, GROUP_PATHS.activity(ports.activityGroupId))]),
-    go("g g", `Frame.groups`, SCREEN_PATHS.groups),
-    go("g i", `Shortcuts.notifications`, SCREEN_PATHS.notifications),
-    go("g p", `Shortcuts.profile`, SCREEN_PATHS.profile),
+    go(GO_TO_KEYS.now, `Frame.now`, RINGMASTER_PATHS.now),
+    go(GO_TO_KEYS.projects, `Frame.projects`, RINGMASTER_PATHS.projects),
+    go(GO_TO_KEYS.runs, `Frame.runs`, RINGMASTER_PATHS.runs),
+    go(GO_TO_KEYS.spend, `Frame.spend`, RINGMASTER_PATHS.spend),
+    go(PROFILE_KEYS, `Shortcuts.profile`, SCREEN_PATHS.profile),
     ...(ports.overviewPage
       ? [
         {
@@ -86,8 +74,6 @@ export function spaShortcutRows(ports: SpaShortcutPorts): ShortcutRow[] {
         },
       ]
       : []),
-    { keys: "enter", description: `Shortcuts.addNote`, group: newNote },
-    { keys: "mod+enter", description: `Shortcuts.addAndOpen`, group: newNote },
   ]
 }
 

@@ -7,7 +7,7 @@ on the owner on GitHub into it ([engine-waiting.md](engine-waiting.md)). A new d
 push.
 
 Until the handover ([spy4x/ringmaster#60](https://github.com/spy4x/ringmaster/issues/60)), the
-dashboard's "Waiting on you" card still reads the mirrored `engine_asks`, so these asks show in no
+"Needs you" card on Now still reads the mirrored `engine_asks`, so these asks show in no
 screen yet. Answering them on the panel is
 [spy4x/ringmaster#58](https://github.com/spy4x/ringmaster/issues/58).
 
@@ -69,11 +69,11 @@ A new decision sends one push of kind ask, priority default, through the
 ```text
 seed: decision needed
 Ship v2?
-Answer: https://<DOMAIN>/dashboard
+Answer: https://<DOMAIN>/
 ```
 
-The link is the panel's dashboard on `DOMAIN`, over `http` when `ENV=dev`. Without a usable
-`DOMAIN`, the line names the dashboard's "Waiting on you" card instead.
+The link is the panel's Now page on `DOMAIN`, over `http` when `ENV=dev`. Without a usable
+`DOMAIN`, the line names Now's "Needs you" card instead.
 
 ## The table
 

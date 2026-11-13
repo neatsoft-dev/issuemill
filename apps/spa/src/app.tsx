@@ -14,7 +14,7 @@ import {
 } from "wouter-preact"
 import { useRouteAnnouncer } from "@spy4x/preact-system/route-announcer"
 import { canSignOut, sessionState, signOutChosen } from "./state/session.ts"
-import { isGuest } from "@domain/identity"
+import { canOpenAdmin, isGuest } from "@domain/identity"
 import { bootstrapSession, settleOwedSignOut } from "./state/auth.ts"
 import { rememberSignIn } from "./state/last-sign-in.ts"
 import { groupsStore } from "./state/groups.ts"
@@ -26,7 +26,7 @@ import { useAppText } from "@ui/i18n.ts"
 import { profileStore } from "./state/profile.ts"
 import { membersStore } from "./state/members.ts"
 import { createChangeCheck, createPull } from "./state/pull.ts"
-import { engineOverviewStore } from "./state/engine-overview.ts"
+import { engineOverviewStore, needsYouStore } from "./state/engine-overview.ts"
 import { engineRunStore } from "./state/engine-run.ts"
 import { emailStore } from "./state/email.ts"
 import {
@@ -53,7 +53,8 @@ import { GroupEditorView, GroupPage } from "./views/GroupEditorView.tsx"
 import { GroupImportView } from "./views/GroupImportView.tsx"
 import { NotificationsView } from "./views/NotificationsView.tsx"
 import { OverviewRedirect, OverviewView } from "./views/OverviewView.tsx"
-import { DashboardView } from "./views/DashboardView.tsx"
+import { EngineOverviewView } from "./views/EngineOverviewView.tsx"
+import { PlaceholderView } from "./views/PlaceholderView.tsx"
 import { RunView } from "./views/RunView.tsx"
 import { HomeView } from "./views/HomeView.tsx"
 import { InstallOffer } from "./views/InstallOffer.tsx"
@@ -75,6 +76,7 @@ import { AppShell, PublicFrame } from "./views/AppShell.tsx"
 import { signInRedirect } from "./views/sign-in-gate.ts"
 import {
   announcedPage,
+  dashboardRedirect,
   isProfilePath,
   SPA_ROUTE_PATHS,
   type SpaRoutePath,
@@ -166,14 +168,13 @@ const PAGES: {
   "/groups/:groupId/:tab?": (params) => <GroupPage groupId={params.groupId} tab={params.tab} />,
   "/invite/:token": (params) => <InvitationView key={params.token} token={params.token} />,
   "/notifications": () => <NotificationsView />,
-  "/dashboard": () => <DashboardView />,
-  "/dashboard/projects/:name": (params) => (
-    <DashboardView
-      key={params.name}
-      project={params.name}
-    />
-  ),
+  "/projects": () => <PlaceholderView key="projects" page="projects" />,
+  "/projects/:name": (params) => <EngineOverviewView key={params.name} project={params.name} />,
+  "/runs": () => <PlaceholderView key="runs" page="runs" />,
   "/runs/:id": (params) => <RunView key={params.id} id={params.id} />,
+  "/spend": () => <PlaceholderView key="spend" page="spend" />,
+  "/dashboard": () => <DashboardRedirect />,
+  "/dashboard/*": () => <DashboardRedirect />,
   "/overview": () => <OverviewRedirect />,
   "/overview/:groupId": (params) => <OverviewView key={params.groupId} groupId={params.groupId} />,
   "/tags": () => <TagsView />,
@@ -185,7 +186,19 @@ const PAGES: {
   "/tokens/new": () => <ApiTokenNewView />,
   "/benchmark": () => <BenchmarkPage />,
   "/profile/:section?": (params) => <ProfileView section={params.section} />,
-  "/": () => <HomeView />,
+  "/": () => <HomePage />,
+}
+
+/** `/`: the operator's Now; anyone else keeps Seed's home, which sends them on (`HomeView`). */
+function HomePage() {
+  return canOpenAdmin(sessionState.value.user?.role) ? <EngineOverviewView /> : <HomeView />
+}
+
+/** An old `/dashboard…` address: replaced by its new one, query and all (`dashboardRedirect`). */
+function DashboardRedirect() {
+  const [path] = useLocation()
+  const search = useSearch()
+  return <Redirect to={dashboardRedirect(search ? `${path}?${search}` : path)} replace />
 }
 
 /**
@@ -234,8 +247,11 @@ function Frame() {
   const [path] = useLocation()
   // A load of the home page (every sign-in without a `next`) is replaced by the page it opens
   // (`HomeView`). That page is still the load, so the announcer starts afresh there, once, and
-  // moves no focus: the first Tab reaches the skip link, as on any other load.
-  const homeLoad = useRef(path === SCREEN_PATHS.home)
+  // moves no focus: the first Tab reaches the skip link, as on any other load. The operator's home
+  // is Now, a page of its own that replaces nothing, so their first route change moves focus.
+  const homeLoad = useRef(
+    path === SCREEN_PATHS.home && !canOpenAdmin(session.user?.role),
+  )
   const leftHome = useRef(false)
   if (homeLoad.current && path !== SCREEN_PATHS.home) leftHome.current = true
   // The announcer stays first in the fragment, so a swap of the frame keeps it mounted.
@@ -335,6 +351,7 @@ export function App() {
       preferencesState.reset()
       newNoteStore.reset()
       engineOverviewStore.reset()
+      needsYouStore.reset()
       engineRunStore.reset()
       return
     }
@@ -353,10 +370,15 @@ export function App() {
       notifications: notificationsStore,
       onboarding: onboardingStore,
       preferences: preferencesState,
-      // The mirror's hint refreshes whichever engine page is open: the dashboard or a run's page.
+      // The mirror's hint refreshes whichever engine page is open, Now or a project's or a run's,
+      // and Now's badge in the rail.
       engine: {
         refresh: () =>
-          Promise.all([engineOverviewStore.refresh(), engineRunStore.refresh()]).then(() => {}),
+          Promise.all([
+            engineOverviewStore.refresh(),
+            needsYouStore.refresh(),
+            engineRunStore.refresh(),
+          ]).then(() => {}),
       },
     }
     selectionStore.start(userId)

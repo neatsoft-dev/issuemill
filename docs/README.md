@@ -109,8 +109,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [Note attachments and profile pictures](attachments-and-pictures.md): files kept on a note, and a
   person's picture in place of their initials.
 - [One large group](large-group.md): how one group behaves from a thousand notes to a million.
-- [The operator's dashboard](engine-overview.md): what `/dashboard` shows from the mirrored engine
-  data, and how it updates live.
+- [Now and a project's page](engine-overview.md): what `/` and `/projects/:name` show from the
+  mirrored engine data, and how they update live.
 - [A run's page](engine-run-page.md): what `/runs/:id` shows of one run, and how it updates live.
 
 ## Reference

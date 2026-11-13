@@ -93,7 +93,7 @@ export const RELATION_KINDS: readonly (readonly [string, string])[] = [
 /** Every fixed string of a run's page. */
 export const RUN_TEXT = {
   loading: `Loading the run`,
-  error: `Can't read this run.`,
+  error: `Couldn't load this run. Check your connection, then try again.`,
   retry: `Try again`,
   missingTitle: `Run not found`,
   missing: (id: string) =>

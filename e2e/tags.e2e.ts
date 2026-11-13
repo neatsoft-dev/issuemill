@@ -106,7 +106,7 @@ test.describe("tags", () => {
     }
   })
 
-  test("a tag typed on the create page is kept and created in the group the person switches to", async ({ browser, request }) => {
+  test("a tag typed on the create page is kept and created in the group the person selects meanwhile", async ({ browser, request }) => {
     const user = "e2e_tags_switch@example.com"
     await cleanup(request, user)
     const context = await browser.newContext({ baseURL: test.info().project.use.baseURL })
@@ -120,8 +120,13 @@ test.describe("tags", () => {
       await expect(page.locator("[data-e2e=tags-group]")).toHaveText("First team")
       await page.locator("[data-e2e=tag-name]").fill("Errands")
 
-      await page.locator("[data-e2e=group-picker]").click()
-      await page.getByRole("menuitemradio", { name: /Second team/ }).click()
+      // Ringmaster's shell has no group switcher: the choice arrives over the socket, as from
+      // another device of the person.
+      const selected = await page.request.put(`${new URL(page.url()).origin}/api/groups/selected`, {
+        headers: { origin: new URL(page.url()).origin, "sec-fetch-site": "same-origin" },
+        data: { groupId: second },
+      })
+      expect(selected.ok(), await selected.text()).toBe(true)
       await expect(page.locator("[data-e2e=tags-group]")).toHaveText("Second team")
       await expect(page.locator("[data-e2e=tag-name]")).toHaveValue("Errands")
 

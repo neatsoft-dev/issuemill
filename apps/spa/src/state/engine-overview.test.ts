@@ -1,7 +1,11 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import type { EngineOverview } from "@domain/engine"
-import { createEngineOverviewStore, type EngineOverviewRead } from "./engine-overview.ts"
+import {
+  createEngineOverviewStore,
+  type EngineOverviewRead,
+  needsYouCount,
+} from "./engine-overview.ts"
 
 const OVERVIEW = { now: `2026-11-12T10:00:00.000Z`, empty: true } as EngineOverview
 
@@ -127,5 +131,18 @@ describe(`engine overview store`, () => {
     await Promise.resolve()
     expect(data.notFound.value).toBe(true)
     expect(data.overview.value).toBeNull()
+  })
+})
+
+describe(`needsYouCount`, () => {
+  it(`counts the rows of Needs you, and none before a read`, () => {
+    const waiting = (rows: number) =>
+      ({
+        ...OVERVIEW,
+        waiting: { rows: Array.from({ length: rows }, () => ({})) },
+      }) as EngineOverview
+    expect(needsYouCount(waiting(3))).toBe(3)
+    expect(needsYouCount(waiting(0))).toBe(0)
+    expect(needsYouCount(null)).toBe(0)
   })
 })

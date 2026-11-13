@@ -141,9 +141,9 @@ function Everything({ t }: { t: Translator<string> }): VNode {
       <FormatContext.Provider value={FORMAT}>
         <AppFrame
           user={{ firstName: ``, lastName: ``, email: null }}
-          currentPath="/notes"
+          currentPath="/"
           onSignOut={() => {}}
-          search={<span />}
+          needsYou={2}
           shortcuts={shortcuts}
           language={language}
         >

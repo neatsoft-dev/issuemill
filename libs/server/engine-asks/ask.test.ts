@@ -73,21 +73,21 @@ Deno.test(`a long question is cut to the longest one an ask holds, with an ellip
   expect(clipQuestion(`z`.repeat(QUESTION_MAX))).toBe(`z`.repeat(QUESTION_MAX))
 })
 
-Deno.test(`a decision's push names the project and links the panel's dashboard`, () => {
+Deno.test(`a decision's push names the project and links the panel's Now page`, () => {
   const link = answerLink(env({ DOMAIN: `rm.example.com`, ENV: `prod` }))
-  expect(link).toBe(`https://rm.example.com/dashboard`)
+  expect(link).toBe(`https://rm.example.com/`)
   expect(askPush(`seed`, `Ship v2?`, link)).toEqual({
     kind: PushKind.Ask,
     title: `seed: decision needed`,
-    body: `Ship v2?\nAnswer: https://rm.example.com/dashboard`,
+    body: `Ship v2?\nAnswer: https://rm.example.com/`,
   })
   expect(answerLink(env({ DOMAIN: `app.localhost:8000`, ENV: `dev` }))).toBe(
-    `http://app.localhost:8000/dashboard`,
+    `http://app.localhost:8000/`,
   )
 })
 
 Deno.test(`without a usable DOMAIN the push names the place instead of a broken link`, () => {
-  const place = `the panel's dashboard, "Waiting on you"`
+  const place = `the panel's Now page, "Needs you"`
   expect(answerLink(env({}))).toBe(place)
   expect(answerLink(env({ DOMAIN: `https://x.example/evil?` }))).toBe(place)
 })

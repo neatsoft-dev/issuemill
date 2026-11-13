@@ -121,14 +121,14 @@ export async function recordAsk(
 }
 
 /**
- * Where the owner answers: the panel's dashboard on `DOMAIN`, over http when `ENV` is `dev`.
+ * Where the owner answers: the panel's Now page on `DOMAIN`, over http when `ENV` is `dev`.
  * Without a usable `DOMAIN`, a line that names the place instead.
  */
 export function answerLink(env: EnvReader): string {
   const domain = env.get(`DOMAIN`)?.trim()
   const scheme = env.get(`ENV`) === `dev` ? `http` : `https`
-  if (domain && /^[\w.-]+(:\d{1,5})?$/.test(domain)) return `${scheme}://${domain}/dashboard`
-  return `the panel's dashboard, "Waiting on you"`
+  if (domain && /^[\w.-]+(:\d{1,5})?$/.test(domain)) return `${scheme}://${domain}/`
+  return `the panel's Now page, "Needs you"`
 }
 
 /** The push for a new decision: the question and where to answer it. */

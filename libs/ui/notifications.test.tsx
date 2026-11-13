@@ -1,4 +1,3 @@
-// deno-lint-ignore-file ui-text/no-literal
 /**
  * The inbox screen and the header's bell: what they render (server-rendered HTML) and what a click
  * on a notification does in a browser DOM (happy-dom).
@@ -9,7 +8,6 @@ import { Window } from "happy-dom"
 import { render } from "preact"
 import { act } from "preact/test-utils"
 import { renderToString } from "preact-render-to-string"
-import { AppFrame } from "./frame.tsx"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { englishLeft, PSEUDO } from "./i18n-testing.ts"
 import {
@@ -228,49 +226,6 @@ describe("notifications screen", () => {
     expect(asked).toBe(1)
     await act(() => render(null, root))
     root.remove()
-  })
-})
-
-describe("Notifications entry", () => {
-  const frame = (unreadCount?: number) =>
-    renderToString(
-      <AppFrame
-        user={{ firstName: "Ada", lastName: "L" }}
-        onSignOut={noop}
-        unreadCount={unreadCount}
-      >
-        <p>page</p>
-      </AppFrame>,
-    )
-
-  /** Every Notifications link the frame renders: the rail's cell, then the phone sheet's row. */
-  const bells = (page: string) =>
-    [...page.matchAll(/<a\b[^>]*href="\/notifications"[^>]*>.*?<\/a>/g)]
-      .map((match) => match[0])
-
-  it("names the unread count in the link's accessible name and badges it", () => {
-    const [rail, sheet] = bells(frame(3))
-    expect(rail).toContain(`aria-label="Notifications, 3 unread"`)
-    expect(rail).toMatch(/data-e2e="rail-shell-counter"[^>]*>3</)
-    // The rail's own 48 px cell, so the bell lines up with the sections above it.
-    expect(rail).toContain("size-12")
-    expect(sheet).toContain(`aria-label="Notifications, 3 unread"`)
-    expect(sheet).toContain("min-h-11")
-  })
-
-  it("shows no badge when everything is read, and caps a long count at 99+", () => {
-    const [read] = bells(frame(0))
-    expect(read).not.toContain(`data-e2e="rail-shell-counter"`)
-    // The visible label names the link on its own; no count, so no aria-label to add one.
-    expect(read).not.toContain("aria-label")
-    expect(read).toMatch(/>Notifications<\/span><\/a>$/)
-    const [many] = bells(frame(250))
-    expect(many).toMatch(/data-e2e="rail-shell-counter"[^>]*>99\+</)
-    expect(many).toContain(`aria-label="Notifications, 250 unread"`)
-  })
-
-  it("has no Notifications entry in a frame that was not given a count", () => {
-    expect(bells(frame())).toEqual([])
   })
 })
 

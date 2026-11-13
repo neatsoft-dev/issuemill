@@ -1,20 +1,10 @@
 import type { ComponentChildren, JSX } from "preact"
-import { useRef } from "preact/hooks"
-import { canViewActivity } from "@domain/groups"
-import {
-  IconChartPie,
-  IconClock,
-  IconDocumentText,
-  IconGrid,
-  IconSearch,
-  IconUsers,
-} from "@spy4x/preact-icons"
+import { IconDollar, IconFolder, IconPlayCircle, IconZap } from "@spy4x/preact-icons"
 import {
   AppShell,
   type AppShellConnection,
   type AppShellItem,
 } from "@spy4x/preact-system/app-shell"
-import { RailEntry, type RailItem } from "@spy4x/preact-system/rail"
 import { IconRingmaster } from "./brand-icon.tsx"
 import { BrandMark } from "@spy4x/preact-ui/brand-mark"
 import { Button } from "@spy4x/preact-ui/button"
@@ -22,54 +12,55 @@ import { Link } from "@spy4x/preact-ui/link"
 import { LanguageButton } from "@spy4x/preact-ui/language-picker"
 import type { AccountMenuLanguage } from "@spy4x/preact-system/account-menu"
 import { PRODUCT_NAME } from "./brand.ts"
-import { GroupPicker, type GroupPickerData, GroupSheet } from "./group-picker.tsx"
-import {
-  DASHBOARD_PATH,
-  GROUP_PATHS,
-  type Navigate,
-  NOTE_PATHS,
-  OVERVIEW_PATHS,
-  SCREEN_PATHS,
-  ScreenForm,
-  TAG_PATHS,
-} from "./progressive.tsx"
-import { openSearch, searchHotkeys } from "./search-palette.tsx"
+import { type Navigate, RINGMASTER_PATHS, SCREEN_PATHS, ScreenForm } from "./progressive.tsx"
 import { ShortcutsList, type ShortcutsProps } from "./shortcuts.tsx"
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import { useAppText } from "./i18n.ts"
 
 /**
- * The daily destinations, in the order the rail and the phone tab bar show them. Four at most, so
- * the phone bar keeps its last slot for the Account sheet. Activity belongs to the selected group and
- * shows only while there is one whose log the person may read. Profile and Tags are in the account
- * menu; Tags is in Notes' "More actions" too. Labels come from `t`, the app's translator.
- *
- * An operator's rail starts with the Dashboard, their home: a fifth entry, which the phone bar
- * moves into the Account sheet with the others that do not fit.
+ * The `g` sequence that opens each page of the rail. The shortcuts dialog and the palette name them;
+ * the rail cannot, since `aria-keyshortcuts` and the rail's tooltip take one key press only.
  */
-export function navItems(
-  activityGroupId: string | null,
-  t: Translator<string>,
-  dashboard = false,
-): AppShellItem[] {
+export const GO_TO_KEYS = {
+  now: "g n",
+  projects: "g p",
+  runs: "g r",
+  spend: "g s",
+} as const
+
+/**
+ * Ringmaster's four pages, in the order the rail and the phone tab bar show them: Now, Projects,
+ * Runs and Spend. Four, so the phone bar keeps its last slot for the Account sheet. Labels come from
+ * `t`, the app's translator. `needsYou`, how many things wait for the owner, is Now's badge; `0`
+ * draws none.
+ */
+export function navItems(t: Translator<string>, needsYou = 0): AppShellItem[] {
   return [
-    ...(dashboard
-      ? [{ key: "dashboard", label: t.t("Frame.dashboard"), href: DASHBOARD_PATH, Icon: IconGrid }]
-      : []),
     {
-      key: "overview",
-      label: t.t("Frame.overview"),
-      href: OVERVIEW_PATHS.root,
-      Icon: IconChartPie,
+      key: "now",
+      label: t.t("Frame.now"),
+      href: RINGMASTER_PATHS.now,
+      Icon: IconZap,
+      counter: needsYou,
     },
-    { key: "notes", label: t.t("Frame.notes"), href: NOTE_PATHS.list, Icon: IconDocumentText },
-    ...(activityGroupId === null ? [] : [{
-      key: "activity",
-      label: t.t("Frame.activity"),
-      href: GROUP_PATHS.activity(activityGroupId),
-      Icon: IconClock,
-    }]),
-    { key: "groups", label: t.t("Frame.groups"), href: SCREEN_PATHS.groups, Icon: IconUsers },
+    {
+      key: "projects",
+      label: t.t("Frame.projects"),
+      href: RINGMASTER_PATHS.projects,
+      Icon: IconFolder,
+    },
+    {
+      key: "runs",
+      label: t.t("Frame.runs"),
+      href: RINGMASTER_PATHS.runs,
+      Icon: IconPlayCircle,
+    },
+    {
+      key: "spend",
+      label: t.t("Frame.spend"),
+      href: RINGMASTER_PATHS.spend,
+      Icon: IconDollar,
+    },
   ]
 }
 
@@ -106,15 +97,6 @@ export function displayName(user: FrameUser, fallback = "User"): string {
   return `${user.firstName} ${user.lastName}`.trim() || user.email || fallback
 }
 
-/**
- * The search's entry, drawn by the library as the rail's other cells and the sheet's other rows. It
- * names the palette's keys, so the rail's tooltip reads "Search (Ctrl K)" and a screen reader hears
- * them; the palette binds them itself. `/` is named only while the single keys are on.
- */
-function searchEntry(slashKey: boolean, label: string): RailItem {
-  return { key: "search", label, Icon: IconSearch, keyshortcuts: searchHotkeys(slashKey) }
-}
-
 /** An app's keyboard shortcuts, as the frame draws them; see {@link ShortcutsList}. */
 export interface FrameShortcuts extends ShortcutsProps {
   /**
@@ -145,25 +127,23 @@ export function shortcutsMenuItems(
 
 /**
  * The signed-in frame: the library's `AppShell`, which draws every piece of chrome the same way in
- * every app, fed with this product's data.
+ * every app, fed with Ringmaster's data. The rail is the only chrome.
  *
- * - The top of the 72 px rail is the group switcher ({@link GroupPicker}), then "Search", an icon
- *   cell with its tooltip that opens `search`.
- * - The middle is the destinations ({@link navItems}).
- * - The bottom is the connection while it is not live, Notifications with its unread count, and the
- *   account menu: the person's name and portrait, which open the profile, then Keyboard shortcuts
- *   on a device with a fine pointer, then Sign out. The theme is chosen on the profile only.
+ * - The middle of the 72 px rail is Ringmaster's four pages ({@link navItems}), Now with the count
+ *   of what needs the owner.
+ * - The bottom is the connection while it is not live, then the account menu: the person's name and
+ *   portrait, which open the profile, then Keyboard shortcuts on a device with a fine pointer, then
+ *   Sign out. The theme is chosen on the profile only.
  *
- * On a phone the tab bar's last slot is "Account": the avatar with the unread count, opening a sheet
- * with "Search", the groups ({@link GroupSheet}), Notifications and the account's choices.
- * Choosing "Search" there closes the sheet, which gives focus back to "Account", and then opens
- * the palette; closing the palette gives focus back to "Account" again.
+ * On a phone the tab bar holds the four pages, and its last slot is "Account": the avatar, opening
+ * a sheet with the account's choices.
+ *
+ * Seed's notes, tags, groups, notifications and billing keep their pages, reached by address, but
+ * the frame links to none of them.
  *
  * `shortcuts` draws the "Keyboard shortcuts" dialog; the app binds the keys ({@link ShortcutsList}).
- *
- * `search` is drawn once, at the end of the page's column, with no trigger of its own (such as
- * `SearchPalette`, which binds Ctrl K and `/` itself). Both "Search" entries open it by clicking
- * its hidden trigger.
+ * `palette` is drawn once, at the end of the page's column, with no trigger of its own: it binds
+ * its keys itself (`AppPalette`).
  *
  * Every page sits in one centred column of 48 rem; `wide` gives a data table 64 rem, and a form
  * never needs it. `banner` shows at the top of that column, above the page's own header, such as
@@ -180,14 +160,12 @@ export function AppFrame(
     currentPath,
     navigate,
     onSignOut,
-    groupPicker,
     banner,
-    unreadCount,
-    search,
+    needsYou = 0,
+    palette,
     shortcuts,
     language,
     wide = false,
-    dashboard = false,
     children,
   }: {
     user: FrameUser
@@ -196,80 +174,34 @@ export function AppFrame(
     currentPath?: string
     navigate?: Navigate
     onSignOut: () => void
-    groupPicker?: GroupPickerData
     banner?: ComponentChildren
-    /** How many notifications are unread. Left out, the rail has no bell. */
-    unreadCount?: number
-    /** The search palette, drawn once. Left out, the frame has no search. */
-    search?: ComponentChildren
+    /** How many things only the owner can move: Now's badge. `0` draws none. */
+    needsYou?: number
+    /** The command palette, drawn once. Left out, the frame has none. */
+    palette?: ComponentChildren
     /** The app's keyboard shortcuts and their dialog. Left out, the frame binds none. */
     shortcuts?: FrameShortcuts
     /** The interface language and its switch: the account menu's "Language" entry. */
     language?: AccountMenuLanguage
     /** Gives the page the wider column (64 rem), for a data table that needs it. */
     wide?: boolean
-    /** Shows the operator's Dashboard entry first in the rail. */
-    dashboard?: boolean
     children: ComponentChildren
   },
 ): JSX.Element {
   const t = useAppText()
-  const selected = groupPicker?.groups.find((group) => group.id === groupPicker.selectedId)
-  const activityGroupId = selected && canViewActivity(selected.role) ? selected.id : null
   const name = displayName(user, t.t("Frame.user"))
   // A person known only by the address would read it twice.
   const email = user.email && user.email !== name ? user.email : undefined
-  const hasSearch = search !== undefined
-  const searchItem = searchEntry(shortcuts?.singleKeys ?? true, t.t("Frame.search"))
-  const searchRoot = useRef<HTMLDivElement>(null)
-  const sheetSearch = useRef<HTMLDivElement>(null)
-  const open = () => openSearch(searchRoot.current)
-  const openFromSheet = () => {
-    const sheet = sheetSearch.current?.closest("dialog")
-    if (!sheet?.open) return open()
-    // The entry closes the sheet after this; the palette opens once it has, so the sheet's own
-    // close handler, which focuses "Account", runs first and the palette's field keeps focus.
-    sheet.addEventListener("close", open, { once: true })
-  }
   return (
     <AppShell
-      items={navItems(activityGroupId, t, dashboard)}
+      items={navItems(t, needsYou)}
       currentPath={currentPath}
       navigate={navigate}
-      switcher={groupPicker || hasSearch
-        ? ((place) =>
-          place === "sheet"
-            ? (
-              <div class="flex flex-col gap-2">
-                {hasSearch && (
-                  <div ref={sheetSearch} data-e2e="shell-search-sheet">
-                    <RailEntry item={searchItem} place="sheet" navigate={openFromSheet} />
-                  </div>
-                )}
-                {groupPicker && <GroupSheet {...groupPicker} navigate={navigate} />}
-              </div>
-            )
-            : (
-              <div class="flex flex-col items-center gap-1">
-                {groupPicker && <GroupPicker {...groupPicker} navigate={navigate} />}
-                {hasSearch && (
-                  <div data-e2e="shell-search-rail">
-                    <RailEntry item={searchItem} place="rail" navigate={open} />
-                  </div>
-                )}
-              </div>
-            ))
-        : undefined}
-      notifications={unreadCount === undefined
-        ? undefined
-        : { href: SCREEN_PATHS.notifications, unread: unreadCount }}
+      labels={{ counter: (count) => t.t("Frame.needsYouCount", { count }) }}
       account={{
         user: { name, email, avatarUrl: user.avatarUrl },
         headerHref: SCREEN_PATHS.profile,
-        items: [
-          { label: t.t("Frame.tags"), href: TAG_PATHS.list },
-          ...shortcutsMenuItems(shortcuts, t.t("Frame.shortcuts")),
-        ],
+        items: shortcutsMenuItems(shortcuts, t.t("Frame.shortcuts")),
         signOut: { label: t.t("Frame.signOut"), onClick: onSignOut },
         language,
       }}
@@ -278,7 +210,7 @@ export function AppFrame(
       width={wide ? "wide" : "default"}
     >
       {children}
-      {hasSearch && <div ref={searchRoot}>{search}</div>}
+      {palette}
       {shortcuts && <ShortcutsList {...shortcuts} />}
     </AppShell>
   )

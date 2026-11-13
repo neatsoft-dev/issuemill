@@ -169,8 +169,8 @@ test.describe("the app with the local-data module switched off", () => {
       await signIn(page, email, password)
 
       // A group.
-      await page.getByRole("navigation", { name: "Main navigation" })
-        .getByRole("link", { name: "Groups" }).click()
+      // Ringmaster's rail hides Groups; the page opens by its address.
+      await gotoApp(page, "/groups", page.getByRole("heading", { level: 1, name: "Groups" }))
       await createGroupInBrowser(page, "Online-only team")
 
       // A note: created, edited, and read again after a reload.

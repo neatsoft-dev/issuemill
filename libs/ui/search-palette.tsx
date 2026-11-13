@@ -133,6 +133,16 @@ function labels(t: Translator<string>): Omit<CommandPaletteLabels, "empty"> {
     close: t.t(`Search.close`),
     loading: t.t(`Search.loading`),
     error: t.t(`Search.error`),
+    stateChanged: (label, state) => t.t(`Search.stateChanged`, { label, state }),
+    commandsHint: t.t(`Search.commandsHint`),
+    withText: (label, text) => t.t(`Search.withText`, { label, text }),
+    back: t.t(`Search.back`),
+    recent: t.t(`Search.recent`),
+    bestMatch: t.t(`Search.bestMatch`),
+    results: (count) => t.t(`Search.results`, { count }),
+    keysMove: t.t(`Search.keysMove`),
+    keysOpen: t.t(`Search.keysOpen`),
+    keysAlternative: t.t(`Search.keysAlternative`),
   }
 }
 

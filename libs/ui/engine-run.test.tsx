@@ -13,6 +13,7 @@ import { createFormatters } from "@spy4x/time/format"
 import type { EngineRunPage, RunReport } from "@domain/engine"
 import { EngineRunScreen, type EngineRunScreenProps } from "./engine-run-screen.tsx"
 import { endedLine, eventTitle, runHeading, statusLine } from "./engine-run-text.ts"
+import { queueStatus, runStatus } from "./engine-overview-text.ts"
 
 const NOW = `2026-11-11T22:00:00.000Z`
 
@@ -64,7 +65,7 @@ const PROPS: EngineRunScreenProps = {
   error: null,
   missing: null,
   onRetry: () => {},
-  overviewHref: `/dashboard`,
+  overviewHref: `/`,
   runHref: (id) => `/runs/${id}`,
 }
 
@@ -84,12 +85,12 @@ const text = (markup: string) =>
 const hrefs = (markup: string) => [...markup.matchAll(/href="([^"]*)"/g)].map((m) => m[1])
 
 describe(`EngineRunScreen`, () => {
-  it(`starts with the page header and a link back to the dashboard, and shows loading first`, () => {
+  it(`starts with the page header and a link back to Now, and shows loading first`, () => {
     const markup = html({})
     expect(markup).toContain(`data-e2e="engine-run-title"`)
     expect(markup).toContain(`data-e2e="engine-run-loading"`)
-    expect(hrefs(markup)).toContain(`/dashboard`)
-    expect(markup).toContain(`aria-label="Back to Dashboard"`)
+    expect(hrefs(markup)).toContain(`/`)
+    expect(markup).toContain(`aria-label="Back to Now"`)
   })
 
   it(`says the run is not found, naming the id, when the mirror holds none`, () => {
@@ -245,6 +246,23 @@ describe(`run page text`, () => {
     expect(statusLine({ status: `constructor`, issue: null })).toBe(``)
   })
 
+  it(`marks each status with preact-ui's StatusMark, in the spec's words`, () => {
+    expect([`budget`, `turns`, `timeout`, `running`].map((status) => runStatus(status)))
+      .toEqual([
+        { text: `Out of budget`, status: `out-of-budget` },
+        { text: `Out of turns`, status: `out-of-turns` },
+        { text: `Out of time`, status: `out-of-time` },
+        { text: `Running`, status: `running` },
+      ])
+    expect(runStatus(`crashed`)).toEqual({ text: `crashed`, status: `stopped` })
+    expect(queueStatus(`blocked`, null).status).toBe(`blocked`)
+    expect(queueStatus(`queued`, `parked: slow CI`).status).toBe(`parked`)
+    const markup = html({ run: page({ status: `budget`, endedAt: NOW }) })
+    expect(markup).toMatch(/<span aria-hidden="true" class="[^"]*text-danger[^"]*"><svg/)
+    expect(text(markup)).toContain(`Out of budget`)
+    expect(markup).not.toContain(`Budget cap`)
+  })
+
   it(`falls back to the run's name when its issue has no title`, () => {
     expect(runHeading({ issue: `spy4x/seed#2`, title: null, mode: 2 }, `x`)).toBe(`Run on #2`)
     expect(runHeading({ issue: null, title: null, mode: 4 }, `x`)).toBe(`Planning run, x`)
@@ -287,7 +305,7 @@ describe(`EngineRunScreen in a browser`, () => {
     let retries = 0
     const root = await mount({ error: `HTTP 500`, onRetry: () => retries++ })
     expect(root.querySelector(`[data-e2e="engine-run-error"]`)?.textContent).toContain(
-      `Can't read this run.`,
+      `Couldn't load this run. Check your connection, then try again.`,
     )
     const button = [...root.querySelectorAll(`button`)].find((b) => b.textContent === `Try again`)
     if (!button) throw new Error(`no Try again button`)
@@ -307,10 +325,10 @@ describe(`EngineRunScreen in a browser`, () => {
     const parent = root.querySelector<HTMLAnchorElement>(`[data-e2e="engine-run-parent"]`)
     if (!parent) throw new Error(`no parent link`)
     await act(() => void click(parent))
-    const back = root.querySelector<HTMLAnchorElement>(`a[href="/dashboard"]`)
+    const back = root.querySelector<HTMLAnchorElement>(`a[href="/"]`)
     if (!back) throw new Error(`no link back`)
     await act(() => void click(back))
-    expect(went).toEqual([`/runs/p-1`, `/dashboard`])
+    expect(went).toEqual([`/runs/p-1`, `/`])
     await act(() => render(null, root))
   })
 })

@@ -6,10 +6,10 @@ import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { signUpWithCode } from "./fixtures/sign-up.ts"
 
 /**
- * One run's page (`/runs/:id`, docs/engine-run-page.md): the dashboard's row opens it without a
+ * One run's page (`/runs/:id`, docs/engine-run-page.md): Now's row opens it without a
  * page load, it passes axe-core and fits a phone and a desktop, and the run's activity line
  * changes without a reload when the mirror rewrites the row, carried by the database notification
- * and the socket's hint. The keyboard takes the person back to the dashboard.
+ * and the socket's hint. The keyboard takes the person back to Now.
  */
 
 const appBase = "http://app.localhost"
@@ -45,7 +45,7 @@ const stayedOpen = (page: Page) =>
   page.evaluate(() => (window as { stayedOpen?: boolean }).stayedOpen === true)
 
 test.describe("a run's page", () => {
-  test("opens from the dashboard, passes axe-core at 390 and 1440 px, and its activity line changes live", async ({ page, request }) => {
+  test("opens from Now, passes axe-core at 390 and 1440 px, and its activity line changes live", async ({ page, request }) => {
     // Two widths through axe-core on the dev server, then a live update, outgrow the default 30 s.
     test.setTimeout(90_000)
     const email = `e2e-run-page-${uuidV7().slice(-8)}@example.com`
@@ -68,7 +68,7 @@ test.describe("a run's page", () => {
       const { id } = await added.json() as { id: string }
 
       await signIn(page, email, password)
-      await expect(page).toHaveURL(`/dashboard`)
+      await expect(page).toHaveURL(`/`)
       await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
 
       // The row's link opens the page inside the app: the document stays the same.
@@ -100,11 +100,11 @@ test.describe("a run's page", () => {
       expect(await stayedOpen(page)).toBe(true)
 
       // The keyboard reaches the link back, and Enter follows it inside the app.
-      const back = page.getByRole("link", { name: "Back to Dashboard" })
+      const back = page.getByRole("link", { name: "Back to Now" })
       await back.focus()
       await expect(back).toBeFocused()
       await page.keyboard.press("Enter")
-      await expect(page).toHaveURL(`/dashboard`)
+      await expect(page).toHaveURL(`/`)
       expect(await stayedOpen(page)).toBe(true)
     } finally {
       await cleanup(request, email)

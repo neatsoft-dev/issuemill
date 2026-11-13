@@ -23,6 +23,17 @@ const MAX_LOGGED = 30
  * after a click, the click is passed instead (see `submitAuthForm`); every later attempt is
  * `page.goto(url)`.
  */
+/**
+ * Opens `path` through the app's router, without a page load, as a link would: Ringmaster's rail
+ * no longer links to Seed's pages (groups, notes), which still work and keep their live socket.
+ */
+export async function goInApp(page: Page, path: string): Promise<void> {
+  await page.evaluate((to) => {
+    history.pushState(null, "", to)
+    dispatchEvent(new PopStateEvent("popstate"))
+  }, path)
+}
+
 export async function gotoApp(
   page: Page,
   url: string,
@@ -117,10 +128,18 @@ export async function submitAuthForm(page: Page, url: string, ready: Locator): P
 }
 
 /**
- * Where sign-in and sign-up land: the notes list, or the group's Billing tab for the owner of a
- * group that never paid when the catalog's free plan allows nothing.
+ * Waits until sign-in or sign-up has landed: on Now (`/`) for the operator, once its title shows,
+ * or for anyone else where Seed's home sends them on, the notes list or the group's Billing tab when
+ * the catalog's free plan allows nothing. Everyone passes through `/` first, so the address alone
+ * cannot tell an operator's landing from the step before another person's.
  */
-export const SIGNED_IN_LANDING = /\/(notes|dashboard|groups\/[0-9a-f-]{36}\/billing)$/
+export async function waitForLanding(page: Page): Promise<void> {
+  await page.waitForFunction(() =>
+    /^\/(notes|groups\/[0-9a-f-]{36}\/billing)$/.test(location.pathname) ||
+    (location.pathname === `/` &&
+      document.querySelector(`[data-e2e=engine-overview-title]`) !== null)
+  )
+}
 
 /** Signs `email` in through the form and waits until the app has booted where sign-in lands. */
 export async function signIn(page: Page, email: string, password: string): Promise<void> {
@@ -129,7 +148,7 @@ export async function signIn(page: Page, email: string, password: string): Promi
   await page.locator("[data-e2e=auth-form-password]").fill(password)
   await gotoApp(page, "/notes", page.locator("[data-e2e=shell-ws-status]"), async () => {
     await page.locator("[data-e2e=auth-form-submit]").click()
-    await page.waitForURL(SIGNED_IN_LANDING)
+    await waitForLanding(page)
   })
 }
 

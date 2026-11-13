@@ -56,19 +56,19 @@ async function clickLink(): Promise<void> {
 }
 
 describe("NotFoundScreen", () => {
-  it("tells a signed-in person the page is not found and routes the link to the notes", async () => {
+  it("tells a signed-in person the page is not found and routes the link to Now", async () => {
     const heard = await mount(`member`)
     expect(find(`[data-e2e=not-found] h1`).textContent).toBe(`Page not found`)
     expect(find(`[data-e2e=not-found]`).textContent).toContain(`the page has moved`)
-    expect(find(`[data-e2e=not-found-link]`).getAttribute(`href`)).toBe(`/notes`)
+    expect(find(`[data-e2e=not-found-link]`).getAttribute(`href`)).toBe(`/`)
     await clickLink()
-    expect(heard).toEqual([`/notes`])
+    expect(heard).toEqual([`/`])
   })
 
   it("offers a signed-out visitor a link to sign in", async () => {
     const heard = await mount(`visitor`)
     expect(find(`[data-e2e=not-found] h1`).textContent).toBe(`Page not found`)
-    expect(find(`[data-e2e=not-found]`).textContent).toContain(`Sign in to get to your notes`)
+    expect(find(`[data-e2e=not-found]`).textContent).toContain(`Sign in to continue`)
     expect(find(`[data-e2e=not-found-link]`).getAttribute(`href`)).toBe(`/sign-in`)
     await clickLink()
     expect(heard).toEqual([`/sign-in`])
