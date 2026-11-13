@@ -1,11 +1,9 @@
 import type { JSX } from "preact"
+import { DARK_MEDIA } from "../components/shot.tsx"
 import { REPOSITORY_URL, SITE_NAME } from "../brand.ts"
 import { DEFAULT_LANGUAGE, siteTranslator } from "../languages.ts"
 import type { State } from "../utils.ts"
 import { define } from "../utils.ts"
-
-/** When the page shows its dark palette: the device asks for dark and `/theme.js` can run. */
-const DARK_MEDIA = `(prefers-color-scheme: dark) and (scripting: enabled)`
 
 /**
  * The document around every page. `data-theme="ink"` picks the near-black dark palette, which

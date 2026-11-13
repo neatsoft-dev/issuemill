@@ -29,6 +29,18 @@ export default {
   "HomeHero.source": "View the source",
   "HomeDemo.title": "Demo video",
   "HomeDemo.soon": "A short video of the panel will be here soon.",
+  "HomeShots.title": "Inside the panel",
+  "HomeShots.lead":
+    "What its owner sees after signing in, here with sample runs on five public projects.",
+  "HomeShots.dashboard": "The dashboard",
+  "HomeShots.dashboardAlt":
+    "The Ringmaster dashboard: today's spend against the daily budget, key figures for the last 7 and 30 days, and the latest lead runs, each with its issue, project, status and cost.",
+  "HomeShots.project": "One project",
+  "HomeShots.projectAlt":
+    "The page of the financy project in Ringmaster: its key figures and its five latest runs, done, parked, blocked and failed, with their cost.",
+  "HomeShots.run": "One run",
+  "HomeShots.runAlt":
+    "The page of one finished run in Ringmaster: the issue it worked on, its Done status, a summary of what it changed, and the pull request it opened.",
   "SiteNav.hireHint": "(opens antonshubin.com)",
   "SiteFooter.help": "For teams",
   "SiteFooter.hire": "Work with Anton",

@@ -29,6 +29,17 @@ export default {
   "HomeHero.source": "عرض الشيفرة المصدرية",
   "HomeDemo.title": "فيديو توضيحي",
   "HomeDemo.soon": "سيظهر هنا قريبًا فيديو قصير للوحة.",
+  "HomeShots.title": "نظرة داخل اللوحة",
+  "HomeShots.lead": "ما يراه المالك بعد تسجيل الدخول، وهنا مع تشغيلات تجريبية على خمسة مشاريع عامة.",
+  "HomeShots.dashboard": "لوحة المتابعة",
+  "HomeShots.dashboardAlt":
+    "لوحة متابعة Ringmaster: إنفاق اليوم مقابل الميزانية اليومية، والأرقام الرئيسية لآخر 7 و30 يومًا، وأحدث التشغيلات مع مهمة كل منها ومشروعها وحالتها وتكلفتها.",
+  "HomeShots.project": "مشروع واحد",
+  "HomeShots.projectAlt":
+    "صفحة مشروع financy في Ringmaster: أرقامه الرئيسية وآخر خمسة تشغيلات له، بين مكتمل ومؤجل ومحظور وفاشل، مع تكلفة كل منها.",
+  "HomeShots.run": "تشغيل واحد",
+  "HomeShots.runAlt":
+    "صفحة تشغيل مكتمل في Ringmaster: المهمة التي عمل عليها، وحالته «تم»، وملخص لما غيّره، وطلب الدمج الذي فتحه.",
   "SiteNav.hireHint": "(يفتح antonshubin.com)",
   "SiteFooter.help": "للفرق",
   "SiteFooter.hire": "اعمل مع أنطون",

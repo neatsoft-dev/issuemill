@@ -68,6 +68,12 @@
 # Playwright workers passes 500.
 #   systemd-run --user --scope --quiet -p TasksMax=3000 -p MemoryMax=8G deno task e2e:local
 #
+# `E2E_COMMAND` runs one shell command against the stack instead of Playwright, with the dev
+# server serving the SPA and `E2E_APP_URL` naming the stack's `http://app.localhost:<port>`. Its
+# exit code is the run's, and its deadline `E2E_LOCAL_TIMEOUT`. The website's screenshots use it
+# (apps/mpa/screenshots/README.md):
+#   E2E_COMMAND='deno task --cwd apps/mpa screenshots' deno task e2e:local
+#
 # The API reads `vapid.json` from the repository root. The script puts one there while it runs and
 # refuses to start when one is there already. It never prints a secret.
 set -euo pipefail
@@ -93,6 +99,8 @@ command -v deno >/dev/null || { echo "e2e:local needs deno"; exit 1; }
 PASS_SERVER=()
 PASS_SPECS=()
 PASS_ARGS=() # the arguments of a pass, one per line
+# A command needs one pass on the dev server and no spec.
+[ -z "${E2E_COMMAND:-}" ] || E2E_SPA=dev
 PLAN=$(deno run --allow-read infra/scripts/e2e-local-plan.ts "${E2E_SPA:-}" "$@")
 while IFS= read -r line; do
   case "$line" in
@@ -451,6 +459,18 @@ wait_for admin-proxy "${PIDS[-1]}" 30 answers "http://127.0.0.1:$ADMIN_FRONT_POR
 # Chromium resolves *.localhost itself; Playwright's own requests ask the system resolver.
 getent hosts app.localhost >/dev/null 2>&1 ||
   log "warning: app.localhost does not resolve here; requests the specs make outside the browser will fail"
+
+if [ -n "${E2E_COMMAND:-}" ]; then
+  # In the background, so a signal reaches the traps above while it runs.
+  log "running E2E_COMMAND at http://app.localhost:$FRONT_PORT"
+  E2E_APP_URL="http://app.localhost:$FRONT_PORT" setsid \
+    timeout --kill-after=10 "${E2E_LOCAL_TIMEOUT:-1500}" bash -c "$E2E_COMMAND" &
+  PIDS+=($!)
+  STATUS=0
+  wait "${PIDS[-1]}" || STATUS=$?
+  log "E2E_COMMAND exited with $STATUS"
+  exit "$STATUS"
+fi
 
 # The copy of the fixtures, and a config that points at it. Each pass adds its specs, with the port
 # named. It lives inside the checkout so `@playwright/test` resolves through this node_modules.

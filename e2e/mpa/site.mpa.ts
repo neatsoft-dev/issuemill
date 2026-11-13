@@ -79,7 +79,29 @@ test("on a 1440 × 900 screen the hero and the demo video's place leave the next
   await page.goto("/")
 
   await expect(page.locator("[data-e2e=home-demo-slot]")).toBeInViewport()
-  await expect(page.locator("#team-title")).toBeInViewport({ ratio: 1 })
+  await expect(page.locator("#shots-title")).toBeInViewport({ ratio: 1 })
+})
+
+test("a phone visitor without JavaScript sees the dashboard, a project and a run, each within the screen", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto("/")
+
+  const shots = page.locator("[data-e2e=home-shots] img")
+  await expect(shots).toHaveCount(3)
+  for (const shot of await shots.all()) {
+    await shot.scrollIntoViewIfNeeded()
+    await expect(shot).toHaveAttribute("alt", /Ringmaster/)
+    // Loaded, and the smallest file: a phone at scale 1 never fetches the 1280 px one.
+    await expect.poll(() => shot.evaluate((img: HTMLImageElement) => img.naturalWidth > 0)).toBe(
+      true,
+    )
+    expect(await shot.evaluate((img: HTMLImageElement) => img.currentSrc)).toMatch(
+      /-light-640\.webp/,
+    )
+    const box = await shot.boundingBox()
+    expect(box!.x).toBeGreaterThanOrEqual(0)
+    expect(box!.x + box!.width).toBeLessThanOrEqual(390)
+  }
 })
 
 test("a keyboard user skips the header: the first Tab shows the skip link and Enter lands on the content", async ({ page }) => {

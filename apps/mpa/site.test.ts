@@ -3,7 +3,8 @@ import { describe, it } from "@std/testing/bdd"
 import { App } from "@spy4x/preact-server"
 import AppWrapper from "./routes/_app.tsx"
 import Layout from "./routes/_layout.tsx"
-import Home, { HOME_HEAD } from "./routes/index.tsx"
+import Home, { HOME_HEAD, HOME_SHOTS } from "./routes/index.tsx"
+import { DARK_MEDIA, SHOT_WIDTHS, shotSrcset } from "./components/shot.tsx"
 import Pricing from "./routes/[[lang]]/pricing.tsx"
 import Features from "./routes/[[lang]]/features.tsx"
 import { handler as feature } from "./routes/[[lang]]/features/[slug].tsx"
@@ -164,6 +165,49 @@ describe("the public website", () => {
     // The band's heading is its one name: no caption repeats it to a screen reader.
     expect(html.match(/Demo video/g)).toHaveLength(1)
     expect(html).toContain(`<h2 id="demo-title"`)
+  })
+
+  it("shows the dashboard, a project and a run after the demo, each described and in the page's theme", async () => {
+    for (const language of [`en`, `ru`] as const) {
+      const { html } = await page(localePath(language, "/"))
+      const t = siteTranslator(language)
+      // Without the cache-busting version the server adds to every static file's address.
+      const band = html.slice(html.indexOf(`id="shots-title"`), html.indexOf(`id="team-title"`))
+        .replaceAll(/\?__v=[^\s"]+/g, ``)
+      const pictures = [...band.matchAll(/<picture>[\s\S]*?<\/picture>/g)].map((match) => match[0])
+
+      expect(html.indexOf(`data-e2e="home-demo-slot"`)).toBeLessThan(
+        html.indexOf(`id="shots-title"`),
+      )
+      expect(pictures, language).toHaveLength(HOME_SHOTS.length)
+      HOME_SHOTS.forEach((shot, index) => {
+        const picture = pictures[index]
+        const img = picture.match(/<img\b[^>]*>/)![0]
+        expect(img, shot.name).toContain(`alt="${t.t(shot.alt).replaceAll(`"`, `&quot;`)}"`)
+        expect(t.t(shot.alt).length, shot.name).toBeGreaterThan(60)
+        expect(img).toContain(`srcset="${shotSrcset(shot.name, `light`)}"`)
+        expect(img).toContain(`width="1280" height="800"`)
+        expect(img).toContain(`loading="lazy"`)
+        expect(picture).toContain(
+          `<source media="${DARK_MEDIA}" srcset="${shotSrcset(shot.name, `dark`)}"`,
+        )
+        expect(band).toContain(t.t(shot.caption))
+      })
+    }
+  })
+
+  it("points every screenshot on every home page at a file in static/shots", async () => {
+    const files = new Set<string>()
+    for (const language of SITE_LANGUAGES) {
+      const { html } = await page(localePath(language, "/"))
+      for (const match of html.matchAll(/\/shots\/[\w.-]+/g)) files.add(match[0])
+    }
+
+    expect(files.size).toBe(HOME_SHOTS.length * 2 * SHOT_WIDTHS.length)
+    for (const file of files) {
+      const stat = await Deno.stat(new URL(`./static${file}`, import.meta.url)).catch(() => null)
+      expect(stat?.isFile, file).toBe(true)
+    }
   })
 
   it("offers teams Anton's help after the demo, from a home page band and the footer, both linking to his booking page", async () => {

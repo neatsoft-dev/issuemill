@@ -23,16 +23,12 @@ apps/mpa/components/pricing-demo-plans.tsx
 apps/mpa/components/pricing-ways.tsx
 apps/mpa/components/proof-strip.tsx
 apps/mpa/components/section-intro.tsx
-apps/mpa/components/shot-viewer.tsx
-apps/mpa/components/shot.tsx
 apps/mpa/docs-list.ts
 apps/mpa/feature-pages.test.ts
 apps/mpa/feature-posts.test.ts
 apps/mpa/features-data.tsx
 apps/mpa/hire.ts
 apps/mpa/home-badge.test.ts
-apps/mpa/islands/shot-lightbox.test.ts
-apps/mpa/islands/shot-lightbox.tsx
 apps/mpa/islands/videos.tsx
 apps/mpa/lighthouse/lighthouserc.json
 apps/mpa/loops.ts

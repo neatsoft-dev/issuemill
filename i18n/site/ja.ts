@@ -32,6 +32,18 @@ export default {
   "HomeHero.source": "ソースコードを見る",
   "HomeDemo.title": "デモ動画",
   "HomeDemo.soon": "パネルの短い動画をまもなくここに掲載します。",
+  "HomeShots.title": "パネルの中身",
+  "HomeShots.lead":
+    "所有者がサインイン後に見る画面です。ここでは 5 つの公開プロジェクトのサンプル実行を表示しています。",
+  "HomeShots.dashboard": "ダッシュボード",
+  "HomeShots.dashboardAlt":
+    "Ringmaster のダッシュボード。1 日の予算に対する今日の支出、直近 7 日と 30 日の主要な数値、最新の実行の一覧（それぞれ Issue、プロジェクト、ステータス、費用付き）が表示されています。",
+  "HomeShots.project": "プロジェクト",
+  "HomeShots.projectAlt":
+    "Ringmaster の financy プロジェクトのページ。主要な数値と、完了・保留・ブロック・失敗を含む直近 5 件の実行が費用とともに表示されています。",
+  "HomeShots.run": "1 件の実行",
+  "HomeShots.runAlt":
+    "Ringmaster で完了した実行のページ。取り組んだ Issue、「完了」のステータス、変更内容の要約、作成したプルリクエストが表示されています。",
   "SiteNav.hireHint": "（antonshubin.comが開きます）",
   "SiteFooter.help": "チーム向け",
   "SiteFooter.hire": "Antonに依頼する",

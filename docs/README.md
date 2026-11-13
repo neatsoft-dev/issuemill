@@ -142,8 +142,9 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [Financy extraction inventory](financy-extraction-inventory.md)
 - [Screenshots](screenshots/): `record.ts` re-records the README's pictures, and `admin-video.ts`
   (`deno task video:admin`) the website's admin panel video, under [its music](screenshots/MUSIC.md).
-- [The website's Open Graph cards](../apps/mpa/screenshots/README.md): what each page shares, and
-  `deno task --cwd apps/mpa og`, which draws the cards again.
+- [The website's pictures](../apps/mpa/screenshots/README.md): the panel's screenshots on the home
+  page, taken by `deno task --cwd apps/mpa screenshots`, and the Open Graph card each page shares,
+  drawn by `deno task --cwd apps/mpa og`.
 
 ## Archive
 

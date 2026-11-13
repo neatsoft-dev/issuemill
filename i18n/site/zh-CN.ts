@@ -28,6 +28,17 @@ export default {
   "HomeHero.source": "查看源代码",
   "HomeDemo.title": "演示视频",
   "HomeDemo.soon": "面板的简短视频即将在这里发布。",
+  "HomeShots.title": "面板一览",
+  "HomeShots.lead": "这是主人登录后看到的界面，这里展示的是五个公开项目的示例运行。",
+  "HomeShots.dashboard": "仪表盘",
+  "HomeShots.dashboardAlt":
+    "Ringmaster 仪表盘：今天的花费与每日预算的对比，最近 7 天和 30 天的关键数据，以及最新的运行列表，每条都有对应的 issue、项目、状态和费用。",
+  "HomeShots.project": "单个项目",
+  "HomeShots.projectAlt":
+    "Ringmaster 中 financy 项目的页面：它的关键数据，以及最近五次运行（已完成、已搁置、已阻塞和失败）及各自的费用。",
+  "HomeShots.run": "单次运行",
+  "HomeShots.runAlt":
+    "Ringmaster 中一次已完成运行的页面：它处理的 issue、“完成”状态、改动摘要，以及它打开的拉取请求。",
   "SiteNav.hireHint": "（打开 antonshubin.com）",
   "SiteFooter.help": "团队服务",
   "SiteFooter.hire": "与 Anton 合作",

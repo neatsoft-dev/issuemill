@@ -31,6 +31,18 @@ export default {
   "HomeHero.source": "Ver el código fuente",
   "HomeDemo.title": "Vídeo de demostración",
   "HomeDemo.soon": "Pronto habrá aquí un vídeo corto del panel.",
+  "HomeShots.title": "Así es el panel",
+  "HomeShots.lead":
+    "Lo que ve su dueño al entrar, aquí con ejecuciones de ejemplo en cinco proyectos públicos.",
+  "HomeShots.dashboard": "El panel principal",
+  "HomeShots.dashboardAlt":
+    "El panel principal de Ringmaster: el gasto de hoy frente al presupuesto diario, las cifras clave de los últimos 7 y 30 días y las últimas ejecuciones, cada una con su issue, proyecto, estado y coste.",
+  "HomeShots.project": "Un proyecto",
+  "HomeShots.projectAlt":
+    "La página del proyecto financy en Ringmaster: sus cifras clave y sus cinco últimas ejecuciones, terminadas, aparcadas, bloqueadas y fallidas, con su coste.",
+  "HomeShots.run": "Una ejecución",
+  "HomeShots.runAlt":
+    "La página de una ejecución terminada en Ringmaster: el issue que trabajó, su estado Hecho, un resumen de lo que cambió y el pull request que abrió.",
   "SiteNav.hireHint": "(abre antonshubin.com)",
   "SiteFooter.help": "Para equipos",
   "SiteFooter.hire": "Trabaja con Anton",

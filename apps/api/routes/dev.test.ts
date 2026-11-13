@@ -58,6 +58,221 @@ Deno.test("the engine run route refuses an empty or overlong activity line", asy
   }
 })
 
+/** One query the route ran: its SQL text with `$n` for each value, and the values bound. */
+interface Query {
+  text: string
+  values: unknown[]
+}
+
+/**
+ * Posts `body` to `/engine-run` on a database that records every query instead of running it.
+ * A fragment inside a query (`tx\`NOW()\``) shows in its parent's text, its values in the parent's.
+ */
+async function postEngineRun(body: unknown): Promise<{ status: number; queries: Query[] }> {
+  const queries: Query[] = []
+  const fragment = (strings: TemplateStringsArray, ...values: unknown[]) => ({ strings, values })
+  type Fragment = ReturnType<typeof fragment>
+  const isFragment = (value: unknown): value is Fragment =>
+    typeof value === `object` && value !== null && `strings` in value
+  const flatten = (part: Fragment, values: unknown[]): string =>
+    part.strings.reduce((text, string, i) => {
+      if (i === 0) return string
+      const value = part.values[i - 1]
+      if (isFragment(value)) return `${text}${flatten(value, values)}${string}`
+      values.push(value)
+      return `${text}$${values.length}${string}`
+    }, ``)
+  const tx = Object.assign((strings: TemplateStringsArray, ...values: unknown[]) => {
+    const part = fragment(strings, ...values)
+    // A query the route awaits is recorded; a fragment is read into its parent.
+    return Object.assign(part, {
+      then(resolve: (rows: unknown[]) => void) {
+        const bound: unknown[] = []
+        queries.push({ text: flatten(part, bound).replace(/\s+/g, ` `).trim(), values: bound })
+        resolve([])
+      },
+    })
+  }, {
+    // As in postgres.js: raw text, spliced into the query that holds it.
+    unsafe: (text: string) => fragment(Object.assign([text], { raw: [text] })),
+    json: (value: unknown) => ({ json: value }),
+  })
+  const sql = { begin: (run: (tx: unknown) => Promise<unknown>) => run(tx) }
+  const response = await createDevRoute({
+    isDev: true,
+    db: {} as DevRouteDeps["db"],
+    sql: sql as unknown as DevRouteDeps["sql"],
+    closeSockets: () => 0,
+    forgetCodeBudget: () => Promise.resolve(),
+    freePlanAllowsNothing: false,
+  }).request("/engine-run", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  })
+  return { status: response.status, queries }
+}
+
+/** The run row the route inserted, column by column, with each SQL expression's bound values. */
+function insertedRun(queries: Query[]): Record<string, string> {
+  const insert = queries.find((query) => query.text.startsWith(`INSERT INTO engine_runs`))
+  if (!insert) throw new Error(`no run inserted: ${JSON.stringify(queries)}`)
+  const [, columns, values] = insert.text.match(/\((.+?)\) VALUES \((.+)\)$/)!
+  // Split the values at the commas between expressions, not those inside `make_interval(…)`.
+  const expressions = values.split(/,(?![^(]*\))/).map((part) => part.trim())
+  return Object.fromEntries(
+    columns.split(`,`).map((column, i) => [
+      column.trim(),
+      expressions[i].replace(/\$(\d+)/g, (_, n) => JSON.stringify(insert.values[Number(n) - 1])),
+    ]),
+  )
+}
+
+Deno.test("the engine run route keeps its finished $1.25 seed run when only a name is given", async () => {
+  const { status, queries } = await postEngineRun({ name: "e2e run" })
+  expect(status).toBe(200)
+  const run = insertedRun(queries)
+  expect(run).toMatchObject({
+    name: `"e2e run"`,
+    model: `"opus"`,
+    cwd: `"/home/e2e/sync/code/seed"`,
+    issue: `null`,
+    started_at: `NOW() - make_interval(mins => 0)`,
+    ended_at: `NOW() - make_interval(mins => 0)`,
+    status: `"done"`,
+    cost_micros: `1250000`,
+    activity: `null`,
+    result: `null`,
+  })
+  expect(queries.some((query) => query.text.includes(`engine_queue`))).toBe(false)
+})
+
+Deno.test("the engine run route keeps a run with an activity line running, with no end", async () => {
+  const { queries } = await postEngineRun({ name: "e2e run", activity: "Reading the issue." })
+  expect(insertedRun(queries)).toMatchObject({
+    ended_at: `null`,
+    status: `"running"`,
+    activity: `"Reading the issue."`,
+  })
+})
+
+Deno.test("the engine run route writes the project, issue, status, model, cost and times it is given", async () => {
+  const { status, queries } = await postEngineRun({
+    name: "lead",
+    project: "financy",
+    issue: "spy4x/financy#12",
+    status: "failed",
+    model: "sonnet",
+    costMicros: 3_400_000,
+    startedMinutesAgo: 90,
+    minutes: 25,
+  })
+  expect(status).toBe(200)
+  expect(insertedRun(queries)).toMatchObject({
+    model: `"sonnet"`,
+    cwd: `"/home/e2e/sync/code/financy"`,
+    issue: `"spy4x/financy#12"`,
+    started_at: `NOW() - make_interval(mins => 90)`,
+    ended_at: `NOW() - make_interval(mins => 65)`,
+    status: `"failed"`,
+    cost_micros: `3400000`,
+  })
+})
+
+Deno.test("the engine run route stores the summary and pull requests as the run's report", async () => {
+  const prs = [`https://github.com/spy4x/financy/pull/90`]
+  const { queries } = await postEngineRun({ name: "lead", summary: "Imported the CSV.", prs })
+  // Through `tx.json`, so Postgres stores an object, not a JSON string that reads as no report.
+  expect(JSON.parse(insertedRun(queries).result)).toEqual({
+    json: { summary: "Imported the CSV.", prs },
+  })
+  const { queries: summaryOnly } = await postEngineRun({ name: "lead", summary: "Done." })
+  expect(JSON.parse(insertedRun(summaryOnly).result)).toEqual({
+    json: { summary: "Done.", prs: [] },
+  })
+})
+
+Deno.test("the engine run route never ends a run later than now", async () => {
+  const { queries } = await postEngineRun({ name: "lead", startedMinutesAgo: 10, minutes: 40 })
+  expect(insertedRun(queries).ended_at).toBe(`NOW() - make_interval(mins => 0)`)
+})
+
+Deno.test("the engine run route lets a given status win over the activity line", async () => {
+  const { queries } = await postEngineRun({ name: "lead", activity: "Merged.", status: "done" })
+  expect(insertedRun(queries)).toMatchObject({
+    status: `"done"`,
+    ended_at: `NOW() - make_interval(mins => 0)`,
+  })
+})
+
+Deno.test("the engine run route queues the issue's title, claimed while running and done after", async () => {
+  const queued = (queries: Query[]) =>
+    queries.find((query) => query.text.startsWith(`INSERT INTO engine_queue`))
+  for (const [body, status] of [[{}, `done`], [{ status: `running` }, `claimed`]] as const) {
+    const { queries } = await postEngineRun({
+      name: "lead",
+      issue: "spy4x/seed#7",
+      title: "Offline search",
+      ...body,
+    })
+    expect(queued(queries)?.values).toEqual([
+      `spy4x/seed#7`,
+      `Offline search`,
+      status,
+      expect.any(String),
+    ])
+  }
+  // Without a title there is nothing to show in the queue, so the issue is not queued.
+  const { queries } = await postEngineRun({ name: "lead", issue: "spy4x/seed#7" })
+  expect(queued(queries)).toBeUndefined()
+})
+
+Deno.test("the engine run route binds a hostile name and title as values, never as SQL", async () => {
+  const hostile = `x'); DROP TABLE engine_runs; --`
+  const { status, queries } = await postEngineRun({
+    name: hostile,
+    issue: "spy4x/seed#1",
+    title: hostile,
+  })
+  expect(status).toBe(200)
+  for (const query of queries) expect(query.text).not.toContain(`DROP TABLE`)
+  expect(queries.flatMap((query) => query.values)).toContain(hostile)
+})
+
+Deno.test("the engine run route refuses fields outside their bounds", async () => {
+  for (
+    const field of [
+      { project: "" },
+      { project: "a/b" },
+      { project: "x".repeat(65) },
+      { issue: "seed#1" },
+      { issue: "spy4x/seed#0" },
+      { issue: "spy4x/seed#12345678" },
+      { title: "x".repeat(201) },
+      { title: "A title without an issue" },
+      { status: "exploded" },
+      { model: "" },
+      { model: "x".repeat(41) },
+      { costMicros: -1 },
+      { costMicros: 100_000_001 },
+      { costMicros: 1.5 },
+      { startedMinutesAgo: 43_201 },
+      { startedMinutesAgo: -1 },
+      { minutes: 601 },
+      { summary: "" },
+      { summary: "x".repeat(2001) },
+      { prs: "https://github.com/spy4x/seed/pull/1" },
+      { prs: [""] },
+      { prs: ["x".repeat(201)] },
+      { prs: Array(6).fill("https://github.com/spy4x/seed/pull/1") },
+    ]
+  ) {
+    const { status, queries } = await postEngineRun({ name: "lead", ...field })
+    expect(status, JSON.stringify(field)).toBe(400)
+    expect(queries).toEqual([])
+  }
+})
+
 Deno.test("the engine activity route refuses outside development and writes nothing", async () => {
   const response = await devRoute(true, false).request("/engine-run/activity", {
     method: "POST",

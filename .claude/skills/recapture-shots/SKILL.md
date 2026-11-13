@@ -64,7 +64,8 @@ systemd-run --user --scope --quiet -p TasksMax=4000 -p MemoryMax=8G timeout 900 
 ```
 
 A failing screen is listed at the end and the run exits 1; fix the cause and run again, at most
-three times. The script deletes its four demo accounts at the end, also when it fails.
+three times. The script deletes its operator account at the end, also when it fails; its README
+(`apps/mpa/screenshots/README.md`) shows how to run it on a stack of its own instead.
 
 Then, from the worktree root, record the README pictures the same way:
 

@@ -85,7 +85,8 @@ groups and their permissions are in `infra/scripts/test.ts`. A full run fails at
 file, when a test file is in no group, so a new test never skips silently.
 
 Each app also has tasks of its own, in its `deno.json`. Run one from the root with
-`deno task --cwd apps/<app> <task>`. The website's `og` task draws its Open Graph cards
+`deno task --cwd apps/<app> <task>`. The website's `og` task draws its Open Graph cards, and its
+`screenshots` task takes the panel's screenshots for the home page
 ([how](../apps/mpa/screenshots/README.md)).
 
 ## The smoke set

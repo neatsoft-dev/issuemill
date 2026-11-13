@@ -6,6 +6,8 @@ import { WindowFrame } from "@spy4x/preact-ui/window-frame"
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import { siteEnglishText } from "@ui/site-text.ts"
 import { Band } from "../components/band.tsx"
+import { Shot } from "../components/shot.tsx"
+import { ShotViewer } from "../components/shot-viewer.tsx"
 import { TeamHandoff } from "../components/team-handoff.tsx"
 import { organizationId, organizationJsonLd } from "../contact-links.ts"
 import { SITE_LANGUAGES } from "../languages.ts"
@@ -27,7 +29,7 @@ export function homeHead(t: Translator<string>): { title: string; description: s
 }
 
 /** The day the home page's content last changed: the sitemap's `lastmod`. Change it with it. */
-export const HOME_UPDATED = `2026-11-09`
+export const HOME_UPDATED = `2026-11-13`
 
 /** The home page's head in English, for the page list. */
 export const HOME_HEAD = homeHead(siteEnglishText())
@@ -113,10 +115,51 @@ function DemoSlot(): JSX.Element {
   )
 }
 
+/** The screenshots the home page shows (`static/shots/`), with their caption and alt text keys. */
+export const HOME_SHOTS = [
+  { name: `dashboard`, caption: `HomeShots.dashboard`, alt: `HomeShots.dashboardAlt` },
+  { name: `project`, caption: `HomeShots.project`, alt: `HomeShots.projectAlt` },
+  { name: `run`, caption: `HomeShots.run`, alt: `HomeShots.runAlt` },
+] as const
+
+/**
+ * What the panel looks like: the dashboard wide, then one project's page and one run's page side
+ * by side from 640 px, stacked on a phone. Each picture follows the page's theme, and opens in the
+ * lightbox with JavaScript on; without it they stay plain pictures.
+ */
+function ShotsBand(): JSX.Element {
+  const { t } = useSite()
+  const [dashboard, ...rest] = HOME_SHOTS
+  const frame = (shot: (typeof HOME_SHOTS)[number], sizes: string) => (
+    <WindowFrame key={shot.name} variant="plain" caption={t.t(shot.caption)}>
+      <Shot name={shot.name} alt={t.t(shot.alt)} sizes={sizes} />
+    </WindowFrame>
+  )
+  return (
+    <Band id="panel" labelledBy="shots-title" class="pt-0 lg:pt-0">
+      <div class="flex flex-col gap-8" data-e2e="home-shots">
+        <div class="flex max-w-3xl flex-col gap-3 sm:mx-auto sm:text-center">
+          <h2 id="shots-title" class="text-2xl font-semibold tracking-tight text-balance">
+            {t.t(`HomeShots.title`)}
+          </h2>
+          <p class="text-muted text-pretty">{t.t(`HomeShots.lead`)}</p>
+        </div>
+        {frame(dashboard, `(min-width: 1152px) 1088px, calc(100vw - 2rem)`)}
+        <div class="grid gap-8 sm:grid-cols-2">
+          {rest.map((shot) =>
+            frame(shot, `(min-width: 1152px) 528px, (min-width: 640px) 50vw, 100vw`)
+          )}
+        </div>
+      </div>
+      <ShotViewer />
+    </Band>
+  )
+}
+
 /**
  * The home page, the website's one page: what Ringmaster is, the way to sign in, the place of
- * the demo video, and the way to have Anton set the same workflow up for a team. `/` in the
- * default language and `/<language>` in every other (`routes/[lang]/index.tsx`).
+ * the demo video, screenshots of the panel, and the way to have Anton set the same workflow up
+ * for a team. `/` in the default language and `/<language>` in every other (`routes/[lang]/index.tsx`).
  */
 export default define.page(function Home({ state }) {
   const { t } = useSite()
@@ -128,6 +171,7 @@ export default define.page(function Home({ state }) {
     <SiteFrame state={state} path="/" head={head}>
       <Hero signIn={spaLinks(state.spaOrigin).signIn} />
       <DemoSlot />
+      <ShotsBand />
       <TeamHandoff />
     </SiteFrame>
   )

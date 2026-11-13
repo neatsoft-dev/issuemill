@@ -7,6 +7,7 @@ import { PASSWORD_METHOD } from "@spy4x/server/auth/password"
 import { normalizeEmail } from "@spy4x/server/auth"
 import { authEmailSchema, authLoginSchema, UserRole } from "@domain/identity"
 import { GroupRole } from "@domain/groups"
+import { ProjectName } from "@domain/engine"
 import { recordAccessChange } from "@server/groups/group-change-log.ts"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
@@ -83,6 +84,10 @@ export interface DevRouteDeps {
  * `POST /engine-run` with `{ name }` adds a finished lead run of that name, started now and costing
  * $1.25, to the mirrored engine tables, and announces the change in the same transaction the way a
  * mirror pass does. The dashboard's e2e spec sees it arrive without a reload. It answers `{ id }`.
+ * With an `activity` line the run is still going. The website's screenshots (`apps/mpa/screenshots`)
+ * vary the rest: `project` (its folder under `sync/code`, `seed` by default), `issue` and its queue
+ * `title`, `status`, `model`, `costMicros`, `startedMinutesAgo`, `minutes` (how long it ran), and
+ * its report's `summary` and `prs`.
  *
  * `GET /free-plan` answers `{ allowsNothing }`: whether billing is on and the free plan allows
  * nothing. The e2e sign-up fixture then puts each new group on the paid plan, so the specs run on
@@ -175,17 +180,39 @@ export function createDevRoute(deps: DevRouteDeps) {
       }
       const validation = validate(engineRunSchema, body)
       if (validation.error) return validationResponse(c, validation.error.details)
+      const run = validation.data
       const id = uuidV7()
-      // With an activity line the run is still going, as a run's page shows it.
-      const activity = validation.data.activity ?? null
-      const running = activity !== null
+      // With an activity line and no status the run is still going, as a run's page shows it.
+      const activity = run.activity ?? null
+      const status = run.status ?? (activity === null ? `done` : `running`)
+      const ago = run.startedMinutesAgo ?? 0
+      // A run ends `minutes` after it started, and never later than now.
+      const endedAgo = Math.max(ago - (run.minutes ?? 0), 0)
+      // The run's final answer, in the keys the old engine wrote (`parseReport`).
+      const result = run.summary || run.prs
+        ? { summary: run.summary ?? null, prs: run.prs ?? [] }
+        : null
       await deps.sql.begin(async (tx) => {
         await tx`
-          INSERT INTO engine_runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
-            max_turns, allow, started_at, ended_at, status, cost_micros, activity)
-          VALUES (${id}, ${validation.data.name}, 3, 'opus', 'medium', '/home/e2e/sync/code/seed',
-            600, 5000000, 50, '[]', NOW(), ${running ? null : tx`NOW()`},
-            ${running ? `running` : `done`}, 1250000, ${activity})`
+          INSERT INTO engine_runs (id, name, mode, model, effort, cwd, issue, deadline_sec,
+            budget_micros, max_turns, allow, started_at, ended_at, status, cost_micros, activity,
+            result)
+          VALUES (${id}, ${run.name}, 3, ${run.model ?? `opus`}, 'medium',
+            ${`/home/e2e/sync/code/${run.project ?? `seed`}`}, ${run.issue ?? null}, 600, 5000000,
+            50, '[]', NOW() - make_interval(mins => ${ago}),
+            ${status === `running` ? null : tx`NOW() - make_interval(mins => ${endedAgo})`},
+            ${status}, ${run.costMicros ?? 1250000}, ${activity},
+            ${result === null ? null : tx.json(result)})`
+        if (run.issue && run.title) {
+          // The queue item gives the run its heading, "#12 Its title", as the mirror's does.
+          await tx`
+            INSERT INTO engine_queue (issue, title, source, rank, status, run_id, planned_at,
+              updated_at)
+            VALUES (${run.issue}, ${run.title}, 'github', 0,
+              ${status === `running` ? `claimed` : `done`}, ${id}, NOW(), NOW())
+            ON CONFLICT (issue) DO UPDATE SET title = EXCLUDED.title, status = EXCLUDED.status,
+              run_id = EXCLUDED.run_id, updated_at = NOW()`
+        }
         await announceEngineChange(tx, 1)
       })
       return c.json({ id })
@@ -265,8 +292,38 @@ const addMemberSchema = authLoginSchema.and({
   role: type.enumerated(GroupRole.VIEWER, GroupRole.EDITOR, GroupRole.ADMIN),
 })
 
-/** The body of `POST /engine-run`. */
-const engineRunSchema = type({ name: "0 < string <= 100", "activity?": "0 < string <= 300" })
+/** The statuses a run can end with, and `running`, as the mirror writes them. */
+const RUN_STATUSES = [
+  `running`,
+  `done`,
+  `parked`,
+  `blocked`,
+  `waiting`,
+  `failed`,
+  `timeout`,
+  `budget`,
+  `turns`,
+  `stopped`,
+] as const
+
+/** The body of `POST /engine-run`; every bound keeps a run the mirror could have written. */
+const engineRunSchema = type({
+  name: "0 < string <= 100",
+  "activity?": "0 < string <= 300",
+  "project?": ProjectName,
+  "issue?": /^[\w.-]{1,64}\/[\w.-]{1,64}#[1-9]\d{0,6}$/,
+  "title?": "0 < string <= 200",
+  "status?": type.enumerated(...RUN_STATUSES),
+  "model?": "0 < string <= 40",
+  // At most $100, in millionths of a dollar as the column holds it.
+  "costMicros?": "0 <= number.integer <= 100000000",
+  // At most 30 days back, and a run of at most 10 hours.
+  "startedMinutesAgo?": "0 <= number.integer <= 43200",
+  "minutes?": "0 <= number.integer <= 600",
+  // The report: what the run says it did and the pull requests it opened.
+  "summary?": "0 < string <= 2000",
+  "prs?": type("0 < string <= 200").array().atMostLength(5),
+}).narrow((run, ctx) => !run.title || !!run.issue || ctx.mustBe(`a run with an issue for a title`))
 
 /** The body of `POST /engine-run/activity`. */
 const engineActivitySchema = type({ id: "string.uuid", activity: "0 < string <= 300" })
