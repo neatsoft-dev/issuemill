@@ -177,6 +177,10 @@ export default {
   "Reason.PLAN_FEATURE_MISSING": "O plano do grupo não inclui isto.",
   "Reason.PLAN_LIMIT_REACHED": "O grupo chegou ao limite do plano.",
   "Reason.POST_NOT_FOUND": "Este post não existe mais.",
+  "Reason.PROJECT_EXISTS": "Este projeto já está cadastrado. Nada foi alterado.",
+  "Reason.PROJECT_NAME_INVALID":
+    "Use só o nome do repositório: letras, números, pontos, hifens e sublinhados, até 100 caracteres.",
+  "Reason.PROJECT_NO_CHECKOUT": "Não há cópia local deste repositório nesta máquina.",
   "Reason.REVISION_NOT_FOUND": "Esta versão anterior não existe mais.",
   "Reason.PROVIDER_ERROR": "O provedor de pagamento não respondeu. Tente de novo.",
   "Reason.REQUEST_ORIGIN_INVALID":

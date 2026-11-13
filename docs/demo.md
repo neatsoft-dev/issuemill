@@ -116,6 +116,9 @@ updates the demo in the same PR:
   seeded with nothing: only the homelab's mirror fills them, and a demo server runs none. The
   dashboard views (`v_*`) read those tables, so they show no rows on a demo server and need no
   change.
+- **Added projects and checkouts** (`projects_added`, `engine_checkouts`,
+  [engine-projects.md](engine-projects.md)) are wiped like the rest and seeded with nothing: a
+  demo server has no checkouts, so "Add project" answers that the repository has none there.
 - **The engine's queue** (`queue_items`, `tick_decisions`, `queue_projects`, `queue_plan`,
   [engine-queue.md](engine-queue.md)) is wiped like the rest and seeded with nothing: only
   `engine:tick` and the dispatcher (`engine:dispatch`) on the homelab fill it.

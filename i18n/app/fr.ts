@@ -2260,6 +2260,7 @@ export default {
   "Palette.empty": "Aucune commande ne correspond.",
   "Palette.now": "Aller à « Maintenant »",
   "Palette.projects": "Aller aux projets",
+  "Palette.addProject": "Ajouter un projet",
   "Palette.runs": "Aller aux exécutions",
   "Palette.spend": "Aller aux dépenses",
   "Palette.profile": "Aller au profil",

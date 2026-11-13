@@ -51,6 +51,12 @@ export interface EngineOverviewScreenProps {
    * project names are not links, as in the admin app, which has no project pages.
    */
   navigate?: Navigate
+  /**
+   * The page header's primary action. On a project's page this is where its lead limit stepper
+   * goes, the control that lets the lead start runs in a project added at lead limit 0
+   * (docs/engine-projects.md). Left out, the header has none.
+   */
+  action?: JSX.Element
 }
 
 /**
@@ -69,6 +75,7 @@ export function EngineOverviewScreen(
     project = null,
     notFound = false,
     navigate,
+    action,
   }: EngineOverviewScreenProps,
 ): JSX.Element {
   const back = project === null ? undefined : { href: RINGMASTER_PATHS.now, label: TEXT.title }
@@ -97,6 +104,7 @@ export function EngineOverviewScreen(
         subtitle={project === null ? TEXT.subtitle : TEXT.projectSubtitle(projectLabel(project))}
         back={back}
         navigate={navigate}
+        action={action}
         titleDataE2E="engine-overview-title"
       />
       {overview === null

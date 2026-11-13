@@ -22,4 +22,13 @@ describe(`PlaceholderScreen`, () => {
       expect(html, page).toMatch(/<a [^>]*href="\/"[^>]*>Go to Now<\/a>/)
     }
   })
+
+  it(`offers Add project as the projects page's primary action, and on no other page`, () => {
+    for (const page of PAGES) {
+      const html = renderToString(<PlaceholderScreen page={page} />)
+      const link = /<a [^>]*href="\/projects\/new"[^>]*>.*?Add project.*?<\/a>/
+      if (page === `projects`) expect(html).toMatch(link)
+      else expect(html, page).not.toContain(`/projects/new`)
+    }
+  })
 })

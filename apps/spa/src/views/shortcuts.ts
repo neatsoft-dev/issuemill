@@ -14,13 +14,16 @@ export interface SpaShortcutPorts {
   overviewPage?: { openRange(): void; openCustomise(): void } | null
   /** The benchmark page's keys while it is open; `null` or left out on every other page. */
   benchmarkPage?: { run(): void; copy(): void } | null
+  /** The projects page's key while it is open; `null` or left out on every other page. */
+  projectsPage?: { addProject(): void } | null
 }
 
 /**
  * The SPA's keyboard shortcuts, the one list the "Keyboard shortcuts" dialog shows and the frame
  * binds, each described by a key of the `app` catalog: `?` and Escape, the palette's keys, which
  * the palette binds itself and this list only names, and a `g` sequence for each page of the rail
- * and for the profile. Seed's hidden pages keep their own keys while they are open: the overview's
+ * and for the profile. The projects page adds `c` for "Add project" while it is open. Seed's hidden
+ * pages keep their own keys while they are open: the overview's
  * `d` and `c`, and the benchmark's `r` and `c`.
  */
 export function spaShortcutRows(ports: SpaShortcutPorts): ShortcutRow[] {
@@ -42,6 +45,14 @@ export function spaShortcutRows(ports: SpaShortcutPorts): ShortcutRow[] {
     go(GO_TO_KEYS.runs, `Frame.runs`, RINGMASTER_PATHS.runs),
     go(GO_TO_KEYS.spend, `Frame.spend`, RINGMASTER_PATHS.spend),
     go(PROFILE_KEYS, `Shortcuts.profile`, SCREEN_PATHS.profile),
+    ...(ports.projectsPage
+      ? [{
+        keys: "c",
+        description: `Palette.addProject`,
+        group: page,
+        run: ports.projectsPage.addProject,
+      }]
+      : []),
     ...(ports.overviewPage
       ? [
         {

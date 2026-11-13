@@ -244,7 +244,7 @@ Deno.test("the engine run route refuses fields outside their bounds", async () =
     const field of [
       { project: "" },
       { project: "a/b" },
-      { project: "x".repeat(65) },
+      { project: "x".repeat(101) },
       { issue: "seed#1" },
       { issue: "spy4x/seed#0" },
       { issue: "spy4x/seed#12345678" },
@@ -293,5 +293,38 @@ Deno.test("the engine activity route refuses a body without a run id or a usable
       body: JSON.stringify(body),
     })
     expect(response.status).toBe(400)
+  }
+})
+
+/** Posts `body` to `/engine-checkout`, recording each query's bound values instead of running it. */
+async function postCheckout(body: unknown, isDev = true) {
+  const written: unknown[][] = []
+  const sql = (_strings: TemplateStringsArray, ...values: unknown[]) => {
+    written.push(values)
+    return Promise.resolve([])
+  }
+  const response = await createDevRoute({
+    isDev,
+    db: {} as DevRouteDeps["db"],
+    sql: sql as unknown as DevRouteDeps["sql"],
+    closeSockets: () => 0,
+    forgetCodeBudget: () => Promise.resolve(),
+    freePlanAllowsNothing: false,
+  }).request("/engine-checkout", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  })
+  return { status: response.status, written }
+}
+
+Deno.test("the engine checkout route records a repository name's checkout in development", async () => {
+  expect(await postCheckout({ name: "financy" })).toEqual({ status: 200, written: [["financy"]] })
+})
+
+Deno.test("the engine checkout route refuses outside development or a bad name, and writes nothing", async () => {
+  expect(await postCheckout({ name: "financy" }, false)).toEqual({ status: 403, written: [] })
+  for (const name of ["", "..", "-rf", "a/b", "x".repeat(101), 7]) {
+    expect(await postCheckout({ name }), String(name)).toEqual({ status: 400, written: [] })
   }
 })

@@ -153,6 +153,16 @@ systemctl --user status ringmaster-next-engine-mirror.service --no-pager
 To stop it, `systemctl --user disable --now ringmaster-next-engine-mirror.timer`. The old engine
 and its file are untouched either way.
 
+The same pass records the checkouts under `~/sync/code` (`ENGINE_CODE_ROOT` in the unit) for "Add
+project" ([engine-mirror.md](engine-mirror.md#checkouts)). The API runs in a container that cannot
+see that folder, and the folder is not mounted into it: the API reads the list the mirror wrote.
+A repository cloned a moment ago can be added after the next pass, or after a pass started by hand
+as above. Its report ends with one line, `engine-mirror checkouts`, with the number recorded:
+
+```sh
+journalctl --user -u ringmaster-next-engine-mirror.service -n 20 --no-pager | grep checkouts
+```
+
 ## The transcript import
 
 A systemd user timer reads what Claude Code's transcripts in `~/.claude/projects` gained into this

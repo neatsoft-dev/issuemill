@@ -3,7 +3,7 @@ import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { mirrorEngine } from "../../libs/server/engine-mirror/mirror.ts"
 import { createOldEngine, insertSample } from "../../libs/server/engine-mirror/testing/old-engine.ts"
-import { engineSqlitePath, main, openEngineSqlite } from "./engine-mirror.ts"
+import { engineSqlitePath, main, mirrorCheckouts, openEngineSqlite } from "./engine-mirror.ts"
 
 /** A Postgres stand-in that accepts every statement and holds nothing. */
 function emptyPostgres(): postgres.Sql {
@@ -69,6 +69,28 @@ Deno.test("a missing ENGINE_SQLITE_PATH is an error, never a guessed file", () =
     `Missing environment variable: ENGINE_SQLITE_PATH`,
   )
   expect(engineSqlitePath({ get: () => `/srv/runs.sqlite` })).toBe(`/srv/runs.sqlite`)
+})
+
+/** A Postgres stand-in that fails the test if anything reaches it. */
+const untouchedPostgres = new Proxy({}, {
+  get: () => {
+    throw new Error(`Postgres was reached`)
+  },
+}) as postgres.Sql
+
+Deno.test("without ENGINE_CODE_ROOT the checkouts are skipped and the last list stays", async () => {
+  const env = { get: (name: string) => name === `ENGINE_CODE_ROOT` ? undefined : `x` }
+  expect(await mirrorCheckouts(env, untouchedPostgres)).toBe(true)
+})
+
+Deno.test("a code root that does not exist fails the checkouts and writes nothing", async () => {
+  const dir = await Deno.makeTempDir()
+  try {
+    const env = { get: (name: string) => name === `ENGINE_CODE_ROOT` ? `${dir}/gone` : undefined }
+    expect(await mirrorCheckouts(env, untouchedPostgres)).toBe(false)
+  } finally {
+    await Deno.remove(dir, { recursive: true })
+  }
 })
 
 Deno.test("a run without DB_HOST exits with 1", async () => {

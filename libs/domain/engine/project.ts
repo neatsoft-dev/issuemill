@@ -46,10 +46,46 @@ export function projectOfSlug(slug: string | null, known: readonly string[]): st
 }
 
 /**
- * A project's name as an address may carry it: 1 to 64 letters, digits, `_`, `.` or `-`, the
- * characters of a GitHub repository's name ({@link projectOf} reads no other).
+ * A project's name as an address may carry it: 1 to 100 letters, digits, `_`, `.` or `-`, the
+ * characters and the length of a GitHub repository's name ({@link projectOf} reads no other), so
+ * every name {@link RepositoryName} registers has a page.
  */
-export const ProjectName = type(/^[\w.-]{1,64}$/)
+export const ProjectName = type(/^[\w.-]{1,100}$/)
+
+/**
+ * A name "Add project" registers as `spy4x/<name>`, the old engine's `PROJECT_NAME`: letters,
+ * digits, `_`, `.` and `-`, up to 100, never starting with `.` or `-`, so it is never `.`, `..` or
+ * a command-line option. The same rule picks the folders the mirror records as checkouts.
+ */
+export const RepositoryName = type(/^[A-Za-z0-9_][\w.-]{0,99}$/)
+
+/** The body of `POST /api/engine/projects`; any other key is refused. */
+export const AddProjectBody = type({ "+": `reject`, name: RepositoryName })
+
+/** The owner of the registered repositories. */
+export const PROJECT_OWNER = `spy4x`
+
+/** The GitHub repository a registered project names: `spy4x/<name>`. */
+export const projectRepo = (name: string): string => `${PROJECT_OWNER}/${name}`
+
+/**
+ * Why "Add project" refused a name, each with its own words on screen: not a
+ * {@link RepositoryName}, registered already (by the old engine or here), or no checkout of
+ * `spy4x/<name>` on this machine as the mirror last saw it.
+ */
+export type ProjectAddErrorCode =
+  | `PROJECT_NAME_INVALID`
+  | `PROJECT_EXISTS`
+  | `PROJECT_NO_CHECKOUT`
+
+/**
+ * What a name would come to if added now: `free` to add, `exists`, or `no_checkout`. A registered
+ * name is `exists` whether or not it has a checkout, so "Nothing changed" is the first answer.
+ */
+export type ProjectCheck = `free` | `exists` | `no_checkout`
+
+/** The audit kind of a registration. */
+export const PROJECT_ADDED_EVENT = `project.added`
 
 /**
  * The projects that get a page: every project with a run, a queue item, a stored lead limit or a

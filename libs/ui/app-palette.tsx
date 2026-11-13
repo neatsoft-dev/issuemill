@@ -5,7 +5,7 @@ import {
   type CommandPaletteOption,
 } from "@spy4x/preact-ui/command-palette"
 import type { Translator } from "@spy4x/platform/universal/i18n"
-import { RINGMASTER_PATHS, SCREEN_PATHS } from "./progressive.tsx"
+import { PROJECT_NEW_PATH, RINGMASTER_PATHS, SCREEN_PATHS } from "./progressive.tsx"
 import type { PageCommand } from "./search-palette.tsx"
 import { useAppText } from "./i18n.ts"
 import { englishText } from "./message.ts"
@@ -130,6 +130,13 @@ export function paletteOptions(
       group: goTo,
       choice: { kind: `page`, href: page.href },
     })),
+    {
+      id: `add-project`,
+      label: t.t(`Palette.addProject`),
+      aliases: [...english(`Palette.addProject`), `register`, `new project`, `repo`],
+      group: general,
+      choice: { kind: `page`, href: PROJECT_NEW_PATH },
+    },
     {
       id: `shortcuts`,
       label: t.t(`Palette.shortcuts`),

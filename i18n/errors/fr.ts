@@ -186,6 +186,10 @@ export default {
   "Reason.PLAN_FEATURE_MISSING": "Le forfait du groupe n’inclut pas cette fonctionnalité.",
   "Reason.PLAN_LIMIT_REACHED": "Le groupe a atteint la limite de son forfait.",
   "Reason.POST_NOT_FOUND": "Cet article de blog n’existe plus.",
+  "Reason.PROJECT_EXISTS": "Ce projet est déjà enregistré. Rien n’a changé.",
+  "Reason.PROJECT_NAME_INVALID":
+    "Indiquez uniquement le nom du dépôt : lettres, chiffres, points, tirets et tirets bas, 100 caractères maximum.",
+  "Reason.PROJECT_NO_CHECKOUT": "Il n’y a aucune copie locale de ce dépôt sur cette machine.",
   "Reason.REVISION_NOT_FOUND": "Cette version précédente n’existe plus.",
   "Reason.PROVIDER_ERROR": "Le prestataire de paiement n’a pas répondu. Réessayez.",
   "Reason.REQUEST_ORIGIN_INVALID":

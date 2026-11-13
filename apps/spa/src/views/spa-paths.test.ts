@@ -192,8 +192,9 @@ describe("announcedPage", () => {
 })
 
 describe("Ringmaster's routes", () => {
-  it("lists Projects, Runs and Spend, a project's page and a run's page in the route table", () => {
+  it("lists Projects, Add project, Runs and Spend, a project's page and a run's page in the route table", () => {
     expect(routeFor("/projects")).toBe("/projects")
+    expect(routeFor("/projects/new")).toBe("/projects/new")
     expect(routeFor("/projects/financy")).toBe("/projects/:name")
     expect(routeFor("/runs")).toBe("/runs")
     expect(routeFor("/runs/abc")).toBe("/runs/:id")
@@ -201,7 +202,16 @@ describe("Ringmaster's routes", () => {
   })
 
   it("keeps every Ringmaster page for signed-in people", () => {
-    for (const path of ["/projects", "/projects/financy", "/runs", "/runs/abc", "/spend"]) {
+    for (
+      const path of [
+        "/projects",
+        "/projects/new",
+        "/projects/financy",
+        "/runs",
+        "/runs/abc",
+        "/spend",
+      ]
+    ) {
       expect(isMembersOnlyPath(path), path).toBe(true)
     }
   })

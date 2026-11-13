@@ -1,0 +1,323 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import postgres from "postgres"
+import type { DatabaseSync } from "node:sqlite"
+import { UserRole } from "@domain/identity"
+import { PROJECT_ADDED_EVENT } from "@domain/engine"
+import { buildPostgresOptions } from "@spy4x/server/db/postgres"
+import { requireDbConnection } from "@spy4x/server/db/testing"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
+import { recordCheckouts } from "@server/engine-mirror/checkouts.ts"
+import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
+import { createOldEngine, insertRow } from "@server/engine-mirror/testing/old-engine.ts"
+import { addProject, checkProject } from "@server/engine-overview/add-project.ts"
+import { readProjectNames } from "@server/engine-overview/projects.ts"
+import { createEngineRoute } from "../../apps/api/routes/engine.ts"
+import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
+import {
+  API_URL,
+  crossSiteHeaders,
+  mountRoute,
+  sameOriginHeaders,
+  sameOriginWithoutCookieHeaders,
+  testMutationGuards,
+  testSessionGuards,
+} from "../../apps/api/_testing/mutation-requests.ts"
+import { applyMigrations } from "./migrations.ts"
+
+/**
+ * "Add project" (docs/engine-projects.md) through the API route on a real Postgres with every
+ * migration applied: what an add writes, what each refusal leaves untouched, who may add, and that
+ * the old engine's data stays as it was. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME`
+ * (recipe in docs/handoff.md); it fails when they are missing rather than skipping.
+ */
+
+const NOW = new Date(`2026-11-13T10:00:00.000Z`)
+
+/** Runs `body` on a fresh schema: `sql` as the mirror connects, `app` as the API does (camel). */
+async function withSchema(
+  body: (sql: postgres.Sql, app: postgres.Sql, schema: string) => Promise<void>,
+): Promise<void> {
+  const settings = buildPostgresOptions(requireDbConnection())
+  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
+  const schema = `engine_projects_test_${uuidV7().replaceAll(`-`, ``)}`
+  const options = { connection: { options: `-c search_path=${schema}` }, onnotice: () => {} }
+  const sql = postgres({ ...settings, max: 4, ...options })
+  const app = postgres({ ...settings, max: 4, transform: postgres.camel, ...options })
+  try {
+    await admin`CREATE SCHEMA ${admin(schema)}`
+    await applyMigrations(sql)
+    await body(sql, app, schema)
+  } finally {
+    await app.end({ timeout: 5 })
+    await sql.end({ timeout: 5 })
+    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
+    await admin.end({ timeout: 5 })
+  }
+}
+
+/** A signed-in account of `role`, as the users table holds it. */
+async function account(sql: postgres.Sql, role: UserRole): Promise<number> {
+  const [{ id }] = await sql<{ id: number }[]>`
+    WITH auth_user AS (INSERT INTO auth_users DEFAULT VALUES RETURNING id)
+    INSERT INTO users (id, first_name, last_name, role)
+    SELECT id, 'Test', 'Operator', ${role} FROM auth_user RETURNING id`
+  return id
+}
+
+/** The API's engine route on `app`, signed in as `userId` with `role`, or signed out. */
+function api(app: postgres.Sql, who: { id: number; role: UserRole } | null) {
+  const route = createEngineRoute({
+    auth: testSessionGuards(),
+    limit: async (_c, next) => await next(),
+    now: () => NOW,
+    overview: () => Promise.reject(new Error(`not read here`)),
+    project: () => Promise.reject(new Error(`not read here`)),
+    run: () => Promise.reject(new Error(`not read here`)),
+    mutationGuard: testMutationGuards.signedIn,
+    checkProject: (name) => checkProject(app, name),
+    addProject: (name, actor) => addProject(app, name, actor),
+  })
+  const auth = who ? buildAuthData({ user: { id: who.id, role: who.role } }) : null
+  const mounted = mountRoute(`/engine`, route, auth)
+  return {
+    add: (body: string, headers: Readonly<Record<string, string>> = sameOriginHeaders) =>
+      mounted.request(`${API_URL}/engine/projects`, { method: `POST`, headers, body }),
+    check: (name: string) =>
+      mounted.request(`${API_URL}/engine/projects/${name}/check`, { headers: sameOriginHeaders }),
+  }
+}
+
+const body = (name: string) => JSON.stringify({ name })
+
+/** Everything an add may write, to compare before and after a refusal. */
+async function written(sql: postgres.Sql) {
+  return {
+    added: await sql`SELECT name, repo, added_by FROM projects_added ORDER BY name`,
+    audit: await sql`SELECT event_kind, details FROM audit_events ORDER BY id`,
+    projects: await sql`SELECT name FROM engine_projects ORDER BY name`,
+    limits: await sql`SELECT project FROM engine_project_limits ORDER BY project`,
+  }
+}
+
+/** Every row of every table of the old engine's file, to show it did not change. */
+function snapshot(db: DatabaseSync): Record<string, unknown[]> {
+  const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`)
+    .all() as { name: string }[]
+  return Object.fromEntries(
+    tables.map(({ name }) => [name, db.prepare(`SELECT * FROM "${name}"`).all()]),
+  )
+}
+
+/** The old engine with `seed` registered, mirrored into `sql`. */
+async function mirroredSeed(sql: postgres.Sql): Promise<DatabaseSync> {
+  const db = createOldEngine()
+  insertRow(db, `projects`, {
+    name: `seed`,
+    repo: `spy4x/seed`,
+    added_at: `2026-11-07T22:17:41.362Z`,
+    position: 1,
+  })
+  insertRow(db, `project_limits`, {
+    project: `seed`,
+    max_leads: 1,
+    updated_at: `2026-11-11T20:40:51.725Z`,
+  })
+  const result = await mirrorEngine(db, sql)
+  if (!result.success) throw new Error(`the pass failed: ${result.error}`)
+  return db
+}
+
+Deno.test(`an operator adds a repository with a checkout, at lead limit 0, with its audit row`, async () => {
+  await withSchema(async (sql, app) => {
+    const operator = await account(sql, UserRole.OPERATOR)
+    await recordCheckouts(sql, [`financy`, `seed`], NOW)
+    const listener = postgres({
+      ...buildPostgresOptions(requireDbConnection()),
+      max: 1,
+      onnotice: () => {},
+    })
+    const notices: string[] = []
+    try {
+      await listener.listen(ENGINE_CHANGE_CHANNEL, (payload) => void notices.push(payload))
+      const response = await api(app, { id: operator, role: UserRole.OPERATOR }).add(
+        body(`financy`),
+      )
+
+      expect(response.status).toBe(201)
+      expect(await response.json()).toEqual({ name: `financy`, repo: `spy4x/financy` })
+      expect(await sql`SELECT name, repo, added_by FROM projects_added`).toEqual([
+        { name: `financy`, repo: `spy4x/financy`, added_by: operator },
+      ])
+      expect(
+        await sql`
+          SELECT event_kind, actor_user_id, request_id, entity_type, details FROM audit_events`,
+      ).toEqual([{
+        event_kind: PROJECT_ADDED_EVENT,
+        actor_user_id: operator,
+        request_id: `req-test-1`,
+        entity_type: `project`,
+        details: { name: `financy`, repo: `spy4x/financy` },
+      }])
+      // No lead limit row: the lead plans nothing there until one is set.
+      expect(await sql`SELECT * FROM engine_project_limits`).toEqual([])
+      expect(await readProjectNames(app)).toContain(`financy`)
+      const deadline = Date.now() + 5000
+      while (notices.length === 0 && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      expect(notices.map((payload) => JSON.parse(payload))).toEqual([{ changed: 1 }])
+    } finally {
+      await listener.end({ timeout: 5 })
+    }
+  })
+})
+
+Deno.test(`a name the old engine registered answers 409 and writes nothing`, async () => {
+  await withSchema(async (sql, app) => {
+    const operator = await account(sql, UserRole.OPERATOR)
+    await mirroredSeed(sql)
+    await recordCheckouts(sql, [`seed`], NOW)
+    const before = await written(sql)
+    const client = api(app, { id: operator, role: UserRole.OPERATOR })
+
+    const response = await client.add(body(`seed`))
+    expect(response.status).toBe(409)
+    expect((await response.json()).error.reason).toBe(`PROJECT_EXISTS`)
+    expect(await written(sql)).toEqual(before)
+    expect(await (await client.check(`seed`)).json()).toEqual({ name: `seed`, state: `exists` })
+  })
+})
+
+Deno.test(`a name added here checks as a project and answers 409 when added again, keeping one row`, async () => {
+  await withSchema(async (sql, app) => {
+    const operator = await account(sql, UserRole.OPERATOR)
+    await recordCheckouts(sql, [`financy`], NOW)
+    const client = api(app, { id: operator, role: UserRole.OPERATOR })
+
+    expect((await client.add(body(`financy`))).status).toBe(201)
+    expect(await (await client.check(`financy`)).json()).toEqual({
+      name: `financy`,
+      state: `exists`,
+    })
+    const before = await written(sql)
+    const again = await client.add(body(`financy`))
+    expect(again.status).toBe(409)
+    expect((await again.json()).error.reason).toBe(`PROJECT_EXISTS`)
+    expect(await written(sql)).toEqual(before)
+    expect(before.audit).toHaveLength(1)
+  })
+})
+
+Deno.test(`two adds of one name at once add it once`, async () => {
+  await withSchema(async (sql, app) => {
+    const operator = await account(sql, UserRole.OPERATOR)
+    await recordCheckouts(sql, [`financy`], NOW)
+    const actor = { userId: operator, requestId: null }
+
+    const outcomes = await Promise.all([
+      addProject(app, `financy`, actor),
+      addProject(app, `financy`, actor),
+      addProject(app, `financy`, actor),
+    ])
+    expect(outcomes.toSorted()).toEqual([`added`, `exists`, `exists`])
+    expect((await written(sql)).audit).toHaveLength(1)
+  })
+})
+
+Deno.test(`a bad name or a name with no checkout answers 400 and writes nothing`, async () => {
+  await withSchema(async (sql, app) => {
+    const operator = await account(sql, UserRole.OPERATOR)
+    await recordCheckouts(sql, [`financy`], NOW)
+    const before = await written(sql)
+    const client = api(app, { id: operator, role: UserRole.OPERATOR })
+
+    for (
+      const bad of [body(`..`), body(`-rf`), body(`spy4x/financy`), `{"name":"financy","x":1}`]
+    ) {
+      const response = await client.add(bad)
+      expect(response.status, bad).toBe(400)
+      expect((await response.json()).error.reason, bad).toBe(`PROJECT_NAME_INVALID`)
+    }
+    const missing = await client.add(body(`ghost`))
+    expect(missing.status).toBe(400)
+    expect((await missing.json()).error.reason).toBe(`PROJECT_NO_CHECKOUT`)
+    expect(await (await client.check(`ghost`)).json()).toEqual({
+      name: `ghost`,
+      state: `no_checkout`,
+    })
+    expect(await written(sql)).toEqual(before)
+  })
+})
+
+Deno.test(`below operator, cross-site or signed out, an add is refused and writes nothing`, async () => {
+  await withSchema(async (sql, app) => {
+    const viewer = await account(sql, UserRole.VIEWER)
+    const operator = await account(sql, UserRole.OPERATOR)
+    await recordCheckouts(sql, [`financy`], NOW)
+    const before = await written(sql)
+
+    const asViewer = await api(app, { id: viewer, role: UserRole.VIEWER }).add(body(`financy`))
+    expect(asViewer.status).toBe(404)
+    const crossSite = await api(app, { id: operator, role: UserRole.OPERATOR })
+      .add(body(`financy`), crossSiteHeaders)
+    expect(crossSite.status).toBe(403)
+    const noOrigin = await api(app, { id: operator, role: UserRole.OPERATOR })
+      .add(body(`financy`), { "content-type": `application/json`, cookie: `sessionIdToken=1:t` })
+    expect(noOrigin.status).toBe(403)
+    const signedOut = await api(app, null).add(body(`financy`), sameOriginWithoutCookieHeaders)
+    expect(signedOut.status).toBe(401)
+    expect(await written(sql)).toEqual(before)
+  })
+})
+
+Deno.test(`an add leaves the old engine's file and its mirrored registry as they were`, async () => {
+  await withSchema(async (sql, app) => {
+    const operator = await account(sql, UserRole.OPERATOR)
+    const db = await mirroredSeed(sql)
+    await recordCheckouts(sql, [`financy`, `seed`], NOW)
+    const file = snapshot(db)
+    const registry = await sql`SELECT * FROM engine_projects ORDER BY name`
+    const limits = await sql`SELECT * FROM engine_project_limits ORDER BY project`
+
+    const response = await api(app, { id: operator, role: UserRole.OPERATOR }).add(body(`financy`))
+    expect(response.status).toBe(201)
+    expect(snapshot(db)).toEqual(file)
+    expect(await sql`SELECT * FROM engine_projects ORDER BY name`).toEqual(registry)
+    expect(await sql`SELECT * FROM engine_project_limits ORDER BY project`).toEqual(limits)
+
+    // The next mirror pass keeps the added project: it writes only the engine_ tables.
+    const pass = await mirrorEngine(db, sql)
+    expect(pass.success).toBe(true)
+    expect(await sql`SELECT name FROM projects_added`).toEqual([{ name: `financy` }])
+    expect(await readProjectNames(app)).toEqual([`financy`, `seed`])
+    db.close()
+  })
+})
+
+Deno.test(`the checkouts replace the last list, and the same list twice changes nothing`, async () => {
+  await withSchema(async (sql) => {
+    expect(await recordCheckouts(sql, [`financy`, `seed`], NOW)).toEqual({
+      checkouts: 2,
+      inserted: 2,
+      deleted: 0,
+    })
+    const later = new Date(NOW.getTime() + 60_000)
+    expect(await recordCheckouts(sql, [`seed`, `zond`], later)).toEqual({
+      checkouts: 2,
+      inserted: 1,
+      deleted: 1,
+    })
+    expect(await sql`SELECT name, seen_at FROM engine_checkouts ORDER BY name`).toEqual([
+      { name: `seed`, seen_at: later },
+      { name: `zond`, seen_at: later },
+    ])
+    expect(await recordCheckouts(sql, [`seed`, `zond`], later)).toEqual({
+      checkouts: 2,
+      inserted: 0,
+      deleted: 0,
+    })
+    expect(await recordCheckouts(sql, [], later)).toEqual({ checkouts: 0, inserted: 0, deleted: 2 })
+  })
+})

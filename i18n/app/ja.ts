@@ -1972,6 +1972,7 @@ export default {
   "Palette.empty": "一致するコマンドはありません。",
   "Palette.now": "「現在」へ移動",
   "Palette.projects": "プロジェクトへ移動",
+  "Palette.addProject": "プロジェクトを追加",
   "Palette.runs": "実行へ移動",
   "Palette.spend": "支出へ移動",
   "Palette.profile": "プロフィールへ移動",

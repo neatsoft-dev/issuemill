@@ -167,8 +167,8 @@
       "description": "Imports what Claude Code's transcripts gained since the last pass into the engine_ transcript tables and reads the linked PRs with gh, once (docs/engine-import.md)"
     },
     "engine:mirror": {
-      "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N=$DB_HOST:$DB_PORT -R=$ENGINE_SQLITE_PATH ./infra/scripts/engine-mirror.ts",
-      "description": "Copies the old engine's SQLite tables into the engine_ tables, once (docs/engine-mirror.md)"
+      "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N=$DB_HOST:$DB_PORT -R=$ENGINE_SQLITE_PATH$(test -n \"$ENGINE_CODE_ROOT\" && echo \",$ENGINE_CODE_ROOT\") ./infra/scripts/engine-mirror.ts",
+      "description": "Copies the old engine's SQLite tables into the engine_ tables and records the checkouts, once (docs/engine-mirror.md)"
     },
     "engine:run": {
       "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N -R -W --allow-run ./infra/scripts/engine-run.ts",

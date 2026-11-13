@@ -197,6 +197,10 @@ export default {
   "Reason.PLAN_FEATURE_MISSING": "خطة المجموعة لا تشمل هذه الميزة.",
   "Reason.PLAN_LIMIT_REACHED": "وصلت المجموعة إلى حدّ خطتها.",
   "Reason.POST_NOT_FOUND": "هذا المقال لم يعد موجودًا.",
+  "Reason.PROJECT_EXISTS": "هذا المشروع مسجّل بالفعل، ولم يتغيّر شيء.",
+  "Reason.PROJECT_NAME_INVALID":
+    "اكتب اسم المستودع فقط: أحرف لاتينية وأرقام ونقاط وشَرطات وشَرطات سفلية، بحدّ أقصى 100 حرف.",
+  "Reason.PROJECT_NO_CHECKOUT": "لا توجد نسخة محلية من هذا المستودع على هذا الخادم.",
   "Reason.REVISION_NOT_FOUND": "هذه النسخة السابقة لم تعد موجودة.",
   "Reason.PROVIDER_ERROR": "لم يستجب مزوّد الدفع. حاول مرة أخرى.",
   "Reason.REQUEST_ORIGIN_INVALID":

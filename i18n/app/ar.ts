@@ -2343,6 +2343,7 @@ export default {
   "Palette.empty": "لا يوجد أمر مطابق.",
   "Palette.now": "انتقل إلى «الآن»",
   "Palette.projects": "انتقل إلى المشاريع",
+  "Palette.addProject": "إضافة مشروع",
   "Palette.runs": "انتقل إلى التشغيلات",
   "Palette.spend": "انتقل إلى الإنفاق",
   "Palette.profile": "انتقل إلى الملف الشخصي",

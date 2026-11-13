@@ -185,6 +185,10 @@ export default {
   "Reason.PLAN_FEATURE_MISSING": "Das ist im Tarif der Gruppe nicht enthalten.",
   "Reason.PLAN_LIMIT_REACHED": "Die Gruppe hat das Limit ihres Tarifs erreicht.",
   "Reason.POST_NOT_FOUND": "Diesen Beitrag gibt es nicht mehr.",
+  "Reason.PROJECT_EXISTS": "Dieses Projekt gibt es schon. Es wurde nichts geändert.",
+  "Reason.PROJECT_NAME_INVALID":
+    "Gib nur den Namen des Repositorys ein: Buchstaben, Ziffern, Punkte, Binde- und Unterstriche, höchstens 100 Zeichen.",
+  "Reason.PROJECT_NO_CHECKOUT": "Dieses Repository ist auf diesem Rechner nicht ausgecheckt.",
   "Reason.REVISION_NOT_FOUND": "Diese frühere Fassung gibt es nicht mehr.",
   "Reason.PROVIDER_ERROR": "Der Zahlungsanbieter antwortet nicht. Versuche es noch einmal.",
   "Reason.REQUEST_ORIGIN_INVALID":

@@ -28,6 +28,7 @@ const NOW = new Date(`2026-11-11T22:00:00.000Z`)
 const ENGINE_MIGRATIONS = [
   `2026_12_16_0004_engine_tables.sql`,
   `2026_12_16_0005_engine_transcripts.sql`,
+  `2026_12_16_0014_projects_added.sql`,
 ]
 
 /**

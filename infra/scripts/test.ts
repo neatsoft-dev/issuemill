@@ -52,7 +52,7 @@ export const GROUPS: TestGroup[] = [
       `libs`,
       `e2e/fixtures`,
     ],
-    ignore: TIMING_SENSITIVE,
+    ignore: [...TIMING_SENSITIVE, `libs/server/engine-mirror/checkouts.test.ts`],
   },
   { flags: APP_FLAGS, paths: TIMING_SENSITIVE, serial: true },
   // Fresh reads its build id from DENO_DEPLOYMENT_ID, GITHUB_SHA or CI_COMMIT_SHA when it loads.
@@ -140,10 +140,14 @@ export const GROUPS: TestGroup[] = [
     paths: [`infra/scripts`],
     ignore: [`infra/scripts/engine-mirror.test.ts`, `infra/scripts/engine-import.test.ts`],
   },
-  // Build SQLite files like the old engine's, and transcripts, in a temporary directory.
+  // Build SQLite files like the old engine's, transcripts, and checkouts, in a temporary directory.
   {
     flags: [`--allow-read`, `--allow-write`],
-    paths: [`infra/scripts/engine-mirror.test.ts`, `infra/scripts/engine-import.test.ts`],
+    paths: [
+      `infra/scripts/engine-mirror.test.ts`,
+      `infra/scripts/engine-import.test.ts`,
+      `libs/server/engine-mirror/checkouts.test.ts`,
+    ],
   },
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-env`, `--allow-run=deno`],

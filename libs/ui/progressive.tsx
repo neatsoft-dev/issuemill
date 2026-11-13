@@ -199,6 +199,9 @@ export const RUN_PATH = "/runs/:id"
 /** The address of the run `id`'s page. */
 export const runPath = (id: string): string => `/runs/${encodeURIComponent(id)}`
 
+/** The "Add project" page. It comes before `/projects/:name`, so no project's page is `new`. */
+export const PROJECT_NEW_PATH = "/projects/new"
+
 /** One project's page, its name encoded. */
 export const projectPath = (name: string): string =>
   `${RINGMASTER_PATHS.projects}/${encodeURIComponent(name)}`

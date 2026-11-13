@@ -188,6 +188,10 @@ export default {
   "Reason.PLAN_FEATURE_MISSING": "Тариф группы этого не включает.",
   "Reason.PLAN_LIMIT_REACHED": "Группа упёрлась в лимит своего тарифа.",
   "Reason.POST_NOT_FOUND": "Этого поста больше нет.",
+  "Reason.PROJECT_EXISTS": "Этот проект уже добавлен. Ничего не изменилось.",
+  "Reason.PROJECT_NAME_INVALID":
+    "Укажите только название репозитория: латинские буквы, цифры, точки, дефисы и подчёркивания, не больше 100 символов.",
+  "Reason.PROJECT_NO_CHECKOUT": "На этой машине нет локальной копии этого репозитория.",
   "Reason.REVISION_NOT_FOUND": "Этой прежней версии больше нет.",
   "Reason.PROVIDER_ERROR": "Платёжный сервис не ответил. Попробуйте ещё раз.",
   "Reason.REQUEST_ORIGIN_INVALID":

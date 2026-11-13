@@ -2029,6 +2029,7 @@ export default {
   "Palette.empty": "No command matches.",
   "Palette.now": "Go to Now",
   "Palette.projects": "Go to projects",
+  "Palette.addProject": "Add project",
   "Palette.runs": "Go to runs",
   "Palette.spend": "Go to spend",
   "Palette.profile": "Go to profile",

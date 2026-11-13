@@ -75,6 +75,19 @@ describe("SPA keyboard shortcuts", () => {
     expect(keys).not.toContain("d")
     expect(keys).not.toContain("c")
   })
+
+  it("opens Add project with c while the projects page is open", () => {
+    let added = 0
+    const list = spaShortcutRows({
+      navigate: () => {},
+      openShortcuts: () => {},
+      projectsPage: { addProject: () => void added++ },
+    })
+    const page = list.filter((row) => row.group === SHORTCUT_GROUPS.page)
+    expect(page.map((row) => [row.keys, row.description])).toEqual([["c", `Palette.addProject`]])
+    page[0].run!()
+    expect(added).toBe(1)
+  })
 })
 
 /** The `app` catalog in Russian, as the SPA reads it for a person who chose Russian. */

@@ -1,0 +1,104 @@
+import { useEffect, useRef, useState } from "preact/hooks"
+import { Redirect, useLocation } from "wouter-preact"
+import { createOnlineStatus } from "@spy4x/preact-signals/online"
+import { debounce } from "@spy4x/platform/universal/async"
+import { type ProjectCheck, RepositoryName } from "@domain/engine"
+import { canOpenAdmin } from "@domain/identity"
+import { projectPath, SCREEN_PATHS } from "@ui/progressive.tsx"
+import { ProjectAddScreen } from "@ui/project-add-screen.tsx"
+import { projectAddedMessage, type ProjectAddError } from "@ui/project-add-text.ts"
+import { apiFetch } from "../state/api.ts"
+import { sessionState } from "../state/session.ts"
+import { toasts } from "../state/toasts.ts"
+
+const network = createOnlineStatus()
+
+/** The add route, and the as-you-type check of one name (`apps/api/routes/engine.ts`). */
+export const PROJECTS_API = `/api/engine/projects`
+const checkPath = (name: string) => `${PROJECTS_API}/${encodeURIComponent(name)}/check`
+
+/** What the API's refusals of an add mean on the page. */
+const REFUSALS: Record<string, ProjectAddError[`kind`]> = {
+  PROJECT_NAME_INVALID: `invalid`,
+  PROJECT_EXISTS: `exists`,
+  PROJECT_NO_CHECKOUT: `no_checkout`,
+}
+
+/**
+ * Wires `/projects/new`, operator only like every engine page. A name that is not a repository
+ * name is refused at once as it is typed; a valid one is checked with the API once typing pauses,
+ * which says when it is a project already. A missing checkout is said only on submit. After an add
+ * the person lands on the project's page, whose heading the route announcer focuses, and a toast
+ * says the lead starts nothing there yet. Open dashboards refresh through the engine change hint
+ * the add sends.
+ */
+export function ProjectAddView() {
+  const [, navigate] = useLocation()
+  const [value, setValue] = useState(``)
+  const [error, setError] = useState<ProjectAddError | null>(null)
+  const [refusals, setRefusals] = useState(0)
+  const [pending, setPending] = useState(false)
+  useEffect(() => network.watch(), [])
+  // The name typed now: an answer to the check of an older one is dropped.
+  const current = useRef(``)
+  const [check] = useState(() =>
+    debounce(async (name: string) => {
+      const result = await apiFetch<{ name: string; state: ProjectCheck }>(checkPath(name))
+      if (current.current !== name) return
+      if (result.ok && result.data.state === `exists`) setError({ kind: `exists`, name })
+    })
+  )
+  useEffect(() => () => check.cancel(), [])
+
+  if (!canOpenAdmin(sessionState.value.user?.role)) {
+    return <Redirect to={SCREEN_PATHS.home} replace />
+  }
+  const offline = !network.online.value
+
+  const refuse = (refusal: ProjectAddError) => {
+    setError(refusal)
+    setRefusals((count) => count + 1)
+  }
+
+  const change = (typed: string) => {
+    setValue(typed)
+    const name = typed.trim()
+    current.current = name
+    check.cancel()
+    if (name === ``) return setError(null)
+    if (typeof RepositoryName(name) !== `string`) return setError({ kind: `invalid`, name })
+    setError(null)
+    if (!offline) check(name)
+  }
+
+  const add = async () => {
+    const name = value.trim()
+    check.cancel()
+    if (typeof RepositoryName(name) !== `string`) return refuse({ kind: `invalid`, name })
+    if (offline) return refuse({ kind: `offline`, name })
+    setPending(true)
+    const result = await apiFetch<{ name: string; repo: string }>(PROJECTS_API, {
+      method: `POST`,
+      headers: { "Content-Type": `application/json` },
+      body: JSON.stringify({ name }),
+    }).finally(() => setPending(false))
+    if (result.ok) {
+      toasts.success({ body: projectAddedMessage(name), dataE2E: `project-added` })
+      return navigate(projectPath(name))
+    }
+    refuse({ kind: REFUSALS[result.error.reason ?? ``] ?? `failed`, name })
+  }
+
+  return (
+    <ProjectAddScreen
+      value={value}
+      onValueChange={change}
+      error={error}
+      refusals={refusals}
+      pending={pending}
+      offline={offline}
+      onAdd={() => void add()}
+      navigate={navigate}
+    />
+  )
+}

@@ -435,6 +435,12 @@ describe(`EngineOverviewScreen of one project`, () => {
     expect(markup).toMatch(/<a aria-label="Now" data-e2e="page-back" href="\/"/)
   })
 
+  it(`draws the given action in the page header, where the lead limit stepper goes`, () => {
+    const action = <span data-e2e="lead-limit" />
+    const markup = html(seedPage(), null, { project: `seed`, navigate, action })
+    expect(markup).toMatch(/<header[^>]*>[\s\S]*data-e2e="lead-limit"[\s\S]*<\/header>/)
+  })
+
   it(`leaves out today's budget, the project list and each run's project`, () => {
     const markup = html(seedPage(), null, { project: `seed`, navigate })
     expect(markup).not.toContain(`data-e2e="engine-today"`)

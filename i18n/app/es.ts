@@ -2205,6 +2205,7 @@ export default {
   "Palette.empty": "Ningún comando coincide.",
   "Palette.now": "Ir a «Ahora»",
   "Palette.projects": "Ir a proyectos",
+  "Palette.addProject": "Añadir proyecto",
   "Palette.runs": "Ir a ejecuciones",
   "Palette.spend": "Ir a gasto",
   "Palette.profile": "Ir al perfil",

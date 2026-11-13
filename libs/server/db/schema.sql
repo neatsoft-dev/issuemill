@@ -2315,3 +2315,19 @@ CREATE TABLE lessons (
 );
 
 CREATE INDEX lessons_by_kind ON lessons (kind, status, at);
+
+-- "Add project" in this instance (docs/engine-projects.md): the projects it registered, beside
+-- the mirrored `engine_projects`.
+CREATE TABLE projects_added (
+    name TEXT PRIMARY KEY,
+    repo TEXT NOT NULL,
+    added_by INT4,
+    added_at TIMESTAMPTZ(3) NOT NULL DEFAULT now(),
+    CONSTRAINT projects_added_repo_check CHECK (repo = 'spy4x/' || name)
+);
+
+-- The checkouts the mirror saw on the host in its last pass (docs/engine-mirror.md).
+CREATE TABLE engine_checkouts (
+    name TEXT PRIMARY KEY,
+    seen_at TIMESTAMPTZ(3) NOT NULL
+);

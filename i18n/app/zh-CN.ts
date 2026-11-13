@@ -1803,6 +1803,7 @@ export default {
   "Palette.empty": "没有匹配的命令。",
   "Palette.now": "前往“当前”",
   "Palette.projects": "前往项目",
+  "Palette.addProject": "添加项目",
   "Palette.runs": "前往运行",
   "Palette.spend": "前往支出",
   "Palette.profile": "前往个人资料",

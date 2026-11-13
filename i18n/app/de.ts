@@ -2144,6 +2144,7 @@ export default {
   "Palette.empty": "Kein Befehl passt.",
   "Palette.now": "Zu „Jetzt“",
   "Palette.projects": "Zu den Projekten",
+  "Palette.addProject": "Projekt hinzufügen",
   "Palette.runs": "Zu den Läufen",
   "Palette.spend": "Zu den Ausgaben",
   "Palette.profile": "Zum Profil",

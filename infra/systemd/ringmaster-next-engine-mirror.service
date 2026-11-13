@@ -1,5 +1,6 @@
 # One pass of the engine mirror (docs/engine-mirror.md): copies the old engine's SQLite tables,
-# opened read-only, into the engine_ tables of this checkout's Postgres. Started by the timer of
+# opened read-only, into the engine_ tables of this checkout's Postgres, and records the checkouts
+# under ENGINE_CODE_ROOT in engine_checkouts. Started by the timer of
 # the same name; install and check it as docs/homelab.md, "The engine mirror", says.
 [Unit]
 Description=Ringmaster (next): mirror the old engine's tables into Postgres
@@ -12,6 +13,8 @@ WorkingDirectory=%h/apps/ringmaster-next
 # win over the file's DB_HOST and DB_PORT, which name the Compose network, not this host.
 Environment=PATH=%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
 Environment=DB_HOST=127.0.0.1 DB_PORT=5442 ENGINE_SQLITE_PATH=%h/.local/state/agent-run/runs.sqlite
+# The checkouts "Add project" accepts: each <root>/<name> whose .git/config names spy4x/<name>.
+Environment=ENGINE_CODE_ROOT=%h/sync/code
 ExecStart=%h/.deno/bin/deno task engine:mirror
 TimeoutStartSec=3min
 Nice=10

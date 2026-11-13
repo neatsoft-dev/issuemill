@@ -2278,6 +2278,7 @@ export default {
   "Palette.empty": "Нет подходящих команд.",
   "Palette.now": "Перейти к «Сейчас»",
   "Palette.projects": "Перейти к проектам",
+  "Palette.addProject": "Добавить проект",
   "Palette.runs": "Перейти к запускам",
   "Palette.spend": "Перейти к расходам",
   "Palette.profile": "Перейти в профиль",

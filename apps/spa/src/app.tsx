@@ -56,6 +56,7 @@ import { OverviewRedirect, OverviewView } from "./views/OverviewView.tsx"
 import { EngineOverviewView } from "./views/EngineOverviewView.tsx"
 import { NowView } from "./views/NowView.tsx"
 import { PlaceholderView } from "./views/PlaceholderView.tsx"
+import { ProjectAddView } from "./views/ProjectAddView.tsx"
 import { RunView } from "./views/RunView.tsx"
 import { HomeView } from "./views/HomeView.tsx"
 import { InstallOffer } from "./views/InstallOffer.tsx"
@@ -170,6 +171,7 @@ const PAGES: {
   "/invite/:token": (params) => <InvitationView key={params.token} token={params.token} />,
   "/notifications": () => <NotificationsView />,
   "/projects": () => <PlaceholderView key="projects" page="projects" />,
+  "/projects/new": () => <ProjectAddView />,
   "/projects/:name": (params) => <EngineOverviewView key={params.name} project={params.name} />,
   "/runs": () => <PlaceholderView key="runs" page="runs" />,
   "/runs/:id": (params) => <RunView key={params.id} id={params.id} />,

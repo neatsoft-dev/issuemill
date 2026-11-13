@@ -7,7 +7,7 @@ import { PASSWORD_METHOD } from "@spy4x/server/auth/password"
 import { normalizeEmail } from "@spy4x/server/auth"
 import { authEmailSchema, authLoginSchema, UserRole } from "@domain/identity"
 import { GroupRole } from "@domain/groups"
-import { ProjectName } from "@domain/engine"
+import { ProjectName, RepositoryName } from "@domain/engine"
 import { recordAccessChange } from "@server/groups/group-change-log.ts"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
@@ -89,6 +89,9 @@ export interface DevRouteDeps {
  * `title`, `status`, `model`, `costMicros`, `startedMinutesAgo`, `minutes` (how long it ran), and
  * its report's `summary` and `prs`. With `blocked` (and an `issue` and `title`) its queue item is
  * blocked, a "Needs you" row on Now.
+ *
+ * `POST /engine-checkout` with `{ name }` records a checkout of `spy4x/<name>` on the host, as a
+ * mirror pass does, so the "Add project" e2e spec can add a project. It answers `{ success }`.
  *
  * `GET /free-plan` answers `{ allowsNothing }`: whether billing is on and the free plan allows
  * nothing. The e2e sign-up fixture then puts each new group on the paid plan, so the specs run on
@@ -241,6 +244,22 @@ export function createDevRoute(deps: DevRouteDeps) {
       if (changed === 0) return errorResponse(c, `not_found`, { message: "No such run" })
       return c.json({ success: true })
     })
+    // What a mirror pass records when it sees a checkout on the host (docs/engine-mirror.md).
+    .post("/engine-checkout", async (c) => {
+      if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
+      let body: unknown = null
+      try {
+        body = await readApiJson(c)
+      } catch (_error) {
+        body = null
+      }
+      const validation = validate(engineCheckoutSchema, body)
+      if (validation.error) return validationResponse(c, validation.error.details)
+      await deps.sql`
+        INSERT INTO engine_checkouts (name, seen_at) VALUES (${validation.data.name}, NOW())
+        ON CONFLICT (name) DO UPDATE SET seen_at = EXCLUDED.seen_at`
+      return c.json({ success: true })
+    })
     .post("/starter-data", async (c) => {
       const user = await readLogin(c, deps)
       if (user instanceof Response) return user
@@ -332,6 +351,9 @@ const engineRunSchema = type({
 
 /** The body of `POST /engine-run/activity`. */
 const engineActivitySchema = type({ id: "string.uuid", activity: "0 < string <= 300" })
+
+/** The body of `POST /engine-checkout`. */
+const engineCheckoutSchema = type({ name: RepositoryName })
 
 /** The body of `POST /set-role`. */
 const setRoleSchema = authLoginSchema.and({

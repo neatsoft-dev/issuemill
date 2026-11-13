@@ -1,20 +1,26 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import type { MiddlewareHandler } from "hono"
-import type { EngineOverview, EngineRunPage } from "@domain/engine"
+import type { EngineOverview, EngineRunPage, ProjectCheck } from "@domain/engine"
 import { UserRole } from "@domain/identity"
 import type { APIContext } from "../_types.ts"
 import { buildAuthData } from "../_testing/fake-auth.ts"
+import { MAX_JSON_BODY_BYTES } from "../services/json-body.ts"
 import {
   API_URL,
+  crossSiteHeaders,
   mountRoute,
   sameOriginHeaders,
   sameOriginWithoutCookieHeaders,
+  testMutationGuards,
   testSessionGuards,
 } from "../_testing/mutation-requests.ts"
 import {
   createEngineRoute,
   ENGINE_NOT_FOUND,
+  PROJECT_EXISTS,
+  PROJECT_NAME_INVALID,
+  PROJECT_NO_CHECKOUT,
   PROJECT_NOT_FOUND,
   RUN_NOT_FOUND,
   runId,
@@ -35,10 +41,22 @@ function buildApp(auth: APIContext["Variables"]["auth"] | null, failing = false)
     limited.push(c.req.path)
     await next()
   }
+  const checks: string[] = []
+  const adds: [string, { userId: number; requestId: string | null }][] = []
   const route = createEngineRoute({
     auth: testSessionGuards(),
     limit,
     now: () => NOW,
+    mutationGuard: testMutationGuards.signedIn,
+    checkProject: (name) => {
+      checks.push(name)
+      return Promise.resolve(STATES[name] ?? `free`)
+    },
+    addProject: (name, actor) => {
+      adds.push([name, actor])
+      const state = STATES[name]
+      return Promise.resolve(state === undefined || state === `free` ? `added` : state)
+    },
     overview: (now) => {
       calls.push(now)
       return failing
@@ -56,8 +74,20 @@ function buildApp(auth: APIContext["Variables"]["auth"] | null, failing = false)
       return Promise.resolve(id === RUN_ID ? run : null)
     },
   })
-  return { app: mountRoute(`/engine`, route, auth), calls, projects, limited }
+  return { app: mountRoute(`/engine`, route, auth), calls, projects, limited, checks, adds }
 }
+
+/** What the fake registry answers per name; any other name is `free`. */
+const STATES: Record<string, ProjectCheck> = { seed: `exists`, ghost: `no_checkout` }
+
+const postProject = (
+  app: ReturnType<typeof buildApp>[`app`],
+  body: string,
+  headers: Readonly<Record<string, string>> = sameOriginHeaders,
+) => app.request(`${API_URL}/engine/projects`, { method: `POST`, headers, body })
+
+const checkName = (app: ReturnType<typeof buildApp>[`app`], name: string) =>
+  app.request(`${API_URL}/engine/projects/${name}/check`, { headers: sameOriginHeaders })
 
 const operator = buildAuthData({ user: { id: 7, role: UserRole.OPERATOR } })
 const getProject = (app: ReturnType<typeof buildApp>[`app`], name: string) =>
@@ -133,7 +163,7 @@ describe(`engine routes`, () => {
     const { app, projects } = buildApp(operator)
     for (
       const name of [
-        `a`.repeat(65),
+        `a`.repeat(101),
         encodeURIComponent(`seed'; DROP TABLE engine_runs; --`),
         encodeURIComponent(`../seed`),
         encodeURIComponent(`seed `),
@@ -219,6 +249,122 @@ describe(`engine routes`, () => {
     const operator = buildAuthData({ user: { id: 7, role: UserRole.ADMIN } })
     const { app } = buildApp(operator, true)
     expect((await getRun(app, RUN_ID)).status).toBe(500)
+  })
+})
+
+describe(`add project routes`, () => {
+  it(`adds a free name for the operator and answers 201 with its repository`, async () => {
+    const { app, adds, limited } = buildApp(operator)
+    const response = await postProject(app, JSON.stringify({ name: `financy` }))
+
+    expect(response.status).toBe(201)
+    expect(await response.json()).toEqual({ name: `financy`, repo: `spy4x/financy` })
+    expect(adds).toEqual([[`financy`, { userId: 7, requestId: `req-test-1` }]])
+    expect(limited).toEqual([`/api/engine/projects`])
+  })
+
+  it(`answers 409 PROJECT_EXISTS for a registered name`, async () => {
+    const { app } = buildApp(operator)
+    const response = await postProject(app, JSON.stringify({ name: `seed` }))
+
+    expect(response.status).toBe(409)
+    expect(await apiError(response)).toMatchObject({
+      reason: `PROJECT_EXISTS`,
+      message: PROJECT_EXISTS,
+    })
+  })
+
+  it(`answers 400 PROJECT_NO_CHECKOUT for a name with no checkout`, async () => {
+    const { app } = buildApp(operator)
+    const response = await postProject(app, JSON.stringify({ name: `ghost` }))
+
+    expect(response.status).toBe(400)
+    expect(await apiError(response)).toMatchObject({
+      reason: `PROJECT_NO_CHECKOUT`,
+      message: PROJECT_NO_CHECKOUT,
+    })
+  })
+
+  it(`answers 400 PROJECT_NAME_INVALID for any body that is not one repository name, adding nothing`, async () => {
+    const { app, adds } = buildApp(operator)
+    const bodies = [
+      `not json`,
+      `null`,
+      `{}`,
+      JSON.stringify({ name: `..` }),
+      JSON.stringify({ name: `spy4x/financy` }),
+      JSON.stringify({ name: `-rf` }),
+      JSON.stringify({ name: `a`.repeat(101) }),
+      JSON.stringify({ name: `financy`, owner: `someone` }),
+      // A valid name padded with whitespace past the API's 64 KiB cap on a JSON body.
+      `${` `.repeat(MAX_JSON_BODY_BYTES)}${JSON.stringify({ name: `financy` })}`,
+    ]
+    for (const body of bodies) {
+      const response = await postProject(app, body)
+      expect(response.status).toBe(400)
+      expect(await apiError(response)).toMatchObject({
+        reason: `PROJECT_NAME_INVALID`,
+        message: PROJECT_NAME_INVALID,
+      })
+    }
+    expect(adds).toEqual([])
+  })
+
+  it(`answers 404 to a viewer, adding nothing`, async () => {
+    const { app, adds } = buildApp(buildAuthData({ user: { id: 7, role: UserRole.VIEWER } }))
+    const response = await postProject(app, JSON.stringify({ name: `financy` }))
+    expect(response.status).toBe(404)
+    expect((await apiError(response)).message).toBe(ENGINE_NOT_FOUND)
+    expect(adds).toEqual([])
+  })
+
+  it(`refuses a cross-site post or one without a session, adding nothing`, async () => {
+    const crossSite = buildApp(operator)
+    const refused = await postProject(
+      crossSite.app,
+      JSON.stringify({ name: `financy` }),
+      crossSiteHeaders,
+    )
+    expect(refused.status).toBe(403)
+    expect(crossSite.adds).toEqual([])
+
+    const signedOut = buildApp(null)
+    const anonymous = await postProject(
+      signedOut.app,
+      JSON.stringify({ name: `financy` }),
+      sameOriginWithoutCookieHeaders,
+    )
+    expect(anonymous.status).toBe(401)
+    expect(signedOut.adds).toEqual([])
+  })
+
+  it(`answers each name's state to the check as you type`, async () => {
+    const { app, checks } = buildApp(operator)
+    for (
+      const [name, state] of [[`financy`, `free`], [`seed`, `exists`], [`ghost`, `no_checkout`]]
+    ) {
+      const response = await checkName(app, name)
+      expect(response.status).toBe(200)
+      expect(await response.json()).toEqual({ name, state })
+    }
+    expect(checks).toEqual([`financy`, `seed`, `ghost`])
+  })
+
+  it(`answers 400 PROJECT_NAME_INVALID to the check of a bad name and reads nothing`, async () => {
+    const { app, checks } = buildApp(operator)
+    // `..` never reaches the route: the URL parser folds `/projects/../check` into `/check`.
+    for (const name of [`-rf`, `.git`, `a%20b`, `%2Fetc`, `fin%0Acy`, `a`.repeat(101)]) {
+      const response = await checkName(app, name)
+      expect(response.status, name.slice(0, 20)).toBe(400)
+      expect((await apiError(response)).reason).toBe(`PROJECT_NAME_INVALID`)
+    }
+    expect(checks).toEqual([])
+  })
+
+  it(`answers 404 to a viewer's check and reads nothing`, async () => {
+    const { app, checks } = buildApp(buildAuthData({ user: { id: 7, role: UserRole.VIEWER } }))
+    expect((await checkName(app, `financy`)).status).toBe(404)
+    expect(checks).toEqual([])
   })
 })
 

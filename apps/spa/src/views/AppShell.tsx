@@ -4,7 +4,13 @@ import { useSignal } from "@preact/signals"
 import { useLocation, useSearch } from "wouter-preact"
 import { canMutateNotes } from "@domain/groups"
 import { canOpenAdmin, pictureUrl, shownPictureId } from "@domain/identity"
-import { NOTE_PATHS, profilePath, SCREEN_PATHS } from "@ui/progressive.tsx"
+import {
+  NOTE_PATHS,
+  profilePath,
+  PROJECT_NEW_PATH,
+  RINGMASTER_PATHS,
+  SCREEN_PATHS,
+} from "@ui/progressive.tsx"
 import { AppFrame, type ConnectionStatus, PublicFrame as PublicFrameScreen } from "@ui/frame.tsx"
 import { EmailBanner, showsEmailBanner } from "@ui/email-screen.tsx"
 import { AppPalette, type PaletteChoice } from "@ui/app-palette.tsx"
@@ -208,6 +214,9 @@ export function AppShell(
     openShortcuts: () => shortcutsOpen.value = true,
     overviewPage: overviewPageActions.value,
     benchmarkPage: benchmarkPageActions.value,
+    projectsPage: location === RINGMASTER_PATHS.projects
+      ? { addProject: () => navigate(PROJECT_NEW_PATH) }
+      : null,
   })
   useShortcuts(rows, singleKeys.on.value)
   const choose = (choice: PaletteChoice) => {

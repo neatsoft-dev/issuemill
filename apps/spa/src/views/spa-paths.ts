@@ -45,6 +45,8 @@ export const SPA_ROUTES = {
   // Ringmaster's pages, for the operator; a person below operator goes home. Projects, Runs and
   // Spend show what is built so far; one project's page and one run's read the old engine.
   "/projects": { open: false },
+  // Before `/projects/:name`, which would take "new" for a project's name.
+  "/projects/new": { open: false },
   "/projects/:name": { open: false },
   "/runs": { open: false },
   "/runs/:id": { open: false },

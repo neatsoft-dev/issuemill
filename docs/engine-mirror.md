@@ -41,6 +41,29 @@ Session ids stay `TEXT`: a lead's is `<run id>:<agent id>`, an interactive sessi
 `events` and `load_holds` have no key in SQLite. Their rows are keyed by the SQLite rowid, in
 `source_rowid`. The engine tables have no foreign keys: the old file does not enforce its own.
 
+## Checkouts
+
+After the pass, the mirror records which repositories have a checkout on this machine, for "Add
+project" ([engine-projects.md](engine-projects.md)). The API runs in a container that cannot see
+the host's code folder, so it reads this list instead.
+
+For each entry `<root>/<name>` of `ENGINE_CODE_ROOT` (`~/sync/code` on the homelab) it keeps the
+old engine's rules (`isCheckout` and `hasRemote` in spy4x/ringmaster `src/projects.ts`):
+
+- the entry is a folder: a symbolic link or a file is skipped;
+- the name matches `^[A-Za-z0-9_][\w.-]{0,99}$`, so it is never `.`, `..` or starts with `-`;
+- `<root>/<name>/.git/config` has a `url` in a `[remote "…"]` section naming `spy4x/<name>`,
+  over SSH (`git@github.com:`) or HTTPS (`https://github.com/`), with or without `.git`, the
+  name's case included. Only that file is read: no `git` process, no GitHub call. A worktree,
+  whose `.git` is a file, and a missing or unreadable config are skipped.
+
+The names replace the rows of `engine_checkouts (name, seen_at)` in one transaction, and one JSON
+line reports them: `{"msg":"engine-mirror checkouts","checkouts":7,"inserted":0,"deleted":0}`.
+With `ENGINE_CODE_ROOT` unset, the line says the step was skipped and the last list stays. A root
+that does not exist fails the step, keeps the last list, and makes the run exit with 1, so a wrong
+path never empties the list. A failed mirror pass still records the checkouts, and the run exits
+with 1 either way.
+
 ## Type mapping
 
 | SQLite                              | Postgres                  | Rule                                                  |
@@ -145,12 +168,14 @@ From a checkout with migrations applied (`deno task db:migrate`):
 ```sh
 DB_HOST=127.0.0.1 DB_PORT=5442 \
   ENGINE_SQLITE_PATH=$HOME/.local/state/agent-run/runs.sqlite \
+  ENGINE_CODE_ROOT=$HOME/sync/code \
   deno task engine:mirror
 ```
 
 | Variable                        | What it does                                                           |
 | ------------------------------- | ---------------------------------------------------------------------- |
 | `ENGINE_SQLITE_PATH`            | The old engine's file. Required: the pass stops without it.            |
+| `ENGINE_CODE_ROOT`              | The folder of the checkouts. Unset, the checkouts step is skipped.     |
 | `DB_HOST`, `DB_PORT`            | Where Postgres listens. They win over the values in `infra/envs/.env`. |
 | `DB_USER`, `DB_PASS`, `DB_NAME` | The database login, read from `infra/envs/.env` when not set.          |
 

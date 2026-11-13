@@ -1,6 +1,8 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
+import { type } from "arktype"
 import {
+  AddProjectBody,
   type BannerFacts,
   type BannerRun,
   categoryName,
@@ -18,6 +20,7 @@ import {
   projectNames,
   projectOf,
   projectOfSlug,
+  RepositoryName,
   stepRun,
   WORKSPACE,
 } from "./+lib.ts"
@@ -192,16 +195,57 @@ describe(`projectNames`, () => {
 })
 
 describe(`ProjectName`, () => {
-  it(`accepts the characters of a repository name up to 64 of them`, () => {
-    for (const name of [`seed`, `ringmaster-next`, `dot.files`, `my_repo`, `a`.repeat(64)]) {
+  it(`accepts the characters of a repository name up to 100 of them`, () => {
+    for (const name of [`seed`, `ringmaster-next`, `dot.files`, `my_repo`, `a`.repeat(100)]) {
       expect(ProjectName(name)).toBe(name)
     }
   })
 
   it(`refuses an empty or longer name, a slash, a space, a quote and a non-ASCII letter`, () => {
-    for (const name of [``, `a`.repeat(65), `../seed`, `seed x`, `seed'`, `séed`]) {
+    for (const name of [``, `a`.repeat(101), `../seed`, `seed x`, `seed'`, `séed`]) {
       expect(typeof ProjectName(name), name).not.toBe(`string`)
     }
+  })
+})
+
+describe(`RepositoryName`, () => {
+  it(`accepts a repository name of 1 to 100 characters that starts with a letter, digit or _`, () => {
+    for (const name of [`financy`, `antonshubin.com`, `ts-libs`, `_x`, `9`, `a`.repeat(100)]) {
+      expect(RepositoryName(name), name).toBe(name)
+    }
+  })
+
+  it(`refuses ., .., a leading dot or dash, a slash, a space, a longer name and non-ASCII`, () => {
+    const refused = [
+      ``,
+      `.`,
+      `..`,
+      `.git`,
+      `-rf`,
+      `--help`,
+      `a/b`,
+      `../financy`,
+      `fin ancy`,
+      `fin\nancy`,
+      `a`.repeat(101),
+      `séed`,
+    ]
+    for (const name of refused) {
+      expect(typeof RepositoryName(name), JSON.stringify(name)).not.toBe(`string`)
+    }
+  })
+
+  it(`every name it accepts is a ProjectName, so the project's page opens`, () => {
+    for (const name of [`financy`, `_x`, `a`.repeat(100), `a.b-c_d`]) {
+      expect(ProjectName(RepositoryName(name) as string)).toBe(name)
+    }
+  })
+
+  it(`the add body takes the name alone`, () => {
+    expect(AddProjectBody({ name: `seed` })).toEqual({ name: `seed` })
+    expect(AddProjectBody({ name: `seed`, repo: `x` })).toBeInstanceOf(type.errors)
+    expect(AddProjectBody({ name: `..` })).toBeInstanceOf(type.errors)
+    expect(AddProjectBody(null)).toBeInstanceOf(type.errors)
   })
 })
 
