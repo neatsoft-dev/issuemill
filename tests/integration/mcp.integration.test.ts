@@ -6,6 +6,7 @@ import { AuthAuditEventType, UserRole } from "@domain/identity"
 import { mintApiToken } from "@server/api-tokens/api-tokens.ts"
 import { liveUserRole } from "@server/auth/admin-users.ts"
 import { engineReader } from "@server/engine-mirror/tools.ts"
+import { answerRow, undoAnswer } from "@server/engine-overview/answers.ts"
 import { AppDbBase } from "../../apps/api/services/db-base.ts"
 import { createApiTokens } from "../../apps/api/services/api-tokens.ts"
 import { createMcpRoute } from "../../apps/api/routes/mcp.ts"
@@ -417,6 +418,44 @@ Deno.test("needs_me answers the old dashboard's waiting rows, oldest first", asy
       checkedAt: "2026-11-12T09:30:00.000Z",
       failures: [],
     })
+  })
+})
+
+Deno.test("needs_me leaves out an ask and a blocked item answered on Now, and lists them again after Undo", async () => {
+  await withSchema(async (sql) => {
+    await seedEngine(sql)
+    const { tool } = buildApp(sql)
+    const { secret, userId } = await personWithToken(sql, UserRole.OPERATOR)
+    const actor = { userId, requestId: null }
+    // An answer to an earlier block of the same item addresses a row that is gone.
+    await sql`INSERT INTO ask_answers (id, issue, blocked_since, kind, answered_by)
+      VALUES (${uuidV7()}, ${BLOCKED_ROW.issue}, '2026-11-01T00:00:00Z', 'done', ${userId})`
+    expect((await tool(secret, "needs_me")).rows).toEqual([
+      ACTION_ROW,
+      DECISION_ROW,
+      BLOCKED_ROW,
+      QUESTION_ROW,
+    ])
+
+    const action = await answerRow(sql, { askId: ACTION_ROW.ask.id }, actor)
+    const blocked = await answerRow(
+      sql,
+      { issue: BLOCKED_ROW.issue, since: BLOCKED_ROW.since },
+      actor,
+    )
+    if (action.outcome !== "answered" || blocked.outcome !== "answered") {
+      throw new Error(`not answered: ${action.outcome}, ${blocked.outcome}`)
+    }
+    expect((await tool(secret, "needs_me")).rows).toEqual([DECISION_ROW, QUESTION_ROW])
+
+    expect(await undoAnswer(sql, action.answer.id, actor)).toBe("undone")
+    expect(await undoAnswer(sql, blocked.answer.id, actor)).toBe("undone")
+    expect((await tool(secret, "needs_me")).rows).toEqual([
+      ACTION_ROW,
+      DECISION_ROW,
+      BLOCKED_ROW,
+      QUESTION_ROW,
+    ])
   })
 })
 

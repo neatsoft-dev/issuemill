@@ -10,7 +10,7 @@ Until the handover ([spy4x/ringmaster#60](https://github.com/spy4x/ringmaster/is
 "Needs you" card on Now still reads the mirrored `engine_asks`, so these asks show in no
 screen yet. What Now lists can be answered through the API already:
 [Answers to "Needs you"](#answers-to-needs-you) below. The answer panel on Now is
-[spy4x/ringmaster#245](https://github.com/spy4x/ringmaster/issues/245).
+[spy4x/ringmaster#250](https://github.com/spy4x/ringmaster/issues/250).
 
 **You need:** this instance's Postgres with its migrations applied, and the push settings of
 [engine pushes](engine-pushes.md) for the decision's push.
@@ -106,7 +106,13 @@ was blocked) for a blocked item, so an item blocked again later is a new row tha
 `option` is the option's index, from 0; `note` is trimmed and may be up to 2,000 characters. Each
 row in Now's data carries `answer`: `null`, or its live answer as the `POST` returns it. An answered
 row stays listed, but the rail's count, Now's first line and the "Needs you" counts count only the
-unanswered ones.
+unanswered ones. Now reads only the live answers of the rows it lists, never one of a closed ask or
+an earlier block. A decision's row also carries its `options` (`label` and `detail` each, nothing
+else the run wrote) and its `context`; every other row has no options and an empty `context`, and
+any other ask's context is its `reason`.
+
+The MCP `needs_me` tool ([mcp.md](mcp.md)) leaves out a row with a live answer, matched the same
+way, and lists it again after Undo.
 
 Anyone below operator gets 404 from both routes. Both take the same-origin check every signed-in
 write takes. Each refusal writes nothing:

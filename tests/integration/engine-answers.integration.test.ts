@@ -15,7 +15,7 @@ import {
   SAMPLE_ROWS,
 } from "@server/engine-mirror/testing/old-engine.ts"
 import { answerRow, undoAnswer } from "@server/engine-overview/answers.ts"
-import { readWaiting } from "@server/engine-overview/waiting.ts"
+import { readAnswers, readWaiting } from "@server/engine-overview/waiting.ts"
 import { createEngineRoute } from "../../apps/api/routes/engine.ts"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
 import {
@@ -249,18 +249,43 @@ async function nowRows(app: postgres.Sql) {
   return rows.map((row) => [row.kind, row.title, row.answer?.kind ?? null])
 }
 
+/**
+ * Listens on the engine's change channel; `heard` waits up to 5 seconds for a notice of `schema`
+ * that says one thing changed. Only this schema's: other test files announce on the same channel.
+ */
+async function listenToChanges(schema: string) {
+  const listener = postgres({
+    ...buildPostgresOptions(requireDbConnection()),
+    max: 1,
+    onnotice: () => {},
+  })
+  const notices: string[] = []
+  await listener.listen(ENGINE_CHANGE_CHANNEL, (payload) => void notices.push(payload))
+  const heard = () =>
+    notices.some((payload) => {
+      const hint = JSON.parse(payload)
+      return hint.schema === schema && hint.changed === 1
+    })
+  return {
+    heard: async () => {
+      const deadline = Date.now() + 5000
+      while (!heard() && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      return heard()
+    },
+    /** Forgets what was heard so far, so the next `heard` waits for a new notice. */
+    clear: () => void notices.splice(0),
+    end: () => listener.end({ timeout: 5 }),
+  }
+}
+
 Deno.test(`an operator answers a decision with an option and a note, stored with its audit row and a change notice`, async () => {
   await withSchema(async (sql, app, schema) => {
     const operator = await account(sql, UserRole.OPERATOR)
     await mirroredAsks(sql)
-    const listener = postgres({
-      ...buildPostgresOptions(requireDbConnection()),
-      max: 1,
-      onnotice: () => {},
-    })
-    const notices: string[] = []
+    const notices = await listenToChanges(schema)
     try {
-      await listener.listen(ENGINE_CHANGE_CHANNEL, (payload) => void notices.push(payload))
       const client = api(app, { id: operator, role: UserRole.OPERATOR })
       const response = await client.answer({ askId: DECISION, option: 1, note: ` Next week. ` })
 
@@ -310,19 +335,9 @@ Deno.test(`an operator answers a decision with an option and a note, stored with
         [`action`, `Rotate the key`, null],
         [`blocked`, `Fix sync`, null],
       ])
-      // Only this schema's hints: other test files announce on the same channel.
-      const heard = () =>
-        notices.some((payload) => {
-          const hint = JSON.parse(payload)
-          return hint.schema === schema && hint.changed === 1
-        })
-      const deadline = Date.now() + 5000
-      while (!heard() && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 20))
-      }
-      expect(heard()).toBe(true)
+      expect(await notices.heard()).toBe(true)
     } finally {
-      await listener.end({ timeout: 5 })
+      await notices.end()
     }
   })
 })
@@ -387,6 +402,67 @@ Deno.test(`Mark done of an action and of a blocked item, and Undo, which lets it
     expect((await client.answer({ issue: BLOCKED_ISSUE, since: BLOCKED_SINCE })).status).toBe(201)
     expect(await sql`SELECT count(*)::int AS n FROM ask_answers WHERE issue IS NOT NULL`)
       .toEqual([{ n: 2 }])
+  })
+})
+
+Deno.test(`Undo sends a change notice, so open dashboards read the row again`, async () => {
+  await withSchema(async (sql, app, schema) => {
+    const operator = await account(sql, UserRole.OPERATOR)
+    await mirroredAsks(sql)
+    const notices = await listenToChanges(schema)
+    try {
+      const client = api(app, { id: operator, role: UserRole.OPERATOR })
+      const { id } = await (await client.answer({ askId: ACTION })).json()
+      // The answer's own notice arrives first; Undo must send one of its own.
+      expect(await notices.heard()).toBe(true)
+      notices.clear()
+
+      expect((await client.undo(id)).status).toBe(200)
+      expect(await notices.heard()).toBe(true)
+    } finally {
+      await notices.end()
+    }
+  })
+})
+
+Deno.test(`readAnswers of Now's rows reads only their live answers, never one of a closed ask or an earlier block`, async () => {
+  await withSchema(async (sql, app) => {
+    const operator = await account(sql, UserRole.OPERATOR)
+    await mirroredAsks(sql)
+    const stored = async (
+      row: { askId: string } | { issue: string; since: string },
+      undone = false,
+    ) => {
+      const id = uuidV7()
+      const [askId, issue, since] = `askId` in row
+        ? [row.askId, null, null]
+        : [null, row.issue, row.since]
+      await sql`INSERT INTO ask_answers (id, ask_id, issue, blocked_since, kind, answered_by,
+          undone_at)
+        VALUES (${id}, ${askId}, ${issue}, ${since}, 'done', ${operator},
+          ${undone ? NOW : null})`
+      return id
+    }
+    const action = await stored({ askId: ACTION })
+    await stored({ askId: ACTION }, true)
+    const blocked = await stored({ issue: BLOCKED_ISSUE, since: BLOCKED_SINCE })
+    await stored({ askId: CLOSED })
+    await stored({ askId: MOVED_ON })
+    await stored({ issue: BLOCKED_ISSUE, since: `2026-11-01T00:00:00.000Z` })
+    await stored({ issue: `spy4x/financy#8`, since: BLOCKED_SINCE })
+
+    const listed = await readWaiting(app)
+    const asks = listed.rows.flatMap((row) => row.askId ? [{ id: row.askId }] : [])
+    const items = listed.rows.flatMap((row) =>
+      row.askId === null && row.issue ? [{ issue: row.issue, updatedAt: new Date(row.since) }] : []
+    )
+    const read = await readAnswers(app, asks, items)
+    expect(read.map((answer) => answer.id).sort()).toEqual([action, blocked].sort())
+    expect(await nowRows(app)).toEqual([
+      [`decision`, `Ship v2?`, null],
+      [`action`, `Rotate the key`, `done`],
+      [`blocked`, `Fix sync`, `done`],
+    ])
   })
 })
 

@@ -46,7 +46,7 @@ LAN and VPN.
 | `list_runs` | `project`, `status`, `since`, `until` (ISO times), `limit` 1–100 | Runs newest first, 20 by default; `since` and `until` bound the start, `until` excluded     |
 | `get_run`   | `id`                                                             | One run, its timeline events and its result: `summary`, `needsOwner`, `decision` and `prs`  |
 | `queue`     | `project`                                                        | Counts by status, and the blocked, waiting, claimed and queued items, blocked first by rank |
-| `needs_me`  | `project`                                                        | Open asks and the blocked items no open ask of their run covers, oldest first               |
+| `needs_me`  | `project`                                                        | Open asks and the blocked items no open ask of their run covers, oldest first, without the ones answered on Now ([engine-asks.md](engine-asks.md#answers-to-needs-you)) |
 | `spend`     | `since`, `until` (`YYYY-MM-DD`, at most 366 days)                | Cost by day and by project, and today's total, in USD                                       |
 
 Every argument is optional but `get_run`'s `id`. A day is local midnight to local midnight in

@@ -9,6 +9,7 @@
  */
 import type postgres from "postgres"
 import { type } from "arktype"
+import { readAnswers, rowKey } from "@server/engine-overview/waiting.ts"
 import { ENGINE_TIME_ZONE } from "./compare.ts"
 
 /** The name for work in `~/sync/code` itself, outside any repository. */
@@ -287,7 +288,8 @@ export const BLOCKED_REASON = `Failed twice and needs a look.`
  * What waits on the owner, of every project or of `project`, oldest first, as the old dashboard's
  * "Waiting on you" card: every open ask, and the blocked queue items no open decision or action
  * of their run covers. An ask is open when it is not closed and is not a run's decision whose
- * queue item moved on. A decision whose options are not valid is left out.
+ * queue item moved on. A decision whose options are not valid is left out, and so is a row with
+ * a live answer in this instance's `ask_answers`, matched as Now matches it.
  */
 export async function readWaiting(sql: postgres.Sql, project: string | null): Promise<Waiting> {
   const mine = (name: string) => project === null || name === project
@@ -371,10 +373,22 @@ export async function readWaiting(sql: postgres.Sql, project: string | null): Pr
       ask: null,
     })
   }
-  rows.sort((a, b) => Date.parse(a.since) - Date.parse(b.since))
+  // A row the owner answered on Now waits no longer; Undo lists it again.
+  const keyOf = (row: WaitingRow) =>
+    row.ask ? rowKey(row.ask.id, null, null) : rowKey(null, row.issue, new Date(row.since))
+  const answers = await readAnswers(
+    sql,
+    rows.flatMap((row) => row.ask ? [row.ask] : []),
+    rows.flatMap((row) =>
+      row.ask === null && row.issue ? [{ issue: row.issue, updatedAt: new Date(row.since) }] : []
+    ),
+  )
+  const answered = new Set(answers.map((a) => rowKey(a.askId, a.issue, a.blockedSince)))
+  const open = rows.filter((row) => !answered.has(keyOf(row)))
+  open.sort((a, b) => Date.parse(a.since) - Date.parse(b.since))
   const times = checks.map((row) => row.checkedAt.toISOString()).sort()
   return {
-    rows,
+    rows: open,
     checkedAt: times.at(-1) ?? null,
     failures: checks.flatMap((row) =>
       row.error ? [{ repo: row.repo, at: row.checkedAt.toISOString(), error: row.error }] : []

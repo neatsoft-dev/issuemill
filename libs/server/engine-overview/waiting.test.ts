@@ -1,3 +1,4 @@
+import type postgres from "postgres"
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { BLOCKED_REASON } from "@domain/engine"
@@ -6,6 +7,7 @@ import {
   type AskRecord,
   type BlockedRecord,
   firstPushAt,
+  readAnswers,
   waitingRows,
 } from "./waiting.ts"
 
@@ -79,6 +81,26 @@ describe(`waitingRows`, () => {
     expect([decision.reason, action.reason]).toEqual([``, `Some context`])
   })
 
+  it(`gives a decision its options and context, and every other row none`, () => {
+    const options = [{ label: `A`, detail: `the quick way` }, { label: `B`, detail: `` }]
+    const rows = waitingRows(
+      [ask({ options }), ask({ kind: `action`, createdAt: at(3) })],
+      [blocked({ updatedAt: at(4) })],
+    )
+    expect(rows.map((row) => [row.kind, row.options, row.context])).toEqual([
+      [`decision`, options, `Some context`],
+      [`action`, [], ``],
+      [`blocked`, [], ``],
+    ])
+  })
+
+  it(`passes on only the label and detail of a decision's untrusted options`, () => {
+    const [row] = waitingRows([
+      ask({ options: [{ label: `A`, detail: ``, html: `<script>`, extra: { deep: 1 } }] }),
+    ], [])
+    expect(row.options).toEqual([{ label: `A`, detail: `` }])
+  })
+
   it(`keeps asks before blocked items of the same moment`, () => {
     const rows = waitingRows([ask({ createdAt: at(1) })], [blocked({ updatedAt: at(1) })])
     expect(rows.map((row) => row.ask)).toEqual([true, false])
@@ -127,6 +149,15 @@ describe(`waitingRows answers`, () => {
     expect(
       waitingRows([], [blocked({ issue: `spy4x/financy#8` })], [], [done])[0].answer,
     ).toBeNull()
+  })
+})
+
+describe(`readAnswers`, () => {
+  it(`asks the database nothing when there are no rows`, async () => {
+    const sql = (() => {
+      throw new Error(`queried`)
+    }) as unknown as postgres.Sql
+    expect(await readAnswers(sql, [], [])).toEqual([])
   })
 })
 

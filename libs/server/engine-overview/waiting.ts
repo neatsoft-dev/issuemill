@@ -9,7 +9,7 @@ import {
   type WaitingRow,
 } from "@domain/engine"
 import { isoTime } from "./days.ts"
-import { isDecision } from "./json.ts"
+import { decisionOf } from "./json.ts"
 
 /** An open ask as read. */
 export interface AskRecord {
@@ -53,8 +53,31 @@ export interface AnswerRecord {
 }
 
 /** The key a row and its answer share: the ask's id, or a blocked item's issue and since. */
-const rowKey = (askId: string | null, issue: string | null, since: Date | null) =>
+export const rowKey = (askId: string | null, issue: string | null, since: Date | null): string =>
   askId !== null ? `ask:${askId}` : `blocked:${issue}@${since?.toISOString()}`
+
+/**
+ * The live answers (not undone) of `asks`, by their ids, and of `blocked`, by each item's issue
+ * and the `updatedAt` it was blocked at; no query when both are empty. Only this instance's
+ * `ask_answers`, never the mirrored tables: the old engine must not see an answer.
+ */
+export async function readAnswers(
+  sql: postgres.Sql,
+  asks: readonly { id: string }[],
+  blocked: readonly { issue: string; updatedAt: Date }[],
+): Promise<AnswerRecord[]> {
+  if (asks.length === 0 && blocked.length === 0) return []
+  const askIds = asks.map((ask) => ask.id)
+  const issues = blocked.map((item) => item.issue)
+  const sinces = blocked.map((item) => item.updatedAt.toISOString())
+  return await sql<AnswerRecord[]>`
+    SELECT id, ask_id AS "askId", issue, blocked_since AS "blockedSince", kind,
+      option_label AS "option", note, answered_at AS "at"
+    FROM ask_answers
+    WHERE undone_at IS NULL AND (ask_id = ANY(${askIds}::uuid[])
+      OR (issue, blocked_since) IN (
+        SELECT * FROM unnest(${issues}::text[], ${sinces}::timestamptz[])))`
+}
 
 /**
  * When the first push of `pushes` for `runId` went out at or after `since`, or `null`: a push
@@ -99,7 +122,10 @@ export function waitingRows(
   const rows: WaitingRow[] = []
   const asked = new Set<string>()
   for (const ask of asks) {
-    if (ask.kind === `decision` && !isDecision(ask.question, ask.options, ask.context)) continue
+    const decision = ask.kind === `decision`
+      ? decisionOf(ask.question, ask.options, ask.context)
+      : null
+    if (ask.kind === `decision` && decision === null) continue
     if (ask.runId && (ask.kind === `decision` || ask.kind === `action`)) asked.add(ask.runId)
     rows.push({
       project: ask.project,
@@ -108,7 +134,9 @@ export function waitingRows(
       url: ask.url,
       issue: ask.issue,
       runId: ask.runId,
-      reason: ask.kind === `decision` ? `` : ask.context,
+      reason: decision ? `` : ask.context,
+      options: decision?.options ?? [],
+      context: decision?.context ?? ``,
       since: ask.createdAt.toISOString(),
       ask: true,
       pushedAt: firstPushAt(pushes, ask.runId, ask.createdAt),
@@ -126,6 +154,8 @@ export function waitingRows(
       issue: item.issue,
       runId: item.runId,
       reason: item.reason ?? BLOCKED_REASON,
+      options: [],
+      context: ``,
       since: item.updatedAt.toISOString(),
       ask: false,
       pushedAt: firstPushAt(pushes, item.runId, item.updatedAt),
@@ -170,11 +200,7 @@ export async function readWaiting(
   const pushes = runIds.length === 0 ? [] : await sql<PushRecord[]>`
     SELECT run_id AS "runId", at FROM engine_pushes
     WHERE kind = 'ask' AND run_id = ANY(${runIds}::uuid[])`
-  // This instance's answers, never the mirrored tables: the old engine must not see them.
-  const answers = await sql<AnswerRecord[]>`
-    SELECT id, ask_id AS "askId", issue, blocked_since AS "blockedSince", kind,
-      option_label AS "option", note, answered_at AS "at"
-    FROM ask_answers WHERE undone_at IS NULL`
+  const answers = await readAnswers(sql, asks, blocked)
   const failures: WaitingFailure[] = checks.flatMap((row) =>
     row.error ? [{ repo: row.repo, at: row.checkedAt.toISOString(), error: row.error }] : []
   )

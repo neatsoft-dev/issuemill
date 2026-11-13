@@ -207,7 +207,12 @@ export interface WaitingRow {
   issue: string | null
   /** The run that asked, or the queue item's last run. */
   runId: string | null
+  /** Another ask's context or a blocked item's reason; empty for a decision. */
   reason: string
+  /** A decision's choices, the recommended one first; empty for every other row. */
+  options: DecisionChoice[]
+  /** What a decision says the owner needs to know; empty for every other row. */
+  context: string
   since: string
   /** True for an open ask, false for a blocked queue item. */
   ask: boolean
@@ -220,6 +225,12 @@ export interface WaitingRow {
   answer: WaitingAnswer | null
   /** When the first ask push for its run went out at or after `since`; `null` when none did. */
   pushedAt: string | null
+}
+
+/** One choice of a decision: its label and what picking it means. */
+export interface DecisionChoice {
+  label: string
+  detail: string
 }
 
 /** One repository the engine could not read on its last try. */

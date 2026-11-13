@@ -4,6 +4,7 @@
  *
  * @module
  */
+import type { DecisionChoice } from "@domain/engine"
 import { type } from "arktype"
 
 /** At most this many strings are kept from one JSON list. */
@@ -24,14 +25,26 @@ export function stringList(value: unknown): string[] {
 
 const filled = type(/\S/)
 
-/** A decision as the old engine accepts it (`asks.ts`, `DecisionType`). */
+/**
+ * A decision as the old engine accepts it (`asks.ts`, `DecisionType`). Keys it does not name are
+ * dropped, so nothing else a run wrote reaches Now's data.
+ */
 const Decision = type({
+  "+": `delete`,
   question: filled,
   context: `string`,
-  options: type({ label: filled, detail: `string` }).array().atLeastLength(1),
+  options: type({ "+": `delete`, label: filled, detail: `string` }).array().atLeastLength(1),
 })
 
-/** Whether an ask's question, options and context make a valid decision. */
-export function isDecision(question: unknown, options: unknown, context: unknown): boolean {
-  return !(Decision({ question, options, context }) instanceof type.errors)
+/**
+ * An ask's options and context when its question, options and context make a valid decision,
+ * with every key the decision does not name dropped; `null` otherwise.
+ */
+export function decisionOf(
+  question: unknown,
+  options: unknown,
+  context: unknown,
+): { options: DecisionChoice[]; context: string } | null {
+  const out = Decision({ question, options, context })
+  return out instanceof type.errors ? null : { options: out.options, context: out.context }
 }

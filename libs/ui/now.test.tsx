@@ -52,6 +52,8 @@ const waitingRow = (over: Partial<WaitingRow> = {}): WaitingRow => ({
   issue: `spy4x/ringmaster#191`,
   runId: ASK_RUN,
   reason: ``,
+  options: [],
+  context: ``,
   since: ago(120),
   ask: true,
   pushedAt: null,

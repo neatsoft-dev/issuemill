@@ -158,6 +158,8 @@ Deno.test(`the overview of a mirrored fixture, read through the API's camelCase 
         issue: `spy4x/seed#7`,
         runId: `01a1cc62-7632-750d-be7e-f3d10bd7a56e`,
         reason: `needs the owner`,
+        options: [],
+        context: ``,
         since: `2026-11-11T19:00:00.000Z`,
         ask: false,
         pushedAt: null,

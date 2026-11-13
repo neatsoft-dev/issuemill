@@ -49,6 +49,8 @@ const row = (over: Partial<WaitingRow> = {}): WaitingRow => ({
   issue: `spy4x/seed#3`,
   runId: RUN_ID,
   reason: ``,
+  options: [],
+  context: ``,
   since: ago(120),
   ask: true,
   pushedAt: null,

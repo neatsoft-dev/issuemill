@@ -90,7 +90,7 @@ const DESCRIPTIONS: Record<ToolName, string> = {
   queue: `The work queue: counts by status, and the blocked, waiting, claimed and queued ` +
     `items, blocked first, then by rank. Optional project.`,
   needs_me: `What waits on the owner, oldest first: open asks, and blocked queue items no ` +
-    `open ask of their run covers. Optional project.`,
+    `open ask of their run covers, without the ones answered on Now. Optional project.`,
   spend: `What runs cost, by local day and by project (Asia/Ho_Chi_Minh), from since to until ` +
     `(YYYY-MM-DD, both included, default today, at most ${SPEND_DAYS_MAX} days), and today's ` +
     `total. In USD.`,

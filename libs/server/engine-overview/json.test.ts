@@ -1,6 +1,6 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
-import { isDecision, MAX_LIST, stringList } from "./json.ts"
+import { decisionOf, MAX_LIST, stringList } from "./json.ts"
 
 describe(`stringList`, () => {
   it(`keeps only the strings of a list`, () => {
@@ -20,18 +20,25 @@ describe(`stringList`, () => {
   })
 })
 
-describe(`isDecision`, () => {
+describe(`decisionOf`, () => {
   const option = { label: `Ship it`, detail: `` }
 
-  it(`accepts a question, a string context and one labelled option`, () => {
-    expect(isDecision(`Which?`, [option], ``)).toBe(true)
+  it(`gives a valid decision's options and context`, () => {
+    expect(decisionOf(`Which?`, [option], `Why`)).toEqual({ options: [option], context: `Why` })
   })
 
-  it(`refuses no options, a blank label, a blank question or a missing detail`, () => {
-    expect(isDecision(`Which?`, [], ``)).toBe(false)
-    expect(isDecision(`Which?`, [{ label: ` `, detail: `` }], ``)).toBe(false)
-    expect(isDecision(` `, [option], ``)).toBe(false)
-    expect(isDecision(`Which?`, [{ label: `Ship it` }], ``)).toBe(false)
-    expect(isDecision(`Which?`, `not a list`, ``)).toBe(false)
+  it(`refuses no options, a blank label or question, or a missing or wrong-typed field`, () => {
+    expect(decisionOf(`Which?`, [], ``)).toBeNull()
+    expect(decisionOf(`Which?`, [{ label: ` `, detail: `` }], ``)).toBeNull()
+    expect(decisionOf(` `, [option], ``)).toBeNull()
+    expect(decisionOf(`Which?`, [{ label: `Ship it` }], ``)).toBeNull()
+    expect(decisionOf(`Which?`, [{ label: `Ship it`, detail: 3 }], ``)).toBeNull()
+    expect(decisionOf(`Which?`, `not a list`, ``)).toBeNull()
+    expect(decisionOf(`Which?`, [option], null)).toBeNull()
+  })
+
+  it(`drops every key of an option the decision does not name`, () => {
+    const options = [{ ...option, href: `javascript:alert(1)`, nested: { deep: [1] } }]
+    expect(decisionOf(`Which?`, options, ``)?.options).toEqual([option])
   })
 })
