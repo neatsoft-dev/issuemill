@@ -1,0 +1,151 @@
+/**
+ * Answers to Now's "Needs you" rows (docs/engine-asks.md): a decision's answer, Mark done of any
+ * other row, and Undo. They go into this instance's own `ask_answers`, never into the mirrored
+ * `engine_asks` or `engine_queue`, and never into the old engine's file, so nothing reaches the
+ * old engine or GitHub before the handover.
+ *
+ * @module
+ */
+import type postgres from "postgres"
+import { type } from "arktype"
+import {
+  answerChoice,
+  type AnswerInput,
+  ASK_ANSWERED_EVENT,
+  ASK_DONE_EVENT,
+  ASK_UNDONE_EVENT,
+  type WaitingAnswer,
+} from "@domain/engine"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { readWaiting } from "./waiting.ts"
+
+/** Who answers: the signed-in operator and the request, for the audit row. */
+export interface AnswerActor {
+  userId: number
+  requestId: string | null
+}
+
+/** What an answer came to: the stored answer, or why nothing changed. */
+export type AnswerOutcome =
+  | { outcome: `answered`; answer: WaitingAnswer }
+  | { outcome: `not_waiting` | `answered_already` | `empty` | `option_invalid` }
+
+/** What an Undo came to. */
+export type UndoOutcome = `undone` | `not_found` | `undone_already`
+
+/** The audit rows' `entity_type`; `entity_id` is the answer's id. */
+export const ANSWER_ENTITY = `ask_answer`
+
+const Labels = type({ label: `string` }).array()
+
+/**
+ * Stores `input`'s answer to the row it addresses when that row waits on the owner now, by the
+ * rule {@link readWaiting} lists rows by, and has no live answer. In one transaction it writes the
+ * answer, its `ask.answered` or `ask.done` audit row and a change notice that refreshes open
+ * dashboards; every refusal writes nothing. Two answers to one row at once: the partial unique
+ * index lets one insert and the other comes to `answered_already`.
+ */
+export async function answerRow(
+  sql: postgres.Sql,
+  input: AnswerInput,
+  actor: AnswerActor,
+): Promise<AnswerOutcome> {
+  return await sql.begin(async (tx) => {
+    const db = tx as unknown as postgres.Sql
+    const { askId, issue, since, option } = `askId` in input
+      ? { askId: input.askId, issue: null, since: null, option: input.option }
+      : { askId: null, issue: input.issue, since: input.since, option: undefined }
+    const { rows } = await readWaiting(db)
+    const row = rows.find((row) =>
+      askId !== null
+        ? row.askId === askId
+        : row.askId === null && row.issue === issue && row.since === since
+    )
+    if (!row) return { outcome: `not_waiting` }
+    if (row.answer !== null) return { outcome: `answered_already` }
+    const options = askId !== null && row.kind === `decision`
+      ? await db<{ options: unknown }[]>`SELECT options FROM engine_asks WHERE id = ${askId}`
+        .then(([ask]) => Labels.assert(ask.options).map((option) => option.label))
+      : []
+    const choice = answerChoice(row.kind, options, option, input.note ?? null)
+    if (choice === `empty` || choice === `option_invalid`) return { outcome: choice }
+    const id = uuidV7()
+    const [stored] = await db<{ at: Date }[]>`
+      INSERT INTO ask_answers (
+        id, ask_id, issue, blocked_since, kind, option_index, option_label, note, answered_by
+      ) VALUES (
+        ${id}, ${askId}, ${issue}, ${since}, ${choice.kind}, ${choice.optionIndex},
+        ${choice.optionLabel}, ${choice.note}, ${actor.userId}
+      )
+      ON CONFLICT DO NOTHING
+      RETURNING answered_at AS at`
+    if (!stored) return { outcome: `answered_already` }
+    await db`
+      INSERT INTO audit_events (
+        event_kind, actor_user_id, request_id, entity_type, entity_id, details
+      ) VALUES (
+        ${choice.kind === `answer` ? ASK_ANSWERED_EVENT : ASK_DONE_EVENT}, ${actor.userId},
+        ${actor.requestId}, ${ANSWER_ENTITY}, ${id},
+        ${
+      db.json({
+        askId,
+        issue,
+        since,
+        kind: row.kind,
+        option: choice.optionLabel,
+        noteLength: choice.note?.length ?? 0,
+      })
+    }
+      )`
+    await announceEngineChange(db, 1)
+    return {
+      outcome: `answered`,
+      answer: {
+        id,
+        kind: choice.kind,
+        option: choice.optionLabel,
+        note: choice.note,
+        at: stored.at.toISOString(),
+      },
+    }
+  }) as AnswerOutcome
+}
+
+/**
+ * Undo: takes back the live answer `id` by setting its `undone_at`, so its row waits unanswered
+ * again, in one transaction with its `ask.undone` audit row and a change notice. An id no answer
+ * has is `not_found`; one undone already is `undone_already`; neither writes anything.
+ */
+export async function undoAnswer(
+  sql: postgres.Sql,
+  id: string,
+  actor: AnswerActor,
+): Promise<UndoOutcome> {
+  return await sql.begin(async (tx) => {
+    const db = tx as unknown as postgres.Sql
+    const [undone] = await db<{ askId: string | null; issue: string | null; since: Date | null }[]>`
+      UPDATE ask_answers SET undone_at = now()
+      WHERE id = ${id} AND undone_at IS NULL
+      RETURNING ask_id AS "askId", issue, blocked_since AS since`
+    if (!undone) {
+      const [known] = await db`SELECT 1 FROM ask_answers WHERE id = ${id}`
+      return known ? `undone_already` : `not_found`
+    }
+    await db`
+      INSERT INTO audit_events (
+        event_kind, actor_user_id, request_id, entity_type, entity_id, details
+      ) VALUES (
+        ${ASK_UNDONE_EVENT}, ${actor.userId}, ${actor.requestId}, ${ANSWER_ENTITY}, ${id},
+        ${
+      db.json({
+        askId: undone.askId,
+        issue: undone.issue,
+        since: undone.since?.toISOString() ?? null,
+      })
+    }
+      )`
+    await announceEngineChange(db, 1)
+    return `undone`
+  }) as UndoOutcome
+}

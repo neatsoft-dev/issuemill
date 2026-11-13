@@ -28,6 +28,7 @@ import { createEngineRoute } from "./routes/engine.ts"
 import { readEngineOverview, readEngineProject } from "@server/engine-overview/read-overview.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
 import { addProject, checkProject } from "@server/engine-overview/add-project.ts"
+import { answerRow, undoAnswer } from "@server/engine-overview/answers.ts"
 import { createMcpRoute } from "./routes/mcp.ts"
 import { engineReader } from "@server/engine-mirror/tools.ts"
 import { liveUserRole } from "@server/auth/admin-users.ts"
@@ -246,8 +247,9 @@ app.route(
     tokens: apiTokens,
   }),
 )
-// The old engine's overview, project and run pages, and "Add project", for the SPA, operators only
-// (docs/engine-overview.md, docs/engine-run-page.md).
+// The old engine's overview, project and run pages, "Add project" and the answers to "Needs you",
+// for the SPA, operators only (docs/engine-overview.md, docs/engine-run-page.md,
+// docs/engine-asks.md).
 app.route(
   "/engine",
   createEngineRoute({
@@ -259,6 +261,8 @@ app.route(
     mutationGuard: mutationGuards.signedIn,
     checkProject: (name) => checkProject(sql, name),
     addProject: (name, actor) => addProject(sql, name, actor),
+    answer: (input, actor) => answerRow(sql, input, actor),
+    undoAnswer: (id, actor) => undoAnswer(sql, id, actor),
   }),
 )
 // The read-only MCP server over the engine mirror, for an operator's token (docs/mcp.md).

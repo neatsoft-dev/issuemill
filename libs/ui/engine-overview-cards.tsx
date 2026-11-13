@@ -13,6 +13,7 @@ import {
   issueUrl,
   projectLabel,
   RUN_ALERT_USD,
+  unansweredCount,
   type WaitingRow,
 } from "@domain/engine"
 import {
@@ -255,7 +256,11 @@ export function EngineWaitingCard(
 ): JSX.Element {
   const checked = waiting.checkedAt
   const stale = checked !== null && now - Date.parse(checked) > WAITING_STALE_MS
-  const projects = new Set(waiting.rows.map((row) => row.project)).size
+  // An answered row stays listed, but only the unanswered ones still wait on the owner.
+  const open = unansweredCount(waiting.rows)
+  const projects =
+    new Set(waiting.rows.filter((row) => row.answer === null).map((row) => row.project))
+      .size
   const checkedLine = checked && !stale
     ? (
       <>
@@ -265,9 +270,7 @@ export function EngineWaitingCard(
     : null
   const caption = waiting.rows.length === 0 ? checkedLine ?? undefined : (
     <>
-      {project === null
-        ? TEXT.waitingCount(waiting.rows.length, projects)
-        : `${TEXT.items(waiting.rows.length)}.`}
+      {project === null ? TEXT.waitingCount(open, projects) : `${TEXT.items(open)}.`}
       {checkedLine ? <>{` `}{checkedLine}</> : null}
     </>
   )

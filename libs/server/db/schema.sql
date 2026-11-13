@@ -2331,3 +2331,33 @@ CREATE TABLE engine_checkouts (
     name TEXT PRIMARY KEY,
     seen_at TIMESTAMPTZ(3) NOT NULL
 );
+
+-- Answers to Now's "Needs you" rows (docs/engine-asks.md), beside the mirrored `engine_asks` and
+-- `engine_queue`, which they never reference.
+CREATE TABLE ask_answers (
+    id UUID PRIMARY KEY,
+    ask_id UUID,
+    issue TEXT,
+    blocked_since TIMESTAMPTZ(3),
+    kind TEXT NOT NULL,
+    option_index INT4,
+    option_label TEXT,
+    note TEXT,
+    answered_by INT4 NOT NULL,
+    answered_at TIMESTAMPTZ(3) NOT NULL DEFAULT now(),
+    undone_at TIMESTAMPTZ(3),
+    CONSTRAINT ask_answers_row_check CHECK (
+        (ask_id IS NOT NULL AND issue IS NULL AND blocked_since IS NULL)
+        OR (ask_id IS NULL AND issue IS NOT NULL AND blocked_since IS NOT NULL)
+    ),
+    CONSTRAINT ask_answers_kind_check CHECK (kind IN ('answer', 'done')),
+    CONSTRAINT ask_answers_option_check CHECK (
+        (option_index IS NULL) = (option_label IS NULL) AND (kind = 'answer' OR option_index IS NULL)
+    ),
+    CONSTRAINT ask_answers_note_check CHECK (char_length(note) BETWEEN 1 AND 2000)
+);
+
+CREATE UNIQUE INDEX ask_answers_live_ask ON ask_answers (ask_id)
+    WHERE undone_at IS NULL AND ask_id IS NOT NULL;
+CREATE UNIQUE INDEX ask_answers_live_blocked ON ask_answers (issue, blocked_since)
+    WHERE undone_at IS NULL AND issue IS NOT NULL;

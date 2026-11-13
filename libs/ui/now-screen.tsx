@@ -26,6 +26,7 @@ import {
   type EngineOverview,
   githubHref,
   issueUrl,
+  needsYouCount,
   type RunningRun,
   type WaitingRow,
 } from "@domain/engine"
@@ -317,7 +318,7 @@ function NowBody(props: NowScreenProps & { overview: EngineOverview }): JSX.Elem
       </Section>
       {waiting.length > 0
         ? (
-          <Section title={T.needsYouTitle(waiting.length)} data-e2e="now-needs-you">
+          <Section title={T.needsYouTitle(needsYouCount(overview))} data-e2e="now-needs-you">
             <Card class="divide-y divide-subtle overflow-hidden">
               {shown.map((row, index) => {
                 const props = cursor.rowProps(overview.running.length + index)

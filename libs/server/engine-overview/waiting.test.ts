@@ -1,13 +1,22 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { BLOCKED_REASON } from "@domain/engine"
-import { type AskRecord, type BlockedRecord, firstPushAt, waitingRows } from "./waiting.ts"
+import {
+  type AnswerRecord,
+  type AskRecord,
+  type BlockedRecord,
+  firstPushAt,
+  waitingRows,
+} from "./waiting.ts"
 
 const RUN = `01900000-0000-7000-8000-000000000001`
 const OTHER_RUN = `01900000-0000-7000-8000-000000000002`
 const at = (hour: number) => new Date(Date.UTC(2026, 10, 12, hour))
 
+const ASK = `01900000-0000-7000-8000-0000000000a1`
+
 const ask = (over: Partial<AskRecord> = {}): AskRecord => ({
+  id: ASK,
   project: `seed`,
   issue: `spy4x/seed#1`,
   runId: RUN,
@@ -73,6 +82,51 @@ describe(`waitingRows`, () => {
   it(`keeps asks before blocked items of the same moment`, () => {
     const rows = waitingRows([ask({ createdAt: at(1) })], [blocked({ updatedAt: at(1) })])
     expect(rows.map((row) => row.ask)).toEqual([true, false])
+  })
+})
+
+describe(`waitingRows answers`, () => {
+  const answer = (over: Partial<AnswerRecord> = {}): AnswerRecord => ({
+    id: `01900000-0000-7000-8000-0000000000b1`,
+    askId: null,
+    issue: null,
+    blockedSince: null,
+    kind: `done`,
+    option: null,
+    note: null,
+    at: at(5),
+    ...over,
+  })
+
+  it(`addresses an ask by its id and a blocked item by nothing but its issue and since`, () => {
+    const rows = waitingRows([ask()], [blocked()])
+    expect(rows.map((row) => [row.kind, row.askId, row.issue, row.answer])).toEqual([
+      [`blocked`, null, `spy4x/financy#7`, null],
+      [`decision`, ASK, `spy4x/seed#1`, null],
+    ])
+  })
+
+  it(`gives an ask its answer by the ask's id and keeps it listed`, () => {
+    const [row] = waitingRows([ask()], [], [], [
+      answer({ askId: ASK, kind: `answer`, option: `A`, note: `go` }),
+    ])
+    expect(row.answer).toEqual({
+      id: `01900000-0000-7000-8000-0000000000b1`,
+      kind: `answer`,
+      option: `A`,
+      note: `go`,
+      at: at(5).toISOString(),
+    })
+    expect(waitingRows([ask()], [], [], [answer({ askId: OTHER_RUN })])[0].answer).toBeNull()
+  })
+
+  it(`gives a blocked item the answer of the block it is in, not of an earlier one`, () => {
+    const done = answer({ issue: `spy4x/financy#7`, blockedSince: at(1) })
+    expect(waitingRows([], [blocked()], [], [done])[0].answer?.kind).toBe(`done`)
+    expect(waitingRows([], [blocked({ updatedAt: at(3) })], [], [done])[0].answer).toBeNull()
+    expect(
+      waitingRows([], [blocked({ issue: `spy4x/financy#8` })], [], [done])[0].answer,
+    ).toBeNull()
   })
 })
 

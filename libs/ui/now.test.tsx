@@ -55,6 +55,8 @@ const waitingRow = (over: Partial<WaitingRow> = {}): WaitingRow => ({
   since: ago(120),
   ask: true,
   pushedAt: null,
+  askId: null,
+  answer: null,
   ...over,
 })
 
@@ -204,6 +206,15 @@ describe(`Now's first line`, () => {
     expect(pageText()).toContain(`Needs you · 3`)
     expect(firstLine(overview({ running: [], waiting: { ...data.waiting, rows: [rows[0]] } })))
       .toBe(`1 thing needs you`)
+  })
+
+  it(`keeps an answered row listed but counts only the unanswered ones`, async () => {
+    const answer = { id: ASK_RUN, kind: `done`, option: null, note: null, at: ago(5) } as const
+    const rows = [waitingRow(), waitingRow({ since: ago(60), answer })]
+    await mount({ overview: overview({ waiting: { rows, checkedAt: ago(3), failures: [] } }) })
+    expect(one(`now-first-line`)?.textContent).toBe(`1 thing needs you · 1 running`)
+    expect(all(`now-needs-row`).length).toBe(2)
+    expect(pageText()).toContain(`Needs you · 1`)
   })
 })
 

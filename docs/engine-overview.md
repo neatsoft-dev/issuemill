@@ -33,8 +33,9 @@ Now answers one question: what runs now, and what needs the owner. Top to bottom
 
 1. **The first line**, always: "Nothing needs you. 2 runs working.", "Nothing needs you. Nothing
    is running." or "3 things need you · 2 running". The count is `needsYouCount`
-   (`libs/domain/engine/needs-you.ts`), the same function as the rail's badge, so the two and the
-   list's length always agree.
+   (`libs/domain/engine/needs-you.ts`), the same function as the rail's badge and the "Needs you"
+   title, so the three always agree. It counts only the rows with no answer
+   ([engine-asks.md](engine-asks.md#answers-to-needs-you)).
 2. **Today**, muted: today's spend against the daily budget, a bar that warns from 90%, and merged
    issues per $100 over 7 days.
 3. **Alarms**, each with one action: the spent budget (**Change budget**, to Spend), a run that
@@ -51,7 +52,9 @@ Now answers one question: what runs now, and what needs the owner. Top to bottom
 6. **Needs you**, hidden when empty: the open asks and blocked queue items, oldest first, one line
    each with its kind, project, age and "Pushed 14:02", the time of the run's first `ask` push at or
    after the row's start. The first 10 show; "Show N more" reveals the rest in place and moves
-   focus to the first new row.
+   focus to the first new row. Each row in the data carries its address (`askId`, or `issue` and
+   `since`) and its live `answer`, or `null`; an answered row stays listed
+   ([engine-asks.md](engine-asks.md#answers-to-needs-you)).
 
 `j` and `k` move one highlight over the running and "Needs you" rows, Enter opens the row (its run's
 page, else its GitHub address) and `o` opens it on GitHub, only at `https://github.com/`. They match
@@ -72,7 +75,8 @@ engine's dashboard:
 1. **Alarms**: the lead's pause, today's budget when spent, a run that failed or cost over $100
    in the last 24 hours, stalls of the headless loop in that time, and a transcript import whose newest session is older
    than a day.
-2. **Needs you**: open asks and blocked queue items, grouped by project, read-only.
+2. **Needs you**: open asks and blocked queue items, grouped by project, read-only. Its caption
+   counts only the rows with no answer.
 3. **Today's budget**: the cost of the runs that started today against the daily budget. The
    budget is `engine_meta.daily_budget_usd`, or $300 when unset or invalid.
 4. **Key figures**: merged issues per $100 over 7 and 30 days, runs today and running now, and
@@ -132,8 +136,8 @@ queue shows at most 200 open items. A PR or a waiting row links only to `https:/
 
 ## Live updates
 
-1. A mirror or import pass that changed rows sends `engine_change`
-   ([engine-mirror.md](engine-mirror.md#change-notifications)).
+1. A mirror or import pass that changed rows, "Add project", and an answer or Undo on "Needs you"
+   send `engine_change` ([engine-mirror.md](engine-mirror.md#change-notifications)).
 2. The API hears it and sends a hint with the group id `engine` to every operator's sockets. The
    hint carries no data.
 3. The SPA reads the open page again, `/api/engine/overview` or `/api/engine/projects/:name`, only

@@ -131,11 +131,16 @@ describe(`engine overview store`, () => {
 })
 
 describe(`needsYouCount`, () => {
-  it(`counts the rows of Needs you, and none before a read`, () => {
+  it(`counts the unanswered rows of Needs you, and none before a read`, () => {
     const waiting = (rows: number) =>
       ({
         ...OVERVIEW,
-        waiting: { rows: Array.from({ length: rows }, () => ({})) },
+        waiting: {
+          rows: [
+            ...Array.from({ length: rows }, () => ({ answer: null })),
+            { answer: { id: `a`, kind: `done`, option: null, note: null, at: `` } },
+          ],
+        },
       }) as EngineOverview
     expect(needsYouCount(waiting(3))).toBe(3)
     expect(needsYouCount(waiting(0))).toBe(0)

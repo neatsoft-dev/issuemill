@@ -119,6 +119,9 @@ updates the demo in the same PR:
 - **Added projects and checkouts** (`projects_added`, `engine_checkouts`,
   [engine-projects.md](engine-projects.md)) are wiped like the rest and seeded with nothing: a
   demo server has no checkouts, so "Add project" answers that the repository has none there.
+- **Answers to "Needs you"** (`ask_answers`, [engine-asks.md](engine-asks.md#answers-to-needs-you))
+  are wiped like the rest and seeded with nothing: a demo server mirrors no asks, so it has nothing
+  to answer.
 - **The engine's queue** (`queue_items`, `tick_decisions`, `queue_projects`, `queue_plan`,
   [engine-queue.md](engine-queue.md)) is wiped like the rest and seeded with nothing: only
   `engine:tick` and the dispatcher (`engine:dispatch`) on the homelab fill it.

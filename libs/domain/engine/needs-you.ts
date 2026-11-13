@@ -1,11 +1,17 @@
 import type { BannerFacts, BannerRun, EngineOverview } from "./overview.ts"
 
 /**
- * How many things only the owner can move: the rows of Now's "Needs you". The rail's count and
- * Now's first line both read it, so they never disagree. `0` before a read.
+ * How many things only the owner can move: the rows of Now's "Needs you" that have no answer yet.
+ * The rail's count, Now's first line and its "Needs you" title all read it, so they never
+ * disagree. `0` before a read.
  */
 export function needsYouCount(overview: EngineOverview | null): number {
-  return overview?.waiting.rows.length ?? 0
+  return overview ? unansweredCount(overview.waiting.rows) : 0
+}
+
+/** How many of `rows` have no live answer: an answered row stays listed but needs nobody. */
+export function unansweredCount(rows: readonly { answer: unknown }[]): number {
+  return rows.filter((row) => row.answer === null).length
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000

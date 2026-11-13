@@ -31,7 +31,7 @@ import type { AttachmentErrorCode, NoteErrorCode } from "@domain/notes"
 import type { NotificationErrorCode } from "@domain/notifications"
 import type { SubscriberTokenRefusal } from "@domain/subscribers"
 import type { TagErrorCode } from "@domain/tags"
-import type { ProjectAddErrorCode } from "@domain/engine"
+import type { AskAnswerErrorCode, ProjectAddErrorCode } from "@domain/engine"
 
 /** The closed list of error codes, the same on every transport. */
 export const ERROR_CODES = REALTIME_ERROR_CODES
@@ -91,6 +91,7 @@ export type ErrorReason =
   | SubscriberTokenRefusal
   | TagErrorCode
   | ProjectAddErrorCode
+  | AskAnswerErrorCode
 
 /** The arktype type of every error body the API sends. Nothing else may ride in it. */
 export const apiErrorBodySchema = type({

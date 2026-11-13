@@ -30,6 +30,7 @@ const ENGINE_MIGRATIONS = [
   `2026_12_16_0004_engine_tables.sql`,
   `2026_12_16_0005_engine_transcripts.sql`,
   `2026_12_16_0014_projects_added.sql`,
+  `2026_12_16_0015_ask_answers.sql`,
 ]
 
 /**
@@ -160,6 +161,8 @@ Deno.test(`the overview of a mirrored fixture, read through the API's camelCase 
         since: `2026-11-11T19:00:00.000Z`,
         ask: false,
         pushedAt: null,
+        askId: null,
+        answer: null,
       }],
       checkedAt: `2026-11-11T20:45:54.012Z`,
       failures: [{ repo: `spy4x/ringmaster`, at: `2026-11-11T20:40:00.000Z`, error: `HTTP 502` }],

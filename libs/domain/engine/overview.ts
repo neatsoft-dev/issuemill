@@ -1,3 +1,5 @@
+import type { WaitingAnswer } from "./answer.ts"
+
 /**
  * The overview of all projects, as `GET /api/engine/overview` answers it, or of one project, as
  * `GET /api/engine/projects/:name` does. Times are ISO strings.
@@ -209,6 +211,13 @@ export interface WaitingRow {
   since: string
   /** True for an open ask, false for a blocked queue item. */
   ask: boolean
+  /**
+   * The ask's `engine_asks` id, which `POST /api/engine/answers` addresses it by; `null` for a
+   * blocked queue item, addressed by its `issue` and `since` instead.
+   */
+  askId: string | null
+  /** The row's live answer (not undone); `null` while it waits unanswered. */
+  answer: WaitingAnswer | null
   /** When the first ask push for its run went out at or after `since`; `null` when none did. */
   pushedAt: string | null
 }

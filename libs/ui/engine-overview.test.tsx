@@ -52,6 +52,8 @@ const row = (over: Partial<WaitingRow> = {}): WaitingRow => ({
   since: ago(120),
   ask: true,
   pushedAt: null,
+  askId: null,
+  answer: null,
   ...over,
 })
 
@@ -264,6 +266,18 @@ describe(`EngineOverviewScreen`, () => {
     expect(plain.indexOf(`financy`)).toBeLessThan(plain.indexOf(`Ask 0`))
     expect(markup.match(/data-e2e="engine-waiting-row"/g)).toHaveLength(6)
     expect(plain).toContain(`2 more`)
+  })
+
+  it(`counts only unanswered waiting rows in the caption, still listing the answered ones`, () => {
+    const answer = { id: RUN_ID, kind: `done`, option: null, note: null, at: ago(5) } as const
+    const rows = [
+      row({ project: `financy`, since: ago(500), kind: `blocked`, ask: false, answer }),
+      row({ title: `Ask 0`, since: ago(400) }),
+      row({ title: `Ask 1`, since: ago(300) }),
+    ]
+    const markup = html(overview({ waiting: { rows, checkedAt: ago(3), failures: [] } }))
+    expect(text(markup)).toContain(`2 items in 1 project.`)
+    expect(markup.match(/data-e2e="engine-waiting-row"/g)).toHaveLength(3)
   })
 
   it(`links a waiting row to GitHub only, never to another address`, () => {

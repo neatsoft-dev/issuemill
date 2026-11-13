@@ -115,6 +115,15 @@ export default {
   "Reason.ADDRESS_NOT_PROVEN": "Confirmez d’abord votre adresse e-mail dans votre profil.",
   "Reason.ALREADY_MEMBER": "Vous êtes déjà membre de ce groupe.",
   "Reason.ALREADY_SUBSCRIBED": "Ce groupe a déjà un abonnement.",
+  "Reason.ANSWER_EMPTY": "Choisissez une option ou écrivez une note. Rien n’a changé.",
+  "Reason.ANSWER_INVALID":
+    "Impossible de lire cette réponse. Choisissez une des options ou écrivez une note de 2 000 caractères au plus.",
+  "Reason.ANSWER_NOT_FOUND": "Cette réponse n’existe pas.",
+  "Reason.ANSWER_OPTION_INVALID":
+    "Cette option ne fait pas partie des choix proposés. Rien n’a changé.",
+  "Reason.ANSWER_UNDONE": "Cette réponse est déjà annulée. Rien n’a changé.",
+  "Reason.ASK_ANSWERED": "Une réponse a déjà été donnée. Rien n’a changé.",
+  "Reason.ASK_NOT_WAITING": "Cet élément ne vous attend plus. Rien n’a changé.",
   "Reason.ATTACHMENT_NOT_FOUND": "Ce fichier n’existe plus.",
   "Reason.AUTH_REQUIRED": "Votre session a expiré. Reconnectez-vous.",
   "Reason.BILLING_DISABLED": "La facturation est désactivée.",

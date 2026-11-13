@@ -1,8 +1,10 @@
 import type postgres from "postgres"
 import {
+  type AnswerKind,
   BLOCKED_REASON,
   type EngineWaiting,
   projectOf,
+  type WaitingAnswer,
   type WaitingFailure,
   type WaitingRow,
 } from "@domain/engine"
@@ -11,6 +13,7 @@ import { isDecision } from "./json.ts"
 
 /** An open ask as read. */
 export interface AskRecord {
+  id: string
   project: string
   issue: string | null
   runId: string | null
@@ -37,6 +40,22 @@ export interface PushRecord {
   at: Date
 }
 
+/** A live answer (not undone) of this instance's `ask_answers`, as read. */
+export interface AnswerRecord {
+  id: string
+  askId: string | null
+  issue: string | null
+  blockedSince: Date | null
+  kind: AnswerKind
+  option: string | null
+  note: string | null
+  at: Date
+}
+
+/** The key a row and its answer share: the ask's id, or a blocked item's issue and since. */
+const rowKey = (askId: string | null, issue: string | null, since: Date | null) =>
+  askId !== null ? `ask:${askId}` : `blocked:${issue}@${since?.toISOString()}`
+
 /**
  * When the first push of `pushes` for `runId` went out at or after `since`, or `null`: a push
  * before the row appeared was about an earlier ask of the same run.
@@ -57,13 +76,26 @@ export function firstPushAt(
 /**
  * Every open ask and every blocked queue item that no decision or action of its run covers,
  * oldest first; asks come before blocked items of the same moment. A decision whose options are
- * not valid is left out. Each row carries its first ask push ({@link firstPushAt}).
+ * not valid is left out. Each row carries its first ask push ({@link firstPushAt}) and its live
+ * answer from `answers`: an ask's by its id, a blocked item's by its issue and the `since` it was
+ * blocked at, so an item blocked again later waits unanswered.
  */
 export function waitingRows(
   asks: readonly AskRecord[],
   blocked: readonly BlockedRecord[],
   pushes: readonly PushRecord[] = [],
+  answers: readonly AnswerRecord[] = [],
 ): WaitingRow[] {
+  const live = new Map<string, WaitingAnswer>(answers.map((answer) => [
+    rowKey(answer.askId, answer.issue, answer.blockedSince),
+    {
+      id: answer.id,
+      kind: answer.kind,
+      option: answer.option,
+      note: answer.note,
+      at: answer.at.toISOString(),
+    },
+  ]))
   const rows: WaitingRow[] = []
   const asked = new Set<string>()
   for (const ask of asks) {
@@ -80,6 +112,8 @@ export function waitingRows(
       since: ask.createdAt.toISOString(),
       ask: true,
       pushedAt: firstPushAt(pushes, ask.runId, ask.createdAt),
+      askId: ask.id,
+      answer: live.get(rowKey(ask.id, null, null)) ?? null,
     })
   }
   for (const item of blocked) {
@@ -95,6 +129,8 @@ export function waitingRows(
       since: item.updatedAt.toISOString(),
       ask: false,
       pushedAt: firstPushAt(pushes, item.runId, item.updatedAt),
+      askId: null,
+      answer: live.get(rowKey(null, item.issue, item.updatedAt)) ?? null,
     })
   }
   return rows.sort((a, b) => Date.parse(a.since) - Date.parse(b.since))
@@ -114,7 +150,7 @@ export async function readWaiting(
 ): Promise<EngineWaiting> {
   const mine = (name: string) => project === null || name === project
   const asks = await sql<AskRecord[]>`
-    SELECT a.project, a.issue, a.run_id AS "runId", a.kind, a.question, a.options, a.context, a.url,
+    SELECT a.id, a.project, a.issue, a.run_id AS "runId", a.kind, a.question, a.options, a.context, a.url,
       a.created_at AS "createdAt"
     FROM engine_asks a
     WHERE a.closed_at IS NULL AND NOT (a.kind = 'decision' AND a.source = a.run_id::text
@@ -134,6 +170,11 @@ export async function readWaiting(
   const pushes = runIds.length === 0 ? [] : await sql<PushRecord[]>`
     SELECT run_id AS "runId", at FROM engine_pushes
     WHERE kind = 'ask' AND run_id = ANY(${runIds}::uuid[])`
+  // This instance's answers, never the mirrored tables: the old engine must not see them.
+  const answers = await sql<AnswerRecord[]>`
+    SELECT id, ask_id AS "askId", issue, blocked_since AS "blockedSince", kind,
+      option_label AS "option", note, answered_at AS "at"
+    FROM ask_answers WHERE undone_at IS NULL`
   const failures: WaitingFailure[] = checks.flatMap((row) =>
     row.error ? [{ repo: row.repo, at: row.checkedAt.toISOString(), error: row.error }] : []
   )
@@ -141,5 +182,5 @@ export async function readWaiting(
     (max, row) => max === null || row.checkedAt > max ? row.checkedAt : max,
     null,
   )
-  return { rows: waitingRows(asks, blocked, pushes), checkedAt: isoTime(newest), failures }
+  return { rows: waitingRows(asks, blocked, pushes, answers), checkedAt: isoTime(newest), failures }
 }

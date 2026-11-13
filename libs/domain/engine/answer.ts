@@ -1,0 +1,112 @@
+import { type } from "arktype"
+
+/** The longest note an answer keeps, the old engine's `MAX_ANSWER_CHARS`. */
+export const MAX_NOTE_CHARS = 2000
+
+/** The highest option index an answer may name, as the old engine's form read it (0 to 99). */
+export const MAX_OPTION_INDEX = 99
+
+/** What an answer did: `answer` for a decision's answer, `done` for Mark done. */
+export type AnswerKind = `answer` | `done`
+
+/** The live answer of a "Needs you" row, as Now's data carries it. */
+export interface WaitingAnswer {
+  id: string
+  kind: AnswerKind
+  /** The chosen option's label; `null` for Mark done or a decision answered by a note alone. */
+  option: string | null
+  /** The owner's note; `null` when none. */
+  note: string | null
+  /** When it was answered. */
+  at: string
+}
+
+/**
+ * A note as typed: line breaks as `\n` (a browser sends a textarea's as CRLF), trimmed, at most
+ * {@link MAX_NOTE_CHARS} after that; a blank note reads as `null`.
+ */
+const Note = type(`string`)
+  .pipe((text) => text.replaceAll(`\r\n`, `\n`).trim())
+  .to(`string <= ${MAX_NOTE_CHARS}`)
+  .pipe((text) => text === `` ? null : text)
+
+/** An issue as the queue keys it: `owner/repo#n`. */
+const QueueIssue = type(/^[\w.-]{1,100}\/[\w.-]{1,100}#\d{1,10}$/)
+
+/** The body that answers an open ask: its `engine_asks` id, an option index and/or a note. */
+const AskAnswerBody = type({
+  "+": `reject`,
+  askId: `string.uuid`,
+  "option?": `0 <= number.integer <= ${MAX_OPTION_INDEX}`,
+  "note?": Note,
+})
+
+/**
+ * The body that marks a blocked queue item done: its issue and the `since` it was blocked at, as
+ * Now's row carries them, and an optional note. An option is refused.
+ */
+const BlockedAnswerBody = type({
+  "+": `reject`,
+  issue: QueueIssue,
+  since: type(`string.date.iso.parse`).pipe((date) => date.toISOString()),
+  "note?": Note,
+})
+
+/** The body of `POST /api/engine/answers`; any other key is refused. */
+export const AnswerBody = AskAnswerBody.or(BlockedAnswerBody)
+
+/** A valid answer body, its note trimmed and `since` as `toISOString` writes it. */
+export type AnswerInput = typeof AnswerBody.infer
+
+/** The audit kinds of an answer, a Mark done and an Undo. */
+export const ASK_ANSWERED_EVENT = `ask.answered`
+export const ASK_DONE_EVENT = `ask.done`
+export const ASK_UNDONE_EVENT = `ask.undone`
+
+/**
+ * Why an answer or an Undo was refused, each with its own words on screen: a body that is no
+ * answer, a decision with neither an option nor a note, an option the row does not have, a row
+ * that does not wait on the owner now, a row answered already, an unknown answer, an answer
+ * undone already.
+ */
+export type AskAnswerErrorCode =
+  | `ANSWER_INVALID`
+  | `ANSWER_EMPTY`
+  | `ANSWER_OPTION_INVALID`
+  | `ASK_NOT_WAITING`
+  | `ASK_ANSWERED`
+  | `ANSWER_NOT_FOUND`
+  | `ANSWER_UNDONE`
+
+/** What an answer to one row stores. */
+export interface AnswerChoice {
+  kind: AnswerKind
+  optionIndex: number | null
+  optionLabel: string | null
+  note: string | null
+}
+
+/**
+ * What answering a row of `kind` (an ask's kind, or `blocked`) with `option` and `note` stores,
+ * the old engine's rules: a `decision` takes an option among `options` (the labels), a note, or
+ * both, and is `empty` with neither; every other row is Mark done, its note optional, and any
+ * option is `option_invalid`, as is an index past the decision's options.
+ */
+export function answerChoice(
+  kind: string,
+  options: readonly string[],
+  option: number | undefined,
+  note: string | null,
+): AnswerChoice | `empty` | `option_invalid` {
+  if (kind !== `decision`) {
+    return option === undefined
+      ? { kind: `done`, optionIndex: null, optionLabel: null, note }
+      : `option_invalid`
+  }
+  if (option === undefined) {
+    return note === null ? `empty` : { kind: `answer`, optionIndex: null, optionLabel: null, note }
+  }
+  const label = options[option]
+  if (label === undefined) return `option_invalid`
+  return { kind: `answer`, optionIndex: option, optionLabel: label, note }
+}

@@ -110,6 +110,15 @@ export default {
   "Reason.ADDRESS_NOT_PROVEN": "Bestätige zuerst deine E-Mail-Adresse in deinem Profil.",
   "Reason.ALREADY_MEMBER": "Du bist schon Mitglied dieser Gruppe.",
   "Reason.ALREADY_SUBSCRIBED": "Diese Gruppe hat schon ein Abo.",
+  "Reason.ANSWER_EMPTY": "Wähle eine Option oder schreib eine Notiz. Es wurde nichts geändert.",
+  "Reason.ANSWER_INVALID":
+    "Diese Antwort können wir nicht lesen. Wähle eine der Optionen oder schreib eine Notiz mit höchstens 2.000 Zeichen.",
+  "Reason.ANSWER_NOT_FOUND": "Diese Antwort gibt es nicht.",
+  "Reason.ANSWER_OPTION_INVALID":
+    "Diese Option steht hier nicht zur Wahl. Es wurde nichts geändert.",
+  "Reason.ANSWER_UNDONE": "Diese Antwort ist schon zurückgenommen. Es wurde nichts geändert.",
+  "Reason.ASK_ANSWERED": "Das ist schon beantwortet. Es wurde nichts geändert.",
+  "Reason.ASK_NOT_WAITING": "Das wartet nicht mehr auf dich. Es wurde nichts geändert.",
   "Reason.ATTACHMENT_NOT_FOUND": "Diese Datei gibt es nicht mehr.",
   "Reason.AUTH_REQUIRED": "Deine Sitzung ist abgelaufen. Melde dich erneut an.",
   "Reason.BILLING_DISABLED": "Die Abrechnung ist ausgeschaltet.",

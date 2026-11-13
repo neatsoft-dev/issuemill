@@ -8,8 +8,9 @@ push.
 
 Until the handover ([spy4x/ringmaster#60](https://github.com/spy4x/ringmaster/issues/60)), the
 "Needs you" card on Now still reads the mirrored `engine_asks`, so these asks show in no
-screen yet. Answering them on the panel is
-[spy4x/ringmaster#58](https://github.com/spy4x/ringmaster/issues/58).
+screen yet. What Now lists can be answered through the API already:
+[Answers to "Needs you"](#answers-to-needs-you) below. The answer panel on Now is
+[spy4x/ringmaster#245](https://github.com/spy4x/ringmaster/issues/245).
 
 **You need:** this instance's Postgres with its migrations applied, and the push settings of
 [engine pushes](engine-pushes.md) for the decision's push.
@@ -82,6 +83,51 @@ project, the issue, the run, the source, the kind, the question, the options (JS
 `detail` each), the context, and when it was made, answered, closed and commented on. One row per
 source, kind and question: the unique key is why a question is at most 500 characters, which keeps
 its index entry under Postgres's limit in any script. Ids are UUID version 7.
+
+## Answers to "Needs you"
+
+Now's "Needs you" rows, the mirrored asks and blocked queue items, can be answered: a decision
+with one of its options, a note, or both; any other ask and a blocked item with **Mark done** and
+an optional note. Undo takes an answer back. The answer is stored in this instance only: nothing is
+written to the mirrored `engine_asks` or `engine_queue`, nothing reaches the old engine's file, and
+nothing is posted on GitHub. The old engine went on to queue a blocked item again and comment on
+its pull request; this instance does neither yet.
+
+**You need:** an account with the operator role or higher, and its second factor.
+
+| Route                            | Body                                       | Answer                                 |
+| -------------------------------- | ------------------------------------------ | -------------------------------------- |
+| `POST /api/engine/answers`       | `{ askId, option?, note? }` for an ask     | 201 `{ id, kind, option, note, at }`   |
+| `POST /api/engine/answers`       | `{ issue, since, note? }` for a blocked item | 201, the same                        |
+| `DELETE /api/engine/answers/:id` | none                                       | 200 `{ id }`                           |
+
+A row's address is in Now's data: `askId` for an ask, and `issue` and `since` (the moment the item
+was blocked) for a blocked item, so an item blocked again later is a new row that waits again.
+`option` is the option's index, from 0; `note` is trimmed and may be up to 2,000 characters. Each
+row in Now's data carries `answer`: `null`, or its live answer as the `POST` returns it. An answered
+row stays listed, but the rail's count, Now's first line and the "Needs you" counts count only the
+unanswered ones.
+
+Anyone below operator gets 404 from both routes. Both take the same-origin check every signed-in
+write takes. Each refusal writes nothing:
+
+| Answer | Code                    | When                                                                     |
+| ------ | ----------------------- | ------------------------------------------------------------------------ |
+| 400    | `ANSWER_INVALID`        | The body is no answer: no address, another key, a note over 2,000 characters, an option on a blocked item. |
+| 400    | `ANSWER_EMPTY`          | A decision with neither an option nor a note.                            |
+| 400    | `ANSWER_OPTION_INVALID` | An index past the decision's options, or an option on any other ask.     |
+| 409    | `ASK_NOT_WAITING`       | Now does not list the row: the ask is closed, the decision's item is no longer blocked on its run, or the item is not blocked since that moment. |
+| 409    | `ASK_ANSWERED`          | The row has an answer that is not undone. Two answers at once: one wins. |
+| 404    | `ANSWER_NOT_FOUND`      | Undo of an id no answer has.                                             |
+| 409    | `ANSWER_UNDONE`         | Undo of an answer undone already.                                        |
+
+One transaction writes the row in `ask_answers` (`2026_12_16_0015_ask_answers.sql`: the row's
+address, `answer` or `done`, the option's index and label, the note, who and when, and `undone_at`
+for Undo), an `audit_events` row of kind `ask.answered`, `ask.done` or `ask.undone` with the row's
+address, the option's label and the note's length (never its text), and an engine change
+notification, so open dashboards read their data again. A partial unique index keeps one live
+answer per row. The table has no foreign key to the mirrored tables, which the mirror deletes and
+rewrites, and the mirror never writes it.
 
 ## Next
 

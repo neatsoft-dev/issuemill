@@ -1,7 +1,7 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import type { MiddlewareHandler } from "hono"
-import type { EngineOverview, EngineRunPage, ProjectCheck } from "@domain/engine"
+import type { AnswerInput, EngineOverview, EngineRunPage, ProjectCheck } from "@domain/engine"
 import { UserRole } from "@domain/identity"
 import type { APIContext } from "../_types.ts"
 import { buildAuthData } from "../_testing/fake-auth.ts"
@@ -16,6 +16,13 @@ import {
   testSessionGuards,
 } from "../_testing/mutation-requests.ts"
 import {
+  ANSWER_EMPTY,
+  ANSWER_INVALID,
+  ANSWER_NOT_FOUND,
+  ANSWER_OPTION_INVALID,
+  ANSWER_UNDONE,
+  ASK_ANSWERED,
+  ASK_NOT_WAITING,
   createEngineRoute,
   ENGINE_NOT_FOUND,
   PROJECT_EXISTS,
@@ -43,6 +50,8 @@ function buildApp(auth: APIContext["Variables"]["auth"] | null, failing = false)
   }
   const checks: string[] = []
   const adds: [string, { userId: number; requestId: string | null }][] = []
+  const answers: [AnswerInput, { userId: number; requestId: string | null }][] = []
+  const undos: [string, { userId: number; requestId: string | null }][] = []
   const route = createEngineRoute({
     auth: testSessionGuards(),
     limit,
@@ -56,6 +65,18 @@ function buildApp(auth: APIContext["Variables"]["auth"] | null, failing = false)
       adds.push([name, actor])
       const state = STATES[name]
       return Promise.resolve(state === undefined || state === `free` ? `added` : state)
+    },
+    answer: (input, actor) => {
+      answers.push([input, actor])
+      if (failing) return Promise.reject(new Error(`relation does not exist`))
+      const outcome = `askId` in input ? ANSWER_OUTCOMES[input.askId] : undefined
+      return Promise.resolve(outcome ? { outcome } : { outcome: `answered`, answer: STORED })
+    },
+    undoAnswer: (id, actor) => {
+      undos.push([id, actor])
+      return Promise.resolve(
+        id === GONE ? `not_found` : id === UNDONE ? `undone_already` : `undone`,
+      )
     },
     overview: (now) => {
       calls.push(now)
@@ -74,7 +95,16 @@ function buildApp(auth: APIContext["Variables"]["auth"] | null, failing = false)
       return Promise.resolve(id === RUN_ID ? run : null)
     },
   })
-  return { app: mountRoute(`/engine`, route, auth), calls, projects, limited, checks, adds }
+  return {
+    app: mountRoute(`/engine`, route, auth),
+    calls,
+    projects,
+    limited,
+    checks,
+    adds,
+    answers,
+    undos,
+  }
 }
 
 /** What the fake registry answers per name; any other name is `free`. */
@@ -365,6 +395,154 @@ describe(`add project routes`, () => {
     const { app, checks } = buildApp(buildAuthData({ user: { id: 7, role: UserRole.VIEWER } }))
     expect((await checkName(app, `financy`)).status).toBe(404)
     expect(checks).toEqual([])
+  })
+})
+
+const ASK = `01a1cc62-8ac8-75b4-ba95-0229c4530a01`
+const GONE = `01a1cc62-8ac8-75b4-ba95-0229c4530a02`
+const UNDONE = `01a1cc62-8ac8-75b4-ba95-0229c4530a03`
+const STORED = {
+  id: `01a1cc62-8ac8-75b4-ba95-0229c4530b01`,
+  kind: `answer`,
+  option: `Ship today`,
+  note: null,
+  at: NOW.toISOString(),
+} as const
+
+/** What the fake store answers per ask id; any other id is answered. */
+const ANSWER_OUTCOMES: Record<
+  string,
+  `not_waiting` | `answered_already` | `empty` | `option_invalid`
+> = {
+  [GONE]: `not_waiting`,
+  [UNDONE]: `answered_already`,
+  "01a1cc62-8ac8-75b4-ba95-0229c4530a04": `empty`,
+  "01a1cc62-8ac8-75b4-ba95-0229c4530a05": `option_invalid`,
+}
+
+const postAnswer = (
+  app: ReturnType<typeof buildApp>[`app`],
+  body: string,
+  headers: Readonly<Record<string, string>> = sameOriginHeaders,
+) => app.request(`${API_URL}/engine/answers`, { method: `POST`, headers, body })
+
+const undo = (
+  app: ReturnType<typeof buildApp>[`app`],
+  id: string,
+  headers: Readonly<Record<string, string>> = sameOriginHeaders,
+) => app.request(`${API_URL}/engine/answers/${id}`, { method: `DELETE`, headers })
+
+describe(`answer routes`, () => {
+  it(`stores an answer for the operator and answers 201 with it`, async () => {
+    const { app, answers, limited } = buildApp(operator)
+    const response = await postAnswer(app, JSON.stringify({ askId: ASK, option: 0, note: ` go ` }))
+
+    expect(response.status).toBe(201)
+    expect(await response.json()).toEqual(STORED)
+    expect(answers).toEqual([[
+      { askId: ASK, option: 0, note: `go` },
+      { userId: 7, requestId: `req-test-1` },
+    ]])
+    expect(limited).toEqual([`/api/engine/answers`])
+  })
+
+  it(`passes a blocked item's Mark done on with its since as toISOString writes it`, async () => {
+    const { app, answers } = buildApp(operator)
+    const body = { issue: `spy4x/seed#7`, since: `2026-11-12T09:00:00Z` }
+    expect((await postAnswer(app, JSON.stringify(body))).status).toBe(201)
+    expect(answers[0][0]).toEqual({ issue: `spy4x/seed#7`, since: `2026-11-12T09:00:00.000Z` })
+  })
+
+  it(`answers each refusal of the store with its own status and reason`, async () => {
+    const { app } = buildApp(operator)
+    const cases = [
+      [GONE, 409, `ASK_NOT_WAITING`, ASK_NOT_WAITING],
+      [UNDONE, 409, `ASK_ANSWERED`, ASK_ANSWERED],
+      [`01a1cc62-8ac8-75b4-ba95-0229c4530a04`, 400, `ANSWER_EMPTY`, ANSWER_EMPTY],
+      [`01a1cc62-8ac8-75b4-ba95-0229c4530a05`, 400, `ANSWER_OPTION_INVALID`, ANSWER_OPTION_INVALID],
+    ] as const
+    for (const [askId, status, reason, message] of cases) {
+      const response = await postAnswer(app, JSON.stringify({ askId, option: 3 }))
+      expect(response.status, reason).toBe(status)
+      expect(await apiError(response)).toMatchObject({ reason, message })
+    }
+  })
+
+  it(`answers 400 ANSWER_INVALID for any body that is no answer, storing nothing`, async () => {
+    const { app, answers } = buildApp(operator)
+    const bodies = [
+      `not json`,
+      `null`,
+      `{}`,
+      JSON.stringify({ askId: `42` }),
+      JSON.stringify({ askId: ASK, option: -1 }),
+      JSON.stringify({ askId: ASK, note: `x`.repeat(2001) }),
+      JSON.stringify({ askId: ASK, extra: 1 }),
+      JSON.stringify({ issue: `spy4x/seed#7`, since: `2026-11-12T09:00:00Z`, option: 0 }),
+      // A valid answer padded with whitespace past the API's 64 KiB cap on a JSON body.
+      `${` `.repeat(MAX_JSON_BODY_BYTES)}${JSON.stringify({ askId: ASK, option: 0 })}`,
+    ]
+    for (const body of bodies) {
+      const response = await postAnswer(app, body)
+      expect(response.status, body.slice(0, 40)).toBe(400)
+      expect(await apiError(response)).toMatchObject({
+        reason: `ANSWER_INVALID`,
+        message: ANSWER_INVALID,
+      })
+    }
+    expect(answers).toEqual([])
+  })
+
+  it(`answers 500 when the store fails`, async () => {
+    const { app } = buildApp(operator, true)
+    expect((await postAnswer(app, JSON.stringify({ askId: ASK, option: 0 }))).status).toBe(500)
+  })
+
+  it(`undoes an answer for the operator and answers 200 with its id`, async () => {
+    const { app, undos } = buildApp(operator)
+    const response = await undo(app, ASK)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ id: ASK })
+    expect(undos).toEqual([[ASK, { userId: 7, requestId: `req-test-1` }]])
+  })
+
+  it(`answers 404 to the Undo of an unknown answer or no UUID, and 409 to one undone already`, async () => {
+    const { app, undos } = buildApp(operator)
+    for (const id of [GONE, `42`, `%27%3B%20DROP%20TABLE%20ask_answers`]) {
+      const response = await undo(app, id)
+      expect(response.status, id).toBe(404)
+      expect(await apiError(response)).toMatchObject({
+        reason: `ANSWER_NOT_FOUND`,
+        message: ANSWER_NOT_FOUND,
+      })
+    }
+    expect(undos.map(([id]) => id)).toEqual([GONE])
+    const again = await undo(app, UNDONE)
+    expect(again.status).toBe(409)
+    expect(await apiError(again)).toMatchObject({ reason: `ANSWER_UNDONE`, message: ANSWER_UNDONE })
+  })
+
+  it(`answers 404 to a viewer's answer or Undo, touching nothing`, async () => {
+    const { app, answers, undos } = buildApp(
+      buildAuthData({ user: { id: 7, role: UserRole.VIEWER } }),
+    )
+    expect((await postAnswer(app, JSON.stringify({ askId: ASK, option: 0 }))).status).toBe(404)
+    expect((await undo(app, ASK)).status).toBe(404)
+    expect([answers, undos]).toEqual([[], []])
+  })
+
+  it(`refuses a cross-site or signed-out answer or Undo, touching nothing`, async () => {
+    const crossSite = buildApp(operator)
+    const body = JSON.stringify({ askId: ASK, option: 0 })
+    expect((await postAnswer(crossSite.app, body, crossSiteHeaders)).status).toBe(403)
+    expect((await undo(crossSite.app, ASK, crossSiteHeaders)).status).toBe(403)
+    expect([crossSite.answers, crossSite.undos]).toEqual([[], []])
+
+    const signedOut = buildApp(null)
+    expect((await postAnswer(signedOut.app, body, sameOriginWithoutCookieHeaders)).status)
+      .toBe(401)
+    expect((await undo(signedOut.app, ASK, sameOriginWithoutCookieHeaders)).status).toBe(401)
+    expect([signedOut.answers, signedOut.undos]).toEqual([[], []])
   })
 })
 

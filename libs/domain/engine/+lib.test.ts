@@ -3,15 +3,19 @@ import { describe, it } from "@std/testing/bdd"
 import { type } from "arktype"
 import {
   AddProjectBody,
+  AnswerBody,
+  answerChoice,
   type BannerFacts,
   type BannerRun,
   categoryName,
   clip,
   dailyBudget,
+  type EngineOverview,
   githubHref,
   issueUrl,
   lessonCategory,
   needsYou,
+  needsYouCount,
   nowNote,
   OTHER,
   prLink,
@@ -319,5 +323,102 @@ describe(`nowNote`, () => {
   it(`is null for no note and for one with only whitespace`, () => {
     expect(nowNote(null)).toBeNull()
     expect(nowNote(` \n `)).toBeNull()
+  })
+})
+
+const ASK_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530ff2`
+
+describe(`AnswerBody`, () => {
+  it(`takes an ask's id with an option, a note or both, trimming the note and folding CRLF`, () => {
+    expect(AnswerBody({ askId: ASK_ID, option: 0 })).toEqual({ askId: ASK_ID, option: 0 })
+    expect(AnswerBody({ askId: ASK_ID, option: 99, note: ` a\r\nb ` })).toEqual({
+      askId: ASK_ID,
+      option: 99,
+      note: `a\nb`,
+    })
+    expect(AnswerBody({ askId: ASK_ID })).toEqual({ askId: ASK_ID })
+  })
+
+  it(`reads a blank note as none and counts the 2000 characters after trimming`, () => {
+    expect(AnswerBody({ askId: ASK_ID, note: ` \r\n ` })).toEqual({ askId: ASK_ID, note: null })
+    const full = `x`.repeat(2000)
+    expect(AnswerBody({ askId: ASK_ID, note: ` ${full}\n` })).toEqual({ askId: ASK_ID, note: full })
+    expect(AnswerBody({ askId: ASK_ID, note: `${full}x` })).toBeInstanceOf(type.errors)
+  })
+
+  it(`takes a blocked item's issue and since, written back as toISOString does`, () => {
+    expect(AnswerBody({ issue: `spy4x/seed#12`, since: `2026-11-12T10:00:00Z`, note: `ok` }))
+      .toEqual({ issue: `spy4x/seed#12`, since: `2026-11-12T10:00:00.000Z`, note: `ok` })
+  })
+
+  it(`refuses anything else: no address, two addresses, a bad option, an option on a blocked item, a bad issue or time, another key`, () => {
+    for (
+      const body of [
+        null,
+        {},
+        { askId: `not-a-uuid` },
+        { askId: ASK_ID, option: -1 },
+        { askId: ASK_ID, option: 100 },
+        { askId: ASK_ID, option: 1.5 },
+        { askId: ASK_ID, option: `1` },
+        { askId: ASK_ID, note: 7 },
+        { askId: ASK_ID, extra: true },
+        { askId: ASK_ID, issue: `spy4x/seed#12`, since: `2026-11-12T10:00:00Z` },
+        { issue: `spy4x/seed#12`, since: `2026-11-12T10:00:00Z`, option: 0 },
+        { issue: `spy4x/seed#12` },
+        { issue: `spy4x/seed#12`, since: `yesterday` },
+        { issue: `seed#12`, since: `2026-11-12T10:00:00Z` },
+        { issue: `spy4x/seed#12'; DROP TABLE x`, since: `2026-11-12T10:00:00Z` },
+      ]
+    ) {
+      expect(AnswerBody(body), JSON.stringify(body)).toBeInstanceOf(type.errors)
+    }
+  })
+})
+
+describe(`answerChoice`, () => {
+  const options = [`Ship today`, `Wait a week`]
+
+  it(`stores a decision's option with its label, and a note with it or alone`, () => {
+    expect(answerChoice(`decision`, options, 1, null)).toEqual({
+      kind: `answer`,
+      optionIndex: 1,
+      optionLabel: `Wait a week`,
+      note: null,
+    })
+    expect(answerChoice(`decision`, options, undefined, `Neither`)).toEqual({
+      kind: `answer`,
+      optionIndex: null,
+      optionLabel: null,
+      note: `Neither`,
+    })
+  })
+
+  it(`calls a decision with neither an option nor a note empty, and an index past its options invalid`, () => {
+    expect(answerChoice(`decision`, options, undefined, null)).toBe(`empty`)
+    expect(answerChoice(`decision`, options, 2, `note`)).toBe(`option_invalid`)
+  })
+
+  it(`marks every other row done, note optional, and refuses any option there`, () => {
+    for (const kind of [`action`, `injection`, `outside`, `info`, `blocked`]) {
+      expect(answerChoice(kind, [], undefined, null)).toEqual({
+        kind: `done`,
+        optionIndex: null,
+        optionLabel: null,
+        note: null,
+      })
+      expect(answerChoice(kind, options, 0, null)).toBe(`option_invalid`)
+    }
+  })
+})
+
+describe(`needsYouCount`, () => {
+  it(`counts only the rows with no answer`, () => {
+    const answer = { id: ASK_ID, kind: `done`, option: null, note: null, at: NOW } as const
+    const overview = {
+      waiting: { rows: [{ answer: null }, { answer }, { answer: null }] },
+    } as unknown as EngineOverview
+    expect(needsYouCount(overview)).toBe(2)
+    expect(needsYouCount(null)).toBe(0)
   })
 })
