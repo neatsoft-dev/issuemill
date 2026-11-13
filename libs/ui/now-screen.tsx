@@ -102,6 +102,12 @@ export interface NowScreenProps {
   onUndo?: () => void
   /** Called with `true` when the answer panel opens and `false` when it closes. */
   onPanelChange?: (open: boolean) => void
+  /**
+   * Called once mounted with what opens the answer panel on the unanswered row with a
+   * {@link waitingKey}, focused in it as **Answer next** does, and with `null` once unmounted: for a
+   * command palette's pick. A key no row waits under opens nothing.
+   */
+  onAskOpener?: (open: ((key: string) => void) | null) => void
 }
 
 /** Where the answer to one row stands: saving, or failed with what to show in the panel. */
@@ -156,6 +162,15 @@ export function NowScreen(props: NowScreenProps): JSX.Element {
     wasOpen.current = current !== null
   })
   const openAsk = (entry: QueueEntry) => setOpen({ key: waitingKey(entry.row), index: entry.index })
+  const latest = useRef(queue)
+  latest.current = queue
+  useEffect(() => {
+    props.onAskOpener?.((key) => {
+      const entry = latest.current.find((waiting) => waitingKey(waiting.row) === key)
+      if (entry) openAsk(entry)
+    })
+    return () => props.onAskOpener?.(null)
+  }, [])
   const answerNext = overview !== null && overview.projects.length > 0 && queue.length > 0
     ? (
       <PageAction

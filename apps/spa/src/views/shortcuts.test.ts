@@ -5,7 +5,14 @@ import { SHORTCUT_GROUPS } from "@ui/shortcuts.tsx"
 import { createTranslator } from "@spy4x/platform/universal/i18n"
 import app from "@i18n/app/en.ts"
 import appRu from "@i18n/app/ru.ts"
-import { pageCommands, spaShortcutRows } from "./shortcuts.ts"
+import type { WaitingRow } from "@domain/engine"
+import {
+  ASK_LABEL_CHARS,
+  ASK_WORD_CHARS,
+  NOW_ASK_COMMAND,
+  pageCommands,
+  spaShortcutRows,
+} from "./shortcuts.ts"
 
 function rows(onOverview = false) {
   const seen = { navigated: [] as string[], shortcuts: 0, range: 0, customise: 0 }
@@ -88,6 +95,23 @@ describe("SPA keyboard shortcuts", () => {
     page[0].run!()
     expect(added).toBe(1)
   })
+
+  it("lists Now's answer keys under This page while Now is open, binding none of them", () => {
+    const now = spaShortcutRows({ navigate: () => {}, openShortcuts: () => {}, nowPage: true })
+    const page = now.filter((row) => row.group === SHORTCUT_GROUPS.page)
+    expect(page.map((row) => [row.keys, row.description])).toEqual([
+      ["a", `Palette.answerNext`],
+      ["1", `Shortcuts.chooseOption`],
+      ["e", `Shortcuts.markDone`],
+      ["n", `Shortcuts.addNote`],
+      ["j", `Shortcuts.nextAsk`],
+      ["k", `Shortcuts.previousAsk`],
+      ["mod+z", `Shortcuts.undoAnswer`],
+    ])
+    expect(page.filter((row) => row.run)).toEqual([])
+    const elsewhere = rows().list.map((row) => row.keys)
+    for (const key of ["a", "1", "e", "j", "k"]) expect(elsewhere).not.toContain(key)
+  })
 })
 
 /** The `app` catalog in Russian, as the SPA reads it for a person who chose Russian. */
@@ -110,5 +134,97 @@ describe("the open page's commands in the palette", () => {
     expect(pageCommands(RU, { overview: false, noteEditor: true })?.map((c) => c.aliases))
       .toEqual([["Attach files to this note"]])
     expect(pageCommands(RU, { overview: false, noteEditor: false })).toBeUndefined()
+  })
+})
+
+/** A "Needs you" row of `kind`, unanswered unless `answered`. */
+function waiting(n: number, kind: string, title = `Ask ${n}?`, answered = false): WaitingRow {
+  return {
+    project: `ringmaster`,
+    kind,
+    title,
+    url: null,
+    issue: `spy4x/ringmaster#${n}`,
+    runId: null,
+    reason: ``,
+    options: [],
+    context: ``,
+    since: `2026-11-12T10:00:00.000Z`,
+    ask: kind !== `blocked`,
+    askId: kind === `blocked` ? null : `01900000-0000-7000-8000-00000000000${n}`,
+    answer: answered
+      ? { id: `id`, kind: `done`, option: null, note: null, at: `2026-11-12T10:00:00.000Z` }
+      : null,
+    pushedAt: null,
+  }
+}
+
+const EN = createTranslator({ language: `en`, catalogs: [{ source: app }] })
+
+describe("Now's commands in the palette", () => {
+  const rows = [
+    waiting(1, `decision`, `Ship today?`),
+    waiting(2, `question`, `Which port?`),
+    waiting(3, `blocked`, `CI is red`),
+    waiting(4, `outside`, `Answered already`, true),
+    waiting(5, `decision`, `Answered decision`, true),
+  ]
+
+  it("offer Answer next, Answer for decisions and questions and Mark done for the rest", () => {
+    const commands = pageCommands(EN, { overview: false, noteEditor: false, now: rows })!
+    expect(commands.map((command) => [command.id, command.label])).toEqual([
+      ["now-next", "Answer next"],
+      [`${NOW_ASK_COMMAND}${rows[0].askId}`, "Answer: \u2068Ship today?\u2069"],
+      [`${NOW_ASK_COMMAND}${rows[1].askId}`, "Answer: \u2068Which port?\u2069"],
+      [
+        `${NOW_ASK_COMMAND}blocked:spy4x/ringmaster#3:${rows[2].since}`,
+        "Mark done: \u2068CI is red\u2069",
+      ],
+    ])
+  })
+
+  it("are found by reply and decide, or by done, close and resolve, and by the English label", () => {
+    const ru = pageCommands(RU, { overview: false, noteEditor: false, now: rows })!
+    expect(ru[1].aliases).toEqual(["Answer: Ship today?", "reply", "decide"])
+    expect(ru[3].aliases).toEqual(["Mark done: CI is red", "done", "close", "resolve"])
+    expect(ru[1].label).toBe(RU.t(`Palette.answerAsk`, { question: `\u2068Ship today?\u2069` }))
+  })
+
+  it("cut a long title in the label but keep all of it in the English alias", () => {
+    const long = `${"word ".repeat(ASK_LABEL_CHARS / 5)}tail`
+    const [, command] = pageCommands(EN, {
+      overview: false,
+      noteEditor: false,
+      now: [waiting(1, `question`, long)],
+    })!
+    expect(command.label).toBe(`Answer: \u2068${long.slice(0, ASK_LABEL_CHARS - 1)}…\u2069`)
+    expect(command.aliases![0]).toBe(`Answer: ${long}`)
+  })
+
+  it("cut a word longer than a line in the label, so the palette never breaks it mid-word", () => {
+    const word = `x`.repeat(ASK_WORD_CHARS + 1)
+    const [, command] = pageCommands(EN, {
+      overview: false,
+      noteEditor: false,
+      now: [waiting(1, `question`, `Run ${word} now`)],
+    })!
+    expect(command.label).toBe(`Answer: ⁨Run ${`x`.repeat(ASK_WORD_CHARS - 1)}… now⁩`)
+    expect(command.aliases![0]).toBe(`Answer: Run ${word} now`)
+  })
+
+  it("isolate the title in the label, so a stray isolate mark in it cannot end that early", () => {
+    const [, command] = pageCommands(EN, {
+      overview: false,
+      noteEditor: false,
+      now: [waiting(1, `question`, `Fix ⁩it⁦`)],
+    })!
+    expect(command.label).toBe(`Answer: ⁨Fix it⁩`)
+  })
+
+  it("offer nothing when no row waits unanswered, and nothing for Now on another page", () => {
+    expect(pageCommands(EN, { overview: false, noteEditor: false, now: [rows[3]] })).toEqual([])
+    expect(pageCommands(EN, { overview: false, noteEditor: false, now: null })).toBeUndefined()
+    expect(pageCommands(EN, { overview: true, noteEditor: false, now: rows })!.map((c) => c.id))
+      .toEqual(["overview-range", "overview-customise"])
   })
 })

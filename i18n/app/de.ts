@@ -2151,4 +2151,13 @@ export default {
   "Palette.shortcuts": "Tastenkürzel",
   "Palette.signOut": "Abmelden",
   "Shortcuts.palette": "Befehlspalette öffnen",
+  "Palette.answerNext": "Nächste Anfrage beantworten",
+  "Palette.answerAsk": "Beantworten: {question}",
+  "Palette.markDone": "Als erledigt markieren: {title}",
+  "Shortcuts.chooseOption": "Im Antwortbereich Option 1 bis 9 wählen",
+  "Shortcuts.markDone": "Im Antwortbereich als erledigt markieren",
+  "Shortcuts.addNote": "Im Antwortbereich eine Notiz hinzufügen",
+  "Shortcuts.nextAsk": "Nächste Anfrage im Antwortbereich, sonst nächste Zeile",
+  "Shortcuts.previousAsk": "Vorherige Anfrage im Antwortbereich, sonst vorherige Zeile",
+  "Shortcuts.undoAnswer": "Letzte Antwort rückgängig machen",
 } satisfies Catalog

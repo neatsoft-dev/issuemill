@@ -46,6 +46,17 @@ function undoHint(): string {
   return globalThis.matchMedia?.(`(pointer: fine)`).matches === false ? `` : undoKeys()
 }
 
+/**
+ * Now's "Needs you" rows and what opens the answer panel on one of them, by its `waitingKey`,
+ * while Now is open: the palette's Answer and Mark done commands. `null` on every other page.
+ */
+export const nowPageActions = signal<
+  { rows: readonly WaitingRow[]; openAsk(key: string): void } | null
+>(null)
+
+/** What opens the mounted screen's answer panel on an ask; `null` while none is mounted. */
+let askOpener: ((key: string) => void) | null = null
+
 /** Whether Now's answer panel is open. While it is, its line speaks: toasts sit under it. */
 const panelOpen = signal(false)
 
@@ -178,6 +189,11 @@ export function NowView() {
   })
   // Until the open above runs, the store may still hold a project's page.
   const mine = store.scope.value === null
+  const rows = mine ? store.overview.value?.waiting.rows : undefined
+  useEffect(() => {
+    nowPageActions.value = { rows: rows ?? [], openAsk: (key) => askOpener?.(key) }
+  }, [rows])
+  useEffect(() => () => nowPageActions.value = null, [])
   return (
     <NowScreen
       overview={mine ? store.overview.value : null}
@@ -194,6 +210,7 @@ export function NowView() {
       status={panelStatus()}
       onUndo={() => void undo()}
       onPanelChange={panelChanged}
+      onAskOpener={(open) => askOpener = open}
     />
   )
 }

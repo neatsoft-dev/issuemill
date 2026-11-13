@@ -76,6 +76,17 @@ async function pressRussian(page: Page, keys: string[], codes: string[]): Promis
   }, { keys, codes })
 }
 
+/** What the shortcuts list names for Now's answer keys, only while Now is open. */
+const NOW_KEYS = [
+  "Answer next",
+  "Choose option 1 to 9 in the answer panel",
+  "Mark done in the answer panel",
+  "Add a note in the answer panel",
+  "Next ask in the answer panel, else the next row",
+  "Previous ask in the answer panel, else the previous row",
+  "Undo the last answer",
+]
+
 test.describe("keyboard shortcuts", () => {
   test("g n, g p, g r, g s and g , go to each page, also on a Russian layout, and do nothing in a field", async ({ page, request }) => {
     const email = address("go-to")
@@ -115,7 +126,7 @@ test.describe("keyboard shortcuts", () => {
     }
   })
 
-  test("? lists every shortcut, its single-key switch stays under the pointer, and off it unbinds the g sequences and / but not Ctrl K", async ({ page, request }) => {
+  test("? lists every shortcut, with the answer keys on Now only, its single-key switch stays under the pointer, and off it unbinds the g sequences and / but not Ctrl K", async ({ page, request }) => {
     const email = address("switch")
     try {
       await signUpOperator(request, email)
@@ -139,8 +150,22 @@ test.describe("keyboard shortcuts", () => {
       }
       await expect(list.getByText("Notes", { exact: true })).toHaveCount(0)
       await expect(list.getByText("Tags", { exact: true })).toHaveCount(0)
+      // Now is open, so This page names the answer keys its screen binds.
+      for (const text of NOW_KEYS) {
+        await expect(list.locator("dt").getByText(text, { exact: true })).toBeVisible()
+      }
       await page.keyboard.press("Escape")
       await expect(list).toBeHidden()
+      await press(page, "g r")
+      await expect(page).toHaveURL(`/runs`)
+      await press(page, "?")
+      await expect(list.getByText("Show keyboard shortcuts", { exact: true })).toBeVisible()
+      for (const text of NOW_KEYS) {
+        await expect(list.getByText(text, { exact: true })).toHaveCount(0)
+      }
+      await page.keyboard.press("Escape")
+      await press(page, "g n")
+      await expect(page).toHaveURL(`/`)
 
       for (const width of [390, 1440]) {
         await page.setViewportSize({ width, height: 900 })

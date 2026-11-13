@@ -5,6 +5,8 @@ import { generalRows, SHORTCUT_GROUPS, type ShortcutRow } from "@ui/shortcuts.ts
 import type { PageCommand } from "@ui/search-palette.tsx"
 import { englishText } from "@ui/message.ts"
 import type { Translator } from "@spy4x/platform/universal/i18n"
+import { clip, waitingKey, type WaitingRow } from "@domain/engine"
+import { UNDO_KEYS } from "./use-undo-toast.ts"
 
 /** What the SPA's shortcuts act on. */
 export interface SpaShortcutPorts {
@@ -16,7 +18,23 @@ export interface SpaShortcutPorts {
   benchmarkPage?: { run(): void; copy(): void } | null
   /** The projects page's key while it is open; `null` or left out on every other page. */
   projectsPage?: { addProject(): void } | null
+  /** Whether Now is open, whose answer keys its screen binds and this list only names. */
+  nowPage?: boolean
 }
+
+/**
+ * Now's answer keys, listed only: Answer next binds `a`, the answer panel `j`, `k` and its card's
+ * `1` to `9`, `e` and `n` (`1` stands for all nine), and Now's view the undo keys.
+ */
+const NOW_ROWS = [
+  { keys: "a", description: `Palette.answerNext` },
+  { keys: "1", description: `Shortcuts.chooseOption` },
+  { keys: "e", description: `Shortcuts.markDone` },
+  { keys: "n", description: `Shortcuts.addNote` },
+  { keys: "j", description: `Shortcuts.nextAsk` },
+  { keys: "k", description: `Shortcuts.previousAsk` },
+  { keys: UNDO_KEYS, description: `Shortcuts.undoAnswer` },
+] as const
 
 /**
  * The SPA's keyboard shortcuts, the one list the "Keyboard shortcuts" dialog shows and the frame
@@ -24,7 +42,7 @@ export interface SpaShortcutPorts {
  * the palette binds itself and this list only names, and a `g` sequence for each page of the rail
  * and for the profile. The projects page adds `c` for "Add project" while it is open. Seed's hidden
  * pages keep their own keys while they are open: the overview's
- * `d` and `c`, and the benchmark's `r` and `c`.
+ * `d` and `c`, and the benchmark's `r` and `c`. Now lists its answer keys ({@link NOW_ROWS}).
  */
 export function spaShortcutRows(ports: SpaShortcutPorts): ShortcutRow[] {
   const { general, goTo, page } = SHORTCUT_GROUPS
@@ -85,6 +103,7 @@ export function spaShortcutRows(ports: SpaShortcutPorts): ShortcutRow[] {
         },
       ]
       : []),
+    ...(ports.nowPage ? NOW_ROWS.map((row) => ({ ...row, group: page })) : []),
   ]
 }
 
@@ -97,15 +116,74 @@ const OVERVIEW_COMMANDS = [
 /** The note page's command in the palette, while a note an editor can change is open. */
 const NOTE_COMMANDS = [{ id: "note-attach", label: `AppShell.attachFiles` }] as const
 
+/** How many characters of an ask's title a palette label shows before "…". */
+export const ASK_LABEL_CHARS = 60
+
+/**
+ * The longest word a palette label keeps whole: shorter than a line of the palette on a phone, so
+ * the label wraps at spaces only. A longer word, broken mid-word in a right-to-left label, made the
+ * palette's two-line cut drop the word's start instead of its end.
+ */
+export const ASK_WORD_CHARS = 30
+
+/** `text` with every word longer than {@link ASK_WORD_CHARS} cut to that length, ending in "…". */
+function shortWords(text: string): string {
+  return text.replace(/\S+/g, (word) => clip(word, ASK_WORD_CHARS))
+}
+
+/**
+ * Wraps `text` in Unicode first-strong isolate marks (U+2068 … U+2069), dropping any isolate marks
+ * it already holds, so a stray one in an ask's title cannot end the isolate early.
+ */
+export function isolate(text: string): string {
+  return `⁨${text.replace(/[⁦-⁩]/g, ``)}⁩`
+}
+
+/** The palette command id that opens the answer panel on the ask with `key`. */
+export const NOW_ASK_COMMAND = `now-ask:`
+
+/**
+ * Now's commands while it is open, over its unanswered rows: Answer next while any waits, then
+ * Answer for each decision or question and Mark done for each other row, every one opening the
+ * answer panel on its ask. Each is found by its English label, with the whole title, and the
+ * spec's other words for it.
+ */
+function nowCommands(t: Translator<string>, rows: readonly WaitingRow[]): PageCommand[] {
+  const waiting = rows.filter((row) => row.answer === null)
+  const next: PageCommand[] = waiting.length === 0 ? [] : [{
+    id: `now-next`,
+    label: t.t(`Palette.answerNext`),
+    aliases: [englishText(`Palette.answerNext`)],
+  }]
+  return [
+    ...next,
+    ...waiting.map((row): PageCommand => {
+      const answer = row.kind === `decision` || row.kind === `question`
+      const key = answer ? `Palette.answerAsk` : `Palette.markDone`
+      const name = answer ? `question` : `title`
+      return {
+        id: `${NOW_ASK_COMMAND}${waitingKey(row)}`,
+        // Isolated, so an English title inside an Arabic label keeps its own direction when cut.
+        label: t.t(key, { [name]: isolate(clip(shortWords(row.title), ASK_LABEL_CHARS)) }),
+        aliases: [
+          englishText(key, { [name]: row.title }),
+          ...(answer ? [`reply`, `decide`] : [`done`, `close`, `resolve`]),
+        ],
+      }
+    }),
+  ]
+}
+
 /**
  * The open page's commands in the palette, if it has any: labelled in the translator's language,
- * and found by their English label too.
+ * and found by their English label too. `now` is Now's "Needs you" rows while Now is open.
  */
 export function pageCommands(
   t: Translator<string>,
-  open: { overview: boolean; noteEditor: boolean },
+  open: { overview: boolean; noteEditor: boolean; now?: readonly WaitingRow[] | null },
 ): PageCommand[] | undefined {
   const commands = open.overview ? OVERVIEW_COMMANDS : open.noteEditor ? NOTE_COMMANDS : undefined
+  if (!commands && open.now) return nowCommands(t, open.now)
   return commands?.map((command) => ({
     id: command.id,
     label: t.t(command.label),

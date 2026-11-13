@@ -2036,4 +2036,13 @@ export default {
   "Palette.shortcuts": "Keyboard shortcuts",
   "Palette.signOut": "Sign out",
   "Shortcuts.palette": "Open the command palette",
+  "Palette.answerNext": "Answer next",
+  "Palette.answerAsk": "Answer: {question}",
+  "Palette.markDone": "Mark done: {title}",
+  "Shortcuts.chooseOption": "Choose option 1 to 9 in the answer panel",
+  "Shortcuts.markDone": "Mark done in the answer panel",
+  "Shortcuts.addNote": "Add a note in the answer panel",
+  "Shortcuts.nextAsk": "Next ask in the answer panel, else the next row",
+  "Shortcuts.previousAsk": "Previous ask in the answer panel, else the previous row",
+  "Shortcuts.undoAnswer": "Undo the last answer",
 } satisfies Catalog

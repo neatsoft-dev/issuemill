@@ -135,4 +135,42 @@ describe("AppPalette", () => {
     await act(() => runs!.click())
     expect(picked).toEqual([{ kind: `page`, href: RINGMASTER_PATHS.runs }])
   })
+
+  it("finds Now's Answer command by its alias reply and hands its ask's id to the app", async () => {
+    const picked: PaletteChoice[] = []
+    root = document.createElement(`div`)
+    document.body.append(root)
+    const pageCommands = [
+      { id: `now-ask:a`, label: `Answer: Ship today?`, aliases: [`reply`, `decide`] },
+      { id: `now-ask:b`, label: `Mark done: CI is red`, aliases: [`done`, `close`, `resolve`] },
+    ]
+    await act(() =>
+      render(
+        <AppPalette pageCommands={pageCommands} onSelect={(choice) => void picked.push(choice)} />,
+        root!,
+      )
+    )
+    await act(() => {
+      document.body.dispatchEvent(
+        new window.KeyboardEvent(`keydown`, {
+          key: `k`,
+          code: `KeyK`,
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+        }) as unknown as KeyboardEvent,
+      )
+    })
+    const input = document.querySelector<HTMLInputElement>(`dialog[open] input`)!
+    await act(() => {
+      input.value = `reply`
+      input.dispatchEvent(new window.Event(`input`, { bubbles: true }) as unknown as Event)
+    })
+    const shown = [...document.querySelectorAll<HTMLElement>(`[role=option]`)]
+    expect(shown.map((option) => option.textContent)).toEqual([
+      expect.stringContaining(`Answer: Ship today?`),
+    ])
+    await act(() => shown[0].click())
+    expect(picked).toEqual([{ kind: `command`, id: `now-ask:a` }])
+  })
 })

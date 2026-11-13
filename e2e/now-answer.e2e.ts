@@ -10,7 +10,8 @@ import { signUpWithCode } from "./fixtures/sign-up.ts"
  * chooses a decision's first option and the panel moves on to the next ask, `e` marks a manual
  * step done, and Ctrl+Z (⌘Z on a Mac) takes that back while its toast shows. At 390 px the panel
  * is the whole page, with its question focused and no axe-core violation. On a phone, the panel
- * says "Answer saved." and offers Undo itself, and a question's row shows the typed answer.
+ * says "Answer saved." and offers Undo itself, and a question's row shows the typed answer. The
+ * command palette finds an ask by an alias (spy4x/ringmaster#252) and opens the panel on it.
  */
 
 const appBase = "http://app.localhost"
@@ -117,6 +118,78 @@ test.describe("answering on Now", () => {
         .include("[data-e2e=now-answer-panel]").withTags(WCAG_TAGS).analyze()
       expect(violations.flatMap((each) => each.nodes.map((node) => `${each.id}: ${node.target}`)))
         .toEqual([])
+    } finally {
+      for (const id of asks) {
+        await request.post(`${appBase}/api/test/engine-ask/close`, { data: { id } })
+      }
+      const cleaned = await request.post(`${appBase}/api/test/cleanup-user`, {
+        data: { login: email },
+      })
+      expect.soft(cleaned.status(), await cleaned.text()).toBe(200)
+    }
+  })
+
+  test("the palette finds Answer by reply and Mark done by resolve, and opens the panel on the picked ask, focused", async ({ page, request }) => {
+    test.setTimeout(120_000)
+    const tag = uuidV7().slice(-8)
+    const email = `e2e-now-palette-${tag}@example.com`
+    const asks: string[] = []
+    try {
+      await signUpOperator(request, email)
+      const run = await request.post(`${appBase}/api/test/engine-run`, {
+        data: { name: `e2e-${tag}` },
+      })
+      expect(run.ok(), await run.text()).toBe(true)
+      // Now hides a decision with no run that asked it (`readWaiting`).
+      const runId = ((await run.json()) as { id: string }).id
+      asks.push(
+        await openAsk(request, {
+          kind: `decision`,
+          question: `Ship ${tag}?`,
+          options: [{ label: `Ship today`, detail: `` }, { label: `Wait`, detail: `` }],
+          context: `One flaky test`,
+          runId,
+          minutesAgo: 43_200,
+        }),
+        await openAsk(request, {
+          kind: `manual`,
+          question: `Rotate the key ${tag}`,
+          context: `The old key expires on Friday.`,
+          minutesAgo: 43_199,
+        }),
+      )
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await signIn(page, email, password)
+      const step = page.locator("[data-e2e=now-needs-row]").filter({
+        hasText: `Rotate the key ${tag}`,
+      })
+      await gotoApp(page, `/`, step)
+      const palette = page.locator("[data-e2e=palette]")
+      const options = palette.getByRole(`option`)
+      const panel = page.locator("[data-e2e=now-answer-panel]")
+      const question = panel.getByRole(`heading`, { level: 2 })
+
+      // "reply" finds the decision's Answer command, and not the step's Mark done.
+      await page.keyboard.press(`ControlOrMeta+k`)
+      await expect(palette).toBeVisible()
+      await page.keyboard.type(`reply`)
+      await expect(options.filter({ hasText: `Answer: \u2068Ship ${tag}?\u2069` })).toHaveCount(1)
+      await expect(options.filter({ hasText: `Mark done: \u2068Rotate the key ${tag}\u2069` }))
+        .toHaveCount(0)
+      await page.keyboard.press(`Escape`)
+      await expect(palette).toBeHidden()
+
+      // "resolve" finds Mark done; picking it opens the panel on the step, its question focused.
+      await page.keyboard.press(`ControlOrMeta+k`)
+      await page.keyboard.type(`resolve`)
+      await options.filter({ hasText: `Mark done: \u2068Rotate the key ${tag}\u2069` }).click()
+      await expect(palette).toBeHidden()
+      await expect(question).toHaveText(`Rotate the key ${tag}`)
+      await expect(question).toBeFocused()
+      // Nothing was written: the owner presses Mark done in the panel.
+      await expect(step).not.toContainText(`Answered:`)
+      await page.keyboard.press(`Tab`)
+      await expect(panel.locator(`:focus`)).toHaveCount(1)
     } finally {
       for (const id of asks) {
         await request.post(`${appBase}/api/test/engine-ask/close`, { data: { id } })

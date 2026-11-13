@@ -2192,4 +2192,15 @@ export default {
   "Palette.shortcuts": "Atalhos de teclado",
   "Palette.signOut": "Sair",
   "Shortcuts.palette": "Abrir a paleta de comandos",
+  "Palette.answerNext": "Responder ao próximo pedido",
+  "Palette.answerAsk": "Responder: {question}",
+  "Palette.markDone": "Marcar como concluído: {title}",
+  "Shortcuts.chooseOption": "Escolher a opção de 1 a 9 no painel de resposta",
+  "Shortcuts.markDone": "Marcar como concluído no painel de resposta",
+  "Shortcuts.addNote": "Adicionar uma nota no painel de resposta",
+  "Shortcuts.nextAsk":
+    "Próximo pedido no painel de resposta ou, com o painel fechado, a próxima linha",
+  "Shortcuts.previousAsk":
+    "Pedido anterior no painel de resposta ou, com o painel fechado, a linha anterior",
+  "Shortcuts.undoAnswer": "Desfazer a última resposta",
 } satisfies Catalog

@@ -192,6 +192,41 @@ describe(`Now's Answer next`, () => {
   })
 })
 
+describe(`Now's ask opener, for the palette`, () => {
+  it(`opens the panel on the ask with that key, focused on its question, and drops on unmount`, async () => {
+    let opener: ((key: string) => void) | null = null
+    await mount([ask(1), ask(2, { kind: `blocked` }), ask(3)], {
+      onAskOpener: (open) => opener = open,
+    })
+    expect(panel()).toBeNull()
+    await act(() => opener!(askId(2)))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(question()).toBe(`Question 2?`)
+    expect(panel()!.contains(document.activeElement)).toBe(true)
+    expect(document.activeElement?.textContent).toBe(`Question 2?`)
+    await act(() => render(null, root!))
+    expect(opener).toBeNull()
+  })
+
+  it(`opens nothing for a key no unanswered row has`, async () => {
+    let opener: ((key: string) => void) | null = null
+    await mount([ask(1, { answer: answer() }), ask(2)], { onAskOpener: (open) => opener = open })
+    await act(() => opener!(askId(1)))
+    await act(() => opener!(`no-such-key`))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(panel()).toBeNull()
+  })
+
+  it(`opens an ask that arrived after the screen mounted`, async () => {
+    let opener: ((key: string) => void) | null = null
+    await mount([ask(1)], { onAskOpener: (open) => opener = open })
+    await mount([ask(1), ask(4)], { onAskOpener: (open) => opener = open })
+    await act(() => opener!(askId(4)))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(question()).toBe(`Question 4?`)
+  })
+})
+
 describe(`Now's answer panel`, () => {
   it(`chooses option 2 with the 2 key, sends its index, and moves focus to the next question`, async () => {
     const rows = [ask(1), ask(2)]

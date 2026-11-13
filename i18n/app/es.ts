@@ -2212,4 +2212,15 @@ export default {
   "Palette.shortcuts": "Atajos de teclado",
   "Palette.signOut": "Cerrar sesión",
   "Shortcuts.palette": "Abrir la paleta de comandos",
+  "Palette.answerNext": "Responder la siguiente petición",
+  "Palette.answerAsk": "Responder: {question}",
+  "Palette.markDone": "Marcar como hecho: {title}",
+  "Shortcuts.chooseOption": "Elegir una opción del 1 al 9 en el panel de respuesta",
+  "Shortcuts.markDone": "Marcar como hecho en el panel de respuesta",
+  "Shortcuts.addNote": "Añadir una nota en el panel de respuesta",
+  "Shortcuts.nextAsk":
+    "Siguiente petición en el panel de respuesta o, fuera de él, la siguiente fila",
+  "Shortcuts.previousAsk":
+    "Petición anterior en el panel de respuesta o, fuera de él, la fila anterior",
+  "Shortcuts.undoAnswer": "Deshacer la última respuesta",
 } satisfies Catalog

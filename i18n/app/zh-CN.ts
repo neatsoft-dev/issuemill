@@ -1810,4 +1810,13 @@ export default {
   "Palette.shortcuts": "键盘快捷键",
   "Palette.signOut": "退出登录",
   "Shortcuts.palette": "打开命令面板",
+  "Palette.answerNext": "回复下一项",
+  "Palette.answerAsk": "回复：{question}",
+  "Palette.markDone": "标记为完成：{title}",
+  "Shortcuts.chooseOption": "在回复面板中选择选项 1 到 9",
+  "Shortcuts.markDone": "在回复面板中标记为完成",
+  "Shortcuts.addNote": "在回复面板中添加备注",
+  "Shortcuts.nextAsk": "在回复面板中切换到下一项；面板未打开时移到下一行",
+  "Shortcuts.previousAsk": "在回复面板中切换到上一项；面板未打开时移到上一行",
+  "Shortcuts.undoAnswer": "撤销上一次回复",
 } satisfies Catalog

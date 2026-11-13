@@ -18,11 +18,11 @@ import { NewNoteDialog } from "@ui/new-note-dialog.tsx"
 import { emailStore } from "../state/email.ts"
 import { signOut } from "../state/auth.ts"
 import { groupsStore } from "../state/groups.ts"
-import { needsYouCount } from "@domain/engine"
+import { needsYouCount, waitingKey } from "@domain/engine"
 import { needsYouStore } from "../state/engine-overview.ts"
 import { selectionStore } from "../state/selection.ts"
 import { newNoteStore } from "../state/new-note.ts"
-import { pageCommands, spaShortcutRows } from "./shortcuts.ts"
+import { NOW_ASK_COMMAND, pageCommands, spaShortcutRows } from "./shortcuts.ts"
 import { hasFinePointer, singleKeys, useShortcuts } from "@platform/shortcuts.ts"
 import type { SessionUser } from "../state/session.ts"
 import { reviewConflicts, type UnsentWait, watchUnsentChanges } from "../modules.ts"
@@ -42,6 +42,7 @@ import { guestRefusal } from "../state/guest-refusal.ts"
 import { GuestRefusalDialog } from "@ui/guest-profile.tsx"
 import { overviewPageActions } from "./OverviewView.tsx"
 import { noteEditorPageActions } from "./NoteEditorView.tsx"
+import { nowPageActions } from "./NowView.tsx"
 import { useAppText } from "@ui/i18n.ts"
 
 /** Runs the page command `id` of `pageCommands` on the open page. */
@@ -50,6 +51,12 @@ function runPageCommand(id: string): void {
   if (id === "overview-range") actions?.openRange()
   if (id === "overview-customise") actions?.openCustomise()
   if (id === "note-attach") noteEditorPageActions.value?.attach()
+  const now = nowPageActions.value
+  if (id === "now-next") {
+    const next = now?.rows.find((row) => row.answer === null)
+    if (next) now?.openAsk(waitingKey(next))
+  }
+  if (id.startsWith(NOW_ASK_COMMAND)) now?.openAsk(id.slice(NOW_ASK_COMMAND.length))
 }
 
 /**
@@ -217,6 +224,7 @@ export function AppShell(
     projectsPage: location === RINGMASTER_PATHS.projects
       ? { addProject: () => navigate(PROJECT_NEW_PATH) }
       : null,
+    nowPage: Boolean(nowPageActions.value),
   })
   useShortcuts(rows, singleKeys.on.value)
   const choose = (choice: PaletteChoice) => {
@@ -232,6 +240,7 @@ export function AppShell(
           pageCommands={pageCommands(t, {
             overview: Boolean(overviewPageActions.value),
             noteEditor: Boolean(noteEditorPageActions.value),
+            now: nowPageActions.value?.rows,
           })}
           onSelect={choose}
           singleKeys={singleKeys.on.value}
