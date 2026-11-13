@@ -176,7 +176,8 @@ test.describe("the operator's Now", () => {
       await more.click()
       await expect(more).toHaveCount(0)
       expect(await needs.count()).toBeGreaterThanOrEqual(36)
-      await expect(page.locator(`[data-e2e=now-needs-row]:nth-child(11) a`)).toBeFocused()
+      await expect(page.locator(`[data-e2e=now-needs-row]:nth-child(11) :is(a, button)`))
+        .toBeFocused()
 
       // j and k move one highlight over both lists; Enter opens the run's page.
       const rows = page.locator("[data-e2e=now-running-row], [data-e2e=now-needs-row]")

@@ -65,10 +65,13 @@ interface Query {
 }
 
 /**
- * Posts `body` to `/engine-run` on a database that records every query instead of running it.
+ * Posts `body` to `path` (`/engine-run` by default) on a database that records every query instead of running it.
  * A fragment inside a query (`tx\`NOW()\``) shows in its parent's text, its values in the parent's.
  */
-async function postEngineRun(body: unknown): Promise<{ status: number; queries: Query[] }> {
+async function postEngineRun(
+  body: unknown,
+  path = `/engine-run`,
+): Promise<{ status: number; queries: Query[] }> {
   const queries: Query[] = []
   const fragment = (strings: TemplateStringsArray, ...values: unknown[]) => ({ strings, values })
   type Fragment = ReturnType<typeof fragment>
@@ -105,7 +108,7 @@ async function postEngineRun(body: unknown): Promise<{ status: number; queries: 
     closeSockets: () => 0,
     forgetCodeBudget: () => Promise.resolve(),
     freePlanAllowsNothing: false,
-  }).request("/engine-run", {
+  }).request(path, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
@@ -327,4 +330,48 @@ Deno.test("the engine checkout route refuses outside development or a bad name, 
   for (const name of ["", "..", "-rf", "a/b", "x".repeat(101), 7]) {
     expect(await postCheckout({ name }), String(name)).toEqual({ status: 400, written: [] })
   }
+})
+
+Deno.test("the engine ask route refuses outside development, and a decision without options", async () => {
+  const outside = await devRoute(true, false).request("/engine-ask", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ kind: "manual", question: "Rotate the key" }),
+  })
+  expect(outside.status).toBe(403)
+  for (const body of [{ kind: "decision", question: "Ship?" }, { kind: "manual", question: "" }]) {
+    const { status, queries } = await postEngineRun(body, `/engine-ask`)
+    expect([status, queries]).toEqual([400, []])
+  }
+})
+
+Deno.test("the engine ask route opens an e2e ask of its own source and tells every dashboard", async () => {
+  const { status, queries } = await postEngineRun({
+    kind: "decision",
+    question: "Ship v2?",
+    options: [{ label: "Ship today", detail: "" }],
+    minutesAgo: 30,
+  }, `/engine-ask`)
+  expect(status).toBe(200)
+  const insert = queries.find((query) => query.text.startsWith(`INSERT INTO engine_asks`))!
+  const [id, project, issue, runId, source, kind, question, options] = insert.values
+  expect([project, issue, runId, source, kind, question, options]).toEqual([
+    `seed`,
+    null,
+    null,
+    `e2e:${id}`,
+    `decision`,
+    `Ship v2?`,
+    { json: [{ label: "Ship today", detail: "" }] },
+  ])
+  expect(insert.values.at(-1)).toBe(30)
+  expect(queries.some((query) => query.text.includes(`pg_notify`))).toBe(true)
+})
+
+Deno.test("the engine ask close route closes only an open e2e ask", async () => {
+  const id = `01900000-0000-7000-8000-000000000001`
+  const { status, queries } = await postEngineRun({ id }, `/engine-ask/close`)
+  expect(status).toBe(200)
+  expect(queries[0].text).toContain(`WHERE id = $1 AND source LIKE 'e2e:%' AND closed_at IS NULL`)
+  expect(queries[0].values).toEqual([id])
 })

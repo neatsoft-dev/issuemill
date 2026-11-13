@@ -90,6 +90,11 @@ export interface DevRouteDeps {
  * its report's `summary` and `prs`. With `blocked` (and an `issue` and `title`) its queue item is
  * blocked, a "Needs you" row on Now.
  *
+ * `POST /engine-ask` with `{ kind, question }` opens an ask on Now's "Needs you", as a mirror pass
+ * records one, and announces the change. A decision needs `options` (`{ label, detail }`); `context`,
+ * `project` (`seed` by default), `issue`, `runId` and `minutesAgo` are optional. It answers `{ id }`.
+ * `POST /engine-ask/close` with `{ id }` closes it again, so a spec leaves no row behind.
+ *
  * `POST /engine-checkout` with `{ name }` records a checkout of `spy4x/<name>` on the host, as a
  * mirror pass does, so the "Add project" e2e spec can add a project. It answers `{ success }`.
  *
@@ -244,6 +249,38 @@ export function createDevRoute(deps: DevRouteDeps) {
       if (changed === 0) return errorResponse(c, `not_found`, { message: "No such run" })
       return c.json({ success: true })
     })
+    // What a mirror pass records when the engine asks the owner something (docs/engine-asks.md).
+    .post("/engine-ask", async (c) => {
+      if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
+      const validation = validate(engineAskSchema, await readApiJson(c).catch(() => null))
+      if (validation.error) return validationResponse(c, validation.error.details)
+      const ask = validation.data
+      const id = uuidV7()
+      await deps.sql.begin(async (tx) => {
+        await tx`
+          INSERT INTO engine_asks (id, project, issue, run_id, source, kind, question, options,
+            context, created_at)
+          VALUES (${id}, ${ask.project ?? `seed`}, ${ask.issue ?? null}, ${ask.runId ?? null},
+            ${`e2e:${id}`},
+            ${ask.kind}, ${ask.question}, ${tx.json(ask.options ?? [])}, ${ask.context ?? ``},
+            NOW() - make_interval(mins => ${ask.minutesAgo ?? 0}))`
+        await announceEngineChange(tx, 1)
+      })
+      return c.json({ id })
+    })
+    .post("/engine-ask/close", async (c) => {
+      if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
+      const validation = validate(engineAskCloseSchema, await readApiJson(c).catch(() => null))
+      if (validation.error) return validationResponse(c, validation.error.details)
+      await deps.sql.begin(async (tx) => {
+        const rows = await tx`
+          UPDATE engine_asks SET closed_at = NOW()
+          WHERE id = ${validation.data.id} AND source LIKE 'e2e:%' AND closed_at IS NULL
+          RETURNING id`
+        await announceEngineChange(tx, rows.length)
+      })
+      return c.json({ success: true })
+    })
     // What a mirror pass records when it sees a checkout on the host (docs/engine-mirror.md).
     .post("/engine-checkout", async (c) => {
       if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
@@ -351,6 +388,26 @@ const engineRunSchema = type({
 
 /** The body of `POST /engine-run/activity`. */
 const engineActivitySchema = type({ id: "string.uuid", activity: "0 < string <= 300" })
+
+/** The body of `POST /engine-ask`: an ask the engine could have written; a decision has options. */
+const engineAskSchema = type({
+  kind: /^[a-z][a-z-]{0,39}$/,
+  question: "0 < string <= 300",
+  "options?": type({ label: "0 < string <= 100", detail: "string <= 300" }).array()
+    .atMostLength(9),
+  "context?": "string <= 2000",
+  "project?": ProjectName,
+  "issue?": /^[\w.-]{1,64}\/[\w.-]{1,64}#[1-9]\d{0,6}$/,
+  // The run that asked. `readWaiting` hides a decision without one: its source test is NULL then.
+  "runId?": "string.uuid",
+  // At most 30 days back.
+  "minutesAgo?": "0 <= number.integer <= 43200",
+}).narrow((ask, ctx) =>
+  ask.kind !== `decision` || (ask.options?.length ?? 0) > 0 || ctx.mustBe(`a decision with options`)
+)
+
+/** The body of `POST /engine-ask/close`. */
+const engineAskCloseSchema = type({ id: "string.uuid" })
 
 /** The body of `POST /engine-checkout`. */
 const engineCheckoutSchema = type({ name: RepositoryName })

@@ -4,7 +4,12 @@
  *
  * @module
  */
-import { type EngineOverview, FAILED_STATUSES, needsYouCount } from "@domain/engine"
+import {
+  type EngineOverview,
+  FAILED_STATUSES,
+  needsYouCount,
+  type WaitingAnswer,
+} from "@domain/engine"
 import { plural } from "./engine-overview-text.ts"
 
 const MINUTE = 60 * 1000
@@ -105,6 +110,32 @@ export const FAILED_MEANING: Record<string, string> = {
   turns: `Used all its turns and was stopped. Counts as a failed attempt.`,
 }
 
+/** How many characters of a typed answer an answered row shows before "…". */
+export const ANSWER_SHOWN_CHARS = 40
+
+/**
+ * What an answered row says it was answered with: the chosen option, a question's typed answer
+ * (its first line, cut at {@link ANSWER_SHOWN_CHARS}), "Done" for Mark done, or "Own answer" for a
+ * decision answered with a note alone. The engine stores a question's answer as Mark done with a
+ * note, so the row's kind tells the two apart.
+ */
+export function answeredWith(kind: string, answer: WaitingAnswer): string {
+  if (answer.option !== null) return answer.option
+  if (kind === `question` && answer.note) {
+    const line = answer.note.split(`\n`)[0].trim()
+    return line.length > ANSWER_SHOWN_CHARS || line !== answer.note.trim()
+      ? `${line.slice(0, ANSWER_SHOWN_CHARS).trimEnd()}…`
+      : line
+  }
+  return answer.kind === `done` ? NOW_TEXT.answeredDone : NOW_TEXT.answeredOwn
+}
+
+/** What a saved answer to a row of `kind` is called: "Marked done." or "Answer saved.". */
+export function savedTitle(kind: string, answer: WaitingAnswer): string {
+  const typed = kind === `question` && answer.note !== null && answer.note !== ``
+  return answer.kind === `done` && !typed ? NOW_TEXT.markedDone : NOW_TEXT.answerSaved
+}
+
 /** Every fixed string of Now. */
 export const NOW_TEXT = {
   title: `Now`,
@@ -130,6 +161,27 @@ export const NOW_TEXT = {
   runningSection: `the runs going now`,
   nowNote: (note: string) => `Now: ${note}`,
   needsYouTitle: (count: number) => `Needs you · ${count}`,
+  answeredTitle: `Answered`,
+  answered: (what: string, time: string) => `Answered: ${what} · ${time}`,
+  answeredDone: `Done`,
+  answeredOwn: `Own answer`,
+  answerNext: `Answer next`,
+  back: `Back`,
+  previousAsk: `Previous ask`,
+  nextAsk: `Next ask`,
+  position: (index: number, total: number) => `${index} of ${total}`,
+  runOn: (issue: string | null) => issue ? `run on ${issue}` : `its run`,
+  ago: (time: string) => `${time} ago`,
+  openOnGitHub: `Open on GitHub`,
+  outsideNotice: `Kept here only. Nothing is posted on an outsider's item.`,
+  answerSaved: `Answer saved.`,
+  markedDone: `Marked done.`,
+  undo: `Undo`,
+  undoHint: (key: string) => `${key} undoes it.`,
+  undone: `Undone. It needs you again.`,
+  alreadyHandled: `This was already answered or closed. Nothing changed.`,
+  answerFailed: `Couldn't save the answer. Check your connection, then try again.`,
+  undoFailed: `Couldn't undo the answer. Check your connection, then try again.`,
   needsYouSection: `what needs you`,
   pushed: (time: string) => `Pushed ${time}`,
   showMore: (count: number) => `Show ${count} more`,

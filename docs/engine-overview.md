@@ -53,13 +53,37 @@ Now answers one question: what runs now, and what needs the owner. Top to bottom
    each with its kind, project, age and "Pushed 14:02", the time of the run's first `ask` push at or
    after the row's start. The first 10 show; "Show N more" reveals the rest in place and moves
    focus to the first new row. Each row in the data carries its address (`askId`, or `issue` and
-   `since`) and its live `answer`, or `null`; an answered row stays listed
-   ([engine-asks.md](engine-asks.md#answers-to-needs-you)).
+   `since`) and its live `answer`, or `null`. An answered row stays listed after the ones that
+   wait, as "Answered: Ship today · 14:32" ("Done" for Mark done, "Own answer" for a decision
+   answered in words, and a question's typed answer, its first line cut at 40 characters), and
+   keeps its link. The title counts only what waits ("Needs you · 3"),
+   and reads "Answered" when nothing does.
 
-`j` and `k` move one highlight over the running and "Needs you" rows, Enter opens the row (its run's
-page, else its GitHub address) and `o` opens it on GitHub, only at `https://github.com/`. They match
-the physical key, so they work on any layout, and do nothing in a field, with a modifier, or with
-single-key shortcuts turned off.
+**Answer next** (`a`), the page's primary action while something waits, opens the oldest unanswered
+row in the answer panel (`libs/ui/now-answer-panel.tsx`, spy4x/ringmaster#250); a click or Enter on
+an unanswered row opens that row. The panel is a dialog from 640 px up and the whole page below.
+It shows one row as a `DecisionCard`, "2 of 5", its kind, project, run, age and GitHub link, its
+question focused:
+
+- a decision: its options, the recommended one first and none chosen, by click or `1`–`9`, or the
+  owner's own words (`n`);
+- a question: "Your answer" and **Send answer**;
+- every other row, blocked items too: **Mark done** (`e`), with an optional note. An outside
+  author's item says "Kept here only. Nothing is posted on an outsider's item."
+
+An answer saves through `POST /api/engine/answers` ([engine-asks.md](engine-asks.md#answers-to-needs-you)),
+the card disabled meanwhile. Saved, the row says so at once and the panel moves to the next
+unanswered row (`j` and `k` move too, Escape closes); with none left it closes, and focus goes to
+**Answer next** or the page's title. "Answer saved." or "Marked done." offers **Undo** for 10
+seconds: on a line in the panel while it is open, since toasts sit under the panel's top layer,
+and in a toast once it is closed. Ctrl+Z (⌘Z on a Mac) does the same while Undo is offered, except
+in a field; its hint shows only with a fine pointer. Undo is `DELETE /api/engine/answers/:id`. A row answered or closed elsewhere meanwhile says "This was
+already answered or closed. Nothing changed." and reads again; any other error shows in the panel.
+
+`j` and `k` move one highlight over the running and "Needs you" rows. Enter opens the row: an
+unanswered one in the answer panel, else its run's page, else its GitHub address. `o` opens it on
+GitHub, only at `https://github.com/`. They match the physical key, so they work on any layout, and
+do nothing in a field, with a modifier, or with single-key shortcuts turned off.
 
 With no projects Now asks for one (**Add project**). While it loads it shows nothing for 300 ms,
 then skeletons. A failed first read shows an error with **Try again** per section; a failed later

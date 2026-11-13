@@ -153,6 +153,7 @@ async function mount(props: Partial<NowScreenProps> = {}): Promise<Calls> {
           runHref={(id) => `/runs/${id}`}
           onOpenUrl={(url) => calls.opened.push(url)}
           navigate={(href) => calls.navigated.push(href)}
+          onAnswer={() => {}}
           {...props}
         />
       </FormatContext.Provider>,
@@ -392,7 +393,7 @@ describe(`Now's rows`, () => {
     expect(all(`now-needs-row`).length).toBe(13)
     expect(one(`now-show-more`)?.outerHTML ?? null).toBeNull()
     const focused = document.activeElement
-    expect(focused?.tagName).toBe(`A`)
+    expect(focused?.tagName).toBe(`BUTTON`)
     expect(focused?.closest(`[data-e2e="now-needs-row"]`)).toBe(all(`now-needs-row`)[10])
   })
 
@@ -539,8 +540,12 @@ describe(`Now's keys`, () => {
     expect(highlighted()).toBe(0)
   })
 
-  it(`opens a row's run page on Enter, and a row without a run on GitHub`, async () => {
-    const calls = await mount({ overview: data() })
+  it(`opens a run's page on Enter, and an answered row's run page or else GitHub`, async () => {
+    const answer = { id: ASK_RUN, kind: `done`, option: null, note: null, at: ago(5) } as const
+    const answered = rows.map((row) => ({ ...row, answer }))
+    const calls = await mount({
+      overview: overview({ waiting: { rows: answered, checkedAt: ago(3), failures: [] } }),
+    })
     await press(`j`, `KeyJ`)
     await press(`Enter`, `Enter`)
     await press(`j`, `KeyJ`)

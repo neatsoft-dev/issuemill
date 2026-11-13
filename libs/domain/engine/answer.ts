@@ -22,6 +22,16 @@ export interface WaitingAnswer {
 }
 
 /**
+ * The address of a "Needs you" row, as one string: its ask's id, or a blocked item's issue and the
+ * moment it was blocked. It names the same row across reads, so a screen can follow it.
+ */
+export function waitingKey(
+  row: { askId: string | null; issue: string | null; since: string },
+): string {
+  return row.askId ?? `blocked:${row.issue ?? ``}:${row.since}`
+}
+
+/**
  * A note as typed: line breaks as `\n` (a browser sends a textarea's as CRLF), trimmed, at most
  * {@link MAX_NOTE_CHARS} after that; a blank note reads as `null`.
  */

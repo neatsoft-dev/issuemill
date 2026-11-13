@@ -8,9 +8,9 @@ push.
 
 Until the handover ([spy4x/ringmaster#60](https://github.com/spy4x/ringmaster/issues/60)), the
 "Needs you" card on Now still reads the mirrored `engine_asks`, so these asks show in no
-screen yet. What Now lists can be answered through the API already:
-[Answers to "Needs you"](#answers-to-needs-you) below. The answer panel on Now is
-[spy4x/ringmaster#250](https://github.com/spy4x/ringmaster/issues/250).
+screen yet. What Now lists is answered in Now's answer panel
+([engine-overview.md](engine-overview.md#now)), through the API of
+[Answers to "Needs you"](#answers-to-needs-you) below.
 
 **You need:** this instance's Postgres with its migrations applied, and the push settings of
 [engine pushes](engine-pushes.md) for the decision's push.

@@ -1,7 +1,8 @@
 /**
  * Now (spy4x/ringmaster#195): the operator's home. Its first line says whether anything needs the
  * owner; under it come today's spend, the alarms he can act on, the runs going now and "Needs you".
- * Read-only: answering arrives with a later step.
+ * **Answer next** (`a`), or Enter on a "Needs you" row, opens the answer panel
+ * ({@link AnswerPanel}): one unanswered row at a time, moving on to the next after each answer.
  *
  * @module
  */
@@ -18,7 +19,8 @@ import { Section, Stack } from "@spy4x/preact-ui/layout"
 import { Link } from "@spy4x/preact-ui/link"
 import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
 import { Notice } from "@spy4x/preact-ui/notice"
-import { PageHeader } from "@spy4x/preact-ui/page-header"
+import { PageAction, PageHeader } from "@spy4x/preact-ui/page-header"
+import { IconChatBubble } from "@spy4x/preact-icons"
 import { useRowCursor } from "@spy4x/preact-ui/row-cursor"
 import { EngineStatus } from "./engine-parts.tsx"
 import { UsageMeter } from "@spy4x/preact-ui/usage-meter"
@@ -28,6 +30,7 @@ import {
   issueUrl,
   needsYouCount,
   type RunningRun,
+  waitingKey,
   type WaitingRow,
 } from "@domain/engine"
 import type { ConnectionStatus } from "./frame.tsx"
@@ -40,8 +43,10 @@ import {
   waitingBadge,
 } from "./engine-overview-text.ts"
 import { perHundred } from "./engine-overview-screen.tsx"
+import { AnswerPanel, type AnswerStatus, type NowAnswer } from "./now-answer-panel.tsx"
 import {
   age,
+  answeredWith,
   BUDGET_WARN_PERCENT,
   FAILED_MEANING,
   firstLine,
@@ -82,8 +87,35 @@ export interface NowScreenProps {
   onOpenUrl: (url: string) => void
   /** Follows an in-app link without a page load. */
   navigate?: Navigate
-  /** Whether single-key shortcuts (`j`, `k`, `o`) are on. */
+  /** Whether single-key shortcuts (`a`, `j`, `k`, `o`, and the panel's keys) are on. */
   singleKeys?: boolean
+  /** Saves an answer to a "Needs you" row; the row comes back with its `answer` once it is saved. */
+  onAnswer: (row: WaitingRow, answer: NowAnswer) => void
+  /** The answer being saved, or the last one that failed, and the row it is for. */
+  answering?: AnswerState | null
+  /**
+   * What the panel says about the last answer while it is open: its confirmation with Undo, or
+   * what an Undo came to. The app's toasts sit under the panel, so they cannot say it there.
+   */
+  status?: AnswerStatus | null
+  /** Takes the last answer back, from the panel's Undo. */
+  onUndo?: () => void
+  /** Called with `true` when the answer panel opens and `false` when it closes. */
+  onPanelChange?: (open: boolean) => void
+}
+
+/** Where the answer to one row stands: saving, or failed with what to show in the panel. */
+export interface AnswerState {
+  /** The row's {@link waitingKey}. */
+  key: string
+  pending: boolean
+  error: string | null
+}
+
+/** The row the answer panel shows, and where it sat in the list when last seen. */
+interface OpenAsk {
+  key: string
+  index: number
 }
 
 /** One row the page's cursor moves over: where Enter and `o` take it. */
@@ -92,24 +124,140 @@ interface CursorRow {
   page: string | null
   /** The row's GitHub address, only ever `https://github.com/…`. */
   github: string | null
+  /** An unanswered "Needs you" row, which Enter opens in the answer panel. */
+  ask?: WaitingRow
 }
 
-/** Now: the first line, today's spend, alarms, banners, running runs and Needs you. */
+/**
+ * Now: the first line, today's spend, alarms, banners, running runs and Needs you, with
+ * **Answer next** and the answer panel over them.
+ */
 export function NowScreen(props: NowScreenProps): JSX.Element {
-  const { overview, error, online } = props
+  const { overview, error, online, answering, singleKeys = true } = props
+  const rows = overview?.waiting.rows ?? []
+  const queue = unanswered(rows)
+  const [open, setOpen] = useState<OpenAsk | null>(null)
+  const current = open === null ? null : currentAsk(queue, open)
+  const shownKey = current === null ? null : waitingKey(current.row)
+  const header = useRef<HTMLDivElement>(null)
+  const wasOpen = useRef(false)
+  // The panel follows the row it shows; once that row is answered or gone it shows the next one.
+  useEffect(() => {
+    if (open === null) return
+    if (current === null) setOpen(null)
+    else if (shownKey !== open.key || current.index !== open.index) {
+      setOpen({ key: shownKey!, index: current.index })
+    }
+  })
+  // The panel closed with nothing focused, or on a row it answered: focus goes back to Now.
+  useEffect(() => {
+    if (wasOpen.current && current === null) focusAfterPanel(header.current)
+    if (wasOpen.current !== (current !== null)) props.onPanelChange?.(current !== null)
+    wasOpen.current = current !== null
+  })
+  const openAsk = (entry: QueueEntry) => setOpen({ key: waitingKey(entry.row), index: entry.index })
+  const answerNext = overview !== null && overview.projects.length > 0 && queue.length > 0
+    ? (
+      <PageAction
+        label={T.answerNext}
+        Icon={IconChatBubble}
+        onClick={() => openAsk(queue[0])}
+        hotkey={singleKeys ? `a` : undefined}
+        dataE2E="now-answer-next"
+      />
+    )
+    : undefined
   return (
     <Stack gap="lg">
-      <PageHeader title={T.title} subtitle={T.subtitle} titleDataE2E="now-title" />
+      <div ref={header}>
+        <PageHeader
+          title={T.title}
+          subtitle={T.subtitle}
+          titleDataE2E="now-title"
+          action={answerNext}
+        />
+      </div>
       <Connection {...props} />
       {overview !== null
-        ? <NowBody {...props} overview={overview} />
+        ? (
+          <NowBody
+            {...props}
+            overview={overview}
+            onOpenAsk={(row) => openAsk({ row, index: rows.indexOf(row) })}
+          />
+        )
         : !online
         ? <EmptyState title={T.offlineEmpty} />
         : error !== null
         ? <SectionErrors onRetry={props.onRetry} />
         : <Loading />}
+      {overview !== null && current !== null
+        ? (
+          <AnswerPanel
+            row={current.row}
+            position={current.position + 1}
+            total={queue.length}
+            now={Date.parse(overview.now)}
+            pending={answering?.key === shownKey && answering.pending}
+            error={answering?.key === shownKey ? answering.error : null}
+            status={props.status ?? null}
+            onUndo={props.onUndo}
+            singleKeys={singleKeys}
+            runHref={props.runHref}
+            navigate={props.navigate}
+            onAnswer={(answer) => props.onAnswer(current.row, answer)}
+            onMove={(step) => {
+              const next = queue[current.position + step]
+              if (next) openAsk(next)
+            }}
+            onClose={() => setOpen(null)}
+          />
+        )
+        : null}
     </Stack>
   )
+}
+
+/** An unanswered "Needs you" row and its place in the whole list. */
+interface QueueEntry {
+  row: WaitingRow
+  index: number
+}
+
+/** The rows that wait unanswered, oldest first: the panel's queue. */
+function unanswered(rows: readonly WaitingRow[]): QueueEntry[] {
+  return rows.flatMap((row, index) => row.answer === null ? [{ row, index }] : [])
+}
+
+/**
+ * The row the panel shows: the open one while it waits, else the first unanswered row at or after
+ * the place it had, else the first one; `null` when nothing waits.
+ */
+function currentAsk(
+  queue: readonly QueueEntry[],
+  open: OpenAsk,
+): (QueueEntry & { position: number }) | null {
+  if (queue.length === 0) return null
+  const same = queue.findIndex((entry) => waitingKey(entry.row) === open.key)
+  const position = same >= 0
+    ? same
+    : Math.max(0, queue.findIndex((entry) => entry.index >= open.index))
+  return { ...queue[position], position }
+}
+
+/**
+ * Where focus goes when the panel closes and left it nowhere (on the page's body, or on a row that
+ * is gone): Answer next while something still waits, else Now's heading.
+ */
+function focusAfterPanel(header: HTMLElement | null): void {
+  const active = header?.ownerDocument.activeElement
+  if (!header || (active && active !== header.ownerDocument.body && active.isConnected)) return
+  const next = header.querySelector<HTMLElement>(`[data-e2e="now-answer-next"]`)
+  if (next) return next.focus()
+  const heading = header.querySelector<HTMLElement>(`h1`)
+  if (!heading) return
+  heading.tabIndex = -1
+  heading.focus()
 }
 
 /** The connection, only while it is not live (ui-layout rule 9), and "Live again." after. */
@@ -180,7 +328,9 @@ function SectionErrors({ onRetry }: { onRetry: () => void }): JSX.Element {
   )
 }
 
-function NowBody(props: NowScreenProps & { overview: EngineOverview }): JSX.Element {
+function NowBody(
+  props: NowScreenProps & { overview: EngineOverview; onOpenAsk: (row: WaitingRow) => void },
+): JSX.Element {
   const { overview, error, online, runHref, onOpenUrl, navigate, singleKeys = true } = props
   const now = Date.parse(overview.now)
   const format = useFormat()
@@ -190,12 +340,17 @@ function NowBody(props: NowScreenProps & { overview: EngineOverview }): JSX.Elem
   // "Show N more" disappears once pressed, so focus moves to the first row it revealed.
   useEffect(() => {
     if (expanded && !moreShown.current) {
-      ;(firstMore.current?.querySelector(`a`) ?? firstMore.current)?.focus()
+      ;(firstMore.current?.querySelector<HTMLElement>(`a, button`) ?? firstMore.current)?.focus()
     }
     moreShown.current = expanded
   }, [expanded])
 
-  const waiting = overview.waiting.rows
+  // Answered rows stay listed, after the ones that still wait.
+  const waiting = [
+    ...overview.waiting.rows.filter((row) => row.answer === null),
+    ...overview.waiting.rows.filter((row) => row.answer !== null),
+  ]
+  const unansweredCount = needsYouCount(overview)
   const shown = expanded ? waiting : waiting.slice(0, NEEDS_YOU_SHOWN)
   const rows: CursorRow[] = [
     ...overview.running.map((run) => ({
@@ -206,7 +361,8 @@ function NowBody(props: NowScreenProps & { overview: EngineOverview }): JSX.Elem
   ]
   const open = (row: CursorRow | undefined) => {
     if (!row) return
-    if (row.page !== null) navigate ? navigate(row.page) : onOpenUrl(row.page)
+    if (row.ask) props.onOpenAsk(row.ask)
+    else if (row.page !== null) navigate ? navigate(row.page) : onOpenUrl(row.page)
     else if (row.github !== null) onOpenUrl(row.github)
   }
   const cursor = useRowCursor({
@@ -318,21 +474,25 @@ function NowBody(props: NowScreenProps & { overview: EngineOverview }): JSX.Elem
       </Section>
       {waiting.length > 0
         ? (
-          <Section title={T.needsYouTitle(needsYouCount(overview))} data-e2e="now-needs-you">
+          <Section
+            title={unansweredCount > 0 ? T.needsYouTitle(unansweredCount) : T.answeredTitle}
+            data-e2e="now-needs-you"
+          >
             <Card class="divide-y divide-subtle overflow-hidden">
               {shown.map((row, index) => {
-                const props = cursor.rowProps(overview.running.length + index)
+                const rowProps = cursor.rowProps(overview.running.length + index)
                 return (
                   <WaitingLine
-                    key={`${row.kind}:${row.runId ?? ``}:${row.issue ?? ``}:${row.since}`}
+                    key={`${row.kind}:${waitingKey(row)}`}
                     row={row}
                     now={now}
                     target={rows[overview.running.length + index]}
                     navigate={navigate}
+                    onOpenAsk={props.onOpenAsk}
                     cursor={{
-                      ...props,
+                      ...rowProps,
                       ref: (element) => {
-                        props.ref(element)
+                        rowProps.ref(element)
                         if (index === NEEDS_YOU_SHOWN) firstMore.current = element
                       },
                     }}
@@ -359,10 +519,14 @@ function NowBody(props: NowScreenProps & { overview: EngineOverview }): JSX.Elem
   )
 }
 
-/** Where a "Needs you" row leads: its run's page, else its GitHub address. */
+/**
+ * Where a "Needs you" row leads: an unanswered one to the answer panel, an answered one to its
+ * run's page, else its GitHub address.
+ */
 function waitingTarget(row: WaitingRow, runHref: (id: string) => string): CursorRow {
   const github = githubHref(row.url) ?? (row.issue ? issueUrl(row.issue) : null)
-  return { page: row.runId ? runHref(row.runId) : null, github }
+  const page = row.runId ? runHref(row.runId) : null
+  return row.answer === null ? { page, github, ask: row } : { page, github }
 }
 
 function alarmKey(alarm: NowAlarm): string {
@@ -548,22 +712,29 @@ function CursorRowBox(
   )
 }
 
-/** A "Needs you" row: its kind, title, project, age and when it was pushed, on one line from `sm`. */
+/**
+ * A "Needs you" row: its kind, title, project, age and when it was pushed, on one line from `sm`.
+ * An unanswered row is a button that opens the answer panel; an answered one says what it was
+ * answered with and when, and links to its run or GitHub.
+ */
 function WaitingLine(
-  { row, now, target, navigate, cursor }: {
+  { row, now, target, navigate, cursor, onOpenAsk }: {
     row: WaitingRow
     now: number
     target: CursorRow
     navigate?: Navigate
     cursor: CursorProps
+    onOpenAsk: (row: WaitingRow) => void
   },
 ): JSX.Element {
   const format = useFormat()
   const badge = waitingBadge(row.kind)
   const meta = [
     row.project,
-    age(now - Date.parse(row.since)),
-    row.pushedAt ? T.pushed(format.time(row.pushedAt)) : null,
+    row.answer !== null
+      ? T.answered(answeredWith(row.kind, row.answer), format.time(row.answer.at))
+      : age(now - Date.parse(row.since)),
+    row.answer === null && row.pushedAt ? T.pushed(format.time(row.pushedAt)) : null,
   ].filter(Boolean).join(` · `)
   const body = (
     <>
@@ -582,15 +753,27 @@ function WaitingLine(
   const href = target.page ?? target.github
   return (
     <CursorRowBox cursor={cursor} e2e="now-needs-row">
-      {href === null ? <div class={layout}>{body}</div> : (
-        <Link
-          href={href}
-          navigate={target.page !== null ? navigate : undefined}
-          class={layout}
-        >
-          {body}
-        </Link>
-      )}
+      {target.ask
+        ? (
+          <button
+            type="button"
+            class={`${layout} w-full cursor-pointer text-start`}
+            onClick={() => onOpenAsk(row)}
+          >
+            {body}
+          </button>
+        )
+        : href === null
+        ? <div class={layout}>{body}</div>
+        : (
+          <Link
+            href={href}
+            navigate={target.page !== null ? navigate : undefined}
+            class={layout}
+          >
+            {body}
+          </Link>
+        )}
     </CursorRowBox>
   )
 }
