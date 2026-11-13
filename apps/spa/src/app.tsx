@@ -54,6 +54,7 @@ import { GroupImportView } from "./views/GroupImportView.tsx"
 import { NotificationsView } from "./views/NotificationsView.tsx"
 import { OverviewRedirect, OverviewView } from "./views/OverviewView.tsx"
 import { EngineOverviewView } from "./views/EngineOverviewView.tsx"
+import { NowView } from "./views/NowView.tsx"
 import { PlaceholderView } from "./views/PlaceholderView.tsx"
 import { RunView } from "./views/RunView.tsx"
 import { HomeView } from "./views/HomeView.tsx"
@@ -191,7 +192,7 @@ const PAGES: {
 
 /** `/`: the operator's Now; anyone else keeps Seed's home, which sends them on (`HomeView`). */
 function HomePage() {
-  return canOpenAdmin(sessionState.value.user?.role) ? <EngineOverviewView /> : <HomeView />
+  return canOpenAdmin(sessionState.value.user?.role) ? <NowView /> : <HomeView />
 }
 
 /** An old `/dashboard…` address: replaced by its new one, query and all (`dashboardRedirect`). */

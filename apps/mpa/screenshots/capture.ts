@@ -25,16 +25,11 @@ type StorageState = Awaited<ReturnType<BrowserContext[`storageState`]>>
 
 /**
  * The screens, each opened at `path`, scrolled so `top` sits at the top when given, and
- * photographed once `ready` shows. Now and the project start at their first card that
- * this data fills: the ones above need the mirror's sessions and GitHub checks.
+ * photographed once `ready` shows. The project starts at its first card that this data fills:
+ * the ones above need the mirror's sessions and GitHub checks.
  */
 const SCREENS = [
-  {
-    name: `dashboard`,
-    path: () => `/`,
-    ready: `[data-e2e=engine-outcomes]`,
-    top: `[data-e2e=engine-today]`,
-  },
+  { name: `dashboard`, path: () => `/`, ready: `[data-e2e=now-running-row]` },
   {
     name: `project`,
     path: () => `/projects/financy`,

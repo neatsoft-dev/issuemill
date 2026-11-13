@@ -1,7 +1,7 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { BLOCKED_REASON } from "@domain/engine"
-import { type AskRecord, type BlockedRecord, waitingRows } from "./waiting.ts"
+import { type AskRecord, type BlockedRecord, firstPushAt, waitingRows } from "./waiting.ts"
 
 const RUN = `01900000-0000-7000-8000-000000000001`
 const OTHER_RUN = `01900000-0000-7000-8000-000000000002`
@@ -73,5 +73,34 @@ describe(`waitingRows`, () => {
   it(`keeps asks before blocked items of the same moment`, () => {
     const rows = waitingRows([ask({ createdAt: at(1) })], [blocked({ updatedAt: at(1) })])
     expect(rows.map((row) => row.ask)).toEqual([true, false])
+  })
+})
+
+describe(`firstPushAt`, () => {
+  it(`gives the earliest push of the row's run at or after the row appeared`, () => {
+    const pushes = [
+      { runId: RUN, at: at(5) },
+      { runId: RUN, at: at(2) },
+      { runId: RUN, at: at(1) },
+      { runId: OTHER_RUN, at: at(3) },
+    ]
+    expect(firstPushAt(pushes, RUN, at(2))).toBe(at(2).toISOString())
+  })
+
+  it(`is null for a push before the row, another run's push, or a row without a run`, () => {
+    expect(firstPushAt([{ runId: RUN, at: at(1) }], RUN, at(2))).toBeNull()
+    expect(firstPushAt([{ runId: OTHER_RUN, at: at(3) }], RUN, at(2))).toBeNull()
+    expect(firstPushAt([{ runId: RUN, at: at(3) }], null, at(2))).toBeNull()
+  })
+
+  it(`stamps each waiting row with its own run's first push`, () => {
+    const rows = waitingRows([ask()], [blocked()], [
+      { runId: RUN, at: at(4) },
+      { runId: OTHER_RUN, at: at(0) },
+    ])
+    expect(rows.map((row) => [row.kind, row.pushedAt])).toEqual([
+      [`blocked`, null],
+      [`decision`, at(4).toISOString()],
+    ])
   })
 })

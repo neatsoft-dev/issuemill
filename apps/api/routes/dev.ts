@@ -87,7 +87,8 @@ export interface DevRouteDeps {
  * With an `activity` line the run is still going. The website's screenshots (`apps/mpa/screenshots`)
  * vary the rest: `project` (its folder under `sync/code`, `seed` by default), `issue` and its queue
  * `title`, `status`, `model`, `costMicros`, `startedMinutesAgo`, `minutes` (how long it ran), and
- * its report's `summary` and `prs`.
+ * its report's `summary` and `prs`. With `blocked` (and an `issue` and `title`) its queue item is
+ * blocked, a "Needs you" row on Now.
  *
  * `GET /free-plan` answers `{ allowsNothing }`: whether billing is on and the free plan allows
  * nothing. The e2e sign-up fixture then puts each new group on the paid plan, so the specs run on
@@ -209,7 +210,9 @@ export function createDevRoute(deps: DevRouteDeps) {
             INSERT INTO engine_queue (issue, title, source, rank, status, run_id, planned_at,
               updated_at)
             VALUES (${run.issue}, ${run.title}, 'github', 0,
-              ${status === `running` ? `claimed` : `done`}, ${id}, NOW(), NOW())
+              ${
+            run.blocked ? `blocked` : status === `running` ? `claimed` : `done`
+          }, ${id}, NOW(), NOW())
             ON CONFLICT (issue) DO UPDATE SET title = EXCLUDED.title, status = EXCLUDED.status,
               run_id = EXCLUDED.run_id, updated_at = NOW()`
         }
@@ -323,6 +326,8 @@ const engineRunSchema = type({
   // The report: what the run says it did and the pull requests it opened.
   "summary?": "0 < string <= 2000",
   "prs?": type("0 < string <= 200").array().atMostLength(5),
+  // Its queue item is blocked, so it shows under "Needs you" on Now.
+  "blocked?": "boolean",
 }).narrow((run, ctx) => !run.title || !!run.issue || ctx.mustBe(`a run with an issue for a title`))
 
 /** The body of `POST /engine-run/activity`. */

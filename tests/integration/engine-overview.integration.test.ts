@@ -158,6 +158,7 @@ Deno.test(`the overview of a mirrored fixture, read through the API's camelCase 
         reason: `needs the owner`,
         since: `2026-11-11T19:00:00.000Z`,
         ask: false,
+        pushedAt: null,
       }],
       checkedAt: `2026-11-11T20:45:54.012Z`,
       failures: [{ repo: `spy4x/ringmaster`, at: `2026-11-11T20:40:00.000Z`, error: `HTTP 502` }],
@@ -381,6 +382,59 @@ Deno.test(`the cards across projects count from exactly 7 × 24 hours back, as t
       { status: `failed`, runs: 1 },
       { status: `timeout`, runs: 1 },
     ])
+  })
+})
+
+Deno.test(`Now gets each running run's newest progress note, a row's first ask push and whether a lead limit is above 0`, async () => {
+  await withSchema(async (sql, app) => {
+    const blockedRun = `01a1cc62-7632-750d-be7e-f3d10bd7a56e`
+    const push = (at: string, kind: string, runId: string | null) => ({
+      id: uuidV7(),
+      at,
+      kind,
+      title: `seed: decision needed`,
+      run_id: runId,
+    })
+    const note = (at: string, kind: string, detail: string) => ({
+      run_id: RUN_ID,
+      at,
+      kind,
+      detail,
+    })
+    await mirrored(sql, (db) => {
+      insertOverviewFixture(db)
+      insertRow(db, `events`, note(`2026-11-11T20:58:00.000Z`, `note`, `an older note`))
+      insertRow(
+        db,
+        `events`,
+        note(`2026-11-11T21:00:00.000Z`, `note`, `running\n tests ${`x`.repeat(300)}`),
+      )
+      insertRow(db, `events`, note(`2026-11-11T21:01:00.000Z`, `tool`, `Bash: a later tool call`))
+      // The blocked row appeared at 19:00: a push before it, an urgent one and another run's miss.
+      insertRow(db, `pushes`, push(`2026-11-11T18:00:00.000Z`, `ask`, blockedRun))
+      insertRow(db, `pushes`, push(`2026-11-11T19:05:00.000Z`, `urgent`, blockedRun))
+      insertRow(db, `pushes`, push(`2026-11-11T19:10:00.000Z`, `ask`, RUN_ID))
+      insertRow(db, `pushes`, push(`2026-11-11T19:30:00.000Z`, `ask`, blockedRun))
+      insertRow(db, `pushes`, push(`2026-11-11T19:20:00.000Z`, `ask`, blockedRun))
+    })
+    // A limit of 0 is no limit above 0.
+    await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
+      VALUES ('ringmaster', 0, ${FIXTURE_NOW})`
+    const now = new Date(FIXTURE_NOW)
+    const overview = await readEngineOverview(app, now)
+    expect(overview.running.map((run) => [run.id, run.title, run.project, run.note])).toEqual([
+      [RUN_ID, `Rebuild 15`, `ringmaster`, `running tests ${`x`.repeat(185)}…`],
+    ])
+    expect(overview.running[0].note?.length).toBe(200)
+    expect(overview.waiting.rows.map((row) => [row.kind, row.pushedAt])).toEqual([
+      [`blocked`, `2026-11-11T19:20:00.000Z`],
+    ])
+    // The fixture's lead limits: seed's 1 and ringmaster's 0.
+    expect(overview.anyLeadLimit).toBe(true)
+    expect((await readEngineProject(sql, now, `seed`))?.anyLeadLimit).toBe(true)
+    const ringmaster = await readEngineProject(sql, now, `ringmaster`)
+    expect([ringmaster?.anyLeadLimit, ringmaster?.running.length]).toEqual([false, 1])
+    expect((await readEngineProject(sql, now, `seed`))?.running).toEqual([])
   })
 })
 

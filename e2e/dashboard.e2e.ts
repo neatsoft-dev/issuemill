@@ -6,11 +6,12 @@ import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { signUpWithCode } from "./fixtures/sign-up.ts"
 
 /**
- * The operator's Now (`/`, docs/engine-overview.md): sign-in lands there, it passes axe-core and
- * fits a phone and a desktop with "Run outcomes" filled in, and a run the mirror adds shows up
+ * The operator's Now (`/`, docs/engine-overview.md): sign-in lands there, its first line counts what
+ * "Needs you" lists, it passes axe-core in light and dark at 390 and 1440 px, 36 things that need
+ * the owner fit one desktop screen, the keyboard walks its rows, and a run the mirror adds shows up
  * without a reload, carried by the database notification and the socket's hint. A project's page
- * (`/projects/:name`) opens from Now and does the same. The old `/dashboard` addresses redirect,
- * and Projects, Runs and Spend open from the rail.
+ * (`/projects/:name`) does the same. The old `/dashboard` addresses redirect, and Projects, Runs and
+ * Spend open from the rail.
  */
 
 const appBase = "http://app.localhost"
@@ -56,43 +57,66 @@ async function signUpOperator(request: APIRequestContext, email: string): Promis
   expect(promoted.ok(), await promoted.text()).toBe(true)
 }
 
-/** Adds a finished run of the `seed` project to the mirror, as a mirror pass would. */
-async function addSeedRun(request: APIRequestContext): Promise<void> {
+/**
+ * Adds a lead run of the `seed` project to the mirror, as a mirror pass would: finished by default,
+ * still going with an `activity`, and with `blocked` its issue waits for the owner. Answers its id.
+ */
+async function addSeedRun(
+  request: APIRequestContext,
+  data: Record<string, unknown> = {},
+): Promise<string> {
   const added = await request.post(`${appBase}/api/test/engine-run`, {
-    data: { name: `e2e-${uuidV7().slice(-8)}` },
+    data: { name: `e2e-${uuidV7().slice(-8)}`, ...data },
   })
   expect(added.ok(), await added.text()).toBe(true)
+  return ((await added.json()) as { id: string }).id
 }
 
+/** An issue number no other test of this run has used. */
+let issueNumber = 1_000_000 + Math.floor(Math.random() * 8_000_000)
+const nextIssue = () => `spy4x/seed#${issueNumber++}`
+
 test.describe("the operator's Now", () => {
-  test("an operator lands on it, it passes axe-core at 390 and 1440 px, and a new run arrives live", async ({ page, request }) => {
-    // Two widths through axe-core on the dev server, then a live update, outgrow the default 30 s.
-    test.setTimeout(90_000)
+  test("an operator lands on it, its first line counts what needs them, it passes axe-core in light and dark at 390 and 1440 px, and a new run arrives live", async ({ page, request }) => {
+    // Four views through axe-core on the dev server, then a live update, outgrow the default 30 s.
+    test.setTimeout(150_000)
     const email = `e2e-dashboard-${uuidV7().slice(-8)}@example.com`
+    const tag = uuidV7().slice(-8)
     try {
       await signUpOperator(request, email)
-      // A finished run, so "Run outcomes" has a row when axe-core reads the page.
-      await addSeedRun(request)
+      // A run going and an issue waiting, so both lists have rows when axe-core reads the page.
+      await addSeedRun(request, { activity: `e2e`, issue: nextIssue(), title: `Going ${tag}` })
+      await addSeedRun(request, { issue: nextIssue(), title: `Waiting ${tag}`, blocked: true })
       await signIn(page, email, password)
       await expect(page).toHaveURL(`/`)
-      const title = page.locator("[data-e2e=engine-overview-title]")
-      await expect(title).toHaveText("Now")
+      await expect(page.locator("[data-e2e=now-title]")).toHaveText("Now")
       await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
-      const today = page.locator("[data-e2e=engine-today-usd]")
-      await expect(today).toBeVisible()
-      const outcomes = page.locator("[data-e2e=engine-outcomes]")
-      await expect(outcomes.getByRole("rowheader", { name: "Done" })).toBeVisible()
-      await expect(outcomes.getByRole("table", { name: "How the runs of the last 7 days ended" }))
-        .toBeVisible()
+      const running = page.locator("[data-e2e=now-running-row]")
+      const needs = page.locator("[data-e2e=now-needs-row]")
+      await expect(running.filter({ hasText: `Going ${tag}` })).toBeVisible()
+      await expect(needs.filter({ hasText: `Waiting ${tag}` })).toContainText(`Blocked`)
+
+      // One count on the first line, the section's title and the rail's badge.
+      const heading = page.locator("[data-e2e=now-needs-you]").getByRole("heading").first()
+      await expect(heading).toHaveText(/^Needs you · \d+$/)
+      const count = Number((await heading.textContent())!.split(` · `)[1])
+      await expect(page.locator("[data-e2e=now-first-line]"))
+        .toHaveText(new RegExp(`^${count} things? needs? you`))
+      await expect(page.locator(`[data-e2e="rail-shell-rail"] a[href="/"]`)).toContainText(
+        String(count),
+      )
+      await expect(page.locator("[data-e2e=now-today]")).toContainText(`Spent today`)
 
       // Tall enough that no row sits under the phone's fixed tab bar (axe-core's target-size).
-      for (const width of [390, 1440]) {
-        await page.setViewportSize({ width, height: 2400 })
-        await gotoApp(page, `/`, today)
-        await expect(outcomes.getByRole("rowheader", { name: "Done" })).toBeVisible()
-        expect(await violationsInMain(page), `Now at ${width} px`).toEqual([])
-        expect(await overflow(page), `Now scrolls sideways at ${width} px`)
-          .toBeLessThanOrEqual(0)
+      for (const scheme of [`light`, `dark`] as const) {
+        await page.emulateMedia({ colorScheme: scheme })
+        for (const width of [390, 1440]) {
+          await page.setViewportSize({ width, height: 2400 })
+          await gotoApp(page, `/`, running.first())
+          const view = `Now at ${width} px, ${scheme}`
+          expect(await violationsInMain(page), view).toEqual([])
+          expect(await overflow(page), `${view} scrolls sideways`).toBeLessThanOrEqual(0)
+        }
       }
       await expect(
         page.locator(`[data-e2e="rail-shell-rail"] a[href="/"]`),
@@ -100,19 +124,82 @@ test.describe("the operator's Now", () => {
 
       // The page stays the same document: the new run comes over the socket, not by a reload.
       await page.evaluate(() => Object.assign(window, { stayedOpen: true }))
-      const before = await today.textContent()
-      const runs = page.locator("[data-e2e=engine-run]")
-      const rowsBefore = await runs.count()
-      await addSeedRun(request)
-      await expect(today).not.toHaveText(before ?? ``)
-      await expect(runs).toHaveCount(Math.min(rowsBefore + 1, 20))
+      await addSeedRun(request, { activity: `e2e`, issue: nextIssue(), title: `Later ${tag}` })
+      await expect(running.filter({ hasText: `Later ${tag}` })).toBeVisible()
       expect(await page.evaluate(() => (window as { stayedOpen?: boolean }).stayedOpen)).toBe(true)
     } finally {
       await cleanup(request, email)
     }
   })
 
-  test("a project's page opens from Now, passes axe-core at 390 and 1440 px, and a new run arrives live", async ({ page, request }) => {
+  test("36 things that need the owner fit one 1440 px screen, Show more reveals the rest, and j, k, Enter and o walk the rows", async ({ page, request }) => {
+    test.setTimeout(120_000)
+    const email = `e2e-now-keys-${uuidV7().slice(-8)}@example.com`
+    const tag = uuidV7().slice(-8)
+    try {
+      await signUpOperator(request, email)
+      await addSeedRun(request, { activity: `e2e`, issue: nextIssue(), title: `Going ${tag}` })
+      for (let i = 0; i < 36; i++) {
+        await addSeedRun(request, {
+          issue: nextIssue(),
+          title: `Waiting ${tag} ${i}`,
+          blocked: true,
+        })
+      }
+      // The run page's GitHub links open on a stub, so the test never leaves this machine.
+      await page.context().route(
+        `https://github.com/**`,
+        (route) => route.fulfill({ contentType: `text/plain`, body: `GitHub` }),
+      )
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await signIn(page, email, password)
+      const needs = page.locator("[data-e2e=now-needs-row]")
+      await gotoApp(page, `/`, needs.first())
+      await expect(needs).toHaveCount(10)
+      // Other tests on this stack leave runs going; the page must fit with this test's one run, so
+      // the rows beyond the first, and any alarm from another test's failed run, do not count.
+      const extra = await page.evaluate(() => {
+        const alarms = document.querySelector(`[data-e2e=now-alarms]`)
+        const gap = alarms ? parseFloat(getComputedStyle(alarms.parentElement!).rowGap) || 0 : 0
+        return [
+          ...[...document.querySelectorAll(`[data-e2e=now-running-row]`)].slice(1),
+          ...(alarms ? [alarms] : []),
+        ].reduce((sum, element) => sum + element.getBoundingClientRect().height, gap)
+      })
+      expect(
+        await page.evaluate(() => document.documentElement.scrollHeight - innerHeight) - extra,
+        `Now with 36 things that need the owner and one run going scrolls at 1440 × 900`,
+      ).toBeLessThanOrEqual(0)
+
+      const more = page.locator("[data-e2e=now-show-more]")
+      await expect(more).toHaveText(/^Show \d+ more$/)
+      await more.click()
+      await expect(more).toHaveCount(0)
+      expect(await needs.count()).toBeGreaterThanOrEqual(36)
+      await expect(page.locator(`[data-e2e=now-needs-row]:nth-child(11) a`)).toBeFocused()
+
+      // j and k move one highlight over both lists; Enter opens the run's page.
+      const rows = page.locator("[data-e2e=now-running-row], [data-e2e=now-needs-row]")
+      const current = page.locator(`[aria-current="true"]`)
+      await page.locator("body").click({ position: { x: 1, y: 1 } })
+      await page.keyboard.press(`j`)
+      await page.keyboard.press(`j`)
+      await page.keyboard.press(`k`)
+      await expect(rows.first()).toHaveAttribute(`aria-current`, `true`)
+      await expect(current).toHaveCount(1)
+      const github = page.context().waitForEvent(`page`)
+      await page.keyboard.press(`o`)
+      const tab = await github
+      expect(tab.url()).toMatch(/^https:\/\/github\.com\//)
+      await tab.close()
+      await page.keyboard.press(`Enter`)
+      await expect(page).toHaveURL(/\/runs\/[0-9a-f-]{36}$/)
+    } finally {
+      await cleanup(request, email)
+    }
+  })
+
+  test("a project's page passes axe-core at 390 and 1440 px, and a new run arrives live", async ({ page, request }) => {
     test.setTimeout(90_000)
     const email = `e2e-project-${uuidV7().slice(-8)}@example.com`
     try {
@@ -123,12 +210,10 @@ test.describe("the operator's Now", () => {
       await expect(page).toHaveURL(`/`)
       await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
 
-      await page.locator("[data-e2e=engine-projects]").getByRole("link", { name: "seed" }).click()
-      await expect(page).toHaveURL(`/projects/seed`)
       const title = page.locator("[data-e2e=engine-overview-title]")
-      await expect(title).toHaveText("seed")
       const kpis = page.locator("[data-e2e=engine-kpis]")
-      await expect(kpis).toBeVisible()
+      await gotoApp(page, `/projects/seed`, kpis)
+      await expect(title).toHaveText("seed")
       await expect(page.locator("[data-e2e=engine-today]")).toHaveCount(0)
       await expect(page.locator("[data-e2e=engine-outcomes]")).toHaveCount(0)
 
@@ -148,8 +233,6 @@ test.describe("the operator's Now", () => {
       await expect(runs).toHaveCount(Math.min(rowsBefore + 1, 20))
       expect(await page.evaluate(() => (window as { stayedOpen?: boolean }).stayedOpen)).toBe(true)
 
-      await page.locator("[data-e2e=page-back]").click()
-      await expect(page).toHaveURL(`/`)
       await gotoApp(page, `/projects/no-such-project`, title)
       await expect(title).toHaveText("Project not found")
       await expect(page.getByText(`No project is called "no-such-project".`)).toBeVisible()
@@ -165,15 +248,16 @@ test.describe("the operator's Now", () => {
       await signUpOperator(request, email)
       await addSeedRun(request)
       await signIn(page, email, password)
-      const title = page.locator("[data-e2e=engine-overview-title]")
-      await gotoApp(page, `/dashboard`, title)
+      await gotoApp(page, `/dashboard`, page.locator("[data-e2e=now-title]"))
       await expect(page).toHaveURL(`/`)
+      const title = page.locator("[data-e2e=engine-overview-title]")
       await gotoApp(page, `/dashboard/projects/seed`, title)
       await expect(page).toHaveURL(`/projects/seed`)
       await expect(title).toHaveText("seed")
 
       const rail = page.locator(`[data-e2e="rail-shell-rail"] a[data-e2e="rail-shell-entry"]`)
-      await expect(rail).toHaveText(["Now", "Projects", "Runs", "Spend"])
+      // Now carries the count of what needs the owner after its name.
+      await expect(rail).toHaveText([/^Now\d*$/, "Projects", "Runs", "Spend"])
       const heading = page.locator("[data-e2e=page-title]")
       for (
         const [name, path] of [["Projects", `/projects`], ["Runs", `/runs`], ["Spend", `/spend`]]

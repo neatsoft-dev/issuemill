@@ -1,11 +1,7 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
-import type { EngineOverview } from "@domain/engine"
-import {
-  createEngineOverviewStore,
-  type EngineOverviewRead,
-  needsYouCount,
-} from "./engine-overview.ts"
+import { type EngineOverview, needsYouCount } from "@domain/engine"
+import { createEngineOverviewStore, type EngineOverviewRead } from "./engine-overview.ts"
 
 const OVERVIEW = { now: `2026-11-12T10:00:00.000Z`, empty: true } as EngineOverview
 

@@ -23,6 +23,10 @@ export interface EngineOverview {
   daily: EngineDaily
   /** The last {@link RUNS_SHOWN} lead runs, newest first. */
   runs: EngineRun[]
+  /** Every run with status `running`, newest first, each with its newest progress note. */
+  running: RunningRun[]
+  /** True when some project's lead limit is above 0, so the lead may start runs. */
+  anyLeadLimit: boolean
   waiting: EngineWaiting
   queue: EngineQueue
   /** The cards across projects; `null` on a project's page, which never shows them. */
@@ -140,6 +144,29 @@ export interface EngineRun extends BannerRun {
   ciWaitSec: number | null
 }
 
+/** How many characters of a running run's newest progress note Now shows. */
+export const MAX_NOW_NOTE = 200
+
+/**
+ * A progress note as Now's "Now:" line shows it: its whitespace, line breaks included, collapsed to
+ * single spaces, then cut to {@link MAX_NOW_NOTE} characters with an ellipsis. An empty note is
+ * `null`, as is none.
+ */
+export function nowNote(detail: string | null): string | null {
+  const line = (detail ?? ``).replace(/\s+/g, ` `).trim()
+  if (line === ``) return null
+  return line.length > MAX_NOW_NOTE ? `${line.slice(0, MAX_NOW_NOTE - 1)}…` : line
+}
+
+/** A run going now, as Now lists it. */
+export interface RunningRun extends EngineRun {
+  /**
+   * Its newest progress note on one line, cut to {@link MAX_NOW_NOTE} characters; `null` while it
+   * has none.
+   */
+  note: string | null
+}
+
 /** The queue card: how many items have each status, and the open ones in the old order. */
 export interface EngineQueue {
   counts: Record<string, number>
@@ -182,6 +209,8 @@ export interface WaitingRow {
   since: string
   /** True for an open ask, false for a blocked queue item. */
   ask: boolean
+  /** When the first ask push for its run went out at or after `since`; `null` when none did. */
+  pushedAt: string | null
 }
 
 /** One repository the engine could not read on its last try. */

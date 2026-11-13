@@ -31,14 +31,38 @@ export interface BlockedRecord {
   updatedAt: Date
 }
 
+/** An ask push the old engine sent, as read from `engine_pushes`. */
+export interface PushRecord {
+  runId: string
+  at: Date
+}
+
+/**
+ * When the first push of `pushes` for `runId` went out at or after `since`, or `null`: a push
+ * before the row appeared was about an earlier ask of the same run.
+ */
+export function firstPushAt(
+  pushes: readonly PushRecord[],
+  runId: string | null,
+  since: Date,
+): string | null {
+  let first: Date | null = null
+  for (const push of pushes) {
+    if (push.runId !== runId || push.at < since) continue
+    if (first === null || push.at < first) first = push.at
+  }
+  return isoTime(first)
+}
+
 /**
  * Every open ask and every blocked queue item that no decision or action of its run covers,
  * oldest first; asks come before blocked items of the same moment. A decision whose options are
- * not valid is left out.
+ * not valid is left out. Each row carries its first ask push ({@link firstPushAt}).
  */
 export function waitingRows(
   asks: readonly AskRecord[],
   blocked: readonly BlockedRecord[],
+  pushes: readonly PushRecord[] = [],
 ): WaitingRow[] {
   const rows: WaitingRow[] = []
   const asked = new Set<string>()
@@ -55,6 +79,7 @@ export function waitingRows(
       reason: ask.kind === `decision` ? `` : ask.context,
       since: ask.createdAt.toISOString(),
       ask: true,
+      pushedAt: firstPushAt(pushes, ask.runId, ask.createdAt),
     })
   }
   for (const item of blocked) {
@@ -69,6 +94,7 @@ export function waitingRows(
       reason: item.reason ?? BLOCKED_REASON,
       since: item.updatedAt.toISOString(),
       ask: false,
+      pushedAt: firstPushAt(pushes, item.runId, item.updatedAt),
     })
   }
   return rows.sort((a, b) => Date.parse(a.since) - Date.parse(b.since))
@@ -103,6 +129,11 @@ export async function readWaiting(
   const checks = await sql<{ repo: string; checkedAt: Date; error: string | null }[]>`
     SELECT repo, checked_at AS "checkedAt", error FROM engine_waiting_checks ORDER BY repo`
     .then((rows) => rows.filter((row) => mine(row.repo.split(`/`)[1] ?? ``)))
+  const runIds = [...new Set([...asks, ...blocked].flatMap((row) => row.runId ? [row.runId] : []))]
+  // The old engine writes `ask` for a push that says a decision waits on the owner.
+  const pushes = runIds.length === 0 ? [] : await sql<PushRecord[]>`
+    SELECT run_id AS "runId", at FROM engine_pushes
+    WHERE kind = 'ask' AND run_id = ANY(${runIds}::uuid[])`
   const failures: WaitingFailure[] = checks.flatMap((row) =>
     row.error ? [{ repo: row.repo, at: row.checkedAt.toISOString(), error: row.error }] : []
   )
@@ -110,5 +141,5 @@ export async function readWaiting(
     (max, row) => max === null || row.checkedAt > max ? row.checkedAt : max,
     null,
   )
-  return { rows: waitingRows(asks, blocked), checkedAt: isoTime(newest), failures }
+  return { rows: waitingRows(asks, blocked, pushes), checkedAt: isoTime(newest), failures }
 }

@@ -51,6 +51,7 @@ const row = (over: Partial<WaitingRow> = {}): WaitingRow => ({
   reason: ``,
   since: ago(120),
   ask: true,
+  pushedAt: null,
   ...over,
 })
 
@@ -81,6 +82,8 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
     },
     daily: { days: [`2026-11-11`, `2026-11-12`], kinds: { headless: [10, 12.5] } },
     runs: [run()],
+    running: [],
+    anyLeadLimit: true,
     waiting: { rows: [], checkedAt: ago(3), failures: [] },
     queue: {
       counts: { done: 30, blocked: 1, queued: 5 },

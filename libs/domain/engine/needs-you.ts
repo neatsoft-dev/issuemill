@@ -1,4 +1,12 @@
-import type { BannerFacts, BannerRun } from "./overview.ts"
+import type { BannerFacts, BannerRun, EngineOverview } from "./overview.ts"
+
+/**
+ * How many things only the owner can move: the rows of Now's "Needs you". The rail's count and
+ * Now's first line both read it, so they never disagree. `0` before a read.
+ */
+export function needsYouCount(overview: EngineOverview | null): number {
+  return overview?.waiting.rows.length ?? 0
+}
 
 const DAY_MS = 24 * 60 * 60 * 1000
 

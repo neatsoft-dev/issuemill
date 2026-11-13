@@ -12,7 +12,7 @@ import { readKpis, readTodayUsd } from "./kpis.ts"
 import { readOutcomes } from "./outcomes.ts"
 import { readProjectNames } from "./projects.ts"
 import { readQueue } from "./queue.ts"
-import { readRuns } from "./runs.ts"
+import { readRunning, readRuns } from "./runs.ts"
 import { readSlowSteps } from "./slow-steps.ts"
 import { readSpend } from "./spend.ts"
 import { readTimeLost } from "./time-lost.ts"
@@ -60,8 +60,11 @@ async function readCards(
 ): Promise<EngineOverview> {
   const todayUsd = await readTodayUsd(db, now)
   const banner = await readBanner(db, now, todayUsd, project)
-  const [{ anyRun }] = await db<{ anyRun: boolean }[]>`
-    SELECT EXISTS (SELECT 1 FROM engine_runs) AS "anyRun"`
+  const [{ anyRun, anyLeadLimit }] = await db<{ anyRun: boolean; anyLeadLimit: boolean }[]>`
+    SELECT EXISTS (SELECT 1 FROM engine_runs) AS "anyRun",
+      EXISTS (SELECT 1 FROM engine_project_limits
+        WHERE max_leads > 0 AND ${project === null ? db`TRUE` : db`project = ${project}`}
+      ) AS "anyLeadLimit"`
   return {
     now: now.toISOString(),
     project,
@@ -72,6 +75,8 @@ async function readCards(
     kpis: await readKpis(db, now, project),
     daily: await readDaily(db, now, project, projects),
     runs: await readRuns(db, project),
+    running: await readRunning(db, project),
+    anyLeadLimit,
     waiting: await readWaiting(db, project),
     queue: await readQueue(db, project),
     acrossProjects: project === null ? await readAcrossProjects(db, now, projects) : null,

@@ -114,8 +114,3 @@ export const engineOverviewStore = createEngineOverviewStore()
  * {@link engineOverviewStore}, whose scope follows the open page.
  */
 export const needsYouStore = createEngineOverviewStore()
-
-/** How many things only the owner can move: the rows of Now's "Needs you". `0` before a read. */
-export function needsYouCount(overview: EngineOverview | null): number {
-  return overview?.waiting.rows.length ?? 0
-}

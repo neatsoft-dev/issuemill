@@ -146,7 +146,7 @@ export function queueStatus(status: string, reason: string | null): StatusLabel 
 const WAITING_BADGES: Record<string, KindLabel> = {
   decision: { text: `Decision`, color: `blue` },
   action: { text: `Action`, color: `blue` },
-  injection: { text: `Injection`, color: `red` },
+  injection: { text: `Injection attempt`, color: `red` },
   info: { text: `Info`, color: `gray` },
   manual: { text: `Manual step`, color: `blue` },
   question: { text: `Question`, color: `blue` },

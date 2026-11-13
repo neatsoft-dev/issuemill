@@ -10,6 +10,7 @@ import {
   issueUrl,
   lessonCategory,
   needsYou,
+  nowNote,
   OTHER,
   prLink,
   projectLabel,
@@ -260,5 +261,19 @@ describe(`across projects`, () => {
     expect(stepRun(`01900000-0000-7000-8000-000000000310`, null)).toBe(`run 000310`)
     expect(stepRun(`01900000-0000-7000-8000-000000000310`, `not an issue`)).toBe(`run 000310`)
     expect(stepRun(null, null)).toBe(`own session`)
+  })
+})
+
+describe(`nowNote`, () => {
+  it(`puts a note on one line and cuts it to 200 characters with an ellipsis`, () => {
+    expect(nowNote(`  running\n\ttests  now `)).toBe(`running tests now`)
+    const long = nowNote(`x`.repeat(250))
+    expect([long?.length, long?.endsWith(`…`)]).toEqual([200, true])
+    expect(nowNote(`y`.repeat(200))).toBe(`y`.repeat(200))
+  })
+
+  it(`is null for no note and for one with only whitespace`, () => {
+    expect(nowNote(null)).toBeNull()
+    expect(nowNote(` \n `)).toBeNull()
   })
 })

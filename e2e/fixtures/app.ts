@@ -137,7 +137,7 @@ export async function waitForLanding(page: Page): Promise<void> {
   await page.waitForFunction(() =>
     /^\/(notes|groups\/[0-9a-f-]{36}\/billing)$/.test(location.pathname) ||
     (location.pathname === `/` &&
-      document.querySelector(`[data-e2e=engine-overview-title]`) !== null)
+      document.querySelector(`[data-e2e=now-title]`) !== null)
   )
 }
 

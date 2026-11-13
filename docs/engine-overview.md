@@ -12,7 +12,7 @@ when a pass of either changes rows.
 | Where                              | What                                                                  |
 | ---------------------------------- | --------------------------------------------------------------------- |
 | SPA, `/`                           | Now, the live overview. An operator lands here after sign-in.         |
-| SPA, `/projects/:name`             | One project's live page. Now links each project's name here.          |
+| SPA, `/projects/:name`             | One project's live page, by address until Projects lists them.        |
 | SPA, `/dashboard…`                 | The old addresses, replaced by the matching new one.                  |
 | Rail, "Now"                        | The first entry, with the count of what needs the owner.              |
 | Admin app, `/engine`               | The same overview, read-only, read once when the page opens.          |
@@ -26,7 +26,48 @@ Seed's own `/overview` page is unchanged.
 
 ## What it shows
 
-The wording and the numbers match the old engine's dashboard.
+### Now
+
+Now answers one question: what runs now, and what needs the owner. Top to bottom
+(`libs/ui/now-screen.tsx`, its words in `libs/ui/now-text.ts`):
+
+1. **The first line**, always: "Nothing needs you. 2 runs working.", "Nothing needs you. Nothing
+   is running." or "3 things need you · 2 running". The count is `needsYouCount`
+   (`libs/domain/engine/needs-you.ts`), the same function as the rail's badge, so the two and the
+   list's length always agree.
+2. **Today**, muted: today's spend against the daily budget, a bar that warns from 90%, and merged
+   issues per $100 over 7 days.
+3. **Alarms**, each with one action: the spent budget (**Change budget**, to Spend), a run that
+   failed in the last 24 hours (**Open run**). A run that cost over $100, stalls of the headless
+   loop and an old transcript import are not alarms on Now.
+4. **Banners** over the lists, as warnings: the lead's pause with its reason (no button: there is
+   no API to resume the lead yet, so it is no red alarm), the newest GitHub check older than 15
+   minutes, and one per repository the last check could not read.
+5. **Running now**: every run with status `running`, each linking to its page with its project,
+   issue and title, a ticking time, its cost and "Now: <note>", the run's newest progress note cut
+   to 200 characters. A run with no note shows no Now line. With nothing running, the section says
+   the lead checks the queue every 30 minutes, or, when every project's lead limit is 0, says so
+   with **Open projects**.
+6. **Needs you**, hidden when empty: the open asks and blocked queue items, oldest first, one line
+   each with its kind, project, age and "Pushed 14:02", the time of the run's first `ask` push at or
+   after the row's start. The first 10 show; "Show N more" reveals the rest in place and moves
+   focus to the first new row.
+
+`j` and `k` move one highlight over the running and "Needs you" rows, Enter opens the row (its run's
+page, else its GitHub address) and `o` opens it on GitHub, only at `https://github.com/`. They match
+the physical key, so they work on any layout, and do nothing in a field, with a modifier, or with
+single-key shortcuts turned off.
+
+With no projects Now asks for one (**Add project**). While it loads it shows nothing for 300 ms,
+then skeletons. A failed first read shows an error with **Try again** per section; a failed later
+read keeps the last overview under one error. Offline, it keeps what was running at the last read,
+says so, and stops the clocks. While the live socket reconnects it says "Live updates paused.
+Reconnecting…", then "Live again." for a few seconds.
+
+### The admin overview
+
+The admin app's `/engine` and a project's page show cards whose wording and numbers match the old
+engine's dashboard:
 
 1. **Alarms**: the lead's pause, today's budget when spent, a run that failed or cost over $100
    in the last 24 hours, stalls of the headless loop in that time, and a transcript import whose newest session is older

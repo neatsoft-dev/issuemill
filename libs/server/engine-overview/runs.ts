@@ -1,5 +1,13 @@
 import type postgres from "postgres"
-import { type BannerRun, type EngineRun, projectOf, RUNS_SHOWN } from "@domain/engine"
+import {
+  type BannerRun,
+  type EngineRun,
+  MAX_NOW_NOTE,
+  nowNote,
+  projectOf,
+  type RunningRun,
+  RUNS_SHOWN,
+} from "@domain/engine"
 import { isoTime } from "./days.ts"
 
 interface RunRecord {
@@ -107,6 +115,30 @@ export async function readRuns(
     WHERE id = ANY(${rows.map((row) => row.id)}::text[])`
   const byId = new Map(stats.map((row) => [row.id, row]))
   return rows.map((row) => toEngineRun(row, byId.get(row.id)))
+}
+
+/**
+ * Every run going now, of `project` when given, newest first, each with its newest progress note
+ * ({@link nowNote}). The note's detail is cut in the query, so a huge note costs no memory.
+ */
+export async function readRunning(
+  sql: postgres.Sql,
+  project: string | null = null,
+): Promise<RunningRun[]> {
+  const rows = await sql<(RunRecord & { note: string | null })[]>`
+    SELECT r.id, r.name, r.mode, r.cwd, r.parent, p.issue AS "parentIssue", r.issue,
+      r.started_at AS "startedAt", r.ended_at AS "endedAt", r.status,
+      r.cost_micros AS "costMicros", q.title,
+      (SELECT left(e.detail, ${MAX_NOW_NOTE * 4}) FROM engine_events e
+        WHERE e.run_id = r.id AND e.kind = 'note'
+        ORDER BY e.at DESC, e.source_rowid DESC LIMIT 1) AS note
+    FROM engine_runs r LEFT JOIN engine_queue q ON q.issue = r.issue
+      LEFT JOIN engine_runs p ON p.id = r.parent
+    WHERE r.status = 'running'
+    ORDER BY r.started_at DESC, r.id DESC`
+  return rows
+    .filter((row) => project === null || projectOf(row.issue, row.cwd) === project)
+    .map((row) => ({ ...toEngineRun(row, undefined), note: nowNote(row.note) }))
 }
 
 /** The runs that started in the last 24 hours, of `project` when given, for the banner. */
