@@ -28,7 +28,10 @@ const NOW = new Date(`2026-11-11T22:00:00.000Z`)
 const ENGINE_MIGRATIONS = [
   `2026_12_16_0004_engine_tables.sql`,
   `2026_12_16_0005_engine_transcripts.sql`,
+  `2026_12_16_0006_engine_runs.sql`,
+  `2026_12_16_0009_engine_pushes.sql`,
   `2026_12_16_0014_projects_added.sql`,
+  `2026_12_16_0016_stop_now_request.sql`,
 ]
 
 /**
@@ -108,6 +111,9 @@ Deno.test(`a running run, read through the API's camelCase client, gives the old
         minutes: 12.5,
       }],
       links: [{ kind: `blocked_by`, issue: `spy4x/ringmaster#50`, open: null }],
+      // A run of the old instance never offers Stop: no stop reaches it.
+      stop: null,
+      stoppable: false,
     })
   })
 })

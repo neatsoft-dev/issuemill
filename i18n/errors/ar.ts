@@ -214,6 +214,7 @@ export default {
   "Reason.REQUEST_ORIGIN_INVALID":
     "لم نتمكن من التحقق من مصدر هذا الطلب. أعد تحميل الصفحة وحاول مرة أخرى.",
   "Reason.ROLE_INSUFFICIENT": "دورك في هذه المجموعة لا يسمح بذلك.",
+  "Reason.RUN_ENDED": "كان هذا التشغيل قد انتهى بالفعل، ولم يُوقَف شيء.",
   "Reason.SAME_GROUP": "هذا موجود في تلك المجموعة بالفعل.",
   "Reason.SEARCH_RATE_LIMITED": "عمليات بحث كثيرة. انتظر دقيقة وحاول مرة أخرى.",
   "Reason.SEAT_PRICE_NOT_ACCEPTED": "أكّد أن كل عضو جديد يزيد فاتورة المجموعة.",
@@ -223,6 +224,7 @@ export default {
   "Reason.SLUG_TAKEN": "هذا العنوان مستخدم. اختر عنوانًا مختلفًا.",
   "Reason.SLUG_UNCHANGED": "هذا هو العنوان الحالي بالفعل.",
   "Reason.SOURCE_NOT_FOUND": "هذا المصدر لم يعد موجودًا.",
+  "Reason.STOP_INVALID": "تعذّرت قراءة طلب الإيقاف. اختر بين الإنهاء ثم الإيقاف أو الإيقاف الآن.",
   "Reason.SUBSCRIPTION_RENEWS": "ألغِ اشتراك المجموعة قبل نقلها.",
   "Reason.TAG_LIMIT_REACHED": "لا يمكن إضافة المزيد من الوسوم إلى هذه المجموعة. احذف وسمًا أولًا.",
   "Reason.TAG_NAME_TAKEN": "يوجد وسم بهذا الاسم بالفعل.",

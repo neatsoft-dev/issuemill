@@ -12,6 +12,7 @@ import {
   start,
   type StartInput,
   stop,
+  stopCheck,
   supervise,
   wait,
   watchOnce,
@@ -23,7 +24,10 @@ import {
   RunEventKind,
   runFiles,
   RunStatus,
+  STOP_POLL_MS,
 } from "@server/engine-runs/run.ts"
+import { wrapUpText } from "@server/engine-runs/claude-args.ts"
+import { recordStop } from "@server/engine-runs/stop-request.ts"
 import { getRun, ingestState, runEvents, saveIngest } from "@server/engine-runs/store.ts"
 import { type FakeFiles, fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { type FakeRunner, fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
@@ -36,7 +40,12 @@ import { applyMigrations } from "./migrations.ts"
  * `DB_NAME` (recipe in docs/handoff.md); it fails when they are missing rather than skipping.
  */
 
-const RUNS_MIGRATION = `2026_12_16_0006_engine_runs.sql`
+/** The runs tables and the later changes to their event kinds. */
+const RUNS_MIGRATIONS = [
+  `2026_12_16_0006_engine_runs.sql`,
+  `2026_12_16_0009_engine_pushes.sql`,
+  `2026_12_16_0016_stop_now_request.sql`,
+]
 const RUNS_DIR = `/state/runs`
 const T0 = new Date(`2026-11-12T10:00:00.000Z`)
 
@@ -65,7 +74,7 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
   })
   try {
     await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql, [RUNS_MIGRATION])
+    await applyMigrations(sql, RUNS_MIGRATIONS)
     await body(sql)
   } finally {
     await sql.end({ timeout: 5 })
@@ -222,6 +231,12 @@ Deno.test(`a graceful stop writes the wrap-up flag and its event once`, async ()
     await w.files.remove(flag)
     await stop(w.deps, id, false)
     expect(w.files.text(flag)).toBeUndefined()
+    // A graceful stop after a stop now asked from the API is covered by it and writes nothing.
+    const other = await started(w)
+    await recordStop(sql, other, true, `api stop now by user 7`, w.deps.now())
+    await stop(w.deps, other, false)
+    expect(w.files.text(runFiles(RUNS_DIR, other).stopFlag)).toBeUndefined()
+    expect(await kinds(sql, other)).toEqual([RunEventKind.Start, RunEventKind.StopNowRequest])
     expect(await kinds(sql, id)).toEqual([RunEventKind.Start, RunEventKind.StopRequest])
     expect(w.runner.stopped).toEqual([])
   })
@@ -245,6 +260,85 @@ Deno.test(`the supervisor stops a run at once when its graceful stop is overdue`
       RunEventKind.StopRequest,
       RunEventKind.Stop,
     ])
+  })
+})
+
+Deno.test(`the stop check stops the unit at once for a stop now asked from the API, once`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const flag = { written: false }
+    await stopCheck(w.deps, id, flag)
+    expect(w.runner.stopped).toEqual([])
+    await recordStop(sql, id, true, `api stop now by user 7`, w.deps.now())
+    await stopCheck(w.deps, id, flag)
+    await stopCheck(w.deps, id, flag)
+    expect(w.runner.stopped).toEqual([{ id, wait: false }])
+    const events = await runEvents(sql, id)
+    expect(events.map((event) => event.kind)).toEqual([
+      RunEventKind.Start,
+      RunEventKind.StopNowRequest,
+      RunEventKind.Stop,
+    ])
+    expect(events.at(-1)?.detail).toBe(`stop now asked (api stop now by user 7)`)
+    expect(w.files.text(runFiles(RUNS_DIR, id).stopFlag)).toBeUndefined()
+  })
+})
+
+Deno.test(`the stop check writes the wrap-up flag of a graceful stop asked from the API, once`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const asked = new Date(w.clock.at)
+    await recordStop(sql, id, false, `api graceful stop by user 7`, asked)
+    w.clock.at += 5000
+    const flag = { written: false }
+    await stopCheck(w.deps, id, flag)
+    const path = runFiles(RUNS_DIR, id).stopFlag
+    expect(w.files.text(path)).toBe(wrapUpText(asked))
+    expect(w.files.modes.get(path)).toBe(0o600)
+    await w.files.remove(path)
+    await stopCheck(w.deps, id, flag)
+    expect(w.files.text(path)).toBeUndefined()
+    expect(w.runner.stopped).toEqual([])
+    expect(await kinds(sql, id)).toEqual([RunEventKind.Start, RunEventKind.StopRequest])
+  })
+})
+
+Deno.test(`the supervisor runs the stop check every few seconds while claude runs`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    await recordStop(sql, id, true, `api stop now by user 7`, w.deps.now())
+    // The fake claude runs until the runner stops its unit, or 10 s pass and the test fails.
+    let release = () => {}
+    const stopped = new Promise<void>((resolve) => release = resolve)
+    const guard = setTimeout(release, 10_000)
+    const stop = w.runner.stop
+    w.runner.stop = (unit, options) => {
+      release()
+      return stop(unit, options)
+    }
+    w.deps.exec = async () => {
+      await stopped
+      return { success: false, code: 143, stdout: ``, stderr: `` } as RunCommandResult
+    }
+    const waits: number[] = []
+    const sleep = w.deps.sleep
+    w.deps.sleep = (ms, signal) => {
+      waits.push(ms)
+      // Each loop's first wait passes; later ones wait for the end, as the world's sleep does.
+      return waits.filter((wait) => wait === ms).length === 1
+        ? Promise.resolve()
+        : sleep(ms, signal)
+    }
+    try {
+      await supervise(w.deps, id)
+    } finally {
+      clearTimeout(guard)
+    }
+    expect(waits).toContain(STOP_POLL_MS)
+    expect(w.runner.stopped).toEqual([{ id, wait: false }])
   })
 })
 

@@ -54,6 +54,8 @@ function page(over: Partial<EngineRunPage> = {}): EngineRunPage {
     events: [],
     lessons: [],
     links: [],
+    stop: null,
+    stoppable: false,
     ...over,
   }
 }

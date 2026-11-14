@@ -38,8 +38,10 @@ import {
   PROJECT_NAME_INVALID,
   PROJECT_NO_CHECKOUT,
   PROJECT_NOT_FOUND,
+  RUN_ENDED,
   RUN_NOT_FOUND,
   runId,
+  STOP_INVALID,
 } from "./engine.ts"
 import { apiError } from "../_testing/api-error.ts"
 
@@ -90,6 +92,7 @@ function buildApp(
   const adds: [string, { userId: number; requestId: string | null }][] = []
   const answers: [AnswerInput, { userId: number; requestId: string | null }][] = []
   const undos: [string, { userId: number; requestId: string | null }][] = []
+  const stops: [string, boolean, { userId: number; requestId: string | null }, Date][] = []
   const route = createEngineRoute({
     auth: testSessionGuards(),
     limit,
@@ -115,6 +118,13 @@ function buildApp(
       return Promise.resolve(
         id === GONE ? `not_found` : id === UNDONE ? `undone_already` : `undone`,
       )
+    },
+    stopRun: (id, now, actor, at) => {
+      stops.push([id, now, actor, at])
+      if (failing) return Promise.reject(new Error(`relation does not exist`))
+      if (id === ENDED_RUN) return Promise.resolve({ outcome: `ended` })
+      if (id !== RUN_ID) return Promise.resolve({ outcome: `not_found` })
+      return Promise.resolve({ outcome: `asked`, stop: now ? STOP_NOW : GRACEFUL })
     },
     overview: (now) => {
       calls.push(now)
@@ -152,6 +162,7 @@ function buildApp(
     adds,
     answers,
     undos,
+    stops,
   }
 }
 
@@ -688,6 +699,102 @@ describe(`answer routes`, () => {
       .toBe(401)
     expect((await undo(signedOut.app, ASK, sameOriginWithoutCookieHeaders)).status).toBe(401)
     expect([signedOut.answers, signedOut.undos]).toEqual([[], []])
+  })
+})
+
+const ENDED_RUN = `01a1cc62-8ac8-75b4-ba95-0229c4530c01`
+const GRACEFUL = { askedAt: NOW.toISOString(), deadline: `2026-11-12T10:10:00.000Z`, now: false }
+const STOP_NOW = { askedAt: NOW.toISOString(), deadline: null, now: true }
+
+const postStop = (
+  app: ReturnType<typeof buildApp>[`app`],
+  id: string,
+  body: string,
+  headers: Readonly<Record<string, string>> = sameOriginHeaders,
+) => app.request(`${API_URL}/engine/runs/${id}/stop`, { method: `POST`, headers, body })
+
+describe(`stop routes`, () => {
+  it(`asks a graceful stop for the operator and answers 202 with its deadline`, async () => {
+    const { app, stops, limited } = buildApp(operator)
+    const response = await postStop(app, RUN_ID, JSON.stringify({ now: false }))
+
+    expect(response.status).toBe(202)
+    expect(await response.json()).toEqual({ id: RUN_ID, stop: GRACEFUL })
+    expect(stops).toEqual([[RUN_ID, false, { userId: 7, requestId: `req-test-1` }, NOW]])
+    expect(limited).toEqual([`/api/engine/runs/${RUN_ID}/stop`])
+  })
+
+  it(`asks a stop now and answers 202 without a deadline`, async () => {
+    const { app, stops } = buildApp(operator)
+    const response = await postStop(app, RUN_ID, JSON.stringify({ now: true }))
+
+    expect(response.status).toBe(202)
+    expect(await response.json()).toEqual({ id: RUN_ID, stop: STOP_NOW })
+    expect(stops.map(([id, now]) => [id, now])).toEqual([[RUN_ID, true]])
+  })
+
+  it(`answers 404 RUN_NOT_FOUND to an unknown run, and to no UUID without asking`, async () => {
+    const { app, stops } = buildApp(operator)
+    const unknown = `01a1cc62-8ac8-75b4-ba95-0229c4530c02`
+    for (const id of [unknown, `42`, `%27%3B%20DROP%20TABLE%20runs`]) {
+      const response = await postStop(app, id, JSON.stringify({ now: true }))
+      expect(response.status, id).toBe(404)
+      expect((await apiError(response)).message).toBe(RUN_NOT_FOUND)
+    }
+    expect(stops.map(([id]) => id)).toEqual([unknown])
+  })
+
+  it(`answers 409 RUN_ENDED to a run that is not running`, async () => {
+    const { app } = buildApp(operator)
+    const response = await postStop(app, ENDED_RUN, JSON.stringify({ now: false }))
+    expect(response.status).toBe(409)
+    expect(await apiError(response)).toMatchObject({ reason: `RUN_ENDED`, message: RUN_ENDED })
+  })
+
+  it(`answers 400 STOP_INVALID for any body that is no stop, asking nothing`, async () => {
+    const { app, stops } = buildApp(operator)
+    const bodies = [
+      `not json`,
+      `null`,
+      `{}`,
+      `[]`,
+      JSON.stringify({ now: `true` }),
+      JSON.stringify({ now: 1 }),
+      JSON.stringify({ now: true, extra: 1 }),
+      // A valid stop padded with whitespace past the API's 64 KiB cap on a JSON body.
+      `${` `.repeat(MAX_JSON_BODY_BYTES)}${JSON.stringify({ now: true })}`,
+    ]
+    for (const body of bodies) {
+      const response = await postStop(app, RUN_ID, body)
+      expect(response.status, body.slice(0, 40)).toBe(400)
+      expect(await apiError(response)).toMatchObject({
+        reason: `STOP_INVALID`,
+        message: STOP_INVALID,
+      })
+    }
+    expect(stops).toEqual([])
+  })
+
+  it(`answers 500 when the store fails`, async () => {
+    const { app } = buildApp(operator, true)
+    expect((await postStop(app, RUN_ID, JSON.stringify({ now: true }))).status).toBe(500)
+  })
+
+  it(`answers 404 to a viewer's stop, asking nothing`, async () => {
+    const { app, stops } = buildApp(buildAuthData({ user: { id: 7, role: UserRole.VIEWER } }))
+    expect((await postStop(app, RUN_ID, JSON.stringify({ now: true }))).status).toBe(404)
+    expect(stops).toEqual([])
+  })
+
+  it(`refuses a cross-site or signed-out stop, asking nothing`, async () => {
+    const crossSite = buildApp(operator)
+    const body = JSON.stringify({ now: true })
+    expect((await postStop(crossSite.app, RUN_ID, body, crossSiteHeaders)).status).toBe(403)
+    expect(crossSite.stops).toEqual([])
+    const signedOut = buildApp(null)
+    expect((await postStop(signedOut.app, RUN_ID, body, sameOriginWithoutCookieHeaders)).status)
+      .toBe(401)
+    expect(signedOut.stops).toEqual([])
   })
 })
 

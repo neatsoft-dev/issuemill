@@ -194,6 +194,7 @@ export default {
   "Reason.REQUEST_ORIGIN_INVALID":
     "Não conseguimos confirmar de onde veio esta solicitação. Recarregue a página e tente de novo.",
   "Reason.ROLE_INSUFFICIENT": "Sua função neste grupo não permite isto.",
+  "Reason.RUN_ENDED": "Esta execução já tinha terminado. Nada foi interrompido.",
   "Reason.SAME_GROUP": "Isto já está nesse grupo.",
   "Reason.SEARCH_RATE_LIMITED": "Muitas buscas. Espere um minuto e tente de novo.",
   "Reason.SEAT_PRICE_NOT_ACCEPTED": "Confirme que cada novo membro aumenta a conta do grupo.",
@@ -205,6 +206,8 @@ export default {
   "Reason.SLUG_TAKEN": "Este endereço já está em uso. Escolha outro.",
   "Reason.SLUG_UNCHANGED": "Esse já é o endereço.",
   "Reason.SOURCE_NOT_FOUND": "Esta origem não existe mais.",
+  "Reason.STOP_INVALID":
+    "Não foi possível ler este pedido de parada. Escolha entre concluir e parar ou parar agora.",
   "Reason.SUBSCRIPTION_RENEWS": "Cancele a assinatura do grupo antes de transferi-lo.",
   "Reason.TAG_LIMIT_REACHED": "Este grupo não pode ter mais etiquetas. Exclua uma antes.",
   "Reason.TAG_NAME_TAKEN": "Já existe uma etiqueta com este nome.",

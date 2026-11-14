@@ -204,6 +204,7 @@ export default {
   "Reason.REQUEST_ORIGIN_INVALID":
     "Impossible de vérifier l’origine de cette requête. Rechargez la page et réessayez.",
   "Reason.ROLE_INSUFFICIENT": "Votre rôle dans ce groupe ne le permet pas.",
+  "Reason.RUN_ENDED": "Cette exécution était déjà terminée. Rien n’a été arrêté.",
   "Reason.SAME_GROUP": "C’est déjà dans ce groupe.",
   "Reason.SEARCH_RATE_LIMITED": "Trop de recherches. Patientez une minute et réessayez.",
   "Reason.SEAT_PRICE_NOT_ACCEPTED":
@@ -216,6 +217,8 @@ export default {
   "Reason.SLUG_TAKEN": "Cette adresse est déjà prise. Choisissez-en une autre.",
   "Reason.SLUG_UNCHANGED": "C’est déjà l’adresse actuelle.",
   "Reason.SOURCE_NOT_FOUND": "Cette source n’existe plus.",
+  "Reason.STOP_INVALID":
+    "Impossible de lire cette demande d’arrêt. Choisissez « terminer puis arrêter » ou « arrêter maintenant ».",
   "Reason.SUBSCRIPTION_RENEWS": "Résiliez l’abonnement du groupe avant de le transférer.",
   "Reason.TAG_LIMIT_REACHED":
     "Ce groupe a atteint le nombre maximal d’étiquettes. Supprimez-en une d’abord.",

@@ -13,6 +13,8 @@ import {
   ProjectName,
   projectRepo,
   RepositoryName,
+  type RunStop,
+  StopRunBody,
   type WaitingAnswer,
 } from "@domain/engine"
 import { canOpenAdmin } from "@domain/identity"
@@ -62,6 +64,12 @@ export const PROJECT_NOT_FOUND = `Project not found`
 /** The answer to a run id that is no UUID, or that names no run. */
 export const RUN_NOT_FOUND = `No such run`
 
+/** The answer to a stop whose body is not `{ "now": true }` or `{ "now": false }`. */
+export const STOP_INVALID = `This stop can't be read. Choose to wrap up and stop, or to stop now.`
+
+/** The answer to a stop of a run that is not running. */
+export const RUN_ENDED = `This run had already ended. Nothing was stopped.`
+
 const RunId = type(`string.uuid`)
 
 /** A run's id from the address: a UUID of any version, as the old engine's are; else `null`. */
@@ -107,6 +115,16 @@ export interface EngineRouteDependencies {
     id: string,
     actor: { userId: number; requestId: string | null },
   ): Promise<`undone` | `not_found` | `undone_already`>
+  /**
+   * Asks run `id` of the new engine to stop at `at`, gracefully or now, for the operator, with its
+   * audit row; `not_found` for an id its `runs` lack, `ended` for a run that is not running.
+   */
+  stopRun(
+    id: string,
+    now: boolean,
+    actor: { userId: number; requestId: string | null },
+    at: Date,
+  ): Promise<{ outcome: `asked`; stop: RunStop } | { outcome: `not_found` | `ended` }>
   now?: () => Date
 }
 
@@ -147,6 +165,13 @@ export interface EngineRouteDependencies {
  * - `DELETE /answers/:id` is Undo and answers 200 `{ id }`. Behind the same-origin guard. An id
  *   that is no UUID or names no answer is 404 `ANSWER_NOT_FOUND`; one undone already is 409
  *   `ANSWER_UNDONE`.
+ * - `POST /runs/:id/stop` with a {@link StopRunBody} (docs/engine-runs.md, "From the API") asks a
+ *   run of the new engine to wrap up and stop (`now: false`) or to stop now, and answers 202
+ *   `{ id, stop }`, the pending {@link RunStop}; the run's supervisor acts on it. Behind the
+ *   same-origin guard. Asking again what is pending answers the same stop and writes nothing. An id
+ *   that is no UUID, or no run of the new engine (the mirror's runs included), is 404
+ *   `RUN_NOT_FOUND`; a body that is no `StopRunBody` is 400 `STOP_INVALID`; a run that is not
+ *   running is 409 `RUN_ENDED`.
  *
  * Each refusal writes nothing.
  *
@@ -243,7 +268,27 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
       }
       return c.json({ id })
     })
+    .post(`/runs/:id/stop`, dependencies.mutationGuard, async (c) => {
+      const id = runId(c.req.param(`id`))
+      if (id === null) return runNotFound(c)
+      // A body that is not JSON, or larger than the API's cap, is no stop either.
+      const body = StopRunBody(await readApiJson(c).catch(() => null))
+      if (body instanceof type.errors) {
+        return errorResponse(c, `bad_request`, { message: STOP_INVALID, reason: `STOP_INVALID` })
+      }
+      const result = await dependencies.stopRun(id, body.now, actorOf(c), now())
+      switch (result.outcome) {
+        case `asked`:
+          return c.json({ id, stop: result.stop }, 202)
+        case `not_found`:
+          return runNotFound(c)
+        case `ended`:
+          return errorResponse(c, `conflict`, { message: RUN_ENDED, reason: `RUN_ENDED` })
+      }
+    })
 }
+
+const runNotFound = (c: Context) => errorResponse(c, `not_found`, { message: RUN_NOT_FOUND })
 
 const actorOf = (c: Context<APIContext>) => ({
   userId: c.get(`auth`)!.user.id,

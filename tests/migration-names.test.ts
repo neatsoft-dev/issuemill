@@ -131,6 +131,7 @@ const ON_MAIN: readonly string[] = [
   "2026_12_16_0013_engine_lessons.sql",
   "2026_12_16_0014_projects_added.sql",
   "2026_12_16_0015_ask_answers.sql",
+  "2026_12_16_0016_stop_now_request.sql",
 ]
 
 // `.no_transaction.sql` is the runner's ending for a statement that cannot run in a transaction.

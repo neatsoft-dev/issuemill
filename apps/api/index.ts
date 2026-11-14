@@ -31,6 +31,7 @@ import { readRunList } from "@server/engine-overview/runs.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
 import { addProject, checkProject } from "@server/engine-overview/add-project.ts"
 import { answerRow, undoAnswer } from "@server/engine-overview/answers.ts"
+import { askStop } from "@server/engine-runs/stop-request.ts"
 import { createMcpRoute } from "./routes/mcp.ts"
 import { engineReader } from "@server/engine-mirror/tools.ts"
 import { liveUserRole } from "@server/auth/admin-users.ts"
@@ -267,6 +268,7 @@ app.route(
     addProject: (name, actor) => addProject(sql, name, actor),
     answer: (input, actor) => answerRow(sql, input, actor),
     undoAnswer: (id, actor) => undoAnswer(sql, id, actor),
+    stopRun: (id, now, actor, at) => askStop(sql, id, now, actor, at),
   }),
 )
 // The read-only MCP server over the engine mirror, for an operator's token (docs/mcp.md).

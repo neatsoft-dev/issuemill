@@ -31,9 +31,11 @@ import {
   runFiles,
   RunStatus,
   STATUS_NAMES,
+  STOP_POLL_MS,
   unitName,
 } from "./run.ts"
 import type { Runner } from "./runner.ts"
+import { recordStop } from "./stop-request.ts"
 import {
   addEvent,
   closeRun,
@@ -172,9 +174,10 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
 const FEED = `umask 077; p=$1 e=$2 r=$3; shift 3; exec "$@" < "$p" >> "$e" 2>> "$r"`
 
 /**
- * The unit's main process: runs `claude` in an empty environment plus the kept variables, and
- * about once a minute reads its new events into the database and turns an overdue graceful stop
- * into an immediate one. Exits with `claude`'s code.
+ * The unit's main process: runs `claude` in an empty environment plus the kept variables, about
+ * once a minute reads its new events into the database and turns an overdue graceful stop into an
+ * immediate one, and every {@link STOP_POLL_MS} acts on a stop asked from the API
+ * ({@link stopCheck}). Exits with `claude`'s code.
  */
 export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> {
   const run = await getRun(deps.sql, id)
@@ -197,16 +200,21 @@ export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> 
     ...claudeArgs(run, paths.stopFlag),
   ])
   const done = new AbortController()
-  const watch = (async () => {
+  const every = async (ms: number, step: () => Promise<void>) => {
     while (!done.signal.aborted) {
-      await deps.sleep(INGEST_POLL_MS, done.signal)
+      await deps.sleep(ms, done.signal)
       if (done.signal.aborted) break
-      await watchOnce(deps, run).catch(() => {})
+      await step().catch(() => {})
     }
-  })()
+  }
+  const flag = { written: false }
+  const loops = Promise.all([
+    every(INGEST_POLL_MS, () => watchOnce(deps, run)),
+    every(STOP_POLL_MS, () => stopCheck(deps, id, flag)),
+  ])
   const outcome = await child
   done.abort()
-  await watch
+  await loops
   const code = outcome.code < 0 ? 1 : outcome.code
   return outcome.success
     ? ok({ id, code })
@@ -226,6 +234,35 @@ export async function watchOnce(deps: EngineDeps, run: Run): Promise<void> {
   if (!asked || await lastEvent(deps.sql, run.id, RunEventKind.Stop)) return
   if (deps.now().getTime() - asked.at.getTime() < GRACEFUL_STOP_SEC * 1000) return
   await stopNow(deps, run.id, `graceful stop deadline passed (${asked.detail})`, false)
+}
+
+/**
+ * One look for a stop asked from the API, which cannot reach the host: a stop now that no stop
+ * followed yet stops the unit at once, without waiting, since this runs inside it; a graceful stop
+ * writes the wrap-up flag with the time it was asked, once per supervisor (`flag.written`). The
+ * same text the CLI's `stop` writes, so writing it again changes nothing. One query.
+ */
+export async function stopCheck(
+  deps: EngineDeps,
+  id: string,
+  flag: { written: boolean },
+): Promise<void> {
+  const rows = await deps.sql<{ kind: number; at: Date; detail: string }[]>`
+    SELECT DISTINCT ON (kind) kind, at, detail FROM run_events
+    WHERE run_id = ${id} AND kind IN (${RunEventKind.StopRequest}, ${RunEventKind.Stop},
+      ${RunEventKind.StopNowRequest})
+    ORDER BY kind, id DESC`
+  const latest = (kind: RunEventKind) => rows.find((row) => row.kind === kind)
+  if (latest(RunEventKind.Stop)) return
+  const now = latest(RunEventKind.StopNowRequest)
+  if (now) {
+    await stopNow(deps, id, `stop now asked (${now.detail})`, false)
+    return
+  }
+  const asked = latest(RunEventKind.StopRequest)
+  if (!asked || flag.written) return
+  await deps.files.writePrivate(runFiles(deps.runsDir, id).stopFlag, wrapUpText(asked.at))
+  flag.written = true
 }
 
 /** systemd's `Result` as `ExecStopPost` gets it, or null when it is not one. */
@@ -363,9 +400,10 @@ export async function stop(deps: EngineDeps, id: string, now: boolean): Promise<
     return ok({ id, status: STATUS_NAMES[(await getRun(deps.sql, id))!.status] })
   }
   if (!now) {
-    if (!await lastEvent(deps.sql, id, RunEventKind.StopRequest)) {
-      await addEvent(deps.sql, id, RunEventKind.StopRequest, `engine:run stop`, deps.now())
-      await deps.files.writePrivate(runFiles(deps.runsDir, id).stopFlag, wrapUpText(deps.now()))
+    const asked = await recordStop(deps.sql, id, false, `engine:run stop`, deps.now())
+    if (asked.added) {
+      const at = new Date(asked.stop.askedAt)
+      await deps.files.writePrivate(runFiles(deps.runsDir, id).stopFlag, wrapUpText(at))
     }
     return ok({ id, status: `stopping`, graceSec: GRACEFUL_STOP_SEC })
   }

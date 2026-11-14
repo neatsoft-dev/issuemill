@@ -188,6 +188,7 @@ export default {
   "Reason.REQUEST_ORIGIN_INVALID":
     "We couldn't verify where this request came from. Reload the page and try again.",
   "Reason.ROLE_INSUFFICIENT": "Your role in this group doesn't allow this.",
+  "Reason.RUN_ENDED": "This run had already ended. Nothing was stopped.",
   "Reason.SAME_GROUP": "This is already in that group.",
   "Reason.SEARCH_RATE_LIMITED": "Too many searches. Wait a minute and try again.",
   "Reason.SEAT_PRICE_NOT_ACCEPTED": "Confirm that each new member adds to the group's bill.",
@@ -199,6 +200,7 @@ export default {
   "Reason.SLUG_TAKEN": "This address is taken. Pick a different one.",
   "Reason.SLUG_UNCHANGED": "That's already the address.",
   "Reason.SOURCE_NOT_FOUND": "This source no longer exists.",
+  "Reason.STOP_INVALID": "This stop can't be read. Choose to wrap up and stop, or to stop now.",
   "Reason.SUBSCRIPTION_RENEWS": "Cancel the group's subscription before you transfer it.",
   "Reason.TAG_LIMIT_REACHED": "This group can't have any more tags. Delete one first.",
   "Reason.TAG_NAME_TAKEN": "A tag with this name already exists.",

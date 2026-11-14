@@ -1,6 +1,6 @@
 /**
- * One run's page, read from the mirrored `engine_*` tables and `v_sessions`
- * (docs/engine-run-page.md).
+ * One run's page, read from the mirrored `engine_*` tables and `v_sessions`, or for a run of the
+ * new engine from `runs` and `run_events` (docs/engine-run-page.md).
  *
  * @module
  */
@@ -14,6 +14,8 @@ import {
   TIMELINE_KINDS,
 } from "@domain/engine"
 import { isoTime } from "@server/engine-overview/days.ts"
+import { RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
+import { readRunStop } from "@server/engine-runs/stop-request.ts"
 import { MAX_TEXT, parseReport } from "./report.ts"
 
 /** The timeline keeps the newest this many events. */
@@ -94,13 +96,15 @@ export function toRunPage(
     reviewRounds: numberOrNull(stats?.reviewRounds),
     ciWaitSec: numberOrNull(stats?.ciWaitSec),
     ...lists,
+    stop: null,
+    stoppable: false,
   }
 }
 
 /**
- * The run `id` as of `now`, or `null` when the mirror holds no such run. Every part is read in one
- * read-only snapshot, so the facts and the timeline agree while a mirror pass commits; a failed
- * read fails the whole page. `id` must be a UUID: the route checks it before it calls this.
+ * The run `id` as of `now`: the mirror's run, else the new engine's ({@link readNewRun}), else
+ * `null`. Every part is read in one read-only snapshot, so the facts and the timeline agree while
+ * a mirror pass commits; a failed read fails the whole page. `id` must be a UUID: the route checks it before it calls this.
  * Texts the run wrote are cut to {@link MAX_TEXT} characters in the query.
  */
 export async function readEngineRun(
@@ -119,7 +123,7 @@ export async function readEngineRun(
       FROM engine_runs r LEFT JOIN engine_queue q ON q.issue = r.issue
         LEFT JOIN engine_runs p ON p.id = r.parent
       WHERE r.id = ${id}`
-    if (!row) return null
+    if (!row) return await readNewRun(db, id, now)
     const [stats] = await db<RunPageStats[]>`
       SELECT review_rounds AS "reviewRounds", ci_wait_sec AS "ciWaitSec" FROM v_sessions
       WHERE id = ${id}::text`
@@ -146,4 +150,52 @@ export async function readEngineRun(
       links: links.map((l) => ({ kind: l.kind, issue: l.issue, open: l.open })),
     }, now)
   })
+}
+
+/** The new engine's event kinds the timeline shows, under the old engine's names. */
+const TIMELINE: Partial<Record<RunEventKind, string>> = {
+  [RunEventKind.StopRequest]: `stop-request`,
+  [RunEventKind.StopNowRequest]: `stop-request`,
+  [RunEventKind.Stop]: `stop`,
+  [RunEventKind.End]: `end`,
+  [RunEventKind.OverAlert]: `over100`,
+}
+
+/**
+ * The run `id` of the new engine as of `now`, or `null` when `runs` has no such run. `sql` is the
+ * caller's read-only transaction, so the facts and the timeline agree.
+ */
+export async function readNewRun(
+  sql: postgres.Sql,
+  id: string,
+  now: Date,
+): Promise<EngineRunPage | null> {
+  const [row] = await sql<(Omit<RunPageRow, `status`> & { status: RunStatus })[]>`
+    SELECT id, name, mode, left(model, ${MAX_TEXT}) AS model, cwd, NULL::uuid AS parent,
+      NULL::text AS issue, started_at AS "startedAt", ended_at AS "endedAt", status,
+      left(activity, ${MAX_TEXT}) AS activity, cost_micros AS "costMicros", turns,
+      result::text AS "resultJson", NULL::text AS title, NULL::text AS "parentIssue",
+      NULL::timestamptz AS "parentStartedAt", NULL::int2 AS "parentMode"
+    FROM runs WHERE id = ${id}`
+  if (!row) return null
+  const kinds = Object.keys(TIMELINE).map(Number)
+  const events = await sql<{ at: Date; kind: RunEventKind; detail: string }[]>`
+    SELECT at, kind, detail FROM (
+      SELECT id, at, kind, left(detail, ${MAX_TEXT}) AS detail FROM run_events
+      WHERE run_id = ${id} AND kind = ANY(${kinds}::int2[]) ORDER BY id DESC LIMIT ${MAX_EVENTS}
+    ) newest ORDER BY id`
+  const page = toRunPage({ ...row, status: STATUS_NAMES[row.status] }, undefined, {
+    events: events.map((e) => ({
+      at: e.at.toISOString(),
+      kind: TIMELINE[e.kind]!,
+      detail: e.detail,
+    })),
+    lessons: [],
+    links: [],
+  }, now)
+  return {
+    ...page,
+    stop: await readRunStop(sql, id),
+    stoppable: row.status === RunStatus.Running,
+  }
 }

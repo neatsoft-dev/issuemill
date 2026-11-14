@@ -1,7 +1,9 @@
 # A run's page
 
 A run's page shows an operator one run of the old engine: its report, its facts and its progress
-notes, read from the [engine mirror](engine-mirror.md). It updates itself when a mirror pass
+notes, read from the [engine mirror](engine-mirror.md). A run of the new engine
+([engine runs](engine-runs.md)) the mirror does not hold has a page too, read from `runs` and
+`run_events`. It updates itself when a mirror pass
 changes rows, so the status, the activity line and the cost follow a running run.
 
 **You need:** an account with the operator role or higher, and a database the mirror has filled.
@@ -15,7 +17,7 @@ changes rows, so the status, the activity line and the cost follow a running run
 | `GET /api/engine/runs/:id`         | The SPA's read. Anyone below operator gets 404, and no read.   |
 | `GET /api/admin/engine/runs/:id`   | The admin app's read.                                          |
 
-An id that is no UUID, or a run the mirror does not hold, answers 404, and the page says "Run not
+An id that is no UUID, or a run neither the mirror nor the new engine holds, answers 404, and the page says "Run not
 found". The run a run picks up from links to its own page. The project shows as text, since there
 are no project pages.
 
@@ -32,8 +34,15 @@ The wording matches the old engine's run page.
 3. **Progress notes**: the run's notes and the old engine's own events, oldest first. The prompt
    (`start`) and every tool call (`tool`) are left out.
 
-The old page's stop control is not here: the page reads and never writes. Times use the person's
+The old page's stop control is not here yet. The data has what it needs: `stop` is the stop asked
+of a run of the new engine (`askedAt`, the graceful stop's `deadline`, or `now: true`), `null` when
+none was, and `stoppable` is true only for a run of the new engine that is running. A run of the
+old instance has `stop: null` and `stoppable: false`, so the page never offers to stop it. The
+stop itself: [engine runs, "From the API"](engine-runs.md#from-the-api). Times use the person's
 own format and time zone.
+
+A run of the new engine has no issue, title, parent, review rounds, CI wait, lessons or relations;
+its timeline holds its stop asks, its stop, its cost alert and its end.
 
 ## How it reads
 

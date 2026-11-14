@@ -1,3 +1,5 @@
+import { type } from "arktype"
+
 /** The old engine's mode of a planning run, whose page shows its queue order and relations. */
 export const PLAN_MODE = 4
 
@@ -96,7 +98,30 @@ export interface EngineRunPage {
   lessons: RunLesson[]
   /** By kind, then issue. */
   links: RunLink[]
+  /** The stop asked of a run of the new engine; `null` when none was, and for the mirror's runs. */
+  stop: RunStop | null
+  /** Whether the page may offer Stop: true only for a run of the new engine that is running. */
+  stoppable: boolean
 }
+
+/** The body of `POST /api/engine/runs/:id/stop`: wrap up and stop, or stop now. */
+export const StopRunBody = type({ "+": `reject`, now: `boolean` })
+
+/** A stop asked of a run of the new engine (docs/engine-runs.md, "From the API"). Times are ISO. */
+export interface RunStop {
+  /** When the stop was asked. */
+  askedAt: string
+  /** When a graceful stop becomes a stop at once; `null` for a stop now. */
+  deadline: string | null
+  /** True for a stop now. */
+  now: boolean
+}
+
+/** Why a stop was refused: a body that is no {@link StopRunBody}, or a run that is not running. */
+export type RunStopErrorCode = `STOP_INVALID` | `RUN_ENDED`
+
+/** The audit kind of a stop asked from the API; its details say whether it was a stop now. */
+export const RUN_STOP_ASKED_EVENT = `run.stop_asked`
 
 /** The event kinds the timeline shows. `start` holds the prompt and `tool` every call. */
 export const TIMELINE_KINDS = [`note`, `end`, `stop-request`, `stop`, `over100`, `plan`] as const

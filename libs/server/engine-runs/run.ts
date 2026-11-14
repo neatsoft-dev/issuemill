@@ -44,6 +44,8 @@ export enum RunEventKind {
   End = 6,
   /** The run's cost passed `RUN_ALERT_USD`; its one urgent push was sent. */
   OverAlert = 7,
+  /** A stop at once was asked from the API; the supervisor stops the unit when it sees it. */
+  StopNowRequest = 8,
 }
 
 /** The lowercase name of each status, as the CLI prints it. */
@@ -88,6 +90,9 @@ export const GRACEFUL_STOP_SEC = 600
 
 /** How often the supervisor reads new events into the database. */
 export const INGEST_POLL_MS = 60_000
+
+/** How often the supervisor looks for a stop asked from the API (docs/engine-runs.md). */
+export const STOP_POLL_MS = 5_000
 
 /**
  * Variables a run's process keeps; everything else the user manager holds is dropped. `HOME`

@@ -50,6 +50,8 @@ Every command prints one JSON line, `{ "success": true, "output": … }` or
 | `deno task engine:run status [<id>]`    | One run, or the runs still going                                                   |
 | `engine:run supervise <id>`, `finish`   | Run by the unit only                                                               |
 
+A run can also be stopped from the API: [From the API](#from-the-api).
+
 `wait` exits with 124 when the run still runs at its timeout. `status` closes a row whose unit is
 gone without a `finish` (as `stopped` after a stop, `failed` otherwise); a row under a minute old,
 or one whose unit systemd cannot report, stays `running`.
@@ -94,6 +96,29 @@ The unit gets `DB_HOST`, `DB_PORT`, `ENGINE_RUNS_DIR`, `ENGINE_ENV_FILE` and, wh
 the database login stays in the env file, so it never shows in `systemctl status`. `claude` gets
 none of them: only `PATH`, `HOME`, `USER`, `LANG`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`
 and `ENGINE_RUN_ID`. A `claude` the unit cannot find means it is not on the `PATH` you start from.
+
+## From the API
+
+`POST /api/engine/runs/:id/stop` with `{ "now": false }` (wrap up and stop) or `{ "now": true }`
+(stop now) is for the run page's Stop dialog. An operator only, behind the same-origin guard. It
+answers 202 `{ id, stop }`: when the stop was asked, the deadline of a graceful stop (10 minutes
+later) and whether it is a stop now. An id that is no run of this engine answers 404, a run that is
+not running 409 `RUN_ENDED`, and a body that is neither 400 `STOP_INVALID`.
+
+The API runs in a container that reaches neither systemd nor the runs folder, so it only records
+the ask in Postgres, in one transaction with a `run.stop_asked` audit row (who, how, when) and a
+change notice: a `run_events` row of kind 4 (graceful) or 8 (stop now,
+`2026_12_16_0016_stop_now_request.sql`). Asking again what is pending answers the same stop and
+writes nothing; a stop now after a graceful stop is recorded.
+
+The run's supervisor acts on it from the host: every 5 seconds it looks for an ask (one query). A
+stop now stops the unit at once; a graceful stop writes the `stop` flag, as `stop` from the command
+line does, and the 10-minute deadline then works as above. So the run reacts within about 5
+seconds. A run of the old instance is never in `runs`, so the API answers 404 for it and nothing
+reaches it.
+
+The run's page shows a pending stop and whether Stop may be offered
+([A run's page](engine-run-page.md)).
 
 ## Units and state
 
