@@ -29,6 +29,11 @@ export interface EngineOverview {
   running: RunningRun[]
   /** True when some project's lead limit is above 0, so the lead may start runs. */
   anyLeadLimit: boolean
+  /**
+   * The project's lead limit on its page, as {@link ProjectListRow.leadLimit} reads it; `null` on
+   * the overview of all projects.
+   */
+  leadLimit: number | null
   waiting: EngineWaiting
   queue: EngineQueue
   /** The cards across projects; `null` on a project's page, which never shows them. */
@@ -181,7 +186,10 @@ export interface ProjectListRow {
   name: string
   /** Its runs going now. */
   running: number
-  /** Its stored lead limit; 0 when none is stored, which the page reads as "Off". */
+  /**
+   * Its lead limit: the one set in this instance, else the old engine's (mirrored), else 0, which
+   * the page reads as "Off".
+   */
   leadLimit: number
   /** Its queue items with status `queued`: those waiting for a free lead slot. */
   queued: number

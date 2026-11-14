@@ -119,6 +119,10 @@ updates the demo in the same PR:
 - **Added projects and checkouts** (`projects_added`, `engine_checkouts`,
   [engine-projects.md](engine-projects.md)) are wiped like the rest and seeded with nothing: a
   demo server has no checkouts, so "Add project" answers that the repository has none there.
+- **Lead limits set here** (`project_lead_limits`, [engine-projects.md](engine-projects.md#set-the-lead-limit))
+  are wiped like the rest and seeded with nothing: a demo server has no projects with a page, so
+  there is no limit to set. The view `v_lead_limits` reads that table and the mirrored limits, so
+  it shows no rows and needs no change.
 - **Answers to "Needs you"** (`ask_answers`, [engine-asks.md](engine-asks.md#answers-to-needs-you))
   are wiped like the rest and seeded with nothing: a demo server mirrors no asks, so it has nothing
   to answer.

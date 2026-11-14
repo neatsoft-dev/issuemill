@@ -159,6 +159,9 @@ export default {
   "Reason.LAST_GROUP": "Necesitas al menos un grupo. Crea otro primero.",
   "Reason.LAST_OWNER":
     "Un grupo necesita un propietario. Primero cede la propiedad a otro miembro.",
+  "Reason.LEAD_LIMIT_CHANGED":
+    "El límite de leads cambió desde que abriste esta página. No se guardó nada.",
+  "Reason.LEAD_LIMIT_INVALID": "Elige un número entero del 0 al 10. No se guardó nada.",
   "Reason.LINK_NOT_FOUND": "Este enlace ya no existe.",
   "Reason.MEMBER_NOT_FOUND": "Esta persona no es miembro del grupo.",
   "Reason.MFA_REQUIRED": "Primero escribe tu código de un solo uso.",

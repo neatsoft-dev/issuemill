@@ -89,6 +89,7 @@ function api(app: postgres.Sql, who: { id: number; role: UserRole } | null) {
     answer: () => Promise.reject(new Error(`not answered here`)),
     undoAnswer: () => Promise.reject(new Error(`not undone here`)),
     stopRun: (id, now, actor, at) => askStop(app, id, now, actor, at),
+    setLeadLimit: () => Promise.reject(new Error(`not set here`)),
   })
   const auth = who ? buildAuthData({ user: { id: who.id, role: who.role } }) : null
   const mounted = mountRoute(`/engine`, route, auth)

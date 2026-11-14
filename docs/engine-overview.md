@@ -127,8 +127,8 @@ as "N more on X's page".
 
 ### A project's page
 
-A project has a page when it has a run, a queue item, a lead limit or a registration in the old
-engine. "Other sessions" and sessions outside `~/sync/code` have none. The page shows the same
+A project has a page when it has a run, a queue item, a lead limit (set here or in the old engine)
+or a registration (in the old engine or here). "Other sessions" and sessions outside `~/sync/code` have none. The page shows the same
 cards for that project only, with these differences, as the old dashboard had them:
 
 - No "Today's budget" card: the budget is one for all projects.

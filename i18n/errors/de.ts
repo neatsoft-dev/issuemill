@@ -159,6 +159,9 @@ export default {
   "Reason.LAST_GROUP": "Du brauchst mindestens eine Gruppe. Erstelle zuerst eine neue.",
   "Reason.LAST_OWNER":
     "Eine Gruppe braucht einen Inhaber. Übertrage die Gruppe zuerst an ein anderes Mitglied.",
+  "Reason.LEAD_LIMIT_CHANGED":
+    "Das Lead-Limit hat sich geändert, seit du diese Seite geöffnet hast. Es wurde nichts gespeichert.",
+  "Reason.LEAD_LIMIT_INVALID": "Wähle eine ganze Zahl von 0 bis 10. Es wurde nichts gespeichert.",
   "Reason.LINK_NOT_FOUND": "Diesen Link gibt es nicht mehr.",
   "Reason.MEMBER_NOT_FOUND": "Diese Person ist kein Mitglied der Gruppe.",
   "Reason.MFA_REQUIRED": "Gib zuerst deinen Einmalcode ein.",

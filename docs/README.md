@@ -118,7 +118,7 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [Spend](spend-page.md): what `/spend` shows for today and for a month, its keys, and what its
   read costs.
 - [Add a project](engine-projects.md): how `/projects/new` registers a repository at lead limit 0,
-  and what it refuses.
+  and what it refuses; how the API sets a project's lead limit.
 
 ## Reference
 

@@ -23,7 +23,11 @@ It prints one JSON line, `{ "success": true, "output": { "tickId", "decisions", 
   `usage_cache`, each `planner_order:<repo>` and each `planner_input:<repo>`), `engine_projects`
   with `engine_project_limits`, `engine_runs` for today's spend, the runs still running and the
   parked ones, `engine_events` for continuations and refusals, and `engine_queue` for the issues
-  the old engine's queue claimed. A missing row means the old engine's default. A planner order
+  the old engine's queue claimed. A missing row means the old engine's default. A lead limit set
+  in this instance (`project_lead_limits`, [engine-projects.md](engine-projects.md#set-the-lead-limit))
+  is not read: until the handover the tick obeys the old engine's limits, so its decisions stay
+  comparable with the old engine's. The handover switches the tick and the dispatcher to
+  `v_lead_limits`. A planner order
   that is no list of `owner/repo#n` fails the tick. A planning input that is no
   `{ at, refs }` with a readable time and a list of `owner/repo#n` counts as missing, so the
   repository is planned again.
@@ -105,7 +109,8 @@ Not here yet: answers, leases, merges and holds (spy4x/ringmaster#56 and later).
 
 The dispatcher, `deno task engine:dispatch`, runs passes on the homelab, the way the old
 dashboard's dispatcher runs the old tick ([homelab.md](homelab.md#the-engine-dispatcher)). Every
-15 seconds it reads the mirror: the running lead and planning runs, the project limits, and the
+15 seconds it reads the mirror: the running lead and planning runs, the mirrored project limits
+(not those set here, as the tick), and the
 `paused` and `max_leads` settings. A slot is free when the engine is not paused, the overall
 ceiling is not full, and some registered project runs fewer lead slots than its limit, counted as
 the tick counts them. With a free slot, a pass runs on the first read, at once after a settings

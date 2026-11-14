@@ -91,6 +91,7 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
     runs: [],
     running: [running()],
     anyLeadLimit: true,
+    leadLimit: null,
     waiting: { rows: [], checkedAt: ago(3), failures: [] },
     queue: { counts: {}, open: [] },
     acrossProjects: null,

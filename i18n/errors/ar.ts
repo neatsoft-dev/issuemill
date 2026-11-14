@@ -177,6 +177,8 @@ export default {
   "Reason.ITEM_NOT_FOUND": "هذا العنصر لم يعد موجودًا.",
   "Reason.LAST_GROUP": "تحتاج إلى مجموعة واحدة على الأقل. أنشئ مجموعة أخرى أولًا.",
   "Reason.LAST_OWNER": "لا بد أن يكون للمجموعة مالك. انقل الملكية إلى عضو آخر أولًا.",
+  "Reason.LEAD_LIMIT_CHANGED": "تغيّر حد القادة منذ أن فتحت هذه الصفحة. لم يُحفظ شيء.",
+  "Reason.LEAD_LIMIT_INVALID": "اختر عددًا صحيحًا من 0 إلى 10. لم يُحفظ شيء.",
   "Reason.LINK_NOT_FOUND": "هذا الرابط لم يعد موجودًا.",
   "Reason.MEMBER_NOT_FOUND": "هذا الشخص ليس عضوًا في المجموعة.",
   "Reason.MFA_REQUIRED": "أدخل الرمز لمرة واحدة أولًا.",

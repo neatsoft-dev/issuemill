@@ -8,9 +8,19 @@ import { readWaiting } from "./waiting.ts"
 const tally = (counts: Map<string, number>, name: string) =>
   counts.set(name, (counts.get(name) ?? 0) + 1)
 
+/** The runs going now, counted per project: each run's project comes from its issue and folder. */
+export async function readRunningByProject(db: postgres.Sql): Promise<Map<string, number>> {
+  const running = new Map<string, number>()
+  for (
+    const run of await db<{ issue: string | null; cwd: string }[]>`
+      SELECT issue, cwd FROM engine_runs WHERE status = 'running'`
+  ) tally(running, projectOf(run.issue, run.cwd))
+  return running
+}
+
 /**
  * Every project with a page ({@link readProjectNames}), in its order, with its runs going now, its
- * lead limit (0 when none is stored), its `queued` queue items, its unanswered "Needs you" rows as
+ * lead limit (`v_lead_limits`: this instance's, else the mirrored one, else 0), its `queued` queue items, its unanswered "Needs you" rows as
  * {@link readWaiting} gives them to Now, and its sessions' spend since 7 × 24 hours before `now`,
  * as "Spend by project, 7 days" reads it. Read in one read-only snapshot with a fixed number of
  * queries, whatever the number of projects: each fact is read for every project at once and
@@ -21,11 +31,7 @@ export async function readProjectList(sql: postgres.Sql, now: Date): Promise<Pro
   return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
     const db = tx as unknown as postgres.Sql
     const names = await readProjectNames(db)
-    const running = new Map<string, number>()
-    for (
-      const run of await db<{ issue: string | null; cwd: string }[]>`
-        SELECT issue, cwd FROM engine_runs WHERE status = 'running'`
-    ) tally(running, projectOf(run.issue, run.cwd))
+    const running = await readRunningByProject(db)
     const queued = new Map<string, number>()
     for (
       const item of await db<{ issue: string }[]>`
@@ -33,7 +39,7 @@ export async function readProjectList(sql: postgres.Sql, now: Date): Promise<Pro
     ) tally(queued, projectOf(item.issue, ``))
     const limits = new Map(
       (await db<{ project: string; maxLeads: number }[]>`
-        SELECT project, max_leads AS "maxLeads" FROM engine_project_limits`)
+        SELECT project, max_leads AS "maxLeads" FROM v_lead_limits`)
         .map((row) => [row.project, row.maxLeads]),
     )
     const needsYou = new Map<string, number>()

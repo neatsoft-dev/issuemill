@@ -10,6 +10,9 @@ import {
   type EngineRunList,
   type EngineRunPage,
   type EngineSpend,
+  LeadLimitBody,
+  type LeadLimitChange,
+  MAX_PROJECT_LEADS,
   type ProjectCheck,
   ProjectName,
   projectRepo,
@@ -69,6 +72,14 @@ export const ENGINE_NOT_FOUND = `Not found`
 
 /** The answer to a project name that is not valid, or that no project with a page has. */
 export const PROJECT_NOT_FOUND = `Project not found`
+
+/** The answer to a lead limit body that is not a whole number from 0 to the maximum. */
+export const LEAD_LIMIT_INVALID =
+  `Choose a whole number from 0 to ${MAX_PROJECT_LEADS}. Nothing was saved.`
+
+/** The answer to a lead limit set from a page that showed a limit that is not the one now. */
+export const leadLimitChanged = (current: number) =>
+  `The lead limit changed since you opened this page. It's now ${current}. Nothing was saved.`
 
 /** The answer to a run id that is no UUID, or that names no run. */
 export const RUN_NOT_FOUND = `No such run`
@@ -136,6 +147,21 @@ export interface EngineRouteDependencies {
     actor: { userId: number; requestId: string | null },
     at: Date,
   ): Promise<{ outcome: `asked`; stop: RunStop } | { outcome: `not_found` | `ended` }>
+  /**
+   * Sets a project's lead limit to `value` for the operator when it is `expected` now, with its
+   * audit row: `set`, `unchanged` when it is `value` already, `changed` with the limit now, or
+   * `not_found` for a name no project with a page has.
+   */
+  setLeadLimit(
+    name: string,
+    value: number,
+    expected: number,
+    actor: { userId: number; requestId: string | null },
+  ): Promise<
+    | { outcome: `set` | `unchanged`; change: LeadLimitChange }
+    | { outcome: `changed`; current: number }
+    | { outcome: `not_found` }
+  >
   now?: () => Date
 }
 
@@ -188,6 +214,14 @@ export interface EngineRouteDependencies {
  *   that is no UUID, or no run of the new engine (the mirror's runs included), is 404
  *   `RUN_NOT_FOUND`; a body that is no `StopRunBody` is 400 `STOP_INVALID`; a run that is not
  *   running is 409 `RUN_ENDED`.
+ * - `PUT /projects/:name/lead-limit` with a {@link LeadLimitBody} `{ value, expected }`
+ *   (docs/engine-projects.md, "Set the lead limit") sets the project's lead limit in this
+ *   instance and answers 200 {@link LeadLimitChange} `{ name, leadLimit, previous, running }`.
+ *   Behind the same-origin guard. A name that is not a {@link ProjectName} or no project with a
+ *   page has is 404 with the message `PROJECT_NOT_FOUND`; a body that is no `LeadLimitBody` is 400
+ *   `LEAD_LIMIT_INVALID`; a limit that is not `expected` now is 409 `LEAD_LIMIT_CHANGED` with
+ *   `details.current`. A `value` equal to the limit now answers 200 and writes nothing; Undo is the
+ *   same call with the two numbers swapped.
  *
  * Each refusal writes nothing.
  *
@@ -209,7 +243,7 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
     .get(`/projects/:name`, async (c) => {
       const name = ProjectName(c.req.param(`name`))
       const page = typeof name === `string` ? await dependencies.project(now(), name) : null
-      return page ? c.json(page) : errorResponse(c, `not_found`, { message: PROJECT_NOT_FOUND })
+      return page ? c.json(page) : projectNotFound(c)
     })
     .get(`/runs`, async (c) => c.json(await dependencies.runs()))
     .get(`/spend`, async (c) => {
@@ -312,7 +346,36 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
           return errorResponse(c, `conflict`, { message: RUN_ENDED, reason: `RUN_ENDED` })
       }
     })
+    .put(`/projects/:name/lead-limit`, dependencies.mutationGuard, async (c) => {
+      const name = ProjectName(c.req.param(`name`))
+      if (typeof name !== `string`) return projectNotFound(c)
+      // A body that is not JSON, or larger than the API's cap, is no lead limit either.
+      const body = LeadLimitBody(await readApiJson(c).catch(() => null))
+      if (body instanceof type.errors) {
+        return errorResponse(c, `bad_request`, {
+          message: LEAD_LIMIT_INVALID,
+          reason: `LEAD_LIMIT_INVALID`,
+        })
+      }
+      const result = await dependencies.setLeadLimit(name, body.value, body.expected, actorOf(c))
+      switch (result.outcome) {
+        case `set`:
+        case `unchanged`:
+          return c.json(result.change)
+        case `not_found`:
+          return projectNotFound(c)
+        case `changed`:
+          return errorResponse(c, `conflict`, {
+            message: leadLimitChanged(result.current),
+            reason: `LEAD_LIMIT_CHANGED`,
+            details: { current: result.current },
+          })
+      }
+    })
 }
+
+const projectNotFound = (c: Context) =>
+  errorResponse(c, `not_found`, { message: PROJECT_NOT_FOUND })
 
 const runNotFound = (c: Context) => errorResponse(c, `not_found`, { message: RUN_NOT_FOUND })
 

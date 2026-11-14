@@ -62,6 +62,8 @@ const REASONS: Record<ErrorReason, true> = {
   ITEM_NOT_FOUND: true,
   LAST_GROUP: true,
   LAST_OWNER: true,
+  LEAD_LIMIT_CHANGED: true,
+  LEAD_LIMIT_INVALID: true,
   limited: true,
   LINK_NOT_FOUND: true,
   MEMBER_NOT_FOUND: true,

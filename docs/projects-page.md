@@ -18,7 +18,7 @@ The admin app has no Projects page: its counterpart waits for the owner's word (
 
 ## What it shows
 
-The projects are those with a page: every project with a run, a queue item, a stored lead limit or
+The projects are those with a page: every project with a run, a queue item, a lead limit (set here or mirrored) or
 a registration, whether the old engine's or [added here](engine-projects.md), so a project added a
 moment ago is listed with nothing yet. They come most runs first, then by name.
 
@@ -50,7 +50,7 @@ The keys match the physical key, so they work on a Cyrillic layout too.
 
 `GET /api/engine/projects` takes no input. It reads in one repeatable-read, read-only snapshot with
 a fixed number of queries, whatever the number of projects: the project names (3), the running
-runs, the `queued` items, the lead limits, the "Needs you" rows (up to 5, as Now reads them) and
+runs, the `queued` items, the lead limits (`v_lead_limits`: [set here](engine-projects.md#set-the-lead-limit), else mirrored), the "Needs you" rows (up to 5, as Now reads them) and
 the 7-day sessions summed by folder (1). Each fact is read for every project at once and counted
 in code, because a run's project comes from its issue and folder and a session's from its folder
 and the project names. Each row is about 100 bytes of JSON, so 1,000 projects are under 200 KB.

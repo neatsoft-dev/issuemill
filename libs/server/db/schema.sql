@@ -2362,3 +2362,19 @@ CREATE UNIQUE INDEX ask_answers_live_ask ON ask_answers (ask_id)
     WHERE undone_at IS NULL AND ask_id IS NOT NULL;
 CREATE UNIQUE INDEX ask_answers_live_blocked ON ask_answers (issue, blocked_since)
     WHERE undone_at IS NULL AND issue IS NOT NULL;
+
+-- Lead limits set in this instance (docs/engine-projects.md), beside the mirrored
+-- `engine_project_limits`, which the mirror overwrites.
+CREATE TABLE project_lead_limits (
+    project TEXT PRIMARY KEY,
+    max_leads INT4 NOT NULL CHECK (max_leads BETWEEN 0 AND 10),
+    updated_by INT4 NOT NULL,
+    updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
+);
+
+-- The lead limit each page shows: this instance's row, else the mirrored one, else none (0).
+CREATE VIEW v_lead_limits AS
+SELECT project, max_leads FROM project_lead_limits
+UNION ALL
+SELECT m.project, m.max_leads FROM engine_project_limits m
+WHERE NOT EXISTS (SELECT 1 FROM project_lead_limits o WHERE o.project = m.project);

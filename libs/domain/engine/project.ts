@@ -87,6 +87,43 @@ export type ProjectCheck = `free` | `exists` | `no_checkout`
 /** The audit kind of a registration. */
 export const PROJECT_ADDED_EVENT = `project.added`
 
+/** The audit kind of a lead limit set from the API; its details are `{ project, old, new }`. */
+export const LEAD_LIMIT_SET_EVENT = `project.lead_limit_set`
+
+/**
+ * The most lead runs one project may have going at once: the old engine's
+ * `AGENT_RUN_MAX_PROJECT_LEADS`, 10 by default. 0 is "Off".
+ */
+export const MAX_PROJECT_LEADS = 10
+
+/**
+ * The body of `PUT /api/engine/projects/:name/lead-limit` (docs/engine-projects.md): the new
+ * `value`, a whole number from 0 to {@link MAX_PROJECT_LEADS}, and the limit the page showed as
+ * `expected`, any whole number from 0, so a page that shows a mirrored limit above the maximum can
+ * still lower it. Any other key is refused.
+ */
+export const LeadLimitBody = type({
+  "+": `reject`,
+  value: type(`number.integer`).atLeast(0).atMost(MAX_PROJECT_LEADS),
+  expected: type(`number.integer`).atLeast(0),
+})
+
+/** What a lead limit set answers: the limit now, the one before, and the project's runs going now. */
+export interface LeadLimitChange {
+  name: string
+  leadLimit: number
+  /** The limit before this call; the same as `leadLimit` when the call changed nothing. */
+  previous: number
+  /** Its runs going now; above `leadLimit`, they finish and no new one starts. */
+  running: number
+}
+
+/**
+ * Why a lead limit set was refused: a body that is no {@link LeadLimitBody}, or a limit that is not
+ * the `expected` one any more (`details.current` holds it).
+ */
+export type LeadLimitErrorCode = `LEAD_LIMIT_INVALID` | `LEAD_LIMIT_CHANGED`
+
 /**
  * The projects that get a page: every project with a run, a queue item, a stored lead limit or a
  * registration, most runs first, then by name. Work in `~/sync/code` itself and outside it has no

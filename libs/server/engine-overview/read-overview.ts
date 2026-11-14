@@ -60,11 +60,18 @@ async function readCards(
 ): Promise<EngineOverview> {
   const todayUsd = await readTodayUsd(db, now)
   const banner = await readBanner(db, now, todayUsd, project)
-  const [{ anyRun, anyLeadLimit }] = await db<{ anyRun: boolean; anyLeadLimit: boolean }[]>`
+  const [{ anyRun, anyLeadLimit, leadLimit }] = await db<
+    { anyRun: boolean; anyLeadLimit: boolean; leadLimit: number | null }[]
+  >`
     SELECT EXISTS (SELECT 1 FROM engine_runs) AS "anyRun",
-      EXISTS (SELECT 1 FROM engine_project_limits
+      EXISTS (SELECT 1 FROM v_lead_limits
         WHERE max_leads > 0 AND ${project === null ? db`TRUE` : db`project = ${project}`}
-      ) AS "anyLeadLimit"`
+      ) AS "anyLeadLimit",
+      ${
+    project === null
+      ? db`NULL::int4`
+      : db`COALESCE((SELECT max_leads FROM v_lead_limits WHERE project = ${project}), 0)`
+  } AS "leadLimit"`
   return {
     now: now.toISOString(),
     project,
@@ -77,6 +84,7 @@ async function readCards(
     runs: await readRuns(db, project),
     running: await readRunning(db, project),
     anyLeadLimit,
+    leadLimit,
     waiting: await readWaiting(db, project),
     queue: await readQueue(db, project),
     acrossProjects: project === null ? await readAcrossProjects(db, now, projects) : null,

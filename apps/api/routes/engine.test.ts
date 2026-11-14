@@ -35,6 +35,8 @@ import {
   ASK_NOT_WAITING,
   createEngineRoute,
   ENGINE_NOT_FOUND,
+  LEAD_LIMIT_INVALID,
+  leadLimitChanged,
   PROJECT_EXISTS,
   PROJECT_NAME_INVALID,
   PROJECT_NO_CHECKOUT,
@@ -96,6 +98,8 @@ function buildApp(
   const answers: [AnswerInput, { userId: number; requestId: string | null }][] = []
   const undos: [string, { userId: number; requestId: string | null }][] = []
   const stops: [string, boolean, { userId: number; requestId: string | null }, Date][] = []
+  const limits = new Map([[`seed`, 2]])
+  const sets: [string, number, number, { userId: number; requestId: string | null }][] = []
   const route = createEngineRoute({
     auth: testSessionGuards(),
     limit,
@@ -128,6 +132,16 @@ function buildApp(
       if (id === ENDED_RUN) return Promise.resolve({ outcome: `ended` })
       if (id !== RUN_ID) return Promise.resolve({ outcome: `not_found` })
       return Promise.resolve({ outcome: `asked`, stop: now ? STOP_NOW : GRACEFUL })
+    },
+    setLeadLimit: (name, value, expected, actor) => {
+      sets.push([name, value, expected, actor])
+      if (failing) return Promise.reject(new Error(`relation does not exist`))
+      const current = limits.get(name)
+      if (current === undefined) return Promise.resolve({ outcome: `not_found` })
+      if (current !== expected) return Promise.resolve({ outcome: `changed`, current })
+      limits.set(name, value)
+      const change = { name, leadLimit: value, previous: current, running: 3 }
+      return Promise.resolve({ outcome: value === current ? `unchanged` : `set`, change })
     },
     overview: (now) => {
       calls.push(now)
@@ -171,6 +185,7 @@ function buildApp(
     answers,
     undos,
     stops,
+    sets,
   }
 }
 
@@ -890,5 +905,134 @@ describe(`spend route`, () => {
   it(`answers 500 when the Spend read fails`, async () => {
     const { app } = buildApp(operator, true)
     expect((await getSpend(app)).status).toBe(500)
+  })
+})
+
+const putLeadLimit = (
+  app: ReturnType<typeof buildApp>[`app`],
+  name: string,
+  body: string,
+  headers: Readonly<Record<string, string>> = sameOriginHeaders,
+) => app.request(`${API_URL}/engine/projects/${name}/lead-limit`, { method: `PUT`, headers, body })
+
+const limitBody = (value: unknown, expected: unknown) => JSON.stringify({ value, expected })
+
+describe(`lead limit route`, () => {
+  it(`sets the limit for the operator and answers the new, the previous and the running`, async () => {
+    const { app, sets, limited } = buildApp(operator)
+    const response = await putLeadLimit(app, `seed`, limitBody(5, 2))
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ name: `seed`, leadLimit: 5, previous: 2, running: 3 })
+    expect(sets).toEqual([[`seed`, 5, 2, { userId: 7, requestId: `req-test-1` }]])
+    expect(limited).toEqual([`/api/engine/projects/seed/lead-limit`])
+  })
+
+  it(`undoes a set with the same call, the two numbers swapped`, async () => {
+    const { app } = buildApp(operator)
+    expect((await putLeadLimit(app, `seed`, limitBody(0, 2))).status).toBe(200)
+    const undo = await putLeadLimit(app, `seed`, limitBody(2, 0))
+    expect(await undo.json()).toEqual({ name: `seed`, leadLimit: 2, previous: 0, running: 3 })
+  })
+
+  it(`answers 200 with the limit unchanged when the value is the limit now`, async () => {
+    const { app } = buildApp(operator)
+    const response = await putLeadLimit(app, `seed`, limitBody(2, 2))
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ name: `seed`, leadLimit: 2, previous: 2, running: 3 })
+  })
+
+  it(`answers 409 LEAD_LIMIT_CHANGED with the limit now when the page showed another`, async () => {
+    const { app } = buildApp(operator)
+    const response = await putLeadLimit(app, `seed`, limitBody(5, 4))
+
+    expect(response.status).toBe(409)
+    expect(await apiError(response)).toMatchObject({
+      reason: `LEAD_LIMIT_CHANGED`,
+      message: leadLimitChanged(2),
+      details: { current: 2 },
+    })
+    expect(leadLimitChanged(2)).toBe(
+      `The lead limit changed since you opened this page. It's now 2. Nothing was saved.`,
+    )
+  })
+
+  it(`answers 400 LEAD_LIMIT_INVALID for any body that is no whole number from 0 to 10, setting nothing`, async () => {
+    const { app, sets } = buildApp(operator)
+    const bodies = [
+      limitBody(-1, 2),
+      limitBody(11, 2),
+      limitBody(2.5, 2),
+      limitBody(`3`, 2),
+      limitBody(null, 2),
+      JSON.stringify({ expected: 2 }),
+      JSON.stringify({ value: 3 }),
+      limitBody(3, -1),
+      limitBody(3, 1.5),
+      limitBody(3, `2`),
+      JSON.stringify({ value: 3, expected: 2, project: `other` }),
+      `not json`,
+      `null`,
+      `[]`,
+      // A valid body padded with whitespace past the API's 64 KiB cap on a JSON body.
+      `${` `.repeat(MAX_JSON_BODY_BYTES)}${limitBody(3, 2)}`,
+    ]
+    for (const body of bodies) {
+      const response = await putLeadLimit(app, `seed`, body)
+      expect(response.status, body.slice(0, 40)).toBe(400)
+      expect(await apiError(response)).toMatchObject({
+        reason: `LEAD_LIMIT_INVALID`,
+        message: LEAD_LIMIT_INVALID,
+      })
+    }
+    expect(LEAD_LIMIT_INVALID).toBe(`Choose a whole number from 0 to 10. Nothing was saved.`)
+    expect(sets).toEqual([])
+  })
+
+  it(`accepts the bounds 0 and 10, and an expected limit above 10`, async () => {
+    const { app } = buildApp(operator)
+    expect((await putLeadLimit(app, `seed`, limitBody(10, 2))).status).toBe(200)
+    expect((await putLeadLimit(app, `seed`, limitBody(0, 10))).status).toBe(200)
+    // A page showing a mirrored 12 reaches the store, which answers that it is not 12.
+    expect((await putLeadLimit(app, `seed`, limitBody(3, 12))).status).toBe(409)
+  })
+
+  it(`answers 404 to a project without a page, and to a name no project may have, setting nothing for the latter`, async () => {
+    const { app, sets } = buildApp(operator)
+    const unknown = await putLeadLimit(app, `ghost`, limitBody(3, 0))
+    expect(unknown.status).toBe(404)
+    expect((await apiError(unknown)).message).toBe(PROJECT_NOT_FOUND)
+    for (const name of [`a%20b`, `${`a`.repeat(101)}`, `%2e%2e%2fseed`]) {
+      const response = await putLeadLimit(app, name, limitBody(3, 0))
+      expect(response.status, name).toBe(404)
+      expect((await apiError(response)).message, name).toBe(PROJECT_NOT_FOUND)
+    }
+    expect(sets.map(([name]) => name)).toEqual([`ghost`])
+  })
+
+  it(`answers 404 to a viewer's set, setting nothing`, async () => {
+    const { app, sets } = buildApp(buildAuthData({ user: { id: 7, role: UserRole.VIEWER } }))
+    const response = await putLeadLimit(app, `seed`, limitBody(5, 2))
+    expect(response.status).toBe(404)
+    expect((await apiError(response)).message).toBe(ENGINE_NOT_FOUND)
+    expect(sets).toEqual([])
+  })
+
+  it(`refuses a cross-site or signed-out set, setting nothing`, async () => {
+    const crossSite = buildApp(operator)
+    expect((await putLeadLimit(crossSite.app, `seed`, limitBody(5, 2), crossSiteHeaders)).status)
+      .toBe(403)
+    expect(crossSite.sets).toEqual([])
+    const signedOut = buildApp(null)
+    expect(
+      (await putLeadLimit(signedOut.app, `seed`, limitBody(5, 2), sameOriginWithoutCookieHeaders))
+        .status,
+    ).toBe(401)
+    expect(signedOut.sets).toEqual([])
+  })
+
+  it(`answers 500 when the store fails`, async () => {
+    const { app } = buildApp(operator, true)
+    expect((await putLeadLimit(app, `seed`, limitBody(5, 2))).status).toBe(500)
   })
 })

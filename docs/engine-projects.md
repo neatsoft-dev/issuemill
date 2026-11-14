@@ -1,8 +1,9 @@
-# Add a project
+# Add a project and set its lead limit
 
 "Add project" registers one of the owner's GitHub repositories as a project in this instance. A
 new project starts with lead limit 0, so the lead plans and starts nothing there until its limit
-is raised.
+is raised. The lead limit is the most lead runs the lead starts at once in a project; it is set
+through the API ([Set the lead limit](#set-the-lead-limit)).
 
 **You need:** an account with the operator role or higher, its second factor, and a checkout of
 the repository in the homelab's code folder that the [engine mirror](engine-mirror.md#checkouts)
@@ -46,12 +47,47 @@ it and when), an `audit_events` row of kind `project.added` with the name and th
 lock, and the second answers 409.
 
 It never writes the mirrored `engine_projects` or `engine_project_limits`, which the mirror
-overwrites, nor the old engine's file. A project with no row in `engine_project_limits` has lead
+overwrites, nor the old engine's file. A project with no lead limit, set here or mirrored, has lead
 limit 0. The dispatcher, the queue mirror and the waiting list read only `engine_projects`, so they
 do nothing for an added project; Now and the project's page list it, since they read
 `projects_added` too.
 
 A demo server has no checkouts, so it refuses every name there ([demo.md](demo.md)).
+
+## Set the lead limit
+
+`PUT /api/engine/projects/:name/lead-limit` with `{ "value": 3, "expected": 1 }` sets a project's
+lead limit: `value` is the new limit, `expected` the limit the page showed. Who may call it is the
+same as for the add: an operator or higher with the second factor (anyone below gets 404), behind
+the same-origin check. The answers, in order:
+
+| Answer | Code                 | When                                                                                |
+| ------ | -------------------- | ----------------------------------------------------------------------------------- |
+| 404    |                      | The name is no project name, or no project with a page has it: "Project not found". |
+| 400    | `LEAD_LIMIT_INVALID` | The body is not JSON, is over the API's 64 KiB cap, or is not exactly `{ value, expected }` with `value` a whole number from 0 to 10 and `expected` a whole number from 0. |
+| 409    | `LEAD_LIMIT_CHANGED` | The limit now is not `expected`; `details.current` holds it, and the message says it. |
+| 200    |                      | `{ name, leadLimit, previous, running }`: the limit now, the one before, and the project's runs going now. |
+
+A `value` equal to the limit now answers 200 with `previous` equal to `leadLimit` and writes
+nothing, so a retried request logs once. Undo is the same call with the two numbers swapped. A new
+limit below `running` stops nothing: the runs already going finish, and no new one starts until
+fewer run than the limit. The maximum, 10, is the old engine's `AGENT_RUN_MAX_PROJECT_LEADS`
+(`MAX_PROJECT_LEADS` in `libs/domain/engine`).
+
+A change writes, in one transaction, the row in `project_lead_limits` (the project, the limit, who
+set it and when), an `audit_events` row of kind `project.lead_limit_set` with
+`{ project, old, new }` in `details` and the actor and request id, and an engine change
+notification. Two sets of one project take one lock per project, so the second reads the first's
+limit and answers 409.
+
+Every page reads the limit through the view `v_lead_limits`: the row set here when there is one,
+else the old engine's (mirrored `engine_project_limits`), else 0. So Now, the Projects page and a
+project's page (`leadLimit` in its answer) show the limit set here. The set never writes the
+mirrored `engine_project_limits` or `engine_limit_changes`, nor the old engine's file, so the old
+engine keeps its own limit until the handover
+([spy4x/ringmaster#60](https://github.com/spy4x/ringmaster/issues/60)). The dispatcher and the
+queue mirror read only the mirrored limits, so the shadow tick keeps comparing with the old engine
+honestly ([engine-queue.md](engine-queue.md#what-it-reads)).
 
 ## Next
 

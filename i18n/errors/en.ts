@@ -150,6 +150,9 @@ export default {
   "Reason.ITEM_NOT_FOUND": "This item no longer exists.",
   "Reason.LAST_GROUP": "You need at least one group. Create another one first.",
   "Reason.LAST_OWNER": "A group needs an owner. Transfer ownership to another member first.",
+  "Reason.LEAD_LIMIT_CHANGED":
+    "The lead limit changed since you opened this page. Nothing was saved.",
+  "Reason.LEAD_LIMIT_INVALID": "Choose a whole number from 0 to 10. Nothing was saved.",
   "Reason.LINK_NOT_FOUND": "This link no longer exists.",
   "Reason.MEMBER_NOT_FOUND": "This person isn't a member of the group.",
   "Reason.MFA_REQUIRED": "Enter your one-time code first.",

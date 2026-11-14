@@ -146,6 +146,9 @@ export default {
   "Reason.LAST_GROUP": "グループは最低1つ必要です。先に別のグループを作成してください。",
   "Reason.LAST_OWNER":
     "グループにはオーナーが必要です。先にほかのメンバーにオーナー権限を譲渡してください。",
+  "Reason.LEAD_LIMIT_CHANGED":
+    "このページを開いた後にリード数の上限が変更されました。何も保存されていません。",
+  "Reason.LEAD_LIMIT_INVALID": "0から10までの整数を選んでください。何も保存されていません。",
   "Reason.LINK_NOT_FOUND": "このリンクはもう存在しません。",
   "Reason.MEMBER_NOT_FOUND": "この人はグループのメンバーではありません。",
   "Reason.MFA_REQUIRED": "先にワンタイムコードを入力してください。",

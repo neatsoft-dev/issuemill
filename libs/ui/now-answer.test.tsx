@@ -77,6 +77,7 @@ function overview(rows: WaitingRow[]): EngineOverview {
     runs: [],
     running: [],
     anyLeadLimit: true,
+    leadLimit: null,
     waiting: { rows, checkedAt: ago(3), failures: [] },
     queue: { counts: {}, open: [] },
     acrossProjects: null,

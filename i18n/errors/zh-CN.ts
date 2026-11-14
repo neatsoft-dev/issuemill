@@ -136,6 +136,8 @@ export default {
   "Reason.ITEM_NOT_FOUND": "这个商品已不存在。",
   "Reason.LAST_GROUP": "你至少需要保留一个群组，请先创建另一个群组。",
   "Reason.LAST_OWNER": "群组需要一位所有者，请先将所有权转让给其他成员。",
+  "Reason.LEAD_LIMIT_CHANGED": "你打开此页面后，主管数量上限已被更改。未保存任何内容。",
+  "Reason.LEAD_LIMIT_INVALID": "请选择 0 到 10 之间的整数。未保存任何内容。",
   "Reason.LINK_NOT_FOUND": "这个链接已不存在。",
   "Reason.MEMBER_NOT_FOUND": "此人不是这个群组的成员。",
   "Reason.MFA_REQUIRED": "请先输入一次性验证码。",
