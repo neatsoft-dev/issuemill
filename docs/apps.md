@@ -23,8 +23,8 @@ In the SPA, people see each other's changes live over a WebSocket
 The MPA renders every page on the server, and every page works with JavaScript turned off. It has
 no session and never touches the database. It asks the API over HTTP for the contact links.
 
-The website's end-to-end test runs in CI on every pull request. To run it locally, start Postgres
-and Valkey, then run `e2e/mpa/run.sh`; the script's header says what it needs.
+The website's end-to-end test runs in CI on every pull request. To run it locally on a stack of its own,
+name its specs: `deno task e2e:local e2e/mpa/site.mpa.ts` ([browser tests](browser-tests.md)).
 
 ## Deploy the website
 

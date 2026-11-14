@@ -49,7 +49,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `test:backup`                | Backs a database up and restores it, in containers of its own                                   |
 | `test:files`                 | The file store against a Garage container of its own                                            |
 | `e2e`                        | Browser tests against the stack `dev` started ([guide](browser-tests.md))                       |
-| `e2e:local`                  | The same browser tests against a stack of their own                                             |
+| `e2e:local`                  | The same browser tests against a stack of their own; `e2e/mpa/site.mpa.ts` runs a website spec  |
 | `e2e:report`                 | Opens the report of the last browser test run                                                   |
 | `load`, `load:group`         | Load tests against the local stack ([capacity](capacity.md))                                    |
 | `hooks:install`              | Installs a git hook that runs `check` before every commit                                       |

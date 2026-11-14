@@ -85,6 +85,34 @@ Deno.test("an existing file that is no spec is passed on as it is and starts no 
   ])
 })
 
+Deno.test("website specs make one site pass that gets every argument as it is", () => {
+  const exists = (path: string): boolean =>
+    [`e2e/mpa/site.mpa.ts`, `e2e/mpa/docs.mpa.ts`].includes(path) || isSpecFile(path)
+  expect(planPasses([`e2e/mpa/site.mpa.ts:42`, `-g`, `home`, `e2e/mpa/docs.mpa.ts`], undefined, exists))
+    .toEqual([{
+      server: `site`,
+      specs: `all`,
+      args: [`e2e/mpa/site.mpa.ts:42`, `-g`, `home`, `e2e/mpa/docs.mpa.ts`],
+    }])
+})
+
+Deno.test("a website path that names no existing spec file starts no site pass", () => {
+  expect(planPasses([`e2e/mpa/missing.mpa.ts`], undefined, isSpecFile)).toEqual([
+    { server: `dev`, specs: `other`, args: [`e2e/mpa/missing.mpa.ts`] },
+    { server: `built`, specs: `offline`, args: [`e2e/mpa/missing.mpa.ts`] },
+  ])
+})
+
+Deno.test("website specs refuse app specs, --smoke and E2E_SPA in the same call", () => {
+  const exists = (path: string): boolean => path === `e2e/mpa/site.mpa.ts` || isSpecFile(path)
+  const separate = `website specs (.mpa.ts) and app specs (.e2e.ts) run in separate calls`
+  expect(() => planPasses([`e2e/mpa/site.mpa.ts`, `e2e/notes.e2e.ts:3`], undefined, exists))
+    .toThrow(separate)
+  expect(() => planPasses([`--smoke`, `e2e/mpa/site.mpa.ts`], undefined, exists)).toThrow(separate)
+  expect(() => planPasses([`e2e/mpa/site.mpa.ts`], `dev`, exists))
+    .toThrow(`E2E_SPA and E2E_COMMAND do not apply to website specs`)
+})
+
 Deno.test("the plan is printed as one pass line followed by one line for each argument", () => {
   expect(planLines(planPasses([`-g`, `two words`], undefined, isSpecFile))).toEqual([
     `pass dev other`,

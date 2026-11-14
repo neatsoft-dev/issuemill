@@ -23,10 +23,13 @@ deno task e2e:local
 | One spec                    | `deno task e2e:local e2e/sessions.e2e.ts`        |
 | The test at one line        | `deno task e2e:local e2e/sessions.e2e.ts:42`     |
 | Tests by name               | `deno task e2e:local -g "signing another"`       |
+| One website spec            | `deno task e2e:local e2e/mpa/site.mpa.ts`        |
 | Against the `dev` stack     | `deno task e2e`, at http://app.localhost         |
 | The report of the last run  | `deno task e2e:report`                           |
 
-Any argument that is not a spec path goes to Playwright as it is. The header of
+Any argument that is not a spec path goes to Playwright as it is. A call that names a website spec
+(`e2e/mpa/*.mpa.ts`) runs only website specs, through `e2e/mpa/run.sh`, and refuses an app spec
+beside it; `:42` and `-g` work there too. The header of
 [`infra/scripts/e2e-local.sh`](../infra/scripts/e2e-local.sh) lists the environment variables it
 reads, and the process cap to allow when you run it under one.
 

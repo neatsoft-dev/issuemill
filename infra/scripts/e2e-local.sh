@@ -9,6 +9,11 @@
 #   deno task e2e:local --smoke                  the smoke set: the specs CI runs on a pull request
 #                                                (`SMOKE_SPECS` of `e2e-local-plan.ts`)
 #
+# Website specs (`e2e/mpa/*.mpa.ts`) run instead when one is named, with every argument, through
+# `e2e/mpa/run.sh`: this script gives it Postgres and Valkey (containers, or `E2E_SERVICES` below)
+# and spare ports, and `run.sh` starts the rest. A call names website specs or app specs, not both.
+#   deno task e2e:local e2e/mpa/site.mpa.ts          one website spec; `:42` and `-g` work too
+#
 # What it starts, each on a spare loopback port, and removes again when it ends or is stopped:
 #   - Postgres and Valkey containers named `template-e2e-…`, with `CONTAINER_PROVIDER` (`podman`
 #     by default here; `deno task compose` runs Docker by default);
@@ -275,6 +280,32 @@ else
       }
     ' "$address" || { log "$address did not accept connections within 90 s"; exit 1; }
   done
+fi
+
+# The website's specs: `e2e/mpa/run.sh` makes its own database, `template_e2e`, and starts the
+# rest of its stack itself, so this script gives it only the services and spare ports. It
+# connects to `postgres` in the containers, because Postgres cannot drop the database a session
+# is connected to, and the container's first database has that name. It creates `vapid.json`
+# itself, so none may exist yet.
+if [ "${PASS_SERVER[0]}" = site ]; then
+  [ "$SERVICES" = environment ] || DB_NAME=postgres
+  read -r FRONT_PORT API_PORT MPA_PORT SPA_PORT <<<"$(spare_ports 4)"
+  ARGS=()
+  [ -z "${PASS_ARGS[0]}" ] || mapfile -t ARGS <<<"${PASS_ARGS[0]%$'\n'}"
+  log "running the website's specs with e2e/mpa/run.sh"
+  # In the background, so a signal reaches the traps above while it runs.
+  FRONT_PORT="$FRONT_PORT" API_PORT="$API_PORT" MPA_PORT="$MPA_PORT" \
+    SPA_PORT="$SPA_PORT" setsid timeout --kill-after=10 "${E2E_LOCAL_TIMEOUT:-1500}" \
+    bash e2e/mpa/run.sh "${ARGS[@]}" &
+  PIDS+=($!)
+  STATUS=0
+  wait "${PIDS[-1]}" || STATUS=$?
+  [ "$STATUS" != 124 ] || log "the website's specs did not finish within ${E2E_LOCAL_TIMEOUT:-1500} s"
+  log "e2e/mpa/run.sh exited with $STATUS"
+  exit "$STATUS"
+fi
+
+if [ "$SERVICES" = environment ]; then
   # A fresh database of its own. Dropped first, so a rerun starts empty instead of failing on
   # "already exists" or inheriting rows from the last run. `DB_NAME` is only the database to
   # connect to; it must exist.

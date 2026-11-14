@@ -6,8 +6,11 @@
  * `E2E_SPA` (or an empty string) and its own arguments, and reads the plan from standard output.
  */
 
-/** What serves the SPA during a pass. */
-export type Server = `dev` | `built`
+/**
+ * What serves the SPA during a pass. `site` is no SPA server: the pass runs the website's specs
+ * (`e2e/mpa/*.mpa.ts`) through `e2e/mpa/run.sh`, which starts a stack of its own.
+ */
+export type Server = `dev` | `built` | `site`
 
 /** Which spec files a pass may see: all of them, the offline ones, or all but the offline ones. */
 export type Specs = `all` | `offline` | `other`
@@ -59,6 +62,10 @@ const baseName = (path: string): string => path.slice(path.lastIndexOf(`/`) + 1)
  * finds that file; `e2e/notes.e2e.ts:42` becomes `notes.e2e.ts:42`, because Playwright matches it
  * against the path of the harness's copy. Every other argument goes to every pass as it is.
  *
+ * - A website spec named (`.mpa.ts`, an existing file): one `site` pass with every argument as
+ *   it is, since `e2e/mpa/run.sh` runs Playwright from `apps/mpa` and the path from the
+ *   repository root still matches. It throws when an SPA spec, `--smoke` or `forced` comes with
+ *   it: one Playwright run cannot serve both stacks.
  * - `forced` set: one pass on that server with every argument, in the order given.
  * - No spec named: every other spec on the dev server, then the offline specs on the built SPA.
  * - Specs named: a pass on the dev server when a spec that is not offline is named, then a pass
@@ -73,6 +80,17 @@ export function planPasses(
   const offline: string[] = []
   const shared: string[] = []
   const all: string[] = []
+  const isSpec = (arg: string, suffix: string): boolean => {
+    const file = arg.split(`:`)[0]
+    return file.endsWith(suffix) && isSpecFile(file)
+  }
+  if (args.some((arg) => isSpec(arg, `.mpa.ts`))) {
+    if (args.some((arg) => isSpec(arg, `.e2e.ts`) || arg === SMOKE_FLAG)) {
+      throw new Error(`website specs (.mpa.ts) and app specs (.e2e.ts) run in separate calls`)
+    }
+    if (forced) throw new Error(`E2E_SPA and E2E_COMMAND do not apply to website specs`)
+    return [{ server: `site`, specs: `all`, args }]
+  }
   const named = args.flatMap((arg) =>
     arg === SMOKE_FLAG ? SMOKE_SPECS.map((name) => `e2e/${name}`) : [arg]
   )
@@ -129,7 +147,12 @@ if (import.meta.main) {
       return false
     }
   }
-  for (const line of planLines(planPasses(args, forced || undefined, isSpecFile))) {
-    console.log(line)
+  let passes: Pass[]
+  try {
+    passes = planPasses(args, forced || undefined, isSpecFile)
+  } catch (error) {
+    console.error((error as Error).message)
+    Deno.exit(1)
   }
+  for (const line of planLines(passes)) console.log(line)
 }

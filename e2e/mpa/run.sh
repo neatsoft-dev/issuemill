@@ -12,6 +12,10 @@
 # `template_e2e` and runs the stack against that, so it never shares a database with another test
 # run on the same Postgres (CI runs it beside the integration tests).
 # `FRONT_PORT`, `API_PORT`, `MPA_PORT` and `SPA_PORT` default to 8080, 8000, 8001 and 8002.
+# Its arguments go to `playwright test`, which runs from `apps/mpa` and matches a spec path against
+# the file's absolute path, so a path from the repository root works:
+#   e2e/mpa/run.sh e2e/mpa/site.mpa.ts:42 -g "the home page"
+# `deno task e2e:local e2e/mpa/site.mpa.ts` starts Postgres and Valkey for it on spare ports.
 set -euo pipefail
 
 FRONT_PORT=${FRONT_PORT:-8080}
@@ -151,4 +155,4 @@ deno serve --allow-all --port "$MPA_PORT" --host 127.0.0.1 apps/mpa/dist/server.
 PIDS+=($!)
 wait_for mpa "${PIDS[-1]}" "$MPA_BASE_URL/health"
 
-deno task --cwd apps/mpa e2e
+deno task --cwd apps/mpa e2e "$@"
