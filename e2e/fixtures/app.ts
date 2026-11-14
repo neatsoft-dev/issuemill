@@ -141,12 +141,16 @@ export async function waitForLanding(page: Page): Promise<void> {
   )
 }
 
-/** Signs `email` in through the form and waits until the app has booted where sign-in lands. */
+/**
+ * Signs `email` in through the form and waits until the app has booted where sign-in lands. A load
+ * that a network change broke is made again at `/`, the home, which lands everyone where the form
+ * would have: the operator on Now, anyone else where Seed's home sends them.
+ */
 export async function signIn(page: Page, email: string, password: string): Promise<void> {
   await gotoApp(page, "/sign-in", page.locator("[data-e2e=auth-form-login]"))
   await page.locator("[data-e2e=auth-form-login]").fill(email)
   await page.locator("[data-e2e=auth-form-password]").fill(password)
-  await gotoApp(page, "/notes", page.locator("[data-e2e=shell-ws-status]"), async () => {
+  await gotoApp(page, "/", page.locator("[data-e2e=shell-ws-status]"), async () => {
     await page.locator("[data-e2e=auth-form-submit]").click()
     await waitForLanding(page)
   })

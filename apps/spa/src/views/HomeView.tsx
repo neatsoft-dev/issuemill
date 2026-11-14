@@ -9,6 +9,7 @@ import {
   PLANS,
 } from "@domain/billing"
 import { GroupRole } from "@domain/groups"
+import { canOpenAdmin, type UserRole } from "@domain/identity"
 import { GROUP_PATHS, NOTE_PATHS, SCREEN_PATHS } from "@ui/progressive.tsx"
 import { useAppText } from "@ui/i18n.ts"
 import { billingStore } from "../state/billing.ts"
@@ -21,6 +22,8 @@ import { isGuestSession } from "../state/guest.ts"
 export interface Landing {
   /** The person is signed in. */
   signedIn: boolean
+  /** The signed-in person's role, `undefined` while the session does not say it. */
+  role: UserRole | undefined
   /** The person is a guest, who cannot pay. */
   guest: boolean
   /** Every group the person belongs to with their role, or `null` until the list is read. */
@@ -43,12 +46,14 @@ export interface Landing {
  *
  * A person in any group they do not own came for that group, so they never meet the plan, even
  * though sign-up gave them an empty first group of their own. A guest cannot pay. A billing that
- * could not be read opens the notes rather than leave the person on a spinner. An operator never
- * comes here: the home is their Now (`app.tsx`).
+ * could not be read opens the notes rather than leave the person on a spinner. An operator stays:
+ * their home is Now, which `/` draws as soon as the role says so (`app.tsx`), so until the role is
+ * known nobody is sent on.
  */
 export function landingPath(landing: Landing): string | null {
   const plans = landing.plans ?? PLANS
   if (!landing.signedIn) return SCREEN_PATHS.signIn
+  if (landing.role === undefined || canOpenAdmin(landing.role)) return null
   if (!freePlanAllowsNothing(plans) || landing.guest) return NOTE_PATHS.list
   if (landing.groups === null) return null
   if (landing.groups.some((group) => group.role !== GroupRole.OWNER)) return NOTE_PATHS.list
@@ -69,7 +74,8 @@ export function landingPath(landing: Landing): string | null {
 export function HomeView() {
   const [, navigate] = useLocation()
   const t = useAppText()
-  const signedIn = sessionState.value.user !== null
+  const user = sessionState.value.user
+  const signedIn = user !== null
   const groupId = selectionStore.groupId.value
   const asks = signedIn && freePlanAllowsNothing() && !isGuestSession()
   useEffect(() => {
@@ -79,6 +85,7 @@ export function HomeView() {
   const failure = billingStore.error.value
   const target = landingPath({
     signedIn,
+    role: user?.role,
     guest: isGuestSession(),
     groups: groupsStore.loading.value ? null : groupsStore.groups.value,
     selectedGroupId: groupId,

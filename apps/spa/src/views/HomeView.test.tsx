@@ -1,9 +1,16 @@
 import { expect } from "@std/expect"
-import { describe, it } from "@std/testing/bdd"
+import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
+import { Window } from "happy-dom"
+import { render } from "preact"
+import { act } from "preact/test-utils"
+import { Router } from "wouter-preact"
+import { memoryLocation } from "wouter-preact/memory-location"
 import { BillingStatus, type Plan, PRO_PLAN_ID, toGroupBilling } from "@domain/billing"
 import { GroupRole } from "@domain/groups"
+import { type User, UserRole } from "@domain/identity"
 import { GROUP_PATHS, NOTE_PATHS, SCREEN_PATHS } from "@ui/progressive.tsx"
-import { type Landing, landingPath } from "./HomeView.tsx"
+import { HomeView, type Landing, landingPath } from "./HomeView.tsx"
+import { sessionState } from "../state/session.ts"
 import { TEST_PLANS, testLimits } from "../../../../libs/domain/billing/test-plans.ts"
 
 const NOW = new Date("2026-11-04T10:00:00Z")
@@ -49,6 +56,7 @@ const paying = toGroupBilling(
 /** A new owner, signed in, alone in the first group sign-up gave them. */
 const owner = (changes: Partial<Landing> = {}): Landing => ({
   signedIn: true,
+  role: UserRole.VIEWER,
   guest: false,
   groups: [{ id: "g", role: GroupRole.OWNER }],
   selectedGroupId: "g",
@@ -94,5 +102,70 @@ describe("landingPath", () => {
   it("sends a signed-out visitor to sign-in, and a person with no group to the notes", () => {
     expect(landingPath(owner({ signedIn: false }))).toBe(SCREEN_PATHS.signIn)
     expect(landingPath(owner({ groups: [], selectedGroupId: null }))).toBe(NOTE_PATHS.list)
+  })
+
+  it("sends nobody on while the role is not known, nor an operator, whose home is Now", () => {
+    const anyPlan = { plans: TEST_PLANS }
+    expect(landingPath(owner({ ...anyPlan, role: undefined }))).toBeNull()
+    expect(landingPath(owner({ ...anyPlan, role: UserRole.OPERATOR }))).toBeNull()
+    expect(landingPath(owner({ ...anyPlan, role: UserRole.ADMIN }))).toBeNull()
+  })
+})
+
+describe("HomeView", () => {
+  const window = new Window({ url: "http://app.localhost/" })
+  const own = { document: globalThis.document, window: globalThis.window }
+  let root: HTMLElement | null = null
+
+  beforeAll(() => {
+    Object.assign(globalThis, { document: window.document, window })
+  })
+
+  afterEach(async () => {
+    if (root) await act(() => render(null, root!))
+    document.body.innerHTML = ""
+    root = null
+    sessionState.value = { ...sessionState.value, user: null }
+  })
+
+  afterAll(async () => {
+    Object.assign(globalThis, own)
+    await window.happyDOM.close()
+  })
+
+  /** Draws the home at `/` for a person with `role`; answers the addresses it went to. */
+  async function open(role: UserRole | undefined): Promise<string[]> {
+    sessionState.value = { ...sessionState.value, user: { id: 7, role } as User }
+    const location = memoryLocation({ path: SCREEN_PATHS.home, record: true })
+    root = document.createElement("div")
+    document.body.append(root)
+    await act(() =>
+      render(
+        <Router hook={location.hook}>
+          <HomeView />
+        </Router>,
+        root!,
+      )
+    )
+    return location.history!
+  }
+
+  it("stays on / while the session has no role, and when it turns out an operator", async () => {
+    const history = await open(undefined)
+    expect(history).toEqual([SCREEN_PATHS.home])
+    const user = sessionState.value.user!
+    await act(() => {
+      sessionState.value = { ...sessionState.value, user: { ...user, role: UserRole.OPERATOR } }
+    })
+    expect(history).toEqual([SCREEN_PATHS.home])
+  })
+
+  it("sends a person below operator on to the notes once the role is known", async () => {
+    const history = await open(undefined)
+    const user = sessionState.value.user!
+    await act(() => {
+      sessionState.value = { ...sessionState.value, user: { ...user, role: UserRole.VIEWER } }
+    })
+    expect(history).toEqual([NOTE_PATHS.list])
   })
 })

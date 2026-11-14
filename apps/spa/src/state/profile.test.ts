@@ -1,7 +1,7 @@
 import { expect } from "@std/expect"
 import { afterEach, describe, it } from "@std/testing/bdd"
 import { RealtimeRequestError } from "@spy4x/realtime"
-import type { User, UserPushTokenPublic } from "@domain/identity"
+import { type User, type UserPushTokenPublic, UserRole } from "@domain/identity"
 import { createProfileStore } from "./profile.ts"
 import { sessionState } from "./session.ts"
 
@@ -49,6 +49,19 @@ describe("profile store", () => {
 
     expect(sessionState.value.user?.firstName).toBe("Edited elsewhere")
     expect(store.pushDevices.value.map((d) => d.deviceId)).toEqual(["phone"])
+  })
+
+  it("keeps the session's role when the profile read again names an older one", async () => {
+    sessionState.value = {
+      ...sessionState.value,
+      user: { ...user("Ada"), role: UserRole.OPERATOR },
+    }
+    const { store } = harness({ user: { ...user("Edited elsewhere"), role: UserRole.VIEWER } })
+
+    await store.refresh()
+
+    expect(sessionState.value.user?.firstName).toBe("Edited elsewhere")
+    expect(sessionState.value.user?.role).toBe(UserRole.OPERATOR)
   })
 
   it("saves the profile as a profile.update command and shows the saved name", async () => {

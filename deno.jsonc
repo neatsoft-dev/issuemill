@@ -359,8 +359,10 @@
       "description": "Unit tests in parallel; prints failures and one summary line. Paths run only those files; CI=true or --verbose prints everything"
     },
     "test:integration": {
-      "command": "ENV=test deno test --no-prompt -E -N -R=./libs/server/db/migrations,./libs/server/db/schema.sql,./libs/server/blog/seed-posts tests/integration",
-      "description": "Integration tests against your Postgres and Valkey"
+      // Deno's task shell has no `${@:-default}`: bash runs the files given, or the whole folder
+      // when every argument is a flag (CI passes `--parallel`).
+      "command": "ENV=test bash -c 'p=tests/integration; for a; do [[ $a == -* ]] || p=; done; exec deno test --no-prompt -E -N -R=./libs/server/db/migrations,./libs/server/db/schema.sql,./libs/server/blog/seed-posts \"$@\" $p' test:integration",
+      "description": "Integration tests against your Postgres and Valkey; paths run only those files"
     },
     "test:engine-systemd": {
       "command": "bash tests/engine-systemd/proof.sh",

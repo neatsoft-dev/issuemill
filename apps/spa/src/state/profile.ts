@@ -57,7 +57,13 @@ export function createProfileStore(
         pushDevices.value = copy ? copy.value.devices : []
       },
     )
-    if (answer.fresh) sessionState.value = { ...sessionState.value, user: answer.value.user }
+    if (answer.fresh) {
+      // `profile.get` reads a cached row whose role may be days old (`findOneCached`): the role
+      // stays the one the session's sign-in or `/api/auth/me` gave, or an operator's Now would
+      // turn into Seed's home.
+      const role = sessionState.value.user?.role ?? answer.value.user.role
+      sessionState.value = { ...sessionState.value, user: { ...answer.value.user, role } }
+    }
     pushDevices.value = answer.value.devices
   }
 
