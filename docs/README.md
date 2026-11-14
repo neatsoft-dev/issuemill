@@ -110,7 +110,7 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   person's picture in place of their initials.
 - [One large group](large-group.md): how one group behaves from a thousand notes to a million.
 - [Now and a project's page](engine-overview.md): what `/` and `/projects/:name` show from the
-  mirrored engine data, and how they update live.
+  mirrored engine data, how they update live, and how the API sets the daily budget.
 - [A run's page](engine-run-page.md): what `/runs/:id` shows of one run, and how it updates live.
 - [Projects](projects-page.md): what `/projects` lists for each project, its keys, and what its
   read costs.

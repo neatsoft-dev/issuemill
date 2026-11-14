@@ -148,6 +148,8 @@ export default {
   "Reason.ATTACHMENT_NOT_FOUND": "هذا الملف لم يعد موجودًا.",
   "Reason.AUTH_REQUIRED": "انتهت جلستك. سجّل الدخول مرة أخرى.",
   "Reason.BILLING_DISABLED": "الفوترة معطّلة.",
+  "Reason.BUDGET_CHANGED": "تغيّرت الميزانية اليومية منذ أن فتحت هذه الصفحة. لم يُحفظ شيء.",
+  "Reason.BUDGET_INVALID": "اختر عددًا صحيحًا من الدولارات من 0 إلى 1000. لم يُحفظ شيء.",
   "Reason.CATEGORY_NOT_EMPTY": "ما زالت في هذه الفئة عناصر. انقلها أو احذفها أولًا.",
   "Reason.CATEGORY_NOT_FOUND": "هذه الفئة لم تعد موجودة. اختر فئة أخرى.",
   "Reason.CATEGORY_REQUIRED": "العنصر المنشور يحتاج إلى فئة. اختر فئة، أو أخفِ العنصر أولًا.",

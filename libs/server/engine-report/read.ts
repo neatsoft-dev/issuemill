@@ -1,6 +1,6 @@
 /**
  * The report's facts, read from the mirror's `engine_*` tables and `v_slow_steps`
- * (docs/engine-mirror.md), read only, in one snapshot: the old `report` command's queries rewritten
+ * (docs/engine-mirror.md), and the daily budget set here when there is one (`daily_budget`), read only, in one snapshot: the old `report` command's queries rewritten
  * for Postgres. Text is ordered by bytes (`COLLATE "C"`), as SQLite orders it.
  *
  * Every row is checked with arktype. A JSON column the report cannot read (a run's `result`, a
@@ -11,7 +11,8 @@
  */
 import type postgres from "postgres"
 import { type } from "arktype"
-import { budgetOf, spentToday } from "@server/engine-queue/mirror.ts"
+import { readBudget } from "@server/engine-overview/budget.ts"
+import { spentToday } from "@server/engine-queue/mirror.ts"
 import type { Digest, LessonKind, ReportRun, RunAnswer, SlowStep } from "./digest.ts"
 
 /** Lesson kinds the report shows, most minutes first, as in the old engine's brief. */
@@ -183,7 +184,7 @@ export async function readDigest(
       `engine_meta`,
       MetaRows,
       await tx`
-        SELECT key, value FROM engine_meta WHERE key IN ('paused', 'daily_budget_usd')`,
+        SELECT key, value FROM engine_meta WHERE key = 'paused'`,
     )
     const value = (key: string) => meta.find((row) => row.key === key)?.value
     const byRun = new Map<string, string[]>()
@@ -230,7 +231,8 @@ export async function readDigest(
         sec: Math.round(row.sec),
       })),
       todayMicros: await spentToday(tx, now),
-      budgetUsd: budgetOf(value(`daily_budget_usd`)),
+      // The budget set here wins over the mirrored one, as on every page.
+      budgetUsd: await readBudget(tx as unknown as postgres.Sql),
       paused: value(`paused`) || null,
       loadHolds,
     }

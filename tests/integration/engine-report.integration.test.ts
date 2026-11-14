@@ -33,6 +33,7 @@ const MIGRATIONS = [
   `2026_12_16_0006_engine_runs.sql`,
   `2026_12_16_0009_engine_pushes.sql`,
   `2026_12_16_0012_digest_push_kind.sql`,
+  `2026_12_16_0018_daily_budget.sql`,
 ]
 const at = (iso: string) => new Date(`2026-11-${iso}:00.000Z`)
 

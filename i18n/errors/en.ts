@@ -116,6 +116,9 @@ export default {
   "Reason.ATTACHMENT_NOT_FOUND": "This file no longer exists.",
   "Reason.AUTH_REQUIRED": "Your session has ended. Sign in again.",
   "Reason.BILLING_DISABLED": "Billing is turned off.",
+  "Reason.BUDGET_CHANGED":
+    "The daily budget changed since you opened this page. Nothing was saved.",
+  "Reason.BUDGET_INVALID": "Choose a whole number of dollars from 0 to 1000. Nothing was saved.",
   "Reason.CATEGORY_NOT_EMPTY": "This category still has items. Move or delete them first.",
   "Reason.CATEGORY_NOT_FOUND": "This category no longer exists. Pick another one.",
   "Reason.CATEGORY_REQUIRED":

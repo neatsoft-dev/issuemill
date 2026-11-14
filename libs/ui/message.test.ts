@@ -31,6 +31,8 @@ const REASONS: Record<ErrorReason, true> = {
   ATTACHMENT_NOT_FOUND: true,
   AUTH_REQUIRED: true,
   BILLING_DISABLED: true,
+  BUDGET_CHANGED: true,
+  BUDGET_INVALID: true,
   CATEGORY_NOT_EMPTY: true,
   CATEGORY_NOT_FOUND: true,
   CATEGORY_REQUIRED: true,

@@ -43,8 +43,9 @@ A section with no rows is left out; a month with none at all says "Nothing was s
 2026." Costs are Ringmaster's own, from its price table ([engine import](engine-import.md)), not
 Claude Code's figures.
 
-The budget is read-only here: nothing in the SPA changes it yet, so the page offers no control for
-it.
+The budget is read-only here: the API sets it
+([engine-overview.md](engine-overview.md#set-the-daily-budget)), but nothing in the SPA does yet,
+so the page offers no control for it.
 
 | State             | What the page shows                                                                     |
 | ----------------- | --------------------------------------------------------------------------------------- |

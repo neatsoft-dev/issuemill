@@ -2378,3 +2378,12 @@ SELECT project, max_leads FROM project_lead_limits
 UNION ALL
 SELECT m.project, m.max_leads FROM engine_project_limits m
 WHERE NOT EXISTS (SELECT 1 FROM project_lead_limits o WHERE o.project = m.project);
+
+-- The daily budget set in this instance (docs/engine-overview.md), beside the mirrored
+-- `engine_meta.daily_budget_usd`, which the mirror overwrites. One row at most.
+CREATE TABLE daily_budget (
+    id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
+    usd INT4 NOT NULL CHECK (usd BETWEEN 0 AND 1000),
+    updated_by INT4 NOT NULL,
+    updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
+);

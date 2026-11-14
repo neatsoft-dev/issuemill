@@ -34,7 +34,8 @@ In this order, each section only when it has something:
 
 1. **Achievements**: the queue issues done in the window, each with its split, step or dependency
    tag and its run's PRs, then the runs' good news. `- none` when there is neither.
-2. **Spend**: today's spend against the daily budget, the window's, the merged issues per $100,
+2. **Spend**: today's spend against the daily budget (the one
+   [set here](engine-overview.md#set-the-daily-budget), else the mirrored one), the window's, the merged issues per $100,
    and how many done issues were features, split steps and dependencies.
 3. **Failures**: failed, timed-out, over-budget and out-of-turns runs, and the blocked issues.
 4. **Waiting**: the waiting issues with their PRs and what they wait on.

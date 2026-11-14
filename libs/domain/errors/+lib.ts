@@ -33,6 +33,7 @@ import type { SubscriberTokenRefusal } from "@domain/subscribers"
 import type { TagErrorCode } from "@domain/tags"
 import type {
   AskAnswerErrorCode,
+  BudgetErrorCode,
   LeadLimitErrorCode,
   ProjectAddErrorCode,
   RunStopErrorCode,
@@ -98,6 +99,7 @@ export type ErrorReason =
   | TagErrorCode
   | ProjectAddErrorCode
   | LeadLimitErrorCode
+  | BudgetErrorCode
   | RunStopErrorCode
   | AskAnswerErrorCode
   | SpendErrorCode

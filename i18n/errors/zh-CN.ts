@@ -108,6 +108,8 @@ export default {
   "Reason.ATTACHMENT_NOT_FOUND": "这个文件已不存在。",
   "Reason.AUTH_REQUIRED": "你的会话已结束，请重新登录。",
   "Reason.BILLING_DISABLED": "账单功能已关闭。",
+  "Reason.BUDGET_CHANGED": "你打开此页面后，每日预算已被更改。未保存任何内容。",
+  "Reason.BUDGET_INVALID": "请选择 0 到 1000 之间的整数美元金额。未保存任何内容。",
   "Reason.CATEGORY_NOT_EMPTY": "这个分类下还有商品，请先移走或删除它们。",
   "Reason.CATEGORY_NOT_FOUND": "这个分类已不存在，请选择其他分类。",
   "Reason.CATEGORY_REQUIRED": "已发布的商品需要一个分类。请选择一个分类，或先隐藏该商品。",

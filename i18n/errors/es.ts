@@ -124,6 +124,9 @@ export default {
   "Reason.ATTACHMENT_NOT_FOUND": "Este archivo ya no existe.",
   "Reason.AUTH_REQUIRED": "Tu sesión terminó. Vuelve a iniciar sesión.",
   "Reason.BILLING_DISABLED": "La facturación está desactivada.",
+  "Reason.BUDGET_CHANGED":
+    "El presupuesto diario cambió desde que abriste esta página. No se guardó nada.",
+  "Reason.BUDGET_INVALID": "Elige una cantidad entera de dólares del 0 al 1000. No se guardó nada.",
   "Reason.CATEGORY_NOT_EMPTY":
     "Esta categoría todavía tiene artículos. Muévelos o elimínalos primero.",
   "Reason.CATEGORY_NOT_FOUND": "Esta categoría ya no existe. Elige otra.",

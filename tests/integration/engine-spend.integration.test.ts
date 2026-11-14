@@ -38,6 +38,7 @@ const ENGINE_MIGRATIONS = [
   `2026_12_16_0014_projects_added.sql`,
   `2026_12_16_0015_ask_answers.sql`,
   `2026_12_16_0017_project_lead_limits.sql`,
+  `2026_12_16_0018_daily_budget.sql`,
 ]
 
 /** FIXTURE_NOW's engine day (05:00 on 12 November in the engine's zone). */
@@ -89,6 +90,7 @@ function api(app: postgres.Sql, role: UserRole | null) {
     undoAnswer: notHere,
     stopRun: notHere,
     setLeadLimit: notHere,
+    setBudget: notHere,
   })
   const auth = role === null ? null : buildAuthData({ user: { id: 1, role } })
   const mounted = mountRoute(`/engine`, route, auth)

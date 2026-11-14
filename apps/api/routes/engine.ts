@@ -5,6 +5,8 @@ import {
   AddProjectBody,
   AnswerBody,
   type AnswerInput,
+  BudgetBody,
+  type BudgetChange,
   type EngineOverview,
   type EngineProjectList,
   type EngineRunList,
@@ -12,6 +14,7 @@ import {
   type EngineSpend,
   LeadLimitBody,
   type LeadLimitChange,
+  MAX_DAILY_BUDGET_USD,
   MAX_PROJECT_LEADS,
   type ProjectCheck,
   ProjectName,
@@ -80,6 +83,14 @@ export const LEAD_LIMIT_INVALID =
 /** The answer to a lead limit set from a page that showed a limit that is not the one now. */
 export const leadLimitChanged = (current: number) =>
   `The lead limit changed since you opened this page. It's now ${current}. Nothing was saved.`
+
+/** The answer to a budget body that is not a whole number of dollars from 0 to the maximum. */
+export const BUDGET_INVALID =
+  `Choose a whole number of dollars from 0 to ${MAX_DAILY_BUDGET_USD}. Nothing was saved.`
+
+/** The answer to a budget set from a page that showed a budget that is not the one now. */
+export const budgetChanged = (current: number) =>
+  `The daily budget changed since you opened this page. It's now $${current}. Nothing was saved.`
 
 /** The answer to a run id that is no UUID, or that names no run. */
 export const RUN_NOT_FOUND = `No such run`
@@ -162,6 +173,20 @@ export interface EngineRouteDependencies {
     | { outcome: `changed`; current: number }
     | { outcome: `not_found` }
   >
+  /**
+   * Sets the daily budget to `value` dollars for the operator when it is `expected` now, with its
+   * audit row: `set`, `unchanged` when it is `value` already, or `changed` with the budget now.
+   * `now` is the moment today's spend is read for.
+   */
+  setBudget(
+    value: number,
+    expected: number,
+    actor: { userId: number; requestId: string | null },
+    now: Date,
+  ): Promise<
+    | { outcome: `set` | `unchanged`; change: BudgetChange }
+    | { outcome: `changed`; current: number }
+  >
   now?: () => Date
 }
 
@@ -222,6 +247,12 @@ export interface EngineRouteDependencies {
  *   `LEAD_LIMIT_INVALID`; a limit that is not `expected` now is 409 `LEAD_LIMIT_CHANGED` with
  *   `details.current`. A `value` equal to the limit now answers 200 and writes nothing; Undo is the
  *   same call with the two numbers swapped.
+ * - `PUT /budget` with a {@link BudgetBody} `{ value, expected }` (docs/engine-overview.md, "Set the
+ *   daily budget") sets the daily budget in this instance and answers 200 {@link BudgetChange}
+ *   `{ budgetUsd, previous, todayUsd }`. Behind the same-origin guard. A body that is no
+ *   `BudgetBody` is 400 `BUDGET_INVALID`; a budget that is not `expected` now is 409
+ *   `BUDGET_CHANGED` with `details.current`. A `value` equal to the budget now answers 200 and
+ *   writes nothing; Undo is the same call with the two numbers swapped.
  *
  * Each refusal writes nothing.
  *
@@ -371,6 +402,25 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
             details: { current: result.current },
           })
       }
+    })
+    .put(`/budget`, dependencies.mutationGuard, async (c) => {
+      // A body that is not JSON, or larger than the API's cap, is no budget either.
+      const body = BudgetBody(await readApiJson(c).catch(() => null))
+      if (body instanceof type.errors) {
+        return errorResponse(c, `bad_request`, {
+          message: BUDGET_INVALID,
+          reason: `BUDGET_INVALID`,
+        })
+      }
+      const result = await dependencies.setBudget(body.value, body.expected, actorOf(c), now())
+      if (result.outcome === `changed`) {
+        return errorResponse(c, `conflict`, {
+          message: budgetChanged(result.current),
+          reason: `BUDGET_CHANGED`,
+          details: { current: result.current },
+        })
+      }
+      return c.json(result.change)
     })
 }
 

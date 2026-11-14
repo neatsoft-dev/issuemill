@@ -102,7 +102,8 @@ engine's dashboard:
 2. **Needs you**: open asks and blocked queue items, grouped by project, read-only. Its caption
    counts only the rows with no answer.
 3. **Today's budget**: the cost of the runs that started today against the daily budget. The
-   budget is `engine_meta.daily_budget_usd`, or $300 when unset or invalid.
+   budget is the one [set here](#set-the-daily-budget), else the mirrored
+   `engine_meta.daily_budget_usd`, or $300 when that is unset or invalid.
 4. **Key figures**: merged issues per $100 over 7 and 30 days, runs today and running now, and
    failed runs over 7 days.
 5. **Lead runs**: the last 20, newest first. Each opens [the run's page](engine-run-page.md).
@@ -160,8 +161,8 @@ queue shows at most 200 open items. A PR or a waiting row links only to `https:/
 
 ## Live updates
 
-1. A mirror or import pass that changed rows, "Add project", and an answer or Undo on "Needs you"
-   send `engine_change` ([engine-mirror.md](engine-mirror.md#change-notifications)).
+1. A mirror or import pass that changed rows, "Add project", a lead limit or daily budget set, and
+   an answer or Undo on "Needs you" send `engine_change` ([engine-mirror.md](engine-mirror.md#change-notifications)).
 2. The API hears it and sends a hint with the group id `engine` to every operator's sockets. The
    hint carries no data.
 3. The SPA reads the open page again, `/api/engine/overview` or `/api/engine/projects/:name`, only
@@ -170,6 +171,39 @@ queue shows at most 200 open items. A PR or a waiting row links only to `https:/
 
 A reconnecting socket pulls everything, the dashboard included, so a change missed while offline
 shows up. There is no polling.
+
+## Set the daily budget
+
+`PUT /api/engine/budget` with `{ "value": 150, "expected": 200 }` sets the daily budget in whole
+dollars: `value` is the new budget, `expected` the budget the page showed. Who may call it is the
+same as for every engine page: an operator or higher with the second factor (anyone below gets
+404), behind the same-origin check. No page offers it yet; the Limits page will
+([spy4x/ringmaster#288](https://github.com/spy4x/ringmaster/issues/288)). The answers, in order:
+
+| Answer | Code             | When                                                                                |
+| ------ | ---------------- | ----------------------------------------------------------------------------------- |
+| 400    | `BUDGET_INVALID` | The body is not JSON, is over the API's 64 KiB cap, or is not exactly `{ value, expected }` with `value` a whole number from 0 to 1000 and `expected` a whole number from 0. |
+| 409    | `BUDGET_CHANGED` | The budget now is not `expected`; `details.current` holds it, and the message says it. |
+| 200    |                  | `{ budgetUsd, previous, todayUsd }`: the budget now, the one before, and today's spend in dollars. |
+
+A `value` equal to the budget now answers 200 with `previous` equal to `budgetUsd` and writes
+nothing, so a retried request logs once. Undo is the same call with the two numbers swapped. A
+budget at or below `todayUsd` stops no run: the runs already going finish, and the pages show the
+over-budget alarm. The maximum, 1000, is the old engine's (`MAX_DAILY_BUDGET_USD` in
+`libs/domain/engine`).
+
+A change writes, in one transaction, the one row of `daily_budget` (the dollars, who set it and
+when), an `audit_events` row of kind `engine.budget_set` with `{ old, new }` in `details` and the
+actor and request id, and an engine change notification. Two sets take one lock, so the second
+reads the first's budget and answers 409.
+
+Now, a project's page, Spend and the daily report read the budget set here when there is one,
+else the mirrored `engine_meta.daily_budget_usd` (`readBudget` in
+`libs/server/engine-overview/budget.ts`). The set never writes `engine_meta` nor the old engine's
+file, so the old engine keeps its own budget until the handover
+([spy4x/ringmaster#60](https://github.com/spy4x/ringmaster/issues/60)). The tick reads only the
+mirrored budget, so the shadow tick keeps comparing with the old engine honestly
+([engine-queue.md](engine-queue.md#what-it-reads)).
 
 ## Next
 

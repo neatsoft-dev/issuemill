@@ -34,6 +34,7 @@ import { addProject, checkProject } from "@server/engine-overview/add-project.ts
 import { answerRow, undoAnswer } from "@server/engine-overview/answers.ts"
 import { askStop } from "@server/engine-runs/stop-request.ts"
 import { setLeadLimit } from "@server/engine-overview/lead-limit.ts"
+import { setBudget } from "@server/engine-overview/budget.ts"
 import { createMcpRoute } from "./routes/mcp.ts"
 import { engineReader } from "@server/engine-mirror/tools.ts"
 import { liveUserRole } from "@server/auth/admin-users.ts"
@@ -273,6 +274,7 @@ app.route(
     undoAnswer: (id, actor) => undoAnswer(sql, id, actor),
     stopRun: (id, now, actor, at) => askStop(sql, id, now, actor, at),
     setLeadLimit: (name, value, expected, actor) => setLeadLimit(sql, name, value, expected, actor),
+    setBudget: (value, expected, actor, now) => setBudget(sql, value, expected, actor, now),
   }),
 )
 // The read-only MCP server over the engine mirror, for an operator's token (docs/mcp.md).

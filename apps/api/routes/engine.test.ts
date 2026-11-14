@@ -12,7 +12,8 @@ import type {
   ProjectListRow,
   RunListRow,
 } from "@domain/engine"
-import { UserRole } from "@domain/identity"
+import { UserMFAStatus, UserRole } from "@domain/identity"
+import { SecondFactorStatus } from "@spy4x/server/sign-in"
 import type { APIContext } from "../_types.ts"
 import { buildAuthData } from "../_testing/fake-auth.ts"
 import { MAX_JSON_BODY_BYTES } from "../services/json-body.ts"
@@ -33,6 +34,8 @@ import {
   ANSWER_UNDONE,
   ASK_ANSWERED,
   ASK_NOT_WAITING,
+  BUDGET_INVALID,
+  budgetChanged,
   createEngineRoute,
   ENGINE_NOT_FOUND,
   LEAD_LIMIT_INVALID,
@@ -100,6 +103,8 @@ function buildApp(
   const stops: [string, boolean, { userId: number; requestId: string | null }, Date][] = []
   const limits = new Map([[`seed`, 2]])
   const sets: [string, number, number, { userId: number; requestId: string | null }][] = []
+  let budget = 300
+  const budgetSets: [number, number, { userId: number; requestId: string | null }, Date][] = []
   const route = createEngineRoute({
     auth: testSessionGuards(),
     limit,
@@ -141,6 +146,15 @@ function buildApp(
       if (current !== expected) return Promise.resolve({ outcome: `changed`, current })
       limits.set(name, value)
       const change = { name, leadLimit: value, previous: current, running: 3 }
+      return Promise.resolve({ outcome: value === current ? `unchanged` : `set`, change })
+    },
+    setBudget: (value, expected, actor, at) => {
+      budgetSets.push([value, expected, actor, at])
+      if (failing) return Promise.reject(new Error(`relation does not exist`))
+      const current = budget
+      if (current !== expected) return Promise.resolve({ outcome: `changed`, current })
+      budget = value
+      const change = { budgetUsd: value, previous: current, todayUsd: 12.5 }
       return Promise.resolve({ outcome: value === current ? `unchanged` : `set`, change })
     },
     overview: (now) => {
@@ -186,6 +200,7 @@ function buildApp(
     undos,
     stops,
     sets,
+    budgetSets,
   }
 }
 
@@ -1034,5 +1049,128 @@ describe(`lead limit route`, () => {
   it(`answers 500 when the store fails`, async () => {
     const { app } = buildApp(operator, true)
     expect((await putLeadLimit(app, `seed`, limitBody(5, 2))).status).toBe(500)
+  })
+})
+
+const putBudget = (
+  app: ReturnType<typeof buildApp>[`app`],
+  body: string,
+  headers: Readonly<Record<string, string>> = sameOriginHeaders,
+) => app.request(`${API_URL}/engine/budget`, { method: `PUT`, headers, body })
+
+describe(`budget route`, () => {
+  it(`sets the budget for the operator and answers the new, the previous and today's spend`, async () => {
+    const { app, budgetSets, limited } = buildApp(operator)
+    const response = await putBudget(app, limitBody(150, 300))
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ budgetUsd: 150, previous: 300, todayUsd: 12.5 })
+    expect(budgetSets).toEqual([[150, 300, { userId: 7, requestId: `req-test-1` }, NOW]])
+    expect(limited).toEqual([`/api/engine/budget`])
+  })
+
+  it(`undoes a set with the same call, the two numbers swapped`, async () => {
+    const { app } = buildApp(operator)
+    expect((await putBudget(app, limitBody(0, 300))).status).toBe(200)
+    const undo = await putBudget(app, limitBody(300, 0))
+    expect(await undo.json()).toEqual({ budgetUsd: 300, previous: 0, todayUsd: 12.5 })
+  })
+
+  it(`answers 200 with the budget unchanged when the value is the budget now`, async () => {
+    const { app } = buildApp(operator)
+    const response = await putBudget(app, limitBody(300, 300))
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ budgetUsd: 300, previous: 300, todayUsd: 12.5 })
+  })
+
+  it(`answers 409 BUDGET_CHANGED with the budget now when the page showed another`, async () => {
+    const { app } = buildApp(operator)
+    const response = await putBudget(app, limitBody(150, 200))
+
+    expect(response.status).toBe(409)
+    expect(await apiError(response)).toMatchObject({
+      reason: `BUDGET_CHANGED`,
+      message: budgetChanged(300),
+      details: { current: 300 },
+    })
+    expect(budgetChanged(300)).toBe(
+      `The daily budget changed since you opened this page. It's now $300. Nothing was saved.`,
+    )
+  })
+
+  it(`answers 400 BUDGET_INVALID for any body that is no whole number of dollars from 0 to 1000, setting nothing`, async () => {
+    const { app, budgetSets } = buildApp(operator)
+    const bodies = [
+      limitBody(-1, 300),
+      limitBody(1001, 300),
+      limitBody(1.5, 300),
+      limitBody(`150`, 300),
+      limitBody(null, 300),
+      JSON.stringify({ expected: 300 }),
+      JSON.stringify({ value: 150 }),
+      limitBody(150, -1),
+      limitBody(150, 1.5),
+      limitBody(150, `300`),
+      JSON.stringify({ value: 150, expected: 300, project: `seed` }),
+      `not json`,
+      `null`,
+      `[]`,
+      // A valid body padded with whitespace past the API's 64 KiB cap on a JSON body.
+      `${` `.repeat(MAX_JSON_BODY_BYTES)}${limitBody(150, 300)}`,
+    ]
+    for (const body of bodies) {
+      const response = await putBudget(app, body)
+      expect(response.status, body.slice(0, 40)).toBe(400)
+      expect(await apiError(response)).toMatchObject({
+        reason: `BUDGET_INVALID`,
+        message: BUDGET_INVALID,
+      })
+    }
+    expect(BUDGET_INVALID).toBe(
+      `Choose a whole number of dollars from 0 to 1000. Nothing was saved.`,
+    )
+    expect(budgetSets).toEqual([])
+  })
+
+  it(`accepts the bounds 0 and 1000, and an expected budget above 1000`, async () => {
+    const { app } = buildApp(operator)
+    expect((await putBudget(app, limitBody(1000, 300))).status).toBe(200)
+    expect((await putBudget(app, limitBody(0, 1000))).status).toBe(200)
+    // An expected budget no page can show reaches the store, which answers that it is not that.
+    expect((await putBudget(app, limitBody(5, 5000))).status).toBe(409)
+  })
+
+  it(`answers 404 to a viewer's set, setting nothing`, async () => {
+    const { app, budgetSets } = buildApp(buildAuthData({ user: { id: 7, role: UserRole.VIEWER } }))
+    const response = await putBudget(app, limitBody(150, 300))
+    expect(response.status).toBe(404)
+    expect((await apiError(response)).message).toBe(ENGINE_NOT_FOUND)
+    expect(budgetSets).toEqual([])
+  })
+
+  it(`refuses a cross-site or signed-out set, setting nothing`, async () => {
+    const crossSite = buildApp(operator)
+    expect((await putBudget(crossSite.app, limitBody(150, 300), crossSiteHeaders)).status)
+      .toBe(403)
+    expect(crossSite.budgetSets).toEqual([])
+    const signedOut = buildApp(null)
+    expect(
+      (await putBudget(signedOut.app, limitBody(150, 300), sameOriginWithoutCookieHeaders)).status,
+    ).toBe(401)
+    expect(signedOut.budgetSets).toEqual([])
+  })
+
+  it(`refuses an operator who has not entered the second factor yet, setting nothing`, async () => {
+    const { app, budgetSets } = buildApp(buildAuthData({
+      user: { id: 7, role: UserRole.OPERATOR, mfa: UserMFAStatus.CONFIGURED },
+      session: { secondFactor: SecondFactorStatus.Pending },
+    }))
+    expect((await putBudget(app, limitBody(150, 300))).status).toBe(401)
+    expect(budgetSets).toEqual([])
+  })
+
+  it(`answers 500 when the store fails`, async () => {
+    const { app } = buildApp(operator, true)
+    expect((await putBudget(app, limitBody(150, 300))).status).toBe(500)
   })
 })

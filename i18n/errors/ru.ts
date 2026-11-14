@@ -133,6 +133,9 @@ export default {
   "Reason.ATTACHMENT_NOT_FOUND": "Этого файла больше нет.",
   "Reason.AUTH_REQUIRED": "Сеанс закончился. Войдите снова.",
   "Reason.BILLING_DISABLED": "Оплата отключена.",
+  "Reason.BUDGET_CHANGED":
+    "Дневной бюджет изменился, пока страница была открыта. Ничего не сохранено.",
+  "Reason.BUDGET_INVALID": "Выберите целое число долларов от 0 до 1000. Ничего не сохранено.",
   "Reason.CATEGORY_NOT_EMPTY":
     "В этой категории ещё есть товары. Сначала перенесите или удалите их.",
   "Reason.CATEGORY_NOT_FOUND": "Этой категории больше нет. Выберите другую.",

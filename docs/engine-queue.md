@@ -27,7 +27,9 @@ It prints one JSON line, `{ "success": true, "output": { "tickId", "decisions", 
   in this instance (`project_lead_limits`, [engine-projects.md](engine-projects.md#set-the-lead-limit))
   is not read: until the handover the tick obeys the old engine's limits, so its decisions stay
   comparable with the old engine's. The handover switches the tick and the dispatcher to
-  `v_lead_limits`. A planner order
+  `v_lead_limits`. A daily budget set here (`daily_budget`,
+  [engine-overview.md](engine-overview.md#set-the-daily-budget)) is not read either, for the same
+  reason; the handover switches the tick's budget stop to it too. A planner order
   that is no list of `owner/repo#n` fails the tick. A planning input that is no
   `{ at, refs }` with a readable time and a list of `owner/repo#n` counts as missing, so the
   repository is planned again.
