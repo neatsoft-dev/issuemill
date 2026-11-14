@@ -2047,6 +2047,8 @@ export default {
   "Shortcuts.undoAnswer": "Undo the last answer",
   "Shortcuts.searchRuns": "Search runs",
   "Shortcuts.clearFilters": "Clear filters",
+  "Shortcuts.leadLimit": "Change the lead limit",
+  "Palette.stopAllRuns": "Stop all runs",
   "Shortcuts.nextRun": "Next run",
   "Shortcuts.previousRun": "Previous run",
   "Shortcuts.openRun": "Open the highlighted run",

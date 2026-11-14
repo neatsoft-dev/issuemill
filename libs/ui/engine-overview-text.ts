@@ -153,22 +153,26 @@ export function queueCounts(counts: Record<string, number>): string {
   return [...known, ...other].map((status) => `${counts[status]} ${status}`).join(` · `)
 }
 
+/** A queue item's mark, with its one-line meaning as the project page shows it under the mark. */
 const QUEUE_STATUS: Record<string, StatusLabel> = {
-  blocked: { text: `Blocked`, status: `blocked`, title: `Failed twice. Needs a look.` },
+  blocked: {
+    text: `Blocked`,
+    status: `blocked`,
+    title: `Failed twice. Needs you to look before it runs again.`,
+  },
   waiting: {
     text: `Waiting`,
     status: `waiting`,
     title: `Waits on other work. Back in the queue once that closes or the issue changes.`,
   },
-  claimed: { text: `Claimed`, status: `claimed` },
-  queued: { text: `Queued`, status: `queued` },
+  claimed: { text: `Claimed`, status: `claimed`, title: `A run has taken it.` },
+  queued: { text: `Queued`, status: `queued`, title: `Waits for a free lead slot.` },
 }
 
 const PARKED: StatusLabel = {
   text: `Parked`,
   status: `parked`,
-  title:
-    `Stopped early on purpose, for slow CI or a long session. The next run picks up from the handoff below.`,
+  title: `Stopped early on purpose. The next run picks up from its handoff.`,
 }
 
 /** A queue item's mark: "Parked" for a claimed or queued item whose reason says it was parked. */

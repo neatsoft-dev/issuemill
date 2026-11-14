@@ -1,0 +1,161 @@
+import type { APIRequestContext, Locator, Page } from "@playwright/test"
+import { AxeBuilder } from "@axe-core/playwright"
+import { expect, test } from "./fixtures/stack.ts"
+import { gotoApp, signIn } from "./fixtures/app.ts"
+import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
+import { signUpWithCode } from "./fixtures/sign-up.ts"
+
+/**
+ * A project's page (`/projects/:name`, docs/engine-overview.md): `l` focuses the lead limit, an
+ * arrow sets it at once with a toast that offers Undo, the page passes axe-core without sideways
+ * scrolling at 390 px, and "Stop all runs" asks first, then says which runs it could not stop.
+ */
+
+const appBase = "http://app.localhost"
+const headers = { origin: appBase, "sec-fetch-site": "same-origin" }
+const password = "Passw0rd!"
+const OPERATOR = 2
+
+/** The WCAG A and AA rules axe-core checks a page against. */
+const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
+
+async function cleanup(request: APIRequestContext, email: string): Promise<void> {
+  const response = await request.post(`${appBase}/api/test/cleanup-user`, {
+    data: { login: email },
+  })
+  expect.soft(response.status(), await response.text()).toBe(200)
+}
+
+/** Signs up `email` as a person, then makes them an operator; they are signed out after. */
+async function signUpOperator(request: APIRequestContext, email: string): Promise<void> {
+  const signedUp = await signUpWithCode(request, `${appBase}/api/auth/password/sign-up`, {
+    headers,
+    data: { email, password },
+  })
+  expect(signedUp.ok(), await signedUp.text()).toBe(true)
+  const signedOut = await request.post(`${appBase}/api/auth/sign-out`, { headers })
+  expect(signedOut.ok(), await signedOut.text()).toBe(true)
+  const promoted = await request.post(`${appBase}/api/test/set-role`, {
+    data: { login: email, role: OPERATOR },
+  })
+  expect(promoted.ok(), await promoted.text()).toBe(true)
+}
+
+/** Every axe-core violation inside the page's `<main>`, as `rule: target` lines. */
+async function violationsInMain(page: Page): Promise<string[]> {
+  const { violations } = await new AxeBuilder({ page }).include("main").withTags(WCAG_TAGS)
+    .analyze()
+  return violations.flatMap((violation) =>
+    violation.nodes.map((node) => `${violation.id}: ${node.target.join(" ")}`)
+  )
+}
+
+/** How far the page scrolls sideways; 0 or less when it does not. */
+const overflow = (page: Page) =>
+  page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+
+/**
+ * The link a tap near a row's right end lands on, through any stretched `::after`, and whether the
+ * row is at least 44 px tall.
+ */
+const rowTap = (row: Locator) =>
+  row.evaluate((element) => {
+    const box = element.getBoundingClientRect()
+    const hit = document.elementFromPoint(box.right - 8, box.top + box.height / 2)
+    return { href: hit?.closest("a")?.href ?? null, tall: box.height >= 44 }
+  })
+
+/** How many lines of text an element takes. */
+const lineCount = (element: Locator) =>
+  element.evaluate((node) =>
+    Math.round(node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight))
+  )
+
+test.describe("a project's page", () => {
+  test("l focuses the lead limit, an arrow sets it with Undo, Stop all runs asks first, and it passes axe-core at 390 px", async ({ page, request }) => {
+    test.setTimeout(90_000)
+    const email = `e2e-project-page-${uuidV7().slice(-8)}@example.com`
+    const name = `e2e-${uuidV7().slice(-8)}`
+    const blockedIssue = `spy4x/${name}#97`
+    try {
+      await signUpOperator(request, email)
+      // A checkout, so the project can be added, and a run of it still going in the old engine.
+      const checkout = await request.post(`${appBase}/api/test/engine-checkout`, { data: { name } })
+      expect(checkout.ok(), await checkout.text()).toBe(true)
+      const run = await request.post(`${appBase}/api/test/engine-run`, {
+        data: { name: `e2e-${uuidV7().slice(-8)}`, project: name, activity: `e2e` },
+      })
+      expect(run.ok(), await run.text()).toBe(true)
+      // An ended run whose issue is blocked: a queue row, and a recent run with a long title.
+      const blocked = await request.post(`${appBase}/api/test/engine-run`, {
+        data: {
+          name: `e2e-${uuidV7().slice(-8)}`,
+          project: name,
+          issue: blockedIssue,
+          title: `A queue item whose title is far too long to fit on one line of a phone screen`,
+          blocked: true,
+        },
+      })
+      expect(blocked.ok(), await blocked.text()).toBe(true)
+      await signIn(page, email, password)
+      await gotoApp(page, `/projects/new`, page.locator("[data-e2e=project-add-name]"))
+      await page.locator("[data-e2e=project-add-name]").fill(name)
+      await page.locator("[data-e2e=project-add-submit]").click()
+      await expect(page).toHaveURL(`/projects/${name}`)
+      await expect(page.locator("[data-e2e=project-title]")).toHaveText(name)
+
+      // A new project starts at lead limit 0, which reads Off.
+      const stepper = page.getByRole("spinbutton", { name: "Lead limit" })
+      await expect(stepper).toHaveText("Off")
+      await page.locator("[data-e2e=project-title]").click()
+      await page.keyboard.press("l")
+      await expect(stepper).toBeFocused()
+      await page.keyboard.press("ArrowUp")
+      await expect(stepper).toHaveText("1")
+      const toast = page.locator("[data-e2e=lead-limit-toast]")
+      await expect(toast).toContainText("Lead limit set to 1.")
+      await expect(toast).toContainText(/The \$\d+ daily budget still applies\./)
+      await page.locator("[data-e2e=lead-limit-undo]").click()
+      await expect(stepper).toHaveText("Off")
+      await expect(toast).toContainText("Lead limit set to 0.")
+
+      await page.setViewportSize({ width: 390, height: 1200 })
+      await expect(page.locator("[data-e2e=now-running-row]")).toHaveCount(1)
+      expect(await violationsInMain(page), `the project's page at 390 px`).toEqual([])
+      expect(await overflow(page), `the project's page scrolls sideways at 390 px`)
+        .toBeLessThanOrEqual(0)
+      // A finger anywhere on a queue row opens its issue, and the row is at least 44 px tall.
+      const queueRow = page.locator("[data-e2e=project-queue-row]").first()
+      expect.soft(await rowTap(queueRow), `what a tap at a queue row's far end hits`).toEqual({
+        href: `https://github.com/${blockedIssue.replace(`#`, `/issues/`)}`,
+        tall: true,
+      })
+      // A recent run's long title wraps to two lines on a phone, as every list's title does.
+      const longTitle = page.locator("[data-e2e=project-recent-title]", { hasText: `far too long` })
+      expect.soft(await lineCount(longTitle), `lines of a long recent run title at 390 px`).toBe(2)
+      await page.screenshot({ path: test.info().outputPath(`project-390.png`), fullPage: true })
+
+      // The old engine's runs cannot be stopped from here until the handover: the page says so.
+      await page.locator("[data-e2e=project-more]").click()
+      await page.locator("[data-e2e=project-stop-all]").click()
+      const dialog = page.locator("[data-e2e=project-stop-dialog]")
+      await expect(dialog).toContainText(`Stop all runs in ${name}?`)
+      await page.locator("[data-e2e=project-stop-confirm]").click()
+      await expect(dialog).toHaveCount(0)
+      await expect(page.locator("[data-e2e=project-stop-toast]")).toContainText(
+        "Couldn't stop 1 of 1 run: No such run. That run keeps going.",
+      )
+
+      // A full load of a name no project has says so and offers to add it.
+      await gotoApp(page, `/projects/${name}x`, page.locator("[data-e2e=project-missing]"))
+      await expect(page.locator("[data-e2e=project-title]")).toHaveText("Project not found")
+      await expect(page.locator("[data-e2e=project-missing]")).toContainText(`"${name}x"`)
+    } finally {
+      // Off "Needs you", so a later spec on Now does not see this blocked item.
+      await request.post(`${appBase}/api/test/engine-queue/unblock`, {
+        data: { issues: [blockedIssue] },
+      })
+      await cleanup(request, email)
+    }
+  })
+})

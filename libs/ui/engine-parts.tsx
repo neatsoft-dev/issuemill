@@ -18,13 +18,15 @@ export const LINK =
  * The issue as "#12", or "seed#12" when its repository is not `from`'s, linked to GitHub when it
  * is an `owner/repo#n`; anything else shows as it is.
  */
-export function IssueLink({ issue, from }: { issue: string; from?: string }): JSX.Element {
+export function IssueLink(
+  { issue, from, class: extra = `` }: { issue: string; from?: string; class?: string },
+): JSX.Element {
   const href = issueUrl(issue)
   const repo = issue.split(`#`)[0]
   const label = from && repo !== from.split(`#`)[0]
     ? `${repo.split(`/`).pop()}${issueNumber(issue)}`
     : issueNumber(issue)
-  return href ? <a class={LINK} href={href}>{label}</a> : <span>{issue}</span>
+  return href ? <a class={`${LINK} ${extra}`.trim()} href={href}>{label}</a> : <span>{issue}</span>
 }
 
 /** A status as preact-ui's `StatusMark`, its shape and tone, with its explanation as the tooltip. */

@@ -1821,6 +1821,8 @@ export default {
   "Shortcuts.undoAnswer": "撤销上一次回复",
   "Shortcuts.searchRuns": "搜索运行",
   "Shortcuts.clearFilters": "清除筛选",
+  "Shortcuts.leadLimit": "更改 lead 上限",
+  "Palette.stopAllRuns": "停止所有运行",
   "Shortcuts.nextRun": "下一个运行",
   "Shortcuts.previousRun": "上一个运行",
   "Shortcuts.openRun": "打开选中的运行",

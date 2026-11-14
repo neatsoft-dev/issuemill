@@ -2296,6 +2296,8 @@ export default {
   "Shortcuts.undoAnswer": "Отменить последний ответ",
   "Shortcuts.searchRuns": "Искать запуски",
   "Shortcuts.clearFilters": "Сбросить фильтры",
+  "Shortcuts.leadLimit": "Изменить лимит лидов",
+  "Palette.stopAllRuns": "Остановить все запуски",
   "Shortcuts.nextRun": "Следующий запуск",
   "Shortcuts.previousRun": "Предыдущий запуск",
   "Shortcuts.openRun": "Открыть выделенный запуск",

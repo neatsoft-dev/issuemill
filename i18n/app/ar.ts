@@ -2360,6 +2360,8 @@ export default {
   "Shortcuts.undoAnswer": "التراجع عن آخر رد",
   "Shortcuts.searchRuns": "البحث في التشغيلات",
   "Shortcuts.clearFilters": "مسح عوامل التصفية",
+  "Shortcuts.leadLimit": "تغيير حد القائد",
+  "Palette.stopAllRuns": "إيقاف كل التشغيلات",
   "Shortcuts.nextRun": "التشغيل التالي",
   "Shortcuts.previousRun": "التشغيل السابق",
   "Shortcuts.openRun": "فتح التشغيل المحدد",

@@ -1,0 +1,154 @@
+import { signal } from "@preact/signals"
+import { useEffect, useMemo } from "preact/hooks"
+import { Redirect, useLocation } from "wouter-preact"
+import { createOnlineStatus } from "@spy4x/preact-signals/online"
+import { canOpenAdmin } from "@domain/identity"
+import { usd } from "@ui/engine-overview-text.ts"
+import { runPath, SCREEN_PATHS } from "@ui/progressive.tsx"
+import { LEAD_LIMIT_ID, ProjectScreen } from "@ui/project-screen.tsx"
+import { leadLimitNote, PROJECT_TEXT as T, stopAllMessage } from "@ui/project-text.ts"
+import { singleKeys } from "@platform/shortcuts.ts"
+import { engineOverviewStore as store } from "../state/engine-overview.ts"
+import { createLeadLimit, type LeadLimit, stopProjectRuns } from "../state/project-actions.ts"
+import { sessionState } from "../state/session.ts"
+import { toasts } from "../state/toasts.ts"
+
+const network = createOnlineStatus()
+
+/** The toast after a lead limit change; a later change replaces it. */
+const LEAD_LIMIT_TOAST = `lead-limit-set`
+
+/**
+ * What the palette and the shortcuts reach on the open project's page: the lead limit, and the
+ * "Stop all runs" confirmation while the project has runs going and the browser is online. `null`
+ * on every other page.
+ */
+export const projectPageActions = signal<
+  { focusLeadLimit(): void; openStopAll(): void; stopAll: boolean } | null
+>(null)
+
+/** Whether "Stop all runs" asks for confirmation now, and whether its stops are on their way. */
+const stopConfirm = signal(false)
+const stopping = signal(false)
+
+/**
+ * The project name in a page's address. The router decodes only what `decodeURI` does, so a name
+ * with an encoded reserved character is decoded here; an address that is not valid encoding stays
+ * as written and the API finds no project of that name.
+ */
+export function projectParam(param: string): string {
+  try {
+    return decodeURIComponent(param)
+  } catch {
+    return param
+  }
+}
+
+function openUrl(url: string): void {
+  globalThis.open(url, `_blank`, `noopener`)
+}
+
+function focusLeadLimit(): void {
+  document.getElementById(LEAD_LIMIT_ID)?.focus()
+}
+
+/**
+ * Saves a lead limit change with the page's own `limit` and, once it lands, says so in a toast with
+ * Undo. Undo sets the limit back the same way, with the two numbers swapped, so its own toast offers
+ * to undo it again. A limit that was that number already, set in another tab, gets no Undo: undoing
+ * would put back a number this page never had confirmed.
+ */
+async function changeLeadLimit(limit: LeadLimit, next: number, known: number): Promise<void> {
+  const outcome = await limit.set(next, known)
+  if (!outcome) return
+  if (outcome.already) {
+    toasts.success({
+      id: LEAD_LIMIT_TOAST,
+      title: T.leadLimitIs(outcome.to),
+      body: T.leadLimitAlready,
+      dataE2E: `lead-limit-toast`,
+    })
+    return
+  }
+  const budget = store.overview.peek()?.banner.budgetUsd ?? 0
+  toasts.success({
+    id: LEAD_LIMIT_TOAST,
+    title: T.leadLimitSet(outcome.to),
+    body: leadLimitNote(outcome, usd(budget)),
+    dataE2E: `lead-limit-toast`,
+    action: {
+      label: T.undo,
+      dataE2E: `lead-limit-undo`,
+      onAction: () => void changeLeadLimit(limit, outcome.from, outcome.to),
+    },
+  })
+}
+
+/** Asks each of the project's runs going now to wrap up and stop, then says how that went. */
+async function stopAll(project: string): Promise<void> {
+  stopping.value = true
+  try {
+    const result = await stopProjectRuns(project, store.overview.peek()?.running ?? [])
+    const message = stopAllMessage(result)
+    toasts[message.tone]({ title: T.stopAll, body: message.text, dataE2E: `project-stop-toast` })
+    void store.refresh()
+  } finally {
+    stopping.value = false
+    stopConfirm.value = false
+  }
+}
+
+/**
+ * Wires `/projects/:name`, one project's page, to the engine overview store, which Now shares: it
+ * reads while the page is open and again on every hint that the mirror changed the old engine's
+ * tables. The lead limit applies as it changes ({@link createLeadLimit}); "Stop all runs" asks first. A
+ * person below operator has no engine pages and goes to the app's home.
+ */
+export function ProjectView({ name }: { name: string }) {
+  const [, navigate] = useLocation()
+  const project = projectParam(name)
+  const operator = canOpenAdmin(sessionState.value.user?.role)
+  useEffect(() => operator ? store.open(project) : undefined, [operator, project])
+  useEffect(() => network.watch(), [])
+  // One lead limit per open page: a save started here never reports on another project's page.
+  const leadLimit = useMemo(() => createLeadLimit(project), [project])
+  useEffect(() => () => {
+    leadLimit.dispose()
+    stopConfirm.value = false
+    toasts.remove(LEAD_LIMIT_TOAST)
+  }, [leadLimit])
+  // Until the open above runs, the store still holds the page shown before this one.
+  const mine = store.scope.value === project
+  const overview = mine ? store.overview.value : null
+  const online = network.online.value
+  const canStop = online && (overview?.running.length ?? 0) > 0
+  useEffect(() => {
+    projectPageActions.value = {
+      focusLeadLimit,
+      openStopAll: () => stopConfirm.value = canStop,
+      stopAll: canStop,
+    }
+  }, [canStop])
+  useEffect(() => () => projectPageActions.value = null, [])
+  if (!operator) return <Redirect to={SCREEN_PATHS.home} replace />
+  return (
+    <ProjectScreen
+      project={project}
+      overview={overview}
+      error={mine ? store.error.value : null}
+      notFound={mine && store.notFound.value}
+      onRetry={() => void store.refresh()}
+      online={online}
+      leadLimit={{ value: leadLimit.value.value, message: leadLimit.message.value }}
+      onLeadLimit={(next) => void changeLeadLimit(leadLimit, next, overview?.leadLimit ?? 0)}
+      stopConfirm={stopConfirm.value}
+      onStopConfirm={(open) => stopConfirm.value = open}
+      stopping={stopping.value}
+      onStopAll={() => void stopAll(project)}
+      runHref={runPath}
+      onOpenUrl={openUrl}
+      navigate={navigate}
+      singleKeys={singleKeys.on.value}
+    />
+  )
+}

@@ -32,9 +32,10 @@ export async function readLeadLimit(sql: postgres.Sql, project: string): Promise
 /**
  * Sets `project`'s lead limit to `value` when the limit now is `expected`, in one transaction with
  * its `project.lead_limit_set` audit row (`{ project, old, new }`) and a change notice that
- * refreshes open dashboards. A project with no page is `not_found`; a limit that is not
- * `expected` any more is `changed` with the limit now; a `value` equal to the limit now is
- * `unchanged`. None of those writes anything, so a retried set logs once. Two sets of one project
+ * refreshes open dashboards. A project with no page is `not_found`; a `value` equal to the limit
+ * now is `unchanged`, whatever `expected` says, so a retried set that landed already answers as it
+ * did; any other limit that is not `expected` any more is `changed` with the limit now. None of
+ * those writes anything, so a retried set logs once. Two sets of one project
  * take one lock, so the second reads the first's value. `value` must be a valid limit already;
  * `project` reaches SQL only as a value.
  */
@@ -51,10 +52,9 @@ export async function setLeadLimit(
     await db`SELECT pg_advisory_xact_lock(${LEAD_LIMIT_LOCK}, hashtext(${project}))`
     if (!(await readProjectNames(db)).includes(project)) return { outcome: `not_found` }
     const current = await readLeadLimit(db, project)
+    // Checked before `expected`: a retried set that already landed is unchanged, not a conflict.
+    if (value === current) return { outcome: `unchanged`, change: await change(current) }
     if (current !== expected) return { outcome: `changed`, current }
-    const running = (await readRunningByProject(db)).get(project) ?? 0
-    const change = { name: project, leadLimit: value, previous: current, running }
-    if (value === current) return { outcome: `unchanged`, change }
     await db`
       INSERT INTO project_lead_limits (project, max_leads, updated_by)
       VALUES (${project}, ${value}, ${actor.userId})
@@ -67,6 +67,11 @@ export async function setLeadLimit(
         ${db.json({ project, old: current, new: value })}
       )`
     await announceEngineChange(db, 1)
-    return { outcome: `set`, change }
+    return { outcome: `set`, change: await change(current) }
+
+    async function change(previous: number): Promise<LeadLimitChange> {
+      const running = (await readRunningByProject(db)).get(project) ?? 0
+      return { name: project, leadLimit: value, previous, running }
+    }
   }) as SetLeadLimitOutcome
 }

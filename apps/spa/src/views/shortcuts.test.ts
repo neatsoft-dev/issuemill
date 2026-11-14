@@ -11,6 +11,8 @@ import {
   ASK_WORD_CHARS,
   NOW_ASK_COMMAND,
   pageCommands,
+  PROJECT_LEAD_LIMIT_COMMAND,
+  PROJECT_STOP_ALL_COMMAND,
   RUNS_CLEAR_COMMAND,
   RUNS_SEARCH_COMMAND,
   spaShortcutRows,
@@ -250,6 +252,36 @@ describe("Now's commands in the palette", () => {
     expect(pageCommands(EN, { overview: false, noteEditor: false, now: null })).toBeUndefined()
     expect(pageCommands(EN, { overview: true, noteEditor: false, now: rows })!.map((c) => c.id))
       .toEqual(["overview-range", "overview-customise"])
+  })
+})
+
+describe("A project's commands in the palette", () => {
+  const closed = { overview: false, noteEditor: false }
+
+  it("offer the lead limit, and Stop all runs only while the project can stop its runs", () => {
+    const [limit, ...rest] = pageCommands(RU, { ...closed, project: { stopAll: false } })!
+    expect(limit.id).toBe(PROJECT_LEAD_LIMIT_COMMAND)
+    expect(limit.label).toBe(RU.t(`Shortcuts.leadLimit`))
+    expect(limit.aliases?.[0]).toBe(`Change the lead limit`)
+    expect(rest).toEqual([])
+    const commands = pageCommands(RU, { ...closed, project: { stopAll: true } })!
+    expect(commands.map((c) => c.id)).toEqual([
+      PROJECT_LEAD_LIMIT_COMMAND,
+      PROJECT_STOP_ALL_COMMAND,
+    ])
+    expect(commands[1].label).toBe(RU.t(`Palette.stopAllRuns`))
+    expect(commands[1].aliases?.[0]).toBe(`Stop all runs`)
+    expect(pageCommands(RU, { ...closed, project: null })).toBeUndefined()
+  })
+
+  it("lists l under This page while a project's page is open, binding it nowhere", () => {
+    const list = spaShortcutRows({ navigate: () => {}, openShortcuts: () => {}, projectPage: true })
+    const page = list.filter((row) => row.group === SHORTCUT_GROUPS.page)
+    expect(page.map((row) => [row.keys, row.description])).toEqual([
+      ["l", `Shortcuts.leadLimit`],
+    ])
+    expect(page.filter((row) => row.run)).toEqual([])
+    expect(rows().list.map((row) => row.keys)).not.toContain("l")
   })
 })
 

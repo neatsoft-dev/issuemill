@@ -103,7 +103,7 @@ test.describe("Add project", () => {
       await page.locator("[data-e2e=project-add-submit]").click()
 
       await expect(page).toHaveURL(`/projects/${name}`)
-      const heading = page.locator("[data-e2e=engine-overview-title]")
+      const heading = page.locator("[data-e2e=project-title]")
       await expect(heading).toHaveText(name)
       await expect(page.locator("h1")).toBeFocused()
       await expect(page.locator("[data-e2e=project-added]")).toContainText(

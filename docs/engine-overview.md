@@ -93,7 +93,7 @@ Reconnecting…", then "Live again." for a few seconds.
 
 ### The admin overview
 
-The admin app's `/engine` and a project's page show cards whose wording and numbers match the old
+The admin app's `/engine` shows cards whose wording and numbers match the old
 engine's dashboard:
 
 1. **Alarms**: the lead's pause, today's budget when spent, a run that failed or cost over $100
@@ -129,19 +129,41 @@ as "N more on X's page".
 ### A project's page
 
 A project has a page when it has a run, a queue item, a lead limit (set here or in the old engine)
-or a registration (in the old engine or here). "Other sessions" and sessions outside `~/sync/code` have none. The page shows the same
-cards for that project only, with these differences, as the old dashboard had them:
+or a registration (in the old engine or here). "Other sessions" and sessions outside `~/sync/code`
+have none. Its screen is `ProjectScreen` (`libs/ui/project-screen.tsx`), wired by `ProjectView`.
 
-- No "Today's budget" card: the budget is one for all projects.
-- "Alarms" lists only this project's runs; the pause, the spent budget, stalls and the import
-  stay global.
-- "Needs you" is one list, not grouped.
-- The runs leave out the project's name.
-- Spend per day counts the project's sessions, by their folder.
+- **The header**: the project's name, a link back to Projects and one line, "2 of 3 running · 7
+  queued · $112 7d", each part only when it says something. More actions holds "Stop all
+  runs", while a run goes and the browser is online, and "Open on GitHub".
+- **Lead limit**: a stepper from 0 ("Off") to 10 that applies each change at once
+  ([Set the lead limit](engine-projects.md#set-the-lead-limit)). A toast says "Lead limit set to
+  N." with Undo, and adds that the runs already going finish when the limit drops below them, or
+  that the daily budget still applies when it rises. Clicks that come while a change is saved are
+  sent after it, each with the limit the last one set as `expected`. Each open page saves its own
+  changes, so a save still on its way when you leave never reports on the next page. When the API
+  answers that the limit was that number already (another tab set it), the toast says "Lead limit
+  is N." with no Undo. A 409 shows the limit now and
+  the API's words under the stepper. Offline the stepper is inert and says "Connect to change the
+  lead limit." `l` focuses it, as does the palette's "Change the lead limit".
+- **Running now** and **Needs you**: Now's rows for this project, hidden when empty. A "Needs you"
+  row opens its run or its GitHub item; answering stays on Now.
+- **Queue · N**: the open items, blocked first, each with what its status means; a waiting item
+  says what it waits on. The whole row opens its issue on GitHub; the issues it waits on are links
+  of their own. Empty, it says "The queue is empty. Open issues join it at the lead's
+  next check."
+- **Recent runs**: the newest 10, and "View all ›" to the Runs page filtered to this project
+  (`/runs?project=<name>`).
+- **Stop all runs** asks first, then asks each of this project's runs going now to wrap up and
+  stop (`POST /api/engine/runs/:id/stop` with `{ "now": false }`). Only the new engine's runs can
+  be stopped; until the handover the old engine's runs answer "No such run", and the toast says
+  how many could not be stopped, that those keep going, and how to try again.
 
-An address with a name that has no page, or that is not a name a project can have (letters,
-digits, `.`, `_` and `-`, 1 to 64 characters), shows "Project not found" and a link back to all
-projects.
+The page shows nothing for 300 ms, then skeletons; a failed read gives each section its own error
+with "Try again". An address with a name that has no page, or that is not a name a project can have
+(letters, digits, `.`, `_` and `-`, 1 to 64 characters), shows "Project not found" with a link to
+Add project. The [Limits](https://github.com/spy4x/ringmaster/issues/204) page it will link to is
+not built yet.
+
 Days are the engine's local days, as in the old dashboard. Times on the page use the person's own
 format and time zone.
 

@@ -24,6 +24,8 @@ export interface SpaShortcutPorts {
   runsPage?: boolean
   /** Whether Spend is open, whose month keys its period picker binds and this list only names. */
   spendPage?: boolean
+  /** Whether a project's page is open, whose `l` its screen binds and this list only names. */
+  projectPage?: boolean
 }
 
 /**
@@ -59,6 +61,11 @@ const PROJECTS_ROWS = [
   { keys: "enter", description: `Shortcuts.openProject` },
 ] as const
 
+/** A project's page's key, listed only: its screen binds `l`, which focuses the lead limit. */
+const PROJECT_ROWS = [
+  { keys: "l", description: `Shortcuts.leadLimit` },
+] as const
+
 /** Spend's month keys, listed only: its period picker binds `[`, `]` and `t`. */
 const SPEND_ROWS = [
   { keys: "[", description: `Shortcuts.previousMonth` },
@@ -73,7 +80,8 @@ const SPEND_ROWS = [
  * and for the profile. The projects page adds `c` for "Add project" while it is open, and lists
  * its row keys ({@link PROJECTS_ROWS}). Seed's hidden pages keep their own keys while they are
  * open: the overview's `d` and `c`, and the benchmark's `r` and `c`. Now lists its answer keys
- * ({@link NOW_ROWS}), and Spend its month keys ({@link SPEND_ROWS}).
+ * ({@link NOW_ROWS}), Spend its month keys ({@link SPEND_ROWS}), and a project's page its lead
+ * limit key ({@link PROJECT_ROWS}).
  */
 export function spaShortcutRows(ports: SpaShortcutPorts): ShortcutRow[] {
   const { general, goTo, page } = SHORTCUT_GROUPS
@@ -137,6 +145,7 @@ export function spaShortcutRows(ports: SpaShortcutPorts): ShortcutRow[] {
     ...(ports.nowPage ? NOW_ROWS.map((row) => ({ ...row, group: page })) : []),
     ...(ports.runsPage ? RUNS_ROWS.map((row) => ({ ...row, group: page })) : []),
     ...(ports.spendPage ? SPEND_ROWS.map((row) => ({ ...row, group: page })) : []),
+    ...(ports.projectPage ? PROJECT_ROWS.map((row) => ({ ...row, group: page })) : []),
   ]
 }
 
@@ -229,10 +238,33 @@ function runsCommands(t: Translator<string>, filtered: boolean): PageCommand[] {
     : [search]
 }
 
+/** The palette command id that focuses a project's lead limit. */
+export const PROJECT_LEAD_LIMIT_COMMAND = `project-lead-limit`
+
+/** The palette command id that opens a project's "Stop all runs" confirmation. */
+export const PROJECT_STOP_ALL_COMMAND = `project-stop-all`
+
+/** A project's commands while its page is open: the lead limit, and Stop all runs while any runs. */
+function projectCommands(t: Translator<string>, stopAll: boolean): PageCommand[] {
+  const limit: PageCommand = {
+    id: PROJECT_LEAD_LIMIT_COMMAND,
+    label: t.t(`Shortcuts.leadLimit`),
+    aliases: [englishText(`Shortcuts.leadLimit`), `max leads`, `concurrency`, `turn off the lead`],
+  }
+  return stopAll
+    ? [limit, {
+      id: PROJECT_STOP_ALL_COMMAND,
+      label: t.t(`Palette.stopAllRuns`),
+      aliases: [englishText(`Palette.stopAllRuns`), `cancel runs`, `kill runs`],
+    }]
+    : [limit]
+}
+
 /**
  * The open page's commands in the palette, if it has any: labelled in the translator's language,
- * and found by their English label too. `now` is Now's "Needs you" rows while Now is open, and
- * `runs` whether Runs is open and any of its filters set.
+ * and found by their English label too. `now` is Now's "Needs you" rows while Now is open, `runs`
+ * whether Runs is open and any of its filters set, and `project` whether a project's page is open
+ * and can stop its runs.
  */
 export function pageCommands(
   t: Translator<string>,
@@ -241,11 +273,13 @@ export function pageCommands(
     noteEditor: boolean
     now?: readonly WaitingRow[] | null
     runs?: { filtered: boolean } | null
+    project?: { stopAll: boolean } | null
   },
 ): PageCommand[] | undefined {
   const commands = open.overview ? OVERVIEW_COMMANDS : open.noteEditor ? NOTE_COMMANDS : undefined
   if (!commands && open.now) return nowCommands(t, open.now)
   if (!commands && open.runs) return runsCommands(t, open.runs.filtered)
+  if (!commands && open.project) return projectCommands(t, open.project.stopAll)
   return commands?.map((command) => ({
     id: command.id,
     label: t.t(command.label),

@@ -25,6 +25,8 @@ import { newNoteStore } from "../state/new-note.ts"
 import {
   NOW_ASK_COMMAND,
   pageCommands,
+  PROJECT_LEAD_LIMIT_COMMAND,
+  PROJECT_STOP_ALL_COMMAND,
   RUNS_CLEAR_COMMAND,
   RUNS_SEARCH_COMMAND,
   spaShortcutRows,
@@ -49,6 +51,7 @@ import { GuestRefusalDialog } from "@ui/guest-profile.tsx"
 import { overviewPageActions } from "./OverviewView.tsx"
 import { noteEditorPageActions } from "./NoteEditorView.tsx"
 import { nowPageActions } from "./NowView.tsx"
+import { projectPageActions } from "./ProjectView.tsx"
 import { runsPageActions } from "./RunsView.tsx"
 import { useAppText } from "@ui/i18n.ts"
 
@@ -66,6 +69,8 @@ function runPageCommand(id: string): void {
   if (id.startsWith(NOW_ASK_COMMAND)) now?.openAsk(id.slice(NOW_ASK_COMMAND.length))
   if (id === RUNS_SEARCH_COMMAND) runsPageActions.value?.focusSearch()
   if (id === RUNS_CLEAR_COMMAND) runsPageActions.value?.clear()
+  if (id === PROJECT_LEAD_LIMIT_COMMAND) projectPageActions.value?.focusLeadLimit()
+  if (id === PROJECT_STOP_ALL_COMMAND) projectPageActions.value?.openStopAll()
 }
 
 /**
@@ -236,6 +241,7 @@ export function AppShell(
     nowPage: Boolean(nowPageActions.value),
     runsPage: Boolean(runsPageActions.value),
     spendPage: location === RINGMASTER_PATHS.spend,
+    projectPage: Boolean(projectPageActions.value),
   })
   useShortcuts(rows, singleKeys.on.value)
   const choose = (choice: PaletteChoice) => {
@@ -253,6 +259,7 @@ export function AppShell(
             noteEditor: Boolean(noteEditorPageActions.value),
             now: nowPageActions.value?.rows,
             runs: runsPageActions.value,
+            project: projectPageActions.value,
           })}
           onSelect={choose}
           singleKeys={singleKeys.on.value}

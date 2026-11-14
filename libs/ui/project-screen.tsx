@@ -1,0 +1,553 @@
+/**
+ * A project's page (spy4x/ringmaster#287): how loaded the project is, and how many runs the lead may
+ * start there. Under the header come the lead limit, a stepper that applies at once, the runs going
+ * now and "Needs you" (Now's rows), the queue with the blocked items first, and the newest runs.
+ * `l` focuses the lead limit; its arrows step it and `0` turns it off. "Stop all runs", in the
+ * More actions menu, asks first.
+ *
+ * @module
+ */
+import type { JSX } from "preact"
+import { useEffect, useRef, useState } from "preact/hooks"
+import { Button } from "@spy4x/preact-ui/button"
+import { Card } from "@spy4x/preact-ui/card"
+import { ConfirmDialog } from "@spy4x/preact-ui/confirm-dialog"
+import { DropdownItem } from "@spy4x/preact-ui/dropdown"
+import { EmptyState } from "@spy4x/preact-ui/empty-state"
+import { ErrorState } from "@spy4x/preact-ui/error-state"
+import { Elapsed, useFormat } from "@spy4x/preact-ui/format"
+import { useHotkeys } from "@spy4x/preact-ui/hotkeys"
+import { Section, Stack } from "@spy4x/preact-ui/layout"
+import { Link } from "@spy4x/preact-ui/link"
+import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
+import { NumberStepper } from "@spy4x/preact-ui/number-stepper"
+import { PageHeader } from "@spy4x/preact-ui/page-header"
+import { useRowCursor } from "@spy4x/preact-ui/row-cursor"
+import {
+  type EngineOverview,
+  type EngineQueueItem,
+  type EngineRun,
+  githubHref,
+  issueUrl,
+  projectLabel,
+  projectRepo,
+} from "@domain/engine"
+import {
+  duration,
+  issueNumber,
+  queueStatus,
+  runName,
+  runStatus,
+  usd,
+} from "./engine-overview-text.ts"
+import { EngineStatus, IssueLink, LINK } from "./engine-parts.tsx"
+import {
+  type CursorProps,
+  type CursorRow,
+  CursorRowBox,
+  ROW,
+  RunRow,
+  WaitingLine,
+  waitingTarget,
+} from "./engine-rows.tsx"
+import { NOW_TEXT, SKELETON_DELAY_MS } from "./now-text.ts"
+import { type Navigate, PROJECT_NEW_PATH, RINGMASTER_PATHS } from "./progressive.tsx"
+import { PROJECTS_TEXT } from "./projects-screen.tsx"
+import { LEAD_LIMIT_MAX, PROJECT_TEXT as T, queueOrder, RECENT_RUNS_SHOWN } from "./project-text.ts"
+
+/** A link alone on its line: the house touch target (ui-layout rule 8). */
+const TAP = `min-h-11 sm:min-h-9`
+
+/** The Runs page filtered to `project`'s runs, as its `project` address parameter reads it. */
+const runsOf = (project: string): string =>
+  `${RINGMASTER_PATHS.runs}?project=${encodeURIComponent(project)}`
+
+/** The id of the lead limit's spinbutton, which `l` and the palette focus. */
+export const LEAD_LIMIT_ID = `project-lead-limit`
+
+/** Where the lead limit stands while the page changes it. */
+export interface LeadLimitState {
+  /** The number the stepper shows while a change is being saved; `null` shows the page's own. */
+  value: number | null
+  /** Why the last change was not saved, in the API's words, or `null`. */
+  message: string | null
+}
+
+export interface ProjectScreenProps {
+  /** The project's name, as the address has it. */
+  project: string
+  /** The project's last read, or `null` while none has arrived. Kept while offline. */
+  overview: EngineOverview | null
+  /** Why the last read failed, or `null`. */
+  error: string | null
+  /** No project of this name has a page. */
+  notFound: boolean
+  /** Reads the project again. */
+  onRetry: () => void
+  /** Whether the browser has a network; offline the lead limit and Stop all runs cannot act. */
+  online: boolean
+  leadLimit: LeadLimitState
+  /** Sets the lead limit to `next`, at once. */
+  onLeadLimit: (next: number) => void
+  /** Whether the "Stop all runs" confirmation is open. */
+  stopConfirm: boolean
+  /** Opens or closes the "Stop all runs" confirmation. */
+  onStopConfirm: (open: boolean) => void
+  /** The stops are being sent. */
+  stopping: boolean
+  /** Stops every run of this project going now, once confirmed. */
+  onStopAll: () => void
+  /** A run's page. */
+  runHref: (id: string) => string
+  /** Opens a GitHub address in a new tab. */
+  onOpenUrl: (url: string) => void
+  navigate?: Navigate
+  /** Whether single-key shortcuts (`l`, `j`, `k`, `o`) are on. */
+  singleKeys?: boolean
+}
+
+/** A project's page; see the module's comment. */
+export function ProjectScreen(props: ProjectScreenProps): JSX.Element {
+  const { project, overview, error, notFound, online, navigate } = props
+  const back = { href: RINGMASTER_PATHS.projects, label: T.back }
+  if (notFound) {
+    return (
+      <Stack gap="lg">
+        <PageHeader
+          title={T.notFoundTitle}
+          back={back}
+          navigate={navigate}
+          titleDataE2E="project-title"
+        />
+        <div class="flex max-w-prose flex-col gap-4" data-e2e="project-missing">
+          <p class="wrap-anywhere" dir="auto">{T.notFoundBody(project)}</p>
+          <Link
+            class={`${LINK} ${TAP} inline-flex items-center self-start`}
+            href={PROJECT_NEW_PATH}
+            navigate={navigate}
+          >
+            {T.addProject}
+          </Link>
+        </div>
+      </Stack>
+    )
+  }
+  const running = overview?.running ?? []
+  const repo = githubHref(`https://github.com/${projectRepo(project)}`)
+  const menu = [
+    online && running.length > 0
+      ? (
+        <DropdownItem
+          key="stop"
+          danger
+          onClick={() => props.onStopConfirm(true)}
+          dataE2E="project-stop-all"
+        >
+          {T.stopAll}
+        </DropdownItem>
+      )
+      : null,
+    repo
+      ? (
+        <DropdownItem key="github" onClick={() => props.onOpenUrl(repo)} dataE2E="project-github">
+          {T.openOnGitHub}
+        </DropdownItem>
+      )
+      : null,
+  ].filter(Boolean)
+  return (
+    <Stack gap="lg">
+      <PageHeader
+        title={projectLabel(project)}
+        subtitle={overview ? <LoadLine overview={overview} /> : undefined}
+        subtitleDataE2E="project-load"
+        back={back}
+        navigate={navigate}
+        menu={menu.length > 0 ? menu : undefined}
+        menuDataE2E="project-more"
+        titleDataE2E="project-title"
+      />
+      {overview !== null
+        ? <ProjectBody {...props} overview={overview} />
+        : !online
+        ? <EmptyState title={T.offlineEmpty} />
+        : error !== null
+        ? <SectionErrors onRetry={props.onRetry} />
+        : <Loading />}
+      {props.stopConfirm && running.length > 0
+        ? (
+          <ConfirmDialog
+            title={T.stopTitle(projectLabel(project))}
+            message={T.stopBody(running.length)}
+            confirmLabel={T.stopConfirm}
+            cancelLabel={T.cancel}
+            tone="danger"
+            busy={props.stopping}
+            busyLabel={T.stopping}
+            onConfirm={() => props.onStopAll()}
+            onCancel={() => props.onStopConfirm(false)}
+            dataE2E="project-stop-dialog"
+            confirmDataE2E="project-stop-confirm"
+          />
+        )
+        : null}
+    </Stack>
+  )
+}
+
+/** "2 of 3 running · 7 queued · $112 7d", each part only when it says something. */
+function LoadLine({ overview }: { overview: EngineOverview }): JSX.Element {
+  const format = useFormat()
+  const running = overview.running.length
+  const limit = overview.leadLimit ?? 0
+  const queued = overview.queue.counts.queued ?? 0
+  const parts = [
+    PROJECTS_TEXT.load(running, format.number(running), limit === 0 ? null : format.number(limit)),
+    queued > 0 ? T.queued(format.number(queued)) : null,
+    overview.kpis.cost7 > 0 ? T.spend7(usd(overview.kpis.cost7)) : null,
+  ]
+  return <>{parts.filter(Boolean).join(` · `)}</>
+}
+
+/** Nothing for {@link SKELETON_DELAY_MS}, then skeletons shaped like the sections. */
+function Loading(): JSX.Element {
+  const [shown, setShown] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setShown(true), SKELETON_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [])
+  return (
+    <div role="status" aria-label={T.loading} data-e2e="project-loading">
+      {shown
+        ? (
+          <Stack gap="lg">
+            <LoadingSkeleton rows={1} />
+            <LoadingSkeleton rows={3} />
+            <LoadingSkeleton rows={5} />
+          </Stack>
+        )
+        : null}
+    </div>
+  )
+}
+
+/** The read failed with nothing to show: each section's area says so, with Try again. */
+function SectionErrors({ onRetry }: { onRetry: () => void }): JSX.Element {
+  const { leadLimit, running, queue, recent } = T.sections
+  return (
+    <>
+      {[leadLimit, running, queue, recent].map((what) => (
+        <ReadError key={what} what={what} onRetry={onRetry} />
+      ))}
+    </>
+  )
+}
+
+function ReadError({ what, onRetry }: { what: string; onRetry: () => void }): JSX.Element {
+  return (
+    <div class="flex flex-col items-start gap-3" data-e2e="project-error">
+      <ErrorState message={T.error(what)} />
+      <Button variant="secondary" onClick={onRetry} class={TAP}>{T.retry}</Button>
+    </div>
+  )
+}
+
+function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): JSX.Element {
+  const { project, overview, error, online, runHref, navigate, onOpenUrl, singleKeys = true } =
+    props
+  const now = Date.parse(overview.now)
+  const stepper = useRef<HTMLDivElement>(null)
+  useHotkeys([{
+    keys: `l`,
+    handler: () => stepper.current?.querySelector<HTMLElement>(`[role="spinbutton"]`)?.focus(),
+  }], { enabled: singleKeys })
+
+  // Answered rows stay listed, after the ones that still wait.
+  const waiting = [
+    ...overview.waiting.rows.filter((row) => row.answer === null),
+    ...overview.waiting.rows.filter((row) => row.answer !== null),
+  ]
+  const unanswered = overview.waiting.rows.length -
+    overview.waiting.rows.filter((row) => row.answer !== null).length
+  const queue = queueOrder(overview.queue.open)
+  const recent = overview.runs.slice(0, RECENT_RUNS_SHOWN)
+  // The project's page has no answer panel: a "Needs you" row opens its run or its GitHub item.
+  const needsTargets = waiting.map((row): CursorRow => {
+    const { page, github } = waitingTarget(row, runHref)
+    return { page, github }
+  })
+  const rows: CursorRow[] = [
+    ...overview.running.map((run) => ({
+      page: runHref(run.id),
+      github: run.issue ? issueUrl(run.issue) : null,
+    })),
+    ...needsTargets,
+    ...queue.map((item) => ({ page: null, github: issueUrl(item.issue) })),
+    ...recent.map((run) => ({
+      page: runHref(run.id),
+      github: run.issue ? issueUrl(run.issue) : null,
+    })),
+  ]
+  const cursor = useRowCursor({
+    count: rows.length,
+    onOpen: (index) => {
+      const row = rows[index]
+      if (row?.page) navigate ? navigate(row.page) : onOpenUrl(row.page)
+      else if (row?.github) onOpenUrl(row.github)
+    },
+    enabled: singleKeys,
+  })
+  useHotkeys([{
+    keys: `o`,
+    handler: () => {
+      const github = rows[cursor.index]?.github
+      if (github) onOpenUrl(github)
+    },
+  }], { enabled: singleKeys })
+  let at = 0
+  const next = () => cursor.rowProps(at++)
+
+  return (
+    <>
+      {error !== null && online
+        ? <ReadError what={projectLabel(project)} onRetry={props.onRetry} />
+        : null}
+      <LeadLimit {...props} overview={overview} stepper={stepper} />
+      {overview.running.length > 0
+        ? (
+          <Section
+            title={NOW_TEXT.runningTitle(overview.running.length)}
+            data-e2e="project-running"
+          >
+            <Card class="divide-y divide-subtle overflow-hidden">
+              {overview.running.map((run) => (
+                <RunRow
+                  key={run.id}
+                  run={run}
+                  now={now}
+                  live={online}
+                  href={runHref(run.id)}
+                  navigate={navigate}
+                  cursor={next()}
+                />
+              ))}
+            </Card>
+          </Section>
+        )
+        : null}
+      {waiting.length > 0
+        ? (
+          <Section
+            title={unanswered > 0 ? NOW_TEXT.needsYouTitle(unanswered) : NOW_TEXT.answeredTitle}
+            data-e2e="project-needs-you"
+          >
+            <Card class="divide-y divide-subtle overflow-hidden">
+              {waiting.map((row, index) => (
+                <WaitingLine
+                  key={`${row.kind}:${row.askId ?? row.issue}:${row.since}`}
+                  row={row}
+                  now={now}
+                  target={needsTargets[index]}
+                  navigate={navigate}
+                  onOpenAsk={() => {}}
+                  cursor={next()}
+                />
+              ))}
+            </Card>
+          </Section>
+        )
+        : null}
+      <Section title={T.queueTitle(queue.length)} data-e2e="project-queue">
+        {queue.length > 0
+          ? (
+            <Card class="divide-y divide-subtle overflow-hidden">
+              {queue.map((item) => <QueueRow key={item.issue} item={item} cursor={next()} />)}
+            </Card>
+          )
+          : <p class="text-muted" data-e2e="project-queue-empty">{T.queueEmpty}</p>}
+      </Section>
+      {recent.length > 0
+        ? (
+          <Section
+            title={T.recentTitle}
+            data-e2e="project-recent"
+            action={
+              <Link
+                href={runsOf(project)}
+                navigate={navigate}
+                class={`${LINK} ${TAP} inline-flex items-center`}
+                aria-label={T.viewAllLabel(projectLabel(project))}
+                data-e2e="project-view-all"
+              >
+                {T.viewAll} ›
+              </Link>
+            }
+          >
+            <Card class="divide-y divide-subtle overflow-hidden">
+              {recent.map((run) => (
+                <RecentRow
+                  key={run.id}
+                  run={run}
+                  href={runHref(run.id)}
+                  navigate={navigate}
+                  cursor={next()}
+                />
+              ))}
+            </Card>
+          </Section>
+        )
+        : null}
+    </>
+  )
+}
+
+/**
+ * "Lead limit − 3 +" with its help under it: the stepper applies each change at once, offline it
+ * is inert and says why, and a refused change shows the API's words under it.
+ */
+function LeadLimit(
+  { project, overview, online, leadLimit, onLeadLimit, stepper }: ProjectScreenProps & {
+    overview: EngineOverview
+    stepper: { current: HTMLDivElement | null }
+  },
+): JSX.Element {
+  const value = leadLimit.value ?? overview.leadLimit ?? 0
+  const described = [
+    `${LEAD_LIMIT_ID}-help`,
+    online ? null : `${LEAD_LIMIT_ID}-offline`,
+    leadLimit.message ? `${LEAD_LIMIT_ID}-message` : null,
+  ].filter(Boolean).join(` `)
+  return (
+    <div class="flex flex-col gap-2" data-e2e="project-lead-limit">
+      <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <span id={`${LEAD_LIMIT_ID}-label`} class="font-medium">{T.leadLimit}</span>
+        <div ref={stepper}>
+          <NumberStepper
+            id={LEAD_LIMIT_ID}
+            value={value}
+            onChange={onLeadLimit}
+            max={LEAD_LIMIT_MAX}
+            zeroLabel={T.off}
+            disabled={!online}
+            aria-labelledby={`${LEAD_LIMIT_ID}-label`}
+            aria-describedby={described}
+          />
+        </div>
+      </div>
+      <p id={`${LEAD_LIMIT_ID}-help`} class="text-sm text-muted" dir="auto">
+        {T.leadLimitHelp(projectLabel(project))}
+      </p>
+      {online ? null : (
+        <p
+          id={`${LEAD_LIMIT_ID}-offline`}
+          class="text-sm text-muted"
+          data-e2e="lead-limit-offline"
+        >
+          {T.leadLimitOffline}
+        </p>
+      )}
+      <div id={`${LEAD_LIMIT_ID}-message`}>
+        <ErrorState message={leadLimit.message} dataE2E="lead-limit-message" />
+      </div>
+    </div>
+  )
+}
+
+/** The queue row's issue link: the whole row is its target, through a stretched `::after`. */
+const QUEUE_LINK =
+  `after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-focus`
+
+/** An issue it waits on, above the row's link, in a box a finger can hit. */
+const WAITS_ON_LINK =
+  `relative inline-flex min-h-11 min-w-11 items-center justify-center sm:min-h-9 sm:min-w-0`
+
+/**
+ * A queue item: its mark, issue and title, then what its status means; a waiting item adds what it
+ * waits on, and a blocked one the reason its last run gave. The whole row opens its issue; the
+ * issues it waits on are links of their own above it.
+ */
+function QueueRow({ item, cursor }: { item: EngineQueueItem; cursor: CursorProps }): JSX.Element {
+  const label = queueStatus(item.status, item.reason)
+  const reason = item.status === `blocked` && item.reason ? item.reason : null
+  return (
+    <CursorRowBox cursor={cursor} e2e="project-queue-row">
+      <div class={`${ROW} relative sm:py-2`}>
+        <span class="flex min-w-0 items-center gap-2">
+          <span class="shrink-0">
+            <EngineStatus label={label} />
+          </span>
+          <span class="shrink-0 font-medium">
+            <IssueLink issue={item.issue} class={QUEUE_LINK} />
+          </span>
+          <span class="min-w-0 truncate" dir="auto">{item.title}</span>
+        </span>
+        <span class="text-sm text-muted" data-e2e="project-queue-meaning">{label.title}</span>
+        {item.status === `waiting` && item.waitsOn.length > 0
+          ? (
+            <span class="text-sm text-muted" data-e2e="project-queue-waits">
+              {T.waitsOn}
+              {` `}
+              {item.waitsOn.map((issue, i) => (
+                <span key={issue}>
+                  {i > 0 ? `, ` : null}
+                  <IssueLink issue={issue} from={item.issue} class={WAITS_ON_LINK} />
+                </span>
+              ))}
+            </span>
+          )
+          : null}
+        {reason
+          ? (
+            <span class="text-sm text-muted whitespace-pre-wrap wrap-anywhere" dir="auto">
+              {reason}
+            </span>
+          )
+          : null}
+      </div>
+    </CursorRowBox>
+  )
+}
+
+/** One of the newest runs: its mark, issue and title, then when it started, how long, its cost. */
+function RecentRow(
+  { run, href, navigate, cursor }: {
+    run: EngineRun
+    href: string
+    navigate?: Navigate
+    cursor: CursorProps
+  },
+): JSX.Element {
+  const format = useFormat()
+  const status = runStatus(run.status)
+  const started = `${format.dayMonth(run.startedAt)} ${format.time(run.startedAt)}`
+  const title = run.issue
+    ? [issueNumber(run.issue), run.title].filter(Boolean).join(` `)
+    : runName(run, started)
+  return (
+    <CursorRowBox cursor={cursor} e2e="project-recent-row">
+      <Link href={href} navigate={navigate} class={`${ROW} sm:flex-row sm:items-center sm:gap-4`}>
+        <span class="flex min-w-0 items-center gap-2 sm:flex-1">
+          <span class="shrink-0">
+            <EngineStatus label={status} />
+          </span>
+          <span
+            class="line-clamp-2 min-w-0 wrap-anywhere font-medium sm:line-clamp-1"
+            dir="auto"
+            data-e2e="project-recent-title"
+          >
+            {title}
+          </span>
+        </span>
+        <span class="shrink-0 text-sm text-muted">
+          {started} ·{` `}
+          <Elapsed
+            start={run.startedAt}
+            end={run.endedAt ?? undefined}
+            labels={{ duration: (ms) => duration(ms / 1000) }}
+          />
+          {` · ${usd(run.costUsd)}`}
+        </span>
+      </Link>
+    </CursorRowBox>
+  )
+}

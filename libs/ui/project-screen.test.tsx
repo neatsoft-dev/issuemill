@@ -1,0 +1,477 @@
+/**
+ * A project's page, `ProjectScreen`, in a happy-dom page: the header and its menu, the lead limit
+ * stepper and the `l` key, the queue's order and meanings, Recent runs, "Stop all runs" behind its
+ * confirmation, and the not-found, empty, loading, error and offline states.
+ */
+import { expect } from "@std/expect"
+import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
+import { FakeTime } from "@std/testing/time"
+import { Window } from "happy-dom"
+import { render } from "preact"
+import { act } from "preact/test-utils"
+import type {
+  EngineOverview,
+  EngineQueueItem,
+  EngineRun,
+  RunningRun,
+  WaitingRow,
+} from "@domain/engine"
+import { FormatContext } from "@spy4x/preact-ui/format"
+import { createFormatters } from "@spy4x/time/format"
+import { LEAD_LIMIT_ID, ProjectScreen, type ProjectScreenProps } from "./project-screen.tsx"
+import { PROJECT_TEXT } from "./project-text.ts"
+
+const NOW = `2026-11-12T10:00:00.000Z`
+const ago = (minutes: number) => new Date(Date.parse(NOW) - minutes * 60_000).toISOString()
+const RUN_ID = `01900000-0000-7000-8000-000000000001`
+const OLD_RUN = `01900000-0000-7000-8000-000000000002`
+
+const running = (over: Partial<RunningRun> = {}): RunningRun => ({
+  id: RUN_ID,
+  name: `lead`,
+  project: `financy`,
+  mode: 3,
+  title: `Crypto accounts valued at today's coin price`,
+  parent: null,
+  parentIssue: null,
+  issue: `spy4x/financy#104`,
+  status: `running`,
+  startedAt: ago(27),
+  endedAt: null,
+  costUsd: 4,
+  reviewRounds: null,
+  ciWaitSec: null,
+  note: `running tests`,
+  ...over,
+})
+
+const ended = (over: Partial<EngineRun> = {}): EngineRun => ({
+  id: OLD_RUN,
+  name: `lead`,
+  project: `financy`,
+  mode: 3,
+  title: `Import bank statements`,
+  parent: null,
+  parentIssue: null,
+  issue: `spy4x/financy#90`,
+  status: `merged`,
+  startedAt: ago(180),
+  endedAt: ago(120),
+  costUsd: 6,
+  reviewRounds: 1,
+  ciWaitSec: 30,
+  ...over,
+})
+
+const item = (over: Partial<EngineQueueItem> = {}): EngineQueueItem => ({
+  issue: `spy4x/financy#110`,
+  title: `Budgets per category`,
+  status: `queued`,
+  reason: null,
+  attempts: 0,
+  prs: [],
+  waitsOn: [],
+  ...over,
+})
+
+const waitingRow = (over: Partial<WaitingRow> = {}): WaitingRow => ({
+  project: `financy`,
+  kind: `decision`,
+  title: `Ship v2?`,
+  url: null,
+  issue: `spy4x/financy#120`,
+  runId: OLD_RUN,
+  reason: ``,
+  options: [],
+  context: ``,
+  since: ago(120),
+  ask: true,
+  pushedAt: null,
+  askId: null,
+  answer: null,
+  ...over,
+})
+
+function overview(over: Partial<EngineOverview> = {}): EngineOverview {
+  return {
+    now: NOW,
+    project: `financy`,
+    projects: [`financy`, `ringmaster`],
+    empty: false,
+    banner: {
+      now: NOW,
+      paused: null,
+      todayUsd: 42,
+      budgetUsd: 200,
+      runs: [],
+      stalls: [],
+      lastImport: ago(5),
+    },
+    todayUsd: 42,
+    kpis: {
+      merged7: 8,
+      cost7: 112,
+      merged30: 0,
+      cost30: 0,
+      runsToday: 4,
+      runningNow: 2,
+      failed7: 0,
+    },
+    daily: { days: [], kinds: {} },
+    runs: [ended()],
+    running: [running(), running({ id: `01900000-0000-7000-8000-000000000003` })],
+    anyLeadLimit: true,
+    leadLimit: 3,
+    waiting: { rows: [], checkedAt: ago(3), failures: [] },
+    queue: { counts: { queued: 7 }, open: [item()] },
+    acrossProjects: null,
+    ...over,
+  }
+}
+
+const window = new Window({ url: `http://app.localhost/` })
+const own = {
+  document: globalThis.document,
+  location: globalThis.location,
+  HTMLElement: globalThis.HTMLElement,
+  getComputedStyle: globalThis.getComputedStyle,
+}
+
+beforeAll(() => {
+  Object.assign(globalThis, {
+    document: window.document,
+    location: window.location,
+    HTMLElement: window.HTMLElement,
+    getComputedStyle: window.getComputedStyle.bind(window),
+  })
+})
+
+afterAll(async () => {
+  Object.assign(globalThis, own)
+  await window.happyDOM.close()
+})
+
+let root: HTMLElement | null = null
+
+afterEach(async () => {
+  if (root) await act(() => render(null, root!))
+  document.body.innerHTML = ``
+  root = null
+})
+
+const formats = createFormatters({ locale: `en-GB`, timeZone: `UTC` })
+
+interface Calls {
+  limits: number[]
+  confirm: boolean[]
+  stops: number
+  opened: string[]
+  retried: number
+}
+
+/** Renders the page with `props` over the defaults; a second call re-renders the same root. */
+async function mount(props: Partial<ProjectScreenProps> = {}): Promise<Calls> {
+  const calls: Calls = { limits: [], confirm: [], stops: 0, opened: [], retried: 0 }
+  if (!root) {
+    root = document.createElement(`div`)
+    document.body.append(root)
+  }
+  await act(() =>
+    render(
+      <FormatContext.Provider value={formats}>
+        <ProjectScreen
+          project="financy"
+          overview={overview()}
+          error={null}
+          notFound={false}
+          onRetry={() => calls.retried++}
+          online
+          leadLimit={{ value: null, message: null }}
+          onLeadLimit={(next) => calls.limits.push(next)}
+          stopConfirm={false}
+          onStopConfirm={(open) => calls.confirm.push(open)}
+          stopping={false}
+          onStopAll={() => calls.stops++}
+          runHref={(id) => `/runs/${id}`}
+          onOpenUrl={(url) => calls.opened.push(url)}
+          navigate={() => {}}
+          {...props}
+        />
+      </FormatContext.Provider>,
+      root!,
+    )
+  )
+  return calls
+}
+
+const all = (e2e: string) => [...document.querySelectorAll(`[data-e2e="${e2e}"]`)]
+const one = (e2e: string) => document.querySelector(`[data-e2e="${e2e}"]`)
+const text = (e2e: string) => (one(e2e)?.textContent ?? ``).replace(/\s+/g, ` `).trim()
+const spinbutton = () => document.getElementById(LEAD_LIMIT_ID)
+
+async function click(element: Element | null) {
+  if (!element) throw new Error(`nothing to click`)
+  await act(() => {
+    element.dispatchEvent(
+      new window.MouseEvent(`click`, { bubbles: true, cancelable: true }) as unknown as Event,
+    )
+  })
+}
+
+/** Presses `key` on `target`, or on the page. */
+async function press(key: string, target?: Element | null) {
+  await act(() => {
+    ;(target ?? document.body).dispatchEvent(
+      new window.KeyboardEvent(`keydown`, {
+        key,
+        bubbles: true,
+        cancelable: true,
+      }) as unknown as Event,
+    )
+  })
+}
+
+const openMenu = () => click(document.querySelector(`button[aria-label="More actions"]`))
+
+describe(`A project's header`, () => {
+  it(`titles the page with the project and says how loaded it is, with a link back`, async () => {
+    await mount()
+    expect(text(`project-title`)).toBe(`financy`)
+    expect(document.querySelectorAll(`h1`).length).toBe(1)
+    expect(text(`project-load`)).toBe(`2 of 3 running · 7 queued · $112 7d`)
+    const back = document.querySelector(`a[href="/projects"]`)
+    expect(back?.getAttribute(`aria-label`)).toBe(PROJECT_TEXT.back)
+  })
+
+  it(`leaves out the parts with nothing to say`, async () => {
+    await mount({
+      overview: overview({
+        running: [],
+        leadLimit: 0,
+        queue: { counts: {}, open: [] },
+        kpis: { ...overview().kpis, cost7: 0 },
+      }),
+    })
+    expect(text(`project-load`)).toBe(`Lead limit Off`)
+  })
+
+  it(`offers Stop all runs and Open on GitHub in More actions`, async () => {
+    const calls = await mount()
+    await openMenu()
+    await click(one(`project-github`))
+    expect(calls.opened).toEqual([`https://github.com/spy4x/financy`])
+    await openMenu()
+    await click(one(`project-stop-all`))
+    expect(calls.confirm).toEqual([true])
+  })
+
+  it(`hides Stop all runs when nothing runs, and while offline`, async () => {
+    await mount({ overview: overview({ running: [] }) })
+    await openMenu()
+    expect(all(`project-github`).length).toBe(1)
+    expect(all(`project-stop-all`).length).toBe(0)
+    await mount({ online: false })
+    await openMenu()
+    expect(all(`project-stop-all`).length).toBe(0)
+  })
+})
+
+describe(`Stop all runs`, () => {
+  it(`asks first, names how many runs stop, and stops only once confirmed`, async () => {
+    const calls = await mount({ stopConfirm: true })
+    expect(text(`project-stop-dialog`)).toContain(`Stop all runs in financy?`)
+    expect(text(`project-stop-dialog`)).toContain(`The 2 runs going now push their work`)
+    expect(calls.stops).toBe(0)
+    await click(document.querySelector(`[data-e2e="project-stop-confirm"]`))
+    expect(calls.stops).toBe(1)
+  })
+
+  it(`closes without stopping on Cancel`, async () => {
+    const calls = await mount({ stopConfirm: true })
+    await click(document.querySelector(`[data-e2e="confirm-dialog-cancel"]`))
+    expect(calls.confirm).toEqual([false])
+    expect(calls.stops).toBe(0)
+  })
+
+  it(`draws no confirmation once nothing runs any more`, async () => {
+    await mount({ stopConfirm: true, overview: overview({ running: [] }) })
+    expect(all(`project-stop-dialog`).length).toBe(0)
+  })
+})
+
+describe(`The lead limit`, () => {
+  it(`shows the limit with its help and reads 0 as Off`, async () => {
+    await mount()
+    expect(spinbutton()?.textContent).toBe(`3`)
+    expect(text(`project-lead-limit`)).toContain(
+      `Most runs the lead starts at once in financy. 0: none.`,
+    )
+    await mount({ overview: overview({ leadLimit: 0 }) })
+    expect(spinbutton()?.getAttribute(`aria-valuetext`)).toBe(`Off`)
+  })
+
+  it(`reports each step at once, from the buttons, the arrows and a digit`, async () => {
+    const calls = await mount()
+    await click(
+      document.querySelector(`[data-e2e="project-lead-limit"] button[aria-label="Increase"]`),
+    )
+    await press(`ArrowDown`, spinbutton())
+    await press(`0`, spinbutton())
+    expect(calls.limits).toEqual([4, 2, 0])
+  })
+
+  it(`shows the value being saved over the one read`, async () => {
+    await mount({ leadLimit: { value: 5, message: null } })
+    expect(spinbutton()?.textContent).toBe(`5`)
+  })
+
+  it(`shows why a change was refused under the stepper`, async () => {
+    const message = `The lead limit changed to 4 elsewhere. Check it, then set it again.`
+    await mount({ leadLimit: { value: null, message } })
+    expect(text(`lead-limit-message`)).toBe(message)
+    expect(spinbutton()?.getAttribute(`aria-describedby`)).toContain(`${LEAD_LIMIT_ID}-message`)
+  })
+
+  it(`is inert offline and says how to change it`, async () => {
+    const calls = await mount({ online: false })
+    expect(spinbutton()?.getAttribute(`aria-disabled`)).toBe(`true`)
+    expect(text(`lead-limit-offline`)).toBe(`Connect to change the lead limit.`)
+    await press(`ArrowUp`, spinbutton())
+    expect(calls.limits).toEqual([])
+  })
+
+  it(`takes focus on l, unless single keys are off`, async () => {
+    await mount()
+    await press(`l`)
+    expect(document.activeElement?.id).toBe(LEAD_LIMIT_ID)
+    ;(document.activeElement as HTMLElement).blur()
+    await mount({ singleKeys: false })
+    await press(`l`)
+    expect(document.activeElement?.id).not.toBe(LEAD_LIMIT_ID)
+  })
+})
+
+describe(`A project's sections`, () => {
+  it(`lists blocked items first, each with what its status means`, async () => {
+    await mount({
+      overview: overview({
+        queue: {
+          counts: {},
+          open: [
+            item(),
+            item({ issue: `spy4x/financy#111`, status: `waiting`, waitsOn: [`spy4x/financy#99`] }),
+            item({ issue: `spy4x/financy#112`, status: `blocked`, reason: `CI failed twice` }),
+          ],
+        },
+      }),
+    })
+    expect(text(`project-queue`)).toContain(`Queue · 3`)
+    const rows = all(`project-queue-row`).map((row) => row.textContent ?? ``)
+    expect(rows.map((row) => row.match(/#\d+/)?.[0])).toEqual([`#112`, `#110`, `#111`])
+    const meanings = all(`project-queue-meaning`).map((m) => m.textContent)
+    expect(meanings).toEqual([
+      `Failed twice. Needs you to look before it runs again.`,
+      `Waits for a free lead slot.`,
+      `Waits on other work. Back in the queue once that closes or the issue changes.`,
+    ])
+    expect(rows[0]).toContain(`CI failed twice`)
+    expect(text(`project-queue-waits`)).toBe(`Waits on #99`)
+  })
+
+  it(`makes a whole queue row its issue's link, and what it waits on a finger-sized link`, async () => {
+    await mount({
+      overview: overview({
+        queue: {
+          counts: {},
+          open: [item({ status: `waiting`, waitsOn: [`spy4x/financy#99`] })],
+        },
+      }),
+    })
+    const [row] = all(`project-queue-row`)
+    const [own, waits] = [...row.querySelectorAll(`a`)]
+    // The issue's link stretches over the row, which it is positioned in.
+    expect(own.getAttribute(`href`)).toBe(`https://github.com/spy4x/financy/issues/110`)
+    expect(own.className.split(` `)).toEqual(
+      expect.arrayContaining([`after:absolute`, `after:inset-0`]),
+    )
+    expect(own.closest(`.relative`)?.contains(own)).toBe(true)
+    // The issue it waits on sits above that link, at least 44 px each way on a phone.
+    expect(waits.getAttribute(`href`)).toBe(`https://github.com/spy4x/financy/issues/99`)
+    expect(waits.className.split(` `)).toEqual(
+      expect.arrayContaining([`relative`, `min-h-11`, `min-w-11`]),
+    )
+  })
+
+  it(`says the queue is empty and hides the other empty sections`, async () => {
+    await mount({
+      overview: overview({ running: [], runs: [], queue: { counts: {}, open: [] } }),
+    })
+    expect(text(`project-queue-empty`)).toBe(
+      `The queue is empty. Open issues join it at the lead's next check.`,
+    )
+    expect(all(`project-running`).length).toBe(0)
+    expect(all(`project-needs-you`).length).toBe(0)
+    expect(all(`project-recent`).length).toBe(0)
+  })
+
+  it(`shows the runs going now and what needs you with Now's rows`, async () => {
+    await mount({
+      overview: overview({ waiting: { rows: [waitingRow()], checkedAt: ago(3), failures: [] } }),
+    })
+    expect(text(`project-running`)).toContain(`Running now`)
+    expect(all(`now-running-row`).length).toBe(2)
+    expect(all(`now-needs-row`).length).toBe(1)
+    // No answer panel here: the row opens its run.
+    expect(one(`now-needs-row`)?.querySelector(`a`)?.getAttribute(`href`)).toBe(`/runs/${OLD_RUN}`)
+  })
+
+  it(`links Recent runs to each run and to the Runs page for this project`, async () => {
+    await mount()
+    expect(all(`project-recent-row`)[0].querySelector(`a`)?.getAttribute(`href`)).toBe(
+      `/runs/${OLD_RUN}`,
+    )
+    expect(one(`project-view-all`)?.getAttribute(`href`)).toBe(`/runs?project=financy`)
+  })
+})
+
+describe(`A project's other states`, () => {
+  it(`names a project that does not exist and links to Add project`, async () => {
+    await mount({ notFound: true, overview: null, project: `nope` })
+    expect(text(`project-title`)).toBe(`Project not found`)
+    expect(text(`project-missing`)).toContain(
+      `No project is called "nope". Check the name, or add it as a project.`,
+    )
+    expect(one(`project-missing`)?.querySelector(`a`)?.getAttribute(`href`)).toBe(`/projects/new`)
+    expect(all(`project-lead-limit`).length).toBe(0)
+  })
+
+  it(`shows nothing for 300 ms, then skeletons`, async () => {
+    using time = new FakeTime()
+    await mount({ overview: null })
+    expect(one(`project-loading`)?.children.length).toBe(0)
+    await act(() => time.tick(299))
+    expect(one(`project-loading`)?.children.length).toBe(0)
+    await act(() => time.tick(1))
+    expect(one(`project-loading`)?.children.length).toBe(1)
+  })
+
+  it(`gives each section its own error with Try again when the read failed`, async () => {
+    const calls = await mount({ overview: null, error: `HTTP 502` })
+    const errors = all(`project-error`)
+    expect(errors.map((e) => e.querySelector(`[role="alert"]`)?.textContent)).toEqual([
+      `Couldn't load the lead limit. Check your connection, then try again.`,
+      `Couldn't load the runs going now. Check your connection, then try again.`,
+      `Couldn't load the queue. Check your connection, then try again.`,
+      `Couldn't load the recent runs. Check your connection, then try again.`,
+    ])
+    for (const e of errors) expect(e.querySelector(`button`)?.className).toContain(`min-h-11`)
+    await click(errors[2].querySelector(`button`))
+    expect(calls.retried).toBe(1)
+  })
+
+  it(`says it shows once back online when offline with nothing read`, async () => {
+    await mount({ overview: null, online: false })
+    expect(document.body.textContent).toContain(PROJECT_TEXT.offlineEmpty)
+    expect(all(`project-error`).length).toBe(0)
+  })
+})

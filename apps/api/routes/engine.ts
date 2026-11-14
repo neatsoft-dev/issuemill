@@ -193,8 +193,10 @@ export interface EngineRouteDependencies {
 /**
  * The old engine's state for the SPA's dashboard, mounted at `/api/engine`. Only a signed-in
  * operator with their second factor reaches it; below operator every path answers 404, as the
- * operator area does. It reads only. Its inputs are a project's name or a run's id in the path,
- * and the Spend page's range in its query; any other query string is ignored.
+ * operator area does. Its reads take a project's name or a run's id in the path, and the Spend
+ * page's range in its query; any other query string is ignored. Its writes (add a project, answer
+ * or undo a "Needs you" row, stop a run, set a lead limit) sit behind the same-origin guard and
+ * take a JSON body, each listed below.
  *
  * - `GET /overview` answers the {@link EngineOverview} of all projects.
  * - `GET /projects` answers the {@link EngineProjectList}: one row per project with a page, with its
@@ -245,8 +247,9 @@ export interface EngineRouteDependencies {
  *   Behind the same-origin guard. A name that is not a {@link ProjectName} or no project with a
  *   page has is 404 with the message `PROJECT_NOT_FOUND`; a body that is no `LeadLimitBody` is 400
  *   `LEAD_LIMIT_INVALID`; a limit that is not `expected` now is 409 `LEAD_LIMIT_CHANGED` with
- *   `details.current`. A `value` equal to the limit now answers 200 and writes nothing; Undo is the
- *   same call with the two numbers swapped.
+ *   `details.current`. A `value` equal to the limit now answers 200 and writes nothing, whatever
+ *   `expected` says, so a retry that landed already is no conflict; Undo is the same call with the
+ *   two numbers swapped.
  * - `PUT /budget` with a {@link BudgetBody} `{ value, expected }` (docs/engine-overview.md, "Set the
  *   daily budget") sets the daily budget in this instance and answers 200 {@link BudgetChange}
  *   `{ budgetUsd, previous, todayUsd }`. Behind the same-origin guard. A body that is no

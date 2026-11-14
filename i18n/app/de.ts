@@ -2162,6 +2162,8 @@ export default {
   "Shortcuts.undoAnswer": "Letzte Antwort rückgängig machen",
   "Shortcuts.searchRuns": "Läufe durchsuchen",
   "Shortcuts.clearFilters": "Filter zurücksetzen",
+  "Shortcuts.leadLimit": "Lead-Limit ändern",
+  "Palette.stopAllRuns": "Alle Läufe stoppen",
   "Shortcuts.nextRun": "Nächster Lauf",
   "Shortcuts.previousRun": "Vorheriger Lauf",
   "Shortcuts.openRun": "Markierten Lauf öffnen",

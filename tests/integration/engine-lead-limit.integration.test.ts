@@ -252,7 +252,7 @@ Deno.test(`setting the limit it has already answers 200 and writes nothing`, asy
   })
 })
 
-Deno.test(`a retried set logs once, and Undo with the numbers swapped restores the limit`, async () => {
+Deno.test(`a retried set answers unchanged and logs once, and Undo with the numbers swapped restores the limit`, async () => {
   await withSchema(async (sql, app) => {
     const operator = await account(sql, UserRole.OPERATOR)
     await mirroredSeed(sql)
@@ -261,7 +261,8 @@ Deno.test(`a retried set logs once, and Undo with the numbers swapped restores t
     expect((await put(`seed`, body(4, 1))).status).toBe(200)
     // The same request again: the page still sends the 1 it showed, and the limit is 4 now.
     const retried = await put(`seed`, body(4, 1))
-    expect(retried.status).toBe(409)
+    expect(retried.status).toBe(200)
+    expect(await retried.json()).toEqual({ name: `seed`, leadLimit: 4, previous: 4, running: 0 })
     const undo = await put(`seed`, body(1, 4))
     expect(await undo.json()).toEqual({ name: `seed`, leadLimit: 1, previous: 4, running: 0 })
 

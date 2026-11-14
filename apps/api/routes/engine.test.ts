@@ -143,10 +143,11 @@ function buildApp(
       if (failing) return Promise.reject(new Error(`relation does not exist`))
       const current = limits.get(name)
       if (current === undefined) return Promise.resolve({ outcome: `not_found` })
+      const change = { name, leadLimit: value, previous: current, running: 3 }
+      if (value === current) return Promise.resolve({ outcome: `unchanged`, change })
       if (current !== expected) return Promise.resolve({ outcome: `changed`, current })
       limits.set(name, value)
-      const change = { name, leadLimit: value, previous: current, running: 3 }
-      return Promise.resolve({ outcome: value === current ? `unchanged` : `set`, change })
+      return Promise.resolve({ outcome: `set`, change })
     },
     setBudget: (value, expected, actor, at) => {
       budgetSets.push([value, expected, actor, at])

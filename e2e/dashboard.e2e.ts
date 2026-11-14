@@ -226,12 +226,10 @@ test.describe("the operator's Now", () => {
       await expect(page).toHaveURL(`/`)
       await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
 
-      const title = page.locator("[data-e2e=engine-overview-title]")
-      const kpis = page.locator("[data-e2e=engine-kpis]")
+      const title = page.locator("[data-e2e=project-title]")
+      const kpis = page.locator("[data-e2e=project-lead-limit]")
       await gotoApp(page, `/projects/seed`, kpis)
       await expect(title).toHaveText("seed")
-      await expect(page.locator("[data-e2e=engine-today]")).toHaveCount(0)
-      await expect(page.locator("[data-e2e=engine-outcomes]")).toHaveCount(0)
 
       for (const width of [390, 1440]) {
         await page.setViewportSize({ width, height: 2400 })
@@ -242,11 +240,11 @@ test.describe("the operator's Now", () => {
       }
 
       await page.evaluate(() => Object.assign(window, { stayedOpen: true }))
-      const runs = page.locator("[data-e2e=engine-run]")
+      const runs = page.locator("[data-e2e=project-recent-row]")
       await expect(runs.first()).toBeVisible()
       const rowsBefore = await runs.count()
       await addSeedRun(request)
-      await expect(runs).toHaveCount(Math.min(rowsBefore + 1, 20))
+      await expect(runs).toHaveCount(Math.min(rowsBefore + 1, 10))
       expect(await page.evaluate(() => (window as { stayedOpen?: boolean }).stayedOpen)).toBe(true)
 
       await gotoApp(page, `/projects/no-such-project`, title)
@@ -267,7 +265,7 @@ test.describe("the operator's Now", () => {
       await signIn(page, email, password)
       await gotoApp(page, `/dashboard`, page.locator("[data-e2e=now-title]"))
       await expect(page).toHaveURL(`/`)
-      const title = page.locator("[data-e2e=engine-overview-title]")
+      const title = page.locator("[data-e2e=project-title]")
       await gotoApp(page, `/dashboard/projects/seed`, title)
       await expect(page).toHaveURL(`/projects/seed`)
       await expect(title).toHaveText("seed")

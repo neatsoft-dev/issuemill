@@ -2278,6 +2278,8 @@ export default {
   "Shortcuts.undoAnswer": "Annuler la dernière réponse",
   "Shortcuts.searchRuns": "Rechercher des exécutions",
   "Shortcuts.clearFilters": "Effacer les filtres",
+  "Shortcuts.leadLimit": "Modifier la limite de leads",
+  "Palette.stopAllRuns": "Arrêter toutes les exécutions",
   "Shortcuts.nextRun": "Exécution suivante",
   "Shortcuts.previousRun": "Exécution précédente",
   "Shortcuts.openRun": "Ouvrir l’exécution en surbrillance",

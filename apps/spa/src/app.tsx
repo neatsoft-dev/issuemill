@@ -56,7 +56,7 @@ import { GroupEditorView, GroupPage } from "./views/GroupEditorView.tsx"
 import { GroupImportView } from "./views/GroupImportView.tsx"
 import { NotificationsView } from "./views/NotificationsView.tsx"
 import { OverviewRedirect, OverviewView } from "./views/OverviewView.tsx"
-import { EngineOverviewView } from "./views/EngineOverviewView.tsx"
+import { ProjectView } from "./views/ProjectView.tsx"
 import { NowView } from "./views/NowView.tsx"
 import { ProjectAddView } from "./views/ProjectAddView.tsx"
 import { ProjectsView } from "./views/ProjectsView.tsx"
@@ -177,7 +177,7 @@ const PAGES: {
   "/notifications": () => <NotificationsView />,
   "/projects": () => <ProjectsView />,
   "/projects/new": () => <ProjectAddView />,
-  "/projects/:name": (params) => <EngineOverviewView key={params.name} project={params.name} />,
+  "/projects/:name": (params) => <ProjectView key={params.name} name={params.name} />,
   "/runs": () => <RunsView />,
   "/runs/:id": (params) => <RunView key={params.id} id={params.id} />,
   "/spend": () => <SpendView />,

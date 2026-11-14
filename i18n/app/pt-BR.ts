@@ -2205,6 +2205,8 @@ export default {
   "Shortcuts.undoAnswer": "Desfazer a última resposta",
   "Shortcuts.searchRuns": "Buscar execuções",
   "Shortcuts.clearFilters": "Limpar filtros",
+  "Shortcuts.leadLimit": "Alterar o limite de leads",
+  "Palette.stopAllRuns": "Parar todas as execuções",
   "Shortcuts.nextRun": "Próxima execução",
   "Shortcuts.previousRun": "Execução anterior",
   "Shortcuts.openRun": "Abrir a execução destacada",

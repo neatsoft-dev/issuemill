@@ -1087,6 +1087,7 @@ Palette.search	b269dc4e81a528a4
 Palette.shortcuts	e9bef0b0f3c25e6e
 Palette.signOut	48f0d3d397d49f13
 Palette.spend	85d469f5185fd8b7
+Palette.stopAllRuns	626c46374ccb0b45
 PasswordResetScreen.choose	842138f57a9461c1
 PasswordResetScreen.chooseTitle	833b8512168fcc88
 PasswordResetScreen.done	fa3a4db0d85f1bbd
@@ -1387,6 +1388,7 @@ Shortcuts.dateRange	c1702dba809577b9
 Shortcuts.general	c910d474dcd724bf
 Shortcuts.goTo	a8aa078b7ea67c00
 Shortcuts.inFields	13ecdb55cb2675a3
+Shortcuts.leadLimit	2f5b202e9a8d8eaf
 Shortcuts.markDone	a183e71cc4734480
 Shortcuts.newNote	65172f113ffe39ad
 Shortcuts.nextAsk	142b261f27bdfda9
