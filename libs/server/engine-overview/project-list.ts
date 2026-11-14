@@ -1,0 +1,53 @@
+import type postgres from "postgres"
+import { type ProjectListRow, projectOf } from "@domain/engine"
+import { readProjectNames } from "./projects.ts"
+import { readSlugSpend, spendByProject } from "./spend.ts"
+import { readWaiting } from "./waiting.ts"
+
+/** Adds one to `name`'s count in `counts`. */
+const tally = (counts: Map<string, number>, name: string) =>
+  counts.set(name, (counts.get(name) ?? 0) + 1)
+
+/**
+ * Every project with a page ({@link readProjectNames}), in its order, with its runs going now, its
+ * lead limit (0 when none is stored), its `queued` queue items, its unanswered "Needs you" rows as
+ * {@link readWaiting} gives them to Now, and its sessions' spend since 7 × 24 hours before `now`,
+ * as "Spend by project, 7 days" reads it. Read in one read-only snapshot with a fixed number of
+ * queries, whatever the number of projects: each fact is read for every project at once and
+ * counted in code, since a run's project comes from its issue and folder, and a session's from its
+ * folder slug and the project names.
+ */
+export async function readProjectList(sql: postgres.Sql, now: Date): Promise<ProjectListRow[]> {
+  return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
+    const db = tx as unknown as postgres.Sql
+    const names = await readProjectNames(db)
+    const running = new Map<string, number>()
+    for (
+      const run of await db<{ issue: string | null; cwd: string }[]>`
+        SELECT issue, cwd FROM engine_runs WHERE status = 'running'`
+    ) tally(running, projectOf(run.issue, run.cwd))
+    const queued = new Map<string, number>()
+    for (
+      const item of await db<{ issue: string }[]>`
+        SELECT issue FROM engine_queue WHERE status = 'queued'`
+    ) tally(queued, projectOf(item.issue, ``))
+    const limits = new Map(
+      (await db<{ project: string; maxLeads: number }[]>`
+        SELECT project, max_leads AS "maxLeads" FROM engine_project_limits`)
+        .map((row) => [row.project, row.maxLeads]),
+    )
+    const needsYou = new Map<string, number>()
+    for (const row of (await readWaiting(db)).rows) {
+      if (row.answer === null) tally(needsYou, row.project)
+    }
+    const spend = spendByProject(await readSlugSpend(db, now), names)
+    return names.map((name) => ({
+      name,
+      running: running.get(name) ?? 0,
+      leadLimit: limits.get(name) ?? 0,
+      queued: queued.get(name) ?? 0,
+      needsYou: needsYou.get(name) ?? 0,
+      spend7Usd: spend.get(name)?.usd ?? 0,
+    }))
+  })
+}

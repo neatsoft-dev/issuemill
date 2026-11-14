@@ -50,13 +50,21 @@ const RUNS_ROWS = [
   { keys: "enter", description: `Shortcuts.openRun` },
 ] as const
 
+/** Projects' row keys, listed only: its table's row cursor binds `j`, `k` and Enter. */
+const PROJECTS_ROWS = [
+  { keys: "j", description: `Shortcuts.nextProject` },
+  { keys: "k", description: `Shortcuts.previousProject` },
+  { keys: "enter", description: `Shortcuts.openProject` },
+] as const
+
 /**
  * The SPA's keyboard shortcuts, the one list the "Keyboard shortcuts" dialog shows and the frame
  * binds, each described by a key of the `app` catalog: `?` and Escape, the palette's keys, which
  * the palette binds itself and this list only names, and a `g` sequence for each page of the rail
- * and for the profile. The projects page adds `c` for "Add project" while it is open. Seed's hidden
- * pages keep their own keys while they are open: the overview's
- * `d` and `c`, and the benchmark's `r` and `c`. Now lists its answer keys ({@link NOW_ROWS}).
+ * and for the profile. The projects page adds `c` for "Add project" while it is open, and lists
+ * its row keys ({@link PROJECTS_ROWS}). Seed's hidden pages keep their own keys while they are
+ * open: the overview's `d` and `c`, and the benchmark's `r` and `c`. Now lists its answer keys
+ * ({@link NOW_ROWS}).
  */
 export function spaShortcutRows(ports: SpaShortcutPorts): ShortcutRow[] {
   const { general, goTo, page } = SHORTCUT_GROUPS
@@ -83,7 +91,7 @@ export function spaShortcutRows(ports: SpaShortcutPorts): ShortcutRow[] {
         description: `Palette.addProject`,
         group: page,
         run: ports.projectsPage.addProject,
-      }]
+      }, ...PROJECTS_ROWS.map((row) => ({ ...row, group: page }))]
       : []),
     ...(ports.overviewPage
       ? [

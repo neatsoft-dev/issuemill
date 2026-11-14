@@ -1993,4 +1993,7 @@ export default {
   "Shortcuts.nextRun": "次の実行",
   "Shortcuts.previousRun": "前の実行",
   "Shortcuts.openRun": "選択中の実行を開く",
+  "Shortcuts.nextProject": "次のプロジェクト",
+  "Shortcuts.previousProject": "前のプロジェクト",
+  "Shortcuts.openProject": "選択中のプロジェクトを開く",
 } satisfies Catalog

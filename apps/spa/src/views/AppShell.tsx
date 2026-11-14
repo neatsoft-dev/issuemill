@@ -294,7 +294,7 @@ export function AppShell(
       connection={wsStatus}
       needsYou={operator ? needsYouCount(needsYouStore.overview.value) : 0}
       currentPath={location}
-      wide={location === RINGMASTER_PATHS.runs}
+      wide={location === RINGMASTER_PATHS.runs || location === RINGMASTER_PATHS.projects}
       navigate={navigate}
       onSignOut={onSignOut}
       language={languageChoice()}

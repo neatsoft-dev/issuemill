@@ -2299,4 +2299,7 @@ export default {
   "Shortcuts.nextRun": "Следующий запуск",
   "Shortcuts.previousRun": "Предыдущий запуск",
   "Shortcuts.openRun": "Открыть выделенный запуск",
+  "Shortcuts.nextProject": "Следующий проект",
+  "Shortcuts.previousProject": "Предыдущий проект",
+  "Shortcuts.openProject": "Открыть выделенный проект",
 } satisfies Catalog

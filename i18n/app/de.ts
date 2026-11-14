@@ -2165,4 +2165,7 @@ export default {
   "Shortcuts.nextRun": "Nächster Lauf",
   "Shortcuts.previousRun": "Vorheriger Lauf",
   "Shortcuts.openRun": "Markierten Lauf öffnen",
+  "Shortcuts.nextProject": "Nächstes Projekt",
+  "Shortcuts.previousProject": "Vorheriges Projekt",
+  "Shortcuts.openProject": "Markiertes Projekt öffnen",
 } satisfies Catalog

@@ -5,7 +5,7 @@ import { SCREEN_PATHS } from "@ui/progressive.tsx"
 import { sessionState } from "../state/session.ts"
 
 /**
- * Projects or Spend before its step builds it: the page's title and an honest empty state.
+ * Spend before its step builds it: the page's title and an honest empty state.
  * Operator only, like every engine page; anyone else goes to the app's home.
  */
 export function PlaceholderView({ page }: { page: PlaceholderPage }) {

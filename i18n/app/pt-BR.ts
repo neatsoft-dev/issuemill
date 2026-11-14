@@ -2208,4 +2208,7 @@ export default {
   "Shortcuts.nextRun": "Próxima execução",
   "Shortcuts.previousRun": "Execução anterior",
   "Shortcuts.openRun": "Abrir a execução destacada",
+  "Shortcuts.nextProject": "Próximo projeto",
+  "Shortcuts.previousProject": "Projeto anterior",
+  "Shortcuts.openProject": "Abrir o projeto destacado",
 } satisfies Catalog

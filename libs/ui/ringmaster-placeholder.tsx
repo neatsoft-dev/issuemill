@@ -2,20 +2,12 @@ import type { JSX } from "preact"
 import { Button } from "@spy4x/preact-ui/button"
 import { EmptyState } from "@spy4x/preact-ui/empty-state"
 import { Stack } from "@spy4x/preact-ui/layout"
-import { PageAction, PageHeader } from "@spy4x/preact-ui/page-header"
-import { IconPlus } from "@spy4x/preact-icons"
+import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { TEXT } from "./engine-overview-text.ts"
-import { type Navigate, PROJECT_NEW_PATH, RINGMASTER_PATHS } from "./progressive.tsx"
-import { PROJECT_ADD_TEXT } from "./project-add-text.ts"
+import { type Navigate, RINGMASTER_PATHS } from "./progressive.tsx"
 
 /** The pages of the rail that are not built yet, and what each will show. */
 export const PLACEHOLDERS = {
-  projects: {
-    title: `Projects`,
-    subtitle: `Each project's lead limit, queue and spend`,
-    body:
-      `This page will list every project with its lead limit, its queue and its spend. Until then, Now shows each project's runs and queue.`,
-  },
   spend: {
     title: `Spend`,
     subtitle: `What runs cost, by day and by project`,
@@ -46,18 +38,6 @@ export function PlaceholderScreen(
         subtitle={subtitle}
         titleDataE2E="page-title"
         navigate={navigate}
-        action={page === `projects`
-          ? (
-            // `c` opens it too: the SPA's shortcut rows bind the key, so the action binds none.
-            <PageAction
-              label={PROJECT_ADD_TEXT.title}
-              Icon={IconPlus}
-              href={PROJECT_NEW_PATH}
-              navigate={navigate}
-              dataE2E="project-add-open"
-            />
-          )
-          : undefined}
       />
       <div data-e2e={`placeholder-${page}`}>
         <EmptyState

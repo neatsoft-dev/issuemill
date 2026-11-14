@@ -1,0 +1,234 @@
+/**
+ * Projects, `ProjectsScreen`, in a happy-dom page: the rows and their facts, a zero left out, a
+ * lead limit of 0 read as Off, the row link and `j`/`k`/Enter, Add project, and the loading, error
+ * and empty states.
+ */
+import { expect } from "@std/expect"
+import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
+import { FakeTime } from "@std/testing/time"
+import { Window } from "happy-dom"
+import { render } from "preact"
+import { act } from "preact/test-utils"
+import type { ProjectListRow } from "@domain/engine"
+import { FormatContext } from "@spy4x/preact-ui/format"
+import { createFormatters } from "@spy4x/time/format"
+import { PROJECTS_TEXT, ProjectsScreen, type ProjectsScreenProps } from "./projects-screen.tsx"
+import { projectPath } from "./progressive.tsx"
+
+const row = (name: string, over: Partial<ProjectListRow> = {}): ProjectListRow => ({
+  name,
+  running: 0,
+  leadLimit: 0,
+  queued: 0,
+  needsYou: 0,
+  spend7Usd: 0,
+  ...over,
+})
+
+const PROJECTS: ProjectListRow[] = [
+  row(`financy`, { running: 2, leadLimit: 3, queued: 7, needsYou: 1, spend7Usd: 112 }),
+  row(`seed`, { running: 1, leadLimit: 0, spend7Usd: 4.5 }),
+  row(`zond`),
+  row(`a b#c`, { leadLimit: 1 }),
+]
+
+const window = new Window({ url: `http://app.localhost/` })
+const own = {
+  document: globalThis.document,
+  location: globalThis.location,
+  HTMLElement: globalThis.HTMLElement,
+}
+
+beforeAll(() => {
+  Object.assign(globalThis, {
+    document: window.document,
+    location: window.location,
+    HTMLElement: window.HTMLElement,
+  })
+})
+
+afterAll(async () => {
+  Object.assign(globalThis, own)
+  await window.happyDOM.close()
+})
+
+let root: HTMLElement | null = null
+
+afterEach(async () => {
+  if (root) await act(() => render(null, root!))
+  document.body.innerHTML = ``
+  root = null
+})
+
+const formats = createFormatters({ locale: `en-GB`, timeZone: `UTC` })
+
+interface Calls {
+  navigated: string[]
+  retried: number
+}
+
+async function mount(props: Partial<ProjectsScreenProps> = {}): Promise<Calls> {
+  const calls: Calls = { navigated: [], retried: 0 }
+  root = document.createElement(`div`)
+  document.body.append(root)
+  await act(() =>
+    render(
+      <FormatContext.Provider value={formats}>
+        <ProjectsScreen
+          projects={PROJECTS}
+          error={null}
+          onRetry={() => calls.retried++}
+          projectHref={projectPath}
+          navigate={(href) => calls.navigated.push(href)}
+          {...props}
+        />
+      </FormatContext.Provider>,
+      root!,
+    )
+  )
+  return calls
+}
+
+const one = (e2e: string) => document.querySelector(`[data-e2e="${e2e}"]`)
+const rows = () => [...document.querySelectorAll(`[data-e2e="projects-row"]`)]
+/** Each row's cells' text, the Project cell left out: strings, never nodes. */
+const cells = () =>
+  rows().map((tr) => [...tr.querySelectorAll(`td`)].slice(1).map((td) => td.textContent ?? ``))
+const metas = () =>
+  rows().map((tr) =>
+    [...tr.querySelector(`[data-e2e="projects-row-meta"]`)!.children].map((part) =>
+      part.textContent
+    )
+  )
+const focused = () => document.activeElement?.getAttribute(`data-e2e`) ?? null
+
+/** Presses a key as a keyboard with `code` under it would. */
+async function press(key: string, code: string) {
+  await act(() => {
+    document.body.dispatchEvent(
+      new window.KeyboardEvent(`keydown`, {
+        key,
+        code,
+        bubbles: true,
+        cancelable: true,
+      }) as unknown as Event,
+    )
+  })
+}
+
+describe(`Projects' rows`, () => {
+  it(`lists each project in the API's order, with its load, queue, needs-you and spend`, async () => {
+    await mount()
+    expect(rows().map((tr) => tr.querySelector(`[data-e2e="projects-row-link"]`)?.textContent))
+      .toEqual([`financy`, `seed`, `zond`, `a b#c`])
+    expect(cells()[0]).toEqual([`2 of 3 running`, `7`, `1`, `$112`])
+    expect(metas()[0]).toEqual([`2 of 3 running`, `7 queued`, `1 needs you`, `$112`])
+  })
+
+  it(`reads a lead limit of 0 as Off`, async () => {
+    await mount()
+    expect(cells()[1][0]).toBe(`1 running · lead limit Off`)
+    expect(cells()[2][0]).toBe(`Lead limit Off`)
+    expect(cells()[3][0]).toBe(`0 of 1 running`)
+  })
+
+  it(`decides Off and the plural on the numbers, not on the locale's digits`, async () => {
+    expect(PROJECTS_TEXT.load(0, `٠`, null)).toBe(`Lead limit Off`)
+    expect(PROJECTS_TEXT.load(1, `١`, null)).toBe(`١ running · lead limit Off`)
+    expect(PROJECTS_TEXT.needsYouCount(1, `١`)).toBe(`١ needs you`)
+    expect(PROJECTS_TEXT.needsYouCount(2, `٢`)).toBe(`٢ need you`)
+  })
+
+  it(`leaves a zero queue, needs-you or spend out instead of writing 0`, async () => {
+    await mount()
+    expect(cells()[2]).toEqual([`Lead limit Off`, ``, ``, ``])
+    expect(metas()[2]).toEqual([`Lead limit Off`])
+    expect(metas()[1]).toEqual([`1 running · lead limit Off`, `$4.50`])
+  })
+
+  it(`wraps the name and every fact in bdi, so a right-to-left page keeps their order`, async () => {
+    await mount()
+    const meta = one(`projects-row-meta`)!
+    expect([...meta.children].every((part) => part.tagName === `BDI`)).toBe(true)
+    expect(one(`projects-row-link`)!.firstElementChild?.tagName).toBe(`BDI`)
+    expect(rows()[0].querySelectorAll(`td bdi`).length).toBeGreaterThanOrEqual(8)
+  })
+
+  it(`links each row to its project's page, the name encoded`, async () => {
+    const calls = await mount()
+    const links = [...document.querySelectorAll(`[data-e2e="projects-row-link"]`)]
+    expect(links[3].getAttribute(`href`)).toBe(`/projects/a%20b%23c`)
+    await act(() => (links[0] as unknown as HTMLElement).click())
+    expect(calls.navigated).toEqual([`/projects/financy`])
+  })
+
+  it(`j and k move the highlight and Enter opens that project`, async () => {
+    const calls = await mount()
+    const current = () => rows().findIndex((tr) => tr.getAttribute(`aria-current`) === `true`)
+    await press(`j`, `KeyJ`)
+    await press(`j`, `KeyJ`)
+    await press(`j`, `KeyJ`)
+    await press(`k`, `KeyK`)
+    expect(current()).toBe(1)
+    await press(`Enter`, `Enter`)
+    expect(calls.navigated).toEqual([`/projects/seed`])
+  })
+
+  it(`leaves j and k alone while single keys are off`, async () => {
+    const calls = await mount({ singleKeys: false })
+    await press(`j`, `KeyJ`)
+    await press(`Enter`, `Enter`)
+    expect(rows().every((tr) => tr.getAttribute(`aria-current`) !== `true`)).toBe(true)
+    expect(calls.navigated).toEqual([])
+  })
+
+  it(`offers Add project as the one action of a page with one h1, and the link takes focus`, async () => {
+    const calls = await mount()
+    const add = one(`project-add-open`) as unknown as HTMLElement
+    expect(add.getAttribute(`href`)).toBe(`/projects/new`)
+    expect(add.textContent).toContain(`Add project`)
+    add.focus()
+    expect(focused()).toBe(`project-add-open`)
+    await act(() => add.click())
+    expect(calls.navigated).toEqual([`/projects/new`])
+    expect(document.querySelectorAll(`h1`).length).toBe(1)
+    expect(document.querySelector(`h1`)?.textContent).toBe(PROJECTS_TEXT.title)
+  })
+})
+
+describe(`Projects' states`, () => {
+  it(`shows nothing for 300 ms while loading, then a skeleton`, async () => {
+    using time = new FakeTime()
+    await mount({ projects: null })
+    expect(one(`projects-loading`)?.children.length).toBe(0)
+    await act(() => time.tick(299))
+    expect(one(`projects-loading`)?.children.length).toBe(0)
+    await act(() => time.tick(1))
+    expect(one(`projects-loading`)?.children.length).toBeGreaterThan(0)
+  })
+
+  it(`says the read failed, and its focusable Try again reads again`, async () => {
+    const calls = await mount({ projects: null, error: `offline` })
+    expect(one(`projects-error`)?.textContent).toContain(PROJECTS_TEXT.error)
+    const retry = one(`projects-error`)!.querySelector(`button`) as unknown as HTMLElement
+    retry.focus()
+    expect(document.activeElement?.textContent).toBe(PROJECTS_TEXT.retry)
+    await act(() => retry.click())
+    expect(calls.retried).toBe(1)
+  })
+
+  it(`keeps the rows shown when a later read fails`, async () => {
+    await mount({ error: `offline` })
+    expect(one(`projects-error`)).not.toBeNull()
+    expect(rows()).toHaveLength(4)
+  })
+
+  it(`says no project exists yet and offers Add project, outside any table`, async () => {
+    const calls = await mount({ projects: [] })
+    expect(one(`projects-empty`)?.textContent).toContain(PROJECTS_TEXT.emptyTitle)
+    expect(one(`projects-empty`)?.textContent).toContain(PROJECTS_TEXT.emptyBody)
+    expect(document.querySelector(`table`)).toBeNull()
+    await act(() => (one(`projects-empty-add`) as unknown as HTMLElement).click())
+    expect(calls.navigated).toEqual([`/projects/new`])
+  })
+})

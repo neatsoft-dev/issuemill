@@ -2363,5 +2363,8 @@ export default {
   "Shortcuts.nextRun": "التشغيل التالي",
   "Shortcuts.previousRun": "التشغيل السابق",
   "Shortcuts.openRun": "فتح التشغيل المحدد",
+  "Shortcuts.nextProject": "المشروع التالي",
+  "Shortcuts.previousProject": "المشروع السابق",
+  "Shortcuts.openProject": "فتح المشروع المحدد",
   "Shortcuts.palette": "فتح لوحة الأوامر",
 } satisfies Catalog

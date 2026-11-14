@@ -2228,4 +2228,7 @@ export default {
   "Shortcuts.nextRun": "Siguiente ejecución",
   "Shortcuts.previousRun": "Ejecución anterior",
   "Shortcuts.openRun": "Abrir la ejecución resaltada",
+  "Shortcuts.nextProject": "Siguiente proyecto",
+  "Shortcuts.previousProject": "Proyecto anterior",
+  "Shortcuts.openProject": "Abrir el proyecto resaltado",
 } satisfies Catalog

@@ -1,0 +1,65 @@
+# Projects
+
+Projects lists every project for an operator, read from the [engine mirror](engine-mirror.md):
+how many runs go now against its lead limit, what waits in its queue, what needs the owner and
+what it cost over 7 days. A glance tells a busy project from an idle one, and each row opens
+[the project's page](engine-overview.md).
+
+**You need:** an account with the operator role or higher, and a database the mirror has filled.
+
+## Where it is
+
+| Where                      | What                                                                             |
+| -------------------------- | -------------------------------------------------------------------------------- |
+| SPA, `/projects`           | The page. The rail's "Projects", `g p`, and the palette's "Go to projects" open it. |
+| `GET /api/engine/projects` | The SPA's read: one row per project. Anyone below operator gets 404, and no read. |
+
+The admin app has no Projects page: its counterpart waits for the owner's word (`AGENTS.md`).
+
+## What it shows
+
+The projects are those with a page: every project with a run, a queue item, a stored lead limit or
+a registration, whether the old engine's or [added here](engine-projects.md), so a project added a
+moment ago is listed with nothing yet. They come most runs first, then by name.
+
+| Column         | What                                                                                     |
+| -------------- | ---------------------------------------------------------------------------------------- |
+| Project        | Its name, the link to its page.                                                          |
+| Running        | "2 of 3 running": runs going now against its lead limit. A limit of 0 reads "Lead limit Off", or "1 running · lead limit Off" while a run still goes. |
+| Queued         | Its queue items with status `queued`, those waiting for a free lead slot. Claimed items run already (Running counts them), waiting ones wait on other issues, parked ones were set aside, and blocked ones are in Needs you, so none of those count here. |
+| Needs you      | Its unanswered "Needs you" rows, counted as Now counts them: open asks and blocked items, an answered row left out. |
+| Spend · 7 days | What its sessions cost since exactly 7 × 24 hours ago, read as "Spend by project, 7 days" on Now reads it: by the session's folder, its worktrees and subfolders included. |
+
+A 0 in Queued, Needs you or Spend is left out rather than written, so the facts that matter stand
+out. On a phone each row is two lines: the name, then the rest on one line (the Running text
+shortens to fit; a left-out fact takes no room). Every name and number is isolated, so a
+right-to-left language keeps its order.
+
+With no project at all the page says "No projects yet" and offers Add project. "Add project" is
+the page's one action; `c` opens it too.
+
+| Key      | What it does                         |
+| -------- | ------------------------------------ |
+| `c`      | Opens [Add project](engine-projects.md) |
+| `j`, `k` | Highlights the next or previous row  |
+| Enter    | Opens the highlighted project        |
+
+The keys match the physical key, so they work on a Cyrillic layout too.
+
+## How it reads
+
+`GET /api/engine/projects` takes no input. It reads in one repeatable-read, read-only snapshot with
+a fixed number of queries, whatever the number of projects: the project names (3), the running
+runs, the `queued` items, the lead limits, the "Needs you" rows (up to 5, as Now reads them) and
+the 7-day sessions summed by folder (1). Each fact is read for every project at once and counted
+in code, because a run's project comes from its issue and folder and a session's from its folder
+and the project names. Each row is about 100 bytes of JSON, so 1,000 projects are under 200 KB.
+
+The page reads again on every mirror hint while it is open, as Now does
+([live updates](engine-overview.md#live-updates)).
+
+## Next
+
+- [Now and a project's page](engine-overview.md)
+- [Add a project](engine-projects.md)
+- [Runs](runs-page.md)

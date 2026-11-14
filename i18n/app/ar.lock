@@ -1390,12 +1390,15 @@ Shortcuts.inFields	13ecdb55cb2675a3
 Shortcuts.markDone	a183e71cc4734480
 Shortcuts.newNote	65172f113ffe39ad
 Shortcuts.nextAsk	142b261f27bdfda9
+Shortcuts.nextProject	7b5444664233f042
 Shortcuts.nextRun	b3c0ab96930c9e21
 Shortcuts.off	4843b39d64098842
+Shortcuts.openProject	b35456dc41cc6e84
 Shortcuts.openRun	f04fd8691db884ad
 Shortcuts.page	ebf2023c7ca044e4
 Shortcuts.palette	2fee1e28c0d6bf3a
 Shortcuts.previousAsk	71db3cfcc17f50ba
+Shortcuts.previousProject	309b9e704dbee3f4
 Shortcuts.previousRun	faa75779504c1592
 Shortcuts.profile	d696a35bdd1883da
 Shortcuts.runBenchmark	81b01f25070d76fc

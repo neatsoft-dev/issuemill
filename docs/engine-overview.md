@@ -12,7 +12,7 @@ when a pass of either changes rows.
 | Where                              | What                                                                  |
 | ---------------------------------- | --------------------------------------------------------------------- |
 | SPA, `/`                           | Now, the live overview. An operator lands here after sign-in.         |
-| SPA, `/projects/:name`             | One project's live page, by address until Projects lists them.        |
+| SPA, `/projects/:name`             | One project's live page; each row of [Projects](projects-page.md) opens one. |
 | SPA, `/dashboard…`                 | The old addresses, replaced by the matching new one.                  |
 | Rail, "Now"                        | The first entry, with the count of what needs the owner.              |
 | Admin app, `/engine`               | The same overview, read-only, read once when the page opens.          |

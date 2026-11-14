@@ -173,6 +173,30 @@ export interface EngineRunList {
   runs: RunListRow[]
 }
 
+/**
+ * One project as the Projects page lists it: how busy it is, how many runs it may have at once,
+ * what waits, and what it cost over the last {@link ACROSS_DAYS} × 24 hours.
+ */
+export interface ProjectListRow {
+  name: string
+  /** Its runs going now. */
+  running: number
+  /** Its stored lead limit; 0 when none is stored, which the page reads as "Off". */
+  leadLimit: number
+  /** Its queue items with status `queued`: those waiting for a free lead slot. */
+  queued: number
+  /** Its unanswered "Needs you" rows, as Now counts them. */
+  needsYou: number
+  /** What its sessions cost over the last {@link ACROSS_DAYS} × 24 hours, in dollars. */
+  spend7Usd: number
+}
+
+/** What `GET /api/engine/projects` answers. */
+export interface EngineProjectList {
+  /** Every project with a page, in the order of `projectNames`: most runs first, then by name. */
+  projects: ProjectListRow[]
+}
+
 /** How many characters of a running run's newest progress note Now shows. */
 export const MAX_NOW_NOTE = 200
 

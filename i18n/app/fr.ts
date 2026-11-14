@@ -2281,4 +2281,7 @@ export default {
   "Shortcuts.nextRun": "Exécution suivante",
   "Shortcuts.previousRun": "Exécution précédente",
   "Shortcuts.openRun": "Ouvrir l’exécution en surbrillance",
+  "Shortcuts.nextProject": "Projet suivant",
+  "Shortcuts.previousProject": "Projet précédent",
+  "Shortcuts.openProject": "Ouvrir le projet en surbrillance",
 } satisfies Catalog

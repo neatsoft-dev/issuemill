@@ -29,6 +29,7 @@ import { createChangeCheck, createPull } from "./state/pull.ts"
 import { engineOverviewStore, needsYouStore } from "./state/engine-overview.ts"
 import { engineRunStore } from "./state/engine-run.ts"
 import { engineRunsStore } from "./state/engine-runs.ts"
+import { engineProjectsStore } from "./state/engine-projects.ts"
 import { emailStore } from "./state/email.ts"
 import {
   connectionDisplay,
@@ -58,6 +59,7 @@ import { EngineOverviewView } from "./views/EngineOverviewView.tsx"
 import { NowView } from "./views/NowView.tsx"
 import { PlaceholderView } from "./views/PlaceholderView.tsx"
 import { ProjectAddView } from "./views/ProjectAddView.tsx"
+import { ProjectsView } from "./views/ProjectsView.tsx"
 import { RunView } from "./views/RunView.tsx"
 import { RunsView } from "./views/RunsView.tsx"
 import { HomeView } from "./views/HomeView.tsx"
@@ -172,7 +174,7 @@ const PAGES: {
   "/groups/:groupId/:tab?": (params) => <GroupPage groupId={params.groupId} tab={params.tab} />,
   "/invite/:token": (params) => <InvitationView key={params.token} token={params.token} />,
   "/notifications": () => <NotificationsView />,
-  "/projects": () => <PlaceholderView key="projects" page="projects" />,
+  "/projects": () => <ProjectsView />,
   "/projects/new": () => <ProjectAddView />,
   "/projects/:name": (params) => <EngineOverviewView key={params.name} project={params.name} />,
   "/runs": () => <RunsView />,
@@ -359,6 +361,7 @@ export function App() {
       needsYouStore.reset()
       engineRunStore.reset()
       engineRunsStore.reset()
+      engineProjectsStore.reset()
       return
     }
     // The REST read is the pull: it runs at start-up, after every reconnect and for every push
@@ -376,8 +379,8 @@ export function App() {
       notifications: notificationsStore,
       onboarding: onboardingStore,
       preferences: preferencesState,
-      // The mirror's hint refreshes whichever engine page is open (Now, a project's, Runs or a
-      // run's) and Now's badge in the rail.
+      // The mirror's hint refreshes whichever engine page is open (Now, Projects, a project's,
+      // Runs or a run's) and Now's badge in the rail.
       engine: {
         refresh: () =>
           Promise.all([
@@ -385,6 +388,7 @@ export function App() {
             needsYouStore.refresh(),
             engineRunStore.refresh(),
             engineRunsStore.refresh(),
+            engineProjectsStore.refresh(),
           ]).then(() => {}),
       },
     }

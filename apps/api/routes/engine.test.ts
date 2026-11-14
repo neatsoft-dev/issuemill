@@ -4,9 +4,11 @@ import type { MiddlewareHandler } from "hono"
 import type {
   AnswerInput,
   EngineOverview,
+  EngineProjectList,
   EngineRunList,
   EngineRunPage,
   ProjectCheck,
+  ProjectListRow,
   RunListRow,
 } from "@domain/engine"
 import { UserRole } from "@domain/identity"
@@ -61,10 +63,21 @@ const listRow = (i: number): RunListRow => ({
   costUsd: 12.345678,
 })
 
+/** A project row with a name as long as a repository's may be. */
+const projectRow = (i: number): ProjectListRow => ({
+  name: `${`p`.repeat(95)}${String(i).padStart(5, `0`)}`,
+  running: 2,
+  leadLimit: 3,
+  queued: 17,
+  needsYou: 4,
+  spend7Usd: 1234.567891,
+})
+
 function buildApp(
   auth: APIContext["Variables"]["auth"] | null,
   failing = false,
   list: EngineRunList = { runs: [listRow(1)] },
+  projectList: EngineProjectList = { projects: [projectRow(1)] },
 ) {
   const calls: unknown[] = []
   const projects: [Date, string][] = []
@@ -113,6 +126,11 @@ function buildApp(
       projects.push([now, name])
       if (failing) return Promise.reject(new Error(`relation does not exist`))
       return Promise.resolve(name === `seed` || name === `my_repo.js-2` ? seedPage : null)
+    },
+    projects: (now) => {
+      calls.push([`projects`, now])
+      if (failing) return Promise.reject(new Error(`relation does not exist`))
+      return Promise.resolve(projectList)
     },
     runs: () => {
       calls.push(`runs`)
@@ -356,6 +374,56 @@ describe(`engine routes`, () => {
 
     expect(JSON.parse(body).runs).toHaveLength(10_000)
     expect(body.length).toBeLessThan(3_500_000)
+  })
+})
+
+describe(`project list route`, () => {
+  const operator = buildAuthData({ user: { id: 7, role: UserRole.OPERATOR } })
+  const getProjects = (
+    app: ReturnType<typeof buildApp>[`app`],
+    query = ``,
+    headers = sameOriginHeaders,
+  ) => app.request(`${API_URL}/engine/projects${query}`, { headers })
+
+  it(`answers every project's row to an operator, read as of now, ignoring the query string`, async () => {
+    const { app, calls, limited } = buildApp(operator)
+    const response = await getProjects(app, `?limit=1`)
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ projects: [projectRow(1)] })
+    expect(calls).toEqual([[`projects`, NOW]])
+    expect(limited).toHaveLength(1)
+  })
+
+  it(`answers 404 to a viewer asking for the projects and reads nothing`, async () => {
+    const viewer = buildAuthData({ user: { id: 7, role: UserRole.VIEWER } })
+    const { app, calls, limited } = buildApp(viewer)
+    const response = await getProjects(app)
+
+    expect(response.status).toBe(404)
+    expect((await apiError(response)).message).toBe(ENGINE_NOT_FOUND)
+    expect(calls).toEqual([])
+    expect(limited).toEqual([])
+  })
+
+  it(`answers 401 to the projects without a session and reads nothing`, async () => {
+    const { app, calls } = buildApp(null)
+    expect((await getProjects(app, ``, sameOriginWithoutCookieHeaders)).status).toBe(401)
+    expect(calls).toEqual([])
+  })
+
+  it(`answers 500 when the projects' read fails`, async () => {
+    const { app } = buildApp(operator, true)
+    expect((await getProjects(app)).status).toBe(500)
+  })
+
+  it(`answers 1,000 projects with 100-character names in under 200 KB of JSON`, async () => {
+    const projects = Array.from({ length: 1_000 }, (_, i) => projectRow(i))
+    const { app } = buildApp(operator, false, undefined, { projects })
+    const body = await (await getProjects(app)).text()
+
+    expect(JSON.parse(body).projects).toHaveLength(1_000)
+    expect(body.length).toBeLessThan(200_000)
   })
 })
 

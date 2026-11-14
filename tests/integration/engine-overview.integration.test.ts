@@ -16,6 +16,8 @@ import {
 } from "@server/engine-mirror/testing/old-engine.ts"
 import { readEngineOverview, readEngineProject } from "@server/engine-overview/read-overview.ts"
 import { readRunList } from "@server/engine-overview/runs.ts"
+import { readProjectList } from "@server/engine-overview/project-list.ts"
+import { readProjectNames } from "@server/engine-overview/projects.ts"
 import {
   FIXTURE_NOW,
   insertAcrossFixture,
@@ -541,5 +543,100 @@ Deno.test(`the Runs page's list holds every run, newest first, with its queue ti
       endedAt: null,
       costUsd: 1.25,
     })
+  })
+})
+
+Deno.test(`the Projects page lists every project with its running, lead limit, queued, needs-you and 7-day spend`, async () => {
+  await withSchema(async (sql, app) => {
+    const zondAsk = `0190f5c2-0000-7000-8000-0000000000e1`
+    const zondAnswered = `0190f5c2-0000-7000-8000-0000000000e2`
+    await mirrored(sql, (db) => {
+      insertAcrossFixture(db)
+      // zond: one run going now, and one that ended; queue items of every open status.
+      insertRow(db, `runs`, {
+        ...SAMPLE_ROWS.runs[0],
+        id: `01a1b000-0000-7000-8000-0000000000e1`,
+        issue: `spy4x/zond#1`,
+        started_at: `2026-11-11T21:30:00.000Z`,
+      })
+      insertRow(db, `runs`, {
+        ...SAMPLE_ROWS.runs[0],
+        id: `01a1b000-0000-7000-8000-0000000000e2`,
+        issue: `spy4x/zond#2`,
+        ended_at: `2026-11-11T21:40:00.000Z`,
+        status: `done`,
+      })
+      for (
+        const [n, status] of [[3, `queued`], [4, `queued`], [5, `claimed`], [6, `waiting`], [
+          7,
+          `parked`,
+        ]]
+      ) {
+        insertRow(db, `queue`, {
+          ...SAMPLE_ROWS.queue[0],
+          issue: `spy4x/zond#${n}`,
+          status,
+          run_id: null,
+          waits_on: null,
+        })
+      }
+      // Two open asks of zond: one answered here, which no longer needs the owner.
+      for (const id of [zondAsk, zondAnswered]) {
+        insertRow(db, `asks`, {
+          ...SAMPLE_ROWS.asks[0],
+          id,
+          project: `zond`,
+          run_id: null,
+          source: `github`,
+          kind: `action`,
+          question: `Merge the PR ${id.slice(-2)}`,
+          options: `[]`,
+        })
+      }
+    })
+    await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
+      VALUES ('zond', 2, ${FIXTURE_NOW})`
+    await sql`INSERT INTO ask_answers (id, ask_id, kind, answered_by)
+      VALUES (${uuidV7()}, ${zondAnswered}, 'done', 1)`
+    // Added here, with nothing else yet.
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('fresh', 'spy4x/fresh')`
+
+    const rows = await readProjectList(app, new Date(FIXTURE_NOW))
+    expect(await readProjectList(sql, new Date(FIXTURE_NOW))).toEqual(rows)
+
+    // Exactly the projects with a page, in their order.
+    expect(rows.map((row) => row.name)).toEqual(await readProjectNames(sql))
+    const byName = new Map(rows.map((row) => [row.name, row]))
+    expect(byName.get(`fresh`)).toEqual({
+      name: `fresh`,
+      running: 0,
+      leadLimit: 0,
+      queued: 0,
+      needsYou: 0,
+      spend7Usd: 0,
+    })
+    // Only `queued` counts as queued; the session at the cutoff counts, the $99 one a millisecond
+    // older does not.
+    expect(byName.get(`zond`)).toEqual({
+      name: `zond`,
+      running: 1,
+      leadLimit: 2,
+      queued: 2,
+      needsYou: 1,
+      spend7Usd: 0.3,
+    })
+    // seed: its stored limit, its blocked item, its sessions in three folders.
+    expect(byName.get(`seed`)).toEqual({
+      name: `seed`,
+      running: 0,
+      leadLimit: 1,
+      queued: 0,
+      needsYou: 1,
+      spend7Usd: 3.9,
+    })
+    expect(byName.get(`ringmaster`)).toMatchObject({ running: 1, leadLimit: 0, needsYou: 1 })
+    expect(byName.get(`caldav-mcp`)).toMatchObject({ running: 0, spend7Usd: 0.7 })
+    // A session-only project (financy) has no page, so no row.
+    expect(byName.has(`financy`)).toBe(false)
   })
 })

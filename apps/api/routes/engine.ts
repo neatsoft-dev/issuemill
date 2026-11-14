@@ -6,6 +6,7 @@ import {
   AnswerBody,
   type AnswerInput,
   type EngineOverview,
+  type EngineProjectList,
   type EngineRunList,
   type EngineRunPage,
   type ProjectCheck,
@@ -78,6 +79,8 @@ export interface EngineRouteDependencies {
   overview(now: Date): Promise<EngineOverview>
   /** Reads one project's page as of `now`; `null` when no project of that name has a page. */
   project(now: Date, name: string): Promise<EngineOverview | null>
+  /** Reads every project's row as of `now`, for the Projects page. */
+  projects(now: Date): Promise<EngineProjectList>
   /** Reads every run, newest first, for the Runs page. */
   runs(): Promise<EngineRunList>
   /** Reads one run's page as of `now`; `null` when there is no such run. */
@@ -114,6 +117,10 @@ export interface EngineRouteDependencies {
  * a query string is ignored.
  *
  * - `GET /overview` answers the {@link EngineOverview} of all projects.
+ * - `GET /projects` answers the {@link EngineProjectList}: one row per project with a page, with its
+ *   runs going now, lead limit, queued items, "Needs you" rows and 7-day spend. It takes no input;
+ *   its read is a fixed number of queries whatever the number of projects, and each row is about
+ *   100 bytes of JSON.
  * - `GET /projects/:name` answers one project's {@link EngineOverview}. A name that is not a
  *   {@link ProjectName} answers 404 and reads nothing; a valid name that no project with a page has
  *   answers 404 too, as the old dashboard's missing project page did. The name reaches SQL only as
@@ -157,6 +164,7 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
     })
     .use(dependencies.limit)
     .get(`/overview`, async (c) => c.json(await dependencies.overview(now())))
+    .get(`/projects`, async (c) => c.json(await dependencies.projects(now())))
     .get(`/projects/:name`, async (c) => {
       const name = ProjectName(c.req.param(`name`))
       const page = typeof name === `string` ? await dependencies.project(now(), name) : null

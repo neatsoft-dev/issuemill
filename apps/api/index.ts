@@ -28,6 +28,7 @@ import { createEngineRoute } from "./routes/engine.ts"
 import { readEngineOverview, readEngineProject } from "@server/engine-overview/read-overview.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
 import { readRunList } from "@server/engine-overview/runs.ts"
+import { readProjectList } from "@server/engine-overview/project-list.ts"
 import { addProject, checkProject } from "@server/engine-overview/add-project.ts"
 import { answerRow, undoAnswer } from "@server/engine-overview/answers.ts"
 import { createMcpRoute } from "./routes/mcp.ts"
@@ -258,6 +259,7 @@ app.route(
     limit: rateLimits.normal,
     overview: (now) => readEngineOverview(sql, now),
     project: (now, name) => readEngineProject(sql, now, name),
+    projects: async (now) => ({ projects: await readProjectList(sql, now) }),
     runs: async () => ({ runs: await readRunList(sql) }),
     run: (id, now) => readEngineRun(sql, id, now),
     mutationGuard: mutationGuards.signedIn,

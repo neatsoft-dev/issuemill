@@ -1824,4 +1824,7 @@ export default {
   "Shortcuts.nextRun": "下一个运行",
   "Shortcuts.previousRun": "上一个运行",
   "Shortcuts.openRun": "打开选中的运行",
+  "Shortcuts.nextProject": "下一个项目",
+  "Shortcuts.previousProject": "上一个项目",
+  "Shortcuts.openProject": "打开选中的项目",
 } satisfies Catalog

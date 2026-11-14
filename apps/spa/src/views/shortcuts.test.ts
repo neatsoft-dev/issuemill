@@ -85,7 +85,7 @@ describe("SPA keyboard shortcuts", () => {
     expect(keys).not.toContain("c")
   })
 
-  it("opens Add project with c while the projects page is open", () => {
+  it("opens Add project with c while the projects page is open, and lists its row keys", () => {
     let added = 0
     const list = spaShortcutRows({
       navigate: () => {},
@@ -93,9 +93,16 @@ describe("SPA keyboard shortcuts", () => {
       projectsPage: { addProject: () => void added++ },
     })
     const page = list.filter((row) => row.group === SHORTCUT_GROUPS.page)
-    expect(page.map((row) => [row.keys, row.description])).toEqual([["c", `Palette.addProject`]])
+    expect(page.map((row) => [row.keys, row.description])).toEqual([
+      ["c", `Palette.addProject`],
+      ["j", `Shortcuts.nextProject`],
+      ["k", `Shortcuts.previousProject`],
+      ["enter", `Shortcuts.openProject`],
+    ])
     page[0].run!()
     expect(added).toBe(1)
+    // The table's row cursor binds j, k and Enter; the list only names them.
+    expect(page.slice(1).filter((row) => row.run)).toEqual([])
   })
 
   it("lists Now's answer keys under This page while Now is open, binding none of them", () => {

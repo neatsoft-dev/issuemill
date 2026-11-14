@@ -13,7 +13,7 @@ has seen.
 | Where                                  | What                                                                |
 | -------------------------------------- | ------------------------------------------------------------------- |
 | SPA, `/projects/new`                   | The page: one field, the repository name.                           |
-| Projects page                          | "Add project", its primary action; `c` opens it too.                |
+| [Projects](projects-page.md)           | "Add project", its primary action; `c` opens it too.                |
 | Command palette                        | "Add project", also found by `register`, `new project` and `repo`.  |
 | `GET /api/engine/projects/:name/check` | The page's check as you type: `{ name, state }`.                    |
 | `POST /api/engine/projects`            | The add, with `{ "name": "financy" }`: 201 `{ name, repo }`.        |

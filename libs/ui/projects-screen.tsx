@@ -1,0 +1,271 @@
+/**
+ * Projects (spy4x/ringmaster#237): every project with its runs going now against its lead limit,
+ * its queued items, what needs the owner and its spend over 7 days, so a glance tells a busy
+ * project from an idle one. A row opens the project's page; `j`/`k`/Enter move through the rows
+ * and open one. Add project is the one action; the SPA binds `c` to it.
+ *
+ * @module
+ */
+import type { JSX } from "preact"
+import { useEffect, useState } from "preact/hooks"
+import { Button } from "@spy4x/preact-ui/button"
+import { DataTable, type DataTableColumn } from "@spy4x/preact-ui/data-table"
+import { EmptyState } from "@spy4x/preact-ui/empty-state"
+import { ErrorState } from "@spy4x/preact-ui/error-state"
+import { useFormat } from "@spy4x/preact-ui/format"
+import { Stack } from "@spy4x/preact-ui/layout"
+import { Link } from "@spy4x/preact-ui/link"
+import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
+import { PageAction, PageHeader } from "@spy4x/preact-ui/page-header"
+import { IconPlus } from "@spy4x/preact-icons"
+import type { Formatters } from "@spy4x/time/format"
+import type { ProjectListRow } from "@domain/engine"
+import { usd } from "./engine-overview-text.ts"
+import { SKELETON_DELAY_MS } from "./now-text.ts"
+import { type Navigate, PROJECT_NEW_PATH } from "./progressive.tsx"
+import { PROJECT_ADD_TEXT } from "./project-add-text.ts"
+
+/** Every fixed string of the Projects page, in the spec's words. */
+export const PROJECTS_TEXT = {
+  title: `Projects`,
+  subtitle: `Each project's lead limit, queue and spend`,
+  caption: `Projects`,
+  project: `Project`,
+  running: `Running`,
+  queued: `Queued`,
+  needsYou: `Needs you`,
+  spend: `Spend · 7 days`,
+  emptyTitle: `No projects yet`,
+  emptyBody: `Add a project so the lead can work on its issues.`,
+  loading: `Loading projects`,
+  error: `Couldn't load projects. Check your connection, then try again.`,
+  retry: `Try again`,
+  /**
+   * Runs going now against the lead limit; a limit of 0 reads "Off". The numbers decide, the
+   * texts are as the locale writes them (Arabic's "٠" is no `0`).
+   */
+  load: (running: number, runningText: string, limitText: string | null) =>
+    limitText === null
+      ? running === 0 ? `Lead limit Off` : `${runningText} running · lead limit Off`
+      : `${runningText} of ${limitText} running`,
+  queuedCount: (n: string) => `${n} queued`,
+  needsYouCount: (n: number, text: string) => `${text} need${n === 1 ? `s` : ``} you`,
+} as const
+
+/** A link or button alone on its line: the house touch target (ui-layout rule 8). */
+const TAP = `min-h-11 sm:min-h-9`
+
+/**
+ * On a phone only the Project column shows, its second line carrying the rest, so nothing scrolls
+ * sideways; every row is positioned, so its name link's `::after` covers the whole row.
+ */
+const TABLE =
+  `[&_tbody_tr]:relative max-sm:[&_th:not(:first-child)]:hidden max-sm:[&_td:not(:first-child)]:hidden max-sm:[&_td]:px-4 max-sm:[&_th]:px-4`
+
+/** The name link: the whole row is its target, through a stretched `::after`. */
+const ROW_LINK =
+  `font-medium truncate after:absolute after:inset-0 focus-visible:outline-hidden focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-focus`
+
+export interface ProjectsScreenProps {
+  /** Every project, in the API's order; `null` until the first read arrives. */
+  projects: ProjectListRow[] | null
+  /** Why the last read failed, or `null`. */
+  error: string | null
+  /** Reads the projects again. */
+  onRetry: () => void
+  /** A project's page. */
+  projectHref: (name: string) => string
+  navigate?: Navigate
+  /** Whether single-key shortcuts (`j`, `k`) are on. */
+  singleKeys?: boolean
+}
+
+/** "2 of 3 running", or the lead limit Off: the one fact every row shows. */
+export function loadText(row: ProjectListRow, format: Formatters): string {
+  return PROJECTS_TEXT.load(
+    row.running,
+    format.number(row.running),
+    row.leadLimit === 0 ? null : format.number(row.leadLimit),
+  )
+}
+
+/**
+ * The page's header, the same in every state, with Add project as its one action. `c` opens it
+ * too: the SPA's shortcut rows bind the key, so the action binds none.
+ */
+function Header({ navigate }: { navigate?: Navigate }): JSX.Element {
+  return (
+    <PageHeader
+      title={PROJECTS_TEXT.title}
+      subtitle={PROJECTS_TEXT.subtitle}
+      titleDataE2E="page-title"
+      navigate={navigate}
+      action={
+        <PageAction
+          label={PROJECT_ADD_TEXT.title}
+          Icon={IconPlus}
+          href={PROJECT_NEW_PATH}
+          navigate={navigate}
+          dataE2E="project-add-open"
+        />
+      }
+    />
+  )
+}
+
+/** Nothing for {@link SKELETON_DELAY_MS}, then skeletons shaped like the rows. */
+function Loading(): JSX.Element {
+  const [shown, setShown] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setShown(true), SKELETON_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [])
+  return (
+    <div role="status" aria-label={PROJECTS_TEXT.loading} data-e2e="projects-loading">
+      {shown ? <LoadingSkeleton rows={4} /> : null}
+    </div>
+  )
+}
+
+/** The read failed: the spec's words and Try again. */
+function ReadError({ onRetry }: { onRetry: () => void }): JSX.Element {
+  return (
+    <div class="flex flex-col items-start gap-3" data-e2e="projects-error">
+      <ErrorState message={PROJECTS_TEXT.error} />
+      <Button variant="secondary" onClick={onRetry} class={TAP}>{PROJECTS_TEXT.retry}</Button>
+    </div>
+  )
+}
+
+/** The Projects page; see the module's comment. */
+export function ProjectsScreen(props: ProjectsScreenProps): JSX.Element {
+  const { projects, error, onRetry, navigate } = props
+  let body: JSX.Element
+  if (projects === null) body = error === null ? <Loading /> : <ReadError onRetry={onRetry} />
+  else if (projects.length === 0) {
+    body = (
+      <>
+        {error !== null ? <ReadError onRetry={onRetry} /> : null}
+        <div data-e2e="projects-empty">
+          <EmptyState
+            title={PROJECTS_TEXT.emptyTitle}
+            headingLevel={2}
+            description={PROJECTS_TEXT.emptyBody}
+            action={
+              <Button
+                href={PROJECT_NEW_PATH}
+                navigate={navigate}
+                class={TAP}
+                data-e2e="projects-empty-add"
+              >
+                {PROJECT_ADD_TEXT.title}
+              </Button>
+            }
+          />
+        </div>
+      </>
+    )
+  } else {
+    body = (
+      <>
+        {error !== null ? <ReadError onRetry={onRetry} /> : null}
+        <ProjectsTable {...props} projects={projects} />
+      </>
+    )
+  }
+  return (
+    <Stack gap="lg">
+      <Header navigate={navigate} />
+      {body}
+    </Stack>
+  )
+}
+
+/** A count, or nothing when it is 0: a zero is a fact with no value (spec principle 6). */
+const shown = (n: number, format: Formatters): string | null => n === 0 ? null : format.number(n)
+
+/** The table over projects that exist. */
+function ProjectsTable(
+  { projects, projectHref, navigate, singleKeys = true }: ProjectsScreenProps & {
+    projects: ProjectListRow[]
+  },
+): JSX.Element {
+  const format = useFormat()
+  const columns: DataTableColumn<ProjectListRow, `name`>[] = [
+    {
+      id: `project`,
+      header: PROJECTS_TEXT.project,
+      render: (row) => {
+        const queued = shown(row.queued, format)
+        const needsYou = shown(row.needsYou, format)
+        return (
+          <div class="flex min-w-48 max-w-sm flex-col gap-1 max-sm:min-w-0 max-sm:max-w-none">
+            <Link
+              href={projectHref(row.name)}
+              navigate={navigate}
+              class={ROW_LINK}
+              data-e2e="projects-row-link"
+            >
+              <bdi>{row.name}</bdi>
+            </Link>
+            {/* One line on a phone: the load truncates, the counts and the spend stay whole. */}
+            <span
+              class="flex min-w-0 items-center gap-x-2 whitespace-nowrap text-muted sm:hidden"
+              data-e2e="projects-row-meta"
+            >
+              <bdi class="w-0 min-w-0 flex-1 truncate">{loadText(row, format)}</bdi>
+              {queued ? <bdi class="shrink-0">{PROJECTS_TEXT.queuedCount(queued)}</bdi> : null}
+              {needsYou
+                ? <bdi class="shrink-0">{PROJECTS_TEXT.needsYouCount(row.needsYou, needsYou)}</bdi>
+                : null}
+              {row.spend7Usd === 0
+                ? null
+                : <bdi class="shrink-0 tabular-nums">{usd(row.spend7Usd)}</bdi>}
+            </span>
+          </div>
+        )
+      },
+    },
+    {
+      id: `running`,
+      header: PROJECTS_TEXT.running,
+      render: (row) => <bdi class="whitespace-nowrap">{loadText(row, format)}</bdi>,
+    },
+    {
+      id: `queued`,
+      header: PROJECTS_TEXT.queued,
+      align: `right`,
+      render: (row) => <bdi class="tabular-nums">{shown(row.queued, format)}</bdi>,
+    },
+    {
+      id: `needs-you`,
+      header: PROJECTS_TEXT.needsYou,
+      align: `right`,
+      render: (row) => <bdi class="tabular-nums">{shown(row.needsYou, format)}</bdi>,
+    },
+    {
+      id: `spend`,
+      header: PROJECTS_TEXT.spend,
+      align: `right`,
+      render: (row) => (
+        <bdi class="tabular-nums whitespace-nowrap">
+          {row.spend7Usd === 0 ? null : usd(row.spend7Usd)}
+        </bdi>
+      ),
+    },
+  ]
+  return (
+    <DataTable
+      class={TABLE}
+      columns={columns}
+      rows={projects}
+      sort={[]}
+      onSortChange={() => {}}
+      caption={PROJECTS_TEXT.caption}
+      captionHidden
+      rowKey={(row) => row.name}
+      rowDataE2E="projects-row"
+      cursor={{ onOpen: (row) => navigate?.(projectHref(row.name)), enabled: singleKeys }}
+    />
+  )
+}
