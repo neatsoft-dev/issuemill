@@ -285,9 +285,10 @@ export interface AuthRateLimitSettings {
  * front of every route, refuses a request that carries it, or either other header, from any other
  * peer, so a container on the shared `proxy` network that calls the API directly is counted under
  * its own address. The trusted proxies are `PROXY_HOSTS`: Traefik and this project's website in
- * the compose stack. One setup still breaks this: behind Cloudflare's proxy, Traefik sets
+ * the compose stack. Two setups still break this. Behind Cloudflare's proxy, Traefik sets
  * `X-Real-IP` to a Cloudflare address, so users share budgets per Cloudflare edge instead of per
- * client.
+ * client. Behind Pangolin and its newt tunnel, as on the homelab, no hop carries the client's
+ * address, so every visitor shares one budget (spy4x/ringmaster-next#64).
  */
 export function createAuthRateLimits(settings: AuthRateLimitSettings): AuthRateLimits {
   const { windowMs, clock, store } = settings

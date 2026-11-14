@@ -35,9 +35,46 @@ curl -s "$MCP" -H "Authorization: Bearer $API_TOKEN" \
 
 The answer's `result.content[0].text` is the tool's JSON.
 
-On the homelab the API stands behind Pangolin's sign-in, so a client outside the browser cannot
-reach it yet; [spy4x/ringmaster#173](https://github.com/spy4x/ringmaster/issues/173) opens it on the
-LAN and VPN.
+## Claude Desktop
+
+Claude Desktop's remote connectors cannot send an `Authorization` header, so it reaches the server
+through [`mcp-remote`](https://www.npmjs.com/package/mcp-remote), a local bridge that adds the
+header. It needs Node.js for `npx`.
+
+1. Make a personal API token as in the quick start.
+2. Open **Settings → Developer → Edit Config** in Claude Desktop, which opens
+   `claude_desktop_config.json`, and add:
+
+```json
+{
+  "mcpServers": {
+    "ringmaster": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "mcp-remote",
+        "https://ringmaster.antonshubin.com/api/mcp",
+        "--header",
+        "Authorization:${RINGMASTER_AUTH}"
+      ],
+      "env": {
+        "RINGMASTER_AUTH": "Bearer <your-token>"
+      }
+    }
+  }
+}
+```
+
+3. Restart Claude Desktop, then ask "What needs me?" or "What did Ringmaster spend today?". The
+   answers match the old dashboard (runs.antonshubin.com).
+
+The header goes in `env` and the argument has no space after the colon, because Claude Desktop on
+Windows splits arguments at spaces. The token sits in this file in plain text: keep the file
+private, and revoke the token in **Profile → API tokens** when the device is lost.
+
+The homelab's hosts have no sign-in in front of the API, so this works from any network
+([homelab.md](homelab.md#how-a-person-reaches-it)). A 401 answer means a wrong, revoked
+or expired token; 403, an account below operator ([Who gets in](#who-gets-in)).
 
 ## Tools
 

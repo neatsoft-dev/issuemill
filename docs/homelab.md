@@ -27,22 +27,29 @@ or the VPN. The path of a request:
 
 1. Cloudflare DNS points both hosts at the cloud server, which passes them through (SNI) to
    Pangolin.
-2. Pangolin asks for its own sign-in (SSO) first, then sends the request down the newt tunnel to
-   `https://127.0.0.1:443` on portable.
+2. Pangolin sends the request down the newt tunnel to `https://127.0.0.1:443` on portable. It asks
+   for no sign-in of its own on these two hosts (`sso-enabled: false`), so MCP clients reach
+   `/api/mcp` with their API token alone ([mcp.md](mcp.md#claude-desktop)).
 3. There the machine's shared Seed Traefik, container `traefik` on the `proxy` network, routes by
    host name to the SPA, the API or the admin app. It has no certificate for these hosts and serves
    its default one; Pangolin does not check the certificate of a target.
 
+Seed's own sign-in is the only gate: sign-up is by invitation only ([The operator](#the-operator)).
+
 All of it is declared in the `homelab` repository: `servers/portable/configs/newt/blueprint.yaml`
-(the Pangolin resources and their SSO), `servers/cloud/configs/traefik/dynamic/02-pangolin.yml`
+(the Pangolin resources, with SSO off for these two), `servers/cloud/configs/traefik/dynamic/02-pangolin.yml`
 (the SNI routes) and `servers/home/configs/gatus.yml` (the uptime checks).
 `servers/portable/configs/newt/README.md` lists the steps outside that repository.
+
+Every request reaches the API from the same address, because no hop carries the client's own, so
+the per-address rate limits are one budget for every visitor
+([#64](https://github.com/spy4x/ringmaster-next/issues/64)).
 
 The shared Traefik is the one every Seed development stack on this machine uses. It runs from the
 directory above, with `PROXY_HTTPS_HOST_PORT=127.0.0.1:443` and `PROXY_HTTP_HOST_PORT=127.0.0.1:80`,
 so it answers on loopback only. **It must stay on loopback**: on `0.0.0.0` anyone on the same
-network as this machine (home, a café's Wi-Fi, the VPN) reaches both hosts without Pangolin's
-sign-in. Check it:
+network as this machine (home, a café's Wi-Fi, the VPN) reaches both hosts directly, without the
+cloud server and Pangolin in between. Check it:
 
 ```sh
 sudo ss -ltnp | grep -E ':(80|443) '   # every line must show 127.0.0.1
