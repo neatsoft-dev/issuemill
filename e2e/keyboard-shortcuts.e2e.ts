@@ -87,6 +87,15 @@ const NOW_KEYS = [
   "Undo the last answer",
 ]
 
+/** Runs' keys as "This page" lists them while Runs is open. */
+const RUNS_KEYS = [
+  "Search runs",
+  "Clear filters",
+  "Next run",
+  "Previous run",
+  "Open the highlighted run",
+]
+
 test.describe("keyboard shortcuts", () => {
   test("g n, g p, g r, g s and g , go to each page, also on a Russian layout, and do nothing in a field", async ({ page, request }) => {
     const email = address("go-to")
@@ -162,6 +171,10 @@ test.describe("keyboard shortcuts", () => {
       await expect(list.getByText("Show keyboard shortcuts", { exact: true })).toBeVisible()
       for (const text of NOW_KEYS) {
         await expect(list.getByText(text, { exact: true })).toHaveCount(0)
+      }
+      // Runs is open, so This page names the keys its screen and its table bind.
+      for (const text of RUNS_KEYS) {
+        await expect(list.locator("dt").getByText(text, { exact: true })).toBeVisible()
       }
       await page.keyboard.press("Escape")
       await press(page, "g n")

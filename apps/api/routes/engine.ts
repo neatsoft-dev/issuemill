@@ -6,6 +6,7 @@ import {
   AnswerBody,
   type AnswerInput,
   type EngineOverview,
+  type EngineRunList,
   type EngineRunPage,
   type ProjectCheck,
   ProjectName,
@@ -77,6 +78,8 @@ export interface EngineRouteDependencies {
   overview(now: Date): Promise<EngineOverview>
   /** Reads one project's page as of `now`; `null` when no project of that name has a page. */
   project(now: Date, name: string): Promise<EngineOverview | null>
+  /** Reads every run, newest first, for the Runs page. */
+  runs(): Promise<EngineRunList>
   /** Reads one run's page as of `now`; `null` when there is no such run. */
   run(id: string, now: Date): Promise<EngineRunPage | null>
   /** Same-origin and session-cookie check for the writes (`MutationGuards.signedIn`). */
@@ -115,6 +118,9 @@ export interface EngineRouteDependencies {
  *   {@link ProjectName} answers 404 and reads nothing; a valid name that no project with a page has
  *   answers 404 too, as the old dashboard's missing project page did. The name reaches SQL only as
  *   a value compared in code, never as SQL text.
+ * - `GET /runs` answers the {@link EngineRunList}: every run, newest first, one slim row each. It
+ *   takes no input; at 10,000 runs with 70-character titles the answer is about 3.1 MB of JSON
+ *   before compression.
  * - `GET /runs/:id` answers the {@link EngineRunPage}. An id that is no UUID answers 404 without a
  *   read, and so does a run the mirror does not hold.
  * - `GET /projects/:name/check` answers `{ name, state }`, the {@link ProjectCheck} of a
@@ -156,6 +162,7 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
       const page = typeof name === `string` ? await dependencies.project(now(), name) : null
       return page ? c.json(page) : errorResponse(c, `not_found`, { message: PROJECT_NOT_FOUND })
     })
+    .get(`/runs`, async (c) => c.json(await dependencies.runs()))
     .get(`/runs/:id`, async (c) => {
       const id = runId(c.req.param(`id`))
       const run = id === null ? null : await dependencies.run(id, now())

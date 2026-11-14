@@ -28,6 +28,7 @@ import { membersStore } from "./state/members.ts"
 import { createChangeCheck, createPull } from "./state/pull.ts"
 import { engineOverviewStore, needsYouStore } from "./state/engine-overview.ts"
 import { engineRunStore } from "./state/engine-run.ts"
+import { engineRunsStore } from "./state/engine-runs.ts"
 import { emailStore } from "./state/email.ts"
 import {
   connectionDisplay,
@@ -58,6 +59,7 @@ import { NowView } from "./views/NowView.tsx"
 import { PlaceholderView } from "./views/PlaceholderView.tsx"
 import { ProjectAddView } from "./views/ProjectAddView.tsx"
 import { RunView } from "./views/RunView.tsx"
+import { RunsView } from "./views/RunsView.tsx"
 import { HomeView } from "./views/HomeView.tsx"
 import { InstallOffer } from "./views/InstallOffer.tsx"
 import { InvitationView } from "./views/InvitationView.tsx"
@@ -173,7 +175,7 @@ const PAGES: {
   "/projects": () => <PlaceholderView key="projects" page="projects" />,
   "/projects/new": () => <ProjectAddView />,
   "/projects/:name": (params) => <EngineOverviewView key={params.name} project={params.name} />,
-  "/runs": () => <PlaceholderView key="runs" page="runs" />,
+  "/runs": () => <RunsView />,
   "/runs/:id": (params) => <RunView key={params.id} id={params.id} />,
   "/spend": () => <PlaceholderView key="spend" page="spend" />,
   "/dashboard": () => <DashboardRedirect />,
@@ -356,6 +358,7 @@ export function App() {
       engineOverviewStore.reset()
       needsYouStore.reset()
       engineRunStore.reset()
+      engineRunsStore.reset()
       return
     }
     // The REST read is the pull: it runs at start-up, after every reconnect and for every push
@@ -373,14 +376,15 @@ export function App() {
       notifications: notificationsStore,
       onboarding: onboardingStore,
       preferences: preferencesState,
-      // The mirror's hint refreshes whichever engine page is open, Now or a project's or a run's,
-      // and Now's badge in the rail.
+      // The mirror's hint refreshes whichever engine page is open (Now, a project's, Runs or a
+      // run's) and Now's badge in the rail.
       engine: {
         refresh: () =>
           Promise.all([
             engineOverviewStore.refresh(),
             needsYouStore.refresh(),
             engineRunStore.refresh(),
+            engineRunsStore.refresh(),
           ]).then(() => {}),
       },
     }

@@ -2276,4 +2276,9 @@ export default {
   "Shortcuts.nextAsk": "Demande suivante dans le panneau de réponse, sinon ligne suivante",
   "Shortcuts.previousAsk": "Demande précédente dans le panneau de réponse, sinon ligne précédente",
   "Shortcuts.undoAnswer": "Annuler la dernière réponse",
+  "Shortcuts.searchRuns": "Rechercher des exécutions",
+  "Shortcuts.clearFilters": "Effacer les filtres",
+  "Shortcuts.nextRun": "Exécution suivante",
+  "Shortcuts.previousRun": "Exécution précédente",
+  "Shortcuts.openRun": "Ouvrir l’exécution en surbrillance",
 } satisfies Catalog

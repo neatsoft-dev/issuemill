@@ -2294,4 +2294,9 @@ export default {
   "Shortcuts.nextAsk": "Следующий пункт в панели ответа, а без панели — следующая строка",
   "Shortcuts.previousAsk": "Предыдущий пункт в панели ответа, а без панели — предыдущая строка",
   "Shortcuts.undoAnswer": "Отменить последний ответ",
+  "Shortcuts.searchRuns": "Искать запуски",
+  "Shortcuts.clearFilters": "Сбросить фильтры",
+  "Shortcuts.nextRun": "Следующий запуск",
+  "Shortcuts.previousRun": "Предыдущий запуск",
+  "Shortcuts.openRun": "Открыть выделенный запуск",
 } satisfies Catalog

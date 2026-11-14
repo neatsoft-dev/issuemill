@@ -10,7 +10,7 @@ changes rows, so the status, the activity line and the cost follow a running run
 
 | Where                              | What                                                           |
 | ---------------------------------- | -------------------------------------------------------------- |
-| SPA, `/runs/:id`                   | The live page. A row on Now or a project's page opens it.      |
+| SPA, `/runs/:id`                   | The live page. A row on Now, Runs or a project's page opens it. |
 | Admin app, `/engine/runs/:id`      | The same page, read-only, read once when it opens.             |
 | `GET /api/engine/runs/:id`         | The SPA's read. Anyone below operator gets 404, and no read.   |
 | `GET /api/admin/engine/runs/:id`   | The admin app's read.                                          |

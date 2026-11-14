@@ -2045,4 +2045,9 @@ export default {
   "Shortcuts.nextAsk": "Next ask in the answer panel, else the next row",
   "Shortcuts.previousAsk": "Previous ask in the answer panel, else the previous row",
   "Shortcuts.undoAnswer": "Undo the last answer",
+  "Shortcuts.searchRuns": "Search runs",
+  "Shortcuts.clearFilters": "Clear filters",
+  "Shortcuts.nextRun": "Next run",
+  "Shortcuts.previousRun": "Previous run",
+  "Shortcuts.openRun": "Open the highlighted run",
 } satisfies Catalog

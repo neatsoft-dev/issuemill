@@ -112,6 +112,7 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [Now and a project's page](engine-overview.md): what `/` and `/projects/:name` show from the
   mirrored engine data, and how they update live.
 - [A run's page](engine-run-page.md): what `/runs/:id` shows of one run, and how it updates live.
+- [Runs](runs-page.md): what `/runs` lists, its search, filters and keys, and what its read costs.
 - [Add a project](engine-projects.md): how `/projects/new` registers a repository at lead limit 0,
   and what it refuses.
 

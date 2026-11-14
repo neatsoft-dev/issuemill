@@ -5,6 +5,7 @@ import {
   MAX_NOW_NOTE,
   nowNote,
   projectOf,
+  type RunListRow,
   type RunningRun,
   RUNS_SHOWN,
 } from "@domain/engine"
@@ -115,6 +116,45 @@ export async function readRuns(
     WHERE id = ANY(${rows.map((row) => row.id)}::text[])`
   const byId = new Map(stats.map((row) => [row.id, row]))
   return rows.map((row) => toEngineRun(row, byId.get(row.id)))
+}
+
+/**
+ * Every run, newest first, as the Runs page lists it, with its queue title. One query over the run
+ * rows and the queue, nothing per row, so its memory grows with the run count only (about 300
+ * bytes of JSON per run).
+ */
+export async function readRunList(sql: postgres.Sql): Promise<RunListRow[]> {
+  const rows = await sql<
+    Pick<
+      RunRecord,
+      | `id`
+      | `name`
+      | `mode`
+      | `cwd`
+      | `issue`
+      | `startedAt`
+      | `endedAt`
+      | `status`
+      | `costMicros`
+      | `title`
+    >[]
+  >`
+    SELECT r.id, r.name, r.mode, r.cwd, r.issue, r.started_at AS "startedAt",
+      r.ended_at AS "endedAt", r.status, r.cost_micros AS "costMicros", q.title
+    FROM engine_runs r LEFT JOIN engine_queue q ON q.issue = r.issue
+    ORDER BY r.started_at DESC, r.id DESC`
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    mode: row.mode,
+    issue: row.issue,
+    title: row.title,
+    project: projectOf(row.issue, row.cwd),
+    status: row.status,
+    startedAt: row.startedAt.toISOString(),
+    endedAt: isoTime(row.endedAt),
+    costUsd: usd(row.costMicros),
+  }))
 }
 
 /**

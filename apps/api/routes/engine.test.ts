@@ -1,7 +1,14 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import type { MiddlewareHandler } from "hono"
-import type { AnswerInput, EngineOverview, EngineRunPage, ProjectCheck } from "@domain/engine"
+import type {
+  AnswerInput,
+  EngineOverview,
+  EngineRunList,
+  EngineRunPage,
+  ProjectCheck,
+  RunListRow,
+} from "@domain/engine"
 import { UserRole } from "@domain/identity"
 import type { APIContext } from "../_types.ts"
 import { buildAuthData } from "../_testing/fake-auth.ts"
@@ -40,7 +47,25 @@ const RUN_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530ff2`
 const run = { now: NOW.toISOString(), id: RUN_ID, status: `running` } as EngineRunPage
 const seedPage = { ...overview, project: `seed` } as EngineOverview
 
-function buildApp(auth: APIContext["Variables"]["auth"] | null, failing = false) {
+/** A run row as long as the mirror's usually are: a queue title of 70 characters. */
+const listRow = (i: number): RunListRow => ({
+  id: `01a1cc62-8ac8-75b4-ba95-${String(i).padStart(12, `0`)}`,
+  name: `lead`,
+  mode: 3,
+  issue: `spy4x/financy#${1000 + i}`,
+  title: `Export the monthly report as PDF and send it to the accountant each month`,
+  project: `financy`,
+  status: `done`,
+  startedAt: NOW.toISOString(),
+  endedAt: NOW.toISOString(),
+  costUsd: 12.345678,
+})
+
+function buildApp(
+  auth: APIContext["Variables"]["auth"] | null,
+  failing = false,
+  list: EngineRunList = { runs: [listRow(1)] },
+) {
   const calls: unknown[] = []
   const projects: [Date, string][] = []
   const limited: string[] = []
@@ -89,6 +114,11 @@ function buildApp(auth: APIContext["Variables"]["auth"] | null, failing = false)
       if (failing) return Promise.reject(new Error(`relation does not exist`))
       return Promise.resolve(name === `seed` || name === `my_repo.js-2` ? seedPage : null)
     },
+    runs: () => {
+      calls.push(`runs`)
+      if (failing) return Promise.reject(new Error(`relation does not exist`))
+      return Promise.resolve(list)
+    },
     run: (id, now) => {
       calls.push([id, now])
       if (failing) return Promise.reject(new Error(`relation does not exist`))
@@ -128,6 +158,12 @@ const get = (app: ReturnType<typeof buildApp>[`app`], headers = sameOriginHeader
 
 const getRun = (app: ReturnType<typeof buildApp>[`app`], id: string, headers = sameOriginHeaders) =>
   app.request(`${API_URL}/engine/runs/${id}`, { headers })
+
+const getRuns = (
+  app: ReturnType<typeof buildApp>[`app`],
+  query = ``,
+  headers = sameOriginHeaders,
+) => app.request(`${API_URL}/engine/runs${query}`, { headers })
 
 describe(`engine routes`, () => {
   it(`answers the overview to an operator, read as of now`, async () => {
@@ -279,6 +315,47 @@ describe(`engine routes`, () => {
     const operator = buildAuthData({ user: { id: 7, role: UserRole.ADMIN } })
     const { app } = buildApp(operator, true)
     expect((await getRun(app, RUN_ID)).status).toBe(500)
+  })
+
+  it(`answers every run to an operator, ignoring the query string`, async () => {
+    const { app, calls, limited } = buildApp(operator)
+    const response = await getRuns(app, `?limit=1&status=failed`)
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ runs: [listRow(1)] })
+    expect(calls).toEqual([`runs`])
+    expect(limited).toHaveLength(1)
+  })
+
+  it(`answers 404 to a viewer asking for the runs and reads nothing`, async () => {
+    const viewer = buildAuthData({ user: { id: 7, role: UserRole.VIEWER } })
+    const { app, calls, limited } = buildApp(viewer)
+    const response = await getRuns(app)
+
+    expect(response.status).toBe(404)
+    expect((await apiError(response)).message).toBe(ENGINE_NOT_FOUND)
+    expect(calls).toEqual([])
+    expect(limited).toEqual([])
+  })
+
+  it(`answers 401 to the runs without a session and reads nothing`, async () => {
+    const { app, calls } = buildApp(null)
+    expect((await getRuns(app, ``, sameOriginWithoutCookieHeaders)).status).toBe(401)
+    expect(calls).toEqual([])
+  })
+
+  it(`answers 500 when the runs' read fails`, async () => {
+    const { app } = buildApp(operator, true)
+    expect((await getRuns(app)).status).toBe(500)
+  })
+
+  it(`answers 10,000 runs in under 3.5 MB of JSON`, async () => {
+    const runs = Array.from({ length: 10_000 }, (_, i) => listRow(i))
+    const { app } = buildApp(operator, false, { runs })
+    const body = await (await getRuns(app)).text()
+
+    expect(JSON.parse(body).runs).toHaveLength(10_000)
+    expect(body.length).toBeLessThan(3_500_000)
   })
 })
 

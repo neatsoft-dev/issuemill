@@ -49,7 +49,8 @@ export const plural = (n: number, one: string, many = `${one}s`): string =>
 /** `owner/repo#12` as "#12". */
 export const issueNumber = (issue: string): string => `#${issue.split(`#`)[1] ?? issue}`
 
-const MODE_NAMES: Record<number, string> = {
+/** Each run mode's name: 1 read, 2 write, 3 lead, 4 plan. */
+export const MODE_NAMES: Record<number, string> = {
   1: `Read run`,
   2: `Write run`,
   3: `Lead run`,
@@ -88,17 +89,52 @@ export interface KindLabel {
 }
 
 const RUN_STATUS: Record<string, StatusLabel> = {
-  running: { text: `Running`, status: `running` },
-  done: { text: `Done`, status: `done` },
-  parked: { text: `Parked`, status: `parked` },
-  blocked: { text: `Blocked`, status: `blocked` },
-  waiting: { text: `Waiting`, status: `waiting` },
-  failed: { text: `Failed`, status: `failed` },
-  timeout: { text: `Out of time`, status: `out-of-time` },
-  budget: { text: `Out of budget`, status: `out-of-budget` },
-  turns: { text: `Out of turns`, status: `out-of-turns` },
-  stopped: { text: `Stopped`, status: `stopped` },
+  running: {
+    text: `Running`,
+    status: `running`,
+    title: `Working now. New notes appear as they come in.`,
+  },
+  done: { text: `Done`, status: `done`, title: `Finished. Its pull request merged.` },
+  parked: {
+    text: `Parked`,
+    status: `parked`,
+    title: `Stopped early on purpose. The next run picks up from its handoff.`,
+  },
+  blocked: { text: `Blocked`, status: `blocked`, title: `Can't go on without you. See Needs you.` },
+  waiting: {
+    text: `Waiting`,
+    status: `waiting`,
+    title: `Waits on other work to land first. Not a failure.`,
+  },
+  failed: {
+    text: `Failed`,
+    status: `failed`,
+    title: `Couldn't finish the issue. 2 failed attempts block the issue.`,
+  },
+  timeout: {
+    text: `Out of time`,
+    status: `out-of-time`,
+    title: `Ran past its time limit and was stopped. Counts as a failed attempt.`,
+  },
+  budget: {
+    text: `Out of budget`,
+    status: `out-of-budget`,
+    title: `Reached its spending cap and was stopped. Counts as a failed attempt.`,
+  },
+  turns: {
+    text: `Out of turns`,
+    status: `out-of-turns`,
+    title: `Used all its turns and was stopped. Counts as a failed attempt.`,
+  },
+  stopped: {
+    text: `Stopped`,
+    status: `stopped`,
+    title: `Stopped by hand. The issue went back to the queue.`,
+  },
 }
+
+/** The run statuses in the order the spec lists them, for filters. */
+export const RUN_STATUSES = Object.keys(RUN_STATUS)
 
 /** A run status's mark; an unknown status shows its own word, marked failed when it is a failure. */
 export function runStatus(status: string): StatusLabel {

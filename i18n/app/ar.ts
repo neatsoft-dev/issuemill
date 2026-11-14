@@ -2358,5 +2358,10 @@ export default {
   "Shortcuts.nextAsk": "الطلب التالي في لوحة الرد، وإلا فالصف التالي",
   "Shortcuts.previousAsk": "الطلب السابق في لوحة الرد، وإلا فالصف السابق",
   "Shortcuts.undoAnswer": "التراجع عن آخر رد",
+  "Shortcuts.searchRuns": "البحث في التشغيلات",
+  "Shortcuts.clearFilters": "مسح عوامل التصفية",
+  "Shortcuts.nextRun": "التشغيل التالي",
+  "Shortcuts.previousRun": "التشغيل السابق",
+  "Shortcuts.openRun": "فتح التشغيل المحدد",
   "Shortcuts.palette": "فتح لوحة الأوامر",
 } satisfies Catalog

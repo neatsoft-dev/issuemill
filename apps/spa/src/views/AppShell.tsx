@@ -22,7 +22,13 @@ import { needsYouCount, waitingKey } from "@domain/engine"
 import { needsYouStore } from "../state/engine-overview.ts"
 import { selectionStore } from "../state/selection.ts"
 import { newNoteStore } from "../state/new-note.ts"
-import { NOW_ASK_COMMAND, pageCommands, spaShortcutRows } from "./shortcuts.ts"
+import {
+  NOW_ASK_COMMAND,
+  pageCommands,
+  RUNS_CLEAR_COMMAND,
+  RUNS_SEARCH_COMMAND,
+  spaShortcutRows,
+} from "./shortcuts.ts"
 import { hasFinePointer, singleKeys, useShortcuts } from "@platform/shortcuts.ts"
 import type { SessionUser } from "../state/session.ts"
 import { reviewConflicts, type UnsentWait, watchUnsentChanges } from "../modules.ts"
@@ -43,6 +49,7 @@ import { GuestRefusalDialog } from "@ui/guest-profile.tsx"
 import { overviewPageActions } from "./OverviewView.tsx"
 import { noteEditorPageActions } from "./NoteEditorView.tsx"
 import { nowPageActions } from "./NowView.tsx"
+import { runsPageActions } from "./RunsView.tsx"
 import { useAppText } from "@ui/i18n.ts"
 
 /** Runs the page command `id` of `pageCommands` on the open page. */
@@ -57,6 +64,8 @@ function runPageCommand(id: string): void {
     if (next) now?.openAsk(waitingKey(next))
   }
   if (id.startsWith(NOW_ASK_COMMAND)) now?.openAsk(id.slice(NOW_ASK_COMMAND.length))
+  if (id === RUNS_SEARCH_COMMAND) runsPageActions.value?.focusSearch()
+  if (id === RUNS_CLEAR_COMMAND) runsPageActions.value?.clear()
 }
 
 /**
@@ -225,6 +234,7 @@ export function AppShell(
       ? { addProject: () => navigate(PROJECT_NEW_PATH) }
       : null,
     nowPage: Boolean(nowPageActions.value),
+    runsPage: Boolean(runsPageActions.value),
   })
   useShortcuts(rows, singleKeys.on.value)
   const choose = (choice: PaletteChoice) => {
@@ -241,6 +251,7 @@ export function AppShell(
             overview: Boolean(overviewPageActions.value),
             noteEditor: Boolean(noteEditorPageActions.value),
             now: nowPageActions.value?.rows,
+            runs: runsPageActions.value,
           })}
           onSelect={choose}
           singleKeys={singleKeys.on.value}
@@ -283,6 +294,7 @@ export function AppShell(
       connection={wsStatus}
       needsYou={operator ? needsYouCount(needsYouStore.overview.value) : 0}
       currentPath={location}
+      wide={location === RINGMASTER_PATHS.runs}
       navigate={navigate}
       onSignOut={onSignOut}
       language={languageChoice()}

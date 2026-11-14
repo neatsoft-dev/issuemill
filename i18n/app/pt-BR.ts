@@ -2203,4 +2203,9 @@ export default {
   "Shortcuts.previousAsk":
     "Pedido anterior no painel de resposta ou, com o painel fechado, a linha anterior",
   "Shortcuts.undoAnswer": "Desfazer a última resposta",
+  "Shortcuts.searchRuns": "Buscar execuções",
+  "Shortcuts.clearFilters": "Limpar filtros",
+  "Shortcuts.nextRun": "Próxima execução",
+  "Shortcuts.previousRun": "Execução anterior",
+  "Shortcuts.openRun": "Abrir a execução destacada",
 } satisfies Catalog

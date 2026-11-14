@@ -11,6 +11,8 @@ import {
   ASK_WORD_CHARS,
   NOW_ASK_COMMAND,
   pageCommands,
+  RUNS_CLEAR_COMMAND,
+  RUNS_SEARCH_COMMAND,
   spaShortcutRows,
 } from "./shortcuts.ts"
 
@@ -111,6 +113,21 @@ describe("SPA keyboard shortcuts", () => {
     expect(page.filter((row) => row.run)).toEqual([])
     const elsewhere = rows().list.map((row) => row.keys)
     for (const key of ["a", "1", "e", "j", "k"]) expect(elsewhere).not.toContain(key)
+  })
+
+  it("lists Runs' keys under This page while Runs is open, binding none of them", () => {
+    const runs = spaShortcutRows({ navigate: () => {}, openShortcuts: () => {}, runsPage: true })
+    const page = runs.filter((row) => row.group === SHORTCUT_GROUPS.page)
+    expect(page.map((row) => [row.keys, row.description])).toEqual([
+      ["f", `Shortcuts.searchRuns`],
+      ["x", `Shortcuts.clearFilters`],
+      ["j", `Shortcuts.nextRun`],
+      ["k", `Shortcuts.previousRun`],
+      ["enter", `Shortcuts.openRun`],
+    ])
+    expect(page.filter((row) => row.run)).toEqual([])
+    const elsewhere = rows().list.map((row) => row.keys)
+    for (const key of ["f", "x", "enter"]) expect(elsewhere).not.toContain(key)
   })
 })
 
@@ -226,5 +243,24 @@ describe("Now's commands in the palette", () => {
     expect(pageCommands(EN, { overview: false, noteEditor: false, now: null })).toBeUndefined()
     expect(pageCommands(EN, { overview: true, noteEditor: false, now: rows })!.map((c) => c.id))
       .toEqual(["overview-range", "overview-customise"])
+  })
+})
+
+describe("Runs' commands in the palette", () => {
+  const closed = { overview: false, noteEditor: false }
+
+  it("offer only Search runs, found by its English words and by filter, while no filter is set", () => {
+    const [search, ...rest] = pageCommands(RU, { ...closed, runs: { filtered: false } })!
+    expect(search.id).toBe(RUNS_SEARCH_COMMAND)
+    expect(search.label).toBe(RU.t(`Shortcuts.searchRuns`))
+    expect(search.aliases).toEqual([`Search runs`, `filter runs`, `find a run`])
+    expect(rest).toEqual([])
+  })
+
+  it("add Clear filters only while a filter is set, and nothing on another page", () => {
+    const commands = pageCommands(RU, { ...closed, runs: { filtered: true } })!
+    expect(commands.map((c) => c.id)).toEqual([RUNS_SEARCH_COMMAND, RUNS_CLEAR_COMMAND])
+    expect(commands[1].aliases).toEqual([`Clear filters`, `reset filters`, `show all runs`])
+    expect(pageCommands(RU, { ...closed, runs: null })).toBeUndefined()
   })
 })

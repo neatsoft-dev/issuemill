@@ -165,7 +165,8 @@ queue shows at most 200 open items. A PR or a waiting row links only to `https:/
 2. The API hears it and sends a hint with the group id `engine` to every operator's sockets. The
    hint carries no data.
 3. The SPA reads the open page again, `/api/engine/overview` or `/api/engine/projects/:name`, only
-   while one of the two is open, and a run's page reads its run again the same way.
+   while one of the two is open; Runs reads `/api/engine/runs` and a run's page its run again the
+   same way.
 
 A reconnecting socket pulls everything, the dashboard included, so a change missed while offline
 shows up. There is no polling.
@@ -173,5 +174,6 @@ shows up. There is no polling.
 ## Next
 
 - [A run's page](engine-run-page.md)
+- [Runs](runs-page.md)
 - [Mirror the old engine's data](engine-mirror.md)
 - [The rebuild plan](https://github.com/spy4x/ringmaster/issues/21#issuecomment-6712891615)

@@ -7,8 +7,15 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
 import { OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
-import { createOldEngine, insertRow, RUN_ID } from "@server/engine-mirror/testing/old-engine.ts"
+import {
+  createOldEngine,
+  insertRow,
+  RUN_ID,
+  SAMPLE_ROWS,
+  type SqliteRow,
+} from "@server/engine-mirror/testing/old-engine.ts"
 import { readEngineOverview, readEngineProject } from "@server/engine-overview/read-overview.ts"
+import { readRunList } from "@server/engine-overview/runs.ts"
 import {
   FIXTURE_NOW,
   insertAcrossFixture,
@@ -480,5 +487,59 @@ Deno.test(`a pass that changes rows notifies once, and an unchanged pass stays s
     } finally {
       await listener.unlisten()
     }
+  })
+})
+
+Deno.test(`the Runs page's list holds every run, newest first, with its queue title and project`, async () => {
+  await withSchema(async (sql, app) => {
+    const queued = `01a1b000-0000-7000-8000-0000000000f1`
+    const folder = `01a1b000-0000-7000-8000-0000000000f2`
+    await mirrored(sql, (db) => {
+      insertOverviewFixture(db)
+      // A run on the queue's blocked seed#7, and one with no issue in a financy worktree.
+      for (
+        const row of [
+          { id: queued, issue: `spy4x/seed#7`, started_at: `2026-11-11T21:00:00.000Z` },
+          {
+            id: folder,
+            issue: null,
+            cwd: `/home/u/sync/code/worktrees/financy/feat/x`,
+            started_at: `2026-11-11T21:00:00.000Z`,
+            mode: 1,
+            ended_at: `2026-11-11T21:10:00.000Z`,
+            status: `timeout`,
+            cost_micros: null,
+          },
+        ] as SqliteRow[]
+      ) insertRow(db, `runs`, { ...SAMPLE_ROWS.runs[0], ...row })
+    })
+    const runs = await readRunList(app)
+    const total = await sql<{ count: number }[]>`SELECT count(*)::int AS count FROM engine_runs`
+
+    expect(runs).toHaveLength(total[0].count)
+    const starts = runs.map((run) => Date.parse(run.startedAt))
+    expect(starts).toEqual([...starts].sort((a, b) => b - a))
+    // Two runs that started together come by id, the larger first.
+    expect(runs.slice(0, 2).map((run) => run.id)).toEqual([folder, queued])
+    expect(runs[1]).toMatchObject({ issue: `spy4x/seed#7`, title: `Parked item`, project: `seed` })
+    expect(runs[0]).toEqual({
+      id: folder,
+      name: SAMPLE_ROWS.runs[0].name,
+      mode: 1,
+      issue: null,
+      title: null,
+      project: `financy`,
+      status: `timeout`,
+      startedAt: `2026-11-11T21:00:00.000Z`,
+      endedAt: `2026-11-11T21:10:00.000Z`,
+      costUsd: 0,
+    })
+    expect(runs.find((run) => run.id === RUN_ID)).toMatchObject({
+      issue: `spy4x/ringmaster#49`,
+      project: `ringmaster`,
+      status: `running`,
+      endedAt: null,
+      costUsd: 1.25,
+    })
   })
 })

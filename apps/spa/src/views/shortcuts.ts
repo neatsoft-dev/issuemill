@@ -20,6 +20,8 @@ export interface SpaShortcutPorts {
   projectsPage?: { addProject(): void } | null
   /** Whether Now is open, whose answer keys its screen binds and this list only names. */
   nowPage?: boolean
+  /** Whether Runs is open, whose keys its screen binds and this list only names. */
+  runsPage?: boolean
 }
 
 /**
@@ -34,6 +36,18 @@ const NOW_ROWS = [
   { keys: "j", description: `Shortcuts.nextAsk` },
   { keys: "k", description: `Shortcuts.previousAsk` },
   { keys: UNDO_KEYS, description: `Shortcuts.undoAnswer` },
+] as const
+
+/**
+ * Runs' keys, listed only: its screen binds `f` and `x`, and its table's row cursor `j`, `k` and
+ * Enter.
+ */
+const RUNS_ROWS = [
+  { keys: "f", description: `Shortcuts.searchRuns` },
+  { keys: "x", description: `Shortcuts.clearFilters` },
+  { keys: "j", description: `Shortcuts.nextRun` },
+  { keys: "k", description: `Shortcuts.previousRun` },
+  { keys: "enter", description: `Shortcuts.openRun` },
 ] as const
 
 /**
@@ -104,6 +118,7 @@ export function spaShortcutRows(ports: SpaShortcutPorts): ShortcutRow[] {
       ]
       : []),
     ...(ports.nowPage ? NOW_ROWS.map((row) => ({ ...row, group: page })) : []),
+    ...(ports.runsPage ? RUNS_ROWS.map((row) => ({ ...row, group: page })) : []),
   ]
 }
 
@@ -174,16 +189,45 @@ function nowCommands(t: Translator<string>, rows: readonly WaitingRow[]): PageCo
   ]
 }
 
+/** The palette command id that focuses Runs' search. */
+export const RUNS_SEARCH_COMMAND = `runs-search`
+
+/** The palette command id that clears Runs' search and filters. */
+export const RUNS_CLEAR_COMMAND = `runs-clear`
+
+/** Runs' commands while it is open: Search runs, and Clear filters while any filter is set. */
+function runsCommands(t: Translator<string>, filtered: boolean): PageCommand[] {
+  const search: PageCommand = {
+    id: RUNS_SEARCH_COMMAND,
+    label: t.t(`Shortcuts.searchRuns`),
+    aliases: [englishText(`Shortcuts.searchRuns`), `filter runs`, `find a run`],
+  }
+  return filtered
+    ? [search, {
+      id: RUNS_CLEAR_COMMAND,
+      label: t.t(`Shortcuts.clearFilters`),
+      aliases: [englishText(`Shortcuts.clearFilters`), `reset filters`, `show all runs`],
+    }]
+    : [search]
+}
+
 /**
  * The open page's commands in the palette, if it has any: labelled in the translator's language,
- * and found by their English label too. `now` is Now's "Needs you" rows while Now is open.
+ * and found by their English label too. `now` is Now's "Needs you" rows while Now is open, and
+ * `runs` whether Runs is open and any of its filters set.
  */
 export function pageCommands(
   t: Translator<string>,
-  open: { overview: boolean; noteEditor: boolean; now?: readonly WaitingRow[] | null },
+  open: {
+    overview: boolean
+    noteEditor: boolean
+    now?: readonly WaitingRow[] | null
+    runs?: { filtered: boolean } | null
+  },
 ): PageCommand[] | undefined {
   const commands = open.overview ? OVERVIEW_COMMANDS : open.noteEditor ? NOTE_COMMANDS : undefined
   if (!commands && open.now) return nowCommands(t, open.now)
+  if (!commands && open.runs) return runsCommands(t, open.runs.filtered)
   return commands?.map((command) => ({
     id: command.id,
     label: t.t(command.label),

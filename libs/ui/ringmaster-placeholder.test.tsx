@@ -7,7 +7,7 @@ const PAGES = Object.keys(PLACEHOLDERS) as PlaceholderPage[]
 
 describe(`PlaceholderScreen`, () => {
   it(`titles each page in its own h1, with the spec's subtitle`, () => {
-    const titles = { projects: `Projects`, runs: `Runs`, spend: `Spend` }
+    const titles = { projects: `Projects`, spend: `Spend` }
     for (const page of PAGES) {
       const html = renderToString(<PlaceholderScreen page={page} />)
       expect(html, page).toMatch(new RegExp(`<h1[^>]*><span[^>]*>${titles[page]}</span></h1>`))

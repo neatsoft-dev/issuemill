@@ -2160,4 +2160,9 @@ export default {
   "Shortcuts.nextAsk": "Nächste Anfrage im Antwortbereich, sonst nächste Zeile",
   "Shortcuts.previousAsk": "Vorherige Anfrage im Antwortbereich, sonst vorherige Zeile",
   "Shortcuts.undoAnswer": "Letzte Antwort rückgängig machen",
+  "Shortcuts.searchRuns": "Läufe durchsuchen",
+  "Shortcuts.clearFilters": "Filter zurücksetzen",
+  "Shortcuts.nextRun": "Nächster Lauf",
+  "Shortcuts.previousRun": "Vorheriger Lauf",
+  "Shortcuts.openRun": "Markierten Lauf öffnen",
 } satisfies Catalog

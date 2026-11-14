@@ -1819,4 +1819,9 @@ export default {
   "Shortcuts.nextAsk": "在回复面板中切换到下一项；面板未打开时移到下一行",
   "Shortcuts.previousAsk": "在回复面板中切换到上一项；面板未打开时移到上一行",
   "Shortcuts.undoAnswer": "撤销上一次回复",
+  "Shortcuts.searchRuns": "搜索运行",
+  "Shortcuts.clearFilters": "清除筛选",
+  "Shortcuts.nextRun": "下一个运行",
+  "Shortcuts.previousRun": "上一个运行",
+  "Shortcuts.openRun": "打开选中的运行",
 } satisfies Catalog

@@ -1,0 +1,159 @@
+import type { APIRequestContext, Page } from "@playwright/test"
+import { AxeBuilder } from "@axe-core/playwright"
+import { expect, test } from "./fixtures/stack.ts"
+import { gotoApp, signIn } from "./fixtures/app.ts"
+import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
+import { signUpWithCode } from "./fixtures/sign-up.ts"
+
+/**
+ * Runs (`/runs`, spy4x/ringmaster#196): the search and the filters live in the address, so a
+ * reload shows the same rows; the page passes axe-core and fits a phone without scrolling
+ * sideways; and the keyboard alone searches, clears, moves through the rows and opens one.
+ */
+
+const appBase = "http://app.localhost"
+const headers = { origin: appBase, "sec-fetch-site": "same-origin" }
+const password = "Passw0rd!"
+const OPERATOR = 2
+
+/** The WCAG A and AA rules axe-core checks a page against. */
+const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
+
+async function cleanup(request: APIRequestContext, email: string): Promise<void> {
+  const response = await request.post(`${appBase}/api/test/cleanup-user`, {
+    data: { login: email },
+  })
+  expect.soft(response.status(), await response.text()).toBe(200)
+}
+
+/** Signs up `email`, then makes them the operator, who may open Runs; signed out after. */
+async function signUpOperator(request: APIRequestContext, email: string): Promise<void> {
+  const response = await signUpWithCode(request, `${appBase}/api/auth/password/sign-up`, {
+    headers,
+    data: { email, password },
+  })
+  expect(response.ok(), await response.text()).toBe(true)
+  const signedOut = await request.post(`${appBase}/api/auth/sign-out`, { headers })
+  expect(signedOut.ok(), await signedOut.text()).toBe(true)
+  const promoted = await request.post(`${appBase}/api/test/set-role`, {
+    data: { login: email, role: OPERATOR },
+  })
+  expect(promoted.ok(), await promoted.text()).toBe(true)
+}
+
+/** Adds one run through the test route and answers its id. */
+async function addRun(request: APIRequestContext, data: Record<string, unknown>): Promise<string> {
+  const added = await request.post(`${appBase}/api/test/engine-run`, {
+    data: { name: `e2e-${uuidV7().slice(-8)}`, ...data },
+  })
+  expect(added.ok(), await added.text()).toBe(true)
+  return (await added.json() as { id: string }).id
+}
+
+/** Every axe-core violation inside the page's `<main>`, as `rule: target` lines. */
+async function violationsInMain(page: Page): Promise<string[]> {
+  const { violations } = await new AxeBuilder({ page }).include("main").withTags(WCAG_TAGS)
+    .analyze()
+  return violations.flatMap((violation) =>
+    violation.nodes.map((node) => `${violation.id}: ${node.target.join(" ")}`)
+  )
+}
+
+/** Presses a key on the page itself, with nothing focused, as a person who clicked the page. */
+async function press(page: Page, key: string): Promise<void> {
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+  await page.keyboard.press(key)
+}
+
+test.describe("Runs", () => {
+  test("keeps its filters through a reload, passes axe-core, fits a phone and works by keyboard", async ({ page, request }) => {
+    // Two widths through axe-core on the dev server, a reload and the keyboard outgrow 30 s.
+    test.setTimeout(90_000)
+    const email = `e2e-runs-${uuidV7().slice(-8)}@example.com`
+    // One word no other run's title holds, so the search finds this test's runs only.
+    const word = `Runsprobe${uuidV7().slice(-8).replace(/\d/g, (d) => "abcdefghij"[Number(d)])}`
+    const number = () => 1 + Math.floor(Math.random() * 999_999)
+    try {
+      await signUpOperator(request, email)
+      const failed = await addRun(request, {
+        project: "a-project-with-a-long-name",
+        issue: `spy4x/a-project-with-a-long-name#${number()}`,
+        title: `${word} failed run with a long title that wraps on a phone`,
+        status: "failed",
+        startedMinutesAgo: 90,
+        minutes: 12,
+      })
+      await addRun(request, {
+        project: "seed",
+        issue: `spy4x/seed#${number()}`,
+        title: `${word} merged run`,
+        status: "done",
+        startedMinutesAgo: 60,
+        minutes: 20,
+      })
+      const running = await addRun(request, {
+        project: "seed",
+        issue: `spy4x/seed#${number()}`,
+        title: `${word} running run`,
+        activity: "Working.",
+        startedMinutesAgo: 240,
+      })
+
+      await signIn(page, email, password)
+      await expect(page).toHaveURL(`/`)
+      const rows = page.locator("[data-e2e=runs-row]")
+      const search = page.locator("[data-e2e=runs-filters] [data-e2e=filter-search]")
+
+      // The address carries the search and the status filter; a reload keeps both.
+      await gotoApp(page, `/runs?q=${word}&status=failed`, rows.first())
+      await expect(page.locator("[data-e2e=page-title]")).toHaveText("Runs")
+      await expect(rows).toHaveCount(1)
+      await expect(rows.first().locator(`a[href="/runs/${failed}"]`)).toBeVisible()
+      await page.reload()
+      await expect(rows).toHaveCount(1)
+      await expect(search).toHaveValue(word)
+      await expect(page).toHaveURL(new RegExp(`[?&]status=failed`))
+
+      // Tall enough that nothing sits under the phone's fixed tab bar (axe-core's target-size).
+      for (const width of [390, 1440]) {
+        await page.setViewportSize({ width, height: 2400 })
+        await gotoApp(page, `/runs?q=${word}`, rows.first())
+        await expect(rows).toHaveCount(3)
+        expect(await violationsInMain(page), `/runs at ${width} px`).toEqual([])
+        // Neither the page nor a box inside it, such as the table's own scroller, scrolls sideways.
+        const fits = await page.evaluate(() =>
+          document.documentElement.scrollWidth <= globalThis.innerWidth &&
+          [...document.querySelectorAll("main *")].every((el) =>
+            el.scrollWidth <= el.clientWidth + 1 ||
+            !/auto|scroll/.test(getComputedStyle(el).overflowX)
+          )
+        )
+        expect(fits, `/runs scrolls sideways at ${width} px`).toBe(true)
+        if (width === 390) {
+          // A phone row is two lines: the title, then the rest on one line, however long the
+          // project's name.
+          const metaLines = await page.locator("[data-e2e=runs-row-meta]").evaluateAll((els) =>
+            els.map((el) => Math.round(el.getBoundingClientRect().height / 24))
+          )
+          expect(metaLines, `rows' second lines at 390 px`).toEqual([1, 1, 1])
+        }
+      }
+
+      // The keyboard alone: x clears, f focuses the search, j highlights the pinned running run,
+      // and Enter opens it inside the app.
+      await press(page, "x")
+      await expect(page).toHaveURL(`/runs`)
+      await expect(search).toHaveValue("")
+      await press(page, "f")
+      await expect(search).toBeFocused()
+      await page.keyboard.type(word)
+      await expect(rows).toHaveCount(3)
+      await press(page, "j")
+      await expect(rows.first()).toHaveAttribute("aria-current", "true")
+      await page.keyboard.press("Enter")
+      await expect(page).toHaveURL(`/runs/${running}`)
+    } finally {
+      await cleanup(request, email)
+    }
+  })
+})

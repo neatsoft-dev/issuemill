@@ -247,7 +247,12 @@ describe(`run page text`, () => {
   })
 
   it(`marks each status with preact-ui's StatusMark, in the spec's words`, () => {
-    expect([`budget`, `turns`, `timeout`, `running`].map((status) => runStatus(status)))
+    expect(
+      [`budget`, `turns`, `timeout`, `running`].map((status) => {
+        const { text, status: mark } = runStatus(status)
+        return { text, status: mark }
+      }),
+    )
       .toEqual([
         { text: `Out of budget`, status: `out-of-budget` },
         { text: `Out of turns`, status: `out-of-turns` },

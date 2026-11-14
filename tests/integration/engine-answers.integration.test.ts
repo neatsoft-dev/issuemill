@@ -90,6 +90,7 @@ function api(app: postgres.Sql, who: { id: number; role: UserRole } | null) {
     overview: () => Promise.reject(new Error(`not read here`)),
     project: () => Promise.reject(new Error(`not read here`)),
     run: () => Promise.reject(new Error(`not read here`)),
+    runs: () => Promise.reject(new Error(`not read here`)),
     mutationGuard: testMutationGuards.signedIn,
     checkProject: () => Promise.reject(new Error(`not checked here`)),
     addProject: () => Promise.reject(new Error(`not added here`)),

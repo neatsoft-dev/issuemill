@@ -16,12 +16,6 @@ export const PLACEHOLDERS = {
     body:
       `This page will list every project with its lead limit, its queue and its spend. Until then, Now shows each project's runs and queue.`,
   },
-  runs: {
-    title: `Runs`,
-    subtitle: `Every run, newest first`,
-    body:
-      `This page will list every run, with filters by status, project and period. Until then, Now shows the latest runs and links to each one.`,
-  },
   spend: {
     title: `Spend`,
     subtitle: `What runs cost, by day and by project`,

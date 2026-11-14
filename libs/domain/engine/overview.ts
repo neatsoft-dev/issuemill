@@ -146,6 +146,33 @@ export interface EngineRun extends BannerRun {
   ciWaitSec: number | null
 }
 
+/**
+ * One run as the Runs page lists it. `GET /api/engine/runs` answers every run as one of these,
+ * newest first, in {@link EngineRunList}; the page filters, counts and pages them on the device.
+ */
+export interface RunListRow {
+  id: string
+  name: string
+  /** The old engine's mode: 1 read, 2 write, 3 lead, 4 plan. */
+  mode: number
+  /** `owner/repo#n`, when the run worked on an issue. */
+  issue: string | null
+  /** The queue item's title of the run's issue. */
+  title: string | null
+  /** The short project name, from the issue or the folder ({@link projectOf}). */
+  project: string
+  status: string
+  startedAt: string
+  endedAt: string | null
+  costUsd: number
+}
+
+/** What `GET /api/engine/runs` answers. */
+export interface EngineRunList {
+  /** Every run the mirror holds, newest first. */
+  runs: RunListRow[]
+}
+
 /** How many characters of a running run's newest progress note Now shows. */
 export const MAX_NOW_NOTE = 200
 

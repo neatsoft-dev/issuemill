@@ -1988,4 +1988,9 @@ export default {
   "Shortcuts.nextAsk": "次の確認事項へ（回答パネル以外では次の行へ）",
   "Shortcuts.previousAsk": "前の確認事項へ（回答パネル以外では前の行へ）",
   "Shortcuts.undoAnswer": "直前の回答を元に戻す",
+  "Shortcuts.searchRuns": "実行を検索",
+  "Shortcuts.clearFilters": "フィルターをクリア",
+  "Shortcuts.nextRun": "次の実行",
+  "Shortcuts.previousRun": "前の実行",
+  "Shortcuts.openRun": "選択中の実行を開く",
 } satisfies Catalog
