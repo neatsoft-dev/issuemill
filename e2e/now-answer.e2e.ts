@@ -178,9 +178,13 @@ test.describe("answering on Now", () => {
         .toHaveCount(0)
       await page.keyboard.press(`Escape`)
       await expect(palette).toBeHidden()
+      // The palette ignores its hotkey while focus is still in it; focus leaves on the dialog's
+      // close event, a task after Escape.
+      await expect(palette.locator(`:focus`)).toHaveCount(0)
 
       // "resolve" finds Mark done; picking it opens the panel on the step, its question focused.
       await page.keyboard.press(`ControlOrMeta+k`)
+      await expect(palette).toBeVisible()
       await page.keyboard.type(`resolve`)
       await options.filter({ hasText: `Mark done: \u2068Rotate the key ${tag}\u2069` }).click()
       await expect(palette).toBeHidden()

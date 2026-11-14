@@ -69,7 +69,20 @@ async function addSeedRun(
     data: { name: `e2e-${uuidV7().slice(-8)}`, ...data },
   })
   expect(added.ok(), await added.text()).toBe(true)
+  if (data.blocked === true) blockedIssues.push(String(data.issue))
   return ((await added.json()) as { id: string }).id
+}
+
+/** Every issue this file blocked, marked done again after each test so Now shows other specs' rows. */
+const blockedIssues: string[] = []
+
+/** Marks the blocked queue items this file added done, so they leave "Needs you". */
+async function unblock(request: APIRequestContext): Promise<void> {
+  if (blockedIssues.length === 0) return
+  const response = await request.post(`${appBase}/api/test/engine-queue/unblock`, {
+    data: { issues: blockedIssues.splice(0) },
+  })
+  expect.soft(response.status(), await response.text()).toBe(200)
 }
 
 /** An issue number no other test of this run has used. */
@@ -128,6 +141,7 @@ test.describe("the operator's Now", () => {
       await expect(running.filter({ hasText: `Later ${tag}` })).toBeVisible()
       expect(await page.evaluate(() => (window as { stayedOpen?: boolean }).stayedOpen)).toBe(true)
     } finally {
+      await unblock(request)
       await cleanup(request, email)
     }
   })
@@ -196,6 +210,7 @@ test.describe("the operator's Now", () => {
       await page.keyboard.press(`Enter`)
       await expect(page).toHaveURL(/\/runs\/[0-9a-f-]{36}$/)
     } finally {
+      await unblock(request)
       await cleanup(request, email)
     }
   })
@@ -238,6 +253,7 @@ test.describe("the operator's Now", () => {
       await expect(title).toHaveText("Project not found")
       await expect(page.getByText(`No project is called "no-such-project".`)).toBeVisible()
     } finally {
+      await unblock(request)
       await cleanup(request, email)
     }
   })
@@ -270,6 +286,7 @@ test.describe("the operator's Now", () => {
           .toHaveAttribute("aria-current", "page")
       }
     } finally {
+      await unblock(request)
       await cleanup(request, email)
     }
   })
@@ -288,6 +305,7 @@ test.describe("the operator's Now", () => {
         await expect(page).toHaveURL(/\/notes$/)
       }
     } finally {
+      await unblock(request)
       await cleanup(request, email)
     }
   })

@@ -375,3 +375,29 @@ Deno.test("the engine ask close route closes only an open e2e ask", async () => 
   expect(queries[0].text).toContain(`WHERE id = $1 AND source LIKE 'e2e:%' AND closed_at IS NULL`)
   expect(queries[0].values).toEqual([id])
 })
+
+Deno.test("the unblock route marks only the given blocked queue items done", async () => {
+  const { status, queries } = await postEngineRun(
+    { issues: ["spy4x/seed#1000001", "spy4x/seed#1000002"] },
+    `/engine-queue/unblock`,
+  )
+  expect(status).toBe(200)
+  expect(queries[0]).toEqual({
+    text:
+      `UPDATE engine_queue SET status = 'done', updated_at = NOW() WHERE issue = ANY($1::text[]) AND status = 'blocked' RETURNING issue`,
+    values: [["spy4x/seed#1000001", "spy4x/seed#1000002"]],
+  })
+})
+
+Deno.test("the unblock route refuses outside development, no issues or a bad one, and writes nothing", async () => {
+  const outside = await devRoute(true, false).request("/engine-queue/unblock", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ issues: ["spy4x/seed#1"] }),
+  })
+  expect(outside.status).toBe(403)
+  for (const issues of [[], ["seed#1"], ["spy4x/seed#0"], "spy4x/seed#1"]) {
+    const { status, queries } = await postEngineRun({ issues }, `/engine-queue/unblock`)
+    expect([status, queries], JSON.stringify(issues)).toEqual([400, []])
+  }
+})

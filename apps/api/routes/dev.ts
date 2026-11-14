@@ -94,6 +94,8 @@ export interface DevRouteDeps {
  * records one, and announces the change. A decision needs `options` (`{ label, detail }`); `context`,
  * `project` (`seed` by default), `issue`, `runId` and `minutesAgo` are optional. It answers `{ id }`.
  * `POST /engine-ask/close` with `{ id }` closes it again, so a spec leaves no row behind.
+ * `POST /engine-queue/unblock` with `{ issues }` marks those blocked queue items done, so a spec's
+ * blocked runs leave Now's "Needs you" and never push another spec's rows past its first ten.
  *
  * `POST /engine-checkout` with `{ name }` records a checkout of `spy4x/<name>` on the host, as a
  * mirror pass does, so the "Add project" e2e spec can add a project. It answers `{ success }`.
@@ -281,6 +283,19 @@ export function createDevRoute(deps: DevRouteDeps) {
       })
       return c.json({ success: true })
     })
+    .post("/engine-queue/unblock", async (c) => {
+      if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
+      const validation = validate(engineUnblockSchema, await readApiJson(c).catch(() => null))
+      if (validation.error) return validationResponse(c, validation.error.details)
+      await deps.sql.begin(async (tx) => {
+        const rows = await tx`
+          UPDATE engine_queue SET status = 'done', updated_at = NOW()
+          WHERE issue = ANY(${validation.data.issues}::text[]) AND status = 'blocked'
+          RETURNING issue`
+        await announceEngineChange(tx, rows.length)
+      })
+      return c.json({ success: true })
+    })
     // What a mirror pass records when it sees a checkout on the host (docs/engine-mirror.md).
     .post("/engine-checkout", async (c) => {
       if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
@@ -408,6 +423,12 @@ const engineAskSchema = type({
 
 /** The body of `POST /engine-ask/close`. */
 const engineAskCloseSchema = type({ id: "string.uuid" })
+
+/** The body of `POST /engine-queue/unblock`: the issues of the queue items to mark done. */
+const engineUnblockSchema = type({
+  issues: type(/^[\w.-]{1,64}\/[\w.-]{1,64}#[1-9]\d{0,6}$/).array().moreThanLength(0)
+    .atMostLength(100),
+})
 
 /** The body of `POST /engine-checkout`. */
 const engineCheckoutSchema = type({ name: RepositoryName })

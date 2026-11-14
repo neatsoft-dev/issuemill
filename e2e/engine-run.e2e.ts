@@ -73,7 +73,7 @@ test.describe("a run's page", () => {
 
       // The row's link opens the page inside the app: the document stays the same.
       await page.evaluate(() => Object.assign(window, { stayedOpen: true }))
-      await page.locator(`[data-e2e=engine-run-link][href="/runs/${id}"]`).click()
+      await page.locator(`[data-e2e=now-running-row] a[href="/runs/${id}"]`).click()
       await expect(page).toHaveURL(`/runs/${id}`)
       const activity = page.locator("[data-e2e=engine-run-activity]")
       await expect(activity).toHaveText("Now: Claiming the issue.")
