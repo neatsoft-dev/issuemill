@@ -1827,4 +1827,7 @@ export default {
   "Shortcuts.nextProject": "下一个项目",
   "Shortcuts.previousProject": "上一个项目",
   "Shortcuts.openProject": "打开选中的项目",
+  "Shortcuts.previousMonth": "上个月",
+  "Shortcuts.nextMonth": "下个月",
+  "Shortcuts.thisMonth": "本月",
 } satisfies Catalog

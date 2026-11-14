@@ -22,6 +22,8 @@ export interface SpaShortcutPorts {
   nowPage?: boolean
   /** Whether Runs is open, whose keys its screen binds and this list only names. */
   runsPage?: boolean
+  /** Whether Spend is open, whose month keys its period picker binds and this list only names. */
+  spendPage?: boolean
 }
 
 /**
@@ -57,6 +59,13 @@ const PROJECTS_ROWS = [
   { keys: "enter", description: `Shortcuts.openProject` },
 ] as const
 
+/** Spend's month keys, listed only: its period picker binds `[`, `]` and `t`. */
+const SPEND_ROWS = [
+  { keys: "[", description: `Shortcuts.previousMonth` },
+  { keys: "]", description: `Shortcuts.nextMonth` },
+  { keys: "t", description: `Shortcuts.thisMonth` },
+] as const
+
 /**
  * The SPA's keyboard shortcuts, the one list the "Keyboard shortcuts" dialog shows and the frame
  * binds, each described by a key of the `app` catalog: `?` and Escape, the palette's keys, which
@@ -64,7 +73,7 @@ const PROJECTS_ROWS = [
  * and for the profile. The projects page adds `c` for "Add project" while it is open, and lists
  * its row keys ({@link PROJECTS_ROWS}). Seed's hidden pages keep their own keys while they are
  * open: the overview's `d` and `c`, and the benchmark's `r` and `c`. Now lists its answer keys
- * ({@link NOW_ROWS}).
+ * ({@link NOW_ROWS}), and Spend its month keys ({@link SPEND_ROWS}).
  */
 export function spaShortcutRows(ports: SpaShortcutPorts): ShortcutRow[] {
   const { general, goTo, page } = SHORTCUT_GROUPS
@@ -127,6 +136,7 @@ export function spaShortcutRows(ports: SpaShortcutPorts): ShortcutRow[] {
       : []),
     ...(ports.nowPage ? NOW_ROWS.map((row) => ({ ...row, group: page })) : []),
     ...(ports.runsPage ? RUNS_ROWS.map((row) => ({ ...row, group: page })) : []),
+    ...(ports.spendPage ? SPEND_ROWS.map((row) => ({ ...row, group: page })) : []),
   ]
 }
 

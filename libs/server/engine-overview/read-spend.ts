@@ -1,0 +1,81 @@
+/**
+ * The Spend page's read (docs/spend-page.md), from the mirrored `engine_*` tables and `v_*` views,
+ * through the overview's own readers.
+ *
+ * @module
+ */
+import type postgres from "postgres"
+import type { DateRange } from "@spy4x/time/date"
+import { currentPeriod, PeriodUnit } from "@spy4x/time/period"
+import { addDays, isoDateInTz, zonedDateTime } from "@spy4x/time/tz"
+import { type EngineSpend, rangeDays } from "@domain/engine"
+import { ENGINE_TIME_ZONE } from "@server/engine-mirror/compare.ts"
+import { readBanner } from "./banner.ts"
+import { readDailyIn } from "./daily.ts"
+import { readKpis, readTodayUsd } from "./kpis.ts"
+import { readProjectNames } from "./projects.ts"
+import { readSlowStepsIn } from "./slow-steps.ts"
+import { readSpendIn } from "./spend.ts"
+import type { Span } from "./since.ts"
+import { readTimeLostIn } from "./time-lost.ts"
+
+/** The engine month that holds `now`, from its 1st to its last day. */
+export function currentMonth(now: Date, tz = ENGINE_TIME_ZONE): DateRange {
+  const { from, to } = currentPeriod(PeriodUnit.Month, { now, timeZone: tz })
+  return { from, to }
+}
+
+/**
+ * The days of `range` the page charts: none after today's engine day, since nothing was spent
+ * there yet, and none at all for a range that starts after today.
+ */
+export function shownDays(range: DateRange, now: Date, tz = ENGINE_TIME_ZONE): string[] {
+  const today = isoDateInTz(now, tz)
+  if (range.from > today) return []
+  return rangeDays({ from: range.from, to: range.to < today ? range.to : today })
+}
+
+/** From the first instant of the first of `days` to the first instant after the last. */
+export function daysSpan(days: readonly string[], tz = ENGINE_TIME_ZONE): Span {
+  return {
+    since: zonedDateTime(days[0], `00:00`, tz),
+    until: zonedDateTime(addDays(days.at(-1)!, 1, tz), `00:00`, tz),
+  }
+}
+
+/**
+ * Everything the Spend page shows, in one read-only snapshot so its numbers agree with each other
+ * even while a mirror pass commits: today, the budget and the key figures as of `now`, and the
+ * range sections over `asked`, or over the current engine month when it is `null`. The range has
+ * at most 62 days (the route checks it), so every read is bounded.
+ */
+export async function readEngineSpend(
+  sql: postgres.Sql,
+  now: Date,
+  asked: DateRange | null,
+): Promise<EngineSpend> {
+  const range = asked ?? currentMonth(now)
+  const days = shownDays(range, now)
+  return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
+    const db = tx as unknown as postgres.Sql
+    const todayUsd = await readTodayUsd(db, now)
+    const banner = await readBanner(db, now, todayUsd)
+    const [{ anyRun }] = await db<{ anyRun: boolean }[]>`
+      SELECT EXISTS (SELECT 1 FROM engine_runs) AS "anyRun"`
+    const span = days.length === 0 ? null : daysSpan(days)
+    const known = span === null ? [] : await readProjectNames(db)
+    return {
+      now: now.toISOString(),
+      range,
+      empty: !anyRun && banner.lastImport === null,
+      todayUsd,
+      budgetUsd: banner.budgetUsd,
+      lastImport: banner.lastImport,
+      kpis: await readKpis(db, now),
+      daily: await readDailyIn(db, days),
+      byProject: span === null ? [] : await readSpendIn(db, span, known),
+      slowSteps: span === null ? [] : await readSlowStepsIn(db, span, known),
+      timeLost: span === null ? [] : await readTimeLostIn(db, span),
+    }
+  })
+}

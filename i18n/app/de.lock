@@ -1390,6 +1390,7 @@ Shortcuts.inFields	13ecdb55cb2675a3
 Shortcuts.markDone	a183e71cc4734480
 Shortcuts.newNote	65172f113ffe39ad
 Shortcuts.nextAsk	142b261f27bdfda9
+Shortcuts.nextMonth	74e53211fef4b4d4
 Shortcuts.nextProject	7b5444664233f042
 Shortcuts.nextRun	b3c0ab96930c9e21
 Shortcuts.off	4843b39d64098842
@@ -1398,6 +1399,7 @@ Shortcuts.openRun	f04fd8691db884ad
 Shortcuts.page	ebf2023c7ca044e4
 Shortcuts.palette	2fee1e28c0d6bf3a
 Shortcuts.previousAsk	71db3cfcc17f50ba
+Shortcuts.previousMonth	6a2769502a5dda78
 Shortcuts.previousProject	309b9e704dbee3f4
 Shortcuts.previousRun	faa75779504c1592
 Shortcuts.profile	d696a35bdd1883da
@@ -1405,6 +1407,7 @@ Shortcuts.runBenchmark	81b01f25070d76fc
 Shortcuts.searchRuns	26d6d37f90dc1f5d
 Shortcuts.show	3d0ced5dc621bc9e
 Shortcuts.switchLabel	c50ee5352512fb8d
+Shortcuts.thisMonth	fd787ef3d46c9b82
 Shortcuts.undoAnswer	7665f6961f0bd182
 SignInCodeScreen.confirmDescription	b751b5983b048f54
 SignInCodeScreen.confirmTitle	6176eec272e87e7f

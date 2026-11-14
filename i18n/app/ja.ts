@@ -1996,4 +1996,7 @@ export default {
   "Shortcuts.nextProject": "次のプロジェクト",
   "Shortcuts.previousProject": "前のプロジェクト",
   "Shortcuts.openProject": "選択中のプロジェクトを開く",
+  "Shortcuts.previousMonth": "前の月",
+  "Shortcuts.nextMonth": "次の月",
+  "Shortcuts.thisMonth": "今月",
 } satisfies Catalog

@@ -29,6 +29,7 @@ import { readEngineOverview, readEngineProject } from "@server/engine-overview/r
 import { readEngineRun } from "@server/engine-run/read-run.ts"
 import { readRunList } from "@server/engine-overview/runs.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
+import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
 import { addProject, checkProject } from "@server/engine-overview/add-project.ts"
 import { answerRow, undoAnswer } from "@server/engine-overview/answers.ts"
 import { askStop } from "@server/engine-runs/stop-request.ts"
@@ -263,6 +264,7 @@ app.route(
     projects: async (now) => ({ projects: await readProjectList(sql, now) }),
     runs: async () => ({ runs: await readRunList(sql) }),
     run: (id, now) => readEngineRun(sql, id, now),
+    spend: (now, range) => readEngineSpend(sql, now, range),
     mutationGuard: mutationGuards.signedIn,
     checkProject: (name) => checkProject(sql, name),
     addProject: (name, actor) => addProject(sql, name, actor),

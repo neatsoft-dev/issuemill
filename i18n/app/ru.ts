@@ -2302,4 +2302,7 @@ export default {
   "Shortcuts.nextProject": "Следующий проект",
   "Shortcuts.previousProject": "Предыдущий проект",
   "Shortcuts.openProject": "Открыть выделенный проект",
+  "Shortcuts.previousMonth": "Предыдущий месяц",
+  "Shortcuts.nextMonth": "Следующий месяц",
+  "Shortcuts.thisMonth": "Этот месяц",
 } satisfies Catalog

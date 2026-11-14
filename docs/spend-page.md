@@ -1,0 +1,73 @@
+# Spend
+
+Spend answers whether the lead is worth what it costs, for an operator, from the
+[engine mirror](engine-mirror.md): today's spend against the daily budget, merged issues per $100,
+and for one month at a time what was spent per day, by project, where the slowest steps were and
+where time was lost.
+
+**You need:** an account with the operator role or higher, and a database the mirror has filled.
+
+## Where it is
+
+| Where                    | What                                                                              |
+| ------------------------ | --------------------------------------------------------------------------------- |
+| SPA, `/spend`            | The page. The rail's "Spend", `g s`, and the palette's "Go to spend" (or "cost", "budget", "money", "usage") open it. `/spend?month=2026-11` shows that month; no `month` shows the current one. |
+| `GET /api/engine/spend`  | The SPA's read, `?from=YYYY-MM-DD&to=YYYY-MM-DD`. Anyone below operator gets 404, and no read. |
+
+The admin app has no Spend page: its counterpart waits for the owner's word (`AGENTS.md`).
+
+## What it shows
+
+From the top:
+
+1. **The month picker.** It changes only the sections below the figures. `[` and `]` step a month
+   back and forward, `t` comes back to this month. A month is the engine's calendar month in
+   `Asia/Ho_Chi_Minh`, as every engine day is.
+2. **The figures, as of now, whatever the month.** "Spent today", "$42 of $200": the lead's runs
+   that started on today's engine day against the daily budget. The bar warns from 90% of the
+   budget and turns red past it; there is no percentage. "Merged per $100, last 7 days" and "last
+   30 days", such as "3.2" with "8 issues for $250" under it, as Now reads them; a dash when
+   nothing was merged or spent, so a $0 week never divides by zero. "Failed runs, last 7 days".
+3. **Spend per day** in the month, one line per kind of session (Interactive, Headless,
+   Subagents), with the budget as a dashed line, "Budget $200". The chart's accessible name is
+   "Spend per day in November 2026, by kind of session". "Show the numbers" opens the same numbers
+   as a table. Days after today are not charted.
+4. **Spend by project**: what the sessions that started in the month cost and how many there
+   were, by the session's folder, the 8 costliest projects.
+5. **Slowest steps**: the 5 slowest tool calls that started in the month, with the project and the
+   run.
+6. **Time lost**, closed: the 5 kinds of lost time with the most minutes in the month, from the
+   lessons and the measured CI waits, with their tokens and cost.
+
+A section with no rows is left out; a month with none at all says "Nothing was spent in November
+2026." Costs are Ringmaster's own, from its price table ([engine import](engine-import.md)), not
+Claude Code's figures.
+
+The budget is read-only here: nothing in the SPA changes it yet, so the page offers no control for
+it.
+
+| State             | What the page shows                                                                     |
+| ----------------- | --------------------------------------------------------------------------------------- |
+| Loading           | Nothing for 300 ms, then skeletons. Another month keeps the figures while it loads.     |
+| Read failed       | "Couldn't load spend. Check your connection, then try again." with **Try again**; what was shown stays. |
+| Nothing yet       | "No spend yet. Costs show here once the first run ends." while the mirror holds no run and no imported session. |
+| Import stale      | "Nothing imported since 11 Nov 22:00. Spend from later sessions is missing." once the newest imported session is over 15 minutes old. |
+| Offline           | The last read, with "You're offline. Showing spend as of 14:32…", or a line saying it shows once back online. |
+
+## How it reads
+
+`GET /api/engine/spend` takes `from` and `to` together, or neither for the current engine month.
+Both are real `YYYY-MM-DD` days, `from` not after `to`, at most 62 days apart counted inclusively;
+anything else is 400 with reason `SPEND_RANGE_INVALID`, before any read. Other query keys are
+ignored. The answer echoes the range it covers.
+
+It reads in one repeatable-read, read-only snapshot with a fixed number of queries: today's spend,
+the budget and the newest import, whether any run exists, the key figures (as Now reads them), the
+project names, and one query each for spend per day, spend by project, the slowest steps and the
+two parts of time lost. The month's queries are bounded by its first local midnight and the one
+after its last day, clipped to today; a range wholly after today reads none of them. The worst
+input it accepts is a 62-day range: each of those queries then scans at most 62 days of sessions,
+tool calls and lessons, and the answer stays a few kilobytes, since every list is capped.
+
+The page reads again on every mirror hint while it is open, as Now does
+([live updates](engine-overview.md#live-updates)).

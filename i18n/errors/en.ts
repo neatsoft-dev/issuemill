@@ -200,6 +200,7 @@ export default {
   "Reason.SLUG_TAKEN": "This address is taken. Pick a different one.",
   "Reason.SLUG_UNCHANGED": "That's already the address.",
   "Reason.SOURCE_NOT_FOUND": "This source no longer exists.",
+  "Reason.SPEND_RANGE_INVALID": "This period can't be shown. Choose another month.",
   "Reason.STOP_INVALID": "This stop can't be read. Choose to wrap up and stop, or to stop now.",
   "Reason.SUBSCRIPTION_RENEWS": "Cancel the group's subscription before you transfer it.",
   "Reason.TAG_LIMIT_REACHED": "This group can't have any more tags. Delete one first.",

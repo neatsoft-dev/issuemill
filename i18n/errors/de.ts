@@ -217,6 +217,8 @@ export default {
   "Reason.SLUG_TAKEN": "Diese Adresse ist schon vergeben. Nimm bitte eine andere.",
   "Reason.SLUG_UNCHANGED": "Das ist schon die aktuelle Adresse.",
   "Reason.SOURCE_NOT_FOUND": "Diese Quelle gibt es nicht mehr.",
+  "Reason.SPEND_RANGE_INVALID":
+    "Dieser Zeitraum lässt sich nicht anzeigen. Wähle einen anderen Monat.",
   "Reason.STOP_INVALID":
     "Diese Stopp-Anfrage können wir nicht lesen. Wähle „Abschließen und stoppen“ oder „Jetzt stoppen“.",
   "Reason.SUBSCRIPTION_RENEWS": "Kündige das Abo der Gruppe, bevor du sie überträgst.",

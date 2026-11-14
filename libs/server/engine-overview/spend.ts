@@ -1,6 +1,6 @@
 import type postgres from "postgres"
 import { projectOfSlug, type ProjectSpend, SPEND_SHOWN } from "@domain/engine"
-import { acrossSince } from "./since.ts"
+import { acrossSpan, before, type Span } from "./since.ts"
 
 /** The sessions of one folder slug: their cost in dollars and their count. */
 export interface SlugSpend {
@@ -38,9 +38,15 @@ export function projectSpend(rows: readonly SlugSpend[], known: readonly string[
 
 /** The sessions that started since {@link acrossSince}, summed by folder slug. */
 export async function readSlugSpend(sql: postgres.Sql, now: Date): Promise<SlugSpend[]> {
+  return await readSlugSpendIn(sql, acrossSpan(now))
+}
+
+/** The sessions that started in `span`, summed by folder slug. */
+export async function readSlugSpendIn(sql: postgres.Sql, span: Span): Promise<SlugSpend[]> {
   return await sql<SlugSpend[]>`
     SELECT project, COALESCE(SUM(cost_usd), 0)::float8 AS usd, COUNT(*)::int4 AS sessions
-    FROM v_sessions WHERE started_at >= ${acrossSince(now)} GROUP BY project ORDER BY project`
+    FROM v_sessions WHERE started_at >= ${span.since} AND ${before(sql, `started_at`, span.until)}
+    GROUP BY project ORDER BY project`
 }
 
 /** "Spend by project, 7 days": the sessions that started since {@link acrossSince}. */
@@ -49,5 +55,14 @@ export async function readSpend(
   now: Date,
   known: readonly string[],
 ): Promise<ProjectSpend[]> {
-  return projectSpend(await readSlugSpend(sql, now), known)
+  return await readSpendIn(sql, acrossSpan(now), known)
+}
+
+/** Spend by project of the sessions that started in `span` ({@link projectSpend}). */
+export async function readSpendIn(
+  sql: postgres.Sql,
+  span: Span,
+  known: readonly string[],
+): Promise<ProjectSpend[]> {
+  return projectSpend(await readSlugSpendIn(sql, span), known)
 }

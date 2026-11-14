@@ -28,9 +28,9 @@ export const ENGINE_VIEWS: readonly string[] = [
 
 /**
  * The zone SQLite's `date(x, 'localtime')` must use for its days to match `engine_local_day` in
- * the migration: the homelab's. The caller sets it as the process's `TZ` before reading SQLite.
+ * the migration. The caller sets it as the process's `TZ` before reading SQLite.
  */
-export const ENGINE_TIME_ZONE = `Asia/Ho_Chi_Minh`
+export { ENGINE_TIME_ZONE } from "@domain/engine"
 
 /**
  * Columns whose numbers may differ in their last bits: SQLite sums doubles with compensation and

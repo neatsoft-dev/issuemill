@@ -1,0 +1,313 @@
+/**
+ * Spend, `SpendScreen`, in a happy-dom page: today against the budget and the key figures, the
+ * month's chart with its table of numbers, the ranked sections and time lost, a section with no
+ * rows left out, the month keys, and the loading, error, empty, stale and offline states.
+ */
+import { expect } from "@std/expect"
+import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
+import { FakeTime } from "@std/testing/time"
+import { Window } from "happy-dom"
+import { render } from "preact"
+import { act } from "preact/test-utils"
+import type { EngineSpend } from "@domain/engine"
+import { FormatContext } from "@spy4x/preact-ui/format"
+import { createFormatters, type Formatters } from "@spy4x/time/format"
+import { type Period, PeriodUnit } from "@spy4x/time/period"
+import { perHundredText, SPEND_TEXT, SpendScreen, type SpendScreenProps } from "./spend-screen.tsx"
+
+const NOW = `2026-11-12T05:00:00.000Z`
+const NOVEMBER: Period = { from: `2026-11-01`, to: `2026-11-30`, unit: PeriodUnit.Month }
+const OCTOBER: Period = { from: `2026-10-01`, to: `2026-10-31`, unit: PeriodUnit.Month }
+const DAYS = [`2026-11-01`, `2026-11-02`, `2026-11-03`]
+
+const SPEND: EngineSpend = {
+  now: NOW,
+  range: { from: NOVEMBER.from, to: NOVEMBER.to },
+  empty: false,
+  todayUsd: 42,
+  budgetUsd: 200,
+  lastImport: `2026-11-12T04:58:00.000Z`,
+  kpis: {
+    merged7: 8,
+    cost7: 250,
+    merged30: 0,
+    cost30: 0,
+    runsToday: 3,
+    runningNow: 1,
+    failed7: 2,
+  },
+  daily: { days: DAYS, kinds: { headless: [10, 0, 5.5], interactive: [1, 2, 3] } },
+  byProject: [{ project: `financy`, usd: 90, sessions: 4 }, {
+    project: `seed`,
+    usd: 12,
+    sessions: 2,
+  }],
+  slowSteps: [{ tool: `Bash`, project: `financy`, run: `run #49`, sec: 120, failed: false }],
+  timeLost: [
+    { label: `CI wait`, note: `Waited on CI.`, minutes: 3, tokens: 5100, usd: 0.33 },
+    { label: `Docs`, note: `docs detail`, minutes: 1.5, tokens: null, usd: null },
+  ],
+}
+
+const window = new Window({ url: `http://app.localhost/` })
+const own = {
+  document: globalThis.document,
+  location: globalThis.location,
+  HTMLElement: globalThis.HTMLElement,
+}
+
+beforeAll(() => {
+  Object.assign(globalThis, {
+    document: window.document,
+    location: window.location,
+    HTMLElement: window.HTMLElement,
+  })
+})
+
+afterAll(async () => {
+  Object.assign(globalThis, own)
+  await window.happyDOM.close()
+})
+
+let root: HTMLElement | null = null
+
+afterEach(async () => {
+  if (root) await act(() => render(null, root!))
+  document.body.innerHTML = ``
+  root = null
+})
+
+const english = createFormatters({ locale: `en-GB`, timeZone: `UTC` })
+const arabic = createFormatters({ locale: `ar-EG`, timeZone: `UTC` })
+
+interface Calls {
+  periods: Period[]
+  retried: number
+}
+
+async function mount(
+  props: Partial<SpendScreenProps> = {},
+  format: Formatters = english,
+): Promise<Calls> {
+  const calls: Calls = { periods: [], retried: 0 }
+  root = document.createElement(`div`)
+  document.body.append(root)
+  await act(() =>
+    render(
+      <FormatContext.Provider value={format}>
+        <SpendScreen
+          spend={SPEND}
+          error={null}
+          online
+          period={NOVEMBER}
+          onPeriodChange={(period) => calls.periods.push(period)}
+          now={new Date(NOW)}
+          timeZone="Asia/Ho_Chi_Minh"
+          onRetry={() => calls.retried++}
+          {...props}
+        />
+      </FormatContext.Provider>,
+      root!,
+    )
+  )
+  return calls
+}
+
+const one = (e2e: string) => document.querySelector(`[data-e2e="${e2e}"]`)
+const text = (e2e: string) => one(e2e)?.textContent ?? null
+const headings = () => [...document.querySelectorAll(`h2`)].map((h) => h.textContent)
+
+async function press(key: string, code: string) {
+  await act(() => {
+    document.body.dispatchEvent(
+      new window.KeyboardEvent(`keydown`, {
+        key,
+        code,
+        bubbles: true,
+        cancelable: true,
+      }) as unknown as Event,
+    )
+  })
+}
+
+describe(`Spend's figures`, () => {
+  it(`reads today against the budget as "$42 of $200", with no percentage`, async () => {
+    await mount()
+    expect(document.querySelector(`h1`)?.textContent).toBe(SPEND_TEXT.title)
+    expect(text(`spend-figures`)).toContain(`Spent today`)
+    expect(text(`spend-figures`)).toContain(`$42 of $200`)
+    expect(text(`spend-figures`)).not.toContain(`%`)
+  })
+
+  it(`gives merged per $100 over 7 days as "3.2" with "8 issues for $250", and a dash for $0`, async () => {
+    await mount()
+    const figures = text(`spend-figures`)!
+    expect(figures).toContain(`3.2`)
+    expect(figures).toContain(`8 issues for $250`)
+    expect(figures).toContain(`Merged per $100, last 30 days–${SPEND_TEXT.noMerged}`)
+    expect(figures).toContain(`Failed runs, last 7 days2`)
+  })
+
+  it(`never divides by zero, and words one issue in the singular`, () => {
+    expect(perHundredText(0, 0, english)).toEqual({ value: `–`, sub: SPEND_TEXT.noMerged })
+    expect(perHundredText(3, 0, english)).toEqual({ value: `–`, sub: SPEND_TEXT.noMerged })
+    expect(perHundredText(0, 50, english)).toEqual({ value: `–`, sub: SPEND_TEXT.noMerged })
+    expect(perHundredText(1, 50, english)).toEqual({ value: `2.0`, sub: `1 issue for $50` })
+    expect(perHundredText(2, 50, english)).toEqual({ value: `4.0`, sub: `2 issues for $50` })
+  })
+
+  it(`decides the word on the count, not its text, under an Arabic formatter`, async () => {
+    // Egyptian Arabic writes Arabic-Indic digits ("١"), so a count's text is never "1".
+    expect(arabic.number(1)).toBe(`١`)
+    const one = perHundredText(1, 50, arabic)
+    expect(one.value).toBe(new Intl.NumberFormat(`ar-EG`, { minimumFractionDigits: 1 }).format(2))
+    expect(one.sub).toBe(`${new Intl.NumberFormat(`ar-EG`).format(1)} issue for $50`)
+    expect(perHundredText(2, 50, arabic).sub).toBe(
+      `${new Intl.NumberFormat(`ar-EG`).format(2)} issues for $50`,
+    )
+    await mount({}, arabic)
+    expect(text(`spend-figures`)).toContain(
+      `${new Intl.NumberFormat(`ar-EG`).format(8)} issues for`,
+    )
+  })
+})
+
+describe(`Spend's month`, () => {
+  it(`names the chart for the month and keeps its numbers in a closed table`, async () => {
+    await mount()
+    const chart = one(`spend-daily`)!.querySelector(`[aria-label]`)
+    expect(chart?.getAttribute(`aria-label`)).toMatch(
+      /^Spend per day in November 2026, by kind of session\b/,
+    )
+    expect(text(`spend-daily`)).toContain(`Budget $200`)
+    const details = one(`spend-daily-numbers`) as unknown as HTMLDetailsElement
+    expect(details.open).toBe(false)
+    // A flex summary loses its marker, so a chevron shows that it opens.
+    expect(details.querySelector(`summary svg[aria-hidden="true"]`)).not.toBeNull()
+    const table = details.querySelector(`table`)!
+    expect([...table.querySelectorAll(`thead th`)].map((th) => th.textContent)).toEqual([
+      `Day`,
+      `Interactive`,
+      `Headless`,
+    ])
+    expect([...table.querySelectorAll(`tbody tr`)].map((tr) => tr.textContent)).toEqual([
+      `1 Nov$1.00$10`,
+      `2 Nov$2.00$0`,
+      `3 Nov$3.00$5.50`,
+    ])
+  })
+
+  it(`ranks spend by project and the slowest steps, keeps time lost closed, its phone line only for tokens or cost`, async () => {
+    await mount()
+    expect(headings()).toEqual([`Spend per day`, `Spend by project`, `Slowest steps`, `Time lost`])
+    expect(text(`spend-by-project`)).toContain(`financy`)
+    expect(text(`spend-by-project`)).toContain(`$90`)
+    expect(text(`spend-slow-steps`)).toContain(`financy · run #49`)
+    const lost = one(`spend-time-lost`) as unknown as HTMLDetailsElement
+    expect(lost.open).toBe(false)
+    expect(lost.querySelector(`summary svg[aria-hidden="true"]`)).not.toBeNull()
+    expect([...lost.querySelectorAll(`tbody tr`)].map((tr) => tr.textContent)).toEqual([
+      `CI waitWaited on CI.Tokens 5,100 · Cost $0.333 min5,100$0.33`,
+      `Docsdocs detail2 min––`,
+    ])
+    // A row with neither tokens nor cost has no phone line for them.
+    expect(lost.querySelectorAll(`[data-e2e="spend-time-lost-meta"]`)).toHaveLength(1)
+  })
+
+  it(`leaves out a section with no rows`, async () => {
+    await mount({ spend: { ...SPEND, byProject: [], timeLost: [] } })
+    expect(headings()).toEqual([`Spend per day`, `Slowest steps`])
+    expect(one(`spend-by-project`)).toBeNull()
+    expect(one(`spend-time-lost`)).toBeNull()
+  })
+
+  it(`says once that nothing was spent in a month with no rows at all`, async () => {
+    await mount({
+      spend: {
+        ...SPEND,
+        daily: { days: DAYS, kinds: {} },
+        byProject: [],
+        slowSteps: [],
+        timeLost: [],
+      },
+    })
+    expect(text(`spend-nothing`)).toBe(`Nothing was spent in November 2026.`)
+    expect(headings()).toEqual([])
+    expect(text(`spend-figures`)).toContain(`$42 of $200`)
+  })
+
+  it(`steps months with [ and ], comes back with t, and binds nothing with single keys off`, async () => {
+    const calls = await mount({ period: OCTOBER, spend: { ...SPEND, range: OCTOBER } })
+    await press(`[`, `BracketLeft`)
+    await press(`]`, `BracketRight`)
+    await press(`t`, `KeyT`)
+    expect(calls.periods.map((period) => period.from)).toEqual([
+      `2026-09-01`,
+      `2026-11-01`,
+      `2026-11-01`,
+    ])
+    await act(() => render(null, root!))
+    const off = await mount({ singleKeys: false })
+    await press(`[`, `BracketLeft`)
+    expect(off.periods).toEqual([])
+  })
+
+  it(`keeps the figures while another month loads, and shows its skeleton after 300 ms`, async () => {
+    using time = new FakeTime()
+    await mount({ period: OCTOBER })
+    expect(text(`spend-figures`)).toContain(`$42 of $200`)
+    expect(one(`spend-daily`)).toBeNull()
+    expect(one(`spend-loading`)?.children.length).toBe(0)
+    await act(() => time.tick(300))
+    expect(one(`spend-loading`)?.children.length).toBeGreaterThan(0)
+  })
+})
+
+describe(`Spend's states`, () => {
+  it(`shows nothing for 300 ms while loading, then a skeleton`, async () => {
+    using time = new FakeTime()
+    await mount({ spend: null })
+    expect(one(`spend-loading`)?.children.length).toBe(0)
+    await act(() => time.tick(299))
+    expect(one(`spend-loading`)?.children.length).toBe(0)
+    await act(() => time.tick(1))
+    expect(one(`spend-loading`)?.children.length).toBeGreaterThan(0)
+  })
+
+  it(`says the read failed, Try again reads again, and data already shown stays`, async () => {
+    const calls = await mount({ spend: null, error: `offline` })
+    expect(text(`spend-error`)).toContain(SPEND_TEXT.error)
+    await act(() => (one(`spend-error`)!.querySelector(`button`) as unknown as HTMLElement).click())
+    expect(calls.retried).toBe(1)
+    await act(() => render(null, root!))
+    await mount({ error: `offline` })
+    expect(one(`spend-error`)).not.toBeNull()
+    expect(text(`spend-figures`)).toContain(`$42 of $200`)
+  })
+
+  it(`says no spend exists yet before the first run, with no figures`, async () => {
+    await mount({ spend: { ...SPEND, empty: true } })
+    expect(text(`spend-empty`)).toContain(SPEND_TEXT.empty)
+    expect(one(`spend-figures`)).toBeNull()
+  })
+
+  it(`warns when the last import is over 15 minutes old, and not at 15`, async () => {
+    await mount({ spend: { ...SPEND, lastImport: `2026-11-12T04:44:59.000Z` } })
+    expect(text(`spend-stale`)).toBe(
+      `Nothing imported since 12 Nov 04:44. Spend from later sessions is missing.`,
+    )
+    await act(() => render(null, root!))
+    await mount({ spend: { ...SPEND, lastImport: `2026-11-12T04:45:00.000Z` } })
+    expect(one(`spend-stale`)).toBeNull()
+  })
+
+  it(`shows the spend it has while offline, and says so when it has none`, async () => {
+    await mount({ online: false })
+    expect(text(`spend-offline`)).toContain(`Showing spend as of 05:00`)
+    expect(text(`spend-figures`)).toContain(`$42 of $200`)
+    await act(() => render(null, root!))
+    await mount({ online: false, spend: null, error: `offline` })
+    expect(document.body.textContent).toContain(SPEND_TEXT.offlineEmpty)
+    expect(one(`spend-error`)).toBeNull()
+  })
+})

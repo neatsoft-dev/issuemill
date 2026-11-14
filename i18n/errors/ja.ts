@@ -200,6 +200,7 @@ export default {
   "Reason.SLUG_TAKEN": "このアドレスはすでに使われています。別のものを選んでください。",
   "Reason.SLUG_UNCHANGED": "すでにそのアドレスになっています。",
   "Reason.SOURCE_NOT_FOUND": "このソースはもう存在しません。",
+  "Reason.SPEND_RANGE_INVALID": "この期間は表示できません。別の月を選んでください。",
   "Reason.STOP_INVALID":
     "この停止リクエストを読み取れません。「区切りをつけて停止」か「今すぐ停止」を選んでください。",
   "Reason.SUBSCRIPTION_RENEWS": "グループを譲渡する前に、サブスクリプションを解約してください。",

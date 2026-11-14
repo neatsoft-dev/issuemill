@@ -224,6 +224,7 @@ export default {
   "Reason.SLUG_TAKEN": "هذا العنوان مستخدم. اختر عنوانًا مختلفًا.",
   "Reason.SLUG_UNCHANGED": "هذا هو العنوان الحالي بالفعل.",
   "Reason.SOURCE_NOT_FOUND": "هذا المصدر لم يعد موجودًا.",
+  "Reason.SPEND_RANGE_INVALID": "لا يمكن عرض هذه الفترة. اختر شهرًا آخر.",
   "Reason.STOP_INVALID": "تعذّرت قراءة طلب الإيقاف. اختر بين الإنهاء ثم الإيقاف أو الإيقاف الآن.",
   "Reason.SUBSCRIPTION_RENEWS": "ألغِ اشتراك المجموعة قبل نقلها.",
   "Reason.TAG_LIMIT_REACHED": "لا يمكن إضافة المزيد من الوسوم إلى هذه المجموعة. احذف وسمًا أولًا.",

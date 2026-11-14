@@ -7,6 +7,7 @@ import type {
   EngineProjectList,
   EngineRunList,
   EngineRunPage,
+  EngineSpend,
   ProjectCheck,
   ProjectListRow,
   RunListRow,
@@ -41,6 +42,7 @@ import {
   RUN_ENDED,
   RUN_NOT_FOUND,
   runId,
+  SPEND_RANGE_INVALID,
   STOP_INVALID,
 } from "./engine.ts"
 import { apiError } from "../_testing/api-error.ts"
@@ -50,6 +52,7 @@ const overview = { now: NOW.toISOString(), empty: true } as unknown as EngineOve
 const RUN_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530ff2`
 const run = { now: NOW.toISOString(), id: RUN_ID, status: `running` } as EngineRunPage
 const seedPage = { ...overview, project: `seed` } as EngineOverview
+const spendPage = { now: NOW.toISOString(), empty: true } as unknown as EngineSpend
 
 /** A run row as long as the mirror's usually are: a queue title of 70 characters. */
 const listRow = (i: number): RunListRow => ({
@@ -146,6 +149,11 @@ function buildApp(
       calls.push(`runs`)
       if (failing) return Promise.reject(new Error(`relation does not exist`))
       return Promise.resolve(list)
+    },
+    spend: (now, range) => {
+      calls.push([`spend`, now, range])
+      if (failing) return Promise.reject(new Error(`relation does not exist`))
+      return Promise.resolve(spendPage)
     },
     run: (id, now) => {
       calls.push([id, now])
@@ -804,5 +812,83 @@ describe(`runId`, () => {
       expect(runId(id)).toBe(id)
     }
     for (const id of [``, `42`, `${RUN_ID} `, `{${RUN_ID}}`]) expect(runId(id)).toBeNull()
+  })
+})
+
+describe(`spend route`, () => {
+  const operator = buildAuthData({ user: { id: 7, role: UserRole.OPERATOR } })
+  const getSpend = (
+    app: ReturnType<typeof buildApp>[`app`],
+    query = ``,
+    headers = sameOriginHeaders,
+  ) => app.request(`${API_URL}/engine/spend${query}`, { headers })
+
+  it(`answers the Spend page to an operator over the asked days, read as of now`, async () => {
+    const { app, calls, limited } = buildApp(operator)
+    const response = await getSpend(app, `?from=2026-10-01&to=2026-10-31&limit=9`)
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual(spendPage)
+    expect(calls).toEqual([[`spend`, NOW, { from: `2026-10-01`, to: `2026-10-31` }]])
+    expect(limited).toHaveLength(1)
+  })
+
+  it(`reads the current month when the query names no day`, async () => {
+    const { app, calls } = buildApp(operator)
+    expect((await getSpend(app)).status).toBe(200)
+    expect(calls).toEqual([[`spend`, NOW, null]])
+  })
+
+  it(`accepts a range of exactly 62 days and one of a single day`, async () => {
+    const { app, calls } = buildApp(operator)
+    expect((await getSpend(app, `?from=2026-01-01&to=2026-03-03`)).status).toBe(200)
+    expect((await getSpend(app, `?from=2026-02-28&to=2026-02-28`)).status).toBe(200)
+    expect(calls).toHaveLength(2)
+  })
+
+  it(`answers 400 SPEND_RANGE_INVALID to every query that is no range of the page, and reads nothing`, async () => {
+    const { app, calls } = buildApp(operator)
+    for (
+      const query of [
+        `?from=2026-11-01`,
+        `?to=2026-11-30`,
+        `?from=2026-11-30&to=2026-11-01`,
+        `?from=2026-02-29&to=2026-03-01`,
+        `?from=2026-13-01&to=2026-13-02`,
+        `?from=2026-1-1&to=2026-1-2`,
+        `?from=2026-11-01T00:00&to=2026-11-02`,
+        `?from=2026-01-01&to=2026-03-04`,
+        `?from=0001-01-01&to=9999-12-31`,
+      ]
+    ) {
+      const response = await getSpend(app, query)
+      expect(response.status, query).toBe(400)
+      const error = await apiError(response)
+      expect(error.reason, query).toBe(`SPEND_RANGE_INVALID`)
+      expect(error.message, query).toBe(SPEND_RANGE_INVALID)
+    }
+    expect(calls).toEqual([])
+  })
+
+  it(`answers 404 to a viewer asking for Spend and reads nothing`, async () => {
+    const viewer = buildAuthData({ user: { id: 7, role: UserRole.VIEWER } })
+    const { app, calls, limited } = buildApp(viewer)
+    const response = await getSpend(app, `?from=2026-11-01&to=2026-11-30`)
+
+    expect(response.status).toBe(404)
+    expect((await apiError(response)).message).toBe(ENGINE_NOT_FOUND)
+    expect(calls).toEqual([])
+    expect(limited).toEqual([])
+  })
+
+  it(`answers 401 to Spend without a session and reads nothing`, async () => {
+    const { app, calls } = buildApp(null)
+    expect((await getSpend(app, ``, sameOriginWithoutCookieHeaders)).status).toBe(401)
+    expect(calls).toEqual([])
+  })
+
+  it(`answers 500 when the Spend read fails`, async () => {
+    const { app } = buildApp(operator, true)
+    expect((await getSpend(app)).status).toBe(500)
   })
 })

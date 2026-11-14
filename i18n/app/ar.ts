@@ -2366,5 +2366,8 @@ export default {
   "Shortcuts.nextProject": "المشروع التالي",
   "Shortcuts.previousProject": "المشروع السابق",
   "Shortcuts.openProject": "فتح المشروع المحدد",
+  "Shortcuts.previousMonth": "الشهر السابق",
+  "Shortcuts.nextMonth": "الشهر التالي",
+  "Shortcuts.thisMonth": "هذا الشهر",
   "Shortcuts.palette": "فتح لوحة الأوامر",
 } satisfies Catalog

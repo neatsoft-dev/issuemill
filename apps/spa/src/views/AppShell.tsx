@@ -235,6 +235,7 @@ export function AppShell(
       : null,
     nowPage: Boolean(nowPageActions.value),
     runsPage: Boolean(runsPageActions.value),
+    spendPage: location === RINGMASTER_PATHS.spend,
   })
   useShortcuts(rows, singleKeys.on.value)
   const choose = (choice: PaletteChoice) => {

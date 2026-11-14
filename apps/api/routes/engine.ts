@@ -9,15 +9,20 @@ import {
   type EngineProjectList,
   type EngineRunList,
   type EngineRunPage,
+  type EngineSpend,
   type ProjectCheck,
   ProjectName,
   projectRepo,
   RepositoryName,
   type RunStop,
+  SPEND_RANGE_DAYS_MAX,
+  SpendQuery,
+  spendRange,
   StopRunBody,
   type WaitingAnswer,
 } from "@domain/engine"
 import { canOpenAdmin } from "@domain/identity"
+import type { DateRange } from "@spy4x/time/date"
 import type { SignIn } from "@api/services/sign-in.ts"
 import type { APIContext } from "../_types.ts"
 import { errorResponse } from "../services/error-response.ts"
@@ -55,6 +60,10 @@ export const ANSWER_NOT_FOUND = `There's no such answer.`
 /** The answer to an Undo of an answer undone already. */
 export const ANSWER_UNDONE = `This answer is undone already. Nothing changed.`
 
+/** The answer to a Spend query that is not a range the page can ask for. */
+export const SPEND_RANGE_INVALID =
+  `Ask for real days as from and to, from not after to, at most ${SPEND_RANGE_DAYS_MAX} days.`
+
 /** The answer to anyone below operator: the engine's pages do not exist for them. */
 export const ENGINE_NOT_FOUND = `Not found`
 
@@ -91,6 +100,8 @@ export interface EngineRouteDependencies {
   projects(now: Date): Promise<EngineProjectList>
   /** Reads every run, newest first, for the Runs page. */
   runs(): Promise<EngineRunList>
+  /** Reads the Spend page as of `now`, its range sections over `range` (`null`: this month). */
+  spend(now: Date, range: DateRange | null): Promise<EngineSpend>
   /** Reads one run's page as of `now`; `null` when there is no such run. */
   run(id: string, now: Date): Promise<EngineRunPage | null>
   /** Same-origin and session-cookie check for the writes (`MutationGuards.signedIn`). */
@@ -131,8 +142,8 @@ export interface EngineRouteDependencies {
 /**
  * The old engine's state for the SPA's dashboard, mounted at `/api/engine`. Only a signed-in
  * operator with their second factor reaches it; below operator every path answers 404, as the
- * operator area does. It reads only. Its inputs are a project's name or a run's id in the path;
- * a query string is ignored.
+ * operator area does. It reads only. Its inputs are a project's name or a run's id in the path,
+ * and the Spend page's range in its query; any other query string is ignored.
  *
  * - `GET /overview` answers the {@link EngineOverview} of all projects.
  * - `GET /projects` answers the {@link EngineProjectList}: one row per project with a page, with its
@@ -146,6 +157,11 @@ export interface EngineRouteDependencies {
  * - `GET /runs` answers the {@link EngineRunList}: every run, newest first, one slim row each. It
  *   takes no input; at 10,000 runs with 70-character titles the answer is about 3.1 MB of JSON
  *   before compression.
+ * - `GET /spend?from=YYYY-MM-DD&to=YYYY-MM-DD` answers the {@link EngineSpend}: today, the budget
+ *   and the key figures as of now, and the range sections over those inclusive engine days, or
+ *   over the current month without either. A query that is no {@link SpendQuery} (one end only, a
+ *   day the calendar lacks, `from` after `to`, more than {@link SPEND_RANGE_DAYS_MAX} days) is 400
+ *   `SPEND_RANGE_INVALID` without a read. Other keys are ignored.
  * - `GET /runs/:id` answers the {@link EngineRunPage}. An id that is no UUID answers 404 without a
  *   read, and so does a run the mirror does not hold.
  * - `GET /projects/:name/check` answers `{ name, state }`, the {@link ProjectCheck} of a
@@ -196,6 +212,16 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
       return page ? c.json(page) : errorResponse(c, `not_found`, { message: PROJECT_NOT_FOUND })
     })
     .get(`/runs`, async (c) => c.json(await dependencies.runs()))
+    .get(`/spend`, async (c) => {
+      const query = SpendQuery(c.req.query())
+      if (query instanceof type.errors) {
+        return errorResponse(c, `bad_request`, {
+          message: SPEND_RANGE_INVALID,
+          reason: `SPEND_RANGE_INVALID`,
+        })
+      }
+      return c.json(await dependencies.spend(now(), spendRange(query)))
+    })
     .get(`/runs/:id`, async (c) => {
       const id = runId(c.req.param(`id`))
       const run = id === null ? null : await dependencies.run(id, now())

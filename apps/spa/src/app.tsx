@@ -30,6 +30,7 @@ import { engineOverviewStore, needsYouStore } from "./state/engine-overview.ts"
 import { engineRunStore } from "./state/engine-run.ts"
 import { engineRunsStore } from "./state/engine-runs.ts"
 import { engineProjectsStore } from "./state/engine-projects.ts"
+import { engineSpendStore } from "./state/engine-spend.ts"
 import { emailStore } from "./state/email.ts"
 import {
   connectionDisplay,
@@ -57,9 +58,9 @@ import { NotificationsView } from "./views/NotificationsView.tsx"
 import { OverviewRedirect, OverviewView } from "./views/OverviewView.tsx"
 import { EngineOverviewView } from "./views/EngineOverviewView.tsx"
 import { NowView } from "./views/NowView.tsx"
-import { PlaceholderView } from "./views/PlaceholderView.tsx"
 import { ProjectAddView } from "./views/ProjectAddView.tsx"
 import { ProjectsView } from "./views/ProjectsView.tsx"
+import { SpendView } from "./views/SpendView.tsx"
 import { RunView } from "./views/RunView.tsx"
 import { RunsView } from "./views/RunsView.tsx"
 import { HomeView } from "./views/HomeView.tsx"
@@ -179,7 +180,7 @@ const PAGES: {
   "/projects/:name": (params) => <EngineOverviewView key={params.name} project={params.name} />,
   "/runs": () => <RunsView />,
   "/runs/:id": (params) => <RunView key={params.id} id={params.id} />,
-  "/spend": () => <PlaceholderView key="spend" page="spend" />,
+  "/spend": () => <SpendView />,
   "/dashboard": () => <DashboardRedirect />,
   "/dashboard/*": () => <DashboardRedirect />,
   "/overview": () => <OverviewRedirect />,
@@ -362,6 +363,7 @@ export function App() {
       engineRunStore.reset()
       engineRunsStore.reset()
       engineProjectsStore.reset()
+      engineSpendStore.reset()
       return
     }
     // The REST read is the pull: it runs at start-up, after every reconnect and for every push
@@ -389,6 +391,7 @@ export function App() {
             engineRunStore.refresh(),
             engineRunsStore.refresh(),
             engineProjectsStore.refresh(),
+            engineSpendStore.refresh(),
           ]).then(() => {}),
       },
     }

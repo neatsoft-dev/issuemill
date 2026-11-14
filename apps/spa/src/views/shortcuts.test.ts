@@ -270,4 +270,16 @@ describe("Runs' commands in the palette", () => {
     expect(commands[1].aliases).toEqual([`Clear filters`, `reset filters`, `show all runs`])
     expect(pageCommands(RU, { ...closed, runs: null })).toBeUndefined()
   })
+  it("lists Spend's month keys under This page while Spend is open, binding none of them", () => {
+    const spend = spaShortcutRows({ navigate: () => {}, openShortcuts: () => {}, spendPage: true })
+    const page = spend.filter((row) => row.group === SHORTCUT_GROUPS.page)
+    expect(page.map((row) => [row.keys, row.description])).toEqual([
+      ["[", `Shortcuts.previousMonth`],
+      ["]", `Shortcuts.nextMonth`],
+      ["t", `Shortcuts.thisMonth`],
+    ])
+    expect(page.filter((row) => row.run)).toEqual([])
+    const elsewhere = rows().list.map((row) => row.keys)
+    for (const key of ["[", "]", "t"]) expect(elsewhere).not.toContain(key)
+  })
 })

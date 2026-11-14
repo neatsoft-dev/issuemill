@@ -217,6 +217,7 @@ export default {
   "Reason.SLUG_TAKEN": "Cette adresse est déjà prise. Choisissez-en une autre.",
   "Reason.SLUG_UNCHANGED": "C’est déjà l’adresse actuelle.",
   "Reason.SOURCE_NOT_FOUND": "Cette source n’existe plus.",
+  "Reason.SPEND_RANGE_INVALID": "Impossible d’afficher cette période. Choisissez un autre mois.",
   "Reason.STOP_INVALID":
     "Impossible de lire cette demande d’arrêt. Choisissez « terminer puis arrêter » ou « arrêter maintenant ».",
   "Reason.SUBSCRIPTION_RENEWS": "Résiliez l’abonnement du groupe avant de le transférer.",

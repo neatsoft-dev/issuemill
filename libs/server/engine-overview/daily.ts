@@ -78,8 +78,22 @@ export async function readDaily(
       ORDER BY started_at, id`
     return projectDailySeries(days, sessions, project, known)
   }
+  return await readDailyIn(sql, days, null)
+}
+
+/**
+ * Spend per day by kind of session (`v_daily_spend`) on `days`, from its first day to `last`
+ * included; a `null` `last` has no end, as {@link readDaily} reads.
+ */
+export async function readDailyIn(
+  sql: postgres.Sql,
+  days: readonly string[],
+  last: string | null = days.at(-1) ?? null,
+): Promise<EngineDaily> {
+  if (days.length === 0) return { days: [], kinds: {} }
   const rows = await sql<DailyRow[]>`
     SELECT day, kind, SUM(cost_usd)::float8 AS usd FROM v_daily_spend
-    WHERE day >= ${days[0]} GROUP BY day, kind ORDER BY day, kind`
+    WHERE day >= ${days[0]} AND ${last === null ? sql`TRUE` : sql`day <= ${last}`}
+    GROUP BY day, kind ORDER BY day, kind`
   return dailySeries(days, rows)
 }

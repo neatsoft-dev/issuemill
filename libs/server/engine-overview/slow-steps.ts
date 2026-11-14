@@ -1,6 +1,6 @@
 import type postgres from "postgres"
 import { MAX_TOOL, projectOfSlug, RANKED_SHOWN, type SlowStep, stepRun } from "@domain/engine"
-import { acrossSince } from "./since.ts"
+import { acrossSpan, before, type Span } from "./since.ts"
 
 /** A `v_slow_steps` row without its `summary`, which holds the call's input. */
 export interface StepRecord {
@@ -34,10 +34,19 @@ export async function readSlowSteps(
   now: Date,
   known: readonly string[],
 ): Promise<SlowStep[]> {
+  return await readSlowStepsIn(sql, acrossSpan(now), known)
+}
+
+/** The {@link RANKED_SHOWN} longest tool calls that started in `span`, read as {@link readSlowSteps}. */
+export async function readSlowStepsIn(
+  sql: postgres.Sql,
+  span: Span,
+  known: readonly string[],
+): Promise<SlowStep[]> {
   const rows = await sql<StepRecord[]>`
     SELECT left(tool, ${MAX_TOOL}) AS tool, project, run_id::text AS "runId",
       run_issue AS "runIssue", sec::float8 AS sec, is_error AS "isError"
-    FROM v_slow_steps WHERE at >= ${acrossSince(now)}
+    FROM v_slow_steps WHERE at >= ${span.since} AND ${before(sql, `at`, span.until)}
     ORDER BY sec DESC, at DESC, session_id LIMIT ${RANKED_SHOWN}`
   return rows.map((row) => toSlowStep(row, known))
 }

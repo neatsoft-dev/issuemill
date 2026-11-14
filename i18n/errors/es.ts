@@ -211,6 +211,7 @@ export default {
   "Reason.SLUG_TAKEN": "Esta dirección ya está en uso. Elige otra.",
   "Reason.SLUG_UNCHANGED": "Esa ya es la dirección actual.",
   "Reason.SOURCE_NOT_FOUND": "Esta fuente ya no existe.",
+  "Reason.SPEND_RANGE_INVALID": "No se puede mostrar este periodo. Elige otro mes.",
   "Reason.STOP_INVALID":
     "No se puede leer esta solicitud de parada. Elige entre terminar y detener, o detener ahora.",
   "Reason.SUBSCRIPTION_RENEWS": "Cancela la suscripción del grupo antes de transferirlo.",

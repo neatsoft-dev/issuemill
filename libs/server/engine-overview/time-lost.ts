@@ -8,7 +8,7 @@ import {
   RANKED_SHOWN,
   type TimeLost,
 } from "@domain/engine"
-import { acrossSince } from "./since.ts"
+import { acrossSpan, before, type Span } from "./since.ts"
 
 /** An open lesson that cost minutes. `kind` and `detail` are agents' text, read clipped. */
 export interface LessonRecord {
@@ -75,14 +75,19 @@ export function timeLostRows(lessons: readonly LessonRecord[], ci: CiWaits): Tim
  * waits of that time. A lesson's kind and detail are read clipped, so a huge one costs no memory.
  */
 export async function readTimeLost(sql: postgres.Sql, now: Date): Promise<TimeLost[]> {
-  const since = acrossSince(now)
+  return await readTimeLostIn(sql, acrossSpan(now))
+}
+
+/** Time lost in `span`: its open lessons that cost minutes and its CI waits, as {@link readTimeLost}. */
+export async function readTimeLostIn(sql: postgres.Sql, span: Span): Promise<TimeLost[]> {
   const lessons = await sql<LessonRecord[]>`
     SELECT left(kind, 100) AS kind, left(detail, ${MAX_DETAIL + 1}) AS detail, minutes,
       tokens::float8 AS tokens
-    FROM engine_lessons WHERE status = 'open' AND at >= ${since} AND minutes > 0
+    FROM engine_lessons WHERE status = 'open' AND at >= ${span.since}
+      AND ${before(sql, `at`, span.until)} AND minutes > 0
     ORDER BY minutes DESC, at, id`
   const [ci] = await sql<CiWaits[]>`
     SELECT COUNT(*)::int4 AS waits, SUM(sec)::float8 AS sec, SUM(cost_usd)::float8 AS usd
-    FROM v_ci_waits WHERE at >= ${since}`
+    FROM v_ci_waits WHERE at >= ${span.since} AND ${before(sql, `at`, span.until)}`
   return timeLostRows(lessons, ci)
 }

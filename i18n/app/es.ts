@@ -2231,4 +2231,7 @@ export default {
   "Shortcuts.nextProject": "Siguiente proyecto",
   "Shortcuts.previousProject": "Proyecto anterior",
   "Shortcuts.openProject": "Abrir el proyecto resaltado",
+  "Shortcuts.previousMonth": "Mes anterior",
+  "Shortcuts.nextMonth": "Mes siguiente",
+  "Shortcuts.thisMonth": "Este mes",
 } satisfies Catalog
