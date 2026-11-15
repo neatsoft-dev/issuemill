@@ -10,7 +10,7 @@ export interface LighthouseConfig {
  * The pages a pull request measures (`LIGHTHOUSE_PAGES=quick` in run.sh), one run each: the home
  * page left to right and right to left, the pricing page, and the guide with the widest table,
  * which a change to a published doc (a trigger of the step) reaches. Every path must also be in
- * lighthouserc.json, which a push to `main` and a tag measure three times.
+ * lighthouserc.json, which the nightly run and a tag measure three times.
  */
 export const QUICK_PATHS = [`/`, `/ar`, `/pricing`, `/docs/settings`]
 
