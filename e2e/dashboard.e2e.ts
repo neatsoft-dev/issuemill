@@ -10,8 +10,8 @@ import { signUpWithCode } from "./fixtures/sign-up.ts"
  * "Needs you" lists, it passes axe-core in light and dark at 390 and 1440 px, 36 things that need
  * the owner fit one desktop screen, the keyboard walks its rows, and a run the mirror adds shows up
  * without a reload, carried by the database notification and the socket's hint. A project's page
- * (`/projects/:name`) does the same. The old `/dashboard` addresses redirect, and Projects, Runs and
- * Spend open from the rail.
+ * (`/projects/:name`) does the same. The old `/dashboard` addresses redirect, and Projects, Runs,
+ * Spend and Limits open from the rail.
  */
 
 const appBase = "http://app.localhost"
@@ -256,7 +256,7 @@ test.describe("the operator's Now", () => {
     }
   })
 
-  test("the old dashboard addresses redirect, and the rail opens Projects, Runs and Spend with their titles", async ({ page, request }) => {
+  test("the old dashboard addresses redirect, and the rail opens Projects, Runs, Spend and Limits with their titles", async ({ page, request }) => {
     test.setTimeout(60_000)
     const email = `e2e-rail-${uuidV7().slice(-8)}@example.com`
     try {
@@ -272,10 +272,15 @@ test.describe("the operator's Now", () => {
 
       const rail = page.locator(`[data-e2e="rail-shell-rail"] a[data-e2e="rail-shell-entry"]`)
       // Now carries the count of what needs the owner after its name.
-      await expect(rail).toHaveText([/^Now\d*$/, "Projects", "Runs", "Spend"])
+      await expect(rail).toHaveText([/^Now\d*$/, "Projects", "Runs", "Spend", "Limits"])
       const heading = page.locator("[data-e2e=page-title]")
       for (
-        const [name, path] of [["Projects", `/projects`], ["Runs", `/runs`], ["Spend", `/spend`]]
+        const [name, path] of [
+          ["Projects", `/projects`],
+          ["Runs", `/runs`],
+          ["Spend", `/spend`],
+          ["Limits", `/limits`],
+        ]
       ) {
         await rail.filter({ hasText: name }).click()
         await expect(page).toHaveURL(path)
@@ -289,7 +294,7 @@ test.describe("the operator's Now", () => {
     }
   })
 
-  test("a person below operator who opens Projects, Runs or Spend goes to Seed's home instead", async ({ page, request }) => {
+  test("a person below operator who opens Projects, Runs, Spend or Limits goes to Seed's home instead", async ({ page, request }) => {
     const email = `e2e-member-${uuidV7().slice(-8)}@example.com`
     try {
       const signedUp = await signUpWithCode(request, `${appBase}/api/auth/password/sign-up`, {
@@ -298,7 +303,7 @@ test.describe("the operator's Now", () => {
       })
       expect(signedUp.ok(), await signedUp.text()).toBe(true)
       await signIn(page, email, password)
-      for (const path of [`/projects`, `/runs`, `/spend`]) {
+      for (const path of [`/projects`, `/runs`, `/spend`, `/limits`]) {
         await gotoApp(page, path, page.locator("[data-e2e=shell-ws-status]"))
         await expect(page).toHaveURL(/\/notes$/)
       }

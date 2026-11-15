@@ -1,0 +1,92 @@
+import { useEffect, useMemo } from "preact/hooks"
+import { Redirect, useLocation } from "wouter-preact"
+import { createOnlineStatus } from "@spy4x/preact-signals/online"
+import { canOpenAdmin } from "@domain/identity"
+import { BUDGET_EDIT, leadLimitId, LimitsScreen } from "@ui/limits-screen.tsx"
+import { projectPath, SCREEN_PATHS } from "@ui/progressive.tsx"
+import { singleKeys } from "@platform/shortcuts.ts"
+import { engineOverviewStore as overviewStore } from "../state/engine-overview.ts"
+import { engineProjectsStore as projectsStore } from "../state/engine-projects.ts"
+import { createBudget } from "../state/budget-actions.ts"
+import {
+  createLimitsPage,
+  LIMITS_LEAD_TOAST,
+  limitsBudgetHttp,
+  limitsLeadLimitHttp,
+} from "../state/limits-actions.ts"
+import { sessionState } from "../state/session.ts"
+import { toasts } from "../state/toasts.ts"
+
+const network = createOnlineStatus()
+
+/** A new Limits page's lead limit savers, wired to the app's toasts, steppers and reads. */
+const openLimitsPage = () =>
+  createLimitsPage({
+    leadLimit: limitsLeadLimitHttp,
+    toast: (toast) => toasts.success(toast),
+    focusLeadLimit: (name) => document.getElementById(leadLimitId(name))?.focus(),
+    budgetUsd: () => overviewStore.overview.peek()?.banner.budgetUsd ?? 0,
+  })
+
+/** A new Limits page's budget saver: Spend's, with Undo focusing the budget's field. */
+const openBudget = () =>
+  createBudget({
+    ...limitsBudgetHttp,
+    focus: () => document.querySelector<HTMLElement>(`[data-e2e="${BUDGET_EDIT}"] button`)?.focus(),
+  })
+
+/**
+ * Wires `/limits` to two reads: the overview of all projects (the budget and today's spend, the
+ * store Now shares) and the projects list (each lead limit and its runs going), both read while the
+ * page is open and again on every hint that the mirror changed. The page's savers are its own,
+ * made when it opens and disposed when it closes ({@link createLimitsPage}, and Spend's
+ * {@link createBudget}). A person below
+ * operator goes to the app's home.
+ */
+export function LimitsView() {
+  const [, navigate] = useLocation()
+  const operator = canOpenAdmin(sessionState.value.user?.role)
+  useEffect(() => operator ? overviewStore.open(null) : undefined, [operator])
+  useEffect(() => operator ? projectsStore.open() : undefined, [operator])
+  useEffect(() => network.watch(), [])
+  const page = useMemo(openLimitsPage, [])
+  const budgetSaver = useMemo(openBudget, [])
+  useEffect(() => () => {
+    page.dispose()
+    toasts.remove(LIMITS_LEAD_TOAST)
+  }, [page])
+  useEffect(() => () => budgetSaver.dispose(), [budgetSaver])
+  if (!operator) return <Redirect to={SCREEN_PATHS.home} replace />
+  // Until the open above runs, the store may still hold a project's page.
+  const all = overviewStore.scope.value === null
+  const overview = all ? overviewStore.overview.value : null
+  const budget = overview
+    ? { budgetUsd: overview.banner.budgetUsd, todayUsd: overview.banner.todayUsd }
+    : null
+  const projects = projectsStore.projects.value
+  return (
+    <LimitsScreen
+      budget={budget}
+      budgetError={all ? overviewStore.error.value : null}
+      onRetryBudget={() => void overviewStore.refresh()}
+      onBudget={(next) => budgetSaver.change(next, budget?.budgetUsd ?? 0)}
+      projects={projects}
+      projectsError={projectsStore.error.value}
+      onRetryProjects={() => void projectsStore.refresh()}
+      leadLimitOf={(name) => {
+        const limit = page.leadLimit(name)
+        return { value: limit.value.value, message: limit.message.value }
+      }}
+      onLeadLimit={(name, next) =>
+        void page.changeLeadLimit(
+          name,
+          next,
+          projects?.find((row) => row.name === name)?.leadLimit ?? 0,
+        )}
+      online={network.online.value}
+      projectHref={projectPath}
+      navigate={navigate}
+      singleKeys={singleKeys.on.value}
+    />
+  )
+}

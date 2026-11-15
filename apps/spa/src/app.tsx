@@ -61,6 +61,7 @@ import { NowView } from "./views/NowView.tsx"
 import { ProjectAddView } from "./views/ProjectAddView.tsx"
 import { ProjectsView } from "./views/ProjectsView.tsx"
 import { SpendView } from "./views/SpendView.tsx"
+import { LimitsView } from "./views/LimitsView.tsx"
 import { RunView } from "./views/RunView.tsx"
 import { RunsView } from "./views/RunsView.tsx"
 import { HomeView } from "./views/HomeView.tsx"
@@ -181,6 +182,7 @@ const PAGES: {
   "/runs": () => <RunsView />,
   "/runs/:id": (params) => <RunView key={params.id} id={params.id} />,
   "/spend": () => <SpendView />,
+  "/limits": () => <LimitsView />,
   "/dashboard": () => <DashboardRedirect />,
   "/dashboard/*": () => <DashboardRedirect />,
   "/overview": () => <OverviewRedirect />,

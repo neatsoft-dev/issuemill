@@ -3,7 +3,7 @@ import { useEffect, useMemo } from "preact/hooks"
 import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { useUrlFilters } from "@spy4x/preact-signals/use-url-filters"
 import { currentPeriod, type Period, periodOf, PeriodUnit } from "@spy4x/time/period"
-import { Redirect } from "wouter-preact"
+import { Redirect, useLocation } from "wouter-preact"
 import { ENGINE_TIME_ZONE } from "@domain/engine"
 import { canOpenAdmin } from "@domain/identity"
 import { singleKeys } from "@platform/shortcuts.ts"
@@ -43,6 +43,7 @@ export function monthParam(period: Period, now: Date): string {
  */
 export function SpendView() {
   const operator = canOpenAdmin(sessionState.value.user?.role)
+  const [, navigate] = useLocation()
   const month = useSignal<string | number | null>(``)
   useUrlFilters({
     month: {
@@ -75,6 +76,7 @@ export function SpendView() {
       onRetry={() => void store.refresh()}
       onBudget={(next) => budget.change(next, store.spend.peek()?.budgetUsd ?? 0)}
       singleKeys={singleKeys.on.value}
+      navigate={navigate}
     />
   )
 }

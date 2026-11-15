@@ -38,10 +38,9 @@ Now answers one question: what runs now, and what needs the owner. Top to bottom
    ([engine-asks.md](engine-asks.md#answers-to-needs-you)).
 2. **Today**, muted: today's spend against the daily budget, a bar that warns from 90%, and merged
    issues per $100 over 7 days.
-3. **Alarms**, each with one action: the spent budget (**Change budget**, to Spend, which changes it in
-   place), a run that
-   failed in the last 24 hours (**Open run**). A run that cost over $100, stalls of the headless
-   loop and an old transcript import are not alarms on Now.
+3. **Alarms**, each with one action: the spent budget (**Change budget**, to
+   [Limits](limits-page.md)), a run that failed in the last 24 hours (**Open run**). A run that
+   cost over $100, stalls of the headless loop and an old transcript import are not alarms on Now.
 4. **Banners** over the lists, as warnings: the lead's pause with its reason (no button: there is
    no API to resume the lead yet, so it is no red alarm), the newest GitHub check older than 15
    minutes, and one per repository the last check could not read.
@@ -162,8 +161,7 @@ have none. Its screen is `ProjectScreen` (`libs/ui/project-screen.tsx`), wired b
 The page shows nothing for 300 ms, then skeletons; a failed read gives each section its own error
 with "Try again". An address with a name that has no page, or that is not a name a project can have
 (letters, digits, `.`, `_` and `-`, 1 to 64 characters), shows "Project not found" with a link to
-Add project. The [Limits](https://github.com/spy4x/ringmaster/issues/204) page it will link to is
-not built yet.
+Add project.
 
 Days are the engine's local days, as in the old dashboard. Times on the page use the person's own
 format and time zone.
@@ -201,8 +199,8 @@ shows up. There is no polling.
 dollars: `value` is the new budget, `expected` the budget the page showed. Who may call it is the
 same as for every engine page: an operator or higher with the second factor (anyone below gets
 404), behind the same-origin check. Spend sets it in place
-([spend-page.md](spend-page.md#change-the-daily-budget)); the Limits page will too
-([spy4x/ringmaster#288](https://github.com/spy4x/ringmaster/issues/288)). The answers, in order:
+([spend-page.md](spend-page.md#change-the-daily-budget)), and so does [Limits](limits-page.md).
+The answers, in order:
 
 | Answer | Code             | When                                                                                |
 | ------ | ---------------- | ----------------------------------------------------------------------------------- |

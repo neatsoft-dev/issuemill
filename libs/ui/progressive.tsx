@@ -167,6 +167,7 @@ export const RINGMASTER_PATHS = {
   projects: "/projects",
   runs: "/runs",
   spend: "/spend",
+  limits: "/limits",
 } as const
 
 /**

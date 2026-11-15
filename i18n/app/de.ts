@@ -2134,6 +2134,7 @@ export default {
   "Frame.projects": "Projekte",
   "Frame.runs": "Läufe",
   "Frame.spend": "Ausgaben",
+  "Frame.limits": "Limits",
   "Frame.needsYouCount": {
     "one": "{count} Eintrag braucht dich",
     "other": "{count} Einträge brauchen dich",
@@ -2147,6 +2148,7 @@ export default {
   "Palette.addProject": "Projekt hinzufügen",
   "Palette.runs": "Zu den Läufen",
   "Palette.spend": "Zu den Ausgaben",
+  "Palette.limits": "Zu den Limits",
   "Palette.profile": "Zum Profil",
   "Palette.shortcuts": "Tastenkürzel",
   "Palette.signOut": "Abmelden",

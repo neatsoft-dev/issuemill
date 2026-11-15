@@ -1963,6 +1963,7 @@ export default {
   "Frame.projects": "プロジェクト",
   "Frame.runs": "実行",
   "Frame.spend": "支出",
+  "Frame.limits": "上限",
   "Frame.needsYouCount": {
     "other": "対応が必要な項目 {count} 件",
   },
@@ -1975,6 +1976,7 @@ export default {
   "Palette.addProject": "プロジェクトを追加",
   "Palette.runs": "実行へ移動",
   "Palette.spend": "支出へ移動",
+  "Palette.limits": "上限へ移動",
   "Palette.profile": "プロフィールへ移動",
   "Palette.shortcuts": "キーボードショートカット",
   "Palette.signOut": "ログアウト",

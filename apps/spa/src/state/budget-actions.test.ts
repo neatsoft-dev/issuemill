@@ -2,7 +2,7 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import type { BudgetChange, EngineSpend } from "@domain/engine"
-import { SPEND_TEXT } from "@ui/spend-screen.tsx"
+import { BUDGET_TEXT } from "@ui/budget-field.tsx"
 import {
   BUDGET_TOAST,
   type BudgetDependencies,
@@ -21,7 +21,7 @@ const landed = (put: Put, todayUsd = 42, previous = put.expected): Answer<Budget
 })
 
 /** A fake API that keeps every PUT and answers each from `answer`; records applied and toasts. */
-function fake(answer: (put: Put) => Promise<Answer<BudgetChange>>) {
+function fake(answer: (put: Put) => Promise<Answer<BudgetChange>>, focus?: () => void) {
   const puts: Put[] = []
   const applied: number[] = []
   const shown: Shown[] = []
@@ -49,6 +49,7 @@ function fake(answer: (put: Put) => Promise<Answer<BudgetChange>>) {
       },
       remove: (id) => void removed.push(String(id)),
     } as BudgetDependencies[`toasts`],
+    focus,
   }
   return { puts, applied, shown, removed, budget: createBudget(dependencies) }
 }
@@ -69,6 +70,18 @@ describe(`Spend's daily budget over HTTP`, () => {
 })
 
 describe(`Spend's daily budget`, () => {
+  it(`moves focus back to the page's field when Undo is pressed, before Undo saves`, async () => {
+    const order: string[] = []
+    const { shown, budget } = fake((put) => {
+      order.push(`put ${put.value}`)
+      return Promise.resolve(landed(put))
+    }, () => order.push(`focus`))
+    await budget.change(150, 200)
+    shown[0].undo!()
+    await settle()
+    expect(order).toEqual([`put 150`, `focus`, `put 200`])
+  })
+
   it(`saves with the budget shown as expected, applies it and offers Undo`, async () => {
     const { puts, applied, shown, budget } = fake((put) => Promise.resolve(landed(put)))
     expect(await budget.change(150, 200)).toBeNull()
@@ -107,7 +120,7 @@ describe(`Spend's daily budget`, () => {
     expect(shown[0]).toMatchObject({
       tone: `success`,
       title: `Daily budget is $250.`,
-      body: SPEND_TEXT.budgetAlready,
+      body: BUDGET_TEXT.budgetAlready,
     })
     expect(shown[0].undo).toBeUndefined()
   })
@@ -136,9 +149,9 @@ describe(`Spend's daily budget`, () => {
 
   it(`says the change failed when the request throws or the API gives no words`, async () => {
     const thrown = fake(() => Promise.reject(new Error(`network`)))
-    expect(await thrown.budget.change(150, 200)).toBe(SPEND_TEXT.budgetFailed)
+    expect(await thrown.budget.change(150, 200)).toBe(BUDGET_TEXT.budgetFailed)
     const silent = fake(() => Promise.resolve({ ok: false, status: 500, error: { message: `` } }))
-    expect(await silent.budget.change(150, 200)).toBe(SPEND_TEXT.budgetFailed)
+    expect(await silent.budget.change(150, 200)).toBe(BUDGET_TEXT.budgetFailed)
   })
 
   it(`says a refused Undo in an error toast`, async () => {

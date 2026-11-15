@@ -101,6 +101,7 @@ export function spaShortcutRows(ports: SpaShortcutPorts): ShortcutRow[] {
     go(GO_TO_KEYS.projects, `Frame.projects`, RINGMASTER_PATHS.projects),
     go(GO_TO_KEYS.runs, `Frame.runs`, RINGMASTER_PATHS.runs),
     go(GO_TO_KEYS.spend, `Frame.spend`, RINGMASTER_PATHS.spend),
+    go(GO_TO_KEYS.limits, `Frame.limits`, RINGMASTER_PATHS.limits),
     go(PROFILE_KEYS, `Shortcuts.profile`, SCREEN_PATHS.profile),
     ...(ports.projectsPage
       ? [{

@@ -31,16 +31,17 @@ function rows(onOverview = false) {
 }
 
 describe("SPA keyboard shortcuts", () => {
-  it("goes to Now, Projects, Runs, Spend and the profile with g n, g p, g r, g s and g ,", () => {
+  it("goes to Now, Projects, Runs, Spend, Limits and the profile with g n, g p, g r, g s, g l and g ,", () => {
     const { list, seen } = rows()
     const goTo = list.filter((row) => row.group === SHORTCUT_GROUPS.goTo)
-    expect(goTo.map((row) => row.keys)).toEqual(["g n", "g p", "g r", "g s", "g ,"])
+    expect(goTo.map((row) => row.keys)).toEqual(["g n", "g p", "g r", "g s", "g l", "g ,"])
     for (const row of goTo) row.run!()
     expect(seen.navigated).toEqual([
       RINGMASTER_PATHS.now,
       RINGMASTER_PATHS.projects,
       RINGMASTER_PATHS.runs,
       RINGMASTER_PATHS.spend,
+      RINGMASTER_PATHS.limits,
       SCREEN_PATHS.profile,
     ])
   })

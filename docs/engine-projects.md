@@ -3,7 +3,7 @@
 "Add project" registers one of the owner's GitHub repositories as a project in this instance. A
 new project starts with lead limit 0, so the lead plans and starts nothing there until its limit
 is raised. The lead limit is the most lead runs the lead starts at once in a project; it is set
-on the project's page, which calls the API ([Set the lead limit](#set-the-lead-limit)).
+on the project's page or on [Limits](limits-page.md), which call the API ([Set the lead limit](#set-the-lead-limit)).
 
 **You need:** an account with the operator role or higher, its second factor, and a checkout of
 the repository in the homelab's code folder that the [engine mirror](engine-mirror.md#checkouts)

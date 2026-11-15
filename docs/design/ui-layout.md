@@ -73,15 +73,14 @@ screens were redesigned against these rules in October 2026.
     the theme. The skip link jumps past the rail into `<main>`. The admin's rail starts with
     Dashboard and has no switcher; a neutral "Admin" badge under the operator's avatar says where
     the operator is, and its tables use the wide column.
-12. **The rail's middle holds Ringmaster's four destinations:** Now (`/`, with a count of what
-    needs the owner), Projects, Runs and Spend. Limits joins them with
-    [spy4x/ringmaster#204](https://github.com/spy4x/ringmaster/issues/204). Seed's notes, tags,
+12. **The rail's middle holds Ringmaster's five destinations:** Now (`/`, with a count of what
+    needs the owner), Projects, Runs, Spend and Limits. Seed's notes, tags,
     groups, invitations, guest accounts, the newsletter, billing and the benchmark keep their code
     and addresses, but no rail entry, palette command, hotkey or link from Ringmaster's screens.
     The profile opens from the account menu's name and address, from the palette and on `g ,`.
-    Below `md` the rail becomes a tab bar of the four destinations and a last tab, "Account"
-    ("Admin" in the admin): the avatar, opening a sheet with the account, every row at least
-    44 px tall.
+    Below `md` the rail becomes a tab bar of the first four destinations and a last tab,
+    "Account" ("Admin" in the admin): the avatar, opening a sheet with Limits and the account,
+    every row at least 44 px tall.
 
 ## Spacing rhythm
 

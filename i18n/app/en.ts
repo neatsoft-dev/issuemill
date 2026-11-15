@@ -2019,6 +2019,7 @@ export default {
   "Frame.projects": "Projects",
   "Frame.runs": "Runs",
   "Frame.spend": "Spend",
+  "Frame.limits": "Limits",
   "Frame.needsYouCount": {
     "one": "{count} item needs you",
     "other": "{count} items need you",
@@ -2032,6 +2033,7 @@ export default {
   "Palette.addProject": "Add project",
   "Palette.runs": "Go to runs",
   "Palette.spend": "Go to spend",
+  "Palette.limits": "Go to limits",
   "Palette.profile": "Go to profile",
   "Palette.shortcuts": "Keyboard shortcuts",
   "Palette.signOut": "Sign out",

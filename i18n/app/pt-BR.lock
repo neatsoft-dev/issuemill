@@ -242,6 +242,7 @@ EmailScreen.sendFailed	1436cd871040c910
 EmailScreen.tryAgain	d8b8392e2c542950
 EmailScreen.verified	4f7838402f37674e
 EmailScreen.verifyFailed	0afd00c2f12b4e81
+Frame.limits	dffb64dc70011ecf
 Frame.needsYouCount	9241bba828fa4785
 Frame.now	fe18013d93d22f4f
 Frame.projects	04e2a9728af75840
@@ -1077,6 +1078,7 @@ Palette.answerAsk	9c5c4e46d720040f
 Palette.answerNext	661e766e08517237
 Palette.close	f6024d69e5f12b5f
 Palette.empty	d42bb452eec6915e
+Palette.limits	dc5aa3e17a2d832f
 Palette.markDone	5de722247cc94475
 Palette.now	3a03b3fc7c2a3e87
 Palette.placeholder	3916bc9e0f05d393

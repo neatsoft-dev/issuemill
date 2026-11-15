@@ -2249,6 +2249,7 @@ export default {
   "Frame.projects": "Projets",
   "Frame.runs": "Exécutions",
   "Frame.spend": "Dépenses",
+  "Frame.limits": "Limites",
   "Frame.needsYouCount": {
     "one": "{count} élément vous attend",
     "many": "{count} d’éléments vous attendent",
@@ -2263,6 +2264,7 @@ export default {
   "Palette.addProject": "Ajouter un projet",
   "Palette.runs": "Aller aux exécutions",
   "Palette.spend": "Aller aux dépenses",
+  "Palette.limits": "Aller aux limites",
   "Palette.profile": "Aller au profil",
   "Palette.shortcuts": "Raccourcis clavier",
   "Palette.signOut": "Se déconnecter",

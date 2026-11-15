@@ -1794,6 +1794,7 @@ export default {
   "Frame.projects": "项目",
   "Frame.runs": "运行",
   "Frame.spend": "支出",
+  "Frame.limits": "限额",
   "Frame.needsYouCount": {
     "other": "{count} 项需要你处理",
   },
@@ -1806,6 +1807,7 @@ export default {
   "Palette.addProject": "添加项目",
   "Palette.runs": "前往运行",
   "Palette.spend": "前往支出",
+  "Palette.limits": "前往限额",
   "Palette.profile": "前往个人资料",
   "Palette.shortcuts": "键盘快捷键",
   "Palette.signOut": "退出登录",

@@ -71,8 +71,12 @@ other tabs read the new budget from the change notice. A later change replaces t
 leaving the page removes it.
 
 Offline, the amount is plain text with "Connect to change the daily budget." under it: no button
-that cannot act (ui-layout rule 3). The code: `Budget` in `libs/ui/spend-screen.tsx` and
-`createBudget` in `apps/spa/src/state/budget-actions.ts`, one per open page.
+that cannot act (ui-layout rule 3). The code: `BudgetField` in `libs/ui/budget-field.tsx`,
+which Limits renders too, and `createBudget` in `apps/spa/src/state/budget-actions.ts`, one per
+open page.
+
+"All limits", a small link under the budget, opens [Limits](limits-page.md), which sets the budget
+too, beside each project's lead limit.
 
 ## How it reads
 

@@ -1,5 +1,11 @@
 import type { ComponentChildren, JSX } from "preact"
-import { IconDollar, IconFolder, IconPlayCircle, IconZap } from "@spy4x/preact-icons"
+import {
+  IconAdjustmentsHorizontal,
+  IconDollar,
+  IconFolder,
+  IconPlayCircle,
+  IconZap,
+} from "@spy4x/preact-icons"
 import {
   AppShell,
   type AppShellConnection,
@@ -26,11 +32,13 @@ export const GO_TO_KEYS = {
   projects: "g p",
   runs: "g r",
   spend: "g s",
+  limits: "g l",
 } as const
 
 /**
- * Ringmaster's four pages, in the order the rail and the phone tab bar show them: Now, Projects,
- * Runs and Spend. Four, so the phone bar keeps its last slot for the Account sheet. Labels come from
+ * Ringmaster's five pages, in the order the rail shows them: Now, Projects, Runs, Spend and Limits.
+ * The phone tab bar takes the first four and keeps its last slot for the Account sheet, which
+ * lists Limits (the library's `AppShell` sends every item past four there). Labels come from
  * `t`, the app's translator. `needsYou`, how many things wait for the owner, is Now's badge; `0`
  * draws none.
  */
@@ -60,6 +68,12 @@ export function navItems(t: Translator<string>, needsYou = 0): AppShellItem[] {
       label: t.t("Frame.spend"),
       href: RINGMASTER_PATHS.spend,
       Icon: IconDollar,
+    },
+    {
+      key: "limits",
+      label: t.t("Frame.limits"),
+      href: RINGMASTER_PATHS.limits,
+      Icon: IconAdjustmentsHorizontal,
     },
   ]
 }
@@ -129,14 +143,14 @@ export function shortcutsMenuItems(
  * The signed-in frame: the library's `AppShell`, which draws every piece of chrome the same way in
  * every app, fed with Ringmaster's data. The rail is the only chrome.
  *
- * - The middle of the 72 px rail is Ringmaster's four pages ({@link navItems}), Now with the count
+ * - The middle of the 72 px rail is Ringmaster's five pages ({@link navItems}), Now with the count
  *   of what needs the owner.
  * - The bottom is the connection while it is not live, then the account menu: the person's name and
  *   portrait, which open the profile, then Keyboard shortcuts on a device with a fine pointer, then
  *   Sign out. The theme is chosen on the profile only.
  *
- * On a phone the tab bar holds the four pages, and its last slot is "Account": the avatar, opening
- * a sheet with the account's choices.
+ * On a phone the tab bar holds the first four pages, and its last slot is "Account": the avatar,
+ * opening a sheet with Limits and the account's choices.
  *
  * Seed's notes, tags, groups, notifications and billing keep their pages, reached by address, but
  * the frame links to none of them.

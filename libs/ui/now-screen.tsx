@@ -561,7 +561,7 @@ function Alarm(
       <Notice
         tone="danger"
         title={T.budgetSpent(usd(alarm.todayUsd), usd(alarm.budgetUsd))}
-        action={action(RINGMASTER_PATHS.spend, T.changeBudget)}
+        action={action(RINGMASTER_PATHS.limits, T.changeBudget)}
         data-e2e="now-alarm"
       >
         {T.budgetSpentBody}

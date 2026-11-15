@@ -2266,6 +2266,7 @@ export default {
   "Frame.projects": "Проекты",
   "Frame.runs": "Запуски",
   "Frame.spend": "Расходы",
+  "Frame.limits": "Лимиты",
   "Frame.needsYouCount": {
     "one": "{count} пункт ждёт вас",
     "few": "{count} пункта ждут вас",
@@ -2281,6 +2282,7 @@ export default {
   "Palette.addProject": "Добавить проект",
   "Palette.runs": "Перейти к запускам",
   "Palette.spend": "Перейти к расходам",
+  "Palette.limits": "Перейти к лимитам",
   "Palette.profile": "Перейти в профиль",
   "Palette.shortcuts": "Горячие клавиши",
   "Palette.signOut": "Выйти",

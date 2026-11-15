@@ -43,7 +43,7 @@ export const SPA_ROUTES = {
   "/invite/:token": { open: false },
   "/notifications": { open: false },
   // Ringmaster's pages, for the operator; a person below operator goes home. Projects, Runs,
-  // Spend, one project's page and one run's read the old engine's mirrored data.
+  // Spend, Limits, one project's page and one run's read the old engine's mirrored data.
   "/projects": { open: false },
   // Before `/projects/:name`, which would take "new" for a project's name.
   "/projects/new": { open: false },
@@ -51,6 +51,7 @@ export const SPA_ROUTES = {
   "/runs": { open: false },
   "/runs/:id": { open: false },
   "/spend": { open: false },
+  "/limits": { open: false },
   // The old addresses of Now and of a project's page: each redirects to its new address.
   "/dashboard": { open: false },
   "/dashboard/*": { open: false },

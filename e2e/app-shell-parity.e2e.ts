@@ -104,7 +104,7 @@ async function expectSharedFrame(page: Page): Promise<{ wide: Tops; narrow: Tops
 }
 
 test.describe("one frame for the SPA and the admin", () => {
-  test("both draw a 72 px rail at the window's edge, 48 px cells and a centred page at the same height at 1440 px, and a tab bar at 390 px; the SPA's rail holds Now, Projects, Runs and Spend only", async ({ browser, page, request }) => {
+  test("both draw a 72 px rail at the window's edge, 48 px cells and a centred page at the same height at 1440 px, and a tab bar at 390 px; the SPA's rail holds Now, Projects, Runs, Spend and Limits only", async ({ browser, page, request }) => {
     const email = `e2e-shell-${uuidV7().slice(-8)}@example.com`
     const admin = await browser.newContext({ baseURL: adminBase })
     try {
@@ -124,9 +124,9 @@ test.describe("one frame for the SPA and the admin", () => {
       await signIn(page, email, password)
       await expect(page).toHaveURL("/")
       await expect(page.locator("[data-e2e=rail-shell-column]")).toBeVisible()
-      // Ringmaster's four pages and the account; none of Seed's hidden features, and no switcher.
+      // Ringmaster's five pages and the account; none of Seed's hidden features, and no switcher.
       await expect(page.locator(`[data-e2e="rail-shell-rail"] a[data-e2e="rail-shell-entry"]`))
-        .toHaveText(["Now", "Projects", "Runs", "Spend"])
+        .toHaveText(["Now", "Projects", "Runs", "Spend", "Limits"])
       await expect(page.locator("[data-e2e=group-picker]")).toHaveCount(0)
       for (const hidden of ["/notes", "/tags", "/groups", "/notifications", "/overview"]) {
         await expect(page.locator(`[data-e2e=rail-shell-column] a[href^="${hidden}"]`)).toHaveCount(

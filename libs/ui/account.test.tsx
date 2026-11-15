@@ -348,18 +348,20 @@ describe("AppFrame", () => {
     expect(column()).not.toContain("max-w-3xl")
   })
 
-  it("lists exactly Now, Projects, Runs and Spend in the rail and the phone bar, then Account", async () => {
+  it("lists exactly Now, Projects, Runs, Spend and Limits in the rail, the first four in the phone bar, then Account with Limits", async () => {
     await mount(<AppFrame user={ada} onSignOut={() => {}}>page</AppFrame>)
     const rail = '[data-e2e=rail-shell-rail] a[data-e2e="rail-shell-entry"]'
-    expect(railLabels()).toEqual(["Now", "Projects", "Runs", "Spend"])
+    expect(railLabels()).toEqual(["Now", "Projects", "Runs", "Spend", "Limits"])
     expect([...document.querySelectorAll(rail)].map((link) => link.getAttribute("href")))
-      .toEqual(["/", "/projects", "/runs", "/spend"])
+      .toEqual(["/", "/projects", "/runs", "/spend", "/limits"])
     const tabs = '[data-e2e=rail-shell-tabbar] [data-e2e="rail-shell-entry"]'
     expect([...document.querySelectorAll(tabs)].map((tab) => tab.getAttribute("href")))
       .toEqual(["/", "/projects", "/runs", "/spend"])
     const more = find("[data-e2e=rail-shell-more]")
     expect(more.textContent).toContain("Account")
     expect(find("[data-e2e=rail-shell-dialog] h2").textContent).toBe("Account")
+    const sheet = '[data-e2e=rail-shell-dialog] a[href="/limits"]'
+    expect(document.querySelector(sheet)?.textContent).toContain("Limits")
   })
 
   it("links to none of Seed's hidden features, in the rail, the phone sheet or the account menu", async () => {

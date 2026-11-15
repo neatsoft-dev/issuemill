@@ -169,6 +169,10 @@ test.describe("Spend", () => {
       await press(page, "t")
       await expect(page).toHaveURL(/\/spend$/)
 
+      // All limits, under the budget editor, opens Limits.
+      await page.locator("[data-e2e=spend-limits-link]").click()
+      await expect(page).toHaveURL(/\/limits$/)
+
       // Tall enough that nothing sits under the phone's fixed tab bar (axe-core's target-size).
       for (const scheme of ["light", "dark"] as const) {
         await page.emulateMedia({ colorScheme: scheme })
@@ -184,6 +188,9 @@ test.describe("Spend", () => {
           )
           expect(overflow, `/spend scrolls sideways, ${scheme}, ${width} px`)
             .toBeLessThanOrEqual(0)
+          if (scheme === "light" && width === 390) {
+            await page.screenshot({ path: test.info().outputPath(`spend-390.png`), fullPage: true })
+          }
         }
       }
     } finally {

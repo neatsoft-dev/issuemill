@@ -2329,6 +2329,7 @@ export default {
   "Frame.projects": "المشاريع",
   "Frame.runs": "التشغيلات",
   "Frame.spend": "الإنفاق",
+  "Frame.limits": "الحدود",
   "Frame.needsYouCount": {
     "zero": "لا شيء يحتاج إليك",
     "one": "عنصر واحد يحتاج إليك",
@@ -2346,6 +2347,7 @@ export default {
   "Palette.addProject": "إضافة مشروع",
   "Palette.runs": "انتقل إلى التشغيلات",
   "Palette.spend": "انتقل إلى الإنفاق",
+  "Palette.limits": "انتقل إلى الحدود",
   "Palette.profile": "انتقل إلى الملف الشخصي",
   "Palette.shortcuts": "اختصارات لوحة المفاتيح",
   "Palette.signOut": "تسجيل الخروج",

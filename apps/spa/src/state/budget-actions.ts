@@ -1,11 +1,12 @@
 /**
- * What Spend changes (spy4x/ringmaster#273): the daily budget, set in place with the budget the
- * page showed, then said in a toast with Undo.
+ * How a page changes the daily budget (spy4x/ringmaster#273, #288): set in place with the budget the
+ * page showed, then said in a toast with Undo. Spend and Limits each make their own, with their own
+ * {@link BudgetDependencies}.
  *
  * @module
  */
 import type { BudgetChange } from "@domain/engine"
-import { SPEND_TEXT as T } from "@ui/spend-screen.tsx"
+import { BUDGET_TEXT as T } from "@ui/budget-field.tsx"
 import { usd } from "@ui/engine-overview-text.ts"
 import { apiFetch } from "./api.ts"
 import { engineSpendStore } from "./engine-spend.ts"
@@ -23,6 +24,8 @@ export interface BudgetDependencies {
   /** The budget the API confirmed, for the page's meter and chart to show at once. */
   applied: (budgetUsd: number) => void
   toasts: Toasts
+  /** Moves focus back to the budget's field when Undo is pressed, if the page wants that. */
+  focus?: () => void
 }
 
 export const budgetHttp: BudgetDependencies = {
@@ -35,7 +38,7 @@ export const budgetHttp: BudgetDependencies = {
 }
 
 /**
- * The daily budget of one Spend page, made when the page opens and disposed when it closes, so a
+ * The daily budget of one open page, made when the page opens and disposed when it closes, so a
  * save that lands after the page closed raises no toast.
  *
  * `change` saves `next` over `known`, the budget the page shows, and resolves with the words of a
@@ -81,7 +84,10 @@ export function createBudget(dependencies: BudgetDependencies = budgetHttp) {
       action: {
         label: T.undo,
         dataE2E: `budget-undo`,
-        onAction: () => void undo(known, budgetUsd),
+        onAction: () => {
+          dependencies.focus?.()
+          void undo(known, budgetUsd)
+        },
       },
     })
     return null

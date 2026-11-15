@@ -96,6 +96,11 @@ const PAGES = [
     aliases: [`cost`, `budget`, `money`, `usage`],
   },
   {
+    key: `Palette.limits`,
+    href: RINGMASTER_PATHS.limits,
+    aliases: [`limit`, `lead limit`, `budget`, `concurrency`, `slots`],
+  },
+  {
     key: `Palette.profile`,
     href: SCREEN_PATHS.profile,
     aliases: [`settings`, `account`],

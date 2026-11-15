@@ -45,13 +45,18 @@ afterEach(async () => {
 })
 
 describe("paletteOptions", () => {
-  it("lists the four pages, the profile, Add project, Keyboard shortcuts and Sign out, each with the spec's aliases", () => {
+  it("lists the five pages, the profile, Add project, Keyboard shortcuts and Sign out, each with the spec's aliases", () => {
     expect(paletteOptions(EN, {}).map((option) => [option.label, option.aliases, option.kbd]))
       .toEqual([
         [`Go to Now`, [`Go to Now`, `home`, `live`, `dashboard`], undefined],
         [`Go to projects`, [`Go to projects`, `repos`, `repositories`], undefined],
         [`Go to runs`, [`Go to runs`, `sessions`, `history`], undefined],
         [`Go to spend`, [`Go to spend`, `cost`, `budget`, `money`, `usage`], undefined],
+        [
+          `Go to limits`,
+          [`Go to limits`, `limit`, `lead limit`, `budget`, `concurrency`, `slots`],
+          undefined,
+        ],
         [`Go to profile`, [`Go to profile`, `settings`, `account`], undefined],
         [`Add project`, [`Add project`, `register`, `new project`, `repo`], undefined],
         [`Keyboard shortcuts`, [`Keyboard shortcuts`, `keys`, `hotkeys`, `help`], `?`],
@@ -65,6 +70,7 @@ describe("paletteOptions", () => {
       { kind: `page`, href: RINGMASTER_PATHS.projects },
       { kind: `page`, href: RINGMASTER_PATHS.runs },
       { kind: `page`, href: RINGMASTER_PATHS.spend },
+      { kind: `page`, href: RINGMASTER_PATHS.limits },
       { kind: `page`, href: SCREEN_PATHS.profile },
       { kind: `page`, href: PROJECT_NEW_PATH },
       { kind: `shortcuts` },

@@ -223,7 +223,7 @@ describe(`Now's first line`, () => {
 })
 
 describe(`Now's alarms`, () => {
-  it(`shows the spent budget with Change budget, which opens Spend`, async () => {
+  it(`shows the spent budget with Change budget, which opens Limits`, async () => {
     const calls = await mount({
       overview: overview({ banner: { ...overview().banner, todayUsd: 200, budgetUsd: 200 } }),
     })
@@ -231,9 +231,9 @@ describe(`Now's alarms`, () => {
     expect(alarm.textContent).toContain(`Today's budget is spent: $200 of $200.`)
     expect(alarm.textContent).toContain(NOW_TEXT.budgetSpentBody)
     const link = [...document.querySelectorAll(`a`)].find((a) => a.textContent === `Change budget`)
-    expect(link?.getAttribute(`href`)).toBe(`/spend`)
+    expect(link?.getAttribute(`href`)).toBe(`/limits`)
     await act(() => (link as unknown as HTMLElement).click())
-    expect(calls.navigated).toEqual([`/spend`])
+    expect(calls.navigated).toEqual([`/limits`])
   })
 
   it(`shows a run that failed in the last 24 hours with Open run, and not an older one`, async () => {

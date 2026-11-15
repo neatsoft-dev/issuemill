@@ -14,13 +14,8 @@ import type { EngineSpend } from "@domain/engine"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { createFormatters, type Formatters } from "@spy4x/time/format"
 import { type Period, PeriodUnit } from "@spy4x/time/period"
-import {
-  parseBudget,
-  perHundredText,
-  SPEND_TEXT,
-  SpendScreen,
-  type SpendScreenProps,
-} from "./spend-screen.tsx"
+import { perHundredText, SPEND_TEXT, SpendScreen, type SpendScreenProps } from "./spend-screen.tsx"
+import { BUDGET_TEXT, parseBudget } from "./budget-field.tsx"
 
 const NOW = `2026-11-12T05:00:00.000Z`
 const NOVEMBER: Period = { from: `2026-11-01`, to: `2026-11-30`, unit: PeriodUnit.Month }
@@ -149,6 +144,23 @@ describe(`Spend's figures`, () => {
     expect(text(`spend-figures`)).toContain(`Spent today`)
     expect(text(`spend-figures`)).toContain(`$42 of $200`)
     expect(text(`spend-figures`)).not.toContain(`%`)
+  })
+
+  it(`links All limits under the budget editor to Limits, in a finger-sized target`, async () => {
+    const navigated: string[] = []
+    await mount({ navigate: (href) => navigated.push(href) })
+    const link = one(`spend-limits-link`) as HTMLAnchorElement | null
+    const budget = one(`spend-budget`)
+    expect(link?.closest(`[data-e2e="spend-figures"]`)).not.toBeNull()
+    // Under the editor: the budget comes first in the page's order.
+    expect(budget!.compareDocumentPosition(link!) & 4).toBe(4) // DOCUMENT_POSITION_FOLLOWING
+    expect(link?.textContent).toBe(`All limits`)
+    expect(link?.getAttribute(`href`)).toBe(`/limits`)
+    expect(link?.className.split(` `)).toEqual(
+      expect.arrayContaining([`min-h-11`, `sm:min-h-9`, `inline-flex`, `items-center`, `text-sm`]),
+    )
+    await act(() => (link as unknown as HTMLElement).click())
+    expect(navigated).toEqual([`/limits`])
   })
 
   it(`gives merged per $100 over 7 days as "3.2" with "8 issues for $250", and a dash for $0`, async () => {
@@ -411,6 +423,6 @@ describe(`Spend's daily budget`, () => {
     await mount({ online: false })
     expect(document.querySelector(BUDGET)).toBeNull()
     expect(text(`spend-budget`)).toContain(`$200`)
-    expect(text(`spend-budget-offline`)).toBe(SPEND_TEXT.budgetOffline)
+    expect(text(`spend-budget-offline`)).toBe(BUDGET_TEXT.budgetOffline)
   })
 })
