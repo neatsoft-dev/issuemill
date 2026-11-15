@@ -29,10 +29,15 @@ The wording matches the old engine's run page.
    the parts of the run's final answer: what happened, what needs you, its pull requests, a
    handoff, what it waits on, a planning run's queue order and proposed relations, the issue's
    relations on GitHub, an alert, good news, what it noticed outside the issue, and its lessons.
-2. **Facts**: status, issue, project, model, start, duration, cost, turns, review rounds, CI wait,
-   and the run it picks up from.
+2. **Facts**: status, issue with its full title, project, model, start, duration, cost, turns,
+   review rounds, CI wait, and the run it picks up from.
 3. **Progress notes**: the run's notes and the old engine's own events, oldest first. The prompt
    (`start`) and every tool call (`tool`) are left out.
+
+The header names the run "#12 Its title", on one line on a phone and wrapping from `sm` up, so
+Facts carries the full title a phone cuts. It reads "Run" while the page loads and when the read
+fails; after a successful Try again, focus moves to it. The SPA's rail marks Runs, the admin's
+Engine.
 
 The old page's stop control is not here yet. The data has what it needs: `stop` is the stop asked
 of a run of the new engine (`askedAt`, the graceful stop's `deadline`, or `now: true`), `null` when

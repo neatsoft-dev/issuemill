@@ -420,6 +420,11 @@ describe("AppFrame", () => {
     await rerender(at("/runs/abc"))
     expect(marked("page")).toEqual([])
     expect(marked("true")).toEqual(["/runs"])
+    // The phone's tab bar marks the same entry.
+    expect(
+      [...document.querySelectorAll(`[data-e2e=rail-shell-tabbar] [aria-current="true"]`)]
+        .map((link) => link.getAttribute("href")),
+    ).toEqual(["/runs"])
     await rerender(at("/projects/financy"))
     expect(marked("true")).toEqual(["/projects"])
     // A hidden page of Seed's marks nothing, Now included.

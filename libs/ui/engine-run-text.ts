@@ -99,6 +99,7 @@ export const RUN_TEXT = {
   missing: (id: string) =>
     `No run has the id "${id}". It may be mistyped, or removed from the run database when old runs were cleared.`,
   backTo: (title: string) => `Back to ${title}`,
+  heading: `Run`,
   report: `Report`,
   facts: `Facts`,
   now: `Now:`,

@@ -9,7 +9,8 @@ import { signUpWithCode } from "./fixtures/sign-up.ts"
  * One run's page (`/runs/:id`, docs/engine-run-page.md): Now's row opens it without a
  * page load, it passes axe-core and fits a phone and a desktop, and the run's activity line
  * changes without a reload when the mirror rewrites the row, carried by the database notification
- * and the socket's hint. The keyboard takes the person back to Now.
+ * and the socket's hint. The rail marks Runs, a long title keeps one line on a phone, a retry puts
+ * focus on the title, and the keyboard takes the person back to Now.
  */
 
 const appBase = "http://app.localhost"
@@ -40,6 +41,16 @@ async function violationsInMain(page: Page): Promise<string[]> {
 const overflow = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
 
+/** An issue title too long for one line at any width the test uses. */
+const title =
+  "Keep the run page readable on a phone when the issue has a very long title that goes on and on past any line"
+
+/** How many lines the run page's title takes. */
+const lines = (page: Page) =>
+  page.locator("[data-e2e=engine-run-title] span").evaluate((span) =>
+    Math.round(span.getBoundingClientRect().height / parseFloat(getComputedStyle(span).lineHeight))
+  )
+
 /** Whether the page is still the document the test marked: no reload happened since. */
 const stayedOpen = (page: Page) =>
   page.evaluate(() => (window as { stayedOpen?: boolean }).stayedOpen === true)
@@ -61,8 +72,10 @@ test.describe("a run's page", () => {
         data: { login: email, role: OPERATOR },
       })
       expect(promoted.ok(), await promoted.text()).toBe(true)
+      // An issue number of its own (at most seven digits), so no other spec renames its queue item.
+      const issue = `spy4x/seed#${1_000_000 + Number.parseInt(uuidV7().slice(-6), 16) % 9_000_000}`
       const added = await request.post(`${appBase}/api/test/engine-run`, {
-        data: { name: `e2e-${uuidV7().slice(-8)}`, activity: "Claiming the issue." },
+        data: { name: `e2e-${uuidV7().slice(-8)}`, activity: "Claiming the issue.", issue, title },
       })
       expect(added.ok(), await added.text()).toBe(true)
       const { id } = await added.json() as { id: string }
@@ -77,7 +90,8 @@ test.describe("a run's page", () => {
       await expect(page).toHaveURL(`/runs/${id}`)
       const activity = page.locator("[data-e2e=engine-run-activity]")
       await expect(activity).toHaveText("Now: Claiming the issue.")
-      await expect(page.locator("[data-e2e=engine-run-title]")).toContainText("Lead run")
+      const heading = page.locator("[data-e2e=engine-run-title]")
+      await expect(heading).toContainText(title)
       expect(await stayedOpen(page)).toBe(true)
 
       // Tall enough that nothing sits under the phone's fixed tab bar (axe-core's target-size).
@@ -87,7 +101,32 @@ test.describe("a run's page", () => {
         expect(await violationsInMain(page), `/runs/:id at ${width} px`).toEqual([])
         expect(await overflow(page), `/runs/:id scrolls sideways at ${width} px`)
           .toBeLessThanOrEqual(0)
+        // The page sits in the Runs section: the rail, or the phone's tab bar, marks Runs.
+        const nav = width === 390 ? "rail-shell-tabbar" : "rail-shell-rail"
+        await expect(page.locator(`[data-e2e=${nav}] a[href="/runs"]`))
+          .toHaveAttribute("aria-current", "true")
+        // On a phone the long title keeps one line; from `sm` up it wraps.
+        const titleLines = await lines(page)
+        if (width === 390) expect(titleLines, `title lines at 390 px`).toBe(1)
+        else expect(titleLines, `title lines at 1440 px`).toBeGreaterThan(1)
       }
+      await page.setViewportSize({ width: 390, height: 2400 })
+      await expect(page.locator("[data-e2e=engine-run-issue]")).toContainText(title)
+
+      // A failed read shows "Run" and Try again; once a retry brings the run, focus is on its title.
+      // Every read fails until the socket is up, so a read the page starts on its own fails too and
+      // only Try again can bring the run.
+      const read = `**/api/engine/runs/${id}`
+      await page.route(read, (route) => route.abort())
+      await page.goto(`/runs/${id}`)
+      await expect(page.locator("[data-e2e=engine-run-error]")).toBeVisible()
+      await expect(heading).toHaveText("Run")
+      await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
+      await page.unroute(read)
+      await page.getByRole("button", { name: "Try again" }).focus()
+      await page.keyboard.press("Enter")
+      await expect(heading).toContainText(title)
+      await expect(heading).toBeFocused()
 
       // The mirror rewrites the row and hints: the line follows without a reload.
       await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")

@@ -103,6 +103,25 @@ describe(`EngineRunScreen`, () => {
     )
   })
 
+  it(`heads the page "Run" while it loads and on error, and "Run not found" when missing`, () => {
+    const heading = (props: Partial<EngineRunScreenProps>) =>
+      text(html(props).match(/<h1[^]*?<\/h1>/)?.[0] ?? ``).trim()
+    expect(heading({})).toBe(`Run`)
+    expect(heading({ error: `HTTP 500` })).toBe(`Run`)
+    expect(heading({ missing: `x` })).toBe(`Run not found`)
+    expect(heading({ run: page() })).toBe(`#2 Fix the sync`)
+  })
+
+  it(`keeps the title on one line below sm, wrapping from sm up, with the full title in Facts`, () => {
+    const long = `A very long issue title that a phone could never fit on a single line`
+    const markup = html({ run: page({ title: long }) })
+    const title = markup.match(/<h1[^]*?<\/h1>/)?.[0] ?? ``
+    expect(title).toMatch(/class="[^"]*\btruncate\b[^"]*\bsm:whitespace-normal\b/)
+    expect(title).toContain(`dir="auto"`)
+    const issue = markup.match(/data-e2e="engine-run-issue"[^]*?<\/span>\s*<\/span>/)?.[0] ?? ``
+    expect(text(issue)).toContain(`#2 ${long}`)
+  })
+
   it(`titles a run by its issue and title, and a run with no issue by its kind and start`, () => {
     expect(text(html({ run: page() }))).toContain(`#2 Fix the sync`)
     const lead = text(html({ run: page({ issue: null, title: null }) }))
@@ -320,6 +339,42 @@ describe(`EngineRunScreen in a browser`, () => {
     expect(document.activeElement).toBe(button)
     await act(() => button.click())
     expect(retries).toBe(1)
+    await act(() => render(null, root))
+  })
+
+  /** Draws the screen again in `root` with new props, as the app does when its store changes. */
+  const rerender = (root: Element, props: Partial<EngineRunScreenProps>) =>
+    act(() =>
+      render(
+        <FormatContext.Provider value={formats}>
+          <EngineRunScreen {...PROPS} {...props} />
+        </FormatContext.Provider>,
+        root,
+      )
+    )
+
+  it(`moves focus to the run's title once Try again brings the run`, async () => {
+    const root = await mount({ error: `HTTP 500` })
+    const button = [...root.querySelectorAll(`button`)].find((b) => b.textContent === `Try again`)
+    if (!button) throw new Error(`no Try again button`)
+    button.focus()
+    await act(() => button.click())
+    await rerender(root, {})
+    await rerender(root, { run: page() })
+    const title = root.querySelector(`[data-e2e="engine-run-title"]`)
+    expect(title?.tagName).toBe(`H1`)
+    // Compared as a boolean: a failing diff of two happy-dom elements runs out of memory.
+    expect(document.activeElement === title).toBe(true)
+    await act(() => render(null, root))
+  })
+
+  it(`leaves focus alone when the run arrives on first load`, async () => {
+    const root = await mount({})
+    await rerender(root, { run: page() })
+    expect(document.activeElement?.tagName).toBe(`BODY`)
+    expect(root.querySelector(`[data-e2e="engine-run-title"]`)?.hasAttribute(`tabindex`)).toBe(
+      false,
+    )
     await act(() => render(null, root))
   })
 

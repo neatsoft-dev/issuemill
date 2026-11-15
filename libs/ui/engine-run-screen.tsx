@@ -6,6 +6,7 @@
  * @module
  */
 import type { ComponentChildren, JSX } from "preact"
+import { useEffect, useRef } from "preact/hooks"
 import { Button } from "@spy4x/preact-ui/button"
 import { ErrorState } from "@spy4x/preact-ui/error-state"
 import { FactList } from "@spy4x/preact-ui/fact-list"
@@ -75,48 +76,70 @@ export function EngineRunScreen(
   }: EngineRunScreenProps,
 ): JSX.Element {
   const when = useWhen()
+  const root = useRef<HTMLDivElement>(null)
+  const retried = useRef(false)
+  // Once a retry brings the run, focus goes to its title: the Try again button is gone.
+  useEffect(() => {
+    if (!run || !retried.current) return
+    retried.current = false
+    const title = root.current?.querySelector<HTMLElement>(`h1`)
+    if (!title) return
+    title.tabIndex = -1
+    title.focus()
+  }, [run !== null])
   const back = { href: overviewHref, label: RUN_TEXT.backTo(overviewTitle) }
   const header = (title: string, subtitle?: string) => (
     <PageHeader
       title={title}
-      // PageHeader truncates its title to one line; a run's title wraps instead.
-      heading={<span dir="auto" class="block wrap-anywhere">{title}</span>}
+      // One line on a phone (the Facts card shows the issue's full title); it wraps from `sm` up.
+      heading={
+        <span dir="auto" class="block truncate sm:whitespace-normal sm:wrap-anywhere">
+          {title}
+        </span>
+      }
       subtitle={subtitle}
       back={back}
       navigate={navigate}
       titleDataE2E="engine-run-title"
     />
   )
-  if (run) {
-    return (
-      <Stack gap="lg">
-        {header(runHeading(run, when(run.startedAt)), projectLabel(run.project))}
-        <RunBody run={run} runHref={runHref} navigate={navigate} />
-      </Stack>
-    )
-  }
+  // One wrapper in every state: the focus after a retry looks for the title inside it.
   return (
-    <Stack gap="lg">
-      {header(missing === null ? RUN_TEXT.report : RUN_TEXT.missingTitle)}
-      {missing !== null
-        ? (
-          <p class="wrap-anywhere text-muted" data-e2e="engine-run-missing">
-            {RUN_TEXT.missing(missing)}
-          </p>
-        )
-        : error
-        ? (
-          <div class="flex flex-col items-start gap-3">
-            <ErrorState message={`${RUN_TEXT.error} ${error}`} dataE2E="engine-run-error" />
-            <Button variant="secondary" onClick={onRetry}>{RUN_TEXT.retry}</Button>
-          </div>
-        )
-        : (
-          <div role="status" aria-label={RUN_TEXT.loading} data-e2e="engine-run-loading">
-            <LoadingSkeleton rows={8} />
-          </div>
-        )}
-    </Stack>
+    <div ref={root}>
+      <Stack gap="lg">
+        {run
+          ? header(runHeading(run, when(run.startedAt)), projectLabel(run.project))
+          : header(missing === null ? RUN_TEXT.heading : RUN_TEXT.missingTitle)}
+        {run
+          ? <RunBody run={run} runHref={runHref} navigate={navigate} />
+          : missing !== null
+          ? (
+            <p class="wrap-anywhere text-muted" data-e2e="engine-run-missing">
+              {RUN_TEXT.missing(missing)}
+            </p>
+          )
+          : error
+          ? (
+            <div class="flex flex-col items-start gap-3">
+              <ErrorState message={`${RUN_TEXT.error} ${error}`} dataE2E="engine-run-error" />
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  retried.current = true
+                  onRetry()
+                }}
+              >
+                {RUN_TEXT.retry}
+              </Button>
+            </div>
+          )
+          : (
+            <div role="status" aria-label={RUN_TEXT.loading} data-e2e="engine-run-loading">
+              <LoadingSkeleton rows={8} />
+            </div>
+          )}
+      </Stack>
+    </div>
   )
 }
 
@@ -440,7 +463,19 @@ function facts(
   const end = Date.parse(run.endedAt ?? run.now)
   return [
     { label: RUN_TEXT.status, value: <EngineStatus label={runStatus(run.status)} /> },
-    { label: RUN_TEXT.issue, value: orMissing(run.issue, (issue) => <IssueLink issue={issue} />) },
+    {
+      label: RUN_TEXT.issue,
+      value: orMissing(
+        run.issue,
+        (issue) => (
+          <span class="wrap-anywhere" data-e2e="engine-run-issue">
+            <IssueLink issue={issue} />
+            {run.title ? ` ` : null}
+            {run.title ? <AgentText as="span" text={run.title} /> : null}
+          </span>
+        ),
+      ),
+    },
     { label: RUN_TEXT.project, value: projectLabel(run.project) },
     {
       label: RUN_TEXT.model,
