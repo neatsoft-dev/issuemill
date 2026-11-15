@@ -13,7 +13,7 @@ import { bearerTokenFromHeaders } from "@spy4x/server/http/bearer-auth"
 import { canOpenAdmin, type UserRole } from "@domain/identity"
 import type { LiveApiToken } from "@server/api-tokens/api-tokens.ts"
 import { callTool, type EngineReader, ToolInputError, TOOLS } from "@server/engine-mirror/tools.ts"
-import type { TokenApiContext } from "./token-api.ts"
+import { refuseWithoutToken, type TokenApiContext } from "./token-api.ts"
 import { errorResponse } from "../services/error-response.ts"
 
 export interface McpRouteDependencies {
@@ -23,9 +23,9 @@ export interface McpRouteDependencies {
   roleOf(userId: number): Promise<UserRole | null>
   /** Audits that a live token was refused for its scope, within the audit budget. Never throws. */
   auditRefusal(c: Context, tokenId: string, reason: "scope"): Promise<void>
-  /** Spent per client address before the token is checked, as the token API's. */
+  /** Spent per client address only by a request without a live token, as the token API's. */
   limitByIp: MiddlewareHandler<TokenApiContext>
-  /** Spent per token once it is accepted. */
+  /** Spent per token once it is accepted, before its scope is checked. */
   limitByToken: MiddlewareHandler<TokenApiContext>
   /** What the tools read: the engine mirror's tables. */
   reader: EngineReader
@@ -43,28 +43,37 @@ export const MCP_SERVER_INFO = { name: `ringmaster`, version: `1.0.0` }
  * personal API token whose owner is an operator (`canOpenAdmin`, as the operator area decides);
  * a session cookie is ignored. In order:
  *
- * 1. The client address spends its refusal budget (`limitByIp`), before the token is read.
- * 2. A missing, malformed, revoked or expired token, or one whose owner is gone, gets 401
- *    `TOKEN_INVALID` with `WWW-Authenticate: Bearer`; revoked and expired ones are audited.
+ * 1. The token is read. A missing, malformed, revoked or expired one, or one whose owner is gone,
+ *    spends the client address's refusal budget (`limitByIp`) and gets 401 `TOKEN_INVALID` with
+ *    `WWW-Authenticate: Bearer`, or 429 once that budget is spent; revoked and expired ones are
+ *    audited. A live token never spends or meets the address's budget.
+ * 2. The live token spends its own budget (`limitByToken`), so its refusals below are bounded too.
  * 3. A live token of an account below operator gets 403 `TOKEN_SCOPE`, audited as `scope`.
- * 4. The token spends its own budget (`limitByToken`), then the MCP transport answers.
+ * 4. The MCP transport answers.
  *
  * A token is made for one group, but the engine's data belongs to no group: any operator's token
  * reads all of it, whatever its group and its read or write access. Every tool only reads.
  */
 export function createMcpRoute(dependencies: McpRouteDependencies): Hono<TokenApiContext> {
   return new Hono<TokenApiContext>()
-    .use(dependencies.limitByIp)
     .use(async (c, next) => {
       const token = await dependencies.authenticate(c, bearerTokenFromHeaders(c.req.raw.headers))
       if (!token) {
-        c.header(`WWW-Authenticate`, `Bearer realm="mcp"`)
-        return errorResponse(c, `unauthorized`, {
-          message: `The API token is missing, revoked or expired`,
-          reason: `TOKEN_INVALID`,
-          status: 401,
+        return await refuseWithoutToken(c, dependencies.limitByIp, () => {
+          c.header(`WWW-Authenticate`, `Bearer realm="mcp"`)
+          return errorResponse(c, `unauthorized`, {
+            message: `The API token is missing, revoked or expired`,
+            reason: `TOKEN_INVALID`,
+            status: 401,
+          })
         })
       }
+      c.set(`apiToken`, token)
+      return await next()
+    })
+    .use(dependencies.limitByToken)
+    .use(async (c, next) => {
+      const token = c.get(`apiToken`)
       if (!canOpenAdmin(await dependencies.roleOf(token.userId))) {
         await dependencies.auditRefusal(c, token.id, `scope`)
         c.header(`WWW-Authenticate`, `Bearer realm="mcp", error="insufficient_scope"`)
@@ -74,10 +83,8 @@ export function createMcpRoute(dependencies: McpRouteDependencies): Hono<TokenAp
           status: 403,
         })
       }
-      c.set(`apiToken`, token)
       return await next()
     })
-    .use(dependencies.limitByToken)
     .all(`/`, async (c) => {
       // Stateless: a server and a transport per request, which the SDK requires in this mode.
       const server = mcpServer(dependencies.reader)

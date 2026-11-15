@@ -98,7 +98,7 @@ Every request needs `Authorization: Bearer <token>`; a session cookie is ignored
 | -------------------------------------------------------------------- | --------------------------------------------------- |
 | No token, a malformed, revoked or expired one, or a blocked account  | 401 `TOKEN_INVALID`, `WWW-Authenticate: Bearer`     |
 | A live token of an account below operator                            | 403 `TOKEN_SCOPE`                                   |
-| Too many refused requests from one address, or calls with one token  | 429, as the [token API](token-api.md)'s limits      |
+| Too many requests without a live token from one address, or calls with one token | 429, as the [token API](token-api.md)'s limits      |
 | Unknown tool, or arguments a tool refuses                            | JSON-RPC error `-32602` with the reason             |
 | A body over 64 KiB                                                   | 413                                                 |
 

@@ -188,13 +188,31 @@ describe("MCP route", () => {
       expect(calls).toEqual([])
     })
 
-    it("spends the address's budget before the token is looked up", async () => {
-      const { app, looked } = buildApp(2)
+    it("answers 429 with Retry-After once bad tokens spend the address's budget", async () => {
+      const { app } = buildApp(2)
       for (let i = 0; i < 2; i++) {
         expect((await rpc(app, "tools/list", undefined, "Bearer tpl_guess")).status).toBe(401)
       }
+      const limited = await rpc(app, "tools/list", undefined, "Bearer tpl_guess")
+      expect(limited.status).toBe(429)
+      expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0)
+    })
+
+    it("serves an operator's token from an address whose budget bad tokens spent", async () => {
+      const { app } = buildApp(2)
+      for (let i = 0; i < 3; i++) await rpc(app, "tools/list", undefined, "Bearer tpl_guess")
       expect((await rpc(app, "tools/list", undefined, "Bearer tpl_guess")).status).toBe(429)
-      expect(looked).toHaveLength(2)
+      expect((await rpc(app, "tools/list")).status).toBe(200)
+    })
+
+    it("bounds a non-operator token's 403s by its own budget, not the address's", async () => {
+      const { app, refusals } = buildApp(2)
+      const asViewer = () => rpc(app, "tools/list", undefined, `Bearer ${VIEWER}`)
+      expect((await asViewer()).status).toBe(403)
+      expect((await asViewer()).status).toBe(403)
+      expect((await asViewer()).status).toBe(429)
+      expect(refusals).toEqual(["token-viewer scope", "token-viewer scope"])
+      expect((await rpc(app, "tools/list", undefined, "Bearer tpl_guess")).status).toBe(401)
     })
   })
 

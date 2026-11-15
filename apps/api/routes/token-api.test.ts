@@ -313,8 +313,8 @@ describe("token API", () => {
     expect((await list(WRITER_TWO)).status).toBe(200)
   })
 
-  it("stops an address that keeps presenting bad tokens before it reaches the lookup", async () => {
-    const { app, looked } = buildApp(2)
+  it("answers 429 with Retry-After once an address's bad tokens spend its budget", async () => {
+    const { app } = buildApp(2)
     const guess = () =>
       app.request(`${API}/groups/${groupId}/notes`, {
         headers: headers("tpl_guess0000000000000000"),
@@ -322,7 +322,27 @@ describe("token API", () => {
 
     expect((await guess()).status).toBe(401)
     expect((await guess()).status).toBe(401)
-    expect((await guess()).status).toBe(429)
-    expect(looked.length).toBe(2)
+    const limited = await guess()
+    expect(limited.status).toBe(429)
+    expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0)
+  })
+
+  it("serves a live token from an address whose budget bad tokens spent", async () => {
+    const { app } = buildApp(2)
+    const list = (token: string) =>
+      app.request(`${API}/groups/${groupId}/notes`, { headers: headers(token) })
+
+    for (let i = 0; i < 2; i++) expect((await list("tpl_guess0000000000000000")).status).toBe(401)
+    expect((await list("tpl_guess0000000000000000")).status).toBe(429)
+    expect((await list(READER)).status).toBe(200)
+  })
+
+  it("bounds a live token's refused requests by its own budget, not the address's", async () => {
+    const { app } = buildApp(2)
+
+    expect((await createNote(app, READER)).status).toBe(403)
+    expect((await createNote(app, READER)).status).toBe(403)
+    expect((await createNote(app, READER)).status).toBe(429)
+    expect((await createNote(app, "tpl_guess0000000000000000")).status).toBe(401)
   })
 })
