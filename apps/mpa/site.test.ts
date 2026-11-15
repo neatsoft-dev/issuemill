@@ -636,6 +636,12 @@ describe("the public website", () => {
     expect(hrefOf(linkNamed(footer, "Terms"))).toBe("/terms")
   })
 
+  it("keeps the footer free of links to the repository, which is private", async () => {
+    const footer = element((await page("/")).html, "footer")!
+
+    expect(footer).not.toContain(REPOSITORY_URL)
+  })
+
   it("shows the API reference from docs/token-api.md, with its sections", async () => {
     const { status, html } = await page("/docs/api")
 

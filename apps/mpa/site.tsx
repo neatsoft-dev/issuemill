@@ -207,7 +207,7 @@ export interface SiteFrameProps {
  * The frame of every page of the public website: its head tags, a link that skips to the content,
  * the header with features, the docs, the blog (once a post is live), pricing, the language
  * menu, the source and the way to sign in, the content as full-width bands, and the footer with the
- * source, the language links and, while the API takes subscriptions, the newsletter form. Every
+ * docs, the language links and, while the API takes subscriptions, the newsletter form. Every
  * link and form works with JavaScript turned off, and every link to another page of the site keeps
  * the page's language.
  */
@@ -372,7 +372,7 @@ function siteFormat(language: Language): Formatters {
 const SITE_FORMATS = new Map<Language, Formatters>()
 
 /**
- * The footer's link columns: the blog once a post is live, the way in, the source, Anton's offer to
+ * The footer's link columns: the blog once a post is live, the docs, the way in, Anton's offer to
  * set the workflow up for a team, and, once the operator has added any, the contact links.
  */
 function footerGroups(
@@ -393,16 +393,9 @@ function footerGroups(
         ...(blog ? [{ label: t.t(`SiteNav.blog`), href: href(BLOG_PATH) }] : []),
         { label: t.t(`SiteNav.pricing`), href: href(`/pricing`) },
         { label: t.t(`SiteFooter.changelog`), href: href(CHANGELOG_PATH) },
-        { label: t.t(`SiteFrame.signIn`), href: spa.signIn },
-      ],
-    },
-    {
-      title: t.t(`SiteFooter.openSource`),
-      links: [
-        { label: t.t(`SiteFooter.source`), href: REPOSITORY_URL, external: true },
-        { label: t.t(`SiteFooter.issue`), href: `${REPOSITORY_URL}/issues`, external: true },
         { label: t.t(`SiteFooter.docs`), href: href(DOCS_PATH) },
         { label: t.t(`SiteFooter.apiDocs`), href: href(API_DOCS_PATH) },
+        { label: t.t(`SiteFrame.signIn`), href: spa.signIn },
       ],
     },
     {

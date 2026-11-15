@@ -567,7 +567,7 @@ async function play(
   await video(page, `__video.bare(false)`)
   await card({
     title: "Seed's admin panel, built for support work",
-    sub: "Part of Seed. Free and MIT-licensed.",
+    sub: "Part of Ringmaster, built on Seed.",
   })
   await shot(null, () => pause(page, 3000))
   await card(null)
@@ -755,7 +755,7 @@ async function play(
   })
 
   // 10. End card.
-  await card({ title: "Free and MIT-licensed. The code is on GitHub." })
+  await card({ title: "Ringmaster: every agent run, live, in one place." })
   await shot(null, () => pause(page, 3000))
 
   return { still: poster, opening }
