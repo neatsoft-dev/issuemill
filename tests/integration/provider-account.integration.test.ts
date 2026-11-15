@@ -18,6 +18,10 @@ import { enabledOAuthProviders } from "../../apps/api/services/oauth-providers.t
 import { createTotpFailures } from "../../apps/api/services/totp-failures.ts"
 import { createEmailCodeFailures } from "../../apps/api/services/email-code-failures.ts"
 import { createPasswordFailures } from "../../apps/api/services/password-failures.ts"
+import {
+  createPasswordFingerprint,
+  createSignInDevice,
+} from "../../apps/api/services/sign-in-device.ts"
 import { createOAuthRoute, METHOD_IS_LAST } from "../../apps/api/routes/auth-oauth.ts"
 import { PROVIDER_PROOF_REQUIRED } from "../../apps/api/routes/auth-answers.ts"
 import { EMAIL_ALREADY_CARRIED } from "../../apps/api/routes/auth-email-change.ts"
@@ -178,6 +182,11 @@ function buildApp(sql: postgres.Sql, people: Record<string, ProviderPerson>) {
       }),
       totpFailures: createTotpFailures({ sql }),
       passwordFailures: createPasswordFailures({ sql }),
+      signInDevice: createSignInDevice({
+        cookieSecret: COOKIE_SECRET,
+        secureCookie: false,
+        passwordFingerprint: createPasswordFingerprint(sql),
+      }),
       emailCodeFailures: createEmailCodeFailures({ sql }),
       requestEmailCode: (userId, email) =>
         sendEmailCode(

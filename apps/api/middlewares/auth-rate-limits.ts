@@ -144,11 +144,26 @@ export const EMAIL_CHANGE_MAILS_PER_ADDRESS = 3
 /** The window of {@link EMAIL_CHANGE_MAILS_PER_ADDRESS}: one hour. */
 export const EMAIL_CHANGE_ADDRESS_WINDOW_MS = 60 * 60_000
 
+/**
+ * Password sign-ins one device may try per {@link DEVICE_SIGN_IN_WINDOW_MS}: a browser whose device
+ * cookie (`services/sign-in-device.ts`) names the login it signs in to and that login's current
+ * password. It spends this budget instead of the strict one per address, so strangers cannot run it
+ * out; its wrong passwords count on a lock of the device's own.
+ */
+export const DEVICE_SIGN_IN_ATTEMPTS = 10
+
+/** The window of {@link DEVICE_SIGN_IN_ATTEMPTS}: 15 minutes. */
+export const DEVICE_SIGN_IN_WINDOW_MS = 15 * 60_000
+
+/** The store prefix of {@link DEVICE_SIGN_IN_ATTEMPTS}. */
+export const DEVICE_SIGN_IN_STORE = `ratelimit-device`
+
 /** The rate limits the auth routes mount. Each one answers 429 with `Retry-After` when spent. */
 export interface AuthRateLimits {
   /**
    * Strict limit per client IP, for sign-in, sign-up, asking for a reset code and using one, where
-   * no user is known yet. A sign-in with Google or GitHub spends one attempt when the provider
+   * no user is known yet. A password sign-in runs it from its handler, and only when the request
+   * has no device cookie for its login (`deviceSignIn`). A sign-in with Google or GitHub spends one attempt when the provider
    * sends the browser back, and a second one when the person then confirms a new account;
    * leaving for the provider spends the normal limit.
    */
@@ -170,6 +185,13 @@ export interface AuthRateLimits {
    * stands between a script and a database full of empty accounts.
    */
   guestStart(c: Context<APIContext>): Promise<RateLimitDecision>
+  /**
+   * Spends one of the device's {@link DEVICE_SIGN_IN_ATTEMPTS} password sign-ins and says whether
+   * it was allowed. `password/check` calls it instead of `strictByIp` once the request's device
+   * cookie names its login. Refuses the same way as `emailCodeByAddress` when the store fails: this
+   * budget stands between a stolen cookie and the password.
+   */
+  deviceSignIn(deviceId: string): Promise<RateLimitDecision>
   /** Normal limit per signed-in user, else per client IP, for every other auth route. */
   normal: MiddlewareHandler<APIContext>
   /**
@@ -223,7 +245,7 @@ export interface AuthRateLimitSettings {
    * Builds the store one limiter keeps its budgets in. `name` is that limiter's own key prefix:
    * `ratelimit-strict`, `ratelimit-otp`, `ratelimit-reset`, `ratelimit-email-code`,
    * `ratelimit-sign-up-code`, `ratelimit-email-change`, `ratelimit-email-change-address`,
-   * `ratelimit-guest` or `ratelimit-normal`. Production passes `createRedisRateLimitStore` over Valkey; tests pass an
+   * `ratelimit-guest`, `ratelimit-device` or `ratelimit-normal`. Production passes `createRedisRateLimitStore` over Valkey; tests pass an
    * in-process store.
    */
   store: (name: string) => RateLimitStore
@@ -256,7 +278,11 @@ export interface AuthRateLimitSettings {
  * and the slot stays spent; that error is reported through `settings.onStoreError` too.
  *
  * Shared budgets, on purpose: sign-in, sign-up and both halves of a password reset from one IP
- * spend one strict budget, since each guesses or probes an account. Asking for a reset code also
+ * spend one strict budget, since each guesses or probes an account. The one exception is a
+ * password sign-in from a browser whose device cookie names the login: it spends that device's
+ * budget (`deviceSignIn`) instead, and that device's lock in place of the lock per name, so a
+ * stranger who shares the
+ * owner's address, or knows the owner's name, cannot keep the owner out. Asking for a reset code also
  * spends the address's own budget (`resetByAddress`), so many IPs together still cannot flood one
  * inbox. `/totp/check` and `/totp/connect/finish` spend one user's one-time-code
  * budget, so switching routes buys no extra guesses. The e-mail address routes (asking for a code,
@@ -288,7 +314,8 @@ export interface AuthRateLimitSettings {
  * the compose stack. Two setups still break this. Behind Cloudflare's proxy, Traefik sets
  * `X-Real-IP` to a Cloudflare address, so users share budgets per Cloudflare edge instead of per
  * client. Behind Pangolin and its newt tunnel, as on the homelab, no hop carries the client's
- * address, so every visitor shares one budget (spy4x/ringmaster-next#77).
+ * address, so every visitor shares one budget; the device cookie keeps the owner's own browser out
+ * of it (spy4x/ringmaster-next#77).
  */
 export function createAuthRateLimits(settings: AuthRateLimitSettings): AuthRateLimits {
   const { windowMs, clock, store } = settings
@@ -351,6 +378,12 @@ export function createAuthRateLimits(settings: AuthRateLimitSettings): AuthRateL
     limit: EMAIL_CHANGE_MAILS_PER_ADDRESS,
     clock,
   })
+  // Keyed by the device id of a verified cookie: only a browser that proved the password has one.
+  const device = createStoreLimiter(store(DEVICE_SIGN_IN_STORE), {
+    windowMs: DEVICE_SIGN_IN_WINDOW_MS,
+    limit: DEVICE_SIGN_IN_ATTEMPTS,
+    clock,
+  })
   // An hour long, so a script cannot fill the database with empty accounts.
   const guest = createStoreLimiter(store("ratelimit-guest"), {
     windowMs: 60 * 60_000,
@@ -404,6 +437,7 @@ export function createAuthRateLimits(settings: AuthRateLimitSettings): AuthRateL
       if (!own.allowed) return own
       return await codeByAddress.check(keys.address)
     },
+    deviceSignIn: async (deviceId) => await device.check(`auth-device:${deviceId}`),
     guestStart: async (c) => await guest.check(`auth-guest:${signUpClient(c)}`),
     emailChangeByUser: async (userId) => await emailChange.check(`auth-email-change:${userId}`),
     emailChangeByAddress: async (email) =>

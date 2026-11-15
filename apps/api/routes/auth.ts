@@ -5,7 +5,7 @@
  *
  * @module
  */
-import { Hono } from "hono"
+import { type Context, Hono, type MiddlewareHandler } from "hono"
 import { validate } from "@spy4x/validation"
 import { requestInfoFromContext } from "@spy4x/platform/request-info"
 import type { SignIn } from "@api/services/sign-in.ts"
@@ -16,6 +16,7 @@ import type { Lockout } from "@spy4x/server/lockout"
 import type { AuthRateLimits } from "../middlewares/auth-rate-limits.ts"
 import { readApiJson } from "@api/services/json-body.ts"
 import { passwordFailureSubject } from "@api/services/password-failures.ts"
+import { deviceFailureSubject, type SignInDevice } from "@api/services/sign-in-device.ts"
 import { PasswordLockedError, passwordLockedMessage } from "@api/services/password-locked.ts"
 import { errorResponse, validationResponse } from "../services/error-response.ts"
 import { authSignInSchema } from "@domain/identity"
@@ -45,15 +46,47 @@ export interface AuthRouteDependencies {
    * with a short lock (`services/password-failures.ts`).
    */
   passwordFailures: Lockout
+  /**
+   * The device cookie a password sign-in sets, and whose budget and lock replace the per-address
+   * budget and the per-name lock for its login (`services/sign-in-device.ts`). The device's lock
+   * counts in `passwordFailures`.
+   */
+  signInDevice: SignInDevice
   /** Persistent count of wrong e-mail codes per user, with a growing lock. */
   emailCodeFailures: Lockout
   /** Queues a mail with a new code for `email`, the address the user's account must prove. */
   requestEmailCode(userId: number, email: string): Promise<void>
 }
 
+/** The answer when a device has spent its sign-in budget (`rateLimits.deviceSignIn`). */
+export const DEVICE_BUDGET_SPENT = "Too many sign-in attempts. Try again later."
+
+/** The answer to a wrong password, or a name no account uses: one answer for both. */
+function wrongPassword(c: Context<APIContext>): Response {
+  return errorResponse(c, `unauthorized`, { message: "Invalid e-mail, username or password" })
+}
+
+/**
+ * Runs `handler` behind `limit`, a rate-limit middleware, as if the route had mounted the limit
+ * before it: a refused request gets the limit's own answer and `handler` never runs.
+ */
+async function behind(
+  c: Context<APIContext>,
+  limit: MiddlewareHandler<APIContext>,
+  handler: () => Promise<Response>,
+): Promise<Response> {
+  let answer: Response | undefined
+  const refused = await limit(c, async () => {
+    answer = await handler()
+  })
+  if (refused) return refused
+  if (!answer) throw new Error("the rate limit neither refused the request nor let it through")
+  return answer
+}
+
 /** The `/auth` routes of the password sign-in, each flow mounted in the order its gate needs. */
 export function createAuthRoute(deps: AuthRouteDependencies): Hono<APIContext> {
-  const { signIn, emit, mutationGuards, rateLimits, passwordFailures } = deps
+  const { signIn, emit, mutationGuards, rateLimits, passwordFailures, signInDevice } = deps
   const { isAuthenticated1FA, isAuthenticated2FA } = signIn.auth
   return new Hono<APIContext>()
     // A password check of a signed-in step while the account is locked, and a step that would
@@ -86,26 +119,54 @@ export function createAuthRoute(deps: AuthRouteDependencies): Hono<APIContext> {
       // learns that here, since it has no memory of the sign-in response.
       return signInAnswer(c, authData)
     })
-    .post(`password/check`, mutationGuards.anonymous, rateLimits.strictByIp, async (c) => {
-      const body = await readApiJson(c)
-      const validationResult = validate(authSignInSchema, body)
-      if (validationResult.error) {
-        return validationResponse(c, validationResult.error.details)
+    .post(`password/check`, mutationGuards.anonymous, async (c) => {
+      // The body comes before any budget: which one an attempt spends depends on the login it
+      // names. A browser whose device cookie names that login and its current password spends its
+      // device's budget and its device's lock instead of the lock per name, so strangers' wrong
+      // passwords cannot keep it out (`services/sign-in-device.ts`).
+      const read = await readApiJson(c).then(
+        (body) => ({ parsed: validate(authSignInSchema, body) }),
+        (error: unknown) => ({ parsed: null, error }),
+      )
+      const credentials = read.parsed?.data
+      const deviceId = credentials ? await signInDevice.recognise(c, credentials.login) : null
+      if (credentials && deviceId !== null) {
+        const decision = await rateLimits.deviceSignIn(deviceId)
+        if (!decision.allowed) return tooMany(c, decision.retryAfterMs, DEVICE_BUDGET_SPENT)
+        // The device's own lock, on the lock per name's policy: a stolen cookie gets no more
+        // guesses than a name does. Counted before the password is looked at, as for the name.
+        const subject = await deviceFailureSubject(deviceId)
+        const waitMs = await passwordFailures.begin(subject)
+        if (waitMs > 0) return tooMany(c, waitMs, passwordLockedMessage(waitMs))
+        const signedIn = await signIn.signIn(c, credentials.login, credentials.password)
+        if (!signedIn) {
+          await passwordFailures.fail(subject)
+          return wrongPassword(c)
+        }
+        await passwordFailures.refund(subject)
+        return signInAnswer(c, signedIn)
       }
-      const { login, password } = validationResult.data
-      // Counted per name and before the password is looked at, whatever address the request comes
-      // from and whether or not an account uses the name. While the name is locked not even the
-      // right password is checked.
-      const subject = await passwordFailureSubject(login)
-      const waitMs = await passwordFailures.begin(subject)
-      if (waitMs > 0) return tooMany(c, waitMs, passwordLockedMessage(waitMs))
-      const signedIn = await signIn.signIn(c, login, password)
-      if (!signedIn) {
-        await passwordFailures.fail(subject)
-        return errorResponse(c, `unauthorized`, { message: "Invalid e-mail, username or password" })
-      }
-      await passwordFailures.refund(subject)
-      return signInAnswer(c, signedIn)
+      // Every other request, an unreadable or invalid body included, spends the strict budget of
+      // its address first, as when the limit was mounted before the handler.
+      return await behind(c, rateLimits.strictByIp, async () => {
+        if (read.parsed === null) throw read.error
+        if (read.parsed.error) return validationResponse(c, read.parsed.error.details)
+        const { login, password } = read.parsed.data
+        // Counted per name and before the password is looked at, whatever address the request
+        // comes from and whether or not an account uses the name. While the name is locked not
+        // even the right password is checked.
+        const subject = await passwordFailureSubject(login)
+        const waitMs = await passwordFailures.begin(subject)
+        if (waitMs > 0) return tooMany(c, waitMs, passwordLockedMessage(waitMs))
+        const signedIn = await signIn.signIn(c, login, password)
+        if (!signedIn) {
+          await passwordFailures.fail(subject)
+          return wrongPassword(c)
+        }
+        await passwordFailures.refund(subject)
+        await signInDevice.remember(c, login)
+        return signInAnswer(c, signedIn)
+      })
     })
     .route(`/`, createSignUpRoutes(deps))
     .route(`/`, createPasswordResetRoutes(deps))

@@ -32,6 +32,7 @@ import {
   memoryStore,
   send,
   sessionRoutes,
+  testSignInDevice,
   withEmail,
 } from "../_testing/auth-routes.ts"
 
@@ -262,6 +263,7 @@ describe("auth routes rate-limit", () => {
         rateLimits: createAuthRateLimits(tightLimits),
         totpFailures: fakeTotpFailures([]),
         passwordFailures: fakeTotpFailures([]),
+        signInDevice: testSignInDevice,
         emailCodeFailures: fakeTotpFailures([]),
         requestEmailCode: () => Promise.resolve(),
       }),
@@ -674,5 +676,87 @@ describe("auth routes lock a sign-in name after repeated wrong passwords", () =>
     await send(app, signInRoute, sameOriginWithoutCookieHeaders)
 
     expect(passwordFailureCalls).toEqual(["begin", "fail"])
+  })
+})
+
+describe("password/check budgets around the device cookie (#77)", () => {
+  const signInRoute = anonymousRoutes.find((route) => route.path === "/auth/password/check")!
+  const strictLimits = {
+    windowMs: 60_000,
+    strictLimit: 3,
+    limit: 1_000,
+    otpWindowMs: 900_000,
+    otpLimit: 1_000,
+    store: memoryStore,
+    onStoreError: () => {},
+  }
+  const oneAddress = { ...sameOriginWithoutCookieHeaders, "x-real-ip": "192.0.2.1" }
+
+  /** The device cookie a right password earns, as the browser sends it back. */
+  async function deviceCookie(): Promise<string> {
+    const { app } = buildApp(null)
+    const response = await send(app, signInRoute, oneAddress)
+    expect(response.status).toBe(200)
+    const cookie = response.headers.getSetCookie().find((line) =>
+      line.startsWith("sign_in_device=")
+    )
+    if (!cookie) throw new Error("the sign-in set no device cookie")
+    return cookie.split(";")[0]
+  }
+
+  it("spends the address's strict budget on bodies it cannot read or validate", async () => {
+    const { app, calls } = buildApp(null, {
+      rateLimits: createAuthRateLimits(strictLimits),
+      succeed: false,
+    })
+    const unreadable = await app.request(`${API_URL}/auth/password/check`, {
+      method: "POST",
+      headers: oneAddress,
+      body: MALFORMED_JSON,
+    })
+    const invalid = await send(app, { ...signInRoute, body: { login: 1 } }, oneAddress)
+    const tooLarge = await app.request(`${API_URL}/auth/password/check`, {
+      method: "POST",
+      headers: oneAddress,
+      body: oversizedJson(credentials),
+    })
+    const valid = await send(app, signInRoute, oneAddress)
+
+    expect([unreadable.status, invalid.status, tooLarge.status, valid.status])
+      .toEqual([400, 400, 413, 429])
+    expect(calls).toEqual([])
+  })
+
+  it("sets the device cookie when the right password still owes a second factor", async () => {
+    const { app } = buildApp(null, { secondFactor: SecondFactorStatus.Pending })
+
+    const response = await send(app, signInRoute, oneAddress)
+
+    expect(response.status).toBe(202)
+    expect(response.headers.getSetCookie().some((line) => line.startsWith("sign_in_device=")))
+      .toBe(true)
+  })
+
+  it("sets no device cookie after a wrong password", async () => {
+    const { app } = buildApp(null, { succeed: false })
+
+    const response = await send(app, signInRoute, oneAddress)
+
+    expect(response.status).toBe(401)
+    expect(response.headers.getSetCookie().some((line) => line.startsWith("sign_in_device=")))
+      .toBe(false)
+  })
+
+  it("refuses a sign-in with a device cookie without checking the password while the device budget's store is down", async () => {
+    const cookie = await deviceCookie()
+    const { app, calls, passwordFailureCalls } = buildApp(null, {
+      rateLimits: createAuthRateLimits({ ...strictLimits, store: brokenStore }),
+    })
+
+    const response = await send(app, signInRoute, { ...oneAddress, cookie })
+
+    expect(response.status).toBe(500)
+    expect(calls).toEqual([])
+    expect(passwordFailureCalls).toEqual([])
   })
 })

@@ -43,7 +43,15 @@ All of it is declared in the `homelab` repository: `servers/portable/configs/new
 
 Every request reaches the API from the same address, because no hop carries the client's own, so
 the per-address rate limits are one budget for every visitor
-([#64](https://github.com/spy4x/ringmaster-next/issues/64)).
+([#64](https://github.com/spy4x/ringmaster-next/issues/64)). The password sign-in keeps the owner
+out of that budget, and out of the lock on their name that strangers' wrong passwords set off: a
+right password leaves a signed device cookie for that login, and the browser's later sign-ins to it
+spend a budget of their own, 10 attempts in 15 minutes per device
+([#77](https://github.com/spy4x/ringmaster-next/issues/77), `apps/api/services/sign-in-device.ts`).
+The cookie works only with the password it was earned with: a password reset or change ends every
+older cookie of that login. Each device also has its own lock, with the policy of the lock per name,
+so a stolen cookie gets no more guesses than a name does. A browser without a working cookie, after
+180 days, after a new password or in a new browser, signs in as any visitor does.
 
 The shared Traefik is the one every Seed development stack on this machine uses. It runs from the
 directory above, with `PROXY_HTTPS_HOST_PORT=127.0.0.1:443` and `PROXY_HTTP_HOST_PORT=127.0.0.1:80`,
