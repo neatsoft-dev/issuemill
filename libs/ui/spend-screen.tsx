@@ -2,7 +2,8 @@
  * Spend (spy4x/ringmaster#199): is the lead worth what it costs? Today against the budget and the
  * key figures, anchored to now, then the chosen month's spend per day, spend by project, the
  * slowest steps and time lost. The period picker leads and changes only the month's sections;
- * `[`, `]` and `t` step it. Read-only: the budget changes nowhere yet (ui-layout rule 3).
+ * `[`, `]` and `t` step it. The daily budget under "Spent today" changes in place
+(spy4x/ringmaster#273); offline it shows as text with the reason.
  *
  * @module
  */
@@ -15,6 +16,7 @@ import { LineChart } from "@spy4x/preact-charts/line-chart"
 import { RankedBars } from "@spy4x/preact-charts/ranked-bars"
 import { Button } from "@spy4x/preact-ui/button"
 import { EmptyState } from "@spy4x/preact-ui/empty-state"
+import { InlineEdit } from "@spy4x/preact-ui/inline-edit"
 import { ErrorState } from "@spy4x/preact-ui/error-state"
 import { useFormat } from "@spy4x/preact-ui/format"
 import { Section, Stack } from "@spy4x/preact-ui/layout"
@@ -26,7 +28,7 @@ import { Table } from "@spy4x/preact-ui/table"
 import { UsageMeter } from "@spy4x/preact-ui/usage-meter"
 import type { Formatters } from "@spy4x/time/format"
 import { type Period, periodLabel } from "@spy4x/time/period"
-import { type EngineSpend, projectLabel, type TimeLost } from "@domain/engine"
+import { type EngineSpend, MAX_DAILY_BUDGET_USD, projectLabel, type TimeLost } from "@domain/engine"
 import { duration, KIND_NAMES, TEXT, usd } from "./engine-overview-text.ts"
 import { BUDGET_WARN_PERCENT, SKELETON_DELAY_MS, STALE_CHECK_MS } from "./now-text.ts"
 
@@ -38,6 +40,21 @@ export const SPEND_TEXT = {
   spentToday: `Spent today`,
   meterValue: (used: string, limit: string) => `${used} of ${limit}`,
   meterSpoken: (used: string, limit: string, left: string) => `${used} of ${limit}, ${left} left`,
+  dailyBudget: `Daily budget`,
+  budgetEdit: (amount: string) => `Change daily budget, now ${amount}`,
+  budgetInput: `Daily budget in dollars`,
+  /** The API's own words for a budget it refuses (`BUDGET_INVALID`). */
+  budgetInvalid:
+    `Choose a whole number of dollars from 0 to ${MAX_DAILY_BUDGET_USD}. Nothing was saved.`,
+  budgetFailed: `Couldn't change the daily budget. Check your connection, then try again.`,
+  budgetOffline: `Connect to change the daily budget.`,
+  budgetSet: (amount: string) => `Daily budget set to ${amount}.`,
+  budgetIs: (amount: string) => `Daily budget is ${amount}.`,
+  budgetAlready: `It was set elsewhere already, so there is nothing to undo.`,
+  budgetToday: (today: string) => `${today} spent today.`,
+  budgetOver: (today: string) =>
+    `Today's spend, ${today}, is at or over it: no new run starts today.`,
+  undo: `Undo`,
   merged7: `Merged per $100, last 7 days`,
   merged30: `Merged per $100, last 30 days`,
   failed7: `Failed runs, last 7 days`,
@@ -93,6 +110,11 @@ export interface SpendScreenProps {
   timeZone: string
   /** Reads the page again. */
   onRetry: () => void
+  /**
+   * Saves `next` as the daily budget over the one shown. Resolves with the words of a refusal, which
+   * keep the field open, or `null` once it landed.
+   */
+  onBudget: (next: number) => Promise<string | null>
   /** Whether single-key shortcuts (`[`, `]`, `t`) are on. */
   singleKeys?: boolean
 }
@@ -114,6 +136,18 @@ export function perHundredText(
     }),
     sub: SPEND_TEXT.mergedFor(merged, format.number(merged), usd(cost)),
   }
+}
+
+/**
+ * The whole dollars a typed budget means, from 0 to {@link MAX_DAILY_BUDGET_USD}: digits, with an
+ * optional leading `$`, thousands commas and a zero fraction, as the page writes the budget
+ * (`$1,000`). `null` for anything else.
+ */
+export function parseBudget(text: string): number | null {
+  const digits = text.trim().replace(/^\$\s*/, ``).replaceAll(`,`, ``)
+  if (!/^\d+(\.0*)?$/.test(digits)) return null
+  const value = Number(digits)
+  return value <= MAX_DAILY_BUDGET_USD ? value : null
 }
 
 /** Whether the newest import is older than {@link STALE_CHECK_MS} at the read. */
@@ -225,14 +259,18 @@ function SpendBody(
           </Notice>
         )
         : null}
-      <KeyFigures spend={spend} />
+      <KeyFigures spend={spend} online={props.online} onBudget={props.onBudget} />
       {sections}
     </>
   )
 }
 
 /** Today against the budget and the key figures over the last 7 and 30 days. */
-function KeyFigures({ spend }: { spend: EngineSpend }): JSX.Element {
+function KeyFigures(
+  { spend, online, onBudget }: Pick<SpendScreenProps, `online` | `onBudget`> & {
+    spend: EngineSpend
+  },
+): JSX.Element {
   const format = useFormat()
   const k = spend.kpis
   const week = perHundredText(k.merged7, k.cost7, format)
@@ -243,24 +281,75 @@ function KeyFigures({ spend }: { spend: EngineSpend }): JSX.Element {
       class="flex flex-col gap-6"
       data-e2e="spend-figures"
     >
-      <UsageMeter
-        label={SPEND_TEXT.spentToday}
-        used={spend.todayUsd}
-        limit={spend.budgetUsd}
-        format={usd}
-        warnAt={BUDGET_WARN_PERCENT}
-        labels={{
-          value: (used, limit) => SPEND_TEXT.meterValue(used, limit),
-          valueText: (used, limit, _percent, left) => SPEND_TEXT.meterSpoken(used, limit, left),
-          valueTextNear: (used, limit, _percent, left) => SPEND_TEXT.meterSpoken(used, limit, left),
-        }}
-      />
+      <div class="flex flex-col gap-1">
+        <UsageMeter
+          label={SPEND_TEXT.spentToday}
+          used={spend.todayUsd}
+          limit={spend.budgetUsd}
+          format={usd}
+          warnAt={BUDGET_WARN_PERCENT}
+          labels={{
+            value: (used, limit) => SPEND_TEXT.meterValue(used, limit),
+            valueText: (used, limit, _percent, left) => SPEND_TEXT.meterSpoken(used, limit, left),
+            valueTextNear: (used, limit, _percent, left) =>
+              SPEND_TEXT.meterSpoken(used, limit, left),
+          }}
+        />
+        <Budget budgetUsd={spend.budgetUsd} online={online} onBudget={onBudget} />
+      </div>
       <KpiGrid minWidth="9rem">
         <Kpi tone="neutral" label={SPEND_TEXT.merged7} value={week.value} sub={week.sub} />
         <Kpi tone="neutral" label={SPEND_TEXT.merged30} value={month.value} sub={month.sub} />
         <Kpi tone="neutral" label={SPEND_TEXT.failed7} value={format.number(k.failed7)} />
       </KpiGrid>
     </section>
+  )
+}
+
+/**
+ * "Daily budget $200" under the meter: the amount is an inline edit that saves a whole number of
+ * dollars and keeps the field open with the reason when the text is no budget or the API refuses
+ * it. Offline the amount is plain text with the reason, never a disabled button (ui-layout rule 3).
+ */
+function Budget(
+  { budgetUsd, online, onBudget }: Pick<SpendScreenProps, `online` | `onBudget`> & {
+    budgetUsd: number
+  },
+): JSX.Element {
+  const amount = usd(budgetUsd)
+  async function save(text: string): Promise<void> {
+    const next = parseBudget(text)
+    if (next === null) throw new Error(SPEND_TEXT.budgetInvalid)
+    if (next === budgetUsd) return
+    const refused = await onBudget(next)
+    if (refused !== null) throw new Error(refused)
+  }
+  return (
+    <div class="flex flex-col gap-1" data-e2e="spend-budget">
+      <div class="flex flex-wrap items-center gap-x-1 text-sm">
+        <span class="text-muted">{SPEND_TEXT.dailyBudget}</span>
+        {online
+          ? (
+            <InlineEdit
+              value={amount}
+              onSave={save}
+              editLabel={SPEND_TEXT.budgetEdit}
+              inputLabel={SPEND_TEXT.budgetInput}
+              errorMessage={(error) =>
+                error instanceof Error ? error.message : SPEND_TEXT.budgetFailed}
+              dataE2E="spend-budget-edit"
+              // The button's own padding lines its amount up with the label; 44 px on a phone.
+              class="font-medium [&>button]:min-h-11 sm:[&>button]:min-h-9"
+            />
+          )
+          : <span class="font-medium">{amount}</span>}
+      </div>
+      {online ? null : (
+        <p class="text-sm text-muted" data-e2e="spend-budget-offline">
+          {SPEND_TEXT.budgetOffline}
+        </p>
+      )}
+    </div>
   )
 }
 

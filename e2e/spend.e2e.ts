@@ -9,7 +9,8 @@ import { signUpWithCode } from "./fixtures/sign-up.ts"
  * Spend (`/spend`, spy4x/ringmaster#199): the operator's read answers, the figures and the month's
  * chart show with the chart named for its month and its numbers in a closed table, `[` and `t`
  * step the month in the address, and the page passes axe-core in light and dark and fits a phone
- * without scrolling sideways.
+ * without scrolling sideways. The daily budget changes in place with a toast whose Undo puts it
+ * back, against the real `PUT /api/engine/budget`.
  */
 
 const appBase = "http://app.localhost"
@@ -59,9 +60,9 @@ async function press(page: Page, key: string): Promise<void> {
 
 /**
  * The read for the asked month, served here so the shared stack needs no engine data: three days
- * of every kind, long project and step names, and both time-lost rows.
+ * of every kind, long project and step names, and both time-lost rows, with `budgetUsd`.
  */
-async function serveSpend(route: Route): Promise<void> {
+async function serveSpend(route: Route, budgetUsd = 200): Promise<void> {
   const url = new URL(route.request().url())
   const from = url.searchParams.get("from")!
   const to = url.searchParams.get("to")!
@@ -73,7 +74,7 @@ async function serveSpend(route: Route): Promise<void> {
       range: { from, to },
       empty: false,
       todayUsd: 42,
-      budgetUsd: 200,
+      budgetUsd,
       lastImport: now,
       kpis: {
         merged7: 8,
@@ -186,6 +187,73 @@ test.describe("Spend", () => {
         }
       }
     } finally {
+      await cleanup(request, email)
+    }
+  })
+
+  test("changes the daily budget in place, and Undo puts it back", async ({ page, request }) => {
+    const email = `e2e-budget-${uuidV7().slice(-8)}@example.com`
+    let original: number | null = null
+    /** The budget the API holds now, read through the signed-in page. */
+    const budgetNow = async () => {
+      const response = await page.request.get(`${appBase}/api/engine/spend`)
+      expect(response.ok(), await response.text()).toBe(true)
+      return ((await response.json()) as { budgetUsd: number }).budgetUsd
+    }
+    try {
+      await signUpOperator(request, email)
+      await signIn(page, email, password)
+      original = await budgetNow()
+      const next = original === 150 ? 151 : 150
+      // The figures come from the fake read; the budget is the real one, so the save's `expected`
+      // matches and a refresh after it shows what the API holds.
+      await page.route("**/api/engine/spend?*", async (route) => {
+        const real = await route.fetch()
+        await serveSpend(route, ((await real.json()) as { budgetUsd: number }).budgetUsd)
+      })
+      await page.setViewportSize({ width: 390, height: 1400 })
+      const figures = page.locator("[data-e2e=spend-figures]")
+      await gotoApp(page, `/spend`, figures)
+      const edit = page.locator("[data-e2e=spend-budget-edit]")
+      const button = edit.getByRole("button", { name: `Change daily budget, now $${original}` })
+      await expect(button).toBeVisible()
+      expect((await button.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+      await page.screenshot({ path: test.info().outputPath("budget-closed-390.png") })
+
+      await button.click()
+      const field = edit.getByRole("textbox", { name: "Daily budget in dollars" })
+      await field.fill("12.5")
+      await field.press("Enter")
+      await expect(edit).toContainText("Choose a whole number of dollars from 0 to 1000.")
+      await page.screenshot({ path: test.info().outputPath("budget-open-390.png") })
+      const overflow = await page.evaluate(() =>
+        document.documentElement.scrollWidth - document.documentElement.clientWidth
+      )
+      expect(overflow, `/spend scrolls sideways with the budget field open`).toBeLessThanOrEqual(0)
+
+      await field.fill(String(next))
+      await field.press("Enter")
+      const toast = page.locator("[data-e2e=budget-toast]")
+      await expect(toast).toContainText(`Daily budget set to $${next}.`)
+      await expect(figures).toContainText(`$42 of $${next}`)
+      expect(await budgetNow()).toBe(next)
+
+      await page.locator("[data-e2e=budget-undo]").click()
+      await expect(toast).toContainText(`Daily budget set to $${original}.`)
+      await expect(figures).toContainText(`$42 of $${original}`)
+      expect(await budgetNow()).toBe(original)
+    } finally {
+      // A failure halfway leaves the stack's budget as it found it.
+      if (original !== null) {
+        const before = original
+        const current = await budgetNow().catch(() => before)
+        if (current !== before) {
+          await page.request.put(`${appBase}/api/engine/budget`, {
+            headers,
+            data: { value: before, expected: current },
+          })
+        }
+      }
       await cleanup(request, email)
     }
   })

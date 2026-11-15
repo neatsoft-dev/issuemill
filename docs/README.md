@@ -115,8 +115,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [Projects](projects-page.md): what `/projects` lists for each project, its keys, and what its
   read costs.
 - [Runs](runs-page.md): what `/runs` lists, its search, filters and keys, and what its read costs.
-- [Spend](spend-page.md): what `/spend` shows for today and for a month, its keys, and what its
-  read costs.
+- [Spend](spend-page.md): what `/spend` shows for today and for a month, its keys, how the daily
+  budget changes in place, and what its read costs.
 - [Add a project](engine-projects.md): how `/projects/new` registers a repository at lead limit 0,
   and what it refuses; how the API sets a project's lead limit.
 

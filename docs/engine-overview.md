@@ -38,7 +38,8 @@ Now answers one question: what runs now, and what needs the owner. Top to bottom
    ([engine-asks.md](engine-asks.md#answers-to-needs-you)).
 2. **Today**, muted: today's spend against the daily budget, a bar that warns from 90%, and merged
    issues per $100 over 7 days.
-3. **Alarms**, each with one action: the spent budget (**Change budget**, to Spend), a run that
+3. **Alarms**, each with one action: the spent budget (**Change budget**, to Spend, which changes it in
+   place), a run that
    failed in the last 24 hours (**Open run**). A run that cost over $100, stalls of the headless
    loop and an old transcript import are not alarms on Now.
 4. **Banners** over the lists, as warnings: the lead's pause with its reason (no button: there is
@@ -199,7 +200,8 @@ shows up. There is no polling.
 `PUT /api/engine/budget` with `{ "value": 150, "expected": 200 }` sets the daily budget in whole
 dollars: `value` is the new budget, `expected` the budget the page showed. Who may call it is the
 same as for every engine page: an operator or higher with the second factor (anyone below gets
-404), behind the same-origin check. No page offers it yet; the Limits page will
+404), behind the same-origin check. Spend sets it in place
+([spend-page.md](spend-page.md#change-the-daily-budget)); the Limits page will too
 ([spy4x/ringmaster#288](https://github.com/spy4x/ringmaster/issues/288)). The answers, in order:
 
 | Answer | Code             | When                                                                                |

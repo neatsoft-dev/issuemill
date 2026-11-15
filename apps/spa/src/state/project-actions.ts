@@ -29,7 +29,8 @@ export interface ProjectActionsDependencies {
   applied: (project: string, leadLimit: number) => void
 }
 
-const json = (method: string, body: unknown): RequestInit => ({
+/** A JSON request with `method` and `body`. */
+export const json = (method: string, body: unknown): RequestInit => ({
   method,
   headers: { "content-type": `application/json` },
   body: JSON.stringify(body),

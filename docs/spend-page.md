@@ -43,17 +43,36 @@ A section with no rows is left out; a month with none at all says "Nothing was s
 2026." Costs are Ringmaster's own, from its price table ([engine import](engine-import.md)), not
 Claude Code's figures.
 
-The budget is read-only here: the API sets it
-([engine-overview.md](engine-overview.md#set-the-daily-budget)), but nothing in the SPA does yet,
-so the page offers no control for it.
-
 | State             | What the page shows                                                                     |
 | ----------------- | --------------------------------------------------------------------------------------- |
 | Loading           | Nothing for 300 ms, then skeletons. Another month keeps the figures while it loads.     |
 | Read failed       | "Couldn't load spend. Check your connection, then try again." with **Try again**; what was shown stays. |
 | Nothing yet       | "No spend yet. Costs show here once the first run ends." while the mirror holds no run and no imported session. |
 | Import stale      | "Nothing imported since 11 Nov 22:00. Spend from later sessions is missing." once the newest imported session is over 15 minutes old. |
-| Offline           | The last read, with "You're offline. Showing spend as of 14:32…", or a line saying it shows once back online. |
+| Offline           | The last read, with "You're offline. Showing spend as of 14:32…", or a line saying it shows once back online. The budget cannot change. |
+
+## Change the daily budget
+
+"Daily budget $200" sits under the "Spent today" bar. Pressing the amount (its name says "Change
+daily budget, now $200") opens a field, "Daily budget in dollars", with the amount selected; Enter
+or moving focus away saves, Escape cancels. The field takes a whole number of dollars from 0 to
+1000, written as the page writes it or as plain digits (`150`, `$1,000`). Anything else keeps the
+field open with the API's words, "Choose a whole number of dollars from 0 to 1000. Nothing was
+saved.", and saves nothing; the amount shown closes the field without a save.
+
+The save is `PUT /api/engine/budget` with the budget the page showed as `expected`
+([engine-overview.md](engine-overview.md#set-the-daily-budget)). Once it lands, the bar and the
+chart's budget line change at once, and a toast says "Daily budget set to $150." with today's
+spend ("$42 spent today.", or that no new run starts today when the spend is at or over it) and
+**Undo**. Undo sets the budget back the same way, and its own toast offers Undo again. A budget
+that was that number already, set in another tab, says so with no Undo. A budget changed elsewhere
+since the page read it (409) keeps the field open with the API's words and shows the budget now;
+other tabs read the new budget from the change notice. A later change replaces the toast, and
+leaving the page removes it.
+
+Offline, the amount is plain text with "Connect to change the daily budget." under it: no button
+that cannot act (ui-layout rule 3). The code: `Budget` in `libs/ui/spend-screen.tsx` and
+`createBudget` in `apps/spa/src/state/budget-actions.ts`, one per open page.
 
 ## How it reads
 

@@ -1,5 +1,5 @@
 import { useSignal } from "@preact/signals"
-import { useEffect } from "preact/hooks"
+import { useEffect, useMemo } from "preact/hooks"
 import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { useUrlFilters } from "@spy4x/preact-signals/use-url-filters"
 import { currentPeriod, type Period, periodOf, PeriodUnit } from "@spy4x/time/period"
@@ -9,6 +9,7 @@ import { canOpenAdmin } from "@domain/identity"
 import { singleKeys } from "@platform/shortcuts.ts"
 import { SpendScreen } from "@ui/spend-screen.tsx"
 import { SCREEN_PATHS } from "@ui/progressive.tsx"
+import { createBudget } from "../state/budget-actions.ts"
 import { engineSpendStore as store } from "../state/engine-spend.ts"
 import { sessionState } from "../state/session.ts"
 
@@ -37,7 +38,8 @@ export function monthParam(period: Period, now: Date): string {
  * Wires `/spend` to the spend store and the address. The month on screen lives in the address
  * (`/spend?month=2026-11`; none for the current month), so a reload or a shared link shows the
  * same month. The store reads the month while the page is open, and again on every hint that the
- * mirror changed the old engine's tables. A person below operator goes to the app's home.
+ * mirror changed the old engine's tables. The daily budget changes in place, its saves owned by this
+ * mounted page ({@link createBudget}). A person below operator goes to the app's home.
  */
 export function SpendView() {
   const operator = canOpenAdmin(sessionState.value.user?.role)
@@ -57,6 +59,9 @@ export function SpendView() {
     [operator, period.from],
   )
   useEffect(() => network.watch(), [])
+  // One budget per open page: a save that lands after the page closed raises no toast.
+  const budget = useMemo(() => createBudget(), [])
+  useEffect(() => () => budget.dispose(), [budget])
   if (!operator) return <Redirect to={SCREEN_PATHS.home} replace />
   return (
     <SpendScreen
@@ -68,6 +73,7 @@ export function SpendView() {
       now={now}
       timeZone={ENGINE_TIME_ZONE}
       onRetry={() => void store.refresh()}
+      onBudget={(next) => budget.change(next, store.spend.peek()?.budgetUsd ?? 0)}
       singleKeys={singleKeys.on.value}
     />
   )
