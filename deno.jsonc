@@ -355,14 +355,12 @@
       "description": "Type check; prints only errors"
     },
     "test": {
-      "command": "deno run --allow-run=deno,git --allow-env=CI infra/scripts/test.ts",
+      "command": "deno run --allow-run=deno,git --allow-env=CI,CI_PIPELINE_EVENT,CI_COMMIT_TARGET_BRANCH infra/scripts/test.ts",
       "description": "Unit tests in parallel; prints failures and one summary line. Paths run only those files; CI=true or --verbose prints everything"
     },
     "test:integration": {
-      // Deno's task shell has no `${@:-default}`: bash runs the files given, or the whole folder
-      // when every argument is a flag (CI passes `--parallel`).
-      "command": "ENV=test bash -c 'p=tests/integration; for a; do [[ $a == -* ]] || p=; done; exec deno test --no-prompt -E -N -R=./libs/server/db/migrations,./libs/server/db/schema.sql,./libs/server/blog/seed-posts \"$@\" $p' test:integration",
-      "description": "Integration tests against your Postgres and Valkey; paths run only those files"
+      "command": "deno run --allow-run=deno,git --allow-env=CI_PIPELINE_EVENT,CI_COMMIT_TARGET_BRANCH infra/scripts/test-integration.ts",
+      "description": "Integration tests against your Postgres and Valkey. Paths run only those files; none runs tests/integration"
     },
     "test:engine-systemd": {
       "command": "bash tests/engine-systemd/proof.sh",

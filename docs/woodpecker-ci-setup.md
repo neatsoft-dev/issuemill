@@ -41,7 +41,13 @@ in the shared checkout are therefore commands of one step, `browser`, which runs
 `integration` (the reasons are in `ci.yml`). `lighthouse` is a stage of its own, because lab
 performance falls when another step shares the CPU.
 
-- `check` runs `deno task check`: format, lint, type check and unit tests.
+- `check` runs `deno task check`: format, lint, type check and unit tests. On a pull request, the
+  unit tests and `integration` run only the test files whose imports reach a file the pull request
+  changes, against the tip of its target branch, and the log says how many ran and how many were
+  skipped. A change the imports cannot show (`deno.lock`, a `deno.json`, `.woodpecker/`, the
+  migrations, `schema.sql`, fixtures, the test scripts: `RUN_ALL` in `infra/scripts/test.ts`), or
+  a git failure, runs them all. Test groups that read the source tree from disk or run a program
+  always run whole. A push to `main`, a tag and the nightly run test everything.
 - `integration` runs `deno task test:integration --parallel`, four test files at a time, against a throw-away `postgres:18.6-alpine`
   service (user `tester`, password `ci-throwaway`, database `template_test`, reachable as host
   `postgres`) and a `valkey/valkey:8.1` service (password `ci-throwaway`, host `valkey`). It waits
