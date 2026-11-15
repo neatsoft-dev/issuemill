@@ -1,3 +1,4 @@
+.dockerignore
 AGENTS.seed.md
 LICENSE
 README.md
