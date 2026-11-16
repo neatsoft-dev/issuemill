@@ -20,16 +20,22 @@ const centsUsd = new Intl.NumberFormat(`en-US`, { style: `currency`, currency: `
 export const usd = (value: number): string =>
   (value !== 0 && Math.abs(value) < 10 ? centsUsd : wholeUsd).format(value)
 
-/** "1 hr, 12 min", "12 min", "45 sec": as `Intl.DurationFormat` writes them in English, short. */
+/**
+ * Dollars, always with cents: "$0.42", "$12.00". Now and a project's page write every cost and
+ * budget this way, because a run often costs less than a dollar.
+ */
+export const cents = (value: number): string => centsUsd.format(value)
+
+/** "1 h 12 min", "12 min", "45 sec": a run's length, in the same short units as Now's ages. */
 export function duration(seconds: number): string {
   const total = Math.max(0, Math.round(seconds))
   if (total < 60) return `${total} sec`
   const minutes = Math.round(total / 60)
   const parts = [
-    Math.floor(minutes / 60) ? `${Math.floor(minutes / 60)} hr` : null,
+    Math.floor(minutes / 60) ? `${Math.floor(minutes / 60)} h` : null,
     minutes % 60 ? `${minutes % 60} min` : null,
   ]
-  return parts.filter(Boolean).join(`, `)
+  return parts.filter(Boolean).join(` `)
 }
 
 const shareFormat = new Intl.NumberFormat(`en-US`, { style: `percent`, maximumFractionDigits: 0 })

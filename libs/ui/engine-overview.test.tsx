@@ -215,7 +215,7 @@ describe(`EngineOverviewScreen`, () => {
     expect(markup).toContain(`Fix the sync`)
     expect(markup).toContain(`#12`)
     expect(markup).toContain(`seed`)
-    expect(markup).toContain(`1 hr, 12 min · 2 review rounds · CI wait 5 min`)
+    expect(markup).toContain(`1 h 12 min · 2 review rounds · CI wait 5 min`)
     expect(markup).toContain(`$4.20`)
   })
 
@@ -395,7 +395,7 @@ describe(`EngineOverviewScreen's cards across projects`, () => {
     expect(text(card(markup, `engine-time-lost`))).toMatch(/CI wait .*2 waits .*26 min – \$4.00/)
     expect(text(card(markup, `engine-time-lost`))).toMatch(/Review round .*5 min 12,400 –/)
     expect(text(card(markup, `engine-slow-steps`))).toMatch(
-      /Bash .*seed · run #301 .*1 hr, 15 min OK/,
+      /Bash .*seed · run #301 .*1 h 15 min OK/,
     )
     expect(text(card(markup, `engine-slow-steps`))).toMatch(
       /Agent .*Outside ~\/sync\/code · own session .*45 sec Failed/,
@@ -503,12 +503,12 @@ describe(`dashboard formats`, () => {
     expect([usd(0), usd(4.2), usd(142.4)]).toEqual([`$0`, `$4.20`, `$142`])
   })
 
-  it(`writes durations the way Intl.DurationFormat does in short English`, () => {
+  it(`writes durations in the short units Now uses for ages`, () => {
     expect([duration(0), duration(45), duration(3600), duration(4320)]).toEqual([
       `0 sec`,
       `45 sec`,
-      `1 hr`,
-      `1 hr, 12 min`,
+      `1 h`,
+      `1 h 12 min`,
     ])
   })
 

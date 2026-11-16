@@ -134,7 +134,7 @@ describe(`EngineRunScreen`, () => {
     expect(text(markup)).toContain(`Now: Claiming #2.`)
     expect(text(markup)).toContain(`New notes appear here as the mirror copies them.`)
     expect(text(markup)).toContain(`$1.25`)
-    expect(text(markup)).toContain(`1 hr so far`)
+    expect(text(markup)).toContain(`1 h so far`)
   })
 
   it(`hides the activity line once the run has ended`, () => {

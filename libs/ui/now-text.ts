@@ -41,14 +41,17 @@ export function age(ms: number): string {
   return `${Math.floor(ms / DAY)} d`
 }
 
-/** Now's first line: whether anything needs the owner, and how many runs are going. */
+/**
+ * Now's first line: whether anything needs the owner, and how many runs are going. With nothing
+ * running it leaves that out, since the "Running now" section already says so, with its reason.
+ */
 export function firstLine(overview: EngineOverview): string {
   const needs = needsYouCount(overview)
   const running = overview.running.length
   if (needs === 0) {
     return running === 0
-      ? `Nothing needs you. Nothing is running.`
-      : `Nothing needs you. ${plural(running, `run`)} working.`
+      ? NOW_TEXT.nothingNeedsYou
+      : `${NOW_TEXT.nothingNeedsYou} ${plural(running, `run`)} working.`
   }
   const things = `${plural(needs, `thing`)} ${needs === 1 ? `needs` : `need`} you`
   return running === 0 ? things : `${things} · ${running} running`
@@ -57,13 +60,22 @@ export function firstLine(overview: EngineOverview): string {
 /** One alarm: something the owner can act on, and the one action for it. */
 export type NowAlarm =
   | { kind: `budget`; todayUsd: number; budgetUsd: number }
-  | { kind: `failed`; id: string; issue: string | null; status: string; startedAt: string }
+  | {
+    kind: `failed`
+    id: string
+    issue: string | null
+    status: string
+    startedAt: string
+    /** True when the run's issue is blocked in the queue now. */
+    blocked: boolean
+  }
 
 /**
  * Now's alarms, in this order: the spent budget, then each run that started in the last
  * {@link FAILED_ALARM_MS} and ended badly, newest first. A costly run, the headless stalls and a
  * stale transcript import are information, not alarms, so Now leaves them out. The pause has no
- * action yet, so it is a banner ({@link nowBanners}).
+ * action yet, so it is a banner ({@link nowBanners}). A failed run's issue counts as blocked when
+ * the queue lists it as blocked.
  */
 export function nowAlarms(overview: EngineOverview): NowAlarm[] {
   const { banner } = overview
@@ -74,7 +86,9 @@ export function nowAlarms(overview: EngineOverview): NowAlarm[] {
   const since = Date.parse(banner.now) - FAILED_ALARM_MS
   for (const run of banner.runs) {
     if (!FAILED_STATUSES.includes(run.status) || Date.parse(run.startedAt) < since) continue
-    alarms.push({ kind: `failed`, ...run })
+    const blocked = run.issue !== null &&
+      overview.queue.open.some((item) => item.issue === run.issue && item.status === `blocked`)
+    alarms.push({ kind: `failed`, ...run, blocked })
   }
   return alarms
 }
@@ -102,12 +116,27 @@ export function nowBanners(overview: EngineOverview): NowBanner[] {
   ]
 }
 
-/** What a failed run's status means, as the run statuses table words it. */
-export const FAILED_MEANING: Record<string, string> = {
-  failed: `Couldn't finish the issue. 2 failed attempts block the issue.`,
-  timeout: `Ran past its time limit and was stopped. Counts as a failed attempt.`,
-  budget: `Reached its spending cap and was stopped. Counts as a failed attempt.`,
-  turns: `Used all its turns and was stopped. Counts as a failed attempt.`,
+/** What happened to a failed run, by its status, as the run statuses table words it. */
+export const FAILED_WHAT: Record<string, string> = {
+  failed: `Couldn't finish the issue.`,
+  timeout: `Ran past its time limit and was stopped.`,
+  budget: `Reached its spending cap and was stopped.`,
+  turns: `Used all its turns and was stopped.`,
+}
+
+/**
+ * A failed run's second line (spec principle 3): what happened, then what the system already did.
+ * The failure counts against its issue, which is blocked after two; a run with no issue counts
+ * against none.
+ */
+export function failedBody(alarm: Extract<NowAlarm, { kind: `failed` }>): string {
+  const what = FAILED_WHAT[alarm.status] ?? FAILED_WHAT.failed
+  const done = alarm.issue === null
+    ? NOW_TEXT.failedNoIssue
+    : alarm.blocked
+    ? NOW_TEXT.failedBlocked
+    : NOW_TEXT.failedCounted
+  return `${what} ${done}`
 }
 
 /** How many characters of a typed answer an answered row shows before "…". */
@@ -149,6 +178,9 @@ export const NOW_TEXT = {
   budgetSpentBody: `Runs already going finish. No new run starts until midnight.`,
   changeBudget: `Change budget`,
   runFailed: (name: string) => `${name} failed`,
+  failedCounted: `Counted as a failed attempt. Two failed attempts block the issue.`,
+  failedBlocked: `Counted as a failed attempt, so the issue is now blocked. It waits in Needs you.`,
+  failedNoIssue: `It worked on no issue, so no attempt was counted.`,
   openRun: `Open run`,
   paused: `The lead is paused`,
   pausedBody: `No new run starts while it is paused.`,

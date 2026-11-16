@@ -238,7 +238,7 @@ describe(`A project's header`, () => {
     await mount()
     expect(text(`project-title`)).toBe(`financy`)
     expect(document.querySelectorAll(`h1`).length).toBe(1)
-    expect(text(`project-load`)).toBe(`2 of 3 running · 7 queued · $112 7d`)
+    expect(text(`project-load`)).toBe(`2 of 3 running · 7 queued · $112.00 7d`)
     const back = document.querySelector(`a[href="/projects"]`)
     expect(back?.getAttribute(`aria-label`)).toBe(PROJECT_TEXT.back)
   })

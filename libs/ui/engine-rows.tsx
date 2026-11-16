@@ -13,11 +13,11 @@ import type { useRowCursor } from "@spy4x/preact-ui/row-cursor"
 import { githubHref, issueUrl, type RunningRun, type WaitingRow } from "@domain/engine"
 import { EngineStatus } from "./engine-parts.tsx"
 import {
+  cents,
   duration,
   issueNumber,
   runName,
   runStatus,
-  usd,
   waitingBadge,
 } from "./engine-overview-text.ts"
 import { age, answeredWith, NOW_TEXT as T } from "./now-text.ts"
@@ -47,7 +47,13 @@ export function waitingTarget(row: WaitingRow, runHref: (id: string) => string):
   return row.answer === null ? { page, github, ask: row } : { page, github }
 }
 
-export type CursorProps = ReturnType<ReturnType<typeof useRowCursor>[`rowProps`]>
+/**
+ * A row's cursor props, and what happens when focus lands inside the row (Tab or a click), so a
+ * page can move its cursor there and keep one highlighted row.
+ */
+export type CursorProps = ReturnType<ReturnType<typeof useRowCursor>[`rowProps`]> & {
+  onFocusIn?: (event: FocusEvent) => void
+}
 
 /**
  * A running run: on a phone the mark and the issue, the title in two lines, then the "Now:" line,
@@ -76,7 +82,7 @@ export function RunRow(
   const figures = (
     <>
       {elapsed}
-      {` · ${usd(run.costUsd)}`}
+      {` · ${cents(run.costUsd)}`}
     </>
   )
   return (
@@ -119,6 +125,7 @@ export function CursorRowBox(
       aria-current={cursor[`aria-current`]}
       class={cursor.class}
       data-e2e={e2e}
+      onFocusIn={cursor.onFocusIn}
     >
       {children}
     </div>
@@ -128,7 +135,7 @@ export function CursorRowBox(
 /**
  * A "Needs you" row: its kind, title, project, age and when it was pushed, on one line from `sm`.
  * An unanswered row is a button that opens the answer panel; an answered one says what it was
- * answered with and when, and links to its run or GitHub.
+ * answered with and when, and links to its run, or to GitHub in a new tab.
  */
 export function WaitingLine(
   { row, now, target, navigate, cursor, onOpenAsk }: {
@@ -182,6 +189,9 @@ export function WaitingLine(
           <Link
             href={href}
             navigate={target.page !== null ? navigate : undefined}
+            // GitHub opens in a new tab, as Enter's `onOpenUrl` opens it.
+            target={target.page === null ? `_blank` : undefined}
+            rel={target.page === null ? `noopener noreferrer` : undefined}
             class={layout}
           >
             {body}

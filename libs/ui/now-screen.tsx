@@ -15,7 +15,6 @@ import { ErrorState } from "@spy4x/preact-ui/error-state"
 import { useFormat } from "@spy4x/preact-ui/format"
 import { useHotkeys } from "@spy4x/preact-ui/hotkeys"
 import { Section, Stack } from "@spy4x/preact-ui/layout"
-import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
 import { Notice } from "@spy4x/preact-ui/notice"
 import { PageAction, PageHeader } from "@spy4x/preact-ui/page-header"
 import { IconChatBubble } from "@spy4x/preact-icons"
@@ -30,12 +29,12 @@ import {
   type WaitingRow,
 } from "@domain/engine"
 import type { ConnectionStatus } from "./frame.tsx"
-import { runName, usd } from "./engine-overview-text.ts"
+import { cents, runName } from "./engine-overview-text.ts"
 import { perHundred } from "./engine-overview-screen.tsx"
 import { AnswerPanel, type AnswerStatus, type NowAnswer } from "./now-answer-panel.tsx"
 import {
   BUDGET_WARN_PERCENT,
-  FAILED_MEANING,
+  failedBody,
   firstLine,
   LIVE_AGAIN_MS,
   NEEDS_YOU_SHOWN,
@@ -175,7 +174,11 @@ export function NowScreen(props: NowScreenProps): JSX.Element {
           />
         )
         : !online
-        ? <EmptyState title={T.offlineEmpty} />
+        ? (
+          <Card data-e2e="now-offline-empty">
+            <EmptyState inset title={T.offlineEmpty} />
+          </Card>
+        )
         : error !== null
         ? <SectionErrors onRetry={props.onRetry} />
         : <Loading />}
@@ -280,7 +283,35 @@ function Connection(
   return null
 }
 
-/** Nothing for {@link SKELETON_DELAY_MS}, then skeletons shaped like the rows. */
+/** One pulsing placeholder bar; the pulse stops under reduced motion. */
+const BAR = `animate-pulse rounded bg-track motion-reduce:animate-none`
+
+/** A section's skeleton: its title, then `rows` rows in a card, each as tall as a real row. */
+function SkeletonSection({ rows }: { rows: number }): JSX.Element {
+  return (
+    <div class="flex flex-col gap-3">
+      <div class={`${BAR} h-5 w-32`} />
+      <Card class="divide-y divide-subtle overflow-hidden">
+        {Array.from({ length: rows }, (_, index) => (
+          <div
+            key={index}
+            class="flex min-h-14 items-center gap-2 px-4 py-3 sm:min-h-9 sm:px-6 sm:py-1"
+            data-e2e="now-skeleton-row"
+          >
+            <div class={`${BAR} size-4 shrink-0 rounded-full`} />
+            <div class={`${BAR} h-4 min-w-0 flex-1`} />
+            <div class={`${BAR} hidden h-4 w-28 shrink-0 sm:block`} />
+          </div>
+        ))}
+      </Card>
+    </div>
+  )
+}
+
+/**
+ * Nothing for {@link SKELETON_DELAY_MS}, then skeletons shaped like Now: the first line, the
+ * "Today" meter, then Running now and Needs you as rows.
+ */
 function Loading(): JSX.Element {
   const [shown, setShown] = useState(false)
   useEffect(() => {
@@ -291,11 +322,19 @@ function Loading(): JSX.Element {
     <div role="status" aria-label={T.loading} data-e2e="now-loading">
       {shown
         ? (
-          <Stack gap="lg">
-            <LoadingSkeleton rows={1} />
-            <LoadingSkeleton rows={3} />
-            <LoadingSkeleton rows={6} />
-          </Stack>
+          <div class="flex flex-col gap-6" aria-hidden="true">
+            <div class="flex flex-col gap-4">
+              <div class={`${BAR} h-6 w-56 max-w-full`} data-e2e="now-skeleton-first-line" />
+              <div class="grid gap-4 sm:grid-cols-2" data-e2e="now-skeleton-today">
+                <div class="flex flex-col gap-2">
+                  <div class={`${BAR} h-4 w-40`} />
+                  <div class={`${BAR} h-2 w-full rounded-full`} />
+                </div>
+              </div>
+            </div>
+            <SkeletonSection rows={2} />
+            <SkeletonSection rows={3} />
+          </div>
         )
         : null}
     </div>
@@ -358,6 +397,23 @@ function NowBody(
     onOpen: (index) => open(rows[index]),
     enabled: singleKeys,
   })
+  /**
+   * Focus landing in row `row` (Tab, a click) moves the cursor there too, so one row stays
+   * highlighted. `useRowCursor` has no setter, so this presses the keys it listens to, `j` or `k`,
+   * once per row between, on the row itself.
+   */
+  const follow = (row: number) => (event: FocusEvent) => {
+    const view = (event.currentTarget as Element | null)?.ownerDocument.defaultView
+    if (row === cursor.index || !view) return
+    // From no row (-1) the first `j` lands on row 0, so the count holds there too. With the row
+    // keys off the cursor ignores these presses.
+    const [key, code] = row > cursor.index ? [`j`, `KeyJ`] : [`k`, `KeyK`]
+    for (let i = 0; i < Math.abs(row - cursor.index); i++) {
+      event.currentTarget!.dispatchEvent(
+        new view.KeyboardEvent(`keydown`, { key, code, bubbles: true, cancelable: true }),
+      )
+    }
+  }
   useHotkeys([{
     keys: `o`,
     handler: () => {
@@ -453,7 +509,7 @@ function NowBody(
                   live={online}
                   href={runHref(run.id)}
                   navigate={navigate}
-                  cursor={cursor.rowProps(index)}
+                  cursor={{ ...cursor.rowProps(index), onFocusIn: follow(index) }}
                 />
               ))}
             </Card>
@@ -479,6 +535,7 @@ function NowBody(
                     onOpenAsk={props.onOpenAsk}
                     cursor={{
                       ...rowProps,
+                      onFocusIn: follow(overview.running.length + index),
                       ref: (element) => {
                         rowProps.ref(element)
                         if (index === NEEDS_YOU_SHOWN) firstMore.current = element
@@ -520,14 +577,14 @@ function FirstLine({ overview }: { overview: EngineOverview }): JSX.Element {
 function Today({ overview }: { overview: EngineOverview }): JSX.Element {
   const { merged7, cost7 } = overview.kpis
   // No merged issue or no spend has no ratio, so the fact hides rather than show a dash.
-  const merged = merged7 > 0 && cost7 > 0 ? perHundred(merged7, cost7) : null
+  const merged = merged7 > 0 && cost7 > 0 ? perHundred(merged7, cost7, cents) : null
   return (
     <div class="grid gap-4 text-muted sm:grid-cols-2" data-e2e="now-today">
       <UsageMeter
         label={T.spentToday}
         used={overview.banner.todayUsd}
         limit={overview.banner.budgetUsd}
-        format={usd}
+        format={cents}
         warnAt={BUDGET_WARN_PERCENT}
       />
       {merged
@@ -560,7 +617,7 @@ function Alarm(
     return (
       <Notice
         tone="danger"
-        title={T.budgetSpent(usd(alarm.todayUsd), usd(alarm.budgetUsd))}
+        title={T.budgetSpent(cents(alarm.todayUsd), cents(alarm.budgetUsd))}
         action={action(RINGMASTER_PATHS.limits, T.changeBudget)}
         data-e2e="now-alarm"
       >
@@ -576,7 +633,7 @@ function Alarm(
       action={action(runHref(alarm.id), T.openRun)}
       data-e2e="now-alarm"
     >
-      {FAILED_MEANING[alarm.status] ?? FAILED_MEANING.failed}
+      {failedBody(alarm)}
     </Notice>
   )
 }

@@ -293,10 +293,14 @@ function BannerLine({ item, now }: { item: BannerItem; now: number }): JSX.Eleme
 }
 
 /** Merged issues per $100 spent, with its line under it. */
-export function perHundred(merged: number, cost: number): { value: string; sub: string } {
+export function perHundred(
+  merged: number,
+  cost: number,
+  money: (value: number) => string = usd,
+): { value: string; sub: string } {
   return merged === 0 || cost === 0 ? { value: `–`, sub: TEXT.noMerged } : {
     value: ((merged / cost) * 100).toFixed(1),
-    sub: TEXT.mergedFor(merged, usd(cost)),
+    sub: TEXT.mergedFor(merged, money(cost)),
   }
 }
 

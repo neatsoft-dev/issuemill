@@ -31,15 +31,17 @@ Seed's own `/overview` page is unchanged.
 Now answers one question: what runs now, and what needs the owner. Top to bottom
 (`libs/ui/now-screen.tsx`, its words in `libs/ui/now-text.ts`):
 
-1. **The first line**, always: "Nothing needs you. 2 runs working.", "Nothing needs you. Nothing
-   is running." or "3 things need you · 2 running". The count is `needsYouCount`
+1. **The first line**, always: "Nothing needs you. 2 runs working.", "Nothing needs you." (the
+   "Running now" section says why nothing runs) or "3 things need you · 2 running". The count is `needsYouCount`
    (`libs/domain/engine/needs-you.ts`), the same function as the rail's badge and the "Needs you"
    title, so the three always agree. It counts only the rows with no answer
    ([engine-asks.md](engine-asks.md#answers-to-needs-you)).
 2. **Today**, muted: today's spend against the daily budget, a bar that warns from 90%, and merged
    issues per $100 over 7 days.
 3. **Alarms**, each with one action: the spent budget (**Change budget**, to
-   [Limits](limits-page.md)), a run that failed in the last 24 hours (**Open run**). A run that
+   [Limits](limits-page.md)), a run that failed in the last 24 hours (**Open run**), whose second
+   line says what happened and what the system did: the failure counts as an attempt, and the
+   issue is now blocked, or two failures block it, or a run with no issue counts nothing. A run that
    cost over $100, stalls of the headless loop and an old transcript import are not alarms on Now.
 4. **Banners** over the lists, as warnings: the lead's pause with its reason (no button: there is
    no API to resume the lead yet, so it is no red alarm), the newest GitHub check older than 15
@@ -81,14 +83,16 @@ in a field; its hint shows only with a fine pointer. Undo is `DELETE /api/engine
 already answered or closed. Nothing changed." and reads again; any other error shows in the panel.
 
 `j` and `k` move one highlight over the running and "Needs you" rows. Enter opens the row: an
-unanswered one in the answer panel, else its run's page, else its GitHub address. `o` opens it on
-GitHub, only at `https://github.com/`. They match the physical key, so they work on any layout, and
+unanswered one in the answer panel, else its run's page, else its GitHub address, in a new tab as a
+click opens it. `o` opens it on GitHub, only at `https://github.com/`. Focus landing in a row (Tab,
+a click) moves the highlight there, so one row is highlighted. They match the physical key, so they work on any layout, and
 do nothing in a field, with a modifier, or with single-key shortcuts turned off.
 
 With no projects Now asks for one (**Add project**). While it loads it shows nothing for 300 ms,
-then skeletons. A failed first read shows an error with **Try again** per section; a failed later
+then skeletons shaped like Now: the first line, the "Today" meter and rows. A failed first read shows an error with **Try again** per section; a failed later
 read keeps the last overview under one error. Offline, it keeps what was running at the last read,
-says so, and stops the clocks. While the live socket reconnects it says "Live updates paused.
+says so, and stops the clocks; with nothing read yet it says so in a card. Times read "1 h 27 min"
+and every cost and budget has cents ("$12.00"), since a run often costs under a dollar. While the live socket reconnects it says "Live updates paused.
 Reconnecting…", then "Live again." for a few seconds.
 
 ### The admin overview

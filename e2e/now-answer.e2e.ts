@@ -12,6 +12,7 @@ import { signUpWithCode } from "./fixtures/sign-up.ts"
  * is the whole page, with its question focused and no axe-core violation. On a phone, the panel
  * says "Answer saved." and offers Undo itself, and a question's row shows the typed answer. The
  * command palette finds an ask by an alias (spy4x/ringmaster#252) and opens the panel on it.
+ * After `j j j`, Tab into the rows moves the highlight to the focused row, so only one shows.
  */
 
 const appBase = "http://app.localhost"
@@ -270,6 +271,61 @@ test.describe("answering on Now", () => {
       await expect(row).toContainText(new RegExp(`Answered: ${typed} · \\d{1,2}:\\d{2}( [AP]M)?$`))
     } finally {
       await context.close()
+      for (const id of asks) {
+        await request.post(`${appBase}/api/test/engine-ask/close`, { data: { id } })
+      }
+      const cleaned = await request.post(`${appBase}/api/test/cleanup-user`, {
+        data: { login: email },
+      })
+      expect.soft(cleaned.status(), await cleaned.text()).toBe(200)
+    }
+  })
+
+  test("after j j j, Tab into the rows leaves one highlighted row: the one with focus", async ({ page, request }) => {
+    test.setTimeout(90_000)
+    const tag = uuidV7().slice(-8)
+    const email = `e2e-now-cursor-${tag}@example.com`
+    const asks: string[] = []
+    try {
+      await signUpOperator(request, email)
+      // A run of `seed` makes it a project, so Now lists the asks.
+      const run = await request.post(`${appBase}/api/test/engine-run`, {
+        data: { name: `e2e-${tag}` },
+      })
+      expect(run.ok(), await run.text()).toBe(true)
+      for (let i = 0; i < 4; i++) {
+        asks.push(
+          await openAsk(request, {
+            kind: `manual`,
+            question: `Cursor step ${i} ${tag}`,
+            context: ``,
+            minutesAgo: 43_200 - i,
+          }),
+        )
+      }
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await signIn(page, email, password)
+      const rows = page.locator("[data-e2e=now-running-row], [data-e2e=now-needs-row]")
+      await gotoApp(page, `/`, rows.filter({ hasText: `Cursor step 3 ${tag}` }))
+      await page.locator("body").click({ position: { x: 1, y: 1 } })
+      for (const _ of [1, 2, 3]) await page.keyboard.press(`j`)
+      const current = page.locator(
+        "[data-e2e=now-running-row][aria-current=true], [data-e2e=now-needs-row][aria-current=true]",
+      )
+      await expect(current).toHaveCount(1)
+      // Tab until focus lands in a row: the rail and the header come first.
+      const inRow = () =>
+        page.evaluate(() =>
+          document.activeElement?.closest(
+            `[data-e2e=now-running-row], [data-e2e=now-needs-row]`,
+          ) !==
+            null
+        )
+      for (let i = 0; i < 40 && !(await inRow()); i++) await page.keyboard.press(`Tab`)
+      expect(await inRow()).toBe(true)
+      await expect(current).toHaveCount(1)
+      await expect(current.locator(`:focus`)).toHaveCount(1)
+    } finally {
       for (const id of asks) {
         await request.post(`${appBase}/api/test/engine-ask/close`, { data: { id } })
       }

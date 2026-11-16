@@ -379,7 +379,7 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
 
 /** How long a run took, or has run so far, ticking while it is going. */
 function RunDuration({ run }: { run: RunListRow }): JSX.Element {
-  // Isolated, so an RTL page keeps "10 hr, 1 min" in its own order.
+  // Isolated, so an RTL page keeps "10 h 1 min" in its own order.
   return (
     <bdi>
       <Elapsed
