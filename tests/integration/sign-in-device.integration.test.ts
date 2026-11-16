@@ -208,7 +208,9 @@ async function buildApp(sql: postgres.Sql) {
   /** The owner's password, reset with a mailed code or changed while signed in, to NEW_PASSWORD. */
   const newPassword = async (how: "reset" | "change"): Promise<void> => {
     if (how === "reset") {
-      const issued = await issuePasswordReset(db.authStore, OWNER, new Date(clock.ms))
+      // Issued on the host clock, the one `resetPassword` checks the code's expiry against: the
+      // test's fixed clock would make the code expire once that date passes.
+      const issued = await issuePasswordReset(db.authStore, OWNER, new Date())
       if (!issued) throw new Error("no reset code was issued")
       expect(await signIn.resetPassword(OWNER, issued.code, NEW_PASSWORD)).toBe(true)
       return
