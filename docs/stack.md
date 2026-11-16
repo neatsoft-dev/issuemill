@@ -370,9 +370,10 @@ vertical, through per-service resource limits.
 
 CI is Woodpecker: `.woodpecker/ci.yml` on every pull request (`.woodpecker/wip.yml`, `check`
 only, while its title starts with `[WIP]`), push to `main`, version tag and nightly cron run on
-`main`. Its steps are listed once, in [woodpecker-ci-setup.md](woodpecker-ci-setup.md). A `v*` tag also
-publishes the images (`.woodpecker/release.yml`). Deploys are not wired up
-(`.woodpecker/deploy.yml.example`).
+`main`, and the browser steps in `.woodpecker/ci-browser.yml`, at the same time, on all of them
+but a push to `main`. Their steps are listed once, in
+[woodpecker-ci-setup.md](woodpecker-ci-setup.md). A `v*` tag also publishes the images
+(`.woodpecker/release.yml`). Deploys are not wired up (`.woodpecker/deploy.yml.example`).
 
 ## Conventions worth keeping
 

@@ -41,11 +41,12 @@ deno task test:integration tests/integration/db.integration.test.ts  # one, need
 
 ## Merging
 
-Merge a pull request only when its title has no `[WIP]` and `ci/woodpecker/pr/ci` is green on its
+Merge a pull request only when its title has no `[WIP]` and both `ci/woodpecker/pr/ci` and
+`ci/woodpecker/pr/ci-browser` (the browser steps, `.woodpecker/ci-browser.yml`) are green on its
 head commit, because this private repository has no branch protection: GitHub does not block a
 merge, whatever the checks say. A `[WIP]` title runs only `check` (`ci/woodpecker/pr/wip`), so
-look for `ci/woodpecker/pr/ci` by name: right after the title loses `[WIP]`, `gh pr checks --watch`
-sees only the green `wip` status and exits at once. The tick's merge in code holds the same line
+look for both statuses by name: right after the title loses `[WIP]`, `gh pr checks --watch` sees
+only the green `wip` status and exits at once. The tick's merge in code holds the same line
 ([spy4x/ringmaster#320](https://github.com/spy4x/ringmaster/pull/320)).
 
 ## Three layers of UI

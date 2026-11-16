@@ -7,7 +7,9 @@
 #      every pull request root on the agent host. `deno task deploy` builds the images on the
 #      server already, so the step can go; a check that the images build belongs in kaniko with
 #      `--no-push`, as `release.yml` does it.
-#   2. It should wait for `ci.yml`: add a top-level `depends_on: [ci]` to the workflow.
+#   2. It should wait for `ci.yml`: add a top-level `depends_on: [ci]` to the workflow. Name `ci`
+#      alone: ci-browser.yml does not run on a push to `main`, so a deploy that waited for
+#      `ci-browser` would never start.
 # The branch is `main`, the default branch of this repository.
 #
 # Images are not built here for releases: release.yml publishes `<IMAGE_PREFIX>-api`, `-spa` and

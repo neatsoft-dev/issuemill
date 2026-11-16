@@ -51,8 +51,8 @@
 # traces of its failed tests, is kept in `results/` of its report folder, whatever the reporter.
 # With `E2E_SPA` set, every spec asked for runs in one pass against that server.
 #
-# CI runs this script too (.woodpecker/ci.yml), in a container that is thrown away afterwards and
-# has no container tool. Two variables stand in for the containers there:
+# CI runs this script too (.woodpecker/ci-browser.yml), in a container that is thrown away
+# afterwards and has no container tool. Two variables stand in for the containers there:
 #   - `E2E_SERVICES=environment`: Postgres and Valkey are already running and named by `DB_HOST`,
 #     `DB_PORT`, `DB_USER`, `DB_PASS`, `DB_NAME`, `KV_HOSTNAME`, `KV_PORT` and `KV_PASSWORD`. The
 #     script waits for both, connects to `DB_NAME`, drops and creates its own database
