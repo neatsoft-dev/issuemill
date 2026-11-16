@@ -15,6 +15,11 @@ while read -r _ local_sha _ _; do
 done
 [ -z "$needed" ] && exit 0
 
+# Git hands the hook GIT_DIR and its kin. A test that runs `git init` in a temp folder would then
+# re-initialise this repository instead (core.bare = true, an emptied index), so drop them all.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
+
 # CI's locale: some tests format dates and numbers differently in another one.
 LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 deno task check
 status=$?

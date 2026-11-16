@@ -12,6 +12,8 @@ const FAKE_DENO = `#!/bin/sh
 [ -n "$FAKE_DENO_DEPTH" ] && exit 99
 export FAKE_DENO_DEPTH=1
 printf '%s LANG=%s LC_ALL=%s\\n' "$*" "$LANG" "$LC_ALL" >> "$FAKE_DENO_LOG"
+# As a test making a scratch repository does: with the hook's GIT_DIR it hits the pushing one.
+git init -q "$FAKE_DENO_SCRATCH" || exit 98
 exit "$FAKE_DENO_STATUS"
 `
 
@@ -52,6 +54,7 @@ async function withRepo(test: (repo: Repo) => Promise<void>) {
           GIT_COMMITTER_EMAIL: `test@example.com`,
           FAKE_DENO_LOG: log,
           FAKE_DENO_STATUS: String(checkStatus),
+          FAKE_DENO_SCRATCH: `${dir}/scratch`,
         },
       }).output()
       const decoder = new TextDecoder()
@@ -152,4 +155,22 @@ Deno.test(`without origin/main the check runs, even for a branch with no change`
     const push = await repo.git([`push`, `origin`, `claim`], 1)
     expect(push.code).not.toBe(0)
     expect(await repo.calls()).toHaveLength(1)
+  }))
+
+/** Asserts the check's `git init` left the pushing repository a work tree with a clean index. */
+async function expectIntact(repo: Repo, cwd: string) {
+  expect((await repo.git([`-C`, cwd, `config`, `core.bare`])).output.trim()).toBe(`false`)
+  expect((await repo.git([`-C`, cwd, `status`, `--porcelain`])).output).toBe(``)
+}
+
+Deno.test(`the check's git init leaves the main checkout alone when pushing from a worktree`, () =>
+  withRepo(async (repo) => {
+    const tree = `${repo.work}-tree`
+    await repo.git([`worktree`, `add`, `-q`, `-b`, `feature`, tree])
+    await Deno.writeTextFile(`${tree}/a.txt`, `two\n`)
+    await repo.git([`-C`, tree, `commit`, `-qam`, `two`])
+    const push = await repo.git([`-C`, tree, `push`, `origin`, `feature`], 0)
+    expect(push.code).toBe(0)
+    await expectIntact(repo, repo.work)
+    await expectIntact(repo, tree)
   }))
