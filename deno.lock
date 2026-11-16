@@ -20,20 +20,22 @@
     "jsr:@spy4x/platform@1.126.0": "1.126.0",
     "jsr:@spy4x/platform@^1.126.0": "1.126.0",
     "jsr:@spy4x/platform@^1.91.0": "1.126.0",
-    "jsr:@spy4x/preact-charts@14.9.0": "14.9.0",
-    "jsr:@spy4x/preact-cn@^14.9.0": "14.9.0",
-    "jsr:@spy4x/preact-icons@14.9.0": "14.9.0",
-    "jsr:@spy4x/preact-icons@^14.9.0": "14.9.0",
-    "jsr:@spy4x/preact-server@14.9.0": "14.9.0",
-    "jsr:@spy4x/preact-signals@14.9.0": "14.9.0",
-    "jsr:@spy4x/preact-system@14.9.0": "14.9.0",
-    "jsr:@spy4x/preact-theme@14.9.0": "14.9.0",
-    "jsr:@spy4x/preact-theme@^14.9.0": "14.9.0",
-    "jsr:@spy4x/preact-ui@14.9.0": "14.9.0",
-    "jsr:@spy4x/preact-ui@^14.9.0": "14.9.0",
+    "jsr:@spy4x/preact-charts@16.1.0": "16.1.0",
+    "jsr:@spy4x/preact-cn@^16.1.0": "16.1.0",
+    "jsr:@spy4x/preact-icons@16.1.0": "16.1.0",
+    "jsr:@spy4x/preact-icons@^16.1.0": "16.1.0",
+    "jsr:@spy4x/preact-playwright@^16.1.0": "16.1.0",
+    "jsr:@spy4x/preact-server@16.1.0": "16.1.0",
+    "jsr:@spy4x/preact-signals@16.1.0": "16.1.0",
+    "jsr:@spy4x/preact-system@16.1.0": "16.1.0",
+    "jsr:@spy4x/preact-theme@16.1.0": "16.1.0",
+    "jsr:@spy4x/preact-theme@^16.1.0": "16.1.0",
+    "jsr:@spy4x/preact-ui@16.1.0": "16.1.0",
+    "jsr:@spy4x/preact-ui@^16.1.0": "16.1.0",
     "jsr:@spy4x/realtime@1.126.0": "1.126.0",
     "jsr:@spy4x/realtime@1.91.0": "1.91.0",
     "jsr:@spy4x/search@1.126.0": "1.126.0",
+    "jsr:@spy4x/search@^1.126.0": "1.126.0",
     "jsr:@spy4x/server@1.126.0": "1.126.0",
     "jsr:@spy4x/time@1.126.0": "1.126.0",
     "jsr:@spy4x/time@^1.126.0": "1.126.0",
@@ -85,7 +87,7 @@
     "npm:@deno/vite-plugin@2.0.4": "2.0.4_vite@7.3.6",
     "npm:@hexagon/base64@^1.1.27": "1.1.28",
     "npm:@jsr/spy4x__platform@1.126.0": "1.126.0",
-    "npm:@jsr/spy4x__preact-system@14.9.0": "14.9.0",
+    "npm:@jsr/spy4x__preact-system@16.1.0": "16.1.0",
     "npm:@levischuck/tiny-cbor@~0.2.2": "0.2.11",
     "npm:@modelcontextprotocol/sdk@1.32.2": "1.32.2_zod@4.6.7",
     "npm:@noble/ciphers@^2.1.1": "2.4.0",
@@ -242,35 +244,36 @@
         "npm:ws"
       ]
     },
-    "@spy4x/preact-charts@14.9.0": {
-      "integrity": "09bfa7db45b9821ad0d38dd14cca24d99970c7aa27853d7e79f1dc31071dec9d",
+    "@spy4x/preact-charts@16.1.0": {
+      "integrity": "1b9fcab78d5331b4cb0fbff1312e07db800ac27b65585aec851b70438a183289",
       "dependencies": [
-        "jsr:@spy4x/platform@1.126.0",
+        "jsr:@spy4x/platform@^1.126.0",
         "jsr:@spy4x/preact-cn",
-        "jsr:@spy4x/preact-icons@^14.9.0",
-        "jsr:@spy4x/preact-ui@^14.9.0",
-        "jsr:@spy4x/time@1.126.0",
-        "jsr:@spy4x/validation@1.126.0",
-        "npm:@preact/signals@^2.5.1",
+        "jsr:@spy4x/preact-icons@^16.1.0",
+        "jsr:@spy4x/preact-ui@^16.1.0",
+        "jsr:@spy4x/time@^1.126.0",
         "npm:arktype",
         "npm:preact@^10.29.8",
         "npm:tailwind-merge"
       ]
     },
-    "@spy4x/preact-cn@14.9.0": {
-      "integrity": "f79fca0730cdf4868255d56db6caff48a449d8d5ee03dfc49e10fb31e082bc81",
+    "@spy4x/preact-cn@16.1.0": {
+      "integrity": "49e4354676225cb84aa1e51174ea22408b5ef0dc730b5c5997dbd0319e12f24c",
       "dependencies": [
         "npm:tailwind-merge"
       ]
     },
-    "@spy4x/preact-icons@14.9.0": {
-      "integrity": "1d3734386b801bd5f5b4b9cb512bc0a9cc5d7cfcf45c5211d83927dc69d69fd4",
+    "@spy4x/preact-icons@16.1.0": {
+      "integrity": "69c93634628aacb7a3d7347fb8dbedaa31ac38516c1b94ed7c5528f2a2370ccf",
       "dependencies": [
         "npm:preact@^10.29.8"
       ]
     },
-    "@spy4x/preact-server@14.9.0": {
-      "integrity": "35d8bf9bf31987c19469c40ef1f5118018d1b2b0de1e41f72e3497489998a8c4",
+    "@spy4x/preact-playwright@16.1.0": {
+      "integrity": "8b78b21911bc78f0be5bd3cd3ea8558f375adfa638b4c2839a3666bad3c7913a"
+    },
+    "@spy4x/preact-server@16.1.0": {
+      "integrity": "87cb38a676b885684d171e820e41f13242db16687f08bbe6b41195ae5991aff3",
       "dependencies": [
         "jsr:@std/encoding@1.0.11",
         "jsr:@std/media-types",
@@ -279,12 +282,12 @@
         "npm:preact@^10.29.8"
       ]
     },
-    "@spy4x/preact-signals@14.9.0": {
-      "integrity": "fd8f6aac073bf654c960ff09eb5db79f96b02371bc47bd9deaba7f80faf51ac1",
+    "@spy4x/preact-signals@16.1.0": {
+      "integrity": "b94756951f7850711d6bcd623b693c2bb4817416cad0d616e876ce872f023be3",
       "dependencies": [
-        "jsr:@spy4x/platform@1.126.0",
-        "jsr:@spy4x/time@1.126.0",
-        "jsr:@spy4x/validation@1.126.0",
+        "jsr:@spy4x/platform@^1.126.0",
+        "jsr:@spy4x/time@^1.126.0",
+        "jsr:@spy4x/validation@^1.126.0",
         "jsr:@std/encoding@1.0.11",
         "npm:@preact/signals-core@^1.12.1",
         "npm:@preact/signals@^2.5.1",
@@ -293,36 +296,37 @@
         "npm:wouter-preact"
       ]
     },
-    "@spy4x/preact-system@14.9.0": {
-      "integrity": "f6dea4c8d4171cac4acdfbe5aa188d15c6d3ab5ee6566312b2b76cc1f1877f97",
+    "@spy4x/preact-system@16.1.0": {
+      "integrity": "ca5d5648d2b3f3da43a8f00b6e0e7b793272627363b56e52e561407ba94a16cc",
       "dependencies": [
-        "jsr:@spy4x/platform@1.126.0",
+        "jsr:@spy4x/platform@^1.126.0",
         "jsr:@spy4x/preact-cn",
-        "jsr:@spy4x/preact-icons@^14.9.0",
-        "jsr:@spy4x/preact-theme@^14.9.0",
-        "jsr:@spy4x/preact-ui@^14.9.0",
-        "jsr:@spy4x/time@1.126.0",
+        "jsr:@spy4x/preact-icons@^16.1.0",
+        "jsr:@spy4x/preact-playwright",
+        "jsr:@spy4x/preact-theme@^16.1.0",
+        "jsr:@spy4x/preact-ui@^16.1.0",
+        "jsr:@spy4x/time@^1.126.0",
         "npm:@preact/signals@^2.5.1",
         "npm:preact@^10.29.8"
       ]
     },
-    "@spy4x/preact-theme@14.9.0": {
-      "integrity": "d0c0f07401e5bd232738d127547b33c1fb726e7f0aef887b6a5ee9aa91ef45f6",
+    "@spy4x/preact-theme@16.1.0": {
+      "integrity": "dab8cb41cef7f601aca6931faa32e2f85f4fec4f23cbdd9636573c520b5be8ce",
       "dependencies": [
-        "jsr:@spy4x/platform@1.126.0",
+        "jsr:@spy4x/platform@^1.126.0",
         "jsr:@std/path@1.1.6",
         "jsr:@std/semver"
       ]
     },
-    "@spy4x/preact-ui@14.9.0": {
-      "integrity": "307618e8c8c88eb3b6f88cc3f784c2b077e4ebe0f118f45e78fb36c189f1ccc3",
+    "@spy4x/preact-ui@16.1.0": {
+      "integrity": "77c5a107e87be24fe4e3755e6625a2d846434807a64c7dc9f188c224ff37f997",
       "dependencies": [
-        "jsr:@spy4x/platform@1.126.0",
+        "jsr:@spy4x/platform@^1.126.0",
         "jsr:@spy4x/preact-cn",
-        "jsr:@spy4x/preact-icons@^14.9.0",
-        "jsr:@spy4x/preact-theme@^14.9.0",
-        "jsr:@spy4x/search",
-        "jsr:@spy4x/time@1.126.0",
+        "jsr:@spy4x/preact-icons@^16.1.0",
+        "jsr:@spy4x/preact-theme@^16.1.0",
+        "jsr:@spy4x/search@^1.126.0",
+        "jsr:@spy4x/time@^1.126.0",
         "npm:@preact/signals@^2.5.1",
         "npm:arktype",
         "npm:preact-render-to-string",
@@ -886,19 +890,19 @@
       "integrity": "sha512-juxDlmpoejeDYSNwuNU+N6/J8aIppFAhds+DD5zoTk3VYUof2ZRly11O2jolZLs9AUezX3JLrOMweuHbRowtRg==",
       "tarball": "https://npm.jsr.io/~/11/@jsr/hono__hono/4.13.8.tgz"
     },
-    "@jsr/spy4x__email@1.126.0": {
-      "integrity": "sha512-YL3Kz3x8/20fO1fZixbEmAAiMnjb0ZZy2UOekw9gpnQzIzUHlM02WZ0V8CoaRoU0VpC7ZTz3YzgZYCLXYmfilw==",
+    "@jsr/spy4x__email@1.129.0": {
+      "integrity": "sha512-Qcl9TFw0YB4WcKH7YVoG7UwIHPlUrP0/Gm16Lqiv43wMyi8dZGcKLQURG3giEqkVNNBPFvyzQTeo3xy4HzZ8IA==",
       "dependencies": [
         "@jsr/spy4x__net",
         "@jsr/spy4x__time",
         "@jsr/std__encoding",
         "nodemailer"
       ],
-      "tarball": "https://npm.jsr.io/~/11/@jsr/spy4x__email/1.126.0.tgz"
+      "tarball": "https://npm.jsr.io/~/11/@jsr/spy4x__email/1.129.0.tgz"
     },
-    "@jsr/spy4x__net@1.126.0": {
-      "integrity": "sha512-GI+59M8FTPub9ervIlH64WytW6MOhVztnOyN3tIfFSQMxs8sk/Fhjm3qRqh+z+vlhzzHcTFwGQ+BozbGP46HHQ==",
-      "tarball": "https://npm.jsr.io/~/11/@jsr/spy4x__net/1.126.0.tgz"
+    "@jsr/spy4x__net@1.129.0": {
+      "integrity": "sha512-3EFDLeBIEW95p0PKE6SYCVtziJcuSgqGVD9arUnzyY6Q/gLWkHGKcdFnGot8+IUtQtZ3+sjY1fdDPMCaisBskQ==",
+      "tarball": "https://npm.jsr.io/~/11/@jsr/spy4x__net/1.129.0.tgz"
     },
     "@jsr/spy4x__platform@1.126.0": {
       "integrity": "sha512-sa1vkhzOsHXsnfehiHvTjSKu7MNKuMCqnlFUda6D1A9mrEc/3Ua6jGkGLAtt8ddmoE2DCvbcFwpg0pnPkWz6Ww==",
@@ -920,47 +924,72 @@
       ],
       "tarball": "https://npm.jsr.io/~/11/@jsr/spy4x__platform/1.126.0.tgz"
     },
-    "@jsr/spy4x__preact-cn@14.9.0": {
-      "integrity": "sha512-7DYWa/SMajZrDqsrtFFlcOXdT82NOedni0BuMtBoOG8qHBLRPJ1isu1bEJTg3bCNK72GH2nS4aZvjDgl+C9c5A==",
+    "@jsr/spy4x__platform@1.129.0": {
+      "integrity": "sha512-wqpkcArHv8NLLsHDRgeFdhn5/yEk9UsL4UqtNi1wPSRGd5Bn+Oapu+PN/uujKQXlpH7iaRTa+hxVRiad6S4CEg==",
+      "dependencies": [
+        "@jsr/hono__hono",
+        "@jsr/spy4x__email",
+        "@jsr/spy4x__net",
+        "@jsr/spy4x__time",
+        "@jsr/spy4x__validation",
+        "@jsr/std__crypto",
+        "@jsr/std__csv",
+        "@jsr/std__encoding",
+        "@jsr/std__path",
+        "@jsr/std__ulid",
+        "@jsr/std__uuid",
+        "arktype",
+        "marked",
+        "ws"
+      ],
+      "tarball": "https://npm.jsr.io/~/11/@jsr/spy4x__platform/1.129.0.tgz"
+    },
+    "@jsr/spy4x__preact-cn@16.1.0": {
+      "integrity": "sha512-ilkUcpVmd6CBvcinxVdDzVs77/upagvDx5dpQyeiOuOPjcivG+QJgUidd/NJvzlc2wPcWxSKq0Z2dQcPmzm5qQ==",
       "dependencies": [
         "tailwind-merge"
       ],
-      "tarball": "https://npm.jsr.io/~/11/@jsr/spy4x__preact-cn/14.9.0.tgz"
+      "tarball": "https://npm.jsr.io/~/11/@jsr/spy4x__preact-cn/16.1.0.tgz"
     },
-    "@jsr/spy4x__preact-icons@14.9.0": {
-      "integrity": "sha512-oqFfYYQT//MDj8LFkI1yXQc1iB7aPdfUq7AUyK4dKaJbuU6pfL9Ncmj31cLG/+TTnWVc+T3r4PhVsh5SOhER6w==",
+    "@jsr/spy4x__preact-icons@16.1.0": {
+      "integrity": "sha512-KKL77uKHNM75mSGvTJhX44Vtd8HTMF3oxPbwmBVrDNklkqdoMILKydTwp30AmmqUM1jwsJB4eoRTzht7XfmkuA==",
       "dependencies": [
         "preact"
       ],
-      "tarball": "https://npm.jsr.io/~/11/@jsr/spy4x__preact-icons/14.9.0.tgz"
+      "tarball": "https://npm.jsr.io/~/11/@jsr/spy4x__preact-icons/16.1.0.tgz"
     },
-    "@jsr/spy4x__preact-system@14.9.0": {
-      "integrity": "sha512-5Z1Z8y+sZT34GsmWX+f34CKfsvCGVVdEq677SMgdNLhrFiLHG15sQpLG24OZO0rR7cKeu3lifzln2AqMQM4ZTg==",
+    "@jsr/spy4x__preact-playwright@16.1.0": {
+      "integrity": "sha512-hTTC777db/Jn1slNBjlBJ1qfmnpDSXchakDtRqjG2WfJlZWx3O7dX3PUNmURG0ntVw35zZAdV4SQ+kh2HF8Czg==",
+      "tarball": "https://npm.jsr.io/~/11/@jsr/spy4x__preact-playwright/16.1.0.tgz"
+    },
+    "@jsr/spy4x__preact-system@16.1.0": {
+      "integrity": "sha512-pVG/+syQlfjrBqIp8Xwq2vCxR4Do0hQIH3vx6uJLItBvAJc9RHslUIr/NuIt1dZLDSzph3ZwRiELJRyYHszxXw==",
       "dependencies": [
-        "@jsr/spy4x__platform",
+        "@jsr/spy4x__platform@1.129.0",
         "@jsr/spy4x__preact-cn",
         "@jsr/spy4x__preact-icons",
+        "@jsr/spy4x__preact-playwright",
         "@jsr/spy4x__preact-theme",
         "@jsr/spy4x__preact-ui",
         "@jsr/spy4x__time",
         "@preact/signals",
         "preact"
       ],
-      "tarball": "https://npm.jsr.io/~/11/@jsr/spy4x__preact-system/14.9.0.tgz"
+      "tarball": "https://npm.jsr.io/~/11/@jsr/spy4x__preact-system/16.1.0.tgz"
     },
-    "@jsr/spy4x__preact-theme@14.9.0": {
-      "integrity": "sha512-QncjCr1gHh66fgJDyE1k0X9Uv70L+JU7ZAtta2tB0OeAa5qVkE5ZtUKcaDVdo3SwLa9EAA1c96yUOojhKjqyPw==",
+    "@jsr/spy4x__preact-theme@16.1.0": {
+      "integrity": "sha512-QBtDEBZaWfyCWuFoDDhSYXqKoW6VAuNJXIJpza/P/DyYKKZxNCEN1CmeGT+KcdrQ2i8HCtRovdvn8lOYqkV1iw==",
       "dependencies": [
-        "@jsr/spy4x__platform",
+        "@jsr/spy4x__platform@1.129.0",
         "@jsr/std__path",
         "@jsr/std__semver"
       ],
-      "tarball": "https://npm.jsr.io/~/11/@jsr/spy4x__preact-theme/14.9.0.tgz"
+      "tarball": "https://npm.jsr.io/~/11/@jsr/spy4x__preact-theme/16.1.0.tgz"
     },
-    "@jsr/spy4x__preact-ui@14.9.0": {
-      "integrity": "sha512-cX6XzgbtKOmdtmwnjch+232+ck1ietOMAg5xWCKucDRbg/0MsK3AOVcm1NP9heYRuNX5J/94QfRsm5zKuyKgnw==",
+    "@jsr/spy4x__preact-ui@16.1.0": {
+      "integrity": "sha512-7vJCplZSdYWRpHUxGO+tnq6Z7KigG0VaZOxyl9OA0OgwMdbClF0Fcveh8utsryNqkmj04BQCkVilKm9QqL+ynQ==",
       "dependencies": [
-        "@jsr/spy4x__platform",
+        "@jsr/spy4x__platform@1.129.0",
         "@jsr/spy4x__preact-cn",
         "@jsr/spy4x__preact-icons",
         "@jsr/spy4x__preact-theme",
@@ -971,26 +1000,26 @@
         "preact",
         "preact-render-to-string"
       ],
-      "tarball": "https://npm.jsr.io/~/11/@jsr/spy4x__preact-ui/14.9.0.tgz"
+      "tarball": "https://npm.jsr.io/~/11/@jsr/spy4x__preact-ui/16.1.0.tgz"
     },
-    "@jsr/spy4x__search@1.126.0": {
-      "integrity": "sha512-TNzQttSWObEgzQygxLfbg42pqrzNqp+5/AhTP4NyiXgZ9Ntq85RIVZnI6jNwmoTGuDYHHE45+IvaD7NFvfZTiQ==",
+    "@jsr/spy4x__search@1.129.0": {
+      "integrity": "sha512-fJs+QXo9UUrBvVkbGGK/3Kdxdk52533vS+PRPsHUe/mZ+30n7hJ1GEqu4J17neNXI10dmJuZza4yqQxmbbQlFg==",
       "dependencies": [
-        "@jsr/spy4x__platform",
+        "@jsr/spy4x__platform@1.129.0",
         "minisearch"
       ],
-      "tarball": "https://npm.jsr.io/~/11/@jsr/spy4x__search/1.126.0.tgz"
+      "tarball": "https://npm.jsr.io/~/11/@jsr/spy4x__search/1.129.0.tgz"
     },
-    "@jsr/spy4x__time@1.126.0": {
-      "integrity": "sha512-6EoNWLAA4+qfHfnRlzCmgS9h9+DG1yReMaKGmJ7+u00ozsQJlx1sP6Y68kZrvkUu2ZqC8D1gRxJnLJ+uNshFQg==",
-      "tarball": "https://npm.jsr.io/~/11/@jsr/spy4x__time/1.126.0.tgz"
+    "@jsr/spy4x__time@1.129.0": {
+      "integrity": "sha512-FTWo3DUo9WU3+LveqplO3POYip/HJ/vA+rLERP7dQzogNZ/b+njxR/T5hegFoJgoh03A7M7OkB2C7wLPf8BvsA==",
+      "tarball": "https://npm.jsr.io/~/11/@jsr/spy4x__time/1.129.0.tgz"
     },
-    "@jsr/spy4x__validation@1.126.0": {
-      "integrity": "sha512-PZeNmzWOxJJ0hKxaZAyaRcKhgbNA4cRUThRCCxqQ4bFab3AGpwSRZZjRlKJD07sz0FGDQ5Kuyqr0A02wZ1qO9w==",
+    "@jsr/spy4x__validation@1.129.0": {
+      "integrity": "sha512-Vcli0xF0gcYbzHjUbTQDKIPwdlzE80gfB7wKyH8lz53SM0DWR9VIEsPSX3thITX73UulOVSP4frGxUzsPSSlLw==",
       "dependencies": [
         "arktype"
       ],
-      "tarball": "https://npm.jsr.io/~/11/@jsr/spy4x__validation/1.126.0.tgz"
+      "tarball": "https://npm.jsr.io/~/11/@jsr/spy4x__validation/1.129.0.tgz"
     },
     "@jsr/std__bytes@1.0.6": {
       "integrity": "sha512-St6yKggjFGhxS52IFLJWvkchRFbAKg2Xh8UxA4S1EGz7GJ2Ui+ssDDldj/w2c8vCxvl6qgR0HaYbKeFJNqujmA==",
@@ -2941,14 +2970,15 @@
       "jsr:@spy4x/integrations@1.126.0",
       "jsr:@spy4x/net@1.126.0",
       "jsr:@spy4x/platform@1.126.0",
-      "jsr:@spy4x/preact-charts@14.9.0",
-      "jsr:@spy4x/preact-icons@14.9.0",
-      "jsr:@spy4x/preact-server@14.9.0",
-      "jsr:@spy4x/preact-signals@14.9.0",
-      "jsr:@spy4x/preact-system@14.9.0",
-      "jsr:@spy4x/preact-theme@14.9.0",
-      "jsr:@spy4x/preact-ui@14.9.0",
+      "jsr:@spy4x/preact-charts@16.1.0",
+      "jsr:@spy4x/preact-icons@16.1.0",
+      "jsr:@spy4x/preact-server@16.1.0",
+      "jsr:@spy4x/preact-signals@16.1.0",
+      "jsr:@spy4x/preact-system@16.1.0",
+      "jsr:@spy4x/preact-theme@16.1.0",
+      "jsr:@spy4x/preact-ui@16.1.0",
       "jsr:@spy4x/realtime@1.126.0",
+      "jsr:@spy4x/search@1.126.0",
       "jsr:@spy4x/server@1.126.0",
       "jsr:@spy4x/time@1.126.0",
       "jsr:@spy4x/validation@1.126.0",
@@ -2963,7 +2993,7 @@
       "jsr:@std/yaml@1.3.0",
       "npm:@axe-core/playwright@4.13.0",
       "npm:@jsr/spy4x__platform@1.126.0",
-      "npm:@jsr/spy4x__preact-system@14.9.0",
+      "npm:@jsr/spy4x__preact-system@16.1.0",
       "npm:@modelcontextprotocol/sdk@1.32.2",
       "npm:@playwright/test@1.57.0",
       "npm:@preact/signals-core@1.12.1",
