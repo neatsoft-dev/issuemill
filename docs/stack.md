@@ -298,7 +298,7 @@ app only needs a DSN.
 envelope format, about 270 lines and no dependency, instead of the 30 KB `@sentry/browser`.
 
 - The SPA reports `error` and `unhandledrejection` events and the errors its `ErrorBoundary`
-  catches (`apps/spa/src/error-reporting.ts`). The MPA has no client script, so it reports nothing.
+  catches (`apps/spa/src/error-reporting.ts`). The MPA's client script only wakes its islands and reports nothing.
 - The API's base middleware (`applyBaseMiddleware` from `@spy4x/server/request-log/base-middleware`)
   logs and reports every error answered with status 500 or more, with the request id, the method and
   the path. That includes an error a route's own `onError` answered; the answer is unchanged. It

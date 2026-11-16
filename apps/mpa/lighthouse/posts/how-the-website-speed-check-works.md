@@ -81,7 +81,7 @@ causes are few:
 
 - **Performance.** A large image without `width` and `height`, a font loaded without
   `font-display`, or a script the page does not need on first paint. Most pages of the website
-  ship no JavaScript at all; keep it that way.
+  ship only the small script that wakes the header's language menu; keep it that way.
 - **Accessibility.** A button or link without a name, text that does not contrast enough with its
   background, or a heading level skipped.
 - **Best practices.** An error in the console, often a failed request the page makes on its own.

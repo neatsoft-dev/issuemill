@@ -81,6 +81,30 @@ test.describe(`the website in every language, without JavaScript`, () => {
   })
 })
 
+// The menu closes on Escape only once its island has woken, so these run with JavaScript.
+for (const width of [390, 1440]) {
+  test(`at ${width} px a keyboard user opens the header's language menu and closes it with Escape`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto(`/`)
+    const menu = page.locator(`[data-e2e=site-header-languages]`)
+    const trigger = menu.locator(`[data-e2e=language-menu]`)
+    const item = menu.locator(`a[hreflang=de]`)
+    // The woken menu's trigger is a button that says whether it is open.
+    await expect(trigger).toHaveAttribute(`aria-expanded`, `false`)
+
+    await trigger.focus()
+    await page.keyboard.press(`Enter`)
+    await expect(item).toBeVisible()
+    // The open menu takes focus on its first language, where the keyboard user now is.
+    await expect(menu.locator(`a[hreflang]`).first()).toBeFocused()
+    await page.keyboard.press(`Escape`)
+
+    await expect(item).toBeHidden()
+    await expect(trigger).toBeFocused()
+    await expect(trigger).toHaveAttribute(`aria-expanded`, `false`)
+  })
+}
+
 // axe-core runs in the page, so this check needs JavaScript.
 test(`an Arabic page, read right to left, has no accessibility violations`, async ({ page }) => {
   await page.goto(`/ar`)

@@ -33,6 +33,7 @@ import {
   SITE_LANGUAGES,
 } from "./languages.ts"
 import { useSite } from "./use-site.tsx"
+import LanguageMenu from "./islands/language-menu.tsx"
 import type { State } from "./utils.ts"
 
 export { AUTHOR_URL, REPOSITORY_URL, SITE_ICON, SITE_NAME }
@@ -305,11 +306,10 @@ export function SiteFrame(
               ))}
             </nav>
             <div data-e2e="site-header-languages">
-              <LanguagePicker
-                mode="menu"
-                languages={SITE_LANGUAGES}
+              <LanguageMenu
                 current={language}
-                href={languageHref}
+                hrefs={Object.fromEntries(SITE_LANGUAGES.map((tag) => [tag, languageHref(tag)]))}
+                label={t.t(`LanguagePicker.label`)}
               />
             </div>
             <Button

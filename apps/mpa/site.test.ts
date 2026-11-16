@@ -282,6 +282,18 @@ describe("the public website", () => {
     }
   })
 
+  it("names the header's language menu in the page's language and links this page in every language", async () => {
+    const { html } = await page("/ru/pricing")
+    const header = element(html, "header")!
+
+    expect(header).toContain(`aria-label="${siteTranslator(`ru`).t(`LanguagePicker.label`)}: `)
+    for (const language of SITE_LANGUAGES) {
+      expect(header).toMatch(
+        new RegExp(`<a [^>]*href="${localePath(language, `/pricing`)}"[^>]*hreflang="${language}"`),
+      )
+    }
+  })
+
   it("points every screenshot on every home page at a file in static/shots", async () => {
     const files = new Set<string>()
     for (const language of SITE_LANGUAGES) {
