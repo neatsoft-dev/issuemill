@@ -13,6 +13,17 @@ It runs on every pull request, every push to `main`, every tag and the nightly r
 branch runs nothing: open a pull request to run the pipeline. This is the one list of CI's steps;
 other pages link here.
 
+A pull request whose title starts with `[WIP]` runs `.woodpecker/wip.yml` instead: `check` only, a
+copy of `ci.yml`'s step, reported as `ci/woodpecker/pr/wip`. Removing `[WIP]` from the title
+starts `ci.yml` without a new push (Woodpecker's `pull_request_metadata` event with the reason
+`edited`), and every later push runs it too. A commit pushed while the title starts with `[WIP]`
+has no `ci/woodpecker/pr/ci` status. The repository is private, so GitHub offers no branch
+protection on it (the API answers 403, "Upgrade to GitHub Pro"): only the merge rule in
+[AGENTS.md](../AGENTS.md#merging) keeps such a commit from merging. Agents follow it; GitHub does
+not enforce it. Putting `[WIP]` back without a push runs nothing and keeps the earlier status. Editing the
+body of a ready pull request is also `edited` and re-runs the whole pipeline; that is rare and
+accepted.
+
 ```
 check ──┬── integration      (Postgres and Valkey services) ──┐
         ├── backup-restore   (Postgres service)               │
@@ -148,8 +159,8 @@ it, because nothing reads them.
 2. Leave the repository's **Pipeline path** empty. Woodpecker then uses `.woodpecker/`. Setting it
    to another path (for example `infra/configs/`) hides the pipeline from every copy of the
    template.
-3. Check that a pull request shows the `check`, `integration`, `backup-restore`, `alert-rules`,
-   `browser` and `e2e-smoke` results (`gh pr checks <number>`).
+3. Check that a pull request without `[WIP]` in its title shows the `check`, `integration`,
+   `backup-restore`, `alert-rules`, `browser` and `e2e-smoke` results (`gh pr checks <number>`).
 
 ## Releases
 
