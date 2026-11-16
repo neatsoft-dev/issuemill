@@ -88,7 +88,11 @@ or expired token; 403, an account below operator ([Who gets in](#who-gets-in)).
 
 Every argument is optional but `get_run`'s `id`. A day is local midnight to local midnight in
 `Asia/Ho_Chi_Minh`, as the old dashboard counts it; `spend` covers today when given no day, and
-`until` defaults to today. A project is the repository name of a run's issue, such as `financy`.
+`until` defaults to today. A run's project is the one the engine records when the run starts: the
+repository name of its issue, such as `financy`; for a run without an issue, the repository folder
+it worked in under `~/sync/code` (a worktree counts as its repository), `workspace` for
+`~/sync/code` itself, and `other` outside it. `list_runs` filters and `spend` groups by that
+project; `queue` filters by the repository name of each item's issue.
 
 ## Who gets in
 
