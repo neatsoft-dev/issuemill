@@ -13,6 +13,7 @@ import {
   type FakeMember,
   fakePeople,
   fakeWorkspace,
+  IMPORTED_NOTES,
   VIDEO_PERSON_INDEX,
   withStandIns,
 } from "./fake-data.ts"
@@ -43,6 +44,22 @@ Deno.test("no fake time lies after now, on any day of the week", () => {
   for (let day = 0; day < 7; day++) {
     const now = new Date(NOW.getTime() + day * 24 * 60 * 60_000)
     for (const seed of [7, 42]) expect(future(fakeDemoData(seed, now))).toEqual([])
+  }
+})
+
+Deno.test("the first group's owner imported notes from a file on every day of the week", () => {
+  // Seed 7 on a Monday drew a first group whose owner wrote no note (spy4x/ringmaster-next#99).
+  const monday = new Date(`2026-11-16T12:00:00Z`)
+  for (let day = 0; day < 7; day++) {
+    const now = new Date(monday.getTime() + day * DAY * 60_000)
+    for (const seed of [7, 42]) {
+      const [first] = fakeDemoData(seed, now).groups
+      const fromFile = first.notes.filter((note) => note.fromFile)
+      expect(fromFile.length).toBeGreaterThan(0)
+      expect(fromFile.length).toBeLessThanOrEqual(IMPORTED_NOTES)
+      expect(fromFile.every((note) => note.author === first.owner)).toBe(true)
+      expect(new Set(fromFile.map((note) => note.createdAgo)).size).toBe(1)
+    }
   }
 })
 
