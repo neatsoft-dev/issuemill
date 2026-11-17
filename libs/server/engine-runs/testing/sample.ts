@@ -3,13 +3,14 @@
  *
  * @module
  */
-import { Mode, type Run, RunStatus } from "../run.ts"
+import { RunMode } from "@domain/engine"
+import { type Run, RunStatus } from "../run.ts"
 
 /** A read-only run, running. */
 export const RUN: Run = {
   id: `0197a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b`,
   name: `sample`,
-  mode: Mode.Read,
+  mode: RunMode.Read,
   model: `haiku`,
   effort: `low`,
   cwd: `/work`,

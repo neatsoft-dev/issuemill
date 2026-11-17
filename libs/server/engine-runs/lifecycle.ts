@@ -21,11 +21,11 @@ import { finalStatus } from "./final-status.ts"
 import type { RunFilesPort } from "./files.ts"
 import { ingest } from "./ingest.ts"
 import { answerPushes, warnOver } from "./pushes.ts"
+import { RunMode } from "@domain/engine"
 import {
   GRACEFUL_STOP_SEC,
   INGEST_POLL_MS,
   KEPT_ENV,
-  Mode,
   type Run,
   RunEventKind,
   runFiles,
@@ -87,7 +87,7 @@ export const WAIT_POLL_MS = 10_000
 /** What `start` takes, checked already (`flags.ts`). */
 export interface StartInput {
   name: string
-  mode: Mode
+  mode: RunMode
   model: string
   effort: string
   cwd: string
@@ -103,7 +103,7 @@ export function runView(run: Run) {
   return {
     ...run,
     status: STATUS_NAMES[run.status],
-    mode: run.mode === Mode.Read ? `read` : `write`,
+    mode: run.mode === RunMode.Read ? `read` : `write`,
   }
 }
 

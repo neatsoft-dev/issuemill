@@ -3,7 +3,8 @@
  *
  * @module
  */
-import { type Inputs, RunMode, type RunningRun } from "../mirror.ts"
+import { RunMode } from "@domain/engine"
+import type { Inputs, RunningRun } from "../mirror.ts"
 import { type QueueItem, QueueStatus } from "../queue.ts"
 import { projectOf } from "../refs.ts"
 

@@ -4,14 +4,7 @@
  *
  * @module
  */
-
-/** What a run may do. The numbers are stored in `runs.mode`. */
-export enum Mode {
-  /** No edits: `dontAsk` permissions, the write tools refused, only `--allow` tools allowed. */
-  Read = 1,
-  /** Every tool, without prompts. */
-  Write = 2,
-}
+import type { RunMode } from "@domain/engine"
 
 /** Where a run stands. The numbers are stored in `runs.status`. */
 export enum RunStatus {
@@ -66,7 +59,7 @@ export const STATUS_NAMES: Record<RunStatus, string> = {
 export interface Run {
   id: string
   name: string
-  mode: Mode
+  mode: RunMode
   model: string
   effort: string
   cwd: string

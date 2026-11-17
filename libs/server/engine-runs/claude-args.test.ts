@@ -2,7 +2,7 @@
 import { expect } from "@std/expect"
 import { claudeArgs, stopHookSettings, WRITE_TOOLS } from "./claude-args.ts"
 import { RESULT_JSON_SCHEMA } from "./answer.ts"
-import { Mode } from "./run.ts"
+import { RunMode } from "@domain/engine"
 import { RUN } from "./testing/sample.ts"
 
 const FLAG = `/state/runs/id/stop`
@@ -23,7 +23,7 @@ Deno.test(`a read run with nothing allowed passes no allowed tools`, () => {
 })
 
 Deno.test(`a write run bypasses permissions and refuses no tool`, () => {
-  const args = claudeArgs({ ...RUN, mode: Mode.Write }, FLAG)
+  const args = claudeArgs({ ...RUN, mode: RunMode.Write }, FLAG)
   expect(after(args, `--permission-mode`)).toBe(`bypassPermissions`)
   expect(args).not.toContain(`--disallowedTools`)
   expect(args).not.toContain(`dontAsk`)

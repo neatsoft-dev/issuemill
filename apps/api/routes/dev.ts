@@ -7,10 +7,10 @@ import { PASSWORD_METHOD } from "@spy4x/server/auth/password"
 import { normalizeEmail } from "@spy4x/server/auth"
 import { authEmailSchema, authLoginSchema, UserRole } from "@domain/identity"
 import { GroupRole } from "@domain/groups"
-import { ProjectName, RepositoryName } from "@domain/engine"
+import { ProjectName, RepositoryName, RunMode } from "@domain/engine"
 import { recordAccessChange } from "@server/groups/group-change-log.ts"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
-import { Mode, RunStatus } from "@server/engine-runs/run.ts"
+import { RunStatus } from "@server/engine-runs/run.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { type } from "arktype"
 import type { Sql, Transaction } from "@spy4x/server/db"
@@ -250,7 +250,7 @@ export function createDevRoute(deps: DevRouteDeps) {
         await tx`
           INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
             max_turns, allow, started_at, status)
-          VALUES (${id}, ${validation.data.name}, ${Mode.Write}, 'opus', 'medium',
+          VALUES (${id}, ${validation.data.name}, ${RunMode.Write}, 'opus', 'medium',
             '/home/e2e/sync/code/seed', 3600, 5000000, 50, ARRAY[]::text[], NOW(),
             ${RunStatus.Running})`
       })

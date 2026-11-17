@@ -1,7 +1,7 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { parseFlags, runId, startFlags, startInput } from "./flags.ts"
-import { Mode } from "./run.ts"
+import { RunMode } from "@domain/engine"
 import { RUN } from "./testing/sample.ts"
 
 const START = [`--mode`, `read`, `--model`, `haiku`, `--cwd`, `/work`, `--brief`, `-`]
@@ -18,7 +18,7 @@ Deno.test(`parseFlags keeps words, the last value and every repeated --allow`, (
 Deno.test(`start takes the defaults the old engine had`, () => {
   expect(startInput(flags(), `Do it.`)).toEqual({
     name: `run`,
-    mode: Mode.Read,
+    mode: RunMode.Read,
     model: `haiku`,
     effort: `medium`,
     cwd: `/work`,
@@ -54,7 +54,7 @@ Deno.test(`start reads every flag`, () => {
   )
   expect(input).toMatchObject({
     name: `proof 1`,
-    mode: Mode.Write,
+    mode: RunMode.Write,
     effort: `low`,
     deadlineSec: 300,
     budgetMicros: 500_000,

@@ -6,7 +6,8 @@
  *
  * @module
  */
-import { type Inputs, RunMode } from "./mirror.ts"
+import { RunMode } from "@domain/engine"
+import type { Inputs } from "./mirror.ts"
 import { type Candidate, PLAN_MAX_AGE_MS } from "./plan.ts"
 import { type Decision, DecisionKind, LIVE_LATER, type QueueItem } from "./queue.ts"
 import { noLeadRoom, type Slot } from "./room.ts"

@@ -7,6 +7,7 @@
  * @module
  */
 import type postgres from "postgres"
+import type { RunMode } from "@domain/engine"
 import { WAITING_EVERY_MS } from "@server/engine-waiting/waiting.ts"
 import { main as tickMain } from "./cli.ts"
 import { ceilingOf, type RunningRun, runProject, SLOT_MODES } from "./mirror.ts"
@@ -58,7 +59,7 @@ export interface SignalRows {
   /** The `engine_project_limits` rows. */
   limits: { project: string; max_leads: number }[]
   /** The running runs. */
-  runs: { id: string; project: string | null; issue: string | null; cwd: string; mode: number }[]
+  runs: { id: string; project: string | null; issue: string | null; cwd: string; mode: RunMode }[]
 }
 
 /**

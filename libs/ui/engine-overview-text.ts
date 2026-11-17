@@ -7,7 +7,7 @@
  */
 import type { BadgeColor } from "@spy4x/preact-ui/badge"
 import type { StatusMarkStatus } from "@spy4x/preact-ui/status-mark"
-import { FAILED_STATUSES, MICROS_PER_USD } from "@domain/engine"
+import { FAILED_STATUSES, MICROS_PER_USD, RunMode } from "@domain/engine"
 
 const wholeUsd = new Intl.NumberFormat(`en-US`, {
   style: `currency`,
@@ -61,26 +61,26 @@ export const plural = (n: number, one: string, many = `${one}s`): string =>
 /** `owner/repo#12` as "#12". */
 export const issueNumber = (issue: string): string => `#${issue.split(`#`)[1] ?? issue}`
 
-/** Each run mode's name: 1 read, 2 write, 3 lead, 4 plan. */
-export const MODE_NAMES: Record<number, string> = {
-  1: `Read run`,
-  2: `Write run`,
-  3: `Lead run`,
-  4: `Planning run`,
+/** Each run mode's name. */
+export const MODE_NAMES: Record<RunMode, string> = {
+  [RunMode.Read]: `Read run`,
+  [RunMode.Write]: `Write run`,
+  [RunMode.Lead]: `Lead run`,
+  [RunMode.Plan]: `Planning run`,
 }
 
 /** "Run on #132", or for a run with no issue "Lead run, <when>". */
 export function runName(
-  run: { issue: string | null; mode?: number },
+  run: { issue: string | null; mode?: RunMode },
   when: string,
 ): string {
   return run.issue
     ? `Run on ${issueNumber(run.issue)}`
-    : `${MODE_NAMES[run.mode ?? 3] ?? `Agent run`}, ${when}`
+    : `${MODE_NAMES[run.mode ?? RunMode.Lead] ?? `Agent run`}, ${when}`
 }
 
 /** "Run on #12, <when>": the start time tells two runs of one issue apart. */
-export function runNameAt(run: { issue: string | null; mode?: number }, when: string): string {
+export function runNameAt(run: { issue: string | null; mode?: RunMode }, when: string): string {
   return run.issue ? `${runName(run, when)}, ${when}` : runName(run, when)
 }
 

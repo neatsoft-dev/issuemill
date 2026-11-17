@@ -8,7 +8,7 @@
  * @module
  */
 import type postgres from "postgres"
-import { type Decision, readRunResult } from "@domain/engine"
+import { type Decision, readRunResult, type RunMode } from "@domain/engine"
 import { ENGINE_TIME_ZONE } from "./compare.ts"
 
 /** The name for work in `~/sync/code` itself, outside any repository. */
@@ -73,7 +73,7 @@ export interface RunRow {
   id: string
   name: string
   project: string
-  mode: number
+  mode: RunMode
   issue: string | null
   title: string | null
   status: string
@@ -94,7 +94,7 @@ export interface RunFilter {
 interface RunRecord {
   id: string
   name: string
-  mode: number
+  mode: RunMode
   cwd: string
   project: string | null
   issue: string | null

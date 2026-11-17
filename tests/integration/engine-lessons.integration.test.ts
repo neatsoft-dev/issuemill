@@ -15,7 +15,8 @@ import {
 import { FAILURE_PAUSE, main as retroCli, SHADOW_LINE } from "@server/engine-lessons/retro.ts"
 import { readPaused } from "@server/engine-queue/mirror.ts"
 import { type EngineDeps, finish, start } from "@server/engine-runs/lifecycle.ts"
-import { Mode, runFiles } from "@server/engine-runs/run.ts"
+import { RunMode } from "@domain/engine"
+import { runFiles } from "@server/engine-runs/run.ts"
 import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import { resultLine } from "@server/engine-runs/testing/sample.ts"
@@ -107,7 +108,7 @@ async function runWithDenials(
   const deps = engine(sql, files)
   const outcome = await start(deps, {
     name: `sample`,
-    mode: Mode.Read,
+    mode: RunMode.Read,
     model: `haiku`,
     effort: `low`,
     cwd: `/work`,

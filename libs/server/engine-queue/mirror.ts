@@ -9,20 +9,13 @@
  */
 import type postgres from "postgres"
 import { type } from "arktype"
+import { RunMode } from "@domain/engine"
 import { ISSUE_REF } from "./refs.ts"
 
 /** The daily budget in whole dollars when `daily_budget_usd` is unset or no valid budget. */
 export const DAILY_BUDGET_USD = 300
 /** The highest daily budget the old dashboard accepts. */
 const MAX_DAILY_BUDGET_USD = 1000
-/** The old engine's run modes (`Mode` in its `src/agent-run.ts`). */
-export enum RunMode {
-  Read = 1,
-  Write = 2,
-  Lead = 3,
-  /** A planning run: read-only, and it takes a lead slot of its project. */
-  Plan = 4,
-}
 /** The runs that take a lead slot. */
 export const SLOT_MODES = [RunMode.Lead, RunMode.Plan]
 /** A parked run's continuation the old engine refused this often is no longer tried. */
@@ -199,7 +192,7 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
   const limits = await tx<{ project: string; max_leads: number }[]>`
     SELECT project, max_leads FROM engine_project_limits`
   const runs = await tx<
-    { project: string | null; issue: string | null; cwd: string; mode: number }[]
+    { project: string | null; issue: string | null; cwd: string; mode: RunMode }[]
   >`
     SELECT project, issue, cwd, mode FROM engine_runs WHERE status = 'running'`
   const parked = await tx<ParkedRun[]>`

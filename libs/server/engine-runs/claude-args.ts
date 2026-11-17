@@ -5,7 +5,8 @@
  * @module
  */
 import { RESULT_JSON_SCHEMA } from "./answer.ts"
-import { GRACEFUL_STOP_SEC, Mode, type Run } from "./run.ts"
+import { RunMode } from "@domain/engine"
+import { GRACEFUL_STOP_SEC, type Run } from "./run.ts"
 
 /** Tools a read-only run is refused, whatever `--allow` says. */
 export const WRITE_TOOLS = [`Edit`, `Write`, `NotebookEdit`] as const
@@ -48,7 +49,7 @@ export function claudeArgs(run: Run, stopFlag: string): string[] {
     `--settings`,
     JSON.stringify(stopHookSettings(stopFlag)),
   ]
-  if (run.mode === Mode.Read) {
+  if (run.mode === RunMode.Read) {
     args.push(`--permission-mode`, `dontAsk`, `--permission-prompts`, `none`)
     if (run.allow.length > 0) args.push(`--allowedTools`, ...run.allow)
     args.push(`--disallowedTools`, ...WRITE_TOOLS)

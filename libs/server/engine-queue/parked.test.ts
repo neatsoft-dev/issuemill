@@ -1,7 +1,8 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { ghCli } from "./github.ts"
-import { type ParkedRun, RunMode } from "./mirror.ts"
+import { RunMode } from "@domain/engine"
+import type { ParkedRun } from "./mirror.ts"
 import { continueParked, whyNot } from "./parked.ts"
 import { type Decision, DecisionKind, LIVE_LATER } from "./queue.ts"
 import type { Slot } from "./room.ts"

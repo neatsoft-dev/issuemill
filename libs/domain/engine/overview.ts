@@ -1,4 +1,5 @@
 import type { WaitingAnswer } from "./answer.ts"
+import type { RunMode } from "./run-mode.ts"
 
 /**
  * The overview of all projects, as `GET /api/engine/overview` answers it, or of one project, as
@@ -138,8 +139,7 @@ export interface EngineRun extends BannerRun {
   name: string
   /** The short project name, from the issue or the folder ({@link projectOf}). */
   project: string
-  /** The old engine's mode: 1 read, 2 write, 3 lead, 4 plan. */
-  mode: number
+  mode: RunMode
   /** The queue item's title of the run's issue. */
   title: string | null
   parent: string | null
@@ -158,8 +158,7 @@ export interface EngineRun extends BannerRun {
 export interface RunListRow {
   id: string
   name: string
-  /** The old engine's mode: 1 read, 2 write, 3 lead, 4 plan. */
-  mode: number
+  mode: RunMode
   /** `owner/repo#n`, when the run worked on an issue. */
   issue: string | null
   /** The queue item's title of the run's issue. */

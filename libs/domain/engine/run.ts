@@ -1,7 +1,5 @@
 import { type } from "arktype"
-
-/** The old engine's mode of a planning run, whose page shows its queue order and relations. */
-export const PLAN_MODE = 4
+import type { RunMode } from "./run-mode.ts"
 
 /**
  * What a run said at its end (`runs.result`), each field checked: the JSON is the run's own
@@ -63,7 +61,7 @@ export interface RunParent {
   /** The parent's start; the child's own when the parent row is gone. */
   startedAt: string
   /** `null` when the parent row is gone. */
-  mode: number | null
+  mode: RunMode | null
 }
 
 /** Everything a run's page shows, as `GET /api/engine/runs/:id` answers it. Times are ISO. */
@@ -72,8 +70,7 @@ export interface EngineRunPage {
   now: string
   id: string
   name: string
-  /** The old engine's mode: 1 read, 2 write, 3 lead, 4 plan. */
-  mode: number
+  mode: RunMode
   model: string | null
   issue: string | null
   /** The queue item's title of the run's issue. */

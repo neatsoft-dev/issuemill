@@ -19,10 +19,10 @@ import {
   watchOnce,
 } from "@server/engine-runs/lifecycle.ts"
 import { ingest } from "@server/engine-runs/ingest.ts"
+import { RunMode } from "@domain/engine"
 import {
   GRACEFUL_STOP_SEC,
   INGEST_POLL_MS,
-  Mode,
   RunEventKind,
   runFiles,
   RunStatus,
@@ -53,7 +53,7 @@ const T0 = new Date(`2026-11-12T10:00:00.000Z`)
 
 const INPUT: StartInput = {
   name: `sample`,
-  mode: Mode.Read,
+  mode: RunMode.Read,
   model: `haiku`,
   effort: `low`,
   cwd: `/work`,

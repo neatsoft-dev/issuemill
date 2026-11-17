@@ -24,10 +24,10 @@ import { StatusMark } from "@spy4x/preact-ui/status-mark"
 import { Timeline, type TimelineItem } from "@spy4x/preact-ui/timeline"
 import {
   type EngineRunPage,
-  PLAN_MODE,
   projectLabel,
   type RunEvent,
   type RunLink,
+  RunMode,
 } from "@domain/engine"
 import { AgentText, IssueLink, LINK, PrLink } from "./engine-parts.tsx"
 import { duration, runNameAt, runStatus, TEXT, usd } from "./engine-overview-text.ts"
@@ -518,7 +518,7 @@ function Report({ run }: { run: EngineRunPage }): JSX.Element {
           </Part>
         )
         : null}
-      {run.mode === PLAN_MODE ? <PlanParts run={run} /> : null}
+      {run.mode === RunMode.Plan ? <PlanParts run={run} /> : null}
       {run.issue && run.links.length
         ? (
           <Part title={RUN_TEXT.relations}>

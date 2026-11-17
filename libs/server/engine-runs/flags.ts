@@ -7,7 +7,7 @@
 import { type } from "arktype"
 import { parseDuration } from "./duration.ts"
 import type { StartInput } from "./lifecycle.ts"
-import { Mode } from "./run.ts"
+import { RunMode } from "@domain/engine"
 
 /** Flags that never take a value. */
 const BARE = new Set([`now`])
@@ -83,7 +83,7 @@ export function startInput(flags: StartFlags, brief: string): StartInput {
   const budget = flags[`budget-usd`] ?? 20
   return {
     name: flags.name ?? `run`,
-    mode: flags.mode === `read` ? Mode.Read : Mode.Write,
+    mode: flags.mode === `read` ? RunMode.Read : RunMode.Write,
     model: flags.model,
     effort: flags.effort ?? `medium`,
     cwd: flags.cwd,

@@ -13,7 +13,7 @@ import {
   START,
   WAITING_EVERY_MS,
 } from "./dispatcher.ts"
-import { RunMode } from "./mirror.ts"
+import { RunMode } from "@domain/engine"
 
 const signals = (leads: string[], free = true, settings = `s`): Signals => ({
   leads,

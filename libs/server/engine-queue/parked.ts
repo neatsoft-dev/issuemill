@@ -7,7 +7,8 @@
  * @module
  */
 import type { GitHub } from "./github.ts"
-import { type Inputs, type ParkedRun, RunMode, type RunningRun, runProject } from "./mirror.ts"
+import { RunMode } from "@domain/engine"
+import { type Inputs, type ParkedRun, type RunningRun, runProject } from "./mirror.ts"
 import { OWNER } from "./plan.ts"
 import { type Decision, DecisionKind, LIVE_LATER, type QueueItem } from "./queue.ts"
 import { ISSUE_REF } from "./refs.ts"

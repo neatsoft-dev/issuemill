@@ -3,7 +3,7 @@
  *
  * @module
  */
-import { issueUrl, prLink, type RunStop } from "@domain/engine"
+import { issueUrl, prLink, type RunMode, type RunStop } from "@domain/engine"
 import { issueNumber, runName, runStatus } from "./engine-overview-text.ts"
 
 /** A done run with no issue merged no issue's pull request: its own line. */
@@ -36,7 +36,7 @@ export const runIssueHref = (run: { issue: string | null }): string | null =>
 
 /** The page's `h1`: "#132 Its title", or for a run with no issue "Lead run, <when>". */
 export function runHeading(
-  run: { issue: string | null; title: string | null; mode: number },
+  run: { issue: string | null; title: string | null; mode: RunMode },
   when: string,
 ): string {
   return run.issue && run.title ? `${issueNumber(run.issue)} ${run.title}` : runName(run, when)

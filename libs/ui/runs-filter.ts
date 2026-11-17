@@ -5,7 +5,7 @@
  * @module
  */
 import { searchEntries, type SearchEntry } from "@spy4x/platform/universal/text"
-import { projectLabel, type RunListRow } from "@domain/engine"
+import { projectLabel, type RunListRow, RunMode } from "@domain/engine"
 import { MODE_NAMES, RUN_STATUSES, runStatus } from "./engine-overview-text.ts"
 
 /** How far back the page looks. */
@@ -22,16 +22,16 @@ export const PERIODS: readonly { value: RunPeriod; label: string }[] = [
 /** A kind of run: its value in the address, its mode, and other words that find it. */
 export interface RunKind {
   value: string
-  mode: number
+  mode: RunMode
   aliases: readonly string[]
 }
 
 /** Every kind of run, in the order the kind menu lists them. The old data names a read run `retro`. */
 export const KINDS: readonly RunKind[] = [
-  { value: `lead`, mode: 3, aliases: [] },
-  { value: `plan`, mode: 4, aliases: [`planning`] },
-  { value: `read`, mode: 1, aliases: [`retro`] },
-  { value: `write`, mode: 2, aliases: [] },
+  { value: `lead`, mode: RunMode.Lead, aliases: [] },
+  { value: `plan`, mode: RunMode.Plan, aliases: [`planning`] },
+  { value: `read`, mode: RunMode.Read, aliases: [`retro`] },
+  { value: `write`, mode: RunMode.Write, aliases: [] },
 ]
 
 /** A kind's menu label: "Lead run". */

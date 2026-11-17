@@ -8,7 +8,8 @@ import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import type { RunOutcome } from "./answer.ts"
 import type { Estimate } from "./cost.ts"
-import { type Mode, type Run, RunEventKind, RunStatus } from "./run.ts"
+import type { RunMode } from "@domain/engine"
+import { type Run, RunEventKind, RunStatus } from "./run.ts"
 
 /** The longest event detail kept: a brief's start or an error, never a whole file. */
 export const DETAIL_MAX = 500
@@ -22,7 +23,7 @@ function toRun(row: postgres.Row): Run {
   return {
     id: row.id,
     name: row.name,
-    mode: row.mode as Mode,
+    mode: row.mode as RunMode,
     model: row.model,
     effort: row.effort,
     cwd: row.cwd,

@@ -360,7 +360,7 @@ Deno.test("the new engine's run route adds a run that is still going", async () 
   expect(status).toBe(200)
   const [insert] = queries
   expect(insert.text).toMatch(/^INSERT INTO runs \(/)
-  // Its name, Mode.Write and RunStatus.Running, so the run's page offers Stop.
+  // Its name, RunMode.Write and RunStatus.Running, so the run's page offers Stop.
   expect(insert.values.slice(1)).toEqual(["e2e run", 2, 1])
 })
 

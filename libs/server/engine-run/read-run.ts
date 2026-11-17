@@ -11,6 +11,7 @@ import {
   type RunEvent,
   type RunLesson,
   type RunLink,
+  type RunMode,
   TIMELINE_KINDS,
 } from "@domain/engine"
 import { isoTime } from "@server/engine-overview/days.ts"
@@ -29,7 +30,7 @@ export const MAX_LINKS = 100
 export interface RunPageRow {
   id: string
   name: string
-  mode: number
+  mode: RunMode
   model: string | null
   cwd: string
   parent: string | null

@@ -7,7 +7,8 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { QUESTION_MAX, recordAsk } from "@server/engine-asks/ask.ts"
 import { main as askCli } from "@server/engine-asks/cli.ts"
 import { type EngineDeps, finish, start } from "@server/engine-runs/lifecycle.ts"
-import { Mode, RunEventKind, runFiles } from "@server/engine-runs/run.ts"
+import { RunMode } from "@domain/engine"
+import { RunEventKind, runFiles } from "@server/engine-runs/run.ts"
 import { getRun, runEvents } from "@server/engine-runs/store.ts"
 import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
@@ -101,7 +102,7 @@ function world(sql: postgres.Sql): World {
 async function runWith(w: World, fields: Record<string, unknown>): Promise<string> {
   const outcome = await start(w.deps, {
     name: `sample`,
-    mode: Mode.Read,
+    mode: RunMode.Read,
     model: `haiku`,
     effort: `low`,
     cwd: CWD,

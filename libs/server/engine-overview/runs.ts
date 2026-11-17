@@ -6,6 +6,7 @@ import {
   nowNote,
   projectOf,
   type RunListRow,
+  type RunMode,
   type RunningRun,
   RUNS_SHOWN,
 } from "@domain/engine"
@@ -14,7 +15,7 @@ import { isoTime } from "./days.ts"
 interface RunRecord {
   id: string
   name: string
-  mode: number
+  mode: RunMode
   cwd: string
   parent: string | null
   parentIssue: string | null

@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
-import { RunMode } from "./mirror.ts"
+import { RunMode } from "@domain/engine"
 import { PLAN_MAX_AGE_MS } from "./plan.ts"
 import { planners } from "./planners.ts"
 import { DecisionKind, LIVE_LATER } from "./queue.ts"
