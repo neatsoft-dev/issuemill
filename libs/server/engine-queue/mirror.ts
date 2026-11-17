@@ -11,6 +11,7 @@ import type postgres from "postgres"
 import { type } from "arktype"
 import { RunMode } from "@domain/engine"
 import { stringList } from "@server/engine-overview/json.ts"
+import { EMPTY_PARK_RUNS, type EndedRun } from "./holds.ts"
 import { ISSUE_REF } from "./refs.ts"
 
 /** The daily budget in whole dollars when `daily_budget_usd` is unset or no valid budget. */
@@ -106,6 +107,13 @@ export interface Inputs {
    * starts only `queued` items, though it may queue a waiting one again first.
    */
   held: Map<string, HeldItem>
+  /** Each project's idle hold (`idle_hold:<project>`), an ISO time, ended or not. */
+  idleHolds: Map<string, string>
+  /**
+   * Each issue's last {@link EMPTY_PARK_RUNS} runs that are not running, newest first, of any name
+   * and mode: what the old `emptyParkHold` reads.
+   */
+  endedRuns: Map<string, EndedRun[]>
 }
 
 /** An old queue row the old tick does not start as it stands: `done`, `blocked` or `waiting`. */
@@ -119,8 +127,9 @@ export interface HeldItem {
 }
 
 /** The `meta` keys read; the planner orders and inputs are `planner_order:<repo>` and
- * `planner_input:<repo>`. */
+ * `planner_input:<repo>`, the idle holds `idle_hold:<project>`. */
 const KEYS = [`paused`, `max_leads`, `daily_budget_usd`, `usage_cache`]
+const IDLE_HOLD = `idle_hold:`
 
 /**
  * A run's project as the old engine names it: its column, else its issue's repository name, else
@@ -199,8 +208,12 @@ export async function spentToday(sql: postgres.Sql, now: Date): Promise<number> 
 export async function readInputs(tx: postgres.TransactionSql, now: Date): Promise<Inputs> {
   const metaRows = await tx<{ key: string; value: string }[]>`
     SELECT key, value FROM engine_meta WHERE key IN ${tx(KEYS)} OR key LIKE 'planner_order:%'
-       OR key LIKE 'planner_input:%'`
+       OR key LIKE 'planner_input:%' OR key LIKE 'idle_hold:%'`
   const meta = new Map(metaRows.map((row) => [row.key, row.value]))
+  const idleHolds = new Map(
+    metaRows.filter((row) => row.key.startsWith(IDLE_HOLD))
+      .map((row) => [row.key.slice(IDLE_HOLD.length), row.value]),
+  )
   const projects = await tx<{ repo: string; leads: number }[]>`
     SELECT p.repo, COALESCE(l.max_leads, 0) AS leads FROM engine_projects p
       LEFT JOIN engine_project_limits l ON l.project = p.name
@@ -229,6 +242,16 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
   const held = await tx<{ issue: string; status: string; updatedAt: Date; waitsOn: unknown }[]>`
     SELECT issue, status, updated_at AS "updatedAt", waits_on AS "waitsOn" FROM engine_queue
      WHERE status IN ('blocked', 'done', 'waiting') ORDER BY issue`
+  // About 1,200 runs on the mirror in 2026-11 read in 3 ms, so every issue's are read.
+  const ended = await tx<(EndedRun & { issue: string })[]>`
+    SELECT issue, status, started_at AS "startedAt", ended_at AS "endedAt", result FROM (
+      SELECT *, row_number() OVER (PARTITION BY issue ORDER BY started_at DESC, id DESC) AS n
+        FROM engine_runs WHERE issue IS NOT NULL AND status <> 'running') r
+     WHERE n <= ${EMPTY_PARK_RUNS} ORDER BY issue, n`
+  const endedRuns = new Map<string, EndedRun[]>()
+  for (const { issue, ...run } of ended) {
+    endedRuns.set(issue, [...endedRuns.get(issue) ?? [], run])
+  }
   const focus = projects.filter((p) => p.leads > 0).map((p) => p.repo)
   const orders = new Map<string, string[]>()
   const planInputs = new Map<string, PlanInput>()
@@ -262,5 +285,7 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     merging: merging.map((row) => row.issue),
     blockedOrDone: held.filter((row) => row.status !== `waiting`).map((row) => row.issue),
     held: new Map(held.map((row) => [row.issue, { ...row, waitsOn: stringList(row.waitsOn) }])),
+    idleHolds,
+    endedRuns,
   }
 }

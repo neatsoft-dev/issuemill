@@ -119,6 +119,15 @@ The rest runs in one transaction; another tick running at the same time makes th
      changed after the row's `updated_at` or an issue in its `waits_on` is closed, as step 5 does
      for the new queue; such an item is not skipped
      ([spy4x/ringmaster#394](https://github.com/spy4x/ringmaster/issues/394));
+   - `skipped`, checked next, before the lead slot (`holds.ts`,
+     [spy4x/ringmaster#405](https://github.com/spy4x/ringmaster/issues/405)): its project's idle
+     hold (`engine_meta` key `idle_hold:<project>`) has not ended (reason
+     `its project is held until <ISO time>`, or `until unpaused`); else its last ended runs (up to
+     6, any name or mode, newest first) parked with nothing done: no PR, no valid merge or pipeline
+     watch in the answer, and no tag or release named in its summary or handoff. `n` such parks in
+     a row hold it 1 hour, doubled for each further one, at most 24 hours, after the newest ended
+     (reason `parked with nothing done, held until <ISO time>`). The times are UTC, where the old
+     journal shows the homelab's local time;
    - `skipped`, checked next, before the lead slot: a `p1-tooling` or `tooling` item while its
      project has milestone work queued, claimed now (the old queue's `claimed` status, or a
      running run) or waiting on other issues, unless that work needs it first (reason
@@ -143,8 +152,10 @@ since this repository has no environment setting for the tick.
 
 Merges in code are a decision only: an item the old tick merges is skipped
 ([spy4x/ringmaster#377](https://github.com/spy4x/ringmaster/issues/377)), and the old engine still
-merges. The gate sweep is a decision only too. Not here yet: answers, leases, holds and the merges
-themselves, which the old engine does until the handover (spy4x/ringmaster#60).
+merges. The gate sweep is a decision only too. The idle hold is read, never set: the old engine
+sets it after an idle streak, and its planning runs skip an idle-held project, which step 6 does
+not yet. Not here yet: answers, leases, the hold's setting and the merges themselves, which the
+old engine does until the handover (spy4x/ringmaster#60).
 
 ## When a pass runs
 

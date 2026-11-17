@@ -1,0 +1,95 @@
+/**
+ * The old tick's two holds on a queued item (`src/agent-run.ts`): `idleHold`, a hold on the whole
+ * project its idle streak or `agent-run stop --project` set, and `emptyParkHold`, the hold on an
+ * issue after its runs parked with nothing done (`emptyPark`). Pure: no I/O; the mirror reads the
+ * inputs (`readInputs`).
+ *
+ * @module
+ */
+import { type } from "arktype"
+
+/** The hold after one empty park; each further empty park in a row doubles it. */
+export const EMPTY_PARK_HOLD_MS = 3600_000
+/** The longest hold empty parks in a row reach. */
+export const EMPTY_PARK_HOLD_MAX_MS = 24 * 3600_000
+/** How many of an issue's last ended runs the old tick reads for its streak. */
+export const EMPTY_PARK_RUNS = 6
+/** The idle hold `agent-run stop --project` sets: it never ends on its own. */
+export const HOLD_UNTIL_UNPAUSED = `9999-12-31T23:59:59.999Z`
+/** Words in a park's summary or handoff that name a tag or a release: a step that moves on its own. */
+export const RELEASE_WORDS = /\b(tag(ged|s)?|releases?|released|v\d+\.\d+\.\d+)\b/i
+
+/** A `merge` entry the old `parseMerges` keeps: a `spy4x/` pull request and a full commit. */
+const Merge = type({ pr: /^(spy4x\/[\w.-]+)#(\d+)$/, head: /^[0-9a-f]{40}$/ })
+/** A `watch` entry the old `parseWatches` keeps: a pipeline on the owner's Woodpecker server. */
+const Watch = type({
+  pipeline: /^https:\/\/ci\.antonshubin\.com\/repos\/(\d+)\/pipeline\/(\d+)(?:\/|$)/,
+  after: type(`string`).narrow((after) => after.trim() !== ``),
+})
+
+/** An issue's ended run, as the empty-park hold reads it. */
+export interface EndedRun {
+  status: string
+  startedAt: Date
+  endedAt: Date | null
+  /** The run's answer, as mirrored: any JSON value, or `null`. */
+  result: unknown
+}
+
+/** Whether `raw` is a list with at least one entry `entry` accepts. */
+const anyValid = (raw: unknown, entry: typeof Merge | typeof Watch) =>
+  Array.isArray(raw) && raw.some((each) => !(entry(each) instanceof type.errors))
+
+/**
+ * Whether a run parked with nothing to show: no PR, no valid merge or pipeline watch for the tick
+ * to wait on, and no tag or release named in its summary or handoff. A `null` result reads as
+ * `{}`, as the old `JSON.parse(result ?? '{}')`, and fields are read from any other value as the
+ * old code reads them, so a non-object answer is an empty park too.
+ */
+export function emptyPark(run: Pick<EndedRun, `status` | `result`>): boolean {
+  if (run.status !== `parked`) return false
+  const result = (run.result ?? {}) as Record<string, unknown>
+  const prs = result.prs as { length?: unknown } | null | undefined
+  return !prs?.length && !anyValid(result.merge, Merge) && !anyValid(result.watch, Watch) &&
+    !RELEASE_WORDS.test(`${result.summary ?? ``}\n${result.handoff ?? ``}`)
+}
+
+/**
+ * When the hold on an issue after empty parks ends, or `null` when none holds at `now`. `runs` are
+ * the issue's last ended runs, newest first (only the first {@link EMPTY_PARK_RUNS} count): `n`
+ * empty parks in a row hold it `EMPTY_PARK_HOLD_MS * 2^(n-1)` after the newest ended (or started,
+ * with no end), at most {@link EMPTY_PARK_HOLD_MAX_MS}.
+ */
+export function emptyParkHold(runs: readonly EndedRun[], now: Date): Date | null {
+  const last = runs.slice(0, EMPTY_PARK_RUNS)
+  const streak = last.findIndex((run) => !emptyPark(run))
+  const parks = streak === -1 ? last.length : streak
+  if (parks === 0) return null
+  const ended = (last[0].endedAt ?? last[0].startedAt).getTime()
+  const until = ended + Math.min(EMPTY_PARK_HOLD_MS * 2 ** (parks - 1), EMPTY_PARK_HOLD_MAX_MS)
+  return until > now.getTime() ? new Date(until) : null
+}
+
+/**
+ * When the idle hold on `project` ends (its `idle_hold:<project>` value, an ISO time), or `null`
+ * when none holds at `now`. A value that is no time holds nothing, as `Date.parse` reads it.
+ */
+export function idleHold(
+  holds: ReadonlyMap<string, string>,
+  project: string,
+  now: Date,
+): string | null {
+  const until = holds.get(project)
+  return until && Date.parse(until) > now.getTime() ? until : null
+}
+
+/** When a hold ends, in words: `until unpaused`, or `until` its ISO time (UTC). */
+const holdEnd = (until: string) =>
+  until === HOLD_UNTIL_UNPAUSED ? `until unpaused` : `until ${until}`
+
+/** The reason an item of an idle-held project records. */
+export const projectHeld = (until: string) => `its project is held ${holdEnd(until)}`
+
+/** The reason an item held after empty parks records. */
+export const emptyParkHeld = (until: Date) =>
+  `parked with nothing done, held ${holdEnd(until.toISOString())}`

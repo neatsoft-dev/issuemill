@@ -22,6 +22,7 @@ import {
 } from "./build.ts"
 import { adoptGates, sweepGates } from "./gate-sweep.ts"
 import type { GitHub } from "./github.ts"
+import { emptyParkHeld, emptyParkHold, idleHold, projectHeld } from "./holds.ts"
 import { type Inputs, readInputs } from "./mirror.ts"
 import { milestoneFirst, toolingWaits } from "./milestone-first.ts"
 import { continueParked } from "./parked.ts"
@@ -162,8 +163,9 @@ function startReason(item: QueueItem, stale: boolean): string {
  * queue, built again from GitHub (waiting items queued again first); the planning runs it would
  * start (`planners.ts`), `would_plan` or `skipped`; then each queued item by rank: `skipped` (the old
  * tick merges its PR in code, checked first; its old queue row is `done`, `blocked`, or `waiting`
- * and not queued again by the old `requeueWaiting`, checked next; a `p1-tooling` or `tooling` item
- * while its project's milestone has work (`milestone-first.ts`), checked third; no lead slot; or
+ * and not queued again by the old `requeueWaiting`, checked next; its project is idle-held, or its
+ * last runs parked with nothing done (`holds.ts`), checked next; a `p1-tooling` or `tooling` item
+ * while its project's milestone has work (`milestone-first.ts`), checked after; no lead slot; or
  * `gh` could not read its blockers), `dropped` (unreadable, closed or no longer a candidate),
  * `waiting` (with its blockers), `stopped` (its project is off shadow mode), else `would_start`.
  * Every would-be start takes a slot in its project and under the ceiling, as a started run would.
@@ -325,6 +327,18 @@ async function pass(
     const held = inputs.held.get(item.issue)
     if (held && (held.status !== `waiting` || !await requeueReason(github, held, state.updated))) {
       decide({ kind: DecisionKind.Skipped, reason: oldQueueHolds(held.status), ...of(item) })
+      skipped++
+      continue
+    }
+    const idle = idleHold(inputs.idleHolds, item.project, state.now)
+    if (idle) {
+      decide({ kind: DecisionKind.Skipped, reason: projectHeld(idle), ...of(item) })
+      skipped++
+      continue
+    }
+    const resting = emptyParkHold(inputs.endedRuns.get(item.issue) ?? [], state.now)
+    if (resting) {
+      decide({ kind: DecisionKind.Skipped, reason: emptyParkHeld(resting), ...of(item) })
       skipped++
       continue
     }
