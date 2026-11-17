@@ -446,6 +446,7 @@ describe(`EngineRunScreen in a browser`, () => {
     )
     const button = [...root.querySelectorAll(`button`)].find((b) => b.textContent === `Try again`)
     if (!button) throw new Error(`no Try again button`)
+    expect(button.className).toContain(`min-h-11`)
     button.focus()
     expect(document.activeElement).toBe(button)
     await act(() => button.click())

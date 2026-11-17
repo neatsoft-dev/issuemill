@@ -171,6 +171,7 @@ export function EngineRunScreen(props: EngineRunScreenProps): JSX.Element {
               <ErrorState message={`${RUN_TEXT.error} ${error}`} dataE2E="engine-run-error" />
               <Button
                 variant="secondary"
+                class="min-h-11 sm:min-h-9"
                 onClick={() => {
                   retried.current = true
                   onRetry()
