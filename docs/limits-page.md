@@ -29,8 +29,8 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   a stepper from Off (0) to 10. A step saves at once and toasts "<project>: lead limit set to N."
   with Undo, which focuses the stepper again.
 - A change made elsewhere since the page read it (a 409) shows the number now and the API's words:
-  in the budget field, which stays open, or under that project's row. The platform's API client
-  drops an error's `details`, so the page reads its own data again to learn the number now.
+  in the budget field, which stays open, or under that project's row. The number comes from the
+  409's own answer (`details.current`), with no second request.
 - Offline the budget is plain text, every stepper is disabled, and the page says why once, under
   its title.
 - The page shows nothing for 300 ms, then skeletons; a failed read gives its group its own error

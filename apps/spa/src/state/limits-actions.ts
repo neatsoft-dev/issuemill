@@ -6,18 +6,15 @@
  *
  * @module
  */
-import { type BudgetChange, projectLabel } from "@domain/engine"
+import { projectLabel } from "@domain/engine"
 import { usd } from "@ui/engine-overview-text.ts"
 import { LIMITS_TEXT } from "@ui/limits-text.ts"
 import { leadLimitNote } from "@ui/project-text.ts"
-import { apiFetch } from "./api.ts"
 import { type BudgetDependencies, budgetHttp } from "./budget-actions.ts"
 import { engineOverviewStore, needsYouStore } from "./engine-overview.ts"
 import { engineProjectsStore } from "./engine-projects.ts"
 import {
-  type Answer,
   createLeadLimit,
-  json,
   type LeadLimit,
   type ProjectActionsDependencies,
   projectActionsHttp,
@@ -32,49 +29,11 @@ function applyBudget(store: typeof engineOverviewStore, budgetUsd: number): void
 }
 
 /**
- * `answer`, with `details.current` read again through `reread` when it is a 409 that names no
- * current number. The platform's `apiFetch` keeps an error's message, code, reason and fields but
- * drops its `details`, so the number a conflict names never reaches the page; a fresh read of the
- * page's own store gives it, and puts it on screen at the same time.
- */
-export async function withCurrent<T>(
-  answer: Answer<T>,
-  reread: () => Promise<number | null>,
-): Promise<Answer<T>> {
-  if (answer.ok || answer.status !== 409) return answer
-  const details = answer.error.details as { current?: unknown } | undefined
-  if (typeof details?.current === `number`) return answer
-  const current = await reread()
-  if (current === null) return answer
-  return { ...answer, error: { ...answer.error, details: { ...details, current } } }
-}
-
-/** The budget in the page's read of all projects after reading it again, or `null`. */
-async function rereadBudget(): Promise<number | null> {
-  await engineOverviewStore.refresh()
-  return engineOverviewStore.scope.peek() === null
-    ? engineOverviewStore.overview.peek()?.banner.budgetUsd ?? null
-    : null
-}
-
-/** `project`'s lead limit in the page's read of the projects after reading it again, or `null`. */
-async function rereadLeadLimit(project: string): Promise<number | null> {
-  await engineProjectsStore.refresh()
-  return engineProjectsStore.projects.peek()?.find((row) => row.name === project)?.leadLimit ??
-    null
-}
-
-/**
- * The budget saver's ports on the Limits page: Spend's, with the budget a 409 names read again when
- * the answer lost it ({@link withCurrent}), and what landed put into the Limits page's read.
+ * The budget saver's ports on the Limits page: Spend's, with what landed (or the budget a 409
+ * names) put into the Limits page's read.
  */
 export const limitsBudgetHttp: BudgetDependencies = {
   ...budgetHttp,
-  putBudget: async (body) =>
-    withCurrent(
-      await apiFetch<BudgetChange>(`/api/engine/budget`, json(`PUT`, body)),
-      rereadBudget,
-    ),
   applied: (budgetUsd) => {
     // The page's read, and the rail's, whose badge counts a spent budget.
     applyBudget(engineOverviewStore, budgetUsd)
@@ -84,16 +43,10 @@ export const limitsBudgetHttp: BudgetDependencies = {
 
 /**
  * The lead limit write path of the Limits page: the project page's, with what landed (or the limit
- * a 409 names, read again when the answer lost it: {@link withCurrent}) put into that project's
- * row of the projects read.
+ * a 409 names) put into that project's row of the projects read.
  */
 export const limitsLeadLimitHttp: ProjectActionsDependencies = {
   ...projectActionsHttp,
-  putLeadLimit: async (project, body) =>
-    withCurrent(
-      await projectActionsHttp.putLeadLimit(project, body),
-      () => rereadLeadLimit(project),
-    ),
   applied: (project, leadLimit) => {
     const rows = engineProjectsStore.projects.peek()
     if (!rows?.some((row) => row.name === project)) return

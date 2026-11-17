@@ -13,7 +13,6 @@ import {
   limitsBudgetHttp,
   limitsLeadLimitHttp,
   type LimitsToast,
-  withCurrent,
 } from "./limits-actions.ts"
 import type { Answer, ProjectActionsDependencies } from "./project-actions.ts"
 
@@ -22,12 +21,6 @@ type Put = { value: number; expected: number }
 const limitLanded = (project: string, put: Put, running = 0): Answer<LeadLimitChange> => ({
   ok: true,
   data: { name: project, leadLimit: put.value, previous: put.expected, running },
-})
-
-const refused = (status: number, message: string, details?: unknown): Answer<never> => ({
-  ok: false,
-  status,
-  error: { message, details },
 })
 
 /** A page over a fake API that answers `limit`, recording what it sent and did. */
@@ -159,51 +152,31 @@ describe(`The Limits page's writes`, () => {
     ])
   })
 
-  it(`read the number a 409 names again, since the API client drops the answer's details`, async () => {
+  it(`take the number a 409 names from its answer, without a second request`, async () => {
     const realFetch = globalThis.fetch
     const conflict = (current: number) =>
       Response.json({
         error: { code: `conflict`, message: `Changed.`, reason: `CHANGED`, details: { current } },
       }, { status: 409 })
-    const rows = [
-      { name: `financy`, running: 0, leadLimit: 2, queued: 0, needsYou: 0, spend7Usd: 0 },
-      { name: `seed`, running: 0, leadLimit: 0, queued: 0, needsYou: 0, spend7Usd: 0 },
-    ]
+    const sent: string[] = []
     globalThis.fetch = (input, init) => {
       const path = new URL(String(input instanceof Request ? input.url : input), `http://x`)
         .pathname
-      if (init?.method === `PUT`) {
-        return Promise.resolve(conflict(path.includes(`budget`) ? 250 : 2))
-      }
-      if (path === `/api/engine/projects`) return Promise.resolve(Response.json({ projects: rows }))
-      return Promise.resolve(Response.json({ banner: { budgetUsd: 250, todayMicros: 0 } }))
+      sent.push(`${init?.method ?? `GET`} ${path}`)
+      return Promise.resolve(conflict(path.includes(`budget`) ? 250 : 2))
     }
-    const closeProjects = engineProjectsStore.open()
-    const closeOverview = engineOverviewStore.open(null)
     try {
       const limit = await limitsLeadLimitHttp.putLeadLimit(`financy`, { value: 1, expected: 0 })
       expect(limit.ok ? null : limit.error.details).toEqual({ current: 2 })
       const budget = await limitsBudgetHttp.putBudget({ value: 100, expected: 300 })
       expect(budget.ok ? null : budget.error.details).toEqual({ current: 250 })
+      expect(sent).toEqual([
+        `PUT /api/engine/projects/financy/lead-limit`,
+        `PUT /api/engine/budget`,
+      ])
     } finally {
-      closeProjects()
-      closeOverview()
-      engineProjectsStore.reset()
-      engineOverviewStore.reset()
       globalThis.fetch = realFetch
     }
-  })
-
-  it(`leave any other refusal, and a 409 that names its number, as it came`, async () => {
-    let reads = 0
-    const reread = () => Promise.resolve(++reads)
-    const named = refused(409, `Changed.`, { current: 7 })
-    expect(await withCurrent(named, reread)).toBe(named)
-    const invalid = refused(400, `Invalid.`)
-    expect(await withCurrent(invalid, reread)).toBe(invalid)
-    expect(reads).toBe(0)
-    const lost = refused(409, `Changed.`)
-    expect(await withCurrent(lost, () => Promise.resolve(null))).toBe(lost)
   })
 
   it(`show a landed lead limit in its own row of the projects read only`, () => {
