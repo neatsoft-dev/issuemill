@@ -117,4 +117,27 @@ describe(`engine run store`, () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(data.error.value).toBe(`offline`)
   })
+
+  it(`shows a confirmed stop at once and drops a read that started before it`, async () => {
+    const { data, pending } = store()
+    data.open(A)
+    pending[0].settle({ ok: true, run: { ...RUN, stop: null } })
+    await Promise.resolve()
+    void data.refresh()
+    const stop = { askedAt: RUN.now, deadline: `2026-11-12T10:10:00.000Z`, now: false }
+    data.applyStop(A, stop)
+    expect(data.run.value?.stop).toEqual(stop)
+    pending[1].settle({ ok: true, run: { ...RUN, stop: null } })
+    await Promise.resolve()
+    expect(data.run.value?.stop).toEqual(stop)
+  })
+
+  it(`ignores a stop of a run whose page is not the one shown`, async () => {
+    const { data, pending } = store()
+    data.open(A)
+    pending[0].settle({ ok: true, run: { ...RUN, stop: null } })
+    await Promise.resolve()
+    data.applyStop(B, { askedAt: RUN.now, deadline: null, now: true })
+    expect(data.run.value?.stop).toBeNull()
+  })
 })

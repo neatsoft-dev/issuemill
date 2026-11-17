@@ -1825,6 +1825,7 @@ export default {
   "Shortcuts.clearFilters": "清除筛选",
   "Shortcuts.leadLimit": "更改 lead 上限",
   "Palette.stopAllRuns": "停止所有运行",
+  "Palette.stopRun": "停止运行",
   "Shortcuts.nextRun": "下一个运行",
   "Shortcuts.previousRun": "上一个运行",
   "Shortcuts.openRun": "打开选中的运行",

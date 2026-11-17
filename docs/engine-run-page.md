@@ -45,15 +45,33 @@ phone cuts. It reads "Run" while the page loads and when the read fails; after a
 again, focus moves to it. The SPA's rail marks Runs, the admin's Engine.
 
 In the SPA, while single-key shortcuts are on, `p` opens the pull request, `i` the issue on
-GitHub, and `.` pauses or resumes following the timeline. The command palette has the same three
-commands. The admin app has no shortcuts here.
+GitHub, `.` pauses or resumes following the timeline, and `s` opens the Stop dialog. The command
+palette has the same four commands ("Stop run" is also found as kill, cancel or halt). The admin
+app has no shortcuts here.
 
-The old page's stop control is not here yet. The data has what it needs: `stop` is the stop asked
-of a run of the new engine (`askedAt`, the graceful stop's `deadline`, or `now: true`), `null` when
-none was, and `stoppable` is true only for a run of the new engine that is running. A run of the
-old instance has `stop: null` and `stoppable: false`, so the page never offers to stop it. The
-stop itself: [engine runs, "From the API"](engine-runs.md#from-the-api). Times use the person's
-own format and time zone.
+## Stopping a run
+
+In the SPA, a run of the new engine that is running and was not asked to stop has **Stop run** as
+the header's action (an icon button on a phone). It opens a dialog, "Stop the run on #312?" (or
+"Stop this run?" for a run with no issue), with three answers:
+
+- **Wrap up and stop** asks the run to push its work and park; it is stopped anyway after 10
+  minutes. The page then shows "Asked to wrap up at 14:32. It stops by itself by 14:42.", the time
+  left counting down to 00:00, and **Stop now**. The countdown is no live region, so a screen
+  reader does not read every second; the result is said in a toast.
+- **Stop now** ends the run at once, and anything it has not pushed stays off GitHub.
+- **Keep running**, or Escape, closes the dialog.
+
+The page shows a confirmed stop at once, without waiting for the next read. A run that had already
+ended says "This run had already ended. Nothing was stopped."; any other failure stays under the
+dialog's text. A stop goes through the project page's `stopRun` call
+([engine runs, "From the API"](engine-runs.md#from-the-api)).
+
+The data: `stop` is the stop asked of a run of the new engine (`askedAt`, the graceful stop's
+`deadline`, or `now: true`), `null` when none was, and `stoppable` is true only for a run of the
+new engine that is running. A run of the old instance has `stop: null` and `stoppable: false`, so
+the page never offers to stop it. The admin app's page offers no stop. Times use the person's own
+format and time zone.
 
 A run of the new engine has no issue, title, parent, review rounds, CI wait, lessons or relations;
 its timeline holds its stop asks, its stop, its cost alert and its end.

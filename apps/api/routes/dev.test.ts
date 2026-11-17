@@ -338,6 +338,32 @@ Deno.test("the engine notes route adds the notes to the run's timeline in order 
   expect(queries.some((query) => query.text.includes(`pg_notify`))).toBe(true)
 })
 
+Deno.test("the new engine's run route refuses outside development", async () => {
+  const response = await devRoute(true, false).request("/engine-new-run", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "e2e run" }),
+  })
+  expect(response.status).toBe(403)
+})
+
+Deno.test("the new engine's run route refuses a body without a usable name", async () => {
+  for (const body of [{}, { name: "" }, { name: "x".repeat(101) }, { name: 7 }]) {
+    const { status, queries } = await postEngineRun(body, `/engine-new-run`)
+    expect(status).toBe(400)
+    expect(queries).toEqual([])
+  }
+})
+
+Deno.test("the new engine's run route adds a run that is still going", async () => {
+  const { status, queries } = await postEngineRun({ name: "e2e run" }, `/engine-new-run`)
+  expect(status).toBe(200)
+  const [insert] = queries
+  expect(insert.text).toMatch(/^INSERT INTO runs \(/)
+  // Its name, Mode.Write and RunStatus.Running, so the run's page offers Stop.
+  expect(insert.values.slice(1)).toEqual(["e2e run", 2, 1])
+})
+
 /** Posts `body` to `/engine-checkout`, recording each query's bound values instead of running it. */
 async function postCheckout(body: unknown, isDev = true) {
   const written: unknown[][] = []

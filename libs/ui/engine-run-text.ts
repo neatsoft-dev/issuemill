@@ -3,7 +3,7 @@
  *
  * @module
  */
-import { issueUrl, prLink } from "@domain/engine"
+import { issueUrl, prLink, type RunStop } from "@domain/engine"
 import { issueNumber, runName, runStatus } from "./engine-overview-text.ts"
 
 /** A done run with no issue merged no issue's pull request: its own line. */
@@ -91,6 +91,46 @@ export const RELATION_KINDS: readonly (readonly [string, string])[] = [
   [`related`, `Related`],
   [`step_of`, `Step of`],
 ]
+
+/** The page's run, as far as stopping it goes. */
+type Stoppable = { stoppable: boolean; stop: RunStop | null }
+
+/** Whether the page offers Stop run: the run goes and nobody asked it to stop yet. */
+export const stopOffered = (run: Stoppable): boolean => run.stoppable && run.stop === null
+
+/** The stop the run is wrapping up under, while it goes, or `null`. */
+export const wrappingUp = (run: Stoppable): (RunStop & { deadline: string }) | null =>
+  run.stoppable && run.stop && !run.stop.now && run.stop.deadline !== null
+    ? { ...run.stop, deadline: run.stop.deadline }
+    : null
+
+/** How the stop texts name the run: "the run on #312", or "this run" when it has no issue. */
+const runOn = (run: { issue: string | null }): string =>
+  run.issue ? `the run on ${issueNumber(run.issue)}` : `this run`
+
+/** Every fixed string of stopping a run from its page, in the spec's words (spy4x/ringmaster#58). */
+export const STOP_TEXT = {
+  stop: `Stop run`,
+  title: (run: { issue: string | null }) => `Stop ${runOn(run)}?`,
+  body:
+    `Wrap up and stop asks it to push its work and park. It's stopped anyway after 10 minutes. Stop now ends it at once, and anything it hasn't pushed stays off GitHub.`,
+  wrapUp: `Wrap up and stop`,
+  asking: `Asking…`,
+  now: `Stop now`,
+  stopping: `Stopping…`,
+  keep: `Keep running`,
+  asked: (run: { issue: string | null }, by: string) => {
+    const name = runOn(run)
+    return `Asked to wrap up. ${name[0].toUpperCase()}${
+      name.slice(1)
+    } pushes its work and parks by ${by}.`
+  },
+  wrapping: (at: string, by: string) => `Asked to wrap up at ${at}. It stops by itself by ${by}.`,
+  timeLeft: `Time left:`,
+  stopped: `Stopped. Anything it hadn't pushed isn't on GitHub.`,
+  ended: `This run had already ended. Nothing was stopped.`,
+  failed: `Couldn't stop the run. Check your connection, then try again.`,
+}
 
 /** Every fixed string of a run's page. */
 export const RUN_TEXT = {

@@ -1090,6 +1090,7 @@ Palette.shortcuts	e9bef0b0f3c25e6e
 Palette.signOut	48f0d3d397d49f13
 Palette.spend	85d469f5185fd8b7
 Palette.stopAllRuns	626c46374ccb0b45
+Palette.stopRun	b7ec68a21ea3795d
 PasswordResetScreen.choose	842138f57a9461c1
 PasswordResetScreen.chooseTitle	833b8512168fcc88
 PasswordResetScreen.done	fa3a4db0d85f1bbd

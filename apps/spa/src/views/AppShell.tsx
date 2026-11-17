@@ -30,6 +30,7 @@ import {
   RUN_FOLLOW_COMMAND,
   RUN_ISSUE_COMMAND,
   RUN_PR_COMMAND,
+  RUN_STOP_COMMAND,
   RUNS_CLEAR_COMMAND,
   RUNS_SEARCH_COMMAND,
   spaShortcutRows,
@@ -80,6 +81,7 @@ function runPageCommand(id: string): void {
   if (id === RUN_PR_COMMAND && run?.pr) globalThis.location.assign(run.pr)
   if (id === RUN_ISSUE_COMMAND && run?.issue) globalThis.location.assign(run.issue)
   if (id === RUN_FOLLOW_COMMAND) run?.toggleFollowing()
+  if (id === RUN_STOP_COMMAND) run?.openStop()
 }
 
 /**

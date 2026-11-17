@@ -12,7 +12,7 @@ import { FormatContext } from "@spy4x/preact-ui/format"
 import { createFormatters } from "@spy4x/time/format"
 import type { EngineRunPage, RunReport } from "@domain/engine"
 import { EngineRunScreen, type EngineRunScreenProps } from "./engine-run-screen.tsx"
-import { endedLine, eventTitle, runHeading, statusLine } from "./engine-run-text.ts"
+import { endedLine, eventTitle, runHeading, statusLine, STOP_TEXT } from "./engine-run-text.ts"
 import { queueStatus, runStatus } from "./engine-overview-text.ts"
 
 const NOW = `2026-11-11T22:00:00.000Z`
@@ -399,15 +399,18 @@ describe(`EngineRunScreen in a browser`, () => {
     location: globalThis.location,
     IntersectionObserver: globalThis.IntersectionObserver,
     matchMedia: globalThis.matchMedia,
+    getComputedStyle: globalThis.getComputedStyle,
   }
   beforeAll(() => {
     // Preact draws into `document`; a link is routed only when it points at the page's own origin.
     // A running run's live timeline watches its end with an observer and reads reduced motion.
+    // The Stop dialog locks the page's scroll, which reads the page's computed style.
     Object.assign(globalThis, {
       document: window.document,
       location: window.location,
       IntersectionObserver: window.IntersectionObserver,
       matchMedia: window.matchMedia.bind(window),
+      getComputedStyle: window.getComputedStyle.bind(window),
     })
   })
   afterAll(async () => {
@@ -575,5 +578,154 @@ describe(`EngineRunScreen in a browser`, () => {
     expect(state()).toBe(`following`)
     expect(changes).toEqual([false, true])
     await act(() => render(null, root))
+  })
+
+  /** What the Stop props were called with. */
+  function stopCalls() {
+    const calls = { stops: [] as boolean[], dialog: [] as boolean[] }
+    return {
+      calls,
+      props: {
+        onStop: (now: boolean) => calls.stops.push(now),
+        onStopDialog: (open: boolean) => calls.dialog.push(open),
+      },
+    }
+  }
+
+  const button = (selector: string) => {
+    const found = document.querySelector<HTMLButtonElement>(`[data-e2e="${selector}"]`)
+    if (!found) throw new Error(`no ${selector}`)
+    return found
+  }
+
+  it(`opens the Stop dialog from Stop run, and on s only while single keys are on`, async () => {
+    const { calls, props } = stopCalls()
+    const root = await mount({ run: STOPPABLE, ...props })
+    await act(() => void click(button(`engine-run-stop`)))
+    await press(`s`, `KeyS`)
+    expect(calls.dialog).toEqual([true])
+    await rerender(root, { run: STOPPABLE, ...props, singleKeys: true })
+    await press(`ы`, `KeyS`)
+    expect(calls.dialog).toEqual([true, true])
+    await act(() => render(null, root))
+  })
+
+  it(`asks to wrap up, to stop now, or keeps the run going, from the dialog`, async () => {
+    const { calls, props } = stopCalls()
+    const root = await mount({ run: STOPPABLE, ...props, stopDialog: true })
+    const dialog = button(`engine-run-stop-dialog`)
+    expect(dialog.textContent).toContain(`Stop the run on #2?`)
+    expect(dialog.textContent).toContain(STOP_TEXT.body)
+    await act(() => void click(button(`engine-run-stop-dialog-wrap`)))
+    await act(() => void click(button(`engine-run-stop-dialog-now`)))
+    await act(() => void click(button(`engine-run-stop-dialog-keep`)))
+    expect(button(`engine-run-stop-dialog-wrap`).textContent).toBe(`Wrap up and stop`)
+    expect(button(`engine-run-stop-dialog-now`).textContent).toBe(`Stop now`)
+    expect(button(`engine-run-stop-dialog-keep`).textContent).toBe(`Keep running`)
+    expect(calls).toEqual({ stops: [false, true], dialog: [false] })
+    await act(() => render(null, root))
+  })
+
+  it(`disables the dialog's other buttons while a stop is on its way`, async () => {
+    const { calls, props } = stopCalls()
+    const root = await mount({ run: STOPPABLE, ...props, stopDialog: true, stopping: `now` })
+    expect(button(`engine-run-stop-dialog-now`).getAttribute(`aria-busy`)).toBe(`true`)
+    expect(button(`engine-run-stop-dialog-now`).textContent).toContain(`Stopping…`)
+    expect(button(`engine-run-stop-dialog-wrap`).disabled).toBe(true)
+    expect(button(`engine-run-stop-dialog-keep`).disabled).toBe(true)
+    await act(() => void click(button(`engine-run-stop-dialog-wrap`)))
+    await act(() => void click(button(`engine-run-stop-dialog-now`)))
+    expect(calls.stops).toEqual([])
+    await act(() => render(null, root))
+  })
+
+  it(`shows why a stop failed under the dialog's text, and keeps the dialog open`, async () => {
+    const { props } = stopCalls()
+    const message = `This stop can't be read. Choose to wrap up and stop, or to stop now.`
+    const root = await mount({ run: STOPPABLE, ...props, stopDialog: true, stopError: message })
+    expect(button(`engine-run-stop-dialog`).contains(button(`engine-run-stop-error`))).toBe(true)
+    expect(button(`engine-run-stop-error`).textContent).toContain(message)
+    await act(() => render(null, root))
+  })
+
+  it(`stops now from the countdown while the run wraps up`, async () => {
+    const { calls, props } = stopCalls()
+    const root = await mount({ run: WRAPPING, ...props, now: Date.parse(NOW) })
+    await act(() => void click(button(`engine-run-stop-now`)))
+    expect(calls.stops).toEqual([true])
+    await rerender(root, { run: WRAPPING, ...props, now: Date.parse(NOW), stopping: `now` })
+    expect(button(`engine-run-stop-now`).getAttribute(`aria-busy`)).toBe(`true`)
+    await act(() => render(null, root))
+  })
+
+  it(`moves focus to the countdown's Stop now once the asked stop lands, and to the title after`, async () => {
+    const { props } = stopCalls()
+    const root = await mount({ run: STOPPABLE, ...props })
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    await rerender(root, { run: WRAPPING, ...props })
+    expect(document.activeElement?.getAttribute(`data-e2e`)).toBe(`engine-run-stop-now`)
+    const now = { askedAt: NOW, deadline: null, now: true }
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    await rerender(root, { run: page({ stoppable: true, stop: now }), ...props })
+    expect(document.activeElement?.tagName).toBe(`H1`)
+    await act(() => render(null, root))
+  })
+})
+
+const WRAPPING_STOP = {
+  askedAt: `2026-11-11T21:58:00.000Z`,
+  deadline: `2026-11-11T22:08:00.000Z`,
+  now: false,
+}
+const STOPPABLE = page({ stoppable: true })
+const WRAPPING = page({ stoppable: true, stop: WRAPPING_STOP })
+
+describe(`stopping a run`, () => {
+  const stop = { onStop: () => {}, onStopDialog: () => {} }
+
+  it(`offers Stop run as the page's action only while the run goes and no stop was asked`, () => {
+    expect(html({ run: STOPPABLE, ...stop })).toContain(`data-e2e="engine-run-stop"`)
+    expect(html({ run: page({ stoppable: false }), ...stop })).not.toContain(`engine-run-stop`)
+    expect(html({ run: WRAPPING, ...stop })).not.toContain(`data-e2e="engine-run-stop"`)
+    const now = page({ stoppable: true, stop: { askedAt: NOW, deadline: null, now: true } })
+    expect(html({ run: now, ...stop })).not.toContain(`engine-run-stop`)
+    // The admin panel's page takes no onStop and offers no stop.
+    expect(html({ run: STOPPABLE })).not.toContain(`engine-run-stop`)
+  })
+
+  it(`shows when the wrap-up was asked, when it ends by itself, and the time left`, () => {
+    const markup = text(html({ run: WRAPPING, ...stop, now: Date.parse(NOW) }))
+    expect(markup).toContain(`Asked to wrap up at 21:58. It stops by itself by 22:08.`)
+    expect(markup).toContain(`Time left: 08:00`)
+  })
+
+  it(`counts down to 00:00 at the deadline and stays there past it, never below`, () => {
+    const at = (iso: string) => text(html({ run: WRAPPING, ...stop, now: Date.parse(iso) }))
+    expect(at(`2026-11-11T22:07:59.000Z`)).toContain(`Time left: 00:01`)
+    expect(at(WRAPPING_STOP.deadline)).toContain(`Time left: 00:00`)
+    expect(at(`2026-11-11T22:30:00.000Z`)).toContain(`Time left: 00:00`)
+  })
+
+  it(`keeps the ticking time out of any live region`, () => {
+    const markup = html({ run: WRAPPING, ...stop, now: Date.parse(NOW) })
+    const notice = /<div[^>]*data-e2e="engine-run-wrapping-up"[^>]*>/.exec(markup)?.[0] ?? ``
+    expect(notice).not.toBe(``)
+    expect(notice).not.toMatch(/aria-live|role="(status|alert)"/)
+  })
+
+  it(`shows no countdown once the run ended, whatever stop it had`, () => {
+    const ended = page({ status: `stopped`, stoppable: false, stop: WRAPPING_STOP })
+    expect(html({ run: ended, ...stop })).not.toContain(`engine-run-wrapping-up`)
+  })
+
+  it(`names the run by its issue, or "this run" when it has none`, () => {
+    expect(STOP_TEXT.title({ issue: `spy4x/seed#312` })).toBe(`Stop the run on #312?`)
+    expect(STOP_TEXT.title({ issue: null })).toBe(`Stop this run?`)
+    expect(STOP_TEXT.asked({ issue: `spy4x/seed#312` }, `14:42`)).toBe(
+      `Asked to wrap up. The run on #312 pushes its work and parks by 14:42.`,
+    )
+    expect(STOP_TEXT.asked({ issue: null }, `14:42`)).toBe(
+      `Asked to wrap up. This run pushes its work and parks by 14:42.`,
+    )
   })
 })

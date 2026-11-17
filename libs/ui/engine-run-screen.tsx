@@ -8,8 +8,9 @@
  */
 import type { ComponentChildren, JSX } from "preact"
 import { useEffect, useRef, useState } from "preact/hooks"
-import { IconExternalLink } from "@spy4x/preact-icons"
+import { IconExternalLink, IconStopCircle } from "@spy4x/preact-icons"
 import { Button } from "@spy4x/preact-ui/button"
+import { ConfirmDialog } from "@spy4x/preact-ui/confirm-dialog"
 import { ErrorState } from "@spy4x/preact-ui/error-state"
 import { type Fact, FactList } from "@spy4x/preact-ui/fact-list"
 import { Elapsed, useFormat } from "@spy4x/preact-ui/format"
@@ -38,6 +39,9 @@ import {
   runHeading,
   runPrHref,
   statusLine,
+  STOP_TEXT,
+  stopOffered,
+  wrappingUp,
 } from "./engine-run-text.ts"
 import type { Navigate } from "./progressive.tsx"
 
@@ -64,7 +68,25 @@ export interface EngineRunScreenProps {
   following?: boolean
   /** Called with the new state when Pause, Follow or `.` is pressed. */
   onFollowingChange?: (following: boolean) => void
+  /**
+   * Asks the run to stop: wrap up and stop (`now` false) or stop now. Left out, the page offers no
+   * stop, as in the admin panel.
+   */
+  onStop?: (now: boolean) => void
+  /** Whether the Stop dialog is open. */
+  stopDialog?: boolean
+  /** Opens or closes the Stop dialog. */
+  onStopDialog?: (open: boolean) => void
+  /** The stop on its way, `wrap` or `now`, or `null`; its buttons wait while it is. */
+  stopping?: StopKind | null
+  /** Why the last stop asked in the dialog failed, shown under its text, or `null`. */
+  stopError?: string | null
+  /** The present in epoch milliseconds, for the time left while the run wraps up. */
+  now?: number
 }
+
+/** Which stop is on its way: wrap up and stop, or stop now. */
+export type StopKind = `wrap` | `now`
 
 /** The start of a run as "11 Nov 20:52", the way the dashboard names it. */
 function useWhen(): (at: string) => string {
@@ -87,8 +109,22 @@ export function EngineRunScreen(props: EngineRunScreenProps): JSX.Element {
     title.tabIndex = -1
     title.focus()
   }, [run !== null])
+  useFocusAfterStop(root, run)
   const back = { href: overviewHref, label: RUN_TEXT.backTo(overviewTitle) }
   const pr = run ? runPrHref(run) : null
+  const offerStop = run !== null && props.onStop !== undefined && stopOffered(run)
+  const stopAction = offerStop
+    ? (
+      <PageAction
+        label={STOP_TEXT.stop}
+        Icon={IconStopCircle}
+        variant="danger"
+        onClick={() => props.onStopDialog?.(true)}
+        hotkey={props.singleKeys ? `s` : undefined}
+        dataE2E="engine-run-stop"
+      />
+    )
+    : undefined
   const header = (title: string) => (
     <PageHeader
       title={title}
@@ -110,7 +146,7 @@ export function EngineRunScreen(props: EngineRunScreenProps): JSX.Element {
             dataE2E="engine-run-open-pr"
           />
         )
-        : undefined}
+        : stopAction}
       titleDataE2E="engine-run-title"
     />
   )
@@ -150,7 +186,110 @@ export function EngineRunScreen(props: EngineRunScreenProps): JSX.Element {
             </div>
           )}
       </Stack>
+      {run && run.stoppable && props.onStop && props.stopDialog
+        ? <StopDialog {...props} run={run} onStop={props.onStop} />
+        : null}
     </div>
+  )
+}
+
+/**
+ * Where focus goes once a stop lands: the Stop run button that opened the dialog is gone, and the
+ * dialog gave focus back to nothing. It goes to the countdown's Stop now while the run wraps up,
+ * else to the page's title. Focus a person put anywhere else stays.
+ */
+function useFocusAfterStop(
+  root: { current: HTMLDivElement | null },
+  run: EngineRunPage | null,
+): void {
+  const state = run?.stop ? (run.stop.now ? `now` : `wrap`) : `none`
+  const last = useRef(state)
+  useEffect(() => {
+    if (last.current === state) return
+    last.current = state
+    const page = root.current
+    const active = page?.ownerDocument.activeElement
+    if (!page || state === `none` || (active && active !== page.ownerDocument.body)) return
+    const target = page.querySelector<HTMLElement>(`[data-e2e="engine-run-stop-now"]`) ??
+      page.querySelector<HTMLElement>(`h1`)
+    if (!target) return
+    if (target.tagName === `H1`) target.tabIndex = -1
+    target.focus()
+  }, [state])
+}
+
+/**
+ * Stop the run: Wrap up and stop (the primary answer), Stop now (danger) or Keep running, which
+ * Escape answers too. While a stop is on its way its button waits and the others are disabled; a
+ * failure shows under the text and the dialog stays open.
+ */
+function StopDialog(
+  props: EngineRunScreenProps & { run: EngineRunPage; onStop: (now: boolean) => void },
+): JSX.Element {
+  const { run, stopping = null, onStop } = props
+  return (
+    <ConfirmDialog
+      title={<span dir="auto">{STOP_TEXT.title(run)}</span>}
+      confirmLabel={STOP_TEXT.wrapUp}
+      cancelLabel={STOP_TEXT.keep}
+      busy={stopping !== null}
+      busyAction={stopping === `now` ? `secondary` : `confirm`}
+      busyLabel={stopping === `now` ? STOP_TEXT.stopping : STOP_TEXT.asking}
+      secondaryAction={{
+        label: STOP_TEXT.now,
+        variant: `danger`,
+        onClick: () => onStop(true),
+        dataE2E: `engine-run-stop-dialog-now`,
+      }}
+      onConfirm={() => onStop(false)}
+      onCancel={() => props.onStopDialog?.(false)}
+      dataE2E="engine-run-stop-dialog"
+      confirmDataE2E="engine-run-stop-dialog-wrap"
+      cancelDataE2E="engine-run-stop-dialog-keep"
+    >
+      <Stack>
+        <p>{STOP_TEXT.body}</p>
+        <ErrorState message={props.stopError} dataE2E="engine-run-stop-error" focusOnAppear />
+      </Stack>
+    </ConfirmDialog>
+  )
+}
+
+/**
+ * The run wraps up: when it was asked, when it stops by itself, the time left and Stop now. The
+ * notice is no live region, so a screen reader never reads the ticking time out; the result of a
+ * stop is said in the app's toast.
+ */
+function WrappingUp(
+  props: { stop: { askedAt: string; deadline: string }; now: number; pending: boolean } & {
+    onStopNow: () => void
+  },
+): JSX.Element {
+  const format = useFormat()
+  const { stop } = props
+  return (
+    <Notice
+      tone="warning"
+      live={false}
+      title={STOP_TEXT.wrapping(format.time(stop.askedAt), format.time(stop.deadline))}
+      action={
+        <Button
+          variant="danger"
+          busy={props.pending}
+          busyLabel={STOP_TEXT.stopping}
+          onClick={props.onStopNow}
+          class="min-h-11 sm:min-h-9"
+          data-e2e="engine-run-stop-now"
+        >
+          {STOP_TEXT.now}
+        </Button>
+      }
+      data-e2e="engine-run-wrapping-up"
+    >
+      {STOP_TEXT.timeLeft}
+      {` `}
+      <Elapsed start={props.now} end={stop.deadline} />
+    </Notice>
   )
 }
 
@@ -176,9 +315,20 @@ function RunBody(props: EngineRunScreenProps & { run: EngineRunPage }): JSX.Elem
     { keys: `.`, handler: () => running && setFollowing(!following) },
   ], { enabled: singleKeys })
   const shownFacts = facts(run, when, runHref, navigate)
+  const wrapping = props.onStop ? wrappingUp(run) : null
   return (
     <div ref={body} class="flex flex-col gap-8">
       <Status run={run} />
+      {wrapping
+        ? (
+          <WrappingUp
+            stop={wrapping}
+            now={props.now ?? Date.parse(run.now)}
+            pending={props.stopping === `now`}
+            onStopNow={() => props.onStop?.(true)}
+          />
+        )
+        : null}
       <Report run={run} />
       {run.events.length
         ? (

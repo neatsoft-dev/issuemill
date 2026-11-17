@@ -2300,6 +2300,7 @@ export default {
   "Shortcuts.clearFilters": "Сбросить фильтры",
   "Shortcuts.leadLimit": "Изменить лимит лидов",
   "Palette.stopAllRuns": "Остановить все запуски",
+  "Palette.stopRun": "Остановить запуск",
   "Shortcuts.nextRun": "Следующий запуск",
   "Shortcuts.previousRun": "Предыдущий запуск",
   "Shortcuts.openRun": "Открыть выделенный запуск",

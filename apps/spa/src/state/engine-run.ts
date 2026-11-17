@@ -1,5 +1,5 @@
 import { signal } from "@preact/signals"
-import type { EngineRunPage } from "@domain/engine"
+import type { EngineRunPage, RunStop } from "@domain/engine"
 import { apiFetch } from "./api.ts"
 
 /** The API path of one run's page. */
@@ -86,6 +86,17 @@ export function createEngineRunStore(dependencies: EngineRunDependencies = engin
     }
   }
 
+  /**
+   * Shows the stop the API just confirmed on run `id`, if its page is the one shown, without
+   * waiting for the next read. A read already on its way may predate the stop, so it is dropped.
+   */
+  function applyStop(id: string, stop: RunStop): void {
+    const current = run.peek()
+    if (current?.id !== id) return
+    reads++
+    run.value = { ...current, stop }
+  }
+
   function reset(): void {
     reads++
     openId = null
@@ -94,7 +105,7 @@ export function createEngineRunStore(dependencies: EngineRunDependencies = engin
     missing.value = null
   }
 
-  return { run, error, missing, refresh, open, reset }
+  return { run, error, missing, refresh, open, applyStop, reset }
 }
 
 export type EngineRunStore = ReturnType<typeof createEngineRunStore>

@@ -1994,6 +1994,7 @@ export default {
   "Shortcuts.clearFilters": "フィルターをクリア",
   "Shortcuts.leadLimit": "リード上限を変更",
   "Palette.stopAllRuns": "すべての実行を停止",
+  "Palette.stopRun": "実行を停止",
   "Shortcuts.nextRun": "次の実行",
   "Shortcuts.previousRun": "前の実行",
   "Shortcuts.openRun": "選択中の実行を開く",

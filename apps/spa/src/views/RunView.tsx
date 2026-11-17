@@ -1,17 +1,22 @@
 import { signal } from "@preact/signals"
 import { useEffect } from "preact/hooks"
 import { Redirect, useLocation } from "wouter-preact"
-import { canOpenAdmin } from "@domain/identity"
+import { useFormat } from "@spy4x/preact-ui/format"
+import type { EngineRunPage } from "@domain/engine"
+import { canOpenAdmin, canSteerEngine, type UserRole } from "@domain/identity"
 import { singleKeys } from "@platform/shortcuts.ts"
-import { EngineRunScreen } from "@ui/engine-run-screen.tsx"
-import { runIssueHref, runPrHref } from "@ui/engine-run-text.ts"
+import { EngineRunScreen, type StopKind } from "@ui/engine-run-screen.tsx"
+import { runIssueHref, runPrHref, STOP_TEXT, stopOffered, wrappingUp } from "@ui/engine-run-text.ts"
 import { RINGMASTER_PATHS, runPath, SCREEN_PATHS } from "@ui/progressive.tsx"
 import { engineRunStore } from "../state/engine-run.ts"
+import { requestStop } from "../state/run-stop.ts"
 import { sessionState } from "../state/session.ts"
+import { toasts } from "../state/toasts.ts"
 
 /**
- * A run's page's palette commands while it is open: open its pull request or its issue, and
- * follow or pause its timeline while it runs. `null` on every other page and until the run loads.
+ * A run's page's palette commands while it is open: open its pull request or its issue, follow or
+ * pause its timeline while it runs, and open the Stop dialog while it can be stopped. `null` on
+ * every other page and until the run loads.
  */
 export const runPageActions = signal<
   {
@@ -19,34 +24,108 @@ export const runPageActions = signal<
     issue: string | null
     live: boolean
     toggleFollowing(): void
+    stop: boolean
+    openStop(): void
   } | null
 >(null)
+
+/**
+ * Whether a person with `role` is offered Stop run on `run`: an administrator, since the API
+ * refuses anyone else, on a run that goes and was not asked to stop yet.
+ */
+export const stopFor = (role: UserRole | undefined, run: EngineRunPage): boolean =>
+  canSteerEngine(role) && stopOffered(run)
 
 /** Whether the open run's live timeline follows new entries; the page and `.` both change it. */
 const following = signal(true)
 
+/** Whether the Stop dialog is open, the stop on its way, and why the dialog's last one failed. */
+const stopDialog = signal(false)
+const stopping = signal<StopKind | null>(null)
+const stopError = signal<string | null>(null)
+
+/** The present for the countdown while the run wraps up; it moves once a second only then. */
+const clock = signal(Date.now())
+
+/** The one toast that says how a stop went; a later stop replaces it. */
+const STOP_TOAST = `run-stop`
+
 /**
- * Wires `/runs/:id`, one run of the old engine, to the run store. The store reads while this page
- * is open, and again on every hint that the mirror changed the old engine's tables, so the status,
- * the activity line, the cost and the timeline follow the run. A person below operator goes to the
- * app's home.
+ * Asks `run` to stop, wrap up or `now`, and says how that went: a stop that landed shows on the
+ * page at once and in a toast, a run that had ended closes the dialog with the API's words, and a
+ * failure stays under the dialog's text, or in a toast when it came from the countdown's Stop now.
+ */
+async function stop(run: EngineRunPage, now: boolean, time: (at: string) => string) {
+  if (stopping.peek() !== null) return
+  stopping.value = now ? `now` : `wrap`
+  stopError.value = null
+  try {
+    const outcome = await requestStop(run.id, now)
+    if (outcome.kind === `failed`) {
+      if (stopDialog.peek()) stopError.value = outcome.message
+      else toasts.error({ id: STOP_TOAST, body: outcome.message, dataE2E: `engine-run-stop-toast` })
+      return
+    }
+    stopDialog.value = false
+    if (outcome.kind === `ended`) {
+      toasts.info({ id: STOP_TOAST, body: outcome.message, dataE2E: `engine-run-stop-toast` })
+    } else {
+      engineRunStore.applyStop(run.id, outcome.stop)
+      const body = outcome.stop.deadline === null
+        ? STOP_TEXT.stopped
+        : STOP_TEXT.asked(run, time(outcome.stop.deadline))
+      toasts.success({ id: STOP_TOAST, body, dataE2E: `engine-run-stop-toast` })
+    }
+    void engineRunStore.refresh()
+  } finally {
+    stopping.value = null
+  }
+}
+
+/**
+ * Wires `/runs/:id`, one run, to the run store. The store reads while this page is open, and again
+ * on every hint that a run's tables changed, so the status, the activity line, the cost and the
+ * timeline follow the run. A run of the new engine that goes can be stopped from here. A person
+ * below operator goes to the app's home.
  */
 export function RunView({ id }: { id: string }) {
   const operator = canOpenAdmin(sessionState.value.user?.role)
   const [, navigate] = useLocation()
+  const format = useFormat()
   useEffect(() => operator ? engineRunStore.open(id) : undefined, [operator, id])
-  // Another run's page starts by following its timeline.
-  useEffect(() => void (following.value = true), [id])
+  // Another run's page starts by following its timeline, with no Stop dialog open.
+  useEffect(() => {
+    following.value = true
+    stopDialog.value = false
+    stopError.value = null
+  }, [id])
   const run = engineRunStore.run.value
   const pr = run ? runPrHref(run) : null
   const issue = run ? runIssueHref(run) : null
   const live = run?.status === `running`
+  // Only an administrator may stop a run (the API refuses anyone else), so only one is offered it.
+  const steer = canSteerEngine(sessionState.value.user?.role)
+  const canStop = run !== null && stopFor(sessionState.value.user?.role, run)
+  const wrapping = run !== null && wrappingUp(run) !== null
   useEffect(() => {
     runPageActions.value = run
-      ? { pr, issue, live, toggleFollowing: () => following.value = !following.peek() }
+      ? {
+        pr,
+        issue,
+        live,
+        toggleFollowing: () => following.value = !following.peek(),
+        stop: canStop,
+        openStop: () => stopDialog.value = canStop,
+      }
       : null
-  }, [run !== null, pr, issue, live])
+  }, [run !== null, pr, issue, live, canStop])
   useEffect(() => () => runPageActions.value = null, [])
+  useEffect(() => {
+    if (!wrapping) return
+    clock.value = Date.now()
+    const timer = setInterval(() => clock.value = Date.now(), 1000)
+    return () => clearInterval(timer)
+  }, [wrapping])
   if (!operator) return <Redirect to={SCREEN_PATHS.home} replace />
   return (
     <EngineRunScreen
@@ -60,6 +139,16 @@ export function RunView({ id }: { id: string }) {
       singleKeys={singleKeys.on.value}
       following={following.value}
       onFollowingChange={(next) => following.value = next}
+      onStop={steer ? (now) => run && void stop(run, now, format.time) : undefined}
+      stopDialog={stopDialog.value}
+      onStopDialog={(open) => {
+        stopDialog.value = open
+        stopError.value = null
+      }}
+      stopping={stopping.value}
+      stopError={stopError.value}
+      // Read every tick; the first render after a stop lands runs before the timer starts.
+      now={wrapping ? Math.max(clock.value, Date.now()) : undefined}
     />
   )
 }

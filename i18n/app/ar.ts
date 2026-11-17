@@ -2364,6 +2364,7 @@ export default {
   "Shortcuts.clearFilters": "مسح عوامل التصفية",
   "Shortcuts.leadLimit": "تغيير حد القائد",
   "Palette.stopAllRuns": "إيقاف كل التشغيلات",
+  "Palette.stopRun": "إيقاف التشغيل",
   "Shortcuts.nextRun": "التشغيل التالي",
   "Shortcuts.previousRun": "التشغيل السابق",
   "Shortcuts.openRun": "فتح التشغيل المحدد",

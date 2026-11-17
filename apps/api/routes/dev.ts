@@ -10,6 +10,7 @@ import { GroupRole } from "@domain/groups"
 import { ProjectName, RepositoryName } from "@domain/engine"
 import { recordAccessChange } from "@server/groups/group-change-log.ts"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { Mode, RunStatus } from "@server/engine-runs/run.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { type } from "arktype"
 import type { Sql, Transaction } from "@spy4x/server/db"
@@ -90,7 +91,8 @@ export interface DevRouteDeps {
  * its report's `summary` and `prs`. With `blocked` (and an `issue` and `title`) its queue item is
  * blocked, a "Needs you" row on Now. `POST /engine-run/notes` with `{ id, notes }` adds those
  * progress notes to the run's timeline, oldest first, and announces the change, so a run's page
- * shows them arrive live.
+ * shows them arrive live. `POST /engine-new-run` with `{ name }` adds a run of the new engine
+ * (the `runs` table) that is still going, so a run's page offers Stop; it answers `{ id }`.
  *
  * `POST /engine-ask` with `{ kind, question }` opens an ask on Now's "Needs you", as a mirror pass
  * records one, and announces the change. A decision needs `options` (`{ label, detail }`); `context`,
@@ -229,6 +231,28 @@ export function createDevRoute(deps: DevRouteDeps) {
               run_id = EXCLUDED.run_id, updated_at = NOW()`
         }
         await announceEngineChange(tx, 1)
+      })
+      return c.json({ id })
+    })
+    // A run of the new engine that goes, as the engine's `insertRun` writes one: stoppable.
+    .post("/engine-new-run", async (c) => {
+      if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
+      let body: unknown = null
+      try {
+        body = await readApiJson(c)
+      } catch (_error) {
+        body = null
+      }
+      const validation = validate(engineNewRunSchema, body)
+      if (validation.error) return validationResponse(c, validation.error.details)
+      const id = uuidV7()
+      await deps.sql.begin(async (tx) => {
+        await tx`
+          INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+            max_turns, allow, started_at, status)
+          VALUES (${id}, ${validation.data.name}, ${Mode.Write}, 'opus', 'medium',
+            '/home/e2e/sync/code/seed', 3600, 5000000, 50, ARRAY[]::text[], NOW(),
+            ${RunStatus.Running})`
       })
       return c.json({ id })
     })
@@ -426,6 +450,9 @@ const engineRunSchema = type({
   // Its queue item is blocked, so it shows under "Needs you" on Now.
   "blocked?": "boolean",
 }).narrow((run, ctx) => !run.title || !!run.issue || ctx.mustBe(`a run with an issue for a title`))
+
+/** The body of `POST /engine-new-run`. */
+const engineNewRunSchema = type({ name: "0 < string <= 100" })
 
 /** The body of `POST /engine-run/activity`. */
 const engineActivitySchema = type({ id: "string.uuid", activity: "0 < string <= 300" })

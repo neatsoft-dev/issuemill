@@ -2051,6 +2051,7 @@ export default {
   "Shortcuts.clearFilters": "Clear filters",
   "Shortcuts.leadLimit": "Change the lead limit",
   "Palette.stopAllRuns": "Stop all runs",
+  "Palette.stopRun": "Stop run",
   "Shortcuts.nextRun": "Next run",
   "Shortcuts.previousRun": "Previous run",
   "Shortcuts.openRun": "Open the highlighted run",

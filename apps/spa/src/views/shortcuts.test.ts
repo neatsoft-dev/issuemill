@@ -16,6 +16,7 @@ import {
   RUN_FOLLOW_COMMAND,
   RUN_ISSUE_COMMAND,
   RUN_PR_COMMAND,
+  RUN_STOP_COMMAND,
   RUNS_CLEAR_COMMAND,
   RUNS_SEARCH_COMMAND,
   spaShortcutRows,
@@ -325,17 +326,34 @@ describe("a run's page's keys and commands", () => {
   const PR = `https://github.com/spy4x/seed/pull/3`
   const ISSUE = `https://github.com/spy4x/seed/issues/2`
 
-  it("lists p, i and . under This page while a run's page is open, binding none of them", () => {
+  it("lists p, i, . and s under This page while a run's page is open, binding none of them", () => {
     const list = spaShortcutRows({ navigate: () => {}, openShortcuts: () => {}, runPage: true })
     const page = list.filter((row) => row.group === SHORTCUT_GROUPS.page)
     expect(page.map((row) => [row.keys, row.description])).toEqual([
       ["p", `Shortcuts.openPullRequest`],
       ["i", `Shortcuts.openIssue`],
       [".", `Shortcuts.followTimeline`],
+      ["s", `Palette.stopRun`],
     ])
     expect(page.filter((row) => row.run)).toEqual([])
     const elsewhere = rows().list.map((row) => row.keys)
-    for (const key of ["p", "i", "."]) expect(elsewhere).not.toContain(key)
+    for (const key of ["p", "i", ".", "s"]) expect(elsewhere).not.toContain(key)
+  })
+
+  it("offers Stop run only while the run can be stopped, found by kill, cancel and halt", () => {
+    const run = { pr: null, issue: null, live: true }
+    const stoppable = pageCommands(RU, { ...closed, run: { ...run, stop: true } })!
+    expect(stoppable.map((c) => [c.id, c.label, c.aliases])).toEqual([
+      [RUN_FOLLOW_COMMAND, RU.t(`Shortcuts.followTimeline`), [
+        `Follow or pause the timeline`,
+        `pause`,
+        `live`,
+        `tail`,
+      ]],
+      [RUN_STOP_COMMAND, RU.t(`Palette.stopRun`), [`Stop run`, `kill`, `cancel`, `halt`]],
+    ])
+    const ids = pageCommands(RU, { ...closed, run: { ...run, stop: false } })!.map((c) => c.id)
+    expect(ids).toEqual([RUN_FOLLOW_COMMAND])
   })
 
   it("offer the pull request, the issue and following, each found by its English words", () => {

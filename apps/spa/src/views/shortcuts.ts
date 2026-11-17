@@ -26,7 +26,7 @@ export interface SpaShortcutPorts {
   spendPage?: boolean
   /** Whether a project's page is open, whose `l` its screen binds and this list only names. */
   projectPage?: boolean
-  /** Whether a run's page is open, whose `p`, `i` and `.` its screen binds and this list names. */
+  /** Whether a run's page is open, whose `p`, `i`, `.` and `s` its screen binds; listed here. */
   runPage?: boolean
 }
 
@@ -69,13 +69,14 @@ const PROJECT_ROWS = [
 ] as const
 
 /**
- * A run's page's keys, listed only: its screen binds `p` (on its Open pull request action), `i`
- * and `.`.
+ * A run's page's keys, listed only: its screen binds `p` (on its Open pull request action), `i`,
+ * `.` and `s` (on its Stop run action).
  */
 const RUN_ROWS = [
   { keys: "p", description: `Shortcuts.openPullRequest` },
   { keys: "i", description: `Shortcuts.openIssue` },
   { keys: ".", description: `Shortcuts.followTimeline` },
+  { keys: "s", description: `Palette.stopRun` },
 ] as const
 
 /** Spend's month keys, listed only: its period picker binds `[`, `]` and `t`. */
@@ -283,13 +284,17 @@ export const RUN_ISSUE_COMMAND = `run-issue`
 /** The palette command id that follows or pauses the run's timeline. */
 export const RUN_FOLLOW_COMMAND = `run-follow`
 
+/** The palette command id that opens the run's Stop dialog. */
+export const RUN_STOP_COMMAND = `run-stop`
+
 /**
  * A run's commands while its page is open, each only when it can act: its pull request once the
- * run ended with one, its issue, and following the timeline while the run goes.
+ * run ended with one, its issue, following the timeline while the run goes, and Stop run while it
+ * can be stopped.
  */
 function runCommands(
   t: Translator<string>,
-  run: { pr: string | null; issue: string | null; live: boolean },
+  run: { pr: string | null; issue: string | null; live: boolean; stop?: boolean },
 ): PageCommand[] {
   const command = (id: string, key: string, aliases: string[]): PageCommand => ({
     id,
@@ -302,6 +307,7 @@ function runCommands(
     ...(run.live
       ? [command(RUN_FOLLOW_COMMAND, `Shortcuts.followTimeline`, [`pause`, `live`, `tail`])]
       : []),
+    ...(run.stop ? [command(RUN_STOP_COMMAND, `Palette.stopRun`, [`kill`, `cancel`, `halt`])] : []),
   ]
 }
 
@@ -319,7 +325,7 @@ export function pageCommands(
     now?: readonly WaitingRow[] | null
     runs?: { filtered: boolean } | null
     project?: { stopAll: boolean } | null
-    run?: { pr: string | null; issue: string | null; live: boolean } | null
+    run?: { pr: string | null; issue: string | null; live: boolean; stop?: boolean } | null
   },
 ): PageCommand[] | undefined {
   const commands = open.overview ? OVERVIEW_COMMANDS : open.noteEditor ? NOTE_COMMANDS : undefined

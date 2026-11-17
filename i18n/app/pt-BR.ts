@@ -2209,6 +2209,7 @@ export default {
   "Shortcuts.clearFilters": "Limpar filtros",
   "Shortcuts.leadLimit": "Alterar o limite de leads",
   "Palette.stopAllRuns": "Parar todas as execuções",
+  "Palette.stopRun": "Parar a execução",
   "Shortcuts.nextRun": "Próxima execução",
   "Shortcuts.previousRun": "Execução anterior",
   "Shortcuts.openRun": "Abrir a execução destacada",

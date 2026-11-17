@@ -2166,6 +2166,7 @@ export default {
   "Shortcuts.clearFilters": "Filter zurücksetzen",
   "Shortcuts.leadLimit": "Lead-Limit ändern",
   "Palette.stopAllRuns": "Alle Läufe stoppen",
+  "Palette.stopRun": "Lauf stoppen",
   "Shortcuts.nextRun": "Nächster Lauf",
   "Shortcuts.previousRun": "Vorheriger Lauf",
   "Shortcuts.openRun": "Markierten Lauf öffnen",
