@@ -7,7 +7,7 @@
  */
 import { askPush } from "@server/engine-asks/ask.ts"
 import { localDayBounds } from "@server/engine-overview/days.ts"
-import { GOOD_PER_DAY, HELD_BACK, PushKind } from "@server/engine-pushes/push.ts"
+import { GOOD_PER_DAY, PushKind } from "@server/engine-pushes/push.ts"
 import { dayEnd, dayStart } from "@server/engine-queue/shadow-report.ts"
 import { DIGEST_TITLE } from "@server/engine-report/cli.ts"
 import { answerPushes, overTitle, type PushedRun } from "@server/engine-runs/pushes.ts"
@@ -93,8 +93,6 @@ export interface PushesSection {
   kinds: PushCount[]
   /** Pushes both sides have. */
   matched: number
-  /** Of those, old pushes whose text the secret scan held back. */
-  heldBack: number
   explained: number
   unexplained: number
   lines: PushLine[]
@@ -209,12 +207,6 @@ function explain(item: Item, from: number, to: number, items: Item[], old: Item[
   if (item.side === `old`) {
     const missing = MISSING_RULES.find(([pattern]) => pattern.test(item.title))
     if (missing) return { explained: false, cause: `the new engine has no ${missing[1]} push` }
-    if (item.title === HELD_BACK.title) {
-      return {
-        explained: false,
-        cause: `held back, and the new engine has no such push of its run`,
-      }
-    }
     if (item.runId !== null && !ruleTitle(item.title, item.runName)) {
       return {
         explained: true,
@@ -258,7 +250,6 @@ export function pushesSection(inputs: PushInputs): PushesSection {
   const inside = items.filter((push) => push.inside)
 
   let matched = 0
-  let heldBack = 0
   const pair = (a: Item, b: Item) => {
     a.used = b.used = true
     matched++
@@ -267,20 +258,6 @@ export function pushesSection(inputs: PushInputs): PushesSection {
     const b = inside.find((push) => !push.used && push.side === `new` && key(push) === key(a))
     if (b) pair(a, b)
   }
-  // The secret scan sends HELD_BACK's title instead of the push's: the same push, text withheld.
-  const held = inside.filter((push) =>
-    !push.used && push.side === `old` && push.title === HELD_BACK.title && push.runId !== null
-  )
-  for (const a of held) {
-    const b = inside.find((push) =>
-      !push.used && push.side === `new` && push.kind === a.kind && push.runId === a.runId
-    )
-    if (b) {
-      pair(a, b)
-      heldBack++
-    }
-  }
-
   const lines = inside.filter((push) => !push.used).map((push): PushLine => ({
     at: push.at.toISOString(),
     only: push.side,
@@ -298,7 +275,6 @@ export function pushesSection(inputs: PushInputs): PushesSection {
     clean: unexplained === 0,
     kinds,
     matched,
-    heldBack,
     explained: lines.length - unexplained,
     unexplained,
     lines,

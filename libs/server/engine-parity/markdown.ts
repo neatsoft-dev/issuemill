@@ -116,8 +116,8 @@ function queueTable(title: string, lines: QueueLine[]): string[] {
 
 function pushLines(pushes: PushesSection): string[] {
   const out = [
-    `Pushes both engines sent: ${pushes.matched} (${pushes.heldBack} of them held back by the ` +
-    `secret scan); ${pushes.explained} differences explained, ${pushes.unexplained} not.`,
+    `Pushes both engines sent: ${pushes.matched}; ${pushes.explained} differences explained, ` +
+    `${pushes.unexplained} not.`,
     ``,
     row([`Kind`, `Old`, `New`]),
     `| --- | --- | --- |`,

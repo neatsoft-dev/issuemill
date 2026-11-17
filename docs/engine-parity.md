@@ -91,9 +91,7 @@ would have sent from the same facts, built with the new engine's own push code:
 - one `Background lead digest`, which the old daily report sends at 02:00 UTC.
 
 Pushes match by kind and title, whatever their times. The section counts each kind on both sides
-and lists every push only one side has, **explained** or **unexplained** with its cause. An old
-`Push held back` (the secret scan withheld its text) matches the new push of the same kind for the
-same run.
+and lists every push only one side has, **explained** or **unexplained** with its cause.
 
 | Only in | Explained when                                                                                                                       |
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------ |
@@ -104,8 +102,7 @@ same run.
 Everything else is unexplained. An old push from a rule the new engine does not have yet names that
 rule: the pause after failed ticks, the idle-project hold (`<project>: nothing the lead can start`),
 the empty queue (`Background lead: nothing to start`), `Milestone done: …`, a milestone stuck on a
-blocker, and `Background lead: gh failed in …`. A held-back push with no new push of its kind for its
-run stays unexplained too, since its real title is unknown.
+blocker, and `Background lead: gh failed in …`.
 
 ## The verdict
 

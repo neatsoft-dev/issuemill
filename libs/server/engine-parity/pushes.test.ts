@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
-import { GOOD_PER_DAY, HELD_BACK } from "@server/engine-pushes/push.ts"
+import { GOOD_PER_DAY } from "@server/engine-pushes/push.ts"
 import { DIGEST_TITLE } from "@server/engine-report/cli.ts"
 import { type EndedRun, type OldPush, pushesSection, type PushInputs } from "./pushes.ts"
 
@@ -93,18 +93,12 @@ Deno.test(`the over-$100 event and a decision ask are pushes of the new side`, (
   expect(pushesSection(both).clean).toBe(true)
 })
 
-Deno.test(`a held-back old push matches the new push of the same kind and run, else is unexplained`, () => {
-  const run = ended(`r1`, at(`10:00`), { alert: `token sk-…` })
+Deno.test(`an old decision-needed push that names a run is a rule's push, not the run's own`, () => {
   const input = inputs({
-    old: [DIGEST, old(`10:00`, `urgent`, HELD_BACK.title, { runId: `r1`, runName: `tick` })],
-    runs: [run],
+    old: [DIGEST, old(`10:00`, `ask`, `seed: decision needed`, { runId: `r1`, runName: `tick` })],
   })
-  const section = pushesSection(input)
-  expect([section.clean, section.matched, section.heldBack]).toEqual([true, 2, 1])
-  const otherRun = { ...input, runs: [{ ...run, id: `r2` }] }
-  expect(differences(otherRun)).toEqual([
-    [`old`, HELD_BACK.title, false, `held back, and the new engine has no such push of its run`],
-    [`new`, `tick: alert`, false, `the old engine did not send it`],
+  expect(differences(input)).toEqual([
+    [`old`, `seed: decision needed`, false, `the new engine would not have sent it`],
   ])
 })
 

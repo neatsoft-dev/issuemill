@@ -19,7 +19,7 @@ import { main, readViews } from "@server/engine-parity/cli.ts"
 import type { ParityReport } from "@server/engine-parity/parity.ts"
 import { pushesSection } from "@server/engine-parity/pushes.ts"
 import { readPushes } from "@server/engine-parity/read-pushes.ts"
-import { HELD_BACK } from "@server/engine-pushes/push.ts"
+import { GOOD_PER_DAY } from "@server/engine-pushes/push.ts"
 import { DIGEST_TITLE } from "@server/engine-report/cli.ts"
 import {
   at,
@@ -149,18 +149,71 @@ Deno.test(`the pushes section reads the mirrored pushes, runs, over-$100 events 
     push(`00:02`, `urgent`, `retro: over $100`, runId)
     push(`02:00`, `digest`, DIGEST_TITLE, null)
     push(`10:00`, `urgent`, `retro: alert`, runId)
-    push(`10:00`, `good`, HELD_BACK.title, runId)
+    push(`10:00`, `good`, `retro: good news`, runId)
     push(`10:05`, `good`, `Milestone done: Launch`, runId)
     const mirrored = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
     expect(mirrored.error).toBeUndefined()
 
     const section = pushesSection(await readPushes(sql, DAY))
-    expect([section.matched, section.heldBack, section.clean]).toEqual([3, 1, false])
+    expect([section.matched, section.clean]).toEqual([3, false])
     expect(section.lines.map((line) => [line.only, line.title, line.explained])).toEqual([
       [`old`, `retro: over $100`, true],
       [`old`, `Milestone done: Launch`, false],
       [`new`, `seed: decision needed`, false],
     ])
+    db.close()
+  })
+})
+
+Deno.test(`good news is capped from the engine day's start, before the report's UTC day`, async () => {
+  await withEngineSchema(MIGRATIONS, async (sql) => {
+    const db = createOldEngine()
+    // 2026-11-11 17:00Z starts the engine day (Asia/Ho_Chi_Minh) that holds the report's day.
+    const evening = (hour: number) => new Date(`2026-11-11T${hour}:00:00.000Z`)
+    const run = (name: string, endedAt: Date) => {
+      const id = uuidV7()
+      insertRow(db, `runs`, {
+        ...oldRun(`spy4x/financy#9`, new Date(endedAt.getTime() - 3_600_000)),
+        id,
+        name,
+        ended_at: endedAt.toISOString(),
+        status: `done`,
+        result: JSON.stringify({ good_news: `Merged` }),
+      })
+      return id
+    }
+    const push = (pushAt: Date, title: string, runId: string | null) =>
+      insertRow(db, `pushes`, {
+        id: uuidV7(),
+        at: pushAt.toISOString(),
+        kind: `good`,
+        title,
+        run_id: runId,
+      })
+    // The evening before: two runs' good news and one manual push fill the old cap of three.
+    expect(GOOD_PER_DAY).toBe(3)
+    push(evening(18), `early1: good news`, run(`early1`, evening(18)))
+    push(evening(19), `early2: good news`, run(`early2`, evening(19)))
+    push(evening(20), `Decided: ship`, null)
+    run(`late1`, at(`10:00`))
+    run(`late2`, at(`11:00`))
+    const mirrored = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
+    expect(mirrored.error).toBeUndefined()
+
+    // The new engine's third good news is late1's, explained by the old cap; late2's is capped.
+    const section = pushesSection(await readPushes(sql, DAY))
+    expect(section.kinds.find((kind) => kind.kind === `good`)).toEqual({
+      kind: `good`,
+      old: 0,
+      new: 1,
+    })
+    expect(
+      section.lines.filter((line) => line.kind === `good`).map((line) => [
+        line.only,
+        line.title,
+        line.explained,
+      ]),
+    ).toEqual([[`new`, `late1: good news`, true]])
     db.close()
   })
 })
