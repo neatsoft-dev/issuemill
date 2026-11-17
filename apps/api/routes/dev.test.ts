@@ -299,6 +299,45 @@ Deno.test("the engine activity route refuses a body without a run id or a usable
   }
 })
 
+Deno.test("the engine notes route refuses outside development and writes nothing", async () => {
+  const response = await devRoute(true, false).request("/engine-run/notes", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ id: "01a1cd00-0000-7000-8000-000000000001", notes: ["Working."] }),
+  })
+  expect(response.status).toBe(403)
+})
+
+Deno.test("the engine notes route refuses a body without a run id or usable notes", async () => {
+  const id = "01a1cd00-0000-7000-8000-000000000001"
+  for (
+    const body of [
+      { notes: ["x"] },
+      { id: "run-1", notes: ["x"] },
+      { id, notes: [] },
+      { id, notes: [""] },
+      { id, notes: Array(51).fill("x") },
+    ]
+  ) {
+    const { status, queries } = await postEngineRun(body, `/engine-run/notes`)
+    expect(status).toBe(400)
+    expect(queries).toEqual([])
+  }
+})
+
+Deno.test("the engine notes route adds the notes to the run's timeline in order and hints", async () => {
+  const id = "01a1cd00-0000-7000-8000-000000000001"
+  const { status, queries } = await postEngineRun(
+    { id, notes: ["First.", "Second."] },
+    `/engine-run/notes`,
+  )
+  expect(status).toBe(200)
+  const insert = queries.find((query) => query.text.startsWith(`INSERT INTO engine_events`))!
+  expect(insert.values).toEqual([id, ["First.", "Second."]])
+  expect(insert.text).toContain(`WITH ORDINALITY`)
+  expect(queries.some((query) => query.text.includes(`pg_notify`))).toBe(true)
+})
+
 /** Posts `body` to `/engine-checkout`, recording each query's bound values instead of running it. */
 async function postCheckout(body: unknown, isDev = true) {
   const written: unknown[][] = []

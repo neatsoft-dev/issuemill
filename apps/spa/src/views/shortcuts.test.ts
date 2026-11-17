@@ -13,6 +13,9 @@ import {
   pageCommands,
   PROJECT_LEAD_LIMIT_COMMAND,
   PROJECT_STOP_ALL_COMMAND,
+  RUN_FOLLOW_COMMAND,
+  RUN_ISSUE_COMMAND,
+  RUN_PR_COMMAND,
   RUNS_CLEAR_COMMAND,
   RUNS_SEARCH_COMMAND,
   spaShortcutRows,
@@ -314,5 +317,50 @@ describe("Runs' commands in the palette", () => {
     expect(page.filter((row) => row.run)).toEqual([])
     const elsewhere = rows().list.map((row) => row.keys)
     for (const key of ["[", "]", "t"]) expect(elsewhere).not.toContain(key)
+  })
+})
+
+describe("a run's page's keys and commands", () => {
+  const closed = { overview: false, noteEditor: false }
+  const PR = `https://github.com/spy4x/seed/pull/3`
+  const ISSUE = `https://github.com/spy4x/seed/issues/2`
+
+  it("lists p, i and . under This page while a run's page is open, binding none of them", () => {
+    const list = spaShortcutRows({ navigate: () => {}, openShortcuts: () => {}, runPage: true })
+    const page = list.filter((row) => row.group === SHORTCUT_GROUPS.page)
+    expect(page.map((row) => [row.keys, row.description])).toEqual([
+      ["p", `Shortcuts.openPullRequest`],
+      ["i", `Shortcuts.openIssue`],
+      [".", `Shortcuts.followTimeline`],
+    ])
+    expect(page.filter((row) => row.run)).toEqual([])
+    const elsewhere = rows().list.map((row) => row.keys)
+    for (const key of ["p", "i", "."]) expect(elsewhere).not.toContain(key)
+  })
+
+  it("offer the pull request, the issue and following, each found by its English words", () => {
+    const commands = pageCommands(RU, { ...closed, run: { pr: PR, issue: ISSUE, live: true } })!
+    expect(commands.map((c) => [c.id, c.label, c.aliases])).toEqual([
+      [RUN_PR_COMMAND, RU.t(`Shortcuts.openPullRequest`), [`Open the pull request`, `pr`, `merge`]],
+      [RUN_ISSUE_COMMAND, RU.t(`Shortcuts.openIssue`), [
+        `Open the issue on GitHub`,
+        `github`,
+        `ticket`,
+      ]],
+      [
+        RUN_FOLLOW_COMMAND,
+        RU.t(`Shortcuts.followTimeline`),
+        [`Follow or pause the timeline`, `pause`, `live`, `tail`],
+      ],
+    ])
+  })
+
+  it("leave out each command that cannot act, and offer none on another page", () => {
+    const ids = (run: { pr: string | null; issue: string | null; live: boolean }) =>
+      pageCommands(RU, { ...closed, run })!.map((c) => c.id)
+    expect(ids({ pr: null, issue: ISSUE, live: false })).toEqual([RUN_ISSUE_COMMAND])
+    expect(ids({ pr: PR, issue: null, live: false })).toEqual([RUN_PR_COMMAND])
+    expect(ids({ pr: null, issue: null, live: true })).toEqual([RUN_FOLLOW_COMMAND])
+    expect(pageCommands(RU, { ...closed, run: null })).toBeUndefined()
   })
 })

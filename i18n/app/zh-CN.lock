@@ -1387,6 +1387,7 @@ Shortcuts.close	d4b05bc8cbe59592
 Shortcuts.copyResults	f8387936d1b100bf
 Shortcuts.customise	ced7eaadafcdd833
 Shortcuts.dateRange	c1702dba809577b9
+Shortcuts.followTimeline	3136525a11446b37
 Shortcuts.general	c910d474dcd724bf
 Shortcuts.goTo	a8aa078b7ea67c00
 Shortcuts.inFields	13ecdb55cb2675a3
@@ -1398,7 +1399,9 @@ Shortcuts.nextMonth	74e53211fef4b4d4
 Shortcuts.nextProject	7b5444664233f042
 Shortcuts.nextRun	b3c0ab96930c9e21
 Shortcuts.off	4843b39d64098842
+Shortcuts.openIssue	d8ec8eb8761b6363
 Shortcuts.openProject	b35456dc41cc6e84
+Shortcuts.openPullRequest	a2f39161b7501272
 Shortcuts.openRun	f04fd8691db884ad
 Shortcuts.page	ebf2023c7ca044e4
 Shortcuts.palette	2fee1e28c0d6bf3a

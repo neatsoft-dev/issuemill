@@ -86,6 +86,10 @@ const text = (markup: string) =>
 /** Every `href` in the markup. */
 const hrefs = (markup: string) => [...markup.matchAll(/href="([^"]*)"/g)].map((m) => m[1])
 
+/** The text of every heading, in page order: the page's title, then each section's. */
+const headings = (markup: string) =>
+  [...markup.matchAll(/<h[1-6][^>]*>([^]*?)<\/h[1-6]>/g)].map((m) => text(m[1]).trim())
+
 describe(`EngineRunScreen`, () => {
   it(`starts with the page header and a link back to Now, and shows loading first`, () => {
     const markup = html({})
@@ -132,9 +136,27 @@ describe(`EngineRunScreen`, () => {
     const markup = html({ run: page() })
     expect(markup).toContain(`data-e2e="engine-run-activity"`)
     expect(text(markup)).toContain(`Now: Claiming #2.`)
-    expect(text(markup)).toContain(`New notes appear here as the mirror copies them.`)
-    expect(text(markup)).toContain(`$1.25`)
-    expect(text(markup)).toContain(`1 h so far`)
+    expect(text(markup)).toContain(`$1.25 so far`)
+  })
+
+  it(`shows the status's meaning as visible text under the badge, not only as a tooltip`, () => {
+    const markup = html({ run: page({ status: `failed`, endedAt: NOW }) })
+    const meaning = markup.match(/data-e2e="engine-run-meaning"[^>]*>([^<]*)</)?.[1]
+    expect(meaning).toBe(`Couldn't finish the issue. 2 failed attempts block the issue.`)
+    expect(markup).not.toContain(`title="Couldn't finish`)
+  })
+
+  it(`writes one line of figures: project, model, start, duration and cost`, () => {
+    const figures = (run: EngineRunPage) =>
+      text(html({ run }).match(/data-e2e="engine-run-figures"[^]*?<\/p>/)?.[0] ?? ``)
+        .replace(/^[^>]*>/, ``).trim()
+    const ended = { status: `done`, endedAt: NOW }
+    expect(figures(page(ended))).toBe(`seed · opus · started 11 Nov 21:00 · 1 h · $1.25`)
+    // A part with no value is left out with its separator, never drawn as a dash.
+    expect(figures(page({ ...ended, model: null, costUsd: null })))
+      .toBe(`seed · started 11 Nov 21:00 · 1 h`)
+    // A running run's cost of $0 is no cost yet.
+    expect(figures(page({ costUsd: 0 }))).not.toContain(`$`)
   })
 
   it(`hides the activity line once the run has ended`, () => {
@@ -178,7 +200,78 @@ describe(`EngineRunScreen`, () => {
   it(`shows the project as text, with no link`, () => {
     const markup = html({ run: page({ project: `seed` }) })
     expect(hrefs(markup).some((href) => href.includes(`project`))).toBe(false)
-    expect(text(markup)).toContain(`#2 Fix the sync seed`)
+    expect(text(markup)).toContain(` seed · opus · `)
+  })
+
+  it(`leaves out every empty section and every fact with no value`, () => {
+    const markup = html({
+      run: page({
+        status: `done`,
+        endedAt: NOW,
+        issue: null,
+        title: null,
+        turns: null,
+        report: { ...REPORT },
+      }),
+    })
+    expect(headings(markup)).toEqual([`Lead run, 11 Nov 21:00`])
+    expect(markup).not.toContain(`–`)
+    expect(markup).not.toContain(`data-e2e="engine-run-facts"`)
+    expect(markup).not.toContain(`data-e2e="engine-run-notes"`)
+  })
+
+  it(`says the report comes when the run ends while it runs, and nothing once it ended`, () => {
+    const later = `The report appears when the run ends.`
+    expect(text(html({ run: page() }))).toContain(`What happened ${later}`)
+    const ended = text(html({ run: page({ status: `done`, endedAt: NOW }) }))
+    expect(ended).not.toContain(`What happened`)
+    expect(ended).not.toContain(later)
+  })
+
+  it(`orders what happened, pull requests and handoff, then the rest, the timeline, the facts`, () => {
+    const markup = html({
+      run: page({
+        status: `parked`,
+        endedAt: NOW,
+        report: {
+          ...REPORT,
+          summary: `Did it.`,
+          prs: [`https://github.com/spy4x/seed/pull/3`],
+          handoff: `Next: CI.`,
+          needsOwner: `Look at CI.`,
+          noticed: [`A flaky test.`],
+        },
+        lessons: [{ at: NOW, kind: `ci`, detail: `Slow.`, minutes: null }],
+        events: [{ at: NOW, kind: `note`, detail: `Started.` }],
+      }),
+    })
+    expect(headings(markup).slice(1)).toEqual([
+      `What happened`,
+      `Pull requests`,
+      `Handoff for the next run`,
+      `Needs you`,
+      `Noticed outside the issue`,
+      `Lessons recorded`,
+      `Progress notes`,
+      `Facts`,
+    ])
+  })
+
+  it(`offers Open pull request only once the run ended with an owner's PR, the first of them`, () => {
+    const prs = [
+      `javascript:alert(1)`,
+      `https://github.com/spy4x/seed/pull/3`,
+      `https://github.com/spy4x/seed/pull/4`,
+    ]
+    const action = (over: Partial<EngineRunPage>) =>
+      html({ run: page(over) }).match(/<a[^>]*data-e2e="engine-run-open-pr"[^>]*>/)?.[0] ?? null
+    const ended = { status: `done`, endedAt: NOW }
+    expect(action({ ...ended, report: { ...REPORT, prs } }))
+      .toContain(`href="https://github.com/spy4x/seed/pull/3"`)
+    expect(action({ report: { ...REPORT, prs } })).toBeNull()
+    expect(action({ ...ended, report: { ...REPORT } })).toBeNull()
+    expect(action({ ...ended, report: { ...REPORT, prs: [`https://github.com/x/y/pull/1`] } }))
+      .toBeNull()
   })
 
   it(`lists the issue's relations by kind, a blocker with whether it is open`, () => {
@@ -234,8 +327,12 @@ describe(`EngineRunScreen`, () => {
     expect(markup).toContain(`Final status: Parked. Its service exited normally.`)
   })
 
-  it(`says the run left no notes when its timeline is empty`, () => {
-    expect(text(html({ run: page() }))).toContain(`The run left no progress notes.`)
+  it(`draws a running run's timeline live, and an ended run's as a plain list`, () => {
+    const events = [{ at: NOW, kind: `note`, detail: `Claimed #2.` }]
+    expect(html({ run: page({ events }) })).toContain(`data-timeline-state="following"`)
+    const ended = html({ run: page({ events, status: `done`, endedAt: NOW }) })
+    expect(ended).not.toContain(`data-timeline-state`)
+    expect(ended).toContain(`aria-label="Progress notes, oldest first"`)
   })
 })
 
@@ -259,7 +356,7 @@ describe(`run page text`, () => {
 
   it(`says what a status means, and nothing for an unknown one`, () => {
     expect(statusLine({ status: `done`, issue: `spy4x/seed#2` })).toBe(
-      `The issue's pull request merged and was applied.`,
+      `Finished. Its pull request merged.`,
     )
     expect(statusLine({ status: `done`, issue: null })).toBe(
       `Finished its work. It had no issue of its own.`,
@@ -297,10 +394,21 @@ describe(`run page text`, () => {
 
 describe(`EngineRunScreen in a browser`, () => {
   const window = new Window({ url: `http://app.localhost/` })
-  const own = { document: globalThis.document, location: globalThis.location }
+  const own = {
+    document: globalThis.document,
+    location: globalThis.location,
+    IntersectionObserver: globalThis.IntersectionObserver,
+    matchMedia: globalThis.matchMedia,
+  }
   beforeAll(() => {
     // Preact draws into `document`; a link is routed only when it points at the page's own origin.
-    Object.assign(globalThis, { document: window.document, location: window.location })
+    // A running run's live timeline watches its end with an observer and reads reduced motion.
+    Object.assign(globalThis, {
+      document: window.document,
+      location: window.location,
+      IntersectionObserver: window.IntersectionObserver,
+      matchMedia: window.matchMedia.bind(window),
+    })
   })
   afterAll(async () => {
     Object.assign(globalThis, own)
@@ -391,6 +499,81 @@ describe(`EngineRunScreen in a browser`, () => {
     if (!back) throw new Error(`no link back`)
     await act(() => void click(back))
     expect(went).toEqual([`/runs/p-1`, `/`])
+    await act(() => render(null, root))
+  })
+
+  /** Presses a key as a keyboard with `code` under it would. */
+  const press = (key: string, code: string) =>
+    act(() =>
+      void document.body.dispatchEvent(
+        new window.KeyboardEvent(`keydown`, {
+          key,
+          code,
+          bubbles: true,
+          cancelable: true,
+        }) as unknown as Event,
+      )
+    )
+
+  /** Records the address of every link clicked in `root`, and keeps the page where it is. */
+  function clicks(root: Element): string[] {
+    const went: string[] = []
+    root.addEventListener(`click`, (event) => {
+      const link = (event.target as Element).closest(`a`)
+      if (!link) return
+      event.preventDefault()
+      went.push(link.getAttribute(`href`) ?? ``)
+    })
+    return went
+  }
+
+  const ENDED_WITH_PR = page({
+    status: `done`,
+    endedAt: NOW,
+    report: { ...REPORT, prs: [`https://github.com/spy4x/seed/pull/3`] },
+  })
+
+  it(`opens the pull request on p and the issue on i while single keys are on`, async () => {
+    const root = await mount({ run: ENDED_WITH_PR, singleKeys: true })
+    const went = clicks(root)
+    await press(`p`, `KeyP`)
+    await press(`ш`, `KeyI`)
+    expect(went).toEqual([
+      `https://github.com/spy4x/seed/pull/3`,
+      `https://github.com/spy4x/seed/issues/2`,
+    ])
+    await act(() => render(null, root))
+  })
+
+  it(`binds no key while single keys are off`, async () => {
+    const events = [{ at: NOW, kind: `note`, detail: `Claimed #2.` }]
+    const root = await mount({ run: ENDED_WITH_PR })
+    const went = clicks(root)
+    await press(`p`, `KeyP`)
+    await press(`i`, `KeyI`)
+    expect(went).toEqual([])
+    await rerender(root, { run: page({ events }) })
+    await press(`.`, `Period`)
+    expect(root.querySelector(`[data-timeline-state]`)?.getAttribute(`data-timeline-state`))
+      .toBe(`following`)
+    await act(() => render(null, root))
+  })
+
+  it(`pauses and resumes following a running run's timeline on .`, async () => {
+    const changes: boolean[] = []
+    const root = await mount({
+      run: page({ events: [{ at: NOW, kind: `note`, detail: `Claimed #2.` }] }),
+      singleKeys: true,
+      onFollowingChange: (following) => changes.push(following),
+    })
+    const state = () =>
+      root.querySelector(`[data-timeline-state]`)?.getAttribute(`data-timeline-state`)
+    expect(state()).toBe(`following`)
+    await press(`.`, `Period`)
+    expect(state()).toBe(`paused`)
+    await press(`.`, `Period`)
+    expect(state()).toBe(`following`)
+    expect(changes).toEqual([false, true])
     await act(() => render(null, root))
   })
 })

@@ -23,21 +23,30 @@ are no project pages.
 
 ## What it shows
 
-The wording matches the old engine's run page.
+The layout follows [the spec on spy4x/ringmaster#58](https://github.com/spy4x/ringmaster/issues/58#issuecomment-6826937674).
+A part with nothing to show is left out, and so is a fact with no value. The one exception: a
+running run says "The report appears when the run ends." under What happened.
 
-1. **Report**: the status and what it means, the activity line ("Now: …") while the run goes, and
-   the parts of the run's final answer: what happened, what needs you, its pull requests, a
-   handoff, what it waits on, a planning run's queue order and proposed relations, the issue's
-   relations on GitHub, an alert, good news, what it noticed outside the issue, and its lessons.
-2. **Facts**: status, issue with its full title, project, model, start, duration, cost, turns,
-   review rounds, CI wait, and the run it picks up from.
+1. **Header**: the run "#12 Its title", the status with its meaning as text, the activity line
+   ("Now: …") while the run goes, and one line: project · model · started · duration · cost, each
+   left out when empty. A run that ended with one of the owner's pull requests gets the "Open pull
+   request" action, which opens the first one.
+2. **Report**: what happened, its pull requests, a handoff, then what needs you, what it waits
+   on, an alert, good news, a planning run's queue order and proposed relations, the issue's
+   relations on GitHub, what it noticed outside the issue, and its lessons.
 3. **Progress notes**: the run's notes and the old engine's own events, oldest first. The prompt
-   (`start`) and every tool call (`tool`) are left out.
+   (`start`) and every tool call (`tool`) are left out. While the run goes, the timeline follows
+   new entries; scrolled up, it counts them ("3 new events") and offers to jump to the end.
+4. **Facts**: the issue with its full title, turns, review rounds, CI wait, and the run it picks
+   up from.
 
-The header names the run "#12 Its title", on one line on a phone and wrapping from `sm` up, so
-Facts carries the full title a phone cuts. It reads "Run" while the page loads and when the read
-fails; after a successful Try again, focus moves to it. The SPA's rail marks Runs, the admin's
-Engine.
+The title is on one line on a phone and wraps from `sm` up, so Facts carries the full title a
+phone cuts. It reads "Run" while the page loads and when the read fails; after a successful Try
+again, focus moves to it. The SPA's rail marks Runs, the admin's Engine.
+
+In the SPA, while single-key shortcuts are on, `p` opens the pull request, `i` the issue on
+GitHub, and `.` pauses or resumes following the timeline. The command palette has the same three
+commands. The admin app has no shortcuts here.
 
 The old page's stop control is not here yet. The data has what it needs: `stop` is the stop asked
 of a run of the new engine (`askedAt`, the graceful stop's `deadline`, or `now: true`), `null` when

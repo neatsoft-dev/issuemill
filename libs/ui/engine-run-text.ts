@@ -3,34 +3,36 @@
  *
  * @module
  */
+import { issueUrl, prLink } from "@domain/engine"
 import { issueNumber, runName, runStatus } from "./engine-overview-text.ts"
-
-const ATTEMPT = `Counts as a failed attempt.`
-
-/** What each status means, under the status badge. */
-const STATUS_LINES: Record<string, string> = {
-  running: `New notes appear here as the mirror copies them.`,
-  done: `The issue's pull request merged and was applied.`,
-  parked:
-    `Stopped early on purpose, for slow CI or a long session. The next run picks up from the handoff below.`,
-  blocked: `Can't move without you. See Needs you below.`,
-  waiting:
-    `Other work must land first; the run's PRs are listed under Waits on. Not counted as a failure. The issue returns to the queue when that work closes or the issue changes.`,
-  failed: `Couldn't finish the issue. ${ATTEMPT} An issue that fails twice is blocked.`,
-  timeout: `Ran past its deadline and was stopped. ${ATTEMPT}`,
-  budget: `Reached the spending cap set for this run and was stopped. ${ATTEMPT}`,
-  turns: `Used all the turns allowed for this run and was stopped. ${ATTEMPT}`,
-  stopped: `Stopped by hand with agent-run stop. The issue went back to the queue.`,
-}
 
 /** A done run with no issue merged no issue's pull request: its own line. */
 const DONE_WITHOUT_ISSUE = `Finished its work. It had no issue of its own.`
 
-/** The line under the status badge; an unknown status has none. */
+/** What the status means, the spec's one line under the badge; an unknown status has none. */
 export function statusLine(run: { status: string; issue: string | null }): string {
   if (run.status === `done` && !run.issue) return DONE_WITHOUT_ISSUE
-  return Object.hasOwn(STATUS_LINES, run.status) ? STATUS_LINES[run.status] : ``
+  return runStatus(run.status).title ?? ``
 }
+
+/**
+ * The run's first pull request that is the owner's (`prLink`), once the run has ended: the page's
+ * primary action and its `p` key. `null` while the run goes, and when it opened none.
+ */
+export function runPrHref(
+  run: { status: string; report: { prs: readonly string[] } | null },
+): string | null {
+  if (run.status === `running`) return null
+  for (const url of run.report?.prs ?? []) {
+    const link = prLink(url)
+    if (link) return link.href
+  }
+  return null
+}
+
+/** The run's issue on GitHub, for the `i` key; `null` when it has none or it is no reference. */
+export const runIssueHref = (run: { issue: string | null }): string | null =>
+  run.issue ? issueUrl(run.issue) : null
 
 /** The page's `h1`: "#132 Its title", or for a run with no issue "Lead run, <when>". */
 export function runHeading(
@@ -100,55 +102,37 @@ export const RUN_TEXT = {
     `No run has the id "${id}". It may be mistyped, or removed from the run database when old runs were cleared.`,
   backTo: (title: string) => `Back to ${title}`,
   heading: `Run`,
-  report: `Report`,
+  openPr: `Open pull request`,
   facts: `Facts`,
   now: `Now:`,
-  started: `Started`,
+  started: `started`,
+  soFar: ` so far`,
   notes: `Progress notes`,
   notesLabel: `Progress notes, oldest first`,
-  noNotes: `The run left no progress notes.`,
   injectionTitle: `The run reported an injection attempt`,
   injectionLead: `Text in tool output that tried to give the run instructions:`,
   whatHappened: `What happened`,
   reportLater: `The report appears when the run ends.`,
-  noReport: `The run ended without a final report.`,
   needsYou: `Needs you`,
-  nothingNeedsYou: `Nothing needs you.`,
   prs: `Pull requests`,
-  noPrs: `No pull requests.`,
   handoff: `Handoff for the next run`,
-  noHandoff: `Parked without a handoff.`,
   waitsOn: `Waits on`,
   waitsOnLead: `Back in the queue when these close.`,
-  waitsOnNothing: `Waits on no other issue.`,
   queueOrder: `Queue order`,
   queueOrderLead: `First to work on first. Code still decides which issues may be queued.`,
-  noOrder: `No order proposed.`,
   proposed: `Proposed relations`,
-  noProposed: `No new relations proposed.`,
   blockedBy: ` blocked by `,
   relatedTo: ` related to `,
   relations: `Relations`,
-  noRelations: `No relations on GitHub.`,
   open: ` (open)`,
   closed: ` (closed)`,
   alert: `Alert`,
   goodNews: `Good news`,
   noticed: `Noticed outside the issue`,
-  noticedNothing: `Nothing noticed outside the issue.`,
   lessons: `Lessons recorded`,
-  noLessons: `No lessons recorded.`,
-  status: `Status`,
   issue: `Issue`,
-  project: `Project`,
-  model: `Model`,
-  duration: `Duration`,
-  soFar: ` so far`,
-  cost: `Cost`,
   turns: `Turns`,
   reviewRounds: `Review rounds`,
   ciWait: `CI wait`,
   picksUpFrom: `Picks up from`,
-  none: `None`,
-  prsShort: (count: number) => count > 1 ? `PRs` : `PR`,
 }

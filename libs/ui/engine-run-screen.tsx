@@ -1,23 +1,26 @@
 /**
- * One run's page (docs/engine-run-page.md): its report, its facts and its progress notes, read
- * from the old engine's mirror. Every text the run wrote is untrusted and renders through
- * `AgentText`; only issue references and the owner's PR addresses become links.
+ * One run's page (docs/engine-run-page.md): its status and figures, its report, its timeline and
+ * its facts, read from the old engine's mirror. A section or a fact with nothing to show is left
+ * out. Every text the run wrote is untrusted and renders through `AgentText`; only issue
+ * references and the owner's PR addresses become links.
  *
  * @module
  */
 import type { ComponentChildren, JSX } from "preact"
-import { useEffect, useRef } from "preact/hooks"
+import { useEffect, useRef, useState } from "preact/hooks"
+import { IconExternalLink } from "@spy4x/preact-icons"
 import { Button } from "@spy4x/preact-ui/button"
 import { ErrorState } from "@spy4x/preact-ui/error-state"
-import { FactList } from "@spy4x/preact-ui/fact-list"
-import { useFormat, When } from "@spy4x/preact-ui/format"
-import { Stack } from "@spy4x/preact-ui/layout"
+import { type Fact, FactList } from "@spy4x/preact-ui/fact-list"
+import { Elapsed, useFormat } from "@spy4x/preact-ui/format"
+import { useHotkeys } from "@spy4x/preact-ui/hotkeys"
+import { Section, Stack } from "@spy4x/preact-ui/layout"
 import { Link } from "@spy4x/preact-ui/link"
 import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
 import { Notice } from "@spy4x/preact-ui/notice"
-import { PageHeader } from "@spy4x/preact-ui/page-header"
+import { PageAction, PageHeader } from "@spy4x/preact-ui/page-header"
+import { StatusMark } from "@spy4x/preact-ui/status-mark"
 import { Timeline, type TimelineItem } from "@spy4x/preact-ui/timeline"
-import { WidgetCard } from "@spy4x/preact-ui/widget-card"
 import {
   type EngineRunPage,
   PLAN_MODE,
@@ -25,7 +28,7 @@ import {
   type RunEvent,
   type RunLink,
 } from "@domain/engine"
-import { AgentText, EngineStatus, InlineLinks, IssueLink, LINK, PrLink } from "./engine-parts.tsx"
+import { AgentText, IssueLink, LINK, PrLink } from "./engine-parts.tsx"
 import { duration, runNameAt, runStatus, TEXT, usd } from "./engine-overview-text.ts"
 import {
   endedLine,
@@ -33,6 +36,7 @@ import {
   RELATION_KINDS,
   RUN_TEXT,
   runHeading,
+  runPrHref,
   statusLine,
 } from "./engine-run-text.ts"
 import type { Navigate } from "./progressive.tsx"
@@ -54,6 +58,12 @@ export interface EngineRunScreenProps {
   runHref: (id: string) => string
   /** Follows a link without a page load: the app's router. Left out, links load the page. */
   navigate?: Navigate
+  /** Whether single-key shortcuts (`p`, `i`, `.`) are on. Off by default: the admin has none. */
+  singleKeys?: boolean
+  /** Whether a running run's timeline follows new entries. Left out, the screen keeps its own. */
+  following?: boolean
+  /** Called with the new state when Pause, Follow or `.` is pressed. */
+  onFollowingChange?: (following: boolean) => void
 }
 
 /** The start of a run as "11 Nov 20:52", the way the dashboard names it. */
@@ -63,18 +73,8 @@ function useWhen(): (at: string) => string {
 }
 
 /** A run's page, with its loading, error and not-found states. Read-only. */
-export function EngineRunScreen(
-  {
-    run,
-    error,
-    missing,
-    onRetry,
-    overviewTitle = TEXT.title,
-    overviewHref,
-    runHref,
-    navigate,
-  }: EngineRunScreenProps,
-): JSX.Element {
+export function EngineRunScreen(props: EngineRunScreenProps): JSX.Element {
+  const { run, error, missing, onRetry, overviewTitle = TEXT.title, overviewHref, navigate } = props
   const when = useWhen()
   const root = useRef<HTMLDivElement>(null)
   const retried = useRef(false)
@@ -88,18 +88,29 @@ export function EngineRunScreen(
     title.focus()
   }, [run !== null])
   const back = { href: overviewHref, label: RUN_TEXT.backTo(overviewTitle) }
-  const header = (title: string, subtitle?: string) => (
+  const pr = run ? runPrHref(run) : null
+  const header = (title: string) => (
     <PageHeader
       title={title}
-      // One line on a phone (the Facts card shows the issue's full title); it wraps from `sm` up.
+      // One line on a phone (the Facts list shows the issue's full title); it wraps from `sm` up.
       heading={
         <span dir="auto" class="block truncate sm:whitespace-normal sm:wrap-anywhere">
           {title}
         </span>
       }
-      subtitle={subtitle}
       back={back}
       navigate={navigate}
+      action={pr
+        ? (
+          <PageAction
+            label={RUN_TEXT.openPr}
+            Icon={IconExternalLink}
+            href={pr}
+            hotkey={props.singleKeys ? `p` : undefined}
+            dataE2E="engine-run-open-pr"
+          />
+        )
+        : undefined}
       titleDataE2E="engine-run-title"
     />
   )
@@ -108,10 +119,10 @@ export function EngineRunScreen(
     <div ref={root}>
       <Stack gap="lg">
         {run
-          ? header(runHeading(run, when(run.startedAt)), projectLabel(run.project))
+          ? header(runHeading(run, when(run.startedAt)))
           : header(missing === null ? RUN_TEXT.heading : RUN_TEXT.missingTitle)}
         {run
-          ? <RunBody run={run} runHref={runHref} navigate={navigate} />
+          ? <RunBody {...props} run={run} />
           : missing !== null
           ? (
             <p class="wrap-anywhere text-muted" data-e2e="engine-run-missing">
@@ -143,56 +154,121 @@ export function EngineRunScreen(
   )
 }
 
-function RunBody(
-  { run, runHref, navigate }: {
-    run: EngineRunPage
-    runHref: (id: string) => string
-    navigate?: Navigate
-  },
-): JSX.Element {
+/** The page under its header: the status, the report's sections, the timeline, the facts. */
+function RunBody(props: EngineRunScreenProps & { run: EngineRunPage }): JSX.Element {
+  const { run, runHref, navigate, singleKeys = false } = props
   const when = useWhen()
+  const running = run.status === `running`
+  const [ownFollowing, setOwnFollowing] = useState(true)
+  const following = props.following ?? ownFollowing
+  const setFollowing = (next: boolean) => {
+    if (props.following === undefined) setOwnFollowing(next)
+    props.onFollowingChange?.(next)
+  }
+  const body = useRef<HTMLDivElement>(null)
+  useHotkeys([
+    {
+      keys: `i`,
+      handler: () =>
+        body.current?.querySelector<HTMLElement>(`[data-e2e="engine-run-issue"] a`)
+          ?.click(),
+    },
+    { keys: `.`, handler: () => running && setFollowing(!following) },
+  ], { enabled: singleKeys })
+  const shownFacts = facts(run, when, runHref, navigate)
   return (
-    <>
-      <WidgetCard title={RUN_TEXT.report} status="ready" loadingLabel={RUN_TEXT.loading}>
-        <Report run={run} />
-      </WidgetCard>
-      <WidgetCard title={RUN_TEXT.facts} status="ready" loadingLabel={RUN_TEXT.loading}>
-        <FactList facts={facts(run, when, runHref, navigate)} />
-      </WidgetCard>
-      <WidgetCard
-        title={RUN_TEXT.notes}
-        status={run.events.length ? `ready` : `empty`}
-        loadingLabel={RUN_TEXT.loading}
-        emptyLabel={RUN_TEXT.noNotes}
-        dataE2E="engine-run-notes"
-      >
-        <Timeline
-          label={RUN_TEXT.notesLabel}
-          items={run.events.map((event, i) => timelineItem(event, i, when))}
-        />
-      </WidgetCard>
-    </>
+    <div ref={body} class="flex flex-col gap-8">
+      <Status run={run} />
+      <Report run={run} />
+      {run.events.length
+        ? (
+          <Section title={RUN_TEXT.notes} data-e2e="engine-run-notes">
+            <Timeline
+              label={RUN_TEXT.notesLabel}
+              items={timelineItems(run.events, when)}
+              live={running}
+              following={running ? following : undefined}
+              onFollowingChange={running ? setFollowing : undefined}
+            />
+          </Section>
+        )
+        : null}
+      {shownFacts.length
+        ? (
+          <Section title={RUN_TEXT.facts} data-e2e="engine-run-facts">
+            <FactList facts={shownFacts} />
+          </Section>
+        )
+        : null}
+    </div>
   )
 }
 
-/** A report section: a heading, an optional lead line, then the content or its empty text. */
-function Part(
-  { title, lead, empty, children }: {
-    title: string
-    lead?: string
-    empty: string
-    children?: ComponentChildren
-  },
-): JSX.Element {
-  const id = `part-${title.toLowerCase().replaceAll(/\W+/g, `-`)}`
-  const filled = children !== null && children !== undefined && children !== false
+/**
+ * The status badge with its meaning as text, the "Now:" line while the run goes, and one muted
+ * line of figures: project · model · started · duration · cost, each left out without a value.
+ */
+function Status({ run }: { run: EngineRunPage }): JSX.Element {
+  const when = useWhen()
+  const running = run.status === `running`
+  const label = runStatus(run.status)
+  const meaning = statusLine(run)
+  const showCost = run.costUsd !== null && !(running && run.costUsd === 0)
+  const figures: ComponentChildren[] = [
+    projectLabel(run.project),
+    run.model ? <AgentText key="model" as="span" text={run.model} /> : null,
+    <span key="started">
+      {RUN_TEXT.started}
+      {` `}
+      <time dateTime={run.startedAt}>{when(run.startedAt)}</time>
+    </span>,
+    <Elapsed
+      key="duration"
+      start={run.startedAt}
+      end={run.endedAt ?? undefined}
+      labels={{ duration: (ms) => duration(ms / 1000) }}
+    />,
+    showCost
+      ? (
+        <span key="cost" class="tabular-nums">
+          {usd(run.costUsd ?? 0)}
+          {running ? RUN_TEXT.soFar : ``}
+        </span>
+      )
+      : null,
+  ].filter((part) => part !== null)
   return (
-    <section aria-labelledby={id} class="flex flex-col gap-2">
-      <h3 id={id} class="text-sm font-semibold">{title}</h3>
-      {filled && lead ? <p class="text-sm text-muted">{lead}</p> : null}
-      {filled ? children : <p class="text-sm text-muted">{empty}</p>}
-    </section>
+    <div class="flex flex-col items-start gap-2" data-e2e="engine-run-status">
+      <p class="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <StatusMark status={label.status} label={label.text} />
+        {meaning ? <span data-e2e="engine-run-meaning">{meaning}</span> : null}
+      </p>
+      {running && run.activity
+        ? (
+          <p data-e2e="engine-run-activity">
+            <span class="font-medium">{RUN_TEXT.now}</span>
+            {` `}
+            <AgentText as="span" text={run.activity} />
+          </p>
+        )
+        : null}
+      <p class="text-sm text-muted wrap-anywhere" data-e2e="engine-run-figures">
+        {figures.map((part, i) => (
+          <span key={i}>
+            {i > 0 ? ` · ` : null}
+            {part}
+          </span>
+        ))}
+      </p>
+    </div>
   )
+}
+
+/** A report section, drawn only by a caller that has something to put in it. */
+function Part(
+  { title, lead, children }: { title: string; lead?: string; children: ComponentChildren },
+): JSX.Element {
+  return <Section title={title} description={lead}>{children}</Section>
 }
 
 /** A list of the run's own lines, each escaped. */
@@ -208,27 +284,15 @@ function TextList({ items }: { items: string[] }): JSX.Element {
   )
 }
 
-/** A missing value: a dash, read as "None". */
-function Missing(): JSX.Element {
-  return (
-    <span>
-      <span aria-hidden="true">–</span>
-      <span class="sr-only">{RUN_TEXT.none}</span>
-    </span>
-  )
-}
-
-/** `children`, or {@link Missing} when `value` is `null`. */
-function orMissing<T>(value: T | null, children: (value: T) => ComponentChildren) {
-  return value === null ? <Missing /> : children(value)
-}
-
+/**
+ * The report's sections, each only when it has content: what happened, the pull requests and the
+ * handoff first, then the rest. While the run goes, "What happened" says the report comes later.
+ */
 function Report({ run }: { run: EngineRunPage }): JSX.Element {
   const r = run.report
   const running = run.status === `running`
-  const line = statusLine(run)
   return (
-    <div class="flex flex-col gap-6">
+    <>
       {r?.injection
         ? (
           <Notice tone="danger" title={RUN_TEXT.injectionTitle}>
@@ -237,40 +301,22 @@ function Report({ run }: { run: EngineRunPage }): JSX.Element {
           </Notice>
         )
         : null}
-      <div class="flex flex-col items-start gap-2" data-e2e="engine-run-status">
-        <EngineStatus label={runStatus(run.status)} />
-        <p>
-          {running
-            ? (
-              <>
-                {RUN_TEXT.started} <When at={run.startedAt} now={Date.parse(run.now)} />.{` `}
-              </>
-            )
-            : null}
-          {line}
-        </p>
-        {running && run.activity
-          ? (
-            <p data-e2e="engine-run-activity">
-              <span class="font-medium">{RUN_TEXT.now}</span>
-              {` `}
-              <AgentText as="span" text={run.activity} />
-            </p>
-          )
-          : null}
-      </div>
-      <Part
-        title={RUN_TEXT.whatHappened}
-        empty={running ? RUN_TEXT.reportLater : RUN_TEXT.noReport}
-      >
-        {r?.summary ? <AgentText text={r.summary} /> : null}
-      </Part>
-      <Part title={RUN_TEXT.needsYou} empty={RUN_TEXT.nothingNeedsYou}>
-        {r?.needsOwner ? <AgentText text={r.needsOwner} /> : null}
-      </Part>
-      <Part title={RUN_TEXT.prs} empty={RUN_TEXT.noPrs}>
-        {r?.prs.length
-          ? (
+      {r?.summary
+        ? (
+          <Part title={RUN_TEXT.whatHappened}>
+            <AgentText text={r.summary} />
+          </Part>
+        )
+        : running
+        ? (
+          <Part title={RUN_TEXT.whatHappened}>
+            <p class="text-sm text-muted">{RUN_TEXT.reportLater}</p>
+          </Part>
+        )
+        : null}
+      {r?.prs.length
+        ? (
+          <Part title={RUN_TEXT.prs}>
             <ul class="flex flex-col gap-1">
               {r.prs.map((url, i) => (
                 <li key={i}>
@@ -278,45 +324,68 @@ function Report({ run }: { run: EngineRunPage }): JSX.Element {
                 </li>
               ))}
             </ul>
-          )
-          : null}
-      </Part>
-      {run.status === `parked`
-        ? (
-          <Part title={RUN_TEXT.handoff} empty={RUN_TEXT.noHandoff}>
-            {r?.handoff ? <AgentText text={r.handoff} /> : null}
           </Part>
         )
         : null}
-      {run.status === `waiting` ? <WaitsOn run={run} /> : null}
-      {run.mode === PLAN_MODE ? <PlanParts run={run} /> : null}
-      {run.issue
+      {r?.handoff
         ? (
-          <Part title={RUN_TEXT.relations} empty={RUN_TEXT.noRelations}>
-            {run.links.length ? <Relations links={run.links} issue={run.issue} /> : null}
+          <Part title={RUN_TEXT.handoff}>
+            <AgentText text={r.handoff} />
+          </Part>
+        )
+        : null}
+      {r?.needsOwner
+        ? (
+          <Part title={RUN_TEXT.needsYou}>
+            <AgentText text={r.needsOwner} />
+          </Part>
+        )
+        : null}
+      {r?.waitsOn.length
+        ? (
+          <Part title={RUN_TEXT.waitsOn} lead={RUN_TEXT.waitsOnLead}>
+            <ul class="flex flex-wrap gap-x-4 gap-y-1">
+              {r.waitsOn.map((issue, i) => (
+                <li key={i}>
+                  <IssueLink issue={issue} />
+                </li>
+              ))}
+            </ul>
           </Part>
         )
         : null}
       {r?.alert
         ? (
-          <Part title={RUN_TEXT.alert} empty="">
+          <Part title={RUN_TEXT.alert}>
             <AgentText text={r.alert} />
           </Part>
         )
         : null}
       {r?.goodNews
         ? (
-          <Part title={RUN_TEXT.goodNews} empty="">
+          <Part title={RUN_TEXT.goodNews}>
             <AgentText text={r.goodNews} />
           </Part>
         )
         : null}
-      <Part title={RUN_TEXT.noticed} empty={RUN_TEXT.noticedNothing}>
-        {r?.noticed.length ? <TextList items={r.noticed} /> : null}
-      </Part>
-      <Part title={RUN_TEXT.lessons} empty={RUN_TEXT.noLessons}>
-        {run.lessons.length
-          ? (
+      {run.mode === PLAN_MODE ? <PlanParts run={run} /> : null}
+      {run.issue && run.links.length
+        ? (
+          <Part title={RUN_TEXT.relations}>
+            <Relations links={run.links} issue={run.issue} />
+          </Part>
+        )
+        : null}
+      {r?.noticed.length
+        ? (
+          <Part title={RUN_TEXT.noticed}>
+            <TextList items={r.noticed} />
+          </Part>
+        )
+        : null}
+      {run.lessons.length
+        ? (
+          <Part title={RUN_TEXT.lessons}>
             <ul class="flex flex-col gap-3">
               {run.lessons.map((lesson, i) => (
                 <li key={i} class="flex flex-col gap-1">
@@ -330,64 +399,23 @@ function Report({ run }: { run: EngineRunPage }): JSX.Element {
                 </li>
               ))}
             </ul>
-          )
-          : null}
-      </Part>
-    </div>
-  )
-}
-
-/** A waiting run's blockers and its pull requests. */
-function WaitsOn({ run }: { run: EngineRunPage }): JSX.Element {
-  const waitsOn = run.report?.waitsOn ?? []
-  const prs = run.report?.prs ?? []
-  return (
-    <Part
-      title={RUN_TEXT.waitsOn}
-      lead={waitsOn.length ? RUN_TEXT.waitsOnLead : undefined}
-      empty={RUN_TEXT.waitsOnNothing}
-    >
-      {waitsOn.length || prs.length
-        ? (
-          <>
-            {waitsOn.length
-              ? (
-                <ul class="flex flex-wrap gap-x-4 gap-y-1">
-                  {waitsOn.map((issue, i) => (
-                    <li key={i}>
-                      <IssueLink issue={issue} />
-                    </li>
-                  ))}
-                </ul>
-              )
-              : <p class="text-sm text-muted">{RUN_TEXT.waitsOnNothing}</p>}
-            {prs.length
-              ? (
-                <p class="text-sm">
-                  <InlineLinks
-                    label={RUN_TEXT.prsShort(prs.length)}
-                    links={prs.map((url, i) => <PrLink key={i} url={url} />)}
-                  />
-                </p>
-              )
-              : null}
-          </>
+          </Part>
         )
         : null}
-    </Part>
+    </>
   )
 }
 
-/** A planning run's order and the relations it proposed, each with its reason. */
+/** A planning run's order and the relations it proposed, each with its reason, when it has them. */
 function PlanParts({ run }: { run: EngineRunPage }): JSX.Element {
   const r = run.report
   // An issue of another repository than the planned one is named with its repository.
   const own = `spy4x/${run.project}#0`
   return (
     <>
-      <Part title={RUN_TEXT.queueOrder} lead={RUN_TEXT.queueOrderLead} empty={RUN_TEXT.noOrder}>
-        {r?.order.length
-          ? (
+      {r?.order.length
+        ? (
+          <Part title={RUN_TEXT.queueOrder} lead={RUN_TEXT.queueOrderLead}>
             <ol class="flex list-decimal flex-col gap-1 ps-6">
               {r.order.map((issue, i) => (
                 <li key={i}>
@@ -395,12 +423,12 @@ function PlanParts({ run }: { run: EngineRunPage }): JSX.Element {
                 </li>
               ))}
             </ol>
-          )
-          : null}
-      </Part>
-      <Part title={RUN_TEXT.proposed} empty={RUN_TEXT.noProposed}>
-        {r?.relations.length
-          ? (
+          </Part>
+        )
+        : null}
+      {r?.relations.length
+        ? (
+          <Part title={RUN_TEXT.proposed}>
             <ul class="flex flex-col gap-1">
               {r.relations.map((relation, i) => (
                 <li key={i} class="wrap-anywhere">
@@ -412,9 +440,9 @@ function PlanParts({ run }: { run: EngineRunPage }): JSX.Element {
                 </li>
               ))}
             </ul>
-          )
-          : null}
-      </Part>
+          </Part>
+        )
+        : null}
     </>
   )
 }
@@ -453,77 +481,74 @@ function Relations({ links, issue }: { links: RunLink[]; issue: string }): JSX.E
   )
 }
 
-/** The facts, in the old page's order; a missing value is a dash read as "None". */
+/**
+ * The facts the header's line does not carry, each only with a value: the issue with its full
+ * title, turns, review rounds, CI wait and the run it picks up from.
+ */
 function facts(
   run: EngineRunPage,
   when: (at: string) => string,
   runHref: (id: string) => string,
   navigate?: Navigate,
-) {
-  const end = Date.parse(run.endedAt ?? run.now)
-  return [
-    { label: RUN_TEXT.status, value: <EngineStatus label={runStatus(run.status)} /> },
-    {
-      label: RUN_TEXT.issue,
-      value: orMissing(
-        run.issue,
-        (issue) => (
+): Fact[] {
+  const all: (Fact | null)[] = [
+    run.issue
+      ? {
+        label: RUN_TEXT.issue,
+        value: (
           <span class="wrap-anywhere" data-e2e="engine-run-issue">
-            <IssueLink issue={issue} />
+            <IssueLink issue={run.issue} />
             {run.title ? ` ` : null}
             {run.title ? <AgentText as="span" text={run.title} /> : null}
           </span>
         ),
-      ),
-    },
-    { label: RUN_TEXT.project, value: projectLabel(run.project) },
-    {
-      label: RUN_TEXT.model,
-      value: orMissing(run.model, (model) => <AgentText as="span" text={model} />),
-    },
-    {
-      label: RUN_TEXT.started,
-      value: <time dateTime={run.startedAt}>{when(run.startedAt)}</time>,
-    },
-    {
-      label: RUN_TEXT.duration,
-      value: `${duration((end - Date.parse(run.startedAt)) / 1000)}${
-        run.endedAt ? `` : RUN_TEXT.soFar
-      }`,
-    },
-    {
-      label: RUN_TEXT.cost,
-      value: run.costUsd === null || (run.status === `running` && run.costUsd === 0)
-        ? <Missing />
-        : <span class="tabular-nums">{usd(run.costUsd)}</span>,
-    },
-    { label: RUN_TEXT.turns, value: orMissing(run.turns, (n) => n) },
-    { label: RUN_TEXT.reviewRounds, value: orMissing(run.reviewRounds, (n) => n) },
-    { label: RUN_TEXT.ciWait, value: orMissing(run.ciWaitSec, (sec) => duration(sec)) },
-    {
-      label: RUN_TEXT.picksUpFrom,
-      value: orMissing(run.parent, (parent) => (
-        <Link
-          class={LINK}
-          href={runHref(parent.id)}
-          navigate={navigate}
-          data-e2e="engine-run-parent"
-        >
-          {runNameAt(
-            { issue: parent.issue, mode: parent.mode ?? undefined },
-            when(parent.startedAt),
-          )}
-        </Link>
-      )),
-    },
+      }
+      : null,
+    run.turns === null ? null : { label: RUN_TEXT.turns, value: run.turns },
+    run.reviewRounds === null ? null : { label: RUN_TEXT.reviewRounds, value: run.reviewRounds },
+    run.ciWaitSec === null ? null : { label: RUN_TEXT.ciWait, value: duration(run.ciWaitSec) },
+    run.parent
+      ? {
+        label: RUN_TEXT.picksUpFrom,
+        value: (
+          <Link
+            class={LINK}
+            href={runHref(run.parent.id)}
+            navigate={navigate}
+            data-e2e="engine-run-parent"
+          >
+            {runNameAt(
+              { issue: run.parent.issue, mode: run.parent.mode ?? undefined },
+              when(run.parent.startedAt),
+            )}
+          </Link>
+        ),
+      }
+      : null,
   ]
+  return all.filter((fact): fact is Fact => fact !== null)
+}
+
+/**
+ * The timeline's entries, oldest first. An entry's id is its time and kind, with a count for
+ * entries that share both, so it stays the same when the API drops the oldest of a long run's
+ * events and a live timeline counts only the entries that are really new.
+ */
+function timelineItems(events: RunEvent[], when: (at: string) => string): TimelineItem[] {
+  const seen = new Map<string, number>()
+  return events.map((event) => {
+    const key = `${event.at} ${event.kind}`
+    const n = seen.get(key) ?? 0
+    seen.set(key, n + 1)
+    return timelineItem(event, `${key} ${n}`, when)
+  })
 }
 
 /** A timeline entry: a note is the run's own text, the rest is the old engine's record. */
-function timelineItem(event: RunEvent, index: number, when: (at: string) => string): TimelineItem {
+function timelineItem(event: RunEvent, id: string, when: (at: string) => string): TimelineItem {
   const note = event.kind === `note`
   return {
-    id: index,
+    id,
     title: note
       ? <AgentText as="span" class="font-normal" text={event.detail} />
       : eventTitle(event.kind),

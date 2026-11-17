@@ -27,6 +27,9 @@ import {
   pageCommands,
   PROJECT_LEAD_LIMIT_COMMAND,
   PROJECT_STOP_ALL_COMMAND,
+  RUN_FOLLOW_COMMAND,
+  RUN_ISSUE_COMMAND,
+  RUN_PR_COMMAND,
   RUNS_CLEAR_COMMAND,
   RUNS_SEARCH_COMMAND,
   spaShortcutRows,
@@ -53,6 +56,7 @@ import { noteEditorPageActions } from "./NoteEditorView.tsx"
 import { nowPageActions } from "./NowView.tsx"
 import { projectPageActions } from "./ProjectView.tsx"
 import { runsPageActions } from "./RunsView.tsx"
+import { runPageActions } from "./RunView.tsx"
 import { useAppText } from "@ui/i18n.ts"
 
 /** Runs the page command `id` of `pageCommands` on the open page. */
@@ -71,6 +75,11 @@ function runPageCommand(id: string): void {
   if (id === RUNS_CLEAR_COMMAND) runsPageActions.value?.clear()
   if (id === PROJECT_LEAD_LIMIT_COMMAND) projectPageActions.value?.focusLeadLimit()
   if (id === PROJECT_STOP_ALL_COMMAND) projectPageActions.value?.openStopAll()
+  const run = runPageActions.value
+  // GitHub opens in this tab, as the page's own links and its `p` and `i` keys open it.
+  if (id === RUN_PR_COMMAND && run?.pr) globalThis.location.assign(run.pr)
+  if (id === RUN_ISSUE_COMMAND && run?.issue) globalThis.location.assign(run.issue)
+  if (id === RUN_FOLLOW_COMMAND) run?.toggleFollowing()
 }
 
 /**
@@ -242,6 +251,7 @@ export function AppShell(
     runsPage: Boolean(runsPageActions.value),
     spendPage: location === RINGMASTER_PATHS.spend,
     projectPage: Boolean(projectPageActions.value),
+    runPage: Boolean(runPageActions.value),
   })
   useShortcuts(rows, singleKeys.on.value)
   const choose = (choice: PaletteChoice) => {
@@ -260,6 +270,7 @@ export function AppShell(
             now: nowPageActions.value?.rows,
             runs: runsPageActions.value,
             project: projectPageActions.value,
+            run: runPageActions.value,
           })}
           onSelect={choose}
           singleKeys={singleKeys.on.value}

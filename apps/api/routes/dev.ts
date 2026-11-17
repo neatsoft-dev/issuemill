@@ -88,7 +88,9 @@ export interface DevRouteDeps {
  * vary the rest: `project` (its folder under `sync/code`, `seed` by default), `issue` and its queue
  * `title`, `status`, `model`, `costMicros`, `startedMinutesAgo`, `minutes` (how long it ran), and
  * its report's `summary` and `prs`. With `blocked` (and an `issue` and `title`) its queue item is
- * blocked, a "Needs you" row on Now.
+ * blocked, a "Needs you" row on Now. `POST /engine-run/notes` with `{ id, notes }` adds those
+ * progress notes to the run's timeline, oldest first, and announces the change, so a run's page
+ * shows them arrive live.
  *
  * `POST /engine-ask` with `{ kind, question }` opens an ask on Now's "Needs you", as a mirror pass
  * records one, and announces the change. A decision needs `options` (`{ label, detail }`); `context`,
@@ -251,6 +253,30 @@ export function createDevRoute(deps: DevRouteDeps) {
       if (changed === 0) return errorResponse(c, `not_found`, { message: "No such run" })
       return c.json({ success: true })
     })
+    // What a mirror pass does when a run writes progress notes: add them to its timeline and hint.
+    .post("/engine-run/notes", async (c) => {
+      if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
+      let body: unknown = null
+      try {
+        body = await readApiJson(c)
+      } catch (_error) {
+        body = null
+      }
+      const validation = validate(engineNotesSchema, body)
+      if (validation.error) return validationResponse(c, validation.error.details)
+      const { id, notes } = validation.data
+      await deps.sql.begin(async (tx) => {
+        // A mirrored row keeps the old engine's rowid; a random one far above them never clashes.
+        // A millisecond apart, the notes keep the order they were given in.
+        await tx`
+          INSERT INTO engine_events (source_rowid, run_id, at, kind, detail)
+          SELECT 1000000000000 + floor(random() * 1000000000000)::int8 + n, ${id},
+            NOW() + n * interval '1 millisecond', 'note', detail
+          FROM unnest(${notes}::text[]) WITH ORDINALITY AS t(detail, n)`
+        await announceEngineChange(tx, notes.length)
+      })
+      return c.json({ success: true })
+    })
     // What a mirror pass records when the engine asks the owner something (docs/engine-asks.md).
     .post("/engine-ask", async (c) => {
       if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
@@ -403,6 +429,12 @@ const engineRunSchema = type({
 
 /** The body of `POST /engine-run/activity`. */
 const engineActivitySchema = type({ id: "string.uuid", activity: "0 < string <= 300" })
+
+/** The body of `POST /engine-run/notes`: at most 50 notes, each as long as an activity line. */
+const engineNotesSchema = type({
+  id: "string.uuid",
+  notes: type("0 < string <= 300").array().moreThanLength(0).atMostLength(50),
+})
 
 /** The body of `POST /engine-ask`: an ask the engine could have written; a decision has options. */
 const engineAskSchema = type({

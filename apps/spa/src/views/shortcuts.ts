@@ -26,6 +26,8 @@ export interface SpaShortcutPorts {
   spendPage?: boolean
   /** Whether a project's page is open, whose `l` its screen binds and this list only names. */
   projectPage?: boolean
+  /** Whether a run's page is open, whose `p`, `i` and `.` its screen binds and this list names. */
+  runPage?: boolean
 }
 
 /**
@@ -66,6 +68,16 @@ const PROJECT_ROWS = [
   { keys: "l", description: `Shortcuts.leadLimit` },
 ] as const
 
+/**
+ * A run's page's keys, listed only: its screen binds `p` (on its Open pull request action), `i`
+ * and `.`.
+ */
+const RUN_ROWS = [
+  { keys: "p", description: `Shortcuts.openPullRequest` },
+  { keys: "i", description: `Shortcuts.openIssue` },
+  { keys: ".", description: `Shortcuts.followTimeline` },
+] as const
+
 /** Spend's month keys, listed only: its period picker binds `[`, `]` and `t`. */
 const SPEND_ROWS = [
   { keys: "[", description: `Shortcuts.previousMonth` },
@@ -80,8 +92,8 @@ const SPEND_ROWS = [
  * and for the profile. The projects page adds `c` for "Add project" while it is open, and lists
  * its row keys ({@link PROJECTS_ROWS}). Seed's hidden pages keep their own keys while they are
  * open: the overview's `d` and `c`, and the benchmark's `r` and `c`. Now lists its answer keys
- * ({@link NOW_ROWS}), Spend its month keys ({@link SPEND_ROWS}), and a project's page its lead
- * limit key ({@link PROJECT_ROWS}).
+ * ({@link NOW_ROWS}), Spend its month keys ({@link SPEND_ROWS}), a project's page its lead
+ * limit key ({@link PROJECT_ROWS}), and a run's page its keys ({@link RUN_ROWS}).
  */
 export function spaShortcutRows(ports: SpaShortcutPorts): ShortcutRow[] {
   const { general, goTo, page } = SHORTCUT_GROUPS
@@ -147,6 +159,7 @@ export function spaShortcutRows(ports: SpaShortcutPorts): ShortcutRow[] {
     ...(ports.runsPage ? RUNS_ROWS.map((row) => ({ ...row, group: page })) : []),
     ...(ports.spendPage ? SPEND_ROWS.map((row) => ({ ...row, group: page })) : []),
     ...(ports.projectPage ? PROJECT_ROWS.map((row) => ({ ...row, group: page })) : []),
+    ...(ports.runPage ? RUN_ROWS.map((row) => ({ ...row, group: page })) : []),
   ]
 }
 
@@ -261,11 +274,42 @@ function projectCommands(t: Translator<string>, stopAll: boolean): PageCommand[]
     : [limit]
 }
 
+/** The palette command id that opens the run's pull request. */
+export const RUN_PR_COMMAND = `run-pr`
+
+/** The palette command id that opens the run's issue on GitHub. */
+export const RUN_ISSUE_COMMAND = `run-issue`
+
+/** The palette command id that follows or pauses the run's timeline. */
+export const RUN_FOLLOW_COMMAND = `run-follow`
+
+/**
+ * A run's commands while its page is open, each only when it can act: its pull request once the
+ * run ended with one, its issue, and following the timeline while the run goes.
+ */
+function runCommands(
+  t: Translator<string>,
+  run: { pr: string | null; issue: string | null; live: boolean },
+): PageCommand[] {
+  const command = (id: string, key: string, aliases: string[]): PageCommand => ({
+    id,
+    label: t.t(key),
+    aliases: [englishText(key), ...aliases],
+  })
+  return [
+    ...(run.pr ? [command(RUN_PR_COMMAND, `Shortcuts.openPullRequest`, [`pr`, `merge`])] : []),
+    ...(run.issue ? [command(RUN_ISSUE_COMMAND, `Shortcuts.openIssue`, [`github`, `ticket`])] : []),
+    ...(run.live
+      ? [command(RUN_FOLLOW_COMMAND, `Shortcuts.followTimeline`, [`pause`, `live`, `tail`])]
+      : []),
+  ]
+}
+
 /**
  * The open page's commands in the palette, if it has any: labelled in the translator's language,
  * and found by their English label too. `now` is Now's "Needs you" rows while Now is open, `runs`
- * whether Runs is open and any of its filters set, and `project` whether a project's page is open
- * and can stop its runs.
+ * whether Runs is open and any of its filters set, `project` whether a project's page is open
+ * and can stop its runs, and `run` what a run's open page can do.
  */
 export function pageCommands(
   t: Translator<string>,
@@ -275,12 +319,14 @@ export function pageCommands(
     now?: readonly WaitingRow[] | null
     runs?: { filtered: boolean } | null
     project?: { stopAll: boolean } | null
+    run?: { pr: string | null; issue: string | null; live: boolean } | null
   },
 ): PageCommand[] | undefined {
   const commands = open.overview ? OVERVIEW_COMMANDS : open.noteEditor ? NOTE_COMMANDS : undefined
   if (!commands && open.now) return nowCommands(t, open.now)
   if (!commands && open.runs) return runsCommands(t, open.runs.filtered)
   if (!commands && open.project) return projectCommands(t, open.project.stopAll)
+  if (!commands && open.run) return runCommands(t, open.run)
   return commands?.map((command) => ({
     id: command.id,
     label: t.t(command.label),
