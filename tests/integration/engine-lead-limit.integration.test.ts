@@ -10,26 +10,20 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
 import { createOldEngine, insertRow } from "@server/engine-mirror/testing/old-engine.ts"
-import { setLeadLimit } from "@server/engine-overview/lead-limit.ts"
+import { setLeadLimit } from "@server/engine-settings/lead-limit.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
 import { readEngineOverview, readEngineProject } from "@server/engine-overview/read-overview.ts"
 import { readSignals } from "@server/engine-queue/dispatcher.ts"
-import { createEngineRoute } from "../../apps/api/routes/engine.ts"
-import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
 import {
-  API_URL,
   crossSiteHeaders,
-  mountRoute,
-  sameOriginHeaders,
   sameOriginWithoutCookieHeaders,
-  testMutationGuards,
-  testSessionGuards,
 } from "../../apps/api/_testing/mutation-requests.ts"
+import { type EngineCallOptions, engineCalls } from "./engine-calls.ts"
 import { applyMigrations } from "./migrations.ts"
 
 /**
- * Setting a project's lead limit (docs/engine-projects.md, "Set the lead limit") through the API
- * route on a real Postgres with every migration applied: what a set writes, what each refusal
+ * Setting a project's lead limit (docs/engine-projects.md, "Set the lead limit") through
+ * `engine.project.lead-limit` on a real Postgres with every migration applied: what a set writes, what each refusal
  * leaves untouched, who may set, that two sets at once serialize, that the pages read the limit
  * set here, and that the old engine's file, its mirrored limits and the shadow tick's reading stay
  * as they were. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md); it
@@ -69,40 +63,17 @@ async function account(sql: postgres.Sql, role: UserRole): Promise<number> {
   return id
 }
 
-/** The API's engine route on `app`, signed in as `userId` with `role`, or signed out. */
+/**
+ * `engine.project.lead-limit` on `app` (`tests/integration/engine-calls.ts`), signed in as `who`
+ * or signed out. The role is read from `users`, as in production.
+ */
 function api(app: postgres.Sql, who: { id: number; role: UserRole } | null) {
-  const notHere = () => Promise.reject(new Error(`not called here`))
-  const route = createEngineRoute({
-    auth: testSessionGuards(),
-    limit: async (_c, next) => await next(),
-    now: () => NOW,
-    overview: notHere,
-    project: notHere,
-    run: notHere,
-    runs: notHere,
-    projects: notHere,
-    spend: notHere,
-    mutationGuard: testMutationGuards.signedIn,
-    checkProject: notHere,
-    addProject: notHere,
-    setLeadLimit: (name, value, expected, actor) => setLeadLimit(app, name, value, expected, actor),
-    setBudget: notHere,
-  })
-  const auth = who ? buildAuthData({ user: { id: who.id, role: who.role } }) : null
-  const mounted = mountRoute(`/engine`, route, auth)
-  return (
-    name: string,
-    body: string,
-    headers: Readonly<Record<string, string>> = sameOriginHeaders,
-  ) =>
-    mounted.request(`${API_URL}/engine/projects/${name}/lead-limit`, {
-      method: `PUT`,
-      headers,
-      body,
-    })
+  const call = engineCalls(app, who?.id ?? null, () => NOW)
+  return (name: unknown, payload: object, options?: EngineCallOptions) =>
+    call(`engine.project.lead-limit`, { name, ...payload }, options)
 }
 
-const body = (value: unknown, expected: unknown) => JSON.stringify({ value, expected })
+const body = (value: unknown, expected: unknown) => ({ value, expected })
 
 /** Everything a set may write, to compare before and after a refusal. */
 async function written(sql: postgres.Sql) {
@@ -193,7 +164,7 @@ Deno.test(`an administrator sets a lead limit with its audit row, and every page
       ).toEqual([{
         event_kind: LEAD_LIMIT_SET_EVENT,
         actor_user_id: admin,
-        request_id: `req-test-1`,
+        request_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
         entity_type: `project`,
         details: { project: `seed`, old: 1, new: 3 },
         dated: true,
@@ -249,14 +220,17 @@ Deno.test(`setting the limit it has already answers 200 and writes nothing`, asy
   })
 })
 
-Deno.test(`a retried set answers unchanged and logs once, and Undo with the numbers swapped restores the limit`, async () => {
+Deno.test(`a retried set acts once: the same key replays its first change, a new key answers unchanged, and Undo with the numbers swapped restores the limit`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
     await mirroredSeed(sql)
     const put = api(app, { id: admin, role: UserRole.ADMIN })
 
-    expect((await put(`seed`, body(4, 1))).status).toBe(200)
-    // The same request again: the page still sends the 1 it showed, and the limit is 4 now.
+    const first = await put(`seed`, body(4, 1), { key: `limit-retry` })
+    const replayed = await put(`seed`, body(4, 1), { key: `limit-retry` })
+    expect([first.status, replayed.status]).toEqual([200, 200])
+    expect(await replayed.json()).toEqual(await first.json())
+    // A new request from the same page: it still sends the 1 it showed, and the limit is 4 now.
     const retried = await put(`seed`, body(4, 1))
     expect(retried.status).toBe(200)
     expect(await retried.json()).toEqual({ name: `seed`, leadLimit: 4, previous: 4, running: 0 })
@@ -282,7 +256,7 @@ Deno.test(`a stale expected limit answers 409 LEAD_LIMIT_CHANGED with the limit 
     expect((await response.json()).error).toMatchObject({
       reason: `LEAD_LIMIT_CHANGED`,
       message: `The lead limit changed since you opened this page. It's now 1. Nothing was saved.`,
-      details: { current: 1 },
+      details: { code: `LEAD_LIMIT_CHANGED`, current: 1 },
     })
     expect(await written(sql)).toEqual(before)
   })
@@ -301,14 +275,14 @@ Deno.test(`a value that is no whole number from 0 to 10, or a project without a 
         body(11, 1),
         body(2.5, 1),
         body(`3`, 1),
-        JSON.stringify({ expected: 1 }),
+        { expected: 1 },
       ]
     ) {
       const response = await put(`seed`, bad)
-      expect(response.status, bad).toBe(400)
-      expect((await response.json()).error.reason, bad).toBe(`LEAD_LIMIT_INVALID`)
+      expect(response.status, JSON.stringify(bad)).toBe(400)
+      expect((await response.json()).error.reason, JSON.stringify(bad)).toBe(`LEAD_LIMIT_INVALID`)
     }
-    for (const name of [`ghost`, `a%20b`]) {
+    for (const name of [`ghost`, `a b`]) {
       const response = await put(name, body(3, 0))
       expect(response.status, name).toBe(404)
       expect((await response.json()).error.message, name).toBe(`Project not found`)
@@ -326,14 +300,17 @@ Deno.test(`below administrator, cross-site or signed out, a set is refused and w
     const before = await written(sql)
 
     expect((await api(app, { id: viewer, role: UserRole.VIEWER })(`seed`, body(3, 1))).status)
-      .toBe(404)
+      .toBe(403)
     expect((await api(app, { id: operator, role: UserRole.OPERATOR })(`seed`, body(3, 1))).status)
       .toBe(403)
     const asAdmin = api(app, { id: admin, role: UserRole.ADMIN })
-    expect((await asAdmin(`seed`, body(3, 1), crossSiteHeaders)).status).toBe(403)
+    expect((await asAdmin(`seed`, body(3, 1), { headers: crossSiteHeaders })).status).toBe(403)
     const noOrigin = { "content-type": `application/json`, cookie: `sessionIdToken=1:t` }
-    expect((await asAdmin(`seed`, body(3, 1), noOrigin)).status).toBe(403)
-    expect((await api(app, null)(`seed`, body(3, 1), sameOriginWithoutCookieHeaders)).status)
+    expect((await asAdmin(`seed`, body(3, 1), { headers: noOrigin })).status).toBe(403)
+    const signedOut = api(app, null)
+    expect(
+      (await signedOut(`seed`, body(3, 1), { headers: sameOriginWithoutCookieHeaders })).status,
+    )
       .toBe(401)
     expect(await written(sql)).toEqual(before)
   })

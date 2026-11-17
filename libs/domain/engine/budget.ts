@@ -5,7 +5,7 @@ import { MAX_DAILY_BUDGET_USD } from "./overview.ts"
 export const BUDGET_SET_EVENT = `engine.budget_set`
 
 /**
- * The body of `PUT /api/engine/budget` (docs/engine-budget.md): the new
+ * The payload of `engine.budget.set` (docs/engine-budget.md): the new
  * `value` in whole dollars from 0 to {@link MAX_DAILY_BUDGET_USD}, and the budget the page showed
  * as `expected`, any whole number from 0. Any other key is refused.
  */

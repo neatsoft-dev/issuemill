@@ -24,7 +24,6 @@ import {
   mountRoute,
   sameOriginHeaders,
   sameOriginWithoutCookieHeaders,
-  testMutationGuards,
   testSessionGuards,
 } from "../../apps/api/_testing/mutation-requests.ts"
 import { engineCalls } from "./engine-calls.ts"
@@ -87,11 +86,7 @@ function api(app: postgres.Sql, who: { id: number; role: UserRole } | null) {
     run: (id, now) => readEngineRun(app, id, now),
     runs: () => Promise.reject(new Error(`not read here`)),
     spend: () => Promise.reject(new Error(`not read here`)),
-    mutationGuard: testMutationGuards.signedIn,
     checkProject: () => Promise.reject(new Error(`not checked here`)),
-    addProject: () => Promise.reject(new Error(`not added here`)),
-    setLeadLimit: () => Promise.reject(new Error(`not set here`)),
-    setBudget: () => Promise.reject(new Error(`not set here`)),
   })
   const auth = who ? buildAuthData({ user: { id: who.id, role: who.role } }) : null
   const mounted = mountRoute(`/engine`, route, auth)

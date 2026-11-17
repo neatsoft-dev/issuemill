@@ -11,7 +11,8 @@ import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
 import { recordCheckouts } from "@server/engine-mirror/checkouts.ts"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
 import { createOldEngine, insertRow } from "@server/engine-mirror/testing/old-engine.ts"
-import { addProject, checkProject } from "@server/engine-overview/add-project.ts"
+import { checkProject } from "@server/engine-overview/check-project.ts"
+import { addProject } from "@server/engine-settings/add-project.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { createEngineRoute } from "../../apps/api/routes/engine.ts"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
@@ -21,13 +22,13 @@ import {
   mountRoute,
   sameOriginHeaders,
   sameOriginWithoutCookieHeaders,
-  testMutationGuards,
   testSessionGuards,
 } from "../../apps/api/_testing/mutation-requests.ts"
+import { type EngineCallOptions, engineCalls } from "./engine-calls.ts"
 import { applyMigrations } from "./migrations.ts"
 
 /**
- * "Add project" (docs/engine-projects.md) through the API route on a real Postgres with every
+ * "Add project" (docs/engine-projects.md) through `engine.project.add` and the check route on a real Postgres with every
  * migration applied: what an add writes, what each refusal leaves untouched, who may add, and that
  * the old engine's data stays as it was. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME`
  * (recipe in docs/handoff.md); it fails when they are missing rather than skipping.
@@ -78,23 +79,20 @@ function api(app: postgres.Sql, who: { id: number; role: UserRole } | null) {
     runs: () => Promise.reject(new Error(`not read here`)),
     projects: () => Promise.reject(new Error(`not read here`)),
     spend: () => Promise.reject(new Error(`not read here`)),
-    mutationGuard: testMutationGuards.signedIn,
     checkProject: (name) => checkProject(app, name),
-    addProject: (name, actor) => addProject(app, name, actor),
-    setLeadLimit: () => Promise.reject(new Error(`not set here`)),
-    setBudget: () => Promise.reject(new Error(`not set here`)),
   })
   const auth = who ? buildAuthData({ user: { id: who.id, role: who.role } }) : null
   const mounted = mountRoute(`/engine`, route, auth)
+  const call = engineCalls(app, who?.id ?? null, () => NOW)
   return {
-    add: (body: string, headers: Readonly<Record<string, string>> = sameOriginHeaders) =>
-      mounted.request(`${API_URL}/engine/projects`, { method: `POST`, headers, body }),
+    add: (payload: unknown, options?: EngineCallOptions) =>
+      call(`engine.project.add`, payload, options),
     check: (name: string) =>
       mounted.request(`${API_URL}/engine/projects/${name}/check`, { headers: sameOriginHeaders }),
   }
 }
 
-const body = (name: string) => JSON.stringify({ name })
+const body = (name: string) => ({ name })
 
 /** Everything an add may write, to compare before and after a refusal. */
 async function written(sql: postgres.Sql) {
@@ -153,7 +151,7 @@ Deno.test(`an administrator adds a repository with a checkout, at lead limit 0, 
         body(`financy`),
       )
 
-      expect(response.status).toBe(201)
+      expect(response.status).toBe(200)
       expect(await response.json()).toEqual({ name: `financy`, repo: `spy4x/financy` })
       expect(await sql`SELECT name, repo, added_by FROM projects_added`).toEqual([
         { name: `financy`, repo: `spy4x/financy`, added_by: admin },
@@ -164,7 +162,7 @@ Deno.test(`an administrator adds a repository with a checkout, at lead limit 0, 
       ).toEqual([{
         event_kind: PROJECT_ADDED_EVENT,
         actor_user_id: admin,
-        request_id: `req-test-1`,
+        request_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
         entity_type: `project`,
         details: { name: `financy`, repo: `spy4x/financy` },
       }])
@@ -198,13 +196,18 @@ Deno.test(`a name the old engine registered answers 409 and writes nothing`, asy
   })
 })
 
-Deno.test(`a name added here checks as a project and answers 409 when added again, keeping one row`, async () => {
+Deno.test(`a name added here checks as a project, the same key replays its add, and a new add answers 409, keeping one row`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
     await recordCheckouts(sql, [`financy`], NOW)
     const client = api(app, { id: admin, role: UserRole.ADMIN })
 
-    expect((await client.add(body(`financy`))).status).toBe(201)
+    const first = await client.add(body(`financy`), { key: `add-retry` })
+    expect(first.status).toBe(200)
+    // The same key again replays the first answer and adds nothing.
+    const replayed = await client.add(body(`financy`), { key: `add-retry` })
+    expect(replayed.status).toBe(200)
+    expect(await replayed.json()).toEqual(await first.json())
     expect(await (await client.check(`financy`)).json()).toEqual({
       name: `financy`,
       state: `exists`,
@@ -242,11 +245,11 @@ Deno.test(`a bad name or a name with no checkout answers 400 and writes nothing`
     const client = api(app, { id: admin, role: UserRole.ADMIN })
 
     for (
-      const bad of [body(`..`), body(`-rf`), body(`spy4x/financy`), `{"name":"financy","x":1}`]
+      const bad of [body(`..`), body(`-rf`), body(`spy4x/financy`), { name: `financy`, x: 1 }]
     ) {
       const response = await client.add(bad)
-      expect(response.status, bad).toBe(400)
-      expect((await response.json()).error.reason, bad).toBe(`PROJECT_NAME_INVALID`)
+      expect(response.status, JSON.stringify(bad)).toBe(400)
+      expect((await response.json()).error.reason, JSON.stringify(bad)).toBe(`PROJECT_NAME_INVALID`)
     }
     const missing = await client.add(body(`ghost`))
     expect(missing.status).toBe(400)
@@ -268,18 +271,21 @@ Deno.test(`below administrator, cross-site or signed out, an add is refused and 
     const before = await written(sql)
 
     const asViewer = await api(app, { id: viewer, role: UserRole.VIEWER }).add(body(`financy`))
-    expect(asViewer.status).toBe(404)
+    expect(asViewer.status).toBe(403)
     const asOperator = await api(app, { id: operator, role: UserRole.OPERATOR }).add(
       body(`financy`),
     )
     expect(asOperator.status).toBe(403)
     const crossSite = await api(app, { id: admin, role: UserRole.ADMIN })
-      .add(body(`financy`), crossSiteHeaders)
+      .add(body(`financy`), { headers: crossSiteHeaders })
     expect(crossSite.status).toBe(403)
     const noOrigin = await api(app, { id: admin, role: UserRole.ADMIN })
-      .add(body(`financy`), { "content-type": `application/json`, cookie: `sessionIdToken=1:t` })
+      .add(body(`financy`), {
+        headers: { "content-type": `application/json`, cookie: `sessionIdToken=1:t` },
+      })
     expect(noOrigin.status).toBe(403)
-    const signedOut = await api(app, null).add(body(`financy`), sameOriginWithoutCookieHeaders)
+    const signedOut = await api(app, null)
+      .add(body(`financy`), { headers: sameOriginWithoutCookieHeaders })
     expect(signedOut.status).toBe(401)
     expect(await written(sql)).toEqual(before)
   })
@@ -295,7 +301,7 @@ Deno.test(`an add leaves the old engine's file and its mirrored registry as they
     const limits = await sql`SELECT * FROM engine_project_limits ORDER BY project`
 
     const response = await api(app, { id: admin, role: UserRole.ADMIN }).add(body(`financy`))
-    expect(response.status).toBe(201)
+    expect(response.status).toBe(200)
     expect(snapshot(db)).toEqual(file)
     expect(await sql`SELECT * FROM engine_projects ORDER BY name`).toEqual(registry)
     expect(await sql`SELECT * FROM engine_project_limits ORDER BY project`).toEqual(limits)

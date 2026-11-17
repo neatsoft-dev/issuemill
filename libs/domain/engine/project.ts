@@ -59,7 +59,7 @@ export const ProjectName = type(/^[\w.-]{1,100}$/)
  */
 export const RepositoryName = type(/^[A-Za-z0-9_][\w.-]{0,99}$/)
 
-/** The body of `POST /api/engine/projects`; any other key is refused. */
+/** The payload of `engine.project.add`; any other key is refused. */
 export const AddProjectBody = type({ "+": `reject`, name: RepositoryName })
 
 /** The owner of the registered repositories. */
@@ -97,7 +97,7 @@ export const LEAD_LIMIT_SET_EVENT = `project.lead_limit_set`
 export const MAX_PROJECT_LEADS = 10
 
 /**
- * The body of `PUT /api/engine/projects/:name/lead-limit` (docs/engine-projects.md): the new
+ * The payload of `engine.project.lead-limit` without its `name` (docs/engine-projects.md): the new
  * `value`, a whole number from 0 to {@link MAX_PROJECT_LEADS}, and the limit the page showed as
  * `expected`, any whole number from 0, so a page that shows a mirrored limit above the maximum can
  * still lower it. Any other key is refused.

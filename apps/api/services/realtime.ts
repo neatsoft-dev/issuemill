@@ -102,11 +102,18 @@ export function toRequestError(error: unknown): RealtimeRequestError | null {
     }, { reason: error.code, fields: error.fields })
   }
   if (error instanceof EngineError) {
-    // A run that is not there carries no reason, as the run page's read answers it.
-    const reason = error.code === "RUN_NOT_FOUND" ? {} : { reason: error.code }
-    return new RealtimeRequestError(ENGINE_ERROR_CODES[error.code], error.message, {
-      code: error.code,
-    }, reason)
+    // A run or project that is not there carries no reason, as its page's read answers it.
+    const unreasoned = error.code === "RUN_NOT_FOUND" || error.code === "PROJECT_NOT_FOUND"
+    // A conflict names the value now, so the page can show it.
+    const details = error.current === undefined
+      ? { code: error.code }
+      : { code: error.code, current: error.current }
+    return new RealtimeRequestError(
+      ENGINE_ERROR_CODES[error.code],
+      error.message,
+      details,
+      unreasoned ? {} : { reason: error.code },
+    )
   }
   if (error instanceof PlanError) {
     // The socket's codes are closed, so a plan refusal is `forbidden` and names itself in details.
@@ -145,6 +152,14 @@ const ENGINE_ERROR_CODES: Record<
   STOP_INVALID: "bad_request",
   RUN_ENDED: "conflict",
   RUN_NOT_FOUND: "not_found",
+  PROJECT_NAME_INVALID: "bad_request",
+  PROJECT_EXISTS: "conflict",
+  PROJECT_NO_CHECKOUT: "bad_request",
+  PROJECT_NOT_FOUND: "not_found",
+  LEAD_LIMIT_INVALID: "bad_request",
+  LEAD_LIMIT_CHANGED: "conflict",
+  BUDGET_INVALID: "bad_request",
+  BUDGET_CHANGED: "conflict",
 }
 
 /** The REST routes' names for the idempotency refusals, so both transports give one reason. */

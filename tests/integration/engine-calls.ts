@@ -4,6 +4,9 @@ import { createIdempotencyMiddleware, PostgresIdempotencyStore } from "@spy4x/se
 import { liveUserRole } from "@server/auth/admin-users.ts"
 import { answerRow, undoAnswer } from "@server/engine-asks/answers.ts"
 import { askStop } from "@server/engine-runs/stop-request.ts"
+import { addProject } from "@server/engine-settings/add-project.ts"
+import { setBudget } from "@server/engine-settings/budget.ts"
+import { setLeadLimit } from "@server/engine-settings/lead-limit.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
 import {
@@ -15,12 +18,18 @@ import {
 import {
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
+  EngineBudgetSetCommand,
+  EngineProjectAddCommand,
+  EngineProjectLeadLimitCommand,
   EngineRunStopCommand,
 } from "../../apps/api/cqrs/commands.ts"
 import { createSessionGate } from "../../apps/api/cqrs/session-gate.ts"
 import {
   createEngineAnswerHandler,
   createEngineAnswerUndoHandler,
+  createEngineBudgetSetHandler,
+  createEngineProjectAddHandler,
+  createEngineProjectLeadLimitHandler,
   createEngineRunStopHandler,
   type EngineHandlerDependencies,
 } from "../../apps/api/features/engine/handlers.ts"
@@ -45,10 +54,16 @@ export interface EngineCallOptions {
  * The engine operations as the API serves them, on `app`: `POST /api/call/<name>` over a command
  * bus with the session gate and the idempotency middleware on Postgres, the real handlers and the
  * real stores. The role is read from `users`, as in production; `userId` is the signed-in person,
- * or `null` for no session. `json()` answers the operation's result on success and the error body
- * `{ error }` otherwise.
+ * or `null` for no session; `auth` replaces that session, such as one waiting for its second
+ * factor. `json()` answers the operation's result on success and the error body `{ error }`
+ * otherwise.
  */
-export function engineCalls(app: postgres.Sql, userId: number | null, now: () => Date) {
+export function engineCalls(
+  app: postgres.Sql,
+  userId: number | null,
+  now: () => Date,
+  auth = userId === null ? null : buildAuthData({ user: { id: userId } }),
+) {
   const bus = new CommandBus()
   bus.use(createSessionGate([]))
   bus.use(createIdempotencyMiddleware({ store: new PostgresIdempotencyStore(app) }))
@@ -57,22 +72,30 @@ export function engineCalls(app: postgres.Sql, userId: number | null, now: () =>
     answer: (input, actor) => answerRow(app, input, actor),
     undoAnswer: (id, actor) => undoAnswer(app, id, actor),
     stopRun: (id, stopNow, actor, at) => askStop(app, id, stopNow, actor, at),
+    addProject: (name, actor) => addProject(app, name, actor),
+    setLeadLimit: (name, value, expected, actor) => setLeadLimit(app, name, value, expected, actor),
+    setBudget: (value, expected, actor, at) => setBudget(app, value, expected, actor, at),
     now,
   }
   bus.register(EngineAnswerCommand, createEngineAnswerHandler(dependencies))
   bus.register(EngineAnswerUndoCommand, createEngineAnswerUndoHandler(dependencies))
   bus.register(EngineRunStopCommand, createEngineRunStopHandler(dependencies))
+  bus.register(EngineProjectAddCommand, createEngineProjectAddHandler(dependencies))
+  bus.register(EngineProjectLeadLimitCommand, createEngineProjectLeadLimitHandler(dependencies))
+  bus.register(EngineBudgetSetCommand, createEngineBudgetSetHandler(dependencies))
   const route = createCallRoute({
     operations: createEngineOperations({
       answer: (command) => bus.execute(command),
       undoAnswer: (command) => bus.execute(command),
       stopRun: (command) => bus.execute(command),
+      addProject: (command) => bus.execute(command),
+      setLeadLimit: (command) => bus.execute(command),
+      setBudget: (command) => bus.execute(command),
     }),
     mapError: toRequestError,
     log: () => {},
     expectedOrigin: WEB_APP_URL,
   })
-  const auth = userId === null ? null : buildAuthData({ user: { id: userId } })
   const mounted = mountRoute(`/call`, route, auth)
   return async (
     name: string,

@@ -1,17 +1,33 @@
 import { type } from "arktype"
-import { AnswerBody, type AnswerInput, EngineError, StopRunBody } from "@domain/engine"
+import {
+  AddProjectBody,
+  AnswerBody,
+  type AnswerInput,
+  BudgetBody,
+  EngineError,
+  LeadLimitBody,
+  ProjectName,
+  projectRepo,
+  StopRunBody,
+} from "@domain/engine"
 import { canSteerEngine, type UserRole } from "@domain/identity"
 import type { CommandHandler } from "@spy4x/platform/cqrs"
 import type { AnswerActor, AnswerOutcome, UndoOutcome } from "@server/engine-asks/answers.ts"
 import type { AskStopOutcome } from "@server/engine-runs/stop-request.ts"
+import type { AddProjectOutcome } from "@server/engine-settings/add-project.ts"
+import type { SetBudgetOutcome } from "@server/engine-settings/budget.ts"
+import type { SetLeadLimitOutcome } from "@server/engine-settings/lead-limit.ts"
 import type {
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
+  EngineBudgetSetCommand,
+  EngineProjectAddCommand,
+  EngineProjectLeadLimitCommand,
   EngineRunStopCommand,
   EngineWritePayload,
 } from "../../cqrs/commands.ts"
 
-/** What the engine's write handlers need from the app: the live role and the three writes. */
+/** What the engine's write handlers need from the app: the live role and the engine's writes. */
 export interface EngineHandlerDependencies {
   /** The role of the live, unblocked person `userId`; `null` when there is none. */
   roleOf(userId: number): Promise<UserRole | null>
@@ -21,6 +37,22 @@ export interface EngineHandlerDependencies {
   undoAnswer(id: string, actor: AnswerActor): Promise<UndoOutcome>
   /** Asks run `id` to stop at `at`, gracefully or now, with its audit row. */
   stopRun(id: string, now: boolean, actor: AnswerActor, at: Date): Promise<AskStopOutcome>
+  /** Registers a valid repository name as `spy4x/<name>`, with its audit row. */
+  addProject(name: string, actor: AnswerActor): Promise<AddProjectOutcome>
+  /** Sets a project's lead limit to `value` when it is `expected` now, with its audit row. */
+  setLeadLimit(
+    name: string,
+    value: number,
+    expected: number,
+    actor: AnswerActor,
+  ): Promise<SetLeadLimitOutcome>
+  /** Sets the daily budget to `value` when it is `expected` now, today's spend read at `at`. */
+  setBudget(
+    value: number,
+    expected: number,
+    actor: AnswerActor,
+    at: Date,
+  ): Promise<SetBudgetOutcome>
   now?: () => Date
 }
 
@@ -29,6 +61,8 @@ const Uuid = type(`string.uuid`)
 const UndoPayload = type({ "+": `reject`, id: `unknown` })
 /** A stop's payload before its `now` is read: the run's id beside it. */
 const StopPayload = type({ "id?": `unknown`, "+": `ignore` })
+/** A lead limit's payload before its numbers are read: the project's name beside them. */
+const LeadLimitPayload = type({ "name?": `unknown`, "+": `ignore` })
 
 /**
  * Refuses anyone below administrator with `ENGINE_ADMIN_ONLY`, before the payload is read: these
@@ -121,5 +155,78 @@ export function createEngineRunStopHandler(
       case `ended`:
         throw new EngineError(`RUN_ENDED`)
     }
+  }
+}
+
+/**
+ * `engine.project.add`: registers `spy4x/<name>` at lead limit 0 with `{ name }` and answers
+ * `{ name, repo }`. A payload that is not exactly a `RepositoryName` under `name` is
+ * `PROJECT_NAME_INVALID`; a name registered already is `PROJECT_EXISTS`; a name with no checkout
+ * on the host is `PROJECT_NO_CHECKOUT`. Each refusal writes nothing.
+ */
+export function createEngineProjectAddHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EngineProjectAddCommand> {
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const body = AddProjectBody(data.payload)
+    if (body instanceof type.errors) throw new EngineError(`PROJECT_NAME_INVALID`)
+    const outcome = await dependencies.addProject(body.name, actor)
+    if (outcome === `exists`) throw new EngineError(`PROJECT_EXISTS`)
+    if (outcome === `no_checkout`) throw new EngineError(`PROJECT_NO_CHECKOUT`)
+    return { name: body.name, repo: projectRepo(body.name) }
+  }
+}
+
+/**
+ * `engine.project.lead-limit`: sets project `name`'s lead limit with `{ name, value, expected }`
+ * (a `LeadLimitBody` beside the name) and answers the `LeadLimitChange`. A name that is not a
+ * `ProjectName`, or that no project with a page has, is `PROJECT_NOT_FOUND`; a payload that is no
+ * object, or whose numbers are no `LeadLimitBody`, is `LEAD_LIMIT_INVALID`; a limit that is not
+ * `expected` now is `LEAD_LIMIT_CHANGED` with the limit now. A `value` equal to the limit now
+ * writes nothing whatever `expected` says, so a retry that landed already is no conflict.
+ */
+export function createEngineProjectLeadLimitHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EngineProjectLeadLimitCommand> {
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const payload = LeadLimitPayload(data.payload)
+    if (payload instanceof type.errors) throw new EngineError(`LEAD_LIMIT_INVALID`)
+    const { name: given, ...rest } = payload
+    const name = ProjectName(given)
+    if (name instanceof type.errors) throw new EngineError(`PROJECT_NOT_FOUND`)
+    const body = LeadLimitBody(rest)
+    if (body instanceof type.errors) throw new EngineError(`LEAD_LIMIT_INVALID`)
+    const result = await dependencies.setLeadLimit(name, body.value, body.expected, actor)
+    switch (result.outcome) {
+      case `set`:
+      case `unchanged`:
+        return result.change
+      case `not_found`:
+        throw new EngineError(`PROJECT_NOT_FOUND`)
+      case `changed`:
+        throw new EngineError(`LEAD_LIMIT_CHANGED`, result.current)
+    }
+  }
+}
+
+/**
+ * `engine.budget.set`: sets the daily budget with a `BudgetBody` `{ value, expected }` and answers
+ * the `BudgetChange`. A payload that is no `BudgetBody` is `BUDGET_INVALID`; a budget that is not
+ * `expected` now is `BUDGET_CHANGED` with the budget now. A `value` equal to `expected` and to the
+ * budget now writes nothing.
+ */
+export function createEngineBudgetSetHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EngineBudgetSetCommand> {
+  const now = dependencies.now ?? (() => new Date())
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const body = BudgetBody(data.payload)
+    if (body instanceof type.errors) throw new EngineError(`BUDGET_INVALID`)
+    const result = await dependencies.setBudget(body.value, body.expected, actor, now())
+    if (result.outcome === `changed`) throw new EngineError(`BUDGET_CHANGED`, result.current)
+    return result.change
   }
 }

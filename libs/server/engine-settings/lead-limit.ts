@@ -9,9 +9,9 @@
 import type postgres from "postgres"
 import { LEAD_LIMIT_SET_EVENT, type LeadLimitChange } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { readRunningByProject } from "@server/engine-overview/project-list.ts"
+import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { PROJECT_ENTITY, type ProjectActor } from "./add-project.ts"
-import { readRunningByProject } from "./project-list.ts"
-import { readProjectNames } from "./projects.ts"
 
 /** What a set came to: the change (or no change), or why nothing was written. */
 export type SetLeadLimitOutcome =

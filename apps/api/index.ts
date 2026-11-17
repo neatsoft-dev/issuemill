@@ -30,9 +30,7 @@ import { readEngineRun } from "@server/engine-run/read-run.ts"
 import { readRunList } from "@server/engine-overview/runs.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
 import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
-import { addProject, checkProject } from "@server/engine-overview/add-project.ts"
-import { setLeadLimit } from "@server/engine-overview/lead-limit.ts"
-import { setBudget } from "@server/engine-overview/budget.ts"
+import { checkProject } from "@server/engine-overview/check-project.ts"
 import { createMcpRoute } from "./routes/mcp.ts"
 import { engineReader } from "@server/engine-mirror/tools.ts"
 import { liveUserRole } from "@server/auth/admin-users.ts"
@@ -258,9 +256,9 @@ app.route(
     tokens: apiTokens,
   }),
 )
-// The old engine's overview, project and run pages and "Add project", for the SPA, operators only
-// (docs/engine-overview.md, docs/engine-run-page.md). Answers and stops are operations
-// (features/engine/operations.ts).
+// The old engine's overview, project, run and Spend pages and the "Add project" check, for the SPA,
+// operators only (docs/engine-overview.md, docs/engine-run-page.md). The engine's writes are
+// operations (features/engine/operations.ts).
 app.route(
   "/engine",
   createEngineRoute({
@@ -272,11 +270,7 @@ app.route(
     runs: async () => ({ runs: await readRunList(sql) }),
     run: (id, now) => readEngineRun(sql, id, now),
     spend: (now, range) => readEngineSpend(sql, now, range),
-    mutationGuard: mutationGuards.signedIn,
     checkProject: (name) => checkProject(sql, name),
-    addProject: (name, actor) => addProject(sql, name, actor),
-    setLeadLimit: (name, value, expected, actor) => setLeadLimit(sql, name, value, expected, actor),
-    setBudget: (value, expected, actor, now) => setBudget(sql, value, expected, actor, now),
   }),
 )
 // The read-only MCP server over the engine mirror, for an operator's token (docs/mcp.md).

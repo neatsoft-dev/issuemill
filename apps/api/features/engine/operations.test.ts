@@ -5,8 +5,10 @@ import { createIdempotencyMiddleware, MemoryIdempotencyStore } from "@spy4x/serv
 import { SecondFactorStatus } from "@spy4x/server/sign-in"
 import {
   type AnswerInput,
+  ENGINE_CHANGED_MESSAGES,
   ENGINE_ERROR_MESSAGES,
-  type EngineErrorCode,
+  type EngineFixedCode,
+  type ProjectCheck,
   type RunStop,
   type WaitingAnswer,
 } from "@domain/engine"
@@ -25,6 +27,9 @@ import {
 import {
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
+  EngineBudgetSetCommand,
+  EngineProjectAddCommand,
+  EngineProjectLeadLimitCommand,
   EngineRunStopCommand,
 } from "../../cqrs/commands.ts"
 import { createSessionGate } from "../../cqrs/session-gate.ts"
@@ -33,6 +38,9 @@ import { toRequestError } from "../../services/realtime.ts"
 import {
   createEngineAnswerHandler,
   createEngineAnswerUndoHandler,
+  createEngineBudgetSetHandler,
+  createEngineProjectAddHandler,
+  createEngineProjectLeadLimitHandler,
   createEngineRunStopHandler,
 } from "./handlers.ts"
 import { createEngineOperations } from "./operations.ts"
@@ -56,11 +64,20 @@ const STOP_NOW: RunStop = { askedAt: NOW.toISOString(), deadline: null, now: tru
 
 type Audit = { userId: number; requestId: string | null }
 
+/** What the fake registry answers per name; any other name is free to add. */
+const STATES: Record<string, Exclude<ProjectCheck, `free`>> = {
+  seed: `exists`,
+  ghost: `no_checkout`,
+}
+/** Today's spend the fake budget store answers, in micro-dollars. */
+const TODAY_MICROS = 12_500_000
+
 /**
  * The engine operations as the API serves them: `POST /api/call/<name>` over a command bus with
  * the session gate and the idempotency middleware, the real handlers, and stores in memory that
  * behave as Postgres's do: a row answered once is answered already, an answer undone once is
- * undone already, a run asked to stop answers the pending stop again.
+ * undone already, a run asked to stop answers the pending stop again, a name added once exists,
+ * and a lead limit (`seed` at 2) or the budget ($300) set to the value now writes nothing.
  */
 function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signedIn = true) {
   const answers: [AnswerInput, Audit][] = []
@@ -69,6 +86,12 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   const answered = new Set<string>()
   const undone = new Set<string>()
   const pending = new Map<string, RunStop>()
+  const adds: [string, Audit][] = []
+  const sets: [string, number, number, Audit][] = []
+  const budgetSets: [number, number, Audit, Date][] = []
+  const registered = new Set(Object.keys(STATES))
+  const limits = new Map([[`seed`, 2]])
+  let budget = 300
   const bus = new CommandBus()
   bus.use(createSessionGate([]))
   bus.use(createIdempotencyMiddleware({ store: new MemoryIdempotencyStore({}) }))
@@ -105,16 +128,47 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       pending.set(id, stop)
       return Promise.resolve({ outcome: `asked` as const, stop })
     },
+    addProject: (name: string, actor: Audit) => {
+      adds.push([name, actor])
+      if (registered.has(name)) return Promise.resolve(STATES[name] ?? `exists`)
+      registered.add(name)
+      return Promise.resolve(`added` as const)
+    },
+    setLeadLimit: (name: string, value: number, expected: number, actor: Audit) => {
+      sets.push([name, value, expected, actor])
+      const current = limits.get(name)
+      if (current === undefined) return Promise.resolve({ outcome: `not_found` as const })
+      const change = { name, leadLimit: value, previous: current, running: 3 }
+      if (value === current) return Promise.resolve({ outcome: `unchanged` as const, change })
+      if (current !== expected) return Promise.resolve({ outcome: `changed` as const, current })
+      limits.set(name, value)
+      return Promise.resolve({ outcome: `set` as const, change })
+    },
+    setBudget: (value: number, expected: number, actor: Audit, at: Date) => {
+      budgetSets.push([value, expected, actor, at])
+      const current = budget
+      if (current !== expected) return Promise.resolve({ outcome: `changed` as const, current })
+      budget = value
+      const change = { budgetUsd: value, previous: current, todayMicros: TODAY_MICROS }
+      const outcome = value === current ? `unchanged` as const : `set` as const
+      return Promise.resolve({ outcome, change })
+    },
   }
   bus.register(EngineAnswerCommand, createEngineAnswerHandler(dependencies))
   bus.register(EngineAnswerUndoCommand, createEngineAnswerUndoHandler(dependencies))
   bus.register(EngineRunStopCommand, createEngineRunStopHandler(dependencies))
+  bus.register(EngineProjectAddCommand, createEngineProjectAddHandler(dependencies))
+  bus.register(EngineProjectLeadLimitCommand, createEngineProjectLeadLimitHandler(dependencies))
+  bus.register(EngineBudgetSetCommand, createEngineBudgetSetHandler(dependencies))
   const logged: unknown[][] = []
   const route = createCallRoute({
     operations: createEngineOperations({
       answer: (command) => bus.execute(command),
       undoAnswer: (command) => bus.execute(command),
       stopRun: (command) => bus.execute(command),
+      addProject: (command) => bus.execute(command),
+      setLeadLimit: (command) => bus.execute(command),
+      setBudget: (command) => bus.execute(command),
     }),
     mapError: toRequestError,
     log: (...data) => logged.push(data),
@@ -134,7 +188,19 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       headers: { ...headers, "x-realtime-user": String(USER), "idempotency-key": key },
       body,
     })
-  return { app, bus, call, answers, undos, stops, logged, writes: () => [answers, undos, stops] }
+  return {
+    app,
+    bus,
+    call,
+    answers,
+    undos,
+    stops,
+    adds,
+    sets,
+    budgetSets,
+    logged,
+    writes: () => [answers, undos, stops, adds, sets, budgetSets],
+  }
 }
 
 const stored = (kind: `answer` | `done`): WaitingAnswer => ({
@@ -152,23 +218,29 @@ async function refusal(response: Response) {
   return { status: response.status, ...(await apiError(response)) }
 }
 
-const refused = (status: number, code: EngineErrorCode) => ({
+const refused = (status: number, code: EngineFixedCode) => ({
   status,
   reason: code,
   message: ENGINE_ERROR_MESSAGES[code],
 })
 
 describe(`engine operations`, () => {
-  it(`declares the answer, its Undo and the stop as commands`, () => {
+  it(`declares every engine write as a command`, () => {
     const operations = createEngineOperations({
       answer: () => Promise.reject(new Error(`not sent`)),
       undoAnswer: () => Promise.reject(new Error(`not sent`)),
       stopRun: () => Promise.reject(new Error(`not sent`)),
+      addProject: () => Promise.reject(new Error(`not sent`)),
+      setLeadLimit: () => Promise.reject(new Error(`not sent`)),
+      setBudget: () => Promise.reject(new Error(`not sent`)),
     })
     expect(Object.entries(operations).map(([name, { kind }]) => [name, kind])).toEqual([
       [`engine.answer`, `command`],
       [`engine.answer.undo`, `command`],
       [`engine.run.stop`, `command`],
+      [`engine.project.add`, `command`],
+      [`engine.project.lead-limit`, `command`],
+      [`engine.budget.set`, `command`],
     ])
   })
 
@@ -259,6 +331,9 @@ const WRITES = [
   [`engine.answer`, json({ askId: ASK, option: 0 })],
   [`engine.answer.undo`, json({ id: ANSWER_ID })],
   [`engine.run.stop`, json({ id: RUN_ID, now: false })],
+  [`engine.project.add`, json({ name: `financy` })],
+  [`engine.project.lead-limit`, json({ name: `seed`, value: 5, expected: 2 })],
+  [`engine.budget.set`, json({ value: 150, expected: 300 })],
 ] as const
 
 describe(`engine operations need the administrator role`, () => {
@@ -431,5 +506,250 @@ describe(`engine refusals over POST /api/call`, () => {
     expect(response.status).toBe(500)
     expect((await apiError(response)).message).toBe(`internal error`)
     expect(JSON.stringify(logged.map((entry) => entry.map(String)))).toContain(`relation`)
+  })
+})
+
+const limit = (name: unknown, value: unknown, expected: unknown) => json({ name, value, expected })
+const budgetBody = (value: unknown, expected: unknown) => json({ value, expected })
+
+describe(`engine settings operations`, () => {
+  it(`adds a free name and answers its repository, with the call's id on the audit row`, async () => {
+    const { call, adds } = harness()
+    const response = await call(`engine.project.add`, json({ name: `financy` }))
+
+    expect(await response.json()).toEqual({ result: { name: `financy`, repo: `spy4x/financy` } })
+    expect(adds.map(([name, actor]) => [name, actor.userId])).toEqual([[`financy`, USER]])
+    expect(adds[0][1].requestId).toMatch(/^[0-9a-f-]{36}$/)
+  })
+
+  it(`sets a lead limit and answers the new, the previous and the running`, async () => {
+    const { call, sets } = harness()
+    const response = await call(`engine.project.lead-limit`, limit(`seed`, 5, 2))
+
+    expect(await response.json()).toEqual({
+      result: { name: `seed`, leadLimit: 5, previous: 2, running: 3 },
+    })
+    expect(sets.map(([name, value, expected]) => [name, value, expected])).toEqual([
+      [`seed`, 5, 2],
+    ])
+  })
+
+  it(`sets the budget, today's spend read as of now, and answers the change`, async () => {
+    const { call, budgetSets } = harness()
+    const response = await call(`engine.budget.set`, budgetBody(150, 300))
+
+    expect(await response.json()).toEqual({
+      result: { budgetUsd: 150, previous: 300, todayMicros: TODAY_MICROS },
+    })
+    expect(budgetSets.map(([value, expected, , at]) => [value, expected, at])).toEqual([
+      [150, 300, NOW],
+    ])
+  })
+
+  it(`undoes a lead limit or a budget with the same call, the two numbers swapped`, async () => {
+    const { call } = harness()
+    await call(`engine.project.lead-limit`, limit(`seed`, 0, 2))
+    expect(await (await call(`engine.project.lead-limit`, limit(`seed`, 2, 0))).json()).toEqual({
+      result: { name: `seed`, leadLimit: 2, previous: 0, running: 3 },
+    })
+    await call(`engine.budget.set`, budgetBody(0, 300))
+    expect(await (await call(`engine.budget.set`, budgetBody(300, 0))).json()).toEqual({
+      result: { budgetUsd: 300, previous: 0, todayMicros: TODAY_MICROS },
+    })
+  })
+
+  it(`answers a lead limit equal to the limit now as unchanged, whatever expected says`, async () => {
+    const { call } = harness()
+    const response = await call(`engine.project.lead-limit`, limit(`seed`, 2, 7))
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({
+      result: { name: `seed`, leadLimit: 2, previous: 2, running: 3 },
+    })
+  })
+})
+
+describe(`a retried engine settings call`, () => {
+  it(`adds a project once: the same key replays the first answer, a new key is PROJECT_EXISTS`, async () => {
+    const { call, adds } = harness()
+    const body = json({ name: `financy` })
+    const first = await (await call(`engine.project.add`, body, `retry-5`)).json()
+    const again = await (await call(`engine.project.add`, body, `retry-5`)).json()
+
+    expect(again).toEqual(first)
+    expect(adds).toHaveLength(1)
+    expect(await refusal(await call(`engine.project.add`, body))).toMatchObject(
+      refused(409, `PROJECT_EXISTS`),
+    )
+  })
+
+  it(`sets a lead limit once: the same key replays the first change`, async () => {
+    const { call, sets } = harness()
+    const body = limit(`seed`, 5, 2)
+    const first = await (await call(`engine.project.lead-limit`, body, `retry-6`)).json()
+    const again = await (await call(`engine.project.lead-limit`, body, `retry-6`)).json()
+
+    expect(again).toEqual(first)
+    expect(first.result.previous).toBe(2)
+    expect(sets).toHaveLength(1)
+  })
+
+  it(`sets the budget once: the same key replays the first change`, async () => {
+    const { call, budgetSets } = harness()
+    const body = budgetBody(150, 300)
+    const first = await (await call(`engine.budget.set`, body, `retry-7`)).json()
+    const again = await (await call(`engine.budget.set`, body, `retry-7`)).json()
+
+    expect(again).toEqual(first)
+    expect(first.result.previous).toBe(300)
+    expect(budgetSets).toHaveLength(1)
+  })
+})
+
+describe(`engine settings refusals over POST /api/call`, () => {
+  it(`answers 409 PROJECT_EXISTS and 400 PROJECT_NO_CHECKOUT with their own words`, async () => {
+    const { call } = harness()
+    expect(await refusal(await call(`engine.project.add`, json({ name: `seed` })))).toMatchObject(
+      refused(409, `PROJECT_EXISTS`),
+    )
+    expect(await refusal(await call(`engine.project.add`, json({ name: `ghost` })))).toMatchObject(
+      refused(400, `PROJECT_NO_CHECKOUT`),
+    )
+  })
+
+  it(`answers 400 PROJECT_NAME_INVALID for any payload that is not one repository name, adding nothing`, async () => {
+    const { call, adds } = harness()
+    const bodies = [
+      `null`,
+      `"financy"`,
+      `{}`,
+      json({ name: `..` }),
+      json({ name: `spy4x/financy` }),
+      json({ name: `-rf` }),
+      json({ name: `a`.repeat(101) }),
+      json({ name: `financy`, owner: `someone` }),
+    ]
+    for (const body of bodies) {
+      expect(await refusal(await call(`engine.project.add`, body)), body.slice(0, 40))
+        .toMatchObject(refused(400, `PROJECT_NAME_INVALID`))
+    }
+    expect(ENGINE_ERROR_MESSAGES.PROJECT_NAME_INVALID).toBe(
+      `Use the repository name only: letters, digits, dots, dashes and underscores, up to 100 characters.`,
+    )
+    expect(adds).toEqual([])
+  })
+
+  it(`answers 409 LEAD_LIMIT_CHANGED with the limit now in its words and details`, async () => {
+    const { call, sets } = harness()
+    const response = await call(`engine.project.lead-limit`, limit(`seed`, 5, 4))
+
+    expect(await refusal(response)).toMatchObject({
+      status: 409,
+      reason: `LEAD_LIMIT_CHANGED`,
+      message: `The lead limit changed since you opened this page. It's now 2. Nothing was saved.`,
+      details: { code: `LEAD_LIMIT_CHANGED`, current: 2 },
+    })
+    expect(ENGINE_CHANGED_MESSAGES.LEAD_LIMIT_CHANGED(2)).toBe(
+      `The lead limit changed since you opened this page. It's now 2. Nothing was saved.`,
+    )
+    expect(sets).toHaveLength(1)
+  })
+
+  it(`answers 400 LEAD_LIMIT_INVALID for any payload that is no whole number from 0 to 10, setting nothing`, async () => {
+    const { call, sets } = harness()
+    const bodies = [
+      limit(`seed`, -1, 2),
+      limit(`seed`, 11, 2),
+      limit(`seed`, 2.5, 2),
+      limit(`seed`, `3`, 2),
+      limit(`seed`, null, 2),
+      json({ name: `seed`, expected: 2 }),
+      json({ name: `seed`, value: 3 }),
+      limit(`seed`, 3, -1),
+      limit(`seed`, 3, 1.5),
+      limit(`seed`, 3, `2`),
+      json({ name: `seed`, value: 3, expected: 2, project: `other` }),
+      `null`,
+      `"seed"`,
+    ]
+    for (const body of bodies) {
+      expect(await refusal(await call(`engine.project.lead-limit`, body)), body.slice(0, 40))
+        .toMatchObject(refused(400, `LEAD_LIMIT_INVALID`))
+    }
+    expect(ENGINE_ERROR_MESSAGES.LEAD_LIMIT_INVALID).toBe(
+      `Choose a whole number from 0 to 10. Nothing was saved.`,
+    )
+    expect(sets).toEqual([])
+  })
+
+  it(`accepts the lead limit bounds 0 and 10, and an expected limit above 10`, async () => {
+    const { call } = harness()
+    expect((await call(`engine.project.lead-limit`, limit(`seed`, 10, 2))).status).toBe(200)
+    expect((await call(`engine.project.lead-limit`, limit(`seed`, 0, 10))).status).toBe(200)
+    // A page showing a mirrored 12 reaches the store, which answers that it is not 12.
+    expect((await call(`engine.project.lead-limit`, limit(`seed`, 3, 12))).status).toBe(409)
+  })
+
+  it(`answers 404 to a project without a page, and to a name no project may have, with no reason, asking the store only for a valid name`, async () => {
+    const { call, sets } = harness()
+    for (const name of [`ghost`, `a b`, `a`.repeat(101), `../seed`, 42, null, undefined]) {
+      const response = await call(`engine.project.lead-limit`, limit(name, 3, 0))
+      expect(response.status, String(name)).toBe(404)
+      const error = await apiError(response)
+      expect(error, String(name)).toMatchObject({
+        code: `not_found`,
+        message: ENGINE_ERROR_MESSAGES.PROJECT_NOT_FOUND,
+      })
+      expect(error.reason).toBeUndefined()
+    }
+    expect(sets.map(([name]) => name)).toEqual([`ghost`])
+  })
+
+  it(`answers 409 BUDGET_CHANGED with the budget now in its words and details`, async () => {
+    const { call } = harness()
+    const response = await call(`engine.budget.set`, budgetBody(150, 200))
+
+    expect(await refusal(response)).toMatchObject({
+      status: 409,
+      reason: `BUDGET_CHANGED`,
+      message:
+        `The daily budget changed since you opened this page. It's now $300. Nothing was saved.`,
+      details: { code: `BUDGET_CHANGED`, current: 300 },
+    })
+  })
+
+  it(`answers 400 BUDGET_INVALID for any payload that is no whole number of dollars from 0 to 1000, setting nothing`, async () => {
+    const { call, budgetSets } = harness()
+    const bodies = [
+      budgetBody(-1, 300),
+      budgetBody(1001, 300),
+      budgetBody(1.5, 300),
+      budgetBody(`150`, 300),
+      budgetBody(null, 300),
+      json({ expected: 300 }),
+      json({ value: 150 }),
+      budgetBody(150, -1),
+      budgetBody(150, 1.5),
+      budgetBody(150, `300`),
+      json({ value: 150, expected: 300, project: `seed` }),
+      `null`,
+      `"150"`,
+      `[]`,
+    ]
+    for (const body of bodies) {
+      expect(await refusal(await call(`engine.budget.set`, body)), body.slice(0, 40))
+        .toMatchObject(refused(400, `BUDGET_INVALID`))
+    }
+    expect(ENGINE_ERROR_MESSAGES.BUDGET_INVALID).toBe(
+      `Choose a whole number of dollars from 0 to 1000. Nothing was saved.`,
+    )
+    expect(budgetSets).toEqual([])
+  })
+
+  it(`accepts the budget bounds 0 and 1000, and an expected budget above 1000`, async () => {
+    const { call } = harness()
+    expect((await call(`engine.budget.set`, budgetBody(1000, 300))).status).toBe(200)
+    expect((await call(`engine.budget.set`, budgetBody(0, 1000))).status).toBe(200)
+    // An expected budget no page can show reaches the store, which answers that it is not that.
+    expect((await call(`engine.budget.set`, budgetBody(5, 5000))).status).toBe(409)
   })
 })

@@ -1,6 +1,7 @@
 /** Spend's daily budget against fake API answers: the save, its toast with Undo, and refusals. */
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
+import { RealtimeRequestError } from "@spy4x/realtime"
 import type { BudgetChange, EngineSpend } from "@domain/engine"
 import { BUDGET_TEXT } from "@ui/budget-field.tsx"
 import {
@@ -10,7 +11,6 @@ import {
   createBudget,
 } from "./budget-actions.ts"
 import { engineSpendStore } from "./engine-spend.ts"
-import type { Answer } from "./project-actions.ts"
 
 type Put = { value: number; expected: number }
 type Shown = { tone: string; title?: string; body?: string; undo?: () => void; id?: string }
@@ -19,19 +19,16 @@ const landed = (
   put: Put,
   todayMicros = 42_000_000,
   previous = put.expected,
-): Answer<BudgetChange> => ({
-  ok: true,
-  data: { budgetUsd: put.value, previous, todayMicros },
-})
+): BudgetChange => ({ budgetUsd: put.value, previous, todayMicros })
 
-/** A fake API that keeps every PUT and answers each from `answer`; records applied and toasts. */
-function fake(answer: (put: Put) => Promise<Answer<BudgetChange>>, focus?: () => void) {
+/** A fake API that keeps every call and answers each from `answer`; records applied and toasts. */
+function fake(answer: (put: Put) => Promise<BudgetChange>, focus?: () => void) {
   const puts: Put[] = []
   const applied: number[] = []
   const shown: Shown[] = []
   const removed: string[] = []
   const dependencies: BudgetDependencies = {
-    putBudget: (body) => {
+    setBudget: (body) => {
       puts.push(body)
       return answer(body)
     },
@@ -129,14 +126,14 @@ describe(`Spend's daily budget`, () => {
     expect(shown[0].undo).toBeUndefined()
   })
 
-  it(`answers a 409 with the API's words and applies the budget now`, async () => {
+  it(`answers a conflict with the API's words and applies the budget now`, async () => {
     const message = `The daily budget changed since you opened this page. It's now $250.`
     const { applied, shown, budget } = fake(() =>
-      Promise.resolve({
-        ok: false,
-        status: 409,
-        error: { message, reason: `BUDGET_CHANGED`, details: { current: 250 } },
-      })
+      Promise.reject(
+        new RealtimeRequestError(`conflict`, message, { code: `BUDGET_CHANGED`, current: 250 }, {
+          reason: `BUDGET_CHANGED`,
+        }),
+      )
     )
     expect(await budget.change(150, 200)).toBe(message)
     expect(applied).toEqual([250])
@@ -145,7 +142,12 @@ describe(`Spend's daily budget`, () => {
 
   it(`answers any other refusal with the API's words and applies nothing`, async () => {
     const { applied, budget } = fake(() =>
-      Promise.resolve({ ok: false, status: 400, error: { message: `Bad budget.` } })
+      Promise.reject(
+        new RealtimeRequestError(`bad_request`, `Bad budget.`, {
+          code: `BUDGET_INVALID`,
+          current: 9,
+        }),
+      )
     )
     expect(await budget.change(150, 200)).toBe(`Bad budget.`)
     expect(applied).toEqual([])
@@ -154,16 +156,16 @@ describe(`Spend's daily budget`, () => {
   it(`says the change failed when the request throws or the API gives no words`, async () => {
     const thrown = fake(() => Promise.reject(new Error(`network`)))
     expect(await thrown.budget.change(150, 200)).toBe(BUDGET_TEXT.budgetFailed)
-    const silent = fake(() => Promise.resolve({ ok: false, status: 500, error: { message: `` } }))
+    const silent = fake(() => Promise.reject(new RealtimeRequestError(`internal`, ``)))
     expect(await silent.budget.change(150, 200)).toBe(BUDGET_TEXT.budgetFailed)
   })
 
   it(`says a refused Undo in an error toast`, async () => {
     let refuse = false
     const { shown, budget } = fake((put) =>
-      Promise.resolve(
-        refuse ? { ok: false, status: 409, error: { message: `Changed.` } } : landed(put),
-      )
+      refuse
+        ? Promise.reject(new RealtimeRequestError(`conflict`, `Changed.`))
+        : Promise.resolve(landed(put))
     )
     await budget.change(150, 200)
     refuse = true
@@ -173,7 +175,7 @@ describe(`Spend's daily budget`, () => {
   })
 
   it(`raises no toast for a save that lands after the page closed, and removes its toast`, async () => {
-    let answer!: (value: Answer<BudgetChange>) => void
+    let answer!: (value: BudgetChange) => void
     const { applied, shown, removed, budget } = fake(() =>
       new Promise((resolve) => (answer = resolve))
     )

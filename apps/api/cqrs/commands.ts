@@ -11,7 +11,7 @@ import {
 } from "@domain/identity"
 import type { PushSubscribeRequest } from "@spy4x/platform/model"
 import type { SettingsSaveResult } from "@spy4x/platform/universal/settings"
-import type { RunStop, WaitingAnswer } from "@domain/engine"
+import type { BudgetChange, LeadLimitChange, RunStop, WaitingAnswer } from "@domain/engine"
 export interface UserProfileUpdatePayload {
   actor: Actor
   firstName: string
@@ -146,5 +146,30 @@ export interface EngineRunStopResult {
 /** An administrator asks a run of the new engine to stop (docs/engine-runs.md, "From the API"). */
 export class EngineRunStopCommand implements Command<EngineWritePayload, EngineRunStopResult> {
   __resultType?: EngineRunStopResult
+  constructor(public data: EngineWritePayload) {}
+}
+
+/** A project "Add project" registered: its name and its repository, `spy4x/<name>`. */
+export interface EngineProjectAddResult {
+  name: string
+  repo: string
+}
+
+/** An administrator registers a project (docs/engine-projects.md). */
+export class EngineProjectAddCommand
+  implements Command<EngineWritePayload, EngineProjectAddResult> {
+  __resultType?: EngineProjectAddResult
+  constructor(public data: EngineWritePayload) {}
+}
+
+/** An administrator sets a project's lead limit (docs/engine-projects.md, "Set the lead limit"). */
+export class EngineProjectLeadLimitCommand implements Command<EngineWritePayload, LeadLimitChange> {
+  __resultType?: LeadLimitChange
+  constructor(public data: EngineWritePayload) {}
+}
+
+/** An administrator sets the daily budget (docs/engine-budget.md). */
+export class EngineBudgetSetCommand implements Command<EngineWritePayload, BudgetChange> {
+  __resultType?: BudgetChange
   constructor(public data: EngineWritePayload) {}
 }

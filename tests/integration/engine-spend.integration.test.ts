@@ -20,7 +20,6 @@ import {
   API_URL,
   mountRoute,
   sameOriginHeaders,
-  testMutationGuards,
   testSessionGuards,
 } from "../../apps/api/_testing/mutation-requests.ts"
 import { applyMigrations } from "./migrations.ts"
@@ -83,11 +82,7 @@ function api(app: postgres.Sql, role: UserRole | null) {
     runs: notHere,
     projects: notHere,
     spend: (now, range) => readEngineSpend(app, now, range),
-    mutationGuard: testMutationGuards.signedIn,
     checkProject: notHere,
-    addProject: notHere,
-    setLeadLimit: notHere,
-    setBudget: notHere,
   })
   const auth = role === null ? null : buildAuthData({ user: { id: 1, role } })
   const mounted = mountRoute(`/engine`, route, auth)

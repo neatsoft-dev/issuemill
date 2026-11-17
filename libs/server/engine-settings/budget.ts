@@ -2,15 +2,16 @@
  * The daily budget set from the API (docs/engine-budget.md): stored in
  * this instance's own one-row `daily_budget`, never in the mirrored `engine_meta`, which the mirror
  * overwrites, and never in the old engine's file. Pages read the effective budget through
- * {@link readBudget}; the dispatcher and the tick do not.
+ * `readBudget` (`@server/engine-overview/read-budget.ts`); the dispatcher and the tick do not.
  *
  * @module
  */
 import type postgres from "postgres"
-import { BUDGET_SET_EVENT, type BudgetChange, dailyBudget } from "@domain/engine"
+import { BUDGET_SET_EVENT, type BudgetChange } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { readTodayMicros } from "@server/engine-overview/kpis.ts"
+import { readBudget } from "@server/engine-overview/read-budget.ts"
 import type { ProjectActor } from "./add-project.ts"
-import { readTodayMicros } from "./kpis.ts"
 
 /** What a set came to: the change (or no change), or why nothing was written. */
 export type SetBudgetOutcome =
@@ -22,17 +23,6 @@ export const BUDGET_ENTITY = `engine`
 
 /** Any number, so two sets run one after the other. */
 const BUDGET_LOCK = 4_900_204
-
-/**
- * The daily budget every page shows, in whole dollars: the one set here, else the old engine's
- * mirrored `engine_meta.daily_budget_usd` as {@link dailyBudget} reads it.
- */
-export async function readBudget(sql: postgres.Sql): Promise<number> {
-  const [row] = await sql<{ own: number | null; mirrored: string | null }[]>`
-    SELECT (SELECT usd FROM daily_budget) AS own,
-      (SELECT value FROM engine_meta WHERE key = 'daily_budget_usd') AS mirrored`
-  return row.own ?? dailyBudget(row.mirrored)
-}
 
 /**
  * Sets the daily budget to `value` when the budget now is `expected`, in one transaction with its

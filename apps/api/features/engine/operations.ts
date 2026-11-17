@@ -1,9 +1,13 @@
-import type { WaitingAnswer } from "@domain/engine"
+import type { BudgetChange, LeadLimitChange, WaitingAnswer } from "@domain/engine"
 import type { Actor } from "@domain/identity"
 import type { Operations } from "@spy4x/realtime/operations"
 import {
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
+  EngineBudgetSetCommand,
+  EngineProjectAddCommand,
+  type EngineProjectAddResult,
+  EngineProjectLeadLimitCommand,
   EngineRunStopCommand,
   type EngineRunStopResult,
 } from "../../cqrs/commands.ts"
@@ -13,12 +17,17 @@ export interface EngineOperationDependencies {
   answer(command: EngineAnswerCommand): Promise<WaitingAnswer>
   undoAnswer(command: EngineAnswerUndoCommand): Promise<{ id: string }>
   stopRun(command: EngineRunStopCommand): Promise<EngineRunStopResult>
+  addProject(command: EngineProjectAddCommand): Promise<EngineProjectAddResult>
+  setLeadLimit(command: EngineProjectLeadLimitCommand): Promise<LeadLimitChange>
+  setBudget(command: EngineBudgetSetCommand): Promise<BudgetChange>
 }
 
 /**
- * `engine.answer`, `engine.answer.undo` and `engine.run.stop`, the engine's writes from Now and a
- * project's page. Each is a command, so a retry with its idempotency key runs once. The payload is
- * passed on unread: the handler checks the role first, then the payload (`handlers.ts`).
+ * The engine's writes: `engine.answer`, `engine.answer.undo` and `engine.run.stop` from Now and a
+ * project's page, and `engine.project.add`, `engine.project.lead-limit` and `engine.budget.set`
+ * from the Projects, project and Limits pages. Each is a command, so a retry with its idempotency
+ * key runs once. The payload is passed on unread: the handler checks the role first, then the
+ * payload (`handlers.ts`).
  */
 export function createEngineOperations(
   dependencies: EngineOperationDependencies,
@@ -43,6 +52,27 @@ export function createEngineOperations(
       handle: async ({ actor, requestId, payload, idempotencyKey }) =>
         await dependencies.stopRun(
           new EngineRunStopCommand({ actor, payload, requestId, idempotencyKey }),
+        ),
+    },
+    "engine.project.add": {
+      kind: "command",
+      handle: async ({ actor, requestId, payload, idempotencyKey }) =>
+        await dependencies.addProject(
+          new EngineProjectAddCommand({ actor, payload, requestId, idempotencyKey }),
+        ),
+    },
+    "engine.project.lead-limit": {
+      kind: "command",
+      handle: async ({ actor, requestId, payload, idempotencyKey }) =>
+        await dependencies.setLeadLimit(
+          new EngineProjectLeadLimitCommand({ actor, payload, requestId, idempotencyKey }),
+        ),
+    },
+    "engine.budget.set": {
+      kind: "command",
+      handle: async ({ actor, requestId, payload, idempotencyKey }) =>
+        await dependencies.setBudget(
+          new EngineBudgetSetCommand({ actor, payload, requestId, idempotencyKey }),
         ),
     },
   }

@@ -11,26 +11,21 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
 import { createOldEngine, insertRow } from "@server/engine-mirror/testing/old-engine.ts"
-import { setBudget } from "@server/engine-overview/budget.ts"
+import { setBudget } from "@server/engine-settings/budget.ts"
 import { readEngineOverview, readEngineProject } from "@server/engine-overview/read-overview.ts"
 import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
 import { readInputs } from "@server/engine-queue/mirror.ts"
 import { readDigest } from "@server/engine-report/read.ts"
-import { createEngineRoute } from "../../apps/api/routes/engine.ts"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
 import {
-  API_URL,
   crossSiteHeaders,
-  mountRoute,
-  sameOriginHeaders,
   sameOriginWithoutCookieHeaders,
-  testMutationGuards,
-  testSessionGuards,
 } from "../../apps/api/_testing/mutation-requests.ts"
+import { type EngineCallOptions, engineCalls } from "./engine-calls.ts"
 import { applyMigrations } from "./migrations.ts"
 
 /**
- * Setting the daily budget (docs/engine-budget.md) through the API route
+ * Setting the daily budget (docs/engine-budget.md) through `engine.budget.set`
  * on a real Postgres with every migration applied: what a set writes, what each refusal leaves
  * untouched, who may set, that two sets at once serialize, that Now, Spend and the report read the
  * budget set here over the mirrored one, and that the old engine's file, the mirrored
@@ -71,44 +66,27 @@ async function account(sql: postgres.Sql, role: UserRole): Promise<number> {
   return id
 }
 
-/** The API's engine route on `app`, signed in as `who`, or signed out. */
+/**
+ * `engine.budget.set` on `app` (`tests/integration/engine-calls.ts`), signed in as `who` or
+ * signed out. The role is read from `users`; `who.role` only builds a session that waits for its
+ * second factor.
+ */
 function api(
   app: postgres.Sql,
   who: { id: number; role: UserRole; secondFactorPending?: boolean } | null,
 ) {
-  const notHere = () => Promise.reject(new Error(`not called here`))
-  const route = createEngineRoute({
-    auth: testSessionGuards(),
-    limit: async (_c, next) => await next(),
-    now: () => NOW,
-    overview: notHere,
-    project: notHere,
-    run: notHere,
-    runs: notHere,
-    projects: notHere,
-    spend: notHere,
-    mutationGuard: testMutationGuards.signedIn,
-    checkProject: notHere,
-    addProject: notHere,
-    setLeadLimit: notHere,
-    setBudget: (value, expected, actor, now) => setBudget(app, value, expected, actor, now),
-  })
-  const auth = who
-    ? buildAuthData(
-      who.secondFactorPending
-        ? {
-          user: { id: who.id, role: who.role, mfa: UserMFAStatus.CONFIGURED },
-          session: { secondFactor: SecondFactorStatus.Pending },
-        }
-        : { user: { id: who.id, role: who.role } },
-    )
-    : null
-  const mounted = mountRoute(`/engine`, route, auth)
-  return (body: string, headers: Readonly<Record<string, string>> = sameOriginHeaders) =>
-    mounted.request(`${API_URL}/engine/budget`, { method: `PUT`, headers, body })
+  const auth = who?.secondFactorPending
+    ? buildAuthData({
+      user: { id: who.id, role: who.role, mfa: UserMFAStatus.CONFIGURED },
+      session: { secondFactor: SecondFactorStatus.Pending },
+    })
+    : undefined
+  const call = engineCalls(app, who?.id ?? null, () => NOW, auth)
+  return (payload: unknown, options?: EngineCallOptions) =>
+    call(`engine.budget.set`, payload, options)
 }
 
-const body = (value: unknown, expected: unknown) => JSON.stringify({ value, expected })
+const body = (value: unknown, expected: unknown) => ({ value, expected })
 
 /** Everything a set may write, to compare before and after a refusal. */
 async function written(sql: postgres.Sql) {
@@ -205,7 +183,7 @@ Deno.test(`an administrator sets the budget with its audit row, and Now, Spend a
       ).toEqual([{
         event_kind: BUDGET_SET_EVENT,
         actor_user_id: admin,
-        request_id: `req-test-1`,
+        request_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
         entity_type: `engine`,
         details: { old: 200, new: 150 },
         dated: true,
@@ -252,14 +230,17 @@ Deno.test(`setting the budget it has already answers 200 and writes nothing`, as
   })
 })
 
-Deno.test(`a retried set logs once, and Undo with the numbers swapped restores the budget`, async () => {
+Deno.test(`a retried set with the same key acts once and replays its first change, a new key is 409, and Undo with the numbers swapped restores the budget`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
     await mirroredBudget(sql)
     const put = api(app, { id: admin, role: UserRole.ADMIN })
 
-    expect((await put(body(400, 200))).status).toBe(200)
-    // The same request again: the page still sends the 200 it showed, and the budget is 400 now.
+    const first = await put(body(400, 200), { key: `budget-retry` })
+    const again = await put(body(400, 200), { key: `budget-retry` })
+    expect([first.status, again.status]).toEqual([200, 200])
+    expect(await again.json()).toEqual(await first.json())
+    // A new request from the same page: it still sends the 200 it showed, and the budget is 400 now.
     expect((await put(body(400, 200))).status).toBe(409)
     const undo = await put(body(200, 400))
     expect(await undo.json()).toEqual({ budgetUsd: 200, previous: 400, todayMicros: 0 })
@@ -284,7 +265,7 @@ Deno.test(`a stale expected budget answers 409 BUDGET_CHANGED with the budget no
       reason: `BUDGET_CHANGED`,
       message:
         `The daily budget changed since you opened this page. It's now $200. Nothing was saved.`,
-      details: { current: 200 },
+      details: { code: `BUDGET_CHANGED`, current: 200 },
     })
     expect(await written(sql)).toEqual(before)
   })
@@ -303,12 +284,12 @@ Deno.test(`a value that is no whole number of dollars from 0 to 1000 writes noth
         body(1001, 200),
         body(1.5, 200),
         body(`150`, 200),
-        JSON.stringify({ value: 150, expected: 200, extra: 1 }),
+        { value: 150, expected: 200, extra: 1 },
       ]
     ) {
       const response = await put(bad)
-      expect(response.status, bad).toBe(400)
-      expect((await response.json()).error.reason, bad).toBe(`BUDGET_INVALID`)
+      expect(response.status, JSON.stringify(bad)).toBe(400)
+      expect((await response.json()).error.reason, JSON.stringify(bad)).toBe(`BUDGET_INVALID`)
     }
     expect(await written(sql)).toEqual(before)
   })
@@ -323,7 +304,7 @@ Deno.test(`below administrator, without the second factor, cross-site or signed 
     const before = await written(sql)
 
     expect((await api(app, { id: viewer, role: UserRole.VIEWER })(body(150, 200))).status)
-      .toBe(404)
+      .toBe(403)
     expect((await api(app, { id: operator, role: UserRole.OPERATOR })(body(150, 200))).status)
       .toBe(403)
     const pending = api(app, {
@@ -333,10 +314,11 @@ Deno.test(`below administrator, without the second factor, cross-site or signed 
     })
     expect((await pending(body(150, 200))).status).toBe(401)
     const asAdmin = api(app, { id: admin, role: UserRole.ADMIN })
-    expect((await asAdmin(body(150, 200), crossSiteHeaders)).status).toBe(403)
+    expect((await asAdmin(body(150, 200), { headers: crossSiteHeaders })).status).toBe(403)
     const noOrigin = { "content-type": `application/json`, cookie: `sessionIdToken=1:t` }
-    expect((await asAdmin(body(150, 200), noOrigin)).status).toBe(403)
-    expect((await api(app, null)(body(150, 200), sameOriginWithoutCookieHeaders)).status)
+    expect((await asAdmin(body(150, 200), { headers: noOrigin })).status).toBe(403)
+    const signedOut = api(app, null)
+    expect((await signedOut(body(150, 200), { headers: sameOriginWithoutCookieHeaders })).status)
       .toBe(401)
     expect(await written(sql)).toEqual(before)
   })

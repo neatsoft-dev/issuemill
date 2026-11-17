@@ -7,15 +7,17 @@ import { canOpenAdmin } from "@domain/identity"
 import { projectPath, SCREEN_PATHS } from "@ui/progressive.tsx"
 import { ProjectAddScreen } from "@ui/project-add-screen.tsx"
 import { projectAddedMessage, type ProjectAddError } from "@ui/project-add-text.ts"
+import { RealtimeRequestError } from "@spy4x/realtime"
+import { callCommand } from "../modules.ts"
 import { apiFetch } from "../state/api.ts"
+import { ENGINE_PROJECTS_PATH } from "../state/engine-projects.ts"
 import { sessionState } from "../state/session.ts"
 import { toasts } from "../state/toasts.ts"
 
 const network = createOnlineStatus()
 
-/** The add route, and the as-you-type check of one name (`apps/api/routes/engine.ts`). */
-export const PROJECTS_API = `/api/engine/projects`
-const checkPath = (name: string) => `${PROJECTS_API}/${encodeURIComponent(name)}/check`
+/** The as-you-type check of one name (`apps/api/routes/engine.ts`); the add is a command. */
+const checkPath = (name: string) => `${ENGINE_PROJECTS_PATH}/${encodeURIComponent(name)}/check`
 
 /** What the API's refusals of an add mean on the page. */
 const REFUSALS: Record<string, ProjectAddError[`kind`]> = {
@@ -77,16 +79,16 @@ export function ProjectAddView() {
     if (typeof RepositoryName(name) !== `string`) return refuse({ kind: `invalid`, name })
     if (offline) return refuse({ kind: `offline`, name })
     setPending(true)
-    const result = await apiFetch<{ name: string; repo: string }>(PROJECTS_API, {
-      method: `POST`,
-      headers: { "Content-Type": `application/json` },
-      body: JSON.stringify({ name }),
-    }).finally(() => setPending(false))
-    if (result.ok) {
-      toasts.success({ body: projectAddedMessage(name), dataE2E: `project-added` })
-      return navigate(projectPath(name))
+    try {
+      await callCommand(`engine.project.add`, { name })
+    } catch (cause) {
+      const reason = cause instanceof RealtimeRequestError ? cause.reason : undefined
+      return refuse({ kind: REFUSALS[reason ?? ``] ?? `failed`, name })
+    } finally {
+      setPending(false)
     }
-    refuse({ kind: REFUSALS[result.error.reason ?? ``] ?? `failed`, name })
+    toasts.success({ body: projectAddedMessage(name), dataE2E: `project-added` })
+    navigate(projectPath(name))
   }
 
   return (

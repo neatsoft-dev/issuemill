@@ -11,31 +11,19 @@ import type {
   ProjectListRow,
   RunListRow,
 } from "@domain/engine"
-import { UserMFAStatus, UserRole } from "@domain/identity"
-import { SecondFactorStatus } from "@spy4x/server/sign-in"
+import { UserRole } from "@domain/identity"
 import type { APIContext } from "../_types.ts"
 import { buildAuthData } from "../_testing/fake-auth.ts"
-import { MAX_JSON_BODY_BYTES } from "../services/json-body.ts"
 import {
   API_URL,
-  crossSiteHeaders,
   mountRoute,
   sameOriginHeaders,
   sameOriginWithoutCookieHeaders,
-  testMutationGuards,
   testSessionGuards,
 } from "../_testing/mutation-requests.ts"
 import {
-  BUDGET_INVALID,
-  budgetChanged,
   createEngineRoute,
-  ENGINE_ADMIN_ONLY,
   ENGINE_NOT_FOUND,
-  LEAD_LIMIT_INVALID,
-  leadLimitChanged,
-  PROJECT_EXISTS,
-  PROJECT_NAME_INVALID,
-  PROJECT_NO_CHECKOUT,
   PROJECT_NOT_FOUND,
   RUN_NOT_FOUND,
   runId,
@@ -88,44 +76,13 @@ function buildApp(
     await next()
   }
   const checks: string[] = []
-  const adds: [string, { userId: number; requestId: string | null }][] = []
-  const limits = new Map([[`seed`, 2]])
-  const sets: [string, number, number, { userId: number; requestId: string | null }][] = []
-  let budget = 300
-  const budgetSets: [number, number, { userId: number; requestId: string | null }, Date][] = []
   const route = createEngineRoute({
     auth: testSessionGuards(),
     limit,
     now: () => NOW,
-    mutationGuard: testMutationGuards.signedIn,
     checkProject: (name) => {
       checks.push(name)
       return Promise.resolve(STATES[name] ?? `free`)
-    },
-    addProject: (name, actor) => {
-      adds.push([name, actor])
-      const state = STATES[name]
-      return Promise.resolve(state === undefined || state === `free` ? `added` : state)
-    },
-    setLeadLimit: (name, value, expected, actor) => {
-      sets.push([name, value, expected, actor])
-      if (failing) return Promise.reject(new Error(`relation does not exist`))
-      const current = limits.get(name)
-      if (current === undefined) return Promise.resolve({ outcome: `not_found` })
-      const change = { name, leadLimit: value, previous: current, running: 3 }
-      if (value === current) return Promise.resolve({ outcome: `unchanged`, change })
-      if (current !== expected) return Promise.resolve({ outcome: `changed`, current })
-      limits.set(name, value)
-      return Promise.resolve({ outcome: `set`, change })
-    },
-    setBudget: (value, expected, actor, at) => {
-      budgetSets.push([value, expected, actor, at])
-      if (failing) return Promise.reject(new Error(`relation does not exist`))
-      const current = budget
-      if (current !== expected) return Promise.resolve({ outcome: `changed`, current })
-      budget = value
-      const change = { budgetUsd: value, previous: current, todayMicros: 12_500_000 }
-      return Promise.resolve({ outcome: value === current ? `unchanged` : `set`, change })
     },
     overview: (now) => {
       calls.push(now)
@@ -165,26 +122,16 @@ function buildApp(
     projects,
     limited,
     checks,
-    adds,
-    sets,
-    budgetSets,
   }
 }
 
 /** What the fake registry answers per name; any other name is `free`. */
 const STATES: Record<string, ProjectCheck> = { seed: `exists`, ghost: `no_checkout` }
 
-const postProject = (
-  app: ReturnType<typeof buildApp>[`app`],
-  body: string,
-  headers: Readonly<Record<string, string>> = sameOriginHeaders,
-) => app.request(`${API_URL}/engine/projects`, { method: `POST`, headers, body })
-
 const checkName = (app: ReturnType<typeof buildApp>[`app`], name: string) =>
   app.request(`${API_URL}/engine/projects/${name}/check`, { headers: sameOriginHeaders })
 
 const operator = buildAuthData({ user: { id: 7, role: UserRole.OPERATOR } })
-const admin = buildAuthData({ user: { id: 7, role: UserRole.ADMIN } })
 const getProject = (app: ReturnType<typeof buildApp>[`app`], name: string) =>
   app.request(`${API_URL}/engine/projects/${name}`, { headers: sameOriginHeaders })
 
@@ -444,92 +391,7 @@ describe(`project list route`, () => {
   })
 })
 
-describe(`add project routes`, () => {
-  it(`adds a free name for an administrator and answers 201 with its repository`, async () => {
-    const { app, adds, limited } = buildApp(admin)
-    const response = await postProject(app, JSON.stringify({ name: `financy` }))
-
-    expect(response.status).toBe(201)
-    expect(await response.json()).toEqual({ name: `financy`, repo: `spy4x/financy` })
-    expect(adds).toEqual([[`financy`, { userId: 7, requestId: `req-test-1` }]])
-    expect(limited).toEqual([`/api/engine/projects`])
-  })
-
-  it(`answers 409 PROJECT_EXISTS for a registered name`, async () => {
-    const { app } = buildApp(admin)
-    const response = await postProject(app, JSON.stringify({ name: `seed` }))
-
-    expect(response.status).toBe(409)
-    expect(await apiError(response)).toMatchObject({
-      reason: `PROJECT_EXISTS`,
-      message: PROJECT_EXISTS,
-    })
-  })
-
-  it(`answers 400 PROJECT_NO_CHECKOUT for a name with no checkout`, async () => {
-    const { app } = buildApp(admin)
-    const response = await postProject(app, JSON.stringify({ name: `ghost` }))
-
-    expect(response.status).toBe(400)
-    expect(await apiError(response)).toMatchObject({
-      reason: `PROJECT_NO_CHECKOUT`,
-      message: PROJECT_NO_CHECKOUT,
-    })
-  })
-
-  it(`answers 400 PROJECT_NAME_INVALID for any body that is not one repository name, adding nothing`, async () => {
-    const { app, adds } = buildApp(admin)
-    const bodies = [
-      `not json`,
-      `null`,
-      `{}`,
-      JSON.stringify({ name: `..` }),
-      JSON.stringify({ name: `spy4x/financy` }),
-      JSON.stringify({ name: `-rf` }),
-      JSON.stringify({ name: `a`.repeat(101) }),
-      JSON.stringify({ name: `financy`, owner: `someone` }),
-      // A valid name padded with whitespace past the API's 64 KiB cap on a JSON body.
-      `${` `.repeat(MAX_JSON_BODY_BYTES)}${JSON.stringify({ name: `financy` })}`,
-    ]
-    for (const body of bodies) {
-      const response = await postProject(app, body)
-      expect(response.status).toBe(400)
-      expect(await apiError(response)).toMatchObject({
-        reason: `PROJECT_NAME_INVALID`,
-        message: PROJECT_NAME_INVALID,
-      })
-    }
-    expect(adds).toEqual([])
-  })
-
-  it(`answers 404 to a viewer, adding nothing`, async () => {
-    const { app, adds } = buildApp(buildAuthData({ user: { id: 7, role: UserRole.VIEWER } }))
-    const response = await postProject(app, JSON.stringify({ name: `financy` }))
-    expect(response.status).toBe(404)
-    expect((await apiError(response)).message).toBe(ENGINE_NOT_FOUND)
-    expect(adds).toEqual([])
-  })
-
-  it(`refuses a cross-site post or one without a session, adding nothing`, async () => {
-    const crossSite = buildApp(admin)
-    const refused = await postProject(
-      crossSite.app,
-      JSON.stringify({ name: `financy` }),
-      crossSiteHeaders,
-    )
-    expect(refused.status).toBe(403)
-    expect(crossSite.adds).toEqual([])
-
-    const signedOut = buildApp(null)
-    const anonymous = await postProject(
-      signedOut.app,
-      JSON.stringify({ name: `financy` }),
-      sameOriginWithoutCookieHeaders,
-    )
-    expect(anonymous.status).toBe(401)
-    expect(signedOut.adds).toEqual([])
-  })
-
+describe(`add project check`, () => {
   it(`answers each name's state to the check as you type`, async () => {
     const { app, checks } = buildApp(operator)
     for (
@@ -647,336 +509,29 @@ describe(`spend route`, () => {
   })
 })
 
-const putLeadLimit = (
-  app: ReturnType<typeof buildApp>[`app`],
-  name: string,
-  body: string,
-  headers: Readonly<Record<string, string>> = sameOriginHeaders,
-) => app.request(`${API_URL}/engine/projects/${name}/lead-limit`, { method: `PUT`, headers, body })
-
-const limitBody = (value: unknown, expected: unknown) => JSON.stringify({ value, expected })
-
-describe(`lead limit route`, () => {
-  it(`sets the limit for an administrator and answers the new, the previous and the running`, async () => {
-    const { app, sets, limited } = buildApp(admin)
-    const response = await putLeadLimit(app, `seed`, limitBody(5, 2))
-
-    expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ name: `seed`, leadLimit: 5, previous: 2, running: 3 })
-    expect(sets).toEqual([[`seed`, 5, 2, { userId: 7, requestId: `req-test-1` }]])
-    expect(limited).toEqual([`/api/engine/projects/seed/lead-limit`])
-  })
-
-  it(`undoes a set with the same call, the two numbers swapped`, async () => {
-    const { app } = buildApp(admin)
-    expect((await putLeadLimit(app, `seed`, limitBody(0, 2))).status).toBe(200)
-    const undo = await putLeadLimit(app, `seed`, limitBody(2, 0))
-    expect(await undo.json()).toEqual({ name: `seed`, leadLimit: 2, previous: 0, running: 3 })
-  })
-
-  it(`answers 200 with the limit unchanged when the value is the limit now`, async () => {
-    const { app } = buildApp(admin)
-    const response = await putLeadLimit(app, `seed`, limitBody(2, 2))
-    expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ name: `seed`, leadLimit: 2, previous: 2, running: 3 })
-  })
-
-  it(`answers 409 LEAD_LIMIT_CHANGED with the limit now when the page showed another`, async () => {
-    const { app } = buildApp(admin)
-    const response = await putLeadLimit(app, `seed`, limitBody(5, 4))
-
-    expect(response.status).toBe(409)
-    expect(await apiError(response)).toMatchObject({
-      reason: `LEAD_LIMIT_CHANGED`,
-      message: leadLimitChanged(2),
-      details: { current: 2 },
-    })
-    expect(leadLimitChanged(2)).toBe(
-      `The lead limit changed since you opened this page. It's now 2. Nothing was saved.`,
-    )
-  })
-
-  it(`answers 400 LEAD_LIMIT_INVALID for any body that is no whole number from 0 to 10, setting nothing`, async () => {
-    const { app, sets } = buildApp(admin)
-    const bodies = [
-      limitBody(-1, 2),
-      limitBody(11, 2),
-      limitBody(2.5, 2),
-      limitBody(`3`, 2),
-      limitBody(null, 2),
-      JSON.stringify({ expected: 2 }),
-      JSON.stringify({ value: 3 }),
-      limitBody(3, -1),
-      limitBody(3, 1.5),
-      limitBody(3, `2`),
-      JSON.stringify({ value: 3, expected: 2, project: `other` }),
-      `not json`,
-      `null`,
-      `[]`,
-      // A valid body padded with whitespace past the API's 64 KiB cap on a JSON body.
-      `${` `.repeat(MAX_JSON_BODY_BYTES)}${limitBody(3, 2)}`,
-    ]
-    for (const body of bodies) {
-      const response = await putLeadLimit(app, `seed`, body)
-      expect(response.status, body.slice(0, 40)).toBe(400)
-      expect(await apiError(response)).toMatchObject({
-        reason: `LEAD_LIMIT_INVALID`,
-        message: LEAD_LIMIT_INVALID,
-      })
-    }
-    expect(LEAD_LIMIT_INVALID).toBe(`Choose a whole number from 0 to 10. Nothing was saved.`)
-    expect(sets).toEqual([])
-  })
-
-  it(`accepts the bounds 0 and 10, and an expected limit above 10`, async () => {
-    const { app } = buildApp(admin)
-    expect((await putLeadLimit(app, `seed`, limitBody(10, 2))).status).toBe(200)
-    expect((await putLeadLimit(app, `seed`, limitBody(0, 10))).status).toBe(200)
-    // A page showing a mirrored 12 reaches the store, which answers that it is not 12.
-    expect((await putLeadLimit(app, `seed`, limitBody(3, 12))).status).toBe(409)
-  })
-
-  it(`answers 404 to a project without a page, and to a name no project may have, setting nothing for the latter`, async () => {
-    const { app, sets } = buildApp(admin)
-    const unknown = await putLeadLimit(app, `ghost`, limitBody(3, 0))
-    expect(unknown.status).toBe(404)
-    expect((await apiError(unknown)).message).toBe(PROJECT_NOT_FOUND)
-    for (const name of [`a%20b`, `${`a`.repeat(101)}`, `%2e%2e%2fseed`]) {
-      const response = await putLeadLimit(app, name, limitBody(3, 0))
-      expect(response.status, name).toBe(404)
-      expect((await apiError(response)).message, name).toBe(PROJECT_NOT_FOUND)
-    }
-    expect(sets.map(([name]) => name)).toEqual([`ghost`])
-  })
-
-  it(`answers 404 to a viewer's set, setting nothing`, async () => {
-    const { app, sets } = buildApp(buildAuthData({ user: { id: 7, role: UserRole.VIEWER } }))
-    const response = await putLeadLimit(app, `seed`, limitBody(5, 2))
-    expect(response.status).toBe(404)
-    expect((await apiError(response)).message).toBe(ENGINE_NOT_FOUND)
-    expect(sets).toEqual([])
-  })
-
-  it(`refuses a cross-site or signed-out set, setting nothing`, async () => {
-    const crossSite = buildApp(admin)
-    expect((await putLeadLimit(crossSite.app, `seed`, limitBody(5, 2), crossSiteHeaders)).status)
-      .toBe(403)
-    expect(crossSite.sets).toEqual([])
-    const signedOut = buildApp(null)
-    expect(
-      (await putLeadLimit(signedOut.app, `seed`, limitBody(5, 2), sameOriginWithoutCookieHeaders))
-        .status,
-    ).toBe(401)
-    expect(signedOut.sets).toEqual([])
-  })
-
-  it(`answers 500 when the store fails`, async () => {
-    const { app } = buildApp(admin, true)
-    expect((await putLeadLimit(app, `seed`, limitBody(5, 2))).status).toBe(500)
-  })
-})
-
-const putBudget = (
-  app: ReturnType<typeof buildApp>[`app`],
-  body: string,
-  headers: Readonly<Record<string, string>> = sameOriginHeaders,
-) => app.request(`${API_URL}/engine/budget`, { method: `PUT`, headers, body })
-
-describe(`budget route`, () => {
-  it(`sets the budget for an administrator and answers the new, the previous and today's spend`, async () => {
-    const { app, budgetSets, limited } = buildApp(admin)
-    const response = await putBudget(app, limitBody(150, 300))
-
-    expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({
-      budgetUsd: 150,
-      previous: 300,
-      todayMicros: 12_500_000,
-    })
-    expect(budgetSets).toEqual([[150, 300, { userId: 7, requestId: `req-test-1` }, NOW]])
-    expect(limited).toEqual([`/api/engine/budget`])
-  })
-
-  it(`undoes a set with the same call, the two numbers swapped`, async () => {
-    const { app } = buildApp(admin)
-    expect((await putBudget(app, limitBody(0, 300))).status).toBe(200)
-    const undo = await putBudget(app, limitBody(300, 0))
-    expect(await undo.json()).toEqual({ budgetUsd: 300, previous: 0, todayMicros: 12_500_000 })
-  })
-
-  it(`answers 200 with the budget unchanged when the value is the budget now`, async () => {
-    const { app } = buildApp(admin)
-    const response = await putBudget(app, limitBody(300, 300))
-    expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({
-      budgetUsd: 300,
-      previous: 300,
-      todayMicros: 12_500_000,
-    })
-  })
-
-  it(`answers 409 BUDGET_CHANGED with the budget now when the page showed another`, async () => {
-    const { app } = buildApp(admin)
-    const response = await putBudget(app, limitBody(150, 200))
-
-    expect(response.status).toBe(409)
-    expect(await apiError(response)).toMatchObject({
-      reason: `BUDGET_CHANGED`,
-      message: budgetChanged(300),
-      details: { current: 300 },
-    })
-    expect(budgetChanged(300)).toBe(
-      `The daily budget changed since you opened this page. It's now $300. Nothing was saved.`,
-    )
-  })
-
-  it(`answers 400 BUDGET_INVALID for any body that is no whole number of dollars from 0 to 1000, setting nothing`, async () => {
-    const { app, budgetSets } = buildApp(admin)
-    const bodies = [
-      limitBody(-1, 300),
-      limitBody(1001, 300),
-      limitBody(1.5, 300),
-      limitBody(`150`, 300),
-      limitBody(null, 300),
-      JSON.stringify({ expected: 300 }),
-      JSON.stringify({ value: 150 }),
-      limitBody(150, -1),
-      limitBody(150, 1.5),
-      limitBody(150, `300`),
-      JSON.stringify({ value: 150, expected: 300, project: `seed` }),
-      `not json`,
-      `null`,
-      `[]`,
-      // A valid body padded with whitespace past the API's 64 KiB cap on a JSON body.
-      `${` `.repeat(MAX_JSON_BODY_BYTES)}${limitBody(150, 300)}`,
-    ]
-    for (const body of bodies) {
-      const response = await putBudget(app, body)
-      expect(response.status, body.slice(0, 40)).toBe(400)
-      expect(await apiError(response)).toMatchObject({
-        reason: `BUDGET_INVALID`,
-        message: BUDGET_INVALID,
-      })
-    }
-    expect(BUDGET_INVALID).toBe(
-      `Choose a whole number of dollars from 0 to 1000. Nothing was saved.`,
-    )
-    expect(budgetSets).toEqual([])
-  })
-
-  it(`accepts the bounds 0 and 1000, and an expected budget above 1000`, async () => {
-    const { app } = buildApp(admin)
-    expect((await putBudget(app, limitBody(1000, 300))).status).toBe(200)
-    expect((await putBudget(app, limitBody(0, 1000))).status).toBe(200)
-    // An expected budget no page can show reaches the store, which answers that it is not that.
-    expect((await putBudget(app, limitBody(5, 5000))).status).toBe(409)
-  })
-
-  it(`answers 404 to a viewer's set, setting nothing`, async () => {
-    const { app, budgetSets } = buildApp(buildAuthData({ user: { id: 7, role: UserRole.VIEWER } }))
-    const response = await putBudget(app, limitBody(150, 300))
-    expect(response.status).toBe(404)
-    expect((await apiError(response)).message).toBe(ENGINE_NOT_FOUND)
-    expect(budgetSets).toEqual([])
-  })
-
-  it(`refuses a cross-site or signed-out set, setting nothing`, async () => {
-    const crossSite = buildApp(admin)
-    expect((await putBudget(crossSite.app, limitBody(150, 300), crossSiteHeaders)).status)
-      .toBe(403)
-    expect(crossSite.budgetSets).toEqual([])
-    const signedOut = buildApp(null)
-    expect(
-      (await putBudget(signedOut.app, limitBody(150, 300), sameOriginWithoutCookieHeaders)).status,
-    ).toBe(401)
-    expect(signedOut.budgetSets).toEqual([])
-  })
-
-  it(`refuses an administrator who has not entered the second factor yet, setting nothing`, async () => {
-    const { app, budgetSets } = buildApp(buildAuthData({
-      user: { id: 7, role: UserRole.ADMIN, mfa: UserMFAStatus.CONFIGURED },
-      session: { secondFactor: SecondFactorStatus.Pending },
-    }))
-    expect((await putBudget(app, limitBody(150, 300))).status).toBe(401)
-    expect(budgetSets).toEqual([])
-  })
-
-  it(`answers 500 when the store fails`, async () => {
-    const { app } = buildApp(admin, true)
-    expect((await putBudget(app, limitBody(150, 300))).status).toBe(500)
-  })
-})
-
-/** Each engine write, with a body that succeeds for an administrator, and the status it answers. */
-const WRITES: {
-  name: string
-  send: (app: ReturnType<typeof buildApp>[`app`], body?: string) => Response | Promise<Response>
-  status: number
-}[] = [
-  {
-    name: `POST /projects`,
-    send: (app, body) => postProject(app, body ?? JSON.stringify({ name: `financy` })),
-    status: 201,
-  },
-  {
-    name: `PUT /projects/:name/lead-limit`,
-    send: (app, body) => putLeadLimit(app, `seed`, body ?? limitBody(5, 2)),
-    status: 200,
-  },
-  {
-    name: `PUT /budget`,
-    send: (app, body) => putBudget(app, body ?? limitBody(150, 300)),
-    status: 200,
-  },
-]
-
-/** Every dependency call the fake app recorded, reads and writes alike. */
-const recorded = (built: ReturnType<typeof buildApp>) =>
-  [
-    built.calls,
-    built.projects,
-    built.checks,
-    built.adds,
-    built.sets,
-    built.budgetSets,
-  ].flat()
-
-describe(`engine writes need the administrator role`, () => {
+describe(`engine reads`, () => {
   const supervisor = buildAuthData({ user: { id: 7, role: UserRole.SUPERVISOR } })
 
-  for (const write of WRITES) {
-    it(`answers 403 ENGINE_ADMIN_ONLY to an operator's ${write.name}, calling nothing`, async () => {
-      const built = buildApp(operator)
-      const response = await write.send(built.app)
-      expect(response.status).toBe(403)
-      expect(await apiError(response)).toMatchObject({
-        reason: `ENGINE_ADMIN_ONLY`,
-        message: ENGINE_ADMIN_ONLY,
+  it(`serves no write: the old write paths are operations now and answer 404`, async () => {
+    const admin = buildAuthData({ user: { id: 7, role: UserRole.ADMIN } })
+    const writes = [
+      [`POST`, `/engine/projects`, { name: `financy` }],
+      [`PUT`, `/engine/projects/seed/lead-limit`, { value: 5, expected: 2 }],
+      [`PUT`, `/engine/budget`, { value: 150, expected: 300 }],
+    ] as const
+    for (const [method, path, body] of writes) {
+      const built = buildApp(admin)
+      const response = await built.app.request(`${API_URL}${path}`, {
+        method,
+        headers: sameOriginHeaders,
+        body: JSON.stringify(body),
       })
-      expect(recorded(built)).toEqual([])
-    })
-  }
-
-  it(`refuses an operator before reading the body: a bad body is 403 too`, async () => {
-    for (const write of WRITES) {
-      const built = buildApp(operator)
-      expect((await write.send(built.app, `not json`)).status, write.name).toBe(403)
-      expect(recorded(built), write.name).toEqual([])
+      expect(response.status, path).toBe(404)
+      expect([built.calls, built.projects, built.checks].flat(), path).toEqual([])
     }
   })
 
-  it(`refuses a supervisor every write and lets an administrator make each`, async () => {
-    for (const write of WRITES) {
-      const refused = buildApp(supervisor)
-      expect((await write.send(refused.app)).status, write.name).toBe(403)
-      expect(recorded(refused), write.name).toEqual([])
-
-      const allowed = buildApp(admin)
-      expect((await write.send(allowed.app)).status, write.name).toBe(write.status)
-    }
-  })
-
-  it(`still lets an operator and a supervisor read every page and the name check`, async () => {
+  it(`lets an operator and a supervisor read every page and the name check`, async () => {
     for (const reader of [operator, supervisor]) {
       const { app } = buildApp(reader)
       expect((await get(app)).status).toBe(200)

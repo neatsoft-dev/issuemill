@@ -4,7 +4,10 @@
  */
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
+import { installLocalStorage } from "@spy4x/platform/browser/testing"
+import type { RealtimeRequestError } from "@spy4x/realtime"
 import type { EngineOverview, LeadLimitChange, ProjectListRow } from "@domain/engine"
+import { configureModules, startModules, stopChanges } from "../modules.ts"
 import { engineOverviewStore, needsYouStore } from "./engine-overview.ts"
 import { engineProjectsStore } from "./engine-projects.ts"
 import {
@@ -14,21 +17,62 @@ import {
   limitsLeadLimitHttp,
   type LimitsToast,
 } from "./limits-actions.ts"
-import type { Answer, ProjectActionsDependencies } from "./project-actions.ts"
+import type { ProjectActionsDependencies } from "./project-actions.ts"
 
 type Put = { value: number; expected: number }
 
-const limitLanded = (project: string, put: Put, running = 0): Answer<LeadLimitChange> => ({
-  ok: true,
-  data: { name: project, leadLimit: put.value, previous: put.expected, running },
+const limitLanded = (project: string, put: Put, running = 0): LeadLimitChange => ({
+  name: project,
+  leadLimit: put.value,
+  previous: put.expected,
+  running,
 })
+
+const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+
+/** A request the page sent: its path, its JSON body and its idempotency key. */
+type Sent = { path: string; body: unknown; key: string | null }
+
+/**
+ * Runs `calls` in a signed-in page with no socket, its requests answered by `answer`, and gives
+ * back what was sent. The page, the session and `fetch` are put back afterwards.
+ */
+async function overHttp(answer: (path: string) => Response, calls: () => Promise<void>) {
+  const globals = globalThis as { document?: unknown }
+  const realFetch = globalThis.fetch
+  const storage = installLocalStorage()
+  const sent: Sent[] = []
+  globals.document = {
+    visibilityState: `visible`,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }
+  globalThis.fetch = (input, init) => {
+    const path = String(input instanceof Request ? input.url : input)
+    const key = new Headers(init?.headers).get(`Idempotency-Key`)
+    sent.push({ path, body: JSON.parse(String(init?.body)), key })
+    return Promise.resolve(answer(path))
+  }
+  try {
+    configureModules({ realtime: false, offline: false })
+    startModules(7, { pull: () => {}, check: () => Promise.resolve() })
+    await calls()
+  } finally {
+    stopChanges()
+    configureModules({})
+    globalThis.fetch = realFetch
+    delete globals.document
+    storage.restore()
+  }
+  return sent
+}
 
 /** A page over a fake API that answers `limit`, recording what it sent and did. */
 function fakePage(
   {
     limit = (project: string, put: Put) => Promise.resolve(limitLanded(project, put)),
   }: {
-    limit?: (project: string, put: Put) => Promise<Answer<LeadLimitChange>>
+    limit?: (project: string, put: Put) => Promise<LeadLimitChange>
   } = {},
 ) {
   const seen = {
@@ -37,7 +81,7 @@ function fakePage(
     focused: [] as string[],
   }
   const leadLimit: ProjectActionsDependencies = {
-    putLeadLimit: (project, body) => {
+    setLeadLimit: (project, body) => {
       seen.limitPuts.push([project, body])
       return limit(project, body)
     },
@@ -82,11 +126,7 @@ describe(`A Limits page's lead limits`, () => {
     await page.changeLeadLimit(`financy`, 0, 3)
     expect(seen.toasts[0].title).toBe(`financy: lead limit set to Off.`)
     const already = fakePage({
-      limit: (project) =>
-        Promise.resolve({
-          ok: true,
-          data: { name: project, leadLimit: 0, previous: 0, running: 0 },
-        }),
+      limit: (project) => Promise.resolve({ name: project, leadLimit: 0, previous: 0, running: 0 }),
     })
     await already.page.changeLeadLimit(`financy`, 0, 3)
     expect(already.seen.toasts[0].title).toBe(`financy: lead limit is Off.`)
@@ -104,11 +144,7 @@ describe(`A Limits page's lead limits`, () => {
 
   it(`offer no Undo for a limit set elsewhere already`, async () => {
     const { seen, page } = fakePage({
-      limit: (project) =>
-        Promise.resolve({
-          ok: true,
-          data: { name: project, leadLimit: 4, previous: 4, running: 0 },
-        }),
+      limit: (project) => Promise.resolve({ name: project, leadLimit: 4, previous: 4, running: 0 }),
     })
     await page.changeLeadLimit(`financy`, 4, 3)
     expect(seen.toasts).toEqual([{
@@ -120,7 +156,7 @@ describe(`A Limits page's lead limits`, () => {
   })
 
   it(`keep one saver per project for the page's life, and report nothing once it closed`, async () => {
-    let answer!: (value: Answer<LeadLimitChange>) => void
+    let answer!: (value: LeadLimitChange) => void
     const { seen, page } = fakePage({ limit: () => new Promise((resolve) => answer = resolve) })
     expect(page.leadLimit(`financy`)).toBe(page.leadLimit(`financy`))
     expect(page.leadLimit(`financy`)).not.toBe(page.leadLimit(`seed`))
@@ -133,50 +169,45 @@ describe(`A Limits page's lead limits`, () => {
 })
 
 describe(`The Limits page's writes`, () => {
-  it(`go only to this instance's same-origin /api/engine paths`, async () => {
-    const realFetch = globalThis.fetch
-    const sent: [string, string | undefined][] = []
-    globalThis.fetch = (input, init) => {
-      sent.push([String(input instanceof Request ? input.url : input), init?.method])
-      return Promise.resolve(Response.json({}, { status: 200 }))
-    }
-    try {
-      await limitsBudgetHttp.putBudget({ value: 150, expected: 300 })
-      await limitsLeadLimitHttp.putLeadLimit(`financy`, { value: 4, expected: 3 })
-    } finally {
-      globalThis.fetch = realFetch
-    }
-    expect(sent).toEqual([
-      [`/api/engine/budget`, `PUT`],
-      [`/api/engine/projects/financy/lead-limit`, `PUT`],
+  it(`go only to this instance's same-origin operations, each with its own key`, async () => {
+    const sent = await overHttp(() => Response.json({ result: {} }), async () => {
+      await limitsBudgetHttp.setBudget({ value: 150, expected: 300 })
+      await limitsLeadLimitHttp.setLeadLimit(`financy`, { value: 4, expected: 3 })
+    })
+    expect(sent.map(({ path, body }) => [path, body])).toEqual([
+      [`/api/call/engine.budget.set`, { value: 150, expected: 300 }],
+      [`/api/call/engine.project.lead-limit`, { name: `financy`, value: 4, expected: 3 }],
     ])
+    for (const { key } of sent) expect(key).toMatch(UUID_V7)
+    expect(sent[0].key).not.toBe(sent[1].key)
   })
 
-  it(`take the number a 409 names from its answer, without a second request`, async () => {
-    const realFetch = globalThis.fetch
-    const conflict = (current: number) =>
+  it(`take the number a conflict names from its answer, without a second request`, async () => {
+    const conflict = (path: string) =>
       Response.json({
-        error: { code: `conflict`, message: `Changed.`, reason: `CHANGED`, details: { current } },
+        error: {
+          code: `conflict`,
+          message: `Changed.`,
+          reason: `CHANGED`,
+          details: { code: `CHANGED`, current: path.includes(`budget`) ? 250 : 2 },
+        },
       }, { status: 409 })
-    const sent: string[] = []
-    globalThis.fetch = (input, init) => {
-      const path = new URL(String(input instanceof Request ? input.url : input), `http://x`)
-        .pathname
-      sent.push(`${init?.method ?? `GET`} ${path}`)
-      return Promise.resolve(conflict(path.includes(`budget`) ? 250 : 2))
-    }
-    try {
-      const limit = await limitsLeadLimitHttp.putLeadLimit(`financy`, { value: 1, expected: 0 })
-      expect(limit.ok ? null : limit.error.details).toEqual({ current: 2 })
-      const budget = await limitsBudgetHttp.putBudget({ value: 100, expected: 300 })
-      expect(budget.ok ? null : budget.error.details).toEqual({ current: 250 })
-      expect(sent).toEqual([
-        `PUT /api/engine/projects/financy/lead-limit`,
-        `PUT /api/engine/budget`,
-      ])
-    } finally {
-      globalThis.fetch = realFetch
-    }
+    const details: unknown[] = []
+    const sent = await overHttp(conflict, async () => {
+      for (
+        const write of [
+          () => limitsLeadLimitHttp.setLeadLimit(`financy`, { value: 1, expected: 0 }),
+          () => limitsBudgetHttp.setBudget({ value: 100, expected: 300 }),
+        ]
+      ) {
+        await write().catch((cause: RealtimeRequestError) => details.push(cause.details))
+      }
+    })
+    expect(details).toEqual([{ code: `CHANGED`, current: 2 }, { code: `CHANGED`, current: 250 }])
+    expect(sent.map(({ path }) => path)).toEqual([
+      `/api/call/engine.project.lead-limit`,
+      `/api/call/engine.budget.set`,
+    ])
   })
 
   it(`show a landed lead limit in its own row of the projects read only`, () => {

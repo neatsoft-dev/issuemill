@@ -40,6 +40,9 @@ import { useCommandMiddleware } from "@api/cqrs/command-middleware.ts"
 import {
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
+  EngineBudgetSetCommand,
+  EngineProjectAddCommand,
+  EngineProjectLeadLimitCommand,
   EngineRunStopCommand,
   OnboardingMarkCommand,
   PreferencesDeviceCommand,
@@ -104,6 +107,9 @@ import { onboardingMarkHandler } from "@api/cqrs/command-handlers/onboarding-mar
 import { engineAnswerHandler } from "@api/cqrs/command-handlers/engine-answer.ts"
 import { engineAnswerUndoHandler } from "@api/cqrs/command-handlers/engine-answer-undo.ts"
 import { engineRunStopHandler } from "@api/cqrs/command-handlers/engine-run-stop.ts"
+import { engineProjectAddHandler } from "@api/cqrs/command-handlers/engine-project-add.ts"
+import { engineProjectLeadLimitHandler } from "@api/cqrs/command-handlers/engine-project-lead-limit.ts"
+import { engineBudgetSetHandler } from "@api/cqrs/command-handlers/engine-budget-set.ts"
 import { preferencesGetHandler } from "@api/cqrs/query-handlers/preferences-get.ts"
 import { preferencesSaveHandler } from "@api/cqrs/command-handlers/preferences-save.ts"
 import { preferencesDeviceHandler } from "@api/cqrs/command-handlers/preferences-device.ts"
@@ -266,6 +272,9 @@ commandBus.register(OnboardingMarkCommand, onboardingMarkHandler)
 commandBus.register(EngineAnswerCommand, engineAnswerHandler)
 commandBus.register(EngineAnswerUndoCommand, engineAnswerUndoHandler)
 commandBus.register(EngineRunStopCommand, engineRunStopHandler)
+commandBus.register(EngineProjectAddCommand, engineProjectAddHandler)
+commandBus.register(EngineProjectLeadLimitCommand, engineProjectLeadLimitHandler)
+commandBus.register(EngineBudgetSetCommand, engineBudgetSetHandler)
 commandBus.register(PreferencesSaveCommand, preferencesSaveHandler)
 commandBus.register(PreferencesDeviceCommand, preferencesDeviceHandler)
 commandBus.register(GroupCreateCommand, groupCreateHandler)

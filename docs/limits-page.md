@@ -11,8 +11,8 @@ change needs the administrator role (an operator or supervisor gets 403 `ENGINE_
 | Where                                         | What                                                                                     |
 | --------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | SPA, `/limits`                                | The page. The rail's "Limits" (in the Account sheet on a phone), `g l`, the palette's "Go to limits" (or "limit", "lead limit", "budget", "concurrency", "slots"), Spend's "All limits" and Now's spent-budget alarm open it. Anyone below operator goes to the app's home. |
-| `PUT /api/engine/budget`                      | Sets the daily budget ([engine-budget.md](engine-budget.md)).   |
-| `PUT /api/engine/projects/:name/lead-limit`   | Sets one project's lead limit ([engine-projects.md](engine-projects.md#set-the-lead-limit)). |
+| The command `engine.budget.set`               | Sets the daily budget ([engine-budget.md](engine-budget.md)).   |
+| The command `engine.project.lead-limit`       | Sets one project's lead limit ([engine-projects.md](engine-projects.md#set-the-lead-limit)). |
 
 The admin app has no Limits page: its counterpart waits for the owner's word (`AGENTS.md`).
 

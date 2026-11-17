@@ -1,6 +1,6 @@
 import type postgres from "postgres"
 import type { BannerFacts } from "@domain/engine"
-import { readBudget } from "./budget.ts"
+import { readBudget } from "./read-budget.ts"
 import { isoTime } from "./days.ts"
 import { readRecentRuns } from "./runs.ts"
 

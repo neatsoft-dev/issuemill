@@ -9,6 +9,7 @@
 import type postgres from "postgres"
 import { PROJECT_ADDED_EVENT, type ProjectCheck, projectRepo } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { checkProject } from "@server/engine-overview/check-project.ts"
 
 /** Who adds: the signed-in operator and the request, for the audit row. */
 export interface ProjectActor {
@@ -24,20 +25,6 @@ export const PROJECT_ENTITY = `project`
 
 /** Any number, so two adds of the same name run one after the other. */
 const ADD_LOCK = 4_900_198
-
-/**
- * What adding `name` would come to now: `exists` when the old engine's registry (mirrored) or this
- * instance's has it, else `no_checkout` when the mirror saw no checkout of it on the host, else
- * `free`. `name` must be a `RepositoryName` already; it reaches SQL only as a value.
- */
-export async function checkProject(sql: postgres.Sql, name: string): Promise<ProjectCheck> {
-  const [row] = await sql<{ registered: boolean; checkout: boolean }[]>`
-    SELECT
-      EXISTS (SELECT 1 FROM engine_projects WHERE name = ${name})
-        OR EXISTS (SELECT 1 FROM projects_added WHERE name = ${name}) AS registered,
-      EXISTS (SELECT 1 FROM engine_checkouts WHERE name = ${name}) AS checkout`
-  return row.registered ? `exists` : row.checkout ? `free` : `no_checkout`
-}
 
 /**
  * Adds `name` as `spy4x/<name>` when {@link checkProject} says `free`, in one transaction with its

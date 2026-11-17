@@ -1,7 +1,7 @@
 import type { APIRequestContext, Page } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
 import { expect, test } from "./fixtures/stack.ts"
-import { gotoApp, signIn } from "./fixtures/app.ts"
+import { callOperation, gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { signUpWithCode } from "./fixtures/sign-up.ts"
 
@@ -71,11 +71,8 @@ test.describe("Projects", () => {
       expect(checkout.ok(), await checkout.text()).toBe(true)
       await signIn(page, email, password)
       // Added as the page's own Add project does, at lead limit 0.
-      const added = await page.request.post(`${appBase}/api/engine/projects`, {
-        headers,
-        data: { name },
-      })
-      expect(added.status(), await added.text()).toBe(201)
+      const added = await callOperation(page, appBase, `engine.project.add`, { name })
+      expect(added.status(), await added.text()).toBe(200)
 
       const rows = page.locator("[data-e2e=projects-row]")
       const mine = rows.filter({ has: page.locator(`a[href="/projects/${name}"]`) })

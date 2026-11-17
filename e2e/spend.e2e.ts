@@ -1,7 +1,7 @@
 import type { APIRequestContext, Page, Route } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
 import { expect, test } from "./fixtures/stack.ts"
-import { gotoApp, signIn } from "./fixtures/app.ts"
+import { callOperation, gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { signUpWithCode } from "./fixtures/sign-up.ts"
 
@@ -10,7 +10,7 @@ import { signUpWithCode } from "./fixtures/sign-up.ts"
  * chart show with the chart named for its month and its numbers in a closed table, `[` and `t`
  * step the month in the address, and the page passes axe-core in light and dark and fits a phone
  * without scrolling sideways. The daily budget changes in place with a toast whose Undo puts it
- * back, against the real `PUT /api/engine/budget`.
+ * back, against the real operation `engine.budget.set`.
  */
 
 const appBase = "http://app.localhost"
@@ -255,9 +255,9 @@ test.describe("Spend", () => {
         const before = original
         const current = await budgetNow().catch(() => before)
         if (current !== before) {
-          await page.request.put(`${appBase}/api/engine/budget`, {
-            headers,
-            data: { value: before, expected: current },
+          await callOperation(page, appBase, `engine.budget.set`, {
+            value: before,
+            expected: current,
           })
         }
       }

@@ -4,7 +4,6 @@ import { describe, it } from "@std/testing/bdd"
 import { RealtimeRequestError } from "@spy4x/realtime"
 import type { LeadLimitChange, RunningRun } from "@domain/engine"
 import {
-  type Answer,
   createLeadLimit,
   type ProjectActionsDependencies,
   stopProjectRuns,
@@ -19,17 +18,19 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-const landed = (put: Put, running = 0): Answer<LeadLimitChange> => ({
-  ok: true,
-  data: { name: `financy`, leadLimit: put.value, previous: put.expected, running },
+const landed = (put: Put, running = 0): LeadLimitChange => ({
+  name: `financy`,
+  leadLimit: put.value,
+  previous: put.expected,
+  running,
 })
 
-/** A fake API that keeps every PUT and answers each from `answer`, and records what was applied. */
-function fake(answer: (put: Put) => Promise<Answer<LeadLimitChange>>) {
+/** A fake API that keeps every call and answers each from `answer`, and records what was applied. */
+function fake(answer: (put: Put) => Promise<LeadLimitChange>) {
   const puts: Put[] = []
   const applied: number[] = []
   const dependencies: ProjectActionsDependencies = {
-    putLeadLimit: (_project, body) => {
+    setLeadLimit: (_project, body) => {
       puts.push(body)
       return answer(body)
     },
@@ -51,7 +52,7 @@ describe(`The lead limit`, () => {
   })
 
   it(`shows the new number while it is being saved`, async () => {
-    const answer = deferred<Answer<LeadLimitChange>>()
+    const answer = deferred<LeadLimitChange>()
     const { limit } = fake(() => answer.promise)
     const done = limit.set(4, 3)
     expect(limit.value.value).toBe(4)
@@ -61,7 +62,7 @@ describe(`The lead limit`, () => {
   })
 
   it(`sends rapid clicks one after another, each expecting the limit the last one set`, async () => {
-    const answers: ReturnType<typeof deferred<Answer<LeadLimitChange>>>[] = []
+    const answers: ReturnType<typeof deferred<LeadLimitChange>>[] = []
     const { puts, limit } = fake(() => {
       answers.push(deferred())
       return answers.at(-1)!.promise
@@ -79,17 +80,16 @@ describe(`The lead limit`, () => {
     expect(await first).toEqual({ from: 3, to: 6, running: 1, already: false })
   })
 
-  it(`shows the limit now and the API's words on a 409`, async () => {
+  it(`shows the limit now and the API's words on a conflict`, async () => {
     const { applied, limit } = fake(() =>
-      Promise.resolve({
-        ok: false,
-        status: 409,
-        error: {
-          message: `The lead limit changed to 5 elsewhere.`,
-          reason: `LEAD_LIMIT_CHANGED`,
-          details: { current: 5 },
-        },
-      })
+      Promise.reject(
+        new RealtimeRequestError(
+          `conflict`,
+          `The lead limit changed to 5 elsewhere.`,
+          { code: `LEAD_LIMIT_CHANGED`, current: 5 },
+          { reason: `LEAD_LIMIT_CHANGED` },
+        ),
+      )
     )
     expect(await limit.set(4, 3)).toBeNull()
     expect(applied).toEqual([5])
@@ -97,13 +97,16 @@ describe(`The lead limit`, () => {
     expect(limit.value.value).toBeNull()
   })
 
-  it(`puts the old limit back with the API's words on a 400`, async () => {
+  it(`puts the old limit back with the API's words on any other refusal`, async () => {
     const { applied, limit } = fake(() =>
-      Promise.resolve({
-        ok: false,
-        status: 400,
-        error: { message: `The lead limit is a whole number from 0 to 10.` },
-      })
+      Promise.reject(
+        new RealtimeRequestError(
+          `bad_request`,
+          `The lead limit is a whole number from 0 to 10.`,
+          { code: `LEAD_LIMIT_INVALID`, current: 5 },
+          { reason: `LEAD_LIMIT_INVALID` },
+        ),
+      )
     )
     expect(await limit.set(11, 3)).toBeNull()
     expect(applied).toEqual([])
@@ -133,7 +136,7 @@ describe(`The lead limit`, () => {
   })
 
   it(`reports nothing when the clicks came back to where they started`, async () => {
-    const answer = deferred<Answer<LeadLimitChange>>()
+    const answer = deferred<LeadLimitChange>()
     const { puts, limit } = fake((put) =>
       put.value === 4 ? answer.promise : Promise.resolve(landed(put))
     )
@@ -147,19 +150,16 @@ describe(`The lead limit`, () => {
 
   it(`says the limit was that number already when another tab had set it`, async () => {
     const { limit } = fake((put) =>
-      Promise.resolve({
-        ok: true,
-        data: { name: `financy`, leadLimit: put.value, previous: put.value, running: 0 },
-      })
+      Promise.resolve({ name: `financy`, leadLimit: put.value, previous: put.value, running: 0 })
     )
     expect(await limit.set(5, 3)).toEqual({ from: 3, to: 5, running: 0, already: true })
   })
 
   it(`saves a click on another project's page during a save there, to that project only`, async () => {
-    const answers: ReturnType<typeof deferred<Answer<LeadLimitChange>>>[] = []
+    const answers: ReturnType<typeof deferred<LeadLimitChange>>[] = []
     const puts: { project: string; body: Put }[] = []
     const dependencies: ProjectActionsDependencies = {
-      putLeadLimit: (project, body) => {
+      setLeadLimit: (project, body) => {
         puts.push({ project, body })
         answers.push(deferred())
         return answers.at(-1)!.promise

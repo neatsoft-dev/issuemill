@@ -3,7 +3,7 @@
 "Add project" registers one of the owner's GitHub repositories as a project in this instance. A
 new project starts with lead limit 0, so the lead plans and starts nothing there until its limit
 is raised. The lead limit is the most lead runs the lead starts at once in a project; it is set
-on the project's page or on [Limits](limits-page.md), which call the API ([Set the lead limit](#set-the-lead-limit)).
+on the project's page or on [Limits](limits-page.md), which send a command ([Set the lead limit](#set-the-lead-limit)).
 
 **You need:** an account with the administrator role, its second factor, and a checkout of
 the repository in the homelab's code folder that the [engine mirror](engine-mirror.md#checkouts)
@@ -11,17 +11,19 @@ has seen.
 
 ## Where it is
 
-| Where                                  | What                                                                |
-| -------------------------------------- | ------------------------------------------------------------------- |
-| SPA, `/projects/new`                   | The page: one field, the repository name.                           |
-| [Projects](projects-page.md)           | "Add project", its primary action; `c` opens it too.                |
-| Command palette                        | "Add project", also found by `register`, `new project` and `repo`.  |
-| `GET /api/engine/projects/:name/check` | The page's check as you type: `{ name, state }`.                    |
-| `POST /api/engine/projects`            | The add, with `{ "name": "financy" }`: 201 `{ name, repo }`.        |
+| Where                                  | What                                                                       |
+| -------------------------------------- | -------------------------------------------------------------------------- |
+| SPA, `/projects/new`                   | The page: one field, the repository name.                                  |
+| [Projects](projects-page.md)           | "Add project", its primary action; `c` opens it too.                       |
+| Command palette                        | "Add project", also found by `register`, `new project` and `repo`.         |
+| `GET /api/engine/projects/:name/check` | The page's check as you type: `{ name, state }`.                           |
+| The command `engine.project.add`       | The add, with `{ "name": "financy" }`: `{ name, repo }`.                   |
 
-Anyone below operator gets 404 from both routes, and the page sends them home. An operator or
-supervisor may run the check, but the add needs the administrator role: below it, the add is 403
-`ENGINE_ADMIN_ONLY` and writes nothing. The add takes the
+The command goes over the socket or `POST /api/call/engine.project.add`, with an idempotency key:
+a retry with the same key adds once and answers the first answer again. Anyone below operator gets
+404 from the check, and the page sends them home. An operator or supervisor may run the check, but
+the add needs the administrator role with the second factor: anyone else signed in gets 403
+`ENGINE_ADMIN_ONLY`, before the payload is read, and nothing is written. The add takes the
 same-origin check every signed-in write takes: a request from another site, or without the
 session cookie, is refused and writes nothing.
 
@@ -32,10 +34,10 @@ and underscores, up to 100 characters, not starting with a dot or a dash. The an
 
 | Answer                                   | Code                  | When                                               |
 | ---------------------------------------- | --------------------- | -------------------------------------------------- |
-| 400                                      | `PROJECT_NAME_INVALID` | The body is not exactly `{ name }` with such a name. |
+| 400                                      | `PROJECT_NAME_INVALID` | The payload is not exactly `{ name }` with such a name. |
 | 409                                      | `PROJECT_EXISTS`       | The old engine's registry or this one has it.      |
 | 400                                      | `PROJECT_NO_CHECKOUT`  | The mirror's last pass saw no checkout of it.      |
-| 201                                      |                        | Added.                                             |
+| 200                                      |                        | Added.                                             |
 
 The page says an invalid name at once, as it is typed, and a name that is a project already once
 typing pauses. It says a missing checkout only on submit.
@@ -58,21 +60,25 @@ A demo server has no checkouts, so it refuses every name there ([demo.md](demo.m
 
 ## Set the lead limit
 
-`PUT /api/engine/projects/:name/lead-limit` with `{ "value": 3, "expected": 1 }` sets a project's
-lead limit: `value` is the new limit, `expected` the limit the page showed. Who may call it is the
-same as for the add: an administrator with the second factor (below operator 404, an operator or
-supervisor 403 `ENGINE_ADMIN_ONLY`), behind the same-origin check. The answers, in order:
+The command `engine.project.lead-limit` with `{ "name": "financy", "value": 3, "expected": 1 }`
+sets a project's lead limit: `value` is the new limit, `expected` the limit the page showed. It
+goes like the add, with an idempotency key, and only an administrator with the second factor may
+send it (anyone else signed in: 403 `ENGINE_ADMIN_ONLY`), behind the same-origin check. The answers,
+in order:
 
 | Answer | Code                 | When                                                                                |
 | ------ | -------------------- | ----------------------------------------------------------------------------------- |
-| 404    |                      | The name is no project name, or no project with a page has it: "Project not found". |
-| 400    | `LEAD_LIMIT_INVALID` | The body is not JSON, is over the API's 64 KiB cap, or is not exactly `{ value, expected }` with `value` a whole number from 0 to 10 and `expected` a whole number from 0. |
+| 400    | `LEAD_LIMIT_INVALID` | The payload is not an object.                                                       |
+| 404    |                      | `name` is no project name, or no project with a page has it: "Project not found".   |
+| 400    | `LEAD_LIMIT_INVALID` | Besides `name`, the payload is not exactly `{ value, expected }` with `value` a whole number from 0 to 10 and `expected` a whole number from 0. |
 | 409    | `LEAD_LIMIT_CHANGED` | The limit now is neither `expected` nor `value`; `details.current` holds it, and the message says it. |
 | 200    |                      | `{ name, leadLimit, previous, running }`: the limit now, the one before, and the project's runs going now. |
 
-A `value` equal to the limit now answers 200 with `previous` equal to `leadLimit` and writes
-nothing, whatever `expected` says, so a retried request that landed already answers 200 again and
-logs once. Undo is the same call with the two numbers swapped. A new
+A body over the call route's 64 KiB cap is refused before any of this, with 413. A `value` equal to
+the limit now answers 200 with `previous` equal to `leadLimit` and writes nothing, whatever
+`expected` says, so a retry under a new key of a change that landed already answers 200 again and
+logs once; a retry under the same key answers the first answer again. Undo is the same command, a
+new key, with the two numbers swapped. A new
 limit below `running` stops nothing: the runs already going finish, and no new one starts until
 fewer run than the limit. The maximum, 10, is the old engine's `AGENT_RUN_MAX_PROJECT_LEADS`
 (`MAX_PROJECT_LEADS` in `libs/domain/engine`).

@@ -9,38 +9,36 @@ import type { LeadLimitChange, RunningRun } from "@domain/engine"
 import { RealtimeRequestError } from "@spy4x/realtime"
 import { PROJECT_TEXT, type StopAllResult } from "@ui/project-text.ts"
 import { callCommand } from "../modules.ts"
-import { apiFetch } from "./api.ts"
-import { engineOverviewStore, engineProjectPath } from "./engine-overview.ts"
-
-/** An API answer as `apiFetch` gives it. */
-export type Answer<T> = { ok: true; data: T } | {
-  ok: false
-  status: number
-  error: { message: string; reason?: string; details?: unknown }
-}
+import { engineOverviewStore } from "./engine-overview.ts"
 
 export interface ProjectActionsDependencies {
-  /** `PUT /api/engine/projects/:name/lead-limit`. */
-  putLeadLimit: (
+  /** The command `engine.project.lead-limit`; a refusal rejects with `RealtimeRequestError`. */
+  setLeadLimit: (
     project: string,
     body: { value: number; expected: number },
-  ) => Promise<Answer<LeadLimitChange>>
+  ) => Promise<LeadLimitChange>
   /** The command `engine.run.stop`; a refusal rejects with `RealtimeRequestError`. */
   stopRun: (id: string, body: { now: boolean }) => Promise<unknown>
   /** The lead limit the API confirmed, for the page's own read to show. */
   applied: (project: string, leadLimit: number) => void
 }
 
-/** A JSON request with `method` and `body`. */
-export const json = (method: string, body: unknown): RequestInit => ({
-  method,
-  headers: { "content-type": `application/json` },
-  body: JSON.stringify(body),
-})
+/**
+ * What a refused change of a number comes to on the page: the API's words, or `fallback` when it
+ * gave none or never answered, and the number now when the refusal is a conflict that names it
+ * (`details.current`).
+ */
+export function refusal(cause: unknown, fallback: string): { message: string; current?: number } {
+  if (!(cause instanceof RealtimeRequestError)) return { message: fallback }
+  const current = (cause.details as { current?: unknown } | undefined)?.current
+  return cause.code === `conflict` && typeof current === `number`
+    ? { message: cause.message || fallback, current }
+    : { message: cause.message || fallback }
+}
 
 export const projectActionsHttp: ProjectActionsDependencies = {
-  putLeadLimit: (project, body) =>
-    apiFetch<LeadLimitChange>(`${engineProjectPath(project)}/lead-limit`, json(`PUT`, body)),
+  setLeadLimit: (project, body) =>
+    callCommand(`engine.project.lead-limit`, { name: project, ...body }),
   stopRun: (id, body) => callCommand(`engine.run.stop`, { id, ...body }),
   applied: (project, leadLimit) => {
     const store = engineOverviewStore
@@ -100,26 +98,19 @@ export function createLeadLimit(
     try {
       while (value.peek() !== null && value.peek() !== confirmed) {
         const wanted = value.peek()!
-        const answer = await dependencies.putLeadLimit(project, {
+        const change = await dependencies.setLeadLimit(project, {
           value: wanted,
           expected: confirmed,
         })
-        if (answer.ok) {
-          confirmed = answer.data.leadLimit
-          running = answer.data.running
-          already = answer.data.previous === answer.data.leadLimit
-          dependencies.applied(project, confirmed)
-          continue
-        }
-        const current = (answer.error.details as { current?: unknown } | undefined)?.current
-        if (answer.status === 409 && typeof current === `number`) {
-          dependencies.applied(project, current)
-        }
-        message.value = answer.error.message || PROJECT_TEXT.leadLimitFailed
-        return null
+        confirmed = change.leadLimit
+        running = change.running
+        already = change.previous === change.leadLimit
+        dependencies.applied(project, confirmed)
       }
-    } catch {
-      message.value = PROJECT_TEXT.leadLimitFailed
+    } catch (cause) {
+      const refused = refusal(cause, PROJECT_TEXT.leadLimitFailed)
+      if (refused.current !== undefined) dependencies.applied(project, refused.current)
+      message.value = refused.message
       return null
     } finally {
       saving = false

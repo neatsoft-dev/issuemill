@@ -12,7 +12,7 @@
 import type postgres from "postgres"
 import { type } from "arktype"
 import { readRunResult } from "@domain/engine"
-import { readBudget } from "@server/engine-overview/budget.ts"
+import { readBudget } from "@server/engine-overview/read-budget.ts"
 import { spentToday } from "@server/engine-queue/mirror.ts"
 import type { Digest, LessonKind, ReportRun, RunAnswer, SlowStep } from "./digest.ts"
 

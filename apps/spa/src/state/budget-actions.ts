@@ -8,9 +8,9 @@
 import { type BudgetChange, overBudget } from "@domain/engine"
 import { BUDGET_TEXT as T } from "@ui/budget-field.tsx"
 import { usd, usdMicros } from "@ui/engine-overview-text.ts"
-import { apiFetch } from "./api.ts"
+import { callCommand } from "../modules.ts"
 import { engineSpendStore } from "./engine-spend.ts"
-import { type Answer, json } from "./project-actions.ts"
+import { refusal } from "./project-actions.ts"
 import { toasts } from "./toasts.ts"
 
 /** The toast after a budget change; a later change replaces it. */
@@ -19,8 +19,8 @@ export const BUDGET_TOAST = `budget-set`
 type Toasts = Pick<typeof toasts, `success` | `error` | `remove`>
 
 export interface BudgetDependencies {
-  /** `PUT /api/engine/budget`. */
-  putBudget: (body: { value: number; expected: number }) => Promise<Answer<BudgetChange>>
+  /** The command `engine.budget.set`; a refusal rejects with `RealtimeRequestError`. */
+  setBudget: (body: { value: number; expected: number }) => Promise<BudgetChange>
   /** The budget the API confirmed, for the page's meter and chart to show at once. */
   applied: (budgetUsd: number) => void
   toasts: Toasts
@@ -29,7 +29,7 @@ export interface BudgetDependencies {
 }
 
 export const budgetHttp: BudgetDependencies = {
-  putBudget: (body) => apiFetch<BudgetChange>(`/api/engine/budget`, json(`PUT`, body)),
+  setBudget: (body) => callCommand(`engine.budget.set`, body),
   applied: (budgetUsd) => {
     const spend = engineSpendStore.spend.peek()
     if (spend) engineSpendStore.spend.value = { ...spend, budgetUsd }
@@ -52,18 +52,15 @@ export function createBudget(dependencies: BudgetDependencies = budgetHttp) {
   let disposed = false
 
   async function change(next: number, known: number): Promise<string | null> {
-    let answer: Answer<BudgetChange>
+    let answer: BudgetChange
     try {
-      answer = await dependencies.putBudget({ value: next, expected: known })
-    } catch {
-      return T.budgetFailed
+      answer = await dependencies.setBudget({ value: next, expected: known })
+    } catch (cause) {
+      const refused = refusal(cause, T.budgetFailed)
+      if (refused.current !== undefined) dependencies.applied(refused.current)
+      return refused.message
     }
-    if (!answer.ok) {
-      const current = (answer.error.details as { current?: unknown } | undefined)?.current
-      if (answer.status === 409 && typeof current === `number`) dependencies.applied(current)
-      return answer.error.message || T.budgetFailed
-    }
-    const { budgetUsd, previous, todayMicros } = answer.data
+    const { budgetUsd, previous, todayMicros } = answer
     dependencies.applied(budgetUsd)
     if (disposed) return null
     const body = (overBudget(todayMicros, budgetUsd) ? T.budgetOver : T.budgetToday)(

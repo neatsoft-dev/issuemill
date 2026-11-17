@@ -60,7 +60,7 @@ or moving focus away saves, Escape cancels. The field takes a whole number of do
 field open with the API's words, "Choose a whole number of dollars from 0 to 1000. Nothing was
 saved.", and saves nothing; the amount shown closes the field without a save.
 
-The save is `PUT /api/engine/budget` with the budget the page showed as `expected`
+The save is the command `engine.budget.set` with the budget the page showed as `expected`
 ([engine-budget.md](engine-budget.md)). Once it lands, the bar and the
 chart's budget line change at once, and a toast says "Daily budget set to $150." with today's
 spend ("$42 spent today.", or that no new run starts today when the spend is at or over it) and

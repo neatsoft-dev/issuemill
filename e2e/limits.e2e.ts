@@ -1,7 +1,7 @@
 import type { APIRequestContext, Page } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
 import { expect, test } from "./fixtures/stack.ts"
-import { gotoApp, signIn } from "./fixtures/app.ts"
+import { callOperation, gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { signUpWithCode } from "./fixtures/sign-up.ts"
 
@@ -165,10 +165,11 @@ test.describe("the Limits page", () => {
         (url) => url.pathname === `/api/engine/projects`,
         (route) => serveStale ? route.fulfill({ json: stale }) : route.continue(),
       )
-      const elsewhere = await page.request.put(
-        `${appBase}/api/engine/projects/${first}/lead-limit`,
-        { headers, data: { value: 2, expected: 0 } },
-      )
+      const elsewhere = await callOperation(page, appBase, `engine.project.lead-limit`, {
+        name: first,
+        value: 2,
+        expected: 0,
+      })
       expect(elsewhere.ok(), await elsewhere.text()).toBe(true)
       await expect(firstStepper).toHaveText("Off")
       // A stale read still on its way is older than the read the refusal starts, so it is dropped.
@@ -202,9 +203,9 @@ test.describe("the Limits page", () => {
       if (original !== null) {
         const now = await budgetNow(page)
         if (now !== original) {
-          await page.request.put(`${appBase}/api/engine/budget`, {
-            headers,
-            data: { value: original, expected: now },
+          await callOperation(page, appBase, `engine.budget.set`, {
+            value: original,
+            expected: now,
           })
         }
       }

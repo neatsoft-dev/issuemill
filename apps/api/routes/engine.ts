@@ -2,43 +2,27 @@ import { Hono } from "hono"
 import type { Context, MiddlewareHandler } from "hono"
 import { type } from "arktype"
 import {
-  AddProjectBody,
-  BudgetBody,
-  type BudgetChange,
   ENGINE_ERROR_MESSAGES,
   type EngineOverview,
   type EngineProjectList,
   type EngineRunList,
   type EngineRunPage,
   type EngineSpend,
-  LeadLimitBody,
-  type LeadLimitChange,
-  MAX_DAILY_BUDGET_USD,
-  MAX_PROJECT_LEADS,
   type ProjectCheck,
   ProjectName,
-  projectRepo,
   RepositoryName,
   SPEND_RANGE_DAYS_MAX,
   SpendQuery,
   spendRange,
 } from "@domain/engine"
-import { canOpenAdmin, canSteerEngine } from "@domain/identity"
+import { canOpenAdmin } from "@domain/identity"
 import type { DateRange } from "@spy4x/time/date"
 import type { SignIn } from "@api/services/sign-in.ts"
 import type { APIContext } from "../_types.ts"
 import { errorResponse } from "../services/error-response.ts"
-import { readApiJson } from "../services/json-body.ts"
 
 /** The answer to a name that is not a `RepositoryName`, in the screen's words. */
-export const PROJECT_NAME_INVALID =
-  `Use the repository name only: letters, digits, dots, dashes and underscores, up to 100 characters.`
-
-/** The answer to a name registered already. */
-export const PROJECT_EXISTS = `This project is registered already. Nothing changed.`
-
-/** The answer to a name with no checkout on the host. */
-export const PROJECT_NO_CHECKOUT = `There's no checkout of this repository on this machine.`
+export const PROJECT_NAME_INVALID = ENGINE_ERROR_MESSAGES.PROJECT_NAME_INVALID
 
 /** The answer to a Spend query that is not a range the page can ask for. */
 export const SPEND_RANGE_INVALID =
@@ -47,27 +31,8 @@ export const SPEND_RANGE_INVALID =
 /** The answer to anyone below operator: the engine's pages do not exist for them. */
 export const ENGINE_NOT_FOUND = `Not found`
 
-/** The answer to anyone below administrator who asks for an engine write. */
-export const ENGINE_ADMIN_ONLY = ENGINE_ERROR_MESSAGES.ENGINE_ADMIN_ONLY
-
 /** The answer to a project name that is not valid, or that no project with a page has. */
-export const PROJECT_NOT_FOUND = `Project not found`
-
-/** The answer to a lead limit body that is not a whole number from 0 to the maximum. */
-export const LEAD_LIMIT_INVALID =
-  `Choose a whole number from 0 to ${MAX_PROJECT_LEADS}. Nothing was saved.`
-
-/** The answer to a lead limit set from a page that showed a limit that is not the one now. */
-export const leadLimitChanged = (current: number) =>
-  `The lead limit changed since you opened this page. It's now ${current}. Nothing was saved.`
-
-/** The answer to a budget body that is not a whole number of dollars from 0 to the maximum. */
-export const BUDGET_INVALID =
-  `Choose a whole number of dollars from 0 to ${MAX_DAILY_BUDGET_USD}. Nothing was saved.`
-
-/** The answer to a budget set from a page that showed a budget that is not the one now. */
-export const budgetChanged = (current: number) =>
-  `The daily budget changed since you opened this page. It's now $${current}. Nothing was saved.`
+export const PROJECT_NOT_FOUND = ENGINE_ERROR_MESSAGES.PROJECT_NOT_FOUND
 
 /** The answer to a run id that is no UUID, or that names no run. */
 export const RUN_NOT_FOUND = ENGINE_ERROR_MESSAGES.RUN_NOT_FOUND
@@ -97,44 +62,8 @@ export interface EngineRouteDependencies {
   spend(now: Date, range: DateRange | null): Promise<EngineSpend>
   /** Reads one run's page as of `now`; `null` when there is no such run. */
   run(id: string, now: Date): Promise<EngineRunPage | null>
-  /** Same-origin and session-cookie check for the writes (`MutationGuards.signedIn`). */
-  mutationGuard: MiddlewareHandler<APIContext>
   /** What adding a valid repository name would come to now. */
   checkProject(name: string): Promise<ProjectCheck>
-  /** Adds a valid repository name as `spy4x/<name>` for the operator, with its audit row. */
-  addProject(
-    name: string,
-    actor: { userId: number; requestId: string | null },
-  ): Promise<`added` | `exists` | `no_checkout`>
-  /**
-   * Sets a project's lead limit to `value` for the operator when it is `expected` now, with its
-   * audit row: `set`, `unchanged` when it is `value` already, `changed` with the limit now, or
-   * `not_found` for a name no project with a page has.
-   */
-  setLeadLimit(
-    name: string,
-    value: number,
-    expected: number,
-    actor: { userId: number; requestId: string | null },
-  ): Promise<
-    | { outcome: `set` | `unchanged`; change: LeadLimitChange }
-    | { outcome: `changed`; current: number }
-    | { outcome: `not_found` }
-  >
-  /**
-   * Sets the daily budget to `value` dollars for the operator when it is `expected` now, with its
-   * audit row: `set`, `unchanged` when it is `value` already, or `changed` with the budget now.
-   * `now` is the moment today's spend is read for.
-   */
-  setBudget(
-    value: number,
-    expected: number,
-    actor: { userId: number; requestId: string | null },
-    now: Date,
-  ): Promise<
-    | { outcome: `set` | `unchanged`; change: BudgetChange }
-    | { outcome: `changed`; current: number }
-  >
   now?: () => Date
 }
 
@@ -142,12 +71,8 @@ export interface EngineRouteDependencies {
  * The old engine's state for the SPA's dashboard, mounted at `/api/engine`. Only a signed-in
  * operator with their second factor reaches it; below operator every path answers 404, as the
  * operator area does. Its reads take a project's name or a run's id in the path, and the Spend
- * page's range in its query; any other query string is ignored. Its writes (add a project, set a
- * lead limit or the daily budget) sit behind the
- * same-origin guard, then need the administrator role, and take a JSON body, each listed below.
- * An operator or supervisor who asks for a write gets 403 `ENGINE_ADMIN_ONLY`: the body is not
- * read and nothing is written, since these writes steer agent runs that act with full rights on
- * the owner's machine.
+ * page's range in its query; any other query string is ignored. It holds reads only: the engine's
+ * writes are operations (`features/engine/operations.ts`).
  *
  * - `GET /overview` answers the {@link EngineOverview} of all projects.
  * - `GET /projects` answers the {@link EngineProjectList}: one row per project with a page, with its
@@ -171,30 +96,8 @@ export interface EngineRouteDependencies {
  * - `GET /projects/:name/check` answers `{ name, state }`, the {@link ProjectCheck} of a
  *   {@link RepositoryName}, for the "Add project" page's check as you type; any other name is 400
  *   `PROJECT_NAME_INVALID` without a read.
- * - `POST /projects` with `{ name }` (docs/engine-projects.md) adds `spy4x/<name>` at lead limit 0
- *   and answers 201 `{ name, repo }`. Behind the same-origin guard, administrators only. A body that is not exactly a
- *   {@link RepositoryName} under `name` is 400 `PROJECT_NAME_INVALID`; a name registered already
- *   is 409 `PROJECT_EXISTS`; a name with no checkout on the host is 400 `PROJECT_NO_CHECKOUT`.
- *   Each refusal writes nothing.
- * - `PUT /projects/:name/lead-limit` with a {@link LeadLimitBody} `{ value, expected }`
- *   (docs/engine-projects.md, "Set the lead limit") sets the project's lead limit in this
- *   instance and answers 200 {@link LeadLimitChange} `{ name, leadLimit, previous, running }`.
- *   Behind the same-origin guard, administrators only. A name that is not a {@link ProjectName} or no project with a
- *   page has is 404 with the message `PROJECT_NOT_FOUND`; a body that is no `LeadLimitBody` is 400
- *   `LEAD_LIMIT_INVALID`; a limit that is not `expected` now is 409 `LEAD_LIMIT_CHANGED` with
- *   `details.current`. A `value` equal to the limit now answers 200 and writes nothing, whatever
- *   `expected` says, so a retry that landed already is no conflict; Undo is the same call with the
- *   two numbers swapped.
- * - `PUT /budget` with a {@link BudgetBody} `{ value, expected }` (docs/engine-budget.md)
- *   sets the daily budget in this instance and answers 200 {@link BudgetChange}
- *   `{ budgetUsd, previous, todayMicros }`. Behind the same-origin guard, administrators only. A body that is no
- *   `BudgetBody` is 400 `BUDGET_INVALID`; a budget that is not `expected` now is 409
- *   `BUDGET_CHANGED` with `details.current`. A `value` equal to the budget now answers 200 and
- *   writes nothing; Undo is the same call with the two numbers swapped.
  *
- * Each refusal writes nothing.
- *
- * A failed read or write is the API's 500.
+ * A failed read is the API's 500.
  */
 export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<APIContext> {
   const now = dependencies.now ?? (() => new Date())
@@ -235,94 +138,10 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
       if (typeof name !== `string`) return invalidName(c)
       return c.json({ name, state: await dependencies.checkProject(name) })
     })
-    .post(`/projects`, dependencies.mutationGuard, adminOnly, async (c) => {
-      // A body that is not JSON, or larger than the API's cap, is not one repository name either.
-      const body = AddProjectBody(await readApiJson(c).catch(() => null))
-      if (body instanceof type.errors) return invalidName(c)
-      const outcome = await dependencies.addProject(body.name, {
-        userId: c.get(`auth`)!.user.id,
-        requestId: c.get(`requestId`) ?? null,
-      })
-      if (outcome === `exists`) {
-        return errorResponse(c, `conflict`, { message: PROJECT_EXISTS, reason: `PROJECT_EXISTS` })
-      }
-      if (outcome === `no_checkout`) {
-        return errorResponse(c, `bad_request`, {
-          message: PROJECT_NO_CHECKOUT,
-          reason: `PROJECT_NO_CHECKOUT`,
-        })
-      }
-      return c.json({ name: body.name, repo: projectRepo(body.name) }, 201)
-    })
-    .put(`/projects/:name/lead-limit`, dependencies.mutationGuard, adminOnly, async (c) => {
-      const name = ProjectName(c.req.param(`name`))
-      if (typeof name !== `string`) return projectNotFound(c)
-      // A body that is not JSON, or larger than the API's cap, is no lead limit either.
-      const body = LeadLimitBody(await readApiJson(c).catch(() => null))
-      if (body instanceof type.errors) {
-        return errorResponse(c, `bad_request`, {
-          message: LEAD_LIMIT_INVALID,
-          reason: `LEAD_LIMIT_INVALID`,
-        })
-      }
-      const result = await dependencies.setLeadLimit(name, body.value, body.expected, actorOf(c))
-      switch (result.outcome) {
-        case `set`:
-        case `unchanged`:
-          return c.json(result.change)
-        case `not_found`:
-          return projectNotFound(c)
-        case `changed`:
-          return errorResponse(c, `conflict`, {
-            message: leadLimitChanged(result.current),
-            reason: `LEAD_LIMIT_CHANGED`,
-            details: { current: result.current },
-          })
-      }
-    })
-    .put(`/budget`, dependencies.mutationGuard, adminOnly, async (c) => {
-      // A body that is not JSON, or larger than the API's cap, is no budget either.
-      const body = BudgetBody(await readApiJson(c).catch(() => null))
-      if (body instanceof type.errors) {
-        return errorResponse(c, `bad_request`, {
-          message: BUDGET_INVALID,
-          reason: `BUDGET_INVALID`,
-        })
-      }
-      const result = await dependencies.setBudget(body.value, body.expected, actorOf(c), now())
-      if (result.outcome === `changed`) {
-        return errorResponse(c, `conflict`, {
-          message: budgetChanged(result.current),
-          reason: `BUDGET_CHANGED`,
-          details: { current: result.current },
-        })
-      }
-      return c.json(result.change)
-    })
 }
 
 const projectNotFound = (c: Context) =>
   errorResponse(c, `not_found`, { message: PROJECT_NOT_FOUND })
-
-/**
- * Refuses an engine write from anyone below administrator with 403 `ENGINE_ADMIN_ONLY`, before
- * the body is read or any dependency is called. It runs after the same-origin guard, so a forged
- * cross-site request is refused the same way whatever the victim's role.
- */
-const adminOnly: MiddlewareHandler<APIContext> = async (c, next) => {
-  if (!canSteerEngine(c.get("auth")!.user.role)) {
-    return errorResponse(c, `forbidden`, {
-      message: ENGINE_ADMIN_ONLY,
-      reason: `ENGINE_ADMIN_ONLY`,
-    })
-  }
-  await next()
-}
-
-const actorOf = (c: Context<APIContext>) => ({
-  userId: c.get(`auth`)!.user.id,
-  requestId: c.get(`requestId`) ?? null,
-})
 
 const invalidName = (c: Context) =>
   errorResponse(c, `bad_request`, { message: PROJECT_NAME_INVALID, reason: `PROJECT_NAME_INVALID` })

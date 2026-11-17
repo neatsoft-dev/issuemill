@@ -1,4 +1,30 @@
-import type { ConsoleMessage, Locator, Page, Request } from "@playwright/test"
+import type { APIResponse, ConsoleMessage, Locator, Page, Request } from "@playwright/test"
+import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
+
+/**
+ * Sends the operation `name` with `data` as the person signed in on `page`, the way the SPA does
+ * without a socket: `POST <appBase>/api/call/<name>` from the app's own origin, naming the person
+ * and carrying a fresh idempotency key.
+ */
+export async function callOperation(
+  page: Page,
+  appBase: string,
+  name: string,
+  data: unknown,
+): Promise<APIResponse> {
+  const me = await page.request.get(`${appBase}/api/auth/me`)
+  if (!me.ok()) throw new Error(`no signed-in person to call ${name} as: ${await me.text()}`)
+  const { id } = await me.json() as { id: number }
+  return await page.request.post(`${appBase}/api/call/${name}`, {
+    headers: {
+      origin: appBase,
+      "sec-fetch-site": "same-origin",
+      "x-realtime-user": String(id),
+      "idempotency-key": uuidV7(),
+    },
+    data,
+  })
+}
 
 /**
  * What Chromium reports for a request that was in flight when the host's network interfaces
