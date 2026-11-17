@@ -87,6 +87,9 @@ The rest runs in one transaction; another tick running at the same time makes th
    is missing, 7 days old, or lacks one of them, and with no planning run of its project running.
    No lead slot is `skipped`; else `would_plan`, which takes a slot.
 6. **Each queued item by rank** gets one row:
+   - `skipped`, checked first, before any slot or the ceiling: the old tick merges its PR in code
+     when the checks pass (its old queue row is `queued` with `merges` set; `watches` is not
+     mirrored), so it takes no slot;
    - `skipped`: no lead slot (its project's limit, or an exclusive item holds the project), `gh`
      could not read what blocks it, it names more than 50 issues it needs first, or another run
      works on it;
@@ -105,7 +108,9 @@ The planning runs and continuations are decisions only: the old engine starts bo
 its own `refused` and `continued` events. The old engine's `AGENT_RUN_PLAN=off` is not ported,
 since this repository has no environment setting for the tick.
 
-Not here yet: answers, leases, merges and holds (spy4x/ringmaster#56 and later).
+Merges in code are a decision only: an item the old tick merges is skipped
+([spy4x/ringmaster#377](https://github.com/spy4x/ringmaster/issues/377)), and the old engine still
+merges. Not here yet: answers, leases and holds (spy4x/ringmaster#56 and later).
 
 ## When a pass runs
 

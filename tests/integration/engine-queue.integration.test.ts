@@ -6,7 +6,8 @@ import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { main } from "@server/engine-queue/cli.ts"
 import { ghCli, type GitHub } from "@server/engine-queue/github.ts"
-import { DecisionKind, LIVE_LATER, QueueStatus } from "@server/engine-queue/queue.ts"
+import { readInputs } from "@server/engine-queue/mirror.ts"
+import { DecisionKind, LIVE_LATER, MERGING, QueueStatus } from "@server/engine-queue/queue.ts"
 import { type Load, NO_FOCUS } from "@server/engine-queue/stops.ts"
 import { STALE_NOTE, tick } from "@server/engine-queue/tick.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
@@ -391,6 +392,55 @@ Deno.test(`an exclusive item holds its project: the next item is skipped`, async
       [DecisionKind.WouldStart, `${FINANCY}#1`, `next in the queue: p1`],
       [DecisionKind.Skipped, `${FINANCY}#2`, `financy runs alone: spy4x/financy#1`],
     ])
+  })
+})
+
+/** Adds an item of the old engine's queue on `ref`, `queued` unless `status` says otherwise. */
+const oldItem = (
+  sql: postgres.Sql,
+  ref: string,
+  over: { status?: string; merges?: unknown } = {},
+) =>
+  sql`INSERT INTO engine_queue (issue, title, source, rank, status, planned_at, updated_at, merges)
+    VALUES (${ref}, 't', 'p1', 1, ${over.status ?? `queued`}, ${NOW}, ${NOW},
+      ${over.merges === undefined ? null : sql.json(over.merges as never)})`
+
+Deno.test(`an item the old tick merges in code is skipped and takes no slot`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 1)
+    await planned(sql)
+    await oldItem(sql, `${FINANCY}#1`, { merges: { pr: 12 } })
+    await tick(deps(sql, github(issue(1, [`p1-critical`]), issue(2, [`p1-critical`]))))
+    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
+      [DecisionKind.Skipped, `${FINANCY}#1`, MERGING],
+      [DecisionKind.WouldStart, `${FINANCY}#2`, `next in the queue: p1`],
+    ])
+  })
+})
+
+Deno.test(`an item the old tick merges in code is skipped before a full ceiling ends the pass`, async () => {
+  await withSchema(async (sql) => {
+    // No planning input: the planning run takes the only slot under the ceiling.
+    await project(sql, FINANCY, 5)
+    await meta(sql, `max_leads`, `1`)
+    await oldItem(sql, `${FINANCY}#1`, { merges: { pr: 12 } })
+    await tick(deps(sql, github(issue(1, [`p1-critical`]), issue(2, [`p1-critical`]))))
+    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
+      [DecisionKind.WouldPlan, null, `plan ${FINANCY}: 2 candidates`],
+      [DecisionKind.Skipped, `${FINANCY}#1`, MERGING],
+      [DecisionKind.Stopped, null, `1 of 1 lead runs are active overall`],
+    ])
+  })
+})
+
+Deno.test(`the inputs name only queued old items with a PR to merge`, async () => {
+  await withSchema(async (sql) => {
+    await oldItem(sql, `${FINANCY}#1`, { merges: { pr: 1 } })
+    await oldItem(sql, `${FINANCY}#2`, { status: `waiting`, merges: { pr: 2 } })
+    await oldItem(sql, `${FINANCY}#3`)
+    await oldItem(sql, `${FINANCY}#4`, { merges: { pr: 4 } })
+    const inputs = await sql.begin((tx) => readInputs(tx, NOW))
+    expect(inputs.merging).toEqual([`${FINANCY}#1`, `${FINANCY}#4`])
   })
 })
 

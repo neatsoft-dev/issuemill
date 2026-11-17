@@ -35,6 +35,12 @@ export enum DecisionKind {
 /** Why a project off shadow mode still starts nothing. */
 export const LIVE_LATER = `live starts arrive with the handover (spy4x/ringmaster#60)`
 
+/**
+ * Why an item the old tick merges in code is skipped: its queue row has a PR to merge once the
+ * checks pass, so it takes no lead slot (spy4x/ringmaster#377).
+ */
+export const MERGING = `the tick merges its PR when the checks pass`
+
 /** The source prefix of an item queued because a waiting item waits on it. */
 export const UNBLOCK = `unblock:`
 

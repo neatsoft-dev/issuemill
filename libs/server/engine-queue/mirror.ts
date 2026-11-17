@@ -94,6 +94,12 @@ export interface Inputs {
   parked: ParkedRun[]
   /** The issues the old engine's queue claimed for a run (`engine_queue.run_id` set). */
   claimed: string[]
+  /**
+   * The queued issues whose PR the old tick merges in code (`engine_queue.merges` set): the old
+   * `merging`. Its `watches` column is not mirrored, so a queued item that only watches a PR is
+   * not here.
+   */
+  merging: string[]
 }
 
 /** The `meta` keys read; the planner orders and inputs are `planner_order:<repo>` and
@@ -200,6 +206,8 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
      ORDER BY r.started_at, r.id`
   const claimed = await tx<{ issue: string }[]>`
     SELECT issue FROM engine_queue WHERE run_id IS NOT NULL ORDER BY issue`
+  const merging = await tx<{ issue: string }[]>`
+    SELECT issue FROM engine_queue WHERE status = 'queued' AND merges IS NOT NULL ORDER BY issue`
   const focus = projects.filter((p) => p.leads > 0).map((p) => p.repo)
   const orders = new Map<string, string[]>()
   const planInputs = new Map<string, PlanInput>()
@@ -229,5 +237,6 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     })),
     parked: parked.map((run) => ({ ...run })),
     claimed: claimed.map((row) => row.issue),
+    merging: merging.map((row) => row.issue),
   }
 }

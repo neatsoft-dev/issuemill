@@ -32,6 +32,7 @@ import {
   DecisionKind,
   isUnblock,
   LIVE_LATER,
+  MERGING,
   type QueueItem,
   QueueStatus,
   UNBLOCK,
@@ -143,8 +144,8 @@ function startReason(item: QueueItem, stale: boolean): string {
  * (`parked.ts`): `would_continue` or `skipped`, and a full ceiling ends the pass. No project with
  * a lead limit, or a ceiling the continuations filled, ends it with a `stopped` row. Then the
  * queue, built again from GitHub (waiting items queued again first); the planning runs it would
- * start (`planners.ts`), `would_plan` or `skipped`; then each queued item by rank: `skipped` (no
- * lead slot, or `gh` could not read its blockers), `dropped` (unreadable, closed or no longer a
+ * start (`planners.ts`), `would_plan` or `skipped`; then each queued item by rank: `skipped` (the old
+ * tick merges its PR in code, checked first; no lead slot; or `gh` could not read its blockers), `dropped` (unreadable, closed or no longer a
  * candidate), `waiting` (with its blockers), `stopped` (its project is off shadow mode), else
  * `would_start`. Every would-be start takes a slot in its project and under the ceiling, as a
  * started run would. A full ceiling ends the pass with a `stopped` row; so does a pass that would
@@ -285,7 +286,14 @@ async function pass(
   let skipped = 0
   const queued = [...rows.items.values()].filter((item) => item.status === QueueStatus.Queued)
     .sort((a, b) => a.rank - b.rank || a.issue.localeCompare(b.issue))
+  const merging = new Set(inputs.merging)
   for (const item of queued) {
+    // First, as in the old tick: an item it merges in code takes no slot, even past the ceiling.
+    if (merging.has(item.issue)) {
+      decide({ kind: DecisionKind.Skipped, reason: MERGING, ...of(item) })
+      skipped++
+      continue
+    }
     const room = noLeadRoom(item, rows.items.values(), inputs, state.started)
     if (room?.total) {
       return decide({ kind: DecisionKind.Stopped, reason: room.why, project: null, issue: null })

@@ -21,6 +21,7 @@ export const inputs = (over: Partial<Inputs> = {}): Inputs => ({
   running: [],
   parked: [],
   claimed: [],
+  merging: [],
   ...over,
 })
 

@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
-import { DecisionKind } from "@server/engine-queue/queue.ts"
+import { DecisionKind, MERGING } from "@server/engine-queue/queue.ts"
 import { ceilingReached, projectFull } from "@server/engine-queue/room.ts"
 import {
   compareDay,
@@ -172,6 +172,14 @@ Deno.test(`a skip or stop for another reason than a lead slot is unexplained`, (
     decision(`05:00`, null, { project: null, kind: DecisionKind.Stopped, reason: `paused` }),
   ], [run(`05:04`, `${SEED}#4`)])
   expect(stopped[`${SEED}#4`].cause).toBe(Cause.OtherDecision)
+})
+
+Deno.test(`an item the tick merges in code, ranked ahead, does not hold back an old start`, () => {
+  const lines = classify([
+    decision(`05:00`, `${SEED}#1`, { rank: 1, reason: MERGING }),
+    decision(`05:00`, `${SEED}#2`, { rank: 2 }),
+  ], [run(`05:04`, `${SEED}#2`)])
+  expect(lines[`${SEED}#2`]).toMatchObject({ cause: Cause.SlotTakenFirst, explained: true })
 })
 
 Deno.test(`an old start without any decision row is unexplained`, () => {
