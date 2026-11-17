@@ -90,3 +90,8 @@ The daily report pushes through the same module as kind digest
 
 `fitPush` (`libs/server/engine-pushes/fit.ts`) cuts a longer text to a push's size: whole `- `
 items go from the end, and a last line names how many went and the command that shows them all.
+
+## Next
+
+- [Engine asks](engine-asks.md): the decisions that send a push.
+- [Engine report](engine-report.md): the daily report, pushed as a digest.

@@ -22,14 +22,22 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [Deploy to a server](deploy.md): from a fresh server to a healthy deployment with HTTPS.
 - [Ringmaster on the homelab](homelab.md): where this instance runs, how a person reaches it, and
   deploying it again.
+- [Fill the engine's data on the homelab](homelab-engine-data.md): install and check the engine
+  mirror and transcript import timers.
+- [Run the engine's jobs on the homelab](homelab-engine-jobs.md): install and check the
+  dispatcher, the daily report and the daily retro.
 - [Mirror the old engine's data](engine-mirror.md): what the mirror copies from the old SQLite
-  file, how types map, running it once and checking parity.
+  file, running it once and checking parity.
+- [Compare the mirror's views with the old engine](engine-mirror-views.md): how types map, the
+  dashboard views rebuilt in Postgres, and `engine:compare`.
 - [Import Claude Code transcripts](engine-import.md): how the transcript tables are read from
   `~/.claude/projects`, what bad input is skipped, and checking parity with the old importer.
 - [Engine runs](engine-runs.md): starting, stopping and watching the new engine's runs in their
   own systemd units, recorded in Postgres.
 - [Engine queue](engine-queue.md): the new engine's queue and tick in shadow mode, recording
   what the old engine would start without starting anything.
+- [Compare the shadow tick with the old engine](engine-shadow-report.md): one UTC day of the
+  tick's choices against the old engine's lead starts, with a reason for each.
 - [Engine parity report](engine-parity.md): one UTC day, old engine against new: the dashboard
   views, the day's spend and the queue's differences, each explained or not, with a verdict.
 - [Engine pushes](engine-pushes.md): the new engine's ntfy pushes, its test topic until the
@@ -111,8 +119,13 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [Note attachments and profile pictures](attachments-and-pictures.md): files kept on a note, and a
   person's picture in place of their initials.
 - [One large group](large-group.md): how one group behaves from a thousand notes to a million.
-- [Now and a project's page](engine-overview.md): what `/` and `/projects/:name` show from the
-  mirrored engine data, how they update live, and how the API sets the daily budget.
+- [Now](engine-overview.md): what `/` shows from the mirrored engine data, and how the engine's
+  pages update live.
+- [A project's page](engine-project-page.md): what `/projects/:name` shows of one project, and its
+  lead limit stepper.
+- [The admin overview](engine-admin-overview.md): the admin app's read-only cards at `/engine`.
+- [Set the daily budget](engine-budget.md): the API call that sets the budget, its answers, and
+  who reads it.
 - [A run's page](engine-run-page.md): what `/runs/:id` shows of one run, and how it updates live.
 - [Projects](projects-page.md): what `/projects` lists for each project, its keys, and what its
   read costs.

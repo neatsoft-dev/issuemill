@@ -1,0 +1,102 @@
+# Compare the mirror's views with the old engine
+
+Check that the mirrored data reads the same in Postgres as in the old engine's SQLite file: how
+each column type maps, how the dashboard views are rebuilt, and how to compare them side by side.
+
+**You need:** this instance's Postgres with its migrations applied and a mirror pass just run
+([Mirror the old engine's data](engine-mirror.md)), and read access to the old engine's file
+(`~/.local/state/agent-run/runs.sqlite` on the homelab).
+
+## Type mapping
+
+Every mirrored row is checked against these rules; one bad row fails the pass.
+
+| SQLite                              | Postgres                  | Rule                                             |
+| ----------------------------------- | ------------------------- | ------------------------------------------------ |
+| `TEXT` id holding a UUID            | `UUID`                    | Lowercase                                        |
+| ISO 8601 `TEXT` time                | `TIMESTAMPTZ(3)`          | UTC (`Z`), at most milliseconds, a real date     |
+| `TEXT` holding JSON                 | `JSONB`                   | Must parse. Key order and spaces are not kept    |
+| `tool_calls.input`                  | `TEXT`                    | Must parse. Kept byte for byte, see below        |
+| `INTEGER` 0 or 1                    | `BOOLEAN`                 | Any other value fails the pass                   |
+| `runs.budget_usd REAL`              | `runs.budget_micros INT8` | Millionths of a dollar, exact, or the pass fails |
+| `INTEGER` (micros, offsets, tokens) | `INT8`                    | A safe integer                                   |
+| Any other `INTEGER`                 | `INT4`                    | Must fit 32 bits                                 |
+| `REAL`                              | `FLOAT8`                  | Finite                                           |
+| `TEXT`                              | `TEXT`                    | No NUL character                                 |
+
+The JSON columns are `runs.allow`, `runs.result`, `queue.waits_on`, `queue.merges` and
+`asks.options`. `budget_changes.old` and `new` are whole dollars, integers in SQLite too.
+
+`tool_calls.input` stays text so the views count repeated calls on the exact text, as SQLite does.
+Postgres's JSON parser refuses an escaped NUL (`\u0000`) and half a surrogate pair anywhere in a
+document, so an input holding one has that character replaced by U+FFFD; every other input is
+kept as it is.
+
+`node:sqlite` reads a `TEXT` value only up to its first NUL character. The 4 live tool outputs
+holding one arrive cut there, so the "No NUL" rule never fires and the rest of such a value is
+lost.
+
+## The views
+
+Migration `2026_12_16_0005_engine_transcripts.sql` rewrites every dashboard view of the old file
+in Postgres, with the same names and columns, over the `engine_` tables:
+
+```text
+v_session_kind  v_sessions  v_session_rollup  v_daily_spend  v_tool_stats  v_slow_steps
+v_stalls  v_ci_waits  v_waste  v_output  v_goal
+```
+
+Three functions give SQLite's results:
+
+- `engine_julianday(at)`: SQLite's `julianday`, from whole milliseconds.
+- `engine_round(x, digits)`: SQLite's `ROUND`, half away from zero on the exact binary value, so
+  61.65 seconds rounds to 61.6 as in SQLite.
+- `engine_local_day(at)`: SQLite's `date(at, 'localtime')` on the homelab, in `Asia/Ho_Chi_Minh`.
+
+The migration's header lists the other differences it covers: `LIKE` ignores case, `NULL` sorts
+first, and text ties sort by bytes.
+
+## Compare the views
+
+```sh
+DB_HOST=127.0.0.1 DB_PORT=5442 \
+  ENGINE_SQLITE_PATH=$HOME/.local/state/agent-run/runs.sqlite \
+  deno task engine:compare
+```
+
+It runs every view on both sides, SQLite in one read transaction and Postgres in one read-only
+snapshot, and prints one JSON line per view: rows in each (`sqlite`, `postgres`) and the rows only
+one side has (`onlySqlite`, `onlyPostgres`). A view whose columns differ on the two sides gets
+`columns: { sqlite, postgres }` instead, its rows are not compared, and the comparison goes on with
+the next view. It exits with 1 when any view differs or a query fails. Run it right after a mirror
+pass, before the old engine writes again. The [parity report](engine-parity.md) runs the same
+comparison for one day's report.
+
+Rows are compared as multisets, since ties in a view's order may come in any order. Times are
+compared as instants, numbers as numbers, and `v_sessions.models` as a set, since SQLite's
+`group_concat(DISTINCT)` order follows its scan. `v_session_rollup.tree_cost_usd` may differ by
+one part in 10⁹: SQLite sums doubles with compensation and Postgres does not.
+
+The views over transcripts read rows the two engines import on their own timers, so they match only
+when both have read the same transcripts. To compare the six transcript tables and `pr_stats`
+themselves, add `--tables`: `deno task engine:compare --tables` prints one line per table in the
+same shape.
+
+## Size
+
+Measured on a copy of the homelab's file (1,026 sessions, 30,968 timed tool calls) into a local
+Postgres 18:
+
+| Run               | Wall time | Peak memory |
+| ----------------- | --------- | ----------- |
+| First mirror pass | 11.5 s    | 659 MiB     |
+| Unchanged pass    | 8.7 s     | 689 MiB     |
+| `engine:compare`  | 8.5 s     | 240 MiB     |
+
+The pass holds the whole snapshot in memory. Reading and writing one table at a time was tried
+and peaked as high, since the largest tables dominate.
+
+## Next
+
+- [Engine parity report](engine-parity.md): the same comparison, with a verdict for one day.
+- [Mirror the old engine's data](engine-mirror.md): run a mirror pass first.

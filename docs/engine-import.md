@@ -1,16 +1,16 @@
 # Import Claude Code transcripts
 
 The transcript import reads Claude Code's session transcripts into this instance's Postgres, so the
-dashboard's spend, sessions and tool calls come from the new engine rather than from the old
-engine's file. It replaces the old engine's `agent-import.ts`, row for row: it only reads the
-transcripts, and then asks GitHub for the state of the PRs they link ([PR stats](#pr-stats)).
+dashboard's spend, sessions and tool calls come from the new engine. It replaces the old engine's
+`agent-import.ts` row for row: it only reads the transcripts, then asks GitHub for the state of the
+PRs they link ([PR stats](#pr-stats)).
 
 **You need:** this instance's Postgres with its migrations applied, reached directly rather than
 through PgBouncer, read access to `~/.claude/projects`, and `gh` signed in to GitHub.
 
 ## What it does
 
-One pass, every 10 minutes from a systemd timer ([homelab.md](homelab.md#the-transcript-import)):
+One pass, every 10 minutes from a systemd timer ([homelab-engine-data.md](homelab-engine-data.md#the-transcript-import)):
 
 1. Takes a session-level advisory lock, so two passes run one after the other.
 2. Reads `import_since` from `engine_meta`, or stores the current time there when it is missing.
@@ -38,19 +38,19 @@ right after another one changes nothing.
 
 ## What it stores
 
-| Table                     | One row per                    | When the key exists                                                                                      |
-| ------------------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| `engine_sessions`         | session or subagent            | Meta fields and title take the new value, place fields keep the first, the start and end widen          |
-| `engine_messages`         | user or assistant line         | Kept as it is                                                                                            |
-| `engine_api_calls`        | `message.id`                   | Tokens and cost take the latest line's                                                                   |
-| `engine_tool_calls`       | `tool_use` block               | Kept; a `tool_result` sets its end, error, output (cut to 16 KiB) and `duration_ms`                       |
-| `engine_session_prs`      | `pr-link` line                 | Kept as it is                                                                                            |
-| `engine_transcript_files` | transcript file                | Offset and modification time take the new value                                                          |
-| `engine_pr_stats`         | linked PR                      | `checked_at` takes the new time; state, merge time and size take GitHub's, or keep theirs when it failed |
+| Table                     | One row per            | When the key exists                                                                                      |
+| ------------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------- |
+| `engine_sessions`         | session or subagent    | Meta fields and title take the new value, place fields keep the first, the start and end widen           |
+| `engine_messages`         | user or assistant line | Kept as it is                                                                                            |
+| `engine_api_calls`        | `message.id`           | Tokens and cost take the latest line's                                                                   |
+| `engine_tool_calls`       | `tool_use` block       | Kept; a `tool_result` sets its end, error, output (cut to 16 KiB) and `duration_ms`                      |
+| `engine_session_prs`      | `pr-link` line         | Kept as it is                                                                                            |
+| `engine_transcript_files` | transcript file        | Offset and modification time take the new value                                                          |
+| `engine_pr_stats`         | linked PR              | `checked_at` takes the new time; state, merge time and size take GitHub's, or keep theirs when it failed |
 
 A line copied into two transcripts, as a resumed session's, belongs to the file read first.
 
-Values go through the mirror's column types ([engine-mirror.md](engine-mirror.md#type-mapping)),
+Values go through the mirror's column types ([engine-mirror-views.md](engine-mirror-views.md#type-mapping)),
 and text is stored as SQLite would read it back: cut at its first NUL, with half a surrogate pair
 replaced by U+FFFD. So an imported row equals the row the old engine stored. `cost_micros` comes
 from the one price table, `libs/server/engine-runs/cost.ts`; a model it does not list leaves the
@@ -95,18 +95,16 @@ did (`libs/server/engine-import/pr-stats.ts`):
 - A row counts as changed, and so wakes the dashboard, only when its state, merge time or size
   changed. A PR read again with the same answer only moves `checked_at`.
 
-The step never fails the pass. When it stops early, as on a database error, the PRs it stored stay,
-and the pass prints `{"msg":"engine-import PR stats skipped","error":…}` on standard error and still
-exits with 0. The task may run `gh` and no other program (`--allow-run=gh`). The systemd unit needs
-nothing more: its `PATH` holds `/usr/bin/gh`, and `gh` signs in as the user who runs the timer, as
-it does for the old engine's `agent-import.service` in the same user manager. Until the old engine
-stops, both read up to 50 PRs every 10 minutes: at most 600 calls an hour, under the 5,000 points
-an hour GitHub gives a signed-in user.
+The step never fails the pass. When it stops early, as on a database error, the PRs it stored
+stay; the pass prints `{"msg":"engine-import PR stats skipped","error":…}` on standard error and
+exits with 0. 50 hanging calls cost 25 minutes, past the unit's 10-minute limit, so systemd stops
+the pass; the PRs stored before stay, and the next pass reads the rest.
 
-`gh` prints what GitHub returns. The worst output the step accepts is a `state` of any length,
-stored as text: a long one costs its size in memory and in the row. Every 50 calls that hang cost
-25 minutes, more than the unit's 10-minute limit, so systemd stops such a pass; the PRs stored
-before stay, and the next pass reads the rest.
+The task may run `gh` and no other program (`--allow-run=gh`). The unit's `PATH` holds
+`/usr/bin/gh`, which signs in as the user who runs the timer, as for the old engine's
+`agent-import.service`. Until the old engine stops, both read up to 50 PRs every 10 minutes: at
+most 600 calls an hour, under GitHub's 5,000 points an hour for a signed-in user. `gh` prints what
+GitHub returns: a `state` of any length is stored as text, costing its size in memory and the row.
 
 ## Run it once
 
@@ -124,11 +122,17 @@ DB_HOST=127.0.0.1 DB_PORT=5442 deno task engine:import
 
 ## Parity
 
-`tests/integration/engine-import.integration.test.ts` imports synthetic transcripts
-(`libs/server/engine-import/testing/fixture.ts`) in two passes and compares the six tables with the
-rows the old engine stored for the same files (`testing/old-rows.ts`). After a change to the
-fixture, `testing/old-rows-gen.ts` writes those rows again; its header has the command. To compare against the old
-engine on real transcripts, import the same copy on both sides with the same `import_since`, then:
+Two integration tests compare with what the old engine stored, from fixtures in
+`libs/server/engine-import/testing/`. After a fixture change, `old-rows-gen.ts` or
+`old-pr-stats-gen.ts` writes the old rows again; each header has the command.
+
+| Test (`tests/integration/`)           | What it compares                                                                                                                    |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `engine-import.integration.test.ts`   | Two passes over synthetic transcripts (`fixture.ts`) against the old engine's six tables (`old-rows.ts`)                            |
+| `engine-pr-stats.integration.test.ts` | Four passes over linked PRs and `gh` answers (`pr-fixture.ts`) against the old refresh's rows, calls and counts (`old-pr-stats.ts`) |
+
+To compare against the old engine on real transcripts, import the same copy on both sides with the
+same `import_since`, then:
 
 ```sh
 DB_HOST=127.0.0.1 DB_PORT=5442 ENGINE_SQLITE_PATH=<the old engine's file> \
@@ -139,13 +143,8 @@ It prints one line per table with the rows only one side has, and exits with 1 w
 `engine_pr_stats` differs even then: each engine stores the time it read a PR in `checked_at`, so
 only the state, merge time and size of its final rows can match.
 
-The PR stats have a parity test of their own,
-`tests/integration/engine-pr-stats.integration.test.ts`: four passes over the linked PRs and `gh` answers of `testing/pr-fixture.ts`, compared with the rows,
-the calls and the counts the old engine's refresh gave for them (`testing/old-pr-stats.ts`, written
-by `testing/old-pr-stats-gen.ts`; its header has the command).
-
 ## Next
 
-- [Ringmaster on the homelab](homelab.md#the-transcript-import): install and check the timer.
+- [Fill the engine's data on the homelab](homelab-engine-data.md#the-transcript-import): install and check the timer.
 - [Mirror the old engine's data](engine-mirror.md): the tables the old engine still owns.
 - [The operator's dashboard](engine-overview.md): what the imported data shows.

@@ -11,7 +11,7 @@ change needs the administrator role (an operator or supervisor gets 403 `ENGINE_
 | Where                                         | What                                                                                     |
 | --------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | SPA, `/limits`                                | The page. The rail's "Limits" (in the Account sheet on a phone), `g l`, the palette's "Go to limits" (or "limit", "lead limit", "budget", "concurrency", "slots"), Spend's "All limits" and Now's spent-budget alarm open it. Anyone below operator goes to the app's home. |
-| `PUT /api/engine/budget`                      | Sets the daily budget ([engine-overview.md](engine-overview.md#set-the-daily-budget)).   |
+| `PUT /api/engine/budget`                      | Sets the daily budget ([engine-budget.md](engine-budget.md)).   |
 | `PUT /api/engine/projects/:name/lead-limit`   | Sets one project's lead limit ([engine-projects.md](engine-projects.md#set-the-lead-limit)). |
 
 The admin app has no Limits page: its counterpart waits for the owner's word (`AGENTS.md`).
@@ -46,3 +46,8 @@ and today's spend) and the Projects page's list (`GET /api/engine/projects`, for
 its runs going). Both are read while the page is open and again on every hint that the mirror
 changed. Each save is one request; the page's savers are made when it opens and dropped when it
 closes, so a save still on its way never reports on the next page.
+
+## Next
+
+- [Spend](spend-page.md): today's spend against the daily budget, and a month's costs.
+- [Add a project](engine-projects.md): register a repository, which starts at lead limit 0.

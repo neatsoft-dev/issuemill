@@ -3,7 +3,7 @@
 # checkout's Postgres, then the linked PRs' state from GitHub with /usr/bin/gh, on the PATH below.
 # gh signs in as the user, as for the old engine's agent-import.service in the same user manager.
 # It only reads the transcripts. Started by the timer of the same name;
-# install and check it as docs/homelab.md, "The transcript import", says.
+# install and check it as docs/homelab-engine-data.md, "The transcript import", says.
 [Unit]
 Description=Ringmaster (next): import Claude Code transcripts into Postgres
 After=network-online.target

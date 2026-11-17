@@ -1,7 +1,7 @@
 /**
  * `deno task engine:compare`: runs every dashboard view on the old engine's SQLite file,
  * `ENGINE_SQLITE_PATH` (opened read-only), and on the Postgres the `DB_*` variables name, and
- * prints one JSON line per view with the rows only one side has (docs/engine-mirror.md). Exits
+ * prints one JSON line per view with the rows only one side has (docs/engine-mirror-views.md). Exits
  * with 1 when any view differs or a query fails.
  *
  * With `--tables`, it compares the transcript tables row by row instead (docs/engine-import.md,

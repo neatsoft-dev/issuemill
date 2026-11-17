@@ -14,8 +14,8 @@ import {
 } from "./engine-shadow-fixtures.ts"
 
 /**
- * The shadow report (docs/engine-queue.md) read from a real Postgres holding the mirror's tables
- * and the tick's. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in
+ * The shadow report (docs/engine-shadow-report.md) read from a real Postgres holding the mirror's
+ * tables and the tick's. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in
  * docs/handoff.md); it fails when they are missing rather than skipping.
  */
 

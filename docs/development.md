@@ -33,9 +33,9 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `engine:retro`               | The daily retro in shadow mode: expires lessons, prints its brief, starts nothing ([guide](engine-lessons.md#engineretro)) |
 | `engine:tick`                | One shadow tick: builds the queue, records what it would start, starts nothing ([guide](engine-queue.md)) |
 | `engine:dispatch`            | Runs until stopped: a shadow tick as soon as a lead slot frees, starting nothing ([guide](engine-queue.md#when-a-pass-runs)) |
-| `engine:shadow-report`       | One UTC day of the shadow tick against the old engine's lead starts, per project, read only ([guide](engine-queue.md#compare-with-the-old-engine)) |
+| `engine:shadow-report`       | One UTC day of the shadow tick against the old engine's lead starts, per project, read only ([guide](engine-shadow-report.md)) |
 | `engine:report`              | The daily report of the window from the mirror's tables; `--ntfy` pushes it once pushes are live ([guide](engine-report.md)) |
-| `engine:compare`             | Compares every dashboard view, or with `--tables` every transcript table, between the old SQLite file and Postgres ([guide](engine-mirror.md#compare-the-views)) |
+| `engine:compare`             | Compares every dashboard view, or with `--tables` every transcript table, between the old SQLite file and Postgres ([guide](engine-mirror-views.md#compare-the-views)) |
 | `engine:parity`              | The parity report for one UTC day: every dashboard view, the day's spend and the queue's differences, each explained or not, with a verdict, read only ([guide](engine-parity.md)) |
 | **Checks and tests**         |                                                                                                 |
 | `check`                      | Lint, format check, type check and unit tests                                                   |

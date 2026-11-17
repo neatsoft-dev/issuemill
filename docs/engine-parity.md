@@ -39,7 +39,7 @@ read-only snapshots. It runs no program.
 ## Data
 
 Every dashboard view, run on the old SQLite file and on Postgres, as
-[`engine:compare`](engine-mirror.md#compare-the-views) runs them. Each view shows its rows on each
+[`engine:compare`](engine-mirror-views.md#compare-the-views) runs them. Each view shows its rows on each
 side and how many rows only one side has, with the first 10 of them. A view whose columns differ
 lists both column lists instead. The section also gives the time the snapshots were taken.
 
@@ -53,7 +53,7 @@ covers 17:00 UTC of the 15th to 17:00 UTC of the 16th. A kind one side lacks sho
 
 ## Queue
 
-The [shadow report](engine-queue.md#compare-with-the-old-engine) of the same UTC day. Each issue
+The [shadow report](engine-shadow-report.md) of the same UTC day. Each issue
 only one engine chose is marked **explained**, with its cause, or **unexplained**:
 
 | Only in | Explained when                                                                           |
@@ -86,7 +86,7 @@ report is clean only when all three are.
 ## Size
 
 The data section holds every view in memory, as `engine:compare` does
-([engine-mirror.md](engine-mirror.md#size)). On the homelab's data of 2026-11-17 (120,363 rows in
+([engine-mirror-views.md](engine-mirror-views.md#size)). On the homelab's data of 2026-11-17 (120,363 rows in
 `v_slow_steps`), the whole report took 32 seconds and peaked at 467 MiB. The queue reads one day of
 decision rows. The report itself stays small: at most 10 differing rows per view and side, and the
 Markdown cuts any cell after 300 characters. That day's JSON was 67 KB.

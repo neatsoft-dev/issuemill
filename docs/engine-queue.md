@@ -1,11 +1,10 @@
 # Engine queue
 
-The new engine's queue and its tick, in shadow mode
-([spy4x/ringmaster#55](https://github.com/spy4x/ringmaster/issues/55)). Each tick works out what
-the old engine's tick would start now and records it as decision rows. It starts nothing: no
-`claude`, no unit, no run. `engine:shadow-report` compares its decisions with what the old engine
-did ([below](#compare-with-the-old-engine)); the handover that lets it start runs is
-spy4x/ringmaster#60.
+The new engine's tick works out what the old engine's tick would start now and records it as
+decision rows, in shadow mode
+([spy4x/ringmaster#55](https://github.com/spy4x/ringmaster/issues/55)). It starts nothing: no
+`claude`, no unit, no run. The [shadow report](engine-shadow-report.md) compares its decisions
+with what the old engine did. The handover that lets it start runs is spy4x/ringmaster#60.
 
 **You need:** this instance's Postgres with its migrations applied, the mirror filling the
 `engine_*` tables ([engine-mirror.md](engine-mirror.md)), and `gh` signed in on the `PATH`.
@@ -19,31 +18,32 @@ It prints one JSON line, `{ "success": true, "output": { "tickId", "decisions", 
 
 ## What it reads
 
-- **From the mirror, read only:** `engine_meta` (`paused`, `daily_budget_usd`, `max_leads`,
-  `usage_cache`, each `planner_order:<repo>` and each `planner_input:<repo>`), `engine_projects`
-  with `engine_project_limits`, `engine_runs` for today's spend, the runs still running and the
-  parked ones, `engine_events` for continuations and refusals, and `engine_queue` for the issues
-  the old engine's queue claimed. A missing row means the old engine's default. A lead limit set
-  in this instance (`project_lead_limits`, [engine-projects.md](engine-projects.md#set-the-lead-limit))
-  is not read: until the handover the tick obeys the old engine's limits, so its decisions stay
-  comparable with the old engine's. The handover switches the tick and the dispatcher to
-  `v_lead_limits`. A daily budget set here (`daily_budget`,
-  [engine-overview.md](engine-overview.md#set-the-daily-budget)) is not read either, for the same
-  reason; the handover switches the tick's budget stop to it too. A planner order
-  that is no list of `owner/repo#n` fails the tick. A planning input that is no
-  `{ at, refs }` with a readable time and a list of `owner/repo#n` counts as missing, so the
-  repository is planned again.
-- **The usage cache only.** The tick never runs `claude -p /usage`. A cache that is missing,
-  unreadable or older than 15 minutes counts as unreadable, which stops nothing, as in the old
+The tick writes only this instance's tables, never the mirror's or GitHub.
+
+| Source               | What the tick takes from it                                                                                                                                                                      |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The mirror           | The old engine's settings (paused, daily budget, overall ceiling, each repository's planner order and planning input), projects and lead limits, runs, events, and the issues its queue claimed. |
+| The usage cache      | Session and weekly usage, as the old engine cached it. The tick never runs `claude -p /usage`.                                                                                                   |
+| GitHub, through `gh` | Focus repositories' issues and milestones, tooling fixes from `spy4x/dotfiles` and `spy4x/ringmaster`, blockers, stale claims, and "Waiting on you" every 10 minutes.                            |
+
+A missing mirror row means the old engine's default. "Waiting on you" covers every registered
+repository ([engine-waiting.md](engine-waiting.md)).
+
+Until the handover, the tick obeys the old engine's limits, so its decisions stay comparable:
+
+- A lead limit set in this instance ([engine-projects.md](engine-projects.md#set-the-lead-limit))
+  is not read. The handover switches the tick and the dispatcher to `v_lead_limits`.
+- A daily budget set here ([engine-budget.md](engine-budget.md)) is not read either. The handover
+  switches the tick's budget stop to it.
+
+What bad input does:
+
+- A planner order that is no list of `owner/repo#n` fails the tick.
+- A planning input that is no `{ at, refs }` with a readable time and a list of `owner/repo#n`
+  counts as missing, so the repository is planned again.
+- A usage cache that is missing, unreadable or older than 15 minutes stops nothing, as in the old
   engine.
-- **GitHub through `gh`:** the open issues and milestones of each focus repository, the open
-  issues of `spy4x/dotfiles` and `spy4x/ringmaster` for tooling fixes, and, for each item the pass
-  reaches, its issue, what blocks it, its parent and the issues it needs first. Where a focus
-  repository has `in-progress` issues, its open pull requests and each such issue's timeline, to
-  find stale claims; for each waiting item, whether the issues it waits on are still open. Every
-  answer is checked against its expected shape, and every call has a deadline. At most every 10
-  minutes, every registered repository's open issues and pull requests for "Waiting on you"
-  ([engine-waiting.md](engine-waiting.md)). The tick never writes to GitHub.
+- Every GitHub answer is checked against its expected shape, and every call has a deadline.
 
 ## One pass
 
@@ -110,10 +110,10 @@ Not here yet: answers, leases, merges and holds (spy4x/ringmaster#56 and later).
 ## When a pass runs
 
 The dispatcher, `deno task engine:dispatch`, runs passes on the homelab, the way the old
-dashboard's dispatcher runs the old tick ([homelab.md](homelab.md#the-engine-dispatcher)). Every
-15 seconds it reads the mirror: the running lead and planning runs, the mirrored project limits
-(not those set here, as the tick), and the
-`paused` and `max_leads` settings. A slot is free when the engine is not paused, the overall
+dashboard's dispatcher runs the old tick
+([homelab-engine-jobs.md](homelab-engine-jobs.md#the-engine-dispatcher)). Every 15 seconds it
+reads the mirror: the running lead and planning runs, the mirrored project limits (not those set
+here, as the tick), and the `paused` and `max_leads` settings. A slot is free when the engine is not paused, the overall
 ceiling is not full, and some registered project runs fewer lead slots than its limit, counted as
 the tick counts them. With a free slot, a pass runs on the first read, at once after a settings
 change, 10 seconds after a lead run ends, and every 5 minutes while the slot stays free. With no
@@ -123,42 +123,6 @@ copies the old engine every 5 minutes, so a pass can come that much after the ol
 Each pass is one shadow tick in the dispatcher's own process, on its Postgres pool, and logs the
 tick's JSON on one line prefixed `dispatcher:`. The task holds `engine:tick`'s permissions, so it
 may run `gh` and nothing else. SIGTERM or SIGINT stops it after the current pass.
-
-## Compare with the old engine
-
-```sh
-deno task engine:shadow-report --day 2026-11-12             # one JSON line
-deno task engine:shadow-report --day 2026-11-12 --markdown  # a report to post on GitHub
-```
-
-It reads Postgres only, in one read-only snapshot, and runs no program. The day is UTC, from
-00:00 to 24:00. It exits with 0, 1 when the read fails, or 2 for a missing, impossible or extra
-argument, which reads nothing.
-
-- **The window** runs from the day's first tick decision to its last, and the report prints it.
-  The old engine's starts outside it are counted per project, never called differences. A day
-  with no tick decision answers an empty report that says so.
-- **The new engine's choices:** the issues with a `would_start` or `would_continue` row in the
-  window, once each, with the first such row's time, rank and reason.
-- **The old engine's choices:** the issues of its lead runs (`engine_runs` named `tick`) started in
-  the window, with the first start and the number of starts.
-- **Both** holds an issue both chose in the window, whatever the order. An old start up to 10
-  minutes before the new engine's first choice of the issue counts too, even before the window,
-  since the mirror copies every 5 minutes. **Only new** and **only old** hold the rest.
-
-Each issue carries two reasons. The new engine's is its choice; for an issue only the old engine
-started, its latest row on the issue at or before that start (its kind, rank, reason and
-`waits_on`), else a `stopped` row of the tick before the start that holds every project or this
-one, else `no decision row`; with the time of that row. The old engine's is its `engine_queue`
-entry as it stands now (source, rank, status) or `not in the old queue`, plus `after a parked run`
-when its run of the issue before was parked. For an issue only the new engine chose, it also says
-whether the old engine was already running the issue then, the usual reason. The mirrored start
-events are cut to 300 characters and hold no reason, so the report does not read them.
-
-In the JSON, a line only the old engine started also carries `newDecision`, the row its reason
-names as data (tick, time, kind, rank, and `noSlot` when it was held for a lead slot), and a line
-only the new engine chose carries `oldRunningSince`. The [parity report](engine-parity.md) reads
-them to mark each difference explained or not.
 
 ## Tables
 
@@ -174,13 +138,13 @@ A project set to `shadow = false` still starts nothing: its items get `stopped` 
 
 ## Code
 
-`libs/server/engine-queue/`: `mirror.ts` reads the inputs, `stops.ts` the stops, `github.ts` the
-`gh` port, `plan.ts` and `build.ts` the queue, `refs.ts` the blockers in issue text, `stale.ts`
-the stale claims, `room.ts` the lead slots, `parked.ts` the continuations, `planners.ts` the
-planning runs, `tick.ts` the pass, `store.ts` the tables, `cli.ts` the command, `dispatcher.ts`
-when a pass runs, and `shadow-report.ts` with `shadow-report-cli.ts` the comparison and its
-command. The tick takes no runner; `engine:tick` and `engine:dispatch` may run `gh` and nothing
-else (`--allow-run=gh`), and `engine:shadow-report` runs nothing. Tests: the unit tests beside the
-code, and `tests/integration/engine-queue.integration.test.ts`,
-`tests/integration/engine-dispatcher.integration.test.ts` and
-`tests/integration/engine-shadow-report.integration.test.ts` on Postgres.
+The code is in `libs/server/engine-queue/`, one file per step of the pass. `tick.ts` runs the
+pass, and `dispatcher.ts` decides when. The tick takes no runner; `engine:tick` and `engine:dispatch`
+may run `gh` and nothing else (`--allow-run=gh`). Tests sit beside the code, and the
+`engine-queue` and `engine-dispatcher` integration tests in `tests/integration/` run on Postgres.
+
+## Next
+
+- [Compare the shadow tick with the old engine](engine-shadow-report.md): one UTC day.
+- [Engine waiting](engine-waiting.md): what the tick reads as waiting on the owner.
+- [Engine parity report](engine-parity.md): the day's verdict before the old instance stops.

@@ -1,6 +1,6 @@
 /**
  * Runs every dashboard view on the old engine's SQLite file and on the mirror's Postgres, and
- * reports the rows that differ (docs/engine-mirror.md, "Compare the views"). Compares the
+ * reports the rows that differ (docs/engine-mirror-views.md, "Compare the views"). Compares the
  * transcript tables row by row too (docs/engine-import.md, "Check parity").
  *
  * @module

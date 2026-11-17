@@ -1,7 +1,7 @@
 /**
  * The column kinds of the old engine's SQLite tables: for each, what a SQLite value must look
  * like (an arktype type), how it becomes the value Postgres stores, and the Postgres type the
- * mirror reads it as. docs/engine-mirror.md has the same mapping as a table.
+ * mirror reads it as. docs/engine-mirror-views.md has the same mapping as a table.
  *
  * @module
  */

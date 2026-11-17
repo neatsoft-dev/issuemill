@@ -35,7 +35,7 @@ In this order, each section only when it has something:
 1. **Achievements**: the queue issues done in the window, each with its split, step or dependency
    tag and its run's PRs, then the runs' good news. `- none` when there is neither.
 2. **Spend**: today's spend against the daily budget (the one
-   [set here](engine-overview.md#set-the-daily-budget), else the mirrored one), the window's, the merged issues per $100,
+   [set here](engine-budget.md), else the mirrored one), the window's, the merged issues per $100,
    and how many done issues were features, split steps and dependencies.
 3. **Failures**: failed, timed-out, over-budget and out-of-turns runs, and the blocked issues.
 4. **Waiting**: the waiting issues with their PRs and what they wait on.
@@ -61,7 +61,7 @@ of them. A push ntfy took is a `pushes` row of kind 4.
 Before that, `--ntfy` sends nothing and records nothing. The output then ends with
 `Push skipped: shadow mode, ENGINE_PUSHES_LIVE is not true before the handover.`
 
-The daily unit runs `engine:report --since 24h --ntfy` at 09:00: [install it](homelab.md#the-daily-report).
+The daily unit runs `engine:report --since 24h --ntfy` at 09:00: [install it](homelab-engine-jobs.md#the-daily-report).
 
 ## Next
 

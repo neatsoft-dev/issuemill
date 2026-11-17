@@ -1,6 +1,6 @@
 /**
  * The old engine's data as this instance's screens show it: the overview's shape, the banner's
- * rules, the names of projects (docs/engine-overview.md) and a run's page (docs/engine-run-page.md).
+ * rules, the names of projects (docs/engine-project-page.md) and a run's page (docs/engine-run-page.md).
  *
  * @module
  */

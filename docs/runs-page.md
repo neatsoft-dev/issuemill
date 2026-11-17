@@ -55,4 +55,4 @@ The page reads again on every mirror hint while it is open, as Now does
 ## Next
 
 - [A run's page](engine-run-page.md)
-- [Now and a project's page](engine-overview.md)
+- [Now](engine-overview.md)

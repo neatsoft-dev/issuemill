@@ -96,7 +96,7 @@ or when Postgres fails, it exits with 1 as well. It takes no arguments.
 
 The task may reach only Postgres and read files. It may not write files or run any program, and its
 code holds no pusher, so a shadow retro can send no push and write nothing to GitHub. A daily unit
-runs it at 00:05: [install it](homelab.md#the-daily-retro).
+runs it at 00:05: [install it](homelab-engine-jobs.md#the-daily-retro).
 
 ## The table
 

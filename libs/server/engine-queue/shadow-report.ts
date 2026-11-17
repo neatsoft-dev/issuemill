@@ -1,5 +1,5 @@
 /**
- * The shadow report (docs/engine-queue.md, "Compare with the old engine"): for one UTC day, which
+ * The shadow report (docs/engine-shadow-report.md): for one UTC day, which
  * issues the new engine's shadow tick would have started and which ones the old engine started,
  * per project, each with both engines' reasons. Pure: the rows come in, the report goes out.
  *

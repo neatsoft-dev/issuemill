@@ -1,8 +1,8 @@
 /**
  * `deno task engine:shadow-report --day <yyyy-mm-dd> [--markdown]`: compares one UTC day of the new
- * engine's shadow tick with the old engine's lead starts (docs/engine-queue.md, "Compare with the
- * old engine"). Reads Postgres from the `DB_*` variables, writes nothing and runs no program.
- * Prints one JSON line, or the Markdown report, and exits with the report's code.
+ * engine's shadow tick with the old engine's lead starts (docs/engine-shadow-report.md). Reads
+ * Postgres from the `DB_*` variables, writes nothing and runs no program. Prints one JSON line, or
+ * the Markdown report, and exits with the report's code.
  *
  * @module
  */

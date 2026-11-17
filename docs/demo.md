@@ -124,7 +124,7 @@ updates the demo in the same PR:
   there is no limit to set. The view `v_lead_limits` reads that table and the mirrored limits, so
   it shows no rows and needs no change.
 - **The daily budget set here** (`daily_budget`,
-  [engine-overview.md](engine-overview.md#set-the-daily-budget)) is wiped like the rest and seeded
+  [engine-budget.md](engine-budget.md)) is wiped like the rest and seeded
   with nothing: a demo server mirrors no budget, so its pages show the default $300.
 - **Answers to "Needs you"** (`ask_answers`, [engine-asks.md](engine-asks.md#answers-to-needs-you))
   are wiped like the rest and seeded with nothing: a demo server mirrors no asks, so it has nothing

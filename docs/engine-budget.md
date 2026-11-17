@@ -1,0 +1,53 @@
+# Set the daily budget
+
+Set the lead's daily budget in this instance through the API, as Spend and Limits do.
+
+**You need:** an account with the administrator role and its second factor. Below operator the
+call answers 404; an operator or supervisor gets 403 `ENGINE_ADMIN_ONLY`.
+
+## The call
+
+`PUT /api/engine/budget` with `{ "value": 150, "expected": 200 }` sets the daily budget in whole
+dollars: `value` is the new budget, `expected` the budget the page showed. It sits behind the
+same-origin check, as every engine write. Spend sets it in place
+([spend-page.md](spend-page.md#change-the-daily-budget)), and so does [Limits](limits-page.md).
+The answers, in order:
+
+| Answer | Code             | When                                                                                                                                                                         |
+| ------ | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | `BUDGET_INVALID` | The body is not JSON, is over the API's 64 KiB cap, or is not exactly `{ value, expected }` with `value` a whole number from 0 to 1000 and `expected` a whole number from 0. |
+| 409    | `BUDGET_CHANGED` | The budget now is not `expected`; `details.current` holds it, and the message says it.                                                                                       |
+| 200    |                  | `{ budgetUsd, previous, todayUsd }`: the budget now, the one before, and today's spend in dollars.                                                                           |
+
+A `value` equal to the budget now answers 200 with `previous` equal to `budgetUsd` and writes
+nothing, so a retried request logs once. Undo is the same call with the two numbers swapped. A
+budget at or below `todayUsd` stops no run: the runs already going finish, and the pages show the
+over-budget alarm. The maximum, 1000, is the old engine's (`MAX_DAILY_BUDGET_USD` in
+`libs/domain/engine`).
+
+## What a change writes
+
+In one transaction, a change writes:
+
+- the one row of `daily_budget`: the dollars, who set it and when;
+- an `audit_events` row of kind `engine.budget_set`, with `{ old, new }` in `details`, the actor
+  and the request id;
+- an engine change notification.
+
+Two sets take one lock, so the second reads the first's budget and answers 409.
+
+## Who reads it
+
+Now, a project's page, Spend and the daily report read the budget set here when there is one,
+else the mirrored `engine_meta.daily_budget_usd` (`readBudget` in
+`libs/server/engine-overview/budget.ts`).
+
+The set never writes `engine_meta` nor the old engine's file, so the old engine keeps its own
+budget until the handover ([spy4x/ringmaster#60](https://github.com/spy4x/ringmaster/issues/60)).
+The tick reads only the mirrored budget, so the shadow tick keeps comparing with the old engine
+honestly ([engine-queue.md](engine-queue.md#what-it-reads)).
+
+## Next
+
+- [Limits](limits-page.md): the page that sets the budget beside each project's lead limit.
+- [Spend](spend-page.md#change-the-daily-budget): changing the budget in place.

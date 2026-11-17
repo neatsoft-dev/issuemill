@@ -6,7 +6,7 @@ import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { signUpWithCode } from "./fixtures/sign-up.ts"
 
 /**
- * A project's page (`/projects/:name`, docs/engine-overview.md): `l` focuses the lead limit, an
+ * A project's page (`/projects/:name`, docs/engine-project-page.md): `l` focuses the lead limit, an
  * arrow sets it at once with a toast that offers Undo, the page passes axe-core without sideways
  * scrolling at 390 px, and "Stop all runs" asks first, then says which runs it could not stop.
  */

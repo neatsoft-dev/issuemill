@@ -1,6 +1,10 @@
 # Ringmaster on the homelab
 
-Where Ringmaster runs, how a person reaches it, how to deploy it again and where its backup goes.
+Where Ringmaster runs, how a person reaches it, how to deploy it again, where its backup goes and
+how the operator's account is made.
+
+**You need:** a shell on the owner's workstation, and the age key in place to deploy
+([Deploy again](#deploy-again)).
 
 ## Where it runs
 
@@ -140,183 +144,9 @@ above still makes the owner's account, since it writes to the database and never
 SPA's screens for signing up with an invitation are
 [spy4x/seed#913](https://github.com/spy4x/seed/issues/913).
 
-## The engine mirror
+## Next
 
-A systemd user timer copies the old engine's data into this instance's Postgres every 5 minutes
-([engine-mirror.md](engine-mirror.md)). Its units are in `infra/systemd/`, and the deploy copies
-them here with the rest of the files.
-
-Install or refresh it after a deploy that brings or changes the units. Each command is safe to run
-again:
-
-```sh
-cd /home/spy4x/apps/ringmaster-next
-systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-mirror.service"
-systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-mirror.timer"
-systemctl --user daemon-reload
-systemctl --user enable --now ringmaster-next-engine-mirror.timer
-```
-
-Run one pass now and read its report:
-
-```sh
-systemctl --user start ringmaster-next-engine-mirror.service
-journalctl --user -u ringmaster-next-engine-mirror.service -n 20 --no-pager
-```
-
-Check that the timer is scheduled and the last pass succeeded:
-
-```sh
-systemctl --user list-timers ringmaster-next-engine-mirror.timer
-systemctl --user status ringmaster-next-engine-mirror.service --no-pager
-```
-
-To stop it, `systemctl --user disable --now ringmaster-next-engine-mirror.timer`. The old engine
-and its file are untouched either way.
-
-The same pass records the checkouts under `~/sync/code` (`ENGINE_CODE_ROOT` in the unit) for "Add
-project" ([engine-mirror.md](engine-mirror.md#checkouts)). The API runs in a container that cannot
-see that folder, and the folder is not mounted into it: the API reads the list the mirror wrote.
-A repository cloned a moment ago can be added after the next pass, or after a pass started by hand
-as above. Its report ends with one line, `engine-mirror checkouts`, with the number recorded:
-
-```sh
-journalctl --user -u ringmaster-next-engine-mirror.service -n 20 --no-pager | grep checkouts
-```
-
-## The transcript import
-
-A systemd user timer reads what Claude Code's transcripts in `~/.claude/projects` gained into this
-instance's Postgres every 10 minutes ([engine-import.md](engine-import.md)). It only reads the
-transcripts, then reads the linked PRs' state with `gh`, signed in as the user who runs the timer.
-Its units sit next to the mirror's in `infra/systemd/`.
-
-Install or refresh it after a deploy that brings or changes the units. Each command is safe to run
-again:
-
-```sh
-cd /home/spy4x/apps/ringmaster-next
-systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-import.service"
-systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-import.timer"
-systemctl --user daemon-reload
-systemctl --user enable --now ringmaster-next-engine-import.timer
-```
-
-Run one pass now and read its report, one JSON line with the files, lines, rows it changed and PRs
-it read:
-
-```sh
-systemctl --user start ringmaster-next-engine-import.service
-journalctl --user -u ringmaster-next-engine-import.service -n 20 --no-pager
-```
-
-Check that the timer is scheduled and the last pass succeeded:
-
-```sh
-systemctl --user list-timers ringmaster-next-engine-import.timer
-systemctl --user status ringmaster-next-engine-import.service --no-pager
-```
-
-To stop it, `systemctl --user disable --now ringmaster-next-engine-import.timer`. The transcripts
-are untouched either way.
-
-## The engine dispatcher
-
-A systemd user service runs the new engine's shadow tick as soon as a lead slot frees, after a
-settings change, and every few minutes besides ([engine-queue.md](engine-queue.md#when-a-pass-runs)).
-Each pass writes its decision rows to `tick_decisions` and starts nothing. It reads the mirror's
-tables, so install the mirror first. Its unit sits next to the mirror's in `infra/systemd/`; it
-needs `gh` signed in for this user.
-
-Install or refresh it after a deploy that brings or changes the unit. Each command is safe to run
-again; `restart` makes a running dispatcher load the new code:
-
-```sh
-cd /home/spy4x/apps/ringmaster-next
-systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-dispatcher.service"
-systemctl --user daemon-reload
-systemctl --user enable --now ringmaster-next-engine-dispatcher.service
-systemctl --user restart ringmaster-next-engine-dispatcher.service
-```
-
-Check that it runs and read its passes, one `dispatcher:` line each with the tick's JSON:
-
-```sh
-systemctl --user status ringmaster-next-engine-dispatcher.service --no-pager
-journalctl --user -u ringmaster-next-engine-dispatcher.service -n 20 --no-pager
-```
-
-To stop it, `systemctl --user disable --now ringmaster-next-engine-dispatcher.service`. It ends
-after the pass it is in. The old engine is untouched either way.
-
-## The daily report
-
-A systemd user timer writes the new engine's daily report at 09:00 every day
-([engine-report.md](engine-report.md)). It reads the mirror's tables, so install the mirror first,
-and it needs `gh` signed in for this user. Until the handover it pushes nothing: the report goes to
-the journal only. Its units sit next to the mirror's in `infra/systemd/`.
-
-Install or refresh it after a deploy that brings or changes the units. Each command is safe to run
-again:
-
-```sh
-cd /home/spy4x/apps/ringmaster-next
-systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-report.service"
-systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-report.timer"
-systemctl --user daemon-reload
-systemctl --user enable --now ringmaster-next-engine-report.timer
-```
-
-Make one report now and read it:
-
-```sh
-systemctl --user start ringmaster-next-engine-report.service
-journalctl --user -u ringmaster-next-engine-report.service -n 80 --no-pager
-```
-
-Check that the timer is scheduled and the last report succeeded:
-
-```sh
-systemctl --user list-timers ringmaster-next-engine-report.timer
-systemctl --user status ringmaster-next-engine-report.service --no-pager
-```
-
-To stop it, `systemctl --user disable --now ringmaster-next-engine-report.timer`. The old engine's
-report is untouched either way.
-
-## The daily retro
-
-A systemd user timer runs the new engine's retro in shadow mode at 00:05 every day
-([engine-lessons.md](engine-lessons.md#engineretro)). It expires the engine's lessons and writes the
-retro's brief to the journal; it starts no run, sends no push and writes nothing to GitHub. Its
-pause rule reads the mirror's tables, so install the mirror first. The brief's template comes from
-the old repository's `src` (`ENGINE_BRIEFS_DIR=%h/sync/code/ringmaster/src` in the unit), so the
-briefs keep one source until the handover.
-
-Install or refresh it after a deploy that brings or changes the units. Each command is safe to run
-again:
-
-```sh
-cd /home/spy4x/apps/ringmaster-next
-systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-retro.service"
-systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-retro.timer"
-systemctl --user daemon-reload
-systemctl --user enable --now ringmaster-next-engine-retro.timer
-```
-
-Run one retro now and read its brief:
-
-```sh
-systemctl --user start ringmaster-next-engine-retro.service
-journalctl --user -u ringmaster-next-engine-retro.service -n 120 --no-pager
-```
-
-Check that the timer is scheduled and the last retro succeeded:
-
-```sh
-systemctl --user list-timers ringmaster-next-engine-retro.timer
-systemctl --user status ringmaster-next-engine-retro.service --no-pager
-```
-
-To stop it, `systemctl --user disable --now ringmaster-next-engine-retro.timer`. The old engine's
-retro is untouched either way.
+- [Fill the engine's data on the homelab](homelab-engine-data.md): the engine mirror and the
+  transcript import timers.
+- [Run the engine's jobs on the homelab](homelab-engine-jobs.md): the dispatcher, the daily report
+  and the daily retro.

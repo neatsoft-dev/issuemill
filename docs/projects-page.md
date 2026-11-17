@@ -3,7 +3,7 @@
 Projects lists every project for an operator, read from the [engine mirror](engine-mirror.md):
 how many runs go now against its lead limit, what waits in its queue, what needs the owner and
 what it cost over 7 days. A glance tells a busy project from an idle one, and each row opens
-[the project's page](engine-overview.md).
+[the project's page](engine-project-page.md).
 
 **You need:** an account with the operator role or higher, and a database the mirror has filled.
 
@@ -60,6 +60,6 @@ The page reads again on every mirror hint while it is open, as Now does
 
 ## Next
 
-- [Now and a project's page](engine-overview.md)
+- [Now](engine-overview.md)
 - [Add a project](engine-projects.md)
 - [Runs](runs-page.md)

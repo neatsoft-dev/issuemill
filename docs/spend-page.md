@@ -61,7 +61,7 @@ field open with the API's words, "Choose a whole number of dollars from 0 to 100
 saved.", and saves nothing; the amount shown closes the field without a save.
 
 The save is `PUT /api/engine/budget` with the budget the page showed as `expected`
-([engine-overview.md](engine-overview.md#set-the-daily-budget)). Once it lands, the bar and the
+([engine-budget.md](engine-budget.md)). Once it lands, the bar and the
 chart's budget line change at once, and a toast says "Daily budget set to $150." with today's
 spend ("$42 spent today.", or that no new run starts today when the spend is at or over it) and
 **Undo**. Undo sets the budget back the same way, and its own toast offers Undo again. A budget
@@ -95,3 +95,8 @@ tool calls and lessons, and the answer stays a few kilobytes, since every list i
 
 The page reads again on every mirror hint while it is open, as Now does
 ([live updates](engine-overview.md#live-updates)).
+
+## Next
+
+- [Limits](limits-page.md): the daily budget beside each project's lead limit.
+- [Import Claude Code transcripts](engine-import.md): where the costs come from.

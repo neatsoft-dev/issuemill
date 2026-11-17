@@ -1,0 +1,117 @@
+# Run the engine's jobs on the homelab
+
+Install the new engine's three jobs on the owner's workstation: the dispatcher, the daily report
+and the daily retro. All three run in shadow mode until the handover.
+
+**You need:**
+
+- a shell on the owner's workstation, where the instance runs ([Ringmaster on the homelab](homelab.md));
+- the engine mirror's timer installed first, since all three read the mirror's tables
+  ([Fill the engine's data](homelab-engine-data.md#the-engine-mirror));
+- `gh` signed in for this user, for the dispatcher and the daily report.
+
+Each job's units sit next to the mirror's in `infra/systemd/`. Install or refresh a job after a
+deploy that brings or changes its units. Each command is safe to run again.
+
+## The engine dispatcher
+
+A systemd user service runs the new engine's shadow tick as soon as a lead slot frees, after a
+settings change, and every few minutes besides ([engine-queue.md](engine-queue.md#when-a-pass-runs)).
+Each pass writes its decision rows to `tick_decisions` and starts nothing.
+
+Install or refresh it; `restart` makes a running dispatcher load the new code:
+
+```sh
+cd /home/spy4x/apps/ringmaster-next
+systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-dispatcher.service"
+systemctl --user daemon-reload
+systemctl --user enable --now ringmaster-next-engine-dispatcher.service
+systemctl --user restart ringmaster-next-engine-dispatcher.service
+```
+
+Check that it runs and read its passes, one `dispatcher:` line each with the tick's JSON:
+
+```sh
+systemctl --user status ringmaster-next-engine-dispatcher.service --no-pager
+journalctl --user -u ringmaster-next-engine-dispatcher.service -n 20 --no-pager
+```
+
+To stop it, `systemctl --user disable --now ringmaster-next-engine-dispatcher.service`. It ends
+after the pass it is in. The old engine is untouched either way.
+
+## The daily report
+
+A systemd user timer writes the new engine's daily report at 09:00 every day
+([engine-report.md](engine-report.md)). Until the handover it pushes nothing: the report goes to
+the journal only.
+
+Install or refresh it:
+
+```sh
+cd /home/spy4x/apps/ringmaster-next
+systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-report.service"
+systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-report.timer"
+systemctl --user daemon-reload
+systemctl --user enable --now ringmaster-next-engine-report.timer
+```
+
+Make one report now and read it:
+
+```sh
+systemctl --user start ringmaster-next-engine-report.service
+journalctl --user -u ringmaster-next-engine-report.service -n 80 --no-pager
+```
+
+Check that the timer is scheduled and the last report succeeded:
+
+```sh
+systemctl --user list-timers ringmaster-next-engine-report.timer
+systemctl --user status ringmaster-next-engine-report.service --no-pager
+```
+
+To stop it, `systemctl --user disable --now ringmaster-next-engine-report.timer`. The old engine's
+report is untouched either way.
+
+## The daily retro
+
+A systemd user timer runs the new engine's retro in shadow mode at 00:05 every day
+([engine-lessons.md](engine-lessons.md#engineretro)). It expires the engine's lessons and writes the
+retro's brief to the journal. It starts no run, sends no push and writes nothing to GitHub. Its
+pause rule reads the mirror's tables.
+
+The brief's template comes from the old repository's `src`
+(`ENGINE_BRIEFS_DIR=%h/sync/code/ringmaster/src` in the unit), so the briefs keep one source until
+the handover.
+
+Install or refresh it:
+
+```sh
+cd /home/spy4x/apps/ringmaster-next
+systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-retro.service"
+systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-retro.timer"
+systemctl --user daemon-reload
+systemctl --user enable --now ringmaster-next-engine-retro.timer
+```
+
+Run one retro now and read its brief:
+
+```sh
+systemctl --user start ringmaster-next-engine-retro.service
+journalctl --user -u ringmaster-next-engine-retro.service -n 120 --no-pager
+```
+
+Check that the timer is scheduled and the last retro succeeded:
+
+```sh
+systemctl --user list-timers ringmaster-next-engine-retro.timer
+systemctl --user status ringmaster-next-engine-retro.service --no-pager
+```
+
+To stop it, `systemctl --user disable --now ringmaster-next-engine-retro.timer`. The old engine's
+retro is untouched either way.
+
+## Next
+
+- [Engine queue](engine-queue.md): what each dispatcher pass decides.
+- [Engine report](engine-report.md): what the daily report holds.
+- [Engine lessons](engine-lessons.md): the lessons the retro expires and briefs.

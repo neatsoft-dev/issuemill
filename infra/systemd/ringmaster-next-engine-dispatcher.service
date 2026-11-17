@@ -1,7 +1,7 @@
 # The new engine's dispatcher (docs/engine-queue.md, "When a pass runs"): polls the mirror's
 # engine_ tables in this checkout's Postgres and runs one shadow tick per pass, as soon as a lead
 # slot frees. A pass records decision rows and starts nothing; the task may run `gh` and no other
-# program. Install and check it as docs/homelab.md, "The engine dispatcher", says.
+# program. Install and check it as docs/homelab-engine-jobs.md, "The engine dispatcher", says.
 [Unit]
 Description=Ringmaster (next): the engine dispatcher, shadow ticks only
 After=network-online.target

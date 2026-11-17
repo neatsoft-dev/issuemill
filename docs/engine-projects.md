@@ -94,5 +94,5 @@ honestly ([engine-queue.md](engine-queue.md#what-it-reads)).
 
 ## Next
 
-- [Now and a project's page](engine-overview.md): where the new project shows.
+- [Now](engine-overview.md): where the new project shows.
 - [Mirror the old engine's data](engine-mirror.md#checkouts): how the checkouts are recorded.

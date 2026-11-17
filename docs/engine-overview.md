@@ -1,9 +1,8 @@
-# Now and a project's page
+# Now
 
-Now, the operator's home, shows every project of the old engine on one page, and each project on
-a page of its own, read from the
+Now, the operator's home, shows every project of the old engine on one page, read from the
 [engine mirror](engine-mirror.md) and the [transcript import](engine-import.md), and updates itself
-when a pass of either changes rows.
+when a pass of either changes rows. Each project also has [a page of its own](engine-project-page.md).
 
 **You need:** an account with the operator role or higher, and a database the mirror has filled.
 
@@ -97,78 +96,11 @@ Reconnecting…", then "Live again." for a few seconds.
 
 ### The admin overview
 
-The admin app's `/engine` shows cards whose wording and numbers match the old
-engine's dashboard:
-
-1. **Alarms**: the lead's pause, today's budget when spent, a run that failed or cost over $100
-   in the last 24 hours, stalls of the headless loop in that time, and a transcript import whose newest session is older
-   than a day.
-2. **Needs you**: open asks and blocked queue items, grouped by project, read-only. Its caption
-   counts only the rows with no answer.
-3. **Today's budget**: the cost of the runs that started today against the daily budget. The
-   budget is the one [set here](#set-the-daily-budget), else the mirrored
-   `engine_meta.daily_budget_usd`, or $300 when that is unset or invalid.
-4. **Key figures**: merged issues per $100 over 7 and 30 days, runs today and running now, and
-   failed runs over 7 days.
-5. **Lead runs**: the last 20, newest first. Each opens [the run's page](engine-run-page.md).
-6. **Spend per day**: 30 days, one series per kind of session.
-7. **Queue**: counts per status and the open items, blocked first.
-8. **Spend by project, 7 days**: what the sessions of the last 7 × 24 hours cost and how many there
-   were, per project read from the session's folder, the 8 costliest.
-9. **Time lost, 7 days**: open lessons that cost minutes, one row per kind, and the measured CI
-   waits, the 5 longest. The CI-wait row takes the measured waits' time and cost, and a lesson's
-   estimate only when no wait was measured.
-10. **Slowest steps, 7 days**: the 5 longest tool calls, by tool name, project and run. A call's
-    input is never read: it can hold prompts or secrets.
-11. **Run outcomes, 7 days**: the runs that started in the last 7 × 24 hours and have ended,
-    counted per status.
-
-Cards 8 to 11 are on the overview only, as on the old dashboard. Each is a table with its
-numbers in columns, so a screen reader reads every row.
-
-The overview also lists every project with a page under its header, and links each project name in
-"Needs you" and in the runs to that page. A group with more than five rows links to the page
-as "N more on X's page".
+The admin app's read-only cards have a page of their own: [The admin overview](engine-admin-overview.md).
 
 ### A project's page
 
-A project has a page when it has a run, a queue item, a lead limit (set here or in the old engine)
-or a registration (in the old engine or here). "Other sessions" and sessions outside `~/sync/code`
-have none. Its screen is `ProjectScreen` (`libs/ui/project-screen.tsx`), wired by `ProjectView`.
-
-- **The header**: the project's name, a link back to Projects and one line, "2 of 3 running · 7
-  queued · $112 7d", each part only when it says something. More actions holds "Stop all
-  runs", while a run goes and the browser is online, and "Open on GitHub".
-- **Lead limit**: a stepper from 0 ("Off") to 10 that applies each change at once
-  ([Set the lead limit](engine-projects.md#set-the-lead-limit)). A toast says "Lead limit set to
-  N." with Undo, and adds that the runs already going finish when the limit drops below them, or
-  that the daily budget still applies when it rises. Clicks that come while a change is saved are
-  sent after it, each with the limit the last one set as `expected`. Each open page saves its own
-  changes, so a save still on its way when you leave never reports on the next page. When the API
-  answers that the limit was that number already (another tab set it), the toast says "Lead limit
-  is N." with no Undo. A 409 shows the limit now and
-  the API's words under the stepper. Offline the stepper is inert and says "Connect to change the
-  lead limit." `l` focuses it, as does the palette's "Change the lead limit".
-- **Running now** and **Needs you**: Now's rows for this project, hidden when empty. A "Needs you"
-  row opens its run or its GitHub item; answering stays on Now.
-- **Queue · N**: the open items, blocked first, each with what its status means; a waiting item
-  says what it waits on. The whole row opens its issue on GitHub; the issues it waits on are links
-  of their own. Empty, it says "The queue is empty. Open issues join it at the lead's
-  next check."
-- **Recent runs**: the newest 10, and "View all ›" to the Runs page filtered to this project
-  (`/runs?project=<name>`).
-- **Stop all runs** asks first, then asks each of this project's runs going now to wrap up and
-  stop (`POST /api/engine/runs/:id/stop` with `{ "now": false }`). Only the new engine's runs can
-  be stopped; until the handover the old engine's runs answer "No such run", and the toast says
-  how many could not be stopped, that those keep going, and how to try again.
-
-The page shows nothing for 300 ms, then skeletons; a failed read gives each section its own error
-with "Try again". An address with a name that has no page, or that is not a name a project can have
-(letters, digits, `.`, `_` and `-`, 1 to 64 characters), shows "Project not found" with a link to
-Add project.
-
-Days are the engine's local days, as in the old dashboard. Times on the page use the person's own
-format and time zone.
+`/projects/:name` has a page of its own: [A project's page](engine-project-page.md).
 
 ## How it reads
 
@@ -201,41 +133,10 @@ shows up. There is no polling.
 
 ## Set the daily budget
 
-`PUT /api/engine/budget` with `{ "value": 150, "expected": 200 }` sets the daily budget in whole
-dollars: `value` is the new budget, `expected` the budget the page showed. Who may call it is the
-same as for every engine write: an administrator with the second factor (below operator 404, an
-operator or supervisor 403 `ENGINE_ADMIN_ONLY`), behind the same-origin check. Spend sets it in place
-([spend-page.md](spend-page.md#change-the-daily-budget)), and so does [Limits](limits-page.md).
-The answers, in order:
-
-| Answer | Code             | When                                                                                |
-| ------ | ---------------- | ----------------------------------------------------------------------------------- |
-| 400    | `BUDGET_INVALID` | The body is not JSON, is over the API's 64 KiB cap, or is not exactly `{ value, expected }` with `value` a whole number from 0 to 1000 and `expected` a whole number from 0. |
-| 409    | `BUDGET_CHANGED` | The budget now is not `expected`; `details.current` holds it, and the message says it. |
-| 200    |                  | `{ budgetUsd, previous, todayUsd }`: the budget now, the one before, and today's spend in dollars. |
-
-A `value` equal to the budget now answers 200 with `previous` equal to `budgetUsd` and writes
-nothing, so a retried request logs once. Undo is the same call with the two numbers swapped. A
-budget at or below `todayUsd` stops no run: the runs already going finish, and the pages show the
-over-budget alarm. The maximum, 1000, is the old engine's (`MAX_DAILY_BUDGET_USD` in
-`libs/domain/engine`).
-
-A change writes, in one transaction, the one row of `daily_budget` (the dollars, who set it and
-when), an `audit_events` row of kind `engine.budget_set` with `{ old, new }` in `details` and the
-actor and request id, and an engine change notification. Two sets take one lock, so the second
-reads the first's budget and answers 409.
-
-Now, a project's page, Spend and the daily report read the budget set here when there is one,
-else the mirrored `engine_meta.daily_budget_usd` (`readBudget` in
-`libs/server/engine-overview/budget.ts`). The set never writes `engine_meta` nor the old engine's
-file, so the old engine keeps its own budget until the handover
-([spy4x/ringmaster#60](https://github.com/spy4x/ringmaster/issues/60)). The tick reads only the
-mirrored budget, so the shadow tick keeps comparing with the old engine honestly
-([engine-queue.md](engine-queue.md#what-it-reads)).
+The API call that sets the budget has a page of its own: [Set the daily budget](engine-budget.md).
 
 ## Next
 
-- [A run's page](engine-run-page.md)
-- [Runs](runs-page.md)
-- [Mirror the old engine's data](engine-mirror.md)
-- [The rebuild plan](https://github.com/spy4x/ringmaster/issues/21#issuecomment-6712891615)
+- [A project's page](engine-project-page.md): one project, live.
+- [A run's page](engine-run-page.md): one run, live.
+- [Set the daily budget](engine-budget.md): the API call behind Spend and Limits.

@@ -30,7 +30,7 @@ import {
 import { applyMigrations } from "./migrations.ts"
 
 /**
- * Setting the daily budget (docs/engine-overview.md, "Set the daily budget") through the API route
+ * Setting the daily budget (docs/engine-budget.md) through the API route
  * on a real Postgres with every migration applied: what a set writes, what each refusal leaves
  * untouched, who may set, that two sets at once serialize, that Now, Spend and the report read the
  * budget set here over the mirrored one, and that the old engine's file, the mirrored

@@ -256,8 +256,8 @@ export interface EngineRouteDependencies {
  *   `details.current`. A `value` equal to the limit now answers 200 and writes nothing, whatever
  *   `expected` says, so a retry that landed already is no conflict; Undo is the same call with the
  *   two numbers swapped.
- * - `PUT /budget` with a {@link BudgetBody} `{ value, expected }` (docs/engine-overview.md, "Set the
- *   daily budget") sets the daily budget in this instance and answers 200 {@link BudgetChange}
+ * - `PUT /budget` with a {@link BudgetBody} `{ value, expected }` (docs/engine-budget.md)
+ *   sets the daily budget in this instance and answers 200 {@link BudgetChange}
  *   `{ budgetUsd, previous, todayUsd }`. Behind the same-origin guard, administrators only. A body that is no
  *   `BudgetBody` is 400 `BUDGET_INVALID`; a budget that is not `expected` now is 409
  *   `BUDGET_CHANGED` with `details.current`. A `value` equal to the budget now answers 200 and

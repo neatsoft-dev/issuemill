@@ -1,7 +1,7 @@
 # The new engine's daily retro in shadow mode (docs/engine-lessons.md): expires the lessons in this
 # checkout's Postgres and prints the retro's brief, built from the old repository's template. It
 # starts no run, sends no push and writes nothing to GitHub: the brief only goes to the journal.
-# Started by the timer of the same name; install and check it as docs/homelab.md, "The daily
+# Started by the timer of the same name; install and check it as docs/homelab-engine-jobs.md, "The daily
 # retro", says.
 [Unit]
 Description=Ringmaster (next): the new engine's daily retro, shadow mode
