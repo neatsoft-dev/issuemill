@@ -88,31 +88,20 @@ const shot = (name: string) => `e2e/report/engine-run-${name}.png`
 const stayedOpen = (page: Page) =>
   page.evaluate(() => (window as { stayedOpen?: boolean }).stayedOpen === true)
 
+/** An issue number of its own (at most seven digits), so no other spec renames its queue item. */
+const uniqueIssue = () =>
+  `spy4x/seed#${1_000_000 + Number.parseInt(uuidV7().slice(-6), 16) % 9_000_000}`
+
 test.describe("a run's page", () => {
-  test("opens from Now, passes axe-core at 390 and 1440 px, and its activity line changes live", async ({ page, request }) => {
-    // Two widths through axe-core on the dev server, then a live update, outgrow the default 30 s.
-    test.setTimeout(90_000)
+  test("opens from Now, shows Try again after a failed read, and its activity line changes live", async ({ page, request }) => {
     const email = `e2e-run-page-${uuidV7().slice(-8)}@example.com`
     try {
-      const signedUp = await signUpWithCode(request, `${appBase}/api/auth/password/sign-up`, {
-        headers,
-        data: { email, password },
+      await signUpOperator(request, email)
+      const id = await addRun(request, {
+        activity: "Claiming the issue.",
+        issue: uniqueIssue(),
+        title,
       })
-      expect(signedUp.ok(), await signedUp.text()).toBe(true)
-      const signedOut = await request.post(`${appBase}/api/auth/sign-out`, { headers })
-      expect(signedOut.ok(), await signedOut.text()).toBe(true)
-      const promoted = await request.post(`${appBase}/api/test/set-role`, {
-        data: { login: email, role: OPERATOR },
-      })
-      expect(promoted.ok(), await promoted.text()).toBe(true)
-      // An issue number of its own (at most seven digits), so no other spec renames its queue item.
-      const issue = `spy4x/seed#${1_000_000 + Number.parseInt(uuidV7().slice(-6), 16) % 9_000_000}`
-      const added = await request.post(`${appBase}/api/test/engine-run`, {
-        data: { name: `e2e-${uuidV7().slice(-8)}`, activity: "Claiming the issue.", issue, title },
-      })
-      expect(added.ok(), await added.text()).toBe(true)
-      const { id } = await added.json() as { id: string }
-
       await signIn(page, email, password)
       await expect(page).toHaveURL(`/`)
       await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
@@ -127,32 +116,22 @@ test.describe("a run's page", () => {
       await expect(heading).toContainText(title)
       expect(await stayedOpen(page)).toBe(true)
 
-      // Tall enough that nothing sits under the phone's fixed tab bar (axe-core's target-size).
-      for (const width of [390, 1440]) {
-        await page.setViewportSize({ width, height: 2400 })
-        await gotoApp(page, `/runs/${id}`, activity)
-        expect(await violationsInMain(page), `/runs/:id at ${width} px`).toEqual([])
-        expect(await overflow(page), `/runs/:id scrolls sideways at ${width} px`)
-          .toBeLessThanOrEqual(0)
-        // The page sits in the Runs section: the rail, or the phone's tab bar, marks Runs.
-        const nav = width === 390 ? "rail-shell-tabbar" : "rail-shell-rail"
-        await expect(page.locator(`[data-e2e=${nav}] a[href="/runs"]`))
-          .toHaveAttribute("aria-current", "true")
-        // On a phone the long title keeps one line; from `sm` up it wraps.
-        const titleLines = await lines(page)
-        if (width === 390) expect(titleLines, `title lines at 390 px`).toBe(1)
-        else expect(titleLines, `title lines at 1440 px`).toBeGreaterThan(1)
-      }
-      await page.setViewportSize({ width: 390, height: 2400 })
-      await expect(page.locator("[data-e2e=engine-run-issue]")).toContainText(title)
-
       // A failed read shows "Run" and Try again; once a retry brings the run, focus is on its title.
       // Every read fails until the socket is up, so a read the page starts on its own fails too and
-      // only Try again can bring the run.
+      // only Try again can bring the run. The page loads again through `gotoApp`, which waits for
+      // the app's boot as long as an action may take and loads again when a network change broke
+      // it; the wait for the aborted read then proves the error state came from that read.
       const read = `**/api/engine/runs/${id}`
+      await page.setViewportSize({ width: 390, height: 2400 })
       await page.route(read, (route) => route.abort())
-      await page.goto(`/runs/${id}`)
-      await expect(page.locator("[data-e2e=engine-run-error]")).toBeVisible()
+      const aborted = page.waitForEvent(
+        "requestfailed",
+        (failed) =>
+          new URL(failed.url()).pathname === `/api/engine/runs/${id}` &&
+          failed.failure()?.errorText === "net::ERR_FAILED",
+      )
+      await gotoApp(page, `/runs/${id}`, page.locator("[data-e2e=engine-run-error]"))
+      await aborted
       await expect(heading).toHaveText("Run")
       await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
       await page.unroute(read)
@@ -183,15 +162,48 @@ test.describe("a run's page", () => {
     }
   })
 
+  test("passes axe-core at 390 and 1440 px, sits in Runs, and keeps a long title on one line on a phone", async ({ page, request }) => {
+    const email = `e2e-run-layout-${uuidV7().slice(-8)}@example.com`
+    try {
+      await signUpOperator(request, email)
+      const id = await addRun(request, {
+        activity: "Claiming the issue.",
+        issue: uniqueIssue(),
+        title,
+      })
+      await signIn(page, email, password)
+      const activity = page.locator("[data-e2e=engine-run-activity]")
+      // Tall enough that nothing sits under the phone's fixed tab bar (axe-core's target-size).
+      for (const width of [390, 1440]) {
+        await page.setViewportSize({ width, height: 2400 })
+        await gotoApp(page, `/runs/${id}`, activity)
+        expect(await violationsInMain(page), `/runs/:id at ${width} px`).toEqual([])
+        expect(await overflow(page), `/runs/:id scrolls sideways at ${width} px`)
+          .toBeLessThanOrEqual(0)
+        // The page sits in the Runs section: the rail, or the phone's tab bar, marks Runs.
+        const nav = width === 390 ? "rail-shell-tabbar" : "rail-shell-rail"
+        await expect(page.locator(`[data-e2e=${nav}] a[href="/runs"]`))
+          .toHaveAttribute("aria-current", "true")
+        // On a phone the long title keeps one line; from `sm` up it wraps.
+        const titleLines = await lines(page)
+        if (width === 390) expect(titleLines, `title lines at 390 px`).toBe(1)
+        else expect(titleLines, `title lines at 1440 px`).toBeGreaterThan(1)
+      }
+      await page.setViewportSize({ width: 390, height: 2400 })
+      await expect(page.locator("[data-e2e=engine-run-issue]")).toContainText(title)
+    } finally {
+      await cleanup(request, email)
+    }
+  })
+
   test("shows a finished run's parts that have content, its pull request first, clean at 390 px", async ({ page, request }) => {
     test.setTimeout(60_000)
     const email = `e2e-run-done-${uuidV7().slice(-8)}@example.com`
     const pr = "https://github.com/spy4x/seed/pull/3"
     try {
       await signUpOperator(request, email)
-      const issue = `spy4x/seed#${1_000_000 + Number.parseInt(uuidV7().slice(-6), 16) % 9_000_000}`
       const id = await addRun(request, {
-        issue,
+        issue: uniqueIssue(),
         title: "Fix the sync",
         status: "done",
         startedMinutesAgo: 30,
@@ -279,17 +291,7 @@ test.describe("a run's page", () => {
   test("says a run is not found when the mirror holds none", async ({ page, request }) => {
     const email = `e2e-run-missing-${uuidV7().slice(-8)}@example.com`
     try {
-      const signedUp = await signUpWithCode(request, `${appBase}/api/auth/password/sign-up`, {
-        headers,
-        data: { email, password },
-      })
-      expect(signedUp.ok(), await signedUp.text()).toBe(true)
-      const signedOut = await request.post(`${appBase}/api/auth/sign-out`, { headers })
-      expect(signedOut.ok(), await signedOut.text()).toBe(true)
-      const promoted = await request.post(`${appBase}/api/test/set-role`, {
-        data: { login: email, role: OPERATOR },
-      })
-      expect(promoted.ok(), await promoted.text()).toBe(true)
+      await signUpOperator(request, email)
       await signIn(page, email, password)
       const missing = page.locator("[data-e2e=engine-run-missing]")
       await gotoApp(page, `/runs/${uuidV7()}`, missing)

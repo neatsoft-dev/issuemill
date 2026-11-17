@@ -12,18 +12,23 @@ type Outcome =
   | "blank after a network change of another origin"
   | "waits on a request"
   | "the worker's fetch failed"
+  | "a script cut, never boots"
+  | "a script cut, boots anyway"
+  | "a stylesheet cut, boots late"
 
 const APP = "http://app.localhost:8080"
 type Handler = (arg: never) => void
 
 /**
  * A request for `url` that fails with `errorText`, or never fails when that is left out. `worker`
- * makes it a fetch of the service worker's own.
+ * makes it a fetch of the service worker's own. A navigation is the document, a `.css` url a
+ * stylesheet, and anything else a script.
  */
 const fakeRequest = (url: string, errorText?: string, navigation = false, worker = false) =>
   ({
     url: () => url,
     isNavigationRequest: () => navigation,
+    resourceType: () => navigation ? "document" : url.endsWith(".css") ? "stylesheet" : "script",
     failure: () => (errorText ? { errorText } : null),
     serviceWorker: () => (worker ? {} : null),
   }) as unknown as Request
@@ -72,6 +77,12 @@ function fakePage(outcomes: Outcome[]) {
       emit("context:requestfailed", fakeRequest(module, "net::ERR_FAILED"))
       emit("context:requestfailed", fakeRequest(module, "net::ERR_CONNECTION_RESET", false, true))
       fail(fakeRequest(module, "net::ERR_FAILED"))
+    } else if (
+      outcome === "a script cut, never boots" || outcome === "a script cut, boots anyway"
+    ) {
+      fail(fakeRequest(`${APP}/src/main.tsx`, "net::ERR_NETWORK_CHANGED"))
+    } else if (outcome === "a stylesheet cut, boots late") {
+      fail(fakeRequest(`${APP}/src/app.css`, "net::ERR_NETWORK_CHANGED"))
     } else if (outcome === "waits on a request") {
       emit("request", fakeRequest("https://fonts.example/a.css"))
     }
@@ -85,11 +96,22 @@ function fakePage(outcomes: Outcome[]) {
   })
   const context = listen("context:")
   const page = { ...listen(""), context: () => context, goto: (url: string) => load("goto", url) }
+  const late = () => new Promise<void>((resolve) => setTimeout(resolve, 20))
   const ready = {
-    waitFor: () =>
-      outcomes[starts.length - 1] === "boots"
-        ? Promise.resolve()
-        : Promise.reject(new Error("Timeout 10000ms exceeded")),
+    waitFor: () => {
+      const outcome = outcomes[starts.length - 1]
+      if (outcome === "boots") return Promise.resolve()
+      // Never settles, as `ready` on a page whose boot script was cut, until its timeout.
+      if (outcome === "a script cut, never boots") return new Promise(() => {})
+      if (outcome === "a script cut, boots anyway" || outcome === "a stylesheet cut, boots late") {
+        return late()
+      }
+      return Promise.reject(new Error("Timeout 10000ms exceeded"))
+    },
+    isVisible: () =>
+      Promise.resolve(
+        ["boots", "a script cut, boots anyway"].includes(outcomes[starts.length - 1]),
+      ),
   }
   return {
     page: page as unknown as Page,
@@ -105,6 +127,43 @@ Deno.test("gotoApp loads the page again when a network change broke the first lo
   const fake = fakePage(["blank after network change", "boots"])
   await gotoApp(fake.page, "/sign-in", fake.ready)
   expect(fake.loads()).toBe(2)
+})
+
+/** Whether `loading` settles within a second; a load that waits `ready` out never does here. */
+async function settlesSoon(loading: Promise<void>): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const waited = new Promise<false>((resolve) => timer = setTimeout(() => resolve(false), 1000))
+  const settled = await Promise.race([loading.then(() => true), waited])
+  clearTimeout(timer)
+  return settled
+}
+
+Deno.test("gotoApp loads again at once when a network change cut a script the app boots from", async () => {
+  const fake = fakePage(["a script cut, never boots", "boots"])
+  expect(await settlesSoon(gotoApp(fake.page, "/sign-in", fake.ready))).toBe(true)
+  expect(fake.loads()).toBe(2)
+})
+
+Deno.test("gotoApp keeps a load whose app booted although a network change cut a script", async () => {
+  const fake = fakePage(["a script cut, boots anyway", "boots"])
+  await gotoApp(fake.page, "/sign-in", fake.ready)
+  expect(fake.loads()).toBe(1)
+})
+
+Deno.test("gotoApp waits for the app when a network change cut only a stylesheet", async () => {
+  const fake = fakePage(["a stylesheet cut, boots late", "boots"])
+  await gotoApp(fake.page, "/sign-in", fake.ready)
+  expect(fake.loads()).toBe(1)
+})
+
+Deno.test("gotoApp waits for the app on its last load, even when a network change cut a script", async () => {
+  const fake = fakePage([
+    "a script cut, never boots",
+    "a script cut, never boots",
+    "a script cut, never boots",
+  ])
+  expect(await settlesSoon(gotoApp(fake.page, "/sign-in", fake.ready))).toBe(false)
+  expect(fake.loads()).toBe(3)
 })
 
 Deno.test("gotoApp throws without a second load when the page stays blank for another reason", async () => {

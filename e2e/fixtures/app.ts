@@ -9,20 +9,10 @@ import type { ConsoleMessage, Locator, Page, Request } from "@playwright/test"
  */
 const NETWORK_CHANGED = "net::ERR_NETWORK_CHANGED"
 const ATTEMPTS = 3
+/** The requests without which the app cannot boot: its page and its module scripts. */
+const BOOT_TYPES = new Set([`document`, `script`])
 const MAX_LOGGED = 30
 
-/**
- * Opens `url` and waits for `ready`, which proves the app booted. Only when a request to the
- * app's own origin failed with the network-change error during the attempt is the page loaded
- * again, up to three times. Any other failure, or the same failure on the last attempt, throws
- * at once, with the uncaught errors of the page, the failed requests, the requests still pending and
- * the console of the last attempt added to the message, so a red run explains itself without a
- * trace. An uncaught error can leave a page blank with every request answered.
- *
- * `open` makes the first load and defaults to `page.goto(url)`. Where the app loads `url` itself
- * after a click, the click is passed instead (see `submitAuthForm`); every later attempt is
- * `page.goto(url)`.
- */
 /**
  * Opens `path` through the app's router, without a page load, as a link would: Ringmaster's rail
  * no longer links to Seed's pages (groups, notes), which still work and keep their live socket.
@@ -34,6 +24,20 @@ export async function goInApp(page: Page, path: string): Promise<void> {
   }, path)
 }
 
+/**
+ * Opens `url` and waits for `ready`, which proves the app booted. Only when a request to the
+ * app's own origin failed with the network-change error during the attempt is the page loaded
+ * again, up to three times. When the cut request was a script or the page itself, the app cannot
+ * boot, so that load is made again at once instead of after `ready`'s whole timeout, which on a
+ * busy machine would eat most of a test's own. Any other failure, or the same failure on the last
+ * attempt, throws at once, with the uncaught errors of the page, the failed requests, the requests
+ * still pending and the console of the last attempt added to the message, so a red run explains
+ * itself without a trace. An uncaught error can leave a page blank with every request answered.
+ *
+ * `open` makes the first load and defaults to `page.goto(url)`. Where the app loads `url` itself
+ * after a click, the click is passed instead (see `submitAuthForm`); every later attempt is
+ * `page.goto(url)`.
+ */
 export async function gotoApp(
   page: Page,
   url: string,
@@ -41,6 +45,7 @@ export async function gotoApp(
   open: () => Promise<unknown> = () => page.goto(url),
 ): Promise<void> {
   let networkChanged = false
+  let cutOff = () => {}
   let appOrigin = ""
   let failed: string[] = []
   // Each request that has neither finished nor failed, with the time it started.
@@ -58,6 +63,7 @@ export async function gotoApp(
     failed.push(`${request.url()} ${errorText}`)
     if (errorText === NETWORK_CHANGED && new URL(request.url()).origin === appOrigin) {
       networkChanged = true
+      if (BOOT_TYPES.has(request.resourceType())) cutOff()
     }
   }
   // The service worker's own fetches reach only the context's listeners. When the worker answered a
@@ -85,9 +91,18 @@ export async function gotoApp(
       pending = new Map()
       consoleLines = []
       pageErrors = []
+      const cut = new Promise<true>((resolve) => cutOff = () => resolve(true))
       try {
         await (attempt === 1 ? open() : page.goto(url))
-        await ready.waitFor()
+        const booted = ready.waitFor()
+        // Settles unseen when the page loads again first.
+        booted.catch(() => {})
+        // The last attempt waits `ready` out, so a cut the app survives still passes there.
+        if (
+          attempt < ATTEMPTS && await Promise.race([booted.then(() => false), cut]) &&
+          !await ready.isVisible()
+        ) continue
+        await booted
         return
       } catch (error) {
         if (!networkChanged || attempt === ATTEMPTS) {
