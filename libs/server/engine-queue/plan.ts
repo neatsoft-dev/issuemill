@@ -6,6 +6,8 @@
  * @module
  */
 import type { Issue, Milestone } from "./github.ts"
+import type { Inputs } from "./mirror.ts"
+import { type QueueItem, QueueStatus } from "./queue.ts"
 
 /** The repositories of tooling and flow fixes, candidates at any time at `p2-high`. */
 export const TOOLING_REPOS = [`spy4x/dotfiles`, `spy4x/ringmaster`]
@@ -70,16 +72,16 @@ const oldestFirst = <T extends { createdAt: string }>(list: readonly T[]) =>
 /**
  * The plan, in order, each group oldest first and no issue twice: `p1-critical` in the focus and
  * tooling repositories; `p1-tooling` in the same repositories; `p2-high` tooling fixes; the
- * due-first milestone that still has an issue not waiting in the queue (later ones when it has
- * none); only when no milestone has such an issue, the focus repository's backlog: issues in no
- * milestone at `p2-high`, `p3-medium` or no priority. An issue in a milestone that is not the
- * current one is never planned. `waiting` holds the queue's waiting items; `ours` the issues whose
- * `in-progress` label is passed over (`resumable` in `stale.ts`).
+ * due-first milestone that still has an issue not settled (later ones when it has none); only
+ * when no milestone has such an issue, the focus repository's backlog: issues in no milestone at
+ * `p2-high`, `p3-medium` or no priority. An issue in a milestone that is not the current one is
+ * never planned. `settled` holds the issues no run can take now ({@link settledIssues}); `ours`
+ * the issues whose `in-progress` label is passed over (`resumable` in `stale.ts`).
  */
 export function buildPlan(
   focus: FocusState,
   tooling: readonly RepoIssues[],
-  waiting: ReadonlySet<string>,
+  settled: ReadonlySet<string>,
   ours: ReadonlySet<string> = new Set(),
 ): Candidate[] {
   const plan: Candidate[] = []
@@ -112,7 +114,7 @@ export function buildPlan(
     )
     const open = issues.some((issue) => {
       const id = key(focus.repo, issue)
-      return !seen.has(id) && !waiting.has(id)
+      return !seen.has(id) && !settled.has(id)
     })
     if (!open) continue
     for (const issue of issues) add(focus.repo, issue, `milestone:${milestone.title}`)
@@ -156,13 +158,13 @@ export function ordered<T extends Candidate>(
 export function projectPlans(
   focus: readonly FocusState[],
   tooling: readonly RepoIssues[],
-  waiting: ReadonlySet<string>,
+  settled: ReadonlySet<string>,
   orders: ReadonlyMap<string, readonly string[]> = new Map(),
   ours: ReadonlySet<string> = new Set(),
 ): { repo: string; plan: Candidate[] }[] {
   const seen = new Set<string>()
   return focus.map((state, index) => {
-    const own = buildPlan(state, index === 0 ? tooling : [], waiting, ours)
+    const own = buildPlan(state, index === 0 ? tooling : [], settled, ours)
     const plan = ordered(own, orders.get(state.repo)).filter((c) => !seen.has(c.issue))
     for (const candidate of plan) seen.add(candidate.issue)
     return { repo: state.repo, plan }
@@ -173,11 +175,30 @@ export function projectPlans(
 export function buildPlans(
   focus: readonly FocusState[],
   tooling: readonly RepoIssues[],
-  waiting: ReadonlySet<string>,
+  settled: ReadonlySet<string>,
   orders: ReadonlyMap<string, readonly string[]> = new Map(),
   ours: ReadonlySet<string> = new Set(),
 ): Candidate[] {
-  return projectPlans(focus, tooling, waiting, orders, ours).flatMap((p) => p.plan)
+  return projectPlans(focus, tooling, settled, orders, ours).flatMap((p) => p.plan)
+}
+
+/**
+ * The issues a milestone counts as settled, as the old engine's `SETTLED` statuses: waiting in
+ * `items` (the new queue), claimed (`taken`, the old queue's `claimed` status, or a running run
+ * works on it), or `blocked` or `done` in the old engine's queue. A milestone whose open issues
+ * are all settled lets the plan move on ({@link buildPlan}).
+ */
+export function settledIssues(
+  items: Iterable<QueueItem>,
+  inputs: Pick<Inputs, `taken` | `running` | `blockedOrDone`>,
+): Set<string> {
+  const waiting = [...items].filter((item) => item.status === QueueStatus.Waiting)
+  return new Set([
+    ...waiting.map((item) => item.issue),
+    ...inputs.taken,
+    ...inputs.running.flatMap((run) => run.issue ?? []),
+    ...inputs.blockedOrDone,
+  ])
 }
 
 /** What a plan was made from, as hashes: see {@link planHashes}. */

@@ -5,12 +5,16 @@
  *
  * @module
  */
+import { pooledMap } from "@std/async"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import type { GitHub, Issue } from "./github.ts"
 import { type Candidate, hasLabel, isCandidate, type RepoIssues } from "./plan.ts"
-import { isUnblock, type QueueItem, QueueStatus, UNBLOCK } from "./queue.ts"
+import { blockedReason, isUnblock, type QueueItem, QueueStatus, UNBLOCK } from "./queue.ts"
 import { ISSUE_REF, projectOf, repoOf } from "./refs.ts"
 import { staleClaims } from "./stale.ts"
+
+/** How many planned issues {@link waitOnBlockers} reads from GitHub at once: the old `READ_POOL`. */
+export const READ_POOL = 8
 
 /** The queue rows by issue, and the issues whose rows changed. */
 export interface Rows {
@@ -117,6 +121,37 @@ export function replan(rows: Rows, plan: readonly Candidate[]): void {
     item.waitsOn = []
     changed.add(item.issue)
   }
+}
+
+/**
+ * Puts each item of `plan` that {@link replan} left queued in `waiting` while GitHub's "blocked by"
+ * list shows an open issue, whatever its project's room, as the old engine's replan does: its
+ * `waitsOn` holds those issues, sorted, and its reason says so. The lists are read
+ * {@link READ_POOL} at a time, one `gh` call per queued item. An item whose list `gh` cannot read
+ * stays queued; a waiting one is not read. "Needs first" text stays with the tick's own check.
+ * Returns one line per item put in `waiting`, in plan order.
+ */
+export async function waitOnBlockers(
+  rows: Rows,
+  github: GitHub,
+  plan: readonly Candidate[],
+): Promise<string[]> {
+  const queued = plan.map((candidate) => rows.items.get(candidate.issue))
+    .filter((item): item is QueueItem => item?.status === QueueStatus.Queued)
+  const reads = await Array.fromAsync(
+    pooledMap(READ_POOL, queued, (item) => github.openBlockedBy(item.issue).catch(() => null)),
+  )
+  const lines: string[] = []
+  for (const [index, item] of queued.entries()) {
+    const blockers = reads[index]
+    if (!blockers?.length) continue
+    item.status = QueueStatus.Waiting
+    item.waitsOn = [...new Set(blockers)].sort()
+    item.reason = blockedReason(item.waitsOn)
+    rows.changed.add(item.issue)
+    lines.push(`${item.issue} waits: ${item.reason}`)
+  }
+  return lines
 }
 
 /**

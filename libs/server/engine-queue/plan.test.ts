@@ -11,7 +11,10 @@ import {
   planHashes,
   projectPlans,
   replanReason,
+  settledIssues,
 } from "./plan.ts"
+import { QueueStatus } from "./queue.ts"
+import { inputs, item, running } from "./testing/inputs.ts"
 import { issue } from "./testing/sample.ts"
 
 /** spy4x/dotfiles' open issues, as the tick hands them to the plan. */
@@ -91,6 +94,35 @@ Deno.test(`a milestone whose only issue is waiting falls through to the next one
   }
   const plan = buildPlan(focus, [], new Set([`spy4x/financy#1`]))
   expect(plan.map((c) => c.source)).toEqual([`milestone:Later`])
+})
+
+Deno.test(`a milestone item waiting, claimed, run, blocked or done is settled; a finished run's claim is not`, () => {
+  const focus = {
+    repo: `spy4x/financy`,
+    issues: [issue(1, [], `Now`), issue(2, [], `Later`)],
+    milestones: [
+      { number: 1, title: `Now`, due_on: `2026-11-20T00:00:00Z` },
+      { number: 2, title: `Later`, due_on: null },
+    ],
+  }
+  const ref = `spy4x/financy#1`
+  const queued = [item(ref)]
+  const cases = [
+    { name: `waiting`, items: [item(ref, { status: QueueStatus.Waiting })], over: {} },
+    { name: `claimed`, items: queued, over: { taken: [ref] } },
+    { name: `run`, items: queued, over: { running: [running({ issue: ref })] } },
+    { name: `blocked or done`, items: queued, over: { blockedOrDone: [ref] } },
+  ]
+  for (const { name, items, over } of cases) {
+    const plan = buildPlan(focus, [], settledIssues(items, inputs(over)))
+    expect({ name, sources: plan.map((c) => c.source) }).toEqual({
+      name,
+      sources: [`milestone:Later`],
+    })
+  }
+  // `claimed` keeps every issue a run ever took, so it settles nothing.
+  const open = buildPlan(focus, [], settledIssues(queued, inputs({ claimed: [ref] })))
+  expect(open.map((c) => c.source)).toEqual([`milestone:Now`])
 })
 
 Deno.test(`p2-high issues of every tooling repository given are planned as tooling`, () => {

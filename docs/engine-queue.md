@@ -78,8 +78,12 @@ The rest runs in one transaction; another tick running at the same time makes th
    new label and no commit on a pull request that works on it for 24 hours, and no running run
    works on it) or the old engine's queue claimed it. The plan is
    the old engine's (`p1-critical`, `p1-tooling`, `p2-high` tooling fixes, the due-first
-   milestone, else the backlog, in the planning run's order). New issues are queued, items the
-   plan no longer holds are dropped, waiting items stay waiting. Every tick, planned or not, what
+   milestone, else the backlog, in the planning run's order). The plan moves past a milestone
+   whose open issues are all settled: waiting in this queue, claimed in the old one or worked on
+   by a running run, or `blocked` or `done` in the old queue. New issues are queued, items the
+   plan no longer holds are dropped, waiting items stay waiting. Then each planned item GitHub
+   shows "blocked by" an open issue waits on it, whatever its project's room: one `gh` call per
+   queued item, 8 at once, and an item whose list `gh` cannot read stays queued. Every tick, planned or not, what
    a waiting focus item waits on in another repository is queued first as an unblock item (source
    `unblock:<item>`, rank 0), outside its project's lead limit, and the `exclusive` label is
    copied onto the items.

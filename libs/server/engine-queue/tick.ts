@@ -10,7 +10,14 @@
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { checkWaiting, type WaitingOutcome } from "@server/engine-waiting/waiting.ts"
-import { queueBlockers, replan, requeueWaiting, type Rows, syncExclusive } from "./build.ts"
+import {
+  queueBlockers,
+  replan,
+  requeueWaiting,
+  type Rows,
+  syncExclusive,
+  waitOnBlockers,
+} from "./build.ts"
 import type { GitHub } from "./github.ts"
 import { type Inputs, readInputs } from "./mirror.ts"
 import { continueParked } from "./parked.ts"
@@ -23,6 +30,7 @@ import {
   projectPlans,
   replanReason,
   type RepoIssues,
+  settledIssues,
   TOOLING_REPOS,
 } from "./plan.ts"
 import { planners } from "./planners.ts"
@@ -187,7 +195,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
       const plans = projectPlans(
         built.focus,
         built.tooling,
-        waitingSet(rows),
+        settledIssues(rows.items.values(), inputs),
         inputs.orders,
         built.ours,
       )
@@ -207,18 +215,11 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
   }) as TickResult | null
 }
 
-/** The issues of the queue's waiting items. */
-const waitingSet = (rows: Rows) =>
-  new Set(
-    [...rows.items.values()].filter((item) => item.status === QueueStatus.Waiting).map((item) =>
-      item.issue
-    ),
-  )
-
 /**
  * Reads the focus repositories (with their stale claims) and the tooling repositories and builds
  * the queue: queues waiting items again ({@link requeueWaiting}); plans it again only when
- * {@link replanReason} gives a reason, else keeps its order; then queues what waiting work waits
+ * {@link replanReason} gives a reason, and then puts each planned item GitHub shows blocked in
+ * `waiting` ({@link waitOnBlockers}), else keeps its order; then queues what waiting work waits
  * on and copies the `exclusive` label, every tick. Answers what it read, the issues whose
  * `in-progress` label may be passed over (`ours`) and the stale claims.
  */
@@ -254,10 +255,17 @@ async function buildQueue(
   const hashes = await planHashes(focus, tooling)
   const why = replanReason(queued, await readPlan(tx), hashes, now)
   if (why) {
-    const plan = buildPlans(focus, tooling, waitingSet(rows), inputs.orders, ours)
+    const plan = buildPlans(
+      focus,
+      tooling,
+      settledIssues(rows.items.values(), inputs),
+      inputs.orders,
+      ours,
+    )
     replan(rows, plan)
     await savePlan(tx, hashes, now)
     lines.push(`planned ${plan.length} item(s): ${why}`)
+    lines.push(...await waitOnBlockers(rows, github, plan))
   }
   lines.push(...await queueBlockers(rows, github, inputs.focus, now))
   syncExclusive(rows, [...focus, ...tooling])

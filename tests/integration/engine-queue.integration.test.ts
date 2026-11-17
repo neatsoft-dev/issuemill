@@ -228,7 +228,9 @@ Deno.test(`each queued item is skipped, dropped, waiting or would start, by rank
     fake.views.set(`${FINANCY}#11`, fake.view(issue(11), FINANCY))
     fake.views.set(`${FINANCY}#6`, fake.view(issue(6, [`p1-critical`, `in-progress`]), FINANCY))
     const result = await tick(deps(sql, fake))
-    expect(result?.decisions.length).toBe(10)
+    // 1 waits from the plan on, so the pass never reaches it; 4's unreadable list keeps it queued.
+    expect(result?.lines).toContain(`${FINANCY}#1 waits: blocked by spy4x/seed#4`)
+    expect(result?.decisions.length).toBe(9)
     const rows = await decisions(sql)
     const row = (kind: DecisionKind, n: number, reason: string, waitsOn: string[] = []) => ({
       kind,
@@ -239,7 +241,6 @@ Deno.test(`each queued item is skipped, dropped, waiting or would start, by rank
       waits_on: waitsOn,
     })
     expect(rows).toEqual([
-      row(DecisionKind.Waiting, 1, `blocked by spy4x/seed#4`, [`spy4x/seed#4`]),
       row(DecisionKind.Dropped, 2, `closed`),
       row(DecisionKind.Dropped, 3, `gh could not read it`),
       row(DecisionKind.Skipped, 4, `gh could not read what blocks it`),
@@ -444,26 +445,55 @@ Deno.test(`the inputs name only queued old items with a PR to merge`, async () =
   })
 })
 
-Deno.test(`a waiting item's blocker in another repository is queued and would start first`, async () => {
+Deno.test(`old items blocked, done or claimed settle their milestone, so the plan reaches the backlog`, async () => {
   await withSchema(async (sql) => {
     await project(sql, FINANCY, 1)
     await planned(sql)
+    await oldItem(sql, `${FINANCY}#1`, { status: `blocked` })
+    await oldItem(sql, `${FINANCY}#2`, { status: `done` })
+    await oldItem(sql, `${FINANCY}#3`, { status: `waiting` })
+    await oldItem(sql, `${FINANCY}#5`, { status: `claimed` })
+    const inputs = await sql.begin((tx) => readInputs(tx, NOW))
+    expect(inputs.blockedOrDone).toEqual([`${FINANCY}#1`, `${FINANCY}#2`])
+    expect(inputs.taken).toEqual([`${FINANCY}#5`])
+    const fake = github(issue(1, [], `Now`), issue(2, [], `Now`), issue(5, [], `Now`), issue(4))
+    fake.milestones.set(FINANCY, [{ number: 1, title: `Now`, due_on: null }])
+    const result = await tick(deps(sql, fake))
+    expect(result?.lines[0]).toBe(`planned 1 item(s): no queued item`)
+    expect((await items(sql)).map((row) => [row.issue, row.source])).toEqual([
+      [`${FINANCY}#4`, `backlog`],
+    ])
+  })
+})
+
+Deno.test(`in a full project, a blocked item waits from its plan on and its blocker elsewhere would start first`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 1)
+    await planned(sql)
+    await run(sql)
     const fake = github(issue(1, [`p1-critical`]), issue(2))
     fake.blockedBy.set(`${FINANCY}#1`, [
       { number: 4, state: `open`, repository_url: `https://api.github.com/repos/spy4x/seed` },
     ])
     fake.views.set(`spy4x/seed#4`, fake.view(issue(4, [`p4-low`]), `spy4x/seed`))
-    await tick(deps(sql, fake))
-    const second = await tick(deps(sql, fake))
-    expect(second?.lines).toEqual([`queued spy4x/seed#4 first: spy4x/financy#1 waits on it`])
-    expect(second?.decisions.map((d) => [d.kind, d.issue, d.reason])).toEqual([
+    const first = await tick(deps(sql, fake))
+    expect(first?.lines).toEqual([
+      `planned 2 item(s): no queued item`,
+      `${FINANCY}#1 waits: blocked by spy4x/seed#4`,
+      `queued spy4x/seed#4 first: spy4x/financy#1 waits on it`,
+    ])
+    expect(first?.decisions.map((d) => [d.kind, d.issue, d.reason])).toEqual([
       [
         DecisionKind.WouldStart,
         `spy4x/seed#4`,
         `spy4x/financy#1 waits on it; it runs outside its project's lead limit`,
       ],
-      [DecisionKind.WouldStart, `${FINANCY}#2`, `next in the queue: backlog`],
+      [DecisionKind.Skipped, `${FINANCY}#2`, `financy has 1 of 1 lead runs`],
     ])
+    expect((await items(sql)).find((row) => row.issue === `${FINANCY}#1`)).toMatchObject({
+      status: QueueStatus.Waiting,
+      waits_on: [`spy4x/seed#4`],
+    })
   })
 })
 

@@ -95,11 +95,18 @@ export interface Inputs {
   /** The issues the old engine's queue claimed for a run (`engine_queue.run_id` set). */
   claimed: string[]
   /**
+   * The issues the old engine's queue holds as `claimed` right now (`engine_queue.status`), unlike
+   * `claimed`, which keeps every item a run ever took, finished ones included.
+   */
+  taken: string[]
+  /**
    * The queued issues whose PR the old tick merges in code (`engine_queue.merges` set): the old
    * `merging`. Its `watches` column is not mirrored, so a queued item that only watches a PR is
    * not here.
    */
   merging: string[]
+  /** The issues the old engine's queue holds as `blocked` or `done`: settled for the plan. */
+  blockedOrDone: string[]
 }
 
 /** The `meta` keys read; the planner orders and inputs are `planner_order:<repo>` and
@@ -206,8 +213,12 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
      ORDER BY r.started_at, r.id`
   const claimed = await tx<{ issue: string }[]>`
     SELECT issue FROM engine_queue WHERE run_id IS NOT NULL ORDER BY issue`
+  const taken = await tx<{ issue: string }[]>`
+    SELECT issue FROM engine_queue WHERE status = 'claimed' ORDER BY issue`
   const merging = await tx<{ issue: string }[]>`
     SELECT issue FROM engine_queue WHERE status = 'queued' AND merges IS NOT NULL ORDER BY issue`
+  const blockedOrDone = await tx<{ issue: string }[]>`
+    SELECT issue FROM engine_queue WHERE status IN ('blocked', 'done') ORDER BY issue`
   const focus = projects.filter((p) => p.leads > 0).map((p) => p.repo)
   const orders = new Map<string, string[]>()
   const planInputs = new Map<string, PlanInput>()
@@ -237,6 +248,8 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     })),
     parked: parked.map((run) => ({ ...run })),
     claimed: claimed.map((row) => row.issue),
+    taken: taken.map((row) => row.issue),
     merging: merging.map((row) => row.issue),
+    blockedOrDone: blockedOrDone.map((row) => row.issue),
   }
 }
