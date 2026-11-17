@@ -1,15 +1,15 @@
 # Continuous integration: runs on every pull request, every push to main, every tag (release.yml
 # waits for it) and the nightly cron run on main (docs/woodpecker-ci-setup.md, "The nightly run").
-# A push to main runs only `check` and the images: its pull request already ran the rest. The
-# browser steps (`browser`, `lighthouse`, `e2e-smoke`, `e2e-full`) are in ci-browser.yml, a
-# workflow of its own that runs at the same time as this one, in its own checkout with its own
-# services, on every event here but a push to main
+# A push to main runs only `check`, `secrets` and the images: its pull request already ran the
+# rest. The browser steps (`browser`, `lighthouse`, `e2e-smoke`, `e2e-full`) are in
+# ci-browser.yml, a workflow of its own that runs at the same time as this one, in its own checkout
+# with its own services, on every event here but a push to main
 # (https://github.com/spy4x/ringmaster/issues/311).
 #
-# A pull request whose title starts with `[WIP]` runs wip.yml instead (`check` only, #81), and
-# neither this workflow nor ci-browser.yml. Woodpecker sets `CI_COMMIT_MESSAGE` to the pull
-# request's title on `pull_request` and `pull_request_metadata`. Removing `[WIP]` from the title is
-# a `pull_request_metadata` event with the reason `edited`, so it starts this workflow and
+# A pull request whose title starts with `[WIP]` runs wip.yml instead (`check` and `secrets` only,
+# #81), and neither this workflow nor ci-browser.yml. Woodpecker sets `CI_COMMIT_MESSAGE` to the
+# pull request's title on `pull_request` and `pull_request_metadata`. Removing `[WIP]` from the
+# title is a `pull_request_metadata` event with the reason `edited`, so it starts this workflow and
 # ci-browser.yml without a push; every step that runs on `pull_request` therefore has a twin
 # condition for `pull_request_metadata`, or a title edit would report `ci/woodpecker/pr/ci` or
 # `ci/woodpecker/pr/ci-browser` green after a short run. A body edit is `edited` too and re-runs
@@ -87,6 +87,19 @@ variables:
       branch: main
     - event: tag
 
+# The clone takes the whole history, for `secrets`. Woodpecker's default clone fetches one commit
+# without its trees, and only the clone step holds the GitHub login of this private repository, so
+# a later step cannot fetch the rest itself. It is the default clone image with two settings
+# changed; Woodpecker hands the login only to that image (its trusted clone plugin). It is the one
+# image here pinned by version alone: Woodpecker 3.20.1 does not count a digest-pinned name as
+# trusted (`MatchImageDynamic`), and the clone of this private repository then fails.
+clone:
+  git:
+    image: docker.io/woodpeckerci/plugin-git:2.11.0
+    settings:
+      depth: 0
+      partial: false
+
 steps:
   check:
     # The deploy tests (infra/scripts/deploy.test.ts) run the real `git status` in a repository of
@@ -98,6 +111,19 @@ steps:
       - apt-get update -qq && apt-get install -y -qq --no-install-recommends git
       - deno install --frozen
       - deno task check
+
+  secrets:
+    # Scans the commits for secrets with gitleaks (#123), beside `check`, on every event `check`
+    # runs on. Every event scans the whole history of the commit, from the full clone above (99
+    # commits on main on 2026-11-18, about 11 seconds), so a key added in one commit and removed
+    # in a later one still fails it. The step fetches nothing: it has no GitHub login, and the
+    # clone holds no target branch to diff a pull request against. `--redact` keeps the values out
+    # of the log; reviewed findings are in .gitleaksignore. The image is on ghcr.io, out of Docker
+    # Hub's pull limit, and ships git.
+    image: ghcr.io/gitleaks/gitleaks:v8.30.0@sha256:691af3c7c5a48b16f187ce3446d5f194838f91238f27270ed36eef6359a574d9
+    depends_on: []
+    commands:
+      - gitleaks git --redact --verbose --no-banner .
 
   integration:
     image: denoland/deno:2.9.7

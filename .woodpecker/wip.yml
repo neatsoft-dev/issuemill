@@ -1,4 +1,4 @@
-# A pull request whose title starts with `[WIP]` runs only `check` (#81); ci.yml and
+# A pull request whose title starts with `[WIP]` runs only `check` and `secrets` (#81); ci.yml and
 # ci-browser.yml skip it and run in full once the title loses `[WIP]` (the top of ci.yml says
 # how). Woodpecker sets `CI_COMMIT_MESSAGE` to the pull request's title on a pull request. This
 # workflow reports `ci/woodpecker/pr/wip`, never `ci/woodpecker/pr/ci` or
@@ -8,12 +8,20 @@
 # push runs nothing and keeps the earlier `ci/woodpecker/pr/ci` and `ci/woodpecker/pr/ci-browser`
 # statuses.
 #
-# YAML anchors do not cross files, so `check` is a copy of ci.yml's: ci.yml is the source, and
+# YAML anchors do not cross files, so both steps are copies of ci.yml's: ci.yml is the source, and
 # tests/ci-browser-tests.test.ts fails when the two differ.
 
 when:
   - event: pull_request
     evaluate: 'CI_COMMIT_MESSAGE startsWith "[WIP]"'
+
+# The full clone `secrets` scans; ci.yml says why.
+clone:
+  git:
+    image: docker.io/woodpeckerci/plugin-git:2.11.0
+    settings:
+      depth: 0
+      partial: false
 
 steps:
   check:
@@ -26,3 +34,10 @@ steps:
       - apt-get update -qq && apt-get install -y -qq --no-install-recommends git
       - deno install --frozen
       - deno task check
+
+  secrets:
+    # Scans the commits for secrets with gitleaks; ci.yml says how.
+    image: ghcr.io/gitleaks/gitleaks:v8.30.0@sha256:691af3c7c5a48b16f187ce3446d5f194838f91238f27270ed36eef6359a574d9
+    depends_on: []
+    commands:
+      - gitleaks git --redact --verbose --no-banner .

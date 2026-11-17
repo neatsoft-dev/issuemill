@@ -2,8 +2,8 @@
 
 ## Overview
 
-The pipeline is two workflows: `.woodpecker/ci.yml` (`check`, the steps that start the stack and
-the four image steps) and `.woodpecker/ci-browser.yml` (`browser`, `lighthouse`, `e2e-smoke`,
+The pipeline is two workflows: `.woodpecker/ci.yml` (`check`, `secrets`, the steps that start the
+stack and the four image steps) and `.woodpecker/ci-browser.yml` (`browser`, `lighthouse`, `e2e-smoke`,
 `e2e-full`). Woodpecker reads every `*.yml` file in the `.woodpecker/` folder at the repository
 root as its own workflow and runs them at the same time, each in its own checkout with its own
 services, with no setting to change in its web interface. Every product copied from the template
@@ -12,15 +12,15 @@ gets the pipeline the moment its repository is activated in Woodpecker. They rep
 
 `ci.yml` runs on every pull request, every push to `main`, every tag and the nightly run on `main`
 (below); `ci-browser.yml` on all of them but a push to `main`. Only `release.yml` filters tags to
-`v<digit>*`. A push to `main` runs only `check` and the four image steps: its pull request already
-ran the rest. A push to any other branch runs nothing: open a pull request to run the pipeline.
+`v<digit>*`. A push to `main` runs only `check`, `secrets` and the four image steps: its pull
+request already ran the rest. A push to any other branch runs nothing: open a pull request to run the pipeline.
 This is the one list of CI's steps; other pages link here.
 
 A pull request opened before the split into two workflows reports no `ci/woodpecker/pr/ci-browser`
 until it merges `main`, so the merge rule keeps it from merging before that.
 
-A pull request whose title starts with `[WIP]` runs `.woodpecker/wip.yml` instead: `check` only, a
-copy of `ci.yml`'s step, reported as `ci/woodpecker/pr/wip`. Removing `[WIP]` from the title
+A pull request whose title starts with `[WIP]` runs `.woodpecker/wip.yml` instead: `check` and
+`secrets` only, copies of `ci.yml`'s steps, reported as `ci/woodpecker/pr/wip`. Removing `[WIP]` from the title
 starts `ci.yml` and `ci-browser.yml` without a new push (Woodpecker's `pull_request_metadata`
 event with the reason `edited`), and every later push runs them too. A commit pushed while the
 title starts with `[WIP]` has neither `ci/woodpecker/pr/ci` nor `ci/woodpecker/pr/ci-browser`. The
@@ -34,7 +34,7 @@ accepted.
 ```
 ci.yml (Postgres and Valkey services)       ci-browser.yml (its own Postgres and Valkey)
 
-                                            ready
+secrets                                     ready
 check ──┬── integration                     browser (build, e2e-mpa, e2e-spa)
         ├── backup-restore                      │
         ├── alert-rules                     lighthouse (website changes, nightly, tag)
@@ -72,6 +72,16 @@ the host with it.
   migrations, `schema.sql`, fixtures, the test scripts: `RUN_ALL` in `infra/scripts/test.ts`), or
   a git failure, runs them all. Test groups that read the source tree from disk or run a program
   always run whole. A push to `main`, a tag and the nightly run test everything.
+- `secrets` scans commits for secrets with gitleaks, beside `check`, on every event `check` runs
+  on. Every event scans the whole history of the commit, so a key added and then removed still
+  fails it. The workflow clones the whole history for it (`clone:` in ci.yml), because only the
+  clone step holds this private repository's GitHub login. The log shows each finding with its
+  value redacted. Run it locally with `gitleaks git . --redact` (every branch) or
+  `gitleaks git . --redact --log-opts=origin/main..HEAD` (only your branch's commits). To allow a false
+  positive, end its line with a `gitleaks:allow` comment; a finding in a commit that is already
+  pushed goes into `.gitleaksignore` instead, as the fingerprint gitleaks prints, under a `#`
+  comment that says why it is no secret. A real secret is revoked first: removing it from the
+  history does not help once it is public.
 - `integration` runs `deno task test:integration --parallel`, four test files at a time, against a throw-away `postgres:18.6-alpine`
   service (user `tester`, password `ci-throwaway`, database `template_test`, reachable as host
   `postgres`) and a `valkey/valkey:8.1` service (password `ci-throwaway`, host `valkey`). It waits
@@ -116,11 +126,10 @@ the host with it.
   --max-failures=10`, with the built SPA in the container's own nginx for the specs that start the
   app with no network (`E2E_BUILT=nginx`). It is not part of the pull-request check, so it blocks no
   merge; a red nightly run says a merge broke a screen outside the smoke set.
-- The four browser steps run in `mcr.microsoft.com/playwright`, which ships Chromium and its system
-  libraries, and install the pinned Deno release from GitHub, checked against its SHA-256.
-  Playwright's own browser download, run through Deno in the plain Deno image, hangs. The image
-  tag must equal the Playwright version in `deno.jsonc` (`e2e` task), because the browser build in
-  the image belongs to that version.
+- The four browser steps run in Seed's CI image ("The CI image" below), built on
+  `mcr.microsoft.com/playwright`, which ships Chromium and its system libraries, with the pinned
+  Deno release in it. Playwright's own browser download, run through Deno in the plain Deno image,
+  hangs.
 - The browser steps run one after another in `ci-browser.yml`: each keeps the API's `vapid.json`
   in the shared checkout and starts a worker on the one Valkey service. `ci.yml`'s steps have a
   checkout and services of their own, so they never meet.
@@ -137,7 +146,7 @@ Every Deno step runs `deno install --frozen` first, so a `deno.lock` that does n
 
 ## The nightly run
 
-A cron run on `main` every night runs both workflows: `check`, the stack's steps (`integration`,
+A cron run on `main` every night runs both workflows: `check`, `secrets`, the stack's steps (`integration`,
 `backup-restore`, `alert-rules`, `runtimes`), and in `ci-browser.yml` `browser`, the full
 `lighthouse` run and `e2e-full`. It skips the images, which the push to `main` built, and
 `e2e-smoke`, whose specs `e2e-full` runs too. The slow steps, `e2e-full` and the full Lighthouse
@@ -194,12 +203,32 @@ builds into a tar file without any secret, and crane, the only step with the tok
 version without a pre-release suffix also gets `latest`. The worker and the migration run the API
 image, so there is no worker image. How to cut a release: [Publish a release](releases.md).
 
+## The CI image
+
+The four browser steps of `ci-browser.yml` (`browser`, `lighthouse`, `e2e-smoke`, `e2e-full`) run
+in Seed's CI image, `antonshubin/template-ci`, pinned by tag and digest: the Playwright image, plus
+`unzip`, `nginx`, Deno and a Deno cache (`DENO_DIR=/opt/deno`) that already holds Lighthouse CI.
+A step that runs in it downloads none of them. This repository builds no image of its own: Seed's
+`infra/ci/playwright.dockerfile` defines it, and Seed's `.woodpecker/ci-image.yml` publishes it on
+a `ci-image-<n>` tag. Image 1 holds Playwright 1.57.0, Deno 2.9.7 and Lighthouse CI 0.15.1.
+
+Its Playwright and Deno versions must equal this repository's: Playwright in `deno.jsonc` (`e2e`
+task), because the browser build in the image belongs to that version, and Deno in `ci.yml`.
+When this repository moves either one, take the Seed image that has the same versions, or publish
+one in Seed first, and pin it in the four steps (`image: antonshubin/template-ci:<n>@sha256:<digest>`).
+The digest is on Docker Hub:
+
+```bash
+curl -s https://hub.docker.com/v2/repositories/antonshubin/template-ci/tags/1 | jq -r .digest
+```
+
 ## Changing the Deno version
 
-Change the tag in every `image: denoland/deno:<version>` line of `ci.yml`, and the release URL and
-SHA-256 in the four Playwright steps of `ci-browser.yml` (`browser`, `lighthouse`, `e2e-smoke`,
-`e2e-full`) and in `runtimes`. `ready` in `ci-browser.yml` pins the Deno image by tag and digest:
-update both. Keep them equal to `DENO_VERSION` in `infra/envs/.env.example` and `Dockerfile.base`.
+Change the tag in every `image: denoland/deno:<version>` line of `ci.yml` and `wip.yml`, and the
+release URL and SHA-256 in `runtimes`, then pin a Seed CI image with the same Deno version in the
+four browser steps of `ci-browser.yml` (above). `ready` in `ci-browser.yml` pins the Deno image by
+tag and digest: update both. Keep them equal to `DENO_VERSION` in `infra/envs/.env.example` and
+`Dockerfile.base`.
 
 ## Running the steps locally
 
@@ -208,6 +237,8 @@ update both. Keep them equal to `DENO_VERSION` in `infra/envs/.env.example` and 
 deno task check
 deno task test:integration
 deno task e2e:local --smoke
+# The secrets scan of your branch
+gitleaks git . --redact --log-opts=origin/main..HEAD
 ```
 
 ## Additional Resources

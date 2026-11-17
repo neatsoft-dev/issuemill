@@ -1,7 +1,7 @@
 /// <reference lib="deno.ns" />
 /**
  * Holds which browser tests CI runs. CI is two workflows that run at the same time:
- * `.woodpecker/ci.yml` (`check`, the stack's steps and the images) and
+ * `.woodpecker/ci.yml` (`check`, `secrets`, the stack's steps and the images) and
  * `.woodpecker/ci-browser.yml` (`browser`, `lighthouse`, `e2e-smoke`, `e2e-full`). A merge is
  * allowed on their pull-request checks alone, so ci-browser must run the smoke set (`SMOKE_SPECS`
  * of `infra/scripts/e2e-local-plan.ts`), and the set must keep the sign-in and the notes specs: without either, a pull request that breaks that
@@ -9,9 +9,9 @@
  * outside the product (`markdown_only` and `internal_markdown` in the workflow): it skips the
  * steps that start the stack, and runs `browser` only when it changes a published guide;
  * ci-browser still runs its `ready` step, so the status the merge rule waits for arrives. A push
- * to `main` runs only `check` and the images, and creates no ci-browser workflow. The whole suite
- * runs in the nightly cron run on `main`, where a red run is seen but blocks nobody and no push
- * cancels it.
+ * to `main` runs only `check`, `secrets` and the images, and creates no ci-browser workflow. The
+ * whole suite runs in the nightly cron run on `main`, where a red run is seen but blocks nobody
+ * and no push cancels it.
  * `docs/browser-tests.md` and `docs/woodpecker-ci-setup.md` name the specs of the set. Lighthouse
  * measures in a stage of its own, with no other step of its workflow beside it. A pull request
  * runs it only when it changes a file the website is built from (#821); the nightly run and a tag
@@ -19,10 +19,10 @@
  * quick pages (#876). A pull request builds the four images only when it changes what decides
  * whether an image builds: the four Dockerfiles, `.dockerignore`, `deno.jsonc`, `deno.lock` and
  * the workflow. A source change that breaks a bundle is caught by the push to `main`, which, like
- * a tag, always builds them (https://github.com/spy4x/ringmaster/issues/296). A pull request titled
- * `[WIP]` runs only `check` (`.woodpecker/wip.yml`, a copy of ci.yml's), and removing `[WIP]` from
- * the title (`pull_request_metadata`) runs the same steps as a pull request (#81), in both
- * workflows. A release waits for both (`.woodpecker/release.yml`).
+ * a tag, always builds them (https://github.com/spy4x/ringmaster/issues/296). A pull request
+ * titled `[WIP]` runs only `check` and `secrets` (`.woodpecker/wip.yml`, copies of ci.yml's), and
+ * removing `[WIP]` from the title (`pull_request_metadata`) runs the same steps as a pull request
+ * (#81), in both workflows. A release waits for both (`.woodpecker/release.yml`).
  */
 
 import { expect } from "@std/expect"
@@ -413,12 +413,12 @@ Deno.test("only the nightly run runs the whole suite, and it skips the smoke set
   expect(blockingSteps(ci, SMOKE, "tag", "main")).toEqual(["e2e-smoke"])
 })
 
-Deno.test("a push to main runs only check and the four images, whatever it changes", async () => {
+Deno.test("a push to main runs only check, secrets and the four images, whatever it changes", async () => {
   // Its pull request already ran the rest; the slow steps would be cancelled by the next merge.
   expect(runsFor(await workflow(), `push`, `main`)).toBe(true)
   for (const changed of [[], [`apps/api/x.ts`], [`apps/mpa/routes/index.tsx`, `deno.lock`]]) {
     const ran = (await ranInCi(`push`, changed)).sort()
-    expect({ changed, ran }).toEqual({ changed, ran: [`check`, ...IMAGES].sort() })
+    expect({ changed, ran }).toEqual({ changed, ran: [`check`, `secrets`, ...IMAGES].sort() })
   }
 })
 
@@ -441,6 +441,7 @@ Deno.test("the nightly run on main runs every check and test step but no image a
     `lighthouse`,
     `ready`,
     `runtimes`,
+    `secrets`,
   ])
 })
 
@@ -566,12 +567,30 @@ Deno.test("ci.yml and ci-browser.yml run on a pull request or a title edit only 
   ])
 })
 
-Deno.test("wip.yml runs exactly ci.yml's check step", async () => {
-  // YAML anchors do not cross files, so wip.yml holds a copy; a fix in ci.yml must reach both.
+Deno.test("wip.yml runs exactly ci.yml's check and secrets steps", async () => {
+  // YAML anchors do not cross files, so wip.yml holds copies; a fix in ci.yml must reach both.
   const ci = (await workflow()).steps ?? {}
   const wip = (parse(await read(WIP)) as { steps?: Record<string, Step> }).steps ?? {}
-  expect(Object.keys(wip)).toEqual([`check`])
-  expect(wip.check).toEqual(ci.check)
+  expect(Object.keys(wip)).toEqual([`check`, `secrets`])
+  for (const name of [`check`, `secrets`]) {
+    expect({ name, step: wip[name] }).toEqual({ name, step: ci[name] })
+  }
+})
+
+Deno.test("ci.yml and wip.yml clone the whole history with the trusted clone image, for secrets", async () => {
+  // Only Woodpecker's own clone image gets the private repository's login, so `secrets` cannot
+  // fetch the history itself; a one-commit clone fails it with "could not read Username".
+  const clone = async (path: string) =>
+    (parse(await read(path)) as { clone?: Record<string, unknown> }).clone
+  const ci = await clone(CI)
+  expect(ci).toEqual({
+    git: {
+      // A digest makes Woodpecker distrust the image, so it gets no login.
+      image: expect.stringMatching(/^docker\.io\/woodpeckerci\/plugin-git:[\d.]+$/),
+      settings: { depth: 0, partial: false },
+    },
+  })
+  expect(await clone(WIP)).toEqual(ci)
 })
 
 Deno.test("ci-browser.yml's Markdown list and services are copies of ci.yml's", async () => {
