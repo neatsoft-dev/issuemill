@@ -27,11 +27,16 @@ import {
   PROJECT_NOT_FOUND,
   RUN_NOT_FOUND,
   runId,
+  RUNS_CURSOR_INVALID,
+  RUNS_QUERY_INVALID,
   SPEND_RANGE_INVALID,
 } from "./engine.ts"
 import { apiError } from "../_testing/api-error.ts"
+import { createRunListCursor } from "@server/engine-overview/run-list-cursor.ts"
+import { runListPage } from "@domain/engine"
 
 const NOW = new Date(`2026-11-12T10:00:00.000Z`)
+const runCursor = await createRunListCursor(`engine-route-test-secret-0123456789abcdef`)
 const overview = { now: NOW.toISOString(), empty: true } as unknown as EngineOverview
 const RUN_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530ff2`
 const run = { now: NOW.toISOString(), id: RUN_ID, status: `running` } as EngineRunPage
@@ -65,7 +70,7 @@ const projectRow = (i: number): ProjectListRow => ({
 function buildApp(
   auth: APIContext["Variables"]["auth"] | null,
   failing = false,
-  list: EngineRunList = { runs: [listRow(1)] },
+  list: RunListRow[] = [listRow(1)],
   projectList: EngineProjectList = { projects: [projectRow(1)] },
 ) {
   const calls: unknown[] = []
@@ -100,11 +105,12 @@ function buildApp(
       if (failing) return Promise.reject(new Error(`relation does not exist`))
       return Promise.resolve(projectList)
     },
-    runs: () => {
-      calls.push(`runs`)
+    runs: (request, format) => {
+      calls.push([`runs`, request, format])
       if (failing) return Promise.reject(new Error(`relation does not exist`))
-      return Promise.resolve(list)
+      return Promise.resolve(runListPage(list, request, (one) => one.title ?? one.name))
     },
+    runCursor,
     spend: (now, range) => {
       calls.push([`spend`, now, range])
       if (failing) return Promise.reject(new Error(`relation does not exist`))
@@ -299,14 +305,97 @@ describe(`engine routes`, () => {
     expect((await getRun(app, RUN_ID)).status).toBe(500)
   })
 
-  it(`answers every run to an operator, ignoring the query string`, async () => {
+  it(`answers one page of runs to an operator, with the counts and choices of every menu`, async () => {
     const { app, calls, limited } = buildApp(operator)
-    const response = await getRuns(app, `?limit=1&status=failed`)
+    const response = await getRuns(app, `?status=done,failed&x=${`a`.repeat(2000)}`)
 
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ runs: [listRow(1)] })
-    expect(calls).toEqual([`runs`])
+    expect(await response.json()).toEqual({
+      runs: [listRow(1)],
+      next: null,
+      total: 1,
+      counts: { status: { done: 1 }, project: { financy: 1 }, kind: { lead: 1 } },
+      choices: { status: [`done`, `failed`], project: [`financy`], kind: [`lead`] },
+    })
+    expect(calls).toHaveLength(1)
     expect(limited).toHaveLength(1)
+  })
+
+  it(`passes the search, the filters, the period's start and the reader's format to the read`, async () => {
+    const { app, calls } = buildApp(operator)
+    const since = `2026-11-11T17:00:00.000Z`
+    await getRuns(
+      app,
+      `?q=%23104&status=failed&project=seed&kind=plan&since=${since}&tz=Asia%2FHo_Chi_Minh&locale=ar&hour=h12&limit=20`,
+    )
+
+    expect(calls).toEqual([[
+      `runs`,
+      {
+        filters: { q: `#104`, status: [`failed`], project: `seed`, kind: `plan`, period: `all` },
+        since: Date.parse(since),
+        limit: 20,
+        after: null,
+      },
+      { timeZone: `Asia/Ho_Chi_Minh`, locale: `ar`, hourCycle: `h12` },
+    ]])
+  })
+
+  it(`reads 50 runs by default and cuts a larger limit to 500`, async () => {
+    const { app, calls } = buildApp(operator)
+    await getRuns(app)
+    await getRuns(app, `?limit=999999`)
+
+    expect(calls.map((call) => (call as [string, { limit: number }])[1].limit)).toEqual([50, 500])
+  })
+
+  it(`follows next to the rows after the last one shown, and answers no next on the last page`, async () => {
+    const runs = Array.from({ length: 5 }, (_, i) => listRow(i))
+    const { app } = buildApp(operator, false, runs)
+    const first = await (await getRuns(app, `?limit=3`)).json() as EngineRunList
+    const second = await (await getRuns(app, `?limit=3&cursor=${first.next}`))
+      .json() as EngineRunList
+
+    expect(first.runs.map((one) => one.id)).toEqual([4, 3, 2].map((i) => listRow(i).id))
+    expect(typeof first.next).toBe(`string`)
+    expect(second.runs.map((one) => one.id)).toEqual([1, 0].map((i) => listRow(i).id))
+    expect(second.next).toBeNull()
+    expect(second.total).toBe(5)
+  })
+
+  it(`answers 400 to a query it does not take, and reads nothing`, async () => {
+    const { app, calls } = buildApp(operator)
+    for (
+      const query of [
+        `?q=${`x`.repeat(201)}`,
+        `?since=yesterday`,
+        `?tz=Mars%2FOlympus`,
+        `?locale=not%20a%20tag!`,
+        `?hour=h11`,
+        `?limit=0`,
+        `?limit=ten`,
+      ]
+    ) {
+      const response = await getRuns(app, query)
+      expect(response.status).toBe(400)
+      expect((await apiError(response)).message).toBe(RUNS_QUERY_INVALID)
+    }
+    expect(calls).toEqual([])
+  })
+
+  it(`answers 400 to a cursor that was altered or issued to someone else, and reads nothing`, async () => {
+    const runs = Array.from({ length: 3 }, (_, i) => listRow(i))
+    const { app: owner } = buildApp(operator, false, runs)
+    const { next } = await (await getRuns(owner, `?limit=1`)).json() as EngineRunList
+    const other = buildAuthData({ user: { id: 8, role: UserRole.OPERATOR } })
+    const { app, calls } = buildApp(other, false, runs)
+
+    for (const cursor of [next!, `${next!.slice(0, -2)}AA`, `garbage`]) {
+      const response = await getRuns(app, `?cursor=${encodeURIComponent(cursor)}`)
+      expect(response.status).toBe(400)
+      expect((await apiError(response)).message).toBe(RUNS_CURSOR_INVALID)
+    }
+    expect(calls).toEqual([])
   })
 
   it(`answers 404 to a viewer asking for the runs and reads nothing`, async () => {
@@ -331,13 +420,17 @@ describe(`engine routes`, () => {
     expect((await getRuns(app)).status).toBe(500)
   })
 
-  it(`answers 10,000 runs in under 3.5 MB of JSON`, async () => {
+  it(`answers one page of 10,000 runs, not every run: under 20 KB, and 170 KB at the largest page`, async () => {
     const runs = Array.from({ length: 10_000 }, (_, i) => listRow(i))
-    const { app } = buildApp(operator, false, { runs })
+    const { app } = buildApp(operator, false, runs)
     const body = await (await getRuns(app)).text()
+    const largest = await (await getRuns(app, `?limit=500`)).text()
 
-    expect(JSON.parse(body).runs).toHaveLength(10_000)
-    expect(body.length).toBeLessThan(3_500_000)
+    expect(JSON.parse(body).runs).toHaveLength(50)
+    expect(JSON.parse(body).total).toBe(10_000)
+    expect(body.length).toBeLessThan(20_000)
+    expect(JSON.parse(largest).runs).toHaveLength(500)
+    expect(largest.length).toBeLessThan(170_000)
   })
 })
 

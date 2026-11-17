@@ -1,7 +1,8 @@
 /**
  * Runs, `RunsScreen`, in a happy-dom page: the rows and their order, the search (a typo and the
- * wrong keyboard layout), the status counts, Clear filters, the loading, error and empty states, and
- * the keys `f`, `x`, `j`, `k` and Enter.
+ * wrong keyboard layout), the status counts, Clear filters, "Show more", the loading, error and
+ * empty states, and the keys `f`, `x`, `j`, `k` and Enter. The harness answers as the server does,
+ * with the domain's `runListPage` over the runs, so the screen shows what the API would send.
  */
 import { expect } from "@std/expect"
 import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
@@ -10,11 +11,17 @@ import { Window } from "happy-dom"
 import { render } from "preact"
 import { useState } from "preact/hooks"
 import { act } from "preact/test-utils"
-import type { RunListRow } from "@domain/engine"
+import {
+  NO_FILTERS,
+  periodStart,
+  type RunFilters,
+  runHeading,
+  runListPage,
+  type RunListRow,
+} from "@domain/engine"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { createFormatters } from "@spy4x/time/format"
-import { NO_FILTERS, type RunFilters } from "./runs-filter.ts"
-import { RUNS_PAGE_SIZE, RUNS_TEXT, RunsScreen, type RunsScreenProps } from "./runs-screen.tsx"
+import { RUNS_TEXT, RunsScreen, type RunsScreenProps } from "./runs-screen.tsx"
 
 const NOW = `2026-11-12T10:00:00.000Z`
 const ago = (minutes: number) => new Date(Date.parse(NOW) - minutes * 60_000).toISOString()
@@ -79,31 +86,55 @@ interface Calls {
   navigated: string[]
   retried: number
   cleared: number
+  more: number
 }
 
-type Props = Partial<RunsScreenProps> & { initial?: Partial<RunFilters> }
+type Props = Partial<RunsScreenProps> & {
+  initial?: Partial<RunFilters>
+  /** Every run the "server" holds. */
+  all?: RunListRow[]
+  /** How many runs one page holds. */
+  pageSize?: number
+}
 
-/** Holds the filters and the page the way the SPA's view does, in its own state. */
-function Harness({ calls, initial, ...props }: Props & { calls: Calls }) {
+/**
+ * Holds the filters the way the SPA's view does, and answers as the API would: one page of the runs
+ * they keep, and one more on each "Show more". `runs` and `meta` given in the props win.
+ */
+function Harness(
+  { calls, initial, all = RUNS, pageSize = 50, ...props }: Props & { calls: Calls },
+) {
   const [filters, setFilters] = useState<RunFilters>({ ...NO_FILTERS, ...initial })
-  const [page, setPage] = useState(1)
+  const [limit, setLimit] = useState(pageSize)
+  const when = (at: string) => `${formats.dayMonth(at)} ${formats.time(at)}`
+  const now = Date.parse(NOW)
+  const { runs, nextKey, ...rest } = runListPage(all, {
+    filters,
+    since: periodStart(filters.period, now, new Date(now).setUTCHours(0, 0, 0, 0)),
+    limit,
+    after: null,
+  }, (one) => runHeading(one, when(one.startedAt)))
   return (
     <RunsScreen
-      runs={RUNS}
+      runs={runs}
+      answered={filters}
+      meta={{ ...rest, next: nextKey === null ? null : `next` }}
       error={null}
       onRetry={() => calls.retried++}
       filters={filters}
       onFilters={(next) => {
         setFilters(next)
-        setPage(1)
+        setLimit(pageSize)
       }}
       onClear={() => {
         calls.cleared++
         setFilters(NO_FILTERS)
       }}
-      page={page}
-      onPage={setPage}
-      now={Date.parse(NOW)}
+      more={`idle`}
+      onMore={() => {
+        calls.more++
+        setLimit(limit + pageSize)
+      }}
       runHref={(run) => `/runs/${run}`}
       navigate={(href) => calls.navigated.push(href)}
       {...props}
@@ -112,7 +143,7 @@ function Harness({ calls, initial, ...props }: Props & { calls: Calls }) {
 }
 
 async function mount(props: Props = {}): Promise<Calls> {
-  const calls: Calls = { navigated: [], retried: 0, cleared: 0 }
+  const calls: Calls = { navigated: [], retried: 0, cleared: 0, more: 0 }
   root = document.createElement(`div`)
   document.body.append(root)
   await act(() =>
@@ -188,14 +219,92 @@ describe(`Runs' rows`, () => {
     expect(bdis.some((bdi) => bdi.querySelector(`time`) !== null)).toBe(true)
   })
 
-  it(`shows the pager only when the runs fill more than one page`, async () => {
-    await mount()
+  it(`draws no numbered pager, and counts every run kept, not only those shown`, async () => {
+    await mount({ pageSize: 2 })
     expect(pagers()).toBe(0)
-    await act(() => render(null, root!))
-    const many = Array.from({ length: RUNS_PAGE_SIZE + 1 }, (_, n) => run(n + 10))
-    await mount({ runs: many })
-    expect(rows().length).toBe(RUNS_PAGE_SIZE)
-    expect(pagers()).toBe(1)
+    expect(rows().length).toBe(2)
+    expect(one(`runs-count`)?.textContent).toBe(`4 runs`)
+  })
+})
+
+describe(`Runs' Show more`, () => {
+  const button = () => one(`runs-more`) as unknown as HTMLButtonElement | null
+
+  it(`shows Show more while a next page exists, appends it, and hides once the last arrives`, async () => {
+    const calls = await mount({ pageSize: 3 })
+    expect(button()?.textContent).toBe(RUNS_TEXT.more)
+    expect(button()?.className).toContain(`min-h-11`)
+    await act(() => button()!.click())
+    expect(calls.more).toBe(1)
+    expect(rows().length).toBe(4)
+    expect(button()).toBeNull()
+  })
+
+  it(`moves the focus to the first new row once the next page arrives, not to the top`, async () => {
+    await mount({ pageSize: 2 })
+    button()!.focus()
+    await act(() => button()!.click())
+    expect(document.activeElement?.textContent).toBe(`#7 Fix sign-in`)
+    expect(focused()).toBe(`runs-row-link`)
+  })
+
+  it(`keeps the button and its focus while the next page loads, with its busy words`, async () => {
+    await mount({ pageSize: 2, more: `loading` })
+    button()!.focus()
+    expect(button()?.getAttribute(`aria-busy`)).toBe(`true`)
+    expect(button()?.textContent).toContain(RUNS_TEXT.loadingMore)
+    expect(focused()).toBe(`runs-more`)
+  })
+
+  it(`says the next page failed, keeps the rows, and tries again from the button`, async () => {
+    const calls = await mount({ pageSize: 2, more: `failed` })
+    expect(one(`runs-more-error`)?.textContent).toBe(RUNS_TEXT.moreError)
+    expect(rows().length).toBe(2)
+    expect(button()?.textContent).toBe(RUNS_TEXT.retry)
+    await act(() => button()!.click())
+    expect(calls.more).toBe(1)
+  })
+
+  describe(`as the end of the list comes into view`, () => {
+    const seen: ((entries: { isIntersecting: boolean }[]) => void)[] = []
+    let observed = 0
+    let disconnected = 0
+    beforeAll(() => {
+      Object.assign(globalThis, {
+        IntersectionObserver: class {
+          constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
+            seen.push(callback)
+          }
+          observe() {
+            observed++
+          }
+          disconnect() {
+            disconnected++
+          }
+        },
+      })
+    })
+    afterAll(() => {
+      delete (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver
+    })
+
+    it(`reads the next page, and stops watching once it is gone`, async () => {
+      const calls = await mount({ pageSize: 3 })
+      expect(observed).toBe(1)
+      await act(() => seen.at(-1)!([{ isIntersecting: false }]))
+      expect(calls.more).toBe(0)
+      await act(() => seen.at(-1)!([{ isIntersecting: true }]))
+      expect(calls.more).toBe(1)
+      expect(button()).toBeNull()
+      expect(disconnected).toBe(observed)
+    })
+
+    it(`does not read again on its own after a failure`, async () => {
+      seen.length = 0
+      const calls = await mount({ pageSize: 2, more: `failed` })
+      expect(seen).toHaveLength(0)
+      expect(calls.more).toBe(0)
+    })
   })
 })
 
@@ -296,9 +405,28 @@ describe(`Runs' states`, () => {
   })
 
   it(`says no run exists yet, with no filter bar`, async () => {
-    await mount({ runs: [] })
+    await mount({ all: [] })
     expect(one(`runs-empty`)?.textContent).toContain(RUNS_TEXT.emptyTitle)
     expect(one(`runs-empty`)?.textContent).toContain(RUNS_TEXT.emptyBody)
     expect(one(`runs-filters`)).toBeNull()
+  })
+
+  it(`keeps the filter bar and the search's focus while clearing a no-match search is read`, async () => {
+    // The shown answer is still the no-match one: the next read has not arrived.
+    const stale = { ...NO_FILTERS, q: `zz` }
+    await mount({ initial: stale, runs: [], answered: stale })
+    search().focus()
+    await type(``)
+    expect(one(`runs-empty`) === null).toBe(true)
+    expect(one(`runs-no-match`) === null).toBe(false)
+    expect(search().value).toBe(``)
+    expect(focused()).toBe(`filter-search`)
+  })
+
+  it(`says no run matches, with the filter bar kept, when the filters keep none`, async () => {
+    await mount({ initial: { status: [`blocked`] } })
+    expect(one(`runs-empty`)).toBeNull()
+    expect(one(`runs-no-match`)?.textContent).toContain(RUNS_TEXT.noMatch)
+    expect(one(`runs-filters`)).not.toBeNull()
   })
 })

@@ -11,12 +11,19 @@ import {
   type ProjectCheck,
   ProjectName,
   RepositoryName,
+  RUN_SEARCH_MAX,
+  type RunListPage,
+  RunListQuery,
+  type RunPageRequest,
+  runPageRequest,
   SPEND_RANGE_DAYS_MAX,
   SpendQuery,
   spendRange,
 } from "@domain/engine"
 import { canOpenAdmin } from "@domain/identity"
+import type { RunListCursor } from "@server/engine-overview/run-list-cursor.ts"
 import type { DateRange } from "@spy4x/time/date"
+import type { FormatSettings } from "@spy4x/time/format"
 import type { SignIn } from "@api/services/sign-in.ts"
 import type { APIContext } from "../_types.ts"
 import { errorResponse } from "../services/error-response.ts"
@@ -27,6 +34,13 @@ export const PROJECT_NAME_INVALID = ENGINE_ERROR_MESSAGES.PROJECT_NAME_INVALID
 /** The answer to a Spend query that is not a range the page can ask for. */
 export const SPEND_RANGE_INVALID =
   `Ask for real days as from and to, from not after to, at most ${SPEND_RANGE_DAYS_MAX} days.`
+
+/** The answer to a Runs query that is not a {@link RunListQuery}. */
+export const RUNS_QUERY_INVALID =
+  `Ask for runs with a search of at most ${RUN_SEARCH_MAX} characters, an ISO time as since, a known time zone, region format and clock, and a whole number as limit.`
+
+/** The answer to a Runs cursor that was altered, or issued to someone else or for another list. */
+export const RUNS_CURSOR_INVALID = `This list's next page can't be read. Reload the page.`
 
 /** The answer to anyone below operator: the engine's pages do not exist for them. */
 export const ENGINE_NOT_FOUND = `Not found`
@@ -56,8 +70,13 @@ export interface EngineRouteDependencies {
   project(now: Date, name: string): Promise<EngineOverview | null>
   /** Reads every project's row as of `now`, for the Projects page. */
   projects(now: Date): Promise<EngineProjectList>
-  /** Reads every run, newest first, for the Runs page. */
-  runs(): Promise<EngineRunList>
+  /**
+   * Reads one page of the Runs page's list: the runs `request` keeps, after its position, with the
+   * menus' counts and choices. `format` writes the title line the search matches.
+   */
+  runs(request: RunPageRequest, format: FormatSettings): Promise<RunListPage>
+  /** Signs and verifies the Runs list's cursors. */
+  runCursor: RunListCursor
   /** Reads the Spend page as of `now`, its range sections over `range` (`null`: this month). */
   spend(now: Date, range: DateRange | null): Promise<EngineSpend>
   /** Reads one run's page as of `now`; `null` when there is no such run. */
@@ -71,8 +90,8 @@ export interface EngineRouteDependencies {
  * The old engine's state for the SPA's dashboard, mounted at `/api/engine`. Only a signed-in
  * operator with their second factor reaches it; below operator every path answers 404, as the
  * operator area does. Its reads take a project's name or a run's id in the path, and the Spend
- * page's range in its query; any other query string is ignored. It holds reads only: the engine's
- * writes are operations (`features/engine/operations.ts`).
+ * page's range and the Runs page's filters in their query; any other query string is ignored. It
+ * holds reads only: the engine's writes are operations (`features/engine/operations.ts`).
  *
  * - `GET /overview` answers the {@link EngineOverview} of all projects.
  * - `GET /projects` answers the {@link EngineProjectList}: one row per project with a page, with its
@@ -83,9 +102,16 @@ export interface EngineRouteDependencies {
  *   {@link ProjectName} answers 404 and reads nothing; a valid name that no project with a page has
  *   answers 404 too, as the old dashboard's missing project page did. The name reaches SQL only as
  *   a value compared in code, never as SQL text.
- * - `GET /runs` answers the {@link EngineRunList}: every run, newest first, one slim row each. It
- *   takes no input; at 10,000 runs with 70-character titles the answer is about 3.1 MB of JSON
- *   before compression.
+ * - `GET /runs?q=&status=&project=&kind=&since=&tz=&locale=&hour=&cursor=&limit=` answers the
+ *   {@link EngineRunList}: one page of the runs the search and filters keep (running ones first,
+ *   then the newest), how many there are in all, and each menu's counts and choices
+ *   (docs/runs-page.md). `limit` defaults to 50 and is cut to 500; `next` is the cursor of the next
+ *   page, signed and bound to the user, `null` on the last one. A query that is no
+ *   {@link RunListQuery} (a search over {@link RUN_SEARCH_MAX} characters, a `since` that is no
+ *   ISO time, an unknown time zone, a malformed region format, a clock other than `h12` or `h23`,
+ *   a `limit` that is no whole number from 1) answers 400 with the message `RUNS_QUERY_INVALID`, and a cursor it refuses
+ *   with `RUNS_CURSOR_INVALID`, both without a read. The read holds every run's slim row in
+ *   memory (about 300 bytes each) and answers one page: about 16 KB at 50 rows.
  * - `GET /spend?from=YYYY-MM-DD&to=YYYY-MM-DD` answers the {@link EngineSpend}: today, the budget
  *   and the key figures as of now, and the range sections over those inclusive engine days, or
  *   over the current month without either. A query that is no {@link SpendQuery} (one end only, a
@@ -117,7 +143,29 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
       const page = typeof name === `string` ? await dependencies.project(now(), name) : null
       return page ? c.json(page) : projectNotFound(c)
     })
-    .get(`/runs`, async (c) => c.json(await dependencies.runs()))
+    .get(`/runs`, async (c) => {
+      const query = RunListQuery(c.req.query())
+      if (query instanceof type.errors) {
+        return errorResponse(c, `bad_request`, {
+          message: RUNS_QUERY_INVALID,
+        })
+      }
+      const userId = c.get(`auth`)!.user.id
+      const after = query.cursor === undefined
+        ? null
+        : await dependencies.runCursor.decode(query.cursor, userId)
+      if (after === null && query.cursor !== undefined) {
+        return errorResponse(c, `bad_request`, {
+          message: RUNS_CURSOR_INVALID,
+        })
+      }
+      const { nextKey, ...page } = await dependencies.runs(
+        { ...runPageRequest(query), after },
+        { timeZone: query.tz, locale: query.locale, hourCycle: query.hour },
+      )
+      const next = nextKey === null ? null : await dependencies.runCursor.encode(userId, nextKey)
+      return c.json({ ...page, next } satisfies EngineRunList)
+    })
     .get(`/spend`, async (c) => {
       const query = SpendQuery(c.req.query())
       if (query instanceof type.errors) {

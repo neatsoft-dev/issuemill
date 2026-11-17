@@ -154,8 +154,8 @@ export interface EngineRun extends BannerRun {
 }
 
 /**
- * One run as the Runs page lists it. `GET /api/engine/runs` answers every run as one of these,
- * newest first, in {@link EngineRunList}; the page filters, counts and pages them on the device.
+ * One run as the Runs page lists it. `GET /api/engine/runs` answers one page of these in
+ * {@link EngineRunList}; the server filters, counts and pages them (docs/runs-page.md).
  */
 export interface RunListRow {
   id: string
@@ -174,10 +174,28 @@ export interface RunListRow {
   costMicros: number
 }
 
-/** What `GET /api/engine/runs` answers. */
+/** Each filter menu of the Runs page, by its name: `status`, `project` and `kind`. */
+export interface RunMenus<T> {
+  status: T
+  project: T
+  kind: T
+}
+
+/** What `GET /api/engine/runs` answers: one page of the runs its filters and search keep. */
 export interface EngineRunList {
-  /** Every run the mirror holds, newest first. */
+  /** One page of the runs kept: running ones first, then the newest first, a tie by larger id. */
   runs: RunListRow[]
+  /** The cursor of the next page, or `null` on the last page. */
+  next: string | null
+  /** How many runs are kept in all, on every page. */
+  total: number
+  /**
+   * How many runs each menu's choice would show, among the runs every other filter keeps; a
+   * choice with none is left out.
+   */
+  counts: RunMenus<Record<string, number>>
+  /** Each menu's choices, over every run, and the chosen ones even when no run has them. */
+  choices: RunMenus<string[]>
 }
 
 /**

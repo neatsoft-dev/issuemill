@@ -77,6 +77,10 @@ function api(app: postgres.Sql, who: { id: number; role: UserRole } | null) {
     project: () => Promise.reject(new Error(`not read here`)),
     run: () => Promise.reject(new Error(`not read here`)),
     runs: () => Promise.reject(new Error(`not read here`)),
+    runCursor: {
+      encode: () => Promise.reject(new Error(`not read here`)),
+      decode: () => Promise.reject(new Error(`not read here`)),
+    },
     projects: () => Promise.reject(new Error(`not read here`)),
     spend: () => Promise.reject(new Error(`not read here`)),
     checkProject: (name) => checkProject(app, name),

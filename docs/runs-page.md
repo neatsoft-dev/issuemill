@@ -11,7 +11,7 @@ filters narrow the list, and each row opens [the run's page](engine-run-page.md)
 | Where                    | What                                                                        |
 | ------------------------ | --------------------------------------------------------------------------- |
 | SPA, `/runs`             | The page. The rail's "Runs", `g r`, and the palette's "Go to runs" open it. |
-| `GET /api/engine/runs`   | The SPA's read: every run. Anyone below operator gets 404, and no read.     |
+| `GET /api/engine/runs`   | The SPA's read: one page of runs. Anyone below operator gets 404, no read.  |
 
 The admin app has no Runs page: its counterpart waits for the owner's word (`AGENTS.md`).
 
@@ -20,8 +20,10 @@ The admin app has no Runs page: its counterpart waits for the owner's word (`AGE
 Each row has the run's title ("#312 Its title", or "Lead run, 12 Nov 14:32" without an issue), its
 project, its status (the status's meaning is the tooltip), when it started, how long it ran
 (counting up while it runs) and what it cost. On a phone each row is two lines: the title, then
-its status, project, duration and cost on one line (the project shortens to fit). Fifty rows fit
-a page; the pager shows only when there are more.
+its status, project, duration and cost on one line (the project shortens to fit). The page loads
+fifty rows at a time: "Show more" under the list, or scrolling to its end, adds the next fifty, and
+focus moves to the first new row after a press. The count above the list is the total the filters
+keep.
 
 The search finds a run by its title and project, its issue as `#104`, `104`, `financy#104` or
 `spy4x/financy#104`, its status and its kind. It forgives one typo and a query typed on the other
@@ -30,8 +32,9 @@ keyboard layout (`аштфтсн` finds financy). The filters are status (severa
 many runs it would leave, counted among the runs the other filters keep. "Today" starts at the
 reader's local midnight.
 
-The search, the filters and the page live in the address (`q`, `status` as a comma-separated list,
-`project`, `kind`, `period`, `page`), so a reload or a shared link shows the same rows.
+The search and the filters live in the address (`q`, `status` as a comma-separated list,
+`project`, `kind`, `period`), so a reload or a shared link shows the same rows. An old link with
+`page=` still opens, at the first page.
 
 | Key           | What it does                                  |
 | ------------- | --------------------------------------------- |
@@ -45,12 +48,37 @@ The keys match the physical key, so they work on a Cyrillic layout too. The pale
 
 ## How it reads
 
-`GET /api/engine/runs` takes no input and answers every run in one query over `engine_runs` and
-the queue's titles, with nothing read per row: about 300 bytes of JSON per run, so 10,000 runs are
-about 3.1 MB before compression. The device searches, filters, counts and pages them.
+`GET /api/engine/runs` answers one page: `{runs, next, total, counts, choices}`. Its query:
+
+| Param     | What                                                                   |
+| --------- | ---------------------------------------------------------------------- |
+| `q`       | The search, at most 200 characters                                     |
+| `status`  | Statuses, comma-separated                                              |
+| `project` | One project                                                            |
+| `kind`    | One kind                                                               |
+| `since`   | An ISO time; only runs started at or after it                          |
+| `tz`      | The reader's time zone, for the titles the search matches              |
+| `locale`  | The reader's region format, for the same titles                        |
+| `hour`    | The reader's clock, `h12` or `h23`, for the same titles                |
+| `cursor`  | The `next` of the previous page                                        |
+| `limit`   | Rows per page: 50 by default, cut to 500                               |
+
+A bad value answers 400 and reads nothing; an unknown status, project or kind finds no run, as a
+filter does. `next` is a signed cursor bound to the user, holding only the last row's position
+(running, started, id), so a run added or removed between pages shifts nothing. `counts` are the
+menu counts, each counted among the runs the other filters keep, and `choices` the menu options.
+
+The server reads every run's lean row in one query over `engine_runs` and the queue's titles, then
+searches, filters, counts and sorts them in memory with the same functions the device used before
+(`libs/domain/engine/runs-filter.ts`), so the search keeps its issue aliases, typo tolerance and
+other-layout matching. This trades server work for wire size: every request still reads every row
+(about 300 bytes each in memory), but the answer is one page, under 20 KB for 50 rows at 10,000
+runs instead of 3.1 MB. When the table outgrows that, the filters move into SQL; the search's
+fuzzy match is what keeps them in memory today.
 
 The page reads again on every mirror hint while it is open, as Now does
-([live updates](engine-overview.md#live-updates)).
+([live updates](engine-overview.md#live-updates)): it re-reads from the start as many rows as it
+shows (at most 500) and replaces them.
 
 ## Next
 

@@ -1,13 +1,14 @@
 import { batch, signal, useSignal } from "@preact/signals"
-import { useEffect } from "preact/hooks"
+import { useEffect, useRef } from "preact/hooks"
 import { useUrlFilters } from "@spy4x/preact-signals/use-url-filters"
 import { Redirect, useLocation } from "wouter-preact"
+import { hasFilters, type RunFilters, type RunPeriod } from "@domain/engine"
 import { canOpenAdmin } from "@domain/identity"
 import { singleKeys } from "@platform/shortcuts.ts"
-import { hasFilters, PERIODS, type RunFilters, type RunPeriod } from "@ui/runs-filter.ts"
-import { RunsScreen } from "@ui/runs-screen.tsx"
+import { PERIODS, RunsScreen } from "@ui/runs-screen.tsx"
 import { runPath, SCREEN_PATHS } from "@ui/progressive.tsx"
-import { engineRunsStore as store } from "../state/engine-runs.ts"
+import { engineRunsStore as store, type RunsQuery } from "../state/engine-runs.ts"
+import { preferencesState } from "../state/preferences.ts"
 import { sessionState } from "../state/session.ts"
 
 /**
@@ -24,27 +25,29 @@ function focusSearch(): void {
     ?.focus()
 }
 
+/** How long the search waits after the last key before it reads. */
+const SEARCH_PAUSE_MS = 250
+
 const isPeriod = (value: string | null): value is RunPeriod =>
   PERIODS.some((period) => period.value === value)
 
 /**
- * Wires `/runs` to the runs store and the address. The store reads every run while the page is
- * open, and again on every hint that the mirror changed the old engine's tables. The search, the
- * filters and the page live in the address (`q`, `status` as a comma-separated list, `project`,
- * `kind`, `period` and `page`), so a reload or a shared link shows the same rows. A person below
- * operator goes to the app's home.
+ * Wires `/runs` to the runs store and the address. The store reads the first page of the runs the
+ * filters keep while the page is open, the next page on "Show more", and again on every hint that
+ * the mirror changed the old engine's tables. The search and the filters live in the address (`q`,
+ * `status` as a comma-separated list, `project`, `kind` and `period`), so a reload or a shared link
+ * shows the same rows; an old link's `page` is ignored. A person below operator goes to the app's
+ * home.
  */
 export function RunsView() {
   const operator = canOpenAdmin(sessionState.value.user?.role)
   const [, navigate] = useLocation()
-  useEffect(() => operator ? store.open() : undefined, [operator])
 
   const q = useSignal<string | number | null>(``)
   const status = useSignal<string | number | null>(``)
   const project = useSignal<string | number | null>(``)
   const kind = useSignal<string | number | null>(``)
   const period = useSignal<string | number | null>(`all`)
-  const page = useSignal<string | number | null>(1)
   const { clearFilters } = useUrlFilters({
     q: { signal: q, urlParam: `q`, initialValue: `` },
     status: { signal: status, urlParam: `status`, initialValue: `` },
@@ -56,12 +59,6 @@ export function RunsView() {
       initialValue: `all`,
       parser: (value) => isPeriod(value) ? value : `all`,
     },
-    page: {
-      signal: page,
-      urlParam: `page`,
-      initialValue: 1,
-      parser: (value) => Math.max(1, Math.floor(Number(value)) || 1),
-    },
   })
   const filters: RunFilters = {
     q: String(q.value ?? ``),
@@ -70,8 +67,25 @@ export function RunsView() {
     kind: String(kind.value ?? ``) || null,
     period: isPeriod(String(period.value)) ? period.value as RunPeriod : `all`,
   }
+  const format = preferencesState.format.value
+  const query: RunsQuery = {
+    filters,
+    format: { locale: format.locale, timeZone: format.timeZone, hourCycle: format.hourCycle },
+  }
+  const key = JSON.stringify(query)
   const filtered = hasFilters(filters)
 
+  // The query first, so the read the page's opening starts already has it. Typing in the search
+  // waits for a pause, so a word is one read, not one per letter; a menu's choice reads at once.
+  const lastQ = useRef<string | null>(null)
+  useEffect(() => {
+    const typed = lastQ.current !== null && lastQ.current !== filters.q
+    lastQ.current = filters.q
+    if (!typed) return void store.setQuery(query)
+    const timer = setTimeout(() => void store.setQuery(query), SEARCH_PAUSE_MS)
+    return () => clearTimeout(timer)
+  }, [key])
+  useEffect(() => operator ? store.open() : undefined, [operator])
   useEffect(() => {
     runsPageActions.value = { focusSearch, clear: clearFilters, filtered }
   }, [filtered])
@@ -81,6 +95,8 @@ export function RunsView() {
   return (
     <RunsScreen
       runs={store.runs.value}
+      answered={store.answered.value}
+      meta={store.meta.value}
       error={store.error.value}
       onRetry={() => void store.refresh()}
       filters={filters}
@@ -91,12 +107,10 @@ export function RunsView() {
           project.value = next.project ?? ``
           kind.value = next.kind ?? ``
           period.value = next.period
-          page.value = 1
         })}
       onClear={clearFilters}
-      page={Number(page.value) || 1}
-      onPage={(next) => page.value = next}
-      now={Date.now()}
+      more={store.more.value}
+      onMore={() => void store.loadMore()}
       runHref={runPath}
       navigate={navigate}
       singleKeys={singleKeys.on.value}

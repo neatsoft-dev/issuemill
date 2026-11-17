@@ -156,4 +156,43 @@ test.describe("Runs", () => {
       await cleanup(request, email)
     }
   })
+
+  test("loads fifty runs, then the next page on Show more", async ({ page, request }) => {
+    test.setTimeout(60_000)
+    const email = `e2e-runs-more-${uuidV7().slice(-8)}@example.com`
+    const word = `Morerunsprobe${uuidV7().slice(-8).replace(/\d/g, (d) => "abcdefghij"[Number(d)])}`
+    const base = 1 + Math.floor(Math.random() * 999_000)
+    try {
+      await signUpOperator(request, email)
+      // 51 runs, one past a page; the oldest is the one the second page brings.
+      const ids = await Promise.all(
+        Array.from({ length: 51 }, (_, i) =>
+          addRun(request, {
+            project: "seed",
+            issue: `spy4x/seed#${base + i}`,
+            title: `${word} run ${i}`,
+            status: "done",
+            startedMinutesAgo: 10 + i,
+            minutes: 1,
+          })),
+      )
+      await signIn(page, email, password)
+      await expect(page).toHaveURL(`/`)
+      const rows = page.locator("[data-e2e=runs-row]")
+      const more = page.locator("[data-e2e=runs-more]")
+
+      // An old link with a page number still opens, at the first page.
+      await gotoApp(page, `/runs?q=${word}&page=3`, rows.first())
+      await expect(rows).toHaveCount(50)
+      await expect(page.locator(`a[href="/runs/${ids[50]}"]`)).toHaveCount(0)
+      await expect(more).toHaveText("Show more")
+
+      await more.click()
+      await expect(rows).toHaveCount(51)
+      await expect(page.locator(`a[href="/runs/${ids[50]}"]`)).toBeVisible()
+      await expect(more).toHaveCount(0)
+    } finally {
+      await cleanup(request, email)
+    }
+  })
 })

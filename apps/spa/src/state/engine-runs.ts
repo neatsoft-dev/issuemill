@@ -1,61 +1,164 @@
 import { signal } from "@preact/signals"
-import type { EngineRunList, RunListRow } from "@domain/engine"
+import {
+  type EngineRunList,
+  NO_FILTERS,
+  periodStart,
+  RUN_PAGE_MAX,
+  RUN_PAGE_SIZE,
+  RUN_SEARCH_MAX,
+  type RunFilters,
+  type RunListRow,
+} from "@domain/engine"
+import type { HourCycle } from "@spy4x/time/format"
 import { apiFetch } from "./api.ts"
 
-/** The API path of every run, as the Runs page lists them. */
+/** The API path of the Runs page's list. */
 export const ENGINE_RUNS_PATH = `/api/engine/runs`
 
-/** One read's outcome: every run, or why they could not be read. */
-export type EngineRunsRead = { ok: true; runs: RunListRow[] } | { ok: false; error: string }
+/** What the list shows: the page's filters, and the reader's format the search's titles use. */
+export interface RunsQuery {
+  filters: RunFilters
+  format: { locale: string; timeZone: string; hourCycle?: HourCycle }
+}
+
+/** One read of the list: the query, how many runs, and the cursor it starts after. */
+export interface RunsAsk {
+  query: RunsQuery
+  limit: number
+  cursor: string | null
+}
+
+/** One read's outcome: a page of runs, or why it could not be read. */
+export type EngineRunsRead = { ok: true; list: EngineRunList } | { ok: false; error: string }
 
 /** What the store calls. Injected so tests need no network. */
 export interface EngineRunsDependencies {
-  read(): Promise<EngineRunsRead>
+  read(ask: RunsAsk): Promise<EngineRunsRead>
+}
+
+/**
+ * The address of one read. The period becomes `since` at the moment of the read, so "Today" starts
+ * at this device's midnight and "7 days" counts back from now; a search longer than the API takes
+ * is cut to it.
+ */
+export function runsReadPath(ask: RunsAsk, now: number): string {
+  const { filters, format } = ask.query
+  const params = new URLSearchParams()
+  if (filters.q.trim() !== ``) params.set(`q`, filters.q.slice(0, RUN_SEARCH_MAX))
+  if (filters.status.length > 0) params.set(`status`, filters.status.join(`,`))
+  if (filters.project !== null) params.set(`project`, filters.project)
+  if (filters.kind !== null) params.set(`kind`, filters.kind)
+  const since = periodStart(filters.period, now, new Date(now).setHours(0, 0, 0, 0))
+  if (since !== null) params.set(`since`, new Date(since).toISOString())
+  params.set(`tz`, format.timeZone)
+  params.set(`locale`, format.locale)
+  if (format.hourCycle) params.set(`hour`, format.hourCycle)
+  params.set(`limit`, String(ask.limit))
+  if (ask.cursor !== null) params.set(`cursor`, ask.cursor)
+  return `${ENGINE_RUNS_PATH}?${params}`
 }
 
 /** The read of `GET /api/engine/runs`. */
 export const engineRunsHttp: EngineRunsDependencies = {
-  read: async () => {
-    const result = await apiFetch<EngineRunList>(ENGINE_RUNS_PATH, {})
-    return result.ok
-      ? { ok: true, runs: result.data.runs }
-      : { ok: false, error: result.error.message }
+  read: async (ask) => {
+    const result = await apiFetch<EngineRunList>(runsReadPath(ask, Date.now()), {})
+    return result.ok ? { ok: true, list: result.data } : { ok: false, error: result.error.message }
   },
 }
 
+/** Everything of the last answer but its rows: the next cursor, the total, the counts, the choices. */
+export type RunsMeta = Omit<EngineRunList, `runs`>
+
+/** Where "Show more" stands: nothing asked, reading, or the last one failed. */
+export type RunsMore = `idle` | `loading` | `failed`
+
 /**
- * The Runs page's state: the last read of every run (`null` until the first one arrives) and why
- * the last read failed. It reads only while the page is open (`open` returns the close), so a hint
- * that the mirror changed costs nothing on any other page. An answer older than a later read, or
- * one that arrives after the page closed or the person signed out, is dropped. A failed read keeps
- * the runs already shown.
+ * The Runs page's state: the runs read so far (`null` until the first page arrives), the filters
+ * those runs were read for, the last answer's total, counts, choices and next cursor, why the last
+ * read failed, and where "Show more" stands. It reads only while the page is open (`open` returns the close), so a hint that the
+ * mirror changed costs nothing on any other page.
+ *
+ * A new query reads its first page; "Show more" appends the next one; a refresh (the mirror's hint,
+ * Try again) reads from the start again as many runs as are shown, up to the most a page holds, and
+ * replaces them. An answer older than a later read, one that arrives after the page closed or the
+ * person signed out, and a page of "Show more" that a later read overtook, are dropped. A failed
+ * read keeps the runs already shown.
  */
 export function createEngineRunsStore(dependencies: EngineRunsDependencies = engineRunsHttp) {
   const runs = signal<RunListRow[] | null>(null)
+  const meta = signal<RunsMeta | null>(null)
+  const answered = signal<RunFilters>(NO_FILTERS)
   const error = signal<string | null>(null)
+  const more = signal<RunsMore>(`idle`)
+  let query: RunsQuery = { filters: NO_FILTERS, format: { locale: `en-GB`, timeZone: `UTC` } }
   let opened = 0
   let reads = 0
+  let reading = false
 
-  async function refresh(): Promise<void> {
+  /** Reads `limit` runs from the start and replaces those shown. */
+  async function load(limit: number): Promise<void> {
     if (opened === 0) return
     const read = ++reads
     const current = () => read === reads && opened > 0
+    reading = true
+    more.value = `idle`
+    const asked = query
     try {
-      const result = await dependencies.read()
+      const result = await dependencies.read({ query: asked, limit, cursor: null })
       if (!current()) return
       if (result.ok) {
-        runs.value = result.runs
+        const { runs: page, ...rest } = result.list
+        runs.value = page
+        answered.value = asked.filters
+        meta.value = rest
         error.value = null
       } else error.value = result.error
     } catch (cause) {
       if (current()) error.value = cause instanceof Error ? cause.message : String(cause)
+    } finally {
+      if (read === reads) reading = false
+    }
+  }
+
+  /** Reads again from the start, as many runs as are shown now. */
+  function refresh(): Promise<void> {
+    const shown = runs.value?.length ?? 0
+    return load(Math.min(RUN_PAGE_MAX, Math.max(RUN_PAGE_SIZE, shown)))
+  }
+
+  /** Shows `next`'s runs: a changed query reads its first page; the same query reads nothing. */
+  function setQuery(next: RunsQuery): Promise<void> {
+    const changed = JSON.stringify(next) !== JSON.stringify(query)
+    query = next
+    return changed ? load(RUN_PAGE_SIZE) : Promise.resolve()
+  }
+
+  /** Appends the next page, once the first has arrived and while nothing else is reading. */
+  async function loadMore(): Promise<void> {
+    const cursor = meta.value?.next
+    if (opened === 0 || !cursor || reading || more.value === `loading`) return
+    const read = reads
+    const current = () => read === reads && opened > 0
+    more.value = `loading`
+    try {
+      const result = await dependencies.read({ query, limit: RUN_PAGE_SIZE, cursor })
+      if (!current()) return
+      if (result.ok) {
+        const { runs: page, ...rest } = result.list
+        const shown = new Set(runs.value?.map((run) => run.id))
+        runs.value = [...runs.value ?? [], ...page.filter((run) => !shown.has(run.id))]
+        meta.value = rest
+        more.value = `idle`
+      } else more.value = `failed`
+    } catch {
+      if (current()) more.value = `failed`
     }
   }
 
   /** The page opened: read now, and on every refresh until the returned close runs. */
   function open(): () => void {
     opened++
-    void refresh()
+    void load(RUN_PAGE_SIZE)
     let closed = false
     return () => {
       if (closed) return
@@ -66,11 +169,15 @@ export function createEngineRunsStore(dependencies: EngineRunsDependencies = eng
 
   function reset(): void {
     reads++
+    reading = false
     runs.value = null
+    answered.value = NO_FILTERS
+    meta.value = null
     error.value = null
+    more.value = `idle`
   }
 
-  return { runs, error, refresh, open, reset }
+  return { runs, answered, meta, error, more, refresh, setQuery, loadMore, open, reset }
 }
 
 export type EngineRunsStore = ReturnType<typeof createEngineRunsStore>

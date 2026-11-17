@@ -3,8 +3,8 @@
  *
  * @module
  */
-import { issueUrl, prLink, type RunMode, type RunStop } from "@domain/engine"
-import { issueNumber, runName, runStatus } from "./engine-overview-text.ts"
+import { issueUrl, prLink, type RunStop } from "@domain/engine"
+import { issueNumber, runStatus } from "./engine-overview-text.ts"
 
 /** A done run with no issue merged no issue's pull request: its own line. */
 const DONE_WITHOUT_ISSUE = `Finished its work. It had no issue of its own.`
@@ -34,13 +34,8 @@ export function runPrHref(
 export const runIssueHref = (run: { issue: string | null }): string | null =>
   run.issue ? issueUrl(run.issue) : null
 
-/** The page's `h1`: "#132 Its title", or for a run with no issue "Lead run, <when>". */
-export function runHeading(
-  run: { issue: string | null; title: string | null; mode: RunMode },
-  when: string,
-): string {
-  return run.issue && run.title ? `${issueNumber(run.issue)} ${run.title}` : runName(run, when)
-}
+// The page's `h1` is the run's title line, which the Runs page's search on the server matches too.
+export { runHeading } from "@domain/engine"
 
 /** What the old engine's own events read as; a note is the run's words and reads as itself. */
 const EVENT_TITLES: Record<string, string> = {

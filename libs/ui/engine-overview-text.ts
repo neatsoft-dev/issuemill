@@ -7,7 +7,16 @@
  */
 import type { BadgeColor } from "@spy4x/preact-ui/badge"
 import type { StatusMarkStatus } from "@spy4x/preact-ui/status-mark"
-import { FAILED_STATUSES, MICROS_PER_USD, RunMode } from "@domain/engine"
+import {
+  FAILED_STATUSES,
+  issueNumber,
+  MICROS_PER_USD,
+  MODE_NAMES,
+  RUN_STATUSES,
+  RunMode,
+  runName,
+  runStatusWords,
+} from "@domain/engine"
 
 const wholeUsd = new Intl.NumberFormat(`en-US`, {
   style: `currency`,
@@ -58,26 +67,8 @@ export const count = (value: number): string => countFormat.format(value)
 export const plural = (n: number, one: string, many = `${one}s`): string =>
   `${n} ${n === 1 ? one : many}`
 
-/** `owner/repo#12` as "#12". */
-export const issueNumber = (issue: string): string => `#${issue.split(`#`)[1] ?? issue}`
-
-/** Each run mode's name. */
-export const MODE_NAMES: Record<RunMode, string> = {
-  [RunMode.Read]: `Read run`,
-  [RunMode.Write]: `Write run`,
-  [RunMode.Lead]: `Lead run`,
-  [RunMode.Plan]: `Planning run`,
-}
-
-/** "Run on #132", or for a run with no issue "Lead run, <when>". */
-export function runName(
-  run: { issue: string | null; mode?: RunMode },
-  when: string,
-): string {
-  return run.issue
-    ? `Run on ${issueNumber(run.issue)}`
-    : `${MODE_NAMES[run.mode ?? RunMode.Lead] ?? `Agent run`}, ${when}`
-}
+// A run's name and its status's words live in the domain: the server's search matches them too.
+export { issueNumber, MODE_NAMES, RUN_STATUSES, runName }
 
 /** "Run on #12, <when>": the start time tells two runs of one issue apart. */
 export function runNameAt(run: { issue: string | null; mode?: RunMode }, when: string): string {
@@ -100,58 +91,48 @@ export interface KindLabel {
   color: BadgeColor
 }
 
-const RUN_STATUS: Record<string, StatusLabel> = {
+/** Each known run status's mark; its words are {@link runStatusWords}. */
+const RUN_STATUS: Record<string, Omit<StatusLabel, `text`>> = {
   running: {
-    text: `Running`,
     status: `running`,
     title: `Working now. New notes appear as they come in.`,
   },
-  done: { text: `Done`, status: `done`, title: `Finished. Its pull request merged.` },
+  done: { status: `done`, title: `Finished. Its pull request merged.` },
   parked: {
-    text: `Parked`,
     status: `parked`,
     title: `Stopped early on purpose. The next run picks up from its handoff.`,
   },
-  blocked: { text: `Blocked`, status: `blocked`, title: `Can't go on without you. See Needs you.` },
+  blocked: { status: `blocked`, title: `Can't go on without you. See Needs you.` },
   waiting: {
-    text: `Waiting`,
     status: `waiting`,
     title: `Waits on other work to land first. Not a failure.`,
   },
   failed: {
-    text: `Failed`,
     status: `failed`,
     title: `Couldn't finish the issue. 2 failed attempts block the issue.`,
   },
   timeout: {
-    text: `Out of time`,
     status: `out-of-time`,
     title: `Ran past its time limit and was stopped. Counts as a failed attempt.`,
   },
   budget: {
-    text: `Out of budget`,
     status: `out-of-budget`,
     title: `Reached its spending cap and was stopped. Counts as a failed attempt.`,
   },
   turns: {
-    text: `Out of turns`,
     status: `out-of-turns`,
     title: `Used all its turns and was stopped. Counts as a failed attempt.`,
   },
   stopped: {
-    text: `Stopped`,
     status: `stopped`,
     title: `Stopped by hand. The issue went back to the queue.`,
   },
 }
 
-/** The run statuses in the order the spec lists them, for filters. */
-export const RUN_STATUSES = Object.keys(RUN_STATUS)
-
 /** A run status's mark; an unknown status shows its own word, marked failed when it is a failure. */
 export function runStatus(status: string): StatusLabel {
   return Object.hasOwn(RUN_STATUS, status)
-    ? RUN_STATUS[status]
+    ? { text: runStatusWords(status), ...RUN_STATUS[status] }
     : { text: status, status: FAILED_STATUSES.includes(status) ? `failed` : `stopped` }
 }
 

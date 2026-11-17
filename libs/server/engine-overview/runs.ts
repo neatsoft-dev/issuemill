@@ -5,11 +5,16 @@ import {
   MAX_NOW_NOTE,
   nowNote,
   projectOf,
+  runHeading,
+  type RunListPage,
+  runListPage,
   type RunListRow,
   type RunMode,
   type RunningRun,
+  type RunPageRequest,
   RUNS_SHOWN,
 } from "@domain/engine"
+import { createFormatters, type FormatSettings } from "@spy4x/time/format"
 import { isoTime } from "./days.ts"
 
 interface RunRecord {
@@ -121,7 +126,7 @@ export async function readRuns(
 /**
  * Every run, newest first, as the Runs page lists it, with its queue title. One query over the run
  * rows and the queue, nothing per row, so its memory grows with the run count only (about 300
- * bytes of JSON per run).
+ * bytes per run); {@link readRunPage} answers one page of them.
  */
 export async function readRunList(sql: postgres.Sql): Promise<RunListRow[]> {
   const rows = await sql<
@@ -155,6 +160,26 @@ export async function readRunList(sql: postgres.Sql): Promise<RunListRow[]> {
     endedAt: isoTime(row.endedAt),
     costMicros: Number(row.costMicros ?? 0),
   }))
+}
+
+/**
+ * One page of the Runs list ({@link runListPage}): every run's slim row is read as
+ * {@link readRunList} reads it, then filtered, searched, counted, ordered and cut to the page in
+ * memory, because the search forgives a typo and the other keyboard layout, which SQL cannot. The
+ * answer holds one page; the read and the work still grow with the run count (docs/runs-page.md,
+ * "How it reads").
+ *
+ * @param format The reader's region format, time zone and clock, for the "Lead run, 12 Nov 14:32"
+ * title line the search matches; what is missing is `en-GB`, UTC and the region's clock.
+ */
+export async function readRunPage(
+  sql: postgres.Sql,
+  request: RunPageRequest,
+  format: FormatSettings,
+): Promise<RunListPage> {
+  const formatters = createFormatters(format, { device: { locale: `en-GB`, timeZone: `UTC` } })
+  const when = (at: string) => `${formatters.dayMonth(at)} ${formatters.time(at)}`
+  return runListPage(await readRunList(sql), request, (run) => runHeading(run, when(run.startedAt)))
 }
 
 /**

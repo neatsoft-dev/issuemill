@@ -94,6 +94,7 @@ function api(app: postgres.Sql, role: UserRole | null) {
     project: notHere,
     run: notHere,
     runs: notHere,
+    runCursor: { encode: notHere, decode: notHere },
     projects: notHere,
     spend: (now, range) => readEngineSpend(app, now, range),
     checkProject: notHere,

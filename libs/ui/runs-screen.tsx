@@ -1,13 +1,15 @@
 /**
  * Runs (spy4x/ringmaster#196): every run, newest first, with the ones still going pinned at the
- * top. A search and filters by status, project, kind and period narrow it; each choice shows how
- * many runs it would leave. `f` focuses the search, `x` clears every filter, and `j`/`k`/Enter
- * move through the rows and open one.
+ * top, a page at a time: "Show more" below the table, or scrolling to it, reads the next page. A
+ * search and filters by status, project, kind and period narrow it on the server; each choice
+ * shows how many runs it would leave. `f` focuses the search, `x` clears every filter, and
+ * `j`/`k`/Enter move through the rows read so far and open one.
  *
  * @module
  */
 import type { JSX } from "preact"
-import { useEffect, useMemo, useRef, useState } from "preact/hooks"
+import { useEffect, useRef, useState } from "preact/hooks"
+import { createInViewObserver } from "@spy4x/preact-charts/use-in-view"
 import { Button } from "@spy4x/preact-ui/button"
 import { DataTable, type DataTableColumn } from "@spy4x/preact-ui/data-table"
 import { EmptyState } from "@spy4x/preact-ui/empty-state"
@@ -19,27 +21,29 @@ import { Stack } from "@spy4x/preact-ui/layout"
 import { Link } from "@spy4x/preact-ui/link"
 import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
-import { projectLabel, type RunListRow } from "@domain/engine"
+import {
+  type EngineRunList,
+  hasFilters,
+  kindLabel,
+  KINDS,
+  projectLabel,
+  type RunFilters,
+  type RunListRow,
+  type RunPeriod,
+} from "@domain/engine"
 import { EngineStatus } from "./engine-parts.tsx"
 import { duration, runStatus, usdMicros } from "./engine-overview-text.ts"
 import { runHeading } from "./engine-run-text.ts"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
 import type { Navigate } from "./progressive.tsx"
-import {
-  filterRuns,
-  hasFilters,
-  kindChoices,
-  kindLabel,
-  menuCounts,
-  PERIODS,
-  periodStart,
-  projectChoices,
-  runEntry,
-  type RunFilters,
-  type RunPeriod,
-  searchHits,
-  statusChoices,
-} from "./runs-filter.ts"
+
+/** The period menu's choices, in order; `all` is the default. */
+export const PERIODS: readonly { value: RunPeriod; label: string }[] = [
+  { value: `today`, label: `Today` },
+  { value: `7d`, label: `7 days` },
+  { value: `30d`, label: `30 days` },
+  { value: `all`, label: `All` },
+]
 
 /** Every fixed string of the Runs page, in the spec's words. */
 export const RUNS_TEXT = {
@@ -65,11 +69,14 @@ export const RUNS_TEXT = {
   loading: `Loading runs`,
   error: `Couldn't load runs. Check your connection, then try again.`,
   retry: `Try again`,
+  more: `Show more`,
+  loadingMore: `Loading more runs…`,
+  moreError: `Couldn't load more runs. Check your connection, then try again.`,
   count: (n: string, one: boolean) => `${n} ${one ? `run` : `runs`}`,
 } as const
 
-/** How many runs one page of the table shows. */
-export const RUNS_PAGE_SIZE = 50
+/** Where "Show more" stands: nothing asked, reading, or the last one failed. */
+export type RunsMoreState = `idle` | `loading` | `failed`
 
 /** A link alone on its line: the house touch target (ui-layout rule 8). */
 const TAP = `min-h-11 sm:min-h-9`
@@ -86,8 +93,15 @@ const ROW_LINK =
   `font-medium line-clamp-2 wrap-anywhere after:absolute after:inset-0 focus-visible:outline-hidden focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-focus`
 
 export interface RunsScreenProps {
-  /** Every run, newest first; `null` until the first read arrives. */
+  /** The runs read so far, in the list's order; `null` until the first page arrives. */
   runs: RunListRow[] | null
+  /**
+   * The filters `runs` were read for. They differ from `filters` while the next read is pending,
+   * and they alone tell "no run yet" from "no run matches".
+   */
+  answered: RunFilters
+  /** The last answer's total, each menu's counts and choices, and its next cursor. */
+  meta: Omit<EngineRunList, `runs`> | null
   /** Why the last read failed, or `null`. */
   error: string | null
   /** Reads the runs again. */
@@ -97,11 +111,10 @@ export interface RunsScreenProps {
   onFilters: (filters: RunFilters) => void
   /** Clears every filter and the search at once. */
   onClear: () => void
-  /** The table's page, 1-based. */
-  page: number
-  onPage: (page: number) => void
-  /** The present, in epoch milliseconds: where the periods count back from. */
-  now: number
+  /** Where "Show more" stands. */
+  more: RunsMoreState
+  /** Reads the next page; "Show more" and the end of the list coming into view call it. */
+  onMore: () => void
   /** A run's page. */
   runHref: (id: string) => string
   navigate?: Navigate
@@ -150,7 +163,10 @@ export function RunsScreen(props: RunsScreenProps): JSX.Element {
   const { runs, error, onRetry, navigate } = props
   let body: JSX.Element
   if (runs === null) body = error === null ? <Loading /> : <ReadError onRetry={onRetry} />
-  else if (runs.length === 0) {
+  // The server answers only the runs the filters keep: none under filters is "no match", with the
+  // filters still there to change. The shown answer's filters decide, not the address's, so clearing
+  // a no-match filter keeps the filter bar and the search's focus until the new answer arrives.
+  else if (runs.length === 0 && !hasFilters(props.answered)) {
     body = (
       <>
         {error !== null ? <ReadError onRetry={onRetry} /> : null}
@@ -174,26 +190,29 @@ export function RunsScreen(props: RunsScreenProps): JSX.Element {
 
 /** The search, the filters and the table over runs that exist. */
 function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element {
-  const { runs, filters, onFilters, onClear, now, runHref, navigate, singleKeys = true } = props
+  const { runs, meta, filters, onFilters, onClear, runHref, navigate, singleKeys = true } = props
   const format = useFormat()
   const bar = useRef<HTMLDivElement>(null)
   const when = (at: string) => `${format.dayMonth(at)} ${format.time(at)}`
-  const titled = useMemo(
-    () => runs.map((run) => ({ run, title: runHeading(run, when(run.startedAt)) })),
-    [runs, format],
-  )
-  const titles = useMemo(() => new Map(titled.map(({ run, title }) => [run, title])), [titled])
-  const entries = useMemo(() => titled.map(({ run, title }) => runEntry(run, title)), [titled])
-  const todayStart = new Date(now).setHours(0, 0, 0, 0)
-  const scope = {
-    hits: useMemo(() => searchHits(filters.q, entries), [filters.q, entries]),
-    since: periodStart(filters.period, now, todayStart),
-  }
-  const shown = filterRuns(runs, filters, scope)
-  const statusCounts = menuCounts(runs, filters, scope, `status`)
-  const projectCounts = menuCounts(runs, filters, scope, `project`)
-  const kindCounts = menuCounts(runs, filters, scope, `kind`)
+  const total = meta?.total ?? runs.length
+  const choices = meta?.choices ?? { status: [], project: [], kind: [] }
+  // Own keys only: a project named like an object's method counts nothing.
+  const count = (counts: Record<string, number> | undefined, value: string) =>
+    counts && Object.hasOwn(counts, value) ? counts[value] : 0
   const set = (change: Partial<RunFilters>) => onFilters({ ...filters, ...change })
+  // The row count when "Show more" was pressed: the first new row takes the focus once it arrives,
+  // even when it was the last page and the button is gone.
+  const focusFrom = useRef<number | null>(null)
+  useEffect(() => {
+    const from = focusFrom.current
+    if (from === null || runs.length <= from) return
+    focusFrom.current = null
+    bar.current?.parentElement?.querySelectorAll<HTMLElement>(`[data-e2e="runs-row-link"]`)[from]
+      ?.focus()
+  }, [runs.length])
+  useEffect(() => {
+    if (props.more === `failed`) focusFrom.current = null
+  }, [props.more])
 
   useHotkeys([
     {
@@ -210,10 +229,10 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
       multiple: true,
       value: [...filters.status],
       onChange: (status) => set({ status }),
-      options: statusChoices(runs, filters.status).map((status) => ({
+      options: choices.status.map((status) => ({
         value: status,
         label: runStatus(status).text,
-        count: statusCounts.get(status) ?? 0,
+        count: count(meta?.counts.status, status),
       })),
     },
     {
@@ -222,10 +241,10 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
       anyLabel: RUNS_TEXT.anyProject,
       value: filters.project,
       onChange: (project) => set({ project }),
-      options: projectChoices(runs, filters.project).map((project) => ({
+      options: choices.project.map((project) => ({
         value: project,
         label: projectLabel(project),
-        count: projectCounts.get(project) ?? 0,
+        count: count(meta?.counts.project, project),
       })),
     },
     {
@@ -234,10 +253,10 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
       anyLabel: RUNS_TEXT.anyKind,
       value: filters.kind,
       onChange: (kind) => set({ kind }),
-      options: kindChoices(runs, filters.kind).map((kind) => ({
+      options: KINDS.filter((kind) => choices.kind.includes(kind.value)).map((kind) => ({
         value: kind.value,
         label: kindLabel(kind),
-        count: kindCounts.get(kind.value) ?? 0,
+        count: count(meta?.counts.kind, kind.value),
       })),
     },
     {
@@ -266,7 +285,7 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
             class={ROW_LINK}
             data-e2e="runs-row-link"
           >
-            <bdi>{titles.get(run)}</bdi>
+            <bdi>{runHeading(run, when(run.startedAt))}</bdi>
           </Link>
           {/* One line on a phone: the project truncates, and the start stays on the run's page. */}
           <span
@@ -320,7 +339,6 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
     },
   ]
 
-  const pages = Math.ceil(shown.length / RUNS_PAGE_SIZE)
   return (
     <>
       {props.error !== null ? <ReadError onRetry={props.onRetry} /> : null}
@@ -336,7 +354,7 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
           filters={menus}
           count={
             <span data-e2e="runs-count">
-              {RUNS_TEXT.count(format.number(shown.length), shown.length === 1)}
+              {RUNS_TEXT.count(format.number(total), total === 1)}
             </span>
           }
           onClear={onClear}
@@ -346,7 +364,7 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
       <DataTable
         class={TABLE}
         columns={columns}
-        rows={shown}
+        rows={runs}
         sort={[]}
         onSortChange={() => {}}
         caption={RUNS_TEXT.caption}
@@ -357,9 +375,6 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
           onOpen: (run) => navigate?.(runHref(run.id)),
           enabled: singleKeys,
         }}
-        paging={pages > 1
-          ? { page: props.page, pageSize: RUNS_PAGE_SIZE, onChange: props.onPage }
-          : undefined}
         empty={
           <div data-e2e="runs-no-match">
             <EmptyState
@@ -375,7 +390,63 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
           </div>
         }
       />
+      {meta?.next
+        ? (
+          <ShowMore
+            more={props.more}
+            onMore={props.onMore}
+            onPress={() => focusFrom.current = runs.length}
+            rows={runs.length}
+          />
+        )
+        : null}
     </>
+  )
+}
+
+/**
+ * "Show more" under the table: it reads the next page, and so does its coming into view while
+ * nothing is being read. A failed read says so above it and does not start again on its own; the
+ * button then tries again. Busy, the button keeps its focus; once the rows arrive, focus moves to
+ * the first new row's link, so the keyboard carries on where the list grew, not at the top.
+ */
+function ShowMore(
+  { more, onMore, onPress, rows }: {
+    more: RunsMoreState
+    onMore: () => void
+    /** The button was pressed: the list moves the focus to the rows it brings. */
+    onPress: () => void
+    rows: number
+  },
+): JSX.Element {
+  const area = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const element = area.current
+    if (element === null || more !== `idle`) return
+    const observer = createInViewObserver(element, (visible) => visible && onMore())
+    return () => observer?.disconnect()
+  }, [more, rows])
+
+  return (
+    <div ref={area} class="flex flex-col items-center gap-3" data-e2e="runs-more-area">
+      {more === `failed`
+        ? <ErrorState message={RUNS_TEXT.moreError} dataE2E="runs-more-error" />
+        : null}
+      <Button
+        variant="secondary"
+        class={`${TAP} min-w-48`}
+        busy={more === `loading`}
+        busyLabel={RUNS_TEXT.loadingMore}
+        onClick={() => {
+          onPress()
+          onMore()
+        }}
+        data-e2e="runs-more"
+      >
+        {more === `failed` ? RUNS_TEXT.retry : RUNS_TEXT.more}
+      </Button>
+    </div>
   )
 }
 

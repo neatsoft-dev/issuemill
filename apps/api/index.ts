@@ -18,6 +18,7 @@ import { createUsersRoute } from "./routes/users.ts"
 import { wsRoute } from "./routes/ws.ts"
 import { createNotificationsRoute } from "./routes/notifications.ts"
 import { notificationCursor } from "./services/notification-cursor.ts"
+import { runListCursor } from "./services/run-list-cursor.ts"
 import { createGroupActivityRoute } from "./routes/group-activity.ts"
 import { createGroupsRoute } from "./routes/groups.ts"
 import { createGroupFilesRoute } from "./routes/group-files.ts"
@@ -27,7 +28,7 @@ import { createApiTokensRoute } from "./routes/api-tokens.ts"
 import { createEngineRoute } from "./routes/engine.ts"
 import { readEngineOverview, readEngineProject } from "@server/engine-overview/read-overview.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
-import { readRunList } from "@server/engine-overview/runs.ts"
+import { readRunPage } from "@server/engine-overview/runs.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
 import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
 import { checkProject } from "@server/engine-overview/check-project.ts"
@@ -267,7 +268,8 @@ app.route(
     overview: (now) => readEngineOverview(sql, now),
     project: (now, name) => readEngineProject(sql, now, name),
     projects: async (now) => ({ projects: await readProjectList(sql, now) }),
-    runs: async () => ({ runs: await readRunList(sql) }),
+    runs: (request, format) => readRunPage(sql, request, format),
+    runCursor: runListCursor,
     run: (id, now) => readEngineRun(sql, id, now),
     spend: (now, range) => readEngineSpend(sql, now, range),
     checkProject: (name) => checkProject(sql, name),

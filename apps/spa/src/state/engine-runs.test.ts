@@ -1,26 +1,60 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
-import type { RunListRow } from "@domain/engine"
-import { createEngineRunsStore, type EngineRunsRead } from "./engine-runs.ts"
+import { type EngineRunList, NO_FILTERS, type RunListRow } from "@domain/engine"
+import {
+  createEngineRunsStore,
+  type EngineRunsRead,
+  type RunsAsk,
+  type RunsQuery,
+  runsReadPath,
+} from "./engine-runs.ts"
 
-const RUN = { id: `01a1cd00-0000-7000-8000-00000000000a`, status: `running` } as RunListRow
+const row = (n: number) =>
+  ({ id: `01a1cd00-0000-7000-8000-${String(n).padStart(12, `0`)}`, status: `done` }) as RunListRow
+const RUN = row(10)
+const FORMAT = { locale: `en-GB`, timeZone: `Asia/Ho_Chi_Minh` }
+const QUERY: RunsQuery = { filters: NO_FILTERS, format: FORMAT }
+
+/** An answer of `runs`, with `next` when more are left. */
+const page = (runs: RunListRow[], next: string | null = null): EngineRunsRead => ({
+  ok: true,
+  list: {
+    runs,
+    next,
+    total: runs.length,
+    counts: { status: {}, project: {}, kind: {} },
+    choices: { status: [], project: [], kind: [] },
+  } satisfies EngineRunList,
+})
 
 /** A store whose reads wait until the test settles them, in any order. */
 function store() {
   const pending: ((read: EngineRunsRead) => void)[] = []
-  const data = createEngineRunsStore({ read: () => new Promise((settle) => pending.push(settle)) })
-  return { data, pending }
+  const asks: RunsAsk[] = []
+  const data = createEngineRunsStore({
+    read: (ask) => {
+      asks.push(ask)
+      return new Promise((settle) => pending.push(settle))
+    },
+  })
+  return { data, pending, asks }
 }
 
+const tick = () => new Promise((settle) => setTimeout(settle, 0))
+
 describe(`engine runs store`, () => {
-  it(`reads nothing while the Runs page is closed, and reads every run when it opens`, async () => {
-    const { data, pending } = store()
+  it(`reads nothing while the Runs page is closed, and reads the first page when it opens`, async () => {
+    const { data, pending, asks } = store()
     await data.refresh()
     expect(pending).toHaveLength(0)
+    void data.setQuery(QUERY)
+    expect(pending).toHaveLength(0)
     data.open()
-    pending[0]({ ok: true, runs: [RUN] })
-    await Promise.resolve()
+    expect(asks[0]).toEqual({ query: QUERY, limit: 50, cursor: null })
+    pending[0](page([RUN]))
+    await tick()
     expect(data.runs.value).toEqual([RUN])
+    expect(data.meta.value?.total).toBe(1)
   })
 
   it(`reads again on a refresh while open, and stops once the page closes`, () => {
@@ -37,24 +71,23 @@ describe(`engine runs store`, () => {
   it(`keeps the runs shown and records the reason when a read fails, then clears it`, async () => {
     const { data, pending } = store()
     data.open()
-    pending[0]({ ok: true, runs: [RUN] })
-    await Promise.resolve()
+    pending[0](page([RUN]))
+    await tick()
     void data.refresh()
     pending[1]({ ok: false, error: `Server error` })
-    await Promise.resolve()
+    await tick()
     expect(data.runs.value).toEqual([RUN])
     expect(data.error.value).toBe(`Server error`)
     void data.refresh()
-    pending[2]({ ok: true, runs: [] })
-    await Promise.resolve()
+    pending[2](page([]))
+    await tick()
     expect(data.error.value).toBeNull()
   })
 
   it(`records a thrown read as the error`, async () => {
     const data = createEngineRunsStore({ read: () => Promise.reject(new Error(`offline`)) })
     data.open()
-    await Promise.resolve()
-    await Promise.resolve()
+    await tick()
     expect(data.error.value).toBe(`offline`)
   })
 
@@ -62,10 +95,10 @@ describe(`engine runs store`, () => {
     const { data, pending } = store()
     data.open()
     void data.refresh()
-    pending[1]({ ok: true, runs: [RUN] })
-    await Promise.resolve()
-    pending[0]({ ok: true, runs: [] })
-    await Promise.resolve()
+    pending[1](page([RUN]))
+    await tick()
+    pending[0](page([]))
+    await tick()
     expect(data.runs.value).toEqual([RUN])
   })
 
@@ -73,13 +106,177 @@ describe(`engine runs store`, () => {
     const { data, pending } = store()
     const close = data.open()
     close()
-    pending[0]({ ok: true, runs: [RUN] })
-    await Promise.resolve()
+    pending[0](page([RUN]))
+    await tick()
     expect(data.runs.value).toBeNull()
     data.open()
     data.reset()
-    pending[1]({ ok: true, runs: [RUN] })
-    await Promise.resolve()
+    pending[1](page([RUN]))
+    await tick()
     expect(data.runs.value).toBeNull()
+  })
+
+  it(`appends the next page after the last one, with the answer's cursor`, async () => {
+    const { data, pending, asks } = store()
+    data.open()
+    pending[0](page([row(1), row(2)], `c1`))
+    await tick()
+    void data.loadMore()
+    expect(data.more.value).toBe(`loading`)
+    expect(asks[1]).toMatchObject({ limit: 50, cursor: `c1` })
+    pending[1](page([row(3)]))
+    await tick()
+    expect(data.runs.value).toEqual([row(1), row(2), row(3)])
+    expect(data.meta.value?.next).toBeNull()
+    expect(data.more.value).toBe(`idle`)
+    void data.loadMore()
+    expect(asks).toHaveLength(2)
+  })
+
+  it(`appends only the runs of the next page that are not shown already`, async () => {
+    const { data, pending } = store()
+    data.open()
+    pending[0](page([row(1), row(2)], `c1`))
+    await tick()
+    void data.loadMore()
+    pending[1](page([row(2), row(3)]))
+    await tick()
+    expect(data.runs.value).toEqual([row(1), row(2), row(3)])
+  })
+
+  it(`keeps the filters of the runs shown until the next query's answer arrives`, async () => {
+    const { data, pending } = store()
+    const blocked = { ...QUERY, filters: { ...NO_FILTERS, status: [`blocked`] } }
+    void data.setQuery(blocked)
+    data.open()
+    pending[0](page([]))
+    await tick()
+    expect(data.answered.value).toEqual(blocked.filters)
+    void data.setQuery(QUERY)
+    expect(data.answered.value).toEqual(blocked.filters)
+    pending[1](page([RUN]))
+    await tick()
+    expect(data.answered.value).toEqual(NO_FILTERS)
+    data.reset()
+    expect(data.answered.value).toEqual(NO_FILTERS)
+  })
+
+  it(`keeps the runs shown and marks "Show more" failed when the next page fails`, async () => {
+    const { data, pending } = store()
+    data.open()
+    pending[0](page([row(1)], `c1`))
+    await tick()
+    void data.loadMore()
+    pending[1]({ ok: false, error: `Server error` })
+    await tick()
+    expect(data.runs.value).toEqual([row(1)])
+    expect(data.more.value).toBe(`failed`)
+    expect(data.error.value).toBeNull()
+  })
+
+  it(`refreshes as many runs as are shown, from the start, and replaces them`, async () => {
+    const { data, pending, asks } = store()
+    data.open()
+    const first = Array.from({ length: 50 }, (_, i) => row(i))
+    pending[0](page(first, `c1`))
+    await tick()
+    void data.loadMore()
+    pending[1](page([row(50), row(51)], `c2`))
+    await tick()
+    void data.refresh()
+    expect(asks[2]).toMatchObject({ limit: 52, cursor: null })
+    pending[2](page([row(99)], `c3`))
+    await tick()
+    expect(data.runs.value).toEqual([row(99)])
+  })
+
+  it(`never asks for more than the most a page holds on a refresh`, async () => {
+    const { data, pending, asks } = store()
+    data.open()
+    pending[0](page(Array.from({ length: 600 }, (_, i) => row(i))))
+    await tick()
+    void data.refresh()
+    expect(asks[1].limit).toBe(500)
+  })
+
+  it(`drops a page of "Show more" that a refresh overtook`, async () => {
+    const { data, pending } = store()
+    data.open()
+    pending[0](page([row(1)], `c1`))
+    await tick()
+    void data.loadMore()
+    void data.refresh()
+    expect(data.more.value).toBe(`idle`)
+    pending[2](page([row(5)], `c5`))
+    await tick()
+    pending[1](page([row(2)]))
+    await tick()
+    expect(data.runs.value).toEqual([row(5)])
+  })
+
+  it(`reads the first page again when the filters change, and nothing when they do not`, async () => {
+    const { data, pending, asks } = store()
+    void data.setQuery(QUERY)
+    data.open()
+    pending[0](page([row(1)], `c1`))
+    await tick()
+    void data.setQuery({ ...QUERY })
+    expect(asks).toHaveLength(1)
+    const failed = { ...QUERY, filters: { ...NO_FILTERS, status: [`failed`] } }
+    void data.setQuery(failed)
+    expect(asks[1]).toEqual({ query: failed, limit: 50, cursor: null })
+    void data.loadMore()
+    expect(asks).toHaveLength(2)
+  })
+})
+
+describe(`runsReadPath`, () => {
+  const NOW = Date.parse(`2026-11-12T10:00:00.000Z`)
+  const ask = (filters = NO_FILTERS, cursor: string | null = null): RunsAsk => ({
+    query: { filters, format: { ...FORMAT, hourCycle: `h23` } },
+    limit: 50,
+    cursor,
+  })
+  const params = (path: string) => Object.fromEntries(new URL(path, `http://x`).searchParams)
+
+  it(`sends only the reader's format and the size for no filters`, () => {
+    expect(params(runsReadPath(ask(), NOW))).toEqual({
+      tz: `Asia/Ho_Chi_Minh`,
+      locale: `en-GB`,
+      hour: `h23`,
+      limit: `50`,
+    })
+    // A reader with no clock of their own sends none, and the server takes the region's.
+    const noClock = { ...ask(), query: { filters: NO_FILTERS, format: FORMAT } }
+    expect(params(runsReadPath(noClock, NOW))).toEqual({
+      tz: `Asia/Ho_Chi_Minh`,
+      locale: `en-GB`,
+      limit: `50`,
+    })
+  })
+
+  it(`sends every filter, the period as its start, and the cursor`, () => {
+    const filters = {
+      q: `#104`,
+      status: [`failed`, `timeout`],
+      project: `seed`,
+      kind: `plan`,
+      period: `7d` as const,
+    }
+    expect(params(runsReadPath(ask(filters, `c1`), NOW))).toMatchObject({
+      q: `#104`,
+      status: `failed,timeout`,
+      project: `seed`,
+      kind: `plan`,
+      since: new Date(NOW - 7 * 24 * 60 * 60 * 1000).toISOString(),
+      cursor: `c1`,
+    })
+  })
+
+  it(`starts "Today" at this device's midnight, and cuts a search to 200 characters`, () => {
+    const today = { ...NO_FILTERS, q: `x`.repeat(300), period: `today` as const }
+    const sent = params(runsReadPath(ask(today), NOW))
+    expect(sent.since).toBe(new Date(new Date(NOW).setHours(0, 0, 0, 0)).toISOString())
+    expect(sent.q).toHaveLength(200)
   })
 })

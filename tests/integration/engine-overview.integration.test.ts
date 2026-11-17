@@ -4,6 +4,7 @@ import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { NO_FILTERS } from "@domain/engine"
 import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
 import { OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
@@ -16,7 +17,7 @@ import {
 } from "@server/engine-mirror/testing/old-engine.ts"
 import { readEngineOverview, readEngineProject } from "@server/engine-overview/read-overview.ts"
 import { readKpis } from "@server/engine-overview/kpis.ts"
-import { readRunList } from "@server/engine-overview/runs.ts"
+import { readRunList, readRunPage } from "@server/engine-overview/runs.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
 import {
@@ -548,6 +549,25 @@ Deno.test(`the Runs page's list holds every run, newest first, with its queue ti
       endedAt: null,
       costMicros: 1_250_000,
     })
+
+    // One page of them, and a run with no issue found by its title line in the reader's zone.
+    const request = { filters: NO_FILTERS, since: null, limit: 1, after: null }
+    const first = await readRunPage(app, request, {})
+    expect(first.runs).toHaveLength(1)
+    expect(first.total).toBe(total[0].count)
+    expect(first.nextKey).toEqual({
+      running: first.runs[0].status === `running`,
+      startedAt: first.runs[0].startedAt,
+      id: first.runs[0].id,
+    })
+    const search = (q: string, timeZone: string) =>
+      readRunPage(app, { ...request, limit: 50, filters: { ...NO_FILTERS, q } }, {
+        locale: `en-GB`,
+        timeZone,
+        hourCycle: `h23`,
+      })
+    expect((await search(`Read run, 12 Nov 04:00`, `Asia/Ho_Chi_Minh`)).runs[0]?.id).toBe(folder)
+    expect((await search(`Read run, 11 Nov 21:00`, `UTC`)).runs[0]?.id).toBe(folder)
   })
 })
 

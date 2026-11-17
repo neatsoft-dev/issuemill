@@ -1,7 +1,8 @@
-/** The Runs page's pure filters: search entries, the search, every menu, the counts and the order. */
+/** The Runs page's filters: search entries, the search, every menu, the counts, the order and a page. */
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
-import type { RunListRow } from "@domain/engine"
+import { type } from "arktype"
+import type { RunListRow } from "./overview.ts"
 import {
   filterRuns,
   hasFilters,
@@ -10,8 +11,14 @@ import {
   NO_FILTERS,
   periodStart,
   projectChoices,
+  RUN_PAGE_MAX,
+  RUN_PAGE_SIZE,
   runEntry,
   type RunFilters,
+  runKey,
+  runListPage,
+  RunListQuery,
+  runPageRequest,
   type RunScope,
   searchHits,
   statusChoices,
@@ -189,5 +196,165 @@ describe(`hasFilters`, () => {
         period: `7d` as const,
       }]
     ) expect(hasFilters(filters(over))).toBe(true)
+  })
+})
+
+describe(`runListPage`, () => {
+  // Five runs, in the list's order: e (running), then d, c, b, a by start.
+  const five = [
+    run(`a`, { startedAt: ago(5000) }),
+    run(`b`, { startedAt: ago(4000) }),
+    run(`c`, { startedAt: ago(3000) }),
+    run(`d`, { startedAt: ago(2000) }),
+    run(`e`, { status: `running`, startedAt: ago(9000) }),
+  ]
+  const ask = (over: Partial<Parameters<typeof runListPage>[1]> = {}) => ({
+    filters: NO_FILTERS,
+    since: null,
+    limit: 2,
+    after: null,
+    ...over,
+  })
+  const untitled = () => {
+    throw new Error(`a page with no search wrote a title`)
+  }
+
+  it(`answers the first page and the key the next one starts after`, () => {
+    const page = runListPage(five, ask(), untitled)
+    expect(ids(page.runs)).toEqual([`e`, `d`])
+    expect(page.nextKey).toEqual({ running: false, startedAt: five[3].startedAt, id: `d` })
+    expect(page.total).toBe(5)
+  })
+
+  it(`answers the rows strictly after the key, and no next key on the last page`, () => {
+    const second = runListPage(five, ask({ after: runKey(five[3]) }), untitled)
+    expect(ids(second.runs)).toEqual([`c`, `b`])
+    const last = runListPage(five, ask({ after: second.nextKey }), untitled)
+    expect(ids(last.runs)).toEqual([`a`])
+    expect(last.nextKey).toBeNull()
+  })
+
+  it(`answers an empty last page, not the first again, for a key past every kept run`, () => {
+    const past = runListPage(five, ask({ after: runKey(five[0]) }), untitled)
+    expect(past.runs).toEqual([])
+    expect(past.nextKey).toBeNull()
+    expect(past.total).toBe(5)
+  })
+
+  it(`answers no next key when the last page is exactly full`, () => {
+    expect(runListPage(five, ask({ limit: 5 }), untitled).nextKey).toBeNull()
+  })
+
+  it(`does not shift the next page when a run starts or goes after the first page was read`, () => {
+    const first = runListPage(five, ask(), untitled)
+    const later = [...five.filter((one) => one.id !== `d`), run(`f`, { startedAt: ago(0) })]
+    expect(ids(runListPage(later, ask({ after: first.nextKey }), untitled).runs))
+      .toEqual([`c`, `b`])
+  })
+
+  it(`finds a run by the title line it is given, and writes titles only for a search`, () => {
+    const titles = new Map([[`a`, `Lead run, 12 Nov 09:58`]])
+    const page = runListPage(
+      five,
+      ask({ filters: filters({ q: `12 Nov 09:58` }) }),
+      (one) => titles.get(one.id) ?? `Lead run, 1 Jan 00:00`,
+    )
+    expect(ids(page.runs)).toEqual([`a`])
+    // With no search, no title is written: `untitled` throws when asked.
+    expect(runListPage(five, ask(), untitled).total).toBe(5)
+  })
+
+  it(`counts and offers choices as the menus' own functions do, over every run`, () => {
+    const runs = [...five, run(`s`, { project: `seed`, status: `failed`, mode: 1 })]
+    const chosen = filters({ status: [`failed`], project: `zond` })
+    const page = runListPage(runs, ask({ filters: chosen }), untitled)
+    const scope = { hits: null, since: null }
+    expect(page.counts).toEqual({
+      status: Object.fromEntries(menuCounts(runs, chosen, scope, `status`)),
+      project: Object.fromEntries(menuCounts(runs, chosen, scope, `project`)),
+      kind: Object.fromEntries(menuCounts(runs, chosen, scope, `kind`)),
+    })
+    expect(page.choices).toEqual({
+      status: statusChoices(runs, [`failed`]),
+      project: [`financy`, `seed`, `zond`],
+      kind: [`lead`, `read`],
+    })
+    expect(page.total).toBe(0)
+  })
+
+  it(`drops the runs that started before the period's start`, () => {
+    expect(ids(runListPage(five, ask({ limit: 9, since: NOW - 3500 }), untitled).runs))
+      .toEqual([`d`, `c`])
+  })
+})
+
+describe(`RunListQuery`, () => {
+  const parse = (query: Record<string, string>) => {
+    const out = RunListQuery(query)
+    return out instanceof type.errors ? null : runPageRequest(out)
+  }
+
+  it(`reads every filter, the period's start and the size`, () => {
+    expect(parse({
+      q: `#104`,
+      status: `failed,timeout`,
+      project: `seed`,
+      kind: `plan`,
+      since: `2026-11-12T00:00:00.000Z`,
+      tz: `Asia/Ho_Chi_Minh`,
+      locale: `en-GB`,
+      hour: `h23`,
+      limit: `20`,
+    })).toEqual({
+      filters: {
+        q: `#104`,
+        status: [`failed`, `timeout`],
+        project: `seed`,
+        kind: `plan`,
+        period: `all`,
+      },
+      since: Date.parse(`2026-11-12T00:00:00.000Z`),
+      limit: 20,
+      after: null,
+    })
+  })
+
+  it(`takes no input as every run, one default page`, () => {
+    expect(parse({})).toEqual({
+      filters: NO_FILTERS,
+      since: null,
+      limit: RUN_PAGE_SIZE,
+      after: null,
+    })
+  })
+
+  it(`cuts a larger limit to the most a page holds`, () => {
+    expect(parse({ limit: `999999` })?.limit).toBe(RUN_PAGE_MAX)
+  })
+
+  it(`refuses a limit that is no whole number from 1`, () => {
+    for (const limit of [`0`, `-1`, `1.5`, `abc`, ``, `1000000`]) {
+      expect(parse({ limit })).toBeNull()
+    }
+  })
+
+  it(`refuses a search longer than the most it takes`, () => {
+    expect(parse({ q: `x`.repeat(200) })).not.toBeNull()
+    expect(parse({ q: `x`.repeat(201) })).toBeNull()
+  })
+
+  it(`refuses a since that is no ISO time`, () => {
+    expect(parse({ since: `yesterday` })).toBeNull()
+  })
+
+  it(`refuses an unknown time zone, a malformed locale and an unknown clock`, () => {
+    expect(parse({ tz: `Mars/Olympus` })).toBeNull()
+    expect(parse({ locale: `not a tag!` })).toBeNull()
+    expect(parse({ hour: `h11` })).toBeNull()
+  })
+
+  it(`takes a status, project or kind no run has, which then finds nothing`, () => {
+    expect(parse({ status: `Weird`, project: `nope`, kind: `nope` })?.filters)
+      .toEqual(filters({ status: [`Weird`], project: `nope`, kind: `nope` }))
   })
 })
