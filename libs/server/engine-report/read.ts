@@ -4,13 +4,14 @@
  * for Postgres. Text is ordered by bytes (`COLLATE "C"`), as SQLite orders it.
  *
  * Every row is checked with arktype. A JSON column the report cannot read (a run's `result`, a
- * queue item's `waits_on`) reads as empty, so one bad row never stops the report; any other row
- * that differs from its table throws, naming the table.
+ * queue item's `waits_on`) reads as empty, a run's `result` field by field, so one bad row never
+ * stops the report; any other row that differs from its table throws, naming the table.
  *
  * @module
  */
 import type postgres from "postgres"
 import { type } from "arktype"
+import { readRunResult } from "@domain/engine"
 import { readBudget } from "@server/engine-overview/budget.ts"
 import { spentToday } from "@server/engine-queue/mirror.ts"
 import type { Digest, LessonKind, ReportRun, RunAnswer, SlowStep } from "./digest.ts"
@@ -19,15 +20,6 @@ import type { Digest, LessonKind, ReportRun, RunAnswer, SlowStep } from "./diges
 export const LESSON_KINDS = 5
 /** Slow steps the report shows, the slowest first. */
 export const SLOW_STEPS = 5
-
-/** A run's `result` as the report reads it; other fields are ignored. */
-const Result = type({
-  "summary?": `string | null`,
-  "prs?": `string[] | null`,
-  "good_news?": `string | null`,
-  "needs_owner?": `string | null`,
-  "injection?": `string | null`,
-})
 
 const Refs = type(`string[]`)
 
@@ -82,17 +74,19 @@ function checked<T>(table: string, schema: (rows: unknown) => T | type.errors, r
   return out
 }
 
-/** A run's answer from its `result` column; `null` for none, or for one of another shape. */
+/**
+ * A run's answer from its `result` column; `null` for none, or for one that is no JSON object.
+ * A field of another shape reads as missing, and the rest of the answer is kept.
+ */
 export function answerOf(result: unknown): RunAnswer | null {
-  if (result === null) return null
-  const checked = Result(result)
-  if (checked instanceof type.errors) return null
+  const answer = readRunResult(result)
+  if (answer === null) return null
   return {
-    summary: checked.summary ?? null,
-    prs: checked.prs ?? [],
-    goodNews: checked.good_news ?? null,
-    needsOwner: checked.needs_owner ?? null,
-    injection: checked.injection ?? null,
+    summary: answer.summary ?? null,
+    prs: answer.prs ?? [],
+    goodNews: answer.good_news ?? null,
+    needsOwner: answer.needs_owner ?? null,
+    injection: answer.injection ?? null,
   }
 }
 

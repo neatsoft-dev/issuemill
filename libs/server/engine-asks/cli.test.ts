@@ -2,7 +2,8 @@
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { askArgs, type AskCliDeps, main } from "./cli.ts"
-import { CONTEXT_MAX, LABEL_MAX, OPTIONS_MAX, QUESTION_MAX } from "./ask.ts"
+import { CONTEXT_MAX, LABEL_MAX, OPTIONS_MAX } from "@domain/engine"
+import { QUESTION_MAX } from "./ask.ts"
 
 /** Deps whose database and pusher fail the test when touched. */
 function untouched(): { deps: AskCliDeps; touched: string[] } {

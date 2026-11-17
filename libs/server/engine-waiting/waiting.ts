@@ -9,7 +9,8 @@
  */
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { clipQuestion, DETAIL_MAX, LABEL_MAX } from "@server/engine-asks/ask.ts"
+import { DETAIL_MAX, LABEL_MAX } from "@domain/engine"
+import { clipQuestion } from "@server/engine-asks/ask.ts"
 import type { GitHub } from "@server/engine-queue/github.ts"
 import { TOOLING_REPOS } from "@server/engine-queue/plan.ts"
 import { QueueStatus } from "@server/engine-queue/queue.ts"

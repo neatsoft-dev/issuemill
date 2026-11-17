@@ -11,6 +11,7 @@ import {
   finish,
   start,
   type StartInput,
+  stepFailure,
   stop,
   stopCheck,
   supervise,
@@ -20,6 +21,7 @@ import {
 import { ingest } from "@server/engine-runs/ingest.ts"
 import {
   GRACEFUL_STOP_SEC,
+  INGEST_POLL_MS,
   Mode,
   RunEventKind,
   runFiles,
@@ -127,6 +129,7 @@ function world(sql: postgres.Sql): World {
     self: [`/usr/bin/deno`, `run`, `engine-run.ts`],
     engineEnv: { DB_HOST: `127.0.0.1` },
     push: () => Promise.resolve({ sent: false, detail: `no pushes in these tests` }),
+    log: () => {},
   }
   return { deps, runner, files, clock, claude, execs, env }
 }
@@ -339,6 +342,50 @@ Deno.test(`the supervisor runs the stop check every few seconds while claude run
     }
     expect(waits).toContain(STOP_POLL_MS)
     expect(w.runner.stopped).toEqual([{ id, wait: false }])
+  })
+})
+
+Deno.test(`a failing ingest writes a log line naming the run and the step, and runs again`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const logs: string[] = []
+    // The fake claude runs until two log lines are written, or 10 s pass and the test fails.
+    let release = () => {}
+    const logged = new Promise<void>((resolve) => release = resolve)
+    const guard = setTimeout(release, 10_000)
+    w.deps.log = (line) => {
+      logs.push(line)
+      if (logs.length === 2) release()
+    }
+    w.files.readFrom = () => Promise.reject(new Error(`disk gone`))
+    w.deps.exec = async () => {
+      await logged
+      return { success: true, code: 0, stdout: ``, stderr: `` } as RunCommandResult
+    }
+    const waits: number[] = []
+    const sleep = w.deps.sleep
+    w.deps.sleep = (ms, signal) => {
+      waits.push(ms)
+      // The ingest loop's first two waits pass; later ones wait for the end, as the world's does.
+      return ms === INGEST_POLL_MS && waits.filter((wait) => wait === ms).length <= 2
+        ? Promise.resolve()
+        : sleep(ms, signal)
+    }
+    try {
+      expect((await supervise(w.deps, id)).code).toBe(0)
+    } finally {
+      clearTimeout(guard)
+    }
+    const line = stepFailure(id, `ingest`, new Error(`disk gone`))
+    expect(logs).toEqual([line, line])
+    expect(JSON.parse(line)).toEqual({
+      level: `error`,
+      event: `supervise.step_failed`,
+      runId: id,
+      step: `ingest`,
+      message: `disk gone`,
+    })
   })
 })
 

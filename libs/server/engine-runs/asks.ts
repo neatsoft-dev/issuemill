@@ -5,16 +5,8 @@
  * @module
  */
 import type postgres from "postgres"
-import { type } from "arktype"
-import { projectOf } from "@domain/engine"
-import {
-  type AskKind,
-  askPush,
-  clipQuestion,
-  type DecisionOption,
-  parseDecision,
-  recordAsk,
-} from "@server/engine-asks/ask.ts"
+import { type DecisionOption, projectOf, readRunResult } from "@domain/engine"
+import { type AskKind, askPush, clipQuestion, recordAsk } from "@server/engine-asks/ask.ts"
 import type { PushOutcome } from "@server/engine-pushes/push.ts"
 import type { Pusher } from "@server/engine-pushes/send.ts"
 import { type Run, RunStatus } from "./run.ts"
@@ -31,13 +23,8 @@ export interface RunAsk {
   context: string
 }
 
-const Text = type(`string`)
-
-/** One text field of the answer, read on its own; null when it is missing, no string or blank. */
-function answerText(run: Run, key: `needs_owner` | `injection`): string | null {
-  const text = Text(run.result?.[key])
-  return text instanceof type.errors || !text.trim() ? null : text
-}
+/** A text field of the answer; null when it is missing, malformed or blank. */
+const filled = (text: string | null | undefined) => text?.trim() ? text : null
 
 /**
  * The asks `run`'s answer holds: a `blocked` run's valid `decision`, a non-blank `needs_owner`
@@ -55,9 +42,10 @@ export function runAsks(run: Run): RunAsk[] {
     options: [],
     context: ``,
   }
-  const decision = run.status === RunStatus.Blocked ? parseDecision(run.result?.decision) : null
-  const needsOwner = answerText(run, `needs_owner`)
-  const injection = answerText(run, `injection`)
+  const answer = readRunResult(run.result)
+  const decision = run.status === RunStatus.Blocked ? answer?.decision ?? null : null
+  const needsOwner = filled(answer?.needs_owner)
+  const injection = filled(answer?.injection)
   const asks: RunAsk[] = []
   if (decision) {
     asks.push({ ...base, ...decision, kind: `decision`, question: clipQuestion(decision.question) })

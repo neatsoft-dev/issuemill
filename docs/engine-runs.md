@@ -16,7 +16,9 @@ someone types `start`: there is no queue, no timer and no lead run on an issue y
    environment plus the kept variables (below), with the brief on its input and its stream of
    events appended to `events.jsonl`. About once a minute it reads the new events into Postgres:
    the tools used (`run_events`), the latest text (`activity`) and a cost estimate. The first time
-   the estimate passes $100 it sends one urgent push.
+   the estimate passes $100 it sends one urgent push. A read or a stop check that fails writes one
+   JSON line to the unit's journal (standard error), naming the run id and the step (`ingest` or
+   `stop-check`), and is tried again on its next turn.
 3. When the unit ends for any reason, systemd runs `engine:run finish <id>` (`ExecStopPost`). It
    reads the last events and records the status, the cost, the turns, the structured answer and
    the end time, then sends the pushes the answer asks for ([engine pushes](engine-pushes.md))

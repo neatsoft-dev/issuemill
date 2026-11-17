@@ -181,7 +181,9 @@ with arktype, and the readers compare it with the names they read.
 The JSON columns are untrusted, since the old engine wrote them. So is a lesson's text and a
 tool's name: the API reads a lesson's kind and a tool's name cut to 100 characters, and a lesson's
 detail to 200, so a huge one costs neither time nor memory, and the page prints them as text. A decision's options are checked
-with arktype, and a bad one leaves that ask out. A list of strings keeps at most 50 entries. The
+with arktype against the limits an ask holds (`Decision` in `libs/domain/engine/result.ts`: 1 to
+10 options, a label of at most 200 characters, a detail of at most 1,000, a context of at most
+4,000), and a bad one leaves that ask out. A list of strings keeps at most 50 entries. The
 queue shows at most 200 open items. A PR or a waiting row links only to `https://github.com/`.
 
 ## Live updates

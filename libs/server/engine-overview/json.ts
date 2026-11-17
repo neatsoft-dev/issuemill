@@ -4,7 +4,7 @@
  *
  * @module
  */
-import type { DecisionChoice } from "@domain/engine"
+import { type DecisionChoice, parseDecision } from "@domain/engine"
 import { type } from "arktype"
 
 /** At most this many strings are kept from one JSON list. */
@@ -23,28 +23,16 @@ export function stringList(value: unknown): string[] {
   return out instanceof type.errors ? [] : out
 }
 
-const filled = type(/\S/)
-
 /**
- * A decision as the old engine accepts it (`asks.ts`, `DecisionType`). Keys it does not name are
- * dropped, so nothing else a run wrote reaches Now's data.
- */
-const Decision = type({
-  "+": `delete`,
-  question: filled,
-  context: `string`,
-  options: type({ "+": `delete`, label: filled, detail: `string` }).array().atLeastLength(1),
-})
-
-/**
- * An ask's options and context when its question, options and context make a valid decision,
- * with every key the decision does not name dropped; `null` otherwise.
+ * An ask's options and context when its question, options and context make a valid
+ * {@link parseDecision | decision}, with every key the decision does not name dropped; `null`
+ * otherwise.
  */
 export function decisionOf(
   question: unknown,
   options: unknown,
   context: unknown,
 ): { options: DecisionChoice[]; context: string } | null {
-  const out = Decision({ question, options, context })
-  return out instanceof type.errors ? null : { options: out.options, context: out.context }
+  const out = parseDecision({ question, options, context })
+  return out === null ? null : { options: out.options, context: out.context }
 }

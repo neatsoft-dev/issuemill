@@ -2,21 +2,11 @@
 import { expect } from "@std/expect"
 import { type } from "arktype"
 import { PushKind } from "@server/engine-pushes/push.ts"
-import {
-  answerLink,
-  AskInputType,
-  askPush,
-  clipQuestion,
-  CONTEXT_MAX,
-  OPTIONS_MAX,
-  parseDecision,
-  QUESTION_MAX,
-} from "./ask.ts"
+import { answerLink, AskInputType, askPush, clipQuestion, QUESTION_MAX } from "./ask.ts"
 
 const env = (values: Record<string, string>) => ({ get: (name: string) => values[name] })
 
 const OPTION = { label: `Ship it`, detail: `merge today` }
-const DECISION = { question: `Ship v2?`, options: [OPTION], context: `CI is green` }
 
 const ASK = {
   project: `seed`,
@@ -30,25 +20,6 @@ const ASK = {
 }
 
 const invalid = (value: unknown) => AskInputType(value) instanceof type.errors
-
-Deno.test(`a decision needs a question and one to ten labelled options`, () => {
-  expect(parseDecision(DECISION)).toEqual(DECISION)
-  expect(parseDecision({ ...DECISION, question: `  ` })).toBeNull()
-  expect(parseDecision({ ...DECISION, options: [] })).toBeNull()
-  expect(parseDecision({ ...DECISION, options: [{ label: ` `, detail: `` }] })).toBeNull()
-  expect(parseDecision({ ...DECISION, options: Array(OPTIONS_MAX).fill(OPTION) })).not.toBeNull()
-  expect(parseDecision({ ...DECISION, options: Array(OPTIONS_MAX + 1).fill(OPTION) })).toBeNull()
-  expect(parseDecision({ ...DECISION, context: `x`.repeat(CONTEXT_MAX + 1) })).toBeNull()
-  expect(parseDecision(null)).toBeNull()
-  expect(parseDecision(`ship it`)).toBeNull()
-})
-
-Deno.test(`a decision drops undeclared keys without changing the answer it read`, () => {
-  const value = { ...DECISION, extra: 1, options: [{ ...OPTION, extra: 2 }] }
-  expect(parseDecision(value)).toEqual(DECISION)
-  expect(value.extra).toBe(1)
-  expect(value.options[0].extra).toBe(2)
-})
 
 Deno.test(`an ask is a known kind with a short visible question; only a decision has options`, () => {
   expect(invalid(ASK)).toBe(false)

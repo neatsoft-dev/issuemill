@@ -1,5 +1,6 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
+import { CONTEXT_MAX, OPTIONS_MAX } from "@domain/engine"
 import { decisionOf, MAX_LIST, stringList } from "./json.ts"
 
 describe(`stringList`, () => {
@@ -35,6 +36,12 @@ describe(`decisionOf`, () => {
     expect(decisionOf(`Which?`, [{ label: `Ship it`, detail: 3 }], ``)).toBeNull()
     expect(decisionOf(`Which?`, `not a list`, ``)).toBeNull()
     expect(decisionOf(`Which?`, [option], null)).toBeNull()
+  })
+
+  it(`refuses a decision past the limits an ask holds`, () => {
+    expect(decisionOf(`Which?`, Array(OPTIONS_MAX).fill(option), ``)).not.toBeNull()
+    expect(decisionOf(`Which?`, Array(OPTIONS_MAX + 1).fill(option), ``)).toBeNull()
+    expect(decisionOf(`Which?`, [option], `c`.repeat(CONTEXT_MAX + 1))).toBeNull()
   })
 
   it(`drops every key of an option the decision does not name`, () => {

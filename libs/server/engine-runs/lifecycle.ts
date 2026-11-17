@@ -65,6 +65,8 @@ export interface EngineDeps {
   engineEnv: Record<string, string>
   /** Sends one push to the engine's topic; never throws (`@server/engine-pushes/send.ts`). */
   push: Pusher
+  /** Writes one line to the engine's log (the unit's journal); never throws. */
+  log(line: string): void
 }
 
 /** A command's outcome: its exit code and the one JSON value it prints. */
@@ -200,17 +202,18 @@ export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> 
     ...claudeArgs(run, paths.stopFlag),
   ])
   const done = new AbortController()
-  const every = async (ms: number, step: () => Promise<void>) => {
+  // A failed step is logged and tried again on the next tick: the run itself goes on.
+  const every = async (ms: number, step: SuperviseStep, once: () => Promise<void>) => {
     while (!done.signal.aborted) {
       await deps.sleep(ms, done.signal)
       if (done.signal.aborted) break
-      await step().catch(() => {})
+      await once().catch((error) => deps.log(stepFailure(id, step, error)))
     }
   }
   const flag = { written: false }
   const loops = Promise.all([
-    every(INGEST_POLL_MS, () => watchOnce(deps, run)),
-    every(STOP_POLL_MS, () => stopCheck(deps, id, flag)),
+    every(INGEST_POLL_MS, `ingest`, () => watchOnce(deps, run)),
+    every(STOP_POLL_MS, `stop-check`, () => stopCheck(deps, id, flag)),
   ])
   const outcome = await child
   done.abort()
@@ -219,6 +222,15 @@ export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> 
   return outcome.success
     ? ok({ id, code })
     : fail(`claude exited with ${outcome.code}${outcome.error ? `: ${outcome.error}` : ``}`, code)
+}
+
+/** The supervisor's two repeating steps. */
+export type SuperviseStep = `ingest` | `stop-check`
+
+/** The log line of a supervisor step that threw: one JSON object naming the run and the step. */
+export function stepFailure(runId: string, step: SuperviseStep, error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error)
+  return JSON.stringify({ level: `error`, event: `supervise.step_failed`, runId, step, message })
 }
 
 /**

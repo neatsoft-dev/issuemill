@@ -6,7 +6,7 @@
  *
  * @module
  */
-import type { DecisionOption } from "@server/engine-asks/ask.ts"
+import type { DecisionOption } from "@domain/engine"
 import type { WaitingIssue, WaitingPull } from "@server/engine-queue/github.ts"
 import { TEXT_MAX } from "@server/engine-queue/refs.ts"
 

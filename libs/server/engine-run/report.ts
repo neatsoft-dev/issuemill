@@ -5,8 +5,8 @@
  * @module
  */
 import { type } from "arktype"
-import type { PlannedRelation, RunReport } from "@domain/engine"
-import { MAX_LIST, stringList } from "@server/engine-overview/json.ts"
+import { type PlannedRelation, readRunResult, type RunReport } from "@domain/engine"
+import { MAX_LIST } from "@server/engine-overview/json.ts"
 
 /** At most this many characters are kept of one text the run wrote. */
 export const MAX_TEXT = 20_000
@@ -19,22 +19,9 @@ export function filledText(value: unknown): string | null {
   return out instanceof type.errors ? null : out
 }
 
-const Answer = type(`Record<string, unknown>`).narrow((value) => !Array.isArray(value))
-
-const Relation = type({ from: Filled, to: Filled, kind: Filled, "reason?": `unknown` })
-
-/** The strings of a JSON list, at most {@link MAX_LIST}, each cut to {@link MAX_TEXT}. */
-const texts = (value: unknown) => stringList(value).map((text) => text.slice(0, MAX_TEXT))
-
-/** The relations a planning run proposed; one without `from`, `to` or `kind` is left out. */
-function relations(value: unknown): PlannedRelation[] {
-  if (!Array.isArray(value)) return []
-  return value.flatMap((item) => {
-    const out = Relation(item)
-    if (out instanceof type.errors) return []
-    return [{ from: out.from, to: out.to, kind: out.kind, reason: filledText(out.reason) ?? `` }]
-  }).slice(0, MAX_LIST)
-}
+/** The first {@link MAX_LIST} of `list`, each cut to {@link MAX_TEXT}; `[]` for none. */
+const texts = (list: string[] = []) =>
+  list.slice(0, MAX_LIST).map((text) => text.slice(0, MAX_TEXT))
 
 /** `result` as a {@link RunReport}; `null` when there is none or it is not a JSON object. */
 export function parseReport(json: string | null): RunReport | null {
@@ -45,8 +32,8 @@ export function parseReport(json: string | null): RunReport | null {
   } catch {
     return null
   }
-  const r = Answer(value)
-  if (r instanceof type.errors) return null
+  const r = readRunResult(value)
+  if (r === null) return null
   return {
     summary: filledText(r.summary),
     prs: texts(r.prs),
@@ -58,6 +45,11 @@ export function parseReport(json: string | null): RunReport | null {
     handoff: filledText(r.handoff),
     waitsOn: texts(r.waits_on),
     order: texts(r.order),
-    relations: relations(r.relations),
+    relations: (r.relations ?? []).slice(0, MAX_LIST).map((relation): PlannedRelation => ({
+      from: relation.from.slice(0, MAX_TEXT),
+      to: relation.to.slice(0, MAX_TEXT),
+      kind: relation.kind.slice(0, MAX_TEXT),
+      reason: filledText(relation.reason) ?? ``,
+    })),
   }
 }

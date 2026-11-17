@@ -6,33 +6,25 @@
  * @module
  */
 import { type } from "arktype"
+import { RunResult } from "@domain/engine"
 import { deniedDetails } from "@server/engine-lessons/lessons.ts"
 
-const nullableText = `string | null` as const
-
-/** The run's final answer: the fields the old engine's result schema had. */
-export const RunAnswer = type({
-  status: `'done' | 'parked' | 'blocked' | 'waiting' | 'failed'`,
-  summary: `string`,
-  prs: `string[]`,
-  needs_owner: nullableText,
-  injection: nullableText,
-  noticed: `string[]`,
-  alert: nullableText,
-  good_news: nullableText,
-  /** A parked run's handoff for the next run. */
-  handoff: nullableText,
-  /** A waiting run's prerequisites, `owner/repo#n` each. */
-  "waits_on?": `string[]`,
-  /** A parked run's PRs to merge when they are green. */
-  "merge?": type({ pr: `string`, head: `string`, "after?": `string` }).array(),
-  /** A blocked run's question for the owner, the recommended option first. */
-  decision: type({
-    question: `string`,
-    options: type({ label: `string`, detail: `string` }).array(),
-    context: `string`,
-  }).or(`null`),
-})
+/**
+ * The run's final answer: the fields the old engine's result schema had, each with its shape from
+ * the stored {@link RunResult}, all required but `waits_on` and `merge`.
+ */
+export const RunAnswer = RunResult.pick(
+  `status`,
+  `summary`,
+  `prs`,
+  `needs_owner`,
+  `injection`,
+  `noticed`,
+  `alert`,
+  `good_news`,
+  `handoff`,
+  `decision`,
+).required().merge(RunResult.pick(`waits_on`, `merge`))
 
 /** A run's structured answer. */
 export type RunAnswer = typeof RunAnswer.infer
@@ -42,7 +34,7 @@ export type RunAnswer = typeof RunAnswer.infer
  * `$schema` draft 2020-12 key, which the CLI's validator does not know and refuses.
  */
 export const RESULT_JSON_SCHEMA = (() => {
-  const { $schema: _draft, ...schema } = RunAnswer.toJsonSchema() as Record<string, unknown>
+  const { $schema: _draft, ...schema } = RunAnswer.toJsonSchema()
   return schema
 })()
 

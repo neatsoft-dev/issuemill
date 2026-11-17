@@ -8,7 +8,7 @@
  * @module
  */
 import type postgres from "postgres"
-import { type } from "arktype"
+import { type Decision, readRunResult } from "@domain/engine"
 import { ENGINE_TIME_ZONE } from "./compare.ts"
 
 /** The name for work in `~/sync/code` itself, outside any repository. */
@@ -33,48 +33,28 @@ export function projectOf(issue: string | null, cwd: string): string {
   return rest[0] ?? WORKSPACE
 }
 
-const filled = type(/\S/)
-const DecisionOptionType = type({ "+": `delete`, label: filled, detail: `string` })
-
-/** A run's question for the owner, as the old engine checks it; the first option is its pick. */
-const DecisionType = type({
-  "+": `delete`,
-  question: filled,
-  context: `string`,
-  options: DecisionOptionType.array().atLeastLength(1),
-})
-
-/** A run's decision; `null` for anything malformed, since a run's answer is untrusted. */
-export function parseDecision(value: unknown): typeof DecisionType.infer | null {
-  try {
-    const out = DecisionType(value)
-    return out instanceof type.errors ? null : out
-  } catch {
-    return null
-  }
-}
-
-const text = (value: unknown) => typeof value === `string` && value.trim() ? value : null
-const texts = (value: unknown) =>
-  Array.isArray(value) ? value.filter((item): item is string => typeof item === `string`) : []
+const text = (value: string | null | undefined) => value?.trim() ? value : null
 
 /** The parts of a run's result (`runs.result`) the tools show. */
 export interface RunResult {
   summary: string | null
   needsOwner: string | null
   prs: string[]
-  decision: typeof DecisionType.infer | null
+  decision: Decision | null
 }
 
-/** `runs.result` as a {@link RunResult}; `null` when it is not a JSON object. */
+/**
+ * `runs.result` as a {@link RunResult}; `null` when it is not a JSON object. A malformed field
+ * reads as empty and the rest is kept.
+ */
 export function parseResult(value: unknown): RunResult | null {
-  if (typeof value !== `object` || value === null || Array.isArray(value)) return null
-  const r = value as Record<string, unknown>
+  const r = readRunResult(value)
+  if (r === null) return null
   return {
     summary: text(r.summary),
     needsOwner: text(r.needs_owner),
-    prs: texts(r.prs),
-    decision: r.decision === undefined ? null : parseDecision(r.decision),
+    prs: r.prs ?? [],
+    decision: r.decision ?? null,
   }
 }
 

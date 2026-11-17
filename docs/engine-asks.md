@@ -53,9 +53,10 @@ asks:
 | `needs_owner` | `action`, unless a decision was recorded                 |
 | `injection`   | `injection`, besides its urgent push                     |
 
-A blank field records nothing. A decision is valid with a non-blank question and 1 to 10 options,
-each with a non-blank label; a run's other decision is ignored, so its `needs_owner` is recorded
-instead. A question longer than 500 characters is cut with `…`, never dropped.
+A blank field records nothing. A decision is valid with a non-blank question, 1 to 10 options,
+each with a non-blank label of at most 200 characters and a detail of at most 1,000, and a context
+of at most 4,000 (`Decision` in `libs/domain/engine/result.ts`, which the Run page, Now and the
+MCP tools read too); a run's other decision is ignored, so its `needs_owner` is recorded instead. A question longer than 500 characters is cut with `…`, never dropped.
 
 A new run names no issue, so its asks have none, and the project comes from the run's folder. Each
 is sourced `run:<run id>`. The new queue has no blocked item a decision could steer, so answering

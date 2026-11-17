@@ -19,10 +19,20 @@ Deno.test(`a run's result is read as its answer, missing fields as none`, () => 
   })
 })
 
-Deno.test(`no result, or a result of another shape, reads as no answer`, () => {
-  for (const result of [null, undefined, `text`, 3, { summary: 3 }, { prs: [`a`, 1] }]) {
+Deno.test(`no result, or a result that is no JSON object, reads as no answer`, () => {
+  for (const result of [null, undefined, `text`, 3, [{ summary: `s` }]]) {
     expect(answerOf(result)).toBeNull()
   }
+})
+
+Deno.test(`a malformed field reads as none and the rest of the answer is kept`, () => {
+  expect(answerOf({ summary: 3, prs: [`a`, 1], good_news: [`g`], needs_owner: `n` })).toEqual({
+    summary: null,
+    prs: [`a`],
+    goodNews: null,
+    needsOwner: `n`,
+    injection: null,
+  })
 })
 
 Deno.test(`waits_on reads as a list of strings, anything else as none`, () => {

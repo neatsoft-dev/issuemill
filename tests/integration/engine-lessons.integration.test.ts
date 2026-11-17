@@ -93,6 +93,7 @@ function engine(sql: postgres.Sql, files = fakeFiles()): EngineDeps {
     runsDir: RUNS_DIR,
     self: [`/usr/bin/deno`, `run`, `engine-run.ts`],
     engineEnv: {},
+    log: () => {},
     push: () => Promise.reject(new Error(`no push in these tests`)),
   }
 }

@@ -1,5 +1,6 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
+import { OPTIONS_MAX } from "@domain/engine"
 import { RESULT_JSON_SCHEMA, toOutcome } from "./answer.ts"
 import { ANSWER } from "./testing/sample.ts"
 
@@ -26,6 +27,18 @@ Deno.test(`an answer that breaks the schema keeps the cost but not its fields`, 
   expect(outcome.result.status).toBeUndefined()
   expect(outcome.result.subtype).toBe(`success`)
   expect(String(outcome.result.answer_error)).toContain(`status`)
+})
+
+Deno.test(`a decision past the limits the readers keep is refused like any bad field`, () => {
+  const option = { label: `Ship it`, detail: `` }
+  const decision = { question: `Ship?`, options: Array(OPTIONS_MAX + 1).fill(option), context: `` }
+  const outcome = toOutcome(event({ structured_output: { ...ANSWER, decision } }))!
+  expect(outcome.result.summary).toBeUndefined()
+  expect(String(outcome.result.answer_error)).toContain(`decision`)
+  const schema = RESULT_JSON_SCHEMA as { properties: { decision: { anyOf: unknown[] } } }
+  expect(schema.properties.decision.anyOf[0]).toMatchObject({
+    properties: { options: { maxItems: OPTIONS_MAX, minItems: 1 } },
+  })
 })
 
 Deno.test(`a result event without an answer keeps only its subtype`, () => {

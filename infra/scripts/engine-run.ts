@@ -167,6 +167,8 @@ export async function main(args: string[], env: EnvReader = processEnv): Promise
       self: [Deno.execPath(), `run`, `--env-file=${envFile(env)}`, ...PERMISSIONS, SELF],
       engineEnv: engineEnv(env),
       push: hostPusher(sql, env),
+      // Standard error, so the one JSON line on standard output stays the outcome.
+      log: (line) => console.error(line),
       readBrief: (source, max) =>
         source === `-`
           ? readBounded((buffer) => processStdin.read(buffer), max)

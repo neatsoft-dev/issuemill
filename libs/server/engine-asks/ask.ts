@@ -9,6 +9,7 @@ import type postgres from "postgres"
 import { type } from "arktype"
 import type { EnvReader } from "@spy4x/platform/server/process"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { CONTEXT_MAX, DecisionOption, OPTIONS_MAX } from "@domain/engine"
 import { type Push, PushKind } from "@server/engine-pushes/push.ts"
 
 /** What a run or a session may ask; only a `decision` carries options. */
@@ -23,49 +24,8 @@ export type AskKind = typeof ASK_KINDS[number]
  */
 export const QUESTION_MAX = 500
 
-/** The most options a decision has. */
-export const OPTIONS_MAX = 10
-
-/** The longest option label, option detail and context, in UTF-16 units. */
-export const LABEL_MAX = 200
-export const DETAIL_MAX = 1000
-export const CONTEXT_MAX = 4000
-
 /** Text with something visible in it. */
 const filled = type(/\S/)
-
-const OptionType = type({
-  "+": `delete`,
-  label: filled.atMostLength(LABEL_MAX),
-  detail: type(`string`).atMostLength(DETAIL_MAX),
-})
-
-/** One choice of a decision. */
-export type DecisionOption = typeof OptionType.infer
-
-/**
- * A run's `decision`: a non-blank question, at least one and at most {@link OPTIONS_MAX} options,
- * the recommended one first, and a context. The question's length is not checked here: a run's
- * long question is shortened to {@link QUESTION_MAX} rather than lost (`clipQuestion`).
- */
-export const DecisionType = type({
-  "+": `delete`,
-  question: filled,
-  options: OptionType.array().atLeastLength(1).atMostLength(OPTIONS_MAX),
-  context: type(`string`).atMostLength(CONTEXT_MAX),
-})
-
-/** A run's question for the owner. */
-export type Decision = typeof DecisionType.infer
-
-/**
- * `value` as a {@link Decision}, or null when it is not one. A run's answer is untrusted, so
- * anything malformed is ignored, never thrown, and `value` itself is never changed.
- */
-export function parseDecision(value: unknown): Decision | null {
-  const decision = DecisionType(value)
-  return decision instanceof type.errors ? null : decision
-}
 
 /** `owner/repo#n`. */
 export const IssueRef = type(/^[\w.-]{1,100}\/[\w.-]{1,100}#\d{1,9}$/)
@@ -82,7 +42,7 @@ export const AskInputType = type({
   question: filled.atMostLength(QUESTION_MAX),
   issue: IssueRef.or(`null`),
   runId: type(`string.uuid`).or(`null`),
-  options: OptionType.array().atMostLength(OPTIONS_MAX),
+  options: DecisionOption.array().atMostLength(OPTIONS_MAX),
   context: type(`string`).atMostLength(CONTEXT_MAX),
 }).narrow((ask, ctx) =>
   (ask.kind === `decision`) === (ask.options.length > 0) ||
