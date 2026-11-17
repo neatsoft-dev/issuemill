@@ -46,6 +46,12 @@ v_session_kind  v_sessions  v_session_rollup  v_daily_spend  v_tool_stats  v_slo
 v_stalls  v_ci_waits  v_waste  v_output  v_goal
 ```
 
+Migration `2026_12_16_0019_engine_red_main.sql` adds `v_red_main` (merges whose commit failed CI
+on the default branch) and takes the old engine's later `v_goal`, which counts reverts from merged
+PR titles and adds `red_main`. Both read `engine_pr_stats.title` and `main_ci`, which the import
+does not fill yet ([spy4x/ringmaster#367](https://github.com/spy4x/ringmaster/issues/367)), so on
+this instance they count nothing until it does.
+
 Three functions give SQLite's results:
 
 - `engine_julianday(at)`: SQLite's `julianday`, from whole milliseconds.

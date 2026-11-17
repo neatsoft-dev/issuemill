@@ -1,6 +1,8 @@
 /**
  * The old engine's DDL for the mirrored tables and the dashboard's views, as `sqlite3 .schema`
  * printed it from the live file on 2026-11-12, so tests build a SQLite database of the same shape.
+ * `pr_stats`'s last three columns, `v_red_main` and `v_goal` are the old engine's text since
+ * spy4x/ringmaster#213 (its commit d791ad3).
  *
  * @module
  */
@@ -207,7 +209,10 @@ CREATE TABLE pr_stats (
   merged_at TEXT,
   additions INTEGER,
   deletions INTEGER,
-  checked_at TEXT NOT NULL
+  checked_at TEXT NOT NULL,
+  title TEXT,
+  merge_commit TEXT,
+  main_ci TEXT
 ) STRICT;
 CREATE TABLE session_prs (
   session_id TEXT NOT NULL,
@@ -416,6 +421,15 @@ LEFT JOIN starts st ON st.day = k.day AND st.kind = k.kind
 LEFT JOIN parts p ON p.day = k.day AND p.kind = k.kind
 WHERE k.day IS NOT NULL
 ORDER BY k.day DESC, k.kind;
+CREATE VIEW v_red_main AS
+SELECT date(merged_at, 'localtime') AS day, repo, COUNT(*) AS red_merges,
+  group_concat(url, ',') AS prs
+FROM (SELECT * FROM pr_stats
+  WHERE state = 'MERGED' AND main_ci IN ('failure', 'error') ORDER BY merged_at, url)
+WHERE merged_at IS NOT NULL
+GROUP BY 1, 2
+ORDER BY day DESC, repo;
+
 CREATE VIEW v_goal AS
 WITH
 done AS (
@@ -428,11 +442,13 @@ rounds AS (
   SELECT date(started_at, 'localtime') AS day, SUM(review_rounds) AS rounds, SUM(prs) AS prs
   FROM v_sessions WHERE kind = 'headless' GROUP BY 1),
 reverts AS (
-  SELECT date(started_at, 'localtime') AS day, COUNT(DISTINCT session_id) AS reverts
-  FROM tool_calls WHERE name = 'Bash' AND (json_extract(input, '$.command') LIKE '%git revert%' OR json_extract(input, '$.command') LIKE '%gh pr create%--title "revert%' OR json_extract(input, '$.command') LIKE '%gh pr create%--title ''revert%') GROUP BY 1),
+  SELECT date(merged_at, 'localtime') AS day, COUNT(*) AS reverts
+  FROM pr_stats WHERE state = 'MERGED' AND title LIKE 'revert%' GROUP BY 1),
+red AS (SELECT day, SUM(red_merges) AS red_main FROM v_red_main GROUP BY 1),
 days AS (
   SELECT day FROM done UNION SELECT day FROM spend UNION SELECT day FROM rounds
-  UNION SELECT day FROM reverts UNION SELECT day FROM v_output WHERE kind = 'headless')
+  UNION SELECT day FROM reverts UNION SELECT day FROM red
+  UNION SELECT day FROM v_output WHERE kind = 'headless')
 SELECT days.day, COALESCE(done.merged_issues, 0) AS merged_issues,
   COALESCE(spend.cost_usd, 0) AS cost_usd,
   CASE WHEN spend.cost_usd > 0 THEN ROUND(COALESCE(done.merged_issues, 0) / spend.cost_usd, 4)
@@ -443,12 +459,14 @@ SELECT days.day, COALESCE(done.merged_issues, 0) AS merged_issues,
   COALESCE(o.merged_prs, 0) AS merged_prs, COALESCE(o.changed_lines, 0) AS changed_lines,
   CASE WHEN o.merged_prs > 0 THEN ROUND(COALESCE(spend.cost_usd, 0) / o.merged_prs, 2)
     END AS cost_per_pr,
-  COALESCE(o.features_done, 0) AS features_done, COALESCE(o.start_cost_usd, 0) AS start_cost_usd
+  COALESCE(o.features_done, 0) AS features_done, COALESCE(o.start_cost_usd, 0) AS start_cost_usd,
+  COALESCE(red.red_main, 0) AS red_main
 FROM days
 LEFT JOIN done ON done.day = days.day
 LEFT JOIN spend ON spend.day = days.day
 LEFT JOIN rounds ON rounds.day = days.day
 LEFT JOIN reverts ON reverts.day = days.day
+LEFT JOIN red ON red.day = days.day
 LEFT JOIN v_output o ON o.day = days.day AND o.kind = 'headless'
 WHERE days.day IS NOT NULL
 ORDER BY days.day DESC;

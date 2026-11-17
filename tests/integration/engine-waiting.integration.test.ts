@@ -28,6 +28,7 @@ const MIGRATIONS = [
   `2026_12_16_0008_tick_decision_kinds.sql`,
   `2026_12_16_0010_engine_asks.sql`,
   `2026_12_16_0011_engine_waiting.sql`,
+  `2026_12_16_0019_engine_red_main.sql`,
 ]
 const NOW = new Date(`2026-11-12T05:00:00.000Z`)
 const later = (ms: number) => new Date(NOW.getTime() + ms)

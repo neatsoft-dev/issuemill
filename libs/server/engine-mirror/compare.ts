@@ -23,6 +23,7 @@ export const ENGINE_VIEWS: readonly string[] = [
   `v_ci_waits`,
   `v_waste`,
   `v_output`,
+  `v_red_main`,
   `v_goal`,
 ]
 

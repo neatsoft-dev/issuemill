@@ -141,7 +141,10 @@ DB_HOST=127.0.0.1 DB_PORT=5442 ENGINE_SQLITE_PATH=<the old engine's file> \
 
 It prints one line per table with the rows only one side has, and exits with 1 when any differ.
 `engine_pr_stats` differs even then: each engine stores the time it read a PR in `checked_at`, so
-only the state, merge time and size of its final rows can match.
+only the state, merge time and size of its final rows can match. Its `title`, `merge_commit` and
+`main_ci` stay empty here, because this import does not read them yet
+([spy4x/ringmaster#367](https://github.com/spy4x/ringmaster/issues/367)); the import never clears
+them either.
 
 ## Next
 

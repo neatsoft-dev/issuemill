@@ -34,6 +34,7 @@ import { applyMigrations } from "./migrations.ts"
 const ENGINE_MIGRATIONS = [
   `2026_12_16_0004_engine_tables.sql`,
   `2026_12_16_0005_engine_transcripts.sql`,
+  `2026_12_16_0019_engine_red_main.sql`,
 ]
 
 const SESSION = `01a1d300-0000-7000-8000-000000000001`
@@ -225,6 +226,19 @@ Deno.test("an empty mergedAt is stored as no merge time", async () => {
     await refresh(sql, gh({ "o/r#1": { ...OPEN, mergedAt: `` } }), 10)
     const [row] = await sql`SELECT state, merged_at FROM engine_pr_stats`
     expect(row).toEqual({ state: `OPEN`, merged_at: null })
+  })
+})
+
+Deno.test("a refresh keeps the title, merge commit and main CI state it does not read", async () => {
+  await withSchema(async (sql) => {
+    await linkPr(sql, `o/r`, 1, 1)
+    await sql`INSERT INTO engine_pr_stats (url, repo, number, state, checked_at, title,
+        merge_commit, main_ci)
+      VALUES ('https://github.com/o/r/pull/1', 'o/r', 1, 'OPEN', ${at(0).toISOString()},
+        'Revert "x"', 'abc123', 'failure')`
+    await refresh(sql, gh({ "o/r#1": OPEN }), 10)
+    const [row] = await sql`SELECT title, merge_commit, main_ci FROM engine_pr_stats`
+    expect(row).toEqual({ title: `Revert "x"`, merge_commit: `abc123`, main_ci: `failure` })
   })
 })
 

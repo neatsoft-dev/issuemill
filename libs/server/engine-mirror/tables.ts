@@ -252,6 +252,9 @@ export const PR_STATS_TABLE: TableSpec = table(`pr_stats`, [`url`], [
   { name: `additions`, kind: K.Int4, nullable: true },
   { name: `deletions`, kind: K.Int4, nullable: true },
   { name: `checked_at`, kind: K.Timestamp },
+  { name: `title`, kind: K.Text, nullable: true },
+  { name: `merge_commit`, kind: K.Text, nullable: true },
+  { name: `main_ci`, kind: K.Text, nullable: true },
 ])
 
 /** Every table the import writes and `engine:compare --tables` checks: the transcripts and PRs. */

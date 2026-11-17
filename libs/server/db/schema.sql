@@ -1806,7 +1806,10 @@ CREATE TABLE engine_pr_stats (
     merged_at TIMESTAMPTZ(3),
     additions INT4,
     deletions INT4,
-    checked_at TIMESTAMPTZ(3) NOT NULL
+    checked_at TIMESTAMPTZ(3) NOT NULL,
+    title TEXT,
+    merge_commit TEXT,
+    main_ci TEXT
 );
 
 CREATE TABLE engine_session_prs (
@@ -2074,6 +2077,14 @@ LEFT JOIN parts p ON p.day = k.day AND p.kind = k.kind
 WHERE k.day IS NOT NULL
 ORDER BY k.day DESC, k.kind;
 
+CREATE VIEW v_red_main AS
+SELECT engine_local_day(merged_at) AS day, repo, COUNT(*) AS red_merges,
+  string_agg(url, ',' ORDER BY merged_at, url COLLATE "C") AS prs
+FROM engine_pr_stats
+WHERE state = 'MERGED' AND main_ci IN ('failure', 'error') AND merged_at IS NOT NULL
+GROUP BY 1, 2
+ORDER BY day DESC, repo;
+
 CREATE VIEW v_goal AS
 WITH
 done AS (
@@ -2086,13 +2097,13 @@ rounds AS (
   SELECT engine_local_day(started_at) AS day, SUM(review_rounds) AS rounds, SUM(prs) AS prs
   FROM v_sessions WHERE kind = 'headless' GROUP BY 1),
 reverts AS (
-  SELECT engine_local_day(started_at) AS day, COUNT(DISTINCT session_id) AS reverts
-  FROM engine_tool_calls WHERE name = 'Bash' AND (input::json ->> 'command') ILIKE ANY (ARRAY[
-    '%git revert%', '%gh pr create%--title "revert%', '%gh pr create%--title ''revert%'])
-  GROUP BY 1),
+  SELECT engine_local_day(merged_at) AS day, COUNT(*) AS reverts
+  FROM engine_pr_stats WHERE state = 'MERGED' AND title ILIKE 'revert%' GROUP BY 1),
+red AS (SELECT day, SUM(red_merges) AS red_main FROM v_red_main GROUP BY 1),
 days AS (
   SELECT day FROM done UNION SELECT day FROM spend UNION SELECT day FROM rounds
-  UNION SELECT day FROM reverts UNION SELECT day FROM v_output WHERE kind = 'headless')
+  UNION SELECT day FROM reverts UNION SELECT day FROM red
+  UNION SELECT day FROM v_output WHERE kind = 'headless')
 SELECT days.day, COALESCE(done.merged_issues, 0) AS merged_issues,
   COALESCE(spend.cost_usd, 0) AS cost_usd,
   CASE WHEN spend.cost_usd > 0
@@ -2104,12 +2115,14 @@ SELECT days.day, COALESCE(done.merged_issues, 0) AS merged_issues,
   COALESCE(o.merged_prs, 0) AS merged_prs, COALESCE(o.changed_lines, 0) AS changed_lines,
   CASE WHEN o.merged_prs > 0 THEN engine_round(COALESCE(spend.cost_usd, 0) / o.merged_prs, 2)
     END AS cost_per_pr,
-  COALESCE(o.features_done, 0) AS features_done, COALESCE(o.start_cost_usd, 0) AS start_cost_usd
+  COALESCE(o.features_done, 0) AS features_done, COALESCE(o.start_cost_usd, 0) AS start_cost_usd,
+  COALESCE(red.red_main, 0) AS red_main
 FROM days
 LEFT JOIN done ON done.day = days.day
 LEFT JOIN spend ON spend.day = days.day
 LEFT JOIN rounds ON rounds.day = days.day
 LEFT JOIN reverts ON reverts.day = days.day
+LEFT JOIN red ON red.day = days.day
 LEFT JOIN v_output o ON o.day = days.day AND o.kind = 'headless'
 WHERE days.day IS NOT NULL
 ORDER BY days.day DESC;

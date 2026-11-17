@@ -25,6 +25,7 @@ const MIGRATIONS = [
   `2026_12_16_0005_engine_transcripts.sql`,
   `2026_12_16_0007_engine_queue.sql`,
   `2026_12_16_0008_tick_decision_kinds.sql`,
+  `2026_12_16_0019_engine_red_main.sql`,
   `2026_12_16_0020_gate_sweep.sql`,
 ]
 const NOW = new Date(`2026-11-12T05:00:00.000Z`)

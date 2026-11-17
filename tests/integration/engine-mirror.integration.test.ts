@@ -33,6 +33,7 @@ import { applyMigrations } from "./migrations.ts"
 const ENGINE_MIGRATIONS = [
   `2026_12_16_0004_engine_tables.sql`,
   `2026_12_16_0005_engine_transcripts.sql`,
+  `2026_12_16_0019_engine_red_main.sql`,
 ]
 
 async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
@@ -381,6 +382,30 @@ Deno.test("every view gives the same rows in SQLite and in Postgres", async () =
     expect(days.map((row) => row.day)).toEqual([`2026-11-12`])
     const [wait] = await sql`SELECT sec FROM v_slow_steps WHERE summary = 'Wait for CI'`
     expect(wait.sec).toBe(61.6)
+    // Red merges per day and repository in merge order, and a day with only a red merge.
+    const red = await sql`SELECT day, repo, red_merges::int AS n, prs FROM v_red_main`
+    expect(red).toEqual([
+      {
+        day: `2026-11-12`,
+        repo: `spy4x/ringmaster-next`,
+        n: 2,
+        prs: `https://github.com/spy4x/ringmaster-next/pull/102,` +
+          `https://github.com/spy4x/ringmaster-next/pull/101`,
+      },
+      {
+        day: `2026-11-03`,
+        repo: `spy4x/seed`,
+        n: 1,
+        prs: `https://github.com/spy4x/seed/pull/105`,
+      },
+    ])
+    const goal = await sql`SELECT day, reverts::int, red_main::int FROM v_goal
+      WHERE reverts > 0 OR red_main > 0 ORDER BY day`
+    expect(goal).toEqual([
+      { day: `2026-11-03`, reverts: 0, red_main: 1 },
+      { day: `2026-11-11`, reverts: 1, red_main: 0 },
+      { day: `2026-11-12`, reverts: 0, red_main: 2 },
+    ])
     db.close()
   })
 })
@@ -403,20 +428,20 @@ Deno.test("the comparison reports a row that differs, from both sides", async ()
 Deno.test("a view whose columns differ is a difference of its own, and the next views are still compared", async () => {
   await withSchema(async (sql) => {
     const db = await mirroredViews(sql)
-    // The live case of spy4x/ringmaster#360: the old v_goal has a column Postgres lacks.
+    // An old view with a column Postgres lacks, as v_goal had `red_main` before spy4x/ringmaster#360.
     const [{ sql: text }] = db.prepare(`SELECT sql FROM sqlite_master WHERE name = 'v_goal'`)
       .all() as { sql: string }[]
     db.exec(`DROP VIEW v_goal`)
     db.exec(text.replace(`CREATE VIEW v_goal AS`, `CREATE VIEW v_goal_old AS`))
-    db.exec(`CREATE VIEW v_goal AS SELECT *, 0 AS red_main FROM v_goal_old`)
+    db.exec(`CREATE VIEW v_goal AS SELECT *, 0 AS spare FROM v_goal_old`)
     const result = await compareViews(db, sql, [`v_goal`, `v_tool_stats`], {
       v_tool_stats: () => true,
     })
     expect(result.error).toBeUndefined()
     expect(result.success).toBe(false)
     const [goal, tools] = result.output
-    expect(goal.columns?.sqlite.at(-1)).toBe(`red_main`)
-    expect(goal.columns?.postgres).not.toContain(`red_main`)
+    expect(goal.columns?.sqlite.at(-1)).toBe(`spare`)
+    expect(goal.columns?.postgres).not.toContain(`spare`)
     expect([goal.onlySqlite, goal.onlyPostgres]).toEqual([[], []])
     expect(tools.view).toBe(`v_tool_stats`)
     expect(tools.columns).toBeUndefined()

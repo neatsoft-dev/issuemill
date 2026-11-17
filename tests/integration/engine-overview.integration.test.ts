@@ -43,6 +43,7 @@ const ENGINE_MIGRATIONS = [
   `2026_12_16_0015_ask_answers.sql`,
   `2026_12_16_0017_project_lead_limits.sql`,
   `2026_12_16_0018_daily_budget.sql`,
+  `2026_12_16_0019_engine_red_main.sql`,
 ]
 
 /**

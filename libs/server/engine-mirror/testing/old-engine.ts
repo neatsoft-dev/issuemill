@@ -354,11 +354,62 @@ export const SAMPLE_ROWS: Record<string, SqliteRow[]> = {
   ],
 }
 
+/** A pull request no session opened, so `v_output` does not count it. */
+function prStats(repo: string, number: number, values: Partial<SqliteRow>): SqliteRow {
+  return {
+    url: `https://github.com/${repo}/pull/${number}`,
+    repo,
+    number,
+    state: `MERGED`,
+    merged_at: null,
+    additions: 1,
+    deletions: 1,
+    checked_at: `2026-11-12T00:00:00.000Z`,
+    title: `fix: a change`,
+    merge_commit: `c0ffee${number}`,
+    main_ci: null,
+    ...values,
+  }
+}
+
 /**
  * Engine rows the views read beyond {@link SAMPLE_ROWS}: two finished queue items, one held by the
- * other, and a step link, so `v_output` and `v_goal` count features, steps and dependencies.
+ * other, and a step link, so `v_output` and `v_goal` count features, steps and dependencies; and
+ * PRs for `v_red_main` and `v_goal`'s `reverts` and `red_main`.
  */
 export const VIEW_ROWS: Record<string, SqliteRow[]> = {
+  pr_stats: [
+    // Two red merges on one day (2026-11-12 in UTC+7) and repository, inserted in URL order and
+    // merged in the other, so `prs` must follow the merge order.
+    prStats(`spy4x/ringmaster-next`, 101, {
+      merged_at: `2026-11-11T22:00:00.000Z`,
+      main_ci: `failure`,
+    }),
+    prStats(`spy4x/ringmaster-next`, 102, {
+      merged_at: `2026-11-11T21:45:00.000Z`,
+      main_ci: `error`,
+    }),
+    prStats(`spy4x/ringmaster-next`, 103, {
+      merged_at: `2026-11-11T22:10:00.000Z`,
+      main_ci: `success`,
+    }),
+    prStats(`spy4x/ringmaster-next`, 104, { merged_at: `2026-11-11T22:20:00.000Z` }),
+    // The only row of 2026-11-03: `v_goal` has that day for its red merge alone.
+    prStats(`spy4x/seed`, 105, { merged_at: `2026-11-03T03:00:00.000Z`, main_ci: `failure` }),
+    // A merged revert whose title starts in upper case: SQLite's LIKE ignores case.
+    prStats(`spy4x/seed`, 106, {
+      merged_at: `2026-11-11T10:00:00.000Z`,
+      title: `Revert "feat: a change"`,
+    }),
+    // Not merged, though it has a merge time: the state decides, so it is no revert and no red
+    // merge.
+    prStats(`spy4x/seed`, 107, {
+      state: `CLOSED`,
+      merged_at: `2026-11-11T11:00:00.000Z`,
+      title: `revert: a change`,
+      main_ci: `failure`,
+    }),
+  ],
   queue: [
     {
       ...SAMPLE_ROWS.queue[0],
