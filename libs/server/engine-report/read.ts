@@ -209,6 +209,7 @@ export async function readDigest(
         issue: row.issue,
         title: row.title,
         prs: answerOf(row.result)?.prs ?? [],
+        summary: answerOf(row.result)?.summary ?? null,
         stepOf: row.step_of,
         steps: row.steps,
         dependents: row.dependents,

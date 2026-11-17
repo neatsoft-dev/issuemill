@@ -11,6 +11,9 @@ export const FAILED = [`failed`, `timeout`, `budget`, `turns`]
 /** The longest run text one line quotes. */
 export const QUOTE_MAX = 300
 
+/** The longest note under a done issue: its run's first sentence. */
+export const NOTE_MAX = 160
+
 /** What the report reads of a run's structured answer; a missing field is `null`. */
 export interface RunAnswer {
   summary: string | null
@@ -40,6 +43,8 @@ export interface DoneItem {
   title: string
   /** The PRs its last run reported. */
   prs: string[]
+  /** The summary its last run wrote, or `null`. */
+  summary: string | null
   /** The split issue this one is a later step of (its `step_of` link), or `null`. */
   stepOf: string | null
   /** The later steps whose `step_of` link names this issue, the split's first step. */
@@ -156,22 +161,45 @@ function lessonCost(kind: LessonKind): string {
   ].filter(Boolean).join(`, `)
 }
 
-/** The achievements: done issues with their relation and PRs, then the runs' good news. */
+/** Done items grouped by repository, the repository with the most first, each in done order. */
+function byRepo(done: DoneItem[]): [string, DoneItem[]][] {
+  const groups = new Map<string, DoneItem[]>()
+  for (const item of done) {
+    const repo = item.issue.split(`#`)[0]
+    groups.set(repo, [...(groups.get(repo) ?? []), item])
+  }
+  return [...groups].sort((a, b) => b[1].length - a[1].length)
+}
+
+/**
+ * A run's summary as a short note under its done item: one line without links, its first sentence,
+ * cut to {@link NOTE_MAX} characters. It stays indented, so it can never start a report line.
+ */
+export function firstSentence(text: string | null): string {
+  const line = (text ?? ``).replace(/https?:\/\/\S+/g, ``).replace(/\bspy4x\//g, ``)
+    .replace(/\s+/g, ` `).trim()
+  const first = line.split(/(?<=[.!?])\s/)[0]
+  return first.length > NOTE_MAX ? `${first.slice(0, NOTE_MAX - 1)}…` : first
+}
+
+/**
+ * The achievements: done issues under a header per repository, each with its run's first
+ * sentence, then the runs' good news.
+ */
 function achievements(d: Digest): string[] {
   const out = [`Achievements`]
-  for (const item of d.done) {
-    const tag = item.stepOf
-      ? ` (step of ${item.stepOf})`
-      : item.steps.length > 0
-      ? ` (split into ${item.steps.join(`, `)})`
-      : item.dependents.length > 0
-      ? ` (dependency of ${item.dependents.join(`, `)})`
-      : ``
-    out.push(`- ${item.issue} ${item.title}${tag}`, ...item.prs.map((pr) => `  ${pr}`))
+  for (const [repo, items] of byRepo(d.done)) {
+    out.push(``, `${repo.replace(/^spy4x\//, ``)}:`)
+    for (const item of items) {
+      out.push(`#${item.issue.split(`#`)[1]} ${item.title}`)
+      const note = firstSentence(item.summary)
+      if (note) out.push(`  ${note}`)
+    }
   }
   const good = d.runs.flatMap((run) =>
     run.answer?.goodNews ? [`- ${quoted(run.id, run.answer.goodNews)}`] : []
   )
+  if (good.length > 0 && d.done.length > 0) out.push(``)
   out.push(...good)
   if (d.done.length === 0 && good.length === 0) out.push(`- none`)
   return out
@@ -248,7 +276,7 @@ function bottlenecks(d: Digest): string[] {
   const out = [``, `Bottlenecks`]
   const last = d.loadHolds.at(-1)
   if (last) {
-    const at = `the last at load ${last.load} over ${last.cpus} CPUs`
+    const at = `the last at load ${last.load} on ${last.cpus} CPUs`
     out.push(`- load hold: ${d.loadHolds.length} tick(s) started no lead, ${at}`)
   }
   for (const lesson of d.lessons) {
@@ -276,7 +304,8 @@ function runs(d: Digest): string[] {
       if (text) out.push(`  ${label}${quoted(run.id, text)}`)
     }
     said(``, run.answer?.summary)
-    for (const pr of run.answer?.prs ?? []) out.push(`  PR: ${pr}`)
+    const prs = run.answer?.prs ?? []
+    if (prs.length > 0) out.push(`  ${prs.length > 1 ? `PRs` : `PR`} ${prs.map(prRef).join(`, `)}`)
     for (const note of d.notes.get(run.id) ?? []) said(`Note: `, note)
     said(`Needs you: `, run.answer?.needsOwner)
     said(`Injection reported: `, run.answer?.injection)
@@ -293,7 +322,7 @@ function runs(d: Digest): string[] {
  */
 export function digestText(d: Digest): string {
   return [
-    `Since ${d.since.toISOString()}:`,
+    `Since ${d.since.toISOString().slice(0, 16).replace(`T`, ` `)} UTC`,
     ``,
     ...achievements(d),
     ``,

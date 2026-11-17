@@ -30,10 +30,12 @@ exits with 1. A push never fails the command: its outcome is the output's last l
 
 ## What the report says
 
-In this order, each section only when it has something:
+It starts with the window's start, as `Since 2026-11-16 02:00 UTC`. Then, in this order, each
+section only when it has something:
 
-1. **Achievements**: the queue issues done in the window, each with its split, step or dependency
-   tag and its run's PRs, then the runs' good news. `- none` when there is neither.
+1. **Achievements**: the queue issues done in the window, under one `<repo>:` header per
+   repository (the one with the most first), each as `#<n> <title>` with the first sentence of its
+   last run's summary under it, then the runs' good news. `- none` when there is neither.
 2. **Spend**: today's spend against the daily budget (the one
    [set here](engine-budget.md), else the mirrored one), the window's, the merged issues per $100,
    and how many done issues were features, split steps and dependencies.
@@ -45,7 +47,8 @@ In this order, each section only when it has something:
    steps.
 7. Whether the loop is paused, and why.
 8. **Runs**: each run that started or ended in the window, or still runs, with its cost, summary,
-   PRs, notes, what it needs from the owner, a reported injection, and what a running one does now.
+   PRs (as `PR owner/repo#n`), notes, what it needs from the owner, a reported injection, and what
+   a running one does now.
 
 Text a run wrote is quoted with its id, on one line, at most 300 characters, so it cannot pass for
 the report's own line.

@@ -41,7 +41,7 @@ Deno.test(`the report of the last 24 hours is printed by default`, async () => {
   expect(w.reads).toEqual([{ since: new Date(NOW.getTime() - 86_400_000), now: NOW }])
   expect(outcome).toEqual({
     code: 0,
-    text: QUIET_TEXT.replace(`2026-11-11T21:00:00.000Z`, `2026-11-11T03:00:00.000Z`),
+    text: QUIET_TEXT.replace(`2026-11-11 21:00`, `2026-11-11 03:00`),
   })
 })
 

@@ -254,12 +254,10 @@ Deno.test(`the report section reads the old daily report from SQLite and compare
       [at(`02:00`), new Date(`2026-11-11T02:00:00.000Z`), [`spy4x/financy#8`]],
     ])
     const section = reportSection(inputs)
-    expect([section.clean, section.explained, section.unexplained]).toEqual([false, 4, 2])
+    expect([section.clean, section.explained, section.unexplained]).toEqual([true, 4, 0])
     expect(section.digests[0].lines.map((line) => [line.only, line.text, line.explained]))
       .toEqual([
-        [`new`, `Since 2026-11-11T02:00:00.000Z:`, false],
         [`new`, `Spend: $0.00 today of $200, $1.00 in the window, at API prices.`, true],
-        [`old`, `Since 2026-11-11 02:00 UTC`, false],
         [`old`, `Spend: $0.50 today of $200, $1.00 in the window, at API prices.`, true],
         [`old`, `- spy4x/financy#8: "Needs a decision"`, true],
         [`old`, `- spy4x/seed#1 "slow CI"`, true],
