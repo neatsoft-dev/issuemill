@@ -9,7 +9,6 @@
  */
 import type postgres from "postgres"
 import { type } from "arktype"
-import { readAnswers, rowKey } from "@server/engine-overview/waiting.ts"
 import { ENGINE_TIME_ZONE } from "./compare.ts"
 
 /** The name for work in `~/sync/code` itself, outside any repository. */
@@ -44,9 +43,6 @@ const DecisionType = type({
   context: `string`,
   options: DecisionOptionType.array().atLeastLength(1),
 })
-
-/** One choice of a decision. */
-export type DecisionOption = typeof DecisionOptionType.infer
 
 /** A run's decision; `null` for anything malformed, since a run's answer is untrusted. */
 export function parseDecision(value: unknown): typeof DecisionType.infer | null {
@@ -206,196 +202,6 @@ export async function getRun(sql: postgres.Sql, id: string): Promise<RunDetail |
   }
 }
 
-/** One open queue item. */
-export interface QueueItem {
-  issue: string
-  title: string
-  status: string
-  reason: string | null
-  attempts: number
-  prs: string[]
-  waitsOn: string[]
-}
-
-/** The queue as the old dashboard's card: counts by status, and the open items in its order. */
-export interface Queue {
-  counts: Record<string, number>
-  open: QueueItem[]
-}
-
-/**
- * The queue of every project or of `project` (the repository of each item's issue): counts of
- * every status, and the blocked, waiting, claimed and queued items, blocked first, then by rank.
- */
-export async function readQueue(sql: postgres.Sql, project: string | null): Promise<Queue> {
-  const mine = (issue: string) => project === null || projectOf(issue, ``) === project
-  const counts: Record<string, number> = {}
-  for (
-    const row of await sql<{ issue: string; status: string }[]>`
-    SELECT issue, status FROM engine_queue
-  `
-  ) {
-    if (mine(row.issue)) counts[row.status] = (counts[row.status] ?? 0) + 1
-  }
-  const open = await sql<(Omit<QueueItem, `prs` | `waitsOn`> & {
-    waitsOn: string | null
-    result: string | null
-  })[]>`
-    SELECT q.issue, q.title, q.status, q.reason, q.attempts, q.waits_on::text AS waits_on,
-      r.result::text AS result
-    FROM engine_queue q LEFT JOIN engine_runs r ON r.id = q.run_id
-    WHERE q.status IN ('blocked', 'waiting', 'claimed', 'queued')
-    ORDER BY CASE q.status WHEN 'blocked' THEN 0 WHEN 'waiting' THEN 1 WHEN 'claimed' THEN 2
-      ELSE 3 END, q.rank, q.issue
-  `
-  return {
-    counts,
-    open: open.filter((row) => mine(row.issue)).map(({ result, waitsOn, ...row }) => ({
-      ...row,
-      prs: parseResult(fromJson(result))?.prs ?? [],
-      waitsOn: texts(fromJson(waitsOn)),
-    })),
-  }
-}
-
-/** One thing only the owner can move: an open ask, or a blocked queue item without one. */
-export interface WaitingRow {
-  project: string
-  /** An ask's kind, or `blocked` for a queue item. */
-  kind: string
-  title: string
-  url: string | null
-  issue: string | null
-  runId: string | null
-  reason: string
-  since: string
-  /** The ask's id and a decision's choices and context; `null` for a queue item. */
-  ask: { id: string; options: DecisionOption[]; context: string } | null
-}
-
-/** What waits on the owner, and how fresh the GitHub part is. */
-export interface Waiting {
-  rows: WaitingRow[]
-  /** The newest GitHub check of the projects shown; `null` when none was made. */
-  checkedAt: string | null
-  failures: { repo: string; at: string; error: string }[]
-}
-
-/** The reason of a blocked queue item that has none. */
-export const BLOCKED_REASON = `Failed twice and needs a look.`
-
-/**
- * What waits on the owner, of every project or of `project`, oldest first, as the old dashboard's
- * "Waiting on you" card: every open ask, and the blocked queue items no open decision or action
- * of their run covers. An ask is open when it is not closed and is not a run's decision whose
- * queue item moved on. A decision whose options are not valid is left out, and so is a row with
- * a live answer in this instance's `ask_answers`, matched as Now matches it.
- */
-export async function readWaiting(sql: postgres.Sql, project: string | null): Promise<Waiting> {
-  const mine = (name: string) => project === null || name === project
-  const checks = (await sql<{ repo: string; checkedAt: Date; error: string | null }[]>`
-    SELECT repo, checked_at, error FROM engine_waiting_checks
-  `).filter((row) => mine(row.repo.split(`/`)[1] ?? ``))
-  const asks = await sql<{
-    id: string
-    project: string
-    issue: string | null
-    runId: string | null
-    kind: string
-    question: string
-    options: string
-    context: string
-    url: string | null
-    createdAt: Date
-  }[]>`
-    SELECT id, project, issue, run_id, kind, question, options::text AS options, context, url,
-      created_at
-    FROM engine_asks a
-    WHERE a.closed_at IS NULL AND NOT (a.kind = 'decision' AND a.source = a.run_id::text
-      AND NOT EXISTS (SELECT 1 FROM engine_queue q WHERE q.issue = a.issue
-        AND q.run_id = a.run_id AND q.status = 'blocked'))
-    ORDER BY created_at, id
-  `
-  const rows: WaitingRow[] = []
-  const asked = new Set<string>()
-  for (const row of asks) {
-    if (!mine(row.project)) continue
-    const kind = row.kind
-    let options: DecisionOption[] = []
-    let context = row.context
-    if (kind === `decision` || kind === `question`) {
-      const decision = parseDecision({
-        question: row.question,
-        options: fromJson(row.options),
-        context,
-      })
-      // A decision needs its options; a GitHub question without valid ones asks for text.
-      if (decision) options = decision.options
-      else if (kind === `decision`) continue
-    }
-    if (row.runId && (kind === `decision` || kind === `action`)) asked.add(row.runId)
-    const reason = kind === `decision` ? `` : context
-    if (kind !== `decision`) context = ``
-    rows.push({
-      project: row.project,
-      kind,
-      title: row.question,
-      url: row.url,
-      issue: row.issue,
-      runId: row.runId,
-      reason,
-      since: row.createdAt.toISOString(),
-      ask: { id: row.id, options, context },
-    })
-  }
-  for (
-    const row of await sql<{
-      issue: string
-      title: string
-      reason: string | null
-      runId: string | null
-      updatedAt: Date
-    }[]>`
-    SELECT issue, title, reason, run_id, updated_at FROM engine_queue WHERE status = 'blocked'
-  `
-  ) {
-    const name = projectOf(row.issue, ``)
-    if (!mine(name) || (row.runId !== null && asked.has(row.runId))) continue
-    rows.push({
-      project: name,
-      kind: `blocked`,
-      title: row.title,
-      url: null,
-      issue: row.issue,
-      runId: row.runId,
-      reason: row.reason ?? BLOCKED_REASON,
-      since: row.updatedAt.toISOString(),
-      ask: null,
-    })
-  }
-  // A row the owner answered on Now waits no longer; Undo lists it again.
-  const keyOf = (row: WaitingRow) =>
-    row.ask ? rowKey(row.ask.id, null, null) : rowKey(null, row.issue, new Date(row.since))
-  const answers = await readAnswers(
-    sql,
-    rows.flatMap((row) => row.ask ? [row.ask] : []),
-    rows.flatMap((row) =>
-      row.ask === null && row.issue ? [{ issue: row.issue, updatedAt: new Date(row.since) }] : []
-    ),
-  )
-  const answered = new Set(answers.map((a) => rowKey(a.askId, a.issue, a.blockedSince)))
-  const open = rows.filter((row) => !answered.has(keyOf(row)))
-  open.sort((a, b) => Date.parse(a.since) - Date.parse(b.since))
-  const times = checks.map((row) => row.checkedAt.toISOString()).sort()
-  return {
-    rows: open,
-    checkedAt: times.at(-1) ?? null,
-    failures: checks.flatMap((row) =>
-      row.error ? [{ repo: row.repo, at: row.checkedAt.toISOString(), error: row.error }] : []
-    ),
-  }
-}
-
 /** The local day, `YYYY-MM-DD` in {@link ENGINE_TIME_ZONE}, of `now`, as `engine_local_day`. */
 export async function localDayOf(sql: postgres.Sql, now: Date): Promise<string> {
   const [{ day }] = await sql<{ day: string }[]>`SELECT engine_local_day(${now}) AS day`
@@ -409,7 +215,7 @@ export interface SpendRow {
 }
 
 /** What the runs that started from local day `since` to `until`, both included, cost. */
-export interface Spend {
+export interface RunSpend {
   since: string
   until: string
   totalMicros: number
@@ -423,7 +229,11 @@ export interface Spend {
  * local midnight to local midnight in {@link ENGINE_TIME_ZONE}, as the old dashboard's
  * `readTodayUsd` and `engine_local_day` count it; a run without a cost counts as 0.
  */
-export async function readSpend(sql: postgres.Sql, since: string, until: string): Promise<Spend> {
+export async function readRunSpend(
+  sql: postgres.Sql,
+  since: string,
+  until: string,
+): Promise<RunSpend> {
   const rows = await sql<{ day: string; project: string | null; runs: number; micros: string }[]>`
     SELECT engine_local_day(started_at) AS day, project, count(*)::int AS runs,
       COALESCE(sum(cost_micros), 0)::text AS micros

@@ -7,6 +7,7 @@ import { mintApiToken } from "@server/api-tokens/api-tokens.ts"
 import { liveUserRole } from "@server/auth/admin-users.ts"
 import { engineReader } from "@server/engine-mirror/tools.ts"
 import { answerRow, undoAnswer } from "@server/engine-overview/answers.ts"
+import { QUEUE_SHOWN, readQueue } from "@server/engine-overview/queue.ts"
 import { AppDbBase } from "../../apps/api/services/db-base.ts"
 import { createApiTokens } from "../../apps/api/services/api-tokens.ts"
 import { createMcpRoute } from "../../apps/api/routes/mcp.ts"
@@ -562,5 +563,26 @@ Deno.test("queue answers counts by status and the open items, blocked first by r
     expect(queue.open[0].waitsOn).toEqual(["spy4x/seed#1"])
     expect(queue.open[1].prs).toEqual(["https://github.com/spy4x/financy/pull/9"])
     expect((await tool(secret, "queue", { project: "seed" })).counts).toEqual({ blocked: 1 })
+  })
+})
+
+Deno.test("queue lists every open item, while the Now page stops at its cap", async () => {
+  await withSchema(async (sql) => {
+    const items = Array.from({ length: QUEUE_SHOWN + 1 }, (_, i) => ({
+      issue: `spy4x/seed#${i + 1}`,
+      title: `Item ${i + 1}`,
+      source: "plan",
+      rank: i,
+      status: "queued",
+      attempts: 0,
+      planned_at: "2026-11-01T00:00:00Z",
+      updated_at: "2026-11-01T00:00:00Z",
+    }))
+    await sql`INSERT INTO engine_queue ${sql(items)}`
+    const { tool } = buildApp(sql)
+    const { secret } = await personWithToken(sql, UserRole.OPERATOR)
+    expect((await tool(secret, "queue")).open).toHaveLength(QUEUE_SHOWN + 1)
+    expect((await tool(secret, "queue", { project: "seed" })).open).toHaveLength(QUEUE_SHOWN + 1)
+    expect((await readQueue(sql)).open).toHaveLength(QUEUE_SHOWN)
   })
 })

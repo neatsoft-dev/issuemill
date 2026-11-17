@@ -7,12 +7,14 @@ export const QUEUE_SHOWN = 200
 
 /**
  * The queue, of `project` when given: how many items have each status, and the blocked, waiting,
- * claimed and queued items, in that order and then by rank, at most {@link QUEUE_SHOWN}. An item's
- * project is its issue's repository; its PRs are the strings of its last run's `result.prs`.
+ * claimed and queued items, in that order and then by rank, at most `shown` ({@link QUEUE_SHOWN}
+ * for the queue card; `null` lists every one, as the MCP `queue` tool does). An item's project is
+ * its issue's repository; its PRs are the strings of its last run's `result.prs`.
  */
 export async function readQueue(
   sql: postgres.Sql,
   project: string | null = null,
+  shown: number | null = QUEUE_SHOWN,
 ): Promise<EngineQueue> {
   const mine = (issue: string) => project === null || projectOf(issue, ``) === project
   const counts = (await sql<{ issue: string; status: string }[]>`
@@ -38,10 +40,10 @@ export async function readQueue(
     WHERE q.status IN ('blocked', 'waiting', 'claimed', 'queued')
     ORDER BY CASE q.status WHEN 'blocked' THEN 0 WHEN 'waiting' THEN 1 WHEN 'claimed' THEN 2
       ELSE 3 END, q.rank, q.issue
-    LIMIT ${project === null ? QUEUE_SHOWN : null}`
+    LIMIT ${project === null ? shown : null}`
   return {
     counts: Object.fromEntries(counts),
-    open: open.filter((row) => mine(row.issue)).slice(0, QUEUE_SHOWN).map((row) => ({
+    open: open.filter((row) => mine(row.issue)).slice(0, shown ?? undefined).map((row) => ({
       issue: row.issue,
       title: row.title,
       status: row.status,

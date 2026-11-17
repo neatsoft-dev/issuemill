@@ -94,6 +94,12 @@ it worked in under `~/sync/code` (a worktree counts as its repository), `workspa
 `~/sync/code` itself, and `other` outside it. `list_runs` filters and `spend` groups by that
 project; `queue` filters by the repository name of each item's issue.
 
+`queue` and `needs_me` read through Now's queries ([engine-overview.md](engine-overview.md)), so
+they answer by the same rules as the Now page. `queue` lists every open item, without the page's
+cap of 200, and an item's PRs and the issues it waits on keep at most 50 entries each, as on Now.
+In `needs_me`, only a decision carries options; any other ask, a GitHub question included, has
+none and asks for text, as on Now.
+
 ## Who gets in
 
 Every request needs `Authorization: Bearer <token>`; a session cookie is ignored.

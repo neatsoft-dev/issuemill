@@ -7,42 +7,94 @@
  */
 import type postgres from "postgres"
 import { type } from "arktype"
+import type { DecisionChoice, EngineQueue, EngineWaiting, WaitingFailure } from "@domain/engine"
+import { readQueue } from "@server/engine-overview/queue.ts"
+import { readWaiting } from "@server/engine-overview/waiting.ts"
 import {
   getRun,
   listRuns,
   localDayOf,
-  type Queue,
-  readQueue,
-  readSpend,
-  readWaiting,
+  readRunSpend,
   type RunDetail,
   type RunFilter,
   type RunRow,
-  type Spend,
-  type Waiting,
+  type RunSpend,
 } from "./read.ts"
 import { ENGINE_TIME_ZONE } from "./compare.ts"
+
+/** One row of `needs_me`: an open ask, or a blocked queue item without one. */
+export interface NeedsMeRow {
+  project: string
+  /** An ask's kind, or `blocked` for a queue item. */
+  kind: string
+  title: string
+  url: string | null
+  issue: string | null
+  runId: string | null
+  reason: string
+  since: string
+  /** The ask's id and a decision's choices and context; `null` for a queue item. */
+  ask: { id: string; options: DecisionChoice[]; context: string } | null
+}
+
+/** What `needs_me` answers: the rows not answered on Now, and how fresh the GitHub part is. */
+export interface NeedsMe {
+  rows: NeedsMeRow[]
+  /** The newest GitHub check of the projects shown; `null` when none was made. */
+  checkedAt: string | null
+  failures: WaitingFailure[]
+}
+
+/**
+ * Now's "Needs you" rows (`readWaiting`) as `needs_me` answers them: a row with a live answer is
+ * left out, since it waits no longer (Undo lists it again), and an ask's id, options and context
+ * move under `ask`.
+ */
+export function needsMe(waiting: EngineWaiting): NeedsMe {
+  return {
+    rows: waiting.rows.flatMap((row) =>
+      row.answer !== null ? [] : [{
+        project: row.project,
+        kind: row.kind,
+        title: row.title,
+        url: row.url,
+        issue: row.issue,
+        runId: row.runId,
+        reason: row.reason,
+        since: row.since,
+        ask: row.askId === null
+          ? null
+          : { id: row.askId, options: row.options, context: row.context },
+      }]
+    ),
+    checkedAt: waiting.checkedAt,
+    failures: waiting.failures,
+  }
+}
 
 /** What the tools read; {@link engineReader} over Postgres, a fake in tests. */
 export interface EngineReader {
   listRuns(filter: RunFilter): Promise<RunRow[]>
   getRun(id: string): Promise<RunDetail | null>
-  queue(project: string | null): Promise<Queue>
-  waiting(project: string | null): Promise<Waiting>
+  queue(project: string | null): Promise<EngineQueue>
+  waiting(project: string | null): Promise<NeedsMe>
   /** Today's local day, `YYYY-MM-DD`, as `engine_local_day` names it. */
   today(): Promise<string>
-  spend(since: string, until: string): Promise<Spend>
+  spend(since: string, until: string): Promise<RunSpend>
 }
 
-/** The reader over the API's `sql` (camelCase columns), with `now` for today. */
+/**
+ * The reader over the API's `sql` (camelCase columns), with `now` for today. The queue and the
+ * waiting rows are Now's reads, so the tools and Now answer by one rule; the queue is uncapped.
+ */
 export function engineReader(sql: postgres.Sql, now: () => Date = () => new Date()): EngineReader {
   return {
     listRuns: (filter) => listRuns(sql, filter),
     getRun: (id) => getRun(sql, id),
-    queue: (project) => readQueue(sql, project),
-    waiting: (project) => readWaiting(sql, project),
+    queue: (project) => readQueue(sql, project, null),
+    waiting: async (project) => needsMe(await readWaiting(sql, project)),
     today: () => localDayOf(sql, now()),
-    spend: (since, until) => readSpend(sql, since, until),
+    spend: (since, until) => readRunSpend(sql, since, until),
   }
 }
 
