@@ -1,0 +1,147 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import { findGatePassed, gatePassedHead } from "./gate-sweep.ts"
+import { ghCli } from "./github.ts"
+import { type FakeGh, fakeGh } from "./testing/fake-gh.ts"
+import { TEXT_MAX } from "./refs.ts"
+
+const HEAD = `a`.repeat(40)
+const OLD = `b`.repeat(40)
+const PR = `spy4x/rostok#5`
+const AGENT = `<!-- agent -->`
+
+const owner = (body: string) => ({ author: { login: `spy4x` }, body })
+const passed = (head = HEAD) => owner(`${AGENT}\nGate passed.\n<!-- gate-passed ${head} -->`)
+
+/** The gate view of `pr` in `spy4x/rostok`: by the owner, its head {@link HEAD}, gate passed. */
+function view(over: Record<string, unknown> = {}) {
+  return {
+    title: `feat: thing`,
+    url: `https://github.com/spy4x/rostok/pull/5`,
+    author: { login: `spy4x` },
+    headRefOid: HEAD,
+    comments: [passed()],
+    closingIssuesReferences: [],
+    ...over,
+  }
+}
+
+const closes = (owner: string, name: string, number: number) => ({
+  number,
+  repository: { name, owner: { login: owner } },
+})
+
+/** A fake `gh` whose search lists `refs` and whose gate views are `views` by ref. */
+function github(views: Record<string, unknown>, refs = Object.keys(views)): FakeGh {
+  const fake = fakeGh()
+  fake.search = refs.map((ref) => {
+    const [repo, n] = ref.split(`#`)
+    return { number: Number(n), repository: { nameWithOwner: repo }, url: `x` }
+  })
+  for (const [ref, each] of Object.entries(views)) fake.gateViews.set(ref, each)
+  return fake
+}
+
+const find = (fake: FakeGh) => findGatePassed(ghCli(fake.exec))
+
+Deno.test(`gatePassedHead takes the newest marker in the owner's agent comments`, () => {
+  expect(gatePassedHead([passed(OLD), passed(HEAD)])).toBe(HEAD)
+  expect(gatePassedHead([passed(HEAD), passed(OLD)])).toBe(OLD)
+  expect(gatePassedHead([])).toBeNull()
+})
+
+Deno.test(`gatePassedHead reads only the first TEXT_MAX characters of a comment`, () => {
+  const late = owner(`${AGENT}${` `.repeat(TEXT_MAX)}<!-- gate-passed ${HEAD} -->`)
+  expect(gatePassedHead([late])).toBeNull()
+})
+
+Deno.test(`a PR by the owner whose gate passed on its head is found under its own ref`, async () => {
+  const result = await find(github({ [PR]: view() }))
+  expect(result).toEqual({
+    found: [{ pr: PR, head: HEAD, item: PR, title: `feat: thing` }],
+    lines: [],
+  })
+})
+
+Deno.test(`a newer agent comment saying the gate failed leaves the PR`, async () => {
+  const failed = owner(`${AGENT}\nThe reviewer gate failed: two findings.`)
+  const result = await find(github({ [PR]: view({ comments: [passed(), failed] }) }))
+  expect(result).toEqual({ found: [], lines: [] })
+})
+
+Deno.test(`a marker another account or a deleted account wrote leaves the PR`, async () => {
+  const stranger = { ...passed(), author: { login: `stranger` } }
+  for (const comments of [[stranger], [{ author: null, body: passed().body }]]) {
+    expect(await find(github({ [PR]: view({ comments }) }))).toEqual({ found: [], lines: [] })
+  }
+})
+
+Deno.test(`a marker in an owner comment without the agent lead leaves the PR`, async () => {
+  const unmarked = owner(`Gate passed.\n<!-- gate-passed ${HEAD} -->`)
+  const result = await find(github({ [PR]: view({ comments: [unmarked] }) }))
+  expect(result).toEqual({ found: [], lines: [] })
+})
+
+Deno.test(`a marker naming an older commit than the head leaves the PR`, async () => {
+  const result = await find(github({ [PR]: view({ comments: [passed(OLD)] }) }))
+  expect(result).toEqual({ found: [], lines: [] })
+})
+
+Deno.test(`a PR another account opened is left`, async () => {
+  const result = await find(github({ [PR]: view({ author: { login: `stranger` } }) }))
+  expect(result).toEqual({ found: [], lines: [] })
+})
+
+Deno.test(`a PR outside the owner's repositories is never read`, async () => {
+  const fake = github({ [PR]: view(), [`evil/rostok#5`]: view() })
+  expect((await find(fake)).found.map((found) => found.pr)).toEqual([PR])
+  // The PR outside the owner's repositories is never read.
+  expect(fake.calls.filter((argv) => argv[2] === `view`).map((argv) => argv[5])).toEqual([
+    `spy4x/rostok`,
+  ])
+})
+
+/** The item of {@link PR} closing `closing`. */
+async function itemClosing(closing: unknown[]) {
+  const result = await find(github({ [PR]: view({ closingIssuesReferences: closing }) }))
+  return result.found.map((found) => found.item)
+}
+
+Deno.test(`the item is the PR's one closing issue; two make the PR its own item`, async () => {
+  expect(await itemClosing([closes(`spy4x`, `rostok`, 3)])).toEqual([`spy4x/rostok#3`])
+  expect(await itemClosing([closes(`spy4x`, `rostok`, 3), closes(`spy4x`, `rostok`, 4)]))
+    .toEqual([PR])
+})
+
+Deno.test(`a closing issue in another repository is never the item`, async () => {
+  const cases: [unknown[], string][] = [
+    [[closes(`spy4x`, `seed`, 3)], PR],
+    [[closes(`spy4x`, `rostok`, 3), closes(`spy4x`, `seed`, 4)], `spy4x/rostok#3`],
+  ]
+  for (const [closing, item] of cases) expect(await itemClosing(closing)).toEqual([item])
+})
+
+Deno.test(`one PR that cannot be read is a line, and the other PRs are still decided`, async () => {
+  const fake = github({ [`spy4x/seed#9`]: view() }, [`spy4x/rostok#4`, `spy4x/seed#9`])
+  const result = await find(fake)
+  expect(result.found.map((found) => found.pr)).toEqual([`spy4x/seed#9`])
+  expect(result.lines).toEqual([
+    `gate-sweep could not read spy4x/rostok#4: gh pr view failed: Could not resolve to a PR`,
+  ])
+})
+
+Deno.test(`a PR view of the wrong shape is a line, never a found PR`, async () => {
+  const result = await find(github({ [PR]: view({ headRefOid: 5 }) }))
+  expect(result.found).toEqual([])
+  expect(result.lines[0]).toMatch(/^gate-sweep could not read spy4x\/rostok#5: .*unexpected shape/)
+})
+
+Deno.test(`a failed search is a line and reads no PR`, async () => {
+  const fake = github({ [PR]: view() })
+  fake.search = null
+  expect(await find(fake)).toEqual({
+    found: [],
+    lines: [`gate-sweep could not list the open PRs: gh search prs failed: HTTP 502`],
+  })
+  expect(fake.calls.length).toBe(1)
+})

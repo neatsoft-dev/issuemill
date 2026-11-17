@@ -5,7 +5,13 @@
  * @module
  */
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
-import { type Exec, type Issue, WAITING_ISSUE_FIELDS, WAITING_PR_FIELDS } from "../github.ts"
+import {
+  type Exec,
+  GATE_PR_FIELDS,
+  type Issue,
+  WAITING_ISSUE_FIELDS,
+  WAITING_PR_FIELDS,
+} from "../github.ts"
 
 /** An issue as `gh issue view` answers it, with the URL `gh` adds. */
 export type View = Issue & {
@@ -51,6 +57,10 @@ export interface FakeGh {
   waitingIssues: Map<string, unknown[]>
   /** Open pull requests by repository for the "Waiting on you" read; none when missing. */
   waitingPulls: Map<string, unknown[]>
+  /** What `gh search prs` lists for the gate sweep; `null` makes the search fail. */
+  search: unknown[] | null
+  /** `gh pr view` answers for the gate sweep by `owner/repo#n`; a missing one fails. */
+  gateViews: Map<string, unknown>
   /** Refs and repositories whose every command fails. */
   failing: Set<string>
   /** Raw output by the first four arguments after `gh`, such as `issue list -R x/y`. */
@@ -80,6 +90,8 @@ export function fakeGh(): FakeGh {
     labeled: new Map(),
     waitingIssues: new Map(),
     waitingPulls: new Map(),
+    search: [],
+    gateViews: new Map(),
     failing: new Set(),
     raw: new Map(),
     view: (issue, repo = `spy4x/seed`) => ({
@@ -110,6 +122,14 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
   if (args[0] === `pr` && args[1] === `list` && args.includes(WAITING_PR_FIELDS)) {
     const repo = args[3]
     return fake.failing.has(repo) ? failed(`HTTP 502`) : json(fake.waitingPulls.get(repo) ?? [])
+  }
+  if (args[0] === `search` && args[1] === `prs`) {
+    return fake.search ? json(fake.search) : failed(`HTTP 502`)
+  }
+  if (args[0] === `pr` && args[1] === `view` && args.includes(GATE_PR_FIELDS)) {
+    const ref = `${args[4]}#${args[2]}`
+    const view = fake.gateViews.get(ref)
+    return view && !fake.failing.has(ref) ? json(view) : failed(`Could not resolve to a PR`)
   }
   if (args[0] === `issue` && args[1] === `list`) {
     const repo = args[3]

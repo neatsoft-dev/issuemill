@@ -1,0 +1,172 @@
+/**
+ * The gate sweep, ported from the old engine's `adoptGatePassed` (`src/merge-ready.ts`,
+ * docs/engine-queue.md): every open PR the owner opened in any of the owner's repositories whose
+ * reviewer gate passed on its head commit is handed to "merge on green", even when no run of the
+ * old engine holds its item. The old engine merges in code; this one records what it would do, as
+ * decision rows.
+ *
+ * Two halves. {@link sweepGates} reads GitHub, outside the tick's transaction, at most every
+ * {@link SWEEP_EVERY_MS} and never while paused. {@link adoptGates} runs inside the transaction and
+ * decides each PR found. Every comment body is untrusted: each is cut to {@link TEXT_MAX} and both
+ * patterns run in time linear in its length. Nothing here writes to GitHub.
+ *
+ * @module
+ */
+import type postgres from "postgres"
+import { OWNER, saysGateFailed } from "@server/engine-waiting/classify.ts"
+import type { GateView, GitHub } from "./github.ts"
+import { readPaused, type RunningRun } from "./mirror.ts"
+import { type Decision, DecisionKind } from "./queue.ts"
+import { ISSUE_REF, projectOf, TEXT_MAX } from "./refs.ts"
+
+/** How often the gate sweep reads GitHub, at most: 10 minutes. */
+export const SWEEP_EVERY_MS = 10 * 60_000
+
+/** What starts every decision reason the gate sweep writes, and its lines. */
+export const GATE_SOURCE = `gate-sweep`
+
+/** The marker a passed reviewer gate leaves in the owner's `<!-- agent -->` PR comment. */
+const GATE_PASSED = /<!-- gate-passed ([0-9a-f]{40}) -->/
+
+/** A pull request of one of the owner's repositories, `spy4x/repo#n`. */
+const PR_REF = /^spy4x\/[\w.-]+#\d+$/
+
+/** The longest error kept for one failed read, in characters. */
+const ERROR_MAX = 300
+
+/** A PR comment as the gate view gives it. */
+type GateComment = NonNullable<GateView[`comments`]>[number]
+
+/**
+ * The commit of the newest `<!-- gate-passed <commit> -->` marker in a comment by the owner that
+ * starts with `<!-- agent -->`, or `null`. Other accounts' comments and the owner's own unmarked
+ * ones are ignored; a newer `<!-- agent -->` comment saying the gate failed wins, so it is `null`
+ * too. Each body is cut to {@link TEXT_MAX} first.
+ */
+export function gatePassedHead(comments: readonly GateComment[]): string | null {
+  for (const comment of [...comments].reverse()) {
+    if (comment.author?.login !== OWNER) continue
+    const body = comment.body.slice(0, TEXT_MAX)
+    if (!body.trimStart().startsWith(`<!-- agent -->`)) continue
+    const marker = GATE_PASSED.exec(body)
+    if (marker) return marker[1]
+    if (saysGateFailed(body)) return null
+  }
+  return null
+}
+
+/** A PR whose gate passed on its head, and the item merge on green takes it under. */
+export interface GatePassed {
+  /** `spy4x/repo#n`. */
+  pr: string
+  /** The head commit the gate passed on. */
+  head: string
+  /** The PR's one closing issue in its own repository, else the PR itself. */
+  item: string
+  title: string
+}
+
+/** What the sweep found: the gate-passed PRs, and one line per failure. */
+export interface SweepFound {
+  found: GatePassed[]
+  lines: string[]
+}
+
+const message = (error: unknown) =>
+  (error instanceof Error ? error.message : String(error)).slice(0, ERROR_MAX)
+
+/** The item `view` of `pr` is merged under: its one closing issue in `pr`'s repository, else `pr`. */
+export function itemOf(pr: string, view: GateView): string {
+  const repo = pr.slice(0, pr.indexOf(`#`))
+  const closing = (view.closingIssuesReferences ?? []).flatMap((ref) => {
+    const issue = `${ref.repository.owner.login}/${ref.repository.name}#${ref.number}`
+    return issue.startsWith(`${repo}#`) && ISSUE_REF.test(issue) ? [issue] : []
+  })
+  return closing.length === 1 ? closing[0] : pr
+}
+
+/**
+ * Lists the owner's open PRs and reads each one: a PR by the owner whose newest gate marker
+ * ({@link gatePassedHead}) names its head is found. A hit that is no `spy4x/repo#n` is passed
+ * over. A failed read of one PR is a line and the rest go on; a failed search is a line. Never
+ * throws.
+ */
+export async function findGatePassed(github: GitHub): Promise<SweepFound> {
+  const out: SweepFound = { found: [], lines: [] }
+  let hits
+  try {
+    hits = await github.ownOpenPulls(OWNER)
+  } catch (error) {
+    out.lines.push(`${GATE_SOURCE} could not list the open PRs: ${message(error)}`)
+    return out
+  }
+  for (const hit of hits) {
+    const pr = `${hit.repository.nameWithOwner}#${hit.number}`
+    if (!PR_REF.test(pr)) continue
+    try {
+      const view = await github.gateView(pr)
+      const head = view.headRefOid
+      if (view.author?.login !== OWNER || gatePassedHead(view.comments ?? []) !== head) continue
+      out.found.push({ pr, head, item: itemOf(pr, view), title: view.title })
+    } catch (error) {
+      out.lines.push(`${GATE_SOURCE} could not read ${pr}: ${message(error)}`)
+    }
+  }
+  return out
+}
+
+/**
+ * The GitHub half, as of `now`, outside any transaction: skipped while the old engine is paused or
+ * when the last sweep started under {@link SWEEP_EVERY_MS} ago. The sweep's time is stored first,
+ * in one statement that only one of two overlapping ticks can win, so the other reads nothing.
+ * Never throws: a database failure is a line too.
+ */
+export async function sweepGates(
+  deps: { sql: postgres.Sql; github: GitHub },
+  now: Date,
+): Promise<SweepFound> {
+  try {
+    if (await readPaused(deps.sql)) return { found: [], lines: [] }
+    const since = new Date(now.getTime() - SWEEP_EVERY_MS)
+    const won = await deps.sql`INSERT INTO gate_sweep (swept_at) VALUES (${now})
+      ON CONFLICT (id) DO UPDATE SET swept_at = excluded.swept_at
+      WHERE gate_sweep.swept_at <= ${since}
+      RETURNING swept_at`
+    if (won.length === 0) return { found: [], lines: [] }
+  } catch (error) {
+    return { found: [], lines: [`${GATE_SOURCE} failed: ${message(error)}`] }
+  }
+  return await findGatePassed(deps.github)
+}
+
+/**
+ * Decides each PR {@link sweepGates} found, inside the tick's transaction: a `pr@head` adopted
+ * before is left alone; one whose item a running run holds is a `skipped` row and is not recorded,
+ * so the next sweep tries it again; any other is a `would_start` row at rank 0 and is recorded in
+ * `gate_adoptions`. The rows take no lead slot and change no queue item: the old engine merges in
+ * code.
+ */
+export async function adoptGates(
+  tx: postgres.TransactionSql,
+  found: readonly GatePassed[],
+  running: readonly RunningRun[],
+  now: Date,
+): Promise<Decision[]> {
+  const decisions: Decision[] = []
+  for (const { pr, head, item } of found) {
+    const [adopted] = await tx`SELECT 1 FROM gate_adoptions WHERE pr = ${pr} AND head = ${head}`
+    if (adopted) continue
+    const row = { project: projectOf(item), issue: item, rank: 0, waitsOn: [] }
+    if (running.some((run) => run.issue === item)) {
+      const reason = `${GATE_SOURCE} left ${pr}: a run holds ${item}`
+      decisions.push({ kind: DecisionKind.Skipped, reason, ...row })
+      continue
+    }
+    const reason = `${GATE_SOURCE}: ${pr} passed its gate on ${head.slice(0, 7)}, so merge on ` +
+      `green takes ${item}`
+    decisions.push({ kind: DecisionKind.WouldStart, reason, ...row })
+    await tx`INSERT INTO gate_adoptions (pr, head, adopted_at) VALUES (${pr}, ${head}, ${now})
+      ON CONFLICT DO NOTHING`
+  }
+  return decisions
+}

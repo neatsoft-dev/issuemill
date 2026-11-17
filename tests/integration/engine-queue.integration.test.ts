@@ -25,6 +25,7 @@ const MIGRATIONS = [
   `2026_12_16_0005_engine_transcripts.sql`,
   `2026_12_16_0007_engine_queue.sql`,
   `2026_12_16_0008_tick_decision_kinds.sql`,
+  `2026_12_16_0020_gate_sweep.sql`,
 ]
 const NOW = new Date(`2026-11-12T05:00:00.000Z`)
 const FINANCY = `spy4x/financy`
@@ -42,6 +43,8 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
   try {
     await admin`CREATE SCHEMA ${admin(schema)}`
     await applyMigrations(sql, MIGRATIONS)
+    // A gate sweep that just ran, so a test not about the sweep sees no `gh search prs`.
+    await sql`INSERT INTO gate_sweep (swept_at) VALUES (${NOW})`
     await body(sql)
   } finally {
     await sql.end({ timeout: 5 })
@@ -644,8 +647,8 @@ Deno.test(`the command takes no argument and prints its decisions by name`, asyn
 
 /**
  * A {@link GitHub} port over `fake` that fails the test on a call to any method but the reads the
- * tick makes, and checks every `gh` command it runs is a read: `issue list` or `view`, `pr list`,
- * or `api` without a method or a field.
+ * tick makes, and checks every `gh` command it runs is a read: `issue list` or `view`, `pr list`
+ * or `view`, `search prs`, or `api` without a method or a field.
  */
 function readsOnly(fake: FakeGh): GitHub {
   const github = ghCli(fake.exec)
@@ -659,6 +662,8 @@ function readsOnly(fake: FakeGh): GitHub {
     `isOpen`,
     `openPullRequests`,
     `inProgressSince`,
+    `ownOpenPulls`,
+    `gateView`,
   ])
   return new Proxy(github, {
     get(target, name) {
@@ -671,7 +676,9 @@ function readsOnly(fake: FakeGh): GitHub {
 /** Whether `argv` is a `gh` command that only reads. */
 const isRead = (argv: string[]) =>
   argv[0] === `gh` &&
-  ([`issue list`, `issue view`, `pr list`].includes(argv.slice(1, 3).join(` `)) ||
+  ([`issue list`, `issue view`, `pr list`, `pr view`, `search prs`].includes(
+    argv.slice(1, 3).join(` `),
+  ) ||
     argv[1] === `api` &&
       !argv.some((arg) => [`-X`, `--method`, `-f`, `-F`, `--field`, `--raw-field`].includes(arg)))
 
@@ -888,5 +895,187 @@ Deno.test(`a waiting item is queued again when what it waits on closes or its is
       DecisionKind.Waiting,
       DecisionKind.Stopped,
     ])
+  })
+})
+
+const HEAD = `c`.repeat(40)
+const GATE_PR = `spy4x/rostok#5`
+
+/** `fake` with the owner's open PR spy4x/rostok#5, closing #3, whose gate passed on `head`. */
+function gatePassed(fake: FakeGh, head = HEAD): FakeGh {
+  fake.search = [{ number: 5, repository: { nameWithOwner: `spy4x/rostok` }, url: `x` }]
+  fake.gateViews.set(GATE_PR, {
+    title: `feat: thing`,
+    url: `https://github.com/spy4x/rostok/pull/5`,
+    author: { login: `spy4x` },
+    headRefOid: head,
+    comments: [{
+      author: { login: `spy4x` },
+      body: `<!-- agent -->\n<!-- gate-passed ${head} -->`,
+    }],
+    closingIssuesReferences: [{
+      number: 3,
+      repository: { name: `rostok`, owner: { login: `spy4x` } },
+    }],
+  })
+  return fake
+}
+
+/** The row of spy4x/rostok#5 adopted on `head`: kind, issue, project, rank and reason. */
+const adopted = (head = HEAD) => [
+  DecisionKind.WouldStart,
+  `spy4x/rostok#3`,
+  `rostok`,
+  0,
+  `gate-sweep: ${GATE_PR} passed its gate on ${head.slice(0, 7)}, so merge on green takes ` +
+  `spy4x/rostok#3`,
+]
+const rowsOf = (decisions: { kind: number; issue: string | null; reason: string }[] = []) =>
+  decisions.map((d) => [d.kind, d.issue, d.reason])
+const gateRows = async (sql: postgres.Sql) =>
+  (await sql`SELECT kind, issue, project, rank, reason FROM tick_decisions
+    WHERE reason LIKE 'gate-sweep%' ORDER BY id`).map((d) => [
+    d.kind,
+    d.issue,
+    d.project,
+    d.rank,
+    d.reason,
+  ])
+const adoptions = (sql: postgres.Sql) =>
+  sql`SELECT pr, head, adopted_at FROM gate_adoptions ORDER BY adopted_at`
+/** Forgets the sweep {@link withSchema} records, so the next tick sweeps. */
+const sweepDue = (sql: postgres.Sql) => sql`DELETE FROM gate_sweep`
+const minutesLater = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000)
+/** How many `gh` calls of the gate sweep `fake` answered. */
+const sweepCalls = (fake: FakeGh) =>
+  fake.calls.filter((argv) => argv[1] === `search` || argv[1] === `pr` && argv[2] === `view`)
+    .length
+
+Deno.test(`a gate-passed PR is a would-start row and an adoption, and takes no lead slot`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 1)
+    await project(sql, `spy4x/rostok`, 1, 1)
+    await meta(sql, `max_leads`, `1`)
+    await planned(sql)
+    await planned(sql, `spy4x/rostok`)
+    await sweepDue(sql)
+    const fake = gatePassed(github(issue(1, [`p1-critical`])))
+    fake.issues.set(`spy4x/rostok`, [])
+    const result = await tick(deps(sql, fake))
+    expect(await gateRows(sql)).toEqual([adopted()])
+    // The one lead slot under the ceiling still goes to the queued item.
+    expect(rowsOf(result?.decisions).slice(1)).toEqual([
+      [DecisionKind.WouldStart, `${FINANCY}#1`, `next in the queue: p1`],
+    ])
+    expect((await items(sql)).map((item) => item.issue)).toEqual([`${FINANCY}#1`])
+    expect(await adoptions(sql)).toEqual([{ pr: GATE_PR, head: HEAD, adopted_at: NOW }])
+    expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: NOW }])
+  })
+})
+
+Deno.test(`the gate sweep reads GitHub at most every 10 minutes`, async () => {
+  await withSchema(async (sql) => {
+    await sweepDue(sql)
+    const fake = gatePassed(github())
+    const at = (minutes: number) => tick({ ...deps(sql, fake), now: () => minutesLater(minutes) })
+    await at(0)
+    expect(sweepCalls(fake)).toBe(2)
+    await at(9)
+    expect(sweepCalls(fake)).toBe(2)
+    await at(10)
+    expect(sweepCalls(fake)).toBe(4)
+  })
+})
+
+Deno.test(`the gate sweep adopts a PR head once, and a new head of the PR again`, async () => {
+  await withSchema(async (sql) => {
+    await sweepDue(sql)
+    const fake = gatePassed(github())
+    const at = (minutes: number) => tick({ ...deps(sql, fake), now: () => minutesLater(minutes) })
+    await at(0)
+    await at(10)
+    expect(await gateRows(sql)).toEqual([adopted()])
+    const next = `d`.repeat(40)
+    gatePassed(fake, next)
+    await at(20)
+    expect(await gateRows(sql)).toEqual([adopted(), adopted(next)])
+    expect((await adoptions(sql)).map((row) => row.head)).toEqual([HEAD, next])
+  })
+})
+
+Deno.test(`a running run on the item makes the PR a skipped row`, async () => {
+  await withSchema(async (sql) => {
+    await sweepDue(sql)
+    await run(sql, { issue: `spy4x/rostok#3` })
+    const held = await tick(deps(sql, gatePassed(github())))
+    expect(rowsOf(held?.decisions)).toEqual([
+      [
+        DecisionKind.Skipped,
+        `spy4x/rostok#3`,
+        `gate-sweep left ${GATE_PR}: a run holds spy4x/rostok#3`,
+      ],
+      [DecisionKind.Stopped, null, NO_FOCUS],
+    ])
+  })
+})
+
+Deno.test(`a PR left for a running run is not recorded, so the next sweep adopts it`, async () => {
+  await withSchema(async (sql) => {
+    await sweepDue(sql)
+    await run(sql, { issue: `spy4x/rostok#3` })
+    const fake = gatePassed(github())
+    await tick(deps(sql, fake))
+    expect(await adoptions(sql)).toEqual([])
+    await sql`UPDATE engine_runs SET status = 'done'`
+    await tick({ ...deps(sql, fake), now: () => minutesLater(10) })
+    expect((await gateRows(sql)).at(-1)).toEqual(adopted())
+    expect((await adoptions(sql)).length).toBe(1)
+  })
+})
+
+Deno.test(`paused, the gate sweep reads nothing and writes no row`, async () => {
+  await withSchema(async (sql) => {
+    await meta(sql, `paused`, `owner away`)
+    await sweepDue(sql)
+    const fake = gatePassed(github())
+    const result = await tick(deps(sql, fake))
+    expect(rowsOf(result?.decisions)).toEqual([[DecisionKind.Stopped, null, `paused: owner away`]])
+    expect(fake.calls).toEqual([])
+    expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([])
+  })
+})
+
+Deno.test(`at the budget stop, the gate sweep still adopts before the stopped row`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 1)
+    await meta(sql, `daily_budget_usd`, `5`)
+    await run(sql, { mode: 1, status: `done`, cost: 5_000_000 })
+    await sweepDue(sql)
+    const result = await tick(deps(sql, gatePassed(github(issue(1, [`p1-critical`])))))
+    expect(await gateRows(sql)).toEqual([adopted()])
+    expect(rowsOf(result?.decisions).at(-1)).toEqual([
+      DecisionKind.Stopped,
+      null,
+      `today's $5.00 reached the $5 budget`,
+    ])
+  })
+})
+
+Deno.test(`a failed gate search is a line of the tick's output`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 1)
+    await planned(sql)
+    await sweepDue(sql)
+    const fake = github(issue(1, [`p1-critical`]))
+    fake.search = null
+    const result = await tick(deps(sql, fake))
+    expect(result?.lines[0]).toBe(
+      `gate-sweep could not list the open PRs: gh search prs failed: HTTP 502`,
+    )
+    expect(rowsOf(result?.decisions)).toEqual([
+      [DecisionKind.WouldStart, `${FINANCY}#1`, `next in the queue: p1`],
+    ])
+    // Stored before the read: a failed search waits 10 minutes too.
+    expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: NOW }])
   })
 })

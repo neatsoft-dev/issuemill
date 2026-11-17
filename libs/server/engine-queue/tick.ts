@@ -18,6 +18,7 @@ import {
   syncExclusive,
   waitOnBlockers,
 } from "./build.ts"
+import { adoptGates, sweepGates } from "./gate-sweep.ts"
 import type { GitHub } from "./github.ts"
 import { type Inputs, readInputs } from "./mirror.ts"
 import { milestoneFirst, toolingWaits } from "./milestone-first.ts"
@@ -148,7 +149,10 @@ function startReason(item: QueueItem, stale: boolean): string {
 /**
  * Runs one pass, in the old engine's order. First the "Waiting on you" step
  * (`@server/engine-waiting`), outside the pass's transaction and before the stops, so the list
- * stays fresh while paused or at a limit; it never fails the pass. Then the stops (paused, budget, the overall ceiling, usage,
+ * stays fresh while paused or at a limit; it never fails the pass. Then the gate sweep's GitHub
+ * read (`gate-sweep.ts`), outside the transaction too, whose lines join the pass's; inside it, before
+ * the stops as in the old tick, each gate-passed PR it found is a `would_start` row (or `skipped`
+ * while a run holds its item) that takes no lead slot. Then the stops (paused, budget, the overall ceiling, usage,
  * load), each one `stopped` row that ends the pass. The parked lead runs it would continue
  * (`parked.ts`): `would_continue` or `skipped`, and a full ceiling ends the pass. No project with
  * a lead limit, or a ceiling the continuations filled, ends it with a `stopped` row. Then the
@@ -171,9 +175,13 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
   const stop = (reason: string) =>
     decide({ kind: DecisionKind.Stopped, reason, project: null, issue: null })
   const waiting = await checkWaiting(deps, now)
+  const swept = await sweepGates(deps, now)
+  lines.push(...swept.lines)
   return await deps.sql.begin(`ISOLATION LEVEL REPEATABLE READ`, async (tx) => {
     if (!await lockTick(tx)) return null
     const inputs = await readInputs(tx, now)
+    // Before the stops, as in the old tick: a gate-passed PR is adopted at any limit.
+    decisions.push(...await adoptGates(tx, swept.found, inputs.running, now))
     const rows: Rows = {
       items: new Map((await readItems(tx)).map((item) => [item.issue, item])),
       changed: new Set(),

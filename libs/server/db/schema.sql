@@ -2387,3 +2387,17 @@ CREATE TABLE daily_budget (
     updated_by INT4 NOT NULL,
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
 );
+
+-- The tick's gate sweep (docs/engine-queue.md): when the last sweep started, one row at most, and
+-- each PR head it adopted.
+CREATE TABLE gate_sweep (
+    id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
+    swept_at TIMESTAMPTZ(3) NOT NULL
+);
+
+CREATE TABLE gate_adoptions (
+    pr TEXT NOT NULL,
+    head TEXT NOT NULL,
+    adopted_at TIMESTAMPTZ(3) NOT NULL,
+    PRIMARY KEY (pr, head)
+);

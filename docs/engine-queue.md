@@ -24,7 +24,7 @@ The tick writes only this instance's tables, never the mirror's or GitHub.
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | The mirror           | The old engine's settings (paused, daily budget, overall ceiling, each repository's planner order and planning input), projects and lead limits, runs, events, and the issues its queue claimed. |
 | The usage cache      | Session and weekly usage, as the old engine cached it. The tick never runs `claude -p /usage`.                                                                                                   |
-| GitHub, through `gh` | Focus repositories' issues and milestones, tooling fixes from `spy4x/dotfiles` and `spy4x/ringmaster`, blockers, stale claims, and "Waiting on you" every 10 minutes.                            |
+| GitHub, through `gh` | Focus repositories' issues and milestones, tooling fixes from `spy4x/dotfiles` and `spy4x/ringmaster`, blockers, stale claims, and every 10 minutes "Waiting on you" and the owner's open PRs with their comments (the gate sweep). |
 
 A missing mirror row means the old engine's default. "Waiting on you" covers every registered
 repository ([engine-waiting.md](engine-waiting.md)).
@@ -52,23 +52,40 @@ First, outside the pass's transaction and before the stops, **what waits on the 
 item moved on closed ([engine-waiting.md](engine-waiting.md#the-tick-step)). It never fails the
 pass; what it did is the output's `waiting`.
 
+Then, also outside the transaction, **the gate sweep** reads GitHub, as the old engine's
+`adoptGatePassed` does, at most every 10 minutes and never while the old engine is paused. It
+stores the sweep's time first, so an overlapping tick reads nothing, then lists every open PR the
+owner opened in an owner repository (`gh search prs`, at most 100) and reads each one (`gh pr
+view`). A PR is found when the owner opened it and the owner's newest `<!-- agent -->` comment
+with a `<!-- gate-passed <commit> -->` marker names its head commit, with no newer agent comment
+saying the gate failed; comments by other accounts and the owner's unmarked ones do not count.
+Its item is its one closing issue in its own repository, else the PR itself. A failed search, or a
+failed read of one PR, is a line of the output's `queue`; the other PRs are still read, and the
+sweep never fails the pass.
+
 The rest runs in one transaction; another tick running at the same time makes this one answer
 `another tick runs` and write nothing.
 
-1. **The stops**, in the old engine's order: paused, today's spend at the budget, the overall
+1. **The gate-passed PRs**, before the stops, as the old engine adopts them at any limit. A PR
+   head adopted before is left alone. One whose item a running run works on is `skipped`
+   (`gate-sweep left <pr>: a run holds <item>`) and not recorded, so the next sweep tries it again. Any other is
+   a `would_start` row at rank 0 whose reason starts with `gate-sweep:`, recorded in
+   `gate_adoptions`. These rows take no lead slot and change no queue item: the old engine merges
+   the PR in code once its checks pass.
+2. **The stops**, in the old engine's order: paused, today's spend at the budget, the overall
    ceiling reached, session usage at 90% or weekly at 95%, the 1-minute load average above the
    CPU count. The first that holds is one `stopped` row, and the pass ends. The load is this
    machine's, read from `/proc/loadavg`; where that file cannot be read, the load stops nothing,
    as in the old engine.
-2. **Parked runs**, oldest first: top-level lead runs that ended `parked` with a handoff, that the
+3. **Parked runs**, oldest first: top-level lead runs that ended `parked` with a handoff, that the
    old engine's queue did not claim, not yet continued and refused fewer than twice. A full
    ceiling ends the pass with a `stopped` row. A run the old engine would refuse (a model it does
    not know, another writing run in its folder, another run on its issue, an issue not by
    `spy4x`) or whose project has no lead slot is `skipped`; else `would_continue`, which takes a
    slot. A continuation is never exclusive and never an unblock item. A ceiling that the
    continuations filled ends the pass here.
-3. **No project with a lead limit above 0** is a `stopped` row, and the pass ends.
-4. **The queue**, planned again from GitHub only when the old engine would plan again: no item
+4. **No project with a lead limit above 0** is a `stopped` row, and the pass ends.
+5. **The queue**, planned again from GitHub only when the old engine would plan again: no item
    is queued, there is no plan yet, the list of focus repositories changed, a focus repository's
    current milestone or its set of open issues changed, the set of `p1-critical`, `p1-tooling`
    and `p2-high` tooling candidates changed, or the plan is 7 days old. Otherwise the queue keeps
@@ -89,10 +106,10 @@ The rest runs in one transaction; another tick running at the same time makes th
    a waiting focus item waits on in another repository is queued first as an unblock item (source
    `unblock:<item>`, rank 0), outside its project's lead limit, and the `exclusive` label is
    copied onto the items.
-5. **Planning runs**: each focus repository with two candidates or more, whose last planning input
+6. **Planning runs**: each focus repository with two candidates or more, whose last planning input
    is missing, 7 days old, or lacks one of them, and with no planning run of its project running.
    No lead slot is `skipped`; else `would_plan`, which takes a slot.
-6. **Each queued item by rank** gets one row:
+7. **Each queued item by rank** gets one row:
    - `skipped`, checked first, before any slot or the ceiling: the old tick merges its PR in code
      when the checks pass (its old queue row is `queued` with `merges` set; `watches` is not
      mirrored), so it takes no slot;
@@ -111,8 +128,8 @@ The rest runs in one transaction; another tick running at the same time makes th
      An item whose `in-progress` claim is stale says so in its reason; an unblock item outside the
      focus checks its own claim.
 
-   A full ceiling ends the pass with a `stopped` row. A pass that would start nothing ends with
-   one too.
+   A full ceiling ends the pass with a `stopped` row. A pass that would start no queued item ends
+   with one too; a gate-sweep row does not count as a start.
 
 The planning runs and continuations are decisions only: the old engine starts both, and records
 its own `refused` and `continued` events. The old engine's `AGENT_RUN_PLAN=off` is not ported,
@@ -120,7 +137,8 @@ since this repository has no environment setting for the tick.
 
 Merges in code are a decision only: an item the old tick merges is skipped
 ([spy4x/ringmaster#377](https://github.com/spy4x/ringmaster/issues/377)), and the old engine still
-merges. Not here yet: answers, leases and holds (spy4x/ringmaster#56 and later).
+merges. The gate sweep is a decision only too. Not here yet: answers, leases, holds and the merges
+themselves, which the old engine does until the handover (spy4x/ringmaster#60).
 
 ## When a pass runs
 
@@ -147,6 +165,8 @@ may run `gh` and nothing else. SIGTERM or SIGINT stops it after the current pass
 | `tick_decisions` | One row per decision (kind 1–7), all rows of a tick sharing `tick_id`              |
 | `queue_projects` | Per project, `shadow`; a project without a row is in shadow mode                   |
 | `queue_plan`     | One row: the last plan's hashes and time, which decide when to plan again          |
+| `gate_sweep`     | One row: when the last gate sweep started                                          |
+| `gate_adoptions` | One row per PR head the gate sweep adopted (`pr`, `head`, `adopted_at`)            |
 
 A project set to `shadow = false` still starts nothing: its items get `stopped` with the reason
 "live starts arrive with the handover (spy4x/ringmaster#60)".

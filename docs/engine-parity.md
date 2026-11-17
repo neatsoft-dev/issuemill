@@ -73,7 +73,8 @@ start wrote none, for example because it stopped for load. Everything else is un
 - a later pass than the issue's row stopped for another reason than the ceiling, such as load (the
   report names the reason), or did not stop yet wrote no row on the issue;
 - its decision in that pass was something else, such as `waiting` or a skip for another reason;
-- the old engine was not running an issue only the new engine chose.
+- the old engine was not running an issue only the new engine chose, which includes a gate-sweep
+  `would_start` row for a PR the old engine merged in code without a run.
 
 A day with no tick decisions proves nothing, so its queue section is never clean.
 

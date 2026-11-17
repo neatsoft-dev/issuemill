@@ -102,6 +102,31 @@ export const WaitingPull = type({
 })
 export type WaitingPull = typeof WaitingPull.infer
 
+/** The fields the gate sweep takes of a pull request (`GateView`). */
+export const GATE_PR_FIELDS = `author,headRefOid,comments,closingIssuesReferences,title,url`
+
+/** An open pull request as `gh search prs --json number,repository,url` lists it. */
+export const SearchedPull = type({
+  number: `number.integer > 0`,
+  repository: { nameWithOwner: `string` },
+  url: `string`,
+})
+export type SearchedPull = typeof SearchedPull.infer
+
+/** A pull request as the gate sweep reads it: its author, head, comments and what it closes. */
+export const GateView = type({
+  title: `string`,
+  url: `string`,
+  author: Login,
+  headRefOid: `string`,
+  comments: type({ author: Login, body: `string` }).array().or(`null`),
+  closingIssuesReferences: type({
+    number: `number.integer > 0`,
+    repository: { name: `string`, owner: { login: `string` } },
+  }).array().or(`null`),
+})
+export type GateView = typeof GateView.infer
+
 /** The `--jq` filter that prints, per timeline page, when `in-progress` was added, as a list. */
 const LABELED_JQ =
   `[.[] | select(.event == "labeled" and .label.name == "in-progress") | .created_at]`
@@ -146,6 +171,10 @@ export interface GitHub {
   waitingIssues(repo: string): Promise<WaitingIssue[]>
   /** A repository's open pull requests with checks and comments, at most 100. */
   waitingPulls(repo: string): Promise<WaitingPull[]>
+  /** The open pull requests `owner` opened in its own repositories, at most 100. */
+  ownOpenPulls(owner: string): Promise<SearchedPull[]>
+  /** One pull request, `owner/repo#n`, as the gate sweep reads it. */
+  gateView(ref: string): Promise<GateView>
 }
 
 /** {@link GitHub} over `gh`, run through `exec`. */
@@ -285,5 +314,27 @@ export function ghCli(exec: Exec): GitHub {
         ],
         WaitingPull.array(),
       ),
+    ownOpenPulls: (owner) =>
+      gh(
+        [
+          `search`,
+          `prs`,
+          `--owner`,
+          owner,
+          `--author`,
+          owner,
+          `--state`,
+          `open`,
+          `--limit`,
+          `100`,
+          `--json`,
+          `number,repository,url`,
+        ],
+        SearchedPull.array(),
+      ),
+    gateView(ref) {
+      const [repo, n] = parts(ref)
+      return gh([`pr`, `view`, n, `-R`, repo, `--json`, GATE_PR_FIELDS], GateView)
+    },
   }
 }
