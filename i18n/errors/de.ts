@@ -132,6 +132,7 @@ export default {
   "Reason.CATEGORY_REQUIRED":
     "Ein veröffentlichter Artikel braucht eine Kategorie. Wähle eine aus oder blende den Artikel vorher aus.",
   "Reason.CHANNEL_NOT_FOUND": "Diesen Kanal gibt es nicht mehr.",
+  "Reason.ENGINE_ADMIN_ONLY": "Nur ein Administrator kann das ändern. Es wurde nichts geändert.",
   "Reason.FILE_CONTENT": "Der Inhalt dieser Datei passt nicht zu ihrem Dateityp.",
   "Reason.FILE_MISSING":
     "Es ist keine Datei angekommen. Wähle eine aus und versuche es noch einmal.",

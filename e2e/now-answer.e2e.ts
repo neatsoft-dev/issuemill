@@ -18,11 +18,11 @@ import { signUpWithCode } from "./fixtures/sign-up.ts"
 const appBase = "http://app.localhost"
 const headers = { origin: appBase, "sec-fetch-site": "same-origin" }
 const password = "Passw0rd!"
-const OPERATOR = 2
+const ADMIN = 4
 const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
 
-/** Signs up `email` as a person, then makes them an operator; they are signed out after. */
-async function signUpOperator(request: APIRequestContext, email: string): Promise<void> {
+/** Signs up `email` as a person, then makes them an administrator, who may change the engine; signed out after. */
+async function signUpAdmin(request: APIRequestContext, email: string): Promise<void> {
   const signedUp = await signUpWithCode(request, `${appBase}/api/auth/password/sign-up`, {
     headers,
     data: { email, password },
@@ -31,7 +31,7 @@ async function signUpOperator(request: APIRequestContext, email: string): Promis
   const signedOut = await request.post(`${appBase}/api/auth/sign-out`, { headers })
   expect(signedOut.ok(), await signedOut.text()).toBe(true)
   const promoted = await request.post(`${appBase}/api/test/set-role`, {
-    data: { login: email, role: OPERATOR },
+    data: { login: email, role: ADMIN },
   })
   expect(promoted.ok(), await promoted.text()).toBe(true)
 }
@@ -50,7 +50,7 @@ test.describe("answering on Now", () => {
     const email = `e2e-now-answer-${tag}@example.com`
     const asks: string[] = []
     try {
-      await signUpOperator(request, email)
+      await signUpAdmin(request, email)
       // A run of `seed` makes it a project, so Now lists its asks.
       const run = await request.post(`${appBase}/api/test/engine-run`, {
         data: { name: `e2e-${tag}` },
@@ -136,7 +136,7 @@ test.describe("answering on Now", () => {
     const email = `e2e-now-palette-${tag}@example.com`
     const asks: string[] = []
     try {
-      await signUpOperator(request, email)
+      await signUpAdmin(request, email)
       const run = await request.post(`${appBase}/api/test/engine-run`, {
         data: { name: `e2e-${tag}` },
       })
@@ -218,7 +218,7 @@ test.describe("answering on Now", () => {
       isMobile: true,
     })
     try {
-      await signUpOperator(request, email)
+      await signUpAdmin(request, email)
       const run = await request.post(`${appBase}/api/test/engine-run`, {
         data: { name: `e2e-${tag}` },
       })
@@ -287,7 +287,7 @@ test.describe("answering on Now", () => {
     const email = `e2e-now-cursor-${tag}@example.com`
     const asks: string[] = []
     try {
-      await signUpOperator(request, email)
+      await signUpAdmin(request, email)
       // A run of `seed` makes it a project, so Now lists the asks.
       const run = await request.post(`${appBase}/api/test/engine-run`, {
         data: { name: `e2e-${tag}` },

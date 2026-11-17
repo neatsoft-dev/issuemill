@@ -128,6 +128,12 @@ cd /home/spy4x/apps/ringmaster-next &&
   deno task compose exec worker deno task operator:create <address>
 ```
 
+The command makes the account an administrator. Reading the engine's pages needs the operator
+role or higher; changing the engine (add a project, answer or undo a "Needs you" row, stop a run,
+set a lead limit or the daily budget) needs the administrator role, since those steer agent runs
+that act with full rights on this machine. An operator or supervisor who tries gets 403
+`ENGINE_ADMIN_ONLY` and nothing changes.
+
 Sign-up is closed: `.env.prod` sets `SIGN_UP=invite`, so the API makes no account without an
 invitation and guest accounts are off ([Who may sign up](deploy.md#who-may-sign-up)). The command
 above still makes the owner's account, since it writes to the database and never asks the API. The

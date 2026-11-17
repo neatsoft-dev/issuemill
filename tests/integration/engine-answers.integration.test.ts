@@ -286,13 +286,13 @@ async function listenToChanges(schema: string) {
   }
 }
 
-Deno.test(`an operator answers a decision with an option and a note, stored with its audit row and a change notice`, async () => {
+Deno.test(`an administrator answers a decision with an option and a note, stored with its audit row and a change notice`, async () => {
   await withSchema(async (sql, app, schema) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await mirroredAsks(sql)
     const notices = await listenToChanges(schema)
     try {
-      const client = api(app, { id: operator, role: UserRole.OPERATOR })
+      const client = api(app, { id: admin, role: UserRole.ADMIN })
       const response = await client.answer({ askId: DECISION, option: 1, note: ` Next week. ` })
 
       expect(response.status).toBe(201)
@@ -308,7 +308,7 @@ Deno.test(`an operator answers a decision with an option and a note, stored with
         option_index: 1,
         option_label: `Wait a week`,
         note: `Next week.`,
-        answered_by: operator,
+        answered_by: admin,
         undone_at: null,
       })
       expect(stored.at).toBe(row.answered_at.toISOString())
@@ -319,7 +319,7 @@ Deno.test(`an operator answers a decision with an option and a note, stored with
           FROM audit_events`,
       ).toEqual([{
         event_kind: ASK_ANSWERED_EVENT,
-        actor_user_id: operator,
+        actor_user_id: admin,
         request_id: `req-test-1`,
         entity_type: `ask_answer`,
         entity_id: stored.id,
@@ -350,9 +350,9 @@ Deno.test(`an operator answers a decision with an option and a note, stored with
 
 Deno.test(`Mark done of an action and of a blocked item, and Undo, which lets it wait again`, async () => {
   await withSchema(async (sql, app) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await mirroredAsks(sql)
-    const client = api(app, { id: operator, role: UserRole.OPERATOR })
+    const client = api(app, { id: admin, role: UserRole.ADMIN })
 
     const action = await client.answer({ askId: ACTION })
     expect(action.status).toBe(201)
@@ -413,11 +413,11 @@ Deno.test(`Mark done of an action and of a blocked item, and Undo, which lets it
 
 Deno.test(`Undo sends a change notice, so open dashboards read the row again`, async () => {
   await withSchema(async (sql, app, schema) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await mirroredAsks(sql)
     const notices = await listenToChanges(schema)
     try {
-      const client = api(app, { id: operator, role: UserRole.OPERATOR })
+      const client = api(app, { id: admin, role: UserRole.ADMIN })
       const { id } = await (await client.answer({ askId: ACTION })).json()
       // The answer's own notice arrives first; Undo must send one of its own.
       expect(await notices.heard()).toBe(true)
@@ -433,7 +433,7 @@ Deno.test(`Undo sends a change notice, so open dashboards read the row again`, a
 
 Deno.test(`readAnswers of Now's rows reads only their live answers, never one of a closed ask or an earlier block`, async () => {
   await withSchema(async (sql, app) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await mirroredAsks(sql)
     const stored = async (
       row: { askId: string } | { issue: string; since: string },
@@ -445,7 +445,7 @@ Deno.test(`readAnswers of Now's rows reads only their live answers, never one of
         : [null, row.issue, row.since]
       await sql`INSERT INTO ask_answers (id, ask_id, issue, blocked_since, kind, answered_by,
           undone_at)
-        VALUES (${id}, ${askId}, ${issue}, ${since}, 'done', ${operator},
+        VALUES (${id}, ${askId}, ${issue}, ${since}, 'done', ${admin},
           ${undone ? NOW : null})`
       return id
     }
@@ -474,9 +474,9 @@ Deno.test(`readAnswers of Now's rows reads only their live answers, never one of
 
 Deno.test(`a second Undo answers 409 and an unknown answer 404, each writing nothing`, async () => {
   await withSchema(async (sql, app) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await mirroredAsks(sql)
-    const client = api(app, { id: operator, role: UserRole.OPERATOR })
+    const client = api(app, { id: admin, role: UserRole.ADMIN })
     const { id } = await (await client.answer({ askId: ACTION })).json()
     expect((await client.undo(id)).status).toBe(200)
     const before = await written(sql)
@@ -493,9 +493,9 @@ Deno.test(`a second Undo answers 409 and an unknown answer 404, each writing not
 
 Deno.test(`a row that does not wait now, or has an answer, answers 409; a bad choice 400; each writes nothing`, async () => {
   await withSchema(async (sql, app) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await mirroredAsks(sql)
-    const client = api(app, { id: operator, role: UserRole.OPERATOR })
+    const client = api(app, { id: admin, role: UserRole.ADMIN })
     expect((await client.answer({ askId: DECISION, option: 0 })).status).toBe(201)
     const before = await written(sql)
 
@@ -542,9 +542,9 @@ Deno.test(`a row that does not wait now, or has an answer, answers 409; a bad ch
 
 Deno.test(`two answers to one row at once store one; the others answer answered_already`, async () => {
   await withSchema(async (sql, app) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await mirroredAsks(sql)
-    const actor = { userId: operator, requestId: null }
+    const actor = { userId: admin, requestId: null }
 
     const outcomes = await Promise.all([
       answerRow(app, { askId: DECISION, option: 0 }, actor),
@@ -561,12 +561,13 @@ Deno.test(`two answers to one row at once store one; the others answer answered_
   })
 })
 
-Deno.test(`below operator, cross-site or signed out, an answer or Undo is refused and writes nothing`, async () => {
+Deno.test(`below administrator, cross-site or signed out, an answer or Undo is refused and writes nothing`, async () => {
   await withSchema(async (sql, app) => {
     const viewer = await account(sql, UserRole.VIEWER)
     const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await mirroredAsks(sql)
-    const { id } = await (await api(app, { id: operator, role: UserRole.OPERATOR })
+    const { id } = await (await api(app, { id: admin, role: UserRole.ADMIN })
       .answer({ askId: ACTION })).json()
     const before = await written(sql)
 
@@ -574,9 +575,12 @@ Deno.test(`below operator, cross-site or signed out, an answer or Undo is refuse
     expect((await asViewer.answer({ askId: DECISION, option: 0 })).status).toBe(404)
     expect((await asViewer.undo(id)).status).toBe(404)
     const asOperator = api(app, { id: operator, role: UserRole.OPERATOR })
-    expect((await asOperator.answer({ askId: DECISION, option: 0 }, crossSiteHeaders)).status)
+    expect((await asOperator.answer({ askId: DECISION, option: 0 })).status).toBe(403)
+    expect((await asOperator.undo(id)).status).toBe(403)
+    const asAdmin = api(app, { id: admin, role: UserRole.ADMIN })
+    expect((await asAdmin.answer({ askId: DECISION, option: 0 }, crossSiteHeaders)).status)
       .toBe(403)
-    expect((await asOperator.undo(id, crossSiteHeaders)).status).toBe(403)
+    expect((await asAdmin.undo(id, crossSiteHeaders)).status).toBe(403)
     const signedOut = api(app, null)
     expect(
       (await signedOut.answer({ askId: DECISION, option: 0 }, sameOriginWithoutCookieHeaders))
@@ -589,11 +593,11 @@ Deno.test(`below operator, cross-site or signed out, an answer or Undo is refuse
 
 Deno.test(`no answer reaches the old instance: every engine_ table and the old file stay as they were, and a mirror pass keeps the answers`, async () => {
   await withSchema(async (sql, app, schema) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     const db = await mirroredAsks(sql)
     const file = snapshot(db)
     const tables = await engineTables(sql, schema)
-    const client = api(app, { id: operator, role: UserRole.OPERATOR })
+    const client = api(app, { id: admin, role: UserRole.ADMIN })
 
     expect((await client.answer({ askId: DECISION, option: 0, note: `Go` })).status).toBe(201)
     expect(await engineTables(sql, schema)).toEqual(tables)
@@ -621,9 +625,9 @@ Deno.test(`no answer reaches the old instance: every engine_ table and the old f
 
 Deno.test(`a blocked item the old engine blocks again later waits unanswered, its old Mark done kept`, async () => {
   await withSchema(async (sql, app) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     const db = await mirroredAsks(sql)
-    const client = api(app, { id: operator, role: UserRole.OPERATOR })
+    const client = api(app, { id: admin, role: UserRole.ADMIN })
     expect((await client.answer({ issue: BLOCKED_ISSUE, since: BLOCKED_SINCE })).status).toBe(201)
 
     const later = `2026-11-13T08:00:00.000Z`

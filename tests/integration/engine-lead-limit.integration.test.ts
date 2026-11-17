@@ -157,9 +157,9 @@ async function runningSeedRun(sql: postgres.Sql): Promise<void> {
     )`
 }
 
-Deno.test(`an operator sets a lead limit with its audit row, and every page reads it`, async () => {
+Deno.test(`an administrator sets a lead limit with its audit row, and every page reads it`, async () => {
   await withSchema(async (sql, app, schema) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await mirroredSeed(sql)
     await runningSeedRun(sql)
     const listener = postgres({
@@ -173,7 +173,7 @@ Deno.test(`an operator sets a lead limit with its audit row, and every page read
       await listener.listen(ENGINE_CHANGE_CHANNEL, (payload) => {
         if (JSON.parse(payload).schema === schema) notices.push(payload)
       })
-      const response = await api(app, { id: operator, role: UserRole.OPERATOR })(
+      const response = await api(app, { id: admin, role: UserRole.ADMIN })(
         `seed`,
         body(3, 1),
       )
@@ -186,7 +186,7 @@ Deno.test(`an operator sets a lead limit with its audit row, and every page read
         running: 1,
       })
       expect(await sql`SELECT project, max_leads, updated_by FROM project_lead_limits`).toEqual([
-        { project: `seed`, max_leads: 3, updated_by: operator },
+        { project: `seed`, max_leads: 3, updated_by: admin },
       ])
       expect(
         await sql`
@@ -195,7 +195,7 @@ Deno.test(`an operator sets a lead limit with its audit row, and every page read
           FROM audit_events`,
       ).toEqual([{
         event_kind: LEAD_LIMIT_SET_EVENT,
-        actor_user_id: operator,
+        actor_user_id: admin,
         request_id: `req-test-1`,
         entity_type: `project`,
         details: { project: `seed`, old: 1, new: 3 },
@@ -219,11 +219,11 @@ Deno.test(`an operator sets a lead limit with its audit row, and every page read
 
 Deno.test(`a limit of 0 set here turns the project off on its page and the overview, over the mirrored 1`, async () => {
   await withSchema(async (sql, app) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await mirroredSeed(sql)
     expect((await readEngineOverview(app, NOW)).anyLeadLimit).toBe(true)
 
-    expect((await api(app, { id: operator, role: UserRole.OPERATOR })(`seed`, body(0, 1))).status)
+    expect((await api(app, { id: admin, role: UserRole.ADMIN })(`seed`, body(0, 1))).status)
       .toBe(200)
     expect((await readEngineOverview(app, NOW)).anyLeadLimit).toBe(false)
     const page = await readEngineProject(app, NOW, `seed`)
@@ -236,11 +236,11 @@ Deno.test(`a limit of 0 set here turns the project off on its page and the overv
 
 Deno.test(`setting the limit it has already answers 200 and writes nothing`, async () => {
   await withSchema(async (sql, app) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await mirroredSeed(sql)
     const before = await written(sql)
 
-    const response = await api(app, { id: operator, role: UserRole.OPERATOR })(`seed`, body(1, 1))
+    const response = await api(app, { id: admin, role: UserRole.ADMIN })(`seed`, body(1, 1))
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({
       name: `seed`,
@@ -254,9 +254,9 @@ Deno.test(`setting the limit it has already answers 200 and writes nothing`, asy
 
 Deno.test(`a retried set answers unchanged and logs once, and Undo with the numbers swapped restores the limit`, async () => {
   await withSchema(async (sql, app) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await mirroredSeed(sql)
-    const put = api(app, { id: operator, role: UserRole.OPERATOR })
+    const put = api(app, { id: admin, role: UserRole.ADMIN })
 
     expect((await put(`seed`, body(4, 1))).status).toBe(200)
     // The same request again: the page still sends the 1 it showed, and the limit is 4 now.
@@ -276,11 +276,11 @@ Deno.test(`a retried set answers unchanged and logs once, and Undo with the numb
 
 Deno.test(`a stale expected limit answers 409 LEAD_LIMIT_CHANGED with the limit now and writes nothing`, async () => {
   await withSchema(async (sql, app) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await mirroredSeed(sql)
     const before = await written(sql)
 
-    const response = await api(app, { id: operator, role: UserRole.OPERATOR })(`seed`, body(5, 2))
+    const response = await api(app, { id: admin, role: UserRole.ADMIN })(`seed`, body(5, 2))
     expect(response.status).toBe(409)
     expect((await response.json()).error).toMatchObject({
       reason: `LEAD_LIMIT_CHANGED`,
@@ -293,10 +293,10 @@ Deno.test(`a stale expected limit answers 409 LEAD_LIMIT_CHANGED with the limit 
 
 Deno.test(`a value that is no whole number from 0 to 10, or a project without a page, writes nothing`, async () => {
   await withSchema(async (sql, app) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await mirroredSeed(sql)
     const before = await written(sql)
-    const put = api(app, { id: operator, role: UserRole.OPERATOR })
+    const put = api(app, { id: admin, role: UserRole.ADMIN })
 
     for (
       const bad of [
@@ -320,19 +320,22 @@ Deno.test(`a value that is no whole number from 0 to 10, or a project without a 
   })
 })
 
-Deno.test(`below operator, cross-site or signed out, a set is refused and writes nothing`, async () => {
+Deno.test(`below administrator, cross-site or signed out, a set is refused and writes nothing`, async () => {
   await withSchema(async (sql, app) => {
     const viewer = await account(sql, UserRole.VIEWER)
     const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await mirroredSeed(sql)
     const before = await written(sql)
 
     expect((await api(app, { id: viewer, role: UserRole.VIEWER })(`seed`, body(3, 1))).status)
       .toBe(404)
-    const asOperator = api(app, { id: operator, role: UserRole.OPERATOR })
-    expect((await asOperator(`seed`, body(3, 1), crossSiteHeaders)).status).toBe(403)
+    expect((await api(app, { id: operator, role: UserRole.OPERATOR })(`seed`, body(3, 1))).status)
+      .toBe(403)
+    const asAdmin = api(app, { id: admin, role: UserRole.ADMIN })
+    expect((await asAdmin(`seed`, body(3, 1), crossSiteHeaders)).status).toBe(403)
     const noOrigin = { "content-type": `application/json`, cookie: `sessionIdToken=1:t` }
-    expect((await asOperator(`seed`, body(3, 1), noOrigin)).status).toBe(403)
+    expect((await asAdmin(`seed`, body(3, 1), noOrigin)).status).toBe(403)
     expect((await api(app, null)(`seed`, body(3, 1), sameOriginWithoutCookieHeaders)).status)
       .toBe(401)
     expect(await written(sql)).toEqual(before)
@@ -341,9 +344,9 @@ Deno.test(`below operator, cross-site or signed out, a set is refused and writes
 
 Deno.test(`four sets of one project at once from the same page: one is saved, the rest answer 409 with its value`, async () => {
   await withSchema(async (sql, app) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await mirroredSeed(sql)
-    const actor = { userId: operator, requestId: null }
+    const actor = { userId: admin, requestId: null }
 
     const outcomes = await Promise.all(
       [2, 3, 4, 5].map((value) => setLeadLimit(app, `seed`, value, 1, actor)),
@@ -361,14 +364,14 @@ Deno.test(`four sets of one project at once from the same page: one is saved, th
 
 Deno.test(`a set leaves the old engine's file, its mirrored limits and the shadow tick's reading as they were`, async () => {
   await withSchema(async (sql, app) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     const db = await mirroredSeed(sql)
     const file = snapshot(db)
     const mirrored = await sql`SELECT * FROM engine_project_limits ORDER BY project`
     const changes = await sql`SELECT * FROM engine_limit_changes ORDER BY id`
     const signals = await readSignals(sql)
 
-    const response = await api(app, { id: operator, role: UserRole.OPERATOR })(`seed`, body(6, 1))
+    const response = await api(app, { id: admin, role: UserRole.ADMIN })(`seed`, body(6, 1))
     expect(response.status).toBe(200)
     expect(snapshot(db)).toEqual(file)
     expect(await sql`SELECT * FROM engine_project_limits ORDER BY project`).toEqual(mirrored)

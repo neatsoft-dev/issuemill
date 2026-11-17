@@ -22,6 +22,7 @@ import type { ContactLinkErrorCode } from "@domain/contact-links"
 import type { GroupErrorCode, InvitationErrorCode } from "@domain/groups"
 import type {
   AccessErrorCode,
+  EngineWriteRefusal,
   GUEST_REFUSAL_CODE,
   PictureErrorCode,
   SIGN_UP_CLOSED,
@@ -79,6 +80,7 @@ export const API_ERROR_REASONS = [
 export type ErrorReason =
   | (typeof API_ERROR_REASONS)[number]
   | AccessErrorCode
+  | EngineWriteRefusal
   | typeof GUEST_REFUSAL_CODE
   | typeof SIGN_UP_CLOSED
   | ApiTokenErrorCode

@@ -93,7 +93,8 @@ written to the mirrored `engine_asks` or `engine_queue`, nothing reaches the old
 nothing is posted on GitHub. The old engine went on to queue a blocked item again and comment on
 its pull request; this instance does neither yet.
 
-**You need:** an account with the operator role or higher, and its second factor.
+**You need:** an account with the administrator role, and its second factor. An operator or
+supervisor gets 403 `ENGINE_ADMIN_ONLY`, and nothing is stored.
 
 | Route                            | Body                                       | Answer                                 |
 | -------------------------------- | ------------------------------------------ | -------------------------------------- |

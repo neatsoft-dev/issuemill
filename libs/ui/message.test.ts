@@ -37,6 +37,7 @@ const REASONS: Record<ErrorReason, true> = {
   CATEGORY_NOT_FOUND: true,
   CATEGORY_REQUIRED: true,
   CHANNEL_NOT_FOUND: true,
+  ENGINE_ADMIN_ONLY: true,
   expired: true,
   FILE_CONTENT: true,
   FILE_MISSING: true,

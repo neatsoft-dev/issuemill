@@ -201,8 +201,8 @@ shows up. There is no polling.
 
 `PUT /api/engine/budget` with `{ "value": 150, "expected": 200 }` sets the daily budget in whole
 dollars: `value` is the new budget, `expected` the budget the page showed. Who may call it is the
-same as for every engine page: an operator or higher with the second factor (anyone below gets
-404), behind the same-origin check. Spend sets it in place
+same as for every engine write: an administrator with the second factor (below operator 404, an
+operator or supervisor 403 `ENGINE_ADMIN_ONLY`), behind the same-origin check. Spend sets it in place
 ([spend-page.md](spend-page.md#change-the-daily-budget)), and so does [Limits](limits-page.md).
 The answers, in order:
 

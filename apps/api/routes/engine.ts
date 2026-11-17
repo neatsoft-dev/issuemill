@@ -27,7 +27,7 @@ import {
   StopRunBody,
   type WaitingAnswer,
 } from "@domain/engine"
-import { canOpenAdmin } from "@domain/identity"
+import { canOpenAdmin, canSteerEngine } from "@domain/identity"
 import type { DateRange } from "@spy4x/time/date"
 import type { SignIn } from "@api/services/sign-in.ts"
 import type { APIContext } from "../_types.ts"
@@ -72,6 +72,9 @@ export const SPEND_RANGE_INVALID =
 
 /** The answer to anyone below operator: the engine's pages do not exist for them. */
 export const ENGINE_NOT_FOUND = `Not found`
+
+/** The answer to anyone below administrator who asks for an engine write. */
+export const ENGINE_ADMIN_ONLY = `Only an administrator can change this. Nothing changed.`
 
 /** The answer to a project name that is not valid, or that no project with a page has. */
 export const PROJECT_NOT_FOUND = `Project not found`
@@ -195,8 +198,11 @@ export interface EngineRouteDependencies {
  * operator with their second factor reaches it; below operator every path answers 404, as the
  * operator area does. Its reads take a project's name or a run's id in the path, and the Spend
  * page's range in its query; any other query string is ignored. Its writes (add a project, answer
- * or undo a "Needs you" row, stop a run, set a lead limit) sit behind the same-origin guard and
- * take a JSON body, each listed below.
+ * or undo a "Needs you" row, stop a run, set a lead limit or the daily budget) sit behind the
+ * same-origin guard, then need the administrator role, and take a JSON body, each listed below.
+ * An operator or supervisor who asks for a write gets 403 `ENGINE_ADMIN_ONLY`: the body is not
+ * read and nothing is written, since these writes steer agent runs that act with full rights on
+ * the owner's machine.
  *
  * - `GET /overview` answers the {@link EngineOverview} of all projects.
  * - `GET /projects` answers the {@link EngineProjectList}: one row per project with a page, with its
@@ -221,30 +227,30 @@ export interface EngineRouteDependencies {
  *   {@link RepositoryName}, for the "Add project" page's check as you type; any other name is 400
  *   `PROJECT_NAME_INVALID` without a read.
  * - `POST /projects` with `{ name }` (docs/engine-projects.md) adds `spy4x/<name>` at lead limit 0
- *   and answers 201 `{ name, repo }`. Behind the same-origin guard. A body that is not exactly a
+ *   and answers 201 `{ name, repo }`. Behind the same-origin guard, administrators only. A body that is not exactly a
  *   {@link RepositoryName} under `name` is 400 `PROJECT_NAME_INVALID`; a name registered already
  *   is 409 `PROJECT_EXISTS`; a name with no checkout on the host is 400 `PROJECT_NO_CHECKOUT`.
  *   Each refusal writes nothing.
  * - `POST /answers` with an {@link AnswerBody} (docs/engine-asks.md) answers one "Needs you" row:
  *   a decision with an option, a note or both, any other row with Mark done and an optional note.
- *   It answers 201 with the stored {@link WaitingAnswer}. Behind the same-origin guard. A body
+ *   It answers 201 with the stored {@link WaitingAnswer}. Behind the same-origin guard, administrators only. A body
  *   that is no `AnswerBody` is 400 `ANSWER_INVALID`; a decision with neither is 400
  *   `ANSWER_EMPTY`; an option the row has not is 400 `ANSWER_OPTION_INVALID`; a row that does not
  *   wait now is 409 `ASK_NOT_WAITING`; a row answered already is 409 `ASK_ANSWERED`.
- * - `DELETE /answers/:id` is Undo and answers 200 `{ id }`. Behind the same-origin guard. An id
+ * - `DELETE /answers/:id` is Undo and answers 200 `{ id }`. Behind the same-origin guard, administrators only. An id
  *   that is no UUID or names no answer is 404 `ANSWER_NOT_FOUND`; one undone already is 409
  *   `ANSWER_UNDONE`.
  * - `POST /runs/:id/stop` with a {@link StopRunBody} (docs/engine-runs.md, "From the API") asks a
  *   run of the new engine to wrap up and stop (`now: false`) or to stop now, and answers 202
  *   `{ id, stop }`, the pending {@link RunStop}; the run's supervisor acts on it. Behind the
- *   same-origin guard. Asking again what is pending answers the same stop and writes nothing. An id
+ *   same-origin guard, administrators only. Asking again what is pending answers the same stop and writes nothing. An id
  *   that is no UUID, or no run of the new engine (the mirror's runs included), is 404
  *   `RUN_NOT_FOUND`; a body that is no `StopRunBody` is 400 `STOP_INVALID`; a run that is not
  *   running is 409 `RUN_ENDED`.
  * - `PUT /projects/:name/lead-limit` with a {@link LeadLimitBody} `{ value, expected }`
  *   (docs/engine-projects.md, "Set the lead limit") sets the project's lead limit in this
  *   instance and answers 200 {@link LeadLimitChange} `{ name, leadLimit, previous, running }`.
- *   Behind the same-origin guard. A name that is not a {@link ProjectName} or no project with a
+ *   Behind the same-origin guard, administrators only. A name that is not a {@link ProjectName} or no project with a
  *   page has is 404 with the message `PROJECT_NOT_FOUND`; a body that is no `LeadLimitBody` is 400
  *   `LEAD_LIMIT_INVALID`; a limit that is not `expected` now is 409 `LEAD_LIMIT_CHANGED` with
  *   `details.current`. A `value` equal to the limit now answers 200 and writes nothing, whatever
@@ -252,7 +258,7 @@ export interface EngineRouteDependencies {
  *   two numbers swapped.
  * - `PUT /budget` with a {@link BudgetBody} `{ value, expected }` (docs/engine-overview.md, "Set the
  *   daily budget") sets the daily budget in this instance and answers 200 {@link BudgetChange}
- *   `{ budgetUsd, previous, todayUsd }`. Behind the same-origin guard. A body that is no
+ *   `{ budgetUsd, previous, todayUsd }`. Behind the same-origin guard, administrators only. A body that is no
  *   `BudgetBody` is 400 `BUDGET_INVALID`; a budget that is not `expected` now is 409
  *   `BUDGET_CHANGED` with `details.current`. A `value` equal to the budget now answers 200 and
  *   writes nothing; Undo is the same call with the two numbers swapped.
@@ -300,7 +306,7 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
       if (typeof name !== `string`) return invalidName(c)
       return c.json({ name, state: await dependencies.checkProject(name) })
     })
-    .post(`/projects`, dependencies.mutationGuard, async (c) => {
+    .post(`/projects`, dependencies.mutationGuard, adminOnly, async (c) => {
       // A body that is not JSON, or larger than the API's cap, is not one repository name either.
       const body = AddProjectBody(await readApiJson(c).catch(() => null))
       if (body instanceof type.errors) return invalidName(c)
@@ -319,7 +325,7 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
       }
       return c.json({ name: body.name, repo: projectRepo(body.name) }, 201)
     })
-    .post(`/answers`, dependencies.mutationGuard, async (c) => {
+    .post(`/answers`, dependencies.mutationGuard, adminOnly, async (c) => {
       // A body that is not JSON, or larger than the API's cap, is no answer either.
       const body = AnswerBody(await readApiJson(c).catch(() => null))
       if (body instanceof type.errors) {
@@ -348,7 +354,7 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
           return errorResponse(c, `conflict`, { message: ASK_ANSWERED, reason: `ASK_ANSWERED` })
       }
     })
-    .delete(`/answers/:id`, dependencies.mutationGuard, async (c) => {
+    .delete(`/answers/:id`, dependencies.mutationGuard, adminOnly, async (c) => {
       const id = runId(c.req.param(`id`))
       const outcome = id === null ? `not_found` : await dependencies.undoAnswer(id, actorOf(c))
       if (outcome === `not_found`) {
@@ -362,7 +368,7 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
       }
       return c.json({ id })
     })
-    .post(`/runs/:id/stop`, dependencies.mutationGuard, async (c) => {
+    .post(`/runs/:id/stop`, dependencies.mutationGuard, adminOnly, async (c) => {
       const id = runId(c.req.param(`id`))
       if (id === null) return runNotFound(c)
       // A body that is not JSON, or larger than the API's cap, is no stop either.
@@ -380,7 +386,7 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
           return errorResponse(c, `conflict`, { message: RUN_ENDED, reason: `RUN_ENDED` })
       }
     })
-    .put(`/projects/:name/lead-limit`, dependencies.mutationGuard, async (c) => {
+    .put(`/projects/:name/lead-limit`, dependencies.mutationGuard, adminOnly, async (c) => {
       const name = ProjectName(c.req.param(`name`))
       if (typeof name !== `string`) return projectNotFound(c)
       // A body that is not JSON, or larger than the API's cap, is no lead limit either.
@@ -406,7 +412,7 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
           })
       }
     })
-    .put(`/budget`, dependencies.mutationGuard, async (c) => {
+    .put(`/budget`, dependencies.mutationGuard, adminOnly, async (c) => {
       // A body that is not JSON, or larger than the API's cap, is no budget either.
       const body = BudgetBody(await readApiJson(c).catch(() => null))
       if (body instanceof type.errors) {
@@ -429,6 +435,21 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
 
 const projectNotFound = (c: Context) =>
   errorResponse(c, `not_found`, { message: PROJECT_NOT_FOUND })
+
+/**
+ * Refuses an engine write from anyone below administrator with 403 `ENGINE_ADMIN_ONLY`, before
+ * the body is read or any dependency is called. It runs after the same-origin guard, so a forged
+ * cross-site request is refused the same way whatever the victim's role.
+ */
+const adminOnly: MiddlewareHandler<APIContext> = async (c, next) => {
+  if (!canSteerEngine(c.get("auth")!.user.role)) {
+    return errorResponse(c, `forbidden`, {
+      message: ENGINE_ADMIN_ONLY,
+      reason: `ENGINE_ADMIN_ONLY`,
+    })
+  }
+  await next()
+}
 
 const runNotFound = (c: Context) => errorResponse(c, `not_found`, { message: RUN_NOT_FOUND })
 

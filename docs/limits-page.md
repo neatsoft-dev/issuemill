@@ -1,9 +1,10 @@
 # Limits
 
-Limits is where an operator sets what the lead may spend and run: the daily budget for every
+Limits is where the administrator sets what the lead may spend and run: the daily budget for every
 project, and each project's lead limit, the most lead runs the lead starts there at once.
 
-**You need:** an account with the operator role or higher, and its second factor.
+**You need:** an account with the operator role or higher, and its second factor, to open it; a
+change needs the administrator role (an operator or supervisor gets 403 `ENGINE_ADMIN_ONLY`).
 
 ## Where it is
 

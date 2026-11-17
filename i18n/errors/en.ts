@@ -124,6 +124,7 @@ export default {
   "Reason.CATEGORY_REQUIRED":
     "A published item needs a category. Pick one, or hide the item first.",
   "Reason.CHANNEL_NOT_FOUND": "This channel no longer exists.",
+  "Reason.ENGINE_ADMIN_ONLY": "Only an administrator can change this. Nothing changed.",
   "Reason.FILE_CONTENT": "This file's contents don't match its type.",
   "Reason.FILE_MISSING": "No file came through. Choose a file and try again.",
   "Reason.FILE_TOO_LARGE": "This file is too large.",

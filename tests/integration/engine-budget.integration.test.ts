@@ -172,9 +172,9 @@ async function shown(sql: postgres.Sql, app: postgres.Sql) {
 const tickBudget = async (sql: postgres.Sql) =>
   await sql.begin(async (tx) => (await readInputs(tx, NOW)).budgetUsd)
 
-Deno.test(`an operator sets the budget with its audit row, and Now, Spend and the report read it over the mirrored one`, async () => {
+Deno.test(`an administrator sets the budget with its audit row, and Now, Spend and the report read it over the mirrored one`, async () => {
   await withSchema(async (sql, app, schema) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await mirroredBudget(sql)
     await runToday(sql)
     expect(await shown(sql, app)).toEqual({ now: 200, project: 200, spend: 200, report: 200 })
@@ -189,12 +189,12 @@ Deno.test(`an operator sets the budget with its audit row, and Now, Spend and th
       await listener.listen(ENGINE_CHANGE_CHANNEL, (payload) => {
         if (JSON.parse(payload).schema === schema) notices.push(payload)
       })
-      const response = await api(app, { id: operator, role: UserRole.OPERATOR })(body(150, 200))
+      const response = await api(app, { id: admin, role: UserRole.ADMIN })(body(150, 200))
 
       expect(response.status).toBe(200)
       expect(await response.json()).toEqual({ budgetUsd: 150, previous: 200, todayUsd: 2.5 })
       expect(await sql`SELECT id, usd, updated_by FROM daily_budget`).toEqual([
-        { id: true, usd: 150, updated_by: operator },
+        { id: true, usd: 150, updated_by: admin },
       ])
       expect(
         await sql`
@@ -203,7 +203,7 @@ Deno.test(`an operator sets the budget with its audit row, and Now, Spend and th
           FROM audit_events`,
       ).toEqual([{
         event_kind: BUDGET_SET_EVENT,
-        actor_user_id: operator,
+        actor_user_id: admin,
         request_id: `req-test-1`,
         entity_type: `engine`,
         details: { old: 200, new: 150 },
@@ -223,11 +223,11 @@ Deno.test(`an operator sets the budget with its audit row, and Now, Spend and th
 
 Deno.test(`a budget of 0 set here wins over the mirrored 200 and raises the over-budget alarm`, async () => {
   await withSchema(async (sql, app) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await mirroredBudget(sql)
     await runToday(sql)
 
-    expect((await api(app, { id: operator, role: UserRole.OPERATOR })(body(0, 200))).status)
+    expect((await api(app, { id: admin, role: UserRole.ADMIN })(body(0, 200))).status)
       .toBe(200)
     expect(await shown(sql, app)).toEqual({ now: 0, project: 0, spend: 0, report: 0 })
     expect(needsYou((await readEngineOverview(app, NOW)).banner)?.items).toContainEqual({
@@ -240,11 +240,11 @@ Deno.test(`a budget of 0 set here wins over the mirrored 200 and raises the over
 
 Deno.test(`setting the budget it has already answers 200 and writes nothing`, async () => {
   await withSchema(async (sql, app) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await mirroredBudget(sql)
     const before = await written(sql)
 
-    const response = await api(app, { id: operator, role: UserRole.OPERATOR })(body(200, 200))
+    const response = await api(app, { id: admin, role: UserRole.ADMIN })(body(200, 200))
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ budgetUsd: 200, previous: 200, todayUsd: 0 })
     expect(await written(sql)).toEqual(before)
@@ -253,9 +253,9 @@ Deno.test(`setting the budget it has already answers 200 and writes nothing`, as
 
 Deno.test(`a retried set logs once, and Undo with the numbers swapped restores the budget`, async () => {
   await withSchema(async (sql, app) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await mirroredBudget(sql)
-    const put = api(app, { id: operator, role: UserRole.OPERATOR })
+    const put = api(app, { id: admin, role: UserRole.ADMIN })
 
     expect((await put(body(400, 200))).status).toBe(200)
     // The same request again: the page still sends the 200 it showed, and the budget is 400 now.
@@ -273,11 +273,11 @@ Deno.test(`a retried set logs once, and Undo with the numbers swapped restores t
 
 Deno.test(`a stale expected budget answers 409 BUDGET_CHANGED with the budget now and writes nothing`, async () => {
   await withSchema(async (sql, app) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await mirroredBudget(sql)
     const before = await written(sql)
 
-    const response = await api(app, { id: operator, role: UserRole.OPERATOR })(body(150, 300))
+    const response = await api(app, { id: admin, role: UserRole.ADMIN })(body(150, 300))
     expect(response.status).toBe(409)
     expect((await response.json()).error).toMatchObject({
       reason: `BUDGET_CHANGED`,
@@ -291,10 +291,10 @@ Deno.test(`a stale expected budget answers 409 BUDGET_CHANGED with the budget no
 
 Deno.test(`a value that is no whole number of dollars from 0 to 1000 writes nothing`, async () => {
   await withSchema(async (sql, app) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await mirroredBudget(sql)
     const before = await written(sql)
-    const put = api(app, { id: operator, role: UserRole.OPERATOR })
+    const put = api(app, { id: admin, role: UserRole.ADMIN })
 
     for (
       const bad of [
@@ -313,25 +313,28 @@ Deno.test(`a value that is no whole number of dollars from 0 to 1000 writes noth
   })
 })
 
-Deno.test(`below operator, without the second factor, cross-site or signed out, a set is refused and writes nothing`, async () => {
+Deno.test(`below administrator, without the second factor, cross-site or signed out, a set is refused and writes nothing`, async () => {
   await withSchema(async (sql, app) => {
     const viewer = await account(sql, UserRole.VIEWER)
     const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await mirroredBudget(sql)
     const before = await written(sql)
 
     expect((await api(app, { id: viewer, role: UserRole.VIEWER })(body(150, 200))).status)
       .toBe(404)
+    expect((await api(app, { id: operator, role: UserRole.OPERATOR })(body(150, 200))).status)
+      .toBe(403)
     const pending = api(app, {
-      id: operator,
-      role: UserRole.OPERATOR,
+      id: admin,
+      role: UserRole.ADMIN,
       secondFactorPending: true,
     })
     expect((await pending(body(150, 200))).status).toBe(401)
-    const asOperator = api(app, { id: operator, role: UserRole.OPERATOR })
-    expect((await asOperator(body(150, 200), crossSiteHeaders)).status).toBe(403)
+    const asAdmin = api(app, { id: admin, role: UserRole.ADMIN })
+    expect((await asAdmin(body(150, 200), crossSiteHeaders)).status).toBe(403)
     const noOrigin = { "content-type": `application/json`, cookie: `sessionIdToken=1:t` }
-    expect((await asOperator(body(150, 200), noOrigin)).status).toBe(403)
+    expect((await asAdmin(body(150, 200), noOrigin)).status).toBe(403)
     expect((await api(app, null)(body(150, 200), sameOriginWithoutCookieHeaders)).status)
       .toBe(401)
     expect(await written(sql)).toEqual(before)
@@ -340,9 +343,9 @@ Deno.test(`below operator, without the second factor, cross-site or signed out, 
 
 Deno.test(`four sets at once from the same page: one is saved, the rest answer 409 with its value`, async () => {
   await withSchema(async (sql, app) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await mirroredBudget(sql)
-    const actor = { userId: operator, requestId: null }
+    const actor = { userId: admin, requestId: null }
 
     const outcomes = await Promise.all(
       [100, 150, 250, 500].map((value) => setBudget(app, value, 200, actor, NOW)),
@@ -360,13 +363,13 @@ Deno.test(`four sets at once from the same page: one is saved, the rest answer 4
 
 Deno.test(`a set leaves the old engine's file, the mirrored engine_meta and the tick's budget as they were, and the next mirror pass keeps it`, async () => {
   await withSchema(async (sql, app) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     const db = await mirroredBudget(sql)
     const file = snapshot(db)
     const meta = await sql`SELECT * FROM engine_meta ORDER BY key`
     expect(await tickBudget(sql)).toBe(200)
 
-    const response = await api(app, { id: operator, role: UserRole.OPERATOR })(body(600, 200))
+    const response = await api(app, { id: admin, role: UserRole.ADMIN })(body(600, 200))
     expect(response.status).toBe(200)
     expect(snapshot(db)).toEqual(file)
     expect(await sql`SELECT * FROM engine_meta ORDER BY key`).toEqual(meta)

@@ -154,6 +154,7 @@ export default {
   "Reason.CATEGORY_NOT_FOUND": "هذه الفئة لم تعد موجودة. اختر فئة أخرى.",
   "Reason.CATEGORY_REQUIRED": "العنصر المنشور يحتاج إلى فئة. اختر فئة، أو أخفِ العنصر أولًا.",
   "Reason.CHANNEL_NOT_FOUND": "هذه القناة لم تعد موجودة.",
+  "Reason.ENGINE_ADMIN_ONLY": "يمكن للمسؤول فقط تغيير هذا. لم يتغيّر شيء.",
   "Reason.FILE_CONTENT": "محتوى هذا الملف لا يطابق نوعه.",
   "Reason.FILE_MISSING": "لم يصلنا أي ملف. اختر ملفًا وحاول مرة أخرى.",
   "Reason.FILE_TOO_LARGE": "هذا الملف كبير جدًا.",

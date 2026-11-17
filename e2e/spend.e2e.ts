@@ -16,7 +16,7 @@ import { signUpWithCode } from "./fixtures/sign-up.ts"
 const appBase = "http://app.localhost"
 const headers = { origin: appBase, "sec-fetch-site": "same-origin" }
 const password = "Passw0rd!"
-const OPERATOR = 2
+const ADMIN = 4
 
 /** The WCAG A and AA rules axe-core checks a page against. */
 const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
@@ -28,8 +28,8 @@ async function cleanup(request: APIRequestContext, email: string): Promise<void>
   expect.soft(response.status(), await response.text()).toBe(200)
 }
 
-/** Signs up `email`, then makes them the operator, who may open Spend; signed out after. */
-async function signUpOperator(request: APIRequestContext, email: string): Promise<void> {
+/** Signs up `email`, then makes them an administrator, who may open Spend and change the engine; signed out after. */
+async function signUpAdmin(request: APIRequestContext, email: string): Promise<void> {
   const response = await signUpWithCode(request, `${appBase}/api/auth/password/sign-up`, {
     headers,
     data: { email, password },
@@ -38,7 +38,7 @@ async function signUpOperator(request: APIRequestContext, email: string): Promis
   const signedOut = await request.post(`${appBase}/api/auth/sign-out`, { headers })
   expect(signedOut.ok(), await signedOut.text()).toBe(true)
   const promoted = await request.post(`${appBase}/api/test/set-role`, {
-    data: { login: email, role: OPERATOR },
+    data: { login: email, role: ADMIN },
   })
   expect(promoted.ok(), await promoted.text()).toBe(true)
 }
@@ -126,7 +126,7 @@ test.describe("Spend", () => {
     test.setTimeout(120_000)
     const email = `e2e-spend-${uuidV7().slice(-8)}@example.com`
     try {
-      await signUpOperator(request, email)
+      await signUpAdmin(request, email)
       await signIn(page, email, password)
       const title = page.locator("[data-e2e=page-title]")
 
@@ -208,7 +208,7 @@ test.describe("Spend", () => {
       return ((await response.json()) as { budgetUsd: number }).budgetUsd
     }
     try {
-      await signUpOperator(request, email)
+      await signUpAdmin(request, email)
       await signIn(page, email, password)
       original = await budgetNow()
       const next = original === 150 ? 151 : 150

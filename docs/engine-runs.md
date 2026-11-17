@@ -100,7 +100,8 @@ and `ENGINE_RUN_ID`. A `claude` the unit cannot find means it is not on the `PAT
 ## From the API
 
 `POST /api/engine/runs/:id/stop` with `{ "now": false }` (wrap up and stop) or `{ "now": true }`
-(stop now) is for the run page's Stop dialog. An operator only, behind the same-origin guard. It
+(stop now) is for the run page's Stop dialog. An administrator only, behind the same-origin guard: an operator or supervisor gets 403
+`ENGINE_ADMIN_ONLY`. It
 answers 202 `{ id, stop }`: when the stop was asked, the deadline of a graceful stop (10 minutes
 later) and whether it is a stop now. An id that is no run of this engine answers 404, a run that is
 not running 409 `RUN_ENDED`, and a body that is neither 400 `STOP_INVALID`.

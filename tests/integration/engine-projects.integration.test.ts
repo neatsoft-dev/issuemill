@@ -137,9 +137,9 @@ async function mirroredSeed(sql: postgres.Sql): Promise<DatabaseSync> {
   return db
 }
 
-Deno.test(`an operator adds a repository with a checkout, at lead limit 0, with its audit row`, async () => {
+Deno.test(`an administrator adds a repository with a checkout, at lead limit 0, with its audit row`, async () => {
   await withSchema(async (sql, app, schema) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await recordCheckouts(sql, [`financy`, `seed`], NOW)
     const listener = postgres({
       ...buildPostgresOptions(requireDbConnection()),
@@ -152,21 +152,21 @@ Deno.test(`an operator adds a repository with a checkout, at lead limit 0, with 
       await listener.listen(ENGINE_CHANGE_CHANNEL, (payload) => {
         if (JSON.parse(payload).schema === schema) notices.push(payload)
       })
-      const response = await api(app, { id: operator, role: UserRole.OPERATOR }).add(
+      const response = await api(app, { id: admin, role: UserRole.ADMIN }).add(
         body(`financy`),
       )
 
       expect(response.status).toBe(201)
       expect(await response.json()).toEqual({ name: `financy`, repo: `spy4x/financy` })
       expect(await sql`SELECT name, repo, added_by FROM projects_added`).toEqual([
-        { name: `financy`, repo: `spy4x/financy`, added_by: operator },
+        { name: `financy`, repo: `spy4x/financy`, added_by: admin },
       ])
       expect(
         await sql`
           SELECT event_kind, actor_user_id, request_id, entity_type, details FROM audit_events`,
       ).toEqual([{
         event_kind: PROJECT_ADDED_EVENT,
-        actor_user_id: operator,
+        actor_user_id: admin,
         request_id: `req-test-1`,
         entity_type: `project`,
         details: { name: `financy`, repo: `spy4x/financy` },
@@ -187,11 +187,11 @@ Deno.test(`an operator adds a repository with a checkout, at lead limit 0, with 
 
 Deno.test(`a name the old engine registered answers 409 and writes nothing`, async () => {
   await withSchema(async (sql, app) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await mirroredSeed(sql)
     await recordCheckouts(sql, [`seed`], NOW)
     const before = await written(sql)
-    const client = api(app, { id: operator, role: UserRole.OPERATOR })
+    const client = api(app, { id: admin, role: UserRole.ADMIN })
 
     const response = await client.add(body(`seed`))
     expect(response.status).toBe(409)
@@ -203,9 +203,9 @@ Deno.test(`a name the old engine registered answers 409 and writes nothing`, asy
 
 Deno.test(`a name added here checks as a project and answers 409 when added again, keeping one row`, async () => {
   await withSchema(async (sql, app) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await recordCheckouts(sql, [`financy`], NOW)
-    const client = api(app, { id: operator, role: UserRole.OPERATOR })
+    const client = api(app, { id: admin, role: UserRole.ADMIN })
 
     expect((await client.add(body(`financy`))).status).toBe(201)
     expect(await (await client.check(`financy`)).json()).toEqual({
@@ -223,9 +223,9 @@ Deno.test(`a name added here checks as a project and answers 409 when added agai
 
 Deno.test(`two adds of one name at once add it once`, async () => {
   await withSchema(async (sql, app) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await recordCheckouts(sql, [`financy`], NOW)
-    const actor = { userId: operator, requestId: null }
+    const actor = { userId: admin, requestId: null }
 
     const outcomes = await Promise.all([
       addProject(app, `financy`, actor),
@@ -239,10 +239,10 @@ Deno.test(`two adds of one name at once add it once`, async () => {
 
 Deno.test(`a bad name or a name with no checkout answers 400 and writes nothing`, async () => {
   await withSchema(async (sql, app) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await recordCheckouts(sql, [`financy`], NOW)
     const before = await written(sql)
-    const client = api(app, { id: operator, role: UserRole.OPERATOR })
+    const client = api(app, { id: admin, role: UserRole.ADMIN })
 
     for (
       const bad of [body(`..`), body(`-rf`), body(`spy4x/financy`), `{"name":"financy","x":1}`]
@@ -262,19 +262,24 @@ Deno.test(`a bad name or a name with no checkout answers 400 and writes nothing`
   })
 })
 
-Deno.test(`below operator, cross-site or signed out, an add is refused and writes nothing`, async () => {
+Deno.test(`below administrator, cross-site or signed out, an add is refused and writes nothing`, async () => {
   await withSchema(async (sql, app) => {
     const viewer = await account(sql, UserRole.VIEWER)
     const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await recordCheckouts(sql, [`financy`], NOW)
     const before = await written(sql)
 
     const asViewer = await api(app, { id: viewer, role: UserRole.VIEWER }).add(body(`financy`))
     expect(asViewer.status).toBe(404)
-    const crossSite = await api(app, { id: operator, role: UserRole.OPERATOR })
+    const asOperator = await api(app, { id: operator, role: UserRole.OPERATOR }).add(
+      body(`financy`),
+    )
+    expect(asOperator.status).toBe(403)
+    const crossSite = await api(app, { id: admin, role: UserRole.ADMIN })
       .add(body(`financy`), crossSiteHeaders)
     expect(crossSite.status).toBe(403)
-    const noOrigin = await api(app, { id: operator, role: UserRole.OPERATOR })
+    const noOrigin = await api(app, { id: admin, role: UserRole.ADMIN })
       .add(body(`financy`), { "content-type": `application/json`, cookie: `sessionIdToken=1:t` })
     expect(noOrigin.status).toBe(403)
     const signedOut = await api(app, null).add(body(`financy`), sameOriginWithoutCookieHeaders)
@@ -285,14 +290,14 @@ Deno.test(`below operator, cross-site or signed out, an add is refused and write
 
 Deno.test(`an add leaves the old engine's file and its mirrored registry as they were`, async () => {
   await withSchema(async (sql, app) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     const db = await mirroredSeed(sql)
     await recordCheckouts(sql, [`financy`, `seed`], NOW)
     const file = snapshot(db)
     const registry = await sql`SELECT * FROM engine_projects ORDER BY name`
     const limits = await sql`SELECT * FROM engine_project_limits ORDER BY project`
 
-    const response = await api(app, { id: operator, role: UserRole.OPERATOR }).add(body(`financy`))
+    const response = await api(app, { id: admin, role: UserRole.ADMIN }).add(body(`financy`))
     expect(response.status).toBe(201)
     expect(snapshot(db)).toEqual(file)
     expect(await sql`SELECT * FROM engine_projects ORDER BY name`).toEqual(registry)

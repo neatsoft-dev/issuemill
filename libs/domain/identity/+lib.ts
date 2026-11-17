@@ -987,6 +987,18 @@ export function canOpenAdmin(role: UserRole | undefined | null): boolean {
   return typeof role === "number" && role >= ADMIN_MIN_ROLE
 }
 
+/**
+ * Whether a person with `role` may change the engine: add a project, answer or undo a "Needs you"
+ * row, stop a run, set a lead limit or the daily budget. These steer agent runs that act with
+ * full rights on the owner's machine, so only an administrator may; an operator reads only.
+ */
+export function canSteerEngine(role: UserRole | undefined | null): boolean {
+  return typeof role === "number" && role >= UserRole.ADMIN
+}
+
+/** Why an engine write was refused: the person is below administrator ({@link canSteerEngine}). */
+export type EngineWriteRefusal = "ENGINE_ADMIN_ONLY"
+
 /** How many people one page of the operator's user list shows. */
 export const ADMIN_USERS_PAGE_SIZE = 25
 

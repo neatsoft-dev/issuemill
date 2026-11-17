@@ -37,6 +37,7 @@ import {
   BUDGET_INVALID,
   budgetChanged,
   createEngineRoute,
+  ENGINE_ADMIN_ONLY,
   ENGINE_NOT_FOUND,
   LEAD_LIMIT_INVALID,
   leadLimitChanged,
@@ -218,6 +219,7 @@ const checkName = (app: ReturnType<typeof buildApp>[`app`], name: string) =>
   app.request(`${API_URL}/engine/projects/${name}/check`, { headers: sameOriginHeaders })
 
 const operator = buildAuthData({ user: { id: 7, role: UserRole.OPERATOR } })
+const admin = buildAuthData({ user: { id: 7, role: UserRole.ADMIN } })
 const getProject = (app: ReturnType<typeof buildApp>[`app`], name: string) =>
   app.request(`${API_URL}/engine/projects/${name}`, { headers: sameOriginHeaders })
 
@@ -478,8 +480,8 @@ describe(`project list route`, () => {
 })
 
 describe(`add project routes`, () => {
-  it(`adds a free name for the operator and answers 201 with its repository`, async () => {
-    const { app, adds, limited } = buildApp(operator)
+  it(`adds a free name for an administrator and answers 201 with its repository`, async () => {
+    const { app, adds, limited } = buildApp(admin)
     const response = await postProject(app, JSON.stringify({ name: `financy` }))
 
     expect(response.status).toBe(201)
@@ -489,7 +491,7 @@ describe(`add project routes`, () => {
   })
 
   it(`answers 409 PROJECT_EXISTS for a registered name`, async () => {
-    const { app } = buildApp(operator)
+    const { app } = buildApp(admin)
     const response = await postProject(app, JSON.stringify({ name: `seed` }))
 
     expect(response.status).toBe(409)
@@ -500,7 +502,7 @@ describe(`add project routes`, () => {
   })
 
   it(`answers 400 PROJECT_NO_CHECKOUT for a name with no checkout`, async () => {
-    const { app } = buildApp(operator)
+    const { app } = buildApp(admin)
     const response = await postProject(app, JSON.stringify({ name: `ghost` }))
 
     expect(response.status).toBe(400)
@@ -511,7 +513,7 @@ describe(`add project routes`, () => {
   })
 
   it(`answers 400 PROJECT_NAME_INVALID for any body that is not one repository name, adding nothing`, async () => {
-    const { app, adds } = buildApp(operator)
+    const { app, adds } = buildApp(admin)
     const bodies = [
       `not json`,
       `null`,
@@ -544,7 +546,7 @@ describe(`add project routes`, () => {
   })
 
   it(`refuses a cross-site post or one without a session, adding nothing`, async () => {
-    const crossSite = buildApp(operator)
+    const crossSite = buildApp(admin)
     const refused = await postProject(
       crossSite.app,
       JSON.stringify({ name: `financy` }),
@@ -628,8 +630,8 @@ const undo = (
 ) => app.request(`${API_URL}/engine/answers/${id}`, { method: `DELETE`, headers })
 
 describe(`answer routes`, () => {
-  it(`stores an answer for the operator and answers 201 with it`, async () => {
-    const { app, answers, limited } = buildApp(operator)
+  it(`stores an answer for an administrator and answers 201 with it`, async () => {
+    const { app, answers, limited } = buildApp(admin)
     const response = await postAnswer(app, JSON.stringify({ askId: ASK, option: 0, note: ` go ` }))
 
     expect(response.status).toBe(201)
@@ -642,14 +644,14 @@ describe(`answer routes`, () => {
   })
 
   it(`passes a blocked item's Mark done on with its since as toISOString writes it`, async () => {
-    const { app, answers } = buildApp(operator)
+    const { app, answers } = buildApp(admin)
     const body = { issue: `spy4x/seed#7`, since: `2026-11-12T09:00:00Z` }
     expect((await postAnswer(app, JSON.stringify(body))).status).toBe(201)
     expect(answers[0][0]).toEqual({ issue: `spy4x/seed#7`, since: `2026-11-12T09:00:00.000Z` })
   })
 
   it(`answers each refusal of the store with its own status and reason`, async () => {
-    const { app } = buildApp(operator)
+    const { app } = buildApp(admin)
     const cases = [
       [GONE, 409, `ASK_NOT_WAITING`, ASK_NOT_WAITING],
       [UNDONE, 409, `ASK_ANSWERED`, ASK_ANSWERED],
@@ -664,7 +666,7 @@ describe(`answer routes`, () => {
   })
 
   it(`answers 400 ANSWER_INVALID for any body that is no answer, storing nothing`, async () => {
-    const { app, answers } = buildApp(operator)
+    const { app, answers } = buildApp(admin)
     const bodies = [
       `not json`,
       `null`,
@@ -689,12 +691,12 @@ describe(`answer routes`, () => {
   })
 
   it(`answers 500 when the store fails`, async () => {
-    const { app } = buildApp(operator, true)
+    const { app } = buildApp(admin, true)
     expect((await postAnswer(app, JSON.stringify({ askId: ASK, option: 0 }))).status).toBe(500)
   })
 
-  it(`undoes an answer for the operator and answers 200 with its id`, async () => {
-    const { app, undos } = buildApp(operator)
+  it(`undoes an answer for an administrator and answers 200 with its id`, async () => {
+    const { app, undos } = buildApp(admin)
     const response = await undo(app, ASK)
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ id: ASK })
@@ -702,7 +704,7 @@ describe(`answer routes`, () => {
   })
 
   it(`answers 404 to the Undo of an unknown answer or no UUID, and 409 to one undone already`, async () => {
-    const { app, undos } = buildApp(operator)
+    const { app, undos } = buildApp(admin)
     for (const id of [GONE, `42`, `%27%3B%20DROP%20TABLE%20ask_answers`]) {
       const response = await undo(app, id)
       expect(response.status, id).toBe(404)
@@ -727,7 +729,7 @@ describe(`answer routes`, () => {
   })
 
   it(`refuses a cross-site or signed-out answer or Undo, touching nothing`, async () => {
-    const crossSite = buildApp(operator)
+    const crossSite = buildApp(admin)
     const body = JSON.stringify({ askId: ASK, option: 0 })
     expect((await postAnswer(crossSite.app, body, crossSiteHeaders)).status).toBe(403)
     expect((await undo(crossSite.app, ASK, crossSiteHeaders)).status).toBe(403)
@@ -753,8 +755,8 @@ const postStop = (
 ) => app.request(`${API_URL}/engine/runs/${id}/stop`, { method: `POST`, headers, body })
 
 describe(`stop routes`, () => {
-  it(`asks a graceful stop for the operator and answers 202 with its deadline`, async () => {
-    const { app, stops, limited } = buildApp(operator)
+  it(`asks a graceful stop for an administrator and answers 202 with its deadline`, async () => {
+    const { app, stops, limited } = buildApp(admin)
     const response = await postStop(app, RUN_ID, JSON.stringify({ now: false }))
 
     expect(response.status).toBe(202)
@@ -764,7 +766,7 @@ describe(`stop routes`, () => {
   })
 
   it(`asks a stop now and answers 202 without a deadline`, async () => {
-    const { app, stops } = buildApp(operator)
+    const { app, stops } = buildApp(admin)
     const response = await postStop(app, RUN_ID, JSON.stringify({ now: true }))
 
     expect(response.status).toBe(202)
@@ -773,7 +775,7 @@ describe(`stop routes`, () => {
   })
 
   it(`answers 404 RUN_NOT_FOUND to an unknown run, and to no UUID without asking`, async () => {
-    const { app, stops } = buildApp(operator)
+    const { app, stops } = buildApp(admin)
     const unknown = `01a1cc62-8ac8-75b4-ba95-0229c4530c02`
     for (const id of [unknown, `42`, `%27%3B%20DROP%20TABLE%20runs`]) {
       const response = await postStop(app, id, JSON.stringify({ now: true }))
@@ -784,14 +786,14 @@ describe(`stop routes`, () => {
   })
 
   it(`answers 409 RUN_ENDED to a run that is not running`, async () => {
-    const { app } = buildApp(operator)
+    const { app } = buildApp(admin)
     const response = await postStop(app, ENDED_RUN, JSON.stringify({ now: false }))
     expect(response.status).toBe(409)
     expect(await apiError(response)).toMatchObject({ reason: `RUN_ENDED`, message: RUN_ENDED })
   })
 
   it(`answers 400 STOP_INVALID for any body that is no stop, asking nothing`, async () => {
-    const { app, stops } = buildApp(operator)
+    const { app, stops } = buildApp(admin)
     const bodies = [
       `not json`,
       `null`,
@@ -815,7 +817,7 @@ describe(`stop routes`, () => {
   })
 
   it(`answers 500 when the store fails`, async () => {
-    const { app } = buildApp(operator, true)
+    const { app } = buildApp(admin, true)
     expect((await postStop(app, RUN_ID, JSON.stringify({ now: true }))).status).toBe(500)
   })
 
@@ -826,7 +828,7 @@ describe(`stop routes`, () => {
   })
 
   it(`refuses a cross-site or signed-out stop, asking nothing`, async () => {
-    const crossSite = buildApp(operator)
+    const crossSite = buildApp(admin)
     const body = JSON.stringify({ now: true })
     expect((await postStop(crossSite.app, RUN_ID, body, crossSiteHeaders)).status).toBe(403)
     expect(crossSite.stops).toEqual([])
@@ -934,8 +936,8 @@ const putLeadLimit = (
 const limitBody = (value: unknown, expected: unknown) => JSON.stringify({ value, expected })
 
 describe(`lead limit route`, () => {
-  it(`sets the limit for the operator and answers the new, the previous and the running`, async () => {
-    const { app, sets, limited } = buildApp(operator)
+  it(`sets the limit for an administrator and answers the new, the previous and the running`, async () => {
+    const { app, sets, limited } = buildApp(admin)
     const response = await putLeadLimit(app, `seed`, limitBody(5, 2))
 
     expect(response.status).toBe(200)
@@ -945,21 +947,21 @@ describe(`lead limit route`, () => {
   })
 
   it(`undoes a set with the same call, the two numbers swapped`, async () => {
-    const { app } = buildApp(operator)
+    const { app } = buildApp(admin)
     expect((await putLeadLimit(app, `seed`, limitBody(0, 2))).status).toBe(200)
     const undo = await putLeadLimit(app, `seed`, limitBody(2, 0))
     expect(await undo.json()).toEqual({ name: `seed`, leadLimit: 2, previous: 0, running: 3 })
   })
 
   it(`answers 200 with the limit unchanged when the value is the limit now`, async () => {
-    const { app } = buildApp(operator)
+    const { app } = buildApp(admin)
     const response = await putLeadLimit(app, `seed`, limitBody(2, 2))
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ name: `seed`, leadLimit: 2, previous: 2, running: 3 })
   })
 
   it(`answers 409 LEAD_LIMIT_CHANGED with the limit now when the page showed another`, async () => {
-    const { app } = buildApp(operator)
+    const { app } = buildApp(admin)
     const response = await putLeadLimit(app, `seed`, limitBody(5, 4))
 
     expect(response.status).toBe(409)
@@ -974,7 +976,7 @@ describe(`lead limit route`, () => {
   })
 
   it(`answers 400 LEAD_LIMIT_INVALID for any body that is no whole number from 0 to 10, setting nothing`, async () => {
-    const { app, sets } = buildApp(operator)
+    const { app, sets } = buildApp(admin)
     const bodies = [
       limitBody(-1, 2),
       limitBody(11, 2),
@@ -1006,7 +1008,7 @@ describe(`lead limit route`, () => {
   })
 
   it(`accepts the bounds 0 and 10, and an expected limit above 10`, async () => {
-    const { app } = buildApp(operator)
+    const { app } = buildApp(admin)
     expect((await putLeadLimit(app, `seed`, limitBody(10, 2))).status).toBe(200)
     expect((await putLeadLimit(app, `seed`, limitBody(0, 10))).status).toBe(200)
     // A page showing a mirrored 12 reaches the store, which answers that it is not 12.
@@ -1014,7 +1016,7 @@ describe(`lead limit route`, () => {
   })
 
   it(`answers 404 to a project without a page, and to a name no project may have, setting nothing for the latter`, async () => {
-    const { app, sets } = buildApp(operator)
+    const { app, sets } = buildApp(admin)
     const unknown = await putLeadLimit(app, `ghost`, limitBody(3, 0))
     expect(unknown.status).toBe(404)
     expect((await apiError(unknown)).message).toBe(PROJECT_NOT_FOUND)
@@ -1035,7 +1037,7 @@ describe(`lead limit route`, () => {
   })
 
   it(`refuses a cross-site or signed-out set, setting nothing`, async () => {
-    const crossSite = buildApp(operator)
+    const crossSite = buildApp(admin)
     expect((await putLeadLimit(crossSite.app, `seed`, limitBody(5, 2), crossSiteHeaders)).status)
       .toBe(403)
     expect(crossSite.sets).toEqual([])
@@ -1048,7 +1050,7 @@ describe(`lead limit route`, () => {
   })
 
   it(`answers 500 when the store fails`, async () => {
-    const { app } = buildApp(operator, true)
+    const { app } = buildApp(admin, true)
     expect((await putLeadLimit(app, `seed`, limitBody(5, 2))).status).toBe(500)
   })
 })
@@ -1060,8 +1062,8 @@ const putBudget = (
 ) => app.request(`${API_URL}/engine/budget`, { method: `PUT`, headers, body })
 
 describe(`budget route`, () => {
-  it(`sets the budget for the operator and answers the new, the previous and today's spend`, async () => {
-    const { app, budgetSets, limited } = buildApp(operator)
+  it(`sets the budget for an administrator and answers the new, the previous and today's spend`, async () => {
+    const { app, budgetSets, limited } = buildApp(admin)
     const response = await putBudget(app, limitBody(150, 300))
 
     expect(response.status).toBe(200)
@@ -1071,21 +1073,21 @@ describe(`budget route`, () => {
   })
 
   it(`undoes a set with the same call, the two numbers swapped`, async () => {
-    const { app } = buildApp(operator)
+    const { app } = buildApp(admin)
     expect((await putBudget(app, limitBody(0, 300))).status).toBe(200)
     const undo = await putBudget(app, limitBody(300, 0))
     expect(await undo.json()).toEqual({ budgetUsd: 300, previous: 0, todayUsd: 12.5 })
   })
 
   it(`answers 200 with the budget unchanged when the value is the budget now`, async () => {
-    const { app } = buildApp(operator)
+    const { app } = buildApp(admin)
     const response = await putBudget(app, limitBody(300, 300))
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ budgetUsd: 300, previous: 300, todayUsd: 12.5 })
   })
 
   it(`answers 409 BUDGET_CHANGED with the budget now when the page showed another`, async () => {
-    const { app } = buildApp(operator)
+    const { app } = buildApp(admin)
     const response = await putBudget(app, limitBody(150, 200))
 
     expect(response.status).toBe(409)
@@ -1100,7 +1102,7 @@ describe(`budget route`, () => {
   })
 
   it(`answers 400 BUDGET_INVALID for any body that is no whole number of dollars from 0 to 1000, setting nothing`, async () => {
-    const { app, budgetSets } = buildApp(operator)
+    const { app, budgetSets } = buildApp(admin)
     const bodies = [
       limitBody(-1, 300),
       limitBody(1001, 300),
@@ -1134,7 +1136,7 @@ describe(`budget route`, () => {
   })
 
   it(`accepts the bounds 0 and 1000, and an expected budget above 1000`, async () => {
-    const { app } = buildApp(operator)
+    const { app } = buildApp(admin)
     expect((await putBudget(app, limitBody(1000, 300))).status).toBe(200)
     expect((await putBudget(app, limitBody(0, 1000))).status).toBe(200)
     // An expected budget no page can show reaches the store, which answers that it is not that.
@@ -1150,7 +1152,7 @@ describe(`budget route`, () => {
   })
 
   it(`refuses a cross-site or signed-out set, setting nothing`, async () => {
-    const crossSite = buildApp(operator)
+    const crossSite = buildApp(admin)
     expect((await putBudget(crossSite.app, limitBody(150, 300), crossSiteHeaders)).status)
       .toBe(403)
     expect(crossSite.budgetSets).toEqual([])
@@ -1161,9 +1163,9 @@ describe(`budget route`, () => {
     expect(signedOut.budgetSets).toEqual([])
   })
 
-  it(`refuses an operator who has not entered the second factor yet, setting nothing`, async () => {
+  it(`refuses an administrator who has not entered the second factor yet, setting nothing`, async () => {
     const { app, budgetSets } = buildApp(buildAuthData({
-      user: { id: 7, role: UserRole.OPERATOR, mfa: UserMFAStatus.CONFIGURED },
+      user: { id: 7, role: UserRole.ADMIN, mfa: UserMFAStatus.CONFIGURED },
       session: { secondFactor: SecondFactorStatus.Pending },
     }))
     expect((await putBudget(app, limitBody(150, 300))).status).toBe(401)
@@ -1171,7 +1173,108 @@ describe(`budget route`, () => {
   })
 
   it(`answers 500 when the store fails`, async () => {
-    const { app } = buildApp(operator, true)
+    const { app } = buildApp(admin, true)
     expect((await putBudget(app, limitBody(150, 300))).status).toBe(500)
+  })
+})
+
+/** Each engine write, with a body that succeeds for an administrator, and the status it answers. */
+const WRITES: {
+  name: string
+  send: (app: ReturnType<typeof buildApp>[`app`], body?: string) => Response | Promise<Response>
+  status: number
+}[] = [
+  {
+    name: `POST /projects`,
+    send: (app, body) => postProject(app, body ?? JSON.stringify({ name: `financy` })),
+    status: 201,
+  },
+  {
+    name: `POST /answers`,
+    send: (app, body) => postAnswer(app, body ?? JSON.stringify({ askId: ASK, option: 0 })),
+    status: 201,
+  },
+  { name: `DELETE /answers/:id`, send: (app) => undo(app, ASK), status: 200 },
+  {
+    name: `POST /runs/:id/stop`,
+    send: (app, body) => postStop(app, RUN_ID, body ?? JSON.stringify({ now: false })),
+    status: 202,
+  },
+  {
+    name: `PUT /projects/:name/lead-limit`,
+    send: (app, body) => putLeadLimit(app, `seed`, body ?? limitBody(5, 2)),
+    status: 200,
+  },
+  {
+    name: `PUT /budget`,
+    send: (app, body) => putBudget(app, body ?? limitBody(150, 300)),
+    status: 200,
+  },
+]
+
+/** Every dependency call the fake app recorded, reads and writes alike. */
+const recorded = (built: ReturnType<typeof buildApp>) =>
+  [
+    built.calls,
+    built.projects,
+    built.checks,
+    built.adds,
+    built.answers,
+    built.undos,
+    built.stops,
+    built.sets,
+    built.budgetSets,
+  ].flat()
+
+describe(`engine writes need the administrator role`, () => {
+  const supervisor = buildAuthData({ user: { id: 7, role: UserRole.SUPERVISOR } })
+
+  for (const write of WRITES) {
+    it(`answers 403 ENGINE_ADMIN_ONLY to an operator's ${write.name}, calling nothing`, async () => {
+      const built = buildApp(operator)
+      const response = await write.send(built.app)
+      expect(response.status).toBe(403)
+      expect(await apiError(response)).toMatchObject({
+        reason: `ENGINE_ADMIN_ONLY`,
+        message: ENGINE_ADMIN_ONLY,
+      })
+      expect(recorded(built)).toEqual([])
+    })
+  }
+
+  it(`refuses an operator before reading the body: a bad body is 403 too`, async () => {
+    for (const write of WRITES) {
+      const built = buildApp(operator)
+      expect((await write.send(built.app, `not json`)).status, write.name).toBe(403)
+      expect(recorded(built), write.name).toEqual([])
+    }
+  })
+
+  it(`refuses a supervisor every write and lets an administrator make each`, async () => {
+    for (const write of WRITES) {
+      const refused = buildApp(supervisor)
+      expect((await write.send(refused.app)).status, write.name).toBe(403)
+      expect(recorded(refused), write.name).toEqual([])
+
+      const allowed = buildApp(admin)
+      expect((await write.send(allowed.app)).status, write.name).toBe(write.status)
+    }
+  })
+
+  it(`still lets an operator and a supervisor read every page and the name check`, async () => {
+    for (const reader of [operator, supervisor]) {
+      const { app } = buildApp(reader)
+      expect((await get(app)).status).toBe(200)
+      expect((await getRuns(app)).status).toBe(200)
+      expect((await getRun(app, RUN_ID)).status).toBe(200)
+      expect((await getProject(app, `seed`)).status).toBe(200)
+      expect((await checkName(app, `financy`)).status).toBe(200)
+      expect(
+        (await app.request(`${API_URL}/engine/projects`, { headers: sameOriginHeaders })).status,
+      ).toBe(200)
+      expect(
+        (await app.request(`${API_URL}/engine/spend`, { headers: sameOriginHeaders })).status,
+      ).toBe(200)
+    }
   })
 })

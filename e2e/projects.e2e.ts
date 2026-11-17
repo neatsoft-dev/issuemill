@@ -14,7 +14,7 @@ import { signUpWithCode } from "./fixtures/sign-up.ts"
 const appBase = "http://app.localhost"
 const headers = { origin: appBase, "sec-fetch-site": "same-origin" }
 const password = "Passw0rd!"
-const OPERATOR = 2
+const ADMIN = 4
 
 /** The WCAG A and AA rules axe-core checks a page against. */
 const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
@@ -26,8 +26,8 @@ async function cleanup(request: APIRequestContext, email: string): Promise<void>
   expect.soft(response.status(), await response.text()).toBe(200)
 }
 
-/** Signs up `email`, then makes them the operator, who may open Projects; signed out after. */
-async function signUpOperator(request: APIRequestContext, email: string): Promise<void> {
+/** Signs up `email`, then makes them an administrator, who may open Projects and change the engine; signed out after. */
+async function signUpAdmin(request: APIRequestContext, email: string): Promise<void> {
   const response = await signUpWithCode(request, `${appBase}/api/auth/password/sign-up`, {
     headers,
     data: { email, password },
@@ -36,7 +36,7 @@ async function signUpOperator(request: APIRequestContext, email: string): Promis
   const signedOut = await request.post(`${appBase}/api/auth/sign-out`, { headers })
   expect(signedOut.ok(), await signedOut.text()).toBe(true)
   const promoted = await request.post(`${appBase}/api/test/set-role`, {
-    data: { login: email, role: OPERATOR },
+    data: { login: email, role: ADMIN },
   })
   expect(promoted.ok(), await promoted.text()).toBe(true)
 }
@@ -64,7 +64,7 @@ test.describe("Projects", () => {
     // Long enough that the phone's second line would wrap if it could.
     const name = `e2e-a-project-with-a-long-name-${uuidV7().slice(-8)}`
     try {
-      await signUpOperator(request, email)
+      await signUpAdmin(request, email)
       const checkout = await request.post(`${appBase}/api/test/engine-checkout`, {
         data: { name },
       })

@@ -114,6 +114,7 @@ export default {
   "Reason.CATEGORY_NOT_FOUND": "这个分类已不存在，请选择其他分类。",
   "Reason.CATEGORY_REQUIRED": "已发布的商品需要一个分类。请选择一个分类，或先隐藏该商品。",
   "Reason.CHANNEL_NOT_FOUND": "这个渠道已不存在。",
+  "Reason.ENGINE_ADMIN_ONLY": "只有管理员可以更改此项，没有任何更改。",
   "Reason.FILE_CONTENT": "文件内容与其类型不符。",
   "Reason.FILE_MISSING": "没有收到文件，请选择文件后重试。",
   "Reason.FILE_TOO_LARGE": "文件太大了。",

@@ -5,7 +5,7 @@ new project starts with lead limit 0, so the lead plans and starts nothing there
 is raised. The lead limit is the most lead runs the lead starts at once in a project; it is set
 on the project's page or on [Limits](limits-page.md), which call the API ([Set the lead limit](#set-the-lead-limit)).
 
-**You need:** an account with the operator role or higher, its second factor, and a checkout of
+**You need:** an account with the administrator role, its second factor, and a checkout of
 the repository in the homelab's code folder that the [engine mirror](engine-mirror.md#checkouts)
 has seen.
 
@@ -19,7 +19,9 @@ has seen.
 | `GET /api/engine/projects/:name/check` | The page's check as you type: `{ name, state }`.                    |
 | `POST /api/engine/projects`            | The add, with `{ "name": "financy" }`: 201 `{ name, repo }`.        |
 
-Anyone below operator gets 404 from both routes, and the page sends them home. The add takes the
+Anyone below operator gets 404 from both routes, and the page sends them home. An operator or
+supervisor may run the check, but the add needs the administrator role: below it, the add is 403
+`ENGINE_ADMIN_ONLY` and writes nothing. The add takes the
 same-origin check every signed-in write takes: a request from another site, or without the
 session cookie, is refused and writes nothing.
 
@@ -58,8 +60,8 @@ A demo server has no checkouts, so it refuses every name there ([demo.md](demo.m
 
 `PUT /api/engine/projects/:name/lead-limit` with `{ "value": 3, "expected": 1 }` sets a project's
 lead limit: `value` is the new limit, `expected` the limit the page showed. Who may call it is the
-same as for the add: an operator or higher with the second factor (anyone below gets 404), behind
-the same-origin check. The answers, in order:
+same as for the add: an administrator with the second factor (below operator 404, an operator or
+supervisor 403 `ENGINE_ADMIN_ONLY`), behind the same-origin check. The answers, in order:
 
 | Answer | Code                 | When                                                                                |
 | ------ | -------------------- | ----------------------------------------------------------------------------------- |

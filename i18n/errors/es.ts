@@ -133,6 +133,7 @@ export default {
   "Reason.CATEGORY_REQUIRED":
     "Un artículo publicado necesita una categoría. Elige una u oculta antes el artículo.",
   "Reason.CHANNEL_NOT_FOUND": "Este canal ya no existe.",
+  "Reason.ENGINE_ADMIN_ONLY": "Solo un administrador puede cambiar esto. No se cambió nada.",
   "Reason.FILE_CONTENT": "El contenido de este archivo no coincide con su tipo.",
   "Reason.FILE_MISSING": "No llegó ningún archivo. Elige uno y vuelve a intentarlo.",
   "Reason.FILE_TOO_LARGE": "Este archivo es demasiado grande.",

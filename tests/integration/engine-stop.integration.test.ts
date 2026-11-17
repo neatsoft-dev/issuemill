@@ -131,7 +131,7 @@ const GRACEFUL = {
 
 Deno.test(`a graceful stop is recorded once with its audit row, and the run's page shows its deadline`, async () => {
   await withSchema(async (sql, app, schema) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await insertRun(sql, RUN)
     const listener = postgres({
       ...buildPostgresOptions(requireDbConnection()),
@@ -144,7 +144,7 @@ Deno.test(`a graceful stop is recorded once with its audit row, and the run's pa
       await listener.listen(ENGINE_CHANGE_CHANNEL, (payload) => {
         if (JSON.parse(payload).schema === schema) notices.push(payload)
       })
-      const client = api(app, { id: operator, role: UserRole.OPERATOR })
+      const client = api(app, { id: admin, role: UserRole.ADMIN })
       const first = await client.stop(RUN.id, false)
       expect(first.status).toBe(202)
       expect(await first.json()).toEqual({ id: RUN.id, stop: GRACEFUL })
@@ -156,11 +156,11 @@ Deno.test(`a graceful stop is recorded once with its audit row, and the run's pa
       expect(rows.events).toEqual([{
         run_id: RUN.id,
         kind: RunEventKind.StopRequest,
-        detail: `api graceful stop by user ${operator}`,
+        detail: `api graceful stop by user ${admin}`,
       }])
       expect(rows.audit).toEqual([{
         event_kind: RUN_STOP_ASKED_EVENT,
-        actor_user_id: operator,
+        actor_user_id: admin,
         request_id: `req-test-1`,
         entity_type: `run`,
         entity_id: RUN.id,
@@ -193,9 +193,9 @@ Deno.test(`a graceful stop is recorded once with its audit row, and the run's pa
 
 Deno.test(`a stop now is recorded with its audit row, and a graceful ask after it writes nothing`, async () => {
   await withSchema(async (sql, app) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await insertRun(sql, RUN)
-    const client = api(app, { id: operator, role: UserRole.OPERATOR })
+    const client = api(app, { id: admin, role: UserRole.ADMIN })
     const stopNow = { askedAt: NOW.toISOString(), deadline: null, now: true }
 
     const response = await client.stop(RUN.id, true)
@@ -205,11 +205,11 @@ Deno.test(`a stop now is recorded with its audit row, and a graceful ask after i
     expect(after.events).toEqual([{
       run_id: RUN.id,
       kind: RunEventKind.StopNowRequest,
-      detail: `api stop now by user ${operator}`,
+      detail: `api stop now by user ${admin}`,
     }])
     expect(after.audit).toMatchObject([{
       event_kind: RUN_STOP_ASKED_EVENT,
-      actor_user_id: operator,
+      actor_user_id: admin,
       entity_id: RUN.id,
       details: { now: true },
     }])
@@ -226,9 +226,9 @@ Deno.test(`a stop now is recorded with its audit row, and a graceful ask after i
 
 Deno.test(`a stop now after a graceful stop is recorded too`, async () => {
   await withSchema(async (sql, app) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await insertRun(sql, RUN)
-    const client = api(app, { id: operator, role: UserRole.OPERATOR })
+    const client = api(app, { id: admin, role: UserRole.ADMIN })
     expect((await client.stop(RUN.id, false)).status).toBe(202)
     const now = await client.stop(RUN.id, true)
     expect(await now.json()).toMatchObject({ stop: { now: true, deadline: null } })
@@ -243,15 +243,15 @@ Deno.test(`a stop now after a graceful stop is recorded too`, async () => {
 
 Deno.test(`a run that already ended answers 409 RUN_ENDED and writes nothing`, async () => {
   await withSchema(async (sql, app) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await insertRun(sql, RUN)
     await closeRun(sql, RUN.id, RunStatus.Done, NOW)
     const before = await written(sql)
-    const response = await api(app, { id: operator, role: UserRole.OPERATOR }).stop(RUN.id, true)
+    const response = await api(app, { id: admin, role: UserRole.ADMIN }).stop(RUN.id, true)
     expect(response.status).toBe(409)
     expect((await response.json()).error.reason).toBe(`RUN_ENDED`)
     expect(await written(sql)).toEqual(before)
-    expect(await api(app, { id: operator, role: UserRole.OPERATOR }).page(RUN.id)).toMatchObject({
+    expect(await api(app, { id: admin, role: UserRole.ADMIN }).page(RUN.id)).toMatchObject({
       status: `done`,
       stop: null,
       stoppable: false,
@@ -261,7 +261,7 @@ Deno.test(`a run that already ended answers 409 RUN_ENDED and writes nothing`, a
 
 Deno.test(`no stop reaches the old instance: a running run of the mirror answers 404 and nothing acts`, async () => {
   await withSchema(async (sql, app) => {
-    const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     const db = createOldEngine()
     insertSample(db)
     const pass = await mirrorEngine(db, sql)
@@ -269,7 +269,7 @@ Deno.test(`no stop reaches the old instance: a running run of the mirror answers
     const before = await written(sql)
     expect(before.mirror).toMatchObject([{ id: RUN_ID, status: `running` }])
 
-    const client = api(app, { id: operator, role: UserRole.OPERATOR })
+    const client = api(app, { id: admin, role: UserRole.ADMIN })
     for (const now of [false, true]) {
       const response = await client.stop(RUN_ID, now)
       expect(response.status).toBe(404)
@@ -295,16 +295,19 @@ Deno.test(`no stop reaches the old instance: a running run of the mirror answers
   })
 })
 
-Deno.test(`below operator, cross-site or signed out, a stop is refused and writes nothing`, async () => {
+Deno.test(`below administrator, cross-site or signed out, a stop is refused and writes nothing`, async () => {
   await withSchema(async (sql, app) => {
     const viewer = await account(sql, UserRole.VIEWER)
     const operator = await account(sql, UserRole.OPERATOR)
+    const admin = await account(sql, UserRole.ADMIN)
     await insertRun(sql, RUN)
     const before = await written(sql)
 
     expect((await api(app, { id: viewer, role: UserRole.VIEWER }).stop(RUN.id, true)).status)
       .toBe(404)
-    const crossSite = await api(app, { id: operator, role: UserRole.OPERATOR })
+    expect((await api(app, { id: operator, role: UserRole.OPERATOR }).stop(RUN.id, true)).status)
+      .toBe(403)
+    const crossSite = await api(app, { id: admin, role: UserRole.ADMIN })
       .stop(RUN.id, true, crossSiteHeaders)
     expect(crossSite.status).toBe(403)
     const signedOut = await api(app, null).stop(RUN.id, true, sameOriginWithoutCookieHeaders)
