@@ -193,13 +193,16 @@ test.describe("the operator's Now", () => {
       await expect(page.locator(`[data-e2e=now-needs-row]:nth-child(11) :is(a, button)`))
         .toBeFocused()
 
-      // j and k move one highlight over both lists; Enter opens the run's page.
+      // Focus landing on the 11th row moved the highlight there, so j and k go on from it over
+      // both lists, up to the first running row; Enter opens the run's page.
       const rows = page.locator("[data-e2e=now-running-row], [data-e2e=now-needs-row]")
       const current = page.locator(`[aria-current="true"]`)
+      await expect(needs.nth(10)).toHaveAttribute(`aria-current`, `true`)
       await page.locator("body").click({ position: { x: 1, y: 1 } })
       await page.keyboard.press(`j`)
-      await page.keyboard.press(`j`)
-      await page.keyboard.press(`k`)
+      await expect(needs.nth(11)).toHaveAttribute(`aria-current`, `true`)
+      const above = (await rows.count()) - (await needs.count()) + 11
+      for (let i = 0; i < above; i++) await page.keyboard.press(`k`)
       await expect(rows.first()).toHaveAttribute(`aria-current`, `true`)
       await expect(current).toHaveCount(1)
       const github = page.context().waitForEvent(`page`)
