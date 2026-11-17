@@ -48,6 +48,7 @@ const QueueRows = type({
   source: `string`,
   rank: `number.integer`,
   status: `string`,
+  merging: `boolean`,
 })
   .array()
 
@@ -90,7 +91,9 @@ export async function readReportInputs(sql: postgres.Sql, day: string): Promise<
     const queue = checked(
       `engine_queue`,
       QueueRows,
-      await tx`SELECT issue, source, rank, status FROM engine_queue WHERE issue IN (${issues})`,
+      await tx`
+        SELECT issue, source, rank, status, merges IS NOT NULL AS merging FROM engine_queue
+         WHERE issue IN (${issues})`,
     )
     return {
       day,

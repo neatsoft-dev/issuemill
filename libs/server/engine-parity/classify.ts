@@ -28,9 +28,16 @@ export enum Cause {
   NewEngineStopped = 8,
   /** Unexplained: the new engine's latest pass before the start has no row on the issue. */
   NotInLatestPass = 9,
+  /** Explained: a gate-sweep start of a PR the old engine merges in code, without a run. */
+  MergedInCode = 10,
 }
 
-const EXPLAINED = [Cause.SlotTakenFirst, Cause.CeilingTakenFirst, Cause.AlreadyRunning]
+const EXPLAINED = [
+  Cause.SlotTakenFirst,
+  Cause.CeilingTakenFirst,
+  Cause.AlreadyRunning,
+  Cause.MergedInCode,
+]
 
 /** One queue difference, classified. */
 export interface QueueLine extends ReportLine {
@@ -126,13 +133,12 @@ export function classifyQueue(report: Report, decisions: readonly DecisionRow[])
       add(project, `old`, line, cause, detail)
     }
     for (const line of onlyNew) {
-      add(
-        project,
-        `new`,
-        line,
-        line.oldRunningSince ? Cause.AlreadyRunning : Cause.NotRunning,
-        null,
-      )
+      const cause = line.oldRunningSince
+        ? Cause.AlreadyRunning
+        : line.oldMergedInCode
+        ? Cause.MergedInCode
+        : Cause.NotRunning
+      add(project, `new`, line, cause, null)
     }
   }
   return out
@@ -151,6 +157,7 @@ export const CAUSES: Record<Cause, string> = {
   [Cause.NotRunning]: `the old engine was not running it`,
   [Cause.NewEngineStopped]: `the new engine's latest pass before the start stopped:`,
   [Cause.NotInLatestPass]: `the new engine's latest pass before the start has no row for it`,
+  [Cause.MergedInCode]: `a gate-sweep start of a PR the old engine merges in code, without a run`,
 }
 
 /** The cause of `line` in words, naming the issue ranked ahead or the stop's reason. */

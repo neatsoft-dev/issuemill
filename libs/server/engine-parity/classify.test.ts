@@ -5,6 +5,7 @@ import { ceilingReached, projectFull } from "@server/engine-queue/room.ts"
 import {
   compareDay,
   type DecisionRow,
+  type OldQueueEntry,
   type OldRun,
   type ReportInputs,
 } from "@server/engine-queue/shadow-report.ts"
@@ -50,8 +51,8 @@ const LAST = decision(`08:00`, null, {
 })
 
 /** The classified lines of one day, keyed by issue. */
-function classify(decisions: DecisionRow[], runs: OldRun[]) {
-  const inputs: ReportInputs = { day: DAY, decisions: [...decisions, LAST], runs, queue: [] }
+function classify(decisions: DecisionRow[], runs: OldRun[], queue: OldQueueEntry[] = []) {
+  const inputs: ReportInputs = { day: DAY, decisions: [...decisions, LAST], runs, queue }
   const lines = classifyQueue(compareDay(inputs), inputs.decisions)
   return Object.fromEntries(lines.map((line) => [line.issue, line]))
 }
@@ -195,7 +196,7 @@ Deno.test(`an old start without any decision row is unexplained`, () => {
   expect(lines[`${SEED}#1`]).toMatchObject({ cause: Cause.NoDecisionRow, explained: false })
 })
 
-Deno.test(`a new choice is explained only when the old engine was already running the issue`, () => {
+Deno.test(`a new choice is explained when the old engine was already running the issue`, () => {
   const start = { kind: DecisionKind.WouldStart, reason: `next in the queue: backlog` }
   const lines = classify([
     decision(`05:00`, `${SEED}#1`, start),
@@ -210,4 +211,72 @@ Deno.test(`a new choice is explained only when the old engine was already runnin
     explained: true,
   })
   expect(lines[`${SEED}#2`]).toMatchObject({ cause: Cause.NotRunning, explained: false })
+})
+
+const gateStart = (issue: string) => ({
+  kind: DecisionKind.WouldStart,
+  rank: 0,
+  reason: `gate-sweep: spy4x/seed#40 passed its gate on abc1234, so merge on green takes ${issue}`,
+})
+
+const oldEntry = (issue: string, status: string, merging: boolean): OldQueueEntry => ({
+  issue,
+  source: `gate-sweep`,
+  rank: 0,
+  status,
+  merging,
+})
+
+Deno.test(`a gate-sweep start the old engine merges in code, without a run, is explained`, () => {
+  const lines = classify(
+    [
+      decision(`05:00`, `${SEED}#1`, gateStart(`${SEED}#1`)),
+      decision(`05:00`, `${SEED}#2`, gateStart(`${SEED}#2`)),
+    ],
+    [],
+    [oldEntry(`${SEED}#1`, `queued`, true), oldEntry(`${SEED}#2`, `done`, false)],
+  )
+  for (const issue of [`${SEED}#1`, `${SEED}#2`]) {
+    expect(lines[issue]).toMatchObject({ only: `new`, cause: Cause.MergedInCode, explained: true })
+  }
+  expect(causeText(lines[`${SEED}#1`])).toBe(
+    `a gate-sweep start of a PR the old engine merges in code, without a run`,
+  )
+})
+
+Deno.test(`a gate-sweep start the old engine neither merges nor runs is unexplained`, () => {
+  const lines = classify(
+    [
+      decision(`05:00`, `${SEED}#1`, gateStart(`${SEED}#1`)),
+      decision(`05:00`, `${SEED}#2`, gateStart(`${SEED}#2`)),
+    ],
+    [],
+    [oldEntry(`${SEED}#2`, `queued`, false)],
+  )
+  for (const issue of [`${SEED}#1`, `${SEED}#2`]) {
+    expect(lines[issue]).toMatchObject({ cause: Cause.NotRunning, explained: false })
+  }
+})
+
+Deno.test(`a start that is not the gate sweep's stays unexplained, merges pending or not`, () => {
+  const lines = classify(
+    [
+      decision(`05:00`, `${SEED}#1`, {
+        kind: DecisionKind.WouldStart,
+        reason: `next in the queue: backlog`,
+      }),
+    ],
+    [],
+    [oldEntry(`${SEED}#1`, `queued`, true)],
+  )
+  expect(lines[`${SEED}#1`]).toMatchObject({ cause: Cause.NotRunning, explained: false })
+})
+
+Deno.test(`a gate-sweep start the old engine was already running is explained as running`, () => {
+  const lines = classify(
+    [decision(`05:00`, `${SEED}#1`, gateStart(`${SEED}#1`))],
+    [run(`03:00`, `${SEED}#1`, { startedAt: new Date(`2026-11-11T23:00:00.000Z`) })],
+    [oldEntry(`${SEED}#1`, `queued`, true)],
+  )
+  expect(lines[`${SEED}#1`]).toMatchObject({ cause: Cause.AlreadyRunning, explained: true })
 })

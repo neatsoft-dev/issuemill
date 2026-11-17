@@ -57,6 +57,16 @@ Deno.test(`the report reads one UTC day from Postgres and sorts its issues into 
     await run(sql, `spy4x/financy#5`, at(`03:00`), `done`, at(`04:00`))
     await sql`INSERT INTO engine_queue (issue, title, source, rank, status, planned_at, updated_at)
       VALUES ('spy4x/financy#1', 't', 'backlog', 3, 'claimed', ${at(`00:00`)}, ${at(`00:00`)})`
+    await sql`INSERT INTO engine_queue (issue, title, source, rank, status, merges, planned_at,
+        updated_at)
+      VALUES ('spy4x/financy#2', 't', 'gate-sweep', 0, 'queued',
+        '[{"pr":"spy4x/financy#40","head":"abc1234"}]', ${at(`00:00`)}, ${at(`00:00`)})`
+
+    const inputs = await readReportInputs(sql, DAY)
+    expect(inputs.queue.map((entry) => [entry.issue, entry.merging]).sort()).toEqual([
+      [`spy4x/financy#1`, false],
+      [`spy4x/financy#2`, true],
+    ])
 
     const out = await main([`--day`, DAY], { read: (day) => readReportInputs(sql, day) })
     expect(out.code).toBe(0)
@@ -82,9 +92,10 @@ Deno.test(`the report reads one UTC day from Postgres and sorts its issues into 
             oldAt: null,
             oldStarts: 0,
             newReason: `would_start, rank 2: next in the queue: backlog`,
-            oldReason:
-              `not in the old queue; already running in the old engine since 2026-11-11T22:00:00.000Z`,
+            oldReason: `old queue: gate-sweep, rank 0, queued, merges pending; ` +
+              `already running in the old engine since 2026-11-11T22:00:00.000Z`,
             oldRunningSince: `2026-11-11T22:00:00.000Z`,
+            oldMergedInCode: false,
           }],
           onlyOld: [{
             issue: `spy4x/financy#3`,

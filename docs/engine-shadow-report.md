@@ -42,15 +42,16 @@ latest row on the issue at or before that start: its kind, rank, reason and `wai
 such row, it is a `stopped` row of the tick before the start that holds every project or this one.
 With neither, it is `no decision row`.
 
-The old engine's reason is its `engine_queue` entry as it stands now (source, rank, status), or
-`not in the old queue`. It adds `after a parked run` when its run of the issue before was parked.
+The old engine's reason is its `engine_queue` entry as it stands now (source, rank, status, and
+`merges pending` when its `merges` column is set), or `not in the old queue`. It adds `after a parked run` when its run of the issue before was parked.
 For an issue only the new engine chose, it also says whether the old engine was already running
 the issue then, the usual reason. The mirrored start events are cut to 300 characters and hold no
 reason, so the report does not read them.
 
 In the JSON, a line only the old engine started also carries `newDecision`: the row its reason
 names, as data (tick, time, kind, rank, and `noSlot` when it was held for a lead slot). A line only
-the new engine chose carries `oldRunningSince`. The [parity report](engine-parity.md) reads them to
+the new engine chose carries `oldRunningSince`, and `oldMergedInCode`: true when the choice is a
+gate-sweep start and the old queue row has pending merges or is `done`. The [parity report](engine-parity.md) reads them to
 mark each difference explained or not.
 
 ## Code

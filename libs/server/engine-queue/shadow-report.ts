@@ -6,6 +6,7 @@
  * @module
  */
 import { KINDS } from "./cli.ts"
+import { GATE_SOURCE } from "./gate-sweep.ts"
 import { DecisionKind } from "./queue.ts"
 import { type NoSlot, noSlotIn } from "./room.ts"
 
@@ -40,6 +41,8 @@ export interface OldQueueEntry {
   source: string
   rank: number
   status: string
+  /** Whether the row has pending merges: the old engine merges their PRs in code, without a run. */
+  merging: boolean
 }
 
 /**
@@ -92,6 +95,11 @@ export interface ReportLine {
   newDecision?: DecisionRef | null
   /** Only-new lines: since when the old engine ran the issue when the new one chose it, ISO. */
   oldRunningSince?: string | null
+  /**
+   * Only-new lines: the new engine's choice is a gate-sweep start and the old queue row has pending
+   * merges or is `done`, so the old engine merges the PR in code, without a run.
+   */
+  oldMergedInCode?: boolean
 }
 
 /** One project's buckets. */
@@ -170,7 +178,8 @@ export function compareDay(inputs: ReportInputs): Report {
     const entry = queue.get(issue)
     const parts = [
       entry
-        ? `old queue: ${entry.source}, rank ${entry.rank}, ${entry.status}`
+        ? `old queue: ${entry.source}, rank ${entry.rank}, ${entry.status}` +
+          (entry.merging ? `, merges pending` : ``)
         : `not in the old queue`,
     ]
     const before = runs.filter((run) => run.issue === issue && run.startedAt.getTime() < at).at(-1)
@@ -214,6 +223,7 @@ export function compareDay(inputs: ReportInputs): Report {
       continue
     }
     const run = running(issue, at)
+    const entry = queue.get(issue)
     of(pick.project ?? run?.project ?? `other`).onlyNew.push({
       issue,
       newAt: pick.at.toISOString(),
@@ -227,6 +237,8 @@ export function compareDay(inputs: ReportInputs): Report {
           : `not running in the old engine`,
       ].join(`; `),
       oldRunningSince: run ? run.startedAt.toISOString() : null,
+      oldMergedInCode: pick.reason.startsWith(GATE_SOURCE) &&
+        (!!entry?.merging || entry?.status === `done`),
     })
   }
   for (const [issue, starts] of old) {

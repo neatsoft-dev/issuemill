@@ -52,6 +52,7 @@ const entry = (issue: string): OldQueueEntry => ({
   source: `backlog`,
   rank: 4,
   status: `claimed`,
+  merging: false,
 })
 
 const report = (
@@ -209,6 +210,45 @@ Deno.test(`an issue only the new engine chose says whether the old engine was ru
     `2026-11-11T23:00:00.000Z`,
     null,
   ])
+})
+
+const GATE =
+  `gate-sweep: spy4x/seed#40 passed its gate on abc1234, so merge on green takes ${SEED}#1`
+
+Deno.test(`a gate-sweep start the old engine then ran in the window is in both`, () => {
+  const out = seed(report([decision(`05:00`, { reason: GATE, rank: 0 }), LAST], [run(`05:30`)]))
+  expect([out.both.map((line) => line.issue), out.onlyNew]).toEqual([[`${SEED}#1`], []])
+})
+
+Deno.test(`the old reason says when the old queue row has merges pending`, () => {
+  const out = seed(report([decision(`05:00`, { reason: GATE, rank: 0 })], [], [
+    { ...entry(`${SEED}#1`), source: `gate-sweep`, rank: 0, status: `queued`, merging: true },
+  ]))
+  expect(out.onlyNew[0].oldReason).toBe(
+    `old queue: gate-sweep, rank 0, queued, merges pending; not running in the old engine`,
+  )
+})
+
+Deno.test(`a gate-sweep start the old engine merges in code, without a run, says so`, () => {
+  const issues = [1, 2, 3, 4, 5].map((n) => `${SEED}#${n}`)
+  const out = seed(report(
+    [
+      decision(`05:00`, { issue: issues[0], reason: GATE }),
+      decision(`05:00`, { issue: issues[1], reason: GATE }),
+      decision(`05:00`, { issue: issues[2], reason: GATE }),
+      decision(`05:00`, { issue: issues[3], reason: GATE }),
+      decision(`05:00`, { issue: issues[4] }),
+    ],
+    [],
+    [
+      { ...entry(issues[0]), status: `queued`, merging: true },
+      { ...entry(issues[1]), status: `done` },
+      { ...entry(issues[2]), status: `queued` },
+      { ...entry(issues[4]), status: `queued`, merging: true },
+    ],
+  ))
+  // Merging, done, queued without merges, not in the old queue, not a gate-sweep start.
+  expect(out.onlyNew.map((line) => line.oldMergedInCode)).toEqual([true, true, false, false, false])
 })
 
 Deno.test(`a day without tick decisions is an empty report that says so`, () => {
