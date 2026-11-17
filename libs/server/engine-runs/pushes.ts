@@ -7,7 +7,7 @@
  */
 import type postgres from "postgres"
 import { type } from "arktype"
-import { RUN_ALERT_USD } from "@domain/engine"
+import { expensiveRun, MICROS_PER_USD, RUN_ALERT_USD } from "@domain/engine"
 import { type Push, PushKind, type PushOutcome } from "@server/engine-pushes/push.ts"
 import type { Pusher } from "@server/engine-pushes/send.ts"
 import { type Run, RunEventKind } from "./run.ts"
@@ -104,10 +104,9 @@ export async function warnOver(
   basis: string,
   now: Date,
 ): Promise<PushOutcome | null> {
-  const usd = micros / 1e6
-  if (usd <= RUN_ALERT_USD) return null
+  if (!expensiveRun(micros)) return null
   if (await lastEvent(sql, run.id, RunEventKind.OverAlert)) return null
-  const cost = `$${usd.toFixed(2)}`
+  const cost = `$${(micros / MICROS_PER_USD).toFixed(2)}`
   await addEvent(sql, run.id, RunEventKind.OverAlert, `${cost} (${basis})`, now)
   return await push({
     kind: PushKind.Urgent,

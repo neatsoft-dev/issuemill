@@ -64,8 +64,6 @@ export function parseResult(value: unknown): RunResult | null {
  */
 const fromJson = (value: string | null): unknown => value === null ? null : JSON.parse(value)
 
-const usd = (micros: number | string | bigint | null) =>
-  micros === null ? null : Number(micros) / 1e6
 const iso = (at: Date | null) => at === null ? null : at.toISOString()
 
 /** One run in a list. */
@@ -79,7 +77,8 @@ export interface RunRow {
   status: string
   startedAt: string
   endedAt: string | null
-  costUsd: number | null
+  /** Micros, millionths of a dollar; `null` while the run has none. */
+  costMicros: number | null
 }
 
 /** What {@link listRuns} filters on; every filter is optional but the limit. */
@@ -115,7 +114,7 @@ const runRow = (row: RunRecord): RunRow => ({
   status: row.status,
   startedAt: row.startedAt.toISOString(),
   endedAt: iso(row.endedAt),
-  costUsd: usd(row.costMicros),
+  costMicros: row.costMicros === null ? null : Number(row.costMicros),
 })
 
 /**

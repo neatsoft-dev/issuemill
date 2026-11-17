@@ -85,7 +85,7 @@ export function toRunPage(
     activity: row.activity,
     startedAt,
     endedAt: isoTime(row.endedAt),
-    costUsd: row.costMicros === null ? null : Number(row.costMicros) / 1e6,
+    costMicros: row.costMicros === null ? null : Number(row.costMicros),
     turns: row.turns,
     report: parseReport(row.resultJson),
     parent: row.parent === null ? null : {

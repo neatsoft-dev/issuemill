@@ -14,6 +14,7 @@ import { WidgetCard } from "@spy4x/preact-ui/widget-card"
 import {
   type BannerItem,
   type EngineOverview,
+  MICROS_PER_USD,
   needsYou,
   projectLabel,
   usdToMicros,
@@ -281,7 +282,7 @@ function BannerLine({ item, now }: { item: BannerItem; now: number }): JSX.Eleme
         <>
           {runNameAt(item.run, when)} {item.failed ? TEXT.failed : null}
           {item.failed && item.expensive ? TEXT.and : null}
-          {item.expensive ? TEXT.cost(usd(item.run.costUsd)) : null}.
+          {item.expensive ? TEXT.cost(usdMicros(item.run.costMicros)) : null}.
         </>
       )
     }
@@ -298,22 +299,22 @@ function BannerLine({ item, now }: { item: BannerItem; now: number }): JSX.Eleme
   }
 }
 
-/** Merged issues per $100 spent, with its line under it. */
+/** Merged issues per $100 spent, with its line under it; `costMicros` is in millionths of a dollar. */
 export function perHundred(
   merged: number,
-  cost: number,
-  money: (value: number) => string = usd,
+  costMicros: number,
+  money: (micros: number) => string = usdMicros,
 ): { value: string; sub: string } {
-  return merged === 0 || cost === 0 ? { value: `–`, sub: TEXT.noMerged } : {
-    value: ((merged / cost) * 100).toFixed(1),
-    sub: TEXT.mergedFor(merged, money(cost)),
+  return merged === 0 || costMicros === 0 ? { value: `–`, sub: TEXT.noMerged } : {
+    value: ((merged / (costMicros / MICROS_PER_USD)) * 100).toFixed(1),
+    sub: TEXT.mergedFor(merged, money(costMicros)),
   }
 }
 
 function Kpis({ overview }: { overview: EngineOverview }): JSX.Element {
   const k = overview.kpis
-  const week = perHundred(k.merged7, k.cost7)
-  const month = perHundred(k.merged30, k.cost30)
+  const week = perHundred(k.merged7, k.cost7Micros)
+  const month = perHundred(k.merged30, k.cost30Micros)
   return (
     <section aria-label={TEXT.keyFigures} data-e2e="engine-kpis">
       <KpiGrid minWidth="9rem">

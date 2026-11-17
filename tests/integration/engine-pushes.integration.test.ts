@@ -260,6 +260,26 @@ Deno.test(`a run over the cost alert only at its end warns from finish`, async (
   })
 })
 
+Deno.test(`a run ending at exactly $100 sends no alert, one micro over it does`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const at = await runWith(w, {})
+    const over = await runWith(w, {})
+    w.files.files.set(
+      runFiles(RUNS_DIR, at).events,
+      encode(`${resultLine({ total_cost_usd: 100 })}\n`),
+    )
+    w.files.files.set(
+      runFiles(RUNS_DIR, over).events,
+      encode(`${resultLine({ total_cost_usd: 100.000001 })}\n`),
+    )
+    await finish(w.deps, at)
+    expect(w.ntfy.taken).toEqual([])
+    await finish(w.deps, over)
+    expect(w.ntfy.taken.map((taken) => taken.title)).toEqual([`sample: over $100`])
+  })
+})
+
 Deno.test(`sendPush answers a database failure instead of throwing`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)

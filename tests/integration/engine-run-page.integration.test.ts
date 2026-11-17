@@ -82,7 +82,7 @@ Deno.test(`a running run, read through the API's camelCase client, gives the old
       activity: `Claiming #49.`,
       startedAt: `2026-11-11T20:52:52.552Z`,
       endedAt: null,
-      costUsd: 1.25,
+      costMicros: 1_250_000,
       turns: 12,
       report: {
         summary: `ok`,
@@ -127,7 +127,7 @@ Deno.test(`a finished run shows its report, its parent, its lessons and its issu
       project: `seed`,
       status: `done`,
       endedAt: `2026-11-11T21:42:30.000Z`,
-      costUsd: 8.42,
+      costMicros: 8_420_000,
       turns: 40,
       title: null,
       reviewRounds: null,
@@ -190,7 +190,7 @@ Deno.test(`a run whose parent is gone, with no cost and a non-object answer, rea
   await withMirror(async (_sql, app) => {
     const page = await readEngineRun(app, ORPHAN_RUN_ID, NOW)
     expect(page).toMatchObject({
-      costUsd: null,
+      costMicros: null,
       turns: null,
       report: null,
       project: `other`,

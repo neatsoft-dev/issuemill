@@ -30,7 +30,7 @@ import {
   RunMode,
 } from "@domain/engine"
 import { AgentText, IssueLink, LINK, PrLink } from "./engine-parts.tsx"
-import { duration, runNameAt, runStatus, TEXT, usd } from "./engine-overview-text.ts"
+import { duration, runNameAt, runStatus, TEXT, usdMicros } from "./engine-overview-text.ts"
 import {
   endedLine,
   eventTitle,
@@ -363,7 +363,7 @@ function Status({ run }: { run: EngineRunPage }): JSX.Element {
   const running = run.status === `running`
   const label = runStatus(run.status)
   const meaning = statusLine(run)
-  const showCost = run.costUsd !== null && !(running && run.costUsd === 0)
+  const showCost = run.costMicros !== null && !(running && run.costMicros === 0)
   const figures: ComponentChildren[] = [
     projectLabel(run.project),
     run.model ? <AgentText key="model" as="span" text={run.model} /> : null,
@@ -381,7 +381,7 @@ function Status({ run }: { run: EngineRunPage }): JSX.Element {
     showCost
       ? (
         <span key="cost" class="tabular-nums">
-          {usd(run.costUsd ?? 0)}
+          {usdMicros(run.costMicros ?? 0)}
           {running ? RUN_TEXT.soFar : ``}
         </span>
       )

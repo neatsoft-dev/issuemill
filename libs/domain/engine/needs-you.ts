@@ -1,4 +1,4 @@
-import { overBudget } from "./budget.ts"
+import { overBudget, usdToMicros } from "./budget.ts"
 import type { BannerFacts, BannerRun, EngineOverview } from "./overview.ts"
 
 /**
@@ -22,6 +22,9 @@ export const FAILED_STATUSES: readonly string[] = [`failed`, `timeout`, `budget`
 
 /** A single run past this many dollars is worth a look. */
 export const RUN_ALERT_USD = 100
+
+/** True when a run's cost, in micros, is past {@link RUN_ALERT_USD}; exactly the limit is not. */
+export const expensiveRun = (costMicros: number): boolean => costMicros > usdToMicros(RUN_ALERT_USD)
 
 /** One line of the banner. */
 export type BannerItem =
@@ -55,7 +58,7 @@ export function needsYou(facts: BannerFacts): Banner | null {
   }
   for (const run of facts.runs.filter((run) => recent(run.startedAt))) {
     const failed = FAILED_STATUSES.includes(run.status)
-    const expensive = run.costUsd > RUN_ALERT_USD
+    const expensive = expensiveRun(run.costMicros)
     if (failed || expensive) items.push({ kind: `run`, run, failed, expensive })
   }
   const stalls = facts.stalls.filter(recent).length

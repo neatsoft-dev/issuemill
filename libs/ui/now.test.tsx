@@ -37,7 +37,7 @@ const running = (over: Partial<RunningRun> = {}): RunningRun => ({
   status: `running`,
   startedAt: ago(27),
   endedAt: null,
-  costUsd: 4,
+  costMicros: 4_000_000,
   reviewRounds: null,
   ciWaitSec: null,
   note: `running tests`,
@@ -80,9 +80,9 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
     todayMicros: 42_000_000,
     kpis: {
       merged7: 8,
-      cost7: 250,
+      cost7Micros: 250_000_000,
       merged30: 0,
-      cost30: 0,
+      cost30Micros: 0,
       runsToday: 4,
       runningNow: 1,
       failed7: 0,
@@ -247,7 +247,7 @@ describe(`Now's alarms`, () => {
   })
 
   it(`shows a run that failed in the last 24 hours with Open run, and not an older one`, async () => {
-    const failed = { id: RUN_ID, issue: `spy4x/ringmaster#95`, costUsd: 3 }
+    const failed = { id: RUN_ID, issue: `spy4x/ringmaster#95`, costMicros: 3_000_000 }
     await mount({
       overview: overview({
         banner: {
@@ -276,7 +276,7 @@ describe(`Now's alarms`, () => {
     const failed = (issue: string | null) => ({
       id: RUN_ID,
       issue,
-      costUsd: 3,
+      costMicros: 3_000_000,
       status: `turns`,
       startedAt: ago(60),
     })
@@ -328,7 +328,7 @@ describe(`Now's alarms`, () => {
           runs: [{
             id: RUN_ID,
             issue: `spy4x/ringmaster#95`,
-            costUsd: 3,
+            costMicros: 3_000_000,
             status: `failed`,
             startedAt: ago(60),
           }],
@@ -350,7 +350,7 @@ describe(`Now's alarms`, () => {
             issue: `spy4x/seed#1`,
             status: `done`,
             startedAt: ago(30),
-            costUsd: 150,
+            costMicros: 150_000_000,
           }],
           stalls: [ago(10)],
           lastImport: ago(3 * 24 * 60),
@@ -400,11 +400,11 @@ describe(`Now's rows`, () => {
   })
 
   it(`writes every cost and budget with cents, above $10 as below`, async () => {
-    await mount({ overview: overview({ running: [running({ costUsd: 12 })] }) })
+    await mount({ overview: overview({ running: [running({ costMicros: 12_000_000 })] }) })
     expect(all(`now-running-row`)[0].textContent).toContain(`$12.00`)
     expect(one(`now-today`)?.textContent).toContain(`$42.00`)
     expect(one(`now-today`)?.textContent).toContain(`$200.00`)
-    await mount({ overview: overview({ running: [running({ costUsd: 0.42 })] }) })
+    await mount({ overview: overview({ running: [running({ costMicros: 420_000 })] }) })
     expect(all(`now-running-row`)[0].textContent).toContain(`$0.42`)
   })
 
@@ -471,7 +471,7 @@ describe(`Now's empty states`, () => {
     const kpis = overview().kpis
     await mount({ overview: overview({ kpis: { ...kpis, merged7: 0 } }) })
     expect(one(`now-merged`)?.outerHTML ?? null).toBeNull()
-    await mount({ overview: overview({ kpis: { ...kpis, cost7: 0 } }) })
+    await mount({ overview: overview({ kpis: { ...kpis, cost7Micros: 0 } }) })
     expect(one(`now-merged`)?.outerHTML ?? null).toBeNull()
   })
 

@@ -31,9 +31,9 @@ const SPEND: EngineSpend = {
   lastImport: `2026-11-12T04:58:00.000Z`,
   kpis: {
     merged7: 8,
-    cost7: 250,
+    cost7Micros: 250_000_000,
     merged30: 0,
-    cost30: 0,
+    cost30Micros: 0,
     runsToday: 3,
     runningNow: 1,
     failed7: 2,
@@ -175,18 +175,21 @@ describe(`Spend's figures`, () => {
   it(`never divides by zero, and words one issue in the singular`, () => {
     expect(perHundredText(0, 0, english)).toEqual({ value: `–`, sub: SPEND_TEXT.noMerged })
     expect(perHundredText(3, 0, english)).toEqual({ value: `–`, sub: SPEND_TEXT.noMerged })
-    expect(perHundredText(0, 50, english)).toEqual({ value: `–`, sub: SPEND_TEXT.noMerged })
-    expect(perHundredText(1, 50, english)).toEqual({ value: `2.0`, sub: `1 issue for $50` })
-    expect(perHundredText(2, 50, english)).toEqual({ value: `4.0`, sub: `2 issues for $50` })
+    expect(perHundredText(0, 50_000_000, english)).toEqual({ value: `–`, sub: SPEND_TEXT.noMerged })
+    expect(perHundredText(1, 50_000_000, english)).toEqual({ value: `2.0`, sub: `1 issue for $50` })
+    expect(perHundredText(2, 50_000_000, english)).toEqual({
+      value: `4.0`,
+      sub: `2 issues for $50`,
+    })
   })
 
   it(`decides the word on the count, not its text, under an Arabic formatter`, async () => {
     // Egyptian Arabic writes Arabic-Indic digits ("١"), so a count's text is never "1".
     expect(arabic.number(1)).toBe(`١`)
-    const one = perHundredText(1, 50, arabic)
+    const one = perHundredText(1, 50_000_000, arabic)
     expect(one.value).toBe(new Intl.NumberFormat(`ar-EG`, { minimumFractionDigits: 1 }).format(2))
     expect(one.sub).toBe(`${new Intl.NumberFormat(`ar-EG`).format(1)} issue for $50`)
-    expect(perHundredText(2, 50, arabic).sub).toBe(
+    expect(perHundredText(2, 50_000_000, arabic).sub).toBe(
       `${new Intl.NumberFormat(`ar-EG`).format(2)} issues for $50`,
     )
     await mount({}, arabic)

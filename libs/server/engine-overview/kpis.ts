@@ -22,7 +22,7 @@ export async function readTodayMicros(sql: postgres.Sql, now: Date): Promise<num
 }
 
 /**
- * The key figures: merged issues and spend over 7 and 30 engine days (`v_goal`), runs started
+ * The key figures: merged issues (`v_goal`) and spend in micros over 7 and 30 engine days, runs started
  * today, runs running now, and runs that ended badly in the last 7 × 24 hours. `v_goal` has no
  * project, so a project's figures come from its runs instead ({@link projectKpis}).
  */
@@ -36,25 +36,30 @@ export async function readKpis(
     return projectKpis(runs, now)
   }
   const days = localDays(now, 30)
-  const [goal] = await sql<{ merged7: number; cost7: number; merged30: number; cost30: number }[]>`
+  const [goal] = await sql<{ merged7: number; merged30: number }[]>`
     SELECT
       COALESCE(SUM(merged_issues) FILTER (WHERE day >= ${days[23]}), 0)::float8 AS merged7,
-      COALESCE(SUM(cost_usd) FILTER (WHERE day >= ${days[23]}), 0)::float8 AS cost7,
-      COALESCE(SUM(merged_issues), 0)::float8 AS merged30,
-      COALESCE(SUM(cost_usd), 0)::float8 AS cost30
+      COALESCE(SUM(merged_issues), 0)::float8 AS merged30
     FROM v_goal WHERE day >= ${days[0]}`
-  const [runs] = await sql<{ today: number; running: number; failed: number }[]>`
+  // Spend sums `cost_micros` by the same engine day `v_goal` groups it by, as an exact `int8`.
+  const [runs] = await sql<
+    { today: number; running: number; failed: number; cost7Micros: string; cost30Micros: string }[]
+  >`
     SELECT
       COUNT(*) FILTER (WHERE started_at >= ${localDayBounds(now).start})::int4 AS today,
       COUNT(*) FILTER (WHERE status = 'running')::int4 AS running,
       COUNT(*) FILTER (WHERE started_at >= ${new Date(now.getTime() - WEEK_MS)}
-        AND status IN ('failed', 'timeout', 'budget', 'turns'))::int4 AS failed
+        AND status IN ('failed', 'timeout', 'budget', 'turns'))::int4 AS failed,
+      COALESCE(SUM(cost_micros) FILTER (WHERE engine_local_day(started_at) >= ${days[23]}), 0)
+        ::int8 AS "cost7Micros",
+      COALESCE(SUM(cost_micros) FILTER (WHERE engine_local_day(started_at) >= ${days[0]}), 0)
+        ::int8 AS "cost30Micros"
     FROM engine_runs`
   return {
     merged7: goal.merged7,
-    cost7: goal.cost7,
+    cost7Micros: Number(runs.cost7Micros),
     merged30: goal.merged30,
-    cost30: goal.cost30,
+    cost30Micros: Number(runs.cost30Micros),
     runsToday: runs.today,
     runningNow: runs.running,
     failed7: runs.failed,
@@ -73,15 +78,15 @@ export function projectKpis(runs: readonly RunFact[], now: Date): EngineKpis {
   }
   const merged = (list: RunFact[]) =>
     new Set(list.filter((run) => run.status === `done` && run.issue).map((run) => run.issue)).size
-  const cost = (list: RunFact[]) => list.reduce((sum, run) => sum + run.costUsd, 0)
+  const cost = (list: RunFact[]) => list.reduce((sum, run) => sum + run.costMicros, 0)
   const today = localDayBounds(now).start.toISOString()
   const week = since(7)
   const month = since(30)
   return {
     merged7: merged(week),
-    cost7: cost(week),
+    cost7Micros: cost(week),
     merged30: merged(month),
-    cost30: cost(month),
+    cost30Micros: cost(month),
     runsToday: runs.filter((run) => run.startedAt >= today).length,
     runningNow: runs.filter((run) => run.status === `running`).length,
     failed7: week.filter((run) => FAILED_STATUSES.includes(run.status)).length,

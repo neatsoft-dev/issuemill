@@ -18,9 +18,9 @@ const record = {
 }
 
 describe(`toEngineRun`, () => {
-  it(`turns micro-dollars into dollars and names the project from the folder`, () => {
+  it(`parses the cost as integer micros and names the project from the folder`, () => {
     const run = toEngineRun(record, undefined)
-    expect(run.costUsd).toBe(12.345678)
+    expect(run.costMicros).toBe(12_345_678)
     expect(run.project).toBe(`seed`)
     expect(run.startedAt).toBe(`2026-11-12T01:00:00.000Z`)
     expect(run.endedAt).toBeNull()
@@ -33,7 +33,7 @@ describe(`toEngineRun`, () => {
     expect([seen.reviewRounds, seen.ciWaitSec]).toEqual([2, 0])
   })
 
-  it(`reads a run without a cost as zero dollars`, () => {
-    expect(toEngineRun({ ...record, costMicros: null }, undefined).costUsd).toBe(0)
+  it(`reads a run without a cost as zero micros`, () => {
+    expect(toEngineRun({ ...record, costMicros: null }, undefined).costMicros).toBe(0)
   })
 })

@@ -31,7 +31,7 @@ const run = (id: string, over: Partial<RunListRow> = {}): RunListRow => ({
   status: `done`,
   startedAt: ago(60_000),
   endedAt: ago(0),
-  costUsd: 1,
+  costMicros: 1_000_000,
   ...over,
 })
 

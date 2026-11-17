@@ -61,7 +61,7 @@ const listRow = (i: number): RunListRow => ({
   status: `done`,
   startedAt: NOW.toISOString(),
   endedAt: NOW.toISOString(),
-  costUsd: 12.345678,
+  costMicros: 12_345_678,
 })
 
 /** A project row with a name as long as a repository's may be. */

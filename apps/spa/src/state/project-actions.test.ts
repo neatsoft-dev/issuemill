@@ -198,7 +198,7 @@ const run = (id: string, project: string): RunningRun => ({
   status: `running`,
   startedAt: `2026-11-12T10:00:00.000Z`,
   endedAt: null,
-  costUsd: 0,
+  costMicros: 0,
   reviewRounds: null,
   ciWaitSec: null,
   note: null,

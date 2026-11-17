@@ -33,7 +33,7 @@ import {
   projectRepo,
 } from "@domain/engine"
 import {
-  cents,
+  centsMicros,
   duration,
   issueNumber,
   queueStatus,
@@ -204,7 +204,7 @@ function LoadLine({ overview }: { overview: EngineOverview }): JSX.Element {
   const parts = [
     PROJECTS_TEXT.load(running, format.number(running), limit === 0 ? null : format.number(limit)),
     queued > 0 ? T.queued(format.number(queued)) : null,
-    overview.kpis.cost7 > 0 ? T.spend7(cents(overview.kpis.cost7)) : null,
+    overview.kpis.cost7Micros > 0 ? T.spend7(centsMicros(overview.kpis.cost7Micros)) : null,
   ]
   return <>{parts.filter(Boolean).join(` · `)}</>
 }
@@ -547,7 +547,7 @@ function RecentRow(
             end={run.endedAt ?? undefined}
             labels={{ duration: (ms) => duration(ms / 1000) }}
           />
-          {` · ${cents(run.costUsd)}`}
+          {` · ${centsMicros(run.costMicros)}`}
         </span>
       </Link>
     </CursorRowBox>

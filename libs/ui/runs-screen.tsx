@@ -21,7 +21,7 @@ import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { projectLabel, type RunListRow } from "@domain/engine"
 import { EngineStatus } from "./engine-parts.tsx"
-import { duration, runStatus, usd } from "./engine-overview-text.ts"
+import { duration, runStatus, usdMicros } from "./engine-overview-text.ts"
 import { runHeading } from "./engine-run-text.ts"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
 import type { Navigate } from "./progressive.tsx"
@@ -280,7 +280,7 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
             <span class="shrink-0">
               <RunDuration run={run} />
             </span>
-            <span class="shrink-0 tabular-nums">{usd(run.costUsd)}</span>
+            <span class="shrink-0 tabular-nums">{usdMicros(run.costMicros)}</span>
           </span>
         </div>
       ),
@@ -314,7 +314,9 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
       id: `cost`,
       header: RUNS_TEXT.cost,
       align: `right`,
-      render: (run) => <span class="tabular-nums whitespace-nowrap">{usd(run.costUsd)}</span>,
+      render: (run) => (
+        <span class="tabular-nums whitespace-nowrap">{usdMicros(run.costMicros)}</span>
+      ),
     },
   ]
 

@@ -66,9 +66,9 @@ function overview(rows: WaitingRow[]): EngineOverview {
     todayMicros: 1_000_000,
     kpis: {
       merged7: 0,
-      cost7: 0,
+      cost7Micros: 0,
       merged30: 0,
-      cost30: 0,
+      cost30Micros: 0,
       runsToday: 0,
       runningNow: 0,
       failed7: 0,

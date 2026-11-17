@@ -107,12 +107,12 @@ export const DAILY_DAYS = 30
 /** How many runs the runs card shows. */
 export const RUNS_SHOWN = 20
 
-/** The key figures. Costs are dollars. */
+/** The key figures. Costs are micros, millionths of a dollar. */
 export interface EngineKpis {
   merged7: number
-  cost7: number
+  cost7Micros: number
   merged30: number
-  cost30: number
+  cost30Micros: number
   runsToday: number
   runningNow: number
   failed7: number
@@ -131,7 +131,8 @@ export interface BannerRun {
   issue: string | null
   status: string
   startedAt: string
-  costUsd: number
+  /** Micros, millionths of a dollar. */
+  costMicros: number
 }
 
 /** A lead run of the runs card. */
@@ -168,7 +169,8 @@ export interface RunListRow {
   status: string
   startedAt: string
   endedAt: string | null
-  costUsd: number
+  /** Micros, millionths of a dollar. */
+  costMicros: number
 }
 
 /** What `GET /api/engine/runs` answers. */

@@ -9,6 +9,7 @@ import {
   type EngineQueueItem,
   type EngineRun,
   type EngineWaiting,
+  expensiveRun,
   githubHref,
   issueUrl,
   projectLabel,
@@ -23,6 +24,7 @@ import {
   runStatus,
   TEXT,
   usd,
+  usdMicros,
   waitingBadge,
 } from "./engine-overview-text.ts"
 import { EngineStatus, InlineLinks, IssueLink, LINK, PrLink } from "./engine-parts.tsx"
@@ -100,17 +102,17 @@ export function EngineRunsTable(
           render: (run) => (
             <div class="flex flex-col items-end gap-1">
               <EngineStatus label={runStatus(run.status)} />
-              {run.costUsd > RUN_ALERT_USD
+              {expensiveRun(run.costMicros)
                 ? <Badge text={TEXT.over(usd(RUN_ALERT_USD))} color="red" type="filled" />
                 : null}
-              {run.status === `running` && run.costUsd === 0
+              {run.status === `running` && run.costMicros === 0
                 ? (
                   <span>
                     <span aria-hidden="true">–</span>
                     <span class="sr-only">{TEXT.noSpendYet}</span>
                   </span>
                 )
-                : <span class="tabular-nums">{usd(run.costUsd)}</span>}
+                : <span class="tabular-nums">{usdMicros(run.costMicros)}</span>}
             </div>
           ),
         },

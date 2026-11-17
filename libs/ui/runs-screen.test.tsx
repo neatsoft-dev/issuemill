@@ -30,7 +30,7 @@ const run = (n: number, over: Partial<RunListRow> = {}): RunListRow => ({
   status: `done`,
   startedAt: ago(60 * n),
   endedAt: ago(60 * n - 30),
-  costUsd: 1.5,
+  costMicros: 1_500_000,
   ...over,
 })
 

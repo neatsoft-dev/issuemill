@@ -78,9 +78,9 @@ async function serveSpend(route: Route, budgetUsd = 200): Promise<void> {
       lastImport: now,
       kpis: {
         merged7: 8,
-        cost7: 250,
+        cost7Micros: 250_000_000,
         merged30: 31,
-        cost30: 1234.56,
+        cost30Micros: 1_234_560_000,
         runsToday: 3,
         runningNow: 1,
         failed7: 2,

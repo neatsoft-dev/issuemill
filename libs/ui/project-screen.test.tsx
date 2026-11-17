@@ -38,7 +38,7 @@ const running = (over: Partial<RunningRun> = {}): RunningRun => ({
   status: `running`,
   startedAt: ago(27),
   endedAt: null,
-  costUsd: 4,
+  costMicros: 4_000_000,
   reviewRounds: null,
   ciWaitSec: null,
   note: `running tests`,
@@ -57,7 +57,7 @@ const ended = (over: Partial<EngineRun> = {}): EngineRun => ({
   status: `merged`,
   startedAt: ago(180),
   endedAt: ago(120),
-  costUsd: 6,
+  costMicros: 6_000_000,
   reviewRounds: 1,
   ciWaitSec: 30,
   ...over,
@@ -110,9 +110,9 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
     todayMicros: 42_000_000,
     kpis: {
       merged7: 8,
-      cost7: 112,
+      cost7Micros: 112_000_000,
       merged30: 0,
-      cost30: 0,
+      cost30Micros: 0,
       runsToday: 4,
       runningNow: 2,
       failed7: 0,
@@ -249,7 +249,7 @@ describe(`A project's header`, () => {
         running: [],
         leadLimit: 0,
         queue: { counts: {}, open: [] },
-        kpis: { ...overview().kpis, cost7: 0 },
+        kpis: { ...overview().kpis, cost7Micros: 0 },
       }),
     })
     expect(text(`project-load`)).toBe(`Lead limit Off`)

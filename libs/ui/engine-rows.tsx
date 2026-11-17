@@ -13,7 +13,7 @@ import type { useRowCursor } from "@spy4x/preact-ui/row-cursor"
 import { githubHref, issueUrl, type RunningRun, type WaitingRow } from "@domain/engine"
 import { EngineStatus } from "./engine-parts.tsx"
 import {
-  cents,
+  centsMicros,
   duration,
   issueNumber,
   runName,
@@ -82,7 +82,7 @@ export function RunRow(
   const figures = (
     <>
       {elapsed}
-      {` · ${cents(run.costUsd)}`}
+      {` · ${centsMicros(run.costMicros)}`}
     </>
   )
   return (

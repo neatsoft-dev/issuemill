@@ -523,7 +523,7 @@ Deno.test("list_runs answers runs newest first, filtered and limited", async () 
       status: "failed",
       startedAt: "2026-11-11T17:00:00.000Z",
       endedAt: null,
-      costUsd: 2.5,
+      costMicros: 2_500_000,
     }])
   })
 })

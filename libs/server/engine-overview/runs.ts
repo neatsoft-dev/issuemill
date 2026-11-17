@@ -34,8 +34,6 @@ export interface RunStats {
   ciWaitSec: number | null
 }
 
-const usd = (micros: string | number | null) => Number(micros ?? 0) / 1e6
-
 /** A run row and its transcript numbers as the runs card shows them. */
 export function toEngineRun(row: RunRecord, stats: RunStats | undefined): EngineRun {
   return {
@@ -50,7 +48,7 @@ export function toEngineRun(row: RunRecord, stats: RunStats | undefined): Engine
     status: row.status,
     startedAt: row.startedAt.toISOString(),
     endedAt: isoTime(row.endedAt),
-    costUsd: usd(row.costMicros),
+    costMicros: Number(row.costMicros ?? 0),
     reviewRounds: stats ? Number(stats.reviewRounds ?? 0) : null,
     ciWaitSec: stats ? Number(stats.ciWaitSec ?? 0) : null,
   }
@@ -64,7 +62,8 @@ export interface RunFact {
   project: string
   status: string
   startedAt: string
-  costUsd: number
+  /** Micros, millionths of a dollar; a run with none counts 0. */
+  costMicros: number
 }
 
 /**
@@ -88,7 +87,7 @@ export async function readRunFacts(
     project: projectOf(row.issue, row.cwd),
     status: row.status,
     startedAt: row.startedAt.toISOString(),
-    costUsd: usd(row.costMicros),
+    costMicros: Number(row.costMicros ?? 0),
   }))
 }
 
@@ -154,7 +153,7 @@ export async function readRunList(sql: postgres.Sql): Promise<RunListRow[]> {
     status: row.status,
     startedAt: row.startedAt.toISOString(),
     endedAt: isoTime(row.endedAt),
-    costUsd: usd(row.costMicros),
+    costMicros: Number(row.costMicros ?? 0),
   }))
 }
 
@@ -191,5 +190,11 @@ export async function readRecentRuns(
   const since = new Date(now.getTime() - 24 * 60 * 60 * 1000)
   return (await readRunFacts(sql, since))
     .filter((run) => project === null || run.project === project)
-    .map(({ id, issue, status, startedAt, costUsd }) => ({ id, issue, status, startedAt, costUsd }))
+    .map(({ id, issue, status, startedAt, costMicros }) => ({
+      id,
+      issue,
+      status,
+      startedAt,
+      costMicros,
+    }))
 }

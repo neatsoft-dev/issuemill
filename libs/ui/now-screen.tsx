@@ -576,9 +576,11 @@ function FirstLine({ overview }: { overview: EngineOverview }): JSX.Element {
 
 /** The muted "Today" strip: spent today of the cap, and merged issues per $100 over 7 days. */
 function Today({ overview }: { overview: EngineOverview }): JSX.Element {
-  const { merged7, cost7 } = overview.kpis
+  const { merged7, cost7Micros } = overview.kpis
   // No merged issue or no spend has no ratio, so the fact hides rather than show a dash.
-  const merged = merged7 > 0 && cost7 > 0 ? perHundred(merged7, cost7, cents) : null
+  const merged = merged7 > 0 && cost7Micros > 0
+    ? perHundred(merged7, cost7Micros, centsMicros)
+    : null
   return (
     <div class="grid gap-4 text-muted sm:grid-cols-2" data-e2e="now-today">
       <UsageMeter

@@ -15,6 +15,7 @@ import {
   type SqliteRow,
 } from "@server/engine-mirror/testing/old-engine.ts"
 import { readEngineOverview, readEngineProject } from "@server/engine-overview/read-overview.ts"
+import { readKpis } from "@server/engine-overview/kpis.ts"
 import { readRunList } from "@server/engine-overview/runs.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
@@ -120,14 +121,14 @@ Deno.test(`the overview of a mirrored fixture, read through the API's camelCase 
           issue: `spy4x/ringmaster#49`,
           status: `running`,
           startedAt: `2026-11-11T20:52:52.552Z`,
-          costUsd: 1.25,
+          costMicros: 1_250_000,
         },
         {
           id: `01a1cc62-7632-750d-be7e-f3d10bd7a56e`,
           issue: `spy4x/seed#5`,
           status: `failed`,
           startedAt: `2026-11-11T18:00:00.000Z`,
-          costUsd: 120,
+          costMicros: 120_000_000,
         },
       ],
       stalls: [`2026-11-11T20:15:02.250Z`],
@@ -135,9 +136,9 @@ Deno.test(`the overview of a mirrored fixture, read through the API's camelCase 
     })
     expect(overview.kpis).toEqual({
       merged7: 2,
-      cost7: 125.45,
+      cost7Micros: 125_450_000,
       merged30: 2,
-      cost30: 125.45,
+      cost30Micros: 125_450_000,
       runsToday: 2,
       runningNow: 1,
       failed7: 1,
@@ -153,10 +154,10 @@ Deno.test(`the overview of a mirrored fixture, read through the API's camelCase 
     ])
     expect(Object.values(kinds).flat().reduce((sum, usd) => sum + usd, 0)).toBeCloseTo(0.203341)
 
-    expect(overview.runs.map((run) => [run.id, run.title, run.costUsd, run.status])).toEqual([
-      [RUN_ID, `Rebuild 15`, 1.25, `running`],
-      [`01a1cc62-7632-750d-be7e-f3d10bd7a56e`, null, 120, `failed`],
-      [`01a1b000-0000-7000-8000-000000000003`, null, 4.2, `done`],
+    expect(overview.runs.map((run) => [run.id, run.title, run.costMicros, run.status])).toEqual([
+      [RUN_ID, `Rebuild 15`, 1_250_000, `running`],
+      [`01a1cc62-7632-750d-be7e-f3d10bd7a56e`, null, 120_000_000, `failed`],
+      [`01a1b000-0000-7000-8000-000000000003`, null, 4_200_000, `done`],
     ])
     expect([overview.runs[0].reviewRounds, overview.runs[0].ciWaitSec]).toEqual([2, 61.6])
     expect(overview.runs[2].project).toBe(`other`)
@@ -258,14 +259,14 @@ Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numb
       stalls: [`2026-11-11T20:15:02.250Z`],
       lastImport: `2026-11-11T21:10:00.500Z`,
     })
-    expect(seed.banner.runs.map((run) => [run.id, run.costUsd])).toEqual([
-      [`01a1cc62-7632-750d-be7e-f3d10bd7a56e`, 120],
+    expect(seed.banner.runs.map((run) => [run.id, run.costMicros])).toEqual([
+      [`01a1cc62-7632-750d-be7e-f3d10bd7a56e`, 120_000_000],
     ])
     expect(seed.kpis).toEqual({
       merged7: 1,
-      cost7: 123,
+      cost7Micros: 123_000_000,
       merged30: 1,
-      cost30: 123,
+      cost30Micros: 123_000_000,
       runsToday: 1,
       runningNow: 0,
       failed7: 1,
@@ -277,9 +278,9 @@ Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numb
       series.flatMap((usd, i) => usd === 0 ? [] : [[i, usd] as const])
     expect(Object.fromEntries(Object.entries(kinds).map(([kind, v]) => [kind, nonZero(v)])))
       .toEqual({ interactive: [[27, 1], [29, 2.5]], subagent: [[29, 0.4]] })
-    expect(seed.runs.map((run) => [run.id, run.status, run.costUsd])).toEqual([
-      [`01a1cc62-7632-750d-be7e-f3d10bd7a56e`, `failed`, 120],
-      [`01a1b000-0000-7000-8000-000000000004`, `done`, 3],
+    expect(seed.runs.map((run) => [run.id, run.status, run.costMicros])).toEqual([
+      [`01a1cc62-7632-750d-be7e-f3d10bd7a56e`, `failed`, 120_000_000],
+      [`01a1b000-0000-7000-8000-000000000004`, `done`, 3_000_000],
     ])
     expect(seed.waiting.rows.map((row) => [row.kind, row.issue])).toEqual([
       [`blocked`, `spy4x/seed#7`],
@@ -294,9 +295,9 @@ Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numb
     const ringmaster = await readEngineProject(app, now, `ringmaster`)
     expect(ringmaster?.kpis).toEqual({
       merged7: 0,
-      cost7: 1.25,
+      cost7Micros: 1_250_000,
       merged30: 0,
-      cost30: 1.25,
+      cost30Micros: 1_250_000,
       runsToday: 1,
       runningNow: 1,
       failed7: 0,
@@ -537,14 +538,14 @@ Deno.test(`the Runs page's list holds every run, newest first, with its queue ti
       status: `timeout`,
       startedAt: `2026-11-11T21:00:00.000Z`,
       endedAt: `2026-11-11T21:10:00.000Z`,
-      costUsd: 0,
+      costMicros: 0,
     })
     expect(runs.find((run) => run.id === RUN_ID)).toMatchObject({
       issue: `spy4x/ringmaster#49`,
       project: `ringmaster`,
       status: `running`,
       endedAt: null,
-      costUsd: 1.25,
+      costMicros: 1_250_000,
     })
   })
 })
@@ -641,5 +642,33 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
     expect(byName.get(`caldav-mcp`)).toMatchObject({ running: 0, spend7Usd: 0.7 })
     // A session-only project (financy) has no page, so no row.
     expect(byName.has(`financy`)).toBe(false)
+  })
+})
+
+Deno.test(`the key figures sum run costs as exact micros by engine day, the days v_goal counts`, async () => {
+  await withSchema(async (sql, app) => {
+    // 10:00 on 12 November in Asia/Ho_Chi_Minh: the 7 engine days start at 17:00 UTC on
+    // 5 November, the 30 at 17:00 UTC on 13 October.
+    const now = new Date(`2026-11-12T03:00:00.000Z`)
+    const runs: [string, number][] = [
+      [`2026-10-13T16:59:59.999Z`, 1_000_000],
+      [`2026-10-13T17:00:00.000Z`, 100_000],
+      [`2026-11-05T16:59:59.999Z`, 200_000],
+      [`2026-11-05T17:00:00.000Z`, 100_000],
+      [`2026-11-12T02:00:00.000Z`, 200_000],
+    ]
+    for (const [startedAt, micros] of runs) {
+      await sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, deadline_sec,
+          budget_micros, max_turns, allow, started_at, status, cost_micros)
+        VALUES (${uuidV7()}, 'lead', 3, 'opus', 'medium', '/home/me/sync/code/seed', 600,
+          1000000, 10, '[]', ${new Date(startedAt)}, 'done', ${micros})`
+    }
+    const kpis = await readKpis(app, now)
+    expect([kpis.cost7Micros, kpis.cost30Micros]).toEqual([300_000, 600_000])
+    const [goal] = await sql<{ cost7: string; cost30: string }[]>`
+      SELECT ROUND(SUM(cost_usd * 1e6) FILTER (WHERE day >= '2026-11-06'))::int8 AS cost7,
+        ROUND(SUM(cost_usd * 1e6))::int8 AS cost30
+      FROM v_goal WHERE day >= '2026-10-14'`
+    expect([Number(goal.cost7), Number(goal.cost30)]).toEqual([300_000, 600_000])
   })
 })

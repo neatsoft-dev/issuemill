@@ -29,7 +29,13 @@ import { Table } from "@spy4x/preact-ui/table"
 import { UsageMeter } from "@spy4x/preact-ui/usage-meter"
 import type { Formatters } from "@spy4x/time/format"
 import { type Period, periodLabel } from "@spy4x/time/period"
-import { type EngineSpend, projectLabel, type TimeLost, usdToMicros } from "@domain/engine"
+import {
+  type EngineSpend,
+  MICROS_PER_USD,
+  projectLabel,
+  type TimeLost,
+  usdToMicros,
+} from "@domain/engine"
 import { BUDGET_TEXT, BudgetField } from "./budget-field.tsx"
 import { duration, KIND_NAMES, TEXT, usd, usdMicros } from "./engine-overview-text.ts"
 import { LINK } from "./engine-parts.tsx"
@@ -112,20 +118,20 @@ export interface SpendScreenProps {
 
 /**
  * Merged issues per $100 spent, one decimal, as the locale writes it; a dash when nothing was
- * merged or spent, so a $0 week never divides by zero.
+ * merged or spent, so a $0 week never divides by zero. `costMicros` is in millionths of a dollar.
  */
 export function perHundredText(
   merged: number,
-  cost: number,
+  costMicros: number,
   format: Formatters,
 ): { value: string; sub: string } {
-  if (merged === 0 || cost === 0) return { value: `–`, sub: SPEND_TEXT.noMerged }
+  if (merged === 0 || costMicros === 0) return { value: `–`, sub: SPEND_TEXT.noMerged }
   return {
-    value: format.number((merged / cost) * 100, {
+    value: format.number((merged / (costMicros / MICROS_PER_USD)) * 100, {
       minimumFractionDigits: 1,
       maximumFractionDigits: 1,
     }),
-    sub: SPEND_TEXT.mergedFor(merged, format.number(merged), usd(cost)),
+    sub: SPEND_TEXT.mergedFor(merged, format.number(merged), usdMicros(costMicros)),
   }
 }
 
@@ -257,8 +263,8 @@ function KeyFigures(
 ): JSX.Element {
   const format = useFormat()
   const k = spend.kpis
-  const week = perHundredText(k.merged7, k.cost7, format)
-  const month = perHundredText(k.merged30, k.cost30, format)
+  const week = perHundredText(k.merged7, k.cost7Micros, format)
+  const month = perHundredText(k.merged30, k.cost30Micros, format)
   return (
     <section
       aria-label={SPEND_TEXT.keyFigures}

@@ -82,7 +82,8 @@ export interface EngineRunPage {
   activity: string | null
   startedAt: string
   endedAt: string | null
-  costUsd: number | null
+  /** Micros, millionths of a dollar; `null` while the run has none. */
+  costMicros: number | null
   turns: number | null
   report: RunReport | null
   parent: RunParent | null

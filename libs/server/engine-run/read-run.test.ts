@@ -37,10 +37,13 @@ describe(`toRunPage`, () => {
       .toBe(`financy`)
   })
 
-  it(`turns micros into dollars and keeps a missing cost and missing turns as missing`, () => {
-    expect(toRunPage(row(), undefined, lists, NOW)).toMatchObject({ costUsd: 1.25, turns: 4 })
+  it(`parses the cost as integer micros and keeps a missing cost and missing turns as missing`, () => {
+    expect(toRunPage(row(), undefined, lists, NOW)).toMatchObject({
+      costMicros: 1_250_000,
+      turns: 4,
+    })
     expect(toRunPage(row({ costMicros: null, turns: null }), undefined, lists, NOW))
-      .toMatchObject({ costUsd: null, turns: null })
+      .toMatchObject({ costMicros: null, turns: null })
   })
 
   it(`keeps review rounds and CI wait missing without a transcript, and zero when it has one`, () => {

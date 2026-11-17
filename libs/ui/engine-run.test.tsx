@@ -45,7 +45,7 @@ function page(over: Partial<EngineRunPage> = {}): EngineRunPage {
     activity: `Claiming #2.`,
     startedAt: `2026-11-11T21:00:00.000Z`,
     endedAt: null,
-    costUsd: 1.25,
+    costMicros: 1_250_000,
     turns: 12,
     report: null,
     parent: null,
@@ -153,10 +153,10 @@ describe(`EngineRunScreen`, () => {
     const ended = { status: `done`, endedAt: NOW }
     expect(figures(page(ended))).toBe(`seed · opus · started 11 Nov 21:00 · 1 h · $1.25`)
     // A part with no value is left out with its separator, never drawn as a dash.
-    expect(figures(page({ ...ended, model: null, costUsd: null })))
+    expect(figures(page({ ...ended, model: null, costMicros: null })))
       .toBe(`seed · started 11 Nov 21:00 · 1 h`)
     // A running run's cost of $0 is no cost yet.
-    expect(figures(page({ costUsd: 0 }))).not.toContain(`$`)
+    expect(figures(page({ costMicros: 0 }))).not.toContain(`$`)
   })
 
   it(`hides the activity line once the run has ended`, () => {

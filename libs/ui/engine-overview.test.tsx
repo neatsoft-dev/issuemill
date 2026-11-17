@@ -35,7 +35,7 @@ const run = (over: Partial<EngineRun> = {}): EngineRun => ({
   status: `done`,
   startedAt: ago(90),
   endedAt: ago(18),
-  costUsd: 4.2,
+  costMicros: 4_200_000,
   reviewRounds: 2,
   ciWaitSec: 300,
   ...over,
@@ -77,9 +77,9 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
     todayMicros: 12_500_000,
     kpis: {
       merged7: 3,
-      cost7: 60,
+      cost7Micros: 60_000_000,
       merged30: 0,
-      cost30: 0,
+      cost30Micros: 0,
       runsToday: 4,
       runningNow: 1,
       failed7: 2,
@@ -182,7 +182,7 @@ describe(`EngineOverviewScreen`, () => {
           issue: `spy4x/seed#12`,
           status: `failed`,
           startedAt: ago(30),
-          costUsd: 140,
+          costMicros: 140_000_000,
         }],
       },
     })))
@@ -221,7 +221,9 @@ describe(`EngineOverviewScreen`, () => {
 
   it(`names a run without an issue by its mode and flags one over $100`, () => {
     const markup = text(html(overview({
-      runs: [run({ issue: null, title: null, mode: 4, costUsd: 120, project: `workspace` })],
+      runs: [
+        run({ issue: null, title: null, mode: 4, costMicros: 120_000_000, project: `workspace` }),
+      ],
     })))
     expect(markup).toContain(`Planning run,`)
     expect(markup).toContain(`Over $100`)
@@ -525,7 +527,7 @@ describe(`dashboard formats`, () => {
   })
 
   it(`gives merged per $100 to one decimal`, () => {
-    expect(perHundred(3, 60)).toEqual({ value: `5.0`, sub: `3 issues for $60` })
+    expect(perHundred(3, 60_000_000)).toEqual({ value: `5.0`, sub: `3 issues for $60` })
   })
 })
 

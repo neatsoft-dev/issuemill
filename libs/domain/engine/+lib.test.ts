@@ -48,7 +48,7 @@ const run = (over: Partial<BannerRun> = {}): BannerRun => ({
   issue: `spy4x/financy#12`,
   status: `done`,
   startedAt: ago(2),
-  costUsd: 5,
+  costMicros: 5_000_000,
   ...over,
 })
 
@@ -99,10 +99,11 @@ describe(`needsYou`, () => {
     expect(dollars).toBeLessThan(300)
   })
 
-  it(`lists a recent failed run and a recent run over 100 dollars, not a cheap good one`, () => {
+  it(`lists a recent failed run and a run one micro over 100 dollars, not one at exactly 100`, () => {
     const failed = run({ status: `timeout` })
-    const expensive = run({ costUsd: 100.01 })
-    const banner = needsYou({ ...quiet, runs: [failed, expensive, run({ costUsd: 100 })] })
+    const expensive = run({ costMicros: 100_000_001 })
+    const atLimit = run({ costMicros: 100_000_000 })
+    const banner = needsYou({ ...quiet, runs: [failed, expensive, atLimit] })
     expect(banner?.tone).toBe(`danger`)
     expect(banner?.items).toEqual([
       { kind: `run`, run: failed, failed: true, expensive: false },
