@@ -7,7 +7,7 @@ Deno.test(`the engine:dispatch task holds the tick's permissions, so it may run 
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>
   }
-  const words = config.tasks[`engine:dispatch`].command.split(` `)
+  const words = config.tasks[`engine:dispatch`].command.replace(/--env-file=\$\(.*?\) /, ``).split(` `)
   const flags = words.filter((word) => word.startsWith(`-`) && !word.startsWith(`--env-file=`))
   expect(flags).toEqual([...PERMISSIONS])
   expect(flags.filter((flag) => flag.startsWith(`--allow-run`) || flag.startsWith(`-A`))).toEqual([

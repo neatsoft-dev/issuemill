@@ -74,4 +74,7 @@ e2e/mpa/compare.mpa.ts
 e2e/mpa/features.mpa.ts
 e2e/mpa/mvp.mpa.ts
 i18n/site
+infra/envs/.env.age
+infra/envs/.env.backup.age
+infra/envs/.env.prod.stale-2026-01.age
 libs/ui/brand.ts

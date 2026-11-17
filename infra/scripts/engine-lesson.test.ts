@@ -7,7 +7,7 @@ Deno.test(`the engine:lesson task reaches only Postgres, runs no program and tou
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>
   }
-  const words = config.tasks[`engine:lesson`].command.split(` `)
+  const words = config.tasks[`engine:lesson`].command.replace(/--env-file=\$\(.*?\) /, ``).split(` `)
   const flags = words.filter((word) => word.startsWith(`-`) && !word.startsWith(`--env-file=`))
   expect(flags).toEqual([...PERMISSIONS])
   expect(flags).toEqual([`--no-prompt`, `-E`, `-N=$DB_HOST:$DB_PORT`])

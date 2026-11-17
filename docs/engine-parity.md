@@ -34,7 +34,7 @@ read-only snapshots. It runs no program.
 | Variable             | What it does                                                           |
 | -------------------- | ---------------------------------------------------------------------- |
 | `ENGINE_SQLITE_PATH` | The old engine's file. Required.                                       |
-| `DB_HOST`, `DB_PORT` | Where Postgres listens. They win over the values in `infra/envs/.env`. |
+| `DB_HOST`, `DB_PORT` | Where Postgres listens. They win over the [env file](development.md#env-files)'s. |
 
 ## Data
 

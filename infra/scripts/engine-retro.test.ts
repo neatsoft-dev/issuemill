@@ -7,7 +7,7 @@ Deno.test(`the engine:retro task reaches only Postgres, runs no program and writ
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>
   }
-  const words = config.tasks[`engine:retro`].command.split(` `)
+  const words = config.tasks[`engine:retro`].command.replace(/--env-file=\$\(.*?\) /, ``).split(` `)
   const flags = words.filter((word) => word.startsWith(`-`) && !word.startsWith(`--env-file=`))
   expect(flags).toEqual([...PERMISSIONS])
   expect(flags).toEqual([`--no-prompt`, `-E`, `-N=$DB_HOST:$DB_PORT`, `-R`])

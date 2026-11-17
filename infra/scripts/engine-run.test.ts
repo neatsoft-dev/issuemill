@@ -9,7 +9,7 @@ Deno.test(`the engine:run task has the permissions the units' commands get`, asy
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>
   }
-  const words = config.tasks[`engine:run`].command.split(` `)
+  const words = config.tasks[`engine:run`].command.replace(/--env-file=\$\(.*?\) /, ``).split(` `)
   const flags = words.filter((word) => word.startsWith(`-`) && !word.startsWith(`--env-file=`))
   expect(flags).toEqual([...PERMISSIONS])
 })

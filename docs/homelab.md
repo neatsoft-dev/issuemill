@@ -83,10 +83,6 @@ deno task env:decrypt
 deno task deploy
 ```
 
-`env:decrypt` exits with 1 and "no identity matched" for the three files still on Seed's key
-(`.env.age`, `.env.backup.age`, `.env.prod.stale-2026-01.age`); it writes `.env.prod` all the same,
-so run the two commands one after the other, not joined with `&&`.
-
 The deploy reaches this machine over SSH as `spy4x@localhost`, copies the files to the directory
 above and runs `deno task compose up -d --build` there.
 

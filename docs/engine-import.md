@@ -117,8 +117,8 @@ DB_HOST=127.0.0.1 DB_PORT=5442 deno task engine:import
 | Variable                        | What it does                                                           |
 | ------------------------------- | ---------------------------------------------------------------------- |
 | `CLAUDE_PROJECTS_DIR`           | The transcripts. `~/.claude/projects` when not set.                    |
-| `DB_HOST`, `DB_PORT`            | Where Postgres listens. They win over the values in `infra/envs/.env`. |
-| `DB_USER`, `DB_PASS`, `DB_NAME` | The database login, read from `infra/envs/.env` when not set.          |
+| `DB_HOST`, `DB_PORT`            | Where Postgres listens. They win over the [env file](development.md#env-files)'s. |
+| `DB_USER`, `DB_PASS`, `DB_NAME` | The database login, read from the [env file](development.md#env-files) when not set.          |
 
 ## Parity
 
