@@ -81,9 +81,6 @@ function api(app: postgres.Sql, who: { id: number; role: UserRole } | null) {
     mutationGuard: testMutationGuards.signedIn,
     checkProject: (name) => checkProject(app, name),
     addProject: (name, actor) => addProject(app, name, actor),
-    answer: () => Promise.reject(new Error(`not answered here`)),
-    undoAnswer: () => Promise.reject(new Error(`not undone here`)),
-    stopRun: () => Promise.reject(new Error(`not stopped here`)),
     setLeadLimit: () => Promise.reject(new Error(`not set here`)),
     setBudget: () => Promise.reject(new Error(`not set here`)),
   })

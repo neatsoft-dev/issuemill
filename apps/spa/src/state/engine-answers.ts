@@ -8,21 +8,19 @@ import {
 import type { NowAnswer } from "@ui/now-answer-panel.tsx"
 import type { AnswerState } from "@ui/now-screen.tsx"
 import { NOW_TEXT } from "@ui/now-text.ts"
-import { apiFetch } from "./api.ts"
+import { RealtimeRequestError } from "@spy4x/realtime"
+import { callCommand } from "../modules.ts"
 import { engineOverviewStore, needsYouStore } from "./engine-overview.ts"
 
-/** The answers route of "Needs you" (docs/engine-asks.md, "Answers to 'Needs you'"). */
-export const ANSWERS_PATH = `/api/engine/answers`
-
-/** The body of `POST /api/engine/answers`: an ask by its id, a blocked item by issue and `since`. */
+/** The payload of `engine.answer`: an ask by its id, a blocked item by issue and `since`. */
 export type AnswerRequest =
   | { askId: string; option?: number; note?: string }
   | { issue: string; since: string; note?: string }
 
-/** One call's outcome: its data, or the status, the API's reason code and its message. */
+/** One call's outcome: its data, or the API's reason code and its message. */
 export type AnswerCall<T> =
   | { ok: true; data: T }
-  | { ok: false; status: number; code?: string; message: string }
+  | { ok: false; code?: string; message: string }
 
 /** What the answers state calls. Injected so tests need no network. */
 export interface EngineAnswersDependencies {
@@ -34,7 +32,7 @@ export interface EngineAnswersDependencies {
   refresh(): void
 }
 
-/** The 409 reasons that mean the row was answered or closed elsewhere. */
+/** The reasons that mean the row was answered or closed elsewhere. */
 const HANDLED = new Set([`ASK_NOT_WAITING`, `ASK_ANSWERED`])
 
 /** The body that answers `row` with `answer`: its ask's id, or a blocked item's issue and `since`. */
@@ -86,7 +84,7 @@ export interface UndoOffer {
  * Answers to Now's "Needs you" rows. `answering` is the answer being saved, or the last one that
  * failed, for the panel; `offer` is the last saved answer, which Undo takes back. A saved answer
  * goes onto the row at once in every overview the SPA keeps, so the panel moves on without waiting
- * for the next read. A row answered or closed elsewhere meanwhile (409 `ASK_NOT_WAITING` or
+ * for the next read. A row answered or closed elsewhere meanwhile (`ASK_NOT_WAITING` or
  * `ASK_ANSWERED`) reads the overviews again instead of showing an error.
  */
 export function createEngineAnswers(dependencies: EngineAnswersDependencies = engineAnswersHttp) {
@@ -104,7 +102,7 @@ export function createEngineAnswers(dependencies: EngineAnswersDependencies = en
       offer.value = { id: result.data.id, key, done: result.data.kind === `done` }
       return { kind: `saved`, answer: result.data }
     }
-    if (result && result.status === 409 && HANDLED.has(result.code ?? ``)) {
+    if (result && !result.ok && HANDLED.has(result.code ?? ``)) {
       answering.value = null
       dependencies.refresh()
       return { kind: `handled` }
@@ -135,21 +133,13 @@ export function createEngineAnswers(dependencies: EngineAnswersDependencies = en
   return { answering, offer, answer, undo, dismiss }
 }
 
-/** The calls to `/api/engine/answers`, and the patch of Now's and the rail's overviews. */
+/**
+ * The commands `engine.answer` and `engine.answer.undo` (docs/engine-asks.md), and the patch of
+ * Now's and the rail's overviews.
+ */
 export const engineAnswersHttp: EngineAnswersDependencies = {
-  post: async (body) => {
-    const result = await apiFetch<WaitingAnswer>(ANSWERS_PATH, {
-      method: `POST`,
-      body: JSON.stringify(body),
-    })
-    return result.ok ? { ok: true, data: result.data } : refusal(result)
-  },
-  remove: async (id) => {
-    const result = await apiFetch<{ id: string }>(`${ANSWERS_PATH}/${encodeURIComponent(id)}`, {
-      method: `DELETE`,
-    })
-    return result.ok ? { ok: true, data: result.data } : refusal(result)
-  },
+  post: (body) => answerCall(callCommand<WaitingAnswer>(`engine.answer`, body)),
+  remove: (id) => answerCall(callCommand<{ id: string }>(`engine.answer.undo`, { id })),
   patch: (key, answer) => {
     for (const store of [engineOverviewStore, needsYouStore]) {
       const overview = store.overview.peek()
@@ -162,14 +152,13 @@ export const engineAnswersHttp: EngineAnswersDependencies = {
   },
 }
 
-function refusal(
-  result: { status: number; error: { message: string; reason?: string } },
-): AnswerCall<never> {
-  return {
-    ok: false,
-    status: result.status,
-    code: result.error.reason,
-    message: result.error.message,
+/** `call`'s data, or the API's refusal; anything else it rejects with passes through. */
+export async function answerCall<T>(call: Promise<T>): Promise<AnswerCall<T>> {
+  try {
+    return { ok: true, data: await call }
+  } catch (cause) {
+    if (!(cause instanceof RealtimeRequestError)) throw cause
+    return { ok: false, code: cause.reason, message: cause.message }
   }
 }
 

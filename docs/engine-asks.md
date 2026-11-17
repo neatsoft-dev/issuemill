@@ -94,19 +94,22 @@ written to the mirrored `engine_asks` or `engine_queue`, nothing reaches the old
 nothing is posted on GitHub. The old engine went on to queue a blocked item again and comment on
 its pull request; this instance does neither yet.
 
-**You need:** an account with the administrator role, and its second factor. An operator or
-supervisor gets 403 `ENGINE_ADMIN_ONLY`, and nothing is stored.
+**You need:** an account with the administrator role, and its second factor. Anyone else
+signed in gets 403 `ENGINE_ADMIN_ONLY`, and nothing is stored.
 
-| Route                            | Body                                       | Answer                                 |
-| -------------------------------- | ------------------------------------------ | -------------------------------------- |
-| `POST /api/engine/answers`       | `{ askId, option?, note? }` for an ask     | 201 `{ id, kind, option, note, at }`   |
-| `POST /api/engine/answers`       | `{ issue, since, note? }` for a blocked item | 201, the same                        |
-| `DELETE /api/engine/answers/:id` | none                                       | 200 `{ id }`                           |
+Both are commands, sent over the socket or as `POST /api/call/<name>`, so a retry with the same
+idempotency key acts once:
+
+| Command              | Payload                                      | Result                           |
+| -------------------- | -------------------------------------------- | -------------------------------- |
+| `engine.answer`      | `{ askId, option?, note? }` for an ask       | `{ id, kind, option, note, at }` |
+| `engine.answer`      | `{ issue, since, note? }` for a blocked item | the same                         |
+| `engine.answer.undo` | `{ id }`, the answer's id                     | `{ id }`                         |
 
 A row's address is in Now's data: `askId` for an ask, and `issue` and `since` (the moment the item
 was blocked) for a blocked item, so an item blocked again later is a new row that waits again.
 `option` is the option's index, from 0; `note` is trimmed and may be up to 2,000 characters. Each
-row in Now's data carries `answer`: `null`, or its live answer as the `POST` returns it. An answered
+row in Now's data carries `answer`: `null`, or its live answer as `engine.answer` returns it. An answered
 row stays listed, but the rail's count, Now's first line and the "Needs you" counts count only the
 unanswered ones. Now reads only the live answers of the rows it lists, never one of a closed ask or
 an earlier block. A decision's row also carries its `options` (`label` and `detail` each, nothing
@@ -116,8 +119,7 @@ any other ask's context is its `reason`.
 The MCP `needs_me` tool ([mcp.md](mcp.md)) leaves out a row with a live answer, matched the same
 way, and lists it again after Undo.
 
-Anyone below operator gets 404 from both routes. Both take the same-origin check every signed-in
-write takes. Each refusal writes nothing:
+Both take the same-origin check every signed-in write takes. Each refusal writes nothing:
 
 | Answer | Code                    | When                                                                     |
 | ------ | ----------------------- | ------------------------------------------------------------------------ |

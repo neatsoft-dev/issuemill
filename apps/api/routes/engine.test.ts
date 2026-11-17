@@ -2,7 +2,6 @@ import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import type { MiddlewareHandler } from "hono"
 import type {
-  AnswerInput,
   EngineOverview,
   EngineProjectList,
   EngineRunList,
@@ -27,13 +26,6 @@ import {
   testSessionGuards,
 } from "../_testing/mutation-requests.ts"
 import {
-  ANSWER_EMPTY,
-  ANSWER_INVALID,
-  ANSWER_NOT_FOUND,
-  ANSWER_OPTION_INVALID,
-  ANSWER_UNDONE,
-  ASK_ANSWERED,
-  ASK_NOT_WAITING,
   BUDGET_INVALID,
   budgetChanged,
   createEngineRoute,
@@ -45,11 +37,9 @@ import {
   PROJECT_NAME_INVALID,
   PROJECT_NO_CHECKOUT,
   PROJECT_NOT_FOUND,
-  RUN_ENDED,
   RUN_NOT_FOUND,
   runId,
   SPEND_RANGE_INVALID,
-  STOP_INVALID,
 } from "./engine.ts"
 import { apiError } from "../_testing/api-error.ts"
 
@@ -99,9 +89,6 @@ function buildApp(
   }
   const checks: string[] = []
   const adds: [string, { userId: number; requestId: string | null }][] = []
-  const answers: [AnswerInput, { userId: number; requestId: string | null }][] = []
-  const undos: [string, { userId: number; requestId: string | null }][] = []
-  const stops: [string, boolean, { userId: number; requestId: string | null }, Date][] = []
   const limits = new Map([[`seed`, 2]])
   const sets: [string, number, number, { userId: number; requestId: string | null }][] = []
   let budget = 300
@@ -119,25 +106,6 @@ function buildApp(
       adds.push([name, actor])
       const state = STATES[name]
       return Promise.resolve(state === undefined || state === `free` ? `added` : state)
-    },
-    answer: (input, actor) => {
-      answers.push([input, actor])
-      if (failing) return Promise.reject(new Error(`relation does not exist`))
-      const outcome = `askId` in input ? ANSWER_OUTCOMES[input.askId] : undefined
-      return Promise.resolve(outcome ? { outcome } : { outcome: `answered`, answer: STORED })
-    },
-    undoAnswer: (id, actor) => {
-      undos.push([id, actor])
-      return Promise.resolve(
-        id === GONE ? `not_found` : id === UNDONE ? `undone_already` : `undone`,
-      )
-    },
-    stopRun: (id, now, actor, at) => {
-      stops.push([id, now, actor, at])
-      if (failing) return Promise.reject(new Error(`relation does not exist`))
-      if (id === ENDED_RUN) return Promise.resolve({ outcome: `ended` })
-      if (id !== RUN_ID) return Promise.resolve({ outcome: `not_found` })
-      return Promise.resolve({ outcome: `asked`, stop: now ? STOP_NOW : GRACEFUL })
     },
     setLeadLimit: (name, value, expected, actor) => {
       sets.push([name, value, expected, actor])
@@ -198,9 +166,6 @@ function buildApp(
     limited,
     checks,
     adds,
-    answers,
-    undos,
-    stops,
     sets,
     budgetSets,
   }
@@ -595,250 +560,6 @@ describe(`add project routes`, () => {
   })
 })
 
-const ASK = `01a1cc62-8ac8-75b4-ba95-0229c4530a01`
-const GONE = `01a1cc62-8ac8-75b4-ba95-0229c4530a02`
-const UNDONE = `01a1cc62-8ac8-75b4-ba95-0229c4530a03`
-const STORED = {
-  id: `01a1cc62-8ac8-75b4-ba95-0229c4530b01`,
-  kind: `answer`,
-  option: `Ship today`,
-  note: null,
-  at: NOW.toISOString(),
-} as const
-
-/** What the fake store answers per ask id; any other id is answered. */
-const ANSWER_OUTCOMES: Record<
-  string,
-  `not_waiting` | `answered_already` | `empty` | `option_invalid`
-> = {
-  [GONE]: `not_waiting`,
-  [UNDONE]: `answered_already`,
-  "01a1cc62-8ac8-75b4-ba95-0229c4530a04": `empty`,
-  "01a1cc62-8ac8-75b4-ba95-0229c4530a05": `option_invalid`,
-}
-
-const postAnswer = (
-  app: ReturnType<typeof buildApp>[`app`],
-  body: string,
-  headers: Readonly<Record<string, string>> = sameOriginHeaders,
-) => app.request(`${API_URL}/engine/answers`, { method: `POST`, headers, body })
-
-const undo = (
-  app: ReturnType<typeof buildApp>[`app`],
-  id: string,
-  headers: Readonly<Record<string, string>> = sameOriginHeaders,
-) => app.request(`${API_URL}/engine/answers/${id}`, { method: `DELETE`, headers })
-
-describe(`answer routes`, () => {
-  it(`stores an answer for an administrator and answers 201 with it`, async () => {
-    const { app, answers, limited } = buildApp(admin)
-    const response = await postAnswer(app, JSON.stringify({ askId: ASK, option: 0, note: ` go ` }))
-
-    expect(response.status).toBe(201)
-    expect(await response.json()).toEqual(STORED)
-    expect(answers).toEqual([[
-      { askId: ASK, option: 0, note: `go` },
-      { userId: 7, requestId: `req-test-1` },
-    ]])
-    expect(limited).toEqual([`/api/engine/answers`])
-  })
-
-  it(`passes a blocked item's Mark done on with its since as toISOString writes it`, async () => {
-    const { app, answers } = buildApp(admin)
-    const body = { issue: `spy4x/seed#7`, since: `2026-11-12T09:00:00Z` }
-    expect((await postAnswer(app, JSON.stringify(body))).status).toBe(201)
-    expect(answers[0][0]).toEqual({ issue: `spy4x/seed#7`, since: `2026-11-12T09:00:00.000Z` })
-  })
-
-  it(`answers each refusal of the store with its own status and reason`, async () => {
-    const { app } = buildApp(admin)
-    const cases = [
-      [GONE, 409, `ASK_NOT_WAITING`, ASK_NOT_WAITING],
-      [UNDONE, 409, `ASK_ANSWERED`, ASK_ANSWERED],
-      [`01a1cc62-8ac8-75b4-ba95-0229c4530a04`, 400, `ANSWER_EMPTY`, ANSWER_EMPTY],
-      [`01a1cc62-8ac8-75b4-ba95-0229c4530a05`, 400, `ANSWER_OPTION_INVALID`, ANSWER_OPTION_INVALID],
-    ] as const
-    for (const [askId, status, reason, message] of cases) {
-      const response = await postAnswer(app, JSON.stringify({ askId, option: 3 }))
-      expect(response.status, reason).toBe(status)
-      expect(await apiError(response)).toMatchObject({ reason, message })
-    }
-  })
-
-  it(`answers 400 ANSWER_INVALID for any body that is no answer, storing nothing`, async () => {
-    const { app, answers } = buildApp(admin)
-    const bodies = [
-      `not json`,
-      `null`,
-      `{}`,
-      JSON.stringify({ askId: `42` }),
-      JSON.stringify({ askId: ASK, option: -1 }),
-      JSON.stringify({ askId: ASK, note: `x`.repeat(2001) }),
-      JSON.stringify({ askId: ASK, extra: 1 }),
-      JSON.stringify({ issue: `spy4x/seed#7`, since: `2026-11-12T09:00:00Z`, option: 0 }),
-      // A valid answer padded with whitespace past the API's 64 KiB cap on a JSON body.
-      `${` `.repeat(MAX_JSON_BODY_BYTES)}${JSON.stringify({ askId: ASK, option: 0 })}`,
-    ]
-    for (const body of bodies) {
-      const response = await postAnswer(app, body)
-      expect(response.status, body.slice(0, 40)).toBe(400)
-      expect(await apiError(response)).toMatchObject({
-        reason: `ANSWER_INVALID`,
-        message: ANSWER_INVALID,
-      })
-    }
-    expect(answers).toEqual([])
-  })
-
-  it(`answers 500 when the store fails`, async () => {
-    const { app } = buildApp(admin, true)
-    expect((await postAnswer(app, JSON.stringify({ askId: ASK, option: 0 }))).status).toBe(500)
-  })
-
-  it(`undoes an answer for an administrator and answers 200 with its id`, async () => {
-    const { app, undos } = buildApp(admin)
-    const response = await undo(app, ASK)
-    expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ id: ASK })
-    expect(undos).toEqual([[ASK, { userId: 7, requestId: `req-test-1` }]])
-  })
-
-  it(`answers 404 to the Undo of an unknown answer or no UUID, and 409 to one undone already`, async () => {
-    const { app, undos } = buildApp(admin)
-    for (const id of [GONE, `42`, `%27%3B%20DROP%20TABLE%20ask_answers`]) {
-      const response = await undo(app, id)
-      expect(response.status, id).toBe(404)
-      expect(await apiError(response)).toMatchObject({
-        reason: `ANSWER_NOT_FOUND`,
-        message: ANSWER_NOT_FOUND,
-      })
-    }
-    expect(undos.map(([id]) => id)).toEqual([GONE])
-    const again = await undo(app, UNDONE)
-    expect(again.status).toBe(409)
-    expect(await apiError(again)).toMatchObject({ reason: `ANSWER_UNDONE`, message: ANSWER_UNDONE })
-  })
-
-  it(`answers 404 to a viewer's answer or Undo, touching nothing`, async () => {
-    const { app, answers, undos } = buildApp(
-      buildAuthData({ user: { id: 7, role: UserRole.VIEWER } }),
-    )
-    expect((await postAnswer(app, JSON.stringify({ askId: ASK, option: 0 }))).status).toBe(404)
-    expect((await undo(app, ASK)).status).toBe(404)
-    expect([answers, undos]).toEqual([[], []])
-  })
-
-  it(`refuses a cross-site or signed-out answer or Undo, touching nothing`, async () => {
-    const crossSite = buildApp(admin)
-    const body = JSON.stringify({ askId: ASK, option: 0 })
-    expect((await postAnswer(crossSite.app, body, crossSiteHeaders)).status).toBe(403)
-    expect((await undo(crossSite.app, ASK, crossSiteHeaders)).status).toBe(403)
-    expect([crossSite.answers, crossSite.undos]).toEqual([[], []])
-
-    const signedOut = buildApp(null)
-    expect((await postAnswer(signedOut.app, body, sameOriginWithoutCookieHeaders)).status)
-      .toBe(401)
-    expect((await undo(signedOut.app, ASK, sameOriginWithoutCookieHeaders)).status).toBe(401)
-    expect([signedOut.answers, signedOut.undos]).toEqual([[], []])
-  })
-})
-
-const ENDED_RUN = `01a1cc62-8ac8-75b4-ba95-0229c4530c01`
-const GRACEFUL = { askedAt: NOW.toISOString(), deadline: `2026-11-12T10:10:00.000Z`, now: false }
-const STOP_NOW = { askedAt: NOW.toISOString(), deadline: null, now: true }
-
-const postStop = (
-  app: ReturnType<typeof buildApp>[`app`],
-  id: string,
-  body: string,
-  headers: Readonly<Record<string, string>> = sameOriginHeaders,
-) => app.request(`${API_URL}/engine/runs/${id}/stop`, { method: `POST`, headers, body })
-
-describe(`stop routes`, () => {
-  it(`asks a graceful stop for an administrator and answers 202 with its deadline`, async () => {
-    const { app, stops, limited } = buildApp(admin)
-    const response = await postStop(app, RUN_ID, JSON.stringify({ now: false }))
-
-    expect(response.status).toBe(202)
-    expect(await response.json()).toEqual({ id: RUN_ID, stop: GRACEFUL })
-    expect(stops).toEqual([[RUN_ID, false, { userId: 7, requestId: `req-test-1` }, NOW]])
-    expect(limited).toEqual([`/api/engine/runs/${RUN_ID}/stop`])
-  })
-
-  it(`asks a stop now and answers 202 without a deadline`, async () => {
-    const { app, stops } = buildApp(admin)
-    const response = await postStop(app, RUN_ID, JSON.stringify({ now: true }))
-
-    expect(response.status).toBe(202)
-    expect(await response.json()).toEqual({ id: RUN_ID, stop: STOP_NOW })
-    expect(stops.map(([id, now]) => [id, now])).toEqual([[RUN_ID, true]])
-  })
-
-  it(`answers 404 RUN_NOT_FOUND to an unknown run, and to no UUID without asking`, async () => {
-    const { app, stops } = buildApp(admin)
-    const unknown = `01a1cc62-8ac8-75b4-ba95-0229c4530c02`
-    for (const id of [unknown, `42`, `%27%3B%20DROP%20TABLE%20runs`]) {
-      const response = await postStop(app, id, JSON.stringify({ now: true }))
-      expect(response.status, id).toBe(404)
-      expect((await apiError(response)).message).toBe(RUN_NOT_FOUND)
-    }
-    expect(stops.map(([id]) => id)).toEqual([unknown])
-  })
-
-  it(`answers 409 RUN_ENDED to a run that is not running`, async () => {
-    const { app } = buildApp(admin)
-    const response = await postStop(app, ENDED_RUN, JSON.stringify({ now: false }))
-    expect(response.status).toBe(409)
-    expect(await apiError(response)).toMatchObject({ reason: `RUN_ENDED`, message: RUN_ENDED })
-  })
-
-  it(`answers 400 STOP_INVALID for any body that is no stop, asking nothing`, async () => {
-    const { app, stops } = buildApp(admin)
-    const bodies = [
-      `not json`,
-      `null`,
-      `{}`,
-      `[]`,
-      JSON.stringify({ now: `true` }),
-      JSON.stringify({ now: 1 }),
-      JSON.stringify({ now: true, extra: 1 }),
-      // A valid stop padded with whitespace past the API's 64 KiB cap on a JSON body.
-      `${` `.repeat(MAX_JSON_BODY_BYTES)}${JSON.stringify({ now: true })}`,
-    ]
-    for (const body of bodies) {
-      const response = await postStop(app, RUN_ID, body)
-      expect(response.status, body.slice(0, 40)).toBe(400)
-      expect(await apiError(response)).toMatchObject({
-        reason: `STOP_INVALID`,
-        message: STOP_INVALID,
-      })
-    }
-    expect(stops).toEqual([])
-  })
-
-  it(`answers 500 when the store fails`, async () => {
-    const { app } = buildApp(admin, true)
-    expect((await postStop(app, RUN_ID, JSON.stringify({ now: true }))).status).toBe(500)
-  })
-
-  it(`answers 404 to a viewer's stop, asking nothing`, async () => {
-    const { app, stops } = buildApp(buildAuthData({ user: { id: 7, role: UserRole.VIEWER } }))
-    expect((await postStop(app, RUN_ID, JSON.stringify({ now: true }))).status).toBe(404)
-    expect(stops).toEqual([])
-  })
-
-  it(`refuses a cross-site or signed-out stop, asking nothing`, async () => {
-    const crossSite = buildApp(admin)
-    const body = JSON.stringify({ now: true })
-    expect((await postStop(crossSite.app, RUN_ID, body, crossSiteHeaders)).status).toBe(403)
-    expect(crossSite.stops).toEqual([])
-    const signedOut = buildApp(null)
-    expect((await postStop(signedOut.app, RUN_ID, body, sameOriginWithoutCookieHeaders)).status)
-      .toBe(401)
-    expect(signedOut.stops).toEqual([])
-  })
-})
-
 describe(`runId`, () => {
   it(`accepts a UUID of any version and refuses anything else`, () => {
     for (const id of [RUN_ID, `550e8400-e29b-41d4-a716-446655440000`, RUN_ID.toUpperCase()]) {
@@ -1198,17 +919,6 @@ const WRITES: {
     status: 201,
   },
   {
-    name: `POST /answers`,
-    send: (app, body) => postAnswer(app, body ?? JSON.stringify({ askId: ASK, option: 0 })),
-    status: 201,
-  },
-  { name: `DELETE /answers/:id`, send: (app) => undo(app, ASK), status: 200 },
-  {
-    name: `POST /runs/:id/stop`,
-    send: (app, body) => postStop(app, RUN_ID, body ?? JSON.stringify({ now: false })),
-    status: 202,
-  },
-  {
     name: `PUT /projects/:name/lead-limit`,
     send: (app, body) => putLeadLimit(app, `seed`, body ?? limitBody(5, 2)),
     status: 200,
@@ -1227,9 +937,6 @@ const recorded = (built: ReturnType<typeof buildApp>) =>
     built.projects,
     built.checks,
     built.adds,
-    built.answers,
-    built.undos,
-    built.stops,
     built.sets,
     built.budgetSets,
   ].flat()

@@ -14,23 +14,18 @@ import {
   insertRow,
   SAMPLE_ROWS,
 } from "@server/engine-mirror/testing/old-engine.ts"
-import { answerRow, undoAnswer } from "@server/engine-overview/answers.ts"
+import { answerRow } from "@server/engine-asks/answers.ts"
 import { readAnswers, readWaiting } from "@server/engine-overview/waiting.ts"
-import { createEngineRoute } from "../../apps/api/routes/engine.ts"
-import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
 import {
-  API_URL,
   crossSiteHeaders,
-  mountRoute,
   sameOriginHeaders,
   sameOriginWithoutCookieHeaders,
-  testMutationGuards,
-  testSessionGuards,
 } from "../../apps/api/_testing/mutation-requests.ts"
+import { engineCalls } from "./engine-calls.ts"
 import { applyMigrations } from "./migrations.ts"
 
 /**
- * Answers to "Needs you" (docs/engine-asks.md) through the API route on a real Postgres with every
+ * Answers to "Needs you" (docs/engine-asks.md) through the operations on a real Postgres with every
  * migration applied, over asks and queue items the mirror copied from an old engine's file: what
  * an answer, a Mark done and an Undo store, what each refusal leaves untouched, two answers at
  * once, and that nothing reaches the old instance's tables or file. Needs `DB_HOST`, `DB_USER`,
@@ -81,38 +76,14 @@ async function account(sql: postgres.Sql, role: UserRole): Promise<number> {
   return id
 }
 
-/** The API's engine route on `app`, signed in as `userId` with `role`, or signed out. */
+/** The engine operations on `app`, called as `who`, or signed out (`tests/integration/engine-calls.ts`). */
 function api(app: postgres.Sql, who: { id: number; role: UserRole } | null) {
-  const route = createEngineRoute({
-    auth: testSessionGuards(),
-    limit: async (_c, next) => await next(),
-    now: () => NOW,
-    overview: () => Promise.reject(new Error(`not read here`)),
-    project: () => Promise.reject(new Error(`not read here`)),
-    run: () => Promise.reject(new Error(`not read here`)),
-    runs: () => Promise.reject(new Error(`not read here`)),
-    projects: () => Promise.reject(new Error(`not read here`)),
-    spend: () => Promise.reject(new Error(`not read here`)),
-    mutationGuard: testMutationGuards.signedIn,
-    checkProject: () => Promise.reject(new Error(`not checked here`)),
-    addProject: () => Promise.reject(new Error(`not added here`)),
-    answer: (input, actor) => answerRow(app, input, actor),
-    undoAnswer: (id, actor) => undoAnswer(app, id, actor),
-    stopRun: () => Promise.reject(new Error(`not stopped here`)),
-    setLeadLimit: () => Promise.reject(new Error(`not set here`)),
-    setBudget: () => Promise.reject(new Error(`not set here`)),
-  })
-  const auth = who ? buildAuthData({ user: { id: who.id, role: who.role } }) : null
-  const mounted = mountRoute(`/engine`, route, auth)
+  const call = engineCalls(app, who?.id ?? null, () => NOW)
   return {
     answer: (body: unknown, headers: Readonly<Record<string, string>> = sameOriginHeaders) =>
-      mounted.request(`${API_URL}/engine/answers`, {
-        method: `POST`,
-        headers,
-        body: JSON.stringify(body),
-      }),
+      call(`engine.answer`, body, { headers }),
     undo: (id: string, headers: Readonly<Record<string, string>> = sameOriginHeaders) =>
-      mounted.request(`${API_URL}/engine/answers/${id}`, { method: `DELETE`, headers }),
+      call(`engine.answer.undo`, { id }, { headers }),
   }
 }
 
@@ -295,7 +266,7 @@ Deno.test(`an administrator answers a decision with an option and a note, stored
       const client = api(app, { id: admin, role: UserRole.ADMIN })
       const response = await client.answer({ askId: DECISION, option: 1, note: ` Next week. ` })
 
-      expect(response.status).toBe(201)
+      expect(response.status).toBe(200)
       const stored = await response.json()
       expect(stored).toMatchObject({ kind: `answer`, option: `Wait a week`, note: `Next week.` })
       const [row] = await sql`SELECT * FROM ask_answers`
@@ -320,7 +291,7 @@ Deno.test(`an administrator answers a decision with an option and a note, stored
       ).toEqual([{
         event_kind: ASK_ANSWERED_EVENT,
         actor_user_id: admin,
-        request_id: `req-test-1`,
+        request_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
         entity_type: `ask_answer`,
         entity_id: stored.id,
         details: {
@@ -355,14 +326,14 @@ Deno.test(`Mark done of an action and of a blocked item, and Undo, which lets it
     const client = api(app, { id: admin, role: UserRole.ADMIN })
 
     const action = await client.answer({ askId: ACTION })
-    expect(action.status).toBe(201)
+    expect(action.status).toBe(200)
     expect(await action.json()).toMatchObject({ kind: `done`, option: null, note: null })
     const blocked = await client.answer({
       issue: BLOCKED_ISSUE,
       since: `2026-11-12T09:00:00Z`,
       note: `Fixed by hand`,
     })
-    expect(blocked.status).toBe(201)
+    expect(blocked.status).toBe(200)
     const done = await blocked.json()
     expect(done).toMatchObject({ kind: `done`, option: null, note: `Fixed by hand` })
     expect(await nowRows(app)).toEqual([
@@ -405,7 +376,7 @@ Deno.test(`Mark done of an action and of a blocked item, and Undo, which lets it
     ])
 
     // Undone, the row takes a new answer; the undone one stays as it was.
-    expect((await client.answer({ issue: BLOCKED_ISSUE, since: BLOCKED_SINCE })).status).toBe(201)
+    expect((await client.answer({ issue: BLOCKED_ISSUE, since: BLOCKED_SINCE })).status).toBe(200)
     expect(await sql`SELECT count(*)::int AS n FROM ask_answers WHERE issue IS NOT NULL`)
       .toEqual([{ n: 2 }])
   })
@@ -496,7 +467,7 @@ Deno.test(`a row that does not wait now, or has an answer, answers 409; a bad ch
     const admin = await account(sql, UserRole.ADMIN)
     await mirroredAsks(sql)
     const client = api(app, { id: admin, role: UserRole.ADMIN })
-    expect((await client.answer({ askId: DECISION, option: 0 })).status).toBe(201)
+    expect((await client.answer({ askId: DECISION, option: 0 })).status).toBe(200)
     const before = await written(sql)
 
     const refusals: [unknown, number, string][] = [
@@ -561,6 +532,43 @@ Deno.test(`two answers to one row at once store one; the others answer answered_
   })
 })
 
+Deno.test(`a retried answer or Undo with the same key acts once and replays its first result`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    await mirroredAsks(sql)
+    const call = engineCalls(app, admin, () => NOW)
+    const body = { askId: DECISION, option: 0 }
+
+    const first = await (await call(`engine.answer`, body, { key: `answer-1` })).json()
+    const again = await call(`engine.answer`, body, { key: `answer-1` })
+    expect(again.status).toBe(200)
+    expect(await again.json()).toEqual(first)
+    const answered = await written(sql)
+    expect([answered.answers.length, answered.audit.length]).toEqual([1, 1])
+
+    const { id } = first as { id: string }
+    const undone = await (await call(`engine.answer.undo`, { id }, { key: `undo-1` })).json()
+    const undoneAgain = await call(`engine.answer.undo`, { id }, { key: `undo-1` })
+    expect(undoneAgain.status).toBe(200)
+    expect(await undoneAgain.json()).toEqual(undone)
+    expect((await written(sql)).audit.length).toBe(2)
+  })
+})
+
+Deno.test(`a person blocked since signing in is refused at once, as below administrator`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    await mirroredAsks(sql)
+    await sql`UPDATE users SET blocked_at = NOW() WHERE id = ${admin}`
+    const before = await written(sql)
+
+    const refused = await api(app, { id: admin, role: UserRole.ADMIN }).answer({ askId: ACTION })
+    expect(refused.status).toBe(403)
+    expect(await refused.json()).toMatchObject({ error: { reason: `ENGINE_ADMIN_ONLY` } })
+    expect(await written(sql)).toEqual(before)
+  })
+})
+
 Deno.test(`below administrator, cross-site or signed out, an answer or Undo is refused and writes nothing`, async () => {
   await withSchema(async (sql, app) => {
     const viewer = await account(sql, UserRole.VIEWER)
@@ -572,8 +580,8 @@ Deno.test(`below administrator, cross-site or signed out, an answer or Undo is r
     const before = await written(sql)
 
     const asViewer = api(app, { id: viewer, role: UserRole.VIEWER })
-    expect((await asViewer.answer({ askId: DECISION, option: 0 })).status).toBe(404)
-    expect((await asViewer.undo(id)).status).toBe(404)
+    expect((await asViewer.answer({ askId: DECISION, option: 0 })).status).toBe(403)
+    expect((await asViewer.undo(id)).status).toBe(403)
     const asOperator = api(app, { id: operator, role: UserRole.OPERATOR })
     expect((await asOperator.answer({ askId: DECISION, option: 0 })).status).toBe(403)
     expect((await asOperator.undo(id)).status).toBe(403)
@@ -599,11 +607,11 @@ Deno.test(`no answer reaches the old instance: every engine_ table and the old f
     const tables = await engineTables(sql, schema)
     const client = api(app, { id: admin, role: UserRole.ADMIN })
 
-    expect((await client.answer({ askId: DECISION, option: 0, note: `Go` })).status).toBe(201)
+    expect((await client.answer({ askId: DECISION, option: 0, note: `Go` })).status).toBe(200)
     expect(await engineTables(sql, schema)).toEqual(tables)
     const done = await (await client.answer({ askId: ACTION })).json()
     expect(await engineTables(sql, schema)).toEqual(tables)
-    expect((await client.answer({ issue: BLOCKED_ISSUE, since: BLOCKED_SINCE })).status).toBe(201)
+    expect((await client.answer({ issue: BLOCKED_ISSUE, since: BLOCKED_SINCE })).status).toBe(200)
     expect(await engineTables(sql, schema)).toEqual(tables)
     expect((await client.undo(done.id)).status).toBe(200)
     expect(await engineTables(sql, schema)).toEqual(tables)
@@ -628,7 +636,7 @@ Deno.test(`a blocked item the old engine blocks again later waits unanswered, it
     const admin = await account(sql, UserRole.ADMIN)
     const db = await mirroredAsks(sql)
     const client = api(app, { id: admin, role: UserRole.ADMIN })
-    expect((await client.answer({ issue: BLOCKED_ISSUE, since: BLOCKED_SINCE })).status).toBe(201)
+    expect((await client.answer({ issue: BLOCKED_ISSUE, since: BLOCKED_SINCE })).status).toBe(200)
 
     const later = `2026-11-13T08:00:00.000Z`
     db.prepare(`UPDATE queue SET updated_at = ? WHERE issue = ?`).run(later, BLOCKED_ISSUE)
@@ -641,7 +649,7 @@ Deno.test(`a blocked item the old engine blocks again later waits unanswered, it
     expect(await sql`SELECT count(*)::int AS n FROM ask_answers WHERE undone_at IS NULL`)
       .toEqual([{ n: 1 }])
     expect((await client.answer({ issue: BLOCKED_ISSUE, since: BLOCKED_SINCE })).status).toBe(409)
-    expect((await client.answer({ issue: BLOCKED_ISSUE, since: later })).status).toBe(201)
+    expect((await client.answer({ issue: BLOCKED_ISSUE, since: later })).status).toBe(200)
     db.close()
   })
 })

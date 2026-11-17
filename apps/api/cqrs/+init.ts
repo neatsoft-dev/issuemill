@@ -38,6 +38,9 @@ import { createIdempotencyMiddleware, PostgresIdempotencyStore } from "@spy4x/se
 import { entitlementGate } from "@api/cqrs/entitlements.ts"
 import { useCommandMiddleware } from "@api/cqrs/command-middleware.ts"
 import {
+  EngineAnswerCommand,
+  EngineAnswerUndoCommand,
+  EngineRunStopCommand,
   OnboardingMarkCommand,
   PreferencesDeviceCommand,
   PreferencesSaveCommand,
@@ -98,6 +101,9 @@ import { pushRemoveHandler } from "@api/cqrs/command-handlers/push-remove.ts"
 import { pushListHandler } from "@api/cqrs/query-handlers/push-list.ts"
 import { onboardingGetHandler } from "@api/cqrs/query-handlers/onboarding-get.ts"
 import { onboardingMarkHandler } from "@api/cqrs/command-handlers/onboarding-mark.ts"
+import { engineAnswerHandler } from "@api/cqrs/command-handlers/engine-answer.ts"
+import { engineAnswerUndoHandler } from "@api/cqrs/command-handlers/engine-answer-undo.ts"
+import { engineRunStopHandler } from "@api/cqrs/command-handlers/engine-run-stop.ts"
 import { preferencesGetHandler } from "@api/cqrs/query-handlers/preferences-get.ts"
 import { preferencesSaveHandler } from "@api/cqrs/command-handlers/preferences-save.ts"
 import { preferencesDeviceHandler } from "@api/cqrs/command-handlers/preferences-device.ts"
@@ -257,6 +263,9 @@ commandBus.register(UserProfileUpdateCommand, userProfileUpdateHandler)
 commandBus.register(PushRegisterCommand, pushRegisterHandler)
 commandBus.register(PushRemoveCommand, pushRemoveHandler)
 commandBus.register(OnboardingMarkCommand, onboardingMarkHandler)
+commandBus.register(EngineAnswerCommand, engineAnswerHandler)
+commandBus.register(EngineAnswerUndoCommand, engineAnswerUndoHandler)
+commandBus.register(EngineRunStopCommand, engineRunStopHandler)
 commandBus.register(PreferencesSaveCommand, preferencesSaveHandler)
 commandBus.register(PreferencesDeviceCommand, preferencesDeviceHandler)
 commandBus.register(GroupCreateCommand, groupCreateHandler)

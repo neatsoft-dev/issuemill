@@ -11,6 +11,7 @@ import {
 } from "@domain/identity"
 import type { PushSubscribeRequest } from "@spy4x/platform/model"
 import type { SettingsSaveResult } from "@spy4x/platform/universal/settings"
+import type { RunStop, WaitingAnswer } from "@domain/engine"
 export interface UserProfileUpdatePayload {
   actor: Actor
   firstName: string
@@ -108,4 +109,42 @@ export interface PushRemoveResult {
 export class PushRemoveCommand implements Command<PushRemovePayload, PushRemoveResult> {
   __resultType?: PushRemoveResult
   constructor(public data: PushRemovePayload) {}
+}
+
+/**
+ * An engine write as the caller sent it. The payload stays unchecked until the handler has checked
+ * the role, so a person below administrator is refused before anything of theirs is read.
+ */
+export interface EngineWritePayload {
+  actor: Actor
+  /** Unchecked: the operation's payload as the call carried it. */
+  payload: unknown
+  /** The call's id, for the audit row. */
+  requestId: string | null
+  /** Makes a retry of this command safe; see the idempotency middleware on the command bus. */
+  idempotencyKey?: string
+}
+
+/** An administrator answers one "Needs you" row, or marks it done (docs/engine-asks.md). */
+export class EngineAnswerCommand implements Command<EngineWritePayload, WaitingAnswer> {
+  __resultType?: WaitingAnswer
+  constructor(public data: EngineWritePayload) {}
+}
+
+/** An administrator undoes an answer; its row waits again. */
+export class EngineAnswerUndoCommand implements Command<EngineWritePayload, { id: string }> {
+  __resultType?: { id: string }
+  constructor(public data: EngineWritePayload) {}
+}
+
+/** What a stop asked of a run comes to: the run and the stop now pending. */
+export interface EngineRunStopResult {
+  id: string
+  stop: RunStop
+}
+
+/** An administrator asks a run of the new engine to stop (docs/engine-runs.md, "From the API"). */
+export class EngineRunStopCommand implements Command<EngineWritePayload, EngineRunStopResult> {
+  __resultType?: EngineRunStopResult
+  constructor(public data: EngineWritePayload) {}
 }

@@ -14,7 +14,7 @@ import { GROUP_AGGREGATE, GroupError } from "@domain/groups"
 import { AccessError, type Actor, PictureError, userChangeGroupId } from "@domain/identity"
 import { AttachmentError, NoteError, NoteVersionConflictError } from "@domain/notes"
 import { TagError, TagVersionConflictError } from "@domain/tags"
-import { ENGINE_AGGREGATE, ENGINE_CHANGE_GROUP_ID } from "@domain/engine"
+import { ENGINE_AGGREGATE, ENGINE_CHANGE_GROUP_ID, EngineError } from "@domain/engine"
 import { PlanError, toPlanRefusal } from "@domain/billing"
 import { IdempotencyError } from "@spy4x/server/idempotency"
 import { actorFromAuth } from "../cqrs/actor.ts"
@@ -101,6 +101,13 @@ export function toRequestError(error: unknown): RealtimeRequestError | null {
       code: error.code,
     }, { reason: error.code, fields: error.fields })
   }
+  if (error instanceof EngineError) {
+    // A run that is not there carries no reason, as the run page's read answers it.
+    const reason = error.code === "RUN_NOT_FOUND" ? {} : { reason: error.code }
+    return new RealtimeRequestError(ENGINE_ERROR_CODES[error.code], error.message, {
+      code: error.code,
+    }, reason)
+  }
   if (error instanceof PlanError) {
     // The socket's codes are closed, so a plan refusal is `forbidden` and names itself in details.
     return new RealtimeRequestError("forbidden", error.message, toPlanRefusal(error), {
@@ -121,6 +128,23 @@ export function toRequestError(error: unknown): RealtimeRequestError | null {
     })
   }
   return null
+}
+
+const ENGINE_ERROR_CODES: Record<
+  EngineError["code"],
+  "bad_request" | "forbidden" | "not_found" | "conflict"
+> = {
+  ENGINE_ADMIN_ONLY: "forbidden",
+  ANSWER_INVALID: "bad_request",
+  ANSWER_EMPTY: "bad_request",
+  ANSWER_OPTION_INVALID: "bad_request",
+  ASK_NOT_WAITING: "conflict",
+  ASK_ANSWERED: "conflict",
+  ANSWER_NOT_FOUND: "not_found",
+  ANSWER_UNDONE: "conflict",
+  STOP_INVALID: "bad_request",
+  RUN_ENDED: "conflict",
+  RUN_NOT_FOUND: "not_found",
 }
 
 /** The REST routes' names for the idempotency refusals, so both transports give one reason. */

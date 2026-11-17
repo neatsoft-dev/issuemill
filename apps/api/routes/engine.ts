@@ -3,10 +3,9 @@ import type { Context, MiddlewareHandler } from "hono"
 import { type } from "arktype"
 import {
   AddProjectBody,
-  AnswerBody,
-  type AnswerInput,
   BudgetBody,
   type BudgetChange,
+  ENGINE_ERROR_MESSAGES,
   type EngineOverview,
   type EngineProjectList,
   type EngineRunList,
@@ -20,12 +19,9 @@ import {
   ProjectName,
   projectRepo,
   RepositoryName,
-  type RunStop,
   SPEND_RANGE_DAYS_MAX,
   SpendQuery,
   spendRange,
-  StopRunBody,
-  type WaitingAnswer,
 } from "@domain/engine"
 import { canOpenAdmin, canSteerEngine } from "@domain/identity"
 import type { DateRange } from "@spy4x/time/date"
@@ -44,28 +40,6 @@ export const PROJECT_EXISTS = `This project is registered already. Nothing chang
 /** The answer to a name with no checkout on the host. */
 export const PROJECT_NO_CHECKOUT = `There's no checkout of this repository on this machine.`
 
-/** The answer to a body that is no answer to one "Needs you" row. */
-export const ANSWER_INVALID =
-  `This answer can't be read. Pick one of the options or write a note of up to 2,000 characters.`
-
-/** The answer to a decision answered with neither an option nor a note. */
-export const ANSWER_EMPTY = `Pick an option or write a note. Nothing changed.`
-
-/** The answer to an option the row does not have, or any option on a row that is no decision. */
-export const ANSWER_OPTION_INVALID = `This option isn't one of the choices here. Nothing changed.`
-
-/** The answer to a row that does not wait on the owner now. */
-export const ASK_NOT_WAITING = `This no longer needs you. Nothing changed.`
-
-/** The answer to a row answered already. */
-export const ASK_ANSWERED = `This is answered already. Nothing changed.`
-
-/** The answer to an Undo of an answer that does not exist. */
-export const ANSWER_NOT_FOUND = `There's no such answer.`
-
-/** The answer to an Undo of an answer undone already. */
-export const ANSWER_UNDONE = `This answer is undone already. Nothing changed.`
-
 /** The answer to a Spend query that is not a range the page can ask for. */
 export const SPEND_RANGE_INVALID =
   `Ask for real days as from and to, from not after to, at most ${SPEND_RANGE_DAYS_MAX} days.`
@@ -74,7 +48,7 @@ export const SPEND_RANGE_INVALID =
 export const ENGINE_NOT_FOUND = `Not found`
 
 /** The answer to anyone below administrator who asks for an engine write. */
-export const ENGINE_ADMIN_ONLY = `Only an administrator can change this. Nothing changed.`
+export const ENGINE_ADMIN_ONLY = ENGINE_ERROR_MESSAGES.ENGINE_ADMIN_ONLY
 
 /** The answer to a project name that is not valid, or that no project with a page has. */
 export const PROJECT_NOT_FOUND = `Project not found`
@@ -96,13 +70,7 @@ export const budgetChanged = (current: number) =>
   `The daily budget changed since you opened this page. It's now $${current}. Nothing was saved.`
 
 /** The answer to a run id that is no UUID, or that names no run. */
-export const RUN_NOT_FOUND = `No such run`
-
-/** The answer to a stop whose body is not `{ "now": true }` or `{ "now": false }`. */
-export const STOP_INVALID = `This stop can't be read. Choose to wrap up and stop, or to stop now.`
-
-/** The answer to a stop of a run that is not running. */
-export const RUN_ENDED = `This run had already ended. Nothing was stopped.`
+export const RUN_NOT_FOUND = ENGINE_ERROR_MESSAGES.RUN_NOT_FOUND
 
 const RunId = type(`string.uuid`)
 
@@ -138,29 +106,6 @@ export interface EngineRouteDependencies {
     name: string,
     actor: { userId: number; requestId: string | null },
   ): Promise<`added` | `exists` | `no_checkout`>
-  /** Stores an answer to one "Needs you" row for the operator, with its audit row. */
-  answer(
-    input: AnswerInput,
-    actor: { userId: number; requestId: string | null },
-  ): Promise<
-    | { outcome: `answered`; answer: WaitingAnswer }
-    | { outcome: `not_waiting` | `answered_already` | `empty` | `option_invalid` }
-  >
-  /** Undoes the live answer `id` for the operator, with its audit row. */
-  undoAnswer(
-    id: string,
-    actor: { userId: number; requestId: string | null },
-  ): Promise<`undone` | `not_found` | `undone_already`>
-  /**
-   * Asks run `id` of the new engine to stop at `at`, gracefully or now, for the operator, with its
-   * audit row; `not_found` for an id its `runs` lack, `ended` for a run that is not running.
-   */
-  stopRun(
-    id: string,
-    now: boolean,
-    actor: { userId: number; requestId: string | null },
-    at: Date,
-  ): Promise<{ outcome: `asked`; stop: RunStop } | { outcome: `not_found` | `ended` }>
   /**
    * Sets a project's lead limit to `value` for the operator when it is `expected` now, with its
    * audit row: `set`, `unchanged` when it is `value` already, `changed` with the limit now, or
@@ -197,8 +142,8 @@ export interface EngineRouteDependencies {
  * The old engine's state for the SPA's dashboard, mounted at `/api/engine`. Only a signed-in
  * operator with their second factor reaches it; below operator every path answers 404, as the
  * operator area does. Its reads take a project's name or a run's id in the path, and the Spend
- * page's range in its query; any other query string is ignored. Its writes (add a project, answer
- * or undo a "Needs you" row, stop a run, set a lead limit or the daily budget) sit behind the
+ * page's range in its query; any other query string is ignored. Its writes (add a project, set a
+ * lead limit or the daily budget) sit behind the
  * same-origin guard, then need the administrator role, and take a JSON body, each listed below.
  * An operator or supervisor who asks for a write gets 403 `ENGINE_ADMIN_ONLY`: the body is not
  * read and nothing is written, since these writes steer agent runs that act with full rights on
@@ -231,22 +176,6 @@ export interface EngineRouteDependencies {
  *   {@link RepositoryName} under `name` is 400 `PROJECT_NAME_INVALID`; a name registered already
  *   is 409 `PROJECT_EXISTS`; a name with no checkout on the host is 400 `PROJECT_NO_CHECKOUT`.
  *   Each refusal writes nothing.
- * - `POST /answers` with an {@link AnswerBody} (docs/engine-asks.md) answers one "Needs you" row:
- *   a decision with an option, a note or both, any other row with Mark done and an optional note.
- *   It answers 201 with the stored {@link WaitingAnswer}. Behind the same-origin guard, administrators only. A body
- *   that is no `AnswerBody` is 400 `ANSWER_INVALID`; a decision with neither is 400
- *   `ANSWER_EMPTY`; an option the row has not is 400 `ANSWER_OPTION_INVALID`; a row that does not
- *   wait now is 409 `ASK_NOT_WAITING`; a row answered already is 409 `ASK_ANSWERED`.
- * - `DELETE /answers/:id` is Undo and answers 200 `{ id }`. Behind the same-origin guard, administrators only. An id
- *   that is no UUID or names no answer is 404 `ANSWER_NOT_FOUND`; one undone already is 409
- *   `ANSWER_UNDONE`.
- * - `POST /runs/:id/stop` with a {@link StopRunBody} (docs/engine-runs.md, "From the API") asks a
- *   run of the new engine to wrap up and stop (`now: false`) or to stop now, and answers 202
- *   `{ id, stop }`, the pending {@link RunStop}; the run's supervisor acts on it. Behind the
- *   same-origin guard, administrators only. Asking again what is pending answers the same stop and writes nothing. An id
- *   that is no UUID, or no run of the new engine (the mirror's runs included), is 404
- *   `RUN_NOT_FOUND`; a body that is no `StopRunBody` is 400 `STOP_INVALID`; a run that is not
- *   running is 409 `RUN_ENDED`.
  * - `PUT /projects/:name/lead-limit` with a {@link LeadLimitBody} `{ value, expected }`
  *   (docs/engine-projects.md, "Set the lead limit") sets the project's lead limit in this
  *   instance and answers 200 {@link LeadLimitChange} `{ name, leadLimit, previous, running }`.
@@ -325,67 +254,6 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
       }
       return c.json({ name: body.name, repo: projectRepo(body.name) }, 201)
     })
-    .post(`/answers`, dependencies.mutationGuard, adminOnly, async (c) => {
-      // A body that is not JSON, or larger than the API's cap, is no answer either.
-      const body = AnswerBody(await readApiJson(c).catch(() => null))
-      if (body instanceof type.errors) {
-        return errorResponse(c, `bad_request`, {
-          message: ANSWER_INVALID,
-          reason: `ANSWER_INVALID`,
-        })
-      }
-      const result = await dependencies.answer(body, actorOf(c))
-      switch (result.outcome) {
-        case `answered`:
-          return c.json(result.answer, 201)
-        case `empty`:
-          return errorResponse(c, `bad_request`, { message: ANSWER_EMPTY, reason: `ANSWER_EMPTY` })
-        case `option_invalid`:
-          return errorResponse(c, `bad_request`, {
-            message: ANSWER_OPTION_INVALID,
-            reason: `ANSWER_OPTION_INVALID`,
-          })
-        case `not_waiting`:
-          return errorResponse(c, `conflict`, {
-            message: ASK_NOT_WAITING,
-            reason: `ASK_NOT_WAITING`,
-          })
-        case `answered_already`:
-          return errorResponse(c, `conflict`, { message: ASK_ANSWERED, reason: `ASK_ANSWERED` })
-      }
-    })
-    .delete(`/answers/:id`, dependencies.mutationGuard, adminOnly, async (c) => {
-      const id = runId(c.req.param(`id`))
-      const outcome = id === null ? `not_found` : await dependencies.undoAnswer(id, actorOf(c))
-      if (outcome === `not_found`) {
-        return errorResponse(c, `not_found`, {
-          message: ANSWER_NOT_FOUND,
-          reason: `ANSWER_NOT_FOUND`,
-        })
-      }
-      if (outcome === `undone_already`) {
-        return errorResponse(c, `conflict`, { message: ANSWER_UNDONE, reason: `ANSWER_UNDONE` })
-      }
-      return c.json({ id })
-    })
-    .post(`/runs/:id/stop`, dependencies.mutationGuard, adminOnly, async (c) => {
-      const id = runId(c.req.param(`id`))
-      if (id === null) return runNotFound(c)
-      // A body that is not JSON, or larger than the API's cap, is no stop either.
-      const body = StopRunBody(await readApiJson(c).catch(() => null))
-      if (body instanceof type.errors) {
-        return errorResponse(c, `bad_request`, { message: STOP_INVALID, reason: `STOP_INVALID` })
-      }
-      const result = await dependencies.stopRun(id, body.now, actorOf(c), now())
-      switch (result.outcome) {
-        case `asked`:
-          return c.json({ id, stop: result.stop }, 202)
-        case `not_found`:
-          return runNotFound(c)
-        case `ended`:
-          return errorResponse(c, `conflict`, { message: RUN_ENDED, reason: `RUN_ENDED` })
-      }
-    })
     .put(`/projects/:name/lead-limit`, dependencies.mutationGuard, adminOnly, async (c) => {
       const name = ProjectName(c.req.param(`name`))
       if (typeof name !== `string`) return projectNotFound(c)
@@ -450,8 +318,6 @@ const adminOnly: MiddlewareHandler<APIContext> = async (c, next) => {
   }
   await next()
 }
-
-const runNotFound = (c: Context) => errorResponse(c, `not_found`, { message: RUN_NOT_FOUND })
 
 const actorOf = (c: Context<APIContext>) => ({
   userId: c.get(`auth`)!.user.id,

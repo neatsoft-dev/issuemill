@@ -90,9 +90,6 @@ function api(
     mutationGuard: testMutationGuards.signedIn,
     checkProject: notHere,
     addProject: notHere,
-    answer: notHere,
-    undoAnswer: notHere,
-    stopRun: notHere,
     setLeadLimit: notHere,
     setBudget: (value, expected, actor, now) => setBudget(app, value, expected, actor, now),
   })

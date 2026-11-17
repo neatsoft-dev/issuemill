@@ -276,7 +276,7 @@ export interface WaitingRow {
   /** True for an open ask, false for a blocked queue item. */
   ask: boolean
   /**
-   * The ask's `engine_asks` id, which `POST /api/engine/answers` addresses it by; `null` for a
+   * The ask's `engine_asks` id, which `engine.answer` addresses it by; `null` for a
    * blocked queue item, addressed by its `issue` and `since` instead.
    */
   askId: string | null

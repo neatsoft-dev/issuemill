@@ -12,7 +12,6 @@ import { createOldEngine, insertSample, RUN_ID } from "@server/engine-mirror/tes
 import { readEngineRun } from "@server/engine-run/read-run.ts"
 import { type EngineDeps, stopCheck } from "@server/engine-runs/lifecycle.ts"
 import { GRACEFUL_STOP_SEC, RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
-import { askStop } from "@server/engine-runs/stop-request.ts"
 import { closeRun, insertRun } from "@server/engine-runs/store.ts"
 import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
@@ -28,10 +27,11 @@ import {
   testMutationGuards,
   testSessionGuards,
 } from "../../apps/api/_testing/mutation-requests.ts"
+import { engineCalls } from "./engine-calls.ts"
 import { applyMigrations } from "./migrations.ts"
 
 /**
- * Stopping a run from the API (docs/engine-runs.md, "From the API") through the route on a real
+ * Stopping a run from the API (docs/engine-runs.md, "From the API") through `engine.run.stop` on a real
  * Postgres with every migration applied: what an ask writes, that asking again writes nothing,
  * what the run's page shows, who may ask, and that no stop reaches the old instance's runs. Needs
  * `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md); it fails when they
@@ -71,8 +71,12 @@ async function account(sql: postgres.Sql, role: UserRole): Promise<number> {
   return id
 }
 
-/** The API's engine route on `app`, signed in as `userId` with `role`, or signed out. */
+/**
+ * On `app`, signed in as `who` or signed out: the stop through `engine.run.stop`
+ * (`tests/integration/engine-calls.ts`) and the run's page through the API's engine route.
+ */
 function api(app: postgres.Sql, who: { id: number; role: UserRole } | null) {
+  const call = engineCalls(app, who?.id ?? null, () => NOW)
   const route = createEngineRoute({
     auth: testSessionGuards(),
     limit: async (_c, next) => await next(),
@@ -86,9 +90,6 @@ function api(app: postgres.Sql, who: { id: number; role: UserRole } | null) {
     mutationGuard: testMutationGuards.signedIn,
     checkProject: () => Promise.reject(new Error(`not checked here`)),
     addProject: () => Promise.reject(new Error(`not added here`)),
-    answer: () => Promise.reject(new Error(`not answered here`)),
-    undoAnswer: () => Promise.reject(new Error(`not undone here`)),
-    stopRun: (id, now, actor, at) => askStop(app, id, now, actor, at),
     setLeadLimit: () => Promise.reject(new Error(`not set here`)),
     setBudget: () => Promise.reject(new Error(`not set here`)),
   })
@@ -99,12 +100,8 @@ function api(app: postgres.Sql, who: { id: number; role: UserRole } | null) {
       id: string,
       now: boolean,
       headers: Readonly<Record<string, string>> = sameOriginHeaders,
-    ) =>
-      mounted.request(`${API_URL}/engine/runs/${id}/stop`, {
-        method: `POST`,
-        headers,
-        body: JSON.stringify({ now }),
-      }),
+      key?: string,
+    ) => call(`engine.run.stop`, { id, now }, { headers, key }),
     page: async (id: string) =>
       await (await mounted.request(`${API_URL}/engine/runs/${id}`, { headers: sameOriginHeaders }))
         .json(),
@@ -146,10 +143,10 @@ Deno.test(`a graceful stop is recorded once with its audit row, and the run's pa
       })
       const client = api(app, { id: admin, role: UserRole.ADMIN })
       const first = await client.stop(RUN.id, false)
-      expect(first.status).toBe(202)
+      expect(first.status).toBe(200)
       expect(await first.json()).toEqual({ id: RUN.id, stop: GRACEFUL })
       const again = await client.stop(RUN.id, false)
-      expect(again.status).toBe(202)
+      expect(again.status).toBe(200)
       expect(await again.json()).toEqual({ id: RUN.id, stop: GRACEFUL })
 
       const rows = await written(sql)
@@ -161,7 +158,7 @@ Deno.test(`a graceful stop is recorded once with its audit row, and the run's pa
       expect(rows.audit).toEqual([{
         event_kind: RUN_STOP_ASKED_EVENT,
         actor_user_id: admin,
-        request_id: `req-test-1`,
+        request_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
         entity_type: `run`,
         entity_id: RUN.id,
         details: { now: false, askedAt: NOW.toISOString() },
@@ -199,7 +196,7 @@ Deno.test(`a stop now is recorded with its audit row, and a graceful ask after i
     const stopNow = { askedAt: NOW.toISOString(), deadline: null, now: true }
 
     const response = await client.stop(RUN.id, true)
-    expect(response.status).toBe(202)
+    expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ id: RUN.id, stop: stopNow })
     const after = await written(sql)
     expect(after.events).toEqual([{
@@ -216,7 +213,7 @@ Deno.test(`a stop now is recorded with its audit row, and a graceful ask after i
 
     for (const now of [false, true]) {
       const repeat = await client.stop(RUN.id, now)
-      expect(repeat.status).toBe(202)
+      expect(repeat.status).toBe(200)
       expect(await repeat.json()).toEqual({ id: RUN.id, stop: stopNow })
     }
     expect(await written(sql)).toEqual(after)
@@ -229,7 +226,7 @@ Deno.test(`a stop now after a graceful stop is recorded too`, async () => {
     const admin = await account(sql, UserRole.ADMIN)
     await insertRun(sql, RUN)
     const client = api(app, { id: admin, role: UserRole.ADMIN })
-    expect((await client.stop(RUN.id, false)).status).toBe(202)
+    expect((await client.stop(RUN.id, false)).status).toBe(200)
     const now = await client.stop(RUN.id, true)
     expect(await now.json()).toMatchObject({ stop: { now: true, deadline: null } })
     const rows = await written(sql)
@@ -304,7 +301,7 @@ Deno.test(`below administrator, cross-site or signed out, a stop is refused and 
     const before = await written(sql)
 
     expect((await api(app, { id: viewer, role: UserRole.VIEWER }).stop(RUN.id, true)).status)
-      .toBe(404)
+      .toBe(403)
     expect((await api(app, { id: operator, role: UserRole.OPERATOR }).stop(RUN.id, true)).status)
       .toBe(403)
     const crossSite = await api(app, { id: admin, role: UserRole.ADMIN })

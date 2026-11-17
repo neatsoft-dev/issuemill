@@ -72,13 +72,13 @@ question focused:
 - every other row, blocked items too: **Mark done** (`e`), with an optional note. An outside
   author's item says "Kept here only. Nothing is posted on an outsider's item."
 
-An answer saves through `POST /api/engine/answers` ([engine-asks.md](engine-asks.md#answers-to-needs-you)),
+An answer saves through the command `engine.answer` ([engine-asks.md](engine-asks.md#answers-to-needs-you)),
 the card disabled meanwhile. Saved, the row says so at once and the panel moves to the next
 unanswered row (`j` and `k` move too, Escape closes); with none left it closes, and focus goes to
 **Answer next** or the page's title. "Answer saved." or "Marked done." offers **Undo** for 10
 seconds: on a line in the panel while it is open, since toasts sit under the panel's top layer,
 and in a toast once it is closed. Ctrl+Z (⌘Z on a Mac) does the same while Undo is offered, except
-in a field; its hint shows only with a fine pointer. Undo is `DELETE /api/engine/answers/:id`. A row answered or closed elsewhere meanwhile says "This was
+in a field; its hint shows only with a fine pointer. Undo is the command `engine.answer.undo`. A row answered or closed elsewhere meanwhile says "This was
 already answered or closed. Nothing changed." and reads again; any other error shows in the panel.
 
 `j` and `k` move one highlight over the running and "Needs you" rows. Enter opens the row: an

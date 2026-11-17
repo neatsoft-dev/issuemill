@@ -86,9 +86,6 @@ function api(app: postgres.Sql, role: UserRole | null) {
     mutationGuard: testMutationGuards.signedIn,
     checkProject: notHere,
     addProject: notHere,
-    answer: notHere,
-    undoAnswer: notHere,
-    stopRun: notHere,
     setLeadLimit: notHere,
     setBudget: notHere,
   })

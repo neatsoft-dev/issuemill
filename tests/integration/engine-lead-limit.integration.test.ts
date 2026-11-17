@@ -85,9 +85,6 @@ function api(app: postgres.Sql, who: { id: number; role: UserRole } | null) {
     mutationGuard: testMutationGuards.signedIn,
     checkProject: notHere,
     addProject: notHere,
-    answer: notHere,
-    undoAnswer: notHere,
-    stopRun: notHere,
     setLeadLimit: (name, value, expected, actor) => setLeadLimit(app, name, value, expected, actor),
     setBudget: notHere,
   })

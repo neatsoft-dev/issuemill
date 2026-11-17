@@ -32,6 +32,7 @@
     "jsr:@spy4x/preact-theme@^16.3.0": "16.3.0",
     "jsr:@spy4x/preact-ui@16.3.0": "16.3.0",
     "jsr:@spy4x/preact-ui@^16.3.0": "16.3.0",
+    "jsr:@spy4x/realtime@*": "1.126.0",
     "jsr:@spy4x/realtime@1.126.0": "1.126.0",
     "jsr:@spy4x/realtime@1.91.0": "1.91.0",
     "jsr:@spy4x/search@1.126.0": "1.126.0",

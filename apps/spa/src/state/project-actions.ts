@@ -6,7 +6,9 @@
  */
 import { signal } from "@preact/signals"
 import type { LeadLimitChange, RunningRun } from "@domain/engine"
+import { RealtimeRequestError } from "@spy4x/realtime"
 import { PROJECT_TEXT, type StopAllResult } from "@ui/project-text.ts"
+import { callCommand } from "../modules.ts"
 import { apiFetch } from "./api.ts"
 import { engineOverviewStore, engineProjectPath } from "./engine-overview.ts"
 
@@ -23,8 +25,8 @@ export interface ProjectActionsDependencies {
     project: string,
     body: { value: number; expected: number },
   ) => Promise<Answer<LeadLimitChange>>
-  /** `POST /api/engine/runs/:id/stop`. */
-  stopRun: (id: string, body: { now: boolean }) => Promise<Answer<unknown>>
+  /** The command `engine.run.stop`; a refusal rejects with `RealtimeRequestError`. */
+  stopRun: (id: string, body: { now: boolean }) => Promise<unknown>
   /** The lead limit the API confirmed, for the page's own read to show. */
   applied: (project: string, leadLimit: number) => void
 }
@@ -39,8 +41,7 @@ export const json = (method: string, body: unknown): RequestInit => ({
 export const projectActionsHttp: ProjectActionsDependencies = {
   putLeadLimit: (project, body) =>
     apiFetch<LeadLimitChange>(`${engineProjectPath(project)}/lead-limit`, json(`PUT`, body)),
-  stopRun: (id, body) =>
-    apiFetch<unknown>(`/api/engine/runs/${encodeURIComponent(id)}/stop`, json(`POST`, body)),
+  stopRun: (id, body) => callCommand(`engine.run.stop`, { id, ...body }),
   applied: (project, leadLimit) => {
     const store = engineOverviewStore
     const overview = store.overview.peek()
@@ -140,7 +141,7 @@ export type LeadLimit = ReturnType<typeof createLeadLimit>
 
 /**
  * Asks each run of `project` among `runs` to wrap up and stop, all at once, and counts how that
- * went: asked (202), already ended (409 `RUN_ENDED`), or failed with the API's words. Runs of
+ * went: asked, already ended (`RUN_ENDED`), or failed with the API's words. Runs of
  * other projects are never touched.
  */
 export async function stopProjectRuns(
@@ -149,20 +150,15 @@ export async function stopProjectRuns(
   dependencies: Pick<ProjectActionsDependencies, `stopRun`> = projectActionsHttp,
 ): Promise<StopAllResult> {
   const mine = runs.filter((run) => run.project === project)
-  const answers = await Promise.all(
-    mine.map((run) =>
-      dependencies.stopRun(run.id, { now: false }).catch((cause): Answer<unknown> => ({
-        ok: false,
-        status: 0,
-        error: { message: cause instanceof Error ? cause.message : String(cause) },
-      }))
-    ),
+  const answers = await Promise.allSettled(
+    mine.map((run) => dependencies.stopRun(run.id, { now: false })),
   )
   const result: StopAllResult = { asked: 0, ended: 0, failed: [] }
   for (const answer of answers) {
-    if (answer.ok) result.asked++
-    else if (answer.error.reason === `RUN_ENDED`) result.ended++
-    else result.failed.push(answer.error.message)
+    const cause: unknown = answer.status === `rejected` ? answer.reason : null
+    if (answer.status === `fulfilled`) result.asked++
+    else if (cause instanceof RealtimeRequestError && cause.reason === `RUN_ENDED`) result.ended++
+    else result.failed.push(cause instanceof Error ? cause.message : String(cause))
   }
   return result
 }

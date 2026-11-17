@@ -62,7 +62,7 @@ const BlockedAnswerBody = type({
   "note?": Note,
 })
 
-/** The body of `POST /api/engine/answers`; any other key is refused. */
+/** The payload of `engine.answer`; any other key is refused. */
 export const AnswerBody = AskAnswerBody.or(BlockedAnswerBody)
 
 /** A valid answer body, its note trimmed and `since` as `toISOString` writes it. */

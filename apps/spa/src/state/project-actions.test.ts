@@ -1,6 +1,7 @@
 /** A project's lead limit and "Stop all runs", against fake API answers. */
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
+import { RealtimeRequestError } from "@spy4x/realtime"
 import type { LeadLimitChange, RunningRun } from "@domain/engine"
 import {
   type Answer,
@@ -203,8 +204,8 @@ const run = (id: string, project: string): RunningRun => ({
   note: null,
 })
 
-/** A fake stop endpoint that answers each run id from `answers`, and keeps the ids it was sent. */
-function stops(answers: Record<string, Answer<unknown> | Error>) {
+/** A fake `engine.run.stop` that answers each run id from `answers`, and keeps the ids it was sent. */
+function stops(answers: Record<string, unknown>) {
   const sent: { id: string; now: boolean }[] = []
   return {
     sent,
@@ -216,7 +217,10 @@ function stops(answers: Record<string, Answer<unknown> | Error>) {
   }
 }
 
-const accepted: Answer<unknown> = { ok: true, data: { stop: `wrap_up` } }
+const accepted = {
+  id: `a`,
+  stop: { askedAt: `2026-11-12T10:00:00.000Z`, deadline: null, now: false },
+}
 
 describe(`Stop all runs`, () => {
   it(`asks only this project's runs to wrap up and stop`, async () => {
@@ -252,8 +256,9 @@ describe(`Stop all runs`, () => {
   it(`counts runs that had ended and keeps going past the ones that failed`, async () => {
     const api = stops({
       a: accepted,
-      b: { ok: false, status: 409, error: { message: `Ended.`, reason: `RUN_ENDED` } },
-      c: { ok: false, status: 404, error: { message: `No such run`, reason: `RUN_NOT_FOUND` } },
+      b: new RealtimeRequestError(`conflict`, `Ended.`, undefined, { reason: `RUN_ENDED` }),
+      // An unknown run is refused without a reason, as the run's page read is.
+      c: new RealtimeRequestError(`not_found`, `No such run`, { code: `RUN_NOT_FOUND` }),
       d: new TypeError(`Failed to fetch`),
     })
     const result = await stopProjectRuns(

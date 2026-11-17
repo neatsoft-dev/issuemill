@@ -5,6 +5,7 @@
  * @module
  */
 import type { RunStop } from "@domain/engine"
+import { RealtimeRequestError } from "@spy4x/realtime"
 import { STOP_TEXT } from "@ui/engine-run-text.ts"
 import { type ProjectActionsDependencies, projectActionsHttp } from "./project-actions.ts"
 
@@ -15,9 +16,10 @@ export type StopOutcome =
   | { kind: `failed`; message: string }
 
 /**
- * Asks run `id` to wrap up and stop, or with `now` to stop at once. A run that had ended already
- * (409 `RUN_ENDED`) is its own outcome, with the API's words; any other refusal, or no answer at
- * all, is a failure with the API's words or the page's own.
+ * Asks run `id` to wrap up and stop, or with `now` to stop at once, through the command
+ * `engine.run.stop`. A run that had ended already (`RUN_ENDED`) is its own outcome, with the
+ * server's words; any other refusal is a failure with the server's words, and no answer at all a
+ * failure with the page's own.
  */
 export async function requestStop(
   id: string,
@@ -25,13 +27,15 @@ export async function requestStop(
   dependencies: Pick<ProjectActionsDependencies, `stopRun`> = projectActionsHttp,
 ): Promise<StopOutcome> {
   try {
-    const answer = await dependencies.stopRun(id, { now })
-    if (answer.ok) return { kind: `asked`, stop: (answer.data as { stop: RunStop }).stop }
-    if (answer.error.reason === `RUN_ENDED`) {
-      return { kind: `ended`, message: answer.error.message || STOP_TEXT.ended }
+    const answer = await dependencies.stopRun(id, { now }) as { stop: RunStop }
+    return { kind: `asked`, stop: answer.stop }
+  } catch (cause) {
+    if (!(cause instanceof RealtimeRequestError)) {
+      return { kind: `failed`, message: STOP_TEXT.failed }
     }
-    return { kind: `failed`, message: answer.error.message || STOP_TEXT.failed }
-  } catch {
-    return { kind: `failed`, message: STOP_TEXT.failed }
+    if (cause.reason === `RUN_ENDED`) {
+      return { kind: `ended`, message: cause.message || STOP_TEXT.ended }
+    }
+    return { kind: `failed`, message: cause.message || STOP_TEXT.failed }
   }
 }

@@ -1,9 +1,11 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import type { EngineOverview, WaitingAnswer, WaitingRow } from "@domain/engine"
+import { RealtimeRequestError } from "@spy4x/realtime"
 import { NOW_TEXT } from "@ui/now-text.ts"
 import {
   type AnswerCall,
+  answerCall,
   type AnswerRequest,
   createEngineAnswers,
   withAnswer,
@@ -89,7 +91,7 @@ describe(`answers to Now's rows`, () => {
 
   it(`reads again, with no error in the panel, when the row was answered or closed meanwhile`, async () => {
     for (const code of [`ASK_NOT_WAITING`, `ASK_ANSWERED`]) {
-      const { state, calls } = answers({ ok: false, status: 409, code, message: `Conflict` })
+      const { state, calls } = answers({ ok: false, code, message: `Conflict` })
       expect(await state.answer(row(), { option: 0 })).toEqual({ kind: `handled` })
       expect([calls.refreshed, calls.patched, state.answering.value]).toEqual([1, [], null])
     }
@@ -97,7 +99,7 @@ describe(`answers to Now's rows`, () => {
 
   it(`keeps any other refusal for the panel, with the API's words`, async () => {
     const message = `Pick an option or write a note. Nothing changed.`
-    const { state, calls } = answers({ ok: false, status: 400, code: `ANSWER_EMPTY`, message })
+    const { state, calls } = answers({ ok: false, code: `ANSWER_EMPTY`, message })
     expect(await state.answer(row(), {})).toEqual({ kind: `failed` })
     expect(state.answering.value).toEqual({ key: ASK_ID, pending: false, error: message })
     expect([calls.refreshed, state.offer.value]).toEqual([0, null])
@@ -160,7 +162,6 @@ describe(`Undo of an answer`, () => {
     const message = `This answer is undone already. Nothing changed.`
     const { state, calls } = answers(undefined, {
       ok: false,
-      status: 409,
       code: `ANSWER_UNDONE`,
       message,
     })
@@ -178,5 +179,28 @@ describe(`withAnswer`, () => {
     const next = withAnswer(overview, `blocked:spy4x/seed#12:${SINCE}`, SAVED)
     expect(next.waiting.rows.map((each) => each.answer)).toEqual([null, SAVED])
     expect(withAnswer(overview, `no such row`, SAVED)).toBe(overview)
+  })
+})
+
+describe(`answerCall`, () => {
+  it(`gives a command's result as its data`, async () => {
+    expect(await answerCall(Promise.resolve(SAVED))).toEqual({ ok: true, data: SAVED })
+  })
+
+  it(`gives the API's refusal as its reason and its words`, async () => {
+    const message = `This no longer needs you. Nothing changed.`
+    const refusal = new RealtimeRequestError(`conflict`, message, { code: `ASK_NOT_WAITING` }, {
+      reason: `ASK_NOT_WAITING`,
+    })
+    expect(await answerCall(Promise.reject(refusal))).toEqual({
+      ok: false,
+      code: `ASK_NOT_WAITING`,
+      message,
+    })
+  })
+
+  it(`passes on a failure that is no refusal as it is`, async () => {
+    const lost = new TypeError(`Failed to fetch`)
+    await expect(answerCall(Promise.reject(lost))).rejects.toBe(lost)
   })
 })

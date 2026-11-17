@@ -5,6 +5,7 @@ import { createOperationRateLimits } from "../middlewares/operation-rate-limits.
 import { createRedisRateLimitStore } from "@spy4x/server/kv"
 import type { Operations } from "@spy4x/realtime/operations"
 import { createGroupOperations } from "../features/groups/operations.ts"
+import { createEngineOperations } from "../features/engine/operations.ts"
 import { createOnboardingOperations } from "../features/onboarding/operations.ts"
 import { createPreferencesOperations } from "../features/preferences/operations.ts"
 import { createProfileOperations } from "../features/profile/operations.ts"
@@ -61,6 +62,11 @@ export const operations: Operations<Actor> = operationRateLimits.limit({
   ...createOnboardingOperations({
     get: (query) => queryBus.execute(query),
     mark: (command) => commandBus.execute(command),
+  }),
+  ...createEngineOperations({
+    answer: (command) => commandBus.execute(command),
+    undoAnswer: (command) => commandBus.execute(command),
+    stopRun: (command) => commandBus.execute(command),
   }),
   ...createPreferencesOperations({
     get: (query) => queryBus.execute(query),

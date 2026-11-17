@@ -104,7 +104,7 @@ export interface EngineRunPage {
   stoppable: boolean
 }
 
-/** The body of `POST /api/engine/runs/:id/stop`: wrap up and stop, or stop now. */
+/** The payload of `engine.run.stop` besides the run's `id`: wrap up and stop, or stop now. */
 export const StopRunBody = type({ "+": `reject`, now: `boolean` })
 
 /** A stop asked of a run of the new engine (docs/engine-runs.md, "From the API"). Times are ISO. */

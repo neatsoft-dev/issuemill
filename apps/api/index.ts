@@ -31,8 +31,6 @@ import { readRunList } from "@server/engine-overview/runs.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
 import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
 import { addProject, checkProject } from "@server/engine-overview/add-project.ts"
-import { answerRow, undoAnswer } from "@server/engine-overview/answers.ts"
-import { askStop } from "@server/engine-runs/stop-request.ts"
 import { setLeadLimit } from "@server/engine-overview/lead-limit.ts"
 import { setBudget } from "@server/engine-overview/budget.ts"
 import { createMcpRoute } from "./routes/mcp.ts"
@@ -260,9 +258,9 @@ app.route(
     tokens: apiTokens,
   }),
 )
-// The old engine's overview, project and run pages, "Add project" and the answers to "Needs you",
-// for the SPA, operators only (docs/engine-overview.md, docs/engine-run-page.md,
-// docs/engine-asks.md).
+// The old engine's overview, project and run pages and "Add project", for the SPA, operators only
+// (docs/engine-overview.md, docs/engine-run-page.md). Answers and stops are operations
+// (features/engine/operations.ts).
 app.route(
   "/engine",
   createEngineRoute({
@@ -277,9 +275,6 @@ app.route(
     mutationGuard: mutationGuards.signedIn,
     checkProject: (name) => checkProject(sql, name),
     addProject: (name, actor) => addProject(sql, name, actor),
-    answer: (input, actor) => answerRow(sql, input, actor),
-    undoAnswer: (id, actor) => undoAnswer(sql, id, actor),
-    stopRun: (id, now, actor, at) => askStop(sql, id, now, actor, at),
     setLeadLimit: (name, value, expected, actor) => setLeadLimit(sql, name, value, expected, actor),
     setBudget: (value, expected, actor, now) => setBudget(sql, value, expected, actor, now),
   }),
