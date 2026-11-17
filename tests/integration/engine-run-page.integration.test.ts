@@ -6,7 +6,10 @@ import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
 import { OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
-import { createOldEngine, RUN_ID } from "@server/engine-mirror/testing/old-engine.ts"
+import { createOldEngine, OTHER_RUN_ID, RUN_ID } from "@server/engine-mirror/testing/old-engine.ts"
+import { readWaiting } from "@server/engine-overview/waiting.ts"
+import { insertRun } from "@server/engine-runs/store.ts"
+import { RUN } from "@server/engine-runs/testing/sample.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
 import {
   DONE_RUN_ID,
@@ -31,6 +34,7 @@ const ENGINE_MIGRATIONS = [
   `2026_12_16_0006_engine_runs.sql`,
   `2026_12_16_0009_engine_pushes.sql`,
   `2026_12_16_0014_projects_added.sql`,
+  `2026_12_16_0015_ask_answers.sql`,
   `2026_12_16_0016_stop_now_request.sql`,
   `2026_12_16_0017_project_lead_limits.sql`,
   `2026_12_16_0018_daily_budget.sql`,
@@ -117,6 +121,10 @@ Deno.test(`a running run, read through the API's camelCase client, gives the old
       // A run of the old instance never offers Stop: no stop reaches it.
       stop: null,
       stoppable: false,
+      needsYou: [],
+      // The planning run starts before it and the finished one after it.
+      previousId: PLAN_RUN_ID,
+      nextId: DONE_RUN_ID,
     })
   })
 })
@@ -208,5 +216,70 @@ Deno.test(`a run whose parent is gone, with no cost and a non-object answer, rea
 Deno.test(`an id the mirror does not hold reads as no run`, async () => {
   await withMirror(async (_sql, app) => {
     expect(await readEngineRun(app, `01a1cd00-0000-7000-8000-0000000000ee`, NOW)).toBeNull()
+  })
+})
+
+Deno.test(`a run's "Needs you" holds Now's rows of that run and no other run's`, async () => {
+  await withMirror(async (sql, app) => {
+    // The fixture's one row is a blocked item of OTHER_RUN_ID; this adds an action of RUN_ID.
+    await sql`
+      INSERT INTO engine_asks SELECT (jsonb_populate_record(a, jsonb_build_object(
+        'id', '0190f5c2-0000-7000-8000-0000000000c1', 'run_id', ${RUN_ID}::text,
+        'kind', 'action', 'source', 'github', 'question', 'Merge the PR'))).*
+      FROM engine_asks a LIMIT 1`
+    const { rows } = await readWaiting(app)
+    const of = (id: string) => rows.filter((row) => row.runId === id)
+    expect(of(RUN_ID).map((row) => [row.kind, row.title])).toEqual([[`action`, `Merge the PR`]])
+    expect(of(OTHER_RUN_ID).map((row) => row.kind)).toEqual([`blocked`])
+    expect((await readEngineRun(app, RUN_ID, NOW))?.needsYou).toEqual(of(RUN_ID))
+    expect((await readEngineRun(app, OTHER_RUN_ID, NOW))?.needsYou).toEqual(of(OTHER_RUN_ID))
+    expect((await readEngineRun(app, DONE_RUN_ID, NOW))?.needsYou).toEqual([])
+  })
+})
+
+/** Copies the mirrored run {@link RUN_ID} under `id`, started at `startedAt`. */
+async function copyRun(sql: postgres.Sql, id: string, startedAt: string): Promise<void> {
+  await sql`
+    INSERT INTO engine_runs SELECT (jsonb_populate_record(r,
+      jsonb_build_object('id', ${id}::text, 'started_at', ${startedAt}::text))).*
+    FROM engine_runs r WHERE id = ${RUN_ID}`
+}
+
+Deno.test(`previous and next follow the Runs page's order, ties by id, and stop at both ends`, async () => {
+  await withMirror(async (sql, app) => {
+    // Three runs that start at the same moment, ordered by id: from the middle one, each side
+    // holds one tied run, and from either end two, so only the id order picks the nearest.
+    const tieAt = `2026-11-11T21:10:00.000Z`
+    const tieA = `01a1cd00-0000-7000-8000-0000000000b1`
+    const tieB = `01a1cd00-0000-7000-8000-0000000000b2`
+    const tieC = `01a1cd00-0000-7000-8000-0000000000b3`
+    await copyRun(sql, tieB, tieAt)
+    await copyRun(sql, tieC, tieAt)
+    await copyRun(sql, tieA, tieAt)
+    const order = (await sql<{ id: string }[]>`SELECT id FROM engine_runs ORDER BY started_at, id`)
+      .map((row) => row.id)
+    expect(order.length).toBeGreaterThan(3)
+    const around = async (id: string) => {
+      const page = await readEngineRun(app, id, NOW)
+      return [page?.previousId, page?.nextId]
+    }
+    const middle = order.indexOf(RUN_ID)
+    expect(middle).toBeGreaterThan(0)
+    expect(middle).toBeLessThan(order.length - 1)
+    expect(await around(RUN_ID)).toEqual([order[middle - 1], order[middle + 1]])
+    expect(await around(order[0])).toEqual([null, order[1]])
+    expect(await around(order.at(-1)!)).toEqual([order.at(-2), null])
+    expect((await around(tieA))[1]).toBe(tieB)
+    expect(await around(tieB)).toEqual([tieA, tieC])
+    expect((await around(tieC))[0]).toBe(tieB)
+  })
+})
+
+Deno.test(`a run of the new engine finds its neighbours among the mirror's runs by its own start`, async () => {
+  await withMirror(async (sql, app) => {
+    // Between RUN_ID (20:52:52.552) and DONE_RUN_ID (21:00), which nothing else starts between.
+    await insertRun(sql, { ...RUN, startedAt: new Date(`2026-11-11T20:55:00.000Z`) })
+    const page = await readEngineRun(app, RUN.id, NOW)
+    expect(page).toMatchObject({ id: RUN.id, previousId: RUN_ID, nextId: DONE_RUN_ID })
   })
 })

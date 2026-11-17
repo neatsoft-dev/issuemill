@@ -1,7 +1,8 @@
 /**
  * The answer panel of Now (spy4x/ringmaster#250): one "Needs you" row at a time in a `Modal`, which
  * fills the screen on a phone. A decision is answered with one of its options or the owner's own
- * words, a question with an answer, and every other row with Mark done.
+ * words, a question with an answer, and every other row with Mark done. A run's page answers its
+ * own rows in place with the panel's body ({@link AnswerBody}).
  *
  * @module
  */
@@ -34,12 +35,13 @@ export interface AnswerStatus {
   undo: boolean
 }
 
-export interface AnswerPanelProps {
+/** One row's answer form ({@link AnswerBody}): the panel's body, and a run page's "Needs you". */
+export interface AnswerBodyProps {
   row: WaitingRow
-  /** The row's place among the unanswered rows, from 1. */
-  position: number
+  /** The row's place among the unanswered rows, from 1; left out with `total`, none is shown. */
+  position?: number
   /** How many rows wait unanswered. */
-  total: number
+  total?: number
   /** The overview's time, for the row's age. */
   now: number
   /** Whether the answer to this row is being saved. */
@@ -50,11 +52,22 @@ export interface AnswerPanelProps {
   status?: AnswerStatus | null
   /** Takes the last answer back. */
   onUndo?: () => void
-  /** Whether single-key shortcuts (`1`–`9`, `e`, `n`, `j`, `k`) are on. */
+  /** Whether single-key shortcuts (`1`–`9`, `e`, `n`, and the panel's `j`, `k`) are on. */
   singleKeys: boolean
-  runHref: (id: string) => string
+  /** The address of the row's run, for a link to it; left out, the row's issue stands there. */
+  runHref?: (id: string) => string
   navigate?: Navigate
   onAnswer: (answer: NowAnswer) => void
+  /** Whether the question takes focus when it appears. */
+  autoFocus?: boolean
+  /** The question's heading level; 2 by default. */
+  headingLevel?: 2 | 3
+}
+
+export interface AnswerPanelProps extends AnswerBodyProps {
+  position: number
+  total: number
+  runHref: (id: string) => string
   /** Moves to the next (`1`) or previous (`-1`) unanswered row. */
   onMove: (step: 1 | -1) => void
   onClose: () => void
@@ -103,13 +116,25 @@ export function AnswerPanel(props: AnswerPanelProps): JSX.Element {
             <IconArrowDown class="size-4" aria-hidden="true" />
           </Button>
         </div>
-        {props.error !== null
-          ? <Notice tone="danger" data-e2e="now-answer-error">{props.error}</Notice>
-          : null}
-        <AnswerStatusLine status={props.status ?? null} onUndo={props.onUndo} />
-        <AnswerCard key={waitingKey(row)} {...props} />
+        <AnswerBody {...props} autoFocus />
       </div>
     </Modal>
+  )
+}
+
+/**
+ * One row's answer form: why the last answer failed, the last answer's line, and the row as a
+ * `DecisionCard`. The panel shows it under its Back and arrows; a run's page in its "Needs you".
+ */
+export function AnswerBody(props: AnswerBodyProps): JSX.Element {
+  return (
+    <>
+      {props.error !== null
+        ? <Notice tone="danger" data-e2e="now-answer-error">{props.error}</Notice>
+        : null}
+      <AnswerStatusLine status={props.status ?? null} onUndo={props.onUndo} />
+      <AnswerCard key={waitingKey(props.row)} {...props} />
+    </>
   )
 }
 
@@ -156,7 +181,8 @@ function AnswerStatusLine(
 
 /** The row as a `DecisionCard`, its actions picked by its kind. */
 function AnswerCard(
-  { row, position, total, now, pending, singleKeys, runHref, navigate, onAnswer }: AnswerPanelProps,
+  { row, position, total, now, pending, singleKeys, runHref, navigate, onAnswer, ...rest }:
+    AnswerBodyProps,
 ): JSX.Element {
   const send = (note: string) => onAnswer(note === `` ? {} : { note })
   const decision = row.kind === `decision` && row.options.length > 0
@@ -183,13 +209,15 @@ function AnswerCard(
     <DecisionCard
       title={row.title}
       kind={waitingBadge(row.kind).text}
-      position={T.position(position, total)}
+      position={position !== undefined && total !== undefined
+        ? T.position(position, total)
+        : undefined}
       meta={<AnswerMeta row={row} now={now} runHref={runHref} navigate={navigate} />}
       context={row.kind === `decision` ? row.context : row.reason}
       notice={row.kind === `outside` ? T.outsideNotice : undefined}
       pending={pending}
-      headingLevel={2}
-      autoFocus
+      headingLevel={rest.headingLevel ?? 2}
+      autoFocus={rest.autoFocus ?? false}
       hotkeys={singleKeys}
       {...answers}
     />
@@ -201,14 +229,14 @@ function AnswerMeta(
   { row, now, runHref, navigate }: {
     row: WaitingRow
     now: number
-    runHref: (id: string) => string
+    runHref?: (id: string) => string
     navigate?: Navigate
   },
 ): JSX.Element {
   const issue = row.issue ? issueNumber(row.issue) : null
   const github = githubHref(row.url) ?? (row.issue ? issueUrl(row.issue) : null)
   const parts: (string | JSX.Element)[] = [row.project]
-  if (row.runId !== null) {
+  if (row.runId !== null && runHref) {
     parts.push(
       <Link href={runHref(row.runId)} navigate={navigate} class="pc-link">
         {T.runOn(issue)}

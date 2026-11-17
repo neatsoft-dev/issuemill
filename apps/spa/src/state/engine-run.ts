@@ -1,5 +1,5 @@
 import { signal } from "@preact/signals"
-import type { EngineRunPage, RunStop } from "@domain/engine"
+import { type EngineRunPage, type RunStop, type WaitingAnswer, waitingKey } from "@domain/engine"
 import { apiFetch } from "./api.ts"
 
 /** The API path of one run's page. */
@@ -97,6 +97,20 @@ export function createEngineRunStore(dependencies: EngineRunDependencies = engin
     run.value = { ...current, stop }
   }
 
+  /**
+   * Puts `answer` on the shown run's "Needs you" row of `key` (`null` takes it off), without
+   * waiting for the next read; a read already on its way may predate it, so it is dropped.
+   */
+  function applyAnswer(key: string, answer: WaitingAnswer | null): void {
+    const current = run.peek()
+    if (!current?.needsYou.some((row) => waitingKey(row) === key)) return
+    reads++
+    const needsYou = current.needsYou.map((row) =>
+      waitingKey(row) === key ? { ...row, answer } : row
+    )
+    run.value = { ...current, needsYou }
+  }
+
   function reset(): void {
     reads++
     openId = null
@@ -105,7 +119,7 @@ export function createEngineRunStore(dependencies: EngineRunDependencies = engin
     missing.value = null
   }
 
-  return { run, error, missing, refresh, open, applyStop, reset }
+  return { run, error, missing, refresh, open, applyStop, applyAnswer, reset }
 }
 
 export type EngineRunStore = ReturnType<typeof createEngineRunStore>

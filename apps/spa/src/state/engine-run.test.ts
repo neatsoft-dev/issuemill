@@ -140,4 +140,34 @@ describe(`engine run store`, () => {
     data.applyStop(B, { askedAt: RUN.now, deadline: null, now: true })
     expect(data.run.value?.stop).toBeNull()
   })
+
+  it(`shows an answer given on the page at once and drops a read that started before it`, async () => {
+    const row = { askId: `ask-1`, issue: null, since: RUN.now, answer: null }
+    const needsYou = [row] as unknown as EngineRunPage[`needsYou`]
+    const { data, pending } = store()
+    data.open(A)
+    pending[0].settle({ ok: true, run: { ...RUN, needsYou } })
+    await Promise.resolve()
+    void data.refresh()
+    const answer = { id: `a`, kind: `answer` as const, option: `Ship`, note: null, at: RUN.now }
+    data.applyAnswer(`ask-1`, answer)
+    expect(data.run.value?.needsYou[0].answer).toEqual(answer)
+    pending[1].settle({ ok: true, run: { ...RUN, needsYou } })
+    await Promise.resolve()
+    expect(data.run.value?.needsYou[0].answer).toEqual(answer)
+  })
+
+  it(`leaves the page alone for an answer to an ask that is not its own`, async () => {
+    const needsYou = [{ askId: `ask-1`, answer: null }] as unknown as EngineRunPage[`needsYou`]
+    const { data, pending } = store()
+    data.open(A)
+    pending[0].settle({ ok: true, run: { ...RUN, needsYou } })
+    await Promise.resolve()
+    void data.refresh()
+    data.applyAnswer(`ask-2`, { id: `a`, kind: `answer`, option: `Ship`, note: null, at: RUN.now })
+    expect(data.run.value?.needsYou[0].answer).toBeNull()
+    pending[1].settle({ ok: true, run: { ...RUN, activity: `Later.`, needsYou } })
+    await Promise.resolve()
+    expect(data.run.value?.activity).toBe(`Later.`)
+  })
 })

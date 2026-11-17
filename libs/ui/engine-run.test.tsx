@@ -10,10 +10,11 @@ import { renderToString } from "preact-render-to-string"
 import { Window } from "happy-dom"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { createFormatters } from "@spy4x/time/format"
-import type { EngineRunPage, RunReport } from "@domain/engine"
+import type { EngineRunPage, RunReport, WaitingRow } from "@domain/engine"
 import { EngineRunScreen, type EngineRunScreenProps } from "./engine-run-screen.tsx"
 import { endedLine, eventTitle, runHeading, statusLine, STOP_TEXT } from "./engine-run-text.ts"
 import { queueStatus, runStatus } from "./engine-overview-text.ts"
+import type { NowAnswer } from "./now-answer-panel.tsx"
 
 const NOW = `2026-11-11T22:00:00.000Z`
 
@@ -56,6 +57,9 @@ function page(over: Partial<EngineRunPage> = {}): EngineRunPage {
     links: [],
     stop: null,
     stoppable: false,
+    needsYou: [],
+    previousId: null,
+    nextId: null,
     ...over,
   }
 }
@@ -249,7 +253,7 @@ describe(`EngineRunScreen`, () => {
       `What happened`,
       `Pull requests`,
       `Handoff for the next run`,
-      `Needs you`,
+      `What the run asked for`,
       `Noticed outside the issue`,
       `Lessons recorded`,
       `Progress notes`,
@@ -399,17 +403,20 @@ describe(`EngineRunScreen in a browser`, () => {
     location: globalThis.location,
     IntersectionObserver: globalThis.IntersectionObserver,
     matchMedia: globalThis.matchMedia,
+    ResizeObserver: globalThis.ResizeObserver,
     getComputedStyle: globalThis.getComputedStyle,
   }
   beforeAll(() => {
     // Preact draws into `document`; a link is routed only when it points at the page's own origin.
     // A running run's live timeline watches its end with an observer and reads reduced motion.
     // The Stop dialog locks the page's scroll, which reads the page's computed style.
+    // A decision card measures its options to lay them out.
     Object.assign(globalThis, {
       document: window.document,
       location: window.location,
       IntersectionObserver: window.IntersectionObserver,
       matchMedia: window.matchMedia.bind(window),
+      ResizeObserver: window.ResizeObserver,
       getComputedStyle: window.getComputedStyle.bind(window),
     })
   })
@@ -506,10 +513,10 @@ describe(`EngineRunScreen in a browser`, () => {
     await act(() => render(null, root))
   })
 
-  /** Presses a key as a keyboard with `code` under it would. */
+  /** Presses a key as a keyboard with `code` under it would, on the focused element. */
   const press = (key: string, code: string) =>
     act(() =>
-      void document.body.dispatchEvent(
+      void (document.activeElement ?? document.body).dispatchEvent(
         new window.KeyboardEvent(`keydown`, {
           key,
           code,
@@ -670,6 +677,281 @@ describe(`EngineRunScreen in a browser`, () => {
     await rerender(root, { run: page({ stoppable: true, stop: now }), ...props })
     expect(document.activeElement?.tagName).toBe(`H1`)
     await act(() => render(null, root))
+  })
+
+  it(`answers a decision in place, through the answer callback, with no panel`, async () => {
+    const answers: [string, NowAnswer][] = []
+    const root = await mount({
+      run: page({ needsYou: [DECISION] }),
+      onAnswer: (row, answer) => answers.push([row.title, answer]),
+    })
+    const section = root.querySelector(`[data-e2e="engine-run-needs-you"]`)!
+    expect(section.querySelector(`h3`)?.textContent).toBe(`Ship v2?`)
+    expect(root.querySelector(`dialog`)).toBeNull()
+    const option = [...section.querySelectorAll(`button`)]
+      .find((button) => button.textContent?.includes(`Wait a week`))!
+    await act(() => void click(option))
+    expect(answers).toEqual([[`Ship v2?`, { option: 1 }]])
+    await act(() => render(null, root))
+  })
+
+  it(`shows the failed answer's reason in its row`, async () => {
+    const key = DECISION.askId!
+    const root = await mount({
+      run: page({ needsYou: [DECISION] }),
+      onAnswer: () => {},
+      answering: { key, pending: false, error: `Couldn't save the answer.` },
+    })
+    expect(root.querySelector(`[data-e2e="now-answer-error"]`)?.textContent)
+      .toBe(`Couldn't save the answer.`)
+    await rerender(root, {
+      run: page({ needsYou: [DECISION] }),
+      onAnswer: () => {},
+      answering: { key, pending: true, error: null },
+    })
+    expect(root.querySelector(`[data-e2e="now-answer-error"]`)).toBeNull()
+    expect(
+      root.querySelector(
+        `[data-e2e="engine-run-ask"] [aria-busy="true"], [data-e2e="engine-run-ask"] button[disabled]`,
+      ),
+    ).not.toBeNull()
+    await act(() => render(null, root))
+  })
+
+  it(`takes a row's number keys only while focus is in that row`, async () => {
+    const answers: [string, NowAnswer][] = []
+    const root = await mount({
+      run: page({ needsYou: [DECISION, SECOND] }),
+      singleKeys: true,
+      onAnswer: (row, answer) => answers.push([row.title, answer]),
+    })
+    await press(`1`, `Digit1`)
+    expect(answers).toEqual([])
+    const headings = root.querySelectorAll<HTMLElement>(`[data-e2e="engine-run-ask"] h3`)
+    await act(() => headings[1].focus())
+    await press(`2`, `Digit2`)
+    expect(answers).toEqual([[`Go left?`, { option: 1 }]])
+    await act(() => headings[0].focus())
+    await press(`1`, `Digit1`)
+    expect(answers).toEqual([[`Go left?`, { option: 1 }], [`Ship v2?`, { option: 0 }]])
+    await act(() => render(null, root))
+  })
+
+  /** The button in `root` whose text holds `text`. */
+  const buttonWith = (root: Element, text: string) => {
+    const found = [...root.querySelectorAll(`button`)].find((b) => b.textContent?.includes(text))
+    if (!found) throw new Error(`no button "${text}"`)
+    return found
+  }
+
+  it(`keeps each button of a row mounted and focused once focus lands on it`, async () => {
+    const root = await mount({
+      run: page({ needsYou: [DECISION, ACTION] }),
+      singleKeys: true,
+      onAnswer: () => {},
+    })
+    for (const text of [`Ship today`, `Wait a week`, `Add a note`, `Mark done`]) {
+      const target = buttonWith(root, text)
+      await act(() => target.focus())
+      // Compared as booleans: a failing diff of two happy-dom elements runs out of memory.
+      expect(target.isConnected).toBe(true)
+      expect(document.activeElement === target).toBe(true)
+    }
+    await act(() => render(null, root))
+  })
+
+  it(`answers on a first click of an option, on a page just opened`, async () => {
+    const answers: NowAnswer[] = []
+    const root = await mount({
+      run: page({ needsYou: [DECISION] }),
+      singleKeys: true,
+      onAnswer: (_row, answer) => answers.push(answer),
+    })
+    const option = buttonWith(root, `Wait a week`)
+    // A mouse press focuses the button before its click lands.
+    await act(() => option.focus())
+    expect(option.isConnected).toBe(true)
+    await act(() => void click(option))
+    expect(answers).toEqual([{ option: 1 }])
+    await act(() => render(null, root))
+  })
+
+  it(`marks done on a first click of Mark done, on a page just opened`, async () => {
+    const answers: NowAnswer[] = []
+    const root = await mount({
+      run: page({ needsYou: [ACTION] }),
+      singleKeys: true,
+      onAnswer: (_row, answer) => answers.push(answer),
+    })
+    const done = buttonWith(root, `Mark done`)
+    await act(() => done.focus())
+    expect(done.isConnected).toBe(true)
+    await act(() => void click(done))
+    expect(answers).toEqual([{}])
+    await act(() => render(null, root))
+  })
+
+  it(`moves focus to the first waiting question from Answer in the header`, async () => {
+    const root = await mount({ run: page({ needsYou: [DECISION] }), onAnswer: () => {} })
+    await act(() => void click(button(`engine-run-answer`)))
+    expect(document.activeElement?.textContent).toBe(`Ship v2?`)
+    expect(document.activeElement?.closest(`[data-e2e="engine-run-ask"]`)).not.toBeNull()
+    await act(() => render(null, root))
+  })
+
+  it(`moves focus to the section's heading once the focused row is answered`, async () => {
+    const root = await mount({ run: page({ needsYou: [DECISION] }), onAnswer: () => {} })
+    await act(() => root.querySelector<HTMLElement>(`[data-e2e="engine-run-ask"] h3`)!.focus())
+    await rerender(root, {
+      run: page({ needsYou: [{ ...DECISION, answer: ANSWER }] }),
+      onAnswer: () => {},
+    })
+    expect(document.activeElement?.tagName).toBe(`H2`)
+    expect(document.activeElement?.textContent).toBe(`Needs you`)
+    await act(() => render(null, root))
+  })
+
+  it(`opens the previous run on [ and the next on ]`, async () => {
+    const went: string[] = []
+    const props = { singleKeys: true, navigate: (href: string) => went.push(href) }
+    const root = await mount({ run: page({ previousId: `older`, nextId: `newer` }), ...props })
+    await press(`[`, `BracketLeft`)
+    await press(`]`, `BracketRight`)
+    expect(went).toEqual([`/runs/older`, `/runs/newer`])
+    await act(() => render(null, root))
+  })
+
+  it(`does nothing on [ or ] at either end of the runs`, async () => {
+    const went: string[] = []
+    const props = { singleKeys: true, navigate: (href: string) => went.push(href) }
+    const root = await mount({ run: page(), ...props })
+    await press(`[`, `BracketLeft`)
+    await press(`]`, `BracketRight`)
+    expect(went).toEqual([])
+    // Nor while single-key shortcuts are off.
+    await rerender(root, {
+      run: page({ previousId: `older`, nextId: `newer` }),
+      navigate: props.navigate,
+    })
+    await press(`[`, `BracketLeft`)
+    expect(went).toEqual([])
+    await act(() => render(null, root))
+  })
+
+  it(`makes Stop run, then Answer, then Open pull request the primary action, the rest in More actions`, async () => {
+    /** The header's primary action sits in its action slot, beside the More actions menu. */
+    const primary = async (over: Partial<EngineRunPage>) => {
+      const root = await mount({ run: page(over), onAnswer: () => {}, onStop: () => {} })
+      const slot = root.querySelector(`[data-e2e="page-header"] > div:last-child`)
+      const found = [...slot?.children ?? []].map((el) => el.getAttribute(`data-e2e`))
+        .filter((id) => id?.startsWith(`engine-run-`) && id !== `engine-run-menu`)
+      const trigger = root.querySelector<HTMLElement>(`button[aria-label="More actions"]`)
+      if (trigger) await act(() => void click(trigger))
+      const items = [`engine-run-stop`, `engine-run-answer`, `engine-run-open-pr`]
+        .filter((id) => !found.includes(id) && root.querySelector(`[data-e2e="${id}"]`) !== null)
+      await act(() => render(null, root))
+      return { found, items }
+    }
+    const prs = [`https://github.com/spy4x/seed/pull/3`]
+    const ended = { status: `done`, endedAt: NOW, report: { ...REPORT, prs } }
+    // A running run has no pull request to open yet, so Stop run only ever outranks Answer.
+    expect(await primary({ stoppable: true, needsYou: [DECISION] }))
+      .toEqual({ found: [`engine-run-stop`], items: [`engine-run-answer`] })
+    expect(await primary({ ...ended, needsYou: [DECISION] }))
+      .toEqual({ found: [`engine-run-answer`], items: [`engine-run-open-pr`] })
+    expect(await primary(ended)).toEqual({ found: [`engine-run-open-pr`], items: [] })
+    // A row that is no decision, or a decision already answered, makes no Answer.
+    expect((await primary({ ...ended, needsYou: [ACTION, { ...DECISION, answer: ANSWER }] })).found)
+      .toEqual([`engine-run-open-pr`])
+  })
+})
+
+/** A decision of the run that waits on the owner. */
+const DECISION: WaitingRow = {
+  project: `seed`,
+  kind: `decision`,
+  title: `Ship v2?`,
+  url: null,
+  issue: `spy4x/seed#2`,
+  runId: `01a1cd00-0000-7000-8000-000000000001`,
+  reason: ``,
+  options: [{ label: `Ship today`, detail: `CI is green` }, { label: `Wait a week`, detail: `` }],
+  context: `One flaky test`,
+  since: `2026-11-11T21:30:00.000Z`,
+  ask: true,
+  pushedAt: null,
+  askId: `01900000-0000-7000-8000-0000000000d1`,
+  answer: null,
+}
+
+/** A second decision of the run, waiting next to {@link DECISION}. */
+const SECOND: WaitingRow = {
+  ...DECISION,
+  title: `Go left?`,
+  options: [{ label: `Left`, detail: `` }, { label: `Right`, detail: `` }],
+  askId: `01900000-0000-7000-8000-0000000000d3`,
+}
+
+/** An action of the run, which Mark done answers. */
+const ACTION: WaitingRow = {
+  ...DECISION,
+  kind: `action`,
+  title: `Rotate the key`,
+  reason: `Needs your hand.`,
+  options: [],
+  context: ``,
+  askId: `01900000-0000-7000-8000-0000000000d2`,
+}
+
+const ANSWER = {
+  id: `01900000-0000-7000-8000-0000000000e1`,
+  kind: `answer` as const,
+  option: `Ship today`,
+  note: null,
+  at: `2026-11-11T21:45:00.000Z`,
+}
+
+describe(`a run's "Needs you"`, () => {
+  const answer = { onAnswer: () => {} }
+
+  it(`shows only when the run has rows`, () => {
+    expect(html({ run: page(), ...answer })).not.toContain(`engine-run-needs-you`)
+    expect(html({ run: page({ needsYou: [ACTION] }), ...answer })).toContain(`engine-run-needs-you`)
+  })
+
+  it(`never shows on a page that cannot answer, as the admin panel's`, () => {
+    // The admin panel's page takes no onAnswer.
+    expect(html({ run: page({ needsYou: [ACTION] }) })).not.toContain(`engine-run-needs-you`)
+  })
+
+  it(`sits after the status and before what happened`, () => {
+    const report = { ...REPORT, summary: `Fixed it.` }
+    const markup = html({ run: page({ needsYou: [ACTION], report }), ...answer })
+    const status = markup.indexOf(`data-e2e="engine-run-status"`)
+    const needs = markup.indexOf(`data-e2e="engine-run-needs-you"`)
+    expect(status).toBeGreaterThan(-1)
+    expect(needs).toBeGreaterThan(status)
+    expect(text(markup).indexOf(`What happened`)).toBeGreaterThan(
+      text(markup).indexOf(`Rotate the key`),
+    )
+  })
+
+  it(`offers Mark done on a row that is no decision`, () => {
+    const markup = html({ run: page({ needsYou: [ACTION, DECISION] }), ...answer })
+    expect(text(markup)).toContain(`Mark done`)
+    expect(markup).not.toContain(`aria-pressed="true"`)
+    expect(markup).not.toContain(`aria-checked="true"`)
+  })
+
+  it(`reads an answered row as "Answered: {option} · time"`, () => {
+    const markup = html({
+      run: page({ needsYou: [{ ...DECISION, answer: ANSWER }, ACTION] }),
+      ...answer,
+    })
+    const line = markup.match(/<p[^>]*data-e2e="engine-run-answered"[^]*?<\/p>/)?.[0] ?? ``
+    expect(text(line)).toContain(`Ship v2?`)
+    expect(text(line)).toContain(`Answered: Ship today · 21:45`)
+    expect(markup.indexOf(`engine-run-answered`)).toBeGreaterThan(markup.indexOf(`Rotate the key`))
   })
 })
 

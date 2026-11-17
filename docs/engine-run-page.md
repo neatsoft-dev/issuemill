@@ -29,15 +29,20 @@ running run says "The report appears when the run ends." under What happened.
 
 1. **Header**: the run "#12 Its title", the status with its meaning as text, the activity line
    ("Now: …") while the run goes, and one line: project · model · started · duration · cost, each
-   left out when empty. A run that ended with one of the owner's pull requests gets the "Open pull
-   request" action, which opens the first one.
-2. **Report**: what happened, its pull requests, a handoff, then what needs you, what it waits
-   on, an alert, good news, a planning run's queue order and proposed relations, the issue's
+   left out when empty. The header has one primary action, in this order: **Stop run** while the
+   run can be stopped, **Answer** while one of its decisions waits on you, else **Open pull
+   request** for a run that ended with one of the owner's pull requests, which opens the first
+   one. The others move to the "More actions" menu and keep their keys.
+2. **Needs you** (SPA only): the rows Now lists for this run, answered in place
+   ([below](#needs-you)).
+3. **Report**: what happened, its pull requests, a handoff, then "What the run asked for" (the
+   report's own words to the owner, titled apart from the section above), what it waits on, an
+   alert, good news, a planning run's queue order and proposed relations, the issue's
    relations on GitHub, what it noticed outside the issue, and its lessons.
-3. **Progress notes**: the run's notes and the old engine's own events, oldest first. The prompt
+4. **Progress notes**: the run's notes and the old engine's own events, oldest first. The prompt
    (`start`) and every tool call (`tool`) are left out. While the run goes, the timeline follows
    new entries; scrolled up, it counts them ("3 new events") and offers to jump to the end.
-4. **Facts**: the issue with its full title, turns, review rounds, CI wait, and the run it picks
+5. **Facts**: the issue with its full title, turns, review rounds, CI wait, and the run it picks
    up from.
 
 The title is on one line on a phone and wraps from `sm` up, so Facts carries the full title a
@@ -45,9 +50,22 @@ phone cuts. It reads "Run" while the page loads and when the read fails; after a
 again, focus moves to it. The SPA's rail marks Runs, the admin's Engine.
 
 In the SPA, while single-key shortcuts are on, `p` opens the pull request, `i` the issue on
-GitHub, `.` pauses or resumes following the timeline, and `s` opens the Stop dialog. The command
-palette has the same four commands ("Stop run" is also found as kill, cancel or halt). The admin
-app has no shortcuts here.
+GitHub, `.` pauses or resumes following the timeline, `s` opens the Stop dialog, `[` opens the
+previous run (the one that started before it) and `]` the next one, in the Runs page's order. At
+either end the key does nothing. The command palette has the same commands; "Previous run" and
+"Next run" are there only while that run exists ("Stop run" is also found as kill, cancel or
+halt). The admin app has no shortcuts here.
+
+## Needs you
+
+In the SPA, the rows Now's "Needs you" lists for this run ([engine-asks.md](engine-asks.md#answers-to-needs-you))
+sit after the header, before the report. Each is Now's answer panel body, inline: a decision with
+its options and a note, any other ask with **Mark done**. No option is preselected. The answer,
+Undo (in the toast, or Ctrl+Z), the messages and a refusal are Now's. An answered row reads
+"Answered: Ship today · 14:32" and moves below the waiting ones; the page reads the run again. The
+answer keys (`1`–`9`, `e`, `n`) work only while focus is in that row, so they never answer a row
+the person is not looking at. **Answer** in the header moves focus to the first waiting question.
+The admin app's page shows no "Needs you".
 
 ## Stopping a run
 

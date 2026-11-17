@@ -220,7 +220,13 @@ test.describe("a run's page", () => {
         .toHaveText("Finished. Its pull request merged.")
       const sections = await page.locator("main h2").allTextContents()
       expect(sections.slice(0, 2)).toEqual(["What happened", "Pull requests"])
-      for (const empty of ["Needs you", "Handoff for the next run", "Lessons recorded"]) {
+      const empties = [
+        "Needs you",
+        "What the run asked for",
+        "Handoff for the next run",
+        "Lessons recorded",
+      ]
+      for (const empty of empties) {
         expect(sections, `an empty "${empty}" section`).not.toContain(empty)
       }
       expect(sections, `a timeline with no entries`).not.toContain("Progress notes")

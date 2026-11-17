@@ -1,4 +1,5 @@
 import { type } from "arktype"
+import type { WaitingRow } from "./overview.ts"
 import type { RunMode } from "./run-mode.ts"
 
 /**
@@ -100,6 +101,12 @@ export interface EngineRunPage {
   stop: RunStop | null
   /** Whether the page may offer Stop: true only for a run of the new engine that is running. */
   stoppable: boolean
+  /** This run's rows of Now's "Needs you" (`runId` this run), answered ones included. */
+  needsYou: WaitingRow[]
+  /** The run that started just before this one, in the Runs page's order; `null` at the end. */
+  previousId: string | null
+  /** The run that started just after this one, in the Runs page's order; `null` at the end. */
+  nextId: string | null
 }
 
 /** The payload of `engine.run.stop` besides the run's `id`: wrap up and stop, or stop now. */

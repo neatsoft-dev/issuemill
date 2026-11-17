@@ -118,8 +118,11 @@ function panelChanged(open: boolean): void {
   } else offerInToast()
 }
 
-/** Takes the last answer back: Undo in the panel or the toast, or Ctrl+Z (⌘Z on a Mac). */
-async function undo(): Promise<void> {
+/**
+ * Takes the last answer back: Undo in the panel or the toast, or Ctrl+Z (⌘Z on a Mac). A run's
+ * page uses it too.
+ */
+export async function undo(): Promise<void> {
   // The offer is taken before the toast goes, since the toast's leaving ends the offer.
   const undone = answers.undo()
   toasts.remove(ANSWER_UNDO_TOAST)
@@ -132,9 +135,10 @@ async function undo(): Promise<void> {
 /**
  * Saves an answer. Saved: Undo is offered for {@link ANSWER_UNDO_MS}, on the panel's line while
  * the panel is open and in a toast once it is closed. Answered or closed elsewhere meanwhile: Now
- * says nothing changed. Any other failure shows in the panel.
+ * says nothing changed. Any other failure shows in the panel. A run's page answers its rows with
+ * it too, with no panel open, so its Undo is in the toast.
  */
-async function answer(row: WaitingRow, input: NowAnswer): Promise<void> {
+export async function answer(row: WaitingRow, input: NowAnswer): Promise<void> {
   const outcome = await answers.answer(row, input)
   if (outcome.kind === `handled`) {
     tell(T.alreadyHandled, `info`, `now-answer-handled`)

@@ -29,7 +29,9 @@ import {
   PROJECT_STOP_ALL_COMMAND,
   RUN_FOLLOW_COMMAND,
   RUN_ISSUE_COMMAND,
+  RUN_NEXT_COMMAND,
   RUN_PR_COMMAND,
+  RUN_PREVIOUS_COMMAND,
   RUN_STOP_COMMAND,
   RUNS_CLEAR_COMMAND,
   RUNS_SEARCH_COMMAND,
@@ -82,6 +84,8 @@ function runPageCommand(id: string): void {
   if (id === RUN_ISSUE_COMMAND && run?.issue) globalThis.location.assign(run.issue)
   if (id === RUN_FOLLOW_COMMAND) run?.toggleFollowing()
   if (id === RUN_STOP_COMMAND) run?.openStop()
+  if (id === RUN_PREVIOUS_COMMAND) run?.openPrevious()
+  if (id === RUN_NEXT_COMMAND) run?.openNext()
 }
 
 /**

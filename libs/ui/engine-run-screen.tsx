@@ -8,9 +8,11 @@
  */
 import type { ComponentChildren, JSX } from "preact"
 import { useEffect, useRef, useState } from "preact/hooks"
-import { IconExternalLink, IconStopCircle } from "@spy4x/preact-icons"
+import { IconChatBubble, IconExternalLink, IconStopCircle } from "@spy4x/preact-icons"
+import { Badge } from "@spy4x/preact-ui/badge"
 import { Button } from "@spy4x/preact-ui/button"
 import { ConfirmDialog } from "@spy4x/preact-ui/confirm-dialog"
+import { DropdownItem } from "@spy4x/preact-ui/dropdown"
 import { ErrorState } from "@spy4x/preact-ui/error-state"
 import { type Fact, FactList } from "@spy4x/preact-ui/fact-list"
 import { Elapsed, useFormat } from "@spy4x/preact-ui/format"
@@ -28,9 +30,18 @@ import {
   type RunEvent,
   type RunLink,
   RunMode,
+  waitingKey,
+  type WaitingRow,
 } from "@domain/engine"
 import { AgentText, IssueLink, LINK, PrLink } from "./engine-parts.tsx"
-import { duration, runNameAt, runStatus, TEXT, usdMicros } from "./engine-overview-text.ts"
+import {
+  duration,
+  runNameAt,
+  runStatus,
+  TEXT,
+  usdMicros,
+  waitingBadge,
+} from "./engine-overview-text.ts"
 import {
   endedLine,
   eventTitle,
@@ -44,6 +55,9 @@ import {
   wrappingUp,
 } from "./engine-run-text.ts"
 import type { Navigate } from "./progressive.tsx"
+import { AnswerBody, type NowAnswer } from "./now-answer-panel.tsx"
+import type { AnswerState } from "./now-screen.tsx"
+import { answeredWith, NOW_TEXT } from "./now-text.ts"
 
 export interface EngineRunScreenProps {
   /** The run, or `null` while it loads, when it could not be read, or when there is none. */
@@ -83,10 +97,80 @@ export interface EngineRunScreenProps {
   stopError?: string | null
   /** The present in epoch milliseconds, for the time left while the run wraps up. */
   now?: number
+  /**
+   * Answers one of the run's "Needs you" rows in place. Left out, the page shows no "Needs you",
+   * as in the admin panel.
+   */
+  onAnswer?: (row: WaitingRow, answer: NowAnswer) => void
+  /** The answer being saved, or the last one that failed, or `null`. */
+  answering?: AnswerState | null
 }
 
 /** Which stop is on its way: wrap up and stop, or stop now. */
 export type StopKind = `wrap` | `now`
+
+/** One of the header's actions: the primary one, or an item of "More actions". */
+interface HeaderAction {
+  label: string
+  Icon: typeof IconStopCircle
+  danger?: boolean
+  href?: string
+  onClick?: () => void
+  hotkey?: string
+  dataE2E: string
+}
+
+/** Whether a decision of the run waits unanswered, which makes Answer the page's action. */
+export const waitsOnDecision = (run: Pick<EngineRunPage, `needsYou`>): boolean =>
+  run.needsYou.some((row) => row.kind === `decision` && row.answer === null)
+
+/** The question of the first row that waits in "Needs you", which Answer moves focus to. */
+const ASK_HEADING = `[data-e2e="engine-run-ask"] h3`
+
+/** A waiting row in "Needs you". */
+const ASK_ROW = `[data-e2e="engine-run-ask"]`
+
+/** A press a row's `DecisionCard` binds: `1`–`9`, `e` and `n` alone, or Send's Ctrl/⌘+Enter. */
+const rowKey = (event: KeyboardEvent): boolean =>
+  event.ctrlKey || event.metaKey
+    ? event.key === `Enter`
+    : !event.altKey && /^[1-9en]$/i.test(event.key)
+
+/**
+ * Keeps the rows' keys to the row the press lands in. Every row binds its keys page-wide, and a
+ * `Button`'s key never clicks it inside an `inert` element, so for each press of a row's key the
+ * other rows are `inert` while the press goes through the page: a press outside every row reaches
+ * none. Only these keys, never Tab or Enter, so no focus move ever lands on an inert row.
+ */
+function useRowKeys(box: { current: HTMLElement | null }): void {
+  useEffect(() => {
+    const doc = box.current?.ownerDocument
+    const win = doc?.defaultView
+    if (!doc || !win) return
+    const rows = () => [...(box.current?.querySelectorAll<HTMLElement>(ASK_ROW) ?? [])]
+    const release = () => rows().forEach((row) => row.removeAttribute(`inert`))
+    const scope = (event: KeyboardEvent) => {
+      if (!rowKey(event)) return
+      const target = event.target as Node | null
+      for (const row of rows()) row.toggleAttribute(`inert`, !row.contains(target))
+      // The rows' listeners sit on `document`, so the press has passed them once it reaches
+      // `window`; the timer releases the rows when a handler stopped it on its way.
+      win.setTimeout(release)
+    }
+    doc.addEventListener(`keydown`, scope, true)
+    win.addEventListener(`keydown`, release)
+    return () => {
+      doc.removeEventListener(`keydown`, scope, true)
+      win.removeEventListener(`keydown`, release)
+      release()
+    }
+  }, [])
+}
+
+/** Moves focus to the first waiting row's question in `page`. */
+function focusFirstAsk(page: HTMLElement | null): void {
+  page?.querySelector<HTMLElement>(ASK_HEADING)?.focus()
+}
 
 /** The start of a run as "11 Nov 20:52", the way the dashboard names it. */
 function useWhen(): (at: string) => string {
@@ -113,18 +197,32 @@ export function EngineRunScreen(props: EngineRunScreenProps): JSX.Element {
   const back = { href: overviewHref, label: RUN_TEXT.backTo(overviewTitle) }
   const pr = run ? runPrHref(run) : null
   const offerStop = run !== null && props.onStop !== undefined && stopOffered(run)
-  const stopAction = offerStop
-    ? (
-      <PageAction
-        label={STOP_TEXT.stop}
-        Icon={IconStopCircle}
-        variant="danger"
-        onClick={() => props.onStopDialog?.(true)}
-        hotkey={props.singleKeys ? `s` : undefined}
-        dataE2E="engine-run-stop"
-      />
-    )
-    : undefined
+  const offerAnswer = run !== null && props.onAnswer !== undefined && waitsOnDecision(run)
+  // The first that applies is the primary action; the others go to "More actions", keys and all.
+  const [primary, ...more] = [
+    offerStop && {
+      label: STOP_TEXT.stop,
+      Icon: IconStopCircle,
+      danger: true,
+      onClick: () => props.onStopDialog?.(true),
+      hotkey: `s`,
+      dataE2E: `engine-run-stop`,
+    },
+    offerAnswer && {
+      label: RUN_TEXT.answer,
+      Icon: IconChatBubble,
+      onClick: () => focusFirstAsk(root.current),
+      dataE2E: `engine-run-answer`,
+    },
+    pr && {
+      label: RUN_TEXT.openPr,
+      Icon: IconExternalLink,
+      href: pr,
+      hotkey: `p`,
+      dataE2E: `engine-run-open-pr`,
+    },
+  ].filter((action) => action !== false && action !== null) as HeaderAction[]
+  const hotkey = (action: HeaderAction) => props.singleKeys ? action.hotkey : undefined
   const header = (title: string) => (
     <PageHeader
       title={title}
@@ -136,17 +234,33 @@ export function EngineRunScreen(props: EngineRunScreenProps): JSX.Element {
       }
       back={back}
       navigate={navigate}
-      action={pr
+      action={primary
         ? (
           <PageAction
-            label={RUN_TEXT.openPr}
-            Icon={IconExternalLink}
-            href={pr}
-            hotkey={props.singleKeys ? `p` : undefined}
-            dataE2E="engine-run-open-pr"
+            label={primary.label}
+            Icon={primary.Icon}
+            variant={primary.danger ? `danger` : undefined}
+            href={primary.href}
+            onClick={primary.onClick}
+            hotkey={hotkey(primary)}
+            dataE2E={primary.dataE2E}
           />
         )
-        : stopAction}
+        : undefined}
+      menu={more.length > 0
+        ? more.map((action) => (
+          <DropdownItem
+            key={action.dataE2E}
+            href={action.href}
+            onClick={action.onClick}
+            hotkey={hotkey(action)}
+            dataE2E={action.dataE2E}
+          >
+            {action.label}
+          </DropdownItem>
+        ))
+        : undefined}
+      menuDataE2E="engine-run-menu"
       titleDataE2E="engine-run-title"
     />
   )
@@ -314,9 +428,13 @@ function RunBody(props: EngineRunScreenProps & { run: EngineRunPage }): JSX.Elem
           ?.click(),
     },
     { keys: `.`, handler: () => running && setFollowing(!following) },
+    // The run that started just before or just after, in the Runs page's order; none at its ends.
+    { keys: `[`, handler: () => run.previousId && navigate?.(runHref(run.previousId)) },
+    { keys: `]`, handler: () => run.nextId && navigate?.(runHref(run.nextId)) },
   ], { enabled: singleKeys })
   const shownFacts = facts(run, when, runHref, navigate)
   const wrapping = props.onStop ? wrappingUp(run) : null
+  const onAnswer = props.onAnswer
   return (
     <div ref={body} class="flex flex-col gap-8">
       <Status run={run} />
@@ -327,6 +445,17 @@ function RunBody(props: EngineRunScreenProps & { run: EngineRunPage }): JSX.Elem
             now={props.now ?? Date.parse(run.now)}
             pending={props.stopping === `now`}
             onStopNow={() => props.onStop?.(true)}
+          />
+        )
+        : null}
+      {onAnswer && run.needsYou.length > 0
+        ? (
+          <NeedsYou
+            run={run}
+            answering={props.answering ?? null}
+            singleKeys={singleKeys}
+            navigate={navigate}
+            onAnswer={onAnswer}
           />
         )
         : null}
@@ -351,6 +480,97 @@ function RunBody(props: EngineRunScreenProps & { run: EngineRunPage }): JSX.Elem
           </Section>
         )
         : null}
+    </div>
+  )
+}
+
+/**
+ * The run's rows of Now's "Needs you", answered in place: a waiting row as the answer panel's body
+ * ({@link AnswerBody}), an answered one as a line that says with what and when, waiting rows
+ * first, as on Now. A row's own keys (`1`–`9`, `e`, `n`) work only while focus is in that row, so
+ * they never reach another row or the page ({@link useRowKeys}); its buttons' `hotkey` never
+ * changes with focus, since a `Button` whose `hotkey` turns on is remounted and loses focus. Once the row that had focus is answered, focus goes to
+ * the next waiting row's question, else to the section's heading.
+ */
+function NeedsYou(
+  { run, answering, singleKeys, navigate, onAnswer }: {
+    run: EngineRunPage
+    answering: AnswerState | null
+    singleKeys: boolean
+    navigate?: Navigate
+    onAnswer: (row: WaitingRow, answer: NowAnswer) => void
+  },
+): JSX.Element {
+  const format = useFormat()
+  const box = useRef<HTMLDivElement>(null)
+  // The last row focus was in.
+  const last = useRef<string | null>(null)
+  useRowKeys(box)
+  const rows = [
+    ...run.needsYou.filter((row) => row.answer === null),
+    ...run.needsYou.filter((row) => row.answer !== null),
+  ]
+  const waiting = rows.filter((row) => row.answer === null).map(waitingKey)
+  useEffect(() => {
+    if (last.current === null || waiting.includes(last.current)) return
+    last.current = null
+    const doc = box.current?.ownerDocument
+    if (doc && doc.activeElement && doc.activeElement !== doc.body) return
+    const target = box.current?.querySelector<HTMLElement>(ASK_HEADING) ??
+      box.current?.querySelector<HTMLElement>(`h2`)
+    if (!target) return
+    target.tabIndex = -1
+    target.focus()
+  }, [waiting.join(` `)])
+  const now = Date.parse(run.now)
+  return (
+    <div ref={box}>
+      <Section title={RUN_TEXT.needsYou} data-e2e="engine-run-needs-you">
+        <div class="flex flex-col gap-6">
+          {rows.map((row) => {
+            const key = waitingKey(row)
+            if (row.answer !== null) {
+              const badge = waitingBadge(row.kind)
+              return (
+                <p
+                  key={key}
+                  class="flex flex-wrap items-center gap-x-2 gap-y-1"
+                  data-e2e="engine-run-answered"
+                >
+                  <Badge text={badge.text} color={badge.color} type="outline" />
+                  <span class="min-w-0 wrap-anywhere" dir="auto">{row.title}</span>
+                  <span class="text-sm text-muted wrap-anywhere" dir="auto">
+                    {NOW_TEXT.answered(
+                      answeredWith(row.kind, row.answer),
+                      format.time(row.answer.at),
+                    )}
+                  </span>
+                </p>
+              )
+            }
+            const mine = answering?.key === key ? answering : null
+            return (
+              <div
+                key={key}
+                class="flex flex-col gap-3"
+                data-e2e="engine-run-ask"
+                onFocusIn={() => last.current = key}
+              >
+                <AnswerBody
+                  row={row}
+                  now={now}
+                  pending={mine?.pending ?? false}
+                  error={mine?.error ?? null}
+                  singleKeys={singleKeys}
+                  navigate={navigate}
+                  onAnswer={(answer) => onAnswer(row, answer)}
+                  headingLevel={3}
+                />
+              </div>
+            )
+          })}
+        </div>
+      </Section>
     </div>
   )
 }
@@ -487,7 +707,7 @@ function Report({ run }: { run: EngineRunPage }): JSX.Element {
         : null}
       {r?.needsOwner
         ? (
-          <Part title={RUN_TEXT.needsYou}>
+          <Part title={RUN_TEXT.askedFor}>
             <AgentText text={r.needsOwner} />
           </Part>
         )

@@ -2,21 +2,25 @@ import { signal } from "@preact/signals"
 import { useEffect } from "preact/hooks"
 import { Redirect, useLocation } from "wouter-preact"
 import { useFormat } from "@spy4x/preact-ui/format"
+import { useHotkeys } from "@spy4x/preact-ui/hotkeys"
 import type { EngineRunPage } from "@domain/engine"
 import { canOpenAdmin, canSteerEngine, type UserRole } from "@domain/identity"
 import { singleKeys } from "@platform/shortcuts.ts"
 import { EngineRunScreen, type StopKind } from "@ui/engine-run-screen.tsx"
 import { runIssueHref, runPrHref, STOP_TEXT, stopOffered, wrappingUp } from "@ui/engine-run-text.ts"
 import { RINGMASTER_PATHS, runPath, SCREEN_PATHS } from "@ui/progressive.tsx"
+import { engineAnswers } from "../state/engine-answers.ts"
 import { engineRunStore } from "../state/engine-run.ts"
 import { requestStop } from "../state/run-stop.ts"
 import { sessionState } from "../state/session.ts"
 import { toasts } from "../state/toasts.ts"
+import { answer, undo } from "./NowView.tsx"
+import { UNDO_KEYS } from "./use-undo-toast.ts"
 
 /**
  * A run's page's palette commands while it is open: open its pull request or its issue, follow or
- * pause its timeline while it runs, and open the Stop dialog while it can be stopped. `null` on
- * every other page and until the run loads.
+ * pause its timeline while it runs, open the Stop dialog while it can be stopped, and open the
+ * previous or next run while there is one. `null` on every other page and until the run loads.
  */
 export const runPageActions = signal<
   {
@@ -26,6 +30,10 @@ export const runPageActions = signal<
     toggleFollowing(): void
     stop: boolean
     openStop(): void
+    previous: boolean
+    next: boolean
+    openPrevious(): void
+    openNext(): void
   } | null
 >(null)
 
@@ -85,8 +93,9 @@ async function stop(run: EngineRunPage, now: boolean, time: (at: string) => stri
 /**
  * Wires `/runs/:id`, one run, to the run store. The store reads while this page is open, and again
  * on every hint that a run's tables changed, so the status, the activity line, the cost and the
- * timeline follow the run. A run of the new engine that goes can be stopped from here. A person
- * below operator goes to the app's home.
+ * timeline follow the run. A run of the new engine that goes can be stopped from here, and the
+ * run's "Needs you" rows are answered here through Now's answer and Undo. A person below operator
+ * goes to the app's home.
  */
 export function RunView({ id }: { id: string }) {
   const operator = canOpenAdmin(sessionState.value.user?.role)
@@ -107,6 +116,8 @@ export function RunView({ id }: { id: string }) {
   const steer = canSteerEngine(sessionState.value.user?.role)
   const canStop = run !== null && stopFor(sessionState.value.user?.role, run)
   const wrapping = run !== null && wrappingUp(run) !== null
+  const previousId = run?.previousId ?? null
+  const nextId = run?.nextId ?? null
   useEffect(() => {
     runPageActions.value = run
       ? {
@@ -116,10 +127,18 @@ export function RunView({ id }: { id: string }) {
         toggleFollowing: () => following.value = !following.peek(),
         stop: canStop,
         openStop: () => stopDialog.value = canStop,
+        previous: previousId !== null,
+        next: nextId !== null,
+        openPrevious: () => previousId && navigate(runPath(previousId)),
+        openNext: () => nextId && navigate(runPath(nextId)),
       }
       : null
-  }, [run !== null, pr, issue, live, canStop])
+  }, [run !== null, pr, issue, live, canStop, previousId, nextId])
   useEffect(() => () => runPageActions.value = null, [])
+  // Ctrl+Z (⌘Z on a Mac) takes back the answer given here, as on Now.
+  useHotkeys([{ keys: UNDO_KEYS, inDialogs: true, handler: () => void undo() }], {
+    enabled: engineAnswers.offer.value !== null,
+  })
   useEffect(() => {
     if (!wrapping) return
     clock.value = Date.now()
@@ -149,6 +168,8 @@ export function RunView({ id }: { id: string }) {
       stopError={stopError.value}
       // Read every tick; the first render after a stop lands runs before the timer starts.
       now={wrapping ? Math.max(clock.value, Date.now()) : undefined}
+      onAnswer={(row, input) => void answer(row, input)}
+      answering={engineAnswers.answering.value}
     />
   )
 }

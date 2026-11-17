@@ -15,6 +15,7 @@ import {
   TIMELINE_KINDS,
 } from "@domain/engine"
 import { isoTime } from "@server/engine-overview/days.ts"
+import { readWaiting } from "@server/engine-overview/waiting.ts"
 import { RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { readRunStop } from "@server/engine-runs/stop-request.ts"
 import { MAX_TEXT, parseReport } from "./report.ts"
@@ -99,14 +100,18 @@ export function toRunPage(
     ...lists,
     stop: null,
     stoppable: false,
+    needsYou: [],
+    previousId: null,
+    nextId: null,
   }
 }
 
 /**
  * The run `id` as of `now`: the mirror's run, else the new engine's ({@link readNewRun}), else
- * `null`. Every part is read in one read-only snapshot, so the facts and the timeline agree while
- * a mirror pass commits; a failed read fails the whole page. `id` must be a UUID: the route checks it before it calls this.
- * Texts the run wrote are cut to {@link MAX_TEXT} characters in the query.
+ * `null`, with its "Needs you" rows and its neighbours ({@link readAround}). Every part is read in
+ * one read-only snapshot, so the facts, the timeline and the asks agree while a mirror pass
+ * commits; a failed read fails the whole page. `id` must be a UUID: the route checks it before it
+ * calls this. Texts the run wrote are cut to {@link MAX_TEXT} characters in the query.
  */
 export async function readEngineRun(
   sql: postgres.Sql,
@@ -115,7 +120,43 @@ export async function readEngineRun(
 ): Promise<EngineRunPage | null> {
   return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
     const db = tx as unknown as postgres.Sql
-    const [row] = await db<RunPageRow[]>`
+    const page = await readMirrorRun(db, id, now) ?? await readNewRun(db, id, now)
+    return page && { ...page, ...await readAround(db, page) }
+  })
+}
+
+/**
+ * What the page shows around run `page`: its rows of Now's "Needs you", the very rows Now lists
+ * (so an answer the page offers is one the API takes), and the runs that started just before and
+ * just after it in the Runs page's order (`started_at`, then `id`). A run of the new engine, which
+ * the mirror does not hold, finds its place in that order by its own start and id.
+ */
+export async function readAround(
+  sql: postgres.Sql,
+  page: Pick<EngineRunPage, `id` | `startedAt`>,
+): Promise<Pick<EngineRunPage, `needsYou` | `previousId` | `nextId`>> {
+  const { rows } = await readWaiting(sql)
+  const at = page.startedAt
+  const [previous] = await sql<{ id: string }[]>`
+    SELECT id FROM engine_runs WHERE (started_at, id) < (${at}::timestamptz, ${page.id}::uuid)
+    ORDER BY started_at DESC, id DESC LIMIT 1`
+  const [next] = await sql<{ id: string }[]>`
+    SELECT id FROM engine_runs WHERE (started_at, id) > (${at}::timestamptz, ${page.id}::uuid)
+    ORDER BY started_at, id LIMIT 1`
+  return {
+    needsYou: rows.filter((row) => row.runId === page.id),
+    previousId: previous?.id ?? null,
+    nextId: next?.id ?? null,
+  }
+}
+
+/** The mirror's run `id` as of `now`, or `null`; `sql` is the caller's read-only transaction. */
+async function readMirrorRun(
+  db: postgres.Sql,
+  id: string,
+  now: Date,
+): Promise<EngineRunPage | null> {
+  const [row] = await db<RunPageRow[]>`
       SELECT r.id, r.name, r.mode, left(r.model, ${MAX_TEXT}) AS model, r.cwd, r.parent, r.issue,
         r.started_at AS "startedAt", r.ended_at AS "endedAt", r.status,
         left(r.activity, ${MAX_TEXT}) AS activity, r.cost_micros AS "costMicros", r.turns,
@@ -124,33 +165,32 @@ export async function readEngineRun(
       FROM engine_runs r LEFT JOIN engine_queue q ON q.issue = r.issue
         LEFT JOIN engine_runs p ON p.id = r.parent
       WHERE r.id = ${id}`
-    if (!row) return await readNewRun(db, id, now)
-    const [stats] = await db<RunPageStats[]>`
+  if (!row) return null
+  const [stats] = await db<RunPageStats[]>`
       SELECT review_rounds AS "reviewRounds", ci_wait_sec AS "ciWaitSec" FROM v_sessions
       WHERE id = ${id}::text`
-    const events = await db<{ at: Date; kind: string; detail: string }[]>`
+  const events = await db<{ at: Date; kind: string; detail: string }[]>`
       SELECT at, kind, detail FROM (
         SELECT at, kind, left(detail, ${MAX_TEXT}) AS detail, source_rowid FROM engine_events
         WHERE run_id = ${id} AND kind = ANY(${[...TIMELINE_KINDS]}::text[])
         ORDER BY at DESC, source_rowid DESC LIMIT ${MAX_EVENTS}
       ) newest ORDER BY at, source_rowid`
-    const lessons = await db<{ at: Date; kind: string; detail: string; minutes: number | null }[]>`
+  const lessons = await db<{ at: Date; kind: string; detail: string; minutes: number | null }[]>`
       SELECT at, left(kind, ${MAX_TEXT}) AS kind, left(detail, ${MAX_TEXT}) AS detail, minutes
       FROM engine_lessons WHERE run_id = ${id} ORDER BY at, id LIMIT ${MAX_LESSONS}`
-    const links = row.issue === null ? [] : await db<RunLink[]>`
+  const links = row.issue === null ? [] : await db<RunLink[]>`
       SELECT kind, to_issue AS issue, open FROM engine_issue_links WHERE from_issue = ${row.issue}
       ORDER BY kind COLLATE "C", to_issue COLLATE "C" LIMIT ${MAX_LINKS}`
-    return toRunPage(row, stats, {
-      events: events.map((e) => ({ at: e.at.toISOString(), kind: e.kind, detail: e.detail })),
-      lessons: lessons.map((l) => ({
-        at: l.at.toISOString(),
-        kind: l.kind,
-        detail: l.detail,
-        minutes: l.minutes,
-      })),
-      links: links.map((l) => ({ kind: l.kind, issue: l.issue, open: l.open })),
-    }, now)
-  })
+  return toRunPage(row, stats, {
+    events: events.map((e) => ({ at: e.at.toISOString(), kind: e.kind, detail: e.detail })),
+    lessons: lessons.map((l) => ({
+      at: l.at.toISOString(),
+      kind: l.kind,
+      detail: l.detail,
+      minutes: l.minutes,
+    })),
+    links: links.map((l) => ({ kind: l.kind, issue: l.issue, open: l.open })),
+  }, now)
 }
 
 /** The new engine's event kinds the timeline shows, under the old engine's names. */

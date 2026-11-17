@@ -9,7 +9,8 @@ push.
 Until the handover ([spy4x/ringmaster#60](https://github.com/spy4x/ringmaster/issues/60)), the
 "Needs you" card on Now still reads the mirrored `engine_asks`, so these asks show in no
 screen yet. What Now lists is answered in Now's answer panel
-([engine-overview.md](engine-overview.md#now)), through the API of
+([engine-overview.md](engine-overview.md#now)), or in place on its run's page
+([engine-run-page.md](engine-run-page.md#needs-you)), through the API of
 [Answers to "Needs you"](#answers-to-needs-you) below.
 
 **You need:** this instance's Postgres with its migrations applied, and the push settings of
@@ -89,7 +90,8 @@ its index entry under Postgres's limit in any script. Ids are UUID version 7.
 
 Now's "Needs you" rows, the mirrored asks and blocked queue items, can be answered: a decision
 with one of its options, a note, or both; any other ask and a blocked item with **Mark done** and
-an optional note. Undo takes an answer back. The answer is stored in this instance only: nothing is
+an optional note. Undo takes an answer back. A run's page answers the same rows of that run, with the same
+commands, Undo and messages. The answer is stored in this instance only: nothing is
 written to the mirrored `engine_asks` or `engine_queue`, nothing reaches the old engine's file, and
 nothing is posted on GitHub. The old engine went on to queue a blocked item again and comment on
 its pull request; this instance does neither yet.

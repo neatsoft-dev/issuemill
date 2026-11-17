@@ -11,6 +11,7 @@ import { NOW_TEXT } from "@ui/now-text.ts"
 import { RealtimeRequestError } from "@spy4x/realtime"
 import { callCommand } from "../modules.ts"
 import { engineOverviewStore, needsYouStore } from "./engine-overview.ts"
+import { engineRunStore } from "./engine-run.ts"
 
 /** The payload of `engine.answer`: an ask by its id, a blocked item by issue and `since`. */
 export type AnswerRequest =
@@ -26,9 +27,9 @@ export type AnswerCall<T> =
 export interface EngineAnswersDependencies {
   post(body: AnswerRequest): Promise<AnswerCall<WaitingAnswer>>
   remove(id: string): Promise<AnswerCall<{ id: string }>>
-  /** Puts `answer` on the row of `key` (`null` takes it off) in every overview the SPA keeps. */
+  /** Puts `answer` on the row of `key` (`null` takes it off) in every overview and run page kept. */
   patch(key: string, answer: WaitingAnswer | null): void
-  /** Reads the overviews again, after the server said a row changed elsewhere. */
+  /** Reads the overviews and the run page again, after the server said a row changed elsewhere. */
   refresh(): void
 }
 
@@ -81,10 +82,10 @@ export interface UndoOffer {
 }
 
 /**
- * Answers to Now's "Needs you" rows. `answering` is the answer being saved, or the last one that
- * failed, for the panel; `offer` is the last saved answer, which Undo takes back. A saved answer
- * goes onto the row at once in every overview the SPA keeps, so the panel moves on without waiting
- * for the next read. A row answered or closed elsewhere meanwhile (`ASK_NOT_WAITING` or
+ * Answers to "Needs you" rows, on Now and on a run's page. `answering` is the answer being saved,
+ * or the last one that failed, for the panel; `offer` is the last saved answer, which Undo takes
+ * back. A saved answer goes onto the row at once in every overview and run page the SPA keeps, so
+ * the panel moves on without waiting for the next read. A row answered or closed elsewhere meanwhile (`ASK_NOT_WAITING` or
  * `ASK_ANSWERED`) reads the overviews again instead of showing an error.
  */
 export function createEngineAnswers(dependencies: EngineAnswersDependencies = engineAnswersHttp) {
@@ -135,7 +136,7 @@ export function createEngineAnswers(dependencies: EngineAnswersDependencies = en
 
 /**
  * The commands `engine.answer` and `engine.answer.undo` (docs/engine-asks.md), and the patch of
- * Now's and the rail's overviews.
+ * Now's and the rail's overviews and of the open run's page.
  */
 export const engineAnswersHttp: EngineAnswersDependencies = {
   post: (body) => answerCall(callCommand<WaitingAnswer>(`engine.answer`, body)),
@@ -145,10 +146,12 @@ export const engineAnswersHttp: EngineAnswersDependencies = {
       const overview = store.overview.peek()
       if (overview !== null) store.overview.value = withAnswer(overview, key, answer)
     }
+    engineRunStore.applyAnswer(key, answer)
   },
   refresh: () => {
     void engineOverviewStore.refresh()
     void needsYouStore.refresh()
+    void engineRunStore.refresh()
   },
 }
 

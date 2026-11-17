@@ -15,7 +15,9 @@ import {
   PROJECT_STOP_ALL_COMMAND,
   RUN_FOLLOW_COMMAND,
   RUN_ISSUE_COMMAND,
+  RUN_NEXT_COMMAND,
   RUN_PR_COMMAND,
+  RUN_PREVIOUS_COMMAND,
   RUN_STOP_COMMAND,
   RUNS_CLEAR_COMMAND,
   RUNS_SEARCH_COMMAND,
@@ -326,7 +328,7 @@ describe("a run's page's keys and commands", () => {
   const PR = `https://github.com/spy4x/seed/pull/3`
   const ISSUE = `https://github.com/spy4x/seed/issues/2`
 
-  it("lists p, i, . and s under This page while a run's page is open, binding none of them", () => {
+  it("lists p, i, ., s, [ and ] under This page while a run's page is open, binding none of them", () => {
     const list = spaShortcutRows({ navigate: () => {}, openShortcuts: () => {}, runPage: true })
     const page = list.filter((row) => row.group === SHORTCUT_GROUPS.page)
     expect(page.map((row) => [row.keys, row.description])).toEqual([
@@ -334,10 +336,12 @@ describe("a run's page's keys and commands", () => {
       ["i", `Shortcuts.openIssue`],
       [".", `Shortcuts.followTimeline`],
       ["s", `Palette.stopRun`],
+      ["[", `Shortcuts.previousRun`],
+      ["]", `Shortcuts.nextRun`],
     ])
     expect(page.filter((row) => row.run)).toEqual([])
     const elsewhere = rows().list.map((row) => row.keys)
-    for (const key of ["p", "i", ".", "s"]) expect(elsewhere).not.toContain(key)
+    for (const key of ["p", "i", ".", "s", "[", "]"]) expect(elsewhere).not.toContain(key)
   })
 
   it("offers Stop run only while the run can be stopped, found by kill, cancel and halt", () => {
@@ -371,6 +375,24 @@ describe("a run's page's keys and commands", () => {
         [`Follow or pause the timeline`, `pause`, `live`, `tail`],
       ],
     ])
+  })
+
+  it("offer the previous and next run only while that run exists, found by their English words", () => {
+    const run = { pr: null, issue: null, live: false }
+    const both = pageCommands(RU, { ...closed, run: { ...run, previous: true, next: true } })!
+    expect(both.map((c) => [c.id, c.label, c.aliases])).toEqual([
+      [RUN_PREVIOUS_COMMAND, RU.t(`Shortcuts.previousRun`), [
+        `Previous run`,
+        `older run`,
+        `earlier run`,
+      ]],
+      [RUN_NEXT_COMMAND, RU.t(`Shortcuts.nextRun`), [`Next run`, `newer run`, `later run`]],
+    ])
+    const ids = (previous: boolean, next: boolean) =>
+      pageCommands(RU, { ...closed, run: { ...run, previous, next } })!.map((c) => c.id)
+    expect(ids(false, true)).toEqual([RUN_NEXT_COMMAND])
+    expect(ids(true, false)).toEqual([RUN_PREVIOUS_COMMAND])
+    expect(ids(false, false)).toEqual([])
   })
 
   it("leave out each command that cannot act, and offer none on another page", () => {
