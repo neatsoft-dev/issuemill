@@ -3,7 +3,7 @@
 The transcript import reads Claude Code's session transcripts into this instance's Postgres, so the
 dashboard's spend, sessions and tool calls come from the new engine. It replaces the old engine's
 `agent-import.ts` row for row: it only reads the transcripts, then asks GitHub for the state of the
-PRs they link ([PR stats](#pr-stats)).
+PRs they link ([PR stats](#pr-stats)) and for the CI of their merge commits ([Main CI](#main-ci)).
 
 **You need:** this instance's Postgres with its migrations applied, reached directly rather than
 through PgBouncer, read access to `~/.claude/projects`, and `gh` signed in to GitHub.
@@ -26,12 +26,13 @@ One pass, every 10 minutes from a systemd timer ([homelab-engine-data.md](homela
    is stored only once the file is read to its end, so a pass stopped between two chunks leaves the
    rest for the next one. An unfinished last line waits for the next pass.
 6. Links each subagent to the session whose tool call spawned it, else to its main session.
-7. Reads up to 50 linked PRs from GitHub into `engine_pr_stats` ([PR stats](#pr-stats)), still
-   under the lock.
+7. Reads up to 50 linked PRs from GitHub into `engine_pr_stats` ([PR stats](#pr-stats)), then the
+   CI state of up to 50 recent merges ([Main CI](#main-ci)), still under the lock.
 8. Announces on `engine_change` when it changed rows, as the mirror does
    ([engine-mirror.md](engine-mirror.md#change-notifications)).
-9. Prints one JSON line: `{"msg":"engine-import","files":…,"lines":…,"changed":…,"prs":…}`, where
-   `prs` counts the PRs whose fields came from GitHub.
+9. Prints one JSON line:
+   `{"msg":"engine-import","files":…,"lines":…,"changed":…,"prs":…,"mainCi":…}`, where `prs`
+   counts the PRs whose fields came from GitHub and `mainCi` the merges whose CI state did.
 
 A failed pass exits with 1. The chunks it wrote stay, and the next pass goes on from them. A pass
 right after another one changes nothing.
@@ -46,7 +47,7 @@ right after another one changes nothing.
 | `engine_tool_calls`       | `tool_use` block       | Kept; a `tool_result` sets its end, error, output (cut to 16 KiB) and `duration_ms`                      |
 | `engine_session_prs`      | `pr-link` line         | Kept as it is                                                                                            |
 | `engine_transcript_files` | transcript file        | Offset and modification time take the new value                                                          |
-| `engine_pr_stats`         | linked PR              | `checked_at` takes the new time; state, merge time and size take GitHub's, or keep theirs when it failed |
+| `engine_pr_stats`         | linked PR              | `checked_at` takes the new time; the fields read from GitHub take its values, or keep theirs when it failed |
 
 A line copied into two transcripts, as a resumed session's, belongs to the file read first.
 
@@ -77,9 +78,10 @@ again on every pass until it ends.
 
 ## PR stats
 
-After the transcripts, the pass reads the state, merge time and size of linked PRs with
-`gh pr view <number> --repo <repo> --json state,mergedAt,additions,deletions`, as the old engine
-did (`libs/server/engine-import/pr-stats.ts`):
+After the transcripts, the pass reads the state, merge time, size, title and merge commit of
+linked PRs with
+`gh pr view <number> --repo <repo> --json state,mergedAt,additions,deletions,title,mergeCommit`,
+as the old engine did (`libs/server/engine-import/pr-stats.ts`):
 
 - It reads up to 50 PRs of `engine_session_prs` that are not MERGED or CLOSED in
   `engine_pr_stats`. Those two states are final, so a merged PR is never asked about again.
@@ -88,12 +90,13 @@ did (`libs/server/engine-import/pr-stats.ts`):
 - A link without a repository or number is never read. A repository that does not look like
   `owner/name`, which keeps a value such as `--web` from reaching `gh` as a flag, and a number below
   1 are recorded as checked without calling `gh`.
-- A `gh` failure, a call that takes over 30 seconds, output that is not the JSON above, or a value
-  the column refuses (a merge time that is no ISO 8601 UTC time, a size above 2,147,483,647) only
-  moves the PR's `checked_at`, and it keeps the values it had. An empty `mergedAt` is stored as no
-  merge time.
-- A row counts as changed, and so wakes the dashboard, only when its state, merge time or size
-  changed. A PR read again with the same answer only moves `checked_at`.
+- A `gh` failure, a call that takes over 30 seconds, output that is not the JSON above (a missing
+  `title` or `mergeCommit` included), or a value the column refuses (a merge time that is no ISO
+  8601 UTC time, a size above 2,147,483,647) only moves the PR's `checked_at`, and it keeps the
+  values it had. An empty `mergedAt` is stored as no merge time; a `mergeCommit` of `null` keeps
+  the stored one.
+- A row counts as changed, and so wakes the dashboard, only when its state, merge time, size, title
+  or merge commit changed. A PR read again with the same answer only moves `checked_at`.
 
 The step never fails the pass. When it stops early, as on a database error, the PRs it stored
 stay; the pass prints `{"msg":"engine-import PR stats skipped","error":…}` on standard error and
@@ -102,9 +105,38 @@ the pass; the PRs stored before stay, and the next pass reads the rest.
 
 The task may run `gh` and no other program (`--allow-run=gh`). The unit's `PATH` holds
 `/usr/bin/gh`, which signs in as the user who runs the timer, as for the old engine's
-`agent-import.service`. Until the old engine stops, both read up to 50 PRs every 10 minutes: at
-most 600 calls an hour, under GitHub's 5,000 points an hour for a signed-in user. `gh` prints what
-GitHub returns: a `state` of any length is stored as text, costing its size in memory and the row.
+`agent-import.service`. Until the old engine stops, both read up to 50 PRs and 50 commit statuses
+every 10 minutes: at most 600 `gh pr view` calls an hour against GitHub's GraphQL limit and 600
+`gh api` calls against its REST limit, each 5,000 an hour for a signed-in user. `gh` prints what
+GitHub returns: a `state` or `title` of any length is stored as text, costing its size in memory
+and the row.
+
+## Main CI
+
+Then the pass reads whether each recent merge broke the default branch: the combined status of
+its merge commit, where the push pipeline reports, with `gh api repos/<repo>/commits/<sha>/status`,
+as the old engine's `refreshMainCi` did (`libs/server/engine-import/main-ci.ts`). It fills
+`engine_pr_stats.main_ci`, which `v_red_main` and `v_goal`'s `red_main` count.
+
+- It reads up to 50 MERGED rows with a merge commit, merged in the 3 days before the pass, whose
+  `main_ci` is empty or `pending`: earliest merge first, then by URL compared byte for byte.
+- `success`, `failure`, `error` and `pending` are stored as GitHub gives them. A `failure` or
+  `error` whose every failed or errored status says `Pipeline was canceled` (any case, spaces
+  trimmed) is stored as `canceled`, so a pipeline a newer push superseded does not count as red.
+- A commit with no status at all stays `pending` for 2 hours after the merge, then is stored as
+  `none`, a repository without CI.
+- Every state but `pending` is final and never read again; nor is a merge older than 3 days.
+- A `gh` failure, a call over 30 seconds, output that is not that JSON, a state GitHub may add
+  later, a repository that does not look like `owner/name`, or a merge commit that is not 40
+  lowercase hex characters leaves the row as it was. Such a row is read again on each pass until it
+  is 3 days old.
+- A row counts as changed only when its `main_ci` changed.
+
+Like the PR stats, the step never fails the pass and runs even when the PR stats stopped early.
+When it stops early itself, the pass prints `{"msg":"engine-import main CI skipped","error":…}` on
+standard error and exits with 0. The old engine also ran `recheckRedMainCi` once, to turn red rows
+stored before its `canceled` rule into `canceled`; this import never stored such rows, so it has no
+such step.
 
 ## Run it once
 
@@ -129,7 +161,7 @@ Two integration tests compare with what the old engine stored, from fixtures in
 | Test (`tests/integration/`)           | What it compares                                                                                                                    |
 | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | `engine-import.integration.test.ts`   | Two passes over synthetic transcripts (`fixture.ts`) against the old engine's six tables (`old-rows.ts`)                            |
-| `engine-pr-stats.integration.test.ts` | Four passes over linked PRs and `gh` answers (`pr-fixture.ts`) against the old refresh's rows, calls and counts (`old-pr-stats.ts`) |
+| `engine-pr-stats.integration.test.ts` | Eight passes of the PR stats and main CI refreshes over linked PRs and `gh` answers (`pr-fixture.ts`) against the old refreshes' rows, calls and counts (`old-pr-stats.ts`) |
 
 To compare against the old engine on real transcripts, import the same copy on both sides with the
 same `import_since`, then:
@@ -141,10 +173,7 @@ DB_HOST=127.0.0.1 DB_PORT=5442 ENGINE_SQLITE_PATH=<the old engine's file> \
 
 It prints one line per table with the rows only one side has, and exits with 1 when any differ.
 `engine_pr_stats` differs even then: each engine stores the time it read a PR in `checked_at`, so
-only the state, merge time and size of its final rows can match. Its `title`, `merge_commit` and
-`main_ci` stay empty here, because this import does not read them yet
-([spy4x/ringmaster#367](https://github.com/spy4x/ringmaster/issues/367)); the import never clears
-them either.
+only the other fields of its final rows can match.
 
 ## Next
 

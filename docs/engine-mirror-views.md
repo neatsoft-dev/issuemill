@@ -49,8 +49,7 @@ v_stalls  v_ci_waits  v_waste  v_output  v_goal
 Migration `2026_12_16_0019_engine_red_main.sql` adds `v_red_main` (merges whose commit failed CI
 on the default branch) and takes the old engine's later `v_goal`, which counts reverts from merged
 PR titles and adds `red_main`. Both read `engine_pr_stats.title` and `main_ci`, which the import
-does not fill yet ([spy4x/ringmaster#367](https://github.com/spy4x/ringmaster/issues/367)), so on
-this instance they count nothing until it does.
+fills from GitHub ([engine-import.md](engine-import.md#main-ci)).
 
 Three functions give SQLite's results:
 

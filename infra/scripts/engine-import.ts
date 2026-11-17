@@ -94,6 +94,10 @@ export async function main(env: EnvReader = processEnv): Promise<number> {
       const line = { msg: `engine-import PR stats skipped`, error: result.prStatsError }
       writeStderr(`${JSON.stringify(line)}\n`)
     }
+    if (result.mainCiError) {
+      const line = { msg: `engine-import main CI skipped`, error: result.mainCiError }
+      writeStderr(`${JSON.stringify(line)}\n`)
+    }
     if (!result.success) {
       writeStderr(`${JSON.stringify({ msg: `engine-import failed`, error: result.error })}\n`)
       return 1

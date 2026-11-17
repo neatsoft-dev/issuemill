@@ -8,18 +8,22 @@ import { compareTables } from "@server/engine-mirror/compare.ts"
 import { createOldEngine, insertRow } from "@server/engine-mirror/testing/old-engine.ts"
 import { PR_STATS_TABLE } from "@server/engine-mirror/tables.ts"
 import { importTranscripts } from "@server/engine-import/import.ts"
+import { MAIN_CI_WINDOW_MS, NO_CI_AFTER_MS, refreshMainCi } from "@server/engine-import/main-ci.ts"
 import { type Gh, refreshPrStats } from "@server/engine-import/pr-stats.ts"
 import { memoryFiles } from "@server/engine-import/testing/memory-files.ts"
 import { ROOT, SINCE } from "@server/engine-import/testing/fixture.ts"
 import {
   fixtureGh,
   type GhAnswer,
+  MAIN_CI_LIMIT,
   PR_LIMIT,
   PR_LINKS,
   PR_PASSES,
+  THROW,
 } from "@server/engine-import/testing/pr-fixture.ts"
 import {
   OLD_GH_CALLS,
+  OLD_MAIN_CI,
   OLD_PR_STATS,
   OLD_STORED,
 } from "@server/engine-import/testing/old-pr-stats.ts"
@@ -38,7 +42,14 @@ const ENGINE_MIGRATIONS = [
 ]
 
 const SESSION = `01a1d300-0000-7000-8000-000000000001`
-const OPEN = { state: `OPEN`, mergedAt: null, additions: 0, deletions: 0 }
+const OPEN = {
+  state: `OPEN`,
+  mergedAt: null,
+  additions: 0,
+  deletions: 0,
+  title: `T`,
+  mergeCommit: null,
+}
 
 async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
   const settings = buildPostgresOptions(requireDbConnection())
@@ -97,14 +108,68 @@ async function prRows(sql: postgres.Sql) {
 const gh = (answers: Record<string, GhAnswer>, calls: string[] = []) =>
   fixtureGh(answers, calls) as Gh
 
+/** The main CI refresh's time: an hour after `at(0)`. */
+const NOW = at(60)
+
+/** A full commit sha made of one character. */
+const sha = (digit: string) => digit.repeat(40)
+const SHA = sha(`a`)
+
+/** A combined commit status with one status per `[state, description]`. */
+const status = (state: string, ...statuses: [string, string | null][]) => ({
+  state,
+  total_count: statuses.length,
+  statuses: statuses.map(([state, description]) => ({ state, description })),
+})
+
+/** A MERGED row of `o/r#<number>` whose merge commit is `sha(<number>)`, unless `extra` says else. */
+async function mergedRow(
+  sql: postgres.Sql,
+  number: number,
+  mergedAt: Date,
+  extra: { repo?: string; state?: string; merge_commit?: string | null; main_ci?: string } = {},
+) {
+  const repo = extra.repo ?? `o/r`
+  const commit = extra.merge_commit === undefined ? sha(String(number)) : extra.merge_commit
+  await sql`INSERT INTO engine_pr_stats (url, repo, number, state, merged_at, checked_at,
+      merge_commit, main_ci)
+    VALUES (${`https://github.com/${repo}/pull/${number}`}, ${repo}, ${number},
+      ${extra.state ?? `MERGED`}, ${mergedAt.toISOString()}, ${at(0).toISOString()}, ${commit},
+      ${extra.main_ci ?? null})`
+}
+
+/** One main CI refresh at {@link NOW}; it must succeed. */
+async function ciRefresh(
+  sql: postgres.Sql,
+  fake: Gh,
+  extra: { limit?: number; ghTimeoutMs?: number } = {},
+) {
+  const result = await refreshMainCi({ sql, gh: fake, now: NOW, ...extra })
+  if (!result.success) throw new Error(`the main CI refresh failed: ${result.error}`)
+  return result.output
+}
+
+/** Every row's `main_ci`, by PR number. */
+async function ciStates(sql: postgres.Sql) {
+  const rows = await sql<{ main_ci: string | null }[]>`
+    SELECT main_ci FROM engine_pr_stats ORDER BY number`
+  return rows.map((row) => row.main_ci)
+}
+
 Deno.test("PR stats are read until a PR is merged or closed, then never again", async () => {
   await withSchema(async (sql) => {
     for (const n of [1, 2, 3]) await linkPr(sql, `o/r`, n, n)
     await linkPr(sql, `o/r`, 1, 9, `${SESSION}:imp`)
     const calls: string[] = []
     const fake = gh({
-      "o/r#1": { state: `MERGED`, mergedAt: `2026-01-01T12:30:00Z`, additions: 10, deletions: 5 },
-      "o/r#2": { state: `CLOSED`, mergedAt: null, additions: 1, deletions: 1 },
+      "o/r#1": {
+        ...OPEN,
+        state: `MERGED`,
+        mergedAt: `2026-01-01T12:30:00Z`,
+        additions: 10,
+        deletions: 5,
+      },
+      "o/r#2": { ...OPEN, state: `CLOSED`, additions: 1, deletions: 1 },
       "o/r#3": OPEN,
     }, calls)
     expect(await refresh(sql, fake, 10)).toEqual({ stored: 3, changed: 3 })
@@ -132,8 +197,14 @@ Deno.test("running the refresh twice over final PRs calls gh for none and writes
     await linkPr(sql, `o/r`, 2, 2)
     const calls: string[] = []
     const fake = gh({
-      "o/r#1": { state: `MERGED`, mergedAt: `2026-01-01T12:30:00Z`, additions: 1, deletions: 1 },
-      "o/r#2": { state: `CLOSED`, mergedAt: null, additions: 1, deletions: 1 },
+      "o/r#1": {
+        ...OPEN,
+        state: `MERGED`,
+        mergedAt: `2026-01-01T12:30:00Z`,
+        additions: 1,
+        deletions: 1,
+      },
+      "o/r#2": { ...OPEN, state: `CLOSED`, additions: 1, deletions: 1 },
     }, calls)
     await refresh(sql, fake, 10)
     const before = await prRows(sql)
@@ -229,16 +300,56 @@ Deno.test("an empty mergedAt is stored as no merge time", async () => {
   })
 })
 
-Deno.test("a refresh keeps the title, merge commit and main CI state it does not read", async () => {
+Deno.test("a new title alone counts as a change", async () => {
+  await withSchema(async (sql) => {
+    await linkPr(sql, `o/r`, 1, 1)
+    const answers: Record<string, GhAnswer> = { "o/r#1": OPEN }
+    expect(await refresh(sql, gh(answers), 10)).toEqual({ stored: 1, changed: 1 })
+    expect(await refresh(sql, gh(answers), 20)).toEqual({ stored: 1, changed: 0 })
+    answers[`o/r#1`] = { ...OPEN, title: `Revert "x"` }
+    expect(await refresh(sql, gh(answers), 30)).toEqual({ stored: 1, changed: 1 })
+    answers[`o/r#1`] = {
+      ...OPEN,
+      title: `Revert "x"`,
+      state: `MERGED`,
+      mergedAt: `2026-11-02T08:30:00Z`,
+      mergeCommit: { oid: SHA },
+    }
+    expect(await refresh(sql, gh(answers), 40)).toEqual({ stored: 1, changed: 1 })
+    const [row] = await sql`SELECT title, merge_commit FROM engine_pr_stats`
+    expect(row).toEqual({ title: `Revert "x"`, merge_commit: SHA })
+  })
+})
+
+Deno.test("an answer without a title is bad output and stores no field", async () => {
+  await withSchema(async (sql) => {
+    await linkPr(sql, `o/r`, 1, 1)
+    await linkPr(sql, `o/r`, 2, 2)
+    const { title: _, ...untitled } = OPEN
+    const { mergeCommit: __, ...uncommitted } = OPEN
+    const answers = { "o/r#1": untitled, "o/r#2": uncommitted }
+    expect(await refresh(sql, gh(answers), 10)).toEqual({ stored: 0, changed: 0 })
+    const [rows] = await sql`SELECT count(*)::int AS n FROM engine_pr_stats WHERE state IS NULL`
+    expect(rows.n).toBe(2)
+  })
+})
+
+Deno.test("a merge commit GitHub gives as null keeps the stored one", async () => {
   await withSchema(async (sql) => {
     await linkPr(sql, `o/r`, 1, 1)
     await sql`INSERT INTO engine_pr_stats (url, repo, number, state, checked_at, title,
         merge_commit, main_ci)
       VALUES ('https://github.com/o/r/pull/1', 'o/r', 1, 'OPEN', ${at(0).toISOString()},
         'Revert "x"', 'abc123', 'failure')`
-    await refresh(sql, gh({ "o/r#1": OPEN }), 10)
-    const [row] = await sql`SELECT title, merge_commit, main_ci FROM engine_pr_stats`
-    expect(row).toEqual({ title: `Revert "x"`, merge_commit: `abc123`, main_ci: `failure` })
+    const read = () => sql`SELECT title, merge_commit, main_ci FROM engine_pr_stats`
+    // gh fails: everything stays.
+    await refresh(sql, gh({}), 10)
+    expect(await read()).toEqual([
+      { title: `Revert "x"`, merge_commit: `abc123`, main_ci: `failure` },
+    ])
+    // GitHub's title wins; its null merge commit keeps the stored one.
+    await refresh(sql, gh({ "o/r#1": OPEN }), 20)
+    expect(await read()).toEqual([{ title: `T`, merge_commit: `abc123`, main_ci: `failure` }])
   })
 })
 
@@ -289,7 +400,7 @@ Deno.test("a gh call that hangs is aborted by its timeout and the PR waits for a
   })
 })
 
-Deno.test("an import pass given gh reads the PRs, and one whose gh or PR stats step fails still succeeds", async () => {
+Deno.test("an import pass whose PR stats step fails still reads main CI and succeeds", async () => {
   await withSchema(async (sql) => {
     await linkPr(sql, `o/r`, 1, 1)
     const files = memoryFiles()
@@ -299,48 +410,61 @@ Deno.test("an import pass given gh reads the PRs, and one whose gh or PR stats s
     const throwing: Gh = () => Promise.reject(new Error(`gh: not found`))
     expect(await pass(throwing)).toEqual({
       success: true,
-      output: { files: 0, lines: 0, changed: 0, prs: 0 },
+      output: { files: 0, lines: 0, changed: 0, prs: 0, mainCi: 0 },
     })
+
+    // The main CI step cannot read its column: the PR stats still run, and the pass succeeds.
+    await sql`ALTER TABLE engine_pr_stats RENAME COLUMN main_ci TO main_ci_gone`
     expect(await pass(gh({ "o/r#1": OPEN }))).toEqual({
       success: true,
-      output: { files: 0, lines: 0, changed: 1, prs: 1 },
+      output: { files: 0, lines: 0, changed: 1, prs: 1, mainCi: 0 },
+      mainCiError: expect.stringContaining(`main_ci`),
+    })
+    await sql`ALTER TABLE engine_pr_stats RENAME COLUMN main_ci_gone TO main_ci`
+
+    // The PR stats step cannot read the links: main CI still runs, and its change counts.
+    await mergedRow(sql, 7, new Date(Date.parse(SINCE) - 3600_000))
+    await sql`ALTER TABLE engine_session_prs RENAME TO engine_session_prs_gone`
+    const broken = await pass(gh({ [`o/r@${sha(`7`)}`]: status(`success`, [`success`, null]) }))
+    expect(broken).toEqual({
+      success: true,
+      output: { files: 0, lines: 0, changed: 1, prs: 0, mainCi: 1 },
+      prStatsError: expect.stringContaining(`engine_session_prs`),
     })
 
-    // A step that cannot read its table: the pass reports it and succeeds.
-    await sql`ALTER TABLE engine_pr_stats RENAME TO engine_pr_stats_gone`
-    const broken = await pass(gh({ "o/r#1": OPEN }))
-    expect(broken.success).toBe(true)
-    expect(broken.output).toEqual({ files: 0, lines: 0, changed: 0, prs: 0 })
-    expect(broken.prStatsError).toContain(`engine_pr_stats`)
-
-    // Without gh the step does not run.
-    await sql`ALTER TABLE engine_pr_stats_gone RENAME TO engine_pr_stats`
+    // Without gh neither step runs.
+    await sql`ALTER TABLE engine_session_prs_gone RENAME TO engine_session_prs`
     expect(
       await importTranscripts({ files, sql, projectsDir: ROOT, now: () => new Date(SINCE) }),
     ).toEqual({ success: true, output: { files: 0, lines: 0, changed: 0 } })
   })
 })
 
-Deno.test("for the same linked PRs and gh answers, the PR stats equal the old engine's", async () => {
+Deno.test("for the same linked PRs and gh answers, the PR stats and main CI equal the old engine's", async () => {
   await withSchema(async (sql) => {
-    for (const pr of PR_LINKS) {
-      await sql`INSERT INTO engine_session_prs (session_id, url, repo, number, at)
-        VALUES (${pr.session_id}, ${pr.url}, ${pr.repo}, ${pr.number}, ${pr.at})`
+    const insertLinks = async (links: typeof PR_LINKS) => {
+      for (const pr of links) {
+        await sql`INSERT INTO engine_session_prs (session_id, url, repo, number, at)
+          VALUES (${pr.session_id}, ${pr.url}, ${pr.repo}, ${pr.number}, ${pr.at})`
+      }
     }
+    await insertLinks(PR_LINKS)
     const calls: string[] = []
     const stored: number[] = []
+    const mainCi: number[] = []
     for (const pass of PR_PASSES) {
+      await insertLinks(pass.links ?? [])
       const fake = gh(pass.answers, calls)
-      const result = await refreshPrStats({
-        sql,
-        gh: fake,
-        now: new Date(pass.now),
-        limit: PR_LIMIT,
-      })
-      stored.push(result.output.stored)
+      const now = new Date(pass.now)
+      const prs = await refreshPrStats({ sql, gh: fake, now, limit: PR_LIMIT })
+      const ci = await refreshMainCi({ sql, gh: fake, now, limit: MAIN_CI_LIMIT })
+      expect([prs.success, ci.success]).toEqual([true, true])
+      stored.push(prs.output.stored)
+      mainCi.push(ci.output.stored)
     }
     expect(calls).toEqual(OLD_GH_CALLS)
     expect(stored).toEqual(OLD_STORED)
+    expect(mainCi).toEqual(OLD_MAIN_CI)
 
     const old = createOldEngine()
     for (const row of OLD_PR_STATS) {
@@ -354,7 +478,145 @@ Deno.test("for the same linked PRs and gh answers, the PR stats equal the old en
       onlyOld: [],
       onlyNew: [],
     })
-    expect(line.postgres).toBe(8)
+    expect(line.postgres).toBe(17)
     expect(result.success).toBe(true)
+  })
+})
+
+Deno.test("main CI reads merges of the last 3 days, its first millisecond included, and none older", async () => {
+  await withSchema(async (sql) => {
+    // Inside the window, its very start included; one millisecond older is outside.
+    await mergedRow(sql, 1, new Date(NOW.getTime() - MAIN_CI_WINDOW_MS))
+    await mergedRow(sql, 2, new Date(NOW.getTime() - MAIN_CI_WINDOW_MS - 1))
+    // Final states, and a merge without a commit or not merged: never read.
+    await mergedRow(sql, 3, at(0), { main_ci: `success` })
+    await mergedRow(sql, 4, at(0), { main_ci: `none` })
+    await mergedRow(sql, 5, at(0), { merge_commit: null })
+    await mergedRow(sql, 6, at(0), { state: `CLOSED` })
+    // Pending is read again.
+    await mergedRow(sql, 7, at(0), { main_ci: `pending` })
+    const calls: string[] = []
+    const fake = gh({
+      [`o/r@${sha(`1`)}`]: status(`failure`, [`failure`, `Pipeline failed`]),
+      [`o/r@${sha(`7`)}`]: status(`success`, [`success`, null]),
+    }, calls)
+    expect(await ciRefresh(sql, fake)).toEqual({ stored: 2, changed: 2 })
+    expect(calls).toEqual([`o/r@${sha(`1`)}`, `o/r@${sha(`7`)}`])
+    expect(await ciStates(sql)).toEqual([`failure`, null, `success`, `none`, null, null, `success`])
+    // Both are final now: a second run reads nothing and changes nothing.
+    const before = await sql`SELECT xmin::text, url FROM engine_pr_stats ORDER BY url`
+    expect(await ciRefresh(sql, fake)).toEqual({ stored: 0, changed: 0 })
+    expect(calls).toHaveLength(2)
+    expect(await sql`SELECT xmin::text, url FROM engine_pr_stats ORDER BY url`).toEqual(before)
+  })
+})
+
+Deno.test("a canceled pipeline counts as canceled, not red", async () => {
+  await withSchema(async (sql) => {
+    await mergedRow(sql, 1, at(0))
+    await mergedRow(sql, 2, at(0))
+    const fake = gh({
+      [`o/r@${sha(`1`)}`]: status(
+        `failure`,
+        [`failure`, ` Pipeline was CANCELED `],
+        [`success`, `Pipeline was successful`],
+      ),
+      [`o/r@${sha(`2`)}`]: status(
+        `error`,
+        [`error`, `Pipeline was canceled`],
+        [`failure`, `Pipeline failed`],
+      ),
+    })
+    expect(await ciRefresh(sql, fake)).toEqual({ stored: 2, changed: 2 })
+    expect(await ciStates(sql)).toEqual([`canceled`, `error`])
+  })
+})
+
+Deno.test("a merge with no status counts as having no CI 2 hours after the merge", async () => {
+  await withSchema(async (sql) => {
+    await mergedRow(sql, 1, new Date(NOW.getTime() - NO_CI_AFTER_MS + 1))
+    await mergedRow(sql, 2, new Date(NOW.getTime() - NO_CI_AFTER_MS))
+    const fake = gh({
+      [`o/r@${sha(`1`)}`]: status(`pending`),
+      [`o/r@${sha(`2`)}`]: status(`pending`),
+    })
+    expect(await ciRefresh(sql, fake)).toEqual({ stored: 2, changed: 2 })
+    expect(await ciStates(sql)).toEqual([`pending`, `none`])
+    // Pending again: stored, but no change.
+    expect(await ciRefresh(sql, fake)).toEqual({ stored: 1, changed: 0 })
+  })
+})
+
+Deno.test("a merge commit that is no full lowercase sha never reaches gh", async () => {
+  await withSchema(async (sql) => {
+    for (const n of [1, 2, 3, 4, 5]) await mergedRow(sql, n, at(n))
+    await mergedRow(sql, 6, at(6), { repo: `--web/x` })
+    await mergedRow(sql, 7, at(7), { merge_commit: `--paginate` })
+    await mergedRow(sql, 8, at(8), { merge_commit: sha(`A`) })
+    await mergedRow(sql, 9, at(9), { merge_commit: `${sha(`9`)}/../x` })
+    const calls: string[] = []
+    const fake = gh({
+      // o/r@1… is not listed: gh fails.
+      [`o/r@${sha(`2`)}`]: THROW,
+      [`o/r@${sha(`3`)}`]: `{`,
+      [`o/r@${sha(`4`)}`]: { state: `success` },
+      [`o/r@${sha(`5`)}`]: status(`skipped`, [`skipped`, null]),
+    }, calls)
+    expect(await ciRefresh(sql, fake)).toEqual({ stored: 0, changed: 0 })
+    expect(calls).toEqual([1, 2, 3, 4, 5].map((n) => `o/r@${sha(String(n))}`))
+    expect(await ciStates(sql)).toEqual(Array(9).fill(null))
+  })
+})
+
+Deno.test("main CI breaks a tie of merge times by URL in byte order", async () => {
+  await withSchema(async (sql) => {
+    // The same merge time: `O` (0x4F) before `o` (0x6F) by bytes. The column takes ICU's collation,
+    // which puts `o` first, so only `COLLATE "C"` gives the bytes' order; the views go first.
+    await sql`DO $$ DECLARE v record; BEGIN
+      FOR v IN SELECT viewname FROM pg_views WHERE schemaname = current_schema() LOOP
+        EXECUTE format('DROP VIEW IF EXISTS %I CASCADE', v.viewname);
+      END LOOP; END $$`
+    await sql`ALTER TABLE engine_pr_stats ALTER COLUMN url TYPE TEXT COLLATE "und-x-icu"`
+    await mergedRow(sql, 1, at(5))
+    await mergedRow(sql, 2, at(1), { repo: `o/r` })
+    await mergedRow(sql, 3, at(1), { repo: `O/r` })
+    await mergedRow(sql, 4, at(3))
+    const calls: string[] = []
+    const fake = gh({}, calls)
+    await ciRefresh(sql, fake, { limit: 3 })
+    expect(calls).toEqual([`O/r@${sha(`3`)}`, `o/r@${sha(`2`)}`, `o/r@${sha(`4`)}`])
+  })
+})
+
+Deno.test("a status call that hangs is aborted by its timeout and the merge stays unread", async () => {
+  await withSchema(async (sql) => {
+    await mergedRow(sql, 1, at(0))
+    const signals: AbortSignal[] = []
+    const hanging: Gh = (_args, signal) => {
+      signals.push(signal)
+      return new Promise((resolve) => {
+        const late = setTimeout(
+          () => resolve({ success: true, stdout: JSON.stringify(status(`success`, [`x`, null])) }),
+          2000,
+        )
+        signal.addEventListener(`abort`, () => {
+          clearTimeout(late)
+          resolve({ success: false, stdout: `` })
+        })
+      })
+    }
+    expect(await ciRefresh(sql, hanging, { ghTimeoutMs: 50 })).toEqual({ stored: 0, changed: 0 })
+    expect(signals.map((signal) => signal.aborted)).toEqual([true])
+    expect(await ciStates(sql)).toEqual([null])
+  })
+})
+
+Deno.test("a main CI refresh that cannot read its table reports the error", async () => {
+  await withSchema(async (sql) => {
+    await sql`ALTER TABLE engine_pr_stats RENAME TO engine_pr_stats_gone`
+    const result = await refreshMainCi({ sql, gh: gh({}), now: NOW })
+    expect(result.success).toBe(false)
+    expect(result.error).toContain(`engine_pr_stats`)
+    expect(result.output).toEqual({ stored: 0, changed: 0 })
   })
 })

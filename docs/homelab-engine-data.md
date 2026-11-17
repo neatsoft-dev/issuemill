@@ -60,7 +60,8 @@ journalctl --user -u ringmaster-next-engine-mirror.service -n 20 --no-pager | gr
 
 A systemd user timer reads what Claude Code's transcripts in `~/.claude/projects` gained into this
 instance's Postgres every 10 minutes ([engine-import.md](engine-import.md)). It only reads the
-transcripts, then reads the linked PRs' state with `gh`, signed in as the user who runs the timer.
+transcripts, then reads the linked PRs' state and the CI of their merge commits with `gh`, signed
+in as the user who runs the timer.
 
 Install or refresh it:
 

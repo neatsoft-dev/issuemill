@@ -11,6 +11,7 @@ import type { TranscriptFiles } from "./files.ts"
 import { listTranscripts } from "./list.ts"
 import { readMeta } from "./meta.ts"
 import { parseLines } from "./parse.ts"
+import { refreshMainCi } from "./main-ci.ts"
 import { type Gh, refreshPrStats } from "./pr-stats.ts"
 import { linkSubagents, writeChunk } from "./write.ts"
 
@@ -24,6 +25,8 @@ export interface ImportStats {
   changed: number
   /** PRs whose fields came from GitHub; only when the pass was given `gh`. */
   prs?: number
+  /** Merges whose main CI state came from GitHub; only when the pass was given `gh`. */
+  mainCi?: number
 }
 
 /** The outcome of one pass. On failure the chunks written before the error stay. */
@@ -33,6 +36,8 @@ export interface ImportResult {
   error?: string
   /** Why the PR stats step stopped early. It never fails the pass. */
   prStatsError?: string
+  /** Why the main CI step stopped early. It never fails the pass. */
+  mainCiError?: string
 }
 
 /** What a pass needs. */
@@ -44,7 +49,10 @@ export interface ImportOptions {
   now: () => Date
   /** Bytes per chunk; tests make it small. */
   chunkBytes?: number
-  /** Runs `gh`. When given, the pass ends by reading linked PRs from GitHub (`pr-stats.ts`). */
+  /**
+   * Runs `gh`. When given, the pass ends by reading linked PRs (`pr-stats.ts`), then the CI state
+   * of recent merges (`main-ci.ts`), from GitHub.
+   */
   gh?: Gh
   /** Milliseconds one `gh` call may take; tests make it small. */
   ghTimeoutMs?: number
@@ -85,9 +93,10 @@ async function fileStates(sql: postgres.Sql) {
  * - the mtime is stored only once the file is read to its end, else 0, so a pass stopped between
  *   two chunks leaves the rest for the next one.
  *
- * Then links each subagent to its parent and, given `gh`, refreshes the PR stats inside the same
- * lock, so two passes never read the same PRs at once. A PR stats failure is returned in
- * `prStatsError` and never fails the pass. A pass that changed rows announces it on
+ * Then links each subagent to its parent and, given `gh`, refreshes the PR stats and then the main
+ * CI states inside the same lock, so two passes never read the same PRs at once. A failure of
+ * either step is returned in `prStatsError` or `mainCiError`, never skips the other step and
+ * never fails the pass. A pass that changed rows announces it on
  * `engine_change`, even when it fails after some chunks. A session-level advisory lock, on a
  * connection of its own, makes two passes run one after the other: the database must be
  * Postgres itself, not a pooler in transaction mode.
@@ -140,9 +149,18 @@ export async function importTranscripts(options: ImportOptions): Promise<ImportR
     })
     stats.prs = prs.output.stored
     stats.changed += prs.output.changed
-    return prs.success
-      ? { success: true, output: stats }
-      : { success: true, output: stats, prStatsError: prs.error }
+    const ci = await refreshMainCi({
+      sql,
+      gh: options.gh,
+      now: options.now(),
+      ghTimeoutMs: options.ghTimeoutMs,
+    })
+    stats.mainCi = ci.output.stored
+    stats.changed += ci.output.changed
+    const result: ImportResult = { success: true, output: stats }
+    if (!prs.success) result.prStatsError = prs.error
+    if (!ci.success) result.mainCiError = ci.error
+    return result
   } catch (error) {
     return {
       success: false,

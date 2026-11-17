@@ -1,7 +1,8 @@
 /**
- * The PR stats refresh: reads the state and size of the PRs the transcripts link from GitHub, with
- * `gh`, into `engine_pr_stats`, as the old engine's `refreshPrStats` did (docs/engine-import.md,
- * "PR stats"). The transcript import runs it at the end of each pass.
+ * The PR stats refresh: reads the state, size, title and merge commit of the PRs the transcripts
+ * link from GitHub, with `gh`, into `engine_pr_stats`, as the old engine's `refreshPrStats` did
+ * (docs/engine-import.md, "PR stats"). The transcript import runs it at the end of each pass, then
+ * the main CI refresh (`main-ci.ts`).
  *
  * @module
  */
@@ -19,16 +20,18 @@ export type Gh = (
 /** How long one `gh pr view` may take before it counts as an error, so no hang holds the import. */
 export const GH_TIMEOUT_MS = 30_000
 
-/** The fields `gh pr view --json state,mergedAt,additions,deletions` prints. */
+/** The fields `gh pr view --json state,mergedAt,additions,deletions,title,mergeCommit` prints. */
 const PrView = type({
   state: `string`,
   mergedAt: `string | null`,
   additions: `number.integer >= 0`,
   deletions: `number.integer >= 0`,
+  title: `string`,
+  mergeCommit: type({ oid: `string` }).or(`null`),
 })
 
 /** A repository as `gh --repo` takes it, so no value from a transcript can pass as a flag. */
-const REPO = /^\w[\w.-]*\/\w[\w.-]*$/
+export const REPO = /^\w[\w.-]*\/\w[\w.-]*$/
 
 const PR_STATS = tableSpec(`pr_stats`)
 
@@ -50,15 +53,15 @@ export interface PrStatsResult {
   output: {
     /** PRs whose fields came from GitHub. */
     stored: number
-    /** Rows whose state, merge time or size changed; `checked_at` alone does not count. */
+    /** Rows whose state, merge time, size, title or merge commit changed, not `checked_at` alone. */
     changed: number
   }
   error?: string
 }
 
 /**
- * Reads state, merge time and size from GitHub for up to `limit` PRs of `engine_session_prs` that
- * are not yet final in `engine_pr_stats`: never-read ones first, then the least recently read, then
+ * Reads state, merge time, size, title and merge commit from GitHub for up to `limit` PRs of
+ * `engine_session_prs` that are not yet final in `engine_pr_stats`: never-read ones first, then the least recently read, then
  * the earliest linked, then by URL. MERGED and CLOSED rows are final and never read again. A `gh`
  * error, bad output, a value the column refuses, or an odd repository or number only moves the
  * PR's `checked_at`, so it waits behind the others until a later pass.
@@ -88,17 +91,22 @@ export async function refreshPrStats(options: PrStatsOptions): Promise<PrStatsRe
         : undefined
       const [row] = await sql<{ changed: boolean }[]>`
         INSERT INTO engine_pr_stats AS o
-          (url, repo, number, state, merged_at, additions, deletions, checked_at)
+          (url, repo, number, state, merged_at, additions, deletions, checked_at, title,
+            merge_commit)
         VALUES (${pr.url}, ${pr.repo}, ${pr.number}, ${view?.state ?? null},
           ${view?.merged_at ?? null}, ${view?.additions ?? null}, ${view?.deletions ?? null},
-          ${checkedAt})
+          ${checkedAt}, ${view?.title ?? null}, ${view?.merge_commit ?? null})
         ON CONFLICT (url) DO UPDATE SET checked_at = excluded.checked_at,
           state = COALESCE(excluded.state, o.state),
           merged_at = COALESCE(excluded.merged_at, o.merged_at),
           additions = COALESCE(excluded.additions, o.additions),
-          deletions = COALESCE(excluded.deletions, o.deletions)
-        RETURNING (old.state, old.merged_at, old.additions, old.deletions)
-          IS DISTINCT FROM (new.state, new.merged_at, new.additions, new.deletions) AS changed`
+          deletions = COALESCE(excluded.deletions, o.deletions),
+          title = COALESCE(excluded.title, o.title),
+          merge_commit = COALESCE(excluded.merge_commit, o.merge_commit)
+        RETURNING (old.state, old.merged_at, old.additions, old.deletions, old.title,
+            old.merge_commit)
+          IS DISTINCT FROM (new.state, new.merged_at, new.additions, new.deletions, new.title,
+            new.merge_commit) AS changed`
       if (view) output.stored++
       if (row.changed) output.changed++
     }
@@ -130,7 +138,7 @@ async function readPr(
       `--repo`,
       repo,
       `--json`,
-      `state,mergedAt,additions,deletions`,
+      `state,mergedAt,additions,deletions,title,mergeCommit`,
     ], AbortSignal.timeout(timeoutMs))
     if (!out.success) return undefined
     const view = PrView(JSON.parse(out.stdout))
@@ -140,6 +148,8 @@ async function readPr(
       merged_at: view.mergedAt || null,
       additions: view.additions,
       deletions: view.deletions,
+      title: view.title,
+      merge_commit: view.mergeCommit?.oid ?? null,
     })
   } catch {
     return undefined
