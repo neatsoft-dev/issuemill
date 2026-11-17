@@ -15,20 +15,22 @@ when:
   - event: pull_request
     evaluate: 'CI_COMMIT_MESSAGE startsWith "[WIP]"'
 
-# The full clone `secrets` scans; ci.yml says why.
+# The full clone `secrets` scans, with the target branch `check` diffs against; ci.yml says why.
 clone:
   git:
     image: docker.io/woodpeckerci/plugin-git:2.11.0
     settings:
       depth: 0
       partial: false
+      fetch_target_branch: true
 
 steps:
   check:
     # The deploy tests (infra/scripts/deploy.test.ts) run the real `git status` in a repository of
-    # their own; the Deno image has no git. On a pull request, `deno task test` also fetches the
-    # target branch with git and runs only the test files whose imports reach a change
-    # (`relatedFlags` in infra/scripts/test.ts); every other event runs them all.
+    # their own; the Deno image has no git. On a pull request, `deno task test` also diffs the head
+    # against the target branch the clone fetched and runs only the test files whose imports reach
+    # a change (`relatedFlags` in infra/scripts/test.ts), and fails when git cannot; every other
+    # event runs them all.
     image: denoland/deno:2.9.7
     commands:
       - apt-get update -qq && apt-get install -y -qq --no-install-recommends git

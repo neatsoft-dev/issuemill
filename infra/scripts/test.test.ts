@@ -17,16 +17,15 @@ import {
 
 const PR = { CI_PIPELINE_EVENT: `pull_request`, CI_COMMIT_TARGET_BRANCH: `main` }
 
-/** Calls `relatedFlags` with `env` and a git whose `diff` prints `diff`, or that throws. */
+/** Calls `relatedFlags` with `env` and a git that prints `diff`, or throws it. */
 async function related(
   env: Record<string, string | undefined>,
-  git: { fetch?: Error; diff: string | Error },
+  diff: string | Error,
 ): Promise<{ flags: string[]; note?: string; calls: string[][] }> {
   const calls: string[][] = []
   const result = await relatedFlags((name) => env[name], (args) => {
     calls.push(args)
-    const output = args[0] === `fetch` ? git.fetch ?? `` : git.diff
-    return output instanceof Error ? Promise.reject(output) : Promise.resolve(output)
+    return diff instanceof Error ? Promise.reject(diff) : Promise.resolve(diff)
   })
   return { ...result, calls }
 }
@@ -84,14 +83,15 @@ Deno.test("reads changed and deleted files from git's name-status output", () =>
 })
 
 Deno.test("tests only what a pull request's changes reach, against its target's tip", async () => {
-  const { flags, note, calls } = await related(PR, {
-    diff: `M\0apps/spa/src/views/AuthView.tsx\0D\0libs/ui/old.tsx\0`,
-  })
+  const { flags, note, calls } = await related(
+    PR,
+    `M\0apps/spa/src/views/AuthView.tsx\0D\0libs/ui/old.tsx\0`,
+  )
   // A deleted file is no module to trace; the files that imported it changed too.
   expect(flags).toEqual([`--related=apps/spa/src/views/AuthView.tsx`])
   expect(note).toBe(`only the tests whose imports reach the 2 changed files run`)
+  // The clone step fetched the target branch; this step only diffs against it, with no network.
   expect(calls).toEqual([
-    [`fetch`, `--no-tags`, `origin`, `+refs/heads/main:refs/remotes/origin/main`],
     [`diff`, `--name-status`, `--no-renames`, `-z`, `refs/remotes/origin/main`, `HEAD`],
   ])
 })
@@ -103,23 +103,28 @@ Deno.test("tests everything without asking git when the run is not a pull reques
       { CI_PIPELINE_EVENT: `push`, CI_COMMIT_TARGET_BRANCH: `main` },
       { CI_PIPELINE_EVENT: `cron`, CI_COMMIT_TARGET_BRANCH: `main` },
       { CI_PIPELINE_EVENT: `tag`, CI_COMMIT_TARGET_BRANCH: `main` },
+      { CI_PIPELINE_EVENT: `pull_request_metadata`, CI_COMMIT_TARGET_BRANCH: `main` },
       { CI_PIPELINE_EVENT: `pull_request` },
     ]
   ) {
-    expect(await related(env, { diff: `M\0apps/a.ts\0` })).toEqual({ flags: [], calls: [] })
+    expect(await related(env, `M\0apps/a.ts\0`)).toEqual({ flags: [], calls: [] })
   }
 })
 
-Deno.test("tests everything when git fails or nothing is left to trace", async () => {
-  const diff = `M\0apps/a.ts\0`
+Deno.test("tests everything on a pull request whose changes the imports cannot trace", async () => {
   for (
-    const [git, note] of [
-      [{ fetch: new Error(`git fetch failed: offline`), diff }, `git fetch failed: offline`],
-      [{ diff: new Error(`git diff failed: bad ref`) }, `git diff failed: bad ref`],
-      [{ diff: `` }, `no changed file is left to trace`],
-      [{ diff: `M\0deno.lock\0${diff}` }, `deno.lock changed, which the import graph cannot see`],
+    const [diff, note] of [
+      [``, `no changed file is left to trace`],
+      [`M\0deno.lock\0M\0apps/a.ts\0`, `deno.lock changed, which the import graph cannot see`],
     ] as const
-  ) expect(await related(PR, git)).toMatchObject({ flags: [], note: `every test runs: ${note}` })
+  ) expect(await related(PR, diff)).toMatchObject({ flags: [], note: `every test runs: ${note}` })
+})
+
+Deno.test("fails a pull request's run when git cannot list its changes", async () => {
+  const error = new Error(`git diff failed: bad revision 'refs/remotes/origin/main'`)
+  await expect(related(PR, error)).rejects.toThrow(
+    `cannot find the files this pull request changed: ${error.message}`,
+  )
 })
 
 Deno.test("counts each test file that ran once, and the ones skipped", () => {

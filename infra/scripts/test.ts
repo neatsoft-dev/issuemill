@@ -10,7 +10,7 @@
  *   with their group's permissions and prints everything. Other `-` arguments go to `deno test`.
  * - A full run first fails, naming each one, when a test file in the repository is in no group.
  * - On a Woodpecker pull request, a full run tests only the files whose imports reach a change
- *   (`relatedFlags` below).
+ *   (`relatedFlags` below), and fails when git cannot list the pull request's changes.
  */
 
 /** One `deno test` run: its permission flags and the files and folders it tests. */
@@ -314,10 +314,15 @@ async function git(args: string[]): Promise<string> {
  * reach a change, or none to run every test; on a pull request, with a note for the log that
  * says which.
  *
- * The changes are the diff between the head and the target branch's tip. That needs no shared
- * history, which Woodpecker's one-commit clone lacks, and it also counts the target's newer
- * changes: a test whose imports reach neither runs the same code the target already passed.
- * Any failure on the way runs every test. `env` and `run` stand in for the process's in tests.
+ * The changes are the diff between the head and the target branch's tip, which also counts the
+ * target's newer changes: a test whose imports reach neither runs the same code the target
+ * already passed. The tip is `refs/remotes/origin/<target>`, which Woodpecker's clone step
+ * fetches on a `pull_request` event (`fetch_target_branch` in `.woodpecker/ci.yml`): only that
+ * step holds this private repository's GitHub login, so this function uses no network.
+ * A `pull_request_metadata` event (a title edit) runs every test, since its clone fetches no
+ * target branch. On a pull request, a git failure throws rather than quietly running every
+ * test, so a broken clone shows up as a red step. `env` and `run` stand in for the process's in
+ * tests.
  */
 export async function relatedFlags(
   env = (name: string) => Deno.env.get(name),
@@ -326,15 +331,16 @@ export async function relatedFlags(
   const target = env(`CI_PIPELINE_EVENT`) === `pull_request` && env(`CI_COMMIT_TARGET_BRANCH`)
   if (!target) return { flags: [] }
   const ref = `refs/remotes/origin/${target}`
-  let reason: string | undefined
-  let changes: Change[] = []
+  let changes: Change[]
   try {
-    await run([`fetch`, `--no-tags`, `origin`, `+refs/heads/${target}:${ref}`])
     changes = changesOf(await run([`diff`, `--name-status`, `--no-renames`, `-z`, ref, `HEAD`]))
-    reason = runAllReason(changes)
   } catch (error) {
-    reason = (error as Error).message
+    throw new Error(
+      `cannot find the files this pull request changed: ${(error as Error).message}`,
+      { cause: error },
+    )
   }
+  const reason = runAllReason(changes)
   if (reason) return { flags: [], note: `every test runs: ${reason}` }
   return {
     flags: changes.filter((change) => !change.deleted).map((change) => `--related=${change.path}`),

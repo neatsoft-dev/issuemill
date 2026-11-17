@@ -87,25 +87,30 @@ variables:
       branch: main
     - event: tag
 
-# The clone takes the whole history, for `secrets`. Woodpecker's default clone fetches one commit
-# without its trees, and only the clone step holds the GitHub login of this private repository, so
-# a later step cannot fetch the rest itself. It is the default clone image with two settings
-# changed; Woodpecker hands the login only to that image (its trusted clone plugin). It is the one
-# image here pinned by version alone: Woodpecker 3.20.1 does not count a digest-pinned name as
-# trusted (`MatchImageDynamic`), and the clone of this private repository then fails.
+# The clone takes the whole history, for `secrets`, and on a `pull_request` event also fetches the
+# target branch into `refs/remotes/origin/<target>`, for `relatedFlags` in infra/scripts/test.ts
+# (a `pull_request_metadata` event gets no target branch, so it tests everything). Woodpecker's
+# default clone fetches one commit without its trees, and only the clone step holds the GitHub
+# login of this private repository, so a later step cannot fetch anything itself. It is the
+# default clone image with three settings changed; Woodpecker hands the login only to that image
+# (its trusted clone plugin). It is the one image here pinned by version alone: Woodpecker 3.20.1
+# does not count a digest-pinned name as trusted (`MatchImageDynamic`), and the clone of this
+# private repository then fails.
 clone:
   git:
     image: docker.io/woodpeckerci/plugin-git:2.11.0
     settings:
       depth: 0
       partial: false
+      fetch_target_branch: true
 
 steps:
   check:
     # The deploy tests (infra/scripts/deploy.test.ts) run the real `git status` in a repository of
-    # their own; the Deno image has no git. On a pull request, `deno task test` also fetches the
-    # target branch with git and runs only the test files whose imports reach a change
-    # (`relatedFlags` in infra/scripts/test.ts); every other event runs them all.
+    # their own; the Deno image has no git. On a pull request, `deno task test` also diffs the head
+    # against the target branch the clone fetched and runs only the test files whose imports reach
+    # a change (`relatedFlags` in infra/scripts/test.ts), and fails when git cannot; every other
+    # event runs them all.
     image: denoland/deno:2.9.7
     commands:
       - apt-get update -qq && apt-get install -y -qq --no-install-recommends git
@@ -116,10 +121,11 @@ steps:
     # Scans the commits for secrets with gitleaks (#123), beside `check`, on every event `check`
     # runs on. Every event scans the whole history of the commit, from the full clone above (99
     # commits on main on 2026-11-18, about 11 seconds), so a key added in one commit and removed
-    # in a later one still fails it. The step fetches nothing: it has no GitHub login, and the
-    # clone holds no target branch to diff a pull request against. `--redact` keeps the values out
-    # of the log; reviewed findings are in .gitleaksignore. The image is on ghcr.io, out of Docker
-    # Hub's pull limit, and ships git.
+    # in a later one still fails it. The step fetches nothing, as it has no GitHub login, and scans
+    # the whole history rather than a pull request's own commits, because only a `pull_request`
+    # event's clone holds the target branch. `--redact` keeps the values out of the log; reviewed
+    # findings are in .gitleaksignore. The image is on ghcr.io, out of Docker Hub's pull limit, and
+    # ships git.
     image: ghcr.io/gitleaks/gitleaks:v8.30.0@sha256:691af3c7c5a48b16f187ce3446d5f194838f91238f27270ed36eef6359a574d9
     depends_on: []
     commands:

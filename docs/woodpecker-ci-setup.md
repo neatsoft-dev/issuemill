@@ -68,9 +68,11 @@ the host with it.
 - `check` runs `deno task check`: format, lint, type check and unit tests. On a pull request, the
   unit tests and `integration` run only the test files whose imports reach a file the pull request
   changes, against the tip of its target branch, and the log says how many ran and how many were
-  skipped. A change the imports cannot show (`deno.lock`, a `deno.json`, `.woodpecker/`, the
-  migrations, `schema.sql`, fixtures, the test scripts: `RUN_ALL` in `infra/scripts/test.ts`), or
-  a git failure, runs them all. Test groups that read the source tree from disk or run a program
+  skipped. The clone step fetches that tip (`fetch_target_branch` in `clone:`), because only it
+  holds this private repository's GitHub login; when git cannot list the changes, the step fails.
+  A change the imports cannot show (`deno.lock`, a `deno.json`, `.woodpecker/`, the migrations,
+  `schema.sql`, fixtures, the test scripts: `RUN_ALL` in `infra/scripts/test.ts`) runs them all,
+  and so does a title edit (`pull_request_metadata`), whose clone fetches no target branch. Test groups that read the source tree from disk or run a program
   always run whole. A push to `main`, a tag and the nightly run test everything.
 - `secrets` scans commits for secrets with gitleaks, beside `check`, on every event `check` runs
   on. Every event scans the whole history of the commit, so a key added and then removed still
