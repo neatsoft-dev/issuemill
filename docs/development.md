@@ -36,7 +36,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `engine:shadow-report`       | One UTC day of the shadow tick against the old engine's lead starts, per project, read only ([guide](engine-shadow-report.md)) |
 | `engine:report`              | The daily report of the window from the mirror's tables; `--ntfy` pushes it once pushes are live ([guide](engine-report.md)) |
 | `engine:compare`             | Compares every dashboard view, or with `--tables` every transcript table, between the old SQLite file and Postgres ([guide](engine-mirror-views.md#compare-the-views)) |
-| `engine:parity`              | The parity report for one UTC day: every dashboard view, the day's spend and the queue's differences, each explained or not, with a verdict, read only ([guide](engine-parity.md)) |
+| `engine:parity`              | The parity report for one UTC day: every dashboard view, the day's spend and the queue's and the pushes' differences, each explained or not, with a verdict, read only ([guide](engine-parity.md)) |
 | **Checks and tests**         |                                                                                                 |
 | `check`                      | Lint, format check, type check and unit tests                                                   |
 | `fix`                        | Fixes lint findings and formats every file                                                      |

@@ -52,7 +52,11 @@ const QueueRows = type({
   .array()
 
 /** The rows `table` gave, checked against `schema`; throws naming the table when they differ. */
-function checked<T>(table: string, schema: (rows: unknown) => T | type.errors, rows: unknown): T {
+export function checked<T>(
+  table: string,
+  schema: (rows: unknown) => T | type.errors,
+  rows: unknown,
+): T {
   const out = schema(rows)
   if (out instanceof type.errors) throw new Error(`${table} rows are unreadable: ${out.summary}`)
   return out

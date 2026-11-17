@@ -5,6 +5,7 @@
  */
 import { causeText, type QueueLine } from "./classify.ts"
 import type { CostLine, ParityReport, Spend, ViewLine } from "./parity.ts"
+import type { PushesSection } from "./pushes.ts"
 
 /** A longer cell is cut here, so one huge value cannot swamp the comment. */
 export const CELL_CHARS = 300
@@ -113,14 +114,46 @@ function queueTable(title: string, lines: QueueLine[]): string[] {
   ]
 }
 
-/** The report as Markdown: the overall verdict, then data, costs and queue with a verdict each. */
+function pushLines(pushes: PushesSection): string[] {
+  const out = [
+    `Pushes both engines sent: ${pushes.matched} (${pushes.heldBack} of them held back by the ` +
+    `secret scan); ${pushes.explained} differences explained, ${pushes.unexplained} not.`,
+    ``,
+    row([`Kind`, `Old`, `New`]),
+    `| --- | --- | --- |`,
+    ...pushes.kinds.map((kind) => row([kind.kind, String(kind.old), String(kind.new)])),
+    ``,
+  ]
+  if (!pushes.lines.length) return [...out, `No differences.`, ``]
+  return [
+    ...out,
+    row([`At`, `Only`, `Kind`, `Title`, `Explained`, `Cause`]),
+    `| --- | --- | --- | --- | --- | --- |`,
+    ...pushes.lines.map((line) =>
+      row([
+        line.at,
+        line.only,
+        line.kind,
+        line.title,
+        line.explained ? `yes` : `no`,
+        line.cause,
+      ])
+    ),
+    ``,
+  ]
+}
+
+/**
+ * The report as Markdown: the overall verdict, then data, costs, queue and pushes with a verdict
+ * each.
+ */
 export function parityMarkdown(report: ParityReport): string {
-  const { data, costs, queue } = report
+  const { data, costs, queue, pushes } = report
   const out = [
     `# Parity report for ${report.day} (UTC, 00:00 to 24:00)`,
     ``,
     `**Verdict: ${verdict(report.clean)}.** Data ${verdict(data.clean)}, costs ` +
-    `${verdict(costs.clean)}, queue ${verdict(queue.clean)}.`,
+    `${verdict(costs.clean)}, queue ${verdict(queue.clean)}, pushes ${verdict(pushes.clean)}.`,
     ``,
     `## Data: ${verdict(data.clean)}`,
     ``,
@@ -135,14 +168,17 @@ export function parityMarkdown(report: ParityReport): string {
     `## Queue: ${verdict(queue.clean)}`,
     ``,
   ]
-  if (!queue.window) return [...out, queue.note ?? ``, ``].join(`\n`)
-  out.push(
-    `Compared window: ${queue.window.from} to ${queue.window.to}. Both engines chose ` +
-      `${queue.both}; ${queue.explained} differences explained, ${queue.unexplained} not. ` +
-      `Old starts outside the window, not compared: ${queue.oldStartsOutside}.`,
-    ``,
-    ...queueTable(`Unexplained`, queue.lines.filter((line) => !line.explained)),
-    ...queueTable(`Explained`, queue.lines.filter((line) => line.explained)),
-  )
+  if (!queue.window) out.push(queue.note ?? ``, ``)
+  else {
+    out.push(
+      `Compared window: ${queue.window.from} to ${queue.window.to}. Both engines chose ` +
+        `${queue.both}; ${queue.explained} differences explained, ${queue.unexplained} not. ` +
+        `Old starts outside the window, not compared: ${queue.oldStartsOutside}.`,
+      ``,
+      ...queueTable(`Unexplained`, queue.lines.filter((line) => !line.explained)),
+      ...queueTable(`Explained`, queue.lines.filter((line) => line.explained)),
+    )
+  }
+  out.push(`## Pushes: ${verdict(pushes.clean)}`, ``, ...pushLines(pushes))
   return out.join(`\n`)
 }

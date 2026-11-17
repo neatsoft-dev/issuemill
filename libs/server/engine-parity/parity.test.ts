@@ -7,6 +7,8 @@ import type { DecisionRow, OldRun, ReportInputs } from "@server/engine-queue/sha
 import { buildParity, type ParityInputs, SAMPLE_ROWS } from "./parity.ts"
 import { CELL_CHARS, parityMarkdown } from "./markdown.ts"
 import { main } from "./cli.ts"
+import type { PushInputs } from "./pushes.ts"
+import { DIGEST_TITLE } from "@server/engine-report/cli.ts"
 
 const DAY = `2026-11-12`
 const at = (time: string) => new Date(`${DAY}T${time}:00.000Z`)
@@ -60,18 +62,49 @@ const SHADOW: ReportInputs = {
   queue: [],
 }
 
+/** The day's digest on both sides, and one run's push explained as its own. */
+const PUSHES: PushInputs = {
+  day: DAY,
+  old: [
+    { at: at(`02:00`), kind: `digest`, title: DIGEST_TITLE, runId: null, runName: null },
+    { at: at(`09:00`), kind: `good`, title: `Decided: ship`, runId: `r1`, runName: `tick` },
+  ],
+  runs: [],
+  over: [],
+  asks: [],
+}
+
+/** {@link PUSHES} with one push only the old engine sent, from a rule the new engine lacks. */
+const STUCK: PushInputs = {
+  ...PUSHES,
+  old: [...PUSHES.old, {
+    at: at(`10:00`),
+    kind: `urgent`,
+    title: `seed: milestone "v1" stuck on spy4x/seed#4`,
+    runId: null,
+    runName: null,
+  }],
+}
+
 const inputs = (over: Partial<ParityInputs> = {}): ParityInputs => ({
   day: DAY,
   takenAt: TAKEN,
   views: [view(`v_sessions`), SPEND],
   shadow: SHADOW,
+  pushes: PUSHES,
   ...over,
 })
 
-Deno.test(`no view differs and every queue difference is explained: the report is clean`, () => {
+Deno.test(`no view differs and every queue and push difference is explained: the report is clean`, () => {
   const report = buildParity(inputs())
-  expect([report.clean, report.data.clean, report.costs.clean, report.queue.clean])
-    .toEqual([true, true, true, true])
+  expect([
+    report.clean,
+    report.data.clean,
+    report.costs.clean,
+    report.queue.clean,
+    report.pushes.clean,
+  ]).toEqual([true, true, true, true, true])
+  expect([report.pushes.matched, report.pushes.explained]).toEqual([1, 1])
   expect(report.data.takenAt).toBe(TAKEN.toISOString())
   expect(report.costs.lines).toEqual([{
     kind: `headless`,
@@ -150,7 +183,9 @@ Deno.test(`the Markdown report has the verdicts, the views, the spend and both q
     ],
   })))
   expect(md).toContain(`# Parity report for ${DAY} (UTC, 00:00 to 24:00)`)
-  expect(md).toContain(`**Verdict: differs.** Data differs, costs clean, queue differs.`)
+  expect(md).toContain(
+    `**Verdict: differs.** Data differs, costs clean, queue differs, pushes clean.`,
+  )
   expect(md).toContain(`snapshots taken at ${TAKEN.toISOString()}`)
   expect(md).toContain(`| v_goal | 2 | 2 | columns differ | columns differ |`)
   expect(md).toContain(`**v_goal:** SQLite has day, red_main; Postgres has day.`)
@@ -176,20 +211,38 @@ Deno.test(`a backslash in a cell value cannot unescape the pipe after it and spl
 
 Deno.test(`issue references in the Markdown report are code spans, so posting it mentions no issue`, () => {
   const shadow = { ...SHADOW, runs: [...SHADOW.runs, run(`06:00`, `spy4x/seed#3`)] }
-  const md = parityMarkdown(buildParity(inputs({ shadow })))
+  const md = parityMarkdown(buildParity(inputs({ shadow, pushes: STUCK })))
   expect(md).toContain(`| \`spy4x/seed#3\` |`)
+  expect(md).toContain(`stuck on \`spy4x/seed#4\` |`)
   expect(md.replaceAll(/`[^`\n]*`/g, ``)).not.toMatch(/[\w.-]+\/[\w.-]+#\d+/)
 })
 
 Deno.test(`the Markdown report of a day without tick decisions says so in the queue section`, () => {
   const md = parityMarkdown(buildParity(inputs({ shadow: { ...SHADOW, decisions: [] } })))
-  expect(md.trimEnd().endsWith(`no tick decisions on ${DAY} (UTC)`)).toBe(true)
+  const queue = md.slice(md.indexOf(`## Queue: differs`), md.indexOf(`## Pushes: clean`))
+  expect(queue.trimEnd().endsWith(`no tick decisions on ${DAY} (UTC)`)).toBe(true)
+})
+
+Deno.test(`one unexplained push makes the pushes and the report differ, with its row in Markdown`, () => {
+  const report = buildParity(inputs({ pushes: STUCK }))
+  expect([report.clean, report.queue.clean, report.pushes.clean]).toEqual([false, true, false])
+  expect([report.pushes.explained, report.pushes.unexplained]).toEqual([1, 1])
+  const md = parityMarkdown(report)
+  expect(md).toContain(`queue clean, pushes differs.`)
+  expect(md).toContain(`## Pushes: differs`)
+  expect(md).toContain(`| urgent | 1 | 0 |`)
+  expect(md).toContain(`| digest | 1 | 1 |`)
+  expect(md).toContain(
+    `| ${at(`10:00`).toISOString()} | old | urgent | seed: milestone "v1" stuck on ` +
+      `\`spy4x/seed#4\` | no | the new engine has no milestone-stuck push |`,
+  )
 })
 
 const deps = (read: string[]) => ({
   now: () => TAKEN,
   views: (day: string) => (read.push(`views ${day}`), Promise.resolve([view(`v_sessions`), SPEND])),
   shadow: (day: string) => (read.push(`shadow ${day}`), Promise.resolve(SHADOW)),
+  pushes: (day: string) => (read.push(`pushes ${day}`), Promise.resolve(PUSHES)),
 })
 
 Deno.test(`the command answers the report for --day with 0, as JSON or Markdown, whatever its verdict`, async () => {
@@ -199,7 +252,8 @@ Deno.test(`the command answers the report for --day with 0, as JSON or Markdown,
   const md = await main([`--markdown`, `--day`, DAY], deps(read))
   expect(md.code).toBe(0)
   expect(md.markdown).toBe(parityMarkdown(buildParity(inputs())))
-  expect(read).toEqual([`views ${DAY}`, `shadow ${DAY}`, `views ${DAY}`, `shadow ${DAY}`])
+  const each = [`views ${DAY}`, `shadow ${DAY}`, `pushes ${DAY}`]
+  expect(read).toEqual([...each, ...each])
   const differs = await main([`--day`, DAY], {
     ...deps([]),
     views: () => Promise.resolve([view(`v_goal`, { onlySqlite: [{ day: DAY }] })]),

@@ -12,6 +12,7 @@ import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/pro
 import { ENGINE_TIME_ZONE } from "../../libs/server/engine-mirror/compare.ts"
 import { readReportInputs } from "../../libs/server/engine-queue/shadow-report-cli.ts"
 import { main as parityCli, readViews } from "../../libs/server/engine-parity/cli.ts"
+import { readPushes } from "../../libs/server/engine-parity/read-pushes.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
 import { engineSqlitePath, openEngineSqlite } from "./engine-mirror.ts"
 
@@ -41,6 +42,7 @@ export async function main(args: string[]): Promise<number> {
         return readViews(source, sql, day)
       },
       shadow: (day) => readReportInputs(sql, day),
+      pushes: (day) => readPushes(sql, day),
     })
     console.log(outcome.markdown ?? JSON.stringify(outcome.body))
     return outcome.code

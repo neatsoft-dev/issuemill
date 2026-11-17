@@ -20,8 +20,11 @@ import { addEvent, lastEvent } from "./store.ts"
 const Prs = type(`string[]`)
 const Text = type(`string`)
 
+/** The fields of a run its pushes read. */
+export type PushedRun = Pick<Run, `id` | `name` | `costMicros` | `result`>
+
 /** The PRs of a run's answer, or none when it holds no valid list. */
-function answerPrs(run: Run): string[] {
+function answerPrs(run: PushedRun): string[] {
   const prs = Prs(run.result?.prs)
   return prs instanceof type.errors ? [] : prs
 }
@@ -30,13 +33,13 @@ function answerPrs(run: Run): string[] {
  * One text field of a run's answer, read on its own as the old engine does, so a bad field never
  * drops a good one; null when it is missing or no string.
  */
-function answerText(run: Run, key: `alert` | `injection` | `good_news`): string | null {
+function answerText(run: PushedRun, key: `alert` | `injection` | `good_news`): string | null {
   const text = Text(run.result?.[key])
   return text instanceof type.errors ? null : text
 }
 
 /** The lines every run push ends with: the PRs, the cost and how to step in. */
-export function runLines(run: Run): string[] {
+export function runLines(run: PushedRun): string[] {
   const cost = run.costMicros === null ? `unknown` : `$${(run.costMicros / 1e6).toFixed(2)}`
   return [
     ...answerPrs(run).map((pr) => `PR: ${pr}`),
@@ -53,7 +56,7 @@ const said = (text: string | null | undefined): text is string => !!text?.trim()
  * (naming only the run, never the injected text), good news for `good_news`. An answer without
  * those fields asks for none; a field not of its type, or blank, asks for none of its own.
  */
-export function answerPushes(run: Run): Push[] {
+export function answerPushes(run: PushedRun): Push[] {
   const fields = {
     alert: answerText(run, `alert`),
     injection: answerText(run, `injection`),
@@ -85,6 +88,9 @@ export function answerPushes(run: Run): Push[] {
   return pushes
 }
 
+/** The title of the push {@link warnOver} sends for a run named `name`. */
+export const overTitle = (name: string) => `${name}: over $${RUN_ALERT_USD}`
+
 /**
  * One urgent push the first time `run`'s cost passes {@link RUN_ALERT_USD}; the run goes on. The
  * event is added before the push, so a failed push is not tried again. Answers the push's outcome,
@@ -105,7 +111,7 @@ export async function warnOver(
   await addEvent(sql, run.id, RunEventKind.OverAlert, `${cost} (${basis})`, now)
   return await push({
     kind: PushKind.Urgent,
-    title: `${run.name}: over $${RUN_ALERT_USD}`,
+    title: overTitle(run.name),
     body: [
       `${cost} so far (${basis}); the run goes on.`,
       ...runLines({ ...run, costMicros: micros }),

@@ -1,7 +1,7 @@
 # Engine parity report
 
 The parity report shows, for one UTC day, whether the new engine behaves like the old one: the
-dashboard's data and costs, and what each engine's queue chose. The old instance is switched off
+dashboard's data and costs, what each engine's queue chose, and the pushes each sent. The old instance is switched off
 only after a clean report ([spy4x/ringmaster#59](https://github.com/spy4x/ringmaster/issues/59)).
 
 **You need:** this instance's Postgres with its migrations applied and the mirror filling it
@@ -77,19 +77,50 @@ start wrote none, for example because it stopped for load. Everything else is un
 
 A day with no tick decisions proves nothing, so its queue section is never clean.
 
+## Pushes
+
+The ntfy pushes the old engine sent that UTC day (`engine_pushes`) against those the new engine
+would have sent from the same facts, built with the new engine's own push code:
+
+- each run that ended that day: its answer's alert, injection and good-news pushes. Good news stops
+  at 3 per engine day (Asia/Ho_Chi_Minh), counted from that engine day's start, so runs that ended
+  the evening before (UTC) count too;
+- each `over100` event: the run's over-$100 warning;
+- each `decision` ask: the `<project>: decision needed` push;
+- one `Background lead digest`, which the old daily report sends at 02:00 UTC.
+
+Pushes match by kind and title, whatever their times. The section counts each kind on both sides
+and lists every push only one side has, **explained** or **unexplained** with its cause. An old
+`Push held back` (the secret scan withheld its text) matches the new push of the same kind for the
+same run.
+
+| Only in | Explained when                                                                                                                       |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| either  | It is within 10 minutes of the day's start or end, and its partner lies just across that edge.                                       |
+| old     | It names a run and its title is none the new engine's rules send: a run's own `agent-run push`, which `engine:push` sends after the move. |
+| new     | It is good news, and the old engine had already sent 3 good-news pushes that engine day before it: the old cap counted manual pushes too. |
+
+Everything else is unexplained. An old push from a rule the new engine does not have yet names that
+rule: the pause after failed ticks, the idle-project hold (`<project>: nothing the lead can start`),
+the empty queue (`Background lead: nothing to start`), `Milestone done: …`, a milestone stuck on a
+blocker, and `Background lead: gh failed in …`. A held-back push with no new push of its kind for its
+run stays unexplained too, since its real title is unknown.
+
 ## The verdict
 
 Each section is **clean** or **differs**. Data is clean when no view differs. Costs are clean when
-every kind matches on both sides. The queue is clean when every difference is explained. The
-report is clean only when all three are.
+every kind matches on both sides. The queue and the pushes are clean when every difference is
+explained. The report is clean only when all four are.
 
 ## Size
 
 The data section holds every view in memory, as `engine:compare` does
 ([engine-mirror-views.md](engine-mirror-views.md#size)). On the homelab's data of 2026-11-17 (120,363 rows in
 `v_slow_steps`), the whole report took 32 seconds and peaked at 467 MiB. The queue reads one day of
-decision rows. The report itself stays small: at most 10 differing rows per view and side, and the
-Markdown cuts any cell after 300 characters. That day's JSON was 67 KB.
+decision rows; the pushes read about 31 hours of pushes and ended runs (from the start of the
+engine day before) and one day of events and asks. The report itself stays small: at most 10
+differing rows per view and side, and the Markdown cuts any cell after 300 characters. That day's
+JSON was 67 KB.
 
 ## Next
 

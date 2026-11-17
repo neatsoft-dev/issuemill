@@ -1,6 +1,6 @@
 /**
  * The parity report for one UTC day (docs/engine-parity.md): the dashboard views on both sides,
- * that day's spend, and the queue's differences each explained or not, with a verdict per section
+ * that day's spend, and the queue's and the pushes' differences each explained or not, with a verdict per section
  * and one overall. Pure: what was read comes in, the report goes out.
  *
  * @module
@@ -8,6 +8,7 @@
 import { differs, type ViewReport, type ViewRow } from "@server/engine-mirror/compare.ts"
 import { compareDay, type ReportInputs } from "@server/engine-queue/shadow-report.ts"
 import { classifyQueue, type QueueLine } from "./classify.ts"
+import { type PushesSection, pushesSection, type PushInputs } from "./pushes.ts"
 
 /** The view the costs section reads, and the rows of it a report keeps per side. */
 export const SPEND_VIEW = `v_daily_spend`
@@ -78,11 +79,15 @@ export interface QueueSection {
 /** The whole report. */
 export interface ParityReport {
   day: string
-  /** Clean only when no view differs and every queue difference is explained. */
+  /**
+   * Clean only when no view differs, the spend matches, and every queue and push difference is
+   * explained.
+   */
   clean: boolean
   data: DataSection
   costs: CostsSection
   queue: QueueSection
+  pushes: PushesSection
 }
 
 /** What the report is built from. */
@@ -92,6 +97,7 @@ export interface ParityInputs {
   /** `compareViews`'s lines, with {@link SPEND_VIEW}'s rows of the day kept. */
   views: ViewReport[]
   shadow: ReportInputs
+  pushes: PushInputs
 }
 
 function dataSection(takenAt: Date, views: ViewReport[]): DataSection {
@@ -153,5 +159,7 @@ export function buildParity(inputs: ParityInputs): ParityReport {
   const data = dataSection(inputs.takenAt, inputs.views)
   const costs = costsSection(inputs.day, inputs.views)
   const queue = queueSection(inputs.shadow)
-  return { day: inputs.day, clean: data.clean && costs.clean && queue.clean, data, costs, queue }
+  const pushes = pushesSection(inputs.pushes)
+  const clean = data.clean && costs.clean && queue.clean && pushes.clean
+  return { day: inputs.day, clean, data, costs, queue, pushes }
 }

@@ -17,6 +17,10 @@ import { readReportInputs } from "@server/engine-queue/shadow-report-cli.ts"
 import { Cause } from "@server/engine-parity/classify.ts"
 import { main, readViews } from "@server/engine-parity/cli.ts"
 import type { ParityReport } from "@server/engine-parity/parity.ts"
+import { pushesSection } from "@server/engine-parity/pushes.ts"
+import { readPushes } from "@server/engine-parity/read-pushes.ts"
+import { HELD_BACK } from "@server/engine-pushes/push.ts"
+import { DIGEST_TITLE } from "@server/engine-report/cli.ts"
 import {
   at,
   DAY,
@@ -70,6 +74,7 @@ Deno.test(`the report compares the views, the day's spend and the queue, each wi
       now: () => new Date(`2026-11-13T01:00:00.000Z`),
       views: (day: string) => readViews(db, sql, day),
       shadow: (day: string) => readReportInputs(sql, day),
+      pushes: (day: string) => readPushes(sql, day),
     }
 
     const out = await main([`--day`, DAY], deps)
@@ -104,6 +109,58 @@ Deno.test(`the report compares the views, the day's spend and the queue, each wi
     expect(differs.code).toBe(0)
     expect(differs.markdown).toContain(`## Data: differs`)
     expect(differs.markdown).toContain(`### Unexplained (1)`)
+    db.close()
+  })
+})
+
+Deno.test(`the pushes section reads the mirrored pushes, runs, over-$100 events and asks`, async () => {
+  await withEngineSchema(MIGRATIONS, async (sql) => {
+    const db = createOldEngine()
+    const runId = uuidV7()
+    insertRow(db, `runs`, {
+      ...oldRun(`spy4x/financy#9`, at(`09:00`)),
+      id: runId,
+      name: `retro`,
+      ended_at: at(`10:00`).toISOString(),
+      status: `done`,
+      result: JSON.stringify({ alert: `CI is red`, good_news: `Merged #9` }),
+    })
+    insertRow(db, `events`, {
+      run_id: runId,
+      at: new Date(`2026-11-11T23:55:00.000Z`).toISOString(),
+      kind: `over100`,
+      detail: `$101.00 (estimate)`,
+    })
+    insertRow(db, `asks`, {
+      ...SAMPLE_ROWS.asks[0],
+      id: uuidV7(),
+      run_id: runId,
+      question: `Ship it?`,
+      created_at: at(`11:00`).toISOString(),
+    })
+    const push = (time: string, kind: string, title: string, run: string | null) =>
+      insertRow(db, `pushes`, {
+        id: uuidV7(),
+        at: at(time).toISOString(),
+        kind,
+        title,
+        run_id: run,
+      })
+    push(`00:02`, `urgent`, `retro: over $100`, runId)
+    push(`02:00`, `digest`, DIGEST_TITLE, null)
+    push(`10:00`, `urgent`, `retro: alert`, runId)
+    push(`10:00`, `good`, HELD_BACK.title, runId)
+    push(`10:05`, `good`, `Milestone done: Launch`, runId)
+    const mirrored = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
+    expect(mirrored.error).toBeUndefined()
+
+    const section = pushesSection(await readPushes(sql, DAY))
+    expect([section.matched, section.heldBack, section.clean]).toEqual([3, 1, false])
+    expect(section.lines.map((line) => [line.only, line.title, line.explained])).toEqual([
+      [`old`, `retro: over $100`, true],
+      [`old`, `Milestone done: Launch`, false],
+      [`new`, `seed: decision needed`, false],
+    ])
     db.close()
   })
 })
