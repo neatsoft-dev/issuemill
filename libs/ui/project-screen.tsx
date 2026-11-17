@@ -479,7 +479,9 @@ function QueueRow({ item, cursor }: { item: EngineQueueItem; cursor: CursorProps
           <span class="shrink-0 font-medium">
             <IssueLink issue={item.issue} class={QUEUE_LINK} />
           </span>
-          <span class="min-w-0 truncate" dir="auto">{item.title}</span>
+          <span class="min-w-0 line-clamp-2 wrap-anywhere sm:line-clamp-1" dir="auto">
+            {item.title}
+          </span>
         </span>
         <span class="text-sm text-muted" data-e2e="project-queue-meaning">{label.title}</span>
         {item.status === `waiting` && item.waitsOn.length > 0
