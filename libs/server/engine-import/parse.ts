@@ -14,8 +14,16 @@ import type { Usage } from "@server/engine-runs/cost.ts"
 /** Tool output is cut to this many UTF-8 bytes before it is stored. */
 export const OUTPUT_LIMIT = 16 * 1024
 
+/**
+ * The `sessionId` written on the line a row comes from. A fork or a resume copies earlier lines
+ * into its new transcript with this field unchanged, so it tells a copy from the file's own line.
+ */
+export interface Origin {
+  sessionId?: string
+}
+
 /** One user or assistant message. */
-export interface ParsedMessage {
+export interface ParsedMessage extends Origin {
   uuid: string
   at: string
   role: string
@@ -35,8 +43,8 @@ export interface Batch {
   lastAt?: string
   messages: ParsedMessage[]
   /** Usage per `message.id`, the last line of each id winning. */
-  calls: Map<string, { at: string; model: string; usage: Usage }>
-  toolUses: { id: string; name: string; input: string; at: string }[]
+  calls: Map<string, { at: string; model: string; usage: Usage } & Origin>
+  toolUses: ({ id: string; name: string; input: string; at: string } & Origin)[]
   toolResults: {
     id: string
     at: string
@@ -115,6 +123,7 @@ const MessageEntry = type({
     "content?": lenient(Content),
     "usage?": lenient(usageSchema),
   },
+  "sessionId?": text,
   "cwd?": text,
   "gitBranch?": text,
   "entrypoint?": text,
@@ -156,6 +165,7 @@ function addBlocks(
         name: block.name ?? ``,
         input: JSON.stringify(block.input ?? null),
         at,
+        sessionId: entry.sessionId,
       })
     } else {
       batch.toolResults.push({
@@ -201,6 +211,7 @@ export function parseLines(lines: readonly string[], since: string): Batch {
     batch.entrypoint ??= entry.entrypoint
 
     const { id: messageId, model, usage } = message
+    const { sessionId } = entry
     batch.messages.push({
       uuid: entry.uuid,
       at,
@@ -208,10 +219,11 @@ export function parseLines(lines: readonly string[], since: string): Batch {
       messageId,
       model,
       text: textOf(message.content),
+      sessionId,
     })
 
     if (messageId && model && !model.startsWith(`<`) && usage) {
-      batch.calls.set(messageId, { at, model, usage })
+      batch.calls.set(messageId, { at, model, usage, sessionId })
     }
     if (Array.isArray(message.content)) addBlocks(batch, entry, message.content, at)
   }

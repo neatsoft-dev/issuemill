@@ -147,6 +147,22 @@ Deno.test("an API call is counted once per message id, the last line's usage win
   }]])
 })
 
+Deno.test("messages, calls and tool uses carry their line's sessionId", () => {
+  const batch = parseLines([
+    assistant({ uuid: `a-1`, sessionId: `s-1` }, {
+      id: `msg-1`,
+      content: [{ type: `tool_use`, id: `t-1`, name: `Bash` }],
+    }),
+    assistant({ uuid: `a-2`, sessionId: 7 }, { id: `msg-2` }),
+  ], SINCE)
+  expect(batch.messages.map((message) => message.sessionId)).toEqual([`s-1`, undefined])
+  expect([...batch.calls].map(([id, call]) => [id, call.sessionId])).toEqual([
+    [`msg-1`, `s-1`],
+    [`msg-2`, undefined],
+  ])
+  expect(batch.toolUses.map((use) => use.sessionId)).toEqual([`s-1`])
+})
+
 Deno.test("a call without an id, a model, or with a synthetic model or bad usage is not a call", () => {
   const usages = [
     { input_tokens: -1 },

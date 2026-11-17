@@ -65,6 +65,39 @@ async function write(
 }
 
 /**
+ * Whether a row of `file` comes from a line copied out of another session's transcript. A fork or a
+ * resume copies earlier lines into a new main transcript with their `sessionId` unchanged; a
+ * subagent's lines all carry their main session's, so a subagent file holds no copies.
+ */
+export function isCopy(file: Transcript, sessionId: string | undefined): boolean {
+  return !file.metaPath && sessionId !== undefined && sessionId !== file.sessionId
+}
+
+/**
+ * Writes rows that belong to a session, as the old engine's incremental import left them, where
+ * the original transcript was always read before its copies. The file's own row takes the row
+ * over (`session_id`) whatever file was read first; a copied row is stored under the file's
+ * session only when no row has its key yet. Both take `sets`, so a copy still updates a call's
+ * tokens as before. Answers how many rows changed.
+ */
+async function writeOwned(
+  tx: postgres.TransactionSql,
+  spec: Spec,
+  rows: { copy: boolean; row: MappedRow }[],
+  sets: Record<string, string> = {},
+): Promise<number> {
+  const own = new Map<string, MappedRow>()
+  // One INSERT may not update a row twice: a key repeated in the file keeps its first line.
+  for (const { copy, row } of rows) {
+    const key = JSON.stringify(spec.key.map((name) => row[name]))
+    if (!copy && !own.has(key)) own.set(key, row)
+  }
+  const copies = rows.filter(({ copy }) => copy).map(({ row }) => row)
+  return await write(tx, spec, [...own.values()], { ...sets, session_id: `excluded.session_id` }) +
+    await write(tx, spec, copies, Object.keys(sets).length > 0 ? sets : undefined)
+}
+
+/**
  * The old engine's session upsert: meta fields and the title take the new value, the place
  * (`cwd`, branch, entrypoint) keeps the first one, and the span widens. SQLite's two-argument
  * `MIN` and `MAX` give NULL when either side is NULL, as the `CASE` does here.
@@ -171,11 +204,12 @@ export async function writeChunk(
     changed += result.count
   }
 
-  changed += await write(
+  changed += await writeOwned(
     tx,
     MESSAGES,
-    batch.messages.map((message) =>
-      mapColumns(MESSAGES, {
+    batch.messages.map((message) => ({
+      copy: isCopy(file, message.sessionId),
+      row: mapColumns(MESSAGES, {
         uuid: message.uuid,
         session_id: session,
         at: message.at,
@@ -183,16 +217,16 @@ export async function writeChunk(
         message_id: message.messageId,
         model: message.model,
         text: message.text,
-      })
-    ),
+      }),
+    })),
   )
 
-  changed += await write(
+  changed += await writeOwned(
     tx,
     API_CALLS,
-    [...batch.calls].map(([messageId, { at, model, usage }]) => {
+    [...batch.calls].map(([messageId, { at, model, usage, sessionId }]) => {
       const tokens = callTokens(usage)
-      return mapColumns(API_CALLS, {
+      const row = mapColumns(API_CALLS, {
         message_id: messageId,
         session_id: session,
         at,
@@ -204,22 +238,24 @@ export async function writeChunk(
         cache_write_1h_tokens: tokens.write1h,
         cost_micros: callCost(model, usage),
       })
+      return { copy: isCopy(file, sessionId), row }
     }),
     CALL_SETS,
   )
 
-  changed += await write(
+  changed += await writeOwned(
     tx,
     TOOL_CALLS,
-    batch.toolUses.map((use) =>
-      mapColumns(TOOL_CALLS, {
+    batch.toolUses.map((use) => ({
+      copy: isCopy(file, use.sessionId),
+      row: mapColumns(TOOL_CALLS, {
         id: use.id,
         session_id: session,
         name: use.name,
         input: use.input,
         started_at: use.at,
-      })
-    ),
+      }),
+    })),
   )
 
   // One UPDATE sets a row once, so a call ended twice in the chunk keeps its last result, as the

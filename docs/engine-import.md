@@ -49,7 +49,14 @@ right after another one changes nothing.
 | `engine_transcript_files` | transcript file        | Offset and modification time take the new value                                                          |
 | `engine_pr_stats`         | linked PR              | `checked_at` takes the new time; the fields read from GitHub take its values, or keep theirs when it failed |
 
-A line copied into two transcripts, as a resumed session's, belongs to the file read first.
+A fork or a resume copies earlier lines into its new transcript with their `sessionId` field
+unchanged. A message, API call or tool call from such a copied line belongs to the session the line
+names, as in the old engine, whose incremental import always read the original first: the original
+transcript's own line takes the row over whatever file was read first, and a copy is stored under
+its file's session only when no row has the key yet, so it owns the row when the original
+transcript is gone. A subagent's lines carry their main session's id and still belong to the
+subagent. A `pr-link` row is keyed by its session too, so a copied link adds a row for the fork, as
+the old engine did.
 
 Values go through the mirror's column types ([engine-mirror-views.md](engine-mirror-views.md#type-mapping)),
 and text is stored as SQLite would read it back: cut at its first NUL, with half a surrogate pair

@@ -25,6 +25,7 @@ import {
   STALE_PATH,
 } from "@server/engine-import/testing/fixture.ts"
 import { OLD_ROWS } from "@server/engine-import/testing/old-rows.ts"
+import { callCost } from "@server/engine-runs/cost.ts"
 import { applyMigrations } from "./migrations.ts"
 
 /**
@@ -361,6 +362,124 @@ Deno.test("a pass waits for one already running before it reads anything", async
     } finally {
       holder.release()
     }
+  })
+})
+
+const ORIGINAL = `01a1d200-0000-7000-8000-000000000001`
+const FORK = `01a1d200-0000-7000-8000-000000000002`
+const FORK_DIR = `${ROOT}/-srv-code-fork`
+const ORIGINAL_PATH = `${FORK_DIR}/${ORIGINAL}.jsonl`
+const FORK_PATH = `${FORK_DIR}/${FORK}.jsonl`
+const SUBAGENT_PATH = `${FORK_DIR}/${ORIGINAL}/subagents/agent-s1.jsonl`
+const MODEL = `claude-opus-5-5`
+
+/** An assistant line of session `sessionId`: one API call of `input` tokens and one tool use. */
+function callLine(sessionId: string, name: string, minute: number, input: number): string {
+  return `${
+    JSON.stringify({
+      type: `assistant`,
+      sessionId,
+      uuid: `m-${name}`,
+      timestamp: new Date(Date.parse(`2026-11-02T09:00:00.000Z`) + minute * 60_000).toISOString(),
+      message: {
+        role: `assistant`,
+        id: `msg-${name}`,
+        model: MODEL,
+        usage: { input_tokens: input },
+        content: [{ type: `tool_use`, id: `t-${name}`, name: `Bash`, input: {} }],
+      },
+    })
+  }\n`
+}
+
+/** The original's two calls, as its own file and every copy holds them. */
+const ORIGINAL_LINES = callLine(ORIGINAL, `o1`, 0, 1000) + callLine(ORIGINAL, `o2`, 1, 2000)
+/** A fork: the original's lines copied unchanged, then a call of its own. */
+const FORK_TEXT = ORIGINAL_LINES + callLine(FORK, `f1`, 2, 4000)
+
+/** Each session's calls, cost, messages and tool calls, by session id. */
+async function owners(sql: postgres.Sql) {
+  const rows = await sql`
+    SELECT s.id, count(DISTINCT c.message_id)::int AS calls, sum(c.cost_micros)::int8::text AS cost,
+      (SELECT array_agg(uuid ORDER BY uuid) FROM engine_messages WHERE session_id = s.id) AS messages,
+      (SELECT array_agg(id ORDER BY id) FROM engine_tool_calls WHERE session_id = s.id) AS tools
+    FROM engine_sessions AS s LEFT JOIN engine_api_calls AS c ON c.session_id = s.id
+    GROUP BY s.id ORDER BY s.id`
+  return Object.fromEntries(rows.map(({ id, ...rest }) => [id, rest]))
+}
+
+const cost = (...inputs: number[]) =>
+  String(inputs.reduce((sum, input) => sum + callCost(MODEL, { input_tokens: input })!, 0))
+
+/** What the old engine stored: copied lines belong to the original, the fork keeps its own. */
+const OLD_OWNERS = {
+  [ORIGINAL]: {
+    calls: 2,
+    cost: cost(1000, 2000),
+    messages: [`m-o1`, `m-o2`],
+    tools: [`t-o1`, `t-o2`],
+  },
+  [FORK]: { calls: 1, cost: cost(4000), messages: [`m-f1`], tools: [`t-f1`] },
+}
+
+for (
+  const [order, first, second] of [
+    [`the fork before the original`, [FORK_PATH, FORK_TEXT], [ORIGINAL_PATH, ORIGINAL_LINES]],
+    [`the original before the fork`, [ORIGINAL_PATH, ORIGINAL_LINES], [FORK_PATH, FORK_TEXT]],
+  ] as const
+) {
+  Deno.test(`lines a fork copied belong to the original session when ${order} is read`, async () => {
+    await withSchema(async (sql) => {
+      const files = memoryFiles()
+      files.put(first[0], first[1], FIRST_MTIME)
+      await pass(sql, files)
+      files.put(second[0], second[1], SECOND_MTIME)
+      await pass(sql, files)
+      expect(await owners(sql)).toEqual(OLD_OWNERS)
+
+      // Every file read again: the owners stay and no row changes.
+      await sql`DELETE FROM engine_transcript_files`
+      expect(await pass(sql, files)).toMatchObject({ changed: 0 })
+      expect(await owners(sql)).toEqual(OLD_OWNERS)
+    })
+  })
+}
+
+Deno.test("a fork whose original transcript is missing owns the lines it copied", async () => {
+  await withSchema(async (sql) => {
+    const files = memoryFiles()
+    files.put(FORK_PATH, FORK_TEXT, FIRST_MTIME)
+    await pass(sql, files)
+    expect(await owners(sql)).toEqual({
+      [FORK]: {
+        calls: 3,
+        cost: cost(1000, 2000, 4000),
+        messages: [`m-f1`, `m-o1`, `m-o2`],
+        tools: [`t-f1`, `t-o1`, `t-o2`],
+      },
+    })
+  })
+})
+
+Deno.test("a line repeated in its own transcript is stored once, without failing the pass", async () => {
+  await withSchema(async (sql) => {
+    const files = memoryFiles()
+    files.put(ORIGINAL_PATH, ORIGINAL_LINES + ORIGINAL_LINES, FIRST_MTIME)
+    await pass(sql, files)
+    expect(await owners(sql)).toEqual({ [ORIGINAL]: OLD_OWNERS[ORIGINAL] })
+  })
+})
+
+Deno.test("a subagent's lines belong to the subagent, though they carry the main session's id", async () => {
+  await withSchema(async (sql) => {
+    const files = memoryFiles()
+    files.put(ORIGINAL_PATH, callLine(ORIGINAL, `o1`, 0, 1000), FIRST_MTIME)
+    files.put(SUBAGENT_PATH, callLine(ORIGINAL, `s1`, 1, 2000), FIRST_MTIME)
+    await pass(sql, files)
+    expect(await owners(sql)).toEqual({
+      [ORIGINAL]: { calls: 1, cost: cost(1000), messages: [`m-o1`], tools: [`t-o1`] },
+      [`${ORIGINAL}:s1`]: { calls: 1, cost: cost(2000), messages: [`m-s1`], tools: [`t-s1`] },
+    })
   })
 })
 

@@ -22,9 +22,9 @@ export interface Transcript {
 const SUBAGENT = /^agent-(.+)\.jsonl$/
 
 /**
- * A folder's entries by name, in UTF-16 code unit order. The order decides which file a line copied
- * into two transcripts (a resumed session's) is stored under, so it must not depend on the runtime
- * or the disk: `Deno.readDir` and the old engine list in disk order.
+ * A folder's entries by name, in UTF-16 code unit order. When the transcript a line was copied from
+ * is gone, the order decides which of its copies stores the line, so it must not depend on the
+ * runtime or the disk: `Deno.readDir` and the old engine list in disk order.
  */
 async function sortedDir(files: TranscriptFiles, path: string): Promise<DirEntry[]> {
   return (await files.readDir(path)).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
