@@ -22,12 +22,15 @@ From the top:
 
 1. **The month picker.** It changes only the sections below the figures. `[` and `]` step a month
    back and forward, `t` comes back to this month. A month is the engine's calendar month in
-   `Asia/Ho_Chi_Minh`, as every engine day is.
+   `Asia/Ho_Chi_Minh`, as every engine day is. Its name follows the app's locale, as the page's
+   dates do.
 2. **The figures, as of now, whatever the month.** "Spent today", "$42 of $200": the lead's runs
    that started on today's engine day against the daily budget. The bar warns from 90% of the
    budget and turns red past it; there is no percentage. "Merged per $100, last 7 days" and "last
    30 days", such as "3.2" with "8 issues for $250" under it, as Now reads them; a dash when
    nothing was merged or spent, so a $0 week never divides by zero. "Failed runs, last 7 days".
+   The three cards sit three in a row from `sm`; on a phone the two "Merged" cards share a row and
+   "Failed runs" takes the next one whole, so no card stands alone in half a row.
 3. **Spend per day** in the month, one line per kind of session (Interactive, Headless,
    Subagents), with the budget as a dashed line, "Budget $200". The chart's accessible name is
    "Spend per day in November 2026, by kind of session". "Show the numbers" opens the same numbers

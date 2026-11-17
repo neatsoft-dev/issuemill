@@ -20,21 +20,19 @@ import { PageAction, PageHeader } from "@spy4x/preact-ui/page-header"
 import { IconChatBubble } from "@spy4x/preact-icons"
 import { useRowCursor } from "@spy4x/preact-ui/row-cursor"
 import { type CursorRow, RunRow, WaitingLine, waitingTarget } from "./engine-rows.tsx"
-import { UsageMeter } from "@spy4x/preact-ui/usage-meter"
+import { SpentToday } from "./engine-parts.tsx"
 import {
   type EngineOverview,
   issueUrl,
   needsYouCount,
-  usdToMicros,
   waitingKey,
   type WaitingRow,
 } from "@domain/engine"
 import type { ConnectionStatus } from "./frame.tsx"
-import { cents, centsMicros, runName } from "./engine-overview-text.ts"
+import { centsMicros, runName, usd, usdMicros } from "./engine-overview-text.ts"
 import { perHundred } from "./engine-overview-screen.tsx"
 import { AnswerPanel, type AnswerStatus, type NowAnswer } from "./now-answer-panel.tsx"
 import {
-  BUDGET_WARN_PERCENT,
   failedBody,
   firstLine,
   LIVE_AGAIN_MS,
@@ -583,13 +581,7 @@ function Today({ overview }: { overview: EngineOverview }): JSX.Element {
     : null
   return (
     <div class="grid gap-4 text-muted sm:grid-cols-2" data-e2e="now-today">
-      <UsageMeter
-        label={T.spentToday}
-        used={overview.banner.todayMicros}
-        limit={usdToMicros(overview.banner.budgetUsd)}
-        format={centsMicros}
-        warnAt={BUDGET_WARN_PERCENT}
-      />
+      <SpentToday usedMicros={overview.banner.todayMicros} budgetUsd={overview.banner.budgetUsd} />
       {merged
         ? (
           <p class="flex flex-col gap-1 text-sm" data-e2e="now-merged">
@@ -620,7 +612,7 @@ function Alarm(
     return (
       <Notice
         tone="danger"
-        title={T.budgetSpent(centsMicros(alarm.todayMicros), cents(alarm.budgetUsd))}
+        title={T.budgetSpent(usdMicros(alarm.todayMicros), usd(alarm.budgetUsd))}
         action={action(RINGMASTER_PATHS.limits, T.changeBudget)}
         data-e2e="now-alarm"
       >

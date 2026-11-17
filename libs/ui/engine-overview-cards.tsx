@@ -25,9 +25,8 @@ import {
   TEXT,
   usd,
   usdMicros,
-  waitingBadge,
 } from "./engine-overview-text.ts"
-import { EngineStatus, InlineLinks, IssueLink, LINK, PrLink } from "./engine-parts.tsx"
+import { EngineStatus, InlineLinks, IssueLink, LINK, PrLink, WaitingKind } from "./engine-parts.tsx"
 import { type Navigate, projectPath } from "./progressive.tsx"
 
 /** Where a run's page is, and how to go there without a page load. */
@@ -371,10 +370,9 @@ function WaitingList({ rows, now }: { rows: readonly WaitingRow[]; now: number }
  * An outsider's badge comes before the title. All text is plain text.
  */
 function WaitingLine({ row, now }: { row: WaitingRow; now: number }): JSX.Element {
-  const label = waitingBadge(row.kind)
   const href = githubHref(row.url) ?? (row.issue ? issueUrl(row.issue) : null)
   const outside = row.kind === `outside`
-  const badge = <Badge text={label.text} color={label.color} type="outline" />
+  const badge = <WaitingKind kind={row.kind} />
   return (
     <li class="flex items-start justify-between gap-3 py-3" data-e2e="engine-waiting-row">
       <div class="flex min-w-0 flex-col gap-1">

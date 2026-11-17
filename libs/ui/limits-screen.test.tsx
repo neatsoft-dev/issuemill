@@ -162,6 +162,11 @@ async function type(typed: string) {
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)))
 
 describe(`The Limits page`, () => {
+  it(`gives today's spend its own direction, so a right-to-left page reads it in order`, async () => {
+    await mount()
+    expect(one(`limits-spent`)?.getAttribute(`dir`)).toBe(`auto`)
+  })
+
   it(`titles the page and shows the budget, today's spend and each project in the API's order`, async () => {
     await mount()
     expect(text(`page-title`)).toBe(`Limits`)

@@ -238,7 +238,7 @@ describe(`Now's alarms`, () => {
       }),
     })
     const [alarm] = all(`now-alarm`)
-    expect(alarm.textContent).toContain(`Today's budget is spent: $200.00 of $200.00.`)
+    expect(alarm.textContent).toContain(`Today's budget is spent: $200 of $200.`)
     expect(alarm.textContent).toContain(NOW_TEXT.budgetSpentBody)
     const link = [...document.querySelectorAll(`a`)].find((a) => a.textContent === `Change budget`)
     expect(link?.getAttribute(`href`)).toBe(`/limits`)
@@ -399,13 +399,46 @@ describe(`Now's rows`, () => {
     expect(row.textContent).toContain(`28 min`)
   })
 
-  it(`writes every cost and budget with cents, above $10 as below`, async () => {
+  it(`writes every run's cost with cents, above $10 as below`, async () => {
     await mount({ overview: overview({ running: [running({ costMicros: 12_000_000 })] }) })
     expect(all(`now-running-row`)[0].textContent).toContain(`$12.00`)
-    expect(one(`now-today`)?.textContent).toContain(`$42.00`)
-    expect(one(`now-today`)?.textContent).toContain(`$200.00`)
     await mount({ overview: overview({ running: [running({ costMicros: 420_000 })] }) })
     expect(all(`now-running-row`)[0].textContent).toContain(`$0.42`)
+  })
+
+  it(`writes Spent today as Spend does: "$42 of $200", isolated, no percentage, what is left aloud`, async () => {
+    await mount()
+    const today = one(`now-today`)!
+    expect(today.textContent).toContain(`Spent today`)
+    // Isolated, so a right-to-left page reads the sum whole and in order.
+    expect(today.textContent).toContain(`⁨$42 of $200⁩`)
+    expect(today.textContent).not.toContain(`%`)
+    expect(today.querySelector(`[role="meter"]`)?.getAttribute(`aria-valuetext`)).toBe(
+      `$42 of $200, $158 left`,
+    )
+  })
+
+  it(`keeps Spent today isolated and in English over the budget and at it`, async () => {
+    await mount({
+      overview: overview({
+        banner: { ...overview().banner, todayMicros: 212_000_000, budgetUsd: 200 },
+      }),
+    })
+    const today = one(`now-today`)!
+    expect(today.textContent).toContain(`⁨$212 of $200⁩`)
+    expect(today.querySelector(`[role="meter"]`)?.getAttribute(`aria-valuetext`)).toBe(
+      `$212 of $200, $12 over`,
+    )
+  })
+
+  it(`says the limit is reached when Spent today equals the budget`, async () => {
+    await mount({
+      overview: overview({
+        banner: { ...overview().banner, todayMicros: 200_000_000, budgetUsd: 200 },
+      }),
+    })
+    expect(one(`now-today`)!.querySelector(`[role="meter"]`)?.getAttribute(`aria-valuetext`))
+      .toBe(`$200 of $200, limit reached`)
   })
 
   it(`writes a run's time as "1 h 27 min"`, async () => {

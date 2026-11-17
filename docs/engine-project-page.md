@@ -31,7 +31,8 @@ have none. Its screen is `ProjectScreen` (`libs/ui/project-screen.tsx`), wired b
   of their own. Empty, it says "The queue is empty. Open issues join it at the lead's
   next check."
 - **Recent runs**: the newest 10, and "View all ›" to the Runs page filtered to this project
-  (`/runs?project=<name>`).
+  (`/runs?project=<name>`). A run with no issue is titled by its kind ("Lead run"); its start is in
+  the line under the title only.
 - **Stop all runs** asks first, then asks each of this project's runs going now to wrap up and
   stop (the command `engine.run.stop` with `{ id, "now": false }`). Only the new engine's runs can
   be stopped; until the handover the old engine's runs answer "No such run", and the toast says

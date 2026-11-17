@@ -70,6 +70,9 @@ export const plural = (n: number, one: string, many = `${one}s`): string =>
 // A run's name and its status's words live in the domain: the server's search matches them too.
 export { issueNumber, MODE_NAMES, RUN_STATUSES, runName }
 
+/** "Lead run": a run mode's name, a lead's when it has none, "Agent run" for an unknown one. */
+export const modeName = (mode?: RunMode): string => MODE_NAMES[mode ?? RunMode.Lead] ?? `Agent run`
+
 /** "Run on #12, <when>": the start time tells two runs of one issue apart. */
 export function runNameAt(run: { issue: string | null; mode?: RunMode }, when: string): string {
   return run.issue ? `${runName(run, when)}, ${when}` : runName(run, when)

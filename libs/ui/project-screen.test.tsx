@@ -425,6 +425,32 @@ describe(`A project's sections`, () => {
     expect(one(`now-needs-row`)?.querySelector(`a`)?.getAttribute(`href`)).toBe(`/runs/${OLD_RUN}`)
   })
 
+  it(`draws Blocked in Needs you exactly as the queue draws it`, async () => {
+    await mount({
+      overview: overview({
+        waiting: {
+          rows: [waitingRow({ kind: `blocked` }), waitingRow({ kind: `decision` })],
+          checkedAt: ago(3),
+          failures: [],
+        },
+        queue: { counts: {}, open: [item({ status: `blocked` })] },
+      }),
+    })
+    const queued = all(`project-queue-row`)[0].querySelector(`[title]`)
+    const [blocked, decision] = all(`now-needs-row`).map((row) => row.querySelector(`[title]`))
+    expect(queued?.textContent).toBe(`Blocked`)
+    expect(blocked?.outerHTML).toBe(queued?.outerHTML)
+    // Any other kind keeps its badge, which has no status tooltip.
+    expect(decision).toBeNull()
+  })
+
+  it(`titles a Recent run with no issue by its kind alone, its start only in the line under it`, async () => {
+    await mount({ overview: overview({ runs: [ended({ issue: null, title: null })] }) })
+    const [row] = all(`project-recent-row`)
+    expect(text(`project-recent-title`)).toBe(`Lead run`)
+    expect(row.textContent).toContain(`12 Nov 07:00`)
+  })
+
   it(`links Recent runs to each run and to the Runs page for this project`, async () => {
     await mount()
     expect(all(`project-recent-row`)[0].querySelector(`a`)?.getAttribute(`href`)).toBe(

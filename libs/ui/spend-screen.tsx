@@ -12,7 +12,7 @@ import type { JSX } from "preact"
 import { IconChevronDown } from "@spy4x/preact-icons"
 import { useEffect, useState } from "preact/hooks"
 import { DEFAULT_CHART_PALETTE } from "@spy4x/preact-charts/colors"
-import { Kpi, KpiGrid } from "@spy4x/preact-charts/kpi"
+import { Kpi } from "@spy4x/preact-charts/kpi"
 import { LineChart } from "@spy4x/preact-charts/line-chart"
 import { RankedBars } from "@spy4x/preact-charts/ranked-bars"
 import { Button } from "@spy4x/preact-ui/button"
@@ -26,31 +26,21 @@ import { Notice } from "@spy4x/preact-ui/notice"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { PeriodStepper } from "@spy4x/preact-ui/period-stepper"
 import { Table } from "@spy4x/preact-ui/table"
-import { UsageMeter } from "@spy4x/preact-ui/usage-meter"
 import type { Formatters } from "@spy4x/time/format"
 import { type Period, periodLabel } from "@spy4x/time/period"
-import {
-  type EngineSpend,
-  MICROS_PER_USD,
-  projectLabel,
-  type TimeLost,
-  usdToMicros,
-} from "@domain/engine"
+import { type EngineSpend, MICROS_PER_USD, projectLabel, type TimeLost } from "@domain/engine"
 import { BUDGET_TEXT, BudgetField } from "./budget-field.tsx"
 import { duration, KIND_NAMES, TEXT, usd, usdMicros } from "./engine-overview-text.ts"
-import { LINK } from "./engine-parts.tsx"
+import { LINK, SpentToday } from "./engine-parts.tsx"
 import { type Navigate, RINGMASTER_PATHS } from "./progressive.tsx"
-import { BUDGET_WARN_PERCENT, SKELETON_DELAY_MS, STALE_CHECK_MS } from "./now-text.ts"
+import { SKELETON_DELAY_MS, STALE_CHECK_MS } from "./now-text.ts"
 
 /** Every fixed string of the Spend page, in the spec's words. */
 export const SPEND_TEXT = {
   title: `Spend`,
   subtitle: `What runs cost, by day and by project`,
   keyFigures: `Today and recent weeks`,
-  spentToday: `Spent today`,
   allLimits: `All limits`,
-  meterValue: (used: string, limit: string) => `${used} of ${limit}`,
-  meterSpoken: (used: string, limit: string, left: string) => `${used} of ${limit}, ${left} left`,
   merged7: `Merged per $100, last 7 days`,
   merged30: `Merged per $100, last 30 days`,
   failed7: `Failed runs, last 7 days`,
@@ -190,7 +180,7 @@ export function SpendScreen(props: SpendScreenProps): JSX.Element {
         onChange={props.onPeriodChange}
         now={props.now}
         timeZone={props.timeZone}
-        locale="en-GB"
+        locale={format.locale}
         singleKeys={props.singleKeys ?? true}
         class="self-start"
       />
@@ -229,7 +219,7 @@ function SpendBody(
 ): JSX.Element {
   const { spend, period, error } = props
   const format = useFormat()
-  const month = periodLabel(period, `en-GB`)
+  const month = periodLabel(period, format.locale)
   let sections: JSX.Element | null
   if (!covers(spend, period)) sections = error === null ? <Loading rows={4} /> : null
   else sections = <MonthSections spend={spend} month={month} />
@@ -272,19 +262,7 @@ function KeyFigures(
       data-e2e="spend-figures"
     >
       <div class="flex flex-col gap-1">
-        <UsageMeter
-          label={SPEND_TEXT.spentToday}
-          used={spend.todayMicros}
-          limit={usdToMicros(spend.budgetUsd)}
-          format={usdMicros}
-          warnAt={BUDGET_WARN_PERCENT}
-          labels={{
-            value: (used, limit) => SPEND_TEXT.meterValue(used, limit),
-            valueText: (used, limit, _percent, left) => SPEND_TEXT.meterSpoken(used, limit, left),
-            valueTextNear: (used, limit, _percent, left) =>
-              SPEND_TEXT.meterSpoken(used, limit, left),
-          }}
-        />
+        <SpentToday usedMicros={spend.todayMicros} budgetUsd={spend.budgetUsd} />
         <Budget budgetUsd={spend.budgetUsd} online={online} onBudget={onBudget} />
         <Link
           class={`${LINK} ${TAP} inline-flex items-center self-start text-sm`}
@@ -295,11 +273,17 @@ function KeyFigures(
           {SPEND_TEXT.allLimits}
         </Link>
       </div>
-      <KpiGrid minWidth="9rem">
+      {/* Two and one wide on a phone, three from `sm`: KpiGrid's auto-fit left the third alone. */}
+      <div class="grid grid-cols-2 gap-3 sm:grid-cols-3" data-e2e="spend-kpis">
         <Kpi tone="neutral" label={SPEND_TEXT.merged7} value={week.value} sub={week.sub} />
         <Kpi tone="neutral" label={SPEND_TEXT.merged30} value={month.value} sub={month.sub} />
-        <Kpi tone="neutral" label={SPEND_TEXT.failed7} value={format.number(k.failed7)} />
-      </KpiGrid>
+        <Kpi
+          tone="neutral"
+          label={SPEND_TEXT.failed7}
+          value={format.number(k.failed7)}
+          class="col-span-2 sm:col-span-1"
+        />
+      </div>
     </section>
   )
 }

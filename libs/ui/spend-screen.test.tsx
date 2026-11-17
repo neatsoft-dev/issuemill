@@ -169,6 +169,20 @@ describe(`Spend's figures`, () => {
     expect(navigated).toEqual([`/limits`])
   })
 
+  it(`lays the three figure cards out as two and one wide on a phone, three in a row from sm`, async () => {
+    await mount()
+    const grid = one(`spend-kpis`)!
+    expect(grid.className.split(` `)).toEqual(
+      expect.arrayContaining([`grid-cols-2`, `sm:grid-cols-3`]),
+    )
+    expect(grid.getAttribute(`style`)).toBeNull()
+    const cards = [...grid.children]
+    expect(cards.length).toBe(3)
+    expect(cards[2].className.split(` `)).toEqual(
+      expect.arrayContaining([`col-span-2`, `sm:col-span-1`]),
+    )
+  })
+
   it(`gives merged per $100 over 7 days as "3.2" with "8 issues for $250", and a dash for $0`, async () => {
     await mount()
     const figures = text(`spend-figures`)!
@@ -206,6 +220,16 @@ describe(`Spend's figures`, () => {
 })
 
 describe(`Spend's month`, () => {
+  it(`names the month in the app's locale, in the stepper and in the chart's name`, async () => {
+    const november = new Intl.DateTimeFormat(`ar-EG`, { month: `long`, year: `numeric` })
+      .format(new Date(`2026-11-15T00:00:00Z`))
+    await mount({}, arabic)
+    const shown = document.querySelector(`[role="group"] [aria-live="polite"]`)
+    expect(shown?.textContent).toBe(november)
+    expect(one(`spend-daily`)!.querySelector(`[aria-label]`)?.getAttribute(`aria-label`))
+      .toContain(`Spend per day in ${november}`)
+  })
+
   it(`names the chart for the month and keeps its numbers in a closed table`, async () => {
     await mount()
     const chart = one(`spend-daily`)!.querySelector(`[aria-label]`)

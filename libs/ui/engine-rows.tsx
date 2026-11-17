@@ -6,20 +6,12 @@
  * @module
  */
 import type { ComponentChildren, JSX } from "preact"
-import { Badge } from "@spy4x/preact-ui/badge"
 import { Elapsed, useFormat } from "@spy4x/preact-ui/format"
 import { Link } from "@spy4x/preact-ui/link"
 import type { useRowCursor } from "@spy4x/preact-ui/row-cursor"
 import { githubHref, issueUrl, type RunningRun, type WaitingRow } from "@domain/engine"
-import { EngineStatus } from "./engine-parts.tsx"
-import {
-  centsMicros,
-  duration,
-  issueNumber,
-  runName,
-  runStatus,
-  waitingBadge,
-} from "./engine-overview-text.ts"
+import { EngineStatus, WaitingKind } from "./engine-parts.tsx"
+import { centsMicros, duration, issueNumber, runName, runStatus } from "./engine-overview-text.ts"
 import { age, answeredWith, NOW_TEXT as T } from "./now-text.ts"
 import type { Navigate } from "./progressive.tsx"
 
@@ -148,7 +140,6 @@ export function WaitingLine(
   },
 ): JSX.Element {
   const format = useFormat()
-  const badge = waitingBadge(row.kind)
   const meta = [
     row.project,
     row.answer !== null
@@ -160,7 +151,7 @@ export function WaitingLine(
     <>
       <span class="flex min-w-0 items-center gap-2 sm:flex-1">
         <span class="shrink-0">
-          <Badge text={badge.text} color={badge.color} type="outline" />
+          <WaitingKind kind={row.kind} />
         </span>
         <span class="line-clamp-2 min-w-0 wrap-anywhere sm:line-clamp-1" dir="auto">
           {row.title}

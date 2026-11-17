@@ -36,8 +36,8 @@ import {
   centsMicros,
   duration,
   issueNumber,
+  modeName,
   queueStatus,
-  runName,
   runStatus,
 } from "./engine-overview-text.ts"
 import { EngineStatus, IssueLink, LINK } from "./engine-parts.tsx"
@@ -524,7 +524,7 @@ function RecentRow(
   const started = `${format.dayMonth(run.startedAt)} ${format.time(run.startedAt)}`
   const title = run.issue
     ? [issueNumber(run.issue), run.title].filter(Boolean).join(` `)
-    : runName(run, started)
+    : modeName(run.mode)
   return (
     <CursorRowBox cursor={cursor} e2e="project-recent-row">
       <Link href={href} navigate={navigate} class={`${ROW} sm:flex-row sm:items-center sm:gap-4`}>

@@ -173,7 +173,6 @@ export const NOW_TEXT = {
   loading: `Loading Now`,
   retry: `Try again`,
   error: (what: string) => `Couldn't load ${what}. Check your connection, then try again.`,
-  spentToday: `Spent today`,
   merged7: `Merged per $100, 7 days`,
   budgetSpent: (used: string, cap: string) => `Today's budget is spent: ${used} of ${cap}.`,
   budgetSpentBody: `Runs already going finish. No new run starts until midnight.`,

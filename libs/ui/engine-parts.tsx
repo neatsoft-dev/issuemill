@@ -6,9 +6,19 @@
  * @module
  */
 import { Fragment, type JSX } from "preact"
+import { Badge } from "@spy4x/preact-ui/badge"
+import { isolate } from "@spy4x/preact-ui/bdi"
 import { StatusMark } from "@spy4x/preact-ui/status-mark"
-import { issueUrl, prLink } from "@domain/engine"
-import { issueNumber, type StatusLabel } from "./engine-overview-text.ts"
+import { UsageMeter } from "@spy4x/preact-ui/usage-meter"
+import { issueUrl, prLink, usdToMicros } from "@domain/engine"
+import {
+  issueNumber,
+  queueStatus,
+  type StatusLabel,
+  usdMicros,
+  waitingBadge,
+} from "./engine-overview-text.ts"
+import { BUDGET_WARN_PERCENT } from "./now-text.ts"
 
 /** The house focus ring for inline links. */
 export const LINK =
@@ -36,6 +46,50 @@ export function EngineStatus({ label }: { label: StatusLabel }): JSX.Element {
       <StatusMark status={label.status} label={label.text} />
     </span>
   )
+}
+
+/**
+ * A "Needs you" row's kind as an outlined badge, except "Blocked": that is a queue item's status,
+ * so it is the same status mark the queue and the run list draw, and looks the same on every page.
+ */
+export function WaitingKind({ kind }: { kind: string }): JSX.Element {
+  if (kind === `blocked`) return <EngineStatus label={queueStatus(`blocked`, null)} />
+  const badge = waitingBadge(kind)
+  return <Badge text={badge.text} color={badge.color} type="outline" />
+}
+
+/**
+ * "Spent today: $42 of $200" as Now and Spend draw it, in Limits' money format ({@link usdMicros}).
+ * The bar shows the share, so the text gives no percentage; the spoken value says what is left.
+ */
+export function SpentToday({ usedMicros, budgetUsd }: { usedMicros: number; budgetUsd: number }) {
+  return (
+    <UsageMeter
+      label={SPENT_TODAY.label}
+      used={usedMicros}
+      limit={usdToMicros(budgetUsd)}
+      format={usdMicros}
+      warnAt={BUDGET_WARN_PERCENT}
+      labels={SPENT_TODAY.meter}
+    />
+  )
+}
+
+/** The words of {@link SpentToday}. */
+export const SPENT_TODAY = {
+  label: `Spent today`,
+  meter: {
+    // Isolated, so an Arabic page still reads "$2.50 of $300" whole and in order.
+    value: (used: string, limit: string) => isolate(`${used} of ${limit}`),
+    valueOver: (used: string, limit: string) => isolate(`${used} of ${limit}`),
+    valueText: (used: string, limit: string, _percent: string, left: string) =>
+      `${used} of ${limit}, ${left} left`,
+    valueTextNear: (used: string, limit: string, _percent: string, left: string) =>
+      `${used} of ${limit}, close to the limit, ${left} left`,
+    valueTextReached: (used: string, limit: string) => `${used} of ${limit}, limit reached`,
+    valueTextOver: (used: string, limit: string, over: string) =>
+      `${used} of ${limit}, ${over} over`,
+  },
 }
 
 /** Links after a label, comma-separated: "PRs seed#160, seed#161". */

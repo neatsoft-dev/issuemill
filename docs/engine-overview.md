@@ -35,8 +35,8 @@ Now answers one question: what runs now, and what needs the owner. Top to bottom
    (`libs/domain/engine/needs-you.ts`), the same function as the rail's badge and the "Needs you"
    title, so the three always agree. It counts only the rows with no answer
    ([engine-asks.md](engine-asks.md#answers-to-needs-you)).
-2. **Today**, muted: today's spend against the daily budget, a bar that warns from 90%, and merged
-   issues per $100 over 7 days.
+2. **Today**, muted: today's spend against the daily budget, "Spent today", "$42 of $200", as Spend
+   writes it, with a bar that warns from 90%, and merged issues per $100 over 7 days.
 3. **Alarms**, each with one action: the spent budget (**Change budget**, to
    [Limits](limits-page.md)), a run that failed in the last 24 hours (**Open run**), whose second
    line says what happened and what the system did: the failure counts as an attempt, and the
@@ -51,8 +51,9 @@ Now answers one question: what runs now, and what needs the owner. Top to bottom
    the lead checks the queue every 30 minutes, or, when every project's lead limit is 0, says so
    with **Open projects**.
 6. **Needs you**, hidden when empty: the open asks and blocked queue items, oldest first, one line
-   each with its kind, project, age and "Pushed 14:02", the time of the run's first `ask` push at or
-   after the row's start. The first 10 show; "Show N more" reveals the rest in place and moves
+   each with its kind (an outlined badge, or for a blocked item the queue's "Blocked" status mark),
+   project, age and "Pushed 14:02", the time of the run's first `ask` push at or after the row's
+   start. The first 10 show; "Show N more" reveals the rest in place and moves
    focus to the first new row. Each row in the data carries its address (`askId`, or `issue` and
    `since`) and its live `answer`, or `null`. An answered row stays listed after the ones that
    wait, as "Answered: Ship today · 14:32" ("Done" for Mark done, "Own answer" for a decision
@@ -91,7 +92,8 @@ With no projects Now asks for one (**Add project**). While it loads it shows not
 then skeletons shaped like Now: the first line, the "Today" meter and rows. A failed first read shows an error with **Try again** per section; a failed later
 read keeps the last overview under one error. Offline, it keeps what was running at the last read,
 says so, and stops the clocks; with nothing read yet it says so in a card. Times read "1 h 27 min"
-and every cost and budget has cents ("$12.00"), since a run often costs under a dollar. While the live socket reconnects it says "Live updates paused.
+and every run's cost has cents ("$12.00"), since a run often costs under a dollar; the day's spend
+and budget read as on Spend and Limits ("$42 of $200"). While the live socket reconnects it says "Live updates paused.
 Reconnecting…", then "Live again." for a few seconds.
 
 ### The admin overview

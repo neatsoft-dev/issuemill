@@ -198,7 +198,12 @@ function BudgetList(
     <SettingList>
       <SettingRow
         label={T.budgetLabel}
-        value={<span data-e2e="limits-spent">{T.spentToday(usdMicros(budget.todayMicros))}</span>}
+        // Its own direction, so an Arabic page reads "$42 spent today" whole and in order.
+        value={
+          <span dir="auto" data-e2e="limits-spent">
+            {T.spentToday(usdMicros(budget.todayMicros))}
+          </span>
+        }
         action={
           <BudgetField
             budgetUsd={budget.budgetUsd}
