@@ -1,7 +1,7 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { QueueStatus } from "./queue.ts"
-import { ceilingFull, noLeadRoom } from "./room.ts"
+import { ceilingFull, noLeadRoom, NoSlot, noSlotIn } from "./room.ts"
 import { item, running } from "./testing/inputs.ts"
 
 const limits = new Map([[`seed`, 2]])
@@ -76,4 +76,25 @@ Deno.test(`a run on no issue is held by its project's queued exclusive item`, ()
     why: `seed has 2 of 2 lead runs`,
     total: false,
   })
+})
+
+Deno.test(`a no-slot reason is recognized exactly, from what noLeadRoom wrote and nothing else`, () => {
+  const a = item(`spy4x/seed#1`)
+  const inputs = { ceiling: 3, limits, running: [run(null), run(null)] }
+  const project = noLeadRoom(a, [a], inputs, [])!.why
+  const ceiling = noLeadRoom(a, [a], inputs, [item(`spy4x/oko#9`)])!.why
+  expect(noSlotIn(project, `seed`)).toBe(NoSlot.Project)
+  expect(noSlotIn(ceiling, null)).toBe(NoSlot.Ceiling)
+  expect(noSlotIn(project, `oko`)).toBe(null)
+  expect(noSlotIn(project, null)).toBe(null)
+  for (
+    const other of [
+      `seed has 02 of 2 lead runs`,
+      `seed has 2 of 2 lead runs, held`,
+      `continue 01a1: seed has 2 of 2 lead runs`,
+      `waits for 1 running lead to finish`,
+      `seed runs alone: spy4x/seed#3`,
+      `3 of 3 lead runs are active overall.`,
+    ]
+  ) expect([other, noSlotIn(other, `seed`)]).toEqual([other, null])
 })

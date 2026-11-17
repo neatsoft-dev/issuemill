@@ -33,6 +33,7 @@
     "./libs/server/imports",
     "./libs/server/engine-import",
     "./libs/server/engine-mirror",
+    "./libs/server/engine-parity",
     "./libs/server/engine-overview",
     "./libs/server/engine-run",
     "./libs/server/engine-runs",
@@ -205,6 +206,10 @@
     "engine:retro": {
       "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N=$DB_HOST:$DB_PORT -R ./infra/scripts/engine-retro.ts",
       "description": "Runs the new engine's daily retro in shadow mode: expires lessons and prints the retro's brief, starting no run and sending nothing (docs/engine-lessons.md)"
+    },
+    "engine:parity": {
+      "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N=$DB_HOST:$DB_PORT -R=$ENGINE_SQLITE_PATH ./infra/scripts/engine-parity.ts",
+      "description": "Writes the parity report for one UTC day, read only: every dashboard view on both sides, that day's spend and the queue's differences, explained or not; --day <yyyy-mm-dd>, --markdown for a GitHub comment (docs/engine-parity.md)"
     },
     "engine:compare": {
       "command": "deno run --no-prompt --env-file=infra/envs/.env -E -N=$DB_HOST:$DB_PORT -R=$ENGINE_SQLITE_PATH ./infra/scripts/engine-compare.ts",
@@ -448,6 +453,7 @@
     "@server/imports/": "./libs/server/imports/",
     "@server/engine-import/": "./libs/server/engine-import/",
     "@server/engine-mirror/": "./libs/server/engine-mirror/",
+    "@server/engine-parity/": "./libs/server/engine-parity/",
     "@server/engine-overview/": "./libs/server/engine-overview/",
     "@server/engine-run/": "./libs/server/engine-run/",
     "@server/engine-runs/": "./libs/server/engine-runs/",

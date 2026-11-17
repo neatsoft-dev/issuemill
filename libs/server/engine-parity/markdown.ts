@@ -1,0 +1,148 @@
+/**
+ * The parity report as Markdown for a GitHub comment (docs/engine-parity.md).
+ *
+ * @module
+ */
+import { causeText, type QueueLine } from "./classify.ts"
+import type { CostLine, ParityReport, Spend, ViewLine } from "./parity.ts"
+
+/** A longer cell is cut here, so one huge value cannot swamp the comment. */
+export const CELL_CHARS = 300
+
+/** `owner/repo#n`, which GitHub would link, adding a "mentioned" event to the issue. */
+const ISSUE_REF = /[\w.-]+\/[\w.-]+#\d+/g
+
+/**
+ * `text` safe in a table cell: one line, at most {@link CELL_CHARS} characters, backslashes and
+ * pipes escaped and `<` written as an entity, so a value cannot close the table or open an HTML tag.
+ * Issue references become code spans, so posting the report mentions no issue.
+ */
+function cell(text: string | null): string {
+  const flat = (text ?? `–`).replaceAll(`\n`, ` `)
+  const cut = flat.length > CELL_CHARS ? `${flat.slice(0, CELL_CHARS)}…` : flat
+  return cut.replaceAll(`\\`, `\\\\`).replaceAll(`|`, `\\|`).replaceAll(`<`, `&lt;`)
+    .replace(ISSUE_REF, (ref) => `\`${ref}\``)
+}
+
+const row = (cells: (string | null)[]) => `| ${cells.map(cell).join(` | `)} |`
+const verdict = (clean: boolean) => clean ? `clean` : `differs`
+
+function viewLines(views: ViewLine[]): string[] {
+  const out = [
+    row([`View`, `SQLite rows`, `Postgres rows`, `Only in SQLite`, `Only in Postgres`]),
+    `| --- | --- | --- | --- | --- |`,
+    ...views.map((view) =>
+      row([
+        view.view,
+        String(view.sqlite),
+        String(view.postgres),
+        view.columns ? `columns differ` : String(view.onlySqlite),
+        view.columns ? `columns differ` : String(view.onlyPostgres),
+      ])
+    ),
+    ``,
+  ]
+  for (const view of views) {
+    if (view.columns) {
+      out.push(
+        `**${view.view}:** SQLite has ${view.columns.sqlite.join(`, `)}; Postgres has ` +
+          `${view.columns.postgres.join(`, `)}. Its rows were not compared.`,
+        ``,
+      )
+    }
+    const shown = [
+      ...view.sample.onlySqlite.map((r) => [`SQLite`, JSON.stringify(r)]),
+      ...view.sample.onlyPostgres.map((r) => [`Postgres`, JSON.stringify(r)]),
+    ]
+    if (!shown.length) continue
+    out.push(
+      `<details><summary>${view.view}: rows only one side has (first ${shown.length})</summary>`,
+      ``,
+      row([`Side`, `Row`]),
+      `| --- | --- |`,
+      ...shown.map(row),
+      ``,
+      `</details>`,
+      ``,
+    )
+  }
+  return out
+}
+
+const money = (spend: Spend | null) => spend ? `$${spend.costUsd.toFixed(2)}` : null
+const sessions = (spend: Spend | null) => spend ? String(spend.sessions) : null
+
+function costLines(lines: CostLine[]): string[] {
+  if (!lines.length) return [`No spend on either side that day.`, ``]
+  return [
+    row([`Kind`, `Old sessions`, `New sessions`, `Old cost`, `New cost`, `Same`]),
+    `| --- | --- | --- | --- | --- | --- |`,
+    ...lines.map((line) =>
+      row([
+        line.kind,
+        sessions(line.old),
+        sessions(line.new),
+        money(line.old),
+        money(line.new),
+        line.same ? `yes` : `no`,
+      ])
+    ),
+    ``,
+  ]
+}
+
+function queueTable(title: string, lines: QueueLine[]): string[] {
+  const out = [`### ${title} (${lines.length})`, ``]
+  if (!lines.length) return [...out, `None.`, ``]
+  return [
+    ...out,
+    row([`Project`, `Issue`, `Only`, `At`, `Cause`, `New engine's reason`, `Old engine's reason`]),
+    `| --- | --- | --- | --- | --- | --- | --- |`,
+    ...lines.map((line) =>
+      row([
+        line.project,
+        line.issue,
+        line.only,
+        line.only === `old` ? line.oldAt : line.newAt,
+        causeText(line),
+        line.newReason,
+        line.oldReason,
+      ])
+    ),
+    ``,
+  ]
+}
+
+/** The report as Markdown: the overall verdict, then data, costs and queue with a verdict each. */
+export function parityMarkdown(report: ParityReport): string {
+  const { data, costs, queue } = report
+  const out = [
+    `# Parity report for ${report.day} (UTC, 00:00 to 24:00)`,
+    ``,
+    `**Verdict: ${verdict(report.clean)}.** Data ${verdict(data.clean)}, costs ` +
+    `${verdict(costs.clean)}, queue ${verdict(queue.clean)}.`,
+    ``,
+    `## Data: ${verdict(data.clean)}`,
+    ``,
+    `Every dashboard view, old SQLite against Postgres, snapshots taken at ${data.takenAt}.`,
+    ``,
+    ...viewLines(data.views),
+    `## Costs: ${verdict(costs.clean)}`,
+    ``,
+    `\`v_daily_spend\` for ${costs.day}, the homelab's local day (Asia/Ho_Chi_Minh).`,
+    ``,
+    ...costs.note ? [costs.note, ``] : costLines(costs.lines),
+    `## Queue: ${verdict(queue.clean)}`,
+    ``,
+  ]
+  if (!queue.window) return [...out, queue.note ?? ``, ``].join(`\n`)
+  out.push(
+    `Compared window: ${queue.window.from} to ${queue.window.to}. Both engines chose ` +
+      `${queue.both}; ${queue.explained} differences explained, ${queue.unexplained} not. ` +
+      `Old starts outside the window, not compared: ${queue.oldStartsOutside}.`,
+    ``,
+    ...queueTable(`Unexplained`, queue.lines.filter((line) => !line.explained)),
+    ...queueTable(`Explained`, queue.lines.filter((line) => line.explained)),
+  )
+  return out.join(`\n`)
+}

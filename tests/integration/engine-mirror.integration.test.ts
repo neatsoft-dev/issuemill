@@ -400,6 +400,33 @@ Deno.test("the comparison reports a row that differs, from both sides", async ()
   })
 })
 
+Deno.test("a view whose columns differ is a difference of its own, and the next views are still compared", async () => {
+  await withSchema(async (sql) => {
+    const db = await mirroredViews(sql)
+    // The live case of spy4x/ringmaster#360: the old v_goal has a column Postgres lacks.
+    const [{ sql: text }] = db.prepare(`SELECT sql FROM sqlite_master WHERE name = 'v_goal'`)
+      .all() as { sql: string }[]
+    db.exec(`DROP VIEW v_goal`)
+    db.exec(text.replace(`CREATE VIEW v_goal AS`, `CREATE VIEW v_goal_old AS`))
+    db.exec(`CREATE VIEW v_goal AS SELECT *, 0 AS red_main FROM v_goal_old`)
+    const result = await compareViews(db, sql, [`v_goal`, `v_tool_stats`], {
+      v_tool_stats: () => true,
+    })
+    expect(result.error).toBeUndefined()
+    expect(result.success).toBe(false)
+    const [goal, tools] = result.output
+    expect(goal.columns?.sqlite.at(-1)).toBe(`red_main`)
+    expect(goal.columns?.postgres).not.toContain(`red_main`)
+    expect([goal.onlySqlite, goal.onlyPostgres]).toEqual([[], []])
+    expect(tools.view).toBe(`v_tool_stats`)
+    expect(tools.columns).toBeUndefined()
+    expect(tools.onlySqlite).toEqual([])
+    expect(tools.kept?.sqlite.length).toBe(tools.sqlite)
+    expect(tools.kept?.postgres).toEqual(tools.kept?.sqlite)
+    db.close()
+  })
+})
+
 Deno.test("the timer's pass leaves the transcript tables and PR stats to the import and keeps import_since", async () => {
   await withSchema(async (sql) => {
     const db = createOldEngine()

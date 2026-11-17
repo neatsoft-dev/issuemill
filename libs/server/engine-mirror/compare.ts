@@ -61,7 +61,14 @@ export interface ViewReport {
   /** Rows only one side has, after normalizing; a changed row shows on both. */
   onlySqlite: ViewRow[]
   onlyPostgres: ViewRow[]
+  /** Each side's columns, set only when they differ: the view's rows are then not compared. */
+  columns?: { sqlite: string[]; postgres: string[] }
+  /** Every row the caller asked to keep for this view, from each side (see `compareViews`). */
+  kept?: { sqlite: ViewRow[]; postgres: ViewRow[] }
 }
+
+/** Per view, which rows `compareViews` keeps whole in its report, beside the differing ones. */
+export type KeepRows = Record<string, (row: ViewRow) => boolean>
 
 /** The outcome: `success` is false when a view differs or a query fails. */
 export interface CompareResult {
@@ -144,12 +151,15 @@ function shared(row: Record<string, unknown>, kinds: Map<string, Kind>): ViewRow
 /**
  * Runs every view in `views` on both databases, SQLite inside one read transaction and Postgres
  * inside one read-only snapshot, and reports each view's differing rows. A SQLite view whose
- * columns are not the Postgres view's fails the comparison.
+ * columns are not the Postgres view's is reported with both column lists and no rows compared,
+ * and the comparison goes on with the next view. The rows of a view in `keep` that its predicate
+ * accepts are reported whole too, from the same snapshot.
  */
 export async function compareViews(
   source: SqliteDriver,
   sql: postgres.Sql,
   views: readonly string[] = ENGINE_VIEWS,
+  keep: KeepRows = {},
 ): Promise<CompareResult> {
   try {
     const output = await sql.begin(`isolation level repeatable read read only`, async (tx) => {
@@ -161,17 +171,21 @@ export async function compareViews(
           const statement = await source.prepare(`SELECT * FROM "${view}"`)
           const raws = await statement.all() as Record<string, unknown>[]
           const names = [...target.kinds.keys()]
-          for (const raw of raws.slice(0, 1)) {
-            if (Object.keys(raw).join() !== names.join()) {
-              throw new Error(`${view}: SQLite has ${Object.keys(raw)}, Postgres ${names}`)
-            }
+          const counts = { view, sqlite: raws.length, postgres: target.rows.length }
+          const theirs = raws.length ? Object.keys(raws[0]) : names
+          if (theirs.join() !== names.join()) {
+            const columns = { sqlite: theirs, postgres: names }
+            reports.push({ ...counts, onlySqlite: [], onlyPostgres: [], columns })
+            continue
           }
           const rows = raws.map((raw) => shared(raw, target.kinds))
+          const wanted = keep[view]
           reports.push({
-            view,
-            sqlite: rows.length,
-            postgres: target.rows.length,
+            ...counts,
             ...diffRows(view, rows, target.rows),
+            ...wanted
+              ? { kept: { sqlite: rows.filter(wanted), postgres: target.rows.filter(wanted) } }
+              : {},
           })
         }
         return reports
@@ -179,8 +193,7 @@ export async function compareViews(
         await source.exec(`ROLLBACK`)
       }
     })
-    const differs = output.some((report) => report.onlySqlite.length || report.onlyPostgres.length)
-    return { success: !differs, output }
+    return { success: !output.some(differs), output }
   } catch (error) {
     return {
       success: false,
@@ -189,6 +202,10 @@ export async function compareViews(
     }
   }
 }
+
+/** Whether a view's or table's line shows a difference: rows only one side has, or its columns. */
+export const differs = (report: ViewReport): boolean =>
+  !!(report.columns || report.onlySqlite.length || report.onlyPostgres.length)
 
 /** The kind a table column is compared as. */
 function kindOf(kind: ColumnKind): Kind {
@@ -227,8 +244,7 @@ export async function compareTables(
       }
       return reports
     })
-    const differs = output.some((report) => report.onlySqlite.length || report.onlyPostgres.length)
-    return { success: !differs, output }
+    return { success: !output.some(differs), output }
   } catch (error) {
     return {
       success: false,

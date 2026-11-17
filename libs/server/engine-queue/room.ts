@@ -17,6 +17,40 @@ export interface Slot {
   source: string
 }
 
+/** Why a run had no lead slot, when a decision's reason says so: see {@link noSlotIn}. */
+export enum NoSlot {
+  /** Its project ran as many lead runs as its limit allows. */
+  Project = 1,
+  /** The overall ceiling of lead runs was reached. */
+  Ceiling = 2,
+}
+
+/** The reason of a run whose project is at its lead limit. */
+export const projectFull = (project: string, leads: number, limit: number) =>
+  `${project} has ${leads} of ${limit} lead runs`
+
+/** The reason of a pass the overall ceiling holds back. */
+export const ceilingReached = (leads: number, ceiling: number) =>
+  `${leads} of ${ceiling} lead runs are active overall`
+
+/**
+ * Whether `reason` is exactly one that {@link projectFull} (for `project`) or
+ * {@link ceilingReached} builds, and which; else `null`. The numbers are read back and the reason
+ * built again, so only a reason those functions made matches.
+ */
+export function noSlotIn(reason: string, project: string | null): NoSlot | null {
+  const ceiling = /^(\d+) of (\d+) lead runs are active overall$/.exec(reason)
+  if (ceiling && reason === ceilingReached(Number(ceiling[1]), Number(ceiling[2]))) {
+    return NoSlot.Ceiling
+  }
+  const prefix = `${project} has `
+  if (project === null || !reason.startsWith(prefix)) return null
+  const full = /^(\d+) of (\d+) lead runs$/.exec(reason.slice(prefix.length))
+  return full && reason === projectFull(project, Number(full[1]), Number(full[2]))
+    ? NoSlot.Project
+    : null
+}
+
 /** Why the overall ceiling holds every start back, counting `started`, or `null` (also unset). */
 export function ceilingFull(
   inputs: Pick<Inputs, `ceiling` | `running`>,
@@ -24,7 +58,7 @@ export function ceilingFull(
 ): string | null {
   const leads = inputs.running.filter((run) => run.lead).length + started.length
   return inputs.ceiling !== null && leads >= inputs.ceiling
-    ? `${leads} of ${inputs.ceiling} lead runs are active overall`
+    ? ceilingReached(leads, inputs.ceiling)
     : null
 }
 
@@ -62,7 +96,7 @@ export function noLeadRoom(
   }
   const limit = inputs.limits.get(slot.project) ?? 0
   if (mine >= limit && !isUnblock(slot.source)) {
-    return { why: `${slot.project} has ${mine} of ${limit} lead runs`, total: false }
+    return { why: projectFull(slot.project, mine, limit), total: false }
   }
   return null
 }

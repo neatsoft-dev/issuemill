@@ -116,8 +116,11 @@ DB_HOST=127.0.0.1 DB_PORT=5442 \
 
 It runs every view on both sides, SQLite in one read transaction and Postgres in one read-only
 snapshot, and prints one JSON line per view: rows in each (`sqlite`, `postgres`) and the rows only
-one side has (`onlySqlite`, `onlyPostgres`). It exits with 1 when any view differs or a query
-fails. Run it right after a mirror pass, before the old engine writes again.
+one side has (`onlySqlite`, `onlyPostgres`). A view whose columns differ on the two sides gets
+`columns: { sqlite, postgres }` instead, its rows are not compared, and the comparison goes on with
+the next view. It exits with 1 when any view differs or a query fails. Run it right after a mirror
+pass, before the old engine writes again. The [parity report](engine-parity.md) runs the same
+comparison for one day's report.
 
 Rows are compared as multisets, since ties in a view's order may come in any order. Times are
 compared as instants, numbers as numbers, and `v_sessions.models` as a set, since SQLite's

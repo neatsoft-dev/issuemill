@@ -155,6 +155,11 @@ when its run of the issue before was parked. For an issue only the new engine ch
 whether the old engine was already running the issue then, the usual reason. The mirrored start
 events are cut to 300 characters and hold no reason, so the report does not read them.
 
+In the JSON, a line only the old engine started also carries `newDecision`, the row its reason
+names as data (tick, time, kind, rank, and `noSlot` when it was held for a lead slot), and a line
+only the new engine chose carries `oldRunningSince`. The [parity report](engine-parity.md) reads
+them to mark each difference explained or not.
+
 ## Tables
 
 | Table            | What it holds                                                                      |

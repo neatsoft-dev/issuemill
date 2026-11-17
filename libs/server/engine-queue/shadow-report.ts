@@ -7,6 +7,7 @@
  */
 import { KINDS } from "./cli.ts"
 import { DecisionKind } from "./queue.ts"
+import { type NoSlot, noSlotIn } from "./room.ts"
 
 /** A new decision this long after the old start of the same issue still counts as both. */
 export const MATCH_SLACK_MS = 10 * 60_000
@@ -52,6 +53,28 @@ export interface ReportInputs {
   queue: OldQueueEntry[]
 }
 
+/** The decision row a line's `newReason` names, as data, for a reader that classifies the line. */
+export interface DecisionRef {
+  tickId: string
+  /** ISO. */
+  at: string
+  project: string | null
+  kind: DecisionKind
+  rank: number | null
+  /** Why the row's run had no lead slot, when its reason is exactly such a reason (`noSlotIn`). */
+  noSlot: NoSlot | null
+}
+
+/** {@link DecisionRef} of `row`. */
+export const decisionRef = (row: DecisionRow): DecisionRef => ({
+  tickId: row.tickId,
+  at: row.at.toISOString(),
+  project: row.project,
+  kind: row.kind,
+  rank: row.rank,
+  noSlot: noSlotIn(row.reason, row.project),
+})
+
 /** One issue in a bucket. */
 export interface ReportLine {
   issue: string
@@ -65,6 +88,10 @@ export interface ReportLine {
   newReason: string
   /** The old engine's reason: its queue entry, and what it did with the issue before. */
   oldReason: string
+  /** Only-old lines: the row `newReason` names, or `null` when it says `no decision row`. */
+  newDecision?: DecisionRef | null
+  /** Only-new lines: since when the old engine ran the issue when the new one chose it, ISO. */
+  oldRunningSince?: string | null
 }
 
 /** One project's buckets. */
@@ -155,15 +182,15 @@ export function compareDay(inputs: ReportInputs): Report {
       run.issue === issue && run.startedAt.getTime() <= at &&
       (run.endedAt === null || run.endedAt.getTime() > at)
     )
-  const newReason = (issue: string, project: string, at: number) => {
+  /** The issue's latest row at or before `at`, else a `stopped` row of the tick before it. */
+  const newDecision = (issue: string, project: string, at: number) => {
     const last = rows.filter((row) => row.issue === issue && row.at.getTime() <= at).at(-1)
-    if (last) return `${decisionText(last)} (row at ${last.at.toISOString()})`
+    if (last) return last
     const tick = rows.filter((row) => row.at.getTime() <= at).at(-1)?.tickId
-    const stop = rows.find((row) =>
+    return rows.find((row) =>
       row.tickId === tick && row.kind === DecisionKind.Stopped &&
       (row.project === null || row.project === project)
-    )
-    return stop ? `${decisionText(stop)} (row at ${stop.at.toISOString()})` : `no decision row`
+    ) ?? null
   }
   const projects = new Map<string, ProjectReport>()
   const of = (project: string) => {
@@ -199,19 +226,24 @@ export function compareDay(inputs: ReportInputs): Report {
           ? `already running in the old engine since ${run.startedAt.toISOString()}`
           : `not running in the old engine`,
       ].join(`; `),
+      oldRunningSince: run ? run.startedAt.toISOString() : null,
     })
   }
   for (const [issue, starts] of old) {
     if (chosen.has(issue)) continue
     const first = starts[0]
     const at = first.startedAt.getTime()
+    const decision = newDecision(issue, first.project, at)
     of(first.project).onlyOld.push({
       issue,
       newAt: null,
       oldAt: first.startedAt.toISOString(),
       oldStarts: starts.length,
-      newReason: newReason(issue, first.project, at),
+      newReason: decision
+        ? `${decisionText(decision)} (row at ${decision.at.toISOString()})`
+        : `no decision row`,
       oldReason: oldReason(issue, at).join(`; `),
+      newDecision: decision && decisionRef(decision),
     })
   }
   for (const [project, count] of outside) of(project).oldStartsOutside = count

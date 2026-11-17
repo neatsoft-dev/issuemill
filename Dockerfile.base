@@ -47,6 +47,7 @@ COPY libs/server/jobs/deno.json ./libs/server/jobs/deno.json
 COPY libs/server/mail/deno.json ./libs/server/mail/deno.json
 COPY libs/server/imports/deno.json ./libs/server/imports/deno.json
 COPY libs/server/engine-mirror/deno.json ./libs/server/engine-mirror/deno.json
+COPY libs/server/engine-parity/deno.json ./libs/server/engine-parity/deno.json
 COPY libs/server/engine-overview/deno.json ./libs/server/engine-overview/deno.json
 COPY libs/server/engine-run/deno.json ./libs/server/engine-run/deno.json
 COPY libs/server/engine-runs/deno.json ./libs/server/engine-runs/deno.json

@@ -1,6 +1,7 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { DecisionKind } from "./queue.ts"
+import { NoSlot } from "./room.ts"
 import {
   compareDay,
   type DecisionRow,
@@ -144,6 +145,14 @@ Deno.test(`an only-old issue's skipped row is its reason`, () => {
   expect(out.onlyOld[0].newReason).toBe(
     `skipped, rank 1: seed has 2 of 2 lead runs (row at ${DAY}T05:00:00.000Z)`,
   )
+  expect(out.onlyOld[0].newDecision).toEqual({
+    tickId: `tick-05:00`,
+    at: `${DAY}T05:00:00.000Z`,
+    project: `seed`,
+    kind: DecisionKind.Skipped,
+    rank: 1,
+    noSlot: NoSlot.Project,
+  })
 })
 
 Deno.test(`an only-old issue without a row takes a stopped row of the tick before it`, () => {
@@ -151,10 +160,13 @@ Deno.test(`an only-old issue without a row takes a stopped row of the tick befor
     run(`05:01`),
   ]))
   expect(all.onlyOld[0].newReason).toBe(`stopped: paused (row at ${DAY}T05:00:00.000Z)`)
+  expect(all.onlyOld[0].newDecision?.kind).toBe(DecisionKind.Stopped)
+  expect(all.onlyOld[0].newDecision?.noSlot).toBe(null)
   const own = seed(report([stopped(`05:00`, `seed`), stopped(`05:00`, `financy`)], [run(`05:00`)]))
   expect(own.onlyOld[0].newReason).toBe(`stopped: paused (row at ${DAY}T05:00:00.000Z)`)
   const other = seed(report([stopped(`05:00`, `financy`), stopped(`06:00`)], [run(`05:00`)]))
   expect(other.onlyOld[0].newReason).toBe(`no decision row`)
+  expect(other.onlyOld[0].newDecision).toBe(null)
 })
 
 Deno.test(`an only-old issue with no decision row at all says so`, () => {
@@ -192,6 +204,10 @@ Deno.test(`an issue only the new engine chose says whether the old engine was ru
       `not in the old queue; already running in the old engine since 2026-11-11T23:00:00.000Z`,
     ],
     [`${SEED}#2`, `not in the old queue; not running in the old engine`],
+  ])
+  expect(out.onlyNew.map((line) => line.oldRunningSince)).toEqual([
+    `2026-11-11T23:00:00.000Z`,
+    null,
   ])
 })
 

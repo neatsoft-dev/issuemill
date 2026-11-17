@@ -30,6 +30,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   own systemd units, recorded in Postgres.
 - [Engine queue](engine-queue.md): the new engine's queue and tick in shadow mode, recording
   what the old engine would start without starting anything.
+- [Engine parity report](engine-parity.md): one UTC day, old engine against new: the dashboard
+  views, the day's spend and the queue's differences, each explained or not, with a verdict.
 - [Engine pushes](engine-pushes.md): the new engine's ntfy pushes, its test topic until the
   handover, and `engine:push`.
 - [Engine report](engine-report.md): the daily report from the mirror's tables, printed in shadow

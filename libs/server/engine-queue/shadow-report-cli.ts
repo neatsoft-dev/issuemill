@@ -24,7 +24,8 @@ const Day = type(/^\d{4}-\d{2}-\d{2}$/).narrow((day) =>
   new Date(`${day}T00:00:00Z`).toISOString().startsWith(day)
 )
 
-const Args = type([`"--day"`, Day]).or([`"--day"`, Day, `"--markdown"`])
+/** `--day <yyyy-mm-dd>` with an optional `--markdown`, before or after it, and nothing else. */
+export const DayArgs = type([`"--day"`, Day]).or([`"--day"`, Day, `"--markdown"`])
   .or([`"--markdown"`, `"--day"`, Day])
 
 const DecisionRows = type({
@@ -136,7 +137,7 @@ export async function main(
   args: readonly string[],
   deps: ShadowReportDeps,
 ): Promise<ReportOutcome> {
-  const parsed = Args([...args])
+  const parsed = DayArgs([...args])
   if (parsed instanceof type.errors) {
     return { code: 2, body: { success: false, error: USAGE } }
   }
