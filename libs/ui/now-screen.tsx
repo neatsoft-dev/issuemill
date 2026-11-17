@@ -25,11 +25,12 @@ import {
   type EngineOverview,
   issueUrl,
   needsYouCount,
+  usdToMicros,
   waitingKey,
   type WaitingRow,
 } from "@domain/engine"
 import type { ConnectionStatus } from "./frame.tsx"
-import { cents, runName } from "./engine-overview-text.ts"
+import { cents, centsMicros, runName } from "./engine-overview-text.ts"
 import { perHundred } from "./engine-overview-screen.tsx"
 import { AnswerPanel, type AnswerStatus, type NowAnswer } from "./now-answer-panel.tsx"
 import {
@@ -582,9 +583,9 @@ function Today({ overview }: { overview: EngineOverview }): JSX.Element {
     <div class="grid gap-4 text-muted sm:grid-cols-2" data-e2e="now-today">
       <UsageMeter
         label={T.spentToday}
-        used={overview.banner.todayUsd}
-        limit={overview.banner.budgetUsd}
-        format={cents}
+        used={overview.banner.todayMicros}
+        limit={usdToMicros(overview.banner.budgetUsd)}
+        format={centsMicros}
         warnAt={BUDGET_WARN_PERCENT}
       />
       {merged
@@ -617,7 +618,7 @@ function Alarm(
     return (
       <Notice
         tone="danger"
-        title={T.budgetSpent(cents(alarm.todayUsd), cents(alarm.budgetUsd))}
+        title={T.budgetSpent(centsMicros(alarm.todayMicros), cents(alarm.budgetUsd))}
         action={action(RINGMASTER_PATHS.limits, T.changeBudget)}
         data-e2e="now-alarm"
       >

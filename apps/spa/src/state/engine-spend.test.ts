@@ -7,7 +7,7 @@ import { createEngineSpendStore, type EngineSpendRead } from "./engine-spend.ts"
 const NOVEMBER = { from: `2026-11-01`, to: `2026-11-30` }
 const OCTOBER = { from: `2026-10-01`, to: `2026-10-31` }
 
-const spendOf = (range: DateRange) => ({ range, todayUsd: 1 }) as unknown as EngineSpend
+const spendOf = (range: DateRange) => ({ range, todayMicros: 1_000_000 }) as unknown as EngineSpend
 
 /** A store whose reads wait until the test settles them, in any order. */
 function store() {

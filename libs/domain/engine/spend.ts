@@ -15,7 +15,7 @@ export const SPEND_RANGE_DAYS_MAX = 62
 /**
  * The Spend page, as `GET /api/engine/spend` answers it. Today, the budget and the key figures are
  * anchored to `now`; the daily chart, spend by project, the slowest steps and time lost cover
- * `days`. Times are ISO strings, costs dollars.
+ * `days`. Times are ISO strings, costs dollars except `todayMicros`.
  */
 export interface EngineSpend {
   /** The moment it was read. */
@@ -24,8 +24,8 @@ export interface EngineSpend {
   range: DateRange
   /** True when the mirror holds no run and no imported session yet. */
   empty: boolean
-  /** What the lead's runs that started on today's engine day cost. */
-  todayUsd: number
+  /** What the lead's runs that started on today's engine day cost, in micros (millionths of a dollar). */
+  todayMicros: number
   /** The daily budget ({@link dailyBudget}). */
   budgetUsd: number
   /** The newest imported session time; `null` when nothing was ever imported. */

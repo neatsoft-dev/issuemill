@@ -57,13 +57,13 @@ function overview(rows: WaitingRow[]): EngineOverview {
     banner: {
       now: NOW,
       paused: null,
-      todayUsd: 1,
+      todayMicros: 1_000_000,
       budgetUsd: 200,
       runs: [],
       stalls: [],
       lastImport: ago(5),
     },
-    todayUsd: 1,
+    todayMicros: 1_000_000,
     kpis: {
       merged7: 0,
       cost7: 0,

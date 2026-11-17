@@ -71,13 +71,13 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
     banner: {
       now: NOW,
       paused: null,
-      todayUsd: 42,
+      todayMicros: 42_000_000,
       budgetUsd: 200,
       runs: [],
       stalls: [],
       lastImport: ago(5),
     },
-    todayUsd: 42,
+    todayMicros: 42_000_000,
     kpis: {
       merged7: 8,
       cost7: 250,
@@ -233,7 +233,9 @@ describe(`Now's first line`, () => {
 describe(`Now's alarms`, () => {
   it(`shows the spent budget with Change budget, which opens Limits`, async () => {
     const calls = await mount({
-      overview: overview({ banner: { ...overview().banner, todayUsd: 200, budgetUsd: 200 } }),
+      overview: overview({
+        banner: { ...overview().banner, todayMicros: 200_000_000, budgetUsd: 200 },
+      }),
     })
     const [alarm] = all(`now-alarm`)
     expect(alarm.textContent).toContain(`Today's budget is spent: $200.00 of $200.00.`)

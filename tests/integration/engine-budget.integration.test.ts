@@ -192,7 +192,11 @@ Deno.test(`an administrator sets the budget with its audit row, and Now, Spend a
       const response = await api(app, { id: admin, role: UserRole.ADMIN })(body(150, 200))
 
       expect(response.status).toBe(200)
-      expect(await response.json()).toEqual({ budgetUsd: 150, previous: 200, todayUsd: 2.5 })
+      expect(await response.json()).toEqual({
+        budgetUsd: 150,
+        previous: 200,
+        todayMicros: 2_500_000,
+      })
       expect(await sql`SELECT id, usd, updated_by FROM daily_budget`).toEqual([
         { id: true, usd: 150, updated_by: admin },
       ])
@@ -232,7 +236,7 @@ Deno.test(`a budget of 0 set here wins over the mirrored 200 and raises the over
     expect(await shown(sql, app)).toEqual({ now: 0, project: 0, spend: 0, report: 0 })
     expect(needsYou((await readEngineOverview(app, NOW)).banner)?.items).toContainEqual({
       kind: `over-budget`,
-      todayUsd: 2.5,
+      todayMicros: 2_500_000,
       budgetUsd: 0,
     })
   })
@@ -246,7 +250,7 @@ Deno.test(`setting the budget it has already answers 200 and writes nothing`, as
 
     const response = await api(app, { id: admin, role: UserRole.ADMIN })(body(200, 200))
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ budgetUsd: 200, previous: 200, todayUsd: 0 })
+    expect(await response.json()).toEqual({ budgetUsd: 200, previous: 200, todayMicros: 0 })
     expect(await written(sql)).toEqual(before)
   })
 })
@@ -261,7 +265,7 @@ Deno.test(`a retried set logs once, and Undo with the numbers swapped restores t
     // The same request again: the page still sends the 200 it showed, and the budget is 400 now.
     expect((await put(body(400, 200))).status).toBe(409)
     const undo = await put(body(200, 400))
-    expect(await undo.json()).toEqual({ budgetUsd: 200, previous: 400, todayUsd: 0 })
+    expect(await undo.json()).toEqual({ budgetUsd: 200, previous: 400, todayMicros: 0 })
 
     expect(await shown(sql, app)).toEqual({ now: 200, project: 200, spend: 200, report: 200 })
     expect((await written(sql)).audit.map((row) => row.details)).toEqual([

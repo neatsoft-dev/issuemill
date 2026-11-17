@@ -7,7 +7,7 @@
  */
 import type { BadgeColor } from "@spy4x/preact-ui/badge"
 import type { StatusMarkStatus } from "@spy4x/preact-ui/status-mark"
-import { FAILED_STATUSES } from "@domain/engine"
+import { FAILED_STATUSES, MICROS_PER_USD } from "@domain/engine"
 
 const wholeUsd = new Intl.NumberFormat(`en-US`, {
   style: `currency`,
@@ -25,6 +25,12 @@ export const usd = (value: number): string =>
  * budget this way, because a run often costs less than a dollar.
  */
 export const cents = (value: number): string => centsUsd.format(value)
+
+/** {@link usd} for micros, millionths of a dollar: 4_200_000 is "$4.20". */
+export const usdMicros = (micros: number): string => usd(micros / MICROS_PER_USD)
+
+/** {@link cents} for micros, millionths of a dollar: 420_000 is "$0.42". */
+export const centsMicros = (micros: number): string => cents(micros / MICROS_PER_USD)
 
 /** "1 h 12 min", "12 min", "45 sec": a run's length, in the same short units as Now's ages. */
 export function duration(seconds: number): string {

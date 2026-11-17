@@ -29,9 +29,9 @@ import { Table } from "@spy4x/preact-ui/table"
 import { UsageMeter } from "@spy4x/preact-ui/usage-meter"
 import type { Formatters } from "@spy4x/time/format"
 import { type Period, periodLabel } from "@spy4x/time/period"
-import { type EngineSpend, projectLabel, type TimeLost } from "@domain/engine"
+import { type EngineSpend, projectLabel, type TimeLost, usdToMicros } from "@domain/engine"
 import { BUDGET_TEXT, BudgetField } from "./budget-field.tsx"
-import { duration, KIND_NAMES, TEXT, usd } from "./engine-overview-text.ts"
+import { duration, KIND_NAMES, TEXT, usd, usdMicros } from "./engine-overview-text.ts"
 import { LINK } from "./engine-parts.tsx"
 import { type Navigate, RINGMASTER_PATHS } from "./progressive.tsx"
 import { BUDGET_WARN_PERCENT, SKELETON_DELAY_MS, STALE_CHECK_MS } from "./now-text.ts"
@@ -268,9 +268,9 @@ function KeyFigures(
       <div class="flex flex-col gap-1">
         <UsageMeter
           label={SPEND_TEXT.spentToday}
-          used={spend.todayUsd}
-          limit={spend.budgetUsd}
-          format={usd}
+          used={spend.todayMicros}
+          limit={usdToMicros(spend.budgetUsd)}
+          format={usdMicros}
           warnAt={BUDGET_WARN_PERCENT}
           labels={{
             value: (used, limit) => SPEND_TEXT.meterValue(used, limit),

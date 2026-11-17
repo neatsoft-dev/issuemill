@@ -17,12 +17,12 @@ The answers, in order:
 | ------ | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 400    | `BUDGET_INVALID` | The body is not JSON, is over the API's 64 KiB cap, or is not exactly `{ value, expected }` with `value` a whole number from 0 to 1000 and `expected` a whole number from 0. |
 | 409    | `BUDGET_CHANGED` | The budget now is not `expected`; `details.current` holds it, and the message says it.                                                                                       |
-| 200    |                  | `{ budgetUsd, previous, todayUsd }`: the budget now, the one before, and today's spend in dollars.                                                                           |
+| 200    |                  | `{ budgetUsd, previous, todayMicros }`: the budget now, the one before, and today's spend in micros (millionths of a dollar).                                                                           |
 
 A `value` equal to the budget now answers 200 with `previous` equal to `budgetUsd` and writes
 nothing, so a retried request logs once. Undo is the same call with the two numbers swapped. A
-budget at or below `todayUsd` stops no run: the runs already going finish, and the pages show the
-over-budget alarm. The maximum, 1000, is the old engine's (`MAX_DAILY_BUDGET_USD` in
+budget today's spend has already reached (`todayMicros` at or above `budgetUsd` × 1,000,000)
+stops no run: the runs already going finish, and the pages show the over-budget alarm. The maximum, 1000, is the old engine's (`MAX_DAILY_BUDGET_USD` in
 `libs/domain/engine`).
 
 ## What a change writes

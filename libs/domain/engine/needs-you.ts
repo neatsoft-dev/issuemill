@@ -1,3 +1,4 @@
+import { overBudget } from "./budget.ts"
 import type { BannerFacts, BannerRun, EngineOverview } from "./overview.ts"
 
 /**
@@ -25,7 +26,7 @@ export const RUN_ALERT_USD = 100
 /** One line of the banner. */
 export type BannerItem =
   | { kind: `paused`; reason: string }
-  | { kind: `over-budget`; todayUsd: number; budgetUsd: number }
+  | { kind: `over-budget`; todayMicros: number; budgetUsd: number }
   /** A recent run that failed, cost over {@link RUN_ALERT_USD}, or both: one line per run. */
   | { kind: `run`; run: BannerRun; failed: boolean; expensive: boolean }
   | { kind: `stalls`; count: number }
@@ -49,8 +50,8 @@ export function needsYou(facts: BannerFacts): Banner | null {
   const recent = (iso: string) => Date.parse(iso) >= since
   const items: BannerItem[] = []
   if (facts.paused !== null) items.push({ kind: `paused`, reason: facts.paused })
-  if (facts.todayUsd >= facts.budgetUsd) {
-    items.push({ kind: `over-budget`, todayUsd: facts.todayUsd, budgetUsd: facts.budgetUsd })
+  if (overBudget(facts.todayMicros, facts.budgetUsd)) {
+    items.push({ kind: `over-budget`, todayMicros: facts.todayMicros, budgetUsd: facts.budgetUsd })
   }
   for (const run of facts.runs.filter((run) => recent(run.startedAt))) {
     const failed = FAILED_STATUSES.includes(run.status)

@@ -4,6 +4,7 @@
  *
  * @module
  */
+import { overBudget } from "@domain/engine"
 import type { Inputs } from "./mirror.ts"
 
 /** Session usage at or above this percent stops every start. */
@@ -40,7 +41,7 @@ const dollars = (micros: number) => `$${(micros / 1e6).toFixed(2)}`
  */
 export function stopReason(inputs: Inputs, load: Load | null): string | null {
   if (inputs.paused) return `paused: ${inputs.paused}`
-  if (inputs.spentMicros >= inputs.budgetUsd * 1e6) {
+  if (overBudget(inputs.spentMicros, inputs.budgetUsd)) {
     return `today's ${dollars(inputs.spentMicros)} reached the $${inputs.budgetUsd} budget`
   }
   const leads = inputs.running.filter((run) => run.lead).length

@@ -15,9 +15,13 @@ import type { Answer } from "./project-actions.ts"
 type Put = { value: number; expected: number }
 type Shown = { tone: string; title?: string; body?: string; undo?: () => void; id?: string }
 
-const landed = (put: Put, todayUsd = 42, previous = put.expected): Answer<BudgetChange> => ({
+const landed = (
+  put: Put,
+  todayMicros = 42_000_000,
+  previous = put.expected,
+): Answer<BudgetChange> => ({
   ok: true,
-  data: { budgetUsd: put.value, previous, todayUsd },
+  data: { budgetUsd: put.value, previous, todayMicros },
 })
 
 /** A fake API that keeps every PUT and answers each from `answer`; records applied and toasts. */
@@ -62,9 +66,9 @@ describe(`Spend's daily budget over HTTP`, () => {
     engineSpendStore.spend.value = null
     budgetHttp.applied(150)
     expect(engineSpendStore.spend.value).toBeNull()
-    engineSpendStore.spend.value = { todayUsd: 42, budgetUsd: 200 } as EngineSpend
+    engineSpendStore.spend.value = { todayMicros: 42_000_000, budgetUsd: 200 } as EngineSpend
     budgetHttp.applied(150)
-    expect(engineSpendStore.spend.value).toEqual({ todayUsd: 42, budgetUsd: 150 })
+    expect(engineSpendStore.spend.value).toEqual({ todayMicros: 42_000_000, budgetUsd: 150 })
     engineSpendStore.reset()
   })
 })
@@ -98,7 +102,7 @@ describe(`Spend's daily budget`, () => {
   })
 
   it(`says no new run starts today when today's spend is at or over the new budget`, async () => {
-    const { shown, budget } = fake((put) => Promise.resolve(landed(put, 40)))
+    const { shown, budget } = fake((put) => Promise.resolve(landed(put, 40_000_000)))
     await budget.change(40, 200)
     expect(shown[0].body).toBe(`Today's spend, $40, is at or over it: no new run starts today.`)
   })
@@ -115,7 +119,7 @@ describe(`Spend's daily budget`, () => {
   })
 
   it(`offers no Undo when the budget was that number already, set elsewhere`, async () => {
-    const { shown, budget } = fake((put) => Promise.resolve(landed(put, 42, put.value)))
+    const { shown, budget } = fake((put) => Promise.resolve(landed(put, 42_000_000, put.value)))
     expect(await budget.change(250, 200)).toBeNull()
     expect(shown[0]).toMatchObject({
       tone: `success`,

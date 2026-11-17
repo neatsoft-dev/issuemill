@@ -10,7 +10,7 @@ import type postgres from "postgres"
 import { BUDGET_SET_EVENT, type BudgetChange, dailyBudget } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import type { ProjectActor } from "./add-project.ts"
-import { readTodayUsd } from "./kpis.ts"
+import { readTodayMicros } from "./kpis.ts"
 
 /** What a set came to: the change (or no change), or why nothing was written. */
 export type SetBudgetOutcome =
@@ -55,7 +55,11 @@ export async function setBudget(
     await db`SELECT pg_advisory_xact_lock(${BUDGET_LOCK})`
     const current = await readBudget(db)
     if (current !== expected) return { outcome: `changed`, current }
-    const change = { budgetUsd: value, previous: current, todayUsd: await readTodayUsd(db, now) }
+    const change = {
+      budgetUsd: value,
+      previous: current,
+      todayMicros: await readTodayMicros(db, now),
+    }
     if (value === current) return { outcome: `unchanged`, change }
     await db`
       INSERT INTO daily_budget (usd, updated_by) VALUES (${value}, ${actor.userId})

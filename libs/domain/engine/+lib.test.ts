@@ -36,7 +36,7 @@ const ago = (hours: number) => new Date(Date.parse(NOW) - hours * HOUR).toISOStr
 const quiet: BannerFacts = {
   now: NOW,
   paused: null,
-  todayUsd: 10,
+  todayMicros: 10_000_000,
   budgetUsd: 300,
   runs: [],
   stalls: [],
@@ -65,10 +65,38 @@ describe(`needsYou`, () => {
   })
 
   it(`flags over budget when today's spend reaches the budget exactly`, () => {
-    expect(needsYou({ ...quiet, todayUsd: 300 })?.items).toEqual([
-      { kind: `over-budget`, todayUsd: 300, budgetUsd: 300 },
+    expect(needsYou({ ...quiet, todayMicros: 300_000_000 })?.items).toEqual([
+      { kind: `over-budget`, todayMicros: 300_000_000, budgetUsd: 300 },
     ])
-    expect(needsYou({ ...quiet, todayUsd: 299.99 })).toBeNull()
+  })
+
+  it(`does not flag over budget one micro below the budget`, () => {
+    expect(needsYou({ ...quiet, todayMicros: 299_999_999 })).toBeNull()
+  })
+
+  it(`flags over budget above the budget`, () => {
+    expect(needsYou({ ...quiet, todayMicros: 300_000_001 })?.items.map((item) => item.kind))
+      .toEqual([`over-budget`])
+  })
+
+  it(`flags a budget of 0 as spent before anything is spent, as the old engine stops on it`, () => {
+    expect(needsYou({ ...quiet, todayMicros: 0, budgetUsd: 0 })?.items.map((item) => item.kind))
+      .toEqual([`over-budget`])
+  })
+
+  it(`flags 3,000 calls of 10 cents against a $300 budget, which summed float dollars miss`, () => {
+    let micros = 0
+    let dollars = 0
+    for (let call = 0; call < 3_000; call++) {
+      micros += 100_000
+      dollars += 0.1
+    }
+    expect(micros).toBe(300_000_000)
+    expect(needsYou({ ...quiet, todayMicros: micros })?.items.map((item) => item.kind))
+      .toEqual([`over-budget`])
+    // Why today's spend travels as integer micros: the old comparison of float
+    // dollars with the budget saw 299.9999999999997 and raised no alarm.
+    expect(dollars).toBeLessThan(300)
   })
 
   it(`lists a recent failed run and a recent run over 100 dollars, not a cheap good one`, () => {
@@ -107,7 +135,7 @@ describe(`needsYou`, () => {
     const banner = needsYou({
       now: NOW,
       paused: `x`,
-      todayUsd: 400,
+      todayMicros: 400_000_000,
       budgetUsd: 300,
       runs: [run({ status: `failed` })],
       stalls: [ago(1)],

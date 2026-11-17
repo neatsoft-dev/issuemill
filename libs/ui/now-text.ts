@@ -8,6 +8,7 @@ import {
   type EngineOverview,
   FAILED_STATUSES,
   needsYouCount,
+  overBudget,
   type WaitingAnswer,
 } from "@domain/engine"
 import { plural } from "./engine-overview-text.ts"
@@ -59,7 +60,7 @@ export function firstLine(overview: EngineOverview): string {
 
 /** One alarm: something the owner can act on, and the one action for it. */
 export type NowAlarm =
-  | { kind: `budget`; todayUsd: number; budgetUsd: number }
+  | { kind: `budget`; todayMicros: number; budgetUsd: number }
   | {
     kind: `failed`
     id: string
@@ -80,8 +81,8 @@ export type NowAlarm =
 export function nowAlarms(overview: EngineOverview): NowAlarm[] {
   const { banner } = overview
   const alarms: NowAlarm[] = []
-  if (banner.todayUsd >= banner.budgetUsd) {
-    alarms.push({ kind: `budget`, todayUsd: banner.todayUsd, budgetUsd: banner.budgetUsd })
+  if (overBudget(banner.todayMicros, banner.budgetUsd)) {
+    alarms.push({ kind: `budget`, todayMicros: banner.todayMicros, budgetUsd: banner.budgetUsd })
   }
   const since = Date.parse(banner.now) - FAILED_ALARM_MS
   for (const run of banner.runs) {

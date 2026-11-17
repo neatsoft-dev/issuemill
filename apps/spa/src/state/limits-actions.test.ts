@@ -176,7 +176,7 @@ describe(`The Limits page's writes`, () => {
         return Promise.resolve(conflict(path.includes(`budget`) ? 250 : 2))
       }
       if (path === `/api/engine/projects`) return Promise.resolve(Response.json({ projects: rows }))
-      return Promise.resolve(Response.json({ banner: { budgetUsd: 250, todayUsd: 0 } }))
+      return Promise.resolve(Response.json({ banner: { budgetUsd: 250, todayMicros: 0 } }))
     }
     const closeProjects = engineProjectsStore.open()
     const closeOverview = engineOverviewStore.open(null)
@@ -223,7 +223,9 @@ describe(`The Limits page's writes`, () => {
   })
 
   it(`show a landed budget in the overview of all projects and in the rail's`, () => {
-    const overview = { banner: { budgetUsd: 300, todayUsd: 42 } } as unknown as EngineOverview
+    const overview = {
+      banner: { budgetUsd: 300, todayMicros: 42_000_000 },
+    } as unknown as EngineOverview
     for (const store of [engineOverviewStore, needsYouStore]) store.overview.value = overview
     try {
       limitsBudgetHttp.applied(150)

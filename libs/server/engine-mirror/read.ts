@@ -207,7 +207,7 @@ export interface RunSpend {
  * The cost of the runs that started on the local days from `since` to `until` (`YYYY-MM-DD`, both
  * included), by day and by project, days oldest first and projects costliest first. A day is
  * local midnight to local midnight in {@link ENGINE_TIME_ZONE}, as the old dashboard's
- * `readTodayUsd` and `engine_local_day` count it; a run without a cost counts as 0.
+ * today's spend and `engine_local_day` count it; a run without a cost counts as 0.
  */
 export async function readRunSpend(
   sql: postgres.Sql,

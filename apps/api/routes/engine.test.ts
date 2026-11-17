@@ -156,7 +156,7 @@ function buildApp(
       const current = budget
       if (current !== expected) return Promise.resolve({ outcome: `changed`, current })
       budget = value
-      const change = { budgetUsd: value, previous: current, todayUsd: 12.5 }
+      const change = { budgetUsd: value, previous: current, todayMicros: 12_500_000 }
       return Promise.resolve({ outcome: value === current ? `unchanged` : `set`, change })
     },
     overview: (now) => {
@@ -1067,7 +1067,11 @@ describe(`budget route`, () => {
     const response = await putBudget(app, limitBody(150, 300))
 
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ budgetUsd: 150, previous: 300, todayUsd: 12.5 })
+    expect(await response.json()).toEqual({
+      budgetUsd: 150,
+      previous: 300,
+      todayMicros: 12_500_000,
+    })
     expect(budgetSets).toEqual([[150, 300, { userId: 7, requestId: `req-test-1` }, NOW]])
     expect(limited).toEqual([`/api/engine/budget`])
   })
@@ -1076,14 +1080,18 @@ describe(`budget route`, () => {
     const { app } = buildApp(admin)
     expect((await putBudget(app, limitBody(0, 300))).status).toBe(200)
     const undo = await putBudget(app, limitBody(300, 0))
-    expect(await undo.json()).toEqual({ budgetUsd: 300, previous: 0, todayUsd: 12.5 })
+    expect(await undo.json()).toEqual({ budgetUsd: 300, previous: 0, todayMicros: 12_500_000 })
   })
 
   it(`answers 200 with the budget unchanged when the value is the budget now`, async () => {
     const { app } = buildApp(admin)
     const response = await putBudget(app, limitBody(300, 300))
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ budgetUsd: 300, previous: 300, todayUsd: 12.5 })
+    expect(await response.json()).toEqual({
+      budgetUsd: 300,
+      previous: 300,
+      todayMicros: 12_500_000,
+    })
   })
 
   it(`answers 409 BUDGET_CHANGED with the budget now when the page showed another`, async () => {

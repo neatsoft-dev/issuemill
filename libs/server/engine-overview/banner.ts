@@ -14,7 +14,7 @@ const DAY_MS = 24 * 60 * 60 * 1000
 export async function readBanner(
   sql: postgres.Sql,
   now: Date,
-  todayUsd: number,
+  todayMicros: number,
   project: string | null = null,
 ): Promise<BannerFacts> {
   const [paused] = await sql<{ value: string }[]>`
@@ -30,7 +30,7 @@ export async function readBanner(
   return {
     now: now.toISOString(),
     paused: paused?.value ?? null,
-    todayUsd,
+    todayMicros,
     budgetUsd: await readBudget(sql),
     runs: await readRecentRuns(sql, now, project),
     stalls: stalls.map((row) => row.toAt.toISOString()),

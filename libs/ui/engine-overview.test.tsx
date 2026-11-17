@@ -68,13 +68,13 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
     banner: {
       now: NOW,
       paused: null,
-      todayUsd: 12.5,
+      todayMicros: 12_500_000,
       budgetUsd: 200,
       runs: [],
       stalls: [],
       lastImport: ago(5),
     },
-    todayUsd: 12.5,
+    todayMicros: 12_500_000,
     kpis: {
       merged7: 3,
       cost7: 60,
@@ -176,7 +176,7 @@ describe(`EngineOverviewScreen`, () => {
       banner: {
         ...overview().banner,
         paused: `two failures`,
-        todayUsd: 250,
+        todayMicros: 250_000_000,
         runs: [{
           id: RUN_ID,
           issue: `spy4x/seed#12`,

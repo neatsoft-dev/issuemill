@@ -8,7 +8,7 @@ import type postgres from "postgres"
 import type { EngineAcrossProjects, EngineOverview } from "@domain/engine"
 import { readBanner } from "./banner.ts"
 import { readDaily } from "./daily.ts"
-import { readKpis, readTodayUsd } from "./kpis.ts"
+import { readKpis, readTodayMicros } from "./kpis.ts"
 import { readOutcomes } from "./outcomes.ts"
 import { readProjectNames } from "./projects.ts"
 import { readQueue } from "./queue.ts"
@@ -58,8 +58,8 @@ async function readCards(
   project: string | null,
   projects: string[],
 ): Promise<EngineOverview> {
-  const todayUsd = await readTodayUsd(db, now)
-  const banner = await readBanner(db, now, todayUsd, project)
+  const todayMicros = await readTodayMicros(db, now)
+  const banner = await readBanner(db, now, todayMicros, project)
   const [{ anyRun, anyLeadLimit, leadLimit }] = await db<
     { anyRun: boolean; anyLeadLimit: boolean; leadLimit: number | null }[]
   >`
@@ -78,7 +78,7 @@ async function readCards(
     projects,
     empty: !anyRun && banner.lastImport === null,
     banner,
-    todayUsd,
+    todayMicros,
     kpis: await readKpis(db, now, project),
     daily: await readDaily(db, now, project, projects),
     runs: await readRuns(db, project),

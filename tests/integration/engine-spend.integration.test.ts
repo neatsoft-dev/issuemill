@@ -184,13 +184,13 @@ Deno.test(`today, the budget and the key figures are as of now whatever the rang
   await withSchema(async (sql, app) => {
     const now = new Date(FIXTURE_NOW)
     const overview = await readEngineOverview(app, now)
-    const [today] = await sql<{ usd: number | null }[]>`
-      SELECT SUM(cost_micros)::float8 / 1e6 AS usd FROM engine_runs
+    const [today] = await sql<{ micros: string }[]>`
+      SELECT COALESCE(SUM(cost_micros), 0)::text AS micros FROM engine_runs
       WHERE engine_local_day(started_at) = ${TODAY}`
     for (const query of [``, `?from=2026-09-01&to=2026-09-30`]) {
       const spend = await spendOf(app, query)
       expect(spend.now).toBe(FIXTURE_NOW)
-      expect(spend.todayUsd).toBe(today.usd ?? 0)
+      expect(spend.todayMicros).toBe(Number(today.micros))
       expect(spend.kpis).toEqual(overview.kpis)
       expect(spend.budgetUsd).toBe(200)
       expect(spend.lastImport).toBe(overview.banner.lastImport)

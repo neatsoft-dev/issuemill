@@ -18,8 +18,8 @@ export interface EngineOverview {
   /** True when the mirror holds no run of any project and no imported session yet. */
   empty: boolean
   banner: BannerFacts
-  /** What the lead's runs that started on the engine's local day cost, in dollars. */
-  todayUsd: number
+  /** What the lead's runs that started on the engine's local day cost, in micros (millionths of a dollar). */
+  todayMicros: number
   kpis: EngineKpis
   /** Spend per day by kind of session, for the last {@link DAILY_DAYS} local days. */
   daily: EngineDaily
@@ -307,7 +307,8 @@ export interface BannerFacts {
   now: string
   /** The `meta.paused` reason; `null` while the lead runs. */
   paused: string | null
-  todayUsd: number
+  /** Today's spend in micros, millionths of a dollar ({@link EngineOverview.todayMicros}). */
+  todayMicros: number
   /** The daily budget in dollars: the stored one, or {@link DAILY_BUDGET_USD}. */
   budgetUsd: number
   /** The runs that started in the last 24 hours. */

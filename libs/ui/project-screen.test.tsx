@@ -101,13 +101,13 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
     banner: {
       now: NOW,
       paused: null,
-      todayUsd: 42,
+      todayMicros: 42_000_000,
       budgetUsd: 200,
       runs: [],
       stalls: [],
       lastImport: ago(5),
     },
-    todayUsd: 42,
+    todayMicros: 42_000_000,
     kpis: {
       merged7: 8,
       cost7: 112,

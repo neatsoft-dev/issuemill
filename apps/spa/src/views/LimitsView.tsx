@@ -61,7 +61,7 @@ export function LimitsView() {
   const all = overviewStore.scope.value === null
   const overview = all ? overviewStore.overview.value : null
   const budget = overview
-    ? { budgetUsd: overview.banner.budgetUsd, todayUsd: overview.banner.todayUsd }
+    ? { budgetUsd: overview.banner.budgetUsd, todayMicros: overview.banner.todayMicros }
     : null
   const projects = projectsStore.projects.value
   return (

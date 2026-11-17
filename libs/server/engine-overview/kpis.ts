@@ -8,15 +8,17 @@ const DAY_MS = 24 * 60 * 60 * 1000
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000
 
 /**
- * What the lead's runs that started on today's engine day cost, in dollars: the sum the old
- * engine stops the loop on. Interactive sessions do not count.
+ * What the lead's runs that started on today's engine day cost, in micros (millionths of a
+ * dollar): the sum the old engine stops the loop on. Interactive sessions do not count. Postgres
+ * sums `cost_micros` as `numeric` and postgres.js reads `int8` as a string, so the sum is cast to
+ * `int8` and parsed here, an exact integer far below `Number.MAX_SAFE_INTEGER`.
  */
-export async function readTodayUsd(sql: postgres.Sql, now: Date): Promise<number> {
+export async function readTodayMicros(sql: postgres.Sql, now: Date): Promise<number> {
   const { start, end } = localDayBounds(now)
-  const [row] = await sql<{ usd: number | null }[]>`
-    SELECT SUM(cost_micros)::float8 / 1e6 AS usd FROM engine_runs
+  const [row] = await sql<{ micros: string }[]>`
+    SELECT COALESCE(SUM(cost_micros), 0)::int8 AS micros FROM engine_runs
     WHERE started_at >= ${start} AND started_at < ${end}`
-  return row?.usd ?? 0
+  return Number(row.micros)
 }
 
 /**

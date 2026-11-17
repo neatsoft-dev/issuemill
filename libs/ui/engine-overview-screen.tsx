@@ -11,7 +11,13 @@ import { Notice } from "@spy4x/preact-ui/notice"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { Progress } from "@spy4x/preact-ui/progress"
 import { WidgetCard } from "@spy4x/preact-ui/widget-card"
-import { type BannerItem, type EngineOverview, needsYou, projectLabel } from "@domain/engine"
+import {
+  type BannerItem,
+  type EngineOverview,
+  needsYou,
+  projectLabel,
+  usdToMicros,
+} from "@domain/engine"
 import { EngineAcrossCards } from "./engine-overview-across.tsx"
 import {
   EngineQueueTable,
@@ -21,7 +27,7 @@ import {
   type ProjectPages,
   type RunLinks,
 } from "./engine-overview-cards.tsx"
-import { KIND_NAMES, queueCounts, runNameAt, TEXT, usd } from "./engine-overview-text.ts"
+import { KIND_NAMES, queueCounts, runNameAt, TEXT, usd, usdMicros } from "./engine-overview-text.ts"
 import { type Navigate, RINGMASTER_PATHS } from "./progressive.tsx"
 
 /** The house focus ring for a link in running text. */
@@ -216,19 +222,19 @@ function TodayCard({ overview }: { overview: EngineOverview }): JSX.Element {
       <Progress
         id="engine-today-spent"
         label={TEXT.spent}
-        value={overview.todayUsd}
-        max={overview.banner.budgetUsd}
+        value={overview.todayMicros}
+        max={usdToMicros(overview.banner.budgetUsd)}
         showValue={false}
-        tone={spendTone(overview.todayUsd, overview.banner.budgetUsd)}
+        tone={spendTone(overview.todayMicros, usdToMicros(overview.banner.budgetUsd))}
       />
       <p class="mt-2 text-sm tabular-nums" data-e2e="engine-today-usd">
-        {TEXT.spentOf(usd(overview.todayUsd), usd(overview.banner.budgetUsd))}
+        {TEXT.spentOf(usdMicros(overview.todayMicros), usd(overview.banner.budgetUsd))}
       </p>
     </WidgetCard>
   )
 }
 
-/** The meter's colour: warning from 75% of the budget, danger once it is spent. */
+/** The meter's colour: warning from 75% of the budget, danger once it is spent; one unit for both. */
 export function spendTone(used: number, budget: number): `primary` | `warning` | `danger` {
   if (used >= budget) return `danger`
   return used >= budget * 0.75 ? `warning` : `primary`
@@ -266,7 +272,7 @@ function BannerLine({ item, now }: { item: BannerItem; now: number }): JSX.Eleme
       return (
         <>
           <strong>{TEXT.budgetSpent}</strong>{" "}
-          {TEXT.spentOf(usd(item.todayUsd), usd(item.budgetUsd))}. {TEXT.budgetTail}
+          {TEXT.spentOf(usdMicros(item.todayMicros), usd(item.budgetUsd))}. {TEXT.budgetTail}
         </>
       )
     case `run`: {

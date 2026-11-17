@@ -73,7 +73,7 @@ async function serveSpend(route: Route, budgetUsd = 200): Promise<void> {
       now,
       range: { from, to },
       empty: false,
-      todayUsd: 42,
+      todayMicros: 42_000_000,
       budgetUsd,
       lastImport: now,
       kpis: {

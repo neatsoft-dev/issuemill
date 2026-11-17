@@ -5,9 +5,9 @@
  *
  * @module
  */
-import type { BudgetChange } from "@domain/engine"
+import { type BudgetChange, overBudget } from "@domain/engine"
 import { BUDGET_TEXT as T } from "@ui/budget-field.tsx"
-import { usd } from "@ui/engine-overview-text.ts"
+import { usd, usdMicros } from "@ui/engine-overview-text.ts"
 import { apiFetch } from "./api.ts"
 import { engineSpendStore } from "./engine-spend.ts"
 import { type Answer, json } from "./project-actions.ts"
@@ -63,10 +63,12 @@ export function createBudget(dependencies: BudgetDependencies = budgetHttp) {
       if (answer.status === 409 && typeof current === `number`) dependencies.applied(current)
       return answer.error.message || T.budgetFailed
     }
-    const { budgetUsd, previous, todayUsd } = answer.data
+    const { budgetUsd, previous, todayMicros } = answer.data
     dependencies.applied(budgetUsd)
     if (disposed) return null
-    const body = (todayUsd >= budgetUsd ? T.budgetOver : T.budgetToday)(usd(todayUsd))
+    const body = (overBudget(todayMicros, budgetUsd) ? T.budgetOver : T.budgetToday)(
+      usdMicros(todayMicros),
+    )
     if (previous === budgetUsd) {
       dependencies.toasts.success({
         id: BUDGET_TOAST,

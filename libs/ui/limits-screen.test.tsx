@@ -86,7 +86,7 @@ async function mount(
     render(
       <FormatContext.Provider value={formats}>
         <LimitsScreen
-          budget={{ budgetUsd: 300, todayUsd: 42 }}
+          budget={{ budgetUsd: 300, todayMicros: 42_000_000 }}
           budgetError={null}
           onRetryBudget={() => calls.retried.budget++}
           onBudget={(next) => {
@@ -284,7 +284,7 @@ describe(`The daily budget`, () => {
     expect(calls.budgets).toEqual([150])
     expect(field()?.value).toBe(`150`)
     // The page's read now holds 200: the field shows it, and Enter keeps it and sends nothing more.
-    await mount({ budget: { budgetUsd: 200, todayUsd: 42 } }, calls)
+    await mount({ budget: { budgetUsd: 200, todayMicros: 42_000_000 } }, calls)
     expect(field()?.value).toBe(`$200`)
     expect(focused()).toBe(nameOf(field()))
     const said = document.getElementById(field()!.getAttribute(`aria-describedby`)!)
@@ -300,7 +300,7 @@ describe(`The daily budget`, () => {
     const calls: Calls = { budgets: [], limits: [], retried: { budget: 0, projects: 0 } }
     const onBudget = async (next: number) => {
       calls.budgets.push(next)
-      await mount({ budget: { budgetUsd: 200, todayUsd: 42 }, onBudget }, calls)
+      await mount({ budget: { budgetUsd: 200, todayMicros: 42_000_000 }, onBudget }, calls)
       return message
     }
     await mount({ onBudget }, calls)
@@ -469,7 +469,11 @@ describe(`The Limits page's other states`, () => {
     await mount({ budget: null, budgetError: `HTTP 502` })
     expect(all(`limits-row`).length).toBe(2)
     expect(all(`limits-error`).length).toBe(1)
-    await mount({ budget: { budgetUsd: 300, todayUsd: 42 }, budgetError: null, projects: null })
+    await mount({
+      budget: { budgetUsd: 300, todayMicros: 42_000_000 },
+      budgetError: null,
+      projects: null,
+    })
     expect(editButton()).not.toBeNull()
     expect(all(`limits-loading`).length).toBe(1)
   })

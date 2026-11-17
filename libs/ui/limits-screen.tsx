@@ -21,7 +21,7 @@ import { NumberStepper } from "@spy4x/preact-ui/number-stepper"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { SettingGroup, SettingList, SettingRow } from "@spy4x/preact-ui/setting-row"
 import { projectLabel, type ProjectListRow } from "@domain/engine"
-import { usd } from "./engine-overview-text.ts"
+import { usdMicros } from "./engine-overview-text.ts"
 import { LINK } from "./engine-parts.tsx"
 import { BudgetField } from "./budget-field.tsx"
 import { LIMITS_TEXT as T } from "./limits-text.ts"
@@ -49,10 +49,12 @@ export const LIMITS_OFFLINE_ID = `limits-offline`
 /** The id of a project's lead limit spinbutton, which focus returns to after its Undo. */
 export const leadLimitId = (name: string): string => `limits-lead-${encodeURIComponent(name)}`
 
-/** The daily budget and today's spend, in dollars. */
+/** The daily budget and today's spend. */
 export interface LimitsBudget {
+  /** The daily budget, in whole dollars. */
   budgetUsd: number
-  todayUsd: number
+  /** Today's spend, in micros (millionths of a dollar). */
+  todayMicros: number
 }
 
 export interface LimitsScreenProps {
@@ -196,7 +198,7 @@ function BudgetList(
     <SettingList>
       <SettingRow
         label={T.budgetLabel}
-        value={<span data-e2e="limits-spent">{T.spentToday(usd(budget.todayUsd))}</span>}
+        value={<span data-e2e="limits-spent">{T.spentToday(usdMicros(budget.todayMicros))}</span>}
         action={
           <BudgetField
             budgetUsd={budget.budgetUsd}

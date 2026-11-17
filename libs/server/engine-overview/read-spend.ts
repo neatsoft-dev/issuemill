@@ -12,7 +12,7 @@ import { type EngineSpend, rangeDays } from "@domain/engine"
 import { ENGINE_TIME_ZONE } from "@server/engine-mirror/compare.ts"
 import { readBanner } from "./banner.ts"
 import { readDailyIn } from "./daily.ts"
-import { readKpis, readTodayUsd } from "./kpis.ts"
+import { readKpis, readTodayMicros } from "./kpis.ts"
 import { readProjectNames } from "./projects.ts"
 import { readSlowStepsIn } from "./slow-steps.ts"
 import { readSpendIn } from "./spend.ts"
@@ -58,8 +58,8 @@ export async function readEngineSpend(
   const days = shownDays(range, now)
   return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
     const db = tx as unknown as postgres.Sql
-    const todayUsd = await readTodayUsd(db, now)
-    const banner = await readBanner(db, now, todayUsd)
+    const todayMicros = await readTodayMicros(db, now)
+    const banner = await readBanner(db, now, todayMicros)
     const [{ anyRun }] = await db<{ anyRun: boolean }[]>`
       SELECT EXISTS (SELECT 1 FROM engine_runs) AS "anyRun"`
     const span = days.length === 0 ? null : daysSpan(days)
@@ -68,7 +68,7 @@ export async function readEngineSpend(
       now: now.toISOString(),
       range,
       empty: !anyRun && banner.lastImport === null,
-      todayUsd,
+      todayMicros,
       budgetUsd: banner.budgetUsd,
       lastImport: banner.lastImport,
       kpis: await readKpis(db, now),

@@ -258,7 +258,7 @@ export interface EngineRouteDependencies {
  *   two numbers swapped.
  * - `PUT /budget` with a {@link BudgetBody} `{ value, expected }` (docs/engine-budget.md)
  *   sets the daily budget in this instance and answers 200 {@link BudgetChange}
- *   `{ budgetUsd, previous, todayUsd }`. Behind the same-origin guard, administrators only. A body that is no
+ *   `{ budgetUsd, previous, todayMicros }`. Behind the same-origin guard, administrators only. A body that is no
  *   `BudgetBody` is 400 `BUDGET_INVALID`; a budget that is not `expected` now is 409
  *   `BUDGET_CHANGED` with `details.current`. A `value` equal to the budget now answers 200 and
  *   writes nothing; Undo is the same call with the two numbers swapped.

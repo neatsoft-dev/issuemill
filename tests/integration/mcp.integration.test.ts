@@ -460,7 +460,7 @@ Deno.test("needs_me leaves out an ask and a blocked item answered on Now, and li
   })
 })
 
-Deno.test("spend counts runs by local day in Asia/Ho_Chi_Minh, today as readTodayUsd does", async () => {
+Deno.test("spend counts runs by local day in Asia/Ho_Chi_Minh, today as the old dashboard counts it", async () => {
   await withSchema(async (sql) => {
     await seedEngine(sql)
     const { tool } = buildApp(sql)

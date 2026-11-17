@@ -26,7 +26,7 @@ const SPEND: EngineSpend = {
   now: NOW,
   range: { from: NOVEMBER.from, to: NOVEMBER.to },
   empty: false,
-  todayUsd: 42,
+  todayMicros: 42_000_000,
   budgetUsd: 200,
   lastImport: `2026-11-12T04:58:00.000Z`,
   kpis: {

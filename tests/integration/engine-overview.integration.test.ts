@@ -107,11 +107,12 @@ Deno.test(`the overview of a mirrored fixture, read through the API's camelCase 
     expect(overview.project).toBeNull()
     expect(overview.projects).toEqual([`ringmaster`, `seed`])
     expect(overview.empty).toBe(false)
-    expect(overview.todayUsd).toBe(121.25)
+    expect(overview.todayMicros).toBe(121_250_000)
+    expect(Number.isSafeInteger(overview.todayMicros)).toBe(true)
     expect(overview.banner).toEqual({
       now: FIXTURE_NOW,
       paused: `two failed runs in a row`,
-      todayUsd: 121.25,
+      todayMicros: 121_250_000,
       budgetUsd: 200,
       runs: [
         {
@@ -249,10 +250,10 @@ Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numb
       false,
     ])
     // The engine's own facts stay; the banner's runs are seed's only.
-    expect(seed.todayUsd).toBe(121.25)
+    expect(seed.todayMicros).toBe(121_250_000)
     expect(seed.banner).toMatchObject({
       paused: `two failed runs in a row`,
-      todayUsd: 121.25,
+      todayMicros: 121_250_000,
       budgetUsd: 200,
       stalls: [`2026-11-11T20:15:02.250Z`],
       lastImport: `2026-11-11T21:10:00.500Z`,
