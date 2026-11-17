@@ -13,9 +13,11 @@ import { checkWaiting, type WaitingOutcome } from "@server/engine-waiting/waitin
 import {
   queueBlockers,
   replan,
+  requeueReason,
   requeueWaiting,
   type Rows,
   syncExclusive,
+  updatedTimes,
   waitOnBlockers,
 } from "./build.ts"
 import { adoptGates, sweepGates } from "./gate-sweep.ts"
@@ -43,6 +45,7 @@ import {
   isUnblock,
   LIVE_LATER,
   MERGING,
+  oldQueueHolds,
   type QueueItem,
   QueueStatus,
   UNBLOCK,
@@ -158,12 +161,14 @@ function startReason(item: QueueItem, stale: boolean): string {
  * a lead limit, or a ceiling the continuations filled, ends it with a `stopped` row. Then the
  * queue, built again from GitHub (waiting items queued again first); the planning runs it would
  * start (`planners.ts`), `would_plan` or `skipped`; then each queued item by rank: `skipped` (the old
- * tick merges its PR in code, checked first; no lead slot; or `gh` could not read its blockers), `dropped` (unreadable, closed or no longer a
- * candidate), `waiting` (with its blockers), `stopped` (its project is off shadow mode), else
- * `would_start`. Every would-be start takes a slot in its project and under the ceiling, as a
- * started run would. A full ceiling ends the pass with a `stopped` row; so does a pass that would
- * start no queued item. A `p1-tooling` or `tooling` item is `skipped` first while its project's
- * milestone has work (`milestone-first.ts`). Answers `null` when another tick holds the lock.
+ * tick merges its PR in code, checked first; its old queue row is `done`, `blocked`, or `waiting`
+ * and not queued again by the old `requeueWaiting`, checked next; a `p1-tooling` or `tooling` item
+ * while its project's milestone has work (`milestone-first.ts`), checked third; no lead slot; or
+ * `gh` could not read its blockers), `dropped` (unreadable, closed or no longer a candidate),
+ * `waiting` (with its blockers), `stopped` (its project is off shadow mode), else `would_start`.
+ * Every would-be start takes a slot in its project and under the ceiling, as a started run would.
+ * A full ceiling ends the pass with a `stopped` row; so does a pass that would start no queued
+ * item. Answers `null` when another tick holds the lock.
  * Throws, writing nothing, when the mirror or a GitHub list cannot be read.
  */
 export async function tick(deps: TickDeps): Promise<TickResult | null> {
@@ -216,6 +221,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
         started,
         ours: built.ours,
         stale: built.stale,
+        updated: updatedTimes([...built.focus, ...built.tooling]),
         now,
       }, decide)
     }
@@ -288,6 +294,8 @@ interface PassState {
   ours: ReadonlySet<string>
   /** The focus repositories' stale claims. */
   stale: ReadonlySet<string>
+  /** The listed issues' GitHub `updatedAt` ({@link updatedTimes}), for old waiting rows. */
+  updated: ReadonlyMap<string, number>
   now: Date
 }
 
@@ -309,6 +317,14 @@ async function pass(
     // First, as in the old tick: an item it merges in code takes no slot, even past the ceiling.
     if (merging.has(item.issue)) {
       decide({ kind: DecisionKind.Skipped, reason: MERGING, ...of(item) })
+      skipped++
+      continue
+    }
+    // The old tick starts only items its own queue holds as `queued`, after its `requeueWaiting`
+    // queued waiting ones again: a waiting row it would queue again is not skipped.
+    const held = inputs.held.get(item.issue)
+    if (held && (held.status !== `waiting` || !await requeueReason(github, held, state.updated))) {
+      decide({ kind: DecisionKind.Skipped, reason: oldQueueHolds(held.status), ...of(item) })
       skipped++
       continue
     }

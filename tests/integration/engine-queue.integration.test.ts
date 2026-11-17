@@ -7,7 +7,13 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { main } from "@server/engine-queue/cli.ts"
 import { ghCli, type GitHub } from "@server/engine-queue/github.ts"
 import { readInputs } from "@server/engine-queue/mirror.ts"
-import { DecisionKind, LIVE_LATER, MERGING, QueueStatus } from "@server/engine-queue/queue.ts"
+import {
+  DecisionKind,
+  LIVE_LATER,
+  MERGING,
+  oldQueueHolds,
+  QueueStatus,
+} from "@server/engine-queue/queue.ts"
 import { type Load, NO_FOCUS } from "@server/engine-queue/stops.ts"
 import { STALE_NOTE, tick } from "@server/engine-queue/tick.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
@@ -465,11 +471,13 @@ Deno.test(`an exclusive item holds its project: the next item is skipped`, async
 const oldItem = (
   sql: postgres.Sql,
   ref: string,
-  over: { status?: string; merges?: unknown } = {},
+  over: { status?: string; merges?: unknown; waitsOn?: string[] } = {},
 ) =>
-  sql`INSERT INTO engine_queue (issue, title, source, rank, status, planned_at, updated_at, merges)
+  sql`INSERT INTO engine_queue (issue, title, source, rank, status, planned_at, updated_at, merges,
+      waits_on)
     VALUES (${ref}, 't', 'p1', 1, ${over.status ?? `queued`}, ${NOW}, ${NOW},
-      ${over.merges === undefined ? null : sql.json(over.merges as never)})`
+      ${over.merges === undefined ? null : sql.json(over.merges as never)},
+      ${over.waitsOn === undefined ? null : sql.json(over.waitsOn)})`
 
 Deno.test(`an item the old tick merges in code is skipped and takes no slot`, async () => {
   await withSchema(async (sql) => {
@@ -496,6 +504,88 @@ Deno.test(`an item the old tick merges in code is skipped before a full ceiling 
       [DecisionKind.Skipped, `${FINANCY}#1`, MERGING],
       [DecisionKind.Stopped, null, `1 of 1 lead runs are active overall`],
     ])
+  })
+})
+
+Deno.test(`an item the old queue holds done, blocked or waiting is skipped and takes no slot`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 2)
+    await planned(sql)
+    await oldItem(sql, `${FINANCY}#1`, { status: `done` })
+    await oldItem(sql, `${FINANCY}#2`, { status: `blocked` })
+    await oldItem(sql, `${FINANCY}#3`, { status: `waiting` })
+    await oldItem(sql, `${FINANCY}#4`)
+    const p1 = (n: number) => issue(n, [`p1-critical`])
+    await tick(deps(sql, github(p1(1), p1(2), p1(3), p1(4), p1(5))))
+    // 4's old row is queued and 5 has none: both take the project's two slots.
+    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
+      [DecisionKind.Skipped, `${FINANCY}#1`, oldQueueHolds(`done`)],
+      [DecisionKind.Skipped, `${FINANCY}#2`, oldQueueHolds(`blocked`)],
+      [DecisionKind.Skipped, `${FINANCY}#3`, oldQueueHolds(`waiting`)],
+      [DecisionKind.WouldStart, `${FINANCY}#4`, `next in the queue: p1`],
+      [DecisionKind.WouldStart, `${FINANCY}#5`, `next in the queue: p1`],
+    ])
+    expect((await items(sql)).map((row) => [row.issue, row.status])).toEqual(
+      [1, 2, 3, 4, 5].map((n) => [`${FINANCY}#${n}`, QueueStatus.Queued]),
+    )
+  })
+})
+
+/**
+ * The decisions of one tick with financy at one lead, issue 1 planned and the old queue holding it
+ * `waiting` on `spy4x/seed#4`, whose state is `seed4`; `edited` moves issue 1's `updatedAt` past
+ * the old row's `updated_at`.
+ */
+async function oldWaiting(sql: postgres.Sql, seed4: `OPEN` | `CLOSED`, edited = false) {
+  await project(sql, FINANCY, 1)
+  await planned(sql)
+  await oldItem(sql, `${FINANCY}#1`, { status: `waiting`, waitsOn: [`spy4x/seed#4`] })
+  const one = issue(1, [`p1-critical`])
+  const fake = github(edited ? { ...one, updatedAt: `2026-11-12T05:01:00Z` } : one)
+  fake.views.set(`spy4x/seed#4`, { ...fake.view(issue(4), `spy4x/seed`), state: seed4 })
+  await tick(deps(sql, fake))
+  return (await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])
+}
+
+Deno.test(`an old waiting item whose issue changed since its row is not skipped`, async () => {
+  await withSchema(async (sql) => {
+    expect(await oldWaiting(sql, `OPEN`, true)).toEqual([
+      [DecisionKind.WouldStart, `${FINANCY}#1`, `next in the queue: p1`],
+    ])
+  })
+})
+
+Deno.test(`an old waiting item whose blocker closed is not skipped`, async () => {
+  await withSchema(async (sql) => {
+    expect(await oldWaiting(sql, `CLOSED`)).toEqual([
+      [DecisionKind.WouldStart, `${FINANCY}#1`, `next in the queue: p1`],
+    ])
+  })
+})
+
+Deno.test(`an old waiting item, unchanged, with an open blocker is skipped`, async () => {
+  await withSchema(async (sql) => {
+    expect(await oldWaiting(sql, `OPEN`)).toEqual([
+      [DecisionKind.Skipped, `${FINANCY}#1`, oldQueueHolds(`waiting`)],
+      [DecisionKind.Stopped, null, `1 queued item(s) skipped, none started`],
+    ])
+  })
+})
+
+Deno.test(`the inputs hold each old item done, blocked or waiting with its status, no other`, async () => {
+  await withSchema(async (sql) => {
+    await oldItem(sql, `${FINANCY}#1`, { status: `waiting`, waitsOn: [`spy4x/seed#4`] })
+    await oldItem(sql, `${FINANCY}#2`, { status: `done` })
+    await oldItem(sql, `${FINANCY}#3`)
+    await oldItem(sql, `${FINANCY}#4`, { status: `blocked` })
+    await oldItem(sql, `${FINANCY}#5`, { status: `claimed` })
+    const inputs = await sql.begin((tx) => readInputs(tx, NOW))
+    const held = (n: number, status: string, waitsOn: string[] = []) =>
+      [`${FINANCY}#${n}`, { issue: `${FINANCY}#${n}`, status, updatedAt: NOW, waitsOn }] as const
+    expect(inputs.held).toEqual(
+      new Map([held(1, `waiting`, [`spy4x/seed#4`]), held(2, `done`), held(4, `blocked`)]),
+    )
+    expect(inputs.blockedOrDone).toEqual([`${FINANCY}#2`, `${FINANCY}#4`])
   })
 })
 

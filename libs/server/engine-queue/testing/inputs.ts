@@ -25,6 +25,7 @@ export const inputs = (over: Partial<Inputs> = {}): Inputs => ({
   taken: [],
   merging: [],
   blockedOrDone: [],
+  held: new Map(),
   ...over,
 })
 

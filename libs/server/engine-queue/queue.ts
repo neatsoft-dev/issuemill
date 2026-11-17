@@ -41,6 +41,13 @@ export const LIVE_LATER = `live starts arrive with the handover (spy4x/ringmaste
  */
 export const MERGING = `the tick merges its PR when the checks pass`
 
+/**
+ * Why an item the old engine's queue holds as `done`, `blocked` or `waiting` (and would not queue
+ * again) is skipped: the old tick starts only `queued` items, so it takes no lead slot
+ * (spy4x/ringmaster#394).
+ */
+export const oldQueueHolds = (status: string) => `the old queue holds it ${status}`
+
 /** The source prefix of an item queued because a waiting item waits on it. */
 export const UNBLOCK = `unblock:`
 

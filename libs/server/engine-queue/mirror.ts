@@ -10,6 +10,7 @@
 import type postgres from "postgres"
 import { type } from "arktype"
 import { RunMode } from "@domain/engine"
+import { stringList } from "@server/engine-overview/json.ts"
 import { ISSUE_REF } from "./refs.ts"
 
 /** The daily budget in whole dollars when `daily_budget_usd` is unset or no valid budget. */
@@ -100,6 +101,21 @@ export interface Inputs {
   merging: string[]
   /** The issues the old engine's queue holds as `blocked` or `done`: settled for the plan. */
   blockedOrDone: string[]
+  /**
+   * The old engine's queue rows that are `done`, `blocked` or `waiting`, by issue: the old tick
+   * starts only `queued` items, though it may queue a waiting one again first.
+   */
+  held: Map<string, HeldItem>
+}
+
+/** An old queue row the old tick does not start as it stands: `done`, `blocked` or `waiting`. */
+export interface HeldItem {
+  issue: string
+  status: string
+  /** The row's last write: the old `requeueWaiting` compares it with the issue's `updatedAt`. */
+  updatedAt: Date
+  /** What a `waiting` row waits on. */
+  waitsOn: string[]
 }
 
 /** The `meta` keys read; the planner orders and inputs are `planner_order:<repo>` and
@@ -210,8 +226,9 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     SELECT issue FROM engine_queue WHERE status = 'claimed' ORDER BY issue`
   const merging = await tx<{ issue: string }[]>`
     SELECT issue FROM engine_queue WHERE status = 'queued' AND merges IS NOT NULL ORDER BY issue`
-  const blockedOrDone = await tx<{ issue: string }[]>`
-    SELECT issue FROM engine_queue WHERE status IN ('blocked', 'done') ORDER BY issue`
+  const held = await tx<{ issue: string; status: string; updatedAt: Date; waitsOn: unknown }[]>`
+    SELECT issue, status, updated_at AS "updatedAt", waits_on AS "waitsOn" FROM engine_queue
+     WHERE status IN ('blocked', 'done', 'waiting') ORDER BY issue`
   const focus = projects.filter((p) => p.leads > 0).map((p) => p.repo)
   const orders = new Map<string, string[]>()
   const planInputs = new Map<string, PlanInput>()
@@ -243,6 +260,7 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     claimed: claimed.map((row) => row.issue),
     taken: taken.map((row) => row.issue),
     merging: merging.map((row) => row.issue),
-    blockedOrDone: blockedOrDone.map((row) => row.issue),
+    blockedOrDone: held.filter((row) => row.status !== `waiting`).map((row) => row.issue),
+    held: new Map(held.map((row) => [row.issue, { ...row, waitsOn: stringList(row.waitsOn) }])),
   }
 }

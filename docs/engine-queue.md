@@ -113,6 +113,12 @@ The rest runs in one transaction; another tick running at the same time makes th
    - `skipped`, checked first, before any slot or the ceiling: the old tick merges its PR in code
      when the checks pass (its old queue row is `queued` with `merges` set; `watches` is not
      mirrored), so it takes no slot;
+   - `skipped`, next, before any slot or the ceiling: its old queue row is `done`, `blocked` or
+     `waiting`, which the reason names (`the old queue holds it done`), so it takes no slot. The
+     old tick starts only `queued` items, but first queues a `waiting` one again when its issue
+     changed after the row's `updated_at` or an issue in its `waits_on` is closed, as step 5 does
+     for the new queue; such an item is not skipped
+     ([spy4x/ringmaster#394](https://github.com/spy4x/ringmaster/issues/394));
    - `skipped`, checked next, before the lead slot: a `p1-tooling` or `tooling` item while its
      project has milestone work queued, claimed now (the old queue's `claimed` status, or a
      running run) or waiting on other issues, unless that work needs it first (reason
