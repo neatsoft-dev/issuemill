@@ -25,17 +25,27 @@ interface AlertRules {
   groups: { rules: { alert: string; expr: string }[] }[]
 }
 
-/** The `-->` lines the API's base middleware writes for a 200, a 404 and a 500, in that order. */
+/**
+ * The `-->` lines the API's base middleware writes for a 200, a 404 and a 500, in that order.
+ * The API logs in colour in production, so colour is forced on while the app logs, even when the
+ * tests run with NO_COLOR set (spy4x/ringmaster-next#119): hono reads `Deno.noColor` to decide.
+ */
 async function requestLogLines(): Promise<string[]> {
-  const lines: string[] = []
-  const app = new Hono().basePath("/api")
-  applyBaseMiddleware(app, { write: (...data) => lines.push(data.join(` `)) })
-  app.get("/ok", (c) => c.text(`ok`))
-  app.get("/broken", () => {
-    throw new Error(`broken on purpose`)
-  })
-  for (const path of [`/api/ok`, `/api/missing`, `/api/broken`]) await app.request(path)
-  return lines.filter((line) => line.includes(`-->`))
+  const noColor = Object.getOwnPropertyDescriptor(Deno, `noColor`)
+  Object.defineProperty(Deno, `noColor`, { value: false, configurable: true })
+  try {
+    const lines: string[] = []
+    const app = new Hono().basePath("/api")
+    applyBaseMiddleware(app, { write: (...data) => lines.push(data.join(` `)) })
+    app.get("/ok", (c) => c.text(`ok`))
+    app.get("/broken", () => {
+      throw new Error(`broken on purpose`)
+    })
+    for (const path of [`/api/ok`, `/api/missing`, `/api/broken`]) await app.request(path)
+    return lines.filter((line) => line.includes(`-->`))
+  } finally {
+    if (noColor) Object.defineProperty(Deno, `noColor`, noColor)
+  }
 }
 
 /** What Vector's `api_requests` transform makes of one log line; `null` where it drops the line. */
@@ -51,8 +61,6 @@ async function statusClassOf(line: string): Promise<string | null> {
 }
 
 Deno.test("Vector's pattern reads the status class from the API's own log lines", async () => {
-  // The API logs in colour in production; with NO_COLOR set this test would only see plain lines.
-  expect(Deno.noColor, `run the tests without NO_COLOR`).toBe(false)
   const lines = await requestLogLines()
   expect(lines.length).toBe(3)
   expect(lines[2]).toContain(`\x1b[31m500\x1b[0m`)
