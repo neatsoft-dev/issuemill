@@ -88,11 +88,24 @@ Deno.test(`start refuses missing, unknown and malformed flags`, () => {
   expect(() => flags(...allows)).toThrow()
 })
 
-Deno.test(`start refuses an empty brief, a zero budget and a deadline over a week`, () => {
+Deno.test(`start refuses an empty brief and a deadline over a week`, () => {
   expect(() => startInput(flags(), `  \n`)).toThrow(`empty`)
-  expect(() => startInput(flags(`--budget-usd`, `0`), `x`)).toThrow(`budget`)
-  expect(() => startInput(flags(`--budget-usd`, `1000.5`), `x`)).toThrow(`budget`)
   expect(() => startInput(flags(`--deadline`, `8d`), `x`)).toThrow()
+})
+
+Deno.test(`start's flags take a budget over 0 and at most 1000 dollars`, () => {
+  expect(() => flags(`--budget-usd`, `0`)).toThrow(`must be over 0 and at most 1000 (was 0)`)
+  expect(() => flags(`--budget-usd`, `1000.5`)).toThrow(
+    `must be over 0 and at most 1000 (was 1000.5)`,
+  )
+  expect(startInput(flags(`--budget-usd`, `1000`), `x`).budgetMicros).toBe(1_000_000_000)
+  expect(startInput(flags(`--budget-usd`, `0.000001`), `x`).budgetMicros).toBe(1)
+})
+
+Deno.test(`start's flags take max turns from 1 to 99999 as a number`, () => {
+  expect(() => flags(`--max-turns`, `100000`)).toThrow(`max-turns`)
+  expect(() => flags(`--max-turns`, `01`)).toThrow(`max-turns`)
+  expect(flags(`--max-turns`, `99999`)[`max-turns`]).toBe(99_999)
 })
 
 Deno.test(`a run id is one UUID with only the flags the command allows`, () => {

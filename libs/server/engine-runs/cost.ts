@@ -44,13 +44,19 @@ const CACHE_WRITE_1H = 2
 /** How many recent message ids the estimate remembers. */
 export const RECENT_CALLS = 32
 
-/** The token counts of one API call, as the stream's `message.usage` has them. */
+/**
+ * The token counts of one API call, as the stream's `message.usage` has them. A transcript may
+ * hold `null` for a count, which reads as 0.
+ */
 export interface Usage {
-  input_tokens?: number
-  output_tokens?: number
-  cache_read_input_tokens?: number
-  cache_creation_input_tokens?: number
-  cache_creation?: { ephemeral_5m_input_tokens?: number; ephemeral_1h_input_tokens?: number }
+  input_tokens?: number | null
+  output_tokens?: number | null
+  cache_read_input_tokens?: number | null
+  cache_creation_input_tokens?: number | null
+  cache_creation?: {
+    ephemeral_5m_input_tokens?: number | null
+    ephemeral_1h_input_tokens?: number | null
+  } | null
 }
 
 /** One API call of a run: its message id, model and usage. */

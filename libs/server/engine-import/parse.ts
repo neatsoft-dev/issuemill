@@ -2,11 +2,12 @@
  * Turns complete transcript lines into what one read adds to the database. Pure: no I/O.
  *
  * A transcript is untrusted input: any line may be anything. A line that does not parse, or an
- * entry missing what it needs, is skipped, never a reason to fail the import.
+ * entry missing what it needs, is skipped, never a reason to fail the import. A field the entry
+ * can do without, of the wrong kind, reads as missing and keeps the entry.
  *
  * @module
  */
-import { type } from "arktype"
+import { type Type, type } from "arktype"
 import { ColumnKind, columnValidator } from "@server/engine-mirror/columns.ts"
 import type { Usage } from "@server/engine-runs/cost.ts"
 
@@ -46,10 +47,15 @@ export interface Batch {
   prs: { url: string; repo?: string; number?: number; at: string }[]
 }
 
-type Json = Record<string, unknown>
+/** A field read as `field` when it fits, and as missing when it does not; never a refusal. */
+function lenient<T>(field: Type<T>) {
+  return type(`unknown`).pipe((value) => field.allows(value) ? value : undefined)
+}
+
+const text = lenient(type(`string`))
 
 /** A time the mirror would store: ISO 8601 in UTC, at most milliseconds, a real date. */
-const isTime = columnValidator({ name: `timestamp`, kind: ColumnKind.Timestamp }).allows
+const Time = type(`string`).and(columnValidator({ name: `timestamp`, kind: ColumnKind.Timestamp }))
 
 const count = `null | (number.integer & number.safe >= 0)`
 
@@ -68,27 +74,61 @@ const usageSchema = type({
   }).or(`null`),
 })
 
-/** A PR number Postgres's INT4 column holds; another one is stored as NULL. */
-function prNumber(value: unknown): number | undefined {
-  return Number.isInteger(value) && Math.abs(value as number) <= 2_147_483_647
-    ? value as number
-    : undefined
-}
+const TextBlock = type({ type: `'text'`, text: `string` })
 
-function isObject(value: unknown): value is Json {
-  return typeof value === `object` && value !== null
-}
+/** A message's content: its text, or blocks of any kind. */
+const Content = type(`string`).or(`unknown[]`)
 
-function str(value: unknown): string | undefined {
-  return typeof value === `string` ? value : undefined
-}
+const ToolUse = type({ type: `'tool_use'`, id: `string`, "name?": text, "input?": `unknown` })
+
+const ToolResult = type({
+  type: `'tool_result'`,
+  tool_use_id: `string`,
+  "is_error?": `unknown`,
+  "content?": lenient(Content),
+})
+
+/** A content block the import stores; text blocks are read by {@link textOf}, others skipped. */
+const Block = ToolUse.or(ToolResult)
+
+/** A custom title; it has no time and is kept whenever it comes. */
+const TitleEntry = type({ type: `'custom-title'`, "customTitle?": text })
+
+/** A PR link; another number than Postgres's INT4 column holds is stored as none. */
+const PrEntry = type({
+  type: `'pr-link'`,
+  timestamp: Time,
+  "prUrl?": text,
+  "prRepository?": text,
+  "prNumber?": lenient(type(`-2147483647 <= number.integer <= 2147483647`)),
+})
+
+/** A user or assistant message; one without a uuid or a message object is skipped. */
+const MessageEntry = type({
+  type: `'user' | 'assistant'`,
+  timestamp: Time,
+  uuid: `string`,
+  message: {
+    "id?": text,
+    "model?": text,
+    "role?": text,
+    "content?": lenient(Content),
+    "usage?": lenient(usageSchema),
+  },
+  "cwd?": text,
+  "gitBranch?": text,
+  "entrypoint?": text,
+  "toolUseResult?": lenient(type({ resumedAgentId: `string` })),
+})
+
+/** One transcript line: JSON of an entry the import reads. Any other line is skipped. */
+const Line = type(`string.json.parse`).to(TitleEntry.or(PrEntry).or(MessageEntry))
 
 /** The text blocks of a message's content, joined with newlines; undefined when there are none. */
-function textOf(content: unknown): string | undefined {
+function textOf(content: typeof Content.infer | undefined): string | undefined {
   if (typeof content === `string`) return content || undefined
-  if (!Array.isArray(content)) return undefined
-  const texts = content.filter((block) => block?.type === `text` && typeof block.text === `string`)
-    .map((block) => block.text as string)
+  const texts = (content ?? []).filter((block) => TextBlock.allows(block))
+    .map((block) => block.text)
   return texts.length > 0 ? texts.join(`\n`) : undefined
 }
 
@@ -99,36 +139,31 @@ export function truncateBytes(text: string, limit = OUTPUT_LIMIT): string {
   return new TextDecoder().decode(bytes.subarray(0, limit))
 }
 
-/** Parses one line into an object, or undefined when it is blank, broken or not an object. */
-function entryOf(line: string): Json | undefined {
-  if (line.trim().length === 0) return undefined
-  try {
-    const entry = JSON.parse(line)
-    return isObject(entry) ? entry : undefined
-  } catch {
-    return undefined
-  }
-}
-
-/** Adds a message entry's tool uses and tool results to `batch`. */
-function addBlocks(batch: Batch, entry: Json, content: unknown[], at: string): void {
-  for (const block of content) {
-    if (!isObject(block)) continue
-    if (block.type === `tool_use` && typeof block.id === `string`) {
+/** Adds a message entry's tool uses and tool results to `batch`; other blocks are skipped. */
+function addBlocks(
+  batch: Batch,
+  entry: typeof MessageEntry.infer,
+  content: unknown[],
+  at: string,
+): void {
+  for (const item of content) {
+    // `allows` first: a refusal built for every text block made a long message ten times slower.
+    if (!Block.allows(item)) continue
+    const block = Block.assert(item)
+    if (block.type === `tool_use`) {
       batch.toolUses.push({
         id: block.id,
-        name: str(block.name) ?? ``,
+        name: block.name ?? ``,
         input: JSON.stringify(block.input ?? null),
         at,
       })
-    } else if (block.type === `tool_result` && typeof block.tool_use_id === `string`) {
-      const result = entry.toolUseResult
+    } else {
       batch.toolResults.push({
         id: block.tool_use_id,
         at,
         isError: block.is_error === true,
         output: truncateBytes(textOf(block.content) ?? ``),
-        resumedAgentId: isObject(result) ? str(result.resumedAgentId) : undefined,
+        resumedAgentId: entry.toolUseResult?.resumedAgentId,
       })
     }
   }
@@ -142,52 +177,41 @@ function addBlocks(batch: Batch, entry: Json, content: unknown[], at: string): v
 export function parseLines(lines: readonly string[], since: string): Batch {
   const batch: Batch = { messages: [], calls: new Map(), toolUses: [], toolResults: [], prs: [] }
   for (const line of lines) {
-    const entry = entryOf(line)
-    if (!entry) continue
+    const entry = Line(line)
+    if (entry instanceof type.errors) continue
     if (entry.type === `custom-title`) {
-      batch.title = str(entry.customTitle) ?? batch.title
+      batch.title = entry.customTitle ?? batch.title
       continue
     }
-    const at = str(entry.timestamp)
-    if (at === undefined || at < since || !isTime(at)) continue
+    const at = entry.timestamp
+    if (at < since) continue
 
     if (entry.type === `pr-link`) {
-      const url = str(entry.prUrl)
-      if (url) {
-        batch.prs.push({
-          url,
-          repo: str(entry.prRepository),
-          number: prNumber(entry.prNumber),
-          at,
-        })
+      if (entry.prUrl) {
+        batch.prs.push({ url: entry.prUrl, repo: entry.prRepository, number: entry.prNumber, at })
       }
       continue
     }
-    if (entry.type !== `user` && entry.type !== `assistant`) continue
-    const uuid = str(entry.uuid)
-    const message = entry.message
-    if (uuid === undefined || !isObject(message)) continue
+    const { message } = entry
 
     batch.firstAt ??= at
     batch.lastAt = at
-    batch.cwd ??= str(entry.cwd)
-    batch.gitBranch ??= str(entry.gitBranch)
-    batch.entrypoint ??= str(entry.entrypoint)
+    batch.cwd ??= entry.cwd
+    batch.gitBranch ??= entry.gitBranch
+    batch.entrypoint ??= entry.entrypoint
 
-    const messageId = str(message.id)
-    const model = str(message.model)
+    const { id: messageId, model, usage } = message
     batch.messages.push({
-      uuid,
+      uuid: entry.uuid,
       at,
-      role: str(message.role) ?? entry.type,
+      role: message.role ?? entry.type,
       messageId,
       model,
       text: textOf(message.content),
     })
 
-    const usage = message.usage
-    if (messageId && model && !model.startsWith(`<`) && usageSchema.allows(usage)) {
-      batch.calls.set(messageId, { at, model, usage: usage as Usage })
+    if (messageId && model && !model.startsWith(`<`) && usage) {
+      batch.calls.set(messageId, { at, model, usage })
     }
     if (Array.isArray(message.content)) addBlocks(batch, entry, message.content, at)
   }

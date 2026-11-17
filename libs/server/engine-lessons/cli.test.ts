@@ -43,6 +43,24 @@ Deno.test(`minutes and tokens must be finite numbers of 0 or more`, () => {
   })
 })
 
+Deno.test(`minutes and tokens are plain decimals, minutes finite, tokens a safe integer`, () => {
+  const bad = refused(`--minutes and --tokens must be numbers of 0 or more`)
+  const refusedFlags = [
+    [`--minutes`, `1`.repeat(400)],
+    [`--minutes`, `0x10`],
+    [`--minutes`, ``],
+    [`--minutes`, ` 5`],
+    [`--tokens`, `1e3`],
+    [`--tokens`, `${Number.MAX_SAFE_INTEGER + 1}`],
+  ]
+  for (const flags of refusedFlags) {
+    expect([flags, lessonAction([`--kind`, `k`, ...flags, `detail`])]).toEqual([flags, bad])
+  }
+  expect(action(`--kind k --minutes .5 --tokens ${Number.MAX_SAFE_INTEGER} detail`)).toEqual({
+    add: { kind: `k`, minutes: 0.5, tokens: Number.MAX_SAFE_INTEGER, detail: `detail` },
+  })
+})
+
 Deno.test(`a lesson with no detail is refused, as is --close with no reason`, () => {
   expect(action(`--kind k`)).toEqual(refused(`a lesson needs a detail or a reason`))
   expect(action(`--close 0197a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b`)).toEqual(

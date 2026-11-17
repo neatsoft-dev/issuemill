@@ -43,6 +43,19 @@ const FLAGS = new Set([`kind`, `minutes`, `tokens`, `close`, `reason`])
 /** A run id `ENGINE_RUN_ID` may hold, or a lesson id `--close` names. */
 const Uuid = type(`string.uuid`)
 
+/** A decimal number, such as `12.5` or `.5`: no exponent, plus sign, spaces or `05`. */
+const amount = type(`string.numeric.parse`)
+
+/**
+ * `--minutes` and `--tokens`, each optional; other flags are ignored here. Minutes are finite.
+ * Tokens are rounded to a whole number, and must not pass the largest safe integer, which the
+ * database's integer column would not hold.
+ */
+const Amounts = type({
+  "minutes?": amount.to(type(`number >= 0`).atMost(Number.MAX_VALUE)),
+  "tokens?": amount.to(`0 <= number <= ${Number.MAX_SAFE_INTEGER}`).pipe((n) => Math.round(n)),
+})
+
 const refused = (reason: string): LessonAction => ({ refused: `refused: ${reason}` })
 
 /**
@@ -80,17 +93,12 @@ export function lessonAction(args: readonly string[]): LessonAction {
   if (close !== undefined) return { close: { id: close, reason: text } }
   const kind = flags.get(`kind`) ?? ``
   if (!/^[a-z0-9][a-z0-9-]*$/.test(kind)) return refused(`--kind must be a short slug`)
-  const number = (name: string) => flags.has(name) ? Number(flags.get(name)) : null
-  const minutes = number(`minutes`)
-  const tokens = number(`tokens`)
-  // A token count past the largest safe integer would not survive the database's integer column.
-  const bad = (n: number | null, max: number) => n !== null && !(n >= 0 && n <= max)
-  if (bad(minutes, Number.MAX_VALUE) || bad(tokens, Number.MAX_SAFE_INTEGER)) {
+  const amounts = Amounts(Object.fromEntries(flags))
+  if (amounts instanceof type.errors) {
     return refused(`--minutes and --tokens must be numbers of 0 or more`)
   }
-  return {
-    add: { kind, minutes, tokens: tokens === null ? null : Math.round(tokens), detail: text },
-  }
+  const { minutes = null, tokens = null } = amounts
+  return { add: { kind, minutes, tokens, detail: text } }
 }
 
 /**

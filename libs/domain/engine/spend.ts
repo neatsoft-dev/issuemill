@@ -55,22 +55,32 @@ export function rangeDays(range: DateRange): string[] {
   return Array.from({ length: dayCount(range) }, (_, i) => addDays(range.from, i))
 }
 
-const Day = type(/^\d{4}-\d{2}-\d{2}$/)
+/** A real calendar day, `YYYY-MM-DD`: `2026-02-30` has the shape but is no day. */
+export const Day = type(/^\d{4}-\d{2}-\d{2}$/).narrow((day, ctx) =>
+  isValidDateRange({ from: day, to: day }) || ctx.mustBe(`a real day`)
+)
+
+/**
+ * A range of real days, `from` not after `to`, at most `max` days with both ends included. Its
+ * refusals name no field, so a caller whose fields have other names can quote them.
+ */
+export function dayRange(max: number) {
+  return type({ from: Day, to: Day }).narrow((range, ctx) => {
+    if (range.from > range.to) {
+      return ctx.reject({ expected: `in order, the start not after the end`, actual: `` })
+    }
+    // Counted, never listed: the widest range a query can name is millions of days.
+    return dayCount(range) <= max || ctx.reject({ expected: `at most ${max} days`, actual: `` })
+  })
+}
 
 /**
  * The query of `GET /api/engine/spend`: `from` and `to` together, real `YYYY-MM-DD` days, `from`
  * not after `to`, at most {@link SPEND_RANGE_DAYS_MAX} days; or neither, for the current month.
  * Other keys are ignored.
  */
-export const SpendQuery = type({ "from?": Day, "to?": Day }).narrow((query, ctx) => {
-  const { from, to } = query
-  if (from === undefined && to === undefined) return true
-  if (from === undefined || to === undefined) return ctx.mustBe(`both from and to, or neither`)
-  if (!isValidDateRange({ from, to })) return ctx.mustBe(`real days, from not after to`)
-  // Counted, never listed: the widest range a query can name is millions of days.
-  return dayCount({ from, to }) <= SPEND_RANGE_DAYS_MAX ||
-    ctx.mustBe(`at most ${SPEND_RANGE_DAYS_MAX} days`)
-})
+export const SpendQuery = type({ "from?": `never`, "to?": `never` })
+  .or(dayRange(SPEND_RANGE_DAYS_MAX))
 
 /** The range a valid {@link SpendQuery} asks for; `null` when it asks for the current month. */
 export function spendRange(query: typeof SpendQuery.infer): DateRange | null {

@@ -82,6 +82,26 @@ Deno.test("a PR link keeps its repo and number, and a number out of INT4's range
   expect(batch.messages).toEqual([])
 })
 
+Deno.test("a field the entry can do without, of the wrong kind, reads as missing and keeps the entry", () => {
+  const batch = parseLines([
+    assistant({ cwd: 1, gitBranch: [], entrypoint: {}, toolUseResult: `x` }, {
+      id: 7,
+      model: null,
+      role: true,
+      content: [
+        { type: `tool_use`, id: `t-1`, name: 5 },
+        { type: `tool_result`, tool_use_id: `t-1`, content: 9 },
+      ],
+      usage: { input_tokens: 1 },
+    }),
+  ], SINCE)
+  expect(batch.messages).toEqual([{ uuid: `a-1`, at: AT, role: `assistant` }])
+  expect(batch).toMatchObject({ cwd: undefined, gitBranch: undefined, entrypoint: undefined })
+  expect(batch.calls.size).toBe(0)
+  expect(batch.toolUses).toEqual([{ id: `t-1`, name: ``, input: `null`, at: AT }])
+  expect(batch.toolResults).toEqual([{ id: `t-1`, at: AT, isError: false, output: `` }])
+})
+
 Deno.test("a message takes the first place fields and spans its first and last time", () => {
   const user = (timestamp: string, values: Record<string, unknown>) =>
     line({ type: `user`, uuid: timestamp, timestamp, message: { content: `hi` }, ...values })

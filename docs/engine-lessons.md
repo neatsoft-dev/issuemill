@@ -31,8 +31,9 @@ deno task engine:lesson close --kind slow-ci --reason "Filed spy4x/seed#41"
 The checks are the old command's:
 
 - The kind is a short slug: lowercase letters, digits and dashes, not starting with a dash.
-- `--minutes` and `--tokens` are numbers of 0 or more; tokens are rounded. Tokens above
-  9007199254740991 are refused too, because the column could not hold them.
+- `--minutes` and `--tokens` are decimal numbers of 0 or more, such as `25` or `0.5`, written
+  without an exponent, a plus sign or a zero before other digits (`05`); tokens are rounded.
+  Tokens above 9007199254740991 are refused too, because the column could not hold them.
 - A lesson needs a detail, and `--close` a reason: the words that are not flags.
 - In `close --kind k --reason Filed #9`, the words after `close` belong to the reason.
 - A flag keeps its last value. Unlike the old command, an unknown flag, or a flag with no value,

@@ -7,6 +7,7 @@
  */
 import type postgres from "postgres"
 import { type } from "arktype"
+import { Day } from "@domain/engine"
 import type { Outcome } from "./cli.ts"
 import { runProject } from "./mirror.ts"
 import {
@@ -17,12 +18,6 @@ import {
   type ReportInputs,
   reportMarkdown,
 } from "./shadow-report.ts"
-
-/** A real calendar day, `yyyy-mm-dd`. */
-const Day = type(/^\d{4}-\d{2}-\d{2}$/).narrow((day) =>
-  !Number.isNaN(Date.parse(`${day}T00:00:00Z`)) &&
-  new Date(`${day}T00:00:00Z`).toISOString().startsWith(day)
-)
 
 /** `--day <yyyy-mm-dd>` with an optional `--markdown`, before or after it, and nothing else. */
 export const DayArgs = type([`"--day"`, Day]).or([`"--day"`, Day, `"--markdown"`])

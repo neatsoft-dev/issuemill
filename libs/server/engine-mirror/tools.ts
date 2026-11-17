@@ -7,7 +7,14 @@
  */
 import type postgres from "postgres"
 import { type } from "arktype"
-import type { DecisionChoice, EngineQueue, EngineWaiting, WaitingFailure } from "@domain/engine"
+import {
+  Day,
+  dayRange,
+  type DecisionChoice,
+  type EngineQueue,
+  type EngineWaiting,
+  type WaitingFailure,
+} from "@domain/engine"
 import { readQueue } from "@server/engine-overview/queue.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
 import {
@@ -110,10 +117,17 @@ export const RUN_LIST_DEFAULT = 20
 export const SPEND_DAYS_MAX = 366
 
 const project = `0 < string <= 100`
-const instant = type(`string <= 40`).and(`string.date.iso`)
-const day = type(/^\d{4}-\d{2}-\d{2}$/)
+/**
+ * An ISO time, read as a `Date`. The ISO pattern also takes forms `Date` cannot read (`2026-W01`);
+ * arktype reads those as an invalid `Date`, which no date range holds, so they are refused.
+ */
+const instant = type(`string <= 40`).and(`string.date.iso.parse`)
+  .to(type(`Date`).atOrAfter(new Date(-8.64e15)).describe(`an ISO time`))
 
 const ProjectInput = type({ "+": `reject`, "project?": project })
+
+/** The range `spend` reads, once its days default to today. */
+const SpendDays = dayRange(SPEND_DAYS_MAX)
 
 /** Each tool's input, by name. Unknown keys are refused, so a misspelt filter is not ignored. */
 const INPUTS = {
@@ -128,7 +142,7 @@ const INPUTS = {
   get_run: type({ "+": `reject`, id: `string.uuid` }),
   queue: ProjectInput,
   needs_me: ProjectInput,
-  spend: type({ "+": `reject`, "since?": day, "until?": day }),
+  spend: type({ "+": `reject`, "since?": Day, "until?": Day }),
 }
 
 /** A tool's name. */
@@ -156,28 +170,21 @@ export const TOOLS: {
 }[] = (Object.keys(INPUTS) as ToolName[]).map((name) => ({
   name,
   description: DESCRIPTIONS[name],
-  inputSchema: INPUTS[name].toJsonSchema() as Record<string, unknown>,
+  // The input side, since the times are read into a `Date`; the real-day check has no JSON Schema,
+  // so the schema shows the day's pattern alone.
+  inputSchema: INPUTS[name].in.toJsonSchema({
+    fallback: { predicate: (ctx) => ctx.base },
+  }) as Record<string, unknown>,
 }))
 
 const isToolName = (name: string): name is ToolName => Object.hasOwn(INPUTS, name)
 
-/** `value` as a real calendar day, or a refusal: `2026-02-30` matches the pattern but is none. */
-function realDay(value: string, field: string): string {
-  const parsed = new Date(`${value}T00:00:00Z`)
-  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) {
-    throw new ToolInputError(`${field} must be a real day`)
-  }
-  return value
+/** What a tool's type answered, or its refusal as a {@link ToolInputError}. */
+function checked<T>(input: T | type.errors): T {
+  if (input instanceof type.errors) throw new ToolInputError(input.summary)
+  return input
 }
 
-/** `value` as a time, or a refusal: the ISO pattern also takes forms `Date` cannot read. */
-function realInstant(value: string, field: string): Date {
-  const parsed = new Date(value)
-  if (Number.isNaN(parsed.getTime())) throw new ToolInputError(`${field} must be an ISO time`)
-  return parsed
-}
-
-const dayNumber = (value: string) => Date.parse(`${value}T00:00:00Z`) / 86_400_000
 const usd = (micros: number) => micros / 1e6
 
 /**
@@ -191,33 +198,24 @@ export async function callTool(
   args: unknown,
 ): Promise<unknown> {
   if (!isToolName(name)) throw new ToolInputError(`Unknown tool`)
-  const input = INPUTS[name](args ?? {})
-  if (input instanceof type.errors) throw new ToolInputError(input.summary)
+  args ??= {}
   switch (name) {
     case `list_runs`: {
-      const { since, until, limit, ...filter } = input as typeof INPUTS.list_runs.infer
-      const runs = await reader.listRuns({
-        ...filter,
-        since: since === undefined ? undefined : realInstant(since, `since`),
-        until: until === undefined ? undefined : realInstant(until, `until`),
-        limit: limit ?? RUN_LIST_DEFAULT,
-      })
-      return { runs }
+      const { limit, ...filter } = checked(INPUTS.list_runs(args))
+      return { runs: await reader.listRuns({ ...filter, limit: limit ?? RUN_LIST_DEFAULT }) }
     }
     case `get_run`:
-      return { run: await reader.getRun((input as typeof INPUTS.get_run.infer).id) }
+      return { run: await reader.getRun(checked(INPUTS.get_run(args)).id) }
     case `queue`:
-      return await reader.queue((input as typeof ProjectInput.infer).project ?? null)
+      return await reader.queue(checked(INPUTS.queue(args)).project ?? null)
     case `needs_me`:
-      return await reader.waiting((input as typeof ProjectInput.infer).project ?? null)
+      return await reader.waiting(checked(INPUTS.needs_me(args)).project ?? null)
     case `spend`: {
-      const range = input as typeof INPUTS.spend.infer
+      const asked = checked(INPUTS.spend(args))
       const today = await reader.today()
-      const since = realDay(range.since ?? today, `since`)
-      const until = realDay(range.until ?? today, `until`)
-      const days = dayNumber(until) - dayNumber(since) + 1
-      if (days < 1) throw new ToolInputError(`until must not be before since`)
-      if (days > SPEND_DAYS_MAX) throw new ToolInputError(`At most ${SPEND_DAYS_MAX} days`)
+      const range = SpendDays({ from: asked.since ?? today, to: asked.until ?? today })
+      if (range instanceof type.errors) throw new ToolInputError(`since to until ${range.summary}`)
+      const { from: since, to: until } = range
       const spend = await reader.spend(since, until)
       const todayMicros = since === today && until === today
         ? spend.totalMicros

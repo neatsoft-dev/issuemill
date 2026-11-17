@@ -58,8 +58,10 @@ export const StartFlags = type({
   // An absolute folder, with none of the characters systemd would rewrite (systemd-runner.ts).
   cwd: /^\/[^\p{Cc}"\\%$]{0,1000}$/u,
   "deadline?": /^\d{1,7}[smhd]?$/,
-  "budget-usd?": /^\d{1,4}(\.\d{1,6})?$/,
-  "max-turns?": /^[1-9]\d{0,4}$/,
+  // Dollars to the micro-dollar, over 0 and at most 1000.
+  "budget-usd?": type(/^\d{1,4}(\.\d{1,6})?$/).pipe(Number)
+    .to(type(`0 < number <= 1000`).describe(`over 0 and at most 1000`)),
+  "max-turns?": type(/^[1-9]\d{0,4}$/).pipe(Number),
   "allow?": type(/^[^\p{Cc}]{1,200}$/u).array().atMostLength(100),
   brief: `0 < string <= 1000`,
 }).onUndeclaredKey(`reject`)
@@ -78,8 +80,7 @@ export function startFlags(parsed: Parsed): StartFlags {
 /** `start`'s input from its flags and the brief's text. */
 export function startInput(flags: StartFlags, brief: string): StartInput {
   if (!brief.trim()) throw new Error(`the brief is empty`)
-  const budget = Number(flags[`budget-usd`] ?? `20`)
-  if (budget <= 0 || budget > 1000) throw new Error(`--budget-usd is over 0 and at most 1000`)
+  const budget = flags[`budget-usd`] ?? 20
   return {
     name: flags.name ?? `run`,
     mode: flags.mode === `read` ? Mode.Read : Mode.Write,
@@ -88,7 +89,7 @@ export function startInput(flags: StartFlags, brief: string): StartInput {
     cwd: flags.cwd,
     deadlineSec: parseDuration(flags.deadline ?? `2h`),
     budgetMicros: Math.round(budget * 1_000_000),
-    maxTurns: Number(flags[`max-turns`] ?? `300`),
+    maxTurns: flags[`max-turns`] ?? 300,
     allow: flags.allow ?? [],
     brief,
   }

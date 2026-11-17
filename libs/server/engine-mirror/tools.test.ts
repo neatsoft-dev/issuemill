@@ -6,7 +6,15 @@ import {
   type BlockedRecord,
   waitingRows,
 } from "@server/engine-overview/waiting.ts"
-import { needsMe } from "./tools.ts"
+import type { EngineQueue } from "@domain/engine"
+import {
+  callTool,
+  type EngineReader,
+  needsMe,
+  RUN_LIST_DEFAULT,
+  SPEND_DAYS_MAX,
+  ToolInputError,
+} from "./tools.ts"
 
 const RUN = `01900000-0000-7000-8000-000000000001`
 const at = (hour: number) => new Date(Date.UTC(2026, 10, 12, hour))
@@ -117,4 +125,61 @@ describe(`needsMe`, () => {
       failures,
     })
   })
+})
+
+/** A reader whose today is 2026-11-12, recording what the tools read. */
+function fakeReader() {
+  const reads: unknown[] = []
+  const reader: EngineReader = {
+    listRuns: (filter) => (reads.push(filter), Promise.resolve([])),
+    getRun: () => Promise.resolve(null),
+    queue: () => Promise.resolve({ counts: {}, open: [] } as unknown as EngineQueue),
+    waiting: () => Promise.resolve({ rows: [], checkedAt: null, failures: [] }),
+    today: () => Promise.resolve(`2026-11-12`),
+    spend: (
+      since,
+      until,
+    ) => (reads.push(`${since}..${until}`),
+      Promise.resolve({ since, until, totalMicros: 0, days: [], projects: [] })),
+  }
+  return { reader, reads }
+}
+
+describe(`callTool`, () => {
+  it(`reads list_runs since and until as times`, async () => {
+    const { reader, reads } = fakeReader()
+    await callTool(reader, `list_runs`, { since: `2026-11-01T00:00:00Z`, until: `2026-11-02` })
+    expect(reads).toEqual([{
+      since: new Date(`2026-11-01T00:00:00Z`),
+      until: new Date(`2026-11-02T00:00:00Z`),
+      limit: RUN_LIST_DEFAULT,
+    }])
+  })
+
+  it(`reads spend for a range of up to ${SPEND_DAYS_MAX} days, both ends included`, async () => {
+    const { reader, reads } = fakeReader()
+    await callTool(reader, `spend`, { since: `2025-11-12` })
+    expect(reads[0]).toBe(`2025-11-12..2026-11-12`)
+  })
+
+  const refusals: [string, unknown, string][] = [
+    [`list_runs`, { since: `yesterday` }, `since`],
+    [`list_runs`, { until: `2026-W01` }, `until`],
+    [`spend`, { since: `2026-02-30` }, `since must be a real day`],
+    [`spend`, { until: `2026-13-01` }, `until must be a real day`],
+    [`spend`, { since: `2026-11-12`, until: `2026-11-11` }, `since to until must be in order`],
+    [`spend`, { since: `2025-11-11` }, `since to until must be at most ${SPEND_DAYS_MAX} days`],
+    [`get_run`, { id: `not-a-uuid` }, `id`],
+    [`queue`, { project: 7 }, `project`],
+    [`needs_me`, { projekt: `seed` }, `projekt`],
+  ]
+  for (const [name, args, message] of refusals) {
+    it(`refuses ${name} ${JSON.stringify(args)} and reads nothing`, async () => {
+      const { reader, reads } = fakeReader()
+      const call = callTool(reader, name, args)
+      await expect(call).rejects.toThrow(ToolInputError)
+      await expect(call).rejects.toThrow(message)
+      expect(reads).toEqual([])
+    })
+  }
 })
