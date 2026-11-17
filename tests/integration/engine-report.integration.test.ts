@@ -281,6 +281,47 @@ Deno.test(`the mirror rows of a full day give the old engine's report`, async ()
   })
 })
 
+Deno.test(`a fact at or after now is left out of the report`, async () => {
+  await withSchema(async (sql) => {
+    await insertFull(sql)
+    // `now` is 12T03:00: each row below is of the window but for that bound.
+    await insertRun(sql, {
+      id: uuidV7(),
+      name: `late`,
+      issue: `spy4x/financy#40`,
+      status: `done`,
+      activity: null,
+      costMicros: 7_000_000,
+      result: { summary: `Ended after now` },
+      start: at(`11T00:00`),
+      end: at(`12T03:00`),
+    })
+    // Still running, but started at `now`: a past `now` must not see it.
+    await insertRun(sql, {
+      id: uuidV7(),
+      name: `fresh`,
+      issue: null,
+      status: `running`,
+      activity: null,
+      costMicros: null,
+      result: null,
+      start: at(`12T03:00`),
+      end: null,
+    })
+    await sql`INSERT INTO engine_events (source_rowid, run_id, at, kind, detail)
+      VALUES (90, ${IDS.merged}, ${at(`12T03:00`)}, 'note', 'After now')`
+    await queue(sql, `spy4x/financy#41`, `done`, `12T03:00`, { title: `Done after now` })
+    await queue(sql, `spy4x/financy#42`, `blocked`, `12T03:10`, { reason: `After now` })
+    await queue(sql, `spy4x/financy#43`, `waiting`, `12T03:20`, { reason: `After now` })
+    await sql`INSERT INTO engine_tool_calls (id, session_id, name, input, started_at, duration_ms)
+      VALUES ('t90', 's1', 'Bash', '{"command":"after now"}', ${at(`12T03:00`)}, 9999000)`
+    await sql`INSERT INTO engine_load_holds (source_rowid, at, load, cpus)
+      VALUES (90, ${at(`12T03:00`)}, 99, 8)`
+    const w = world(sql, {}, FULL.obstacles)
+    expect(await w.report([`--since`, `6h`])).toEqual({ code: 0, text: FULL_TEXT })
+  })
+})
+
 Deno.test(`empty mirror tables give the old engine's quiet report`, async () => {
   await withSchema(async (sql) => {
     await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', ''), ('daily_budget_usd', '01')`

@@ -19,6 +19,8 @@ import { main, readViews } from "@server/engine-parity/cli.ts"
 import type { ParityReport } from "@server/engine-parity/parity.ts"
 import { pushesSection } from "@server/engine-parity/pushes.ts"
 import { readPushes } from "@server/engine-parity/read-pushes.ts"
+import { readReport } from "@server/engine-parity/read-report.ts"
+import { reportSection } from "@server/engine-parity/report.ts"
 import { GOOD_PER_DAY } from "@server/engine-pushes/push.ts"
 import { DIGEST_TITLE } from "@server/engine-report/cli.ts"
 import {
@@ -75,6 +77,7 @@ Deno.test(`the report compares the views, the day's spend and the queue, each wi
       views: (day: string) => readViews(db, sql, day),
       shadow: (day: string) => readReportInputs(sql, day),
       pushes: (day: string) => readPushes(sql, day),
+      report: (day: string) => readReport(db, sql, day),
     }
 
     const out = await main([`--day`, DAY], deps)
@@ -161,6 +164,106 @@ Deno.test(`the pushes section reads the mirrored pushes, runs, over-$100 events 
       [`old`, `Milestone done: Launch`, false],
       [`new`, `seed: decision needed`, false],
     ])
+    db.close()
+  })
+})
+
+/** Every engine migration the daily report's reader needs, beside the shadow's. */
+const REPORT_MIGRATIONS = [
+  ...MIGRATIONS,
+  `2026_12_16_0006_engine_runs.sql`,
+  `2026_12_16_0009_engine_pushes.sql`,
+  `2026_12_16_0011_engine_waiting.sql`,
+  `2026_12_16_0012_digest_push_kind.sql`,
+  `2026_12_16_0013_engine_lessons.sql`,
+  `2026_12_16_0018_daily_budget.sql`,
+].sort()
+
+/** The old engine's `digests` table, which the shared old schema does not hold. */
+const DIGESTS_DDL = `CREATE TABLE digests (id TEXT PRIMARY KEY, at TEXT NOT NULL,
+  since TEXT NOT NULL, text TEXT NOT NULL, data TEXT, summary TEXT) STRICT`
+
+Deno.test(`the report section reads the old daily report from SQLite and compares it with the mirror's`, async () => {
+  await withEngineSchema(REPORT_MIGRATIONS, async (sql) => {
+    const db = createOldEngine()
+    expect(await readReport(db, sql, DAY)).toEqual({ day: DAY, table: false, digests: [] })
+    db.exec(DIGESTS_DDL)
+    insertRow(db, `runs`, {
+      ...oldRun(`spy4x/financy#5`, new Date(`2026-11-11T10:00:00.000Z`)),
+      name: `lead`,
+      status: `done`,
+      ended_at: `2026-11-11T11:00:00.000Z`,
+      cost_micros: 1_000_000,
+      result: null,
+    })
+    const waiting = (issue: string, reason: string, updatedAt: string) =>
+      insertRow(db, `queue`, {
+        ...SAMPLE_ROWS.queue[0],
+        issue,
+        reason,
+        run_id: null,
+        waits_on: `[]`,
+        updated_at: updatedAt,
+      })
+    waiting(`spy4x/financy#7`, `Waits for review`, at(`01:00`).toISOString())
+    // Updated after the old report: it was waiting then, and is read as it is now.
+    waiting(`spy4x/financy#8`, `Needs a decision`, at(`03:00`).toISOString())
+    insertRow(db, `meta`, { key: `daily_budget_usd`, value: `200` })
+    const old = [
+      `Since 2026-11-11 02:00 UTC`,
+      ``,
+      `Achievements`,
+      `- none`,
+      ``,
+      `Spend: $0.50 today of $200, $1.00 in the window, at API prices.`,
+      `Merged issues per $100, this window: – (0 merged for $1.00)`,
+      ``,
+      `Waiting`,
+      `- spy4x/financy#7: "Waits for review"`,
+      `- spy4x/financy#8: "Needs a decision"`,
+      ``,
+      `Obstacles`,
+      `- spy4x/seed#1 "slow CI"`,
+      ``,
+      `The loop is running.`,
+      ``,
+      `Runs`,
+      `- lead (done) spy4x/financy#5 $1.00`,
+    ].join(`\n`)
+    const digest = (id: string, time: string) =>
+      insertRow(db, `digests`, {
+        id,
+        at: time,
+        since: `2026-11-11T02:00:00.000Z`,
+        text: old,
+        data: null,
+        summary: null,
+      })
+    digest(uuidV7(), at(`02:00`).toISOString())
+    // Another day's report is not read.
+    digest(uuidV7(), `2026-11-13T02:00:00.000Z`)
+    const mirrored = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
+    expect(mirrored.error).toBeUndefined()
+
+    const inputs = await readReport(db, sql, DAY)
+    expect(inputs.digests.map((d) => [d.at, d.since, d.changed])).toEqual([
+      [at(`02:00`), new Date(`2026-11-11T02:00:00.000Z`), [`spy4x/financy#8`]],
+    ])
+    const section = reportSection(inputs)
+    expect([section.clean, section.explained, section.unexplained]).toEqual([false, 4, 2])
+    expect(section.digests[0].lines.map((line) => [line.only, line.text, line.explained]))
+      .toEqual([
+        [`new`, `Since 2026-11-11T02:00:00.000Z:`, false],
+        [`new`, `Spend: $0.00 today of $200, $1.00 in the window, at API prices.`, true],
+        [`old`, `Since 2026-11-11 02:00 UTC`, false],
+        [`old`, `Spend: $0.50 today of $200, $1.00 in the window, at API prices.`, true],
+        [`old`, `- spy4x/financy#8: "Needs a decision"`, true],
+        [`old`, `- spy4x/seed#1 "slow CI"`, true],
+      ])
+
+    // A row whose time is no date stops the report: the command answers 1.
+    digest(uuidV7(), `${DAY}Tlate`)
+    await expect(readReport(db, sql, DAY)).rejects.toThrow(`digests rows are unreadable`)
     db.close()
   })
 })

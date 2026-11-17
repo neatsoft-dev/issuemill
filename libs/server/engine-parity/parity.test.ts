@@ -8,6 +8,7 @@ import { buildParity, type ParityInputs, SAMPLE_ROWS } from "./parity.ts"
 import { CELL_CHARS, parityMarkdown } from "./markdown.ts"
 import { main } from "./cli.ts"
 import type { PushInputs } from "./pushes.ts"
+import type { DigestInputs } from "./report.ts"
 import { DIGEST_TITLE } from "@server/engine-report/cli.ts"
 
 const DAY = `2026-11-12`
@@ -86,12 +87,26 @@ const STUCK: PushInputs = {
   }],
 }
 
+/** One old daily report the new engine writes alike. */
+const REPORT: DigestInputs = {
+  day: DAY,
+  table: true,
+  digests: [{
+    at: at(`02:00`),
+    since: new Date(`2026-11-11T02:00:00.000Z`),
+    old: `Since x\n\nAchievements\n- none`,
+    new: `Since x\n\nAchievements\n- none`,
+    changed: [],
+  }],
+}
+
 const inputs = (over: Partial<ParityInputs> = {}): ParityInputs => ({
   day: DAY,
   takenAt: TAKEN,
   views: [view(`v_sessions`), SPEND],
   shadow: SHADOW,
   pushes: PUSHES,
+  report: REPORT,
   ...over,
 })
 
@@ -103,7 +118,8 @@ Deno.test(`no view differs and every queue and push difference is explained: the
     report.costs.clean,
     report.queue.clean,
     report.pushes.clean,
-  ]).toEqual([true, true, true, true, true])
+    report.report.clean,
+  ]).toEqual([true, true, true, true, true, true])
   expect([report.pushes.matched, report.pushes.explained]).toEqual([1, 1])
   expect(report.data.takenAt).toBe(TAKEN.toISOString())
   expect(report.costs.lines).toEqual([{
@@ -184,7 +200,7 @@ Deno.test(`the Markdown report has the verdicts, the views, the spend and both q
   })))
   expect(md).toContain(`# Parity report for ${DAY} (UTC, 00:00 to 24:00)`)
   expect(md).toContain(
-    `**Verdict: differs.** Data differs, costs clean, queue differs, pushes clean.`,
+    `**Verdict: differs.** Data differs, costs clean, queue differs, pushes clean, report clean.`,
   )
   expect(md).toContain(`snapshots taken at ${TAKEN.toISOString()}`)
   expect(md).toContain(`| v_goal | 2 | 2 | columns differ | columns differ |`)
@@ -228,7 +244,7 @@ Deno.test(`one unexplained push makes the pushes and the report differ, with its
   expect([report.clean, report.queue.clean, report.pushes.clean]).toEqual([false, true, false])
   expect([report.pushes.explained, report.pushes.unexplained]).toEqual([1, 1])
   const md = parityMarkdown(report)
-  expect(md).toContain(`queue clean, pushes differs.`)
+  expect(md).toContain(`queue clean, pushes differs, report clean.`)
   expect(md).toContain(`## Pushes: differs`)
   expect(md).toContain(`| urgent | 1 | 0 |`)
   expect(md).toContain(`| digest | 1 | 1 |`)
@@ -238,11 +254,41 @@ Deno.test(`one unexplained push makes the pushes and the report differ, with its
   )
 })
 
+Deno.test(`a day without an old daily report makes the report section and the report differ`, () => {
+  const report = buildParity(inputs({ report: { ...REPORT, digests: [] } }))
+  expect([report.clean, report.pushes.clean, report.report.clean]).toEqual([false, true, false])
+  const md = parityMarkdown(report)
+  expect(md).toContain(`pushes clean, report differs.`)
+  expect(md).toContain(
+    `## Report: differs\n\nEach daily report the old engine wrote that day against the new ` +
+      `engine's text of its window.\n\nthe old engine wrote no daily report on ${DAY} (UTC)`,
+  )
+})
+
+Deno.test(`the Markdown report section shows unexplained lines first, at most SAMPLE_ROWS of each`, () => {
+  const many = Array.from({ length: SAMPLE_ROWS + 3 }, (_, i) => `- slow Bash ${i}s`)
+  const lessons = Array.from({ length: 2 }, (_, i) => `- kind${i} (1 open): "x"`)
+  const old = [`Since x`, `Bottlenecks`, ...many, ...lessons].join(`\n`)
+  const md = parityMarkdown(buildParity(inputs({
+    report: { ...REPORT, digests: [{ ...REPORT.digests[0], old, new: `Since x` }] },
+  })))
+  const section = md.slice(md.indexOf(`## Report: differs`))
+  expect(section).toContain(`### The report written at ${at(`02:00`).toISOString()}`)
+  expect(section).toContain(`Lines both engines wrote: 1; 2 differences explained, 13 not.`)
+  expect(section).toContain(`#### Unexplained (${SAMPLE_ROWS + 3})\n\nThe first ${SAMPLE_ROWS}:`)
+  expect(section).toContain(`| bottlenecks | old | - slow Bash ${SAMPLE_ROWS - 1}s |`)
+  expect(section).not.toContain(`- slow Bash ${SAMPLE_ROWS}s`)
+  const explained = section.indexOf(`<details><summary>Explained (2)</summary>`)
+  expect(explained).toBeGreaterThan(section.indexOf(`#### Unexplained`))
+  expect(section.slice(explained)).toContain(`open lessons are read as they are now`)
+})
+
 const deps = (read: string[]) => ({
   now: () => TAKEN,
   views: (day: string) => (read.push(`views ${day}`), Promise.resolve([view(`v_sessions`), SPEND])),
   shadow: (day: string) => (read.push(`shadow ${day}`), Promise.resolve(SHADOW)),
   pushes: (day: string) => (read.push(`pushes ${day}`), Promise.resolve(PUSHES)),
+  report: (day: string) => (read.push(`report ${day}`), Promise.resolve(REPORT)),
 })
 
 Deno.test(`the command answers the report for --day with 0, as JSON or Markdown, whatever its verdict`, async () => {
@@ -252,7 +298,7 @@ Deno.test(`the command answers the report for --day with 0, as JSON or Markdown,
   const md = await main([`--markdown`, `--day`, DAY], deps(read))
   expect(md.code).toBe(0)
   expect(md.markdown).toBe(parityMarkdown(buildParity(inputs())))
-  const each = [`views ${DAY}`, `shadow ${DAY}`, `pushes ${DAY}`]
+  const each = [`views ${DAY}`, `shadow ${DAY}`, `pushes ${DAY}`, `report ${DAY}`]
   expect(read).toEqual([...each, ...each])
   const differs = await main([`--day`, DAY], {
     ...deps([]),
@@ -294,4 +340,12 @@ Deno.test(`a failed read answers 1 with its error`, async () => {
     shadow: () => Promise.reject(new Error(`connect ECONNREFUSED`)),
   })
   expect(shadow).toEqual({ code: 1, body: { success: false, error: `connect ECONNREFUSED` } })
+  const report = await main([`--day`, DAY], {
+    ...deps([]),
+    report: () => Promise.reject(new Error(`digests rows are unreadable: at must be a date`)),
+  })
+  expect(report).toEqual({
+    code: 1,
+    body: { success: false, error: `digests rows are unreadable: at must be a date` },
+  })
 })

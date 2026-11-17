@@ -98,7 +98,10 @@ export function waitsOnOf(value: unknown): string[] {
 
 /**
  * Every fact of the window from `since` until `now`, but the obstacles, which come from `gh`.
- * The window's runs are those that started or ended in it, and every run still running.
+ * The window's runs are those that started or ended in it, and every run still running that
+ * started before `now`. A fact at or after `now` is left out, so a past `now` reads the window as
+ * it was then (the parity report's "Report" section), but for open lessons, the paused flag, the
+ * budget and run statuses, which are read as they are now.
  */
 export async function readDigest(
   sql: postgres.Sql,
@@ -111,7 +114,10 @@ export async function readDigest(
       RunRows,
       await tx`
         SELECT id::text, name, issue, status, activity, cost_micros::float8 AS cost_micros, result
-          FROM engine_runs WHERE started_at >= ${since} OR ended_at >= ${since} OR status = 'running'
+          FROM engine_runs
+         WHERE (started_at >= ${since} AND started_at < ${now})
+            OR (ended_at >= ${since} AND ended_at < ${now})
+            OR (status = 'running' AND started_at < ${now})
          ORDER BY started_at, id`,
     )
     const notes = checked(
@@ -119,6 +125,7 @@ export async function readDigest(
       NoteRows,
       await tx`
         SELECT run_id::text, detail FROM engine_events WHERE kind = 'note' AND at >= ${since}
+           AND at < ${now}
          ORDER BY at, source_rowid`,
     )
     const done = checked(
@@ -137,7 +144,7 @@ export async function readDigest(
             WHERE l.to_issue = q.issue AND l.kind = 'blocked_by' AND d.status <> 'dropped'
             ORDER BY l.from_issue COLLATE "C") AS dependents
           FROM engine_queue q LEFT JOIN engine_runs r ON r.id = q.run_id
-         WHERE q.status = 'done' AND q.updated_at >= ${since}
+         WHERE q.status = 'done' AND q.updated_at >= ${since} AND q.updated_at < ${now}
          ORDER BY q.updated_at, q.issue COLLATE "C"`,
     )
     const held = (status: string) =>
@@ -145,6 +152,7 @@ export async function readDigest(
         SELECT q.issue, q.reason, q.run_id::text, q.waits_on, r.result
           FROM engine_queue q LEFT JOIN engine_runs r ON r.id = q.run_id
          WHERE q.status = ${status} AND q.updated_at >= ${since}
+           AND q.updated_at < ${now}
          ORDER BY q.updated_at, q.issue COLLATE "C"`
     const blocked = checked(`engine_queue`, QueueRows, await held(`blocked`))
     const waiting = checked(`engine_queue`, QueueRows, await held(`waiting`))
@@ -165,14 +173,16 @@ export async function readDigest(
       `v_slow_steps`,
       SlowRows,
       await tx`
-        SELECT tool, summary, sec::float8 AS sec FROM v_slow_steps WHERE at >= ${since}
+        SELECT tool, summary, sec::float8 AS sec FROM v_slow_steps
+         WHERE at >= ${since} AND at < ${now}
          ORDER BY sec DESC, at DESC, session_id COLLATE "C" LIMIT ${SLOW_STEPS}`,
     )
     const loadHolds = checked(
       `engine_load_holds`,
       LoadRows,
       await tx`
-        SELECT load, cpus FROM engine_load_holds WHERE at >= ${since} ORDER BY at, source_rowid`,
+        SELECT load, cpus FROM engine_load_holds WHERE at >= ${since} AND at < ${now}
+         ORDER BY at, source_rowid`,
     )
     const meta = checked(
       `engine_meta`,

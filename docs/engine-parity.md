@@ -1,8 +1,8 @@
 # Engine parity report
 
 The parity report shows, for one UTC day, whether the new engine behaves like the old one: the
-dashboard's data and costs, what each engine's queue chose, and the pushes each sent. The old instance is switched off
-only after a clean report ([spy4x/ringmaster#59](https://github.com/spy4x/ringmaster/issues/59)).
+dashboard's data and costs, what each engine's queue chose, the pushes each sent, and the daily
+report each wrote. The old instance is switched off only after a clean report ([spy4x/ringmaster#59](https://github.com/spy4x/ringmaster/issues/59)).
 
 **You need:** this instance's Postgres with its migrations applied and the mirror filling it
 ([engine-mirror.md](engine-mirror.md)), the shadow tick recording decisions
@@ -104,11 +104,53 @@ rule: the pause after failed ticks, the idle-project hold (`<project>: nothing t
 the empty queue (`Background lead: nothing to start`), `Milestone done: …`, a milestone stuck on a
 blocker, and `Background lead: gh failed in …`.
 
+## Report
+
+The daily reports the old engine wrote that UTC day, read from its SQLite file's `digests` table
+(the mirror does not copy it), each against the text the new engine's
+[`engine:report`](engine-report.md) gives for the same window: from the old report's start to the
+time it was written, read from the mirror. The new side leaves out the obstacles, since it runs no
+`gh`. An old file without a `digests` table reads as no reports and says so.
+
+Both texts are split into their parts: the first line, each header (`Achievements`, `Failures`,
+`Waiting`, `Obstacles`, `Bottlenecks`, `Runs`) with the lines under it, the spend lines (`Spend:`,
+`Merged issues per $100`, `Done:`) and the loop line, wherever they stand. Blank lines and the
+headers themselves are not compared. Within each part, lines match when they are exactly the same,
+in any order; a line one side has twice and the other once is one difference. The section lists
+every line only one side has, **explained** or **unexplained** with its cause.
+
+A difference is explained only when the line depends on the moment it was read, because the new
+side reads now what the old one read at the time:
+
+- every old obstacle line, since the new side reads no `gh`;
+- every line of a run that was running in either text, since its cost, answer and notes changed
+  after one of the reads. The new side reads a run that is still running only when it started
+  before the old report was written. A run is known by its id. A running block with no id yet is
+  known by its name and issue, and only when its head is unpaired: the other side has no unmatched
+  identical head. Its candidates are the unpaired blocks of the other side with that name and
+  issue whose run id, if any, does not appear on its own side. They are explained only when there
+  are no more of them than unpaired running blocks with no id, of that name and issue, on its
+  side; with more, which one is the running run cannot be told, so none of them is. A block on its
+  own side never stands for it;
+- the `Spend:` line when only today's amount differs, since the new side reads today's spend now.
+  When the window's amount differs too, it is explained only when a run was running, and so is the
+  `Merged issues per $100` line when only its numbers differ;
+- a waiting or failure line, and a done issue in the new format with its PR lines, whose queue row
+  changed after the old report was written;
+- an open-lesson line in `Bottlenecks`, since open lessons are read as they are now;
+- the loop line, since the paused flag is read as it is now.
+
+Everything else is unexplained, including a first line or an achievement that differs only in
+format: such a difference shows that the new text drifted from the old one. A day without an old
+report proves nothing, so its section is never clean. The Markdown gives each report's time, window
+and counts, then at most 10 unexplained lines and, folded, at most 10 explained ones.
+
 ## The verdict
 
 Each section is **clean** or **differs**. Data is clean when no view differs. Costs are clean when
 every kind matches on both sides. The queue and the pushes are clean when every difference is
-explained. The report is clean only when all four are.
+explained. The daily report is clean when the old engine wrote one that day and every difference is
+explained. The report is clean only when all five are.
 
 ## Size
 
@@ -116,12 +158,15 @@ The data section holds every view in memory, as `engine:compare` does
 ([engine-mirror-views.md](engine-mirror-views.md#size)). On the homelab's data of 2026-11-17 (120,363 rows in
 `v_slow_steps`), the whole report took 32 seconds and peaked at 467 MiB. The queue reads one day of
 decision rows; the pushes read about 31 hours of pushes and ended runs (from the start of the
-engine day before) and one day of events and asks. The report itself stays small: at most 10
-differing rows per view and side, and the Markdown cuts any cell after 300 characters. That day's
-JSON was 67 KB.
+engine day before) and one day of events and asks; the daily report reads that day's old reports
+(one of 100 KB on 2026-11-17) and the report's facts for each window. The data section stays small: at most 10
+differing rows per view and side, and the Markdown cuts any cell after 300 characters. The JSON
+also carries every differing line of the daily report, uncapped (only the Markdown caps them), and
+its size has not been measured since.
 
 ## Next
 
 - [Engine queue](engine-queue.md): the shadow tick whose decisions the queue section reads.
 - [Mirror the old engine's data](engine-mirror.md): the views the data section compares.
+- [Engine report](engine-report.md): the daily report the report section compares.
 - [The rebuild plan](https://github.com/spy4x/ringmaster/issues/21#issuecomment-6712891615).

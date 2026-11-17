@@ -4,8 +4,15 @@
  * @module
  */
 import { causeText, type QueueLine } from "./classify.ts"
-import type { CostLine, ParityReport, Spend, ViewLine } from "./parity.ts"
+import {
+  type CostLine,
+  type ParityReport,
+  SAMPLE_ROWS,
+  type Spend,
+  type ViewLine,
+} from "./parity.ts"
 import type { PushesSection } from "./pushes.ts"
+import type { DigestLine, ReportSection } from "./report.ts"
 
 /** A longer cell is cut here, so one huge value cannot swamp the comment. */
 export const CELL_CHARS = 300
@@ -143,17 +150,56 @@ function pushLines(pushes: PushesSection): string[] {
   ]
 }
 
+/** `lines` as a table under `title`, at most {@link SAMPLE_ROWS} rows, the count always whole. */
+function digestTable(title: string, lines: DigestLine[]): string[] {
+  const out = [`#### ${title} (${lines.length})`, ``]
+  if (!lines.length) return [...out, `None.`, ``]
+  const shown = lines.slice(0, SAMPLE_ROWS)
+  return [
+    ...out,
+    ...lines.length > shown.length ? [`The first ${shown.length}:`, ``] : [],
+    row([`Section`, `Only`, `Line`, `Cause`]),
+    `| --- | --- | --- | --- |`,
+    ...shown.map((line) => row([line.section, line.only, line.text, line.cause])),
+    ``,
+  ]
+}
+
+function reportLines(report: ReportSection): string[] {
+  if (report.note) return [report.note, ``]
+  const out: string[] = []
+  for (const digest of report.digests) {
+    const bad = digest.lines.filter((line) => !line.explained)
+    const good = digest.lines.filter((line) => line.explained)
+    out.push(
+      `### The report written at ${digest.at}`,
+      ``,
+      `Window from ${digest.since}. Lines both engines wrote: ${digest.matched}; ` +
+        `${digest.explained} differences explained, ${digest.unexplained} not.`,
+      ``,
+      ...digestTable(`Unexplained`, bad),
+      `<details><summary>Explained (${good.length})</summary>`,
+      ``,
+      ...digestTable(`Explained`, good),
+      `</details>`,
+      ``,
+    )
+  }
+  return out
+}
+
 /**
- * The report as Markdown: the overall verdict, then data, costs, queue and pushes with a verdict
- * each.
+ * The report as Markdown: the overall verdict, then data, costs, queue, pushes and the daily report
+ * with a verdict each.
  */
 export function parityMarkdown(report: ParityReport): string {
-  const { data, costs, queue, pushes } = report
+  const { data, costs, queue, pushes, report: digests } = report
   const out = [
     `# Parity report for ${report.day} (UTC, 00:00 to 24:00)`,
     ``,
     `**Verdict: ${verdict(report.clean)}.** Data ${verdict(data.clean)}, costs ` +
-    `${verdict(costs.clean)}, queue ${verdict(queue.clean)}, pushes ${verdict(pushes.clean)}.`,
+    `${verdict(costs.clean)}, queue ${verdict(queue.clean)}, pushes ${verdict(pushes.clean)}, ` +
+    `report ${verdict(digests.clean)}.`,
     ``,
     `## Data: ${verdict(data.clean)}`,
     ``,
@@ -180,5 +226,12 @@ export function parityMarkdown(report: ParityReport): string {
     )
   }
   out.push(`## Pushes: ${verdict(pushes.clean)}`, ``, ...pushLines(pushes))
+  out.push(
+    `## Report: ${verdict(digests.clean)}`,
+    ``,
+    `Each daily report the old engine wrote that day against the new engine's text of its window.`,
+    ``,
+    ...reportLines(digests),
+  )
   return out.join(`\n`)
 }

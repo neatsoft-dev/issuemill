@@ -1,6 +1,6 @@
 /**
  * `engine:parity --day <yyyy-mm-dd> [--markdown]`: reads the views on both sides and one UTC day's
- * shadow and push inputs, read only, and answers the parity report (`parity.ts`) as the exit code and one
+ * shadow, push and daily report inputs, read only, and answers the parity report (`parity.ts`) as the exit code and one
  * JSON body, or as Markdown.
  *
  * @module
@@ -14,6 +14,7 @@ import { DayArgs, type ReportOutcome } from "@server/engine-queue/shadow-report-
 import { buildParity, SPEND_VIEW } from "./parity.ts"
 import { parityMarkdown } from "./markdown.ts"
 import type { PushInputs } from "./pushes.ts"
+import type { DigestInputs } from "./report.ts"
 
 /**
  * Every dashboard view on both sides, in one snapshot each, keeping `v_daily_spend`'s rows of the
@@ -37,6 +38,7 @@ export interface ParityDeps {
   views: (day: string) => Promise<ViewReport[]>
   shadow: (day: string) => Promise<ReportInputs>
   pushes: (day: string) => Promise<PushInputs>
+  report: (day: string) => Promise<DigestInputs>
 }
 
 const USAGE = `usage: engine:parity --day <yyyy-mm-dd> [--markdown]`
@@ -58,6 +60,7 @@ export async function main(args: readonly string[], deps: ParityDeps): Promise<R
       views: await deps.views(day),
       shadow: await deps.shadow(day),
       pushes: await deps.pushes(day),
+      report: await deps.report(day),
     })
     return {
       code: 0,
