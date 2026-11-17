@@ -158,6 +158,29 @@ Deno.test(`p1-tooling obstacles come after p1-critical and before tooling fixes 
   ])
 })
 
+Deno.test(`a p1-tooling issue of the planned milestone is milestone work and keeps its place`, () => {
+  const financy = {
+    repo: `spy4x/financy`,
+    issues: [issue(1, [`p1-tooling`], `Now`), issue(2, [`p1-tooling`], `Later`), issue(3)],
+    milestones: [
+      { number: 1, title: `Now`, due_on: `2026-11-20T00:00:00Z` },
+      { number: 2, title: `Later`, due_on: null },
+    ],
+  }
+  const tooling = fixes(issue(4, [`p1-tooling`]))
+  expect(buildPlan(financy, tooling, none)).toEqual([
+    { issue: `spy4x/financy#1`, title: `Issue 1`, source: `milestone:Now` },
+    { issue: `spy4x/financy#2`, title: `Issue 2`, source: `p1-tooling` },
+    { issue: `spy4x/dotfiles#4`, title: `Issue 4`, source: `p1-tooling` },
+  ])
+  // A waiting obstacle leaves its milestone without open work; a queued one is the next
+  // milestone's open work, so the backlog issue waits.
+  expect(buildPlan(financy, [], new Set([`spy4x/financy#1`]))).toEqual([
+    { issue: `spy4x/financy#1`, title: `Issue 1`, source: `p1-tooling` },
+    { issue: `spy4x/financy#2`, title: `Issue 2`, source: `milestone:Later` },
+  ])
+})
+
 Deno.test(`a stored order goes first, the rest keep code order, and it never adds an issue`, () => {
   const focus = {
     repo: `spy4x/financy`,

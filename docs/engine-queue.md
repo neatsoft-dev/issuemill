@@ -78,12 +78,14 @@ The rest runs in one transaction; another tick running at the same time makes th
    new label and no commit on a pull request that works on it for 24 hours, and no running run
    works on it) or the old engine's queue claimed it. The plan is
    the old engine's (`p1-critical`, `p1-tooling`, `p2-high` tooling fixes, the due-first
-   milestone, else the backlog, in the planning run's order). The plan moves past a milestone
-   whose open issues are all settled: waiting in this queue, claimed in the old one or worked on
-   by a running run, or `blocked` or `done` in the old queue. New issues are queued, items the
-   plan no longer holds are dropped, waiting items stay waiting. Then each planned item GitHub
-   shows "blocked by" an open issue waits on it, whatever its project's room: one `gh` call per
-   queued item, 8 at once, and an item whose list `gh` cannot read stays queued. Every tick, planned or not, what
+   milestone, else the backlog, in the planning run's order); a `p1-tooling` issue of the planned
+   milestone keeps its place but takes the source `milestone:<title>`. The plan moves past a
+   milestone whose open issues are all settled: waiting in this queue, claimed in the old one or
+   worked on by a running run, or `blocked` or `done` in the old queue. New issues are queued,
+   items the plan no longer holds are dropped, waiting items stay waiting. Then each planned item
+   GitHub shows "blocked by" an open issue waits on it, whatever its project's room: one `gh`
+   call per queued item, 8 at once, and an item whose list `gh` cannot read stays queued. Every
+   tick, planned or not, what
    a waiting focus item waits on in another repository is queued first as an unblock item (source
    `unblock:<item>`, rank 0), outside its project's lead limit, and the `exclusive` label is
    copied onto the items.
@@ -94,6 +96,10 @@ The rest runs in one transaction; another tick running at the same time makes th
    - `skipped`, checked first, before any slot or the ceiling: the old tick merges its PR in code
      when the checks pass (its old queue row is `queued` with `merges` set; `watches` is not
      mirrored), so it takes no slot;
+   - `skipped`, checked next, before the lead slot: a `p1-tooling` or `tooling` item while its
+     project has milestone work queued, claimed now (the old queue's `claimed` status, or a
+     running run) or waiting on other issues, unless that work needs it first (reason
+     `tooling waits while <issue> is open`);
    - `skipped`: no lead slot (its project's limit, or an exclusive item holds the project), `gh`
      could not read what blocks it, it names more than 50 issues it needs first, or another run
      works on it;

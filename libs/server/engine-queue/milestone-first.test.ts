@@ -1,0 +1,77 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import { milestoneFirst, toolingWaits } from "./milestone-first.ts"
+import { QueueStatus } from "./queue.ts"
+import { inputs, item, running } from "./testing/inputs.ts"
+
+const fix = item(`spy4x/ringmaster#279`, { source: `p1-tooling` })
+const milestone = (ref: string, over = {}) =>
+  item(ref, { source: `milestone:Now`, rank: 5, ...over })
+const none = inputs()
+
+Deno.test(`only p1-tooling and tooling items are held`, () => {
+  const work = milestone(`spy4x/ringmaster#268`)
+  expect(milestoneFirst(fix, [fix, work], none)).toBe(`spy4x/ringmaster#268`)
+  const tooling = { ...fix, source: `tooling` }
+  expect(milestoneFirst(tooling, [tooling, work], none)).toBe(`spy4x/ringmaster#268`)
+  for (const source of [`p1`, `backlog`, `milestone:Now`, `unblock:spy4x/seed#1`]) {
+    const other = { ...fix, source }
+    expect(milestoneFirst(other, [other, work], none)).toBe(null)
+  }
+})
+
+Deno.test(`a tooling item with no milestone work in its project is not held`, () => {
+  expect(milestoneFirst(fix, [fix], none)).toBe(null)
+  const backlog = item(`spy4x/ringmaster#2`)
+  const dropped = milestone(`spy4x/ringmaster#3`, { status: QueueStatus.Dropped })
+  expect(milestoneFirst(fix, [fix, backlog, dropped], none)).toBe(null)
+})
+
+Deno.test(`another project's milestone work does not hold a tooling item`, () => {
+  const seed = milestone(`spy4x/seed#513`)
+  expect(milestoneFirst(fix, [fix, seed], none)).toBe(null)
+})
+
+Deno.test(`a claimed milestone item holds, through the old queue's claim or a running run`, () => {
+  const work = milestone(`spy4x/ringmaster#268`, { status: QueueStatus.Dropped })
+  expect(milestoneFirst(fix, [fix, work], inputs({ taken: [work.issue] }))).toBe(work.issue)
+  const run = running({ issue: work.issue, project: `ringmaster` })
+  expect(milestoneFirst(fix, [fix, work], inputs({ running: [run] }))).toBe(work.issue)
+})
+
+Deno.test(`a milestone item a finished run once took does not hold`, () => {
+  const work = milestone(`spy4x/ringmaster#268`, { status: QueueStatus.Dropped })
+  expect(milestoneFirst(fix, [fix, work], inputs({ claimed: [work.issue] }))).toBe(null)
+})
+
+Deno.test(`a waiting milestone item holds only while it waits on other issues`, () => {
+  const blocked = milestone(`spy4x/ringmaster#268`, {
+    status: QueueStatus.Waiting,
+    waitsOn: [`spy4x/dotfiles#9`],
+  })
+  expect(milestoneFirst(fix, [fix, blocked], none)).toBe(blocked.issue)
+  const onOwner = { ...blocked, waitsOn: [] }
+  expect(milestoneFirst(fix, [fix, onOwner], none)).toBe(null)
+})
+
+Deno.test(`a tooling item the milestone needs through a chain of waits is never held`, () => {
+  const work = milestone(`spy4x/ringmaster#268`, {
+    status: QueueStatus.Waiting,
+    waitsOn: [`spy4x/ringmaster#300`],
+  })
+  const link = item(`spy4x/ringmaster#300`, {
+    status: QueueStatus.Waiting,
+    waitsOn: [fix.issue],
+  })
+  expect(milestoneFirst(fix, [fix, work, link], none)).toBe(null)
+  const direct = { ...work, waitsOn: [fix.issue] }
+  expect(milestoneFirst(fix, [fix, direct], none)).toBe(null)
+})
+
+Deno.test(`the reason names the first milestone item by rank`, () => {
+  const later = milestone(`spy4x/ringmaster#10`, { rank: 7 })
+  const first = milestone(`spy4x/ringmaster#268`, { rank: 3 })
+  const held = milestoneFirst(fix, [fix, later, first], none)
+  expect(held).toBe(`spy4x/ringmaster#268`)
+  expect(toolingWaits(held!)).toBe(`tooling waits while spy4x/ringmaster#268 is open`)
+})

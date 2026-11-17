@@ -71,7 +71,8 @@ const oldestFirst = <T extends { createdAt: string }>(list: readonly T[]) =>
 
 /**
  * The plan, in order, each group oldest first and no issue twice: `p1-critical` in the focus and
- * tooling repositories; `p1-tooling` in the same repositories; `p2-high` tooling fixes; the
+ * tooling repositories; `p1-tooling` (obstacles) in the same repositories, with the source
+ * `milestone:<title>` when in the milestone planned below; `p2-high` tooling fixes; the
  * due-first milestone that still has an issue not settled (later ones when it has none); only
  * when no milestone has such an issue, the focus repository's backlog: issues in no milestone at
  * `p2-high`, `p3-medium` or no priority. An issue in a milestone that is not the current one is
@@ -108,16 +109,25 @@ export function buildPlan(
   for (const { repo, issue } of oldestFirst(fixes)) {
     if (hasLabel(issue, `p2-high`) && fits(repo, issue, false)) add(repo, issue, `tooling`)
   }
+  // A `p1-tooling` issue of the milestone planned below is milestone work: it counts as the
+  // milestone's open work, and its source says so, so the tick never holds it behind its siblings
+  // (`milestone-first.ts`). It keeps its place in the plan.
+  const obstacles = new Set(plan.filter((c) => c.source === `p1-tooling`).map((c) => c.issue))
   for (const milestone of byDue(focus.milestones)) {
     const issues = oldestFirst(focus.issues).filter((issue) =>
       issue.milestone?.title === milestone.title && fits(focus.repo, issue, true)
     )
     const open = issues.some((issue) => {
       const id = key(focus.repo, issue)
-      return !seen.has(id) && !settled.has(id)
+      return (!seen.has(id) || obstacles.has(id)) && !settled.has(id)
     })
     if (!open) continue
-    for (const issue of issues) add(focus.repo, issue, `milestone:${milestone.title}`)
+    const source = `milestone:${milestone.title}`
+    for (const issue of issues) add(focus.repo, issue, source)
+    const ids = new Set(issues.map((issue) => key(focus.repo, issue)))
+    for (const item of plan) {
+      if (obstacles.has(item.issue) && ids.has(item.issue)) item.source = source
+    }
     return plan
   }
   for (const issue of oldestFirst(focus.issues)) {

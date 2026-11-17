@@ -371,6 +371,67 @@ Deno.test(`p2-high fixes in spy4x/dotfiles and spy4x/ringmaster are queued as to
   })
 })
 
+/** spy4x/financy with milestone `Now` (#1, and #3 at `p1-tooling`) and #2 at `p1-tooling`. */
+function withMilestone(): FakeGh {
+  const fake = github(
+    issue(1, [], `Now`),
+    issue(2, [`p1-tooling`]),
+    issue(3, [`p1-tooling`], `Now`),
+  )
+  fake.milestones.set(FINANCY, [{ number: 1, title: `Now`, due_on: null }])
+  return fake
+}
+
+Deno.test(`a p1-tooling item waits while its project's milestone has work, unless it is in it`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 5)
+    await planned(sql)
+    await tick(deps(sql, withMilestone()))
+    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
+      [DecisionKind.Skipped, `${FINANCY}#2`, `tooling waits while spy4x/financy#3 is open`],
+      [DecisionKind.WouldStart, `${FINANCY}#3`, `next in the queue: milestone:Now`],
+      [DecisionKind.WouldStart, `${FINANCY}#1`, `next in the queue: milestone:Now`],
+    ])
+  })
+})
+
+Deno.test(`a milestone issue the old engine finished holds no tooling, one it claims does`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 5)
+    await planned(sql)
+    const fake = github(issue(2, [`p1-tooling`]))
+    fake.milestones.set(FINANCY, [{ number: 1, title: `Now`, due_on: null }])
+    await sql`INSERT INTO engine_queue (issue, title, source, rank, status, run_id, planned_at,
+        updated_at) VALUES (${`${FINANCY}#3`}, 't', 'milestone:Now', 1, 'done', ${uuidV7()},
+        ${NOW}, ${NOW})`
+    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, planned_at,
+        updated_at) VALUES (${uuidV7()}, ${`${FINANCY}#3`}, 'financy', 't', 'milestone:Now', 1,
+        ${QueueStatus.Dropped}, ${NOW}, ${NOW})`
+    await tick(deps(sql, fake))
+    expect((await decisions(sql)).map((d) => [d.kind, d.issue])).toEqual([
+      [DecisionKind.WouldStart, `${FINANCY}#2`],
+    ])
+    await sql`UPDATE engine_queue SET status = 'claimed'`
+    await sql`DELETE FROM tick_decisions`
+    await tick(deps(sql, fake))
+    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])[0]).toEqual(
+      [DecisionKind.Skipped, `${FINANCY}#2`, `tooling waits while spy4x/financy#3 is open`],
+    )
+  })
+})
+
+Deno.test(`a held tooling item gives the milestone as its reason even with no lead slot`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 1)
+    await planned(sql)
+    await run(sql)
+    await tick(deps(sql, withMilestone()))
+    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])[0]).toEqual(
+      [DecisionKind.Skipped, `${FINANCY}#2`, `tooling waits while spy4x/financy#3 is open`],
+    )
+  })
+})
+
 Deno.test(`a would-start fills the ceiling and the pass stops there`, async () => {
   await withSchema(async (sql) => {
     await project(sql, FINANCY, 5)

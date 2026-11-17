@@ -20,6 +20,7 @@ import {
 } from "./build.ts"
 import type { GitHub } from "./github.ts"
 import { type Inputs, readInputs } from "./mirror.ts"
+import { milestoneFirst, toolingWaits } from "./milestone-first.ts"
 import { continueParked } from "./parked.ts"
 import {
   buildPlans,
@@ -157,8 +158,9 @@ function startReason(item: QueueItem, stale: boolean): string {
  * candidate), `waiting` (with its blockers), `stopped` (its project is off shadow mode), else
  * `would_start`. Every would-be start takes a slot in its project and under the ceiling, as a
  * started run would. A full ceiling ends the pass with a `stopped` row; so does a pass that would
- * start no queued item. Answers `null` when another tick holds the lock. Throws, writing nothing,
- * when the mirror or a GitHub list cannot be read.
+ * start no queued item. A `p1-tooling` or `tooling` item is `skipped` first while its project's
+ * milestone has work (`milestone-first.ts`). Answers `null` when another tick holds the lock.
+ * Throws, writing nothing, when the mirror or a GitHub list cannot be read.
  */
 export async function tick(deps: TickDeps): Promise<TickResult | null> {
   const now = deps.now()
@@ -299,6 +301,12 @@ async function pass(
     // First, as in the old tick: an item it merges in code takes no slot, even past the ceiling.
     if (merging.has(item.issue)) {
       decide({ kind: DecisionKind.Skipped, reason: MERGING, ...of(item) })
+      skipped++
+      continue
+    }
+    const milestone = milestoneFirst(item, rows.items.values(), inputs)
+    if (milestone) {
+      decide({ kind: DecisionKind.Skipped, reason: toolingWaits(milestone), ...of(item) })
       skipped++
       continue
     }
