@@ -74,7 +74,7 @@ const apiCallRow = SAMPLE_ROWS.api_calls[0]
 const SEED_SESSION = `01a1cc70-0000-7000-8000-0000000000b1`
 
 /** A session of `slug`'s folder, and the one API call that is all it cost. */
-function spend(id: string, slug: string, startedAt: string, costMicros: number, over = {}) {
+export function spend(id: string, slug: string, startedAt: string, costMicros: number, over = {}) {
   return {
     session: {
       ...sessionRow,

@@ -159,7 +159,7 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     `open ask of their run covers, without the ones answered on Now. Optional project.`,
   spend: `What runs cost, by local day and by project (Asia/Ho_Chi_Minh), from since to until ` +
     `(YYYY-MM-DD, both included, default today, at most ${SPEND_DAYS_MAX} days), and today's ` +
-    `total. In USD.`,
+    `total. In micros, millionths of a US dollar.`,
 }
 
 /** Every tool as `tools/list` answers it. */
@@ -184,8 +184,6 @@ function checked<T>(input: T | type.errors): T {
   if (input instanceof type.errors) throw new ToolInputError(input.summary)
   return input
 }
-
-const usd = (micros: number) => micros / 1e6
 
 /**
  * Calls tool `name` with `args` and answers its result, ready to be sent as JSON. Throws
@@ -222,12 +220,12 @@ export async function callTool(
         : (await reader.spend(today, today)).totalMicros
       return {
         zone: ENGINE_TIME_ZONE,
-        today: { day: today, usd: usd(todayMicros) },
+        today: { day: today, micros: todayMicros },
         since,
         until,
-        totalUsd: usd(spend.totalMicros),
-        days: spend.days.map(({ micros, ...row }) => ({ ...row, usd: usd(micros) })),
-        projects: spend.projects.map(({ micros, ...row }) => ({ ...row, usd: usd(micros) })),
+        totalMicros: spend.totalMicros,
+        days: spend.days,
+        projects: spend.projects,
       }
     }
   }

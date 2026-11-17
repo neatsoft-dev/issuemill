@@ -53,7 +53,7 @@ export async function readProjectList(sql: postgres.Sql, now: Date): Promise<Pro
       leadLimit: limits.get(name) ?? 0,
       queued: queued.get(name) ?? 0,
       needsYou: needsYou.get(name) ?? 0,
-      spend7Usd: spend.get(name)?.usd ?? 0,
+      spend7Micros: spend.get(name)?.micros ?? 0,
     }))
   })
 }

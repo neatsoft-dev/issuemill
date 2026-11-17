@@ -8,7 +8,7 @@ import {
 import { WidgetCard } from "@spy4x/preact-ui/widget-card"
 import { type EngineAcrossProjects, projectLabel } from "@domain/engine"
 import type { ProjectPages } from "./engine-overview-cards.tsx"
-import { count, duration, percent, runStatus, TEXT, usd } from "./engine-overview-text.ts"
+import { count, duration, percent, runStatus, TEXT, usdMicros } from "./engine-overview-text.ts"
 import { projectPath } from "./progressive.tsx"
 
 /**
@@ -35,7 +35,7 @@ export function EngineAcrossCards(
         dataE2E="engine-spend"
         bars={{
           ariaLabel: TEXT.spendLabel,
-          format: usd,
+          format: usdMicros,
           navigate: pages?.navigate,
           columns: {
             label: TEXT.projectColumn,
@@ -45,7 +45,7 @@ export function EngineAcrossCards(
           data: across.spend.map((row) => ({
             label: projectLabel(row.project),
             href: pages?.pages.includes(row.project) ? projectPath(row.project) : undefined,
-            value: row.usd,
+            value: row.micros,
             values: [row.sessions],
           })),
         }}
@@ -62,14 +62,14 @@ export function EngineAcrossCards(
             value: TEXT.timeColumn,
             extra: [
               { label: TEXT.tokensColumn, format: count },
-              { label: TEXT.costColumn, format: usd },
+              { label: TEXT.costColumn, format: usdMicros },
             ],
           },
           data: across.timeLost.map((row) => ({
             label: row.label,
             note: row.note,
             value: row.minutes,
-            values: [row.tokens, row.usd],
+            values: [row.tokens, row.micros],
           })),
         }}
       />

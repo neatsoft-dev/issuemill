@@ -149,11 +149,11 @@ Deno.test(`the overview of a mirrored fixture, read through the API's camelCase 
     expect([days.length, days[0], days[29]]).toEqual([30, `2026-10-14`, `2026-11-12`])
     expect(Object.keys(kinds).sort()).toEqual([`headless`, `interactive`, `subagent`])
     expect([kinds.headless[29], kinds.subagent[29], kinds.interactive[28]]).toEqual([
-      0.153333,
-      0.050001,
-      0.000007,
+      153_333,
+      50_001,
+      7,
     ])
-    expect(Object.values(kinds).flat().reduce((sum, usd) => sum + usd, 0)).toBeCloseTo(0.203341)
+    expect(Object.values(kinds).flat().reduce((sum, micros) => sum + micros, 0)).toBe(203_341)
 
     expect(overview.runs.map((run) => [run.id, run.title, run.costMicros, run.status])).toEqual([
       [RUN_ID, `Rebuild 15`, 1_250_000, `running`],
@@ -218,13 +218,13 @@ Deno.test(`the overview of a mirrored fixture, read through the API's camelCase 
       failed,
     })
     expect(overview.acrossProjects).toEqual({
-      spend: [{ project: `other`, usd: 0.203341, sessions: 4 }],
+      spend: [{ project: `other`, micros: 203_341, sessions: 4 }],
       timeLost: [{
         label: `CI wait`,
         note: `Waited on CI.`,
         minutes: 62.5 / 60,
         tokens: 4200,
-        usd: 0.033333,
+        micros: 33_333,
       }],
       slowSteps: [
         step(61.6, `run #49`),
@@ -276,9 +276,9 @@ Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numb
     const { days, kinds } = seed.daily
     expect([days[0], days[29]]).toEqual([`2026-10-14`, `2026-11-12`])
     const nonZero = (series: number[]) =>
-      series.flatMap((usd, i) => usd === 0 ? [] : [[i, usd] as const])
+      series.flatMap((micros, i) => micros === 0 ? [] : [[i, micros] as const])
     expect(Object.fromEntries(Object.entries(kinds).map(([kind, v]) => [kind, nonZero(v)])))
-      .toEqual({ interactive: [[27, 1], [29, 2.5]], subagent: [[29, 0.4]] })
+      .toEqual({ interactive: [[27, 1_000_000], [29, 2_500_000]], subagent: [[29, 400_000]] })
     expect(seed.runs.map((run) => [run.id, run.status, run.costMicros])).toEqual([
       [`01a1cc62-7632-750d-be7e-f3d10bd7a56e`, `failed`, 120_000_000],
       [`01a1b000-0000-7000-8000-000000000004`, `done`, 3_000_000],
@@ -329,7 +329,7 @@ Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numb
     const caldav = await readEngineProject(app, now, `caldav-mcp`)
     expect(
       Object.entries(caldav?.daily.kinds ?? {}).map(([kind, v]) => [kind, nonZero(v)]),
-    ).toEqual([[`interactive`, [[29, 0.7]]]])
+    ).toEqual([[`interactive`, [[29, 700_000]]]])
     for (const name of [`financy`, `workspace`, `other`]) {
       expect(await readEngineProject(app, now, name), name).toBeNull()
     }
@@ -362,32 +362,32 @@ Deno.test(`the cards across projects count from exactly 7 × 24 hours back, as t
     if (!across) throw new Error(`the overview has no cards across projects`)
     // The old dashboard's rows for this fixture; zond's $99 session a millisecond too old is out.
     expect(across.spend).toEqual([
-      { project: `financy`, usd: 9, sessions: 1 },
-      { project: `seed`, usd: 3.9, sessions: 3 },
-      { project: `caldav-mcp`, usd: 0.7, sessions: 1 },
-      { project: `zond`, usd: 0.3, sessions: 1 },
-      { project: `other`, usd: 0.203341, sessions: 4 },
+      { project: `financy`, micros: 9_000_000, sessions: 1 },
+      { project: `seed`, micros: 3_900_000, sessions: 3 },
+      { project: `caldav-mcp`, micros: 700_000, sessions: 1 },
+      { project: `zond`, micros: 300_000, sessions: 1 },
+      { project: `other`, micros: 203_341, sessions: 4 },
     ])
     // The lesson at the cutoff counts, the older, closed and timeless ones do not; the CI wait is
     // the measured 162.5 seconds, the step at the cutoff included, with the lessons' tokens.
     expect(across.timeLost).toEqual([
-      { label: `At cutoff`, note: `at cutoff detail`, minutes: 6, tokens: null, usd: null },
+      { label: `At cutoff`, note: `at cutoff detail`, minutes: 6, tokens: null, micros: null },
       {
         label: `Review round`,
         note: `Missed a test (and 1 more)`,
         minutes: 5,
         tokens: 100,
-        usd: null,
+        micros: null,
       },
-      { label: `Flaky test`, note: `flaky test detail`, minutes: 4, tokens: null, usd: null },
+      { label: `Flaky test`, note: `flaky test detail`, minutes: 4, tokens: null, micros: null },
       {
         label: `CI wait`,
         note: `Waited on CI. (and 1 more)`,
         minutes: 162.5 / 60,
         tokens: 5100,
-        usd: 0.333333,
+        micros: 333_333,
       },
-      { label: `Docs`, note: `docs detail`, minutes: 1.5, tokens: null, usd: null },
+      { label: `Docs`, note: `docs detail`, minutes: 1.5, tokens: null, micros: null },
     ])
     // The 9,000-second step a millisecond too old is out; the one at the cutoff leads.
     expect(across.slowSteps.map((step) => [step.sec, step.project, step.run])).toEqual([
@@ -618,7 +618,7 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
       leadLimit: 0,
       queued: 0,
       needsYou: 0,
-      spend7Usd: 0,
+      spend7Micros: 0,
     })
     // Only `queued` counts as queued; the session at the cutoff counts, the $99 one a millisecond
     // older does not.
@@ -628,7 +628,7 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
       leadLimit: 2,
       queued: 2,
       needsYou: 1,
-      spend7Usd: 0.3,
+      spend7Micros: 300_000,
     })
     // seed: its stored limit, its blocked item, its sessions in three folders.
     expect(byName.get(`seed`)).toEqual({
@@ -637,10 +637,10 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
       leadLimit: 1,
       queued: 0,
       needsYou: 1,
-      spend7Usd: 3.9,
+      spend7Micros: 3_900_000,
     })
     expect(byName.get(`ringmaster`)).toMatchObject({ running: 1, leadLimit: 0, needsYou: 1 })
-    expect(byName.get(`caldav-mcp`)).toMatchObject({ running: 0, spend7Usd: 0.7 })
+    expect(byName.get(`caldav-mcp`)).toMatchObject({ running: 0, spend7Micros: 700_000 })
     // A session-only project (financy) has no page, so no row.
     expect(byName.has(`financy`)).toBe(false)
   })

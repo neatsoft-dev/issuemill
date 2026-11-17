@@ -62,11 +62,12 @@ export const SPEND_SHOWN = 8
 /** How many rows "Time lost" and "Slowest steps" show. */
 export const RANKED_SHOWN = 5
 
-/** One project's sessions: what they cost in dollars, and how many there were. */
+/** One project's sessions: what they cost, and how many there were. */
 export interface ProjectSpend {
   /** The short project name ({@link projectOfSlug}); `workspace` and `other` included. */
   project: string
-  usd: number
+  /** Micros, millionths of a dollar. */
+  micros: number
   sessions: number
 }
 
@@ -79,8 +80,8 @@ export interface TimeLost {
   minutes: number
   /** The lessons' tokens; `null` when none of them recorded any. */
   tokens: number | null
-  /** What the measured CI waits cost; `null` for any other kind. */
-  usd: number | null
+  /** What the measured CI waits cost, in micros; `null` for any other kind. */
+  micros: number | null
 }
 
 /** One slow tool call. Its input is never read: it can hold prompts or secrets. */
@@ -118,7 +119,7 @@ export interface EngineKpis {
   failed7: number
 }
 
-/** `days` oldest first; each kind of session has one dollar amount per day. */
+/** `days` oldest first; each kind of session has one amount per day, in micros. */
 export interface EngineDaily {
   days: string[]
   kinds: Record<string, number[]>
@@ -196,8 +197,8 @@ export interface ProjectListRow {
   queued: number
   /** Its unanswered "Needs you" rows, as Now counts them. */
   needsYou: number
-  /** What its sessions cost over the last {@link ACROSS_DAYS} × 24 hours, in dollars. */
-  spend7Usd: number
+  /** What its sessions cost over the last {@link ACROSS_DAYS} × 24 hours, in micros. */
+  spend7Micros: number
 }
 
 /** What `GET /api/engine/projects` answers. */

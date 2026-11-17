@@ -8,11 +8,19 @@ import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
 import { OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
-import { createOldEngine } from "@server/engine-mirror/testing/old-engine.ts"
+import {
+  createOldEngine,
+  insertSample,
+  type SqliteRow,
+} from "@server/engine-mirror/testing/old-engine.ts"
 import { readEngineOverview } from "@server/engine-overview/read-overview.ts"
 import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
 import { type CiWaits, type LessonRecord, timeLostRows } from "@server/engine-overview/time-lost.ts"
-import { FIXTURE_NOW, insertAcrossFixture } from "@server/engine-overview/testing/fixture.ts"
+import {
+  FIXTURE_NOW,
+  insertAcrossFixture,
+  spend as sessionSpend,
+} from "@server/engine-overview/testing/fixture.ts"
 import { createEngineRoute } from "../../apps/api/routes/engine.ts"
 import { apiError } from "../../apps/api/_testing/api-error.ts"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
@@ -44,9 +52,13 @@ const ENGINE_MIGRATIONS = [
 /** FIXTURE_NOW's engine day (05:00 on 12 November in the engine's zone). */
 const TODAY = `2026-11-12`
 
-/** Runs `body` on a fresh schema: `sql` as the mirror connects, `app` as the API does (camel). */
+/**
+ * Runs `body` on a fresh schema: `sql` as the mirror connects, `app` as the API does (camel). The
+ * old engine holds the across fixture and `extra` rows.
+ */
 async function withSchema(
   body: (sql: postgres.Sql, app: postgres.Sql) => Promise<void>,
+  extra: Record<string, SqliteRow[]> = {},
 ): Promise<void> {
   const settings = buildPostgresOptions(requireDbConnection())
   const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
@@ -59,6 +71,7 @@ async function withSchema(
     await applyMigrations(sql, ENGINE_MIGRATIONS)
     const db = createOldEngine()
     insertAcrossFixture(db)
+    insertSample(db, extra)
     const result = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
     if (!result.success) throw new Error(`the pass failed: ${result.error}`)
     await body(sql, app)
@@ -104,21 +117,28 @@ async function expectSectionsMatchSql(sql: postgres.Sql, spend: EngineSpend) {
   const days = from > TODAY ? [] : rangeDays({ from, to: last })
   expect(spend.daily.days).toEqual(days)
 
-  const daily = await sql<{ day: string; kind: string; usd: number }[]>`
-    SELECT day, kind, cost_usd::float8 AS usd FROM v_daily_spend
-    WHERE day BETWEEN ${from} AND ${last}`
+  // Micros straight from the API calls, not through the views' float dollars.
+  const daily = await sql<{ day: string; kind: string; micros: string }[]>`
+    SELECT engine_local_day(a.at) AS day, k.kind, COALESCE(SUM(a.cost_micros), 0)::text AS micros
+    FROM engine_api_calls a JOIN v_session_kind k ON k.id = a.session_id
+    WHERE engine_local_day(a.at) BETWEEN ${from} AND ${last} GROUP BY 1, 2`
   const kinds: Record<string, number[]> = {}
   for (const row of daily) {
     kinds[row.kind] ??= days.map(() => 0)
-    kinds[row.kind][days.indexOf(row.day)] = row.usd
+    kinds[row.kind][days.indexOf(row.day)] = Number(row.micros)
   }
   expect(spend.daily.kinds).toEqual(kinds)
 
-  const [sessions] = await sql<{ usd: number; sessions: number }[]>`
-    SELECT COALESCE(SUM(cost_usd), 0)::float8 AS usd, COUNT(*)::int4 AS sessions FROM v_sessions
-    WHERE engine_local_day(started_at) BETWEEN ${from} AND ${last}`
-  const sum = (key: `usd` | `sessions`) => spend.byProject.reduce((all, row) => all + row[key], 0)
-  expect(sum(`usd`)).toBeCloseTo(sessions.usd, 9)
+  const [sessions] = await sql<{ micros: string; sessions: number }[]>`
+    SELECT
+      (SELECT COALESCE(SUM(a.cost_micros), 0) FROM engine_api_calls a
+        JOIN engine_sessions s ON s.id = a.session_id
+        WHERE engine_local_day(s.started_at) BETWEEN ${from} AND ${last})::text AS micros,
+      (SELECT COUNT(*) FROM v_sessions
+        WHERE engine_local_day(started_at) BETWEEN ${from} AND ${last})::int4 AS sessions`
+  const sum = (key: `micros` | `sessions`) =>
+    spend.byProject.reduce((all, row) => all + row[key], 0)
+  expect(sum(`micros`)).toBe(Number(sessions.micros))
   expect(sum(`sessions`)).toBe(sessions.sessions)
 
   const steps = await sql<{ sec: number }[]>`
@@ -131,10 +151,12 @@ async function expectSectionsMatchSql(sql: postgres.Sql, spend: EngineSpend) {
     FROM engine_lessons WHERE status = 'open' AND minutes > 0
       AND engine_local_day(at) BETWEEN ${from} AND ${last}
     ORDER BY minutes DESC, at, id`
-  const [ci] = await sql<CiWaits[]>`
-    SELECT COUNT(*)::int4 AS waits, SUM(sec)::float8 AS sec, SUM(cost_usd)::float8 AS usd
+  const [ci] = await sql<(Omit<CiWaits, `micros`> & { micros: string | null })[]>`
+    SELECT COUNT(*)::int4 AS waits, SUM(sec)::float8 AS sec,
+      SUM(ROUND(cost_usd * 1e6))::text AS micros
     FROM v_ci_waits WHERE engine_local_day(at) BETWEEN ${from} AND ${last}`
-  expect(spend.timeLost).toEqual(timeLostRows(lessons, ci))
+  const micros = ci.micros === null ? null : Number(ci.micros)
+  expect(spend.timeLost).toEqual(timeLostRows(lessons, { ...ci, micros }))
 }
 
 Deno.test(`Spend over a week of engine days equals direct SQL sums over the same days`, async () => {
@@ -143,11 +165,35 @@ Deno.test(`Spend over a week of engine days equals direct SQL sums over the same
     expect(spend.range).toEqual({ from: `2026-11-05`, to: `2026-11-12` })
     await expectSectionsMatchSql(sql, spend)
     // Days, not 7 × 24 hours: zond's $99 session at 04:59 on the 5th, engine time, is in.
-    expect(spend.byProject[0]).toEqual({ project: `zond`, usd: 99.3, sessions: 2 })
+    expect(spend.byProject[0]).toEqual({ project: `zond`, micros: 99_300_000, sessions: 2 })
     expect(spend.slowSteps[0].sec).toBe(9000)
     expect(spend.timeLost.length).toBeGreaterThan(0)
     expect(spend.empty).toBe(false)
   })
+})
+
+Deno.test(`spend by project sums its sessions as exact micros, where float dollars drift`, async () => {
+  const drift = [100_000, 200_000].map((micros, i) =>
+    sessionSpend(
+      `01a1cc70-0000-7000-8000-0000000000e${i}`,
+      `-home-u-sync-code-drift`,
+      `2026-11-10T05:00:00.000Z`,
+      micros,
+    )
+  )
+  const extra = {
+    sessions: drift.map((row) => row.session),
+    api_calls: drift.map((row) => row.call),
+  }
+  await withSchema(async (sql, app) => {
+    // Why: the same sessions summed as dollars, as Postgres sums `float8`, are not 0.3.
+    const [dollars] = await sql<{ usd: number }[]>`
+      SELECT SUM(cost_usd)::float8 AS usd FROM v_sessions WHERE project = '-home-u-sync-code-drift'`
+    expect(dollars.usd).not.toBe(0.3)
+    const spend = await spendOf(app, `?from=2026-11-10&to=2026-11-10`)
+    expect(spend.byProject.find((row) => row.project === `drift`))
+      .toEqual({ project: `drift`, micros: 300_000, sessions: 2 })
+  }, extra)
 })
 
 Deno.test(`a range that cuts through the data leaves out the days around it`, async () => {

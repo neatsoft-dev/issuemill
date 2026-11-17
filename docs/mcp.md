@@ -84,7 +84,7 @@ or expired token; 403, an account below operator ([Who gets in](#who-gets-in)).
 | `get_run`   | `id`                                                             | One run, its timeline events and its result: `summary`, `needsOwner`, `decision` and `prs`  |
 | `queue`     | `project`                                                        | Counts by status, and the blocked, waiting, claimed and queued items, blocked first by rank |
 | `needs_me`  | `project`                                                        | Open asks and the blocked items no open ask of their run covers, oldest first, without the ones answered on Now ([engine-asks.md](engine-asks.md#answers-to-needs-you)) |
-| `spend`     | `since`, `until` (`YYYY-MM-DD`, at most 366 days)                | Cost by day and by project, and today's total, in USD                                       |
+| `spend`     | `since`, `until` (`YYYY-MM-DD`, at most 366 days)                | Cost by day and by project, and today's total, as `micros`, `totalMicros` and `today.micros`, millionths of a dollar |
 
 Every argument is optional but `get_run`'s `id`. A day is local midnight to local midnight in
 `Asia/Ho_Chi_Minh`, as the old dashboard counts it; `spend` covers today when given no day, and

@@ -266,14 +266,14 @@ describe("MCP route", () => {
       expect(calls).toEqual([`getRun ${RUN_ID}`, `queue null`, `waiting seed`])
     })
 
-    it("answers spend for today by default, in dollars, with today's total", async () => {
+    it("answers spend for today by default, in micros, with today's total", async () => {
       const { app, spends } = buildApp()
       expect(await toolJson(app, "spend")).toEqual({
         zone: "Asia/Ho_Chi_Minh",
-        today: { day: "2026-11-12", usd: 1.5 },
+        today: { day: "2026-11-12", micros: 1_500_000 },
         since: "2026-11-12",
         until: "2026-11-12",
-        totalUsd: 1.5,
+        totalMicros: 1_500_000,
         days: [],
         projects: [],
       })
@@ -286,8 +286,8 @@ describe("MCP route", () => {
         string,
         unknown
       >
-      expect(answer.totalUsd).toBe(4.25)
-      expect(answer.today).toEqual({ day: "2026-11-12", usd: 1.5 })
+      expect(answer.totalMicros).toBe(4_250_000)
+      expect(answer.today).toEqual({ day: "2026-11-12", micros: 1_500_000 })
       expect(spends).toEqual(["2026-11-01..2026-11-12", "2026-11-12..2026-11-12"])
     })
   })

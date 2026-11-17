@@ -128,7 +128,7 @@ test.describe("Projects", () => {
         leadLimit: 0,
         queued: 1234,
         needsYou: 987,
-        spend7Usd: 123456.78,
+        spend7Micros: 123_456_780_000,
       }
       await page.route(
         "**/api/engine/projects",

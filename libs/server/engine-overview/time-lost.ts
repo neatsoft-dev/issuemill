@@ -18,11 +18,14 @@ export interface LessonRecord {
   tokens: number | null
 }
 
-/** The measured CI waits: how many, their seconds and what they cost; sums are `null` for none. */
+/**
+ * The measured CI waits: how many, their seconds and what they cost in micros; sums are `null` for
+ * none.
+ */
 export interface CiWaits {
   waits: number
   sec: number | null
-  usd: number | null
+  micros: number | null
 }
 
 /**
@@ -52,7 +55,7 @@ export function timeLostRows(lessons: readonly LessonRecord[], ci: CiWaits): Tim
       note: more.length ? `${detail} (and ${more.length} more)` : detail,
       minutes: group.minutes,
       tokens: group.tokens,
-      usd: null,
+      micros: null,
     })
   }
   if (ci.waits > 0) {
@@ -62,7 +65,7 @@ export function timeLostRows(lessons: readonly LessonRecord[], ci: CiWaits): Tim
       note: lesson?.note ?? `${ci.waits} ${ci.waits === 1 ? `wait` : `waits`}`,
       minutes: (ci.sec ?? 0) > 0 ? ci.sec! / 60 : lesson?.minutes ?? 0,
       tokens: lesson?.tokens ?? null,
-      usd: ci.usd,
+      micros: ci.micros,
     })
   }
   return [...rows.values()]
@@ -86,8 +89,10 @@ export async function readTimeLostIn(sql: postgres.Sql, span: Span): Promise<Tim
     FROM engine_lessons WHERE status = 'open' AND at >= ${span.since}
       AND ${before(sql, `at`, span.until)} AND minutes > 0
     ORDER BY minutes DESC, at, id`
-  const [ci] = await sql<CiWaits[]>`
-    SELECT COUNT(*)::int4 AS waits, SUM(sec)::float8 AS sec, SUM(cost_usd)::float8 AS usd
+  // Each wait's `cost_usd` rounds back to its micros, summed as an exact `int8`.
+  const [ci] = await sql<(Omit<CiWaits, `micros`> & { micros: string | null })[]>`
+    SELECT COUNT(*)::int4 AS waits, SUM(sec)::float8 AS sec,
+      SUM(ROUND(cost_usd * 1e6)::int8)::int8 AS micros
     FROM v_ci_waits WHERE at >= ${span.since} AND ${before(sql, `at`, span.until)}`
-  return timeLostRows(lessons, ci)
+  return timeLostRows(lessons, { ...ci, micros: ci.micros === null ? null : Number(ci.micros) })
 }

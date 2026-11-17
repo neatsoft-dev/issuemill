@@ -212,8 +212,8 @@ describe(`The Limits page's writes`, () => {
 
   it(`show a landed lead limit in its own row of the projects read only`, () => {
     const rows: ProjectListRow[] = [
-      { name: `financy`, running: 2, leadLimit: 3, queued: 0, needsYou: 0, spend7Usd: 0 },
-      { name: `seed`, running: 0, leadLimit: 0, queued: 0, needsYou: 0, spend7Usd: 0 },
+      { name: `financy`, running: 2, leadLimit: 3, queued: 0, needsYou: 0, spend7Micros: 0 },
+      { name: `seed`, running: 0, leadLimit: 0, queued: 0, needsYou: 0, spend7Micros: 0 },
     ]
     engineProjectsStore.projects.value = rows
     try {

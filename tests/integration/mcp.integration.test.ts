@@ -473,28 +473,32 @@ Deno.test("spend counts runs by local day in Asia/Ho_Chi_Minh, today as the old 
 
     expect(await tool(secret, "spend")).toEqual({
       zone: "Asia/Ho_Chi_Minh",
-      today: { day: "2026-11-12", usd: 3 },
+      today: { day: "2026-11-12", micros: 3_000_000 },
       since: "2026-11-12",
       until: "2026-11-12",
-      totalUsd: 3,
-      days: [{ day: "2026-11-12", runs: 3, usd: 3 }],
-      projects: [{ project: "financy", runs: 1, usd: 2.5 }, { project: "seed", runs: 2, usd: 0.5 }],
+      totalMicros: 3_000_000,
+      days: [{ day: "2026-11-12", runs: 3, micros: 3_000_000 }],
+      projects: [{ project: "financy", runs: 1, micros: 2_500_000 }, {
+        project: "seed",
+        runs: 2,
+        micros: 500_000,
+      }],
     })
     expect(await tool(secret, "spend", { since: "2026-11-11", until: "2026-11-13" })).toEqual({
       zone: "Asia/Ho_Chi_Minh",
-      today: { day: "2026-11-12", usd: 3 },
+      today: { day: "2026-11-12", micros: 3_000_000 },
       since: "2026-11-11",
       until: "2026-11-13",
-      totalUsd: 13,
+      totalMicros: 13_000_000,
       days: [
-        { day: "2026-11-11", runs: 1, usd: 1 },
-        { day: "2026-11-12", runs: 3, usd: 3 },
-        { day: "2026-11-13", runs: 1, usd: 9 },
+        { day: "2026-11-11", runs: 1, micros: 1_000_000 },
+        { day: "2026-11-12", runs: 3, micros: 3_000_000 },
+        { day: "2026-11-13", runs: 1, micros: 9_000_000 },
       ],
-      projects: [{ project: "seed", runs: 3, usd: 9.5 }, {
+      projects: [{ project: "seed", runs: 3, micros: 9_500_000 }, {
         project: "financy",
         runs: 2,
-        usd: 3.5,
+        micros: 3_500_000,
       }],
     })
   })

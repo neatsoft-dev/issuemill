@@ -84,7 +84,7 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
       runningNow: 1,
       failed7: 2,
     },
-    daily: { days: [`2026-11-11`, `2026-11-12`], kinds: { headless: [10, 12.5] } },
+    daily: { days: [`2026-11-11`, `2026-11-12`], kinds: { headless: [10_000_000, 12_500_000] } },
     runs: [run()],
     running: [],
     anyLeadLimit: true,
@@ -202,6 +202,11 @@ describe(`EngineOverviewScreen`, () => {
     expect(text(html(overview()))).toContain(`Spent $13 of $200`)
   })
 
+  it(`plots spend per day in dollars on the budget's scale`, () => {
+    // $10 and $12.50 in micros, on the 0–$240 scale a $200 budget sets.
+    expect(card(html(overview()), `engine-daily`)).toContain(`d="M0.0,958.3 L1000.0,947.9"`)
+  })
+
   it(`shows the key figures with merged per $100 and a dash when nothing merged`, () => {
     const markup = text(html(overview()))
     expect(markup).toContain(`5.0`)
@@ -308,7 +313,7 @@ describe(`EngineOverviewScreen`, () => {
   })
 
   it(`shows a kind of session named __proto__ as its own series without failing`, () => {
-    const daily = { days: [`2026-11-12`], kinds: JSON.parse(`{"__proto__":[1]}`) }
+    const daily = { days: [`2026-11-12`], kinds: JSON.parse(`{"__proto__":[1000000]}`) }
     expect(() => html(overview({ daily }))).not.toThrow()
   })
 })
@@ -316,18 +321,18 @@ describe(`EngineOverviewScreen`, () => {
 /** A week of the cards across projects: seed has a page, financy none. */
 const ACROSS: EngineAcrossProjects = {
   spend: [
-    { project: `financy`, usd: 9, sessions: 1 },
-    { project: `seed`, usd: 142.5, sessions: 1200 },
-    { project: `workspace`, usd: 0.2, sessions: 4 },
+    { project: `financy`, micros: 9_000_000, sessions: 1 },
+    { project: `seed`, micros: 142_500_000, sessions: 1200 },
+    { project: `workspace`, micros: 200_000, sessions: 4 },
   ],
   timeLost: [
-    { label: `CI wait`, note: `2 waits`, minutes: 26, tokens: null, usd: 4 },
+    { label: `CI wait`, note: `2 waits`, minutes: 26, tokens: null, micros: 4_000_000 },
     {
       label: `Review round`,
       note: `<script>alert(1)</script>`,
       minutes: 5,
       tokens: 12_400,
-      usd: null,
+      micros: null,
     },
   ],
   slowSteps: [
@@ -394,7 +399,7 @@ describe(`EngineOverviewScreen's cards across projects`, () => {
   it(`writes each row's numbers in the old dashboard's formats`, () => {
     expect(text(card(markup, `engine-spend`))).toMatch(/seed .*\$143 1,200/)
     expect(text(card(markup, `engine-spend`))).toContain(`Other sessions`)
-    expect(text(card(markup, `engine-time-lost`))).toMatch(/CI wait .*2 waits .*26 min – \$4.00/)
+    expect(text(card(markup, `engine-time-lost`))).toMatch(/CI wait .*2 waits .*26 min – \$4\.00/)
     expect(text(card(markup, `engine-time-lost`))).toMatch(/Review round .*5 min 12,400 –/)
     expect(text(card(markup, `engine-slow-steps`))).toMatch(
       /Bash .*seed · run #301 .*1 h 15 min OK/,

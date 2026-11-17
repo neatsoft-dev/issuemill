@@ -7,14 +7,17 @@ describe(`dailySeries`, () => {
 
   it(`puts each sum on its day and zero on the others`, () => {
     expect(dailySeries(days, [
-      { day: `2026-11-10`, kind: `headless`, usd: 4 },
-      { day: `2026-11-12`, kind: `headless`, usd: 1.5 },
-      { day: `2026-11-11`, kind: `interactive`, usd: 2 },
-    ])).toEqual({ days, kinds: { headless: [4, 0, 1.5], interactive: [0, 2, 0] } })
+      { day: `2026-11-10`, kind: `headless`, micros: 4_000_000 },
+      { day: `2026-11-12`, kind: `headless`, micros: 1_500_000 },
+      { day: `2026-11-11`, kind: `interactive`, micros: 2_000_000 },
+    ])).toEqual({
+      days,
+      kinds: { headless: [4_000_000, 0, 1_500_000], interactive: [0, 2_000_000, 0] },
+    })
   })
 
   it(`gives a kind whose only day is outside the range a series of zeros`, () => {
-    expect(dailySeries(days, [{ day: `2026-11-13`, kind: `subagent`, usd: 9 }]).kinds)
+    expect(dailySeries(days, [{ day: `2026-11-13`, kind: `subagent`, micros: 9_000_000 }]).kinds)
       .toEqual({ subagent: [0, 0, 0] })
   })
 
@@ -23,7 +26,11 @@ describe(`dailySeries`, () => {
   })
 
   it(`keeps a kind named __proto__ as its own series`, () => {
-    const { kinds } = dailySeries(days, [{ day: `2026-11-10`, kind: `__proto__`, usd: 1 }])
+    const { kinds } = dailySeries(days, [{
+      day: `2026-11-10`,
+      kind: `__proto__`,
+      micros: 1_000_000,
+    }])
     expect(Object.keys(kinds)).toEqual([`__proto__`])
     expect(({} as Record<string, unknown>)[0]).toBeUndefined()
   })
@@ -36,7 +43,7 @@ describe(`projectDailySeries`, () => {
     project: `-home-u-sync-code-seed`,
     kind: `headless`,
     startedAt: new Date(`2026-11-11T10:00:00Z`),
-    usd: 1,
+    micros: 1_000_000,
     ...over,
   })
 
@@ -45,17 +52,17 @@ describe(`projectDailySeries`, () => {
       days,
       [
         session({}),
-        session({ usd: 2.5 }),
-        session({ startedAt: new Date(`2026-11-11T17:00:00Z`), usd: 4 }),
+        session({ micros: 2_500_000 }),
+        session({ startedAt: new Date(`2026-11-11T17:00:00Z`), micros: 4_000_000 }),
         session({
           kind: `interactive`,
           project: `-home-u-sync-code-worktrees-seed-feat-x`,
-          usd: 3,
+          micros: 3_000_000,
         }),
       ],
       `seed`,
       [],
-    )).toEqual({ days, kinds: { headless: [3.5, 4], interactive: [3, 0] } })
+    )).toEqual({ days, kinds: { headless: [3_500_000, 4_000_000], interactive: [3_000_000, 0] } })
   })
 
   it(`leaves out another project's sessions, even one whose slug starts with this name`, () => {

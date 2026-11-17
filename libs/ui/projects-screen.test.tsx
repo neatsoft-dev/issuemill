@@ -21,13 +21,13 @@ const row = (name: string, over: Partial<ProjectListRow> = {}): ProjectListRow =
   leadLimit: 0,
   queued: 0,
   needsYou: 0,
-  spend7Usd: 0,
+  spend7Micros: 0,
   ...over,
 })
 
 const PROJECTS: ProjectListRow[] = [
-  row(`financy`, { running: 2, leadLimit: 3, queued: 7, needsYou: 1, spend7Usd: 112 }),
-  row(`seed`, { running: 1, leadLimit: 0, spend7Usd: 4.5 }),
+  row(`financy`, { running: 2, leadLimit: 3, queued: 7, needsYou: 1, spend7Micros: 112_000_000 }),
+  row(`seed`, { running: 1, leadLimit: 0, spend7Micros: 4_500_000 }),
   row(`zond`),
   row(`a b#c`, { leadLimit: 1 }),
 ]

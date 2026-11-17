@@ -2,7 +2,11 @@ import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { projectSpend } from "./spend.ts"
 
-const row = (project: string | null, usd: number, sessions = 1) => ({ project, usd, sessions })
+const row = (project: string | null, dollars: number, sessions = 1) => ({
+  project,
+  micros: dollars * 1_000_000,
+  sessions,
+})
 
 describe(`projectSpend`, () => {
   it(`adds up the slugs of one project: its worktrees and subfolders`, () => {
@@ -11,7 +15,7 @@ describe(`projectSpend`, () => {
       row(`-home-u-sync-code-worktrees-seed-feat-x`, 1, 2),
       row(`-home-u-sync-code-seed-apps`, 0.5),
     ], [`seed`])
-    expect(rows).toEqual([{ project: `seed`, usd: 3.5, sessions: 6 }])
+    expect(rows).toEqual([{ project: `seed`, micros: 3_500_000, sessions: 6 }])
   })
 
   it(`reads a dashed name only when a known project has it`, () => {
@@ -23,8 +27,8 @@ describe(`projectSpend`, () => {
   it(`names sessions with no slug or outside ~/sync/code as other, and ~/sync/code as workspace`, () => {
     const rows = projectSpend([row(null, 1), row(`-tmp-x`, 1), row(`-home-u-sync-code`, 3)], [])
     expect(rows).toEqual([
-      { project: `workspace`, usd: 3, sessions: 1 },
-      { project: `other`, usd: 2, sessions: 2 },
+      { project: `workspace`, micros: 3_000_000, sessions: 1 },
+      { project: `other`, micros: 2_000_000, sessions: 2 },
     ])
   })
 

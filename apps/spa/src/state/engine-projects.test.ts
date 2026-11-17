@@ -9,7 +9,7 @@ const ROW = {
   leadLimit: 2,
   queued: 0,
   needsYou: 0,
-  spend7Usd: 3,
+  spend7Micros: 3_000_000,
 } satisfies ProjectListRow
 
 /** A store whose reads wait until the test settles them, in any order. */

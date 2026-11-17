@@ -87,11 +87,19 @@ async function serveSpend(route: Route, budgetUsd = 200): Promise<void> {
       },
       daily: {
         days,
-        kinds: { interactive: [12.5, 40, 3], headless: [150, 210.25, 90], subagent: [5, 0, 1] },
+        kinds: {
+          interactive: [12_500_000, 40_000_000, 3_000_000],
+          headless: [150_000_000, 210_250_000, 90_000_000],
+          subagent: [5_000_000, 0, 1_000_000],
+        },
       },
       byProject: [
-        { project: "an-unusually-long-project-name-for-a-phone", usd: 1234.56, sessions: 120 },
-        { project: "seed", usd: 12, sessions: 2 },
+        {
+          project: "an-unusually-long-project-name-for-a-phone",
+          micros: 1_234_560_000,
+          sessions: 120,
+        },
+        { project: "seed", micros: 12_000_000, sessions: 2 },
       ],
       slowSteps: [{
         tool: "Bash",
@@ -106,14 +114,14 @@ async function serveSpend(route: Route, budgetUsd = 200): Promise<void> {
           note: "Waited on CI. (and 12 more)",
           minutes: 95,
           tokens: 123456,
-          usd: 12.34,
+          micros: 12_340_000,
         },
         {
           label: "Docs",
           note: "an-unbroken-agent-written-detail-".repeat(3),
           minutes: 4,
           tokens: null,
-          usd: null,
+          micros: null,
         },
       ],
     },

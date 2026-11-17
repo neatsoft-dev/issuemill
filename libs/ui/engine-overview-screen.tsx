@@ -349,11 +349,17 @@ function DailyCard({ overview }: { overview: EngineOverview }): JSX.Element {
       <LineChart
         series={Object.entries(kinds).map(([kind, values]) => ({
           name: Object.hasOwn(KIND_NAMES, kind) ? KIND_NAMES[kind] : kind,
-          points: days.map((x, i) => ({ x, y: values[i] ?? 0 })),
+          points: days.map((x, i) => ({ x, y: (values[i] ?? 0) / MICROS_PER_USD })),
         }))}
         xFormat={(x) => day.dayMonth(typeof x === `string` ? `${x}T12:00:00Z` : x)}
         yFormat={usd}
-        yDomain={[0, Math.max(budget * 1.2, ...Object.values(kinds).flat())]}
+        yDomain={[
+          0,
+          Math.max(
+            budget * 1.2,
+            ...Object.values(kinds).flat().map((micros) => micros / MICROS_PER_USD),
+          ),
+        ]}
         referenceValue={budget}
         referenceLabel={TEXT.budgetLine(usd(budget))}
         ariaLabel={overview.project === null

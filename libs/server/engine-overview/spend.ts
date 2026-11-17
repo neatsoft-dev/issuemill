@@ -2,11 +2,12 @@ import type postgres from "postgres"
 import { projectOfSlug, type ProjectSpend, SPEND_SHOWN } from "@domain/engine"
 import { acrossSpan, before, type Span } from "./since.ts"
 
-/** The sessions of one folder slug: their cost in dollars and their count. */
+/** The sessions of one folder slug: their cost and their count. */
 export interface SlugSpend {
   /** The Claude Code project folder slug; `null` reads as no project of `~/sync/code`. */
   project: string | null
-  usd: number
+  /** Micros, millionths of a dollar. */
+  micros: number
   sessions: number
 }
 
@@ -21,8 +22,8 @@ export function spendByProject(
   const sums = new Map<string, ProjectSpend>()
   for (const row of rows) {
     const project = projectOfSlug(row.project, known)
-    const sum = sums.get(project) ?? { project, usd: 0, sessions: 0 }
-    sum.usd += row.usd
+    const sum = sums.get(project) ?? { project, micros: 0, sessions: 0 }
+    sum.micros += row.micros
     sum.sessions += row.sessions
     sums.set(project, sum)
   }
@@ -32,7 +33,7 @@ export function spendByProject(
 /** {@link spendByProject}, the {@link SPEND_SHOWN} costliest, then by name. */
 export function projectSpend(rows: readonly SlugSpend[], known: readonly string[]): ProjectSpend[] {
   return [...spendByProject(rows, known).values()]
-    .sort((a, b) => b.usd - a.usd || a.project.localeCompare(b.project))
+    .sort((a, b) => b.micros - a.micros || a.project.localeCompare(b.project))
     .slice(0, SPEND_SHOWN)
 }
 
@@ -43,10 +44,13 @@ export async function readSlugSpend(sql: postgres.Sql, now: Date): Promise<SlugS
 
 /** The sessions that started in `span`, summed by folder slug. */
 export async function readSlugSpendIn(sql: postgres.Sql, span: Span): Promise<SlugSpend[]> {
-  return await sql<SlugSpend[]>`
-    SELECT project, COALESCE(SUM(cost_usd), 0)::float8 AS usd, COUNT(*)::int4 AS sessions
+  // Each session's `cost_usd` rounds back to its micros, summed as an exact `int8` ({@link readDailyIn}).
+  const rows = await sql<{ project: string | null; micros: string; sessions: number }[]>`
+    SELECT project, COALESCE(SUM(ROUND(cost_usd * 1e6)::int8), 0)::int8 AS micros,
+      COUNT(*)::int4 AS sessions
     FROM v_sessions WHERE started_at >= ${span.since} AND ${before(sql, `started_at`, span.until)}
     GROUP BY project ORDER BY project`
+  return rows.map((row) => ({ ...row, micros: Number(row.micros) }))
 }
 
 /** "Spend by project, 7 days": the sessions that started since {@link acrossSince}. */

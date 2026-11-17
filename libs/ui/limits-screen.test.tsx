@@ -27,7 +27,7 @@ const row = (over: Partial<ProjectListRow> = {}): ProjectListRow => ({
   leadLimit: 3,
   queued: 0,
   needsYou: 0,
-  spend7Usd: 0,
+  spend7Micros: 0,
   ...over,
 })
 

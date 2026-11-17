@@ -59,7 +59,7 @@ const projectRow = (i: number): ProjectListRow => ({
   leadLimit: 3,
   queued: 17,
   needsYou: 4,
-  spend7Usd: 1234.567891,
+  spend7Micros: 1_234_567_891,
 })
 
 function buildApp(

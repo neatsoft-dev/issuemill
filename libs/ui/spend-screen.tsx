@@ -354,7 +354,7 @@ function MonthSections({ spend, month }: { spend: EngineSpend; month: string }):
               class="[&_tbody]:wrap-anywhere"
               colors={ONE_HUE}
               ariaLabel={SPEND_TEXT.byProjectLabel(month)}
-              format={usd}
+              format={usdMicros}
               columns={{
                 label: TEXT.projectColumn,
                 value: TEXT.costColumn,
@@ -362,7 +362,7 @@ function MonthSections({ spend, month }: { spend: EngineSpend; month: string }):
               }}
               data={byProject.map((row) => ({
                 label: projectLabel(row.project),
-                value: row.usd,
+                value: row.micros,
                 values: [row.sessions],
               }))}
             />
@@ -422,11 +422,22 @@ function Daily(
       <LineChart
         series={kinds.map((kind) => ({
           name: name(kind),
-          points: days.map((x, i) => ({ x, y: spend.daily.kinds[kind][i] ?? 0 })),
+          points: days.map((x, i) => ({
+            x,
+            y: (spend.daily.kinds[kind][i] ?? 0) / MICROS_PER_USD,
+          })),
         }))}
         xFormat={(x) => dayText(String(x))}
         yFormat={usd}
-        yDomain={[0, Math.max(budget * 1.2, ...kinds.flatMap((kind) => spend.daily.kinds[kind]))]}
+        yDomain={[
+          0,
+          Math.max(
+            budget * 1.2,
+            ...kinds.flatMap((kind) => spend.daily.kinds[kind]).map((micros) =>
+              micros / MICROS_PER_USD
+            ),
+          ),
+        ]}
         referenceValue={budget}
         referenceLabel={TEXT.budgetLine(usd(budget))}
         ariaLabel={SPEND_TEXT.dailyLabel(month)}
@@ -455,7 +466,7 @@ function Daily(
             <th key="day" scope="row" class="text-start font-normal">{dayText(x)}</th>,
             ...kinds.map((kind) => (
               <td key={kind} class="text-end tabular-nums">
-                {usd(spend.daily.kinds[kind][i] ?? 0)}
+                {usdMicros(spend.daily.kinds[kind][i] ?? 0)}
               </td>
             )),
           ])}
@@ -469,11 +480,11 @@ function Daily(
 function TimeLostTable({ spend, month }: { spend: EngineSpend; month: string }): JSX.Element {
   const format = useFormat()
   const tokens = (n: number | null) => n === null ? `–` : format.number(n)
-  const cost = (n: number | null) => n === null ? `–` : usd(n)
+  const cost = (n: number | null) => n === null ? `–` : usdMicros(n)
   const meta = (row: TimeLost) =>
     [
       row.tokens === null ? null : `${TEXT.tokensColumn} ${tokens(row.tokens)}`,
-      row.usd === null ? null : `${TEXT.costColumn} ${cost(row.usd)}`,
+      row.micros === null ? null : `${TEXT.costColumn} ${cost(row.micros)}`,
     ].filter(Boolean).join(` · `)
   return (
     <details class="group/lost" data-e2e="spend-time-lost">
@@ -519,7 +530,7 @@ function TimeLostTable({ spend, month }: { spend: EngineSpend; month: string }):
             {tokens(row.tokens)}
           </td>,
           <td key="cost" class="text-end tabular-nums whitespace-nowrap max-sm:hidden">
-            {cost(row.usd)}
+            {cost(row.micros)}
           </td>,
         ])}
       />

@@ -38,16 +38,22 @@ const SPEND: EngineSpend = {
     runningNow: 1,
     failed7: 2,
   },
-  daily: { days: DAYS, kinds: { headless: [10, 0, 5.5], interactive: [1, 2, 3] } },
-  byProject: [{ project: `financy`, usd: 90, sessions: 4 }, {
+  daily: {
+    days: DAYS,
+    kinds: {
+      headless: [10_000_000, 0, 5_500_000],
+      interactive: [1_000_000, 2_000_000, 3_000_000],
+    },
+  },
+  byProject: [{ project: `financy`, micros: 90_000_000, sessions: 4 }, {
     project: `seed`,
-    usd: 12,
+    micros: 12_000_000,
     sessions: 2,
   }],
   slowSteps: [{ tool: `Bash`, project: `financy`, run: `run #49`, sec: 120, failed: false }],
   timeLost: [
-    { label: `CI wait`, note: `Waited on CI.`, minutes: 3, tokens: 5100, usd: 0.33 },
-    { label: `Docs`, note: `docs detail`, minutes: 1.5, tokens: null, usd: null },
+    { label: `CI wait`, note: `Waited on CI.`, minutes: 3, tokens: 5100, micros: 330_000 },
+    { label: `Docs`, note: `docs detail`, minutes: 1.5, tokens: null, micros: null },
   ],
 }
 
@@ -224,11 +230,19 @@ describe(`Spend's month`, () => {
     ])
   })
 
+  it(`plots each day's micros as dollars on the budget's scale`, async () => {
+    await mount()
+    // Interactive's $1, $2 and $3, on the 0–$240 scale a $200 budget sets.
+    expect(one(`spend-daily`)!.querySelector(`svg path`)?.getAttribute(`d`))
+      .toBe(`M0.0,995.8 L500.0,991.7 L1000.0,987.5`)
+  })
+
   it(`ranks spend by project and the slowest steps, keeps time lost closed, its phone line only for tokens or cost`, async () => {
     await mount()
     expect(headings()).toEqual([`Spend per day`, `Spend by project`, `Slowest steps`, `Time lost`])
     expect(text(`spend-by-project`)).toContain(`financy`)
-    expect(text(`spend-by-project`)).toContain(`$90`)
+    // Each cost whole: $90 then 4 sessions, $12 then 2.
+    expect(text(`spend-by-project`)).toMatch(/financySessions 4\$904seedSessions 2\$122$/)
     expect(text(`spend-slow-steps`)).toContain(`financy · run #49`)
     const lost = one(`spend-time-lost`) as unknown as HTMLDetailsElement
     expect(lost.open).toBe(false)

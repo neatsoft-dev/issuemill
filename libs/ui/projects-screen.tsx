@@ -20,7 +20,7 @@ import { PageAction, PageHeader } from "@spy4x/preact-ui/page-header"
 import { IconPlus } from "@spy4x/preact-icons"
 import type { Formatters } from "@spy4x/time/format"
 import type { ProjectListRow } from "@domain/engine"
-import { usd } from "./engine-overview-text.ts"
+import { usdMicros } from "./engine-overview-text.ts"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
 import { type Navigate, PROJECT_NEW_PATH } from "./progressive.tsx"
 import { PROJECT_ADD_TEXT } from "./project-add-text.ts"
@@ -218,9 +218,9 @@ function ProjectsTable(
               {needsYou
                 ? <bdi class="shrink-0">{PROJECTS_TEXT.needsYouCount(row.needsYou, needsYou)}</bdi>
                 : null}
-              {row.spend7Usd === 0
+              {row.spend7Micros === 0
                 ? null
-                : <bdi class="shrink-0 tabular-nums">{usd(row.spend7Usd)}</bdi>}
+                : <bdi class="shrink-0 tabular-nums">{usdMicros(row.spend7Micros)}</bdi>}
             </span>
           </div>
         )
@@ -249,7 +249,7 @@ function ProjectsTable(
       align: `right`,
       render: (row) => (
         <bdi class="tabular-nums whitespace-nowrap">
-          {row.spend7Usd === 0 ? null : usd(row.spend7Usd)}
+          {row.spend7Micros === 0 ? null : usdMicros(row.spend7Micros)}
         </bdi>
       ),
     },

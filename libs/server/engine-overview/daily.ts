@@ -4,15 +4,15 @@ import { DAILY_DAYS, type EngineDaily, projectOfSlug } from "@domain/engine"
 import { ENGINE_TIME_ZONE } from "@server/engine-mirror/compare.ts"
 import { localDays } from "./days.ts"
 
-/** One `v_daily_spend` sum. */
+/** One `v_daily_spend` sum, in micros. */
 export interface DailyRow {
   day: string
   kind: string
-  usd: number
+  micros: number
 }
 
 /**
- * One dollar amount per day for each kind of session. A kind that has a row gets a series even
+ * One amount in micros per day for each kind of session. A kind that has a row gets a series even
  * when the row's day is not in `days`; such a row adds nothing.
  */
 export function dailySeries(days: readonly string[], rows: readonly DailyRow[]): EngineDaily {
@@ -22,7 +22,7 @@ export function dailySeries(days: readonly string[], rows: readonly DailyRow[]):
     const series = kinds.get(row.kind) ?? days.map(() => 0)
     kinds.set(row.kind, series)
     const index = days.indexOf(row.day)
-    if (index >= 0) series[index] = row.usd
+    if (index >= 0) series[index] = row.micros
   }
   return { days: [...days], kinds: Object.fromEntries(kinds) }
 }
@@ -33,7 +33,8 @@ export interface SessionSpend {
   project: string | null
   kind: string
   startedAt: Date
-  usd: number
+  /** Micros, millionths of a dollar. */
+  micros: number
 }
 
 /**
@@ -55,7 +56,7 @@ export function projectDailySeries(
     if (index < 0) continue
     const series = kinds.get(session.kind) ?? days.map(() => 0)
     kinds.set(session.kind, series)
-    series[index] += session.usd
+    series[index] += session.micros
   }
   return { days: [...days], kinds: Object.fromEntries(kinds) }
 }
@@ -72,11 +73,14 @@ export async function readDaily(
 ): Promise<EngineDaily> {
   const days = localDays(now, DAILY_DAYS)
   if (project !== null) {
-    const sessions = await sql<SessionSpend[]>`
-      SELECT project, kind, started_at AS "startedAt", cost_usd::float8 AS usd FROM v_sessions
+    const sessions = await sql<(Omit<SessionSpend, `micros`> & { micros: string })[]>`
+      SELECT project, kind, started_at AS "startedAt",
+        COALESCE(ROUND(cost_usd * 1e6), 0)::int8 AS micros
+      FROM v_sessions
       WHERE started_at >= ${zonedDateTime(days[0], `00:00`, ENGINE_TIME_ZONE)}
       ORDER BY started_at, id`
-    return projectDailySeries(days, sessions, project, known)
+    const spend = sessions.map((row) => ({ ...row, micros: Number(row.micros) }))
+    return projectDailySeries(days, spend, project, known)
   }
   return await readDailyIn(sql, days, null)
 }
@@ -91,9 +95,12 @@ export async function readDailyIn(
   last: string | null = days.at(-1) ?? null,
 ): Promise<EngineDaily> {
   if (days.length === 0) return { days: [], kinds: {} }
-  const rows = await sql<DailyRow[]>`
-    SELECT day, kind, SUM(cost_usd)::float8 AS usd FROM v_daily_spend
+  // The view's `cost_usd` is its micros over 1e6 as `float8`: rounding gives the micros back, and
+  // their `int8` sum is exact where a sum of dollars would drift.
+  const rows = await sql<(Omit<DailyRow, `micros`> & { micros: string })[]>`
+    SELECT day, kind, COALESCE(SUM(ROUND(cost_usd * 1e6)::int8), 0)::int8 AS micros
+    FROM v_daily_spend
     WHERE day >= ${days[0]} AND ${last === null ? sql`TRUE` : sql`day <= ${last}`}
     GROUP BY day, kind ORDER BY day, kind`
-  return dailySeries(days, rows)
+  return dailySeries(days, rows.map((row) => ({ ...row, micros: Number(row.micros) })))
 }
