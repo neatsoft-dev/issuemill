@@ -24,9 +24,26 @@ export const benchmarkPageActions = signal<{ run(): void; copy(): void } | null>
 
 /**
  * Whether "Try it now" is offered (docs/guests.md), from `/config.json`: on unless the
- * container sets `GUEST_MODE=false`. The API refuses a guest too when it is off.
+ * container sets `GUEST_MODE=false` or `SIGN_UP=invite`. The API refuses a guest too when it is off.
  */
 export const guestMode = signal(true)
+
+/**
+ * Whether anyone may make an account (docs/deploy.md, "Who may sign up"), from `/config.json`: on
+ * unless the container sets `SIGN_UP=invite`. The sign-in page then leaves out "New here?".
+ */
+export const signUpOpen = signal(true)
+
+/**
+ * What the sign-in page offers someone without an account. Invitation-only turns guests off
+ * whatever `guest` says, as the API does, so a file without `guest` cannot bring the entry back.
+ */
+export function signInEntries(
+  config: { guest?: boolean; signUp?: boolean },
+): { guestMode: boolean; signUpOpen: boolean } {
+  const open = config.signUp !== false
+  return { guestMode: open && config.guest !== false, signUpOpen: open }
+}
 
 /**
  * The public website's origin, such as `https://www.example.com`, from `/config.json`'s `site`

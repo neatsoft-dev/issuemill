@@ -140,6 +140,11 @@ export interface AuthScreenProps {
    */
   guest?: boolean
   /**
+   * Anyone may make an account. `false`, on an invitation-only instance: sign-in has no "New here?"
+   * link, except for a visitor holding an invitation, who signs up to accept it. Left out: `true`.
+   */
+  signUp?: boolean
+  /**
    * The browser offers passkeys in the login field's autofill: the field gets the `webauthn`
    * token, and the app runs the request that waits for a pick.
    */
@@ -316,6 +321,7 @@ export function AuthScreen(
     passkeyBusy = false,
     passkeyAutofill = false,
     guest = false,
+    signUp = true,
     onEmailLink,
     linkBusy = false,
     defaultLogin,
@@ -362,7 +368,7 @@ export function AuthScreen(
     />
   )
   const after = screen === "sign-in"
-    ? linkTo(SCREEN_PATHS.signUp, `AuthScreen.newHere`)
+    ? (signUp || invited ? linkTo(SCREEN_PATHS.signUp, `AuthScreen.newHere`) : undefined)
     : screen === "sign-up"
     ? linkTo(SCREEN_PATHS.signIn, `AuthScreen.haveAccount`)
     : linkTo(SCREEN_PATHS.signIn, `AuthScreen.lostDevice`)

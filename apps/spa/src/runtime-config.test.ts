@@ -84,6 +84,22 @@ describe("the SPA's runtime configuration", () => {
     }
   })
 
+  it("closes sign-up for the text invite only, and keeps the rest of the file for any value", async () => {
+    for (
+      const [value, signUp] of [
+        [`"invite"`, false],
+        [`"open"`, true],
+        [`""`, true],
+        [`"INVITE"`, true],
+        [`1`, true],
+        [`["invite"]`, true],
+      ] as const
+    ) {
+      const config = await loadRuntimeConfig(serving(`{"env":"prod","signUp":${value}}`).fetcher)
+      expect(config).toEqual({ env: "prod", signUp })
+    }
+  })
+
   it("reads the module switches, written as booleans or as the container's text", async () => {
     const asBooleans = await loadRuntimeConfig(serving(`{"realtime":false,"offline":true}`).fetcher)
     const asText = await loadRuntimeConfig(serving(`{"realtime":"false","offline":"true"}`).fetcher)

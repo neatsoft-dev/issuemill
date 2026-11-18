@@ -88,6 +88,10 @@ Deno.test("a variable outside the allow list never reaches config.json", async (
   expect(config).toEqual({ env: "prod", errorReportDsn: "https://k@tracker.example/1" })
 })
 
+Deno.test("the sign-up mode reaches config.json as signUp", async () => {
+  expect(await runScript({ SPA_SIGN_UP: "invite" })).toEqual({ signUp: "invite" })
+})
+
 Deno.test("two environments give one image two different config files", async () => {
   const prod = await runScript({ SPA_ENV: "prod", SPA_ERROR_REPORT_DSN: "https://k@a.example/1" })
   const stag = await runScript({ SPA_ENV: "stag" })

@@ -9,7 +9,9 @@ import { loadRuntimeConfig as loadConfigFile } from "@spy4x/platform/browser/run
  * `realtime` and `offline` switch the WebSocket module and the local-data module off when they are
  * `false` (`apps/spa/src/modules.ts`, ADR 003); both run by default. `demo` is `true` only while
  * the public demo is on (docs/demo.md); any other value leaves it off. `guest` is `false` only
- * when guest accounts are off (docs/guests.md); "Try it now" shows otherwise. `site` is the public
+ * when guest accounts are off (docs/guests.md); "Try it now" shows otherwise. `signUp` is `false`
+ * only for the text `invite`, when an account needs an invitation (docs/deploy.md, "Who may sign
+ * up"); any other value means sign-up is open and never fails the file. `site` is the public
  * website's host (`MPA_DOMAIN`), whose legal pages the line under "Try it now" links to.
  */
 const RuntimeConfigSchema = type({
@@ -19,6 +21,7 @@ const RuntimeConfigSchema = type({
   "offline?": moduleSwitch("offline"),
   "demo?": type("unknown").pipe((value): boolean => String(value) === "true"),
   "guest?": type("unknown").pipe((value): boolean => String(value).toLowerCase() !== "false"),
+  "signUp?": type("unknown").pipe((value): boolean => value !== "invite"),
   "site?": "string",
 }).onUndeclaredKey("delete")
 

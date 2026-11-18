@@ -24,13 +24,18 @@ const SHARED = [
   "BILLING_TRIAL_REQUIRES_CARD",
 ]
 
-async function environmentOf(service: string): Promise<string[]> {
+/** The service's environment entries as compose lists them, `NAME=value`. */
+async function entriesOf(service: string): Promise<string[]> {
   const compose = parse(await Deno.readTextFile(COMPOSE)) as {
     services?: Record<string, { environment?: string[] }>
   }
   const environment = compose.services?.[service]?.environment
   if (!Array.isArray(environment)) throw new Error(`the ${service} service has no environment`)
-  return environment.map((entry) => entry.split("=")[0])
+  return environment
+}
+
+async function environmentOf(service: string): Promise<string[]> {
+  return (await entriesOf(service)).map((entry) => entry.split("=")[0])
 }
 
 Deno.test("the api container receives every billing variable, the webhook secret included", async () => {
@@ -105,6 +110,11 @@ Deno.test("the api container receives the guest mode switch", async () => {
 // Without it `SIGN_UP=invite` in `.env` would leave sign-up open to anyone: the API never sees it.
 Deno.test("the api container receives the sign-up mode", async () => {
   expect(await environmentOf("api")).toContain("SIGN_UP")
+})
+
+// Without it `SIGN_UP=invite` would close the API while the sign-in page still offers both entries.
+Deno.test("the spa container receives the sign-up mode as SPA_SIGN_UP", async () => {
+  expect(await entriesOf("spa")).toContain("SPA_SIGN_UP=${SIGN_UP:-}")
 })
 
 // Without it `NOTES=false` in `.env` would leave the notes API on: the API never sees it.

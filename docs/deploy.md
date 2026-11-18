@@ -149,6 +149,10 @@ Without one, the API answers 403 with the reason `SIGN_UP_CLOSED`, and no accoun
 who already have an account sign in as before. Guest accounts are off, as with `GUEST_MODE=false`.
 The operator command and the demo seed still make accounts.
 
+Compose passes the same value to the SPA as `SPA_SIGN_UP`, so you set it once. The sign-in page then
+shows neither "New here? Create an account" nor "Try it without an account". A visitor who follows
+an invitation link keeps the link to sign-up.
+
 Signing up uses the invitation up, as accepting it does: the new person joins its group, and a
 one-use invitation admits one account only. An invitation that is used up, revoked or expired, or
 whose group is full, makes no account and answers `SIGN_UP_CLOSED`.

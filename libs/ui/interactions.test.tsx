@@ -186,6 +186,34 @@ describe("AuthScreen in the browser", () => {
     expect(find("h1").textContent).toBe("Welcome back")
   })
 
+  it("offers neither sign-up nor a guest entry on sign-in when sign-up is closed", async () => {
+    await mount(<AuthScreen {...authDefaults} signUp={false} guest={false} />)
+    // Counted, because a failing `toBeNull` spends minutes printing a happy-dom element.
+    expect(root!.querySelectorAll("a[href^='/sign-up']").length).toBe(0)
+    expect(root!.querySelectorAll("[data-e2e=try-from-sign-in]").length).toBe(0)
+  })
+
+  it("offers sign-up and the guest entry on sign-in while sign-up is open", async () => {
+    await mount(<AuthScreen {...authDefaults} guest />)
+    expect(find("a[href^='/sign-up']").getAttribute("href")).toBe("/sign-up")
+    expect(root!.querySelectorAll("[data-e2e=try-from-sign-in]").length).toBe(1)
+  })
+
+  it("keeps the sign-up link for a visitor holding an invitation when sign-up is closed", async () => {
+    await mount(<AuthScreen {...authDefaults} signUp={false} next="/invite/AbC_9" />)
+    expect(find("a[href^='/sign-up']").getAttribute("href")).toBe("/sign-up?next=%2Finvite%2FAbC_9")
+  })
+
+  it("keeps the link back to sign-in on the sign-up and one-time code screens when sign-up is closed", async () => {
+    await mount(<AuthScreen {...authDefaults} screen="sign-up" signUp={false} />)
+    expect(find("a[href^='/sign-in']").getAttribute("href")).toBe("/sign-in")
+
+    await rerender(
+      <AuthScreen {...authDefaults} screen="one-time-code" isMfaRequired signUp={false} />,
+    )
+    expect(find("a[href^='/sign-in']").getAttribute("href")).toBe("/sign-in")
+  })
+
   it("shows no demo line while the demo is off", async () => {
     await mount(<AuthScreen {...authDefaults} />)
     expect(root!.querySelector("[data-e2e=demo-notice]")).toBeNull()
