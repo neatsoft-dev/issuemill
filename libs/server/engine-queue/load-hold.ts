@@ -11,6 +11,10 @@ import { type } from "arktype"
 export const PRESSURE_KEY = `cpu_pressure_percent`
 /** The `engine_meta` key of the CI backlog limit, 0 for off. */
 export const CI_KEY = `ci_pending_limit`
+/** The `engine_meta` key of the lower CPU pressure limit: above it, only the focus starts. */
+export const PRESSURE_OTHER_KEY = `cpu_pressure_other_percent`
+/** The `engine_meta` key of the lower CI backlog limit: above it, only the focus starts. */
+export const CI_OTHER_KEY = `ci_pending_other_limit`
 /** The `engine_meta` key of how many finishing runs may be active in a held pass. */
 export const FINISH_CAP_KEY = `load_finish_cap`
 
@@ -36,6 +40,10 @@ export interface LoadLimits {
   pressure: number
   /** Pending CI workflows, 0 for off. */
   ci: number
+  /** The CPU pressure in percent above which only the focus starts, 0 for off. */
+  pressureOther: number
+  /** The pending CI workflows above which only the focus starts, 0 for off. */
+  ciOther: number
   /** Finishing runs active at once in a held pass, 0 for none through. */
   finishCap: number
 }
@@ -70,13 +78,32 @@ export interface HeldPass {
 const limitOf = (value: string | undefined, valid: RegExp, fallback: number) =>
   value !== undefined && valid.test(value) ? Number(value) : fallback
 
+/** A CPU pressure limit as the old Limits page stores it: a whole number from 0 to 100. */
+const PRESSURE_TEXT = /^(0|[1-9][0-9]?|100)$/
+/** A CI backlog limit as the old Limits page stores it: a whole number from 0 to 99. */
+const CI_TEXT = /^(0|[1-9][0-9]?)$/
+
 /** The CPU pressure limit `value` sets: a whole number from 0 to 100, else the default. */
 export const pressureLimitOf = (value: string | undefined): number =>
-  limitOf(value, /^(0|[1-9][0-9]?|100)$/, DEFAULT_PRESSURE_PERCENT)
+  limitOf(value, PRESSURE_TEXT, DEFAULT_PRESSURE_PERCENT)
 
 /** The CI backlog limit `value` sets: a whole number from 0 to 99, else the default. */
 export const ciLimitOf = (value: string | undefined): number =>
-  limitOf(value, /^(0|[1-9][0-9]?)$/, DEFAULT_CI_PENDING)
+  limitOf(value, CI_TEXT, DEFAULT_CI_PENDING)
+
+/**
+ * The lower limit of an `upper` limit without a valid setting: half of it, rounded up, since
+ * rounding down would turn an upper limit of 1 into off. An upper limit of 0 gives 0.
+ */
+const halfLimit = (upper: number) => Math.ceil(upper / 2)
+
+/** The lower CPU pressure limit `value` sets, else half of the effective `upper` limit. */
+export const pressureOtherLimitOf = (value: string | undefined, upper: number): number =>
+  limitOf(value, PRESSURE_TEXT, halfLimit(upper))
+
+/** The lower CI backlog limit `value` sets, else half of the effective `upper` limit. */
+export const ciOtherLimitOf = (value: string | undefined, upper: number): number =>
+  limitOf(value, CI_TEXT, halfLimit(upper))
 
 /** The finishing-run cap `value` sets: a whole number from 0, else the default. */
 export const finishCapOf = (value: string | undefined): number =>
@@ -139,30 +166,62 @@ export const machineSignals = (host: SignalHost): LoadSignals => ({
 })
 
 /**
+ * `signals` for one pass: each is read at most once, however many limits are compared with it, as
+ * the old engine's tick reads them.
+ */
+export function readOnce(signals: LoadSignals): LoadSignals {
+  let pressure: Promise<number | null> | undefined
+  let ciPending: Promise<number | null> | undefined
+  return {
+    pressure: () => pressure ??= signals.pressure(),
+    ciPending: () => ciPending ??= signals.ciPending(),
+  }
+}
+
+/**
  * The signal over its limit, or `null`. Pressure is read first and only when its limit is on;
  * Woodpecker is asked only when its limit is on and the pressure did not hold. A value equal to
  * its limit does not hold.
  */
-export async function heldBy(limits: LoadLimits, signals: LoadSignals): Promise<LoadHold | null> {
-  const pressure = limits.pressure === 0 ? null : await signals.pressure()
-  if (pressure !== null && pressure > limits.pressure) {
+async function overLimits(
+  signals: LoadSignals,
+  pressureMax: number,
+  ciMax: number,
+): Promise<LoadHold | null> {
+  const pressure = pressureMax === 0 ? null : await signals.pressure()
+  if (pressure !== null && pressure > pressureMax) {
     return {
       signal: `cpu-pressure`,
       value: pressure,
-      limit: limits.pressure,
-      why: `user CPU pressure ${pressure}% over ${limits.pressure}%`,
+      limit: pressureMax,
+      why: `user CPU pressure ${pressure}% over ${pressureMax}%`,
     }
   }
-  const pending = limits.ci === 0 ? null : await signals.ciPending()
-  if (pending !== null && pending > limits.ci) {
+  const pending = ciMax === 0 ? null : await signals.ciPending()
+  if (pending !== null && pending > ciMax) {
     return {
       signal: `ci-pending`,
       value: pending,
-      limit: limits.ci,
-      why: `CI backlog ${pending} pending over ${limits.ci}`,
+      limit: ciMax,
+      why: `CI backlog ${pending} pending over ${ciMax}`,
     }
   }
   return null
+}
+
+/** The signal over its upper limit, which holds the pass, or `null`: see {@link overLimits}. */
+export const heldBy = (limits: LoadLimits, signals: LoadSignals): Promise<LoadHold | null> =>
+  overLimits(signals, limits.pressure, limits.ci)
+
+/**
+ * Why work outside the focus waits this pass, or `null`: a signal over its lower limit, read as
+ * {@link heldBy} reads the upper ones (the old `headroomHold`).
+ */
+export async function headroomHold(
+  limits: LoadLimits,
+  signals: LoadSignals,
+): Promise<string | null> {
+  return (await overLimits(signals, limits.pressureOther, limits.ciOther))?.why ?? null
 }
 
 /**

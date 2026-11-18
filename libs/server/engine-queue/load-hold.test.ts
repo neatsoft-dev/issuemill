@@ -5,9 +5,11 @@ import {
   CI_QUEUE_URL,
   CI_TIMEOUT_MS,
   ciLimitOf,
+  ciOtherLimitOf,
   ciTokenOf,
   finishCapOf,
   finishCapped,
+  headroomHold,
   heldBy,
   type HeldPass,
   heldStop,
@@ -16,10 +18,12 @@ import {
   PRESSURE_FILE,
   pressureLimitOf,
   pressureOf,
+  pressureOtherLimitOf,
+  readOnce,
   type SignalHost,
 } from "./load-hold.ts"
 
-const LIMITS: LoadLimits = { pressure: 40, ci: 4, finishCap: 2 }
+const LIMITS: LoadLimits = { pressure: 40, ci: 4, pressureOther: 20, ciOther: 2, finishCap: 2 }
 const TOKEN = `sample-ci-token`
 const ACCOUNTS = `/home/me/${ACCOUNTS_FILE}`
 
@@ -37,6 +41,63 @@ Deno.test(`the CI limit is 4 unset or invalid, 0 is off, and it stops at 99`, ()
   expect(ciLimitOf(`0`)).toBe(0)
   expect(ciLimitOf(`99`)).toBe(99)
   for (const bad of [`100`, `-1`, `05`, `1.5`, ``, `four`]) expect(ciLimitOf(bad)).toBe(4)
+})
+
+Deno.test(`a lower limit unset or invalid is half its upper limit, rounded up`, () => {
+  for (const [upper, half] of [[40, 20], [4, 2], [5, 3], [1, 1], [0, 0]]) {
+    expect(pressureOtherLimitOf(undefined, upper)).toBe(half)
+    expect(ciOtherLimitOf(undefined, upper)).toBe(half)
+  }
+  for (const bad of [`101`, `-1`, `05`, `12.5`, ``, ` 7`]) {
+    expect(pressureOtherLimitOf(bad, 40)).toBe(20)
+  }
+  for (const bad of [`100`, `-1`, `05`, `1.5`, ``, `four`]) expect(ciOtherLimitOf(bad, 4)).toBe(2)
+})
+
+Deno.test(`a stored lower limit wins over the half, and 0 is off`, () => {
+  expect(pressureOtherLimitOf(`30`, 40)).toBe(30)
+  expect(pressureOtherLimitOf(`100`, 40)).toBe(100)
+  expect(pressureOtherLimitOf(`0`, 40)).toBe(0)
+  expect(ciOtherLimitOf(`3`, 4)).toBe(3)
+  expect(ciOtherLimitOf(`99`, 4)).toBe(99)
+  expect(ciOtherLimitOf(`0`, 4)).toBe(0)
+})
+
+Deno.test(`the headroom hold reads the lower limits and a value at its limit does not hold`, async () => {
+  const read = (pressure: number | null, ci: number | null) =>
+    headroomHold(LIMITS, {
+      pressure: () => Promise.resolve(pressure),
+      ciPending: () => Promise.resolve(ci),
+    })
+  expect(await read(21, 0)).toBe(`user CPU pressure 21% over 20%`)
+  expect(await read(20, 3)).toBe(`CI backlog 3 pending over 2`)
+  expect(await read(20, 2)).toBeNull()
+  expect(await read(null, null)).toBeNull()
+})
+
+Deno.test(`the headroom hold asks Woodpecker nothing once the pressure holds or its limit is off`, async () => {
+  let asked = 0
+  const signals = {
+    pressure: () => Promise.resolve(21),
+    ciPending: () => {
+      asked++
+      return Promise.resolve(9)
+    },
+  }
+  expect(await headroomHold(LIMITS, signals)).toBe(`user CPU pressure 21% over 20%`)
+  expect(await headroomHold({ ...LIMITS, pressureOther: 30, ciOther: 0 }, signals)).toBeNull()
+  expect(asked).toBe(0)
+})
+
+Deno.test(`one pass reads each signal once, however often it is asked`, async () => {
+  const reads = { pressure: 0, ci: 0 }
+  const once = readOnce({
+    pressure: () => Promise.resolve(++reads.pressure),
+    ciPending: () => Promise.resolve(++reads.ci),
+  })
+  expect([await once.pressure(), await once.pressure()]).toEqual([1, 1])
+  expect([await once.ciPending(), await once.ciPending()]).toEqual([1, 1])
+  expect(reads).toEqual({ pressure: 1, ci: 1 })
 })
 
 Deno.test(`the finishing cap is 2 unset or invalid, 0 lets none through, and has no maximum`, () => {

@@ -89,17 +89,25 @@ The rest runs in one transaction; another tick running at the same time makes th
    ends with one `stopped` row that says why and how many it let through, unless a full ceiling or
    step 4 ends it first. Each held pass adds a row to `tick_load_holds`.
 
+   **The focus** is the first project with a lead limit above 0, by position, plus every registered
+   project whose `focus_until` is later than now, lead limit or not. An item belongs to it when its
+   issue is in a focus repository, it is an unblock item whose root is, or a queued or waiting focus
+   row reaches it through `waits_on`, however many rows lie between.
+
    Deno opens a file under `/sys` only with `--allow-all`, so `engine:tick` and `engine:dispatch`
    read the CPU pressure through `/usr/bin/cat`, with a 2-second deadline. A read that fails counts
    as unreadable.
-3. **Parked runs**, oldest first: top-level lead runs that ended `parked` with a handoff, that the
-   old engine's queue did not claim, not yet continued and refused fewer than twice. A full
-   ceiling ends the pass with a `stopped` row. A run the old engine would refuse (a model it does
-   not know, another writing run in its folder, another run on its issue, an issue not by
-   `spy4x`) or whose project has no lead slot is `skipped`; else `would_continue`, which takes a
-   slot. A continuation is never exclusive and never an unblock item. A ceiling that the
-   continuations filled ends the pass here.
-4. **No project with a lead limit above 0** is a `stopped` row, and the pass ends.
+3. **The focus's parked runs**, oldest first: top-level lead runs that ended `parked` with a
+   handoff, that the old engine's queue did not claim, not yet continued and refused fewer than
+   twice. A full ceiling ends the pass with a `stopped` row. A run the old engine would refuse (a
+   model it does not know, another writing run in its folder, another run on its issue, an issue
+   not by `spy4x`) or whose project has no lead slot is `skipped`; else `would_continue`, which
+   takes a slot. A continuation is never exclusive and never an unblock item. A ceiling that the
+   continuations filled ends the pass here. The parked runs outside the focus wait for the end of
+   step 7, so under the finishing cap the slots go to the focus's continuations, then to finishing
+   queue items, the focus's first, and last to continuations outside the focus.
+4. **No project with a lead limit above 0** continues the parked runs outside the focus, then is
+   a `stopped` row, and the pass ends.
 5. **The queue**, planned again from GitHub only when the old engine would plan again: no item
    is queued, there is no plan yet, the list of focus repositories changed, a focus repository's
    current milestone or its set of open issues changed, the set of `p1-critical`, `p1-tooling`
@@ -123,6 +131,14 @@ The rest runs in one transaction; another tick running at the same time makes th
    a waiting focus item waits on in another repository is queued first as an unblock item (source
    `unblock:<item>`, rank 0), outside its project's lead limit, and the `exclusive` label is
    copied onto the items.
+
+   **The lower limits** are read next, unless the load hold holds the pass. They are
+   `cpu_pressure_other_percent` and `ci_pending_other_limit`, in the same formats as the upper
+   limits. 0 turns a signal off, and an unset or invalid one reads as half its upper limit, rounded
+   up (40 gives 20, 4 gives 2, 1 gives 1). The signals are compared the way the load hold compares
+   them, and each is read at most once per pass. Over a lower limit, only focus repositories get a
+   planning run, and step 7 starts only focus items and items with a handoff or a merge to finish.
+   No finishing cap applies, and no row goes to `tick_load_holds`.
 6. **Planning runs**: each focus repository with two candidates or more, whose last planning input
    is missing, 7 days old, or at least 12 hours old and lacking one of them, and with no planning
    run of its project running. Till then code ranks a new candidate, as the old tick does
@@ -130,7 +146,7 @@ The rest runs in one transaction; another tick running at the same time makes th
    hold holds (see step 7) is passed over without a row, as the old tick does
    ([spy4x/ringmaster#413](https://github.com/spy4x/ringmaster/issues/413)). No lead slot is
    `skipped`; else `would_plan`, which takes a slot.
-7. **Each queued item by rank** gets one row:
+7. **Each queued item**, the focus's first and each group by rank, gets one row:
    - `skipped`, checked first, before the load hold, any slot or the ceiling: the old tick merges
      its PR in code when the checks pass (its old queue row has `merges` set and is `queued`, or
      `waiting` and queued again by the old `requeueWaiting` in the same pass; `watches` is mirrored,
@@ -142,6 +158,8 @@ The rest runs in one transaction; another tick running at the same time makes th
      changed after the row's `updated_at` or an issue in its `waits_on` is closed, as step 5 does
      for the new queue; such an item is not skipped
      ([spy4x/ringmaster#394](https://github.com/spy4x/ringmaster/issues/394));
+   - `skipped`, checked next, while a signal is over its lower limit: the item is outside the focus
+     and has no handoff or merge to finish (reason `held for the focus: <why>`);
    - `skipped`, checked next, before the lead slot (`holds.ts`,
      [spy4x/ringmaster#405](https://github.com/spy4x/ringmaster/issues/405)): its project's idle
      hold (`engine_meta` key `idle_hold:<project>`) has not ended (reason
@@ -172,8 +190,10 @@ The rest runs in one transaction; another tick running at the same time makes th
      An item whose `in-progress` claim is stale says so in its reason; an unblock item outside the
      focus checks its own claim.
 
-   A full ceiling ends the pass with a `stopped` row. A pass that would start no queued item ends
-   with one too; a gate-sweep row does not count as a start.
+   A full ceiling ends the pass with a `stopped` row. Otherwise the parked runs outside the focus
+   continue, as step 3 decides them. A pass that would start no queued item then ends with a
+   `stopped` row too, `<n> queued item(s) held for the focus: <why>` when the lower limits kept
+   items back; a gate-sweep row does not count as a start.
 
 The planning runs and continuations are decisions only: the old engine starts both, and records
 its own `refused` and `continued` events. The old engine's `AGENT_RUN_PLAN=off` is not ported,

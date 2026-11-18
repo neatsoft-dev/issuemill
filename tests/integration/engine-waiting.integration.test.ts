@@ -31,6 +31,7 @@ const MIGRATIONS = [
   `2026_12_16_0010_engine_asks.sql`,
   `2026_12_16_0011_engine_waiting.sql`,
   `2026_12_16_0019_engine_red_main.sql`,
+  `2026_12_16_0022_engine_outcomes_causes.sql`,
   `2026_12_16_0023_tick_load_holds.sql`,
   `2026_12_16_0024_engine_wakes_red_mains_releases.sql`,
 ]

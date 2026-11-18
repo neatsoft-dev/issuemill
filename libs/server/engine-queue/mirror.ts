@@ -14,12 +14,16 @@ import { stringList } from "@server/engine-overview/json.ts"
 import { EMPTY_PARK_RUNS, type EndedRun } from "./holds.ts"
 import {
   CI_KEY,
+  CI_OTHER_KEY,
   ciLimitOf,
+  ciOtherLimitOf,
   FINISH_CAP_KEY,
   finishCapOf,
   type LoadLimits,
   PRESSURE_KEY,
+  PRESSURE_OTHER_KEY,
   pressureLimitOf,
+  pressureOtherLimitOf,
 } from "./load-hold.ts"
 import { ISSUE_REF } from "./refs.ts"
 
@@ -87,6 +91,8 @@ export interface Inputs {
   usage: Usage | null
   /** The focus repositories, `owner/repo`: registered projects with a lead limit above 0. */
   focus: string[]
+  /** The registered projects' repositories with "Focus today" on now, lead limit or not. */
+  focusToday: string[]
   /** Each project's lead limit; a project not here has 0. */
   limits: Map<string, number>
   /** Each focus repository's planning-run order. */
@@ -163,6 +169,8 @@ const KEYS = [
   `usage_cache`,
   PRESSURE_KEY,
   CI_KEY,
+  PRESSURE_OTHER_KEY,
+  CI_OTHER_KEY,
   FINISH_CAP_KEY,
 ]
 const IDLE_HOLD = `idle_hold:`
@@ -254,6 +262,10 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     SELECT p.repo, COALESCE(l.max_leads, 0) AS leads FROM engine_projects p
       LEFT JOIN engine_project_limits l ON l.project = p.name
      ORDER BY p.position, p.name`
+  const focusDates = await tx<{ name: string; until: string }[]>`
+    SELECT p.name, f.focus_until AS until FROM engine_projects p
+      JOIN engine_project_priorities f ON f.project = p.name
+     WHERE f.focus_until IS NOT NULL ORDER BY p.position, p.name`
   const limits = await tx<{ project: string; max_leads: number }[]>`
     SELECT project, max_leads FROM engine_project_limits`
   const runs = await tx<
@@ -317,6 +329,9 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     ceiling: ceilingOf(meta.get(`max_leads`)),
     usage: usageOf(meta.get(`usage_cache`), now),
     focus,
+    // Compared here, not in SQL: the old engine compares the text byte by byte, a collation may not.
+    focusToday: focusDates.filter((row) => row.until > now.toISOString())
+      .map((row) => `spy4x/${row.name}`),
     limits: new Map(limits.map((row) => [row.project, row.max_leads])),
     orders,
     planInputs,
@@ -339,6 +354,11 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     loadLimits: {
       pressure: pressureLimitOf(meta.get(PRESSURE_KEY)),
       ci: ciLimitOf(meta.get(CI_KEY)),
+      pressureOther: pressureOtherLimitOf(
+        meta.get(PRESSURE_OTHER_KEY),
+        pressureLimitOf(meta.get(PRESSURE_KEY)),
+      ),
+      ciOther: ciOtherLimitOf(meta.get(CI_OTHER_KEY), ciLimitOf(meta.get(CI_KEY))),
       finishCap: finishCapOf(meta.get(FINISH_CAP_KEY)),
     },
     finishing,

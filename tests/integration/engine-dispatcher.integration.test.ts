@@ -25,6 +25,7 @@ const MIGRATIONS = [
   `2026_12_16_0007_engine_queue.sql`,
   `2026_12_16_0008_tick_decision_kinds.sql`,
   `2026_12_16_0019_engine_red_main.sql`,
+  `2026_12_16_0022_engine_outcomes_causes.sql`,
   `2026_12_16_0023_tick_load_holds.sql`,
   `2026_12_16_0024_engine_wakes_red_mains_releases.sql`,
 ]
