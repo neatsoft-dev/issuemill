@@ -15,6 +15,7 @@ import { main as parityCli, readViews } from "../../libs/server/engine-parity/cl
 import { readLoadHolds } from "../../libs/server/engine-parity/read-holds.ts"
 import { readPushes } from "../../libs/server/engine-parity/read-pushes.ts"
 import { readRedMain } from "../../libs/server/engine-parity/read-red-main.ts"
+import { readReleases } from "../../libs/server/engine-parity/read-releases.ts"
 import { readReport } from "../../libs/server/engine-parity/read-report.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
 import { engineSqlitePath, openEngineSqlite } from "./engine-mirror.ts"
@@ -45,6 +46,7 @@ export async function main(args: string[]): Promise<number> {
       views: (day) => readViews(open(), sql, day),
       shadow: (day) => readReportInputs(sql, day),
       holds: (day) => readLoadHolds(sql, day),
+      releases: () => readReleases(sql),
       pushes: (day) => readPushes(sql, day),
       redMain: (day) => readRedMain(sql, day),
       report: (day) => readReport(open(), sql, day),

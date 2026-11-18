@@ -17,6 +17,7 @@ import {
   anotherRunWorks,
   DecisionKind,
   oldQueueHolds,
+  RELEASING,
   WATCHING,
 } from "@server/engine-queue/queue.ts"
 import { projectFull } from "@server/engine-queue/room.ts"
@@ -34,6 +35,7 @@ import { pushesSection } from "@server/engine-parity/pushes.ts"
 import { readLoadHolds } from "@server/engine-parity/read-holds.ts"
 import { readPushes } from "@server/engine-parity/read-pushes.ts"
 import { readRedMain } from "@server/engine-parity/read-red-main.ts"
+import { readReleases } from "@server/engine-parity/read-releases.ts"
 import { readReport } from "@server/engine-parity/read-report.ts"
 import { HOLD_LAG_MS, LOOKBACK_MS, redMainSection } from "@server/engine-parity/red-main.ts"
 import { reportSection } from "@server/engine-parity/report.ts"
@@ -105,6 +107,7 @@ Deno.test(`the report compares the views, the day's spend and the queue, each wi
       views: (day: string) => readViews(db, sql, day),
       shadow: (day: string) => readReportInputs(sql, day),
       holds: (day: string) => readLoadHolds(sql, day),
+      releases: () => readReleases(sql),
       pushes: (day: string) => readPushes(sql, day),
       redMain: (day: string) => readRedMain(sql, day),
       report: (day: string) => readReport(db, sql, day),
@@ -169,6 +172,7 @@ Deno.test(`an old start the new engine skipped as watching is explained; another
       views: (day: string) => readViews(db, sql, day),
       shadow: (day: string) => readReportInputs(sql, day),
       holds: (day: string) => readLoadHolds(sql, day),
+      releases: () => readReleases(sql),
       pushes: (day: string) => readPushes(sql, day),
       redMain: (day: string) => readRedMain(sql, day),
       report: (day: string) => readReport(db, sql, day),
@@ -245,7 +249,7 @@ async function parkedLine(
   }
   if (passes.every((pass) => pass.time < oldStart)) await oldLeadRun(sql, oldStart)
   const inputs = await readReportInputs(sql, DAY)
-  return classifyQueue(compareDay(inputs), inputs.decisions, await readLoadHolds(sql, DAY))
+  return classifyQueue(compareDay(inputs), inputs.decisions, await readLoadHolds(sql, DAY), [])
     .map((line) => [line.issue, line.cause, line.explained])
 }
 
@@ -654,7 +658,12 @@ Deno.test(`real ticks around a hold leave an old-queue waiting issue unexplained
     ])
     expect(reasons(slotOnly).slice(0, 2)).toEqual([projectFull(`financy`, 1, 1), `held: ${WHY}`])
 
-    const lines = classifyQueue(compareDay(inputs), inputs.decisions, await readLoadHolds(sql, DAY))
+    const lines = classifyQueue(
+      compareDay(inputs),
+      inputs.decisions,
+      await readLoadHolds(sql, DAY),
+      [],
+    )
     expect(lines.map((line) => [line.issue, line.cause, line.explained])).toEqual([
       [waiting, Cause.OtherDecision, false],
       [slotOnly, Cause.NewEngineHeld, true],
@@ -812,5 +821,301 @@ Deno.test(`good news is capped from the engine day's start, before the report's 
       ]),
     ).toEqual([[`new`, `late1: good news`, true]])
     db.close()
+  })
+})
+
+const RELEASED = `spy4x/financy#70`
+
+/** One of the old engine's releases of {@link RELEASED}, as its SQLite file holds it. */
+const oldRelease = (id: number, stage: string, updatedAt: Date, createdAt = at(`04:00`)) => ({
+  ...SAMPLE_ROWS.releases[0],
+  id,
+  source: `source-${id}`,
+  repo: `spy4x/financy`,
+  issue: RELEASED,
+  stage,
+  created_at: createdAt.toISOString(),
+  updated_at: updatedAt.toISOString(),
+})
+
+/** The queue line of an old start at 05:03, after a pass at 05:00 skipped it for `release`. */
+async function startAfterRelease(sql: postgres.Sql, release: ReturnType<typeof oldRelease>) {
+  Deno.env.set(`TZ`, ENGINE_TIME_ZONE)
+  const db = createOldEngine()
+  insertRow(db, `runs`, oldRun(RELEASED, at(`05:03`)))
+  insertRow(db, `releases`, release)
+  const mirrored = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
+  expect(mirrored.error).toBeUndefined()
+  await tickAt(sql, `05:00`, [pick(RELEASED, { kind: DecisionKind.Skipped, reason: RELEASING })])
+  await tickAt(sql, `08:00`, [
+    pick(``, { kind: DecisionKind.Stopped, project: null, issue: null, reason: `paused` }),
+  ])
+  const out = await main([`--day`, DAY], {
+    now: () => new Date(`2026-11-13T01:00:00.000Z`),
+    views: (day: string) => readViews(db, sql, day),
+    shadow: (day: string) => readReportInputs(sql, day),
+    holds: (day: string) => readLoadHolds(sql, day),
+    releases: () => readReleases(sql),
+    pushes: (day: string) => readPushes(sql, day),
+    redMain: (day: string) => readRedMain(sql, day),
+    report: (day: string) => readReport(db, sql, day),
+  })
+  db.close()
+  expect(out.code).toBe(0)
+  return (out.body as { output: ParityReport }).output.queue.lines
+    .map((line) => [line.issue, line.cause, line.explained])
+}
+
+Deno.test(`an old start right after its release is done is explained from the mirrored rows`, async () => {
+  await withEngineSchema(MIGRATIONS, async (sql) => {
+    expect(await startAfterRelease(sql, oldRelease(1, `done`, at(`05:02`)))).toEqual([
+      [RELEASED, Cause.ReleaseEndedFirst, true],
+    ])
+  })
+})
+
+Deno.test(`an old start while its release is unfinished stays unexplained from the mirrored rows`, async () => {
+  await withEngineSchema(MIGRATIONS, async (sql) => {
+    expect(await startAfterRelease(sql, oldRelease(1, `publish`, at(`05:02`)))).toEqual([
+      [RELEASED, Cause.OtherDecision, false],
+    ])
+  })
+})
+
+/** A mirrored release of {@link RELEASED} at `stage`, as the mirror's table holds it. */
+const mirroredRelease = (sql: postgres.Sql, id: number, stage: string) =>
+  sql`INSERT INTO engine_releases (id, source, repo, issue, level, recipe, stage, created_at,
+      updated_at)
+    VALUES (${id}, ${`source-${id}`}, 'spy4x/financy', ${RELEASED}, 'patch', ${sql.json({})},
+      ${stage}, ${at(`04:00`)}, ${at(`04:00`)})`
+
+/**
+ * The line of {@link RELEASED}, closed at merge, after real shadow ticks at 04:50 and 05:00 saw its
+ * releases at `seen` (unfinished unless a release names it) and its old queue row `done`. The mirror
+ * copies the `ends` from the old engine's file only after them, and the old engine starts the issue
+ * at 05:03. With `busy`, another queued issue waits for the lead slot.
+ */
+async function closedIssueStart(
+  sql: postgres.Sql,
+  ends: { id: number; stage: string; after?: string; seen?: string }[],
+  busy = false,
+) {
+  await sql`INSERT INTO engine_projects (name, repo, added_at, position)
+    VALUES ('financy', 'spy4x/financy', ${at(`04:00`)}, 0)`
+  await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
+    VALUES ('financy', 1, ${at(`04:00`)})`
+  await sql`INSERT INTO gate_sweep (swept_at) VALUES (${at(`12:00`)})`
+  await sql`INSERT INTO engine_queue (issue, title, source, rank, status, planned_at, updated_at)
+    VALUES (${RELEASED}, 't', 'p1', 1, 'done', ${at(`04:00`)}, ${at(`04:00`)})`
+  for (const { id, seen } of ends) await mirroredRelease(sql, id, seen ?? `publish`)
+  const waiting = issue(2, [`p1-critical`])
+  const plan = { at: at(`05:00`).toISOString(), refs: busy ? [`spy4x/financy#2`] : [] }
+  await sql`INSERT INTO engine_meta (key, value)
+    VALUES (${`planner_input:spy4x/financy`}, ${JSON.stringify(plan)})`
+  const fake = fakeGh()
+  fake.issues.set(`spy4x/financy`, busy ? [waiting] : [])
+  for (const repo of [`spy4x/dotfiles`, `spy4x/ringmaster`]) fake.issues.set(repo, [])
+  fake.views.set(`spy4x/financy#2`, fake.view(waiting, `spy4x/financy`))
+  const lead = (ref: string, time: string) =>
+    sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, issue, deadline_sec,
+        budget_micros, max_turns, allow, started_at, status, project)
+      VALUES (${uuidV7()}, 'tick', 3, 'opus', 'medium', '/home/me/sync/code', ${ref}, 600,
+        1000000, 10, '[]', ${at(time)}, 'running', 'financy')`
+  if (busy) await lead(`spy4x/financy#3`, `04:40`)
+  for (const time of [`04:50`, `05:00`]) {
+    await tick({
+      sql,
+      github: ghCli(fake.exec),
+      now: () => at(time),
+      signals: signals(),
+      conditions: conditions(),
+    })
+  }
+  const db = createOldEngine()
+  for (const { id, stage, after } of ends) {
+    insertRow(db, `releases`, { ...oldRelease(id, stage, at(`05:02`)), after: after ?? null })
+  }
+  const copied = await mirrorEngine(
+    db,
+    sql,
+    OLD_ENGINE_TABLES.filter((spec) => spec.source === `releases`),
+  )
+  db.close()
+  expect(copied.error).toBeUndefined()
+  await lead(RELEASED, `05:03`)
+  // The report's window ends at the day's last pass, so one must come after the start.
+  await tickAt(sql, `08:00`, [
+    pick(``, { kind: DecisionKind.Stopped, project: null, issue: null, reason: `paused` }),
+  ])
+  const inputs = await readReportInputs(sql, DAY)
+  const latest = inputs.decisions.filter((row) => row.at.getTime() === at(`05:00`).getTime())
+  expect(latest.filter((row) => row.issue === RELEASED)).toEqual([])
+  expect(latest.filter((row) => row.issue === null).map((row) => row.reason)).toEqual([
+    busy ? `1 queued item(s) skipped, none started` : `no queued item`,
+  ])
+  const lines = classifyQueue(
+    compareDay(inputs),
+    inputs.decisions,
+    await readLoadHolds(sql, DAY),
+    await readReleases(sql),
+  )
+  return lines.filter((line) => line.issue === RELEASED)
+    .map((line) => [line.issue, line.cause, line.explained])
+}
+
+Deno.test(`a closed issue's start after a failed release is explained`, async () => {
+  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+    expect(await closedIssueStart(sql, [{ id: 1, stage: `failed` }])).toEqual([
+      [RELEASED, Cause.ReleaseEndedFirst, true],
+    ])
+  })
+})
+
+Deno.test(`a closed issue's start after a done release with after-steps is explained`, async () => {
+  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+    expect(await closedIssueStart(sql, [{ id: 1, stage: `done`, after: `announce it` }])).toEqual([
+      [RELEASED, Cause.ReleaseEndedFirst, true],
+    ])
+  })
+})
+
+Deno.test(`a closed issue's start after a done release with no after-steps stays unexplained`, async () => {
+  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+    expect(await closedIssueStart(sql, [{ id: 1, stage: `done` }])).toEqual([
+      [RELEASED, Cause.OtherDecision, false],
+    ])
+  })
+})
+
+Deno.test(`a closed issue's start after a done release with an empty after stays unexplained`, async () => {
+  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+    expect(await closedIssueStart(sql, [{ id: 1, stage: `done`, after: `` }])).toEqual([
+      [RELEASED, Cause.OtherDecision, false],
+    ])
+  })
+})
+
+Deno.test(`a closed issue's start after a release seen failed before the pass and resolved inside the window stays unexplained`, async () => {
+  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+    const ends = [{ id: 1, stage: `resolved`, seen: `failed` }]
+    expect(await closedIssueStart(sql, ends)).toEqual([
+      [RELEASED, Cause.OtherDecision, false],
+    ])
+    expect((await readReleases(sql))[0].failedSeenAt).toEqual(at(`04:50`))
+  })
+})
+
+Deno.test(`a closed issue's start after a failed release the latest pass already saw stays unexplained`, async () => {
+  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+    const ends = [{ id: 1, stage: `failed`, seen: `failed` }]
+    expect(await closedIssueStart(sql, ends)).toEqual([
+      [RELEASED, Cause.OtherDecision, false],
+    ])
+    expect((await readReleases(sql))[0].failedSeenAt).toEqual(at(`04:50`))
+  })
+})
+
+Deno.test(`a closed issue's start after a done release with after-steps the latest pass already saw stays unexplained`, async () => {
+  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+    const ends = [{ id: 1, stage: `done`, after: `announce it`, seen: `done` }]
+    expect(await closedIssueStart(sql, ends)).toEqual([
+      [RELEASED, Cause.OtherDecision, false],
+    ])
+    expect((await readReleases(sql))[0].doneSeenAt).toEqual(at(`04:50`))
+  })
+})
+
+Deno.test(`a closed issue's start is explained when the pass skipped another queued issue`, async () => {
+  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+    expect(await closedIssueStart(sql, [{ id: 1, stage: `failed` }], true)).toEqual([
+      [RELEASED, Cause.ReleaseEndedFirst, true],
+    ])
+  })
+})
+
+Deno.test(`a closed issue's start stays unexplained while any release of it is unfinished`, async () => {
+  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+    const ends = [{ id: 1, stage: `failed` }, { id: 2, stage: `publish` }]
+    expect(await closedIssueStart(sql, ends)).toEqual([
+      [RELEASED, Cause.OtherDecision, false],
+    ])
+  })
+})
+
+Deno.test(`the releases read carry the first pass that saw each one failed or done`, async () => {
+  await withEngineSchema(MIGRATIONS, async (sql) => {
+    const db = createOldEngine()
+    insertRow(db, `releases`, oldRelease(1, `resolved`, at(`06:00`)))
+    insertRow(db, `releases`, {
+      ...oldRelease(2, `done`, at(`05:02`)),
+      issue: `spy4x/financy#71`,
+      after: `announce it`,
+    })
+    insertRow(db, `releases`, {
+      ...oldRelease(3, `failed`, at(`05:02`), at(`05:00`)),
+      issue: `spy4x/financy#72`,
+    })
+    const mirrored = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
+    expect(mirrored.error).toBeUndefined()
+    db.close()
+    const step = (issue: string, reason: string) =>
+      pick(issue, { kind: DecisionKind.WouldReleaseStep, reason, rank: null })
+    const failed = `release of spy4x/financy reached failed`
+    await tickAt(sql, `05:10`, [
+      // Another repository's release of the issue, and another stage of this one.
+      step(RELEASED, `release of spy4x/seed reached failed`),
+      step(RELEASED, `release of spy4x/financy reached checks`),
+    ])
+    await tickAt(sql, `05:20`, [step(RELEASED, failed)])
+    await tickAt(sql, `05:30`, [step(RELEASED, failed)])
+    const done = `release of spy4x/financy reached done`
+    await tickAt(sql, `05:25`, [step(`spy4x/financy#71`, done)])
+    await tickAt(sql, `05:35`, [step(`spy4x/financy#71`, done)])
+    // Before release 3 existed: this row is about an older release of its issue.
+    await tickAt(sql, `04:30`, [step(`spy4x/financy#72`, failed)])
+
+    expect(await readReleases(sql)).toEqual([
+      {
+        issue: RELEASED,
+        stage: `resolved`,
+        createdAt: at(`04:00`),
+        updatedAt: at(`06:00`),
+        failedSeenAt: at(`05:20`),
+        doneSeenAt: null,
+        hasAfterSteps: false,
+      },
+      {
+        issue: `spy4x/financy#71`,
+        stage: `done`,
+        createdAt: at(`04:00`),
+        updatedAt: at(`05:02`),
+        failedSeenAt: null,
+        doneSeenAt: at(`05:25`),
+        hasAfterSteps: true,
+      },
+      {
+        issue: `spy4x/financy#72`,
+        stage: `failed`,
+        createdAt: at(`05:00`),
+        updatedAt: at(`05:02`),
+        failedSeenAt: null,
+        doneSeenAt: null,
+        hasAfterSteps: false,
+      },
+    ])
+  })
+})
+
+Deno.test(`an unreadable release row or a failed query throws`, async () => {
+  await withEngineSchema(MIGRATIONS, async (sql) => {
+    const db = createOldEngine()
+    insertRow(db, `releases`, oldRelease(1, `done`, at(`05:02`)))
+    const mirrored = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
+    expect(mirrored.error).toBeUndefined()
+    db.close()
+    await sql`ALTER TABLE engine_releases ALTER COLUMN updated_at TYPE text`
+    await expect(readReleases(sql)).rejects.toThrow(`engine_releases rows are unreadable`)
+    await sql`DROP TABLE engine_releases`
+    await expect(readReleases(sql)).rejects.toThrow(`engine_releases`)
   })
 })

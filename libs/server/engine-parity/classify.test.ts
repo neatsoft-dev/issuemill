@@ -22,7 +22,14 @@ import {
   type OldRun,
   type ReportInputs,
 } from "@server/engine-queue/shadow-report.ts"
-import { Cause, causeText, classifyQueue, HOLD_MOMENT_MS, type LoadHolds } from "./classify.ts"
+import {
+  Cause,
+  causeText,
+  classifyQueue,
+  HOLD_MOMENT_MS,
+  type LoadHolds,
+  type ParityRelease,
+} from "./classify.ts"
 
 const DAY = `2026-11-12`
 const at = (time: string) => new Date(`${DAY}T${time}:00.000Z`)
@@ -72,9 +79,10 @@ function classify(
   runs: OldRun[],
   queue: OldQueueEntry[] = [],
   holds: LoadHolds = NO_HOLDS,
+  releases: readonly ParityRelease[] = [],
 ) {
   const inputs: ReportInputs = { day: DAY, decisions: [...decisions, LAST], runs, queue }
-  const lines = classifyQueue(compareDay(inputs), inputs.decisions, holds)
+  const lines = classifyQueue(compareDay(inputs), inputs.decisions, holds, releases)
   return Object.fromEntries(lines.map((line) => [line.issue, line]))
 }
 
@@ -311,7 +319,7 @@ Deno.test(`an old start of an item the next pass still holds waiting stays unexp
 Deno.test(`an old start at the last pass of an item waiting in the new queue is explained`, () => {
   const decisions = [parked(`05:00`, `${SEED}#1`)]
   const inputs = { day: DAY, decisions, runs: [run(`05:00`, `${SEED}#1`)], queue: [] }
-  const [line] = classifyQueue(compareDay(inputs), decisions, NO_HOLDS)
+  const [line] = classifyQueue(compareDay(inputs), decisions, NO_HOLDS, [])
   expect(line).toMatchObject({ cause: Cause.WokenFirst, explained: true })
 })
 
@@ -341,7 +349,7 @@ function afterStart(...later: DecisionRow[]) {
     runs: [run(`05:04`, PARKED)],
     queue: [],
   })
-  return classifyQueue(report, decisions, NO_HOLDS)[0]
+  return classifyQueue(report, decisions, NO_HOLDS, [])[0]
 }
 
 /** The rows written only after the tick's `check()` found no open blocker. */
@@ -672,7 +680,7 @@ for (
     const held = heldRows(`05:00`)
     const inputs = { day: DAY, decisions: [...held, LAST], runs: [run(`05:03`, ISSUE)], queue: [] }
     const choice = decision(`04:50`, ISSUE, { kind, reason: `next in the queue: backlog` })
-    const [line] = classifyQueue(compareDay(inputs), [choice, ...inputs.decisions], newHeld())
+    const [line] = classifyQueue(compareDay(inputs), [choice, ...inputs.decisions], newHeld(), [])
     expect(line).toMatchObject({ issue: ISSUE, cause: Cause.NewEngineHeld, explained: true })
   })
 }
@@ -876,4 +884,305 @@ Deno.test(`an old hold does not replace the causes that already explain a new ch
   const sweep = decision(`05:00`, ISSUE, gateStart(ISSUE))
   expect(classify([sweep], [], [oldEntry(ISSUE, `queued`, true)], hold)[ISSUE].cause)
     .toBe(Cause.MergedInCode)
+})
+
+const RELEASED = `${SEED}#70`
+
+/** The pass at 05:00 that skipped {@link RELEASED} for its unfinished release. */
+const RELEASING_PASS = decision(`05:00`, RELEASED, { reason: RELEASING })
+
+/** A release of {@link RELEASED} created at 04:00 that last changed at `updated`. */
+const release = (
+  stage: string,
+  updated: string,
+  over: Partial<ParityRelease> = {},
+): ParityRelease => ({
+  issue: RELEASED,
+  stage,
+  createdAt: at(`04:00`),
+  updatedAt: at(updated),
+  failedSeenAt: null,
+  doneSeenAt: null,
+  hasAfterSteps: false,
+  ...over,
+})
+
+/** The line of {@link RELEASED}, which the old engine alone started at 05:04. */
+const startAfter = (
+  releases: readonly ParityRelease[],
+  rows: DecisionRow[] = [RELEASING_PASS],
+  holds: LoadHolds = NO_HOLDS,
+) => classify(rows, [run(`05:04`, RELEASED)], [], holds, releases)[RELEASED]
+
+const expectExplained = (line: ReturnType<typeof startAfter>) =>
+  expect(line).toMatchObject({ cause: Cause.ReleaseEndedFirst, explained: true })
+
+const expectUnexplained = (line: ReturnType<typeof startAfter>) =>
+  expect(line).toMatchObject({ cause: Cause.OtherDecision, explained: false })
+
+Deno.test(`an old start right after its release is done is explained, and says why`, () => {
+  const line = startAfter([release(`done`, `05:02`)])
+  expectExplained(line)
+  expect(causeText(line)).toBe(
+    `its release ended just before the old start; the new engine's latest pass had not seen that yet`,
+  )
+})
+
+Deno.test(`an old start after its release failed is explained`, () => {
+  expectExplained(startAfter([release(`failed`, `05:02`)]))
+})
+
+Deno.test(`an old start after its release was resolved is explained`, () => {
+  expectExplained(startAfter([release(`resolved`, `05:02`)]))
+})
+
+for (
+  const stage of [`joined`, `queued`, `bump-pr`, `checks`, `tag-build`, `publish`, `new-stage`]
+) {
+  Deno.test(`an old start while its release is at ${stage} stays unexplained`, () => {
+    expectUnexplained(startAfter([release(stage, `05:02`)]))
+  })
+}
+
+Deno.test(`a resolved release updated after the start counts when a pass saw it failed within 15 minutes`, () => {
+  const seen = (time: string) => release(`resolved`, `05:30`, { failedSeenAt: at(time) })
+  expectExplained(startAfter([seen(`05:10`)]))
+  expectExplained(startAfter([seen(`05:04`)]))
+  expectExplained(startAfter([seen(`05:19`)]))
+})
+
+Deno.test(`a resolved release updated after the start and seen failed beyond 15 minutes stays unexplained`, () => {
+  expectUnexplained(startAfter([release(`resolved`, `05:30`, { failedSeenAt: at(`05:20`) })]))
+})
+
+Deno.test(`a resolved release updated after the start and seen failed before it stays unexplained`, () => {
+  expectUnexplained(startAfter([release(`resolved`, `05:30`, { failedSeenAt: at(`05:03`) })]))
+})
+
+Deno.test(`a resolved release updated after the start that no pass saw failed stays unexplained`, () => {
+  expectUnexplained(startAfter([release(`resolved`, `05:30`)]))
+})
+
+Deno.test(`a release that ended after the start stays unexplained`, () => {
+  expectUnexplained(startAfter([release(`done`, `05:05`)]))
+  expectUnexplained(startAfter([release(`failed`, `05:05`)]))
+})
+
+Deno.test(`a release that ended exactly at the start is explained`, () => {
+  expectExplained(startAfter([release(`done`, `05:04`)]))
+})
+
+Deno.test(`a release that ended more than 5 minutes before the pass stays unexplained`, () => {
+  expectUnexplained(startAfter([release(`done`, `04:54`)]))
+})
+
+Deno.test(`a release that ended exactly 5 minutes before the pass is explained`, () => {
+  expectExplained(startAfter([release(`done`, `04:55`)]))
+})
+
+Deno.test(`two releases with one unfinished stay unexplained`, () => {
+  expectUnexplained(startAfter([release(`done`, `05:02`), release(`publish`, `05:02`)]))
+})
+
+Deno.test(`two ended releases are explained when one of them ended inside the lag window`, () => {
+  expectExplained(startAfter([release(`done`, `03:00`), release(`done`, `05:02`)]))
+})
+
+Deno.test(`a release created after the start is ignored`, () => {
+  const later = release(`publish`, `05:30`, { createdAt: moved(`05:04`, 1) })
+  expectExplained(startAfter([release(`done`, `05:02`), later]))
+  expectUnexplained(startAfter([later]))
+})
+
+Deno.test(`a release created exactly at the start counts`, () => {
+  const same = release(`publish`, `05:30`, { createdAt: at(`05:04`) })
+  expectUnexplained(startAfter([release(`done`, `05:02`), same]))
+})
+
+Deno.test(`an old start skipped for a release with no release row stays unexplained`, () => {
+  expectUnexplained(startAfter([]))
+})
+
+Deno.test(`another issue's ended release explains nothing`, () => {
+  expectUnexplained(startAfter([release(`done`, `05:02`, { issue: `${SEED}#71` })]))
+})
+
+/** A pass at 05:00 that wrote a row on another issue only. */
+const OTHER_ISSUE_PASS = decision(`05:00`, `${SEED}#71`)
+
+Deno.test(`a release skip from an older pass than the latest stays unexplained`, () => {
+  const older = decision(`04:50`, RELEASED, { reason: RELEASING })
+  const ended = [release(`done`, `05:02`)]
+  const blocked = decision(`05:00`, RELEASED, { reason: oldQueueHolds(`blocked`) })
+  expectUnexplained(startAfter(ended, [older, blocked]))
+  expect(startAfter(ended, [older, OTHER_ISSUE_PASS])).toMatchObject({
+    cause: Cause.NotInLatestPass,
+    explained: false,
+  })
+})
+
+Deno.test(`a release skip from an older pass is explained when a failed release reopened the issue`, () => {
+  const older = decision(`04:50`, RELEASED, { reason: RELEASING })
+  expectExplained(startAfter([release(`failed`, `05:02`)], [older, OTHER_ISSUE_PASS]))
+})
+
+/** The stop of the pass at 05:00, for all projects unless `over` says otherwise. */
+const passStop = (reason: string, over: Partial<DecisionRow> = {}) =>
+  decision(`05:00`, null, {
+    kind: DecisionKind.Stopped,
+    project: null,
+    reason,
+    rank: null,
+    ...over,
+  })
+
+Deno.test(`a closed issue the latest pass has no row on is explained when its release just ended`, () => {
+  expectExplained(startAfter([release(`failed`, `05:02`)], [OTHER_ISSUE_PASS]))
+})
+
+/** The line of a start after a pass at 05:00 that wrote no row on {@link RELEASED}. */
+const startUnseen = (...releases: ParityRelease[]) => startAfter(releases, [OTHER_ISSUE_PASS])
+
+const expectNotReopened = (line: ReturnType<typeof startAfter>) =>
+  expect(line).toMatchObject({ cause: Cause.NoDecisionRow, explained: false })
+
+Deno.test(`a done release without after-steps does not reopen the issue`, () => {
+  expectNotReopened(startUnseen(release(`done`, `05:02`)))
+})
+
+Deno.test(`a done release with after-steps reopens the issue inside the lag window only`, () => {
+  const done = (updated: string) => release(`done`, updated, { hasAfterSteps: true })
+  expectExplained(startUnseen(done(`05:02`)))
+  expectExplained(startUnseen(done(`04:55`)))
+  expectNotReopened(startUnseen(done(`04:54`)))
+})
+
+Deno.test(`a failed release exactly 5 minutes before the pass reopens the issue`, () => {
+  expectExplained(startUnseen(release(`failed`, `04:55`)))
+})
+
+Deno.test(`a resolved release seen failed at or before the pass does not reopen the issue`, () => {
+  const seen = (time: string) => release(`resolved`, `05:02`, { failedSeenAt: at(time) })
+  expectNotReopened(startUnseen(seen(`05:00`)))
+  expectNotReopened(startUnseen(seen(`04:58`)))
+})
+
+Deno.test(`a pass that would start another issue, with no stop row, still explains a reopening`, () => {
+  const starts = decision(`05:00`, `${SEED}#71`, {
+    kind: DecisionKind.WouldStart,
+    reason: `next in the queue: p1`,
+  })
+  expectExplained(startAfter([release(`failed`, `05:02`)], [starts]))
+})
+
+Deno.test(`a failed release a pass saw at or before the latest one does not reopen the issue`, () => {
+  const seen = (time: string) => release(`failed`, `04:58`, { failedSeenAt: at(time) })
+  expectNotReopened(startUnseen(seen(`04:59`)))
+  expectNotReopened(startUnseen(seen(`05:00`)))
+})
+
+Deno.test(`a done release with after-steps a pass saw at or before the latest one does not reopen the issue`, () => {
+  const seen = (time: string) =>
+    release(`done`, `04:58`, { hasAfterSteps: true, doneSeenAt: at(time) })
+  expectNotReopened(startUnseen(seen(`04:59`)))
+  expectNotReopened(startUnseen(seen(`05:00`)))
+})
+
+Deno.test(`a failed or done release first seen after the latest pass reopens the issue`, () => {
+  const after = moved(`05:00`, 1)
+  expectExplained(startUnseen(release(`failed`, `05:02`, { failedSeenAt: after })))
+  expectExplained(
+    startUnseen(release(`done`, `05:02`, { hasAfterSteps: true, doneSeenAt: after })),
+  )
+})
+
+Deno.test(`a resolved release first seen failed after the pass reopens the issue`, () => {
+  const seen = (time: string) => release(`resolved`, `05:02`, { failedSeenAt: at(time) })
+  expectExplained(startUnseen(release(`resolved`, `05:02`, { failedSeenAt: moved(`05:00`, 1) })))
+  expectExplained(startUnseen(seen(`05:10`)))
+  expectExplained(startUnseen(release(`resolved`, `05:30`, { failedSeenAt: at(`05:10`) })))
+})
+
+Deno.test(`a resolved release first seen failed over 15 minutes after the start does not reopen the issue`, () => {
+  const seen = (time: string) => release(`resolved`, `05:02`, { failedSeenAt: at(time) })
+  expectExplained(startUnseen(seen(`05:19`)))
+  expectNotReopened(startUnseen(seen(`05:20`)))
+})
+
+Deno.test(`a resolved release no pass saw failed reopens the issue inside the lag window only`, () => {
+  expectExplained(startUnseen(release(`resolved`, `05:02`)))
+  expectNotReopened(startUnseen(release(`resolved`, `04:54`)))
+})
+
+Deno.test(`a done release without after-steps beside a failed one that reopens is explained`, () => {
+  expectExplained(startUnseen(release(`done`, `05:01`), release(`failed`, `05:02`)))
+})
+
+Deno.test(`a reopening release beside an unfinished one stays unexplained`, () => {
+  expectNotReopened(startUnseen(release(`failed`, `05:02`), release(`publish`, `05:02`)))
+})
+
+for (const reason of [`no queued item`, `3 queued item(s) skipped, none started`]) {
+  Deno.test(`a pass that walked its queue and ended with "${reason}" explains a just-ended release`, () => {
+    expectExplained(startAfter([release(`failed`, `05:02`)], [passStop(reason)]))
+  })
+}
+
+Deno.test(`a pass with no row on the issue and a release that ended outside the lag window stays unexplained`, () => {
+  const ended = [release(`failed`, `04:54`)]
+  expect(startAfter(ended, [OTHER_ISSUE_PASS])).toMatchObject({
+    cause: Cause.NoDecisionRow,
+    explained: false,
+  })
+  const older = decision(`04:50`, RELEASED, { reason: RELEASING })
+  expect(startAfter(ended, [older, OTHER_ISSUE_PASS])).toMatchObject({
+    cause: Cause.NotInLatestPass,
+    explained: false,
+  })
+})
+
+Deno.test(`a pass with no row on the issue and no release keeps today's cause`, () => {
+  expect(startAfter([], [OTHER_ISSUE_PASS]).cause).toBe(Cause.NoDecisionRow)
+  const older = decision(`04:50`, RELEASED, { reason: RELEASING })
+  expect(startAfter([], [older, OTHER_ISSUE_PASS]).cause).toBe(Cause.NotInLatestPass)
+})
+
+Deno.test(`a latest pass that stopped before the queue keeps its cause even when a release just ended`, () => {
+  const ended = [release(`failed`, `05:02`)]
+  const older = decision(`04:50`, RELEASED, { reason: RELEASING })
+  expect(startAfter(ended, [older, passStop(`paused`)])).toMatchObject({
+    cause: Cause.NewEngineStopped,
+    explained: false,
+    detail: `paused`,
+  })
+  expect(startAfter(ended, [older, passStop(`paused`, { project: `seed` })]).cause)
+    .toBe(Cause.NewEngineStopped)
+  expect(startAfter(ended, [older, passStop(ceilingReached(4, 4))]).cause)
+    .toBe(Cause.CeilingTakenFirst)
+  expect(startAfter(ended, [older, passStop(`held: ${WHY}`)]).cause).toBe(Cause.NewEngineStopped)
+})
+
+Deno.test(`another project's stop in the latest pass does not hide a just-ended release`, () => {
+  const stop = passStop(`paused`, { project: `oko` })
+  expectExplained(startAfter([release(`failed`, `05:02`)], [stop]))
+})
+
+Deno.test(`a row of another reason in the latest pass keeps its cause when a release just ended`, () => {
+  const ended = [release(`failed`, `05:02`)]
+  expect(startAfter(ended, [decision(`05:00`, RELEASED)]).cause).toBe(Cause.SlotTakenFirst)
+  expectUnexplained(startAfter(ended, [decision(`05:00`, RELEASED, { reason: MERGING })]))
+})
+
+Deno.test(`a skip for another reason is not explained by an ended release`, () => {
+  const merging = decision(`05:00`, RELEASED, { reason: MERGING })
+  expectUnexplained(startAfter([release(`failed`, `05:02`)], [merging]))
+})
+
+Deno.test(`a held pass is still decided by the hold, whatever the releases show`, () => {
+  const rows = [
+    decision(`04:50`, RELEASED),
+    decision(`05:00`, RELEASED, { reason: `held: ${WHY}` }),
+    heldStopRow(`05:00`),
+  ]
+  expect(startAfter([release(`done`, `05:02`)], rows, newHeld()).cause).toBe(Cause.NewEngineHeld)
 })

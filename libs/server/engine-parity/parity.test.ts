@@ -1,13 +1,13 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import type { ViewReport } from "@server/engine-mirror/compare.ts"
-import { DecisionKind } from "@server/engine-queue/queue.ts"
+import { DecisionKind, RELEASING } from "@server/engine-queue/queue.ts"
 import { projectFull } from "@server/engine-queue/room.ts"
 import type { DecisionRow, OldRun, ReportInputs } from "@server/engine-queue/shadow-report.ts"
 import { buildParity, type ParityInputs, type ParityReport, SAMPLE_ROWS } from "./parity.ts"
 import { CELL_CHARS, parityMarkdown } from "./markdown.ts"
 import { main } from "./cli.ts"
-import type { LoadHolds } from "./classify.ts"
+import type { LoadHolds, ParityRelease } from "./classify.ts"
 import type { PushInputs } from "./pushes.ts"
 import type { RedMainInputs } from "./red-main.ts"
 import type { DigestInputs } from "./report.ts"
@@ -123,6 +123,7 @@ const inputs = (over: Partial<ParityInputs> = {}): ParityInputs => ({
   views: [view(`v_sessions`), SPEND],
   shadow: SHADOW,
   holds: NO_HOLDS,
+  releases: [],
   pushes: PUSHES,
   redMain: NO_RED_MAIN,
   report: REPORT,
@@ -338,6 +339,7 @@ const deps = (read: string[]) => ({
   views: (day: string) => (read.push(`views ${day}`), Promise.resolve([view(`v_sessions`), SPEND])),
   shadow: (day: string) => (read.push(`shadow ${day}`), Promise.resolve(SHADOW)),
   holds: (day: string) => (read.push(`holds ${day}`), Promise.resolve(NO_HOLDS)),
+  releases: () => (read.push(`releases`), Promise.resolve([])),
   pushes: (day: string) => (read.push(`pushes ${day}`), Promise.resolve(PUSHES)),
   redMain: (day: string) => (read.push(`red main ${day}`), Promise.resolve(NO_RED_MAIN)),
   report: (day: string) => (read.push(`report ${day}`), Promise.resolve(REPORT)),
@@ -354,6 +356,7 @@ Deno.test(`the command answers the report for --day with 0, as JSON or Markdown,
     `views ${DAY}`,
     `shadow ${DAY}`,
     `holds ${DAY}`,
+    `releases`,
     `pushes ${DAY}`,
     `red main ${DAY}`,
     `report ${DAY}`,
@@ -416,6 +419,44 @@ Deno.test(`the holds the command reads reach the queue section`, async () => {
   expect((await queue({ newTicks: new Set([`tick-08:00`]), old: [] })).clean).toBe(true)
 })
 
+Deno.test(`the releases the command reads reach the queue section`, async () => {
+  const shadow: ReportInputs = {
+    day: DAY,
+    decisions: [
+      decision(`08:00`, `spy4x/seed#7`, { reason: RELEASING }),
+      // A later pass, so the window reaches past the old start.
+      decision(`09:00`, ``, {
+        project: null,
+        issue: null,
+        kind: DecisionKind.Stopped,
+        reason: `paused`,
+        rank: null,
+      }),
+    ],
+    runs: [run(`08:03`, `spy4x/seed#7`)],
+    queue: [],
+  }
+  const queue = async (releases: ParityRelease[]) => {
+    const out = await main([`--day`, DAY], {
+      ...deps([]),
+      shadow: () => Promise.resolve(shadow),
+      releases: () => Promise.resolve(releases),
+    })
+    return (out.body as { output: ParityReport }).output.queue
+  }
+  expect((await queue([])).clean).toBe(false)
+  const done = {
+    issue: `spy4x/seed#7`,
+    stage: `done`,
+    createdAt: at(`07:00`),
+    updatedAt: at(`08:02`),
+    failedSeenAt: null,
+    doneSeenAt: null,
+    hasAfterSteps: false,
+  }
+  expect((await queue([done])).clean).toBe(true)
+})
+
 Deno.test(`a failed read answers 1 with its error`, async () => {
   const views = await main([`--day`, DAY], {
     ...deps([]),
@@ -437,6 +478,14 @@ Deno.test(`a failed read answers 1 with its error`, async () => {
   expect(holds).toEqual({
     code: 1,
     body: { success: false, error: `engine_load_holds rows are unreadable: bad` },
+  })
+  const releases = await main([`--day`, DAY], {
+    ...deps([]),
+    releases: () => Promise.reject(new Error(`engine_releases rows are unreadable: bad`)),
+  })
+  expect(releases).toEqual({
+    code: 1,
+    body: { success: false, error: `engine_releases rows are unreadable: bad` },
   })
   const redMain = await main([`--day`, DAY], {
     ...deps([]),

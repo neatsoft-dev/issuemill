@@ -1,6 +1,7 @@
 /**
  * Marks each queue difference of the shadow report explained or unexplained (docs/engine-parity.md,
- * "The queue"). Pure: the report and the day's decision rows come in, the lines go out.
+ * "The queue"). Pure: the report, the day's decision rows, the load holds and the mirrored releases
+ * come in, the lines go out.
  *
  * @module
  */
@@ -10,6 +11,7 @@ import {
   CHECKS_RUNNING,
   DecisionKind,
   oldQueueHolds,
+  RELEASING,
   WAITS_IN_QUEUE,
   WATCHING,
 } from "@server/engine-queue/queue.ts"
@@ -53,6 +55,14 @@ export enum Cause {
   NewEngineHeld = 13,
   /** Explained: the old engine held its tick for load around the moment the new engine chose. */
   OldEngineHeld = 14,
+  /**
+   * Explained: its release ended just before the old start, and the mirror had not copied the end
+   * when the new engine's latest pass ran. That pass skipped the issue for the release
+   * ({@link releaseEndedFirst}), or wrote no row on it because the new queue still held it closed
+   * and one of its releases reopened it unseen by that pass ({@link reopenedUnseen}): the old engine
+   * reopens an issue when its release fails, or finishes with after-steps.
+   */
+  ReleaseEndedFirst = 15,
 }
 
 /** One held tick of the old engine. */
@@ -69,11 +79,34 @@ export interface LoadHolds {
   old: readonly OldHold[]
 }
 
+/** One release the mirror holds, with the first pass that saw it `failed`. */
+export interface ParityRelease {
+  issue: string
+  stage: string
+  createdAt: Date
+  updatedAt: Date
+  /** When the tick first wrote `release of <repo> reached failed` for it, else `null`. */
+  failedSeenAt: Date | null
+  /** When the tick first wrote `release of <repo> reached done` for it, else `null`. */
+  doneSeenAt: Date | null
+  /** Whether the old engine hands the issue back to a lead run once the release is `done`. */
+  hasAfterSteps: boolean
+}
+
 /** How far apart a hold and a start can belong together: the usual spacing of passes, 5 minutes. */
 export const HOLD_MOMENT_MS = 5 * 60_000
 
+/** How long the mirror can lag behind the old engine. */
+export const MIRROR_LAG_MS = 5 * 60_000
+
+/** How long after a release fails a pass first sees it: the mirror's 5 minutes, passes up to 10. */
+export const RELEASE_SEEN_MS = 15 * 60_000
+
 /** A queue item's or a parked continuation's skip in a held pass (`tick.ts`, `parked.ts`). */
 const HOLD_SKIP = /^(continue \S+: )?held: /
+
+/** The stops of a pass that walked its whole queue and was not held (`passEnd` in `tick.ts`). */
+const QUEUE_WALKED = /^(no queued item|\d+ queued item\(s\) skipped, none started)$/
 
 const EXPLAINED = [
   Cause.SlotTakenFirst,
@@ -84,6 +117,7 @@ const EXPLAINED = [
   Cause.WokenFirst,
   Cause.NewEngineHeld,
   Cause.OldEngineHeld,
+  Cause.ReleaseEndedFirst,
 ]
 
 /** The skips that end when a condition is met: the new engine sees it at its next pass. */
@@ -138,17 +172,105 @@ function stillHeld(later: readonly DecisionRow[]): boolean {
 }
 
 /**
+ * The time `release` ended by `start`, else `null`. `done` and `failed` are a row's last write at
+ * that stage, so `updatedAt` is the end. `failed` later moves to `resolved`, which rewrites
+ * `updatedAt`, so a `resolved` row updated after the start counts by the first pass that saw it
+ * `failed`, when that pass came within {@link RELEASE_SEEN_MS} after the start.
+ */
+function releaseEnd(release: ParityRelease, start: number): number | null {
+  const updated = release.updatedAt.getTime()
+  if ([`done`, `failed`, `resolved`].includes(release.stage) && updated <= start) return updated
+  if (release.stage !== `resolved` || !release.failedSeenAt) return null
+  const seen = release.failedSeenAt.getTime()
+  return seen >= start && seen <= start + RELEASE_SEEN_MS ? seen : null
+}
+
+/** The releases of `issue` that existed by `start`. */
+const releasesBy = (issue: string, start: number, releases: readonly ParityRelease[]) =>
+  releases.filter((release) => release.issue === issue && release.createdAt.getTime() <= start)
+
+/**
+ * Whether the issue's releases explain an old `start` after a pass at `passAt` skipped it for one:
+ * it had a release by then, each had ended by then, and one ended no earlier than
+ * {@link MIRROR_LAG_MS} before the pass, so the mirror may not have copied that end yet.
+ */
+function releaseEndedFirst(
+  issue: string,
+  passAt: number,
+  start: number,
+  releases: readonly ParityRelease[],
+): boolean {
+  const ends = releasesBy(issue, start, releases).map((release) => releaseEnd(release, start))
+  const ended = ends.filter((end) => end !== null)
+  return ended.length === ends.length && ended.some((end) => end >= passAt - MIRROR_LAG_MS)
+}
+
+/** Whether `row` is a stop of a whole pass that reaches `project`. */
+const stopsProject = (row: DecisionRow, project: string) =>
+  row.kind === DecisionKind.Stopped && row.issue === null &&
+  (row.project === null || row.project === project)
+
+/**
+ * Whether `release` reopened its issue where the pass at `passAt` could not see it. A `failed`
+ * release, or a `done` one with after-steps, reopens at its `updatedAt`, which must lie between
+ * {@link MIRROR_LAG_MS} before the pass and the `start`, and no pass up to this one may have recorded
+ * that end; a `done` one without after-steps leaves the issue closed. A `resolved` release reopened when it failed, and moving on to `resolved` reopens
+ * nothing: the first pass that saw it `failed` must come after this pass, and within
+ * {@link RELEASE_SEEN_MS} after the start. Only when no pass ever saw it `failed` does its
+ * `updatedAt` stand in, inside the same window as the other two.
+ */
+function reopensUnseen(release: ParityRelease, passAt: number, start: number): boolean {
+  const updated = release.updatedAt.getTime()
+  const inLag = updated >= passAt - MIRROR_LAG_MS && updated <= start
+  const unseen = (seen: Date | null) => seen === null || seen.getTime() > passAt
+  if (release.stage === `failed`) return inLag && unseen(release.failedSeenAt)
+  if (release.stage === `done`) {
+    return release.hasAfterSteps && inLag && unseen(release.doneSeenAt)
+  }
+  if (release.stage !== `resolved`) return false
+  if (!release.failedSeenAt) return inLag
+  const seen = release.failedSeenAt.getTime()
+  return seen > passAt && seen <= start + RELEASE_SEEN_MS
+}
+
+/**
+ * Whether the old engine reopened the issue of `line` unseen by the new engine's latest pass
+ * (`passRows`): that pass wrote no row on the issue and walked its queue rather than stopping before
+ * it or for load, every release of the issue had ended by the start, and at least one of them
+ * {@link reopensUnseen reopened it}.
+ */
+function reopenedUnseen(
+  line: ReportLine,
+  project: string,
+  passRows: readonly DecisionRow[],
+  releases: readonly ParityRelease[],
+): boolean {
+  if (!passRows.length || passRows.some((row) => row.issue === line.issue)) return false
+  if (passRows.some((row) => stopsProject(row, project) && !QUEUE_WALKED.test(row.reason))) {
+    return false
+  }
+  const start = new Date(line.oldAt ?? ``).getTime()
+  const passAt = passRows[0].at.getTime()
+  const own = releasesBy(line.issue, start, releases)
+  return own.every((release) => releaseEnd(release, start) !== null) &&
+    own.some((release) => reopensUnseen(release, passAt, start))
+}
+
+/**
  * The cause of an issue only the old engine started, from the new engine's latest pass at or before
- * the start (`latestTick`). The decision its line names (`newDecision`: the issue's latest row at or
- * before the start, else that pass's stop) counts only when it is from that pass; else the pass's
- * own stop is read. Skipped for its project's slot with no other such skip of the project ranked
+ * the start (`latestTick`). An issue that pass has no row on, reopened by its release's end, is
+ * explained first ({@link reopenedUnseen}), whatever older row its line names. The decision its line
+ * names (`newDecision`: the issue's latest row at or before the start, else that pass's stop) counts
+ * only when it is from that pass; else the pass's own stop is read. Skipped for its project's slot
+ * with no other such skip of the project ranked
  * ahead in that pass, or stopped by the overall ceiling, is explained: the old engine took the free
  * slot before the new engine's next pass. With such skips ahead, it is explained only when the old
  * engine started each of them between the pass and this start (`oldStarts`: every old start per
  * issue, ISO): several slots freed at once. Skipped for exactly a reason of {@link WAKE_SKIPS} is
  * explained too: the old engine saw the condition before the new engine's next pass. So is a skip
  * for {@link WAITS_IN_QUEUE}, unless the issue's rows after the start leave it {@link stillHeld}
- * (`heldLater`): then nothing shows the new engine agrees that the condition was met.
+ * (`heldLater`): then nothing shows the new engine agrees that the condition was met. A skip for
+ * {@link RELEASING} is explained only when {@link releaseEndedFirst} holds.
  */
 function onlyOldCause(
   line: ReportLine,
@@ -157,15 +279,16 @@ function onlyOldCause(
   latestTick: string | undefined,
   heldLater: boolean,
   oldStarts: Map<string, string[]>,
+  releases: readonly ParityRelease[],
 ): { cause: Cause; detail: string | null } {
+  if (reopenedUnseen(line, project, byTick.get(latestTick ?? ``) ?? [], releases)) {
+    return { cause: Cause.ReleaseEndedFirst, detail: null }
+  }
   const decision = line.newDecision
   if (!decision) return { cause: Cause.NoDecisionRow, detail: null }
   if (latestTick !== undefined && decision.tickId !== latestTick) {
     // A later pass wrote no row on the issue: it stopped before the queue, or never reached it.
-    const stop = (byTick.get(latestTick) ?? []).find((row) =>
-      row.kind === DecisionKind.Stopped && row.issue === null &&
-      (row.project === null || row.project === project)
-    )
+    const stop = (byTick.get(latestTick) ?? []).find((row) => stopsProject(row, project))
     if (!stop) return { cause: Cause.NotInLatestPass, detail: null }
     return noSlotIn(stop.reason, stop.project) === NoSlot.Ceiling
       ? { cause: Cause.CeilingTakenFirst, detail: null }
@@ -188,6 +311,17 @@ function onlyOldCause(
     )
   if (waitedInQueue) {
     return { cause: heldLater ? Cause.OtherDecision : Cause.WokenFirst, detail: null }
+  }
+  const skippedForRelease = decision.kind === DecisionKind.Skipped &&
+    (byTick.get(decision.tickId) ?? []).some((row) =>
+      row.issue === line.issue && row.kind === DecisionKind.Skipped && row.reason === RELEASING
+    )
+  const start = new Date(line.oldAt ?? ``).getTime()
+  if (
+    skippedForRelease &&
+    releaseEndedFirst(line.issue, new Date(decision.at).getTime(), start, releases)
+  ) {
+    return { cause: Cause.ReleaseEndedFirst, detail: null }
   }
   if (decision.kind !== DecisionKind.Skipped || decision.noSlot !== NoSlot.Project) {
     return { cause: Cause.OtherDecision, detail: null }
@@ -281,12 +415,14 @@ function oldEngineHeld(line: ReportLine, tick: string | undefined, holds: LoadHo
 
 /**
  * Every `onlyOld` and `onlyNew` line of `report`, per project, with its cause. `decisions` are the
- * day's rows the report was built from, `holds` the load holds around that day.
+ * day's rows the report was built from, `holds` the load holds around that day, `releases` every
+ * release the mirror holds.
  */
 export function classifyQueue(
   report: Report,
   decisions: readonly DecisionRow[],
   holds: LoadHolds,
+  releases: readonly ParityRelease[],
 ): QueueLine[] {
   const byTick = new Map<string, DecisionRow[]>()
   for (const row of decisions) byTick.set(row.tickId, [...byTick.get(row.tickId) ?? [], row])
@@ -329,6 +465,7 @@ export function classifyQueue(
         tick,
         stillHeld(rowsAfter(line.oldAt ?? ``, line.issue)),
         oldStarts,
+        releases,
       )
       add(project, `old`, line, cause, detail)
     }
@@ -367,6 +504,8 @@ export const CAUSES: Record<Cause, string> = {
   [Cause.NewEngineHeld]:
     `the new engine's pass before the start was held for load; the old was not`,
   [Cause.OldEngineHeld]: `the old engine held its tick for load when the new engine chose it`,
+  [Cause.ReleaseEndedFirst]:
+    `its release ended just before the old start; the new engine's latest pass had not seen that yet`,
 }
 
 /** The cause of `line` in words, naming the issue ranked ahead or the stop's reason. */

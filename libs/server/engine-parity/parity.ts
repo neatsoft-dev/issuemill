@@ -8,7 +8,7 @@
  */
 import { differs, type ViewReport, type ViewRow } from "@server/engine-mirror/compare.ts"
 import { compareDay, type ReportInputs } from "@server/engine-queue/shadow-report.ts"
-import { classifyQueue, type LoadHolds, type QueueLine } from "./classify.ts"
+import { classifyQueue, type LoadHolds, type ParityRelease, type QueueLine } from "./classify.ts"
 import { type PushesSection, pushesSection, type PushInputs } from "./pushes.ts"
 import { type RedMainInputs, type RedMainSection, redMainSection } from "./red-main.ts"
 import { type DigestInputs, type ReportSection, reportSection } from "./report.ts"
@@ -105,6 +105,8 @@ export interface ParityInputs {
   shadow: ReportInputs
   /** The load holds around the day, which explain queue differences. */
   holds: LoadHolds
+  /** Every mirrored release, which explains starts right after one ended. */
+  releases: readonly ParityRelease[]
   pushes: PushInputs
   /** The holds, releases and merges around the day. */
   redMain: RedMainInputs
@@ -148,9 +150,13 @@ function costsSection(day: string, views: ViewReport[]): CostsSection {
   return { day, clean: lines.every((line) => line.same), note: null, lines }
 }
 
-function queueSection(shadow: ReportInputs, holds: LoadHolds): QueueSection {
+function queueSection(
+  shadow: ReportInputs,
+  holds: LoadHolds,
+  releases: readonly ParityRelease[],
+): QueueSection {
   const report = compareDay(shadow)
-  const lines = classifyQueue(report, shadow.decisions, holds)
+  const lines = classifyQueue(report, shadow.decisions, holds, releases)
   const unexplained = lines.filter((line) => !line.explained).length
   return {
     // A day the new engine decided nothing proves nothing.
@@ -169,7 +175,7 @@ function queueSection(shadow: ReportInputs, holds: LoadHolds): QueueSection {
 export function buildParity(inputs: ParityInputs): ParityReport {
   const data = dataSection(inputs.takenAt, inputs.views)
   const costs = costsSection(inputs.day, inputs.views)
-  const queue = queueSection(inputs.shadow, inputs.holds)
+  const queue = queueSection(inputs.shadow, inputs.holds, inputs.releases)
   const pushes = pushesSection(inputs.pushes)
   const redMain = redMainSection(inputs.redMain)
   const report = reportSection(inputs.report)

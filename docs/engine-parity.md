@@ -64,6 +64,7 @@ only one engine chose is marked **explained**, with its cause, or **unexplained*
 | old     | The new engine's latest pass skipped the issue because the old tick was watching its pipeline, also when the new queue holds it `waiting`, or because the old queue held it `waiting`: the old engine saw the condition wake it first. |
 | old     | The new engine's latest pass recorded the issue as waiting in the new queue (`it waits in the new queue`), and the oldest pass after the start with a row that reflects the blockers shows them clear, or the new engine wrote no row on the issue after the start: the old engine saw the condition first. Clear rows are written only after the tick found no open blocker, or for an item that finishes a merge, which no blocker holds, so the tick reads none: `would_start` outside the gate sweep, and the skips `checks still running on …` and `another run works on <this issue>`. |
 | old     | The new engine's pass before the start was held for load and wrote at least one row on the issue, every one a hold skip. The issue's latest row earlier that day, in a pass that was not held, shows the new engine would have started it: `would_start`, `would_continue` or a skip for a lead slot. The old engine did not start the issue through a hold of its own. |
+| old     | The issue's release ended just before the start and the mirror had not copied the end when the new engine's latest pass ran. That pass either skipped the issue for its unfinished release (`the tick finishes its release`), and one release ended no earlier than 5 minutes before that pass; or it wrote no row on the issue (the report never reads release-step rows) and walked its whole queue, ending with `no queued item` or `<n> queued item(s) skipped, none started`, or with no stop row because it would start another issue, and one release reopened the issue unseen by that pass, while the new queue still held it `done`. A release reopened the issue unseen when it is `failed`, or `done` with after-steps (a non-empty `after`), its `updated_at` lies from 5 minutes before the pass to the start, and no pass up to and including this one recorded it reaching that stage; or when it is `resolved` and the first pass that recorded it `failed` came after this pass and within 15 minutes after the start; or when it is `resolved`, no pass recorded it `failed`, and its `updated_at` lies in that same window. A `done` release without after-steps leaves the issue closed, and a `resolved` one recorded `failed` at or before the pass had already reopened it where that pass could see, so neither counts. Either way the issue had at least one release by the start and each had ended. A `done` or `failed` release ended at its `updated_at`. A `resolved` one ended at its `updated_at` too, or, when that is after the start, at the first pass that recorded it `failed`, if that pass came within 15 minutes after the start. That last case is an accepted limit: the mirror keeps no stage history, so such a release counts as ended even if it failed just after the start. |
 | new     | The old engine was already running the issue when the new engine chose it.               |
 | new     | The choice is a gate-sweep `would_start` row, and the old queue row has pending merges or is `done`: the old engine merges the PR in code, without a run. |
 | new     | The choice is no gate-sweep row, the new engine's pass was not held, and the old engine held a tick within 5 minutes of the choice without letting this issue through. |
@@ -98,7 +99,7 @@ start wrote none, for example because it stopped for a pause. Everything else is
 - the new engine has no decision row for the issue;
 - a later pass than the issue's row stopped for another reason than the ceiling, such as a pause
   or a load hold that wrote no row on the issue (the report names the reason), or did not stop yet
-  wrote no row on the issue;
+  wrote no row on the issue, unless a release reopened the issue unseen as the table above says;
 - its decision in that pass was something else: in a pass that was not held, `waiting` or a skip
   for another reason; in a held pass, a hold skip of an issue not proven startable as above, or the
   pass's stop when it wrote no row on the issue;
@@ -106,6 +107,17 @@ start wrote none, for example because it stopped for a pause. Everything else is
   a `waiting` row or `it waits in the new queue`; a hold beats a clear row of the same pass;
 - the new engine wrote rows on the issue after the start and none reflects the blockers, such as
   skips for a lead slot or a load hold: nothing proves the blocker cleared;
+- the new engine's latest pass skipped the issue for its unfinished release, or wrote no row on it
+  after walking its queue, and the issue has no release from before the start or one of them had
+  not ended by the start (`joined` and every other unfinished stage count as not ended);
+- the new engine's latest pass skipped the issue for its unfinished release, and the last of its
+  releases ended more than 5 minutes before that pass;
+- the new engine's latest pass wrote no row on the issue after walking its queue, and no release
+  reopened the issue unseen by that pass as the table above says: for example a `done` release
+  without after-steps, or a release that pass or an earlier one had already recorded as `failed`
+  or `done`;
+- the new engine's latest pass wrote another row on the issue, or stopped before its queue or for
+  load, even when a release had just ended;
 - the old engine was not running an issue only the new engine chose, and did not merge it in code
   as above; a gate-sweep item the old queue holds `queued` without merges, after its issue stayed
   open, counts here, even when the old engine held a tick around the choice.
@@ -256,7 +268,9 @@ The data section holds every view in memory, as `engine:compare` does
 ([engine-mirror-views.md](engine-mirror-views.md#size)). On the homelab's data of 2026-11-17 (120,363 rows in
 `v_slow_steps`), the whole report took 32 seconds and peaked at 467 MiB. The queue reads one day of
 decision rows, that day's held passes (`tick_load_holds`, kept for 30 days) and the old engine's
-holds from 5 minutes before the day to 5 minutes after it (`engine_load_holds`); the pushes read about 31 hours of pushes and ended runs (from the start of the
+holds from 5 minutes before the day to 5 minutes after it (`engine_load_holds`), and every release
+the mirror holds (`engine_releases`, without its recipe) with the first `reached failed` and `reached done` rows of each
+(`tick_decisions`), so that read grows with all releases ever made; the pushes read about 31 hours of pushes and ended runs (from the start of the
 engine day before) and one day of events, asks and alert rows; red main reads about 48 hours of hold
 and release rows and one `engine_pr_stats` row per held PR; the daily report reads that day's old reports
 (one of 100 KB on 2026-11-17) and the report's facts for each window. The data section stays small: at most 10
