@@ -297,14 +297,15 @@ export async function readWakes(
 /**
  * Puts each woken item in the shadow queue: one missing, dropped or waiting becomes queued, its
  * reason and `waitsOn` cleared. A watch wake takes rank 0, also on an item already queued, as the
- * old tick moves it to the front; a JSR or start-date wake keeps the old row's rank. Returns one
- * line per item queued again.
+ * old tick moves it to the front; a JSR or start-date wake keeps the old row's rank. A claimed item
+ * is left alone: a lead run has it. Returns one line per item queued again.
  */
 export function applyWakes(rows: Rows, wakes: Wakes): string[] {
   const lines: string[] = []
   for (const wake of wakes.woken.values()) {
     const rank = wake.kind === WakeKind.Watch ? 0 : wake.rank
     const item = rows.items.get(wake.issue)
+    if (item?.status === QueueStatus.Claimed) continue
     if (item?.status === QueueStatus.Queued) {
       if (wake.kind !== WakeKind.Watch || item.rank === 0) continue
       item.rank = 0

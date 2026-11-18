@@ -74,6 +74,7 @@ import { ceilingFull, noLeadRoom, type Slot } from "./room.ts"
 import { resumable, staleClaims } from "./stale.ts"
 import { NO_FOCUS, stopReason } from "./stops.ts"
 import {
+  expireClaims,
   insertDecisions,
   liveProjects,
   lockTick,
@@ -192,9 +193,10 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * Runs one pass, in the old engine's order. First the "Waiting on you" step
  * (`@server/engine-waiting`), outside the pass's transaction and before the stops, so the list
  * stays fresh while paused or at a limit; it never fails the pass. Then the gate sweep's GitHub
- * read (`gate-sweep.ts`), outside the transaction too, whose lines join the pass's; inside it, before
- * the stops as in the old tick, each gate-passed PR it found is a `would_start` row (or `skipped`
- * while a run holds its item) that takes no lead slot. Then the red mains (`red-main.ts`), also
+ * read (`gate-sweep.ts`), outside the transaction too, whose lines join the pass's; inside it, first
+ * the expired claims are queued again (`expireClaims`), then, before the stops as in the old tick,
+ * each gate-passed PR it found is a `would_start` row (or `skipped` while a run holds its item)
+ * that takes no lead slot. Then the red mains (`red-main.ts`), also
  * before the stops and skipped entirely while the old engine is paused: a `would_hold_merge` row per
  * held item, and a `would_file_fix` and a `would_alert` row per new streak. Then the releases
  * (`releases.ts`), under the same condition: a `would_release_step` row per stage not recorded yet
@@ -241,6 +243,8 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
   lines.push(...swept.lines)
   return await deps.sql.begin(`ISOLATION LEVEL REPEATABLE READ`, async (tx) => {
     if (!await lockTick(tx)) return null
+    // Before the rows are read and the stops, so a paused pass frees an expired claim too.
+    for (const issue of await expireClaims(tx, now)) lines.push(`lease expired: ${issue}`)
     const inputs = await readInputs(tx, now)
     // Before the stops, as in the old tick: a gate-passed PR is adopted at any limit.
     decisions.push(...await adoptGates(tx, swept.found, inputs.running, now))

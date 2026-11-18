@@ -50,6 +50,8 @@ const MIGRATIONS = [
   RED_MAINS_MIGRATION,
   RELEASES_MIGRATION,
   `2026_12_16_0029_tick_decision_start.sql`,
+  `2026_12_16_0006_engine_runs.sql`,
+  `2026_12_16_0031_queue_claims.sql`,
 ]
 const NOW = new Date(`2026-11-12T05:00:00.000Z`)
 const FINANCY = `spy4x/financy`

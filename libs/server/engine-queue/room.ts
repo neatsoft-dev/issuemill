@@ -83,12 +83,14 @@ export function noLeadRoom(
     return { why: `waits for ${mine} running lead${mine === 1 ? `` : `s`} to finish`, total: false }
   }
   const isStarted = (h: QueueItem) =>
-    started.some((s) => s.issue === h.issue) || inputs.running.some((r) => r.issue === h.issue)
-  // spy4x/ringmaster#45: an exclusive item holds its project while queued or running. One that
-  // never started holds back no other exclusive item, so two cannot wait on each other forever.
+    h.status === QueueStatus.Claimed || started.some((s) => s.issue === h.issue) ||
+    inputs.running.some((r) => r.issue === h.issue)
+  // spy4x/ringmaster#45: an exclusive item holds its project while queued, claimed or running. One
+  // that never started holds back no other exclusive item, so two cannot wait on each other forever.
   const holders = [...items].filter((h) =>
     h.exclusive && h.project === slot.project && h.issue !== slot.issue &&
-    (h.status === QueueStatus.Queued || h.status === QueueStatus.Waiting && isStarted(h)) &&
+    (h.status === QueueStatus.Queued || h.status === QueueStatus.Claimed ||
+      h.status === QueueStatus.Waiting && isStarted(h)) &&
     (isStarted(h) || !slot.exclusive)
   ).sort((a, b) => a.rank - b.rank || a.issue.localeCompare(b.issue))
   if (holders.length > 0) {

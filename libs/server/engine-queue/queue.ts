@@ -12,6 +12,11 @@ export enum QueueStatus {
   Waiting = 2,
   /** It is no candidate any more; a later plan may queue it again. */
   Dropped = 3,
+  /**
+   * The dispatcher's starter took it for the lead run in `run_id`. Only the starter's give-back and
+   * an expired lease (`expireClaims`, `store.ts`) queue it again.
+   */
+  Claimed = 4,
 }
 
 /** What one tick decided, for the whole pass or for one item. */

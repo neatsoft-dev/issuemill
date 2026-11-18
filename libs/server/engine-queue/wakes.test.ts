@@ -286,6 +286,19 @@ const wakesOf = (...woken: Wake[]): Wakes => ({
   lines: [],
 })
 
+for (const kind of [WakeKind.Jsr, WakeKind.Watch]) {
+  Deno.test(`a ${WakeKind[kind]} wake leaves a claimed item alone, with no line`, () => {
+    const rows = rowsOf(item(ISSUE, { status: QueueStatus.Claimed, rank: 4, reason: `kept` }))
+    expect(applyWakes(rows, wakesOf(wake({ kind })))).toEqual([])
+    expect(rows.items.get(ISSUE)).toMatchObject({
+      status: QueueStatus.Claimed,
+      rank: 4,
+      reason: `kept`,
+    })
+    expect([...rows.changed]).toEqual([])
+  })
+}
+
 Deno.test(`a woken issue missing from the queue is made from the old row`, () => {
   const rows = rowsOf()
   expect(applyWakes(rows, wakesOf(wake()))).toEqual([`queued ${ISSUE} again: ${REF} is published`])

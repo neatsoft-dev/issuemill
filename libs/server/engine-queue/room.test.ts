@@ -23,6 +23,22 @@ Deno.test(`the ceiling stops the pass, the project limit skips, an unblock item 
   expect(noLeadRoom(a, [a], { ...inputs, running: [run(null, false)] }, [])).toBe(null)
 })
 
+Deno.test(`an exclusive claimed item holds its project, also against another exclusive item`, () => {
+  const claimed = item(`spy4x/seed#1`, { exclusive: true, status: QueueStatus.Claimed })
+  const inputs = { ceiling: null, limits, running: [] }
+  const why = { why: `seed runs alone: spy4x/seed#1`, total: false }
+  const plain = item(`spy4x/seed#2`)
+  expect(noLeadRoom(plain, [claimed, plain], inputs, [])).toEqual(why)
+  const exclusive = item(`spy4x/seed#3`, { exclusive: true })
+  expect(noLeadRoom(exclusive, [claimed, exclusive], inputs, [])).toEqual(why)
+})
+
+Deno.test(`a claimed item that is not exclusive holds nothing`, () => {
+  const claimed = item(`spy4x/seed#1`, { status: QueueStatus.Claimed })
+  const plain = item(`spy4x/seed#2`)
+  expect(noLeadRoom(plain, [claimed, plain], { ceiling: null, limits, running: [] }, [])).toBe(null)
+})
+
 Deno.test(`a merge run passes its project's limit, but not the ceiling or an exclusive item`, () => {
   const merge = item(`spy4x/seed#1`)
   const full = { ceiling: null, limits, running: [run(null), run(null)] }

@@ -27,6 +27,11 @@ Deno.test(`a tooling item with no milestone work in its project is not held`, ()
   expect(milestoneFirst(fix, [fix, backlog, dropped], none)).toBe(null)
 })
 
+Deno.test(`a claimed milestone item holds a tooling item`, () => {
+  const claimed = milestone(`spy4x/ringmaster#268`, { status: QueueStatus.Claimed })
+  expect(milestoneFirst(fix, [fix, claimed], none)).toBe(`spy4x/ringmaster#268`)
+})
+
 Deno.test(`another project's milestone work does not hold a tooling item`, () => {
   const seed = milestone(`spy4x/seed#513`)
   expect(milestoneFirst(fix, [fix, seed], none)).toBe(null)

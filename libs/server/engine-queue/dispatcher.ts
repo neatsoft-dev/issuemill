@@ -172,14 +172,18 @@ export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promi
 }
 
 /**
- * One pass: a tick with `deps`, logged as the tick's JSON outcome on one line, then, with the tick
- * committed, the lead runs it decided to start.
+ * One pass: closes the runs whose unit died, so the tick can expire their claims (a failure is
+ * logged and the pass goes on), then a tick with `deps`, logged as the tick's JSON outcome on one
+ * line, then, with the tick committed, the lead runs it decided to start.
  */
 export async function startingPass(
   deps: TickDeps,
   starter: StarterDeps,
   log: (text: string) => void,
 ): Promise<void> {
+  await starter.closeDeadRuns().catch((error) =>
+    log(`dispatcher: dead runs not closed: ${error instanceof Error ? error.message : error}`)
+  )
   const { outcome, decisions } = await runTick(deps)
   log(`dispatcher: ${JSON.stringify(outcome.body)}`)
   await startDecided(decisions, starter)

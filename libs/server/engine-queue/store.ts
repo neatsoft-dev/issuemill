@@ -7,9 +7,10 @@
  */
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { RunStatus } from "@server/engine-runs/run.ts"
 import type { HeldPass } from "./load-hold.ts"
 import type { PlanHashes, PlanState } from "./plan.ts"
-import type { Decision, QueueItem, QueueStatus } from "./queue.ts"
+import { type Decision, type QueueItem, QueueStatus } from "./queue.ts"
 import type { RedMain, StreakStep } from "./red-main.ts"
 import type { ReleaseStep } from "./releases.ts"
 import type { BriefItem } from "./starter.ts"
@@ -39,12 +40,27 @@ export async function readBriefItem(sql: postgres.Sql, issue: string): Promise<B
   return row ?? null
 }
 
-/** Writes `item`, new or changed, as of `now`. */
+/**
+ * Writes `item`, new or changed, as of `now`. A claim's `run_id` and `lease_until` stay out: only
+ * {@link claimItem}, {@link giveBackItem} and {@link expireClaims} write them. A claimed row takes
+ * a plain update, because Postgres checks an upsert's proposed row before it finds the conflict,
+ * and a claimed row without those two columns fails `queue_items_claim_check`.
+ */
 export async function saveItem(
   tx: postgres.TransactionSql,
   item: QueueItem,
   now: Date,
 ): Promise<void> {
+  if (item.status === QueueStatus.Claimed) {
+    await tx`
+      UPDATE queue_items SET title = ${item.title}, source = ${item.source}, rank = ${item.rank},
+        reason = ${item.reason}, waits_on = ${
+      tx.array(item.waitsOn)
+    }, exclusive = ${item.exclusive},
+        updated_at = ${now}
+      WHERE issue = ${item.issue}`
+    return
+  }
   await tx`
     INSERT INTO queue_items (id, issue, project, title, source, rank, status, reason, waits_on,
       exclusive, planned_at, updated_at)
@@ -55,6 +71,49 @@ export async function saveItem(
       rank = excluded.rank, status = excluded.status, reason = excluded.reason,
       waits_on = excluded.waits_on, exclusive = excluded.exclusive,
       updated_at = excluded.updated_at`
+}
+
+/**
+ * Claims `issue`'s queued row for the run `runId` until `leaseUntil`. One conditional update, so of
+ * two starters only one wins. Answers whether this call claimed it.
+ */
+export async function claimItem(
+  sql: postgres.Sql,
+  issue: string,
+  runId: string,
+  leaseUntil: Date,
+  now: Date,
+): Promise<boolean> {
+  const { count } = await sql`
+    UPDATE queue_items SET status = ${QueueStatus.Claimed}, run_id = ${runId},
+      lease_until = ${leaseUntil}, updated_at = ${now}
+    WHERE issue = ${issue} AND status = ${QueueStatus.Queued}`
+  return count === 1
+}
+
+/** Queues again the row the run `runId` claimed, after that run failed to start. */
+export async function giveBackItem(sql: postgres.Sql, runId: string, now: Date): Promise<void> {
+  await sql`
+    UPDATE queue_items SET status = ${QueueStatus.Queued}, run_id = NULL, lease_until = NULL,
+      updated_at = ${now}
+    WHERE run_id = ${runId} AND status = ${QueueStatus.Claimed}`
+}
+
+/**
+ * Queues again each claimed row whose lease has passed at `now` and whose run is not running: the
+ * dispatcher died before the unit started, or the run ended and nothing took the item further. A
+ * claim with no row in `runs` counts as not running. Answers the issues, sorted.
+ */
+export async function expireClaims(tx: postgres.TransactionSql, now: Date): Promise<string[]> {
+  const rows = await tx<{ issue: string }[]>`
+    UPDATE queue_items q SET status = ${QueueStatus.Queued}, reason = 'lease expired', run_id = NULL,
+      lease_until = NULL, updated_at = ${now}
+    WHERE q.status = ${QueueStatus.Claimed} AND q.lease_until <= ${now}
+      AND NOT EXISTS (
+        SELECT 1 FROM runs r WHERE r.id = q.run_id AND r.status = ${RunStatus.Running}
+      )
+    RETURNING q.issue`
+  return rows.map((row) => row.issue).sort()
 }
 
 /** Adds one tick's decisions, in order, all at `now`. */

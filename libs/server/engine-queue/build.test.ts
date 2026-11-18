@@ -195,6 +195,50 @@ Deno.test(`what a focus item waits on in another repository is queued first, thr
   expect(fake.calls.some((argv) => argv.includes(`stranger/x`))).toBe(false)
 })
 
+Deno.test(`a plan keeps a claimed item claimed and only gives it the new title`, () => {
+  const claimed = item(`spy4x/seed#1`, { status: QueueStatus.Claimed, rank: 4, source: `p2` })
+  const rows = rowsOf(claimed)
+  replan(rows, plan(`spy4x/seed#1`), NO_MERGES)
+  expect(rows.items.get(`spy4x/seed#1`)).toMatchObject({
+    status: QueueStatus.Claimed,
+    title: `new`,
+    rank: 4,
+    source: `p2`,
+  })
+})
+
+Deno.test(`a plan that no longer holds a claimed item leaves it claimed`, () => {
+  const rows = rowsOf(item(`spy4x/seed#1`, { status: QueueStatus.Claimed }))
+  replan(rows, plan(), NO_MERGES)
+  expect(rows.items.get(`spy4x/seed#1`)?.status).toBe(QueueStatus.Claimed)
+  expect([...rows.changed]).toEqual([])
+})
+
+Deno.test(`a claimed blocker is not turned into a queued unblock item`, async () => {
+  const fake = fakeGh()
+  fake.views.set(`spy4x/seed#7`, fake.view(issue(7), `spy4x/seed`))
+  const claimed = item(`spy4x/seed#7`, { status: QueueStatus.Claimed, rank: 4, source: `p2` })
+  const rows = rowsOf(
+    item(`spy4x/financy#1`, { status: QueueStatus.Waiting, waitsOn: [`spy4x/seed#7`] }),
+    claimed,
+  )
+  expect(await queueBlockers(rows, ghCli(fake.exec), [`spy4x/financy`], NOW)).toEqual([])
+  expect(rows.items.get(`spy4x/seed#7`)).toMatchObject({
+    status: QueueStatus.Claimed,
+    rank: 4,
+    source: `p2`,
+  })
+  expect([...rows.changed]).toEqual([])
+})
+
+Deno.test(`a claimed unblock item no walk reaches is not released`, async () => {
+  const source = `unblock:spy4x/financy#1`
+  const rows = rowsOf(item(`spy4x/seed#7`, { status: QueueStatus.Claimed, rank: 0, source }))
+  expect(await queueBlockers(rows, ghCli(fakeGh().exec), [`spy4x/financy`], NOW)).toEqual([])
+  expect(rows.items.get(`spy4x/seed#7`)).toMatchObject({ rank: 0, source })
+  expect([...rows.changed]).toEqual([])
+})
+
 Deno.test(`a blocker in the root's own repository is left to its plan, an unreadable one to the next tick`, async () => {
   const fake = fakeGh()
   fake.views.set(`spy4x/financy#3`, fake.view(issue(3), `spy4x/financy`))

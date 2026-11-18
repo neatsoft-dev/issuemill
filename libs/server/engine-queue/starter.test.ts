@@ -6,6 +6,7 @@ import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
 import { type Decision, DecisionKind } from "./queue.ts"
 import {
   type BriefItem,
+  LEAD_LEASE_MS,
   leadBriefText,
   oldEngineState,
   refusal,
@@ -15,6 +16,7 @@ import {
 
 const ISSUE = `spy4x/seed#2`
 const OTHER = `spy4x/seed#3`
+const NOW = new Date(`2026-11-12T05:00:00.000Z`)
 
 const decision = (issue: string, kind = DecisionKind.Start): Decision => ({
   kind,
@@ -40,6 +42,8 @@ function fake(over: Partial<StarterDeps> = {}) {
   const inputs: StartInput[] = []
   const lines: string[] = []
   const reads = { state: 0, brief: 0 }
+  const claims: { issue: string; runId: string; leaseUntil: Date; now: Date }[] = []
+  const givenBack: string[] = []
   const deps: StarterDeps = {
     oldEngineState: () => {
       reads.state++
@@ -50,21 +54,32 @@ function fake(over: Partial<StarterDeps> = {}) {
       return Promise.resolve(`The brief.\n`)
     },
     readItem: (issue) => Promise.resolve(item(issue)),
+    claim: (issue, runId, leaseUntil, now) => {
+      claims.push({ issue, runId, leaseUntil, now })
+      return Promise.resolve(true)
+    },
+    giveBack: (runId) => {
+      givenBack.push(runId)
+      return Promise.resolve()
+    },
+    closeDeadRuns: () => Promise.resolve(),
     start: (input) => {
       inputs.push(input)
       return Promise.resolve(started)
     },
+    now: () => NOW,
     home: `/home/me`,
     log: (line) => lines.push(line),
     ...over,
   }
-  return { deps, inputs, lines, reads }
+  return { deps, inputs, lines, reads, claims, givenBack }
 }
 
 Deno.test(`a start decision starts one lead run with the lead's limits`, async () => {
-  const { deps, inputs } = fake()
+  const { deps, inputs, claims } = fake()
   await startDecided([decision(ISSUE)], deps)
   expect(inputs).toEqual([{
+    id: claims[0].runId,
     name: `lead ${ISSUE}`,
     mode: RunMode.Lead,
     model: `opus`,
@@ -180,6 +195,121 @@ Deno.test(`a refusal quotes a hostile state on one line`, () => {
   expect(refusal(`active\nstarter: forged`)).toBe(
     `runs-dashboard.service is "active starter: forged"`,
   )
+})
+
+Deno.test(`a won claim starts one run under the claimed id and gives nothing back`, async () => {
+  const { deps, inputs, claims, givenBack, lines } = fake()
+  await startDecided([decision(ISSUE)], deps)
+  expect(claims).toEqual([{
+    issue: ISSUE,
+    runId: inputs[0].id!,
+    leaseUntil: new Date(NOW.getTime() + 11_700_000),
+    now: NOW,
+  }])
+  expect(LEAD_LEASE_MS).toBe(11_700_000)
+  expect(inputs.length).toBe(1)
+  expect(givenBack).toEqual([])
+  expect(lines).toEqual([`starter: ${ISSUE} started: {"id":"run-1"}`])
+})
+
+Deno.test(`each start gets a claim id of its own`, async () => {
+  const { deps, inputs } = fake()
+  await startDecided([decision(ISSUE), decision(OTHER)], deps)
+  expect(new Set(inputs.map((input) => input.id)).size).toBe(2)
+})
+
+Deno.test(`a row that is gone is neither claimed nor started`, async () => {
+  const { deps, inputs, claims, lines } = fake({
+    readItem: (issue) => Promise.resolve(issue === ISSUE ? null : item(issue)),
+  })
+  await startDecided([decision(ISSUE), decision(OTHER)], deps)
+  expect(claims.map((claim) => claim.issue)).toEqual([OTHER])
+  expect(inputs.map((input) => input.name)).toEqual([`lead ${OTHER}`])
+  expect(lines[0]).toBe(`starter: ${ISSUE} skipped: its queue row is gone`)
+})
+
+Deno.test(`a lost claim starts nothing and the next decision goes on`, async () => {
+  const { deps, inputs, givenBack, lines } = fake({
+    claim: (issue) => Promise.resolve(issue !== ISSUE),
+  })
+  await startDecided([decision(ISSUE), decision(OTHER)], deps)
+  expect(inputs.map((input) => input.name)).toEqual([`lead ${OTHER}`])
+  expect(givenBack).toEqual([])
+  expect(lines[0]).toBe(`starter: ${ISSUE} skipped: it is no longer queued`)
+})
+
+Deno.test(`a claim that throws starts nothing and the next decision goes on`, async () => {
+  const { deps, inputs, givenBack, lines } = fake({
+    claim: (issue) =>
+      issue === ISSUE ? Promise.reject(new Error(`database away`)) : Promise.resolve(true),
+  })
+  await startDecided([decision(ISSUE), decision(OTHER)], deps)
+  expect(inputs.map((input) => input.name)).toEqual([`lead ${OTHER}`])
+  expect(givenBack).toEqual([])
+  expect(lines[0]).toBe(`starter: ${ISSUE} failed: database away`)
+})
+
+Deno.test(`a start that answers a failure gives the item back and the next decision goes on`, async () => {
+  const { deps, claims, givenBack, lines } = fake({
+    start: (input) =>
+      Promise.resolve(
+        input.name === `lead ${ISSUE}`
+          ? { code: 1, body: { success: false, error: `no unit` } }
+          : started,
+      ),
+  })
+  await startDecided([decision(ISSUE), decision(OTHER)], deps)
+  expect(givenBack).toEqual([claims[0].runId])
+  expect(lines).toEqual([
+    `starter: ${ISSUE} failed: no unit`,
+    `starter: ${OTHER} started: {"id":"run-1"}`,
+  ])
+})
+
+Deno.test(`a start that throws keeps the claim, because its unit may be running`, async () => {
+  const { deps, claims, givenBack, lines } = fake({
+    start: (input) =>
+      input.name === `lead ${ISSUE}`
+        ? Promise.reject(new Error(`connection lost`))
+        : Promise.resolve(started),
+  })
+  await startDecided([decision(ISSUE), decision(OTHER)], deps)
+  expect(claims.length).toBe(2)
+  expect(givenBack).toEqual([])
+  expect(lines).toEqual([
+    `starter: ${ISSUE} failed: connection lost`,
+    `starter: ${OTHER} started: {"id":"run-1"}`,
+  ])
+})
+
+Deno.test(`a give-back that throws is logged and the next decision goes on`, async () => {
+  const { deps, lines } = fake({
+    start: (input) =>
+      Promise.resolve(
+        input.name === `lead ${ISSUE}`
+          ? { code: 1, body: { success: false, error: `no unit` } }
+          : started,
+      ),
+    giveBack: () => Promise.reject(new Error(`database away`)),
+  })
+  await startDecided([decision(ISSUE), decision(OTHER)], deps)
+  expect(lines).toEqual([
+    `starter: ${ISSUE} failed: no unit`,
+    `starter: ${ISSUE} failed: database away`,
+    `starter: ${OTHER} started: {"id":"run-1"}`,
+  ])
+})
+
+Deno.test(`a running old engine claims nothing`, async () => {
+  const { deps, claims } = fake({ oldEngineState: () => Promise.resolve(`active\n`) })
+  await startDecided([decision(ISSUE)], deps)
+  expect(claims).toEqual([])
+})
+
+Deno.test(`a missing lead brief claims nothing`, async () => {
+  const { deps, claims } = fake({ leadBrief: () => Promise.reject(new Error(`no file`)) })
+  await startDecided([decision(ISSUE)], deps)
+  expect(claims).toEqual([])
 })
 
 Deno.test(`one failed start is logged and the remaining decisions still start`, async () => {

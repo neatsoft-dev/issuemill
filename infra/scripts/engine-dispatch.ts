@@ -21,9 +21,9 @@ import {
   oldEngineState,
   type StarterDeps,
 } from "../../libs/server/engine-queue/starter.ts"
-import { readBriefItem } from "../../libs/server/engine-queue/store.ts"
+import { claimItem, giveBackItem, readBriefItem } from "../../libs/server/engine-queue/store.ts"
 import { BRIEF_MAX_BYTES } from "../../libs/server/engine-runs/flags.ts"
-import { start } from "../../libs/server/engine-runs/lifecycle.ts"
+import { activeRuns, start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
 import { hostEngineDeps, hostFiles } from "./engine-run.ts"
 import { hostConditionReads, hostSignals } from "./engine-tick.ts"
@@ -42,7 +42,13 @@ function hostStarter(sql: Parameters<typeof hostEngineDeps>[0], home: string): S
         await hostFiles.readText(fromFileUrl(LEAD_BRIEF_FILE), BRIEF_MAX_BYTES),
       ),
     readItem: (issue) => readBriefItem(sql, issue),
+    claim: (issue, runId, leaseUntil, now) => claimItem(sql, issue, runId, leaseUntil, now),
+    giveBack: (runId) => giveBackItem(sql, runId, new Date()),
+    closeDeadRuns: async () => {
+      await activeRuns(engine)
+    },
     start: (input) => start(engine, input),
+    now: () => new Date(),
     home,
     log: console.error,
   }

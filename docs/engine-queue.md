@@ -153,8 +153,8 @@ The rest runs in one transaction; another tick running at the same time makes th
    the old engine's (`p1-critical`, `p1-tooling`, `p2-high` tooling fixes, the due-first
    milestone, else the backlog, in the planning run's order); a `p1-tooling` issue of the planned
    milestone keeps its place but takes the source `milestone:<title>`. The plan moves past a
-   milestone whose open issues are all settled: waiting in this queue, claimed in the old one or
-   worked on by a running run, or `blocked` or `done` in the old queue. New issues are queued,
+   milestone whose open issues are all settled: waiting or claimed in this queue, claimed in the
+   old one or worked on by a running run, or `blocked` or `done` in the old queue. New issues are queued,
    items the plan no longer holds are dropped, waiting items stay waiting. Then each planned item
    GitHub shows "blocked by" an open issue waits on it, whatever its project's room: one `gh`
    call per queued item, 8 at once, and an item whose list `gh` cannot read stays queued. Then
@@ -206,8 +206,8 @@ The rest runs in one transaction; another tick running at the same time makes th
      (reason `parked with nothing done, held until <ISO time>`). The times are UTC, where the old
      journal shows the homelab's local time;
    - `skipped`, checked next, before the lead slot: a `p1-tooling` or `tooling` item while its
-     project has milestone work queued, claimed now (the old queue's `claimed` status, or a
-     running run) or waiting on other issues, unless that work needs it first or the item has a
+     project has milestone work queued, claimed now (in this queue, the old queue's `claimed`
+     status, or a running run) or waiting on other issues, unless that work needs it first or the item has a
      handoff or a merge to finish (reason `tooling waits while <issue> is open`);
    - `skipped`: no lead slot (its project's limit, which never holds back an item with
      `merge_after` or a watch that passed, or an exclusive item holds the project), `gh` could not
@@ -304,6 +304,33 @@ JSON on one line prefixed `dispatcher:`. After the tick has committed, the start
 - **A failure stays in its pass.** A failed start or a row that is gone is one log line, and the
   next `start` row still goes on.
 
+Before its tick, a pass closes the `runs` rows left running by a unit that died before `finish`. A
+failure there is one log line and the pass goes on.
+
+### Claims
+
+One issue gets one lead run, also across a crash. The starter makes the run's id, then claims the
+item with one conditional update: `status` 4, `run_id` and `lease_until`, 3 hours 15 minutes ahead
+(the run's deadline plus 15 minutes). Only a queued row can be claimed, so of two starters one wins,
+and the loser starts nothing. The queue walk never decides a claimed item, and no later plan, wake
+or blocker queues it again. The gate sweep can still record a `would_start` row for a claimed issue
+whose pull request passed its gate; that row starts nothing and changes no queue item.
+
+| What happens after the claim      | The item                                                     |
+| --------------------------------- | ------------------------------------------------------------ |
+| The run starts                    | Stays claimed                                                |
+| The start answers a failure       | Queued again at once, so the next pass can start it          |
+| The start throws                  | Stays claimed, because the unit may be running               |
+| The dispatcher dies before a unit | Stays claimed until the lease passes, then queued again      |
+| The lease passes, the run runs    | Stays claimed                                                |
+| The lease passes, the run is over | Queued again with the reason `lease expired`                 |
+
+Every tick expires claims first, right after its lock and also while paused, and logs one
+`lease expired: <issue>` line per item. A claim whose run has no row in `runs` counts as not
+running. Applying a finished run's answer to its item is
+[spy4x/ringmaster-next#209](https://github.com/spy4x/ringmaster-next/issues/209); until then an
+ended run's item is queued again when its lease passes.
+
 `deno task engine:tick` records the same decisions and never starts a run.
 
 The dispatcher may run `gh`, `/usr/bin/cat`, `systemctl` and `systemd-run` and nothing else. Beyond
@@ -317,7 +344,7 @@ SIGINT stops it after the current pass.
 
 | Table             | What it holds                                                                          |
 | ----------------- | -------------------------------------------------------------------------------------- |
-| `queue_items`     | One row per issue: rank, status (1 queued, 2 waiting, 3 dropped), reason, blockers     |
+| `queue_items`     | One row per issue: rank, status (1 queued, 2 waiting, 3 dropped, 4 claimed), reason, blockers, and a claim's `run_id` and `lease_until` |
 | `tick_decisions`  | One row per decision (kind 1–14), all rows of a tick sharing `tick_id`                 |
 | `queue_projects`  | Per project, `shadow`; a project without a row is in shadow mode                       |
 | `queue_plan`      | One row: the last plan's hashes and time, which decide when to plan again              |

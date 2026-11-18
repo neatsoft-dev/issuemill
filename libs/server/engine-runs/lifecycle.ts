@@ -98,6 +98,8 @@ export interface StartInput {
   maxTurns: number
   allow: string[]
   brief: string
+  /** The run's id, when the caller recorded it before the start; a new one otherwise. */
+  id?: string
 }
 
 /** A run as the CLI prints it. */
@@ -125,7 +127,7 @@ function keptEnv(env: EnvReader): Record<string, string> {
  */
 export async function start(deps: EngineDeps, input: StartInput): Promise<Outcome> {
   const run: Run = {
-    id: uuidV7(),
+    id: input.id ?? uuidV7(),
     name: input.name,
     mode: input.mode,
     model: input.model,

@@ -2262,7 +2262,7 @@ CREATE TABLE queue_items (
     source TEXT NOT NULL,
     -- Lowest first; 0 for an unblock item.
     rank INT4 NOT NULL,
-    -- 1 queued, 2 waiting, 3 dropped.
+    -- 1 queued, 2 waiting, 3 dropped, 4 claimed.
     status INT2 NOT NULL DEFAULT 1,
     reason TEXT,
     -- The issues a waiting item waits on, `owner/repo#n` each; empty in every other status.
@@ -2271,8 +2271,12 @@ CREATE TABLE queue_items (
     exclusive BOOLEAN NOT NULL DEFAULT FALSE,
     planned_at TIMESTAMPTZ(3) NOT NULL,
     updated_at TIMESTAMPTZ(3) NOT NULL,
+    -- The lead run that holds a claimed item, and when the claim may end; set only while claimed.
+    run_id UUID,
+    lease_until TIMESTAMPTZ(3),
     CONSTRAINT queue_items_issue_check CHECK (issue ~ '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$'),
-    CONSTRAINT queue_items_status_check CHECK (status BETWEEN 1 AND 3),
+    CONSTRAINT queue_items_status_check CHECK (status BETWEEN 1 AND 4),
+    CONSTRAINT queue_items_claim_check CHECK (status <> 4 OR (run_id IS NOT NULL AND lease_until IS NOT NULL)),
     CONSTRAINT queue_items_rank_check CHECK (rank >= 0)
 );
 

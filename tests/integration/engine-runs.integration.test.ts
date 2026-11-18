@@ -578,6 +578,15 @@ Deno.test(`a read run and a write run are never nudged`, async () => {
   })
 })
 
+Deno.test(`a start given an id records and launches the run under that id`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = uuidV7()
+    expect(await started(w, { ...INPUT, id })).toBe(id)
+    expect((await getRun(sql, id))?.id).toBe(id)
+  })
+})
+
 Deno.test(`the dispatcher's lead run is stored as a lead and nudged once at 90 minutes`, async () => {
   await withSchema(async (sql) => {
     expect(HANDOFF_AT_SEC).toBe(5400)

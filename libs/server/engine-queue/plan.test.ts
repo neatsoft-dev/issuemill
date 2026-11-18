@@ -125,6 +125,15 @@ Deno.test(`a milestone item waiting, claimed, run, blocked or done is settled; a
   expect(open.map((c) => c.source)).toEqual([`milestone:Now`])
 })
 
+Deno.test(`a claimed queue row is settled, a queued or dropped one is not`, () => {
+  const rows = [
+    item(`spy4x/seed#1`, { status: QueueStatus.Claimed }),
+    item(`spy4x/seed#2`),
+    item(`spy4x/seed#3`, { status: QueueStatus.Dropped }),
+  ]
+  expect([...settledIssues(rows, inputs())]).toEqual([`spy4x/seed#1`])
+})
+
 Deno.test(`p2-high issues of every tooling repository given are planned as tooling`, () => {
   const financy = { repo: `spy4x/financy`, issues: [issue(1)], milestones: [] }
   const tooling = [

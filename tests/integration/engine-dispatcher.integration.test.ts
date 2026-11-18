@@ -6,10 +6,18 @@ import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { readSignals, startingPass } from "@server/engine-queue/dispatcher.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
-import { DecisionKind } from "@server/engine-queue/queue.ts"
-import type { StarterDeps } from "@server/engine-queue/starter.ts"
-import { readBriefItem } from "@server/engine-queue/store.ts"
+import { DecisionKind, type QueueItem, QueueStatus } from "@server/engine-queue/queue.ts"
+import { LEAD_LEASE_MS, startDecided, type StarterDeps } from "@server/engine-queue/starter.ts"
+import {
+  claimItem,
+  expireClaims,
+  giveBackItem,
+  readBriefItem,
+  readItems,
+  saveItem,
+} from "@server/engine-queue/store.ts"
 import type { StartInput } from "@server/engine-runs/lifecycle.ts"
+import { RunStatus } from "@server/engine-runs/run.ts"
 import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
@@ -34,8 +42,13 @@ const MIGRATIONS = [
   `2026_12_16_0026_tick_red_mains.sql`,
   `2026_12_16_0028_tick_releases.sql`,
   `2026_12_16_0029_tick_decision_start.sql`,
+  `2026_12_16_0006_engine_runs.sql`,
+  `2026_12_16_0030_runs_lead_mode.sql`,
+  `2026_12_16_0031_queue_claims.sql`,
 ]
 const NOW = new Date(`2026-11-12T05:00:00.000Z`)
+const AFTER_LEASE = new Date(NOW.getTime() + LEAD_LEASE_MS)
+const ISSUE = `spy4x/financy#1`
 
 async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
   const settings = buildPostgresOptions(requireDbConnection())
@@ -126,10 +139,14 @@ function starter(sql: postgres.Sql, onStart: (input: StartInput) => Promise<void
     },
     leadBrief: () => Promise.resolve(`The brief.`),
     readItem: (ref) => readBriefItem(sql, ref),
+    claim: (ref, runId, leaseUntil, now) => claimItem(sql, ref, runId, leaseUntil, now),
+    giveBack: (runId) => giveBackItem(sql, runId, NOW),
+    closeDeadRuns: () => Promise.resolve(),
     start: async (input) => {
       await onStart(input)
       return { code: 0, body: { success: true, output: { id: `run-1` } } }
     },
+    now: () => NOW,
     home: `/home/me`,
     log: () => {},
   }
@@ -225,5 +242,354 @@ Deno.test(`a failed pass logs the tick's error, starts nothing and throws nothin
     expect(log[0]).toMatch(/^dispatcher: \{"success":false,"error":/)
     expect(started).toEqual([])
     expect(calls.state).toBe(0)
+  })
+})
+
+/** Sets financy off shadow mode, with room for one lead. */
+async function liveFinancy(sql: postgres.Sql) {
+  await project(sql, `spy4x/financy`, 1)
+  await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+    VALUES ('financy', FALSE, ${NOW})`
+}
+
+/** A tick on `sql` at `at`, reading the one open issue of {@link financyGh}. */
+const tickDeps = (sql: postgres.Sql, at: Date) => ({
+  sql,
+  github: ghCli(financyGh().exec),
+  now: () => at,
+  signals: signals(),
+  conditions: conditions(),
+})
+
+/** One pass at `at`, whose tick must succeed; answers the lines it logged. */
+async function passAt(sql: postgres.Sql, at: Date, deps: StarterDeps): Promise<string[]> {
+  const log: string[] = []
+  await startingPass(tickDeps(sql, at), { ...deps, now: () => at }, (text) => log.push(text))
+  expect(log.at(-1)).toMatch(/^dispatcher: \{"success":true,/)
+  return log
+}
+
+/** The claim columns of `ref`'s queue row. */
+async function claimOf(sql: postgres.Sql, ref = ISSUE) {
+  const [row] = await sql<
+    { status: number; reason: string | null; run_id: string | null; lease_until: Date | null }[]
+  >`SELECT status, reason, run_id, lease_until FROM queue_items WHERE issue = ${ref}`
+  return row
+}
+
+/** Adds a queue row for `ISSUE` in `status`, with a claim's columns when `runId` is given. */
+async function queueRow(
+  sql: postgres.Sql,
+  status: QueueStatus,
+  runId: string | null = null,
+  leaseUntil: Date | null = null,
+) {
+  await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, run_id,
+      lease_until, planned_at, updated_at)
+    VALUES (${uuidV7()}, ${ISSUE}, 'financy', 'Fix it', 'p1', 1, ${status}, ${runId}, ${leaseUntil},
+      ${NOW}, ${NOW})`
+}
+
+/** Adds a row to the new engine's `runs` in `status`. */
+async function runRow(sql: postgres.Sql, id: string, status: RunStatus) {
+  const ended = status === RunStatus.Running ? null : NOW
+  await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+      max_turns, started_at, ended_at, status)
+    VALUES (${id}, 'lead', 3, 'opus', 'medium', '/home/me/sync/code', 600, 1000000, 10, ${NOW},
+      ${ended}, ${status})`
+}
+
+const expire = (sql: postgres.Sql, at = NOW) => sql.begin((tx) => expireClaims(tx, at))
+
+const PAST = new Date(NOW.getTime() - 1)
+const FUTURE = new Date(NOW.getTime() + 1)
+
+Deno.test(`a claim whose lease is in the future stays claimed`, async () => {
+  await withSchema(async (sql) => {
+    await queueRow(sql, QueueStatus.Claimed, uuidV7(), FUTURE)
+    expect(await expire(sql)).toEqual([])
+    expect((await claimOf(sql)).status).toBe(QueueStatus.Claimed)
+  })
+})
+
+Deno.test(`a claim past its lease stays claimed while its run is running`, async () => {
+  await withSchema(async (sql) => {
+    const id = uuidV7()
+    await runRow(sql, id, RunStatus.Running)
+    await queueRow(sql, QueueStatus.Claimed, id, PAST)
+    expect(await expire(sql)).toEqual([])
+    expect(await claimOf(sql)).toMatchObject({ status: QueueStatus.Claimed, run_id: id })
+  })
+})
+
+const EXPIRED = {
+  status: QueueStatus.Queued,
+  reason: `lease expired`,
+  run_id: null,
+  lease_until: null,
+}
+
+Deno.test(`a claim past its lease whose run ended is queued again`, async () => {
+  await withSchema(async (sql) => {
+    const id = uuidV7()
+    await runRow(sql, id, RunStatus.Failed)
+    await queueRow(sql, QueueStatus.Claimed, id, PAST)
+    expect(await expire(sql)).toEqual([ISSUE])
+    expect(await claimOf(sql)).toEqual(EXPIRED)
+  })
+})
+
+Deno.test(`a claim past its lease with no run row is queued again`, async () => {
+  await withSchema(async (sql) => {
+    await queueRow(sql, QueueStatus.Claimed, uuidV7(), PAST)
+    expect(await expire(sql)).toEqual([ISSUE])
+    expect(await claimOf(sql)).toEqual(EXPIRED)
+  })
+})
+
+Deno.test(`a claim whose lease ends exactly now is queued again`, async () => {
+  await withSchema(async (sql) => {
+    await queueRow(sql, QueueStatus.Claimed, uuidV7(), NOW)
+    expect(await expire(sql)).toEqual([ISSUE])
+    expect(await claimOf(sql)).toEqual(EXPIRED)
+  })
+})
+
+for (const status of [QueueStatus.Queued, QueueStatus.Waiting, QueueStatus.Dropped]) {
+  Deno.test(`expiry leaves a ${QueueStatus[status]} row untouched`, async () => {
+    await withSchema(async (sql) => {
+      const id = uuidV7()
+      await queueRow(sql, status, id, PAST)
+      expect(await expire(sql)).toEqual([])
+      expect(await claimOf(sql)).toMatchObject({ status, reason: null, run_id: id })
+    })
+  })
+}
+
+Deno.test(`the database refuses a claimed row without its run or its lease`, async () => {
+  await withSchema(async (sql) => {
+    await expect(queueRow(sql, QueueStatus.Claimed, null, NOW)).rejects.toThrow(
+      `queue_items_claim_check`,
+    )
+    await expect(queueRow(sql, QueueStatus.Claimed, uuidV7(), null)).rejects.toThrow(
+      `queue_items_claim_check`,
+    )
+  })
+})
+
+Deno.test(`a hostile issue reference claims nothing and changes no row`, async () => {
+  await withSchema(async (sql) => {
+    await queueRow(sql, QueueStatus.Queued)
+    for (const ref of [`x' OR '1'='1`, `'; DROP TABLE queue_items; --`, `x`.repeat(1_000_000)]) {
+      expect(await claimItem(sql, ref, uuidV7(), AFTER_LEASE, NOW)).toBe(false)
+    }
+    expect(await claimOf(sql)).toMatchObject({ status: QueueStatus.Queued, run_id: null })
+  })
+})
+
+Deno.test(`two passes in a row start a live project's item once`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    const started: StartInput[] = []
+    const { deps } = starter(sql, (input) => {
+      started.push(input)
+      return Promise.resolve()
+    })
+    await passAt(sql, NOW, deps)
+    await passAt(sql, NOW, deps)
+    expect(started.length).toBe(1)
+    expect(await claimOf(sql)).toMatchObject({
+      status: QueueStatus.Claimed,
+      run_id: started[0].id,
+      lease_until: AFTER_LEASE,
+    })
+    const starts = await sql`SELECT 1 FROM tick_decisions WHERE kind = ${DecisionKind.Start}`
+    expect(starts.length).toBe(1)
+  })
+})
+
+Deno.test(`of two starters racing for one decision, exactly one claims and starts`, async () => {
+  await withSchema(async (sql) => {
+    await queueRow(sql, QueueStatus.Queued)
+    const started: StartInput[] = []
+    const { deps } = starter(sql, (input) => {
+      started.push(input)
+      return Promise.resolve()
+    })
+    const decision = {
+      kind: DecisionKind.Start,
+      reason: `next`,
+      project: `financy`,
+      issue: ISSUE,
+      rank: 1,
+      waitsOn: [],
+    }
+    await Promise.all([startDecided([decision], deps), startDecided([decision], deps)])
+    expect(started.length).toBe(1)
+    expect((await claimOf(sql)).run_id).toBe(started[0].id)
+  })
+})
+
+Deno.test(`a dispatcher killed before the unit holds the item until the lease passes, then it starts once`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    const killed = starter(sql, () => Promise.reject(new Error(`killed`)))
+    await passAt(sql, NOW, killed.deps)
+    expect((await claimOf(sql)).status).toBe(QueueStatus.Claimed)
+    expect(await sql`SELECT 1 FROM runs`).toEqual([])
+
+    const started: StartInput[] = []
+    const { deps } = starter(sql, (input) => {
+      started.push(input)
+      return Promise.resolve()
+    })
+    await passAt(sql, new Date(AFTER_LEASE.getTime() - 1), deps)
+    expect(started).toEqual([])
+
+    const log = await passAt(sql, AFTER_LEASE, deps)
+    await passAt(sql, AFTER_LEASE, deps)
+    expect(started.length).toBe(1)
+    expect(log.join(`\n`)).toContain(`lease expired: ${ISSUE}`)
+    expect((await claimOf(sql)).run_id).toBe(started[0].id)
+  })
+})
+
+Deno.test(`a run still running past the lease keeps its item claimed and nothing starts`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    const killed = starter(sql, async (input) => {
+      await runRow(sql, input.id!, RunStatus.Running)
+      throw new Error(`killed`)
+    })
+    await passAt(sql, NOW, killed.deps)
+    const held = await claimOf(sql)
+
+    const started: StartInput[] = []
+    const { deps } = starter(sql, (input) => {
+      started.push(input)
+      return Promise.resolve()
+    })
+    await passAt(sql, AFTER_LEASE, deps)
+    expect(started).toEqual([])
+    expect(await claimOf(sql)).toEqual(held)
+  })
+})
+
+Deno.test(`a failed start gives the item back and the next pass starts it again`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    const { deps } = starter(sql, () => Promise.resolve())
+    const failing: StarterDeps = {
+      ...deps,
+      start: () => Promise.resolve({ code: 1, body: { success: false, error: `no unit` } }),
+    }
+    await passAt(sql, NOW, failing)
+    expect(await claimOf(sql)).toMatchObject({
+      status: QueueStatus.Queued,
+      run_id: null,
+      lease_until: null,
+    })
+
+    const started: StartInput[] = []
+    const again = starter(sql, (input) => {
+      started.push(input)
+      return Promise.resolve()
+    })
+    await passAt(sql, NOW, again.deps)
+    expect(started.length).toBe(1)
+    expect((await claimOf(sql)).status).toBe(QueueStatus.Claimed)
+  })
+})
+
+Deno.test(`a tick that read a row before it was claimed cannot overwrite the claim`, async () => {
+  await withSchema(async (sql) => {
+    await queueRow(sql, QueueStatus.Queued)
+    const runId = uuidV7()
+    const write = sql.begin(`ISOLATION LEVEL REPEATABLE READ`, async (tx) => {
+      const [item] = await readItems(tx) as QueueItem[]
+      expect(await claimItem(sql, ISSUE, runId, AFTER_LEASE, NOW)).toBe(true)
+      await saveItem(tx, { ...item, title: `Stale` }, NOW)
+    })
+    await expect(write).rejects.toThrow(`could not serialize access`)
+    expect(await claimOf(sql)).toMatchObject({ status: QueueStatus.Claimed, run_id: runId })
+  })
+})
+
+Deno.test(`saving a claimed row keeps its claim and writes its other fields`, async () => {
+  await withSchema(async (sql) => {
+    const runId = uuidV7()
+    await queueRow(sql, QueueStatus.Claimed, runId, AFTER_LEASE)
+    await sql.begin(async (tx) => {
+      const [item] = await readItems(tx)
+      await saveItem(tx, { ...item, title: `New title` }, NOW)
+    })
+    expect(await claimOf(sql)).toMatchObject({
+      status: QueueStatus.Claimed,
+      run_id: runId,
+      lease_until: AFTER_LEASE,
+    })
+    const [{ title }] = await sql`SELECT title FROM queue_items WHERE issue = ${ISSUE}`
+    expect(title).toBe(`New title`)
+  })
+})
+
+Deno.test(`a shadow-mode pass claims nothing`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, `spy4x/financy`, 1)
+    const { deps } = starter(sql, () => Promise.resolve())
+    await passAt(sql, NOW, deps)
+    expect(await claimOf(sql)).toMatchObject({
+      status: QueueStatus.Queued,
+      run_id: null,
+      lease_until: null,
+    })
+  })
+})
+
+Deno.test(`a paused pass still expires a claim`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', 'owner away')`
+    await queueRow(sql, QueueStatus.Claimed, uuidV7(), PAST)
+    const { deps } = starter(sql, () => Promise.resolve())
+    const log = await passAt(sql, NOW, deps)
+    expect(await claimOf(sql)).toEqual(EXPIRED)
+    expect(log.join(`\n`)).toContain(`lease expired: ${ISSUE}`)
+  })
+})
+
+Deno.test(`a pass closes dead runs before its tick, so their claims expire in that pass`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    const id = uuidV7()
+    await runRow(sql, id, RunStatus.Running)
+    await queueRow(sql, QueueStatus.Claimed, id, PAST)
+    const { deps } = starter(sql, () => Promise.resolve())
+    const closing: StarterDeps = {
+      ...deps,
+      closeDeadRuns: async () => {
+        await sql`UPDATE runs SET status = ${RunStatus.Failed}, ended_at = ${NOW} WHERE id = ${id}`
+      },
+    }
+    const log = await passAt(sql, NOW, closing)
+    expect(log.join(`\n`)).toContain(`lease expired: ${ISSUE}`)
+  })
+})
+
+Deno.test(`a failure to close dead runs is logged and the pass goes on`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    const started: StartInput[] = []
+    const { deps } = starter(sql, (input) => {
+      started.push(input)
+      return Promise.resolve()
+    })
+    const failing: StarterDeps = {
+      ...deps,
+      closeDeadRuns: () => Promise.reject(new Error(`no bus`)),
+    }
+    const log = await passAt(sql, NOW, failing)
+    expect(log[0]).toBe(`dispatcher: dead runs not closed: no bus`)
+    expect(started.length).toBe(1)
   })
 })

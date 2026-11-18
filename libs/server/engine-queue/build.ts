@@ -126,8 +126,8 @@ export async function requeueWaiting(
  * Puts `plan` in the queue, ranked from 1 in its order. A new issue is queued. A queued or dropped
  * one is queued with its new rank, title and source (a dropped one loses its reason), except that
  * an unblock item that is not dropped keeps rank 0 and its source. A waiting item keeps its status
- * and only gets the new title, and its stamp: {@link requeueWaiting} queues it again. A queued item
- * that finishes a merge ({@link MergeRuns}) keeps its reason and `waitsOn`. A queued item the plan
+ * and only gets the new title, and its stamp: {@link requeueWaiting} queues it again. A claimed
+ * item keeps its status the same way, until its claim ends. A queued item that finishes a merge ({@link MergeRuns}) keeps its reason and `waitsOn`. A queued item the plan
  * no longer holds is dropped as `no longer a candidate`, unless it is an unblock item or has
  * `merge_after`; `merge_stopped` alone does not keep it, as in the old `replan`.
  */
@@ -144,7 +144,7 @@ export function replan(rows: Rows, plan: readonly Candidate[], merges: MergeRuns
       continue
     }
     item.title = candidate.title
-    if (item.status === QueueStatus.Waiting) continue
+    if (item.status === QueueStatus.Waiting || item.status === QueueStatus.Claimed) continue
     const keep = isUnblock(item.source) && item.status !== QueueStatus.Dropped
     if (!keep) {
       item.rank = item.rank === 0 && item.status === QueueStatus.Queued ? 0 : index + 1
@@ -211,9 +211,10 @@ export async function waitOnBlockers(
  * outside the root item's repository that may be queued (any priority; a stale `in-progress` claim
  * at `now` counts as free) becomes an item with source
  * `unblock:<root>` and rank 0, so it goes first and outside its project's lead limit. An existing
- * queued or dropped row is turned into one; a waiting row is walked through; an unblock row is
- * left alone. A blocker `gh` cannot read is passed over until the next tick. An unblock item no
- * walk reaches is released to `backlog` work ranked behind the queue. Returns one line per change.
+ * queued or dropped row is turned into one; a waiting row is walked through; an unblock row and a
+ * claimed row are left alone. A blocker `gh` cannot read is passed over until the next tick. An
+ * unblock item no walk reaches is released to `backlog` work ranked behind the queue, unless it is
+ * claimed. Returns one line per change.
  */
 export async function queueBlockers(
   rows: Rows,
@@ -241,7 +242,7 @@ export async function queueBlockers(
         work.push({ root, waitsOn: row.waitsOn })
         continue
       }
-      if (repoOf(ref) === repoOf(root)) continue
+      if (repoOf(ref) === repoOf(root) || row?.status === QueueStatus.Claimed) continue
       if (row && row.status !== QueueStatus.Dropped && isUnblock(row.source)) continue
       const issue = await github.viewIssue(ref).catch(() => null)
       if (!issue || issue.state !== `OPEN`) continue
@@ -263,6 +264,7 @@ export async function queueBlockers(
   let next = last
   for (const item of items.values()) {
     if (!isUnblock(item.source) || seen.has(item.issue)) continue
+    if (item.status === QueueStatus.Claimed) continue
     const root = item.source.slice(UNBLOCK.length)
     item.source = `backlog`
     item.rank = ++next

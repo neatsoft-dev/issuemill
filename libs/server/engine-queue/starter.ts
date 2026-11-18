@@ -8,6 +8,7 @@
  * @module
  */
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { RunMode } from "@domain/engine"
 import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
 import { type Decision, DecisionKind, type QueueItem } from "./queue.ts"
@@ -24,6 +25,8 @@ export const LEAD_BRIEF_FILE = new URL(`./lead-brief.md`, import.meta.url)
 export const LEAD_DEADLINE_SEC = 10_800
 export const LEAD_BUDGET_MICROS = 100_000_000
 export const LEAD_MAX_TURNS = 99_999
+/** How long a claim holds its item: the run's deadline plus 15 minutes, as in the old engine. */
+export const LEAD_LEASE_MS = (LEAD_DEADLINE_SEC + 900) * 1000
 
 /** The longest GitHub-sourced value a brief or a log line carries. */
 const LINE_MAX = 500
@@ -39,8 +42,15 @@ export interface StarterDeps {
   leadBrief(): Promise<string>
   /** The item's queue row as it stands after the commit, or `null` when it is gone. */
   readItem(issue: string): Promise<BriefItem | null>
+  /** Claims the queued item for the run `runId`; answers false when it is not queued any more. */
+  claim(issue: string, runId: string, leaseUntil: Date, now: Date): Promise<boolean>
+  /** Queues again the item the run `runId` claimed. */
+  giveBack(runId: string): Promise<void>
+  /** Closes the `runs` rows left running by a unit that died before `finish`. */
+  closeDeadRuns(): Promise<void>
   /** Starts one run through the lifecycle. */
   start(input: StartInput): Promise<Outcome>
+  now(): Date
   /** The home folder; every lead run works in `<home>/sync/code`. */
   home: string
   log(line: string): void
@@ -106,17 +116,25 @@ async function guard(deps: StarterDeps): Promise<string | null> {
   }
 }
 
-/** Starts `issue`'s lead run and logs how that went. */
+/**
+ * Claims `issue` and starts its lead run under the claimed id, and logs how that went. A start that
+ * answers a failure gives the item back. A start that throws keeps the claim, because its unit may
+ * be running: the lease decides (`expireClaims`, `store.ts`).
+ */
 async function startOne(deps: StarterDeps, issue: string, brief: string): Promise<void> {
   try {
+    const id = uuidV7()
     const item = await deps.readItem(issue)
     if (!item) return deps.log(`starter: ${issue} skipped: its queue row is gone`)
-    const { body } = await deps.start(leadInput(item, brief, deps.home))
-    deps.log(
-      body.success
-        ? `starter: ${issue} started: ${JSON.stringify(body.output)}`
-        : `starter: ${issue} failed: ${oneLine(body.error)}`,
-    )
+    const now = deps.now()
+    const leaseUntil = new Date(now.getTime() + LEAD_LEASE_MS)
+    if (!await deps.claim(issue, id, leaseUntil, now)) {
+      return deps.log(`starter: ${issue} skipped: it is no longer queued`)
+    }
+    const { body } = await deps.start({ ...leadInput(item, brief, deps.home), id })
+    if (body.success) return deps.log(`starter: ${issue} started: ${JSON.stringify(body.output)}`)
+    deps.log(`starter: ${issue} failed: ${oneLine(body.error)}`)
+    await deps.giveBack(id)
   } catch (error) {
     deps.log(`starter: ${issue} failed: ${messageOf(error)}`)
   }

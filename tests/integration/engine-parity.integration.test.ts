@@ -68,7 +68,9 @@ const MIGRATIONS = [
 /** What a real shadow tick writes to, beside what the report reads. */
 const TICK_MIGRATIONS = [
   ...MIGRATIONS,
+  `2026_12_16_0006_engine_runs.sql`,
   `2026_12_16_0020_gate_sweep.sql`,
+  `2026_12_16_0031_queue_claims.sql`,
 ].sort()
 
 /** One of the old engine's lead runs, as its SQLite file holds it. */
@@ -602,7 +604,7 @@ Deno.test(`the load holds are both tables' rows of the day, the old ones 5 minut
 })
 
 Deno.test(`real ticks around a hold leave an old-queue waiting issue unexplained and a slot skip explained`, async () => {
-  await withEngineSchema([...MIGRATIONS, `2026_12_16_0020_gate_sweep.sql`].sort(), async (sql) => {
+  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
     const FINANCY = `spy4x/financy`
     const [waiting, slotOnly] = [`${FINANCY}#1`, `${FINANCY}#2`]
     const WHY = `user CPU pressure 50% over 40%`
