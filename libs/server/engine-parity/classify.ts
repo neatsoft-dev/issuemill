@@ -35,7 +35,31 @@ export enum Cause {
    * every one of them between the pass and this start: several slots freed at once.
    */
   SlotsFreedTogether = 11,
+  /** Explained: the new engine's pass before the start was held for load; the old was not. */
+  NewEngineHeld = 13,
+  /** Explained: the old engine held its tick for load around the moment the new engine chose. */
+  OldEngineHeld = 14,
 }
+
+/** One held tick of the old engine. */
+export interface OldHold {
+  at: Date
+  /** What the held tick still started: issue refs and `continue <run id>` labels. */
+  letThrough: string[]
+}
+
+/** The load holds of both engines around one day. */
+export interface LoadHolds {
+  /** The tick ids of the new engine's held passes. */
+  newTicks: ReadonlySet<string>
+  old: readonly OldHold[]
+}
+
+/** How far apart a hold and a start can belong together: the usual spacing of passes, 5 minutes. */
+export const HOLD_MOMENT_MS = 5 * 60_000
+
+/** A queue item's or a parked continuation's skip in a held pass (`tick.ts`, `parked.ts`). */
+const HOLD_SKIP = /^(continue \S+: )?held: /
 
 const EXPLAINED = [
   Cause.SlotTakenFirst,
@@ -43,6 +67,8 @@ const EXPLAINED = [
   Cause.AlreadyRunning,
   Cause.MergedInCode,
   Cause.SlotsFreedTogether,
+  Cause.NewEngineHeld,
+  Cause.OldEngineHeld,
 ]
 
 /** One queue difference, classified. */
@@ -119,11 +145,85 @@ function onlyOldCause(
     : { cause: Cause.SlotsFreedTogether, detail: null }
 }
 
+/** Whether `row` shows the new engine chose its issue, or only waited for a lead slot. */
+const startable = (row: DecisionRow) =>
+  row.kind === DecisionKind.WouldStart || row.kind === DecisionKind.WouldContinue ||
+  row.kind === DecisionKind.Skipped && noSlotIn(row.reason, row.project) !== null
+
+/**
+ * Whether the new engine would have started `issue` but for the hold, read from the issue's latest
+ * pass before `heldAt` that was not held (`byTime`: the day's rows, oldest first). A pass can write
+ * several rows on one issue, so each must be {@link startable}. With no such pass that day the
+ * report cannot prove the issue was startable, so the answer is no.
+ */
+function startableBeforeHold(
+  issue: string,
+  heldAt: Date,
+  byTime: readonly DecisionRow[],
+  heldTicks: ReadonlySet<string>,
+): boolean {
+  const earlier = byTime.filter((row) =>
+    row.issue === issue && row.at.getTime() < heldAt.getTime() && !heldTicks.has(row.tickId)
+  )
+  const latest = earlier.at(-1)?.at.getTime()
+  return latest !== undefined &&
+    earlier.filter((row) => row.at.getTime() === latest).every(startable)
+}
+
+/**
+ * Whether the load hold explains an issue only the old engine started: the new engine's latest pass
+ * before the start (`latestTick`) was held, wrote at least one row on the issue, all of them hold
+ * skips, the issue was startable but for the hold ({@link startableBeforeHold}), and the old engine
+ * was not held for this start itself. With no row the hold explains nothing: the issue was not
+ * queued, or the pass ended before reaching it. A held pass writes its hold skip
+ * before the checks that would have stopped the item anyway, such as the old queue holding it
+ * `waiting`, so that skip alone does not prove the hold caused the difference.
+ */
+function newEngineHeld(
+  line: ReportLine,
+  byTick: Map<string, DecisionRow[]>,
+  byTime: readonly DecisionRow[],
+  latestTick: string | undefined,
+  holds: LoadHolds,
+): boolean {
+  if (latestTick === undefined || !holds.newTicks.has(latestTick)) return false
+  const rows = (byTick.get(latestTick) ?? []).filter((row) => row.issue === line.issue)
+  const onlyHeld = rows.length > 0 &&
+    rows.every((row) => row.kind === DecisionKind.Skipped && HOLD_SKIP.test(row.reason))
+  if (!onlyHeld) return false
+  if (!startableBeforeHold(line.issue, rows[0].at, byTime, holds.newTicks)) return false
+  const start = new Date(line.oldAt ?? ``).getTime()
+  // A `continue ` label names a run, not an issue: it may be this start, so it cannot explain it.
+  return !holds.old.some(({ at, letThrough }) =>
+    at.getTime() >= start - HOLD_MOMENT_MS && at.getTime() <= start &&
+    letThrough.some((label) => label === line.issue || label.startsWith(`continue `))
+  )
+}
+
+/**
+ * Whether the load hold explains an issue only the new engine chose: it is no gate-sweep choice
+ * (neither engine's hold stops the gate sweep), its pass was not held (a held pass that let a
+ * finishing run through differs by rule, not by sampling), and the old engine held a tick within
+ * {@link HOLD_MOMENT_MS} of the choice without letting this issue through.
+ */
+function oldEngineHeld(line: ReportLine, tick: string | undefined, holds: LoadHolds): boolean {
+  if (line.newGateSweep) return false
+  if (tick !== undefined && holds.newTicks.has(tick)) return false
+  const chosen = new Date(line.newAt ?? ``).getTime()
+  return holds.old.some(({ at, letThrough }) =>
+    Math.abs(at.getTime() - chosen) <= HOLD_MOMENT_MS && !letThrough.includes(line.issue)
+  )
+}
+
 /**
  * Every `onlyOld` and `onlyNew` line of `report`, per project, with its cause. `decisions` are the
- * day's rows the report was built from.
+ * day's rows the report was built from, `holds` the load holds around that day.
  */
-export function classifyQueue(report: Report, decisions: readonly DecisionRow[]): QueueLine[] {
+export function classifyQueue(
+  report: Report,
+  decisions: readonly DecisionRow[],
+  holds: LoadHolds,
+): QueueLine[] {
   const byTick = new Map<string, DecisionRow[]>()
   for (const row of decisions) byTick.set(row.tickId, [...byTick.get(row.tickId) ?? [], row])
   // The best-ranked row first, so `find` names the issue first in line.
@@ -150,13 +250,12 @@ export function classifyQueue(report: Report, decisions: readonly DecisionRow[])
   ) => out.push({ ...line, project, only, cause, explained: EXPLAINED.includes(cause), detail })
   for (const { project, onlyOld, onlyNew } of report.projects) {
     for (const line of onlyOld) {
-      const { cause, detail } = onlyOldCause(
-        line,
-        project,
-        byTick,
-        latestTick(line.oldAt ?? ``),
-        oldStarts,
-      )
+      const tick = latestTick(line.oldAt ?? ``)
+      if (newEngineHeld(line, byTick, byTime, tick, holds)) {
+        add(project, `old`, line, Cause.NewEngineHeld, null)
+        continue
+      }
+      const { cause, detail } = onlyOldCause(line, project, byTick, tick, oldStarts)
       add(project, `old`, line, cause, detail)
     }
     for (const line of onlyNew) {
@@ -164,6 +263,8 @@ export function classifyQueue(report: Report, decisions: readonly DecisionRow[])
         ? Cause.AlreadyRunning
         : line.oldMergedInCode
         ? Cause.MergedInCode
+        : oldEngineHeld(line, latestTick(line.newAt ?? ``), holds)
+        ? Cause.OldEngineHeld
         : Cause.NotRunning
       add(project, `new`, line, cause, null)
     }
@@ -187,6 +288,9 @@ export const CAUSES: Record<Cause, string> = {
   [Cause.MergedInCode]: `a gate-sweep start of a PR the old engine merges in code, without a run`,
   [Cause.SlotsFreedTogether]:
     `several slots freed at once; the old engine started the issues ranked ahead too, before this one`,
+  [Cause.NewEngineHeld]:
+    `the new engine's pass before the start was held for load; the old was not`,
+  [Cause.OldEngineHeld]: `the old engine held its tick for load when the new engine chose it`,
 }
 
 /** The cause of `line` in words, naming the issue ranked ahead or the stop's reason. */

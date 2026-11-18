@@ -61,25 +61,48 @@ only one engine chose is marked **explained**, with its cause, or **unexplained*
 | old     | The new engine skipped the issue because its project had no lead slot, and no other issue of the project skipped for that reason ranked ahead of it in that tick. |
 | old     | The new engine's pass before the start stopped at the overall ceiling of lead runs.      |
 | old     | The new engine skipped the issue for its project's lead slot behind other such skips of the project in that tick, and the old engine started every one of them between that tick and this start: several slots freed at once. |
+| old     | The new engine's pass before the start was held for load and wrote at least one row on the issue, every one a hold skip. The issue's latest row earlier that day, in a pass that was not held, shows the new engine would have started it: `would_start`, `would_continue` or a skip for a lead slot. The old engine did not start the issue through a hold of its own. |
 | new     | The old engine was already running the issue when the new engine chose it.               |
 | new     | The choice is a gate-sweep `would_start` row, and the old queue row has pending merges or is `done`: the old engine merges the PR in code, without a run. |
+| new     | The choice is no gate-sweep row, the new engine's pass was not held, and the old engine held a tick within 5 minutes of the choice without letting this issue through. |
+
+Each engine samples CPU pressure and CI backlog at its own moment, so one can start an issue while
+the other holds. Every signal the old engine recorded counts as a hold (`load`, `cpu-pressure`,
+`ci-pending`). A `continue <run id>` label on an old hold names a run, not an issue, so it may be
+this very start: an old start within 5 minutes after such a hold is not explained by the new
+engine's hold. A held pass that walks the whole queue writes a row for every queued item and every
+capped parked run. With no row on the issue, the pass did not have it queued or ended before
+reaching it, at the overall ceiling or with no focus project, so its hold explains nothing. That
+covers an old planning run too: a held pass writes no row for one. A held pass writes its hold skip
+before the checks that would have stopped the item anyway (the old queue holding it `waiting`, an
+idle hold, the milestone, the blockers), so that skip alone proves nothing. The report reads the
+issue's latest row earlier that day in a pass that was not held, skipping over every held pass
+between. Only `would_start`, `would_continue` or a skip for a lead slot proves the issue was
+startable; after any other row the hold explains nothing. An issue with no earlier unheld row that
+day stays unexplained, because the report cannot prove it was startable. A held new pass that let a
+finishing run through differs by rule, not by sampling, so that choice is not explained by an old
+hold. Neither engine's hold stops the gate sweep, so a gate-sweep choice is never explained by a
+hold. A difference with no hold on either side stays unexplained.
 
 In the first three, the issue was first in line, or behind only issues the old engine started too,
 and the old engine took the free slot before the new engine's next pass: passes come up to 10
 minutes apart, and the mirror lags up to 5. The decision
 read comes from the new engine's latest pass at or before the old start: the issue's row in that
 pass, else that pass's stop. An older row on the issue does not count when a later pass before the
-start wrote none, for example because it stopped for load. Everything else is unexplained:
+start wrote none, for example because it stopped for a pause. Everything else is unexplained:
 
 - another issue of the project skipped for its lead slot, ranked ahead in that tick, that the old
   engine did not start between that tick and this start (the report names it);
 - the new engine has no decision row for the issue;
-- a later pass than the issue's row stopped for another reason than the ceiling, such as load (the
-  report names the reason), or did not stop yet wrote no row on the issue;
-- its decision in that pass was something else, such as `waiting` or a skip for another reason;
+- a later pass than the issue's row stopped for another reason than the ceiling, such as a pause
+  or a load hold that wrote no row on the issue (the report names the reason), or did not stop yet
+  wrote no row on the issue;
+- its decision in that pass was something else: in a pass that was not held, `waiting` or a skip
+  for another reason; in a held pass, a hold skip of an issue not proven startable as above, or the
+  pass's stop when it wrote no row on the issue;
 - the old engine was not running an issue only the new engine chose, and did not merge it in code
   as above; a gate-sweep item the old queue holds `queued` without merges, after its issue stayed
-  open, counts here.
+  open, counts here, even when the old engine held a tick around the choice.
 
 A day with no tick decisions proves nothing, so its queue section is never clean.
 
@@ -176,7 +199,8 @@ explained. The report is clean only when all five are.
 The data section holds every view in memory, as `engine:compare` does
 ([engine-mirror-views.md](engine-mirror-views.md#size)). On the homelab's data of 2026-11-17 (120,363 rows in
 `v_slow_steps`), the whole report took 32 seconds and peaked at 467 MiB. The queue reads one day of
-decision rows; the pushes read about 31 hours of pushes and ended runs (from the start of the
+decision rows, that day's held passes (`tick_load_holds`, kept for 30 days) and the old engine's
+holds from 5 minutes before the day to 5 minutes after it (`engine_load_holds`); the pushes read about 31 hours of pushes and ended runs (from the start of the
 engine day before) and one day of events and asks; the daily report reads that day's old reports
 (one of 100 KB on 2026-11-17) and the report's facts for each window. The data section stays small: at most 10
 differing rows per view and side, and the Markdown cuts any cell after 300 characters. The JSON

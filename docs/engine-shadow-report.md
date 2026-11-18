@@ -50,8 +50,9 @@ reason, so the report does not read them.
 
 In the JSON, a line only the old engine started also carries `newDecision`: the row its reason
 names, as data (tick, time, kind, rank, and `noSlot` when it was held for a lead slot). A line only
-the new engine chose carries `oldRunningSince`, and `oldMergedInCode`: true when the choice is a
-gate-sweep start and the old queue row has pending merges or is `done`. The [parity report](engine-parity.md) reads them to
+the new engine chose carries `oldRunningSince`, `newGateSweep`: true when the choice is a gate-sweep
+start, and `oldMergedInCode`: true when the choice is a gate-sweep start and the old queue row has
+pending merges or is `done`. The [parity report](engine-parity.md) reads them to
 mark each difference explained or not.
 
 ## Code

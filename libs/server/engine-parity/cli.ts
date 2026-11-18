@@ -1,6 +1,6 @@
 /**
  * `engine:parity --day <yyyy-mm-dd> [--markdown]`: reads the views on both sides and one UTC day's
- * shadow, push and daily report inputs, read only, and answers the parity report (`parity.ts`) as the exit code and one
+ * shadow, load hold, push and daily report inputs, read only, and answers the parity report (`parity.ts`) as the exit code and one
  * JSON body, or as Markdown.
  *
  * @module
@@ -11,6 +11,7 @@ import type { SqliteDriver } from "@spy4x/server/db/sqlite"
 import { compareViews, ENGINE_VIEWS, type ViewReport } from "@server/engine-mirror/compare.ts"
 import type { ReportInputs } from "@server/engine-queue/shadow-report.ts"
 import { DayArgs, type ReportOutcome } from "@server/engine-queue/shadow-report-cli.ts"
+import type { LoadHolds } from "./classify.ts"
 import { buildParity, SPEND_VIEW } from "./parity.ts"
 import { parityMarkdown } from "./markdown.ts"
 import type { PushInputs } from "./pushes.ts"
@@ -37,6 +38,7 @@ export interface ParityDeps {
   now: () => Date
   views: (day: string) => Promise<ViewReport[]>
   shadow: (day: string) => Promise<ReportInputs>
+  holds: (day: string) => Promise<LoadHolds>
   pushes: (day: string) => Promise<PushInputs>
   report: (day: string) => Promise<DigestInputs>
 }
@@ -59,6 +61,7 @@ export async function main(args: readonly string[], deps: ParityDeps): Promise<R
       takenAt,
       views: await deps.views(day),
       shadow: await deps.shadow(day),
+      holds: await deps.holds(day),
       pushes: await deps.pushes(day),
       report: await deps.report(day),
     })

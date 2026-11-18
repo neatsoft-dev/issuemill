@@ -4,9 +4,10 @@ import type { ViewReport } from "@server/engine-mirror/compare.ts"
 import { DecisionKind } from "@server/engine-queue/queue.ts"
 import { projectFull } from "@server/engine-queue/room.ts"
 import type { DecisionRow, OldRun, ReportInputs } from "@server/engine-queue/shadow-report.ts"
-import { buildParity, type ParityInputs, SAMPLE_ROWS } from "./parity.ts"
+import { buildParity, type ParityInputs, type ParityReport, SAMPLE_ROWS } from "./parity.ts"
 import { CELL_CHARS, parityMarkdown } from "./markdown.ts"
 import { main } from "./cli.ts"
+import type { LoadHolds } from "./classify.ts"
 import type { PushInputs } from "./pushes.ts"
 import type { DigestInputs } from "./report.ts"
 import { DIGEST_TITLE } from "@server/engine-report/cli.ts"
@@ -63,6 +64,9 @@ const SHADOW: ReportInputs = {
   queue: [],
 }
 
+/** A day neither engine was held for load. */
+const NO_HOLDS: LoadHolds = { newTicks: new Set(), old: [] }
+
 /** The day's digest on both sides, and one run's push explained as its own. */
 const PUSHES: PushInputs = {
   day: DAY,
@@ -105,6 +109,7 @@ const inputs = (over: Partial<ParityInputs> = {}): ParityInputs => ({
   takenAt: TAKEN,
   views: [view(`v_sessions`), SPEND],
   shadow: SHADOW,
+  holds: NO_HOLDS,
   pushes: PUSHES,
   report: REPORT,
   ...over,
@@ -287,6 +292,7 @@ const deps = (read: string[]) => ({
   now: () => TAKEN,
   views: (day: string) => (read.push(`views ${day}`), Promise.resolve([view(`v_sessions`), SPEND])),
   shadow: (day: string) => (read.push(`shadow ${day}`), Promise.resolve(SHADOW)),
+  holds: (day: string) => (read.push(`holds ${day}`), Promise.resolve(NO_HOLDS)),
   pushes: (day: string) => (read.push(`pushes ${day}`), Promise.resolve(PUSHES)),
   report: (day: string) => (read.push(`report ${day}`), Promise.resolve(REPORT)),
 })
@@ -298,7 +304,7 @@ Deno.test(`the command answers the report for --day with 0, as JSON or Markdown,
   const md = await main([`--markdown`, `--day`, DAY], deps(read))
   expect(md.code).toBe(0)
   expect(md.markdown).toBe(parityMarkdown(buildParity(inputs())))
-  const each = [`views ${DAY}`, `shadow ${DAY}`, `pushes ${DAY}`, `report ${DAY}`]
+  const each = [`views ${DAY}`, `shadow ${DAY}`, `holds ${DAY}`, `pushes ${DAY}`, `report ${DAY}`]
   expect(read).toEqual([...each, ...each])
   const differs = await main([`--day`, DAY], {
     ...deps([]),
@@ -326,6 +332,37 @@ Deno.test(`a missing, impossible or extra argument answers 2 and reads nothing`,
   expect(read).toEqual([])
 })
 
+Deno.test(`the holds the command reads reach the queue section`, async () => {
+  const shadow: ReportInputs = {
+    day: DAY,
+    decisions: [
+      // An unheld pass that only lacked a lead slot: the issue was startable but for the hold.
+      decision(`07:50`, `spy4x/seed#7`),
+      decision(`08:00`, `spy4x/seed#7`, { reason: `held: load` }),
+      // A later pass, so the window reaches past the old start.
+      decision(`09:00`, ``, {
+        project: null,
+        issue: null,
+        kind: DecisionKind.Stopped,
+        reason: `paused`,
+        rank: null,
+      }),
+    ],
+    runs: [run(`08:03`, `spy4x/seed#7`)],
+    queue: [],
+  }
+  const read = (holds: LoadHolds) =>
+    main([`--day`, DAY], {
+      ...deps([]),
+      shadow: () => Promise.resolve(shadow),
+      holds: () => Promise.resolve(holds),
+    })
+  const queue = async (holds: LoadHolds) =>
+    ((await read(holds)).body as { output: ParityReport }).output.queue
+  expect((await queue(NO_HOLDS)).clean).toBe(false)
+  expect((await queue({ newTicks: new Set([`tick-08:00`]), old: [] })).clean).toBe(true)
+})
+
 Deno.test(`a failed read answers 1 with its error`, async () => {
   const views = await main([`--day`, DAY], {
     ...deps([]),
@@ -340,6 +377,14 @@ Deno.test(`a failed read answers 1 with its error`, async () => {
     shadow: () => Promise.reject(new Error(`connect ECONNREFUSED`)),
   })
   expect(shadow).toEqual({ code: 1, body: { success: false, error: `connect ECONNREFUSED` } })
+  const holds = await main([`--day`, DAY], {
+    ...deps([]),
+    holds: () => Promise.reject(new Error(`engine_load_holds rows are unreadable: bad`)),
+  })
+  expect(holds).toEqual({
+    code: 1,
+    body: { success: false, error: `engine_load_holds rows are unreadable: bad` },
+  })
   const report = await main([`--day`, DAY], {
     ...deps([]),
     report: () => Promise.reject(new Error(`digests rows are unreadable: at must be a date`)),

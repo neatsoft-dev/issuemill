@@ -8,7 +8,7 @@
  */
 import { differs, type ViewReport, type ViewRow } from "@server/engine-mirror/compare.ts"
 import { compareDay, type ReportInputs } from "@server/engine-queue/shadow-report.ts"
-import { classifyQueue, type QueueLine } from "./classify.ts"
+import { classifyQueue, type LoadHolds, type QueueLine } from "./classify.ts"
 import { type PushesSection, pushesSection, type PushInputs } from "./pushes.ts"
 import { type DigestInputs, type ReportSection, reportSection } from "./report.ts"
 
@@ -100,6 +100,8 @@ export interface ParityInputs {
   /** `compareViews`'s lines, with {@link SPEND_VIEW}'s rows of the day kept. */
   views: ViewReport[]
   shadow: ReportInputs
+  /** The load holds around the day, which explain queue differences. */
+  holds: LoadHolds
   pushes: PushInputs
   report: DigestInputs
 }
@@ -141,9 +143,9 @@ function costsSection(day: string, views: ViewReport[]): CostsSection {
   return { day, clean: lines.every((line) => line.same), note: null, lines }
 }
 
-function queueSection(shadow: ReportInputs): QueueSection {
+function queueSection(shadow: ReportInputs, holds: LoadHolds): QueueSection {
   const report = compareDay(shadow)
-  const lines = classifyQueue(report, shadow.decisions)
+  const lines = classifyQueue(report, shadow.decisions, holds)
   const unexplained = lines.filter((line) => !line.explained).length
   return {
     // A day the new engine decided nothing proves nothing.
@@ -162,7 +164,7 @@ function queueSection(shadow: ReportInputs): QueueSection {
 export function buildParity(inputs: ParityInputs): ParityReport {
   const data = dataSection(inputs.takenAt, inputs.views)
   const costs = costsSection(inputs.day, inputs.views)
-  const queue = queueSection(inputs.shadow)
+  const queue = queueSection(inputs.shadow, inputs.holds)
   const pushes = pushesSection(inputs.pushes)
   const report = reportSection(inputs.report)
   const clean = data.clean && costs.clean && queue.clean && pushes.clean && report.clean

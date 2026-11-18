@@ -97,6 +97,7 @@ Deno.test(`the report reads one UTC day from Postgres and sorts its issues into 
             oldReason: `old queue: gate-sweep, rank 0, queued, merges pending; ` +
               `already running in the old engine since 2026-11-11T22:00:00.000Z`,
             oldRunningSince: `2026-11-11T22:00:00.000Z`,
+            newGateSweep: false,
             oldMergedInCode: false,
           }],
           onlyOld: [{

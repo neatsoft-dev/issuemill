@@ -97,6 +97,8 @@ export interface ReportLine {
   newDecision?: DecisionRef | null
   /** Only-new lines: since when the old engine ran the issue when the new one chose it, ISO. */
   oldRunningSince?: string | null
+  /** Only-new lines: the new engine's choice is a gate-sweep start. */
+  newGateSweep?: boolean
   /**
    * Only-new lines: the new engine's choice is a gate-sweep start and the old queue row has pending
    * merges or is `done`, so the old engine merges the PR in code, without a run.
@@ -227,6 +229,7 @@ export function compareDay(inputs: ReportInputs): Report {
     }
     const run = running(issue, at)
     const entry = queue.get(issue)
+    const gateSweep = pick.reason.startsWith(GATE_SOURCE)
     of(pick.project ?? run?.project ?? `other`).onlyNew.push({
       issue,
       newAt: pick.at.toISOString(),
@@ -241,8 +244,8 @@ export function compareDay(inputs: ReportInputs): Report {
           : `not running in the old engine`,
       ].join(`; `),
       oldRunningSince: run ? run.startedAt.toISOString() : null,
-      oldMergedInCode: pick.reason.startsWith(GATE_SOURCE) &&
-        (!!entry?.merging || entry?.status === `done`),
+      newGateSweep: gateSweep,
+      oldMergedInCode: gateSweep && (!!entry?.merging || entry?.status === `done`),
     })
   }
   for (const [issue, starts] of old) {

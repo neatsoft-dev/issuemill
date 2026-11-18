@@ -266,6 +266,7 @@ Deno.test(`a gate-sweep start the old engine merges in code, without a run, says
   ))
   // Merging, done, queued without merges, not in the old queue, not a gate-sweep start.
   expect(out.onlyNew.map((line) => line.oldMergedInCode)).toEqual([true, true, false, false, false])
+  expect(out.onlyNew.map((line) => line.newGateSweep)).toEqual([true, true, true, true, false])
 })
 
 Deno.test(`a day without tick decisions is an empty report that says so`, () => {

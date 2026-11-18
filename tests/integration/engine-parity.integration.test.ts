@@ -11,13 +11,20 @@ import {
   SAMPLE_ROWS,
   VIEW_ROWS,
 } from "@server/engine-mirror/testing/old-engine.ts"
-import { DecisionKind } from "@server/engine-queue/queue.ts"
+import { ghCli } from "@server/engine-queue/github.ts"
+import { DecisionKind, oldQueueHolds } from "@server/engine-queue/queue.ts"
 import { projectFull } from "@server/engine-queue/room.ts"
+import { compareDay } from "@server/engine-queue/shadow-report.ts"
 import { readReportInputs } from "@server/engine-queue/shadow-report-cli.ts"
-import { Cause } from "@server/engine-parity/classify.ts"
+import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
+import { signals } from "@server/engine-queue/testing/inputs.ts"
+import { issue } from "@server/engine-queue/testing/sample.ts"
+import { tick } from "@server/engine-queue/tick.ts"
+import { Cause, classifyQueue } from "@server/engine-parity/classify.ts"
 import { main, readViews } from "@server/engine-parity/cli.ts"
 import type { ParityReport } from "@server/engine-parity/parity.ts"
 import { pushesSection } from "@server/engine-parity/pushes.ts"
+import { readLoadHolds } from "@server/engine-parity/read-holds.ts"
 import { readPushes } from "@server/engine-parity/read-pushes.ts"
 import { readReport } from "@server/engine-parity/read-report.ts"
 import { reportSection } from "@server/engine-parity/report.ts"
@@ -44,6 +51,7 @@ const MIGRATIONS = [
   `2026_12_16_0005_engine_transcripts.sql`,
   `2026_12_16_0019_engine_red_main.sql`,
   `2026_12_16_0022_engine_outcomes_causes.sql`,
+  `2026_12_16_0023_tick_load_holds.sql`,
 ].sort()
 
 /** One of the old engine's lead runs, as its SQLite file holds it. */
@@ -81,6 +89,7 @@ Deno.test(`the report compares the views, the day's spend and the queue, each wi
       now: () => new Date(`2026-11-13T01:00:00.000Z`),
       views: (day: string) => readViews(db, sql, day),
       shadow: (day: string) => readReportInputs(sql, day),
+      holds: (day: string) => readLoadHolds(sql, day),
       pushes: (day: string) => readPushes(sql, day),
       report: (day: string) => readReport(db, sql, day),
     }
@@ -170,6 +179,107 @@ Deno.test(`the pushes section reads the mirrored pushes, runs, over-$100 events 
       [`new`, `seed: decision needed`, false],
     ])
     db.close()
+  })
+})
+
+Deno.test(`the load holds are both tables' rows of the day, the old ones 5 minutes past each edge`, async () => {
+  await withEngineSchema(MIGRATIONS, async (sql) => {
+    const newHold = (tickId: string, holdAt: string) =>
+      sql`INSERT INTO tick_load_holds (tick_id, at, signal, value, lim)
+          VALUES (${tickId}, ${holdAt}, 'cpu-pressure', 50, 40)`
+    const held = uuidV7()
+    const midnight = uuidV7()
+    await newHold(held, at(`05:00`).toISOString())
+    await newHold(midnight, `${DAY}T00:00:00.000Z`)
+    await newHold(uuidV7(), `2026-11-11T23:59:59.999Z`)
+    await newHold(uuidV7(), `2026-11-13T00:00:00.000Z`)
+
+    let rowid = 0
+    const oldHold = (holdAt: string, signal: string, letThrough: string[] | null) =>
+      sql`INSERT INTO engine_load_holds (source_rowid, at, signal, value, lim, let_through)
+          VALUES (${++rowid}, ${holdAt}, ${signal}, 9, 8,
+            ${letThrough === null ? null : sql.json(letThrough)})`
+    await oldHold(`2026-11-11T23:54:59.999Z`, `load`, [`spy4x/seed#1`])
+    await oldHold(`2026-11-11T23:55:00.000Z`, `load`, null)
+    await oldHold(at(`05:00`).toISOString(), `cpu-pressure`, [`spy4x/seed#2`, `continue abc`])
+    await oldHold(`2026-11-13T00:04:59.999Z`, `ci-pending`, [])
+    await oldHold(`2026-11-13T00:05:00.000Z`, `ci-pending`, [`spy4x/seed#3`])
+
+    const holds = await readLoadHolds(sql, DAY)
+    expect([...holds.newTicks].sort()).toEqual([held, midnight].sort())
+    expect(holds.old).toEqual([
+      { at: new Date(`2026-11-11T23:55:00.000Z`), letThrough: [] },
+      { at: at(`05:00`), letThrough: [`spy4x/seed#2`, `continue abc`] },
+      { at: new Date(`2026-11-13T00:04:59.999Z`), letThrough: [] },
+    ])
+
+    // A `let_through` that is no list of labels stops the report: the command answers 1.
+    await sql`UPDATE engine_load_holds SET let_through = '{"issue": 1}'::jsonb WHERE signal = 'load'`
+    await expect(readLoadHolds(sql, DAY)).rejects.toThrow(`engine_load_holds rows are unreadable`)
+  })
+})
+
+Deno.test(`real ticks around a hold leave an old-queue waiting issue unexplained and a slot skip explained`, async () => {
+  await withEngineSchema([...MIGRATIONS, `2026_12_16_0020_gate_sweep.sql`].sort(), async (sql) => {
+    const FINANCY = `spy4x/financy`
+    const [waiting, slotOnly] = [`${FINANCY}#1`, `${FINANCY}#2`]
+    const WHY = `user CPU pressure 50% over 40%`
+    const oldLead = (ref: string, startedAt: Date) =>
+      sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, issue, deadline_sec,
+          budget_micros, max_turns, allow, started_at, status, project)
+        VALUES (${uuidV7()}, 'tick', 3, 'opus', 'medium', '/home/me/sync/code', ${ref}, 600,
+          1000000, 10, '[]', ${startedAt}, 'running', 'financy')`
+    await sql`INSERT INTO engine_projects (name, repo, added_at, position)
+      VALUES ('financy', ${FINANCY}, ${at(`04:00`)}, 0)`
+    await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
+      VALUES ('financy', 1, ${at(`04:00`)})`
+    // Planned and swept just now, so these passes decide neither a planning run nor a gate sweep.
+    const plan = { at: at(`05:00`).toISOString(), refs: [waiting, slotOnly] }
+    await sql`INSERT INTO engine_meta (key, value)
+      VALUES (${`planner_input:${FINANCY}`}, ${JSON.stringify(plan)})`
+    await sql`INSERT INTO gate_sweep (swept_at) VALUES (${at(`05:00`)})`
+    await sql`INSERT INTO engine_queue (issue, title, source, rank, status, planned_at, updated_at,
+        waits_on, merge_after, merge_stopped)
+      VALUES (${waiting}, 't', 'p1', 1, 'waiting', ${at(`04:00`)}, ${at(`04:00`)},
+        ${sql.json([`spy4x/seed#4`])}, false, false)`
+    // The project's one lead slot is taken, so the unheld passes skip the second issue for it.
+    await oldLead(`${FINANCY}#3`, at(`04:55`))
+
+    const open = [issue(1, [`p1-critical`]), issue(2, [`p1-critical`])]
+    const fake = fakeGh()
+    fake.issues.set(FINANCY, open)
+    for (const repo of [`spy4x/dotfiles`, `spy4x/ringmaster`]) fake.issues.set(repo, [])
+    for (const each of open) fake.views.set(`${FINANCY}#${each.number}`, fake.view(each, FINANCY))
+    fake.views.set(`spy4x/seed#4`, fake.view(issue(4)))
+    const pass = (time: string, pressure: number) =>
+      tick({
+        sql,
+        github: ghCli(fake.exec),
+        now: () => at(time),
+        signals: signals(pressure, 0),
+      })
+
+    await pass(`05:00`, 0)
+    await pass(`05:04`, 50)
+    await oldLead(waiting, at(`05:06`))
+    await oldLead(slotOnly, at(`05:06`))
+    await pass(`05:08`, 0)
+
+    const inputs = await readReportInputs(sql, DAY)
+    const reasons = (ref: string) =>
+      inputs.decisions.filter((row) => row.issue === ref).map((row) => row.reason)
+    expect(reasons(waiting)).toEqual([
+      oldQueueHolds(`waiting`),
+      `held: ${WHY}`,
+      oldQueueHolds(`waiting`),
+    ])
+    expect(reasons(slotOnly).slice(0, 2)).toEqual([projectFull(`financy`, 1, 1), `held: ${WHY}`])
+
+    const lines = classifyQueue(compareDay(inputs), inputs.decisions, await readLoadHolds(sql, DAY))
+    expect(lines.map((line) => [line.issue, line.cause, line.explained])).toEqual([
+      [waiting, Cause.OtherDecision, false],
+      [slotOnly, Cause.NewEngineHeld, true],
+    ])
   })
 })
 
