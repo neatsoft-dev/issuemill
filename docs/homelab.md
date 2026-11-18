@@ -97,6 +97,25 @@ cd /home/spy4x/apps/ringmaster-next &&
   docker restart ringmaster-api ringmaster-worker
 ```
 
+### After a merge that adds a migration
+
+A merge to `main` does not reach this instance, so its database stays behind until the next deploy.
+Compare the newest migration the database has applied with the newest one in a checkout of `main`:
+
+```sh
+docker exec ringmaster-db sh -c \
+  'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT name FROM migrations ORDER BY name DESC LIMIT 1"'
+basename "$(ls libs/server/db/migrations/*.sql | tail -n 1)" .sql
+```
+
+When the two names differ, [deploy again](#deploy-again). Compose's `migrate` service applies the
+pending migrations before the API and the worker start. Do not apply them alone: the engine mirror
+that fills the new columns ships with the deploy, so a migrated database with the old code leaves
+them empty and the [parity report](engine-parity.md) compares incomplete data.
+
+The deploy does not restart the engine's jobs. Afterwards,
+[restart the dispatcher](homelab-engine-jobs.md#the-engine-dispatcher) so it loads the new code.
+
 ## Backups
 
 Seed's `backup` profile ([Backups](backups.md)) stays off here: it needs an S3 bucket away from the
