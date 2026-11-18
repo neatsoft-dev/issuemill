@@ -9,7 +9,15 @@ import { pooledMap } from "@std/async"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import type { GitHub, Issue } from "./github.ts"
 import { type Candidate, hasLabel, isCandidate, type RepoIssues } from "./plan.ts"
-import { blockedReason, isUnblock, type QueueItem, QueueStatus, UNBLOCK } from "./queue.ts"
+import {
+  blockedReason,
+  finishesMerge,
+  isUnblock,
+  type MergeRuns,
+  type QueueItem,
+  QueueStatus,
+  UNBLOCK,
+} from "./queue.ts"
 import { ISSUE_REF, projectOf, repoOf } from "./refs.ts"
 import { staleClaims } from "./stale.ts"
 
@@ -99,10 +107,12 @@ export async function requeueWaiting(
  * Puts `plan` in the queue, ranked from 1 in its order. A new issue is queued. A queued or dropped
  * one is queued with its new rank, title and source (a dropped one loses its reason), except that
  * an unblock item that is not dropped keeps rank 0 and its source. A waiting item keeps its status
- * and only gets the new title, and its stamp: {@link requeueWaiting} queues it again. A queued item the plan no
- * longer holds, unless it is an unblock item, is dropped as `no longer a candidate`.
+ * and only gets the new title, and its stamp: {@link requeueWaiting} queues it again. A queued item
+ * that finishes a merge ({@link MergeRuns}) keeps its reason and `waitsOn`. A queued item the plan
+ * no longer holds is dropped as `no longer a candidate`, unless it is an unblock item or has
+ * `merge_after`; `merge_stopped` alone does not keep it, as in the old `replan`.
  */
-export function replan(rows: Rows, plan: readonly Candidate[]): void {
+export function replan(rows: Rows, plan: readonly Candidate[], merges: MergeRuns): void {
   const { items, changed } = rows
   for (const [index, candidate] of plan.entries()) {
     changed.add(candidate.issue)
@@ -121,15 +131,17 @@ export function replan(rows: Rows, plan: readonly Candidate[]): void {
       item.rank = item.rank === 0 && item.status === QueueStatus.Queued ? 0 : index + 1
       item.source = candidate.source
     }
+    if (item.status === QueueStatus.Queued && finishesMerge(merges, item.issue)) continue
     if (item.status === QueueStatus.Dropped) item.reason = null
     item.status = QueueStatus.Queued
     item.waitsOn = []
   }
   const planned = new Set(plan.map((candidate) => candidate.issue))
   for (const item of items.values()) {
-    if (item.status !== QueueStatus.Queued || planned.has(item.issue) || isUnblock(item.source)) {
-      continue
-    }
+    if (
+      item.status !== QueueStatus.Queued || planned.has(item.issue) || isUnblock(item.source) ||
+      merges.mergeAfter.includes(item.issue)
+    ) continue
     item.status = QueueStatus.Dropped
     item.reason = `no longer a candidate`
     item.waitsOn = []
@@ -142,16 +154,21 @@ export function replan(rows: Rows, plan: readonly Candidate[]): void {
  * list shows an open issue, whatever its project's room, as the old engine's replan does: its
  * `waitsOn` holds those issues, sorted, and its reason says so. The lists are read
  * {@link READ_POOL} at a time, one `gh` call per queued item. An item whose list `gh` cannot read
- * stays queued; a waiting one is not read. "Needs first" text stays with the tick's own check.
+ * stays queued; a waiting one is not read, nor is one that finishes a merge ({@link MergeRuns}),
+ * whose gate already passed with its blockers open. "Needs first" text stays with the tick's own
+ * check.
  * Returns one line per item put in `waiting`, in plan order.
  */
 export async function waitOnBlockers(
   rows: Rows,
   github: GitHub,
   plan: readonly Candidate[],
+  merges: MergeRuns,
 ): Promise<string[]> {
   const queued = plan.map((candidate) => rows.items.get(candidate.issue))
-    .filter((item): item is QueueItem => item?.status === QueueStatus.Queued)
+    .filter((item): item is QueueItem =>
+      item?.status === QueueStatus.Queued && !finishesMerge(merges, item.issue)
+    )
   const reads = await Array.fromAsync(
     pooledMap(READ_POOL, queued, (item) => github.openBlockedBy(item.issue).catch(() => null)),
   )

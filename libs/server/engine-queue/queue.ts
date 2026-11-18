@@ -48,6 +48,18 @@ export const MERGING = `the tick merges its PR when the checks pass`
  */
 export const oldQueueHolds = (status: string) => `the old queue holds it ${status}`
 
+/** The issues whose next run finishes a merge the old tick handed over, by the old queue's flag. */
+export interface MergeRuns {
+  /** `merge_after`: the merge went green and has steps after it. */
+  mergeAfter: readonly string[]
+  /** `merge_stopped`: the merge stopped. */
+  mergeStopped: readonly string[]
+}
+
+/** Whether `issue`'s next run finishes a merge: the old `finishesMerge`. */
+export const finishesMerge = (runs: MergeRuns, issue: string) =>
+  runs.mergeAfter.includes(issue) || runs.mergeStopped.includes(issue)
+
 /** The source prefix of an item queued because a waiting item waits on it. */
 export const UNBLOCK = `unblock:`
 

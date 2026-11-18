@@ -22,9 +22,9 @@ The tick writes only this instance's tables, never the mirror's or GitHub.
 
 | Source               | What the tick takes from it                                                                                                                                                                      |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| The mirror           | The old engine's settings (paused, daily budget, overall ceiling, each repository's planner order and planning input), projects and lead limits, runs, events, and the issues its queue claimed. |
+| The mirror           | The old engine's settings (paused, daily budget, overall ceiling, each repository's planner order and planning input), projects and lead limits, runs, events, the issues its queue claimed, and its queue rows' handoffs, merges and merge flags. |
 | The usage cache      | Session and weekly usage, as the old engine cached it. The tick never runs `claude -p /usage`.                                                                                                   |
-| GitHub, through `gh` | Focus repositories' issues and milestones, tooling fixes from `spy4x/dotfiles` and `spy4x/ringmaster`, blockers, stale claims, and every 10 minutes "Waiting on you" and the owner's open PRs with their comments (the gate sweep). |
+| GitHub, through `gh` | Focus repositories' issues and milestones, tooling fixes from `spy4x/dotfiles` and `spy4x/ringmaster`, blockers, stale claims, the checks of pull requests a handoff names, and every 10 minutes "Waiting on you" and the owner's open PRs with their comments (the gate sweep). |
 
 A missing mirror row means the old engine's default. "Waiting on you" covers every registered
 repository ([engine-waiting.md](engine-waiting.md)).
@@ -82,9 +82,9 @@ The rest runs in one transaction; another tick running at the same time makes th
    A limit of 0 turns its signal off, and an unset or invalid limit reads as its default. Pressure
    is read first; Woodpecker is asked only when pressure did not hold. A signal that cannot be read
    never holds. A held pass starts no planning run and skips every queued item as `held: <why>`,
-   except finishing runs: parked continuations and items with a handoff in the old engine's queue
-   that are `queued`, or `waiting` and queued again by its `requeueWaiting` in the same pass. Those
-   pass while fewer than `load_finish_cap` (default 2, 0 for none) are active, counting the old
+   except finishing runs: parked continuations, and items with a handoff or a merge to finish
+   (`merge_after` or `merge_stopped`) in the old engine's queue that are `queued`, or `waiting` and
+   queued again by its `requeueWaiting` in the same pass. Those pass while fewer than `load_finish_cap` (default 2, 0 for none) are active, counting the old
    engine's running runs marked `finishing` and the ones this pass would start. The pass
    ends with one `stopped` row that says why and how many it let through, unless a full ceiling or
    step 4 ends it first. Each held pass adds a row to `tick_load_holds`.
@@ -106,7 +106,9 @@ The rest runs in one transaction; another tick running at the same time makes th
    and `p2-high` tooling candidates changed, or the plan is 7 days old. Otherwise the queue keeps
    its order: an issue raised from `p4-low` to `p3-medium` waits for the next plan. Before that,
    each waiting item whose issue changed on GitHub after its row, or one of whose blockers is
-   closed, is queued again. An `in-progress` issue is no candidate unless its claim is stale (no
+   closed, is queued again. A new plan never moves a queued item with a merge to finish to
+   `waiting`, and does not drop one with `merge_after` that it no longer lists; `merge_stopped`
+   alone does not keep an unplanned item. An `in-progress` issue is no candidate unless its claim is stale (no
    new label and no commit on a pull request that works on it for 24 hours, and no running run
    works on it) or the old engine's queue claimed it. The plan is
    the old engine's (`p1-critical`, `p1-tooling`, `p2-high` tooling fixes, the due-first
@@ -129,8 +131,9 @@ The rest runs in one transaction; another tick running at the same time makes th
    ([spy4x/ringmaster#413](https://github.com/spy4x/ringmaster/issues/413)). No lead slot is
    `skipped`; else `would_plan`, which takes a slot.
 7. **Each queued item by rank** gets one row:
-   - `skipped`, checked first, before any slot or the ceiling: the old tick merges its PR in code
-     when the checks pass (its old queue row is `queued` with `merges` set; `watches` is mirrored,
+   - `skipped`, checked first, before the load hold, any slot or the ceiling: the old tick merges
+     its PR in code when the checks pass (its old queue row has `merges` set and is `queued`, or
+     `waiting` and queued again by the old `requeueWaiting` in the same pass; `watches` is mirrored,
      but the shadow tick does not read it yet:
      [spy4x/ringmaster#449](https://github.com/spy4x/ringmaster/issues/449)), so it takes no slot;
    - `skipped`, next, before any slot or the ceiling: its old queue row is `done`, `blocked` or
@@ -150,14 +153,20 @@ The rest runs in one transaction; another tick running at the same time makes th
      journal shows the homelab's local time;
    - `skipped`, checked next, before the lead slot: a `p1-tooling` or `tooling` item while its
      project has milestone work queued, claimed now (the old queue's `claimed` status, or a
-     running run) or waiting on other issues, unless that work needs it first (reason
-     `tooling waits while <issue> is open`);
-   - `skipped`: no lead slot (its project's limit, or an exclusive item holds the project), `gh`
-     could not read what blocks it, it names more than 50 issues it needs first, or another run
-     works on it;
+     running run) or waiting on other issues, unless that work needs it first or the item has a
+     handoff or a merge to finish (reason `tooling waits while <issue> is open`);
+   - `skipped`: no lead slot (its project's limit, which never holds back an item with
+     `merge_after`, or an exclusive item holds the project), `gh` could not read what blocks it, or
+     it names more than 50 issues it needs first;
    - `dropped`: `gh` could not read it, it is closed, or it is no longer a candidate;
    - `waiting`: it is blocked by open issues (GitHub's "blocked by" and its "Needs first" and
-     blocker lines), listed in `waits_on`;
+     blocker lines), listed in `waits_on`. An item with a merge to finish skips this check: its
+     gate passed with those issues open;
+   - `skipped`, after the blockers: a pull request its handoff names (`owner/repo#n` or a GitHub
+     URL) still has checks running (reason `checks still running on <urls>`), so it takes no slot
+     and no place under the load hold's cap. A `gh` error or unreadable output counts as not
+     running;
+   - `skipped`: another run works on it;
    - `stopped`: its project is off shadow mode, see below;
    - `would_start`: it takes a slot in its project and under the ceiling, as a started run would.
      An item whose `in-progress` claim is stale says so in its reason; an unblock item outside the

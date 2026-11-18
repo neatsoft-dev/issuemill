@@ -20,10 +20,78 @@ const rowsOf = (...items: QueueItem[]): Rows => ({
   changed: new Set(),
 })
 const plan = (...refs: string[]) => refs.map((ref) => ({ issue: ref, title: `new`, source: `p1` }))
+const NO_MERGES = { mergeAfter: [], mergeStopped: [] }
+
+Deno.test(`a planned queued item that finishes a merge keeps its reason and waits, and gets its rank`, () => {
+  const kept = { reason: `the merge stopped`, waitsOn: [`spy4x/seed#9`], rank: 7 }
+  const rows = rowsOf(
+    item(`spy4x/seed#1`, kept),
+    item(`spy4x/seed#2`, kept),
+    item(`spy4x/seed#3`, kept),
+  )
+  replan(rows, plan(`spy4x/seed#1`, `spy4x/seed#2`, `spy4x/seed#3`), {
+    mergeAfter: [`spy4x/seed#1`],
+    mergeStopped: [`spy4x/seed#2`],
+  })
+  const get = (ref: string) => rows.items.get(ref)!
+  for (const [ref, rank] of [[`spy4x/seed#1`, 1], [`spy4x/seed#2`, 2]] as const) {
+    expect(get(ref)).toMatchObject({
+      status: QueueStatus.Queued,
+      reason: `the merge stopped`,
+      waitsOn: [`spy4x/seed#9`],
+      rank,
+      title: `new`,
+    })
+  }
+  expect(get(`spy4x/seed#3`).waitsOn).toEqual([])
+})
+
+Deno.test(`a plan that no longer lists an item keeps it for merge_after, not for merge_stopped alone`, () => {
+  const rows = rowsOf(item(`spy4x/seed#1`), item(`spy4x/seed#2`), item(`spy4x/seed#3`))
+  replan(rows, plan(), {
+    mergeAfter: [`spy4x/seed#1`, `spy4x/seed#3`],
+    mergeStopped: [`spy4x/seed#2`, `spy4x/seed#3`],
+  })
+  const get = (ref: string) => rows.items.get(ref)!
+  expect(get(`spy4x/seed#1`).status).toBe(QueueStatus.Queued)
+  expect(get(`spy4x/seed#3`).status).toBe(QueueStatus.Queued)
+  expect(get(`spy4x/seed#2`)).toMatchObject({
+    status: QueueStatus.Dropped,
+    reason: `no longer a candidate`,
+  })
+  expect([...rows.changed]).toEqual([`spy4x/seed#2`])
+})
+
+Deno.test(`a dropped item that finishes a merge is queued again by a plan that lists it`, () => {
+  const rows = rowsOf(item(`spy4x/seed#1`, { status: QueueStatus.Dropped, reason: `closed` }))
+  replan(rows, plan(`spy4x/seed#1`), { mergeAfter: [`spy4x/seed#1`], mergeStopped: [] })
+  expect(rows.items.get(`spy4x/seed#1`)).toMatchObject({ status: QueueStatus.Queued, reason: null })
+})
+
+Deno.test(`a plan never puts an item that finishes a merge in waiting, nor reads its blockers`, async () => {
+  const fake = fakeGh()
+  const open = {
+    number: 9,
+    state: `open`,
+    repository_url: `https://api.github.com/repos/spy4x/seed`,
+  }
+  for (const n of [1, 2, 3]) fake.blockedBy.set(`spy4x/seed#${n}`, [open])
+  const rows = rowsOf(item(`spy4x/seed#1`), item(`spy4x/seed#2`), item(`spy4x/seed#3`))
+  const refs = plan(`spy4x/seed#1`, `spy4x/seed#2`, `spy4x/seed#3`)
+  const lines = await waitOnBlockers(rows, ghCli(fake.exec), refs, {
+    mergeAfter: [`spy4x/seed#1`],
+    mergeStopped: [`spy4x/seed#2`],
+  })
+  expect(lines).toEqual([`spy4x/seed#3 waits: blocked by spy4x/seed#9`])
+  expect(rows.items.get(`spy4x/seed#1`)?.status).toBe(QueueStatus.Queued)
+  expect(rows.items.get(`spy4x/seed#2`)?.status).toBe(QueueStatus.Queued)
+  expect(rows.items.get(`spy4x/seed#3`)?.status).toBe(QueueStatus.Waiting)
+  expect(fake.calls.length).toBe(1)
+})
 
 Deno.test(`a plan queues new issues by rank and drops queued ones it no longer holds`, () => {
   const rows = rowsOf(item(`spy4x/seed#1`, { rank: 4 }), item(`spy4x/seed#2`, { rank: 5 }))
-  replan(rows, plan(`spy4x/seed#3`, `spy4x/seed#1`))
+  replan(rows, plan(`spy4x/seed#3`, `spy4x/seed#1`), NO_MERGES)
   const get = (ref: string) => rows.items.get(ref)!
   expect(get(`spy4x/seed#3`)).toMatchObject({ rank: 1, status: QueueStatus.Queued, title: `new` })
   expect(get(`spy4x/seed#1`)).toMatchObject({ rank: 2, source: `p1` })
@@ -41,7 +109,7 @@ Deno.test(`a plan queues a dropped item again, keeps a waiting one, and never dr
     item(`spy4x/oko#3`, { source: `unblock:spy4x/seed#2`, rank: 0 }),
     item(`spy4x/oko#4`, { source: `unblock:spy4x/seed#2`, rank: 0 }),
   )
-  replan(rows, plan(`spy4x/seed#1`, `spy4x/seed#2`, `spy4x/oko#3`))
+  replan(rows, plan(`spy4x/seed#1`, `spy4x/seed#2`, `spy4x/oko#3`), NO_MERGES)
   const get = (ref: string) => rows.items.get(ref)!
   expect(get(`spy4x/seed#1`)).toMatchObject({ status: QueueStatus.Queued, reason: null, rank: 1 })
   expect(get(`spy4x/seed#2`)).toMatchObject({
@@ -199,9 +267,9 @@ Deno.test(`a planned item with an open blocker waits on it at replan; an unreada
     item(`spy4x/financy#5`, { status: QueueStatus.Waiting, waitsOn: [`spy4x/financy#3`] }),
   )
   const refs = [`spy4x/financy#1`, `spy4x/financy#2`, `spy4x/financy#5`, `spy4x/financy#6`]
-  replan(rows, plan(...refs))
+  replan(rows, plan(...refs), NO_MERGES)
   rows.changed.clear()
-  const lines = await waitOnBlockers(rows, ghCli(fake.exec), plan(...refs))
+  const lines = await waitOnBlockers(rows, ghCli(fake.exec), plan(...refs), NO_MERGES)
   expect(lines).toEqual([`spy4x/financy#1 waits: blocked by spy4x/financy#3, spy4x/seed#4`])
   const get = (ref: string) => rows.items.get(ref)!
   expect(get(`spy4x/financy#1`)).toMatchObject({
@@ -223,8 +291,8 @@ Deno.test(`a focus item replan puts in waiting gets its blocker in another repos
   fake.views.set(`spy4x/seed#4`, fake.view(issue(4), `spy4x/seed`))
   const rows = rowsOf()
   const github = ghCli(fake.exec)
-  replan(rows, plan(`spy4x/financy#1`))
-  await waitOnBlockers(rows, github, plan(`spy4x/financy#1`))
+  replan(rows, plan(`spy4x/financy#1`), NO_MERGES)
+  await waitOnBlockers(rows, github, plan(`spy4x/financy#1`), NO_MERGES)
   expect(await queueBlockers(rows, github, [`spy4x/financy`], NOW)).toEqual([
     `queued spy4x/seed#4 first: spy4x/financy#1 waits on it`,
   ])

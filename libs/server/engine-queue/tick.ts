@@ -44,6 +44,7 @@ import {
   blockedReason,
   type Decision,
   DecisionKind,
+  finishesMerge,
   isUnblock,
   LIVE_LATER,
   MERGING,
@@ -100,13 +101,15 @@ const of = (item: QueueItem) => ({ project: item.project, issue: item.issue, ran
  * What `item` waits on now, or a reason to drop or skip it, read live from GitHub; else `null` and
  * whether it would be taken on a stale claim. `ours` passes over its `in-progress` label (the old
  * engine's claim, or a stale one in a focus repository); an unblock item that is not `ours` checks
- * its own claim, as it may live outside the focus.
+ * its own claim, as it may live outside the focus. A `direct` item finishes a merge: its gate
+ * passed with its blockers open, so neither they nor its "Needs first" hold it.
  */
 async function check(
   github: GitHub,
   item: QueueItem,
   ours: boolean,
   now: Date,
+  direct: boolean,
 ): Promise<{ kind: DecisionKind; reason: string; waitsOn?: string[] } | { stale: boolean }> {
   const view = await github.viewIssue(item.issue).catch(() => null)
   if (!view) return { kind: DecisionKind.Dropped, reason: `gh could not read it` }
@@ -117,6 +120,7 @@ async function check(
   if (!isCandidate(view, inMilestone, ours || stale)) {
     return { kind: DecisionKind.Dropped, reason: `no longer a candidate` }
   }
+  if (direct) return { stale }
   const blockers = await github.openBlockedBy(item.issue).catch(() => null)
   if (!blockers) return { kind: DecisionKind.Skipped, reason: `gh could not read what blocks it` }
   const needs = textBlockers(view.body, view.comments, item.issue)
@@ -167,12 +171,15 @@ function startReason(item: QueueItem, stale: boolean): string {
  * a lead limit, or a ceiling the continuations filled, ends it with a `stopped` row. Then the
  * queue, built again from GitHub (waiting items queued again first); the planning runs it would
  * start (`planners.ts`), `would_plan` or `skipped`; then each queued item by rank: `skipped` (the old
- * tick merges its PR in code, checked first; its old queue row is `done`, `blocked`, or `waiting`
- * and not queued again by the old `requeueWaiting`, checked next; its project is idle-held, or its
- * last runs parked with nothing done (`holds.ts`), checked next; a `p1-tooling` or `tooling` item
- * while its project's milestone has work (`milestone-first.ts`), checked after; no lead slot; or
- * `gh` could not read its blockers), `dropped` (unreadable, closed or no longer a candidate),
- * `waiting` (with its blockers), `stopped` (its project is off shadow mode), else `would_start`.
+ * tick merges its PR in code, its row `queued` with merges, or `waiting` with merges and queued
+ * again by the old `requeueWaiting`, checked first; its old queue row is `done`, `blocked`, or
+ * `waiting` and not queued again, checked next; its project is idle-held, or its last runs parked
+ * with nothing done (`holds.ts`), checked next; a `p1-tooling` or `tooling` item without a handoff
+ * or a merge to finish while its project's milestone has work (`milestone-first.ts`), checked
+ * after; no lead slot; `gh` could not read its blockers; or a pull request its handoff names still
+ * has checks running), `dropped` (unreadable, closed or no longer a candidate), `waiting` (with its
+ * blockers; an item that finishes a merge never waits on them), `stopped` (its project is off
+ * shadow mode), else `would_start`.
  * Every would-be start takes a slot in its project and under the ceiling, as a started run would.
  * A full ceiling ends the pass with a `stopped` row; so does a pass that would start no queued
  * item. Answers `null` when another tick holds the lock.
@@ -297,10 +304,10 @@ async function buildQueue(
       inputs.orders,
       ours,
     )
-    replan(rows, plan)
+    replan(rows, plan, inputs)
     await savePlan(tx, hashes, now)
     lines.push(`planned ${plan.length} item(s): ${why}`)
-    lines.push(...await waitOnBlockers(rows, github, plan))
+    lines.push(...await waitOnBlockers(rows, github, plan, inputs))
   }
   lines.push(...await queueBlockers(rows, github, inputs.focus, now))
   syncExclusive(rows, [...focus, ...tooling])
@@ -334,22 +341,26 @@ async function pass(
   const queued = [...rows.items.values()].filter((item) => item.status === QueueStatus.Queued)
     .sort((a, b) => a.rank - b.rank || a.issue.localeCompare(b.issue))
   const merging = new Set(inputs.merging)
-  const handoffs = new Set(inputs.handoffs)
+  const waitingMerges = new Set(inputs.waitingMerges)
   const loadHeld = state.held
   for (const item of queued) {
+    const handoff = inputs.handoffs.get(item.issue)
+    const direct = finishesMerge(inputs, item.issue)
+    const waitingMerge = waitingMerges.has(item.issue)
+    // The old tick starts only items its own queue holds as `queued`, after its `requeueWaiting`
+    // queued waiting ones again. A held pass asks only about a row that could pass or merge.
+    const held = inputs.held.get(item.issue)
+    const requeued = held?.status === `waiting` &&
+      (!loadHeld || handoff !== undefined || direct || waitingMerge) &&
+      await requeueReason(github, held, state.updated) !== null
     // First, as in the old tick: an item it merges in code takes no slot, even past the ceiling.
-    if (merging.has(item.issue)) {
+    if (merging.has(item.issue) || (requeued && waitingMerge)) {
       decide({ kind: DecisionKind.Skipped, reason: MERGING, ...of(item) })
       skipped++
       continue
     }
-    // The old tick starts only items its own queue holds as `queued`, after its `requeueWaiting`
-    // queued waiting ones again. A held pass asks only about a row whose handoff could let it pass.
-    const held = inputs.held.get(item.issue)
-    const requeued = held?.status === `waiting` && (!loadHeld || handoffs.has(item.issue)) &&
-      await requeueReason(github, held, state.updated) !== null
-    // A parked item's handoff finishes work and passes up to the cap; all else waits for the load.
-    const finishing = handoffs.has(item.issue) && (!held || requeued)
+    // A handoff or a merge to finish passes up to the cap; all else waits for the load.
+    const finishing = (handoff !== undefined || direct) && (!held || requeued)
     const heldBack = loadHeld &&
       (finishing ? finishCapped(loadHeld) : `held: ${loadHeld.hold.why}`)
     if (heldBack) {
@@ -380,7 +391,8 @@ async function pass(
       skipped++
       continue
     }
-    const room = noLeadRoom(item, rows.items.values(), inputs, state.started)
+    const mergeRun = inputs.mergeAfter.includes(item.issue)
+    const room = noLeadRoom(item, rows.items.values(), inputs, state.started, mergeRun)
     if (room?.total) {
       return decide({ kind: DecisionKind.Stopped, reason: room.why, project: null, issue: null })
     }
@@ -389,7 +401,7 @@ async function pass(
       skipped++
       continue
     }
-    const found = await check(github, item, state.ours.has(item.issue), state.now)
+    const found = await check(github, item, state.ours.has(item.issue), state.now, direct)
     if (
       `kind` in found &&
       (found.kind === DecisionKind.Dropped || found.kind === DecisionKind.Waiting)
@@ -403,6 +415,17 @@ async function pass(
     }
     if (`kind` in found) {
       decide({ kind: found.kind, reason: found.reason, ...of(item) })
+      skipped++
+      continue
+    }
+    // A parked item whose pipeline still runs can only wait, so it takes no slot and no cap place.
+    const pending = handoff ? await github.pendingChecks(handoff) : []
+    if (pending.length > 0) {
+      decide({
+        kind: DecisionKind.Skipped,
+        reason: `checks still running on ${pending.join(`, `)}`,
+        ...of(item),
+      })
       skipped++
       continue
     }

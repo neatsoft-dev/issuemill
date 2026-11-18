@@ -64,13 +64,16 @@ export function ceilingFull(
 
 /**
  * Why `slot` has no lead slot now, and whether that holds every run (`total`), or `null`. `items`
- * are the queue rows, `started` what this pass would start already.
+ * are the queue rows, `started` what this pass would start already. `mergeRun` is a run with
+ * `merge_after`, which no project limit holds back (the old `SKIPS_LIMIT`); the ceiling and the
+ * exclusive items still do.
  */
 export function noLeadRoom(
   slot: Slot,
   items: Iterable<QueueItem>,
   inputs: Pick<Inputs, `ceiling` | `limits` | `running`>,
   started: readonly Slot[],
+  mergeRun = false,
 ): { why: string; total: boolean } | null {
   const full = ceilingFull(inputs, started)
   if (full) return { why: full, total: true }
@@ -95,7 +98,7 @@ export function noLeadRoom(
     }
   }
   const limit = inputs.limits.get(slot.project) ?? 0
-  if (mine >= limit && !isUnblock(slot.source)) {
+  if (mine >= limit && !isUnblock(slot.source) && !mergeRun) {
     return { why: projectFull(slot.project, mine, limit), total: false }
   }
   return null

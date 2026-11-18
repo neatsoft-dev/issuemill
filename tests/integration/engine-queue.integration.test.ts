@@ -472,13 +472,21 @@ Deno.test(`an exclusive item holds its project: the next item is skipped`, async
 const oldItem = (
   sql: postgres.Sql,
   ref: string,
-  over: { status?: string; merges?: unknown; waitsOn?: string[]; handoff?: string } = {},
+  over: {
+    status?: string
+    merges?: unknown
+    waitsOn?: string[]
+    handoff?: string
+    mergeAfter?: boolean
+    mergeStopped?: boolean
+  } = {},
 ) =>
   sql`INSERT INTO engine_queue (issue, title, source, rank, status, planned_at, updated_at, merges,
-      waits_on, handoff)
+      waits_on, handoff, merge_after, merge_stopped)
     VALUES (${ref}, 't', 'p1', 1, ${over.status ?? `queued`}, ${NOW}, ${NOW},
       ${over.merges === undefined ? null : sql.json(over.merges as never)},
-      ${over.waitsOn === undefined ? null : sql.json(over.waitsOn)}, ${over.handoff ?? null})`
+      ${over.waitsOn === undefined ? null : sql.json(over.waitsOn)}, ${over.handoff ?? null},
+      ${over.mergeAfter ?? false}, ${over.mergeStopped ?? false})`
 
 Deno.test(`an item the old tick merges in code is skipped and takes no slot`, async () => {
   await withSchema(async (sql) => {
@@ -1574,5 +1582,309 @@ Deno.test(`a hold that cannot be recorded leaves none of the pass's rows`, async
     await expect(tick(deps(sql, github(P1(1)), BUSY))).rejects.toThrow(`tick_load_holds`)
     expect(await decisions(sql)).toEqual([])
     expect(await items(sql)).toEqual([])
+  })
+})
+
+const START = `next in the queue: p1`
+const SEED_4 = {
+  number: 4,
+  state: `open`,
+  repository_url: `https://api.github.com/repos/spy4x/seed`,
+}
+const through = (n: number) => `${WHY}; new work held, ${n} finishing run(s) let through`
+
+/** Registers financy with `leads` leads and nothing left to plan. */
+async function ready(sql: postgres.Sql, leads = 5) {
+  await project(sql, FINANCY, leads)
+  await planned(sql)
+}
+
+Deno.test(`a held pass lets a merge_after or merge_stopped item through and holds a plain one`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await oldItem(sql, `${FINANCY}#1`, { mergeAfter: true })
+    await oldItem(sql, `${FINANCY}#2`, { mergeStopped: true })
+    await oldItem(sql, `${FINANCY}#3`)
+    await tick(deps(sql, github(P1(1), P1(2), P1(3)), BUSY))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.WouldStart, `${FINANCY}#1`, START],
+      [DecisionKind.WouldStart, `${FINANCY}#2`, START],
+      [DecisionKind.Skipped, `${FINANCY}#3`, `held: ${WHY}`],
+      [DecisionKind.Stopped, null, through(2)],
+    ])
+    expect((await loadHolds(sql))[0].let_through).toEqual([`${FINANCY}#1`, `${FINANCY}#2`])
+  })
+})
+
+Deno.test(`a full project starts a merge_after item, in a held pass too, but not merge_stopped alone`, async () => {
+  for (const load of [signals(0, 0), BUSY]) {
+    await withSchema(async (sql) => {
+      await ready(sql, 1)
+      await run(sql)
+      await oldItem(sql, `${FINANCY}#1`, { mergeAfter: true })
+      await oldItem(sql, `${FINANCY}#2`, { mergeStopped: true })
+      await tick(deps(sql, github(P1(1), P1(2)), load))
+      expect((await held(sql)).slice(0, 2)).toEqual([
+        [DecisionKind.WouldStart, `${FINANCY}#1`, START],
+        [DecisionKind.Skipped, `${FINANCY}#2`, `financy has 2 of 1 lead runs`],
+      ])
+    })
+  }
+})
+
+Deno.test(`an item that finishes a merge counts against the cap of a held pass`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await meta(sql, `load_finish_cap`, `1`)
+    await oldItem(sql, `${FINANCY}#1`, { mergeAfter: true })
+    await oldItem(sql, `${FINANCY}#2`, { mergeStopped: true })
+    await tick(deps(sql, github(P1(1), P1(2)), BUSY))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.WouldStart, `${FINANCY}#1`, START],
+      [DecisionKind.Skipped, `${FINANCY}#2`, capped(1, 1)],
+      [DecisionKind.Stopped, null, through(1)],
+    ])
+  })
+})
+
+Deno.test(`a held pass lets a waiting merge item through only when it would be queued again`, async () => {
+  for (
+    const [state, expected] of [
+      [`CLOSED`, [DecisionKind.WouldStart, `${FINANCY}#1`, START]],
+      [`OPEN`, [DecisionKind.Skipped, `${FINANCY}#1`, `held: ${WHY}`]],
+    ] as const
+  ) {
+    await withSchema(async (sql) => {
+      await ready(sql)
+      await oldItem(sql, `${FINANCY}#1`, {
+        status: `waiting`,
+        waitsOn: [`spy4x/seed#4`],
+        mergeStopped: true,
+      })
+      const fake = github(P1(1))
+      fake.views.set(`spy4x/seed#4`, { ...fake.view(issue(4), `spy4x/seed`), state })
+      await tick(deps(sql, fake, BUSY))
+      expect((await held(sql))[0]).toEqual(expected)
+    })
+  }
+})
+
+Deno.test(`an item that finishes a merge starts past open blockers and "Needs first"`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await oldItem(sql, `${FINANCY}#1`, { mergeAfter: true })
+    await oldItem(sql, `${FINANCY}#2`, { mergeStopped: true })
+    await oldItem(sql, `${FINANCY}#3`)
+    const fake = github(P1(1), P1(2), P1(3), issue(11))
+    for (const n of [1, 2, 3]) {
+      fake.blockedBy.set(`${FINANCY}#${n}`, [SEED_4])
+      fake.views.set(`${FINANCY}#${n}`, { ...fake.view(P1(n), FINANCY), body: `Needs first: #11` })
+    }
+    const result = await tick(deps(sql, fake))
+    const rows = result!.decisions.filter((d) => d.issue !== `${FINANCY}#11`)
+      .map((d) => [d.kind, d.issue])
+    expect(rows).toContainEqual([DecisionKind.WouldStart, `${FINANCY}#1`])
+    expect(rows).toContainEqual([DecisionKind.WouldStart, `${FINANCY}#2`])
+    const asked = fake.calls.filter((argv) => argv.some((arg) => arg.includes(`blocked_by`)))
+      .map((argv) => argv[2])
+    expect(asked.filter((path) => /issues\/[12]\//.test(path))).toEqual([])
+    const row = (await items(sql)).find((item) => item.issue === `${FINANCY}#3`)
+    expect(row?.status).toBe(QueueStatus.Waiting)
+  })
+})
+
+Deno.test(`an item that finishes a merge is still dropped when closed or no longer a candidate`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await oldItem(sql, `${FINANCY}#1`, { mergeAfter: true })
+    await oldItem(sql, `${FINANCY}#2`, { mergeStopped: true })
+    const fake = github(P1(1), P1(2))
+    fake.views.set(`${FINANCY}#1`, { ...fake.view(P1(1), FINANCY), state: `CLOSED` })
+    const claimed = issue(2, [`p1-critical`, `in-progress`])
+    fake.views.set(`${FINANCY}#2`, fake.view(claimed, FINANCY))
+    await tick(deps(sql, fake))
+    expect((await held(sql)).slice(0, 2)).toEqual([
+      [DecisionKind.Dropped, `${FINANCY}#1`, `closed`],
+      [DecisionKind.Dropped, `${FINANCY}#2`, `no longer a candidate`],
+    ])
+  })
+})
+
+Deno.test(`a new plan keeps an unlisted merge_after item queued and drops a merge_stopped one`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await oldItem(sql, `${FINANCY}#1`, { mergeAfter: true })
+    await oldItem(sql, `${FINANCY}#2`, { mergeStopped: true })
+    const fake = github(P1(1), P1(2), P1(3))
+    fake.issues.set(FINANCY, [P1(1), P1(2)])
+    await tick(deps(sql, fake))
+    fake.issues.set(FINANCY, [P1(3)])
+    const second = await tick(deps(sql, fake))
+    expect(second?.decisions.filter((d) => d.issue === `${FINANCY}#1`).map((d) => d.kind))
+      .toEqual([DecisionKind.WouldStart])
+    expect((await items(sql)).map((row) => [row.issue, row.status, row.reason])).toEqual([
+      [`${FINANCY}#1`, QueueStatus.Queued, null],
+      [`${FINANCY}#2`, QueueStatus.Dropped, `no longer a candidate`],
+      [`${FINANCY}#3`, QueueStatus.Queued, null],
+    ])
+  })
+})
+
+/** One tick with old item 1 `waiting` with merges on `spy4x/seed#4`, whose state is `seed4`. */
+async function waitingMerge(sql: postgres.Sql, seed4: `OPEN` | `CLOSED`, load?: LoadSignals) {
+  await ready(sql)
+  await oldItem(sql, `${FINANCY}#1`, {
+    status: `waiting`,
+    waitsOn: [`spy4x/seed#4`],
+    merges: { pr: 12 },
+  })
+  const fake = github(P1(1), P1(2))
+  fake.views.set(`spy4x/seed#4`, { ...fake.view(issue(4), `spy4x/seed`), state: seed4 })
+  await tick(deps(sql, fake, load))
+  return await held(sql)
+}
+
+Deno.test(`a waiting item with merges that would be queued again is skipped as merging`, async () => {
+  await withSchema(async (sql) => {
+    expect(await waitingMerge(sql, `CLOSED`)).toEqual([
+      [DecisionKind.Skipped, `${FINANCY}#1`, MERGING],
+      [DecisionKind.WouldStart, `${FINANCY}#2`, START],
+    ])
+  })
+})
+
+Deno.test(`a waiting item with merges that would be queued again is merging in a held pass too`, async () => {
+  await withSchema(async (sql) => {
+    expect(await waitingMerge(sql, `CLOSED`, BUSY)).toEqual([
+      [DecisionKind.Skipped, `${FINANCY}#1`, MERGING],
+      [DecisionKind.Skipped, `${FINANCY}#2`, `held: ${WHY}`],
+      [DecisionKind.Stopped, null, WHY],
+    ])
+  })
+})
+
+Deno.test(`a waiting item with merges that would not be queued again is not merging`, async () => {
+  await withSchema(async (sql) => {
+    expect((await waitingMerge(sql, `OPEN`))[0]).toEqual(
+      [DecisionKind.Skipped, `${FINANCY}#1`, oldQueueHolds(`waiting`)],
+    )
+  })
+  await withSchema(async (sql) => {
+    expect((await waitingMerge(sql, `OPEN`, BUSY))[0]).toEqual(
+      [DecisionKind.Skipped, `${FINANCY}#1`, `held: ${WHY}`],
+    )
+  })
+})
+
+Deno.test(`the inputs carry handoff texts, merge flags and waiting merges of queued and waiting rows`, async () => {
+  await withSchema(async (sql) => {
+    await oldItem(sql, `${FINANCY}#1`, { handoff: `Next: spy4x/seed#7`, mergeAfter: true })
+    await oldItem(sql, `${FINANCY}#2`, {
+      status: `waiting`,
+      merges: { pr: 2 },
+      mergeStopped: true,
+    })
+    await oldItem(sql, `${FINANCY}#3`, { mergeAfter: true, mergeStopped: true })
+    await oldItem(sql, `${FINANCY}#4`, {
+      status: `claimed`,
+      handoff: `Next: stale`,
+      merges: { pr: 4 },
+      mergeAfter: true,
+      mergeStopped: true,
+    })
+    await oldItem(sql, `${FINANCY}#5`, { merges: { pr: 5 } })
+    const inputs = await sql.begin((tx) => readInputs(tx, NOW))
+    expect(inputs.handoffs).toEqual(new Map([[`${FINANCY}#1`, `Next: spy4x/seed#7`]]))
+    expect(inputs.mergeAfter).toEqual([`${FINANCY}#1`, `${FINANCY}#3`])
+    expect(inputs.mergeStopped).toEqual([`${FINANCY}#2`, `${FINANCY}#3`])
+    expect(inputs.waitingMerges).toEqual([`${FINANCY}#2`])
+  })
+})
+
+const PR_7 = `https://github.com/spy4x/financy/pull/7`
+const PR_8 = `https://github.com/spy4x/seed/pull/8`
+const prChecks = (fake: FakeGh) =>
+  fake.calls.filter((argv) => argv[1] === `pr` && argv[2] === `checks`)
+
+Deno.test(`a handoff item whose pull requests still run checks is skipped and takes no slot`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql, 1)
+    await oldItem(sql, `${FINANCY}#1`, { handoff: `PR ${FINANCY}#7, then ${PR_8}.` })
+    const fake = github(P1(1), P1(2))
+    fake.checks.set(`${FINANCY}#7`, [`pending`])
+    fake.checks.set(`spy4x/seed#8`, [`pass`, `pending`])
+    await tick(deps(sql, fake))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.Skipped, `${FINANCY}#1`, `checks still running on ${PR_7}, ${PR_8}`],
+      [DecisionKind.WouldStart, `${FINANCY}#2`, START],
+    ])
+    expect(prChecks(fake).length).toBe(2)
+  })
+})
+
+Deno.test(`in a held pass an item whose checks still run takes no place under the cap`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await meta(sql, `load_finish_cap`, `1`)
+    await oldItem(sql, `${FINANCY}#1`, { handoff: `PR ${FINANCY}#7` })
+    await oldItem(sql, `${FINANCY}#2`, { handoff: `Next: open the PR.` })
+    const fake = github(P1(1), P1(2))
+    fake.checks.set(`${FINANCY}#7`, [`pending`])
+    await tick(deps(sql, fake, BUSY))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.Skipped, `${FINANCY}#1`, `checks still running on ${PR_7}`],
+      [DecisionKind.WouldStart, `${FINANCY}#2`, START],
+      [DecisionKind.Stopped, null, through(1)],
+    ])
+    expect((await loadHolds(sql))[0].let_through).toEqual([`${FINANCY}#2`])
+  })
+})
+
+Deno.test(`a handoff item starts when gh cannot read its pull request's checks`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await oldItem(sql, `${FINANCY}#1`, { handoff: `PR ${FINANCY}#7` })
+    const fake = github(P1(1))
+    fake.failing.add(`${FINANCY}#7`)
+    await tick(deps(sql, fake))
+    expect(await held(sql)).toEqual([[DecisionKind.WouldStart, `${FINANCY}#1`, START]])
+    expect(prChecks(fake).length).toBe(1)
+  })
+})
+
+Deno.test(`a blocked handoff item waits without asking about its checks`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await oldItem(sql, `${FINANCY}#1`, { handoff: `PR ${FINANCY}#7` })
+    const fake = github(P1(1))
+    fake.blockedBy.set(`${FINANCY}#1`, [SEED_4])
+    fake.checks.set(`${FINANCY}#7`, [`pending`])
+    await tick(deps(sql, fake))
+    expect(prChecks(fake)).toEqual([])
+    expect((await items(sql))[0].status).toBe(QueueStatus.Waiting)
+  })
+})
+
+Deno.test(`running checks are named before another run on the same item`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await run(sql, { issue: `${FINANCY}#1` })
+    await oldItem(sql, `${FINANCY}#1`, { handoff: `PR ${FINANCY}#7` })
+    const fake = github(P1(1))
+    fake.checks.set(`${FINANCY}#7`, [`pending`])
+    await tick(deps(sql, fake))
+    expect((await held(sql))[0]).toEqual(
+      [DecisionKind.Skipped, `${FINANCY}#1`, `checks still running on ${PR_7}`],
+    )
+  })
+})
+
+Deno.test(`an item without a handoff never asks about checks`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await oldItem(sql, `${FINANCY}#1`, { mergeAfter: true })
+    const fake = github(P1(1))
+    await tick(deps(sql, fake))
+    expect(prChecks(fake)).toEqual([])
   })
 })

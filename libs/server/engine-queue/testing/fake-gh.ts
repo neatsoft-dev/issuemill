@@ -61,6 +61,11 @@ export interface FakeGh {
   search: unknown[] | null
   /** `gh pr view` answers for the gate sweep by `owner/repo#n`; a missing one fails. */
   gateViews: Map<string, unknown>
+  /**
+   * `gh pr checks` buckets by `owner/repo#n`. A missing one fails with no output, as a number that
+   * is an issue does; a pending bucket exits non-zero and still prints the JSON, as `gh` does.
+   */
+  checks: Map<string, string[]>
   /** Refs and repositories whose every command fails. */
   failing: Set<string>
   /** Raw output by the first four arguments after `gh`, such as `issue list -R x/y`. */
@@ -92,6 +97,7 @@ export function fakeGh(): FakeGh {
     waitingPulls: new Map(),
     search: [],
     gateViews: new Map(),
+    checks: new Map(),
     failing: new Set(),
     raw: new Map(),
     view: (issue, repo = `spy4x/seed`) => ({
@@ -130,6 +136,15 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     const ref = `${args[4]}#${args[2]}`
     const view = fake.gateViews.get(ref)
     return view && !fake.failing.has(ref) ? json(view) : failed(`Could not resolve to a PR`)
+  }
+  if (args[0] === `pr` && args[1] === `checks`) {
+    const ref = `${args[4]}#${args[2]}`
+    const buckets = fake.checks.get(ref)
+    if (!buckets || fake.failing.has(ref)) return failed(`GraphQL: Could not resolve to a PR`)
+    const stdout = JSON.stringify(buckets.map((bucket) => ({ bucket })))
+    return buckets.includes(`pending`)
+      ? { success: false, code: 8, stdout, stderr: `` }
+      : done(stdout)
   }
   if (args[0] === `issue` && args[1] === `list`) {
     const repo = args[3]

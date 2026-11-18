@@ -68,6 +68,26 @@ Deno.test(`a tooling item the milestone needs through a chain of waits is never 
   expect(milestoneFirst(fix, [fix, direct], none)).toBe(null)
 })
 
+Deno.test(`a tooling item with a handoff or a merge to finish is never held`, () => {
+  const work = milestone(`spy4x/ringmaster#268`)
+  const held = (over: Parameters<typeof inputs>[0]) =>
+    milestoneFirst(fix, [fix, work], inputs(over))
+  expect(held({ handoffs: new Map([[fix.issue, `Next: open the PR.`]]) })).toBe(null)
+  expect(held({ mergeAfter: [fix.issue] })).toBe(null)
+  expect(held({ mergeStopped: [fix.issue] })).toBe(null)
+})
+
+Deno.test(`another item's handoff or merge to finish does not free a tooling item`, () => {
+  const work = milestone(`spy4x/ringmaster#268`)
+  const other = `spy4x/ringmaster#1`
+  const over = {
+    handoffs: new Map([[other, `Next: open the PR.`]]),
+    mergeAfter: [other],
+    mergeStopped: [other],
+  }
+  expect(milestoneFirst(fix, [fix, work], inputs(over))).toBe(work.issue)
+})
+
 Deno.test(`the reason names the first milestone item by rank`, () => {
   const later = milestone(`spy4x/ringmaster#10`, { rank: 7 })
   const first = milestone(`spy4x/ringmaster#268`, { rank: 3 })

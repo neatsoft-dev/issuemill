@@ -132,6 +132,12 @@ const LABELED_JQ =
   `[.[] | select(.event == "labeled" and .label.name == "in-progress") | .created_at]`
 const Times = type(`string[]`)
 
+/** What `gh pr checks --json bucket` prints: anything else counts as no check running. */
+const Checks = type(`string.json.parse`).to(type({ "bucket?": `unknown` }).array())
+
+/** A pull request named in free text, as `owner/repo#n` or its GitHub URL: the old parser's. */
+const PULL_REF = /(?:github\.com\/)?\b([\w.-]+\/[\w.-]+)(?:\/pull\/|#)(\d+)\b/g
+
 /** `owner/repo#n` split, refusing a `.` or `..` name, which would walk another API path. */
 function parts(ref: string): [repo: string, n: string] {
   const match = ISSUE_REF.exec(ref)
@@ -175,6 +181,12 @@ export interface GitHub {
   ownOpenPulls(owner: string): Promise<SearchedPull[]>
   /** One pull request, `owner/repo#n`, as the gate sweep reads it. */
   gateView(ref: string): Promise<GateView>
+  /**
+   * The URLs of the pull requests named in `text` whose checks still run, one `gh` call per
+   * distinct pull request, one after another. A `gh` error or unreadable output counts as not
+   * pending, so a hiccup never holds an item forever.
+   */
+  pendingChecks(text: string): Promise<string[]>
 }
 
 /** {@link GitHub} over `gh`, run through `exec`. */
@@ -335,6 +347,24 @@ export function ghCli(exec: Exec): GitHub {
     gateView(ref) {
       const [repo, n] = parts(ref)
       return gh([`pr`, `view`, n, `-R`, repo, `--json`, GATE_PR_FIELDS], GateView)
+    },
+    async pendingChecks(text) {
+      const pulls = new Map(
+        [...text.matchAll(PULL_REF)].map(([, repo, n]) =>
+          [`https://github.com/${repo}/pull/${n}`, { repo, n }] as const
+        ),
+      )
+      const pending: string[] = []
+      for (const [url, { repo, n }] of pulls) {
+        // `gh pr checks` exits non-zero while checks are pending, so its exit code says nothing.
+        const out = await exec([`gh`, `pr`, `checks`, n, `--repo`, repo, `--json`, `bucket`], {
+          signal: AbortSignal.timeout(GH_TIMEOUT_MS),
+        }).catch(() => null)
+        const checks = Checks(out?.stdout ?? ``)
+        if (checks instanceof type.errors) continue
+        if (checks.some((check) => check.bucket === `pending`)) pending.push(url)
+      }
+      return pending
     },
   }
 }

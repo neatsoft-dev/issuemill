@@ -25,13 +25,16 @@ export const inputs = (over: Partial<Inputs> = {}): Inputs => ({
   claimed: [],
   taken: [],
   merging: [],
+  waitingMerges: [],
   blockedOrDone: [],
   held: new Map(),
   idleHolds: new Map(),
   endedRuns: new Map(),
   loadLimits: { pressure: 40, ci: 4, finishCap: 2 },
   finishing: 0,
-  handoffs: [],
+  handoffs: new Map(),
+  mergeAfter: [],
+  mergeStopped: [],
   ...over,
 })
 

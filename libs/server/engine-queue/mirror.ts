@@ -109,6 +109,11 @@ export interface Inputs {
    * a queued item that only watches a pipeline is not here.
    */
   merging: string[]
+  /**
+   * The waiting issues with `engine_queue.merges` set. The old tick reads `merging` after its
+   * `requeueWaiting`, so one it queues again in the same pass counts as merging.
+   */
+  waitingMerges: string[]
   /** The issues the old engine's queue holds as `blocked` or `done`: settled for the plan. */
   blockedOrDone: string[]
   /**
@@ -128,10 +133,15 @@ export interface Inputs {
   /** The running runs the old engine marked as finishing (`engine_events` kind `finishing`). */
   finishing: number
   /**
-   * The queued and waiting issues with a non-empty handoff. A held pass lets a queued one through
-   * as finishing, and a waiting one when the old `requeueWaiting` would queue it again.
+   * The queued and waiting issues with a non-empty handoff, with its text. A held pass lets a
+   * queued one through as finishing, and a waiting one when the old `requeueWaiting` would queue it
+   * again.
    */
-  handoffs: string[]
+  handoffs: Map<string, string>
+  /** The queued and waiting issues with `merge_after` set: finishing, as a handoff item is. */
+  mergeAfter: string[]
+  /** The queued and waiting issues with `merge_stopped` set: finishing, as a handoff item is. */
+  mergeStopped: string[]
 }
 
 /** An old queue row the old tick does not start as it stands: `done`, `blocked` or `waiting`. */
@@ -268,9 +278,14 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
   const held = await tx<{ issue: string; status: string; updatedAt: Date; waitsOn: unknown }[]>`
     SELECT issue, status, updated_at AS "updatedAt", waits_on AS "waitsOn" FROM engine_queue
      WHERE status IN ('blocked', 'done', 'waiting') ORDER BY issue`
-  const handoffs = await tx<{ issue: string }[]>`
-    SELECT issue FROM engine_queue
+  const waitingMerges = await tx<{ issue: string }[]>`
+    SELECT issue FROM engine_queue WHERE status = 'waiting' AND merges IS NOT NULL ORDER BY issue`
+  const handoffs = await tx<{ issue: string; handoff: string }[]>`
+    SELECT issue, handoff FROM engine_queue
      WHERE status IN ('queued', 'waiting') AND COALESCE(handoff, '') <> '' ORDER BY issue`
+  const mergeRuns = await tx<{ issue: string; after: boolean; stopped: boolean }[]>`
+    SELECT issue, merge_after AS after, merge_stopped AS stopped FROM engine_queue
+     WHERE status IN ('queued', 'waiting') AND (merge_after OR merge_stopped) ORDER BY issue`
   const [{ finishing }] = await tx<{ finishing: number }[]>`
     SELECT COUNT(DISTINCT e.run_id)::int AS finishing FROM engine_events e
       JOIN engine_runs r ON r.id = e.run_id
@@ -316,6 +331,7 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     claimed: claimed.map((row) => row.issue),
     taken: taken.map((row) => row.issue),
     merging: merging.map((row) => row.issue),
+    waitingMerges: waitingMerges.map((row) => row.issue),
     blockedOrDone: held.filter((row) => row.status !== `waiting`).map((row) => row.issue),
     held: new Map(held.map((row) => [row.issue, { ...row, waitsOn: stringList(row.waitsOn) }])),
     idleHolds,
@@ -326,6 +342,8 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
       finishCap: finishCapOf(meta.get(FINISH_CAP_KEY)),
     },
     finishing,
-    handoffs: handoffs.map((row) => row.issue),
+    handoffs: new Map(handoffs.map((row) => [row.issue, row.handoff])),
+    mergeAfter: mergeRuns.filter((row) => row.after).map((row) => row.issue),
+    mergeStopped: mergeRuns.filter((row) => row.stopped).map((row) => row.issue),
   }
 }

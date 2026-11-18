@@ -102,6 +102,92 @@ Deno.test(`open pull requests are read with what they close and commit, and chec
   await expect(github.openPullRequests(`spy4x/seed`)).rejects.toThrow(`unexpected shape`)
 })
 
+const PULL_7 = `https://github.com/spy4x/seed/pull/7`
+const checkCalls = (fake: FakeGh) => fake.calls.filter((argv) => argv[2] === `checks`)
+
+Deno.test(`pending checks are found through both ways of naming a pull request`, async () => {
+  const { fake, github } = setup()
+  fake.checks.set(`spy4x/seed#7`, [`pass`, `pending`])
+  fake.checks.set(`spy4x/oko#8`, [`pending`])
+  const text = `PR spy4x/seed#7 is open, then https://github.com/spy4x/oko/pull/8 follows.`
+  expect(await github.pendingChecks(text)).toEqual([PULL_7, `https://github.com/spy4x/oko/pull/8`])
+  expect(fake.calls[0]).toEqual([
+    `gh`,
+    `pr`,
+    `checks`,
+    `7`,
+    `--repo`,
+    `spy4x/seed`,
+    `--json`,
+    `bucket`,
+  ])
+})
+
+Deno.test(`a pull request named twice, in either form, is asked about once`, async () => {
+  const { fake, github } = setup()
+  fake.checks.set(`spy4x/seed#7`, [`pending`])
+  const text = `spy4x/seed#7, spy4x/seed#7 and github.com/spy4x/seed/pull/7`
+  expect(await github.pendingChecks(text)).toEqual([PULL_7])
+  expect(checkCalls(fake).length).toBe(1)
+})
+
+Deno.test(`finished checks, or none, are not pending`, async () => {
+  const { fake, github } = setup()
+  fake.checks.set(`spy4x/seed#7`, [`pass`, `fail`, `skipping`, `cancel`])
+  fake.checks.set(`spy4x/seed#8`, [])
+  expect(await github.pendingChecks(`spy4x/seed#7 spy4x/seed#8`)).toEqual([])
+})
+
+Deno.test(`text naming no pull request asks gh nothing`, async () => {
+  const { fake, github } = setup()
+  expect(await github.pendingChecks(`Next: fix #7, see /pull/8 and spy4x/seed.`)).toEqual([])
+  expect(fake.calls).toEqual([])
+})
+
+Deno.test(`a number that is an issue counts as not pending and the next pull request is still read`, async () => {
+  const { fake, github } = setup()
+  fake.checks.set(`spy4x/seed#7`, [`pending`])
+  expect(await github.pendingChecks(`spy4x/seed#3 then spy4x/seed#7`)).toEqual([PULL_7])
+})
+
+Deno.test(`unreadable checks output counts as not pending`, async () => {
+  for (const output of [`no checks reported`, `{"bucket":"pending"}`, `[1]`, `[null]`, ``]) {
+    const { fake, github } = setup()
+    fake.raw.set(`pr checks 7 --repo`, output)
+    expect(await github.pendingChecks(`spy4x/seed#7`)).toEqual([])
+  }
+})
+
+Deno.test(`a gh that cannot run counts as not pending`, async () => {
+  const github = ghCli(() => Promise.reject(new Error(`gh: not found`)))
+  expect(await github.pendingChecks(`spy4x/seed#7`)).toEqual([])
+})
+
+Deno.test(`handoff text with many pull requests costs one gh call each, one after another`, async () => {
+  let running = 0
+  let most = 0
+  const calls: string[] = []
+  const github = ghCli(async (argv) => {
+    most = Math.max(most, ++running)
+    calls.push(argv[3])
+    await Promise.resolve()
+    running--
+    return { success: true, code: 0, stdout: `[]`, stderr: `` }
+  })
+  const text = Array.from({ length: 200 }, (_, i) => `spy4x/seed#${i + 1}`).join(` `)
+  expect(await github.pendingChecks(text)).toEqual([])
+  expect(calls.length).toBe(200)
+  expect(most).toBe(1)
+})
+
+Deno.test(`hostile handoff text that names no pull request asks gh nothing`, async () => {
+  const { fake, github } = setup()
+  for (const text of [`a.`.repeat(5_000), `a/`.repeat(5_000), `a`.repeat(10_000)]) {
+    expect(await github.pendingChecks(text)).toEqual([])
+  }
+  expect(fake.calls).toEqual([])
+})
+
 Deno.test(`the claim's time is the latest in-progress label over every timeline page, else 0`, async () => {
   const { fake, github } = setup()
   expect(await github.inProgressSince(REF)).toBe(0)
