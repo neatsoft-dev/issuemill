@@ -30,7 +30,23 @@ export enum DecisionKind {
   WouldContinue = 6,
   /** The old engine would start a planning run on a focus repository, named in the reason. */
   WouldPlan = 7,
+  /** The old engine would hold the item's merge: main of the PR's repository is red. */
+  WouldHoldMerge = 8,
+  /** The old engine would file a fix issue for a new red streak. */
+  WouldFileFix = 9,
+  /** The old engine would send the urgent alert of a new red streak. */
+  WouldAlert = 10,
 }
+
+/**
+ * The kinds the red-main step records. The shadow report's queue comparison leaves them out: they
+ * sit beside an item's other rows and say nothing about whether it would start.
+ */
+export const RED_MAIN_KINDS = [
+  DecisionKind.WouldHoldMerge,
+  DecisionKind.WouldFileFix,
+  DecisionKind.WouldAlert,
+]
 
 /** Why a project off shadow mode still starts nothing. */
 export const LIVE_LATER = `live starts arrive with the handover (spy4x/ringmaster#60)`

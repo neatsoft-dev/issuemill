@@ -33,6 +33,10 @@ which reads nothing.
   minutes before the new engine's first choice of the issue counts too, even before the window,
   since the mirror copies every 5 minutes. **Only new** and **only old** hold the rest.
 
+The report leaves out the tick's red-main rows (`would_hold_merge`, `would_file_fix` and
+`would_alert`, [engine-queue.md](engine-queue.md#one-pass)): they say nothing about whether an item
+would start.
+
 ## The reasons
 
 Each issue carries two reasons, each with the time of the row it comes from.

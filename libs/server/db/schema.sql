@@ -2288,13 +2288,14 @@ CREATE TABLE tick_decisions (
     -- NULL for a stop that holds every project.
     project TEXT,
     issue TEXT,
-    -- 1 would_start, 2 skipped, 3 waiting, 4 dropped, 5 stopped, 6 would_continue, 7 would_plan.
+    -- 1 would_start, 2 skipped, 3 waiting, 4 dropped, 5 stopped, 6 would_continue, 7 would_plan,
+    -- 8 would_hold_merge, 9 would_file_fix, 10 would_alert.
     kind INT2 NOT NULL,
     reason TEXT NOT NULL,
     rank INT4,
     -- The issues a `waiting` decision waits on.
     waits_on TEXT[] NOT NULL DEFAULT '{}',
-    CONSTRAINT tick_decisions_kind_check CHECK (kind BETWEEN 1 AND 7)
+    CONSTRAINT tick_decisions_kind_check CHECK (kind BETWEEN 1 AND 10)
 );
 
 CREATE INDEX tick_decisions_by_tick ON tick_decisions (tick_id, id);
@@ -2494,4 +2495,12 @@ CREATE TABLE tick_load_holds (
     value FLOAT8 NOT NULL,
     lim FLOAT8 NOT NULL,
     let_through JSONB
+);
+
+-- The red streaks the shadow tick has decided (docs/engine-queue.md). `issue` is the streak's fix
+-- issue, `owner/repo#n`, NULL until the mirror shows one.
+CREATE TABLE tick_red_mains (
+    repo TEXT PRIMARY KEY,
+    pipeline INT4 NOT NULL,
+    issue TEXT
 );

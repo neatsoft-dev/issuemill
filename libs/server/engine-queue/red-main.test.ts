@@ -1,0 +1,129 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import { DecisionKind } from "./queue.ts"
+import { heldMerge, heldMerges, pendingPrs, type RedMain, streakStep } from "./red-main.ts"
+
+const REPO = `spy4x/financy`
+const FIX = `${REPO}#90`
+const red = (over: Partial<RedMain> = {}): RedMain => ({
+  repo: REPO,
+  pipeline: 7,
+  issue: FIX,
+  ...over,
+})
+const mains = (...rows: RedMain[]) => new Map(rows.map((row) => [row.repo, row]))
+const kinds = (mirrored: RedMain[], recorded: RedMain[]) =>
+  streakStep(mirrored, recorded).decisions.map((decision) => decision.kind)
+const NEW_STREAK = [DecisionKind.WouldFileFix, DecisionKind.WouldAlert]
+
+Deno.test(`pendingPrs reads the pr of each entry that has a string one`, () => {
+  expect(pendingPrs([{ pr: `${REPO}#1` }, { pr: 2 }, null, `x`, {}, { pr: `${REPO}#3` }]))
+    .toEqual([`${REPO}#1`, `${REPO}#3`])
+})
+
+Deno.test(`pendingPrs gives no PR for merges that are no list`, () => {
+  for (const merges of [null, undefined, `[{"pr":"a/b#1"}]`, 3, { pr: `a/b#1` }]) {
+    expect(pendingPrs(merges)).toEqual([])
+  }
+})
+
+Deno.test(`a PR in a red repository holds the item, naming the pipeline and the fix issue`, () => {
+  expect(heldMerge(`${REPO}#1`, [`${REPO}#5`], mains(red()))).toEqual({
+    kind: DecisionKind.WouldHoldMerge,
+    reason: `held merge of ${REPO}#5: main of ${REPO} is red (pipeline 7); fix issue ${FIX}`,
+    project: `financy`,
+    issue: `${REPO}#1`,
+    rank: null,
+    waitsOn: [],
+  })
+})
+
+Deno.test(`a red repository with no fix issue holds the item and names no fix issue`, () => {
+  expect(heldMerge(`${REPO}#1`, [`${REPO}#5`], mains(red({ issue: null })))?.reason)
+    .toBe(`held merge of ${REPO}#5: main of ${REPO} is red (pipeline 7)`)
+})
+
+Deno.test(`a PR in a green repository holds nothing`, () => {
+  expect(heldMerge(`${REPO}#1`, [`spy4x/seed#5`], mains(red()))).toBeNull()
+})
+
+Deno.test(`the item that is the repository's fix issue is not held`, () => {
+  expect(heldMerge(FIX, [`${REPO}#5`], mains(red()))).toBeNull()
+})
+
+Deno.test(`the fix issue of one repository is still held by another red repository`, () => {
+  const seed = red({ repo: `spy4x/seed`, issue: `spy4x/seed#2` })
+  expect(heldMerge(FIX, [`${REPO}#5`, `spy4x/seed#6`], mains(red(), seed))?.reason)
+    .toContain(`held merge of spy4x/seed#6`)
+})
+
+Deno.test(`the project of a hold is the item's repository, not the PR's`, () => {
+  const seed = red({ repo: `spy4x/seed`, issue: null })
+  expect(heldMerge(`${REPO}#1`, [`spy4x/seed#6`], mains(seed))?.project).toBe(`financy`)
+})
+
+Deno.test(`one item with two held PRs records one hold`, () => {
+  const pending = [{ issue: `${REPO}#1`, merges: [{ pr: `${REPO}#5` }, { pr: `${REPO}#6` }] }]
+  expect(heldMerges(pending, [red()]).map((decision) => decision.reason)).toEqual([
+    `held merge of ${REPO}#5: main of ${REPO} is red (pipeline 7); fix issue ${FIX}`,
+  ])
+})
+
+Deno.test(`an item with unreadable merges records no hold`, () => {
+  expect(heldMerges([{ issue: `${REPO}#1`, merges: `oops` }], [red()])).toEqual([])
+})
+
+Deno.test(`a repository with no recorded row opens a streak with one fix and one alert row`, () => {
+  const main = red()
+  const why = `main of ${REPO} is red (pipeline 7); fix issue ${FIX}`
+  const row = { project: `financy`, issue: FIX, rank: null, waitsOn: [] }
+  expect(streakStep([main], [])).toEqual({
+    decisions: [
+      { kind: DecisionKind.WouldFileFix, reason: `would file a fix issue: ${why}`, ...row },
+      { kind: DecisionKind.WouldAlert, reason: `would alert: ${why}`, ...row },
+    ],
+    write: [main],
+    remove: [],
+  })
+})
+
+Deno.test(`a new streak with no fix issue yet records its decisions with a null issue`, () => {
+  const { decisions } = streakStep([red({ issue: null })], [])
+  expect(decisions.map((decision) => decision.issue)).toEqual([null, null])
+})
+
+Deno.test(`a recorded row with another pipeline is a new streak`, () => {
+  const main = red({ pipeline: 8 })
+  expect(kinds([main], [red()])).toEqual(NEW_STREAK)
+  expect(streakStep([main], [red()]).write).toEqual([main])
+})
+
+Deno.test(`a recorded fix issue the mirror replaced is a new streak on the same pipeline`, () => {
+  const main = red({ issue: `${REPO}#91` })
+  expect(kinds([main], [red()])).toEqual(NEW_STREAK)
+  expect(streakStep([main], [red()]).write).toEqual([main])
+})
+
+Deno.test(`a recorded fix issue the mirror cleared is a new streak on the same pipeline`, () => {
+  const main = red({ issue: null })
+  expect(kinds([main], [red()])).toEqual(NEW_STREAK)
+  expect(streakStep([main], [red()]).write).toEqual([main])
+})
+
+Deno.test(`a fix issue appearing on a recorded row is stored as the same streak`, () => {
+  expect(streakStep([red()], [red({ issue: null })])).toEqual({
+    decisions: [],
+    write: [red()],
+    remove: [],
+  })
+})
+
+Deno.test(`an unchanged streak records and writes nothing`, () => {
+  expect(streakStep([red()], [red()])).toEqual({ decisions: [], write: [], remove: [] })
+  const open = red({ issue: null })
+  expect(streakStep([open], [open])).toEqual({ decisions: [], write: [], remove: [] })
+})
+
+Deno.test(`a recorded repository the mirror no longer shows is deleted with no decision`, () => {
+  expect(streakStep([], [red()])).toEqual({ decisions: [], write: [], remove: [REPO] })
+})

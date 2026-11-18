@@ -65,6 +65,7 @@ import {
   WAITS_IN_QUEUE,
   WATCHING,
 } from "./queue.ts"
+import { heldMerges, streakStep } from "./red-main.ts"
 import { repoOf, textBlockers } from "./refs.ts"
 import { ceilingFull, noLeadRoom, type Slot } from "./room.ts"
 import { resumable, staleClaims } from "./stale.ts"
@@ -75,9 +76,11 @@ import {
   lockTick,
   readItems,
   readPlan,
+  readRedStreaks,
   recordLoadHold,
   saveItem,
   savePlan,
+  saveRedStreaks,
 } from "./store.ts"
 import {
   applyWakes,
@@ -186,8 +189,10 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * stays fresh while paused or at a limit; it never fails the pass. Then the gate sweep's GitHub
  * read (`gate-sweep.ts`), outside the transaction too, whose lines join the pass's; inside it, before
  * the stops as in the old tick, each gate-passed PR it found is a `would_start` row (or `skipped`
- * while a run holds its item) that takes no lead slot. Then the stops (paused, budget, the overall ceiling, usage),
- * each one `stopped` row that ends the pass. Then the load hold (`load-hold.ts`): a held pass plans
+ * while a run holds its item) that takes no lead slot. Then the red mains (`red-main.ts`), also
+ * before the stops and skipped entirely while the old engine is paused: a `would_hold_merge` row per
+ * held item, and a `would_file_fix` and a `would_alert` row per new streak. Then the stops (paused,
+ * budget, the overall ceiling, usage), each one `stopped` row that ends the pass. Then the load hold (`load-hold.ts`): a held pass plans
  * nothing, lets only finishing runs through up to its cap, skips every other item, ends with its own
  * `stopped` row unless a ceiling or {@link NO_FOCUS} ended it first, and is recorded in
  * `tick_load_holds`. The focus's parked lead runs it would continue (`parked.ts`, `focus.ts`):
@@ -231,6 +236,8 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
     const inputs = await readInputs(tx, now)
     // Before the stops, as in the old tick: a gate-passed PR is adopted at any limit.
     decisions.push(...await adoptGates(tx, swept.found, inputs.running, now))
+    // Before the stops too: the old `mergeReady` returns at once only while paused.
+    if (!inputs.paused) decisions.push(...await redMainDecisions(tx, inputs))
     const rows: Rows = {
       items: new Map((await readItems(tx)).map((item) => [item.issue, item])),
       changed: new Set(),
@@ -308,6 +315,16 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
     if (held) await recordLoadHold(tx, tickId, held, now)
     return { tickId, decisions, lines, waiting }
   }) as TickResult | null
+}
+
+/** Records the red streaks the mirror shows and answers their decisions, then the held merges. */
+async function redMainDecisions(
+  tx: postgres.TransactionSql,
+  inputs: Inputs,
+): Promise<Decision[]> {
+  const step = streakStep(inputs.redMains, await readRedStreaks(tx))
+  await saveRedStreaks(tx, step)
+  return [...step.decisions, ...heldMerges(inputs.pendingMerges, inputs.redMains)]
 }
 
 /**

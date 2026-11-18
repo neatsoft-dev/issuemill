@@ -22,6 +22,9 @@ export const KINDS: Record<DecisionKind, string> = {
   [DecisionKind.Stopped]: `stopped`,
   [DecisionKind.WouldContinue]: `would_continue`,
   [DecisionKind.WouldPlan]: `would_plan`,
+  [DecisionKind.WouldHoldMerge]: `would_hold_merge`,
+  [DecisionKind.WouldFileFix]: `would_file_fix`,
+  [DecisionKind.WouldAlert]: `would_alert`,
 }
 
 /**

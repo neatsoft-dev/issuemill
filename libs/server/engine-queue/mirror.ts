@@ -25,6 +25,7 @@ import {
   pressureLimitOf,
   pressureOtherLimitOf,
 } from "./load-hold.ts"
+import type { PendingMerge, RedMain } from "./red-main.ts"
 import { ISSUE_REF } from "./refs.ts"
 
 /** The daily budget in whole dollars when `daily_budget_usd` is unset or no valid budget. */
@@ -150,6 +151,10 @@ export interface Inputs {
   mergeAfter: string[]
   /** The queued and waiting issues with `merge_stopped` set: finishing, as a handoff item is. */
   mergeStopped: string[]
+  /** The mains the old engine last read as red (`engine_red_mains`). */
+  redMains: RedMain[]
+  /** The queued and waiting issues with `engine_queue.merges` set, with the stored value. */
+  pendingMerges: PendingMerge[]
 }
 
 /** An old queue row the old tick does not start as it stands: `done`, `blocked` or `waiting`. */
@@ -303,6 +308,11 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
   const mergeRuns = await tx<{ issue: string; after: boolean; stopped: boolean }[]>`
     SELECT issue, merge_after AS after, merge_stopped AS stopped FROM engine_queue
      WHERE status IN ('queued', 'waiting') AND (merge_after OR merge_stopped) ORDER BY issue`
+  const redMains = await tx<RedMain[]>`
+    SELECT repo, pipeline, issue FROM engine_red_mains ORDER BY repo`
+  const pendingMerges = await tx<PendingMerge[]>`
+    SELECT issue, merges FROM engine_queue
+     WHERE status IN ('queued', 'waiting') AND merges IS NOT NULL ORDER BY issue`
   const [{ finishing }] = await tx<{ finishing: number }[]>`
     SELECT COUNT(DISTINCT e.run_id)::int AS finishing FROM engine_events e
       JOIN engine_runs r ON r.id = e.run_id
@@ -371,5 +381,7 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     handoffs: new Map(handoffs.map((row) => [row.issue, row.handoff])),
     mergeAfter: mergeRuns.filter((row) => row.after).map((row) => row.issue),
     mergeStopped: mergeRuns.filter((row) => row.stopped).map((row) => row.issue),
+    redMains: redMains.map((row) => ({ ...row })),
+    pendingMerges: pendingMerges.map((row) => ({ ...row })),
   }
 }

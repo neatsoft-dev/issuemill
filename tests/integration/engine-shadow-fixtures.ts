@@ -21,6 +21,7 @@ export const SHADOW_MIGRATIONS = [
   `2026_12_16_0007_engine_queue.sql`,
   `2026_12_16_0008_tick_decision_kinds.sql`,
   `2026_12_16_0024_engine_wakes_red_mains_releases.sql`,
+  `2026_12_16_0026_tick_red_mains.sql`,
 ]
 
 /** The day the fixtures live on, and a time of it. */

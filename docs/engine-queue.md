@@ -22,7 +22,7 @@ The tick writes only this instance's tables, never the mirror's or GitHub.
 
 | Source               | What the tick takes from it                                                                                                                                                                      |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| The mirror           | The old engine's settings (paused, daily budget, overall ceiling, each repository's planner order and planning input), projects and lead limits, runs, events, the issues its queue claimed, and its queue rows' handoffs, merges and merge flags. |
+| The mirror           | The old engine's settings (paused, daily budget, overall ceiling, each repository's planner order and planning input), projects and lead limits, runs, events, the issues its queue claimed, its queue rows' handoffs, merges and merge flags, and its red mains. |
 | The usage cache      | Session and weekly usage, as the old engine cached it. The tick never runs `claude -p /usage`.                                                                                                   |
 | GitHub, through `gh` | Focus repositories' issues and milestones, tooling fixes from `spy4x/dotfiles` and `spy4x/ringmaster`, blockers, stale claims, the checks of pull requests a handoff names, and every 10 minutes "Waiting on you" and the owner's open PRs with their comments (the gate sweep). |
 
@@ -72,6 +72,19 @@ The rest runs in one transaction; another tick running at the same time makes th
    a `would_start` row at rank 0 whose reason starts with `gate-sweep:`, recorded in
    `gate_adoptions`. These rows take no lead slot and change no queue item: the old engine merges
    the PR in code once its checks pass.
+
+   **The red mains** come next, also before the stops, because the old engine's `mergeReady` runs
+   before them too. While the old engine is paused this step does nothing at all: no row, and
+   `tick_red_mains` stays as it is. Otherwise it compares the mirrored `engine_red_mains` with
+   `tick_red_mains`. A repository with no recorded row, another pipeline, or a recorded fix issue
+   the mirror no longer shows opens a new streak: one `would_file_fix` and one `would_alert` row,
+   whatever the mirror's `issue` and `alerted` say, because the mirror usually first shows a streak
+   after the old tick already filed and alerted. A fix issue appearing on a recorded streak is
+   stored with no row, and a recorded repository the mirror no longer shows went green, so its row
+   is deleted. Then each `queued` or `waiting` item of the old queue with pending merges gets one
+   `would_hold_merge` row when a PR of it is in a red repository, unless the item is that
+   repository's fix issue. The row is extra: the item keeps its own decision below. Merges that
+   are no list, and entries without a string `pr`, count as no PR.
 2. **The stops**, in the old engine's order: paused, today's spend at the budget, the overall
    ceiling reached, session usage at 90% or weekly at 95%. The first that holds is one `stopped`
    row, and the pass ends.
@@ -234,8 +247,10 @@ since this repository has no environment setting for the tick.
 
 Merges in code are a decision only: an item the old tick merges is skipped
 ([spy4x/ringmaster#377](https://github.com/spy4x/ringmaster/issues/377)), and the old engine still
-merges. The gate sweep is a decision only too. The idle hold is read, never set: the old engine
-sets it after an idle streak. Not here yet: answers, leases, the hold's setting and the merges
+merges. The gate sweep is a decision only too. So is a red main: the tick files no fix issue,
+sends no alert and calls neither GitHub nor Woodpecker for it. It reads the mirror, so unlike the
+old tick it holds while the mirrored row exists even when Woodpecker cannot be read. The idle hold
+is read, never set: the old engine sets it after an idle streak. Not here yet: answers, leases, the hold's setting and the merges
 themselves, which the old engine does until the handover (spy4x/ringmaster#60).
 
 ## When a pass runs
@@ -263,12 +278,13 @@ pass.
 | Table             | What it holds                                                                          |
 | ----------------- | -------------------------------------------------------------------------------------- |
 | `queue_items`     | One row per issue: rank, status (1 queued, 2 waiting, 3 dropped), reason, blockers     |
-| `tick_decisions`  | One row per decision (kind 1–7), all rows of a tick sharing `tick_id`                  |
+| `tick_decisions`  | One row per decision (kind 1–10), all rows of a tick sharing `tick_id`                 |
 | `queue_projects`  | Per project, `shadow`; a project without a row is in shadow mode                       |
 | `queue_plan`      | One row: the last plan's hashes and time, which decide when to plan again              |
 | `gate_sweep`      | One row: when the last gate sweep started                                              |
 | `gate_adoptions`  | One row per PR head the gate sweep adopted (`pr`, `head`, `adopted_at`)                |
 | `tick_load_holds` | One row per held pass: signal, value, limit and what it let through; kept for 30 days |
+| `tick_red_mains`  | One row per red streak the tick has decided (`repo`, `pipeline`, `issue`), deleted when main is green |
 
 A project set to `shadow = false` still starts nothing: its items get `stopped` with the reason
 "live starts arrive with the handover (spy4x/ringmaster#60)".

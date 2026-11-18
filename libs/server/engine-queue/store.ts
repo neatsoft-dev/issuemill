@@ -1,7 +1,7 @@
 /**
  * The shadow queue in Postgres: `queue_items`, `tick_decisions`, `queue_projects` and `queue_plan`
- * (`2026_12_16_0007_engine_queue.sql`). Plain queries, one per need; the tick decides. Never an
- * `engine_*` table: those belong to the mirror.
+ * (`2026_12_16_0007_engine_queue.sql`), and `tick_red_mains`. Plain queries, one per need; the tick
+ * decides. Never an `engine_*` table: those belong to the mirror.
  *
  * @module
  */
@@ -10,6 +10,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import type { HeldPass } from "./load-hold.ts"
 import type { PlanHashes, PlanState } from "./plan.ts"
 import type { Decision, QueueItem, QueueStatus } from "./queue.ts"
+import type { RedMain, StreakStep } from "./red-main.ts"
 
 /** Every queue row, lowest rank first. */
 export async function readItems(tx: postgres.TransactionSql): Promise<QueueItem[]> {
@@ -77,6 +78,25 @@ export async function recordLoadHold(
     INSERT INTO tick_load_holds (tick_id, at, signal, value, lim, let_through)
     VALUES (${tickId}, ${now}, ${hold.signal}, ${hold.value}, ${hold.limit},
       ${letThrough.length > 0 ? tx.json(letThrough) : null})`
+}
+
+/** The red streaks the tick has already decided. */
+export async function readRedStreaks(tx: postgres.TransactionSql): Promise<RedMain[]> {
+  const rows = await tx<RedMain[]>`SELECT repo, pipeline, issue FROM tick_red_mains ORDER BY repo`
+  return rows.map((row) => ({ ...row }))
+}
+
+/** Writes the rows `step` changed and deletes the streaks that ended. */
+export async function saveRedStreaks(
+  tx: postgres.TransactionSql,
+  { write, remove }: Pick<StreakStep, `write` | `remove`>,
+): Promise<void> {
+  for (const { repo, pipeline, issue } of write) {
+    await tx`
+      INSERT INTO tick_red_mains (repo, pipeline, issue) VALUES (${repo}, ${pipeline}, ${issue})
+      ON CONFLICT (repo) DO UPDATE SET pipeline = excluded.pipeline, issue = excluded.issue`
+  }
+  if (remove.length > 0) await tx`DELETE FROM tick_red_mains WHERE repo IN ${tx(remove)}`
 }
 
 /** The last plan's hashes and time, or `null` before the first plan. */

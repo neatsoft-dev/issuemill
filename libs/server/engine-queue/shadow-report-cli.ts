@@ -10,6 +10,7 @@ import { type } from "arktype"
 import { Day } from "@domain/engine"
 import type { Outcome } from "./cli.ts"
 import { runProject } from "./mirror.ts"
+import { RED_MAIN_KINDS } from "./queue.ts"
 import {
   compareDay,
   dayEnd,
@@ -69,8 +70,11 @@ export async function readReportInputs(sql: postgres.Sql, day: string): Promise<
   const to = dayEnd(day)
   const early = new Date(from.getTime() - MATCH_SLACK_MS)
   return await sql.begin(`ISOLATION LEVEL REPEATABLE READ READ ONLY`, async (tx) => {
+    // The queue comparison reads whether an item would start; a red-main row says nothing of that.
+    const compared = tx`kind NOT IN ${tx(RED_MAIN_KINDS)}`
     const issues = tx`
-      SELECT issue FROM tick_decisions WHERE at >= ${from} AND at < ${to} AND issue IS NOT NULL
+      SELECT issue FROM tick_decisions
+       WHERE at >= ${from} AND at < ${to} AND issue IS NOT NULL AND ${compared}
       UNION SELECT issue FROM engine_runs
        WHERE name = 'tick' AND started_at >= ${early} AND started_at < ${to}`
     const decisions = checked(
@@ -78,7 +82,7 @@ export async function readReportInputs(sql: postgres.Sql, day: string): Promise<
       DecisionRows,
       await tx`
         SELECT tick_id, at, project, issue, kind, reason, rank, waits_on FROM tick_decisions
-         WHERE at >= ${from} AND at < ${to} ORDER BY at, id`,
+         WHERE at >= ${from} AND at < ${to} AND ${compared} ORDER BY at, id`,
     )
     const runs = checked(
       `engine_runs`,

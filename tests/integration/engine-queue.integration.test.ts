@@ -14,6 +14,7 @@ import {
   MERGING,
   oldQueueHolds,
   QueueStatus,
+  RED_MAIN_KINDS,
   WAITS_IN_QUEUE,
   WATCHING,
 } from "@server/engine-queue/queue.ts"
@@ -32,6 +33,7 @@ import { applyMigrations } from "./migrations.ts"
  * docs/handoff.md); it fails when they are missing rather than skipping.
  */
 
+const RED_MAINS_MIGRATION = `2026_12_16_0026_tick_red_mains.sql`
 const MIGRATIONS = [
   `2026_12_16_0004_engine_tables.sql`,
   `2026_12_16_0021_engine_load_hold_signals.sql`,
@@ -43,11 +45,15 @@ const MIGRATIONS = [
   `2026_12_16_0022_engine_outcomes_causes.sql`,
   `2026_12_16_0023_tick_load_holds.sql`,
   `2026_12_16_0024_engine_wakes_red_mains_releases.sql`,
+  RED_MAINS_MIGRATION,
 ]
 const NOW = new Date(`2026-11-12T05:00:00.000Z`)
 const FINANCY = `spy4x/financy`
 
-async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
+async function withSchema(
+  body: (sql: postgres.Sql) => Promise<void>,
+  migrations: readonly string[] = MIGRATIONS,
+): Promise<void> {
   const settings = buildPostgresOptions(requireDbConnection())
   const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
   const schema = `engine_queue_test_${uuidV7().replaceAll(`-`, ``)}`
@@ -59,7 +65,7 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
   })
   try {
     await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql, MIGRATIONS)
+    await applyMigrations(sql, migrations)
     // A gate sweep that just ran, so a test not about the sweep sees no `gh search prs`.
     await sql`INSERT INTO gate_sweep (swept_at) VALUES (${NOW})`
     await body(sql)
@@ -2517,6 +2523,185 @@ async function ready(sql: postgres.Sql, leads = 5) {
   await project(sql, FINANCY, leads)
   await planned(sql)
 }
+
+/** Mirrors a red main of `repo`, as the old engine's `red_mains` row reads now. */
+const redMain = (sql: postgres.Sql, repo: string, pipeline: number, fix: string | null = null) =>
+  sql`INSERT INTO engine_red_mains (repo, pipeline, issue) VALUES (${repo}, ${pipeline}, ${fix})
+    ON CONFLICT (repo) DO UPDATE SET pipeline = excluded.pipeline, issue = excluded.issue`
+
+/** Adds an old queue item with one pending merge of `pr`. */
+const pendingMerge = (sql: postgres.Sql, ref: string, pr: string, status = `queued`) =>
+  oldItem(sql, ref, { status, merges: [{ pr }] })
+
+/** The pass's red-main rows, in order. */
+const redRows = async (sql: postgres.Sql) =>
+  (await held(sql)).filter(([kind]) => RED_MAIN_KINDS.includes(kind as DecisionKind))
+
+const redKinds = async (sql: postgres.Sql) => (await redRows(sql)).map(([kind]) => kind)
+const heldItems = async (sql: postgres.Sql) =>
+  (await redRows(sql)).filter(([kind]) => kind === HOLD).map(([, ref]) => ref)
+const streaks = (sql: postgres.Sql) =>
+  sql`SELECT repo, pipeline, issue FROM tick_red_mains ORDER BY repo`
+const RED = `main of ${FINANCY} is red (pipeline 7)`
+const HOLD = DecisionKind.WouldHoldMerge
+const FILE = DecisionKind.WouldFileFix
+const ALERT = DecisionKind.WouldAlert
+
+Deno.test(`a red main holds an item with a pending merge there, not one in a green repository`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await redMain(sql, FINANCY, 7)
+    await pendingMerge(sql, `${FINANCY}#1`, `${FINANCY}#11`)
+    await pendingMerge(sql, `${FINANCY}#2`, `spy4x/seed#12`)
+    await tick(deps(sql, github(P1(1), P1(2))))
+    expect(await redRows(sql)).toEqual([
+      [FILE, null, `would file a fix issue: ${RED}`],
+      [ALERT, null, `would alert: ${RED}`],
+      [HOLD, `${FINANCY}#1`, `held merge of ${FINANCY}#11: ${RED}`],
+    ])
+    // The hold is an extra row: the item keeps the skip the old tick's merge gives it.
+    expect(await held(sql)).toContainEqual([DecisionKind.Skipped, `${FINANCY}#1`, MERGING])
+  })
+})
+
+Deno.test(`only queued and waiting items with readable merges are held`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await redMain(sql, FINANCY, 7)
+    await pendingMerge(sql, `${FINANCY}#1`, `${FINANCY}#11`, `waiting`)
+    await pendingMerge(sql, `${FINANCY}#2`, `${FINANCY}#12`, `done`)
+    await oldItem(sql, `${FINANCY}#3`, { merges: { pr: `${FINANCY}#13` } })
+    await tick(deps(sql, github()))
+    expect(await heldItems(sql)).toEqual([`${FINANCY}#1`])
+  })
+})
+
+Deno.test(`the item whose issue is the streak's fix issue is not held`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await redMain(sql, FINANCY, 7, `${FINANCY}#1`)
+    await pendingMerge(sql, `${FINANCY}#1`, `${FINANCY}#11`)
+    await pendingMerge(sql, `${FINANCY}#2`, `${FINANCY}#12`)
+    await tick(deps(sql, github(P1(1), P1(2))))
+    expect(await heldItems(sql)).toEqual([`${FINANCY}#2`])
+  })
+})
+
+Deno.test(`two passes on one streak record one fix and one alert decision and two holds`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await redMain(sql, FINANCY, 7)
+    await pendingMerge(sql, `${FINANCY}#1`, `${FINANCY}#11`)
+    await tick(deps(sql, github(P1(1))))
+    await tick(deps(sql, github(P1(1))))
+    expect(await redKinds(sql)).toEqual([FILE, ALERT, HOLD, HOLD])
+  })
+})
+
+Deno.test(`main going green and red again on a new pipeline records a second streak`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await redMain(sql, FINANCY, 7)
+    await tick(deps(sql, github(P1(1))))
+    await sql`DELETE FROM engine_red_mains`
+    await tick(deps(sql, github(P1(1))))
+    expect(await streaks(sql)).toEqual([])
+    expect(await redKinds(sql)).toEqual([FILE, ALERT])
+    await redMain(sql, FINANCY, 8)
+    await tick(deps(sql, github(P1(1))))
+    expect(await redKinds(sql)).toEqual([FILE, ALERT, FILE, ALERT])
+  })
+})
+
+Deno.test(`a fix issue the mirror shows later joins the streak with no new decision`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await redMain(sql, FINANCY, 7)
+    await tick(deps(sql, github(P1(1))))
+    await redMain(sql, FINANCY, 7, `${FINANCY}#90`)
+    await tick(deps(sql, github(P1(1))))
+    expect(await redKinds(sql)).toEqual([FILE, ALERT])
+    expect(await streaks(sql)).toEqual([{ repo: FINANCY, pipeline: 7, issue: `${FINANCY}#90` }])
+  })
+})
+
+Deno.test(`a fix issue replaced on the same pipeline records a second streak`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await redMain(sql, FINANCY, 7, `${FINANCY}#90`)
+    await tick(deps(sql, github(P1(1))))
+    await redMain(sql, FINANCY, 7, `${FINANCY}#91`)
+    await tick(deps(sql, github(P1(1))))
+    expect(await redKinds(sql)).toEqual([FILE, ALERT, FILE, ALERT])
+  })
+})
+
+Deno.test(`a paused pass records no red-main row and leaves tick_red_mains untouched`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await meta(sql, `paused`, `owner away`)
+    await redMain(sql, FINANCY, 7)
+    await pendingMerge(sql, `${FINANCY}#1`, `${FINANCY}#11`)
+    // A recorded streak the mirror no longer shows would be deleted by a pass that is not paused.
+    await sql`INSERT INTO tick_red_mains (repo, pipeline) VALUES ('spy4x/seed', 3)`
+    await tick(deps(sql, github(P1(1))))
+    expect(await redRows(sql)).toEqual([])
+    expect(await streaks(sql)).toEqual([{ repo: `spy4x/seed`, pipeline: 3, issue: null }])
+  })
+})
+
+Deno.test(`a pass stopped by the ceiling or the budget still records the hold`, async () => {
+  const stops: [string, (sql: postgres.Sql) => Promise<unknown>][] = [
+    [`a lead run is active`, async (sql) => {
+      await meta(sql, `max_leads`, `1`)
+      await run(sql)
+    }],
+    [`today's $5.00 reached the $5 budget`, async (sql) => {
+      await meta(sql, `daily_budget_usd`, `5`)
+      await run(sql, { mode: 1, status: `done`, cost: 5_000_000 })
+    }],
+  ]
+  for (const [reason, arrange] of stops) {
+    await withSchema(async (sql) => {
+      await ready(sql)
+      await arrange(sql)
+      await redMain(sql, FINANCY, 7)
+      await pendingMerge(sql, `${FINANCY}#1`, `${FINANCY}#11`)
+      await tick(deps(sql, github(P1(1))))
+      expect(await held(sql)).toEqual([
+        [FILE, null, `would file a fix issue: ${RED}`],
+        [ALERT, null, `would alert: ${RED}`],
+        [HOLD, `${FINANCY}#1`, `held merge of ${FINANCY}#11: ${RED}`],
+        [DecisionKind.Stopped, null, reason],
+      ])
+    })
+  }
+})
+
+Deno.test(`a streak seeded by the migration records no fix or alert decision`, async () => {
+  await withSchema(async (sql) => {
+    await redMain(sql, FINANCY, 7, `${FINANCY}#90`)
+    await applyMigrations(sql, [RED_MAINS_MIGRATION])
+    await ready(sql)
+    await pendingMerge(sql, `${FINANCY}#1`, `${FINANCY}#11`)
+    await tick(deps(sql, github(P1(1))))
+    expect(await redKinds(sql)).toEqual([HOLD])
+  }, MIGRATIONS.filter((name) => name !== RED_MAINS_MIGRATION))
+})
+
+Deno.test(`a pass that fails records no streak, so the next pass still decides it`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await redMain(sql, FINANCY, 7)
+    const failing = github(P1(1))
+    failing.failing.add(FINANCY)
+    expect((await main([], deps(sql, failing))).code).toBe(1)
+    expect(await streaks(sql)).toEqual([])
+    expect(await redRows(sql)).toEqual([])
+    await tick(deps(sql, github(P1(1))))
+    expect(await redKinds(sql)).toEqual([FILE, ALERT])
+  })
+})
 
 Deno.test(`a held pass lets a merge_after or merge_stopped item through and holds a plain one`, async () => {
   await withSchema(async (sql) => {

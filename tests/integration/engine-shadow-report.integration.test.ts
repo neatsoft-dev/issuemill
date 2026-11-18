@@ -32,6 +32,29 @@ async function run(
       1000000, 10, '[]', ${startedAt}, ${endedAt}, ${status}, NULL)`
 }
 
+Deno.test(`the report's inputs leave out the red-main decision kinds`, async () => {
+  await withEngineSchema(SHADOW_MIGRATIONS, async (sql) => {
+    const held = { kind: DecisionKind.WouldHoldMerge, reason: `held merge` }
+    await tickAt(sql, `05:00`, [
+      pick(`spy4x/financy#1`),
+      pick(`spy4x/financy#1`, held),
+      pick(`spy4x/financy#2`, held),
+      pick(`spy4x/financy#3`, { kind: DecisionKind.WouldFileFix, reason: `would file` }),
+      pick(`spy4x/financy#4`, { kind: DecisionKind.WouldAlert, reason: `would alert` }),
+    ])
+    const planned = at(`00:00`)
+    for (const n of [1, 2, 3, 4]) {
+      await sql`INSERT INTO engine_queue (issue, title, source, rank, status, planned_at, updated_at)
+        VALUES (${`spy4x/financy#${n}`}, 't', 'backlog', 1, 'queued', ${planned}, ${planned})`
+    }
+    const inputs = await readReportInputs(sql, DAY)
+    expect(inputs.decisions.map((row) => [row.issue, row.kind])).toEqual([
+      [`spy4x/financy#1`, DecisionKind.WouldStart],
+    ])
+    expect(inputs.queue.map((row) => row.issue)).toEqual([`spy4x/financy#1`])
+  })
+})
+
 Deno.test(`the report reads one UTC day from Postgres and sorts its issues into buckets`, async () => {
   await withEngineSchema(SHADOW_MIGRATIONS, async (sql) => {
     await tickAt(sql, `04:55`, [pick(`spy4x/financy#1`), pick(`spy4x/financy#2`)])

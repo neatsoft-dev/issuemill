@@ -38,6 +38,8 @@ export const inputs = (over: Partial<Inputs> = {}): Inputs => ({
   handoffs: new Map(),
   mergeAfter: [],
   mergeStopped: [],
+  redMains: [],
+  pendingMerges: [],
   ...over,
 })
 
