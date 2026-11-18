@@ -116,7 +116,7 @@ steps:
     image: denoland/deno:2.9.7
     commands:
       - apt-get update -qq && apt-get install -y -qq --no-install-recommends git
-      - deno install --frozen
+      - deno install --frozen || { sleep 10; deno install --frozen; } || { sleep 30; deno install --frozen; }
       - deno task check
 
   secrets:
@@ -149,7 +149,7 @@ steps:
       # On a pull request, the task runs only the test files whose imports reach a change, which it
       # finds with git, as `check` does.
       - apt-get update -qq && apt-get install -y -qq --no-install-recommends git
-      - deno install --frozen
+      - deno install --frozen || { sleep 10; deno install --frozen; } || { sleep 30; deno install --frozen; }
       # Wait over TCP. Postgres first runs a temporary server that listens on a unix socket only,
       # so a successful TCP connection means the real server is up (docs/handoff.md, trap 3).
       # Valkey has no such phase.

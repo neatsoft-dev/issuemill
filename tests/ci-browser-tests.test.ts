@@ -32,6 +32,8 @@ import { SMOKE_FLAG, SMOKE_SPECS } from "../infra/scripts/e2e-local-plan.ts"
 
 const ROOT = new URL("../", import.meta.url)
 const read = (path: string) => Deno.readTextFile(fromFileUrl(new URL(path, ROOT)))
+const threeAttempts = (command: string) =>
+  `${command} || { sleep 10; ${command}; } || { sleep 30; ${command}; }`
 
 const CI = ".woodpecker/ci.yml"
 const BROWSER = ".woodpecker/ci-browser.yml"
@@ -381,8 +383,6 @@ Deno.test("a pull request that changes a Dockerfile, .dockerignore, the manifest
 })
 
 Deno.test("the Lighthouse step tries the install and the esbuild fetch three times, before a build it never retries", async () => {
-  const threeAttempts = (command: string) =>
-    `${command} || { sleep 10; ${command}; } || { sleep 30; ${command}; }`
   const commands = list((await browserWorkflow()).steps?.lighthouse?.commands).map((line) =>
     line.trim()
   )
@@ -657,4 +657,22 @@ Deno.test("a release waits for both CI workflows, and a deploy on a push for ci 
   const example = `.woodpecker/deploy.yml.example`
   const told = /top-level `depends_on: \[([^\]]*)\]`/.exec(await read(example))?.[1]
   expect({ depends_on: await dependsOn(example), told }).toEqual({ depends_on: [], told: `ci` })
+})
+
+Deno.test("every deno install in every workflow file gets three attempts", async () => {
+  const installs: { file: string; line: string }[] = []
+  for await (const { name } of Deno.readDir(fromFileUrl(new URL(`.woodpecker/`, ROOT)))) {
+    for (const text of (await read(`.woodpecker/${name}`)).split(`\n`)) {
+      const line = text.trim()
+      if (line.includes(`deno install`) && !line.startsWith(`#`)) {
+        installs.push({ file: name, line })
+      }
+    }
+  }
+  const retried = `- ${threeAttempts(`deno install --frozen`)}`
+  expect(installs.filter(({ line }) => line !== retried)).toEqual([])
+  // Finding no install at all would pass the check above.
+  expect(installs.map(({ file }) => file)).toEqual(
+    expect.arrayContaining([`ci.yml`, `ci-browser.yml`, `wip.yml`]),
+  )
 })

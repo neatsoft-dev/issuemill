@@ -148,7 +148,9 @@ None of these steps needs a secret. A pull request from a fork waits until someo
 Woodpecker, because the repository requires approval for forks.
 
 Every Deno step runs `deno install --frozen` first, so a `deno.lock` that does not match
-`deno.jsonc` fails the pipeline instead of being rewritten.
+`deno.jsonc` fails the pipeline instead of being rewritten. The install gets three attempts, so a
+dropped download does not fail the step; a stale `deno.lock` still fails, after the same three
+attempts.
 
 ## The nightly run
 
