@@ -11,15 +11,18 @@
  */
 import type postgres from "postgres"
 import { type } from "arktype"
-import { readRunResult } from "@domain/engine"
+import { readRunResult, RunMode } from "@domain/engine"
 import { readBudget } from "@server/engine-overview/read-budget.ts"
 import { spentToday } from "@server/engine-queue/mirror.ts"
 import type { Digest, LessonKind, ReportRun, RunAnswer, SlowStep } from "./digest.ts"
+import { isHanded } from "./outcomes.ts"
 
 /** Lesson kinds the report shows, most minutes first, as in the old engine's brief. */
 export const LESSON_KINDS = 5
 /** Slow steps the report shows, the slowest first. */
 export const SLOW_STEPS = 5
+/** How the supervisor's deadline request starts, as the old engine words it. */
+const DEADLINE_ASK = `deadline in`
 
 const Refs = type(`string[]`)
 
@@ -28,10 +31,19 @@ const RunRows = type({
   name: `string`,
   issue: `string | null`,
   status: `string`,
+  lead: `boolean`,
   activity: `string | null`,
   cost_micros: `number | null`,
   result: `unknown`,
 }).array()
+
+const FollowUpRows = type({
+  cause: `string`,
+  cost_micros: `number | null`,
+  wait_minutes: `number | null`,
+}).array()
+
+const IdRows = type({ id: `string` }).array()
 
 const NoteRows = type({ run_id: `string`, detail: `string` }).array()
 
@@ -114,16 +126,59 @@ export async function readDigest(
   now: Date,
 ): Promise<Omit<Digest, `obstacles`>> {
   return await sql.begin(`ISOLATION LEVEL REPEATABLE READ READ ONLY`, async (tx) => {
+    // The runs of the window, as `r`: a new fragment for each query that uses it.
+    const inWindow = () =>
+      tx`((r.started_at >= ${since} AND r.started_at < ${now})
+        OR (r.ended_at >= ${since} AND r.ended_at < ${now})
+        OR (r.status = 'running' AND r.started_at < ${now}))`
     const runs = checked(
       `engine_runs`,
       RunRows,
       await tx`
-        SELECT id::text, name, issue, status, activity, cost_micros::float8 AS cost_micros, result
-          FROM engine_runs
-         WHERE (started_at >= ${since} AND started_at < ${now})
-            OR (ended_at >= ${since} AND ended_at < ${now})
-            OR (status = 'running' AND started_at < ${now})
-         ORDER BY started_at, id`,
+        SELECT r.id::text, r.name, r.issue, r.status,
+               (r.parent IS NULL AND r.mode = ${RunMode.Lead}) AS lead,
+               r.activity, r.cost_micros::float8 AS cost_micros, r.result
+          FROM engine_runs r
+         WHERE ${inWindow()}
+         ORDER BY r.started_at, r.id`,
+    )
+    // The wait runs from the latest end of another top-level lead run on the same issue that ended
+    // by this run's start.
+    const followUps = checked(
+      `engine_runs`,
+      FollowUpRows,
+      await tx`
+        SELECT r.cause, r.cost_micros::float8 AS cost_micros,
+               EXTRACT(EPOCH FROM r.started_at - (
+                 SELECT MAX(p.ended_at) FROM engine_runs p
+                  WHERE p.issue = r.issue AND p.id <> r.id AND p.parent IS NULL
+                    AND p.mode = ${RunMode.Lead}
+                    AND p.ended_at <= r.started_at
+               ))::float8 / 60 AS wait_minutes
+          FROM engine_runs r
+         WHERE r.cause IS NOT NULL AND ${inWindow()}
+         ORDER BY r.started_at, r.id`,
+    )
+    // A parked run's latest stop request since its latest launch, as the old `sinceLaunch` reads
+    // it; events at or after `now` had not happened yet in a past window.
+    const parkedAtDeadline = checked(
+      `engine_events`,
+      IdRows,
+      await tx`
+        SELECT r.id::text
+          FROM engine_runs r
+         CROSS JOIN LATERAL (
+           SELECT e.detail FROM engine_events e
+            WHERE e.run_id = r.id AND e.kind = 'stop-request' AND e.at < ${now}
+              AND e.source_rowid > COALESCE((
+                SELECT MAX(l.source_rowid) FROM engine_events l
+                 WHERE l.run_id = r.id AND l.kind IN ('start', 'resume') AND l.at < ${now}
+              ), 0)
+            ORDER BY e.source_rowid DESC LIMIT 1
+         ) asked
+         WHERE r.status = 'parked' AND ${inWindow()}
+           AND starts_with(asked.detail, ${DEADLINE_ASK})
+         ORDER BY r.started_at, r.id`,
     )
     const notes = checked(
       `engine_events`,
@@ -207,6 +262,8 @@ export async function readDigest(
         name: row.name,
         issue: row.issue,
         status: row.status,
+        lead: row.lead,
+        handed: isHanded(row.status, row.result),
         activity: row.activity,
         costMicros: row.cost_micros,
         answer: answerOf(row.result),
@@ -247,6 +304,12 @@ export async function readDigest(
       budgetUsd: await readBudget(tx as unknown as postgres.Sql),
       paused: value(`paused`) || null,
       loadHolds,
+      followUps: followUps.map((row) => ({
+        cause: row.cause,
+        costMicros: row.cost_micros,
+        waitMinutes: row.wait_minutes,
+      })),
+      parkedAtDeadline: parkedAtDeadline.map((row) => row.id),
     }
   })
 }

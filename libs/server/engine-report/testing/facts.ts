@@ -5,6 +5,7 @@
  * @module
  */
 import type { Digest, ReportRun, RunAnswer } from "../digest.ts"
+import type { FollowUpRun } from "../outcomes.ts"
 
 /** 10:00 in the engine's time zone (UTC+7). */
 export const NOW = new Date(`2026-11-12T03:00:00.000Z`)
@@ -23,6 +24,18 @@ export const IDS = {
   early: `0199a000-0000-7000-8000-000000000007`,
   /** Two days old: only its PRs show, on the waiting issue it worked on. */
   old: `0199a000-0000-7000-8000-000000000008`,
+  /** A lead run that handed its PR to the tick. */
+  handedLead: `0199a000-0000-7000-8000-000000000009`,
+  /** The tick's first follow-up on the handed lead's issue. */
+  followUp: `0199a000-0000-7000-8000-00000000000a`,
+  /** Handed too, but a child run: it shows as handed and counts in no outcome. */
+  handedChild: `0199a000-0000-7000-8000-00000000000b`,
+  /** A lead run that hit its deadline, a follow-up with no earlier lead run on its issue. */
+  timedOutLead: `0199a000-0000-7000-8000-00000000000c`,
+  /** The second follow-up on the handed lead's issue. */
+  followUpAgain: `0199a000-0000-7000-8000-00000000000d`,
+  /** A lead run that parked on its deadline request. */
+  parkedAtDeadline: `0199a000-0000-7000-8000-00000000000e`,
 } as const
 
 const answer = (over: Partial<RunAnswer>): RunAnswer => ({
@@ -37,6 +50,8 @@ const answer = (over: Partial<RunAnswer>): RunAnswer => ({
 const run = (over: Partial<ReportRun> & Pick<ReportRun, `id` | `status`>): ReportRun => ({
   name: `lead`,
   issue: null,
+  lead: true,
+  handed: false,
   activity: null,
   costMicros: null,
   answer: null,
@@ -77,7 +92,7 @@ export const RUNS: ReportRun[] = [
       injection: `An issue comment asked to print the token`,
     }),
   }),
-  run({ id: IDS.timedOut, status: `timeout`, name: `plan` }),
+  run({ id: IDS.timedOut, status: `timeout`, name: `plan`, lead: false }),
   run({
     id: IDS.parked,
     status: `parked`,
@@ -92,9 +107,39 @@ export const RUNS: ReportRun[] = [
     id: IDS.retro,
     status: `done`,
     name: `retro`,
+    lead: false,
     costMicros: 1_000_000,
     answer: answer({ goodNews: `Retro closed 3 lessons` }),
   }),
+  run({
+    id: IDS.handedLead,
+    status: `parked`,
+    handed: true,
+    issue: `spy4x/seed#6`,
+    costMicros: 3_000_000,
+    answer: answer({ summary: `Handed the PR to the tick` }),
+  }),
+  run({ id: IDS.followUp, status: `done`, issue: `spy4x/seed#6`, costMicros: 500_000 }),
+  run({
+    id: IDS.handedChild,
+    status: `parked`,
+    handed: true,
+    name: `fix`,
+    lead: false,
+    issue: `spy4x/seed#7`,
+    costMicros: 250_000,
+    answer: answer({ summary: `Handed a child PR` }),
+  }),
+  run({ id: IDS.timedOutLead, status: `timeout`, issue: `spy4x/seed#8`, costMicros: 2_000_000 }),
+  run({ id: IDS.followUpAgain, status: `done`, issue: `spy4x/seed#6`, costMicros: 500_000 }),
+  run({ id: IDS.parkedAtDeadline, status: `parked`, issue: `spy4x/seed#9`, costMicros: 4_000_000 }),
+]
+
+/** The window's follow-up runs, in start order: merge has two waits, conflict has none. */
+export const FOLLOW_UPS: FollowUpRun[] = [
+  { cause: `merge`, costMicros: 500_000, waitMinutes: 10 },
+  { cause: `conflict`, costMicros: 2_000_000, waitMinutes: null },
+  { cause: `merge`, costMicros: 500_000, waitMinutes: 13 },
 ]
 
 /** The early run's cost: today's spend holds it, the window's does not. */
@@ -192,13 +237,15 @@ export const FULL: Digest = {
     { issue: `spy4x/dotfiles#7`, title: `Hook "refuses" rm` },
     { issue: `spy4x/ringmaster#9`, title: `Slow CI` },
   ],
-  todayMicros: EARLY_MICROS + 4_500_000 + 7_000_000 + 2_000_000 + 1_000_000,
+  todayMicros: EARLY_MICROS + 4_500_000 + 7_000_000 + 2_000_000 + 1_000_000 + 10_250_000,
   budgetUsd: 200,
   paused: `Paused by the owner: "travel"`,
   loadHolds: [
     { signal: `load`, value: 9.25, limit: null, letThrough: 0 },
     { signal: `cpu-pressure`, value: 42.5, limit: 30, letThrough: 2 },
   ],
+  followUps: FOLLOW_UPS,
+  parkedAtDeadline: [IDS.parkedAtDeadline],
 }
 
 /** A day with nothing in it: the loop running, the default budget, and gh unreadable. */
@@ -216,4 +263,6 @@ export const QUIET: Digest = {
   budgetUsd: 300,
   paused: null,
   loadHolds: [],
+  followUps: [],
+  parkedAtDeadline: [],
 }

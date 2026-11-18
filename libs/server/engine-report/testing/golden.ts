@@ -8,6 +8,9 @@
 /** The old text for `FULL`. */
 export const FULL_TEXT = [
   "Since 2026-11-11 21:00 UTC",
+  "Outcomes: 3 done, 1 handed to merge, 2 parked with work left, 0 waiting, 0 blocked",
+  "Follow-up runs: conflict 1 ($2.00), merge 2 ($1.00, median wait 12 min)",
+  "Deadline: 2 lead runs ended at their deadline, $6.00",
   "",
   "Achievements",
   "",
@@ -23,13 +26,14 @@ export const FULL_TEXT = [
   '- run 0199a000-0000-7000-8000-000000000002 wrote "Budgets ship today"',
   '- run 0199a000-0000-7000-8000-000000000006 wrote "Retro closed 3 lessons"',
   "",
-  "Spend: $19.50 today of $200, $26.84 in the window, at API prices.",
-  "Merged issues per $100, this window: 14.9 (4 merged for $26.84)",
+  "Spend: $29.75 today of $200, $37.09 in the window, at API prices.",
+  "Merged issues per $100, this window: 10.8 (4 merged for $37.09)",
   "Done: 4 issues: 3 features, 2 split steps, 1 dependencies",
   "",
   "Failures",
   '- lead spy4x/financy#11 failed: run 0199a000-0000-7000-8000-000000000003 wrote "CI stayed red: \\"fmt\\""',
   "- plan timeout: 0199a000-0000-7000-8000-000000000004",
+  "- lead spy4x/seed#8 timeout: 0199a000-0000-7000-8000-00000000000c",
   '- blocked spy4x/financy#11: run 0199a000-0000-7000-8000-000000000003 wrote "Needs a decision: which chart lib?"',
   "- blocked spy4x/financy#14: no reason",
   "",
@@ -75,11 +79,20 @@ export const FULL_TEXT = [
   '  run 0199a000-0000-7000-8000-000000000005 wrote "long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long…"',
   "  PRs spy4x/seed#50, spy4x/seed#51",
   "- retro (done) $1.00",
+  "- lead (handed to merge) spy4x/seed#6 $3.00",
+  '  run 0199a000-0000-7000-8000-000000000009 wrote "Handed the PR to the tick"',
+  "- lead (done) spy4x/seed#6 $0.50",
+  "- fix (handed to merge) spy4x/seed#7 $0.25",
+  '  run 0199a000-0000-7000-8000-00000000000b wrote "Handed a child PR"',
+  "- lead (timeout) spy4x/seed#8 $2.00",
+  "- lead (done) spy4x/seed#6 $0.50",
+  "- lead (parked) spy4x/seed#9 $4.00",
 ].join("\n")
 
 /** The old text for `QUIET`. */
 export const QUIET_TEXT = [
   "Since 2026-11-11 21:00 UTC",
+  "Outcomes: 0 done, 0 handed to merge, 0 parked with work left, 0 waiting, 0 blocked",
   "",
   "Achievements",
   "- none",

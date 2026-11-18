@@ -117,7 +117,8 @@ The daily reports the old engine wrote that UTC day, read from its SQLite file's
 time it was written, read from the mirror. The new side leaves out the obstacles, since it runs no
 `gh`. An old file without a `digests` table reads as no reports and says so.
 
-Both texts are split into their parts: the first line, each header (`Achievements`, `Failures`,
+Both texts are split into their parts: the first line with the `Outcomes:`, `Follow-up runs:` and
+`Deadline:` lines under it, each header (`Achievements`, `Failures`,
 `Waiting`, `Obstacles`, `Bottlenecks`, `Runs`) with the lines under it, the spend lines (`Spend:`,
 `Merged issues per $100`, `Done:`) and the loop line, wherever they stand. Blank lines and the
 headers themselves are not compared. Within each part, lines match when they are exactly the same,
@@ -128,8 +129,21 @@ A difference is explained only when the line depends on the moment it was read, 
 side reads now what the old one read at the time:
 
 - every old obstacle line, since the new side reads no `gh`;
+- an `Outcomes:`, `Follow-up runs:` or `Deadline:` line, when the runs shown `(running)` in either
+  text can account for the difference. A run's status is read as it is now, so each running run can
+  move a count by one. A run running on both sides counts once. With no run running, a line that
+  cannot be read, or lines that differ in neither a count nor a cost (groups in another order at the
+  same costs), the difference stays unexplained. Each line has its own limit:
+  - `Outcomes:`: each of the five counts differs by at most the number of running runs.
+  - `Deadline:`: the run counts differ by at most that number, a missing line counting as 0 runs.
+    The dollars may differ, because a running run's cost grows.
+  - `Follow-up runs:`: for each cause on either side, the counts differ by at most that number, a
+    missing cause counting as 0. The costs may differ. A cause with the same count on both sides
+    must show the same median wait, because a run's status changes neither a follow-up's cause nor
+    its wait;
 - every line of a run that was running in either text, since its cost, answer and notes changed
-  after one of the reads. The new side reads a run that is still running only when it started
+  after one of the reads. A run's head pairs with the other side's whatever its status, `(handed to
+  merge)` included. The new side reads a run that is still running only when it started
   before the old report was written. A run is known by its id. A running block with no id yet is
   known by its name and issue, and only when its head is unpaired: the other side has no unmatched
   identical head. Its candidates are the unpaired blocks of the other side with that name and

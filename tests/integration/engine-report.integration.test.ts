@@ -16,7 +16,15 @@ import {
 import { DIGEST_TITLE, main, SHADOW_SKIP } from "@server/engine-report/cli.ts"
 import type { Obstacle, ReportRun } from "@server/engine-report/digest.ts"
 import { readDigest } from "@server/engine-report/read.ts"
-import { EARLY_MICROS, FULL, IDS, NOW, OLD_PRS, RUNS } from "@server/engine-report/testing/facts.ts"
+import {
+  EARLY_MICROS,
+  FULL,
+  IDS,
+  NOW,
+  OLD_PRS,
+  RUNS,
+  SINCE,
+} from "@server/engine-report/testing/facts.ts"
 import { FULL_TEXT, QUIET_TEXT } from "@server/engine-report/testing/golden.ts"
 import { applyMigrations } from "./migrations.ts"
 
@@ -36,6 +44,7 @@ const MIGRATIONS = [
   `2026_12_16_0012_digest_push_kind.sql`,
   `2026_12_16_0018_daily_budget.sql`,
   `2026_12_16_0019_engine_red_main.sql`,
+  `2026_12_16_0022_engine_outcomes_causes.sql`,
   `2026_12_16_0024_engine_wakes_red_mains_releases.sql`,
 ]
 const at = (iso: string) => new Date(`2026-11-${iso}:00.000Z`)
@@ -69,6 +78,7 @@ const resultOf = (run: ReportRun) =>
     good_news: run.answer.goodNews,
     needs_owner: run.answer.needsOwner,
     injection: run.answer.injection,
+    ...(run.handed ? { merge: [{ pr: `https://github.com/spy4x/seed/pull/60` }] } : {}),
   }
 
 interface RunRow {
@@ -81,12 +91,18 @@ interface RunRow {
   result: unknown
   start: Date
   end: Date | null
+  /** The lead mode when left out. */
+  mode?: number
+  parent?: string | null
+  cause?: string | null
 }
 
 async function insertRun(sql: postgres.Sql, run: RunRow) {
-  await sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, issue, deadline_sec,
-      budget_micros, max_turns, allow, started_at, ended_at, status, activity, cost_micros, result)
-    VALUES (${run.id}, ${run.name}, 3, 'opus', 'medium', '/home/me/sync/code', ${run.issue}, 600,
+  await sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, parent, cause, issue,
+      deadline_sec, budget_micros, max_turns, allow, started_at, ended_at, status, activity,
+      cost_micros, result)
+    VALUES (${run.id}, ${run.name}, ${run.mode ?? 3}, 'opus', 'medium', '/home/me/sync/code',
+      ${run.parent ?? null}, ${run.cause ?? null}, ${run.issue}, 600,
       1000000, 10, '[]', ${run.start}, ${run.end}, ${run.status}, ${run.activity},
       ${run.costMicros}, ${
     run.result === null ? null : sql.json(run.result as postgres.JSONValue)
@@ -101,6 +117,19 @@ const TIMES: Record<string, [string, string | null]> = {
   [IDS.timedOut]: [`11T23:30`, `11T23:59`],
   [IDS.parked]: [`12T00:30`, `12T01:00`],
   [IDS.retro]: [`12T01:30`, `12T01:45`],
+  [IDS.handedLead]: [`12T01:46`, `12T01:50`],
+  [IDS.followUp]: [`12T02:00`, `12T02:05`],
+  [IDS.handedChild]: [`12T02:06`, `12T02:08`],
+  [IDS.timedOutLead]: [`12T02:10`, `12T02:15`],
+  [IDS.followUpAgain]: [`12T02:18`, `12T02:20`],
+  [IDS.parkedAtDeadline]: [`12T02:22`, `12T02:30`],
+}
+
+/** Why the tick started each fixture follow-up run. */
+const CAUSES: Record<string, string> = {
+  [IDS.followUp]: `merge`,
+  [IDS.timedOutLead]: `conflict`,
+  [IDS.followUpAgain]: `merge`,
 }
 
 async function queue(
@@ -123,7 +152,17 @@ async function insertFull(sql: postgres.Sql) {
     const [start, end] = TIMES[run.id]
     // The timed-out run's result has another shape: it reads as no answer, as the fixture has.
     const result = run.id === IDS.timedOut ? { summary: 5 } : resultOf(run)
-    await insertRun(sql, { ...run, result, start: at(start), end: end ? at(end) : null })
+    // The handed child is a lead by mode, so only its parent keeps it out of the lead counts.
+    const child = run.id === IDS.handedChild
+    await insertRun(sql, {
+      ...run,
+      result,
+      mode: run.lead || child ? 3 : 1,
+      parent: child ? IDS.merged : null,
+      cause: CAUSES[run.id] ?? null,
+      start: at(start),
+      end: end ? at(end) : null,
+    })
   }
   const done = { name: `lead`, issue: null, status: `done`, activity: null }
   await insertRun(sql, {
@@ -151,6 +190,9 @@ async function insertFull(sql: postgres.Sql) {
   await event(3, IDS.failed, `11T22:30`, `note`, `Gave up`)
   await event(4, IDS.merged, `11T20:30`, `note`, `Before the window`)
   await event(5, IDS.merged, `11T22:00`, `continued`, `Not a note`)
+  await event(6, IDS.parkedAtDeadline, `12T02:22`, `start`, ``)
+  await event(7, IDS.parkedAtDeadline, `12T02:28`, `stop-request`, `deadline in 2 min`)
+  await event(8, IDS.parked, `12T00:50`, `stop-request`, `the owner asked to stop`)
 
   await queue(sql, `spy4x/financy#9`, `done`, `11T20:00`, { title: `Before the window` })
   await queue(sql, `spy4x/financy#10`, `done`, `11T22:00`, {
@@ -329,6 +371,175 @@ Deno.test(`a fact at or after now is left out of the report`, async () => {
       VALUES (90, ${at(`12T03:00`)}, 'load', 99)`
     const w = world(sql, {}, FULL.obstacles)
     expect(await w.report([`--since`, `6h`])).toEqual({ code: 0, text: FULL_TEXT })
+  })
+})
+
+/** A finished lead run of the window on `spy4x/a#1`, the fields in `over` replaced. */
+const plainRun = (over: Partial<RunRow>): RunRow => ({
+  id: uuidV7(),
+  name: `lead`,
+  issue: `spy4x/a#1`,
+  status: `done`,
+  activity: null,
+  costMicros: null,
+  result: null,
+  start: at(`12T00:00`),
+  end: at(`12T00:10`),
+  ...over,
+})
+
+/**
+ * A parked run of the window with `events` (kind, detail, time), written in that order: the
+ * position gives the rowid, after `first`. Returns the run's id.
+ */
+async function parkedRun(
+  sql: postgres.Sql,
+  first: number,
+  events: [kind: string, detail: string, time: string][],
+): Promise<string> {
+  const run = plainRun({ status: `parked` })
+  await insertRun(sql, run)
+  for (const [i, [kind, detail, time]] of events.entries()) {
+    await sql`INSERT INTO engine_events (source_rowid, run_id, at, kind, detail)
+      VALUES (${first + i}, ${run.id}, ${at(time)}, ${kind}, ${detail})`
+  }
+  return run.id
+}
+
+const ASK = `deadline in 3 min`
+
+Deno.test(`a deadline request counts when no launch event came after it`, async () => {
+  await withSchema(async (sql) => {
+    const launched = await parkedRun(sql, 1, [
+      [`start`, ``, `12T00:00`],
+      [`stop-request`, ASK, `12T00:05`],
+    ])
+    const noLaunch = await parkedRun(sql, 10, [[`stop-request`, ASK, `12T00:05`]])
+    const resumed = await parkedRun(sql, 20, [
+      [`stop-request`, ASK, `12T00:05`],
+      [`resume`, ``, `12T00:06`],
+    ])
+    const facts = await readDigest(sql, SINCE, NOW)
+    expect(facts.parkedAtDeadline.toSorted()).toEqual([launched, noLaunch].toSorted())
+    expect(facts.parkedAtDeadline).not.toContain(resumed)
+  })
+})
+
+Deno.test(`only the latest stop request of a parked run decides, and it must name the deadline`, async () => {
+  await withSchema(async (sql) => {
+    await parkedRun(sql, 1, [[`stop-request`, `the owner asked to stop`, `12T00:05`]])
+    await parkedRun(sql, 10, [[`stop-request`, `stop: deadline in 3 min`, `12T00:05`]])
+    await parkedRun(sql, 20, [
+      [`stop-request`, ASK, `12T00:05`],
+      [`stop-request`, `the owner asked to stop`, `12T00:06`],
+    ])
+    await insertRun(sql, plainRun({ status: `done`, id: IDS.merged }))
+    await sql`INSERT INTO engine_events (source_rowid, run_id, at, kind, detail)
+      VALUES (30, ${IDS.merged}, ${at(`12T00:05`)}, 'stop-request', ${ASK})`
+    expect((await readDigest(sql, SINCE, NOW)).parkedAtDeadline).toEqual([])
+  })
+})
+
+Deno.test(`the stop request written last decides, even when its time is earlier`, async () => {
+  await withSchema(async (sql) => {
+    const run = await parkedRun(sql, 1, [
+      [`stop-request`, `the owner asked to stop`, `12T00:06`],
+      [`stop-request`, ASK, `12T00:05`],
+    ])
+    expect((await readDigest(sql, SINCE, NOW)).parkedAtDeadline).toEqual([run])
+  })
+})
+
+Deno.test(`an event at or after now does not change a past window's deadline count`, async () => {
+  await withSchema(async (sql) => {
+    const askedLater = await parkedRun(sql, 1, [[`stop-request`, ASK, `12T03:00`]])
+    const resumedLater = await parkedRun(sql, 10, [
+      [`stop-request`, ASK, `12T00:05`],
+      [`resume`, ``, `12T03:00`],
+    ])
+    const facts = await readDigest(sql, SINCE, NOW)
+    expect(facts.parkedAtDeadline).toEqual([resumedLater])
+    expect(facts.parkedAtDeadline).not.toContain(askedLater)
+  })
+})
+
+Deno.test(`a follow-up waits from the latest earlier end of a top-level lead run on its issue`, async () => {
+  await withSchema(async (sql) => {
+    await insertRun(sql, plainRun({ end: at(`12T00:20`) }))
+    await insertRun(sql, plainRun({ end: at(`12T00:30`), mode: 1 }))
+    await insertRun(sql, plainRun({ end: at(`12T00:35`), parent: IDS.merged }))
+    await insertRun(sql, plainRun({ issue: `spy4x/a#2`, end: at(`12T00:38`) }))
+    await insertRun(sql, plainRun({ end: at(`12T00:50`) }))
+    await insertRun(
+      sql,
+      plainRun({ start: at(`12T00:40`), end: at(`12T00:45`), cause: `merge`, costMicros: 5 }),
+    )
+    expect((await readDigest(sql, SINCE, NOW)).followUps).toEqual([
+      { cause: `merge`, costMicros: 5, waitMinutes: 20 },
+    ])
+  })
+})
+
+Deno.test(`a follow-up after only a non-lead or a later-ending run has no wait`, async () => {
+  await withSchema(async (sql) => {
+    await insertRun(sql, plainRun({ end: at(`12T00:30`), mode: 1 }))
+    await insertRun(sql, plainRun({ end: at(`12T00:35`), parent: IDS.merged }))
+    await insertRun(sql, plainRun({ end: at(`12T00:50`) }))
+    await insertRun(
+      sql,
+      plainRun({ start: at(`12T00:40`), end: at(`12T00:45`), cause: `handoff` }),
+    )
+    expect((await readDigest(sql, SINCE, NOW)).followUps).toEqual([
+      { cause: `handoff`, costMicros: null, waitMinutes: null },
+    ])
+  })
+})
+
+Deno.test(`a follow-up that ended the moment it started does not wait on itself`, async () => {
+  await withSchema(async (sql) => {
+    await insertRun(
+      sql,
+      plainRun({ start: at(`12T00:40`), end: at(`12T00:40`), cause: `merge` }),
+    )
+    expect((await readDigest(sql, SINCE, NOW)).followUps).toEqual([
+      { cause: `merge`, costMicros: null, waitMinutes: null },
+    ])
+  })
+})
+
+Deno.test(`a follow-up started or ended at or after now is left out`, async () => {
+  await withSchema(async (sql) => {
+    await insertRun(
+      sql,
+      plainRun({ start: at(`12T03:00`), end: null, status: `running`, cause: `merge` }),
+    )
+    await insertRun(
+      sql,
+      plainRun({ start: at(`11T00:00`), end: at(`12T03:00`), cause: `conflict` }),
+    )
+    expect((await readDigest(sql, SINCE, NOW)).followUps).toEqual([])
+  })
+})
+
+Deno.test(`a parked run is handed by its raw merge list, malformed entries included`, async () => {
+  await withSchema(async (sql) => {
+    const cases: [unknown, string, boolean][] = [
+      [{ merge: [{}] }, `parked`, true],
+      [{ merge: [3, `x`] }, `parked`, true],
+      [{ merge: `x` }, `parked`, false],
+      [{ merge: [] }, `parked`, false],
+      [{ merge: [{}] }, `done`, false],
+      [null, `parked`, false],
+    ]
+    const ids = []
+    for (const [result, status] of cases) {
+      const run = plainRun({ result, status })
+      ids.push(run.id)
+      await insertRun(sql, run)
+    }
+    const { runs } = await readDigest(sql, SINCE, NOW)
+    const handed = new Map(runs.map((run) => [run.id, run.handed]))
+    expect(ids.map((id) => handed.get(id))).toEqual(cases.map(([, , want]) => want))
   })
 })
 

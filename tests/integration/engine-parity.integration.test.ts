@@ -216,6 +216,8 @@ Deno.test(`the report section reads the old daily report from SQLite and compare
     insertRow(db, `meta`, { key: `daily_budget_usd`, value: `200` })
     const old = [
       `Since 2026-11-11 02:00 UTC`,
+      `Outcomes: 1 done, 0 handed to merge, 0 parked with work left, 0 waiting, 0 blocked`,
+      `Follow-up runs: merge 1 ($1.00)`,
       ``,
       `Achievements`,
       `- none`,

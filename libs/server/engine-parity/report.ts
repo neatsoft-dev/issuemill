@@ -7,6 +7,8 @@
  * @module
  */
 
+import { OUTCOME_WORDS, OUTCOMES } from "@server/engine-report/outcomes.ts"
+
 /** The parts a report's text is split into. */
 export type DigestPart =
   | `since`
@@ -107,6 +109,19 @@ const SPEND = /^Spend: (\S+) today of (\S+), (\S+) in the window, at API prices\
 const GOAL = /^Merged issues per \$100, /
 const LESSON = /^- [\w.-]+ \(\d+ open/
 const ACHIEVEMENT = /^- ([\w.-]+\/[\w.-]+#\d+) /
+/** The lines under the first one that count how the window's runs had ended when read. */
+const COUNT_LINES = [`Outcomes: `, `Follow-up runs: `, `Deadline: `] as const
+/** A count as both engines print it: anything longer is no count, so its line cannot be read. */
+const COUNT = String.raw`(0|[1-9]\d{0,8})`
+const OUTCOME_COUNTS = new RegExp(
+  `^Outcomes: ${OUTCOMES.map((key) => `${COUNT} ${OUTCOME_WORDS[key]}`).join(`, `)}$`,
+)
+const DEADLINE_RUNS = new RegExp(
+  String.raw`^Deadline: ${COUNT} lead (runs?) ended at their deadline, (\$(?:\d+\.\d\d|\?))$`,
+)
+const FOLLOW_UP_GROUP = new RegExp(
+  String.raw`^(.+) ${COUNT} \((\$\d+\.\d\d)(?:, median wait ${COUNT} min)?\)$`,
+)
 
 /**
  * `text` as entries, header lines dropped: the first line is `since`, a header starts its part, the
@@ -141,7 +156,7 @@ function entries(text: string, side: Entry[`side`]): Entry[] {
         head: line,
         running: part === `runs` && line.includes(` (running)`),
         runId: null,
-        name: line.replace(/ \(\w+\)/, ``).replace(/ \$(\d+\.\d\d|\?)$/, ``),
+        name: line.replace(/ \((\w+|handed to merge)\)/, ``).replace(/ \$(\d+\.\d\d|\?)$/, ``),
         side,
       }
       : null
@@ -191,6 +206,113 @@ function spendCause(old: string, now: string, running: boolean) {
     : unexplained(`the window's spend differs and no run was running`)
 }
 
+/** One count that differs or not between the two sides. */
+interface CountMove {
+  what: string
+  old: number
+  now: number
+}
+
+/**
+ * Explained when `runs` running runs can account for every move. With no count moved, only a cost
+ * that really differs (`costMoved`) is theirs: any other difference is the line's own.
+ */
+function movesCause(moves: CountMove[], runs: number, costMoved: boolean) {
+  const running = `${runs} running run${runs === 1 ? `` : `s`}`
+  const far = moves.find((move) => Math.abs(move.old - move.now) > runs)
+  if (far) {
+    return unexplained(
+      `${far.what} went from ${far.old} to ${far.now}, more than ${running} can account for`,
+    )
+  }
+  const moved = moves.filter((move) => move.old !== move.now)
+  if (moved.length === 0) {
+    return costMoved
+      ? explained(`only the cost differs, and ${running} kept adding to it`)
+      : unexplained(`the lines differ in neither a count nor a cost`)
+  }
+  const list = moved.map((move) => `${move.what} went from ${move.old} to ${move.now}`).join(`, `)
+  return explained(`${list}, which ${running} can account for`)
+}
+
+function outcomesCause(old: string | undefined, now: string | undefined, runs: number) {
+  const [a, b] = [OUTCOME_COUNTS.exec(old ?? ``), OUTCOME_COUNTS.exec(now ?? ``)]
+  if (!a || !b) return unexplained(`the Outcomes lines cannot be compared`)
+  const moves = OUTCOMES.map((key, i) => ({
+    what: OUTCOME_WORDS[key],
+    old: Number(a[i + 1]),
+    now: Number(b[i + 1]),
+  }))
+  return movesCause(moves, runs, false)
+}
+
+/**
+ * The runs and dollars of a `Deadline:` line, 0 runs for no line; `null` when it cannot be read,
+ * as when its plural does not fit its count.
+ */
+function deadlineRuns(line: string | undefined) {
+  if (line === undefined) return { count: 0, cost: null }
+  const match = DEADLINE_RUNS.exec(line)
+  if (!match || (match[1] === `1`) !== (match[2] === `run`)) return null
+  return { count: Number(match[1]), cost: match[3] }
+}
+
+function deadlineCause(old: string | undefined, now: string | undefined, runs: number) {
+  const [a, b] = [deadlineRuns(old), deadlineRuns(now)]
+  if (a === null || b === null) return unexplained(`a Deadline line cannot be read`)
+  const moves = [{ what: `the runs at their deadline`, old: a.count, now: b.count }]
+  return movesCause(moves, runs, a.cost !== null && b.cost !== null && a.cost !== b.cost)
+}
+
+/** The groups of a `Follow-up runs:` line by cause, none for no line; `null` when unreadable. */
+function followUpCounts(line: string | undefined) {
+  const groups = new Map<string, { count: number; cost: string; wait: string | null }>()
+  if (line === undefined) return groups
+  for (const part of line.slice(`Follow-up runs: `.length).split(/(?<=\)), /)) {
+    const match = FOLLOW_UP_GROUP.exec(part)
+    if (!match || groups.has(match[1])) return null
+    groups.set(match[1], { count: Number(match[2]), cost: match[3], wait: match[4] ?? null })
+  }
+  return groups
+}
+
+function followUpsCause(old: string | undefined, now: string | undefined, runs: number) {
+  const [a, b] = [followUpCounts(old), followUpCounts(now)]
+  if (!a || !b) return unexplained(`a Follow-up runs line cannot be read`)
+  const causes = [...new Set([...a.keys(), ...b.keys()])]
+  // A run's status changes neither a follow-up's cause nor its wait: only another run can move it.
+  const waited = causes.find((cause) =>
+    a.get(cause)?.count === b.get(cause)?.count && a.get(cause)?.wait !== b.get(cause)?.wait
+  )
+  if (waited !== undefined) {
+    return unexplained(`the median wait of ${waited} differs at the same count of runs`)
+  }
+  const moves = causes.map((cause) => ({
+    what: `${cause} follow-ups`,
+    old: a.get(cause)?.count ?? 0,
+    now: b.get(cause)?.count ?? 0,
+  }))
+  const costMoved = causes.some((c) => a.has(c) && b.has(c) && a.get(c)?.cost !== b.get(c)?.cost)
+  return movesCause(moves, runs, costMoved)
+}
+
+/** Why one of {@link COUNT_LINES} differs, given each side's lines with that prefix. */
+function countLineCause(
+  prefix: typeof COUNT_LINES[number],
+  old: string[],
+  now: string[],
+  runs: number,
+) {
+  if (runs === 0) return unexplained(`no run was running, so nothing can move this count`)
+  if (old.length > 1 || now.length > 1) return unexplained(`one side has this line twice`)
+  const cause = prefix === `Outcomes: `
+    ? outcomesCause
+    : prefix === `Deadline: `
+    ? deadlineCause
+    : followUpsCause
+  return cause(old[0], now[0], runs)
+}
+
 /** One old report against the new text of its window. */
 export function compareDigest(pair: DigestPair): DigestCompare {
   const old = entries(pair.old, `old`)
@@ -229,6 +351,17 @@ export function compareDigest(pair: DigestPair): DigestCompare {
     [...candidates].flatMap(([key, list]) => list.length <= (idless.get(key) ?? 0) ? list : []),
   )
   const running = blocks.length > 0
+  // The distinct running runs. One shown with its id on one side and without it on the other is
+  // one run, so a name that has an id adds none.
+  const namesWithId = new Set(blocks.flatMap((block) => block.runId ? [block.name] : []))
+  const idlessNames = blocks.filter((block) => !block.runId && !namesWithId.has(block.name))
+  const runningRuns = runningIds.size + new Set(idlessNames.map((block) => block.name)).size
+  const sideLines = (list: Entry[], prefix: string) =>
+    list.flatMap((e) => e.section === `since` && e.text.startsWith(prefix) ? [e.text] : [])
+  const countCauses = new Map(COUNT_LINES.map((prefix) => [
+    prefix,
+    countLineCause(prefix, sideLines(old, prefix), sideLines(now, prefix), runningRuns),
+  ]))
   const changed = new Set(pair.changed)
   // The first unmatched line of each side that passes `test`, read once rather than per line.
   const firstOf = (test: (text: string) => boolean) => {
@@ -244,6 +377,8 @@ export function compareDigest(pair: DigestPair): DigestCompare {
     if (section === `obstacles` && side === `old`) {
       return explained(`the new side reads no open p1-tooling issues from gh`)
     }
+    const countLine = COUNT_LINES.find((prefix) => text.startsWith(prefix))
+    if (section === `since` && countLine) return countCauses.get(countLine)!
     if (section === `runs` && block) {
       const wasRunning = block.running || runningIds.has(block.runId ?? ``) || sameRun.has(block)
       if (wasRunning) return explained(`its run was running at one of the reads`)

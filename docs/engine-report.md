@@ -30,8 +30,20 @@ exits with 1. A push never fails the command: its outcome is the output's last l
 
 ## What the report says
 
-It starts with the window's start, as `Since 2026-11-16 02:00 UTC`. Then, in this order, each
-section only when it has something:
+It starts with the window's start, as `Since 2026-11-16 02:00 UTC`, and up to three lines about how
+the window's runs ended:
+
+- `Outcomes: 3 done, 12 handed to merge, 1 parked with work left, 0 waiting, 0 blocked`, always.
+  It counts top-level lead runs only, and any other status counts in none. A run is **handed** when
+  it ended parked and the `merge` list in its result is not empty, whatever the list holds.
+- `Follow-up runs: merge 4 ($3.10, median wait 12 min), conflict 2 ($1.05)`, when the tick started
+  any: by cause, the most expensive first. The wait runs from the end of the issue's previous
+  top-level lead run to the follow-up's start, and a run with no such lead run has no wait.
+- `Deadline: 2 lead runs ended at their deadline, $4.00`, when there are any: top-level lead runs
+  that timed out, or that parked when their latest stop request since their last launch was the
+  deadline's.
+
+Then, in this order, each section only when it has something:
 
 1. **Achievements**: the queue issues done in the window, under one `<repo>:` header per
    repository (the one with the most first), each as `#<n> <title>` with the first sentence of its
@@ -46,9 +58,9 @@ section only when it has something:
 6. **Bottlenecks**: the load holds, the 5 lesson kinds with the most minutes, and the 5 slowest
    steps.
 7. Whether the loop is paused, and why.
-8. **Runs**: each run that started or ended in the window, or still runs, with its cost, summary,
-   PRs (as `PR owner/repo#n`), notes, what it needs from the owner, a reported injection, and what
-   a running one does now.
+8. **Runs**: each run that started or ended in the window, or still runs, with its status (a handed
+   run reads `(handed to merge)`), cost, summary, PRs (as `PR owner/repo#n`), notes, what it needs
+   from the owner, a reported injection, and what a running one does now.
 
 Text a run wrote is quoted with its id, on one line, at most 300 characters, so it cannot pass for
 the report's own line.

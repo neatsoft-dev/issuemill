@@ -255,3 +255,196 @@ Deno.test(`a report of 20,000 lines (over 100 KB) is compared in linear time`, (
   expect([compared.matched, compared.unexplained]).toEqual([20_001, 1])
   expect(performance.now() - started).toBeLessThan(2000)
 })
+
+const OUTCOMES = (done: number) =>
+  `Outcomes: ${done} done, 0 handed to merge, 0 parked with work left, 0 waiting, 0 blocked`
+const RUNNING = [`Runs`, `- lead (running) spy4x/a#1 $1.00`]
+
+Deno.test(`a run handed on one side pairs with the same run still running on the other`, () => {
+  const now = [`Since x`, `Runs`, `- lead (handed to merge) spy4x/a#1 $2.00`]
+  expect(lines([`Since x`, ...RUNNING], now)).toEqual([
+    [`new`, `runs`, `- lead (handed to merge) spy4x/a#1 $2.00`, true],
+    [`old`, `runs`, `- lead (running) spy4x/a#1 $1.00`, true],
+  ])
+})
+
+const OTHER_RUN = `01a1e20f-3a95-767b-a155-bb7ad4b28ecd`
+const DEADLINE = (runs: number, cost = `$1.00`) =>
+  `Deadline: ${runs} lead run${runs === 1 ? `` : `s`} ended at their deadline, ${cost}`
+const OUTCOME_COUNTS = (
+  done: number,
+  handed: number,
+  parked: number,
+  waits: number,
+  stuck: number,
+) =>
+  `Outcomes: ${done} done, ${handed} handed to merge, ${parked} parked with work left, ` +
+  `${waits} waiting, ${stuck} blocked`
+
+/** Whether each differing line is explained, `running` in the runs part of both texts. */
+const verdicts = (old: string[], now: string[], running = RUNNING) =>
+  lines([`Since x`, ...old, ...running], [`Since x`, ...now, ...running]).map((l) => l.at(-1))
+
+Deno.test(`one running run does not explain outcome counts far apart`, () => {
+  expect(verdicts([OUTCOMES(3)], [OUTCOMES(300)])).toEqual([false, false])
+})
+
+Deno.test(`one running run explains outcome counts that each moved by one`, () => {
+  expect(verdicts([OUTCOME_COUNTS(3, 2, 1, 1, 0)], [OUTCOME_COUNTS(4, 1, 2, 0, 1)]))
+    .toEqual([true, true])
+})
+
+Deno.test(`one outcome count past the bound leaves the line unexplained`, () => {
+  expect(verdicts([OUTCOME_COUNTS(3, 2, 1, 1, 0)], [OUTCOME_COUNTS(4, 1, 2, 0, 2)]))
+    .toEqual([false, false])
+})
+
+Deno.test(`one running run does not explain a median wait that moved at the same count`, () => {
+  expect(verdicts([`Follow-up runs: merge 2 ($1.00, median wait 12 min)`], [
+    `Follow-up runs: merge 2 ($1.00, median wait 99 min)`,
+  ])).toEqual([false, false])
+})
+
+Deno.test(`one running run does not explain a median wait that appeared at the same count`, () => {
+  expect(verdicts([`Follow-up runs: merge 2 ($1.00)`], [
+    `Follow-up runs: merge 2 ($1.00, median wait 12 min)`,
+  ])).toEqual([false, false])
+})
+
+Deno.test(`one running run does not explain a renamed follow-up cause`, () => {
+  expect(verdicts([`Follow-up runs: merge 2 ($1.00)`], [`Follow-up runs: conflict 7 ($1.00)`]))
+    .toEqual([false, false])
+})
+
+Deno.test(`one running run does not explain a deadline line for 9 runs on one side only`, () => {
+  expect(verdicts([DEADLINE(9)], [])).toEqual([false])
+  expect(verdicts([], [DEADLINE(9)])).toEqual([false])
+})
+
+Deno.test(`one running run explains a deadline line for 1 run on one side only`, () => {
+  expect(verdicts([DEADLINE(1)], [])).toEqual([true])
+  expect(verdicts([], [DEADLINE(1)])).toEqual([true])
+})
+
+Deno.test(`one running run explains deadline dollars that grew at the same count`, () => {
+  expect(verdicts([DEADLINE(2, `$1.00`)], [DEADLINE(2, `$3.00`)])).toEqual([true, true])
+})
+
+Deno.test(`one running run explains a follow-up group whose cost grew at the same count and median`, () => {
+  expect(verdicts([`Follow-up runs: merge 2 ($1.00, median wait 12 min)`], [
+    `Follow-up runs: merge 2 ($4.00, median wait 12 min)`,
+  ])).toEqual([true, true])
+})
+
+Deno.test(`one running run does not explain follow-up groups reordered at the same costs`, () => {
+  const merge = `merge 2 ($3.00, median wait 5 min)`
+  const conflict = `conflict 1 ($1.00, median wait 7 min)`
+  expect(verdicts([`Follow-up runs: ${merge}, ${conflict}`], [
+    `Follow-up runs: ${conflict}, ${merge}`,
+  ])).toEqual([false, false])
+})
+
+Deno.test(`one running run explains follow-up groups a real cost change reordered`, () => {
+  expect(verdicts([`Follow-up runs: merge 2 ($3.00), conflict 1 ($1.00)`], [
+    `Follow-up runs: conflict 1 ($4.00), merge 2 ($3.00)`,
+  ])).toEqual([true, true])
+})
+
+Deno.test(`one running run does not explain a zero-count line against no line`, () => {
+  const deadline = `Deadline: 0 lead runs ended at their deadline, $0.00`
+  expect(verdicts([deadline], [])).toEqual([false])
+  expect(verdicts([], [deadline])).toEqual([false])
+  expect(verdicts([`Follow-up runs: merge 0 ($0.00)`], [])).toEqual([false])
+  expect(verdicts([`Follow-up runs: merge 2 ($3.00)`], [
+    `Follow-up runs: merge 2 ($3.00), conflict 0 ($0.00)`,
+  ])).toEqual([false, false])
+})
+
+Deno.test(`one running run does not explain a deadline line with the wrong plural`, () => {
+  // The dollars differ too, so only the plural can leave these unexplained.
+  const wrong = `Deadline: 1 lead runs ended at their deadline, $2.00`
+  expect(verdicts([wrong], [DEADLINE(1)])).toEqual([false, false])
+  expect(verdicts([`Deadline: 2 lead run ended at their deadline, $2.00`], [DEADLINE(2)]))
+    .toEqual([false, false])
+})
+
+Deno.test(`one running run explains a follow-up group whose count moved by one`, () => {
+  expect(verdicts([`Follow-up runs: merge 2 ($1.00, median wait 12 min)`], [
+    `Follow-up runs: merge 3 ($4.00, median wait 40 min)`,
+  ])).toEqual([true, true])
+  expect(verdicts([], [`Follow-up runs: merge 1 ($1.00)`])).toEqual([true])
+})
+
+Deno.test(`a count line that cannot be read stays unexplained while a run was running`, () => {
+  for (
+    const [old, now] of [
+      [OUTCOMES(3), `Outcomes: 4 done`],
+      [`Follow-up runs: merge 2 ($1.00)`, `Follow-up runs: merge two ($1.00)`],
+      [`Follow-up runs: merge 2 ($1.00)`, `Follow-up runs: merge 1 ($1.00), merge 1 ($1.00)`],
+      [DEADLINE(1), `Deadline: some lead runs ended at their deadline, $1.00`],
+    ]
+  ) expect(verdicts([old], [now])).toEqual([false, false])
+})
+
+Deno.test(`an Outcomes line on one side only stays unexplained while a run was running`, () => {
+  expect(verdicts([OUTCOMES(1)], [])).toEqual([false])
+})
+
+Deno.test(`with no run running a count moved by one stays unexplained on each line`, () => {
+  for (
+    const [old, now] of [
+      [OUTCOMES(1), OUTCOMES(2)],
+      [DEADLINE(1), DEADLINE(2)],
+      [`Follow-up runs: merge 1 ($1.00)`, `Follow-up runs: merge 2 ($1.00)`],
+    ]
+  ) expect(verdicts([old], [now], [])).toEqual([false, false])
+})
+
+Deno.test(`with no run running a cost that moved at the same count stays unexplained`, () => {
+  expect(verdicts([DEADLINE(2, `$1.00`)], [DEADLINE(2, `$3.00`)], [])).toEqual([false, false])
+  expect(verdicts([`Follow-up runs: merge 2 ($1.00)`], [`Follow-up runs: merge 2 ($4.00)`], []))
+    .toEqual([false, false])
+})
+
+Deno.test(`a count line one side has twice stays unexplained while a run was running`, () => {
+  expect(verdicts([DEADLINE(1), DEADLINE(1)], [DEADLINE(1)])).toEqual([false])
+})
+
+Deno.test(`two running runs explain a count moved by two and not by three`, () => {
+  const two = [`Runs`, `- lead (running) spy4x/a#1 $1.00`, `- lead (running) spy4x/a#2 $1.00`]
+  expect(verdicts([OUTCOMES(1)], [OUTCOMES(3)], two)).toEqual([true, true])
+  expect(verdicts([OUTCOMES(1)], [OUTCOMES(4)], two)).toEqual([false, false])
+})
+
+Deno.test(`a run running on both sides counts once, known by its id or its name and issue`, () => {
+  const head = `- lead (running) spy4x/a#1`
+  const withId = (cost: string, id = RUN) => [`${head} ${cost}`, `  run ${id} wrote "x"`]
+  const moved = (old: string[], now: string[]) =>
+    lines([`Since x`, OUTCOMES(1), `Runs`, ...old], [`Since x`, OUTCOMES(3), `Runs`, ...now])
+      .filter((l) => l[1] === `since`).map((l) => l.at(-1))
+  // The same id on both sides, at a different cost.
+  expect(moved(withId(`$1.00`), withId(`$2.00`))).toEqual([false, false])
+  // No id on either side.
+  expect(moved([`${head} $1.00`], [`${head} $2.00`])).toEqual([false, false])
+  // An id on one side only.
+  expect(moved(withId(`$1.00`), [`${head} $2.00`])).toEqual([false, false])
+  // Two ids are two runs, whatever their name.
+  expect(moved(withId(`$1.00`), withId(`$2.00`, OTHER_RUN))).toEqual([true, true])
+})
+
+Deno.test(`a run count line that differs stays unexplained when no run was running`, () => {
+  const old = [`Since x`, OUTCOMES(1)]
+  const now = [`Since x`, OUTCOMES(2), `Follow-up runs: merge 1 ($1.00)`]
+  expect(lines(old, now)).toEqual([
+    [`new`, `since`, OUTCOMES(2), false],
+    [`new`, `since`, `Follow-up runs: merge 1 ($1.00)`, false],
+    [`old`, `since`, OUTCOMES(1), false],
+  ])
+})
+
+Deno.test(`a running run does not explain a first line that differs`, () => {
+  expect(lines([`Since x`, ...RUNNING], [`Since y`, ...RUNNING])).toEqual([
+    [`new`, `since`, `Since y`, false],
+    [`old`, `since`, `Since x`, false],
+  ])
+})

@@ -5,6 +5,15 @@
  * @module
  */
 
+import {
+  countOutcomes,
+  followUpGroups,
+  type FollowUpRun,
+  followUpsLine,
+  OUTCOME_WORDS,
+  outcomesLine,
+} from "./outcomes.ts"
+
 /** Run statuses that count as a failed attempt, as in the old engine. */
 export const FAILED = [`failed`, `timeout`, `budget`, `turns`]
 
@@ -29,6 +38,10 @@ export interface ReportRun {
   name: string
   issue: string | null
   status: string
+  /** A top-level lead run: no parent, and the lead mode. */
+  lead: boolean
+  /** Ended parked with a non-empty `merge` list in its raw result (see `isHanded`). */
+  handed: boolean
   /** What the run was doing last, while it runs. */
   activity: string | null
   /** API-price estimate in millionths of a dollar. */
@@ -112,6 +125,10 @@ export interface Digest {
    * how many finishing runs the tick still started.
    */
   loadHolds: { signal: string; value: number; limit: number | null; letThrough: number }[]
+  /** The window's follow-up runs, in start order. */
+  followUps: FollowUpRun[]
+  /** Ids of the window's runs that parked on their deadline request. */
+  parkedAtDeadline: string[]
 }
 
 /** `$12.34` from millionths of a dollar; `$?` for an unknown cost. */
@@ -184,6 +201,31 @@ export function firstSentence(text: string | null): string {
     .replace(/\s+/g, ` `).trim()
   const first = line.split(/(?<=[.!?])\s/)[0]
   return first.length > NOTE_MAX ? `${first.slice(0, NOTE_MAX - 1)}…` : first
+}
+
+/**
+ * How the window's top-level lead runs ended, its follow-up runs by cause when there are any, and
+ * the lead runs that ended at their deadline when there are any: `timeout`, or parked on the
+ * deadline request.
+ */
+function outcomes(d: Digest): string[] {
+  const leads = d.runs.filter((run) => run.lead)
+  const out = [
+    `Outcomes: ${outcomesLine(countOutcomes(leads.map((r) => r.handed ? `handed` : r.status)))}`,
+  ]
+  const groups = followUpGroups(d.followUps)
+  if (groups.length > 0) out.push(`Follow-up runs: ${followUpsLine(groups)}`)
+  const ended = leads.filter((run) =>
+    run.status === `timeout` || run.status === `parked` && d.parkedAtDeadline.includes(run.id)
+  )
+  if (ended.length > 0) {
+    const micros = ended.reduce((sum, run) => sum + (run.costMicros ?? 0), 0)
+    out.push(
+      `Deadline: ${ended.length} lead run${ended.length === 1 ? `` : `s`} ended at their ` +
+        `deadline, ${dollars(micros)}`,
+    )
+  }
+  return out
 }
 
 /**
@@ -315,7 +357,12 @@ function runs(d: Digest): string[] {
   for (const run of d.runs) {
     out.push(
       `- ${
-        [run.name, `(${run.status})`, run.issue, dollars(run.costMicros)].filter(Boolean).join(` `)
+        [
+          run.name,
+          `(${run.handed ? OUTCOME_WORDS.handed : run.status})`,
+          run.issue,
+          dollars(run.costMicros),
+        ].filter(Boolean).join(` `)
       }`,
     )
     const said = (label: string, text: string | null | undefined) => {
@@ -333,14 +380,15 @@ function runs(d: Digest): string[] {
 }
 
 /**
- * The report: achievements first, then spend against the daily budget and the goal metric,
- * failures, waiting items with what they wait on, open `p1-tooling` obstacles, bottlenecks,
- * whether the loop is paused, and each run of the window with its notes. What a run wrote is
- * quoted with its id (see {@link quoted}).
+ * The report: how the lead runs ended, then achievements, spend against the daily budget and the
+ * goal metric, failures, waiting items with what they wait on, open `p1-tooling` obstacles,
+ * bottlenecks, whether the loop is paused, and each run of the window with its notes. What a run
+ * wrote is quoted with its id (see {@link quoted}).
  */
 export function digestText(d: Digest): string {
   return [
     `Since ${d.since.toISOString().slice(0, 16).replace(`T`, ` `)} UTC`,
+    ...outcomes(d),
     ``,
     ...achievements(d),
     ``,

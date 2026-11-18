@@ -1,7 +1,15 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
-import { digestText, firstSentence, NOTE_MAX, QUOTE_MAX, quoted } from "./digest.ts"
-import { FULL, QUIET } from "./testing/facts.ts"
+import {
+  type Digest,
+  digestText,
+  firstSentence,
+  NOTE_MAX,
+  QUOTE_MAX,
+  quoted,
+  type ReportRun,
+} from "./digest.ts"
+import { FULL, QUIET, RUNS } from "./testing/facts.ts"
 import { FULL_TEXT, QUIET_TEXT } from "./testing/golden.ts"
 
 Deno.test(`a day with every section gives the old engine's text`, () => {
@@ -47,4 +55,63 @@ Deno.test(`a long first sentence is cut to the note limit`, () => {
   const note = firstSentence(`${`word `.repeat(NOTE_MAX)}end.`)
   expect(note).toHaveLength(NOTE_MAX)
   expect(note.endsWith(`…`)).toBe(true)
+})
+
+const reportRun = (over: Partial<ReportRun>): ReportRun => ({ ...RUNS[1], answer: null, ...over })
+const headLines = (over: Partial<Digest>) =>
+  digestText({ ...QUIET, ...over }).split(`
+`).slice(1, 4)
+
+Deno.test(`the outcomes count top-level lead runs only, and no other status`, () => {
+  const runs = [
+    reportRun({ id: `a`, status: `done` }),
+    reportRun({ id: `b`, status: `parked`, handed: true }),
+    reportRun({ id: `c`, status: `parked` }),
+    reportRun({ id: `d`, status: `waiting` }),
+    reportRun({ id: `e`, status: `blocked` }),
+    reportRun({ id: `f`, status: `failed` }),
+    reportRun({ id: `g`, status: `done`, lead: false }),
+    reportRun({ id: `h`, status: `parked`, handed: true, lead: false }),
+  ]
+  expect(headLines({ runs })[0]).toBe(
+    `Outcomes: 1 done, 1 handed to merge, 1 parked with work left, 1 waiting, 1 blocked`,
+  )
+})
+
+Deno.test(`a day without follow-ups or deadline runs prints only the outcomes`, () => {
+  expect(headLines({})).toEqual([
+    `Outcomes: 0 done, 0 handed to merge, 0 parked with work left, 0 waiting, 0 blocked`,
+    ``,
+    `Achievements`,
+  ])
+})
+
+Deno.test(`one lead run at its deadline is singular, and its cost is the line's`, () => {
+  const runs = [reportRun({ status: `timeout`, costMicros: 1_500_000 })]
+  expect(headLines({ runs })[1]).toBe(`Deadline: 1 lead run ended at their deadline, $1.50`)
+})
+
+Deno.test(`the deadline line counts lead runs that timed out or parked on the request`, () => {
+  const runs = [
+    reportRun({ id: `timeout`, status: `timeout`, costMicros: 1_000_000 }),
+    reportRun({ id: `asked`, status: `parked`, costMicros: 2_000_000 }),
+    reportRun({ id: `unknown`, status: `timeout`, costMicros: null }),
+    reportRun({ id: `plain`, status: `parked`, costMicros: 4_000_000 }),
+    reportRun({ id: `child`, status: `timeout`, lead: false, costMicros: 8_000_000 }),
+    reportRun({ id: `child2`, status: `parked`, lead: false, costMicros: 8_000_000 }),
+  ]
+  expect(headLines({ runs, parkedAtDeadline: [`asked`, `child2`] })[1])
+    .toBe(`Deadline: 3 lead runs ended at their deadline, $3.00`)
+})
+
+Deno.test(`a handed run reads as handed to merge in the runs section, lead or not`, () => {
+  const runs = [
+    reportRun({ id: `a`, name: `lead`, status: `parked`, handed: true, costMicros: 0 }),
+    reportRun({ id: `b`, name: `fix`, status: `parked`, handed: true, lead: false, costMicros: 0 }),
+    reportRun({ id: `c`, name: `rest`, status: `parked`, costMicros: 0 }),
+  ]
+  const text = digestText({ ...QUIET, runs })
+  expect(text).toContain(`- lead (handed to merge) spy4x/financy#10 $0.00`)
+  expect(text).toContain(`- fix (handed to merge) spy4x/financy#10 $0.00`)
+  expect(text).toContain(`- rest (parked) spy4x/financy#10 $0.00`)
 })
