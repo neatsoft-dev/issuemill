@@ -3,7 +3,7 @@
 ## Overview
 
 The pipeline is two workflows: `.woodpecker/ci.yml` (`check`, `secrets`, the steps that start the
-stack and the four image steps) and `.woodpecker/ci-browser.yml` (`browser`, `lighthouse`, `e2e-smoke`,
+stack and the five image steps) and `.woodpecker/ci-browser.yml` (`browser`, `lighthouse`, `e2e-smoke`,
 `e2e-full`). Woodpecker reads every `*.yml` file in the `.woodpecker/` folder at the repository
 root as its own workflow and runs them at the same time, each in its own checkout with its own
 services, with no setting to change in its web interface. Every product copied from the template
@@ -12,7 +12,7 @@ gets the pipeline the moment its repository is activated in Woodpecker. They rep
 
 `ci.yml` runs on every pull request, every push to `main`, every tag and the nightly run on `main`
 (below); `ci-browser.yml` on all of them but a push to `main`. Only `release.yml` filters tags to
-`v<digit>*`. A push to `main` runs only `check`, `secrets` and the four image steps: its pull
+`v<digit>*`. A push to `main` runs only `check`, `secrets` and the five image steps: its pull
 request already ran the rest. A push to any other branch runs nothing: open a pull request to run the pipeline.
 This is the one list of CI's steps; other pages link here.
 
@@ -40,7 +40,8 @@ check ──┬── integration                     browser (build, e2e-mpa, e
         ├── alert-rules                     lighthouse (website changes, nightly, tag)
         └── runtimes                        ┌───┴───────────┐
 image-node, image-bun,                  e2e-smoke        e2e-full
-image-mpa-node, image-mpa-bun       (pull request, tag)  (nightly)
+image-mpa-node, image-mpa-bun,      (pull request, tag)  (nightly)
+image-mpa-prod
 ```
 
 A pull request that changes no file of the website skips `lighthouse`; `e2e-smoke` then starts
@@ -96,8 +97,9 @@ the host with it.
   - build: `deno task build` (the SPA production build);
   - e2e-mpa: the website's browser tests (`e2e/mpa/run.sh`);
   - e2e-spa: the SPA behind nginx (`e2e/spa/run.sh`).
-- `lighthouse` builds the website and runs `deno task lighthouse` (`apps/mpa/lighthouse/run.sh`):
-  the website's pages, served behind nginx with gzip, must score at least 95 for performance and
+- `lighthouse` builds the website and runs `deno task lighthouse` (`apps/mpa/lighthouse/run.sh`).
+  The dependency install and the esbuild download before the build get three attempts each, so a
+  dropped download does not fail the step; the build itself is not retried. The website's pages, served behind nginx with gzip, must score at least 95 for performance and
   100 for accessibility, best practices and SEO in Lighthouse mobile. The pages are listed in
   `apps/mpa/lighthouse/lighthouserc.json`, and the nightly run and a tag measure each three times. A
   pull request measures only the pages in `apps/mpa/lighthouse/quick.ts`, one run each
@@ -110,9 +112,11 @@ the host with it.
   import of the website from another folder adds that folder to the list.
   The e2e steps depend on it as optional, so they still run when it is skipped.
 - `image-node`, `image-bun`, `image-mpa-node` and `image-mpa-bun` build the Node and Bun images of
-  the API and the website with kaniko, pushing nothing. A push to `main` and a tag always build them,
-  the nightly run never;
-  a pull request only when it changes what decides whether an image builds: the four Dockerfiles,
+  the API and the website with kaniko, pushing nothing. `image-mpa-prod` builds the website's
+  production image the same way, from `Dockerfile.base` and `apps/mpa/dockerfile.prod` joined into
+  one file, because a pull request has no published base image. A push to `main` and a tag always
+  build all five, the nightly run never;
+  a pull request only when it changes what decides whether an image builds: the six Dockerfiles,
   `.dockerignore`, `deno.jsonc`, `deno.lock` and `ci.yml` (`image_when` under `variables` in
   `ci.yml`). A source change that breaks a bundle is caught by the push to `main` after the merge
   ([ringmaster#296](https://github.com/spy4x/ringmaster/issues/296)), to save CPU on the shared CI

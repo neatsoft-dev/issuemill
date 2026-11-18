@@ -16,8 +16,8 @@
  * measures in a stage of its own, with no other step of its workflow beside it. A pull request
  * runs it only when it changes a file the website is built from (#821); the nightly run and a tag
  * always run it, and the e2e steps run whether it ran or not. A pull request measures only the
- * quick pages (#876). A pull request builds the four images only when it changes what decides
- * whether an image builds: the four Dockerfiles, `.dockerignore`, `deno.jsonc`, `deno.lock` and
+ * quick pages (#876). A pull request builds the five images only when it changes what decides
+ * whether an image builds: the six Dockerfiles, `.dockerignore`, `deno.jsonc`, `deno.lock` and
  * the workflow. A source change that breaks a bundle is caught by the push to `main`, which, like
  * a tag, always builds them (https://github.com/spy4x/ringmaster/issues/296). A pull request
  * titled `[WIP]` runs only `check` and `secrets` (`.woodpecker/wip.yml`, copies of ci.yml's), and
@@ -322,7 +322,7 @@ Deno.test("a pull request and its title edit measure the quick pages, and the ni
   expect(commands.filter((line) => line.includes(`LIGHTHOUSE_PAGES`))).toHaveLength(1)
 })
 
-const IMAGES = [`image-node`, `image-bun`, `image-mpa-node`, `image-mpa-bun`]
+const IMAGES = [`image-node`, `image-bun`, `image-mpa-node`, `image-mpa-bun`, `image-mpa-prod`]
 
 /** The image steps that run for `event` on `main` when `changed` files changed. */
 const imagesFor = async (event: string, changed: string[]) => {
@@ -330,7 +330,7 @@ const imagesFor = async (event: string, changed: string[]) => {
   return IMAGES.filter((name) => steps[name] && runsFor(steps[name], event, `main`, changed))
 }
 
-Deno.test("a pull request that changes only source builds no image, a push to main and a tag build all four, and the nightly run none", async () => {
+Deno.test("a pull request that changes only source builds no image, a push to main and a tag build all five, and the nightly run none", async () => {
   const files = [
     `docs/screenshots/a.png`,
     `docs/billing.md`,
@@ -359,12 +359,14 @@ Deno.test("a pull request that changes only source builds no image, a push to ma
   expect(await imagesFor(`cron`, [])).toEqual([])
 })
 
-Deno.test("a pull request that changes a Dockerfile, .dockerignore, the manifest, the lockfile or the workflow builds all four images", async () => {
+Deno.test("a pull request that changes a Dockerfile, .dockerignore, the manifest, the lockfile or the workflow builds all five images", async () => {
   const files = [
     `apps/api/dockerfile.node`,
     `apps/api/dockerfile.bun`,
     `apps/mpa/dockerfile.node`,
     `apps/mpa/dockerfile.bun`,
+    `apps/mpa/dockerfile.prod`,
+    `Dockerfile.base`,
     `.dockerignore`,
     `deno.jsonc`,
     `deno.lock`,
@@ -374,6 +376,46 @@ Deno.test("a pull request that changes a Dockerfile, .dockerignore, the manifest
     expect({ file, images: await imagesFor(`pull_request`, [file]) }).toEqual({
       file,
       images: IMAGES,
+    })
+  }
+})
+
+Deno.test("the Lighthouse step tries the install and the esbuild fetch three times, before a build it never retries", async () => {
+  const threeAttempts = (command: string) =>
+    `${command} || { sleep 10; ${command}; } || { sleep 30; ${command}; }`
+  const commands = list((await browserWorkflow()).steps?.lighthouse?.commands).map((line) =>
+    line.trim()
+  )
+  const build = commands.indexOf(`deno task mpa:build`)
+  expect(build).toBeGreaterThanOrEqual(2)
+  expect(commands.slice(build - 2, build)).toEqual([
+    threeAttempts(`deno install --frozen`),
+    threeAttempts(`deno bundle --platform deno -o /tmp/esbuild-fetch.js apps/healthcheck.ts`),
+  ])
+})
+
+Deno.test("image-mpa-prod builds the joined base and website Dockerfiles, pushes nothing and holds no secret or volume", async () => {
+  const steps = (await workflow()).steps as Record<string, Step & { image?: string }>
+  const step = steps[`image-mpa-prod`]
+  expect(step.commands).toEqual([
+    `sed "s/^FROM .*/& AS deno-base/" Dockerfile.base > /kaniko/website.dockerfile`,
+    `sed "/^ARG /d; s/^FROM .*/FROM deno-base/" apps/mpa/dockerfile.prod >> /kaniko/website.dockerfile`,
+    `executor --context "$$PWD" --dockerfile /kaniko/website.dockerfile --no-push --registry-mirror mirror.gcr.io`,
+  ])
+  expect(step.image).toBe(steps[`image-node`].image)
+  // Only these keys: `environment`, `secrets`, `volumes` or `privileged` would hand a secret or the
+  // host to the Dockerfile's RUN lines.
+  expect(Object.keys(step).sort()).toEqual([`commands`, `depends_on`, `image`, `when`])
+})
+
+Deno.test("the base and website Dockerfiles each have exactly one FROM, in the capitals image-mpa-prod's sed lines match", async () => {
+  // Those sed lines name the base stage and point the website at it by rewriting every line that
+  // starts with `FROM`: a second stage would be renamed too, and a lowercase `from` missed.
+  for (const path of [`Dockerfile.base`, `apps/mpa/dockerfile.prod`]) {
+    const froms = (await read(path)).match(/^[ \t]*from[ \t].*$/gim) ?? []
+    expect({ path, froms: froms.map((line) => line.split(` `)[0]) }).toEqual({
+      path,
+      froms: [`FROM`],
     })
   }
 })
@@ -413,7 +455,7 @@ Deno.test("only the nightly run runs the whole suite, and it skips the smoke set
   expect(blockingSteps(ci, SMOKE, "tag", "main")).toEqual(["e2e-smoke"])
 })
 
-Deno.test("a push to main runs only check, secrets and the four images, whatever it changes", async () => {
+Deno.test("a push to main runs only check, secrets and the five images, whatever it changes", async () => {
   // Its pull request already ran the rest; the slow steps would be cancelled by the next merge.
   expect(runsFor(await workflow(), `push`, `main`)).toBe(true)
   for (const changed of [[], [`apps/api/x.ts`], [`apps/mpa/routes/index.tsx`, `deno.lock`]]) {

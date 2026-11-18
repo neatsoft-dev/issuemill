@@ -186,7 +186,11 @@ steps:
       - event: tag
     commands:
       - deno --version
-      - deno install --frozen
+      # A dropped download gets three attempts. `deno bundle` downloads esbuild on first use, and
+      # deno.lock does not list that copy, so the install cannot fetch it. The build itself is not
+      # retried: a real build error fails at once.
+      - deno install --frozen || { sleep 10; deno install --frozen; } || { sleep 30; deno install --frozen; }
+      - deno bundle --platform deno -o /tmp/esbuild-fetch.js apps/healthcheck.ts || { sleep 10; deno bundle --platform deno -o /tmp/esbuild-fetch.js apps/healthcheck.ts; } || { sleep 30; deno bundle --platform deno -o /tmp/esbuild-fetch.js apps/healthcheck.ts; }
       - deno task mpa:build
       # The commands share one shell, so the variable reaches the next one.
       - case "$${CI_PIPELINE_EVENT}" in pull_request | pull_request_metadata) export LIGHTHOUSE_PAGES=quick ;; esac
