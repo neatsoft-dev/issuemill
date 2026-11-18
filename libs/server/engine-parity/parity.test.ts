@@ -9,6 +9,7 @@ import { CELL_CHARS, parityMarkdown } from "./markdown.ts"
 import { main } from "./cli.ts"
 import type { LoadHolds } from "./classify.ts"
 import type { PushInputs } from "./pushes.ts"
+import type { RedMainInputs } from "./red-main.ts"
 import type { DigestInputs } from "./report.ts"
 import { DIGEST_TITLE } from "@server/engine-report/cli.ts"
 
@@ -77,6 +78,7 @@ const PUSHES: PushInputs = {
   runs: [],
   over: [],
   asks: [],
+  alerts: [],
 }
 
 /** {@link PUSHES} with one push only the old engine sent, from a rule the new engine lacks. */
@@ -104,6 +106,17 @@ const REPORT: DigestInputs = {
   }],
 }
 
+/** A day the new engine held nothing. */
+const NO_RED_MAIN: RedMainInputs = { day: DAY, held: [], releases: [], merges: [] }
+
+/** The new engine held spy4x/seed#5 and the old engine merged it on the still red main. */
+const MERGED_WHILE_HELD: RedMainInputs = {
+  day: DAY,
+  held: [{ pr: `spy4x/seed#5`, holds: [at(`04:00`), at(`04:50`)] }],
+  releases: [],
+  merges: [{ pr: `spy4x/seed#5`, at: at(`04:55`) }],
+}
+
 const inputs = (over: Partial<ParityInputs> = {}): ParityInputs => ({
   day: DAY,
   takenAt: TAKEN,
@@ -111,6 +124,7 @@ const inputs = (over: Partial<ParityInputs> = {}): ParityInputs => ({
   shadow: SHADOW,
   holds: NO_HOLDS,
   pushes: PUSHES,
+  redMain: NO_RED_MAIN,
   report: REPORT,
   ...over,
 })
@@ -205,7 +219,8 @@ Deno.test(`the Markdown report has the verdicts, the views, the spend and both q
   })))
   expect(md).toContain(`# Parity report for ${DAY} (UTC, 00:00 to 24:00)`)
   expect(md).toContain(
-    `**Verdict: differs.** Data differs, costs clean, queue differs, pushes clean, report clean.`,
+    `**Verdict: differs.** Data differs, costs clean, queue differs, pushes clean, red main clean, ` +
+      `report clean.`,
   )
   expect(md).toContain(`snapshots taken at ${TAKEN.toISOString()}`)
   expect(md).toContain(`| v_goal | 2 | 2 | columns differ | columns differ |`)
@@ -220,6 +235,36 @@ Deno.test(`the Markdown report has the verdicts, the views, the spend and both q
   expect(explained).toBeGreaterThan(unexplained)
   expect(md.slice(unexplained, explained)).toContain(`spy4x/seed#3`)
   expect(md.slice(explained)).toContain(`first in line for its project's lead slot`)
+})
+
+Deno.test(`a merge while the new engine held the PR makes the whole report differ`, () => {
+  const report = buildParity(inputs({ redMain: MERGED_WHILE_HELD }))
+  expect([report.redMain.clean, report.redMain.unexplained, report.clean])
+    .toEqual([false, 1, false])
+  expect([report.data.clean, report.costs.clean, report.queue.clean, report.pushes.clean])
+    .toEqual([true, true, true, true])
+})
+
+Deno.test(`the Markdown gives the red-main verdict, its counts and each listed merge`, () => {
+  const md = parityMarkdown(buildParity(inputs({ redMain: MERGED_WHILE_HELD })))
+  expect(md).toContain(`pushes clean, red main differs, report clean.`)
+  expect(md).toContain(`## Red main: differs`)
+  expect(md).toContain(
+    `PRs the new engine held that day: 1. Merges of held PRs: 0 agreed, 0 explained, 1 not.`,
+  )
+  expect(md).toContain(
+    `| \`spy4x/seed#5\` | ${at(`04:55`).toISOString()} | ${at(`04:00`).toISOString()} | ` +
+      `${at(`04:50`).toISOString()} | no | merged while the new engine held it |`,
+  )
+  expect(md.indexOf(`## Red main`)).toBeGreaterThan(md.indexOf(`## Pushes`))
+  expect(md.indexOf(`## Report`)).toBeGreaterThan(md.indexOf(`## Red main`))
+})
+
+Deno.test(`a day with no holds shows a clean red-main section with no table`, () => {
+  const md = parityMarkdown(buildParity(inputs()))
+  expect(md).toContain(`## Red main: clean`)
+  expect(md).toContain(`PRs the new engine held that day: 0.`)
+  expect(md).not.toContain(`| First hold |`)
 })
 
 Deno.test(`a backslash in a cell value cannot unescape the pipe after it and split the cell`, () => {
@@ -249,7 +294,7 @@ Deno.test(`one unexplained push makes the pushes and the report differ, with its
   expect([report.clean, report.queue.clean, report.pushes.clean]).toEqual([false, true, false])
   expect([report.pushes.explained, report.pushes.unexplained]).toEqual([1, 1])
   const md = parityMarkdown(report)
-  expect(md).toContain(`queue clean, pushes differs, report clean.`)
+  expect(md).toContain(`queue clean, pushes differs, red main clean, report clean.`)
   expect(md).toContain(`## Pushes: differs`)
   expect(md).toContain(`| urgent | 1 | 0 |`)
   expect(md).toContain(`| digest | 1 | 1 |`)
@@ -263,7 +308,7 @@ Deno.test(`a day without an old daily report makes the report section and the re
   const report = buildParity(inputs({ report: { ...REPORT, digests: [] } }))
   expect([report.clean, report.pushes.clean, report.report.clean]).toEqual([false, true, false])
   const md = parityMarkdown(report)
-  expect(md).toContain(`pushes clean, report differs.`)
+  expect(md).toContain(`pushes clean, red main clean, report differs.`)
   expect(md).toContain(
     `## Report: differs\n\nEach daily report the old engine wrote that day against the new ` +
       `engine's text of its window.\n\nthe old engine wrote no daily report on ${DAY} (UTC)`,
@@ -294,6 +339,7 @@ const deps = (read: string[]) => ({
   shadow: (day: string) => (read.push(`shadow ${day}`), Promise.resolve(SHADOW)),
   holds: (day: string) => (read.push(`holds ${day}`), Promise.resolve(NO_HOLDS)),
   pushes: (day: string) => (read.push(`pushes ${day}`), Promise.resolve(PUSHES)),
+  redMain: (day: string) => (read.push(`red main ${day}`), Promise.resolve(NO_RED_MAIN)),
   report: (day: string) => (read.push(`report ${day}`), Promise.resolve(REPORT)),
 })
 
@@ -304,7 +350,14 @@ Deno.test(`the command answers the report for --day with 0, as JSON or Markdown,
   const md = await main([`--markdown`, `--day`, DAY], deps(read))
   expect(md.code).toBe(0)
   expect(md.markdown).toBe(parityMarkdown(buildParity(inputs())))
-  const each = [`views ${DAY}`, `shadow ${DAY}`, `holds ${DAY}`, `pushes ${DAY}`, `report ${DAY}`]
+  const each = [
+    `views ${DAY}`,
+    `shadow ${DAY}`,
+    `holds ${DAY}`,
+    `pushes ${DAY}`,
+    `red main ${DAY}`,
+    `report ${DAY}`,
+  ]
   expect(read).toEqual([...each, ...each])
   const differs = await main([`--day`, DAY], {
     ...deps([]),
@@ -384,6 +437,14 @@ Deno.test(`a failed read answers 1 with its error`, async () => {
   expect(holds).toEqual({
     code: 1,
     body: { success: false, error: `engine_load_holds rows are unreadable: bad` },
+  })
+  const redMain = await main([`--day`, DAY], {
+    ...deps([]),
+    redMain: () => Promise.reject(new Error(`engine_pr_stats rows are unreadable: bad`)),
+  })
+  expect(redMain).toEqual({
+    code: 1,
+    body: { success: false, error: `engine_pr_stats rows are unreadable: bad` },
   })
   const report = await main([`--day`, DAY], {
     ...deps([]),

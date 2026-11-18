@@ -36,6 +36,8 @@ export enum DecisionKind {
   WouldFileFix = 9,
   /** The old engine would send the urgent alert of a new red streak. */
   WouldAlert = 10,
+  /** The old engine would let merges through again: main of the repository went green. */
+  WouldRelease = 11,
   /** The old engine would hold the item's queued release; the reason says why. */
   WouldHoldRelease = 12,
   /** The item's release reached the stage the reason names. */
@@ -47,6 +49,7 @@ export const RED_MAIN_KINDS = [
   DecisionKind.WouldHoldMerge,
   DecisionKind.WouldFileFix,
   DecisionKind.WouldAlert,
+  DecisionKind.WouldRelease,
 ]
 
 /** The kinds the release step records. */

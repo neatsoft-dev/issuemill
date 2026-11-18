@@ -12,6 +12,7 @@ import {
   type ViewLine,
 } from "./parity.ts"
 import type { PushesSection } from "./pushes.ts"
+import type { RedMainSection } from "./red-main.ts"
 import type { DigestLine, ReportSection } from "./report.ts"
 
 /** A longer cell is cut here, so one huge value cannot swamp the comment. */
@@ -150,6 +151,31 @@ function pushLines(pushes: PushesSection): string[] {
   ]
 }
 
+function redMainLines(section: RedMainSection): string[] {
+  const out = [
+    `PRs the new engine held that day: ${section.held}. Merges of held PRs: ${section.agreed} ` +
+    `agreed, ${section.explained} explained, ${section.unexplained} not.`,
+    ``,
+  ]
+  if (!section.lines.length) return out
+  return [
+    ...out,
+    row([`PR`, `Merged`, `First hold`, `Last hold`, `Explained`, `Cause`]),
+    `| --- | --- | --- | --- | --- | --- |`,
+    ...section.lines.map((line) =>
+      row([
+        line.pr,
+        line.mergedAt,
+        line.firstHold,
+        line.lastHold,
+        line.explained ? `yes` : `no`,
+        line.cause,
+      ])
+    ),
+    ``,
+  ]
+}
+
 /** `lines` as a table under `title`, at most {@link SAMPLE_ROWS} rows, the count always whole. */
 function digestTable(title: string, lines: DigestLine[]): string[] {
   const out = [`#### ${title} (${lines.length})`, ``]
@@ -189,17 +215,17 @@ function reportLines(report: ReportSection): string[] {
 }
 
 /**
- * The report as Markdown: the overall verdict, then data, costs, queue, pushes and the daily report
- * with a verdict each.
+ * The report as Markdown: the overall verdict, then data, costs, queue, pushes, red main and the
+ * daily report with a verdict each.
  */
 export function parityMarkdown(report: ParityReport): string {
-  const { data, costs, queue, pushes, report: digests } = report
+  const { data, costs, queue, pushes, redMain, report: digests } = report
   const out = [
     `# Parity report for ${report.day} (UTC, 00:00 to 24:00)`,
     ``,
     `**Verdict: ${verdict(report.clean)}.** Data ${verdict(data.clean)}, costs ` +
     `${verdict(costs.clean)}, queue ${verdict(queue.clean)}, pushes ${verdict(pushes.clean)}, ` +
-    `report ${verdict(digests.clean)}.`,
+    `red main ${verdict(redMain.clean)}, report ${verdict(digests.clean)}.`,
     ``,
     `## Data: ${verdict(data.clean)}`,
     ``,
@@ -226,6 +252,7 @@ export function parityMarkdown(report: ParityReport): string {
     )
   }
   out.push(`## Pushes: ${verdict(pushes.clean)}`, ``, ...pushLines(pushes))
+  out.push(`## Red main: ${verdict(redMain.clean)}`, ``, ...redMainLines(redMain))
   out.push(
     `## Report: ${verdict(digests.clean)}`,
     ``,

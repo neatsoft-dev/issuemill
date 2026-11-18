@@ -1,7 +1,7 @@
 /**
  * `engine:parity --day <yyyy-mm-dd> [--markdown]`: reads the views on both sides and one UTC day's
- * shadow, load hold, push and daily report inputs, read only, and answers the parity report (`parity.ts`) as the exit code and one
- * JSON body, or as Markdown.
+ * shadow, load hold, push, red-main and daily report inputs, read only, and answers the parity
+ * report (`parity.ts`) as the exit code and one JSON body, or as Markdown.
  *
  * @module
  */
@@ -15,6 +15,7 @@ import type { LoadHolds } from "./classify.ts"
 import { buildParity, SPEND_VIEW } from "./parity.ts"
 import { parityMarkdown } from "./markdown.ts"
 import type { PushInputs } from "./pushes.ts"
+import type { RedMainInputs } from "./red-main.ts"
 import type { DigestInputs } from "./report.ts"
 
 /**
@@ -40,6 +41,7 @@ export interface ParityDeps {
   shadow: (day: string) => Promise<ReportInputs>
   holds: (day: string) => Promise<LoadHolds>
   pushes: (day: string) => Promise<PushInputs>
+  redMain: (day: string) => Promise<RedMainInputs>
   report: (day: string) => Promise<DigestInputs>
 }
 
@@ -63,6 +65,7 @@ export async function main(args: readonly string[], deps: ParityDeps): Promise<R
       shadow: await deps.shadow(day),
       holds: await deps.holds(day),
       pushes: await deps.pushes(day),
+      redMain: await deps.redMain(day),
       report: await deps.report(day),
     })
     return {

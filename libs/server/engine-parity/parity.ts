@@ -1,8 +1,8 @@
 /**
  * The parity report for one UTC day (docs/engine-parity.md): the dashboard views on both sides,
- * that day's spend, and the queue's, the pushes' and the daily report's differences each explained or
- * not, with a verdict per section
- * and one overall. Pure: what was read comes in, the report goes out.
+ * that day's spend, and the queue's, the pushes', the red main's and the daily report's differences
+ * each explained or not, with a verdict per section and one overall. Pure: what was read comes in,
+ * the report goes out.
  *
  * @module
  */
@@ -10,6 +10,7 @@ import { differs, type ViewReport, type ViewRow } from "@server/engine-mirror/co
 import { compareDay, type ReportInputs } from "@server/engine-queue/shadow-report.ts"
 import { classifyQueue, type LoadHolds, type QueueLine } from "./classify.ts"
 import { type PushesSection, pushesSection, type PushInputs } from "./pushes.ts"
+import { type RedMainInputs, type RedMainSection, redMainSection } from "./red-main.ts"
 import { type DigestInputs, type ReportSection, reportSection } from "./report.ts"
 
 /** The view the costs section reads, and the rows of it a report keeps per side. */
@@ -83,13 +84,15 @@ export interface ParityReport {
   day: string
   /**
    * Clean only when no view differs, the spend matches, every queue and push difference is
-   * explained, and the old engine wrote a daily report that day whose every difference is explained.
+   * explained, no merge of a held PR is unexplained, and the old engine wrote a daily report that
+   * day whose every difference is explained.
    */
   clean: boolean
   data: DataSection
   costs: CostsSection
   queue: QueueSection
   pushes: PushesSection
+  redMain: RedMainSection
   report: ReportSection
 }
 
@@ -103,6 +106,8 @@ export interface ParityInputs {
   /** The load holds around the day, which explain queue differences. */
   holds: LoadHolds
   pushes: PushInputs
+  /** The holds, releases and merges around the day. */
+  redMain: RedMainInputs
   report: DigestInputs
 }
 
@@ -166,7 +171,9 @@ export function buildParity(inputs: ParityInputs): ParityReport {
   const costs = costsSection(inputs.day, inputs.views)
   const queue = queueSection(inputs.shadow, inputs.holds)
   const pushes = pushesSection(inputs.pushes)
+  const redMain = redMainSection(inputs.redMain)
   const report = reportSection(inputs.report)
-  const clean = data.clean && costs.clean && queue.clean && pushes.clean && report.clean
-  return { day: inputs.day, clean, data, costs, queue, pushes, report }
+  const clean = data.clean && costs.clean && queue.clean && pushes.clean && redMain.clean &&
+    report.clean
+  return { day: inputs.day, clean, data, costs, queue, pushes, redMain, report }
 }

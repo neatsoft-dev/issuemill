@@ -1,8 +1,8 @@
 # Engine parity report
 
 The parity report shows, for one UTC day, whether the new engine behaves like the old one: the
-dashboard's data and costs, what each engine's queue chose, the pushes each sent, and the daily
-report each wrote. The old instance is switched off only after a clean report ([spy4x/ringmaster#59](https://github.com/spy4x/ringmaster/issues/59)).
+dashboard's data and costs, what each engine's queue chose, the pushes each sent, the merges the
+new engine held on a red main, and the daily report each wrote. The old instance is switched off only after a clean report ([spy4x/ringmaster#59](https://github.com/spy4x/ringmaster/issues/59)).
 
 **You need:** this instance's Postgres with its migrations applied and the mirror filling it
 ([engine-mirror.md](engine-mirror.md)), the shadow tick recording decisions
@@ -122,6 +122,8 @@ would have sent from the same facts, built with the new engine's own push code:
   the evening before (UTC) count too;
 - each `over100` event: the run's over-$100 warning;
 - each `decision` ask: the `<project>: decision needed` push;
+- each `would_alert` row of the shadow tick: the urgent `Red main: <owner/repo>` push of that red
+  streak;
 - one `Background lead digest`, which the old daily report sends at 02:00 UTC.
 
 Pushes match by kind and title, whatever their times. The section counts each kind on both sides
@@ -137,6 +139,53 @@ Everything else is unexplained. An old push from a rule the new engine does not 
 rule: the pause after failed ticks, the idle-project hold (`<project>: nothing the lead can start`),
 the empty queue (`Background lead: nothing to start`), `Milestone done: …`, a milestone stuck on a
 blocker, and `Background lead: gh failed in …`.
+
+## Red main
+
+Each PR the new engine held (`would_hold_merge`) that the old engine merged that UTC day, judged
+against when main went green. Holds and releases are read from 24 hours before the day to 15 minutes
+after it, and the merge time comes from `engine_pr_stats`.
+
+The end of a hold is read from the `would_release` row the tick writes when the mirror stops showing
+a red main, never from the last hold row. The old engine clears an item's pending merges when it
+merges the item's PRs in code, and before a lead run merges them. The new engine's hold rows stop at
+the first pass after the mirror copies that change, so the last hold row can lie well before the
+merge or a few minutes after it, whether or not main was still red. It says nothing about whether
+main was red at the merge.
+
+For a PR merged at `m`, `prior` is its latest hold at or before `m`, `next` its earliest hold after
+`m`, and `green` the earliest release of its repository after `prior`. The lag is 15 minutes: the
+mirror runs every 5 minutes, and shadow passes come up to 10 minutes apart.
+
+| Case                                             | Result                                                                  |
+| ------------------------------------------------ | ----------------------------------------------------------------------- |
+| No `prior`, and `next - m` is at most the lag    | **Explained:** merged just before the new engine saw the red main.      |
+| No `prior`, and `next` is later or there is none | **Agreed:** merged before any hold, nothing listed.                     |
+| `prior`, and `green` is at or before `m`         | **Agreed:** main was green first, nothing listed.                       |
+| `prior`, and `green` is after `m`, within the lag | **Explained:** the old engine saw green first, and the mirror lags.    |
+| `prior`, and no `green` within the lag           | **Unexplained:** merged while the new engine held it.                   |
+
+The section counts the PRs held that day and the agreed, explained and unexplained merges, and lists
+each explained or unexplained merge with its merge time, first hold, last hold and cause. A held PR
+not merged that day adds no line. A day with no holds is clean.
+
+The report cannot see:
+
+- **A hold only the old engine made.** The old engine keeps no log of its holds, so only the new
+  engine's holds are compared.
+- **A second PR of a held item.** A hold row names only the item's first PR in a red repository, so
+  another PR of that item is not compared.
+- **A merge the mirror does not know.** A PR with no `engine_pr_stats` row, or one with no
+  `merged_at`, counts as not merged.
+- **Who merged a PR.** `engine_pr_stats` gives only the merge time, so a merge by hand on a red main
+  is listed as the old engine's.
+- **A hold row whose PR does not read as `owner/repo#n`.** The PR comes from the old queue's
+  `merges`, so such a row is skipped.
+- **A streak that ends and restarts between two passes.** The tick sees no green main and writes no
+  release, so a merge in that gap is listed as unexplained.
+- **A day before this check was deployed.** Such a day has no `would_release` rows, so a merge after
+  a hold reads as unexplained even on a green main. A day before the tick's red-main step has no
+  `would_alert` rows either, so the old `Red main:` pushes read as differences.
 
 ## Report
 
@@ -197,8 +246,9 @@ and counts, then at most 10 unexplained lines and, folded, at most 10 explained 
 
 Each section is **clean** or **differs**. Data is clean when no view differs. Costs are clean when
 every kind matches on both sides. The queue and the pushes are clean when every difference is
-explained. The daily report is clean when the old engine wrote one that day and every difference is
-explained. The report is clean only when all five are.
+explained. Red main is clean when no merge of a held PR is unexplained. The daily report is clean
+when the old engine wrote one that day and every difference is explained. The report is clean only
+when all six are: data, costs, queue, pushes, red main and the daily report.
 
 ## Size
 
@@ -207,7 +257,8 @@ The data section holds every view in memory, as `engine:compare` does
 `v_slow_steps`), the whole report took 32 seconds and peaked at 467 MiB. The queue reads one day of
 decision rows, that day's held passes (`tick_load_holds`, kept for 30 days) and the old engine's
 holds from 5 minutes before the day to 5 minutes after it (`engine_load_holds`); the pushes read about 31 hours of pushes and ended runs (from the start of the
-engine day before) and one day of events and asks; the daily report reads that day's old reports
+engine day before) and one day of events, asks and alert rows; red main reads about 48 hours of hold
+and release rows and one `engine_pr_stats` row per held PR; the daily report reads that day's old reports
 (one of 100 KB on 2026-11-17) and the report's facts for each window. The data section stays small: at most 10
 differing rows per view and side, and the Markdown cuts any cell after 300 characters. The JSON
 also carries every differing line of the daily report, uncapped (only the Markdown caps them), and

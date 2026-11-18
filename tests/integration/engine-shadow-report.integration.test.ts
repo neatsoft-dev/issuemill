@@ -41,6 +41,7 @@ Deno.test(`the report's inputs leave out the red-main decision kinds`, async () 
       pick(`spy4x/financy#2`, held),
       pick(`spy4x/financy#3`, { kind: DecisionKind.WouldFileFix, reason: `would file` }),
       pick(`spy4x/financy#4`, { kind: DecisionKind.WouldAlert, reason: `would alert` }),
+      pick(``, { kind: DecisionKind.WouldRelease, issue: null, reason: `would release merges` }),
     ])
     const planned = at(`00:00`)
     for (const n of [1, 2, 3, 4]) {

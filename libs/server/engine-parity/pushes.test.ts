@@ -33,6 +33,7 @@ const inputs = (over: Partial<PushInputs> = {}): PushInputs => ({
   runs: [],
   over: [],
   asks: [],
+  alerts: [],
   ...over,
 })
 
@@ -191,6 +192,49 @@ Deno.test(`good news is capped per engine day, counting runs that ended before t
     [`new`, `tick: good news`],
   ])
   expect(pushesSection(input).kinds.find((kind) => kind.kind === `good`)?.new).toBe(1)
+})
+
+Deno.test(`an old red-main push matches the new engine's alert for that streak`, () => {
+  const section = pushesSection(inputs({
+    old: [DIGEST, old(`05:00`, `urgent`, `Red main: spy4x/seed`)],
+    alerts: [{ at: at(`05:07`), repo: `spy4x/seed` }],
+  }))
+  expect([section.clean, section.matched, section.lines]).toEqual([true, 2, []])
+})
+
+Deno.test(`an old red-main push with no alert of the new engine is unexplained`, () => {
+  const input = inputs({ old: [DIGEST, old(`05:00`, `urgent`, `Red main: spy4x/seed`)] })
+  expect(differences(input)).toEqual([
+    [`old`, `Red main: spy4x/seed`, false, `the new engine would not have sent it`],
+  ])
+})
+
+Deno.test(`an alert of the new engine with no old red-main push is unexplained`, () => {
+  const input = inputs({ alerts: [{ at: at(`05:07`), repo: `spy4x/seed` }] })
+  expect(differences(input)).toEqual([
+    [`new`, `Red main: spy4x/seed`, false, `the old engine did not send it`],
+  ])
+})
+
+Deno.test(`an alert for another repository does not match the old red-main push`, () => {
+  const input = inputs({
+    old: [DIGEST, old(`05:00`, `urgent`, `Red main: spy4x/seed`)],
+    alerts: [{ at: at(`05:07`), repo: `spy4x/financy` }],
+  })
+  expect(differences(input).map(([only, title]) => [only, title])).toEqual([
+    [`old`, `Red main: spy4x/seed`],
+    [`new`, `Red main: spy4x/financy`],
+  ])
+})
+
+Deno.test(`an alert just past midnight explains the old red-main push just before it`, () => {
+  const input = inputs({
+    old: [DIGEST, old(`23:58`, `urgent`, `Red main: spy4x/seed`)],
+    alerts: [{ at: at(`00:03`, `2026-11-17`), repo: `spy4x/seed` }],
+  })
+  expect(differences(input)).toEqual([
+    [`old`, `Red main: spy4x/seed`, true, `its partner lies just across the window's edge`],
+  ])
 })
 
 Deno.test(`new good news is explained when the old engine had sent its day's cap before it`, () => {

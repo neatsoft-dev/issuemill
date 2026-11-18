@@ -2555,6 +2555,7 @@ const RED = `main of ${FINANCY} is red (pipeline 7)`
 const HOLD = DecisionKind.WouldHoldMerge
 const FILE = DecisionKind.WouldFileFix
 const ALERT = DecisionKind.WouldAlert
+const RELEASE = DecisionKind.WouldRelease
 
 Deno.test(`a red main holds an item with a pending merge there, not one in a green repository`, async () => {
   await withSchema(async (sql) => {
@@ -2615,10 +2616,12 @@ Deno.test(`main going green and red again on a new pipeline records a second str
     await sql`DELETE FROM engine_red_mains`
     await tick(deps(sql, github(P1(1))))
     expect(await streaks(sql)).toEqual([])
-    expect(await redKinds(sql)).toEqual([FILE, ALERT])
+    expect(await redKinds(sql)).toEqual([FILE, ALERT, RELEASE])
+    await tick(deps(sql, github(P1(1))))
+    expect(await redKinds(sql)).toEqual([FILE, ALERT, RELEASE])
     await redMain(sql, FINANCY, 8)
     await tick(deps(sql, github(P1(1))))
-    expect(await redKinds(sql)).toEqual([FILE, ALERT, FILE, ALERT])
+    expect(await redKinds(sql)).toEqual([FILE, ALERT, RELEASE, FILE, ALERT])
   })
 })
 

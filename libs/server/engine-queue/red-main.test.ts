@@ -1,7 +1,17 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { DecisionKind } from "./queue.ts"
-import { heldMerge, heldMerges, pendingPrs, type RedMain, streakStep } from "./red-main.ts"
+import {
+  alertedRepo,
+  heldMerge,
+  heldMerges,
+  heldPr,
+  pendingPrs,
+  type RedMain,
+  redMainTitle,
+  releasedRepo,
+  streakStep,
+} from "./red-main.ts"
 
 const REPO = `spy4x/financy`
 const FIX = `${REPO}#90`
@@ -124,6 +134,72 @@ Deno.test(`an unchanged streak records and writes nothing`, () => {
   expect(streakStep([open], [open])).toEqual({ decisions: [], write: [], remove: [] })
 })
 
-Deno.test(`a recorded repository the mirror no longer shows is deleted with no decision`, () => {
-  expect(streakStep([], [red()])).toEqual({ decisions: [], write: [], remove: [REPO] })
+Deno.test(`a recorded repository the mirror no longer shows is deleted with one release row`, () => {
+  expect(streakStep([], [red()])).toEqual({
+    decisions: [{
+      kind: DecisionKind.WouldRelease,
+      reason: `would release merges: main of ${REPO} is green`,
+      project: `financy`,
+      issue: null,
+      rank: null,
+      waitsOn: [],
+    }],
+    write: [],
+    remove: [REPO],
+  })
+})
+
+Deno.test(`each repository that went green records its own release row`, () => {
+  const seed = red({ repo: `spy4x/seed` })
+  expect(
+    streakStep([seed], [red(), seed, red({ repo: `spy4x/oko` })]).decisions.map((row) =>
+      row.reason
+    ),
+  )
+    .toEqual([
+      `would release merges: main of ${REPO} is green`,
+      `would release merges: main of spy4x/oko is green`,
+    ])
+})
+
+Deno.test(`the alert title is the one the old engine sends`, () => {
+  expect(redMainTitle(REPO)).toBe(`Red main: spy4x/financy`)
+})
+
+Deno.test(`the parsers read back what the builders write`, () => {
+  for (const main of [red(), red({ issue: null })]) {
+    const [, alert] = streakStep([main], []).decisions
+    expect(alertedRepo(alert.reason)).toBe(REPO)
+    expect(heldPr(heldMerge(`${REPO}#1`, [`${REPO}#5`], mains(main))!.reason)).toBe(`${REPO}#5`)
+  }
+  expect(releasedRepo(streakStep([], [red()]).decisions[0].reason)).toBe(REPO)
+})
+
+Deno.test(`a hold reason whose PR does not read as owner/repo#digits gives no PR`, () => {
+  const held = (pr: string) => heldMerge(`${REPO}#1`, [pr], mains(red()))!.reason
+  for (
+    const pr of [
+      REPO,
+      `${REPO}#`,
+      `${REPO}#abc`,
+      `${REPO}#5x`,
+      `${REPO}#5#6`,
+      `${REPO}# 5`,
+      `${REPO}#5\nx`,
+      `${REPO}#5: main of ${REPO} is red (pipeline 1)`,
+      `${REPO}#5: main of ${REPO} is red (pipeline 1); fix issue x`,
+    ]
+  ) expect(heldPr(held(pr))).toBeNull()
+})
+
+Deno.test(`a hold reason naming another repository than its PR's gives no PR`, () => {
+  expect(heldPr(`held merge of ${REPO}#5: main of spy4x/seed is red (pipeline 7)`)).toBeNull()
+})
+
+Deno.test(`text that is no such reason gives no repository and no PR`, () => {
+  for (
+    const reason of [``, `held merge`, `would alert`, `would release merges: main of x is green`]
+  ) {
+    expect([alertedRepo(reason), releasedRepo(reason), heldPr(reason)]).toEqual([null, null, null])
+  }
 })

@@ -80,8 +80,9 @@ The rest runs in one transaction; another tick running at the same time makes th
    the mirror no longer shows opens a new streak: one `would_file_fix` and one `would_alert` row,
    whatever the mirror's `issue` and `alerted` say, because the mirror usually first shows a streak
    after the old tick already filed and alerted. A fix issue appearing on a recorded streak is
-   stored with no row, and a recorded repository the mirror no longer shows went green, so its row
-   is deleted. Then each `queued` or `waiting` item of the old queue with pending merges gets one
+   stored with no row. A recorded repository the mirror no longer shows went green: its row is
+   deleted and one `would_release` row records when the streak ended, which the
+   [parity report](engine-parity.md#red-main) reads as the end of the hold. Then each `queued` or `waiting` item of the old queue with pending merges gets one
    `would_hold_merge` row when a PR of it is in a red repository, unless the item is that
    repository's fix issue. The row is extra: the item keeps its own decision below. Merges that
    are no list, and entries without a string `pr`, count as no PR.

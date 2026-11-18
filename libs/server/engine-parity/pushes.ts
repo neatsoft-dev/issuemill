@@ -8,6 +8,7 @@
 import { askPush } from "@server/engine-asks/ask.ts"
 import { localDayBounds } from "@server/engine-overview/days.ts"
 import { GOOD_PER_DAY, PushKind } from "@server/engine-pushes/push.ts"
+import { redMainTitle } from "@server/engine-queue/red-main.ts"
 import { dayEnd, dayStart } from "@server/engine-queue/shadow-report.ts"
 import { DIGEST_TITLE } from "@server/engine-report/cli.ts"
 import { answerPushes, overTitle, type PushedRun } from "@server/engine-runs/pushes.ts"
@@ -54,6 +55,13 @@ export interface DecisionAsk {
   runId: string | null
 }
 
+/** A `WouldAlert` decision of the shadow tick. */
+export interface RedMainAlert {
+  at: Date
+  /** `owner/repo`. */
+  repo: string
+}
+
 /**
  * What the section is built from. Each list runs from {@link EDGE_MS} before the day to
  * {@link EDGE_MS} after it; `old` and `runs` from the start of the engine day holding that first
@@ -65,6 +73,8 @@ export interface PushInputs {
   runs: EndedRun[]
   over: OverEvent[]
   asks: DecisionAsk[]
+  /** The new engine's alert decisions: one per red streak. */
+  alerts: RedMainAlert[]
 }
 
 /** One push only one side has. */
@@ -126,7 +136,7 @@ const engineDay = (at: Date) => localDayBounds(at).start.getTime()
 /**
  * The pushes the new engine would have sent: each ended run's answer pushes, good news capped at
  * {@link GOOD_PER_DAY} per engine day in `endedAt` order; each over-$100 event's warning; each
- * decision ask's push; and the day's digest.
+ * decision ask's push; each red streak's alert; and the day's digest.
  */
 function wouldSend(inputs: PushInputs): Omit<Item, `inside` | `used`>[] {
   const good = new Map<number, number>()
@@ -164,6 +174,16 @@ function wouldSend(inputs: PushInputs): Omit<Item, `inside` | `used`>[] {
       kind: KIND_NAMES[push.kind],
       title: push.title,
       runId: ask.runId,
+      runName: null,
+      side: `new`,
+    })
+  }
+  for (const alert of inputs.alerts) {
+    out.push({
+      at: alert.at,
+      kind: KIND_NAMES[PushKind.Urgent],
+      title: redMainTitle(alert.repo),
+      runId: null,
       runName: null,
       side: `new`,
     })

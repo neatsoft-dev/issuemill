@@ -20,11 +20,12 @@ import {
   WATCHING,
 } from "@server/engine-queue/queue.ts"
 import { projectFull } from "@server/engine-queue/room.ts"
-import { compareDay } from "@server/engine-queue/shadow-report.ts"
+import { compareDay, dayEnd, dayStart } from "@server/engine-queue/shadow-report.ts"
 import { readReportInputs } from "@server/engine-queue/shadow-report-cli.ts"
 import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
+import { insertDecisions } from "@server/engine-queue/store.ts"
 import { tick } from "@server/engine-queue/tick.ts"
 import { Cause, classifyQueue } from "@server/engine-parity/classify.ts"
 import { main, readViews } from "@server/engine-parity/cli.ts"
@@ -32,7 +33,9 @@ import type { ParityReport } from "@server/engine-parity/parity.ts"
 import { pushesSection } from "@server/engine-parity/pushes.ts"
 import { readLoadHolds } from "@server/engine-parity/read-holds.ts"
 import { readPushes } from "@server/engine-parity/read-pushes.ts"
+import { readRedMain } from "@server/engine-parity/read-red-main.ts"
 import { readReport } from "@server/engine-parity/read-report.ts"
+import { HOLD_LAG_MS, LOOKBACK_MS, redMainSection } from "@server/engine-parity/red-main.ts"
 import { reportSection } from "@server/engine-parity/report.ts"
 import { GOOD_PER_DAY } from "@server/engine-pushes/push.ts"
 import { DIGEST_TITLE } from "@server/engine-report/cli.ts"
@@ -103,6 +106,7 @@ Deno.test(`the report compares the views, the day's spend and the queue, each wi
       shadow: (day: string) => readReportInputs(sql, day),
       holds: (day: string) => readLoadHolds(sql, day),
       pushes: (day: string) => readPushes(sql, day),
+      redMain: (day: string) => readRedMain(sql, day),
       report: (day: string) => readReport(db, sql, day),
     }
 
@@ -166,6 +170,7 @@ Deno.test(`an old start the new engine skipped as watching is explained; another
       shadow: (day: string) => readReportInputs(sql, day),
       holds: (day: string) => readLoadHolds(sql, day),
       pushes: (day: string) => readPushes(sql, day),
+      redMain: (day: string) => readRedMain(sql, day),
       report: (day: string) => readReport(db, sql, day),
     })
     const { queue } = (out.body as { output: ParityReport }).output
@@ -440,6 +445,118 @@ Deno.test(`the pushes section reads the mirrored pushes, runs, over-$100 events 
       [`new`, `seed: decision needed`, false],
     ])
     db.close()
+  })
+})
+
+const FINANCY = `spy4x/financy`
+const RED_WHY = `main of ${FINANCY} is red (pipeline 7)`
+const holdRow = (pr: string) =>
+  pick(`${FINANCY}#1`, {
+    kind: DecisionKind.WouldHoldMerge,
+    reason: `held merge of ${pr}: ${RED_WHY}`,
+    rank: null,
+  })
+const releaseRow = pick(``, {
+  kind: DecisionKind.WouldRelease,
+  reason: `would release merges: main of ${FINANCY} is green`,
+  issue: null,
+  rank: null,
+})
+
+/** Records `decisions` as one tick at `when`, which may lie outside the fixtures' day. */
+const decidedAt = (sql: postgres.Sql, when: Date, ...decisions: Parameters<typeof pick>[1][]) =>
+  sql.begin((tx) =>
+    insertDecisions(tx, uuidV7(), decisions.map((row) => pick(`${FINANCY}#1`, row)), when)
+  )
+
+/** Mirrors the PR `n` of financy, merged at `mergedAt` when it is given. */
+const prStat = (sql: postgres.Sql, n: number, mergedAt: Date | null) =>
+  sql`INSERT INTO engine_pr_stats (url, repo, number, state, merged_at, checked_at)
+    VALUES (${`https://github.com/${FINANCY}/pull/${n}`}, ${FINANCY}, ${n},
+      ${mergedAt ? `MERGED` : `OPEN`}, ${mergedAt}, ${at(`23:00`)})`
+
+Deno.test(`a day with no holds reads as empty and its red-main section is clean`, async () => {
+  await withEngineSchema(MIGRATIONS, async (sql) => {
+    const inputs = await readRedMain(sql, DAY)
+    expect(inputs).toEqual({ day: DAY, held: [], releases: [], merges: [] })
+    expect(redMainSection(inputs).clean).toBe(true)
+  })
+})
+
+Deno.test(`the red-main read keeps holds and releases from a day before to the lag after`, async () => {
+  await withEngineSchema(MIGRATIONS, async (sql) => {
+    const first = new Date(dayStart(DAY).getTime() - LOOKBACK_MS)
+    const end = new Date(dayEnd(DAY).getTime() + HOLD_LAG_MS)
+    const edges = [
+      new Date(first.getTime() - 1),
+      first,
+      new Date(end.getTime() - 1),
+      end,
+    ]
+    for (const when of edges) await decidedAt(sql, when, holdRow(`${FINANCY}#5`), releaseRow)
+    const inputs = await readRedMain(sql, DAY)
+    expect(inputs.held).toEqual([{ pr: `${FINANCY}#5`, holds: [edges[1], edges[2]] }])
+    expect(inputs.releases).toEqual([
+      { at: edges[1], repo: FINANCY },
+      { at: edges[2], repo: FINANCY },
+    ])
+  })
+})
+
+Deno.test(`a malformed PR in a hold reason is skipped and the report still reads`, async () => {
+  await withEngineSchema(MIGRATIONS, async (sql) => {
+    await tickAt(sql, `05:00`, [
+      holdRow(`${FINANCY}#oops`),
+      holdRow(`${FINANCY}#5' OR 1=1 --`),
+      holdRow(`${FINANCY}#5`),
+    ])
+    await prStat(sql, 5, at(`05:03`))
+    const inputs = await readRedMain(sql, DAY)
+    expect(inputs.held.map((row) => row.pr)).toEqual([`${FINANCY}#5`])
+    expect(redMainSection(inputs).held).toBe(1)
+  })
+})
+
+Deno.test(`a held PR with no merge time, or no row in the mirror, counts as not merged`, async () => {
+  await withEngineSchema(MIGRATIONS, async (sql) => {
+    await tickAt(sql, `05:00`, [holdRow(`${FINANCY}#5`), holdRow(`${FINANCY}#6`)])
+    await prStat(sql, 5, null)
+    const inputs = await readRedMain(sql, DAY)
+    expect(inputs.merges).toEqual([])
+    expect(redMainSection(inputs).lines).toEqual([])
+  })
+})
+
+Deno.test(`real rows: a merge on the red main is unexplained, one after the release agrees`, async () => {
+  await withEngineSchema(MIGRATIONS, async (sql) => {
+    // PR 5 merges on a red main: its hold rows stop right before the merge, as they do live.
+    await tickAt(sql, `05:00`, [holdRow(`${FINANCY}#5`), holdRow(`${FINANCY}#6`)])
+    await tickAt(sql, `05:10`, [holdRow(`${FINANCY}#5`), holdRow(`${FINANCY}#6`)])
+    await prStat(sql, 5, at(`05:12`))
+    await tickAt(sql, `05:20`, [holdRow(`${FINANCY}#6`)])
+    await tickAt(sql, `06:00`, [releaseRow])
+    await prStat(sql, 6, at(`06:30`))
+    const section = redMainSection(await readRedMain(sql, DAY))
+    expect([section.clean, section.held, section.agreed, section.unexplained])
+      .toEqual([false, 2, 1, 1])
+    expect(section.lines).toEqual([{
+      pr: `${FINANCY}#5`,
+      mergedAt: at(`05:12`).toISOString(),
+      firstHold: at(`05:00`).toISOString(),
+      lastHold: at(`05:10`).toISOString(),
+      explained: false,
+      cause: `merged while the new engine held it`,
+    }])
+  })
+})
+
+Deno.test(`the pushes read the tick's alert rows and skip one that names no repository`, async () => {
+  await withEngineSchema(MIGRATIONS, async (sql) => {
+    const alert = (reason: string) =>
+      pick(``, { kind: DecisionKind.WouldAlert, reason, issue: null })
+    await tickAt(sql, `05:00`, [alert(`would alert: ${RED_WHY}`), alert(`would alert: garbled`)])
+    const inputs = await readPushes(sql, DAY)
+    expect(inputs.alerts).toEqual([{ at: at(`05:00`), repo: FINANCY }])
   })
 })
 

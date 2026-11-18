@@ -2289,8 +2289,8 @@ CREATE TABLE tick_decisions (
     project TEXT,
     issue TEXT,
     -- 1 would_start, 2 skipped, 3 waiting, 4 dropped, 5 stopped, 6 would_continue, 7 would_plan,
-    -- 8 would_hold_merge, 9 would_file_fix, 10 would_alert, 12 would_hold_release,
-    -- 13 would_release_step.
+    -- 8 would_hold_merge, 9 would_file_fix, 10 would_alert, 11 would_release,
+    -- 12 would_hold_release, 13 would_release_step.
     kind INT2 NOT NULL,
     reason TEXT NOT NULL,
     rank INT4,
