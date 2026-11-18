@@ -18,7 +18,15 @@ import {
   QueueStatus,
   UNBLOCK,
 } from "./queue.ts"
-import { ISSUE_REF, projectOf, repoOf } from "./refs.ts"
+import {
+  ISSUE_REF,
+  JSR_REF,
+  NOT_BEFORE_REF,
+  projectOf,
+  repoOf,
+  startDateArrived,
+  startDateReason,
+} from "./refs.ts"
 import { staleClaims } from "./stale.ts"
 
 /** How many planned issues {@link waitOnBlockers} reads from GitHub at once: the old `READ_POOL`. */
@@ -31,7 +39,7 @@ export interface Rows {
 }
 
 /** A new queued row. */
-function newItem(issue: string, title: string, source: string, rank: number): QueueItem {
+export function newItem(issue: string, title: string, source: string, rank: number): QueueItem {
   return {
     id: uuidV7(),
     issue,
@@ -58,13 +66,17 @@ export function updatedTimes(lists: readonly RepoIssues[]): Map<string, number> 
 
 /**
  * Why the old engine's `requeueWaiting` would queue a waiting row again, or `null`: its issue's
- * `updatedAt` in `updated` ({@link updatedTimes}) is later than the row's own last write, or `gh
- * issue view` shows an issue it waits on as not open (a `gh` error counts as open).
+ * `updatedAt` in `updated` ({@link updatedTimes}) is later than the row's own last write, or, in
+ * the order of its `waitsOn`, its start date has arrived at `now`, a JSR version it waits on is in
+ * `published`, or `gh issue view` shows an issue it waits on as not open (a `gh` error counts as
+ * open). GitHub is never asked about a start date or a JSR version.
  */
 export async function requeueReason(
   github: GitHub,
   row: Pick<QueueItem, `issue` | `updatedAt` | `waitsOn`>,
   updated: ReadonlyMap<string, number>,
+  published: ReadonlySet<string>,
+  now: Date,
 ): Promise<string | null> {
   const at = updated.get(row.issue)
   // An unreadable `updatedAt` is NaN, which is never later: the row is not counted as changed.
@@ -72,27 +84,34 @@ export async function requeueReason(
     return `its issue changed`
   }
   for (const ref of row.waitsOn) {
-    if (!await github.isOpen(ref)) return `an issue it waits on is closed`
+    if (NOT_BEFORE_REF.test(ref)) {
+      if (startDateArrived(ref, now)) return startDateReason(ref)
+    } else if (JSR_REF.test(ref)) {
+      if (published.has(ref)) return `${ref} is published`
+    } else if (!await github.isOpen(ref)) return `an issue it waits on is closed`
   }
   return null
 }
 
 /**
  * Queues a waiting item again, its reason and `waitsOn` cleared, when {@link requeueReason} gives a
- * reason from `lists` (the open issues just read). An item queued again while another blocker is
- * still open goes back to waiting when the pass checks it. Returns one line per item, by rank.
+ * reason from `lists` (the open issues just read), `published` (the JSR versions that count as
+ * published) and `now`. An item queued again while another blocker is still open goes back to
+ * waiting when the pass checks it. Returns one line per item, by rank.
  */
 export async function requeueWaiting(
   rows: Rows,
   github: GitHub,
   lists: readonly RepoIssues[],
+  published: ReadonlySet<string>,
+  now: Date,
 ): Promise<string[]> {
   const updated = updatedTimes(lists)
   const waiting = [...rows.items.values()].filter((item) => item.status === QueueStatus.Waiting)
     .sort((a, b) => a.rank - b.rank || a.issue.localeCompare(b.issue))
   const lines: string[] = []
   for (const item of waiting) {
-    const why = await requeueReason(github, item, updated)
+    const why = await requeueReason(github, item, updated, published, now)
     if (!why) continue
     item.status = QueueStatus.Queued
     item.reason = null

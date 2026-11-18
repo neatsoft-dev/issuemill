@@ -42,6 +42,32 @@ export const LIVE_LATER = `live starts arrive with the handover (spy4x/ringmaste
 export const MERGING = `the tick merges its PR when the checks pass`
 
 /**
+ * Why an item whose pipeline watch has not settled is skipped: the old tick handles the watch in
+ * code, so it takes no lead slot (spy4x/ringmaster#449).
+ */
+export const WATCHING = `the tick watches its pipeline until it settles`
+
+/**
+ * Why an item the shadow queue holds as waiting is recorded in a pass that never walks it: the
+ * parity report reads this row to explain an old start of the item (spy4x/ringmaster#449).
+ */
+export const WAITS_IN_QUEUE = `it waits in the new queue`
+
+/**
+ * How the skip of a parked item whose pipeline still runs begins. The tick writes it only after
+ * `check()` passed: no blocker is open, or the item finishes a merge, which no blocker holds. The
+ * parity report reads it as the item being free to run.
+ */
+export const CHECKS_RUNNING = `checks still running on`
+
+/**
+ * Why an item a run already works on is skipped. The tick writes it only after `check()` passed: no
+ * blocker is open, or the item finishes a merge, which no blocker holds. The parity report reads it
+ * as the item being free to run.
+ */
+export const anotherRunWorks = (issue: string) => `another run works on ${issue}`
+
+/**
  * Why an item the old engine's queue holds as `done`, `blocked` or `waiting` (and would not queue
  * again) is skipped: the old tick starts only `queued` items, so it takes no lead slot
  * (spy4x/ringmaster#394).

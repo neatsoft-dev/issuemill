@@ -50,10 +50,11 @@ import {
 } from "./plan.ts"
 import { planners } from "./planners.ts"
 import {
+  anotherRunWorks,
   blockedReason,
+  CHECKS_RUNNING,
   type Decision,
   DecisionKind,
-  finishesMerge,
   isUnblock,
   LIVE_LATER,
   MERGING,
@@ -61,6 +62,8 @@ import {
   type QueueItem,
   QueueStatus,
   UNBLOCK,
+  WAITS_IN_QUEUE,
+  WATCHING,
 } from "./queue.ts"
 import { repoOf, textBlockers } from "./refs.ts"
 import { ceilingFull, noLeadRoom, type Slot } from "./room.ts"
@@ -76,6 +79,15 @@ import {
   saveItem,
   savePlan,
 } from "./store.ts"
+import {
+  applyWakes,
+  type ConditionReads,
+  mergeRunOf,
+  readWakes,
+  WakeKind,
+  type Wakes,
+  wokenReason,
+} from "./wakes.ts"
 
 /** The most "Needs first" issues the tick checks on GitHub for one item, one `gh` call each. */
 export const NEEDS_MAX = 50
@@ -87,6 +99,8 @@ export interface TickDeps {
   now: () => Date
   /** The load signals the hold reads. */
   signals: LoadSignals
+  /** What JSR and Woodpecker say about the conditions parked items wait on. */
+  conditions: ConditionReads
 }
 
 /**
@@ -110,8 +124,8 @@ const of = (item: QueueItem) => ({ project: item.project, issue: item.issue, ran
  * What `item` waits on now, or a reason to drop or skip it, read live from GitHub; else `null` and
  * whether it would be taken on a stale claim. `ours` passes over its `in-progress` label (the old
  * engine's claim, or a stale one in a focus repository); an unblock item that is not `ours` checks
- * its own claim, as it may live outside the focus. A `direct` item finishes a merge: its gate
- * passed with its blockers open, so neither they nor its "Needs first" hold it.
+ * its own claim, as it may live outside the focus. A `direct` item finishes a merge, so neither
+ * its blockers nor its "Needs first" hold it, as in the old tick.
  */
 async function check(
   github: GitHub,
@@ -157,11 +171,12 @@ async function check(
 /** The note a start on a stale claim carries, as the old engine's brief says. */
 export const STALE_NOTE = `its claim is stale (in-progress, no commit or new claim for 24 hours)`
 
-/** Why the old engine would start `item`, and whether it resumes a stale claim. */
-function startReason(item: QueueItem, stale: boolean): string {
-  const why = isUnblock(item.source)
-    ? `${item.source.slice(UNBLOCK.length)} waits on it; it runs outside its project's lead limit`
-    : `next in the queue: ${item.source}`
+/** Why the old engine would start `item`: `woken` first, and whether it resumes a stale claim. */
+function startReason(item: QueueItem, stale: boolean, woken: string | null): string {
+  const why = woken ??
+    (isUnblock(item.source)
+      ? `${item.source.slice(UNBLOCK.length)} waits on it; it runs outside its project's lead limit`
+      : `next in the queue: ${item.source}`)
   return stale ? `${why}; ${STALE_NOTE}` : why
 }
 
@@ -178,23 +193,26 @@ function startReason(item: QueueItem, stale: boolean): string {
  * `tick_load_holds`. The focus's parked lead runs it would continue (`parked.ts`, `focus.ts`):
  * `would_continue` or `skipped`, and a full ceiling ends the pass, as does a ceiling those
  * continuations filled, with a `stopped` row. No project with a lead limit continues the other
- * parked runs and ends it with a `stopped` row. Then the queue, built again from GitHub (waiting
- * items queued again first). A pass the load hold does not hold reads the lower limits: over one,
- * only the focus gets planning runs and new work starts only for the focus. The planning runs it
- * would start (`planners.ts`), `would_plan` or `skipped`; then each queued item, the focus's first
- * and each group by rank: `skipped` (the old tick merges its PR in code, its row `queued` with
- * merges, or `waiting` with merges and queued again by the old `requeueWaiting`, checked first; its
- * old queue row is `done`, `blocked`, or `waiting` and not queued again, checked next; outside the
- * focus with no handoff or merge to finish while over a lower limit, checked next; its project is
- * idle-held, or its last runs parked with nothing done (`holds.ts`), checked next; a `p1-tooling`
- * or `tooling` item without a handoff or a merge to finish while its project's milestone has work
+ * parked runs and ends it with a `stopped` row. Then the conditions parked items wait on
+ * (`wakes.ts`), read only by a pass that gets this far; the queue, built again from GitHub (waiting
+ * items queued again first), with the woken items put in it. A pass the load hold does not hold
+ * reads the lower limits: over one, only the focus gets planning runs and new work starts only for
+ * the focus. The planning runs it would start (`planners.ts`), `would_plan` or `skipped`; then each
+ * queued item, the focus's first and each group by rank: `skipped` (the old tick merges its PR in
+ * code, its row `queued` with merges, or `waiting` with merges and queued again by the old
+ * `requeueWaiting`, checked first; its pipeline watch has not settled, checked next; its old queue
+ * row is `done`, `blocked`, or `waiting` and not queued again, checked next; outside the focus with
+ * no handoff or merge to finish while over a lower limit, checked next; its project is idle-held,
+ * or its last runs parked with nothing done (`holds.ts`), checked next; a `p1-tooling` or `tooling`
+ * item without a handoff or a merge to finish while its project's milestone has work
  * (`milestone-first.ts`), checked after; no lead slot; `gh` could not read its blockers; or a pull
  * request its handoff names still has checks running), `dropped` (unreadable, closed or no longer a
  * candidate), `waiting` (with its blockers; an item that finishes a merge never waits on them),
- * `stopped` (its project is off shadow mode), else `would_start`. Every would-be start takes a slot
- * in its project and under the ceiling, as a started run would. A full ceiling ends the pass with a
- * `stopped` row. Otherwise the parked runs outside the focus continue, and a pass that would start
- * no queued item ends with a `stopped` row. Answers `null` when another tick holds the lock.
+ * `stopped` (its project is off shadow mode), else `would_start`. A watch that settled in this pass
+ * counts as finishing a merge. Every would-be start takes a slot in its project and under the
+ * ceiling, as a started run would. A full ceiling ends the pass with a `stopped` row. Otherwise the
+ * parked runs outside the focus continue, and a pass that would start no queued item ends with a
+ * `stopped` row. Answers `null` when another tick holds the lock.
  * Throws, writing nothing, when the mirror or a GitHub list cannot be read.
  */
 export async function tick(deps: TickDeps): Promise<TickResult | null> {
@@ -251,8 +269,9 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
     } else if (inputs.focus.length === 0) {
       if (!await continueRuns(others)) stop(NO_FOCUS)
     } else {
-      const built = await buildQueue(tx, rows, deps.github, inputs, now)
-      lines.push(...built.lines)
+      const wakes = await readWakes(tx, deps.conditions, now)
+      const built = await buildQueue(tx, rows, deps.github, inputs, wakes.published, now)
+      lines.push(...wakes.lines, ...built.lines, ...applyWakes(rows, wakes))
       const headroom = held ? null : await headroomHold(inputs.loadLimits, signals)
       // A planning run is new work: a held pass starts none, and between the limits only the focus's.
       if (!held) {
@@ -274,6 +293,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
         updated: updatedTimes([...built.focus, ...built.tooling]),
         now,
         held,
+        wakes,
         focus,
         headroom,
       }, decide)
@@ -303,6 +323,7 @@ async function buildQueue(
   rows: Rows,
   github: GitHub,
   inputs: Inputs,
+  published: ReadonlySet<string>,
   now: Date,
 ) {
   const focus: FocusState[] = []
@@ -324,7 +345,7 @@ async function buildQueue(
   }
   const stale = new Set(focus.flatMap((state) => state.stale ?? []))
   const ours = resumable(inputs.claimed, [...stale], inputs.running)
-  const lines = await requeueWaiting(rows, github, [...focus, ...tooling])
+  const lines = await requeueWaiting(rows, github, [...focus, ...tooling], published, now)
   const queued = [...rows.items.values()].filter((item) => item.status === QueueStatus.Queued)
     .length
   const hashes = await planHashes(focus, tooling)
@@ -358,6 +379,8 @@ interface PassState {
   now: Date
   /** The load hold on this pass, or `null`. */
   held: HeldPass | null
+  /** What the conditions woke in this pass. */
+  wakes: Wakes
   /** The focus repositories. */
   focus: ReadonlySet<string>
   /** Why work outside the focus waits this pass, or `null`. */
@@ -389,8 +412,9 @@ function passEnd(
 }
 
 /**
- * Decides each queued item, the focus's first and each group by rank: see {@link tick}. Answers
- * `null` when a full ceiling ended the pass, with its `stopped` row written.
+ * Records each item already waiting as a `skipped` row that takes no slot and counts in no total,
+ * then decides each queued item, the focus's first and each group by rank: see {@link tick}.
+ * Answers `null` when a full ceiling ended the pass, with its `stopped` row written.
  */
 async function pass(
   rows: Rows,
@@ -403,6 +427,14 @@ async function pass(
   let starts = 0
   let skipped = 0
   let heldForFocus = 0
+  const watching = new Set([...inputs.watching, ...state.wakes.unsettled])
+  // Before the walk, whose own moves to `waiting` get a `waiting` row instead. An open watch is
+  // named, because the old tick clears it when it wakes the item, whatever else the item waits on.
+  for (const item of rows.items.values()) {
+    if (item.status !== QueueStatus.Waiting) continue
+    const reason = watching.has(item.issue) ? WATCHING : WAITS_IN_QUEUE
+    decide({ kind: DecisionKind.Skipped, reason, ...of(item) })
+  }
   const ranked = [...rows.items.values()].filter((item) => item.status === QueueStatus.Queued)
     .sort((a, b) => a.rank - b.rank || a.issue.localeCompare(b.issue))
   // Read before the walk, which moves items out of the queue.
@@ -414,17 +446,26 @@ async function pass(
   const loadHeld = state.held
   for (const item of queued) {
     const handoff = inputs.handoffs.get(item.issue)
-    const direct = finishesMerge(inputs, item.issue)
+    const wake = state.wakes.woken.get(item.issue)
+    const mergeRun = mergeRunOf(item.issue, state.wakes, inputs)
+    const direct = mergeRun !== undefined
     const waitingMerge = waitingMerges.has(item.issue)
     // The old tick starts only items its own queue holds as `queued`, after its `requeueWaiting`
-    // queued waiting ones again. A held pass asks only about a row that could pass or merge.
+    // queued waiting ones again. A wake queues one by itself; otherwise a held pass asks only about
+    // a row that could pass or merge.
     const held = inputs.held.get(item.issue)
-    const requeued = held?.status === `waiting` &&
+    const requeued = held?.status === `waiting` && (wake !== undefined ||
       (!loadHeld || handoff !== undefined || direct || waitingMerge) &&
-      await requeueReason(github, held, state.updated) !== null
+        await requeueReason(github, held, state.updated, state.wakes.published, state.now) !== null)
     // First, as in the old tick: an item it merges in code takes no slot, even past the ceiling.
     if (merging.has(item.issue) || (requeued && waitingMerge)) {
       decide({ kind: DecisionKind.Skipped, reason: MERGING, ...of(item) })
+      skipped++
+      continue
+    }
+    // The old `merging` holds a watch too, until the watch settles; no slot is asked for.
+    if (watching.has(item.issue) && wake?.kind !== WakeKind.Watch) {
+      decide({ kind: DecisionKind.Skipped, reason: WATCHING, ...of(item) })
       skipped++
       continue
     }
@@ -463,14 +504,15 @@ async function pass(
       skipped++
       continue
     }
-    const milestone = milestoneFirst(item, rows.items.values(), inputs)
+    // A merge run's work is half done, so the old `milestoneFirst` never holds it.
+    const milestone = direct ? null : milestoneFirst(item, rows.items.values(), inputs)
     if (milestone) {
       decide({ kind: DecisionKind.Skipped, reason: toolingWaits(milestone), ...of(item) })
       skipped++
       continue
     }
-    const mergeRun = inputs.mergeAfter.includes(item.issue)
-    const room = noLeadRoom(item, rows.items.values(), inputs, state.started, mergeRun)
+    const passesLimit = mergeRun?.after === true
+    const room = noLeadRoom(item, rows.items.values(), inputs, state.started, passesLimit)
     if (room?.total) {
       decide({ kind: DecisionKind.Stopped, reason: room.why, project: null, issue: null })
       return null
@@ -502,18 +544,14 @@ async function pass(
     if (pending.length > 0) {
       decide({
         kind: DecisionKind.Skipped,
-        reason: `checks still running on ${pending.join(`, `)}`,
+        reason: `${CHECKS_RUNNING} ${pending.join(`, `)}`,
         ...of(item),
       })
       skipped++
       continue
     }
     if (inputs.running.some((run) => run.issue === item.issue)) {
-      decide({
-        kind: DecisionKind.Skipped,
-        reason: `another run works on ${item.issue}`,
-        ...of(item),
-      })
+      decide({ kind: DecisionKind.Skipped, reason: anotherRunWorks(item.issue), ...of(item) })
       skipped++
       continue
     }
@@ -523,7 +561,8 @@ async function pass(
       continue
     }
     const stale = state.stale.has(item.issue) || found.stale
-    decide({ kind: DecisionKind.WouldStart, reason: startReason(item, stale), ...of(item) })
+    const reason = startReason(item, stale, wokenReason(wake))
+    decide({ kind: DecisionKind.WouldStart, reason, ...of(item) })
     state.started.push(item)
     loadHeld?.letThrough.push(item.issue)
     starts++

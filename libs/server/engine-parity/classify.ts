@@ -4,7 +4,15 @@
  *
  * @module
  */
-import { DecisionKind } from "@server/engine-queue/queue.ts"
+import { GATE_SOURCE } from "@server/engine-queue/gate-sweep.ts"
+import {
+  anotherRunWorks,
+  CHECKS_RUNNING,
+  DecisionKind,
+  oldQueueHolds,
+  WAITS_IN_QUEUE,
+  WATCHING,
+} from "@server/engine-queue/queue.ts"
 import { NoSlot, noSlotIn } from "@server/engine-queue/room.ts"
 import type { DecisionRow, Report, ReportLine } from "@server/engine-queue/shadow-report.ts"
 
@@ -35,6 +43,12 @@ export enum Cause {
    * every one of them between the pass and this start: several slots freed at once.
    */
   SlotsFreedTogether = 11,
+  /**
+   * Explained: skipped as watching a pipeline or waiting in the old queue, or waiting in the new
+   * queue with later rows that show it free to run, or no later row at all ({@link stillHeld}); the
+   * old engine saw the condition met before the new engine's next pass.
+   */
+  WokenFirst = 12,
   /** Explained: the new engine's pass before the start was held for load; the old was not. */
   NewEngineHeld = 13,
   /** Explained: the old engine held its tick for load around the moment the new engine chose. */
@@ -67,9 +81,13 @@ const EXPLAINED = [
   Cause.AlreadyRunning,
   Cause.MergedInCode,
   Cause.SlotsFreedTogether,
+  Cause.WokenFirst,
   Cause.NewEngineHeld,
   Cause.OldEngineHeld,
 ]
+
+/** The skips that end when a condition is met: the new engine sees it at its next pass. */
+const WAKE_SKIPS = [WATCHING, oldQueueHolds(`waiting`)]
 
 /** One queue difference, classified. */
 export interface QueueLine extends ReportLine {
@@ -91,6 +109,34 @@ const ahead = (a: DecisionRow, b: { rank: number | null; issue: string }) =>
   a.rank !== null && b.rank !== null &&
   (a.rank < b.rank || a.rank === b.rank && (a.issue ?? ``).localeCompare(b.issue) < 0)
 
+/** Whether `row` shows the new engine still holding its issue behind a blocker. */
+const holdsItem = (row: DecisionRow) =>
+  row.kind === DecisionKind.Waiting ||
+  row.kind === DecisionKind.Skipped && row.reason === WAITS_IN_QUEUE
+
+/**
+ * Whether `row` shows its issue free to run: the tick's `check()` found no open blocker, or the item
+ * finishes a merge, which no blocker holds, so `check()` read none. An allow-list: any other
+ * reason, a future one included, says nothing. The gate sweep starts without `check()`.
+ */
+const clearsItem = (row: DecisionRow) =>
+  row.kind === DecisionKind.WouldStart
+    ? !row.reason.startsWith(GATE_SOURCE)
+    : row.kind === DecisionKind.Skipped && (row.reason.startsWith(`${CHECKS_RUNNING} `) ||
+      row.reason === anotherRunWorks(row.issue ?? ``))
+
+/**
+ * Whether the new engine's rows on an issue after the old start (`later`, oldest first) leave its
+ * blockers unproven clear. The oldest pass with a row that reflects the blockers decides, and in
+ * that pass a hold wins over a clear row. With no such pass, any row left means nothing proved the
+ * blocker cleared; no row at all shows no disagreement.
+ */
+function stillHeld(later: readonly DecisionRow[]): boolean {
+  const deciding = later.find((row) => holdsItem(row) || clearsItem(row))
+  if (!deciding) return later.length > 0
+  return later.some((row) => row.tickId === deciding.tickId && holdsItem(row))
+}
+
 /**
  * The cause of an issue only the old engine started, from the new engine's latest pass at or before
  * the start (`latestTick`). The decision its line names (`newDecision`: the issue's latest row at or
@@ -99,13 +145,17 @@ const ahead = (a: DecisionRow, b: { rank: number | null; issue: string }) =>
  * ahead in that pass, or stopped by the overall ceiling, is explained: the old engine took the free
  * slot before the new engine's next pass. With such skips ahead, it is explained only when the old
  * engine started each of them between the pass and this start (`oldStarts`: every old start per
- * issue, ISO): several slots freed at once.
+ * issue, ISO): several slots freed at once. Skipped for exactly a reason of {@link WAKE_SKIPS} is
+ * explained too: the old engine saw the condition before the new engine's next pass. So is a skip
+ * for {@link WAITS_IN_QUEUE}, unless the issue's rows after the start leave it {@link stillHeld}
+ * (`heldLater`): then nothing shows the new engine agrees that the condition was met.
  */
 function onlyOldCause(
   line: ReportLine,
   project: string,
   byTick: Map<string, DecisionRow[]>,
   latestTick: string | undefined,
+  heldLater: boolean,
   oldStarts: Map<string, string[]>,
 ): { cause: Cause; detail: string | null } {
   const decision = line.newDecision
@@ -124,6 +174,20 @@ function onlyOldCause(
   // A ceiling stops the pass before its first item, so no item of that tick ranks ahead.
   if (decision.kind === DecisionKind.Stopped && decision.noSlot === NoSlot.Ceiling) {
     return { cause: Cause.CeilingTakenFirst, detail: null }
+  }
+  const wokenFirst = decision.kind === DecisionKind.Skipped &&
+    (byTick.get(decision.tickId) ?? []).some((row) =>
+      row.issue === line.issue && row.kind === DecisionKind.Skipped &&
+      WAKE_SKIPS.includes(row.reason)
+    )
+  if (wokenFirst) return { cause: Cause.WokenFirst, detail: null }
+  const waitedInQueue = decision.kind === DecisionKind.Skipped &&
+    (byTick.get(decision.tickId) ?? []).some((row) =>
+      row.issue === line.issue && row.kind === DecisionKind.Skipped &&
+      row.reason === WAITS_IN_QUEUE
+    )
+  if (waitedInQueue) {
+    return { cause: heldLater ? Cause.OtherDecision : Cause.WokenFirst, detail: null }
   }
   if (decision.kind !== DecisionKind.Skipped || decision.noSlot !== NoSlot.Project) {
     return { cause: Cause.OtherDecision, detail: null }
@@ -236,6 +300,9 @@ export function classifyQueue(
   const byTime = [...decisions].sort((a, b) => a.at.getTime() - b.at.getTime())
   const latestTick = (iso: string) =>
     byTime.findLast((row) => row.at.getTime() <= new Date(iso).getTime())?.tickId
+  // A pass that stopped before the queue wrote no row on the issue, so it says nothing about it.
+  const rowsAfter = (iso: string, issue: string) =>
+    byTime.filter((row) => row.at.getTime() > new Date(iso).getTime() && row.issue === issue)
   const oldStarts = new Map<string, string[]>()
   for (const { both, onlyOld } of report.projects) {
     for (const line of [...both, ...onlyOld]) oldStarts.set(line.issue, line.oldStartedAt)
@@ -255,7 +322,14 @@ export function classifyQueue(
         add(project, `old`, line, Cause.NewEngineHeld, null)
         continue
       }
-      const { cause, detail } = onlyOldCause(line, project, byTick, tick, oldStarts)
+      const { cause, detail } = onlyOldCause(
+        line,
+        project,
+        byTick,
+        tick,
+        stillHeld(rowsAfter(line.oldAt ?? ``, line.issue)),
+        oldStarts,
+      )
       add(project, `old`, line, cause, detail)
     }
     for (const line of onlyNew) {
@@ -288,6 +362,8 @@ export const CAUSES: Record<Cause, string> = {
   [Cause.MergedInCode]: `a gate-sweep start of a PR the old engine merges in code, without a run`,
   [Cause.SlotsFreedTogether]:
     `several slots freed at once; the old engine started the issues ranked ahead too, before this one`,
+  [Cause.WokenFirst]:
+    `the condition it waited on was met; the old engine saw it before the new engine's next pass`,
   [Cause.NewEngineHeld]:
     `the new engine's pass before the start was held for load; the old was not`,
   [Cause.OldEngineHeld]: `the old engine held its tick for load when the new engine chose it`,

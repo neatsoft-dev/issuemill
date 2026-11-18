@@ -61,6 +61,8 @@ only one engine chose is marked **explained**, with its cause, or **unexplained*
 | old     | The new engine skipped the issue because its project had no lead slot, and no other issue of the project skipped for that reason ranked ahead of it in that tick. |
 | old     | The new engine's pass before the start stopped at the overall ceiling of lead runs.      |
 | old     | The new engine skipped the issue for its project's lead slot behind other such skips of the project in that tick, and the old engine started every one of them between that tick and this start: several slots freed at once. |
+| old     | The new engine's latest pass skipped the issue because the old tick was watching its pipeline, also when the new queue holds it `waiting`, or because the old queue held it `waiting`: the old engine saw the condition wake it first. |
+| old     | The new engine's latest pass recorded the issue as waiting in the new queue (`it waits in the new queue`), and the oldest pass after the start with a row that reflects the blockers shows them clear, or the new engine wrote no row on the issue after the start: the old engine saw the condition first. Clear rows are written only after the tick found no open blocker, or for an item that finishes a merge, which no blocker holds, so the tick reads none: `would_start` outside the gate sweep, and the skips `checks still running on …` and `another run works on <this issue>`. |
 | old     | The new engine's pass before the start was held for load and wrote at least one row on the issue, every one a hold skip. The issue's latest row earlier that day, in a pass that was not held, shows the new engine would have started it: `would_start`, `would_continue` or a skip for a lead slot. The old engine did not start the issue through a hold of its own. |
 | new     | The old engine was already running the issue when the new engine chose it.               |
 | new     | The choice is a gate-sweep `would_start` row, and the old queue row has pending merges or is `done`: the old engine merges the PR in code, without a run. |
@@ -100,6 +102,10 @@ start wrote none, for example because it stopped for a pause. Everything else is
 - its decision in that pass was something else: in a pass that was not held, `waiting` or a skip
   for another reason; in a held pass, a hold skip of an issue not proven startable as above, or the
   pass's stop when it wrote no row on the issue;
+- the oldest pass after the start with a row that reflects the blockers still holds the issue, with
+  a `waiting` row or `it waits in the new queue`; a hold beats a clear row of the same pass;
+- the new engine wrote rows on the issue after the start and none reflects the blockers, such as
+  skips for a lead slot or a load hold: nothing proves the blocker cleared;
 - the old engine was not running an issue only the new engine chose, and did not merge it in code
   as above; a gate-sweep item the old queue holds `queued` without merges, after its issue stayed
   open, counts here, even when the old engine held a tick around the choice.

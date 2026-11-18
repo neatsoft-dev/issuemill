@@ -113,10 +113,11 @@ The rest runs in one transaction; another tick running at the same time makes th
    current milestone or its set of open issues changed, the set of `p1-critical`, `p1-tooling`
    and `p2-high` tooling candidates changed, or the plan is 7 days old. Otherwise the queue keeps
    its order: an issue raised from `p4-low` to `p3-medium` waits for the next plan. Before that,
-   each waiting item whose issue changed on GitHub after its row, or one of whose blockers is
-   closed, is queued again. A new plan never moves a queued item with a merge to finish to
-   `waiting`, and does not drop one with `merge_after` that it no longer lists; `merge_stopped`
-   alone does not keep an unplanned item. An `in-progress` issue is no candidate unless its claim is stale (no
+   each waiting item whose issue changed on GitHub after its row, one of whose blockers is
+   closed, one of whose JSR refs is published, or whose start date arrived (see
+   [Condition wakes](#condition-wakes)) is queued again. A new plan never moves a queued item with
+   a merge to finish to `waiting`, and does not drop one with `merge_after` that it no longer lists;
+   `merge_stopped` alone does not keep an unplanned item. An `in-progress` issue is no candidate unless its claim is stale (no
    new label and no commit on a pull request that works on it for 24 hours, and no running run
    works on it) or the old engine's queue claimed it. The plan is
    the old engine's (`p1-critical`, `p1-tooling`, `p2-high` tooling fixes, the due-first
@@ -126,8 +127,8 @@ The rest runs in one transaction; another tick running at the same time makes th
    worked on by a running run, or `blocked` or `done` in the old queue. New issues are queued,
    items the plan no longer holds are dropped, waiting items stay waiting. Then each planned item
    GitHub shows "blocked by" an open issue waits on it, whatever its project's room: one `gh`
-   call per queued item, 8 at once, and an item whose list `gh` cannot read stays queued. Every
-   tick, planned or not, what
+   call per queued item, 8 at once, and an item whose list `gh` cannot read stays queued. Then
+   each condition wake queues its issue. Every tick, planned or not, what
    a waiting focus item waits on in another repository is queued first as an unblock item (source
    `unblock:<item>`, rank 0), outside its project's lead limit, and the `exclusive` label is
    copied onto the items.
@@ -146,17 +147,22 @@ The rest runs in one transaction; another tick running at the same time makes th
    hold holds (see step 7) is passed over without a row, as the old tick does
    ([spy4x/ringmaster#413](https://github.com/spy4x/ringmaster/issues/413)). No lead slot is
    `skipped`; else `would_plan`, which takes a slot.
-7. **Each queued item**, the focus's first and each group by rank, gets one row:
+7. **Each item already `waiting`** in the shadow queue gets one `skipped` row, `it waits in the new
+   queue`, before the walk below. It takes no slot and counts in no total, so the pass ends as it
+   would without the row. The parity report reads it ([engine-parity.md](engine-parity.md)).
+   **Each queued item**, the focus's first and each group by rank, then gets one row:
    - `skipped`, checked first, before the load hold, any slot or the ceiling: the old tick merges
      its PR in code when the checks pass (its old queue row has `merges` set and is `queued`, or
-     `waiting` and queued again by the old `requeueWaiting` in the same pass; `watches` is mirrored,
-     but the shadow tick does not read it yet:
-     [spy4x/ringmaster#449](https://github.com/spy4x/ringmaster/issues/449)), so it takes no slot;
+     `waiting` and queued again by the old `requeueWaiting` in the same pass), so it takes no slot;
+   - `skipped`, next, before the load hold, any slot or the ceiling: the old tick watches its
+     pipeline and no watch settled in this pass (reason
+     `the tick watches its pipeline until it settles`);
    - `skipped`, next, before any slot or the ceiling: its old queue row is `done`, `blocked` or
      `waiting`, which the reason names (`the old queue holds it done`), so it takes no slot. The
      old tick starts only `queued` items, but first queues a `waiting` one again when its issue
-     changed after the row's `updated_at` or an issue in its `waits_on` is closed, as step 5 does
-     for the new queue; such an item is not skipped
+     changed after the row's `updated_at`, an issue in its `waits_on` is closed, a JSR version in it
+     is published or a start date in it arrived, as step 5 does for the new queue; such an item is
+     not skipped
      ([spy4x/ringmaster#394](https://github.com/spy4x/ringmaster/issues/394));
    - `skipped`, checked next, while a signal is over its lower limit: the item is outside the focus
      and has no handoff or merge to finish (reason `held for the focus: <why>`);
@@ -174,8 +180,8 @@ The rest runs in one transaction; another tick running at the same time makes th
      running run) or waiting on other issues, unless that work needs it first or the item has a
      handoff or a merge to finish (reason `tooling waits while <issue> is open`);
    - `skipped`: no lead slot (its project's limit, which never holds back an item with
-     `merge_after`, or an exclusive item holds the project), `gh` could not read what blocks it, or
-     it names more than 50 issues it needs first;
+     `merge_after` or a watch that passed, or an exclusive item holds the project), `gh` could not
+     read what blocks it, or it names more than 50 issues it needs first;
    - `dropped`: `gh` could not read it, it is closed, or it is no longer a candidate;
    - `waiting`: it is blocked by open issues (GitHub's "blocked by" and its "Needs first" and
      blocker lines), listed in `waits_on`. An item with a merge to finish skips this check: its
@@ -188,12 +194,39 @@ The rest runs in one transaction; another tick running at the same time makes th
    - `stopped`: its project is off shadow mode, see below;
    - `would_start`: it takes a slot in its project and under the ceiling, as a started run would.
      An item whose `in-progress` claim is stale says so in its reason; an unblock item outside the
-     focus checks its own claim.
+     focus checks its own claim. The reason of an item a condition woke starts with `woken: ` and
+     names the condition.
 
    A full ceiling ends the pass with a `stopped` row. Otherwise the parked runs outside the focus
    continue, as step 3 decides them. A pass that would start no queued item then ends with a
    `stopped` row too, `<n> queued item(s) held for the focus: <why>` when the lower limits kept
    items back; a gate-sweep row does not count as a start.
+
+### Condition wakes
+
+The old tick wakes a parked item on five conditions: an issue it waits on closed, its own issue
+changed, a JSR version it waits on is published, its start date arrived, or the pipelines it watches
+settled. The first two come from `gh` (`requeueReason` in `build.ts`). Just before the queue is
+built, the pass reads the other three (`wakes.ts`). A pass that stops earlier reads none of them.
+Each distinct JSR ref and pipeline URL is read once, and a read that fails counts as not published
+or unreadable. A start date needs no read.
+
+| Condition                                                       | What the pass does                                                                    |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| A JSR ref in `waits_on` is published and not yanked             | Queues the waiting item at its old rank                                               |
+| A `not before <date>` in `waits_on` is today or earlier in UTC  | Queues the waiting item at its old rank                                               |
+| The same, while the ref's release in `engine_releases` is open  | Nothing: the item waits until the release finishes                                    |
+| Every watched pipeline ended `success`, or the list is empty    | Queues the item at rank 0 as a merge run, outside its project's lead limit            |
+| A watched pipeline is `blocked`, `declined` or ended otherwise  | Queues the item at rank 0 as a lead run on why it stopped, inside the project's limit |
+| A watched pipeline is pending, running or unreadable            | Keeps watching, and stops the watch once it is more than 3 hours old                  |
+| `watches` is not a list of pipeline watches                     | Wakes nothing and logs `pipeline watch of <issue> failed`                             |
+
+A merge run skips the blockers and "Needs first" reads, and is still dropped when its issue is
+closed or no candidate. The overall ceiling, an exclusive item and "runs alone" still hold it back.
+
+The dispatcher does not watch these conditions: it keeps polling, so a wake can reach the new engine
+one pass after the old tick acts on it. The parity report explains that delay as the cause
+`WokenFirst` ([engine-parity.md](engine-parity.md)).
 
 The planning runs and continuations are decisions only: the old engine starts both, and records
 its own `refused` and `continued` events. The old engine's `AGENT_RUN_PLAN=off` is not ported,
@@ -221,8 +254,9 @@ copies the old engine every 5 minutes, so a pass can come that much after the ol
 Each pass is one shadow tick in the dispatcher's own process, on its Postgres pool, and logs the
 tick's JSON on one line prefixed `dispatcher:`. The task holds `engine:tick`'s permissions, so it
 may run `gh` and `/usr/bin/cat` and nothing else; beyond Postgres it reads only the account tokens
-file, `cat` reads the CPU pressure file, and it reaches only `ci.antonshubin.com`. SIGTERM or SIGINT
-stops it after the current pass.
+file, `cat` reads the CPU pressure file, and it reaches only `ci.antonshubin.com` and `jsr.io`. The
+Woodpecker token goes only to `ci.antonshubin.com`. SIGTERM or SIGINT stops it after the current
+pass.
 
 ## Tables
 

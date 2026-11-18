@@ -1,7 +1,18 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { toolingWaits } from "@server/engine-queue/milestone-first.ts"
-import { blockedReason, DecisionKind, MERGING, oldQueueHolds } from "@server/engine-queue/queue.ts"
+import { GATE_SOURCE } from "@server/engine-queue/gate-sweep.ts"
+import {
+  anotherRunWorks,
+  blockedReason,
+  CHECKS_RUNNING,
+  DecisionKind,
+  LIVE_LATER,
+  MERGING,
+  oldQueueHolds,
+  WAITS_IN_QUEUE,
+  WATCHING,
+} from "@server/engine-queue/queue.ts"
 import { ceilingReached, projectFull } from "@server/engine-queue/room.ts"
 import {
   compareDay,
@@ -240,6 +251,231 @@ Deno.test(`a skip or stop for another reason than a lead slot is unexplained`, (
     decision(`05:00`, null, { project: null, kind: DecisionKind.Stopped, reason: `paused` }),
   ], [run(`05:04`, `${SEED}#4`)])
   expect(stopped[`${SEED}#4`].cause).toBe(Cause.OtherDecision)
+})
+
+Deno.test(`an old start skipped as watching or waiting is explained: the old engine woke it first`, () => {
+  const lines = classify([
+    decision(`05:00`, `${SEED}#1`, { reason: WATCHING }),
+    decision(`05:00`, `${SEED}#2`, { reason: oldQueueHolds(`waiting`) }),
+  ], [run(`05:04`, `${SEED}#1`), run(`05:04`, `${SEED}#2`)])
+  for (const issue of [`${SEED}#1`, `${SEED}#2`]) {
+    expect(lines[issue]).toMatchObject({ cause: Cause.WokenFirst, explained: true, detail: null })
+  }
+  expect(causeText(lines[`${SEED}#1`])).toBe(
+    `the condition it waited on was met; the old engine saw it before the new engine's next pass`,
+  )
+})
+
+const parked = (time: string, issue: string) => decision(time, issue, { reason: WAITS_IN_QUEUE })
+
+Deno.test(`an old start of an item waiting in the new queue is explained when the next pass let it go`, () => {
+  const lines = classify([
+    parked(`05:00`, `${SEED}#1`),
+    decision(`05:10`, `${SEED}#1`, { reason: `another run works on ${SEED}#1` }),
+  ], [run(`05:04`, `${SEED}#1`)])
+  expect(lines[`${SEED}#1`]).toMatchObject({ cause: Cause.WokenFirst, explained: true })
+})
+
+Deno.test(`an old start of an item waiting in the new queue is explained when the next pass stopped`, () => {
+  const lines = classify([parked(`05:00`, `${SEED}#1`)], [run(`05:04`, `${SEED}#1`)])
+  expect(lines[`${SEED}#1`]).toMatchObject({ cause: Cause.WokenFirst, explained: true })
+})
+
+Deno.test(`an old start of an item the next pass parks again on its blocker stays unexplained`, () => {
+  const lines = classify([
+    parked(`05:00`, `${SEED}#1`),
+    decision(`05:10`, `${SEED}#1`, { kind: DecisionKind.Waiting, reason: `blocked by ${SEED}#4` }),
+  ], [run(`05:04`, `${SEED}#1`)])
+  expect(lines[`${SEED}#1`]).toMatchObject({ cause: Cause.OtherDecision, explained: false })
+})
+
+Deno.test(`a pass that stopped before the queue says nothing: the next pass with a row decides`, () => {
+  const stop = decision(`05:10`, null, { kind: DecisionKind.Stopped, reason: `paused`, rank: null })
+  const held = classify([parked(`05:00`, `${SEED}#1`), stop, parked(`05:20`, `${SEED}#1`)], [
+    run(`05:04`, `${SEED}#1`),
+  ])
+  expect(held[`${SEED}#1`]).toMatchObject({ cause: Cause.OtherDecision, explained: false })
+  const free = classify([parked(`05:00`, `${SEED}#1`), stop], [run(`05:04`, `${SEED}#1`)])
+  expect(free[`${SEED}#1`]).toMatchObject({ cause: Cause.WokenFirst, explained: true })
+})
+
+Deno.test(`an old start of an item the next pass still holds waiting stays unexplained`, () => {
+  const lines = classify([
+    parked(`05:00`, `${SEED}#1`),
+    parked(`05:10`, `${SEED}#1`),
+  ], [run(`05:04`, `${SEED}#1`)])
+  expect(lines[`${SEED}#1`]).toMatchObject({ cause: Cause.OtherDecision, explained: false })
+})
+
+Deno.test(`an old start at the last pass of an item waiting in the new queue is explained`, () => {
+  const decisions = [parked(`05:00`, `${SEED}#1`)]
+  const inputs = { day: DAY, decisions, runs: [run(`05:00`, `${SEED}#1`)], queue: [] }
+  const [line] = classifyQueue(compareDay(inputs), decisions, NO_HOLDS)
+  expect(line).toMatchObject({ cause: Cause.WokenFirst, explained: true })
+})
+
+Deno.test(`a waiting row on another issue in the next pass does not hold this one`, () => {
+  const lines = classify([
+    parked(`05:00`, `${SEED}#1`),
+    parked(`05:10`, `${SEED}#2`),
+  ], [run(`05:04`, `${SEED}#1`)])
+  expect(lines[`${SEED}#1`]).toMatchObject({ cause: Cause.WokenFirst, explained: true })
+})
+
+const PARKED = `${SEED}#1`
+const WAITING_ROW = { kind: DecisionKind.Waiting, reason: blockedReason([`${SEED}#4`]) }
+
+/**
+ * The line of an old start at 05:04 on {@link PARKED}, parked at 05:00, with these rows after it.
+ * `compareDay` moves an issue the new engine chose to `both`, so the report is built without those
+ * rows: the rule on them is read on its own.
+ */
+function afterStart(...later: DecisionRow[]) {
+  const decisions = [parked(`05:00`, PARKED), ...later, LAST]
+  const report = compareDay({
+    day: DAY,
+    decisions: decisions.filter((row) =>
+      row.kind !== DecisionKind.WouldStart && row.kind !== DecisionKind.WouldContinue
+    ),
+    runs: [run(`05:04`, PARKED)],
+    queue: [],
+  })
+  return classifyQueue(report, decisions, NO_HOLDS)[0]
+}
+
+/** The rows written only after the tick's `check()` found no open blocker. */
+const CLEAR_ROWS: [string, Partial<DecisionRow>][] = [
+  [`a would_start of the walk`, { kind: DecisionKind.WouldStart, reason: `next in the queue: p1` }],
+  [`a skip for running checks`, { reason: `${CHECKS_RUNNING} ${SEED}#7` }],
+  [`a skip for another run on the issue`, { reason: anotherRunWorks(PARKED) }],
+]
+
+/** The rows that say nothing about the issue's blockers, each as its writer words it. */
+const SILENT_ROWS: [string, Partial<DecisionRow>][] = [
+  [`a merge in code`, { reason: MERGING }],
+  [`a pipeline watch`, { reason: WATCHING }],
+  [`a load hold`, { reason: `held: user CPU pressure 50% over 40%` }],
+  [`the finish cap`, { reason: `held: 2 finishing runs at the cap of 2` }],
+  [`the old queue's hold`, { reason: oldQueueHolds(`waiting`) }],
+  [`the lower limits`, { reason: `held for the focus: user CPU pressure 30% over 20%` }],
+  [`an idle project`, { reason: `its project is held until 2026-11-13T00:00:00.000Z` }],
+  [`a rest after empty parks`, { reason: `parked with nothing done, held until 06:00` }],
+  [`tooling behind its milestone`, { reason: toolingWaits(`spy4x/seed#3`) }],
+  [`a lead slot`, { reason: projectFull(`seed`, 2, 2) }],
+  [`a dropped item`, { kind: DecisionKind.Dropped, reason: `no longer a candidate` }],
+  [`an unreadable blocker list`, { reason: `gh could not read what blocks it` }],
+  [`too many needs`, { reason: `it names 51 issues it needs first, over 50` }],
+  [`a live project's stop`, { kind: DecisionKind.Stopped, reason: LIVE_LATER }],
+  [`a continuation`, { kind: DecisionKind.WouldContinue, reason: `continue parked run r1` }],
+  [`a refused continuation`, { reason: `continue r1: ${anotherRunWorks(PARKED)}` }],
+  [`a gate-sweep start`, {
+    kind: DecisionKind.WouldStart,
+    reason: `${GATE_SOURCE}: ${SEED}#9 passed its gate on abc1234, so merge on`,
+  }],
+  [`a gate-sweep skip`, { reason: `${GATE_SOURCE} left ${SEED}#9: a run holds ${PARKED}` }],
+  [`an unknown reason`, { reason: `a reason no writer has yet` }],
+]
+
+for (const [name, row] of CLEAR_ROWS) {
+  Deno.test(`an old start is explained when the next row is clear: ${name}`, () => {
+    expect(afterStart(decision(`05:10`, PARKED, row))).toMatchObject({
+      cause: Cause.WokenFirst,
+      explained: true,
+    })
+  })
+}
+
+Deno.test(`an old start is unexplained when the next pass still records it as waiting`, () => {
+  expect(afterStart(parked(`05:10`, PARKED)).cause).toBe(Cause.OtherDecision)
+})
+
+for (const [name, row] of SILENT_ROWS) {
+  Deno.test(`a later waiting row decides past a row that says nothing: ${name}`, () => {
+    const line = afterStart(decision(`05:10`, PARKED, row), decision(`05:20`, PARKED, WAITING_ROW))
+    expect(line).toMatchObject({ cause: Cause.OtherDecision, explained: false })
+  })
+
+  Deno.test(`a later clear row decides past a row that says nothing: ${name}`, () => {
+    const line = afterStart(
+      decision(`05:10`, PARKED, row),
+      decision(`05:20`, PARKED, { reason: anotherRunWorks(PARKED) }),
+    )
+    expect(line).toMatchObject({ cause: Cause.WokenFirst, explained: true })
+  })
+
+  Deno.test(`rows that say nothing, to the end of the day, explain nothing: ${name}`, () => {
+    const line = afterStart(decision(`05:10`, PARKED, row), decision(`05:20`, PARKED, row))
+    expect(line).toMatchObject({ cause: Cause.OtherDecision, explained: false })
+  })
+}
+
+Deno.test(`the oldest pass that decides wins over a later one`, () => {
+  const clearFirst = afterStart(
+    decision(`05:10`, PARKED, { reason: anotherRunWorks(PARKED) }),
+    decision(`05:20`, PARKED, WAITING_ROW),
+  )
+  expect(clearFirst.cause).toBe(Cause.WokenFirst)
+  const heldFirst = afterStart(
+    decision(`05:10`, PARKED, WAITING_ROW),
+    decision(`05:20`, PARKED, { reason: anotherRunWorks(PARKED) }),
+  )
+  expect(heldFirst.cause).toBe(Cause.OtherDecision)
+})
+
+Deno.test(`a hold and a clear row in one pass leave the old start unexplained`, () => {
+  const clear = decision(`05:10`, PARKED, { reason: anotherRunWorks(PARKED), rank: 1 })
+  for (const hold of [WAITING_ROW, { reason: WAITS_IN_QUEUE }]) {
+    const line = afterStart(clear, decision(`05:10`, PARKED, { ...hold, rank: 2 }))
+    expect(line).toMatchObject({ cause: Cause.OtherDecision, explained: false })
+  }
+})
+
+Deno.test(`a clear row on another issue says nothing about this one`, () => {
+  const line = afterStart(
+    decision(`05:10`, PARKED, { reason: projectFull(`seed`, 2, 2) }),
+    decision(`05:10`, `${SEED}#2`, { reason: anotherRunWorks(`${SEED}#2`) }),
+  )
+  expect(line.cause).toBe(Cause.OtherDecision)
+})
+
+Deno.test(`a skip naming another issue's run is not clear`, () => {
+  const line = afterStart(decision(`05:10`, PARKED, { reason: anotherRunWorks(`${SEED}#2`) }))
+  expect(line.cause).toBe(Cause.OtherDecision)
+})
+
+Deno.test(`an old start skipped for a near reason, or held done or blocked, stays unexplained`, () => {
+  const reasons = [
+    `${WATCHING}, later`,
+    oldQueueHolds(`done`),
+    oldQueueHolds(`blocked`),
+    `${oldQueueHolds(`waiting`)} still`,
+    MERGING,
+  ]
+  const lines = classify(
+    reasons.map((reason, index) => decision(`05:00`, `${SEED}#${index + 1}`, { reason })),
+    reasons.map((_, index) => run(`05:04`, `${SEED}#${index + 1}`)),
+  )
+  reasons.forEach((_, index) => {
+    expect(lines[`${SEED}#${index + 1}`]).toMatchObject({
+      cause: Cause.OtherDecision,
+      explained: false,
+    })
+  })
+})
+
+Deno.test(`a stop that reads like a wake skip stays unexplained`, () => {
+  const lines = classify([
+    decision(`05:00`, `${SEED}#1`, { kind: DecisionKind.Stopped, reason: WATCHING }),
+  ], [run(`05:04`, `${SEED}#1`)])
+  expect(lines[`${SEED}#1`]).toMatchObject({ cause: Cause.OtherDecision, explained: false })
+})
+
+Deno.test(`a wake skip in an earlier pass does not explain a later pass's stop`, () => {
+  const lines = classify([
+    decision(`05:00`, `${SEED}#1`, { reason: WATCHING }),
+    decision(`05:02`, null, { kind: DecisionKind.Stopped, reason: `paused`, rank: null }),
+  ], [run(`05:04`, `${SEED}#1`)])
+  expect(lines[`${SEED}#1`]).toMatchObject({ cause: Cause.NewEngineStopped, explained: false })
 })
 
 Deno.test(`an item the tick merges in code, ranked ahead, does not hold back an old start`, () => {

@@ -89,6 +89,51 @@ Deno.test(`a plan never puts an item that finishes a merge in waiting, nor reads
   expect(fake.calls.length).toBe(1)
 })
 
+Deno.test(`a waiting item on a published JSR version is queued, and GitHub is not asked about it`, async () => {
+  const met = `jsr:@spy4x/platform@1.2.3`
+  const unmet = `jsr:@spy4x/platform@1.2.4`
+  const waiting = (number: number, waitsOn: string[]) =>
+    item(`spy4x/seed#${number}`, { status: QueueStatus.Waiting, waitsOn })
+  const rows = rowsOf(waiting(1, [unmet, met]), waiting(2, [unmet]))
+  const fake = fakeGh()
+  const lines = await requeueWaiting(rows, ghCli(fake.exec), [], new Set([met]), NOW)
+  expect(lines).toEqual([`queued spy4x/seed#1 again: ${met} is published`])
+  expect(rows.items.get(`spy4x/seed#2`)?.status).toBe(QueueStatus.Waiting)
+  expect(fake.calls).toEqual([])
+})
+
+Deno.test(`a waiting item is queued on its start date, and GitHub is not asked about it`, async () => {
+  const waiting = (number: number, date: string) =>
+    item(`spy4x/seed#${number}`, { status: QueueStatus.Waiting, waitsOn: [`not before ${date}`] })
+  const rows = rowsOf(waiting(1, `2026-11-12`), waiting(2, `2026-11-13`))
+  // `isOpen` answers a malformed ref without running `gh`, so only a spy on it can see the question.
+  const asked: string[] = []
+  const github = {
+    ...ghCli(fakeGh().exec),
+    isOpen: (ref: string) => {
+      asked.push(ref)
+      return Promise.resolve(true)
+    },
+  }
+  const lines = await requeueWaiting(rows, github, [], new Set(), NOW)
+  expect(lines).toEqual([`queued spy4x/seed#1 again: its start date 2026-11-12 arrived`])
+  expect(rows.items.get(`spy4x/seed#2`)?.status).toBe(QueueStatus.Waiting)
+  expect(asked).toEqual([])
+})
+
+Deno.test(`the first entry of waits_on that holds names why an item is queued again`, async () => {
+  const met = `jsr:@spy4x/platform@1.2.3`
+  const date = `not before 2026-11-12`
+  const waiting = (number: number, waitsOn: string[]) =>
+    item(`spy4x/seed#${number}`, { status: QueueStatus.Waiting, waitsOn })
+  const rows = rowsOf(waiting(1, [date, met]), waiting(2, [met, date]))
+  const lines = await requeueWaiting(rows, ghCli(fakeGh().exec), [], new Set([met]), NOW)
+  expect(lines).toEqual([
+    `queued spy4x/seed#1 again: its start date 2026-11-12 arrived`,
+    `queued spy4x/seed#2 again: ${met} is published`,
+  ])
+})
+
 Deno.test(`a plan queues new issues by rank and drops queued ones it no longer holds`, () => {
   const rows = rowsOf(item(`spy4x/seed#1`, { rank: 4 }), item(`spy4x/seed#2`, { rank: 5 }))
   replan(rows, plan(`spy4x/seed#3`, `spy4x/seed#1`), NO_MERGES)
@@ -207,10 +252,16 @@ Deno.test(`a waiting item is queued again when its issue changed after the row o
     waiting(4, [`spy4x/oko#9`, `spy4x/oko#8`], 0),
     item(`spy4x/seed#5`),
   )
-  const lines = await requeueWaiting(rows, github, [{
-    repo: `spy4x/seed`,
-    issues: [changed, same],
-  }])
+  const lines = await requeueWaiting(
+    rows,
+    github,
+    [{
+      repo: `spy4x/seed`,
+      issues: [changed, same],
+    }],
+    new Set(),
+    NOW,
+  )
   expect(lines).toEqual([
     `queued spy4x/seed#4 again: an issue it waits on is closed`,
     `queued spy4x/seed#1 again: its issue changed`,

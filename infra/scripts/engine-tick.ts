@@ -1,9 +1,9 @@
 /**
  * `deno task engine:tick`: one shadow tick of the new engine (docs/engine-queue.md). Wires the tick
- * to this host: Postgres from the `DB_*` variables, `gh`, the user's CPU pressure and Woodpecker's
- * backlog. Prints one JSON line and exits with the tick's code. It runs `gh` and `/usr/bin/cat`,
- * which reads the pressure file because Deno opens a file under `/sys` only with `--allow-all`: the
- * task grants `--allow-run=gh,/usr/bin/cat` only.
+ * to this host: Postgres from the `DB_*` variables, `gh`, the user's CPU pressure, Woodpecker's
+ * backlog and pipelines, and JSR's package versions. Prints one JSON line and exits with the
+ * tick's code. It runs `gh` and `/usr/bin/cat`, which reads the pressure file because Deno opens a
+ * file under `/sys` only with `--allow-all`: the task grants `--allow-run=gh,/usr/bin/cat` only.
  *
  * @module
  */
@@ -18,13 +18,14 @@ import {
   machineSignals,
   PRESSURE_FILE,
 } from "../../libs/server/engine-queue/load-hold.ts"
+import { type ConditionReads, hostConditions } from "../../libs/server/engine-queue/wakes.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
 
 /** The `engine:tick` task's permissions; `tests` in this folder hold the task to them. */
 export const PERMISSIONS = [
   `--no-prompt`,
   `-E`,
-  `-N=$DB_HOST:$DB_PORT,ci.antonshubin.com`,
+  `-N=$DB_HOST:$DB_PORT,ci.antonshubin.com,jsr.io`,
   `-R=$HOME/sync/code/homelab/.env.accounts`,
   `--allow-run=gh,/usr/bin/cat`,
 ] as const
@@ -53,6 +54,14 @@ export const hostSignals = (): LoadSignals =>
     home: processEnv.get(`HOME`),
   })
 
+/** This host's reads of JSR and Woodpecker, for the tick and the dispatcher. */
+export const hostConditionReads = (): ConditionReads =>
+  hostConditions({
+    readText: (path) => runtimeFileSystem.readText(path),
+    fetch: (input, init) => fetch(input, init),
+    home: processEnv.get(`HOME`),
+  })
+
 /** Runs one tick and answers its exit code. */
 export async function main(args: string[]): Promise<number> {
   const sql = createSqlFromEnv(postgresEnv(processEnv))
@@ -67,6 +76,7 @@ export async function main(args: string[]): Promise<number> {
       github,
       now: () => new Date(),
       signals: hostSignals(),
+      conditions: hostConditionReads(),
     })
     console.log(JSON.stringify(outcome.body))
     return outcome.code

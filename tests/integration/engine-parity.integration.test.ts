@@ -1,5 +1,6 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
+import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { ENGINE_TIME_ZONE } from "@server/engine-mirror/compare.ts"
 import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
@@ -12,12 +13,17 @@ import {
   VIEW_ROWS,
 } from "@server/engine-mirror/testing/old-engine.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
-import { DecisionKind, oldQueueHolds } from "@server/engine-queue/queue.ts"
+import {
+  anotherRunWorks,
+  DecisionKind,
+  oldQueueHolds,
+  WATCHING,
+} from "@server/engine-queue/queue.ts"
 import { projectFull } from "@server/engine-queue/room.ts"
 import { compareDay } from "@server/engine-queue/shadow-report.ts"
 import { readReportInputs } from "@server/engine-queue/shadow-report-cli.ts"
 import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
-import { signals } from "@server/engine-queue/testing/inputs.ts"
+import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import { tick } from "@server/engine-queue/tick.ts"
 import { Cause, classifyQueue } from "@server/engine-parity/classify.ts"
@@ -52,6 +58,12 @@ const MIGRATIONS = [
   `2026_12_16_0019_engine_red_main.sql`,
   `2026_12_16_0022_engine_outcomes_causes.sql`,
   `2026_12_16_0023_tick_load_holds.sql`,
+].sort()
+
+/** What a real shadow tick writes to, beside what the report reads. */
+const TICK_MIGRATIONS = [
+  ...MIGRATIONS,
+  `2026_12_16_0020_gate_sweep.sql`,
 ].sort()
 
 /** One of the old engine's lead runs, as its SQLite file holds it. */
@@ -127,6 +139,255 @@ Deno.test(`the report compares the views, the day's spend and the queue, each wi
     expect(differs.markdown).toContain(`## Data: differs`)
     expect(differs.markdown).toContain(`### Unexplained (1)`)
     db.close()
+  })
+})
+
+Deno.test(`an old start the new engine skipped as watching is explained; another skip is not`, async () => {
+  await withEngineSchema(MIGRATIONS, async (sql) => {
+    Deno.env.set(`TZ`, ENGINE_TIME_ZONE)
+    const db = createOldEngine()
+    insertRow(db, `runs`, oldRun(`spy4x/financy#1`, at(`05:03`)))
+    insertRow(db, `runs`, oldRun(`spy4x/financy#2`, at(`05:03`)))
+    insertRow(db, `runs`, oldRun(`spy4x/financy#3`, at(`05:03`)))
+    const mirrored = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
+    expect(mirrored.error).toBeUndefined()
+    const skip = (reason: string) => ({ kind: DecisionKind.Skipped, reason, rank: 1 })
+    await tickAt(sql, `05:00`, [
+      pick(`spy4x/financy#1`, skip(WATCHING)),
+      pick(`spy4x/financy#2`, skip(oldQueueHolds(`waiting`))),
+      pick(`spy4x/financy#3`, skip(oldQueueHolds(`blocked`))),
+    ])
+    await tickAt(sql, `08:00`, [
+      pick(``, { kind: DecisionKind.Stopped, project: null, issue: null, reason: `paused` }),
+    ])
+    const out = await main([`--day`, DAY], {
+      now: () => new Date(`2026-11-13T01:00:00.000Z`),
+      views: (day: string) => readViews(db, sql, day),
+      shadow: (day: string) => readReportInputs(sql, day),
+      holds: (day: string) => readLoadHolds(sql, day),
+      pushes: (day: string) => readPushes(sql, day),
+      report: (day: string) => readReport(db, sql, day),
+    })
+    const { queue } = (out.body as { output: ParityReport }).output
+    expect(queue.lines.map((line) => [line.issue, line.cause, line.explained])).toEqual([
+      [`spy4x/financy#1`, Cause.WokenFirst, true],
+      [`spy4x/financy#2`, Cause.WokenFirst, true],
+      [`spy4x/financy#3`, Cause.OtherDecision, false],
+    ])
+    db.close()
+  })
+})
+
+const PARKED_ISSUE = `spy4x/financy#1`
+const PIPELINE = `https://ci.antonshubin.com/repos/7/pipeline/41`
+
+/** What the fake GitHub and the mirror show the shadow tick at one pass. */
+interface ParkedPass {
+  time: string
+  /** Whether the blocked-by link on {@link PARKED_ISSUE} still names an open issue. */
+  blocked: boolean
+  pipeline?: string
+  /** The issue changed on GitHub just before this pass, which queues the parked item again. */
+  changed?: boolean
+  /** The CPU pressure this pass reads, in percent; none by default. */
+  pressure?: number
+}
+
+/** Runs real shadow ticks over an item blocked through a blocked-by link, then an old start. */
+async function parkedLine(
+  sql: postgres.Sql,
+  oldStart: string,
+  passes: ParkedPass[],
+  oldRow?: (time: string) => unknown,
+) {
+  await sql`INSERT INTO engine_projects (name, repo, added_at, position)
+    VALUES ('financy', 'spy4x/financy', ${at(`04:00`)}, 0)`
+  await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
+    VALUES ('financy', 2, ${at(`04:00`)})`
+  await sql`INSERT INTO gate_sweep (swept_at) VALUES (${at(`12:00`)})`
+  await sql`INSERT INTO engine_meta (key, value) VALUES (${`planner_input:spy4x/financy`},
+    ${JSON.stringify({ at: at(`05:00`).toISOString(), refs: [PARKED_ISSUE] })})`
+  const fake = fakeGh()
+  const listed = issue(1, [`p1-critical`])
+  fake.issues.set(`spy4x/financy`, [listed])
+  for (const repo of [`spy4x/dotfiles`, `spy4x/ringmaster`]) fake.issues.set(repo, [])
+  fake.views.set(PARKED_ISSUE, fake.view(listed, `spy4x/financy`))
+  for (const pass of passes) {
+    if (pass.changed) {
+      fake.issues.set(`spy4x/financy`, [{ ...listed, updatedAt: at(pass.time).toISOString() }])
+    }
+    fake.blockedBy.set(
+      PARKED_ISSUE,
+      pass.blocked
+        ? [{ number: 4, state: `open`, repository_url: `https://api.github.com/repos/spy4x/seed` }]
+        : [],
+    )
+    // Someone else's issue, so the tick does not queue the blocker first.
+    const blocker = { ...issue(4), author: { login: `someone-else` } }
+    fake.views.set(`spy4x/seed#4`, {
+      ...fake.view(blocker, `spy4x/seed`),
+      state: pass.blocked ? `OPEN` : `CLOSED`,
+    })
+    if (pass.time >= oldStart) await oldLeadRun(sql, oldStart)
+    await oldRow?.(pass.time)
+    await tick({
+      sql,
+      github: ghCli(fake.exec),
+      now: () => at(pass.time),
+      signals: signals(pass.pressure),
+      conditions: conditions({ pipelineStatus: () => Promise.resolve(pass.pipeline ?? null) }),
+    })
+  }
+  if (passes.every((pass) => pass.time < oldStart)) await oldLeadRun(sql, oldStart)
+  const inputs = await readReportInputs(sql, DAY)
+  return classifyQueue(compareDay(inputs), inputs.decisions, await readLoadHolds(sql, DAY))
+    .map((line) => [line.issue, line.cause, line.explained])
+}
+
+/** The old engine's lead run on {@link PARKED_ISSUE}, once. */
+const oldLeadRun = (sql: postgres.Sql, time: string) =>
+  sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, issue, deadline_sec,
+      budget_micros, max_turns, allow, started_at, status, project)
+    SELECT ${uuidV7()}, 'tick', 3, 'opus', 'medium', '/home/me/sync/code', ${PARKED_ISSUE}, 600,
+      1000000, 10, '[]', ${at(time)}, 'running', 'financy'
+    WHERE NOT EXISTS (SELECT 1 FROM engine_runs WHERE issue = ${PARKED_ISSUE})`
+
+/** The old queue's row on {@link PARKED_ISSUE}: waiting, with a pipeline watch. */
+const watchedRow = (sql: postgres.Sql) =>
+  sql`INSERT INTO engine_queue (issue, title, source, rank, status, planned_at, updated_at, watches)
+    VALUES (${PARKED_ISSUE}, 't', 'p1', 1, 'waiting', ${at(`04:00`)}, ${at(`04:00`)},
+      ${sql.json([{ pipeline: PIPELINE, after: `publish` }])})
+    ON CONFLICT (issue) DO NOTHING`
+
+Deno.test(`an old start after a blocker closed on an item waiting in the new queue is explained`, async () => {
+  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+    const lines = await parkedLine(sql, `05:12`, [
+      { time: `05:00`, blocked: true },
+      { time: `05:10`, blocked: true },
+      { time: `05:20`, blocked: false },
+    ])
+    expect(lines).toEqual([[PARKED_ISSUE, Cause.WokenFirst, true]])
+  })
+})
+
+Deno.test(`an old start after a watch passed on an item waiting in the new queue is explained`, async () => {
+  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+    const lines = await parkedLine(sql, `05:12`, [
+      { time: `05:00`, blocked: true, pipeline: `running` },
+      { time: `05:10`, blocked: true, pipeline: `running` },
+      { time: `05:20`, blocked: true, pipeline: `success` },
+    ], () => watchedRow(sql))
+    expect(lines).toEqual([[PARKED_ISSUE, Cause.WokenFirst, true]])
+  })
+})
+
+Deno.test(`a watch the old engine already cleared, with its blocker still open, is explained`, async () => {
+  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+    const lines = await parkedLine(
+      sql,
+      `05:12`,
+      [
+        { time: `05:00`, blocked: true, pipeline: `running` },
+        { time: `05:10`, blocked: true, pipeline: `running` },
+        { time: `05:20`, blocked: true, pipeline: `success` },
+      ],
+      (time) =>
+        time < `05:12`
+          ? watchedRow(sql)
+          : sql`UPDATE engine_queue SET status = 'running', watches = NULL`,
+    )
+    expect(lines).toEqual([[PARKED_ISSUE, Cause.WokenFirst, true]])
+  })
+})
+
+Deno.test(`an old start of an item the next pass still holds waiting stays unexplained`, async () => {
+  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+    const lines = await parkedLine(sql, `05:12`, [
+      { time: `05:00`, blocked: true },
+      { time: `05:10`, blocked: true },
+      { time: `05:20`, blocked: true },
+    ])
+    expect(lines).toEqual([[PARKED_ISSUE, Cause.OtherDecision, false]])
+  })
+})
+
+Deno.test(`an old start at the last pass of an item waiting in the new queue is explained`, async () => {
+  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+    const lines = await parkedLine(sql, `05:10`, [
+      { time: `05:00`, blocked: true },
+      { time: `05:10`, blocked: true },
+    ])
+    expect(lines).toEqual([[PARKED_ISSUE, Cause.WokenFirst, true]])
+  })
+})
+
+/** A project limit of 1 until `freeAt`, so the old start's own run fills the project's slot. */
+const oneSlotUntil = (sql: postgres.Sql, freeAt: string) => (time: string) =>
+  sql`UPDATE engine_project_limits SET max_leads = ${time < freeAt ? 1 : 2}`
+
+/** The reasons of the rows real ticks wrote on {@link PARKED_ISSUE} after an old start at 05:12. */
+const reasonsAfterStart = async (sql: postgres.Sql) =>
+  (await sql<{ reason: string }[]>`SELECT reason FROM tick_decisions
+    WHERE issue = ${PARKED_ISSUE} AND at > ${at(`05:12`)} ORDER BY at`).map((row) => row.reason)
+
+/** The passes before an old start at 05:12, then one that queues the parked item again. */
+const requeuedAt0520 = (over: Partial<ParkedPass> = {}): ParkedPass[] => [
+  { time: `05:00`, blocked: true },
+  { time: `05:10`, blocked: true },
+  { time: `05:20`, blocked: true, changed: true, ...over },
+]
+
+Deno.test(`a slot skip says nothing about blockers: the waiting row after it decides`, async () => {
+  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+    const lines = await parkedLine(
+      sql,
+      `05:12`,
+      [...requeuedAt0520(), { time: `05:30`, blocked: true }],
+      oneSlotUntil(sql, `05:30`),
+    )
+    expect(await reasonsAfterStart(sql)).toEqual([
+      projectFull(`financy`, 1, 1),
+      `blocked by spy4x/seed#4`,
+    ])
+    expect(lines).toEqual([[PARKED_ISSUE, Cause.OtherDecision, false]])
+  })
+})
+
+Deno.test(`a load hold says nothing about blockers: the waiting row after it decides`, async () => {
+  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+    const lines = await parkedLine(sql, `05:12`, [
+      ...requeuedAt0520({ pressure: 50 }),
+      { time: `05:30`, blocked: true },
+    ])
+    expect(await reasonsAfterStart(sql)).toEqual([
+      `held: user CPU pressure 50% over 40%`,
+      `blocked by spy4x/seed#4`,
+    ])
+    expect(lines).toEqual([[PARKED_ISSUE, Cause.OtherDecision, false]])
+  })
+})
+
+Deno.test(`a slot skip with no later row leaves the old start unexplained`, async () => {
+  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+    const lines = await parkedLine(sql, `05:12`, requeuedAt0520(), oneSlotUntil(sql, `05:30`))
+    expect(await reasonsAfterStart(sql)).toEqual([projectFull(`financy`, 1, 1)])
+    expect(lines).toEqual([[PARKED_ISSUE, Cause.OtherDecision, false]])
+  })
+})
+
+Deno.test(`a closed blocker with a free slot after a slot skip stays explained`, async () => {
+  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+    const lines = await parkedLine(
+      sql,
+      `05:12`,
+      [...requeuedAt0520(), { time: `05:30`, blocked: false }],
+      oneSlotUntil(sql, `05:30`),
+    )
+    expect(await reasonsAfterStart(sql)).toEqual([
+      projectFull(`financy`, 1, 1),
+      anotherRunWorks(PARKED_ISSUE),
+    ])
+    expect(lines).toEqual([[PARKED_ISSUE, Cause.WokenFirst, true]])
   })
 })
 
@@ -257,6 +518,7 @@ Deno.test(`real ticks around a hold leave an old-queue waiting issue unexplained
         github: ghCli(fake.exec),
         now: () => at(time),
         signals: signals(pressure, 0),
+        conditions: conditions(),
       })
 
     await pass(`05:00`, 0)

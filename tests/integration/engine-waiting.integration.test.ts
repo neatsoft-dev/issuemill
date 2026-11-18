@@ -8,7 +8,7 @@ import { main } from "@server/engine-queue/cli.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
 import { DecisionKind, QueueStatus } from "@server/engine-queue/queue.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
-import { signals } from "@server/engine-queue/testing/inputs.ts"
+import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { tick } from "@server/engine-queue/tick.ts"
 import { REASONS } from "@server/engine-waiting/classify.ts"
 import { checkWaiting, WAITING_EVERY_MS } from "@server/engine-waiting/waiting.ts"
@@ -484,6 +484,7 @@ Deno.test(`a paused tick still reads GitHub for the list and prints what it did`
       ...deps(sql, fake),
       now: () => NOW,
       signals: signals(null, null),
+      conditions: conditions(),
     }
     const result = await tick(tickDeps)
     expect(result?.decisions.map((d) => d.kind)).toEqual([DecisionKind.Stopped])

@@ -8,6 +8,7 @@ import type { LoadSignals } from "../load-hold.ts"
 import type { Inputs, RunningRun } from "../mirror.ts"
 import { type QueueItem, QueueStatus } from "../queue.ts"
 import { projectOf } from "../refs.ts"
+import type { ConditionReads } from "../wakes.ts"
 
 /** Inputs that stop nothing: one focus repository, spy4x/financy, with a lead limit of 1. */
 export const inputs = (over: Partial<Inputs> = {}): Inputs => ({
@@ -26,6 +27,7 @@ export const inputs = (over: Partial<Inputs> = {}): Inputs => ({
   claimed: [],
   taken: [],
   merging: [],
+  watching: [],
   waitingMerges: [],
   blockedOrDone: [],
   held: new Map(),
@@ -46,6 +48,13 @@ export const signals = (
 ): LoadSignals => ({
   pressure: () => Promise.resolve(pressure),
   ciPending: () => Promise.resolve(ciPending),
+})
+
+/** Condition reads with nothing published and every pipeline unreadable, unless `over` says so. */
+export const conditions = (over: Partial<ConditionReads> = {}): ConditionReads => ({
+  jsrPublished: () => Promise.resolve(false),
+  pipelineStatus: () => Promise.resolve(null),
+  ...over,
 })
 
 /** A running lead run of spy4x/financy on no issue, in the workspace folder. */

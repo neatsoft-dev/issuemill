@@ -15,7 +15,7 @@ import { shutdownSignal } from "@spy4x/platform/server/shutdown-signal"
 import { dispatch, readSignals, shadowPass } from "../../libs/server/engine-queue/dispatcher.ts"
 import { ghCli } from "../../libs/server/engine-queue/github.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
-import { hostSignals } from "./engine-tick.ts"
+import { hostConditionReads, hostSignals } from "./engine-tick.ts"
 
 /** Runs the dispatcher until `signal` aborts and answers the exit code. */
 export async function main(signal: AbortSignal): Promise<number> {
@@ -30,6 +30,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       github: ghCli((argv, { signal }) => runCommand(argv, { signal })),
       now: () => new Date(),
       signals: hostSignals(),
+      conditions: hostConditionReads(),
     }
     await dispatch({
       read: () => readSignals(sql),

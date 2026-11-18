@@ -1,9 +1,61 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
-import { COMMENTS_MAX, needsFirst, projectOf, refsIn, TEXT_MAX, textBlockers } from "./refs.ts"
+import {
+  COMMENTS_MAX,
+  JSR_REF,
+  needsFirst,
+  projectOf,
+  refsIn,
+  startDateArrived,
+  startDateReason,
+  TEXT_MAX,
+  textBlockers,
+} from "./refs.ts"
 
 const OWN = `spy4x/financy#3`
 const owner = (body: string) => ({ author: { login: `spy4x` }, body })
+
+Deno.test(`a start date arrives at 00:00 UTC on its own day`, () => {
+  const ref = `not before 2026-11-23`
+  expect(startDateArrived(ref, new Date(`2026-11-22T23:59:59.999Z`))).toBe(false)
+  expect(startDateArrived(ref, new Date(`2026-11-23T00:00:00.000Z`))).toBe(true)
+})
+
+Deno.test(`a start date that passed has arrived`, () => {
+  expect(startDateArrived(`not before 2026-11-23`, new Date(`2026-12-01T12:00:00.000Z`))).toBe(true)
+})
+
+Deno.test(`only a well-formed start date entry can arrive`, () => {
+  const now = new Date(`2026-11-23T12:00:00.000Z`)
+  for (const ref of [`spy4x/seed#1`, `not before 2026-11`, `not before 2026-11-23 or later`]) {
+    expect(startDateArrived(ref, now)).toBe(false)
+  }
+})
+
+Deno.test(`a start date's reason names the date in the old engine's words`, () => {
+  expect(startDateReason(`not before 2026-11-23`)).toBe(`its start date 2026-11-23 arrived`)
+})
+
+Deno.test(`a JSR ref names one exact version of one package`, () => {
+  expect(JSR_REF.exec(`jsr:@spy4x/platform@1.2.3-rc.1`)?.slice(1)).toEqual([
+    `spy4x`,
+    `platform`,
+    `1.2.3-rc.1`,
+  ])
+  for (
+    const ref of [
+      `jsr:@spy4x/platform@^1.2.3`,
+      `jsr:@spy4x/platform@1.2`,
+      `jsr:@spy4x/platform@01.2.3`,
+      `jsr:@spy4x/platform@1.2.3+build`,
+      `jsr:@Spy4x/platform@1.2.3`,
+      `npm:@spy4x/platform@1.2.3`,
+      `spy4x/platform#1`,
+    ]
+  ) {
+    expect(JSR_REF.test(ref)).toBe(false)
+  }
+})
 
 Deno.test(`a project is its issue's repository name`, () => {
   expect(projectOf(`spy4x/seed#3`)).toBe(`seed`)

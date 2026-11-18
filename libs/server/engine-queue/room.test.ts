@@ -31,6 +31,11 @@ Deno.test(`a merge run passes its project's limit, but not the ceiling or an exc
     why: `2 of 2 lead runs are active overall`,
     total: true,
   })
+  const exclusive = { ...merge, exclusive: true }
+  expect(noLeadRoom(exclusive, [exclusive], full, [], true)).toEqual({
+    why: `waits for 2 running leads to finish`,
+    total: false,
+  })
   const alone = item(`spy4x/seed#2`, { exclusive: true })
   expect(noLeadRoom(merge, [merge, alone], full, [], true)).toEqual({
     why: `seed runs alone: spy4x/seed#2`,

@@ -14,12 +14,15 @@ import {
   MERGING,
   oldQueueHolds,
   QueueStatus,
+  WAITS_IN_QUEUE,
+  WATCHING,
 } from "@server/engine-queue/queue.ts"
 import type { LoadSignals } from "@server/engine-queue/load-hold.ts"
 import { NO_FOCUS } from "@server/engine-queue/stops.ts"
 import { STALE_NOTE, tick } from "@server/engine-queue/tick.ts"
+import { type ConditionReads, MAX_WATCH_MS } from "@server/engine-queue/wakes.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
-import { signals } from "@server/engine-queue/testing/inputs.ts"
+import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import { applyMigrations } from "./migrations.ts"
 
@@ -146,11 +149,17 @@ function github(...issues: ReturnType<typeof issue>[]): FakeGh {
   return fake
 }
 
-const deps = (sql: postgres.Sql, fake: FakeGh, load: LoadSignals = signals()) => ({
+const deps = (
+  sql: postgres.Sql,
+  fake: FakeGh,
+  load: LoadSignals = signals(),
+  reads: ConditionReads = conditions(),
+) => ({
   sql,
   github: ghCli(fake.exec),
   now: () => NOW,
   signals: load,
+  conditions: reads,
 })
 
 async function decisions(sql: postgres.Sql) {
@@ -242,7 +251,7 @@ Deno.test(`each queued item is skipped, dropped, waiting or would start, by rank
     const result = await tick(deps(sql, fake))
     // 1 waits from the plan on, so the pass never reaches it; 4's unreadable list keeps it queued.
     expect(result?.lines).toContain(`${FINANCY}#1 waits: blocked by spy4x/seed#4`)
-    expect(result?.decisions.length).toBe(9)
+    expect(result?.decisions.length).toBe(10)
     const rows = await decisions(sql)
     const row = (kind: DecisionKind, n: number, reason: string, waitsOn: string[] = []) => ({
       kind,
@@ -253,6 +262,7 @@ Deno.test(`each queued item is skipped, dropped, waiting or would start, by rank
       waits_on: waitsOn,
     })
     expect(rows).toEqual([
+      row(DecisionKind.Skipped, 1, WAITS_IN_QUEUE),
       row(DecisionKind.Dropped, 2, `closed`),
       row(DecisionKind.Dropped, 3, `gh could not read it`),
       row(DecisionKind.Skipped, 4, `gh could not read what blocks it`),
@@ -478,15 +488,18 @@ const oldItem = (
     merges?: unknown
     waitsOn?: string[]
     handoff?: string
+    watches?: unknown
+    rank?: number
     mergeAfter?: boolean
     mergeStopped?: boolean
   } = {},
 ) =>
   sql`INSERT INTO engine_queue (issue, title, source, rank, status, planned_at, updated_at, merges,
-      waits_on, handoff, merge_after, merge_stopped)
-    VALUES (${ref}, 't', 'p1', 1, ${over.status ?? `queued`}, ${NOW}, ${NOW},
+      waits_on, handoff, watches, merge_after, merge_stopped)
+    VALUES (${ref}, 't', 'p1', ${over.rank ?? 1}, ${over.status ?? `queued`}, ${NOW}, ${NOW},
       ${over.merges === undefined ? null : sql.json(over.merges as never)},
       ${over.waitsOn === undefined ? null : sql.json(over.waitsOn)}, ${over.handoff ?? null},
+      ${over.watches === undefined ? null : sql.json(over.watches as never)},
       ${over.mergeAfter ?? false}, ${over.mergeStopped ?? false})`
 
 Deno.test(`an item the old tick merges in code is skipped and takes no slot`, async () => {
@@ -723,6 +736,7 @@ Deno.test(`in a full project, a blocked item waits from its plan on and its bloc
       `queued spy4x/seed#4 first: spy4x/financy#1 waits on it`,
     ])
     expect(first?.decisions.map((d) => [d.kind, d.issue, d.reason])).toEqual([
+      [DecisionKind.Skipped, `${FINANCY}#1`, WAITS_IN_QUEUE],
       [
         DecisionKind.WouldStart,
         `spy4x/seed#4`,
@@ -1021,6 +1035,7 @@ Deno.test(`an unblock item outside the focus checks its own stale claim`, async 
     await tick(deps(sql, fake))
     const second = await tick(deps(sql, fake))
     expect(second?.decisions.map((d) => [d.kind, d.issue, d.reason])).toEqual([
+      [DecisionKind.Skipped, `${FINANCY}#1`, WAITS_IN_QUEUE],
       [
         DecisionKind.WouldStart,
         `spy4x/seed#4`,
@@ -1586,6 +1601,549 @@ Deno.test(`a hold that cannot be recorded leaves none of the pass's rows`, async
   })
 })
 
+const JSR = `jsr:@spy4x/platform@1.2.3`
+const WATCHED = `https://ci.antonshubin.com/repos/7/pipeline/41`
+const OWNER_STOP = `is blocked in Woodpecker, which only the owner can move on`
+const watch = (over: { pendingSince?: string } = {}) => [
+  { pipeline: WATCHED, after: `publish`, ...over },
+]
+const pipeline = (status: string | null) =>
+  conditions({ pipelineStatus: () => Promise.resolve(status) })
+const published = conditions({ jsrPublished: () => Promise.resolve(true) })
+
+/** Condition reads that count their calls, answering as `reads` does. */
+function counting(reads: ConditionReads = conditions()) {
+  const calls: string[] = []
+  const counted: ConditionReads = {
+    jsrPublished: (ref) => {
+      calls.push(ref)
+      return reads.jsrPublished(ref)
+    },
+    pipelineStatus: (url) => {
+      calls.push(url)
+      return reads.pipelineStatus(url)
+    },
+  }
+  return { calls, counted }
+}
+
+/** Adds a release of the old engine, unfinished and of {@link JSR}'s package and version. */
+const release = (
+  sql: postgres.Sql,
+  over: {
+    id?: number
+    version?: string | null
+    stage?: string
+    recipe?: unknown
+    joinedTo?: number
+  } = {},
+) =>
+  sql`INSERT INTO engine_releases (id, source, repo, issue, level, recipe, version, stage,
+      joined_to, created_at, updated_at)
+    VALUES (${over.id ?? 1}, ${`source-${
+    over.id ?? 1
+  }`}, 'spy4x/ts-libs', 'spy4x/ts-libs#1', 'patch',
+      ${sql.json((over.recipe ?? { jsr: [`@spy4x/platform`] }) as never)},
+      ${over.version === undefined ? `1.2.3` : over.version}, ${over.stage ?? `pipeline`},
+      ${over.joinedTo ?? null}, ${NOW}, ${NOW})`
+
+/** One tick over issue 1, queued in the old engine with `over`, and issue 2, a plain item. */
+async function wakeTick(
+  sql: postgres.Sql,
+  over: Parameters<typeof oldItem>[2],
+  reads: ConditionReads,
+  load: LoadSignals = signals(),
+) {
+  await project(sql, FINANCY, 1)
+  await planned(sql)
+  await oldItem(sql, `${FINANCY}#1`, over)
+  const result = await tick(deps(sql, github(P1(1), P1(2)), load, reads))
+  return { result, rows: await held(sql) }
+}
+
+const waitingOnJsr = { status: `waiting`, waitsOn: [JSR] }
+const stillWaiting = [
+  [DecisionKind.Skipped, `${FINANCY}#1`, oldQueueHolds(`waiting`)],
+  [DecisionKind.WouldStart, `${FINANCY}#2`, `next in the queue: p1`],
+]
+
+Deno.test(`a waiting item whose JSR version is published would start, named as woken`, async () => {
+  await withSchema(async (sql) => {
+    const { rows } = await wakeTick(sql, waitingOnJsr, published)
+    expect(rows[0]).toEqual([DecisionKind.WouldStart, `${FINANCY}#1`, `woken: ${JSR} is published`])
+  })
+})
+
+Deno.test(`a waiting item whose JSR version is yanked or unpublished keeps waiting`, async () => {
+  await withSchema(async (sql) => {
+    const { rows } = await wakeTick(sql, waitingOnJsr, conditions())
+    expect(rows).toEqual(stillWaiting)
+  })
+})
+
+/** An old row waiting only for the start date `date`; {@link NOW} is 2026-11-12 in UTC. */
+const waitingUntil = (date: string) => ({ status: `waiting`, waitsOn: [`not before ${date}`] })
+
+Deno.test(`a waiting item whose start date is today would start, named as woken`, async () => {
+  await withSchema(async (sql) => {
+    const { rows } = await wakeTick(sql, waitingUntil(`2026-11-12`), conditions())
+    expect(rows[0]).toEqual([
+      DecisionKind.WouldStart,
+      `${FINANCY}#1`,
+      `woken: its start date 2026-11-12 arrived`,
+    ])
+  })
+})
+
+Deno.test(`a waiting item whose start date passed would start, named as woken`, async () => {
+  await withSchema(async (sql) => {
+    const { rows } = await wakeTick(sql, waitingUntil(`2026-11-11`), conditions())
+    expect(rows[0]).toEqual([
+      DecisionKind.WouldStart,
+      `${FINANCY}#1`,
+      `woken: its start date 2026-11-11 arrived`,
+    ])
+  })
+})
+
+Deno.test(`a waiting item whose start date is tomorrow keeps waiting`, async () => {
+  await withSchema(async (sql) => {
+    const { rows } = await wakeTick(sql, waitingUntil(`2026-11-13`), conditions())
+    expect(rows).toEqual(stillWaiting)
+  })
+})
+
+Deno.test(`a published version whose release is unfinished wakes nothing and says so`, async () => {
+  await withSchema(async (sql) => {
+    await release(sql)
+    const { result, rows } = await wakeTick(sql, waitingOnJsr, published)
+    expect(rows).toEqual(stillWaiting)
+    expect(result?.lines).toContain(
+      `${FINANCY}#1 keeps waiting: the release of ${JSR} is unfinished`,
+    )
+  })
+})
+
+Deno.test(`a release that joined an unfinished one of the version holds the package back`, async () => {
+  await withSchema(async (sql) => {
+    await release(sql, { id: 1, stage: `done`, recipe: { jsr: [`@spy4x/other`] } })
+    await release(sql, { id: 2, version: null, joinedTo: 1 })
+    const { rows } = await wakeTick(sql, waitingOnJsr, published)
+    expect(rows).toEqual(stillWaiting)
+  })
+})
+
+Deno.test(`a release whose recipe cannot be read holds the package back`, async () => {
+  await withSchema(async (sql) => {
+    await release(sql, { recipe: { jsr: `@spy4x/platform` } })
+    const { rows } = await wakeTick(sql, waitingOnJsr, published)
+    expect(rows).toEqual(stillWaiting)
+  })
+})
+
+Deno.test(`a finished release, another version's or another package's holds nothing back`, async () => {
+  await withSchema(async (sql) => {
+    await release(sql, { id: 1, stage: `done` })
+    await release(sql, { id: 2, stage: `failed` })
+    await release(sql, { id: 3, stage: `resolved` })
+    await release(sql, { id: 4, version: `9.9.9` })
+    await release(sql, { id: 5, recipe: { jsr: [`@spy4x/other`] } })
+    const { rows } = await wakeTick(sql, waitingOnJsr, published)
+    expect(rows[0]).toEqual([DecisionKind.WouldStart, `${FINANCY}#1`, `woken: ${JSR} is published`])
+  })
+})
+
+Deno.test(`a JSR wake missing from the shadow queue is made with the old row's rank`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 1)
+    await planned(sql)
+    await oldItem(sql, `${FINANCY}#1`, { ...waitingOnJsr, rank: 7 })
+    const fake = github()
+    fake.views.set(`${FINANCY}#1`, fake.view(P1(1), FINANCY))
+    const result = await tick(deps(sql, fake, signals(), published))
+    expect(await items(sql)).toMatchObject([{ issue: `${FINANCY}#1`, rank: 7, source: `p1` }])
+    expect(result?.lines).toContain(`queued ${FINANCY}#1 again: ${JSR} is published`)
+  })
+})
+
+Deno.test(`a watch that passed goes first and outside its project's limit`, async () => {
+  await withSchema(async (sql) => {
+    await run(sql)
+    const { rows } = await wakeTick(sql, { watches: watch(), rank: 5 }, pipeline(`success`))
+    expect(rows).toEqual([
+      [DecisionKind.WouldStart, `${FINANCY}#1`, `woken: ${WATCHED} passed`],
+      [DecisionKind.Skipped, `${FINANCY}#2`, `financy has 2 of 1 lead runs`],
+    ])
+    expect((await decisions(sql))[0].rank).toBe(0)
+  })
+})
+
+Deno.test(`a watch that passed still waits under a full ceiling`, async () => {
+  await withSchema(async (sql) => {
+    await run(sql)
+    await meta(sql, `max_leads`, `2`)
+    await oldItem(sql, `${FINANCY}#2`, { watches: watch() })
+    const { rows } = await wakeTick(sql, { watches: watch() }, pipeline(`success`))
+    expect(rows).toEqual([
+      [DecisionKind.WouldStart, `${FINANCY}#1`, `woken: ${WATCHED} passed`],
+      [DecisionKind.Stopped, null, `2 of 2 lead runs are active overall`],
+    ])
+  })
+})
+
+Deno.test(`a watch that failed would start, under its project's limit`, async () => {
+  await withSchema(async (sql) => {
+    const { rows } = await wakeTick(sql, { watches: watch() }, pipeline(`failure`))
+    expect(rows[0]).toEqual([
+      DecisionKind.WouldStart,
+      `${FINANCY}#1`,
+      `woken: ${WATCHED} ended failure`,
+    ])
+  })
+})
+
+Deno.test(`a watch that failed takes no slot past its project's limit`, async () => {
+  await withSchema(async (sql) => {
+    await run(sql)
+    const { rows } = await wakeTick(sql, { watches: watch() }, pipeline(`failure`))
+    expect(rows[0]).toEqual([
+      DecisionKind.Skipped,
+      `${FINANCY}#1`,
+      `financy has 1 of 1 lead runs`,
+    ])
+  })
+})
+
+Deno.test(`a blocked pipeline wakes the item for the owner's action`, async () => {
+  await withSchema(async (sql) => {
+    const { rows } = await wakeTick(sql, { watches: watch() }, pipeline(`blocked`))
+    expect(rows[0]).toEqual([
+      DecisionKind.WouldStart,
+      `${FINANCY}#1`,
+      `woken: ${WATCHED} ${OWNER_STOP}`,
+    ])
+  })
+})
+
+Deno.test(`a watch still running is skipped before the lead slot is asked for`, async () => {
+  await withSchema(async (sql) => {
+    await run(sql)
+    const { rows } = await wakeTick(sql, { watches: watch() }, pipeline(`running`))
+    expect(rows).toEqual([
+      [DecisionKind.Skipped, `${FINANCY}#1`, WATCHING],
+      [DecisionKind.Skipped, `${FINANCY}#2`, `financy has 1 of 1 lead runs`],
+      [DecisionKind.Stopped, null, `2 queued item(s) skipped, none started`],
+    ])
+  })
+})
+
+Deno.test(`a watch running past 3 hours stops and wakes the item`, async () => {
+  await withSchema(async (sql) => {
+    const pendingSince = new Date(NOW.getTime() - MAX_WATCH_MS - 1).toISOString()
+    const { rows } = await wakeTick(sql, { watches: watch({ pendingSince }) }, pipeline(`running`))
+    expect(rows[0]).toEqual([
+      DecisionKind.WouldStart,
+      `${FINANCY}#1`,
+      `woken: ${WATCHED} is still running or unreadable after 3 hours`,
+    ])
+  })
+})
+
+Deno.test(`a watch running for exactly 3 hours is still watched`, async () => {
+  await withSchema(async (sql) => {
+    const pendingSince = new Date(NOW.getTime() - MAX_WATCH_MS).toISOString()
+    const { rows } = await wakeTick(sql, { watches: watch({ pendingSince }) }, pipeline(`running`))
+    expect(rows[0]).toEqual([DecisionKind.Skipped, `${FINANCY}#1`, WATCHING])
+  })
+})
+
+Deno.test(`a done row with watches left is read by nobody and stays held`, async () => {
+  await withSchema(async (sql) => {
+    const { calls, counted } = counting(pipeline(`success`))
+    const { rows } = await wakeTick(sql, { status: `done`, watches: watch() }, counted)
+    expect(rows[0]).toEqual([DecisionKind.Skipped, `${FINANCY}#1`, oldQueueHolds(`done`)])
+    expect(calls).toEqual([])
+  })
+})
+
+Deno.test(`a stopped pass makes no condition read`, async () => {
+  await withSchema(async (sql) => {
+    await meta(sql, `paused`, `owner away`)
+    const { calls, counted } = counting(published)
+    await oldItem(sql, `${FINANCY}#3`, waitingOnJsr)
+    const { rows } = await wakeTick(sql, { watches: watch() }, counted)
+    expect(rows.map((row) => row[0])).toEqual([DecisionKind.Stopped])
+    expect(calls).toEqual([])
+  })
+})
+
+Deno.test(`each distinct version and pipeline is read once`, async () => {
+  await withSchema(async (sql) => {
+    const { calls, counted } = counting()
+    await oldItem(sql, `${FINANCY}#3`, waitingOnJsr)
+    await oldItem(sql, `${FINANCY}#4`, { watches: watch() })
+    await oldItem(sql, `${FINANCY}#5`, { ...waitingOnJsr, watches: watch() })
+    await wakeTick(sql, waitingOnJsr, counted)
+    expect(calls.sort()).toEqual([WATCHED, JSR].sort())
+  })
+})
+
+Deno.test(`a condition read that throws counts as not met and fails nothing`, async () => {
+  await withSchema(async (sql) => {
+    const { rows } = await wakeTick(sql, { ...waitingOnJsr, watches: watch() }, {
+      jsrPublished: () => Promise.reject(new Error(`down`)),
+      pipelineStatus: () => Promise.reject(new Error(`down`)),
+    })
+    expect(rows[0]).toEqual([DecisionKind.Skipped, `${FINANCY}#1`, WATCHING])
+  })
+})
+
+Deno.test(`a watch value that is no list wakes nothing and adds a line`, async () => {
+  await withSchema(async (sql) => {
+    const { result, rows } = await wakeTick(sql, { watches: { pipeline: WATCHED } }, published)
+    expect(rows[0]).toEqual([DecisionKind.Skipped, `${FINANCY}#1`, WATCHING])
+    expect(result?.lines.some((line) => line.startsWith(`pipeline watch of ${FINANCY}#1 failed: `)))
+      .toBe(true)
+  })
+})
+
+Deno.test(`an empty watch list counts as passed`, async () => {
+  await withSchema(async (sql) => {
+    const { rows } = await wakeTick(sql, { watches: [] }, conditions())
+    expect(rows[0]).toEqual([
+      DecisionKind.WouldStart,
+      `${FINANCY}#1`,
+      `woken: it watches no pipeline any more`,
+    ])
+  })
+})
+
+Deno.test(`an item the old tick merges in code stays skipped when its watch settled`, async () => {
+  await withSchema(async (sql) => {
+    const over = { merges: { pr: 12 }, watches: watch() }
+    const { rows } = await wakeTick(sql, over, pipeline(`success`))
+    expect(rows[0]).toEqual([DecisionKind.Skipped, `${FINANCY}#1`, MERGING])
+  })
+})
+
+Deno.test(`a waiting item with an unsettled watch stays skipped when its blocker closed`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 1)
+    await planned(sql)
+    await oldItem(sql, `${FINANCY}#1`, {
+      status: `waiting`,
+      waitsOn: [`spy4x/seed#4`],
+      watches: watch(),
+    })
+    const fake = github(P1(1))
+    fake.views.set(`spy4x/seed#4`, { ...fake.view(issue(4), `spy4x/seed`), state: `CLOSED` })
+    await tick(deps(sql, fake, signals(), pipeline(`running`)))
+    expect((await held(sql))[0]).toEqual([DecisionKind.Skipped, `${FINANCY}#1`, WATCHING])
+  })
+})
+
+Deno.test(`a waiting item whose watch settled would start while its blocker is open`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 1)
+    await planned(sql)
+    await oldItem(sql, `${FINANCY}#1`, {
+      status: `waiting`,
+      waitsOn: [`spy4x/seed#4`],
+      watches: watch(),
+    })
+    const fake = github(P1(1))
+    fake.views.set(`spy4x/seed#4`, fake.view(issue(4), `spy4x/seed`))
+    await tick(deps(sql, fake, signals(), pipeline(`success`)))
+    expect((await held(sql))[0]).toEqual([
+      DecisionKind.WouldStart,
+      `${FINANCY}#1`,
+      `woken: ${WATCHED} passed`,
+    ])
+  })
+})
+
+/**
+ * The fake `gh` with issue 1 blocked through a blocked-by link by the open spy4x/seed#4, which
+ * someone else wrote, so the tick does not queue it first.
+ */
+function blockedByLink(...others: ReturnType<typeof issue>[]): FakeGh {
+  const fake = github(P1(1), ...others)
+  fake.blockedBy.set(`${FINANCY}#1`, [
+    { number: 4, state: `open`, repository_url: `https://api.github.com/repos/spy4x/seed` },
+  ])
+  const outside = { ...issue(4), author: { login: `someone-else` } }
+  fake.views.set(`spy4x/seed#4`, fake.view(outside, `spy4x/seed`))
+  return fake
+}
+
+Deno.test(`a pass writes one row for each item already waiting, and none for one it parks itself`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 2)
+    await planned(sql)
+    const fake = blockedByLink(P1(2), P1(3))
+    fake.blockedBy.set(`${FINANCY}#2`, [
+      { number: 4, state: `open`, repository_url: `https://api.github.com/repos/spy4x/seed` },
+    ])
+    // 3 is parked by the walk itself: its "Needs first" is not a blocked-by link the plan reads.
+    fake.views.set(`${FINANCY}#3`, { ...fake.view(P1(3), FINANCY), body: `Needs first: #11` })
+    fake.views.set(`${FINANCY}#11`, fake.view(issue(11), FINANCY))
+    await tick(deps(sql, fake))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.Skipped, `${FINANCY}#1`, WAITS_IN_QUEUE],
+      [DecisionKind.Skipped, `${FINANCY}#2`, WAITS_IN_QUEUE],
+      [DecisionKind.Waiting, `${FINANCY}#3`, `blocked by ${FINANCY}#11`],
+      [DecisionKind.Stopped, null, `no queued item`],
+    ])
+  })
+})
+
+Deno.test(`a pass with only waiting items still ends as a pass with no queued item`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 1)
+    await planned(sql)
+    await tick(deps(sql, blockedByLink()))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.Skipped, `${FINANCY}#1`, WAITS_IN_QUEUE],
+      [DecisionKind.Stopped, null, `no queued item`],
+    ])
+  })
+})
+
+Deno.test(`a merge run reads no blockers and no "Needs first"`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 1)
+    await planned(sql)
+    await oldItem(sql, `${FINANCY}#1`, { watches: watch() })
+    const fake = github(P1(1))
+    fake.views.set(`${FINANCY}#1`, { ...fake.view(P1(1), FINANCY), body: `Needs first: #9` })
+    fake.views.set(`${FINANCY}#9`, fake.view(issue(9), FINANCY))
+    await tick(deps(sql, fake, signals(), pipeline(`success`)))
+    expect((await held(sql))[0]).toEqual([
+      DecisionKind.WouldStart,
+      `${FINANCY}#1`,
+      `woken: ${WATCHED} passed`,
+    ])
+  })
+})
+
+Deno.test(`a merge run on a closed issue is dropped`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 1)
+    await planned(sql)
+    await oldItem(sql, `${FINANCY}#1`, { watches: watch() })
+    const fake = github(P1(1))
+    fake.views.set(`${FINANCY}#1`, { ...fake.view(P1(1), FINANCY), state: `CLOSED` })
+    await tick(deps(sql, fake, signals(), pipeline(`success`)))
+    expect((await held(sql))[0]).toEqual([DecisionKind.Dropped, `${FINANCY}#1`, `closed`])
+  })
+})
+
+Deno.test(`a merge run on an issue that is no candidate any more is dropped`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 1)
+    await planned(sql)
+    await oldItem(sql, `${FINANCY}#1`, { watches: watch() })
+    const fake = github(P1(1))
+    const taken = issue(1, [`p1-critical`, `in-progress`])
+    fake.views.set(`${FINANCY}#1`, fake.view(taken, FINANCY))
+    await tick(deps(sql, fake, signals(), pipeline(`success`)))
+    expect((await held(sql))[0]).toEqual([
+      DecisionKind.Dropped,
+      `${FINANCY}#1`,
+      `no longer a candidate`,
+    ])
+  })
+})
+
+Deno.test(`a merge run the old engine queued after a pass goes outside its project's limit`, async () => {
+  await withSchema(async (sql) => {
+    await run(sql)
+    const { rows } = await wakeTick(sql, { mergeAfter: true }, conditions())
+    expect(rows[0]).toEqual([DecisionKind.WouldStart, `${FINANCY}#1`, START])
+  })
+})
+
+Deno.test(`a merge run the old engine queued after a stop stays under its project's limit`, async () => {
+  await withSchema(async (sql) => {
+    await run(sql)
+    const { rows } = await wakeTick(sql, { mergeStopped: true }, conditions())
+    expect(rows[0]).toEqual([
+      DecisionKind.Skipped,
+      `${FINANCY}#1`,
+      `financy has 1 of 1 lead runs`,
+    ])
+  })
+})
+
+/** The decision on tooling issue 2 of {@link withMilestone}, with the old queue holding it as `over`. */
+async function toolingMergeRun(
+  sql: postgres.Sql,
+  over: Parameters<typeof oldItem>[2],
+  reads: ConditionReads,
+) {
+  await project(sql, FINANCY, 5)
+  await planned(sql)
+  await oldItem(sql, `${FINANCY}#2`, over)
+  await tick(deps(sql, withMilestone(), signals(), reads))
+  return (await held(sql)).find((row) => row[1] === `${FINANCY}#2`)
+}
+
+Deno.test(`a tooling item whose watch passed is not held behind its milestone`, async () => {
+  await withSchema(async (sql) => {
+    expect(await toolingMergeRun(sql, { watches: watch() }, pipeline(`success`))).toEqual([
+      DecisionKind.WouldStart,
+      `${FINANCY}#2`,
+      `woken: ${WATCHED} passed`,
+    ])
+  })
+})
+
+Deno.test(`a tooling item the old engine queued after a stop is not held behind its milestone`, async () => {
+  await withSchema(async (sql) => {
+    expect(await toolingMergeRun(sql, { mergeStopped: true }, conditions())).toEqual([
+      DecisionKind.WouldStart,
+      `${FINANCY}#2`,
+      `next in the queue: p1-tooling`,
+    ])
+  })
+})
+
+Deno.test(`a held pass lets a settled watch through as finishing and holds new work`, async () => {
+  await withSchema(async (sql) => {
+    const { rows } = await wakeTick(sql, { watches: watch() }, pipeline(`success`), BUSY)
+    expect(rows).toEqual([
+      [DecisionKind.WouldStart, `${FINANCY}#1`, `woken: ${WATCHED} passed`],
+      [DecisionKind.Skipped, `${FINANCY}#2`, `held: ${WHY}`],
+      [DecisionKind.Stopped, null, `${WHY}; new work held, 1 finishing run(s) let through`],
+    ])
+  })
+})
+
+Deno.test(`a held pass at its finishing cap skips a settled watch`, async () => {
+  await withSchema(async (sql) => {
+    await meta(sql, `load_finish_cap`, `0`)
+    const { rows } = await wakeTick(sql, { watches: watch() }, pipeline(`success`), BUSY)
+    expect(rows[0]).toEqual([DecisionKind.Skipped, `${FINANCY}#1`, capped(0, 0)])
+  })
+})
+
+Deno.test(`a held pass holds an item woken by a JSR version, which finishes nothing`, async () => {
+  await withSchema(async (sql) => {
+    const { rows } = await wakeTick(sql, waitingOnJsr, published, BUSY)
+    expect(rows[0]).toEqual([DecisionKind.Skipped, `${FINANCY}#1`, `held: ${WHY}`])
+  })
+})
+
+Deno.test(`the inputs name queued watches without merges`, async () => {
+  await withSchema(async (sql) => {
+    await oldItem(sql, `${FINANCY}#1`, { watches: watch() })
+    await oldItem(sql, `${FINANCY}#2`, { watches: watch(), merges: { pr: 1 } })
+    await oldItem(sql, `${FINANCY}#3`, { status: `done`, watches: watch() })
+    const inputs = await sql.begin((tx) => readInputs(tx, NOW))
+    expect(inputs.watching).toEqual([`${FINANCY}#1`])
+  })
+})
+
 const SEED = `spy4x/seed`
 const OKO = `spy4x/oko`
 /** CPU pressure between the default lower limit of 20 and the upper limit of 40. */
@@ -1682,6 +2240,8 @@ Deno.test(`between the limits a blocker the focus reaches through a chain starts
     fake.blockedBy.set(`${SEED}#5`, [blocker(SEED, 6)])
     await tick(deps(sql, fake, BETWEEN))
     expect(await held(sql)).toEqual([
+      [DecisionKind.Skipped, `${FINANCY}#1`, WAITS_IN_QUEUE],
+      [DecisionKind.Skipped, `${SEED}#5`, WAITS_IN_QUEUE],
       [DecisionKind.WouldStart, `${SEED}#6`, START],
       [DecisionKind.Skipped, `${SEED}#7`, FOR_FOCUS],
     ])
@@ -1695,6 +2255,7 @@ Deno.test(`between the limits an unblock item whose root is in the focus starts`
     fake.blockedBy.set(`${FINANCY}#1`, [blocker(OKO, 3)])
     await tick(deps(sql, fake, BETWEEN))
     expect(await held(sql)).toEqual([
+      [DecisionKind.Skipped, `${FINANCY}#1`, WAITS_IN_QUEUE],
       [
         DecisionKind.WouldStart,
         `${OKO}#3`,
@@ -2244,5 +2805,48 @@ Deno.test(`an item without a handoff never asks about checks`, async () => {
     const fake = github(P1(1))
     await tick(deps(sql, fake))
     expect(prChecks(fake)).toEqual([])
+  })
+})
+
+Deno.test(`between the limits a watch that passed outside the focus is not held for the focus`, async () => {
+  await withSchema(async (sql) => {
+    await focusAndSeed(sql)
+    await oldItem(sql, `${SEED}#2`, { watches: watch() })
+    await tick(deps(sql, open(github(), SEED, P1(2), P1(3)), BETWEEN, pipeline(`success`)))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.WouldStart, `${SEED}#2`, `woken: ${WATCHED} passed`],
+      [DecisionKind.Skipped, `${SEED}#3`, FOR_FOCUS],
+    ])
+  })
+})
+
+Deno.test(`under the load hold watches that passed count as finishing, up to the cap`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await meta(sql, `load_finish_cap`, `1`)
+    await oldItem(sql, `${FINANCY}#1`, { watches: watch() })
+    await oldItem(sql, `${FINANCY}#2`, { watches: watch() })
+    await tick(deps(sql, github(P1(1), P1(2)), BUSY, pipeline(`success`)))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.WouldStart, `${FINANCY}#1`, `woken: ${WATCHED} passed`],
+      [DecisionKind.Skipped, `${FINANCY}#2`, capped(1, 1)],
+      [DecisionKind.Stopped, null, through(1)],
+    ])
+  })
+})
+
+Deno.test(`a waiting merge_after row whose watch has not settled is skipped as watching`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await oldItem(sql, `${FINANCY}#1`, {
+      status: `waiting`,
+      waitsOn: [`spy4x/seed#4`],
+      watches: watch(),
+      mergeAfter: true,
+    })
+    const fake = github(P1(1))
+    fake.views.set(`spy4x/seed#4`, { ...fake.view(issue(4), `spy4x/seed`), state: `CLOSED` })
+    await tick(deps(sql, fake, signals(), pipeline(`running`)))
+    expect((await held(sql))[0]).toEqual([DecisionKind.Skipped, `${FINANCY}#1`, WATCHING])
   })
 })

@@ -110,11 +110,13 @@ export interface Inputs {
    */
   taken: string[]
   /**
-   * The queued issues whose PR the old tick merges in code (`engine_queue.merges` set): the old
-   * `merging`. The shadow tick does not read `engine_queue.watches` yet (spy4x/ringmaster#449), so
-   * a queued item that only watches a pipeline is not here.
+   * The queued issues whose PR the old tick merges in code (`engine_queue.merges` set). With
+   * {@link Inputs.watching} they are the old `merging`, except for its issues with an unfinished
+   * release, which arrive with spy4x/ringmaster#451.
    */
   merging: string[]
+  /** The queued issues that only watch a pipeline (`engine_queue.watches` set, no `merges`). */
+  watching: string[]
   /**
    * The waiting issues with `engine_queue.merges` set. The old tick reads `merging` after its
    * `requeueWaiting`, so one it queues again in the same pass counts as merging.
@@ -287,6 +289,9 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     SELECT issue FROM engine_queue WHERE status = 'claimed' ORDER BY issue`
   const merging = await tx<{ issue: string }[]>`
     SELECT issue FROM engine_queue WHERE status = 'queued' AND merges IS NOT NULL ORDER BY issue`
+  const watching = await tx<{ issue: string }[]>`
+    SELECT issue FROM engine_queue
+     WHERE status = 'queued' AND watches IS NOT NULL AND merges IS NULL ORDER BY issue`
   const held = await tx<{ issue: string; status: string; updatedAt: Date; waitsOn: unknown }[]>`
     SELECT issue, status, updated_at AS "updatedAt", waits_on AS "waitsOn" FROM engine_queue
      WHERE status IN ('blocked', 'done', 'waiting') ORDER BY issue`
@@ -346,6 +351,7 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     claimed: claimed.map((row) => row.issue),
     taken: taken.map((row) => row.issue),
     merging: merging.map((row) => row.issue),
+    watching: watching.map((row) => row.issue),
     waitingMerges: waitingMerges.map((row) => row.issue),
     blockedOrDone: held.filter((row) => row.status !== `waiting`).map((row) => row.issue),
     held: new Map(held.map((row) => [row.issue, { ...row, waitsOn: stringList(row.waitsOn) }])),

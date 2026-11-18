@@ -13,6 +13,35 @@
 /** An issue reference, `owner/repo#n`: group 1 the repository, group 2 the number. */
 export const ISSUE_REF = /^([\w.-]+\/[\w.-]+)#(\d+)$/
 
+/** One part of a version: no leading zero, at most nine digits. */
+const VERSION_PART = String.raw`(?:0|[1-9]\d{0,8})`
+
+/**
+ * A JSR version a run may wait for, `jsr:@scope/name@1.2.3`: groups 1 to 3 are the scope, the
+ * name and the exact semver version (a pre-release allowed, no range, no build metadata).
+ */
+export const JSR_REF = new RegExp(
+  String.raw`^jsr:@([a-z0-9][a-z0-9-]{0,39})/([a-z0-9][a-z0-9-]{0,63})@` +
+    String.raw`(${VERSION_PART}\.${VERSION_PART}\.${VERSION_PART}` +
+    String.raw`(?:-[0-9A-Za-z-]{1,32}(?:\.[0-9A-Za-z-]{1,32}){0,4})?)$`,
+)
+
+/** A start date a waiting item is held until, `not before 2026-11-23`: group 1 is the date. */
+export const NOT_BEFORE_REF = /^not before (\d{4}-\d{2}-\d{2})$/
+
+/**
+ * Whether `ref` is a {@link NOT_BEFORE_REF} entry whose date is today or earlier in UTC at `now`:
+ * a start date arrives at 00:00 UTC.
+ */
+export function startDateArrived(ref: string, now: Date): boolean {
+  const date = NOT_BEFORE_REF.exec(ref)?.[1]
+  return date !== undefined && date <= now.toISOString().slice(0, 10)
+}
+
+/** Why an item wakes on the {@link NOT_BEFORE_REF} entry `ref`, in the old engine's words. */
+export const startDateReason = (ref: string): string =>
+  `its start date ${NOT_BEFORE_REF.exec(ref)?.[1]} arrived`
+
 /** The longest text read, in characters: GitHub's own limit on a body or a comment. */
 export const TEXT_MAX = 65_536
 

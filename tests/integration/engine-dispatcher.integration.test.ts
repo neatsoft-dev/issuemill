@@ -8,7 +8,7 @@ import { readSignals, shadowPass } from "@server/engine-queue/dispatcher.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
 import { DecisionKind } from "@server/engine-queue/queue.ts"
 import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
-import { signals } from "@server/engine-queue/testing/inputs.ts"
+import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import { applyMigrations } from "./migrations.ts"
 
@@ -114,6 +114,7 @@ Deno.test(`a pass records the tick's decisions, runs only gh and logs one line`,
       github: ghCli(fake.exec),
       now: () => NOW,
       signals: signals(),
+      conditions: conditions(),
     }, (text) => log.push(text))
     const rows = await sql<{ kind: number }[]>`SELECT kind FROM tick_decisions`
     expect(rows.length).toBeGreaterThan(0)
@@ -134,6 +135,7 @@ Deno.test(`a failed pass logs the tick's error and throws nothing`, async () => 
       github: ghCli(fakeGh().exec),
       now: () => NOW,
       signals: signals(null, null),
+      conditions: conditions(),
     }, (text) => log.push(text))
     expect(log.length).toBe(1)
     expect(log[0]).toMatch(/^dispatcher: \{"success":false,"error":/)

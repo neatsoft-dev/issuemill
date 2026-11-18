@@ -65,8 +65,8 @@ export function ceilingFull(
 /**
  * Why `slot` has no lead slot now, and whether that holds every run (`total`), or `null`. `items`
  * are the queue rows, `started` what this pass would start already. `mergeRun` is a run with
- * `merge_after`, which no project limit holds back (the old `SKIPS_LIMIT`); the ceiling and the
- * exclusive items still do.
+ * `merge_after` or a watch that passed, which no project limit holds back (the old `SKIPS_LIMIT`);
+ * the ceiling and the exclusive items still do.
  */
 export function noLeadRoom(
   slot: Slot,

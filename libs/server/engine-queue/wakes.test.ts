@@ -1,0 +1,367 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import type { Rows } from "./build.ts"
+import { ACCOUNTS_FILE } from "./load-hold.ts"
+import { type QueueItem, QueueStatus } from "./queue.ts"
+import { item } from "./testing/inputs.ts"
+import {
+  ANSWER_MAX_BYTES,
+  applyWakes,
+  type ConditionHost,
+  hostConditions,
+  JSR_TIMEOUT_MS,
+  MAX_WATCH_MS,
+  mergeRunOf,
+  settleWatches,
+  type Wake,
+  WakeKind,
+  type Wakes,
+  wokenReason,
+} from "./wakes.ts"
+
+const REF = `jsr:@spy4x/platform@1.2.3`
+const META = `https://jsr.io/@spy4x/platform/meta.json`
+const PIPELINE = `https://ci.antonshubin.com/repos/7/pipeline/41`
+const API = `https://ci.antonshubin.com/api/repos/7/pipelines/41`
+const TOKEN = `test-token`
+const NOW = new Date(`2026-11-12T05:00:00.000Z`)
+const NO_MERGE_RUNS = { mergeAfter: [], mergeStopped: [] }
+
+interface Call {
+  url: string
+  init?: RequestInit
+}
+
+/** A host whose every fetch answers `answer`, recording the calls. */
+function hostOf(answer: () => Response | Promise<Response>, over: Partial<ConditionHost> = {}) {
+  const calls: Call[] = []
+  const host: ConditionHost = {
+    readText: (path) =>
+      Promise.resolve(
+        path === `/home/me/${ACCOUNTS_FILE}` ? `WOODPECKER_CI_TOKEN=${TOKEN}\n` : null,
+      ),
+    fetch: (input, init) => {
+      calls.push({ url: String(input), init })
+      return Promise.resolve(answer())
+    },
+    home: `/home/me`,
+    ...over,
+  }
+  return { calls, reads: hostConditions(host) }
+}
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+
+/** An answer of `size` bytes of spaces that records whether its reader cancelled it. */
+function oversized(size: number) {
+  const seen = { cancelled: false }
+  let left = size
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (left <= 0) return controller.close()
+      const chunk = new Uint8Array(Math.min(left, 64 * 1024)).fill(32)
+      left -= chunk.length
+      controller.enqueue(chunk)
+    },
+    cancel() {
+      seen.cancelled = true
+    },
+  })
+  return { seen, response: new Response(body) }
+}
+
+Deno.test(`a JSR version in the package's meta is published`, async () => {
+  const { calls, reads } = hostOf(() => json({ versions: { "1.2.3": {} } }))
+  expect(await reads.jsrPublished(REF)).toBe(true)
+  expect(calls.map((call) => call.url)).toEqual([META])
+  expect(calls[0].init?.signal).toBeInstanceOf(AbortSignal)
+  expect(JSR_TIMEOUT_MS).toBe(10_000)
+})
+
+Deno.test(`a yanked JSR version is not published`, async () => {
+  const { reads } = hostOf(() => json({ versions: { "1.2.3": { yanked: true } } }))
+  expect(await reads.jsrPublished(REF)).toBe(false)
+})
+
+Deno.test(`a JSR version the meta does not list is not published`, async () => {
+  const { reads } = hostOf(() => json({ versions: { "1.2.4": {} } }))
+  expect(await reads.jsrPublished(REF)).toBe(false)
+})
+
+Deno.test(`a malformed JSR ref asks nothing and is not published`, async () => {
+  const { calls, reads } = hostOf(() => json({ versions: {} }))
+  expect(await reads.jsrPublished(`jsr:@spy4x/platform@^1.2.3`)).toBe(false)
+  expect(calls).toEqual([])
+})
+
+Deno.test(`a JSR answer other than 200 is not published and its body is released`, async () => {
+  const { seen, response } = oversized(10)
+  const { reads } = hostOf(() => new Response(response.body, { status: 404 }))
+  expect(await reads.jsrPublished(REF)).toBe(false)
+  expect(seen.cancelled).toBe(true)
+})
+
+Deno.test(`a JSR answer of another shape, or no JSON, is not published`, async () => {
+  const answers = [
+    () => json({ versions: [`1.2.3`] }),
+    () => json({ versions: { "1.2.3": { yanked: `no` } } }),
+    () => json(null),
+    () => new Response(`<html>`),
+    () => new Response(null),
+  ]
+  for (const answer of answers) {
+    expect(await hostOf(answer).reads.jsrPublished(REF)).toBe(false)
+  }
+})
+
+Deno.test(`a JSR fetch that fails, or a body that breaks, is not published`, async () => {
+  const refused = hostOf(() => Promise.reject(new TypeError(`refused`)))
+  expect(await refused.reads.jsrPublished(REF)).toBe(false)
+  const broken = new ReadableStream({ pull: (c) => c.error(new Error(`reset`)) })
+  expect(await hostOf(() => new Response(broken)).reads.jsrPublished(REF)).toBe(false)
+})
+
+Deno.test(`a JSR answer past the size limit is cut off and is not published`, async () => {
+  const { seen, response } = oversized(ANSWER_MAX_BYTES * 2)
+  expect(await hostOf(() => response).reads.jsrPublished(REF)).toBe(false)
+  expect(seen.cancelled).toBe(true)
+})
+
+Deno.test(`a JSR answer of exactly the size limit is read`, async () => {
+  const body = JSON.stringify({ versions: { "1.2.3": {} } })
+  const padded = body.padEnd(ANSWER_MAX_BYTES, ` `)
+  expect(await hostOf(() => new Response(padded)).reads.jsrPublished(REF)).toBe(true)
+})
+
+Deno.test(`a pipeline's status is read with the token, from Woodpecker only`, async () => {
+  const { calls, reads } = hostOf(() => json({ status: `success` }))
+  expect(await reads.pipelineStatus(`${PIPELINE}/`)).toBe(`success`)
+  expect(calls.map((call) => call.url)).toEqual([API])
+  expect(calls[0].init?.headers).toEqual({ Authorization: `Bearer ${TOKEN}` })
+  expect(calls[0].init?.redirect).toBe(`error`)
+  expect(calls[0].init?.signal).toBeInstanceOf(AbortSignal)
+})
+
+Deno.test(`a pipeline address on another host is unreadable and gets no token`, async () => {
+  const { calls, reads } = hostOf(() => json({ status: `success` }))
+  for (
+    const url of [
+      `https://ci.example.com/repos/7/pipeline/41`,
+      `http://ci.antonshubin.com/repos/7/pipeline/41`,
+      `https://ci.antonshubin.com.example.com/repos/7/pipeline/41`,
+      `https://ci.antonshubin.com/repos/7/pipeline/41x`,
+    ]
+  ) {
+    expect(await reads.pipelineStatus(url)).toBe(null)
+  }
+  expect(calls).toEqual([])
+})
+
+Deno.test(`without a home folder or a token a pipeline is unreadable and nothing is asked`, async () => {
+  const answer = () => json({ status: `success` })
+  const homeless = hostOf(answer, { home: undefined })
+  expect(await homeless.reads.pipelineStatus(PIPELINE)).toBe(null)
+  const tokenless = hostOf(answer, { readText: () => Promise.resolve(`OTHER=1\n`) })
+  expect(await tokenless.reads.pipelineStatus(PIPELINE)).toBe(null)
+  const unreadable = hostOf(answer, { readText: () => Promise.reject(new Error(`denied`)) })
+  expect(await unreadable.reads.pipelineStatus(PIPELINE)).toBe(null)
+  expect([...homeless.calls, ...tokenless.calls, ...unreadable.calls]).toEqual([])
+})
+
+Deno.test(`a pipeline answer that fails or has another shape is unreadable`, async () => {
+  const answers = [
+    () => json({ status: `success` }, 500),
+    () => json({ status: 7 }),
+    () => json({ state: `success` }),
+    () => json({ status: `SUCCESS` }),
+    () => json({ status: `s`.repeat(33) }),
+    () => new Response(`<html>`),
+    () => Promise.reject(new TypeError(`refused`)),
+  ]
+  for (const answer of answers) {
+    expect(await hostOf(answer).reads.pipelineStatus(PIPELINE)).toBe(null)
+  }
+})
+
+Deno.test(`a pipeline answer past the size limit is cut off and is unreadable`, async () => {
+  const { seen, response } = oversized(ANSWER_MAX_BYTES * 2)
+  expect(await hostOf(() => response).reads.pipelineStatus(PIPELINE)).toBe(null)
+  expect(seen.cancelled).toBe(true)
+})
+
+const settle = (
+  statuses: (string | null)[],
+  over: { pendingSince?: string | null }[] = [],
+) => {
+  const urls = statuses.map((_, index) => `${PIPELINE}${index}`)
+  return settleWatches(
+    urls.map((pipeline, index) => ({ pipeline, after: `publish`, ...over[index] })),
+    new Map(urls.map((url, index) => [url, statuses[index]])),
+    NOW,
+  )
+}
+const ago = (ms: number) => new Date(NOW.getTime() - ms).toISOString()
+
+Deno.test(`watches that all passed settle as passed`, () => {
+  expect(settle([`success`, `success`])).toEqual({
+    after: true,
+    why: `${PIPELINE}0, ${PIPELINE}1 passed`,
+  })
+})
+
+Deno.test(`an empty watch list counts as passed`, () => {
+  expect(settleWatches([], new Map(), NOW)).toEqual({
+    after: true,
+    why: `it watches no pipeline any more`,
+  })
+})
+
+Deno.test(`a blocked or declined pipeline stops the watch as the owner's action`, () => {
+  for (const status of [`blocked`, `declined`]) {
+    expect(settle([status])).toEqual({
+      after: false,
+      why: `${PIPELINE}0 is ${status} in Woodpecker, which only the owner can move on`,
+    })
+  }
+})
+
+Deno.test(`any other final status stops the watch`, () => {
+  for (const status of [`failure`, `error`, `killed`, `skipped`]) {
+    expect(settle([status])).toEqual({ after: false, why: `${PIPELINE}0 ended ${status}` })
+  }
+})
+
+Deno.test(`a pending, running or unreadable pipeline keeps the watch open`, () => {
+  for (const status of [`pending`, `running`, null]) expect(settle([status])).toBe(null)
+  expect(settle([`success`, `running`])).toBe(null)
+})
+
+Deno.test(`a failed pipeline stops the watch while another still runs`, () => {
+  expect(settle([`running`, `failure`])).toEqual({
+    after: false,
+    why: `${PIPELINE}1 ended failure`,
+  })
+})
+
+Deno.test(`a pipeline with no answer at all counts as unreadable`, () => {
+  const watches = [{ pipeline: PIPELINE }]
+  expect(settleWatches(watches, new Map(), NOW)).toBe(null)
+})
+
+Deno.test(`a watch pending just over 3 hours stops; one at exactly 3 hours does not`, () => {
+  for (const status of [`pending`, `running`, null]) {
+    expect(settle([status], [{ pendingSince: ago(MAX_WATCH_MS + 1) }])).toEqual({
+      after: false,
+      why: `${PIPELINE}0 is still running or unreadable after 3 hours`,
+    })
+    expect(settle([status], [{ pendingSince: ago(MAX_WATCH_MS) }])).toBe(null)
+  }
+})
+
+Deno.test(`a watch with a missing or unreadable pendingSince never times out`, () => {
+  for (const pendingSince of [undefined, null, `soon`]) {
+    expect(settle([`running`], [{ pendingSince }])).toBe(null)
+  }
+})
+
+const rowsOf = (...items: QueueItem[]): Rows => ({
+  items: new Map(items.map((each) => [each.issue, each])),
+  changed: new Set(),
+})
+const ISSUE = `spy4x/seed#1`
+const wake = (over: Partial<Wake> = {}): Wake => ({
+  issue: ISSUE,
+  title: `Old title`,
+  source: `p1`,
+  rank: 7,
+  kind: WakeKind.Jsr,
+  after: false,
+  why: `${REF} is published`,
+  ...over,
+})
+const wakesOf = (...woken: Wake[]): Wakes => ({
+  published: new Set(),
+  woken: new Map(woken.map((each) => [each.issue, each])),
+  unsettled: new Set(),
+  lines: [],
+})
+
+Deno.test(`a woken issue missing from the queue is made from the old row`, () => {
+  const rows = rowsOf()
+  expect(applyWakes(rows, wakesOf(wake()))).toEqual([`queued ${ISSUE} again: ${REF} is published`])
+  expect(rows.items.get(ISSUE)).toMatchObject({
+    title: `Old title`,
+    source: `p1`,
+    rank: 7,
+    status: QueueStatus.Queued,
+  })
+  expect([...rows.changed]).toEqual([ISSUE])
+})
+
+Deno.test(`a woken issue dropped or waiting is queued, its reason and blockers cleared`, () => {
+  for (const status of [QueueStatus.Dropped, QueueStatus.Waiting]) {
+    const rows = rowsOf(item(ISSUE, { status, reason: `why`, waitsOn: [`a/b#1`], rank: 3 }))
+    applyWakes(rows, wakesOf(wake()))
+    expect(rows.items.get(ISSUE)).toMatchObject({
+      status: QueueStatus.Queued,
+      reason: null,
+      waitsOn: [],
+      rank: 7,
+    })
+    expect([...rows.changed]).toEqual([ISSUE])
+  }
+})
+
+Deno.test(`a watch wake takes rank 0, also on an item already queued`, () => {
+  const watch = wake({ kind: WakeKind.Watch, after: true })
+  const missing = rowsOf()
+  applyWakes(missing, wakesOf(watch))
+  expect(missing.items.get(ISSUE)?.rank).toBe(0)
+  const queued = rowsOf(item(ISSUE, { rank: 4 }))
+  expect(applyWakes(queued, wakesOf(watch))).toEqual([])
+  expect(queued.items.get(ISSUE)?.rank).toBe(0)
+  expect([...queued.changed]).toEqual([ISSUE])
+})
+
+Deno.test(`a watch wake on an item already first changes nothing`, () => {
+  const rows = rowsOf(item(ISSUE, { rank: 0 }))
+  applyWakes(rows, wakesOf(wake({ kind: WakeKind.Watch })))
+  expect([...rows.changed]).toEqual([])
+})
+
+Deno.test(`a JSR wake leaves an item already queued where it is`, () => {
+  const rows = rowsOf(item(ISSUE, { rank: 4 }))
+  expect(applyWakes(rows, wakesOf(wake()))).toEqual([])
+  expect(rows.items.get(ISSUE)?.rank).toBe(4)
+  expect([...rows.changed]).toEqual([])
+})
+
+Deno.test(`a start-date wake keeps the old row's rank and is no merge run`, () => {
+  const dated = wake({ kind: WakeKind.StartDate, why: `its start date 2026-11-12 arrived` })
+  const rows = rowsOf()
+  applyWakes(rows, wakesOf(dated))
+  expect(rows.items.get(ISSUE)?.rank).toBe(7)
+  expect(mergeRunOf(ISSUE, wakesOf(dated), NO_MERGE_RUNS)).toBe(undefined)
+})
+
+Deno.test(`a merge run is a watch that settled now, else one the old engine queued`, () => {
+  const stopped = { mergeAfter: [], mergeStopped: [ISSUE] }
+  const watch = wakesOf(wake({ kind: WakeKind.Watch, after: true }))
+  expect(mergeRunOf(ISSUE, watch, stopped)).toEqual({ after: true })
+  expect(mergeRunOf(ISSUE, wakesOf(), stopped)).toEqual({ after: false })
+  expect(mergeRunOf(ISSUE, wakesOf(), { mergeAfter: [ISSUE], mergeStopped: [] }))
+    .toEqual({ after: true })
+  // A JSR wake is no merge run.
+  expect(mergeRunOf(ISSUE, wakesOf(wake()), NO_MERGE_RUNS)).toBe(undefined)
+})
+
+Deno.test(`a failed watch answers not after, whatever the mirrored merge_after says`, () => {
+  const failed = wakesOf(wake({ kind: WakeKind.Watch, after: false }))
+  expect(mergeRunOf(ISSUE, failed, { mergeAfter: [ISSUE], mergeStopped: [] }))
+    .toEqual({ after: false })
+})
+
+Deno.test(`a woken item's reason starts with woken and names why`, () => {
+  expect(wokenReason(wake())).toBe(`woken: ${REF} is published`)
+  expect(wokenReason(undefined)).toBe(null)
+})
