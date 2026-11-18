@@ -21,6 +21,11 @@ const FIRST = [`p1`, `p1-tooling`]
 export const OWNER = `spy4x`
 /** A plan this old is made again, whatever changed. */
 export const PLAN_MAX_AGE_MS = 7 * 86_400_000
+/**
+ * A new candidate starts a planning run only once the last input is this old: code ranks it till
+ * then.
+ */
+export const PLAN_MIN_GAP_MS = 12 * 3_600_000
 
 /** One planned item: `owner/repo#n`, its title and the group that picked it. */
 export interface Candidate {

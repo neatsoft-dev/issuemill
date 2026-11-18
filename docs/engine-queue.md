@@ -107,7 +107,9 @@ The rest runs in one transaction; another tick running at the same time makes th
    `unblock:<item>`, rank 0), outside its project's lead limit, and the `exclusive` label is
    copied onto the items.
 6. **Planning runs**: each focus repository with two candidates or more, whose last planning input
-   is missing, 7 days old, or lacks one of them, and with no planning run of its project running.
+   is missing, 7 days old, or at least 12 hours old and lacking one of them, and with no planning
+   run of its project running. Till then code ranks a new candidate, as the old tick does
+   ([spy4x/ringmaster#414](https://github.com/spy4x/ringmaster/issues/414)).
    No lead slot is `skipped`; else `would_plan`, which takes a slot.
 7. **Each queued item by rank** gets one row:
    - `skipped`, checked first, before any slot or the ceiling: the old tick merges its PR in code

@@ -1,7 +1,7 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { RunMode } from "@domain/engine"
-import { PLAN_MAX_AGE_MS } from "./plan.ts"
+import { PLAN_MAX_AGE_MS, PLAN_MIN_GAP_MS } from "./plan.ts"
 import { planners } from "./planners.ts"
 import { DecisionKind, LIVE_LATER } from "./queue.ts"
 import type { Slot } from "./room.ts"
@@ -42,7 +42,8 @@ Deno.test(`a plan of two candidates or more with no last input would plan and ta
 Deno.test(`a fresh input that holds every candidate plans nothing; a new candidate or a 7-day-old input does`, () => {
   const planInputs = (value: ReturnType<typeof input>) => new Map([[REPO, value]])
   expect(decide(plan(1, 2), { planInputs: planInputs(input([1, 2, 3])) }).rows).toEqual([])
-  const added = decide(plan(1, 4), { planInputs: planInputs(input([1, 2, 3])) })
+  const gap = new Date(NOW.getTime() - PLAN_MIN_GAP_MS)
+  const added = decide(plan(1, 4), { planInputs: planInputs(input([1, 2, 3], gap)) })
   expect(added.rows.map((row) => row.kind)).toEqual([DecisionKind.WouldPlan])
   const week = new Date(NOW.getTime() - PLAN_MAX_AGE_MS)
   const old = decide(plan(1, 2), { planInputs: planInputs(input([1, 2], week)) })
@@ -79,4 +80,12 @@ Deno.test(`no slot under the ceiling is a skipped row too, and a live project st
     issue: null,
   }])
   expect(live.started).toEqual([])
+})
+
+Deno.test(`a new candidate plans nothing while the last input is younger than 12 hours`, () => {
+  const at = (ms: number) => new Map([[REPO, input([1, 2], new Date(NOW.getTime() - ms))]])
+  expect(decide(plan(1, 2, 3), { planInputs: at(11 * 3_600_000) }).rows).toEqual([])
+  expect(decide(plan(1, 2, 3), { planInputs: at(PLAN_MIN_GAP_MS - 1) }).rows).toEqual([])
+  const due = decide(plan(1, 2, 3), { planInputs: at(PLAN_MIN_GAP_MS) })
+  expect(due.rows.map((row) => row.kind)).toEqual([DecisionKind.WouldPlan])
 })
