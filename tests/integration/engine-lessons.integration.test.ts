@@ -35,6 +35,7 @@ const MIGRATIONS = [
   `2026_12_16_0006_engine_runs.sql`,
   `2026_12_16_0009_engine_pushes.sql`,
   `2026_12_16_0013_engine_lessons.sql`,
+  `2026_12_16_0024_engine_wakes_red_mains_releases.sql`,
 ]
 const T0 = new Date(`2026-11-13T03:00:00.000Z`)
 const DAY = 86_400_000

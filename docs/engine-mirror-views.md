@@ -24,8 +24,9 @@ Every mirrored row is checked against these rules; one bad row fails the pass.
 | `REAL`                              | `FLOAT8`                  | Finite                                           |
 | `TEXT`                              | `TEXT`                    | No NUL character                                 |
 
-The JSON columns are `runs.allow`, `runs.result`, `queue.waits_on`, `queue.merges` and
-`asks.options`. `budget_changes.old` and `new` are whole dollars, integers in SQLite too.
+The JSON columns are `runs.allow`, `runs.result`, `queue.waits_on`, `queue.merges`,
+`queue.watches`, `load_holds.let_through`, `asks.options`, `releases.recipe` and `releases.bump`.
+`budget_changes.old` and `new` are whole dollars, integers in SQLite too.
 
 `tool_calls.input` stays text so the views count repeated calls on the exact text, as SQLite does.
 Postgres's JSON parser refuses an escaped NUL (`\u0000`) and half a surrogate pair anywhere in a

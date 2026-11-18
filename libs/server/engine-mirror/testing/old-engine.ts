@@ -23,6 +23,9 @@ export const PR_URL = `https://github.com/spy4x/ringmaster-next/pull/23`
 const CI_WAIT_INPUT = `{"command":"gh pr checks 23 --watch","description":"Wait for CI"}`
 /** An escaped backslash before `u0000`: not a NUL, so Postgres can read it. */
 const ESCAPED_INPUT = `{"command":"printf '\\\\u0000' | od -c"}`
+/** A release recipe as the old engine stores it at the merge. */
+const RELEASE_RECIPE =
+  `{"bump":["deno","task","bump","{version}"],"checks":[["deno","task","check"]],"tag":"v{version}","jsr":["@spy4x/platform"]}`
 
 function session(id: string, values: Partial<SqliteRow>): SqliteRow {
   return {
@@ -133,6 +136,10 @@ export const SAMPLE_ROWS: Record<string, SqliteRow[]> = {
     waits_on: `["spy4x/ringmaster#61"]`,
     exclusive: 1,
     merges: null,
+    watches:
+      `[{"pipeline":"https://ci.example.com/repos/7/pipeline/901","after":"Check the deploy."}]`,
+    merge_after: 0,
+    merge_stopped: 1,
   }],
   projects: [{
     name: `seed`,
@@ -223,6 +230,53 @@ export const SAMPLE_ROWS: Record<string, SqliteRow[]> = {
     title: `Background lead paused`,
     run_id: null,
   }],
+  red_mains: [{ repo: `spy4x/seed`, pipeline: 412, issue: `spy4x/seed#880`, alerted: 1 }],
+  releases: [
+    {
+      id: 1,
+      source: `spy4x/ts-libs#310`,
+      repo: `spy4x/ts-libs`,
+      issue: `spy4x/ts-libs#305`,
+      level: `minor`,
+      recipe: RELEASE_RECIPE,
+      version: `1.4.0`,
+      stage: `tag-build`,
+      pr: `spy4x/ts-libs#311`,
+      head: `4f1c2a9d7e3b6c58a0d1e2f3b4c5d6e7f8a9b0c1`,
+      bump: `{"pr":"spy4x/ts-libs#311","head":"4f1c2a9d7e3b6c58a0d1e2f3b4c5d6e7f8a9b0c1"}`,
+      merge_commit: `9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b`,
+      tag: `v1.4.0`,
+      pipeline: `https://ci.example.com/repos/7/pipeline/902`,
+      since: `2026-11-11T20:40:00.000Z`,
+      after: null,
+      error: null,
+      joined_to: null,
+      created_at: `2026-11-11T20:10:00.000Z`,
+      updated_at: `2026-11-11T20:40:00.000Z`,
+    },
+    {
+      id: 2,
+      source: `spy4x/ts-libs#312`,
+      repo: `spy4x/ts-libs`,
+      issue: `spy4x/ts-libs#306`,
+      level: `patch`,
+      recipe: RELEASE_RECIPE,
+      version: null,
+      stage: `joined`,
+      pr: null,
+      head: null,
+      bump: null,
+      merge_commit: null,
+      tag: null,
+      pipeline: null,
+      since: null,
+      after: `Restart the service.`,
+      error: null,
+      joined_to: 1,
+      created_at: `2026-11-11T20:20:00.000Z`,
+      updated_at: `2026-11-11T20:21:00.000Z`,
+    },
+  ],
   meta: [{ key: `daily_budget_usd`, value: `200` }],
   sessions: [
     session(RUN_ID, { title: `Rebuild 3` }),

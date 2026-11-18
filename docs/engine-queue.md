@@ -130,8 +130,9 @@ The rest runs in one transaction; another tick running at the same time makes th
    `skipped`; else `would_plan`, which takes a slot.
 7. **Each queued item by rank** gets one row:
    - `skipped`, checked first, before any slot or the ceiling: the old tick merges its PR in code
-     when the checks pass (its old queue row is `queued` with `merges` set; `watches` is not
-     mirrored), so it takes no slot;
+     when the checks pass (its old queue row is `queued` with `merges` set; `watches` is mirrored,
+     but the shadow tick does not read it yet:
+     [spy4x/ringmaster#449](https://github.com/spy4x/ringmaster/issues/449)), so it takes no slot;
    - `skipped`, next, before any slot or the ceiling: its old queue row is `done`, `blocked` or
      `waiting`, which the reason names (`the old queue holds it done`), so it takes no slot. The
      old tick starts only `queued` items, but first queues a `waiting` one again when its issue

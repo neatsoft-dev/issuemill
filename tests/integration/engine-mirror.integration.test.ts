@@ -44,6 +44,7 @@ const ENGINE_MIGRATIONS = [
   `2026_12_16_0005_engine_transcripts.sql`,
   `2026_12_16_0019_engine_red_main.sql`,
   `2026_12_16_0022_engine_outcomes_causes.sql`,
+  `2026_12_16_0024_engine_wakes_red_mains_releases.sql`,
 ]
 
 async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
@@ -305,6 +306,211 @@ Deno.test("two asks may trade questions in one pass, as the unique triple is che
     db.close()
   })
 })
+
+Deno.test("watches, merge holds, red mains and releases arrive with their Postgres types", async () => {
+  await withSchema(async (sql) => {
+    const db = createOldEngine()
+    insertSample(db)
+    await pass(db, sql)
+
+    const [queue] = await sql`
+      SELECT watches, merge_after, merge_stopped, pg_typeof(watches)::text AS watches_type,
+        pg_typeof(merge_after)::text AS after_type, pg_typeof(merge_stopped)::text AS stopped_type
+      FROM engine_queue`
+    expect(queue).toEqual({
+      watches: [{
+        pipeline: `https://ci.example.com/repos/7/pipeline/901`,
+        after: `Check the deploy.`,
+      }],
+      merge_after: false,
+      merge_stopped: true,
+      watches_type: `jsonb`,
+      after_type: `boolean`,
+      stopped_type: `boolean`,
+    })
+
+    const [red] = await sql`SELECT * FROM engine_red_mains`
+    expect(red).toEqual({
+      repo: `spy4x/seed`,
+      pipeline: 412,
+      issue: `spy4x/seed#880`,
+      alerted: true,
+    })
+
+    const releases = await sql`
+      SELECT *, pg_typeof(recipe)::text AS recipe_type, pg_typeof(bump)::text AS bump_type,
+        pg_typeof(since)::text AS since_type
+      FROM engine_releases ORDER BY id`
+    expect(releases.length).toBe(2)
+    expect(releases[0]).toMatchObject({
+      id: 1,
+      source: `spy4x/ts-libs#310`,
+      recipe: JSON.parse(String(SAMPLE_ROWS.releases[0].recipe)),
+      bump: JSON.parse(String(SAMPLE_ROWS.releases[0].bump)),
+      pipeline: `https://ci.example.com/repos/7/pipeline/902`,
+      since: new Date(`2026-11-11T20:40:00.000Z`),
+      recipe_type: `jsonb`,
+      bump_type: `jsonb`,
+      since_type: `timestamp with time zone`,
+    })
+    expect(releases[1]).toMatchObject({
+      id: 2,
+      bump: null,
+      since: null,
+      after: `Restart the service.`,
+      joined_to: 1,
+    })
+
+    // Both holds flip, so neither column can pass by holding its default.
+    db.exec(`UPDATE queue SET merge_after = 1, merge_stopped = 0`)
+    expect((await pass(db, sql)).queue.updated).toBe(1)
+    const [flipped] = await sql`SELECT merge_after, merge_stopped FROM engine_queue`
+    expect(flipped).toEqual({ merge_after: true, merge_stopped: false })
+    db.close()
+  })
+})
+
+Deno.test("a red main the old engine deleted leaves engine_red_mains on the next pass", async () => {
+  await withSchema(async (sql) => {
+    const db = createOldEngine()
+    insertSample(db)
+    insertRow(db, `red_mains`, { repo: `spy4x/oko`, pipeline: 9, issue: null, alerted: 0 })
+    await pass(db, sql)
+
+    db.exec(`DELETE FROM red_mains WHERE repo = 'spy4x/seed'`)
+    const report = await pass(db, sql)
+
+    expect(report.red_mains).toMatchObject({ source: 1, target: 1, deleted: 1, inserted: 0 })
+    const rows = await sql`SELECT repo FROM engine_red_mains`
+    expect(rows.map((row) => row.repo)).toEqual([`spy4x/oko`])
+    db.close()
+  })
+})
+
+Deno.test("a second pass rewrites no watch, red main or release, however the JSON is spaced", async () => {
+  await withSchema(async (sql) => {
+    const db = createOldEngine()
+    insertSample(db)
+    // JSONB drops spaces and sorts keys, so comparing the text would rewrite these on every pass.
+    db.exec(`UPDATE queue SET watches = '[ { "pipeline": "p", "after": "a" } ]'`)
+    db.exec(
+      `UPDATE releases SET bump = '{ "pr": "spy4x/ts-libs#311", "head": "abc" }' WHERE id = 1`,
+    )
+    await pass(db, sql)
+    const before = await contents(sql)
+
+    const report = await pass(db, sql)
+
+    for (const table of [`queue`, `red_mains`, `releases`]) {
+      expect(report[table]).toMatchObject({ inserted: 0, updated: 0, deleted: 0 })
+    }
+    expect(await contents(sql)).toEqual(before)
+    db.close()
+  })
+})
+
+Deno.test("two releases may trade sources in one pass, as the unique source is checked at commit", async () => {
+  await withSchema(async (sql) => {
+    const db = createOldEngine()
+    insertSample(db)
+    await pass(db, sql)
+
+    // SQLite checks the source row by row, so the old engine would trade them in three steps.
+    db.exec(`UPDATE releases SET source = 'moving' WHERE id = 1`)
+    db.exec(`UPDATE releases SET source = 'spy4x/ts-libs#310' WHERE id = 2`)
+    db.exec(`UPDATE releases SET source = 'spy4x/ts-libs#312' WHERE id = 1`)
+    const report = await pass(db, sql)
+
+    expect(report.releases.updated).toBe(2)
+    const rows = await sql`SELECT id, source FROM engine_releases ORDER BY id`
+    expect(rows.map((row) => ({ ...row }))).toEqual([
+      { id: 1, source: `spy4x/ts-libs#312` },
+      { id: 2, source: `spy4x/ts-libs#310` },
+    ])
+    db.close()
+  })
+})
+
+Deno.test("watches and recipes of any JSON shape are stored as they are", async () => {
+  await withSchema(async (sql) => {
+    const db = createOldEngine()
+    insertSample(db)
+    // The mirror checks that a value is JSON, never what it means: the ports that read it decide.
+    db.exec(`UPDATE queue SET watches = 'null'`)
+    db.exec(`UPDATE releases SET recipe = '{"unknown":[1,{"deep":true}]}' WHERE id = 1`)
+    db.exec(`UPDATE releases SET recipe = '7' WHERE id = 2`)
+    await pass(db, sql)
+
+    const [queue] = await sql`SELECT watches IS NULL AS sql_null, watches::text AS json
+      FROM engine_queue`
+    expect(queue).toEqual({ sql_null: false, json: `null` })
+    const rows = await sql`SELECT recipe::text AS json FROM engine_releases ORDER BY id`
+    expect(rows.map((row) => row.json)).toEqual([`{"unknown": [1, {"deep": true}]}`, `7`])
+    db.close()
+  })
+})
+
+for (
+  const [name, update, row] of [
+    [`a watch that is not JSON`, `UPDATE queue SET watches = 'not json'`, `queue row`],
+    [`a watch holding \\u0000`, `UPDATE queue SET watches = '["\\u0000"]'`, `queue row`],
+    [`a merge hold other than 0 or 1`, `UPDATE queue SET merge_stopped = 2`, `queue row`],
+    [`a recipe that is not JSON`, `UPDATE releases SET recipe = '{' WHERE id = 1`, `releases row`],
+    [`a bump that is not JSON`, `UPDATE releases SET bump = '{' WHERE id = 1`, `releases row`],
+    [`a clock that is no time`, `UPDATE releases SET since = 'soon' WHERE id = 1`, `releases row`],
+  ] as const
+) {
+  Deno.test(`${name} fails the pass, names its row and leaves Postgres as it was`, async () => {
+    await withSchema(async (sql) => {
+      const db = createOldEngine()
+      insertSample(db)
+      await pass(db, sql)
+      const before = await contents(sql)
+
+      db.exec(`UPDATE runs SET status = 'done'`)
+      db.exec(update)
+      const result = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
+
+      expect(result.success).toBe(false)
+      expect(result.error).toContain(row)
+      expect(await contents(sql)).toEqual(before)
+      db.close()
+    })
+  })
+}
+
+for (
+  const [name, update, refusal] of [
+    [
+      `half a surrogate pair in a watch`,
+      `UPDATE queue SET watches = '["\\ud83d"]'`,
+      `invalid input syntax for type json`,
+    ],
+    [
+      `a number too large for a recipe`,
+      `UPDATE releases SET recipe = '1e999999' WHERE id = 1`,
+      `value overflows numeric format`,
+    ],
+  ] as const
+) {
+  Deno.test(`${name} passes the row check, Postgres refuses it and the pass rolls back`, async () => {
+    await withSchema(async (sql) => {
+      const db = createOldEngine()
+      insertSample(db)
+      await pass(db, sql)
+      const before = await contents(sql)
+
+      db.exec(`UPDATE runs SET status = 'done'`)
+      db.exec(update)
+      const result = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
+
+      expect(result.success).toBe(false)
+      expect(result.error).toContain(refusal)
+      expect(await contents(sql)).toEqual(before)
+      db.close()
+    })
+  })
+}
 
 Deno.test("an emptied SQLite table empties its Postgres table", async () => {
   await withSchema(async (sql) => {

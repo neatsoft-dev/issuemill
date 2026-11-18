@@ -52,7 +52,7 @@ CREATE TABLE queue (
   run_id TEXT,
   planned_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
-, handoff TEXT, waits_on TEXT, exclusive INTEGER NOT NULL DEFAULT 0, merges TEXT) STRICT;
+, handoff TEXT, waits_on TEXT, exclusive INTEGER NOT NULL DEFAULT 0, merges TEXT, watches TEXT, merge_after INTEGER NOT NULL DEFAULT 0, merge_stopped INTEGER NOT NULL DEFAULT 0) STRICT;
 CREATE TABLE projects (
   name TEXT PRIMARY KEY,
   repo TEXT NOT NULL,
@@ -151,6 +151,34 @@ CREATE TABLE pushes (
   run_id TEXT
 ) STRICT;
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+CREATE TABLE red_mains (
+  repo TEXT PRIMARY KEY,
+  pipeline INTEGER NOT NULL,
+  issue TEXT,
+  alerted INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE TABLE releases (
+  id INTEGER PRIMARY KEY,
+  source TEXT NOT NULL UNIQUE,
+  repo TEXT NOT NULL,
+  issue TEXT NOT NULL,
+  level TEXT NOT NULL,
+  recipe TEXT NOT NULL,
+  version TEXT,
+  stage TEXT NOT NULL,
+  pr TEXT,
+  head TEXT,
+  bump TEXT,
+  merge_commit TEXT,
+  tag TEXT,
+  pipeline TEXT,
+  since TEXT,
+  after TEXT,
+  error TEXT,
+  joined_to INTEGER,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+) STRICT;
 CREATE TABLE sessions (
   id TEXT PRIMARY KEY,
   transcript_session TEXT NOT NULL,

@@ -105,8 +105,8 @@ export interface Inputs {
   taken: string[]
   /**
    * The queued issues whose PR the old tick merges in code (`engine_queue.merges` set): the old
-   * `merging`. Its `watches` column is not mirrored, so a queued item that only watches a PR is
-   * not here.
+   * `merging`. The shadow tick does not read `engine_queue.watches` yet (spy4x/ringmaster#449), so
+   * a queued item that only watches a pipeline is not here.
    */
   merging: string[]
   /** The issues the old engine's queue holds as `blocked` or `done`: settled for the plan. */

@@ -12,6 +12,6 @@ Deno.test("the mirror leaves the six transcript tables and PR stats to the impor
   expect(IMPORTED_TABLES.map((spec) => spec.source)).toContain(`pr_stats`)
   expect(mirrored).toContain(`meta`)
   expect(mirrored).toContain(`project_priorities`)
-  expect(mirrored.length).toBe(16)
-  expect(OLD_ENGINE_TABLES.length).toBe(23)
+  expect(mirrored.length).toBe(18)
+  expect(OLD_ENGINE_TABLES.length).toBe(25)
 })
