@@ -20,8 +20,10 @@ have none. Its screen is `ProjectScreen` (`libs/ui/project-screen.tsx`), wired b
 ## What it shows
 
 - **The header**: the project's name, a link back to Projects and one line, "2 of 3 running · 7
-  queued · $112 7d", each part only when it says something. More actions holds "Stop all
-  runs", while a run goes and the browser is online, and "Open on GitHub".
+  queued · $112 7d", each part only when it says something. "$112 7d" is what the project's
+  sessions cost since exactly 7 × 24 hours ago, read as the Projects list's "Spend · 7 days"
+  ([Projects](projects-page.md)), not the lead's run costs. More actions holds "Stop all runs",
+  while a run goes and the browser is online, and "Open on GitHub".
 - **Lead limit**: a stepper from 0 ("Off") to 10 that applies each change at once
   ([Set the lead limit](engine-projects.md#set-the-lead-limit)). See [The lead limit](#the-lead-limit).
 - **Running now** and **Needs you**: Now's rows for this project, hidden when empty. A "Needs you"

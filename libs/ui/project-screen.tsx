@@ -195,16 +195,20 @@ export function ProjectScreen(props: ProjectScreenProps): JSX.Element {
   )
 }
 
-/** "2 of 3 running · 7 queued · $112 7d", each part only when it says something. */
+/**
+ * "2 of 3 running · 7 queued · $112 7d", each part only when it says something; the spend is the
+ * project's sessions over 7 × 24 hours, as the Projects list reads it.
+ */
 function LoadLine({ overview }: { overview: EngineOverview }): JSX.Element {
   const format = useFormat()
   const running = overview.running.length
   const limit = overview.leadLimit ?? 0
   const queued = overview.queue.counts.queued ?? 0
+  const spend = overview.spend7Micros ?? 0
   const parts = [
     PROJECTS_TEXT.load(running, format.number(running), limit === 0 ? null : format.number(limit)),
     queued > 0 ? T.queued(format.number(queued)) : null,
-    overview.kpis.cost7Micros > 0 ? T.spend7(centsMicros(overview.kpis.cost7Micros)) : null,
+    spend > 0 ? T.spend7(centsMicros(spend)) : null,
   ]
   return <>{parts.filter(Boolean).join(` · `)}</>
 }

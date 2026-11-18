@@ -43,14 +43,21 @@ From the top:
    lessons and the measured CI waits, with their tokens and cost.
 
 A section with no rows is left out; a month with none at all says "Nothing was spent in November
-2026." Costs are Ringmaster's own, from its price table ([engine import](engine-import.md)), not
-Claude Code's figures.
+2026.", unless the month holds today's engine day and the lead's runs already cost something
+today: then the sessions are not imported yet, and it says "Spend for November 2026 shows once its
+sessions are imported." Costs are Ringmaster's own, from its price table
+([engine import](engine-import.md)), not Claude Code's figures.
+
+Spend on this page, and on every other page, means what the sessions cost: every Claude Code
+session, the owner's own included. "Spent today" and "Merged per $100" are the exceptions: they
+measure the lead, so they read the lead's run costs, which the daily budget stops.
 
 | State             | What the page shows                                                                     |
 | ----------------- | --------------------------------------------------------------------------------------- |
 | Loading           | Nothing for 300 ms, then skeletons. Another month keeps the figures while it loads.     |
 | Read failed       | "Couldn't load spend. Check your connection, then try again." with **Try again**; what was shown stays. |
 | Nothing yet       | "No spend yet. Costs show here once the first run ends." while the mirror holds no run and no imported session. |
+| Not imported yet  | "Spend for November 2026 shows once its sessions are imported." in place of the sections, while this month has no session rows and "Spent today" is above $0. |
 | Import stale      | "Nothing imported since 11 Nov 22:00. Spend from later sessions is missing." once the newest imported session is over 15 minutes old. |
 | Offline           | The last read, with "You're offline. Showing spend as of 14:32…", or a line saying it shows once back online. The budget cannot change. |
 

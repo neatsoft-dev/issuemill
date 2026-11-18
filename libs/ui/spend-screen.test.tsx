@@ -286,19 +286,39 @@ describe(`Spend's month`, () => {
     expect(one(`spend-time-lost`)).toBeNull()
   })
 
-  it(`says once that nothing was spent in a month with no rows at all`, async () => {
-    await mount({
-      spend: {
-        ...SPEND,
-        daily: { days: DAYS, kinds: {} },
-        byProject: [],
-        slowSteps: [],
-        timeLost: [],
-      },
-    })
-    expect(text(`spend-nothing`)).toBe(`Nothing was spent in November 2026.`)
+  /** A month of {@link SPEND} with no rows at all. */
+  const nothing = (over: Partial<EngineSpend> = {}): EngineSpend => ({
+    ...SPEND,
+    daily: { days: DAYS, kinds: {} },
+    byProject: [],
+    slowSteps: [],
+    timeLost: [],
+    ...over,
+  })
+
+  it(`says once that this month's spend waits for the import when the lead's runs already cost something today`, async () => {
+    await mount({ spend: nothing() })
+    expect(text(`spend-nothing`)).toBe(
+      `Spend for November 2026 shows once its sessions are imported.`,
+    )
     expect(headings()).toEqual([])
     expect(text(`spend-figures`)).toContain(`$42 of $200`)
+  })
+
+  it(`says nothing was spent this month when the lead's runs cost nothing today either`, async () => {
+    await mount({ spend: nothing({ todayMicros: 0 }) })
+    expect(text(`spend-nothing`)).toBe(`Nothing was spent in November 2026.`)
+  })
+
+  it(`says nothing was spent in a past month, whatever today cost`, async () => {
+    await mount({ period: OCTOBER, spend: nothing({ range: OCTOBER }) })
+    expect(text(`spend-nothing`)).toBe(`Nothing was spent in October 2026.`)
+  })
+
+  it(`counts today in the engine's time zone, where November ends before it does in UTC`, async () => {
+    // 18:00 UTC on 30 November is already 1 December in Asia/Ho_Chi_Minh.
+    await mount({ spend: nothing({ now: `2026-11-30T18:00:00.000Z` }) })
+    expect(text(`spend-nothing`)).toBe(`Nothing was spent in November 2026.`)
   })
 
   it(`steps months with [ and ], comes back with t, and binds nothing with single keys off`, async () => {

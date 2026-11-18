@@ -122,6 +122,7 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
     running: [running(), running({ id: `01900000-0000-7000-8000-000000000003` })],
     anyLeadLimit: true,
     leadLimit: 3,
+    spend7Micros: 146_000_000,
     waiting: { rows: [], checkedAt: ago(3), failures: [] },
     queue: { counts: { queued: 7 }, open: [item()] },
     acrossProjects: null,
@@ -234,11 +235,11 @@ async function press(key: string, target?: Element | null) {
 const openMenu = () => click(document.querySelector(`button[aria-label="More actions"]`))
 
 describe(`A project's header`, () => {
-  it(`titles the page with the project and says how loaded it is, with a link back`, async () => {
+  it(`titles the page with the project and says how loaded it is and what its sessions cost, with a link back`, async () => {
     await mount()
     expect(text(`project-title`)).toBe(`financy`)
     expect(document.querySelectorAll(`h1`).length).toBe(1)
-    expect(text(`project-load`)).toBe(`2 of 3 running · 7 queued · $112.00 7d`)
+    expect(text(`project-load`)).toBe(`2 of 3 running · 7 queued · $146.00 7d`)
     const back = document.querySelector(`a[href="/projects"]`)
     expect(back?.getAttribute(`aria-label`)).toBe(PROJECT_TEXT.back)
   })
@@ -249,7 +250,7 @@ describe(`A project's header`, () => {
         running: [],
         leadLimit: 0,
         queue: { counts: {}, open: [] },
-        kpis: { ...overview().kpis, cost7Micros: 0 },
+        spend7Micros: 0,
       }),
     })
     expect(text(`project-load`)).toBe(`Lead limit Off`)

@@ -35,6 +35,11 @@ export interface EngineOverview {
    * the overview of all projects.
    */
   leadLimit: number | null
+  /**
+   * What the project's sessions cost since 7 × 24 hours before {@link now}, in micros, as
+   * {@link ProjectListRow.spend7Micros} reads it; `null` on the overview of all projects.
+   */
+  spend7Micros: number | null
   waiting: EngineWaiting
   queue: EngineQueue
   /** The cards across projects; `null` on a project's page, which never shows them. */

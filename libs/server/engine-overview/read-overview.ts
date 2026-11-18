@@ -14,7 +14,7 @@ import { readProjectNames } from "./projects.ts"
 import { readQueue } from "./queue.ts"
 import { readRunning, readRuns } from "./runs.ts"
 import { readSlowSteps } from "./slow-steps.ts"
-import { readSpend } from "./spend.ts"
+import { readSlugSpend, readSpend, spendByProject } from "./spend.ts"
 import { readTimeLost } from "./time-lost.ts"
 import { readWaiting } from "./waiting.ts"
 
@@ -85,6 +85,9 @@ async function readCards(
     running: await readRunning(db, project),
     anyLeadLimit,
     leadLimit,
+    spend7Micros: project === null
+      ? null
+      : spendByProject(await readSlugSpend(db, now), projects).get(project)?.micros ?? 0,
     waiting: await readWaiting(db, project),
     queue: await readQueue(db, project),
     acrossProjects: project === null ? await readAcrossProjects(db, now, projects) : null,

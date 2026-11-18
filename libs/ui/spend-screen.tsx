@@ -28,7 +28,14 @@ import { PeriodStepper } from "@spy4x/preact-ui/period-stepper"
 import { Table } from "@spy4x/preact-ui/table"
 import type { Formatters } from "@spy4x/time/format"
 import { type Period, periodLabel } from "@spy4x/time/period"
-import { type EngineSpend, MICROS_PER_USD, projectLabel, type TimeLost } from "@domain/engine"
+import { isoDateInTz } from "@spy4x/time/tz"
+import {
+  ENGINE_TIME_ZONE,
+  type EngineSpend,
+  MICROS_PER_USD,
+  projectLabel,
+  type TimeLost,
+} from "@domain/engine"
 import { BUDGET_TEXT, BudgetField } from "./budget-field.tsx"
 import { duration, KIND_NAMES, TEXT, usd, usdMicros } from "./engine-overview-text.ts"
 import { LINK, SpentToday } from "./engine-parts.tsx"
@@ -38,7 +45,7 @@ import { SKELETON_DELAY_MS, STALE_CHECK_MS } from "./now-text.ts"
 /** Every fixed string of the Spend page, in the spec's words. */
 export const SPEND_TEXT = {
   title: `Spend`,
-  subtitle: `What runs cost, by day and by project`,
+  subtitle: `What sessions cost, by day and by project`,
   keyFigures: `Today and recent weeks`,
   allLimits: `All limits`,
   merged7: `Merged per $100, last 7 days`,
@@ -60,6 +67,7 @@ export const SPEND_TEXT = {
   timeLostTitle: `Time lost`,
   timeLostCaption: (month: string) => `Time lost in ${month}`,
   nothingInMonth: (month: string) => `Nothing was spent in ${month}.`,
+  notImported: (month: string) => `Spend for ${month} shows once its sessions are imported.`,
   empty: `No spend yet. Costs show here once the first run ends.`,
   stale: (when: string) => `Nothing imported since ${when}. Spend from later sessions is missing.`,
   offline: (time: string) =>
@@ -319,14 +327,30 @@ function Budget(
   )
 }
 
-/** The month's sections; one with no rows is left out, and a month with none says so once. */
+/**
+ * True when nothing in the range may only mean its sessions are not imported yet: the range holds
+ * today's engine day and the lead's runs already cost something today.
+ */
+function awaitingImport(spend: EngineSpend): boolean {
+  const today = isoDateInTz(new Date(spend.now), ENGINE_TIME_ZONE)
+  return spend.todayMicros > 0 && spend.range.from <= today && today <= spend.range.to
+}
+
+/**
+ * The month's sections; one with no rows is left out, and a month with none says so once: that
+ * nothing was spent, or that its spend waits for the import ({@link awaitingImport}).
+ */
 function MonthSections({ spend, month }: { spend: EngineSpend; month: string }): JSX.Element {
   const format = useFormat()
   const { daily, byProject, slowSteps, timeLost } = spend
   const kinds = KIND_ORDER.filter((kind) => Object.hasOwn(daily.kinds, kind))
     .concat(Object.keys(daily.kinds).filter((kind) => !KIND_ORDER.includes(kind)))
   if (kinds.length + byProject.length + slowSteps.length + timeLost.length === 0) {
-    return <p class="text-muted" data-e2e="spend-nothing">{SPEND_TEXT.nothingInMonth(month)}</p>
+    return (
+      <p class="text-muted" data-e2e="spend-nothing">
+        {awaitingImport(spend) ? SPEND_TEXT.notImported(month) : SPEND_TEXT.nothingInMonth(month)}
+      </p>
+    )
   }
   return (
     <>

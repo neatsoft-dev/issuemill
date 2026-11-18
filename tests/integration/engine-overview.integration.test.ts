@@ -666,6 +666,37 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
   })
 })
 
+Deno.test(`a project's page reads its 7-day spend from its sessions, as the Projects list does, not from its runs`, async () => {
+  await withSchema(async (sql, app) => {
+    await mirrored(sql, (db) => {
+      insertAcrossFixture(db)
+      // zond: a $5 run this week, which the key figures count and the spend leaves out.
+      insertRow(db, `runs`, {
+        ...SAMPLE_ROWS.runs[0],
+        id: `01a1b000-0000-7000-8000-0000000000e3`,
+        issue: `spy4x/zond#1`,
+        started_at: `2026-11-11T21:30:00.000Z`,
+        ended_at: `2026-11-11T21:40:00.000Z`,
+        status: `done`,
+        cost_micros: 5_000_000,
+      })
+    })
+    const now = new Date(FIXTURE_NOW)
+    const rows = await readProjectList(app, now)
+    expect(rows.length).toBeGreaterThan(1)
+    for (const row of rows) {
+      expect((await readEngineProject(app, now, row.name))?.spend7Micros, row.name)
+        .toBe(row.spend7Micros)
+    }
+    // The session at exactly 7 × 24 hours back counts; the $99 one a millisecond older does not.
+    const zond = await readEngineProject(app, now, `zond`)
+    expect(zond?.spend7Micros).toBe(300_000)
+    expect(zond?.kpis.cost7Micros).toBe(5_000_000)
+    // The overview of all projects has no project to read it for.
+    expect((await readEngineOverview(app, now)).spend7Micros).toBeNull()
+  })
+})
+
 Deno.test(`the key figures sum run costs as exact micros by engine day, the days v_goal counts`, async () => {
   await withSchema(async (sql, app) => {
     // 10:00 on 12 November in Asia/Ho_Chi_Minh: the 7 engine days start at 17:00 UTC on
