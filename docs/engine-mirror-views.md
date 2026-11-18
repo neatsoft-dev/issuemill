@@ -52,6 +52,11 @@ PR titles and adds `red_main`. Both read `engine_pr_stats.title` and `main_ci`, 
 fills from GitHub ([engine-import.md](engine-import.md#main-ci)), and the mirror from the old file
 for older PRs ([engine-mirror.md](engine-mirror.md#what-is-mirrored)).
 
+Migration `2026_12_16_0022_engine_outcomes_causes.sql` adds `runs_done`, `runs_handed`,
+`runs_parked`, `runs_waiting` and `runs_blocked` to `v_goal`: how each day's top-level lead runs
+ended. A run is handed when it parked with a non-empty `merge` list in its result; any other run
+counts under its status, and a status outside these five counts in none.
+
 Three functions give SQLite's results:
 
 - `engine_julianday(at)`: SQLite's `julianday`, from whole milliseconds.

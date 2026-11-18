@@ -22,7 +22,10 @@ import {
   createOldEngine,
   insertRow,
   insertSample,
+  LEAD_ONLY_DAY,
   OTHER_RUN_ID,
+  OUTCOME_ROWS,
+  OUTCOMES_DAY,
   RUN_ID,
   SAMPLE_ROWS,
   VIEW_ROWS,
@@ -40,6 +43,7 @@ const ENGINE_MIGRATIONS = [
   `2026_12_16_0021_engine_load_hold_signals.sql`,
   `2026_12_16_0005_engine_transcripts.sql`,
   `2026_12_16_0019_engine_red_main.sql`,
+  `2026_12_16_0022_engine_outcomes_causes.sql`,
 ]
 
 async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
@@ -424,6 +428,84 @@ Deno.test("every view gives the same rows in SQLite and in Postgres", async () =
       { day: `2026-11-12`, reverts: 0, red_main: 2 },
     ])
     db.close()
+  })
+})
+
+Deno.test("v_goal counts each day's lead run outcomes as the old engine does", async () => {
+  await withSchema(async (sql) => {
+    Deno.env.set(`TZ`, ENGINE_TIME_ZONE)
+    const db = createOldEngine()
+    insertSample(db, OUTCOME_ROWS)
+    await pass(db, sql)
+
+    const result = await compareViews(db, sql, [`v_goal`])
+    expect(result.error).toBeUndefined()
+    expect(result.output[0]).toMatchObject({ onlySqlite: [], onlyPostgres: [] })
+    expect(result.output[0].columns).toBeUndefined()
+    expect(result.success).toBe(true)
+
+    const counts = `runs_done::int AS done, runs_handed::int AS handed, ` +
+      `runs_parked::int AS parked, runs_waiting::int AS waiting, runs_blocked::int AS blocked`
+    const expected = [
+      { day: LEAD_ONLY_DAY, done: 0, handed: 0, parked: 0, waiting: 0, blocked: 1 },
+      { day: OUTCOMES_DAY, done: 2, handed: 2, parked: 6, waiting: 1, blocked: 1 },
+    ]
+    expect(await sql.unsafe(`SELECT day, ${counts} FROM v_goal ORDER BY day DESC`))
+      .toEqual(expected)
+    const old = db.prepare(
+      `SELECT day, ${counts.replaceAll(`::int`, ``)} FROM v_goal ORDER BY day DESC`,
+    ).all()
+    expect(old.map((row) => ({ ...row }))).toEqual(expected)
+    db.close()
+  })
+})
+
+Deno.test("a pass copies a run's cause, a link's title and a project's priority", async () => {
+  await withSchema(async (sql) => {
+    const db = createOldEngine()
+    insertSample(db)
+    await pass(db, sql)
+
+    expect(await sql`SELECT cause FROM engine_runs`).toEqual([{ cause: `merge` }])
+    expect(await sql`SELECT title FROM engine_issue_links`).toEqual([{ title: `The first step` }])
+    expect(await sql`SELECT * FROM engine_project_priorities`).toEqual([{
+      project: `seed`,
+      weight: 3,
+      focus_until: `2026-11-20`,
+      updated_at: new Date(`2026-11-15T12:21:51.145Z`),
+    }])
+    db.close()
+  })
+})
+
+Deno.test("a row mirrored before its cause and title existed gets them on the next pass", async () => {
+  await withSchema(async (sql) => {
+    const db = createOldEngine()
+    insertSample(db)
+    await pass(db, sql)
+    // The state the migration leaves: rows already mirrored, the new columns empty.
+    await sql`UPDATE engine_runs SET cause = NULL`
+    await sql`UPDATE engine_issue_links SET title = NULL`
+
+    const report = await pass(db, sql)
+
+    expect(report.runs).toMatchObject({ inserted: 0, updated: 1, deleted: 0 })
+    expect(report.issue_links).toMatchObject({ inserted: 0, updated: 1, deleted: 0 })
+    expect(await sql`SELECT cause FROM engine_runs`).toEqual([{ cause: `merge` }])
+    expect(await sql`SELECT title FROM engine_issue_links`).toEqual([{ title: `The first step` }])
+    db.close()
+  })
+})
+
+Deno.test("Postgres refuses a project weight outside 0 to 10, as the old table does", async () => {
+  await withSchema(async (sql) => {
+    const insert = (weight: number) =>
+      sql`INSERT INTO engine_project_priorities (project, weight, updated_at)
+        VALUES (${`p${weight}`}, ${weight}, now())`
+    await insert(0)
+    await insert(10)
+    await expect(insert(11)).rejects.toThrow(`engine_project_priorities_weight_check`)
+    await expect(insert(-1)).rejects.toThrow(`engine_project_priorities_weight_check`)
   })
 })
 

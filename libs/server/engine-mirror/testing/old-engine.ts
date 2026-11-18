@@ -111,6 +111,7 @@ export const SAMPLE_ROWS: Record<string, SqliteRow[]> = {
     result: `{"status":"done","summary":"ok"}`,
     events_offset: 74738,
     project: `ringmaster`,
+    cause: `merge`,
   }],
   events: [
     { run_id: RUN_ID, at: `2026-11-11T20:55:57.115Z`, kind: `start`, detail: `started` },
@@ -140,6 +141,12 @@ export const SAMPLE_ROWS: Record<string, SqliteRow[]> = {
     position: 4,
   }],
   project_limits: [{ project: `seed`, max_leads: 1, updated_at: `2026-11-11T20:40:51.725Z` }],
+  project_priorities: [{
+    project: `seed`,
+    weight: 3,
+    focus_until: `2026-11-20`,
+    updated_at: `2026-11-15T12:21:51.145Z`,
+  }],
   limit_changes: [{
     id: `01a1b6d2-d7cf-7580-bf9c-222915188203`,
     project: `seed`,
@@ -196,6 +203,7 @@ export const SAMPLE_ROWS: Record<string, SqliteRow[]> = {
     kind: `related`,
     open: null,
     seen_at: `2026-11-07T19:41:48.673Z`,
+    title: `The first step`,
   }],
   lessons: [{
     id: `01a1cc63-6434-74be-9626-93239735c2a6`,
@@ -448,6 +456,65 @@ export const VIEW_ROWS: Record<string, SqliteRow[]> = {
       to_issue: `spy4x/ringmaster#21`,
       kind: `step_of`,
     },
+  ],
+}
+
+/** A day of {@link OUTCOME_ROWS} holding every outcome, in the homelab's zone. */
+export const OUTCOMES_DAY = `2026-10-01`
+/** A day of {@link OUTCOME_ROWS} holding one lead run and nothing else. */
+export const LEAD_ONLY_DAY = `2026-10-03`
+
+/** A top-level lead run that started on {@link OUTCOMES_DAY} unless `values` says otherwise. */
+function leadRun(
+  n: number,
+  status: string,
+  result: string | null,
+  values: Partial<SqliteRow> = {},
+): SqliteRow {
+  return {
+    ...SAMPLE_ROWS.runs[0],
+    id: `01a1cd00-0000-7000-8000-${String(n).padStart(12, `0`)}`,
+    issue: null,
+    cause: null,
+    started_at: `2026-10-01T05:00:00.000Z`,
+    status,
+    result,
+    ...values,
+  }
+}
+
+/**
+ * Runs for `v_goal`'s outcome counts. {@link OUTCOMES_DAY} counts 2 done, 2 handed, 6 parked,
+ * 1 waiting and 1 blocked; {@link LEAD_ONLY_DAY} counts 1 blocked.
+ */
+export const OUTCOME_ROWS: Record<string, SqliteRow[]> = {
+  runs: [
+    leadRun(1, `done`, `{"status":"done"}`),
+    // Only a parked run is handed: this one stays done, though it lists a merge.
+    leadRun(2, `done`, `{"merge":["https://github.com/spy4x/seed/pull/1"]}`),
+    leadRun(3, `parked`, `{"merge":["https://github.com/spy4x/seed/pull/2"]}`),
+    // The old rule's outcome is the status itself, so this status counts as handed too.
+    leadRun(4, `handed`, null),
+    leadRun(5, `parked`, `{"merge":[]}`),
+    leadRun(6, `parked`, `{"merge":{"url":"https://github.com/spy4x/seed/pull/3"}}`),
+    leadRun(7, `parked`, `{"merge":"https://github.com/spy4x/seed/pull/4"}`),
+    leadRun(8, `parked`, `{"merge":null}`),
+    leadRun(9, `parked`, `{"status":"parked"}`),
+    leadRun(10, `parked`, null),
+    leadRun(11, `waiting`, null),
+    leadRun(12, `blocked`, null),
+    // A status outside the five counts in none.
+    leadRun(13, `failed`, null),
+    leadRun(14, `running`, null),
+    // Neither a child run nor another mode is a lead run, whatever its outcome.
+    leadRun(15, `done`, null, { parent: RUN_ID }),
+    leadRun(16, `parked`, `{"merge":["https://github.com/spy4x/seed/pull/5"]}`, {
+      parent: RUN_ID,
+    }),
+    leadRun(17, `done`, null, { mode: 1 }),
+    leadRun(18, `blocked`, null, { mode: 4 }),
+    // 2026-10-03 at 00:30 in UTC+7, still 2026-10-02 in UTC.
+    leadRun(19, `blocked`, null, { started_at: `2026-10-02T17:30:00.000Z` }),
   ],
 }
 

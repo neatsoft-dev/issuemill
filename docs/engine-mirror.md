@@ -12,7 +12,7 @@ engine's file (`~/.local/state/agent-run/runs.sqlite` on the homelab).
 One pass, every 5 minutes from a systemd timer ([homelab-engine-data.md](homelab-engine-data.md#the-engine-mirror)):
 
 1. Opens the SQLite file read-only, so SQLite refuses any write.
-2. Reads all 15 tables and `pr_stats` in one read transaction, so they come from one moment of
+2. Reads all 16 tables and `pr_stats` in one read transaction, so they come from one moment of
    the file.
 3. Checks every row against its column types. One bad row fails the pass, and the error names its
    table and key.
@@ -29,11 +29,11 @@ reports zeros everywhere. Two passes started together run one after the other.
 ## What is mirrored
 
 Each old table `<name>` becomes `engine_<name>`, with the same keys, columns and constraints.
-These 15 tables are mirrored:
+These 16 tables are mirrored:
 
 ```text
-runs  events  queue  projects  project_limits  limit_changes  budget_changes  load_holds
-waiting  waiting_checks  asks  issue_links  lessons  pushes  meta
+runs  events  queue  projects  project_limits  project_priorities  limit_changes  budget_changes
+load_holds  waiting  waiting_checks  asks  issue_links  lessons  pushes  meta
 ```
 
 `meta` carries the old engine's `import_since`, which the transcript import starts from.

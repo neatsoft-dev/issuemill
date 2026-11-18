@@ -48,6 +48,7 @@ export const ENGINE_TABLES: readonly TableSpec[] = [
     { name: `result`, kind: K.Json, nullable: true },
     { name: `events_offset`, kind: K.Int8 },
     { name: `project`, kind: K.Text, nullable: true },
+    { name: `cause`, kind: K.Text, nullable: true },
   ]),
   table(`events`, [`source_rowid`], [
     ROWID,
@@ -82,6 +83,12 @@ export const ENGINE_TABLES: readonly TableSpec[] = [
   table(`project_limits`, [`project`], [
     { name: `project`, kind: K.Text },
     { name: `max_leads`, kind: K.Int4 },
+    { name: `updated_at`, kind: K.Timestamp },
+  ]),
+  table(`project_priorities`, [`project`], [
+    { name: `project`, kind: K.Text },
+    { name: `weight`, kind: K.Int4 },
+    { name: `focus_until`, kind: K.Text, nullable: true },
     { name: `updated_at`, kind: K.Timestamp },
   ]),
   table(`limit_changes`, [`id`], [
@@ -142,6 +149,7 @@ export const ENGINE_TABLES: readonly TableSpec[] = [
     { name: `kind`, kind: K.Text },
     { name: `open`, kind: K.Boolean, nullable: true },
     { name: `seen_at`, kind: K.Timestamp },
+    { name: `title`, kind: K.Text, nullable: true },
   ]),
   table(`lessons`, [`id`], [
     { name: `id`, kind: K.Uuid },

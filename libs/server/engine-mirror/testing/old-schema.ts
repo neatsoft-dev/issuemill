@@ -1,8 +1,10 @@
 /**
  * The old engine's DDL for the mirrored tables and the dashboard's views, as `sqlite3 .schema`
  * printed it from the live file on 2026-11-12, so tests build a SQLite database of the same shape.
- * `pr_stats`'s last three columns, `v_red_main` and `v_goal` are the old engine's text since
- * spy4x/ringmaster#213 (its commit d791ad3).
+ * `pr_stats`'s last three columns and `v_red_main` are the old engine's text since
+ * spy4x/ringmaster#213 (its commit d791ad3). `runs.cause`, `issue_links.title`,
+ * `project_priorities` and `v_goal` are as the live file printed them on 2026-11-18, `v_goal` with
+ * the outcome counts of the old engine's commit 5d26551.
  *
  * @module
  */
@@ -30,7 +32,7 @@ CREATE TABLE runs (
   turns INTEGER,
   result TEXT,
   events_offset INTEGER NOT NULL DEFAULT 0
-, project TEXT) STRICT;
+, project TEXT, cause TEXT) STRICT;
 CREATE TABLE events (
   run_id TEXT NOT NULL REFERENCES runs(id),
   at TEXT NOT NULL,
@@ -60,6 +62,12 @@ CREATE TABLE projects (
 CREATE TABLE IF NOT EXISTS "project_limits" (
   project TEXT PRIMARY KEY,
   max_leads INTEGER NOT NULL CHECK (max_leads >= 0),
+  updated_at TEXT NOT NULL
+) STRICT;
+CREATE TABLE project_priorities (
+  project TEXT PRIMARY KEY,
+  weight INTEGER NOT NULL CHECK (weight BETWEEN 0 AND 10),
+  focus_until TEXT,
   updated_at TEXT NOT NULL
 ) STRICT;
 CREATE TABLE limit_changes (
@@ -121,7 +129,7 @@ CREATE TABLE issue_links (
   to_issue TEXT NOT NULL,
   kind TEXT NOT NULL,
   open INTEGER,
-  seen_at TEXT NOT NULL,
+  seen_at TEXT NOT NULL, title TEXT,
   PRIMARY KEY (from_issue, to_issue, kind)
 ) STRICT;
 CREATE TABLE lessons (
@@ -447,9 +455,18 @@ reverts AS (
   SELECT date(merged_at, 'localtime') AS day, COUNT(*) AS reverts
   FROM pr_stats WHERE state = 'MERGED' AND title LIKE 'revert%' GROUP BY 1),
 red AS (SELECT day, SUM(red_merges) AS red_main FROM v_red_main GROUP BY 1),
+outcomes AS (
+  SELECT date(started_at, 'localtime') AS day, SUM((CASE WHEN (status = 'parked' AND COALESCE(CASE WHEN json_valid(result)
+    THEN json_array_length(result, '$.merge') END, 0) > 0) THEN 'handed' ELSE status END) = 'done') AS runs_done, SUM((CASE WHEN (status = 'parked' AND COALESCE(CASE WHEN json_valid(result)
+    THEN json_array_length(result, '$.merge') END, 0) > 0) THEN 'handed' ELSE status END) = 'handed') AS runs_handed, SUM((CASE WHEN (status = 'parked' AND COALESCE(CASE WHEN json_valid(result)
+    THEN json_array_length(result, '$.merge') END, 0) > 0) THEN 'handed' ELSE status END) = 'parked') AS runs_parked, SUM((CASE WHEN (status = 'parked' AND COALESCE(CASE WHEN json_valid(result)
+    THEN json_array_length(result, '$.merge') END, 0) > 0) THEN 'handed' ELSE status END) = 'waiting') AS runs_waiting, SUM((CASE WHEN (status = 'parked' AND COALESCE(CASE WHEN json_valid(result)
+    THEN json_array_length(result, '$.merge') END, 0) > 0) THEN 'handed' ELSE status END) = 'blocked') AS runs_blocked
+  FROM runs WHERE (parent IS NULL AND mode = 3) GROUP BY 1),
 days AS (
   SELECT day FROM done UNION SELECT day FROM spend UNION SELECT day FROM rounds
   UNION SELECT day FROM reverts UNION SELECT day FROM red
+  UNION SELECT day FROM outcomes
   UNION SELECT day FROM v_output WHERE kind = 'headless')
 SELECT days.day, COALESCE(done.merged_issues, 0) AS merged_issues,
   COALESCE(spend.cost_usd, 0) AS cost_usd,
@@ -462,13 +479,18 @@ SELECT days.day, COALESCE(done.merged_issues, 0) AS merged_issues,
   CASE WHEN o.merged_prs > 0 THEN ROUND(COALESCE(spend.cost_usd, 0) / o.merged_prs, 2)
     END AS cost_per_pr,
   COALESCE(o.features_done, 0) AS features_done, COALESCE(o.start_cost_usd, 0) AS start_cost_usd,
-  COALESCE(red.red_main, 0) AS red_main
+  COALESCE(red.red_main, 0) AS red_main,
+  COALESCE(outcomes.runs_done, 0) AS runs_done, COALESCE(outcomes.runs_handed, 0) AS runs_handed,
+  COALESCE(outcomes.runs_parked, 0) AS runs_parked,
+  COALESCE(outcomes.runs_waiting, 0) AS runs_waiting,
+  COALESCE(outcomes.runs_blocked, 0) AS runs_blocked
 FROM days
 LEFT JOIN done ON done.day = days.day
 LEFT JOIN spend ON spend.day = days.day
 LEFT JOIN rounds ON rounds.day = days.day
 LEFT JOIN reverts ON reverts.day = days.day
 LEFT JOIN red ON red.day = days.day
+LEFT JOIN outcomes ON outcomes.day = days.day
 LEFT JOIN v_output o ON o.day = days.day AND o.kind = 'headless'
 WHERE days.day IS NOT NULL
 ORDER BY days.day DESC;

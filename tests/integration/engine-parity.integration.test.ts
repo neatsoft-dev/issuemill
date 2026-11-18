@@ -43,6 +43,7 @@ const MIGRATIONS = [
   ...SHADOW_MIGRATIONS,
   `2026_12_16_0005_engine_transcripts.sql`,
   `2026_12_16_0019_engine_red_main.sql`,
+  `2026_12_16_0022_engine_outcomes_causes.sql`,
 ].sort()
 
 /** One of the old engine's lead runs, as its SQLite file holds it. */
