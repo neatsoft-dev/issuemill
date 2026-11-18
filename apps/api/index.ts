@@ -27,6 +27,7 @@ import { createImportsRoute } from "./routes/imports.ts"
 import { createApiTokensRoute } from "./routes/api-tokens.ts"
 import { createEngineRoute } from "./routes/engine.ts"
 import { readEngineOverview, readEngineProject } from "@server/engine-overview/read-overview.ts"
+import { createFreshCache } from "@server/engine-overview/fresh-cache.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
 import { readRunPage } from "@server/engine-overview/runs.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
@@ -257,6 +258,23 @@ app.route(
     tokens: apiTokens,
   }),
 )
+// Now and the project pages take seconds to read, so their last answers wait in memory
+// (docs/engine-overview.md, "Live updates").
+const ALL_PROJECTS = `all`
+const overviewCacheOptions = {
+  maxAgeMs: 15_000,
+  maxServedAgeMs: 5 * 60_000,
+  maxEntries: 200,
+  onError: (error: unknown) => log(`error: cannot refresh the engine overview`, error),
+}
+const allProjectsOverview = createFreshCache(
+  () => readEngineOverview(sql, new Date()),
+  overviewCacheOptions,
+)
+const projectOverviews = createFreshCache(
+  (name) => readEngineProject(sql, new Date(), name),
+  overviewCacheOptions,
+)
 // The old engine's overview, project, run and Spend pages and the "Add project" check, for the SPA,
 // operators only (docs/engine-overview.md, docs/engine-run-page.md). The engine's writes are
 // operations (features/engine/operations.ts).
@@ -265,8 +283,8 @@ app.route(
   createEngineRoute({
     auth: signIn.auth,
     limit: rateLimits.normal,
-    overview: (now) => readEngineOverview(sql, now),
-    project: (now, name) => readEngineProject(sql, now, name),
+    overview: () => allProjectsOverview.get(ALL_PROJECTS),
+    project: (_now, name) => projectOverviews.get(name),
     projects: async (now) => ({ projects: await readProjectList(sql, now) }),
     runs: (request, format) => readRunPage(sql, request, format),
     runCursor: runListCursor,
@@ -619,7 +637,11 @@ if (config.isDev) {
 // Group changes and access losses announced by Postgres become hints on the open sockets.
 await listenForGroupNews(listenSql, realtime, log)
 // A mirror pass that changed the engine tables becomes a hint on the operators' sockets.
-await listenForEngineNews(listenSql, () => engineReaders(sql), realtime, log)
+await listenForEngineNews(listenSql, () => engineReaders(sql), realtime, log, () => {
+  allProjectsOverview.invalidate()
+  projectOverviews.invalidate()
+  allProjectsOverview.warm(ALL_PROJECTS)
+})
 // A change to a person's inbox becomes a hint on their sockets; the page reads the count.
 await listenForInboxNews(listenSql, realtime)
 // A picture the worker made ready or refused becomes a hint; the page reads the profile.

@@ -133,6 +133,16 @@ queue shows at most 200 open items. A PR or a waiting row links only to `https:/
 A reconnecting socket pulls everything, the dashboard included, so a change missed while offline
 shows up. There is no polling.
 
+Two copies keep these pages fast:
+
+- **On the server.** The API keeps the last overview of all projects and of each project's page in
+  memory. An answer older than 15 seconds is served at once while a new read replaces it. An answer older
+  than 5 minutes is not served: the request waits for a new read, while the page shows the device's
+  copy. An `engine_change` outdates every answer, so a read after the hint waits for current data.
+- **On the device.** The SPA keeps the last answer in the signed-in person's read cache. The page
+  draws it at once and replaces it when the server answers. A refused read takes it off the screen
+  and deletes it, and so does sign-out.
+
 ## Set the daily budget
 
 The API call that sets the budget has a page of its own: [Set the daily budget](engine-budget.md).

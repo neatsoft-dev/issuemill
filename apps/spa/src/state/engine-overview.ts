@@ -1,6 +1,9 @@
 import { signal } from "@preact/signals"
+import { isRefusal, ReadRefused } from "@spy4x/realtime/read-cache"
 import type { EngineOverview } from "@domain/engine"
+import { type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
+import { READ_KEYS } from "./read-keys.ts"
 
 /** The API path of the overview of the old engine's projects. */
 export const ENGINE_OVERVIEW_PATH = `/api/engine/overview`
@@ -13,10 +16,15 @@ export const engineProjectPath = (name: string): string =>
  * One read's outcome: the overview, or why it could not be read. `notFound` says no project of
  * that name has a page.
  */
-export type EngineOverviewRead = { ok: true; overview: EngineOverview } | {
+export type EngineOverviewRead = { ok: true; overview: EngineOverview } | EngineOverviewFailure
+
+/** Why a read failed, with the HTTP status and error code that tell the device what to do. */
+export interface EngineOverviewFailure {
   ok: false
   error: string
   notFound?: boolean
+  status?: number
+  code?: string
 }
 
 /** What the store calls. Injected so tests need no network. */
@@ -33,10 +41,16 @@ export const engineOverviewHttp: EngineOverviewDependencies = {
       {},
     )
     if (result.ok) return { ok: true, overview: result.data }
+    const failure = {
+      ok: false as const,
+      error: result.error.message,
+      status: result.status,
+      code: result.error.code,
+    }
     // Below operator the view never reads, so a 404 here is a project without a page.
     return project !== null && result.error.code === `not_found`
-      ? { ok: false, error: result.error.message, notFound: true }
-      : { ok: false, error: result.error.message }
+      ? { ...failure, notFound: true }
+      : failure
   },
 }
 
@@ -47,10 +61,12 @@ export const engineOverviewHttp: EngineOverviewDependencies = {
  * (`open` returns the close), so a hint that the mirror changed costs nothing on any other page,
  * and the hint reads the open scope again. Opening another scope forgets the last one's answer. An
  * answer older than a later read, or one that arrives after the page closed, the scope changed or
- * the person signed out, is dropped.
+ * the person signed out, is dropped. The device's last copy of the scope shows at once, until the
+ * server's answer replaces it.
  */
 export function createEngineOverviewStore(
   dependencies: EngineOverviewDependencies = engineOverviewHttp,
+  device: LocalReads = noLocalReads,
 ) {
   const scope = signal<string | null>(null)
   const overview = signal<EngineOverview | null>(null)
@@ -63,15 +79,32 @@ export function createEngineOverviewStore(
     if (opened === 0) return
     const read = ++reads
     const current = () => read === reads && opened > 0
+    const asked = scope.value
     try {
-      const result = await dependencies.read(scope.value)
+      const answer = await device.through(
+        READ_KEYS.engineOverview(asked),
+        async () => {
+          const result = await dependencies.read(asked)
+          if (result.ok) return result.overview
+          throw new ReadRefused(result, result.status ?? 0, result.code)
+        },
+        (copy) => {
+          if (!current() || (copy && overview.value !== null)) return false
+          overview.value = copy?.value ?? null
+        },
+      )
       if (!current()) return
-      if (result.ok) overview.value = result.overview
-      else if (result.notFound) overview.value = null
-      notFound.value = !result.ok && result.notFound === true
-      error.value = result.ok ? null : result.error
+      overview.value = answer.value
+      notFound.value = false
+      error.value = null
     } catch (cause) {
-      if (current()) error.value = cause instanceof Error ? cause.message : String(cause)
+      if (!current()) return
+      if (cause instanceof ReadRefused) {
+        const failure = cause.failure as EngineOverviewFailure
+        if (isRefusal(cause)) overview.value = null
+        notFound.value = failure.notFound === true
+        error.value = failure.error
+      } else error.value = cause instanceof Error ? cause.message : String(cause)
     }
   }
 
@@ -107,10 +140,10 @@ export function createEngineOverviewStore(
 export type EngineOverviewStore = ReturnType<typeof createEngineOverviewStore>
 
 /** The store of Now and of every project's page. */
-export const engineOverviewStore = createEngineOverviewStore()
+export const engineOverviewStore = createEngineOverviewStore(engineOverviewHttp, localReads)
 
 /**
  * The rail's own read of all projects, for Now's badge on every page. Kept apart from
  * {@link engineOverviewStore}, whose scope follows the open page.
  */
-export const needsYouStore = createEngineOverviewStore()
+export const needsYouStore = createEngineOverviewStore(engineOverviewHttp, localReads)

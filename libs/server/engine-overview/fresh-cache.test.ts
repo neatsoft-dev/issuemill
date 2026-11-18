@@ -1,0 +1,150 @@
+import { expect } from "@std/expect"
+import { describe, it } from "@std/testing/bdd"
+import { createFreshCache } from "./fresh-cache.ts"
+
+/** A cache whose reads wait until the test settles them, on a clock the test moves. */
+function setup() {
+  const reads: { key: string; resolve(value: number): void; reject(error: Error): void }[] = []
+  const errors: unknown[] = []
+  let time = 0
+  const cache = createFreshCache<number>(
+    (key) => new Promise((resolve, reject) => reads.push({ key, resolve, reject })),
+    {
+      maxAgeMs: 100,
+      maxServedAgeMs: 1000,
+      maxEntries: 2,
+      onError: (error) => errors.push(error),
+      now: () => time,
+    },
+  )
+  return { cache, reads, errors, tick: (ms: number) => time += ms }
+}
+
+/** Lets settled reads finish their bookkeeping. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+describe(`fresh cache`, () => {
+  it(`shares one read between requests that arrive together`, async () => {
+    const { cache, reads } = setup()
+    const answers = Promise.all([cache.get(`a`), cache.get(`a`)])
+    expect(reads).toHaveLength(1)
+    reads[0].resolve(1)
+    expect(await answers).toEqual([1, 1])
+  })
+
+  it(`answers from memory without a read while the answer is young`, async () => {
+    const { cache, reads, tick } = setup()
+    const first = cache.get(`a`)
+    reads[0].resolve(1)
+    await first
+    tick(100)
+    expect(await cache.get(`a`)).toBe(1)
+    expect(reads).toHaveLength(1)
+  })
+
+  it(`serves an old answer at once and replaces it behind the scenes`, async () => {
+    const { cache, reads, tick } = setup()
+    const first = cache.get(`a`)
+    reads[0].resolve(1)
+    await first
+    tick(101)
+    expect(await cache.get(`a`)).toBe(1)
+    expect(reads).toHaveLength(2)
+    reads[1].resolve(2)
+    await settle()
+    expect(await cache.get(`a`)).toBe(2)
+  })
+
+  it(`still serves an answer at the oldest age it may have`, async () => {
+    const { cache, reads, tick } = setup()
+    const first = cache.get(`a`)
+    reads[0].resolve(1)
+    await first
+    tick(1000)
+    expect(await cache.get(`a`)).toBe(1)
+  })
+
+  it(`waits for a new read when the answer is too old to serve`, async () => {
+    const { cache, reads, tick } = setup()
+    const first = cache.get(`a`)
+    reads[0].resolve(1)
+    await first
+    tick(1001)
+    const second = cache.get(`a`)
+    expect(reads).toHaveLength(2)
+    reads[1].resolve(2)
+    expect(await second).toBe(2)
+  })
+
+  it(`waits for a new read after a change outdated the answer`, async () => {
+    const { cache, reads } = setup()
+    const first = cache.get(`a`)
+    reads[0].resolve(1)
+    await first
+    cache.invalidate()
+    const second = cache.get(`a`)
+    expect(reads).toHaveLength(2)
+    reads[1].resolve(2)
+    expect(await second).toBe(2)
+  })
+
+  it(`never keeps a read that started before the change`, async () => {
+    const { cache, reads } = setup()
+    const before = cache.get(`a`)
+    cache.invalidate()
+    const after = cache.get(`a`)
+    expect(reads).toHaveLength(2)
+    reads[1].resolve(2)
+    reads[0].resolve(1)
+    expect(await before).toBe(1)
+    expect(await after).toBe(2)
+    await settle()
+    expect(await cache.get(`a`)).toBe(2)
+    expect(reads).toHaveLength(2)
+  })
+
+  it(`keeps the last answer when a background read fails, and reports it`, async () => {
+    const { cache, reads, errors, tick } = setup()
+    const first = cache.get(`a`)
+    reads[0].resolve(1)
+    await first
+    tick(101)
+    await cache.get(`a`)
+    const failure = new Error(`database down`)
+    reads[1].reject(failure)
+    await settle()
+    expect(errors).toEqual([failure])
+    expect(await cache.get(`a`)).toBe(1)
+  })
+
+  it(`tells the waiting request when its read fails, and reads again next time`, async () => {
+    const { cache, reads } = setup()
+    const first = cache.get(`a`)
+    reads[0].reject(new Error(`database down`))
+    await expect(first).rejects.toThrow(`database down`)
+    await settle()
+    void cache.get(`a`)
+    expect(reads).toHaveLength(2)
+  })
+
+  it(`warms a key so the next request joins the read under way`, () => {
+    const { cache, reads } = setup()
+    cache.warm(`a`)
+    expect(reads).toHaveLength(1)
+    void cache.get(`a`)
+    expect(reads).toHaveLength(1)
+  })
+
+  it(`drops the oldest key past the limit`, async () => {
+    const { cache, reads } = setup()
+    for (const [index, key] of [`a`, `b`, `c`].entries()) {
+      const answer = cache.get(key)
+      reads[index].resolve(index)
+      await answer
+    }
+    void cache.get(`a`)
+    expect(reads).toHaveLength(4)
+    void cache.get(`c`)
+    expect(reads).toHaveLength(4)
+  })
+})

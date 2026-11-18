@@ -18,15 +18,18 @@ export async function engineReaders(sql: postgres.Sql): Promise<number[]> {
  * Turns a mirror pass that changed rows into a hint on every operator's sockets, and returns a
  * function that stops listening. The hint carries no data: an open dashboard reads the overview
  * over REST. The same hint goes out each time the channel is subscribed again, since a change may
- * have been missed while the connection was down. The API calls it once at start-up.
+ * have been missed while the connection was down. `outdated` runs first, so a page that reads on
+ * the hint never gets an answer from before the change. The API calls it once at start-up.
  */
 export async function listenForEngineNews(
   listenSql: postgres.Sql,
   readers: () => Promise<number[]>,
   realtime: EngineNewsTarget,
   log: (...data: unknown[]) => void,
+  outdated: () => void = () => {},
 ): Promise<() => Promise<void>> {
   const tell = () => {
+    outdated()
     readers().then((ids) => realtime.notifyEngineChange(ids)).catch((error) =>
       log(`error: cannot push the engine change`, error)
     )
