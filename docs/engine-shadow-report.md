@@ -34,8 +34,8 @@ which reads nothing.
   since the mirror copies every 5 minutes. **Only new** and **only old** hold the rest.
 
 The report leaves out the tick's red-main rows (`would_hold_merge`, `would_file_fix` and
-`would_alert`, [engine-queue.md](engine-queue.md#one-pass)): they say nothing about whether an item
-would start.
+`would_alert`) and its release rows (`would_hold_release` and `would_release_step`,
+[engine-queue.md](engine-queue.md#one-pass)): they say nothing about whether an item would start.
 
 ## The reasons
 

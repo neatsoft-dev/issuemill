@@ -61,12 +61,14 @@ import {
   oldQueueHolds,
   type QueueItem,
   QueueStatus,
+  RELEASING,
   UNBLOCK,
   WAITS_IN_QUEUE,
   WATCHING,
 } from "./queue.ts"
 import { heldMerges, streakStep } from "./red-main.ts"
 import { repoOf, textBlockers } from "./refs.ts"
+import { heldReleases, releaseSteps } from "./releases.ts"
 import { ceilingFull, noLeadRoom, type Slot } from "./room.ts"
 import { resumable, staleClaims } from "./stale.ts"
 import { NO_FOCUS, stopReason } from "./stops.ts"
@@ -77,10 +79,12 @@ import {
   readItems,
   readPlan,
   readRedStreaks,
+  readReleaseSteps,
   recordLoadHold,
   saveItem,
   savePlan,
   saveRedStreaks,
+  saveReleaseSteps,
 } from "./store.ts"
 import {
   applyWakes,
@@ -191,7 +195,9 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * the stops as in the old tick, each gate-passed PR it found is a `would_start` row (or `skipped`
  * while a run holds its item) that takes no lead slot. Then the red mains (`red-main.ts`), also
  * before the stops and skipped entirely while the old engine is paused: a `would_hold_merge` row per
- * held item, and a `would_file_fix` and a `would_alert` row per new streak. Then the stops (paused,
+ * held item, and a `would_file_fix` and a `would_alert` row per new streak. Then the releases
+ * (`releases.ts`), under the same condition: a `would_release_step` row per stage not recorded yet
+ * and a `would_hold_release` row per held queued release. Then the stops (paused,
  * budget, the overall ceiling, usage), each one `stopped` row that ends the pass. Then the load hold (`load-hold.ts`): a held pass plans
  * nothing, lets only finishing runs through up to its cap, skips every other item, ends with its own
  * `stopped` row unless a ceiling or {@link NO_FOCUS} ended it first, and is recorded in
@@ -203,9 +209,10 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * items queued again first), with the woken items put in it. A pass the load hold does not hold
  * reads the lower limits: over one, only the focus gets planning runs and new work starts only for
  * the focus. The planning runs it would start (`planners.ts`), `would_plan` or `skipped`; then each
- * queued item, the focus's first and each group by rank: `skipped` (the old tick merges its PR in
- * code, its row `queued` with merges, or `waiting` with merges and queued again by the old
- * `requeueWaiting`, checked first; its pipeline watch has not settled, checked next; its old queue
+ * queued item, the focus's first and each group by rank: `skipped` (the old tick merges its PR or
+ * finishes its release in code, its row `queued` with merges or an unfinished release, or `waiting`
+ * with either and queued again by the old `requeueWaiting`, checked first; its pipeline watch has
+ * not settled, checked next; its old queue
  * row is `done`, `blocked`, or `waiting` and not queued again, checked next; outside the focus with
  * no handoff or merge to finish while over a lower limit, checked next; its project is idle-held,
  * or its last runs parked with nothing done (`holds.ts`), checked next; a `p1-tooling` or `tooling`
@@ -237,7 +244,10 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
     // Before the stops, as in the old tick: a gate-passed PR is adopted at any limit.
     decisions.push(...await adoptGates(tx, swept.found, inputs.running, now))
     // Before the stops too: the old `mergeReady` returns at once only while paused.
-    if (!inputs.paused) decisions.push(...await redMainDecisions(tx, inputs))
+    if (!inputs.paused) {
+      decisions.push(...await redMainDecisions(tx, inputs))
+      decisions.push(...await releaseDecisions(tx, inputs, now))
+    }
     const rows: Rows = {
       items: new Map((await readItems(tx)).map((item) => [item.issue, item])),
       changed: new Set(),
@@ -325,6 +335,17 @@ async function redMainDecisions(
   const step = streakStep(inputs.redMains, await readRedStreaks(tx))
   await saveRedStreaks(tx, step)
   return [...step.decisions, ...heldMerges(inputs.pendingMerges, inputs.redMains)]
+}
+
+/** Records the release stages the mirror shows and answers their decisions, then the holds. */
+async function releaseDecisions(
+  tx: postgres.TransactionSql,
+  inputs: Inputs,
+  now: Date,
+): Promise<Decision[]> {
+  const step = releaseSteps(inputs.releases, await readReleaseSteps(tx))
+  await saveReleaseSteps(tx, step.write)
+  return [...step.decisions, ...heldReleases(inputs.releases, inputs.releaseChain, now)]
 }
 
 /**
@@ -460,6 +481,8 @@ async function pass(
   const queued = [...ranked.filter(focused), ...ranked.filter((item) => !focused(item))]
   const merging = new Set(inputs.merging)
   const waitingMerges = new Set(inputs.waitingMerges)
+  const releasing = new Set(inputs.releasing)
+  const withMerges = new Set(inputs.pendingMerges.map(({ issue }) => issue))
   const loadHeld = state.held
   for (const item of queued) {
     const handoff = inputs.handoffs.get(item.issue)
@@ -476,7 +499,8 @@ async function pass(
         await requeueReason(github, held, state.updated, state.wakes.published, state.now) !== null)
     // First, as in the old tick: an item it merges in code takes no slot, even past the ceiling.
     if (merging.has(item.issue) || (requeued && waitingMerge)) {
-      decide({ kind: DecisionKind.Skipped, reason: MERGING, ...of(item) })
+      const reason = releasing.has(item.issue) && !withMerges.has(item.issue) ? RELEASING : MERGING
+      decide({ kind: DecisionKind.Skipped, reason, ...of(item) })
       skipped++
       continue
     }

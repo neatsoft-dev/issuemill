@@ -1,7 +1,7 @@
 /**
  * The shadow queue in Postgres: `queue_items`, `tick_decisions`, `queue_projects` and `queue_plan`
- * (`2026_12_16_0007_engine_queue.sql`), and `tick_red_mains`. Plain queries, one per need; the tick
- * decides. Never an `engine_*` table: those belong to the mirror.
+ * (`2026_12_16_0007_engine_queue.sql`), `tick_red_mains` and `tick_release_steps`. Plain queries,
+ * one per need; the tick decides. Never an `engine_*` table: those belong to the mirror.
  *
  * @module
  */
@@ -11,6 +11,7 @@ import type { HeldPass } from "./load-hold.ts"
 import type { PlanHashes, PlanState } from "./plan.ts"
 import type { Decision, QueueItem, QueueStatus } from "./queue.ts"
 import type { RedMain, StreakStep } from "./red-main.ts"
+import type { ReleaseStep } from "./releases.ts"
 
 /** Every queue row, lowest rank first. */
 export async function readItems(tx: postgres.TransactionSql): Promise<QueueItem[]> {
@@ -97,6 +98,25 @@ export async function saveRedStreaks(
       ON CONFLICT (repo) DO UPDATE SET pipeline = excluded.pipeline, issue = excluded.issue`
   }
   if (remove.length > 0) await tx`DELETE FROM tick_red_mains WHERE repo IN ${tx(remove)}`
+}
+
+/** The release stages the tick has already recorded. */
+export async function readReleaseSteps(tx: postgres.TransactionSql): Promise<ReleaseStep[]> {
+  const rows = await tx<ReleaseStep[]>`
+    SELECT release_id AS "releaseId", stage FROM tick_release_steps ORDER BY release_id, stage`
+  return rows.map((row) => ({ ...row }))
+}
+
+/** Adds the release stages the tick has just recorded. */
+export async function saveReleaseSteps(
+  tx: postgres.TransactionSql,
+  steps: readonly ReleaseStep[],
+): Promise<void> {
+  for (const { releaseId, stage } of steps) {
+    await tx`
+      INSERT INTO tick_release_steps (release_id, stage) VALUES (${releaseId}, ${stage})
+      ON CONFLICT (release_id, stage) DO NOTHING`
+  }
 }
 
 /** The last plan's hashes and time, or `null` before the first plan. */

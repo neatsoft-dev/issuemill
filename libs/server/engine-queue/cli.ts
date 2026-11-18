@@ -25,6 +25,8 @@ export const KINDS: Record<DecisionKind, string> = {
   [DecisionKind.WouldHoldMerge]: `would_hold_merge`,
   [DecisionKind.WouldFileFix]: `would_file_fix`,
   [DecisionKind.WouldAlert]: `would_alert`,
+  [DecisionKind.WouldHoldRelease]: `would_hold_release`,
+  [DecisionKind.WouldReleaseStep]: `would_release_step`,
 }
 
 /**

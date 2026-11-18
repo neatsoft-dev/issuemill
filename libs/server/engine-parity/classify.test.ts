@@ -10,6 +10,7 @@ import {
   LIVE_LATER,
   MERGING,
   oldQueueHolds,
+  RELEASING,
   WAITS_IN_QUEUE,
   WATCHING,
 } from "@server/engine-queue/queue.ts"
@@ -353,6 +354,7 @@ const CLEAR_ROWS: [string, Partial<DecisionRow>][] = [
 /** The rows that say nothing about the issue's blockers, each as its writer words it. */
 const SILENT_ROWS: [string, Partial<DecisionRow>][] = [
   [`a merge in code`, { reason: MERGING }],
+  [`a release in code`, { reason: RELEASING }],
   [`a pipeline watch`, { reason: WATCHING }],
   [`a load hold`, { reason: `held: user CPU pressure 50% over 40%` }],
   [`the finish cap`, { reason: `held: 2 finishing runs at the cap of 2` }],

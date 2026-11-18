@@ -10,7 +10,7 @@ import { type } from "arktype"
 import { Day } from "@domain/engine"
 import type { Outcome } from "./cli.ts"
 import { runProject } from "./mirror.ts"
-import { RED_MAIN_KINDS } from "./queue.ts"
+import { UNCOMPARED_KINDS } from "./queue.ts"
 import {
   compareDay,
   dayEnd,
@@ -70,8 +70,8 @@ export async function readReportInputs(sql: postgres.Sql, day: string): Promise<
   const to = dayEnd(day)
   const early = new Date(from.getTime() - MATCH_SLACK_MS)
   return await sql.begin(`ISOLATION LEVEL REPEATABLE READ READ ONLY`, async (tx) => {
-    // The queue comparison reads whether an item would start; a red-main row says nothing of that.
-    const compared = tx`kind NOT IN ${tx(RED_MAIN_KINDS)}`
+    // The queue comparison reads whether an item would start; these rows say nothing of that.
+    const compared = tx`kind NOT IN ${tx(UNCOMPARED_KINDS)}`
     const issues = tx`
       SELECT issue FROM tick_decisions
        WHERE at >= ${from} AND at < ${to} AND issue IS NOT NULL AND ${compared}

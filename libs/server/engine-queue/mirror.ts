@@ -25,8 +25,10 @@ import {
   pressureLimitOf,
   pressureOtherLimitOf,
 } from "./load-hold.ts"
+import { UNBLOCK } from "./queue.ts"
 import type { PendingMerge, RedMain } from "./red-main.ts"
 import { ISSUE_REF } from "./refs.ts"
+import type { ChainItem, MirroredRelease } from "./releases.ts"
 
 /** The daily budget in whole dollars when `daily_budget_usd` is unset or no valid budget. */
 export const DAILY_BUDGET_USD = 300
@@ -111,16 +113,18 @@ export interface Inputs {
    */
   taken: string[]
   /**
-   * The queued issues whose PR the old tick merges in code (`engine_queue.merges` set). With
-   * {@link Inputs.watching} they are the old `merging`, except for its issues with an unfinished
-   * release, which arrive with spy4x/ringmaster#451.
+   * The queued issues the old tick handles in code: their PR merges (`engine_queue.merges` set) or
+   * their release is unfinished ({@link Inputs.releasing}). With {@link Inputs.watching} they are
+   * the old `merging`.
    */
   merging: string[]
+  /** The issues with a release whose stage is not `done`, `failed` or `resolved`: the old `RELEASING`. */
+  releasing: string[]
   /** The queued issues that only watch a pipeline (`engine_queue.watches` set, no `merges`). */
   watching: string[]
   /**
-   * The waiting issues with `engine_queue.merges` set. The old tick reads `merging` after its
-   * `requeueWaiting`, so one it queues again in the same pass counts as merging.
+   * The waiting issues with `engine_queue.merges` set or an unfinished release. The old tick reads
+   * `merging` after its `requeueWaiting`, so one it queues again in the same pass counts as merging.
    */
   waitingMerges: string[]
   /** The issues the old engine's queue holds as `blocked` or `done`: settled for the plan. */
@@ -155,6 +159,10 @@ export interface Inputs {
   redMains: RedMain[]
   /** The queued and waiting issues with `engine_queue.merges` set, with the stored value. */
   pendingMerges: PendingMerge[]
+  /** Every mirrored release (`engine_releases`), oldest first, without its recipe. */
+  releases: MirroredRelease[]
+  /** The old queue's rows with an `unblock:` source, which chain releases together. */
+  releaseChain: ChainItem[]
 }
 
 /** An old queue row the old tick does not start as it stands: `done`, `blocked` or `waiting`. */
@@ -292,8 +300,15 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     SELECT issue FROM engine_queue WHERE run_id IS NOT NULL ORDER BY issue`
   const taken = await tx<{ issue: string }[]>`
     SELECT issue FROM engine_queue WHERE status = 'claimed' ORDER BY issue`
+  // A function: each use needs a query of its own.
+  const unfinished = () =>
+    tx<{ issue: string }[]>`
+    SELECT issue FROM engine_releases WHERE stage NOT IN ('done', 'failed', 'resolved')`
+  const releasing = await unfinished()
   const merging = await tx<{ issue: string }[]>`
-    SELECT issue FROM engine_queue WHERE status = 'queued' AND merges IS NOT NULL ORDER BY issue`
+    SELECT issue FROM engine_queue
+     WHERE status = 'queued' AND (merges IS NOT NULL OR issue IN (${unfinished()}))
+     ORDER BY issue`
   const watching = await tx<{ issue: string }[]>`
     SELECT issue FROM engine_queue
      WHERE status = 'queued' AND watches IS NOT NULL AND merges IS NULL ORDER BY issue`
@@ -301,7 +316,9 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     SELECT issue, status, updated_at AS "updatedAt", waits_on AS "waitsOn" FROM engine_queue
      WHERE status IN ('blocked', 'done', 'waiting') ORDER BY issue`
   const waitingMerges = await tx<{ issue: string }[]>`
-    SELECT issue FROM engine_queue WHERE status = 'waiting' AND merges IS NOT NULL ORDER BY issue`
+    SELECT issue FROM engine_queue
+     WHERE status = 'waiting' AND (merges IS NOT NULL OR issue IN (${unfinished()}))
+     ORDER BY issue`
   const handoffs = await tx<{ issue: string; handoff: string }[]>`
     SELECT issue, handoff FROM engine_queue
      WHERE status IN ('queued', 'waiting') AND COALESCE(handoff, '') <> '' ORDER BY issue`
@@ -313,6 +330,13 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
   const pendingMerges = await tx<PendingMerge[]>`
     SELECT issue, merges FROM engine_queue
      WHERE status IN ('queued', 'waiting') AND merges IS NOT NULL ORDER BY issue`
+  const releases = await tx<MirroredRelease[]>`
+    SELECT id, repo, issue, version, stage, joined_to AS "joinedTo", created_at AS "createdAt"
+      FROM engine_releases ORDER BY id`
+  const releaseChain = await tx<ChainItem[]>`
+    SELECT issue, source, status IN ('queued', 'claimed')
+        AND issue NOT IN (SELECT issue FROM engine_releases) AS unmerged
+      FROM engine_queue WHERE source LIKE ${`${UNBLOCK}%`} ORDER BY issue`
   const [{ finishing }] = await tx<{ finishing: number }[]>`
     SELECT COUNT(DISTINCT e.run_id)::int AS finishing FROM engine_events e
       JOIN engine_runs r ON r.id = e.run_id
@@ -361,6 +385,7 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     claimed: claimed.map((row) => row.issue),
     taken: taken.map((row) => row.issue),
     merging: merging.map((row) => row.issue),
+    releasing: releasing.map((row) => row.issue),
     watching: watching.map((row) => row.issue),
     waitingMerges: waitingMerges.map((row) => row.issue),
     blockedOrDone: held.filter((row) => row.status !== `waiting`).map((row) => row.issue),
@@ -383,5 +408,7 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     mergeStopped: mergeRuns.filter((row) => row.stopped).map((row) => row.issue),
     redMains: redMains.map((row) => ({ ...row })),
     pendingMerges: pendingMerges.map((row) => ({ ...row })),
+    releases: releases.map((row) => ({ ...row })),
+    releaseChain: releaseChain.map((row) => ({ ...row })),
   }
 }

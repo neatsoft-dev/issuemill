@@ -36,17 +36,27 @@ export enum DecisionKind {
   WouldFileFix = 9,
   /** The old engine would send the urgent alert of a new red streak. */
   WouldAlert = 10,
+  /** The old engine would hold the item's queued release; the reason says why. */
+  WouldHoldRelease = 12,
+  /** The item's release reached the stage the reason names. */
+  WouldReleaseStep = 13,
 }
 
-/**
- * The kinds the red-main step records. The shadow report's queue comparison leaves them out: they
- * sit beside an item's other rows and say nothing about whether it would start.
- */
+/** The kinds the red-main step records. */
 export const RED_MAIN_KINDS = [
   DecisionKind.WouldHoldMerge,
   DecisionKind.WouldFileFix,
   DecisionKind.WouldAlert,
 ]
+
+/** The kinds the release step records. */
+export const RELEASE_KINDS = [DecisionKind.WouldHoldRelease, DecisionKind.WouldReleaseStep]
+
+/**
+ * The kinds the shadow report's queue comparison leaves out: they sit beside an item's other rows
+ * and say nothing about whether it would start.
+ */
+export const UNCOMPARED_KINDS = [...RED_MAIN_KINDS, ...RELEASE_KINDS]
 
 /** Why a project off shadow mode still starts nothing. */
 export const LIVE_LATER = `live starts arrive with the handover (spy4x/ringmaster#60)`
@@ -56,6 +66,12 @@ export const LIVE_LATER = `live starts arrive with the handover (spy4x/ringmaste
  * checks pass, so it takes no lead slot (spy4x/ringmaster#377).
  */
 export const MERGING = `the tick merges its PR when the checks pass`
+
+/**
+ * Why an item with an unfinished release and no merge left is skipped: the old tick takes the
+ * release to its end in code, so it takes no lead slot (spy4x/ringmaster#451).
+ */
+export const RELEASING = `the tick finishes its release`
 
 /**
  * Why an item whose pipeline watch has not settled is skipped: the old tick handles the watch in

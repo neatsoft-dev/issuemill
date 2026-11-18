@@ -22,7 +22,7 @@ The tick writes only this instance's tables, never the mirror's or GitHub.
 
 | Source               | What the tick takes from it                                                                                                                                                                      |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| The mirror           | The old engine's settings (paused, daily budget, overall ceiling, each repository's planner order and planning input), projects and lead limits, runs, events, the issues its queue claimed, its queue rows' handoffs, merges and merge flags, and its red mains. |
+| The mirror           | The old engine's settings (paused, daily budget, overall ceiling, each repository's planner order and planning input), projects and lead limits, runs, events, the issues its queue claimed, its queue rows' handoffs, merges and merge flags, its red mains, and its releases (never their recipes). |
 | The usage cache      | Session and weekly usage, as the old engine cached it. The tick never runs `claude -p /usage`.                                                                                                   |
 | GitHub, through `gh` | Focus repositories' issues and milestones, tooling fixes from `spy4x/dotfiles` and `spy4x/ringmaster`, blockers, stale claims, the checks of pull requests a handoff names, and every 10 minutes "Waiting on you" and the owner's open PRs with their comments (the gate sweep). |
 
@@ -85,6 +85,20 @@ The rest runs in one transaction; another tick running at the same time makes th
    `would_hold_merge` row when a PR of it is in a red repository, unless the item is that
    repository's fix issue. The row is extra: the item keeps its own decision below. Merges that
    are no list, and entries without a string `pr`, count as no PR.
+
+   **The releases** come right after, under the same condition: while the old engine is paused
+   there is no row and `tick_release_steps` stays as it is. Each stage of a mirrored release that
+   `tick_release_steps` does not hold yet is one `would_release_step` row. The mirror can lag, so a
+   release seen further along `queued`, `bump-pr`, `checks`, `tag-build`, `publish`, `done` than its
+   furthest recorded stage records the skipped stages too, in order. `joined`, `failed` and
+   `resolved` are recorded as themselves, and so is any stage of a release that joined another or
+   left that path, because it never walked the stages between. A stage the tick does not know is
+   ignored. Then each held `queued` release gets one `would_hold_release` row on every pass, oldest
+   first. A repository with a `failed` release or one at `bump-pr`, `checks`, `tag-build` or
+   `publish` holds all its queued releases. In a free repository the oldest queued release takes the
+   turn and the younger ones wait behind it. That oldest one is itself held for up to 30 minutes
+   after it was recorded when it has no version, its old queue row has an `unblock:` source, and
+   another row with that source in the same repository is `queued` or `claimed` with no release yet.
 2. **The stops**, in the old engine's order: paused, today's spend at the budget, the overall
    ceiling reached, session usage at 90% or weekly at 95%. The first that holds is one `stopped`
    row, and the pass ends.
@@ -249,9 +263,14 @@ Merges in code are a decision only: an item the old tick merges is skipped
 ([spy4x/ringmaster#377](https://github.com/spy4x/ringmaster/issues/377)), and the old engine still
 merges. The gate sweep is a decision only too. So is a red main: the tick files no fix issue,
 sends no alert and calls neither GitHub nor Woodpecker for it. It reads the mirror, so unlike the
-old tick it holds while the mirrored row exists even when Woodpecker cannot be read. The idle hold
-is read, never set: the old engine sets it after an idle streak. Not here yet: answers, leases, the hold's setting and the merges
-themselves, which the old engine does until the handover (spy4x/ringmaster#60).
+old tick it holds while the mirrored row exists even when Woodpecker cannot be read. Releases are a
+decision only too: the tick publishes, tags and pushes nothing and calls neither GitHub, JSR nor
+Woodpecker for them. The old tick resolves a failed release by reading GitHub and JSR; the shadow
+tick reads the mirror, so a failed release holds its repository until the mirror shows `resolved`.
+An item with an unfinished release is skipped like one the old tick merges, and takes no lead slot.
+The idle hold is read, never set: the old engine sets it after an idle streak. Not here yet:
+answers, leases, the hold's setting, and the merges and releases themselves, which the old engine
+does until the handover (spy4x/ringmaster#60).
 
 ## When a pass runs
 
@@ -278,13 +297,14 @@ pass.
 | Table             | What it holds                                                                          |
 | ----------------- | -------------------------------------------------------------------------------------- |
 | `queue_items`     | One row per issue: rank, status (1 queued, 2 waiting, 3 dropped), reason, blockers     |
-| `tick_decisions`  | One row per decision (kind 1–10), all rows of a tick sharing `tick_id`                 |
+| `tick_decisions`  | One row per decision (kind 1–13), all rows of a tick sharing `tick_id`                 |
 | `queue_projects`  | Per project, `shadow`; a project without a row is in shadow mode                       |
 | `queue_plan`      | One row: the last plan's hashes and time, which decide when to plan again              |
 | `gate_sweep`      | One row: when the last gate sweep started                                              |
 | `gate_adoptions`  | One row per PR head the gate sweep adopted (`pr`, `head`, `adopted_at`)                |
 | `tick_load_holds` | One row per held pass: signal, value, limit and what it let through; kept for 30 days |
 | `tick_red_mains`  | One row per red streak the tick has decided (`repo`, `pipeline`, `issue`), deleted when main is green |
+| `tick_release_steps` | One row per release and stage the tick has recorded (`release_id`, `stage`)         |
 
 A project set to `shadow = false` still starts nothing: its items get `stopped` with the reason
 "live starts arrive with the handover (spy4x/ringmaster#60)".

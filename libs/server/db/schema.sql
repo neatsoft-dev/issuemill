@@ -2289,13 +2289,14 @@ CREATE TABLE tick_decisions (
     project TEXT,
     issue TEXT,
     -- 1 would_start, 2 skipped, 3 waiting, 4 dropped, 5 stopped, 6 would_continue, 7 would_plan,
-    -- 8 would_hold_merge, 9 would_file_fix, 10 would_alert.
+    -- 8 would_hold_merge, 9 would_file_fix, 10 would_alert, 12 would_hold_release,
+    -- 13 would_release_step.
     kind INT2 NOT NULL,
     reason TEXT NOT NULL,
     rank INT4,
     -- The issues a `waiting` decision waits on.
     waits_on TEXT[] NOT NULL DEFAULT '{}',
-    CONSTRAINT tick_decisions_kind_check CHECK (kind BETWEEN 1 AND 10)
+    CONSTRAINT tick_decisions_kind_check CHECK (kind BETWEEN 1 AND 13)
 );
 
 CREATE INDEX tick_decisions_by_tick ON tick_decisions (tick_id, id);
@@ -2503,4 +2504,12 @@ CREATE TABLE tick_red_mains (
     repo TEXT PRIMARY KEY,
     pipeline INT4 NOT NULL,
     issue TEXT
+);
+
+-- The release stages the shadow tick has decided (docs/engine-queue.md), one row per release and
+-- stage.
+CREATE TABLE tick_release_steps (
+    release_id INT4 NOT NULL,
+    stage TEXT NOT NULL,
+    PRIMARY KEY (release_id, stage)
 );

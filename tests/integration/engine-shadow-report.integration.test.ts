@@ -55,6 +55,20 @@ Deno.test(`the report's inputs leave out the red-main decision kinds`, async () 
   })
 })
 
+Deno.test(`the report still reads a day holding release decisions`, async () => {
+  await withEngineSchema(SHADOW_MIGRATIONS, async (sql) => {
+    await tickAt(sql, `05:00`, [
+      pick(`spy4x/financy#1`),
+      pick(`spy4x/financy#2`, { kind: DecisionKind.WouldHoldRelease, reason: `held release` }),
+      pick(`spy4x/financy#3`, { kind: DecisionKind.WouldReleaseStep, reason: `reached checks` }),
+    ])
+    const inputs = await readReportInputs(sql, DAY)
+    expect(inputs.decisions.map((row) => [row.issue, row.kind])).toEqual([
+      [`spy4x/financy#1`, DecisionKind.WouldStart],
+    ])
+  })
+})
+
 Deno.test(`the report reads one UTC day from Postgres and sorts its issues into buckets`, async () => {
   await withEngineSchema(SHADOW_MIGRATIONS, async (sql) => {
     await tickAt(sql, `04:55`, [pick(`spy4x/financy#1`), pick(`spy4x/financy#2`)])

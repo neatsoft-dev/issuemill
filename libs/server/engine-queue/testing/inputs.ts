@@ -27,6 +27,7 @@ export const inputs = (over: Partial<Inputs> = {}): Inputs => ({
   claimed: [],
   taken: [],
   merging: [],
+  releasing: [],
   watching: [],
   waitingMerges: [],
   blockedOrDone: [],
@@ -40,6 +41,8 @@ export const inputs = (over: Partial<Inputs> = {}): Inputs => ({
   mergeStopped: [],
   redMains: [],
   pendingMerges: [],
+  releases: [],
+  releaseChain: [],
   ...over,
 })
 
