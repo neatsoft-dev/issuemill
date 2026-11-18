@@ -37,21 +37,8 @@ import { applyMigrations } from "./migrations.ts"
  * `DB_NAME` (recipe in docs/handoff.md); it fails when they are missing rather than skipping.
  */
 
-const ENGINE_MIGRATIONS = [
-  `2026_12_16_0004_engine_tables.sql`,
-  `2026_12_16_0021_engine_load_hold_signals.sql`,
-  `2026_12_16_0005_engine_transcripts.sql`,
-  `2026_12_16_0014_projects_added.sql`,
-  `2026_12_16_0015_ask_answers.sql`,
-  `2026_12_16_0017_project_lead_limits.sql`,
-  `2026_12_16_0018_daily_budget.sql`,
-  `2026_12_16_0019_engine_red_main.sql`,
-  `2026_12_16_0022_engine_outcomes_causes.sql`,
-  `2026_12_16_0024_engine_wakes_red_mains_releases.sql`,
-]
-
 /**
- * Runs `body` on a fresh schema with the engine tables. `app` reads that schema the way the API
+ * Runs `body` on a fresh schema with every migration. `app` reads that schema the way the API
  * does, through a client with `postgres.camel`, which renames columns and the keys of JSON values.
  */
 async function withSchema(
@@ -75,7 +62,7 @@ async function withSchema(
   })
   try {
     await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql, ENGINE_MIGRATIONS)
+    await applyMigrations(sql)
     await body(sql, app)
   } finally {
     await app.end({ timeout: 5 })

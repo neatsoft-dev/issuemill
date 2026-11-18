@@ -29,23 +29,6 @@ import { applyMigrations } from "./migrations.ts"
  * (recipe in docs/handoff.md); it fails when they are missing rather than skipping.
  */
 
-const MIGRATIONS = [
-  `2026_12_16_0004_engine_tables.sql`,
-  `2026_12_16_0021_engine_load_hold_signals.sql`,
-  `2026_12_16_0005_engine_transcripts.sql`,
-  `2026_12_16_0007_engine_queue.sql`,
-  `2026_12_16_0008_tick_decision_kinds.sql`,
-  `2026_12_16_0019_engine_red_main.sql`,
-  `2026_12_16_0022_engine_outcomes_causes.sql`,
-  `2026_12_16_0023_tick_load_holds.sql`,
-  `2026_12_16_0024_engine_wakes_red_mains_releases.sql`,
-  `2026_12_16_0026_tick_red_mains.sql`,
-  `2026_12_16_0028_tick_releases.sql`,
-  `2026_12_16_0029_tick_decision_start.sql`,
-  `2026_12_16_0006_engine_runs.sql`,
-  `2026_12_16_0030_runs_lead_mode.sql`,
-  `2026_12_16_0031_queue_claims.sql`,
-]
 const NOW = new Date(`2026-11-12T05:00:00.000Z`)
 const AFTER_LEASE = new Date(NOW.getTime() + LEAD_LEASE_MS)
 const ISSUE = `spy4x/financy#1`
@@ -62,7 +45,7 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
   })
   try {
     await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql, MIGRATIONS)
+    await applyMigrations(sql)
     await body(sql)
   } finally {
     await sql.end({ timeout: 5 })
@@ -115,7 +98,7 @@ Deno.test(`the signals count running lead and planning runs against the mirror's
 
 Deno.test(`a read of a mirror without its tables throws`, async () => {
   await withSchema(async (sql) => {
-    await sql`DROP TABLE engine_project_limits`
+    await sql`DROP TABLE engine_project_limits CASCADE`
     await expect(readSignals(sql)).rejects.toThrow(`engine_project_limits`)
   })
 })

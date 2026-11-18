@@ -124,8 +124,13 @@ export const GROUPS: TestGroup[] = [
       `tests/monitoring-alerts.test.ts`,
     ],
   },
+  // Compares the migrations with the ones git holds on the base branch.
   {
-    flags: [`--allow-read=libs/server/db/migrations`],
+    flags: [
+      `--allow-read=libs/server/db/migrations`,
+      `--allow-run=git`,
+      `--allow-env=CI_PIPELINE_EVENT,CI_COMMIT_TARGET_BRANCH`,
+    ],
     paths: [`tests/migration-names.test.ts`],
   },
   {
@@ -306,7 +311,7 @@ export function runAllReason(changes: Change[]): string | undefined {
 }
 
 /** Runs `git <args>` and returns its stdout; throws with its stderr when it fails. */
-async function git(args: string[]): Promise<string> {
+export async function git(args: string[]): Promise<string> {
   const { success, stdout, stderr } = await new Deno.Command(`git`, { args }).output()
   const decoder = new TextDecoder()
   if (!success) throw new Error(`git ${args[0]} failed: ${decoder.decode(stderr).trim()}`)

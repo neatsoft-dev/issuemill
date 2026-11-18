@@ -29,18 +29,10 @@ import { callCost } from "@server/engine-runs/cost.ts"
 import { applyMigrations } from "./migrations.ts"
 
 /**
- * The transcript import (docs/engine-import.md) against a real Postgres with the engine migrations
+ * The transcript import (docs/engine-import.md) against a real Postgres with every migration
  * applied, over in-memory transcripts. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe
  * in docs/handoff.md); it fails when they are missing rather than skipping.
  */
-
-const ENGINE_MIGRATIONS = [
-  `2026_12_16_0004_engine_tables.sql`,
-  `2026_12_16_0021_engine_load_hold_signals.sql`,
-  `2026_12_16_0005_engine_transcripts.sql`,
-  `2026_12_16_0019_engine_red_main.sql`,
-  `2026_12_16_0024_engine_wakes_red_mains_releases.sql`,
-]
 
 const SESSION = `01a1d100-0000-7000-8000-000000000001`
 const PATH = `${ROOT}/-srv-code-app/${SESSION}.jsonl`
@@ -63,7 +55,7 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
   })
   try {
     await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql, ENGINE_MIGRATIONS)
+    await applyMigrations(sql)
     await body(sql)
   } finally {
     await sql.end({ timeout: 5 })

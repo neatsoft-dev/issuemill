@@ -21,21 +21,6 @@ import { applyMigrations } from "./migrations.ts"
  * and `DB_NAME` (recipe in docs/handoff.md); it fails when they are missing rather than skipping.
  */
 
-const MIGRATIONS = [
-  `2026_12_16_0004_engine_tables.sql`,
-  `2026_12_16_0021_engine_load_hold_signals.sql`,
-  `2026_12_16_0005_engine_transcripts.sql`,
-  `2026_12_16_0006_engine_runs.sql`,
-  `2026_12_16_0007_engine_queue.sql`,
-  `2026_12_16_0008_tick_decision_kinds.sql`,
-  `2026_12_16_0010_engine_asks.sql`,
-  `2026_12_16_0011_engine_waiting.sql`,
-  `2026_12_16_0019_engine_red_main.sql`,
-  `2026_12_16_0022_engine_outcomes_causes.sql`,
-  `2026_12_16_0023_tick_load_holds.sql`,
-  `2026_12_16_0024_engine_wakes_red_mains_releases.sql`,
-  `2026_12_16_0031_queue_claims.sql`,
-]
 const NOW = new Date(`2026-11-12T05:00:00.000Z`)
 const later = (ms: number) => new Date(NOW.getTime() + ms)
 const FINANCY = `spy4x/financy`
@@ -54,7 +39,7 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
   })
   try {
     await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql, MIGRATIONS)
+    await applyMigrations(sql)
     await body(sql)
   } finally {
     await sql.end({ timeout: 5 })

@@ -41,14 +41,7 @@ import { HOLD_LAG_MS, LOOKBACK_MS, redMainSection } from "@server/engine-parity/
 import { reportSection } from "@server/engine-parity/report.ts"
 import { GOOD_PER_DAY } from "@server/engine-pushes/push.ts"
 import { DIGEST_TITLE } from "@server/engine-report/cli.ts"
-import {
-  at,
-  DAY,
-  pick,
-  SHADOW_MIGRATIONS,
-  tickAt,
-  withEngineSchema,
-} from "./engine-shadow-fixtures.ts"
+import { at, DAY, pick, tickAt, withEngineSchema } from "./engine-shadow-fixtures.ts"
 
 /**
  * The parity report (docs/engine-parity.md) read from a SQLite file of the old engine's shape and
@@ -56,22 +49,6 @@ import {
  * `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md); it fails when they are missing
  * rather than skipping.
  */
-
-const MIGRATIONS = [
-  ...SHADOW_MIGRATIONS,
-  `2026_12_16_0005_engine_transcripts.sql`,
-  `2026_12_16_0019_engine_red_main.sql`,
-  `2026_12_16_0022_engine_outcomes_causes.sql`,
-  `2026_12_16_0023_tick_load_holds.sql`,
-].sort()
-
-/** What a real shadow tick writes to, beside what the report reads. */
-const TICK_MIGRATIONS = [
-  ...MIGRATIONS,
-  `2026_12_16_0006_engine_runs.sql`,
-  `2026_12_16_0020_gate_sweep.sql`,
-  `2026_12_16_0031_queue_claims.sql`,
-].sort()
 
 /** One of the old engine's lead runs, as its SQLite file holds it. */
 const oldRun = (issue: string, startedAt: Date) => ({
@@ -83,7 +60,7 @@ const oldRun = (issue: string, startedAt: Date) => ({
 })
 
 Deno.test(`the report compares the views, the day's spend and the queue, each with a verdict`, async () => {
-  await withEngineSchema(MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     Deno.env.set(`TZ`, ENGINE_TIME_ZONE)
     const db = createOldEngine()
     insertSample(db)
@@ -152,7 +129,7 @@ Deno.test(`the report compares the views, the day's spend and the queue, each wi
 })
 
 Deno.test(`an old start the new engine skipped as watching is explained; another skip is not`, async () => {
-  await withEngineSchema(MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     Deno.env.set(`TZ`, ENGINE_TIME_ZONE)
     const db = createOldEngine()
     insertRow(db, `runs`, oldRun(`spy4x/financy#1`, at(`05:03`)))
@@ -271,7 +248,7 @@ const watchedRow = (sql: postgres.Sql) =>
     ON CONFLICT (issue) DO NOTHING`
 
 Deno.test(`an old start after a blocker closed on an item waiting in the new queue is explained`, async () => {
-  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     const lines = await parkedLine(sql, `05:12`, [
       { time: `05:00`, blocked: true },
       { time: `05:10`, blocked: true },
@@ -282,7 +259,7 @@ Deno.test(`an old start after a blocker closed on an item waiting in the new que
 })
 
 Deno.test(`an old start after a watch passed on an item waiting in the new queue is explained`, async () => {
-  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     const lines = await parkedLine(sql, `05:12`, [
       { time: `05:00`, blocked: true, pipeline: `running` },
       { time: `05:10`, blocked: true, pipeline: `running` },
@@ -293,7 +270,7 @@ Deno.test(`an old start after a watch passed on an item waiting in the new queue
 })
 
 Deno.test(`a watch the old engine already cleared, with its blocker still open, is explained`, async () => {
-  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     const lines = await parkedLine(
       sql,
       `05:12`,
@@ -312,7 +289,7 @@ Deno.test(`a watch the old engine already cleared, with its blocker still open, 
 })
 
 Deno.test(`an old start of an item the next pass still holds waiting stays unexplained`, async () => {
-  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     const lines = await parkedLine(sql, `05:12`, [
       { time: `05:00`, blocked: true },
       { time: `05:10`, blocked: true },
@@ -323,7 +300,7 @@ Deno.test(`an old start of an item the next pass still holds waiting stays unexp
 })
 
 Deno.test(`an old start at the last pass of an item waiting in the new queue is explained`, async () => {
-  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     const lines = await parkedLine(sql, `05:10`, [
       { time: `05:00`, blocked: true },
       { time: `05:10`, blocked: true },
@@ -349,7 +326,7 @@ const requeuedAt0520 = (over: Partial<ParkedPass> = {}): ParkedPass[] => [
 ]
 
 Deno.test(`a slot skip says nothing about blockers: the waiting row after it decides`, async () => {
-  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     const lines = await parkedLine(
       sql,
       `05:12`,
@@ -365,7 +342,7 @@ Deno.test(`a slot skip says nothing about blockers: the waiting row after it dec
 })
 
 Deno.test(`a load hold says nothing about blockers: the waiting row after it decides`, async () => {
-  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     const lines = await parkedLine(sql, `05:12`, [
       ...requeuedAt0520({ pressure: 50 }),
       { time: `05:30`, blocked: true },
@@ -379,7 +356,7 @@ Deno.test(`a load hold says nothing about blockers: the waiting row after it dec
 })
 
 Deno.test(`a slot skip with no later row leaves the old start unexplained`, async () => {
-  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     const lines = await parkedLine(sql, `05:12`, requeuedAt0520(), oneSlotUntil(sql, `05:30`))
     expect(await reasonsAfterStart(sql)).toEqual([projectFull(`financy`, 1, 1)])
     expect(lines).toEqual([[PARKED_ISSUE, Cause.OtherDecision, false]])
@@ -387,7 +364,7 @@ Deno.test(`a slot skip with no later row leaves the old start unexplained`, asyn
 })
 
 Deno.test(`a closed blocker with a free slot after a slot skip stays explained`, async () => {
-  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     const lines = await parkedLine(
       sql,
       `05:12`,
@@ -403,7 +380,7 @@ Deno.test(`a closed blocker with a free slot after a slot skip stays explained`,
 })
 
 Deno.test(`the pushes section reads the mirrored pushes, runs, over-$100 events and asks`, async () => {
-  await withEngineSchema(MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     const db = createOldEngine()
     const runId = uuidV7()
     insertRow(db, `runs`, {
@@ -482,7 +459,7 @@ const prStat = (sql: postgres.Sql, n: number, mergedAt: Date | null) =>
       ${mergedAt ? `MERGED` : `OPEN`}, ${mergedAt}, ${at(`23:00`)})`
 
 Deno.test(`a day with no holds reads as empty and its red-main section is clean`, async () => {
-  await withEngineSchema(MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     const inputs = await readRedMain(sql, DAY)
     expect(inputs).toEqual({ day: DAY, held: [], releases: [], merges: [] })
     expect(redMainSection(inputs).clean).toBe(true)
@@ -490,7 +467,7 @@ Deno.test(`a day with no holds reads as empty and its red-main section is clean`
 })
 
 Deno.test(`the red-main read keeps holds and releases from a day before to the lag after`, async () => {
-  await withEngineSchema(MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     const first = new Date(dayStart(DAY).getTime() - LOOKBACK_MS)
     const end = new Date(dayEnd(DAY).getTime() + HOLD_LAG_MS)
     const edges = [
@@ -510,7 +487,7 @@ Deno.test(`the red-main read keeps holds and releases from a day before to the l
 })
 
 Deno.test(`a malformed PR in a hold reason is skipped and the report still reads`, async () => {
-  await withEngineSchema(MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     await tickAt(sql, `05:00`, [
       holdRow(`${FINANCY}#oops`),
       holdRow(`${FINANCY}#5' OR 1=1 --`),
@@ -524,7 +501,7 @@ Deno.test(`a malformed PR in a hold reason is skipped and the report still reads
 })
 
 Deno.test(`a held PR with no merge time, or no row in the mirror, counts as not merged`, async () => {
-  await withEngineSchema(MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     await tickAt(sql, `05:00`, [holdRow(`${FINANCY}#5`), holdRow(`${FINANCY}#6`)])
     await prStat(sql, 5, null)
     const inputs = await readRedMain(sql, DAY)
@@ -534,7 +511,7 @@ Deno.test(`a held PR with no merge time, or no row in the mirror, counts as not 
 })
 
 Deno.test(`real rows: a merge on the red main is unexplained, one after the release agrees`, async () => {
-  await withEngineSchema(MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     // PR 5 merges on a red main: its hold rows stop right before the merge, as they do live.
     await tickAt(sql, `05:00`, [holdRow(`${FINANCY}#5`), holdRow(`${FINANCY}#6`)])
     await tickAt(sql, `05:10`, [holdRow(`${FINANCY}#5`), holdRow(`${FINANCY}#6`)])
@@ -557,7 +534,7 @@ Deno.test(`real rows: a merge on the red main is unexplained, one after the rele
 })
 
 Deno.test(`the pushes read the tick's alert rows and skip one that names no repository`, async () => {
-  await withEngineSchema(MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     const alert = (reason: string) =>
       pick(``, { kind: DecisionKind.WouldAlert, reason, issue: null })
     await tickAt(sql, `05:00`, [alert(`would alert: ${RED_WHY}`), alert(`would alert: garbled`)])
@@ -567,7 +544,7 @@ Deno.test(`the pushes read the tick's alert rows and skip one that names no repo
 })
 
 Deno.test(`the load holds are both tables' rows of the day, the old ones 5 minutes past each edge`, async () => {
-  await withEngineSchema(MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     const newHold = (tickId: string, holdAt: string) =>
       sql`INSERT INTO tick_load_holds (tick_id, at, signal, value, lim)
           VALUES (${tickId}, ${holdAt}, 'cpu-pressure', 50, 40)`
@@ -604,7 +581,7 @@ Deno.test(`the load holds are both tables' rows of the day, the old ones 5 minut
 })
 
 Deno.test(`real ticks around a hold leave an old-queue waiting issue unexplained and a slot skip explained`, async () => {
-  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     const FINANCY = `spy4x/financy`
     const [waiting, slotOnly] = [`${FINANCY}#1`, `${FINANCY}#2`]
     const WHY = `user CPU pressure 50% over 40%`
@@ -673,23 +650,12 @@ Deno.test(`real ticks around a hold leave an old-queue waiting issue unexplained
   })
 })
 
-/** Every engine migration the daily report's reader needs, beside the shadow's. */
-const REPORT_MIGRATIONS = [
-  ...MIGRATIONS,
-  `2026_12_16_0006_engine_runs.sql`,
-  `2026_12_16_0009_engine_pushes.sql`,
-  `2026_12_16_0011_engine_waiting.sql`,
-  `2026_12_16_0012_digest_push_kind.sql`,
-  `2026_12_16_0013_engine_lessons.sql`,
-  `2026_12_16_0018_daily_budget.sql`,
-].sort()
-
 /** The old engine's `digests` table, which the shared old schema does not hold. */
 const DIGESTS_DDL = `CREATE TABLE digests (id TEXT PRIMARY KEY, at TEXT NOT NULL,
   since TEXT NOT NULL, text TEXT NOT NULL, data TEXT, summary TEXT) STRICT`
 
 Deno.test(`the report section reads the old daily report from SQLite and compares it with the mirror's`, async () => {
-  await withEngineSchema(REPORT_MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     const db = createOldEngine()
     expect(await readReport(db, sql, DAY)).toEqual({ day: DAY, table: false, digests: [] })
     db.exec(DIGESTS_DDL)
@@ -774,7 +740,7 @@ Deno.test(`the report section reads the old daily report from SQLite and compare
 })
 
 Deno.test(`good news is capped from the engine day's start, before the report's UTC day`, async () => {
-  await withEngineSchema(MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     const db = createOldEngine()
     // 2026-11-11 17:00Z starts the engine day (Asia/Ho_Chi_Minh) that holds the report's day.
     const evening = (hour: number) => new Date(`2026-11-11T${hour}:00:00.000Z`)
@@ -869,7 +835,7 @@ async function startAfterRelease(sql: postgres.Sql, release: ReturnType<typeof o
 }
 
 Deno.test(`an old start right after its release is done is explained from the mirrored rows`, async () => {
-  await withEngineSchema(MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     expect(await startAfterRelease(sql, oldRelease(1, `done`, at(`05:02`)))).toEqual([
       [RELEASED, Cause.ReleaseEndedFirst, true],
     ])
@@ -877,7 +843,7 @@ Deno.test(`an old start right after its release is done is explained from the mi
 })
 
 Deno.test(`an old start while its release is unfinished stays unexplained from the mirrored rows`, async () => {
-  await withEngineSchema(MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     expect(await startAfterRelease(sql, oldRelease(1, `publish`, at(`05:02`)))).toEqual([
       [RELEASED, Cause.OtherDecision, false],
     ])
@@ -966,7 +932,7 @@ async function closedIssueStart(
 }
 
 Deno.test(`a closed issue's start after a failed release is explained`, async () => {
-  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     expect(await closedIssueStart(sql, [{ id: 1, stage: `failed` }])).toEqual([
       [RELEASED, Cause.ReleaseEndedFirst, true],
     ])
@@ -974,7 +940,7 @@ Deno.test(`a closed issue's start after a failed release is explained`, async ()
 })
 
 Deno.test(`a closed issue's start after a done release with after-steps is explained`, async () => {
-  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     expect(await closedIssueStart(sql, [{ id: 1, stage: `done`, after: `announce it` }])).toEqual([
       [RELEASED, Cause.ReleaseEndedFirst, true],
     ])
@@ -982,7 +948,7 @@ Deno.test(`a closed issue's start after a done release with after-steps is expla
 })
 
 Deno.test(`a closed issue's start after a done release with no after-steps stays unexplained`, async () => {
-  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     expect(await closedIssueStart(sql, [{ id: 1, stage: `done` }])).toEqual([
       [RELEASED, Cause.OtherDecision, false],
     ])
@@ -990,7 +956,7 @@ Deno.test(`a closed issue's start after a done release with no after-steps stays
 })
 
 Deno.test(`a closed issue's start after a done release with an empty after stays unexplained`, async () => {
-  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     expect(await closedIssueStart(sql, [{ id: 1, stage: `done`, after: `` }])).toEqual([
       [RELEASED, Cause.OtherDecision, false],
     ])
@@ -998,7 +964,7 @@ Deno.test(`a closed issue's start after a done release with an empty after stays
 })
 
 Deno.test(`a closed issue's start after a release seen failed before the pass and resolved inside the window stays unexplained`, async () => {
-  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     const ends = [{ id: 1, stage: `resolved`, seen: `failed` }]
     expect(await closedIssueStart(sql, ends)).toEqual([
       [RELEASED, Cause.OtherDecision, false],
@@ -1008,7 +974,7 @@ Deno.test(`a closed issue's start after a release seen failed before the pass an
 })
 
 Deno.test(`a closed issue's start after a failed release the latest pass already saw stays unexplained`, async () => {
-  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     const ends = [{ id: 1, stage: `failed`, seen: `failed` }]
     expect(await closedIssueStart(sql, ends)).toEqual([
       [RELEASED, Cause.OtherDecision, false],
@@ -1018,7 +984,7 @@ Deno.test(`a closed issue's start after a failed release the latest pass already
 })
 
 Deno.test(`a closed issue's start after a done release with after-steps the latest pass already saw stays unexplained`, async () => {
-  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     const ends = [{ id: 1, stage: `done`, after: `announce it`, seen: `done` }]
     expect(await closedIssueStart(sql, ends)).toEqual([
       [RELEASED, Cause.OtherDecision, false],
@@ -1028,7 +994,7 @@ Deno.test(`a closed issue's start after a done release with after-steps the late
 })
 
 Deno.test(`a closed issue's start is explained when the pass skipped another queued issue`, async () => {
-  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     expect(await closedIssueStart(sql, [{ id: 1, stage: `failed` }], true)).toEqual([
       [RELEASED, Cause.ReleaseEndedFirst, true],
     ])
@@ -1036,7 +1002,7 @@ Deno.test(`a closed issue's start is explained when the pass skipped another que
 })
 
 Deno.test(`a closed issue's start stays unexplained while any release of it is unfinished`, async () => {
-  await withEngineSchema(TICK_MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     const ends = [{ id: 1, stage: `failed` }, { id: 2, stage: `publish` }]
     expect(await closedIssueStart(sql, ends)).toEqual([
       [RELEASED, Cause.OtherDecision, false],
@@ -1045,7 +1011,7 @@ Deno.test(`a closed issue's start stays unexplained while any release of it is u
 })
 
 Deno.test(`the releases read carry the first pass that saw each one failed or done`, async () => {
-  await withEngineSchema(MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     const db = createOldEngine()
     insertRow(db, `releases`, oldRelease(1, `resolved`, at(`06:00`)))
     insertRow(db, `releases`, {
@@ -1109,7 +1075,7 @@ Deno.test(`the releases read carry the first pass that saw each one failed or do
 })
 
 Deno.test(`an unreadable release row or a failed query throws`, async () => {
-  await withEngineSchema(MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     const db = createOldEngine()
     insertRow(db, `releases`, oldRelease(1, `done`, at(`05:02`)))
     const mirrored = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)

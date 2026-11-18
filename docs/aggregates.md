@@ -62,11 +62,13 @@ start.
    is a counter, not the calendar, so never use today's date.
 3. Name the file `YYYY_MM_DD_NNNN_words_in_snake_case.sql`. A statement that cannot run in a
    transaction ends in `.no_transaction.sql`.
-4. Append the name as the last line of `ON_MAIN` in `tests/migration-names.test.ts`.
 
 The runner applies files in name order, so a file that sorts too early breaks an empty database.
-When another pull request merges a migration first, rename yours past it. Never rename one on
-`main`: databases know it by its name.
+`tests/migration-names.test.ts` compares your files with `main` in git. When another pull request
+merges a migration first, that test fails on your branch once it sees the new `main`: rename yours
+past it. Branches need not be up to date to merge, so two pull requests can still land out of
+order; the same test then fails on the push to `main`. Never rename one on `main`: databases know
+it by its name.
 
 ### 3. Repository: `libs/server/notes/`
 
@@ -186,9 +188,8 @@ A new column on notes, such as a colour, touches these files, in this order. To 
 existing field touches, run `git grep -c -w tagIds`; the group time zone (#785) is a recent
 example of a whole field change.
 
-1. **Migration.** A new file in `libs/server/db/migrations/` ("Naming a migration" above), the
-   same column in `libs/server/db/schema.sql`, and the file's name appended to `ON_MAIN` in
-   `tests/migration-names.test.ts`.
+1. **Migration.** A new file in `libs/server/db/migrations/` ("Naming a migration" above) and the
+   same column in `libs/server/db/schema.sql`.
 2. **Domain.** The field on `Note` and in the payload schemas (`noteCreatePayloadSchema`,
    `noteUpdatePayloadSchema`) in `libs/domain/notes/+lib.ts`.
 3. **Repository.** The reads and writes in `libs/server/notes/postgres-note-repository.ts`, and

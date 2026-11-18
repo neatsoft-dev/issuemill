@@ -41,19 +41,11 @@ import { ANSWER, resultLine, spendLine } from "@server/engine-runs/testing/sampl
 import { applyMigrations } from "./migrations.ts"
 
 /**
- * The run lifecycle (docs/engine-runs.md) on a real Postgres with the runs migration applied, with
+ * The run lifecycle (docs/engine-runs.md) on a real Postgres with every migration applied, with
  * a fake runner, fake files and a fake `claude`. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and
  * `DB_NAME` (recipe in docs/handoff.md); it fails when they are missing rather than skipping.
  */
 
-/** The runs tables and the later changes to their event kinds. */
-const RUNS_MIGRATIONS = [
-  `2026_12_16_0006_engine_runs.sql`,
-  `2026_12_16_0009_engine_pushes.sql`,
-  `2026_12_16_0016_stop_now_request.sql`,
-  `2026_12_16_0025_handoff_nudge_event.sql`,
-  `2026_12_16_0030_runs_lead_mode.sql`,
-]
 const RUNS_DIR = `/state/runs`
 const T0 = new Date(`2026-11-12T10:00:00.000Z`)
 
@@ -82,7 +74,7 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
   })
   try {
     await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql, RUNS_MIGRATIONS)
+    await applyMigrations(sql)
     await body(sql)
   } finally {
     await sql.end({ timeout: 5 })

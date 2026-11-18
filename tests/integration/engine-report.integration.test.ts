@@ -35,18 +35,6 @@ import { applyMigrations } from "./migrations.ts"
  * are missing rather than skipping.
  */
 
-const MIGRATIONS = [
-  `2026_12_16_0004_engine_tables.sql`,
-  `2026_12_16_0021_engine_load_hold_signals.sql`,
-  `2026_12_16_0005_engine_transcripts.sql`,
-  `2026_12_16_0006_engine_runs.sql`,
-  `2026_12_16_0009_engine_pushes.sql`,
-  `2026_12_16_0012_digest_push_kind.sql`,
-  `2026_12_16_0018_daily_budget.sql`,
-  `2026_12_16_0019_engine_red_main.sql`,
-  `2026_12_16_0022_engine_outcomes_causes.sql`,
-  `2026_12_16_0024_engine_wakes_red_mains_releases.sql`,
-]
 const at = (iso: string) => new Date(`2026-11-${iso}:00.000Z`)
 
 async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
@@ -61,7 +49,7 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
   })
   try {
     await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql, MIGRATIONS)
+    await applyMigrations(sql)
     await body(sql)
   } finally {
     await sql.end({ timeout: 5 })

@@ -26,7 +26,7 @@ import { type ConditionReads, MAX_WATCH_MS } from "@server/engine-queue/wakes.ts
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
-import { applyMigrations } from "./migrations.ts"
+import { applyMigrations, migrationNames } from "./migrations.ts"
 
 /**
  * The shadow tick (docs/engine-queue.md) on a real Postgres with the mirror's tables and its own,
@@ -36,29 +36,12 @@ import { applyMigrations } from "./migrations.ts"
 
 const RED_MAINS_MIGRATION = `2026_12_16_0026_tick_red_mains.sql`
 const RELEASES_MIGRATION = `2026_12_16_0028_tick_releases.sql`
-const MIGRATIONS = [
-  `2026_12_16_0004_engine_tables.sql`,
-  `2026_12_16_0021_engine_load_hold_signals.sql`,
-  `2026_12_16_0005_engine_transcripts.sql`,
-  `2026_12_16_0007_engine_queue.sql`,
-  `2026_12_16_0008_tick_decision_kinds.sql`,
-  `2026_12_16_0019_engine_red_main.sql`,
-  `2026_12_16_0020_gate_sweep.sql`,
-  `2026_12_16_0022_engine_outcomes_causes.sql`,
-  `2026_12_16_0023_tick_load_holds.sql`,
-  `2026_12_16_0024_engine_wakes_red_mains_releases.sql`,
-  RED_MAINS_MIGRATION,
-  RELEASES_MIGRATION,
-  `2026_12_16_0029_tick_decision_start.sql`,
-  `2026_12_16_0006_engine_runs.sql`,
-  `2026_12_16_0031_queue_claims.sql`,
-]
 const NOW = new Date(`2026-11-12T05:00:00.000Z`)
 const FINANCY = `spy4x/financy`
 
 async function withSchema(
   body: (sql: postgres.Sql) => Promise<void>,
-  migrations: readonly string[] = MIGRATIONS,
+  migrations: readonly string[] = migrationNames(),
 ): Promise<void> {
   const settings = buildPostgresOptions(requireDbConnection())
   const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
@@ -74,6 +57,8 @@ async function withSchema(
     await applyMigrations(sql, migrations)
     // A gate sweep that just ran, so a test not about the sweep sees no `gh search prs`.
     await sql`INSERT INTO gate_sweep (swept_at) VALUES (${NOW})`
+    // A waiting read that just ran, so a test not about it sees no `gh` call from `checkWaiting`.
+    await sql`INSERT INTO waiting_checks (repo, checked_at) VALUES (${FINANCY}, ${NOW})`
     await body(sql)
   } finally {
     await sql.end({ timeout: 5 })
@@ -2709,12 +2694,12 @@ Deno.test(`a pass stopped by the ceiling or the budget still records the hold`, 
 Deno.test(`a streak seeded by the migration records no fix or alert decision`, async () => {
   await withSchema(async (sql) => {
     await redMain(sql, FINANCY, 7, `${FINANCY}#90`)
-    await applyMigrations(sql, [RED_MAINS_MIGRATION, RELEASES_MIGRATION])
+    await applyMigrations(sql, migrationNames().filter((name) => name >= RED_MAINS_MIGRATION))
     await ready(sql)
     await pendingMerge(sql, `${FINANCY}#1`, `${FINANCY}#11`)
     await tick(deps(sql, github(P1(1))))
     expect(await redKinds(sql)).toEqual([HOLD])
-  }, MIGRATIONS.filter((name) => name !== RED_MAINS_MIGRATION && name !== RELEASES_MIGRATION))
+  }, migrationNames().filter((name) => name < RED_MAINS_MIGRATION))
 })
 
 Deno.test(`a pass that fails records no streak, so the next pass still decides it`, async () => {
@@ -3304,14 +3289,14 @@ Deno.test(`a pass that fails records no step, so the next pass still records it`
 Deno.test(`a release seeded by the migration records no step for its current stage`, async () => {
   await withSchema(async (sql) => {
     await release(sql, { id: 1, stage: `checks`, version: `1.2.3` })
-    await applyMigrations(sql, [RELEASES_MIGRATION])
+    await applyMigrations(sql, migrationNames().filter((name) => name >= RELEASES_MIGRATION))
     await ready(sql)
     await releasePass(sql)
     expect(await releaseStepRows(sql)).toEqual([])
     await setStage(sql, 1, `publish`)
     await releasePass(sql)
     expect(await releaseStepRows(sql)).toEqual(reached(1, `tag-build`, `publish`))
-  }, MIGRATIONS.filter((name) => name !== RELEASES_MIGRATION))
+  }, migrationNames().filter((name) => name < RELEASES_MIGRATION))
 })
 
 Deno.test(`a release with an unexpected stage or an unreadable recipe fails no pass`, async () => {

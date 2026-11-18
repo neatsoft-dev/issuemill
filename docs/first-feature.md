@@ -37,8 +37,7 @@ deno test --no-prompt --allow-read=. libs/domain/projects tests/dockerfile-base.
    one step past the newest file in that folder
    ([Naming a migration](aggregates.md#2-database-libsserverdb)).
 2. Append the same table to `libs/server/db/schema.sql`.
-3. Append the file's name as the last line of `ON_MAIN` in `tests/migration-names.test.ts`.
-4. Restart the stack, which applies the migration:
+3. Restart the stack, which applies the migration:
 
    ```sh
    deno task dev
@@ -47,7 +46,8 @@ deno test --no-prompt --allow-read=. libs/domain/projects tests/dockerfile-base.
 Check it:
 
 ```sh
-deno test --no-prompt --allow-read=. tests/migration-names.test.ts
+deno test --no-prompt --allow-read=libs/server/db/migrations --allow-run=git \
+  --allow-env=CI_PIPELINE_EVENT,CI_COMMIT_TARGET_BRANCH tests/migration-names.test.ts
 ```
 
 ## 3. The repository

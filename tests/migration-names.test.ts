@@ -8,231 +8,326 @@
  * empty one, where the tables it changes do not exist yet (spy4x/template#351). The date in a name
  * is a counter, not the calendar: the names already run ahead of it.
  *
- * `ON_MAIN` is how this test knows what is on `main` without the network. Each pull request that
- * adds a migration appends its file name as the last line, and changes no other line. The test
- * cannot tell an appended line from an inserted one: a name put into the middle of the list, or a
- * file renamed or deleted together with its line, stays green. A reviewer reads the diff of the
- * list for that.
+ * The test compares the working tree with a base it reads from git, and uses no network: only
+ * Woodpecker's clone step holds this private repository's GitHub login.
+ *
+ * - A `pull_request` run compares with `refs/remotes/origin/<target>`, which its clone fetches. A
+ *   new file must sort after that tip's newest. Only a file present where the branch forked can be
+ *   renamed or deleted: a file newer on the target is one the branch has not merged yet.
+ * - A `pull_request_metadata` run (a title edit) checks name format only: its clone fetches no
+ *   target branch, and the head's `pull_request` run made the comparison.
+ * - Any other Woodpecker run compares with `HEAD^`. Branches need not be up to date to merge, so
+ *   two pull requests can each pass and land out of order; the push to `main` is what catches it.
+ * - A local run, such as the pre-push hook, compares with `origin/main`, or with `HEAD^` when
+ *   `HEAD` is `origin/main`.
+ *
+ * A base that cannot be read, or that holds no migrations, throws: the rule must never pass only
+ * because the comparison did not happen.
  */
 
 import { expect } from "@std/expect"
 import { fromFileUrl } from "@std/path"
+import { git } from "../infra/scripts/test.ts"
 
 const MIGRATIONS_DIR = fromFileUrl(new URL("../libs/server/db/migrations", import.meta.url))
-
-/** Every migration on `main`, oldest first. Append only: never insert, reorder, rename or remove. */
-const ON_MAIN: readonly string[] = [
-  "2026_01_26_0001_init.sql",
-  "2026_01_26_0002_auth_profiles_audit.sql",
-  "2026_01_27_0001_drop_user_profiles.sql",
-  "2026_08_18_0001_group_core.sql",
-  "2026_08_18_0002_personal_group_backfill.sql",
-  "2026_09_24_0001_auth_package_tables.sql",
-  "2026_09_30_0001_push_token_one_per_device.sql",
-  "2026_09_30_0002_totp_failure_counter.sql",
-  "2026_10_01_0001_idempotency_keys.sql",
-  "2026_10_02_0001_notes.sql",
-  "2026_10_03_0001_idempotency_claim_token.sql",
-  "2026_10_03_0002_outbox_jobs.sql",
-  "2026_10_04_0001_groups_ms_precision.sql",
-  "2026_10_05_0001_user_settings.sql",
-  "2026_10_06_0001_password_reset.sql",
-  "2026_10_07_0001_group_kind_removed.sql",
-  "2026_10_08_0001_audit_outlives_group.sql",
-  "2026_10_08_0002_email_verification.sql",
-  "2026_10_09_0001_audit_request_id_128.sql",
-  "2026_10_10_0001_auth_audit_identifier_320.sql",
-  "2026_10_11_0001_billing.sql",
-  "2026_10_12_0001_billing_grace_period.sql",
-  "2026_10_12_0002_group_invitations.sql",
-  "2026_10_13_0001_billing_trial_end.sql",
-  "2026_10_13_0002_group_single_owner.sql",
-  "2026_10_14_0001_subscription_quantity.sql",
-  "2026_10_15_0001_subscription_ever_active.sql",
-  "2026_10_16_0001_billing_handover.sql",
-  "2026_10_17_0001_subscribers.sql",
-  "2026_10_18_0001_group_appearance.sql",
-  "2026_10_19_0001_audit_activity.sql",
-  "2026_10_20_0001_account_deletion.sql",
-  "2026_10_22_0001_notifications.sql",
-  "2026_10_23_0001_notes_deleted_indexes.sql",
-  "2026_10_23_0002_auth_session_devices.sql",
-  "2026_10_24_0001_users_last_seen.sql",
-  "2026_10_25_0001_api_tokens.sql",
-  "2026_10_26_0001_starter_data.sql",
-  "2026_10_27_0001_tags.sql",
-  "2026_10_28_0001_api_tokens_purged_audit.sql",
-  "2026_10_29_0001_idempotency_claim_token_no_default.sql",
-  "2026_10_30_0001_api_token_hardening.sql",
-  "2026_11_01_0001_close_given_up_outbox_rows.sql",
-  "2026_11_02_0001_push_endpoint_2048.sql",
-  "2026_11_03_0001_users_onboarding.sql",
-  "2026_11_04_0001_sign_in_method_audit.sql",
-  "2026_11_05_0001_password_failures.sql",
-  "2026_11_06_0001_notifications_unread_purge.sql",
-  "2026_11_07_0001_sign_in_method_changes.sql",
-  "2026_11_08_0001_users_blocked.sql",
-  "2026_11_09_0001_admin_stats_indexes.sql",
-  "2026_11_12_0001_push_device_removed_audit.sql",
-  "2026_11_13_0001_newsletter_admin_audit.sql",
-  "2026_11_13_0002_admin_user_actions.sql",
-  "2026_11_14_0001_backup_status.sql",
-  "2026_11_16_0001_admin_billing.sql",
-  "2026_11_17_0001_sign_up_requests.sql",
-  "2026_11_18_0001_auth_audits_ip_index.no_transaction.sql",
-  "2026_11_18_0002_auth_audits_operator_index.no_transaction.sql",
-  "2026_11_18_0003_users_created_at_index.no_transaction.sql",
-  "2026_11_18_0004_users_last_seen_at_index.no_transaction.sql",
-  "2026_11_18_0005_users_blocked_index.no_transaction.sql",
-  "2026_11_20_0001_user_preferences.sql",
-  "2026_11_21_0001_password_check_failures.sql",
-  "2026_11_22_0001_note_search.sql",
-  "2026_11_23_0001_users_trial.sql",
-  "2026_11_24_0001_groups_imported_at.sql",
-  "2026_11_25_0001_auth_passkeys.sql",
-  "2026_11_26_0001_guest_accounts.sql",
-  "2026_11_27_0001_hex_colours.sql",
-  "2026_11_28_0001_outbox_cancelled_at.sql",
-  "2026_11_29_0001_sign_in_links.sql",
-  "2026_11_30_0001_blog_posts.sql",
-  "2026_12_01_0001_data_exports.sql",
-  "2026_12_04_0001_telegram.sql",
-  "2026_12_04_0002_note_attachments.sql",
-  "2026_12_05_0001_profile_pictures.sql",
-  "2026_12_06_0001_contact_links.sql",
-  "2026_12_06_0002_images.sql",
-  "2026_12_07_0001_catalog.sql",
-  "2026_12_08_0001_tracking_links.sql",
-  "2026_12_09_0001_mail_language.sql",
-  "2026_12_10_0001_blog_language.sql",
-  "2026_12_11_0001_push_token_session.sql",
-  "2026_12_11_0002_group_change_tombstones.sql",
-  "2026_12_12_0001_blog_reading_minutes.sql",
-  "2026_12_13_0001_blog_author_url.sql",
-  "2026_12_13_0002_blog_slug_redirects.sql",
-  "2026_12_14_0001_blog_post_revisions.sql",
-  "2026_12_14_0002_email_codes.sql",
-  "2026_12_14_0003_group_time_zone.sql",
-  "2026_12_14_0004_blog_publishing.sql",
-  "2026_12_15_0001_subscription_billing_period.sql",
-  "2026_12_15_0002_blog_sharing_channels.sql",
-  "2026_12_16_0001_blog_share_read_errors.sql",
-  "2026_12_16_0002_blog_auto_post.sql",
-  "2026_12_16_0003_imports.sql",
-  "2026_12_16_0004_engine_tables.sql",
-  "2026_12_16_0005_engine_transcripts.sql",
-  "2026_12_16_0006_engine_runs.sql",
-  "2026_12_16_0007_engine_queue.sql",
-  "2026_12_16_0008_tick_decision_kinds.sql",
-  "2026_12_16_0009_engine_pushes.sql",
-  "2026_12_16_0010_engine_asks.sql",
-  "2026_12_16_0011_engine_waiting.sql",
-  "2026_12_16_0012_digest_push_kind.sql",
-  "2026_12_16_0013_engine_lessons.sql",
-  "2026_12_16_0014_projects_added.sql",
-  "2026_12_16_0015_ask_answers.sql",
-  "2026_12_16_0016_stop_now_request.sql",
-  "2026_12_16_0017_project_lead_limits.sql",
-  "2026_12_16_0018_daily_budget.sql",
-  "2026_12_16_0019_engine_red_main.sql",
-  "2026_12_16_0020_gate_sweep.sql",
-  "2026_12_16_0021_engine_load_hold_signals.sql",
-  "2026_12_16_0022_engine_outcomes_causes.sql",
-  "2026_12_16_0023_tick_load_holds.sql",
-  "2026_12_16_0024_engine_wakes_red_mains_releases.sql",
-  "2026_12_16_0025_handoff_nudge_event.sql",
-  "2026_12_16_0026_tick_red_mains.sql",
-  "2026_12_16_0028_tick_releases.sql",
-  "2026_12_16_0029_tick_decision_start.sql",
-  "2026_12_16_0030_runs_lead_mode.sql",
-  "2026_12_16_0031_queue_claims.sql",
-]
+/** The same folder as git names it, from the repository's root. */
+const MIGRATIONS_PATH = `libs/server/db/migrations/`
+const LOCAL_BASE = `refs/remotes/origin/main`
 
 // `.no_transaction.sql` is the runner's ending for a statement that cannot run in a transaction.
 const NAME = /^\d{4}_\d{2}_\d{2}_\d{4}_[a-z0-9]+(_[a-z0-9]+)*(\.no_transaction)?\.sql$/
 
+type Env = (name: string) => string | undefined
+type Git = (args: string[]) => Promise<string>
+
+/** The commits a tree is compared with: the tip new files must sort after, and where it forked. */
+interface BaseRefs {
+  tip: string
+  forkPoint: string
+}
+
+/** The migrations of the base, read from `BaseRefs`. */
+interface Base {
+  tip: string
+  onTip: readonly string[]
+  atForkPoint: readonly string[]
+}
+
+/** `tip` and the commit where `HEAD` forked from it. */
+async function forkedFrom(tip: string, run: Git): Promise<BaseRefs> {
+  try {
+    return { tip, forkPoint: (await run([`merge-base`, tip, `HEAD`])).trim() }
+  } catch (error) {
+    throw new Error(`cannot compare HEAD with ${tip}: ${(error as Error).message}`, {
+      cause: error,
+    })
+  }
+}
+
+/** What this run compares the tree with; undefined when it makes no comparison. */
+async function baseRefs(env: Env, run: Git): Promise<BaseRefs | undefined> {
+  const parent = { tip: `HEAD^`, forkPoint: `HEAD^` }
+  const event = env(`CI_PIPELINE_EVENT`)
+  if (event === `pull_request_metadata`) return undefined
+  if (event === `pull_request`) {
+    const target = env(`CI_COMMIT_TARGET_BRANCH`)
+    if (!target) throw new Error(`CI_COMMIT_TARGET_BRANCH is unset on a pull_request run.`)
+    return forkedFrom(`refs/remotes/origin/${target}`, run)
+  }
+  if (event) return parent
+  let commits: string[]
+  try {
+    commits = (await run([`rev-parse`, LOCAL_BASE, `HEAD`])).trim().split(`\n`)
+  } catch (error) {
+    throw new Error(
+      `cannot read ${LOCAL_BASE}, so run \`git fetch origin main\`: ${(error as Error).message}`,
+      { cause: error },
+    )
+  }
+  return commits[0] === commits[1] ? parent : forkedFrom(LOCAL_BASE, run)
+}
+
+/** The migration file names at `ref`. Throws when git cannot read them or finds none. */
+async function namesAt(ref: string, run: Git): Promise<string[]> {
+  let listing: string
+  try {
+    listing = await run([`ls-tree`, `-z`, `--name-only`, `--full-tree`, ref, `--`, MIGRATIONS_PATH])
+  } catch (error) {
+    throw new Error(`cannot read the migrations at ${ref}: ${(error as Error).message}`, {
+      cause: error,
+    })
+  }
+  const names = listing.split(`\0`).filter(Boolean).map((path) =>
+    path.slice(MIGRATIONS_PATH.length)
+  )
+  if (names.length === 0) throw new Error(`${ref} holds no migrations in ${MIGRATIONS_PATH}.`)
+  return names
+}
+
 /**
- * What is wrong with the migration files `inTree`, given the names `onMain` in the order they were
- * added. One sentence per problem; empty when the names follow the rule.
+ * What is wrong with the migration files `inTree`, given the `base` they are compared with, or
+ * their name format alone without one. One sentence per problem; empty when they follow the rule.
  */
-export function nameProblems(inTree: readonly string[], onMain: readonly string[]): string[] {
+export function nameProblems(inTree: readonly string[], base?: Base): string[] {
   const problems: string[] = []
-  const newest = onMain.at(-1) ?? ""
-  for (let i = 1; i < onMain.length; i++) {
-    if (!(onMain[i - 1] < onMain[i])) {
-      problems.push(`ON_MAIN: ${onMain[i]} is listed after ${onMain[i - 1]} but sorts before it.`)
-    }
-  }
-  for (const name of onMain) {
+  for (const name of base?.atForkPoint ?? []) {
     if (!inTree.includes(name)) {
-      problems.push(`${name} is on main but has no file: a migration is never renamed or deleted.`)
+      problems.push(
+        `${name} is on the base but has no file: a migration is never renamed or deleted.`,
+      )
     }
   }
+  const newest = base && [...base.onTip].sort().at(-1)!
   for (const name of [...inTree].sort()) {
     if (!NAME.test(name)) {
       problems.push(
         `${name} is not named YYYY_MM_DD_NNNN_words_in_snake_case.sql or .no_transaction.sql.`,
       )
-    } else if (onMain.includes(name)) {
-      continue
-    } else if (name < newest) {
+    } else if (base && newest && !base.onTip.includes(name) && name < newest) {
       problems.push(
-        `${name} sorts before ${newest}, the newest migration on main: rename it to sort after.`,
+        `${name} sorts before ${newest}, the newest migration on ${base.tip}: rename it to sort after.`,
       )
-    } else {
-      problems.push(`${name} is new: append it as the last line of ON_MAIN in this test.`)
     }
   }
   return problems
 }
 
-Deno.test("every migration file is listed, and none sorts before the newest one on main", () => {
+/** `nameProblems` for this run's base. `env` and `run` stand in for the process's in tests. */
+export async function migrationProblems(
+  inTree: readonly string[],
+  env: Env = (name) => Deno.env.get(name),
+  run: Git = git,
+): Promise<string[]> {
+  const refs = await baseRefs(env, run)
+  if (!refs) return nameProblems(inTree)
+  return nameProblems(inTree, {
+    tip: refs.tip,
+    onTip: await namesAt(refs.tip, run),
+    atForkPoint: await namesAt(refs.forkPoint, run),
+  })
+}
+
+Deno.test("every migration file is well named, and none sorts before the newest on its base", async () => {
   const inTree = [...Deno.readDirSync(MIGRATIONS_DIR)].map((entry) => entry.name)
   expect(inTree.length).toBeGreaterThan(0)
-  expect(nameProblems(inTree, ON_MAIN)).toEqual([])
+  expect(await migrationProblems(inTree)).toEqual([])
 })
 
 const A = "2026_10_27_0001_tags.sql"
 const B = "2026_10_28_0001_api_tokens_purged_audit.sql"
+const C = "2026_10_30_0001_api_token_hardening.sql"
+const LATE = "2026_11_01_0001_probe.sql"
+const EARLY = "2026_10_12_0003_probe.sql"
 
-Deno.test("a new migration that sorts before the newest one on main is refused", () => {
-  // Today's date, while the names on main already run ahead of the calendar.
-  expect(nameProblems([A, B, "2026_10_12_0003_probe.sql"], [A, B])).toEqual([
-    `2026_10_12_0003_probe.sql sorts before ${B}, the newest migration on main: rename it to sort after.`,
-  ])
-  // Between the two newest is still before the newest.
-  expect(nameProblems([A, B, "2026_10_27_0002_probe.sql"], [A, B])).toHaveLength(1)
+const TARGET = `refs/remotes/origin/main`
+const FORK_POINT = `fork-point`
+const PULL_REQUEST = { CI_PIPELINE_EVENT: `pull_request`, CI_COMMIT_TARGET_BRANCH: `main` }
+/** The events that compare with the commit before `HEAD`. */
+const PARENT_EVENTS = [`push`, `tag`, `cron`]
+
+/**
+ * Runs `migrationProblems` with `env` and a git that holds `commits`, each a ref and the migrations
+ * at it. Any other ref fails, as git does. `headIsMain` makes `HEAD` the same commit as `origin/main`.
+ */
+async function check(
+  inTree: readonly string[],
+  env: Record<string, string | undefined>,
+  commits: Record<string, readonly string[]>,
+  headIsMain = false,
+): Promise<{ problems: string[]; calls: string[][] }> {
+  const calls: string[][] = []
+  const unknown = (ref: string) => Promise.reject(new Error(`unknown revision ${ref}`))
+  const problems = await migrationProblems(inTree, (name) => env[name], (args) => {
+    calls.push(args)
+    const ref = args[0] === `ls-tree` ? args[4] : args[1]
+    if (!(ref in commits)) return unknown(ref)
+    if (args[0] === `rev-parse`) {
+      return Promise.resolve(`${headIsMain ? `head` : `main`}\nhead\n`)
+    }
+    if (args[0] === `merge-base`) return Promise.resolve(`${FORK_POINT}\n`)
+    return Promise.resolve(commits[ref].map((name) => `${MIGRATIONS_PATH}${name}\0`).join(``))
+  })
+  return { problems, calls }
+}
+
+/** The refs `calls` listed migrations at. */
+const listed = (calls: string[][]) =>
+  calls.filter((args) => args[0] === `ls-tree`).map((args) => args[4])
+
+Deno.test("a pull request's new migration that sorts after the target's newest passes", async () => {
+  const commits = { [TARGET]: [A, B], [FORK_POINT]: [A, B] }
+  const { problems, calls } = await check([A, B, LATE], PULL_REQUEST, commits)
+  expect(problems).toEqual([])
+  expect(listed(calls)).toEqual([TARGET, FORK_POINT])
 })
 
-Deno.test("a new migration that sorts after the newest one passes once it is appended", () => {
-  const next = "2026_10_30_0001_api_token_hardening.sql"
-  const sameDay = "2026_10_28_0002_probe.no_transaction.sql"
-  expect(nameProblems([A, B, next], [A, B])).toEqual([
-    `${next} is new: append it as the last line of ON_MAIN in this test.`,
+Deno.test("a pull request's new migration that sorts before the target's newest is refused", async () => {
+  const sorted = (name: string, newest: string) =>
+    `${name} sorts before ${newest}, the newest migration on ${TARGET}: rename it to sort after.`
+  const upToDate = { [TARGET]: [A, B], [FORK_POINT]: [A, B] }
+  expect((await check([A, B, EARLY], PULL_REQUEST, upToDate)).problems).toEqual([
+    sorted(EARLY, B),
   ])
-  expect(nameProblems([A, B, next], [A, B, next])).toEqual([])
-  expect(nameProblems([A, B, sameDay], [A, B, sameDay])).toEqual([])
-})
-
-Deno.test("a list that is out of order, or names a file that is gone, is refused", () => {
-  expect(nameProblems([A, B], [B, A])).toEqual([
-    `ON_MAIN: ${A} is listed after ${B} but sorts before it.`,
-  ])
-  expect(nameProblems([B], [A, B])).toEqual([
-    `${A} is on main but has no file: a migration is never renamed or deleted.`,
+  // The target moved past the branch, whose file sorted last where it forked.
+  const between = "2026_10_29_0001_probe.sql"
+  const behind = { [TARGET]: [A, B, C], [FORK_POINT]: [A, B] }
+  expect((await check([A, B, between], PULL_REQUEST, behind)).problems).toEqual([
+    sorted(between, C),
   ])
 })
 
-Deno.test("a name outside the pattern is refused", () => {
+Deno.test("a branch behind its target is not taken for deleting the target's newer migration", async () => {
+  const commits = { [TARGET]: [A, B, C], [FORK_POINT]: [A, B] }
+  expect((await check([A, B], PULL_REQUEST, commits)).problems).toEqual([])
+})
+
+Deno.test("a pull request that renames or deletes a migration from its fork point is refused", async () => {
+  const commits = { [TARGET]: [A, B], [FORK_POINT]: [A, B] }
+  const gone = `${B} is on the base but has no file: a migration is never renamed or deleted.`
+  expect((await check([A], PULL_REQUEST, commits)).problems).toEqual([gone])
+  expect((await check([A, LATE], PULL_REQUEST, commits)).problems).toEqual([gone])
+})
+
+Deno.test("a pull request whose target ref cannot be read throws, naming the ref", async () => {
+  await expect(check([A], PULL_REQUEST, {})).rejects.toThrow(TARGET)
+})
+
+Deno.test("a pull request run with no target branch throws without asking git", async () => {
+  const calls: string[][] = []
+  const run = (args: string[]) => {
+    calls.push(args)
+    return Promise.resolve(``)
+  }
+  const env = (name: string) => name === `CI_PIPELINE_EVENT` ? `pull_request` : undefined
+  await expect(migrationProblems([A], env, run)).rejects.toThrow(`CI_COMMIT_TARGET_BRANCH`)
+  expect(calls).toEqual([])
+})
+
+Deno.test("a title edit checks the name format only and runs no git", async () => {
+  const env = { CI_PIPELINE_EVENT: `pull_request_metadata`, CI_COMMIT_TARGET_BRANCH: `main` }
+  const { problems, calls } = await check([A, `not-a-migration.sql`], env, {})
+  expect(problems).toEqual([
+    `not-a-migration.sql is not named YYYY_MM_DD_NNNN_words_in_snake_case.sql or .no_transaction.sql.`,
+  ])
+  expect(calls).toEqual([])
+})
+
+Deno.test("a run on main passes when its commit added the migration that sorts last", async () => {
+  for (const event of PARENT_EVENTS) {
+    const env = { CI_PIPELINE_EVENT: event }
+    const { problems, calls } = await check([A, B, LATE], env, { "HEAD^": [A, B] })
+    expect(problems).toEqual([])
+    expect(listed(calls)).toEqual([`HEAD^`, `HEAD^`])
+  }
+})
+
+Deno.test("a run on main fails when two pull requests landed their migrations out of order", async () => {
+  for (const event of PARENT_EVENTS) {
+    const env = { CI_PIPELINE_EVENT: event }
+    expect((await check([A, B, EARLY], env, { "HEAD^": [A, B] })).problems).toEqual([
+      `${EARLY} sorts before ${B}, the newest migration on HEAD^: rename it to sort after.`,
+    ])
+  }
+})
+
+Deno.test("a run on main throws when the commit before HEAD cannot be read", async () => {
+  for (const event of PARENT_EVENTS) {
+    await expect(check([A], { CI_PIPELINE_EVENT: event }, {})).rejects.toThrow(`HEAD^`)
+  }
+})
+
+Deno.test("a local run on a branch compares with origin/main like a pull request", async () => {
+  const commits = { [TARGET]: [A, B, C], [FORK_POINT]: [A, B] }
+  const passing = await check([A, B, LATE], {}, commits)
+  expect(passing.problems).toEqual([])
+  expect(listed(passing.calls)).toEqual([TARGET, FORK_POINT])
+  expect((await check([A, B, EARLY], {}, commits)).problems).toEqual([
+    `${EARLY} sorts before ${C}, the newest migration on ${TARGET}: rename it to sort after.`,
+  ])
+  expect((await check([A, LATE], {}, commits)).problems).toEqual([
+    `${B} is on the base but has no file: a migration is never renamed or deleted.`,
+  ])
+})
+
+Deno.test("a local run on origin/main itself compares with the commit before HEAD", async () => {
+  const commits = { [TARGET]: [A, B, LATE], "HEAD^": [A, B] }
+  const { problems, calls } = await check([A, B, LATE], {}, commits, true)
+  expect(problems).toEqual([])
+  expect(listed(calls)).toEqual([`HEAD^`, `HEAD^`])
+})
+
+Deno.test("a local run without origin/main throws and says to fetch it", async () => {
+  await expect(check([A], {}, {})).rejects.toThrow(`git fetch origin main`)
+})
+
+Deno.test("a base that holds no migrations throws rather than passes", async () => {
+  const empty = `holds no migrations`
+  await expect(check([A], PULL_REQUEST, { [TARGET]: [], [FORK_POINT]: [A] })).rejects.toThrow(empty)
+  await expect(check([A], PULL_REQUEST, { [TARGET]: [A], [FORK_POINT]: [] })).rejects.toThrow(empty)
+  await expect(check([A], { CI_PIPELINE_EVENT: `push` }, { "HEAD^": [] })).rejects.toThrow(empty)
+  await expect(check([A], {}, { [TARGET]: [], [FORK_POINT]: [] })).rejects.toThrow(empty)
+})
+
+Deno.test("a name outside the pattern is refused on every kind of run", async () => {
+  const commits = { [TARGET]: [A], [FORK_POINT]: [A], "HEAD^": [A] }
   for (
-    const name of [
-      "2026_10_29_1_probe.sql",
-      "2026-10-29-0001-probe.sql",
-      "2026_10_29_0001_Probe.sql",
+    const env of [
+      PULL_REQUEST,
+      { CI_PIPELINE_EVENT: `pull_request_metadata` },
+      { CI_PIPELINE_EVENT: `push` },
+      {},
     ]
   ) {
-    expect(nameProblems([A, name], [A])).toEqual([
-      `${name} is not named YYYY_MM_DD_NNNN_words_in_snake_case.sql or .no_transaction.sql.`,
-    ])
+    for (
+      const name of [
+        "2026_10_29_1_probe.sql",
+        "2026-10-29-0001-probe.sql",
+        "2026_10_29_0001_Probe.sql",
+      ]
+    ) {
+      expect((await check([A, name], env, commits)).problems).toEqual([
+        `${name} is not named YYYY_MM_DD_NNNN_words_in_snake_case.sql or .no_transaction.sql.`,
+      ])
+    }
   }
 })

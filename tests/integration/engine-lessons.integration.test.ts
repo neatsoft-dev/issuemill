@@ -23,20 +23,11 @@ import { resultLine } from "@server/engine-runs/testing/sample.ts"
 import { applyMigrations } from "./migrations.ts"
 
 /**
- * The engine's lessons and its shadow retro (docs/engine-lessons.md) on a real Postgres with the
- * mirror's tables, the runs, pushes and lessons migrations applied. Needs `DB_HOST`, `DB_USER`,
- * `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md); it fails when they are missing rather than
- * skipping.
+ * The engine's lessons and its shadow retro (docs/engine-lessons.md) on a real Postgres with every
+ * migration applied. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in
+ * docs/handoff.md); it fails when they are missing rather than skipping.
  */
 
-const MIGRATIONS = [
-  `2026_12_16_0004_engine_tables.sql`,
-  `2026_12_16_0021_engine_load_hold_signals.sql`,
-  `2026_12_16_0006_engine_runs.sql`,
-  `2026_12_16_0009_engine_pushes.sql`,
-  `2026_12_16_0013_engine_lessons.sql`,
-  `2026_12_16_0024_engine_wakes_red_mains_releases.sql`,
-]
 const T0 = new Date(`2026-11-13T03:00:00.000Z`)
 const DAY = 86_400_000
 const RUNS_DIR = `/state/runs`
@@ -54,7 +45,7 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
   })
   try {
     await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql, MIGRATIONS)
+    await applyMigrations(sql)
     await body(sql)
   } finally {
     await sql.end({ timeout: 5 })

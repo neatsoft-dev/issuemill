@@ -22,16 +22,11 @@ import {
 import { applyMigrations } from "./migrations.ts"
 
 /**
- * The engine's pushes (docs/engine-pushes.md) on a real Postgres with the runs and pushes
- * migrations applied, a fake ntfy and a scan that passes. Needs `DB_HOST`, `DB_USER`, `DB_PASS`
+ * The engine's pushes (docs/engine-pushes.md) on a real Postgres with every
+ * migration applied, a fake ntfy and a scan that passes. Needs `DB_HOST`, `DB_USER`, `DB_PASS`
  * and `DB_NAME` (recipe in docs/handoff.md); it fails when they are missing rather than skipping.
  */
 
-const MIGRATIONS = [
-  `2026_12_16_0006_engine_runs.sql`,
-  `2026_12_16_0009_engine_pushes.sql`,
-  `2026_12_16_0010_engine_asks.sql`,
-]
 const RUNS_DIR = `/state/runs`
 /** 10:00 in the engine's time zone (UTC+7). */
 const T0 = new Date(`2026-11-12T03:00:00.000Z`)
@@ -49,7 +44,7 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
   })
   try {
     await admin`CREATE SCHEMA ${admin(schema)}`
-    await applyMigrations(sql, MIGRATIONS)
+    await applyMigrations(sql)
     await body(sql)
   } finally {
     await sql.end({ timeout: 5 })

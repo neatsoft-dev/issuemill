@@ -4,14 +4,7 @@ import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { DecisionKind } from "@server/engine-queue/queue.ts"
 import { main, readReportInputs } from "@server/engine-queue/shadow-report-cli.ts"
-import {
-  at,
-  DAY,
-  pick,
-  SHADOW_MIGRATIONS,
-  tickAt,
-  withEngineSchema,
-} from "./engine-shadow-fixtures.ts"
+import { at, DAY, pick, tickAt, withEngineSchema } from "./engine-shadow-fixtures.ts"
 
 /**
  * The shadow report (docs/engine-shadow-report.md) read from a real Postgres holding the mirror's
@@ -33,7 +26,7 @@ async function run(
 }
 
 Deno.test(`the report's inputs leave out the red-main decision kinds`, async () => {
-  await withEngineSchema(SHADOW_MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     const held = { kind: DecisionKind.WouldHoldMerge, reason: `held merge` }
     await tickAt(sql, `05:00`, [
       pick(`spy4x/financy#1`),
@@ -57,7 +50,7 @@ Deno.test(`the report's inputs leave out the red-main decision kinds`, async () 
 })
 
 Deno.test(`the report still reads a day holding release decisions`, async () => {
-  await withEngineSchema(SHADOW_MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     await tickAt(sql, `05:00`, [
       pick(`spy4x/financy#1`),
       pick(`spy4x/financy#2`, { kind: DecisionKind.WouldHoldRelease, reason: `held release` }),
@@ -71,7 +64,7 @@ Deno.test(`the report still reads a day holding release decisions`, async () => 
 })
 
 Deno.test(`the report reads one UTC day from Postgres and sorts its issues into buckets`, async () => {
-  await withEngineSchema(SHADOW_MIGRATIONS, async (sql) => {
+  await withEngineSchema(async (sql) => {
     await tickAt(sql, `04:55`, [pick(`spy4x/financy#1`), pick(`spy4x/financy#2`)])
     await tickAt(sql, `05:00`, [
       pick(`spy4x/financy#1`),

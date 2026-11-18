@@ -18,12 +18,10 @@ interface CountRow extends postgres.Row {
 
 /** The migration that adds groups; the users inserted before it are what the backfill covers. */
 const GROUP_CORE_MIGRATION = "2026_08_18_0001_group_core.sql"
-/** Applied by the steps that check what they do to existing rows, after every other migration. */
-const MIGRATIONS_APPLIED_BY_STEPS = [
-  "2026_10_07_0001_group_kind_removed.sql",
-  "2026_10_08_0001_audit_outlives_group.sql",
-  "2026_10_09_0001_audit_request_id_128.sql",
-]
+// Applied by the steps that check what they do to existing rows, after every other migration.
+const GROUP_KIND_REMOVED_MIGRATION = "2026_10_07_0001_group_kind_removed.sql"
+const AUDIT_OUTLIVES_GROUP_MIGRATION = "2026_10_08_0001_audit_outlives_group.sql"
+const AUDIT_REQUEST_ID_MIGRATION = "2026_10_09_0001_audit_request_id_128.sql"
 
 Deno.test({
   name: "group core Postgres integration",
@@ -52,7 +50,8 @@ Deno.test({
       await applyMigrations(
         sql,
         migrationNames().filter((name) =>
-          name >= GROUP_CORE_MIGRATION && !MIGRATIONS_APPLIED_BY_STEPS.includes(name)
+          name >= GROUP_CORE_MIGRATION && name !== GROUP_KIND_REMOVED_MIGRATION &&
+          name !== AUDIT_OUTLIVES_GROUP_MIGRATION && name !== AUDIT_REQUEST_ID_MIGRATION
         ),
       )
 
@@ -103,7 +102,7 @@ Deno.test({
             ORDER BY groups.id, group_members.user_id
           `
 
-          await applyMigrations(sql, ["2026_10_07_0001_group_kind_removed.sql"])
+          await applyMigrations(sql, [GROUP_KIND_REMOVED_MIGRATION])
 
           const after = await sql`
             SELECT groups.id, groups.name, groups.owner_user_id, group_members.user_id, group_members.role
@@ -130,7 +129,7 @@ Deno.test({
       )
 
       await t.step("an audit row outlives its group, with the group id emptied", async () => {
-        await applyMigrations(sql, ["2026_10_08_0001_audit_outlives_group.sql"])
+        await applyMigrations(sql, [AUDIT_OUTLIVES_GROUP_MIGRATION])
         const userId = await insertUser(sql)
         const groupId = uuidV7()
         await sql`
@@ -159,7 +158,7 @@ Deno.test({
           VALUES ('group.renamed', ${userId}, 'short-id')
         `
 
-          await applyMigrations(sql, ["2026_10_09_0001_audit_request_id_128.sql"])
+          await applyMigrations(sql, [AUDIT_REQUEST_ID_MIGRATION])
 
           const long = "r".repeat(128)
           await sql`
