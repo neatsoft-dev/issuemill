@@ -87,6 +87,8 @@ export interface ReportLine {
   oldAt: string | null
   /** How often the old engine started it in the window. */
   oldStarts: number
+  /** Every time the old engine started it in the window, ISO, earliest first; `[]` for only-new. */
+  oldStartedAt: string[]
   /** The new engine's reason: its choice, else its latest decision on the issue. */
   newReason: string
   /** The old engine's reason: its queue entry, and what it did with the issue before. */
@@ -217,6 +219,7 @@ export function compareDay(inputs: ReportInputs): Report {
         newAt: pick.at.toISOString(),
         oldAt: starts[0].startedAt.toISOString(),
         oldStarts: starts.length,
+        oldStartedAt: starts.map((run) => run.startedAt.toISOString()),
         newReason: decisionText(pick),
         oldReason: oldReason(issue, starts[0].startedAt.getTime()).join(`; `),
       })
@@ -229,6 +232,7 @@ export function compareDay(inputs: ReportInputs): Report {
       newAt: pick.at.toISOString(),
       oldAt: null,
       oldStarts: 0,
+      oldStartedAt: [],
       newReason: decisionText(pick),
       oldReason: [
         ...oldReason(issue, at),
@@ -251,6 +255,7 @@ export function compareDay(inputs: ReportInputs): Report {
       newAt: null,
       oldAt: first.startedAt.toISOString(),
       oldStarts: starts.length,
+      oldStartedAt: starts.map((run) => run.startedAt.toISOString()),
       newReason: decision
         ? `${decisionText(decision)} (row at ${decision.at.toISOString()})`
         : `no decision row`,

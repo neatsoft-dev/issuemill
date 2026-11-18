@@ -91,11 +91,69 @@ Deno.test(`an old start ranked behind another slot skip of its project is unexpl
 })
 
 Deno.test(`an equal rank is broken by issue, as the tick orders its pass`, () => {
-  const lines = classify([
+  const pass = [
     decision(`05:00`, `${SEED}#1`, { rank: 3 }),
     decision(`05:00`, `${SEED}#2`, { rank: 3 }),
-  ], [run(`05:04`, `${SEED}#1`), run(`05:05`, `${SEED}#2`)])
-  expect(lines[`${SEED}#1`].cause).toBe(Cause.SlotTakenFirst)
+  ]
+  expect(classify(pass, [run(`05:04`, `${SEED}#1`)])[`${SEED}#1`].cause).toBe(Cause.SlotTakenFirst)
+  expect(classify(pass, [run(`05:05`, `${SEED}#2`)])[`${SEED}#2`]).toMatchObject({
+    cause: Cause.RankedBehind,
+    detail: `${SEED}#1`,
+  })
+})
+
+Deno.test(`an old start behind a slot skip the old engine started after the pass and before it is explained`, () => {
+  const lines = classify([
+    decision(`05:00`, `${SEED}#1`, { rank: 3 }),
+    decision(`05:00`, `${SEED}#2`, { rank: 4 }),
+  ], [run(`05:04`, `${SEED}#1`), run(`05:04`, `${SEED}#2`)])
+  expect(lines[`${SEED}#2`]).toMatchObject({
+    cause: Cause.SlotsFreedTogether,
+    explained: true,
+    detail: null,
+  })
+  expect(causeText(lines[`${SEED}#2`])).toBe(
+    `several slots freed at once; the old engine started the issues ranked ahead too, before this one`,
+  )
+})
+
+Deno.test(`a slot skip ahead counts as started when both engines later chose it`, () => {
+  const lines = classify([
+    decision(`05:00`, `${SEED}#1`, { rank: 3 }),
+    decision(`05:00`, `${SEED}#2`, { rank: 4 }),
+    decision(`05:10`, `${SEED}#1`, { kind: DecisionKind.WouldStart, reason: `next`, rank: 3 }),
+  ], [run(`05:03`, `${SEED}#1`), run(`05:04`, `${SEED}#2`)])
+  expect(lines[`${SEED}#1`]).toBeUndefined()
+  expect(lines[`${SEED}#2`]).toMatchObject({ cause: Cause.SlotsFreedTogether, explained: true })
+})
+
+Deno.test(`an old start behind two slot skips, only one started by the old engine, names the other`, () => {
+  const lines = classify([
+    decision(`05:00`, `${SEED}#1`, { rank: 2 }),
+    decision(`05:00`, `${SEED}#2`, { rank: 3 }),
+    decision(`05:00`, `${SEED}#3`, { rank: 4 }),
+  ], [run(`05:03`, `${SEED}#1`), run(`05:04`, `${SEED}#3`)])
+  expect(lines[`${SEED}#3`]).toMatchObject({
+    cause: Cause.RankedBehind,
+    explained: false,
+    detail: `${SEED}#2`,
+  })
+})
+
+Deno.test(`a slot skip ahead that the old engine started only after this start holds it back`, () => {
+  const lines = classify([
+    decision(`05:00`, `${SEED}#1`, { rank: 3 }),
+    decision(`05:00`, `${SEED}#2`, { rank: 4 }),
+  ], [run(`05:04`, `${SEED}#2`), run(`05:06`, `${SEED}#1`)])
+  expect(lines[`${SEED}#2`]).toMatchObject({ cause: Cause.RankedBehind, detail: `${SEED}#1` })
+})
+
+Deno.test(`a slot skip ahead that the old engine started only before the pass holds it back`, () => {
+  const lines = classify([
+    decision(`04:50`, null, { project: `other`, kind: DecisionKind.Stopped, reason: `paused` }),
+    decision(`05:00`, `${SEED}#1`, { rank: 3 }),
+    decision(`05:00`, `${SEED}#2`, { rank: 4 }),
+  ], [run(`04:55`, `${SEED}#1`), run(`05:04`, `${SEED}#2`)])
   expect(lines[`${SEED}#2`]).toMatchObject({ cause: Cause.RankedBehind, detail: `${SEED}#1` })
 })
 

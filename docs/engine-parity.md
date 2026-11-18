@@ -60,16 +60,19 @@ only one engine chose is marked **explained**, with its cause, or **unexplained*
 | ------- | ---------------------------------------------------------------------------------------- |
 | old     | The new engine skipped the issue because its project had no lead slot, and no other issue of the project skipped for that reason ranked ahead of it in that tick. |
 | old     | The new engine's pass before the start stopped at the overall ceiling of lead runs.      |
+| old     | The new engine skipped the issue for its project's lead slot behind other such skips of the project in that tick, and the old engine started every one of them between that tick and this start: several slots freed at once. |
 | new     | The old engine was already running the issue when the new engine chose it.               |
 | new     | The choice is a gate-sweep `would_start` row, and the old queue row has pending merges or is `done`: the old engine merges the PR in code, without a run. |
 
-In the first two, the issue was first in line and the old engine took the free slot before the new
-engine's next pass: passes come up to 10 minutes apart, and the mirror lags up to 5. The decision
+In the first three, the issue was first in line, or behind only issues the old engine started too,
+and the old engine took the free slot before the new engine's next pass: passes come up to 10
+minutes apart, and the mirror lags up to 5. The decision
 read comes from the new engine's latest pass at or before the old start: the issue's row in that
 pass, else that pass's stop. An older row on the issue does not count when a later pass before the
 start wrote none, for example because it stopped for load. Everything else is unexplained:
 
-- another issue of the project ranked ahead in that tick (the report names it);
+- another issue of the project skipped for its lead slot, ranked ahead in that tick, that the old
+  engine did not start between that tick and this start (the report names it);
 - the new engine has no decision row for the issue;
 - a later pass than the issue's row stopped for another reason than the ceiling, such as load (the
   report names the reason), or did not stop yet wrote no row on the issue;

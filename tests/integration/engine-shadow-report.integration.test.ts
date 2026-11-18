@@ -83,6 +83,7 @@ Deno.test(`the report reads one UTC day from Postgres and sorts its issues into 
             newAt: `${DAY}T04:55:00.000Z`,
             oldAt: `${DAY}T05:02:00.000Z`,
             oldStarts: 1,
+            oldStartedAt: [`${DAY}T05:02:00.000Z`],
             newReason: `would_start, rank 2: next in the queue: backlog`,
             oldReason: `old queue: backlog, rank 3, claimed; after a parked run`,
           }],
@@ -91,6 +92,7 @@ Deno.test(`the report reads one UTC day from Postgres and sorts its issues into 
             newAt: `${DAY}T04:55:00.000Z`,
             oldAt: null,
             oldStarts: 0,
+            oldStartedAt: [],
             newReason: `would_start, rank 2: next in the queue: backlog`,
             oldReason: `old queue: gate-sweep, rank 0, queued, merges pending; ` +
               `already running in the old engine since 2026-11-11T22:00:00.000Z`,
@@ -102,6 +104,7 @@ Deno.test(`the report reads one UTC day from Postgres and sorts its issues into 
             newAt: null,
             oldAt: `${DAY}T06:00:00.000Z`,
             oldStarts: 1,
+            oldStartedAt: [`${DAY}T06:00:00.000Z`],
             newReason:
               `waiting, rank 2: blocked by spy4x/financy#4 (waits on spy4x/financy#4) (row at ${DAY}T05:00:00.000Z)`,
             oldReason: `not in the old queue`,

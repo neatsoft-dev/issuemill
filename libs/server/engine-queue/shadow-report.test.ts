@@ -73,9 +73,26 @@ Deno.test(`an issue both engines chose is in both, with both reasons`, () => {
     newAt: `${DAY}T05:00:00.000Z`,
     oldAt: `${DAY}T05:30:00.000Z`,
     oldStarts: 1,
+    oldStartedAt: [`${DAY}T05:30:00.000Z`],
     newReason: `would_start, rank 1: next in the queue: p1-tooling`,
     oldReason: `old queue: backlog, rank 4, claimed`,
   }])
+})
+
+Deno.test(`every old start of an issue in the window is listed, earliest first`, () => {
+  const issue = `${SEED}#2`
+  const out = seed(report([decision(`05:00`), decision(`05:00`, { issue: `${SEED}#3` }), LAST], [
+    run(`07:00`, { issue }),
+    run(`05:30`),
+    run(`06:00`, { issue }),
+  ]))
+  expect(out.both.map((line) => [line.issue, line.oldStartedAt])).toEqual([
+    [`${SEED}#1`, [`${DAY}T05:30:00.000Z`]],
+  ])
+  expect(out.onlyOld.map((line) => [line.issue, line.oldStarts, line.oldStartedAt])).toEqual([
+    [issue, 2, [`${DAY}T06:00:00.000Z`, `${DAY}T07:00:00.000Z`]],
+  ])
+  expect(out.onlyNew.map((line) => [line.issue, line.oldStartedAt])).toEqual([[`${SEED}#3`, []]])
 })
 
 Deno.test(`a repeated would_start is one issue, with its first time, reason and rank`, () => {

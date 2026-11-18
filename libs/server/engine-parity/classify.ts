@@ -30,6 +30,11 @@ export enum Cause {
   NotInLatestPass = 9,
   /** Explained: a gate-sweep start of a PR the old engine merges in code, without a run. */
   MergedInCode = 10,
+  /**
+   * Explained: skipped for its project's slot behind other such skips, and the old engine started
+   * every one of them between the pass and this start: several slots freed at once.
+   */
+  SlotsFreedTogether = 11,
 }
 
 const EXPLAINED = [
@@ -37,6 +42,7 @@ const EXPLAINED = [
   Cause.CeilingTakenFirst,
   Cause.AlreadyRunning,
   Cause.MergedInCode,
+  Cause.SlotsFreedTogether,
 ]
 
 /** One queue difference, classified. */
@@ -47,7 +53,8 @@ export interface QueueLine extends ReportLine {
   cause: Cause
   explained: boolean
   /**
-   * For {@link Cause.RankedBehind}: the issue ranked ahead in the same tick. For
+   * For {@link Cause.RankedBehind}: the first issue ranked ahead in the same tick that the old
+   * engine did not start between that pass and this start. For
    * {@link Cause.NewEngineStopped}: the stop's reason.
    */
   detail: string | null
@@ -64,13 +71,16 @@ const ahead = (a: DecisionRow, b: { rank: number | null; issue: string }) =>
  * before the start, else that pass's stop) counts only when it is from that pass; else the pass's
  * own stop is read. Skipped for its project's slot with no other such skip of the project ranked
  * ahead in that pass, or stopped by the overall ceiling, is explained: the old engine took the free
- * slot before the new engine's next pass.
+ * slot before the new engine's next pass. With such skips ahead, it is explained only when the old
+ * engine started each of them between the pass and this start (`oldStarts`: every old start per
+ * issue, ISO): several slots freed at once.
  */
 function onlyOldCause(
   line: ReportLine,
   project: string,
   byTick: Map<string, DecisionRow[]>,
   latestTick: string | undefined,
+  oldStarts: Map<string, string[]>,
 ): { cause: Cause; detail: string | null } {
   const decision = line.newDecision
   if (!decision) return { cause: Cause.NoDecisionRow, detail: null }
@@ -92,14 +102,21 @@ function onlyOldCause(
   if (decision.kind !== DecisionKind.Skipped || decision.noSlot !== NoSlot.Project) {
     return { cause: Cause.OtherDecision, detail: null }
   }
-  const first = (byTick.get(decision.tickId) ?? []).find((row) =>
+  const aheadSkips = (byTick.get(decision.tickId) ?? []).filter((row) =>
     row.kind === DecisionKind.Skipped && row.issue !== null && row.issue !== line.issue &&
     row.project === decision.project && noSlotIn(row.reason, row.project) === NoSlot.Project &&
     ahead(row, { rank: decision.rank, issue: line.issue })
   )
-  return first
-    ? { cause: Cause.RankedBehind, detail: first.issue }
-    : { cause: Cause.SlotTakenFirst, detail: null }
+  if (!aheadSkips.length) return { cause: Cause.SlotTakenFirst, detail: null }
+  // ISO times of one format compare as strings.
+  const from = new Date(decision.at).toISOString()
+  const to = line.oldAt ?? ``
+  const unstarted = aheadSkips.find((row) =>
+    !(oldStarts.get(row.issue ?? ``) ?? []).some((t) => t >= from && t <= to)
+  )
+  return unstarted
+    ? { cause: Cause.RankedBehind, detail: unstarted.issue }
+    : { cause: Cause.SlotsFreedTogether, detail: null }
 }
 
 /**
@@ -119,6 +136,10 @@ export function classifyQueue(report: Report, decisions: readonly DecisionRow[])
   const byTime = [...decisions].sort((a, b) => a.at.getTime() - b.at.getTime())
   const latestTick = (iso: string) =>
     byTime.findLast((row) => row.at.getTime() <= new Date(iso).getTime())?.tickId
+  const oldStarts = new Map<string, string[]>()
+  for (const { both, onlyOld } of report.projects) {
+    for (const line of [...both, ...onlyOld]) oldStarts.set(line.issue, line.oldStartedAt)
+  }
   const out: QueueLine[] = []
   const add = (
     project: string,
@@ -129,7 +150,13 @@ export function classifyQueue(report: Report, decisions: readonly DecisionRow[])
   ) => out.push({ ...line, project, only, cause, explained: EXPLAINED.includes(cause), detail })
   for (const { project, onlyOld, onlyNew } of report.projects) {
     for (const line of onlyOld) {
-      const { cause, detail } = onlyOldCause(line, project, byTick, latestTick(line.oldAt ?? ``))
+      const { cause, detail } = onlyOldCause(
+        line,
+        project,
+        byTick,
+        latestTick(line.oldAt ?? ``),
+        oldStarts,
+      )
       add(project, `old`, line, cause, detail)
     }
     for (const line of onlyNew) {
@@ -158,6 +185,8 @@ export const CAUSES: Record<Cause, string> = {
   [Cause.NewEngineStopped]: `the new engine's latest pass before the start stopped:`,
   [Cause.NotInLatestPass]: `the new engine's latest pass before the start has no row for it`,
   [Cause.MergedInCode]: `a gate-sweep start of a PR the old engine merges in code, without a run`,
+  [Cause.SlotsFreedTogether]:
+    `several slots freed at once; the old engine started the issues ranked ahead too, before this one`,
 }
 
 /** The cause of `line` in words, naming the issue ranked ahead or the stop's reason. */
