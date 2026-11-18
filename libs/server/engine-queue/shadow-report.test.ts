@@ -116,6 +116,14 @@ Deno.test(`a would_continue row counts as the new engine's choice`, () => {
   ])
 })
 
+Deno.test(`a start row counts as the new engine's choice`, () => {
+  const out = seed(report([
+    decision(`05:00`, { kind: DecisionKind.Start, reason: `next in the queue: p1` }),
+    LAST,
+  ], [run(`05:02`)]))
+  expect(out.both.map((line) => line.newReason)).toEqual([`start, rank 1: next in the queue: p1`])
+})
+
 Deno.test(`an old start outside the window is counted, never a difference`, () => {
   const out = seed(report([
     decision(`05:00`, { issue: `${SEED}#9` }),

@@ -24,7 +24,7 @@ export enum DecisionKind {
   Waiting = 3,
   /** The item left the queue. */
   Dropped = 4,
-  /** The pass ended, or the item's project starts nothing yet. */
+  /** The pass ended, or a parked or planning run of a live project does not start yet. */
   Stopped = 5,
   /** The old engine would continue a parked lead run, named in the reason, from its handoff. */
   WouldContinue = 6,
@@ -42,7 +42,12 @@ export enum DecisionKind {
   WouldHoldRelease = 12,
   /** The item's release reached the stage the reason names. */
   WouldReleaseStep = 13,
+  /** The engine starts a lead run on the item now: its project is off shadow mode. */
+  Start = 14,
 }
+
+/** The kinds that choose an item for a lead run, recorded in shadow mode or off it. */
+export const START_KINDS = [DecisionKind.WouldStart, DecisionKind.Start]
 
 /** The kinds the red-main step records. */
 export const RED_MAIN_KINDS = [
@@ -61,7 +66,7 @@ export const RELEASE_KINDS = [DecisionKind.WouldHoldRelease, DecisionKind.WouldR
  */
 export const UNCOMPARED_KINDS = [...RED_MAIN_KINDS, ...RELEASE_KINDS]
 
-/** Why a project off shadow mode still starts nothing. */
+/** Why a parked or planning run of a project off shadow mode still starts nothing. */
 export const LIVE_LATER = `live starts arrive with the handover (spy4x/ringmaster#60)`
 
 /**

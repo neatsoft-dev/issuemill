@@ -2201,7 +2201,7 @@ ORDER BY days.day DESC;
 CREATE TABLE runs (
     id UUID PRIMARY KEY,
     name TEXT NOT NULL,
-    -- 1 read, 2 write.
+    -- 1 read, 2 write, 3 lead.
     mode INT2 NOT NULL,
     model TEXT NOT NULL,
     effort TEXT NOT NULL,
@@ -2227,7 +2227,7 @@ CREATE TABLE runs (
     estimate_micros INT8 NOT NULL DEFAULT 0,
     estimate_recent JSONB NOT NULL DEFAULT '[]',
     CONSTRAINT runs_name_check CHECK (length(name) BETWEEN 1 AND 100),
-    CONSTRAINT runs_mode_check CHECK (mode IN (1, 2)),
+    CONSTRAINT runs_mode_check CHECK (mode IN (1, 2, 3)),
     CONSTRAINT runs_status_check CHECK (status BETWEEN 1 AND 10),
     CONSTRAINT runs_limits_check CHECK (deadline_sec > 0 AND budget_micros > 0 AND max_turns > 0),
     CONSTRAINT runs_ended_check CHECK ((status = 1) = (ended_at IS NULL))
@@ -2290,13 +2290,13 @@ CREATE TABLE tick_decisions (
     issue TEXT,
     -- 1 would_start, 2 skipped, 3 waiting, 4 dropped, 5 stopped, 6 would_continue, 7 would_plan,
     -- 8 would_hold_merge, 9 would_file_fix, 10 would_alert, 11 would_release,
-    -- 12 would_hold_release, 13 would_release_step.
+    -- 12 would_hold_release, 13 would_release_step, 14 start.
     kind INT2 NOT NULL,
     reason TEXT NOT NULL,
     rank INT4,
     -- The issues a `waiting` decision waits on.
     waits_on TEXT[] NOT NULL DEFAULT '{}',
-    CONSTRAINT tick_decisions_kind_check CHECK (kind BETWEEN 1 AND 13)
+    CONSTRAINT tick_decisions_kind_check CHECK (kind BETWEEN 1 AND 14)
 );
 
 CREATE INDEX tick_decisions_by_tick ON tick_decisions (tick_id, id);

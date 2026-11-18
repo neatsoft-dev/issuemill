@@ -1,7 +1,9 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { type CliDeps, main } from "./cli.ts"
+import { runView } from "./lifecycle.ts"
 import { RUN } from "./testing/sample.ts"
+import { RunMode } from "@domain/engine"
 
 /** Deps that fail the test when anything but `readBrief` is touched. */
 function untouched(reads: string[] = []): CliDeps {
@@ -19,6 +21,12 @@ function untouched(reads: string[] = []): CliDeps {
   })
   return deps
 }
+
+Deno.test(`a run prints its mode as read, write or lead`, () => {
+  const printed = [RunMode.Read, RunMode.Write, RunMode.Lead]
+    .map((mode) => runView({ ...RUN, mode }).mode)
+  expect(printed).toEqual([`read`, `write`, `lead`])
+})
 
 Deno.test(`a bad command or argument exits 2 with the usage and runs nothing`, async () => {
   const cases = [

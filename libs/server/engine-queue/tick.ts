@@ -1,9 +1,11 @@
 /**
- * One pass of the new engine's tick in shadow mode (docs/engine-queue.md): what the old engine's
- * tick (`src/agent-run.ts`) would start now, recorded as decision rows, with nothing started. It
- * reads the old engine's settings and runs from the mirror, builds its own queue from GitHub and
- * writes only its own tables, in one transaction. It takes no runner: it reaches a process only
- * through its ports, `gh` through {@link GitHub} and `cat` through {@link LoadSignals}.
+ * One pass of the new engine's tick (docs/engine-queue.md): what the old engine's tick
+ * (`src/agent-run.ts`) would start now, recorded as decision rows. A project off shadow mode gets
+ * `start` rows, which the dispatcher's starter (`starter.ts`) acts on after this pass commits; the
+ * tick itself starts nothing. It reads the old engine's settings and runs from the mirror, builds
+ * its own queue from GitHub and writes only its own tables, in one transaction. It takes no runner:
+ * it reaches a process only through its ports, `gh` through {@link GitHub} and `cat` through
+ * {@link LoadSignals}.
  *
  * @module
  */
@@ -56,7 +58,6 @@ import {
   type Decision,
   DecisionKind,
   isUnblock,
-  LIVE_LATER,
   MERGING,
   oldQueueHolds,
   type QueueItem,
@@ -220,9 +221,9 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * (`milestone-first.ts`), checked after; no lead slot; `gh` could not read its blockers; or a pull
  * request its handoff names still has checks running), `dropped` (unreadable, closed or no longer a
  * candidate), `waiting` (with its blockers; an item that finishes a merge never waits on them),
- * `stopped` (its project is off shadow mode), else `would_start`. A watch that settled in this pass
- * counts as finishing a merge. Every would-be start takes a slot in its project and under the
- * ceiling, as a started run would. A full ceiling ends the pass with a `stopped` row. Otherwise the
+ * else `start` (its project is off shadow mode) or `would_start`. A watch that settled in this pass
+ * counts as finishing a merge. Every start or would-be start takes a slot in its project and under
+ * the ceiling, as a started run would. A full ceiling ends the pass with a `stopped` row. Otherwise the
  * parked runs outside the focus continue, and a pass that would start no queued item ends with a
  * `stopped` row. Answers `null` when another tick holds the lock.
  * Throws, writing nothing, when the mirror or a GitHub list cannot be read.
@@ -596,14 +597,10 @@ async function pass(
       skipped++
       continue
     }
-    if (live.has(item.project)) {
-      decide({ kind: DecisionKind.Stopped, reason: LIVE_LATER, ...of(item) })
-      skipped++
-      continue
-    }
     const stale = state.stale.has(item.issue) || found.stale
     const reason = startReason(item, stale, wokenReason(wake))
-    decide({ kind: DecisionKind.WouldStart, reason, ...of(item) })
+    const kind = live.has(item.project) ? DecisionKind.Start : DecisionKind.WouldStart
+    decide({ kind, reason, ...of(item) })
     state.started.push(item)
     loadHeld?.letThrough.push(item.issue)
     starts++

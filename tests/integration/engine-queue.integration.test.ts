@@ -10,7 +10,6 @@ import { emptyParkHeld, HOLD_UNTIL_UNPAUSED, projectHeld } from "@server/engine-
 import { readInputs } from "@server/engine-queue/mirror.ts"
 import {
   DecisionKind,
-  LIVE_LATER,
   MERGING,
   oldQueueHolds,
   QueueStatus,
@@ -50,6 +49,7 @@ const MIGRATIONS = [
   `2026_12_16_0024_engine_wakes_red_mains_releases.sql`,
   RED_MAINS_MIGRATION,
   RELEASES_MIGRATION,
+  `2026_12_16_0029_tick_decision_start.sql`,
 ]
 const NOW = new Date(`2026-11-12T05:00:00.000Z`)
 const FINANCY = `spy4x/financy`
@@ -776,11 +776,25 @@ Deno.test(`the tick never runs anything but gh, in shadow mode or off it`, async
     await tick(deps(sql, fake))
     expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
       [DecisionKind.WouldStart, `${FINANCY}#1`, `next in the queue: p1`],
-      [DecisionKind.Stopped, `spy4x/seed#2`, LIVE_LATER],
+      [DecisionKind.Start, `spy4x/seed#2`, `next in the queue: p1`],
     ])
     expect(fake.calls.length).toBeGreaterThan(0)
     expect(fake.calls.filter((argv) => argv[0] !== `gh`)).toEqual([])
     expect(await sql`SELECT COUNT(*)::INT AS n FROM engine_runs`).toEqual(runs)
+  })
+})
+
+Deno.test(`a start takes its project's lead slot, so the next item waits for one`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 1)
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+      VALUES ('financy', FALSE, ${NOW})`
+    await tick(deps(sql, github(issue(1, [`p1-critical`]), issue(2, [`p1-critical`]))))
+    const rows = (await decisions(sql)).filter((d) => d.issue !== null)
+    expect(rows.map((d) => [d.kind, d.issue])).toEqual([
+      [DecisionKind.Start, `${FINANCY}#1`],
+      [DecisionKind.Skipped, `${FINANCY}#2`],
+    ])
   })
 })
 

@@ -25,6 +25,7 @@ import { gitleaksScan } from "../../libs/server/engine-pushes/scan.ts"
 import { type Pusher, pusher } from "../../libs/server/engine-pushes/send.ts"
 import { type CliDeps, main as runCli } from "../../libs/server/engine-runs/cli.ts"
 import { readBounded, type RunFilesPort } from "../../libs/server/engine-runs/files.ts"
+import type { EngineDeps } from "../../libs/server/engine-runs/lifecycle.ts"
 import { systemdRunner } from "../../libs/server/engine-runs/systemd-runner.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
 
@@ -147,6 +148,25 @@ export function hostPusher(sql: postgres.Sql, env: EnvReader): Pusher {
   })
 }
 
+/** The run lifecycle's ports on this host, for this script and the dispatcher. */
+export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
+  return {
+    sql,
+    runner: systemdRunner(),
+    files: hostFiles,
+    exec: (argv) => runCommand(argv),
+    now: () => new Date(),
+    sleep: (ms, signal) => delay(ms, { signal }).catch(() => {}),
+    env,
+    runsDir: runsDir(env),
+    self: [Deno.execPath(), `run`, `--env-file=${envFile(env)}`, ...PERMISSIONS, SELF],
+    engineEnv: engineEnv(env),
+    push: hostPusher(sql, env),
+    // Standard error, so the one JSON line on standard output stays the outcome.
+    log: (line) => console.error(line),
+  }
+}
+
 /** Runs one command and answers its exit code. */
 export async function main(args: string[], env: EnvReader = processEnv): Promise<number> {
   const sql = createSqlFromEnv(postgresEnv(env))
@@ -156,19 +176,7 @@ export async function main(args: string[], env: EnvReader = processEnv): Promise
   }
   try {
     const deps: CliDeps = {
-      sql,
-      runner: systemdRunner(),
-      files: hostFiles,
-      exec: (argv) => runCommand(argv),
-      now: () => new Date(),
-      sleep: (ms, signal) => delay(ms, { signal }).catch(() => {}),
-      env,
-      runsDir: runsDir(env),
-      self: [Deno.execPath(), `run`, `--env-file=${envFile(env)}`, ...PERMISSIONS, SELF],
-      engineEnv: engineEnv(env),
-      push: hostPusher(sql, env),
-      // Standard error, so the one JSON line on standard output stays the outcome.
-      log: (line) => console.error(line),
+      ...hostEngineDeps(sql, env),
       readBrief: (source, max) =>
         source === `-`
           ? readBounded((buffer) => processStdin.read(buffer), max)

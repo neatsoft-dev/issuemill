@@ -12,6 +12,7 @@ import {
   DecisionKind,
   oldQueueHolds,
   RELEASING,
+  START_KINDS,
   WAITS_IN_QUEUE,
   WATCHING,
 } from "@server/engine-queue/queue.ts"
@@ -154,7 +155,7 @@ const holdsItem = (row: DecisionRow) =>
  * reason, a future one included, says nothing. The gate sweep starts without `check()`.
  */
 const clearsItem = (row: DecisionRow) =>
-  row.kind === DecisionKind.WouldStart
+  START_KINDS.includes(row.kind)
     ? !row.reason.startsWith(GATE_SOURCE)
     : row.kind === DecisionKind.Skipped && (row.reason.startsWith(`${CHECKS_RUNNING} `) ||
       row.reason === anotherRunWorks(row.issue ?? ``))
@@ -345,7 +346,7 @@ function onlyOldCause(
 
 /** Whether `row` shows the new engine chose its issue, or only waited for a lead slot. */
 const startable = (row: DecisionRow) =>
-  row.kind === DecisionKind.WouldStart || row.kind === DecisionKind.WouldContinue ||
+  START_KINDS.includes(row.kind) || row.kind === DecisionKind.WouldContinue ||
   row.kind === DecisionKind.Skipped && noSlotIn(row.reason, row.project) !== null
 
 /**

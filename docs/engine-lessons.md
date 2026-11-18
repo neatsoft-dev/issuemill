@@ -7,8 +7,8 @@ engine's own `lessons` table; the mirrored `engine_lessons` stays the old engine
 
 Until the handover ([spy4x/ringmaster#60](https://github.com/spy4x/ringmaster/issues/60)), the
 retro runs in shadow mode: it expires lessons and prints its brief, and it starts no run, sends no
-push and writes nothing to GitHub. The shadow tick starts nothing either, so no lead brief is built
-at run time yet; the handover wires both briefs to their starts.
+push and writes nothing to GitHub. The dispatcher's lead runs carry the old engine's brief without
+the open lessons yet; the handover wires the lessons and the retro's brief to their starts.
 
 **You need:** this instance's Postgres with its migrations applied, and for the retro the mirror
 running ([engine-mirror.md](engine-mirror.md)), since its pause rule reads the mirror's

@@ -7,7 +7,7 @@
  */
 import { KINDS } from "./cli.ts"
 import { GATE_SOURCE } from "./gate-sweep.ts"
-import { DecisionKind } from "./queue.ts"
+import { DecisionKind, START_KINDS } from "./queue.ts"
 import { type NoSlot, noSlotIn } from "./room.ts"
 
 /** A new decision this long after the old start of the same issue still counts as both. */
@@ -131,7 +131,7 @@ export const dayStart = (day: string) => new Date(`${day}T00:00:00.000Z`)
 /** The end of `day`, 24:00 UTC. */
 export const dayEnd = (day: string) => new Date(dayStart(day).getTime() + DAY_MS)
 
-const CHOICES = [DecisionKind.WouldStart, DecisionKind.WouldContinue]
+const CHOICES = [...START_KINDS, DecisionKind.WouldContinue]
 
 /** `would_start, rank 3: next in the queue …`, with what a waiting row waits on. */
 function decisionText(row: DecisionRow): string {
@@ -142,7 +142,7 @@ function decisionText(row: DecisionRow): string {
 
 /**
  * Compares the two engines' choices over `inputs.day`, inside the window from the day's first tick
- * decision to its last. An issue the new engine chose (a `would_start` or `would_continue` row,
+ * decision to its last. An issue the new engine chose (a `would_start`, `start` or `would_continue` row,
  * deduplicated by issue) and the old engine started in the window, or up to
  * {@link MATCH_SLACK_MS} before the new engine first chose it, is in `both`.
  */

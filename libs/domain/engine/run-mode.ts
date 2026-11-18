@@ -1,6 +1,6 @@
 /**
  * What a run may do. The numbers are stored in `runs.mode`, by the old engine (`Mode` in its
- * `src/agent-run.ts`) and by this one, which starts only `Read` and `Write` runs.
+ * `src/agent-run.ts`) and by this one, which starts only `Read`, `Write` and `Lead` runs.
  */
 export enum RunMode {
   /** No edits: `dontAsk` permissions, the write tools refused, only `--allow` tools allowed. */

@@ -19,6 +19,7 @@ import {
   watchOnce,
 } from "@server/engine-runs/lifecycle.ts"
 import { ingest } from "@server/engine-runs/ingest.ts"
+import { leadInput } from "@server/engine-queue/starter.ts"
 import { RunMode } from "@domain/engine"
 import {
   GRACEFUL_STOP_SEC,
@@ -51,6 +52,7 @@ const RUNS_MIGRATIONS = [
   `2026_12_16_0009_engine_pushes.sql`,
   `2026_12_16_0016_stop_now_request.sql`,
   `2026_12_16_0025_handoff_nudge_event.sql`,
+  `2026_12_16_0030_runs_lead_mode.sql`,
 ]
 const RUNS_DIR = `/state/runs`
 const T0 = new Date(`2026-11-12T10:00:00.000Z`)
@@ -139,8 +141,8 @@ function world(sql: postgres.Sql): World {
 }
 
 /** Starts a run that must start and answers its id. */
-async function started(w: World): Promise<string> {
-  const outcome = await start(w.deps, INPUT)
+async function started(w: World, input = INPUT): Promise<string> {
+  const outcome = await start(w.deps, input)
   if (!outcome.body.success) throw new Error(outcome.body.error)
   return (outcome.body.output as { id: string }).id
 }
@@ -148,17 +150,14 @@ async function started(w: World): Promise<string> {
 const kinds = async (sql: postgres.Sql, id: string) =>
   (await runEvents(sql, id)).map((event) => event.kind)
 
-/**
- * A started run as the supervisor would hold it in `mode`. Only the value changes, because
- * `runs_mode_check` still refuses a lead run in the table.
- */
+/** A started run in `mode`, as the supervisor reads it from the table. */
 async function supervised(
   w: World,
   mode = RunMode.Lead,
   deadlineSec = HANDOFF_MIN_DEADLINE_SEC + 1,
 ): Promise<Run> {
-  const id = await started(w)
-  return { ...(await getRun(w.deps.sql, id))!, mode, deadlineSec }
+  const id = await started(w, { ...INPUT, mode, deadlineSec })
+  return (await getRun(w.deps.sql, id))!
 }
 
 const HANDOFF_AT_MS = HANDOFF_AT_SEC * 1000
@@ -576,6 +575,29 @@ Deno.test(`a read run and a write run are never nudged`, async () => {
       expect(await nudges(sql, run.id)).toBe(0)
       expect(w.files.files.has(runFiles(RUNS_DIR, run.id).stopFlag)).toBe(false)
     }
+  })
+})
+
+Deno.test(`the dispatcher's lead run is stored as a lead and nudged once at 90 minutes`, async () => {
+  await withSchema(async (sql) => {
+    expect(HANDOFF_AT_SEC).toBe(5400)
+    const w = world(sql)
+    const item = { issue: `spy4x/financy#7`, title: `Fix the thing`, source: `p1`, reason: null }
+    const id = await started(w, leadInput(item, `The brief.`, `/home/owner`))
+    const run = (await getRun(sql, id))!
+    expect(run.mode).toBe(RunMode.Lead)
+
+    w.clock.at = T0.getTime() + HANDOFF_AT_MS - 1000
+    await watchOnce(w.deps, run)
+    expect(await nudges(sql, id)).toBe(0)
+
+    w.clock.at += 1000
+    await watchOnce(w.deps, run)
+    expect(await nudges(sql, id)).toBe(1)
+
+    w.clock.at += INGEST_POLL_MS
+    await watchOnce(w.deps, run)
+    expect(await nudges(sql, id)).toBe(1)
   })
 })
 

@@ -12,6 +12,7 @@ import type { PlanHashes, PlanState } from "./plan.ts"
 import type { Decision, QueueItem, QueueStatus } from "./queue.ts"
 import type { RedMain, StreakStep } from "./red-main.ts"
 import type { ReleaseStep } from "./releases.ts"
+import type { BriefItem } from "./starter.ts"
 
 /** Every queue row, lowest rank first. */
 export async function readItems(tx: postgres.TransactionSql): Promise<QueueItem[]> {
@@ -29,6 +30,13 @@ export async function readItems(tx: postgres.TransactionSql): Promise<QueueItem[
     exclusive: row.exclusive,
     updatedAt: row.updated_at,
   }))
+}
+
+/** The fields of `issue`'s queue row a lead run's brief names, or `null` when it has no row. */
+export async function readBriefItem(sql: postgres.Sql, issue: string): Promise<BriefItem | null> {
+  const [row] = await sql<BriefItem[]>`
+    SELECT issue, title, source, reason FROM queue_items WHERE issue = ${issue}`
+  return row ?? null
 }
 
 /** Writes `item`, new or changed, as of `now`. */

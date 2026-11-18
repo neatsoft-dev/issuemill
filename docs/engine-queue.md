@@ -1,10 +1,12 @@
 # Engine queue
 
 The new engine's tick works out what the old engine's tick would start now and records it as
-decision rows, in shadow mode
-([spy4x/ringmaster#55](https://github.com/spy4x/ringmaster/issues/55)). It starts nothing: no
-`claude`, no unit, no run. The [shadow report](engine-shadow-report.md) compares its decisions
-with what the old engine did. The handover that lets it start runs is spy4x/ringmaster#60.
+decision rows ([spy4x/ringmaster#55](https://github.com/spy4x/ringmaster/issues/55)). The tick
+itself starts nothing: no `claude`, no unit, no run. A project is in shadow mode unless its
+`queue_projects` row says otherwise, and there its items get `would_start`. An item of a project off
+shadow mode gets `start`, and the dispatcher starts its lead run after the tick commits
+([When a pass runs](#when-a-pass-runs)). The [shadow report](engine-shadow-report.md) compares the
+decisions with what the old engine did.
 
 **You need:** this instance's Postgres with its migrations applied, the mirror filling the
 `engine_*` tables ([engine-mirror.md](engine-mirror.md)), and `gh` signed in on the `PATH`.
@@ -219,9 +221,8 @@ The rest runs in one transaction; another tick running at the same time makes th
      and no place under the load hold's cap. A `gh` error or unreadable output counts as not
      running;
    - `skipped`: another run works on it;
-   - `stopped`: its project is off shadow mode, see below;
-   - `would_start`: it takes a slot in its project and under the ceiling, as a started run would.
-     An item whose `in-progress` claim is stale says so in its reason; an unblock item outside the
+   - `start` when its project is off shadow mode, else `would_start`: either takes a slot in its
+     project and under the ceiling, as a started run would. An item whose `in-progress` claim is stale says so in its reason; an unblock item outside the
      focus checks its own claim. The reason of an item a condition woke starts with `woken: ` and
      names the condition.
 
@@ -286,19 +287,38 @@ change, 10 seconds after a lead run ends, and every 5 minutes while the slot sta
 free slot, a pass still runs every 10 minutes, so what waits on the owner stays fresh. The mirror
 copies the old engine every 5 minutes, so a pass can come that much after the old engine's.
 
-Each pass is one shadow tick in the dispatcher's own process, on its Postgres pool, and logs the
-tick's JSON on one line prefixed `dispatcher:`. The task holds `engine:tick`'s permissions, so it
-may run `gh` and `/usr/bin/cat` and nothing else; beyond Postgres it reads only the account tokens
-file, `cat` reads the CPU pressure file, and it reaches only `ci.antonshubin.com` and `jsr.io`. The
-Woodpecker token goes only to `ci.antonshubin.com`. SIGTERM or SIGINT stops it after the current
-pass.
+Each pass is one tick in the dispatcher's own process, on its Postgres pool, and logs the tick's
+JSON on one line prefixed `dispatcher:`. After the tick has committed, the starter
+(`starter.ts`) starts one lead run per `start` row, in order, through the
+[run lifecycle](engine-runs.md):
+
+- **The old engine must be stopped.** A pass with a `start` row runs
+  `systemctl --user is-active runs-dashboard.service` once. Only the output `inactive` or `failed`
+  allows a start. Anything else, no output, or a command that cannot run refuses every start of the
+  pass, with one `starter: refused` line in the log. A pass without a `start` row checks nothing.
+- **Each run** is named `lead <issue>`, in lead mode on `opus` at `medium` effort, in
+  `~/sync/code`, with a deadline of 3 hours, a budget of $100 and at most 99999 turns.
+- **Its brief** is `lead-brief.md`, the old engine's lead brief, then `## Your issue` with the issue,
+  title, source and where an earlier run left it, read from the item's `queue_items` row. Each value
+  is cut to one line of at most 500 characters.
+- **A failure stays in its pass.** A failed start or a row that is gone is one log line, and the
+  next `start` row still goes on.
+
+`deno task engine:tick` records the same decisions and never starts a run.
+
+The dispatcher may run `gh`, `/usr/bin/cat`, `systemctl` and `systemd-run` and nothing else. Beyond
+Postgres it reads only the account tokens file and the lead brief, writes only the runs folder
+`~/.local/state/ringmaster-next/runs`, and reaches only `ci.antonshubin.com` and `jsr.io`; `cat`
+reads the CPU pressure file. `ENGINE_RUNS_DIR` does not widen that grant, so a dispatcher with another
+runs folder fails its starts. The Woodpecker token goes only to `ci.antonshubin.com`. SIGTERM or
+SIGINT stops it after the current pass.
 
 ## Tables
 
 | Table             | What it holds                                                                          |
 | ----------------- | -------------------------------------------------------------------------------------- |
 | `queue_items`     | One row per issue: rank, status (1 queued, 2 waiting, 3 dropped), reason, blockers     |
-| `tick_decisions`  | One row per decision (kind 1–13), all rows of a tick sharing `tick_id`                 |
+| `tick_decisions`  | One row per decision (kind 1–14), all rows of a tick sharing `tick_id`                 |
 | `queue_projects`  | Per project, `shadow`; a project without a row is in shadow mode                       |
 | `queue_plan`      | One row: the last plan's hashes and time, which decide when to plan again              |
 | `gate_sweep`      | One row: when the last gate sweep started                                              |
@@ -307,15 +327,16 @@ pass.
 | `tick_red_mains`  | One row per red streak the tick has decided (`repo`, `pipeline`, `issue`), deleted when main is green |
 | `tick_release_steps` | One row per release and stage the tick has recorded (`release_id`, `stage`)         |
 
-A project set to `shadow = false` still starts nothing: its items get `stopped` with the reason
-"live starts arrive with the handover (spy4x/ringmaster#60)".
+A queued item of a project set to `shadow = false` gets `start`. Its parked and planning runs still
+start nothing: they get `stopped` with the reason "live starts arrive with the handover
+(spy4x/ringmaster#60)".
 
 ## Code
 
 The code is in `libs/server/engine-queue/`, one file per step of the pass. `tick.ts` runs the
-pass, and `dispatcher.ts` decides when. The tick takes no runner; `engine:tick` and `engine:dispatch`
-may run `gh` and `/usr/bin/cat` and nothing else (`--allow-run=gh,/usr/bin/cat`). Tests sit beside
-the code, and the
+pass, `dispatcher.ts` decides when, and `starter.ts` starts the decided runs. The tick takes no
+runner; `engine:tick` may run `gh` and `/usr/bin/cat` and nothing else
+(`--allow-run=gh,/usr/bin/cat`). Tests sit beside the code, and the
 `engine-queue` and `engine-dispatcher` integration tests in `tests/integration/` run on Postgres.
 
 ## Next

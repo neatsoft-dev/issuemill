@@ -1,8 +1,8 @@
 /**
  * A run's life (docs/engine-runs.md): `start` records it and launches its unit, `supervise` is the
  * unit's main process and runs Claude Code, `finish` runs after it however it ended, and `stop`,
- * `wait` and `status` act on runs from outside. Only `start` starts anything: the engine never
- * starts a run by itself.
+ * `wait` and `status` act on runs from outside. Only `start` starts anything; its callers are the
+ * `engine:run start` command and the dispatcher's starter (`@server/engine-queue/starter.ts`).
  *
  * @module
  */
@@ -105,7 +105,7 @@ export function runView(run: Run) {
   return {
     ...run,
     status: STATUS_NAMES[run.status],
-    mode: run.mode === RunMode.Read ? `read` : `write`,
+    mode: run.mode === RunMode.Read ? `read` : run.mode === RunMode.Lead ? `lead` : `write`,
   }
 }
 

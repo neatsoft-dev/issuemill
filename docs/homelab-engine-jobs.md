@@ -1,7 +1,8 @@
 # Run the engine's jobs on the homelab
 
 Install the new engine's three jobs on the owner's workstation: the dispatcher, the daily report
-and the daily retro. All three run in shadow mode until the handover.
+and the daily retro. The report and the retro run in shadow mode until the handover; the dispatcher
+starts runs only for a project off shadow mode.
 
 **You need:**
 
@@ -9,16 +10,20 @@ and the daily retro. All three run in shadow mode until the handover.
 - the engine mirror's timer installed first, since all three read the mirror's tables
   ([Fill the engine's data](homelab-engine-data.md#the-engine-mirror));
 - `gh` signed in for this user, for the dispatcher and the daily report;
-- `/usr/bin/cat`, which the dispatcher runs to read the CPU pressure.
+- `/usr/bin/cat`, which the dispatcher runs to read the CPU pressure;
+- `claude` in `~/.local/bin`, for the lead runs the dispatcher starts.
 
 Each job's units sit next to the mirror's in `infra/systemd/`. Install or refresh a job after a
 deploy that brings or changes its units. Each command is safe to run again.
 
 ## The engine dispatcher
 
-A systemd user service runs the new engine's shadow tick as soon as a lead slot frees, after a
-settings change, and every few minutes besides ([engine-queue.md](engine-queue.md#when-a-pass-runs)).
-Each pass writes its decision rows to `tick_decisions` and starts nothing.
+A systemd user service runs the new engine's tick as soon as a lead slot frees, after a settings
+change, and every few minutes besides ([engine-queue.md](engine-queue.md#when-a-pass-runs)). Each
+pass writes its decision rows to `tick_decisions`. A project in shadow mode, which every project is
+until it has a `queue_projects` row with `shadow = false`, starts nothing. For a project off shadow
+mode the pass starts a lead run per `start` row, and only while `runs-dashboard.service` reads
+`inactive` or `failed`. The unit's `PATH` holds `~/.local/bin`, where `claude` is.
 
 Install or refresh it; `restart` makes a running dispatcher load the new code:
 

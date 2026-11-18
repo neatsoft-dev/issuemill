@@ -23,7 +23,7 @@ which reads nothing.
 - **The window** runs from the day's first tick decision to its last, and the report prints it.
   The old engine's starts outside it are counted per project, never called differences. A day
   with no tick decision answers an empty report that says so.
-- **The new engine's choices:** the issues with a `would_start` or `would_continue` row in the
+- **The new engine's choices:** the issues with a `would_start`, `start` or `would_continue` row in the
   window, once each, with the first such row's time, rank and reason. That includes the gate
   sweep's `would_start` rows (reason `gate-sweep: …`, [engine-queue.md](engine-queue.md#one-pass)),
   so a PR the old engine merged in code without a run is **only new**.

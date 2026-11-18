@@ -344,7 +344,8 @@ function afterStart(...later: DecisionRow[]) {
   const report = compareDay({
     day: DAY,
     decisions: decisions.filter((row) =>
-      row.kind !== DecisionKind.WouldStart && row.kind !== DecisionKind.WouldContinue
+      row.kind !== DecisionKind.WouldStart && row.kind !== DecisionKind.Start &&
+      row.kind !== DecisionKind.WouldContinue
     ),
     runs: [run(`05:04`, PARKED)],
     queue: [],
@@ -355,6 +356,7 @@ function afterStart(...later: DecisionRow[]) {
 /** The rows written only after the tick's `check()` found no open blocker. */
 const CLEAR_ROWS: [string, Partial<DecisionRow>][] = [
   [`a would_start of the walk`, { kind: DecisionKind.WouldStart, reason: `next in the queue: p1` }],
+  [`a start of the walk`, { kind: DecisionKind.Start, reason: `next in the queue: p1` }],
   [`a skip for running checks`, { reason: `${CHECKS_RUNNING} ${SEED}#7` }],
   [`a skip for another run on the issue`, { reason: anotherRunWorks(PARKED) }],
 ]
@@ -671,6 +673,7 @@ Deno.test(`a held issue that earlier only lacked its project's lead slot is expl
 for (
   const [name, kind] of [
     [`would_start`, DecisionKind.WouldStart],
+    [`start`, DecisionKind.Start],
     [`would_continue`, DecisionKind.WouldContinue],
   ] as const
 ) {

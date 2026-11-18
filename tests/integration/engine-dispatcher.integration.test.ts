@@ -4,9 +4,12 @@ import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { readSignals, shadowPass } from "@server/engine-queue/dispatcher.ts"
+import { readSignals, startingPass } from "@server/engine-queue/dispatcher.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
 import { DecisionKind } from "@server/engine-queue/queue.ts"
+import type { StarterDeps } from "@server/engine-queue/starter.ts"
+import { readBriefItem } from "@server/engine-queue/store.ts"
+import type { StartInput } from "@server/engine-runs/lifecycle.ts"
 import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
@@ -30,6 +33,7 @@ const MIGRATIONS = [
   `2026_12_16_0024_engine_wakes_red_mains_releases.sql`,
   `2026_12_16_0026_tick_red_mains.sql`,
   `2026_12_16_0028_tick_releases.sql`,
+  `2026_12_16_0029_tick_decision_start.sql`,
 ]
 const NOW = new Date(`2026-11-12T05:00:00.000Z`)
 
@@ -103,24 +107,61 @@ Deno.test(`a read of a mirror without its tables throws`, async () => {
   })
 })
 
-Deno.test(`a pass records the tick's decisions, runs only gh and logs one line`, async () => {
+/** A fake `gh` with one open p1 issue on financy. */
+function financyGh() {
+  const fake = fakeGh()
+  fake.issues.set(`spy4x/financy`, [issue(1, [`p1-critical`])])
+  for (const repo of [`spy4x/dotfiles`, `spy4x/ringmaster`]) fake.issues.set(repo, [])
+  fake.views.set(`spy4x/financy#1`, fake.view(issue(1, [`p1-critical`]), `spy4x/financy`))
+  return fake
+}
+
+/** A starter on `sql` whose old engine is stopped; `onStart` runs in place of the lifecycle. */
+function starter(sql: postgres.Sql, onStart: (input: StartInput) => Promise<void>) {
+  const calls = { state: 0 }
+  const deps: StarterDeps = {
+    oldEngineState: () => {
+      calls.state++
+      return Promise.resolve(`inactive\n`)
+    },
+    leadBrief: () => Promise.resolve(`The brief.`),
+    readItem: (ref) => readBriefItem(sql, ref),
+    start: async (input) => {
+      await onStart(input)
+      return { code: 0, body: { success: true, output: { id: `run-1` } } }
+    },
+    home: `/home/me`,
+    log: () => {},
+  }
+  return { deps, calls }
+}
+
+Deno.test(`a pass in shadow mode records would_start, runs only gh and starts nothing`, async () => {
   await withSchema(async (sql) => {
     await project(sql, `spy4x/financy`, 1)
-    const fake = fakeGh()
-    fake.issues.set(`spy4x/financy`, [issue(1, [`p1-critical`])])
-    for (const repo of [`spy4x/dotfiles`, `spy4x/ringmaster`]) fake.issues.set(repo, [])
-    fake.views.set(`spy4x/financy#1`, fake.view(issue(1, [`p1-critical`]), `spy4x/financy`))
+    const fake = financyGh()
     const log: string[] = []
-    await shadowPass({
-      sql,
-      github: ghCli(fake.exec),
-      now: () => NOW,
-      signals: signals(),
-      conditions: conditions(),
-    }, (text) => log.push(text))
+    const started: StartInput[] = []
+    const { deps, calls } = starter(sql, (input) => {
+      started.push(input)
+      return Promise.resolve()
+    })
+    await startingPass(
+      {
+        sql,
+        github: ghCli(fake.exec),
+        now: () => NOW,
+        signals: signals(),
+        conditions: conditions(),
+      },
+      deps,
+      (text) => log.push(text),
+    )
     const rows = await sql<{ kind: number }[]>`SELECT kind FROM tick_decisions`
-    expect(rows.length).toBeGreaterThan(0)
     expect(rows.some((row) => row.kind === DecisionKind.WouldStart)).toBe(true)
+    expect(rows.some((row) => row.kind === DecisionKind.Start)).toBe(false)
+    expect(started).toEqual([])
+    expect(calls.state).toBe(0)
     expect(fake.calls.length).toBeGreaterThan(0)
     expect(fake.calls.filter((argv) => argv[0] !== `gh`)).toEqual([])
     expect(log.length).toBe(1)
@@ -128,18 +169,61 @@ Deno.test(`a pass records the tick's decisions, runs only gh and logs one line`,
   })
 })
 
-Deno.test(`a failed pass logs the tick's error and throws nothing`, async () => {
+Deno.test(`a live project's run starts only after the tick's transaction has committed`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, `spy4x/financy`, 1)
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+      VALUES ('financy', FALSE, ${NOW})`
+    const seen: { kinds: number[]; brief: string }[] = []
+    const { deps } = starter(sql, async (input) => {
+      // Another connection of the pool sees only what the tick has committed.
+      const rows = await sql<{ kind: number }[]>`
+        SELECT kind FROM tick_decisions WHERE issue = 'spy4x/financy#1'`
+      seen.push({ kinds: rows.map((row) => row.kind), brief: input.brief })
+    })
+    const log: string[] = []
+    await startingPass(
+      {
+        sql,
+        github: ghCli(financyGh().exec),
+        now: () => NOW,
+        signals: signals(),
+        conditions: conditions(),
+      },
+      deps,
+      (text) => log.push(text),
+    )
+    expect(seen.length).toBe(1)
+    expect(seen[0].kinds).toEqual([DecisionKind.Start])
+    expect(seen[0].brief).toContain(`## Your issue\n\n- Issue: spy4x/financy#1\n- Title: `)
+    expect(log.length).toBe(1)
+    expect(log[0]).toContain(`"kind":"start"`)
+  })
+})
+
+Deno.test(`a failed pass logs the tick's error, starts nothing and throws nothing`, async () => {
   await withSchema(async (sql) => {
     await sql`DROP TABLE tick_decisions`
     const log: string[] = []
-    await shadowPass({
-      sql,
-      github: ghCli(fakeGh().exec),
-      now: () => NOW,
-      signals: signals(null, null),
-      conditions: conditions(),
-    }, (text) => log.push(text))
+    const started: StartInput[] = []
+    const { deps, calls } = starter(sql, (input) => {
+      started.push(input)
+      return Promise.resolve()
+    })
+    await startingPass(
+      {
+        sql,
+        github: ghCli(fakeGh().exec),
+        now: () => NOW,
+        signals: signals(null, null),
+        conditions: conditions(),
+      },
+      deps,
+      (text) => log.push(text),
+    )
     expect(log.length).toBe(1)
     expect(log[0]).toMatch(/^dispatcher: \{"success":false,"error":/)
+    expect(started).toEqual([])
+    expect(calls.state).toBe(0)
   })
 })

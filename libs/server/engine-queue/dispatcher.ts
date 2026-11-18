@@ -1,17 +1,18 @@
 /**
  * The dispatcher (docs/engine-queue.md, "When a pass runs"): the old engine's
  * `src/dashboard/dispatcher.ts`, which starts a tick pass as soon as a lead slot frees instead of
- * on a timer. It polls the mirror's tables and runs one shadow tick per pass, in this process, so
- * a pass records decision rows and starts nothing.
+ * on a timer. It polls the mirror's tables and runs one tick per pass, in this process. A pass
+ * records decision rows, then starts the lead runs of the `start` rows (`starter.ts`).
  *
  * @module
  */
 import type postgres from "postgres"
 import type { RunMode } from "@domain/engine"
 import { WAITING_EVERY_MS } from "@server/engine-waiting/waiting.ts"
-import { main as tickMain } from "./cli.ts"
+import { runTick } from "./cli.ts"
 import { ceilingOf, type RunningRun, runProject, SLOT_MODES } from "./mirror.ts"
 import { ceilingFull } from "./room.ts"
+import { startDecided, type StarterDeps } from "./starter.ts"
 import type { TickDeps } from "./tick.ts"
 
 /**
@@ -170,8 +171,16 @@ export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promi
   }
 }
 
-/** One pass: a shadow tick with `deps`, logged as the tick's JSON outcome on one line. */
-export async function shadowPass(deps: TickDeps, log: (text: string) => void): Promise<void> {
-  const outcome = await tickMain([], deps)
+/**
+ * One pass: a tick with `deps`, logged as the tick's JSON outcome on one line, then, with the tick
+ * committed, the lead runs it decided to start.
+ */
+export async function startingPass(
+  deps: TickDeps,
+  starter: StarterDeps,
+  log: (text: string) => void,
+): Promise<void> {
+  const { outcome, decisions } = await runTick(deps)
   log(`dispatcher: ${JSON.stringify(outcome.body)}`)
+  await startDecided(decisions, starter)
 }

@@ -1,24 +1,60 @@
 /**
  * `deno task engine:dispatch`: the new engine's dispatcher (docs/engine-queue.md, "When a pass
- * runs"). Polls the mirror and runs one shadow tick per pass in this process, wired as
- * `engine:tick` wires it, on one Postgres pool. Runs until SIGINT or SIGTERM, then stops after the
- * current pass and closes the pool. It runs no program but `gh` and `/usr/bin/cat`: the task holds
- * the tick's permissions, `--allow-run=gh,/usr/bin/cat` only.
+ * runs"). Polls the mirror and runs one tick per pass in this process, wired as `engine:tick` wires
+ * it, on one Postgres pool, then starts the lead runs the tick decided (`starter.ts`). Runs until
+ * SIGINT or SIGTERM, then stops after the current pass and closes the pool. It is the only engine
+ * command that starts runs from the queue: beyond the tick's `gh` and `/usr/bin/cat` it may run
+ * `systemctl`, which reads the old engine's state, and `systemd-run`, which launches a run's unit.
  *
  * @module
  */
 import { delay } from "@std/async/delay"
+import { fromFileUrl } from "@std/path"
 import { createSqlFromEnv } from "@spy4x/server/db"
 import { exitProcess, processEnv } from "@spy4x/platform/server/process"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { shutdownSignal } from "@spy4x/platform/server/shutdown-signal"
-import { dispatch, readSignals, shadowPass } from "../../libs/server/engine-queue/dispatcher.ts"
+import { dispatch, readSignals, startingPass } from "../../libs/server/engine-queue/dispatcher.ts"
 import { ghCli } from "../../libs/server/engine-queue/github.ts"
+import {
+  LEAD_BRIEF_FILE,
+  oldEngineState,
+  type StarterDeps,
+} from "../../libs/server/engine-queue/starter.ts"
+import { readBriefItem } from "../../libs/server/engine-queue/store.ts"
+import { BRIEF_MAX_BYTES } from "../../libs/server/engine-runs/flags.ts"
+import { start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
+import { hostEngineDeps, hostFiles } from "./engine-run.ts"
 import { hostConditionReads, hostSignals } from "./engine-tick.ts"
+
+/** How long the read of the old engine's state may take. */
+const GUARD_TIMEOUT_MS = 10_000
+
+/** This host's starter, on the run lifecycle `engine:run` uses. */
+function hostStarter(sql: Parameters<typeof hostEngineDeps>[0], home: string): StarterDeps {
+  const engine = hostEngineDeps(sql, processEnv)
+  return {
+    oldEngineState: () =>
+      oldEngineState((argv) => runCommand(argv, { signal: AbortSignal.timeout(GUARD_TIMEOUT_MS) })),
+    leadBrief: async () =>
+      new TextDecoder().decode(
+        await hostFiles.readText(fromFileUrl(LEAD_BRIEF_FILE), BRIEF_MAX_BYTES),
+      ),
+    readItem: (issue) => readBriefItem(sql, issue),
+    start: (input) => start(engine, input),
+    home,
+    log: console.error,
+  }
+}
 
 /** Runs the dispatcher until `signal` aborts and answers the exit code. */
 export async function main(signal: AbortSignal): Promise<number> {
+  const home = processEnv.get(`HOME`)
+  if (!home) {
+    console.error(`dispatcher: Missing environment variable: HOME`)
+    return 1
+  }
   const sql = createSqlFromEnv(postgresEnv(processEnv))
   if (!sql) {
     console.error(`dispatcher: Missing environment variable: DB_HOST`)
@@ -32,9 +68,10 @@ export async function main(signal: AbortSignal): Promise<number> {
       signals: hostSignals(),
       conditions: hostConditionReads(),
     }
+    const starter = hostStarter(sql, home)
     await dispatch({
       read: () => readSignals(sql),
-      pass: () => shadowPass(tick, console.log),
+      pass: () => startingPass(tick, starter, console.log),
       now: () => Date.now(),
       // An abort ends the wait early; the loop then sees the signal and stops.
       sleep: (ms) => delay(ms, { signal }).catch(() => {}),

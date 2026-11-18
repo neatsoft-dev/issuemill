@@ -2,8 +2,9 @@
 
 The new engine's runs: one headless `claude` per run, each in its own systemd user unit, recorded
 in this instance's Postgres. It is the first part of the rebuilt engine
-([spy4x/ringmaster#54](https://github.com/spy4x/ringmaster/issues/54)). It starts a run only when
-someone types `start`: there is no queue, no timer and no lead run on an issue yet.
+([spy4x/ringmaster#54](https://github.com/spy4x/ringmaster/issues/54)). A run starts when someone
+types `start`, or when the dispatcher starts a lead run for a project off shadow mode
+([engine-queue.md](engine-queue.md#when-a-pass-runs)).
 
 **You need:** this instance's Postgres with its migrations applied, a systemd user manager
 (`systemctl --user`), and `claude` on the `PATH`.
@@ -40,7 +41,8 @@ own status), `failed` (no valid result), `timeout` (killed at the deadline), `bu
 
 **Read mode** (`--mode read`) runs with `--permission-mode dontAsk` and refuses `Edit`, `Write`
 and `NotebookEdit`; `--allow` adds tools it may use without asking. **Write mode** runs with
-`bypassPermissions`.
+`bypassPermissions`. **Lead mode** runs with `bypassPermissions` too, and is the only mode that
+gets the handoff advice. Only the dispatcher starts a lead run: `--mode` takes `read` or `write`.
 
 ## Commands
 
