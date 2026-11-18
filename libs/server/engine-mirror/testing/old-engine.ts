@@ -153,7 +153,16 @@ export const SAMPLE_ROWS: Record<string, SqliteRow[]> = {
     new: 350,
     at: `2026-11-08T18:53:59.299Z`,
   }],
-  load_holds: [{ at: `2026-11-11T19:39:09.178Z`, load: 16.04, cpus: 16 }],
+  load_holds: [
+    { at: `2026-11-11T19:39:09.178Z`, signal: `load`, value: 16.04, lim: null, let_through: null },
+    {
+      at: `2026-11-18T03:10:00.000Z`,
+      signal: `cpu-pressure`,
+      value: 42.5,
+      lim: 30,
+      let_through: `["merge spy4x/seed#9"]`,
+    },
+  ],
   waiting: [{
     project: `seed`,
     kind: `question`,

@@ -43,7 +43,7 @@ export const FULL_TEXT = [
   '- spy4x/ringmaster#9 "Slow CI"',
   "",
   "Bottlenecks",
-  "- load hold: 2 tick(s) started no lead, the last at load 10.5 on 8 CPUs",
+  "- load hold: 2 tick(s) held new work and let 2 finishing run(s) through, the last on CPU pressure 42.5% over 30%",
   '- ci-wait (3 open, 40 min, 5000 tokens): run 0199a000-0000-7000-8000-000000000003 wrote "Waited on CI for 20 min"',
   '- stall (1 open, 25 min): run 0199a000-0000-7000-8000-000000000005 wrote "Stalled 25 min"',
   '- flaky (1 open, 10 min, 1200 tokens): "e2e flaked"',

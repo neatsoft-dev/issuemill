@@ -29,6 +29,7 @@ import { applyMigrations } from "./migrations.ts"
 
 const MIGRATIONS = [
   `2026_12_16_0004_engine_tables.sql`,
+  `2026_12_16_0021_engine_load_hold_signals.sql`,
   `2026_12_16_0005_engine_transcripts.sql`,
   `2026_12_16_0006_engine_runs.sql`,
   `2026_12_16_0009_engine_pushes.sql`,
@@ -231,12 +232,19 @@ async function insertFull(sql: postgres.Sql) {
   await step(`t6`, `Bash`, { command: `the sixth step is left out` }, 60_000)
   await step(`t7`, `Bash`, { command: `before the window` }, 999_000, `11T20:00`)
 
-  const hold = (rowid: number, time: string, load: number) =>
-    sql`INSERT INTO engine_load_holds (source_rowid, at, load, cpus)
-      VALUES (${rowid}, ${at(time)}, ${load}, 8)`
-  await hold(1, `11T20:00`, 50)
-  await hold(2, `11T22:00`, 9.25)
-  await hold(3, `11T23:00`, 10.5)
+  const hold = (
+    rowid: number,
+    time: string,
+    signal: string,
+    value: number,
+    lim: number | null,
+    through: string[] | null,
+  ) =>
+    sql`INSERT INTO engine_load_holds (source_rowid, at, signal, value, lim, let_through)
+      VALUES (${rowid}, ${at(time)}, ${signal}, ${value}, ${lim}, ${through && sql.json(through)})`
+  await hold(1, `11T20:00`, `load`, 50, null, [`a`])
+  await hold(2, `11T22:00`, `load`, 9.25, null, null)
+  await hold(3, `11T23:00`, `cpu-pressure`, 42.5, 30, [`merge spy4x/seed#9`, `continue run`])
 
   await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', ${FULL.paused!}),
     ('daily_budget_usd', '200')`
@@ -316,8 +324,8 @@ Deno.test(`a fact at or after now is left out of the report`, async () => {
     await queue(sql, `spy4x/financy#43`, `waiting`, `12T03:20`, { reason: `After now` })
     await sql`INSERT INTO engine_tool_calls (id, session_id, name, input, started_at, duration_ms)
       VALUES ('t90', 's1', 'Bash', '{"command":"after now"}', ${at(`12T03:00`)}, 9999000)`
-    await sql`INSERT INTO engine_load_holds (source_rowid, at, load, cpus)
-      VALUES (90, ${at(`12T03:00`)}, 99, 8)`
+    await sql`INSERT INTO engine_load_holds (source_rowid, at, signal, value)
+      VALUES (90, ${at(`12T03:00`)}, 'load', 99)`
     const w = world(sql, {}, FULL.obstacles)
     expect(await w.report([`--since`, `6h`])).toEqual({ code: 0, text: FULL_TEXT })
   })

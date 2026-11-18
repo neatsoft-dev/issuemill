@@ -1644,8 +1644,13 @@ CREATE TABLE engine_budget_changes (
 CREATE TABLE engine_load_holds (
     source_rowid INT8 PRIMARY KEY,
     at TIMESTAMPTZ(3) NOT NULL,
-    load FLOAT8 NOT NULL,
-    cpus INT4 NOT NULL
+    -- What held the tick: `cpu-pressure`, `ci-pending`, or `load` on rows from before the signals.
+    signal TEXT NOT NULL,
+    value FLOAT8 NOT NULL,
+    -- The limit `value` passed; NULL on `load` rows.
+    lim FLOAT8,
+    -- The finishing runs the held tick still started, a JSON array of labels; NULL for none.
+    let_through JSONB
 );
 
 CREATE TABLE engine_waiting (

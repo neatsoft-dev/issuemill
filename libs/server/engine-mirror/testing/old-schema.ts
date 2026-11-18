@@ -77,8 +77,10 @@ CREATE TABLE budget_changes (
 ) STRICT;
 CREATE TABLE load_holds (
   at TEXT NOT NULL,
-  load REAL NOT NULL,
-  cpus INTEGER NOT NULL
+  signal TEXT NOT NULL,
+  value REAL NOT NULL,
+  lim REAL,
+  let_through TEXT
 ) STRICT;
 CREATE TABLE waiting (
   project TEXT NOT NULL,

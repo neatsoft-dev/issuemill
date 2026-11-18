@@ -195,7 +195,10 @@ export const FULL: Digest = {
   todayMicros: EARLY_MICROS + 4_500_000 + 7_000_000 + 2_000_000 + 1_000_000,
   budgetUsd: 200,
   paused: `Paused by the owner: "travel"`,
-  loadHolds: [{ load: 9.25, cpus: 8 }, { load: 10.5, cpus: 8 }],
+  loadHolds: [
+    { signal: `load`, value: 9.25, limit: null, letThrough: 0 },
+    { signal: `cpu-pressure`, value: 42.5, limit: 30, letThrough: 2 },
+  ],
 }
 
 /** A day with nothing in it: the loop running, the default budget, and gh unreadable. */

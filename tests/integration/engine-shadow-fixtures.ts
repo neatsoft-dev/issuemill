@@ -17,6 +17,7 @@ import { applyMigrations } from "./migrations.ts"
 /** The migrations the shadow report reads: the mirror's tables and the tick's. */
 export const SHADOW_MIGRATIONS = [
   `2026_12_16_0004_engine_tables.sql`,
+  `2026_12_16_0021_engine_load_hold_signals.sql`,
   `2026_12_16_0007_engine_queue.sql`,
   `2026_12_16_0008_tick_decision_kinds.sql`,
 ]

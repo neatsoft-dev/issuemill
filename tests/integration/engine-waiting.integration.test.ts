@@ -22,6 +22,7 @@ import { applyMigrations } from "./migrations.ts"
 
 const MIGRATIONS = [
   `2026_12_16_0004_engine_tables.sql`,
+  `2026_12_16_0021_engine_load_hold_signals.sql`,
   `2026_12_16_0005_engine_transcripts.sql`,
   `2026_12_16_0006_engine_runs.sql`,
   `2026_12_16_0007_engine_queue.sql`,

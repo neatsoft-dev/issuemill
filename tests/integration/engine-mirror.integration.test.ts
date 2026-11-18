@@ -37,6 +37,7 @@ import { applyMigrations } from "./migrations.ts"
 
 const ENGINE_MIGRATIONS = [
   `2026_12_16_0004_engine_tables.sql`,
+  `2026_12_16_0021_engine_load_hold_signals.sql`,
   `2026_12_16_0005_engine_transcripts.sql`,
   `2026_12_16_0019_engine_red_main.sql`,
 ]
@@ -119,8 +120,19 @@ Deno.test("the first pass copies every table with its values converted", async (
     expect(link.open).toBe(null)
     const [waiting] = await sql`SELECT since FROM engine_waiting`
     expect(waiting.since).toEqual(new Date(`2026-11-10T19:29:27Z`))
-    const [hold] = await sql`SELECT source_rowid, load FROM engine_load_holds`
-    expect(hold).toEqual({ source_rowid: `1`, load: 16.04 })
+    const holds = await sql`
+      SELECT source_rowid, signal, value, lim, let_through FROM engine_load_holds
+       ORDER BY source_rowid`
+    expect([...holds]).toEqual([
+      { source_rowid: `1`, signal: `load`, value: 16.04, lim: null, let_through: null },
+      {
+        source_rowid: `2`,
+        signal: `cpu-pressure`,
+        value: 42.5,
+        lim: 30,
+        let_through: [`merge spy4x/seed#9`],
+      },
+    ])
     const [escaped] =
       await sql`SELECT input, output FROM engine_tool_calls WHERE id = 'toolu_01escaped'`
     expect(escaped).toEqual({

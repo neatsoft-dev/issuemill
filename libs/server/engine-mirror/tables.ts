@@ -100,8 +100,10 @@ export const ENGINE_TABLES: readonly TableSpec[] = [
   table(`load_holds`, [`source_rowid`], [
     ROWID,
     { name: `at`, kind: K.Timestamp },
-    { name: `load`, kind: K.Float8 },
-    { name: `cpus`, kind: K.Int4 },
+    { name: `signal`, kind: K.Text },
+    { name: `value`, kind: K.Float8 },
+    { name: `lim`, kind: K.Float8, nullable: true },
+    { name: `let_through`, kind: K.Json, nullable: true },
   ]),
   table(`waiting`, [`project`, `url`], [
     { name: `project`, kind: K.Text },

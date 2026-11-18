@@ -63,7 +63,12 @@ const LessonRows = type({
 
 const SlowRows = type({ tool: `string`, summary: `string | null`, sec: `number` }).array()
 
-const LoadRows = type({ load: `number`, cpus: `number` }).array()
+const LoadRows = type({
+  signal: `string`,
+  value: `number`,
+  limit: `number | null`,
+  letThrough: `number`,
+}).array()
 
 const MetaRows = type({ key: `string`, value: `string` }).array()
 
@@ -181,7 +186,9 @@ export async function readDigest(
       `engine_load_holds`,
       LoadRows,
       await tx`
-        SELECT load, cpus FROM engine_load_holds WHERE at >= ${since} AND at < ${now}
+        SELECT signal, value, lim AS "limit",
+               COALESCE(jsonb_array_length(let_through), 0)::int4 AS "letThrough"
+          FROM engine_load_holds WHERE at >= ${since} AND at < ${now}
          ORDER BY at, source_rowid`,
     )
     const meta = checked(

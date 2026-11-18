@@ -106,8 +106,12 @@ export interface Digest {
   /** The daily budget in dollars. */
   budgetUsd: number
   paused: string | null
-  /** The ticks of the window that the load hold stopped, oldest first. */
-  loadHolds: { load: number; cpus: number }[]
+  /**
+   * The ticks of the window that the load hold held, oldest first: the signal over its limit
+   * (`cpu-pressure`, `ci-pending`, or `load` with no limit on rows from before the signals) and
+   * how many finishing runs the tick still started.
+   */
+  loadHolds: { signal: string; value: number; limit: number | null; letThrough: number }[]
 }
 
 /** `$12.34` from millionths of a dollar; `$?` for an unknown cost. */
@@ -270,14 +274,28 @@ function obstacles(d: Digest): string[] {
   return [``, `Obstacles`, ...d.obstacles.map((o) => `- ${o.issue} ${quoted(null, o.title)}`)]
 }
 
+/** How the window's last load hold reads in the digest, as the old engine words it. */
+export function lastHoldText(last: Digest[`loadHolds`][number]): string {
+  if (last.signal === `cpu-pressure`) {
+    return `the last on CPU pressure ${last.value}% over ${last.limit}%`
+  }
+  if (last.signal === `ci-pending`) {
+    return `the last on CI backlog ${last.value} pending over ${last.limit}`
+  }
+  return `the last at load ${last.value}`
+}
+
 /** Load holds, lesson kinds and slow steps; empty when there are none. */
 function bottlenecks(d: Digest): string[] {
   if (d.lessons.length === 0 && d.slow.length === 0 && d.loadHolds.length === 0) return []
   const out = [``, `Bottlenecks`]
   const last = d.loadHolds.at(-1)
   if (last) {
-    const at = `the last at load ${last.load} on ${last.cpus} CPUs`
-    out.push(`- load hold: ${d.loadHolds.length} tick(s) started no lead, ${at}`)
+    const through = d.loadHolds.reduce((sum, hold) => sum + hold.letThrough, 0)
+    out.push(
+      `- load hold: ${d.loadHolds.length} tick(s) held new work and let ${through} finishing ` +
+        `run(s) through, ${lastHoldText(last)}`,
+    )
   }
   for (const lesson of d.lessons) {
     out.push(`- ${lesson.kind} (${lessonCost(lesson)}): ${quoted(lesson.runId, lesson.detail)}`)
