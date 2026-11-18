@@ -185,11 +185,11 @@
       "description": "Records one ask of the new engine, what waits on the owner; a new decision sends one push (docs/engine-asks.md)"
     },
     "engine:tick": {
-      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -R=/proc/loadavg --allow-run=gh ./infra/scripts/engine-tick.ts",
+      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT,ci.antonshubin.com -R=$HOME/sync/code/homelab/.env.accounts --allow-run=gh,/usr/bin/cat ./infra/scripts/engine-tick.ts",
       "description": "Runs one shadow tick of the new engine: builds its queue and records what it would start, starting nothing (docs/engine-queue.md)"
     },
     "engine:dispatch": {
-      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -R=/proc/loadavg --allow-run=gh ./infra/scripts/engine-dispatch.ts",
+      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT,ci.antonshubin.com -R=$HOME/sync/code/homelab/.env.accounts --allow-run=gh,/usr/bin/cat ./infra/scripts/engine-dispatch.ts",
       "description": "Runs the new engine's dispatcher until stopped: a shadow tick as soon as a lead slot frees, starting nothing (docs/engine-queue.md)"
     },
     "engine:shadow-report": {

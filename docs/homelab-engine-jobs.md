@@ -8,7 +8,8 @@ and the daily retro. All three run in shadow mode until the handover.
 - a shell on the owner's workstation, where the instance runs ([Ringmaster on the homelab](homelab.md));
 - the engine mirror's timer installed first, since all three read the mirror's tables
   ([Fill the engine's data](homelab-engine-data.md#the-engine-mirror));
-- `gh` signed in for this user, for the dispatcher and the daily report.
+- `gh` signed in for this user, for the dispatcher and the daily report;
+- `/usr/bin/cat`, which the dispatcher runs to read the CPU pressure.
 
 Each job's units sit next to the mirror's in `infra/systemd/`. Install or refresh a job after a
 deploy that brings or changes its units. Each command is safe to run again.

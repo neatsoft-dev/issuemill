@@ -73,10 +73,25 @@ The rest runs in one transaction; another tick running at the same time makes th
    `gate_adoptions`. These rows take no lead slot and change no queue item: the old engine merges
    the PR in code once its checks pass.
 2. **The stops**, in the old engine's order: paused, today's spend at the budget, the overall
-   ceiling reached, session usage at 90% or weekly at 95%, the 1-minute load average above the
-   CPU count. The first that holds is one `stopped` row, and the pass ends. The load is this
-   machine's, read from `/proc/loadavg`; where that file cannot be read, the load stops nothing,
-   as in the old engine.
+   ceiling reached, session usage at 90% or weekly at 95%. The first that holds is one `stopped`
+   row, and the pass ends.
+
+   **The load hold** comes next and does not end the pass. It holds when the user's CPU pressure
+   (`some avg60` in `/sys/fs/cgroup/user.slice/cpu.pressure`) is above `cpu_pressure_percent`
+   (default 40), or when Woodpecker's pending workflows are above `ci_pending_limit` (default 4).
+   A limit of 0 turns its signal off, and an unset or invalid limit reads as its default. Pressure
+   is read first; Woodpecker is asked only when pressure did not hold. A signal that cannot be read
+   never holds. A held pass starts no planning run and skips every queued item as `held: <why>`,
+   except finishing runs: parked continuations and items with a handoff in the old engine's queue
+   that are `queued`, or `waiting` and queued again by its `requeueWaiting` in the same pass. Those
+   pass while fewer than `load_finish_cap` (default 2, 0 for none) are active, counting the old
+   engine's running runs marked `finishing` and the ones this pass would start. The pass
+   ends with one `stopped` row that says why and how many it let through, unless a full ceiling or
+   step 4 ends it first. Each held pass adds a row to `tick_load_holds`.
+
+   Deno opens a file under `/sys` only with `--allow-all`, so `engine:tick` and `engine:dispatch`
+   read the CPU pressure through `/usr/bin/cat`, with a 2-second deadline. A read that fails counts
+   as unreadable.
 3. **Parked runs**, oldest first: top-level lead runs that ended `parked` with a handoff, that the
    old engine's queue did not claim, not yet continued and refused fewer than twice. A full
    ceiling ends the pass with a `stopped` row. A run the old engine would refuse (a model it does
@@ -175,18 +190,21 @@ copies the old engine every 5 minutes, so a pass can come that much after the ol
 
 Each pass is one shadow tick in the dispatcher's own process, on its Postgres pool, and logs the
 tick's JSON on one line prefixed `dispatcher:`. The task holds `engine:tick`'s permissions, so it
-may run `gh` and nothing else. SIGTERM or SIGINT stops it after the current pass.
+may run `gh` and `/usr/bin/cat` and nothing else; beyond Postgres it reads only the account tokens
+file, `cat` reads the CPU pressure file, and it reaches only `ci.antonshubin.com`. SIGTERM or SIGINT
+stops it after the current pass.
 
 ## Tables
 
-| Table            | What it holds                                                                      |
-| ---------------- | ---------------------------------------------------------------------------------- |
-| `queue_items`    | One row per issue: rank, status (1 queued, 2 waiting, 3 dropped), reason, blockers |
-| `tick_decisions` | One row per decision (kind 1–7), all rows of a tick sharing `tick_id`              |
-| `queue_projects` | Per project, `shadow`; a project without a row is in shadow mode                   |
-| `queue_plan`     | One row: the last plan's hashes and time, which decide when to plan again          |
-| `gate_sweep`     | One row: when the last gate sweep started                                          |
-| `gate_adoptions` | One row per PR head the gate sweep adopted (`pr`, `head`, `adopted_at`)            |
+| Table             | What it holds                                                                          |
+| ----------------- | -------------------------------------------------------------------------------------- |
+| `queue_items`     | One row per issue: rank, status (1 queued, 2 waiting, 3 dropped), reason, blockers     |
+| `tick_decisions`  | One row per decision (kind 1–7), all rows of a tick sharing `tick_id`                  |
+| `queue_projects`  | Per project, `shadow`; a project without a row is in shadow mode                       |
+| `queue_plan`      | One row: the last plan's hashes and time, which decide when to plan again              |
+| `gate_sweep`      | One row: when the last gate sweep started                                              |
+| `gate_adoptions`  | One row per PR head the gate sweep adopted (`pr`, `head`, `adopted_at`)                |
+| `tick_load_holds` | One row per held pass: signal, value, limit and what it let through; kept for 30 days |
 
 A project set to `shadow = false` still starts nothing: its items get `stopped` with the reason
 "live starts arrive with the handover (spy4x/ringmaster#60)".
@@ -195,7 +213,8 @@ A project set to `shadow = false` still starts nothing: its items get `stopped` 
 
 The code is in `libs/server/engine-queue/`, one file per step of the pass. `tick.ts` runs the
 pass, and `dispatcher.ts` decides when. The tick takes no runner; `engine:tick` and `engine:dispatch`
-may run `gh` and nothing else (`--allow-run=gh`). Tests sit beside the code, and the
+may run `gh` and `/usr/bin/cat` and nothing else (`--allow-run=gh,/usr/bin/cat`). Tests sit beside
+the code, and the
 `engine-queue` and `engine-dispatcher` integration tests in `tests/integration/` run on Postgres.
 
 ## Next

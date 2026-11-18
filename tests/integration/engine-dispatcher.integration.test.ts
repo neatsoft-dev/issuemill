@@ -8,6 +8,7 @@ import { readSignals, shadowPass } from "@server/engine-queue/dispatcher.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
 import { DecisionKind } from "@server/engine-queue/queue.ts"
 import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
+import { signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import { applyMigrations } from "./migrations.ts"
 
@@ -24,6 +25,7 @@ const MIGRATIONS = [
   `2026_12_16_0007_engine_queue.sql`,
   `2026_12_16_0008_tick_decision_kinds.sql`,
   `2026_12_16_0019_engine_red_main.sql`,
+  `2026_12_16_0023_tick_load_holds.sql`,
 ]
 const NOW = new Date(`2026-11-12T05:00:00.000Z`)
 
@@ -109,7 +111,7 @@ Deno.test(`a pass records the tick's decisions, runs only gh and logs one line`,
       sql,
       github: ghCli(fake.exec),
       now: () => NOW,
-      load: () => Promise.resolve({ average: 0.5, cpus: 16 }),
+      signals: signals(),
     }, (text) => log.push(text))
     const rows = await sql<{ kind: number }[]>`SELECT kind FROM tick_decisions`
     expect(rows.length).toBeGreaterThan(0)
@@ -129,7 +131,7 @@ Deno.test(`a failed pass logs the tick's error and throws nothing`, async () => 
       sql,
       github: ghCli(fakeGh().exec),
       now: () => NOW,
-      load: () => Promise.resolve(null),
+      signals: signals(null, null),
     }, (text) => log.push(text))
     expect(log.length).toBe(1)
     expect(log[0]).toMatch(/^dispatcher: \{"success":false,"error":/)

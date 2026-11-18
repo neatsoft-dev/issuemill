@@ -8,6 +8,7 @@ import { main } from "@server/engine-queue/cli.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
 import { DecisionKind, QueueStatus } from "@server/engine-queue/queue.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
+import { signals } from "@server/engine-queue/testing/inputs.ts"
 import { tick } from "@server/engine-queue/tick.ts"
 import { REASONS } from "@server/engine-waiting/classify.ts"
 import { checkWaiting, WAITING_EVERY_MS } from "@server/engine-waiting/waiting.ts"
@@ -30,6 +31,7 @@ const MIGRATIONS = [
   `2026_12_16_0010_engine_asks.sql`,
   `2026_12_16_0011_engine_waiting.sql`,
   `2026_12_16_0019_engine_red_main.sql`,
+  `2026_12_16_0023_tick_load_holds.sql`,
 ]
 const NOW = new Date(`2026-11-12T05:00:00.000Z`)
 const later = (ms: number) => new Date(NOW.getTime() + ms)
@@ -479,7 +481,7 @@ Deno.test(`a paused tick still reads GitHub for the list and prints what it did`
     const tickDeps = {
       ...deps(sql, fake),
       now: () => NOW,
-      load: () => Promise.resolve(null),
+      signals: signals(null, null),
     }
     const result = await tick(tickDeps)
     expect(result?.decisions.map((d) => d.kind)).toEqual([DecisionKind.Stopped])

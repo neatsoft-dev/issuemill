@@ -12,6 +12,15 @@ import { type } from "arktype"
 import { RunMode } from "@domain/engine"
 import { stringList } from "@server/engine-overview/json.ts"
 import { EMPTY_PARK_RUNS, type EndedRun } from "./holds.ts"
+import {
+  CI_KEY,
+  ciLimitOf,
+  FINISH_CAP_KEY,
+  finishCapOf,
+  type LoadLimits,
+  PRESSURE_KEY,
+  pressureLimitOf,
+} from "./load-hold.ts"
 import { ISSUE_REF } from "./refs.ts"
 
 /** The daily budget in whole dollars when `daily_budget_usd` is unset or no valid budget. */
@@ -114,6 +123,15 @@ export interface Inputs {
    * and mode: what the old `emptyParkHold` reads.
    */
   endedRuns: Map<string, EndedRun[]>
+  /** The load hold's limits. */
+  loadLimits: LoadLimits
+  /** The running runs the old engine marked as finishing (`engine_events` kind `finishing`). */
+  finishing: number
+  /**
+   * The queued and waiting issues with a non-empty handoff. A held pass lets a queued one through
+   * as finishing, and a waiting one when the old `requeueWaiting` would queue it again.
+   */
+  handoffs: string[]
 }
 
 /** An old queue row the old tick does not start as it stands: `done`, `blocked` or `waiting`. */
@@ -128,7 +146,15 @@ export interface HeldItem {
 
 /** The `meta` keys read; the planner orders and inputs are `planner_order:<repo>` and
  * `planner_input:<repo>`, the idle holds `idle_hold:<project>`. */
-const KEYS = [`paused`, `max_leads`, `daily_budget_usd`, `usage_cache`]
+const KEYS = [
+  `paused`,
+  `max_leads`,
+  `daily_budget_usd`,
+  `usage_cache`,
+  PRESSURE_KEY,
+  CI_KEY,
+  FINISH_CAP_KEY,
+]
 const IDLE_HOLD = `idle_hold:`
 
 /**
@@ -242,6 +268,13 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
   const held = await tx<{ issue: string; status: string; updatedAt: Date; waitsOn: unknown }[]>`
     SELECT issue, status, updated_at AS "updatedAt", waits_on AS "waitsOn" FROM engine_queue
      WHERE status IN ('blocked', 'done', 'waiting') ORDER BY issue`
+  const handoffs = await tx<{ issue: string }[]>`
+    SELECT issue FROM engine_queue
+     WHERE status IN ('queued', 'waiting') AND COALESCE(handoff, '') <> '' ORDER BY issue`
+  const [{ finishing }] = await tx<{ finishing: number }[]>`
+    SELECT COUNT(DISTINCT e.run_id)::int AS finishing FROM engine_events e
+      JOIN engine_runs r ON r.id = e.run_id
+     WHERE e.kind = 'finishing' AND r.status = 'running'`
   // About 1,200 runs on the mirror in 2026-11 read in 3 ms, so every issue's are read.
   const ended = await tx<(EndedRun & { issue: string })[]>`
     SELECT issue, status, started_at AS "startedAt", ended_at AS "endedAt", result FROM (
@@ -287,5 +320,12 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     held: new Map(held.map((row) => [row.issue, { ...row, waitsOn: stringList(row.waitsOn) }])),
     idleHolds,
     endedRuns,
+    loadLimits: {
+      pressure: pressureLimitOf(meta.get(PRESSURE_KEY)),
+      ci: ciLimitOf(meta.get(CI_KEY)),
+      finishCap: finishCapOf(meta.get(FINISH_CAP_KEY)),
+    },
+    finishing,
+    handoffs: handoffs.map((row) => row.issue),
   }
 }

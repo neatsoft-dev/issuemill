@@ -2,6 +2,7 @@
 import { expect } from "@std/expect"
 import { ghCli } from "./github.ts"
 import { RunMode } from "@domain/engine"
+import type { HeldPass } from "./load-hold.ts"
 import type { ParkedRun } from "./mirror.ts"
 import { continueParked, whyNot } from "./parked.ts"
 import { type Decision, DecisionKind, LIVE_LATER } from "./queue.ts"
@@ -116,6 +117,75 @@ Deno.test(`a ceiling an earlier continuation filled ends the pass before the nex
     [DecisionKind.Stopped, `1 of 1 lead runs are active overall`, null],
   ])
   expect(ended).toBe(true)
+})
+
+/** A held pass at `cap` with `finishing` finishing runs already running. */
+const heldPass = (cap: number, finishing = 0): HeldPass => ({
+  hold: { signal: `ci-pending`, value: 9, limit: 4, why: `CI backlog 9 pending over 4` },
+  cap,
+  finishing,
+  letThrough: [],
+})
+
+/** Runs {@link continueParked} in the `held` pass and answers its rows' kinds and reasons. */
+async function decideHeld(over: Parameters<typeof inputs>[0], held: HeldPass) {
+  const rows: Omit<Decision, `waitsOn` | `rank`>[] = []
+  const ended = await continueParked(
+    inputs(over),
+    [],
+    github().github,
+    [],
+    new Set(),
+    (row) => rows.push(row),
+    held,
+  )
+  return { rows: rows.map((row) => [row.kind, row.reason]), ended }
+}
+
+const roomy = { limits: new Map([[`financy`, 5]]) }
+
+Deno.test(`a held pass continues parked runs up to the cap and names each one`, async () => {
+  const held = heldPass(2, 1)
+  const { rows } = await decideHeld(
+    { ...roomy, parked: [parked(), parked({ id: `second`, issue: null })] },
+    held,
+  )
+  expect(rows).toEqual([
+    [DecisionKind.WouldContinue, `continue parked run ${ID}`],
+    [
+      DecisionKind.Skipped,
+      `continue second: held: CI backlog 9 pending over 4; 2 finishing run(s) active, the cap while held is 2`,
+    ],
+  ])
+  expect(held.letThrough).toEqual([`continue ${ID}`])
+})
+
+Deno.test(`a held pass at a cap of 0 continues nothing`, async () => {
+  const held = heldPass(0)
+  const { rows } = await decideHeld({ ...roomy, parked: [parked()] }, held)
+  expect(rows).toEqual([[
+    DecisionKind.Skipped,
+    `continue ${ID}: held: CI backlog 9 pending over 4; 0 finishing run(s) active, the cap while held is 0`,
+  ]])
+  expect(held.letThrough).toEqual([])
+})
+
+Deno.test(`the cap comes before a refusal, and a full ceiling before the cap`, async () => {
+  const refused = parked({ issue: `spy4x/financy#2` })
+  const capped = await decideHeld({ ...roomy, parked: [refused] }, heldPass(0))
+  expect(capped.rows[0][1]).toContain(`the cap while held is 0`)
+  const full = await decideHeld(
+    { ...roomy, ceiling: 1, running: [running()], parked: [parked()] },
+    heldPass(0),
+  )
+  expect(full.rows).toEqual([[DecisionKind.Stopped, `1 of 1 lead runs are active overall`]])
+  expect(full.ended).toBe(true)
+})
+
+Deno.test(`a refused continuation in a held pass counts as nothing let through`, async () => {
+  const held = heldPass(2)
+  await decideHeld({ ...roomy, parked: [parked({ issue: `spy4x/financy#2` })] }, held)
+  expect(held.letThrough).toEqual([])
 })
 
 Deno.test(`a run on no issue takes its folder's project, and a live project starts nothing`, async () => {

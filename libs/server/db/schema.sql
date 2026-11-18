@@ -2448,3 +2448,14 @@ CREATE TABLE gate_adoptions (
     adopted_at TIMESTAMPTZ(3) NOT NULL,
     PRIMARY KEY (pr, head)
 );
+
+-- One row per tick pass the load hold held (docs/engine-queue.md). `let_through` is a JSON array of
+-- the finishing runs it let through, NULL for none.
+CREATE TABLE tick_load_holds (
+    tick_id UUID PRIMARY KEY,
+    at TIMESTAMPTZ(3) NOT NULL,
+    signal TEXT NOT NULL,
+    value FLOAT8 NOT NULL,
+    lim FLOAT8 NOT NULL,
+    let_through JSONB
+);

@@ -1,8 +1,9 @@
 /**
  * `deno task engine:tick`: one shadow tick of the new engine (docs/engine-queue.md). Wires the tick
- * to this host: Postgres from the `DB_*` variables, `gh`, and the load from `/proc/loadavg`. Prints
- * one JSON line and exits with the tick's code. It runs no other program: the task grants
- * `--allow-run=gh` only.
+ * to this host: Postgres from the `DB_*` variables, `gh`, the user's CPU pressure and Woodpecker's
+ * backlog. Prints one JSON line and exits with the tick's code. It runs `gh` and `/usr/bin/cat`,
+ * which reads the pressure file because Deno opens a file under `/sys` only with `--allow-all`: the
+ * task grants `--allow-run=gh,/usr/bin/cat` only.
  *
  * @module
  */
@@ -12,23 +13,45 @@ import { runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { main as tickCli } from "../../libs/server/engine-queue/cli.ts"
 import { ghCli } from "../../libs/server/engine-queue/github.ts"
-import { type Load, loadOf } from "../../libs/server/engine-queue/stops.ts"
+import {
+  type LoadSignals,
+  machineSignals,
+  PRESSURE_FILE,
+} from "../../libs/server/engine-queue/load-hold.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
 
 /** The `engine:tick` task's permissions; `tests` in this folder hold the task to them. */
 export const PERMISSIONS = [
   `--no-prompt`,
   `-E`,
-  `-N=$DB_HOST:$DB_PORT`,
-  `-R=/proc/loadavg`,
-  `--allow-run=gh`,
+  `-N=$DB_HOST:$DB_PORT,ci.antonshubin.com`,
+  `-R=$HOME/sync/code/homelab/.env.accounts`,
+  `--allow-run=gh,/usr/bin/cat`,
 ] as const
 
-/** This machine's load, as the old engine reads it; `null` where `/proc/loadavg` is missing. */
-export async function machineLoad(): Promise<Load | null> {
-  const text = await runtimeFileSystem.readText(`/proc/loadavg`).catch(() => null)
-  return loadOf(text, navigator.hardwareConcurrency)
+/** How long the pressure read may take: it runs inside the tick's transaction. */
+export const PRESSURE_TIMEOUT_MS = 2_000
+
+/** The pressure file's text through `cat`, or `null` when the read fails, fails to start or hangs. */
+export async function readPressure(run: typeof runCommand = runCommand): Promise<string | null> {
+  try {
+    const result = await run([`/usr/bin/cat`, PRESSURE_FILE], {
+      signal: AbortSignal.timeout(PRESSURE_TIMEOUT_MS),
+    })
+    return result.success ? result.stdout : null
+  } catch {
+    return null
+  }
 }
+
+/** This host's load signals, for the tick and the dispatcher. */
+export const hostSignals = (): LoadSignals =>
+  machineSignals({
+    readPressure: () => readPressure(),
+    readText: (path) => runtimeFileSystem.readText(path),
+    fetch: (input, init) => fetch(input, init),
+    home: processEnv.get(`HOME`),
+  })
 
 /** Runs one tick and answers its exit code. */
 export async function main(args: string[]): Promise<number> {
@@ -43,7 +66,7 @@ export async function main(args: string[]): Promise<number> {
       sql,
       github,
       now: () => new Date(),
-      load: machineLoad,
+      signals: hostSignals(),
     })
     console.log(JSON.stringify(outcome.body))
     return outcome.code

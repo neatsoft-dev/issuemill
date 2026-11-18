@@ -15,9 +15,11 @@ import {
   oldQueueHolds,
   QueueStatus,
 } from "@server/engine-queue/queue.ts"
-import { type Load, NO_FOCUS } from "@server/engine-queue/stops.ts"
+import type { LoadSignals } from "@server/engine-queue/load-hold.ts"
+import { NO_FOCUS } from "@server/engine-queue/stops.ts"
 import { STALE_NOTE, tick } from "@server/engine-queue/tick.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
+import { signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import { applyMigrations } from "./migrations.ts"
 
@@ -35,6 +37,7 @@ const MIGRATIONS = [
   `2026_12_16_0008_tick_decision_kinds.sql`,
   `2026_12_16_0019_engine_red_main.sql`,
   `2026_12_16_0020_gate_sweep.sql`,
+  `2026_12_16_0023_tick_load_holds.sql`,
 ]
 const NOW = new Date(`2026-11-12T05:00:00.000Z`)
 const FINANCY = `spy4x/financy`
@@ -141,14 +144,11 @@ function github(...issues: ReturnType<typeof issue>[]): FakeGh {
   return fake
 }
 
-/** An idle machine: a load of 0.5 on 16 CPUs. */
-const IDLE = { average: 0.5, cpus: 16 }
-
-const deps = (sql: postgres.Sql, fake: FakeGh, load: Load | null = IDLE) => ({
+const deps = (sql: postgres.Sql, fake: FakeGh, load: LoadSignals = signals()) => ({
   sql,
   github: ghCli(fake.exec),
   now: () => NOW,
-  load: () => Promise.resolve(load),
+  signals: load,
 })
 
 async function decisions(sql: postgres.Sql) {
@@ -162,8 +162,7 @@ async function items(sql: postgres.Sql) {
 }
 
 Deno.test(`each stop records one stopped row, asks GitHub nothing and builds no queue`, async () => {
-  const none = () => Promise.resolve()
-  const cases: [string, (sql: postgres.Sql) => Promise<unknown>, Load?][] = [
+  const cases: [string, (sql: postgres.Sql) => Promise<unknown>][] = [
     [`paused: owner away`, (sql) => meta(sql, `paused`, `owner away`)],
     [`today's $5.00 reached the $5 budget`, async (sql) => {
       await meta(sql, `daily_budget_usd`, `5`)
@@ -179,18 +178,17 @@ Deno.test(`each stop records one stopped row, asks GitHub nothing and builds no 
         `usage_cache`,
         JSON.stringify({ at: NOW.getTime() - 60_000, usage: { session: 92, weekly: 10 } }),
       )],
-    [`load average 17 over 16 CPUs`, none, { average: 17, cpus: 16 }],
     [
       `no registered project has a lead limit above 0; set one on the dashboard`,
       (sql) => sql`UPDATE engine_project_limits SET max_leads = 0`,
     ],
   ]
-  for (const [reason, arrange, load] of cases) {
+  for (const [reason, arrange] of cases) {
     await withSchema(async (sql) => {
       await project(sql, FINANCY, 1)
       await arrange(sql)
       const fake = github(issue(1, [`p1-critical`]))
-      const result = await tick(deps(sql, fake, load))
+      const result = await tick(deps(sql, fake))
       expect(result?.decisions.length).toBe(1)
       expect(await decisions(sql)).toEqual([{
         kind: DecisionKind.Stopped,
@@ -473,13 +471,13 @@ Deno.test(`an exclusive item holds its project: the next item is skipped`, async
 const oldItem = (
   sql: postgres.Sql,
   ref: string,
-  over: { status?: string; merges?: unknown; waitsOn?: string[] } = {},
+  over: { status?: string; merges?: unknown; waitsOn?: string[]; handoff?: string } = {},
 ) =>
   sql`INSERT INTO engine_queue (issue, title, source, rank, status, planned_at, updated_at, merges,
-      waits_on)
+      waits_on, handoff)
     VALUES (${ref}, 't', 'p1', 1, ${over.status ?? `queued`}, ${NOW}, ${NOW},
       ${over.merges === undefined ? null : sql.json(over.merges as never)},
-      ${over.waitsOn === undefined ? null : sql.json(over.waitsOn)})`
+      ${over.waitsOn === undefined ? null : sql.json(over.waitsOn)}, ${over.handoff ?? null})`
 
 Deno.test(`an item the old tick merges in code is skipped and takes no slot`, async () => {
   await withSchema(async (sql) => {
@@ -1245,5 +1243,335 @@ Deno.test(`a failed gate search is a line of the tick's output`, async () => {
     ])
     // Stored before the read: a failed search waits 10 minutes too.
     expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: NOW }])
+  })
+})
+
+/** CPU pressure above the default limit of 40. */
+const BUSY = signals(50, 0)
+const WHY = `user CPU pressure 50% over 40%`
+const capped = (active: number, cap: number) =>
+  `held: ${WHY}; ${active} finishing run(s) active, the cap while held is ${cap}`
+const P1 = (n: number) => issue(n, [`p1-critical`])
+const held = async (sql: postgres.Sql) =>
+  (await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])
+const loadHolds = (sql: postgres.Sql) =>
+  sql`SELECT tick_id, at, signal, value, lim, let_through FROM tick_load_holds ORDER BY at`
+
+/** Adds a running run the old engine marked as finishing, in a folder of its own. */
+async function finishingRun(sql: postgres.Sql, cwd: string): Promise<string> {
+  const id = await parked(sql, { status: `running`, cwd })
+  await event(sql, id, `finishing`)
+  return id
+}
+
+Deno.test(`a held pass lets a handoff item through, holds a plain one and plans nothing`, async () => {
+  await withSchema(async (sql) => {
+    // No planning input: this pass would plan if it were not held.
+    await project(sql, FINANCY, 5)
+    await oldItem(sql, `${FINANCY}#1`, { handoff: `Next: open the PR.` })
+    const result = await tick(deps(sql, github(P1(1), P1(2)), BUSY))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.WouldStart, `${FINANCY}#1`, `next in the queue: p1`],
+      [DecisionKind.Skipped, `${FINANCY}#2`, `held: ${WHY}`],
+      [DecisionKind.Stopped, null, `${WHY}; new work held, 1 finishing run(s) let through`],
+    ])
+    // The queue is still built while held.
+    expect((await items(sql)).map((row) => row.issue)).toEqual([`${FINANCY}#1`, `${FINANCY}#2`])
+    expect(await loadHolds(sql)).toEqual([{
+      tick_id: result?.tickId,
+      at: NOW,
+      signal: `cpu-pressure`,
+      value: 50,
+      lim: 40,
+      let_through: [`${FINANCY}#1`],
+    }])
+  })
+})
+
+Deno.test(`a pass held by the CI backlog ends on its reason and lets nothing through`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 5)
+    await planned(sql)
+    const why = `CI backlog 9 pending over 4`
+    await tick(deps(sql, github(P1(1)), signals(40, 9)))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.Skipped, `${FINANCY}#1`, `held: ${why}`],
+      [DecisionKind.Stopped, null, why],
+    ])
+    expect(await loadHolds(sql)).toMatchObject([
+      { signal: `ci-pending`, value: 9, lim: 4, let_through: null },
+    ])
+  })
+})
+
+Deno.test(`the cap counts running finishing runs once each, and never an ended one`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 5)
+    await planned(sql)
+    const running = await finishingRun(sql, `/home/me/sync/code/worktrees/financy/feat/y`)
+    await event(sql, running, `finishing`)
+    await event(sql, await parked(sql, { status: `done` }), `finishing`)
+    const id = await parked(sql)
+    await oldItem(sql, `${FINANCY}#1`, { handoff: `Next: open the PR.` })
+    const result = await tick(deps(sql, github(P1(1)), BUSY))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.WouldContinue, null, `continue parked run ${id}`],
+      [DecisionKind.Skipped, `${FINANCY}#1`, capped(2, 2)],
+      [DecisionKind.Stopped, null, `${WHY}; new work held, 1 finishing run(s) let through`],
+    ])
+    expect((await loadHolds(sql))[0].let_through).toEqual([`continue ${id}`])
+    expect(result?.decisions.length).toBe(3)
+  })
+})
+
+Deno.test(`a parked run at the cap is skipped and starts nothing`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 5)
+    await planned(sql)
+    await finishingRun(sql, `/home/me/sync/code/worktrees/financy/feat/y`)
+    await finishingRun(sql, `/home/me/sync/code/worktrees/financy/feat/z`)
+    const id = await parked(sql)
+    await tick(deps(sql, github(), BUSY))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.Skipped, null, `continue ${id}: ${capped(2, 2)}`],
+      [DecisionKind.Stopped, null, WHY],
+    ])
+  })
+})
+
+Deno.test(`a cap of 0 lets no finishing run through`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 5)
+    await planned(sql)
+    await meta(sql, `load_finish_cap`, `0`)
+    const id = await parked(sql)
+    await oldItem(sql, `${FINANCY}#1`, { handoff: `Next: open the PR.` })
+    await tick(deps(sql, github(P1(1)), BUSY))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.Skipped, null, `continue ${id}: ${capped(0, 0)}`],
+      [DecisionKind.Skipped, `${FINANCY}#1`, capped(0, 0)],
+      [DecisionKind.Stopped, null, WHY],
+    ])
+    expect((await loadHolds(sql))[0].let_through).toBe(null)
+  })
+})
+
+Deno.test(`each item a held pass lets through counts against the cap for the next`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 5)
+    await planned(sql)
+    await meta(sql, `load_finish_cap`, `1`)
+    await oldItem(sql, `${FINANCY}#1`, { handoff: `Next: open the PR.` })
+    await oldItem(sql, `${FINANCY}#2`, { handoff: `Next: open the PR.` })
+    await tick(deps(sql, github(P1(1), P1(2)), BUSY))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.WouldStart, `${FINANCY}#1`, `next in the queue: p1`],
+      [DecisionKind.Skipped, `${FINANCY}#2`, capped(1, 1)],
+      [DecisionKind.Stopped, null, `${WHY}; new work held, 1 finishing run(s) let through`],
+    ])
+  })
+})
+
+Deno.test(`an empty handoff is no finishing run, and a finished queue row's handoff is ignored`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 5)
+    await planned(sql)
+    await oldItem(sql, `${FINANCY}#1`, { handoff: `` })
+    await oldItem(sql, `${FINANCY}#2`, { handoff: `Next: open the PR.`, status: `claimed` })
+    await tick(deps(sql, github(P1(1), P1(2)), BUSY))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.Skipped, `${FINANCY}#1`, `held: ${WHY}`],
+      [DecisionKind.Skipped, `${FINANCY}#2`, `held: ${WHY}`],
+      [DecisionKind.Stopped, null, WHY],
+    ])
+  })
+})
+
+/**
+ * One held tick with financy at five leads, issue 1 planned and the old queue holding it `waiting`
+ * with a handoff on `spy4x/seed#4`, whose state is `seed4`.
+ */
+async function heldWaiting(sql: postgres.Sql, seed4: `OPEN` | `CLOSED`) {
+  await project(sql, FINANCY, 5)
+  await planned(sql)
+  await oldItem(sql, `${FINANCY}#1`, {
+    status: `waiting`,
+    waitsOn: [`spy4x/seed#4`],
+    handoff: `Next: open the PR.`,
+  })
+  const fake = github(P1(1))
+  fake.views.set(`spy4x/seed#4`, { ...fake.view(issue(4), `spy4x/seed`), state: seed4 })
+  await tick(deps(sql, fake, BUSY))
+}
+
+Deno.test(`a held pass lets through a waiting handoff item whose blocker closed`, async () => {
+  await withSchema(async (sql) => {
+    await heldWaiting(sql, `CLOSED`)
+    expect(await held(sql)).toEqual([
+      [DecisionKind.WouldStart, `${FINANCY}#1`, `next in the queue: p1`],
+      [DecisionKind.Stopped, null, `${WHY}; new work held, 1 finishing run(s) let through`],
+    ])
+    expect((await loadHolds(sql))[0].let_through).toEqual([`${FINANCY}#1`])
+  })
+})
+
+Deno.test(`a held pass holds a waiting handoff item whose blocker is open`, async () => {
+  await withSchema(async (sql) => {
+    await heldWaiting(sql, `OPEN`)
+    expect(await held(sql)).toEqual([
+      [DecisionKind.Skipped, `${FINANCY}#1`, `held: ${WHY}`],
+      [DecisionKind.Stopped, null, WHY],
+    ])
+    expect((await loadHolds(sql))[0].let_through).toBe(null)
+  })
+})
+
+Deno.test(`a waiting handoff item whose blocker closed is skipped at a full cap`, async () => {
+  await withSchema(async (sql) => {
+    await finishingRun(sql, `/home/me/sync/code/worktrees/financy/feat/y`)
+    await finishingRun(sql, `/home/me/sync/code/worktrees/financy/feat/z`)
+    await heldWaiting(sql, `CLOSED`)
+    expect(await held(sql)).toEqual([
+      [DecisionKind.Skipped, `${FINANCY}#1`, capped(2, 2)],
+      [DecisionKind.Stopped, null, WHY],
+    ])
+    expect((await loadHolds(sql))[0].let_through).toBe(null)
+  })
+})
+
+Deno.test(`a done or blocked item's handoff is no finishing run`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 5)
+    await planned(sql)
+    await oldItem(sql, `${FINANCY}#1`, { handoff: `Next: open the PR.`, status: `done` })
+    await oldItem(sql, `${FINANCY}#2`, { handoff: `Next: open the PR.`, status: `blocked` })
+    await tick(deps(sql, github(P1(1), P1(2)), BUSY))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.Skipped, `${FINANCY}#1`, `held: ${WHY}`],
+      [DecisionKind.Skipped, `${FINANCY}#2`, `held: ${WHY}`],
+      [DecisionKind.Stopped, null, WHY],
+    ])
+    expect((await loadHolds(sql))[0].let_through).toBe(null)
+  })
+})
+
+Deno.test(`a finishing item still goes through the other checks and then counts as nothing`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 5)
+    await planned(sql)
+    await run(sql, { issue: `${FINANCY}#1` })
+    await oldItem(sql, `${FINANCY}#1`, { handoff: `Next: open the PR.` })
+    await tick(deps(sql, github(P1(1)), BUSY))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.Skipped, `${FINANCY}#1`, `another run works on ${FINANCY}#1`],
+      [DecisionKind.Stopped, null, WHY],
+    ])
+    expect((await loadHolds(sql))[0].let_through).toBe(null)
+  })
+})
+
+Deno.test(`an item the old tick merges in code keeps its reason in a held pass`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 5)
+    await planned(sql)
+    await oldItem(sql, `${FINANCY}#1`, { merges: { pr: 12 } })
+    await tick(deps(sql, github(P1(1)), BUSY))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.Skipped, `${FINANCY}#1`, MERGING],
+      [DecisionKind.Stopped, null, WHY],
+    ])
+  })
+})
+
+Deno.test(`a full ceiling ends a held pass on its own row, and the hold is still recorded`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 5)
+    await planned(sql)
+    await meta(sql, `max_leads`, `1`)
+    const first = await parked(sql, { at: new Date(NOW.getTime() - 1000) })
+    await parked(sql)
+    await tick(deps(sql, github(), BUSY))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.WouldContinue, null, `continue parked run ${first}`],
+      [DecisionKind.Stopped, null, `1 of 1 lead runs are active overall`],
+    ])
+    expect((await loadHolds(sql))[0].let_through).toEqual([`continue ${first}`])
+  })
+})
+
+Deno.test(`no focus ends a held pass on its own row, and the hold is still recorded`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 0)
+    await tick(deps(sql, github(), BUSY))
+    expect(await held(sql)).toEqual([[DecisionKind.Stopped, null, NO_FOCUS]])
+    expect((await loadHolds(sql)).length).toBe(1)
+  })
+})
+
+Deno.test(`the limits come from the old engine's settings, invalid ones reading as the default`, async () => {
+  const cases: [string, string, LoadSignals, number][] = [
+    [`cpu_pressure_percent`, `60`, BUSY, 0],
+    [`cpu_pressure_percent`, `0`, signals(100, 0), 0],
+    [`cpu_pressure_percent`, `101`, BUSY, 1],
+    [`ci_pending_limit`, `20`, signals(0, 9), 0],
+    [`ci_pending_limit`, `0`, signals(0, 99), 0],
+    [`ci_pending_limit`, `many`, signals(0, 9), 1],
+  ]
+  for (const [key, value, load, rows] of cases) {
+    await withSchema(async (sql) => {
+      await project(sql, FINANCY, 5)
+      await planned(sql)
+      await meta(sql, key, value)
+      await tick(deps(sql, github(), load))
+      expect((await loadHolds(sql)).length).toBe(rows)
+    })
+  }
+})
+
+Deno.test(`a stop before the hold reads no signal and records no hold`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 5)
+    await meta(sql, `paused`, `owner away`)
+    const unread = () => Promise.reject(new Error(`a stopped pass reads no signal`))
+    await tick(deps(sql, github(), { pressure: unread, ciPending: unread }))
+    expect(await held(sql)).toEqual([[DecisionKind.Stopped, null, `paused: owner away`]])
+    expect(await loadHolds(sql)).toEqual([])
+  })
+})
+
+Deno.test(`a pass that is not held writes no row and deletes none`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 5)
+    await planned(sql)
+    const old = new Date(NOW.getTime() - 31 * 86_400_000)
+    await sql`INSERT INTO tick_load_holds (tick_id, at, signal, value, lim)
+      VALUES (${uuidV7()}, ${old}, 'ci-pending', 5, 4)`
+    await tick(deps(sql, github(P1(1)), signals(40, 4)))
+    expect((await loadHolds(sql)).map((row) => row.at)).toEqual([old])
+  })
+})
+
+Deno.test(`a held pass deletes the rows older than 30 days and keeps the rest`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 5)
+    await planned(sql)
+    const edge = new Date(NOW.getTime() - 30 * 86_400_000)
+    for (const at of [new Date(edge.getTime() - 1), edge]) {
+      await sql`INSERT INTO tick_load_holds (tick_id, at, signal, value, lim)
+        VALUES (${uuidV7()}, ${at}, 'ci-pending', 5, 4)`
+    }
+    await tick(deps(sql, github(), BUSY))
+    expect((await loadHolds(sql)).map((row) => row.at)).toEqual([edge, NOW])
+  })
+})
+
+Deno.test(`a hold that cannot be recorded leaves none of the pass's rows`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 5)
+    await planned(sql)
+    await sql`DROP TABLE tick_load_holds`
+    await expect(tick(deps(sql, github(P1(1)), BUSY))).rejects.toThrow(`tick_load_holds`)
+    expect(await decisions(sql)).toEqual([])
+    expect(await items(sql)).toEqual([])
   })
 })

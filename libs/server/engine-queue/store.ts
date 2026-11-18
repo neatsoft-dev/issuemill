@@ -7,6 +7,7 @@
  */
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import type { HeldPass } from "./load-hold.ts"
 import type { PlanHashes, PlanState } from "./plan.ts"
 import type { Decision, QueueItem, QueueStatus } from "./queue.ts"
 
@@ -59,6 +60,23 @@ export async function insertDecisions(
       VALUES (${uuidV7()}, ${tickId}, ${now}, ${decision.project}, ${decision.issue},
         ${decision.kind}, ${decision.reason}, ${decision.rank}, ${tx.array(decision.waitsOn)})`
   }
+}
+
+/** How long a held pass's row is kept, as the old engine keeps its `load_holds`. */
+export const LOAD_HOLD_KEEP_MS = 30 * 86_400_000
+
+/** Records a held pass and deletes the rows older than {@link LOAD_HOLD_KEEP_MS}. */
+export async function recordLoadHold(
+  tx: postgres.TransactionSql,
+  tickId: string,
+  { hold, letThrough }: HeldPass,
+  now: Date,
+): Promise<void> {
+  await tx`DELETE FROM tick_load_holds WHERE at < ${new Date(now.getTime() - LOAD_HOLD_KEEP_MS)}`
+  await tx`
+    INSERT INTO tick_load_holds (tick_id, at, signal, value, lim, let_through)
+    VALUES (${tickId}, ${now}, ${hold.signal}, ${hold.value}, ${hold.limit},
+      ${letThrough.length > 0 ? tx.json(letThrough) : null})`
 }
 
 /** The last plan's hashes and time, or `null` before the first plan. */

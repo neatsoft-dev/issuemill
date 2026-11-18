@@ -1,0 +1,268 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import {
+  ACCOUNTS_FILE,
+  CI_QUEUE_URL,
+  CI_TIMEOUT_MS,
+  ciLimitOf,
+  ciTokenOf,
+  finishCapOf,
+  finishCapped,
+  heldBy,
+  type HeldPass,
+  heldStop,
+  type LoadLimits,
+  machineSignals,
+  PRESSURE_FILE,
+  pressureLimitOf,
+  pressureOf,
+  type SignalHost,
+} from "./load-hold.ts"
+
+const LIMITS: LoadLimits = { pressure: 40, ci: 4, finishCap: 2 }
+const TOKEN = `sample-ci-token`
+const ACCOUNTS = `/home/me/${ACCOUNTS_FILE}`
+
+Deno.test(`the pressure limit is 40 unset or invalid, 0 is off, and it stops at 100`, () => {
+  expect(pressureLimitOf(undefined)).toBe(40)
+  expect(pressureLimitOf(`0`)).toBe(0)
+  expect(pressureLimitOf(`100`)).toBe(100)
+  for (const bad of [`101`, `-1`, `05`, `12.5`, ``, ` 7`, `1e1`]) {
+    expect(pressureLimitOf(bad)).toBe(40)
+  }
+})
+
+Deno.test(`the CI limit is 4 unset or invalid, 0 is off, and it stops at 99`, () => {
+  expect(ciLimitOf(undefined)).toBe(4)
+  expect(ciLimitOf(`0`)).toBe(0)
+  expect(ciLimitOf(`99`)).toBe(99)
+  for (const bad of [`100`, `-1`, `05`, `1.5`, ``, `four`]) expect(ciLimitOf(bad)).toBe(4)
+})
+
+Deno.test(`the finishing cap is 2 unset or invalid, 0 lets none through, and has no maximum`, () => {
+  expect(finishCapOf(undefined)).toBe(2)
+  expect(finishCapOf(`0`)).toBe(0)
+  expect(finishCapOf(`250`)).toBe(250)
+  for (const bad of [`-1`, `07`, `1.5`, ``, `two`]) expect(finishCapOf(bad)).toBe(2)
+})
+
+Deno.test(`the pressure is the some line's avg60, whatever the full line says`, () => {
+  const text = `some avg10=1.00 avg60=41.25 avg300=3.00 total=9\nfull avg10=0 avg60=99.00 total=1\n`
+  expect(pressureOf(text)).toBe(41.25)
+  expect(pressureOf(`some avg60=100`)).toBe(100)
+  expect(pressureOf(`some avg60=0.00 total=0`)).toBe(0)
+})
+
+Deno.test(`a malformed pressure file reads as unreadable`, () => {
+  for (
+    const bad of [
+      ``,
+      `busy`,
+      `full avg60=50.00`,
+      `some avg10=50.00`,
+      `some avg60=100.01`,
+      `some avg60=999`,
+      `some avg60=1000`,
+      `some avg60=-5.00`,
+      `some avg60=5.123`,
+      `some avg60=1e2`,
+      `some xavg60=50.00`,
+    ]
+  ) {
+    expect(pressureOf(bad)).toBe(null)
+  }
+})
+
+/** Signals with these readings that count how often each is asked. */
+function counted(pressure: number | null, pending: number | null) {
+  const asked = { pressure: 0, ci: 0 }
+  return {
+    asked,
+    signals: {
+      pressure: () => (asked.pressure++, Promise.resolve(pressure)),
+      ciPending: () => (asked.ci++, Promise.resolve(pending)),
+    },
+  }
+}
+
+Deno.test(`pressure above its limit holds, and one equal to it does not`, async () => {
+  expect(await heldBy(LIMITS, counted(40, 0).signals)).toBe(null)
+  expect(await heldBy(LIMITS, counted(40.01, 0).signals)).toEqual({
+    signal: `cpu-pressure`,
+    value: 40.01,
+    limit: 40,
+    why: `user CPU pressure 40.01% over 40%`,
+  })
+})
+
+Deno.test(`a CI backlog above its limit holds, and one equal to it does not`, async () => {
+  expect(await heldBy(LIMITS, counted(0, 4).signals)).toBe(null)
+  expect(await heldBy(LIMITS, counted(0, 5).signals)).toEqual({
+    signal: `ci-pending`,
+    value: 5,
+    limit: 4,
+    why: `CI backlog 5 pending over 4`,
+  })
+})
+
+Deno.test(`an unreadable signal never holds`, async () => {
+  expect(await heldBy(LIMITS, counted(null, null).signals)).toBe(null)
+  expect((await heldBy(LIMITS, counted(null, 5).signals))?.signal).toBe(`ci-pending`)
+  expect((await heldBy(LIMITS, counted(41, null).signals))?.signal).toBe(`cpu-pressure`)
+})
+
+Deno.test(`CI is not asked when pressure held`, async () => {
+  const { asked, signals } = counted(41, 5)
+  expect((await heldBy(LIMITS, signals))?.signal).toBe(`cpu-pressure`)
+  expect(asked).toEqual({ pressure: 1, ci: 0 })
+})
+
+Deno.test(`a limit of 0 reads no signal and holds nothing`, async () => {
+  const noCi = counted(0, 99)
+  expect(await heldBy({ ...LIMITS, ci: 0 }, noCi.signals)).toBe(null)
+  expect(noCi.asked).toEqual({ pressure: 1, ci: 0 })
+  const noPressure = counted(99, 0)
+  expect(await heldBy({ ...LIMITS, pressure: 0 }, noPressure.signals)).toBe(null)
+  expect(noPressure.asked).toEqual({ pressure: 0, ci: 1 })
+})
+
+/** A host with these files and this Woodpecker answer, recording each request. */
+function host(
+  answer: () => Promise<Response>,
+  files: Record<string, string> = { [ACCOUNTS]: `NTFY_TOKEN=x\nWOODPECKER_CI_TOKEN=${TOKEN}\n` },
+  home: string | undefined = `/home/me`,
+) {
+  const requests: { url: string; init?: RequestInit }[] = []
+  const fake: SignalHost = {
+    readPressure: () => Promise.resolve(PRESSURE_FILE in files ? files[PRESSURE_FILE] : null),
+    readText: (path) => Promise.resolve(path in files ? files[path] : null),
+    fetch: (url, init) => {
+      requests.push({ url: String(url), init })
+      return answer()
+    },
+    home,
+  }
+  return { fake, requests }
+}
+
+const json = (body: unknown, status = 200) => () =>
+  Promise.resolve(new Response(JSON.stringify(body), { status }))
+
+Deno.test(`the backlog is asked of Woodpecker with the token and a deadline`, async () => {
+  const { fake, requests } = host(json({ stats: { pending_count: 7, running_count: 1 } }))
+  expect(await machineSignals(fake).ciPending()).toBe(7)
+  expect(requests.length).toBe(1)
+  expect(requests[0].url).toBe(CI_QUEUE_URL)
+  expect(requests[0].init?.headers).toEqual({ Authorization: `Bearer ${TOKEN}` })
+  expect(requests[0].init?.signal).toBeInstanceOf(AbortSignal)
+  expect(CI_TIMEOUT_MS).toBe(5_000)
+})
+
+Deno.test(`no token, no home or an unreadable tokens file asks Woodpecker nothing`, async () => {
+  const answer = json({ stats: { pending_count: 7, running_count: 1 } })
+  for (
+    const { fake, requests } of [
+      host(answer, {}),
+      host(answer, { [ACCOUNTS]: `NTFY_TOKEN=x\n` }),
+      host(answer, { [ACCOUNTS]: `WOODPECKER_CI_TOKEN=   \n` }),
+      host(answer, undefined, ``),
+    ]
+  ) {
+    expect(await machineSignals(fake).ciPending()).toBe(null)
+    expect(requests).toEqual([])
+  }
+})
+
+Deno.test(`the token is the whole value of its own line`, () => {
+  expect(ciTokenOf(`A=1\nWOODPECKER_CI_TOKEN= abc \nB=2`)).toBe(`abc`)
+  expect(ciTokenOf(`# WOODPECKER_CI_TOKEN=abc`)).toBe(null)
+})
+
+Deno.test(`a failed or malformed Woodpecker answer is unreadable`, async () => {
+  const answers = [
+    () => Promise.reject(new TypeError(`network down`)),
+    () => Promise.reject(new DOMException(`timed out`, `TimeoutError`)),
+    json({ stats: { pending_count: 7, running_count: 1 } }, 401),
+    json({ stats: { pending_count: 7, running_count: 1 } }, 500),
+    () => Promise.resolve(new Response(`<html>`)),
+    json(null),
+    json([]),
+    json({}),
+    json({ stats: {} }),
+    json({ stats: { pending_count: `7`, running_count: 1 } }),
+    json({ stats: { pending_count: -1, running_count: 1 } }),
+    json({ stats: { pending_count: 1.5, running_count: 1 } }),
+    () => Promise.resolve(new Response(`{"stats":{"pending_count":1e999,"running_count":1}}`)),
+  ]
+  for (const answer of answers) {
+    expect(await machineSignals(host(answer).fake).ciPending()).toBe(null)
+  }
+})
+
+Deno.test(`a Woodpecker answer without a valid running count is unreadable`, async () => {
+  for (const running of [undefined, `1`, -1, 1.5]) {
+    const answer = json({ stats: { pending_count: 7, running_count: running } })
+    expect(await machineSignals(host(answer).fake).ciPending()).toBe(null)
+  }
+})
+
+Deno.test(`the pressure signal reads its file, and a missing file is unreadable`, async () => {
+  const none = json({})
+  const present = host(none, { [PRESSURE_FILE]: `some avg10=0 avg60=12.50 avg300=0 total=1\n` })
+  expect(await machineSignals(present.fake).pressure()).toBe(12.5)
+  expect(await machineSignals(host(none, {}).fake).pressure()).toBe(null)
+})
+
+Deno.test(`without a home folder the tokens file is not looked for`, async () => {
+  const { fake, requests } = host(
+    json({ stats: { pending_count: 7, running_count: 1 } }),
+    undefined,
+    ``,
+  )
+  const reads: string[] = []
+  const counting = {
+    ...fake,
+    readText: (path: string) => (reads.push(path), fake.readText(path)),
+  }
+  expect(await machineSignals(counting).ciPending()).toBe(null)
+  expect(reads).toEqual([])
+  expect(requests).toEqual([])
+})
+
+Deno.test(`a file the tick may not read makes its signal unreadable`, async () => {
+  const { fake, requests } = host(json({ stats: { pending_count: 7, running_count: 1 } }))
+  const refused = () => Promise.reject(new Error(`permission denied`))
+  const denied = { ...fake, readPressure: refused, readText: refused }
+  expect(await machineSignals(denied).pressure()).toBe(null)
+  expect(await machineSignals(denied).ciPending()).toBe(null)
+  expect(requests).toEqual([])
+})
+
+const held = (over: Partial<HeldPass> = {}): HeldPass => ({
+  hold: { signal: `cpu-pressure`, value: 50, limit: 40, why: `user CPU pressure 50% over 40%` },
+  cap: 2,
+  finishing: 0,
+  letThrough: [],
+  ...over,
+})
+
+Deno.test(`finishing runs pass under the cap, counting those this pass would start`, () => {
+  expect(finishCapped(held({ finishing: 1 }))).toBe(null)
+  const why =
+    `held: user CPU pressure 50% over 40%; 2 finishing run(s) active, the cap while held is 2`
+  expect(finishCapped(held({ finishing: 2 }))).toBe(why)
+  expect(finishCapped(held({ finishing: 1, letThrough: [`spy4x/financy#1`] }))).toBe(why)
+})
+
+Deno.test(`a cap of 0 lets no finishing run through`, () => {
+  expect(finishCapped(held({ cap: 0 }))).toBe(
+    `held: user CPU pressure 50% over 40%; 0 finishing run(s) active, the cap while held is 0`,
+  )
+})
+
+Deno.test(`a held pass's last row counts what it let through only when it let some through`, () => {
+  expect(heldStop(held())).toBe(`user CPU pressure 50% over 40%`)
+  expect(heldStop(held({ letThrough: [`continue a`, `spy4x/financy#1`] }))).toBe(
+    `user CPU pressure 50% over 40%; new work held, 2 finishing run(s) let through`,
+  )
+})

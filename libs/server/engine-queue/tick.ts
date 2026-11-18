@@ -2,8 +2,8 @@
  * One pass of the new engine's tick in shadow mode (docs/engine-queue.md): what the old engine's
  * tick (`src/agent-run.ts`) would start now, recorded as decision rows, with nothing started. It
  * reads the old engine's settings and runs from the mirror, builds its own queue from GitHub and
- * writes only its own tables, in one transaction. It takes no runner: `gh`, through
- * {@link GitHub}, is the only process it reaches.
+ * writes only its own tables, in one transaction. It takes no runner: it reaches a process only
+ * through its ports, `gh` through {@link GitHub} and `cat` through {@link LoadSignals}.
  *
  * @module
  */
@@ -23,6 +23,7 @@ import {
 import { adoptGates, sweepGates } from "./gate-sweep.ts"
 import type { GitHub } from "./github.ts"
 import { emptyParkHeld, emptyParkHold, idleHold, projectHeld } from "./holds.ts"
+import { finishCapped, heldBy, type HeldPass, heldStop, type LoadSignals } from "./load-hold.ts"
 import { type Inputs, readInputs } from "./mirror.ts"
 import { milestoneFirst, toolingWaits } from "./milestone-first.ts"
 import { continueParked } from "./parked.ts"
@@ -54,13 +55,14 @@ import {
 import { repoOf, textBlockers } from "./refs.ts"
 import { ceilingFull, noLeadRoom, type Slot } from "./room.ts"
 import { resumable, staleClaims } from "./stale.ts"
-import { type Load, NO_FOCUS, stopReason } from "./stops.ts"
+import { NO_FOCUS, stopReason } from "./stops.ts"
 import {
   insertDecisions,
   liveProjects,
   lockTick,
   readItems,
   readPlan,
+  recordLoadHold,
   saveItem,
   savePlan,
 } from "./store.ts"
@@ -73,8 +75,8 @@ export interface TickDeps {
   sql: postgres.Sql
   github: GitHub
   now: () => Date
-  /** The machine's load now, or `null` when it cannot be read. */
-  load: () => Promise<Load | null>
+  /** The load signals the hold reads. */
+  signals: LoadSignals
 }
 
 /**
@@ -156,8 +158,11 @@ function startReason(item: QueueItem, stale: boolean): string {
  * stays fresh while paused or at a limit; it never fails the pass. Then the gate sweep's GitHub
  * read (`gate-sweep.ts`), outside the transaction too, whose lines join the pass's; inside it, before
  * the stops as in the old tick, each gate-passed PR it found is a `would_start` row (or `skipped`
- * while a run holds its item) that takes no lead slot. Then the stops (paused, budget, the overall ceiling, usage,
- * load), each one `stopped` row that ends the pass. The parked lead runs it would continue
+ * while a run holds its item) that takes no lead slot. Then the stops (paused, budget, the overall ceiling, usage),
+ * each one `stopped` row that ends the pass. Then the load hold (`load-hold.ts`): a held pass plans
+ * nothing, lets only finishing runs through up to its cap, skips every other item, ends with its own
+ * `stopped` row unless a ceiling or {@link NO_FOCUS} ended it first, and is recorded in
+ * `tick_load_holds`. The parked lead runs it would continue
  * (`parked.ts`): `would_continue` or `skipped`, and a full ceiling ends the pass. No project with
  * a lead limit, or a ceiling the continuations filled, ends it with a `stopped` row. Then the
  * queue, built again from GitHub (waiting items queued again first); the planning runs it would
@@ -195,11 +200,18 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
     }
     const live = await liveProjects(tx)
     const started: Slot[] = []
-    const reason = stopReason(inputs, await deps.load())
+    const reason = stopReason(inputs)
+    const hold = reason ? null : await heldBy(inputs.loadLimits, deps.signals)
+    const held: HeldPass | null = hold && {
+      hold,
+      cap: inputs.loadLimits.finishCap,
+      finishing: inputs.finishing,
+      letThrough: [],
+    }
     if (reason) {
       stop(reason)
     } else if (
-      await continueParked(inputs, rows.items.values(), deps.github, started, live, decide)
+      await continueParked(inputs, rows.items.values(), deps.github, started, live, decide, held)
     ) {
       // The ceiling ended the pass: the old engine reads no focus and plans nothing then.
     } else if (started.length > 0 && ceilingFull(inputs, started)) {
@@ -209,15 +221,18 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
     } else {
       const built = await buildQueue(tx, rows, deps.github, inputs, now)
       lines.push(...built.lines)
-      const plans = projectPlans(
-        built.focus,
-        built.tooling,
-        settledIssues(rows.items.values(), inputs),
-        inputs.orders,
-        built.ours,
-      )
-      for (const decision of planners(plans, inputs, rows.items.values(), started, live, now)) {
-        decide(decision)
+      // A planning run is new work: a held pass starts none.
+      if (!held) {
+        const plans = projectPlans(
+          built.focus,
+          built.tooling,
+          settledIssues(rows.items.values(), inputs),
+          inputs.orders,
+          built.ours,
+        )
+        for (const decision of planners(plans, inputs, rows.items.values(), started, live, now)) {
+          decide(decision)
+        }
       }
       await pass(rows, deps.github, inputs, live, {
         started,
@@ -225,10 +240,12 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
         stale: built.stale,
         updated: updatedTimes([...built.focus, ...built.tooling]),
         now,
+        held,
       }, decide)
     }
     for (const issue of rows.changed) await saveItem(tx, rows.items.get(issue)!, now)
     await insertDecisions(tx, tickId, decisions, now)
+    if (held) await recordLoadHold(tx, tickId, held, now)
     return { tickId, decisions, lines, waiting }
   }) as TickResult | null
 }
@@ -299,6 +316,8 @@ interface PassState {
   /** The listed issues' GitHub `updatedAt` ({@link updatedTimes}), for old waiting rows. */
   updated: ReadonlyMap<string, number>
   now: Date
+  /** The load hold on this pass, or `null`. */
+  held: HeldPass | null
 }
 
 /** Decides each queued item by rank: see {@link tick}. */
@@ -315,6 +334,8 @@ async function pass(
   const queued = [...rows.items.values()].filter((item) => item.status === QueueStatus.Queued)
     .sort((a, b) => a.rank - b.rank || a.issue.localeCompare(b.issue))
   const merging = new Set(inputs.merging)
+  const handoffs = new Set(inputs.handoffs)
+  const loadHeld = state.held
   for (const item of queued) {
     // First, as in the old tick: an item it merges in code takes no slot, even past the ceiling.
     if (merging.has(item.issue)) {
@@ -323,9 +344,20 @@ async function pass(
       continue
     }
     // The old tick starts only items its own queue holds as `queued`, after its `requeueWaiting`
-    // queued waiting ones again: a waiting row it would queue again is not skipped.
+    // queued waiting ones again. A held pass asks only about a row whose handoff could let it pass.
     const held = inputs.held.get(item.issue)
-    if (held && (held.status !== `waiting` || !await requeueReason(github, held, state.updated))) {
+    const requeued = held?.status === `waiting` && (!loadHeld || handoffs.has(item.issue)) &&
+      await requeueReason(github, held, state.updated) !== null
+    // A parked item's handoff finishes work and passes up to the cap; all else waits for the load.
+    const finishing = handoffs.has(item.issue) && (!held || requeued)
+    const heldBack = loadHeld &&
+      (finishing ? finishCapped(loadHeld) : `held: ${loadHeld.hold.why}`)
+    if (heldBack) {
+      decide({ kind: DecisionKind.Skipped, reason: heldBack, ...of(item) })
+      skipped++
+      continue
+    }
+    if (held && !requeued) {
       decide({ kind: DecisionKind.Skipped, reason: oldQueueHolds(held.status), ...of(item) })
       skipped++
       continue
@@ -391,7 +423,16 @@ async function pass(
     const stale = state.stale.has(item.issue) || found.stale
     decide({ kind: DecisionKind.WouldStart, reason: startReason(item, stale), ...of(item) })
     state.started.push(item)
+    loadHeld?.letThrough.push(item.issue)
     starts++
+  }
+  if (loadHeld) {
+    return decide({
+      kind: DecisionKind.Stopped,
+      reason: heldStop(loadHeld),
+      project: null,
+      issue: null,
+    })
   }
   if (starts > 0) return
   decide({

@@ -8,6 +8,7 @@
  */
 import type { GitHub } from "./github.ts"
 import { RunMode } from "@domain/engine"
+import { finishCapped, type HeldPass } from "./load-hold.ts"
 import { type Inputs, type ParkedRun, type RunningRun, runProject } from "./mirror.ts"
 import { OWNER } from "./plan.ts"
 import { type Decision, DecisionKind, LIVE_LATER, type QueueItem } from "./queue.ts"
@@ -45,8 +46,9 @@ export async function whyNot(
 
 /**
  * Decides each parked run in order: the overall ceiling ends the pass (`stopped`, and `true` is
- * returned); a refusal or a full project is `skipped`; a project in `live` (off shadow mode) is
- * `stopped`; else `would_continue`, which takes a slot in `started` for the rest of the pass. A
+ * returned); in a `held` pass, a reached finishing cap is `skipped`; a refusal or a full project is
+ * `skipped`; a project in `live` (off shadow mode) is `stopped`; else `would_continue`, which takes
+ * a slot in `started` for the rest of the pass and counts as finishing in a `held` pass. A
  * continuation is never exclusive and never an unblock item.
  */
 export async function continueParked(
@@ -56,6 +58,7 @@ export async function continueParked(
   started: Slot[],
   live: ReadonlySet<string>,
   decide: (decision: Omit<Decision, `waitsOn` | `rank`>) => void,
+  held: HeldPass | null = null,
 ): Promise<boolean> {
   for (const parked of inputs.parked) {
     const slot: Slot = {
@@ -72,6 +75,11 @@ export async function continueParked(
       decide({ kind: DecisionKind.Stopped, reason: room.why, project: null, issue: null })
       return true
     }
+    const capped = held && finishCapped(held)
+    if (capped) {
+      decide({ kind: DecisionKind.Skipped, reason: `continue ${parked.id}: ${capped}`, ...at })
+      continue
+    }
     const refused = await whyNot(parked, inputs.running, github)
     const why = refused ?? room?.why
     if (why) {
@@ -84,6 +92,7 @@ export async function continueParked(
     }
     decide({ kind: DecisionKind.WouldContinue, reason: `continue parked run ${parked.id}`, ...at })
     started.push(slot)
+    held?.letThrough.push(`continue ${parked.id}`)
   }
   return false
 }

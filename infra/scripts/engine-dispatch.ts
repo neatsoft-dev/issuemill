@@ -2,8 +2,8 @@
  * `deno task engine:dispatch`: the new engine's dispatcher (docs/engine-queue.md, "When a pass
  * runs"). Polls the mirror and runs one shadow tick per pass in this process, wired as
  * `engine:tick` wires it, on one Postgres pool. Runs until SIGINT or SIGTERM, then stops after the
- * current pass and closes the pool. It runs no program but `gh`: the task holds the tick's
- * permissions, `--allow-run=gh` only.
+ * current pass and closes the pool. It runs no program but `gh` and `/usr/bin/cat`: the task holds
+ * the tick's permissions, `--allow-run=gh,/usr/bin/cat` only.
  *
  * @module
  */
@@ -15,7 +15,7 @@ import { shutdownSignal } from "@spy4x/platform/server/shutdown-signal"
 import { dispatch, readSignals, shadowPass } from "../../libs/server/engine-queue/dispatcher.ts"
 import { ghCli } from "../../libs/server/engine-queue/github.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
-import { machineLoad } from "./engine-tick.ts"
+import { hostSignals } from "./engine-tick.ts"
 
 /** Runs the dispatcher until `signal` aborts and answers the exit code. */
 export async function main(signal: AbortSignal): Promise<number> {
@@ -29,7 +29,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       sql,
       github: ghCli((argv, { signal }) => runCommand(argv, { signal })),
       now: () => new Date(),
-      load: machineLoad,
+      signals: hostSignals(),
     }
     await dispatch({
       read: () => readSignals(sql),

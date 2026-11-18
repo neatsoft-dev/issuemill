@@ -8,14 +8,14 @@ import {
   USAGE_MAX_AGE_MS,
   usageOf,
 } from "./mirror.ts"
-import { loadOf, stopReason } from "./stops.ts"
+import { stopReason } from "./stops.ts"
 import { inputs, running } from "./testing/inputs.ts"
 
 const NOW = new Date(`2026-11-12T05:00:00Z`)
 
 const lead = running()
 
-Deno.test(`the stops hold in the old engine's order: pause, budget, ceiling, usage, load`, () => {
+Deno.test(`the stops hold in the old engine's order: pause, budget, ceiling, usage`, () => {
   const all = inputs({
     paused: `owner`,
     spentMicros: 300_000_000,
@@ -24,48 +24,30 @@ Deno.test(`the stops hold in the old engine's order: pause, budget, ceiling, usa
     usage: { session: 95, weekly: 99 },
     focus: [],
   })
-  const busy = { average: 17, cpus: 16 }
-  expect(stopReason(all, busy)).toBe(`paused: owner`)
-  expect(stopReason({ ...all, paused: null }, busy)).toBe(`today's $300.00 reached the $300 budget`)
+  expect(stopReason(all)).toBe(`paused: owner`)
+  expect(stopReason({ ...all, paused: null })).toBe(`today's $300.00 reached the $300 budget`)
   const spent = { ...all, paused: null, spentMicros: 299_999_999 }
-  expect(stopReason(spent, busy)).toBe(`a lead run is active`)
-  expect(stopReason({ ...spent, ceiling: 2, running: [lead, lead] }, busy)).toBe(
+  expect(stopReason(spent)).toBe(`a lead run is active`)
+  expect(stopReason({ ...spent, ceiling: 2, running: [lead, lead] })).toBe(
     `2 lead runs are active`,
   )
   const free = { ...spent, ceiling: 2 }
-  expect(stopReason(free, busy)).toBe(`session usage at 95%`)
-  expect(stopReason({ ...free, usage: { session: 89, weekly: 95 } }, busy)).toBe(
-    `weekly usage at 95%`,
-  )
-  const idle = { ...free, usage: null }
-  expect(stopReason(idle, busy)).toBe(`load average 17 over 16 CPUs`)
+  expect(stopReason(free)).toBe(`session usage at 95%`)
+  expect(stopReason({ ...free, usage: { session: 89, weekly: 95 } })).toBe(`weekly usage at 95%`)
   // No project with a lead limit is the tick's stop, after the parked runs.
-  expect(stopReason(idle, null)).toBe(null)
+  expect(stopReason({ ...free, usage: null })).toBe(null)
 })
 
 Deno.test(`usage stops at 90% of the session and 95% of the week, not a point below`, () => {
-  const at = (session: number, weekly: number) =>
-    stopReason(inputs({ usage: { session, weekly } }), null)
+  const at = (session: number, weekly: number) => stopReason(inputs({ usage: { session, weekly } }))
   expect(at(89, 94)).toBe(null)
   expect(at(89.9, 94.9)).toBe(null)
   expect(at(90, 0)).toBe(`session usage at 90%`)
   expect(at(0, 95)).toBe(`weekly usage at 95%`)
 })
 
-Deno.test(`a load average above the CPU count stops, one equal to it does not`, () => {
-  expect(stopReason(inputs(), { average: 16, cpus: 16 })).toBe(null)
-  expect(stopReason(inputs(), { average: 16.01, cpus: 16 })).toBe(`load average 16.01 over 16 CPUs`)
-})
-
-Deno.test(`the load is the first number of /proc/loadavg, and none when it cannot be read`, () => {
-  expect(loadOf(`16.01 9.50 4.20 3/1200 4242\n`, 8)).toEqual({ average: 16.01, cpus: 8 })
-  expect(loadOf(null, 8)).toBe(null)
-  expect(loadOf(``, 8)).toBe(null)
-  expect(loadOf(`busy`, 8)).toBe(null)
-})
-
 Deno.test(`a run that is no lead or planning run never fills the ceiling`, () => {
-  expect(stopReason(inputs({ ceiling: 1, running: [{ ...lead, lead: false }] }), null)).toBe(null)
+  expect(stopReason(inputs({ ceiling: 1, running: [{ ...lead, lead: false }] }))).toBe(null)
 })
 
 Deno.test(`a missing, stale, future or unreadable usage cache stops nothing`, () => {

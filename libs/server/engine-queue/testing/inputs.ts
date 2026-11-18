@@ -4,6 +4,7 @@
  * @module
  */
 import { RunMode } from "@domain/engine"
+import type { LoadSignals } from "../load-hold.ts"
 import type { Inputs, RunningRun } from "../mirror.ts"
 import { type QueueItem, QueueStatus } from "../queue.ts"
 import { projectOf } from "../refs.ts"
@@ -28,7 +29,19 @@ export const inputs = (over: Partial<Inputs> = {}): Inputs => ({
   held: new Map(),
   idleHolds: new Map(),
   endedRuns: new Map(),
+  loadLimits: { pressure: 40, ci: 4, finishCap: 2 },
+  finishing: 0,
+  handoffs: [],
   ...over,
+})
+
+/** Load signals with these readings; by default a machine with no load. */
+export const signals = (
+  pressure: number | null = 0,
+  ciPending: number | null = 0,
+): LoadSignals => ({
+  pressure: () => Promise.resolve(pressure),
+  ciPending: () => Promise.resolve(ciPending),
 })
 
 /** A running lead run of spy4x/financy on no issue, in the workspace folder. */
