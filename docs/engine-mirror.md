@@ -12,13 +12,16 @@ engine's file (`~/.local/state/agent-run/runs.sqlite` on the homelab).
 One pass, every 5 minutes from a systemd timer ([homelab-engine-data.md](homelab-engine-data.md#the-engine-mirror)):
 
 1. Opens the SQLite file read-only, so SQLite refuses any write.
-2. Reads all 15 tables in one read transaction, so they come from one moment of the file.
+2. Reads all 15 tables and `pr_stats` in one read transaction, so they come from one moment of
+   the file.
 3. Checks every row against its column types. One bad row fails the pass, and the error names its
    table and key.
 4. In one Postgres transaction, deletes the rows whose key left SQLite, then inserts new rows and
-   updates the rows that differ. An unchanged row is not rewritten.
+   updates the rows that differ. An unchanged row is not rewritten. In the same transaction it
+   fills the empty PR fields from `pr_stats` (below).
 5. Prints one JSON line per table: rows in SQLite (`source`), rows in Postgres after the pass
-   (`target`), and how many were `inserted`, `updated` and `deleted`.
+   (`target`), and how many were `inserted`, `updated` and `deleted`. The `pr_stats` line
+   counts the rows filled in `updated`; its `inserted` and `deleted` are always 0.
 
 A failed pass exits with 1 and leaves Postgres as it was. A second pass right after a first one
 reports zeros everywhere. Two passes started together run one after the other.
@@ -43,8 +46,18 @@ sessions  messages  api_calls  tool_calls  transcript_files  session_prs
 ```
 
 Nor is `pr_stats` mirrored: the import reads it from GitHub
-([engine-import.md](engine-import.md#pr-stats)). The mirror never deletes rows from a table it
-does not copy, so the `pr_stats` rows it copied before stay, and the import goes on from them.
+([engine-import.md](engine-import.md#pr-stats)) and owns the rows of `engine_pr_stats`. The
+mirror copied them before the old engine added `title`, `merge_commit` and `main_ci`, and the
+import reads GitHub only for the PRs it sees now, so each pass fills those three fields of older
+PRs from the old file, matched by `url`
+([spy4x/ringmaster#412](https://github.com/spy4x/ringmaster/issues/412)):
+
+- an empty (NULL) field takes the old file's value;
+- a `pending` `main_ci` takes the old file's state when that is set and not `pending`, since
+  the import stops reading a merge after 3 days;
+- any other value stays: the import's answer from GitHub wins;
+- no row is inserted or deleted, and a URL on one side only is skipped. Only rows that change are
+  written, so a second pass fills nothing.
 Session ids stay `TEXT`: a lead's is `<run id>:<agent id>`, an interactive session's a bare UUID.
 
 `events` and `load_holds` have no key in SQLite. Their rows are keyed by the SQLite rowid, in
@@ -111,7 +124,8 @@ DB_HOST=127.0.0.1 DB_PORT=5442 \
 
 ## Check parity
 
-Each table's JSON line shows `source` equal to `target`. To compare the newest rows too, run the
+Each table's JSON line shows `source` equal to `target`, except `pr_stats`, whose rows the
+import owns. To compare the newest rows too, run the
 same query on both sides:
 
 ```sh

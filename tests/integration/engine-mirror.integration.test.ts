@@ -6,7 +6,12 @@ import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { MIRROR_LOCK, mirrorEngine, type TableReport } from "@server/engine-mirror/mirror.ts"
-import { IMPORTED_TABLES, OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
+import { listenForEngineChanges } from "@server/engine-mirror/change-notify.ts"
+import {
+  IMPORTED_TABLES,
+  OLD_ENGINE_TABLES,
+  TRANSCRIPT_TABLES,
+} from "@server/engine-mirror/tables.ts"
 import {
   compareTables,
   compareViews,
@@ -452,7 +457,7 @@ Deno.test("a view whose columns differ is a difference of its own, and the next 
   })
 })
 
-Deno.test("the timer's pass leaves the transcript tables and PR stats to the import and keeps import_since", async () => {
+Deno.test("the timer's pass leaves the transcript tables to the import, PR rows to its row set, and keeps import_since", async () => {
   await withSchema(async (sql) => {
     const db = createOldEngine()
     insertSample(db)
@@ -465,7 +470,16 @@ Deno.test("the timer's pass leaves the transcript tables and PR stats to the imp
     const result = await mirrorEngine(db, sql)
     expect(result.success).toBe(true)
     const tables = result.output.map((line) => line.table)
-    for (const spec of IMPORTED_TABLES) expect(tables).not.toContain(spec.source)
+    for (const spec of TRANSCRIPT_TABLES) expect(tables).not.toContain(spec.source)
+    // The old file's two PRs are not in Postgres: none is inserted, and the import's own stays.
+    expect(result.output.find((line) => line.table === `pr_stats`)).toEqual({
+      table: `pr_stats`,
+      source: 2,
+      target: 1,
+      inserted: 0,
+      updated: 0,
+      deleted: 0,
+    })
     const messages = await sql`SELECT uuid FROM engine_messages`
     expect(messages.map((row) => row.uuid)).toEqual([`imported`])
     const prs = await sql`SELECT url FROM engine_pr_stats`
@@ -496,6 +510,115 @@ Deno.test("the imported tables compare equal after a copy, and a changed row sho
     const calls = differs.output.find((line) => line.view === `engine_tool_calls`)!
     expect(calls.onlySqlite.map((row) => row.duration_ms)).toEqual([61650])
     expect(calls.onlyPostgres.map((row) => row.duration_ms)).toEqual([61700])
+    db.close()
+  })
+})
+
+/** The fields the timer's pass fills in `engine_pr_stats`, with `xmin`, in URL order. */
+async function prFields(sql: postgres.Sql): Promise<Record<string, unknown>[]> {
+  const rows = await sql`SELECT xmin::text AS xmin, url, title, merge_commit, main_ci
+    FROM engine_pr_stats ORDER BY url`
+  return rows.map((row) => ({ ...row }))
+}
+
+const withoutXmin = (rows: Record<string, unknown>[]) => rows.map(({ xmin: _, ...row }) => row)
+
+/** The timer's pass, which must succeed; answers its `pr_stats` line and every line it changed. */
+async function timerPass(db: DatabaseSync, sql: postgres.Sql) {
+  const result = await mirrorEngine(db, sql)
+  if (!result.success) throw new Error(`the pass failed: ${result.error}`)
+  const prs = result.output.find((line) => line.table === `pr_stats`)
+  return { prs, changed: result.output.filter((l) => l.inserted || l.updated || l.deleted) }
+}
+
+/** The views that read the filled fields: `v_red_main`, and `v_goal`'s reverts and red merges. */
+const PR_VIEWS = [`v_red_main`, `v_goal`]
+
+Deno.test("the timer's pass fills the PR title, merge commit and main CI Postgres lacks, announces them, and red merges and reverts match", async () => {
+  await withSchema(async (sql) => {
+    const db = await mirroredViews(sql)
+    const full = withoutXmin(await prFields(sql))
+    // What the homelab holds: rows copied before the old engine had these three columns.
+    await sql`UPDATE engine_pr_stats SET title = NULL, merge_commit = NULL, main_ci = NULL`
+    expect((await compareViews(db, sql, PR_VIEWS)).success).toBe(false)
+
+    const [{ schema }] = await sql`SELECT current_schema() AS schema`
+    const announced: number[] = []
+    const stop = await listenForEngineChanges(sql, {
+      onChange: (change) => void (change.schema === schema && announced.push(change.changed)),
+    })
+    const { prs } = await timerPass(db, sql).finally(async () => {
+      // The hint goes out at commit; give it two seconds to arrive.
+      for (let tries = 0; tries < 100 && announced.length === 0; tries++) {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      await stop()
+    })
+    const filled = full.filter((row) => row.title ?? row.merge_commit ?? row.main_ci).length
+    expect(announced).toEqual([filled])
+    expect(filled).toBeGreaterThan(0)
+    expect(prs).toEqual({
+      table: `pr_stats`,
+      source: full.length,
+      target: full.length,
+      inserted: 0,
+      updated: filled,
+      deleted: 0,
+    })
+    expect(withoutXmin(await prFields(sql))).toEqual(full)
+    const views = await compareViews(db, sql, PR_VIEWS)
+    expect(views.error).toBeUndefined()
+    expect(views.success).toBe(true)
+    db.close()
+  })
+})
+
+Deno.test("a second timer's pass fills nothing and rewrites no PR row", async () => {
+  await withSchema(async (sql) => {
+    const db = await mirroredViews(sql)
+    await sql`UPDATE engine_pr_stats SET title = NULL, merge_commit = NULL, main_ci = NULL`
+    await timerPass(db, sql)
+    const before = await prFields(sql)
+    const second = await timerPass(db, sql)
+    expect(second.prs).toMatchObject({ inserted: 0, updated: 0, deleted: 0 })
+    expect(second.changed).toEqual([])
+    expect(await prFields(sql)).toEqual(before)
+    db.close()
+  })
+})
+
+Deno.test("the timer's pass never overwrites a title, merge commit or main CI that Postgres holds", async () => {
+  await withSchema(async (sql) => {
+    const db = await mirroredViews(sql)
+    // The import's answer from GitHub, unlike the old file's `fix: a change`, c0ffee101, failure.
+    await sql`UPDATE engine_pr_stats
+      SET title = 'from GitHub', merge_commit = 'f00d', main_ci = 'success'
+      WHERE url = 'https://github.com/spy4x/ringmaster-next/pull/101'`
+    const before = await prFields(sql)
+    const { prs } = await timerPass(db, sql)
+    expect(prs?.updated).toBe(0)
+    expect(await prFields(sql)).toEqual(before)
+    db.close()
+  })
+})
+
+Deno.test("a pending main CI takes the old file's final state, never its pending or empty one", async () => {
+  await withSchema(async (sql) => {
+    const db = await mirroredViews(sql)
+    const url = (number: number) => `https://github.com/spy4x/ringmaster-next/pull/${number}`
+    // Old states: 101 failure, 103 pending (set here), 104 none.
+    db.exec(`UPDATE pr_stats SET main_ci = 'pending' WHERE url = '${url(103)}'`)
+    await sql`UPDATE engine_pr_stats SET main_ci = 'pending'
+      WHERE url IN (${url(101)}, ${url(103)}, ${url(104)})`
+    const { prs } = await timerPass(db, sql)
+    expect(prs?.updated).toBe(1)
+    const rows = await sql`SELECT url, main_ci FROM engine_pr_stats
+      WHERE url IN (${url(101)}, ${url(103)}, ${url(104)}) ORDER BY url`
+    expect(rows.map((row) => [row.url, row.main_ci])).toEqual([
+      [url(101), `failure`],
+      [url(103), `pending`],
+      [url(104), `pending`],
+    ])
     db.close()
   })
 })

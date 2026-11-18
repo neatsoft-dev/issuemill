@@ -49,7 +49,8 @@ v_stalls  v_ci_waits  v_waste  v_output  v_goal
 Migration `2026_12_16_0019_engine_red_main.sql` adds `v_red_main` (merges whose commit failed CI
 on the default branch) and takes the old engine's later `v_goal`, which counts reverts from merged
 PR titles and adds `red_main`. Both read `engine_pr_stats.title` and `main_ci`, which the import
-fills from GitHub ([engine-import.md](engine-import.md#main-ci)).
+fills from GitHub ([engine-import.md](engine-import.md#main-ci)), and the mirror from the old file
+for older PRs ([engine-mirror.md](engine-mirror.md#what-is-mirrored)).
 
 Three functions give SQLite's results:
 

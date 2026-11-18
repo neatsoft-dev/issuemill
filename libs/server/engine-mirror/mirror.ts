@@ -7,8 +7,9 @@
 import type postgres from "postgres"
 import type { SqliteDriver } from "@spy4x/server/db/sqlite"
 import { announceEngineChange } from "./change-notify.ts"
+import { fillPrStats } from "./fill-pr-stats.ts"
 import { readSnapshot } from "./read-snapshot.ts"
-import { ENGINE_TABLES, type TableSpec } from "./tables.ts"
+import { ENGINE_TABLES, PR_STATS_TABLE, type TableSpec } from "./tables.ts"
 import { type WriteCounts, writeTable } from "./write-table.ts"
 
 /** One table's line of the report. */
@@ -32,8 +33,10 @@ export const MIRROR_LOCK = 4_900_049
 
 /**
  * Reads every table from `source` in one snapshot and writes all of them to `sql` in one
- * transaction. A pass that changed any row announces it on `ENGINE_CHANGE_CHANNEL` at its commit. A row that does not validate, or a write Postgres refuses, fails the whole pass and
- * changes nothing.
+ * transaction. Unless `tables` copies `pr_stats` whole, the same snapshot's `pr_stats` only
+ * fills the empty fields of `engine_pr_stats`, which the import owns ({@link fillPrStats}).
+ * A pass that changed any row announces it on `ENGINE_CHANGE_CHANNEL` at its commit. A row that
+ * does not validate, or a write Postgres refuses, fails the whole pass and changes nothing.
  */
 export async function mirrorEngine(
   source: SqliteDriver,
@@ -44,10 +47,13 @@ export async function mirrorEngine(
     const output = await sql.begin(async (tx) => {
       // Locked before the read, so a pass never writes a snapshot older than the last one written.
       await tx`SELECT pg_advisory_xact_lock(${MIRROR_LOCK})`
-      const snapshot = await readSnapshot(source, tables)
+      const fills = tables.includes(PR_STATS_TABLE) ? [] : [PR_STATS_TABLE]
+      const snapshot = await readSnapshot(source, [...tables, ...fills])
       const reports: TableReport[] = []
       for (const { spec, rows } of snapshot) {
-        const counts = await writeTable(tx, spec, rows)
+        const counts = fills.includes(spec)
+          ? await fillPrStats(tx, rows)
+          : await writeTable(tx, spec, rows)
         const [{ count }] = await tx.unsafe<{ count: number }[]>(
           `SELECT count(*)::int AS count FROM "${spec.target}"`,
         )

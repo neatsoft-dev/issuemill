@@ -133,6 +133,8 @@ as the old engine's `refreshMainCi` did (`libs/server/engine-import/main-ci.ts`)
 - A commit with no status at all stays `pending` for 2 hours after the merge, then is stored as
   `none`, a repository without CI.
 - Every state but `pending` is final and never read again; nor is a merge older than 3 days.
+  Older merges, and a `pending` the import left, take the old file's state through the
+  [mirror](engine-mirror.md#what-is-mirrored) until the old engine stops.
 - A `gh` failure, a call over 30 seconds, output that is not that JSON, a state GitHub may add
   later, a repository that does not look like `owner/name`, or a merge commit that is not 40
   lowercase hex characters leaves the row as it was. Such a row is read again on each pass until it
