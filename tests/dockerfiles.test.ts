@@ -12,7 +12,9 @@
  * the release pipeline and the e2e scripts all pass `BASE_IMAGE`.
  *
  * Every `deno install` and `deno cache` runs with `--frozen`, so an image build fails when
- * `deno.lock` does not match `deno.jsonc` instead of resolving versions CI never tested.
+ * `deno.lock` does not match `deno.jsonc` instead of resolving versions CI never tested. The Node
+ * and Bun images try the install three times, so a download dropped during the install does not
+ * fail the build, and every attempt keeps `--frozen`.
  */
 
 import { expect } from "@std/expect"
@@ -144,11 +146,25 @@ Deno.test("every deno install and deno cache in every Dockerfile runs with --fro
   expect(unfrozen).toEqual([])
   // The base image installs the dependencies: with that line gone, nothing above would be checked.
   expect(installs(await read("Dockerfile.base"))).toEqual(["RUN deno install --frozen"])
-  for (const path of NODE_BUN_DOCKERFILES) {
+  for (const path of [...NODE_BUN_DOCKERFILES, ...WEBSITE_NODE_BUN_DOCKERFILES]) {
     expect({ path, installs: installs(await read(path)) }).toEqual({
       path,
-      installs: ["RUN deno install --frozen && deno task server:build"],
+      installs: [RETRIED_INSTALL],
     })
+  }
+})
+
+Deno.test("the Node and Bun images run their build right after the retried install", async () => {
+  for (const path of NODE_BUN_DOCKERFILES) {
+    const lines = instructions(await read(path))
+    expect({ path, next: lines[lines.indexOf(RETRIED_INSTALL) + 1] }).toEqual({
+      path,
+      next: "RUN deno task server:build",
+    })
+  }
+  for (const path of WEBSITE_NODE_BUN_DOCKERFILES) {
+    const lines = instructions(await read(path))
+    expect(lines[lines.indexOf(RETRIED_INSTALL) + 1]).toMatch(/^RUN\s.*\bdeno task mpa:build\b/)
   }
 })
 
@@ -157,6 +173,10 @@ const NODE_BUN_DOCKERFILES = ["apps/api/dockerfile.node", "apps/api/dockerfile.b
 
 /** The images of the website on Node and Bun (#623). */
 const WEBSITE_NODE_BUN_DOCKERFILES = ["apps/mpa/dockerfile.node", "apps/mpa/dockerfile.bun"]
+
+/** The install of those four images: a dropped download gets two more attempts. */
+const RETRIED_INSTALL =
+  "RUN deno install --frozen || { sleep 10; deno install --frozen; } || { sleep 30; deno install --frozen; }"
 
 /** The image of every `FROM` that is not pinned by a digest; an earlier stage is no image. */
 export function imagesWithoutDigest(dockerfile: string): string[] {
@@ -255,11 +275,13 @@ Deno.test("an install is unfrozen without --frozen, with --frozen=false, or besi
     RUN deno install --frozen
     RUN deno cache --frozen=true apps/healthcheck.ts
     RUN deno task mpa:build
+    RUN deno install --frozen || { sleep 10; deno install; }
   `)).toEqual([
     "deno install",
     "deno install --frozen=false",
     "deno cache apps/healthcheck.ts",
     "deno i --allow-scripts",
+    "deno install",
   ])
 })
 
