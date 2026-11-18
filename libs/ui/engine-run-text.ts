@@ -42,6 +42,7 @@ const EVENT_TITLES: Record<string, string> = {
   end: `Ended`,
   stop: `Stopped by hand`,
   "stop-request": `Asked to wrap up and park`,
+  "handoff-nudge": `Asked to hand off`,
   over100: `Cost passed $100`,
   plan: `Queue plan`,
 }

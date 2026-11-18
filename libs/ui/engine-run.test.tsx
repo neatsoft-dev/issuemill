@@ -355,6 +355,7 @@ describe(`run page text`, () => {
 
   it(`names a known event and shows an unknown kind as it is`, () => {
     expect(eventTitle(`stop-request`)).toBe(`Asked to wrap up and park`)
+    expect(eventTitle(`handoff-nudge`)).toBe(`Asked to hand off`)
     expect(eventTitle(`toString`)).toBe(`toString`)
   })
 

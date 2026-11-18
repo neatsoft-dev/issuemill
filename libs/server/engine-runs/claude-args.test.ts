@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
-import { claudeArgs, stopHookSettings, WRITE_TOOLS } from "./claude-args.ts"
+import { claudeArgs, handoffText, stopHookSettings, WRITE_TOOLS } from "./claude-args.ts"
 import { RESULT_JSON_SCHEMA } from "./answer.ts"
 import { RunMode } from "@domain/engine"
 import { RUN } from "./testing/sample.ts"
@@ -50,4 +50,12 @@ Deno.test(`every run gets a PostToolUse hook that reads its own stop flag`, () =
     type: `command`,
     command: `f='/state/it'\\''s/stop'; [ -e "$f" ] || exit 0; cat "$f" >&2; exit 2`,
   }])
+})
+
+Deno.test(`the handoff text names the time and tells a lead to park and a subagent to go on`, () => {
+  const text = handoffText(new Date(`2026-11-12T11:30:00.000Z`))
+  expect(text).toContain(`This run passed 90 minutes at 2026-11-12T11:30:00.000Z.`)
+  expect(text).toContain(`A subagent: ignore this and finish your task.`)
+  expect(text).toContain(`start no new subagent or review round`)
+  expect(text).toContain(`end\nwith status parked and a full handoff`)
 })

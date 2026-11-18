@@ -16,7 +16,11 @@ someone types `start`: there is no queue, no timer and no lead run on an issue y
    environment plus the kept variables (below), with the brief on its input and its stream of
    events appended to `events.jsonl`. About once a minute it reads the new events into Postgres:
    the tools used (`run_events`), the latest text (`activity`) and a cost estimate. The first time
-   the estimate passes $100 it sends one urgent push. A read or a stop check that fails writes one
+   the estimate passes $100 it sends one urgent push. A lead run whose deadline is longer than
+   105 minutes is advised to hand off 90 minutes after its launch, once, unless a stop was asked:
+   the supervisor writes the advice to the `stop` flag and records a `run_events` row of kind 9
+   (`2026_12_16_0025_handoff_nudge_event.sql`). The advice is no stop: the run stays stoppable, and
+   a later graceful stop replaces the text. A read or a stop check that fails writes one
    JSON line to the unit's journal (standard error), naming the run id and the step (`ingest` or
    `stop-check`), and is tried again on its next turn.
 3. When the unit ends for any reason, systemd runs `engine:run finish <id>` (`ExecStopPost`). It
@@ -131,7 +135,8 @@ run started dies with it), `TasksMax=4000`, `MemoryMax=8G`, `WorkingDirectory` s
 `--collect`, so it disappears once it ends.
 
 Each run's folder is `<ENGINE_RUNS_DIR>/<id>` (mode 700): `prompt.md`, `events.jsonl` and
-`stderr.log` (all 600), and `stop` while a graceful stop is pending.
+`stderr.log` (all 600), and `stop` once a graceful stop is pending or the handoff advice was
+written.
 
 In Postgres it owns the tables `runs` and `run_events` (`2026_12_16_0006_engine_runs.sql`), and
 never the `engine_*` tables, which the [mirror](engine-mirror.md) and the

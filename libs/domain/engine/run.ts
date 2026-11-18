@@ -129,4 +129,12 @@ export type RunStopErrorCode = `STOP_INVALID` | `RUN_ENDED`
 export const RUN_STOP_ASKED_EVENT = `run.stop_asked`
 
 /** The event kinds the timeline shows. `start` holds the prompt and `tool` every call. */
-export const TIMELINE_KINDS = [`note`, `end`, `stop-request`, `stop`, `over100`, `plan`] as const
+export const TIMELINE_KINDS = [
+  `note`,
+  `end`,
+  `stop-request`,
+  `handoff-nudge`,
+  `stop`,
+  `over100`,
+  `plan`,
+] as const

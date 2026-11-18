@@ -8,7 +8,9 @@ import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
 import { OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
 import { createOldEngine, OTHER_RUN_ID, RUN_ID } from "@server/engine-mirror/testing/old-engine.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
-import { insertRun } from "@server/engine-runs/store.ts"
+import { getRun as getMirroredRun } from "@server/engine-mirror/read.ts"
+import { RunEventKind } from "@server/engine-runs/run.ts"
+import { addEvent, insertRun } from "@server/engine-runs/store.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
 import {
@@ -37,6 +39,7 @@ const ENGINE_MIGRATIONS = [
   `2026_12_16_0014_projects_added.sql`,
   `2026_12_16_0015_ask_answers.sql`,
   `2026_12_16_0016_stop_now_request.sql`,
+  `2026_12_16_0025_handoff_nudge_event.sql`,
   `2026_12_16_0017_project_lead_limits.sql`,
   `2026_12_16_0018_daily_budget.sql`,
   `2026_12_16_0019_engine_red_main.sql`,
@@ -284,5 +287,30 @@ Deno.test(`a run of the new engine finds its neighbours among the mirror's runs 
     await insertRun(sql, { ...RUN, startedAt: new Date(`2026-11-11T20:55:00.000Z`) })
     const page = await readEngineRun(app, RUN.id, NOW)
     expect(page).toMatchObject({ id: RUN.id, previousId: RUN_ID, nextId: DONE_RUN_ID })
+  })
+})
+
+Deno.test(`a run of the new engine shows its handoff nudge on the timeline`, async () => {
+  await withMirror(async (sql, app) => {
+    await insertRun(sql, RUN)
+    const at = new Date(`2026-11-11T21:30:00.000Z`)
+    await addEvent(sql, RUN.id, RunEventKind.HandoffNudge, `90 min since launch`, at)
+    const page = await readEngineRun(app, RUN.id, NOW)
+    expect(page?.events).toEqual([
+      { at: at.toISOString(), kind: `handoff-nudge`, detail: `90 min since launch` },
+    ])
+  })
+})
+
+Deno.test(`a run of the old engine shows its handoff nudge on the page and to the MCP tools`, async () => {
+  await withMirror(async (sql, app) => {
+    const at = new Date(`2026-11-11T21:35:00.000Z`)
+    await sql`INSERT INTO engine_events (source_rowid, run_id, at, kind, detail)
+      VALUES (9001, ${RUN_ID}, ${at}, ${`handoff-nudge`}, ${`90 min since launch`})`
+    const nudge = { kind: `handoff-nudge`, detail: `90 min since launch` }
+    const page = await readEngineRun(app, RUN_ID, NOW)
+    expect(page?.events.at(-1)).toEqual({ at: at.toISOString(), ...nudge })
+    const mirrored = await getMirroredRun(app, RUN_ID)
+    expect(mirrored?.events.at(-1)).toMatchObject(nudge)
   })
 })

@@ -39,6 +39,8 @@ export enum RunEventKind {
   OverAlert = 7,
   /** A stop at once was asked from the API; the supervisor stops the unit when it sees it. */
   StopNowRequest = 8,
+  /** A long lead run was advised to hand off: the flag file exists, and no stop was asked. */
+  HandoffNudge = 9,
 }
 
 /** The lowercase name of each status, as the CLI prints it. */
@@ -80,6 +82,12 @@ export interface Run {
 
 /** How long a graceful stop waits for the run to wrap up before the supervisor stops it at once. */
 export const GRACEFUL_STOP_SEC = 600
+
+/** How long after its launch a lead run is advised to hand off. */
+export const HANDOFF_AT_SEC = 90 * 60
+
+/** A lead run gets the handoff nudge only with a deadline longer than this: 105 minutes. */
+export const HANDOFF_MIN_DEADLINE_SEC = HANDOFF_AT_SEC + 900
 
 /** How often the supervisor reads new events into the database. */
 export const INGEST_POLL_MS = 60_000

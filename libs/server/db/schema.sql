@@ -2241,10 +2241,10 @@ CREATE TABLE run_events (
     run_id UUID NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
     at TIMESTAMPTZ(3) NOT NULL,
     -- 1 start, 2 error, 3 tool, 4 stop request, 5 stop, 6 end, 7 over the cost alert,
-    -- 8 stop now request.
+    -- 8 stop now request, 9 handoff nudge.
     kind INT2 NOT NULL,
     detail TEXT NOT NULL,
-    CONSTRAINT run_events_kind_check CHECK (kind BETWEEN 1 AND 8)
+    CONSTRAINT run_events_kind_check CHECK (kind BETWEEN 1 AND 9)
 );
 
 CREATE INDEX run_events_by_run ON run_events (run_id, kind, id);

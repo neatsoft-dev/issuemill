@@ -6,7 +6,7 @@
  */
 import { RESULT_JSON_SCHEMA } from "./answer.ts"
 import { RunMode } from "@domain/engine"
-import { GRACEFUL_STOP_SEC, type Run } from "./run.ts"
+import { GRACEFUL_STOP_SEC, HANDOFF_AT_SEC, type Run } from "./run.ts"
 
 /** Tools a read-only run is refused, whatever `--allow` says. */
 export const WRITE_TOOLS = [`Edit`, `Write`, `NotebookEdit`] as const
@@ -65,5 +65,18 @@ export function wrapUpText(at: Date): string {
     `A graceful stop of this run was asked at ${at.toISOString()}. Start no new work.`,
     `Commit and push the work in progress, if any, then end with status parked and a full handoff.`,
     `After ${GRACEFUL_STOP_SEC / 60} minutes the run is stopped at once.`,
+  ].join(`\n`)
+}
+
+/** What the handoff nudge's flag file tells the run, shown after each of its tool calls. */
+export function handoffText(at: Date): string {
+  return [
+    `This run passed ${HANDOFF_AT_SEC / 60} minutes at ${at.toISOString()}.`,
+    `A subagent: ignore this and finish your task.`,
+    `A lead: let the step in hand finish (a running subagent, a merge whose gate passed with green`,
+    `checks), but start no new subagent or review round. Then commit and push the work in`,
+    `progress, comment on the issue (starting <!-- agent -->) with what is done and left, and end`,
+    `with status parked and a full handoff. If the issue needs more than one run, the handoff`,
+    `names its split into steps.`,
   ].join(`\n`)
 }

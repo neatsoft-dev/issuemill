@@ -136,8 +136,19 @@ export async function listRuns(sql: postgres.Sql, filter: RunFilter): Promise<Ru
   return rows.map(runRow)
 }
 
-/** Event kinds a run's timeline shows, as the old run page: `start` and `tool` never. */
-export const TIMELINE_KINDS = [`note`, `end`, `stop-request`, `stop`, `over100`, `plan`]
+/**
+ * Event kinds a run's timeline shows: the old run page's, plus `handoff-nudge`, which that page
+ * leaves out. `start` and `tool` never.
+ */
+export const TIMELINE_KINDS = [
+  `note`,
+  `end`,
+  `stop-request`,
+  `handoff-nudge`,
+  `stop`,
+  `over100`,
+  `plan`,
+]
 
 /** The most events {@link getRun} answers, oldest first. */
 export const RUN_EVENTS_MAX = 200

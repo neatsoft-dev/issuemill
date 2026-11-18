@@ -16,7 +16,7 @@ import type { Pusher } from "@server/engine-pushes/send.ts"
 import { answerLink } from "@server/engine-asks/ask.ts"
 import { DENIALS_MAX, recordDenials } from "@server/engine-lessons/lessons.ts"
 import { recordRunAsks } from "./asks.ts"
-import { claudeArgs, wrapUpText } from "./claude-args.ts"
+import { claudeArgs, handoffText, wrapUpText } from "./claude-args.ts"
 import { finalStatus } from "./final-status.ts"
 import type { RunFilesPort } from "./files.ts"
 import { ingest } from "./ingest.ts"
@@ -24,6 +24,8 @@ import { answerPushes, warnOver } from "./pushes.ts"
 import { RunMode } from "@domain/engine"
 import {
   GRACEFUL_STOP_SEC,
+  HANDOFF_AT_SEC,
+  HANDOFF_MIN_DEADLINE_SEC,
   INGEST_POLL_MS,
   KEPT_ENV,
   type Run,
@@ -235,17 +237,40 @@ export function stepFailure(runId: string, step: SuperviseStep, error: unknown):
 
 /**
  * One minute of supervision: new events into the database, one urgent push the first time the
- * cost estimate passes the run alert, then a graceful stop older than {@link GRACEFUL_STOP_SEC}
- * becomes an immediate one, without waiting, since this runs inside the unit it stops.
+ * cost estimate passes the run alert, the handoff nudge ({@link nudgeHandoff}), then a graceful
+ * stop older than {@link GRACEFUL_STOP_SEC} becomes an immediate one, without waiting, since this
+ * runs inside the unit it stops.
  */
 export async function watchOnce(deps: EngineDeps, run: Run): Promise<void> {
   await ingest(deps.sql, deps.files, run.id, runFiles(deps.runsDir, run.id).events, deps.now, false)
   const estimate = (await ingestState(deps.sql, run.id))?.estimate.micros ?? 0
   await warnOver(deps.sql, deps.push, run, estimate, `estimate`, deps.now())
+  await nudgeHandoff(deps, run)
   const asked = await lastEvent(deps.sql, run.id, RunEventKind.StopRequest)
   if (!asked || await lastEvent(deps.sql, run.id, RunEventKind.Stop)) return
   if (deps.now().getTime() - asked.at.getTime() < GRACEFUL_STOP_SEC * 1000) return
   await stopNow(deps, run.id, `graceful stop deadline passed (${asked.detail})`, false)
+}
+
+/**
+ * Advises a lead run with a long deadline to hand off, once, {@link HANDOFF_AT_SEC} after its
+ * launch, unless a stop was asked already. The advice is the flag file's text and an event, never
+ * a stop: a later graceful stop replaces the text. The flag comes first, because a failed step is
+ * tried again on the next tick and an event without its flag would end the retries.
+ */
+async function nudgeHandoff(deps: EngineDeps, run: Run): Promise<void> {
+  const now = deps.now()
+  if (run.mode !== RunMode.Lead || run.deadlineSec <= HANDOFF_MIN_DEADLINE_SEC) return
+  if (now.getTime() - run.startedAt.getTime() < HANDOFF_AT_SEC * 1000) return
+  const [settled] = await deps.sql`
+    SELECT 1 FROM run_events
+    WHERE run_id = ${run.id} AND kind IN (${RunEventKind.StopRequest}, ${RunEventKind.StopNowRequest},
+      ${RunEventKind.Stop}, ${RunEventKind.HandoffNudge})
+    LIMIT 1`
+  if (settled) return
+  await deps.files.writePrivate(runFiles(deps.runsDir, run.id).stopFlag, handoffText(now))
+  const detail = `${HANDOFF_AT_SEC / 60} min since launch`
+  await addEvent(deps.sql, run.id, RunEventKind.HandoffNudge, detail, now)
 }
 
 /**

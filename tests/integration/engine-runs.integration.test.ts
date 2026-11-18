@@ -22,15 +22,18 @@ import { ingest } from "@server/engine-runs/ingest.ts"
 import { RunMode } from "@domain/engine"
 import {
   GRACEFUL_STOP_SEC,
+  HANDOFF_AT_SEC,
+  HANDOFF_MIN_DEADLINE_SEC,
   INGEST_POLL_MS,
+  type Run,
   RunEventKind,
   runFiles,
   RunStatus,
   STOP_POLL_MS,
 } from "@server/engine-runs/run.ts"
-import { wrapUpText } from "@server/engine-runs/claude-args.ts"
-import { recordStop } from "@server/engine-runs/stop-request.ts"
-import { getRun, ingestState, runEvents, saveIngest } from "@server/engine-runs/store.ts"
+import { handoffText, wrapUpText } from "@server/engine-runs/claude-args.ts"
+import { readRunStop, recordStop } from "@server/engine-runs/stop-request.ts"
+import { addEvent, getRun, ingestState, runEvents, saveIngest } from "@server/engine-runs/store.ts"
 import { type FakeFiles, fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { type FakeRunner, fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import { ANSWER, resultLine, spendLine } from "@server/engine-runs/testing/sample.ts"
@@ -47,6 +50,7 @@ const RUNS_MIGRATIONS = [
   `2026_12_16_0006_engine_runs.sql`,
   `2026_12_16_0009_engine_pushes.sql`,
   `2026_12_16_0016_stop_now_request.sql`,
+  `2026_12_16_0025_handoff_nudge_event.sql`,
 ]
 const RUNS_DIR = `/state/runs`
 const T0 = new Date(`2026-11-12T10:00:00.000Z`)
@@ -143,6 +147,25 @@ async function started(w: World): Promise<string> {
 
 const kinds = async (sql: postgres.Sql, id: string) =>
   (await runEvents(sql, id)).map((event) => event.kind)
+
+/**
+ * A started run as the supervisor would hold it in `mode`. Only the value changes, because
+ * `runs_mode_check` still refuses a lead run in the table.
+ */
+async function supervised(
+  w: World,
+  mode = RunMode.Lead,
+  deadlineSec = HANDOFF_MIN_DEADLINE_SEC + 1,
+): Promise<Run> {
+  const id = await started(w)
+  return { ...(await getRun(w.deps.sql, id))!, mode, deadlineSec }
+}
+
+const HANDOFF_AT_MS = HANDOFF_AT_SEC * 1000
+
+/** How many handoff nudges run `id` recorded. */
+const nudges = async (sql: postgres.Sql, id: string) =>
+  (await kinds(sql, id)).filter((kind) => kind === RunEventKind.HandoffNudge).length
 
 Deno.test(`start, supervise and finish record the status, cost, turns and result`, async () => {
   await withSchema(async (sql) => {
@@ -504,5 +527,164 @@ Deno.test(`ingest reads only new bytes and drops a read whose offset moved`, asy
     })
     expect(stale).toBe(false)
     expect((await ingestState(sql, id))!.offset).toBe(state.offset)
+  })
+})
+
+Deno.test(`a lead run is nudged at exactly 90 minutes and not a second earlier`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w)
+    const flag = runFiles(RUNS_DIR, run.id).stopFlag
+    w.clock.at = T0.getTime() + HANDOFF_AT_MS - 1000
+    await watchOnce(w.deps, run)
+    expect(await nudges(sql, run.id)).toBe(0)
+    expect(w.files.files.has(flag)).toBe(false)
+
+    w.clock.at = T0.getTime() + HANDOFF_AT_MS
+    await watchOnce(w.deps, run)
+    expect((await runEvents(sql, run.id)).at(-1)).toMatchObject({
+      kind: RunEventKind.HandoffNudge,
+      detail: `90 min since launch`,
+    })
+    expect(w.files.text(flag)).toBe(handoffText(new Date(w.clock.at)))
+  })
+})
+
+Deno.test(`a lead run is nudged once however often the supervisor looks`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w)
+    w.clock.at = T0.getTime() + HANDOFF_AT_MS
+    await watchOnce(w.deps, run)
+    const text = w.files.text(runFiles(RUNS_DIR, run.id).stopFlag)
+    for (let minute = 0; minute < 3; minute++) {
+      w.clock.at += INGEST_POLL_MS
+      await watchOnce(w.deps, run)
+    }
+    expect(await nudges(sql, run.id)).toBe(1)
+    expect(w.files.text(runFiles(RUNS_DIR, run.id).stopFlag)).toBe(text)
+  })
+})
+
+Deno.test(`a read run and a write run are never nudged`, async () => {
+  await withSchema(async (sql) => {
+    for (const mode of [RunMode.Read, RunMode.Write]) {
+      const w = world(sql)
+      const run = await supervised(w, mode)
+      w.clock.at = T0.getTime() + HANDOFF_AT_MS
+      await watchOnce(w.deps, run)
+      expect(await nudges(sql, run.id)).toBe(0)
+      expect(w.files.files.has(runFiles(RUNS_DIR, run.id).stopFlag)).toBe(false)
+    }
+  })
+})
+
+Deno.test(`a deadline of exactly 105 minutes gets no nudge, one second more does`, async () => {
+  await withSchema(async (sql) => {
+    expect(HANDOFF_MIN_DEADLINE_SEC).toBe(6300)
+    for (const [deadlineSec, expected] of [[6300, 0], [6301, 1]]) {
+      const w = world(sql)
+      const run = await supervised(w, RunMode.Lead, deadlineSec)
+      w.clock.at = T0.getTime() + HANDOFF_AT_MS
+      await watchOnce(w.deps, run)
+      expect(await nudges(sql, run.id)).toBe(expected)
+    }
+  })
+})
+
+for (
+  const [name, ask] of [
+    [`a graceful stop`, (sql, id, at) => recordStop(sql, id, false, `owner`, at)],
+    [`a stop now`, (sql, id, at) => recordStop(sql, id, true, `owner`, at)],
+    [`a stop`, (sql, id, at) => addEvent(sql, id, RunEventKind.Stop, `by hand`, at)],
+  ] as [string, (sql: postgres.Sql, id: string, at: Date) => Promise<unknown>][]
+) {
+  Deno.test(`a run is not nudged after ${name}`, async () => {
+    await withSchema(async (sql) => {
+      const w = world(sql)
+      const run = await supervised(w)
+      w.clock.at = T0.getTime() + HANDOFF_AT_MS
+      await ask(sql, run.id, w.deps.now())
+      await watchOnce(w.deps, run)
+      expect(await nudges(sql, run.id)).toBe(0)
+      expect(w.files.files.has(runFiles(RUNS_DIR, run.id).stopFlag)).toBe(false)
+    })
+  })
+}
+
+Deno.test(`a nudge whose flag write fails records nothing and is sent on the next look`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w)
+    w.clock.at = T0.getTime() + HANDOFF_AT_MS
+    const failing = { ...w.files, writePrivate: () => Promise.reject(new Error(`disk full`)) }
+    await expect(watchOnce({ ...w.deps, files: failing }, run)).rejects.toThrow(`disk full`)
+    expect(await nudges(sql, run.id)).toBe(0)
+
+    w.clock.at += INGEST_POLL_MS
+    await watchOnce(w.deps, run)
+    expect(await nudges(sql, run.id)).toBe(1)
+    expect(w.files.text(runFiles(RUNS_DIR, run.id).stopFlag)).toBe(
+      handoffText(new Date(w.clock.at)),
+    )
+  })
+})
+
+Deno.test(`a nudged run has no stop pending and the supervisor never stops it`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w)
+    w.clock.at = T0.getTime() + HANDOFF_AT_MS
+    await watchOnce(w.deps, run)
+    expect(await readRunStop(sql, run.id)).toBeNull()
+
+    w.clock.at += 24 * 3_600_000
+    await watchOnce(w.deps, run)
+    await stopCheck(w.deps, run.id, { written: false })
+    expect(w.runner.stopped).toEqual([])
+    expect(await readRunStop(sql, run.id)).toBeNull()
+  })
+})
+
+Deno.test(`a nudged run ends with the status its answer gives`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w)
+    w.clock.at = T0.getTime() + HANDOFF_AT_MS
+    await watchOnce(w.deps, run)
+    w.files.append(runFiles(RUNS_DIR, run.id).events, `${resultLine()}\n`)
+    w.env.set(`SERVICE_RESULT`, `success`)
+    await finish(w.deps, run.id)
+    expect((await getRun(sql, run.id))!.status).toBe(RunStatus.Done)
+  })
+})
+
+Deno.test(`a graceful stop from the command line replaces the nudge's text`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w)
+    w.clock.at = T0.getTime() + HANDOFF_AT_MS
+    await watchOnce(w.deps, run)
+    w.clock.at += INGEST_POLL_MS
+    await stop(w.deps, run.id, false)
+    expect(await kinds(sql, run.id)).toContain(RunEventKind.StopRequest)
+    expect(w.files.text(runFiles(RUNS_DIR, run.id).stopFlag)).toBe(
+      wrapUpText(new Date(w.clock.at)),
+    )
+  })
+})
+
+Deno.test(`a graceful stop from the API replaces the nudge's text`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w)
+    w.clock.at = T0.getTime() + HANDOFF_AT_MS
+    await watchOnce(w.deps, run)
+    w.clock.at += INGEST_POLL_MS
+    await recordStop(sql, run.id, false, `owner`, w.deps.now())
+    await stopCheck(w.deps, run.id, { written: false })
+    expect(w.files.text(runFiles(RUNS_DIR, run.id).stopFlag)).toBe(
+      wrapUpText(new Date(w.clock.at)),
+    )
   })
 })
