@@ -109,8 +109,10 @@ The rest runs in one transaction; another tick running at the same time makes th
 6. **Planning runs**: each focus repository with two candidates or more, whose last planning input
    is missing, 7 days old, or at least 12 hours old and lacking one of them, and with no planning
    run of its project running. Till then code ranks a new candidate, as the old tick does
-   ([spy4x/ringmaster#414](https://github.com/spy4x/ringmaster/issues/414)).
-   No lead slot is `skipped`; else `would_plan`, which takes a slot.
+   ([spy4x/ringmaster#414](https://github.com/spy4x/ringmaster/issues/414)). A project its idle
+   hold holds (see step 7) is passed over without a row, as the old tick does
+   ([spy4x/ringmaster#413](https://github.com/spy4x/ringmaster/issues/413)). No lead slot is
+   `skipped`; else `would_plan`, which takes a slot.
 7. **Each queued item by rank** gets one row:
    - `skipped`, checked first, before any slot or the ceiling: the old tick merges its PR in code
      when the checks pass (its old queue row is `queued` with `merges` set; `watches` is not
@@ -155,9 +157,8 @@ since this repository has no environment setting for the tick.
 Merges in code are a decision only: an item the old tick merges is skipped
 ([spy4x/ringmaster#377](https://github.com/spy4x/ringmaster/issues/377)), and the old engine still
 merges. The gate sweep is a decision only too. The idle hold is read, never set: the old engine
-sets it after an idle streak, and its planning runs skip an idle-held project, which step 6 does
-not yet. Not here yet: answers, leases, the hold's setting and the merges themselves, which the
-old engine does until the handover (spy4x/ringmaster#60).
+sets it after an idle streak. Not here yet: answers, leases, the hold's setting and the merges
+themselves, which the old engine does until the handover (spy4x/ringmaster#60).
 
 ## When a pass runs
 

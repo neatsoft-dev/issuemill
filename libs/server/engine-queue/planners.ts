@@ -7,6 +7,7 @@
  * @module
  */
 import { RunMode } from "@domain/engine"
+import { idleHold } from "./holds.ts"
 import type { Inputs } from "./mirror.ts"
 import { type Candidate, PLAN_MAX_AGE_MS, PLAN_MIN_GAP_MS } from "./plan.ts"
 import { type Decision, DecisionKind, LIVE_LATER, type QueueItem } from "./queue.ts"
@@ -16,7 +17,9 @@ import { noLeadRoom, type Slot } from "./room.ts"
  * Decides a planning run for each focus repository's plan (`plans`) that has two candidates or
  * more, one of them not in its last planning input once that input is {@link PLAN_MIN_GAP_MS}
  * old, or whose last input is missing or {@link PLAN_MAX_AGE_MS} old. A repository with a
- * running planning run of its project is passed over without a row. Then: no lead slot is `skipped`, a project in `live` (off shadow mode) is
+ * running planning run of its project, or whose project an idle hold holds (`idleHold`), is
+ * passed over without a row, as the old tick does. Then: no lead slot is `skipped`, a project in
+ * `live` (off shadow mode) is
  * `stopped`, else `would_plan`, which takes a slot in `started` for the rest of the pass.
  */
 export function planners(
@@ -42,6 +45,7 @@ export function planners(
     )
     if (planning) continue
     const project = repo.slice(repo.indexOf(`/`) + 1)
+    if (idleHold(inputs.idleHolds, project, now)) continue
     const slot: Slot = { project, issue: null, exclusive: false, source: `` }
     const at = { project, issue: null }
     const room = noLeadRoom(slot, items, inputs, started)

@@ -1,6 +1,7 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { RunMode } from "@domain/engine"
+import { HOLD_UNTIL_UNPAUSED } from "./holds.ts"
 import { PLAN_MAX_AGE_MS, PLAN_MIN_GAP_MS } from "./plan.ts"
 import { planners } from "./planners.ts"
 import { DecisionKind, LIVE_LATER } from "./queue.ts"
@@ -80,6 +81,16 @@ Deno.test(`no slot under the ceiling is a skipped row too, and a live project st
     issue: null,
   }])
   expect(live.started).toEqual([])
+})
+
+Deno.test(`an idle-held project plans nothing, without a row, until its hold ends`, () => {
+  const held = (until: string) => decide(plan(1, 2), { idleHolds: new Map([[`financy`, until]]) })
+  expect(held(HOLD_UNTIL_UNPAUSED)).toEqual({ rows: [], started: [] })
+  expect(held(new Date(NOW.getTime() + 1).toISOString()).rows).toEqual([])
+  // A hold that ended at this tick, or one on another project, holds nothing.
+  expect(held(NOW.toISOString()).rows.map((row) => row.kind)).toEqual([DecisionKind.WouldPlan])
+  const other = decide(plan(1, 2), { idleHolds: new Map([[`seed`, HOLD_UNTIL_UNPAUSED]]) })
+  expect(other.rows.map((row) => row.kind)).toEqual([DecisionKind.WouldPlan])
 })
 
 Deno.test(`a new candidate plans nothing while the last input is younger than 12 hours`, () => {
