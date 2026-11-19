@@ -25,7 +25,7 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [Fill the engine's data on the homelab](homelab-engine-data.md): install and check the engine
   mirror and transcript import timers.
 - [Run the engine's jobs on the homelab](homelab-engine-jobs.md): install and check the
-  dispatcher, the daily report and the daily retro.
+  dispatcher, the daily report, the daily retro and the engine update.
 - [Mirror the old engine's data](engine-mirror.md): what the mirror copies from the old SQLite
   file, running it once and checking parity.
 - [Compare the mirror's views with the old engine](engine-mirror-views.md): how types map, the

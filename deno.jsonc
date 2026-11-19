@@ -224,6 +224,10 @@
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -R=$ENGINE_SQLITE_PATH ./infra/scripts/engine-compare.ts",
       "description": "Runs every dashboard view on the old SQLite file and on Postgres and prints the rows that differ (docs/engine-mirror-views.md)"
     },
+    "engine:update": {
+      "command": "deno run --no-prompt -E -R -W --allow-run=git,gh,deno ./infra/scripts/engine-update.ts",
+      "description": "Deploys origin/main to the live instance once, when it is ahead of the deployed commit, green and the main checkout is clean (docs/homelab-engine-jobs.md)"
+    },
     "db:reset": {
       "command": "deno run -N -E -R=./infra/envs --allow-run=deno ./infra/scripts/db-reset.ts",
       "description": "Drops, migrates and seeds a development database (ENV=dev only)"

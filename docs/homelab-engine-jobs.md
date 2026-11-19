@@ -1,8 +1,8 @@
 # Run the engine's jobs on the homelab
 
-Install the new engine's three jobs on the owner's workstation: the dispatcher, the daily report
-and the daily retro. The report and the retro run in shadow mode until the handover; the dispatcher
-starts runs only for a project off shadow mode.
+Install the new engine's four jobs on the owner's workstation: the dispatcher, the daily report,
+the daily retro and the engine update. The report and the retro run in shadow mode until the
+handover; the dispatcher starts runs only for a project off shadow mode.
 
 **You need:**
 
@@ -116,6 +116,55 @@ systemctl --user status ringmaster-next-engine-retro.service --no-pager
 
 To stop it, `systemctl --user disable --now ringmaster-next-engine-retro.timer`. The old engine's
 retro is untouched either way.
+
+## The engine update
+
+A systemd user timer brings `main` to this instance every 5 minutes, so a pull request the engine
+merges changes how it runs within minutes. Each pass, `deno task engine:update`:
+
+1. fetches `origin/main` into the main checkout, `~/sync/code/ringmaster-next`;
+2. deploys nothing when that commit is the one deployed already, or failed to deploy twice;
+3. deploys nothing when the checkout is not on `main`, has uncommitted or untracked changes, or
+   cannot fast-forward, or when the commit's checks on GitHub are running, red or missing;
+4. else fast-forwards the checkout, runs `deno task env:decrypt` and `deno task deploy`, which
+   reloads the units and restarts the dispatcher, and records the commit.
+
+Lead runs live in their own units and survive the deploy, so a pass never waits for them. The unit
+is a oneshot, so a pass that is still deploying when the timer fires again is not started twice.
+
+The state file is `~/.local/state/ringmaster-next/engine-update.json`: the deployed commit, the
+commit last tried and its failures. A missing or unreadable file means nothing is deployed yet, so
+the next green pass deploys. A deploy that fails counts one failure; the second failure of one
+commit sends one urgent push, `ringmaster-next: deploy failed`, through `engine:push`
+([engine-pushes.md](engine-pushes.md)), and that commit is skipped until `main` moves. To retry it
+sooner, delete the state file.
+
+The deploy needs the age key in place and SSH to `spy4x@localhost` with a key and no agent, as the
+unit has none.
+
+Install or refresh it:
+
+```sh
+cd /home/spy4x/apps/ringmaster-next
+systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-update.service"
+systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-update.timer"
+systemctl --user daemon-reload
+systemctl --user enable --now ringmaster-next-engine-update.timer
+```
+
+Check that the timer is scheduled and read the last passes. Each pass ends in one JSON line: a pass
+that deployed nothing says why, as in
+`{"success":true,"output":"deployed nothing: the checks of 1a2b3c4 still run"}`; a deploy says
+`deployed 1a2b3c4`; a failure has `"success":false` and the step that failed.
+
+```sh
+systemctl --user list-timers ringmaster-next-engine-update.timer
+journalctl --user -u ringmaster-next-engine-update.service -n 20 --no-pager
+cat ~/.local/state/ringmaster-next/engine-update.json
+```
+
+To stop it, `systemctl --user disable --now ringmaster-next-engine-update.timer`. A deploy in
+progress finishes; stop it too with `systemctl --user stop ringmaster-next-engine-update.service`.
 
 ## Next
 

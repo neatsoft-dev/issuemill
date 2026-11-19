@@ -99,7 +99,9 @@ cd /home/spy4x/apps/ringmaster-next &&
 
 ### After a merge that adds a migration
 
-A merge to `main` does not reach this instance, so its database stays behind until the next deploy.
+A merge to `main` reaches this instance through the engine update's next pass, within about five
+minutes once its checks are green ([The engine update](homelab-engine-jobs.md#the-engine-update)).
+Until that deploy, or while the update skips a commit, the database stays behind `main`.
 Compare the newest migration the database has applied with the newest one in a checkout of `main`:
 
 ```sh

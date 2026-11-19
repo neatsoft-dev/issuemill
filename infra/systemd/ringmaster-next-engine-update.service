@@ -1,0 +1,23 @@
+# One pass of the engine update (docs/homelab-engine-jobs.md, "The engine update"): when
+# origin/main of spy4x/ringmaster-next is ahead of the deployed commit, green and the main checkout
+# is clean, fast-forwards the checkout and runs `deno task deploy`, which reloads the units.
+# Started by the timer of the same name. A oneshot unit never runs twice at once, so two deploys
+# never overlap.
+[Unit]
+Description=Ringmaster (next): deploy main to the live instance when it moved
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/sync/code/ringmaster-next
+# deno, git, gh, and ssh and rsync for the deploy; gitleaks for engine:push.
+Environment=PATH=%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
+Environment=ENGINE_UPDATE_CHECKOUT=%h/sync/code/ringmaster-next
+Environment=ENGINE_UPDATE_STATE=%h/.local/state/ringmaster-next/engine-update.json
+# For the one push after two failed deploys: engine:push reads infra/envs/.env.prod of the
+# checkout, whose DB_HOST and DB_PORT name the Compose network, not this host; these win.
+Environment=DB_HOST=127.0.0.1 DB_PORT=5442
+ExecStart=%h/.deno/bin/deno task engine:update
+# The deploy may take 30 minutes with an image build; the rest of a pass takes a few.
+TimeoutStartSec=45min
+Nice=10

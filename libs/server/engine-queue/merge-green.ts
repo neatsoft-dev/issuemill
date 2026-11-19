@@ -28,11 +28,14 @@ const WIP_CHECK = `/wip`
 /** The conclusions of a check that passed. */
 const GREEN = [`SUCCESS`, `NEUTRAL`, `SKIPPED`]
 
+/** The combined state of a commit whose checks all passed. */
+export const MAIN_GREEN = `SUCCESS`
+
 /** The combined states of a commit whose checks have not finished. */
-const UNFINISHED = [`PENDING`, `EXPECTED`]
+export const UNFINISHED: readonly string[] = [`PENDING`, `EXPECTED`]
 
 /** The combined states of a commit whose checks failed. */
-const RED = [`FAILURE`, `ERROR`]
+export const RED: readonly string[] = [`FAILURE`, `ERROR`]
 
 /** The checks a repository needs green by name, because GitHub does not enforce them there. */
 export const REQUIRED_CHECKS: ReadonlyMap<string, readonly string[]> = new Map([
@@ -125,7 +128,7 @@ function mainHold(main: MainRead, fixesRedMain: boolean): string | null {
   if (`error` in main) return `main could not be read: ${main.error}`
   for (const { oid, state } of main.commits) {
     if (state === null || UNFINISHED.includes(state)) continue
-    if (state === `SUCCESS`) return null
+    if (state === MAIN_GREEN) return null
     if (RED.includes(state)) return fixesRedMain ? null : `main is red at ${oid.slice(0, 7)}`
     return `main reports ${state} at ${oid.slice(0, 7)}`
   }
