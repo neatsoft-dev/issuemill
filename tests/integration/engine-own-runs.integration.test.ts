@@ -109,13 +109,16 @@ async function oldRun(
   return id
 }
 
-/** One tick that must succeed, with open issues {@link ISSUE} and {@link OTHER_ISSUE} on GitHub. */
+/**
+ * One tick that must succeed, with open issues {@link ISSUE} and {@link OTHER_ISSUE} on GitHub, and
+ * {@link BUSY_ISSUE} readable, so the tick can tell it closes nothing.
+ */
 async function tick(sql: postgres.Sql): Promise<readonly Decision[]> {
   const fake = fakeGh()
   const open = [issue(1, [`p1-critical`]), issue(2, [`p1-critical`])]
   fake.issues.set(`spy4x/financy`, open)
   for (const repo of [`spy4x/dotfiles`, `spy4x/ringmaster`]) fake.issues.set(repo, [])
-  for (const item of open) {
+  for (const item of [...open, issue(9)]) {
     fake.views.set(`spy4x/financy#${item.number}`, fake.view(item, `spy4x/financy`))
   }
   const { outcome, decisions } = await runTick({

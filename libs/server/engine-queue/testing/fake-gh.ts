@@ -70,6 +70,11 @@ export interface FakeGh {
   gateViews: Map<string, unknown>
   /** `gh pr view` answers for merge on green by `owner/repo#n`; a missing one fails. */
   mergeViews: Map<string, unknown>
+  /**
+   * Pull requests by `owner/repo#n`, each with the `closingIssuesReferences` `gh pr view` answers;
+   * `gh issue view --json url` answers one with its pull request URL, as `gh` does.
+   */
+  closing: Map<string, unknown[]>
   /** The default branch's commits by repository, newest first; a missing one fails. */
   mainCommits: Map<string, MainCommit[]>
   /**
@@ -115,6 +120,7 @@ export function fakeGh(): FakeGh {
     search: [],
     gateViews: new Map(),
     mergeViews: new Map(),
+    closing: new Map(),
     mainCommits: new Map(),
     refused: new Set(),
     checks: new Map(),
@@ -161,6 +167,12 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     const ref = `${args[4]}#${args[2]}`
     const view = fake.mergeViews.get(ref)
     return view && !fake.failing.has(ref) ? json(view) : failed(`Could not resolve to a PR`)
+  }
+  if (args[0] === `pr` && args[1] === `view` && args.at(-1) === `closingIssuesReferences`) {
+    const ref = `${args[4]}#${args[2]}`
+    const closing = fake.closing.get(ref)
+    if (!closing || fake.failing.has(ref)) return failed(`Could not resolve to a PullRequest`)
+    return json({ closingIssuesReferences: closing })
   }
   if (args[0] === `pr` && (args[1] === `edit` || args[1] === `merge`)) {
     const refused = fake.refused.has(`${args[1]} ${args[4]}#${args[2]}`)
@@ -210,6 +222,9 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
   }
   if (args[0] === `issue` && args[1] === `view`) {
     const ref = `${args[4]}#${args[2]}`
+    if (fake.closing.has(ref) && !fake.failing.has(ref) && args[6] === `url`) {
+      return json({ url: `https://github.com/${args[4]}/pull/${args[2]}` })
+    }
     const view = fake.views.get(ref)
     if (!view || fake.failing.has(ref)) return failed(`Could not resolve to an issue`)
     if (args[6] === `state`) return json({ state: view.state })

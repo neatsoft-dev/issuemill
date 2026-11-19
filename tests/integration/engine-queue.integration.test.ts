@@ -8,7 +8,9 @@ import { main } from "@server/engine-queue/cli.ts"
 import { ghCli, type GitHub } from "@server/engine-queue/github.ts"
 import { emptyParkHeld, HOLD_UNTIL_UNPAUSED, projectHeld } from "@server/engine-queue/holds.ts"
 import { readInputs, USAGE_MAX_AGE_MS } from "@server/engine-queue/mirror.ts"
+import { unreadClosing } from "@server/engine-queue/overlap.ts"
 import {
+  anotherRunWorks,
   DecisionKind,
   MERGING,
   oldQueueHolds,
@@ -313,6 +315,35 @@ Deno.test(`an issue another run works on is skipped, and a pass that starts noth
     await tick(deps(sql, github()))
     expect((await decisions(sql)).map((d) => [d.kind, d.reason])).toEqual([
       [DecisionKind.Stopped, `no queued item`],
+    ])
+  })
+})
+
+Deno.test(`an issue whose closing PR a run works on is skipped, and a failed read skips it too`, async () => {
+  const closing = [{ number: 1, repository: { name: `financy`, owner: { login: `spy4x` } } }]
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 2)
+    await planned(sql)
+    await run(sql, { mode: 1, issue: `${FINANCY}#12` })
+    const fake = github(issue(1, [`p1-critical`]))
+    fake.closing.set(`${FINANCY}#12`, closing)
+    await tick(deps(sql, fake))
+    expect((await decisions(sql)).map((d) => [d.kind, d.reason])[0]).toEqual([
+      DecisionKind.Skipped,
+      anotherRunWorks(`${FINANCY}#12`),
+    ])
+  })
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 2)
+    await planned(sql)
+    await run(sql, { mode: 1, issue: `${FINANCY}#12` })
+    const fake = github(issue(1, [`p1-critical`]))
+    fake.closing.set(`${FINANCY}#12`, closing)
+    fake.failing.add(`${FINANCY}#12`)
+    await tick(deps(sql, fake))
+    expect((await decisions(sql)).map((d) => [d.kind, d.reason])[0]).toEqual([
+      DecisionKind.Skipped,
+      unreadClosing(`${FINANCY}#12`),
     ])
   })
 })
@@ -881,6 +912,7 @@ function readsOnly(fake: FakeGh): GitHub {
     `inProgressSince`,
     `ownOpenPulls`,
     `gateView`,
+    `closes`,
   ])
   return new Proxy(github, {
     get(target, name) {

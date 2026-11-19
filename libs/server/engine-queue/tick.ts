@@ -39,6 +39,7 @@ import {
 import { type MergeCandidate, mergeCandidates } from "./merge-green.ts"
 import { type Inputs, type ParkedRun, readInputs, runProject } from "./mirror.ts"
 import { milestoneFirst, toolingWaits } from "./milestone-first.ts"
+import { otherRunOverlap } from "./overlap.ts"
 import { continueParked } from "./parked.ts"
 import {
   buildPlans,
@@ -54,7 +55,6 @@ import {
 } from "./plan.ts"
 import { planners } from "./planners.ts"
 import {
-  anotherRunWorks,
   blockedReason,
   CHECKS_RUNNING,
   type Decision,
@@ -366,6 +366,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
         conditions: deps.conditions,
         focus,
         headroom,
+        overlap: otherRunOverlap(deps.github, inputs.running),
       }, decide)
       // A full ceiling ended the pass with its own row, in the queue or among these continuations.
       if (counts && !await continueRuns(others)) {
@@ -484,6 +485,8 @@ interface PassState {
   focus: ReadonlySet<string>
   /** Why work outside the focus waits this pass, or `null`. */
   headroom: string | null
+  /** Why a running run already works on an item, or `null` ({@link otherRunOverlap}). */
+  overlap: (issue: string) => Promise<string | null>
 }
 
 /** How {@link pass} went through the queue, for the row that ends the pass. */
@@ -657,8 +660,9 @@ async function pass(
       skipped++
       continue
     }
-    if (inputs.running.some((run) => run.issue === item.issue)) {
-      decide({ kind: DecisionKind.Skipped, reason: anotherRunWorks(item.issue), ...of(item) })
+    const overlap = await state.overlap(item.issue)
+    if (overlap) {
+      decide({ kind: DecisionKind.Skipped, reason: overlap, ...of(item) })
       skipped++
       continue
     }

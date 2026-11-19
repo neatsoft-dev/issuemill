@@ -246,7 +246,10 @@ The rest runs in one transaction; another tick running at the same time makes th
      URL) still has checks running (reason `checks still running on <urls>`), so it takes no slot
      and no place under the load hold's cap. A `gh` error or unreadable output counts as not
      running;
-   - `skipped`: another run works on it;
+   - `skipped`: another run works on it (reason `another run works on <its reference>`): under the
+     same reference in any letter case, or one of the two is a pull request that closes the other,
+     or both close one issue (`overlap.ts`). GitHub is read only while another run has an issue; a
+     failed read skips the item (`gh could not read what <ref> closes`) until the next pass;
    - `start` when its project is off shadow mode, else `would_start`: either takes a slot in its
      project and under the ceiling, as a started run would. An item whose `in-progress` claim is stale says so in its reason; an unblock item outside the
      focus checks its own claim. The reason of an item a condition woke starts with `woken: ` and

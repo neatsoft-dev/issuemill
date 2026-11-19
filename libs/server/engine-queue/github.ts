@@ -136,6 +136,11 @@ export const GateView = type({
 })
 export type GateView = typeof GateView.infer
 
+/** What `gh issue view --json url` tells of a number: a pull request's URL has `/pull/`. */
+const IssueUrl = type({ url: `string` })
+/** What a pull request closes, as `gh pr view --json closingIssuesReferences` gives it. */
+const Closing = GateView.pick(`closingIssuesReferences`)
+
 /** The fields merge on green reads of a pull request, right before it merges (`MergeView`). */
 export const MERGE_PR_FIELDS =
   `author,state,headRefOid,title,isDraft,mergeable,comments,statusCheckRollup`
@@ -248,6 +253,11 @@ export interface GitHub {
   ownOpenPulls(owner: string): Promise<SearchedPull[]>
   /** One pull request, `owner/repo#n`, as the gate sweep reads it. */
   gateView(ref: string): Promise<GateView>
+  /**
+   * The issues `ref` closes, as `owner/repo#n`, when it is a pull request; none when it is an
+   * issue. Throws when either read fails, so a caller never takes a failure for "closes nothing".
+   */
+  closes(ref: string): Promise<string[]>
   /** One pull request, `owner/repo#n`, as merge on green reads it. */
   mergeView(ref: string): Promise<MergeView>
   /** The newest 20 commits of `repo`'s default branch, newest first. */
@@ -435,6 +445,20 @@ export function ghCli(exec: Exec): GitHub {
     gateView(ref) {
       const [repo, n] = parts(ref)
       return gh([`pr`, `view`, n, `-R`, repo, `--json`, GATE_PR_FIELDS], GateView)
+    },
+    async closes(ref) {
+      const [repo, n] = parts(ref)
+      // `gh pr view` fails on an issue's number, so the URL tells the kind first: `gh issue view`
+      // answers for both.
+      const { url } = await gh(view(ref, `url`), IssueUrl)
+      if (!url.includes(`/pull/`)) return []
+      const pr = await gh(
+        [`pr`, `view`, n, `-R`, repo, `--json`, `closingIssuesReferences`],
+        Closing,
+      )
+      return (pr.closingIssuesReferences ?? []).map((closed) =>
+        `${closed.repository.owner.login}/${closed.repository.name}#${closed.number}`
+      )
     },
     mergeView(ref) {
       const [repo, n] = parts(ref)

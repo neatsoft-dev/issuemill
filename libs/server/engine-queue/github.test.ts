@@ -156,6 +156,24 @@ Deno.test(`open pull requests are read with what they close and commit, and chec
   await expect(github.openPullRequests(`spy4x/seed`)).rejects.toThrow(`unexpected shape`)
 })
 
+Deno.test(`closes names what a pull request closes, nothing for an issue, and throws on a failure`, async () => {
+  const { fake, github } = setup()
+  fake.views.set(`spy4x/seed#1`, fake.view(issue(1)))
+  fake.closing.set(`spy4x/seed#2`, [
+    { number: 1, repository: { name: `seed`, owner: { login: `spy4x` } } },
+    { number: 9, repository: { name: `financy`, owner: { login: `spy4x` } } },
+  ])
+  expect(await github.closes(`spy4x/seed#1`)).toEqual([])
+  expect(await github.closes(`spy4x/seed#2`)).toEqual([`spy4x/seed#1`, `spy4x/financy#9`])
+  expect(fake.calls.slice(1)).toEqual([
+    [`gh`, `issue`, `view`, `2`, `-R`, `spy4x/seed`, `--json`, `url`],
+    [`gh`, `pr`, `view`, `2`, `-R`, `spy4x/seed`, `--json`, `closingIssuesReferences`],
+  ])
+  await expect(github.closes(`spy4x/seed#3`)).rejects.toThrow(`gh issue view failed`)
+  fake.failing.add(`spy4x/seed#2`)
+  await expect(github.closes(`spy4x/seed#2`)).rejects.toThrow(`failed`)
+})
+
 const PULL_7 = `https://github.com/spy4x/seed/pull/7`
 const checkCalls = (fake: FakeGh) => fake.calls.filter((argv) => argv[2] === `checks`)
 
