@@ -68,6 +68,20 @@ export function wrapUpText(at: Date): string {
   ].join(`\n`)
 }
 
+/**
+ * What the wrap-up request's flag file tells the run, shown after each of its tool calls: it was
+ * sent at `at`, and systemd cuts the run at `deadline`.
+ */
+export function deadlineWrapText(at: Date, deadline: Date): string {
+  return [
+    `This run's deadline is near: it was asked to wrap up at ${at.toISOString()}.`,
+    `Start no new work.`,
+    `Commit and push the work in progress, if any, comment on the issue (starting <!-- agent -->)`,
+    `with what is done and left, and end with status parked and a full handoff.`,
+    `The run is cut at ${deadline.toISOString()}.`,
+  ].join(`\n`)
+}
+
 /** What the handoff nudge's flag file tells the run, shown after each of its tool calls. */
 export function handoffText(at: Date): string {
   return [

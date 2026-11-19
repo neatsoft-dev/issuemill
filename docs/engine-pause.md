@@ -1,6 +1,7 @@
 # Pause the engine
 
-Pause or resume the new engine in this instance through the API. No page sets it yet.
+Pause or resume the new engine in this instance through the API. No page sets it yet; the engine
+also pauses itself after two failed lead runs in a row ([below](#the-engine-pauses-itself)).
 
 **You need:** an account with the administrator role and its second factor. Anyone else signed in
 gets 403 `ENGINE_ADMIN_ONLY`, before the payload is read.
@@ -35,6 +36,20 @@ In one transaction, a change writes:
 - an engine change notification.
 
 Two sets take one lock, so the second reads the first's reason and answers 409.
+
+## The engine pauses itself
+
+When a lead run ends `failed`, `timeout`, `budget` or `turns`, and the lead run that ended before
+it did too, the engine sets this pause itself, so a broken brief, token or checkout does not spend
+the night's budget one failed run after another. Stopped runs (a stop, a shutdown, a reboot) are
+skipped: they cost no attempt. Read, write and planning runs never count. The reason is
+`two lead runs failed in a row, the last <run id>`, the audit row's actor is empty (the engine,
+not a person), and one urgent push titled `Ringmaster paused` names the reason, both runs with
+their issues, and how to resume. Resuming stays yours: the call above, with `value` `null` and
+`expected` the reason. When the engine is paused already, for any reason, nothing is written and
+no push goes out. `finish` checks this after every run it closes, and so does `status` for a run
+whose unit died; a check that fails leaves the run closed and records an error event (or a log
+line). A pass with a live project then stops with `paused: <reason>` as its decision.
 
 ## Who reads it
 

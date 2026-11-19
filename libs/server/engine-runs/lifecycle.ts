@@ -16,13 +16,16 @@ import type { Pusher } from "@server/engine-pushes/send.ts"
 import { answerLink } from "@server/engine-asks/ask.ts"
 import { DENIALS_MAX, recordDenials } from "@server/engine-lessons/lessons.ts"
 import { recordRunAsks } from "./asks.ts"
-import { claudeArgs, handoffText, wrapUpText } from "./claude-args.ts"
+import { claudeArgs, deadlineWrapText, handoffText, wrapUpText } from "./claude-args.ts"
+import { pauseOnTwoFailures } from "./failure-pause.ts"
 import { finalStatus } from "./final-status.ts"
 import type { RunFilesPort } from "./files.ts"
 import { ingest } from "./ingest.ts"
 import { answerPushes, warnOver } from "./pushes.ts"
 import { RunMode } from "@domain/engine"
 import {
+  DEADLINE_WRAP_MIN_DEADLINE_SEC,
+  DEADLINE_WRAP_SEC,
   GRACEFUL_STOP_SEC,
   HANDOFF_AT_SEC,
   HANDOFF_MIN_DEADLINE_SEC,
@@ -71,6 +74,10 @@ export interface EngineDeps {
   log(line: string): void
   /** Applies an ended run's answer to the queue item it claimed (`@server/engine-queue/settle.ts`). */
   settle(run: Run): Promise<void>
+  /** Whether systemd, of the machine or of this user, is stopping: a reboot, shutdown or logout. */
+  shuttingDown(): Promise<boolean>
+  /** When the machine booted, or `null` when it cannot say. */
+  bootedAt(): Promise<Date | null>
 }
 
 /** A command's outcome: its exit code and the one JSON value it prints. */
@@ -248,14 +255,15 @@ export function stepFailure(runId: string, step: SuperviseStep, error: unknown):
 
 /**
  * One minute of supervision: new events into the database, one urgent push the first time the
- * cost estimate passes the run alert, the handoff nudge ({@link nudgeHandoff}), then a graceful
- * stop older than {@link GRACEFUL_STOP_SEC} becomes an immediate one, without waiting, since this
- * runs inside the unit it stops.
+ * cost estimate passes the run alert, the wrap-up request ({@link askWrapUp}) and the handoff nudge
+ * ({@link nudgeHandoff}), then a graceful stop older than {@link GRACEFUL_STOP_SEC} becomes an
+ * immediate one, without waiting, since this runs inside the unit it stops.
  */
 export async function watchOnce(deps: EngineDeps, run: Run): Promise<void> {
   await ingest(deps.sql, deps.files, run.id, runFiles(deps.runsDir, run.id).events, deps.now, false)
   const estimate = (await ingestState(deps.sql, run.id))?.estimate.micros ?? 0
   await warnOver(deps.sql, deps.push, run, estimate, `estimate`, deps.now())
+  await askWrapUp(deps, run)
   await nudgeHandoff(deps, run)
   const asked = await lastEvent(deps.sql, run.id, RunEventKind.StopRequest)
   if (!asked || await lastEvent(deps.sql, run.id, RunEventKind.Stop)) return
@@ -265,7 +273,7 @@ export async function watchOnce(deps: EngineDeps, run: Run): Promise<void> {
 
 /**
  * Advises a lead run with a long deadline to hand off, once, {@link HANDOFF_AT_SEC} after its
- * launch, unless a stop was asked already. The advice is the flag file's text and an event, never
+ * launch, unless a stop or the wrap-up was asked already. The advice is the flag file's text and an event, never
  * a stop: a later graceful stop replaces the text. The flag comes first, because a failed step is
  * tried again on the next tick and an event without its flag would end the retries.
  */
@@ -276,12 +284,36 @@ async function nudgeHandoff(deps: EngineDeps, run: Run): Promise<void> {
   const [settled] = await deps.sql`
     SELECT 1 FROM run_events
     WHERE run_id = ${run.id} AND kind IN (${RunEventKind.StopRequest}, ${RunEventKind.StopNowRequest},
-      ${RunEventKind.Stop}, ${RunEventKind.HandoffNudge})
+      ${RunEventKind.Stop}, ${RunEventKind.HandoffNudge}, ${RunEventKind.DeadlineWrap})
     LIMIT 1`
   if (settled) return
   await deps.files.writePrivate(runFiles(deps.runsDir, run.id).stopFlag, handoffText(now))
   const detail = `${HANDOFF_AT_SEC / 60} min since launch`
   await addEvent(deps.sql, run.id, RunEventKind.HandoffNudge, detail, now)
+}
+
+/**
+ * Asks a run of any mode with a deadline longer than {@link DEADLINE_WRAP_MIN_DEADLINE_SEC} to wrap
+ * up, once, in the last {@link DEADLINE_WRAP_SEC} before systemd cuts it, unless a stop was asked
+ * already. It replaces a handoff nudge's text. As with the nudge, the request is the flag file's
+ * text and an event, flag first, and never a stop: systemd's deadline still ends the run as
+ * `timeout`, which counts as a failed attempt.
+ */
+async function askWrapUp(deps: EngineDeps, run: Run): Promise<void> {
+  const now = deps.now()
+  if (run.deadlineSec <= DEADLINE_WRAP_MIN_DEADLINE_SEC) return
+  const deadline = new Date(run.startedAt.getTime() + run.deadlineSec * 1000)
+  if (deadline.getTime() - now.getTime() > DEADLINE_WRAP_SEC * 1000) return
+  const [settled] = await deps.sql`
+    SELECT 1 FROM run_events
+    WHERE run_id = ${run.id} AND kind IN (${RunEventKind.StopRequest}, ${RunEventKind.StopNowRequest},
+      ${RunEventKind.Stop}, ${RunEventKind.DeadlineWrap})
+    LIMIT 1`
+  if (settled) return
+  const text = deadlineWrapText(now, deadline)
+  await deps.files.writePrivate(runFiles(deps.runsDir, run.id).stopFlag, text)
+  const detail = `cut at ${deadline.toISOString()}`
+  await addEvent(deps.sql, run.id, RunEventKind.DeadlineWrap, detail, now)
 }
 
 /**
@@ -313,6 +345,9 @@ export async function stopCheck(
   flag.written = true
 }
 
+/** Why a run with no result ended stopped rather than failed, in its End event. */
+const SHUTDOWN = `the machine is shutting down`
+
 /** systemd's `Result` as `ExecStopPost` gets it, or null when it is not one. */
 function serviceResult(env: EnvReader): string | null {
   const value = env.get(`SERVICE_RESULT`)
@@ -332,8 +367,9 @@ function deniedOf(run: Run): string[] {
  * or the estimate when no result came) and the end time. The call that closes the run then sends
  * its pushes (the cost alert when it was not sent yet, and what its answer asks for) and records
  * the asks its answer holds, with one push per new decision, one `denied` lesson per command the
- * run was refused, and moves the queue item the run claimed. A second call changes and sends
- * nothing.
+ * run was refused, moves the queue item the run claimed, and pauses the engine after two failed
+ * lead runs in a row ({@link pauseOnTwoFailures}). A run with no result that systemd cut off while
+ * the machine shuts down ends stopped. A second call changes and sends nothing.
  */
 export async function finish(deps: EngineDeps, id: string): Promise<Outcome> {
   const paths = runFiles(deps.runsDir, id)
@@ -346,7 +382,10 @@ export async function finish(deps: EngineDeps, id: string): Promise<Outcome> {
   if (run.status !== RunStatus.Running) return ok({ id, status: STATUS_NAMES[run.status] })
   const systemd = serviceResult(deps.env)
   const stopped = await lastEvent(deps.sql, id, RunEventKind.Stop) !== null
-  const status = finalStatus(systemd, run.result, stopped)
+  // A run cut off by a reboot or shutdown ends stopped, so it costs its issue no attempt.
+  const shutdown = !run.result && !stopped && systemd !== `timeout` &&
+    await deps.shuttingDown().catch(() => false)
+  const status = finalStatus(systemd, run.result, stopped, shutdown)
   const estimate = (await ingestState(deps.sql, id))?.estimate.micros ?? 0
   const cost = run.result ? run.costMicros : estimate || null
   const pushes: PushOutcome[] = []
@@ -354,12 +393,13 @@ export async function finish(deps: EngineDeps, id: string): Promise<Outcome> {
   let askError: string | null = null
   let lessonError: string | null = null
   let settleError: string | null = null
+  let pauseError: string | null = null
   if (await closeRun(deps.sql, id, status, deps.now(), cost)) {
     await addEvent(
       deps.sql,
       id,
       RunEventKind.End,
-      `${STATUS_NAMES[status]} (${systemd ?? `?`})`,
+      `${STATUS_NAMES[status]} (${shutdown ? `${SHUTDOWN}, ` : ``}${systemd ?? `?`})`,
       deps.now(),
     )
     const ended = (await getRun(deps.sql, id))!
@@ -397,6 +437,14 @@ export async function finish(deps: EngineDeps, id: string): Promise<Outcome> {
         .slice(0, 300)
       await addEvent(deps.sql, id, RunEventKind.Error, settleError, deps.now())
     }
+    try {
+      const paused = await pauseOnTwoFailures(deps.sql, deps.push, ended)
+      if (paused) pushes.push(paused)
+    } catch (error) {
+      // As with the asks: the run stays closed, and the event says what failed.
+      pauseError = `the failure pause was not checked: ${(error as Error).message}`.slice(0, 300)
+      await addEvent(deps.sql, id, RunEventKind.Error, pauseError, deps.now())
+    }
   }
   await deps.files.remove(paths.stopFlag).catch(() => {})
   const closed = STATUS_NAMES[(await getRun(deps.sql, id))!.status]
@@ -408,6 +456,7 @@ export async function finish(deps: EngineDeps, id: string): Promise<Outcome> {
     ...(askError ? { askError } : {}),
     ...(lessonError ? { lessonError } : {}),
     ...(settleError ? { settleError } : {}),
+    ...(pauseError ? { pauseError } : {}),
   })
 }
 
@@ -426,11 +475,18 @@ async function stopNow(
 /**
  * The runs still going. A row marked running whose unit is gone (it died before `finish` ran) is
  * closed as stopped or failed, and the queue item it claimed moves on; a failure to move it is
- * logged and the next row still goes on. A row under a minute old, or one whose unit systemd cannot
- * report, is kept rather than guessed.
+ * logged and the next row still goes on. It is stopped when a stop was asked, or when it started
+ * before the machine's last boot, since a reboot is no failed attempt. A row under a minute old, or
+ * one whose unit systemd cannot report, is kept rather than guessed. A closed row then counts
+ * toward the failure pause ({@link pauseOnTwoFailures}); a failed check is logged.
  */
 export async function activeRuns(deps: EngineDeps): Promise<Run[]> {
   const active: Run[] = []
+  const logError = (event: string, runId: string, error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error)
+    deps.log(JSON.stringify({ level: `error`, event, runId, message }))
+  }
+  let booted: Promise<Date | null> | undefined
   for (const run of await runningRuns(deps.sql)) {
     const state = await deps.runner.status(run.id)
     const young = deps.now().getTime() - run.startedAt.getTime() < YOUNG_MS
@@ -439,17 +495,24 @@ export async function activeRuns(deps: EngineDeps): Promise<Run[]> {
       continue
     }
     const stopped = await lastEvent(deps.sql, run.id, RunEventKind.Stop)
-    const status = stopped ? RunStatus.Stopped : RunStatus.Failed
+    booted ??= deps.bootedAt().catch(() => null)
+    const bootedAt = await booted
+    const restarted = !stopped && bootedAt !== null && run.startedAt < bootedAt
+    const status = stopped || restarted ? RunStatus.Stopped : RunStatus.Failed
     if (await closeRun(deps.sql, run.id, status, deps.now())) {
-      const why = `${STATUS_NAMES[status]} (unit gone without finish, ${state.result})`
+      const cause = restarted ? `the machine restarted, ` : ``
+      const why = `${STATUS_NAMES[status]} (${cause}unit gone without finish, ${state.result})`
       await addEvent(deps.sql, run.id, RunEventKind.End, why, deps.now())
+      const ended = (await getRun(deps.sql, run.id))!
       try {
-        await deps.settle((await getRun(deps.sql, run.id))!)
+        await deps.settle(ended)
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        deps.log(
-          JSON.stringify({ level: `error`, event: `run.settle_failed`, runId: run.id, message }),
-        )
+        logError(`run.settle_failed`, run.id, error)
+      }
+      try {
+        await pauseOnTwoFailures(deps.sql, deps.push, ended)
+      } catch (error) {
+        logError(`run.failure_pause_failed`, run.id, error)
       }
     }
   }

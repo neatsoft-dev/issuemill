@@ -8,7 +8,7 @@
  *
  * @module
  */
-import { chmod, mkdir, open, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdir, open, readFile, rm, writeFile } from "node:fs/promises"
 import { fromFileUrl } from "@std/path"
 import { delay } from "@std/async"
 import { createSqlFromEnv } from "@spy4x/server/db"
@@ -172,6 +172,26 @@ export async function readEvents(
   }
 }
 
+/**
+ * Whether systemd, of the machine or of this user, is stopping (`is-system-running` prints
+ * `stopping`): a reboot, shutdown or logout. A command that cannot run answers `false`.
+ */
+export async function systemdStopping(
+  exec: (argv: string[]) => Promise<{ stdout: string }>,
+): Promise<boolean> {
+  for (const scope of [[], [`--user`]]) {
+    const state = await exec([`systemctl`, ...scope, `is-system-running`]).catch(() => null)
+    if (state?.stdout.trim() === `stopping`) return true
+  }
+  return false
+}
+
+/** The boot time in `/proc/stat`'s text (its `btime` line, in seconds), or `null` without one. */
+export function bootTime(stat: string): Date | null {
+  const seconds = /^btime (\d+)$/m.exec(stat)?.[1]
+  return seconds ? new Date(Number(seconds) * 1000) : null
+}
+
 /** The run lifecycle's ports on this host, for this script and the dispatcher. */
 export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
   const dir = runsDir(env)
@@ -201,6 +221,9 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
         // Without a home there is no main checkout to find the worktrees from.
         ...(home ? { rescue: (ended, issue) => rescueRun({ ...rescue, home }, ended, issue) } : {}),
       }, run),
+    // `is-system-running` exits non-zero while stopping, so its output is read whatever the code.
+    shuttingDown: () => systemdStopping((argv) => runCommand(argv)),
+    bootedAt: () => readFile(`/proc/stat`, `utf8`).then(bootTime, () => null),
   }
 }
 

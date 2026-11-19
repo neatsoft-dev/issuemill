@@ -67,6 +67,8 @@ async function aRun(sql: postgres.Sql): Promise<string> {
     engineEnv: {},
     log: () => {},
     settle: () => Promise.resolve(),
+    shuttingDown: () => Promise.resolve(false),
+    bootedAt: () => Promise.resolve(null),
     push: () => Promise.reject(new Error(`no push in these tests`)),
   }
   const outcome = await start(deps, {

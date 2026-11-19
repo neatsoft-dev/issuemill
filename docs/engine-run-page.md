@@ -92,7 +92,8 @@ the page never offers to stop it. The admin app's page offers no stop. Times use
 format and time zone.
 
 A run of the new engine has no issue, title, parent, review rounds, CI wait, lessons or relations;
-its timeline holds its stop asks, its handoff advice, its stop, its cost alert and its end.
+its timeline holds its stop asks (its wrap-up request before the deadline among them), its handoff
+advice, its stop, its cost alert and its end.
 
 ## How it reads
 

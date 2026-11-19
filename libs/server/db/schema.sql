@@ -2248,7 +2248,7 @@ CREATE TABLE run_events (
     -- 8 stop now request, 9 handoff nudge, 10 note.
     kind INT2 NOT NULL,
     detail TEXT NOT NULL,
-    CONSTRAINT run_events_kind_check CHECK (kind BETWEEN 1 AND 10)
+    CONSTRAINT run_events_kind_check CHECK (kind BETWEEN 1 AND 11)
 );
 
 CREATE INDEX run_events_by_run ON run_events (run_id, kind, id);

@@ -11,9 +11,12 @@ import { PROJECT_ADDED_EVENT, type ProjectCheck, projectRepo } from "@domain/eng
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import { checkProject } from "@server/engine-overview/check-project.ts"
 
-/** Who adds: the signed-in operator and the request, for the audit row. */
+/**
+ * Who writes, for the audit row: the signed-in operator and the request, or `null` for both when
+ * the engine writes on its own (it pauses itself after two failed lead runs).
+ */
 export interface ProjectActor {
-  userId: number
+  userId: number | null
   requestId: string | null
 }
 

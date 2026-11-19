@@ -21,7 +21,13 @@ types `start`, or when the dispatcher starts a lead run for a project off shadow
    105 minutes is advised to hand off 90 minutes after its launch, once, unless a stop was asked:
    the supervisor writes the advice to the `stop` flag and records a `run_events` row of kind 9
    (`2026_12_16_0025_handoff_nudge_event.sql`). The advice is no stop: the run stays stoppable, and
-   a later graceful stop replaces the text. A read or a stop check that fails writes one
+   a later graceful stop replaces the text. A run of any mode whose deadline is longer than 30
+   minutes is asked to wrap up in its last 15 minutes, once, unless a stop was asked: start no new
+   work, commit and push, comment on the issue and end parked with a full handoff, since the run is
+   cut at its deadline. The supervisor writes the request to the `stop` flag, replacing the handoff
+   advice, and records a `run_events` row of kind 11 (`2026_12_16_0043_run_events_deadline_wrap.sql`);
+   after it no handoff advice comes. It is no stop either: a run still going at its deadline ends as
+   `timeout`, which counts as a failed attempt. A read or a stop check that fails writes one
    JSON line to the unit's journal (standard error), naming the run id and the step (`ingest` or
    `stop-check`), and is tried again on its next turn.
 3. When the unit ends for any reason, systemd runs `engine:run finish <id>` (`ExecStopPost`). It
@@ -29,7 +35,11 @@ types `start`, or when the dispatcher starts a lead run for a project off shadow
    the end time, then sends the pushes the answer asks for ([engine pushes](engine-pushes.md))
    and records its asks ([engine asks](engine-asks.md)) and one lesson per command it was refused
    ([engine lessons](engine-lessons.md#denied-commands)), and moves the queue item the run claimed
-   ([claims](engine-queue.md#claims)). A second `finish` changes and sends nothing. The unit's
+   ([claims](engine-queue.md#claims)). After two failed lead runs in a row it pauses the engine
+   ([engine pause](engine-pause.md#the-engine-pauses-itself)). A run with no result that systemd
+   ended while the machine shuts down (`systemctl is-system-running`, of the machine or the user,
+   prints `stopping`) ends `stopped`, not `failed`, so its issue loses no attempt and starts again
+   after the boot. A second `finish` changes and sends nothing. The unit's
    `TimeoutStopSec` is 720 seconds: the rescue of a run with no answer may push for 10 minutes
    ([claims](engine-queue.md#claims)), and a `gh` read that hangs for its full 60 seconds must not
    get `finish` killed; the same limit is how long systemd waits for the main process after a stop
@@ -41,7 +51,8 @@ from the events otherwise (a run killed at its deadline).
 
 **The status** is one of: `running`, then `done`, `parked`, `blocked` or `waiting` (the answer's
 own status), `failed` (no valid result), `timeout` (killed at the deadline), `budget` (spent
-`--budget-usd`), `turns` (used `--max-turns`) or `stopped` (`stop`).
+`--budget-usd`), `turns` (used `--max-turns`) or `stopped` (`stop`, a shutdown, or a unit gone
+since before the machine's last boot).
 
 **Read mode** (`--mode read`) runs with `--permission-mode dontAsk` and refuses `Edit`, `Write`
 and `NotebookEdit`; `--allow` adds tools it may use without asking. **Write mode** runs with
@@ -65,8 +76,9 @@ Every command prints one JSON line, `{ "success": true, "output": … }` or
 A run can also be stopped from the API: [From the API](#from-the-api).
 
 `wait` exits with 124 when the run still runs at its timeout. `status` closes a row whose unit is
-gone without a `finish` (as `stopped` after a stop, `failed` otherwise) and moves the queue item it
-claimed; a row under a minute old, or one whose unit systemd cannot report, stays `running`.
+gone without a `finish` (as `stopped` after a stop or when it started before the machine's last
+boot, the `btime` of `/proc/stat`; `failed` otherwise), moves the queue item it claimed, and counts
+it toward the [failure pause](engine-pause.md#the-engine-pauses-itself); a row under a minute old, or one whose unit systemd cannot report, stays `running`.
 
 `start` takes:
 
@@ -163,8 +175,8 @@ run started dies with it), `TasksMax=4000`, `MemoryMax=8G`, `WorkingDirectory` s
 `--collect`, so it disappears once it ends.
 
 Each run's folder is `<ENGINE_RUNS_DIR>/<id>` (mode 700): `prompt.md`, `events.jsonl` and
-`stderr.log` (all 600), and `stop` once a graceful stop is pending or the handoff advice was
-written.
+`stderr.log` (all 600), and `stop` once a graceful stop is pending or the handoff advice or the
+wrap-up request was written.
 
 In Postgres it owns the tables `runs` and `run_events` (`2026_12_16_0006_engine_runs.sql`), and
 never the `engine_*` tables, which the [mirror](engine-mirror.md) and the

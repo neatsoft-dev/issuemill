@@ -12,6 +12,17 @@ Deno.test(`finalStatus prefers a stop, then systemd's deadline, then the run's o
   expect(finalStatus(`timeout`, null, true)).toBe(RunStatus.Stopped)
 })
 
+Deno.test(`a run with no result ends stopped during a shutdown and failed otherwise`, () => {
+  expect(finalStatus(`signal`, null, false, true)).toBe(RunStatus.Stopped)
+  expect(finalStatus(`signal`, null, false, false)).toBe(RunStatus.Failed)
+})
+
+Deno.test(`a shutdown changes neither a run's answer nor its deadline`, () => {
+  expect(finalStatus(`signal`, success(`done`), false, true)).toBe(RunStatus.Done)
+  expect(finalStatus(`signal`, { subtype: `success` }, false, true)).toBe(RunStatus.Failed)
+  expect(finalStatus(`timeout`, null, false, true)).toBe(RunStatus.Timeout)
+})
+
 Deno.test(`finalStatus maps the CLI's own limits to budget and turns`, () => {
   expect(finalStatus(`success`, { subtype: `error_max_budget_usd` }, false)).toBe(RunStatus.Budget)
   expect(finalStatus(`exit-code`, { subtype: `error_max_turns` }, false)).toBe(RunStatus.Turns)

@@ -89,6 +89,8 @@ function engine(sql: postgres.Sql, files = fakeFiles()): EngineDeps {
     engineEnv: {},
     log: () => {},
     settle: () => Promise.resolve(),
+    shuttingDown: () => Promise.resolve(false),
+    bootedAt: () => Promise.resolve(null),
     push: () => Promise.reject(new Error(`no push in these tests`)),
   }
 }

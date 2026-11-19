@@ -82,6 +82,8 @@ function world(sql: postgres.Sql, settings: Record<string, string> = TEST_TOPIC)
     engineEnv: {},
     log: () => {},
     settle: () => Promise.resolve(),
+    shuttingDown: () => Promise.resolve(false),
+    bootedAt: () => Promise.resolve(null),
     push: pusher({
       sql,
       env: reader,

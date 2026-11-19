@@ -43,6 +43,8 @@ export enum RunEventKind {
   HandoffNudge = 9,
   /** The run's own progress note, from `engine:agent-run note`. */
   Note = 10,
+  /** The run's deadline is near: it was asked to wrap up (the flag file exists); no stop. */
+  DeadlineWrap = 11,
 }
 
 /** The lowercase name of each status, as the CLI prints it. */
@@ -92,6 +94,12 @@ export const HANDOFF_AT_SEC = 90 * 60
 
 /** A lead run gets the handoff nudge only with a deadline longer than this: 105 minutes. */
 export const HANDOFF_MIN_DEADLINE_SEC = HANDOFF_AT_SEC + 900
+
+/** How long before its deadline a run is asked to wrap up (`watchOnce`). */
+export const DEADLINE_WRAP_SEC = 15 * 60
+
+/** A run gets the wrap-up request only with a deadline longer than this: 30 minutes. */
+export const DEADLINE_WRAP_MIN_DEADLINE_SEC = 2 * DEADLINE_WRAP_SEC
 
 /**
  * How long all the pushes of one run with no answer may take together (`engine-queue/rescue.ts`):

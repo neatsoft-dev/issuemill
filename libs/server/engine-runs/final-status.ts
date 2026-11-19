@@ -15,20 +15,23 @@ const ANSWER_STATUS: Record<string, RunStatus> = {
 
 /**
  * A stop wins, then systemd's deadline, then the CLI's own limits, then the run's answer. A run
- * with no result event, or a result with no valid answer, failed.
+ * with no result event failed, or stopped when the machine is shutting down, since a reboot is no
+ * failed attempt; a result with no valid answer failed.
  *
  * @param serviceResult systemd's `Result` of the unit (`success`, `timeout`, `exit-code`...)
  * @param result the stored result: the answer's fields plus `subtype`, or null when none came
  * @param stopped whether the run was stopped at once
+ * @param shuttingDown whether systemd is stopping: a reboot, shutdown or logout
  */
 export function finalStatus(
   serviceResult: string | null,
   result: Record<string, unknown> | null,
   stopped: boolean,
+  shuttingDown = false,
 ): RunStatus {
   if (stopped) return RunStatus.Stopped
   if (serviceResult === `timeout`) return RunStatus.Timeout
-  if (!result) return RunStatus.Failed
+  if (!result) return shuttingDown ? RunStatus.Stopped : RunStatus.Failed
   if (result.subtype === `error_max_budget_usd`) return RunStatus.Budget
   if (result.subtype === `error_max_turns`) return RunStatus.Turns
   const answered = typeof result.status === `string` ? ANSWER_STATUS[result.status] : undefined

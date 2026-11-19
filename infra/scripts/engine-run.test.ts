@@ -1,7 +1,15 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
-import { engineEnv, EVENTS_MAX_BYTES, PERMISSIONS, readEvents, runsDir } from "./engine-run.ts"
+import {
+  bootTime,
+  engineEnv,
+  EVENTS_MAX_BYTES,
+  PERMISSIONS,
+  readEvents,
+  runsDir,
+  systemdStopping,
+} from "./engine-run.ts"
 
 const env = (values: Record<string, string>) => ({ get: (name: string) => values[name] })
 
@@ -50,4 +58,23 @@ Deno.test(`a run's event log is read capped; a missing or too long one is null`,
   expect(EVENTS_MAX_BYTES).toBe(64 * 1024 * 1024)
   expect(await readEvents(files(null), `/runs`, `r1`)).toBeNull()
   expect(await readEvents(files(`12345`), `/runs`, `r1`, 4)).toBeNull()
+})
+
+Deno.test(`systemd stopping, of the machine or of the user, is a shutdown`, async () => {
+  const says = (system: string, user: string) => (argv: string[]) =>
+    Promise.resolve({ stdout: `${argv.includes(`--user`) ? user : system}\n` })
+  expect(await systemdStopping(says(`stopping`, `running`))).toBe(true)
+  expect(await systemdStopping(says(`degraded`, `stopping`))).toBe(true)
+  expect(await systemdStopping(says(`degraded`, `running`))).toBe(false)
+})
+
+Deno.test(`a systemctl that cannot run is no shutdown`, async () => {
+  expect(await systemdStopping(() => Promise.reject(new Error(`no systemctl`)))).toBe(false)
+})
+
+Deno.test(`the boot time is /proc/stat's btime, or null without one`, () => {
+  expect(bootTime(`cpu  1 2 3\nbtime 1794830010\nprocesses 9\n`)).toEqual(
+    new Date(1794830010 * 1000),
+  )
+  expect(bootTime(`cpu  1 2 3\n`)).toBeNull()
 })

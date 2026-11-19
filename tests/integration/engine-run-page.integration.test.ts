@@ -285,6 +285,17 @@ Deno.test(`a run of the new engine shows its handoff nudge on the timeline`, asy
   })
 })
 
+Deno.test(`a run of the new engine shows its wrap-up request as an ask to wrap up`, async () => {
+  await withMirror(async (sql, app) => {
+    await insertRun(sql, RUN)
+    const at = new Date(`2026-11-11T21:45:00.000Z`)
+    const detail = `cut at 2026-11-11T22:00:00.000Z`
+    await addEvent(sql, RUN.id, RunEventKind.DeadlineWrap, detail, at)
+    const page = await readEngineRun(app, RUN.id, NOW)
+    expect(page?.events).toEqual([{ at: at.toISOString(), kind: `stop-request`, detail }])
+  })
+})
+
 Deno.test(`a run of the new engine shows its own note on the timeline`, async () => {
   await withMirror(async (sql, app) => {
     await insertRun(sql, RUN)

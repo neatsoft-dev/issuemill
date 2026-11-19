@@ -238,6 +238,8 @@ Deno.test(`a start the index refuses gives its item back and the next decision g
       engineEnv: {},
       push: () => Promise.resolve({ sent: false, detail: `no pushes in these tests` }),
       settle: () => Promise.resolve(),
+      shuttingDown: () => Promise.resolve(false),
+      bootedAt: () => Promise.resolve(null),
       log: () => {},
     }
     const log: string[] = []

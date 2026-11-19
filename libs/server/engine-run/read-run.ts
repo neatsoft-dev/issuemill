@@ -197,6 +197,8 @@ async function readMirrorRun(
 const TIMELINE: Partial<Record<RunEventKind, string>> = {
   [RunEventKind.StopRequest]: `stop-request`,
   [RunEventKind.StopNowRequest]: `stop-request`,
+  // The old engine recorded its deadline wrap-up as a stop request too.
+  [RunEventKind.DeadlineWrap]: `stop-request`,
   [RunEventKind.Stop]: `stop`,
   [RunEventKind.End]: `end`,
   [RunEventKind.OverAlert]: `over100`,

@@ -19,9 +19,11 @@ import {
   watchOnce,
 } from "@server/engine-runs/lifecycle.ts"
 import { ingest } from "@server/engine-runs/ingest.ts"
-import { leadInput } from "@server/engine-queue/starter.ts"
-import { RunMode } from "@domain/engine"
+import { LEAD_DEADLINE_SEC, leadInput } from "@server/engine-queue/starter.ts"
+import { PAUSE_SET_EVENT, RunMode } from "@domain/engine"
 import {
+  DEADLINE_WRAP_MIN_DEADLINE_SEC,
+  DEADLINE_WRAP_SEC,
   GRACEFUL_STOP_SEC,
   HANDOFF_AT_SEC,
   HANDOFF_MIN_DEADLINE_SEC,
@@ -32,7 +34,10 @@ import {
   RunStatus,
   STOP_POLL_MS,
 } from "@server/engine-runs/run.ts"
-import { handoffText, wrapUpText } from "@server/engine-runs/claude-args.ts"
+import { deadlineWrapText, handoffText, wrapUpText } from "@server/engine-runs/claude-args.ts"
+import { failurePauseReason } from "@server/engine-runs/failure-pause.ts"
+import { readOwnPause } from "@server/engine-queue/own-settings.ts"
+import { setPause } from "@server/engine-settings/pause.ts"
 import { readRunStop, recordStop } from "@server/engine-runs/stop-request.ts"
 import {
   addEvent,
@@ -45,6 +50,7 @@ import {
 import { type FakeFiles, fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { type FakeRunner, fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import { ANSWER, resultLine, spendLine } from "@server/engine-runs/testing/sample.ts"
+import { type Push, PushKind } from "@server/engine-pushes/push.ts"
 import { applyMigrations } from "./migrations.ts"
 
 /**
@@ -104,6 +110,12 @@ interface World {
   settled: Run[]
   settle: { run: (run: Run) => Promise<void> }
   logged: string[]
+  /** What `shuttingDown` answers, or the error it throws. */
+  shutdown: { down: boolean | Error }
+  /** What `bootedAt` answers. */
+  boot: { at: Date | null }
+  /** Every push sent, with its run id. */
+  pushed: [Push, string | null][]
 }
 
 function world(sql: postgres.Sql): World {
@@ -116,6 +128,9 @@ function world(sql: postgres.Sql): World {
   const settled: Run[] = []
   const settle = { run: (_run: Run) => Promise.resolve() }
   const logged: string[] = []
+  const shutdown: { down: boolean | Error } = { down: false }
+  const boot: { at: Date | null } = { at: null }
+  const pushed: [Push, string | null][] = []
   const deps: EngineDeps = {
     sql,
     runner,
@@ -140,14 +155,36 @@ function world(sql: postgres.Sql): World {
     runsDir: RUNS_DIR,
     self: [`/usr/bin/deno`, `run`, `engine-run.ts`],
     engineEnv: { DB_HOST: `127.0.0.1` },
-    push: () => Promise.resolve({ sent: false, detail: `no pushes in these tests` }),
+    push(push, runId) {
+      pushed.push([push, runId])
+      return Promise.resolve({ sent: false, detail: `no pushes in these tests` })
+    },
     log: (line) => logged.push(line),
     settle(run) {
       settled.push(run)
       return settle.run(run)
     },
+    shuttingDown: () =>
+      shutdown.down instanceof Error
+        ? Promise.reject(shutdown.down)
+        : Promise.resolve(shutdown.down),
+    bootedAt: () => Promise.resolve(boot.at),
   }
-  return { deps, runner, files, clock, claude, execs, env, settled, settle, logged }
+  return {
+    deps,
+    runner,
+    files,
+    clock,
+    claude,
+    execs,
+    env,
+    settled,
+    settle,
+    logged,
+    shutdown,
+    boot,
+    pushed,
+  }
 }
 
 /** Starts a run that must start and answers its id. */
@@ -164,7 +201,7 @@ const kinds = async (sql: postgres.Sql, id: string) =>
 async function supervised(
   w: World,
   mode = RunMode.Lead,
-  deadlineSec = HANDOFF_MIN_DEADLINE_SEC + 1,
+  deadlineSec = LEAD_DEADLINE_SEC,
 ): Promise<Run> {
   const id = await started(w, { ...INPUT, mode, deadlineSec })
   return (await getRun(w.deps.sql, id))!
@@ -877,5 +914,409 @@ Deno.test(`a graceful stop from the API replaces the nudge's text`, async () => 
     expect(w.files.text(runFiles(RUNS_DIR, run.id).stopFlag)).toBe(
       wrapUpText(new Date(w.clock.at)),
     )
+  })
+})
+
+// The wrap-up request before the deadline.
+
+/** A two-hour deadline, and when its wrap-up window opens. */
+const LONG_SEC = 7200
+const WINDOW_MS = (LONG_SEC - DEADLINE_WRAP_SEC) * 1000
+
+/** How many wrap-up requests run `id` recorded. */
+const wraps = async (sql: postgres.Sql, id: string) =>
+  (await kinds(sql, id)).filter((kind) => kind === RunEventKind.DeadlineWrap).length
+
+/** The wrap-up text a run started at {@link T0} with `deadlineSec` gets at `at`. */
+const wrapText = (at: number, deadlineSec = LONG_SEC) =>
+  deadlineWrapText(new Date(at), new Date(T0.getTime() + deadlineSec * 1000))
+
+Deno.test(`a run with a deadline of 30 minutes or less is never asked to wrap up`, async () => {
+  await withSchema(async (sql) => {
+    expect(DEADLINE_WRAP_MIN_DEADLINE_SEC).toBe(1800)
+    const w = world(sql)
+    const run = await supervised(w, RunMode.Lead, 1800)
+    for (const sec of [900, 1500, 1799, 1800, 3600]) {
+      w.clock.at = T0.getTime() + sec * 1000
+      await watchOnce(w.deps, run)
+    }
+    expect(await wraps(sql, run.id)).toBe(0)
+    expect(w.files.files.has(runFiles(RUNS_DIR, run.id).stopFlag)).toBe(false)
+  })
+})
+
+Deno.test(`a run is not asked to wrap up a second before the last 15 minutes`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w, RunMode.Write, LONG_SEC)
+    w.clock.at = T0.getTime() + WINDOW_MS - 1000
+    await watchOnce(w.deps, run)
+    expect(await wraps(sql, run.id)).toBe(0)
+    expect(w.files.files.has(runFiles(RUNS_DIR, run.id).stopFlag)).toBe(false)
+  })
+})
+
+Deno.test(`a run 15 minutes before its deadline gets the wrap-up text and its event`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w, RunMode.Write, LONG_SEC)
+    w.clock.at = T0.getTime() + WINDOW_MS
+    await watchOnce(w.deps, run)
+    expect((await runEvents(sql, run.id)).at(-1)).toMatchObject({
+      kind: RunEventKind.DeadlineWrap,
+      detail: `cut at 2026-11-12T12:00:00.000Z`,
+    })
+    expect(w.files.text(runFiles(RUNS_DIR, run.id).stopFlag)).toBe(wrapText(w.clock.at))
+    // No stop: systemd's deadline still ends it.
+    expect(await readRunStop(sql, run.id)).toBeNull()
+    expect(w.runner.stopped).toEqual([])
+  })
+})
+
+Deno.test(`a run is asked to wrap up once however often the supervisor looks`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w, RunMode.Write, LONG_SEC)
+    w.clock.at = T0.getTime() + WINDOW_MS
+    await watchOnce(w.deps, run)
+    const text = wrapText(w.clock.at)
+    for (let minute = 0; minute < 3; minute++) {
+      w.clock.at += INGEST_POLL_MS
+      await watchOnce(w.deps, run)
+    }
+    expect(await wraps(sql, run.id)).toBe(1)
+    expect(w.files.text(runFiles(RUNS_DIR, run.id).stopFlag)).toBe(text)
+  })
+})
+
+for (
+  const [name, ask] of [
+    [`a graceful stop`, (sql, id, at) => recordStop(sql, id, false, `owner`, at)],
+    [`a stop now`, (sql, id, at) => recordStop(sql, id, true, `owner`, at)],
+    [`a stop`, (sql, id, at) => addEvent(sql, id, RunEventKind.Stop, `by hand`, at)],
+  ] as [string, (sql: postgres.Sql, id: string, at: Date) => Promise<unknown>][]
+) {
+  Deno.test(`a run is not asked to wrap up after ${name}`, async () => {
+    await withSchema(async (sql) => {
+      const w = world(sql)
+      const run = await supervised(w, RunMode.Write, LONG_SEC)
+      w.clock.at = T0.getTime() + WINDOW_MS
+      await ask(sql, run.id, w.deps.now())
+      await watchOnce(w.deps, run)
+      expect(await wraps(sql, run.id)).toBe(0)
+      expect(w.files.files.has(runFiles(RUNS_DIR, run.id).stopFlag)).toBe(false)
+    })
+  })
+}
+
+Deno.test(`the wrap-up request replaces the handoff nudge's text`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w, RunMode.Lead, LONG_SEC)
+    w.clock.at = T0.getTime() + HANDOFF_AT_MS
+    await watchOnce(w.deps, run)
+    expect(await nudges(sql, run.id)).toBe(1)
+    w.clock.at = T0.getTime() + WINDOW_MS
+    await watchOnce(w.deps, run)
+    expect(await wraps(sql, run.id)).toBe(1)
+    expect(w.files.text(runFiles(RUNS_DIR, run.id).stopFlag)).toBe(wrapText(w.clock.at))
+  })
+})
+
+Deno.test(`a run of every mode is asked to wrap up`, async () => {
+  await withSchema(async (sql) => {
+    for (const mode of [RunMode.Read, RunMode.Write, RunMode.Lead]) {
+      const w = world(sql)
+      const run = await supervised(w, mode, LONG_SEC)
+      w.clock.at = T0.getTime() + WINDOW_MS
+      await watchOnce(w.deps, run)
+      expect([mode, await wraps(sql, run.id)]).toEqual([mode, 1])
+      expect(w.files.text(runFiles(RUNS_DIR, run.id).stopFlag)).toBe(wrapText(w.clock.at))
+    }
+  })
+})
+
+Deno.test(`a lead asked to wrap up gets no handoff nudge after it`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const run = await supervised(w, RunMode.Lead, LONG_SEC)
+    await addEvent(sql, run.id, RunEventKind.DeadlineWrap, `cut at by hand`, w.deps.now())
+    w.clock.at = T0.getTime() + HANDOFF_AT_MS
+    await watchOnce(w.deps, run)
+    expect(await nudges(sql, run.id)).toBe(0)
+    expect(w.files.files.has(runFiles(RUNS_DIR, run.id).stopFlag)).toBe(false)
+  })
+})
+
+// A shutdown is no failure.
+
+/** Finishes run `id` as systemd's `ExecStopPost` would after `result`, and answers the run. */
+async function finished(w: World, id: string, result = `signal`): Promise<Run> {
+  w.env.set(`SERVICE_RESULT`, result)
+  await finish(w.deps, id)
+  return (await getRun(w.deps.sql, id))!
+}
+
+Deno.test(`a run with no result cut off by a shutdown ends stopped and is settled so`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    w.shutdown.down = true
+    expect((await finished(w, id)).status).toBe(RunStatus.Stopped)
+    expect((await runEvents(sql, id)).at(-1)?.detail).toBe(
+      `stopped (the machine is shutting down, signal)`,
+    )
+    expect(w.settled.map((run) => [run.id, run.status])).toEqual([[id, RunStatus.Stopped]])
+  })
+})
+
+Deno.test(`a run with no result and no shutdown still ends failed`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    expect((await finished(w, id)).status).toBe(RunStatus.Failed)
+    expect((await runEvents(sql, id)).at(-1)?.detail).toBe(`failed (signal)`)
+  })
+})
+
+Deno.test(`a run that answered ends with its answer during a shutdown`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    w.files.append(runFiles(RUNS_DIR, id).events, `${resultLine()}\n`)
+    w.shutdown.down = true
+    expect((await finished(w, id, `success`)).status).toBe(RunStatus.Done)
+  })
+})
+
+Deno.test(`a run killed at its deadline during a shutdown is still a timeout`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    w.shutdown.down = true
+    expect((await finished(w, id, `timeout`)).status).toBe(RunStatus.Timeout)
+  })
+})
+
+Deno.test(`a shutdown check that throws counts as no shutdown`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    w.shutdown.down = new Error(`no systemctl`)
+    expect((await finished(w, id)).status).toBe(RunStatus.Failed)
+  })
+})
+
+/** Run `id`'s unit gone a minute after {@link T0}, and the runs `activeRuns` keeps. */
+async function goneAfterMinute(w: World, id: string): Promise<Run[]> {
+  w.runner.states.set(id, { alive: false, result: `success` })
+  w.clock.at = T0.getTime() + 61_000
+  return await activeRuns(w.deps)
+}
+
+Deno.test(`a run whose unit is gone and that started before the boot is closed as stopped`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    w.boot.at = new Date(T0.getTime() + 30_000)
+    expect(await goneAfterMinute(w, id)).toEqual([])
+    expect((await getRun(sql, id))!.status).toBe(RunStatus.Stopped)
+    expect((await runEvents(sql, id)).at(-1)?.detail).toBe(
+      `stopped (the machine restarted, unit gone without finish, success)`,
+    )
+    expect(w.settled.map((run) => run.status)).toEqual([RunStatus.Stopped])
+  })
+})
+
+Deno.test(`a run whose unit is gone and that started after the boot is closed as failed`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    w.boot.at = new Date(T0.getTime() - 1000)
+    await goneAfterMinute(w, id)
+    expect((await getRun(sql, id))!.status).toBe(RunStatus.Failed)
+  })
+})
+
+Deno.test(`a run whose unit is gone is closed as failed when the boot time is unknown`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    w.boot.at = null
+    await goneAfterMinute(w, id)
+    expect((await getRun(sql, id))!.status).toBe(RunStatus.Failed)
+  })
+})
+
+// The pause after two failed lead runs.
+
+/** A lead run on `issue` that ends through `finish`: no answer unless `line`, after `result`. */
+async function endedLead(
+  w: World,
+  issue: string | null,
+  result = `exit-code`,
+  line?: string,
+  mode = RunMode.Lead,
+): Promise<string> {
+  const id = await started(w, { ...INPUT, id: uuidV7(), mode, issue: issue ?? undefined })
+  if (line) w.files.append(runFiles(RUNS_DIR, id).events, `${line}\n`)
+  w.clock.at += 1000
+  await finished(w, id, result)
+  return id
+}
+
+const pausePushes = (w: World) => w.pushed.filter(([push]) => push.title === `Ringmaster paused`)
+
+const pauseAudits = (sql: postgres.Sql) =>
+  sql<{ actorUserId: number | null; details: { old: string | null; new: string | null } }[]>`
+    SELECT actor_user_id AS "actorUserId", details FROM audit_events
+    WHERE event_kind = ${PAUSE_SET_EVENT} ORDER BY id`
+
+Deno.test(`two failed lead runs in a row pause the engine, audited as the engine, with one urgent push`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const first = await endedLead(w, `spy4x/seed#1`)
+    expect(await readOwnPause(sql)).toBeNull()
+    const second = await endedLead(w, `spy4x/seed#2`)
+    const reason = failurePauseReason(second)
+    expect(await readOwnPause(sql)).toBe(reason)
+    expect(await pauseAudits(sql)).toEqual([
+      { actorUserId: null, details: { old: null, new: reason } },
+    ])
+    const pushes = pausePushes(w)
+    expect(pushes.length).toBe(1)
+    const [[push, runId]] = pushes
+    expect(push.kind).toBe(PushKind.Urgent)
+    expect(runId).toBe(second)
+    expect(push.body).toContain(`Run ${second} on spy4x/seed#2: failed`)
+    expect(push.body).toContain(`Run ${first} on spy4x/seed#1: failed`)
+  })
+})
+
+Deno.test(`one failed lead run with no lead before it pauses nothing`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await endedLead(w, `spy4x/seed#1`)
+    expect(await readOwnPause(sql)).toBeNull()
+    expect(pausePushes(w)).toEqual([])
+  })
+})
+
+Deno.test(`a failed lead run after a done one pauses nothing`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await endedLead(w, `spy4x/seed#1`, `success`, resultLine())
+    await endedLead(w, `spy4x/seed#2`)
+    expect(await readOwnPause(sql)).toBeNull()
+    expect(pausePushes(w)).toEqual([])
+  })
+})
+
+Deno.test(`a stopped lead between two failed ones does not break the streak`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await endedLead(w, `spy4x/seed#1`)
+    const stopped = await started(w, { ...LEAD, id: uuidV7(), issue: `spy4x/seed#2` })
+    await addEvent(sql, stopped, RunEventKind.Stop, `owner`, w.deps.now())
+    w.clock.at += 1000
+    expect((await finished(w, stopped)).status).toBe(RunStatus.Stopped)
+    expect(await readOwnPause(sql)).toBeNull()
+    const last = await endedLead(w, `spy4x/seed#3`)
+    expect(await readOwnPause(sql)).toBe(failurePauseReason(last))
+    expect(pausePushes(w).length).toBe(1)
+  })
+})
+
+Deno.test(`a timed-out lead and a lead over its budget pause the engine`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await endedLead(w, `spy4x/seed#1`, `timeout`)
+    const budget = resultLine({ subtype: `error_max_budget_usd`, structured_output: undefined })
+    const last = await endedLead(w, `spy4x/seed#2`, `success`, budget)
+    expect((await getRun(sql, last))!.status).toBe(RunStatus.Budget)
+    expect(await readOwnPause(sql)).toBe(failurePauseReason(last))
+  })
+})
+
+Deno.test(`two failed runs that are not leads pause nothing`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await endedLead(w, null, `exit-code`, undefined, RunMode.Write)
+    await endedLead(w, null, `exit-code`, undefined, RunMode.Write)
+    expect(await readOwnPause(sql)).toBeNull()
+    expect(pausePushes(w)).toEqual([])
+  })
+})
+
+Deno.test(`an engine paused already is neither written nor pushed by two failed leads`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await setPause(sql, `owner away`, null, { userId: null, requestId: null })
+    await endedLead(w, `spy4x/seed#1`)
+    await endedLead(w, `spy4x/seed#2`)
+    expect(await readOwnPause(sql)).toBe(`owner away`)
+    expect((await pauseAudits(sql)).length).toBe(1)
+    expect(pausePushes(w)).toEqual([])
+  })
+})
+
+Deno.test(`a second finish of the run that paused the engine sends no second push`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await endedLead(w, `spy4x/seed#1`)
+    const last = await endedLead(w, `spy4x/seed#2`)
+    await finished(w, last)
+    expect(pausePushes(w).length).toBe(1)
+    expect((await pauseAudits(sql)).length).toBe(1)
+  })
+})
+
+Deno.test(`a failure pause that throws in finish leaves the run closed and records what failed`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await endedLead(w, `spy4x/seed#1`)
+    await sql`DROP TABLE engine_pause`
+    const id = await started(w, { ...LEAD, id: uuidV7(), issue: `spy4x/seed#2` })
+    w.env.set(`SERVICE_RESULT`, `exit-code`)
+    const { body } = await finish(w.deps, id)
+    expect(body).toMatchObject({ success: true, output: { id, status: `failed` } })
+    const error = (body as { output: { pauseError: string } }).output.pauseError
+    expect(error).toMatch(/^the failure pause was not checked: /)
+    expect((await getRun(sql, id))!.status).toBe(RunStatus.Failed)
+    const events = await runEvents(sql, id)
+    expect(events.filter((e) => e.kind === RunEventKind.Error).map((e) => e.detail)).toEqual([
+      error,
+    ])
+    expect(pausePushes(w)).toEqual([])
+  })
+})
+
+Deno.test(`a lead whose unit died after a failed lead pauses the engine`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await endedLead(w, `spy4x/seed#1`)
+    const dead = await started(w, { ...LEAD, id: uuidV7(), issue: `spy4x/seed#2` })
+    w.runner.states.set(dead, { alive: false, result: `signal` })
+    w.clock.at += 61_000
+    await activeRuns(w.deps)
+    expect((await getRun(sql, dead))!.status).toBe(RunStatus.Failed)
+    expect(await readOwnPause(sql)).toBe(failurePauseReason(dead))
+    expect(pausePushes(w).length).toBe(1)
+  })
+})
+
+Deno.test(`a failure pause that throws for a dead lead is logged and the run stays closed`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await endedLead(w, `spy4x/seed#1`)
+    await sql`DROP TABLE engine_pause`
+    const dead = await started(w, { ...LEAD, id: uuidV7(), issue: `spy4x/seed#2` })
+    w.runner.states.set(dead, { alive: false, result: `signal` })
+    w.clock.at += 61_000
+    expect(await activeRuns(w.deps)).toEqual([])
+    expect((await getRun(sql, dead))!.status).toBe(RunStatus.Failed)
+    expect(w.logged.map((line) => JSON.parse(line))).toMatchObject([
+      { level: `error`, event: `run.failure_pause_failed`, runId: dead },
+    ])
   })
 })
