@@ -70,6 +70,12 @@ past it. Branches need not be up to date to merge, so two pull requests can stil
 order; the same test then fails on the push to `main`. Never rename one on `main`: databases know
 it by its name.
 
+When that push fails, read the two migrations. When they touch different tables, either order is
+safe, and nothing needs to change in them: the next push to `main` compares with that commit, which
+holds both files, so it passes. Merge the pull request for the red-main issue and `main` is green.
+When the later one depends on the earlier, add a new migration past both that makes an empty
+database and an upgraded one end the same.
+
 ### 3. Repository: `libs/server/notes/`
 
 | File                          | What it holds                                                         |
