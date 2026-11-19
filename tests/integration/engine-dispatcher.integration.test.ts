@@ -178,6 +178,8 @@ function financyGh() {
   fake.issues.set(`spy4x/financy`, [issue(1, [`p1-critical`])])
   for (const repo of [`spy4x/dotfiles`, `spy4x/ringmaster`]) fake.issues.set(repo, [])
   fake.views.set(`spy4x/financy#1`, fake.view(issue(1, [`p1-critical`]), `spy4x/financy`))
+  // A green main, so a live pass's red-main step (`live-red-main.ts`) logs nothing.
+  fake.mainCommits.set(`spy4x/financy`, [{ oid: `c`.repeat(40), state: `SUCCESS`, contexts: [] }])
   return fake
 }
 
@@ -1187,7 +1189,7 @@ function gatePassedGh() {
     mergeable: `MERGEABLE`,
     statusCheckRollup: [{ context: `ci/woodpecker/pr/ci`, state: `SUCCESS` }],
   })
-  fake.mainCommits.set(`spy4x/financy`, [{ oid: `c`.repeat(40), state: `SUCCESS` }])
+  fake.mainCommits.set(`spy4x/financy`, [{ oid: `c`.repeat(40), state: `SUCCESS`, contexts: [] }])
   return fake
 }
 

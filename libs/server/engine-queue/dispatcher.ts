@@ -7,9 +7,11 @@
  * @module
  */
 import type postgres from "postgres"
+import type { Pusher } from "@server/engine-pushes/send.ts"
 import { WAITING_EVERY_MS } from "@server/engine-waiting/waiting.ts"
 import type { CiPipelines } from "./ci-flake.ts"
 import { runTick } from "./cli.ts"
+import { hostLiveRedDeps, liveRedMains } from "./live-red-main.ts"
 import { leadRoom, mergeGreen, NO_ROOM } from "./merge-green.ts"
 import {
   ceilingOf,
@@ -215,20 +217,24 @@ export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promi
 
 /**
  * One pass: closes the runs whose unit died, so the tick can expire their claims (a failure is
- * logged and the pass goes on), then a tick with `deps`, logged as the tick's JSON outcome on one
- * line, then, with the tick committed, the lead runs it decided to start and the gate-passed PRs
- * it found ready to merge (`merge-green.ts`), whose red pipelines go through `ci`. Without `ci`
- * no pipeline can be read or restarted, so every red PR goes to a lead run.
+ * logged and the pass goes on), then main of each live project (`live-red-main.ts`), whose urgent
+ * push goes through `push`, so the tick and the merges see a fresh red main, then a tick with
+ * `deps`, logged as the tick's JSON outcome on one line, then, with the tick committed, the lead
+ * runs it decided to start and the gate-passed PRs it found ready to merge (`merge-green.ts`),
+ * whose red pipelines go through `ci`. Without `ci` no pipeline can be read or restarted, so every
+ * red PR goes to a lead run. Without `push` no push goes out, and each pass tries it again.
  */
 export async function startingPass(
   deps: TickDeps,
   starter: StarterDeps,
   log: (text: string) => void,
   ci: CiPipelines = NO_CI,
+  push: Pusher = NO_PUSH,
 ): Promise<void> {
   await starter.closeDeadRuns().catch((error) =>
     log(`dispatcher: dead runs not closed: ${error instanceof Error ? error.message : error}`)
   )
+  await liveRedMains(hostLiveRedDeps(deps.sql, deps.github, push, log))
   const { outcome, decisions, toMerge, room } = await runTick(deps)
   log(`dispatcher: ${JSON.stringify(outcome.body)}`)
   await startDecided(decisions, starter)
@@ -242,6 +248,9 @@ export async function startingPass(
     log,
   })
 }
+
+/** A pusher that sends nothing. */
+const NO_PUSH: Pusher = () => Promise.resolve({ sent: false, detail: `no pusher` })
 
 /** A Woodpecker that reads nothing and restarts nothing. */
 const NO_CI: CiPipelines = {

@@ -6,8 +6,10 @@
  * SIGTERM, then stops after the current pass and closes the pool. It is the only engine command
  * that starts runs from the queue or merges: beyond the tick's `gh` and `/usr/bin/cat` it may run
  * `systemctl`, which reads the old engine's state, `systemd-run`, which launches a run's unit, and
- * `claude`, which reads the usage (`usage-reader.ts`), and `git` and `deno`, which bump an app's
- * pins before a release wake (`pin-bump.ts`) in `~/.local/state/ringmaster-next/pins`.
+ * `claude`, which reads the usage (`usage-reader.ts`), `git` and `deno`, which bump an app's
+ * pins before a release wake (`pin-bump.ts`) in `~/.local/state/ringmaster-next/pins`, and
+ * `gitleaks`, which scans the urgent push of a live project's red main (`live-red-main.ts`) before
+ * it goes to `ntfy-cloud.antonshubin.com`, the host of `NTFY_URL` in the accounts file.
  *
  * @module
  */
@@ -37,7 +39,7 @@ import { usageRefresher, usageStore } from "../../libs/server/engine-queue/usage
 import { BRIEF_MAX_BYTES } from "../../libs/server/engine-runs/flags.ts"
 import { activeRuns, start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
-import { hostEngineDeps, hostFiles } from "./engine-run.ts"
+import { hostEngineDeps, hostFiles, hostPusher } from "./engine-run.ts"
 import { hostCiReads, hostConditionReads, hostSignals } from "./engine-tick.ts"
 
 /** How long the read of the old engine's state may take. */
@@ -95,6 +97,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       }),
     }
     const starter = hostStarter(sql, home)
+    const push = hostPusher(sql, processEnv)
     await dispatch({
       refreshUsage: usageRefresher({
         run: (argv, { signal }) => runCommand(argv, { signal }),
@@ -102,7 +105,7 @@ export async function main(signal: AbortSignal): Promise<number> {
         now: () => new Date(),
       }),
       read: () => readSignals(sql),
-      pass: () => startingPass(tick, starter, console.log, hostCiReads()),
+      pass: () => startingPass(tick, starter, console.log, hostCiReads(), push),
       now: () => Date.now(),
       // An abort ends the wait early; the loop then sees the signal and stops.
       sleep: (ms) => delay(ms, { signal }).catch(() => {}),

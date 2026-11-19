@@ -4,7 +4,8 @@
  * shape throws, naming the command. These methods write to GitHub:
  * - {@link GitHub.dropWip} and {@link GitHub.mergePull}, which only the dispatcher's merge on green
  *   calls (`merge-green.ts`), and {@link GitHub.closeIssue}, which only its close-out of a narrowed
- *   issue calls (`narrowed.ts`);
+ *   issue (`narrowed.ts`) and the end of a live red main (`live-red-main.ts`) call;
+ * - {@link GitHub.createIssue}, which only the fix issue of a live red main calls;
  * - {@link GitHub.linkBlockedBy}, which a run calls through `engine:agent-run link`, and which
  *   settling a waiting run calls for its `waits_on` (`settle.ts`).
  *
@@ -179,11 +180,20 @@ export const StepHit = type({
 })
 export type StepHit = typeof StepHit.infer
 
+/** The fields {@link GitHub.openIssueByTitle} reads of the issues its search finds. */
+export const TITLED_FIELDS = `number,title,author`
+
+/** An open issue as {@link GitHub.openIssueByTitle}'s search gives it. */
+const Titled = type({ number: `number.integer > 0`, title: `string`, author: Login })
+
 /** The newest commits of a repository's default branch and their combined check states. */
 const MAIN_QUERY = `query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     defaultBranchRef { target { ... on Commit {
-      history(first: 20) { nodes { oid statusCheckRollup { state } } }
+      history(first: 20) { nodes { oid statusCheckRollup {
+        state
+        contexts(first: 20) { nodes { ... on StatusContext { context state targetUrl } } }
+      } } }
     } } }
   }
 }`
@@ -197,7 +207,16 @@ const MainHistory = type({
           history: {
             nodes: type({
               oid: `string`,
-              statusCheckRollup: type({ state: `string` }).or(`null`),
+              statusCheckRollup: type({
+                state: `string`,
+                "contexts?": {
+                  nodes: type({
+                    "context?": `string`,
+                    "state?": `string`,
+                    "targetUrl?": `string | null`,
+                  }).array(),
+                },
+              }).or(`null`),
             }).array(),
           },
         },
@@ -206,10 +225,21 @@ const MainHistory = type({
   },
 })
 
-/** One commit of a default branch; `state` is `null` when it has no checks. */
+/** One commit status on a default branch's commit, such as `ci/woodpecker/push/ci`. */
+export interface StatusContext {
+  context: string
+  state: string
+  targetUrl: string | null
+}
+
+/**
+ * One commit of a default branch; `state` is `null` when it has no checks. `contexts` are its
+ * first 20 commit statuses; a check run is left out.
+ */
 export interface MainCommit {
   oid: string
   state: string | null
+  contexts: StatusContext[]
 }
 
 /** The `--jq` filter that prints, per timeline page, when `in-progress` was added, as a list. */
@@ -297,6 +327,17 @@ export interface GitHub {
   stepIssues(ref: string): Promise<StepHit[]>
   /** Closes the issue `ref` as completed with the comment `body`; throws when `gh` fails. */
   closeIssue(ref: string, body: string): Promise<void>
+  /**
+   * The newest open issue of `repo` that `author` opened and whose title starts with `prefix`, as
+   * `owner/repo#n`, or `null`; GitHub's title search is only a filter. Throws when `gh` fails.
+   */
+  openIssueByTitle(repo: string, prefix: string, author: string): Promise<string | null>
+  /**
+   * Opens an issue in `repo` and answers it as `owner/repo#n`. When GitHub refuses a label, it is
+   * opened again without any, so a repository missing a label still gets its issue. Throws when
+   * `gh` fails otherwise or prints no issue address.
+   */
+  createIssue(repo: string, title: string, body: string, labels: readonly string[]): Promise<string>
   /** Removes `label` from the issue `ref`; throws when `gh` fails. */
   removeLabel(ref: string, label: string): Promise<void>
   /**
@@ -525,6 +566,11 @@ export function ghCli(exec: Exec): GitHub {
       return data.repository.defaultBranchRef.target.history.nodes.map((commit) => ({
         oid: commit.oid,
         state: commit.statusCheckRollup?.state ?? null,
+        contexts: (commit.statusCheckRollup?.contexts?.nodes ?? []).flatMap((node) =>
+          node.context && node.state
+            ? [{ context: node.context, state: node.state, targetUrl: node.targetUrl ?? null }]
+            : []
+        ),
       }))
     },
     dropWip(ref, title) {
@@ -554,6 +600,46 @@ export function ghCli(exec: Exec): GitHub {
     closeIssue(ref, body) {
       const [repo, n] = parts(ref)
       return write([`issue`, `close`, n, `-R`, repo, `--reason`, `completed`, `--comment`, body])
+    },
+    async openIssueByTitle(repo, prefix, author) {
+      const [checked] = parts(`${repo}#1`)
+      const found = await gh(
+        [
+          `issue`,
+          `list`,
+          `-R`,
+          checked,
+          `--state`,
+          `open`,
+          `--author`,
+          author,
+          `--search`,
+          `"${prefix}" in:title`,
+          `--limit`,
+          `100`,
+          `--json`,
+          TITLED_FIELDS,
+        ],
+        Titled.array(),
+      )
+      const hit = found
+        .filter((issue) => issue.title.startsWith(prefix) && issue.author?.login === author)
+        .sort((a, b) => b.number - a.number)[0]
+      return hit ? `${checked}#${hit.number}` : null
+    },
+    async createIssue(repo, title, body, labels) {
+      const [checked] = parts(`${repo}#1`)
+      const create = [`issue`, `create`, `-R`, checked, `--title`, title, `--body`, body]
+      const run = (args: string[]) =>
+        exec([`gh`, ...args], { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
+      let out = await run([...create, ...labels.flatMap((label) => [`--label`, label])])
+      if (!out.success && labels.length > 0 && /label/i.test(out.stderr)) out = await run(create)
+      if (!out.success) {
+        throw new Error(`gh issue create failed: ${out.stderr.trim().slice(0, 300)}`)
+      }
+      const number = /\/issues\/(\d+)\s*$/.exec(out.stdout)?.[1]
+      if (!number) throw new Error(`gh issue create printed no issue address`)
+      return `${checked}#${number}`
     },
     async removeLabel(ref, label) {
       const [repo, n] = parts(ref)

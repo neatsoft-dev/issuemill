@@ -32,7 +32,7 @@ const OTHER = `b`.repeat(40)
 const PR = `spy4x/rostok#5`
 const REPO = `spy4x/rostok`
 const NEXT = `spy4x/ringmaster-next#7`
-const GREEN_MAIN: MainCommit[] = [{ oid: `c`.repeat(40), state: `SUCCESS` }]
+const GREEN_MAIN: MainCommit[] = [{ oid: `c`.repeat(40), state: `SUCCESS`, contexts: [] }]
 
 const passed = (head = HEAD) => ({
   author: { login: `spy4x` },
@@ -60,6 +60,7 @@ const candidate = (over: Partial<MergeCandidate> = {}): MergeCandidate => ({
   item: `spy4x/rostok#1`,
   title: `feat: thing`,
   fixesRedMain: false,
+  redFix: null,
   live: true,
   builtFor: null,
   ...over,
@@ -120,7 +121,11 @@ function held(over: Record<string, unknown>, why: string, main = GREEN_MAIN) {
 const merges = (commits: MainCommit[], pr = candidate()) =>
   expect(verdict(pr, view(), { commits })).toEqual({ act: MergeAct.Merge })
 
-const commit = (state: string | null, oid = `d`.repeat(40)): MainCommit => ({ oid, state })
+const commit = (state: string | null, oid = `d`.repeat(40)): MainCommit => ({
+  oid,
+  state,
+  contexts: [],
+})
 
 // Row 1: the old engine.
 
@@ -179,13 +184,13 @@ const LIVE = new Set([`rostok`])
 
 Deno.test(`a PR of a project in shadow mode is handed over only to be judged`, () => {
   expect(mergeCandidates([found], inputs(), new Set([`financy`]), [])).toEqual([
-    { ...found, fixesRedMain: false, live: false, builtFor: null },
+    { ...found, fixesRedMain: false, redFix: null, live: false, builtFor: null },
   ])
 })
 
 Deno.test(`a PR of a live project is handed over`, () => {
   expect(mergeCandidates([found], inputs(), LIVE, [])).toEqual([
-    { ...found, fixesRedMain: false, live: true, builtFor: null },
+    { ...found, fixesRedMain: false, redFix: null, live: true, builtFor: null },
   ])
 })
 
@@ -222,13 +227,40 @@ Deno.test(`a paused pass hands over no PR`, () => {
   expect(mergeCandidates([found], inputs({ paused: `owner away` }), LIVE, [])).toEqual([])
 })
 
-Deno.test(`a PR says whether its item is the fix issue of a red main`, () => {
+Deno.test(`a shadow PR says whether its item is the fix issue of the mirrored red main`, () => {
+  const shadow = new Set([`financy`])
   const redMains = [{ repo: REPO, pipeline: 3, issue: found.item }]
-  expect(mergeCandidates([found], inputs({ redMains }), LIVE, [])[0].fixesRedMain).toBe(true)
+  expect(mergeCandidates([found], inputs({ redMains }), shadow, [])[0].fixesRedMain).toBe(true)
   const other = [{ repo: REPO, pipeline: 3, issue: `spy4x/rostok#2` }]
-  expect(mergeCandidates([found], inputs({ redMains: other }), LIVE, [])[0].fixesRedMain).toBe(
-    false,
-  )
+  expect(mergeCandidates([found], inputs({ redMains: other }), shadow, [])[0]).toMatchObject({
+    fixesRedMain: false,
+    redFix: `spy4x/rostok#2`,
+  })
+})
+
+Deno.test(`a live PR reads the engine's own red main, never the mirrored one`, () => {
+  const mirrored = [{ repo: REPO, pipeline: 3, issue: found.item }]
+  const own = [{ repo: REPO, pipeline: 9, issue: `spy4x/rostok#2` }]
+  const [pr] = mergeCandidates([found], inputs({ redMains: mirrored }), LIVE, [], [], own)
+  expect(pr).toMatchObject({ fixesRedMain: false, redFix: `spy4x/rostok#2` })
+  const fixing = [{ repo: REPO, pipeline: 9, issue: found.item }]
+  expect(mergeCandidates([found], inputs(), LIVE, [], [], fixing)[0].fixesRedMain).toBe(true)
+})
+
+Deno.test(`on a live red main the fix PR merges on green and another PR is held naming the fix issue`, async () => {
+  const fix = `spy4x/rostok#1`
+  const own = [{ repo: REPO, pipeline: 9, issue: fix }]
+  const other = { ...found, pr: `spy4x/rostok#6`, item: `spy4x/rostok#2` }
+  const prs = mergeCandidates([found, other], inputs(), LIVE, [], [], own)
+  const { log, writes } = await run(prs, (fake) => {
+    fake.mainCommits.set(REPO, [commit(`FAILURE`)])
+    fake.mergeViews.set(other.pr, view())
+  })
+  expect(writes).toEqual([mergeOf()])
+  expect(log).toEqual([
+    `merge-green: ${PR} merged at aaaaaaa`,
+    `merge-green: spy4x/rostok#6 held: main is red at ddddddd; fix issue ${fix}`,
+  ])
 })
 
 // Row 4: a failed read.

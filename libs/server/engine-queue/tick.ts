@@ -72,7 +72,7 @@ import {
   WAITS_IN_QUEUE,
   WATCHING,
 } from "./queue.ts"
-import { heldMerges, streakStep } from "./red-main.ts"
+import { heldMerges, liveMains, shadowMains, shadowStep } from "./red-main.ts"
 import { neededPipelines, repoOf, startDateHold, textBlockers } from "./refs.ts"
 import { heldReleases, releaseSteps } from "./releases.ts"
 import { ceilingFull, noLeadRoom, type Slot } from "./room.ts"
@@ -248,7 +248,7 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * outside the transaction too, whose lines join the pass's; inside it, first the expired claims are
  * queued again (`expireClaims`), the ready answers applied, then, before the stops as in the old tick,
  * each gate-passed PR it found is a `would_start` row (or `skipped` while a run holds its item)
- * that takes no lead slot. Then the red mains (`red-main.ts`), also
+ * that takes no lead slot. Then the red mains of the shadow repositories (`red-main.ts`), also
  * before the stops and skipped entirely while the pass is paused (by the own pause with a live
  * project, else by the old engine's): a `would_hold_merge` row per
  * held item, and a `would_file_fix` and a `would_alert` row per new streak. Then the releases
@@ -316,7 +316,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
     decisions.push(...await adoptGates(tx, swept.found, inputs.running, now))
     // Before the stops too: the old `mergeReady` returns at once only while paused.
     if (!inputs.paused) {
-      decisions.push(...await redMainDecisions(tx, inputs))
+      decisions.push(...await redMainDecisions(tx, inputs, live))
       decisions.push(...await releaseDecisions(tx, inputs, now))
     }
     const rows: Rows = {
@@ -406,7 +406,8 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
     await insertDecisions(tx, tickId, decisions, now)
     await recordParked(tx, parkedEvents, now)
     if (held) await recordLoadHold(tx, tickId, held, now)
-    const toMerge = mergeCandidates(swept.found, inputs, live, decisions, rows.items.values())
+    const own = liveMains(await readRedStreaks(tx), live)
+    const toMerge = mergeCandidates(swept.found, inputs, live, decisions, rows.items.values(), own)
     const room: RoomState = {
       stop: reason ?? (hold ? `held: ${hold.why}` : null) ??
         (inputs.focus.length === 0 ? NO_FOCUS : null),
@@ -422,14 +423,21 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
   }) as TickResult | null
 }
 
-/** Records the red streaks the mirror shows and answers their decisions, then the held merges. */
+/**
+ * Records the red streaks the mirror shows of the shadow repositories and answers their decisions,
+ * then the held merges. A live repository's red main is the dispatcher's (`live-red-main.ts`).
+ */
 async function redMainDecisions(
   tx: postgres.TransactionSql,
   inputs: Inputs,
+  live: ReadonlySet<string>,
 ): Promise<Decision[]> {
-  const step = streakStep(inputs.redMains, await readRedStreaks(tx))
+  const step = shadowStep(inputs.redMains, await readRedStreaks(tx), live)
   await saveRedStreaks(tx, step)
-  return [...step.decisions, ...heldMerges(inputs.pendingMerges, inputs.redMains)]
+  return [
+    ...step.decisions,
+    ...heldMerges(inputs.pendingMerges, shadowMains(inputs.redMains, live)),
+  ]
 }
 
 /** Records the release stages the mirror shows and answers their decisions, then the holds. */

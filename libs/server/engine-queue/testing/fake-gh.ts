@@ -11,6 +11,7 @@ import {
   type Issue,
   type MainCommit,
   MERGE_PR_FIELDS,
+  TITLED_FIELDS,
   WAITING_ISSUE_FIELDS,
   WAITING_PR_FIELDS,
 } from "../github.ts"
@@ -95,6 +96,12 @@ export interface FakeGh {
    * is an issue does; a pending bucket exits non-zero and still prints the JSON, as `gh` does.
    */
   checks: Map<string, string[]>
+  /**
+   * Labels a repository lacks: `gh issue create` with one fails, as `gh` does. A created issue
+   * joins `issues` and `restIssues` as open, numbered after the highest number the fake knows.
+   * `create <repo>` in `refused` makes every create there fail.
+   */
+  missingLabels: Set<string>
   /** Refs and repositories whose every command fails. */
   failing: Set<string>
   /** Raw output by the first four arguments after `gh`, such as `issue list -R x/y`. */
@@ -133,6 +140,7 @@ export function fakeGh(): FakeGh {
     stepHits: new Map(),
     refused: new Set(),
     checks: new Map(),
+    missingLabels: new Set(),
     failing: new Set(),
     raw: new Map(),
     view: (issue, repo = `spy4x/seed`) => ({
@@ -187,6 +195,41 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     const refused = fake.refused.has(`${args[1]} ${args[4]}#${args[2]}`)
     return refused ? failed(`GitHub refused the ${args[1]}`) : done(``)
   }
+  if (args[0] === `issue` && args[1] === `list` && args.includes(TITLED_FIELDS)) {
+    const repo = args[3]
+    const list = fake.issues.get(repo)
+    if (!list || fake.failing.has(repo)) return failed(`could not search ${repo}`)
+    return json(list.map(({ number, title, author }) => ({ number, title, author })))
+  }
+  if (args[0] === `issue` && args[1] === `create`) {
+    const repo = args[3]
+    if (fake.refused.has(`create ${repo}`) || fake.failing.has(repo)) {
+      return failed(`GitHub refused the create`)
+    }
+    const labels = args.flatMap((arg, i) => args[i - 1] === `--label` ? [arg] : [])
+    const missing = labels.find((label) => fake.missingLabels.has(label))
+    if (missing) return failed(`could not add label: '${missing}' not found`)
+    const known = [
+      ...fake.issues.get(repo) ?? [],
+      ...[...fake.restIssues.keys()].filter((ref) => ref.startsWith(`${repo}#`))
+        .map((ref) => ({ number: Number(ref.slice(repo.length + 1)) })),
+    ]
+    const number = Math.max(0, ...known.map((issue) => issue.number)) + 1
+    const title = args[args.indexOf(`--title`) + 1]
+    const created: Issue = {
+      number,
+      title,
+      labels: labels.map((name) => ({ name })),
+      author: { login: `spy4x` },
+      milestone: null,
+      createdAt: `2026-11-20T00:00:00Z`,
+      updatedAt: `2026-11-20T00:00:00Z`,
+    }
+    fake.issues.set(repo, [...fake.issues.get(repo) ?? [], created])
+    const repository_url = `https://api.github.com/repos/${repo}`
+    fake.restIssues.set(`${repo}#${number}`, { number, state: `open`, repository_url, title })
+    return done(`https://github.com/${repo}/issues/${number}\n`)
+  }
   if (args[0] === `issue` && args[1] === `list` && args.includes(`--search`)) {
     const repo = args[3]
     const hits = fake.stepHits.get(repo)
@@ -199,6 +242,8 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     }
     const view = fake.views.get(ref)
     if (view) fake.views.set(ref, { ...view, state: `CLOSED` })
+    const rest = fake.restIssues.get(ref)
+    if (rest) fake.restIssues.set(ref, { ...rest, state: `closed` })
     return done(``)
   }
   if (args[0] === `issue` && args[1] === `edit`) {
@@ -222,9 +267,9 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     const name = args.find((arg) => arg.startsWith(`name=`))?.slice(`name=`.length)
     const commits = fake.mainCommits.get(`${owner}/${name}`)
     if (!commits) return failed(`HTTP 502`)
-    const nodes = commits.map(({ oid, state }) => ({
+    const nodes = commits.map(({ oid, state, contexts }) => ({
       oid,
-      statusCheckRollup: state === null ? null : { state },
+      statusCheckRollup: state === null ? null : { state, contexts: { nodes: contexts } },
     }))
     const target = { history: { nodes } }
     return json({ data: { repository: { defaultBranchRef: { target } } } })

@@ -2550,7 +2550,8 @@ CREATE TABLE tick_load_holds (
 CREATE TABLE tick_red_mains (
     repo TEXT PRIMARY KEY,
     pipeline INT4 NOT NULL,
-    issue TEXT
+    issue TEXT,
+    pushed BOOLEAN NOT NULL DEFAULT true
 );
 
 -- The release stages the shadow tick has decided (docs/engine-queue.md), one row per release and

@@ -107,7 +107,7 @@ const no = (code = 1, stderr = ``): RunCommandResult => ({
 /** A host whose git, gh, deploy and push are fakes; `answers` overrides a command by its argv. */
 function host(
   answers: Record<string, RunCommandResult> = {},
-  commits: MainCommit[] = [{ oid: NEW, state: `SUCCESS` }],
+  commits: MainCommit[] = [{ oid: NEW, state: `SUCCESS`, contexts: [] }],
   state: UpdateState = { deployed: OLD, tried: OLD, failures: 0 },
 ) {
   const ran: string[] = []
@@ -155,7 +155,7 @@ Deno.test(`a pass with main ahead and green deploys it and records the commit`, 
 })
 
 Deno.test(`a pass with red checks or a dirty checkout deploys nothing and says why`, async () => {
-  const red = host({}, [{ oid: NEW, state: `FAILURE` }])
+  const red = host({}, [{ oid: NEW, state: `FAILURE`, contexts: [] }])
   expect(await updatePass(red.deps)).toEqual({
     success: true,
     output: `deployed nothing: the checks of aaaaaaa are red`,

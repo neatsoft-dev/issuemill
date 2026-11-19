@@ -331,13 +331,103 @@ Deno.test(`a fresh read of the wrong shape or a failed one throws`, async () => 
 
 Deno.test(`main's commits are read newest first, a commit without checks as no state`, async () => {
   const { fake, github } = setup()
-  const commits = [{ oid: `a`, state: `PENDING` }, { oid: `b`, state: null }]
+  const commits = [{ oid: `a`, state: `PENDING`, contexts: [] }, {
+    oid: `b`,
+    state: null,
+    contexts: [],
+  }]
   fake.mainCommits.set(`spy4x/financy`, commits)
   expect(await github.mainCommits(`spy4x/financy`)).toEqual(commits)
   expect(fake.calls[0].slice(0, 3)).toEqual([`gh`, `api`, `graphql`])
   expect(fake.calls[0]).toContain(`owner=spy4x`)
   expect(fake.calls[0]).toContain(`name=financy`)
   expect(fake.calls[0].find((arg) => arg.startsWith(`query=`))).toContain(`history(first: 20)`)
+})
+
+Deno.test(`main's commits carry their commit statuses, and a check run is left out`, async () => {
+  const { fake, github } = setup()
+  const url = `https://ci.antonshubin.com/repos/19/pipeline/1202/1`
+  const rollup = {
+    state: `FAILURE`,
+    contexts: {
+      nodes: [{ context: `ci/woodpecker/push/ci`, state: `FAILURE`, targetUrl: url }, {}],
+    },
+  }
+  const target = { history: { nodes: [{ oid: `a`, statusCheckRollup: rollup }] } }
+  // The first read only learns the query argument, which the raw answer is keyed by.
+  fake.mainCommits.set(`spy4x/financy`, [])
+  await github.mainCommits(`spy4x/financy`)
+  fake.raw.set(
+    `api graphql -f ${fake.calls[0][4]}`,
+    JSON.stringify({ data: { repository: { defaultBranchRef: { target } } } }),
+  )
+  expect(await github.mainCommits(`spy4x/financy`)).toEqual([{
+    oid: `a`,
+    state: `FAILURE`,
+    contexts: [{ context: `ci/woodpecker/push/ci`, state: `FAILURE`, targetUrl: url }],
+  }])
+  expect(fake.calls[0].find((arg) => arg.startsWith(`query=`))).toContain(`... on StatusContext`)
+})
+
+Deno.test(`an open issue is found by its title's start, only when the owner opened it`, async () => {
+  const { fake, github } = setup()
+  const titled = (number: number, title: string, login = `spy4x`) => ({
+    ...issue(number),
+    title,
+    author: { login },
+  })
+  fake.issues.set(`spy4x/financy`, [
+    titled(3, `Red main: old`),
+    titled(8, `Red main: by someone else`, `stranger`),
+    titled(9, `About Red main: x`),
+    titled(5, `Red main: newer`),
+  ])
+  expect(await github.openIssueByTitle(`spy4x/financy`, `Red main:`, `spy4x`)).toBe(
+    `spy4x/financy#5`,
+  )
+  expect(fake.calls[0]).toContain(`--author`)
+  expect(fake.calls[0]).toContain(`"Red main:" in:title`)
+  fake.issues.set(`spy4x/financy`, [titled(8, `Red main: x`, `stranger`)])
+  expect(await github.openIssueByTitle(`spy4x/financy`, `Red main:`, `spy4x`)).toBeNull()
+  fake.failing.add(`spy4x/financy`)
+  await expect(github.openIssueByTitle(`spy4x/financy`, `Red main:`, `spy4x`)).rejects.toThrow(
+    `gh issue list failed`,
+  )
+})
+
+Deno.test(`a created issue answers its reference, and a refused label retries without labels`, async () => {
+  const { fake, github } = setup()
+  fake.issues.set(`spy4x/financy`, [issue(4)])
+  expect(await github.createIssue(`spy4x/financy`, `T`, `B`, [`bug`])).toBe(`spy4x/financy#5`)
+  expect(fake.calls[0]).toEqual([
+    `gh`,
+    `issue`,
+    `create`,
+    `-R`,
+    `spy4x/financy`,
+    `--title`,
+    `T`,
+    `--body`,
+    `B`,
+    `--label`,
+    `bug`,
+  ])
+  fake.missingLabels.add(`bug`)
+  expect(await github.createIssue(`spy4x/financy`, `T`, `B`, [`bug`])).toBe(`spy4x/financy#6`)
+  expect(fake.calls.slice(1).map((call) => call.includes(`--label`))).toEqual([true, false])
+})
+
+Deno.test(`a refused create, or one that prints no address, throws`, async () => {
+  const { fake, github } = setup()
+  fake.refused.add(`create spy4x/financy`)
+  await expect(github.createIssue(`spy4x/financy`, `T`, `B`, [])).rejects.toThrow(
+    `gh issue create failed: GitHub refused`,
+  )
+  fake.raw.set(`issue create -R spy4x/financy`, `done\n`)
+  await expect(github.createIssue(`spy4x/financy`, `T`, `B`, [])).rejects.toThrow(
+    `printed no issue address`,
+  )
+  await expect(github.createIssue(`spy4x/..`, `T`, `B`, [])).rejects.toThrow(`no owner/repo#n`)
 })
 
 Deno.test(`a main read that fails, or answers no default branch, throws`, async () => {

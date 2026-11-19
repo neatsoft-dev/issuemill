@@ -18,6 +18,7 @@ import { emptyParkHeld, emptyParkHold, idleHold, projectHeld } from "./holds.ts"
 import type { Inputs } from "./mirror.ts"
 import { closeNarrowed } from "./narrowed.ts"
 import { type Decision, DecisionKind, type QueueItem } from "./queue.ts"
+import type { RedMain } from "./red-main.ts"
 import { projectOf, repoOf } from "./refs.ts"
 import { noLeadRoom, type Slot } from "./room.ts"
 import { type BriefItem, guard, oneLine, type StarterDeps } from "./starter.ts"
@@ -61,6 +62,8 @@ export const REQUIRED_CHECKS: ReadonlyMap<string, readonly string[]> = new Map([
 export interface MergeCandidate extends GatePassed {
   /** Whether its item is the fix issue of its repository's red main. */
   fixesRedMain: boolean
+  /** The fix issue of its repository's red main, `owner/repo#n`, or `null` when none is known. */
+  redFix: string | null
   /** Whether its project is off shadow mode; a shadow PR is only judged, and nothing is written. */
   live: boolean
   /**
@@ -74,7 +77,8 @@ export interface MergeCandidate extends GatePassed {
  * The PRs of `found` this pass may judge: none while paused, and only those whose item no running
  * run holds and no run is about to hold, which a `start` or `continue` decision of this pass says.
  * Only those of a project off shadow mode are `live`. `items` are the queue's rows, read for
- * {@link MergeCandidate.builtFor}.
+ * {@link MergeCandidate.builtFor}. The red main of a live PR's repository is the engine's own
+ * (`own`, its `tick_red_mains` rows, `live-red-main.ts`); a shadow PR's is the mirrored one.
  */
 export function mergeCandidates(
   found: readonly GatePassed[],
@@ -82,6 +86,7 @@ export function mergeCandidates(
   live: ReadonlySet<string>,
   decisions: readonly Decision[],
   items: Iterable<Pick<QueueItem, `issue` | `merges`>> = [],
+  own: readonly RedMain[] = [],
 ): MergeCandidate[] {
   if (inputs.paused) return []
   const starting = new Set(
@@ -93,12 +98,19 @@ export function mergeCandidates(
     rows.find(({ merges }) => merges?.some((merge) => merge.pr === pr))?.issue ?? null
   return found
     .filter(({ item }) => !starting.has(item) && !inputs.running.some((run) => run.issue === item))
-    .map((pr) => ({
-      ...pr,
-      fixesRedMain: inputs.redMains.some((main) => main.issue === pr.item),
-      live: live.has(projectOf(pr.item)),
-      builtFor: builtFor(pr.pr),
-    }))
+    .map((pr) => {
+      const isLive = live.has(projectOf(pr.item))
+      const repo = repoOf(pr.item)
+      const redFix = (isLive ? own : inputs.redMains).find((main) => main.repo === repo)?.issue ??
+        null
+      return {
+        ...pr,
+        fixesRedMain: redFix === pr.item,
+        redFix,
+        live: isLive,
+        builtFor: builtFor(pr.pr),
+      }
+    })
 }
 
 /** What {@link verdict} tells merge on green to do. */
@@ -156,15 +168,25 @@ function checksHold(repo: string, rollup: Rollup) {
  * finished rollup decides, so a newer one still running does not hold it. A red main lets only its
  * fix issue through, and a main that says nothing holds every PR.
  */
-function mainHold(main: MainRead, fixesRedMain: boolean): string | null {
+function mainHold(main: MainRead, pr: MergeCandidate): string | null {
   if (`error` in main) return `main could not be read: ${main.error}`
-  for (const { oid, state } of main.commits) {
-    if (state === null || UNFINISHED.includes(state)) continue
-    if (state === MAIN_GREEN) return null
-    if (RED.includes(state)) return fixesRedMain ? null : `main is red at ${oid.slice(0, 7)}`
-    return `main reports ${state} at ${oid.slice(0, 7)}`
-  }
-  return `no commit of main has finished checks`
+  const at = deciding(main.commits)
+  if (at === null) return `no commit of main has finished checks`
+  const { oid, state } = main.commits[at]
+  if (state === MAIN_GREEN) return null
+  if (!RED.includes(state!)) return `main reports ${state} at ${oid.slice(0, 7)}`
+  if (pr.fixesRedMain) return null
+  return `main is red at ${oid.slice(0, 7)}${pr.redFix ? `; fix issue ${pr.redFix}` : ``}`
+}
+
+/**
+ * The index of the commit of `commits` (newest first) whose checks decide what main is: the newest
+ * one whose rollup finished. `null` when none has. The one rule merge on green and the live red
+ * main (`live-red-main.ts`) read main by.
+ */
+export function deciding(commits: readonly MainCommit[]): number | null {
+  const at = commits.findIndex(({ state }) => state !== null && !UNFINISHED.includes(state))
+  return at === -1 ? null : at
 }
 
 /**
@@ -187,7 +209,7 @@ export function verdict(pr: MergeCandidate, view: MergeView, main: MainRead): Ve
   const rollup = view.statusCheckRollup ?? []
   const urls = redChecks(rollup)
   if (urls) return { act: MergeAct.Red, urls }
-  const why = checksHold(repoOf(pr.pr), rollup) ?? mainHold(main, pr.fixesRedMain)
+  const why = checksHold(repoOf(pr.pr), rollup) ?? mainHold(main, pr)
   return why ? hold(why) : { act: MergeAct.Merge }
 }
 

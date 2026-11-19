@@ -6,6 +6,7 @@ import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { main } from "@server/engine-queue/cli.ts"
 import { ghCli, type GitHub } from "@server/engine-queue/github.ts"
+import { hostLiveRedDeps, liveRedMains } from "@server/engine-queue/live-red-main.ts"
 import { emptyParkHeld, HOLD_UNTIL_UNPAUSED, projectHeld } from "@server/engine-queue/holds.ts"
 import { readInputs, readParked, USAGE_MAX_AGE_MS } from "@server/engine-queue/mirror.ts"
 import { unreadClosing } from "@server/engine-queue/overlap.ts"
@@ -3615,6 +3616,47 @@ Deno.test(`a pass that fails records no streak, so the next pass still decides i
     expect(await redRows(sql)).toEqual([])
     await tick(deps(sql, github(P1(1))))
     expect(await redKinds(sql)).toEqual([FILE, ALERT])
+  })
+})
+
+Deno.test(`a live project's red main is recorded from GitHub and the shadow tick leaves its row alone`, async () => {
+  await withSchema(async (sql) => {
+    const SEED = `spy4x/seed`
+    await ready(sql)
+    await project(sql, SEED, 2, 1)
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at) VALUES ('seed', FALSE, ${NOW})`
+    await ownUsage(sql)
+    // The mirror shows financy red and nothing for seed, which a shadow step would take for green.
+    await redMain(sql, FINANCY, 7)
+    const fake = github(P1(1))
+    fake.issues.set(SEED, [])
+    const url = `https://ci.antonshubin.com/repos/19/pipeline/12/1`
+    const red = {
+      oid: `a`.repeat(40),
+      state: `FAILURE`,
+      contexts: [{ context: `ci/woodpecker/push/ci`, state: `FAILURE`, targetUrl: url }],
+    }
+    fake.mainCommits.set(SEED, [red])
+    fake.mainCommits.set(FINANCY, [red])
+    const pushes: string[] = []
+    const step = () =>
+      liveRedMains(
+        hostLiveRedDeps(sql, ghCli(fake.exec), (push) => {
+          pushes.push(push.title)
+          return Promise.resolve({ sent: true, detail: `sent` })
+        }, () => {}),
+      )
+    await step()
+    const rows = () => sql`SELECT repo, pipeline, issue, pushed FROM tick_red_mains ORDER BY repo`
+    expect(await rows()).toEqual([{ repo: SEED, pipeline: 12, issue: `${SEED}#1`, pushed: true }])
+    await tick(deps(sql, fake))
+    await step()
+    expect(await rows()).toEqual([
+      { repo: FINANCY, pipeline: 7, issue: null, pushed: true },
+      { repo: SEED, pipeline: 12, issue: `${SEED}#1`, pushed: true },
+    ])
+    expect(pushes).toEqual([`Red main: ${SEED}`])
+    expect(fake.calls.filter((call) => call[2] === `create`).map((call) => call[4])).toEqual([SEED])
   })
 })
 

@@ -120,6 +120,28 @@ function isNewStreak(main: RedMain, recorded: RedMain | undefined): boolean {
 /** The repository's name without its owner: `spy4x/seed` → `seed`. */
 const shortName = (repo: string) => repo.slice(repo.indexOf(`/`) + 1)
 
+/** Whether `repo` (`owner/repo`) belongs to one of the `live` projects. */
+export const isLiveRepo = (repo: string, live: ReadonlySet<string>) => live.has(shortName(repo))
+
+/** The rows of `mains` whose repository is in shadow mode. */
+export const shadowMains = (mains: readonly RedMain[], live: ReadonlySet<string>) =>
+  mains.filter((main) => !isLiveRepo(main.repo, live))
+
+/** The rows of `mains` whose repository belongs to a live project. */
+export const liveMains = (mains: readonly RedMain[], live: ReadonlySet<string>) =>
+  mains.filter((main) => isLiveRepo(main.repo, live))
+
+/**
+ * {@link streakStep} for the shadow repositories only. A live repository's red main is the
+ * engine's own (`live-red-main.ts`): its mirrored row is ignored, and its recorded row is neither
+ * rewritten nor taken for a streak that went green.
+ */
+export const shadowStep = (
+  mirrored: readonly RedMain[],
+  recorded: readonly RedMain[],
+  live: ReadonlySet<string>,
+): StreakStep => streakStep(shadowMains(mirrored, live), shadowMains(recorded, live))
+
 /** The fix-issue and alert decisions of the new streak of `main`. */
 function newStreak(main: RedMain): Decision[] {
   const row = { project: shortName(main.repo), issue: main.issue, rank: null, waitsOn: [] }

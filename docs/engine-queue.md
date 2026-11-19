@@ -101,7 +101,10 @@ The rest runs in one transaction; another tick running at the same time makes th
    in code once their checks pass.
 
    **The red mains** come next, also before the stops, because the old engine's `mergeReady` runs
-   before them too. While the pass is paused (by the own pause with a live project, else by the
+   before them too. This step covers the repositories in shadow mode only: a live project's red
+   main is the dispatcher's ([a red main of a live project](#a-red-main-of-a-live-project)), so
+   its mirrored row is ignored and its `tick_red_mains` row is never rewritten or deleted here.
+   While the pass is paused (by the own pause with a live project, else by the
    old engine's) this step does nothing at all: no row, and `tick_red_mains` stays as it is. Otherwise it compares the mirrored `engine_red_mains` with
    `tick_red_mains`. A repository with no recorded row, another pipeline, or a recorded fix issue
    the mirror no longer shows opens a new streak: one `would_file_fix` and one `would_alert` row,
@@ -356,9 +359,11 @@ since this repository has no environment setting for the tick.
 Merges in code are a decision only: an item the old tick merges is skipped
 ([spy4x/ringmaster#377](https://github.com/spy4x/ringmaster/issues/377)), and the old engine still
 merges. In the tick the gate sweep is a decision only too; the dispatcher does the merging
-([merge on green](#merge-on-green)). A red main is a decision only: the tick files no fix issue,
-sends no alert and calls neither GitHub nor Woodpecker for it. It reads the mirror, so unlike the
-old tick it holds while the mirrored row exists even when Woodpecker cannot be read. Releases are a
+([merge on green](#merge-on-green)). A red main of a shadow repository is a decision only: the
+tick files no fix issue, sends no alert and calls neither GitHub nor Woodpecker for it. It reads
+the mirror, so unlike the old tick it holds while the mirrored row exists even when Woodpecker
+cannot be read. A live project's red main is not: the dispatcher reads it from GitHub, files its
+fix issue and sends its push ([a red main of a live project](#a-red-main-of-a-live-project)). Releases are a
 decision only too: the tick publishes, tags and pushes nothing and calls neither GitHub, JSR nor
 Woodpecker for them. The old tick resolves a failed release by reading GitHub and JSR; the shadow
 tick reads the mirror, so a failed release holds its repository until the mirror shows `resolved`.
@@ -435,12 +440,14 @@ repository's default branch, and the first row that applies decides:
 | Every check finished and one failed                                            | A red pipeline, below                        |
 | No checks, only `*/wip` checks, or any check not green                         | Held                                         |
 | In `spy4x/ringmaster-next`, `ci` or `ci-browser` is not green by name          | Held                                         |
-| The newest commit of main with finished checks is red                          | Held, unless the item is that main's fix issue |
+| The newest commit of main with finished checks is red                          | Held, naming the fix issue, unless the item is that main's fix issue |
 | Main cannot be read, or none of its newest 20 commits has finished checks      | Held                                         |
 | Anything else                                                                  | Squash-merged, branch deleted                |
 
 A green check concludes `SUCCESS`, `NEUTRAL` or `SKIPPED`. A newer commit of main that still runs
-does not hold a merge. The merge passes `--match-head-commit`, so GitHub refuses it when a push
+does not hold a merge. A live PR's fix issue is the one in its repository's own `tick_red_mains`
+row ([below](#a-red-main-of-a-live-project)); a shadow PR's is the mirrored `engine_red_mains`
+row's. The merge passes `--match-head-commit`, so GitHub refuses it when a push
 lands after the read. Every outcome is one `merge-green:` log line, and a failed title edit or merge
 is tried again by the next sweep.
 
@@ -499,6 +506,35 @@ queue's hold does not apply, since a live project has none, and neither does the
 which never holds work that finishes a merge. Test names and step names in that reason are
 JSON-quoted, cut, and have every `<!--` broken up, since they come from the build. The Woodpecker
 token from the accounts file goes only into the `Authorization` header to `ci.antonshubin.com`.
+
+### A red main of a live project
+
+Each pass of the dispatcher, before the tick and outside its transaction, reads main of every live
+project's repository from GitHub (`live-red-main.ts`, ported from the old engine's
+`src/red-main.ts`), so the tick and the merges of that pass see a fresh row. Nothing runs while
+the own pause is set, not even a GitHub read. Main is read by the rule merge on green holds by:
+the newest of the 20 newest commits with finished checks decides. For a live project nothing reads
+`engine_red_mains`.
+
+| Main                   | Row in `tick_red_mains`                 | Result                                                          |
+| ---------------------- | --------------------------------------- | --------------------------------------------------------------- |
+| Red                    | None                                    | Row claimed, fix issue adopted or filed, one urgent push        |
+| Red                    | Fix issue open                          | Nothing                                                         |
+| Red                    | No fix issue, or its fix issue closed   | Fix issue adopted or filed; no second push                      |
+| Red                    | Its push did not go out                 | The push is tried again                                         |
+| Red                    | Its fix issue's state cannot be read    | Nothing filed this pass                                         |
+| Green                  | Any                                     | Row deleted, its fix issue closed with a comment when still open |
+| Green                  | None                                    | Nothing                                                         |
+| Unreadable, unfinished | Any                                     | Nothing, one line                                               |
+
+The row is written first, so a crash after it files no second issue: an open issue the owner
+opened whose title starts with `Red main:` is adopted before one is filed. A filed one has the
+labels `bug` and `p1-critical`, or none when the repository lacks one, and names the pipeline in
+the failed `ci/woodpecker/push/*` status, the first red commit and the failed statuses. The push
+(`PushKind.Urgent`, titled `Red main: owner/repo`) is recorded in the row's `pushed`; a row the
+shadow tick wrote, or one there before, counts as pushed. A fix issue that cannot be filed keeps the
+row without one, and the next pass tries again. A fix issue that cannot be closed is a line; the row
+still goes. Every outcome is one `red-main:` line.
 
 ### Claims
 
@@ -643,7 +679,7 @@ next one reads the undone answer.
 | `gate_sweep`      | One row: when the last gate sweep started                                              |
 | `gate_adoptions`  | One row per PR head the gate sweep adopted (`pr`, `head`, `adopted_at`)                |
 | `tick_load_holds` | One row per held pass: signal, value, limit and what it let through; kept for 30 days |
-| `tick_red_mains`  | One row per red streak the tick has decided (`repo`, `pipeline`, `issue`), deleted when main is green |
+| `tick_red_mains`  | One row per red streak the tick has decided, or the dispatcher found on a live project (`repo`, `pipeline`, `issue`, `pushed`), deleted when main is green |
 | `tick_release_steps` | One row per release and stage the tick has recorded (`release_id`, `stage`)         |
 
 A queued item of a project set to `shadow = false` gets `start`, and its parked runs get
@@ -682,7 +718,7 @@ holds 2 continuations, the limit, and on a live project a kind-4 event keeps it 
 
 The code is in `libs/server/engine-queue/`, one file per step of the pass. `tick.ts` runs the
 pass, `dispatcher.ts` decides when, `starter.ts` starts the decided runs, and `merge-green.ts`
-merges the gate-passed PRs. The tick takes no
+merges the gate-passed PRs, and `live-red-main.ts` reads main of each live project. The tick takes no
 runner but the dispatcher's pin bump (`pin-bump.ts`); `engine:tick` may run `gh` and `/usr/bin/cat` and nothing else
 (`--allow-run=gh,/usr/bin/cat`). Tests sit beside the code, and the
 `engine-queue` and `engine-dispatcher` integration tests in `tests/integration/` run on Postgres.

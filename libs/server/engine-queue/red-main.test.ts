@@ -6,10 +6,13 @@ import {
   heldMerge,
   heldMerges,
   heldPr,
+  liveMains,
   pendingPrs,
   type RedMain,
   redMainTitle,
   releasedRepo,
+  shadowMains,
+  shadowStep,
   streakStep,
 } from "./red-main.ts"
 
@@ -202,4 +205,27 @@ Deno.test(`text that is no such reason gives no repository and no PR`, () => {
   ) {
     expect([alertedRepo(reason), releasedRepo(reason), heldPr(reason)]).toEqual([null, null, null])
   }
+})
+
+const LIVE_REPO = `spy4x/seed`
+const LIVE = new Set([`seed`])
+
+Deno.test(`the shadow step leaves a live repository's recorded row alone when the mirror lacks it`, () => {
+  const own = red({ repo: LIVE_REPO, pipeline: 12, issue: `${LIVE_REPO}#4` })
+  const step = shadowStep([], [own, red()], LIVE)
+  expect(step.remove).toEqual([REPO])
+  expect(step.decisions.map((decision) => decision.kind)).toEqual([DecisionKind.WouldRelease])
+})
+
+Deno.test(`the shadow step ignores a live repository's mirrored red main`, () => {
+  const own = red({ repo: LIVE_REPO, pipeline: 12, issue: `${LIVE_REPO}#4` })
+  const mirrored = red({ repo: LIVE_REPO, pipeline: 3, issue: null })
+  expect(shadowStep([mirrored], [own], LIVE)).toEqual({ decisions: [], write: [], remove: [] })
+  expect(shadowStep([mirrored], [], LIVE)).toEqual({ decisions: [], write: [], remove: [] })
+})
+
+Deno.test(`live and shadow red mains split by the repository's project name`, () => {
+  const rows = [red(), red({ repo: LIVE_REPO })]
+  expect(liveMains(rows, LIVE).map((row) => row.repo)).toEqual([LIVE_REPO])
+  expect(shadowMains(rows, LIVE).map((row) => row.repo)).toEqual([REPO])
 })
