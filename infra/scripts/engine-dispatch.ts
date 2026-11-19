@@ -119,7 +119,10 @@ export async function main(signal: AbortSignal): Promise<number> {
       }),
       read: () => readSignals(sql),
       pass: () =>
-        startingPass(tick, starter, console.log, hostCiReads(), push, mergeMainer(scratch)),
+        startingPass(tick, starter, console.log, hostCiReads(), push, mergeMainer(scratch), {
+          exec: (argv, { signal }) => runCommand(argv, { signal }),
+          home,
+        }),
       now: () => Date.now(),
       // An abort ends the wait early; the loop then sees the signal and stops.
       sleep: (ms) => delay(ms, { signal }).catch(() => {}),

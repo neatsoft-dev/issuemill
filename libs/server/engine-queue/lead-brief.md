@@ -44,7 +44,7 @@ $100 spent, without hurting quality. `agent-run` below is
   short `handoff`, instead of waiting. The tick then merges the PR in code once its checks pass,
   restarts a failed Woodpecker pipeline once (or merges the base branch in code when the base's
   newer pipeline passed), and does the close-out (the `in-progress` label, a
-  comment on the issue, the run's worktree and branch, the main checkout); a moved head, a
+  comment on the issue, the run's worktree and branch; not the main checkout); a moved head, a
   conflict in more than the root `deno.lock` or a second red pipeline comes back to a lead run with the reason in its handoff. A run
   that resolves a conflict after the gate passed sends the merge to a re-review (above), comments
   the new head's gate marker, and writes that head into its `merge` entry before it ends, because
@@ -323,8 +323,8 @@ Fill the result schema:
   `{ "pr": "owner/repo#n", "head": "<the full commit the gate passed>", "after": "<steps>" }`. Put
   in `after` only what must happen after the merge and that the close-out does not do: a release,
   the live-data check above, or what the repository's `AGENTS.md` says to apply after a merge beyond
-  `git merge --ff-only` in the main checkout (a service restart, a unit link) when its
-  `deno.json(c)` has no `after-merge` task, which the close-out runs. Leave `after` out when
+  `git merge --ff-only` in the main checkout (a service restart, a unit link), even when its
+  `deno.json(c)` has an `after-merge` task: the close-out runs no `after-merge`. Leave `after` out when
   nothing is left: then no run starts again.
   With `after`, a short run merges and does those steps once the checks pass. When a
   waiting issue needs a release of a library whose repository has `.ringmaster/release.json`, set

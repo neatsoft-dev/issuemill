@@ -10,6 +10,7 @@ import type postgres from "postgres"
 import type { Pusher } from "@server/engine-pushes/send.ts"
 import { WAITING_EVERY_MS } from "@server/engine-waiting/waiting.ts"
 import type { CiPipelines } from "./ci-flake.ts"
+import type { CheckoutPorts } from "./close-out.ts"
 import { runTick } from "./cli.ts"
 import { hostLiveRedDeps, liveRedMains } from "./live-red-main.ts"
 import { leadRoom, mergeGreen, NO_ROOM } from "./merge-green.ts"
@@ -224,7 +225,8 @@ export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promi
  * runs it decided to start and the gate-passed PRs it found ready to merge (`merge-green.ts`),
  * whose red pipelines go through `ci` and whose conflicts through `mergeMain`. Without `ci` no
  * pipeline can be read or restarted, so every red PR goes to a lead run; without `mergeMain` every
- * conflicting PR does. Without `push` no push goes out, and each pass tries it again.
+ * conflicting PR does. Without `push` no push goes out, and each pass tries it again. Without
+ * `checkouts` a merge's close-out cleans no worktree or branch (`close-out.ts`).
  */
 export async function startingPass(
   deps: TickDeps,
@@ -233,6 +235,7 @@ export async function startingPass(
   ci: CiPipelines = NO_CI,
   push: Pusher = NO_PUSH,
   mergeMain: MergeMain = NO_MERGE_MAIN,
+  checkouts: CheckoutPorts | null = null,
 ): Promise<void> {
   await starter.closeDeadRuns().catch((error) =>
     log(`dispatcher: dead runs not closed: ${error instanceof Error ? error.message : error}`)
@@ -249,6 +252,7 @@ export async function startingPass(
     room: room ? leadRoom(room) : NO_ROOM,
     startLead: (item) => startUnqueued(starter, item),
     mergeMain,
+    checkouts,
     log,
   })
 }

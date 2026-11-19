@@ -6,6 +6,8 @@
  */
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import {
+  CLOSING_PR_FIELDS,
+  CLOSURE_JQ,
   type Exec,
   GATE_PR_FIELDS,
   type Issue,
@@ -32,6 +34,8 @@ export interface RestIssue {
   state: string
   repository_url: string
   title?: string | null
+  /** Why a closed issue closed, such as `not_planned`; none when missing. */
+  state_reason?: string | null
 }
 
 /** The fake, with its answers open to the test. */
@@ -107,6 +111,11 @@ export interface FakeGh {
   failing: Set<string>
   /** Raw output by the first four arguments after `gh`, such as `issue list -R x/y`. */
   raw: Map<string, string>
+  /**
+   * Open pull requests by repository as `CLOSING_PR_FIELDS` asks for them; a repository not here
+   * makes that read fail.
+   */
+  closingPulls: Map<string, unknown[]>
   /** The view of `issue` in `repo`, open, with an empty body and no comments. */
   view(issue: Issue, repo?: string): View
 }
@@ -144,6 +153,7 @@ export function fakeGh(): FakeGh {
     missingLabels: new Set(),
     failing: new Set(),
     raw: new Map(),
+    closingPulls: new Map(),
     view: (issue, repo = `spy4x/seed`) => ({
       ...issue,
       state: `OPEN`,
@@ -172,6 +182,21 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
   if (args[0] === `pr` && args[1] === `list` && args.includes(WAITING_PR_FIELDS)) {
     const repo = args[3]
     return fake.failing.has(repo) ? failed(`HTTP 502`) : json(fake.waitingPulls.get(repo) ?? [])
+  }
+  if (args[0] === `pr` && args[1] === `list` && args.includes(CLOSING_PR_FIELDS)) {
+    const repo = args[3]
+    const list = fake.closingPulls.get(repo)
+    return list && !fake.failing.has(repo) ? json(list) : failed(`HTTP 502`)
+  }
+  if (args[0] === `issue` && args[1] === `comment`) {
+    const ref = `${args[4]}#${args[2]}`
+    if (fake.refused.has(`comment ${ref}`) || fake.failing.has(ref)) {
+      return failed(`GitHub refused the comment`)
+    }
+    const view = fake.views.get(ref)
+    const body = args[args.indexOf(`--body`) + 1]
+    if (view) fake.views.set(ref, { ...view, comments: [...view.comments, { author: null, body }] })
+    return done(``)
   }
   if (args[0] === `search` && args[1] === `prs`) {
     return fake.search ? json(fake.search) : failed(`HTTP 502`)
@@ -320,7 +345,10 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     if (fake.failing.has(ref)) return failed(`HTTP 502: Bad Gateway`)
     const issue = fake.restIssues.get(ref)
     if (!issue) return failed(`HTTP 404: Not Found`)
-    // `--jq .state` prints the bare state, as `gh` does.
+    // `--jq` prints the filter's bare answer, as `gh` does.
+    if (args[2] === `--jq` && args[3] === CLOSURE_JQ) {
+      return done(`${issue.state} ${issue.state_reason ?? ``}\n`)
+    }
     return args[2] === `--jq` && args[3] === `.state` ? done(`${issue.state}\n`) : json(issue)
   }
   const milestones = /^repos\/([^/]+\/[^/]+)\/milestones\?/.exec(path)

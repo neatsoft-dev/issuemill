@@ -305,9 +305,75 @@ const MERGE_VIEW = {
   baseRefName: `main`,
   headRefName: `feat/thing`,
   isCrossRepository: false,
+  closingIssuesReferences: [{
+    number: 1,
+    repository: { name: `financy`, owner: { login: `spy4x` } },
+  }],
   comments: [],
   statusCheckRollup: [{ context: `ci/woodpecker/pr/ci`, state: `SUCCESS` }],
 }
+
+Deno.test(`issueClosure reads the state with the reason it closed, calls a 404 gone, and throws otherwise`, async () => {
+  const { fake, github } = setup()
+  const repository_url = `https://api.github.com/repos/spy4x/financy`
+  fake.restIssues.set(REF, {
+    number: 3,
+    state: `closed`,
+    state_reason: `not_planned`,
+    repository_url,
+  })
+  fake.restIssues.set(`spy4x/financy#4`, { number: 4, state: `open`, repository_url })
+  expect(await github.issueClosure(REF)).toEqual({ state: `closed`, reason: `not_planned` })
+  expect(await github.issueClosure(`spy4x/financy#4`)).toEqual({ state: `open`, reason: null })
+  expect(await github.issueClosure(`spy4x/financy#5`)).toEqual({ state: `gone`, reason: null })
+  expect(fake.calls[0]).toEqual([
+    `gh`,
+    `api`,
+    `repos/spy4x/financy/issues/3`,
+    `--jq`,
+    `.state+" "+(.state_reason//"")`,
+  ])
+  fake.failing.add(REF)
+  await expect(github.issueClosure(REF)).rejects.toThrow(`HTTP 502`)
+  fake.raw.set(
+    `api repos/spy4x/financy/issues/4 --jq .state+" "+(.state_reason//"")`,
+    `{"state":"open"}\n`,
+  )
+  await expect(github.issueClosure(`spy4x/financy#4`)).rejects.toThrow(`answered the state`)
+})
+
+Deno.test(`closingPulls reads open PRs with their authors and what they close, and checks them`, async () => {
+  const { fake, github } = setup()
+  const pull = { number: 6, author: { login: `spy4x` }, closingIssuesReferences: [] }
+  fake.closingPulls.set(`spy4x/financy`, [pull])
+  expect(await github.closingPulls(`spy4x/financy`)).toEqual([pull])
+  expect(fake.calls[0]).toEqual([
+    `gh`,
+    `pr`,
+    `list`,
+    `-R`,
+    `spy4x/financy`,
+    `--state`,
+    `open`,
+    `--limit`,
+    `100`,
+    `--json`,
+    `number,author,closingIssuesReferences`,
+  ])
+  fake.closingPulls.set(`spy4x/financy`, [{ number: `6` }])
+  await expect(github.closingPulls(`spy4x/financy`)).rejects.toThrow(`unexpected shape`)
+  await expect(github.closingPulls(`..`)).rejects.toThrow(`no owner/repo#n`)
+})
+
+Deno.test(`an issue comment goes to the named repository with its body as one argument, and a refusal throws`, async () => {
+  const { fake, github } = setup()
+  await github.commentIssue(REF, `<!-- agent -->\nMerged.`)
+  expect(fake.calls).toEqual([
+    [`gh`, `issue`, `comment`, `3`, `--repo`, `spy4x/financy`, `--body`, `<!-- agent -->\nMerged.`],
+  ])
+  fake.refused.add(`comment ${REF}`)
+  await expect(github.commentIssue(REF, `x`)).rejects.toThrow(`gh issue comment failed`)
+})
 
 Deno.test(`the fresh read of a pull request asks for every field the merge and its close-out read`, async () => {
   const { fake, github } = setup()
@@ -322,7 +388,7 @@ Deno.test(`the fresh read of a pull request asks for every field the merge and i
     `spy4x/financy`,
     `--json`,
     `author,state,headRefOid,title,isDraft,mergeable,comments,statusCheckRollup,body,` +
-    `baseRefName,headRefName,isCrossRepository`,
+    `baseRefName,headRefName,isCrossRepository,closingIssuesReferences`,
   ]])
 })
 

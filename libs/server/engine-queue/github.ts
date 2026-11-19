@@ -147,7 +147,7 @@ const Closing = GateView.pick(`closingIssuesReferences`)
 /** The fields merge on green reads of a pull request, right before it merges (`MergeView`). */
 export const MERGE_PR_FIELDS =
   `author,state,headRefOid,title,isDraft,mergeable,comments,statusCheckRollup,body,` +
-  `baseRefName,headRefName,isCrossRepository`
+  `baseRefName,headRefName,isCrossRepository,closingIssuesReferences`
 
 /** A pull request as merge on green reads it. A check run has a `name`, a status a `context`. */
 export const MergeView = type({
@@ -172,8 +172,15 @@ export const MergeView = type({
     "detailsUrl?": `string | null`,
     "targetUrl?": `string | null`,
   }).array().or(`null`),
-})
+}).and(Closing)
 export type MergeView = typeof MergeView.infer
+
+/** The fields {@link GitHub.closingPulls} reads of a repository's open pull requests. */
+export const CLOSING_PR_FIELDS = `number,author,closingIssuesReferences`
+
+/** An open pull request as {@link GitHub.closingPulls} reads it: who opened it, what it closes. */
+const ClosingPull = type({ number: `number.integer > 0`, author: Login }).and(Closing)
+export type ClosingPull = typeof ClosingPull.infer
 
 /** The fields the close-out of a narrowed issue reads of the issues that name it (`StepHit`). */
 export const STEP_HIT_FIELDS = `number,body,author`
@@ -280,6 +287,16 @@ function refOf(issue: typeof RestIssue.infer): string | null {
 /** What {@link GitHub.issueState} answers. */
 export type IssueState = `open` | `closed` | `gone`
 
+/** What {@link GitHub.issueClosure} answers. */
+export interface IssueClosure {
+  state: IssueState
+  /** Why a closed issue closed, as GitHub's `state_reason` says: `completed`, `not_planned`. */
+  reason: string | null
+}
+
+/** The `--jq` filter that prints an issue's state and the reason it closed, on one line. */
+export const CLOSURE_JQ = `.state+" "+(.state_reason//"")`
+
 /** The issue reads the queue and the tick need. */
 export interface GitHub {
   /** A repository's open issues, at most 1000. */
@@ -359,6 +376,15 @@ export interface GitHub {
    * pending, so a hiccup never holds an item forever.
    */
   pendingChecks(text: string): Promise<string[]>
+  /**
+   * {@link GitHub.issueState} with the reason a closed issue closed, `null` when GitHub gives none.
+   * Throws on any failure but a 404 or 410, and on an answer it cannot read.
+   */
+  issueClosure(ref: string): Promise<IssueClosure>
+  /** A repository's open pull requests with their authors and what they close, at most 100. */
+  closingPulls(repo: string): Promise<ClosingPull[]>
+  /** Comments `body` on the issue `ref`; throws when `gh` fails. */
+  commentIssue(ref: string, body: string): Promise<void>
 }
 
 /** {@link GitHub} over `gh`, run through `exec`. */
@@ -699,6 +725,40 @@ export function ghCli(exec: Exec): GitHub {
         if (checks.some((check) => check.bucket === `pending`)) pending.push(url)
       }
       return pending
+    },
+    async issueClosure(ref) {
+      const [repo, n] = parts(ref)
+      const argv = [`gh`, `api`, `repos/${repo}/issues/${n}`, `--jq`, CLOSURE_JQ]
+      const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
+      if (!out.success) {
+        if (/\bHTTP (404|410)\b/.test(out.stderr)) return { state: `gone`, reason: null }
+        throw new Error(`gh api failed: ${out.stderr.trim().slice(0, 300)}`)
+      }
+      const answer = /^(open|closed) ?([a-z_]*)$/.exec(out.stdout.trim())
+      if (!answer) throw new Error(`gh api answered the state "${out.stdout.trim().slice(0, 40)}"`)
+      return { state: answer[1] as IssueState, reason: answer[2] || null }
+    },
+    async closingPulls(repo) {
+      const [checked] = parts(`${repo}#1`)
+      return gh(
+        [
+          `pr`,
+          `list`,
+          `-R`,
+          checked,
+          `--state`,
+          `open`,
+          `--limit`,
+          `100`,
+          `--json`,
+          CLOSING_PR_FIELDS,
+        ],
+        ClosingPull.array(),
+      )
+    },
+    commentIssue(ref, body) {
+      const [repo, n] = parts(ref)
+      return write([`issue`, `comment`, n, `--repo`, repo, `--body`, body])
     },
   }
 }

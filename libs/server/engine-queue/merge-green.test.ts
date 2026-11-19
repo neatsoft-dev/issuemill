@@ -1,5 +1,6 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
+import type { CheckoutPorts } from "./close-out.ts"
 import { ghCli, type MainCommit } from "./github.ts"
 import { gatePassedHead } from "./gate-sweep.ts"
 import { HOLD_UNTIL_UNPAUSED } from "./holds.ts"
@@ -24,7 +25,7 @@ import {
   ROOM_NOW,
   roomOf,
 } from "./testing/fake-ci.ts"
-import { type FakeGh, fakeGh } from "./testing/fake-gh.ts"
+import { type FakeGh, fakeGh, type RestIssue } from "./testing/fake-gh.ts"
 import { inputs, running } from "./testing/inputs.ts"
 import { issue } from "./testing/sample.ts"
 import { stopReason } from "./stops.ts"
@@ -65,6 +66,7 @@ const view = (over: Record<string, unknown> = {}) => ({
   baseRefName: `main`,
   headRefName: `feat/thing`,
   isCrossRepository: false,
+  closingIssuesReferences: [],
   comments: [passed()],
   statusCheckRollup: [check(`ci/woodpecker/pr/ci`)],
   ...over,
@@ -90,6 +92,7 @@ interface Fakes {
   leads: ReturnType<typeof fakeLeads>
   room?: LeadRoom
   merges?: FakeMergeMain
+  checkouts?: CheckoutPorts
 }
 
 /** The fakes and the log of one {@link mergeGreen} over `candidates`. */
@@ -103,6 +106,7 @@ async function run(
   const fake = fakes.gh
   if (!fake.mainCommits.has(REPO)) fake.mainCommits.set(REPO, GREEN_MAIN)
   if (!fake.mergeViews.has(PR)) fake.mergeViews.set(PR, view())
+  if (!fake.closingPulls.has(REPO)) fake.closingPulls.set(REPO, [])
   setup(fake, fakes)
   const log: string[] = []
   await mergeGreen(candidates, {
@@ -113,9 +117,12 @@ async function run(
     room: fakes.room ?? roomOf(),
     startLead: fakes.leads.startLead,
     mergeMain: merges.mergeMain,
+    checkouts: fakes.checkouts ?? null,
     log: (line) => log.push(line),
   })
-  const writes = fake.calls.filter((argv) => argv[1] === `pr` && argv[2] !== `view`)
+  const writes = fake.calls.filter((argv) =>
+    argv[1] === `pr` && ![`view`, `list`].includes(argv[2])
+  )
   return { fake, log, writes, ...fakes, merges }
 }
 
@@ -301,10 +308,12 @@ Deno.test(`a merge closes the narrowed issue the PR finished, and logs it after 
   const { fake, log } = await run([candidate({ builtFor: narrowed })], (fake) => {
     fake.mergeViews.set(PR, view({ body: `Narrows #1 to its first step.` }))
     fake.views.set(narrowed, fake.view(issue(1), REPO))
+    fake.restIssues.set(narrowed, openRest(1))
     fake.stepHits.set(REPO, [{ number: 2, body: `Step of #1`, author: { login: `spy4x` } }])
   })
   expect(log).toEqual([
     `merge-green: spy4x/rostok#5 merged at aaaaaaa`,
+    `merge-green: commented the merge on ${narrowed}`,
     `merge-green: closed ${narrowed}: ${PR} finished its narrowed scope`,
   ])
   expect(fake.views.get(narrowed)?.state).toBe(`CLOSED`)
@@ -597,6 +606,7 @@ Deno.test(`a port that throws something odd is still one line`, async () => {
     room: roomOf(),
     startLead: fakeLeads().startLead,
     mergeMain: fakeMergeMain().mergeMain,
+    checkouts: null,
     log: (line) => log.push(line),
   })
   expect(log).toEqual([`merge-green: spy4x/rostok#5 failed: line one line two`])
@@ -979,4 +989,192 @@ Deno.test(`a gate comment GitHub refuses after the push is one line, and the nex
 Deno.test(`a conflicting PR from a fork is handed to the merge as one, which stops it`, async () => {
   const { merges } = await run([candidate()], conflicting({ isCrossRepository: true }))
   expect(merges.calls[0].fork).toBe(true)
+})
+
+// The PR's issues, read right before the merge, and the close-out after it.
+
+/** Issue `n` of {@link REPO} as `gh api` answers it, open unless `reason` closes it. */
+function openRest(n: number, reason?: string): RestIssue {
+  const repository_url = `https://api.github.com/repos/${REPO}`
+  return reason
+    ? { number: n, state: `closed`, state_reason: reason, repository_url }
+    : { number: n, state: `open`, repository_url }
+}
+
+/** A closing issue reference of `n` in `repo`, as `gh` gives it. */
+const closingRef = (n: number, repo = REPO) => ({
+  number: n,
+  repository: { name: repo.split(`/`)[1], owner: { login: repo.split(`/`)[0] } },
+})
+
+/** A run over {@link PR} closing issue #1, whose REST read answers `rest`, then `setup`. */
+const closingRun = (
+  rest: RestIssue | null,
+  setup: (fake: FakeGh) => void = () => {},
+  pr = candidate(),
+) =>
+  run([pr], (fake) => {
+    fake.mergeViews.set(PR, view({ closingIssuesReferences: [closingRef(1)] }))
+    if (rest) fake.restIssues.set(`${REPO}#1`, rest)
+    setup(fake)
+  })
+
+Deno.test(`a PR whose issues are all open merges and closes them out`, async () => {
+  const { log, writes } = await closingRun(openRest(1))
+  expect(writes).toEqual([mergeOf()])
+  expect(log[0]).toBe(`merge-green: ${PR} merged at aaaaaaa`)
+})
+
+Deno.test(`a PR whose issue closed as completed still merges`, async () => {
+  const { writes } = await closingRun(openRest(1, `completed`))
+  expect(writes).toEqual([mergeOf()])
+})
+
+Deno.test(`a PR whose issue closed as not planned is held, naming the issue`, async () => {
+  const { log, writes } = await closingRun(openRest(1, `not_planned`))
+  expect(writes).toEqual([])
+  expect(log).toEqual([`merge-green: ${PR} held: its issue ${REPO}#1 is closed as not planned`])
+})
+
+Deno.test(`a PR whose issue closed as a duplicate is held`, async () => {
+  const { log, writes } = await closingRun(openRest(1, `duplicate`))
+  expect(writes).toEqual([])
+  expect(log).toEqual([`merge-green: ${PR} held: its issue ${REPO}#1 is closed as duplicate`])
+})
+
+Deno.test(`a PR whose issue is gone is held`, async () => {
+  const { log, writes } = await closingRun(null)
+  expect(writes).toEqual([])
+  expect(log).toEqual([`merge-green: ${PR} held: its issue ${REPO}#1 is gone`])
+})
+
+Deno.test(`a PR whose issue cannot be read is held with the error`, async () => {
+  const { log, writes } = await closingRun(openRest(1), (fake) => fake.failing.add(`${REPO}#1`))
+  expect(writes).toEqual([])
+  expect(log).toEqual([
+    `merge-green: ${PR} held: its issue ${REPO}#1 could not be read: gh api failed: HTTP 502: Bad Gateway`,
+  ])
+})
+
+Deno.test(`the issue a PR was built for holds it as its closing issues do`, async () => {
+  const { log } = await run([candidate({ builtFor: `${REPO}#2` })], (fake) => {
+    fake.restIssues.set(`${REPO}#2`, openRest(2, `not_planned`))
+  })
+  expect(log).toEqual([`merge-green: ${PR} held: its issue ${REPO}#2 is closed as not planned`])
+})
+
+Deno.test(`another open PR by the owner for the same issue holds the merge, naming it`, async () => {
+  const { log, writes } = await closingRun(openRest(1), (fake) =>
+    fake.closingPulls.set(REPO, [
+      { number: 5, author: { login: `spy4x` }, closingIssuesReferences: [closingRef(1)] },
+      { number: 6, author: { login: `spy4x` }, closingIssuesReferences: [closingRef(1)] },
+    ]))
+  expect(writes).toEqual([])
+  expect(log).toEqual([`merge-green: ${PR} held: ${REPO}#6 is open for the same issue ${REPO}#1`])
+})
+
+Deno.test(`another open PR by someone else for the same issue does not hold the merge`, async () => {
+  const { writes } = await closingRun(openRest(1), (fake) =>
+    fake.closingPulls.set(REPO, [
+      { number: 6, author: { login: `stranger` }, closingIssuesReferences: [closingRef(1)] },
+      { number: 7, author: null, closingIssuesReferences: [closingRef(1)] },
+      { number: 8, author: { login: `spy4x` }, closingIssuesReferences: [closingRef(2)] },
+    ]))
+  expect(writes).toEqual([mergeOf()])
+})
+
+Deno.test(`open PRs that cannot be read hold the merge`, async () => {
+  const { log, writes } = await closingRun(openRest(1), (fake) => fake.closingPulls.delete(REPO))
+  expect(writes).toEqual([])
+  expect(log[0]).toContain(`held: the open PRs of ${REPO} could not be read`)
+})
+
+Deno.test(`a closing issue in another repository neither holds the merge nor is closed out`, async () => {
+  const other = `spy4x/seed`
+  const { fake, writes } = await run([candidate()], (fake) => {
+    fake.mergeViews.set(PR, view({ closingIssuesReferences: [closingRef(3, other)] }))
+    fake.restIssues.set(`${other}#3`, { ...openRest(3, `not_planned`), repository_url: `x` })
+  })
+  expect(writes).toEqual([mergeOf()])
+  expect(fake.calls.some((argv) => argv.join(` `).includes(`${other}`))).toBe(false)
+})
+
+Deno.test(`a PR with no issue merges, reads no issue, and the close-out cleans only the checkout`, async () => {
+  const git: string[][] = []
+  const checkouts = {
+    home: `/home/owner`,
+    exec: (argv: string[]) => {
+      git.push(argv)
+      return Promise.resolve({
+        success: false,
+        code: 128,
+        stdout: ``,
+        stderr: `not a git repository`,
+      })
+    },
+  }
+  const fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads(), checkouts }
+  const { fake, log, writes } = await run([candidate()], undefined, undefined, fakes)
+  expect(writes).toEqual([mergeOf()])
+  expect(
+    fake.calls.filter((argv) => argv[1] === `issue` || argv[1] === `api` && argv[2] !== `graphql`),
+  )
+    .toEqual([])
+  expect(log).toEqual([
+    `merge-green: ${PR} merged at aaaaaaa`,
+    `merge-green: no checkout cleaned: no main checkout at /home/owner/sync/code/rostok: ` +
+    `not a git repository`,
+  ])
+  expect(git).toEqual([[
+    `git`,
+    `-C`,
+    `/home/owner/sync/code/rostok`,
+    `worktree`,
+    `list`,
+    `--porcelain`,
+  ]])
+})
+
+Deno.test(`after a merge the issue loses in-progress and gets the merge comment, before any narrowed close`, async () => {
+  const { fake, log } = await closingRun(openRest(1), (fake) => {
+    fake.views.set(`${REPO}#1`, fake.view(issue(1, [`in-progress`]), REPO))
+  })
+  expect(log).toEqual([
+    `merge-green: ${PR} merged at aaaaaaa`,
+    `merge-green: removed in-progress from ${REPO}#1`,
+    `merge-green: commented the merge on ${REPO}#1`,
+  ])
+  expect(fake.views.get(`${REPO}#1`)?.labels).toEqual([])
+})
+
+Deno.test(`a shadow PR is judged by its issues but closes nothing out`, async () => {
+  const git: string[][] = []
+  const checkouts = {
+    home: `/home/owner`,
+    exec: (argv: string[]) => {
+      git.push(argv)
+      return Promise.resolve({ success: true, code: 0, stdout: ``, stderr: `` })
+    },
+  }
+  const fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads(), checkouts }
+  const { fake, log, writes } = await run(
+    [candidate({ live: false })],
+    (fake) => {
+      fake.mergeViews.set(PR, view({ closingIssuesReferences: [closingRef(1)] }))
+      fake.restIssues.set(`${REPO}#1`, openRest(1))
+      fake.views.set(`${REPO}#1`, fake.view(issue(1, [`in-progress`]), REPO))
+    },
+    undefined,
+    fakes,
+  )
+  expect(log).toEqual([`merge-green: ${PR} would merge at aaaaaaa`])
+  expect([writes, git]).toEqual([[], []])
+  expect(fake.calls.filter((argv) => argv[1] === `issue`)).toEqual([])
+  const held = await run([candidate({ live: false })], (fake) => {
+    fake.mergeViews.set(PR, view({ closingIssuesReferences: [closingRef(1)] }))
+    fake.restIssues.set(`${REPO}#1`, openRest(1, `not_planned`))
+  })
+  expect(held.log).toEqual([
+    `merge-green: ${PR} held: its issue ${REPO}#1 is closed as not planned`,
+  ])
 })

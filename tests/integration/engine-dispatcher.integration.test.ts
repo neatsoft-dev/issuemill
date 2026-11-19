@@ -1459,6 +1459,7 @@ function gatePassedGh() {
     baseRefName: `main`,
     headRefName: `feat/thing`,
     isCrossRepository: false,
+    closingIssuesReferences: [],
     statusCheckRollup: [{ context: `ci/woodpecker/pr/ci`, state: `SUCCESS` }],
   })
   fake.mainCommits.set(`spy4x/financy`, [{ oid: `c`.repeat(40), state: `SUCCESS`, contexts: [] }])

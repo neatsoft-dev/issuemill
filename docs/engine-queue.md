@@ -444,6 +444,9 @@ repository's default branch, and the first row that applies decides:
 | In `spy4x/ringmaster-next`, `ci` or `ci-browser` is not green by name          | Held                                         |
 | The newest commit of main with finished checks is red                          | Held, naming the fix issue, unless the item is that main's fix issue |
 | Main cannot be read, or none of its newest 20 commits has finished checks      | Held                                         |
+| One of its issues is closed as not planned or as a duplicate, or is gone      | Held, naming the issue                       |
+| Another open PR by `spy4x` closes one of its issues                            | Held, naming that PR                         |
+| One of its issues, or its repository's open PRs, cannot be read                | Held                                         |
 | Anything else                                                                  | Squash-merged, branch deleted                |
 
 A green check concludes `SUCCESS`, `NEUTRAL` or `SKIPPED`. A newer commit of main that still runs
@@ -453,7 +456,24 @@ row's. The merge passes `--match-head-commit`, so GitHub refuses it when a push
 lands after the read. Every outcome is one `merge-green:` log line, and a failed title edit or merge
 is tried again by the next sweep.
 
-Right after a merge, the pass may close the issue the PR was built for (`narrowed.ts`). An issue
+A PR's issues are those it closes on GitHub in its own repository, plus the issue it was built for
+(below) when it lives there too; a closing issue in another repository counts for nothing here.
+They are read only for a PR every row above lets through, so a red or conflicting PR still goes to
+its handling. An issue closed as completed holds nothing: the engine never closes a PR unmerged,
+and its work may still be wanted. Another author's open PR holds nothing either, since it never
+merges here.
+
+Right after a merge, the close-out (`close-out.ts`) takes each of the PR's issues: it removes
+`in-progress` when the issue has it, and posts one `<!-- agent -->` comment naming the merged PR,
+unless a comment already starts with those two lines, so a second pass posts nothing. Then, in the
+main checkout `~/sync/code/<repository>`, it removes the worktree that has the PR's branch checked
+out, but only when it is not the main checkout, `git status --porcelain` is empty and its HEAD is
+the merged head; then it deletes the local branch when its tip is the merged head, and runs
+`git worktree prune`. Anything else is kept, with a line saying why, and a failed call is a line
+that stops nothing else. A missing main checkout is one line. The close-out does not fast-forward
+the main checkout or run an `after-merge` task.
+
+Right after the close-out, the pass may close the issue the PR was built for (`narrowed.ts`). An issue
 narrowed to its first step has later steps that are issues of their own, whose bodies start with
 `Step of <ref>` or `Step 2 of <ref>`. Its first step's PR closes no issue on GitHub, so the issue
 stays open after the merge. The issue the PR was built for is the queue item whose stored `merge`

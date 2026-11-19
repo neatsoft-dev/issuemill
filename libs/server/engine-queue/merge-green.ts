@@ -13,6 +13,7 @@
  */
 import { OWNER } from "@server/engine-waiting/classify.ts"
 import { type CiPipelines, judgeRed, RedKind } from "./ci-flake.ts"
+import { type CheckoutPorts, closeOut, prIssues } from "./close-out.ts"
 import { type GatePassed, gatePassedHead } from "./gate-sweep.ts"
 import type { GitHub, MainCommit, MergeView } from "./github.ts"
 import { emptyParkHeld, emptyParkHold, idleHold, projectHeld } from "./holds.ts"
@@ -337,6 +338,8 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState`> {
   startLead(item: BriefItem): Promise<LeadStart>
   /** Merges a conflicting PR's base branch into it (`merge-main.ts`). */
   mergeMain: MergeMain
+  /** git and the home of the checkouts, for the close-out after a merge; `null` cleans none. */
+  checkouts: CheckoutPorts | null
   log(line: string): void
 }
 
@@ -447,8 +450,10 @@ async function settleConflict(pr: MergeCandidate, view: MergeView, deps: MergeDe
 
 /**
  * Reads `pr` fresh, decides and acts on it, and answers its log lines: the outcome, then after a
- * merge one per narrowed issue it closed or could not (`narrowed.ts`). A shadow PR only says what
- * it would do. A failure throws, for {@link mergeGreen} to log.
+ * merge the close-out's lines (`close-out.ts`) and one per narrowed issue it closed or could not
+ * (`narrowed.ts`). A PR {@link verdict} would merge is held first by its issues
+ * ({@link issuesHold}). A shadow PR only says what it would do. A failure throws, for
+ * {@link mergeGreen} to log.
  */
 async function settlePull(pr: MergeCandidate, deps: MergeDeps): Promise<string[]> {
   const view = await deps.github.mergeView(pr.pr)
@@ -468,10 +473,57 @@ async function settlePull(pr: MergeCandidate, deps: MergeDeps): Promise<string[]
     await deps.github.dropWip(pr.pr, decided.title)
     return [`${pr.pr} dropped ${WIP}, the full pipeline runs next`]
   }
+  const issues = prIssues(pr.pr, view.closingIssuesReferences, pr.builtFor)
+  const why = await issuesHold(deps.github, pr.pr, issues)
+  if (why) return [`${pr.pr} held: ${why}`]
   if (!pr.live) return [`${pr.pr} would merge at ${pr.head.slice(0, 7)}`]
   await deps.github.mergePull(pr.pr, pr.head)
   const merged = `${pr.pr} merged at ${pr.head.slice(0, 7)}`
-  return [merged, ...await closeNarrowed(deps.github, pr.pr, pr.builtFor, view.body)]
+  const closed = { pr: pr.pr, head: pr.head, branch: view.headRefName, issues }
+  return [
+    merged,
+    ...await closeOut(deps.github, deps.checkouts, closed),
+    ...await closeNarrowed(deps.github, pr.pr, pr.builtFor, view.body),
+  ]
+}
+
+/** The reasons an issue closes with that say its work is not wanted, as the hold names them. */
+const UNWANTED: ReadonlyMap<string, string> = new Map([
+  [`not_planned`, `not planned`],
+  [`duplicate`, `duplicate`],
+])
+
+/**
+ * Why the issues of `pr` ({@link prIssues}) hold its merge, or `null`, read right before it: an
+ * issue closed as not planned or as a duplicate, since its work is not wanted; an issue that is
+ * gone; or another open PR by the owner that closes one of them, since two PRs for one issue need a
+ * person to choose. An issue closed as completed holds nothing: the work may still land. Another
+ * author's PR never merges here, so it holds nothing either. A failed read holds. Reads nothing
+ * when `pr` has no issue.
+ */
+async function issuesHold(
+  github: Pick<GitHub, `issueClosure` | `closingPulls`>,
+  pr: string,
+  issues: readonly string[],
+): Promise<string | null> {
+  if (issues.length === 0) return null
+  for (const issue of issues) {
+    const read = await github.issueClosure(issue).catch(messageOf)
+    if (typeof read === `string`) return `its issue ${issue} could not be read: ${read}`
+    if (read.state === `gone`) return `its issue ${issue} is gone`
+    const unwanted = read.state === `closed` ? UNWANTED.get(read.reason ?? ``) : undefined
+    if (unwanted) return `its issue ${issue} is closed as ${unwanted}`
+  }
+  const repo = repoOf(pr)
+  const pulls = await github.closingPulls(repo).catch(messageOf)
+  if (typeof pulls === `string`) return `the open PRs of ${repo} could not be read: ${pulls}`
+  for (const other of pulls) {
+    const ref = `${repo}#${other.number}`
+    if (ref === pr || other.author?.login !== OWNER) continue
+    const same = prIssues(ref, other.closingIssuesReferences, null).find((i) => issues.includes(i))
+    if (same) return `${ref} is open for the same issue ${same}`
+  }
+  return null
 }
 
 /**

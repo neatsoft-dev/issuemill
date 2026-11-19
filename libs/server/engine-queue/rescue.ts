@@ -110,7 +110,7 @@ async function attempt(
 }
 
 /** Runs git in `dir`; a read gets its own {@link GH_TIMEOUT_MS} unless `signal` is given. */
-function git(
+export function git(
   exec: Exec,
   dir: string,
   args: string[],
@@ -120,7 +120,7 @@ function git(
 }
 
 /** The end of a failed command's output, on one line. */
-function outputTail(result: RunCommandResult): string {
+export function outputTail(result: RunCommandResult): string {
   const text = (result.stderr || result.stdout).replace(/\s+/g, ` `).trim()
   return text.slice(-OUTPUT_TAIL_CHARS) || `the command exited with code ${result.code}`
 }
