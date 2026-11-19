@@ -132,6 +132,7 @@ Deno.test("planDeploy creates the web push keys on the server before starting th
     `Copying ${ENV_FILE} to infra/envs/.env`,
     "Creating web push keys if missing",
     "Starting the app",
+    "Reloading the engine units",
   ])
   const [server, command] = steps[2].args
   expect(steps[2].command).toBe("ssh")
@@ -270,7 +271,7 @@ Deno.test("no deploy step is planned for an env file that holds an example passw
   const example = await readEnvFile(EXAMPLE_ENV_FILE)
   const safe = await safeValues()
   const files = { [EXAMPLE_ENV_FILE]: example, [ENV_FILE]: safe }
-  expect((await planFromEnvFile(ENV_FILE, reader(files))).length).toBe(4)
+  expect((await planFromEnvFile(ENV_FILE, reader(files))).length).toBe(5)
 
   files[ENV_FILE] = { ...safe, KV_PASSWORD: example.KV_PASSWORD }
   await expect(planFromEnvFile(ENV_FILE, reader(files))).rejects.toThrow("KV_PASSWORD")
@@ -293,7 +294,7 @@ Deno.test("a deploy whose env file keeps the example's ENV=dev, or sets none, is
   await expect(planFromEnvFile(ENV_FILE, reader(files))).rejects.toThrow("Set ENV=prod")
 
   files[ENV_FILE] = safe
-  expect((await planFromEnvFile(ENV_FILE, reader(files))).length).toBe(4)
+  expect((await planFromEnvFile(ENV_FILE, reader(files))).length).toBe(5)
 })
 
 Deno.test("a deploy without the example file stops and says the file is missing", async () => {
@@ -497,5 +498,18 @@ Deno.test("a deploy from a checkout with an untracked file stops and names it", 
     await Deno.writeTextFile(`${dir}/new-module.ts`, "")
 
     await expect(refuseUncommittedChanges(false, dir)).rejects.toThrow("new-module.ts")
+  })
+})
+
+Deno.test("planDeploy reloads the engine units after the app starts, without failing the deploy", () => {
+  const steps = planDeploy({ SSH_TO_SERVER: "h", PATH_ON_SERVER: "/srv/app" }, ENV_FILE)
+  expect(steps.at(-1)).toEqual({
+    label: "Reloading the engine units",
+    command: "ssh",
+    args: [
+      "h",
+      `(systemctl --user daemon-reload && ` +
+      `systemctl --user try-restart ringmaster-next-engine-dispatcher.service) || true`,
+    ],
   })
 })

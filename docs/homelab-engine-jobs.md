@@ -13,8 +13,10 @@ starts runs only for a project off shadow mode.
 - `/usr/bin/cat`, which the dispatcher runs to read the CPU pressure;
 - `claude` in `~/.local/bin`, for the lead runs the dispatcher starts and its usage reading.
 
-Each job's units sit next to the mirror's in `infra/systemd/`. Install or refresh a job after a
-deploy that brings or changes its units. Each command is safe to run again.
+Each job's units sit next to the mirror's in `infra/systemd/`. `deno task deploy` reloads the
+linked units and restarts the dispatcher when it runs, so a changed unit or new engine code needs no
+step by hand. Install a job by hand once, or after a deploy that brings a new unit. Each command is
+safe to run again.
 
 ## The engine dispatcher
 

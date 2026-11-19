@@ -282,6 +282,10 @@ export interface DeployStep {
   args: string[]
 }
 
+/** Reloads the linked user units and restarts a running dispatcher; never fails the deploy. */
+export const UNITS_COMMAND = `(systemctl --user daemon-reload && ` +
+  `systemctl --user try-restart ringmaster-next-engine-dispatcher.service) || true`
+
 /**
  * Builds the deploy steps from the env file's values. Runs nothing.
  *
@@ -339,6 +343,10 @@ export function planDeploy(values: Record<string, string>, envFilePath: string):
     },
     { label: "Creating web push keys if missing", command: "ssh", args: [server, vapidCommand] },
     { label: "Starting the app", command: "ssh", args: [server, remoteCommand] },
+    // The engine's user units are linked from this checkout (docs/homelab-engine-jobs.md), so the
+    // copy above can rewrite them: reload, and restart the dispatcher only when it already runs.
+    // A server without them, or without a user systemd, skips this step without failing.
+    { label: "Reloading the engine units", command: "ssh", args: [server, UNITS_COMMAND] },
   ]
 }
 
