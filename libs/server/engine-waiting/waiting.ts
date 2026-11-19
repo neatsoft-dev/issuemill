@@ -155,11 +155,15 @@ const optionsOf = (row: WaitingItem) =>
     detail: option.detail.slice(0, DETAIL_MAX),
   }))
 
+/** An ask's context: what the issue's body asks ({@link WaitingItem.text}), then the reason line. */
+export const contextOf = (row: WaitingItem): string =>
+  row.text === `` ? row.reason : `${row.text}\n\n${row.reason}`
+
 /**
  * Mirror `project`'s current GitHub rows into `asks`, as the old engine's `syncGithubAsks` does:
  * a new row opens an ask sourced `github:<kind>:<url>`, one that went and came back while
  * unanswered opens again, and an open GitHub ask of the project that is not among `rows` closes.
- * An unanswered ask takes the row's current options and reason. An ask the owner answered stays
+ * An unanswered ask takes the row's current options and context. An ask the owner answered stays
  * closed. An ask already as the row says is not written, so a second identical read changes
  * nothing. Answers how many asks it opened or changed, and how many it closed.
  */
@@ -179,7 +183,7 @@ export async function syncGithubAsks(
     const written = await sql`INSERT INTO asks
         (id, project, issue, run_id, source, kind, question, options, context, url, created_at)
       VALUES (${uuidV7()}, ${project}, ${refOfUrl(row.url)}, NULL, ${source}, ${row.kind},
-        ${question}, ${options}, ${row.reason}, ${row.url}, ${new Date(row.since)})
+        ${question}, ${options}, ${contextOf(row)}, ${row.url}, ${new Date(row.since)})
       ON CONFLICT (source, kind, question) DO UPDATE
         SET closed_at = NULL, options = excluded.options, context = excluded.context
       WHERE asks.answered_at IS NULL AND (asks.closed_at IS NOT NULL

@@ -2277,6 +2277,10 @@ export default {
   "Shortcuts.addNote": "Ajouter une note dans le panneau de réponse",
   "Shortcuts.nextAsk": "Demande suivante dans le panneau de réponse, sinon ligne suivante",
   "Shortcuts.previousAsk": "Demande précédente dans le panneau de réponse, sinon ligne précédente",
+  "Shortcuts.nextAskTyping":
+    "Demande suivante dans le panneau de réponse, même pendant la saisie d'une note",
+  "Shortcuts.previousAskTyping":
+    "Demande précédente dans le panneau de réponse, même pendant la saisie d'une note",
   "Shortcuts.undoAnswer": "Annuler la dernière réponse",
   "Shortcuts.searchRuns": "Rechercher des exécutions",
   "Shortcuts.clearFilters": "Effacer les filtres",

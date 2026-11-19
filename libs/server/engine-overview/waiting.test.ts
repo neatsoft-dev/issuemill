@@ -94,6 +94,20 @@ describe(`waitingRows`, () => {
     ])
   })
 
+  it(`gives a GitHub question its valid parsed options and keeps its context as the reason`, () => {
+    const options = [{ label: `MIT`, detail: `` }, { label: `AGPL`, detail: `` }]
+    const rows = waitingRows([
+      ask({ kind: `question`, options, context: `Pick one.` }),
+      ask({ kind: `question`, options: [{ label: 7 }], createdAt: at(3) }),
+      ask({ kind: `action`, options, createdAt: at(4) }),
+    ], [])
+    expect(rows.map((row) => [row.kind, row.options, row.reason])).toEqual([
+      [`question`, options, `Pick one.`],
+      [`question`, [], `Some context`],
+      [`action`, [], `Some context`],
+    ])
+  })
+
   it(`passes on only the label and detail of a decision's untrusted options`, () => {
     const [row] = waitingRows([
       ask({ options: [{ label: `A`, detail: ``, html: `<script>`, extra: { deep: 1 } }] }),

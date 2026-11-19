@@ -10,7 +10,7 @@ import {
 } from "@domain/engine"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
 import { isoTime } from "./days.ts"
-import { decisionOf } from "./json.ts"
+import { choicesOf, decisionOf } from "./json.ts"
 
 /** An open ask as read. */
 export interface AskRecord {
@@ -127,6 +127,8 @@ export function waitingRows(
       ? decisionOf(ask.question, ask.options, ask.context)
       : null
     if (ask.kind === `decision` && decision === null) continue
+    // A GitHub question's options, parsed from its issue body, are offered as a decision's are.
+    const choices = decision?.options ?? (ask.kind === `question` ? choicesOf(ask.options) : [])
     if (ask.runId && (ask.kind === `decision` || ask.kind === `action`)) asked.add(ask.runId)
     rows.push({
       project: ask.project,
@@ -136,7 +138,7 @@ export function waitingRows(
       issue: ask.issue,
       runId: ask.runId,
       reason: decision ? `` : ask.context,
-      options: decision?.options ?? [],
+      options: choices,
       context: decision?.context ?? ``,
       since: ask.createdAt.toISOString(),
       ask: true,
@@ -171,8 +173,10 @@ export function waitingRows(
  * What waits on the owner, of `project` when given, and how fresh the engine's last GitHub check
  * of those repositories is. An ask is open while it is not closed, except a run's decision whose
  * queue item is no longer blocked by that run: the old engine closes those on its next tick and
- * hides them until then. Of the new engine's own asks, only a run's open decision whose item is
- * blocked on that run is listed. A project's asks are those of its `project` column, its blocked
+ * hides them until then. The old engine is switched off, so its GitHub asks are left out: the new
+ * engine's own open GitHub asks (sourced `github:`) stand for them, and its `waiting_checks` say
+ * how fresh they are. Of its other asks, only a run's open decision whose item is blocked on that
+ * run is listed. A project's asks are those of its `project` column, its blocked
  * items those of its issues' repository, and its checks those of a repository with its name;
  * another project's ask never hides this project's blocked item.
  */
@@ -185,7 +189,8 @@ export async function readWaiting(
     SELECT a.id, a.project, a.issue, a.run_id AS "runId", a.kind, a.question, a.options, a.context, a.url,
       a.created_at AS "createdAt"
     FROM engine_asks a
-    WHERE a.closed_at IS NULL AND NOT (a.kind = 'decision' AND a.source = a.run_id::text
+    WHERE a.closed_at IS NULL AND a.source NOT LIKE 'github:%'
+      AND NOT (a.kind = 'decision' AND a.source = a.run_id::text
       AND NOT EXISTS (SELECT 1 FROM engine_queue q WHERE q.issue = a.issue
         AND q.run_id = a.run_id AND q.status = 'blocked'))
     ORDER BY a.created_at, a.id`
@@ -193,9 +198,10 @@ export async function readWaiting(
     SELECT a.id, a.project, a.issue, a.run_id AS "runId", a.kind, a.question, a.options, a.context, a.url,
       a.created_at AS "createdAt"
     FROM asks a
-    WHERE a.closed_at IS NULL AND a.kind = 'decision' AND a.source = 'run:' || a.run_id::text
-      AND EXISTS (SELECT 1 FROM queue_items q WHERE q.run_id = a.run_id
-        AND q.status = ${QueueStatus.Blocked})
+    WHERE a.closed_at IS NULL AND (a.source LIKE 'github:%'
+      OR (a.kind = 'decision' AND a.source = 'run:' || a.run_id::text
+        AND EXISTS (SELECT 1 FROM queue_items q WHERE q.run_id = a.run_id
+          AND q.status = ${QueueStatus.Blocked})))
     ORDER BY a.created_at, a.id`
   const asks = [...mirrored, ...own].filter((row) => mine(row.project))
   const blocked = await sql<BlockedRecord[]>`
@@ -204,7 +210,7 @@ export async function readWaiting(
     WHERE status = 'blocked' ORDER BY updated_at, issue`
     .then((rows) => rows.filter((row) => mine(projectOf(row.issue, ``))))
   const checks = await sql<{ repo: string; checkedAt: Date; error: string | null }[]>`
-    SELECT repo, checked_at AS "checkedAt", error FROM engine_waiting_checks ORDER BY repo`
+    SELECT repo, checked_at AS "checkedAt", error FROM waiting_checks ORDER BY repo`
     .then((rows) => rows.filter((row) => mine(row.repo.split(`/`)[1] ?? ``)))
   const runIds = [...new Set([...asks, ...blocked].flatMap((row) => row.runId ? [row.runId] : []))]
   // The old engine writes `ask` for a push that says a decision waits on the owner.

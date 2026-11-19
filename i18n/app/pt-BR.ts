@@ -2204,6 +2204,8 @@ export default {
     "Próximo pedido no painel de resposta ou, com o painel fechado, a próxima linha",
   "Shortcuts.previousAsk":
     "Pedido anterior no painel de resposta ou, com o painel fechado, a linha anterior",
+  "Shortcuts.nextAskTyping": "Próximo pedido no painel de resposta, mesmo ao digitar uma nota",
+  "Shortcuts.previousAskTyping": "Pedido anterior no painel de resposta, mesmo ao digitar uma nota",
   "Shortcuts.undoAnswer": "Desfazer a última resposta",
   "Shortcuts.searchRuns": "Buscar execuções",
   "Shortcuts.clearFilters": "Limpar filtros",

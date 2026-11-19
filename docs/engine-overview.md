@@ -46,14 +46,15 @@ Now answers one question: what runs now, and what needs the owner. Top to bottom
    [engine's own pause](engine-pause.md) while any project is live, else the mirrored one (no button,
    so it is no red alarm: `engine.pause.set` lifts the own pause, and `agent-run unpause` on the old
    engine lifts the mirrored one), the newest GitHub check older than 15 minutes, and one per
-   repository the last check could not read.
+   repository the last check could not read, both from the new engine's `waiting_checks`.
 5. **Running now**: every run with status `running` in either engine, newest first, each linking to
    its page with its project, issue and title, a ticking time, its cost and "Now: <note>", the run's
    newest progress note cut to 200 characters. A run with no note shows no Now line, and a run of the
    new engine records no notes; its cost is its estimate until it ends. With nothing running, the section says
    the lead checks the queue every 30 minutes, or, when every project's lead limit is 0, says so
    with **Open projects**.
-6. **Needs you**, hidden when empty: the open asks and blocked queue items, oldest first, one line
+6. **Needs you**, hidden when empty: the open asks ([engine-asks.md](engine-asks.md): the new
+   engine's own GitHub asks, not the old engine's frozen ones) and blocked queue items, oldest first, one line
    each with its kind (an outlined badge, or for a blocked item the queue's "Blocked" status mark),
    project, age and "Pushed 14:02", the time of the run's first `ask` push at or after the row's
    start. The first 10 show; "Show N more" reveals the rest in place and moves
@@ -68,11 +69,16 @@ Now answers one question: what runs now, and what needs the owner. Top to bottom
 row in the answer panel (`libs/ui/now-answer-panel.tsx`, spy4x/ringmaster#250); a click or Enter on
 an unanswered row opens that row. The panel is a dialog from 640 px up and the whole page below.
 It shows one row as a `DecisionCard`, "2 of 5", its kind, project, run, age and GitHub link, its
-question focused:
+question focused, and under it the row's context: for a GitHub question or manual step, what the
+issue's body asks ([engine-waiting.md](engine-waiting.md#what-it-reads)), as plain text.
+**Previous ask** and **Next ask** show their key where the pointer is fine and list every key in
+their tooltip and `aria-keyshortcuts`: `k` and `j` anywhere in the panel but a text field, and
+Alt+↑ and Alt+↓ (⌥↑ and ⌥↓ on a Mac) everywhere, also while typing a note and with single-key
+shortcuts off. The row:
 
-- a decision: its options, the recommended one first and none chosen, by click or `1`–`9`, or the
-  owner's own words (`n`);
-- a question: "Your answer" and **Send answer**;
+- a decision, and a GitHub question whose body names valid options: its options, the recommended
+  one first and none chosen, by click or `1`–`9`, or the owner's own words (`n`);
+- any other question: "Your answer" and **Send answer**;
 - every other row, blocked items too: **Mark done** (`e`), with an optional note. An outside
   author's item says "Kept here only. Nothing is posted on an outsider's item."
 

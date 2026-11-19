@@ -6,10 +6,18 @@
  *
  * @module
  */
-import { Fragment, type JSX } from "preact"
+import { type ComponentChildren, Fragment, type JSX, type RefObject } from "preact"
 import { useRef } from "preact/hooks"
 import { Button } from "@spy4x/preact-ui/button"
 import { DecisionCard, type DecisionCardOption } from "@spy4x/preact-ui/decision-card"
+import {
+  ariaKeyShortcutList,
+  type HotkeyBinding,
+  hotkeyClickBinding,
+  useApplePlatform,
+  useHotkeys,
+} from "@spy4x/preact-ui/hotkeys"
+import { Kbd, keyFaces } from "@spy4x/preact-ui/kbd"
 import { Link } from "@spy4x/preact-ui/link"
 import { Modal } from "@spy4x/preact-ui/modal"
 import { Notice } from "@spy4x/preact-ui/notice"
@@ -77,9 +85,31 @@ export interface AnswerPanelProps extends AnswerBodyProps {
 const PANEL =
   `max-sm:m-0 max-sm:min-h-dvh max-sm:max-h-none max-sm:max-w-none max-sm:rounded-none max-sm:border-0 sm:max-w-xl`
 
+/**
+ * The keys of Previous and Next: `k` and `j` while single keys are on, and Alt with an arrow
+ * always, which also works while the note field has focus, since it types no character.
+ */
+export const MOVE_KEYS = {
+  previous: { single: `k`, chord: `alt+arrowup` },
+  next: { single: `j`, chord: `alt+arrowdown` },
+} as const
+
 /** The answer panel: Back, previous and next, then the row's `DecisionCard`. */
 export function AnswerPanel(props: AnswerPanelProps): JSX.Element {
   const { row, position, total, singleKeys, onMove, onClose } = props
+  const previous = useRef<HTMLButtonElement>(null)
+  const next = useRef<HTMLButtonElement>(null)
+  const inFields = (binding: HotkeyBinding) => ({ ...binding, inFields: true })
+  useHotkeys([
+    ...(singleKeys
+      ? [
+        hotkeyClickBinding(MOVE_KEYS.previous.single, () => previous.current),
+        hotkeyClickBinding(MOVE_KEYS.next.single, () => next.current),
+      ]
+      : []),
+    inFields(hotkeyClickBinding(MOVE_KEYS.previous.chord, () => previous.current)),
+    inFields(hotkeyClickBinding(MOVE_KEYS.next.chord, () => next.current)),
+  ])
   return (
     <Modal open onClose={onClose} ariaLabel={row.title} dataE2E="now-answer-panel" class={PANEL}>
       <div class="flex flex-col gap-4">
@@ -89,36 +119,75 @@ export function AnswerPanel(props: AnswerPanelProps): JSX.Element {
             {T.back}
           </Button>
           <span class="ms-auto" />
-          <Button
-            variant="icon"
-            aria-label={T.previousAsk}
-            title={T.previousAsk}
-            class="size-11 sm:size-9"
+          <MoveButton
+            buttonRef={previous}
+            label={T.previousAsk}
+            keys={MOVE_KEYS.previous}
+            singleKeys={singleKeys}
             disabled={position <= 1}
-            hotkey={singleKeys ? `k` : undefined}
             onClick={() =>
               onMove(-1)}
-            data-e2e="now-panel-previous"
+            e2e="now-panel-previous"
           >
             <IconArrowUp class="size-4" aria-hidden="true" />
-          </Button>
-          <Button
-            variant="icon"
-            aria-label={T.nextAsk}
-            title={T.nextAsk}
-            class="size-11 sm:size-9"
+          </MoveButton>
+          <MoveButton
+            buttonRef={next}
+            label={T.nextAsk}
+            keys={MOVE_KEYS.next}
+            singleKeys={singleKeys}
             disabled={position >= total}
-            hotkey={singleKeys ? `j` : undefined}
             onClick={() =>
               onMove(1)}
-            data-e2e="now-panel-next"
+            e2e="now-panel-next"
           >
             <IconArrowDown class="size-4" aria-hidden="true" />
-          </Button>
+          </MoveButton>
         </div>
         <AnswerBody {...props} autoFocus />
       </div>
     </Modal>
+  )
+}
+
+/**
+ * Previous or Next: its arrow, then its first key as a `Kbd` hint where the pointer is fine (a
+ * phone has no keyboard), every key in its tooltip and in `aria-keyshortcuts`.
+ */
+function MoveButton(
+  { buttonRef, label, keys, singleKeys, disabled, onClick, e2e, children }: {
+    buttonRef: RefObject<HTMLButtonElement>
+    label: string
+    keys: { single: string; chord: string }
+    singleKeys: boolean
+    disabled: boolean
+    onClick: () => void
+    e2e: string
+    children: ComponentChildren
+  },
+): JSX.Element {
+  const apple = useApplePlatform()
+  const shown = singleKeys ? [keys.single, keys.chord] : [keys.chord]
+  const words = shown.map((each) =>
+    keyFaces(each, apple).map((face) => face.text).join(apple ? `` : `+`)
+  )
+  return (
+    <Button
+      ref={buttonRef}
+      variant="ghost"
+      aria-label={label}
+      title={T.withKeys(label, words)}
+      aria-keyshortcuts={ariaKeyShortcutList(shown, apple)}
+      class="min-h-11 min-w-11 gap-2 px-2 sm:min-h-9 sm:min-w-9"
+      disabled={disabled}
+      onClick={onClick}
+      data-e2e={e2e}
+    >
+      {children}
+      <span aria-hidden="true" class="hidden pointer-fine:inline-flex" data-e2e={`${e2e}-key`}>
+        <Kbd keys={shown[0]} apple={apple} />
+      </span>
+    </Button>
   )
 }
 
@@ -185,7 +254,8 @@ function AnswerCard(
     AnswerBodyProps,
 ): JSX.Element {
   const send = (note: string) => onAnswer(note === `` ? {} : { note })
-  const decision = row.kind === `decision` && row.options.length > 0
+  // A GitHub question offers the options its issue body names, as a decision does.
+  const decision = (row.kind === `decision` || row.kind === `question`) && row.options.length > 0
   const options: DecisionCardOption[] = decision
     ? row.options.map((option, index) => ({
       id: String(index),

@@ -5,9 +5,9 @@ list, ported from the old engine's `src/waiting.ts`
 ([spy4x/ringmaster#191](https://github.com/spy4x/ringmaster/issues/191)). Each tick pass reads it
 at most every 10 minutes into the `waiting` table and mirrors it into [asks](engine-asks.md).
 
-Until the handover ([spy4x/ringmaster#60](https://github.com/spy4x/ringmaster/issues/60)), the
-dashboard's card reads the mirrored `engine_asks`, so the rows this mirror writes show in no screen
-yet.
+The old engine is switched off, so its mirrored GitHub asks and checks are frozen. Now's "Needs you"
+card lists the open asks this mirror writes instead, their options and context with them, and its
+freshness banners read `waiting_checks` ([engine-overview.md](engine-overview.md#now)).
 
 **You need:** what the [tick](engine-queue.md) needs: this instance's Postgres with its migrations
 applied, the mirror filling `engine_projects`, and `gh` signed in on the `PATH`.
@@ -33,6 +33,13 @@ Each open item gives at most one row:
 A question's options are the list items `A` to `E` under "What I suggest" (else anywhere in the
 body) with a "My pick: X" line, the pick first. Fewer than two, a repeated letter or no pick among
 them gives none, and the reason asks for an answer on the issue instead.
+
+A `question` or `manual` row also carries what its body asks of the owner, so the answer panel
+shows it without a trip to GitHub: the body's `## In short` section, where the agents' issue
+shape states the question or the owner's step, else its first paragraph before any heading.
+Whole-line HTML comments (the `<!-- agent -->` mark) and bold marks are dropped, line breaks stay,
+and the text is cut to 1,000 characters with an ellipsis. It stays untrusted text: the screen
+renders it as plain text, never as HTML or Markdown.
 
 Bodies and comments are untrusted. Each is read up to 65,536 characters, GitHub's own limit, and
 every pattern runs in time linear in its length: two of the old engine's patterns backtracked in
@@ -61,17 +68,18 @@ prints the step under `waiting`:
 { "read": true, "repos": 3, "rows": 8, "opened": 8, "closed": 0, "stale": 0, "errors": [] }
 ```
 
-`opened` counts the asks opened, opened again or given new options or reason; `closed` the asks
+`opened` counts the asks opened, opened again or given new options or context; `closed` the asks
 closed because their item left or their project is no longer read.
 
 ## The mirror into asks
 
 As the old engine's `syncGithubAsks`: each row is an ask of the row's kind, sourced
 `github:<kind>:<url>`, with the project (the repository's name), the issue (`owner/repo#n` of the
-URL), the title as the question, the reason as the context, the options and the URL. A new row
-opens an ask; one that went and came back while unanswered opens again; an open GitHub ask of the
-project that is not among the rows closes. An unanswered ask takes the row's current options and
-reason. An ask the owner answered stays closed. An ask already as its row says is not written, so
+URL), the title as the question, the options and the URL. Its context is the body's text above,
+a blank line and the reason, or the reason alone when the body gives none. A new row opens an
+ask; one that went and came back while unanswered opens again; an open GitHub ask of the project
+that is not among the rows closes. An unanswered ask takes the row's current options and context,
+so an edited issue body shows on the next read. An ask the owner answered stays closed. An ask already as its row says is not written, so
 a second read of the same GitHub state changes nothing.
 
 ## Stale decisions
@@ -97,7 +105,8 @@ Both come from `2026_12_16_0011_engine_waiting.sql`, with the old engine's colum
 
 ## Code
 
-`libs/server/engine-waiting/`: `classify.ts` the kinds and the options parser, `waiting.ts` the
+`libs/server/engine-waiting/`: `classify.ts` the kinds, the options parser and the body's text
+(`askText`), `waiting.ts` the
 read, the mirror and the stale decisions. The `gh` calls are `waitingIssues` and `waitingPulls` in
 `libs/server/engine-queue/github.ts`. Tests: `classify.test.ts` beside the code, with the old
 engine's cases, and `tests/integration/engine-waiting.integration.test.ts` on Postgres.

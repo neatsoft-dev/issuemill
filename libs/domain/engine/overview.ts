@@ -293,7 +293,10 @@ export interface WaitingRow {
   runId: string | null
   /** Another ask's context or a blocked item's reason; empty for a decision. */
   reason: string
-  /** A decision's choices, the recommended one first; empty for every other row. */
+  /**
+   * A decision's choices, or a GitHub question's parsed ones, the recommended one first; empty for
+   * every other row.
+   */
   options: DecisionChoice[]
   /** What a decision says the owner needs to know; empty for every other row. */
   context: string

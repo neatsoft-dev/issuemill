@@ -1,7 +1,15 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import type { WaitingIssue, WaitingPull } from "@server/engine-queue/github.ts"
-import { classify, parseOptions, REASONS, refOfUrl, saysGateFailed } from "./classify.ts"
+import {
+  ASK_TEXT_MAX,
+  askText,
+  classify,
+  parseOptions,
+  REASONS,
+  refOfUrl,
+  saysGateFailed,
+} from "./classify.ts"
 
 // The old engine's cases (`src/waiting.test.ts`), with the same answers.
 
@@ -183,6 +191,38 @@ Deno.test(`a needs-decision issue with options carries them and asks for a pick`
   expect([plain.options, plain.reason]).toEqual([[], REASONS.question])
   expect(picks.options).toEqual([{ label: `B. No`, detail: `` }, { label: `A. Yes`, detail: `` }])
   expect(picks.reason).toBe(REASONS.pick)
+})
+
+Deno.test(`a needs-decision issue's question and a manual issue's step come from its "In short"`, () => {
+  const body = (text: string) =>
+    `<!-- agent -->\nAsked for by the owner.\n\n## In short\n\n${text}\n\n## Why it matters\n\nCost.`
+  const [step, question, pull] = classify(
+    `financy`,
+    [
+      { ...issue(1, [`manual`]), body: body(`Rotate the **Stripe** key.\nThen restart.`) },
+      { ...issue(2, [`needs-decision`]), body: body(`Postgres or SQLite?`) },
+    ],
+    [pr(9)],
+    NOW,
+  )
+  expect([step.text, question.text]).toEqual([
+    `Rotate the Stripe key.\nThen restart.`,
+    `Postgres or SQLite?`,
+  ])
+  expect(pull.text).toBe(``)
+})
+
+Deno.test(`without "In short", the text is the first paragraph before any heading, without the agent mark`, () => {
+  expect(askText(`<!-- agent -->\r\nWhich one?\r\nPick fast.\r\n\r\nMore.`)).toBe(
+    `Which one?\nPick fast.`,
+  )
+  expect(askText(`## What I suggest\n\n- A. Yes.\n- B. No.\n\nMy pick: B.`)).toBe(``)
+  expect(askText(``)).toBe(``)
+})
+
+Deno.test(`a long question is cut to its limit with an ellipsis`, () => {
+  const text = askText(`## In short\n\n${`word `.repeat(1000)}`)
+  expect([text.length <= ASK_TEXT_MAX, text.endsWith(`word…`)]).toEqual([true, true])
 })
 
 Deno.test(`an issue or PR address gives its reference, any other address none`, () => {

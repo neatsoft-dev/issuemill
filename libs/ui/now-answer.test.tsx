@@ -158,12 +158,13 @@ const panel = () => one(`now-answer-panel`)
 const question = () => panel()?.querySelector(`h2`)?.textContent ?? null
 
 /** Presses a key on `target`, as a keyboard with `code` under it would. */
-async function press(key: string, code: string, target?: Element) {
+async function press(key: string, code: string, target?: Element, altKey = false) {
   await act(() => {
     ;(target ?? document.activeElement ?? document.body).dispatchEvent(
       new window.KeyboardEvent(`keydown`, {
         key,
         code,
+        altKey,
         bubbles: true,
         cancelable: true,
       }) as unknown as Event,
@@ -271,6 +272,15 @@ describe(`Now's answer panel`, () => {
     expect(sent).toEqual([{ title: `Question 1?`, answer: { note: `Use Postgres` } }])
   })
 
+  it(`offers a GitHub question's options as a decision's, with its issue's question as context`, async () => {
+    const sent = await mount([ask(1, { kind: `question`, reason: `Pick a licence.`, context: `` })])
+    await press(`a`, `KeyA`, document.body)
+    expect(panel()?.textContent).toContain(`Wait a week`)
+    expect(panel()?.textContent).toContain(`Pick a licence.`)
+    await press(`2`, `Digit2`)
+    expect(sent).toEqual([{ title: `Question 1?`, answer: { option: 1 } }])
+  })
+
   it(`does nothing for 1, e or j while single-key shortcuts are off`, async () => {
     const sent = await mount([ask(1), ask(2, { kind: `manual`, options: [] })], {
       singleKeys: false,
@@ -331,6 +341,54 @@ describe(`Now's answer panel`, () => {
     expect(question()).toBe(`Question 3?`)
     await press(`k`, `KeyK`)
     expect([question(), panel()?.textContent?.includes(`2 of 3`)]).toEqual([`Question 2?`, true])
+  })
+
+  it(`moves with j and k while focus is on an option`, async () => {
+    await mount([ask(1), ask(2)])
+    await press(`a`, `KeyA`, document.body)
+    const option = panel()!.querySelector<HTMLElement>(`[role="group"] button`)!
+    option.focus()
+    await press(`j`, `KeyJ`, option)
+    expect(question()).toBe(`Question 2?`)
+    await press(`k`, `KeyK`, panel()!.querySelector(`[role="group"] button`)!)
+    expect(question()).toBe(`Question 1?`)
+  })
+
+  it(`moves with Alt and an arrow while typing a note, where j only types`, async () => {
+    await mount([ask(1, { kind: `question`, options: [] }), ask(2), ask(3)])
+    await press(`a`, `KeyA`, document.body)
+    const field = () => panel()!.querySelector(`textarea`)!
+    await press(`j`, `KeyJ`, field())
+    expect(question()).toBe(`Question 1?`)
+    await press(`ArrowDown`, `ArrowDown`, field(), true)
+    expect(question()).toBe(`Question 2?`)
+    await press(`ArrowUp`, `ArrowUp`, document.body, true)
+    expect(question()).toBe(`Question 1?`)
+  })
+
+  it(`moves with Alt and an arrow while single-key shortcuts are off`, async () => {
+    await mount([ask(1), ask(2)], { singleKeys: false })
+    await act(() => one(`now-answer-next`)!.click())
+    await press(`ArrowDown`, `ArrowDown`, undefined, true)
+    expect(question()).toBe(`Question 2?`)
+  })
+
+  it(`shows Next's and Previous' keys on the button, in its tooltip and to screen readers`, async () => {
+    await mount([ask(1), ask(2)])
+    await press(`a`, `KeyA`, document.body)
+    const next = one(`now-panel-next`)!
+    expect([
+      next.getAttribute(`aria-label`),
+      next.getAttribute(`title`),
+      next.getAttribute(`aria-keyshortcuts`),
+      one(`now-panel-next-key`)?.textContent,
+      one(`now-panel-previous`)?.getAttribute(`aria-keyshortcuts`),
+    ]).toEqual([`Next ask`, `Next ask (J or Alt+↓)`, `J Alt+ArrowDown`, `J`, `K Alt+ArrowUp`])
+    await mount([ask(1), ask(2)], { singleKeys: false })
+    expect([
+      one(`now-panel-next`)!.getAttribute(`title`),
+      one(`now-panel-next`)!.getAttribute(`aria-keyshortcuts`),
+    ]).toEqual([`Next ask (Alt+↓)`, `Alt+ArrowDown`])
   })
 
   it(`says nothing is posted on an outsider's item, and offers Mark done`, async () => {

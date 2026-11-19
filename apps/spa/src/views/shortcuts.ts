@@ -31,7 +31,8 @@ export interface SpaShortcutPorts {
 }
 
 /**
- * Now's answer keys, listed only: Answer next binds `a`, the answer panel `j`, `k` and its card's
+ * Now's answer keys, listed only: Answer next binds `a`, the answer panel `j`, `k`, Alt with an
+ * arrow (`MOVE_KEYS`, which also work while typing a note) and its card's
  * `1` to `9`, `e` and `n` (`1` stands for all nine), and Now's view the undo keys.
  */
 const NOW_ROWS = [
@@ -41,6 +42,8 @@ const NOW_ROWS = [
   { keys: "n", description: `Shortcuts.addNote` },
   { keys: "j", description: `Shortcuts.nextAsk` },
   { keys: "k", description: `Shortcuts.previousAsk` },
+  { keys: "alt+arrowdown", description: `Shortcuts.nextAskTyping` },
+  { keys: "alt+arrowup", description: `Shortcuts.previousAskTyping` },
   { keys: UNDO_KEYS, description: `Shortcuts.undoAnswer` },
 ] as const
 

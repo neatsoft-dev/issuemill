@@ -9,7 +9,6 @@
  * @module
  */
 import type postgres from "postgres"
-import { type } from "arktype"
 import {
   answerChoice,
   type AnswerInput,
@@ -39,8 +38,6 @@ export type UndoOutcome = `undone` | `not_found` | `undone_already`
 /** The audit rows' `entity_type`; `entity_id` is the answer's id. */
 export const ANSWER_ENTITY = `ask_answer`
 
-const Labels = type({ label: `string` }).array()
-
 /**
  * Stores `input`'s answer to the row it addresses when that row waits on the owner now, by the
  * rule {@link readWaiting} lists rows by, and has no live answer. In one transaction it writes the
@@ -66,12 +63,8 @@ export async function answerRow(
     )
     if (!row) return { outcome: `not_waiting` }
     if (row.answer !== null) return { outcome: `answered_already` }
-    const options = askId !== null && row.kind === `decision`
-      ? await db<{ options: unknown }[]>`
-        SELECT options FROM engine_asks WHERE id = ${askId}
-        UNION ALL SELECT options FROM asks WHERE id = ${askId}`
-        .then(([ask]) => Labels.assert(ask.options).map((option) => option.label))
-      : []
+    // The row's options, validated by readWaiting, are the ones the answer panel offered.
+    const options = row.options.map((choice) => choice.label)
     const choice = answerChoice(row.kind, options, option, input.note ?? null)
     if (choice === `empty` || choice === `option_invalid`) return { outcome: choice }
     const id = uuidV7()

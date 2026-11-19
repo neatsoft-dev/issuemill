@@ -2295,6 +2295,8 @@ export default {
   "Shortcuts.addNote": "Добавить заметку в панели ответа",
   "Shortcuts.nextAsk": "Следующий пункт в панели ответа, а без панели — следующая строка",
   "Shortcuts.previousAsk": "Предыдущий пункт в панели ответа, а без панели — предыдущая строка",
+  "Shortcuts.nextAskTyping": "Следующий пункт в панели ответа, даже во время ввода заметки",
+  "Shortcuts.previousAskTyping": "Предыдущий пункт в панели ответа, даже во время ввода заметки",
   "Shortcuts.undoAnswer": "Отменить последний ответ",
   "Shortcuts.searchRuns": "Искать запуски",
   "Shortcuts.clearFilters": "Сбросить фильтры",

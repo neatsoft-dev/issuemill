@@ -133,6 +133,7 @@ const DECISION_OPTIONS = [{ label: "Ship it", detail: "Merge as is" }, {
   label: "Wait",
   detail: "",
 }]
+const QUESTION_OPTIONS = [{ label: "MIT", detail: "" }, { label: "AGPL", detail: "" }]
 
 async function run(
   sql: postgres.Sql,
@@ -277,8 +278,8 @@ async function seedEngine(sql: postgres.Sql) {
     context: "",
     createdAt: "2026-11-12T03:00:00Z",
   })
-  // A GitHub question without options: shown, asking for text, its context as the reason.
-  await ask("019a0000-0000-7000-8000-0000000000a6", {
+  // The old engine's GitHub question: frozen since it was switched off, so it is left out.
+  await ask("019a0000-0000-7000-8000-0000000000a7", {
     project: "seed",
     issue: "spy4x/seed#7",
     runId: null,
@@ -289,7 +290,17 @@ async function seedEngine(sql: postgres.Sql) {
     context: "Asked on the issue",
     createdAt: "2026-11-12T04:00:00Z",
   })
+  // The new engine's GitHub question: shown with its parsed options, its context as the reason.
+  await sql`INSERT INTO asks (id, project, issue, source, kind, question, options, context, url,
+      created_at)
+    VALUES ('019a0000-0000-7000-8000-0000000000a6', 'seed', 'spy4x/seed#7',
+      'github:question:https://github.com/spy4x/seed/issues/7', 'question', 'Which licence?',
+      ${sql.json(QUESTION_OPTIONS)}, 'Pick one.', 'https://github.com/spy4x/seed/issues/7',
+      '2026-11-12T04:00:00Z')`
+  // The old engine's checks are frozen too: only the new engine's say how fresh GitHub is.
   await sql`INSERT INTO engine_waiting_checks (repo, checked_at, error) VALUES
+    ('spy4x/seed', '2026-11-12T10:00:00Z', 'HTTP 500')`
+  await sql`INSERT INTO waiting_checks (repo, checked_at, error) VALUES
     ('spy4x/financy', '2026-11-12T09:00:00Z', 'HTTP 502'),
     ('spy4x/seed', '2026-11-12T09:30:00Z', NULL)`
 }
@@ -335,12 +346,12 @@ const QUESTION_ROW = {
   project: "seed",
   kind: "question",
   title: "Which licence?",
-  url: null,
+  url: "https://github.com/spy4x/seed/issues/7",
   issue: "spy4x/seed#7",
   runId: null,
-  reason: "Asked on the issue",
+  reason: "Pick one.",
   since: "2026-11-12T04:00:00.000Z",
-  ask: { id: "019a0000-0000-7000-8000-0000000000a6", options: [], context: "" },
+  ask: { id: "019a0000-0000-7000-8000-0000000000a6", options: QUESTION_OPTIONS, context: "" },
 }
 
 Deno.test("refuses a call without a live operator token, and audits revoked, expired and below-operator ones", async () => {
@@ -404,7 +415,7 @@ Deno.test("an operator's token initializes and lists the tools", async () => {
   })
 })
 
-Deno.test("needs_me answers the old dashboard's waiting rows, oldest first", async () => {
+Deno.test("needs_me answers Now's waiting rows, oldest first, without the old engine's frozen GitHub asks and checks", async () => {
   await withSchema(async (sql) => {
     await seedEngine(sql)
     const { tool } = buildApp(sql)
@@ -457,6 +468,24 @@ Deno.test("needs_me leaves out an ask and a blocked item answered on Now, and li
       BLOCKED_ROW,
       QUESTION_ROW,
     ])
+  })
+})
+
+Deno.test("answers the new engine's GitHub question by one of its options, and lists it again after Undo", async () => {
+  await withSchema(async (sql) => {
+    await seedEngine(sql)
+    const { tool } = buildApp(sql)
+    const { secret, userId } = await personWithToken(sql, UserRole.OPERATOR)
+    const actor = { userId, requestId: null }
+    const askId = QUESTION_ROW.ask.id
+    expect((await answerRow(sql, { askId, option: 2 }, actor)).outcome).toBe("option_invalid")
+    const answered = await answerRow(sql, { askId, option: 1 }, actor)
+    if (answered.outcome !== "answered") throw new Error(`not answered: ${answered.outcome}`)
+    expect(answered.answer).toMatchObject({ kind: "answer", option: "AGPL", note: null })
+    expect((await tool(secret, "needs_me")).rows).not.toContainEqual(QUESTION_ROW)
+
+    expect(await undoAnswer(sql, answered.answer.id, actor)).toBe("undone")
+    expect((await tool(secret, "needs_me")).rows).toContainEqual(QUESTION_ROW)
   })
 })
 

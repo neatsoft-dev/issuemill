@@ -2046,6 +2046,8 @@ export default {
   "Shortcuts.addNote": "Add a note in the answer panel",
   "Shortcuts.nextAsk": "Next ask in the answer panel, else the next row",
   "Shortcuts.previousAsk": "Previous ask in the answer panel, else the previous row",
+  "Shortcuts.nextAskTyping": "Next ask in the answer panel, also while typing a note",
+  "Shortcuts.previousAskTyping": "Previous ask in the answer panel, also while typing a note",
   "Shortcuts.undoAnswer": "Undo the last answer",
   "Shortcuts.searchRuns": "Search runs",
   "Shortcuts.clearFilters": "Clear filters",

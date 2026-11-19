@@ -2161,6 +2161,9 @@ export default {
   "Shortcuts.addNote": "Im Antwortbereich eine Notiz hinzufügen",
   "Shortcuts.nextAsk": "Nächste Anfrage im Antwortbereich, sonst nächste Zeile",
   "Shortcuts.previousAsk": "Vorherige Anfrage im Antwortbereich, sonst vorherige Zeile",
+  "Shortcuts.nextAskTyping": "Nächste Anfrage im Antwortbereich, auch beim Tippen einer Notiz",
+  "Shortcuts.previousAskTyping":
+    "Vorherige Anfrage im Antwortbereich, auch beim Tippen einer Notiz",
   "Shortcuts.undoAnswer": "Letzte Antwort rückgängig machen",
   "Shortcuts.searchRuns": "Läufe durchsuchen",
   "Shortcuts.clearFilters": "Filter zurücksetzen",

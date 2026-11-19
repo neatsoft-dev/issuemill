@@ -66,14 +66,14 @@ describe(`needsMe`, () => {
     expect(answer([ask(`a1`, { kind: `decision`, options: [] })])).toEqual([])
   })
 
-  it(`gives a question, with or without options, and an action no options and its context as the reason`, () => {
+  it(`gives a question its parsed options and an action none, each with its context as the reason`, () => {
     const rows = answer([
       ask(`a1`, { kind: `question`, options: OPTIONS }),
       ask(`a2`, { kind: `question` }),
       ask(`a3`, { kind: `action` }),
     ])
     expect(rows.map((row) => [row.kind, row.reason, row.ask])).toEqual([
-      [`question`, `Context a1`, { id: ask(`a1`, {}).id, options: [], context: `` }],
+      [`question`, `Context a1`, { id: ask(`a1`, {}).id, options: OPTIONS, context: `` }],
       [`question`, `Context a2`, { id: ask(`a2`, {}).id, options: [], context: `` }],
       [`action`, `Context a3`, { id: ask(`a3`, {}).id, options: [], context: `` }],
     ])

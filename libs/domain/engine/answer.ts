@@ -99,8 +99,9 @@ export interface AnswerChoice {
 /**
  * What answering a row of `kind` (an ask's kind, or `blocked`) with `option` and `note` stores,
  * the old engine's rules: a `decision` takes an option among `options` (the labels), a note, or
- * both, and is `empty` with neither; every other row is Mark done, its note optional, and any
- * option is `option_invalid`, as is an index past the decision's options.
+ * both, and is `empty` with neither; a GitHub `question` takes one of its parsed options the same
+ * way, else it is Mark done like every other row, its note optional. Any other option is
+ * `option_invalid`, as is an index past the row's options.
  */
 export function answerChoice(
   kind: string,
@@ -108,7 +109,7 @@ export function answerChoice(
   option: number | undefined,
   note: string | null,
 ): AnswerChoice | `empty` | `option_invalid` {
-  if (kind !== `decision`) {
+  if (kind !== `decision` && !(kind === `question` && option !== undefined)) {
     return option === undefined
       ? { kind: `done`, optionIndex: null, optionLabel: null, note }
       : `option_invalid`

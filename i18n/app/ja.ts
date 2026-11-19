@@ -1989,6 +1989,8 @@ export default {
   "Shortcuts.addNote": "回答パネルでメモを追加",
   "Shortcuts.nextAsk": "次の確認事項へ（回答パネル以外では次の行へ）",
   "Shortcuts.previousAsk": "前の確認事項へ（回答パネル以外では前の行へ）",
+  "Shortcuts.nextAskTyping": "回答パネルで次の確認事項へ（メモの入力中も使えます）",
+  "Shortcuts.previousAskTyping": "回答パネルで前の確認事項へ（メモの入力中も使えます）",
   "Shortcuts.undoAnswer": "直前の回答を元に戻す",
   "Shortcuts.searchRuns": "実行を検索",
   "Shortcuts.clearFilters": "フィルターをクリア",

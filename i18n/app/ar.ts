@@ -2359,6 +2359,8 @@ export default {
   "Shortcuts.addNote": "إضافة ملاحظة في لوحة الرد",
   "Shortcuts.nextAsk": "الطلب التالي في لوحة الرد، وإلا فالصف التالي",
   "Shortcuts.previousAsk": "الطلب السابق في لوحة الرد، وإلا فالصف السابق",
+  "Shortcuts.nextAskTyping": "الطلب التالي في لوحة الرد، حتى أثناء كتابة ملاحظة",
+  "Shortcuts.previousAskTyping": "الطلب السابق في لوحة الرد، حتى أثناء كتابة ملاحظة",
   "Shortcuts.undoAnswer": "التراجع عن آخر رد",
   "Shortcuts.searchRuns": "البحث في التشغيلات",
   "Shortcuts.clearFilters": "مسح عوامل التصفية",

@@ -1820,6 +1820,8 @@ export default {
   "Shortcuts.addNote": "在回复面板中添加备注",
   "Shortcuts.nextAsk": "在回复面板中切换到下一项；面板未打开时移到下一行",
   "Shortcuts.previousAsk": "在回复面板中切换到上一项；面板未打开时移到上一行",
+  "Shortcuts.nextAskTyping": "在回复面板中切换到下一项，输入备注时也可用",
+  "Shortcuts.previousAskTyping": "在回复面板中切换到上一项，输入备注时也可用",
   "Shortcuts.undoAnswer": "撤销上一次回复",
   "Shortcuts.searchRuns": "搜索运行",
   "Shortcuts.clearFilters": "清除筛选",

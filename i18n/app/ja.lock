@@ -1396,6 +1396,7 @@ Shortcuts.leadLimit	2f5b202e9a8d8eaf
 Shortcuts.markDone	a183e71cc4734480
 Shortcuts.newNote	65172f113ffe39ad
 Shortcuts.nextAsk	142b261f27bdfda9
+Shortcuts.nextAskTyping	f95f43b48b5cfb1a
 Shortcuts.nextMonth	74e53211fef4b4d4
 Shortcuts.nextProject	7b5444664233f042
 Shortcuts.nextRun	b3c0ab96930c9e21
@@ -1407,6 +1408,7 @@ Shortcuts.openRun	f04fd8691db884ad
 Shortcuts.page	ebf2023c7ca044e4
 Shortcuts.palette	2fee1e28c0d6bf3a
 Shortcuts.previousAsk	71db3cfcc17f50ba
+Shortcuts.previousAskTyping	98e455d57702eae6
 Shortcuts.previousMonth	6a2769502a5dda78
 Shortcuts.previousProject	309b9e704dbee3f4
 Shortcuts.previousRun	faa75779504c1592

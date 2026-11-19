@@ -154,6 +154,8 @@ Deno.test(`the overview of a mirrored fixture, read through the API's camelCase 
     expect([overview.runs[0].reviewRounds, overview.runs[0].ciWaitSec]).toEqual([2, 61.6])
     expect(overview.runs[2].project).toBe(`other`)
 
+    // The old engine is switched off, so its GitHub checks are frozen and Now leaves them out: the
+    // fixture has none of the new engine's own.
     expect(overview.waiting).toEqual({
       rows: [{
         project: `seed`,
@@ -171,8 +173,8 @@ Deno.test(`the overview of a mirrored fixture, read through the API's camelCase 
         askId: null,
         answer: null,
       }],
-      checkedAt: `2026-11-11T20:45:54.012Z`,
-      failures: [{ repo: `spy4x/ringmaster`, at: `2026-11-11T20:40:00.000Z`, error: `HTTP 502` }],
+      checkedAt: null,
+      failures: [],
     })
 
     expect(overview.queue).toEqual({
@@ -277,10 +279,7 @@ Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numb
     expect(seed.waiting.rows.map((row) => [row.kind, row.issue])).toEqual([
       [`blocked`, `spy4x/seed#7`],
     ])
-    expect([seed.waiting.checkedAt, seed.waiting.failures]).toEqual([
-      `2026-11-11T20:45:54.012Z`,
-      [],
-    ])
+    expect([seed.waiting.checkedAt, seed.waiting.failures]).toEqual([null, []])
     expect(seed.queue.counts).toEqual({ blocked: 1 })
     expect(seed.queue.open.map((item) => item.issue)).toEqual([`spy4x/seed#7`])
 
@@ -301,9 +300,8 @@ Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numb
     expect(ringmaster?.waiting.rows.map((row) => [row.kind, row.title, row.reason])).toEqual([
       [`action`, `Merge the PR`, `Needs your merge.`],
     ])
-    expect(ringmaster?.waiting.failures.map((failure) => failure.repo)).toEqual([
-      `spy4x/ringmaster`,
-    ])
+    // The old engine's failed check is frozen, so Now leaves it out.
+    expect(ringmaster?.waiting.failures).toEqual([])
     expect(ringmaster?.queue).toMatchObject({ counts: { waiting: 1, done: 2 } })
     expect(ringmaster?.queue.open.map((item) => item.issue)).toEqual([`spy4x/ringmaster#62`])
 

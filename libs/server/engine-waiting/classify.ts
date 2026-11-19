@@ -39,7 +39,12 @@ export interface WaitingItem {
   since: string
   /** A `question`'s options parsed from its issue body, the pick first; empty for the rest. */
   options: DecisionOption[]
+  /** What a `manual` or `question` issue's body asks of the owner ({@link askText}); else empty. */
+  text: string
 }
+
+/** The longest {@link askText}, in characters, before it is cut with an ellipsis. */
+export const ASK_TEXT_MAX = 1000
 
 /** The reason line of each kind; an outsider's names its login. */
 export const REASONS: Record<Exclude<WaitingKind, `outside`> | `pick`, string> = {
@@ -78,6 +83,50 @@ const PICK = /\bmy pick(?:\s+is)?\s*(?::\s*)?(?:\*+\s*)?(?:option\s+)?([A-E])\b/
 /** The longest label taken from an option's first sentence, in characters. */
 const MAX_LABEL = 80
 
+/** The text under the `## <heading>` line of `body`, up to the next `## ` heading, or `null`. */
+function sectionOf(body: string, heading: string): string | null {
+  return new RegExp(`^##\\s+${heading}\\s*$([\\s\\S]*?)(?=^##\\s|(?![\\s\\S]))`, `im`)
+    .exec(body)?.[1] ?? null
+}
+
+const isComment = (line: string) => line.startsWith(`<!--`) && line.endsWith(`-->`)
+
+/**
+ * The first run of lines that are neither blank nor an HTML comment, before the first heading: the
+ * options list under "What I suggest" is shown as options, never as the question.
+ */
+function firstParagraph(body: string): string {
+  const lines: string[] = []
+  for (const line of body.split(`\n`)) {
+    const trimmed = line.trim()
+    if (trimmed.startsWith(`#`)) break
+    if (trimmed !== `` && !isComment(trimmed)) lines.push(line)
+    else if (lines.length > 0) break
+  }
+  return lines.join(`\n`)
+}
+
+/**
+ * What an issue's body asks of the owner, for the ask's context: its "In short" section, which the
+ * agents' issue shape puts first and where a `needs-decision` issue states its question and a
+ * `manual` one the owner's step, else its first paragraph before any heading. Whole-line HTML comments (the
+ * `<!-- agent -->` mark) and bold marks go, line breaks stay, and the text is cut to
+ * {@link ASK_TEXT_MAX} with an ellipsis. It is still untrusted text: the screen renders it as
+ * text, never as HTML or Markdown. An empty body gives an empty string.
+ */
+export function askText(text: string): string {
+  const body = text.slice(0, TEXT_MAX).replaceAll(`\r\n`, `\n`)
+  const source = sectionOf(body, `In short`) ?? firstParagraph(body)
+  const plain = source.split(`\n`)
+    .filter((line) => !isComment(line.trim()))
+    .map((line) => line.trimEnd())
+    .join(`\n`)
+    .replaceAll(`**`, ``)
+    .replace(/\n{3,}/g, `\n\n`)
+    .trim()
+  return plain.length <= ASK_TEXT_MAX ? plain : `${plain.slice(0, ASK_TEXT_MAX - 1).trimEnd()}…`
+}
+
 /**
  * The options of a `needs-decision` issue, written as the issues skill asks: list items `A`, `B`…
  * under "What I suggest" (else anywhere in the body), and a "My pick: X" line. The pick comes
@@ -88,8 +137,7 @@ const MAX_LABEL = 80
  */
 export function parseOptions(text: string): DecisionOption[] {
   const body = text.slice(0, TEXT_MAX)
-  const section = /^##\s+What I suggest\s*$([\s\S]*?)(?=^##\s|(?![\s\S]))/im.exec(body)?.[1] ??
-    body
+  const section = sectionOf(body, `What I suggest`) ?? body
   const found: { letter: string; text: string }[] = []
   let open: { letter: string; text: string } | null = null
   for (const line of section.split(`\n`)) {
@@ -155,6 +203,7 @@ export function classify(
     reason: string,
     since: string,
     options: DecisionOption[] = [],
+    text = ``,
   ) =>
     rows.push({
       project,
@@ -165,14 +214,16 @@ export function classify(
       author: login(item),
       since,
       options,
+      text,
     })
   for (const issue of issues) {
     if (login(issue) !== OWNER) row(issue, `outside`, outsideReason(login(issue)), issue.createdAt)
-    else if (hasLabel(issue, `manual`)) row(issue, `manual`, REASONS.manual, issue.updatedAt)
-    else if (hasLabel(issue, `needs-decision`)) {
+    else if (hasLabel(issue, `manual`)) {
+      row(issue, `manual`, REASONS.manual, issue.updatedAt, [], askText(issue.body ?? ``))
+    } else if (hasLabel(issue, `needs-decision`)) {
       const options = parseOptions(issue.body ?? ``)
       const reason = options.length ? REASONS.pick : REASONS.question
-      row(issue, `question`, reason, issue.updatedAt, options)
+      row(issue, `question`, reason, issue.updatedAt, options, askText(issue.body ?? ``))
     }
   }
   for (const pr of prs) {

@@ -201,6 +201,8 @@ export const NOW_TEXT = {
   back: `Back`,
   previousAsk: `Previous ask`,
   nextAsk: `Next ask`,
+  /** "Next ask (J or Alt+↓)": a Previous or Next button's tooltip with its keys. */
+  withKeys: (label: string, keys: readonly string[]) => `${label} (${keys.join(` or `)})`,
   position: (index: number, total: number) => `${index} of ${total}`,
   runOn: (issue: string | null) => issue ? `run on ${issue}` : `its run`,
   ago: (time: string) => `${time} ago`,

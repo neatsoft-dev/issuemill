@@ -124,6 +124,8 @@ describe("SPA keyboard shortcuts", () => {
       ["n", `Shortcuts.addNote`],
       ["j", `Shortcuts.nextAsk`],
       ["k", `Shortcuts.previousAsk`],
+      ["alt+arrowdown", `Shortcuts.nextAskTyping`],
+      ["alt+arrowup", `Shortcuts.previousAskTyping`],
       ["mod+z", `Shortcuts.undoAnswer`],
     ])
     expect(page.filter((row) => row.run)).toEqual([])

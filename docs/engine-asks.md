@@ -7,8 +7,10 @@ on the owner on GitHub into it ([engine-waiting.md](engine-waiting.md)). A new d
 push.
 
 Until the handover ([spy4x/ringmaster#60](https://github.com/spy4x/ringmaster/issues/60)), the
-"Needs you" card on Now reads the mirrored `engine_asks`, and of the `asks` table only a run's own
-decision while its item is blocked on that run. What Now lists is answered in Now's answer panel
+"Needs you" card on Now reads the mirrored `engine_asks`, except their GitHub asks, and of the
+`asks` table every open GitHub ask (source `github:`) and a run's own decision while its item is
+blocked on that run. The old engine is switched off, so its GitHub asks are frozen and the new
+engine's stand for them. What Now lists is answered in Now's answer panel
 ([engine-overview.md](engine-overview.md#now)), or in place on its run's page
 ([engine-run-page.md](engine-run-page.md#needs-you)), through the API of
 [Answers to "Needs you"](#answers-to-needs-you) below.
@@ -90,16 +92,18 @@ its index entry under Postgres's limit in any script. Ids are UUID version 7.
 
 ## Answers to "Needs you"
 
-Now's "Needs you" rows, the mirrored asks, the new engine's own decisions whose item is blocked on
-the run that asked, and blocked queue items, can be answered: a decision with one of its options, a
-note, or both; any other ask and a blocked item with **Mark done** and an optional note. Undo takes
+Now's "Needs you" rows, the mirrored asks, the new engine's own GitHub asks and decisions whose
+item is blocked on the run that asked, and blocked queue items, can be answered: a decision with
+one of its options, a note, or both; a GitHub question with one of its parsed options, or else as
+any other ask; any other ask and a blocked item with **Mark done** and an optional note. Undo takes
 an answer back until the tick has applied it. A run's page answers the same rows of that run, with
 the same commands, Undo and messages. The answer is stored in this instance only: nothing is
 written to the mirrored `engine_asks` or `engine_queue`, nothing reaches the old engine's file, and
 no comment is posted on GitHub. The next tick applies the answer to one of the new engine's own
 decisions: it removes `needs-decision` from the issue, closes the ask and queues the item again
-([engine-queue.md](engine-queue.md#answered-decisions)). An answer to a mirrored ask or item is only
-stored. The old engine also commented on the pull request; this instance does not yet.
+([engine-queue.md](engine-queue.md#answered-decisions)). An answer to a mirrored ask or item, or
+to a GitHub ask, is only stored; posting it to GitHub is
+[spy4x/ringmaster-next#270](https://github.com/spy4x/ringmaster-next/issues/270). The old engine also commented on the pull request; this instance does not yet.
 
 **You need:** an account with the administrator role, and its second factor. Anyone else
 signed in gets 403 `ENGINE_ADMIN_ONLY`, and nothing is stored.
@@ -120,8 +124,9 @@ row in Now's data carries `answer`: `null`, or its live answer as `engine.answer
 row stays listed, but the rail's count, Now's first line and the "Needs you" counts count only the
 unanswered ones. Now reads only the live answers of the rows it lists, never one of a closed ask or
 an earlier block. A decision's row also carries its `options` (`label` and `detail` each, nothing
-else the run wrote) and its `context`; every other row has no options and an empty `context`, and
-any other ask's context is its `reason`.
+else the run wrote) and its `context`. A GitHub question's row carries its parsed options the same
+way, when they are valid; every other row has no options. Every row but a decision's has an empty
+`context`, and its ask's context is its `reason`.
 
 The MCP `needs_me` tool ([mcp.md](mcp.md)) leaves out a row with a live answer, matched the same
 way, and lists it again after Undo.
@@ -132,7 +137,7 @@ Both take the same-origin check every signed-in write takes. Each refusal writes
 | ------ | ----------------------- | ------------------------------------------------------------------------ |
 | 400    | `ANSWER_INVALID`        | The body is no answer: no address, another key, a note over 2,000 characters, an option on a blocked item. |
 | 400    | `ANSWER_EMPTY`          | A decision with neither an option nor a note.                            |
-| 400    | `ANSWER_OPTION_INVALID` | An index past the decision's options, or an option on any other ask.     |
+| 400    | `ANSWER_OPTION_INVALID` | An index past the decision's or question's options, or an option on any other ask. |
 | 409    | `ASK_NOT_WAITING`       | Now does not list the row: the ask is closed, the decision's item is no longer blocked on its run, or the item is not blocked since that moment. |
 | 409    | `ASK_ANSWERED`          | The row has an answer that is not undone. Two answers at once: one wins. |
 | 404    | `ANSWER_NOT_FOUND`      | Undo of an id no answer has.                                             |

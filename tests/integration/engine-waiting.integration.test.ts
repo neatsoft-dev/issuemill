@@ -89,11 +89,14 @@ const ghPull = (repo: string, n: number, over: object = {}) => ({
 const DECISION_BODY =
   `## What I suggest\n\n- **A. Keep it.** No work.\n- **B. Drop it.** One PR.\n\nMy pick: B.\n`
 
+const MANUAL_BODY =
+  `<!-- agent -->\n## In short\n\nRotate the **Stripe** key.\n\n## Why it matters\n\nIt leaked.\n`
+
 /** The fake's answers: one of every kind in financy, a manual step in dotfiles, none in ringmaster. */
 function github(): FakeGh {
   const fake = fakeGh()
   fake.waitingIssues.set(FINANCY, [
-    ghIssue(FINANCY, 1, [`manual`]),
+    ghIssue(FINANCY, 1, [`manual`], { body: MANUAL_BODY }),
     ghIssue(FINANCY, 2, [`needs-decision`], { body: DECISION_BODY }),
     ghIssue(FINANCY, 3, [`needs-decision`], { body: null }),
     ghIssue(FINANCY, 4, [], { author: { login: `stranger` } }),
@@ -174,7 +177,7 @@ const EXPECTED_ASKS = EXPECTED_ROWS.map(([project, kind, title, link, reason, , 
   options: link === url(FINANCY, `issues`, 2)
     ? [{ label: `B. Drop it`, detail: `One PR.` }, { label: `A. Keep it`, detail: `No work.` }]
     : [],
-  context: reason,
+  context: link === url(FINANCY, `issues`, 1) ? `Rotate the Stripe key.\n\n${reason}` : reason,
   url: link,
   created_at: since,
   closed_at: null,
@@ -389,6 +392,22 @@ Deno.test(`a question whose options changed takes them`, async () => {
     expect((await checkWaiting(deps(sql, fake), later(WAITING_EVERY_MS))).opened).toBe(1)
     const [ask] = await sql`SELECT options FROM asks WHERE url = ${url(FINANCY, `issues`, 2)}`
     expect(ask.options).toEqual([{ label: `A. Yes`, detail: `` }, { label: `B. No`, detail: `` }])
+  })
+})
+
+Deno.test(`an open ask takes its issue's new question on the next read`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY)
+    const fake = github()
+    await checkWaiting(deps(sql, fake), NOW)
+    const issues = fake.waitingIssues.get(FINANCY)!
+    fake.waitingIssues.set(FINANCY, [
+      ghIssue(FINANCY, 3, [`needs-decision`], { body: `## In short\n\nPostgres or SQLite?\n` }),
+      ...issues.filter((issue) => (issue as { number: number }).number !== 3),
+    ])
+    expect((await checkWaiting(deps(sql, fake), later(WAITING_EVERY_MS))).opened).toBe(1)
+    const [ask] = await sql`SELECT context FROM asks WHERE url = ${url(FINANCY, `issues`, 3)}`
+    expect(ask.context).toBe(`Postgres or SQLite?\n\n${REASONS.question}`)
   })
 })
 

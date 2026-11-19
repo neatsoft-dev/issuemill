@@ -394,19 +394,23 @@ Deno.test(`applying an answer tells open dashboards to read again`, async () => 
   })
 })
 
-Deno.test(`Now lists a run's open decision blocked on it and hides every other ask`, async () => {
+Deno.test(`Now lists a run's open decision blocked on it and a GitHub ask, and hides every other ask`, async () => {
   await withSchema(async (sql, app) => {
     const listed = await scene(sql, { answer: null })
     await scene(sql, { answer: null, otherRun: true })
     await scene(sql, { answer: null, status: QueueStatus.Queued })
     await scene(sql, { answer: null, closedAt: EARLIER })
     await scene(sql, { answer: null, source: `ask:{run}` })
-    await scene(sql, { answer: null, source: `github:spy4x/financy#1` })
+    const github = await scene(sql, { answer: null, source: `github:spy4x/financy#1` })
     await scene(sql, { answer: null, kind: `action` })
     const { rows } = await readWaiting(app)
-    expect(rows.map((row) => row.askId)).toEqual([listed.askId])
-    expect(rows[0]).toMatchObject({ kind: `decision`, issue: listed.issue, project: `financy` })
-    expect((await readWaiting(app, `financy`)).rows).toHaveLength(1)
+    expect(rows.map((row) => row.askId).sort()).toEqual([listed.askId, github.askId].sort())
+    expect(rows.find((row) => row.askId === listed.askId)).toMatchObject({
+      kind: `decision`,
+      issue: listed.issue,
+      project: `financy`,
+    })
+    expect((await readWaiting(app, `financy`)).rows).toHaveLength(2)
     expect((await readWaiting(app, `seed`)).rows).toHaveLength(0)
   })
 })

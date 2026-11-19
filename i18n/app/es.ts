@@ -2224,6 +2224,10 @@ export default {
     "Siguiente petición en el panel de respuesta o, fuera de él, la siguiente fila",
   "Shortcuts.previousAsk":
     "Petición anterior en el panel de respuesta o, fuera de él, la fila anterior",
+  "Shortcuts.nextAskTyping":
+    "Siguiente petición en el panel de respuesta, también mientras escribes una nota",
+  "Shortcuts.previousAskTyping":
+    "Petición anterior en el panel de respuesta, también mientras escribes una nota",
   "Shortcuts.undoAnswer": "Deshacer la última respuesta",
   "Shortcuts.searchRuns": "Buscar ejecuciones",
   "Shortcuts.clearFilters": "Quitar filtros",

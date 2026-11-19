@@ -428,6 +428,23 @@ describe(`answerChoice`, () => {
     expect(answerChoice(`decision`, options, 2, `note`)).toBe(`option_invalid`)
   })
 
+  it(`stores a GitHub question's option like a decision's, and its typed answer as before`, () => {
+    expect(answerChoice(`question`, options, 0, `Today`)).toEqual({
+      kind: `answer`,
+      optionIndex: 0,
+      optionLabel: `Ship today`,
+      note: `Today`,
+    })
+    expect(answerChoice(`question`, options, 2, null)).toBe(`option_invalid`)
+    expect(answerChoice(`question`, [], 0, null)).toBe(`option_invalid`)
+    expect(answerChoice(`question`, options, undefined, `Use Postgres`)).toEqual({
+      kind: `done`,
+      optionIndex: null,
+      optionLabel: null,
+      note: `Use Postgres`,
+    })
+  })
+
   it(`marks every other row done, note optional, and refuses any option there`, () => {
     for (const kind of [`action`, `injection`, `outside`, `info`, `blocked`]) {
       expect(answerChoice(kind, [], undefined, null)).toEqual({

@@ -4,7 +4,7 @@
  *
  * @module
  */
-import { type DecisionChoice, parseDecision } from "@domain/engine"
+import { type DecisionChoice, DecisionOption, OPTIONS_MAX, parseDecision } from "@domain/engine"
 import { type } from "arktype"
 
 /** At most this many strings are kept from one JSON list. */
@@ -20,6 +20,15 @@ const StringList = type(`unknown[]`).pipe((items) =>
  */
 export function stringList(value: unknown): string[] {
   const out = StringList(value)
+  return out instanceof type.errors ? [] : out
+}
+
+/**
+ * An ask's options when they are a valid list of a decision's options (at most
+ * {@link OPTIONS_MAX}, each with its label and detail and nothing else), else none.
+ */
+export function choicesOf(options: unknown): DecisionChoice[] {
+  const out = DecisionOption.array().atMostLength(OPTIONS_MAX)(options)
   return out instanceof type.errors ? [] : out
 }
 
