@@ -206,12 +206,14 @@ export enum ParkedEventKind {
   Refused = 2,
   /** Its issue is closed, which ends it; the detail is the issue. */
   IssueClosed = 3,
+  /** Its chain holds the most continuations, so it stays parked; the detail says so. */
+  ChainEnded = 4,
 }
 
-/** A refusal or a closed issue the tick found on a parked run, recorded with its decisions. */
+/** A refusal, a closed issue or a chain's end the tick found on a parked run. */
 export interface ParkedEvent {
   parked: string
-  kind: ParkedEventKind.Refused | ParkedEventKind.IssueClosed
+  kind: Exclude<ParkedEventKind, ParkedEventKind.Continued>
   detail: string
 }
 

@@ -18,6 +18,7 @@ const parked = (over: Partial<ParkedRun> = {}): ParkedRun => ({
   issue: `spy4x/financy#1`,
   cwd: CWD,
   model: `opus`,
+  continuations: 0,
   ...over,
 })
 
@@ -353,4 +354,21 @@ Deno.test(`a continuation is never exclusive and never an unblock item, but an e
   const other = item(`spy4x/financy#9`, { exclusive: true })
   await continueParked(inputs({ parked: [parked()] }), [other], github().github, [], new Set(), at)
   expect(rows.pop()?.reason).toBe(`continue ${ID}: financy runs alone: spy4x/financy#9`)
+})
+
+Deno.test(`a continuation that parked again continues, until its chain holds two`, async () => {
+  const again = parked({ continuations: 1 })
+  const second = await decide({ parked: [again] }, LIVE)
+  expect(second.rows.map((row) => row.kind)).toEqual([DecisionKind.Continue])
+  const why = `its chain holds 2 continuations, the limit, so it stays parked`
+  const third = await decide({ parked: [parked({ continuations: 2 })] }, LIVE)
+  expect(third.rows.map((row) => [row.kind, row.reason])).toEqual([
+    [DecisionKind.Skipped, `continue ${ID}: ${why}`],
+  ])
+  expect(third.events).toEqual([{ parked: ID, kind: ParkedEventKind.ChainEnded, detail: why }])
+  expect(third.started).toEqual([])
+  // A shadow project records nothing: the old engine leaves such a run out on its own.
+  const shadow = await decide({ parked: [parked({ continuations: 2 })] })
+  expect(shadow.rows.map((row) => row.reason)).toEqual([`continue ${ID}: ${why}`])
+  expect(shadow.events).toEqual([])
 })

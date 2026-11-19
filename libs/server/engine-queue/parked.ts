@@ -1,18 +1,25 @@
 /**
- * Parked lead runs of the old engine, continued from their handoff first in the tick, before the
- * queue (`uncontinued` and the loop after it in the old `src/agent-run.ts`). A project in shadow
- * mode gets a `would_continue` decision, and a refusal is only a `skipped` row: the old engine
- * records its own `refused` event, and the mirror brings it back. A live project gets a `continue`
- * decision, which the starter turns into a run, after its issue's state is read; the refusals that
- * last and a closed issue are recorded as {@link ParkedEvent}s (docs/engine-queue.md, "Parked runs
- * on a live project").
+ * Parked lead runs of the old engine, and the new engine's continuations that parked again,
+ * continued from their handoff first in the tick, before the queue (`uncontinued` and the loop
+ * after it in the old `src/agent-run.ts`). A project in shadow mode gets a `would_continue`
+ * decision, and a refusal is only a `skipped` row: the old engine records its own `refused` event,
+ * and the mirror brings it back. A live project gets a `continue` decision, which the starter turns
+ * into a run, after its issue's state is read; the refusals that last, a closed issue and a chain at
+ * {@link MAX_CONTINUATIONS} are recorded as {@link ParkedEvent}s (docs/engine-queue.md, "Parked
+ * runs on a live project").
  *
  * @module
  */
 import type { GitHub, IssueState } from "./github.ts"
 import { RunMode } from "@domain/engine"
 import { finishCapped, type HeldPass } from "./load-hold.ts"
-import { type Inputs, type ParkedRun, type RunningRun, runProject } from "./mirror.ts"
+import {
+  type Inputs,
+  MAX_CONTINUATIONS,
+  type ParkedRun,
+  type RunningRun,
+  runProject,
+} from "./mirror.ts"
 import { OWNER } from "./plan.ts"
 import {
   type Decision,
@@ -76,8 +83,9 @@ const stateOf = (github: GitHub, issue: string): Promise<IssueState | null> =>
   github.issueState(issue).catch(() => null)
 
 /**
- * Decides each parked run in order: the overall ceiling ends the pass (`stopped`, and `true` is
- * returned); in a `held` pass, a reached finishing cap is `skipped`. A project in `live` (off
+ * Decides each parked run in order: a run whose chain holds {@link MAX_CONTINUATIONS} stays parked
+ * (`skipped`, recorded on a live project); the overall ceiling ends the pass (`stopped`, and `true`
+ * is returned); in a `held` pass, a reached finishing cap is `skipped`. A project in `live` (off
  * shadow mode) has its issue's state read next: a closed issue ends the run (`skipped`, recorded),
  * a 404 or 410 is a lasting refusal, and a failed read waits (`skipped`). Then a refusal or a full
  * project is `skipped`, a refusal that lasts recorded on a live project; else `continue` on a live
@@ -105,6 +113,15 @@ export async function continueParked(
     const at = { project: slot.project, issue: slot.issue }
     const skip = (why: string) =>
       decide({ kind: DecisionKind.Skipped, reason: `continue ${parked.id}: ${why}`, ...at })
+    const isLive = live.has(slot.project)
+    // First, as the old `uncontinued` leaves such a run out before any check.
+    if (parked.continuations >= MAX_CONTINUATIONS) {
+      const why =
+        `its chain holds ${MAX_CONTINUATIONS} continuations, the limit, so it stays parked`
+      if (isLive) record({ parked: parked.id, kind: ParkedEventKind.ChainEnded, detail: why })
+      skip(why)
+      continue
+    }
     // Nothing changes between the checks, so the room is read once, in the old engine's order:
     // the ceiling before the refusal, the project's slots after it.
     const room = noLeadRoom(slot, items, inputs, started)
@@ -117,7 +134,6 @@ export async function continueParked(
       skip(capped)
       continue
     }
-    const isLive = live.has(slot.project)
     // A malformed reference is refused below, without a read.
     if (isLive && parked.issue && ISSUE_REF.test(parked.issue)) {
       const state = await stateOf(github, parked.issue)

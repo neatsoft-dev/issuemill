@@ -154,7 +154,9 @@ The rest runs in one transaction; another tick running at the same time makes th
    as unreadable.
 3. **The focus's parked runs**, oldest first: top-level lead runs that ended `parked` with a
    handoff, that the old engine's queue did not claim, not yet continued and refused fewer than
-   twice. A full ceiling ends the pass with a `stopped` row. A run the old engine would refuse (a
+   twice, plus the new engine's own continuations that parked again. A run whose chain holds two
+   continuations already stays parked with a `skipped` row. A full ceiling ends the pass with a
+   `stopped` row. A run the old engine would refuse (a
    model it does not know, another writing run in its folder, another run on its issue, an issue
    not by `spy4x`) or whose project has no lead slot is `skipped`; else `would_continue`, which
    takes a slot. On a live project the issue's state is read first, and a run that may go gets
@@ -570,7 +572,7 @@ next one reads the undone answer.
 | ----------------- | -------------------------------------------------------------------------------------- |
 | `queue_items`     | One row per issue: rank, status (1 queued, 2 waiting, 3 dropped, 4 claimed, 5 blocked, 6 done), reason, blockers, a claim's `run_id` and `lease_until`, and what the last run left: `handoff`, `attempts`, `merges`, `last_run_status` |
 | `tick_decisions`  | One row per decision (kind 1–15), all rows of a tick sharing `tick_id`                 |
-| `tick_parked_events` | One row per event of a parked run on a live project: kind 1 continued (by the run in `detail`), 2 refused, 3 issue closed |
+| `tick_parked_events` | One row per event of a parked run on a live project: kind 1 continued (by the run in `detail`), 2 refused, 3 issue closed, 4 chain ended |
 | `queue_projects`  | Per project, `shadow` and `holds_carried_at`; a project without a row is in shadow mode |
 | `queue_plan`      | One row: the last plan's hashes and time, which decide when to plan again              |
 | `gate_sweep`      | One row: when the last gate sweep started                                              |
@@ -604,6 +606,12 @@ claim it. It checks the model, the issue reference and that the folder lies in
 `<home>/sync/code`, then starts a fresh lead run there with the parked run's model and a brief
 that carries its handoff. A start that answers a failure deletes the claim, so the run waits; a
 refused row or a start that throws keeps it.
+
+A continuation that parks again with a handoff is continued under the same rules: the tick and the
+starter read it from its `runs` row, which a kind-1 event names as a continuation. A chain holds at
+most two continuations, counted back through both engines' `continued` links (the old
+`MAX_CONTINUATIONS`). The run that parks after the second gets a `skipped` row that says its chain
+holds 2 continuations, the limit, and on a live project a kind-4 event keeps it from coming back.
 
 ## Code
 

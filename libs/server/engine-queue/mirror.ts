@@ -39,6 +39,8 @@ const MAX_DAILY_BUDGET_USD = 1000
 export const SLOT_MODES = [RunMode.Lead, RunMode.Plan]
 /** A parked run's continuation the old engine refused this often is no longer tried. */
 export const MAX_REFUSALS = 2
+/** A parked lead run is continued at most this often in a row; a chain's last park stays parked. */
+export const MAX_CONTINUATIONS = 2
 /**
  * A usage reading older than this is unreadable. The old engine reads usage at most every 6
  * minutes and the mirror copies every 5, so a fresh reading can be 11 minutes old here.
@@ -79,23 +81,32 @@ export interface ParkedRun {
   issue: string | null
   cwd: string
   model: string
+  /** How many continuations its chain holds up to it: 0 for a run that continues nothing. */
+  continuations: number
 }
 
 /** A parked run as its continuation starts from it: the run row's settings and its handoff. */
-export interface ParkedStart extends ParkedRun {
+export interface ParkedStart extends Omit<ParkedRun, `continuations`> {
   handoff: string
 }
 
 /**
- * The parked run `id` from the mirror's own row, or `null` when it is no longer a top-level lead
- * run that ended `parked` with a handoff. The starter reads the settings here, never from a
+ * The parked run `id` from its own row, or `null` when it is no longer a top-level lead run that
+ * ended `parked` with a handoff: the mirror's row of an old-engine run, or the `runs` row of a run
+ * the new engine started to continue another. The starter reads the settings here, never from a
  * decision or from GitHub.
  */
 export async function readParked(sql: postgres.Sql, id: string): Promise<ParkedStart | null> {
   const [row] = await sql<ParkedStart[]>`
     SELECT id, issue, cwd, model, result ->> 'handoff' AS handoff FROM engine_runs
      WHERE id = ${id} AND status = 'parked' AND mode = ${RunMode.Lead} AND parent IS NULL
-       AND COALESCE(result ->> 'handoff', '') <> ''`
+       AND COALESCE(result ->> 'handoff', '') <> ''
+    UNION ALL
+    SELECT id, issue, cwd, model, result ->> 'handoff' FROM runs r
+     WHERE id = ${id} AND status = ${RunStatus.Parked} AND mode = ${RunMode.Lead}
+       AND COALESCE(result ->> 'handoff', '') <> ''
+       AND EXISTS (SELECT 1 FROM tick_parked_events c
+         WHERE c.kind = ${ParkedEventKind.Continued} AND c.detail = r.id::text)`
   return row ?? null
 }
 
@@ -324,8 +335,11 @@ export function readRunningRows(sql: postgres.Sql) {
  * that lands meanwhile is seen whole or not at all. The parked runs are the old `uncontinued`:
  * top-level lead runs, not named `tick`, that ended `parked` with a non-empty handoff, claimed no
  * queue item, were never continued and were refused fewer than {@link MAX_REFUSALS} times, by
- * either engine; the new one also leaves out a run it continued or ended on a closed issue
- * (`tick_parked_events`).
+ * either engine; the new one also leaves out a run it continued, ended on a closed issue or left
+ * at the chain's limit (`tick_parked_events`). Besides the mirror's rows, a `runs` row the new
+ * engine started to continue a parked run is parked again the same way. Each carries how many
+ * continuations its chain holds, counted back through both engines' `continued` links; the tick
+ * refuses one at {@link MAX_CONTINUATIONS}.
  */
 export async function readInputs(tx: postgres.TransactionSql, now: Date): Promise<Inputs> {
   const metaRows = await tx<{ key: string; value: string }[]>`
@@ -347,19 +361,38 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
   const limits = await tx<{ project: string; max_leads: number }[]>`
     SELECT project, max_leads FROM engine_project_limits`
   const runs = await readRunningRows(tx)
+  // `links` holds every continuation, parent to child, of the old engine and of the new one.
   const parked = await tx<ParkedRun[]>`
-    SELECT r.id, r.issue, r.cwd, r.model FROM engine_runs r
-     WHERE r.status = 'parked' AND r.mode = ${RunMode.Lead} AND r.parent IS NULL
-       AND r.name <> 'tick' AND COALESCE(r.result ->> 'handoff', '') <> ''
-       AND NOT EXISTS (SELECT 1 FROM engine_queue q WHERE q.run_id = r.id)
-       AND NOT EXISTS (SELECT 1 FROM engine_events e WHERE e.run_id = r.id
+    WITH links(parent, child) AS (
+      SELECT run_id::text, detail FROM engine_events WHERE kind = 'continued'
+      UNION ALL
+      SELECT parked_id::text, detail FROM tick_parked_events
+       WHERE kind = ${ParkedEventKind.Continued})
+    SELECT p.id, p.issue, p.cwd, p.model,
+      (WITH RECURSIVE chain(id) AS (
+         SELECT p.id::text UNION SELECT l.parent FROM links l JOIN chain c ON l.child = c.id)
+       SELECT COUNT(*)::int - 1 FROM chain) AS continuations
+    FROM (
+      SELECT r.id, r.issue, r.cwd, r.model, r.started_at FROM engine_runs r
+       WHERE r.status = 'parked' AND r.mode = ${RunMode.Lead} AND r.parent IS NULL
+         AND r.name <> 'tick' AND COALESCE(r.result ->> 'handoff', '') <> ''
+         AND NOT EXISTS (SELECT 1 FROM engine_queue q WHERE q.run_id = r.id)
+      UNION ALL
+      SELECT r.id, r.issue, r.cwd, r.model, r.started_at FROM runs r
+       WHERE r.status = ${RunStatus.Parked} AND r.mode = ${RunMode.Lead}
+         AND COALESCE(r.result ->> 'handoff', '') <> ''
+         AND EXISTS (SELECT 1 FROM tick_parked_events c
+           WHERE c.kind = ${ParkedEventKind.Continued} AND c.detail = r.id::text)
+    ) p
+     WHERE NOT EXISTS (SELECT 1 FROM engine_events e WHERE e.run_id = p.id
          AND e.kind IN ('continued', 'issue-closed'))
-       AND NOT EXISTS (SELECT 1 FROM tick_parked_events t WHERE t.parked_id = r.id
-         AND t.kind IN (${ParkedEventKind.Continued}, ${ParkedEventKind.IssueClosed}))
-       AND (SELECT COUNT(*) FROM engine_events e WHERE e.run_id = r.id AND e.kind = 'refused')
-         + (SELECT COUNT(*) FROM tick_parked_events t WHERE t.parked_id = r.id
+       AND NOT EXISTS (SELECT 1 FROM tick_parked_events t WHERE t.parked_id = p.id
+         AND t.kind IN (${ParkedEventKind.Continued}, ${ParkedEventKind.IssueClosed},
+           ${ParkedEventKind.ChainEnded}))
+       AND (SELECT COUNT(*) FROM engine_events e WHERE e.run_id = p.id AND e.kind = 'refused')
+         + (SELECT COUNT(*) FROM tick_parked_events t WHERE t.parked_id = p.id
              AND t.kind = ${ParkedEventKind.Refused}) < ${MAX_REFUSALS}
-     ORDER BY r.started_at, r.id`
+     ORDER BY p.started_at, p.id`
   const claimed = await tx<{ issue: string }[]>`
     SELECT issue FROM engine_queue WHERE run_id IS NOT NULL ORDER BY issue`
   const taken = await tx<{ issue: string }[]>`

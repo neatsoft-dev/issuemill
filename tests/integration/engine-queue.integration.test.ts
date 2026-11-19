@@ -7,7 +7,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { main } from "@server/engine-queue/cli.ts"
 import { ghCli, type GitHub } from "@server/engine-queue/github.ts"
 import { emptyParkHeld, HOLD_UNTIL_UNPAUSED, projectHeld } from "@server/engine-queue/holds.ts"
-import { readInputs, USAGE_MAX_AGE_MS } from "@server/engine-queue/mirror.ts"
+import { readInputs, readParked, USAGE_MAX_AGE_MS } from "@server/engine-queue/mirror.ts"
 import { unreadClosing } from "@server/engine-queue/overlap.ts"
 import {
   anotherRunWorks,
@@ -25,7 +25,7 @@ import type { LoadSignals } from "@server/engine-queue/load-hold.ts"
 import { leadBriefText } from "@server/engine-queue/starter.ts"
 import { ownInputs } from "@server/engine-queue/own-settings.ts"
 import { NO_FOCUS, USAGE_UNKNOWN } from "@server/engine-queue/stops.ts"
-import { readBriefItem } from "@server/engine-queue/store.ts"
+import { claimParked, readBriefItem } from "@server/engine-queue/store.ts"
 import { STALE_NOTE, tick } from "@server/engine-queue/tick.ts"
 import { type ConditionReads, MAX_WATCH_MS } from "@server/engine-queue/wakes.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
@@ -147,9 +147,9 @@ async function parked(
 
 /** Adds an event of the old engine to run `id`. */
 let rowid = 0
-const event = (sql: postgres.Sql, id: string, kind: string) =>
+const event = (sql: postgres.Sql, id: string, kind: string, detail = `x`) =>
   sql`INSERT INTO engine_events (source_rowid, run_id, at, kind, detail)
-    VALUES (${++rowid}, ${id}, ${NOW}, ${kind}, 'x')`
+    VALUES (${++rowid}, ${id}, ${NOW}, ${kind}, ${detail})`
 
 /** The fake `gh` with `issues` open in spy4x/financy, viewable, and empty tooling repositories. */
 function github(...issues: ReturnType<typeof issue>[]): FakeGh {
@@ -1232,6 +1232,105 @@ Deno.test(`a closed issue ends a live parked run, and reopening it does not brin
       [DecisionKind.Skipped, `continue ${id}: ${FINANCY}#7 is closed, so the run ends`],
     ])
     expect(await parkedEvents(sql)).toEqual([{ parked_id: id, kind: 3, detail: `${FINANCY}#7` }])
+  })
+})
+
+/** Records that the new engine's run `child` continues the parked run `parent`. */
+const continued = (sql: postgres.Sql, parent: string, child: string) =>
+  sql`INSERT INTO tick_parked_events (id, parked_id, kind, detail, at)
+    VALUES (${uuidV7()}, ${parent}, 1, ${child}, ${NOW})`
+
+/** Adds the new engine's lead run on financy's issue 7 that ended parked with a handoff. */
+async function ownParked(sql: postgres.Sql, id = uuidV7()): Promise<string> {
+  await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+      max_turns, started_at, ended_at, status, result, issue)
+    VALUES (${id}, ${`lead ${FINANCY}#7`}, 3, 'opus', 'medium',
+      '/home/me/sync/code/worktrees/financy/feat/x', 10800, 100000000, 99999, ${NOW}, ${NOW}, 3,
+      ${sql.json({ status: `parked`, handoff: `Next: wait for CI.` })}, ${`${FINANCY}#7`})`
+  return id
+}
+
+Deno.test(`an already-continued parked run is never decided again`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql, 5)
+    await ownUsage(sql)
+    const id = await parked(sql, { issue: `${FINANCY}#7` })
+    await continued(sql, id, uuidV7())
+    await tick(deps(sql, parkedOn(`spy4x`)))
+    expect(await aboutRun(sql, id)).toEqual([])
+  })
+})
+
+Deno.test(`a continuation that parks again is continued once more, and the next park stays parked`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql, 5)
+    await ownUsage(sql)
+    const first = await parked(sql, { issue: `${FINANCY}#7` })
+    const second = await ownParked(sql)
+    await continued(sql, first, second)
+    // A parked run of the new engine that continues nothing has its handoff on its queue item.
+    const own = await ownParked(sql)
+    const result = await tick(deps(sql, parkedOn(`spy4x`)))
+    expect(await aboutRun(sql, second)).toEqual([
+      [DecisionKind.Continue, `continue parked run ${second}`],
+    ])
+    expect(result?.decisions.find((d) => d.kind === DecisionKind.Continue)?.parked).toBe(second)
+    expect(await aboutRun(sql, own)).toEqual([])
+    // The starter reads the settings from the `runs` row.
+    expect(await readParked(sql, second)).toEqual({
+      id: second,
+      issue: `${FINANCY}#7`,
+      cwd: `/home/me/sync/code/worktrees/financy/feat/x`,
+      model: `opus`,
+      handoff: `Next: wait for CI.`,
+    })
+    expect(await readParked(sql, own)).toBe(null)
+    const third = await ownParked(sql)
+    expect(await claimParked(sql, second, third, NOW)).toBe(true)
+    await tick(deps(sql, parkedOn(`spy4x`)))
+    await tick(deps(sql, parkedOn(`spy4x`)))
+    const why = `its chain holds 2 continuations, the limit, so it stays parked`
+    expect(await aboutRun(sql, third)).toEqual([[
+      DecisionKind.Skipped,
+      `continue ${third}: ${why}`,
+    ]])
+    expect((await parkedEvents(sql)).at(-1)).toEqual({ parked_id: third, kind: 4, detail: why })
+  })
+})
+
+Deno.test(`a continuation that parks again on a shadow project only would continue`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql, 5)
+    await ownUsage(sql)
+    await sql`UPDATE queue_projects SET shadow = TRUE`
+    const first = await parked(sql, { issue: `${FINANCY}#7` })
+    const second = await ownParked(sql)
+    await continued(sql, first, second)
+    const result = await tick(deps(sql, parkedOn(`spy4x`)))
+    expect(await aboutRun(sql, second)).toEqual([
+      [DecisionKind.WouldContinue, `continue parked run ${second}`],
+    ])
+    expect(result?.decisions.some((d) => d.kind === DecisionKind.Continue)).toBe(false)
+    expect((await parkedEvents(sql)).length).toBe(1)
+  })
+})
+
+Deno.test(`an old-engine chain counts toward the limit: its second continuation stays parked`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 9)
+    await planned(sql)
+    const [first, second, third] = [uuidV7(), uuidV7(), uuidV7()]
+    for (const id of [first, second]) await parked(sql, { id })
+    await event(sql, first, `continued`, second)
+    await event(sql, second, `continued`, third)
+    const deep = await parked(sql, { id: third })
+    await tick(deps(sql, github()))
+    expect(await aboutRun(sql, deep)).toEqual([
+      [
+        DecisionKind.Skipped,
+        `continue ${deep}: its chain holds 2 continuations, the limit, so it stays parked`,
+      ],
+    ])
   })
 })
 

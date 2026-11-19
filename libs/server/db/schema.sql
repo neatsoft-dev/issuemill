@@ -2579,14 +2579,15 @@ CREATE UNIQUE INDEX issue_links_one_per_pair ON issue_links (lower(from_issue), 
 -- `engine_events`: the mirror deletes every row the old engine's file lacks.
 CREATE TABLE tick_parked_events (
     id UUID PRIMARY KEY,
-    -- The parked run in `engine_runs`. No foreign key: the mirror rewrites that table.
+    -- The parked run in `engine_runs`, or in `runs` when the new engine started it to continue
+    -- another. No foreign key: the mirror rewrites `engine_runs`.
     parked_id UUID NOT NULL,
     -- 1 continued (`detail` is the new run's id), 2 refused (`detail` is why), 3 issue closed
-    -- (`detail` is the issue).
+    -- (`detail` is the issue), 4 chain ended (`detail` is why).
     kind INT2 NOT NULL,
     detail TEXT NOT NULL,
     at TIMESTAMPTZ(3) NOT NULL,
-    CONSTRAINT tick_parked_events_kind_check CHECK (kind BETWEEN 1 AND 3)
+    CONSTRAINT tick_parked_events_kind_check CHECK (kind BETWEEN 1 AND 4)
 );
 
 CREATE UNIQUE INDEX tick_parked_events_one_end ON tick_parked_events (parked_id)
