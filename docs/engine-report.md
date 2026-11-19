@@ -18,6 +18,11 @@ from this instance as well:
   issue the old engine finished, which the tick then dropped, still counts as merged. A done item
   keeps no run,
   so its PRs and summary come from the latest run that ended on its issue.
+- **The new engine's lessons** (`lessons`) join the old engine's (`engine_lessons`): each kind's
+  open lessons of both count together, its newest detail shown.
+- **The tick's load holds** (`tick_load_holds`) join the mirrored ones while a project is live. A
+  tick hold within 5 minutes of a mirrored one is the same load, seen by both engines, and counts
+  once, as the mirror's.
 - Today's spend and the daily budget set here (item 2 below), the slowest steps, which the
   [transcript import](engine-import.md) writes (item 6 below), and, while a project is live, the
   engine's own pause (item 7 below).

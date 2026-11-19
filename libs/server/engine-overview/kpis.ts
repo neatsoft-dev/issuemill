@@ -31,7 +31,8 @@ export async function readTodayMicros(sql: postgres.Sql, now: Date): Promise<num
  * today, runs running now, and runs that ended badly in the last 7 × 24 hours. `v_goal` has no
  * project, so a project's figures come from its runs instead ({@link projectKpis}). The new
  * engine's runs count in the spend, the runs started today and the runs running now, and in every
- * figure of a project; the overall merged and failed figures are still the old engine's.
+ * figure of a project. The overall merged figures count both engines' issues, as `v_goal` does;
+ * the overall failed figure is still the old engine's.
  */
 export async function readKpis(
   sql: postgres.Sql,

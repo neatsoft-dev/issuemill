@@ -747,3 +747,70 @@ Deno.test(`a blocker done in the new engine's queue is marked closed`, async () 
     ])
   })
 })
+
+Deno.test(`open lessons of both engines group by kind, minutes summed and the newest detail shown`, async () => {
+  await withSchema(async (sql) => {
+    await sql`INSERT INTO engine_lessons (id, at, kind, minutes, tokens, detail)
+      VALUES (${uuidV7()}, ${at(`11T10:00`)}, 'ci-wait', 30, 100, 'Old engine waited')`
+    await sql`INSERT INTO lessons (id, at, kind, minutes, tokens, detail)
+      VALUES (${uuidV7()}, ${at(`11T12:00`)}, 'ci-wait', 15, 50, 'New engine waited')`
+    await sql`INSERT INTO lessons (id, at, kind, minutes, detail, status)
+      VALUES (${uuidV7()}, ${at(`11T13:00`)}, 'ci-wait', 99, 'Closed one', 'closed')`
+    expect((await readDigest(sql, SINCE, NOW)).lessons).toEqual([
+      {
+        kind: `ci-wait`,
+        open: 2,
+        minutes: 45,
+        tokens: 150,
+        detail: `New engine waited`,
+        runId: null,
+      },
+    ])
+  })
+})
+
+/** A held tick pass of the new engine at `time`. */
+const tickHold = (sql: postgres.Sql, time: string, value = 12) =>
+  sql`INSERT INTO tick_load_holds (tick_id, at, signal, value, lim, let_through)
+    VALUES (${uuidV7()}, ${at(time)}, 'cpu-pressure', ${value}, 10, ${sql.json([`continue x`])})`
+
+Deno.test(`a tick's load hold in the window counts with a live project, after the mirrored ones`, async () => {
+  await withSchema(async (sql) => {
+    await liveProject(sql, `ringmaster-next`)
+    await tickHold(sql, `11T23:00`)
+    await sql`INSERT INTO engine_load_holds (source_rowid, at, signal, value)
+      VALUES (1, ${at(`11T22:00`)}, 'load', 9)`
+    expect((await readDigest(sql, SINCE, NOW)).loadHolds).toEqual([
+      { signal: `load`, value: 9, limit: null, letThrough: 0 },
+      { signal: `cpu-pressure`, value: 12, limit: 10, letThrough: 1 },
+    ])
+  })
+})
+
+Deno.test(`a tick's load hold is left out with no live project`, async () => {
+  await withSchema(async (sql) => {
+    await liveProject(sql, `seed`, true)
+    await tickHold(sql, `11T23:00`)
+    expect((await readDigest(sql, SINCE, NOW)).loadHolds).toEqual([])
+  })
+})
+
+Deno.test(`a tick's load hold before the window or at or after now is left out`, async () => {
+  await withSchema(async (sql) => {
+    await liveProject(sql, `ringmaster-next`)
+    await tickHold(sql, `11T20:59`)
+    await tickHold(sql, `12T03:00`)
+    expect((await readDigest(sql, SINCE, NOW)).loadHolds).toEqual([])
+  })
+})
+
+Deno.test(`a tick's load hold within 5 minutes of a mirrored one is the same hold, counted once`, async () => {
+  await withSchema(async (sql) => {
+    await liveProject(sql, `ringmaster-next`)
+    await sql`INSERT INTO engine_load_holds (source_rowid, at, signal, value)
+      VALUES (1, ${at(`11T22:00`)}, 'load', 9)`
+    await tickHold(sql, `11T22:04`, 13)
+    await tickHold(sql, `11T22:06`, 14)
+    expect((await readDigest(sql, SINCE, NOW)).loadHolds.map((h) => h.value)).toEqual([9, 14])
+  })
+})

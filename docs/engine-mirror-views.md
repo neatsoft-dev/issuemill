@@ -58,6 +58,23 @@ Migration `2026_12_16_0022_engine_outcomes_causes.sql` adds `runs_done`, `runs_h
 ended. A run is handed when it parked with a non-empty `merge` list in its result; any other run
 counts under its status, and a status outside these five counts in none.
 
+Migration `2026_12_16_0048_goal_own_tables.sql` makes `v_session_kind` and `v_goal` read both
+engines, since the old one stopped on 2026-11-19
+([spy4x/ringmaster-next#265](https://github.com/spy4x/ringmaster-next/issues/265)):
+
+- A session whose id is a new-engine run (`runs`) is `headless`, so `v_sessions`, `v_output` and
+  `v_goal`'s review rounds count it.
+- `merged_issues` adds each issue a new-engine run finished in a live project: a `queue_items`
+  row with a `last_run_status`, done, or dropped as closed while it still holds a parked run's
+  merges (the tick merged them and GitHub closed the issue). A row carried over from the old
+  queue has no `last_run_status` and does not count. An issue in both queues counts once.
+- `cost_usd` adds each new-engine run's `cost_micros`, or its `estimate_micros` until the cost is
+  known, and the run outcomes add the new engine's lead runs. A run in both tables counts once, as
+  the mirror's row.
+
+With rows of the new engine, these two views and the ones that read them no longer match the old
+file, so `engine:compare` reports them as different.
+
 Three functions give SQLite's results:
 
 - `engine_julianday(at)`: SQLite's `julianday`, from whole milliseconds.

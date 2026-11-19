@@ -6,7 +6,9 @@
  *
  * The new engine's own runs (`runs`, `run_events`) join the mirrored ones, and the queue items of
  * its live projects (`queue_items`, `issue_links`) join the mirrored queue. A run or an issue in
- * both counts once, as the new engine's row.
+ * both counts once, as the new engine's row. The open lessons are both engines' (`lessons`,
+ * `engine_lessons`), and so are the load holds (`tick_load_holds` with a live project,
+ * `engine_load_holds`), a hold both engines saw counted once.
  *
  * Every row is checked with arktype. A JSON column the report cannot read (a run's `result`, a
  * queue item's `waits_on`) reads as empty, a run's `result` field by field, so one bad row never
@@ -18,6 +20,7 @@ import type postgres from "postgres"
 import { type } from "arktype"
 import { readRunResult, RunMode } from "@domain/engine"
 import { readBudget } from "@server/engine-overview/read-budget.ts"
+import { HOLD_MOMENT_MS } from "@server/engine-parity/classify.ts"
 import { spentToday } from "@server/engine-queue/mirror.ts"
 import { readPassPause } from "@server/engine-queue/own-settings.ts"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
@@ -322,17 +325,24 @@ export async function readDigest(
                   ) s ORDER BY s.at DESC LIMIT 1)`,
       ).map((row) => row.ref),
     )
+    // The open lessons of both engines: the new engine writes `lessons`, the mirror holds the old
+    // engine's in `engine_lessons`, each under its own id.
+    const openLessons = () =>
+      tx`SELECT id, run_id, at, kind, minutes, tokens, detail FROM lessons WHERE status = 'open'
+        UNION ALL
+        SELECT id, run_id, at, kind, minutes, tokens, detail FROM engine_lessons
+         WHERE status = 'open'`
     const lessons = checked(
-      `engine_lessons`,
+      `lessons and engine_lessons`,
       LessonRows,
       await tx`
         SELECT g.kind, g.open, g.minutes, g.tokens, n.detail, n.run_id::text FROM (
           SELECT kind, COUNT(*)::int4 AS open, COALESCE(SUM(minutes), 0)::float8 AS minutes,
             COALESCE(SUM(tokens), 0)::float8 AS tokens
-            FROM engine_lessons WHERE status = 'open' GROUP BY kind
+            FROM (${openLessons()}) l GROUP BY kind
            ORDER BY 3 DESC, 2 DESC, kind COLLATE "C" LIMIT ${LESSON_KINDS}) g
-        CROSS JOIN LATERAL (SELECT detail, run_id FROM engine_lessons
-          WHERE kind = g.kind AND status = 'open' ORDER BY at DESC, id DESC LIMIT 1) n
+        CROSS JOIN LATERAL (SELECT detail, run_id FROM (${openLessons()}) l
+          WHERE kind = g.kind ORDER BY at DESC, id DESC LIMIT 1) n
          ORDER BY g.minutes DESC, g.open DESC, g.kind COLLATE "C"`,
     )
     const slow = checked(
@@ -343,14 +353,28 @@ export async function readDigest(
          WHERE at >= ${since} AND at < ${now}
          ORDER BY sec DESC, at DESC, session_id COLLATE "C" LIMIT ${SLOW_STEPS}`,
     )
+    // The holds of both engines. A tick's hold counts only with a live project, as the shadow tick
+    // started nothing, and only with no mirrored hold within HOLD_MOMENT_MS: while both engines
+    // ran, they held the same load, as the parity report pairs them (`classify.ts`).
     const loadHolds = checked(
-      `engine_load_holds`,
+      `engine_load_holds and tick_load_holds`,
       LoadRows,
       await tx`
-        SELECT signal, value, lim AS "limit",
-               COALESCE(jsonb_array_length(let_through), 0)::int4 AS "letThrough"
-          FROM engine_load_holds WHERE at >= ${since} AND at < ${now}
-         ORDER BY at, source_rowid`,
+        SELECT signal, value, "limit", "letThrough" FROM (
+          SELECT signal, value, lim AS "limit",
+                 COALESCE(jsonb_array_length(let_through), 0)::int4 AS "letThrough",
+                 at, 0 AS src, source_rowid AS n, NULL::uuid AS tick
+            FROM engine_load_holds WHERE at >= ${since} AND at < ${now}
+          UNION ALL
+          SELECT t.signal, t.value, t.lim,
+                 COALESCE(jsonb_array_length(t.let_through), 0)::int4, t.at, 1, NULL, t.tick_id
+            FROM tick_load_holds t
+           WHERE t.at >= ${since} AND t.at < ${now}
+             AND EXISTS (SELECT 1 FROM queue_projects p WHERE NOT p.shadow)
+             AND NOT EXISTS (SELECT 1 FROM engine_load_holds e
+                              WHERE e.at BETWEEN t.at - ${HOLD_MOMENT_MS} * interval '1 millisecond'
+                                AND t.at + ${HOLD_MOMENT_MS} * interval '1 millisecond')
+        ) u ORDER BY at, src, n, tick`,
     )
     const byRun = new Map<string, string[]>()
     for (const note of [...notes, ...ownNotes]) {
