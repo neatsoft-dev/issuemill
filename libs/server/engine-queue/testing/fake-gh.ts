@@ -72,7 +72,10 @@ export interface FakeGh {
   mergeViews: Map<string, unknown>
   /** The default branch's commits by repository, newest first; a missing one fails. */
   mainCommits: Map<string, MainCommit[]>
-  /** The writes GitHub refuses, as `edit`, `merge` or `link`, then a space and `owner/repo#n`. */
+  /**
+   * The writes GitHub refuses, as `edit`, `merge`, `label` or `link`, then a space and
+   * `owner/repo#n`.
+   */
   refused: Set<string>
   /**
    * `gh pr checks` buckets by `owner/repo#n`. A missing one fails with no output, as a number that
@@ -162,6 +165,22 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
   if (args[0] === `pr` && (args[1] === `edit` || args[1] === `merge`)) {
     const refused = fake.refused.has(`${args[1]} ${args[4]}#${args[2]}`)
     return refused ? failed(`GitHub refused the ${args[1]}`) : done(``)
+  }
+  if (args[0] === `issue` && args[1] === `edit`) {
+    const [n, repo, label] = [args[2], args[4], args[6]]
+    const ref = `${repo}#${n}`
+    if (fake.refused.has(`label ${ref}`) || fake.failing.has(ref)) {
+      return failed(`GitHub refused the label removal`)
+    }
+    const without = <T extends Issue>(issue: T): T =>
+      issue.number === Number(n)
+        ? { ...issue, labels: issue.labels.filter(({ name }) => name !== label) }
+        : issue
+    const view = fake.views.get(ref)
+    if (view) fake.views.set(ref, without(view))
+    const list = fake.issues.get(repo)
+    if (list) fake.issues.set(repo, list.map(without))
+    return done(``)
   }
   if (args[0] === `api` && args[1] === `graphql`) {
     const owner = args.find((arg) => arg.startsWith(`owner=`))?.slice(`owner=`.length)

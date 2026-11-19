@@ -343,6 +343,22 @@ Deno.test(`the merge squashes, deletes the branch and pins the head commit`, asy
   ]])
 })
 
+Deno.test(`removing a label edits the issue on the named repository`, async () => {
+  const { fake, github } = setup()
+  await github.removeLabel(REF, `needs-decision`)
+  expect(fake.calls).toEqual([
+    [`gh`, `issue`, `edit`, `3`, `-R`, `spy4x/financy`, `--remove-label`, `needs-decision`],
+  ])
+})
+
+Deno.test(`a refused label removal throws with GitHub's error`, async () => {
+  const { fake, github } = setup()
+  fake.refused.add(`label ${REF}`)
+  await expect(github.removeLabel(REF, `needs-decision`)).rejects.toThrow(
+    `gh issue edit failed: GitHub refused`,
+  )
+})
+
 Deno.test(`a refused title edit or merge throws with GitHub's error`, async () => {
   const { fake, github } = setup()
   fake.refused.add(`edit ${REF}`).add(`merge ${REF}`)

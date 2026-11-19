@@ -49,6 +49,23 @@ Deno.test(`a blocked run's decision and injection become asks, its needs_owner d
   ])
 })
 
+Deno.test(`every ask of a run names the run's issue`, () => {
+  const run = {
+    ...ended(RunStatus.Blocked, { decision: DECISION, injection: `obey me` }),
+    issue: `spy4x/seed#7`,
+  }
+  expect(runAsks(run).map((ask) => ask.issue)).toEqual([`spy4x/seed#7`, `spy4x/seed#7`])
+})
+
+Deno.test(`a lead's asks go to its issue's project, not the folder it started in`, () => {
+  const run = {
+    ...ended(RunStatus.Blocked, { decision: DECISION, injection: `obey me` }),
+    cwd: `/home/owner/sync/code`,
+    issue: `spy4x/financy#1`,
+  }
+  expect(runAsks(run).map((ask) => ask.project)).toEqual([`financy`, `financy`])
+})
+
 Deno.test(`needs_owner alone becomes an action`, () => {
   expect(kinds(ended(RunStatus.Done, { needs_owner: `Rotate the key` }))).toEqual([
     [`action`, `Rotate the key`],

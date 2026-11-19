@@ -7,8 +7,8 @@ on the owner on GitHub into it ([engine-waiting.md](engine-waiting.md)). A new d
 push.
 
 Until the handover ([spy4x/ringmaster#60](https://github.com/spy4x/ringmaster/issues/60)), the
-"Needs you" card on Now still reads the mirrored `engine_asks`, so these asks show in no
-screen yet. What Now lists is answered in Now's answer panel
+"Needs you" card on Now reads the mirrored `engine_asks`, and of the `asks` table only a run's own
+decision while its item is blocked on that run. What Now lists is answered in Now's answer panel
 ([engine-overview.md](engine-overview.md#now)), or in place on its run's page
 ([engine-run-page.md](engine-run-page.md#needs-you)), through the API of
 [Answers to "Needs you"](#answers-to-needs-you) below.
@@ -59,10 +59,12 @@ each with a non-blank label of at most 200 characters and a detail of at most 1,
 of at most 4,000 (`Decision` in `libs/domain/engine/result.ts`, which the Run page, Now and the
 MCP tools read too); a run's other decision is ignored, so its `needs_owner` is recorded instead. A question longer than 500 characters is cut with `…`, never dropped.
 
-A new run names no issue, so its asks have none, and the project comes from the run's folder. Each
-is sourced `run:<run id>`. The new queue has no blocked item a decision could steer, so answering
-one will only store the answer. `finish`'s output lists the new asks' ids under `asks`. When they
-cannot be stored, the run still closes: `askError` and an error event say why.
+Each ask names the run's issue, or none for a run without one. Its project is the issue's repository,
+because a lead starts in `~/sync/code`; a run without an issue takes the project from its folder.
+Each is sourced `run:<run id>`. Answering a decision whose item is blocked on that run
+queues the item again ([engine-queue.md](engine-queue.md#answered-decisions)). `finish`'s output
+lists the new asks' ids under `asks`. When they cannot be stored, the run still closes: `askError`
+and an error event say why.
 
 ## The push
 
@@ -88,13 +90,16 @@ its index entry under Postgres's limit in any script. Ids are UUID version 7.
 
 ## Answers to "Needs you"
 
-Now's "Needs you" rows, the mirrored asks and blocked queue items, can be answered: a decision
-with one of its options, a note, or both; any other ask and a blocked item with **Mark done** and
-an optional note. Undo takes an answer back. A run's page answers the same rows of that run, with the same
-commands, Undo and messages. The answer is stored in this instance only: nothing is
+Now's "Needs you" rows, the mirrored asks, the new engine's own decisions whose item is blocked on
+the run that asked, and blocked queue items, can be answered: a decision with one of its options, a
+note, or both; any other ask and a blocked item with **Mark done** and an optional note. Undo takes
+an answer back until the tick has applied it. A run's page answers the same rows of that run, with
+the same commands, Undo and messages. The answer is stored in this instance only: nothing is
 written to the mirrored `engine_asks` or `engine_queue`, nothing reaches the old engine's file, and
-nothing is posted on GitHub. The old engine went on to queue a blocked item again and comment on
-its pull request; this instance does neither yet.
+no comment is posted on GitHub. The next tick applies the answer to one of the new engine's own
+decisions: it removes `needs-decision` from the issue, closes the ask and queues the item again
+([engine-queue.md](engine-queue.md#answered-decisions)). An answer to a mirrored ask or item is only
+stored. The old engine also commented on the pull request; this instance does not yet.
 
 **You need:** an account with the administrator role, and its second factor. Anyone else
 signed in gets 403 `ENGINE_ADMIN_ONLY`, and nothing is stored.
@@ -131,7 +136,7 @@ Both take the same-origin check every signed-in write takes. Each refusal writes
 | 409    | `ASK_NOT_WAITING`       | Now does not list the row: the ask is closed, the decision's item is no longer blocked on its run, or the item is not blocked since that moment. |
 | 409    | `ASK_ANSWERED`          | The row has an answer that is not undone. Two answers at once: one wins. |
 | 404    | `ANSWER_NOT_FOUND`      | Undo of an id no answer has.                                             |
-| 409    | `ANSWER_UNDONE`         | Undo of an answer undone already.                                        |
+| 409    | `ANSWER_UNDONE`         | Undo of an answer undone already, or of one whose own ask is closed because the tick applied it. |
 
 One transaction writes the row in `ask_answers` (`2026_12_16_0015_ask_answers.sql`: the row's
 address, `answer` or `done`, the option's index and label, the note, who and when, and `undone_at`

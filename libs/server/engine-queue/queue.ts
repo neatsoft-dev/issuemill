@@ -186,7 +186,10 @@ export interface QueueItem {
   attempts: number
   /** The pull requests a parked run asks to merge. Only `settle.ts` writes it. */
   merges: RunMerge[] | null
-  /** The run that claimed the item, kept while it waits or is blocked after that run. */
+  /**
+   * The run that claimed the item, kept while it waits or is blocked after that run, when an answer
+   * to that run's decision queues it again, and after a failed start or an expired lease.
+   */
   runId: string | null
 }
 

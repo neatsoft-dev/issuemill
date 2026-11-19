@@ -254,6 +254,8 @@ export interface GitHub {
   dropWip(ref: string, title: string): Promise<void>
   /** Squash-merges the pull request `ref`; GitHub refuses when its head is no longer `head`. */
   mergePull(ref: string, head: string): Promise<void>
+  /** Removes `label` from the issue `ref`; throws when `gh` fails. */
+  removeLabel(ref: string, label: string): Promise<void>
   /**
    * Makes `blocker` block `ref` on GitHub, unless it already does, and answers the blocker's state
    * and title. Throws on a malformed reference before any `gh` call, and when `gh` fails.
@@ -459,6 +461,10 @@ export function ghCli(exec: Exec): GitHub {
     dropWip(ref, title) {
       const [repo, n] = parts(ref)
       return write([`pr`, `edit`, n, `--repo`, repo, `--title`, title])
+    },
+    async removeLabel(ref, label) {
+      const [repo, n] = parts(ref)
+      await write([`issue`, `edit`, n, `-R`, repo, `--remove-label`, label])
     },
     mergePull(ref, head) {
       const [repo, n] = parts(ref)

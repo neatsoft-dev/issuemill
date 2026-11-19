@@ -8,6 +8,7 @@ import {
   type WaitingFailure,
   type WaitingRow,
 } from "@domain/engine"
+import { QueueStatus } from "@server/engine-queue/queue.ts"
 import { isoTime } from "./days.ts"
 import { decisionOf } from "./json.ts"
 
@@ -170,23 +171,33 @@ export function waitingRows(
  * What waits on the owner, of `project` when given, and how fresh the engine's last GitHub check
  * of those repositories is. An ask is open while it is not closed, except a run's decision whose
  * queue item is no longer blocked by that run: the old engine closes those on its next tick and
- * hides them until then. A project's asks are those of its `project` column, its blocked items
- * those of its issues' repository, and its checks those of a repository with its name; another
- * project's ask never hides this project's blocked item.
+ * hides them until then. Of the new engine's own asks, only a run's open decision whose item is
+ * blocked on that run is listed. A project's asks are those of its `project` column, its blocked
+ * items those of its issues' repository, and its checks those of a repository with its name;
+ * another project's ask never hides this project's blocked item.
  */
 export async function readWaiting(
   sql: postgres.Sql,
   project: string | null = null,
 ): Promise<EngineWaiting> {
   const mine = (name: string) => project === null || name === project
-  const asks = await sql<AskRecord[]>`
+  const mirrored = await sql<AskRecord[]>`
     SELECT a.id, a.project, a.issue, a.run_id AS "runId", a.kind, a.question, a.options, a.context, a.url,
       a.created_at AS "createdAt"
     FROM engine_asks a
     WHERE a.closed_at IS NULL AND NOT (a.kind = 'decision' AND a.source = a.run_id::text
       AND NOT EXISTS (SELECT 1 FROM engine_queue q WHERE q.issue = a.issue
         AND q.run_id = a.run_id AND q.status = 'blocked'))
-    ORDER BY a.created_at, a.id`.then((rows) => rows.filter((row) => mine(row.project)))
+    ORDER BY a.created_at, a.id`
+  const own = await sql<AskRecord[]>`
+    SELECT a.id, a.project, a.issue, a.run_id AS "runId", a.kind, a.question, a.options, a.context, a.url,
+      a.created_at AS "createdAt"
+    FROM asks a
+    WHERE a.closed_at IS NULL AND a.kind = 'decision' AND a.source = 'run:' || a.run_id::text
+      AND EXISTS (SELECT 1 FROM queue_items q WHERE q.run_id = a.run_id
+        AND q.status = ${QueueStatus.Blocked})
+    ORDER BY a.created_at, a.id`
+  const asks = [...mirrored, ...own].filter((row) => mine(row.project))
   const blocked = await sql<BlockedRecord[]>`
     SELECT issue, title, reason, run_id AS "runId", updated_at AS "updatedAt"
     FROM engine_queue

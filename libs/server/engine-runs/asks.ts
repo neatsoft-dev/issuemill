@@ -14,7 +14,7 @@ import { type Run, RunStatus } from "./run.ts"
 /** One ask of a run, before it is stored. */
 export interface RunAsk {
   project: string
-  issue: null
+  issue: string | null
   runId: string
   source: string
   kind: AskKind
@@ -28,15 +28,16 @@ const filled = (text: string | null | undefined) => text?.trim() ? text : null
 
 /**
  * The asks `run`'s answer holds: a `blocked` run's valid `decision`, a non-blank `needs_owner`
- * unless a decision was found, and a non-blank `injection`. A new run names no issue, so the issue
- * is null and the project comes from the run's folder. Every ask is sourced `run:<run id>`: the new
- * queue has no blocked item a decision could steer, so answering one only stores the answer. A
- * question longer than an ask holds is cut, never dropped.
+ * unless a decision was found, and a non-blank `injection`. Each names the run's issue, null for a
+ * run without one. The project is the issue's repository, since a lead starts in `~/sync/code`, and
+ * the run's folder only for a run without an issue. Every ask is sourced `run:<run id>`: answering
+ * a decision queues the item blocked on that run again (`engine-queue/answered.ts`). A question
+ * longer than an ask holds is cut, never dropped.
  */
 export function runAsks(run: Run): RunAsk[] {
   const base = {
-    project: projectOf(null, run.cwd),
-    issue: null,
+    project: projectOf(run.issue, run.cwd),
+    issue: run.issue,
     runId: run.id,
     source: `run:${run.id}`,
     options: [],

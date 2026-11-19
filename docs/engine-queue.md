@@ -161,7 +161,7 @@ The rest runs in one transaction; another tick running at the same time makes th
    run stored that it no longer lists;
    `merge_stopped` alone does not keep an unplanned item. An `in-progress` issue is no candidate unless its claim is stale (no
    new label and no commit on a pull request that works on it for 24 hours, and no running run
-   works on it) or the old engine's queue claimed it. The plan is
+   works on it), the old engine's queue claimed it, or its item in the new queue names a run. The plan is
    the old engine's (`p1-critical`, `p1-tooling`, `p2-high` tooling fixes, the due-first
    milestone, else the backlog, in the planning run's order); a `p1-tooling` issue of the planned
    milestone keeps its place but takes the source `milestone:<title>`. The plan moves past a
@@ -383,7 +383,9 @@ whose pull request passed its gate; that row starts nothing and changes no queue
 
 Every tick expires claims first, right after its lock and also while paused, and logs one
 `lease expired: <issue>` line per item. A claim whose run has no row in `runs` counts as not
-running.
+running. A failed start and an expired lease both keep the item's `run_id`, so a lead's
+`in-progress` label still on the issue stays this item's own claim and the next pass does not drop
+the item and its handoff. The next claim replaces the `run_id`.
 
 A failed attempt adds 1 to `attempts`. The item is queued again, or blocked at the second one, so
 an item that keeps failing stops starting. An expired lease keeps the stored handoff. A dropped
@@ -424,6 +426,45 @@ Postgres it reads only the account tokens file and the lead brief, writes only t
 reads the CPU pressure file. `ENGINE_RUNS_DIR` does not widen that grant, so a dispatcher with another
 runs folder fails its starts. The Woodpecker token goes only to `ci.antonshubin.com`. SIGTERM or
 SIGINT stops it after the current pass.
+
+### Answered decisions
+
+A lead that ends `blocked` on a decision leaves its item blocked, with the run's id on the row, and
+the decision on Now's "Needs you". Before its transaction, so no row lock is held during a `gh`
+call, every tick reads the issues with a live answer (not undone) to an open decision of a run whose
+item is still blocked on that run, and removes `needs-decision` from each issue that carries it,
+because the plan refuses an issue with that label. When GitHub cannot show the issue or refuses the
+removal, the item stays blocked, its ask stays open, the tick logs one
+`decision answer waits: <issue>: <error>` line, and the next pass tries again.
+
+Right after it expires claims and also while paused, the tick applies the answers of the issues
+that are ready; an answer that arrived after that read waits for the next pass. One update sets the
+item to queued at rank 0, clears its reason, `waits_on` and lease, keeps `attempts` and `run_id`,
+and appends this section to its handoff:
+
+```markdown
+## The owner's decision
+
+Question:
+
+> Ship v2?
+
+Answer:
+
+> Picked "Ship".
+>
+> The note, when there is one.
+```
+
+The kept `run_id` marks the lead's `in-progress` label, still on the issue, as this item's own
+claim, so the same pass does not drop the item; the next claim replaces it.
+
+The ask then closes with the answer stored on it, and the tick logs one `decision answered: <issue>`
+line. The next lead run reads the section in its brief. A handoff stays within 65,536 characters: the
+old handoff is shortened, never the section. An item that is no longer blocked on that run is left
+alone and its ask stays open. Undo works only until the tick has applied the answer; after that it
+is refused as undone already, and an Undo that commits while a pass runs fails that pass, so the
+next one reads the undone answer.
 
 ## Tables
 

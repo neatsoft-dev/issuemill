@@ -101,27 +101,30 @@ export async function claimItem(
   return count === 1
 }
 
-/** Queues again the row the run `runId` claimed, after that run failed to start. */
+/**
+ * Queues again the row the run `runId` claimed, after that run failed to start. The row keeps its
+ * `run_id`, so the tick still reads a lead's `in-progress` label on the issue as this item's own
+ * claim; the next {@link claimItem} replaces it.
+ */
 export async function giveBackItem(sql: postgres.Sql, runId: string, now: Date): Promise<void> {
   await sql`
-    UPDATE queue_items SET status = ${QueueStatus.Queued}, run_id = NULL, lease_until = NULL,
-      updated_at = ${now}
+    UPDATE queue_items SET status = ${QueueStatus.Queued}, lease_until = NULL, updated_at = ${now}
     WHERE run_id = ${runId} AND status = ${QueueStatus.Claimed}`
 }
 
 /**
  * Counts one failed attempt on each claimed row whose lease has passed at `now` and whose run is
  * not running: the dispatcher died before the unit started, or the run ended and nothing took the
- * item further. The row is queued again, or blocked at {@link MAX_ATTEMPTS}, where it keeps its
- * `run_id` as any blocked item does; its handoff stays. A claim with no row in `runs` counts as not
- * running. Answers the issues, sorted.
+ * item further. The row is queued again, or blocked at {@link MAX_ATTEMPTS}. Either way it keeps
+ * its `run_id`, so the tick still reads a lead's `in-progress` label on the issue as this item's own
+ * claim, and its handoff. A claim with no row in `runs` counts as not running. Answers the issues,
+ * sorted.
  */
 export async function expireClaims(tx: postgres.TransactionSql, now: Date): Promise<string[]> {
   const rows = await tx<{ issue: string }[]>`
     UPDATE queue_items q SET
       status = CASE WHEN q.attempts + 1 >= ${MAX_ATTEMPTS}::int2 THEN ${QueueStatus.Blocked}::int2
         ELSE ${QueueStatus.Queued}::int2 END,
-      run_id = CASE WHEN q.attempts + 1 >= ${MAX_ATTEMPTS}::int2 THEN q.run_id END,
       attempts = q.attempts + 1, reason = 'lease expired', lease_until = NULL, updated_at = ${now}
     WHERE q.status = ${QueueStatus.Claimed} AND q.lease_until <= ${now}
       AND NOT EXISTS (

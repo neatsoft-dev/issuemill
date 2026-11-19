@@ -12,6 +12,7 @@
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { checkWaiting, type WaitingOutcome } from "@server/engine-waiting/waiting.ts"
+import { applyAnswers, readyAnswers } from "./answered.ts"
 import {
   queueBlockers,
   replan,
@@ -134,10 +135,10 @@ const of = (item: QueueItem) => ({ project: item.project, issue: item.issue, ran
 
 /**
  * What `item` waits on now, or a reason to drop or skip it, read live from GitHub; else `null` and
- * whether it would be taken on a stale claim. `ours` passes over its `in-progress` label (the old
- * engine's claim, or a stale one in a focus repository); an unblock item that is not `ours` checks
- * its own claim, as it may live outside the focus. A `direct` item finishes a merge, so neither
- * its blockers nor its "Needs first" hold it, as in the old tick.
+ * whether it would be taken on a stale claim. `ours` passes over its `in-progress` label (a claim
+ * of either engine's queue, or a stale one in a focus repository); an unblock item that is not
+ * `ours` checks its own claim, as it may live outside the focus. A `direct` item finishes a merge,
+ * so neither its blockers nor its "Needs first" hold it, as in the old tick.
  */
 async function check(
   github: GitHub,
@@ -196,8 +197,9 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * Runs one pass, in the old engine's order. First the "Waiting on you" step
  * (`@server/engine-waiting`), outside the pass's transaction and before the stops, so the list
  * stays fresh while paused or at a limit; it never fails the pass. Then the gate sweep's GitHub
- * read (`gate-sweep.ts`), outside the transaction too, whose lines join the pass's; inside it, first
- * the expired claims are queued again (`expireClaims`), then, before the stops as in the old tick,
+ * read (`gate-sweep.ts`) and the `needs-decision` removal for answered decisions (`answered.ts`),
+ * outside the transaction too, whose lines join the pass's; inside it, first the expired claims are
+ * queued again (`expireClaims`), the ready answers applied, then, before the stops as in the old tick,
  * each gate-passed PR it found is a `would_start` row (or `skipped` while a run holds its item)
  * that takes no lead slot. Then the red mains (`red-main.ts`), also
  * before the stops and skipped entirely while the pass is paused (by the own pause with a live
@@ -245,10 +247,14 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
   const waiting = await checkWaiting(deps, now)
   const swept = await sweepGates(deps, now)
   lines.push(...swept.lines)
+  const answers = await readyAnswers(deps.sql, deps.github)
+  lines.push(...answers.lines)
   return await deps.sql.begin(`ISOLATION LEVEL REPEATABLE READ`, async (tx) => {
     if (!await lockTick(tx)) return null
     // Before the rows are read and the stops, so a paused pass frees an expired claim too.
     for (const issue of await expireClaims(tx, now)) lines.push(`lease expired: ${issue}`)
+    // Before the stops too, so a paused pass applies an answer, and the rows below show its item.
+    lines.push(...await applyAnswers(tx, now, answers.ready))
     const live = await liveProjects(tx)
     const mirrored = await readInputs(tx, now)
     const inputs = live.size > 0 ? await ownInputs(tx, mirrored, now) : mirrored
@@ -396,7 +402,10 @@ async function buildQueue(
     )
   }
   const stale = new Set(focus.flatMap((state) => state.stale ?? []))
-  const ours = resumable(inputs.claimed, [...stale], inputs.running)
+  // A lead's `in-progress` label outlives its run, so an item that names a run claims its issue.
+  const held = [...rows.items.values()].filter((item) => item.runId !== null)
+    .map((item) => item.issue)
+  const ours = resumable([...inputs.claimed, ...held], [...stale], inputs.running)
   const lines = await requeueWaiting(rows, github, [...focus, ...tooling], published, now)
   const queued = [...rows.items.values()].filter((item) => item.status === QueueStatus.Queued)
     .length

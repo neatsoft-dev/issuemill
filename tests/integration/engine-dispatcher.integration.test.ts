@@ -539,7 +539,8 @@ Deno.test(`a claim that ends while GitHub answers is not settled over`, async ()
 
 Deno.test(`an expired lease counts one failed attempt and keeps the handoff`, async () => {
   await withSchema(async (sql) => {
-    await queueRow(sql, QueueStatus.Claimed, uuidV7(), PAST)
+    const id = uuidV7()
+    await queueRow(sql, QueueStatus.Claimed, id, PAST)
     await sql`UPDATE queue_items SET handoff = 'H'`
     await expire(sql)
     expect(await settledOf(sql)).toMatchObject({
@@ -547,7 +548,7 @@ Deno.test(`an expired lease counts one failed attempt and keeps the handoff`, as
       reason: `lease expired`,
       handoff: `H`,
       attempts: 1,
-      run_id: null,
+      run_id: id,
       lease_until: null,
     })
   })
@@ -607,12 +608,13 @@ Deno.test(`a claim past its lease stays claimed while its run is running`, async
   })
 })
 
-const EXPIRED = {
+/** The claim of the run `runId` after its lease expired: queued, still naming that run. */
+const expired = (runId: string) => ({
   status: QueueStatus.Queued,
   reason: `lease expired`,
-  run_id: null,
+  run_id: runId,
   lease_until: null,
-}
+})
 
 Deno.test(`a claim past its lease whose run ended is queued again`, async () => {
   await withSchema(async (sql) => {
@@ -620,23 +622,25 @@ Deno.test(`a claim past its lease whose run ended is queued again`, async () => 
     await runRow(sql, id, RunStatus.Failed)
     await queueRow(sql, QueueStatus.Claimed, id, PAST)
     expect(await expire(sql)).toEqual([ISSUE])
-    expect(await claimOf(sql)).toEqual(EXPIRED)
+    expect(await claimOf(sql)).toEqual(expired(id))
   })
 })
 
 Deno.test(`a claim past its lease with no run row is queued again`, async () => {
   await withSchema(async (sql) => {
-    await queueRow(sql, QueueStatus.Claimed, uuidV7(), PAST)
+    const id = uuidV7()
+    await queueRow(sql, QueueStatus.Claimed, id, PAST)
     expect(await expire(sql)).toEqual([ISSUE])
-    expect(await claimOf(sql)).toEqual(EXPIRED)
+    expect(await claimOf(sql)).toEqual(expired(id))
   })
 })
 
 Deno.test(`a claim whose lease ends exactly now is queued again`, async () => {
   await withSchema(async (sql) => {
-    await queueRow(sql, QueueStatus.Claimed, uuidV7(), NOW)
+    const id = uuidV7()
+    await queueRow(sql, QueueStatus.Claimed, id, NOW)
     expect(await expire(sql)).toEqual([ISSUE])
-    expect(await claimOf(sql)).toEqual(EXPIRED)
+    expect(await claimOf(sql)).toEqual(expired(id))
   })
 })
 
@@ -771,7 +775,7 @@ Deno.test(`a failed start gives the item back and the next pass starts it again`
     await passAt(sql, NOW, failing)
     expect(await claimOf(sql)).toMatchObject({
       status: QueueStatus.Queued,
-      run_id: null,
+      run_id: expect.any(String),
       lease_until: null,
     })
 
@@ -835,10 +839,11 @@ Deno.test(`a paused pass still expires a claim`, async () => {
   await withSchema(async (sql) => {
     await liveFinancy(sql)
     await sql`INSERT INTO engine_pause (reason) VALUES ('owner away')`
-    await queueRow(sql, QueueStatus.Claimed, uuidV7(), PAST)
+    const id = uuidV7()
+    await queueRow(sql, QueueStatus.Claimed, id, PAST)
     const { deps } = starter(sql, () => Promise.resolve())
     const log = await passAt(sql, NOW, deps)
-    expect(await claimOf(sql)).toEqual(EXPIRED)
+    expect(await claimOf(sql)).toEqual(expired(id))
     expect(log.join(`\n`)).toContain(`lease expired: ${ISSUE}`)
   })
 })

@@ -6,7 +6,8 @@ list, ported from the old engine's `src/waiting.ts`
 at most every 10 minutes into the `waiting` table and mirrors it into [asks](engine-asks.md).
 
 Until the handover ([spy4x/ringmaster#60](https://github.com/spy4x/ringmaster/issues/60)), the
-dashboard's card still reads the mirrored `engine_asks`, so these rows show in no screen yet.
+dashboard's card reads the mirrored `engine_asks`, so the rows this mirror writes show in no screen
+yet.
 
 **You need:** what the [tick](engine-queue.md) needs: this instance's Postgres with its migrations
 applied, the mirror filling `engine_projects`, and `gh` signed in on the `PATH`.
@@ -80,9 +81,9 @@ run. A decision in the new queue (`queue_items`) does not record which run's blo
 the rule is: an open `decision` ask sourced `run:<id>` whose issue has no `queue_items` row, or only
 a `dropped` or `done` one, closes, because its item moved on. An item still queued, waiting, claimed
 or blocked can still take the answer. A
-decision that names no issue stays open: nothing tells when it moved on. A new run names no issue
-yet ([engine-asks.md](engine-asks.md#what-finish-records)), so today only a decision with an issue
-closes this way.
+decision that names no issue stays open: nothing tells when it moved on. A run's asks name the
+run's issue ([engine-asks.md](engine-asks.md#what-finish-records)), so only the decision of a run
+without one stays open this way.
 
 ## The tables
 

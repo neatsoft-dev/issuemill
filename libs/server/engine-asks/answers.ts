@@ -2,7 +2,9 @@
  * Answers to Now's "Needs you" rows (docs/engine-asks.md): a decision's answer, Mark done of any
  * other row, and Undo. They go into this instance's own `ask_answers`, never into the mirrored
  * `engine_asks` or `engine_queue`, and never into the old engine's file, so nothing reaches the
- * old engine or GitHub before the handover.
+ * old engine before the handover. The tick reads the answer to a decision of the new engine's
+ * own, removes `needs-decision` from its issue on GitHub, and queues its blocked item again
+ * (`engine-queue/answered.ts`).
  *
  * @module
  */
@@ -65,7 +67,9 @@ export async function answerRow(
     if (!row) return { outcome: `not_waiting` }
     if (row.answer !== null) return { outcome: `answered_already` }
     const options = askId !== null && row.kind === `decision`
-      ? await db<{ options: unknown }[]>`SELECT options FROM engine_asks WHERE id = ${askId}`
+      ? await db<{ options: unknown }[]>`
+        SELECT options FROM engine_asks WHERE id = ${askId}
+        UNION ALL SELECT options FROM asks WHERE id = ${askId}`
         .then(([ask]) => Labels.assert(ask.options).map((option) => option.label))
       : []
     const choice = answerChoice(row.kind, options, option, input.note ?? null)
@@ -115,7 +119,8 @@ export async function answerRow(
 /**
  * Undo: takes back the live answer `id` by setting its `undone_at`, so its row waits unanswered
  * again, in one transaction with its `ask.undone` audit row and a change notice. An id no answer
- * has is `not_found`; one undone already is `undone_already`; neither writes anything.
+ * has is `not_found`; one undone already, or whose own ask is closed because the tick applied it
+ * or `closeStaleDecisions` found its item moved on, is `undone_already`; neither writes anything.
  */
 export async function undoAnswer(
   sql: postgres.Sql,
@@ -124,10 +129,14 @@ export async function undoAnswer(
 ): Promise<UndoOutcome> {
   return await sql.begin(async (tx) => {
     const db = tx as unknown as postgres.Sql
+    // Its own statement: it waits for a tick applying this answer, so the update below
+    // takes a newer snapshot and sees the ask closed.
+    await db`SELECT 1 FROM ask_answers WHERE id = ${id} FOR UPDATE`
     const [undone] = await db<{ askId: string | null; issue: string | null; since: Date | null }[]>`
-      UPDATE ask_answers SET undone_at = now()
-      WHERE id = ${id} AND undone_at IS NULL
-      RETURNING ask_id AS "askId", issue, blocked_since AS since`
+      UPDATE ask_answers ans SET undone_at = now()
+      WHERE ans.id = ${id} AND ans.undone_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM asks a WHERE a.id = ans.ask_id AND a.closed_at IS NOT NULL)
+      RETURNING ans.ask_id AS "askId", ans.issue, ans.blocked_since AS since`
     if (!undone) {
       const [known] = await db`SELECT 1 FROM ask_answers WHERE id = ${id}`
       return known ? `undone_already` : `not_found`

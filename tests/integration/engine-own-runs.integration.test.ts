@@ -255,7 +255,7 @@ Deno.test(`a start the index refuses gives its item back and the next decision g
     await startDecided([decision(ISSUE), decision(OTHER_ISSUE)], deps)
     const items = await sql<{ issue: string; status: number; run_id: string | null }[]>`
       SELECT issue, status, run_id FROM queue_items ORDER BY issue`
-    expect(items[0]).toMatchObject({ issue: ISSUE, status: 1, run_id: null })
+    expect(items[0]).toMatchObject({ issue: ISSUE, status: 1, run_id: expect.any(String) })
     expect(items[1]).toMatchObject({ issue: OTHER_ISSUE, status: 4 })
     expect(runner.started.map((unit) => unit.id)).toEqual([items[1].run_id])
     expect(log[0]).toBe(`starter: ${ISSUE} failed: a lead already runs on ${ISSUE}`)
