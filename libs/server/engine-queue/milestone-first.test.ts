@@ -49,6 +49,14 @@ Deno.test(`a milestone item a finished run once took does not hold`, () => {
   expect(milestoneFirst(fix, [fix, work], inputs({ claimed: [work.issue] }))).toBe(null)
 })
 
+Deno.test(`a queued milestone item the old queue holds as blocked or done does not hold`, () => {
+  const work = milestone(`spy4x/ringmaster#268`)
+  expect(milestoneFirst(fix, [fix, work], inputs({ blockedOrDone: [work.issue] }))).toBe(null)
+  const claimed = { ...work, status: QueueStatus.Claimed }
+  expect(milestoneFirst(fix, [fix, claimed], inputs({ blockedOrDone: [work.issue] })))
+    .toBe(work.issue)
+})
+
 Deno.test(`a waiting milestone item holds only while it waits on other issues`, () => {
   const blocked = milestone(`spy4x/ringmaster#268`, {
     status: QueueStatus.Waiting,

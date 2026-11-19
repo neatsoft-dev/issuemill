@@ -13,7 +13,8 @@ const TOOLING = [`p1-tooling`, `tooling`]
 /**
  * The milestone item `item` waits behind, or `null`: the first, by rank, of its project's
  * `milestone:` items that is queued, claimed (its row is claimed, it is in `inputs.taken`, the old
- * queue's `claimed` status, or a running run works on it), or waiting on other issues. Only `p1-tooling` and `tooling` items are held. A milestone item
+ * queue's `claimed` status, or a running run works on it), or waiting on other issues. A queued item
+ * the old queue holds as `blocked` or `done` does not hold: the tick skips it, so it never starts. Only `p1-tooling` and `tooling` items are held. A milestone item
  * waiting on the owner (nothing in `waitsOn`) does not hold: his answer may take days. What the
  * milestone needs first, through any chain of `waitsOn`, is never held, or neither would ever
  * start. An item with a handoff or one that finishes a merge is never held: its work is half done.
@@ -21,16 +22,22 @@ const TOOLING = [`p1-tooling`, `tooling`]
 export function milestoneFirst(
   item: QueueItem,
   items: Iterable<QueueItem>,
-  inputs: Pick<Inputs, `taken` | `running` | `handoffs` | `mergeAfter` | `mergeStopped`>,
+  inputs: Pick<
+    Inputs,
+    `taken` | `running` | `handoffs` | `mergeAfter` | `mergeStopped` | `blockedOrDone`
+  >,
 ): string | null {
   if (!TOOLING.includes(item.source)) return null
   if (item.handoff !== null || inputs.handoffs.has(item.issue)) return null
   if (finishesMerge(inputs, item.issue)) return null
   const all = [...items].sort((a, b) => a.rank - b.rank || a.issue.localeCompare(b.issue))
   const claimed = new Set([...inputs.taken, ...inputs.running.map((run) => run.issue)])
+  // The tick skips a queued row the old queue holds as blocked or done, so it holds nothing either.
+  const settled = new Set(inputs.blockedOrDone)
   const milestones = all.filter((other) =>
     other.source.startsWith(`milestone:`) && other.project === item.project &&
-    (other.status === QueueStatus.Queued || other.status === QueueStatus.Claimed ||
+    ((other.status === QueueStatus.Queued && !settled.has(other.issue)) ||
+      other.status === QueueStatus.Claimed ||
       claimed.has(other.issue) ||
       (other.status === QueueStatus.Waiting && other.waitsOn.length > 0))
   )
