@@ -15,15 +15,15 @@ async function flagsOf(task: string): Promise<{ flags: string[]; script: string 
   }
 }
 
-Deno.test(`the engine:dispatch task may start runs, read usage, push rescued work and reach nothing else`, async () => {
+Deno.test(`the engine:dispatch task may start runs, read usage, push rescued work and pin bumps, and reach nothing else`, async () => {
   const { flags, script } = await flagsOf(`engine:dispatch`)
   expect(flags).toEqual([
     `--no-prompt`,
     `-E`,
     `-N=$DB_HOST:$DB_PORT,ci.antonshubin.com,jsr.io`,
-    `-R=$HOME/sync/code/homelab/.env.accounts,./libs/server/engine-queue/lead-brief.md,$HOME/.local/state/ringmaster-next/runs`,
-    `-W=$HOME/.local/state/ringmaster-next/runs`,
-    `--allow-run=gh,git,/usr/bin/cat,systemctl,systemd-run,claude`,
+    `-R=$HOME/sync/code/homelab/.env.accounts,./libs/server/engine-queue/lead-brief.md,$HOME/.local/state/ringmaster-next/runs,$HOME/.local/state/ringmaster-next/pins`,
+    `-W=$HOME/.local/state/ringmaster-next/runs,$HOME/.local/state/ringmaster-next/pins`,
+    `--allow-run=gh,git,deno,timeout,/usr/bin/cat,systemctl,systemd-run,claude`,
   ])
   expect(script).toBe(`./infra/scripts/engine-dispatch.ts`)
 })

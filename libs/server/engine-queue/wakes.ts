@@ -28,6 +28,7 @@ import {
   startDateReason,
   TEXT_MAX,
 } from "./refs.ts"
+import type { PinBump } from "./pin-bump.ts"
 import { liveProjects } from "./store.ts"
 
 /** How long one JSR read may take before it counts as not published. */
@@ -119,6 +120,12 @@ export interface Wake {
    * such a wake: {@link landWatches} moves the wake onto that row.
    */
   steps?: string[]
+  /** On a {@link WakeKind.Jsr} wake: the published JSR versions it waited for, to bump. */
+  bump?: string[]
+  /** On a {@link WakeKind.Jsr} wake: the JSR versions it still waits for, unpublished or held. */
+  left?: string[]
+  /** What {@link bumpWakes} did, which becomes the requeued item's reason. */
+  note?: string
 }
 
 /** What {@link readWakes} found. */
@@ -420,7 +427,13 @@ export async function readWakes(
         : greenMet(met)
         ? [WakeKind.Pipelines, pipelinesReason(met)]
         : [WakeKind.StartDate, startDateReason(met)]
-      woken.set(issue, { issue, title, source, rank, kind, after: false, why })
+      const jsr = kind === WakeKind.Jsr
+        ? {
+          bump: refsOf(row).filter((ref) => published.has(ref)),
+          left: refsOf(row).filter((ref) => !published.has(ref)),
+        }
+        : {}
+      woken.set(issue, { issue, title, source, rank, kind, after: false, why, ...jsr })
       continue
     }
     const held = refsOf(row).filter((each) => deferred.has(each))
@@ -432,10 +445,44 @@ export async function readWakes(
 }
 
 /**
+ * Bumps the pins of each JSR wake before {@link applyWakes} queues it again (`pin-bump.ts`), and
+ * keeps what happened as the wake's `note`, its item's reason, so the woken lead knows. A project
+ * in shadow mode only records the bump it would make, and a tick without `bump` (`engine:tick`)
+ * records that it made none. The note also names the JSR versions the item still waits for, since
+ * the wake clears its `waitsOn` and no later tick returns to them. A stopped bump still wakes the
+ * item. Returns one line per wake it bumped for.
+ */
+export async function bumpWakes(
+  wakes: Wakes,
+  live: ReadonlySet<string>,
+  bump: PinBump | undefined,
+): Promise<string[]> {
+  const lines: string[] = []
+  for (const wake of wakes.woken.values()) {
+    if (wake.kind !== WakeKind.Jsr || !wake.bump?.length) continue
+    const refs = wake.bump.join(`, `)
+    const done = !live.has(projectOf(wake.issue))
+      ? `Shadow mode: the tick would bump the pins of ${refs} on its open pull request's branch.`
+      : bump
+      ? await bump(wake.issue, wake.bump)
+      : `This tick bumps no pin, so the lead must bump ${refs} itself.`
+    const left = wake.left?.length
+      ? ` Still awaited and not moved: ${wake.left.join(`, `)}, not published yet or its ` +
+        `release unfinished; wait for them or bump them yourself.`
+      : ``
+    wake.note = `${wake.why}. ${done}${left}`.slice(0, TEXT_MAX)
+    lines.push(`pin bump of ${wake.issue}: ${done}`)
+  }
+  return lines
+}
+
+/**
  * Puts each woken item in the shadow queue: one missing, dropped or waiting becomes queued, its
- * reason and `waitsOn` cleared. A watch wake takes rank 0, also on an item already queued, as the
- * old tick moves it to the front; any other wake keeps the old row's rank. A claimed item
- * is left alone, because a lead run has it, and so is a blocked or done one, whose work has ended.
+ * `waitsOn` cleared and its reason set to the wake's `note` ({@link bumpWakes}), else cleared. An
+ * item already queued takes the note too. A watch wake takes rank 0, also on an item already
+ * queued, as the old tick moves it to the front; any other wake keeps the old row's rank. A
+ * claimed item is left alone, because a lead run has it, and so is a blocked or done one, whose
+ * work has ended.
  * Returns one line per item queued again.
  */
 export function applyWakes(rows: Rows, wakes: Wakes): string[] {
@@ -448,6 +495,11 @@ export function applyWakes(rows: Rows, wakes: Wakes): string[] {
       item?.status === QueueStatus.Done
     ) continue
     if (item?.status === QueueStatus.Queued) {
+      // The queue's own requeue of a published version (`requeueWaiting`) ran first.
+      if (wake.note && item.reason !== wake.note) {
+        item.reason = wake.note
+        rows.changed.add(wake.issue)
+      }
       if (wake.kind !== WakeKind.Watch || item.rank === 0) continue
       item.rank = 0
       rows.changed.add(wake.issue)
@@ -459,11 +511,12 @@ export function applyWakes(rows: Rows, wakes: Wakes): string[] {
         rows.handoffGone.add(wake.issue)
       }
       item.status = QueueStatus.Queued
-      item.reason = null
+      item.reason = wake.note ?? null
       item.waitsOn = []
       item.rank = rank
     } else {
-      rows.items.set(wake.issue, newItem(wake.issue, wake.title, wake.source, rank))
+      const made = newItem(wake.issue, wake.title, wake.source, rank)
+      rows.items.set(wake.issue, { ...made, reason: wake.note ?? null })
     }
     rows.changed.add(wake.issue)
     lines.push(`queued ${wake.issue} again: ${wake.why}`)

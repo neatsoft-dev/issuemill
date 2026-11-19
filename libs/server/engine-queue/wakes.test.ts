@@ -7,6 +7,7 @@ import { item } from "./testing/inputs.ts"
 import {
   ANSWER_MAX_BYTES,
   applyWakes,
+  bumpWakes,
   type ConditionHost,
   hostConditions,
   JSR_TIMEOUT_MS,
@@ -570,4 +571,75 @@ Deno.test(`a failed watch's landing gives its failure as the reason`, () => {
     reason: `P ended failure`,
     section: `## Pipeline watch stopped\n\nP ended failure.`,
   })
+})
+
+const LATER = `jsr:@spy4x/server@2.0.0`
+
+/** A pin bump that records what it was asked and answers `answer`. */
+function bumpOf(answer: string) {
+  const asked: [string, readonly string[]][] = []
+  const bump = (issue: string, refs: readonly string[]) => {
+    asked.push([issue, refs])
+    return Promise.resolve(answer)
+  }
+  return { asked, bump }
+}
+
+Deno.test(`a live project's JSR wake bumps its pins and its requeued item's reason says so`, async () => {
+  const { asked, bump } = bumpOf(`The tick bumped it.`)
+  const wakes = wakesOf(wake({ bump: [REF], left: [LATER] }))
+  expect(await bumpWakes(wakes, new Set([`seed`]), bump)).toEqual([
+    `pin bump of ${ISSUE}: The tick bumped it.`,
+  ])
+  expect(asked).toEqual([[ISSUE, [REF]]])
+  const rows = rowsOf(item(ISSUE, { status: QueueStatus.Waiting, reason: `why` }))
+  applyWakes(rows, wakes)
+  expect(rows.items.get(ISSUE)).toMatchObject({
+    status: QueueStatus.Queued,
+    reason: `${REF} is published. The tick bumped it. Still awaited and not moved: ${LATER}, ` +
+      `not published yet or its release unfinished; wait for them or bump them yourself.`,
+  })
+})
+
+Deno.test(`a stopped pin bump still wakes the item, its reason saying what stopped`, async () => {
+  const { bump } = bumpOf(`The pin bump to ${REF} stopped: the lock did not settle.`)
+  const wakes = wakesOf(wake({ bump: [REF] }))
+  await bumpWakes(wakes, new Set([`seed`]), bump)
+  const rows = rowsOf()
+  expect(applyWakes(rows, wakes)).toEqual([`queued ${ISSUE} again: ${REF} is published`])
+  expect(rows.items.get(ISSUE)).toMatchObject({
+    status: QueueStatus.Queued,
+    reason: `${REF} is published. The pin bump to ${REF} stopped: the lock did not settle.`,
+  })
+})
+
+Deno.test(`a shadow project's JSR wake only records the bump it would make`, async () => {
+  const { asked, bump } = bumpOf(`unused`)
+  const wakes = wakesOf(wake({ bump: [REF] }))
+  await bumpWakes(wakes, new Set([`financy`]), bump)
+  expect(asked).toEqual([])
+  expect(wakes.woken.get(ISSUE)?.note).toBe(
+    `${REF} is published. Shadow mode: the tick would bump the pins of ${REF} on its open pull ` +
+      `request's branch.`,
+  )
+})
+
+Deno.test(`a tick without a pin bump says the lead must bump the pins`, async () => {
+  const wakes = wakesOf(wake({ bump: [REF] }))
+  await bumpWakes(wakes, new Set([`seed`]), undefined)
+  expect(wakes.woken.get(ISSUE)?.note).toContain(`the lead must bump ${REF} itself`)
+})
+
+Deno.test(`only a JSR wake with a published version runs a pin bump`, async () => {
+  const { asked, bump } = bumpOf(`unused`)
+  const wakes = wakesOf(wake({ kind: WakeKind.StartDate }), wake({ issue: `spy4x/seed#2` }))
+  expect(await bumpWakes(wakes, new Set([`seed`]), bump)).toEqual([])
+  expect(asked).toEqual([])
+})
+
+Deno.test(`an item the queue's own requeue queued first takes the bump's note`, () => {
+  const rows = rowsOf(item(ISSUE, { status: QueueStatus.Queued, reason: null, rank: 7 }))
+  applyWakes(rows, wakesOf(wake({ note: `bumped` })))
+  expect(rows.items.get(ISSUE)?.reason).toBe(`bumped`)
+  expect([...rows.changed]).toEqual([ISSUE])
 })

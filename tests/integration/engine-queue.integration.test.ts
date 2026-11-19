@@ -819,6 +819,27 @@ Deno.test(`a live project's item waiting on a JSR version in the new queue only 
   })
 })
 
+Deno.test(`a live project's JSR wake bumps its pins before the requeue, and its reason says so`, async () => {
+  await withSchema(async (sql) => {
+    const gh = await liveFinancyWith(sql)
+    await ownWaiting(sql, `${FINANCY}#1`, [JSR])
+    const asked: [string, readonly string[]][] = []
+    const pins = (issue: string, refs: readonly string[]) => {
+      asked.push([issue, refs])
+      return Promise.resolve(`The tick bumped it.`)
+    }
+    const result = await tick({ ...deps(sql, gh(`OPEN`, P1(1)), signals(), published), pins })
+    expect(asked).toEqual([[`${FINANCY}#1`, [JSR]]])
+    expect(result?.lines).toContain(`pin bump of ${FINANCY}#1: The tick bumped it.`)
+    expect(rowsOf(result?.decisions)).toEqual([
+      [DecisionKind.Start, `${FINANCY}#1`, `woken: ${JSR} is published`],
+    ])
+    expect((await items(sql)).map((row) => [row.issue, row.status, row.reason])).toEqual([
+      [`${FINANCY}#1`, QueueStatus.Queued, `${JSR} is published. The tick bumped it.`],
+    ])
+  })
+})
+
 Deno.test(`a live project's frozen old wait no longer wakes its item`, async () => {
   await withSchema(async (sql) => {
     const gh = await liveFinancyWith(sql)

@@ -58,6 +58,7 @@ export const GROUPS: TestGroup[] = [
       ...TIMING_SENSITIVE,
       `libs/server/engine-mirror/checkouts.test.ts`,
       `libs/server/engine-queue/rescue.test.ts`,
+      `libs/server/engine-queue/pin-bump.test.ts`,
     ],
   },
   { flags: APP_FLAGS, paths: TIMING_SENSITIVE, serial: true },
@@ -78,6 +79,11 @@ export const GROUPS: TestGroup[] = [
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-run=git`],
     paths: [`libs/server/engine-queue/rescue.test.ts`],
+  },
+  // The pin bump pushes with real git in a temporary home.
+  {
+    flags: [`--allow-read`, `--allow-write`, `--allow-run=git,timeout`],
+    paths: [`libs/server/engine-queue/pin-bump.test.ts`],
   },
   // Each test below reads files, so it runs with its own read grant.
   {

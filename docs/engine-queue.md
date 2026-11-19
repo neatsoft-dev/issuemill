@@ -316,6 +316,32 @@ written onto it, as the old tick does: a pass names the `after` steps in the rea
 stop gives the failure as the reason and adds `## Pipeline watch stopped`. The next lead run's
 brief carries both.
 
+### Pin bump
+
+Before a JSR wake queues its item again, the pass bumps the app's pins on the issue's open pull
+request (`pin-bump.ts`, `bumpWakes` in `wakes.ts`), as the old tick does
+([spy4x/ringmaster#425](https://github.com/spy4x/ringmaster/issues/425)). It reads the one open
+pull request by `spy4x`, from the repository itself, that closes the issue, and takes its head
+branch from that data; `main`, `master`, or a name with a character outside a short safe set or
+one `git` would read as an option or a range, stops the bump before any git command, and the name
+never enters the reason, not even in `git`'s own error output. In a detached worktree of the main checkout
+`~/sync/code/<repo>`, in a fresh folder under `~/.local/state/ringmaster-next/pins` that it always
+removes, it moves every exact pin of the awaited package below that version in each tracked
+`deno.json` and `deno.jsonc`: `jsr:` imports, subpath pins and `npm:@jsr/` copies alike. A range
+stays as written, a package pinned above the awaited version anywhere is left out, and no pin is
+ever lowered. It runs `deno install` until `deno.lock` stops changing (at most 6 times), then
+`deno install --frozen` must pass, and it commits nothing while an older pin of a moved package
+survives. Then it commits once and pushes to the branch, never forced, with the repository's hooks.
+
+What happened becomes the requeued item's reason, which the next lead brief shows: the commit it
+pushed, the packages it left because the branch pins them higher, or the step that stopped it. A
+stopped bump still wakes the item. The reason also names the JSR versions the item still waits for,
+since the wake clears its `waits_on`. A project in shadow mode only records the bump it would make;
+`engine:tick` bumps nothing and says the lead must. The bump runs inside the pass's transaction, so
+a slow `deno install` or pre-push hook holds the pass; each step has its own deadline. The push
+runs under `timeout`, whose 15-minute deadline kills the whole process group, the pre-push hook
+and its children included, and the bump answers at that deadline even if something outlives it.
+
 A merge run skips the blockers and "Needs first" reads, and is still dropped when its issue is
 closed or no candidate. The overall ceiling, an exclusive item and "runs alone" still hold it back.
 
@@ -519,11 +545,13 @@ clears the watches. One handoff costs at most 20 `gh` calls per tick for its pen
 
 `deno task engine:tick` records the same decisions and never starts a run or merges a PR.
 
-The dispatcher may run `gh`, `git`, `/usr/bin/cat`, `systemctl`, `systemd-run` and `claude` and
-nothing else; `git` pushes a dead run's unpushed work. Beyond Postgres it reads only the account
-tokens file, the lead brief and the runs folder `~/.local/state/ringmaster-next/runs` (a dead run's
-event log), writes only that runs folder, and reaches only `ci.antonshubin.com` and `jsr.io`; `cat`
-reads the CPU pressure file. `ENGINE_RUNS_DIR` does not widen that grant, so a dispatcher with another
+The dispatcher may run `gh`, `git`, `deno`, `timeout`, `/usr/bin/cat`, `systemctl`, `systemd-run`
+and `claude` and nothing else; `git` pushes a dead run's unpushed work and a [pin bump](#pin-bump),
+which `deno` refreshes the lock for and `timeout` bounds. Beyond Postgres its own code reads only
+the account tokens file, the lead brief, the runs folder `~/.local/state/ringmaster-next/runs` (a
+dead run's event log) and the pins folder `~/.local/state/ringmaster-next/pins`, writes only those
+two folders, and reaches only `ci.antonshubin.com` and `jsr.io`; the commands it runs are not held
+to that. `cat` reads the CPU pressure file. `ENGINE_RUNS_DIR` does not widen that grant, so a dispatcher with another
 runs folder fails its starts. The Woodpecker token goes only to `ci.antonshubin.com`. SIGTERM or
 SIGINT stops it after the current pass.
 
@@ -618,7 +646,7 @@ holds 2 continuations, the limit, and on a live project a kind-4 event keeps it 
 The code is in `libs/server/engine-queue/`, one file per step of the pass. `tick.ts` runs the
 pass, `dispatcher.ts` decides when, `starter.ts` starts the decided runs, and `merge-green.ts`
 merges the gate-passed PRs. The tick takes no
-runner; `engine:tick` may run `gh` and `/usr/bin/cat` and nothing else
+runner but the dispatcher's pin bump (`pin-bump.ts`); `engine:tick` may run `gh` and `/usr/bin/cat` and nothing else
 (`--allow-run=gh,/usr/bin/cat`). Tests sit beside the code, and the
 `engine-queue` and `engine-dispatcher` integration tests in `tests/integration/` run on Postgres.
 

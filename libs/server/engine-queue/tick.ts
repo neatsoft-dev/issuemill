@@ -3,9 +3,10 @@
  * (`src/agent-run.ts`) would start now, recorded as decision rows. A project off shadow mode gets
  * `start` rows, which the dispatcher's starter (`starter.ts`) acts on after this pass commits; the
  * tick itself starts nothing. It reads the old engine's settings and runs from the mirror, builds
- * its own queue from GitHub and writes only its own tables, in one transaction. It takes no runner:
- * it reaches a process only through its ports, `gh` through {@link GitHub} and `cat` through
- * {@link LoadSignals}.
+ * its own queue from GitHub and writes only its own tables, in one transaction. It takes no runner
+ * but the optional pin bump ({@link TickDeps.pins}): it reaches a process only through its ports,
+ * `gh` through {@link GitHub}, `cat` through {@link LoadSignals}, and `git` and `deno` through the
+ * pin bump.
  *
  * @module
  */
@@ -94,8 +95,10 @@ import {
   saveRedStreaks,
   saveReleaseSteps,
 } from "./store.ts"
+import type { PinBump } from "./pin-bump.ts"
 import {
   applyWakes,
+  bumpWakes,
   type ConditionReads,
   landWatches,
   mergeRunOf,
@@ -123,6 +126,11 @@ export interface TickDeps {
   signals: LoadSignals
   /** What JSR and Woodpecker say about the conditions parked items wait on. */
   conditions: ConditionReads
+  /**
+   * The pin bump a JSR wake of a live project runs before it is queued again (`pin-bump.ts`);
+   * without it the woken item's reason says no pin moved.
+   */
+  pins?: PinBump
 }
 
 /**
@@ -351,7 +359,8 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
     } else {
       const wakes = await readWakes(tx, deps.conditions, now)
       const built = await buildQueue(tx, rows, deps.github, inputs, wakes.published, now)
-      lines.push(...wakes.lines, ...built.lines, ...applyWakes(rows, wakes))
+      lines.push(...wakes.lines, ...built.lines, ...await bumpWakes(wakes, live, deps.pins))
+      lines.push(...applyWakes(rows, wakes))
       await landWatches(tx, rows, wakes, now)
       const headroom = held ? null : await headroomHold(inputs.loadLimits, signals)
       // A planning run is new work: a held pass starts none, and between the limits only the focus's.

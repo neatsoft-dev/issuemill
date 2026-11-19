@@ -6,7 +6,8 @@
  * SIGTERM, then stops after the current pass and closes the pool. It is the only engine command
  * that starts runs from the queue or merges: beyond the tick's `gh` and `/usr/bin/cat` it may run
  * `systemctl`, which reads the old engine's state, `systemd-run`, which launches a run's unit, and
- * `claude`, which reads the usage (`usage-reader.ts`).
+ * `claude`, which reads the usage (`usage-reader.ts`), and `git` and `deno`, which bump an app's
+ * pins before a release wake (`pin-bump.ts`) in `~/.local/state/ringmaster-next/pins`.
  *
  * @module
  */
@@ -18,6 +19,7 @@ import { runCommand } from "@spy4x/platform/server/run-command"
 import { shutdownSignal } from "@spy4x/platform/server/shutdown-signal"
 import { dispatch, readSignals, startingPass } from "../../libs/server/engine-queue/dispatcher.ts"
 import { ghCli } from "../../libs/server/engine-queue/github.ts"
+import { pinBumper, runtimePinFiles } from "../../libs/server/engine-queue/pin-bump.ts"
 import {
   LEAD_BRIEF_FILE,
   oldEngineState,
@@ -86,6 +88,11 @@ export async function main(signal: AbortSignal): Promise<number> {
       now: () => new Date(),
       signals: hostSignals(),
       conditions: hostConditionReads(),
+      pins: pinBumper({
+        run: (argv, { signal, cwd }) => runCommand(argv, { signal, cwd }),
+        files: runtimePinFiles,
+        home,
+      }),
     }
     const starter = hostStarter(sql, home)
     await dispatch({
