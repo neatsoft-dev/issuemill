@@ -18,7 +18,7 @@ import {
   runProject,
   SLOT_MODES,
 } from "./mirror.ts"
-import { readOwnLimits, readOwnPause, readOwnProjects } from "./own-settings.ts"
+import { readOwnCeiling, readOwnLimits, readOwnPause, readOwnProjects } from "./own-settings.ts"
 import { ceilingFull } from "./room.ts"
 import { startDecided, type StarterDeps } from "./starter.ts"
 import { liveProjects } from "./store.ts"
@@ -72,18 +72,25 @@ export interface SignalRows {
   runs: RunningRow[]
   /** The own pause, `null` for none, when a project is live; left out when none is. */
   ownPause?: string | null
+  /** The own ceiling, `null` for none, when a project is live and one is set; else left out. */
+  ownCeiling?: number | null
 }
 
 /**
  * The signals in `rows`, counted as the tick counts them: a pause is the own one when a project is
- * live, else a non-empty `paused`, the ceiling is `ceilingFull`, and a run's project is `runProject`.
+ * live, else a non-empty `paused`, the ceiling is `ceilingFull` over the own ceiling when there is
+ * one, else the mirrored `max_leads`, and a run's project is `runProject`.
  */
 export function signalsOf(rows: SignalRows): Signals {
   const meta = new Map(rows.meta.map((row) => [row.key, row.value]))
   const live = rows.ownPause !== undefined
   const paused = live ? rows.ownPause : meta.get(`paused`)
-  // A live pass ignores the mirrored pause, so a change to it is no change of settings.
-  const obeyed = live ? rows.meta.filter((row) => row.key !== `paused`) : rows.meta
+  const own = rows.ownCeiling !== undefined
+  const ceiling = rows.ownCeiling === undefined ? ceilingOf(meta.get(`max_leads`)) : rows.ownCeiling
+  // A live pass ignores the mirrored pause, and the mirrored ceiling under its own, so a change to
+  // either is no change of settings.
+  const ignored = [...(live ? [`paused`] : []), ...(own ? [`max_leads`] : [])]
+  const obeyed = rows.meta.filter((row) => !ignored.includes(row.key))
   const running: (RunningRun & { id: string })[] = rows.runs.map((run) => ({
     id: run.id,
     issue: run.issue,
@@ -102,18 +109,19 @@ export function signalsOf(rows: SignalRows): Signals {
     rows.projects.map((project) => project.name).sort(),
     [...obeyed].sort((a, b) => a.key.localeCompare(b.key)).map((row) => [row.key, row.value]),
     ...(live ? [rows.ownPause] : []),
+    ...(own ? [[`ceiling`, rows.ownCeiling]] : []),
   ])
   return {
     leads: leads.map((run) => run.id).sort(),
     settings,
     free: !paused &&
-      ceilingFull({ ceiling: ceilingOf(meta.get(`max_leads`)), running }, []) === null && below,
+      ceilingFull({ ceiling, running }, []) === null && below,
   }
 }
 
 /**
  * The signals in one read-only snapshot: the mirror's, or with a live project the own pause, lead
- * limits and registered projects, as the tick reads them. Throws when Postgres or the mirror's
+ * limits, ceiling and registered projects, as the tick reads them. Throws when Postgres or the mirror's
  * tables are away; the loop logs that and starts no pass.
  */
 export async function readSignals(sql: postgres.Sql): Promise<Signals> {
@@ -130,6 +138,7 @@ export async function readSignals(sql: postgres.Sql): Promise<Signals> {
         : await tx<SignalRows[`limits`]>`SELECT project, max_leads FROM engine_project_limits`,
       runs: await readRunningRows(tx),
       ...(live ? { ownPause: await readOwnPause(tx) } : {}),
+      ownCeiling: live ? await readOwnCeiling(tx) : undefined,
     }
   })
   return signalsOf(rows)

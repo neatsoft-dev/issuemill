@@ -35,6 +35,15 @@ export async function readPassPause(sql: postgres.Sql): Promise<string | null> {
   return (await liveProjects(sql)).size > 0 ? await readOwnPause(sql) : await readPaused(sql)
 }
 
+/**
+ * The own lead ceiling (`engine_ceiling`, docs/engine-projects.md): its number, `null` for a stored
+ * 0, which is no ceiling, or `undefined` without a row, where the mirrored ceiling holds.
+ */
+export async function readOwnCeiling(sql: postgres.Sql): Promise<number | null | undefined> {
+  const [row] = await sql<{ ceiling: number }[]>`SELECT max_leads AS ceiling FROM engine_ceiling`
+  return row === undefined ? undefined : row.ceiling > 0 ? row.ceiling : null
+}
+
 /** The lead limits in force: each one set here, else the mirrored one. */
 export function readOwnLimits(sql: postgres.Sql) {
   return sql<{ project: string; max_leads: number }[]>`
@@ -58,8 +67,9 @@ export function readOwnProjects(sql: postgres.Sql) {
 
 /**
  * `mirrored` with the pause, budget, lead limits, focus and usage replaced by the new engine's own,
- * read inside the tick's transaction. A focus repository the mirror gives no lead limit keeps its
- * mirrored planning order and input too, so it is not planned again on every pass.
+ * read inside the tick's transaction, and the ceiling too once one is set here. A focus repository
+ * the mirror gives no lead limit keeps its mirrored planning order and input too, so it is not
+ * planned again on every pass.
  */
 export async function ownInputs(
   tx: postgres.Sql,
@@ -68,6 +78,7 @@ export async function ownInputs(
 ): Promise<Inputs> {
   const [budget] = await tx<{ usd: number }[]>`SELECT usd FROM daily_budget`
   const [usage] = await tx<UsageRow[]>`SELECT session, weekly, read_at FROM engine_usage`
+  const ceiling = await readOwnCeiling(tx)
   const limits = await readOwnLimits(tx)
   const focus = (await readOwnProjects(tx)).filter((p) => p.leads > 0).map((p) => p.repo)
   const planning = await tx<{ key: string; value: string }[]>`
@@ -78,6 +89,7 @@ export async function ownInputs(
     ...planningOf(new Map(planning.map((row) => [row.key, row.value])), focus),
     paused: await readOwnPause(tx),
     budgetUsd: budget?.usd ?? DAILY_BUDGET_USD,
+    ceiling: ceiling === undefined ? mirrored.ceiling : ceiling,
     limits: new Map(limits.map((row) => [row.project, row.max_leads])),
     focus,
     usage: ownUsage(usage, now),

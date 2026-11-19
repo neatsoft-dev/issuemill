@@ -162,6 +162,9 @@ const ENGINE_ERROR_CODES: Record<
   BUDGET_CHANGED: "conflict",
   PAUSE_INVALID: "bad_request",
   PAUSE_CHANGED: "conflict",
+  PROJECT_LIVE_INVALID: "bad_request",
+  CEILING_INVALID: "bad_request",
+  CEILING_CHANGED: "conflict",
 }
 
 /** The REST routes' names for the idempotency refusals, so both transports give one reason. */

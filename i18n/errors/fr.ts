@@ -197,6 +197,11 @@ export default {
     "La pause a changé depuis l’ouverture de cette page. Rien n’a été enregistré.",
   "Reason.PAUSE_INVALID":
     "Indiquez un motif de 1 à 300 caractères, ou reprenez. Rien n’a été enregistré.",
+  "Reason.CEILING_CHANGED":
+    "Le plafond d’exécutions principales a changé depuis l’ouverture de cette page. Rien n’a été enregistré.",
+  "Reason.CEILING_INVALID":
+    "Choisissez un nombre entier de 0 à 99 ; 0 signifie aucun plafond. Rien n’a été enregistré.",
+  "Reason.PROJECT_LIVE_INVALID": "Choisissez en direct ou mode fantôme. Rien n’a été enregistré.",
   "Reason.PERIOD_NOT_OFFERED":
     "Ce forfait n’est pas proposé pour cette période de facturation. Choisissez l’autre.",
   "Reason.PHOTO_CONTENT": "Le contenu de ce fichier ne correspond pas à son type d’image.",

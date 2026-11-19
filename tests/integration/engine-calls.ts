@@ -8,6 +8,8 @@ import { addProject } from "@server/engine-settings/add-project.ts"
 import { setBudget } from "@server/engine-settings/budget.ts"
 import { setLeadLimit } from "@server/engine-settings/lead-limit.ts"
 import { setPause } from "@server/engine-settings/pause.ts"
+import { setProjectLive } from "@server/engine-settings/live.ts"
+import { setCeiling } from "@server/engine-settings/ceiling.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
 import {
@@ -20,9 +22,11 @@ import {
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
   EngineBudgetSetCommand,
+  EngineCeilingSetCommand,
   EnginePauseSetCommand,
   EngineProjectAddCommand,
   EngineProjectLeadLimitCommand,
+  EngineProjectLiveCommand,
   EngineRunStopCommand,
 } from "../../apps/api/cqrs/commands.ts"
 import { createSessionGate } from "../../apps/api/cqrs/session-gate.ts"
@@ -30,9 +34,11 @@ import {
   createEngineAnswerHandler,
   createEngineAnswerUndoHandler,
   createEngineBudgetSetHandler,
+  createEngineCeilingSetHandler,
   createEnginePauseSetHandler,
   createEngineProjectAddHandler,
   createEngineProjectLeadLimitHandler,
+  createEngineProjectLiveHandler,
   createEngineRunStopHandler,
   type EngineHandlerDependencies,
 } from "../../apps/api/features/engine/handlers.ts"
@@ -79,6 +85,8 @@ export function engineCalls(
     setLeadLimit: (name, value, expected, actor) => setLeadLimit(app, name, value, expected, actor),
     setBudget: (value, expected, actor, at) => setBudget(app, value, expected, actor, at),
     setPause: (value, expected, actor) => setPause(app, value, expected, actor),
+    setProjectLive: (name, live, actor) => setProjectLive(app, name, live, actor),
+    setCeiling: (value, expected, actor) => setCeiling(app, value, expected, actor),
     now,
   }
   bus.register(EngineAnswerCommand, createEngineAnswerHandler(dependencies))
@@ -88,6 +96,8 @@ export function engineCalls(
   bus.register(EngineProjectLeadLimitCommand, createEngineProjectLeadLimitHandler(dependencies))
   bus.register(EngineBudgetSetCommand, createEngineBudgetSetHandler(dependencies))
   bus.register(EnginePauseSetCommand, createEnginePauseSetHandler(dependencies))
+  bus.register(EngineProjectLiveCommand, createEngineProjectLiveHandler(dependencies))
+  bus.register(EngineCeilingSetCommand, createEngineCeilingSetHandler(dependencies))
   const route = createCallRoute({
     operations: createEngineOperations({
       answer: (command) => bus.execute(command),
@@ -97,6 +107,8 @@ export function engineCalls(
       setLeadLimit: (command) => bus.execute(command),
       setBudget: (command) => bus.execute(command),
       setPause: (command) => bus.execute(command),
+      setProjectLive: (command) => bus.execute(command),
+      setCeiling: (command) => bus.execute(command),
     }),
     mapError: toRequestError,
     log: () => {},

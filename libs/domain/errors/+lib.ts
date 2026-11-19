@@ -35,9 +35,11 @@ import type { TagErrorCode } from "@domain/tags"
 import type {
   AskAnswerErrorCode,
   BudgetErrorCode,
+  CeilingErrorCode,
   LeadLimitErrorCode,
   PauseErrorCode,
   ProjectAddErrorCode,
+  ProjectLiveErrorCode,
   RunStopErrorCode,
   SpendErrorCode,
 } from "@domain/engine"
@@ -104,6 +106,8 @@ export type ErrorReason =
   | LeadLimitErrorCode
   | BudgetErrorCode
   | PauseErrorCode
+  | CeilingErrorCode
+  | ProjectLiveErrorCode
   | RunStopErrorCode
   | AskAnswerErrorCode
   | SpendErrorCode

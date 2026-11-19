@@ -119,6 +119,10 @@ export default {
   "Reason.BUDGET_CHANGED":
     "The daily budget changed since you opened this page. Nothing was saved.",
   "Reason.BUDGET_INVALID": "Choose a whole number of dollars from 0 to 1000. Nothing was saved.",
+  "Reason.CEILING_CHANGED":
+    "The lead ceiling changed since you opened this page. Nothing was saved.",
+  "Reason.CEILING_INVALID":
+    "Choose a whole number from 0 to 99, where 0 is no ceiling. Nothing was saved.",
   "Reason.CATEGORY_NOT_EMPTY": "This category still has items. Move or delete them first.",
   "Reason.CATEGORY_NOT_FOUND": "This category no longer exists. Pick another one.",
   "Reason.CATEGORY_REQUIRED":
@@ -178,6 +182,7 @@ export default {
   "Reason.PASSWORD_LOCKED": "Too many wrong passwords. Wait a while and try again.",
   "Reason.PAUSE_CHANGED": "The pause changed since you opened this page. Nothing was saved.",
   "Reason.PAUSE_INVALID": "Write a reason of 1 to 300 characters, or resume. Nothing was saved.",
+  "Reason.PROJECT_LIVE_INVALID": "Choose live or shadow. Nothing was saved.",
   "Reason.PERIOD_NOT_OFFERED":
     "This plan isn't sold for that billing period. Choose the other one.",
   "Reason.PHOTO_CONTENT": "This file's contents don't match its image type.",

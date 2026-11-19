@@ -1339,6 +1339,54 @@ Deno.test(`with a live project and no own budget, $300 stops the pass under a mi
   })
 })
 
+/** One tick with financy's issues 1 and 2 open, as `rowsOf` shows its decisions. */
+async function tickTwo(sql: postgres.Sql) {
+  const fake = github(issue(1, [`p1-critical`]), issue(2, [`p1-critical`]))
+  return rowsOf((await tick(deps(sql, fake)))?.decisions)
+}
+
+/** The own lead ceiling, as `engine.ceiling.set` writes it. */
+const ownCeiling = (sql: postgres.Sql, leads: number) =>
+  sql`INSERT INTO engine_ceiling (max_leads, updated_by) VALUES (${leads}, 1)`
+
+Deno.test(`with a live project, the own ceiling of 1 stops the pass after one start under a mirrored 5`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql, 5)
+    await ownUsage(sql)
+    await meta(sql, `max_leads`, `5`)
+    await ownCeiling(sql, 1)
+    expect(await tickTwo(sql)).toEqual([
+      ...STARTS,
+      [DecisionKind.Stopped, null, `1 of 1 lead runs are active overall`],
+    ])
+  })
+})
+
+Deno.test(`with a live project, an own ceiling of 0 is no ceiling, so a mirrored 1 holds nothing back`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql, 5)
+    await ownUsage(sql)
+    await meta(sql, `max_leads`, `1`)
+    await ownCeiling(sql, 0)
+    expect(await tickTwo(sql)).toEqual([
+      ...STARTS,
+      [DecisionKind.Start, `${FINANCY}#2`, `next in the queue: p1`],
+    ])
+  })
+})
+
+Deno.test(`with a live project and no own ceiling, the mirrored ceiling of 1 stops the pass`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql, 5)
+    await ownUsage(sql)
+    await meta(sql, `max_leads`, `1`)
+    expect(await tickTwo(sql)).toEqual([
+      ...STARTS,
+      [DecisionKind.Stopped, null, `1 of 1 lead runs are active overall`],
+    ])
+  })
+})
+
 Deno.test(`with a live project and no usage reading, the pass stops`, async () => {
   await withSchema(async (sql) => {
     await liveFinancy(sql)

@@ -2506,6 +2506,15 @@ CREATE TABLE engine_usage (
     read_at TIMESTAMPTZ(3) NOT NULL
 );
 
+-- The new engine's own lead ceiling (docs/engine-projects.md): 0 is no ceiling. One row at most;
+-- without one the mirrored `max_leads` holds.
+CREATE TABLE engine_ceiling (
+    id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
+    max_leads INT4 NOT NULL CHECK (max_leads BETWEEN 0 AND 99),
+    updated_by INT4 NOT NULL,
+    updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
+);
+
 -- The tick's gate sweep (docs/engine-queue.md): when the last sweep started, one row at most, and
 -- each PR head it adopted.
 CREATE TABLE gate_sweep (

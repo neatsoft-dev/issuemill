@@ -1,4 +1,4 @@
-# Add a project and set its lead limit
+# Add a project, set its lead limit, set it live
 
 "Add project" registers one of the owner's GitHub repositories as a project in this instance. A
 new project starts with lead limit 0, so the lead plans and starts nothing there until its limit
@@ -98,6 +98,57 @@ engine keeps its own limit until the handover
 the dispatcher and the tick read `v_lead_limits` too. With none live they read only the mirrored
 limits, so the shadow tick keeps comparing with the old engine honestly
 ([engine-queue.md](engine-queue.md#what-it-reads)).
+
+## Set a project live
+
+A project in shadow mode only has its decisions recorded; a live project gets real runs, and while
+any project is live the whole pass reads the new engine's own settings
+([engine-queue.md](engine-queue.md#what-it-reads)). The command `engine.project.live` with
+`{ "name": "dotfiles", "live": true }` sets a project live; `"live": false` sets it back to shadow
+mode, which is the undo. It has no `expected`: either state is safe to ask for twice. It goes like
+the lead limit: an idempotency key, the administrator role with the second factor (anyone else
+signed in: 403 `ENGINE_ADMIN_ONLY` before the payload is read; an administrator whose second factor
+is pending: 401), and the same-origin check. The answers, in order:
+
+| Answer | Code                   | When                                                                              |
+| ------ | ---------------------- | --------------------------------------------------------------------------------- |
+| 400    | `PROJECT_LIVE_INVALID` | The payload is not an object.                                                     |
+| 404    |                        | `name` is no project name, or no project with a page has it: "Project not found". |
+| 400    | `PROJECT_LIVE_INVALID` | Besides `name`, the payload is not exactly `{ live }` with `live` true or false.  |
+| 200    |                        | `{ name, live, previous }`: the state now and the one before.                     |
+
+A project already in the asked state answers 200 with `previous` equal to `live` and writes
+nothing. A change writes, in one transaction, the project's `queue_projects` row (`shadow` is the
+opposite of `live`), an `audit_events` row of kind `project.live_set` with `{ project, old, new }`
+in `details`, and an engine change notification. Setting the last live project back to shadow mode
+returns every pass to the old engine's settings at the next tick; runs already going finish.
+
+## Set the lead ceiling
+
+The lead ceiling is the most lead runs the engine starts at once across every project. The command
+`engine.ceiling.set` with `{ "value": 2, "expected": 0 }` sets the engine's own ceiling: `value` is
+the new ceiling, from 0 to 99, where 0 is no ceiling, as in the old engine's Limits form; `expected`
+is the ceiling the page showed. Who may send it, the idempotency key and the same-origin check are
+as for the lead limit. The answers, in order:
+
+| Answer | Code              | When                                                                                         |
+| ------ | ----------------- | -------------------------------------------------------------------------------------------- |
+| 400    | `CEILING_INVALID` | The payload is not exactly `{ value, expected }` with `value` a whole number from 0 to 99 and `expected` a whole number from 0. |
+| 409    | `CEILING_CHANGED` | The ceiling now is neither `expected` nor `value`; `details.current` holds it.               |
+| 200    |                   | `{ ceiling, previous }`: the ceiling now and the one before, 0 for none.                     |
+
+The ceiling now is the row set here (`engine_ceiling`) when there is one, else the old engine's
+mirrored `max_leads`, else 0. A `value` equal to it writes nothing, whatever `expected` says, so a
+retry of a change that landed answers 200 again. Undo is the same command with the two numbers
+swapped. A change writes the `engine_ceiling` row (the ceiling, who set it and when), an
+`audit_events` row of kind `engine.ceiling_set` with `{ old, new }` in `details`, and an engine
+change notification. Two sets at once take one lock, so the second answers 409, or 200 unchanged.
+
+While any project is live, the tick and the dispatcher stop starting runs once the lead runs going
+reach this ceiling; with no row here they keep the mirrored one. With no project live they read
+only the mirrored ceiling, like every other setting. The set never writes the mirrored `engine_meta`
+nor the old engine's file. No page shows the ceiling yet, and no CLI sets limits, so the command is
+sent over the socket or `POST /api/call/engine.ceiling.set`.
 
 ## Next
 

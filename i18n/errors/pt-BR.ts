@@ -184,6 +184,10 @@ export default {
   "Reason.PASSWORD_LOCKED": "Muitas senhas erradas. Espere um pouco e tente de novo.",
   "Reason.PAUSE_CHANGED": "A pausa mudou desde que você abriu esta página. Nada foi salvo.",
   "Reason.PAUSE_INVALID": "Escreva um motivo de 1 a 300 caracteres ou retome. Nada foi salvo.",
+  "Reason.CEILING_CHANGED":
+    "O teto de execuções principais mudou desde que você abriu esta página. Nada foi salvo.",
+  "Reason.CEILING_INVALID": "Escolha um número inteiro de 0 a 99; 0 é sem teto. Nada foi salvo.",
+  "Reason.PROJECT_LIVE_INVALID": "Escolha ao vivo ou modo sombra. Nada foi salvo.",
   "Reason.PERIOD_NOT_OFFERED":
     "Este plano não é vendido nesse período de cobrança. Escolha o outro.",
   "Reason.PHOTO_CONTENT": "O conteúdo deste arquivo não corresponde ao tipo de imagem dele.",

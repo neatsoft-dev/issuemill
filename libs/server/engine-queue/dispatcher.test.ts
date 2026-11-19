@@ -176,6 +176,19 @@ Deno.test(`with a live project, a frozen mirrored pause neither takes the slot n
   expect(signalsOf(frozen).settings).toBe(signalsOf(live).settings)
 })
 
+Deno.test(`with a live project, the own ceiling replaces the mirrored one, and null is none`, () => {
+  const r = { ...rows(), ownPause: null, meta: [{ key: `max_leads`, value: `1` }] }
+  r.runs.push(run(`a`, RunMode.Lead, `financy`))
+  expect(signalsOf(r).free).toBe(false)
+  const none = { ...r, ownCeiling: null }
+  expect(signalsOf(none).free).toBe(true)
+  const one = { ...r, ownCeiling: 1 }
+  expect(signalsOf(one).free).toBe(false)
+  expect(signalsOf(one).settings).not.toBe(signalsOf(none).settings)
+  // A frozen mirrored ceiling under an own one does not change the settings.
+  expect(signalsOf({ ...one, meta: [] }).settings).toBe(signalsOf(one).settings)
+})
+
 Deno.test(`with no live project, the mirrored pause still leaves no free slot`, () => {
   const shadow = { ...rows(), meta: [{ key: `paused`, value: `owner away` }] }
   expect(signalsOf(shadow).free).toBe(false)

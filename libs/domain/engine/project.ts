@@ -124,6 +124,27 @@ export interface LeadLimitChange {
  */
 export type LeadLimitErrorCode = `LEAD_LIMIT_INVALID` | `LEAD_LIMIT_CHANGED`
 
+/** The audit kind of a project set live or back to shadow; its details are `{ project, old, new }`. */
+export const PROJECT_LIVE_SET_EVENT = `project.live_set`
+
+/**
+ * The payload of `engine.project.live` without its `name` (docs/engine-projects.md): `live` is
+ * true to let the new engine start runs in the project, false to put it back in shadow mode. Any
+ * other key is refused.
+ */
+export const ProjectLiveBody = type({ "+": `reject`, live: `boolean` })
+
+/** What a live set answers: whether the project is live now, and whether it was before. */
+export interface ProjectLiveChange {
+  name: string
+  live: boolean
+  /** Before this call; the same as `live` when the call changed nothing. */
+  previous: boolean
+}
+
+/** Why a live set was refused: besides `name`, a body that is no {@link ProjectLiveBody}. */
+export type ProjectLiveErrorCode = `PROJECT_LIVE_INVALID`
+
 /**
  * The projects that get a page: every project with a run, a queue item, a stored lead limit or a
  * registration, most runs first, then by name. Work in `~/sync/code` itself and outside it has no

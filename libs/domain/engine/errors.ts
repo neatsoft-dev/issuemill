@@ -1,14 +1,20 @@
 import type { AskAnswerErrorCode } from "./answer.ts"
 import type { BudgetErrorCode } from "./budget.ts"
+import { type CeilingErrorCode, MAX_LEAD_CEILING } from "./ceiling.ts"
 import { MAX_DAILY_BUDGET_USD } from "./overview.ts"
 import { PAUSE_REASON_MAX, type PauseErrorCode } from "./pause.ts"
-import { type LeadLimitErrorCode, MAX_PROJECT_LEADS, type ProjectAddErrorCode } from "./project.ts"
+import {
+  type LeadLimitErrorCode,
+  MAX_PROJECT_LEADS,
+  type ProjectAddErrorCode,
+  type ProjectLiveErrorCode,
+} from "./project.ts"
 import type { RunStopErrorCode } from "./run.ts"
 
 /**
  * Why an engine operation was refused: the person is below administrator, an answer or Undo was
  * refused, a stop was refused, the run does not exist, "Add project" refused a name, the project
- * has no page, or a lead limit, the daily budget or the pause was refused.
+ * has no page, or a lead limit, a live set, the daily budget, the pause or the ceiling was refused.
  */
 export type EngineErrorCode =
   | `ENGINE_ADMIN_ONLY`
@@ -18,11 +24,13 @@ export type EngineErrorCode =
   | ProjectAddErrorCode
   | `PROJECT_NOT_FOUND`
   | LeadLimitErrorCode
+  | ProjectLiveErrorCode
   | BudgetErrorCode
   | PauseErrorCode
+  | CeilingErrorCode
 
 /** A refusal that names the number now, because the page showed another one. */
-export type EngineNumberChangedCode = `LEAD_LIMIT_CHANGED` | `BUDGET_CHANGED`
+export type EngineNumberChangedCode = `LEAD_LIMIT_CHANGED` | `BUDGET_CHANGED` | `CEILING_CHANGED`
 
 /** A refusal that names the value now, because the page showed another one. */
 export type EngineChangedCode = EngineNumberChangedCode | `PAUSE_CHANGED`
@@ -54,6 +62,9 @@ export const ENGINE_ERROR_MESSAGES: Record<EngineFixedCode, string> = {
     `Choose a whole number of dollars from 0 to ${MAX_DAILY_BUDGET_USD}. Nothing was saved.`,
   PAUSE_INVALID:
     `Write a reason of 1 to ${PAUSE_REASON_MAX} characters, or resume. Nothing was saved.`,
+  PROJECT_LIVE_INVALID: `Choose live or shadow. Nothing was saved.`,
+  CEILING_INVALID:
+    `Choose a whole number from 0 to ${MAX_LEAD_CEILING}, where 0 is no ceiling. Nothing was saved.`,
 }
 
 /**
@@ -69,6 +80,8 @@ export const ENGINE_CHANGED_MESSAGES:
       `The lead limit changed since you opened this page. It's now ${current}. Nothing was saved.`,
     BUDGET_CHANGED: (current) =>
       `The daily budget changed since you opened this page. It's now $${current}. Nothing was saved.`,
+    CEILING_CHANGED: (current) =>
+      `The lead ceiling changed since you opened this page. It's now ${current}. Nothing was saved.`,
     PAUSE_CHANGED: (current) =>
       current === null
         ? `The pause changed since you opened this page. The engine is running now. Nothing was saved.`

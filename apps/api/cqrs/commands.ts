@@ -13,8 +13,10 @@ import type { PushSubscribeRequest } from "@spy4x/platform/model"
 import type { SettingsSaveResult } from "@spy4x/platform/universal/settings"
 import type {
   BudgetChange,
+  CeilingChange,
   LeadLimitChange,
   PauseChange,
+  ProjectLiveChange,
   RunStop,
   WaitingAnswer,
 } from "@domain/engine"
@@ -183,5 +185,17 @@ export class EngineBudgetSetCommand implements Command<EngineWritePayload, Budge
 /** An administrator pauses or resumes the new engine (docs/engine-pause.md). */
 export class EnginePauseSetCommand implements Command<EngineWritePayload, PauseChange> {
   __resultType?: PauseChange
+  constructor(public data: EngineWritePayload) {}
+}
+
+/** An administrator sets a project live or back to shadow (docs/engine-projects.md). */
+export class EngineProjectLiveCommand implements Command<EngineWritePayload, ProjectLiveChange> {
+  __resultType?: ProjectLiveChange
+  constructor(public data: EngineWritePayload) {}
+}
+
+/** An administrator sets the new engine's own lead ceiling (docs/engine-projects.md). */
+export class EngineCeilingSetCommand implements Command<EngineWritePayload, CeilingChange> {
+  __resultType?: CeilingChange
   constructor(public data: EngineWritePayload) {}
 }

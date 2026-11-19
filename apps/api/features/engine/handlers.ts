@@ -4,9 +4,11 @@ import {
   AnswerBody,
   type AnswerInput,
   BudgetBody,
+  CeilingBody,
   EngineError,
   LeadLimitBody,
   PauseBody,
+  ProjectLiveBody,
   ProjectName,
   projectRepo,
   StopRunBody,
@@ -19,13 +21,17 @@ import type { AddProjectOutcome } from "@server/engine-settings/add-project.ts"
 import type { SetBudgetOutcome } from "@server/engine-settings/budget.ts"
 import type { SetLeadLimitOutcome } from "@server/engine-settings/lead-limit.ts"
 import type { SetPauseOutcome } from "@server/engine-settings/pause.ts"
+import type { SetProjectLiveOutcome } from "@server/engine-settings/live.ts"
+import type { SetCeilingOutcome } from "@server/engine-settings/ceiling.ts"
 import type {
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
   EngineBudgetSetCommand,
+  EngineCeilingSetCommand,
   EnginePauseSetCommand,
   EngineProjectAddCommand,
   EngineProjectLeadLimitCommand,
+  EngineProjectLiveCommand,
   EngineRunStopCommand,
   EngineWritePayload,
 } from "../../cqrs/commands.ts"
@@ -62,6 +68,10 @@ export interface EngineHandlerDependencies {
     expected: string | null,
     actor: AnswerActor,
   ): Promise<SetPauseOutcome>
+  /** Sets a project live, or back to shadow on `false`, with its audit row. */
+  setProjectLive(name: string, live: boolean, actor: AnswerActor): Promise<SetProjectLiveOutcome>
+  /** Sets the own lead ceiling to `value` (0 for none) when it is `expected` now. */
+  setCeiling(value: number, expected: number, actor: AnswerActor): Promise<SetCeilingOutcome>
   now?: () => Date
 }
 
@@ -70,8 +80,8 @@ const Uuid = type(`string.uuid`)
 const UndoPayload = type({ "+": `reject`, id: `unknown` })
 /** A stop's payload before its `now` is read: the run's id beside it. */
 const StopPayload = type({ "id?": `unknown`, "+": `ignore` })
-/** A lead limit's payload before its numbers are read: the project's name beside them. */
-const LeadLimitPayload = type({ "name?": `unknown`, "+": `ignore` })
+/** A project write's payload before its other keys are read: the project's name beside them. */
+const NamedPayload = type({ "name?": `unknown`, "+": `ignore` })
 
 /**
  * Refuses anyone below administrator with `ENGINE_ADMIN_ONLY`, before the payload is read: these
@@ -200,7 +210,7 @@ export function createEngineProjectLeadLimitHandler(
 ): CommandHandler<EngineProjectLeadLimitCommand> {
   return async ({ data }) => {
     const actor = await administrator(dependencies, data)
-    const payload = LeadLimitPayload(data.payload)
+    const payload = NamedPayload(data.payload)
     if (payload instanceof type.errors) throw new EngineError(`LEAD_LIMIT_INVALID`)
     const { name: given, ...rest } = payload
     const name = ProjectName(given)
@@ -255,6 +265,49 @@ export function createEnginePauseSetHandler(
     if (body instanceof type.errors) throw new EngineError(`PAUSE_INVALID`)
     const result = await dependencies.setPause(body.value, body.expected, actor)
     if (result.outcome === `changed`) throw new EngineError(`PAUSE_CHANGED`, result.current)
+    return result.change
+  }
+}
+
+/**
+ * `engine.project.live`: sets project `name` live, or back to shadow mode, with `{ name, live }`
+ * and answers the `ProjectLiveChange`. A name that is not a `ProjectName`, or that no project with
+ * a page has, is `PROJECT_NOT_FOUND`; a payload that is no object, or whose other keys are no
+ * `ProjectLiveBody`, is `PROJECT_LIVE_INVALID`. A project already in that state writes nothing.
+ */
+export function createEngineProjectLiveHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EngineProjectLiveCommand> {
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const payload = NamedPayload(data.payload)
+    if (payload instanceof type.errors) throw new EngineError(`PROJECT_LIVE_INVALID`)
+    const { name: given, ...rest } = payload
+    const name = ProjectName(given)
+    if (name instanceof type.errors) throw new EngineError(`PROJECT_NOT_FOUND`)
+    const body = ProjectLiveBody(rest)
+    if (body instanceof type.errors) throw new EngineError(`PROJECT_LIVE_INVALID`)
+    const result = await dependencies.setProjectLive(name, body.live, actor)
+    if (result.outcome === `not_found`) throw new EngineError(`PROJECT_NOT_FOUND`)
+    return result.change
+  }
+}
+
+/**
+ * `engine.ceiling.set`: sets the new engine's own lead ceiling with a `CeilingBody`
+ * `{ value, expected }` and answers the `CeilingChange`. A payload that is no `CeilingBody` is
+ * `CEILING_INVALID`; a ceiling that is neither `expected` nor `value` now is `CEILING_CHANGED` with
+ * the ceiling now. A `value` equal to the ceiling now writes nothing whatever `expected` says.
+ */
+export function createEngineCeilingSetHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EngineCeilingSetCommand> {
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const body = CeilingBody(data.payload)
+    if (body instanceof type.errors) throw new EngineError(`CEILING_INVALID`)
+    const result = await dependencies.setCeiling(body.value, body.expected, actor)
+    if (result.outcome === `changed`) throw new EngineError(`CEILING_CHANGED`, result.current)
     return result.change
   }
 }

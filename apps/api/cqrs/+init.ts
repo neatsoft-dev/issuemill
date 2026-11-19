@@ -41,9 +41,11 @@ import {
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
   EngineBudgetSetCommand,
+  EngineCeilingSetCommand,
   EnginePauseSetCommand,
   EngineProjectAddCommand,
   EngineProjectLeadLimitCommand,
+  EngineProjectLiveCommand,
   EngineRunStopCommand,
   OnboardingMarkCommand,
   PreferencesDeviceCommand,
@@ -112,6 +114,8 @@ import { engineProjectAddHandler } from "@api/cqrs/command-handlers/engine-proje
 import { engineProjectLeadLimitHandler } from "@api/cqrs/command-handlers/engine-project-lead-limit.ts"
 import { engineBudgetSetHandler } from "@api/cqrs/command-handlers/engine-budget-set.ts"
 import { enginePauseSetHandler } from "@api/cqrs/command-handlers/engine-pause-set.ts"
+import { engineProjectLiveHandler } from "@api/cqrs/command-handlers/engine-project-live.ts"
+import { engineCeilingSetHandler } from "@api/cqrs/command-handlers/engine-ceiling-set.ts"
 import { preferencesGetHandler } from "@api/cqrs/query-handlers/preferences-get.ts"
 import { preferencesSaveHandler } from "@api/cqrs/command-handlers/preferences-save.ts"
 import { preferencesDeviceHandler } from "@api/cqrs/command-handlers/preferences-device.ts"
@@ -278,6 +282,8 @@ commandBus.register(EngineProjectAddCommand, engineProjectAddHandler)
 commandBus.register(EngineProjectLeadLimitCommand, engineProjectLeadLimitHandler)
 commandBus.register(EngineBudgetSetCommand, engineBudgetSetHandler)
 commandBus.register(EnginePauseSetCommand, enginePauseSetHandler)
+commandBus.register(EngineProjectLiveCommand, engineProjectLiveHandler)
+commandBus.register(EngineCeilingSetCommand, engineCeilingSetHandler)
 commandBus.register(PreferencesSaveCommand, preferencesSaveHandler)
 commandBus.register(PreferencesDeviceCommand, preferencesDeviceHandler)
 commandBus.register(GroupCreateCommand, groupCreateHandler)

@@ -189,6 +189,10 @@ export default {
     "Demasiadas contraseñas incorrectas. Espera un rato y vuelve a intentarlo.",
   "Reason.PAUSE_CHANGED": "La pausa cambió desde que abriste esta página. No se guardó nada.",
   "Reason.PAUSE_INVALID": "Escribe un motivo de 1 a 300 caracteres o reanuda. No se guardó nada.",
+  "Reason.CEILING_CHANGED":
+    "El tope de ejecuciones principales cambió desde que abriste esta página. No se guardó nada.",
+  "Reason.CEILING_INVALID": "Elige un número entero del 0 al 99; 0 es sin tope. No se guardó nada.",
+  "Reason.PROJECT_LIVE_INVALID": "Elige en vivo o modo sombra. No se guardó nada.",
   "Reason.PERIOD_NOT_OFFERED":
     "Este plan no se vende con ese periodo de facturación. Elige el otro.",
   "Reason.PHOTO_CONTENT": "El contenido de este archivo no coincide con su tipo de imagen.",

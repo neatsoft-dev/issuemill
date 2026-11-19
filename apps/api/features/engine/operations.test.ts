@@ -28,9 +28,11 @@ import {
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
   EngineBudgetSetCommand,
+  EngineCeilingSetCommand,
   EnginePauseSetCommand,
   EngineProjectAddCommand,
   EngineProjectLeadLimitCommand,
+  EngineProjectLiveCommand,
   EngineRunStopCommand,
 } from "../../cqrs/commands.ts"
 import { createSessionGate } from "../../cqrs/session-gate.ts"
@@ -40,9 +42,11 @@ import {
   createEngineAnswerHandler,
   createEngineAnswerUndoHandler,
   createEngineBudgetSetHandler,
+  createEngineCeilingSetHandler,
   createEnginePauseSetHandler,
   createEngineProjectAddHandler,
   createEngineProjectLeadLimitHandler,
+  createEngineProjectLiveHandler,
   createEngineRunStopHandler,
 } from "./handlers.ts"
 import { createEngineOperations } from "./operations.ts"
@@ -92,10 +96,14 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   const sets: [string, number, number, Audit][] = []
   const budgetSets: [number, number, Audit, Date][] = []
   const pauseSets: [string | null, string | null, Audit][] = []
+  const liveSets: [string, boolean, Audit][] = []
+  const ceilingSets: [number, number, Audit][] = []
   const registered = new Set(Object.keys(STATES))
   const limits = new Map([[`seed`, 2]])
+  const live = new Set<string>()
   let budget = 300
   let pause: string | null = null
+  let ceiling = 0
   const bus = new CommandBus()
   bus.use(createSessionGate([]))
   bus.use(createIdempotencyMiddleware({ store: new MemoryIdempotencyStore({}) }))
@@ -166,6 +174,24 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       const outcome = value === current ? `unchanged` as const : `set` as const
       return Promise.resolve({ outcome, change })
     },
+    setProjectLive: (name: string, value: boolean, actor: Audit) => {
+      liveSets.push([name, value, actor])
+      if (!limits.has(name)) return Promise.resolve({ outcome: `not_found` as const })
+      const change = { name, live: value, previous: live.has(name) }
+      if (value) live.add(name)
+      else live.delete(name)
+      const outcome = value === change.previous ? `unchanged` as const : `set` as const
+      return Promise.resolve({ outcome, change })
+    },
+    setCeiling: (value: number, expected: number, actor: Audit) => {
+      ceilingSets.push([value, expected, actor])
+      const current = ceiling
+      const change = { ceiling: value, previous: current }
+      if (value === current) return Promise.resolve({ outcome: `unchanged` as const, change })
+      if (current !== expected) return Promise.resolve({ outcome: `changed` as const, current })
+      ceiling = value
+      return Promise.resolve({ outcome: `set` as const, change })
+    },
   }
   bus.register(EngineAnswerCommand, createEngineAnswerHandler(dependencies))
   bus.register(EngineAnswerUndoCommand, createEngineAnswerUndoHandler(dependencies))
@@ -174,6 +200,8 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   bus.register(EngineProjectLeadLimitCommand, createEngineProjectLeadLimitHandler(dependencies))
   bus.register(EngineBudgetSetCommand, createEngineBudgetSetHandler(dependencies))
   bus.register(EnginePauseSetCommand, createEnginePauseSetHandler(dependencies))
+  bus.register(EngineProjectLiveCommand, createEngineProjectLiveHandler(dependencies))
+  bus.register(EngineCeilingSetCommand, createEngineCeilingSetHandler(dependencies))
   const logged: unknown[][] = []
   const route = createCallRoute({
     operations: createEngineOperations({
@@ -184,6 +212,8 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       setLeadLimit: (command) => bus.execute(command),
       setBudget: (command) => bus.execute(command),
       setPause: (command) => bus.execute(command),
+      setProjectLive: (command) => bus.execute(command),
+      setCeiling: (command) => bus.execute(command),
     }),
     mapError: toRequestError,
     log: (...data) => logged.push(data),
@@ -214,8 +244,10 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
     sets,
     budgetSets,
     pauseSets,
+    liveSets,
+    ceilingSets,
     logged,
-    writes: () => [answers, undos, stops, adds, sets, budgetSets, pauseSets],
+    writes: () => [answers, undos, stops, adds, sets, budgetSets, pauseSets, liveSets, ceilingSets],
   }
 }
 
@@ -250,6 +282,8 @@ describe(`engine operations`, () => {
       setLeadLimit: () => Promise.reject(new Error(`not sent`)),
       setBudget: () => Promise.reject(new Error(`not sent`)),
       setPause: () => Promise.reject(new Error(`not sent`)),
+      setProjectLive: () => Promise.reject(new Error(`not sent`)),
+      setCeiling: () => Promise.reject(new Error(`not sent`)),
     })
     expect(Object.entries(operations).map(([name, { kind }]) => [name, kind])).toEqual([
       [`engine.answer`, `command`],
@@ -259,6 +293,8 @@ describe(`engine operations`, () => {
       [`engine.project.lead-limit`, `command`],
       [`engine.budget.set`, `command`],
       [`engine.pause.set`, `command`],
+      [`engine.project.live`, `command`],
+      [`engine.ceiling.set`, `command`],
     ])
   })
 
@@ -353,6 +389,8 @@ const WRITES = [
   [`engine.project.lead-limit`, json({ name: `seed`, value: 5, expected: 2 })],
   [`engine.budget.set`, json({ value: 150, expected: 300 })],
   [`engine.pause.set`, json({ value: `away`, expected: null })],
+  [`engine.project.live`, json({ name: `seed`, live: true })],
+  [`engine.ceiling.set`, json({ value: 2, expected: 0 })],
 ] as const
 
 describe(`engine operations need the administrator role`, () => {
@@ -862,5 +900,111 @@ describe(`engine.pause.set over POST /api/call`, () => {
 
     expect((await call(`engine.pause.set`, pauseBody(`  ${reason}  `, null))).status).toBe(200)
     expect(pauseSets.map(([value]) => value)).toEqual([reason])
+  })
+})
+
+describe(`engine.project.live over POST /api/call`, () => {
+  it(`sets a project live and back to shadow, with the call's id on the audit row`, async () => {
+    const { call, liveSets } = harness()
+
+    const on = await call(`engine.project.live`, json({ name: `seed`, live: true }))
+    expect(await on.json()).toEqual({ result: { name: `seed`, live: true, previous: false } })
+    const off = await call(`engine.project.live`, json({ name: `seed`, live: false }))
+    expect(await off.json()).toEqual({ result: { name: `seed`, live: false, previous: true } })
+
+    expect(liveSets.map(([name, live]) => [name, live])).toEqual([[`seed`, true], [`seed`, false]])
+    expect(liveSets[0][2].userId).toBe(USER)
+    expect(liveSets[0][2].requestId).toMatch(/^[0-9a-f-]{36}$/)
+  })
+
+  it(`answers 200 when the project is in that state already`, async () => {
+    const { call } = harness()
+    const body = json({ name: `seed`, live: false })
+    expect(await (await call(`engine.project.live`, body)).json()).toEqual({
+      result: { name: `seed`, live: false, previous: false },
+    })
+  })
+
+  it(`answers 404 to a project without a page, and to a name no project may have, asking the store only for a valid name`, async () => {
+    const { call, liveSets } = harness()
+    for (const name of [`ghost`, `a/b`, 5, undefined]) {
+      const response = await call(`engine.project.live`, json({ name, live: true }))
+      expect(response.status, String(name)).toBe(404)
+      expect(await apiError(response), String(name)).toMatchObject({
+        code: `not_found`,
+        message: ENGINE_ERROR_MESSAGES.PROJECT_NOT_FOUND,
+      })
+    }
+    expect(liveSets.map(([name]) => name)).toEqual([`ghost`])
+  })
+
+  it(`answers 400 PROJECT_LIVE_INVALID for a payload that is no { name, live }, setting nothing`, async () => {
+    const { call, liveSets } = harness()
+    const bodies = [
+      json({ name: `seed`, live: `yes` }),
+      json({ name: `seed`, live: 1 }),
+      json({ name: `seed` }),
+      json({ name: `seed`, live: true, shadow: false }),
+      `null`,
+    ]
+    for (const body of bodies) {
+      expect(await refusal(await call(`engine.project.live`, body)), body)
+        .toMatchObject(refused(400, `PROJECT_LIVE_INVALID`))
+    }
+    expect(liveSets).toEqual([])
+  })
+})
+
+const ceilingBody = (value: unknown, expected: unknown) => json({ value, expected })
+
+describe(`engine.ceiling.set over POST /api/call`, () => {
+  it(`sets the ceiling and answers it with the one before`, async () => {
+    const { call, ceilingSets } = harness()
+    const response = await call(`engine.ceiling.set`, ceilingBody(3, 0))
+    expect(await response.json()).toEqual({ result: { ceiling: 3, previous: 0 } })
+    expect(ceilingSets.map(([value, expected]) => [value, expected])).toEqual([[3, 0]])
+    expect(ceilingSets[0][2].userId).toBe(USER)
+  })
+
+  it(`answers 409 CEILING_CHANGED with the ceiling now in its words and details`, async () => {
+    const { call } = harness()
+    await call(`engine.ceiling.set`, ceilingBody(3, 0))
+
+    expect(await refusal(await call(`engine.ceiling.set`, ceilingBody(5, 0)))).toMatchObject({
+      status: 409,
+      reason: `CEILING_CHANGED`,
+      message:
+        `The lead ceiling changed since you opened this page. It's now 3. Nothing was saved.`,
+      details: { code: `CEILING_CHANGED`, current: 3 },
+    })
+  })
+
+  it(`answers 400 CEILING_INVALID for any payload that is no CeilingBody, setting nothing`, async () => {
+    const { call, ceilingSets } = harness()
+    const bodies = [
+      ceilingBody(-1, 0),
+      ceilingBody(100, 0),
+      ceilingBody(1.5, 0),
+      ceilingBody(`2`, 0),
+      ceilingBody(2, null),
+      ceilingBody(2, -1),
+      json({ value: 2 }),
+      json({ value: 2, expected: 0, project: `seed` }),
+      `null`,
+    ]
+    for (const body of bodies) {
+      expect(await refusal(await call(`engine.ceiling.set`, body)), body)
+        .toMatchObject(refused(400, `CEILING_INVALID`))
+    }
+    expect(ENGINE_ERROR_MESSAGES.CEILING_INVALID).toBe(
+      `Choose a whole number from 0 to 99, where 0 is no ceiling. Nothing was saved.`,
+    )
+    expect(ceilingSets).toEqual([])
+  })
+
+  it(`accepts the bounds 0 and 99`, async () => {
+    const { call } = harness()
+    expect((await call(`engine.ceiling.set`, ceilingBody(99, 0))).status).toBe(200)
+    expect((await call(`engine.ceiling.set`, ceilingBody(0, 99))).status).toBe(200)
   })
 })
