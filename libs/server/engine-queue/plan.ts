@@ -198,8 +198,8 @@ export function buildPlans(
 }
 
 /**
- * The issues a milestone counts as settled, as the old engine's `SETTLED` statuses: waiting or
- * claimed in `items` (the new queue), claimed (`taken`, the old queue's `claimed` status, or a
+ * The issues a milestone counts as settled, as the old engine's `SETTLED` statuses: waiting,
+ * claimed, blocked or done in `items` (the new queue), claimed (`taken`, the old queue's `claimed` status, or a
  * running run works on it), or `blocked` or `done` in the old engine's queue. A milestone whose
  * open issues are all settled lets the plan move on ({@link buildPlan}).
  */
@@ -208,7 +208,8 @@ export function settledIssues(
   inputs: Pick<Inputs, `taken` | `running` | `blockedOrDone`>,
 ): Set<string> {
   const held = [...items].filter((item) =>
-    item.status === QueueStatus.Waiting || item.status === QueueStatus.Claimed
+    item.status === QueueStatus.Waiting || item.status === QueueStatus.Claimed ||
+    item.status === QueueStatus.Blocked || item.status === QueueStatus.Done
   )
   return new Set([
     ...held.map((item) => item.issue),

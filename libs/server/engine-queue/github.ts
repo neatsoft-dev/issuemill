@@ -138,6 +138,9 @@ const Checks = type(`string.json.parse`).to(type({ "bucket?": `unknown` }).array
 /** A pull request named in free text, as `owner/repo#n` or its GitHub URL: the old parser's. */
 const PULL_REF = /(?:github\.com\/)?\b([\w.-]+\/[\w.-]+)(?:\/pull\/|#)(\d+)\b/g
 
+/** The most pull requests one text costs a `gh` call each: a run's handoff is model-written. */
+export const PENDING_PULLS_MAX = 20
+
 /** `owner/repo#n` split, refusing a `.` or `..` name, which would walk another API path. */
 function parts(ref: string): [repo: string, n: string] {
   const match = ISSUE_REF.exec(ref)
@@ -355,7 +358,7 @@ export function ghCli(exec: Exec): GitHub {
         ),
       )
       const pending: string[] = []
-      for (const [url, { repo, n }] of pulls) {
+      for (const [url, { repo, n }] of [...pulls].slice(0, PENDING_PULLS_MAX)) {
         // `gh pr checks` exits non-zero while checks are pending, so its exit code says nothing.
         const out = await exec([`gh`, `pr`, `checks`, n, `--repo`, repo, `--json`, `bucket`], {
           signal: AbortSignal.timeout(GH_TIMEOUT_MS),

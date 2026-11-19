@@ -82,6 +82,11 @@ Deno.test(`a tooling item with a handoff or a merge to finish is never held`, ()
   expect(held({ mergeStopped: [fix.issue] })).toBe(null)
 })
 
+Deno.test(`a tooling item with a stored handoff is never held`, () => {
+  const stored = { ...fix, handoff: `Next: open the PR.` }
+  expect(milestoneFirst(stored, [stored, milestone(`spy4x/ringmaster#268`)], none)).toBe(null)
+})
+
 Deno.test(`another item's handoff or merge to finish does not free a tooling item`, () => {
   const work = milestone(`spy4x/ringmaster#268`)
   const other = `spy4x/ringmaster#1`

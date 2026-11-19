@@ -36,6 +36,11 @@ export const READ_POOL = 8
 export interface Rows {
   items: Map<string, QueueItem>
   changed: Set<string>
+  /**
+   * The issues `queueBlockers` or `applyWakes` queued again from dropped. Each row is saved as
+   * queued, so only this says its stored handoff goes, also when this same pass dropped it.
+   */
+  handoffGone: Set<string>
 }
 
 /** A new queued row. */
@@ -52,8 +57,20 @@ export function newItem(issue: string, title: string, source: string, rank: numb
     waitsOn: [],
     exclusive: false,
     updatedAt: null,
+    handoff: null,
+    attempts: 0,
+    merges: null,
+    runId: null,
   }
 }
+
+/** The statuses a plan never moves: a run has the item, or the item's work has ended. */
+const PLAN_KEEPS = [
+  QueueStatus.Waiting,
+  QueueStatus.Claimed,
+  QueueStatus.Blocked,
+  QueueStatus.Done,
+]
 
 /** Each issue's GitHub `updatedAt` in milliseconds, by `owner/repo#n`, from the lists just read. */
 export function updatedTimes(lists: readonly RepoIssues[]): Map<string, number> {
@@ -126,10 +143,13 @@ export async function requeueWaiting(
  * Puts `plan` in the queue, ranked from 1 in its order. A new issue is queued. A queued or dropped
  * one is queued with its new rank, title and source (a dropped one loses its reason), except that
  * an unblock item that is not dropped keeps rank 0 and its source. A waiting item keeps its status
- * and only gets the new title, and its stamp: {@link requeueWaiting} queues it again. A claimed
- * item keeps its status the same way, until its claim ends. A queued item that finishes a merge ({@link MergeRuns}) keeps its reason and `waitsOn`. A queued item the plan
- * no longer holds is dropped as `no longer a candidate`, unless it is an unblock item or has
- * `merge_after`; `merge_stopped` alone does not keep it, as in the old `replan`.
+ * and only gets the new title, and its stamp: {@link requeueWaiting} queues it again. A claimed,
+ * blocked or done item keeps its status the same way. A queued item that finishes a merge
+ * ({@link MergeRuns}) keeps its reason and `waitsOn`, and one at rank 0 keeps the `waitsOn` its
+ * parked run named, so {@link queueBlockers} still walks it. A queued item the plan
+ * no longer holds is dropped as `no longer a candidate` and loses its handoff, unless it is an
+ * unblock item, has `merge_after` or holds merges a parked run stored; `merge_stopped` alone does
+ * not keep it, as in the old `replan`.
  */
 export function replan(rows: Rows, plan: readonly Candidate[], merges: MergeRuns): void {
   const { items, changed } = rows
@@ -144,7 +164,8 @@ export function replan(rows: Rows, plan: readonly Candidate[], merges: MergeRuns
       continue
     }
     item.title = candidate.title
-    if (item.status === QueueStatus.Waiting || item.status === QueueStatus.Claimed) continue
+    if (PLAN_KEEPS.includes(item.status)) continue
+    const parked = item.status === QueueStatus.Queued && item.rank === 0
     const keep = isUnblock(item.source) && item.status !== QueueStatus.Dropped
     if (!keep) {
       item.rank = item.rank === 0 && item.status === QueueStatus.Queued ? 0 : index + 1
@@ -153,17 +174,18 @@ export function replan(rows: Rows, plan: readonly Candidate[], merges: MergeRuns
     if (item.status === QueueStatus.Queued && finishesMerge(merges, item.issue)) continue
     if (item.status === QueueStatus.Dropped) item.reason = null
     item.status = QueueStatus.Queued
-    item.waitsOn = []
+    if (!parked) item.waitsOn = []
   }
   const planned = new Set(plan.map((candidate) => candidate.issue))
   for (const item of items.values()) {
     if (
       item.status !== QueueStatus.Queued || planned.has(item.issue) || isUnblock(item.source) ||
-      merges.mergeAfter.includes(item.issue)
+      merges.mergeAfter.includes(item.issue) || item.merges !== null
     ) continue
     item.status = QueueStatus.Dropped
     item.reason = `no longer a candidate`
     item.waitsOn = []
+    item.handoff = null
     changed.add(item.issue)
   }
 }
@@ -204,6 +226,9 @@ export async function waitOnBlockers(
   return lines
 }
 
+/** The rows {@link queueBlockers} never queues: a run has them, or their work has ended. */
+const BLOCKERS_LEFT = [QueueStatus.Claimed, QueueStatus.Blocked, QueueStatus.Done]
+
 /**
  * Queues what waiting work in a focus repository (`focus`, `owner/repo`) waits on in another
  * repository, so a focus project never stalls on another project's issue. Walks each waiting
@@ -211,10 +236,12 @@ export async function waitOnBlockers(
  * outside the root item's repository that may be queued (any priority; a stale `in-progress` claim
  * at `now` counts as free) becomes an item with source
  * `unblock:<root>` and rank 0, so it goes first and outside its project's lead limit. An existing
- * queued or dropped row is turned into one; a waiting row is walked through; an unblock row and a
- * claimed row are left alone. A blocker `gh` cannot read is passed over until the next tick. An
- * unblock item no walk reaches is released to `backlog` work ranked behind the queue, unless it is
- * claimed. Returns one line per change.
+ * queued or dropped row is turned into one, a dropped one without its handoff; a waiting row is
+ * walked through, as is a queued row
+ * with a `waitsOn`, which a parked run left; an unblock row and a claimed, blocked or done row are
+ * left alone. A blocker `gh` cannot read is passed over until the next tick. An unblock item no walk
+ * reaches is released to `backlog` work ranked behind the queue, unless it is claimed or done.
+ * Returns one line per change.
  */
 export async function queueBlockers(
   rows: Rows,
@@ -223,11 +250,11 @@ export async function queueBlockers(
   now: Date,
 ): Promise<string[]> {
   const { items, changed } = rows
+  const waits = (item: QueueItem) =>
+    item.status === QueueStatus.Waiting ||
+    (item.status === QueueStatus.Queued && item.waitsOn.length > 0)
   const work = [...items.values()]
-    .filter((item) =>
-      item.status === QueueStatus.Waiting && !isUnblock(item.source) &&
-      focus.includes(repoOf(item.issue))
-    )
+    .filter((item) => waits(item) && !isUnblock(item.source) && focus.includes(repoOf(item.issue)))
     .sort((a, b) => a.rank - b.rank || a.issue.localeCompare(b.issue))
     .map((item) => ({ root: item.issue, waitsOn: item.waitsOn }))
   const seen = new Set(work.map(({ root }) => root))
@@ -238,11 +265,9 @@ export async function queueBlockers(
       if (!ISSUE_REF.test(ref) || !ref.startsWith(`spy4x/`) || seen.has(ref)) continue
       seen.add(ref)
       const row = items.get(ref)
-      if (row?.status === QueueStatus.Waiting) {
-        work.push({ root, waitsOn: row.waitsOn })
-        continue
-      }
-      if (repoOf(ref) === repoOf(root) || row?.status === QueueStatus.Claimed) continue
+      if (row && waits(row)) work.push({ root, waitsOn: row.waitsOn })
+      if (row?.status === QueueStatus.Waiting) continue
+      if (repoOf(ref) === repoOf(root) || (row && BLOCKERS_LEFT.includes(row.status))) continue
       if (row && row.status !== QueueStatus.Dropped && isUnblock(row.source)) continue
       const issue = await github.viewIssue(ref).catch(() => null)
       if (!issue || issue.state !== `OPEN`) continue
@@ -251,6 +276,10 @@ export async function queueBlockers(
       if (!isCandidate(issue, true, stale)) continue
       const source = `${UNBLOCK}${root}`
       if (row) {
+        if (row.status === QueueStatus.Dropped) {
+          row.handoff = null
+          rows.handoffGone.add(ref)
+        }
         Object.assign(row, { title: issue.title, source, rank: 0, status: QueueStatus.Queued })
         row.reason = null
       } else {
@@ -264,7 +293,7 @@ export async function queueBlockers(
   let next = last
   for (const item of items.values()) {
     if (!isUnblock(item.source) || seen.has(item.issue)) continue
-    if (item.status === QueueStatus.Claimed) continue
+    if (item.status === QueueStatus.Claimed || item.status === QueueStatus.Done) continue
     const root = item.source.slice(UNBLOCK.length)
     item.source = `backlog`
     item.rank = ++next

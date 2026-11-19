@@ -267,6 +267,7 @@ Deno.test(`a watch with a missing or unreadable pendingSince never times out`, (
 const rowsOf = (...items: QueueItem[]): Rows => ({
   items: new Map(items.map((each) => [each.issue, each])),
   changed: new Set(),
+  handoffGone: new Set(),
 })
 const ISSUE = `spy4x/seed#1`
 const wake = (over: Partial<Wake> = {}): Wake => ({
@@ -285,6 +286,15 @@ const wakesOf = (...woken: Wake[]): Wakes => ({
   unsettled: new Set(),
   lines: [],
 })
+
+for (const status of [QueueStatus.Blocked, QueueStatus.Done]) {
+  Deno.test(`a wake leaves a ${QueueStatus[status].toLowerCase()} item alone, with no line`, () => {
+    const rows = rowsOf(item(ISSUE, { status, rank: 4, reason: `kept` }))
+    expect(applyWakes(rows, wakesOf(wake()))).toEqual([])
+    expect(rows.items.get(ISSUE)).toMatchObject({ status, rank: 4, reason: `kept` })
+    expect([...rows.changed]).toEqual([])
+  })
+}
 
 for (const kind of [WakeKind.Jsr, WakeKind.Watch]) {
   Deno.test(`a ${WakeKind[kind]} wake leaves a claimed item alone, with no line`, () => {
@@ -323,6 +333,18 @@ Deno.test(`a woken issue dropped or waiting is queued, its reason and blockers c
     })
     expect([...rows.changed]).toEqual([ISSUE])
   }
+})
+
+Deno.test(`a woken dropped item loses its handoff, a woken waiting item keeps it`, () => {
+  const dropped = rowsOf(item(ISSUE, { status: QueueStatus.Dropped, handoff: `H` }))
+  applyWakes(dropped, wakesOf(wake()))
+  expect(dropped.items.get(ISSUE)?.handoff).toBe(null)
+  expect([...dropped.handoffGone]).toEqual([ISSUE])
+
+  const waiting = rowsOf(item(ISSUE, { status: QueueStatus.Waiting, handoff: `H` }))
+  applyWakes(waiting, wakesOf(wake()))
+  expect(waiting.items.get(ISSUE)?.handoff).toBe(`H`)
+  expect([...waiting.handoffGone]).toEqual([])
 })
 
 Deno.test(`a watch wake takes rank 0, also on an item already queued`, () => {

@@ -20,7 +20,9 @@ import {
   WATCHING,
 } from "@server/engine-queue/queue.ts"
 import type { LoadSignals } from "@server/engine-queue/load-hold.ts"
+import { leadBriefText } from "@server/engine-queue/starter.ts"
 import { NO_FOCUS } from "@server/engine-queue/stops.ts"
+import { readBriefItem } from "@server/engine-queue/store.ts"
 import { STALE_NOTE, tick } from "@server/engine-queue/tick.ts"
 import { type ConditionReads, MAX_WATCH_MS } from "@server/engine-queue/wakes.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
@@ -1301,6 +1303,45 @@ async function finishingRun(sql: postgres.Sql, cwd: string): Promise<string> {
   await event(sql, id, `finishing`)
   return id
 }
+
+/** Adds a queued row of the new queue on `ref`, as a run's end leaves it. */
+const settledRow = (
+  sql: postgres.Sql,
+  ref: string,
+  over: { handoff?: string; merges?: unknown },
+) =>
+  sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, handoff, merges,
+      planned_at, updated_at)
+    VALUES (${uuidV7()}, ${ref}, 'financy', 't', 'p1', 0, ${QueueStatus.Queued},
+      ${over.handoff ?? null}, ${over.merges ? sql.json(over.merges as never) : null}, ${NOW},
+      ${NOW})`
+
+Deno.test(`a held pass lets an item with a stored handoff through as a finishing run`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 5)
+    await settledRow(sql, `${FINANCY}#1`, { handoff: `Next: open the PR.` })
+    await tick(deps(sql, github(P1(1), P1(2)), BUSY))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.WouldStart, `${FINANCY}#1`, `next in the queue: p1`],
+      [DecisionKind.Skipped, `${FINANCY}#2`, `held: ${WHY}`],
+      [DecisionKind.Stopped, null, `${WHY}; new work held, 1 finishing run(s) let through`],
+    ])
+  })
+})
+
+Deno.test(`an item with stored merges is skipped as merging and takes no slot`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 1)
+    await planned(sql)
+    const merges = [{ pr: `${FINANCY}#9`, head: `a`.repeat(40) }]
+    await settledRow(sql, `${FINANCY}#1`, { merges })
+    await tick(deps(sql, github(P1(1), P1(2))))
+    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
+      [DecisionKind.Skipped, `${FINANCY}#1`, MERGING],
+      [DecisionKind.WouldStart, `${FINANCY}#2`, `next in the queue: p1`],
+    ])
+  })
+})
 
 Deno.test(`a held pass lets a handoff item through, holds a plain one and plans nothing`, async () => {
   await withSchema(async (sql) => {
@@ -2844,6 +2885,111 @@ Deno.test(`a new plan keeps an unlisted merge_after item queued and drops a merg
       [`${FINANCY}#2`, QueueStatus.Dropped, `no longer a candidate`],
       [`${FINANCY}#3`, QueueStatus.Queued, null],
     ])
+  })
+})
+
+/** Adds a queue row for `ref` that a run left, queued unless `over` says otherwise. */
+const leftRow = (
+  sql: postgres.Sql,
+  ref: string,
+  over: { status?: QueueStatus; handoff?: string; merges?: unknown[] } = {},
+) =>
+  sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, handoff, merges,
+      planned_at, updated_at)
+    VALUES (${uuidV7()}, ${ref}, ${ref.split(`/`)[1].split(`#`)[0]}, 't', 'backlog', 0,
+      ${over.status ?? QueueStatus.Queued}, ${over.handoff ?? null},
+      ${over.merges ? sql.json(over.merges as never) : null}, ${NOW}, ${NOW})`
+
+/** What a run left on `ref`'s row. */
+async function leftOf(sql: postgres.Sql, ref: string) {
+  const [row] = await sql`SELECT status, reason, handoff, merges FROM queue_items
+    WHERE issue = ${ref}`
+  return row
+}
+
+Deno.test(`a new plan keeps a parked item with stored merges queued, with its handoff`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    const merges = [{ pr: `${FINANCY}#8`, head: `a`.repeat(40) }]
+    await leftRow(sql, `${FINANCY}#9`, { handoff: `H`, merges })
+    await tick(deps(sql, github(P1(1))))
+    expect((await leftOf(sql, `${FINANCY}#1`)).status).toBe(QueueStatus.Queued)
+    expect(await leftOf(sql, `${FINANCY}#9`)).toEqual({
+      status: QueueStatus.Queued,
+      reason: null,
+      handoff: `H`,
+      merges,
+    })
+  })
+})
+
+/** Asserts `ref`'s row holds no handoff and its next brief has no handoff section. */
+async function handoffIsGone(sql: postgres.Sql, ref: string) {
+  expect((await leftOf(sql, ref)).handoff).toBe(null)
+  expect(leadBriefText(`B`, (await readBriefItem(sql, ref))!)).not.toContain(`handoff`)
+}
+
+Deno.test(`an item a new plan no longer lists loses its handoff, a listed one keeps it`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await leftRow(sql, `${FINANCY}#1`, { handoff: `H` })
+    await leftRow(sql, `${FINANCY}#9`, { handoff: `H` })
+    await tick(deps(sql, github(P1(1))))
+    expect(await leftOf(sql, `${FINANCY}#9`)).toMatchObject({
+      status: QueueStatus.Dropped,
+      reason: `no longer a candidate`,
+    })
+    await handoffIsGone(sql, `${FINANCY}#9`)
+    expect(await leftOf(sql, `${FINANCY}#1`)).toMatchObject({
+      status: QueueStatus.Queued,
+      handoff: `H`,
+    })
+  })
+})
+
+Deno.test(`an item the pass finds closed loses its handoff`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await leftRow(sql, `${FINANCY}#1`, { handoff: `H` })
+    const fake = github(P1(1))
+    fake.views.set(`${FINANCY}#1`, { ...fake.view(P1(1), FINANCY), state: `CLOSED` })
+    await tick(deps(sql, fake))
+    expect(await leftOf(sql, `${FINANCY}#1`)).toMatchObject({
+      status: QueueStatus.Dropped,
+      reason: `closed`,
+    })
+    await handoffIsGone(sql, `${FINANCY}#1`)
+  })
+})
+
+/** A tick where open `spy4x/financy#1` is blocked by `spy4x/seed#4`, which may be queued. */
+async function tickBlockedBySeed(sql: postgres.Sql) {
+  const fake = github(P1(1))
+  fake.blockedBy.set(`${FINANCY}#1`, [
+    { number: 4, state: `open`, repository_url: `https://api.github.com/repos/spy4x/seed` },
+  ])
+  fake.views.set(`spy4x/seed#4`, fake.view(issue(4, [`p4-low`]), `spy4x/seed`))
+  return await tick(deps(sql, fake))
+}
+
+Deno.test(`a dropped blocker queued again starts without its old handoff`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await leftRow(sql, `spy4x/seed#4`, { status: QueueStatus.Dropped, handoff: `H` })
+    await tickBlockedBySeed(sql)
+    expect((await leftOf(sql, `spy4x/seed#4`)).status).toBe(QueueStatus.Queued)
+    await handoffIsGone(sql, `spy4x/seed#4`)
+  })
+})
+
+Deno.test(`a blocker the plan drops and the same pass queues again loses its handoff`, async () => {
+  await withSchema(async (sql) => {
+    await ready(sql)
+    await leftRow(sql, `spy4x/seed#4`, { handoff: `H` })
+    const result = await tickBlockedBySeed(sql)
+    expect(result?.lines).toContain(`queued spy4x/seed#4 first: spy4x/financy#1 waits on it`)
+    expect((await leftOf(sql, `spy4x/seed#4`)).status).toBe(QueueStatus.Queued)
+    await handoffIsGone(sql, `spy4x/seed#4`)
   })
 })
 

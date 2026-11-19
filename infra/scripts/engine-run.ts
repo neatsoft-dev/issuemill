@@ -23,6 +23,8 @@ import { runCommand } from "@spy4x/platform/server/run-command"
 import type postgres from "postgres"
 import { gitleaksScan } from "../../libs/server/engine-pushes/scan.ts"
 import { type Pusher, pusher } from "../../libs/server/engine-pushes/send.ts"
+import { ghCli } from "../../libs/server/engine-queue/github.ts"
+import { settleRun } from "../../libs/server/engine-queue/settle.ts"
 import { type CliDeps, main as runCli } from "../../libs/server/engine-runs/cli.ts"
 import { readBounded, type RunFilesPort } from "../../libs/server/engine-runs/files.ts"
 import type { EngineDeps } from "../../libs/server/engine-runs/lifecycle.ts"
@@ -164,6 +166,12 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
     push: hostPusher(sql, env),
     // Standard error, so the one JSON line on standard output stays the outcome.
     log: (line) => console.error(line),
+    settle: (run) =>
+      settleRun({
+        sql,
+        github: ghCli((argv, { signal }) => runCommand(argv, { signal })),
+        now: () => new Date(),
+      }, run),
   }
 }
 

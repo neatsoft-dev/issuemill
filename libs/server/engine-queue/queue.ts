@@ -13,10 +13,33 @@ export enum QueueStatus {
   /** It is no candidate any more; a later plan may queue it again. */
   Dropped = 3,
   /**
-   * The dispatcher's starter took it for the lead run in `run_id`. Only the starter's give-back and
-   * an expired lease (`expireClaims`, `store.ts`) queue it again.
+   * The dispatcher's starter took it for the lead run in `run_id`. Only the starter's give-back, an
+   * expired lease (`expireClaims`, `store.ts`) and the end of that run (`settle.ts`) move it on.
    */
   Claimed = 4,
+  /** A run asked the owner, or the item failed {@link MAX_ATTEMPTS} times. No tick starts it. */
+  Blocked = 5,
+  /** A run finished it and its issue is closed. No tick starts it. */
+  Done = 6,
+}
+
+/** Failed runs on one item before it is blocked: the old engine's `MAX_ATTEMPTS`. */
+export const MAX_ATTEMPTS = 2
+
+/** Where an item goes after its failed run number `attempts`. */
+export const afterAttempt = (attempts: number): QueueStatus =>
+  attempts >= MAX_ATTEMPTS ? QueueStatus.Blocked : QueueStatus.Queued
+
+/** A pull request a parked run asks to merge once it is green. */
+export interface RunMerge {
+  /** `spy4x/repo#n`. */
+  pr: string
+  /** The 40-character commit the run checked. */
+  head: string
+  /** What to do after the merge. */
+  after?: string
+  /** The release to cut after the merge. */
+  release?: `major` | `minor` | `patch`
 }
 
 /** What one tick decided, for the whole pass or for one item. */
@@ -157,6 +180,14 @@ export interface QueueItem {
   exclusive: boolean
   /** When the row was last written; `null` for a row this tick made. */
   updatedAt: Date | null
+  /** What the last run left for the next one. Only `settle.ts` writes it. */
+  handoff: string | null
+  /** Failed runs on this item. Only `settle.ts` and `expireClaims` write it. */
+  attempts: number
+  /** The pull requests a parked run asks to merge. Only `settle.ts` writes it. */
+  merges: RunMerge[] | null
+  /** The run that claimed the item, kept while it waits or is blocked after that run. */
+  runId: string | null
 }
 
 /** One decision row. */

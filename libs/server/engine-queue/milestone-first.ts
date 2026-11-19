@@ -24,7 +24,8 @@ export function milestoneFirst(
   inputs: Pick<Inputs, `taken` | `running` | `handoffs` | `mergeAfter` | `mergeStopped`>,
 ): string | null {
   if (!TOOLING.includes(item.source)) return null
-  if (inputs.handoffs.has(item.issue) || finishesMerge(inputs, item.issue)) return null
+  if (item.handoff !== null || inputs.handoffs.has(item.issue)) return null
+  if (finishesMerge(inputs, item.issue)) return null
   const all = [...items].sort((a, b) => a.rank - b.rank || a.issue.localeCompare(b.issue))
   const claimed = new Set([...inputs.taken, ...inputs.running.map((run) => run.issue)])
   const milestones = all.filter((other) =>

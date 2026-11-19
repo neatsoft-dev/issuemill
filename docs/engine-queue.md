@@ -147,7 +147,8 @@ The rest runs in one transaction; another tick running at the same time makes th
    each waiting item whose issue changed on GitHub after its row, one of whose blockers is
    closed, one of whose JSR refs is published, or whose start date arrived (see
    [Condition wakes](#condition-wakes)) is queued again. A new plan never moves a queued item with
-   a merge to finish to `waiting`, and does not drop one with `merge_after` that it no longer lists;
+   a merge to finish to `waiting`, and does not drop one with `merge_after` or with merges a parked
+   run stored that it no longer lists;
    `merge_stopped` alone does not keep an unplanned item. An `in-progress` issue is no candidate unless its claim is stale (no
    new label and no commit on a pull request that works on it for 24 hours, and no running run
    works on it) or the old engine's queue claimed it. The plan is
@@ -304,7 +305,8 @@ JSON on one line prefixed `dispatcher:`. After the tick has committed, the start
   ([engine-runs.md](engine-runs.md#one-lead-per-issue)): its start answers a failure.
 - **Its brief** is `lead-brief.md`, the old engine's lead brief, then `## Your issue` with the issue,
   title, source and where an earlier run left it, read from the item's `queue_items` row. Each value
-  is cut to one line of at most 500 characters.
+  is cut to one line of at most 500 characters. A handoff the last run stored follows under
+  `## The last run's handoff`, its lines kept as written.
 - **A failure stays in its pass.** A failed start or a row that is gone is one log line, and the
   next `start` row still goes on.
 
@@ -320,20 +322,50 @@ and the loser starts nothing. The queue walk never decides a claimed item, and n
 or blocker queues it again. The gate sweep can still record a `would_start` row for a claimed issue
 whose pull request passed its gate; that row starts nothing and changes no queue item.
 
-| What happens after the claim      | The item                                                     |
-| --------------------------------- | ------------------------------------------------------------ |
-| The run starts                    | Stays claimed                                                |
-| The start answers a failure       | Queued again at once, so the next pass can start it          |
-| The start throws                  | Stays claimed, because the unit may be running               |
-| The dispatcher dies before a unit | Stays claimed until the lease passes, then queued again      |
-| The lease passes, the run runs    | Stays claimed                                                |
-| The lease passes, the run is over | Queued again with the reason `lease expired`                 |
+| What happens after the claim      | The item                                                       |
+| --------------------------------- | -------------------------------------------------------------- |
+| The run starts                    | Stays claimed                                                  |
+| The start answers a failure       | Queued again at once, so the next pass can start it            |
+| The start throws                  | Stays claimed, because the unit may be running                 |
+| The dispatcher dies before a unit | Stays claimed until the lease passes, then one failed attempt  |
+| The lease passes, the run runs    | Stays claimed                                                  |
+| The lease passes, the run is over | One failed attempt with the reason `lease expired`             |
+| The run ends                      | Moves as the next table says                                   |
 
 Every tick expires claims first, right after its lock and also while paused, and logs one
 `lease expired: <issue>` line per item. A claim whose run has no row in `runs` counts as not
-running. Applying a finished run's answer to its item is
-[spy4x/ringmaster-next#209](https://github.com/spy4x/ringmaster-next/issues/209); until then an
-ended run's item is queued again when its lease passes.
+running.
+
+A failed attempt adds 1 to `attempts`. The item is queued again, or blocked at the second one, so
+an item that keeps failing stops starting. An expired lease keeps the stored handoff. A dropped
+item loses it, so an item queued again later starts without it. That holds on all four paths: a
+new plan, the pass's own check, a dropped blocker queued again, and a dropped item a wake queues
+again.
+
+When a run ends, `finish` or the sweep that closes a dead unit moves the item it claimed
+(`settle.ts`). H is the answer's `handoff`, S its `summary`, and "stored" the handoff already on the
+row; a blank text counts as none.
+
+| The run ended                                    | Status                | Reason                                         | Handoff           |
+| ------------------------------------------------ | --------------------- | ---------------------------------------------- | ----------------- |
+| `done`, issue closed                             | done                  | S                                              | cleared           |
+| `done`, issue open or unreadable, first time     | queued                | S                                              | H, S or stored    |
+| `done`, issue open or unreadable, twice in a row | failed attempt        | `done twice, issue still open: <S or no answer>` | H, S or stored  |
+| `parked`                                         | queued at rank 0      | S                                              | H or stored       |
+| `blocked`                                        | blocked               | the decision's question, `needs_owner` or S    | H or stored       |
+| `waiting`                                        | waiting               | S                                              | H or stored       |
+| `stopped`                                        | queued                | `stopped`                                      | H or stored       |
+| `failed`, `timeout`, `budget`, `turns`           | failed attempt        | `<status>: <S or no answer>`                   | H or stored       |
+
+A parked run also stores its `waits_on` and its valid `merge` entries, and a waiting run its
+`waits_on`. A waiting or blocked item keeps its `run_id`, so an exclusive one still holds its project;
+every other end clears it. The update is conditional on the claim: a second call, or a run that holds
+no claimed item, changes nothing. A failure to settle is an `Error` event on the run (`finish`) or a
+log line (the sweep), the run stays closed, and the lease brings the item back.
+
+A run's answer is written by a model, so each field is capped before it is stored: a handoff and a
+reason at 65,536 characters, `waits_on` at 20 different references of at most 240 characters, and
+`merge` at 20 entries. One handoff costs at most 20 `gh` calls per tick for its pending checks.
 
 `deno task engine:tick` records the same decisions and never starts a run.
 
@@ -348,7 +380,7 @@ SIGINT stops it after the current pass.
 
 | Table             | What it holds                                                                          |
 | ----------------- | -------------------------------------------------------------------------------------- |
-| `queue_items`     | One row per issue: rank, status (1 queued, 2 waiting, 3 dropped, 4 claimed), reason, blockers, and a claim's `run_id` and `lease_until` |
+| `queue_items`     | One row per issue: rank, status (1 queued, 2 waiting, 3 dropped, 4 claimed, 5 blocked, 6 done), reason, blockers, a claim's `run_id` and `lease_until`, and what the last run left: `handoff`, `attempts`, `merges`, `last_run_status` |
 | `tick_decisions`  | One row per decision (kind 1–14), all rows of a tick sharing `tick_id`                 |
 | `queue_projects`  | Per project, `shadow`; a project without a row is in shadow mode                       |
 | `queue_plan`      | One row: the last plan's hashes and time, which decide when to plan again              |

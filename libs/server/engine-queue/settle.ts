@@ -1,0 +1,175 @@
+/**
+ * How a run's end moves the queue item it claimed (docs/engine-queue.md, "Claims"), ported from the
+ * old engine's `settleItem` (`src/agent-run.ts`). {@link settlement} decides from the run and the
+ * facts; {@link settleRun} reads those facts and applies the decision in one conditional update, so
+ * a second call changes nothing. A run's answer is model-written: every field is checked and capped
+ * here before it is stored.
+ *
+ * @module
+ */
+import type postgres from "postgres"
+import { readRunResult } from "@domain/engine"
+import { type Run, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
+import type { GitHub } from "./github.ts"
+import { afterAttempt, QueueStatus, type RunMerge } from "./queue.ts"
+import { issueRefs, TEXT_MAX, waitRefs } from "./refs.ts"
+
+/** The most merges kept from one run's answer. */
+export const RUN_MERGES_MAX = 20
+
+/** The longest pull request reference read from a run's answer. */
+const PR_MAX = 240
+
+const PR_REF = /^spy4x\/[\w.-]+#\d+$/
+const HEAD = /^[0-9a-f]{40}$/
+const LEVELS: readonly unknown[] = [`major`, `minor`, `patch`]
+
+/**
+ * The `merge` entries of a run's answer that name a `spy4x/` pull request and a full commit, at most
+ * {@link RUN_MERGES_MAX}; anything else is dropped, so an answer never asks to merge in anyone
+ * else's repository. A blank `after` and an unknown `release` are left out of the entry.
+ */
+export function parseMerges(raw: unknown): RunMerge[] {
+  if (!Array.isArray(raw)) return []
+  return raw.flatMap((entry) => {
+    const { pr, head, after, release } = (entry ?? {}) as Record<string, unknown>
+    if (typeof pr !== `string` || pr.length > PR_MAX || !PR_REF.test(pr)) return []
+    if (typeof head !== `string` || !HEAD.test(head)) return []
+    return [{
+      pr,
+      head,
+      ...(typeof after === `string` && after.trim() ? { after: after.slice(0, TEXT_MAX) } : {}),
+      ...(LEVELS.includes(release) ? { release: release as RunMerge[`release`] } : {}),
+    }]
+  }).slice(0, RUN_MERGES_MAX)
+}
+
+/** What {@link settlement} reads from the claimed row. */
+export interface ClaimedItem {
+  /** `owner/repo#n`. */
+  issue: string
+  handoff: string | null
+  attempts: number
+  /** The final status of the item's previous run, or `null` before the first one ended. */
+  lastRunStatus: RunStatus | null
+}
+
+/** The row a run's end leaves. */
+export interface Settlement {
+  status: QueueStatus
+  reason: string | null
+  handoff: string | null
+  attempts: number
+  /** The new rank, or `null` to keep it. */
+  rank: number | null
+  waitsOn: string[]
+  merges: RunMerge[] | null
+}
+
+/** `text` when it holds something visible, else `null`. */
+const filled = (text: string | null | undefined) => text?.trim() ? text : null
+
+const capped = (text: string | null) => text === null ? null : text.slice(0, TEXT_MAX)
+
+/**
+ * The row `run`'s end leaves on `item`, or `null` for a run that has not ended. `issueOpen` is what
+ * GitHub says of a `done` run's issue, `true` when it could not say.
+ */
+export function settlement(
+  run: Pick<Run, `status` | `result`>,
+  item: ClaimedItem,
+  issueOpen: boolean,
+): Settlement | null {
+  const answer = readRunResult(run.result) ?? {}
+  const summary = filled(answer.summary)
+  const written = filled(answer.handoff)
+  const kept = written ?? item.handoff
+  const noAnswer = summary ?? `no answer`
+  const row = (over: Partial<Settlement>): Settlement => {
+    const merged = {
+      status: QueueStatus.Queued,
+      reason: summary,
+      handoff: kept,
+      attempts: item.attempts,
+      rank: null,
+      waitsOn: [],
+      merges: null,
+      ...over,
+    }
+    return { ...merged, reason: capped(merged.reason), handoff: capped(merged.handoff) }
+  }
+  const failed = (reason: string, handoff = kept) => {
+    const attempts = item.attempts + 1
+    return row({ status: afterAttempt(attempts), reason, handoff, attempts })
+  }
+  switch (run.status) {
+    case RunStatus.Running:
+      return null
+    case RunStatus.Done: {
+      if (!issueOpen) return row({ status: QueueStatus.Done, handoff: null })
+      const carried = written ?? summary ?? item.handoff
+      return item.lastRunStatus === RunStatus.Done
+        ? failed(`done twice, issue still open: ${noAnswer}`, carried)
+        : row({ handoff: carried })
+    }
+    case RunStatus.Parked: {
+      const merges = parseMerges(run.result?.merge)
+      return row({
+        rank: 0,
+        waitsOn: issueRefs(answer.waits_on, item.issue),
+        merges: merges.length > 0 ? merges : null,
+      })
+    }
+    case RunStatus.Blocked:
+      return row({
+        status: QueueStatus.Blocked,
+        reason: filled(answer.decision?.question) ?? filled(answer.needs_owner) ?? summary,
+      })
+    case RunStatus.Waiting:
+      return row({ status: QueueStatus.Waiting, waitsOn: waitRefs(answer.waits_on, item.issue) })
+    case RunStatus.Stopped:
+      return row({ reason: `stopped` })
+    case RunStatus.Failed:
+    case RunStatus.Timeout:
+    case RunStatus.Budget:
+    case RunStatus.Turns:
+      return failed(`${STATUS_NAMES[run.status]}: ${noAnswer}`)
+  }
+}
+
+/** What {@link settleRun} needs from the host. */
+export interface SettleDeps {
+  sql: postgres.Sql
+  github: Pick<GitHub, `isOpen`>
+  now(): Date
+}
+
+/**
+ * Applies `run`'s end to the item it holds claimed. A run that holds none changes nothing and asks
+ * GitHub nothing. The update is conditional on the claim, so a second call, or a lease that expired
+ * meanwhile, changes nothing. A waiting or blocked item keeps its `run_id`, which is what lets an
+ * exclusive one hold its project (`room.ts`).
+ */
+export async function settleRun(
+  deps: SettleDeps,
+  run: Pick<Run, `id` | `status` | `result`>,
+): Promise<void> {
+  const { sql } = deps
+  const [item] = await sql<ClaimedItem[]>`
+    SELECT issue, handoff, attempts, last_run_status AS "lastRunStatus" FROM queue_items
+    WHERE run_id = ${run.id} AND status = ${QueueStatus.Claimed}`
+  if (!item) return
+  const open = run.status === RunStatus.Done && await deps.github.isOpen(item.issue)
+  const row = settlement(run, item, open)
+  if (!row) return
+  const keepsRun = row.status === QueueStatus.Waiting || row.status === QueueStatus.Blocked
+  await sql`
+    UPDATE queue_items SET status = ${row.status}, reason = ${row.reason},
+      handoff = ${row.handoff}, attempts = ${row.attempts},
+      rank = COALESCE(${row.rank}::int4, rank), waits_on = ${sql.array(row.waitsOn)},
+      merges = ${row.merges === null ? null : sql.json(row.merges as never)},
+      last_run_status = ${run.status},
+      run_id = CASE WHEN ${keepsRun}::boolean THEN run_id END,
+      lease_until = NULL, updated_at = ${deps.now()}
+    WHERE run_id = ${run.id} AND status = ${QueueStatus.Claimed}`
+}

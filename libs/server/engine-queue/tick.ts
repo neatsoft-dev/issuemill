@@ -256,6 +256,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
     const rows: Rows = {
       items: new Map((await readItems(tx)).map((item) => [item.issue, item])),
       changed: new Set(),
+      handoffGone: new Set(),
     }
     const live = await liveProjects(tx)
     const started: Slot[] = []
@@ -325,7 +326,9 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
         if (end) stop(end)
       }
     }
-    for (const issue of rows.changed) await saveItem(tx, rows.items.get(issue)!, now)
+    for (const issue of rows.changed) {
+      await saveItem(tx, rows.items.get(issue)!, now, rows.handoffGone.has(issue))
+    }
     await insertDecisions(tx, tickId, decisions, now)
     if (held) await recordLoadHold(tx, tickId, held, now)
     return { tickId, decisions, lines, waiting }
@@ -490,7 +493,8 @@ async function pass(
   const withMerges = new Set(inputs.pendingMerges.map(({ issue }) => issue))
   const loadHeld = state.held
   for (const item of queued) {
-    const handoff = inputs.handoffs.get(item.issue)
+    const handoff = item.handoff ?? inputs.handoffs.get(item.issue)
+    const storedMerges = item.merges !== null
     const wake = state.wakes.woken.get(item.issue)
     const mergeRun = mergeRunOf(item.issue, state.wakes, inputs)
     const direct = mergeRun !== undefined
@@ -503,8 +507,10 @@ async function pass(
       (!loadHeld || handoff !== undefined || direct || waitingMerge) &&
         await requeueReason(github, held, state.updated, state.wakes.published, state.now) !== null)
     // First, as in the old tick: an item it merges in code takes no slot, even past the ceiling.
-    if (merging.has(item.issue) || (requeued && waitingMerge)) {
-      const reason = releasing.has(item.issue) && !withMerges.has(item.issue) ? RELEASING : MERGING
+    if (merging.has(item.issue) || storedMerges || (requeued && waitingMerge)) {
+      const reason = releasing.has(item.issue) && !withMerges.has(item.issue) && !storedMerges
+        ? RELEASING
+        : MERGING
       decide({ kind: DecisionKind.Skipped, reason, ...of(item) })
       skipped++
       continue
@@ -574,6 +580,7 @@ async function pass(
       (found.kind === DecisionKind.Dropped || found.kind === DecisionKind.Waiting)
     ) {
       item.status = found.kind === DecisionKind.Dropped ? QueueStatus.Dropped : QueueStatus.Waiting
+      if (found.kind === DecisionKind.Dropped) item.handoff = null
       item.reason = found.reason
       item.waitsOn = found.waitsOn ?? []
       rows.changed.add(item.issue)

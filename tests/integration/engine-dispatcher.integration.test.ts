@@ -7,7 +7,14 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { readSignals, startingPass } from "@server/engine-queue/dispatcher.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
 import { DecisionKind, type QueueItem, QueueStatus } from "@server/engine-queue/queue.ts"
-import { LEAD_LEASE_MS, startDecided, type StarterDeps } from "@server/engine-queue/starter.ts"
+import { noLeadRoom } from "@server/engine-queue/room.ts"
+import { settleRun } from "@server/engine-queue/settle.ts"
+import {
+  LEAD_LEASE_MS,
+  leadBriefText,
+  startDecided,
+  type StarterDeps,
+} from "@server/engine-queue/starter.ts"
 import {
   claimItem,
   expireClaims,
@@ -286,6 +293,188 @@ const expire = (sql: postgres.Sql, at = NOW) => sql.begin((tx) => expireClaims(t
 
 const PAST = new Date(NOW.getTime() - 1)
 const FUTURE = new Date(NOW.getTime() + 1)
+
+/** Every column a run's end writes on `ISSUE`'s row. */
+async function settledOf(sql: postgres.Sql) {
+  const [row] = await sql`SELECT status, reason, handoff, attempts, rank, waits_on, merges,
+      last_run_status, run_id, lease_until FROM queue_items WHERE issue = ${ISSUE}`
+  return row
+}
+
+/** Settles a run with this id, status and answer; GitHub says the issue is `open`. */
+const settleOf = (
+  sql: postgres.Sql,
+  id: string,
+  status: RunStatus,
+  result: Record<string, unknown> | null,
+  isOpen: () => Promise<boolean> = () => Promise.resolve(true),
+) => settleRun({ sql, github: { isOpen }, now: () => NOW }, { id, status, result })
+
+Deno.test(`a parked run's handoff reaches the next run's brief from the queue`, async () => {
+  await withSchema(async (sql) => {
+    const id = uuidV7()
+    await queueRow(sql, QueueStatus.Claimed, id, FUTURE)
+    const handoff = `Next: open the PR.\n\n- then wait for CI`
+    await settleOf(sql, id, RunStatus.Parked, { summary: `Parked`, handoff })
+    const item = (await readBriefItem(sql, ISSUE))!
+    expect(leadBriefText(`B`, item)).toContain(`## The last run's handoff\n\n${handoff}`)
+  })
+})
+
+Deno.test(`a parked run's end is stored on its item and the claim is gone`, async () => {
+  await withSchema(async (sql) => {
+    const id = uuidV7()
+    await queueRow(sql, QueueStatus.Claimed, id, FUTURE)
+    const merge = [{ pr: `spy4x/financy#9`, head: `a`.repeat(40), release: `patch` }]
+    await settleOf(sql, id, RunStatus.Parked, {
+      summary: `Parked`,
+      handoff: `H`,
+      waits_on: [`#2`],
+      merge,
+    })
+    expect(await settledOf(sql)).toEqual({
+      status: QueueStatus.Queued,
+      reason: `Parked`,
+      handoff: `H`,
+      attempts: 0,
+      rank: 0,
+      waits_on: [`spy4x/financy#2`],
+      merges: merge,
+      last_run_status: RunStatus.Parked,
+      run_id: null,
+      lease_until: null,
+    })
+  })
+})
+
+Deno.test(`a waiting run's waits are stored and the item keeps the run`, async () => {
+  await withSchema(async (sql) => {
+    const id = uuidV7()
+    await queueRow(sql, QueueStatus.Claimed, id, FUTURE)
+    await settleOf(sql, id, RunStatus.Waiting, { summary: `W`, waits_on: [`jsr:@spy4x/ui@1.2.3`] })
+    expect(await settledOf(sql)).toMatchObject({
+      status: QueueStatus.Waiting,
+      waits_on: [`jsr:@spy4x/ui@1.2.3`],
+      merges: null,
+      run_id: id,
+      lease_until: null,
+    })
+  })
+})
+
+Deno.test(`an exclusive blocked item keeps its run after a settle and holds its project`, async () => {
+  await withSchema(async (sql) => {
+    const id = uuidV7()
+    await queueRow(sql, QueueStatus.Claimed, id, FUTURE)
+    await sql`UPDATE queue_items SET exclusive = TRUE`
+    await settleOf(sql, id, RunStatus.Blocked, { summary: `Which one?` })
+    expect(await settledOf(sql)).toMatchObject({ status: QueueStatus.Blocked, run_id: id })
+    const items = await sql.begin((tx) => readItems(tx))
+    const other = { project: `financy`, issue: `spy4x/financy#2`, exclusive: false, source: `p1` }
+    const inputs = { ceiling: null, limits: new Map([[`financy`, 2]]), running: [] }
+    expect(noLeadRoom(other, items, inputs, [])).toEqual({
+      why: `financy runs alone: ${ISSUE}`,
+      total: false,
+    })
+  })
+})
+
+Deno.test(`a run that holds no claimed item changes no row and asks GitHub nothing`, async () => {
+  await withSchema(async (sql) => {
+    await queueRow(sql, QueueStatus.Claimed, uuidV7(), FUTURE)
+    const before = await settledOf(sql)
+    let asked = 0
+    await settleOf(sql, uuidV7(), RunStatus.Done, { summary: `S` }, () => {
+      asked++
+      return Promise.resolve(false)
+    })
+    expect(await settledOf(sql)).toEqual(before)
+    expect(asked).toBe(0)
+  })
+})
+
+Deno.test(`a second settle of the same run changes nothing`, async () => {
+  await withSchema(async (sql) => {
+    const id = uuidV7()
+    await queueRow(sql, QueueStatus.Claimed, id, FUTURE)
+    await settleOf(sql, id, RunStatus.Blocked, { summary: `First` })
+    const before = await settledOf(sql)
+    await settleOf(sql, id, RunStatus.Failed, { summary: `Second` })
+    expect(await settledOf(sql)).toEqual(before)
+  })
+})
+
+Deno.test(`a claim that ends while GitHub answers is not settled over`, async () => {
+  await withSchema(async (sql) => {
+    const id = uuidV7()
+    await queueRow(sql, QueueStatus.Claimed, id, PAST)
+    await sql`UPDATE queue_items SET attempts = 1`
+    await settleOf(sql, id, RunStatus.Done, { summary: `Late` }, async () => {
+      // The lease ends here: at the limit the row is blocked and keeps its run id.
+      await expire(sql)
+      return true
+    })
+    expect(await settledOf(sql)).toMatchObject({
+      status: QueueStatus.Blocked,
+      reason: `lease expired`,
+      attempts: 2,
+      last_run_status: null,
+      run_id: id,
+    })
+  })
+})
+
+Deno.test(`an expired lease counts one failed attempt and keeps the handoff`, async () => {
+  await withSchema(async (sql) => {
+    await queueRow(sql, QueueStatus.Claimed, uuidV7(), PAST)
+    await sql`UPDATE queue_items SET handoff = 'H'`
+    await expire(sql)
+    expect(await settledOf(sql)).toMatchObject({
+      status: QueueStatus.Queued,
+      reason: `lease expired`,
+      handoff: `H`,
+      attempts: 1,
+      run_id: null,
+      lease_until: null,
+    })
+  })
+})
+
+Deno.test(`a second expired lease blocks the item and clears the lease`, async () => {
+  await withSchema(async (sql) => {
+    const id = uuidV7()
+    await queueRow(sql, QueueStatus.Claimed, id, PAST)
+    await sql`UPDATE queue_items SET attempts = 1, handoff = 'H'`
+    await expire(sql)
+    expect(await settledOf(sql)).toMatchObject({
+      status: QueueStatus.Blocked,
+      reason: `lease expired`,
+      handoff: `H`,
+      attempts: 2,
+      run_id: id,
+      lease_until: null,
+    })
+  })
+})
+
+for (const status of [QueueStatus.Queued, QueueStatus.Claimed]) {
+  Deno.test(`saving a ${QueueStatus[status].toLowerCase()} item never writes what a run's end owns`, async () => {
+    await withSchema(async (sql) => {
+      const claim = status === QueueStatus.Claimed
+      await queueRow(sql, status, claim ? uuidV7() : null, claim ? FUTURE : null)
+      const merges = [{ pr: `spy4x/financy#9`, head: `a`.repeat(40) }]
+      await sql`UPDATE queue_items SET handoff = 'H', attempts = 1, merges = ${sql.json(merges)},
+        last_run_status = ${RunStatus.Parked}`
+      const before = await settledOf(sql)
+      await sql.begin(async (tx) => {
+        const [item] = await readItems(tx)
+        expect(item).toMatchObject({ handoff: `H`, attempts: 1, merges, runId: before.run_id })
+        await saveItem(tx, { ...item, handoff: `x`, attempts: 9, merges: null, runId: null }, NOW)
+      })
+      expect(await settledOf(sql)).toEqual(before)
+    })
+  })
+}
 
 Deno.test(`a claim whose lease is in the future stays claimed`, async () => {
   await withSchema(async (sql) => {

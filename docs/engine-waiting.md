@@ -76,10 +76,10 @@ a second read of the same GitHub state changes nothing.
 ## Stale decisions
 
 The old engine closed a run's open decision once its queue item was no longer `blocked` on that
-run. The new queue (`queue_items`) has no `blocked` status and keeps a run id only while an item is
-claimed, so the rule is: an open `decision` ask sourced `run:<id>` whose issue has no `queue_items`
-row, or only a `dropped` one, closes, because its item moved on. An item still queued, waiting or
-claimed can still take the answer. A
+run. A decision in the new queue (`queue_items`) does not record which run's block it answers, so
+the rule is: an open `decision` ask sourced `run:<id>` whose issue has no `queue_items` row, or only
+a `dropped` or `done` one, closes, because its item moved on. An item still queued, waiting, claimed
+or blocked can still take the answer. A
 decision that names no issue stays open: nothing tells when it moved on. A new run names no issue
 yet ([engine-asks.md](engine-asks.md#what-finish-records)), so today only a decision with an issue
 closes this way.

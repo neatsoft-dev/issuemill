@@ -125,6 +125,14 @@ Deno.test(`a milestone item waiting, claimed, run, blocked or done is settled; a
   expect(open.map((c) => c.source)).toEqual([`milestone:Now`])
 })
 
+Deno.test(`a blocked or done queue row is settled`, () => {
+  const rows = [
+    item(`spy4x/seed#1`, { status: QueueStatus.Blocked }),
+    item(`spy4x/seed#2`, { status: QueueStatus.Done }),
+  ]
+  expect([...settledIssues(rows, inputs())].sort()).toEqual([`spy4x/seed#1`, `spy4x/seed#2`])
+})
+
 Deno.test(`a claimed queue row is settled, a queued or dropped one is not`, () => {
   const rows = [
     item(`spy4x/seed#1`, { status: QueueStatus.Claimed }),

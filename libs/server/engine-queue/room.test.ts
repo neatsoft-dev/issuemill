@@ -33,6 +33,26 @@ Deno.test(`an exclusive claimed item holds its project, also against another exc
   expect(noLeadRoom(exclusive, [claimed, exclusive], inputs, [])).toEqual(why)
 })
 
+for (const status of [QueueStatus.Blocked, QueueStatus.Waiting]) {
+  const name = QueueStatus[status].toLowerCase()
+  const inputs = { ceiling: null, limits, running: [] }
+
+  Deno.test(`an exclusive ${name} item a run left holds its project`, () => {
+    const left = item(`spy4x/seed#1`, { exclusive: true, status, runId: `run-1` })
+    const plain = item(`spy4x/seed#2`)
+    expect(noLeadRoom(plain, [left, plain], inputs, [])).toEqual({
+      why: `seed runs alone: spy4x/seed#1`,
+      total: false,
+    })
+  })
+
+  Deno.test(`an exclusive ${name} item no run started holds nothing`, () => {
+    const idle = item(`spy4x/seed#1`, { exclusive: true, status })
+    const plain = item(`spy4x/seed#2`)
+    expect(noLeadRoom(plain, [idle, plain], inputs, [])).toBe(null)
+  })
+}
+
 Deno.test(`a claimed item that is not exclusive holds nothing`, () => {
   const claimed = item(`spy4x/seed#1`, { status: QueueStatus.Claimed })
   const plain = item(`spy4x/seed#2`)
@@ -91,6 +111,14 @@ Deno.test(`a never-started exclusive item holds back no other exclusive item, a 
     why: `seed runs alone: spy4x/seed#1`,
     total: false,
   })
+})
+
+Deno.test(`two queued exclusive items with an old run id do not hold each other back`, () => {
+  const inputs = { ceiling: null, limits, running: [] }
+  const first = item(`spy4x/seed#1`, { exclusive: true, runId: `run-1` })
+  const second = item(`spy4x/seed#2`, { exclusive: true, rank: 2, runId: `run-2` })
+  expect(noLeadRoom(first, [first, second], inputs, [])).toBe(null)
+  expect(noLeadRoom(second, [first, second], inputs, [])).toBe(null)
 })
 
 Deno.test(`the ceiling counts the running leads and what the pass would start, and none is unset`, () => {

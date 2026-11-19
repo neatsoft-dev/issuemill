@@ -100,6 +100,10 @@ interface World {
   claude: { run: (events: string) => number }
   execs: string[][]
   env: Map<string, string>
+  /** The runs `settle` was called with, and what it does for each. */
+  settled: Run[]
+  settle: { run: (run: Run) => Promise<void> }
+  logged: string[]
 }
 
 function world(sql: postgres.Sql): World {
@@ -109,6 +113,9 @@ function world(sql: postgres.Sql): World {
   const env = new Map([[`PATH`, `/usr/bin`], [`HOME`, `/home/owner`], [`DB_PASS`, `secret`]])
   const claude = { run: (_events: string) => 0 }
   const execs: string[][] = []
+  const settled: Run[] = []
+  const settle = { run: (_run: Run) => Promise.resolve() }
+  const logged: string[] = []
   const deps: EngineDeps = {
     sql,
     runner,
@@ -134,9 +141,13 @@ function world(sql: postgres.Sql): World {
     self: [`/usr/bin/deno`, `run`, `engine-run.ts`],
     engineEnv: { DB_HOST: `127.0.0.1` },
     push: () => Promise.resolve({ sent: false, detail: `no pushes in these tests` }),
-    log: () => {},
+    log: (line) => logged.push(line),
+    settle(run) {
+      settled.push(run)
+      return settle.run(run)
+    },
   }
-  return { deps, runner, files, clock, claude, execs, env }
+  return { deps, runner, files, clock, claude, execs, env, settled, settle, logged }
 }
 
 /** Starts a run that must start and answers its id. */
@@ -468,6 +479,67 @@ Deno.test(`a run whose unit is gone without finish is closed as failed, a young 
   })
 })
 
+Deno.test(`finish settles the closed run once, and a second finish settles nothing`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    await finish(w.deps, id)
+    await finish(w.deps, id)
+    expect(w.settled.map((run) => [run.id, run.status])).toEqual([[id, RunStatus.Failed]])
+  })
+})
+
+Deno.test(`a settle that throws in finish leaves the run closed and records what failed`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    w.settle.run = () => Promise.reject(new Error(`no database`))
+    const { body } = await finish(w.deps, id)
+    const detail = `the run's queue item was not settled: no database`
+    expect(body).toMatchObject({ success: true, output: { id, settleError: detail } })
+    expect((await getRun(sql, id))!.status).toBe(RunStatus.Failed)
+    const events = await runEvents(sql, id)
+    expect(events.filter((e) => e.kind === RunEventKind.Error).map((e) => e.detail)).toEqual([
+      detail,
+    ])
+  })
+})
+
+Deno.test(`a dead run is settled once when it is closed`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    w.runner.states.set(id, { alive: false, result: `signal` })
+    await activeRuns(w.deps)
+    expect(w.settled).toEqual([])
+    w.clock.at += 61_000
+    await activeRuns(w.deps)
+    await activeRuns(w.deps)
+    expect(w.settled.map((run) => [run.id, run.status])).toEqual([[id, RunStatus.Failed]])
+  })
+})
+
+Deno.test(`a settle that throws for a dead run is logged and the next dead run still closes`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const first = await started(w)
+    const second = await started(w, { ...INPUT, id: uuidV7() })
+    for (const id of [first, second]) {
+      w.runner.states.set(id, { alive: false, result: `signal` })
+    }
+    w.clock.at += 61_000
+    w.settle.run = () => Promise.reject(new Error(`no database`))
+    expect(await activeRuns(w.deps)).toEqual([])
+    expect(w.settled.map((run) => run.id).sort()).toEqual([first, second].sort())
+    expect(w.logged.map((line) => JSON.parse(line)).map((line) => line.message)).toEqual([
+      `no database`,
+      `no database`,
+    ])
+    expect((await getRun(sql, first))!.status).toBe(RunStatus.Failed)
+    expect((await getRun(sql, second))!.status).toBe(RunStatus.Failed)
+  })
+})
+
 Deno.test(`a run whose unit state is unknown stays running`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
@@ -590,7 +662,13 @@ Deno.test(`the dispatcher's lead run is stored as a lead and nudged once at 90 m
   await withSchema(async (sql) => {
     expect(HANDOFF_AT_SEC).toBe(5400)
     const w = world(sql)
-    const item = { issue: `spy4x/financy#7`, title: `Fix the thing`, source: `p1`, reason: null }
+    const item = {
+      issue: `spy4x/financy#7`,
+      title: `Fix the thing`,
+      source: `p1`,
+      reason: null,
+      handoff: null,
+    }
     const id = await started(w, leadInput(item, `The brief.`, `/home/owner`))
     const run = (await getRun(sql, id))!
     expect(run.mode).toBe(RunMode.Lead)

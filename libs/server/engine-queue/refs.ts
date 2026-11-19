@@ -26,6 +26,46 @@ export const JSR_REF = new RegExp(
     String.raw`(?:-[0-9A-Za-z-]{1,32}(?:\.[0-9A-Za-z-]{1,32}){0,4})?)$`,
 )
 
+/** The longest reference read from a run's answer: two names of 100 characters and a number. */
+const RUN_REF_MAX = 240
+
+/**
+ * The most references kept from one run's `waits_on`. Each one costs a `gh` call on every tick
+ * while the item waits, and a model writes the list.
+ */
+export const RUN_WAITS_MAX = 20
+
+/** `ref` as `owner/repo#n` (a bare `#n` in `own`'s repository), or `null` when it is none. */
+function issueRef(ref: unknown, own: string): string | null {
+  if (typeof ref !== `string` || ref.length > RUN_REF_MAX) return null
+  const full = /^#\d+$/.test(ref) ? `${repoOf(own)}${ref}` : ref
+  return ISSUE_REF.test(full) ? full : null
+}
+
+/** The first {@link RUN_WAITS_MAX} different entries of `refs`. */
+const runWaits = (refs: string[]) => [...new Set(refs)].slice(0, RUN_WAITS_MAX)
+
+/**
+ * The issue references in a parked run's `waits_on`, for the item `own` (`owner/repo#n`): a bare
+ * `#n` is an issue of `own`'s repository, and anything else that is no `owner/repo#n` is dropped.
+ */
+export function issueRefs(raw: unknown, own: string): string[] {
+  if (!Array.isArray(raw)) return []
+  return runWaits(raw.flatMap((ref) => issueRef(ref, own) ?? []))
+}
+
+/**
+ * What a waiting run's `waits_on` may name, in its order: the issues {@link issueRefs} keeps and
+ * the JSR versions {@link JSR_REF} matches. Anything else is dropped, a start date too.
+ */
+export function waitRefs(raw: unknown, own: string): string[] {
+  if (!Array.isArray(raw)) return []
+  return runWaits(raw.flatMap((ref) =>
+    issueRef(ref, own) ??
+      (typeof ref === `string` && ref.length <= RUN_REF_MAX && JSR_REF.test(ref) ? [ref] : [])
+  ))
+}
+
 /** A start date a waiting item is held until, `not before 2026-11-23`: group 1 is the date. */
 export const NOT_BEFORE_REF = /^not before (\d{4}-\d{2}-\d{2})$/
 

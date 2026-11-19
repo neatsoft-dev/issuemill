@@ -85,5 +85,9 @@ export const item = (ref: string, over: Partial<QueueItem> = {}): QueueItem => (
   waitsOn: [],
   exclusive: false,
   updatedAt: null,
+  handoff: null,
+  attempts: 0,
+  merges: null,
+  runId: null,
   ...over,
 })

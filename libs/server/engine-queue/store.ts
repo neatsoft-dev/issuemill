@@ -10,7 +10,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import type { HeldPass } from "./load-hold.ts"
 import type { PlanHashes, PlanState } from "./plan.ts"
-import { type Decision, type QueueItem, QueueStatus } from "./queue.ts"
+import { type Decision, MAX_ATTEMPTS, type QueueItem, QueueStatus } from "./queue.ts"
 import type { RedMain, StreakStep } from "./red-main.ts"
 import type { ReleaseStep } from "./releases.ts"
 import type { BriefItem } from "./starter.ts"
@@ -30,26 +30,34 @@ export async function readItems(tx: postgres.TransactionSql): Promise<QueueItem[
     waitsOn: row.waits_on,
     exclusive: row.exclusive,
     updatedAt: row.updated_at,
+    handoff: row.handoff,
+    attempts: row.attempts,
+    merges: row.merges,
+    runId: row.run_id,
   }))
 }
 
 /** The fields of `issue`'s queue row a lead run's brief names, or `null` when it has no row. */
 export async function readBriefItem(sql: postgres.Sql, issue: string): Promise<BriefItem | null> {
   const [row] = await sql<BriefItem[]>`
-    SELECT issue, title, source, reason FROM queue_items WHERE issue = ${issue}`
+    SELECT issue, title, source, reason, handoff FROM queue_items WHERE issue = ${issue}`
   return row ?? null
 }
 
 /**
  * Writes `item`, new or changed, as of `now`. A claim's `run_id` and `lease_until` stay out: only
- * {@link claimItem}, {@link giveBackItem} and {@link expireClaims} write them. A claimed row takes
- * a plain update, because Postgres checks an upsert's proposed row before it finds the conflict,
- * and a claimed row without those two columns fails `queue_items_claim_check`.
+ * {@link claimItem}, {@link giveBackItem}, {@link expireClaims} and `settle.ts` write them. So do
+ * `attempts`, `merges` and `last_run_status`, which a run's end owns, and `handoff`, with one
+ * exception: a row saved as dropped, or queued again from dropped (`clearHandoff`), loses it, as in
+ * the old engine. A claimed row takes a plain update, because Postgres checks an upsert's proposed
+ * row before it finds the conflict, and a claimed row without those two columns fails
+ * `queue_items_claim_check`.
  */
 export async function saveItem(
   tx: postgres.TransactionSql,
   item: QueueItem,
   now: Date,
+  clearHandoff = false,
 ): Promise<void> {
   if (item.status === QueueStatus.Claimed) {
     await tx`
@@ -70,6 +78,8 @@ export async function saveItem(
     ON CONFLICT (issue) DO UPDATE SET title = excluded.title, source = excluded.source,
       rank = excluded.rank, status = excluded.status, reason = excluded.reason,
       waits_on = excluded.waits_on, exclusive = excluded.exclusive,
+      handoff = CASE WHEN excluded.status = ${QueueStatus.Dropped}::int2 OR ${clearHandoff}::boolean
+        THEN NULL ELSE queue_items.handoff END,
       updated_at = excluded.updated_at`
 }
 
@@ -100,14 +110,19 @@ export async function giveBackItem(sql: postgres.Sql, runId: string, now: Date):
 }
 
 /**
- * Queues again each claimed row whose lease has passed at `now` and whose run is not running: the
- * dispatcher died before the unit started, or the run ended and nothing took the item further. A
- * claim with no row in `runs` counts as not running. Answers the issues, sorted.
+ * Counts one failed attempt on each claimed row whose lease has passed at `now` and whose run is
+ * not running: the dispatcher died before the unit started, or the run ended and nothing took the
+ * item further. The row is queued again, or blocked at {@link MAX_ATTEMPTS}, where it keeps its
+ * `run_id` as any blocked item does; its handoff stays. A claim with no row in `runs` counts as not
+ * running. Answers the issues, sorted.
  */
 export async function expireClaims(tx: postgres.TransactionSql, now: Date): Promise<string[]> {
   const rows = await tx<{ issue: string }[]>`
-    UPDATE queue_items q SET status = ${QueueStatus.Queued}, reason = 'lease expired', run_id = NULL,
-      lease_until = NULL, updated_at = ${now}
+    UPDATE queue_items q SET
+      status = CASE WHEN q.attempts + 1 >= ${MAX_ATTEMPTS}::int2 THEN ${QueueStatus.Blocked}::int2
+        ELSE ${QueueStatus.Queued}::int2 END,
+      run_id = CASE WHEN q.attempts + 1 >= ${MAX_ATTEMPTS}::int2 THEN q.run_id END,
+      attempts = q.attempts + 1, reason = 'lease expired', lease_until = NULL, updated_at = ${now}
     WHERE q.status = ${QueueStatus.Claimed} AND q.lease_until <= ${now}
       AND NOT EXISTS (
         SELECT 1 FROM runs r WHERE r.id = q.run_id AND r.status = ${RunStatus.Running}

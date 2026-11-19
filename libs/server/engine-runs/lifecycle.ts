@@ -69,6 +69,8 @@ export interface EngineDeps {
   push: Pusher
   /** Writes one line to the engine's log (the unit's journal); never throws. */
   log(line: string): void
+  /** Applies an ended run's answer to the queue item it claimed (`@server/engine-queue/settle.ts`). */
+  settle(run: Run): Promise<void>
 }
 
 /** A command's outcome: its exit code and the one JSON value it prints. */
@@ -326,8 +328,9 @@ function deniedOf(run: Run): string[] {
  * The unit's `ExecStopPost`: reads the last events, then records the status, the cost (the CLI's,
  * or the estimate when no result came) and the end time. The call that closes the run then sends
  * its pushes (the cost alert when it was not sent yet, and what its answer asks for) and records
- * the asks its answer holds, with one push per new decision, and one `denied` lesson per command
- * the run was refused. A second call changes and sends nothing.
+ * the asks its answer holds, with one push per new decision, one `denied` lesson per command the
+ * run was refused, and moves the queue item the run claimed. A second call changes and sends
+ * nothing.
  */
 export async function finish(deps: EngineDeps, id: string): Promise<Outcome> {
   const paths = runFiles(deps.runsDir, id)
@@ -347,6 +350,7 @@ export async function finish(deps: EngineDeps, id: string): Promise<Outcome> {
   const asks: string[] = []
   let askError: string | null = null
   let lessonError: string | null = null
+  let settleError: string | null = null
   if (await closeRun(deps.sql, id, status, deps.now(), cost)) {
     await addEvent(
       deps.sql,
@@ -382,6 +386,14 @@ export async function finish(deps: EngineDeps, id: string): Promise<Outcome> {
         .slice(0, 300)
       await addEvent(deps.sql, id, RunEventKind.Error, lessonError, deps.now())
     }
+    try {
+      await deps.settle(ended)
+    } catch (error) {
+      // As with the asks: the run stays closed, and the item's lease brings it back.
+      settleError = `the run's queue item was not settled: ${(error as Error).message}`
+        .slice(0, 300)
+      await addEvent(deps.sql, id, RunEventKind.Error, settleError, deps.now())
+    }
   }
   await deps.files.remove(paths.stopFlag).catch(() => {})
   const closed = STATUS_NAMES[(await getRun(deps.sql, id))!.status]
@@ -392,6 +404,7 @@ export async function finish(deps: EngineDeps, id: string): Promise<Outcome> {
     ...(asks.length > 0 ? { asks } : {}),
     ...(askError ? { askError } : {}),
     ...(lessonError ? { lessonError } : {}),
+    ...(settleError ? { settleError } : {}),
   })
 }
 
@@ -409,8 +422,9 @@ async function stopNow(
 
 /**
  * The runs still going. A row marked running whose unit is gone (it died before `finish` ran) is
- * closed as stopped or failed. A row under a minute old, or one whose unit systemd cannot report,
- * is kept rather than guessed.
+ * closed as stopped or failed, and the queue item it claimed moves on; a failure to move it is
+ * logged and the next row still goes on. A row under a minute old, or one whose unit systemd cannot
+ * report, is kept rather than guessed.
  */
 export async function activeRuns(deps: EngineDeps): Promise<Run[]> {
   const active: Run[] = []
@@ -426,6 +440,14 @@ export async function activeRuns(deps: EngineDeps): Promise<Run[]> {
     if (await closeRun(deps.sql, run.id, status, deps.now())) {
       const why = `${STATUS_NAMES[status]} (unit gone without finish, ${state.result})`
       await addEvent(deps.sql, run.id, RunEventKind.End, why, deps.now())
+      try {
+        await deps.settle((await getRun(deps.sql, run.id))!)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        deps.log(
+          JSON.stringify({ level: `error`, event: `run.settle_failed`, runId: run.id, message }),
+        )
+      }
     }
   }
   return active

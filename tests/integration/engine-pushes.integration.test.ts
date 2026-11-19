@@ -81,6 +81,7 @@ function world(sql: postgres.Sql, settings: Record<string, string> = TEST_TOPIC)
     self: [`/usr/bin/deno`, `run`, `engine-run.ts`],
     engineEnv: {},
     log: () => {},
+    settle: () => Promise.resolve(),
     push: pusher({
       sql,
       env: reader,

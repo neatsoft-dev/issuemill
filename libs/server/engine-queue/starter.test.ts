@@ -32,6 +32,7 @@ const item = (issue: string, over: Partial<BriefItem> = {}): BriefItem => ({
   title: `Fix the thing`,
   source: `p1`,
   reason: null,
+  handoff: null,
   ...over,
 })
 
@@ -385,6 +386,18 @@ Deno.test(`the brief names where an earlier run left the issue only when the row
     `B\n\n## Your issue\n\n- Issue: ${ISSUE}\n- Title: Fix the thing\n- Source: p1\n` +
       `- Where an earlier run left it: parked at step 2`,
   )
+})
+
+Deno.test(`a stored handoff follows the item lines, its lines kept as written`, () => {
+  const handoff = `Next: open the PR.\n\n  - keep this indent\n`
+  expect(leadBriefText(`B`, item(ISSUE, { handoff }))).toBe(
+    `B\n\n## Your issue\n\n- Issue: ${ISSUE}\n- Title: Fix the thing\n- Source: p1\n\n` +
+      `## The last run's handoff\n\n${handoff}`,
+  )
+})
+
+Deno.test(`an item with no stored handoff gets no handoff section`, () => {
+  expect(leadBriefText(`B`, item(ISSUE))).not.toContain(`handoff`)
 })
 
 Deno.test(`a title cannot add a section or a line to the brief`, () => {

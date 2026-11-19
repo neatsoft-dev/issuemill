@@ -28,8 +28,11 @@ types `start`, or when the dispatcher starts a lead run for a project off shadow
    reads the last events and records the status, the cost, the turns, the structured answer and
    the end time, then sends the pushes the answer asks for ([engine pushes](engine-pushes.md))
    and records its asks ([engine asks](engine-asks.md)) and one lesson per command it was refused
-   ([engine lessons](engine-lessons.md#denied-commands)). A second `finish` changes and sends
-   nothing.
+   ([engine lessons](engine-lessons.md#denied-commands)), and moves the queue item the run claimed
+   ([claims](engine-queue.md#claims)). A second `finish` changes and sends nothing. The unit's
+   `TimeoutStopSec` is 300 seconds, so a `gh` read that hangs for its full 60 seconds does not get
+   `finish` killed; the same limit is how long systemd waits for the main process after a stop
+   signal.
 
 The run id is a UUID version 7 and is also `claude`'s `--session-id`. Money is in micros (one
 millionth of a dollar). The cost is `claude`'s own total when its result came, and the estimate
@@ -61,8 +64,8 @@ Every command prints one JSON line, `{ "success": true, "output": … }` or
 A run can also be stopped from the API: [From the API](#from-the-api).
 
 `wait` exits with 124 when the run still runs at its timeout. `status` closes a row whose unit is
-gone without a `finish` (as `stopped` after a stop, `failed` otherwise); a row under a minute old,
-or one whose unit systemd cannot report, stays `running`.
+gone without a `finish` (as `stopped` after a stop, `failed` otherwise) and moves the queue item it
+claimed; a row under a minute old, or one whose unit systemd cannot report, stays `running`.
 
 `start` takes:
 

@@ -32,7 +32,7 @@ export const LEAD_LEASE_MS = (LEAD_DEADLINE_SEC + 900) * 1000
 const LINE_MAX = 500
 
 /** What a brief reads from an item's queue row. */
-export type BriefItem = Pick<QueueItem, `issue` | `title` | `source` | `reason`>
+export type BriefItem = Pick<QueueItem, `issue` | `title` | `source` | `reason` | `handoff`>
 
 /** What the starter needs from the machine. */
 export interface StarterDeps {
@@ -82,7 +82,10 @@ export function refusal(output: string): string | null {
   return state ? `${OLD_ENGINE_UNIT} is "${oneLine(state)}"` : `${OLD_ENGINE_UNIT} printed no state`
 }
 
-/** The brief of `item`'s lead run: the shared text, then the item. */
+/**
+ * The brief of `item`'s lead run: the shared text, the item, then the handoff the last run stored,
+ * its lines kept as written.
+ */
 export function leadBriefText(brief: string, item: BriefItem): string {
   const lines = [
     `- Issue: ${oneLine(item.issue)}`,
@@ -90,7 +93,8 @@ export function leadBriefText(brief: string, item: BriefItem): string {
     `- Source: ${oneLine(item.source)}`,
     ...(item.reason ? [`- Where an earlier run left it: ${oneLine(item.reason)}`] : []),
   ]
-  return [brief.trim(), `## Your issue`, lines.join(`\n`)].join(`\n\n`)
+  const handoff = item.handoff ? [`## The last run's handoff`, item.handoff] : []
+  return [brief.trim(), `## Your issue`, lines.join(`\n`), ...handoff].join(`\n\n`)
 }
 
 /** The run that works on `item`. */

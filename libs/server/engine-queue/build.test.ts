@@ -18,6 +18,7 @@ const NOW = new Date(`2026-11-12T05:00:00Z`)
 const rowsOf = (...items: QueueItem[]): Rows => ({
   items: new Map(items.map((i) => [i.issue, i])),
   changed: new Set(),
+  handoffGone: new Set(),
 })
 const plan = (...refs: string[]) => refs.map((ref) => ({ issue: ref, title: `new`, source: `p1` }))
 const NO_MERGES = { mergeAfter: [], mergeStopped: [] }
@@ -60,6 +61,35 @@ Deno.test(`a plan that no longer lists an item keeps it for merge_after, not for
     reason: `no longer a candidate`,
   })
   expect([...rows.changed]).toEqual([`spy4x/seed#2`])
+})
+
+Deno.test(`a plan that no longer lists a parked item with stored merges keeps it queued`, () => {
+  const merges = [{ pr: `spy4x/seed#8`, head: `a`.repeat(40) }]
+  const rows = rowsOf(item(`spy4x/seed#1`, { rank: 0, merges }), item(`spy4x/seed#2`))
+  replan(rows, plan(), NO_MERGES)
+  expect(rows.items.get(`spy4x/seed#1`)).toMatchObject({
+    status: QueueStatus.Queued,
+    reason: null,
+    merges,
+  })
+  expect(rows.items.get(`spy4x/seed#2`)?.status).toBe(QueueStatus.Dropped)
+  expect([...rows.changed]).toEqual([`spy4x/seed#2`])
+})
+
+Deno.test(`a plan that no longer lists an item drops its handoff, a listed item keeps its own`, () => {
+  const rows = rowsOf(
+    item(`spy4x/seed#1`, { handoff: `H` }),
+    item(`spy4x/seed#2`, { handoff: `H` }),
+  )
+  replan(rows, plan(`spy4x/seed#2`), NO_MERGES)
+  expect(rows.items.get(`spy4x/seed#1`)).toMatchObject({
+    status: QueueStatus.Dropped,
+    handoff: null,
+  })
+  expect(rows.items.get(`spy4x/seed#2`)).toMatchObject({
+    status: QueueStatus.Queued,
+    handoff: `H`,
+  })
 })
 
 Deno.test(`a dropped item that finishes a merge is queued again by a plan that lists it`, () => {
@@ -260,6 +290,60 @@ Deno.test(`an unblock item no waiting item reaches is released behind the queue`
   const lines = await queueBlockers(rows, ghCli(fakeGh().exec), [`spy4x/financy`], NOW)
   expect(lines).toEqual([`released spy4x/oko#2: spy4x/financy#1 no longer waits on it`])
   expect(rows.items.get(`spy4x/oko#2`)).toMatchObject({ source: `backlog`, rank: 8 })
+})
+
+for (const status of [QueueStatus.Blocked, QueueStatus.Done]) {
+  const name = QueueStatus[status].toLowerCase()
+
+  Deno.test(`a planned ${name} item keeps its status, reason and waits and gets the new title`, () => {
+    const kept = { status, reason: `kept`, waitsOn: [`spy4x/seed#9`], rank: 4 }
+    const rows = rowsOf(item(`spy4x/seed#1`, kept))
+    replan(rows, plan(`spy4x/seed#1`), NO_MERGES)
+    expect(rows.items.get(`spy4x/seed#1`)).toMatchObject({ ...kept, title: `new` })
+  })
+
+  Deno.test(`a ${name} blocker is never queued as an unblock item`, async () => {
+    const fake = fakeGh()
+    fake.views.set(`spy4x/oko#4`, fake.view(issue(4), `spy4x/oko`))
+    const rows = rowsOf(
+      item(`spy4x/financy#1`, { status: QueueStatus.Waiting, waitsOn: [`spy4x/oko#4`] }),
+      item(`spy4x/oko#4`, { status, reason: `kept` }),
+    )
+    expect(await queueBlockers(rows, ghCli(fake.exec), [`spy4x/financy`], NOW)).toEqual([])
+    expect(rows.items.get(`spy4x/oko#4`)).toMatchObject({
+      status,
+      reason: `kept`,
+      source: `backlog`,
+    })
+  })
+}
+
+Deno.test(`a planned queued item at rank 0 keeps the waits its parked run named`, () => {
+  const rows = rowsOf(item(`spy4x/seed#1`, { rank: 0, waitsOn: [`spy4x/oko#4`] }))
+  replan(rows, plan(`spy4x/seed#1`), NO_MERGES)
+  expect(rows.items.get(`spy4x/seed#1`)?.waitsOn).toEqual([`spy4x/oko#4`])
+})
+
+Deno.test(`a planned queued item behind rank 0 loses its waits`, () => {
+  const rows = rowsOf(item(`spy4x/seed#1`, { rank: 3, waitsOn: [`spy4x/oko#4`] }))
+  replan(rows, plan(`spy4x/seed#1`), NO_MERGES)
+  expect(rows.items.get(`spy4x/seed#1`)?.waitsOn).toEqual([])
+})
+
+Deno.test(`what a parked run waits on in another repository is queued first`, async () => {
+  const fake = fakeGh()
+  fake.views.set(`spy4x/oko#4`, fake.view(issue(4), `spy4x/oko`))
+  const rows = rowsOf(item(`spy4x/financy#1`, { rank: 0, waitsOn: [`spy4x/oko#4`] }))
+  expect(await queueBlockers(rows, ghCli(fake.exec), [`spy4x/financy`], NOW)).toEqual([
+    `queued spy4x/oko#4 first: spy4x/financy#1 waits on it`,
+  ])
+})
+
+Deno.test(`a done unblock item no walk reaches is not released to the backlog`, async () => {
+  const done = { source: `unblock:spy4x/financy#1`, status: QueueStatus.Done, rank: 0 }
+  const rows = rowsOf(item(`spy4x/oko#2`, done))
+  expect(await queueBlockers(rows, ghCli(fakeGh().exec), [`spy4x/financy`], NOW)).toEqual([])
+  expect(rows.items.get(`spy4x/oko#2`)).toMatchObject(done)
 })
 
 Deno.test(`the exclusive label is mirrored for the repositories read, others keep theirs`, () => {

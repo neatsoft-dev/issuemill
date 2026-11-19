@@ -211,17 +211,18 @@ export async function closeGithubAsksOutside(
 
 /**
  * Closes every open decision a run returned (sourced `run:<id>`) whose item moved on: its issue
- * has no `queue_items` row, or only a dropped one. The old engine closed a decision once its queue
- * item was no longer `blocked` on that run; the new queue has no blocked status and keeps a run id
- * only while an item is claimed, so an item still queued, waiting or claimed is the closest sign
- * the answer can still steer it. A decision that names no issue stays open: nothing tells when it
+ * has no `queue_items` row, or only a dropped or done one. The old engine closed a decision once
+ * its queue item was no longer `blocked` on that run; here an item still queued, waiting, claimed
+ * or blocked is the closest sign the answer can still steer it, because a decision does not record
+ * which run's block it answers. A decision that names no issue stays open: nothing tells when it
  * moved on. Answers how many it closed.
  */
 export async function closeStaleDecisions(sql: postgres.Sql, at: Date): Promise<number> {
   const closed = await sql`UPDATE asks SET closed_at = ${at}
     WHERE kind = 'decision' AND source LIKE 'run:%' AND closed_at IS NULL AND issue IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM queue_items q
-        WHERE q.issue = asks.issue AND q.status <> ${QueueStatus.Dropped})
+        WHERE q.issue = asks.issue
+          AND q.status NOT IN (${QueueStatus.Dropped}, ${QueueStatus.Done}))
     RETURNING id`
   return closed.length
 }

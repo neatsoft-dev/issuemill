@@ -423,6 +423,21 @@ const queued = (sql: postgres.Sql, issue: string, status: QueueStatus) =>
       updated_at)
     VALUES (${uuidV7()}, ${issue}, 'financy', 'x', 'p1', 1, ${status}, ${NOW}, ${NOW})`
 
+Deno.test(`a run's decision closes once its item is done and stays open while it is blocked`, async () => {
+  await withSchema(async (sql) => {
+    const run = `run:${uuidV7()}`
+    await queued(sql, `${FINANCY}#2`, QueueStatus.Done)
+    await queued(sql, `${FINANCY}#3`, QueueStatus.Blocked)
+    const done = await decision(sql, run, `${FINANCY}#2`)
+    const blocked = await decision(sql, run, `${FINANCY}#3`)
+    expect((await checkWaiting(deps(sql, github()), NOW)).stale).toBe(1)
+    const open = await sql`SELECT id FROM asks WHERE closed_at IS NULL AND kind = 'decision'`
+    expect(open.map((row) => row.id)).toEqual([blocked])
+    const closed = await sql`SELECT id FROM asks WHERE closed_at IS NOT NULL`
+    expect(closed.map((row) => row.id)).toEqual([done])
+  })
+})
+
 Deno.test(`a run's decision closes once its issue has no queue item or a dropped one`, async () => {
   await withSchema(async (sql) => {
     const run = `run:${uuidV7()}`

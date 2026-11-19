@@ -26,12 +26,13 @@ Deno.test(`the unit is ringmaster-next-run-<id>, never the old agent-run-<id>`, 
   expect(argv.join(` `)).not.toContain(`agent-run-`)
 })
 
-Deno.test(`the unit has the deadline, kills its whole tree and is collected`, () => {
+Deno.test(`the unit has the deadline and the stop timeout, kills its whole tree and is collected`, () => {
   const argv = unitCommand(SPEC)
   expect(argv).toContain(`--collect`)
   expect(argv).toContain(`--expand-environment=no`)
   expect(props(argv)).toEqual([
     `RuntimeMaxSec=5`,
+    `TimeoutStopSec=300`,
     `KillMode=control-group`,
     `TasksMax=4000`,
     `MemoryMax=8G`,

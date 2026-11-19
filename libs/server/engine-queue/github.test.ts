@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
-import { ghCli } from "./github.ts"
+import { ghCli, PENDING_PULLS_MAX } from "./github.ts"
 import { type FakeGh, fakeGh } from "./testing/fake-gh.ts"
 import { issue } from "./testing/sample.ts"
 
@@ -163,7 +163,7 @@ Deno.test(`a gh that cannot run counts as not pending`, async () => {
   expect(await github.pendingChecks(`spy4x/seed#7`)).toEqual([])
 })
 
-Deno.test(`handoff text with many pull requests costs one gh call each, one after another`, async () => {
+Deno.test(`handoff text with many pull requests costs one gh call each up to the limit, one after another`, async () => {
   let running = 0
   let most = 0
   const calls: string[] = []
@@ -176,7 +176,7 @@ Deno.test(`handoff text with many pull requests costs one gh call each, one afte
   })
   const text = Array.from({ length: 200 }, (_, i) => `spy4x/seed#${i + 1}`).join(` `)
   expect(await github.pendingChecks(text)).toEqual([])
-  expect(calls.length).toBe(200)
+  expect(calls.length).toBe(PENDING_PULLS_MAX)
   expect(most).toBe(1)
 })
 

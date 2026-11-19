@@ -2266,20 +2266,30 @@ CREATE TABLE queue_items (
     source TEXT NOT NULL,
     -- Lowest first; 0 for an unblock item.
     rank INT4 NOT NULL,
-    -- 1 queued, 2 waiting, 3 dropped, 4 claimed.
+    -- 1 queued, 2 waiting, 3 dropped, 4 claimed, 5 blocked, 6 done.
     status INT2 NOT NULL DEFAULT 1,
     reason TEXT,
-    -- The issues a waiting item waits on, `owner/repo#n` each; empty in every other status.
+    -- What a waiting item or a parked run's queued item waits on: `owner/repo#n` each, and on a
+    -- waiting item also `jsr:@scope/name@1.2.3`. Empty in every other status.
     waits_on TEXT[] NOT NULL DEFAULT '{}',
     -- The issue has the `exclusive` label: it runs alone in its project (spy4x/ringmaster#45).
     exclusive BOOLEAN NOT NULL DEFAULT FALSE,
     planned_at TIMESTAMPTZ(3) NOT NULL,
     updated_at TIMESTAMPTZ(3) NOT NULL,
-    -- The lead run that holds a claimed item, and when the claim may end; set only while claimed.
+    -- The lead run that holds a claimed item, kept on a waiting or blocked item that run left.
     run_id UUID,
+    -- When the claim may end; set only while claimed.
     lease_until TIMESTAMPTZ(3),
+    -- What the last run left for the next one.
+    handoff TEXT,
+    -- Failed runs on this item; the second blocks it.
+    attempts INT2 NOT NULL DEFAULT 0,
+    -- The pull requests a parked run asks to merge: `pr`, `head`, and optional `after`, `release`.
+    merges JSONB,
+    -- The `runs.status` of the last run that ended on this item.
+    last_run_status INT2,
     CONSTRAINT queue_items_issue_check CHECK (issue ~ '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$'),
-    CONSTRAINT queue_items_status_check CHECK (status BETWEEN 1 AND 4),
+    CONSTRAINT queue_items_status_check CHECK (status BETWEEN 1 AND 6),
     CONSTRAINT queue_items_claim_check CHECK (status <> 4 OR (run_id IS NOT NULL AND lease_until IS NOT NULL)),
     CONSTRAINT queue_items_rank_check CHECK (rank >= 0)
 );
