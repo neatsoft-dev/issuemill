@@ -82,6 +82,39 @@ export function startDateArrived(ref: string, now: Date): boolean {
 export const startDateReason = (ref: string): string =>
   `its start date ${NOT_BEFORE_REF.exec(ref)?.[1]} arrived`
 
+/** The {@link NOT_BEFORE_REF} entry that holds an item until `date` (`YYYY-MM-DD`). */
+export const notBeforeEntry = (date: string): string => `not before ${date}`
+
+/**
+ * A line that sets a start date: `Not before: 2026-11-23`, in any case, after an optional quote,
+ * list marker and bold mark; any text may follow the date. Group 1 is the date. Every quantifier
+ * sits on its own character class at a line's start, so a long body is read in linear time.
+ */
+const NOT_BEFORE_LINE = new RegExp(
+  String.raw`^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(?:\*\*|__)?not before(?:\*\*|__)?[ \t]*:` +
+    String.raw`(?:\*\*|__)?[ \t]*(\d{4}-\d{2}-\d{2})(?!\d)`,
+  `gim`,
+)
+
+/** Whether `date` (`YYYY-MM-DD`) is a day of the calendar: `2026-02-31` is not. */
+function realDate(date: string): boolean {
+  const at = new Date(`${date}T00:00:00Z`)
+  return !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 10) === date
+}
+
+/**
+ * The {@link NOT_BEFORE_REF} entry that holds an issue at `now`, or `null`: the latest real date
+ * on a {@link NOT_BEFORE_LINE} of its body's first {@link TEXT_MAX} characters, while that date
+ * has not arrived ({@link startDateArrived}). Fenced code is skipped, and a sentence or inline
+ * code that quotes the line sets nothing.
+ */
+export function startDateHold(body: string, now: Date): string | null {
+  const date = [...unfenced(body.slice(0, TEXT_MAX)).matchAll(NOT_BEFORE_LINE)]
+    .map(([, date]) => date).filter(realDate).sort().at(-1)
+  const entry = date && notBeforeEntry(date)
+  return entry && !startDateArrived(entry, now) ? entry : null
+}
+
 /** A repository in a pipelines hold; `.` and `..` are no names, so a path cannot climb out. */
 const PIPELINES_REPO = String.raw`(?!\.\.?/)[\w.-]+/(?!\.\.?[ \t])[\w.-]+`
 /** How many green pipelines a hold may ask for: 1 to 200. */
@@ -182,10 +215,15 @@ export function refsIn(text: string, own: string): string[] {
 /**
  * The issues a body names in its "Needs first:" paragraph (from those words to the next blank
  * line; the colon keeps prose such as "needs first a design" out), as `owner/repo#n` (see
- * {@link refsIn}). `own` itself is left out.
+ * {@link refsIn}). The words count only where a sentence starts: at a line's start (after an
+ * optional quote, list marker or bold mark) or after a full stop, `!` or `?`, so a sentence that
+ * quotes "needs first:" names no blocker. `own` itself is left out. Each quantifier sits on its
+ * own character class and none of them follows another of the same class, so the search is linear.
  */
 export function needsFirst(body: string, own: string): string[] {
-  const at = body.search(/needs first\W{0,2}:/i)
+  const at = body.search(
+    /(?:^[ \t>]*(?:[-*+][ \t]+)?|[.!?][ \t]+)(?:\*\*|__)?needs first\W{0,2}:/im,
+  )
   if (at < 0) return []
   const text = body.slice(at).split(/\n\s*\n/)[0]
   return [...new Set(refsIn(text, own))].filter((ref) => ref !== own)

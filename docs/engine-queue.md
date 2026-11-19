@@ -228,6 +228,10 @@ The rest runs in one transaction; another tick running at the same time makes th
      tick), Woodpecker could not read one of them (reason `Woodpecker could not read <entry>`),
      `gh` could not read what blocks it, or it names more than 50 issues it needs first;
    - `dropped`: `gh` could not read it, it is closed, or it is no longer a candidate;
+   - `waiting`, checked first: a `Not before: 2026-11-23` line in its body (after an optional
+     quote, list marker or bold mark, outside fenced code; the latest real date of several) names
+     a day that has not arrived in UTC. Its reason and `waits_on` are `not before 2026-11-23`,
+     and the date wakes it at 00:00 UTC ([Condition wakes](#condition-wakes));
    - `waiting`, checked before the blockers: a `Needs pipelines:` line in its body is unmet
      (`Needs pipelines: 20 green pull_request_metadata in spy4x/seed after 2231`, after an
      optional quote, list marker or bold mark, outside fenced code; a lowercase event, a count of
@@ -235,8 +239,9 @@ The rest runs in one transaction; another tick running at the same time makes th
      ([Condition wakes](#condition-wakes)). A run that ends `waiting` stores only issues and JSR
      refs, so the check reads the body again when the item comes back;
    - `waiting`: it is blocked by open issues (GitHub's "blocked by" and its "Needs first" and
-     blocker lines), listed in `waits_on`. An item with a merge to finish skips this check and the
-     one above: its gate passed with those issues open;
+     blocker lines), listed in `waits_on`. "Needs first:" counts only at a line's start or after a
+     full stop, `!` or `?`, so a sentence that quotes it names no blocker. An item with a merge to
+     finish skips this check and the two above: its gate passed with those issues open;
    - `skipped`, after the blockers: a pull request its handoff names (`owner/repo#n` or a GitHub
      URL) still has checks running (reason `checks still running on <urls>`), so it takes no slot
      and no place under the load hold's cap. A `gh` error or unreadable output counts as not

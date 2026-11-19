@@ -70,7 +70,7 @@ import {
   WATCHING,
 } from "./queue.ts"
 import { heldMerges, streakStep } from "./red-main.ts"
-import { neededPipelines, repoOf, textBlockers } from "./refs.ts"
+import { neededPipelines, repoOf, startDateHold, textBlockers } from "./refs.ts"
 import { heldReleases, releaseSteps } from "./releases.ts"
 import { ceilingFull, noLeadRoom, type Slot } from "./room.ts"
 import { resumable, staleClaims } from "./stale.ts"
@@ -144,8 +144,10 @@ const of = (item: QueueItem) => ({ project: item.project, issue: item.issue, ran
  * else `null` and whether it would be taken on a stale claim. `ours` passes over its `in-progress`
  * label (a claim of either engine's queue, or a stale one in a focus repository); an unblock item
  * that is not `ours` checks its own claim, as it may live outside the focus. A `direct` item
- * finishes a merge, so neither its "Needs pipelines" lines, its blockers nor its "Needs first" hold
- * it, as in the old tick. Its "Needs pipelines" lines are read before the blockers, as in the old
+ * finishes a merge, so neither its start date, its "Needs pipelines" lines, its blockers nor its
+ * "Needs first" hold it, as in the old tick. A `Not before:` date in its body that has not arrived
+ * makes it wait first ({@link startDateHold}). Its "Needs pipelines" lines are read before the
+ * blockers, as in the old
  * tick: more than {@link PIPELINES_MAX}, or one Woodpecker cannot read, skips it; the unmet ones
  * make it wait, named in the reason.
  */
@@ -167,6 +169,9 @@ async function check(
     return { kind: DecisionKind.Dropped, reason: `no longer a candidate` }
   }
   if (direct) return { stale }
+  // A start date first, as in the old tick: a held item needs no other reads.
+  const date = startDateHold(view.body, now)
+  if (date) return { kind: DecisionKind.Waiting, reason: date, waitsOn: [date] }
   const holds = neededPipelines(view.body)
   if (holds.length > PIPELINES_MAX) {
     return {

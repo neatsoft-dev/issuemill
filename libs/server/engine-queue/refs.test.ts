@@ -5,11 +5,13 @@ import {
   JSR_REF,
   neededPipelines,
   needsFirst,
+  NOT_BEFORE_REF,
   PIPELINES_REF,
   pipelinesEntry,
   projectOf,
   refsIn,
   startDateArrived,
+  startDateHold,
   startDateReason,
   TEXT_MAX,
   textBlockers,
@@ -312,6 +314,107 @@ Deno.test(`the worst "Needs pipelines" body is read in under 100 ms`, () => {
   for (const body of bodies) {
     const started = performance.now()
     expect(neededPipelines(body)).toEqual([])
+    expect(performance.now() - started).toBeLessThan(100)
+  }
+})
+
+Deno.test(`"Needs first:" counts at a line or sentence start, not inside a sentence`, () => {
+  for (
+    const body of [
+      `Needs first: #40`,
+      `> - **Needs first:** #40`,
+      `Plan below. Needs first: #40`,
+      `Ready? needs first: #40`,
+    ]
+  ) {
+    expect(needsFirst(body, OWN)).toEqual([`spy4x/financy#40`])
+  }
+  for (
+    const body of [
+      `A line that says needs first: #40 names nothing.`,
+      `Write "Needs first: #40" in the body.`,
+      `See \`Needs first: #40\`.`,
+    ]
+  ) {
+    expect(needsFirst(body, OWN)).toEqual([])
+  }
+})
+
+Deno.test(`the worst "Needs first" body is searched in under 100 ms`, () => {
+  const bodies = [
+    `. `.repeat(TEXT_MAX / 2),
+    `.${` `.repeat(TEXT_MAX)}`,
+    `${` `.repeat(TEXT_MAX)}-`,
+    `> - `.repeat(TEXT_MAX / 4),
+    `Needs first`.repeat(TEXT_MAX / 11),
+  ]
+  for (const body of bodies) {
+    const started = performance.now()
+    expect(needsFirst(body, OWN)).toEqual([])
+    expect(performance.now() - started).toBeLessThan(100)
+  }
+})
+
+/** 2026-11-12 in UTC: {@link startDateHold} holds an issue whose date is later. */
+const TODAY = new Date(`2026-11-12T23:59:59.999Z`)
+
+Deno.test(`a future "Not before:" line holds the issue with an entry naming its date`, () => {
+  for (
+    const body of [
+      `Not before: 2026-11-13`,
+      `Plan.\n\n> - **Not before:** 2026-11-13, after the launch`,
+      `1. not before: 2026-11-13`,
+    ]
+  ) {
+    expect(startDateHold(body, TODAY)).toBe(`not before 2026-11-13`)
+  }
+  expect(NOT_BEFORE_REF.test(startDateHold(`Not before: 2026-11-13`, TODAY)!)).toBe(true)
+})
+
+Deno.test(`a "Not before:" date that arrived in UTC holds nothing`, () => {
+  expect(startDateHold(`Not before: 2026-11-12`, TODAY)).toBeNull()
+  expect(startDateHold(`Not before: 2026-11-11`, TODAY)).toBeNull()
+  expect(startDateHold(`Not before: 2026-11-13`, new Date(`2026-11-13T00:00:00.000Z`)))
+    .toBeNull()
+})
+
+Deno.test(`the latest of several "Not before:" lines counts`, () => {
+  const body = `Not before: 2026-11-20\nNot before: 2026-12-01\nNot before: 2026-11-15`
+  expect(startDateHold(body, TODAY)).toBe(`not before 2026-12-01`)
+})
+
+Deno.test(`a quoted, fenced, impossible or malformed "Not before" sets nothing`, () => {
+  for (
+    const body of [
+      `Write "Not before: 2026-12-01" to hold it.`,
+      `See \`Not before: 2026-12-01\`.`,
+      "```\nNot before: 2026-12-01\n```",
+      `Not before: 2026-11-31`,
+      `Not before: 2026-13-01`,
+      `Not before: 2026-12-011`,
+      `Not before 2026-12-01`,
+      `Not before: soon`,
+    ]
+  ) {
+    expect(startDateHold(body, TODAY)).toBeNull()
+  }
+})
+
+Deno.test(`a "Not before:" line past the longest text read sets nothing`, () => {
+  expect(startDateHold(`${` `.repeat(TEXT_MAX)}\nNot before: 2026-12-01`, TODAY)).toBeNull()
+})
+
+Deno.test(`the worst "Not before" body is read in under 100 ms`, () => {
+  const phrase = `Not before: 2026-`
+  const bodies = [
+    phrase.repeat(Math.ceil(TEXT_MAX / phrase.length)),
+    `${phrase}\n`.repeat(Math.ceil(TEXT_MAX / phrase.length)),
+    `> `.repeat(TEXT_MAX / 2),
+    `${` `.repeat(TEXT_MAX - 1)}-`,
+  ]
+  for (const body of bodies) {
+    const started = performance.now()
+    expect(startDateHold(body, TODAY)).toBeNull()
     expect(performance.now() - started).toBeLessThan(100)
   }
 })

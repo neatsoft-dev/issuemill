@@ -2089,6 +2089,45 @@ Deno.test(`a queued item with an unmet "Needs pipelines" line waits on it, named
   })
 })
 
+Deno.test(`a queued item with a future "Not before" line waits on its date, named in the reason`, async () => {
+  await withSchema(async (sql) => {
+    const hold = `not before 2026-11-13`
+    const body = `Plan.\n\nNot before: 2026-11-13\n\n${PIPELINES_LINE}`
+    expect(await pipelinesTick(sql, body, greens(false))).toEqual([
+      [DecisionKind.Waiting, `${FINANCY}#1`, hold, [hold]],
+      [DecisionKind.WouldStart, `${FINANCY}#2`, `next in the queue: p1`, []],
+    ])
+    const [row] =
+      await sql`SELECT status, reason, waits_on FROM queue_items WHERE issue = ${`${FINANCY}#1`}`
+    expect(row).toEqual({ status: QueueStatus.Waiting, reason: hold, waits_on: [hold] })
+  })
+})
+
+Deno.test(`an item held by its "Not before" line is queued on that date in UTC`, async () => {
+  await withSchema(async (sql) => {
+    expect((await pipelinesTick(sql, `Not before: 2026-11-13`, conditions()))[0][0])
+      .toBe(DecisionKind.Waiting)
+    const fake = github(P1(1), P1(2))
+    fake.views.set(`${FINANCY}#1`, { ...fake.view(P1(1), FINANCY), body: `Not before: 2026-11-13` })
+    await tick({ ...deps(sql, fake), now: () => new Date(`2026-11-13T00:00:00.000Z`) })
+    const [row] = await sql`SELECT status FROM queue_items WHERE issue = ${`${FINANCY}#1`}`
+    expect(row.status).not.toBe(QueueStatus.Waiting)
+    const last = (await decisions(sql)).filter((d) => d.issue === `${FINANCY}#1`).at(-1)
+    expect([last?.kind, last?.waits_on]).toEqual([DecisionKind.WouldStart, []])
+  })
+})
+
+Deno.test(`a queued item whose "Not before" date is today is not held by it`, async () => {
+  await withSchema(async (sql) => {
+    expect((await pipelinesTick(sql, `Not before: 2026-11-12`, conditions()))[0]).toEqual([
+      DecisionKind.WouldStart,
+      `${FINANCY}#1`,
+      `next in the queue: p1`,
+      [],
+    ])
+  })
+})
+
 Deno.test(`a queued item names every unmet "Needs pipelines" line, and not the met one`, async () => {
   await withSchema(async (sql) => {
     const other = `pipelines spy4x/seed push 1 after 9`
