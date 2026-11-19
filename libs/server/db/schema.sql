@@ -2288,6 +2288,9 @@ CREATE TABLE queue_items (
     merges JSONB,
     -- The `runs.status` of the last run that ended on this item.
     last_run_status INT2,
+    -- The Woodpecker pipelines a parked run waits on (spy4x/ringmaster-next#223): a JSON list of
+    -- `{ pipeline, after, pendingSince }`, cleared once they settle; NULL for none.
+    watches JSONB,
     CONSTRAINT queue_items_issue_check CHECK (issue ~ '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$'),
     CONSTRAINT queue_items_status_check CHECK (status BETWEEN 1 AND 6),
     CONSTRAINT queue_items_claim_check CHECK (status <> 4 OR (run_id IS NOT NULL AND lease_until IS NOT NULL)),
