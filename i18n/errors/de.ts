@@ -192,6 +192,10 @@ export default {
   "Reason.PASSWORD_INVALID": "Falsches Passwort. Versuche es noch einmal.",
   "Reason.PASSWORD_LOCKED":
     "Zu oft ein falsches Passwort. Warte eine Weile und versuche es dann noch einmal.",
+  "Reason.PAUSE_CHANGED":
+    "Die Pause hat sich geändert, seit du diese Seite geöffnet hast. Es wurde nichts gespeichert.",
+  "Reason.PAUSE_INVALID":
+    "Gib einen Grund mit 1 bis 300 Zeichen an oder setze den Betrieb fort. Es wurde nichts gespeichert.",
   "Reason.PERIOD_NOT_OFFERED":
     "Diesen Tarif gibt es für diesen Abrechnungszeitraum nicht. Wähle den anderen.",
   "Reason.PHOTO_CONTENT": "Der Inhalt dieser Datei passt nicht zu ihrem Bildformat.",

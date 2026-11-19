@@ -74,6 +74,8 @@ const REASONS: Record<ErrorReason, true> = {
   NAME_MISMATCH: true,
   NAME_TAKEN: true,
   NEWSLETTER_OFF: true,
+  PAUSE_CHANGED: true,
+  PAUSE_INVALID: true,
   NO_SUBSCRIPTION: true,
   NOT_DRAFT_OR_SCHEDULED: true,
   NOTE_FULL: true,

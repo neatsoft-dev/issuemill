@@ -188,7 +188,10 @@ describe(`EngineOverviewScreen`, () => {
       },
     })))
     expect(markup).toContain(`Alarms`)
-    expect(markup).toContain(`The lead is paused: two failures.`)
+    expect(markup).toContain(
+      `The lead is paused: two failures. No new lead starts until the pause is lifted.`,
+    )
+    expect(markup).not.toContain(`agent-run unpause`)
     expect(markup).toContain(`Today's budget is spent: $250 of $200.`)
     expect(markup).toContain(`failed and cost $140.`)
   })

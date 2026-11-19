@@ -160,6 +160,8 @@ const ENGINE_ERROR_CODES: Record<
   LEAD_LIMIT_CHANGED: "conflict",
   BUDGET_INVALID: "bad_request",
   BUDGET_CHANGED: "conflict",
+  PAUSE_INVALID: "bad_request",
+  PAUSE_CHANGED: "conflict",
 }
 
 /** The REST routes' names for the idempotency refusals, so both transports give one reason. */

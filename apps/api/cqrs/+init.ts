@@ -41,6 +41,7 @@ import {
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
   EngineBudgetSetCommand,
+  EnginePauseSetCommand,
   EngineProjectAddCommand,
   EngineProjectLeadLimitCommand,
   EngineRunStopCommand,
@@ -110,6 +111,7 @@ import { engineRunStopHandler } from "@api/cqrs/command-handlers/engine-run-stop
 import { engineProjectAddHandler } from "@api/cqrs/command-handlers/engine-project-add.ts"
 import { engineProjectLeadLimitHandler } from "@api/cqrs/command-handlers/engine-project-lead-limit.ts"
 import { engineBudgetSetHandler } from "@api/cqrs/command-handlers/engine-budget-set.ts"
+import { enginePauseSetHandler } from "@api/cqrs/command-handlers/engine-pause-set.ts"
 import { preferencesGetHandler } from "@api/cqrs/query-handlers/preferences-get.ts"
 import { preferencesSaveHandler } from "@api/cqrs/command-handlers/preferences-save.ts"
 import { preferencesDeviceHandler } from "@api/cqrs/command-handlers/preferences-device.ts"
@@ -275,6 +277,7 @@ commandBus.register(EngineRunStopCommand, engineRunStopHandler)
 commandBus.register(EngineProjectAddCommand, engineProjectAddHandler)
 commandBus.register(EngineProjectLeadLimitCommand, engineProjectLeadLimitHandler)
 commandBus.register(EngineBudgetSetCommand, engineBudgetSetHandler)
+commandBus.register(EnginePauseSetCommand, enginePauseSetHandler)
 commandBus.register(PreferencesSaveCommand, preferencesSaveHandler)
 commandBus.register(PreferencesDeviceCommand, preferencesDeviceHandler)
 commandBus.register(GroupCreateCommand, groupCreateHandler)

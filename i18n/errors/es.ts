@@ -187,6 +187,8 @@ export default {
   "Reason.PASSWORD_INVALID": "La contraseña no es correcta. Vuelve a intentarlo.",
   "Reason.PASSWORD_LOCKED":
     "Demasiadas contraseñas incorrectas. Espera un rato y vuelve a intentarlo.",
+  "Reason.PAUSE_CHANGED": "La pausa cambió desde que abriste esta página. No se guardó nada.",
+  "Reason.PAUSE_INVALID": "Escribe un motivo de 1 a 300 caracteres o reanuda. No se guardó nada.",
   "Reason.PERIOD_NOT_OFFERED":
     "Este plan no se vende con ese periodo de facturación. Elige el otro.",
   "Reason.PHOTO_CONTENT": "El contenido de este archivo no coincide con su tipo de imagen.",

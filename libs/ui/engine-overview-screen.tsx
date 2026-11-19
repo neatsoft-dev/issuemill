@@ -265,8 +265,7 @@ function BannerLine({ item, now }: { item: BannerItem; now: number }): JSX.Eleme
     case `paused`:
       return (
         <>
-          <strong>{TEXT.pausedLead}</strong> {item.reason}. {TEXT.pausedTail}{" "}
-          <code>{TEXT.unpause}</code>.
+          <strong>{TEXT.pausedLead}</strong> {item.reason}. {TEXT.pausedTail}
         </>
       )
     case `over-budget`:

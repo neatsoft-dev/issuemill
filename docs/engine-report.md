@@ -2,7 +2,10 @@
 
 How the new engine writes the daily report the owner reads each morning, as the old engine's
 digest does ([spy4x/ringmaster#182](https://github.com/spy4x/ringmaster/issues/182)). It reads the
-mirror's tables, read only, so the same facts give the same text as the old report.
+mirror's tables, read only, so the same facts give the same text as the old report. Four facts can
+come from this instance instead: the new engine's runs in today's spend and the daily budget set
+here (both item 2 below), the slowest steps, which the [transcript import](engine-import.md) writes
+(item 6 below), and, while a project is live, the engine's own pause (item 7 below).
 
 Until the handover ([spy4x/ringmaster#60](https://github.com/spy4x/ringmaster/issues/60)), the
 report runs in shadow mode: it is printed, and never pushed, because the old engine still pushes its
@@ -57,7 +60,8 @@ Then, in this order, each section only when it has something:
    `gh` could not list them in 60 seconds.
 6. **Bottlenecks**: the load holds, the 5 lesson kinds with the most minutes, and the 5 slowest
    steps.
-7. Whether the loop is paused, and why.
+7. Whether the loop is paused, and why: the [engine's own pause](engine-pause.md) while any project
+   is live, else the mirrored one.
 8. **Runs**: each run that started or ended in the window, or still runs, with its status (a handed
    run reads `(handed to merge)`), cost, summary, PRs (as `PR owner/repo#n`), notes, what it needs
    from the owner, a reported injection, and what a running one does now.

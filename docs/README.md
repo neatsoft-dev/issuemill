@@ -127,6 +127,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [The admin overview](engine-admin-overview.md): the admin app's read-only cards at `/engine`.
 - [Set the daily budget](engine-budget.md): the API call that sets the budget, its answers, and
   who reads it.
+- [Pause the engine](engine-pause.md): the API call that pauses and resumes the new engine, its
+  answers, and who reads it.
 - [A run's page](engine-run-page.md): what `/runs/:id` shows of one run, and how it updates live.
 - [Projects](projects-page.md): what `/projects` lists for each project, its keys, and what its
   read costs.

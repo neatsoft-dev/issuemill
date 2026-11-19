@@ -1,13 +1,14 @@
 import type { AskAnswerErrorCode } from "./answer.ts"
 import type { BudgetErrorCode } from "./budget.ts"
 import { MAX_DAILY_BUDGET_USD } from "./overview.ts"
+import { PAUSE_REASON_MAX, type PauseErrorCode } from "./pause.ts"
 import { type LeadLimitErrorCode, MAX_PROJECT_LEADS, type ProjectAddErrorCode } from "./project.ts"
 import type { RunStopErrorCode } from "./run.ts"
 
 /**
  * Why an engine operation was refused: the person is below administrator, an answer or Undo was
  * refused, a stop was refused, the run does not exist, "Add project" refused a name, the project
- * has no page, or a lead limit or the daily budget was refused.
+ * has no page, or a lead limit, the daily budget or the pause was refused.
  */
 export type EngineErrorCode =
   | `ENGINE_ADMIN_ONLY`
@@ -18,9 +19,13 @@ export type EngineErrorCode =
   | `PROJECT_NOT_FOUND`
   | LeadLimitErrorCode
   | BudgetErrorCode
+  | PauseErrorCode
+
+/** A refusal that names the number now, because the page showed another one. */
+export type EngineNumberChangedCode = `LEAD_LIMIT_CHANGED` | `BUDGET_CHANGED`
 
 /** A refusal that names the value now, because the page showed another one. */
-export type EngineChangedCode = `LEAD_LIMIT_CHANGED` | `BUDGET_CHANGED`
+export type EngineChangedCode = EngineNumberChangedCode | `PAUSE_CHANGED`
 
 /** A refusal whose words are always the same. */
 export type EngineFixedCode = Exclude<EngineErrorCode, EngineChangedCode>
@@ -47,15 +52,28 @@ export const ENGINE_ERROR_MESSAGES: Record<EngineFixedCode, string> = {
   LEAD_LIMIT_INVALID: `Choose a whole number from 0 to ${MAX_PROJECT_LEADS}. Nothing was saved.`,
   BUDGET_INVALID:
     `Choose a whole number of dollars from 0 to ${MAX_DAILY_BUDGET_USD}. Nothing was saved.`,
+  PAUSE_INVALID:
+    `Write a reason of 1 to ${PAUSE_REASON_MAX} characters, or resume. Nothing was saved.`,
 }
 
-/** The English sentence of each refusal that names the value now. */
-export const ENGINE_CHANGED_MESSAGES: Record<EngineChangedCode, (current: number) => string> = {
-  LEAD_LIMIT_CHANGED: (current) =>
-    `The lead limit changed since you opened this page. It's now ${current}. Nothing was saved.`,
-  BUDGET_CHANGED: (current) =>
-    `The daily budget changed since you opened this page. It's now $${current}. Nothing was saved.`,
-}
+/**
+ * The English sentence of each refusal that names the value now. A pause's value is its reason, or
+ * `null` when the engine is not paused, so that sentence says the engine is running instead.
+ */
+export const ENGINE_CHANGED_MESSAGES:
+  & Record<EngineNumberChangedCode, (current: number) => string>
+  & {
+    PAUSE_CHANGED: (current: string | null) => string
+  } = {
+    LEAD_LIMIT_CHANGED: (current) =>
+      `The lead limit changed since you opened this page. It's now ${current}. Nothing was saved.`,
+    BUDGET_CHANGED: (current) =>
+      `The daily budget changed since you opened this page. It's now $${current}. Nothing was saved.`,
+    PAUSE_CHANGED: (current) =>
+      current === null
+        ? `The pause changed since you opened this page. The engine is running now. Nothing was saved.`
+        : `The pause changed since you opened this page. It's now paused for "${current}". Nothing was saved.`,
+  }
 
 /**
  * An engine operation refused for {@link EngineErrorCode}; nothing was written. A
@@ -63,14 +81,17 @@ export const ENGINE_CHANGED_MESSAGES: Record<EngineChangedCode, (current: number
  */
 export class EngineError extends Error {
   /** The value now, for a {@link EngineChangedCode}; else `undefined`. */
-  readonly current?: number
+  readonly current?: number | string | null
   constructor(code: EngineFixedCode)
-  constructor(code: EngineChangedCode, current: number)
-  constructor(public readonly code: EngineErrorCode, current?: number) {
+  constructor(code: EngineNumberChangedCode, current: number)
+  constructor(code: `PAUSE_CHANGED`, current: string | null)
+  constructor(public readonly code: EngineErrorCode, current?: number | string | null) {
     super(
       current === undefined
         ? ENGINE_ERROR_MESSAGES[code as EngineFixedCode]
-        : ENGINE_CHANGED_MESSAGES[code as EngineChangedCode](current),
+        : (ENGINE_CHANGED_MESSAGES[code as EngineChangedCode] as (
+          value: number | string | null,
+        ) => string)(current),
     )
     this.name = `EngineError`
     this.current = current

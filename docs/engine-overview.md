@@ -42,9 +42,11 @@ Now answers one question: what runs now, and what needs the owner. Top to bottom
    line says what happened and what the system did: the failure counts as an attempt, and the
    issue is now blocked, or two failures block it, or a run with no issue counts nothing. A run that
    cost over $100, stalls of the headless loop and an old transcript import are not alarms on Now.
-4. **Banners** over the lists, as warnings: the lead's pause with its reason (no button: there is
-   no API to resume the lead yet, so it is no red alarm), the newest GitHub check older than 15
-   minutes, and one per repository the last check could not read.
+4. **Banners** over the lists, as warnings: the pause a pass obeys with its reason, which is the
+   [engine's own pause](engine-pause.md) while any project is live, else the mirrored one (no button,
+   so it is no red alarm: `engine.pause.set` lifts the own pause, and `agent-run unpause` on the old
+   engine lifts the mirrored one), the newest GitHub check older than 15 minutes, and one per
+   repository the last check could not read.
 5. **Running now**: every run with status `running` in either engine, newest first, each linking to
    its page with its project, issue and title, a ticking time, its cost and "Now: <note>", the run's
    newest progress note cut to 200 characters. A run with no note shows no Now line, and a run of the

@@ -28,6 +28,7 @@ import {
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
   EngineBudgetSetCommand,
+  EnginePauseSetCommand,
   EngineProjectAddCommand,
   EngineProjectLeadLimitCommand,
   EngineRunStopCommand,
@@ -39,6 +40,7 @@ import {
   createEngineAnswerHandler,
   createEngineAnswerUndoHandler,
   createEngineBudgetSetHandler,
+  createEnginePauseSetHandler,
   createEngineProjectAddHandler,
   createEngineProjectLeadLimitHandler,
   createEngineRunStopHandler,
@@ -89,9 +91,11 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   const adds: [string, Audit][] = []
   const sets: [string, number, number, Audit][] = []
   const budgetSets: [number, number, Audit, Date][] = []
+  const pauseSets: [string | null, string | null, Audit][] = []
   const registered = new Set(Object.keys(STATES))
   const limits = new Map([[`seed`, 2]])
   let budget = 300
+  let pause: string | null = null
   const bus = new CommandBus()
   bus.use(createSessionGate([]))
   bus.use(createIdempotencyMiddleware({ store: new MemoryIdempotencyStore({}) }))
@@ -153,6 +157,15 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       const outcome = value === current ? `unchanged` as const : `set` as const
       return Promise.resolve({ outcome, change })
     },
+    setPause: (value: string | null, expected: string | null, actor: Audit) => {
+      pauseSets.push([value, expected, actor])
+      const current = pause
+      if (current !== expected) return Promise.resolve({ outcome: `changed` as const, current })
+      pause = value
+      const change = { reason: value, previous: current }
+      const outcome = value === current ? `unchanged` as const : `set` as const
+      return Promise.resolve({ outcome, change })
+    },
   }
   bus.register(EngineAnswerCommand, createEngineAnswerHandler(dependencies))
   bus.register(EngineAnswerUndoCommand, createEngineAnswerUndoHandler(dependencies))
@@ -160,6 +173,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   bus.register(EngineProjectAddCommand, createEngineProjectAddHandler(dependencies))
   bus.register(EngineProjectLeadLimitCommand, createEngineProjectLeadLimitHandler(dependencies))
   bus.register(EngineBudgetSetCommand, createEngineBudgetSetHandler(dependencies))
+  bus.register(EnginePauseSetCommand, createEnginePauseSetHandler(dependencies))
   const logged: unknown[][] = []
   const route = createCallRoute({
     operations: createEngineOperations({
@@ -169,6 +183,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       addProject: (command) => bus.execute(command),
       setLeadLimit: (command) => bus.execute(command),
       setBudget: (command) => bus.execute(command),
+      setPause: (command) => bus.execute(command),
     }),
     mapError: toRequestError,
     log: (...data) => logged.push(data),
@@ -198,8 +213,9 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
     adds,
     sets,
     budgetSets,
+    pauseSets,
     logged,
-    writes: () => [answers, undos, stops, adds, sets, budgetSets],
+    writes: () => [answers, undos, stops, adds, sets, budgetSets, pauseSets],
   }
 }
 
@@ -233,6 +249,7 @@ describe(`engine operations`, () => {
       addProject: () => Promise.reject(new Error(`not sent`)),
       setLeadLimit: () => Promise.reject(new Error(`not sent`)),
       setBudget: () => Promise.reject(new Error(`not sent`)),
+      setPause: () => Promise.reject(new Error(`not sent`)),
     })
     expect(Object.entries(operations).map(([name, { kind }]) => [name, kind])).toEqual([
       [`engine.answer`, `command`],
@@ -241,6 +258,7 @@ describe(`engine operations`, () => {
       [`engine.project.add`, `command`],
       [`engine.project.lead-limit`, `command`],
       [`engine.budget.set`, `command`],
+      [`engine.pause.set`, `command`],
     ])
   })
 
@@ -334,6 +352,7 @@ const WRITES = [
   [`engine.project.add`, json({ name: `financy` })],
   [`engine.project.lead-limit`, json({ name: `seed`, value: 5, expected: 2 })],
   [`engine.budget.set`, json({ value: 150, expected: 300 })],
+  [`engine.pause.set`, json({ value: `away`, expected: null })],
 ] as const
 
 describe(`engine operations need the administrator role`, () => {
@@ -751,5 +770,97 @@ describe(`engine settings refusals over POST /api/call`, () => {
     expect((await call(`engine.budget.set`, budgetBody(0, 1000))).status).toBe(200)
     // An expected budget no page can show reaches the store, which answers that it is not that.
     expect((await call(`engine.budget.set`, budgetBody(5, 5000))).status).toBe(409)
+  })
+})
+
+const pauseBody = (value: unknown, expected: unknown) => json({ value, expected })
+
+describe(`engine.pause.set over POST /api/call`, () => {
+  it(`pauses with the reason trimmed and resumes on null, with the call's id on the audit row`, async () => {
+    const { call, pauseSets } = harness()
+
+    const paused = await call(`engine.pause.set`, pauseBody(`  away  `, null))
+    expect(paused.status).toBe(200)
+    expect(await paused.json()).toEqual({ result: { reason: `away`, previous: null } })
+    const resumed = await call(`engine.pause.set`, pauseBody(null, `away`))
+    expect(await resumed.json()).toEqual({ result: { reason: null, previous: `away` } })
+
+    expect(pauseSets.map(([value, expected]) => [value, expected])).toEqual([
+      [`away`, null],
+      [null, `away`],
+    ])
+    expect(pauseSets[0][2].userId).toBe(USER)
+    expect(pauseSets[0][2].requestId).toMatch(/^[0-9a-f-]{36}$/)
+  })
+
+  it(`sets the pause once: the same key replays the first change`, async () => {
+    const { call, pauseSets } = harness()
+    const body = pauseBody(`away`, null)
+    const first = await (await call(`engine.pause.set`, body, `retry-8`)).json()
+    const again = await (await call(`engine.pause.set`, body, `retry-8`)).json()
+
+    expect(again).toEqual(first)
+    expect(pauseSets).toHaveLength(1)
+  })
+
+  it(`answers 409 PAUSE_CHANGED with the reason now in its words and details`, async () => {
+    const { call } = harness()
+    await call(`engine.pause.set`, pauseBody(`away`, null))
+
+    expect(await refusal(await call(`engine.pause.set`, pauseBody(`back`, null)))).toMatchObject({
+      status: 409,
+      reason: `PAUSE_CHANGED`,
+      message:
+        `The pause changed since you opened this page. It's now paused for "away". Nothing was saved.`,
+      details: { code: `PAUSE_CHANGED`, current: `away` },
+    })
+  })
+
+  it(`answers 409 PAUSE_CHANGED with null when the engine is not paused any more, and says it runs`, async () => {
+    const { call } = harness()
+
+    expect(await refusal(await call(`engine.pause.set`, pauseBody(null, `away`)))).toMatchObject({
+      status: 409,
+      reason: `PAUSE_CHANGED`,
+      message:
+        `The pause changed since you opened this page. The engine is running now. Nothing was saved.`,
+      details: { code: `PAUSE_CHANGED`, current: null },
+    })
+    expect(ENGINE_CHANGED_MESSAGES.PAUSE_CHANGED(null)).toContain(`The engine is running now.`)
+  })
+
+  it(`answers 400 PAUSE_INVALID for any payload that is no reason or null, setting nothing`, async () => {
+    const { call, pauseSets } = harness()
+    const bodies = [
+      pauseBody(``, null),
+      pauseBody(`   `, null),
+      pauseBody(`x`.repeat(301), null),
+      pauseBody(5, null),
+      pauseBody(`a\0b`, null),
+      pauseBody(`a\ud800b`, null),
+      pauseBody(`away`, 5),
+      json({ expected: null }),
+      json({ value: `away` }),
+      json({ value: `away`, expected: null, project: `seed` }),
+      `null`,
+      `"away"`,
+      `[]`,
+    ]
+    for (const body of bodies) {
+      expect(await refusal(await call(`engine.pause.set`, body)), body.slice(0, 40))
+        .toMatchObject(refused(400, `PAUSE_INVALID`))
+    }
+    expect(ENGINE_ERROR_MESSAGES.PAUSE_INVALID).toBe(
+      `Write a reason of 1 to 300 characters, or resume. Nothing was saved.`,
+    )
+    expect(pauseSets).toEqual([])
+  })
+
+  it(`accepts a reason of 300 characters after the trim`, async () => {
+    const { call, pauseSets } = harness()
+    const reason = `x`.repeat(300)
+
+    expect((await call(`engine.pause.set`, pauseBody(`  ${reason}  `, null))).status).toBe(200)
+    expect(pauseSets.map(([value]) => value)).toEqual([reason])
   })
 })

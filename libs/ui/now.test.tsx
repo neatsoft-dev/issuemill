@@ -307,7 +307,7 @@ describe(`Now's alarms`, () => {
     expect(await body(null, [blocked])).toContain(NOW_TEXT.failedNoIssue)
   })
 
-  it(`shows the lead's pause as a warning, not a red alarm, since nothing resumes it yet`, async () => {
+  it(`shows the lead's pause as a warning, not a red alarm, since this page cannot resume it`, async () => {
     await mount({
       overview: overview({ banner: { ...overview().banner, paused: `two failed runs in a row` } }),
     })

@@ -101,9 +101,9 @@ export type NowBanner =
   | { kind: `unread`; repo: string }
 
 /**
- * The warnings under the alarms: the lead's pause with its reason (no button: nothing resumes the
- * lead yet), the newest GitHub check older than {@link STALE_CHECK_MS}, then one per repository
- * the last check could not read. A list never checked has no stale banner.
+ * The warnings under the alarms: the lead's pause with its reason (no button: this page cannot
+ * resume it), the newest GitHub check older than {@link STALE_CHECK_MS}, then
+ * one per repository the last check could not read. A list never checked has no stale banner.
  */
 export function nowBanners(overview: EngineOverview): NowBanner[] {
   const { checkedAt, failures } = overview.waiting

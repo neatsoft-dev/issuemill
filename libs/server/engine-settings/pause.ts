@@ -1,0 +1,63 @@
+/**
+ * The new engine's own pause set from the API (docs/engine-pause.md): stored in this instance's
+ * one-row `engine_pause`, never in the mirrored `engine_meta`, which the mirror overwrites, and
+ * never in the old engine's file. A pass with a live project obeys it, and the pages and the report
+ * read it through `readPassPause` (`@server/engine-queue/own-settings.ts`).
+ *
+ * @module
+ */
+import type postgres from "postgres"
+import { PAUSE_SET_EVENT, type PauseChange } from "@domain/engine"
+import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { readOwnPause } from "@server/engine-queue/own-settings.ts"
+import type { ProjectActor } from "./add-project.ts"
+
+/** What a set came to: the change (or no change), or why nothing was written. */
+export type SetPauseOutcome =
+  | { outcome: `set` | `unchanged`; change: PauseChange }
+  | { outcome: `changed`; current: string | null }
+
+/** The audit row's `entity_type`. */
+export const PAUSE_ENTITY = `engine`
+
+/** Any number, so two sets run one after the other. */
+const PAUSE_LOCK = 4_900_216
+
+/**
+ * Pauses the engine for the reason `value`, or resumes it on `null`, when the reason now is
+ * `expected`, in one transaction with its `engine.pause_set` audit row (`{ old, new }`) and a change
+ * notice that refreshes open dashboards. A reason that is not `expected` any more is `changed` with
+ * the reason now; a `value` equal to the reason now is `unchanged`. Neither writes anything, so a
+ * retried set logs once. Two sets take one lock, so the second reads the first's reason. `value`
+ * must be a valid reason already.
+ */
+export async function setPause(
+  sql: postgres.Sql,
+  value: string | null,
+  expected: string | null,
+  actor: ProjectActor,
+): Promise<SetPauseOutcome> {
+  return await sql.begin(async (tx) => {
+    const db = tx as unknown as postgres.Sql
+    // Read committed: every read after the lock sees what the set before it committed.
+    await db`SELECT pg_advisory_xact_lock(${PAUSE_LOCK})`
+    const current = await readOwnPause(db)
+    if (current !== expected) return { outcome: `changed`, current }
+    const change = { reason: value, previous: current }
+    if (value === current) return { outcome: `unchanged`, change }
+    if (value === null) await db`DELETE FROM engine_pause`
+    else {
+      await db`
+        INSERT INTO engine_pause (reason) VALUES (${value})
+        ON CONFLICT (id) DO UPDATE SET reason = EXCLUDED.reason, updated_at = now()`
+    }
+    await db`
+      INSERT INTO audit_events (event_kind, actor_user_id, request_id, entity_type, details)
+      VALUES (
+        ${PAUSE_SET_EVENT}, ${actor.userId}, ${actor.requestId}, ${PAUSE_ENTITY},
+        ${db.json({ old: current, new: value })}
+      )`
+    await announceEngineChange(db, 1)
+    return { outcome: `set`, change }
+  }) as SetPauseOutcome
+}

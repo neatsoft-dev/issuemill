@@ -4,6 +4,7 @@ import { askStop } from "@server/engine-runs/stop-request.ts"
 import { addProject } from "@server/engine-settings/add-project.ts"
 import { setBudget } from "@server/engine-settings/budget.ts"
 import { setLeadLimit } from "@server/engine-settings/lead-limit.ts"
+import { setPause } from "@server/engine-settings/pause.ts"
 import type { EngineHandlerDependencies } from "../features/engine/handlers.ts"
 import { sql } from "../services/db.ts"
 
@@ -19,4 +20,5 @@ export const engineDependencies: EngineHandlerDependencies = {
   addProject: (name, actor) => addProject(sql, name, actor),
   setLeadLimit: (name, value, expected, actor) => setLeadLimit(sql, name, value, expected, actor),
   setBudget: (value, expected, actor, at) => setBudget(sql, value, expected, actor, at),
+  setPause: (value, expected, actor) => setPause(sql, value, expected, actor),
 }

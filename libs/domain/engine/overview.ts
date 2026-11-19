@@ -330,7 +330,7 @@ export const BLOCKED_REASON = `Failed twice and needs a look.`
 /** Everything the "Needs you" banner decides from. */
 export interface BannerFacts {
   now: string
-  /** The `meta.paused` reason; `null` while the lead runs. */
+  /** Why a pass is paused (`readPassPause`); `null` while the lead runs. */
   paused: string | null
   /** Today's spend in micros, millionths of a dollar ({@link EngineOverview.todayMicros}). */
   todayMicros: number

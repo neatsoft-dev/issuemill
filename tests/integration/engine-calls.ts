@@ -7,6 +7,7 @@ import { askStop } from "@server/engine-runs/stop-request.ts"
 import { addProject } from "@server/engine-settings/add-project.ts"
 import { setBudget } from "@server/engine-settings/budget.ts"
 import { setLeadLimit } from "@server/engine-settings/lead-limit.ts"
+import { setPause } from "@server/engine-settings/pause.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
 import {
@@ -19,6 +20,7 @@ import {
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
   EngineBudgetSetCommand,
+  EnginePauseSetCommand,
   EngineProjectAddCommand,
   EngineProjectLeadLimitCommand,
   EngineRunStopCommand,
@@ -28,6 +30,7 @@ import {
   createEngineAnswerHandler,
   createEngineAnswerUndoHandler,
   createEngineBudgetSetHandler,
+  createEnginePauseSetHandler,
   createEngineProjectAddHandler,
   createEngineProjectLeadLimitHandler,
   createEngineRunStopHandler,
@@ -75,6 +78,7 @@ export function engineCalls(
     addProject: (name, actor) => addProject(app, name, actor),
     setLeadLimit: (name, value, expected, actor) => setLeadLimit(app, name, value, expected, actor),
     setBudget: (value, expected, actor, at) => setBudget(app, value, expected, actor, at),
+    setPause: (value, expected, actor) => setPause(app, value, expected, actor),
     now,
   }
   bus.register(EngineAnswerCommand, createEngineAnswerHandler(dependencies))
@@ -83,6 +87,7 @@ export function engineCalls(
   bus.register(EngineProjectAddCommand, createEngineProjectAddHandler(dependencies))
   bus.register(EngineProjectLeadLimitCommand, createEngineProjectLeadLimitHandler(dependencies))
   bus.register(EngineBudgetSetCommand, createEngineBudgetSetHandler(dependencies))
+  bus.register(EnginePauseSetCommand, createEnginePauseSetHandler(dependencies))
   const route = createCallRoute({
     operations: createEngineOperations({
       answer: (command) => bus.execute(command),
@@ -91,6 +96,7 @@ export function engineCalls(
       addProject: (command) => bus.execute(command),
       setLeadLimit: (command) => bus.execute(command),
       setBudget: (command) => bus.execute(command),
+      setPause: (command) => bus.execute(command),
     }),
     mapError: toRequestError,
     log: () => {},

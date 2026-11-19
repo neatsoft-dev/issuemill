@@ -36,6 +36,7 @@ import type {
   AskAnswerErrorCode,
   BudgetErrorCode,
   LeadLimitErrorCode,
+  PauseErrorCode,
   ProjectAddErrorCode,
   RunStopErrorCode,
   SpendErrorCode,
@@ -102,6 +103,7 @@ export type ErrorReason =
   | ProjectAddErrorCode
   | LeadLimitErrorCode
   | BudgetErrorCode
+  | PauseErrorCode
   | RunStopErrorCode
   | AskAnswerErrorCode
   | SpendErrorCode

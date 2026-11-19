@@ -11,7 +11,13 @@ import {
 } from "@domain/identity"
 import type { PushSubscribeRequest } from "@spy4x/platform/model"
 import type { SettingsSaveResult } from "@spy4x/platform/universal/settings"
-import type { BudgetChange, LeadLimitChange, RunStop, WaitingAnswer } from "@domain/engine"
+import type {
+  BudgetChange,
+  LeadLimitChange,
+  PauseChange,
+  RunStop,
+  WaitingAnswer,
+} from "@domain/engine"
 export interface UserProfileUpdatePayload {
   actor: Actor
   firstName: string
@@ -171,5 +177,11 @@ export class EngineProjectLeadLimitCommand implements Command<EngineWritePayload
 /** An administrator sets the daily budget (docs/engine-budget.md). */
 export class EngineBudgetSetCommand implements Command<EngineWritePayload, BudgetChange> {
   __resultType?: BudgetChange
+  constructor(public data: EngineWritePayload) {}
+}
+
+/** An administrator pauses or resumes the new engine (docs/engine-pause.md). */
+export class EnginePauseSetCommand implements Command<EngineWritePayload, PauseChange> {
+  __resultType?: PauseChange
   constructor(public data: EngineWritePayload) {}
 }

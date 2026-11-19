@@ -1,7 +1,8 @@
 /**
  * The report's facts, read from the mirror's `engine_*` tables and `v_slow_steps`
- * (docs/engine-mirror.md), and the daily budget set here when there is one (`daily_budget`), read only, in one snapshot: the old `report` command's queries rewritten
- * for Postgres. Text is ordered by bytes (`COLLATE "C"`), as SQLite orders it.
+ * (docs/engine-mirror.md), the daily budget set here when there is one (`daily_budget`), and the
+ * pause a pass obeys (`readPassPause`), read only, in one snapshot: the old `report` command's
+ * queries rewritten for Postgres. Text is ordered by bytes (`COLLATE "C"`), as SQLite orders it.
  *
  * Every row is checked with arktype. A JSON column the report cannot read (a run's `result`, a
  * queue item's `waits_on`) reads as empty, a run's `result` field by field, so one bad row never
@@ -14,6 +15,7 @@ import { type } from "arktype"
 import { readRunResult, RunMode } from "@domain/engine"
 import { readBudget } from "@server/engine-overview/read-budget.ts"
 import { spentToday } from "@server/engine-queue/mirror.ts"
+import { readPassPause } from "@server/engine-queue/own-settings.ts"
 import type { Digest, LessonKind, ReportRun, RunAnswer, SlowStep } from "./digest.ts"
 import { isHanded } from "./outcomes.ts"
 
@@ -81,8 +83,6 @@ const LoadRows = type({
   limit: `number | null`,
   letThrough: `number`,
 }).array()
-
-const MetaRows = type({ key: `string`, value: `string` }).array()
 
 /** The rows `table` gave, checked against `schema`; throws naming the table when they differ. */
 function checked<T>(table: string, schema: (rows: unknown) => T | type.errors, rows: unknown): T {
@@ -246,13 +246,6 @@ export async function readDigest(
           FROM engine_load_holds WHERE at >= ${since} AND at < ${now}
          ORDER BY at, source_rowid`,
     )
-    const meta = checked(
-      `engine_meta`,
-      MetaRows,
-      await tx`
-        SELECT key, value FROM engine_meta WHERE key = 'paused'`,
-    )
-    const value = (key: string) => meta.find((row) => row.key === key)?.value
     const byRun = new Map<string, string[]>()
     for (const note of notes) byRun.set(note.run_id, [...byRun.get(note.run_id) ?? [], note.detail])
     return {
@@ -302,7 +295,8 @@ export async function readDigest(
       todayMicros: await spentToday(tx, now),
       // The budget set here wins over the mirrored one, as on every page.
       budgetUsd: await readBudget(tx as unknown as postgres.Sql),
-      paused: value(`paused`) || null,
+      // The pause a pass obeys: the own one with a live project, else the mirrored one.
+      paused: await readPassPause(tx as unknown as postgres.Sql),
       loadHolds,
       followUps: followUps.map((row) => ({
         cause: row.cause,

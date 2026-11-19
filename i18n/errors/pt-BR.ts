@@ -182,6 +182,8 @@ export default {
   "Reason.ORDER_STALE": "A lista mudou depois que a página carregou. Recarregue e tente de novo.",
   "Reason.PASSWORD_INVALID": "Senha errada. Tente de novo.",
   "Reason.PASSWORD_LOCKED": "Muitas senhas erradas. Espere um pouco e tente de novo.",
+  "Reason.PAUSE_CHANGED": "A pausa mudou desde que você abriu esta página. Nada foi salvo.",
+  "Reason.PAUSE_INVALID": "Escreva um motivo de 1 a 300 caracteres ou retome. Nada foi salvo.",
   "Reason.PERIOD_NOT_OFFERED":
     "Este plano não é vendido nesse período de cobrança. Escolha o outro.",
   "Reason.PHOTO_CONTENT": "O conteúdo deste arquivo não corresponde ao tipo de imagem dele.",

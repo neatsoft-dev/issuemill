@@ -531,6 +531,30 @@ Deno.test(`a parked run is handed by its raw merge list, malformed entries inclu
   })
 })
 
+/** Each row of the pause table: a project live or not, the own pause, the mirrored one, the report. */
+const PAUSE_ROWS: [boolean, string | null, string | null, string | null][] = [
+  [true, `own`, `mirror`, `own`],
+  [true, `own`, null, `own`],
+  [true, null, `mirror`, null],
+  [false, `own`, null, null],
+  [false, null, `mirror`, `mirror`],
+  [false, null, ``, null],
+]
+
+for (const [live, own, mirror, shown] of PAUSE_ROWS) {
+  Deno.test(`with ${live ? `a live project` : `no live project`}, own pause ${own} and mirrored pause ${JSON.stringify(mirror)}, the report shows ${shown}`, async () => {
+    await withSchema(async (sql) => {
+      await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+        VALUES ('seed', ${!live}, ${NOW})`
+      if (own !== null) await sql`INSERT INTO engine_pause (reason) VALUES (${own})`
+      if (mirror !== null) {
+        await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', ${mirror})`
+      }
+      expect((await readDigest(sql, SINCE, NOW)).paused).toBe(shown)
+    })
+  })
+}
+
 Deno.test(`empty mirror tables give the old engine's quiet report`, async () => {
   await withSchema(async (sql) => {
     await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', ''), ('daily_budget_usd', '01')`

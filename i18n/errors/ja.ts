@@ -175,6 +175,10 @@ export default {
   "Reason.PASSWORD_INVALID": "パスワードが違います。もう一度お試しください。",
   "Reason.PASSWORD_LOCKED":
     "パスワードを何度も間違えました。しばらく待ってから、もう一度お試しください。",
+  "Reason.PAUSE_CHANGED":
+    "このページを開いた後に一時停止の状態が変更されました。何も保存されていません。",
+  "Reason.PAUSE_INVALID":
+    "理由を1〜300文字で入力するか、再開してください。何も保存されていません。",
   "Reason.PERIOD_NOT_OFFERED":
     "このプランはその請求期間では購入できません。もう一方を選んでください。",
   "Reason.PHOTO_CONTENT": "ファイルの中身が画像の種類と一致しません。",

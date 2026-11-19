@@ -6,6 +6,7 @@ import {
   BudgetBody,
   EngineError,
   LeadLimitBody,
+  PauseBody,
   ProjectName,
   projectRepo,
   StopRunBody,
@@ -17,10 +18,12 @@ import type { AskStopOutcome } from "@server/engine-runs/stop-request.ts"
 import type { AddProjectOutcome } from "@server/engine-settings/add-project.ts"
 import type { SetBudgetOutcome } from "@server/engine-settings/budget.ts"
 import type { SetLeadLimitOutcome } from "@server/engine-settings/lead-limit.ts"
+import type { SetPauseOutcome } from "@server/engine-settings/pause.ts"
 import type {
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
   EngineBudgetSetCommand,
+  EnginePauseSetCommand,
   EngineProjectAddCommand,
   EngineProjectLeadLimitCommand,
   EngineRunStopCommand,
@@ -53,6 +56,12 @@ export interface EngineHandlerDependencies {
     actor: AnswerActor,
     at: Date,
   ): Promise<SetBudgetOutcome>
+  /** Pauses for the reason `value`, or resumes on `null`, when the reason now is `expected`. */
+  setPause(
+    value: string | null,
+    expected: string | null,
+    actor: AnswerActor,
+  ): Promise<SetPauseOutcome>
   now?: () => Date
 }
 
@@ -227,6 +236,25 @@ export function createEngineBudgetSetHandler(
     if (body instanceof type.errors) throw new EngineError(`BUDGET_INVALID`)
     const result = await dependencies.setBudget(body.value, body.expected, actor, now())
     if (result.outcome === `changed`) throw new EngineError(`BUDGET_CHANGED`, result.current)
+    return result.change
+  }
+}
+
+/**
+ * `engine.pause.set`: pauses the new engine or resumes it with a `PauseBody` `{ value, expected }`
+ * and answers the `PauseChange`. A payload that is no `PauseBody` is `PAUSE_INVALID`; a reason that
+ * is not `expected` now is `PAUSE_CHANGED` with the reason now. A `value` equal to `expected` and to
+ * the reason now writes nothing.
+ */
+export function createEnginePauseSetHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EnginePauseSetCommand> {
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const body = PauseBody(data.payload)
+    if (body instanceof type.errors) throw new EngineError(`PAUSE_INVALID`)
+    const result = await dependencies.setPause(body.value, body.expected, actor)
+    if (result.outcome === `changed`) throw new EngineError(`PAUSE_CHANGED`, result.current)
     return result.change
   }
 }

@@ -18,7 +18,7 @@ The admin app has no project pages: it shows the overview with project names as 
 
 ## The cards
 
-1. **Alarms**: the lead's pause, today's budget when spent, a run that failed or cost over $100
+1. **Alarms**: the lead's pause ([the one Now shows](engine-overview.md)), today's budget when spent, a run that failed or cost over $100
    in the last 24 hours, stalls of the headless loop in that time, and a transcript import whose
    newest session is older than a day.
 2. **Needs you**: open asks and blocked queue items, grouped by project, read-only. Its caption
