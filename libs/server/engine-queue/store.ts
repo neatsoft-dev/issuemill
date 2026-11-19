@@ -1,7 +1,8 @@
 /**
  * The shadow queue in Postgres: `queue_items`, `tick_decisions`, `queue_projects` and `queue_plan`
- * (`2026_12_16_0007_engine_queue.sql`), `tick_red_mains` and `tick_release_steps`. Plain queries,
- * one per need; the tick decides. Never an `engine_*` table: those belong to the mirror.
+ * (`2026_12_16_0007_engine_queue.sql`), `tick_red_mains`, `tick_release_steps` and
+ * `tick_parked_events`. Plain queries, one per need; the tick decides. Never an `engine_*` table:
+ * those belong to the mirror.
  *
  * @module
  */
@@ -10,7 +11,14 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import type { HeldPass } from "./load-hold.ts"
 import type { PlanHashes, PlanState } from "./plan.ts"
-import { type Decision, MAX_ATTEMPTS, type QueueItem, QueueStatus } from "./queue.ts"
+import {
+  type Decision,
+  MAX_ATTEMPTS,
+  type ParkedEvent,
+  ParkedEventKind,
+  type QueueItem,
+  QueueStatus,
+} from "./queue.ts"
 import type { RedMain, StreakStep } from "./red-main.ts"
 import type { ReleaseStep } from "./releases.ts"
 import type { BriefItem } from "./starter.ts"
@@ -112,6 +120,43 @@ export async function giveBackItem(sql: postgres.Sql, runId: string, now: Date):
   await sql`
     UPDATE queue_items SET status = ${QueueStatus.Queued}, lease_until = NULL, updated_at = ${now}
     WHERE run_id = ${runId} AND status = ${QueueStatus.Claimed}`
+}
+
+/**
+ * Records that the run `runId` continues the parked run `parkedId`; answers false when that run
+ * was continued or ended already, so two starters never continue one run twice.
+ */
+export async function claimParked(
+  sql: postgres.Sql,
+  parkedId: string,
+  runId: string,
+  now: Date,
+): Promise<boolean> {
+  const rows = await sql`
+    INSERT INTO tick_parked_events (id, parked_id, kind, detail, at)
+    VALUES (${uuidV7()}, ${parkedId}, ${ParkedEventKind.Continued}, ${runId}, ${now})
+    ON CONFLICT (parked_id) WHERE kind IN (1, 3) DO NOTHING RETURNING id`
+  return rows.length === 1
+}
+
+/** Takes back the claim of the run `runId`, which failed to start: its parked run waits again. */
+export async function giveBackParked(sql: postgres.Sql, runId: string): Promise<void> {
+  await sql`
+    DELETE FROM tick_parked_events WHERE kind = ${ParkedEventKind.Continued} AND detail = ${runId}`
+}
+
+/** Records the refusals and closed issues the tick found on parked runs. */
+export async function recordParked(
+  tx: postgres.TransactionSql,
+  events: readonly ParkedEvent[],
+  now: Date,
+): Promise<void> {
+  for (const event of events) {
+    await tx`
+      INSERT INTO tick_parked_events (id, parked_id, kind, detail, at)
+      VALUES (${uuidV7()}, ${event.parked}, ${event.kind}, ${event.detail}, ${now})
+      ON CONFLICT (parked_id) WHERE kind IN (1, 3) DO NOTHING`
+  }
 }
 
 /**

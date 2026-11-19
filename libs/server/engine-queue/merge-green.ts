@@ -46,8 +46,8 @@ export interface MergeCandidate extends GatePassed {
 
 /**
  * The PRs of `found` this pass may merge: none while paused, and only those of a project off shadow
- * mode whose item no running run holds and no run is about to hold, which a `start` decision of this
- * pass says.
+ * mode whose item no running run holds and no run is about to hold, which a `start` or `continue`
+ * decision of this pass says.
  */
 export function mergeCandidates(
   found: readonly GatePassed[],
@@ -57,7 +57,8 @@ export function mergeCandidates(
 ): MergeCandidate[] {
   if (inputs.paused) return []
   const starting = new Set(
-    decisions.filter((decision) => decision.kind === DecisionKind.Start).map(({ issue }) => issue),
+    decisions.filter(({ kind }) => kind === DecisionKind.Start || kind === DecisionKind.Continue)
+      .map(({ issue }) => issue),
   )
   return found
     .filter(({ item }) =>

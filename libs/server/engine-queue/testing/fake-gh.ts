@@ -46,7 +46,10 @@ export interface FakeGh {
   views: Map<string, View>
   /** Blocked-by lists by `owner/repo#n`; none when missing. */
   blockedBy: Map<string, RestIssue[]>
-  /** `gh api repos/<repo>/issues/<n>` answers by `owner/repo#n`; a missing one fails with a 404. */
+  /**
+   * `gh api repos/<repo>/issues/<n>` answers by `owner/repo#n`; a missing one fails with a 404, a
+   * failing one with a 502.
+   */
   restIssues: Map<string, RestIssue>
   /** Parents by `owner/repo#n`; a missing one fails with a 404. */
   parents: Map<string, RestIssue>
@@ -247,10 +250,12 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
   const path = args[1] ?? ``
   const rest = /^repos\/([^/]+\/[^/]+)\/issues\/(\d+)$/.exec(path)
   if (rest) {
-    const issue = fake.restIssues.get(`${rest[1]}#${rest[2]}`)
-    return issue && !fake.failing.has(`${rest[1]}#${rest[2]}`)
-      ? json(issue)
-      : failed(`HTTP 404: Not Found`)
+    const ref = `${rest[1]}#${rest[2]}`
+    if (fake.failing.has(ref)) return failed(`HTTP 502: Bad Gateway`)
+    const issue = fake.restIssues.get(ref)
+    if (!issue) return failed(`HTTP 404: Not Found`)
+    // `--jq .state` prints the bare state, as `gh` does.
+    return args[2] === `--jq` && args[3] === `.state` ? done(`${issue.state}\n`) : json(issue)
   }
   const milestones = /^repos\/([^/]+\/[^/]+)\/milestones\?/.exec(path)
   if (milestones) {

@@ -3,12 +3,14 @@ import { expect } from "@std/expect"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { RunMode } from "@domain/engine"
 import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
+import type { ParkedStart } from "./mirror.ts"
 import { type Decision, DecisionKind } from "./queue.ts"
 import {
   type BriefItem,
   LEAD_LEASE_MS,
   leadBriefText,
   oldEngineState,
+  parkedRefusal,
   refusal,
   startDecided,
   type StarterDeps,
@@ -36,6 +38,26 @@ const item = (issue: string, over: Partial<BriefItem> = {}): BriefItem => ({
   ...over,
 })
 
+/** A parked run of the old engine, as its own row gives it. */
+const PARKED: ParkedStart = {
+  id: `0190f0a0-0000-7000-8000-000000000001`,
+  issue: ISSUE,
+  cwd: `/home/me/sync/code/worktrees/seed/feat/x`,
+  model: `haiku`,
+  handoff: `Next: wait for CI.\nThen merge.`,
+}
+
+/** The `continue` decision of {@link PARKED}. */
+const continuing: Decision = {
+  kind: DecisionKind.Continue,
+  reason: `continue parked run ${PARKED.id}`,
+  project: `seed`,
+  issue: ISSUE,
+  rank: null,
+  waitsOn: [],
+  parked: PARKED.id,
+}
+
 const started: Outcome = { code: 0, body: { success: true, output: { id: `run-1` } } }
 
 /** A starter whose old engine is stopped, recording what it was asked to do. */
@@ -45,6 +67,8 @@ function fake(over: Partial<StarterDeps> = {}) {
   const reads = { state: 0, brief: 0 }
   const claims: { issue: string; runId: string; leaseUntil: Date; now: Date }[] = []
   const givenBack: string[] = []
+  const parkedClaims: { parkedId: string; runId: string }[] = []
+  const parkedBack: string[] = []
   const deps: StarterDeps = {
     oldEngineState: () => {
       reads.state++
@@ -63,6 +87,15 @@ function fake(over: Partial<StarterDeps> = {}) {
       givenBack.push(runId)
       return Promise.resolve()
     },
+    readParked: (id) => Promise.resolve(id === PARKED.id ? PARKED : null),
+    claimParked: (parkedId, runId) => {
+      parkedClaims.push({ parkedId, runId })
+      return Promise.resolve(true)
+    },
+    giveBackParked: (runId) => {
+      parkedBack.push(runId)
+      return Promise.resolve()
+    },
     closeDeadRuns: () => Promise.resolve(),
     start: (input) => {
       inputs.push(input)
@@ -73,7 +106,7 @@ function fake(over: Partial<StarterDeps> = {}) {
     log: (line) => lines.push(line),
     ...over,
   }
-  return { deps, inputs, lines, reads, claims, givenBack }
+  return { deps, inputs, lines, reads, claims, givenBack, parkedClaims, parkedBack }
 }
 
 Deno.test(`a start decision starts one lead run with the lead's limits`, async () => {
@@ -414,4 +447,75 @@ Deno.test(`a title over the limit is cut`, () => {
   const brief = leadBriefText(`B`, item(ISSUE, { title: `x`.repeat(2_000) }))
   expect(brief).toContain(`- Title: ${`x`.repeat(500)}\n`)
   expect(brief).not.toContain(`x`.repeat(501))
+})
+
+Deno.test(`a continue decision starts a lead run from the parked row's folder, model and handoff`, async () => {
+  const { deps, inputs, parkedClaims } = fake()
+  await startDecided([continuing], deps)
+  expect(parkedClaims).toEqual([{ parkedId: PARKED.id, runId: inputs[0].id }])
+  expect(inputs).toEqual([{
+    id: parkedClaims[0].runId,
+    name: `lead ${ISSUE}`,
+    issue: ISSUE,
+    mode: RunMode.Lead,
+    model: `haiku`,
+    effort: `medium`,
+    cwd: PARKED.cwd,
+    deadlineSec: 10_800,
+    budgetMicros: 100_000_000,
+    maxTurns: 99_999,
+    allow: [],
+    brief: `The brief.\n\n## Your issue\n\n- Issue: ${ISSUE}\n- Continues: the parked run ` +
+      `${PARKED.id}, from its handoff\n\n## The last run's handoff\n\n${PARKED.handoff}`,
+  }])
+})
+
+Deno.test(`a continuation another starter claimed first starts nothing`, async () => {
+  const { deps, inputs, lines } = fake({ claimParked: () => Promise.resolve(false) })
+  await startDecided([continuing], deps)
+  expect(inputs).toEqual([])
+  expect(lines).toEqual([
+    `starter: continue ${PARKED.id} skipped: another run continued or ended it`,
+  ])
+})
+
+Deno.test(`a failed continuation gives its claim back so the run waits again`, async () => {
+  const failing: Outcome = { code: 1, body: { success: false, error: `no unit` } }
+  const { deps, parkedClaims, parkedBack } = fake({ start: () => Promise.resolve(failing) })
+  await startDecided([continuing], deps)
+  expect(parkedBack).toEqual([parkedClaims[0].runId])
+})
+
+Deno.test(`a continuation is refused while the old engine runs, and nothing is claimed`, async () => {
+  const { deps, inputs, parkedClaims } = fake({ oldEngineState: () => Promise.resolve(`active\n`) })
+  await startDecided([continuing], deps)
+  expect(inputs).toEqual([])
+  expect(parkedClaims).toEqual([])
+})
+
+Deno.test(`a parked row outside the home's sync/code folder is never started`, async () => {
+  const outside = [
+    `/home/other/sync/code/x`,
+    `/home/me/sync/codex`,
+    `/home/me/sync/code/../../.ssh`,
+    `/home/me/sync/code/./x`,
+    `/home/me/sync/code/`,
+    `/tmp`,
+  ]
+  for (const cwd of outside) {
+    expect(parkedRefusal({ ...PARKED, cwd }, `/home/me`)).toBe(
+      `its folder ${cwd} is not in /home/me/sync/code`,
+    )
+  }
+  expect(parkedRefusal({ ...PARKED, cwd: `/home/me/sync/code` }, `/home/me`)).toBe(null)
+  expect(parkedRefusal(PARKED, `/home/me`)).toBe(null)
+  const { deps, inputs, lines } = fake({
+    readParked: () => Promise.resolve({ ...PARKED, cwd: `/home/other/sync/code/x` }),
+  })
+  await startDecided([continuing], deps)
+  expect(inputs).toEqual([])
+  expect(lines).toEqual([
+    `starter: continue ${PARKED.id} refused for good: its folder /home/other/sync/code/x is not ` +
+    `in /home/me/sync/code`,
+  ])
 })

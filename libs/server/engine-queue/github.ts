@@ -225,6 +225,9 @@ function refOf(issue: typeof RestIssue.infer): string | null {
   return repo ? `${repo}#${issue.number}` : null
 }
 
+/** What {@link GitHub.issueState} answers. */
+export type IssueState = `open` | `closed` | `gone`
+
 /** The issue reads the queue and the tick need. */
 export interface GitHub {
   /** A repository's open issues, at most 1000. */
@@ -258,6 +261,11 @@ export interface GitHub {
    * issue. Throws when either read fails, so a caller never takes a failure for "closes nothing".
    */
   closes(ref: string): Promise<string[]>
+  /**
+   * Whether `ref` is `open` or `closed`, or `gone` when GitHub answers 404 or 410 (deleted, moved
+   * away, or never there). Throws on any other failure, so a caller never takes it for an answer.
+   */
+  issueState(ref: string): Promise<IssueState>
   /** One pull request, `owner/repo#n`, as merge on green reads it. */
   mergeView(ref: string): Promise<MergeView>
   /** The newest 20 commits of `repo`'s default branch, newest first. */
@@ -459,6 +467,18 @@ export function ghCli(exec: Exec): GitHub {
       return (pr.closingIssuesReferences ?? []).map((closed) =>
         `${closed.repository.owner.login}/${closed.repository.name}#${closed.number}`
       )
+    },
+    async issueState(ref) {
+      const [repo, n] = parts(ref)
+      const argv = [`gh`, `api`, `repos/${repo}/issues/${n}`, `--jq`, `.state`]
+      const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
+      if (!out.success) {
+        if (/\bHTTP (404|410)\b/.test(out.stderr)) return `gone`
+        throw new Error(`gh api failed: ${out.stderr.trim().slice(0, 300)}`)
+      }
+      const state = out.stdout.trim()
+      if (state === `open` || state === `closed`) return state
+      throw new Error(`gh api answered the state "${state.slice(0, 40)}"`)
     },
     mergeView(ref) {
       const [repo, n] = parts(ref)

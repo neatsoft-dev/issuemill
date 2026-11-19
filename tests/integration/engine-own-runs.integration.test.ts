@@ -14,11 +14,17 @@ import { readEngineRun } from "@server/engine-run/read-run.ts"
 import { runTick } from "@server/engine-queue/cli.ts"
 import { readSignals } from "@server/engine-queue/dispatcher.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
-import { readInputs, spentToday } from "@server/engine-queue/mirror.ts"
+import { readInputs, readParked, spentToday } from "@server/engine-queue/mirror.ts"
 import { anotherRunWorks, type Decision, DecisionKind } from "@server/engine-queue/queue.ts"
 import { projectFull } from "@server/engine-queue/room.ts"
 import { startDecided, type StarterDeps } from "@server/engine-queue/starter.ts"
-import { claimItem, giveBackItem, readBriefItem } from "@server/engine-queue/store.ts"
+import {
+  claimItem,
+  claimParked,
+  giveBackItem,
+  giveBackParked,
+  readBriefItem,
+} from "@server/engine-queue/store.ts"
 import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
@@ -241,6 +247,9 @@ Deno.test(`a start the index refuses gives its item back and the next decision g
       readItem: (ref) => readBriefItem(sql, ref),
       claim: (ref, runId, leaseUntil, now) => claimItem(sql, ref, runId, leaseUntil, now),
       giveBack: (runId) => giveBackItem(sql, runId, NOW),
+      readParked: (id) => readParked(sql, id),
+      claimParked: (parkedId, runId, now) => claimParked(sql, parkedId, runId, now),
+      giveBackParked: (runId) => giveBackParked(sql, runId),
       closeDeadRuns: () => Promise.resolve(),
       start: (input) => start(engine, input),
       now: () => NOW,

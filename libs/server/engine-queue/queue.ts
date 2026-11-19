@@ -52,7 +52,7 @@ export enum DecisionKind {
   Waiting = 3,
   /** The item left the queue. */
   Dropped = 4,
-  /** The pass ended, or a parked or planning run of a live project does not start yet. */
+  /** The pass ended, or a planning run of a live project does not start yet. */
   Stopped = 5,
   /** The old engine would continue a parked lead run, named in the reason, from its handoff. */
   WouldContinue = 6,
@@ -72,10 +72,15 @@ export enum DecisionKind {
   WouldReleaseStep = 13,
   /** The engine starts a lead run on the item now: its project is off shadow mode. */
   Start = 14,
+  /** The engine continues the parked lead run `parked` from its handoff: its project is live. */
+  Continue = 15,
 }
 
 /** The kinds that choose an item for a lead run, recorded in shadow mode or off it. */
 export const START_KINDS = [DecisionKind.WouldStart, DecisionKind.Start]
+
+/** The kinds that choose a parked run to continue, recorded in shadow mode or off it. */
+export const CONTINUE_KINDS = [DecisionKind.WouldContinue, DecisionKind.Continue]
 
 /** The kinds the red-main step records. */
 export const RED_MAIN_KINDS = [
@@ -94,7 +99,7 @@ export const RELEASE_KINDS = [DecisionKind.WouldHoldRelease, DecisionKind.WouldR
  */
 export const UNCOMPARED_KINDS = [...RED_MAIN_KINDS, ...RELEASE_KINDS]
 
-/** Why a parked or planning run of a project off shadow mode still starts nothing. */
+/** Why a planning run of a project off shadow mode still starts nothing. */
 export const LIVE_LATER = `live starts arrive with the handover (spy4x/ringmaster#60)`
 
 /**
@@ -193,6 +198,23 @@ export interface QueueItem {
   runId: string | null
 }
 
+/** What the engine did with a parked run of a live project (`tick_parked_events.kind`). */
+export enum ParkedEventKind {
+  /** A run continues it; the detail is that run's id. */
+  Continued = 1,
+  /** A refusal that lasts; the detail says why. Two of them give the run up. */
+  Refused = 2,
+  /** Its issue is closed, which ends it; the detail is the issue. */
+  IssueClosed = 3,
+}
+
+/** A refusal or a closed issue the tick found on a parked run, recorded with its decisions. */
+export interface ParkedEvent {
+  parked: string
+  kind: ParkedEventKind.Refused | ParkedEventKind.IssueClosed
+  detail: string
+}
+
 /** One decision row. */
 export interface Decision {
   kind: DecisionKind
@@ -201,4 +223,6 @@ export interface Decision {
   issue: string | null
   rank: number | null
   waitsOn: string[]
+  /** The parked run a `continue` decision continues; not stored, the starter reads it. */
+  parked?: string
 }

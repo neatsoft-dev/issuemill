@@ -7,6 +7,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { main as tickCli } from "@server/engine-queue/cli.ts"
 import { readSignals, startingPass } from "@server/engine-queue/dispatcher.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
+import { readParked } from "@server/engine-queue/mirror.ts"
 import { DecisionKind, type QueueItem, QueueStatus } from "@server/engine-queue/queue.ts"
 import { noLeadRoom } from "@server/engine-queue/room.ts"
 import { type SettleDeps, settleRun } from "@server/engine-queue/settle.ts"
@@ -18,8 +19,10 @@ import {
 } from "@server/engine-queue/starter.ts"
 import {
   claimItem,
+  claimParked,
   expireClaims,
   giveBackItem,
+  giveBackParked,
   readBriefItem,
   readItems,
   saveItem,
@@ -186,6 +189,9 @@ function starter(sql: postgres.Sql, onStart: (input: StartInput) => Promise<void
     readItem: (ref) => readBriefItem(sql, ref),
     claim: (ref, runId, leaseUntil, now) => claimItem(sql, ref, runId, leaseUntil, now),
     giveBack: (runId) => giveBackItem(sql, runId, NOW),
+    readParked: (id) => readParked(sql, id),
+    claimParked: (parkedId, runId, now) => claimParked(sql, parkedId, runId, now),
+    giveBackParked: (runId) => giveBackParked(sql, runId),
     closeDeadRuns: () => Promise.resolve(),
     start: async (input) => {
       await onStart(input)

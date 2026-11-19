@@ -143,7 +143,9 @@ The rest runs in one transaction; another tick running at the same time makes th
    twice. A full ceiling ends the pass with a `stopped` row. A run the old engine would refuse (a
    model it does not know, another writing run in its folder, another run on its issue, an issue
    not by `spy4x`) or whose project has no lead slot is `skipped`; else `would_continue`, which
-   takes a slot. A continuation is never exclusive and never an unblock item. A ceiling that the
+   takes a slot. On a live project the issue's state is read first, and a run that may go gets
+   `continue` instead ("Parked runs on a live project" below). A continuation is never exclusive
+   and never an unblock item. A ceiling that the
    continuations filled ends the pass here. The parked runs outside the focus wait for the end of
    step 7, so under the finishing cap the slots go to the focus's continuations, then to finishing
    queue items, the focus's first, and last to continuations outside the focus.
@@ -530,7 +532,8 @@ next one reads the undone answer.
 | Table             | What it holds                                                                          |
 | ----------------- | -------------------------------------------------------------------------------------- |
 | `queue_items`     | One row per issue: rank, status (1 queued, 2 waiting, 3 dropped, 4 claimed, 5 blocked, 6 done), reason, blockers, a claim's `run_id` and `lease_until`, and what the last run left: `handoff`, `attempts`, `merges`, `last_run_status` |
-| `tick_decisions`  | One row per decision (kind 1–14), all rows of a tick sharing `tick_id`                 |
+| `tick_decisions`  | One row per decision (kind 1–15), all rows of a tick sharing `tick_id`                 |
+| `tick_parked_events` | One row per event of a parked run on a live project: kind 1 continued (by the run in `detail`), 2 refused, 3 issue closed |
 | `queue_projects`  | Per project, `shadow`; a project without a row is in shadow mode                       |
 | `queue_plan`      | One row: the last plan's hashes and time, which decide when to plan again              |
 | `gate_sweep`      | One row: when the last gate sweep started                                              |
@@ -539,9 +542,31 @@ next one reads the undone answer.
 | `tick_red_mains`  | One row per red streak the tick has decided (`repo`, `pipeline`, `issue`), deleted when main is green |
 | `tick_release_steps` | One row per release and stage the tick has recorded (`release_id`, `stage`)         |
 
-A queued item of a project set to `shadow = false` gets `start`. Its parked and planning runs still
-start nothing: they get `stopped` with the reason "live starts arrive with the handover
-(spy4x/ringmaster#60)".
+A queued item of a project set to `shadow = false` gets `start`, and its parked runs get
+`continue`. Its planning runs still start nothing: they get `stopped` with the reason "live starts
+arrive with the handover (spy4x/ringmaster#60)".
+
+### Parked runs on a live project
+
+Before a parked run of a live project is decided, the tick reads its issue's state
+(`gh api repos/<repo>/issues/<n>`). A closed issue ends the run for good: a `skipped` row says
+"is closed, so the run ends", and a kind-3 event in `tick_parked_events` keeps it from coming back,
+even when the issue is reopened. A 404 or 410 counts as a lasting refusal; any other failed read
+waits for the next pass.
+
+A refusal that lasts (a model the engine does not know, a folder outside `sync/code`, a malformed
+issue reference, an issue not by `spy4x`, or an issue that is gone) is recorded as a kind-2 event.
+Two of them, with the old engine's `refused` events, give the run up. A refusal that can clear by
+itself (another run in the folder or on the issue, an author `gh` could not read) is only a
+`skipped` row and counts for nothing.
+
+A run that may go gets `continue`, and takes a slot under the same budget, ceiling and per-project
+limits as a `start`. After the commit, the starter reads the run again from its own `engine_runs`
+row, never from issue text, and claims it with a kind-1 event; a unique index lets only one run
+claim it. It checks the model, the issue reference and that the folder lies in
+`<home>/sync/code`, then starts a fresh lead run there with the parked run's model and a brief
+that carries its handoff. A start that answers a failure deletes the claim, so the run waits; a
+refused row or a start that throws keeps it.
 
 ## Code
 

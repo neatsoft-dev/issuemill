@@ -174,6 +174,26 @@ Deno.test(`closes names what a pull request closes, nothing for an issue, and th
   await expect(github.closes(`spy4x/seed#2`)).rejects.toThrow(`failed`)
 })
 
+Deno.test(`issueState reads open or closed, calls a 404 or 410 gone, and throws on another failure`, async () => {
+  const { fake, github } = setup()
+  const rest = (number: number, state: string) =>
+    fake.restIssues.set(`spy4x/seed#${number}`, { number, state, repository_url: `x` })
+  rest(1, `open`)
+  rest(2, `closed`)
+  rest(3, `merged?`)
+  expect(await github.issueState(`spy4x/seed#1`)).toBe(`open`)
+  expect(await github.issueState(`spy4x/seed#2`)).toBe(`closed`)
+  expect(fake.calls.at(-1)).toEqual([`gh`, `api`, `repos/spy4x/seed/issues/2`, `--jq`, `.state`])
+  expect(await github.issueState(`spy4x/seed#4`)).toBe(`gone`)
+  await expect(github.issueState(`spy4x/seed#3`)).rejects.toThrow(`answered the state`)
+  fake.failing.add(`spy4x/seed#1`)
+  await expect(github.issueState(`spy4x/seed#1`)).rejects.toThrow(`HTTP 502`)
+  const moved = ghCli(() =>
+    Promise.resolve({ success: false, code: 1, stdout: ``, stderr: `HTTP 410: Gone` })
+  )
+  expect(await moved.issueState(`spy4x/seed#1`)).toBe(`gone`)
+})
+
 const PULL_7 = `https://github.com/spy4x/seed/pull/7`
 const checkCalls = (fake: FakeGh) => fake.calls.filter((argv) => argv[2] === `checks`)
 

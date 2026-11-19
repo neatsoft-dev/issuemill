@@ -1,9 +1,9 @@
 /**
  * The starter (docs/engine-queue.md, "When a pass runs"): after a tick has committed, it starts one
- * lead run for each `start` decision, through the run lifecycle (`@server/engine-runs`). Only the
- * dispatcher calls it; `engine:tick` records its decisions and starts nothing. Every machine access
- * is a port, so the tests run no process. Nothing throws out of a pass: a refusal or a failure is
- * one log line.
+ * lead run for each `start` and each `continue` decision, through the run lifecycle
+ * (`@server/engine-runs`). Only the dispatcher calls it; `engine:tick` records its decisions and
+ * starts nothing. Every machine access is a port, so the tests run no process. Nothing throws out
+ * of a pass: a refusal or a failure is one log line.
  *
  * @module
  */
@@ -11,7 +11,10 @@ import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { RunMode } from "@domain/engine"
 import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
+import type { ParkedStart } from "./mirror.ts"
+import { MODELS } from "./parked.ts"
 import { type Decision, DecisionKind, type QueueItem } from "./queue.ts"
+import { ISSUE_REF } from "./refs.ts"
 
 /** The old engine's service: while it may be running, the new engine starts nothing. */
 export const OLD_ENGINE_UNIT = `runs-dashboard.service`
@@ -46,6 +49,12 @@ export interface StarterDeps {
   claim(issue: string, runId: string, leaseUntil: Date, now: Date): Promise<boolean>
   /** Queues again the item the run `runId` claimed. */
   giveBack(runId: string): Promise<void>
+  /** The parked run `id` from its own row, or `null` when it is no longer parked with a handoff. */
+  readParked(id: string): Promise<ParkedStart | null>
+  /** Records that the run `runId` continues `parkedId`; false when another run did already. */
+  claimParked(parkedId: string, runId: string, now: Date): Promise<boolean>
+  /** Lets the parked run the run `runId` claimed wait again. */
+  giveBackParked(runId: string): Promise<void>
   /** Closes the `runs` rows left running by a unit that died before `finish`. */
   closeDeadRuns(): Promise<void>
   /** Starts one run through the lifecycle. */
@@ -112,6 +121,81 @@ export const leadInput = (item: BriefItem, brief: string, home: string): StartIn
   brief: leadBriefText(brief, item),
 })
 
+/**
+ * The brief of the run that continues `parked`: the shared text, the issue, then the parked run's
+ * handoff, its lines kept as written.
+ */
+export function continueBriefText(brief: string, parked: ParkedStart): string {
+  const lines = [
+    `- Issue: ${parked.issue ? oneLine(parked.issue) : `none`}`,
+    `- Continues: the parked run ${parked.id}, from its handoff`,
+  ]
+  const handoff = [`## The last run's handoff`, parked.handoff]
+  return [brief.trim(), `## Your issue`, lines.join(`\n`), ...handoff].join(`\n\n`)
+}
+
+/**
+ * Why the parked row `parked` may not be started under `home`, or `null`: its model, its folder,
+ * which must be `<home>/sync/code` or a folder in it, or its issue reference. The tick checked the
+ * same, so a refusal here means the row changed or names another home.
+ */
+export function parkedRefusal(parked: ParkedStart, home: string): string | null {
+  if (!MODELS.includes(parked.model)) return `its model ${oneLine(parked.model)} is not allowed`
+  const root = `${home}/sync/code`
+  const parts = parked.cwd.slice(root.length).split(`/`).slice(1)
+  if (
+    !(parked.cwd === root || parked.cwd.startsWith(`${root}/`)) ||
+    parts.some((part) => part === `` || part === `.` || part === `..`)
+  ) {
+    return `its folder ${oneLine(parked.cwd)} is not in ${root}`
+  }
+  if (parked.issue !== null && !ISSUE_REF.test(parked.issue)) {
+    return `its issue ${oneLine(parked.issue)} is no owner/repo#n`
+  }
+  return null
+}
+
+/** The run that continues `parked`: a lead run with its model and folder. */
+export const continueInput = (parked: ParkedStart, brief: string): StartInput => ({
+  name: parked.issue ? `lead ${parked.issue}` : `lead`,
+  ...(parked.issue ? { issue: parked.issue } : {}),
+  mode: RunMode.Lead,
+  model: parked.model,
+  effort: `medium`,
+  cwd: parked.cwd,
+  deadlineSec: LEAD_DEADLINE_SEC,
+  budgetMicros: LEAD_BUDGET_MICROS,
+  maxTurns: LEAD_MAX_TURNS,
+  allow: [],
+  brief: continueBriefText(brief, parked),
+})
+
+/**
+ * Claims `parkedId` for a new run and starts that run from the parked row, and logs how that
+ * went. A row that no longer passes {@link parkedRefusal} keeps its claim, so it is never tried
+ * again. A start that answers a failure gives the claim back; one that throws keeps it, because
+ * its unit may be running.
+ */
+async function continueOne(deps: StarterDeps, parkedId: string, brief: string): Promise<void> {
+  const label = `continue ${parkedId}`
+  try {
+    const id = uuidV7()
+    const parked = await deps.readParked(parkedId)
+    if (!parked) return deps.log(`starter: ${label} skipped: it is no longer parked`)
+    if (!await deps.claimParked(parkedId, id, deps.now())) {
+      return deps.log(`starter: ${label} skipped: another run continued or ended it`)
+    }
+    const refused = parkedRefusal(parked, deps.home)
+    if (refused) return deps.log(`starter: ${label} refused for good: ${refused}`)
+    const { body } = await deps.start({ ...continueInput(parked, brief), id })
+    if (body.success) return deps.log(`starter: ${label} started: ${JSON.stringify(body.output)}`)
+    deps.log(`starter: ${label} failed: ${oneLine(body.error)}`)
+    await deps.giveBackParked(id)
+  } catch (error) {
+    deps.log(`starter: ${label} failed: ${messageOf(error)}`)
+  }
+}
+
 /** Why this pass may not start or merge anything, or `null` when it may. A failed read refuses. */
 export async function guard(deps: Pick<StarterDeps, `oldEngineState`>): Promise<string | null> {
   try {
@@ -146,26 +230,32 @@ async function startOne(deps: StarterDeps, issue: string, brief: string): Promis
 }
 
 /**
- * Starts one lead run per `start` decision, in order. A pass without one checks nothing. The old
- * engine's state is read once, and anything but a stopped state refuses every start of the pass. A
- * failed start is logged and the next decision still goes on.
+ * Starts one lead run per `start` decision and per `continue` decision, in order. A pass without
+ * one checks nothing. The old engine's state is read once, and anything but a stopped state
+ * refuses every start of the pass. A failed start is logged and the next decision still goes on.
  */
 export async function startDecided(
   decisions: readonly Decision[],
   deps: StarterDeps,
 ): Promise<void> {
-  const issues = decisions.flatMap((decision) =>
-    decision.kind === DecisionKind.Start && decision.issue ? [decision.issue] : []
-  )
-  if (issues.length === 0) return
+  const starts = decisions.flatMap((decision) => {
+    if (decision.kind === DecisionKind.Start && decision.issue) {
+      return [(brief: string) => startOne(deps, decision.issue!, brief)]
+    }
+    if (decision.kind === DecisionKind.Continue && decision.parked) {
+      return [(brief: string) => continueOne(deps, decision.parked!, brief)]
+    }
+    return []
+  })
+  if (starts.length === 0) return
   const refused = await guard(deps)
-  if (refused) return deps.log(`starter: refused ${issues.length} start(s): ${refused}`)
+  if (refused) return deps.log(`starter: refused ${starts.length} start(s): ${refused}`)
   let brief: string
   try {
     brief = await deps.leadBrief()
     if (!brief.trim()) throw new Error(`the lead brief is empty`)
   } catch (error) {
-    return deps.log(`starter: refused ${issues.length} start(s): ${messageOf(error)}`)
+    return deps.log(`starter: refused ${starts.length} start(s): ${messageOf(error)}`)
   }
-  for (const issue of issues) await startOne(deps, issue, brief)
+  for (const start of starts) await start(brief)
 }

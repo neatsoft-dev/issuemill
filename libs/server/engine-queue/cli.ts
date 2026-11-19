@@ -30,6 +30,7 @@ export const KINDS: Record<DecisionKind, string> = {
   [DecisionKind.WouldHoldRelease]: `would_hold_release`,
   [DecisionKind.WouldReleaseStep]: `would_release_step`,
   [DecisionKind.Start]: `start`,
+  [DecisionKind.Continue]: `continue`,
 }
 
 /**

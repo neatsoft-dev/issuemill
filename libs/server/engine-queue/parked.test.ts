@@ -5,7 +5,7 @@ import { RunMode } from "@domain/engine"
 import type { HeldPass } from "./load-hold.ts"
 import type { ParkedRun } from "./mirror.ts"
 import { continueParked, whyNot } from "./parked.ts"
-import { type Decision, DecisionKind, LIVE_LATER } from "./queue.ts"
+import { type Decision, DecisionKind, type ParkedEvent, ParkedEventKind } from "./queue.ts"
 import type { Slot } from "./room.ts"
 import { fakeGh } from "./testing/fake-gh.ts"
 import { inputs, item, running } from "./testing/inputs.ts"
@@ -29,47 +29,82 @@ function github() {
     ...fake.view(issue(2), `spy4x/financy`),
     author: { login: `stranger` },
   })
+  for (const n of [1, 2, 3]) {
+    fake.restIssues.set(`spy4x/financy#${n}`, {
+      number: n,
+      state: `open`,
+      repository_url: `https://api.github.com/repos/spy4x/financy`,
+    })
+  }
   return { fake, github: ghCli(fake.exec) }
 }
 
-Deno.test(`a continuation is refused for its model, a writer in its folder, a run on its issue or its author`, async () => {
+Deno.test(`a continuation is refused for good for its model, folder, reference or author`, async () => {
+  const { github: gh } = github()
+  const lasting = async (run: ParkedRun) => await whyNot(run, [], gh)
+  expect(await lasting(parked({ model: `sonnet` }))).toEqual({
+    why: `--model must be one of opus, haiku`,
+    lasts: true,
+  })
+  for (const cwd of [`/tmp/x`, `/home/me/sync/code/../x`, `/home/me/sync/codex`, `relative`]) {
+    expect(await lasting(parked({ cwd }))).toEqual({
+      why: `--cwd must lie in a sync/code folder`,
+      lasts: true,
+    })
+  }
+  expect(await lasting(parked({ issue: `financy#1` }))).toEqual({
+    why: `--issue must look like owner/repo#123`,
+    lasts: true,
+  })
+  expect(await lasting(parked({ issue: `spy4x/financy#2` }))).toEqual({
+    why: `spy4x/financy#2 is not by spy4x`,
+    lasts: true,
+  })
+})
+
+Deno.test(`a busy folder, a run on the issue or an unreadable author refuses only for now`, async () => {
   const { fake, github: gh } = github()
-  expect(await whyNot(parked({ model: `sonnet` }), [], gh)).toBe(
-    `--model must be one of opus, haiku`,
-  )
   const writer = running({ mode: RunMode.Write, cwd: CWD, lead: false })
-  expect(await whyNot(parked(), [writer], gh)).toBe(`another writing run holds ${CWD}`)
+  expect(await whyNot(parked(), [writer], gh)).toEqual({
+    why: `another writing run holds ${CWD}`,
+    lasts: false,
+  })
   // Another lead in the same folder is no writer: leads write only in worktrees of their own.
   expect(await whyNot(parked(), [running({ cwd: CWD })], gh)).toBe(null)
   const onIssue = running({ mode: RunMode.Read, issue: `spy4x/financy#1`, lead: false })
-  expect(await whyNot(parked(), [onIssue], gh)).toBe(`another run works on spy4x/financy#1`)
-  expect(await whyNot(parked({ issue: `financy#1` }), [], gh)).toBe(
-    `--issue must look like owner/repo#123`,
-  )
-  expect(await whyNot(parked({ issue: `spy4x/financy#2` }), [], gh)).toBe(
-    `spy4x/financy#2 is not by spy4x`,
-  )
-  expect(await whyNot(parked({ issue: `spy4x/financy#3` }), [], gh)).toBe(
-    `spy4x/financy#3 is not by spy4x`,
-  )
+  expect(await whyNot(parked(), [onIssue], gh)).toEqual({
+    why: `another run works on spy4x/financy#1`,
+    lasts: false,
+  })
+  expect(await whyNot(parked({ issue: `spy4x/financy#3` }), [], gh)).toEqual({
+    why: `could not read the author of spy4x/financy#3`,
+    lasts: false,
+  })
   fake.calls.length = 0
   expect(await whyNot(parked({ issue: null }), [], gh)).toBe(null)
   expect(fake.calls).toEqual([])
 })
 
 /** Runs {@link continueParked} and answers its rows, whether it ended the pass, and the slots. */
-async function decide(over: Parameters<typeof inputs>[0], live = new Set<string>()) {
+async function decide(
+  over: Parameters<typeof inputs>[0],
+  live = new Set<string>(),
+  gh = github(),
+) {
   const rows: Omit<Decision, `waitsOn` | `rank`>[] = []
   const started: Slot[] = []
+  const events: ParkedEvent[] = []
   const ended = await continueParked(
     inputs(over),
     [],
-    github().github,
+    gh.github,
     started,
     live,
     (row) => rows.push(row),
+    null,
+    (event) => events.push(event),
   )
-  return { rows, ended, started }
+  return { rows, ended, started, events }
 }
 
 Deno.test(`a parked run would continue and take its project's slot from the next one`, async () => {
@@ -188,19 +223,116 @@ Deno.test(`a refused continuation in a held pass counts as nothing let through`,
   expect(held.letThrough).toEqual([])
 })
 
-Deno.test(`a run on no issue takes its folder's project, and a live project starts nothing`, async () => {
+Deno.test(`a run on no issue takes its folder's project and continues there`, async () => {
   const run = parked({ issue: null, cwd: `/home/me/sync/code/oko` })
   const { rows, started } = await decide(
     { parked: [run], limits: new Map([[`oko`, 1]]) },
     new Set([`oko`]),
   )
   expect(rows).toEqual([{
-    kind: DecisionKind.Stopped,
-    reason: LIVE_LATER,
+    kind: DecisionKind.Continue,
+    reason: `continue parked run ${ID}`,
     project: `oko`,
     issue: null,
+    parked: ID,
   }])
+  expect(started.length).toBe(1)
+})
+
+const LIVE = new Set([`financy`])
+
+Deno.test(`a parked run of a live project continues and takes its project's slot`, async () => {
+  const second = parked({ id: `second`, issue: null })
+  const { rows, started, events } = await decide({ parked: [parked(), second] }, LIVE)
+  expect(rows).toEqual([
+    {
+      kind: DecisionKind.Continue,
+      reason: `continue parked run ${ID}`,
+      project: `financy`,
+      issue: `spy4x/financy#1`,
+      parked: ID,
+    },
+    {
+      kind: DecisionKind.Skipped,
+      reason: `continue second: financy has 1 of 1 lead runs`,
+      project: `financy`,
+      issue: null,
+    },
+  ])
+  expect(started.length).toBe(1)
+  expect(events).toEqual([])
+})
+
+Deno.test(`a closed issue ends a live parked run with an event that says so`, async () => {
+  const gh = github()
+  gh.fake.restIssues.get(`spy4x/financy#1`)!.state = `closed`
+  const { rows, started, events } = await decide({ parked: [parked()] }, LIVE, gh)
+  expect(rows.map((row) => [row.kind, row.reason])).toEqual([
+    [DecisionKind.Skipped, `continue ${ID}: spy4x/financy#1 is closed, so the run ends`],
+  ])
+  expect(events).toEqual([
+    { parked: ID, kind: ParkedEventKind.IssueClosed, detail: `spy4x/financy#1` },
+  ])
   expect(started).toEqual([])
+})
+
+Deno.test(`a gone issue is a lasting refusal, and a failed state read only waits`, async () => {
+  const gh = github()
+  gh.fake.restIssues.delete(`spy4x/financy#1`)
+  const gone = await decide({ parked: [parked()] }, LIVE, gh)
+  expect(gone.rows.map((row) => row.reason)).toEqual([`continue ${ID}: spy4x/financy#1 is gone`])
+  expect(gone.events).toEqual([
+    { parked: ID, kind: ParkedEventKind.Refused, detail: `spy4x/financy#1 is gone` },
+  ])
+  const failing = github()
+  failing.fake.failing.add(`spy4x/financy#1`)
+  const unread = await decide({ parked: [parked()] }, LIVE, failing)
+  expect(unread.rows.map((row) => row.reason)).toEqual([
+    `continue ${ID}: could not read the state of spy4x/financy#1`,
+  ])
+  expect(unread.events).toEqual([])
+})
+
+Deno.test(`only a lasting refusal of a live parked run is recorded`, async () => {
+  const stranger = await decide({ parked: [parked({ issue: `spy4x/financy#2` })] }, LIVE)
+  expect(stranger.events).toEqual([
+    { parked: ID, kind: ParkedEventKind.Refused, detail: `spy4x/financy#2 is not by spy4x` },
+  ])
+  // #3 is open, but `gh issue view` cannot read its author.
+  const unreadAuthor = await decide({ parked: [parked({ issue: `spy4x/financy#3` })] }, LIVE)
+  expect(unreadAuthor.rows.map((row) => row.reason)).toEqual([
+    `continue ${ID}: could not read the author of spy4x/financy#3`,
+  ])
+  expect(unreadAuthor.events).toEqual([])
+  const busy = await decide(
+    { parked: [parked()], running: [running({ mode: RunMode.Read, issue: `spy4x/financy#1` })] },
+    LIVE,
+  )
+  expect(busy.rows.map((row) => row.reason)).toEqual([
+    `continue ${ID}: another run works on spy4x/financy#1`,
+  ])
+  expect(busy.events).toEqual([])
+})
+
+Deno.test(`a shadow project reads no issue state and records nothing`, async () => {
+  const gh = github()
+  gh.fake.restIssues.get(`spy4x/financy#1`)!.state = `closed`
+  const { rows, events } = await decide(
+    {
+      parked: [
+        parked({ id: `a` }),
+        parked({
+          issue: `spy4x/financy#2`,
+        }),
+      ],
+      limits: new Map([[`financy`, 5]]),
+    },
+    new Set(),
+    gh,
+  )
+  expect(rows.map((row) => row.kind)).toEqual([DecisionKind.WouldContinue, DecisionKind.Skipped])
+  expect(events).toEqual([])
+  expect(gh.fake.calls.some((argv) => argv[1] === `api`)).toBe(false)
 })
 
 Deno.test(`a continuation is never exclusive and never an unblock item, but an exclusive item holds it`, async () => {

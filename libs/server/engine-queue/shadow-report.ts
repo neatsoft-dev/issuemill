@@ -7,7 +7,7 @@
  */
 import { KINDS } from "./cli.ts"
 import { GATE_SOURCE } from "./gate-sweep.ts"
-import { DecisionKind, START_KINDS } from "./queue.ts"
+import { CONTINUE_KINDS, DecisionKind, START_KINDS } from "./queue.ts"
 import { type NoSlot, noSlotIn } from "./room.ts"
 
 /** A new decision this long after the old start of the same issue still counts as both. */
@@ -131,7 +131,7 @@ export const dayStart = (day: string) => new Date(`${day}T00:00:00.000Z`)
 /** The end of `day`, 24:00 UTC. */
 export const dayEnd = (day: string) => new Date(dayStart(day).getTime() + DAY_MS)
 
-const CHOICES = [...START_KINDS, DecisionKind.WouldContinue]
+const CHOICES = [...START_KINDS, ...CONTINUE_KINDS]
 
 /** `would_start, rank 3: next in the queue …`, with what a waiting row waits on. */
 function decisionText(row: DecisionRow): string {

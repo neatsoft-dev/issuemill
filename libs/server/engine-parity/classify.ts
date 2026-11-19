@@ -9,6 +9,7 @@ import { GATE_SOURCE } from "@server/engine-queue/gate-sweep.ts"
 import {
   anotherRunWorks,
   CHECKS_RUNNING,
+  CONTINUE_KINDS,
   DecisionKind,
   oldQueueHolds,
   RELEASING,
@@ -346,7 +347,7 @@ function onlyOldCause(
 
 /** Whether `row` shows the new engine chose its issue, or only waited for a lead slot. */
 const startable = (row: DecisionRow) =>
-  START_KINDS.includes(row.kind) || row.kind === DecisionKind.WouldContinue ||
+  START_KINDS.includes(row.kind) || CONTINUE_KINDS.includes(row.kind) ||
   row.kind === DecisionKind.Skipped && noSlotIn(row.reason, row.project) !== null
 
 /**

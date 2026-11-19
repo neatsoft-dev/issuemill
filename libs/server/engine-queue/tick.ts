@@ -62,6 +62,7 @@ import {
   isUnblock,
   MERGING,
   oldQueueHolds,
+  type ParkedEvent,
   type QueueItem,
   QueueStatus,
   RELEASING,
@@ -86,6 +87,7 @@ import {
   readRedStreaks,
   readReleaseSteps,
   recordLoadHold,
+  recordParked,
   saveItem,
   savePlan,
   saveRedStreaks,
@@ -275,6 +277,7 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
 export async function tick(deps: TickDeps): Promise<TickResult | null> {
   const now = deps.now()
   const tickId = uuidV7()
+  const parkedEvents: ParkedEvent[] = []
   const decisions: Decision[] = []
   const lines: string[] = []
   const decide: Decide = (decision) => decisions.push({ rank: null, waitsOn: [], ...decision })
@@ -328,6 +331,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
         live,
         decide,
         held,
+        (event) => parkedEvents.push(event),
       )
     const others = inputs.parked.filter((run) => !ofFocus(run))
     if (reason) {
@@ -380,6 +384,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
       await saveItem(tx, rows.items.get(issue)!, now, rows.handoffGone.has(issue))
     }
     await insertDecisions(tx, tickId, decisions, now)
+    await recordParked(tx, parkedEvents, now)
     if (held) await recordLoadHold(tx, tickId, held, now)
     const toMerge = mergeCandidates(swept.found, inputs, live, decisions)
     return { tickId, decisions, lines, waiting, toMerge }

@@ -28,7 +28,7 @@ import {
   pressureOtherLimitOf,
 } from "./load-hold.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
-import { UNBLOCK } from "./queue.ts"
+import { ParkedEventKind, UNBLOCK } from "./queue.ts"
 import type { PendingMerge, RedMain } from "./red-main.ts"
 import { ISSUE_REF } from "./refs.ts"
 import type { ChainItem, MirroredRelease } from "./releases.ts"
@@ -79,6 +79,24 @@ export interface ParkedRun {
   issue: string | null
   cwd: string
   model: string
+}
+
+/** A parked run as its continuation starts from it: the run row's settings and its handoff. */
+export interface ParkedStart extends ParkedRun {
+  handoff: string
+}
+
+/**
+ * The parked run `id` from the mirror's own row, or `null` when it is no longer a top-level lead
+ * run that ended `parked` with a handoff. The starter reads the settings here, never from a
+ * decision or from GitHub.
+ */
+export async function readParked(sql: postgres.Sql, id: string): Promise<ParkedStart | null> {
+  const [row] = await sql<ParkedStart[]>`
+    SELECT id, issue, cwd, model, result ->> 'handoff' AS handoff FROM engine_runs
+     WHERE id = ${id} AND status = 'parked' AND mode = ${RunMode.Lead} AND parent IS NULL
+       AND COALESCE(result ->> 'handoff', '') <> ''`
+  return row ?? null
 }
 
 /** Everything the tick reads from the mirror, from one snapshot. */
@@ -301,7 +319,9 @@ export function readRunningRows(sql: postgres.Sql) {
  * Reads every input inside the tick's transaction, which is `REPEATABLE READ`, so a mirror pass
  * that lands meanwhile is seen whole or not at all. The parked runs are the old `uncontinued`:
  * top-level lead runs, not named `tick`, that ended `parked` with a non-empty handoff, claimed no
- * queue item, were never continued and were refused fewer than {@link MAX_REFUSALS} times.
+ * queue item, were never continued and were refused fewer than {@link MAX_REFUSALS} times, by
+ * either engine; the new one also leaves out a run it continued or ended on a closed issue
+ * (`tick_parked_events`).
  */
 export async function readInputs(tx: postgres.TransactionSql, now: Date): Promise<Inputs> {
   const metaRows = await tx<{ key: string; value: string }[]>`
@@ -328,9 +348,13 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
      WHERE r.status = 'parked' AND r.mode = ${RunMode.Lead} AND r.parent IS NULL
        AND r.name <> 'tick' AND COALESCE(r.result ->> 'handoff', '') <> ''
        AND NOT EXISTS (SELECT 1 FROM engine_queue q WHERE q.run_id = r.id)
-       AND NOT EXISTS (SELECT 1 FROM engine_events e WHERE e.run_id = r.id AND e.kind = 'continued')
+       AND NOT EXISTS (SELECT 1 FROM engine_events e WHERE e.run_id = r.id
+         AND e.kind IN ('continued', 'issue-closed'))
+       AND NOT EXISTS (SELECT 1 FROM tick_parked_events t WHERE t.parked_id = r.id
+         AND t.kind IN (${ParkedEventKind.Continued}, ${ParkedEventKind.IssueClosed}))
        AND (SELECT COUNT(*) FROM engine_events e WHERE e.run_id = r.id AND e.kind = 'refused')
-         < ${MAX_REFUSALS}
+         + (SELECT COUNT(*) FROM tick_parked_events t WHERE t.parked_id = r.id
+             AND t.kind = ${ParkedEventKind.Refused}) < ${MAX_REFUSALS}
      ORDER BY r.started_at, r.id`
   const claimed = await tx<{ issue: string }[]>`
     SELECT issue FROM engine_queue WHERE run_id IS NOT NULL ORDER BY issue`

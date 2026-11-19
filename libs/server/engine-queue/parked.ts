@@ -1,17 +1,26 @@
 /**
- * Parked lead runs the old engine would continue from their handoff, first in its tick, before the
- * queue (`uncontinued` and the loop after it in `src/agent-run.ts`): each a `would_continue`
- * decision, never a started run. A refusal is only a `skipped` row: the old engine records its own
- * `refused` event, and the mirror brings it back.
+ * Parked lead runs of the old engine, continued from their handoff first in the tick, before the
+ * queue (`uncontinued` and the loop after it in the old `src/agent-run.ts`). A project in shadow
+ * mode gets a `would_continue` decision, and a refusal is only a `skipped` row: the old engine
+ * records its own `refused` event, and the mirror brings it back. A live project gets a `continue`
+ * decision, which the starter turns into a run, after its issue's state is read; the refusals that
+ * last and a closed issue are recorded as {@link ParkedEvent}s (docs/engine-queue.md, "Parked runs
+ * on a live project").
  *
  * @module
  */
-import type { GitHub } from "./github.ts"
+import type { GitHub, IssueState } from "./github.ts"
 import { RunMode } from "@domain/engine"
 import { finishCapped, type HeldPass } from "./load-hold.ts"
 import { type Inputs, type ParkedRun, type RunningRun, runProject } from "./mirror.ts"
 import { OWNER } from "./plan.ts"
-import { type Decision, DecisionKind, LIVE_LATER, type QueueItem } from "./queue.ts"
+import {
+  type Decision,
+  DecisionKind,
+  type ParkedEvent,
+  ParkedEventKind,
+  type QueueItem,
+} from "./queue.ts"
 import { ISSUE_REF } from "./refs.ts"
 import { noLeadRoom, type Slot } from "./room.ts"
 
@@ -19,37 +28,62 @@ import { noLeadRoom, type Slot } from "./room.ts"
 export const MODELS = [`opus`, `haiku`]
 
 /**
- * Why the old engine's `whyNot` refuses to continue `run` as a lead run now, or `null`: a model it
- * does not know, another running writing run in the same folder, another running run on its issue,
- * or an issue that is no `owner/repo#n` or is not by `spy4x` (an issue `gh` cannot read counts as
- * not by `spy4x`, as in the old engine).
+ * A continuation's folder: an absolute path, without `.` or `..` parts, inside some user's
+ * `sync/code`. The starter checks the exact home folder again before it starts the run.
+ */
+const CWD = /^\/home\/[^/]+\/sync\/code(\/(?!\.{1,2}(\/|$))[^/]+)*$/
+
+/** Why a run may not continue now, and whether that lasts or can clear by itself. */
+export interface Refusal {
+  why: string
+  /** A refusal that lasts counts toward the two that give the run up; one that clears waits. */
+  lasts: boolean
+}
+
+const lasts = (why: string): Refusal => ({ why, lasts: true })
+const clears = (why: string): Refusal => ({ why, lasts: false })
+
+/**
+ * Why the old engine's `whyNot` refuses to continue `run` as a lead run now, or `null`. Lasting: a
+ * model it does not know, a folder outside `sync/code`, or an issue that is no `owner/repo#n` or
+ * is not by `spy4x`. Clearing: another running writing run in the same folder, another running
+ * run on its issue, or an author `gh` could not read.
  */
 export async function whyNot(
   run: ParkedRun,
   running: readonly RunningRun[],
   github: GitHub,
-): Promise<string | null> {
-  if (!MODELS.includes(run.model)) return `--model must be one of ${MODELS.join(`, `)}`
+): Promise<Refusal | null> {
+  if (!MODELS.includes(run.model)) return lasts(`--model must be one of ${MODELS.join(`, `)}`)
+  if (!CWD.test(run.cwd)) return lasts(`--cwd must lie in a sync/code folder`)
   if (running.some((other) => other.mode === RunMode.Write && other.cwd === run.cwd)) {
-    return `another writing run holds ${run.cwd}`
+    return clears(`another writing run holds ${run.cwd}`)
   }
   if (run.issue && running.some((other) => other.issue === run.issue)) {
-    return `another run works on ${run.issue}`
+    return clears(`another run works on ${run.issue}`)
   }
   if (run.issue) {
-    if (!ISSUE_REF.test(run.issue)) return `--issue must look like owner/repo#123`
+    if (!ISSUE_REF.test(run.issue)) return lasts(`--issue must look like owner/repo#123`)
     const author = await github.viewIssue(run.issue).then((view) => view.author.login, () => null)
-    if (author !== OWNER) return `${run.issue} is not by ${OWNER}`
+    if (author === null) return clears(`could not read the author of ${run.issue}`)
+    if (author !== OWNER) return lasts(`${run.issue} is not by ${OWNER}`)
   }
   return null
 }
 
+/** The state of `issue`, or `null` when GitHub could not say. */
+const stateOf = (github: GitHub, issue: string): Promise<IssueState | null> =>
+  github.issueState(issue).catch(() => null)
+
 /**
  * Decides each parked run in order: the overall ceiling ends the pass (`stopped`, and `true` is
- * returned); in a `held` pass, a reached finishing cap is `skipped`; a refusal or a full project is
- * `skipped`; a project in `live` (off shadow mode) is `stopped`; else `would_continue`, which takes
- * a slot in `started` for the rest of the pass and counts as finishing in a `held` pass. A
- * continuation is never exclusive and never an unblock item.
+ * returned); in a `held` pass, a reached finishing cap is `skipped`. A project in `live` (off
+ * shadow mode) has its issue's state read next: a closed issue ends the run (`skipped`, recorded),
+ * a 404 or 410 is a lasting refusal, and a failed read waits (`skipped`). Then a refusal or a full
+ * project is `skipped`, a refusal that lasts recorded on a live project; else `continue` on a live
+ * project and `would_continue` on another, which takes a slot in `started` for the rest of the pass
+ * and counts as finishing in a `held` pass. A continuation is never exclusive and never an unblock
+ * item. `record` gets each event to write.
  */
 export async function continueParked(
   inputs: Inputs,
@@ -59,6 +93,7 @@ export async function continueParked(
   live: ReadonlySet<string>,
   decide: (decision: Omit<Decision, `waitsOn` | `rank`>) => void,
   held: HeldPass | null = null,
+  record: (event: ParkedEvent) => void = () => {},
 ): Promise<boolean> {
   for (const parked of inputs.parked) {
     const slot: Slot = {
@@ -68,6 +103,8 @@ export async function continueParked(
       source: ``,
     }
     const at = { project: slot.project, issue: slot.issue }
+    const skip = (why: string) =>
+      decide({ kind: DecisionKind.Skipped, reason: `continue ${parked.id}: ${why}`, ...at })
     // Nothing changes between the checks, so the room is read once, in the old engine's order:
     // the ceiling before the refusal, the project's slots after it.
     const room = noLeadRoom(slot, items, inputs, started)
@@ -77,20 +114,44 @@ export async function continueParked(
     }
     const capped = held && finishCapped(held)
     if (capped) {
-      decide({ kind: DecisionKind.Skipped, reason: `continue ${parked.id}: ${capped}`, ...at })
+      skip(capped)
       continue
+    }
+    const isLive = live.has(slot.project)
+    // A malformed reference is refused below, without a read.
+    if (isLive && parked.issue && ISSUE_REF.test(parked.issue)) {
+      const state = await stateOf(github, parked.issue)
+      if (state === `closed`) {
+        record({ parked: parked.id, kind: ParkedEventKind.IssueClosed, detail: parked.issue })
+        skip(`${parked.issue} is closed, so the run ends`)
+        continue
+      }
+      if (state === `gone`) {
+        const why = `${parked.issue} is gone`
+        record({ parked: parked.id, kind: ParkedEventKind.Refused, detail: why })
+        skip(why)
+        continue
+      }
+      if (state === null) {
+        skip(`could not read the state of ${parked.issue}`)
+        continue
+      }
     }
     const refused = await whyNot(parked, inputs.running, github)
-    const why = refused ?? room?.why
-    if (why) {
-      decide({ kind: DecisionKind.Skipped, reason: `continue ${parked.id}: ${why}`, ...at })
+    if (refused) {
+      if (isLive && refused.lasts) {
+        record({ parked: parked.id, kind: ParkedEventKind.Refused, detail: refused.why })
+      }
+      skip(refused.why)
       continue
     }
-    if (live.has(slot.project)) {
-      decide({ kind: DecisionKind.Stopped, reason: LIVE_LATER, ...at })
+    if (room) {
+      skip(room.why)
       continue
     }
-    decide({ kind: DecisionKind.WouldContinue, reason: `continue parked run ${parked.id}`, ...at })
+    const reason = `continue parked run ${parked.id}`
+    if (isLive) decide({ kind: DecisionKind.Continue, reason, ...at, parked: parked.id })
+    else decide({ kind: DecisionKind.WouldContinue, reason, ...at })
     started.push(slot)
     held?.letThrough.push(`continue ${parked.id}`)
   }

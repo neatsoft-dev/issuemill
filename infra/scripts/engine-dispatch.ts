@@ -23,7 +23,14 @@ import {
   oldEngineState,
   type StarterDeps,
 } from "../../libs/server/engine-queue/starter.ts"
-import { claimItem, giveBackItem, readBriefItem } from "../../libs/server/engine-queue/store.ts"
+import { readParked } from "../../libs/server/engine-queue/mirror.ts"
+import {
+  claimItem,
+  claimParked,
+  giveBackItem,
+  giveBackParked,
+  readBriefItem,
+} from "../../libs/server/engine-queue/store.ts"
 import { usageRefresher, usageStore } from "../../libs/server/engine-queue/usage-reader.ts"
 import { BRIEF_MAX_BYTES } from "../../libs/server/engine-runs/flags.ts"
 import { activeRuns, start } from "../../libs/server/engine-runs/lifecycle.ts"
@@ -47,6 +54,9 @@ function hostStarter(sql: Parameters<typeof hostEngineDeps>[0], home: string): S
     readItem: (issue) => readBriefItem(sql, issue),
     claim: (issue, runId, leaseUntil, now) => claimItem(sql, issue, runId, leaseUntil, now),
     giveBack: (runId) => giveBackItem(sql, runId, new Date()),
+    readParked: (id) => readParked(sql, id),
+    claimParked: (parkedId, runId, now) => claimParked(sql, parkedId, runId, now),
+    giveBackParked: (runId) => giveBackParked(sql, runId),
     closeDeadRuns: async () => {
       await activeRuns(engine)
     },

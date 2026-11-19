@@ -2311,13 +2311,13 @@ CREATE TABLE tick_decisions (
     issue TEXT,
     -- 1 would_start, 2 skipped, 3 waiting, 4 dropped, 5 stopped, 6 would_continue, 7 would_plan,
     -- 8 would_hold_merge, 9 would_file_fix, 10 would_alert, 11 would_release,
-    -- 12 would_hold_release, 13 would_release_step, 14 start.
+    -- 12 would_hold_release, 13 would_release_step, 14 start, 15 continue.
     kind INT2 NOT NULL,
     reason TEXT NOT NULL,
     rank INT4,
     -- The issues a `waiting` decision waits on.
     waits_on TEXT[] NOT NULL DEFAULT '{}',
-    CONSTRAINT tick_decisions_kind_check CHECK (kind BETWEEN 1 AND 14)
+    CONSTRAINT tick_decisions_kind_check CHECK (kind BETWEEN 1 AND 15)
 );
 
 CREATE INDEX tick_decisions_by_tick ON tick_decisions (tick_id, id);
@@ -2572,3 +2572,20 @@ CREATE TABLE issue_links (
 );
 
 CREATE UNIQUE INDEX issue_links_one_per_pair ON issue_links (lower(from_issue), lower(to_issue), kind);
+
+-- What the new engine did with a parked lead run of the old engine on a live project. Not
+-- `engine_events`: the mirror deletes every row the old engine's file lacks.
+CREATE TABLE tick_parked_events (
+    id UUID PRIMARY KEY,
+    -- The parked run in `engine_runs`. No foreign key: the mirror rewrites that table.
+    parked_id UUID NOT NULL,
+    -- 1 continued (`detail` is the new run's id), 2 refused (`detail` is why), 3 issue closed
+    -- (`detail` is the issue).
+    kind INT2 NOT NULL,
+    detail TEXT NOT NULL,
+    at TIMESTAMPTZ(3) NOT NULL,
+    CONSTRAINT tick_parked_events_kind_check CHECK (kind BETWEEN 1 AND 3)
+);
+
+CREATE UNIQUE INDEX tick_parked_events_one_end ON tick_parked_events (parked_id)
+    WHERE kind IN (1, 3);

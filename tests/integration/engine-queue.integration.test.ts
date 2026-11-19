@@ -1056,6 +1056,80 @@ Deno.test(`a parked run continues before the stop for no project with a lead lim
   })
 })
 
+/** A fake `gh` that shows financy's issue 7 by `author` and in `state`. */
+function parkedOn(author: string, state = `open`): FakeGh {
+  const fake = github()
+  fake.views.set(`${FINANCY}#7`, { ...fake.view(issue(7), FINANCY), author: { login: author } })
+  fake.restIssues.set(`${FINANCY}#7`, { number: 7, state, repository_url: `x` })
+  return fake
+}
+
+/** The reasons of the tick's rows about the parked run `id`. */
+async function aboutRun(sql: postgres.Sql, id: string) {
+  return [...await decisions(sql)].filter((d) => d.reason.includes(id)).map((
+    d,
+  ) => [d.kind, d.reason])
+}
+
+const parkedEvents = (sql: postgres.Sql) =>
+  sql`SELECT parked_id, kind, detail FROM tick_parked_events ORDER BY id`
+
+Deno.test(`a live parked run is decided as a continue, and a shadow one only would continue`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql, 5)
+    await ownUsage(sql)
+    const id = await parked(sql, { issue: `${FINANCY}#7` })
+    const result = await tick(deps(sql, parkedOn(`spy4x`)))
+    expect(await aboutRun(sql, id)).toEqual([[DecisionKind.Continue, `continue parked run ${id}`]])
+    expect(result?.decisions.find((d) => d.kind === DecisionKind.Continue)?.parked).toBe(id)
+    await sql`UPDATE queue_projects SET shadow = TRUE`
+    await tick(deps(sql, parkedOn(`spy4x`)))
+    expect((await aboutRun(sql, id)).at(-1)).toEqual([
+      DecisionKind.WouldContinue,
+      `continue parked run ${id}`,
+    ])
+  })
+})
+
+Deno.test(`two lasting refusals give a live parked run up; an unreadable author never counts`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql, 5)
+    await ownUsage(sql)
+    const stranger = await parked(sql, { issue: `${FINANCY}#7` })
+    // Issue 8 is open, but `gh issue view` cannot read its author.
+    const unread = await parked(sql, { issue: `${FINANCY}#8` })
+    const fake = parkedOn(`stranger`)
+    fake.restIssues.set(`${FINANCY}#8`, { number: 8, state: `open`, repository_url: `x` })
+    for (let i = 0; i < 3; i++) await tick(deps(sql, fake))
+    const refused = [DecisionKind.Skipped, `continue ${stranger}: ${FINANCY}#7 is not by spy4x`]
+    expect(await aboutRun(sql, stranger)).toEqual([refused, refused])
+    const waits = [
+      DecisionKind.Skipped,
+      `continue ${unread}: could not read the author of ${FINANCY}#8`,
+    ]
+    expect(await aboutRun(sql, unread)).toEqual([waits, waits, waits])
+    const why = `${FINANCY}#7 is not by spy4x`
+    expect(await parkedEvents(sql)).toEqual([
+      { parked_id: stranger, kind: 2, detail: why },
+      { parked_id: stranger, kind: 2, detail: why },
+    ])
+  })
+})
+
+Deno.test(`a closed issue ends a live parked run, and reopening it does not bring the run back`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql, 5)
+    await ownUsage(sql)
+    const id = await parked(sql, { issue: `${FINANCY}#7` })
+    await tick(deps(sql, parkedOn(`spy4x`, `closed`)))
+    await tick(deps(sql, parkedOn(`spy4x`)))
+    expect(await aboutRun(sql, id)).toEqual([
+      [DecisionKind.Skipped, `continue ${id}: ${FINANCY}#7 is closed, so the run ends`],
+    ])
+    expect(await parkedEvents(sql)).toEqual([{ parked_id: id, kind: 3, detail: `${FINANCY}#7` }])
+  })
+})
+
 Deno.test(`a stale claim and the old engine's own claim are planned and would start; a live one is not`, async () => {
   await withSchema(async (sql) => {
     await project(sql, FINANCY, 9)
