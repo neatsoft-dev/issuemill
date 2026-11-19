@@ -4,6 +4,10 @@
  * pause a pass obeys (`readPassPause`), read only, in one snapshot: the old `report` command's
  * queries rewritten for Postgres. Text is ordered by bytes (`COLLATE "C"`), as SQLite orders it.
  *
+ * The new engine's own runs (`runs`, `run_events`) join the mirrored ones, and the queue items of
+ * its live projects (`queue_items`, `issue_links`) join the mirrored queue. A run or an issue in
+ * both counts once, as the new engine's row.
+ *
  * Every row is checked with arktype. A JSON column the report cannot read (a run's `result`, a
  * queue item's `waits_on`) reads as empty, a run's `result` field by field, so one bad row never
  * stops the report; any other row that differs from its table throws, naming the table.
@@ -16,6 +20,8 @@ import { readRunResult, RunMode } from "@domain/engine"
 import { readBudget } from "@server/engine-overview/read-budget.ts"
 import { spentToday } from "@server/engine-queue/mirror.ts"
 import { readPassPause } from "@server/engine-queue/own-settings.ts"
+import { QueueStatus } from "@server/engine-queue/queue.ts"
+import { RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import type { Digest, LessonKind, ReportRun, RunAnswer, SlowStep } from "./digest.ts"
 import { isHanded } from "./outcomes.ts"
 
@@ -26,7 +32,20 @@ export const SLOW_STEPS = 5
 /** How the supervisor's deadline request starts, as the old engine words it. */
 const DEADLINE_ASK = `deadline in`
 
+/** How a blocker the report knows is closed reads in a waiting item's list. */
+export const CLOSED_MARK = ` (closed)`
+
+/**
+ * The status names of the new engine's `runs.status`, as a Postgres array: its element `n` (from 1)
+ * is the name of status `n`, as the mirror's text `status` holds it.
+ */
+const STATUS_ARRAY = Object.values(RunStatus)
+  .filter((code): code is RunStatus => typeof code === `number`)
+  .sort((a, b) => a - b).map((code) => STATUS_NAMES[code])
+
 const Refs = type(`string[]`)
+
+const ClosedRows = type({ ref: `string` }).array()
 
 const RunRows = type({
   id: `string`,
@@ -114,6 +133,14 @@ export function waitsOnOf(value: unknown): string[] {
 }
 
 /**
+ * `refs` with each one in `closed` (lowercase, as GitHub ignores letter case) marked
+ * {@link CLOSED_MARK}, so a waiting item never reads as waiting on an issue that has closed.
+ */
+export function markClosed(refs: readonly string[], closed: ReadonlySet<string>): string[] {
+  return refs.map((ref) => closed.has(ref.toLowerCase()) ? `${ref}${CLOSED_MARK}` : ref)
+}
+
+/**
  * Every fact of the window from `since` until `now`, but the obstacles, which come from `gh`.
  * The window's runs are those that started or ended in it, and every run still running that
  * started before `now`. A fact at or after `now` is left out, so a past `now` reads the window as
@@ -131,16 +158,27 @@ export async function readDigest(
       tx`((r.started_at >= ${since} AND r.started_at < ${now})
         OR (r.ended_at >= ${since} AND r.ended_at < ${now})
         OR (r.status = 'running' AND r.started_at < ${now}))`
+    // The new engine's own runs of the window, as `o`; it has no child runs.
+    const ownInWindow = () =>
+      tx`((o.started_at >= ${since} AND o.started_at < ${now})
+        OR (o.ended_at >= ${since} AND o.ended_at < ${now})
+        OR (o.status = ${RunStatus.Running} AND o.started_at < ${now}))`
+    // A mirrored run the new engine holds too is read from the new engine's row.
     const runs = checked(
-      `engine_runs`,
+      `engine_runs and runs`,
       RunRows,
       await tx`
-        SELECT r.id::text, r.name, r.issue, r.status,
+        SELECT * FROM (SELECT r.id::text AS id, r.name, r.issue, r.status,
                (r.parent IS NULL AND r.mode = ${RunMode.Lead}) AS lead,
-               r.activity, r.cost_micros::float8 AS cost_micros, r.result
+               r.activity, r.cost_micros::float8 AS cost_micros, r.result, r.started_at
           FROM engine_runs r
-         WHERE ${inWindow()}
-         ORDER BY r.started_at, r.id`,
+         WHERE ${inWindow()} AND NOT EXISTS (SELECT 1 FROM runs o WHERE o.id = r.id)
+        UNION ALL
+        SELECT o.id::text, o.name, o.issue, (${tx.array(STATUS_ARRAY)}::text[])[o.status],
+               o.mode = ${RunMode.Lead}, o.activity, o.cost_micros::float8, o.result, o.started_at
+          FROM runs o
+         WHERE ${ownInWindow()}
+         ) u ORDER BY started_at, id COLLATE "C"`,
     )
     // The wait runs from the latest end of another top-level lead run on the same issue that ended
     // by this run's start.
@@ -184,15 +222,35 @@ export async function readDigest(
       `engine_events`,
       NoteRows,
       await tx`
-        SELECT run_id::text, detail FROM engine_events WHERE kind = 'note' AND at >= ${since}
-           AND at < ${now}
+        SELECT run_id::text, detail FROM engine_events e WHERE kind = 'note' AND at >= ${since}
+           AND at < ${now} AND NOT EXISTS (SELECT 1 FROM runs o WHERE o.id = e.run_id)
          ORDER BY at, source_rowid`,
     )
+    const ownNotes = checked(
+      `run_events`,
+      NoteRows,
+      await tx`
+        SELECT run_id::text, detail FROM run_events WHERE kind = ${RunEventKind.Note}
+           AND at >= ${since} AND at < ${now}
+         ORDER BY at, id`,
+    )
+    // The new engine's queue items of the window, as `q`, in its live projects only: a project in
+    // shadow mode started nothing, so its items are what the tick would have done.
+    const ownLive = () =>
+      tx`q.updated_at >= ${since} AND q.updated_at < ${now}
+        AND q.project IN (SELECT p.project FROM queue_projects p WHERE NOT p.shadow)`
+    // Whether the new engine worked the mirrored item `q` in the window, so its row wins. A queued
+    // or dropped row is only the tick's plan: the tick drops an issue the old engine closed.
+    const heldHere = () =>
+      tx`SELECT 1 FROM queue_items o WHERE lower(o.issue) = lower(q.issue)
+        AND o.status NOT IN (${QueueStatus.Queued}, ${QueueStatus.Dropped})
+        AND o.updated_at >= ${since} AND o.updated_at < ${now}
+        AND o.project IN (SELECT p.project FROM queue_projects p WHERE NOT p.shadow)`
     const done = checked(
       `engine_queue`,
       DoneRows,
       await tx`
-        SELECT q.issue, q.title, r.result,
+        SELECT * FROM (SELECT q.issue, q.title, r.result,
           (SELECT l.to_issue FROM engine_issue_links l
             WHERE l.from_issue = q.issue AND l.kind = 'step_of'
             ORDER BY l.to_issue COLLATE "C" LIMIT 1) AS step_of,
@@ -202,20 +260,68 @@ export async function readDigest(
           ARRAY(SELECT l.from_issue FROM engine_issue_links l
             JOIN engine_queue d ON d.issue = l.from_issue
             WHERE l.to_issue = q.issue AND l.kind = 'blocked_by' AND d.status <> 'dropped'
-            ORDER BY l.from_issue COLLATE "C") AS dependents
+            ORDER BY l.from_issue COLLATE "C") AS dependents,
+          q.updated_at
           FROM engine_queue q LEFT JOIN engine_runs r ON r.id = q.run_id
          WHERE q.status = 'done' AND q.updated_at >= ${since} AND q.updated_at < ${now}
-         ORDER BY q.updated_at, q.issue COLLATE "C"`,
+           AND NOT EXISTS (${heldHere()})
+        UNION ALL
+        SELECT q.issue, q.title,
+          -- A done item keeps no run: its last ended run on the issue wrote its answer.
+          (SELECT o.result FROM runs o WHERE lower(o.issue) = lower(q.issue)
+             AND o.ended_at < ${now} ORDER BY o.ended_at DESC, o.id DESC LIMIT 1),
+          (SELECT l.to_issue FROM engine_issue_links l
+            WHERE l.from_issue = q.issue AND l.kind = 'step_of'
+            ORDER BY l.to_issue COLLATE "C" LIMIT 1),
+          ARRAY(SELECT l.from_issue FROM engine_issue_links l
+            WHERE l.to_issue = q.issue AND l.kind = 'step_of'
+            ORDER BY l.from_issue COLLATE "C"),
+          ARRAY(SELECT l.from_issue FROM issue_links l
+            JOIN queue_items d ON lower(d.issue) = lower(l.from_issue)
+            WHERE lower(l.to_issue) = lower(q.issue) AND l.kind = 'blocked_by'
+              AND d.status <> ${QueueStatus.Dropped}
+            ORDER BY l.from_issue COLLATE "C"),
+          q.updated_at
+          FROM queue_items q
+         WHERE q.status = ${QueueStatus.Done} AND ${ownLive()}
+        ) u ORDER BY updated_at, issue COLLATE "C"`,
     )
-    const held = (status: string) =>
+    const held = (status: string, own: QueueStatus) =>
       tx`
-        SELECT q.issue, q.reason, q.run_id::text, q.waits_on, r.result
+        SELECT * FROM (SELECT q.issue, q.reason, q.run_id::text, q.waits_on, r.result, q.updated_at
           FROM engine_queue q LEFT JOIN engine_runs r ON r.id = q.run_id
          WHERE q.status = ${status} AND q.updated_at >= ${since}
-           AND q.updated_at < ${now}
-         ORDER BY q.updated_at, q.issue COLLATE "C"`
-    const blocked = checked(`engine_queue`, QueueRows, await held(`blocked`))
-    const waiting = checked(`engine_queue`, QueueRows, await held(`waiting`))
+           AND q.updated_at < ${now} AND NOT EXISTS (${heldHere()})
+        UNION ALL
+        SELECT q.issue, q.reason, q.run_id::text, to_jsonb(q.waits_on), o.result, q.updated_at
+          FROM queue_items q LEFT JOIN runs o ON o.id = q.run_id
+         WHERE q.status = ${own} AND ${ownLive()}
+        ) u ORDER BY updated_at, issue COLLATE "C"`
+    const blocked = checked(`engine_queue`, QueueRows, await held(`blocked`, QueueStatus.Blocked))
+    const waiting = checked(`engine_queue`, QueueRows, await held(`waiting`, QueueStatus.Waiting))
+    // A blocker is closed when its issue is done in either queue, or when the newest state a link
+    // recorded of it says so: the report asks GitHub nothing.
+    const refs = [...new Set(waiting.flatMap((row) => waitsOnOf(row.waits_on)))]
+    const closed = new Set(
+      checked(
+        `issue_links`,
+        ClosedRows,
+        await tx`
+          SELECT lower(ref) AS ref FROM unnest(${tx.array(refs)}::text[]) ref
+           WHERE EXISTS (SELECT 1 FROM queue_items d
+                          WHERE lower(d.issue) = lower(ref) AND d.status = ${QueueStatus.Done})
+              OR EXISTS (SELECT 1 FROM engine_queue d
+                          WHERE lower(d.issue) = lower(ref) AND d.status = 'done')
+              OR NOT (SELECT s.open FROM (
+                    SELECT l.open, l.at FROM issue_links l
+                     WHERE lower(l.to_issue) = lower(ref) AND l.at < ${now}
+                    UNION ALL
+                    SELECT l.open, l.seen_at FROM engine_issue_links l
+                     WHERE lower(l.to_issue) = lower(ref) AND l.kind = 'blocked_by'
+                       AND l.open IS NOT NULL AND l.seen_at < ${now}
+                  ) s ORDER BY s.at DESC LIMIT 1)`,
+      ).map((row) => row.ref),
+    )
     const lessons = checked(
       `engine_lessons`,
       LessonRows,
@@ -247,7 +353,9 @@ export async function readDigest(
          ORDER BY at, source_rowid`,
     )
     const byRun = new Map<string, string[]>()
-    for (const note of notes) byRun.set(note.run_id, [...byRun.get(note.run_id) ?? [], note.detail])
+    for (const note of [...notes, ...ownNotes]) {
+      byRun.set(note.run_id, [...byRun.get(note.run_id) ?? [], note.detail])
+    }
     return {
       since,
       runs: runs.map((row): ReportRun => ({
@@ -276,7 +384,7 @@ export async function readDigest(
         issue: row.issue,
         reason: row.reason,
         runId: row.run_id,
-        waitsOn: waitsOnOf(row.waits_on),
+        waitsOn: markClosed(waitsOnOf(row.waits_on), closed),
         prs: answerOf(row.result)?.prs ?? [],
       })),
       lessons: lessons.map((row): LessonKind => ({

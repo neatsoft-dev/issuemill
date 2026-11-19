@@ -2,10 +2,25 @@
 
 How the new engine writes the daily report the owner reads each morning, as the old engine's
 digest does ([spy4x/ringmaster#182](https://github.com/spy4x/ringmaster/issues/182)). It reads the
-mirror's tables, read only, so the same facts give the same text as the old report. Four facts can
-come from this instance instead: the new engine's runs in today's spend and the daily budget set
-here (both item 2 below), the slowest steps, which the [transcript import](engine-import.md) writes
-(item 6 below), and, while a project is live, the engine's own pause (item 7 below).
+mirror's tables, read only, so the same facts give the same text as the old report. Some facts come
+from this instance as well:
+
+- **The new engine's own runs** (`runs`, with their notes from `run_events`) join the mirrored runs.
+  Both are needed: a run a skill starts with `agent-run start` is written to the old engine's SQLite
+  file and reaches this report only through the mirror, while a run the new engine starts is only in
+  `runs`. A run in both counts once, as the new engine's row. The new engine has no child
+  runs and no follow-up causes, so its runs add to neither the follow-up nor the deadline-request
+  line; a run that hit its deadline counts as timed out.
+- **The new engine's queue** (`queue_items`) joins the mirrored queue for its live projects only: a
+  project in shadow mode starts nothing, so its items are only what the tick would have done. An
+  issue the new engine worked in the window (waiting, claimed, blocked or done) shows once, as the
+  new engine's row. A queued or dropped row is only the tick's plan, so the mirror's row stays: an
+  issue the old engine finished, which the tick then dropped, still counts as merged. A done item
+  keeps no run,
+  so its PRs and summary come from the latest run that ended on its issue.
+- Today's spend and the daily budget set here (item 2 below), the slowest steps, which the
+  [transcript import](engine-import.md) writes (item 6 below), and, while a project is live, the
+  engine's own pause (item 7 below).
 
 Until the handover ([spy4x/ringmaster#60](https://github.com/spy4x/ringmaster/issues/60)), the
 report runs in shadow mode: it is printed, and never pushed, because the old engine still pushes its
@@ -55,7 +70,10 @@ Then, in this order, each section only when it has something:
    [set here](engine-budget.md), else the mirrored one), the window's, the merged issues per $100,
    and how many done issues were features, split steps and dependencies.
 3. **Failures**: failed, timed-out, over-budget and out-of-turns runs, and the blocked issues.
-4. **Waiting**: the waiting issues with their PRs and what they wait on.
+4. **Waiting**: the waiting issues with their PRs and what they wait on. A blocker the database
+   knows is closed reads `spy4x/seed#4 (closed)`: it is done in either queue, or the newest state a
+   link recorded of it (`issue_links`, the mirror's `engine_issue_links`) is closed. The report asks
+   GitHub nothing, so a blocker closed after its link was last recorded still reads as open.
 5. **Obstacles**: the open `p1-tooling` issues of every `spy4x/*` repository, or a line that says
    `gh` could not list them in 60 seconds.
 6. **Bottlenecks**: the load holds, the 5 lesson kinds with the most minutes, and the 5 slowest
@@ -80,7 +98,9 @@ of them. A push ntfy took is a `pushes` row of kind 4.
 Before that, `--ntfy` sends nothing and records nothing. The output then ends with
 `Push skipped: shadow mode, ENGINE_PUSHES_LIVE is not true before the handover.`
 
-The daily unit runs `engine:report --since 24h --ntfy` at 09:00: [install it](homelab-engine-jobs.md#the-daily-report).
+The daily unit runs `engine:report --since 24h --ntfy` at 09:00 local time
+(`infra/systemd/ringmaster-next-engine-report.timer`, missed runs caught up on boot):
+[install and enable it](homelab-engine-jobs.md#the-daily-report).
 
 ## Next
 

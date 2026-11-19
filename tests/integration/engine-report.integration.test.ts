@@ -14,8 +14,8 @@ import {
   fakeNtfy,
 } from "@server/engine-pushes/testing/fake-ntfy.ts"
 import { DIGEST_TITLE, main, SHADOW_SKIP } from "@server/engine-report/cli.ts"
-import type { Obstacle, ReportRun } from "@server/engine-report/digest.ts"
-import { readDigest } from "@server/engine-report/read.ts"
+import { digestText, type Obstacle, type ReportRun } from "@server/engine-report/digest.ts"
+import { CLOSED_MARK, readDigest } from "@server/engine-report/read.ts"
 import {
   EARLY_MICROS,
   FULL,
@@ -593,6 +593,157 @@ Deno.test(`--ntfy when live sends one digest push and records it`, async () => {
     const rows = await sql`SELECT kind, title, run_id, live FROM pushes`
     expect([...rows]).toEqual([
       { kind: PushKind.Digest, title: DIGEST_TITLE, run_id: null, live: true },
+    ])
+  })
+})
+
+/** A run in the new engine's own `runs` table; status codes as `RunStatus`, 2 done. */
+async function insertOwnRun(
+  sql: postgres.Sql,
+  run: {
+    id: string
+    issue?: string
+    status: number
+    start: Date
+    end: Date | null
+    result?: unknown
+  },
+) {
+  await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+      max_turns, issue, started_at, ended_at, status, cost_micros, result)
+    VALUES (${run.id}, 'lead', 3, 'opus', 'medium', '/home/me/sync/code', 600, 1000000, 10,
+      ${run.issue ?? null}, ${run.start}, ${run.end}, ${run.status}, 2500000,
+      ${run.result === undefined ? null : sql.json(run.result as postgres.JSONValue)})`
+}
+
+/** A queue item of the new engine; status codes as `QueueStatus`: 2 waiting, 6 done. */
+async function ownItem(
+  sql: postgres.Sql,
+  issue: string,
+  status: number,
+  over: { runId?: string; waitsOn?: string[] } = {},
+) {
+  await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, waits_on,
+      run_id, planned_at, updated_at)
+    VALUES (${uuidV7()}, ${issue}, ${issue.split(`/`)[1].split(`#`)[0]}, 'Own item', 'backlog', 1,
+      ${status}, ${sql.array(over.waitsOn ?? [])}, ${over.runId ?? null}, ${at(`10T00:00`)},
+      ${at(`12T01:00`)})`
+}
+
+const liveProject = (sql: postgres.Sql, project: string, shadow = false) =>
+  sql`INSERT INTO queue_projects (project, shadow, updated_at) VALUES (${project}, ${shadow}, now())`
+
+Deno.test(`a run in the new engine's own table that ended in the window is in the report`, async () => {
+  await withSchema(async (sql) => {
+    const id = uuidV7()
+    await insertOwnRun(sql, { id, status: 2, start: at(`12T00:00`), end: at(`12T01:00`) })
+    await sql`INSERT INTO run_events (id, run_id, at, kind, detail)
+      VALUES (${uuidV7()}, ${id}, ${at(`12T00:30`)}, 10, 'Own note')`
+    const facts = await readDigest(sql, SINCE, NOW)
+    expect(facts.runs.map((r) => [r.id, r.status, r.lead, r.costMicros])).toEqual([
+      [id, `done`, true, 2_500_000],
+    ])
+    expect(facts.notes.get(id)).toEqual([`Own note`])
+  })
+})
+
+Deno.test(`a run in both the mirror and the new engine's table counts once, as the new engine's row`, async () => {
+  await withSchema(async (sql) => {
+    const id = uuidV7()
+    await insertRun(sql, {
+      ...plainRun({ id, status: `running`, end: null }),
+      start: at(`12T00:00`),
+    })
+    await insertOwnRun(sql, { id, status: 2, start: at(`12T00:00`), end: at(`12T01:00`) })
+    const facts = await readDigest(sql, SINCE, NOW)
+    expect(facts.runs.map((r) => [r.id, r.status])).toEqual([[id, `done`]])
+  })
+})
+
+Deno.test(`an item the new engine finished shows as merged once, with its last run's PRs`, async () => {
+  await withSchema(async (sql) => {
+    await liveProject(sql, `seed`)
+    await insertOwnRun(sql, {
+      id: uuidV7(),
+      issue: `spy4x/seed#7`,
+      status: 2,
+      start: at(`12T00:00`),
+      end: at(`12T01:00`),
+      result: { summary: `Shipped the form.`, prs: [`https://github.com/spy4x/seed/pull/8`] },
+    })
+    await ownItem(sql, `spy4x/seed#7`, 6)
+    // The mirror has the same issue done too: it counts once.
+    await queue(sql, `spy4x/seed#7`, `done`, `12T00:30`)
+    const facts = await readDigest(sql, SINCE, NOW)
+    expect(facts.done.map((d) => [d.issue, d.prs, d.summary])).toEqual([
+      [`spy4x/seed#7`, [`https://github.com/spy4x/seed/pull/8`], `Shipped the form.`],
+    ])
+    expect(digestText({ ...facts, obstacles: [] })).toContain(`(1 merged for $2.50)`)
+  })
+})
+
+Deno.test(`an item of a project in shadow mode is left out, as the tick only planned it`, async () => {
+  await withSchema(async (sql) => {
+    await liveProject(sql, `financy`, true)
+    await ownItem(sql, `spy4x/financy#8`, 6)
+    expect((await readDigest(sql, SINCE, NOW)).done).toEqual([])
+  })
+})
+
+Deno.test(`a waiting item shows what it waits on, its closed blockers marked closed`, async () => {
+  await withSchema(async (sql) => {
+    await liveProject(sql, `ringmaster-next`)
+    const runId = uuidV7()
+    await insertOwnRun(sql, {
+      id: runId,
+      issue: `spy4x/ringmaster-next#205`,
+      status: 5,
+      start: at(`12T00:00`),
+      end: at(`12T01:00`),
+      result: { prs: [`https://github.com/spy4x/ringmaster-next/pull/210`] },
+    })
+    await ownItem(sql, `spy4x/ringmaster-next#205`, 2, {
+      runId,
+      waitsOn: [`spy4x/ringmaster-next#204`, `spy4x/ringmaster-next#300`],
+    })
+    const link = (to: string, open: boolean) =>
+      sql`INSERT INTO issue_links (from_issue, to_issue, kind, open, at)
+        VALUES ('spy4x/ringmaster-next#205', ${to}, 'blocked_by', ${open}, ${at(`11T00:00`)})`
+    await link(`spy4x/ringmaster-next#204`, false)
+    await link(`spy4x/ringmaster-next#300`, true)
+    // A mirrored item whose blocker is done in the mirror's queue.
+    await queue(sql, `spy4x/seed#9`, `waiting`, `12T00:00`, { waitsOn: [`spy4x/seed#10`] })
+    await queue(sql, `spy4x/seed#10`, `done`, `11T10:00`)
+    const facts = await readDigest(sql, SINCE, NOW)
+    expect(facts.waiting.map((w) => [w.issue, w.waitsOn, w.prs])).toEqual([
+      [`spy4x/seed#9`, [`spy4x/seed#10${CLOSED_MARK}`], []],
+      [
+        `spy4x/ringmaster-next#205`,
+        [`spy4x/ringmaster-next#204${CLOSED_MARK}`, `spy4x/ringmaster-next#300`],
+        [`https://github.com/spy4x/ringmaster-next/pull/210`],
+      ],
+    ])
+  })
+})
+
+Deno.test(`an issue the old engine finished stays merged when the new queue only dropped it`, async () => {
+  await withSchema(async (sql) => {
+    await liveProject(sql, `seed`)
+    await queue(sql, `spy4x/seed#11`, `done`, `12T00:30`)
+    // The tick drops an issue that closed: a plan, not work the new engine did.
+    await ownItem(sql, `spy4x/seed#11`, 3)
+    expect((await readDigest(sql, SINCE, NOW)).done.map((d) => d.issue)).toEqual([
+      `spy4x/seed#11`,
+    ])
+  })
+})
+
+Deno.test(`a blocker done in the new engine's queue is marked closed`, async () => {
+  await withSchema(async (sql) => {
+    await queue(sql, `spy4x/seed#12`, `waiting`, `12T00:00`, { waitsOn: [`spy4x/seed#13`] })
+    await ownItem(sql, `spy4x/seed#13`, 6)
+    expect((await readDigest(sql, SINCE, NOW)).waiting.map((w) => w.waitsOn)).toEqual([
+      [`spy4x/seed#13${CLOSED_MARK}`],
     ])
   })
 })

@@ -1,8 +1,9 @@
 # The new engine's daily report (docs/engine-report.md): reads the last 24 hours from the mirror's
-# engine_ tables of this checkout's Postgres, read only, and the open p1-tooling issues with
-# /usr/bin/gh, signed in as the user. Until the handover (ENGINE_PUSHES_LIVE=true) --ntfy sends
-# nothing: the report only goes to the journal, so the owner never gets two digests. Started by the
-# timer of the same name; install and check it as docs/homelab-engine-jobs.md, "The daily report", says.
+# engine_ tables and the new engine's own runs and queue in this checkout's Postgres, read only,
+# and the open p1-tooling issues with /usr/bin/gh, signed in as the user. Until the handover
+# (ENGINE_PUSHES_LIVE=true) --ntfy sends nothing: the report only goes to the journal, so the owner
+# never gets two digests. Started by the timer of the same name; install and check it as
+# docs/homelab-engine-jobs.md, "The daily report", says.
 [Unit]
 Description=Ringmaster (next): the new engine's daily report
 After=network-online.target
