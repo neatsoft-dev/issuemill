@@ -10,7 +10,7 @@
  */
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { RunMode } from "@domain/engine"
+import { type FollowUpCause, RunMode } from "@domain/engine"
 import {
   BRIEF_LESSON_KINDS,
   type LessonGroup,
@@ -330,7 +330,8 @@ async function continueOne(
     }
     const refused = parkedRefusal(parked, deps.home)
     if (refused) return deps.log(`starter: ${label} refused for good: ${refused}`)
-    const { body } = await deps.start({ ...continueInput(parked, brief, facts), id })
+    const input = { ...continueInput(parked, brief, facts), id, cause: `handoff` as const }
+    const { body } = await deps.start(input)
     if (body.success) return deps.log(`starter: ${label} started: ${JSON.stringify(body.output)}`)
     deps.log(`starter: ${label} failed: ${oneLine(body.error)}`)
     await deps.giveBackParked(id)
@@ -451,13 +452,14 @@ export async function guard(deps: Pick<StarterDeps, `oldEngineState`>): Promise<
 }
 
 /**
- * Claims `issue` and starts its lead run under the claimed id, and logs how that went. A start that
- * answers a failure gives the item back. A start that throws keeps the claim, because its unit may
+ * Claims `issue` and starts its lead run under the claimed id, recording the decision's `cause`,
+ * and logs how that went. A start that answers a failure gives the item back. A start that throws keeps the claim, because its unit may
  * be running: the lease decides (`expireClaims`, `store.ts`).
  */
 async function startOne(
   deps: StarterDeps,
   issue: string,
+  cause: FollowUpCause | undefined,
   start: StartWhy,
   brief: string,
   facts: PassFacts,
@@ -471,7 +473,12 @@ async function startOne(
     if (!await deps.claim(issue, id, leaseUntil, now)) {
       return deps.log(`starter: ${issue} skipped: it is no longer queued`)
     }
-    const { body } = await deps.start({ ...leadInput(item, brief, deps.home, start, facts), id })
+    const input = {
+      ...leadInput(item, brief, deps.home, start, facts),
+      id,
+      ...(cause ? { cause } : {}),
+    }
+    const { body } = await deps.start(input)
     if (body.success) return deps.log(`starter: ${issue} started: ${JSON.stringify(body.output)}`)
     deps.log(`starter: ${issue} failed: ${oneLine(body.error)}`)
     await deps.giveBack(id)
@@ -482,15 +489,16 @@ async function startOne(
 
 /**
  * Starts a lead run on `item` without claiming a queue row: merge on green's run on a red pipeline
- * (`merge-green.ts`), whose item may have no row. The caller has passed {@link guard} and records
- * the start per head. `notStarted` is true only when no run can be running: the brief could
- * not be read, or the start answered a failure; a start that throws may have left a unit running.
- * Its brief has no `Why now` line, since the item's reason says why, but the load and the open
- * lessons, as {@link passFacts} reads them.
+ * or a conflict (`merge-green.ts`), whose item may have no row, recorded with `cause`. The caller
+ * has passed {@link guard} and records the start per head. `notStarted` is true only when no run
+ * can be running: the brief could not be read, or the start answered a failure; a start that
+ * throws may have left a unit running. Its brief has no `Why now` line, since the item's reason
+ * says why, but the load and the open lessons, as {@link passFacts} reads them.
  */
 export async function startUnqueued(
   deps: Pick<StarterDeps, `leadBrief` | `start` | `home` | `signals` | `openLessons` | `log`>,
   item: BriefItem,
+  cause: FollowUpCause,
 ): Promise<{ line: string; notStarted: boolean }> {
   let brief: string
   try {
@@ -503,6 +511,7 @@ export async function startUnqueued(
     const { body } = await deps.start({
       ...leadInput(item, brief, deps.home, NO_WHY, await passFacts(deps)),
       id: uuidV7(),
+      cause,
     })
     if (body.success) {
       return { line: `started a lead run: ${JSON.stringify(body.output)}`, notStarted: false }
@@ -532,8 +541,10 @@ export async function startDecided(
         stale: decision.stale === true,
         mergeRun: decision.mergeRun === true,
       }
+      const { cause } = decision
       return [
-        (brief: string, facts: PassFacts) => startOne(deps, decision.issue!, start, brief, facts),
+        (brief: string, facts: PassFacts) =>
+          startOne(deps, decision.issue!, cause, start, brief, facts),
       ]
     }
     if (decision.kind === DecisionKind.Continue && decision.parked) {

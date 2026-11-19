@@ -1997,11 +1997,12 @@ const settledRow = (
       ${over.handoff ?? null}, ${over.merges ? sql.json(over.merges as never) : null},
       ${over.watches ? sql.json(over.watches as never) : null}, ${NOW}, ${NOW})`
 
-Deno.test(`a held pass lets an item with a stored handoff through as a finishing run`, async () => {
+Deno.test(`a held pass lets an item with a stored handoff through as a finishing handoff run`, async () => {
   await withSchema(async (sql) => {
     await project(sql, FINANCY, 5)
     await settledRow(sql, `${FINANCY}#1`, { handoff: `Next: open the PR.` })
-    await tick(deps(sql, github(P1(1), P1(2)), BUSY))
+    const result = await tick(deps(sql, github(P1(1), P1(2)), BUSY))
+    expect(result?.decisions[0].cause).toBe(`handoff`)
     expect(await held(sql)).toEqual([
       [DecisionKind.WouldStart, `${FINANCY}#1`, `next in the queue: p1`],
       [DecisionKind.Skipped, `${FINANCY}#2`, `held: ${WHY}`],
@@ -2707,15 +2708,16 @@ Deno.test(`a JSR wake missing from the shadow queue is made with the old row's r
   })
 })
 
-Deno.test(`a watch that passed goes first and outside its project's limit`, async () => {
+Deno.test(`a watch that passed goes first and outside its project's limit, as a merge follow-up`, async () => {
   await withSchema(async (sql) => {
     await run(sql)
-    const { rows } = await wakeTick(sql, { watches: watch(), rank: 5 }, pipeline(`success`))
+    const { rows, result } = await wakeTick(sql, { watches: watch(), rank: 5 }, pipeline(`success`))
     expect(rows).toEqual([
       [DecisionKind.WouldStart, `${FINANCY}#1`, `woken: ${WATCHED} passed`],
       [DecisionKind.Skipped, `${FINANCY}#2`, `financy has 2 of 1 lead runs`],
     ])
     expect((await decisions(sql))[0].rank).toBe(0)
+    expect(result?.decisions.map((d) => d.cause)).toEqual([`merge`, undefined])
   })
 })
 
@@ -2732,13 +2734,17 @@ Deno.test(`a watch that passed still waits under a full ceiling`, async () => {
   })
 })
 
-Deno.test(`a watch that failed would start, under its project's limit`, async () => {
+Deno.test(`a watch that failed would start, under its project's limit, as a stopped-merge follow-up`, async () => {
   await withSchema(async (sql) => {
-    const { rows } = await wakeTick(sql, { watches: watch() }, pipeline(`failure`))
+    const { rows, result } = await wakeTick(sql, { watches: watch() }, pipeline(`failure`))
     expect(rows[0]).toEqual([
       DecisionKind.WouldStart,
       `${FINANCY}#1`,
       `woken: ${WATCHED} ended failure`,
+    ])
+    expect(result?.decisions.map((d) => [d.issue, d.cause])).toEqual([
+      [`${FINANCY}#1`, `merge-stopped`],
+      [`${FINANCY}#2`, undefined],
     ])
   })
 })

@@ -3,6 +3,7 @@
  *
  * @module
  */
+import type { FollowUpCause } from "@domain/engine"
 import type { Candidate } from "./plan.ts"
 
 /** Where a queue item stands. */
@@ -229,6 +230,8 @@ export interface Decision {
   parked?: string
   /** What a `plan` decision's planning run plans; not stored, the starter briefs it. */
   plan?: PlanStart
+  /** Why a `start` decision's run is a follow-up run; not stored, the starter records it. */
+  cause?: FollowUpCause
   /** A `start` on a stale claim; not stored, the starter's brief says so. */
   stale?: boolean
   /** A `start` whose merge's checks went green (`MergeRun.after`); not stored, the brief says so. */

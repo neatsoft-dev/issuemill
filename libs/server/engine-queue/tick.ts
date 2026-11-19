@@ -25,6 +25,7 @@ import {
   waitOnBlockers,
 } from "./build.ts"
 import { carryOldHolds, withoutLiveOldQueue } from "./carry-over.ts"
+import { followUpCause } from "./follow-up.ts"
 import { focusBlockers, focusRepos, inFocus } from "./focus.ts"
 import { adoptGates, sweepGates } from "./gate-sweep.ts"
 import type { GitHub } from "./github.ts"
@@ -715,10 +716,12 @@ async function pass(
     const stale = state.stale.has(item.issue) || found.stale
     const reason = startReason(item, stale, wokenReason(wake))
     const kind = live.has(item.project) ? DecisionKind.Start : DecisionKind.WouldStart
+    const cause = followUpCause(mergeRun, handoff)
     decide({
       kind,
       reason,
       ...of(item),
+      ...(cause ? { cause } : {}),
       ...(stale ? { stale } : {}),
       ...(passesLimit ? { mergeRun: true } : {}),
     })

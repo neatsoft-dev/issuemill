@@ -652,7 +652,7 @@ Deno.test(`a red PR on a new head is restarted again`, async () => {
   expect(ci.restarts).toEqual([`3/41`])
 })
 
-Deno.test(`a red PR that failed on a deterministic step starts a lead run instead`, async () => {
+Deno.test(`a red PR that failed on a deterministic step starts a red-ci lead run instead`, async () => {
   const { ci, leads, log } = await run([candidate()], redOn([`ECONNRESET`], `lint`))
   expect(ci.restarts).toEqual([])
   expect(ci.logReads).toEqual([])
@@ -661,6 +661,7 @@ Deno.test(`a red PR that failed on a deterministic step starts a lead run instea
     `${PR} is red: it failed on deterministic steps ("lint"), so it was not restarted. Read the ` +
     `failed step's log in Woodpecker before you change anything.`,
   ]])
+  expect(leads.causes).toEqual([`red-ci`])
   expect(log).toEqual([`merge-green: ${PR} started a lead run`])
 })
 
@@ -916,7 +917,7 @@ Deno.test(`a merge of main whose only conflict was deno.lock is pushed with a co
   expect(log[0]).toContain(`pushed ${OTHER}`)
 })
 
-Deno.test(`a conflict in other files starts one lead run naming them, claimed once per head`, async () => {
+Deno.test(`a conflict in other files starts one conflict lead run naming them, claimed once per head`, async () => {
   const fakes = mergingTo(stopped(`these files conflict: "a.ts", "b.ts"`))
   const first = await run([candidate()], conflicting(), undefined, fakes)
   expect(first.leads.started.map(({ source, reason }) => [source, reason])).toEqual([[
@@ -925,6 +926,7 @@ Deno.test(`a conflict in other files starts one lead run naming them, claimed on
     `conflict: "a.ts", "b.ts". Merge origin/main into the branch, resolve the conflict, and run ` +
     `the reviewer gate again on the new head.`,
   ]])
+  expect(first.leads.causes).toEqual([`conflict`])
   expect(first.log).toEqual([`merge-green: ${PR} started a lead run`])
   expect(first.writes).toEqual([])
   expect([...first.heads.rows]).toEqual([`${PR}@${HEAD}:5`])

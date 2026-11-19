@@ -8,9 +8,10 @@ from this instance as well:
 - **The new engine's own runs** (`runs`, with their notes from `run_events`) join the mirrored runs.
   Both are needed: a run a skill starts with `agent-run start` is written to the old engine's SQLite
   file and reaches this report only through the mirror, while a run the new engine starts is only in
-  `runs`. A run in both counts once, as the new engine's row. The new engine has no child
-  runs and no follow-up causes, so its runs add to neither the follow-up nor the deadline-request
-  line; a run that hit its deadline counts as timed out.
+  `runs`. A run in both counts once, as the new engine's row. The starter records a follow-up
+  run's cause in `runs.cause` ([engine-queue.md](engine-queue.md#when-a-pass-runs)), so those runs
+  count in the follow-up line. The new engine has no child runs, so its runs add nothing to the
+  deadline-request line; a run that hit its deadline counts as timed out.
 - **The new engine's queue** (`queue_items`) joins the mirrored queue for its live projects only: a
   project in shadow mode starts nothing, so its items are only what the tick would have done. An
   issue the new engine worked in the window (waiting, claimed, blocked or done) shows once, as the
@@ -61,7 +62,8 @@ the window's runs ended:
   it ended parked and the `merge` list in its result is not empty, whatever the list holds.
 - `Follow-up runs: merge 4 ($3.10, median wait 12 min), conflict 2 ($1.05)`, when the tick started
   any: by cause, the most expensive first. The wait runs from the end of the issue's previous
-  top-level lead run to the follow-up's start, and a run with no such lead run has no wait.
+  top-level lead run of either engine to the follow-up's start, and a run with no such lead run
+  has no wait.
 - `Deadline: 2 lead runs ended at their deadline, $4.00`, when there are any: top-level lead runs
   that timed out, or that parked when their latest stop request since their last launch was the
   deadline's.

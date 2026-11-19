@@ -22,7 +22,7 @@ import { finalStatus } from "./final-status.ts"
 import type { RunFilesPort } from "./files.ts"
 import { ingest } from "./ingest.ts"
 import { answerPushes, warnOver } from "./pushes.ts"
-import { RunMode } from "@domain/engine"
+import { type FollowUpCause, RunMode } from "@domain/engine"
 import {
   DEADLINE_WRAP_MIN_DEADLINE_SEC,
   DEADLINE_WRAP_SEC,
@@ -114,6 +114,8 @@ export interface StartInput {
   id?: string
   /** The issue or pull request it works on, `owner/repo#n`. */
   issue?: string
+  /** Why the starter starts it, for a follow-up run; none for a fresh one. */
+  cause?: FollowUpCause
 }
 
 /** Each mode's name, as the CLI prints it. */
@@ -171,6 +173,7 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
     costMicros: null,
     turns: null,
     result: null,
+    cause: input.cause ?? null,
   }
   if (!await insertRun(deps.sql, run)) return fail(`a lead already runs on ${run.issue}`)
   const paths = runFiles(deps.runsDir, run.id)

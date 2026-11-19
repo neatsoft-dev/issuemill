@@ -250,7 +250,7 @@ export async function startingPass(
     ci,
     redHeads: redHeads(deps.sql, deps.now),
     room: room ? leadRoom(room) : NO_ROOM,
-    startLead: (item) => startUnqueued(starter, item),
+    startLead: (item, cause) => startUnqueued(starter, item, cause),
     mergeMain,
     checkouts,
     log,

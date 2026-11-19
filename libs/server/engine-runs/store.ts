@@ -51,10 +51,10 @@ function toRun(row: postgres.Row): Run {
 export async function insertRun(sql: postgres.Sql, run: Run): Promise<boolean> {
   const added = await sql`
     INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros, max_turns,
-      allow, issue, started_at, status)
+      allow, issue, started_at, status, cause)
     VALUES (${run.id}, ${run.name}, ${run.mode}, ${run.model}, ${run.effort}, ${run.cwd},
       ${run.deadlineSec}, ${run.budgetMicros}, ${run.maxTurns}, ${sql.array(run.allow)},
-      ${run.issue}, ${run.startedAt}, ${RunStatus.Running})
+      ${run.issue}, ${run.startedAt}, ${RunStatus.Running}, ${run.cause ?? null})
     ON CONFLICT (issue) WHERE status = 1 AND mode = 3 AND issue IS NOT NULL DO NOTHING`
   return added.count === 1
 }

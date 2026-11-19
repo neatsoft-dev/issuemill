@@ -4,7 +4,7 @@
  *
  * @module
  */
-import type { RunMode } from "@domain/engine"
+import type { FollowUpCause, RunMode } from "@domain/engine"
 
 /** Where a run stands. The numbers are stored in `runs.status`. */
 export enum RunStatus {
@@ -84,6 +84,11 @@ export interface Run {
   turns: number | null
   /** The run's structured answer plus the CLI result event's `subtype`; null until it ends. */
   result: Record<string, unknown> | null
+  /**
+   * Why the starter started it, for a follow-up run (`runs.cause`). Written at the start and read
+   * only by the report's SQL, so a run read back leaves it out.
+   */
+  cause?: FollowUpCause | null
 }
 
 /** How long a graceful stop waits for the run to wrap up before the supervisor stops it at once. */

@@ -160,7 +160,7 @@ function fake(over: Partial<StarterDeps> = {}) {
   return { deps, inputs, lines, reads, claims, givenBack, parkedClaims, parkedBack, planClaims }
 }
 
-Deno.test(`a start decision starts one lead run with the lead's limits`, async () => {
+Deno.test(`a start decision without a cause starts one lead run with the lead's limits and no cause`, async () => {
   const { deps, inputs, claims } = fake()
   await startDecided([decision(ISSUE)], deps)
   expect(inputs).toEqual([{
@@ -650,7 +650,7 @@ Deno.test(`a title over the limit is cut`, () => {
   expect(text).not.toContain(`x`.repeat(501))
 })
 
-Deno.test(`a continue decision starts a lead run from the parked row's folder, model and handoff`, async () => {
+Deno.test(`a continue decision starts a handoff follow-up from the parked row's folder, model and handoff`, async () => {
   const { deps, inputs, parkedClaims } = fake()
   await startDecided([continuing], deps)
   expect(parkedClaims).toEqual([{ parkedId: PARKED.id, runId: inputs[0].id }])
@@ -669,7 +669,14 @@ Deno.test(`a continue decision starts a lead run from the parked row's folder, m
     brief: `The brief.\n\n## Your issue\n\n- Issue: ${ISSUE}\n- Continues: the parked run ` +
       `${PARKED.id}, from its handoff\n\n## The last run's handoff\n\n${PARKED.handoff}\n\n` +
       `## Open lessons\n\nNone yet.`,
+    cause: `handoff`,
   }])
+})
+
+Deno.test(`a start decision with a cause records it on its run`, async () => {
+  const { deps, inputs } = fake()
+  await startDecided([{ ...decision(ISSUE), cause: `merge` }], deps)
+  expect(inputs.map(({ issue, cause }) => [issue, cause])).toEqual([[ISSUE, `merge`]])
 })
 
 Deno.test(`a continuation another starter claimed first starts nothing`, async () => {
@@ -742,7 +749,7 @@ const planning = (plan: PlanStart = PLAN): Decision => ({
   plan,
 })
 
-Deno.test(`a plan decision starts one planning run in its repository's folder with the plan limits`, async () => {
+Deno.test(`a plan decision starts one planning run in its repository's folder with the plan limits and no cause`, async () => {
   const { deps, inputs, planClaims } = fake()
   await startDecided([planning()], deps)
   expect(planClaims).toEqual([{
@@ -889,14 +896,18 @@ const unqueued = (
   brief: () => Promise<string>,
   start: (input: StartInput) => Promise<Outcome> = () => Promise.resolve(started),
 ) =>
-  startUnqueued({
-    leadBrief: brief,
-    start,
-    home: `/home/me`,
-    signals: signals(20, 1),
-    openLessons: () => Promise.resolve([kind(`ci-red`, 9)]),
-    log: () => {},
-  }, item(ISSUE, { reason: `red` }))
+  startUnqueued(
+    {
+      leadBrief: brief,
+      start,
+      home: `/home/me`,
+      signals: signals(20, 1),
+      openLessons: () => Promise.resolve([kind(`ci-red`, 9)]),
+      log: () => {},
+    },
+    item(ISSUE, { reason: `red` }),
+    `red-ci`,
+  )
 
 Deno.test(`a lead run outside the queue starts with the item's brief`, async () => {
   const inputs: StartInput[] = []
@@ -907,6 +918,7 @@ Deno.test(`a lead run outside the queue starts with the item's brief`, async () 
   expect(result).toEqual({ line: `started a lead run: {"id":"run-1"}`, notStarted: false })
   expect(inputs.map(({ issue, mode }) => [issue, mode])).toEqual([[ISSUE, RunMode.Lead]])
   expect(inputs[0].brief).toContain(`- Where an earlier run left it: red`)
+  expect(inputs[0].cause).toBe(`red-ci`)
 })
 
 Deno.test(`a lead run outside the queue gets the load and the open lessons, and no Why now`, async () => {

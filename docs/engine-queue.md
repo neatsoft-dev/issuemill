@@ -413,6 +413,11 @@ JSON on one line prefixed `dispatcher:`. After the tick has committed, the start
   `~/sync/code`, with a deadline of 3 hours, a budget of $100 and at most 99999 turns. It records
   its issue in `runs.issue`, and a second lead on an issue a lead runs on is refused
   ([engine-runs.md](engine-runs.md#one-lead-per-issue)): its start answers a failure.
+- **Its cause** goes to `runs.cause` when it is a follow-up run, for the
+  [report](engine-report.md): `merge` when it finishes a merge whose watch passed with steps
+  after it, `merge-stopped` when that watch stopped, `handoff` for an item with a handoff and for
+  a `continue` row, and none for a fresh item or a planning run (`follow-up.ts`). Merge on green's
+  lead runs record `red-ci` and `conflict`.
 - **Its brief** is `lead-brief.md`, the old engine's lead brief, then `## Your issue` with the issue,
   title, source and where an earlier run left it, read from the item's `queue_items` row. Each value
   is cut to one line of at most 500 characters. Then `- Why now:` with the tick's reason for the

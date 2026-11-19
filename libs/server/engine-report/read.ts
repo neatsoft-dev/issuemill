@@ -183,22 +183,35 @@ export async function readDigest(
          WHERE ${ownInWindow()}
          ) u ORDER BY started_at, id COLLATE "C"`,
     )
-    // The wait runs from the latest end of another top-level lead run on the same issue that ended
-    // by this run's start.
+    // Both engines' follow-up runs, a mirrored one the new engine holds too read from its row. The
+    // wait runs from the latest end of another top-level lead run of either engine on the same
+    // issue that ended by this run's start.
     const followUps = checked(
-      `engine_runs`,
+      `engine_runs and runs`,
       FollowUpRows,
       await tx`
-        SELECT r.cause, r.cost_micros::float8 AS cost_micros,
-               EXTRACT(EPOCH FROM r.started_at - (
-                 SELECT MAX(p.ended_at) FROM engine_runs p
-                  WHERE p.issue = r.issue AND p.id <> r.id AND p.parent IS NULL
-                    AND p.mode = ${RunMode.Lead}
-                    AND p.ended_at <= r.started_at
+        WITH f AS (
+          SELECT r.id, r.issue, r.cause, r.cost_micros::float8 AS cost_micros, r.started_at
+            FROM engine_runs r
+           WHERE r.cause IS NOT NULL AND ${inWindow()}
+             AND NOT EXISTS (SELECT 1 FROM runs o WHERE o.id = r.id)
+          UNION ALL
+          SELECT o.id, o.issue, o.cause, o.cost_micros::float8, o.started_at
+            FROM runs o
+           WHERE o.cause IS NOT NULL AND ${ownInWindow()}
+        ), leads AS (
+          SELECT id, issue, ended_at FROM engine_runs
+           WHERE parent IS NULL AND mode = ${RunMode.Lead}
+          UNION ALL
+          SELECT id, issue, ended_at FROM runs WHERE mode = ${RunMode.Lead}
+        )
+        SELECT f.cause, f.cost_micros,
+               EXTRACT(EPOCH FROM f.started_at - (
+                 SELECT MAX(p.ended_at) FROM leads p
+                  WHERE p.issue = f.issue AND p.id <> f.id AND p.ended_at <= f.started_at
                ))::float8 / 60 AS wait_minutes
-          FROM engine_runs r
-         WHERE r.cause IS NOT NULL AND ${inWindow()}
-         ORDER BY r.started_at, r.id`,
+          FROM f
+         ORDER BY f.started_at, f.id`,
     )
     // A parked run's latest stop request since its latest launch, as the old `sinceLaunch` reads
     // it; events at or after `now` had not happened yet in a past window.

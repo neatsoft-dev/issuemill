@@ -2230,11 +2230,15 @@ CREATE TABLE runs (
     estimate_recent JSONB NOT NULL DEFAULT '[]',
     -- The issue or pull request it works on, `owner/repo#n`: GitHub numbers both from one sequence.
     issue TEXT,
+    -- Why the starter started a follow-up run (docs/engine-report.md); NULL for a fresh one.
+    cause TEXT,
     CONSTRAINT runs_name_check CHECK (length(name) BETWEEN 1 AND 100),
     CONSTRAINT runs_mode_check CHECK (mode IN (1, 2, 3, 4)),
     CONSTRAINT runs_status_check CHECK (status BETWEEN 1 AND 10),
     CONSTRAINT runs_limits_check CHECK (deadline_sec > 0 AND budget_micros > 0 AND max_turns > 0),
-    CONSTRAINT runs_ended_check CHECK ((status = 1) = (ended_at IS NULL))
+    CONSTRAINT runs_ended_check CHECK ((status = 1) = (ended_at IS NULL)),
+    CONSTRAINT runs_cause_check
+        CHECK (cause IN ('merge', 'conflict', 'red-ci', 'merge-stopped', 'handoff'))
 );
 
 CREATE INDEX runs_running ON runs (started_at) WHERE status = 1;

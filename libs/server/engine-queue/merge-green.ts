@@ -11,6 +11,7 @@
  *
  * @module
  */
+import type { FollowUpCause } from "@domain/engine"
 import { OWNER } from "@server/engine-waiting/classify.ts"
 import { type CiPipelines, judgeRed, RedKind } from "./ci-flake.ts"
 import { type CheckoutPorts, closeOut, prIssues } from "./close-out.ts"
@@ -334,8 +335,8 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState`> {
   redHeads: RedHeads
   /** The room for lead runs this pass. */
   room: LeadRoom
-  /** Starts a lead run on `item`, outside the queue (`startUnqueued`, `starter.ts`). */
-  startLead(item: BriefItem): Promise<LeadStart>
+  /** Starts a lead run on `item` for `cause`, outside the queue (`startUnqueued`, `starter.ts`). */
+  startLead(item: BriefItem, cause: FollowUpCause): Promise<LeadStart>
   /** Merges a conflicting PR's base branch into it (`merge-main.ts`). */
   mergeMain: MergeMain
   /** git and the home of the checkouts, for the close-out after a merge; `null` cleans none. */
@@ -385,7 +386,7 @@ async function settleRed(pr: MergeCandidate, urls: string[], deps: MergeDeps): P
     source: RED_SOURCE,
     reason: `${pr.pr} is red: ${reason}${READ_LOG}`,
     handoff: null,
-  })
+  }, `red-ci`)
   if (started.notStarted) await deps.redHeads.release(pr.pr, pr.head, RedAct.Lead)
   else deps.room.take(pr.item)
   return started.line
@@ -442,7 +443,7 @@ async function settleConflict(pr: MergeCandidate, view: MergeView, deps: MergeDe
       `${merged.why}. Merge ${base} into the branch, resolve the conflict, and run the reviewer ` +
       `gate again on the new head.`,
     handoff: null,
-  })
+  }, `conflict`)
   if (started.notStarted) await deps.redHeads.release(pr.pr, pr.head, RedAct.Conflict)
   else deps.room.take(pr.item)
   return started.line

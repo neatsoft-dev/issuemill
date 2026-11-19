@@ -607,14 +607,90 @@ async function insertOwnRun(
     start: Date
     end: Date | null
     result?: unknown
+    cause?: string
+    /** The lead mode when left out. */
+    mode?: number
   },
 ) {
   await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
-      max_turns, issue, started_at, ended_at, status, cost_micros, result)
-    VALUES (${run.id}, 'lead', 3, 'opus', 'medium', '/home/me/sync/code', 600, 1000000, 10,
-      ${run.issue ?? null}, ${run.start}, ${run.end}, ${run.status}, 2500000,
-      ${run.result === undefined ? null : sql.json(run.result as postgres.JSONValue)})`
+      max_turns, issue, started_at, ended_at, status, cost_micros, result, cause)
+    VALUES (${run.id}, 'lead', ${run.mode ?? 3}, 'opus', 'medium', '/home/me/sync/code', 600,
+      1000000, 10, ${run.issue ?? null}, ${run.start}, ${run.end}, ${run.status}, 2500000,
+      ${run.result === undefined ? null : sql.json(run.result as postgres.JSONValue)},
+      ${run.cause ?? null})`
 }
+
+/** A finished run of the new engine on `spy4x/a#1`, as {@link plainRun} gives the mirror's. */
+const ownRun = (over: Partial<Parameters<typeof insertOwnRun>[1]> = {}) => ({
+  id: uuidV7(),
+  issue: `spy4x/a#1`,
+  status: 2,
+  start: at(`12T00:00`),
+  end: at(`12T00:10`),
+  ...over,
+})
+
+Deno.test(`a new-engine follow-up counts with its cost and waits from the issue's previous lead run`, async () => {
+  await withSchema(async (sql) => {
+    await insertOwnRun(sql, ownRun({ end: at(`12T00:20`) }))
+    await insertOwnRun(sql, ownRun({ end: at(`12T00:30`), mode: 1 }))
+    await insertOwnRun(
+      sql,
+      ownRun({ start: at(`12T00:40`), end: at(`12T00:45`), cause: `handoff` }),
+    )
+    expect((await readDigest(sql, SINCE, NOW)).followUps).toEqual([
+      { cause: `handoff`, costMicros: 2_500_000, waitMinutes: 20 },
+    ])
+  })
+})
+
+Deno.test(`a follow-up in both the mirror and the new engine's table counts once, with the new engine's cause`, async () => {
+  await withSchema(async (sql) => {
+    const id = uuidV7()
+    await insertRun(
+      sql,
+      plainRun({ id, start: at(`12T00:40`), end: at(`12T00:45`), cause: `conflict` }),
+    )
+    await insertOwnRun(
+      sql,
+      ownRun({ id, start: at(`12T00:40`), end: at(`12T00:45`), cause: `red-ci` }),
+    )
+    expect((await readDigest(sql, SINCE, NOW)).followUps).toEqual([
+      { cause: `red-ci`, costMicros: 2_500_000, waitMinutes: null },
+    ])
+  })
+})
+
+Deno.test(`a new-engine follow-up with no earlier lead run on its issue has no wait`, async () => {
+  await withSchema(async (sql) => {
+    await insertOwnRun(sql, ownRun({ issue: `spy4x/a#2`, end: at(`12T00:20`) }))
+    await insertOwnRun(sql, ownRun({ start: at(`12T00:40`), end: null, status: 1, cause: `merge` }))
+    expect((await readDigest(sql, SINCE, NOW)).followUps).toEqual([
+      { cause: `merge`, costMicros: 2_500_000, waitMinutes: null },
+    ])
+  })
+})
+
+Deno.test(`a new-engine follow-up waits from an old-engine lead run on its issue`, async () => {
+  await withSchema(async (sql) => {
+    await insertRun(sql, plainRun({ end: at(`12T00:25`) }))
+    await insertOwnRun(
+      sql,
+      ownRun({ start: at(`12T00:40`), end: at(`12T00:45`), cause: `merge-stopped` }),
+    )
+    expect((await readDigest(sql, SINCE, NOW)).followUps).toEqual([
+      { cause: `merge-stopped`, costMicros: 2_500_000, waitMinutes: 15 },
+    ])
+  })
+})
+
+Deno.test(`the runs table refuses a cause the old engine never had`, async () => {
+  await withSchema(async (sql) => {
+    await expect(insertOwnRun(sql, ownRun({ cause: `retry` }))).rejects.toThrow(
+      `runs_cause_check`,
+    )
+  })
+})
 
 /** A queue item of the new engine; status codes as `QueueStatus`: 2 waiting, 6 done. */
 async function ownItem(

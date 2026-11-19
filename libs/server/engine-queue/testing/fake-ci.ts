@@ -4,6 +4,7 @@
  *
  * @module
  */
+import type { FollowUpCause } from "@domain/engine"
 import type { CiPipelines, Pipeline, PipelineRef } from "../ci-flake.ts"
 import {
   type LeadRoom,
@@ -112,13 +113,16 @@ export function roomOf(limit = 9, over: Partial<RoomState> = {}): LeadRoom {
 /** When {@link roomOf}'s pass runs. */
 export const ROOM_NOW = new Date(`2026-11-12T05:00:00.000Z`)
 
-/** A lead starter that records each item and answers `answer`. */
+/** A lead starter that records each item and its cause, and answers `answer`. */
 export function fakeLeads(answer: LeadStart = { line: `started a lead run`, notStarted: false }) {
   const started: BriefItem[] = []
+  const causes: FollowUpCause[] = []
   return {
     started,
-    startLead: (item: BriefItem) => {
+    causes,
+    startLead: (item: BriefItem, cause: FollowUpCause) => {
       started.push(item)
+      causes.push(cause)
       return Promise.resolve(answer)
     },
   }
