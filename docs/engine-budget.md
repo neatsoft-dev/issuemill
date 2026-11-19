@@ -43,15 +43,16 @@ Two sets take one lock, so the second reads the first's budget and answers 409.
 
 ## Who reads it
 
-Now, a project's page, Spend and the daily report read the budget set here when there is one,
-else the mirrored `engine_meta.daily_budget_usd` (`readBudget` in
-`libs/server/engine-overview/read-budget.ts`). The set itself is `setBudget` in
+Now, a project's page, Spend and the daily report read the budget set here when there is one. Without
+one they show $300 while any project is live, else the mirrored `engine_meta.daily_budget_usd`
+(`readBudget` in `libs/server/engine-overview/read-budget.ts`). The set itself is `setBudget` in
 `libs/server/engine-settings/budget.ts`.
 
 The set never writes `engine_meta` nor the old engine's file, so the old engine keeps its own
 budget until the handover ([spy4x/ringmaster#60](https://github.com/spy4x/ringmaster/issues/60)).
-The tick reads only the mirrored budget, so the shadow tick keeps comparing with the old engine
-honestly ([engine-queue.md](engine-queue.md#what-it-reads)).
+A tick with a live project stops at the budget the pages show. A tick with none reads only the
+mirrored budget, so the shadow tick keeps comparing with the old engine honestly
+([engine-queue.md](engine-queue.md#what-it-reads)).
 
 ## Next
 

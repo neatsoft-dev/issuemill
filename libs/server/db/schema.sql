@@ -2491,6 +2491,21 @@ CREATE TABLE daily_budget (
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
 );
 
+-- The new engine's own pause (docs/engine-queue.md): a row means paused. One row at most.
+CREATE TABLE engine_pause (
+    id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
+    reason TEXT NOT NULL CHECK (reason <> ''),
+    updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
+);
+
+-- The new engine's own usage reading, in percent (docs/engine-queue.md). One row at most.
+CREATE TABLE engine_usage (
+    id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
+    session INT4 NOT NULL,
+    weekly INT4 NOT NULL,
+    read_at TIMESTAMPTZ(3) NOT NULL
+);
+
 -- The tick's gate sweep (docs/engine-queue.md): when the last sweep started, one row at most, and
 -- each PR head it adopted.
 CREATE TABLE gate_sweep (

@@ -72,6 +72,11 @@ async function project(sql: postgres.Sql, repo: string, leads: number | null) {
   }
 }
 
+/** A low usage reading taken at `at`, which a live project's pass needs to start anything. */
+const freshUsage = (sql: postgres.Sql, at: Date) =>
+  sql`INSERT INTO engine_usage (session, weekly, read_at) VALUES (10, 10, ${at})
+    ON CONFLICT (id) DO UPDATE SET read_at = excluded.read_at`
+
 /** Adds a run of the old engine on financy. */
 async function run(sql: postgres.Sql, id: string, mode: number, status = `running`) {
   await sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, deadline_sec,
@@ -100,6 +105,49 @@ Deno.test(`the signals count running lead and planning runs against the mirror's
     expect((await readSignals(sql)).settings).toBe(before)
     await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', 'owner away')`
     expect((await readSignals(sql)).settings).not.toBe(before)
+  })
+})
+
+Deno.test(`with a live project, the signals read the own pause and lead limits`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, `spy4x/financy`, 1)
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+      VALUES ('financy', FALSE, ${NOW})`
+    expect((await readSignals(sql)).free).toBe(true)
+    // The mirror's copy freezes when the old engine stops, so it must not slow the passes.
+    await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', 'old engine stopped')`
+    expect((await readSignals(sql)).free).toBe(true)
+    await sql`INSERT INTO engine_pause (reason) VALUES ('owner away')`
+    expect((await readSignals(sql)).free).toBe(false)
+    await sql`DELETE FROM engine_pause`
+    await sql`INSERT INTO project_lead_limits (project, max_leads, updated_by)
+      VALUES ('financy', 0, 1)`
+    expect((await readSignals(sql)).free).toBe(false)
+    // A project added here has a slot through the limit set here.
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('oko', 'spy4x/oko')`
+    await sql`INSERT INTO project_lead_limits (project, max_leads, updated_by)
+      VALUES ('oko', 1, 1)`
+    expect((await readSignals(sql)).free).toBe(true)
+  })
+})
+
+Deno.test(`with no live project, the signals ignore the own pause and lead limits`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, `spy4x/financy`, 1)
+    await sql`INSERT INTO engine_pause (reason) VALUES ('owner away')`
+    await sql`INSERT INTO project_lead_limits (project, max_leads, updated_by)
+      VALUES ('financy', 0, 1)`
+    expect((await readSignals(sql)).free).toBe(true)
+  })
+})
+
+Deno.test(`with a live project, a read without the own pause table throws`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, `spy4x/financy`, 1)
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+      VALUES ('financy', FALSE, ${NOW})`
+    await sql`DROP TABLE engine_pause`
+    await expect(readSignals(sql)).rejects.toThrow(`engine_pause`)
   })
 })
 
@@ -181,6 +229,7 @@ Deno.test(`a live project's run starts only after the tick's transaction has com
     await project(sql, `spy4x/financy`, 1)
     await sql`INSERT INTO queue_projects (project, shadow, updated_at)
       VALUES ('financy', FALSE, ${NOW})`
+    await freshUsage(sql, NOW)
     const seen: { kinds: number[]; brief: string }[] = []
     const { deps } = starter(sql, async (input) => {
       // Another connection of the pool sees only what the tick has committed.
@@ -254,6 +303,7 @@ const tickDeps = (sql: postgres.Sql, at: Date) => ({
 /** One pass at `at`, whose tick must succeed; answers the lines it logged. */
 async function passAt(sql: postgres.Sql, at: Date, deps: StarterDeps): Promise<string[]> {
   const log: string[] = []
+  await freshUsage(sql, at)
   await startingPass(tickDeps(sql, at), { ...deps, now: () => at }, (text) => log.push(text))
   expect(log.at(-1)).toMatch(/^dispatcher: \{"success":true,/)
   return log
@@ -721,7 +771,7 @@ Deno.test(`a shadow-mode pass claims nothing`, async () => {
 Deno.test(`a paused pass still expires a claim`, async () => {
   await withSchema(async (sql) => {
     await liveFinancy(sql)
-    await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', 'owner away')`
+    await sql`INSERT INTO engine_pause (reason) VALUES ('owner away')`
     await queueRow(sql, QueueStatus.Claimed, uuidV7(), PAST)
     const { deps } = starter(sql, () => Promise.resolve())
     const log = await passAt(sql, NOW, deps)

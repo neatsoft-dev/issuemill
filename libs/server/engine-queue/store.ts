@@ -229,8 +229,8 @@ export async function savePlan(
 }
 
 /** The projects set off shadow mode; every other project is in it. */
-export async function liveProjects(tx: postgres.TransactionSql): Promise<Set<string>> {
-  const rows = await tx<{ project: string }[]>`
+export async function liveProjects(sql: postgres.Sql): Promise<Set<string>> {
+  const rows = await sql<{ project: string }[]>`
     SELECT project FROM queue_projects WHERE NOT shadow`
   return new Set(rows.map((row) => row.project))
 }

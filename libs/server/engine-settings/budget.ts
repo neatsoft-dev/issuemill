@@ -2,7 +2,7 @@
  * The daily budget set from the API (docs/engine-budget.md): stored in
  * this instance's own one-row `daily_budget`, never in the mirrored `engine_meta`, which the mirror
  * overwrites, and never in the old engine's file. Pages read the effective budget through
- * `readBudget` (`@server/engine-overview/read-budget.ts`); the dispatcher and the tick do not.
+ * `readBudget` (`@server/engine-overview/read-budget.ts`); a tick with a live project obeys it too.
  *
  * @module
  */

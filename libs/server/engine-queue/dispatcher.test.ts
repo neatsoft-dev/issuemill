@@ -161,6 +161,27 @@ Deno.test(`pause and the overall ceiling leave no free slot, and change the sett
   expect(signalsOf(r).settings).not.toBe(before)
 })
 
+Deno.test(`with a live project, the own pause leaves no free slot and changes the settings`, () => {
+  const live = { ...rows(), ownPause: null }
+  expect(signalsOf(live).free).toBe(true)
+  const paused = { ...live, ownPause: `owner away` }
+  expect(signalsOf(paused).free).toBe(false)
+  expect(signalsOf(paused).settings).not.toBe(signalsOf(live).settings)
+})
+
+Deno.test(`with a live project, a frozen mirrored pause neither takes the slot nor counts`, () => {
+  const live = { ...rows(), ownPause: null }
+  const frozen = { ...live, meta: [{ key: `paused`, value: `old engine stopped` }] }
+  expect(signalsOf(frozen).free).toBe(true)
+  expect(signalsOf(frozen).settings).toBe(signalsOf(live).settings)
+})
+
+Deno.test(`with no live project, the mirrored pause still leaves no free slot`, () => {
+  const shadow = { ...rows(), meta: [{ key: `paused`, value: `owner away` }] }
+  expect(signalsOf(shadow).free).toBe(false)
+  expect(signalsOf(rows()).free).toBe(true)
+})
+
 Deno.test(`the settings change with the registered projects and ignore the rows' order`, () => {
   const r = rows()
   r.meta = [{ key: `paused`, value: `x` }, { key: `max_leads`, value: `2` }]

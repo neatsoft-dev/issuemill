@@ -72,6 +72,7 @@ import { repoOf, textBlockers } from "./refs.ts"
 import { heldReleases, releaseSteps } from "./releases.ts"
 import { ceilingFull, noLeadRoom, type Slot } from "./room.ts"
 import { resumable, staleClaims } from "./stale.ts"
+import { ownInputs } from "./own-settings.ts"
 import { NO_FOCUS, stopReason } from "./stops.ts"
 import {
   expireClaims,
@@ -197,7 +198,8 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * the expired claims are queued again (`expireClaims`), then, before the stops as in the old tick,
  * each gate-passed PR it found is a `would_start` row (or `skipped` while a run holds its item)
  * that takes no lead slot. Then the red mains (`red-main.ts`), also
- * before the stops and skipped entirely while the old engine is paused: a `would_hold_merge` row per
+ * before the stops and skipped entirely while the pass is paused (by the own pause with a live
+ * project, else by the old engine's): a `would_hold_merge` row per
  * held item, and a `would_file_fix` and a `would_alert` row per new streak. Then the releases
  * (`releases.ts`), under the same condition: a `would_release_step` row per stage not recorded yet
  * and a `would_hold_release` row per held queued release. Then the stops (paused,
@@ -245,7 +247,9 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
     if (!await lockTick(tx)) return null
     // Before the rows are read and the stops, so a paused pass frees an expired claim too.
     for (const issue of await expireClaims(tx, now)) lines.push(`lease expired: ${issue}`)
-    const inputs = await readInputs(tx, now)
+    const live = await liveProjects(tx)
+    const mirrored = await readInputs(tx, now)
+    const inputs = live.size > 0 ? await ownInputs(tx, mirrored, now) : mirrored
     // Before the stops, as in the old tick: a gate-passed PR is adopted at any limit.
     decisions.push(...await adoptGates(tx, swept.found, inputs.running, now))
     // Before the stops too: the old `mergeReady` returns at once only while paused.
@@ -258,9 +262,8 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
       changed: new Set(),
       handoffGone: new Set(),
     }
-    const live = await liveProjects(tx)
     const started: Slot[] = []
-    const reason = stopReason(inputs)
+    const reason = stopReason(inputs, live.size > 0)
     const signals = readOnce(deps.signals)
     const hold = reason ? null : await heldBy(inputs.loadLimits, signals)
     const held: HeldPass | null = hold && {

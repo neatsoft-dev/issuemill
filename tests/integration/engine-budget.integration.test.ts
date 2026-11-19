@@ -13,6 +13,7 @@ import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
 import { createOldEngine, insertRow } from "@server/engine-mirror/testing/old-engine.ts"
 import { setBudget } from "@server/engine-settings/budget.ts"
 import { readEngineOverview, readEngineProject } from "@server/engine-overview/read-overview.ts"
+import { readBudget } from "@server/engine-overview/read-budget.ts"
 import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
 import { readInputs } from "@server/engine-queue/mirror.ts"
 import { readDigest } from "@server/engine-report/read.ts"
@@ -365,6 +366,20 @@ Deno.test(`a set leaves the old engine's file, the mirrored engine_meta and the 
     expect(await tickBudget(sql)).toBe(250)
     expect(await shown(sql, app)).toEqual({ now: 600, project: 600, spend: 600, report: 600 })
     db.close()
+  })
+})
+
+Deno.test(`the pages show the mirrored budget until a project is live, then $300, then the own one`, async () => {
+  await withSchema(async (sql) => {
+    await sql`INSERT INTO engine_meta (key, value) VALUES ('daily_budget_usd', '1000')`
+    expect(await readBudget(sql)).toBe(1000)
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+      VALUES ('financy', TRUE, ${NOW})`
+    expect(await readBudget(sql)).toBe(1000)
+    await sql`UPDATE queue_projects SET shadow = FALSE`
+    expect(await readBudget(sql)).toBe(300)
+    await sql`INSERT INTO daily_budget (usd, updated_by) VALUES (40, 1)`
+    expect(await readBudget(sql)).toBe(40)
   })
 })
 

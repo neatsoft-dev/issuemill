@@ -2,7 +2,8 @@
  * A project's lead limit set from the API (docs/engine-projects.md, "Set the lead limit"): stored
  * in this instance's own `project_lead_limits`, never in the mirrored `engine_project_limits` or
  * `engine_limit_changes`, which the mirror overwrites, and never in the old engine's file. Pages
- * read the effective limit through `v_lead_limits`; the dispatcher and the queue mirror do not.
+ * read the effective limit through `v_lead_limits`, and so do the dispatcher and the tick while a
+ * project is live.
  *
  * @module
  */

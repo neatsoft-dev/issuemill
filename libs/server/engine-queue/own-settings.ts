@@ -1,0 +1,85 @@
+/**
+ * The new engine's own settings, which a pass with a live project decides on instead of the
+ * mirror's copies, because those stop changing once the old engine is off (docs/engine-queue.md,
+ * "What it reads"). Read only.
+ *
+ * @module
+ */
+import type postgres from "postgres"
+import { DAILY_BUDGET_USD } from "@domain/engine"
+import { type Inputs, planningOf, readPaused, type Usage, USAGE_MAX_AGE_MS } from "./mirror.ts"
+import { liveProjects } from "./store.ts"
+
+/** The `engine_usage` row. */
+export interface UsageRow {
+  session: number
+  weekly: number
+  read_at: Date
+}
+
+/** The usage `row` holds at `now`, or `null` when there is none, it is stale or it is dated ahead. */
+export function ownUsage(row: UsageRow | undefined, now: Date): Usage | null {
+  if (!row) return null
+  const age = now.getTime() - row.read_at.getTime()
+  return age >= 0 && age < USAGE_MAX_AGE_MS ? { session: row.session, weekly: row.weekly } : null
+}
+
+/** Why the new engine is paused (`engine_pause`), or `null`. */
+export async function readOwnPause(sql: postgres.Sql): Promise<string | null> {
+  const [row] = await sql<{ reason: string }[]>`SELECT reason FROM engine_pause`
+  return row?.reason ?? null
+}
+
+/** Why a pass is paused: the own pause while a project is live, else the mirrored one. */
+export async function readPassPause(sql: postgres.Sql): Promise<string | null> {
+  return (await liveProjects(sql)).size > 0 ? await readOwnPause(sql) : await readPaused(sql)
+}
+
+/** The lead limits in force: each one set here, else the mirrored one. */
+export function readOwnLimits(sql: postgres.Sql) {
+  return sql<{ project: string; max_leads: number }[]>`
+    SELECT project, max_leads FROM v_lead_limits`
+}
+
+/**
+ * Every registered project with its lead limit, 0 without one: the mirrored ones by position, then
+ * the ones added in this instance by name.
+ */
+export function readOwnProjects(sql: postgres.Sql) {
+  return sql<{ name: string; repo: string; leads: number }[]>`
+    SELECT p.name, p.repo, COALESCE(l.max_leads, 0) AS leads FROM (
+      SELECT name, repo, position, 0 AS added FROM engine_projects
+      UNION ALL
+      SELECT a.name, a.repo, 0, 1 FROM projects_added a
+       WHERE NOT EXISTS (SELECT 1 FROM engine_projects e WHERE e.name = a.name)
+    ) p LEFT JOIN v_lead_limits l ON l.project = p.name
+    ORDER BY p.added, p.position, p.name`
+}
+
+/**
+ * `mirrored` with the pause, budget, lead limits, focus and usage replaced by the new engine's own,
+ * read inside the tick's transaction. A focus repository the mirror gives no lead limit keeps its
+ * mirrored planning order and input too, so it is not planned again on every pass.
+ */
+export async function ownInputs(
+  tx: postgres.Sql,
+  mirrored: Inputs,
+  now: Date,
+): Promise<Inputs> {
+  const [budget] = await tx<{ usd: number }[]>`SELECT usd FROM daily_budget`
+  const [usage] = await tx<UsageRow[]>`SELECT session, weekly, read_at FROM engine_usage`
+  const limits = await readOwnLimits(tx)
+  const focus = (await readOwnProjects(tx)).filter((p) => p.leads > 0).map((p) => p.repo)
+  const planning = await tx<{ key: string; value: string }[]>`
+    SELECT key, value FROM engine_meta
+     WHERE key LIKE 'planner_order:%' OR key LIKE 'planner_input:%'`
+  return {
+    ...mirrored,
+    ...planningOf(new Map(planning.map((row) => [row.key, row.value])), focus),
+    paused: await readOwnPause(tx),
+    budgetUsd: budget?.usd ?? DAILY_BUDGET_USD,
+    limits: new Map(limits.map((row) => [row.project, row.max_leads])),
+    focus,
+    usage: ownUsage(usage, now),
+  }
+}

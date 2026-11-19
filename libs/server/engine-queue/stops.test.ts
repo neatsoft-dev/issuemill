@@ -8,7 +8,7 @@ import {
   USAGE_MAX_AGE_MS,
   usageOf,
 } from "./mirror.ts"
-import { stopReason } from "./stops.ts"
+import { stopReason, USAGE_UNKNOWN } from "./stops.ts"
 import { inputs, running } from "./testing/inputs.ts"
 
 const NOW = new Date(`2026-11-12T05:00:00Z`)
@@ -44,6 +44,32 @@ Deno.test(`usage stops at 90% of the session and 95% of the week, not a point be
   expect(at(89.9, 94.9)).toBe(null)
   expect(at(90, 0)).toBe(`session usage at 90%`)
   expect(at(0, 95)).toBe(`weekly usage at 95%`)
+})
+
+Deno.test(`unknown usage stops a live pass, and only a live one`, () => {
+  expect(stopReason(inputs({ usage: null }), true)).toBe(USAGE_UNKNOWN)
+  expect(stopReason(inputs({ usage: null }), false)).toBe(null)
+  expect(stopReason(inputs({ usage: null }))).toBe(null)
+})
+
+Deno.test(`a live pass with a usage reading below the limits stops nothing`, () => {
+  expect(stopReason(inputs({ usage: { session: 89, weekly: 94 } }), true)).toBe(null)
+})
+
+Deno.test(`a live pass checks unknown usage last, after the pause, budget and ceiling`, () => {
+  const live = (over: Parameters<typeof inputs>[0]) => stopReason(inputs(over), true)
+  expect(live({ paused: `owner` })).toBe(`paused: owner`)
+  expect(live({ spentMicros: 300_000_000 })).toBe(`today's $300.00 reached the $300 budget`)
+  expect(live({ ceiling: 1, running: [lead] })).toBe(`a lead run is active`)
+})
+
+Deno.test(`a live pass keeps the 90% session and 95% weekly stops`, () => {
+  expect(stopReason(inputs({ usage: { session: 90, weekly: 0 } }), true)).toBe(
+    `session usage at 90%`,
+  )
+  expect(stopReason(inputs({ usage: { session: 0, weekly: 95 } }), true)).toBe(
+    `weekly usage at 95%`,
+  )
 })
 
 Deno.test(`a run that is no lead or planning run never fills the ceiling`, () => {

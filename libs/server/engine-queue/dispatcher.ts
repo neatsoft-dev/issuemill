@@ -17,8 +17,10 @@ import {
   runProject,
   SLOT_MODES,
 } from "./mirror.ts"
+import { readOwnLimits, readOwnPause, readOwnProjects } from "./own-settings.ts"
 import { ceilingFull } from "./room.ts"
 import { startDecided, type StarterDeps } from "./starter.ts"
+import { liveProjects } from "./store.ts"
 import type { TickDeps } from "./tick.ts"
 
 /**
@@ -67,14 +69,20 @@ export interface SignalRows {
   limits: { project: string; max_leads: number }[]
   /** The running runs of both engines. */
   runs: RunningRow[]
+  /** The own pause, `null` for none, when a project is live; left out when none is. */
+  ownPause?: string | null
 }
 
 /**
- * The signals in `rows`, counted as the tick counts them: a pause is a non-empty `paused`, the
- * ceiling is `ceilingFull`, and a run's project is `runProject`.
+ * The signals in `rows`, counted as the tick counts them: a pause is the own one when a project is
+ * live, else a non-empty `paused`, the ceiling is `ceilingFull`, and a run's project is `runProject`.
  */
 export function signalsOf(rows: SignalRows): Signals {
   const meta = new Map(rows.meta.map((row) => [row.key, row.value]))
+  const live = rows.ownPause !== undefined
+  const paused = live ? rows.ownPause : meta.get(`paused`)
+  // A live pass ignores the mirrored pause, so a change to it is no change of settings.
+  const obeyed = live ? rows.meta.filter((row) => row.key !== `paused`) : rows.meta
   const running: (RunningRun & { id: string })[] = rows.runs.map((run) => ({
     id: run.id,
     issue: run.issue,
@@ -91,30 +99,38 @@ export function signalsOf(rows: SignalRows): Signals {
     [...rows.limits].sort((a, b) => a.project.localeCompare(b.project))
       .map((row) => [row.project, row.max_leads]),
     rows.projects.map((project) => project.name).sort(),
-    [...rows.meta].sort((a, b) => a.key.localeCompare(b.key)).map((row) => [row.key, row.value]),
+    [...obeyed].sort((a, b) => a.key.localeCompare(b.key)).map((row) => [row.key, row.value]),
+    ...(live ? [rows.ownPause] : []),
   ])
   return {
     leads: leads.map((run) => run.id).sort(),
     settings,
-    free: !meta.get(`paused`) &&
+    free: !paused &&
       ceilingFull({ ceiling: ceilingOf(meta.get(`max_leads`)), running }, []) === null && below,
   }
 }
 
 /**
- * The signals in the mirror, read in one read-only snapshot. Throws when Postgres or the mirror's
+ * The signals in one read-only snapshot: the mirror's, or with a live project the own pause, lead
+ * limits and registered projects, as the tick reads them. Throws when Postgres or the mirror's
  * tables are away; the loop logs that and starts no pass.
  */
 export async function readSignals(sql: postgres.Sql): Promise<Signals> {
-  const rows = await sql.begin(`ISOLATION LEVEL REPEATABLE READ READ ONLY`, async (tx) => ({
-    meta: await tx<SignalRows[`meta`]>`
-      SELECT key, value FROM engine_meta WHERE key IN ('paused', 'max_leads')`,
-    projects: await tx<SignalRows[`projects`]>`
-      SELECT p.name, COALESCE(l.max_leads, 0) AS leads FROM engine_projects p
-        LEFT JOIN engine_project_limits l ON l.project = p.name`,
-    limits: await tx<SignalRows[`limits`]>`SELECT project, max_leads FROM engine_project_limits`,
-    runs: await readRunningRows(tx),
-  }))
+  const rows = await sql.begin(`ISOLATION LEVEL REPEATABLE READ READ ONLY`, async (tx) => {
+    const live = (await liveProjects(tx)).size > 0
+    return {
+      meta: await tx<SignalRows[`meta`]>`
+        SELECT key, value FROM engine_meta WHERE key IN ('paused', 'max_leads')`,
+      projects: live ? await readOwnProjects(tx) : await tx<SignalRows[`projects`]>`
+        SELECT p.name, COALESCE(l.max_leads, 0) AS leads FROM engine_projects p
+          LEFT JOIN engine_project_limits l ON l.project = p.name`,
+      limits: live
+        ? await readOwnLimits(tx)
+        : await tx<SignalRows[`limits`]>`SELECT project, max_leads FROM engine_project_limits`,
+      runs: await readRunningRows(tx),
+      ...(live ? { ownPause: await readOwnPause(tx) } : {}),
+    }
+  })
   return signalsOf(rows)
 }
 

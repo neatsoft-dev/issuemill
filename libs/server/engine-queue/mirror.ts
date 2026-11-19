@@ -4,13 +4,14 @@
  * the new engine's own running runs and spend from `runs`. Read
  * only: nothing here writes, and nothing starts a process. A missing row means the old engine's
  * default; a row whose value it cannot read throws, naming the row, except the usage cache, which
- * is then unreadable and stops nothing, as in the old engine.
+ * is then unreadable and stops nothing, as in the old engine. A pass with a live project replaces
+ * the pause, budget, lead limits, focus and usage with the new engine's own: `own-settings.ts`.
  *
  * @module
  */
 import type postgres from "postgres"
 import { type } from "arktype"
-import { RunMode } from "@domain/engine"
+import { DAILY_BUDGET_USD, RunMode } from "@domain/engine"
 import { stringList } from "@server/engine-overview/json.ts"
 import { EMPTY_PARK_RUNS, type EndedRun } from "./holds.ts"
 import {
@@ -32,8 +33,6 @@ import type { PendingMerge, RedMain } from "./red-main.ts"
 import { ISSUE_REF } from "./refs.ts"
 import type { ChainItem, MirroredRelease } from "./releases.ts"
 
-/** The daily budget in whole dollars when `daily_budget_usd` is unset or no valid budget. */
-export const DAILY_BUDGET_USD = 300
 /** The highest daily budget the old dashboard accepts. */
 const MAX_DAILY_BUDGET_USD = 1000
 /** The runs that take a lead slot. */
@@ -84,7 +83,7 @@ export interface ParkedRun {
 
 /** Everything the tick reads from the mirror, from one snapshot. */
 export interface Inputs {
-  /** Why the old engine is paused, or `null`. */
+  /** Why the pass is paused, or `null`: the old engine's pause, or the own one on a live pass. */
   paused: string | null
   /** The daily budget in whole dollars. */
   budgetUsd: number
@@ -242,6 +241,23 @@ export function planInputOf(value: string): PlanInput | null {
   return input instanceof type.errors ? null : input
 }
 
+/** Each of `repos`' planning order and last planning input in the `engine_meta` rows `meta`. */
+export function planningOf(
+  meta: ReadonlyMap<string, string>,
+  repos: readonly string[],
+): Pick<Inputs, `orders` | `planInputs`> {
+  const orders = new Map<string, string[]>()
+  const planInputs = new Map<string, PlanInput>()
+  for (const repo of repos) {
+    const value = meta.get(`planner_order:${repo}`)
+    if (value !== undefined) orders.set(repo, orderOf(`planner_order:${repo}`, value))
+    const input = meta.get(`planner_input:${repo}`)
+    const last = input === undefined ? null : planInputOf(input)
+    if (last) planInputs.set(repo, last)
+  }
+  return { orders, planInputs }
+}
+
 /** Why the old engine is paused (`engine_meta` key `paused`), or `null`, as the tick reads it. */
 export async function readPaused(sql: postgres.Sql): Promise<string | null> {
   const rows = await sql<{ value: string }[]>`
@@ -372,15 +388,7 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     endedRuns.set(issue, [...endedRuns.get(issue) ?? [], run])
   }
   const focus = projects.filter((p) => p.leads > 0).map((p) => p.repo)
-  const orders = new Map<string, string[]>()
-  const planInputs = new Map<string, PlanInput>()
-  for (const repo of focus) {
-    const value = meta.get(`planner_order:${repo}`)
-    if (value !== undefined) orders.set(repo, orderOf(`planner_order:${repo}`, value))
-    const input = meta.get(`planner_input:${repo}`)
-    const last = input === undefined ? null : planInputOf(input)
-    if (last) planInputs.set(repo, last)
-  }
+  const { orders, planInputs } = planningOf(meta, focus)
   return {
     paused: meta.get(`paused`) || null,
     budgetUsd: budgetOf(meta.get(`daily_budget_usd`)),

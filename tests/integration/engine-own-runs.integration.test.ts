@@ -69,6 +69,7 @@ async function liveFinancy(sql: postgres.Sql, leads: number) {
     VALUES ('financy', ${leads}, ${NOW})`
   await sql`INSERT INTO queue_projects (project, shadow, updated_at)
     VALUES ('financy', FALSE, ${NOW})`
+  await sql`INSERT INTO engine_usage (session, weekly, read_at) VALUES (10, 10, ${NOW})`
 }
 
 /** What a row of the new engine's `runs` differs in. */

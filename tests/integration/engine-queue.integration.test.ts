@@ -7,7 +7,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { main } from "@server/engine-queue/cli.ts"
 import { ghCli, type GitHub } from "@server/engine-queue/github.ts"
 import { emptyParkHeld, HOLD_UNTIL_UNPAUSED, projectHeld } from "@server/engine-queue/holds.ts"
-import { readInputs } from "@server/engine-queue/mirror.ts"
+import { readInputs, USAGE_MAX_AGE_MS } from "@server/engine-queue/mirror.ts"
 import {
   DecisionKind,
   MERGING,
@@ -21,7 +21,8 @@ import {
 } from "@server/engine-queue/queue.ts"
 import type { LoadSignals } from "@server/engine-queue/load-hold.ts"
 import { leadBriefText } from "@server/engine-queue/starter.ts"
-import { NO_FOCUS } from "@server/engine-queue/stops.ts"
+import { ownInputs } from "@server/engine-queue/own-settings.ts"
+import { NO_FOCUS, USAGE_UNKNOWN } from "@server/engine-queue/stops.ts"
 import { readBriefItem } from "@server/engine-queue/store.ts"
 import { STALE_NOTE, tick } from "@server/engine-queue/tick.ts"
 import { type ConditionReads, MAX_WATCH_MS } from "@server/engine-queue/wakes.ts"
@@ -80,6 +81,15 @@ async function project(sql: postgres.Sql, repo: string, leads: number, position 
 
 const meta = (sql: postgres.Sql, key: string, value: string) =>
   sql`INSERT INTO engine_meta (key, value) VALUES (${key}, ${value})`
+
+/** The new engine's own usage reading: by default low, and taken a minute before {@link NOW}. */
+const ownUsage = (
+  sql: postgres.Sql,
+  over: { session?: number; weekly?: number; readAt?: Date } = {},
+) =>
+  sql`INSERT INTO engine_usage (session, weekly, read_at)
+    VALUES (${over.session ?? 10}, ${over.weekly ?? 10},
+      ${over.readAt ?? new Date(NOW.getTime() - 60_000)})`
 
 /**
  * Records that the old engine just gave `repo`'s planning run its issues 1 to 100, so no test that
@@ -758,6 +768,7 @@ Deno.test(`the tick never runs anything but gh, in shadow mode or off it`, async
     await project(sql, `spy4x/seed`, 2, 1)
     await sql`INSERT INTO queue_projects (project, shadow, updated_at)
       VALUES ('seed', FALSE, ${NOW})`
+    await ownUsage(sql)
     const fake = github(issue(1, [`p1-critical`]))
     fake.issues.set(`spy4x/seed`, [issue(2, [`p1-critical`])])
     fake.views.set(`spy4x/seed#2`, fake.view(issue(2, [`p1-critical`]), `spy4x/seed`))
@@ -778,6 +789,7 @@ Deno.test(`a start takes its project's lead slot, so the next item waits for one
     await project(sql, FINANCY, 1)
     await sql`INSERT INTO queue_projects (project, shadow, updated_at)
       VALUES ('financy', FALSE, ${NOW})`
+    await ownUsage(sql)
     await tick(deps(sql, github(issue(1, [`p1-critical`]), issue(2, [`p1-critical`]))))
     const rows = (await decisions(sql)).filter((d) => d.issue !== null)
     expect(rows.map((d) => [d.kind, d.issue])).toEqual([
@@ -1248,6 +1260,222 @@ Deno.test(`paused, the gate sweep reads nothing and writes no row`, async () => 
     expect(rowsOf(result?.decisions)).toEqual([[DecisionKind.Stopped, null, `paused: owner away`]])
     expect(fake.calls).toEqual([])
     expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([])
+  })
+})
+
+/** Sets financy off shadow mode with a lead limit of `leads`, already planned. */
+async function liveFinancy(sql: postgres.Sql, leads = 1) {
+  await project(sql, FINANCY, leads)
+  await planned(sql)
+  await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+    VALUES ('financy', FALSE, ${NOW})`
+}
+
+/** The own pause, as the command of spy4x/ringmaster-next#216 will write it. */
+const ownPause = (sql: postgres.Sql) => sql`INSERT INTO engine_pause (reason) VALUES ('owner away')`
+
+/** A finished run of the old engine that spent `micros` today. */
+const spent = (sql: postgres.Sql, micros: number) =>
+  run(sql, { mode: 1, status: `done`, cost: micros })
+
+/** One tick with financy's issue 1 open; answers its decisions as `rowsOf` shows them. */
+async function tickRows(sql: postgres.Sql) {
+  return rowsOf((await tick(deps(sql, github(issue(1, [`p1-critical`])))))?.decisions)
+}
+
+const STARTS = [[DecisionKind.Start, `${FINANCY}#1`, `next in the queue: p1`]]
+
+Deno.test(`with no live project, the tick ignores the own settings and obeys the mirror`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 1)
+    await planned(sql)
+    await ownPause(sql)
+    await sql`INSERT INTO daily_budget (usd, updated_by) VALUES (0, 1)`
+    await sql`INSERT INTO project_lead_limits (project, max_leads, updated_by)
+      VALUES ('financy', 0, 1)`
+    expect(await tickRows(sql)).toEqual([
+      [DecisionKind.WouldStart, `${FINANCY}#1`, `next in the queue: p1`],
+    ])
+  })
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 1)
+    await meta(sql, `paused`, `old engine paused`)
+    expect(await tickRows(sql)).toEqual([
+      [DecisionKind.Stopped, null, `paused: old engine paused`],
+    ])
+  })
+})
+
+Deno.test(`with a live project, the own pause stops the pass with its reason`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await ownUsage(sql)
+    await ownPause(sql)
+    expect(await tickRows(sql)).toEqual([[DecisionKind.Stopped, null, `paused: owner away`]])
+  })
+})
+
+Deno.test(`with a live project, spend at the own budget stops the pass`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await ownUsage(sql)
+    await sql`INSERT INTO daily_budget (usd, updated_by) VALUES (5, 1)`
+    await spent(sql, 5_000_000)
+    expect(await tickRows(sql)).toEqual([
+      [DecisionKind.Stopped, null, `today's $5.00 reached the $5 budget`],
+    ])
+  })
+})
+
+Deno.test(`with a live project and no own budget, $300 stops the pass under a mirrored $1000`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await ownUsage(sql)
+    await meta(sql, `daily_budget_usd`, `1000`)
+    await spent(sql, 300_000_000)
+    expect(await tickRows(sql)).toEqual([
+      [DecisionKind.Stopped, null, `today's $300.00 reached the $300 budget`],
+    ])
+  })
+})
+
+Deno.test(`with a live project and no usage reading, the pass stops`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    expect(await tickRows(sql)).toEqual([[DecisionKind.Stopped, null, USAGE_UNKNOWN]])
+  })
+})
+
+Deno.test(`with a live project, a usage reading exactly 15 minutes old stops the pass`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await ownUsage(sql, { readAt: new Date(NOW.getTime() - USAGE_MAX_AGE_MS) })
+    expect(await tickRows(sql)).toEqual([[DecisionKind.Stopped, null, USAGE_UNKNOWN]])
+  })
+})
+
+Deno.test(`with a live project, a usage reading dated in the future stops the pass`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await ownUsage(sql, { readAt: new Date(NOW.getTime() + 1) })
+    expect(await tickRows(sql)).toEqual([[DecisionKind.Stopped, null, USAGE_UNKNOWN]])
+  })
+})
+
+Deno.test(`with a live project, 90% of the session or 95% of the week stops the pass`, async () => {
+  const cases = [
+    [{ session: 90 }, `session usage at 90%`],
+    [{ weekly: 95 }, `weekly usage at 95%`],
+  ] as const
+  for (const [usage, reason] of cases) {
+    await withSchema(async (sql) => {
+      await liveFinancy(sql)
+      await ownUsage(sql, usage)
+      expect(await tickRows(sql)).toEqual([[DecisionKind.Stopped, null, reason]])
+    })
+  }
+})
+
+Deno.test(`with a live project and every own setting clear, the project's issue starts`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await ownUsage(sql)
+    expect(await tickRows(sql)).toEqual(STARTS)
+  })
+})
+
+Deno.test(`with a live project, a frozen mirrored pause, budget and usage stop nothing`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await ownUsage(sql)
+    await meta(sql, `paused`, `old engine stopped`)
+    await meta(sql, `daily_budget_usd`, `0`)
+    await meta(
+      sql,
+      `usage_cache`,
+      JSON.stringify({ at: NOW.getTime() - 60_000, usage: { session: 99, weekly: 99 } }),
+    )
+    expect(await tickRows(sql)).toEqual(STARTS)
+  })
+})
+
+Deno.test(`with a live project, an own lead limit of 0 over a mirrored 3 starts nothing there`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql, 3)
+    await ownUsage(sql)
+    await sql`INSERT INTO project_lead_limits (project, max_leads, updated_by)
+      VALUES ('financy', 0, 1)`
+    expect(await tickRows(sql)).toEqual([[DecisionKind.Stopped, null, NO_FOCUS]])
+    const own = await sql.begin(async (tx) =>
+      ownInputs(tx as unknown as postgres.Sql, await readInputs(tx, NOW), NOW)
+    )
+    expect(own.limits.get(`financy`)).toBe(0)
+  })
+})
+
+Deno.test(`a live project added here is in the focus and keeps its planning input`, async () => {
+  await withSchema(async (sql) => {
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('financy', ${FINANCY})`
+    await sql`INSERT INTO project_lead_limits (project, max_leads, updated_by)
+      VALUES ('financy', 1, 1)`
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+      VALUES ('financy', FALSE, ${NOW})`
+    await planned(sql)
+    await ownUsage(sql)
+    expect(await tickRows(sql)).toEqual(STARTS)
+  })
+})
+
+Deno.test(`the own focus lists mirrored projects by position, then added ones, each once`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, `spy4x/seed`, 1, 1)
+    await project(sql, FINANCY, 1, 0)
+    await project(sql, `spy4x/rostok`, 0, 2)
+    await sql`INSERT INTO projects_added (name, repo)
+      VALUES ('oko', 'spy4x/oko'), ('financy', ${FINANCY})`
+    await sql`INSERT INTO project_lead_limits (project, max_leads, updated_by) VALUES ('oko', 1, 1)`
+    const inputs = await sql.begin(async (tx) =>
+      await ownInputs(tx as unknown as postgres.Sql, await readInputs(tx, NOW), NOW)
+    )
+    expect(inputs.focus).toEqual([FINANCY, `spy4x/seed`, `spy4x/oko`])
+  })
+})
+
+Deno.test(`with a live project, an own table that cannot be read fails the tick and writes nothing`, async () => {
+  for (const table of [`engine_pause`, `engine_usage`]) {
+    await withSchema(async (sql) => {
+      await liveFinancy(sql)
+      await sql`DROP TABLE ${sql(table)}`
+      const outcome = await main([], deps(sql, github(issue(1, [`p1-critical`]))))
+      expect(outcome.code).toBe(1)
+      expect(outcome.body).toMatchObject({ success: false })
+      expect(JSON.stringify(outcome.body)).toContain(table)
+      expect(await decisions(sql)).toEqual([])
+    })
+  }
+})
+
+Deno.test(`with a live project, the own pause stops the gate sweep`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await ownUsage(sql)
+    await ownPause(sql)
+    await sweepDue(sql)
+    const fake = gatePassed(github())
+    await tick(deps(sql, fake))
+    expect(fake.calls).toEqual([])
+    expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([])
+  })
+})
+
+Deno.test(`with a live project, a frozen mirrored pause does not stop the gate sweep`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await ownUsage(sql)
+    await meta(sql, `paused`, `old engine stopped`)
+    await sweepDue(sql)
+    await tick(deps(sql, gatePassed(github())))
+    expect((await sql`SELECT swept_at FROM gate_sweep`).length).toBe(1)
   })
 })
 

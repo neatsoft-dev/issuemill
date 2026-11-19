@@ -25,27 +25,35 @@ The tick writes only this instance's tables, never the mirror's or GitHub.
 | Source               | What the tick takes from it                                                                                                                                                                      |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | The mirror           | The old engine's settings (paused, daily budget, overall ceiling, each repository's planner order and planning input), projects and lead limits, runs, events, the issues its queue claimed, its queue rows' handoffs, merges and merge flags, its red mains, and its releases (never their recipes). |
-| The usage cache      | Session and weekly usage, as the old engine cached it. The tick never runs `claude -p /usage`.                                                                                                   |
+| The usage cache      | Session and weekly usage, as the old engine cached it, on a pass with no live project. The tick never runs `claude -p /usage`.                                                                   |
+| Own settings         | On a pass with a live project: the pause, daily budget, lead limits, focus and usage in the table below.                                                                                         |
 | GitHub, through `gh` | Focus repositories' issues and milestones, tooling fixes from `spy4x/dotfiles` and `spy4x/ringmaster`, blockers, stale claims, the checks of pull requests a handoff names, and every 10 minutes "Waiting on you" and the owner's open PRs with their comments (the gate sweep). |
 | This instance's `runs` | The new engine's running runs, which take lead slots as the old engine's do, and today's spend: each run's cost or, without one, its estimate, added to the old engine's. |
 
 A missing mirror row means the old engine's default. "Waiting on you" covers every registered
 repository ([engine-waiting.md](engine-waiting.md)).
 
-Until the handover, the tick obeys the old engine's limits, so its decisions stay comparable:
+Until the handover, a pass with no live project (every `queue_projects` row in shadow mode) obeys
+the old engine's settings, so its decisions stay comparable. A pass with at least one live project
+decides on the new engine's own settings for the whole pass, because the mirror's copies stop
+changing once the old engine is off (`own-settings.ts`):
 
-- A lead limit set in this instance ([engine-projects.md](engine-projects.md#set-the-lead-limit))
-  is not read. The handover switches the tick and the dispatcher to `v_lead_limits`.
-- A daily budget set here ([engine-budget.md](engine-budget.md)) is not read either. The handover
-  switches the tick's budget stop to it.
+| Setting         | What a pass with a live project reads                                                                                                          |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pause           | `engine_pause`: a row means paused. The mirrored pause is ignored, by the stops, the gate sweep and the dispatcher.                            |
+| Daily budget    | `daily_budget` ([engine-budget.md](engine-budget.md)), else $300. The mirrored budget is ignored.                                              |
+| Lead limits     | `v_lead_limits` ([engine-projects.md](engine-projects.md#set-the-lead-limit)), in the tick and the dispatcher.                                 |
+| Focus           | The registered projects, mirrored or added here, whose limit in `v_lead_limits` is above 0.                                                    |
+| Usage           | `engine_usage`. No row, a reading 15 minutes old or more, or one dated in the future is unknown, and unknown usage stops the pass.             |
+| Overall ceiling | Still the mirrored `max_leads`: it has no setting of its own yet.                                                                              |
 
 What bad input does:
 
 - A planner order that is no list of `owner/repo#n` fails the tick.
 - A planning input that is no `{ at, refs }` with a readable time and a list of `owner/repo#n`
   counts as missing, so the repository is planned again.
-- A usage cache that is missing, unreadable or older than 15 minutes stops nothing, as in the old
-  engine.
+- With no live project, a usage cache that is missing, unreadable or older than 15 minutes stops
+  nothing, as in the old engine. With a live project, unknown usage stops the pass.
 - Every GitHub answer is checked against its expected shape, and every call has a deadline.
 
 ## One pass
@@ -56,7 +64,8 @@ item moved on closed ([engine-waiting.md](engine-waiting.md#the-tick-step)). It 
 pass; what it did is the output's `waiting`.
 
 Then, also outside the transaction, **the gate sweep** reads GitHub, as the old engine's
-`adoptGatePassed` does, at most every 10 minutes and never while the old engine is paused. It
+`adoptGatePassed` does, at most every 10 minutes and never while the pass is paused (by the own
+pause with a live project, else by the old engine's). It
 stores the sweep's time first, so an overlapping tick reads nothing, then lists every open PR the
 owner opened in an owner repository (`gh search prs`, at most 100) and reads each one (`gh pr
 view`). A PR is found when the owner opened it and the owner's newest `<!-- agent -->` comment
@@ -77,8 +86,8 @@ The rest runs in one transaction; another tick running at the same time makes th
    the PR in code once its checks pass.
 
    **The red mains** come next, also before the stops, because the old engine's `mergeReady` runs
-   before them too. While the old engine is paused this step does nothing at all: no row, and
-   `tick_red_mains` stays as it is. Otherwise it compares the mirrored `engine_red_mains` with
+   before them too. While the pass is paused (by the own pause with a live project, else by the
+   old engine's) this step does nothing at all: no row, and `tick_red_mains` stays as it is. Otherwise it compares the mirrored `engine_red_mains` with
    `tick_red_mains`. A repository with no recorded row, another pipeline, or a recorded fix issue
    the mirror no longer shows opens a new streak: one `would_file_fix` and one `would_alert` row,
    whatever the mirror's `issue` and `alerted` say, because the mirror usually first shows a streak
@@ -90,8 +99,8 @@ The rest runs in one transaction; another tick running at the same time makes th
    repository's fix issue. The row is extra: the item keeps its own decision below. Merges that
    are no list, and entries without a string `pr`, count as no PR.
 
-   **The releases** come right after, under the same condition: while the old engine is paused
-   there is no row and `tick_release_steps` stays as it is. Each stage of a mirrored release that
+   **The releases** come right after, under the same condition: while the pass is paused there
+   is no row and `tick_release_steps` stays as it is. Each stage of a mirrored release that
    `tick_release_steps` does not hold yet is one `would_release_step` row. The mirror can lag, so a
    release seen further along `queued`, `bump-pr`, `checks`, `tag-build`, `publish`, `done` than its
    furthest recorded stage records the skipped stages too, in order. `joined`, `failed` and
@@ -282,8 +291,8 @@ The dispatcher, `deno task engine:dispatch`, runs passes on the homelab, the way
 dashboard's dispatcher runs the old tick
 ([homelab-engine-jobs.md](homelab-engine-jobs.md#the-engine-dispatcher)). Every 15 seconds it
 reads the running lead and planning runs of both engines (the mirror's `engine_runs` and this
-instance's `runs`) and, from the mirror, the project limits (not those set
-here, as the tick) and the `paused` and `max_leads` settings. A slot is free when the engine is not paused, the overall
+instance's `runs`), the project limits and the pause (the own ones with a live project, else the
+mirror's) and the mirrored `max_leads` setting. A slot is free when the engine is not paused, the overall
 ceiling is not full, and some registered project runs fewer lead slots than its limit, counted as
 the tick counts them. With a free slot, a pass runs on the first read, at once after a settings
 change, 10 seconds after a lead run ends, and every 5 minutes while the slot stays free. With no
