@@ -124,6 +124,8 @@ Each command prints one JSON line and exits with its code.
 `note` is refused outside a run: without a valid `ENGINE_RUN_ID`, or with an id that names no run.
 `link` checks both references before it calls `gh`, and refuses an issue linked to itself. When `gh`
 fails, the error starts with `link failed` and nothing is recorded; running it again is safe.
+Settling a waiting run writes the same links for its `waits_on`
+([engine-queue.md](engine-queue.md), "Claims").
 `issue_links` is the new engine's own table: the mirror's `engine_issue_links` stops changing at the
 handover.
 

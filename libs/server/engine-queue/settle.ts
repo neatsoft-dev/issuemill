@@ -2,14 +2,16 @@
  * How a run's end moves the queue item it claimed (docs/engine-queue.md, "Claims"), ported from the
  * old engine's `settleItem` (`src/agent-run.ts`). {@link settlement} decides from the run and the
  * facts; {@link settleRun} reads those facts and applies the decision in one conditional update, so
- * a second call changes nothing. A run's answer is model-written: every field is checked and capped
- * here before it is stored.
+ * a second call changes nothing. A waiting run's issues in the owner's repositories are linked on
+ * GitHub as blocking its item first ({@link SettleDeps.github}). A run's answer is model-written:
+ * every field is checked and capped here before it is stored.
  *
  * @module
  */
 import type postgres from "postgres"
 import { readRunResult } from "@domain/engine"
 import { type Run, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
+import { saveIssueLink, saveNote } from "@server/engine-runs/store.ts"
 import { STOP_TIMEOUT_SEC } from "@server/engine-runs/systemd-runner.ts"
 import { handoffWith } from "./answered.ts"
 import type { GitHub } from "./github.ts"
@@ -22,7 +24,8 @@ export const RUN_MERGES_MAX = 20
 /** The longest pull request reference read from a run's answer. */
 const PR_MAX = 240
 
-const PR_REF = /^spy4x\/[\w.-]+#\d+$/
+/** An issue or pull request in one of the owner's repositories, `spy4x/repo#n`. */
+const OWNED_REF = /^spy4x\/[\w.-]+#\d+$/
 const HEAD = /^[0-9a-f]{40}$/
 const LEVELS: readonly unknown[] = [`major`, `minor`, `patch`]
 
@@ -35,7 +38,7 @@ export function parseMerges(raw: unknown): RunMerge[] {
   if (!Array.isArray(raw)) return []
   return raw.flatMap((entry) => {
     const { pr, head, after, release } = (entry ?? {}) as Record<string, unknown>
-    if (typeof pr !== `string` || pr.length > PR_MAX || !PR_REF.test(pr)) return []
+    if (typeof pr !== `string` || pr.length > PR_MAX || !OWNED_REF.test(pr)) return []
     if (typeof head !== `string` || !HEAD.test(head)) return []
     return [{
       pr,
@@ -161,10 +164,41 @@ export function settlement(
   }
 }
 
+/**
+ * Links each issue of `waitsOn` as blocking `issue` on GitHub and records it in `issue_links`,
+ * skipping:
+ * - a JSR version, which is no issue;
+ * - an issue outside the owner's repositories, so a model's answer never writes into anyone else's;
+ * - `issue` itself, in any letter case.
+ *
+ * Fails open: a link that fails is a note on run `runId`, and the rest are still linked.
+ */
+async function linkWaits(
+  deps: SettleDeps,
+  runId: string,
+  issue: string,
+  waitsOn: readonly string[],
+): Promise<void> {
+  for (const ref of waitsOn) {
+    if (!OWNED_REF.test(ref) || ref.toLowerCase() === issue.toLowerCase()) continue
+    try {
+      const blocker = await deps.github.linkBlockedBy(issue, ref)
+      await saveIssueLink(deps.sql, issue, ref, blocker, deps.now())
+    } catch (error) {
+      const message = `could not link ${ref} as blocking: ${(error as Error).message}`
+      await saveNote(deps.sql, runId, message, deps.now())
+    }
+  }
+}
+
 /** What {@link settleRun} needs from the host. */
 export interface SettleDeps {
   sql: postgres.Sql
-  github: Pick<GitHub, `isOpen`>
+  /**
+   * Asks whether a done run's issue is still open, and links a waiting run's blockers with
+   * `linkBlockedBy`.
+   */
+  github: Pick<GitHub, `isOpen` | `linkBlockedBy`>
   now(): Date
   /** Pushes the unpushed work of a run with no answer on `issue`; returns its handoff lines. */
   rescue?(run: Pick<Run, `id` | `cwd` | `startedAt`>, issue: string): Promise<string[]>
@@ -179,6 +213,9 @@ export interface SettleDeps {
  * A run with no answer ({@link needsRescue}) first has its claim's lease extended past the unit's
  * stop limit, so the tick cannot hand the item to another run while `rescue` pushes; its lines then
  * join the stored handoff. A `rescue` that throws settles the item without them.
+ *
+ * A waiting run's stored `waits_on` is linked on GitHub before the update ({@link linkWaits}), so
+ * the issue's own update on GitHub does not queue the item again.
  */
 export async function settleRun(
   deps: SettleDeps,
@@ -203,6 +240,7 @@ export async function settleRun(
   }
   const row = settlement(run, item, open, rescued)
   if (!row) return
+  if (row.status === QueueStatus.Waiting) await linkWaits(deps, run.id, item.issue, row.waitsOn)
   const keepsRun = row.status === QueueStatus.Waiting || row.status === QueueStatus.Blocked
   await sql`
     UPDATE queue_items SET status = ${row.status}, reason = ${row.reason},

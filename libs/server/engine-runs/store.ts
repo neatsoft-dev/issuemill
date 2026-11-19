@@ -1,6 +1,7 @@
 /**
  * The engine's runs in Postgres: the `runs` and `run_events` tables
- * (`2026_12_16_0006_engine_runs.sql`). Plain queries, one per need; the lifecycle decides.
+ * (`2026_12_16_0006_engine_runs.sql`), and the `issue_links` a run writes
+ * (`2026_12_16_0035_issue_links.sql`). Plain queries, one per need; the lifecycle decides.
  *
  * @module
  */
@@ -80,6 +81,24 @@ export async function addEvent(
 ): Promise<void> {
   await sql`INSERT INTO run_events (id, run_id, at, kind, detail)
     VALUES (${uuidV7()}, ${id}, ${at}, ${kind}, ${detail.slice(0, DETAIL_MAX)})`
+}
+
+/**
+ * Records in `issue_links` that `from` is blocked by `to`, with the blocker's state and title as
+ * GitHub gave them at `at`. A link already recorded, in any letter case, takes the new state.
+ */
+export async function saveIssueLink(
+  sql: postgres.Sql,
+  from: string,
+  to: string,
+  blocker: { open: boolean; title: string | null },
+  at: Date,
+): Promise<void> {
+  await sql`
+    INSERT INTO issue_links (from_issue, to_issue, kind, open, title, at)
+    VALUES (${from}, ${to}, ${`blocked_by`}, ${blocker.open}, ${blocker.title}, ${at})
+    ON CONFLICT (lower(from_issue), lower(to_issue), kind) DO UPDATE
+    SET open = EXCLUDED.open, title = EXCLUDED.title, at = EXCLUDED.at`
 }
 
 /**

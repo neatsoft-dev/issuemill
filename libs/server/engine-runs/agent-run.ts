@@ -14,7 +14,7 @@ import { type } from "arktype"
 import type { EnvReader } from "@spy4x/platform/server/process"
 import { type LessonCliOutcome, main as lessonCli } from "@server/engine-lessons/cli.ts"
 import type { GitHub } from "@server/engine-queue/github.ts"
-import { saveNote } from "./store.ts"
+import { saveIssueLink, saveNote } from "./store.ts"
 
 /** What the commands need. */
 export interface AgentRunDeps {
@@ -65,11 +65,7 @@ async function link(args: readonly string[], deps: AgentRunDeps): Promise<Lesson
   } catch (error) {
     return refuse(`link failed: ${(error as Error).message}`)
   }
-  await deps.sql`
-    INSERT INTO issue_links (from_issue, to_issue, kind, open, title, at)
-    VALUES (${from}, ${to}, ${`blocked_by`}, ${blocker.open}, ${blocker.title}, ${deps.now()})
-    ON CONFLICT (lower(from_issue), lower(to_issue), kind) DO UPDATE
-    SET open = EXCLUDED.open, title = EXCLUDED.title, at = EXCLUDED.at`
+  await saveIssueLink(deps.sql, from, to, blocker, deps.now())
   return { code: 0, body: { success: true, output: `${from} is blocked by ${to}` } }
 }
 

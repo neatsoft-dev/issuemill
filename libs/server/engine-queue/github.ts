@@ -1,9 +1,11 @@
 /**
  * What the queue reads from GitHub, through the `gh` CLI behind an injected {@link Exec} port.
  * Every answer is checked with arktype before it is used: a reply that is no JSON or has the wrong
- * shape throws, naming the command. Three methods write to GitHub: {@link GitHub.dropWip} and
- * {@link GitHub.mergePull}, which only the dispatcher's merge on green calls (`merge-green.ts`), and
- * {@link GitHub.linkBlockedBy}, which a run calls through `engine:agent-run link`.
+ * shape throws, naming the command. Three methods write to GitHub:
+ * - {@link GitHub.dropWip} and {@link GitHub.mergePull}, which only the dispatcher's merge on green
+ *   calls (`merge-green.ts`);
+ * - {@link GitHub.linkBlockedBy}, which a run calls through `engine:agent-run link`, and which
+ *   settling a waiting run calls for its `waits_on` (`settle.ts`).
  *
  * @module
  */

@@ -30,9 +30,9 @@ import {
   usageStore,
 } from "@server/engine-queue/usage-reader.ts"
 import type { StartInput } from "@server/engine-runs/lifecycle.ts"
-import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
+import { RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { STOP_TIMEOUT_SEC } from "@server/engine-runs/systemd-runner.ts"
-import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
+import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import { applyMigrations } from "./migrations.ts"
@@ -419,8 +419,8 @@ async function settledOf(sql: postgres.Sql) {
 const CWD = `/w/fix/rescue`
 
 /**
- * Settles a run with this id, status and answer; GitHub says the issue is `open`, and `rescue`,
- * when given, stands in for the push of a run with no answer.
+ * Settles a run with this id, status and answer; GitHub says the issue is `open`, `rescue`, when
+ * given, stands in for the push of a run with no answer, and `gh` answers the links.
  */
 const settleOf = (
   sql: postgres.Sql,
@@ -429,14 +429,53 @@ const settleOf = (
   result: Record<string, unknown> | null,
   isOpen: () => Promise<boolean> = () => Promise.resolve(true),
   rescue?: SettleDeps[`rescue`],
+  gh: FakeGh = fakeGh(),
 ) =>
-  settleRun({ sql, github: { isOpen }, now: () => NOW, ...(rescue ? { rescue } : {}) }, {
+  settleRun({
+    sql,
+    github: { ...ghCli(gh.exec), isOpen },
+    now: () => NOW,
+    ...(rescue ? { rescue } : {}),
+  }, {
     id,
     status,
     result,
     cwd: CWD,
     startedAt: NOW,
   })
+
+/** Settles a waiting run that waits on `waitsOn`, with `gh` answering the links. */
+const settleWaiting = (sql: postgres.Sql, id: string, waitsOn: string[], gh: FakeGh) =>
+  settleOf(
+    sql,
+    id,
+    RunStatus.Waiting,
+    { summary: `W`, waits_on: waitsOn },
+    undefined,
+    undefined,
+    gh,
+  )
+
+/** The `spy4x/seed#4` GitHub knows, which a waiting run on `ISSUE` may wait on. */
+const SEED_4 = {
+  id: 44,
+  number: 4,
+  state: `open`,
+  repository_url: `https://api.github.com/repos/spy4x/seed`,
+  title: `Seed it`,
+}
+
+/** The `gh` calls that link a blocker to `ISSUE`. */
+const linkPosts = (gh: FakeGh) =>
+  gh.calls.filter((call) => call.includes(`POST`) && call.join(` `).includes(`blocked_by`))
+
+const issueLinks = (sql: postgres.Sql) =>
+  sql`SELECT from_issue, to_issue, kind, open, title FROM issue_links ORDER BY to_issue`
+
+/** The note details of run `id`, oldest first. */
+const notesOf = async (sql: postgres.Sql, id: string) =>
+  (await sql`SELECT detail FROM run_events WHERE run_id = ${id} AND kind = ${RunEventKind.Note}
+    ORDER BY at, id`).map((row) => row.detail as string)
 
 Deno.test(`a parked run's handoff reaches the next run's brief from the queue`, async () => {
   await withSchema(async (sql) => {
@@ -487,6 +526,135 @@ Deno.test(`a waiting run's waits are stored and the item keeps the run`, async (
       run_id: id,
       lease_until: null,
     })
+  })
+})
+
+Deno.test(`a waiting run links a blocker in the owner's repositories and records it`, async () => {
+  await withSchema(async (sql) => {
+    const id = uuidV7()
+    await queueRow(sql, QueueStatus.Claimed, id, FUTURE)
+    const gh = fakeGh()
+    gh.restIssues.set(`spy4x/seed#4`, SEED_4)
+    await settleWaiting(sql, id, [`spy4x/seed#4`], gh)
+    expect(gh.blockedBy.get(ISSUE)).toEqual([SEED_4])
+    expect(linkPosts(gh)).toHaveLength(1)
+    expect(await issueLinks(sql)).toEqual([
+      {
+        from_issue: ISSUE,
+        to_issue: `spy4x/seed#4`,
+        kind: `blocked_by`,
+        open: true,
+        title: `Seed it`,
+      },
+    ])
+    expect(await settledOf(sql)).toMatchObject({
+      status: QueueStatus.Waiting,
+      waits_on: [`spy4x/seed#4`],
+      run_id: id,
+    })
+  })
+})
+
+Deno.test(`a waiting run links a bare #n as an issue of its own repository`, async () => {
+  await withSchema(async (sql) => {
+    const id = uuidV7()
+    await queueRow(sql, QueueStatus.Claimed, id, FUTURE)
+    const gh = fakeGh()
+    const two = {
+      ...SEED_4,
+      id: 2,
+      number: 2,
+      repository_url: `https://api.github.com/repos/spy4x/financy`,
+    }
+    gh.restIssues.set(`spy4x/financy#2`, two)
+    await settleWaiting(sql, id, [`#2`], gh)
+    expect(gh.blockedBy.get(ISSUE)).toEqual([two])
+    expect((await issueLinks(sql)).map((link) => link.to_issue)).toEqual([`spy4x/financy#2`])
+  })
+})
+
+for (
+  const [what, ref, stored] of [
+    [`a JSR version`, `jsr:@spy4x/ui@1.2.3`, `jsr:@spy4x/ui@1.2.3`],
+    [`another owner's issue`, `denoland/deno#1`, `denoland/deno#1`],
+    [`its own issue as #1`, `#1`, ISSUE],
+    [`its own issue in another letter case`, `spy4x/FINANCY#1`, `spy4x/FINANCY#1`],
+  ]
+) {
+  Deno.test(`a waiting run stores ${what} but never links it`, async () => {
+    await withSchema(async (sql) => {
+      const id = uuidV7()
+      await runRow(sql, id, RunStatus.Waiting)
+      await queueRow(sql, QueueStatus.Claimed, id, FUTURE)
+      const gh = fakeGh()
+      await settleWaiting(sql, id, [ref], gh)
+      expect(gh.calls).toEqual([])
+      expect(await issueLinks(sql)).toEqual([])
+      expect(await notesOf(sql, id)).toEqual([])
+      expect(await settledOf(sql)).toMatchObject({
+        status: QueueStatus.Waiting,
+        waits_on: [stored],
+      })
+    })
+  })
+}
+
+Deno.test(`a waiting run posts no link GitHub already lists but still records it`, async () => {
+  await withSchema(async (sql) => {
+    const id = uuidV7()
+    await queueRow(sql, QueueStatus.Claimed, id, FUTURE)
+    const gh = fakeGh()
+    gh.restIssues.set(`spy4x/seed#4`, SEED_4)
+    gh.blockedBy.set(ISSUE, [SEED_4])
+    await settleWaiting(sql, id, [`spy4x/seed#4`], gh)
+    expect(linkPosts(gh)).toEqual([])
+    expect((await issueLinks(sql)).map((link) => link.to_issue)).toEqual([`spy4x/seed#4`])
+  })
+})
+
+Deno.test(`a failed link is a note on the run and the other blockers are still linked`, async () => {
+  await withSchema(async (sql) => {
+    const id = uuidV7()
+    await runRow(sql, id, RunStatus.Waiting)
+    await queueRow(sql, QueueStatus.Claimed, id, FUTURE)
+    const gh = fakeGh()
+    gh.restIssues.set(`spy4x/seed#4`, SEED_4)
+    await settleWaiting(sql, id, [`spy4x/seed#9`, `spy4x/seed#4`], gh)
+    const notes = await notesOf(sql, id)
+    expect(notes).toHaveLength(1)
+    expect(notes[0]).toMatch(/^could not link spy4x\/seed#9 as blocking: .*404/)
+    expect(gh.blockedBy.get(ISSUE)).toEqual([SEED_4])
+    expect((await issueLinks(sql)).map((link) => link.to_issue)).toEqual([`spy4x/seed#4`])
+    expect(await settledOf(sql)).toMatchObject({
+      status: QueueStatus.Waiting,
+      waits_on: [`spy4x/seed#9`, `spy4x/seed#4`],
+    })
+  })
+})
+
+Deno.test(`a parked run links nothing it waits on`, async () => {
+  await withSchema(async (sql) => {
+    const id = uuidV7()
+    await queueRow(sql, QueueStatus.Claimed, id, FUTURE)
+    const gh = fakeGh()
+    gh.restIssues.set(`spy4x/seed#4`, SEED_4)
+    const answer = { summary: `P`, waits_on: [`spy4x/seed#4`] }
+    await settleOf(sql, id, RunStatus.Parked, answer, undefined, undefined, gh)
+    expect(gh.calls).toEqual([])
+    expect(await issueLinks(sql)).toEqual([])
+  })
+})
+
+Deno.test(`a waiting run settled twice asks GitHub nothing the second time`, async () => {
+  await withSchema(async (sql) => {
+    const id = uuidV7()
+    await queueRow(sql, QueueStatus.Claimed, id, FUTURE)
+    const gh = fakeGh()
+    gh.restIssues.set(`spy4x/seed#4`, SEED_4)
+    await settleWaiting(sql, id, [`spy4x/seed#4`], gh)
+    const calls = gh.calls.length
+    await settleWaiting(sql, id, [`spy4x/seed#4`], gh)
+    expect(gh.calls).toHaveLength(calls)
   })
 })
 

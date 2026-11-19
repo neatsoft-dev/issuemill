@@ -423,7 +423,13 @@ refspec. The merged checks and the pushes share one 10-minute deadline. The outc
 note event on the run. A rescue that fails settles the item without the section.
 
 A parked run also stores its `waits_on` and its valid `merge` entries, and a waiting run its
-`waits_on`. A waiting or blocked item keeps its `run_id`, so an exclusive one still holds its project;
+`waits_on`. Before a waiting run's item is updated, each issue in its `waits_on` that lies in a
+`spy4x/` repository, other than the item's own, is linked on GitHub as blocking the item (no POST
+when GitHub already lists it) and recorded in `issue_links`, as `engine:agent-run link` does
+([engine-runs.md](engine-runs.md#inside-a-run)). A JSR version and another owner's issue are
+stored but never linked. A link that fails is a note on the run, `could not link <ref> as blocking:
+<error>`, and the item still settles. Linking first means the issue's own update on GitHub does not
+queue the item again. A parked run links nothing. A waiting or blocked item keeps its `run_id`, so an exclusive one still holds its project;
 every other end clears it. The update is conditional on the claim: a second call, or a run that holds
 no claimed item, changes nothing. A failure to settle is an `Error` event on the run (`finish`) or a
 log line (the sweep), the run stays closed, and the lease brings the item back.
