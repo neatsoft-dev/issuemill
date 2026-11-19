@@ -1,6 +1,8 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
+import { fromFileUrl, relative } from "@std/path"
+import { LEAD_BRIEF_FILE, PLAN_BRIEF_FILE } from "../../libs/server/engine-queue/starter.ts"
 import { PERMISSIONS } from "./engine-tick.ts"
 
 /** The permission flags of `task`, without the env file's flag. */
@@ -21,11 +23,19 @@ Deno.test(`the engine:dispatch task may start runs, read usage, push rescued wor
     `--no-prompt`,
     `-E`,
     `-N=$DB_HOST:$DB_PORT,ci.antonshubin.com,jsr.io,ntfy-cloud.antonshubin.com`,
-    `-R=$HOME/sync/code/homelab/.env.accounts,./libs/server/engine-queue/lead-brief.md,$HOME/.local/state/ringmaster-next/runs,$HOME/.local/state/ringmaster-next/pins`,
+    `-R=$HOME/sync/code/homelab/.env.accounts,./libs/server/engine-queue/lead-brief.md,./libs/server/engine-queue/plan-brief.md,$HOME/.local/state/ringmaster-next/runs,$HOME/.local/state/ringmaster-next/pins`,
     `-W=$HOME/.local/state/ringmaster-next/runs,$HOME/.local/state/ringmaster-next/pins`,
     `--allow-run=gh,git,deno,timeout,/usr/bin/cat,systemctl,systemd-run,claude,gitleaks`,
   ])
   expect(script).toBe(`./infra/scripts/engine-dispatch.ts`)
+})
+
+Deno.test(`the engine:dispatch task may read every brief the starter reads`, async () => {
+  const { flags } = await flagsOf(`engine:dispatch`)
+  const reads = flags.find((flag) => flag.startsWith(`-R=`))!.slice(3).split(`,`)
+  for (const file of [LEAD_BRIEF_FILE, PLAN_BRIEF_FILE]) {
+    expect(reads).toContain(`./${relative(Deno.cwd(), fromFileUrl(file))}`)
+  }
 })
 
 Deno.test(`the engine:tick task may run gh and /usr/bin/cat and no other program`, async () => {
