@@ -289,6 +289,13 @@ neither it counts as met, as the old tick does.
 | A watched pipeline is pending, running or unreadable            | Keeps watching, and stops the watch once it is more than 3 hours old                  |
 | `watches` is not a list of pipeline watches                     | Wakes nothing and logs `pipeline watch of <issue> failed`                             |
 
+The pass reads the watches a parked run stored on a queued row of the new queue too (`settle.ts`),
+in place of the mirrored row's. When they settle, the row's watches are cleared and the wake is
+written onto it, as the old tick does: a pass names the `after` steps in the reason
+(`<pipeline> passed; now: <after>`) and adds a `## Pipeline passed` section to the handoff, and a
+stop gives the failure as the reason and adds `## Pipeline watch stopped`. The next lead run's
+brief carries both.
+
 A merge run skips the blockers and "Needs first" reads, and is still dropped when its issue is
 closed or no candidate. The overall ceiling, an exclusive item and "runs alone" still hold it back.
 
@@ -449,8 +456,8 @@ refspec. The merged checks and the pushes share one 10-minute deadline. The outc
 `## Unpushed work` section after the stored handoff, one line per worktree, and each line is also a
 note event on the run. A rescue that fails settles the item without the section.
 
-A parked run also stores its `waits_on` and its valid `merge` entries, and a waiting run its
-`waits_on`. Before a waiting run's item is updated, each issue in its `waits_on` that lies in a
+A parked run also stores its `waits_on`, its valid `merge` entries and its valid `watch` entries,
+and a waiting run its `waits_on`. Before a waiting run's item is updated, each issue in its `waits_on` that lies in a
 `spy4x/` repository, other than the item's own, is linked on GitHub as blocking the item (no POST
 when GitHub already lists it) and recorded in `issue_links`, as `engine:agent-run link` does
 ([engine-runs.md](engine-runs.md#inside-a-run)). A JSR version and another owner's issue are
@@ -463,7 +470,11 @@ log line (the sweep), the run stays closed, and the lease brings the item back.
 
 A run's answer is written by a model, so each field is capped before it is stored: a handoff and a
 reason at 65,536 characters, `waits_on` at 20 different references of at most 240 characters, and
-`merge` at 20 entries. One handoff costs at most 20 `gh` calls per tick for its pending checks.
+`merge` and `watch` at 20 entries each. A `watch` entry is kept only when its address is
+a pipeline on the engine's own Woodpecker server (`https://ci.antonshubin.com/repos/<id>/pipeline/<n>`),
+the only host its token is sent to, and its `after` holds something; the address is rebuilt from its
+id and number, and each entry starts its 3-hour clock (`pendingSince`) at the settle. Every other end
+clears the watches. One handoff costs at most 20 `gh` calls per tick for its pending checks.
 
 `deno task engine:tick` records the same decisions and never starts a run or merges a PR.
 

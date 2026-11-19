@@ -514,6 +514,23 @@ Deno.test(`a parked run's end is stored on its item and the claim is gone`, asyn
   })
 })
 
+Deno.test(`a parked run's watches on the engine's Woodpecker are stored with their clock`, async () => {
+  await withSchema(async (sql) => {
+    const id = uuidV7()
+    await queueRow(sql, QueueStatus.Claimed, id, FUTURE)
+    const pipeline = `https://ci.antonshubin.com/repos/7/pipeline/41`
+    await settleOf(sql, id, RunStatus.Parked, {
+      summary: `Parked`,
+      watch: [
+        { pipeline, after: `deploy` },
+        { pipeline: `https://evil.example/repos/7/pipeline/41`, after: `deploy` },
+      ],
+    })
+    const [row] = await sql`SELECT watches FROM queue_items WHERE issue = ${ISSUE}`
+    expect(row.watches).toEqual([{ pipeline, after: `deploy`, pendingSince: NOW.toISOString() }])
+  })
+})
+
 Deno.test(`a waiting run's waits are stored and the item keeps the run`, async () => {
   await withSchema(async (sql) => {
     const id = uuidV7()

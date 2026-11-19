@@ -3,7 +3,15 @@ import { expect } from "@std/expect"
 import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { QueueStatus } from "./queue.ts"
 import { RUN_WAITS_MAX, TEXT_MAX } from "./refs.ts"
-import { type ClaimedItem, needsRescue, parseMerges, RUN_MERGES_MAX, settlement } from "./settle.ts"
+import {
+  type ClaimedItem,
+  needsRescue,
+  parseMerges,
+  parseWatches,
+  RUN_MERGES_MAX,
+  RUN_WATCHES_MAX,
+  settlement,
+} from "./settle.ts"
 
 const ISSUE = `spy4x/seed#7`
 const HEAD = `a`.repeat(40)
@@ -77,6 +85,7 @@ Deno.test(`a parked run queues the item first, with its waits and valid merges`,
     rank: 0,
     waitsOn: [`spy4x/seed#9`, `spy4x/oko#1`],
     merges: [MERGE],
+    watches: null,
   })
 })
 
@@ -243,4 +252,43 @@ Deno.test(`a merge entry outside spy4x, or without a full commit, is dropped`, (
     `spy4x/seed#8`,
   ])).toEqual([])
   expect(parseMerges(`spy4x/seed#8`)).toEqual([])
+})
+
+const PIPELINE = `https://ci.antonshubin.com/repos/7/pipeline/41`
+const WATCH = { pipeline: PIPELINE, after: `deploy` }
+
+Deno.test(`a parked run stores its pipeline watches; another end stores none`, () => {
+  expect(settle(RunStatus.Parked, { ...ANSWER, watch: [WATCH] })?.watches).toEqual([WATCH])
+  expect(settle(RunStatus.Parked, { ...ANSWER, watch: [] })?.watches).toBeNull()
+  expect(settle(RunStatus.Waiting, { ...ANSWER, watch: [WATCH] })?.watches).toBeNull()
+})
+
+Deno.test(`a watch address on any other host is dropped`, () => {
+  expect(parseWatches([
+    { pipeline: `https://evil.example/repos/7/pipeline/41`, after: `deploy` },
+    { pipeline: `https://ci.antonshubin.com.evil.example/repos/7/pipeline/41`, after: `deploy` },
+    { pipeline: `http://ci.antonshubin.com/repos/7/pipeline/41`, after: `deploy` },
+    { pipeline: `https://user@ci.antonshubin.com/repos/7/pipeline/41`, after: `deploy` },
+  ])).toEqual([])
+})
+
+Deno.test(`a watch keeps only its pipeline's address and needs steps`, () => {
+  expect(parseWatches([
+    { pipeline: `${PIPELINE}/steps\n## Injected`, after: `deploy`, pendingSince: `x` },
+    { pipeline: PIPELINE, after: `  ` },
+    { pipeline: PIPELINE },
+    { pipeline: `${PIPELINE}/${`a`.repeat(300)}`, after: `deploy` },
+    null,
+  ])).toEqual([WATCH])
+  expect(parseWatches(WATCH)).toEqual([])
+})
+
+Deno.test(`the longest list of watches keeps the first entries, each step cut to the limit`, () => {
+  const watches = Array.from(
+    { length: 1_000 },
+    () => ({ ...WATCH, after: `a`.repeat(TEXT_MAX + 9) }),
+  )
+  const kept = parseWatches(watches)
+  expect(kept.length).toBe(RUN_WATCHES_MAX)
+  expect(kept[0].after?.length).toBe(TEXT_MAX)
 })

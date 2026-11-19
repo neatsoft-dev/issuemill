@@ -15,6 +15,7 @@ import { readBoundedJson } from "@spy4x/net/bounded-body"
 import { pooledMap } from "@std/async"
 import { type } from "arktype"
 import { stringList } from "@server/engine-overview/json.ts"
+import { handoffWith } from "./answered.ts"
 import { newItem, READ_POOL, type Rows } from "./build.ts"
 import { ACCOUNTS_FILE, CI_TIMEOUT_MS, ciTokenOf, type SignalHost } from "./load-hold.ts"
 import { finishesMerge, type MergeRuns, QueueStatus } from "./queue.ts"
@@ -24,6 +25,7 @@ import {
   pipelinesReason,
   startDateArrived,
   startDateReason,
+  TEXT_MAX,
 } from "./refs.ts"
 
 /** How long one JSR read may take before it counts as not published. */
@@ -36,7 +38,16 @@ export const MAX_WATCH_MS = 3 * 60 * 60 * 1000
 /** The only Woodpecker server the token is ever sent to. */
 const WOODPECKER = `https://ci.antonshubin.com`
 /** A watched pipeline's address: group 1 is the repository's id, group 2 the pipeline's number. */
-const PIPELINE_URL = /^https:\/\/ci\.antonshubin\.com\/repos\/(\d+)\/pipeline\/(\d+)(?:\/|$)/
+export const PIPELINE_URL = /^https:\/\/ci\.antonshubin\.com\/repos\/(\d+)\/pipeline\/(\d+)(?:\/|$)/
+
+/**
+ * The address of the pipeline `url` names on {@link WOODPECKER}, rebuilt from its repository id and
+ * number so nothing after them is kept; `null` for an address on any other host.
+ */
+export function pipelineAddress(url: string): string | null {
+  const [, id, number] = PIPELINE_URL.exec(url) ?? []
+  return id ? `${WOODPECKER}/repos/${id}/pipeline/${number}` : null
+}
 /** Woodpecker pipeline states that are not final yet. */
 const RUNNING = [`pending`, `running`]
 /** Woodpecker pipeline states only the owner can move on: approve the pipeline, or not. */
@@ -101,6 +112,11 @@ export interface Wake {
   after: boolean
   /** Why it woke, in words. */
   why: string
+  /**
+   * The `after` steps of a watch a run stored on the new queue's row (`settle.ts`), set only on
+   * such a wake: {@link landWatches} moves the wake onto that row.
+   */
+  steps?: string[]
 }
 
 /** What {@link readWakes} found. */
@@ -297,7 +313,8 @@ async function readAll<T>(
  * published version, a pipelines hold Woodpecker finds met (not met or unreadable keeps it
  * waiting), or a start date arrived at `now`, which needs no read. A published version whose release
  * is unfinished wakes nothing by itself. A `watches` value of another shape wakes nothing and adds
- * a line.
+ * a line. The watches a run stored on a queued row of the new queue are read too, in place of the
+ * mirrored row's; their wake carries the watches' `after` steps.
  */
 export async function readWakes(
   tx: postgres.TransactionSql,
@@ -319,6 +336,19 @@ export async function readWakes(
      WHERE status IN ('queued', 'waiting')
        AND (watches IS NOT NULL OR (status = 'waiting' AND waits_on IS NOT NULL))
      ORDER BY issue`
+  // A run's watch the new queue stored stands in for the mirrored row's, which stops changing once
+  // the old engine is off.
+  const own = await tx<
+    { issue: string; title: string; source: string; rank: number; watches: unknown }[]
+  >`
+    SELECT issue, title, source, rank, watches FROM queue_items
+     WHERE status = ${QueueStatus.Queued} AND watches IS NOT NULL ORDER BY issue`
+  const ownIssues = new Set(own.map((row) => row.issue))
+  for (const row of own) {
+    const old = rows.find((each) => each.issue === row.issue)
+    if (old) old.watches = row.watches
+    else rows.push({ ...row, status: `queued`, waitsOn: null })
+  }
   const lines: string[] = []
   const unsettled = new Set<string>()
   const watchesOf = new Map<string, PipelineWatch[]>()
@@ -355,7 +385,10 @@ export async function readWakes(
     const settled = watches ? settleWatches(watches, statuses, now) : null
     if (watches && !settled) unsettled.add(issue)
     if (settled) {
-      woken.set(issue, { issue, title, source, rank, kind: WakeKind.Watch, ...settled })
+      const steps = ownIssues.has(issue)
+        ? { steps: watches!.flatMap((watch) => watch.after ? [watch.after] : []) }
+        : {}
+      woken.set(issue, { issue, title, source, rank, kind: WakeKind.Watch, ...settled, ...steps })
       lines.push(`pipeline watch of ${issue} goes to a lead run: ${settled.why}`)
       continue
     }
@@ -417,6 +450,48 @@ export function applyWakes(rows: Rows, wakes: Wakes): string[] {
     lines.push(`queued ${wake.issue} again: ${wake.why}`)
   }
   return lines
+}
+
+/**
+ * What a settled watch of the new queue leaves for the next run, as the old `settleWatches`: the
+ * reason, which names the `after` steps once every pipeline passed, and the handoff section.
+ */
+export function watchLanding(wake: Pick<Wake, `after` | `why` | `steps`>): {
+  reason: string
+  section: string
+} {
+  if (!wake.after) {
+    return { reason: wake.why, section: `## Pipeline watch stopped\n\n${wake.why}.` }
+  }
+  const reason = `${wake.why}; now: ${(wake.steps ?? []).join(` `)}`
+  return { reason, section: `## Pipeline passed\n\nThe tick saw ${reason}` }
+}
+
+/**
+ * Moves each settled watch of the new queue onto its row ({@link watchLanding}): the watches are
+ * cleared, the reason set and the section added to the handoff, so the next brief carries them. The
+ * update holds only while the row is queued with its watches, so a second call changes nothing; the
+ * row in `rows` takes the same reason, so a later save keeps it.
+ */
+export async function landWatches(
+  tx: postgres.TransactionSql,
+  rows: Rows,
+  wakes: Wakes,
+  now: Date,
+): Promise<void> {
+  for (const wake of wakes.woken.values()) {
+    const item = rows.items.get(wake.issue)
+    if (!wake.steps || !item) continue
+    const landing = watchLanding(wake)
+    const reason = landing.reason.slice(0, TEXT_MAX)
+    const handoff = handoffWith(item.handoff, landing.section.slice(0, TEXT_MAX))
+    const { count } = await tx`
+      UPDATE queue_items SET watches = NULL, reason = ${reason},
+        handoff = ${handoff},
+        rank = 0, updated_at = ${now}
+      WHERE issue = ${wake.issue} AND status = ${QueueStatus.Queued} AND watches IS NOT NULL`
+    if (count === 1) Object.assign(item, { reason, handoff, rank: 0 })
+  }
 }
 
 /** A run that finishes a merge: `after` when its watch passed, so it skips the project's limit. */

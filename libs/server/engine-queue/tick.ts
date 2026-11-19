@@ -94,6 +94,7 @@ import {
 import {
   applyWakes,
   type ConditionReads,
+  landWatches,
   mergeRunOf,
   readWakes,
   WakeKind,
@@ -341,6 +342,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
       const wakes = await readWakes(tx, deps.conditions, now)
       const built = await buildQueue(tx, rows, deps.github, inputs, wakes.published, now)
       lines.push(...wakes.lines, ...built.lines, ...applyWakes(rows, wakes))
+      await landWatches(tx, rows, wakes, now)
       const headroom = held ? null : await headroomHold(inputs.loadLimits, signals)
       // A planning run is new work: a held pass starts none, and between the limits only the focus's.
       if (!held) {

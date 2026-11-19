@@ -41,6 +41,17 @@ Deno.test(`a decision past the limits the readers keep is refused like any bad f
   })
 })
 
+Deno.test(`an answer keeps its watch entries, even one the queue will drop`, () => {
+  const watch = [
+    { pipeline: `https://ci.antonshubin.com/repos/7/pipeline/41`, after: `deploy` },
+    { pipeline: `https://evil.example/repos/7/pipeline/41`, after: `x` },
+  ]
+  const outcome = toOutcome(event({ structured_output: { ...ANSWER, watch } }))!
+  expect(outcome.result).toMatchObject({ summary: ANSWER.summary, watch })
+  const schema = RESULT_JSON_SCHEMA as { properties: Record<string, unknown> }
+  expect(Object.keys(schema.properties)).toContain(`watch`)
+})
+
 Deno.test(`a result event without an answer keeps only its subtype`, () => {
   const outcome = toOutcome(event({ subtype: `error_max_turns`, structured_output: undefined }))
   expect(outcome?.result).toEqual({ subtype: `error_max_turns` })

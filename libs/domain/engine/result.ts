@@ -53,6 +53,7 @@ const Status = type(`'done' | 'parked' | 'blocked' | 'waiting' | 'failed'`)
 const Text = type(`string`)
 const NullableText = type(`string | null`)
 const Merge = type({ pr: `string`, head: `string`, "after?": `string` })
+const Watch = type({ pipeline: `string`, "after?": `string` })
 /** A relation a planning run proposed; its `reason` is read by each reader as it likes. */
 const Relation = type({ from: filled, to: filled, kind: filled, "reason?": `unknown` })
 const DecisionField = Decision.or(`null`)
@@ -76,6 +77,8 @@ export const RunResult = type({
   "waits_on?": Text.array(),
   /** A parked run's PRs to merge when they are green. */
   "merge?": Merge.array(),
+  /** A parked run's Woodpecker pipelines to wait on, with the steps once each passes. */
+  "watch?": Watch.array(),
   /** A blocked run's question for the owner, the recommended option first. */
   "decision?": DecisionField,
   /** A planning run's issues in the order it proposes. */
@@ -128,6 +131,7 @@ export function readRunResult(value: unknown): RunResult | null {
     handoff: one(NullableText, r.handoff),
     waits_on: each(Text, r.waits_on),
     merge: each(Merge, r.merge),
+    watch: each(Watch, r.watch),
     decision: one(DecisionField, r.decision),
     order: each(Text, r.order),
     relations: each(Relation, r.relations),

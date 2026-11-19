@@ -9,6 +9,7 @@
  * @module
  */
 import type postgres from "postgres"
+import { type } from "arktype"
 import { readRunResult } from "@domain/engine"
 import { type Run, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { saveIssueLink, saveNote } from "@server/engine-runs/store.ts"
@@ -17,6 +18,7 @@ import { handoffWith } from "./answered.ts"
 import type { GitHub } from "./github.ts"
 import { afterAttempt, QueueStatus, type RunMerge } from "./queue.ts"
 import { issueRefs, TEXT_MAX, waitRefs } from "./refs.ts"
+import { PIPELINE_URL, pipelineAddress, type PipelineWatch } from "./wakes.ts"
 
 /** The most merges kept from one run's answer. */
 export const RUN_MERGES_MAX = 20
@@ -49,6 +51,29 @@ export function parseMerges(raw: unknown): RunMerge[] {
   }).slice(0, RUN_MERGES_MAX)
 }
 
+/** The most pipeline watches kept from one run's answer. */
+export const RUN_WATCHES_MAX = 20
+
+/**
+ * A `watch` entry the queue keeps, as the old `parseWatches`: a pipeline on the engine's own
+ * Woodpecker server, the only host its token is sent to, and steps with something in them.
+ */
+const RunWatch = type({ pipeline: type(PIPELINE_URL).atMostLength(PR_MAX), after: /\S/ })
+
+/**
+ * The `watch` entries of a run's answer that {@link RunWatch} accepts, at most
+ * {@link RUN_WATCHES_MAX}, each address rebuilt from its repository and number
+ * (`pipelineAddress`) and its steps cut at {@link TEXT_MAX}; anything else is dropped.
+ */
+export function parseWatches(raw: unknown): PipelineWatch[] {
+  if (!Array.isArray(raw)) return []
+  return raw.flatMap((entry) => {
+    const watch = RunWatch(entry)
+    if (watch instanceof type.errors) return []
+    return [{ pipeline: pipelineAddress(watch.pipeline)!, after: watch.after.slice(0, TEXT_MAX) }]
+  }).slice(0, RUN_WATCHES_MAX)
+}
+
 /** What {@link settlement} reads from the claimed row. */
 export interface ClaimedItem {
   /** `owner/repo#n`. */
@@ -69,6 +94,8 @@ export interface Settlement {
   rank: number | null
   waitsOn: string[]
   merges: RunMerge[] | null
+  /** The pipelines a parked run waits on, without their pending clock; `null` for none. */
+  watches: PipelineWatch[] | null
 }
 
 /** `text` when it holds something visible, else `null`. */
@@ -118,6 +145,7 @@ export function settlement(
       rank: null,
       waitsOn: [],
       merges: null,
+      watches: null,
       ...over,
     }
     return { ...merged, reason: capped(merged.reason), handoff: capped(merged.handoff) }
@@ -138,10 +166,12 @@ export function settlement(
     }
     case RunStatus.Parked: {
       const merges = parseMerges(run.result?.merge)
+      const watches = parseWatches(run.result?.watch)
       return row({
         rank: 0,
         waitsOn: issueRefs(answer.waits_on, item.issue),
         merges: merges.length > 0 ? merges : null,
+        watches: watches.length > 0 ? watches : null,
       })
     }
     case RunStatus.Blocked:
@@ -216,6 +246,9 @@ export interface SettleDeps {
  *
  * A waiting run's stored `waits_on` is linked on GitHub before the update ({@link linkWaits}), so
  * the issue's own update on GitHub does not queue the item again.
+ *
+ * A parked run's watches are stored with the settle time as their `pendingSince`, and any other end
+ * clears them, as the old `setWatches`.
  */
 export async function settleRun(
   deps: SettleDeps,
@@ -240,6 +273,9 @@ export async function settleRun(
   }
   const row = settlement(run, item, open, rescued)
   if (!row) return
+  // The pending clock starts at the park: a watch still running 3 hours later stops (`wakes.ts`).
+  const pendingSince = deps.now().toISOString()
+  const watches = row.watches?.map((watch) => ({ ...watch, pendingSince })) ?? null
   if (row.status === QueueStatus.Waiting) await linkWaits(deps, run.id, item.issue, row.waitsOn)
   const keepsRun = row.status === QueueStatus.Waiting || row.status === QueueStatus.Blocked
   await sql`
@@ -247,6 +283,7 @@ export async function settleRun(
       handoff = ${row.handoff}, attempts = ${row.attempts},
       rank = COALESCE(${row.rank}::int4, rank), waits_on = ${sql.array(row.waitsOn)},
       merges = ${row.merges === null ? null : sql.json(row.merges as never)},
+      watches = ${watches === null ? null : sql.json(watches as never)},
       last_run_status = ${run.status},
       run_id = CASE WHEN ${keepsRun}::boolean THEN run_id END,
       lease_until = NULL, updated_at = ${deps.now()}

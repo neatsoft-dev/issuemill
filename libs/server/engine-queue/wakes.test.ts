@@ -17,6 +17,7 @@ import {
   type Wake,
   WakeKind,
   type Wakes,
+  watchLanding,
   wokenReason,
 } from "./wakes.ts"
 
@@ -554,4 +555,19 @@ Deno.test(`a failed watch answers not after, whatever the mirrored merge_after s
 Deno.test(`a woken item's reason starts with woken and names why`, () => {
   expect(wokenReason(wake())).toBe(`woken: ${REF} is published`)
   expect(wokenReason(undefined)).toBe(null)
+})
+
+Deno.test(`a passed watch's landing names its after steps for the next brief`, () => {
+  const landing = watchLanding({ after: true, why: `P passed`, steps: [`deploy`, `close it`] })
+  expect(landing).toEqual({
+    reason: `P passed; now: deploy close it`,
+    section: `## Pipeline passed\n\nThe tick saw P passed; now: deploy close it`,
+  })
+})
+
+Deno.test(`a failed watch's landing gives its failure as the reason`, () => {
+  expect(watchLanding({ after: false, why: `P ended failure`, steps: [`deploy`] })).toEqual({
+    reason: `P ended failure`,
+    section: `## Pipeline watch stopped\n\nP ended failure.`,
+  })
 })

@@ -47,9 +47,9 @@ export async function readBriefItem(sql: postgres.Sql, issue: string): Promise<B
 /**
  * Writes `item`, new or changed, as of `now`. A claim's `run_id` and `lease_until` stay out: only
  * {@link claimItem}, {@link giveBackItem}, {@link expireClaims} and `settle.ts` write them. So do
- * `attempts`, `merges` and `last_run_status`, which a run's end owns, and `handoff`, with one
- * exception: a row saved as dropped, or queued again from dropped (`clearHandoff`), loses it, as in
- * the old engine. A claimed row takes a plain update, because Postgres checks an upsert's proposed
+ * `attempts`, `merges` and `last_run_status`, which a run's end owns, and `handoff` and `watches`,
+ * with one exception: a row saved as dropped, or queued again from dropped (`clearHandoff`), loses
+ * both, as in the old engine for the handoff. A claimed row takes a plain update, because Postgres checks an upsert's proposed
  * row before it finds the conflict, and a claimed row without those two columns fails
  * `queue_items_claim_check`.
  */
@@ -80,6 +80,8 @@ export async function saveItem(
       waits_on = excluded.waits_on, exclusive = excluded.exclusive,
       handoff = CASE WHEN excluded.status = ${QueueStatus.Dropped}::int2 OR ${clearHandoff}::boolean
         THEN NULL ELSE queue_items.handoff END,
+      watches = CASE WHEN excluded.status = ${QueueStatus.Dropped}::int2 OR ${clearHandoff}::boolean
+        THEN NULL ELSE queue_items.watches END,
       updated_at = excluded.updated_at`
 }
 

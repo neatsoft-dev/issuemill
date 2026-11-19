@@ -1616,13 +1616,13 @@ async function finishingRun(sql: postgres.Sql, cwd: string): Promise<string> {
 const settledRow = (
   sql: postgres.Sql,
   ref: string,
-  over: { handoff?: string; merges?: unknown },
+  over: { handoff?: string; merges?: unknown; watches?: unknown },
 ) =>
   sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, handoff, merges,
-      planned_at, updated_at)
+      watches, planned_at, updated_at)
     VALUES (${uuidV7()}, ${ref}, 'financy', 't', 'p1', 0, ${QueueStatus.Queued},
-      ${over.handoff ?? null}, ${over.merges ? sql.json(over.merges as never) : null}, ${NOW},
-      ${NOW})`
+      ${over.handoff ?? null}, ${over.merges ? sql.json(over.merges as never) : null},
+      ${over.watches ? sql.json(over.watches as never) : null}, ${NOW}, ${NOW})`
 
 Deno.test(`a held pass lets an item with a stored handoff through as a finishing run`, async () => {
   await withSchema(async (sql) => {
@@ -2485,6 +2485,55 @@ Deno.test(`an empty watch list counts as passed`, async () => {
       `${FINANCY}#1`,
       `woken: it watches no pipeline any more`,
     ])
+  })
+})
+
+/** Ticks once with a run's stored watch on issue 1 of the new queue, its pipeline at `status`. */
+async function ownWatchTick(sql: postgres.Sql, status: string) {
+  await project(sql, FINANCY, 1)
+  await planned(sql)
+  await settledRow(sql, `${FINANCY}#1`, { handoff: `H`, watches: watch({ pendingSince: NOW_ISO }) })
+  await tick(deps(sql, github(P1(1), P1(2)), signals(), pipeline(status)))
+  const [row] = await sql`SELECT watches FROM queue_items WHERE issue = ${`${FINANCY}#1`}`
+  const brief = leadBriefText(`B`, (await readBriefItem(sql, `${FINANCY}#1`))!)
+  return { rows: await queueRows(sql), watches: row.watches, brief }
+}
+
+const NOW_ISO = NOW.toISOString()
+
+Deno.test(`a run's watch that passed wakes its item and the next brief carries its after steps`, async () => {
+  await withSchema(async (sql) => {
+    const { rows, watches, brief } = await ownWatchTick(sql, `success`)
+    expect(rows[0]).toEqual([DecisionKind.WouldStart, `${FINANCY}#1`, `woken: ${WATCHED} passed`])
+    expect(watches).toBeNull()
+    expect(brief).toContain(`- Where an earlier run left it: ${WATCHED} passed; now: publish`)
+    expect(brief).toContain(
+      `H\n\n## Pipeline passed\n\nThe tick saw ${WATCHED} passed; now: publish`,
+    )
+  })
+})
+
+Deno.test(`a run's watch that failed wakes its item with the failure as the reason`, async () => {
+  await withSchema(async (sql) => {
+    const { rows, watches, brief } = await ownWatchTick(sql, `failure`)
+    expect(rows[0]).toEqual([
+      DecisionKind.WouldStart,
+      `${FINANCY}#1`,
+      `woken: ${WATCHED} ended failure`,
+    ])
+    expect(watches).toBeNull()
+    expect(brief).toContain(`- Where an earlier run left it: ${WATCHED} ended failure`)
+    expect(brief).toContain(`## Pipeline watch stopped\n\n${WATCHED} ended failure.`)
+    expect(brief).not.toContain(`publish`)
+  })
+})
+
+Deno.test(`a run's watch still running keeps its item skipped as watching`, async () => {
+  await withSchema(async (sql) => {
+    const { rows, watches, brief } = await ownWatchTick(sql, `running`)
+    expect(rows[0]).toEqual([DecisionKind.Skipped, `${FINANCY}#1`, WATCHING])
+    expect(watches).toEqual(watch({ pendingSince: NOW_ISO }))
+    expect(brief).not.toContain(`## Pipeline`)
   })
 })
 
