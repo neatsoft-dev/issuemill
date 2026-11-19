@@ -199,6 +199,7 @@ Deno.test(`the loop runs one pass at a time and goes on after a failure`, async 
   let running = 0
   const log: string[] = []
   await dispatch({
+    refreshUsage: () => Promise.resolve(),
     read: () => {
       polls++
       if (polls === 2) return Promise.reject(new Error(`database is away`))
@@ -233,6 +234,7 @@ Deno.test(`an abort during a pass ends the loop after that pass, with no further
   const controller = new AbortController()
   const seen: string[] = []
   await dispatch({
+    refreshUsage: () => Promise.resolve(),
     read: () => {
       seen.push(`read`)
       return Promise.resolve(signals([]))
@@ -251,4 +253,80 @@ Deno.test(`an abort during a pass ends the loop after that pass, with no further
     log: (text) => seen.push(text),
   }, controller.signal)
   expect(seen).toEqual([`read`, `pass starts`, `pass ends`])
+})
+
+Deno.test(`the first poll refreshes usage before it reads the signals and passes`, async () => {
+  const controller = new AbortController()
+  const seen: string[] = []
+  await dispatch({
+    refreshUsage: () => {
+      seen.push(`refresh`)
+      return Promise.resolve()
+    },
+    read: () => {
+      seen.push(`read`)
+      return Promise.resolve(signals([]))
+    },
+    pass: () => {
+      seen.push(`pass`)
+      return Promise.resolve()
+    },
+    now: () => 0,
+    sleep: () => {
+      controller.abort()
+      return Promise.resolve()
+    },
+    log: (text) => seen.push(text),
+  }, controller.signal)
+  expect(seen).toEqual([`refresh`, `read`, `pass`])
+})
+
+Deno.test(`a failed refresh is logged and that poll still reads and passes`, async () => {
+  const controller = new AbortController()
+  const seen: string[] = []
+  await dispatch({
+    refreshUsage: () => Promise.reject(new Error(`no reading`)),
+    read: () => {
+      seen.push(`read`)
+      return Promise.resolve(signals([]))
+    },
+    pass: () => {
+      seen.push(`pass`)
+      return Promise.resolve()
+    },
+    now: () => 0,
+    sleep: () => {
+      controller.abort()
+      return Promise.resolve()
+    },
+    log: (text) => seen.push(text),
+  }, controller.signal)
+  expect(seen).toEqual([`dispatcher: usage not refreshed: no reading`, `read`, `pass`])
+})
+
+Deno.test(`an abort during the refresh starts no further work in that poll`, async () => {
+  const controller = new AbortController()
+  const seen: string[] = []
+  await dispatch({
+    refreshUsage: () => {
+      seen.push(`refresh`)
+      controller.abort()
+      return Promise.resolve()
+    },
+    read: () => {
+      seen.push(`read`)
+      return Promise.resolve(signals([]))
+    },
+    pass: () => {
+      seen.push(`pass`)
+      return Promise.resolve()
+    },
+    now: () => 0,
+    sleep: () => {
+      seen.push(`sleep`)
+      return Promise.resolve()
+    },
+    log: (text) => seen.push(text),
+  }, controller.signal)
+  expect(seen).toEqual([`refresh`])
 })

@@ -25,7 +25,7 @@ The tick writes only this instance's tables, never the mirror's or GitHub.
 | Source               | What the tick takes from it                                                                                                                                                                      |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | The mirror           | The old engine's settings (paused, daily budget, overall ceiling, each repository's planner order and planning input), projects and lead limits, runs, events, the issues its queue claimed, its queue rows' handoffs, merges and merge flags, its red mains, and its releases (never their recipes). |
-| The usage cache      | Session and weekly usage, as the old engine cached it, on a pass with no live project. The tick never runs `claude -p /usage`.                                                                   |
+| The usage cache      | Session and weekly usage, as the old engine cached it, on a pass with no live project. The tick never runs `claude -p /usage`; the dispatcher does, for `engine_usage`.                          |
 | Own settings         | On a pass with a live project: the pause, daily budget, lead limits, focus and usage in the table below.                                                                                         |
 | GitHub, through `gh` | Focus repositories' issues and milestones, tooling fixes from `spy4x/dotfiles` and `spy4x/ringmaster`, blockers, stale claims, the checks of pull requests a handoff names, and every 10 minutes "Waiting on you" and the owner's open PRs with their comments (the gate sweep). |
 | This instance's `runs` | The new engine's running runs, which take lead slots as the old engine's do, and today's spend: each run's cost or, without one, its estimate, added to the old engine's. |
@@ -44,7 +44,7 @@ changing once the old engine is off (`own-settings.ts`):
 | Daily budget    | `daily_budget` ([engine-budget.md](engine-budget.md)), else $300. The mirrored budget is ignored.                                              |
 | Lead limits     | `v_lead_limits` ([engine-projects.md](engine-projects.md#set-the-lead-limit)), in the tick and the dispatcher.                                 |
 | Focus           | The registered projects, mirrored or added here, whose limit in `v_lead_limits` is above 0.                                                    |
-| Usage           | `engine_usage`. No row, a reading 15 minutes old or more, or one dated in the future is unknown, and unknown usage stops the pass.             |
+| Usage           | `engine_usage`, which the dispatcher fills ([When a pass runs](#when-a-pass-runs)). No row, a reading 15 minutes old or more, or one dated in the future is unknown, and unknown usage stops the pass. |
 | Overall ceiling | Still the mirrored `max_leads`: it has no setting of its own yet.                                                                              |
 
 What bad input does:
@@ -301,6 +301,12 @@ change, 10 seconds after a lead run ends, and every 5 minutes while the slot sta
 free slot, a pass still runs every 10 minutes, so what waits on the owner stays fresh. The mirror
 copies the old engine every 5 minutes, so a pass can come that much after the old engine's.
 
+Before each read, while a project is live, the dispatcher refreshes `engine_usage` with
+`claude -p /usage --no-session-persistence`, killed after 60 seconds. It tries at most once every
+6 minutes, also after a failure, and a restart makes no call while the stored reading is younger
+than that. A failed read or write is one `dispatcher: usage not refreshed` line, keeps the stored
+reading and never skips the poll.
+
 Each pass is one tick in the dispatcher's own process, on its Postgres pool, and logs the tick's
 JSON on one line prefixed `dispatcher:`. After the tick has committed, the starter
 (`starter.ts`) starts one lead run per `start` row, in order, through the
@@ -412,7 +418,7 @@ reason at 65,536 characters, `waits_on` at 20 different references of at most 24
 
 `deno task engine:tick` records the same decisions and never starts a run or merges a PR.
 
-The dispatcher may run `gh`, `/usr/bin/cat`, `systemctl` and `systemd-run` and nothing else. Beyond
+The dispatcher may run `gh`, `/usr/bin/cat`, `systemctl`, `systemd-run` and `claude` and nothing else. Beyond
 Postgres it reads only the account tokens file and the lead brief, writes only the runs folder
 `~/.local/state/ringmaster-next/runs`, and reaches only `ci.antonshubin.com` and `jsr.io`; `cat`
 reads the CPU pressure file. `ENGINE_RUNS_DIR` does not widen that grant, so a dispatcher with another

@@ -15,7 +15,7 @@ async function flagsOf(task: string): Promise<{ flags: string[]; script: string 
   }
 }
 
-Deno.test(`the engine:dispatch task may start runs and reach only what starting needs`, async () => {
+Deno.test(`the engine:dispatch task may start runs, read usage and reach nothing else`, async () => {
   const { flags, script } = await flagsOf(`engine:dispatch`)
   expect(flags).toEqual([
     `--no-prompt`,
@@ -23,7 +23,7 @@ Deno.test(`the engine:dispatch task may start runs and reach only what starting 
     `-N=$DB_HOST:$DB_PORT,ci.antonshubin.com,jsr.io`,
     `-R=$HOME/sync/code/homelab/.env.accounts,./libs/server/engine-queue/lead-brief.md`,
     `-W=$HOME/.local/state/ringmaster-next/runs`,
-    `--allow-run=gh,/usr/bin/cat,systemctl,systemd-run`,
+    `--allow-run=gh,/usr/bin/cat,systemctl,systemd-run,claude`,
   ])
   expect(script).toBe(`./infra/scripts/engine-dispatch.ts`)
 })

@@ -1,0 +1,286 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import { stub } from "@std/testing/mock"
+import type { RunCommandResult } from "@spy4x/platform/server/run-command"
+import { dispatch } from "./dispatcher.ts"
+import type { Exec } from "./github.ts"
+import type { Usage } from "./mirror.ts"
+import {
+  parseUsage,
+  readUsage,
+  USAGE_READ_EVERY_MS,
+  USAGE_READ_TIMEOUT_MS,
+  usageRefresher,
+} from "./usage-reader.ts"
+
+const OUTPUT = `You are currently using your subscription to power your Claude Code usage
+
+Current session: 19% used · resets Nov 19, 12:50pm (Asia/Ho_Chi_Minh)
+Current week (all models): 61% used · resets Nov 25, 2am (Asia/Ho_Chi_Minh)
+Current week (Fable): 6% used · resets Nov 25, 2am (Asia/Ho_Chi_Minh)
+
+What's contributing to your usage?
+`
+const SESSION = `Current session: 19% used · resets Nov 19, 12:50pm (Asia/Ho_Chi_Minh)`
+const WEEKLY = `Current week (all models): 61% used · resets Nov 25, 2am (Asia/Ho_Chi_Minh)`
+const FABLE = `Current week (Fable): 6% used · resets Nov 25, 2am (Asia/Ho_Chi_Minh)`
+
+const NOW = new Date(`2026-11-19T05:00:00.000Z`)
+const ago = (ms: number) => new Date(NOW.getTime() - ms)
+const OLD = ago(60 * 60_000)
+const OLD_USAGE: Usage = { session: 1, weekly: 2 }
+const READ: Usage = { session: 19, weekly: 61 }
+const NOT_READ = `dispatcher: usage not refreshed: claude -p /usage failed or printed no usage`
+
+const ran = (stdout: string, code = 0): RunCommandResult => ({
+  success: code === 0,
+  code,
+  stdout,
+  stderr: ``,
+})
+
+interface World {
+  live?: boolean
+  row?: { usage: Usage; readAt: Date } | null
+  run?: Exec
+  failSave?: boolean
+  failLive?: boolean
+}
+
+/** A refresher on an in-memory store, with a clock the test moves. */
+function world({ live = true, row = null, run, failSave, failLive }: World = {}) {
+  const state = { now: NOW, row, calls: [] as string[][], saves: 0 }
+  const refresh = usageRefresher({
+    run: (argv, options) => {
+      state.calls.push(argv)
+      return run ? run(argv, options) : Promise.resolve(ran(OUTPUT))
+    },
+    store: {
+      live: () => failLive ? Promise.reject(new Error(`database is away`)) : Promise.resolve(live),
+      readAt: () => Promise.resolve(state.row?.readAt ?? null),
+      save: (usage, readAt) => {
+        if (failSave) return Promise.reject(new Error(`database is away`))
+        state.saves++
+        state.row = { usage, readAt }
+        return Promise.resolve()
+      },
+    },
+    now: () => state.now,
+  })
+  return { state, refresh }
+}
+
+/** One poll of the real loop around `refresh`: what it logged and whether it read the signals. */
+async function poll(refresh: () => Promise<void>) {
+  const controller = new AbortController()
+  const log: string[] = []
+  let polled = false
+  await dispatch({
+    refreshUsage: refresh,
+    read: () => {
+      polled = true
+      return Promise.resolve({ leads: [], settings: `s`, free: false })
+    },
+    pass: () => Promise.resolve(),
+    now: () => 0,
+    sleep: () => {
+      controller.abort()
+      return Promise.resolve()
+    },
+    log: (text) => log.push(text),
+  }, controller.signal)
+  return { log, polled }
+}
+
+Deno.test(`the real output parses to its session and all-models weekly usage`, () => {
+  expect(parseUsage(OUTPUT)).toEqual({ session: 19, weekly: 61 })
+})
+
+Deno.test(`the Fable line is never taken as the weekly usage`, () => {
+  expect(parseUsage(`${FABLE}\n${SESSION}\n${WEEKLY}`)).toEqual({ session: 19, weekly: 61 })
+  expect(parseUsage(`${SESSION}\n${FABLE}`)).toBeNull()
+})
+
+Deno.test(`output without the session line is unknown usage`, () => {
+  expect(parseUsage(`${WEEKLY}\n${FABLE}`)).toBeNull()
+})
+
+Deno.test(`output without the weekly line is unknown usage`, () => {
+  expect(parseUsage(SESSION)).toBeNull()
+})
+
+Deno.test(`lines without the resets tail still parse`, () => {
+  expect(parseUsage(`Current session: 5% used\nCurrent week (all models): 7% used`))
+    .toEqual({ session: 5, weekly: 7 })
+})
+
+Deno.test(`a percent of four digits is unknown usage`, () => {
+  expect(parseUsage(`Current session: 1000% used\n${WEEKLY}`)).toBeNull()
+  expect(parseUsage(`${SESSION}\nCurrent week (all models): 1000% used`)).toBeNull()
+})
+
+Deno.test(`the phrases in the middle of a line are unknown usage`, () => {
+  expect(parseUsage(`Note. Current session: 5% used\nSee Current week (all models): 7% used`))
+    .toBeNull()
+})
+
+Deno.test(`a read runs exactly the usage command under a 60-second timeout`, async () => {
+  const timeouts: number[] = []
+  const signal = new AbortController().signal
+  const timeout = stub(AbortSignal, `timeout`, (ms: number) => {
+    timeouts.push(ms)
+    return signal
+  })
+  try {
+    const seen: { argv: string[]; signal: AbortSignal }[] = []
+    const usage = await readUsage((argv, options) => {
+      seen.push({ argv, signal: options.signal })
+      return Promise.resolve(ran(OUTPUT))
+    })
+    expect(usage).toEqual(READ)
+    expect(seen).toEqual([{
+      argv: [`claude`, `-p`, `/usage`, `--no-session-persistence`],
+      signal,
+    }])
+    expect(timeouts).toEqual([USAGE_READ_TIMEOUT_MS])
+    expect(USAGE_READ_TIMEOUT_MS).toBe(60_000)
+  } finally {
+    timeout.restore()
+  }
+})
+
+Deno.test(`a failed exit is no reading, whatever the command printed`, async () => {
+  expect(await readUsage(() => Promise.resolve(ran(OUTPUT, 1)))).toBeNull()
+})
+
+Deno.test(`usage is read every 6 minutes`, () => {
+  expect(USAGE_READ_EVERY_MS).toBe(6 * 60_000)
+})
+
+Deno.test(`with no live project nothing is read or written`, async () => {
+  const { state, refresh } = world({ live: false })
+  await refresh()
+  expect(state.calls).toEqual([])
+  expect(state.saves).toBe(0)
+})
+
+Deno.test(`a second refresh under 6 minutes after a read makes no call`, async () => {
+  const { state, refresh } = world()
+  await refresh()
+  state.now = new Date(NOW.getTime() + USAGE_READ_EVERY_MS - 1)
+  // The stored row is made old, so only the remembered attempt can hold this call back.
+  state.row = { usage: OLD_USAGE, readAt: OLD }
+  await refresh()
+  expect(state.calls.length).toBe(1)
+})
+
+Deno.test(`a refresh under 6 minutes after a failed attempt makes no call`, async () => {
+  const { state, refresh } = world({
+    row: { usage: OLD_USAGE, readAt: OLD },
+    run: () => Promise.resolve(ran(``, 1)),
+  })
+  await poll(refresh)
+  state.now = new Date(NOW.getTime() + USAGE_READ_EVERY_MS - 1)
+  const { log } = await poll(refresh)
+  expect(state.calls.length).toBe(1)
+  expect(log).toEqual([])
+})
+
+Deno.test(`a fresh process with a reading younger than 6 minutes makes no call`, async () => {
+  const { state, refresh } = world({
+    row: { usage: OLD_USAGE, readAt: ago(USAGE_READ_EVERY_MS - 1) },
+  })
+  await refresh()
+  expect(state.calls).toEqual([])
+  expect(state.saves).toBe(0)
+})
+
+Deno.test(`a first read with no row stores the reading, dated after the read ends`, async () => {
+  const later = new Date(NOW.getTime() + 5_000)
+  const { state, refresh } = world({
+    run: () => {
+      state.now = later
+      return Promise.resolve(ran(OUTPUT))
+    },
+  })
+  await refresh()
+  expect(state.calls.length).toBe(1)
+  expect(state.row).toEqual({ usage: READ, readAt: later })
+})
+
+Deno.test(`exactly 6 minutes after the last attempt, a 6-minute-old row is read again`, async () => {
+  const { state, refresh } = world()
+  await refresh()
+  state.now = new Date(NOW.getTime() + USAGE_READ_EVERY_MS)
+  await refresh()
+  expect(state.calls.length).toBe(2)
+  expect(state.saves).toBe(2)
+  expect(state.row).toEqual({ usage: READ, readAt: state.now })
+})
+
+Deno.test(`a row dated in the future is read again and overwritten`, async () => {
+  const { state, refresh } = world({
+    row: { usage: OLD_USAGE, readAt: new Date(NOW.getTime() + 60_000) },
+  })
+  await refresh()
+  expect(state.calls.length).toBe(1)
+  expect(state.row).toEqual({ usage: READ, readAt: NOW })
+})
+
+const FAILED_READS: [string, Exec][] = [
+  [`a non-zero exit`, () => Promise.resolve(ran(OUTPUT, 1))],
+  [`output with no usage lines`, () => Promise.resolve(ran(`Something else entirely`))],
+  [`a timeout`, () => Promise.resolve({ ...ran(``, 143), signal: `SIGTERM` } as RunCommandResult)],
+]
+
+for (const [name, run] of FAILED_READS) {
+  Deno.test(`${name} keeps the old row, is logged and retries 6 minutes later`, async () => {
+    const old = { usage: OLD_USAGE, readAt: OLD }
+    const { state, refresh } = world({ row: old, run })
+    const { log, polled } = await poll(refresh)
+    expect(log).toEqual([NOT_READ])
+    expect(polled).toBe(true)
+    expect(state.row).toEqual(old)
+    state.now = new Date(NOW.getTime() + USAGE_READ_EVERY_MS - 1)
+    await poll(refresh)
+    expect(state.calls.length).toBe(1)
+    state.now = new Date(NOW.getTime() + USAGE_READ_EVERY_MS)
+    await poll(refresh)
+    expect(state.calls.length).toBe(2)
+  })
+}
+
+Deno.test(`a read that throws keeps the old row, is logged and retries 6 minutes later`, async () => {
+  const old = { usage: OLD_USAGE, readAt: OLD }
+  const { state, refresh } = world({
+    row: old,
+    run: () => Promise.reject(new Error(`spawn failed`)),
+  })
+  const { log, polled } = await poll(refresh)
+  expect(log).toEqual([`dispatcher: usage not refreshed: spawn failed`])
+  expect(polled).toBe(true)
+  expect(state.row).toEqual(old)
+  state.now = new Date(NOW.getTime() + USAGE_READ_EVERY_MS - 1)
+  await poll(refresh)
+  expect(state.calls.length).toBe(1)
+  state.now = new Date(NOW.getTime() + USAGE_READ_EVERY_MS)
+  await poll(refresh)
+  expect(state.calls.length).toBe(2)
+})
+
+Deno.test(`Postgres failing before the read is logged, costs no call and the poll goes on`, async () => {
+  const { state, refresh } = world({ failLive: true })
+  const { log, polled } = await poll(refresh)
+  expect(log).toEqual([`dispatcher: usage not refreshed: database is away`])
+  expect(polled).toBe(true)
+  expect(state.calls).toEqual([])
+})
+
+Deno.test(`Postgres failing on the write is logged and the read is not repeated at once`, async () => {
+  const { state, refresh } = world({ failSave: true })
+  const { log, polled } = await poll(refresh)
+  expect(log).toEqual([`dispatcher: usage not refreshed: database is away`])
+  expect(polled).toBe(true)
+  await poll(refresh)
+  expect(state.calls.length).toBe(1)
+})

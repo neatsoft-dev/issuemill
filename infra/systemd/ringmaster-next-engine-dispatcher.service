@@ -2,8 +2,8 @@
 # engine_ tables in this checkout's Postgres and runs one tick per pass, as soon as a lead slot
 # frees. A pass records decision rows, then starts a lead run for each `start` row, which only a
 # project off shadow mode gets, and only while runs-dashboard.service is stopped. The task may run
-# `gh`, `/usr/bin/cat`, `systemctl` and `systemd-run` and no other program. Install and check it as
-# docs/homelab-engine-jobs.md, "The engine dispatcher", says.
+# `gh`, `/usr/bin/cat`, `systemctl`, `systemd-run` and `claude` and no other program. Install and
+# check it as docs/homelab-engine-jobs.md, "The engine dispatcher", says.
 [Unit]
 Description=Ringmaster (next): the engine dispatcher
 After=network-online.target
@@ -13,7 +13,7 @@ Type=simple
 WorkingDirectory=%h/apps/ringmaster-next
 # The database credentials come from infra/envs/.env, which `deno task engine:dispatch` loads;
 # these win over the file's DB_HOST and DB_PORT, which name the Compose network, not this host.
-# A run's unit inherits this PATH, and `claude` is in %h/.local/bin.
+# The usage read and a run's unit use this PATH, and `claude` is in %h/.local/bin.
 Environment=PATH=%h/.local/bin:%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
 Environment=DB_HOST=127.0.0.1 DB_PORT=5442
 ExecStart=%h/.deno/bin/deno task engine:dispatch

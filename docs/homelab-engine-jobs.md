@@ -11,7 +11,7 @@ starts runs only for a project off shadow mode.
   ([Fill the engine's data](homelab-engine-data.md#the-engine-mirror));
 - `gh` signed in for this user, for the dispatcher and the daily report;
 - `/usr/bin/cat`, which the dispatcher runs to read the CPU pressure;
-- `claude` in `~/.local/bin`, for the lead runs the dispatcher starts.
+- `claude` in `~/.local/bin`, for the lead runs the dispatcher starts and its usage reading.
 
 Each job's units sit next to the mirror's in `infra/systemd/`. Install or refresh a job after a
 deploy that brings or changes its units. Each command is safe to run again.

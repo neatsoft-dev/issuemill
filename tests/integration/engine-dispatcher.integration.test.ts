@@ -24,6 +24,11 @@ import {
   readItems,
   saveItem,
 } from "@server/engine-queue/store.ts"
+import {
+  USAGE_READ_EVERY_MS,
+  usageRefresher,
+  usageStore,
+} from "@server/engine-queue/usage-reader.ts"
 import type { StartInput } from "@server/engine-runs/lifecycle.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
@@ -309,6 +314,63 @@ async function passAt(sql: postgres.Sql, at: Date, deps: StarterDeps): Promise<s
   expect(log.at(-1)).toMatch(/^dispatcher: \{"success":true,/)
   return log
 }
+
+/** A refresher on `sql` at `NOW` whose read prints `session`% and 10% of the week. */
+const refresherAt = (sql: postgres.Sql, session: number, now = NOW) =>
+  usageRefresher({
+    run: () =>
+      Promise.resolve({
+        success: true,
+        code: 0,
+        stderr: ``,
+        stdout: `Current session: ${session}% used\nCurrent week (all models): 10% used\n`,
+      }),
+    store: usageStore(sql),
+    now: () => now,
+  })
+
+Deno.test(`the refresher's reading lets a live tick start, and 90% of the session stops it`, async () => {
+  const cases = [
+    [20, DecisionKind.Start, `next in the queue: p1`],
+    [90, DecisionKind.Stopped, `session usage at 90%`],
+  ] as const
+  for (const [session, kind, reason] of cases) {
+    await withSchema(async (sql) => {
+      await liveFinancy(sql)
+      await refresherAt(sql, session)()
+      const { deps } = starter(sql, () => Promise.resolve())
+      await startingPass(tickDeps(sql, NOW), { ...deps, now: () => NOW }, () => {})
+      expect(await sql`SELECT session, weekly, read_at FROM engine_usage`).toEqual([
+        { session, weekly: 10, read_at: NOW },
+      ])
+      const rows = await sql<{ kind: number; reason: string }[]>`
+        SELECT kind, reason FROM tick_decisions`
+      expect(rows.map((row) => [row.kind, row.reason])).toEqual([[kind, reason]])
+    })
+  }
+})
+
+Deno.test(`a later reading replaces the one row, also one dated in the future`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await sql`INSERT INTO engine_usage (session, weekly, read_at)
+      VALUES (1, 2, ${new Date(NOW.getTime() + 60_000)})`
+    await refresherAt(sql, 30)()
+    const later = new Date(NOW.getTime() + USAGE_READ_EVERY_MS)
+    await refresherAt(sql, 40, later)()
+    expect(await sql`SELECT session, weekly, read_at FROM engine_usage`).toEqual([
+      { session: 40, weekly: 10, read_at: later },
+    ])
+  })
+})
+
+Deno.test(`with no live project the refresher writes no reading`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, `spy4x/financy`, 1)
+    await refresherAt(sql, 30)()
+    expect(await sql`SELECT session FROM engine_usage`).toEqual([])
+  })
+})
 
 /** The claim columns of `ref`'s queue row. */
 async function claimOf(sql: postgres.Sql, ref = ISSUE) {

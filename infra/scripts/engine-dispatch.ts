@@ -5,7 +5,8 @@
  * the gate-passed PRs it found (`merge-green.ts`, through the same `gh` port). Runs until SIGINT or
  * SIGTERM, then stops after the current pass and closes the pool. It is the only engine command
  * that starts runs from the queue or merges: beyond the tick's `gh` and `/usr/bin/cat` it may run
- * `systemctl`, which reads the old engine's state, and `systemd-run`, which launches a run's unit.
+ * `systemctl`, which reads the old engine's state, `systemd-run`, which launches a run's unit, and
+ * `claude`, which reads the usage (`usage-reader.ts`).
  *
  * @module
  */
@@ -23,6 +24,7 @@ import {
   type StarterDeps,
 } from "../../libs/server/engine-queue/starter.ts"
 import { claimItem, giveBackItem, readBriefItem } from "../../libs/server/engine-queue/store.ts"
+import { usageRefresher, usageStore } from "../../libs/server/engine-queue/usage-reader.ts"
 import { BRIEF_MAX_BYTES } from "../../libs/server/engine-runs/flags.ts"
 import { activeRuns, start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
@@ -77,6 +79,11 @@ export async function main(signal: AbortSignal): Promise<number> {
     }
     const starter = hostStarter(sql, home)
     await dispatch({
+      refreshUsage: usageRefresher({
+        run: (argv, { signal }) => runCommand(argv, { signal }),
+        store: usageStore(sql),
+        now: () => new Date(),
+      }),
       read: () => readSignals(sql),
       pass: () => startingPass(tick, starter, console.log),
       now: () => Date.now(),
