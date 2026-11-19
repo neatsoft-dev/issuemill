@@ -1905,6 +1905,10 @@ function counting(reads: ConditionReads = conditions()) {
       calls.push(url)
       return reads.pipelineStatus(url)
     },
+    pipelinesMet: (entry) => {
+      calls.push(entry)
+      return reads.pipelinesMet(entry)
+    },
   }
   return { calls, counted }
 }
@@ -1996,6 +2000,166 @@ Deno.test(`a waiting item whose start date is tomorrow keeps waiting`, async () 
     const { rows } = await wakeTick(sql, waitingUntil(`2026-11-13`), conditions())
     expect(rows).toEqual(stillWaiting)
   })
+})
+
+const PIPELINES_HOLD = `pipelines spy4x/seed pull_request_metadata 20 after 2231`
+const PIPELINES_LINE = `Needs pipelines: 20 green pull_request_metadata in spy4x/seed after 2231`
+const greens = (met: boolean | null) => conditions({ pipelinesMet: () => Promise.resolve(met) })
+
+/**
+ * One tick over issue 1, whose body is `body`, and issue 2, a plain item, both queued in the new
+ * queue; `old` adds issue 1 to the old engine's queue too.
+ */
+async function pipelinesTick(
+  sql: postgres.Sql,
+  body: string,
+  reads: ConditionReads,
+  old?: Parameters<typeof oldItem>[2],
+) {
+  await project(sql, FINANCY, 1)
+  await planned(sql)
+  if (old) await oldItem(sql, `${FINANCY}#1`, old)
+  const fake = github(P1(1), P1(2))
+  fake.views.set(`${FINANCY}#1`, { ...fake.view(P1(1), FINANCY), body })
+  await tick(deps(sql, fake, signals(), reads))
+  return (await decisions(sql)).map((d) => [d.kind, d.issue, d.reason, d.waits_on])
+}
+
+Deno.test(`a queued item with an unmet "Needs pipelines" line waits on it, named in the reason`, async () => {
+  await withSchema(async (sql) => {
+    expect(await pipelinesTick(sql, `Plan.\n\n${PIPELINES_LINE}\n`, greens(false))).toEqual([
+      [DecisionKind.Waiting, `${FINANCY}#1`, PIPELINES_HOLD, [PIPELINES_HOLD]],
+      [DecisionKind.WouldStart, `${FINANCY}#2`, `next in the queue: p1`, []],
+    ])
+    const [row] =
+      await sql`SELECT status, reason, waits_on FROM queue_items WHERE issue = ${`${FINANCY}#1`}`
+    expect(row).toEqual({
+      status: QueueStatus.Waiting,
+      reason: PIPELINES_HOLD,
+      waits_on: [PIPELINES_HOLD],
+    })
+  })
+})
+
+Deno.test(`a queued item names every unmet "Needs pipelines" line, and not the met one`, async () => {
+  await withSchema(async (sql) => {
+    const other = `pipelines spy4x/seed push 1 after 9`
+    const met = `pipelines spy4x/seed cron 2 after 9`
+    const body = `${PIPELINES_LINE}\nNeeds pipelines: 2 green cron in spy4x/seed after 9\n` +
+      `Needs pipelines: 1 green push in spy4x/seed after 9`
+    const reads = conditions({ pipelinesMet: (entry) => Promise.resolve(entry === met) })
+    expect((await pipelinesTick(sql, body, reads))[0]).toEqual([
+      DecisionKind.Waiting,
+      `${FINANCY}#1`,
+      `${PIPELINES_HOLD}, ${other}`,
+      [PIPELINES_HOLD, other],
+    ])
+  })
+})
+
+Deno.test(`a queued item whose "Needs pipelines" line is met would start`, async () => {
+  await withSchema(async (sql) => {
+    expect((await pipelinesTick(sql, PIPELINES_LINE, greens(true)))[0]).toEqual([
+      DecisionKind.WouldStart,
+      `${FINANCY}#1`,
+      `next in the queue: p1`,
+      [],
+    ])
+  })
+})
+
+Deno.test(`a queued item whose "Needs pipelines" line Woodpecker cannot read is skipped`, async () => {
+  const down = conditions({ pipelinesMet: () => Promise.reject(new Error(`down`)) })
+  for (const reads of [greens(null), down]) {
+    await withSchema(async (sql) => {
+      expect((await pipelinesTick(sql, PIPELINES_LINE, reads))[0]).toEqual([
+        DecisionKind.Skipped,
+        `${FINANCY}#1`,
+        `Woodpecker could not read ${PIPELINES_HOLD}`,
+        [],
+      ])
+    })
+  }
+})
+
+Deno.test(`a queued item over 5 "Needs pipelines" lines is skipped without asking Woodpecker`, async () => {
+  await withSchema(async (sql) => {
+    const body = Array.from(
+      { length: 6 },
+      (_, i) => `Needs pipelines: ${i + 1} green push in spy4x/seed after 9`,
+    ).join(`\n`)
+    const { calls, counted } = counting(greens(false))
+    expect((await pipelinesTick(sql, body, counted))[0]).toEqual([
+      DecisionKind.Skipped,
+      `${FINANCY}#1`,
+      `it names 6 pipelines holds, over 5`,
+      [],
+    ])
+    expect(calls).toEqual([])
+  })
+})
+
+Deno.test(`an item that finishes a merge is not held by an unmet "Needs pipelines" line`, async () => {
+  await withSchema(async (sql) => {
+    const { calls, counted } = counting(greens(false))
+    expect((await pipelinesTick(sql, PIPELINES_LINE, counted, { mergeAfter: true }))[0]).toEqual([
+      DecisionKind.WouldStart,
+      `${FINANCY}#1`,
+      `next in the queue: p1`,
+      [],
+    ])
+    expect(calls).toEqual([])
+  })
+})
+
+const waitingOnHold = { status: `waiting`, waitsOn: [PIPELINES_HOLD] }
+
+Deno.test(`a waiting item whose pipelines hold is met would start, named as woken`, async () => {
+  await withSchema(async (sql) => {
+    const { rows } = await wakeTick(sql, waitingOnHold, greens(true))
+    expect(rows[0]).toEqual([
+      DecisionKind.WouldStart,
+      `${FINANCY}#1`,
+      `woken: its pipelines hold is met: ${PIPELINES_HOLD}`,
+    ])
+  })
+})
+
+Deno.test(`a waiting item whose pipelines hold is unmet or unreadable keeps waiting`, async () => {
+  for (const reads of [greens(false), greens(null)]) {
+    await withSchema(async (sql) => {
+      const { rows } = await wakeTick(sql, waitingOnHold, reads)
+      expect(rows).toEqual(stillWaiting)
+    })
+  }
+})
+
+Deno.test(`each distinct pipelines hold is read once per pass`, async () => {
+  await withSchema(async (sql) => {
+    await oldItem(sql, `${FINANCY}#3`, waitingOnHold)
+    const { calls, counted } = counting(greens(false))
+    await wakeTick(sql, waitingOnHold, counted)
+    expect(calls).toEqual([PIPELINES_HOLD])
+  })
+})
+
+Deno.test(`the first met entry of waits_on names the wake, a pipelines hold or a start date`, async () => {
+  const date = `not before 2026-11-12`
+  for (
+    const [waitsOn, why] of [
+      [[PIPELINES_HOLD, date], `its pipelines hold is met: ${PIPELINES_HOLD}`],
+      [[date, PIPELINES_HOLD], `its start date 2026-11-12 arrived`],
+    ] as const
+  ) {
+    await withSchema(async (sql) => {
+      const { rows } = await wakeTick(
+        sql,
+        { status: `waiting`, waitsOn: [...waitsOn] },
+        greens(true),
+      )
+      expect(rows[0]).toEqual([DecisionKind.WouldStart, `${FINANCY}#1`, `woken: ${why}`])
+    })
+  }
 })
 
 Deno.test(`a published version whose release is unfinished wakes nothing and says so`, async () => {
@@ -2175,9 +2339,11 @@ Deno.test(`each distinct version and pipeline is read once`, async () => {
 
 Deno.test(`a condition read that throws counts as not met and fails nothing`, async () => {
   await withSchema(async (sql) => {
-    const { rows } = await wakeTick(sql, { ...waitingOnJsr, watches: watch() }, {
+    const over = { status: `waiting`, waitsOn: [JSR, PIPELINES_HOLD], watches: watch() }
+    const { rows } = await wakeTick(sql, over, {
       jsrPublished: () => Promise.reject(new Error(`down`)),
       pipelineStatus: () => Promise.reject(new Error(`down`)),
+      pipelinesMet: () => Promise.reject(new Error(`down`)),
     })
     expect(rows[0]).toEqual([DecisionKind.Skipped, `${FINANCY}#1`, WATCHING])
   })

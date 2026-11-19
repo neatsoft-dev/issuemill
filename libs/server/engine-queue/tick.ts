@@ -70,7 +70,7 @@ import {
   WATCHING,
 } from "./queue.ts"
 import { heldMerges, streakStep } from "./red-main.ts"
-import { repoOf, textBlockers } from "./refs.ts"
+import { neededPipelines, repoOf, textBlockers } from "./refs.ts"
 import { heldReleases, releaseSteps } from "./releases.ts"
 import { ceilingFull, noLeadRoom, type Slot } from "./room.ts"
 import { resumable, staleClaims } from "./stale.ts"
@@ -104,6 +104,12 @@ import {
 /** The most "Needs first" issues the tick checks on GitHub for one item, one `gh` call each. */
 export const NEEDS_MAX = 50
 
+/**
+ * The most distinct "Needs pipelines" lines the tick reads for one item: each costs up to 11
+ * Woodpecker requests per tick.
+ */
+export const PIPELINES_MAX = 5
+
 /** What the tick needs. */
 export interface TickDeps {
   sql: postgres.Sql
@@ -134,14 +140,18 @@ type Decide = (decision: Omit<Decision, `rank` | `waitsOn`> & Partial<Decision>)
 const of = (item: QueueItem) => ({ project: item.project, issue: item.issue, rank: item.rank })
 
 /**
- * What `item` waits on now, or a reason to drop or skip it, read live from GitHub; else `null` and
- * whether it would be taken on a stale claim. `ours` passes over its `in-progress` label (a claim
- * of either engine's queue, or a stale one in a focus repository); an unblock item that is not
- * `ours` checks its own claim, as it may live outside the focus. A `direct` item finishes a merge,
- * so neither its blockers nor its "Needs first" hold it, as in the old tick.
+ * What `item` waits on now, or a reason to drop or skip it, read live from GitHub and Woodpecker;
+ * else `null` and whether it would be taken on a stale claim. `ours` passes over its `in-progress`
+ * label (a claim of either engine's queue, or a stale one in a focus repository); an unblock item
+ * that is not `ours` checks its own claim, as it may live outside the focus. A `direct` item
+ * finishes a merge, so neither its "Needs pipelines" lines, its blockers nor its "Needs first" hold
+ * it, as in the old tick. Its "Needs pipelines" lines are read before the blockers, as in the old
+ * tick: more than {@link PIPELINES_MAX}, or one Woodpecker cannot read, skips it; the unmet ones
+ * make it wait, named in the reason.
  */
 async function check(
   github: GitHub,
+  conditions: ConditionReads,
   item: QueueItem,
   ours: boolean,
   now: Date,
@@ -157,6 +167,24 @@ async function check(
     return { kind: DecisionKind.Dropped, reason: `no longer a candidate` }
   }
   if (direct) return { stale }
+  const holds = neededPipelines(view.body)
+  if (holds.length > PIPELINES_MAX) {
+    return {
+      kind: DecisionKind.Skipped,
+      reason: `it names ${holds.length} pipelines holds, over ${PIPELINES_MAX}`,
+    }
+  }
+  const unmet: string[] = []
+  for (const entry of holds) {
+    const met = await conditions.pipelinesMet(entry).catch(() => null)
+    if (met === null) {
+      return { kind: DecisionKind.Skipped, reason: `Woodpecker could not read ${entry}` }
+    }
+    if (!met) unmet.push(entry)
+  }
+  if (unmet.length > 0) {
+    return { kind: DecisionKind.Waiting, reason: unmet.join(`, `), waitsOn: unmet }
+  }
   const blockers = await github.openBlockedBy(item.issue).catch(() => null)
   if (!blockers) return { kind: DecisionKind.Skipped, reason: `gh could not read what blocks it` }
   const needs = textBlockers(view.body, view.comments, item.issue)
@@ -226,9 +254,11 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * no handoff or merge to finish while over a lower limit, checked next; its project is idle-held,
  * or its last runs parked with nothing done (`holds.ts`), checked next; a `p1-tooling` or `tooling`
  * item without a handoff or a merge to finish while its project's milestone has work
- * (`milestone-first.ts`), checked after; no lead slot; `gh` could not read its blockers; or a pull
- * request its handoff names still has checks running), `dropped` (unreadable, closed or no longer a
- * candidate), `waiting` (with its blockers; an item that finishes a merge never waits on them),
+ * (`milestone-first.ts`), checked after; no lead slot; its body names more than
+ * {@link PIPELINES_MAX} "Needs pipelines" lines, or Woodpecker could not read one; `gh` could not
+ * read its blockers; or a pull request its handoff names still has checks running), `dropped`
+ * (unreadable, closed or no longer a candidate), `waiting` (on its unmet "Needs pipelines" lines,
+ * checked first, else with its blockers; an item that finishes a merge never waits on either),
  * else `start` (its project is off shadow mode) or `would_start`. A watch that settled in this pass
  * counts as finishing a merge. Every start or would-be start takes a slot in its project and under
  * the ceiling, as a started run would. A full ceiling ends the pass with a `stopped` row. Otherwise the
@@ -328,6 +358,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
         now,
         held,
         wakes,
+        conditions: deps.conditions,
         focus,
         headroom,
       }, decide)
@@ -440,6 +471,8 @@ interface PassState {
   now: Date
   /** The load hold on this pass, or `null`. */
   held: HeldPass | null
+  /** What JSR and Woodpecker say about the conditions items wait on. */
+  conditions: ConditionReads
   /** What the conditions woke in this pass. */
   wakes: Wakes
   /** The focus repositories. */
@@ -589,7 +622,8 @@ async function pass(
       skipped++
       continue
     }
-    const found = await check(github, item, state.ours.has(item.issue), state.now, direct)
+    const ours = state.ours.has(item.issue)
+    const found = await check(github, state.conditions, item, ours, state.now, direct)
     if (
       `kind` in found &&
       (found.kind === DecisionKind.Dropped || found.kind === DecisionKind.Waiting)

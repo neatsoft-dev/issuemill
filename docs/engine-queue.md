@@ -203,7 +203,8 @@ The rest runs in one transaction; another tick running at the same time makes th
      `waiting`, which the reason names (`the old queue holds it done`), so it takes no slot. The
      old tick starts only `queued` items, but first queues a `waiting` one again when its issue
      changed after the row's `updated_at`, an issue in its `waits_on` is closed, a JSR version in it
-     is published or a start date in it arrived, as step 5 does for the new queue; such an item is
+     is published, a pipelines hold in it is met or a start date in it arrived, as step 5 does for
+     the new queue; such an item is
      not skipped
      ([spy4x/ringmaster#394](https://github.com/spy4x/ringmaster/issues/394));
    - `skipped`, checked next, while a signal is over its lower limit: the item is outside the focus
@@ -222,12 +223,20 @@ The rest runs in one transaction; another tick running at the same time makes th
      status, or a running run) or waiting on other issues, unless that work needs it first or the item has a
      handoff or a merge to finish (reason `tooling waits while <issue> is open`);
    - `skipped`: no lead slot (its project's limit, which never holds back an item with
-     `merge_after` or a watch that passed, or an exclusive item holds the project), `gh` could not
-     read what blocks it, or it names more than 50 issues it needs first;
+     `merge_after` or a watch that passed, or an exclusive item holds the project), its body names
+     more than 5 distinct `Needs pipelines:` lines (each costs up to 11 Woodpecker requests per
+     tick), Woodpecker could not read one of them (reason `Woodpecker could not read <entry>`),
+     `gh` could not read what blocks it, or it names more than 50 issues it needs first;
    - `dropped`: `gh` could not read it, it is closed, or it is no longer a candidate;
+   - `waiting`, checked before the blockers: a `Needs pipelines:` line in its body is unmet
+     (`Needs pipelines: 20 green pull_request_metadata in spy4x/seed after 2231`, after an
+     optional quote, list marker or bold mark, outside fenced code; a lowercase event, a count of
+     1 to 200). Its reason and `waits_on` list the unmet pipelines holds, and a met hold wakes it
+     ([Condition wakes](#condition-wakes)). A run that ends `waiting` stores only issues and JSR
+     refs, so the check reads the body again when the item comes back;
    - `waiting`: it is blocked by open issues (GitHub's "blocked by" and its "Needs first" and
-     blocker lines), listed in `waits_on`. An item with a merge to finish skips this check: its
-     gate passed with those issues open;
+     blocker lines), listed in `waits_on`. An item with a merge to finish skips this check and the
+     one above: its gate passed with those issues open;
    - `skipped`, after the blockers: a pull request its handoff names (`owner/repo#n` or a GitHub
      URL) still has checks running (reason `checks still running on <urls>`), so it takes no slot
      and no place under the load hold's cap. A `gh` error or unreadable output counts as not
@@ -245,18 +254,28 @@ The rest runs in one transaction; another tick running at the same time makes th
 
 ### Condition wakes
 
-The old tick wakes a parked item on five conditions: an issue it waits on closed, its own issue
-changed, a JSR version it waits on is published, its start date arrived, or the pipelines it watches
-settled. The first two come from `gh` (`requeueReason` in `build.ts`). Just before the queue is
-built, the pass reads the other three (`wakes.ts`). A pass that stops earlier reads none of them.
-Each distinct JSR ref and pipeline URL is read once, and a read that fails counts as not published
-or unreadable. A start date needs no read.
+The old tick wakes a parked item on six conditions: an issue it waits on closed, its own issue
+changed, a JSR version it waits on is published, its start date arrived, Woodpecker lists the green
+pipelines its pipelines hold asks for, or the pipelines it watches settled. The first two come from
+`gh` (`requeueReason` in `build.ts`). Just before the queue is built, the pass reads the other four
+(`wakes.ts`). A pass that stops earlier reads none of them. Each distinct JSR ref, pipelines hold
+and pipeline URL is read once, and a read that fails counts as not published, not met or
+unreadable. A start date needs no read.
+
+A pipelines hold is a `waits_on` entry `pipelines <owner/repo> <event> <count> after <number>`,
+which the claim check writes from an issue's `Needs pipelines:` line (step 7). It is met when
+Woodpecker lists `<count>` pipelines of that event with status `success`, numbered above
+`<number>`. The read looks the repository up, then reads pages of 50 pipelines, newest first, and
+stops at the count, at an empty page or at a page that reaches the baseline; after 10 pages with
+neither it counts as met, as the old tick does.
 
 | Condition                                                       | What the pass does                                                                    |
 | --------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | A JSR ref in `waits_on` is published and not yanked             | Queues the waiting item at its old rank                                               |
 | A `not before <date>` in `waits_on` is today or earlier in UTC  | Queues the waiting item at its old rank                                               |
 | The same, while the ref's release in `engine_releases` is open  | Nothing: the item waits until the release finishes                                    |
+| A pipelines hold in `waits_on` is met                           | Queues the waiting item at its old rank                                               |
+| A pipelines hold is unmet, or Woodpecker cannot read it         | Nothing: the item keeps waiting                                                       |
 | Every watched pipeline ended `success`, or the list is empty    | Queues the item at rank 0 as a merge run, outside its project's lead limit            |
 | A watched pipeline is `blocked`, `declined` or ended otherwise  | Queues the item at rank 0 as a lead run on why it stopped, inside the project's limit |
 | A watched pipeline is pending, running or unreadable            | Keeps watching, and stops the watch once it is more than 3 hours old                  |

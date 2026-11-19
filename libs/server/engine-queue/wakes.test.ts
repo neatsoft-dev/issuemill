@@ -12,6 +12,7 @@ import {
   JSR_TIMEOUT_MS,
   MAX_WATCH_MS,
   mergeRunOf,
+  PIPELINE_PAGES,
   settleWatches,
   type Wake,
   WakeKind,
@@ -32,8 +33,11 @@ interface Call {
   init?: RequestInit
 }
 
-/** A host whose every fetch answers `answer`, recording the calls. */
-function hostOf(answer: () => Response | Promise<Response>, over: Partial<ConditionHost> = {}) {
+/** A host whose every fetch answers `answer` for its URL, recording the calls. */
+function hostOf(
+  answer: (url: string) => Response | Promise<Response>,
+  over: Partial<ConditionHost> = {},
+) {
   const calls: Call[] = []
   const host: ConditionHost = {
     readText: (path) =>
@@ -42,7 +46,7 @@ function hostOf(answer: () => Response | Promise<Response>, over: Partial<Condit
       ),
     fetch: (input, init) => {
       calls.push({ url: String(input), init })
-      return Promise.resolve(answer())
+      return Promise.resolve(answer(String(input)))
     },
     home: `/home/me`,
     ...over,
@@ -186,6 +190,157 @@ Deno.test(`a pipeline answer that fails or has another shape is unreadable`, asy
 Deno.test(`a pipeline answer past the size limit is cut off and is unreadable`, async () => {
   const { seen, response } = oversized(ANSWER_MAX_BYTES * 2)
   expect(await hostOf(() => response).reads.pipelineStatus(PIPELINE)).toBe(null)
+  expect(seen.cancelled).toBe(true)
+})
+
+/** Three green `pull_request_metadata` pipelines of spy4x/seed numbered above 100. */
+const HOLD = `pipelines spy4x/seed pull_request_metadata 3 after 100`
+const LOOKUP = `https://ci.antonshubin.com/api/repos/lookup/spy4x/seed`
+const page = (n: number) => `https://ci.antonshubin.com/api/repos/15/pipelines?perPage=50&page=${n}`
+
+interface Listed {
+  number: number
+  event?: string
+  status?: string
+}
+/** A green `pull_request_metadata` pipeline numbered `number`, unless `over` says otherwise. */
+const green = (number: number, over: Partial<Listed> = {}): Listed => ({
+  number,
+  event: `pull_request_metadata`,
+  status: `success`,
+  ...over,
+})
+/** 50 pipelines from `top` down, each made by `make`. */
+const fullPage = (top: number, make: (n: number) => Listed = (n) => green(n, { event: `cron` })) =>
+  Array.from({ length: 50 }, (_, i) => make(top - i))
+
+/** A Woodpecker that knows spy4x/seed as repository 15 and answers `pages` in order. */
+const woodpeckerOf = (pages: Listed[][]) => (url: string) => {
+  if (url === LOOKUP) return json({ id: 15 })
+  const at = /&page=(\d+)$/.exec(url)?.[1]
+  return json(pages[Number(at) - 1] ?? [])
+}
+
+Deno.test(`exactly the count of green pipelines above the baseline meets a pipelines hold`, async () => {
+  const { calls, reads } = hostOf(woodpeckerOf([[green(103), green(102), green(101)]]))
+  expect(await reads.pipelinesMet(HOLD)).toBe(true)
+  expect(calls.map((call) => call.url)).toEqual([LOOKUP, page(1)])
+  for (const call of calls) {
+    expect(call.init?.headers).toEqual({ Authorization: `Bearer ${TOKEN}` })
+    expect(call.init?.redirect).toBe(`error`)
+    expect(call.init?.signal).toBeInstanceOf(AbortSignal)
+  }
+})
+
+Deno.test(`a pipeline numbered at the baseline does not count, and its page ends the read`, async () => {
+  const { calls, reads } = hostOf(woodpeckerOf([[green(102), green(101), green(100)], [green(99)]]))
+  expect(await reads.pipelinesMet(HOLD)).toBe(false)
+  expect(calls.map((call) => call.url)).toEqual([LOOKUP, page(1)])
+})
+
+Deno.test(`a failed, pending or killed pipeline does not count for a pipelines hold`, async () => {
+  const listed = [
+    green(105, { status: `failure` }),
+    green(104, { status: `pending` }),
+    green(103, { status: `killed` }),
+    green(102),
+    green(101),
+    green(99),
+  ]
+  expect(await hostOf(woodpeckerOf([listed])).reads.pipelinesMet(HOLD)).toBe(false)
+})
+
+Deno.test(`a pipeline of another event, or none, does not count for a pipelines hold`, async () => {
+  const listed = [green(105, { event: `push` }), green(104, { event: undefined }), green(102)]
+  const twoGreen = [...listed, green(101), green(99)]
+  expect(await hostOf(woodpeckerOf([twoGreen])).reads.pipelinesMet(HOLD)).toBe(false)
+})
+
+Deno.test(`a pipelines hold reads no page past the one that reaches the baseline`, async () => {
+  const hold = `pipelines spy4x/seed pull_request_metadata 3 after 220`
+  const { calls, reads } = hostOf(woodpeckerOf([fullPage(300), fullPage(250), fullPage(200)]))
+  expect(await reads.pipelinesMet(hold)).toBe(false)
+  expect(calls.map((call) => call.url)).toEqual([LOOKUP, page(1), page(2)])
+})
+
+Deno.test(`an empty page before the count leaves a pipelines hold unmet`, async () => {
+  const { calls, reads } = hostOf(woodpeckerOf([fullPage(400), []]))
+  expect(await reads.pipelinesMet(HOLD)).toBe(false)
+  expect(calls.map((call) => call.url)).toEqual([LOOKUP, page(1), page(2)])
+})
+
+Deno.test(`a pipeline a new one pushes onto the next page counts once`, async () => {
+  const pages = [[green(104), green(103)], [green(103), green(100)]]
+  expect(await hostOf(woodpeckerOf(pages)).reads.pipelinesMet(HOLD)).toBe(false)
+})
+
+Deno.test(`a count reached on a later page meets a pipelines hold`, async () => {
+  const pages = [fullPage(1000), [green(950), green(949), green(948)]]
+  expect(await hostOf(woodpeckerOf(pages)).reads.pipelinesMet(HOLD)).toBe(true)
+})
+
+Deno.test(`ten full pages with neither the count nor the baseline meet a pipelines hold`, async () => {
+  const pages = Array.from({ length: 11 }, (_, i) => fullPage(10_000 - 50 * i))
+  const { calls, reads } = hostOf(woodpeckerOf(pages))
+  expect(await reads.pipelinesMet(HOLD)).toBe(true)
+  expect(PIPELINE_PAGES).toBe(10)
+  expect(calls.map((call) => call.url)).toEqual([
+    LOOKUP,
+    ...Array.from({ length: 10 }, (_, i) => page(i + 1)),
+  ])
+})
+
+Deno.test(`a malformed pipelines hold is unreadable and asks nothing`, async () => {
+  const { calls, reads } = hostOf(woodpeckerOf([[green(101)]]))
+  for (
+    const entry of [
+      `pipelines ../x push 1 after 1`,
+      `pipelines spy4x/seed Push 1 after 1`,
+      `pipelines spy4x/seed push 0 after 1`,
+      `pipelines spy4x/seed push 1 after 1 `,
+    ]
+  ) {
+    expect(await reads.pipelinesMet(entry)).toBe(null)
+  }
+  expect(calls).toEqual([])
+})
+
+Deno.test(`without a home folder or a token a pipelines hold is unreadable and nothing is asked`, async () => {
+  const answer = woodpeckerOf([[green(103), green(102), green(101)]])
+  const homeless = hostOf(answer, { home: undefined })
+  const tokenless = hostOf(answer, { readText: () => Promise.resolve(`OTHER=1\n`) })
+  const unreadable = hostOf(answer, { readText: () => Promise.reject(new Error(`denied`)) })
+  for (const { reads } of [homeless, tokenless, unreadable]) {
+    expect(await reads.pipelinesMet(HOLD)).toBe(null)
+  }
+  expect([...homeless.calls, ...tokenless.calls, ...unreadable.calls]).toEqual([])
+})
+
+Deno.test(`a failed or odd Woodpecker answer leaves a pipelines hold unreadable`, async () => {
+  const pages = woodpeckerOf([fullPage(400), [green(101)]])
+  const on = (url: string, answer: () => Response | Promise<Response>) => (at: string) =>
+    at === url ? answer() : pages(at)
+  const answers = [
+    on(LOOKUP, () => json({ id: 15 }, 404)),
+    on(LOOKUP, () => json({ id: `15` })),
+    on(LOOKUP, () => new Response(`<html>`)),
+    on(LOOKUP, () => Promise.reject(new TypeError(`redirect`))),
+    on(page(1), () => json([], 500)),
+    on(page(2), () => json([], 502)),
+    on(page(2), () => json([{ number: `101` }])),
+    on(page(2), () => json({ number: 101 })),
+    on(page(2), () => Promise.reject(new TypeError(`refused`))),
+  ]
+  for (const answer of answers) {
+    expect(await hostOf(answer).reads.pipelinesMet(HOLD)).toBe(null)
+  }
+})
+
+Deno.test(`a Woodpecker answer past the size limit leaves a pipelines hold unreadable`, async () => {
+  const { seen, response } = oversized(ANSWER_MAX_BYTES * 2)
+  const pages = woodpeckerOf([])
+  const reads = hostOf((url) => url === page(1) ? response : pages(url)).reads
+  expect(await reads.pipelinesMet(HOLD)).toBe(null)
   expect(seen.cancelled).toBe(true)
 })
 

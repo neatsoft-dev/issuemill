@@ -1,11 +1,12 @@
 /**
  * The conditions the old tick wakes a parked item on that need no GitHub read (docs/engine-queue.md,
- * "The queue"): a JSR version it waits for is published or its start date arrived (`requeueMet` in
- * `src/agent-queue.ts`), or the Woodpecker pipelines it watches settled (`watchPipelines` in
- * `src/merge-ready.ts`). The tick reads them from the mirror's `engine_queue` and `engine_releases`
- * and asks JSR and Woodpecker through {@link ConditionReads}. Both answers are untrusted: each is
- * cut at {@link ANSWER_MAX_BYTES} and has a deadline, and a read that fails counts as not published
- * or unreadable.
+ * "The queue"): a JSR version it waits for is published, its start date arrived or Woodpecker lists
+ * the green pipelines its pipelines hold asks for (`requeueMet` in `src/agent-queue.ts`), or the
+ * Woodpecker pipelines it watches settled (`watchPipelines` in `src/merge-ready.ts`). The tick
+ * reads them from the mirror's `engine_queue` and `engine_releases` and asks JSR and Woodpecker
+ * through {@link ConditionReads}. Both answers are untrusted: each is cut at
+ * {@link ANSWER_MAX_BYTES} and has a deadline, and a read that fails counts as not published, not
+ * met or unreadable.
  *
  * @module
  */
@@ -17,7 +18,13 @@ import { stringList } from "@server/engine-overview/json.ts"
 import { newItem, READ_POOL, type Rows } from "./build.ts"
 import { ACCOUNTS_FILE, CI_TIMEOUT_MS, ciTokenOf, type SignalHost } from "./load-hold.ts"
 import { finishesMerge, type MergeRuns, QueueStatus } from "./queue.ts"
-import { JSR_REF, startDateArrived, startDateReason } from "./refs.ts"
+import {
+  JSR_REF,
+  PIPELINES_REF,
+  pipelinesReason,
+  startDateArrived,
+  startDateReason,
+} from "./refs.ts"
 
 /** How long one JSR read may take before it counts as not published. */
 export const JSR_TIMEOUT_MS = 10_000
@@ -39,6 +46,13 @@ const OWNER_ACTION = [`blocked`, `declined`]
 const JsrMeta = type({ versions: { "[string]": { "yanked?": `boolean` } } })
 /** The part of a Woodpecker pipeline read. The pattern keeps a long or odd status out of a reason. */
 const Pipeline = type({ status: /^[a-z_-]{1,32}$/ })
+/** The most pages {@link pipelinesMet} reads for one entry: 500 pipelines. */
+export const PIPELINE_PAGES = 10
+/** The part of Woodpecker's repository lookup read. */
+const PipelineRepo = type({ id: `number.integer` })
+/** The part of a page of Woodpecker's pipeline list read. */
+const PipelinePage = type({ number: `number.integer`, "event?": `string`, "status?": `string` })
+  .array()
 /** The part of a release's recipe that names its JSR packages. */
 const Recipe = type({ jsr: `string[]` })
 /** One item's `engine_queue.watches`. */
@@ -57,6 +71,11 @@ export interface ConditionReads {
   jsrPublished(ref: string): Promise<boolean>
   /** The Woodpecker status of the pipeline at `url`, `null` when it cannot be read. */
   pipelineStatus(url: string): Promise<string | null>
+  /**
+   * Whether Woodpecker lists the green pipelines the {@link PIPELINES_REF} entry `entry` asks for,
+   * `null` when it cannot tell.
+   */
+  pipelinesMet(entry: string): Promise<boolean | null>
 }
 
 /** Which condition woke an item. */
@@ -67,6 +86,8 @@ export enum WakeKind {
   Jsr = 2,
   /** The start date it waits for arrived. */
   StartDate = 3,
+  /** Woodpecker lists the green pipelines a pipelines hold asks for. */
+  Pipelines = 4,
 }
 
 /** An old queue row whose condition is met. */
@@ -117,28 +138,81 @@ async function jsrPublished(host: Pick<SignalHost, `fetch`>, ref: string): Promi
   }
 }
 
+/** The Woodpecker token in the accounts file, or `null` without a home folder or a token. */
+async function tokenOf(host: ConditionHost): Promise<string | null> {
+  return host.home ? ciTokenOf(await host.readText(`${host.home}/${ACCOUNTS_FILE}`)) : null
+}
+
+/**
+ * What Woodpecker's API answers at `path`, `null` on a non-2xx answer. The token goes nowhere but
+ * the `Authorization` header to {@link WOODPECKER}. Throws on a network error, a timeout after
+ * {@link CI_TIMEOUT_MS}, a redirect, an answer over {@link ANSWER_MAX_BYTES} or one that is no JSON.
+ */
+async function woodpecker(host: ConditionHost, token: string, path: string): Promise<unknown> {
+  const response = await host.fetch(`${WOODPECKER}/api/${path}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    redirect: `error`,
+    signal: AbortSignal.timeout(CI_TIMEOUT_MS),
+  })
+  if (!response.ok) {
+    await response.body?.cancel()
+    return null
+  }
+  return await readBoundedJson(response, { maxBytes: ANSWER_MAX_BYTES })
+}
+
 /**
  * The status of the Woodpecker pipeline at `url`, or `null`: an address on another host, no token,
  * a network error, a timeout, a redirect, a non-2xx answer, one over {@link ANSWER_MAX_BYTES} or one
- * of another shape. The token goes nowhere but the `Authorization` header to {@link WOODPECKER}.
+ * of another shape.
  */
 async function pipelineStatus(host: ConditionHost, url: string): Promise<string | null> {
   const [, id, number] = PIPELINE_URL.exec(url) ?? []
-  if (!id || !host.home) return null
+  if (!id) return null
   try {
-    const token = ciTokenOf(await host.readText(`${host.home}/${ACCOUNTS_FILE}`))
+    const token = await tokenOf(host)
     if (!token) return null
-    const response = await host.fetch(`${WOODPECKER}/api/repos/${id}/pipelines/${number}`, {
-      headers: { Authorization: `Bearer ${token}` },
-      redirect: `error`,
-      signal: AbortSignal.timeout(CI_TIMEOUT_MS),
-    })
-    if (!response.ok) {
-      await response.body?.cancel()
-      return null
-    }
-    const pipeline = Pipeline(await readBoundedJson(response, { maxBytes: ANSWER_MAX_BYTES }))
+    const pipeline = Pipeline(await woodpecker(host, token, `repos/${id}/pipelines/${number}`))
     return pipeline instanceof type.errors ? null : pipeline.status
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Whether Woodpecker lists the green pipelines a {@link PIPELINES_REF} entry asks for, as the old
+ * `pipelinesMet`: its event, status `success`, numbered above the baseline. It looks the repository
+ * up, then reads pages of 50 newest first and stops at the count (true), an empty page or a page
+ * that reaches the baseline (false). After {@link PIPELINE_PAGES} pages with neither it answers
+ * true: 500 newer pipelines mean the data exists, and a hold forever would be silent. A pipeline
+ * that a new one pushes onto the next page counts once. `null` when the entry is malformed, there
+ * is no token, or the lookup or a page cannot be read (see {@link woodpecker}) or has another shape.
+ */
+async function pipelinesMet(host: ConditionHost, entry: string): Promise<boolean | null> {
+  const match = PIPELINES_REF.exec(entry)
+  if (!match) return null
+  const [, repo, event, count, after] = match
+  try {
+    const token = await tokenOf(host)
+    if (!token) return null
+    const path = repo.split(`/`).map(encodeURIComponent).join(`/`)
+    const found = PipelineRepo(await woodpecker(host, token, `repos/lookup/${path}`))
+    if (found instanceof type.errors) return null
+    const green = new Set<number>()
+    for (let page = 1; page <= PIPELINE_PAGES; page++) {
+      const list = PipelinePage(
+        await woodpecker(host, token, `repos/${found.id}/pipelines?perPage=50&page=${page}`),
+      )
+      if (list instanceof type.errors) return null
+      for (const pipeline of list) {
+        const counts = pipeline.number > Number(after) && pipeline.event === event &&
+          pipeline.status === `success`
+        if (counts) green.add(pipeline.number)
+      }
+      if (green.size >= Number(count)) return true
+      if (list.length === 0 || list.some(({ number }) => number <= Number(after))) return false
+    }
+    return true
   } catch {
     return null
   }
@@ -151,6 +225,7 @@ export type ConditionHost = Pick<SignalHost, `readText` | `fetch` | `home`>
 export const hostConditions = (host: ConditionHost): ConditionReads => ({
   jsrPublished: (ref) => jsrPublished(host, ref),
   pipelineStatus: (url) => pipelineStatus(host, url),
+  pipelinesMet: (entry) => pipelinesMet(host, entry),
 })
 
 /**
@@ -216,10 +291,11 @@ async function readAll<T>(
 }
 
 /**
- * What the old queue's `queued` and `waiting` rows wake on now, each distinct JSR version and
- * pipeline read once. A settled watch wakes its row before anything else does, as the old tick
- * settles watches first; then the first entry of `waits_on` that holds names the wake: a published
- * version, or a start date arrived at `now`, which needs no read. A published version whose release
+ * What the old queue's `queued` and `waiting` rows wake on now, each distinct JSR version, pipeline
+ * and pipelines hold read once. A settled watch wakes its row before anything else does, as the old
+ * tick settles watches first; then the first entry of `waits_on` that holds names the wake: a
+ * published version, a pipelines hold Woodpecker finds met (not met or unreadable keeps it
+ * waiting), or a start date arrived at `now`, which needs no read. A published version whose release
  * is unfinished wakes nothing by itself. A `watches` value of another shape wakes nothing and adds
  * a line.
  */
@@ -262,6 +338,11 @@ export async function readWakes(
   const statuses = await readAll(urls, (url) => conditions.pipelineStatus(url), null)
   const refs = new Set(rows.flatMap(refsOf))
   const found = await readAll(refs, (ref) => conditions.jsrPublished(ref), false)
+  const holds = new Set(
+    rows.flatMap((row) => waitsOf(row).filter((ref) => PIPELINES_REF.test(ref))),
+  )
+  const greens = await readAll(holds, (entry) => conditions.pipelinesMet(entry), null)
+  const greenMet = (ref: string) => greens.get(ref) === true
   const published = new Set<string>()
   const deferred = new Set<string>()
   for (const ref of refs) {
@@ -278,10 +359,14 @@ export async function readWakes(
       lines.push(`pipeline watch of ${issue} goes to a lead run: ${settled.why}`)
       continue
     }
-    const met = waitsOf(row).find((ref) => published.has(ref) || startDateArrived(ref, now))
+    const met = waitsOf(row).find((ref) =>
+      published.has(ref) || startDateArrived(ref, now) || greenMet(ref)
+    )
     if (met) {
       const [kind, why] = published.has(met)
         ? [WakeKind.Jsr, `${met} is published`]
+        : greenMet(met)
+        ? [WakeKind.Pipelines, pipelinesReason(met)]
         : [WakeKind.StartDate, startDateReason(met)]
       woken.set(issue, { issue, title, source, rank, kind, after: false, why })
       continue
@@ -297,7 +382,7 @@ export async function readWakes(
 /**
  * Puts each woken item in the shadow queue: one missing, dropped or waiting becomes queued, its
  * reason and `waitsOn` cleared. A watch wake takes rank 0, also on an item already queued, as the
- * old tick moves it to the front; a JSR or start-date wake keeps the old row's rank. A claimed item
+ * old tick moves it to the front; any other wake keeps the old row's rank. A claimed item
  * is left alone, because a lead run has it, and so is a blocked or done one, whose work has ended.
  * Returns one line per item queued again.
  */

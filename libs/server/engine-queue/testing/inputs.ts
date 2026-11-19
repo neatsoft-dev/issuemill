@@ -55,10 +55,14 @@ export const signals = (
   ciPending: () => Promise.resolve(ciPending),
 })
 
-/** Condition reads with nothing published and every pipeline unreadable, unless `over` says so. */
+/**
+ * Condition reads with nothing published and every pipeline and pipelines hold unreadable, unless
+ * `over` says so.
+ */
 export const conditions = (over: Partial<ConditionReads> = {}): ConditionReads => ({
   jsrPublished: () => Promise.resolve(false),
   pipelineStatus: () => Promise.resolve(null),
+  pipelinesMet: () => Promise.resolve(null),
   ...over,
 })
 

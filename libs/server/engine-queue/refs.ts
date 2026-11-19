@@ -82,6 +82,58 @@ export function startDateArrived(ref: string, now: Date): boolean {
 export const startDateReason = (ref: string): string =>
   `its start date ${NOT_BEFORE_REF.exec(ref)?.[1]} arrived`
 
+/** A repository in a pipelines hold; `.` and `..` are no names, so a path cannot climb out. */
+const PIPELINES_REPO = String.raw`(?!\.\.?/)[\w.-]+/(?!\.\.?[ \t])[\w.-]+`
+/** How many green pipelines a hold may ask for: 1 to 200. */
+const PIPELINES_COUNT = String.raw`200|1\d\d|[1-9]\d?`
+
+/**
+ * New green pipelines a waiting item is held until,
+ * `pipelines spy4x/seed pull_request_metadata 20 after 2231`: groups 1 to 4 are the repository, the
+ * event, the count and the baseline number. Only the claim check writes this entry, from the
+ * issue's body ({@link neededPipelines}); a run's answer cannot name one ({@link waitRefs}).
+ */
+export const PIPELINES_REF = new RegExp(
+  String.raw`^pipelines (${PIPELINES_REPO}) ([a-z_]+) (${PIPELINES_COUNT}) after (\d{1,9})$`,
+)
+
+/** The `waits_on` entry for {@link PIPELINES_REF}. */
+export const pipelinesEntry = (repo: string, event: string, count: number, after: number): string =>
+  `pipelines ${repo} ${event} ${count} after ${after}`
+
+/** Why an item wakes on the {@link PIPELINES_REF} entry `ref`, in the old engine's words. */
+export const pipelinesReason = (ref: string): string => `its pipelines hold is met: ${ref}`
+
+/**
+ * A line that holds an issue until new green pipelines exist:
+ * `Needs pipelines: 20 green pull_request_metadata in spy4x/seed after 2231`. It starts after an
+ * optional quote, list marker and bold mark, and any text may follow the baseline except more of
+ * the number or a word glued to it. Groups 1 to 4 are the count, the event, the repository and the
+ * baseline. Every quantifier sits on its own character class, so a long body is read in linear
+ * time.
+ */
+const PIPELINES_LINE = new RegExp(
+  String.raw`^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(?:\*\*|__)?needs pipelines(?:\*\*|__)?[ \t]*:` +
+    String.raw`(?:\*\*|__)?[ \t]*(${PIPELINES_COUNT})[ \t]+green[ \t]+([a-z_]+)[ \t]+in[ \t]+` +
+    String.raw`(${PIPELINES_REPO})[ \t]+after[ \t]+(\d{1,9})(?!\.?[\w-])`,
+  `gim`,
+)
+
+/**
+ * The {@link PIPELINES_REF} entries of an issue's body, each once, from its first
+ * {@link TEXT_MAX} characters. Fenced code is skipped, and a sentence or inline code that quotes
+ * the line sets nothing. The words count in any case, but an event is lowercase in Woodpecker, so
+ * another case sets no hold.
+ */
+export function neededPipelines(body: string): string[] {
+  const entries = [...unfenced(body.slice(0, TEXT_MAX)).matchAll(PIPELINES_LINE)]
+    .filter(([, , event]) => event === event.toLowerCase())
+    .map(([, count, event, repo, after]) =>
+      pipelinesEntry(repo, event, Number(count), Number(after))
+    )
+  return [...new Set(entries)]
+}
+
 /** The longest text read, in characters: GitHub's own limit on a body or a comment. */
 export const TEXT_MAX = 65_536
 

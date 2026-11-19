@@ -3,7 +3,10 @@ import { expect } from "@std/expect"
 import {
   COMMENTS_MAX,
   JSR_REF,
+  neededPipelines,
   needsFirst,
+  PIPELINES_REF,
+  pipelinesEntry,
   projectOf,
   refsIn,
   startDateArrived,
@@ -218,5 +221,97 @@ Deno.test(`the worst text an issue can hold is read in under two seconds`, () =>
       OWN,
     )
     expect(performance.now() - started).toBeLessThan(2_000)
+  }
+})
+
+const SEED_LINE = `Needs pipelines: 20 green pull_request_metadata in spy4x/seed after 2231`
+const SEED_ENTRY = `pipelines spy4x/seed pull_request_metadata 20 after 2231`
+
+Deno.test(`a "Needs pipelines" line becomes its pipelines entry`, () => {
+  expect(neededPipelines(`Some text.\n\n${SEED_LINE}\n`)).toEqual([SEED_ENTRY])
+  expect(PIPELINES_REF.test(SEED_ENTRY)).toBe(true)
+  expect(pipelinesEntry(`spy4x/seed`, `pull_request_metadata`, 20, 2231)).toBe(SEED_ENTRY)
+})
+
+Deno.test(`a "Needs pipelines" line counts in a list, in bold and after a quote`, () => {
+  for (
+    const body of [
+      `- **Needs pipelines:** 20 green pull_request_metadata in spy4x/seed after 2231`,
+      `1. __Needs pipelines__: 20 green pull_request_metadata in spy4x/seed after 2231 (the cron)`,
+      `> ${SEED_LINE}`,
+      `needs PIPELINES: 20 GREEN pull_request_metadata IN spy4x/seed AFTER 2231.`,
+    ]
+  ) {
+    expect(neededPipelines(body)).toEqual([SEED_ENTRY])
+  }
+})
+
+Deno.test(`a "Needs pipelines" line in fenced code, a sentence or inline code sets nothing`, () => {
+  for (
+    const body of [
+      "```\n" + SEED_LINE + "\n```",
+      "~~~md\n" + SEED_LINE,
+      `We once wrote ${SEED_LINE}`,
+      "`" + SEED_LINE + "`",
+    ]
+  ) {
+    expect(neededPipelines(body)).toEqual([])
+  }
+})
+
+Deno.test(`a "Needs pipelines" event that is not lowercase sets nothing`, () => {
+  expect(neededPipelines(`Needs pipelines: 20 green Pull_Request in spy4x/seed after 2231`))
+    .toEqual([])
+})
+
+Deno.test(`a "Needs pipelines" count outside 1 to 200, or with a leading zero, sets nothing`, () => {
+  for (const count of [`0`, `201`, `020`, `1000`]) {
+    expect(neededPipelines(`Needs pipelines: ${count} green push in spy4x/seed after 2231`))
+      .toEqual([])
+  }
+  expect(neededPipelines(`Needs pipelines: 1 green push in a/b after 1`)).toEqual([
+    `pipelines a/b push 1 after 1`,
+  ])
+  expect(neededPipelines(`Needs pipelines: 200 green push in a/b after 1`)).toEqual([
+    `pipelines a/b push 200 after 1`,
+  ])
+})
+
+Deno.test(`a "Needs pipelines" repository named . or .. sets nothing`, () => {
+  for (const repo of [`../x`, `./x`, `a/..`, `a/.`]) {
+    expect(neededPipelines(`Needs pipelines: 1 green push in ${repo} after 1`)).toEqual([])
+  }
+  expect(neededPipelines(`Needs pipelines: 1 green push in a.b/c..d after 1`)).toEqual([
+    `pipelines a.b/c..d push 1 after 1`,
+  ])
+})
+
+Deno.test(`a "Needs pipelines" baseline glued to more of a word sets nothing`, () => {
+  for (const after of [`2231abc`, `2231.5`, `2231-x`, `1234567890`]) {
+    expect(neededPipelines(`Needs pipelines: 1 green push in a/b after ${after}`)).toEqual([])
+  }
+})
+
+Deno.test(`two identical "Needs pipelines" lines make one entry`, () => {
+  expect(neededPipelines(`${SEED_LINE}\n${SEED_LINE}\n- ${SEED_LINE}`)).toEqual([SEED_ENTRY])
+})
+
+Deno.test(`a "Needs pipelines" line past the longest text read sets nothing`, () => {
+  expect(neededPipelines(`${` `.repeat(TEXT_MAX)}\n${SEED_LINE}`)).toEqual([])
+})
+
+Deno.test(`the worst "Needs pipelines" body is read in under 100 ms`, () => {
+  const phrase = `Needs pipelines: 1 green a in `
+  const bodies = [
+    phrase.repeat(Math.ceil(TEXT_MAX / phrase.length)),
+    `${phrase}\n`.repeat(Math.ceil(TEXT_MAX / phrase.length)),
+    `${phrase}${`a`.repeat(TEXT_MAX)}`,
+    `${phrase}a/${`a`.repeat(TEXT_MAX)}`,
+    `> `.repeat(TEXT_MAX / 2),
+  ]
+  for (const body of bodies) {
+    const started = performance.now()
+    expect(neededPipelines(body)).toEqual([])
+    expect(performance.now() - started).toBeLessThan(100)
   }
 })

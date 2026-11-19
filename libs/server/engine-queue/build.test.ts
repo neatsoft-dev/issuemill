@@ -3,6 +3,7 @@ import { expect } from "@std/expect"
 import {
   queueBlockers,
   replan,
+  requeueReason,
   requeueWaiting,
   type Rows,
   syncExclusive,
@@ -149,6 +150,25 @@ Deno.test(`a waiting item is queued on its start date, and GitHub is not asked a
   expect(lines).toEqual([`queued spy4x/seed#1 again: its start date 2026-11-12 arrived`])
   expect(rows.items.get(`spy4x/seed#2`)?.status).toBe(QueueStatus.Waiting)
   expect(asked).toEqual([])
+})
+
+Deno.test(`a pipelines hold never asks GitHub, and alone queues nothing again`, async () => {
+  const hold = `pipelines spy4x/seed pull_request_metadata 20 after 2231`
+  const asked: string[] = []
+  const github = {
+    ...ghCli(fakeGh().exec),
+    isOpen: (ref: string) => {
+      asked.push(ref)
+      return Promise.resolve(false)
+    },
+  }
+  const row = item(`spy4x/seed#1`, { status: QueueStatus.Waiting, waitsOn: [hold] })
+  expect(await requeueReason(github, row, new Map(), new Set(), NOW)).toBe(null)
+  expect(asked).toEqual([])
+  const both = { ...row, waitsOn: [hold, `spy4x/seed#2`] }
+  expect(await requeueReason(github, both, new Map(), new Set(), NOW))
+    .toBe(`an issue it waits on is closed`)
+  expect(asked).toEqual([`spy4x/seed#2`])
 })
 
 Deno.test(`the first entry of waits_on that holds names why an item is queued again`, async () => {

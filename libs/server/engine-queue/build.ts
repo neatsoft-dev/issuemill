@@ -22,6 +22,7 @@ import {
   ISSUE_REF,
   JSR_REF,
   NOT_BEFORE_REF,
+  PIPELINES_REF,
   projectOf,
   repoOf,
   startDateArrived,
@@ -86,7 +87,8 @@ export function updatedTimes(lists: readonly RepoIssues[]): Map<string, number> 
  * `updatedAt` in `updated` ({@link updatedTimes}) is later than the row's own last write, or, in
  * the order of its `waitsOn`, its start date has arrived at `now`, a JSR version it waits on is in
  * `published`, or `gh issue view` shows an issue it waits on as not open (a `gh` error counts as
- * open). GitHub is never asked about a start date or a JSR version.
+ * open). GitHub is never asked about a start date, a JSR version or a pipelines hold: a met hold
+ * wakes its row through the condition wakes (`wakes.ts`).
  */
 export async function requeueReason(
   github: GitHub,
@@ -105,7 +107,9 @@ export async function requeueReason(
       if (startDateArrived(ref, now)) return startDateReason(ref)
     } else if (JSR_REF.test(ref)) {
       if (published.has(ref)) return `${ref} is published`
-    } else if (!await github.isOpen(ref)) return `an issue it waits on is closed`
+    } else if (!PIPELINES_REF.test(ref) && !await github.isOpen(ref)) {
+      return `an issue it waits on is closed`
+    }
   }
   return null
 }
