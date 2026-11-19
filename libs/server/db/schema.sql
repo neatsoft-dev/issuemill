@@ -2612,5 +2612,5 @@ CREATE TABLE ci_red_heads (
     act INT2 NOT NULL,
     at TIMESTAMPTZ(3) NOT NULL,
     PRIMARY KEY (pr, head, act),
-    CONSTRAINT ci_red_heads_act_check CHECK (act BETWEEN 1 AND 4)
+    CONSTRAINT ci_red_heads_act_check CHECK (act BETWEEN 1 AND 5)
 );

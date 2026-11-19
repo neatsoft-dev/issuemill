@@ -1456,6 +1456,9 @@ function gatePassedGh() {
     state: `OPEN`,
     isDraft: false,
     mergeable: `MERGEABLE`,
+    baseRefName: `main`,
+    headRefName: `feat/thing`,
+    isCrossRepository: false,
     statusCheckRollup: [{ context: `ci/woodpecker/pr/ci`, state: `SUCCESS` }],
   })
   fake.mainCommits.set(`spy4x/financy`, [{ oid: `c`.repeat(40), state: `SUCCESS`, contexts: [] }])
@@ -1626,6 +1629,18 @@ Deno.test(`a red head's act is claimed once and can be released`, async () => {
     await heads.release(GATE_PR, GATE_HEAD, RedAct.Lead)
     expect(await claim(RedAct.Lead)).toBe(true)
     expect(await heads.has(GATE_PR, GATE_HEAD, RedAct.Lead)).toBe(true)
+  })
+})
+
+Deno.test(`a conflicting head's lead run is claimed once and can be released`, async () => {
+  await withSchema(async (sql) => {
+    const heads = redHeads(sql, () => NOW)
+    const claim = () => heads.claim(GATE_PR, GATE_HEAD, RedAct.Conflict, GATE_PR)
+    expect(await claim()).toBe(true)
+    expect(await claim()).toBe(false)
+    expect(await heads.has(GATE_PR, GATE_HEAD, RedAct.Conflict)).toBe(true)
+    await heads.release(GATE_PR, GATE_HEAD, RedAct.Conflict)
+    expect(await heads.has(GATE_PR, GATE_HEAD, RedAct.Conflict)).toBe(false)
   })
 })
 

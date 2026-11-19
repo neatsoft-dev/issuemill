@@ -302,6 +302,9 @@ const MERGE_VIEW = {
   headRefOid: `a`.repeat(40),
   isDraft: false,
   mergeable: `MERGEABLE`,
+  baseRefName: `main`,
+  headRefName: `feat/thing`,
+  isCrossRepository: false,
   comments: [],
   statusCheckRollup: [{ context: `ci/woodpecker/pr/ci`, state: `SUCCESS` }],
 }
@@ -318,7 +321,8 @@ Deno.test(`the fresh read of a pull request asks for every field the merge and i
     `-R`,
     `spy4x/financy`,
     `--json`,
-    `author,state,headRefOid,title,isDraft,mergeable,comments,statusCheckRollup,body`,
+    `author,state,headRefOid,title,isDraft,mergeable,comments,statusCheckRollup,body,` +
+    `baseRefName,headRefName,isCrossRepository`,
   ]])
 })
 
@@ -517,9 +521,18 @@ Deno.test(`a refused close throws with GitHub's error`, async () => {
   )
 })
 
-Deno.test(`a refused title edit or merge throws with GitHub's error`, async () => {
+Deno.test(`a refused title edit, merge or comment throws with GitHub's error`, async () => {
   const { fake, github } = setup()
-  fake.refused.add(`edit ${REF}`).add(`merge ${REF}`)
+  fake.refused.add(`edit ${REF}`).add(`merge ${REF}`).add(`comment ${REF}`)
   await expect(github.dropWip(REF, `x`)).rejects.toThrow(`gh pr edit failed: GitHub refused`)
   await expect(github.mergePull(REF, `a`)).rejects.toThrow(`gh pr merge failed: GitHub refused`)
+  await expect(github.commentPull(REF, `x`)).rejects.toThrow(`gh pr comment failed: GitHub refused`)
+})
+
+Deno.test(`a pull request comment goes to the named repository with its body as one argument`, async () => {
+  const { fake, github } = setup()
+  await github.commentPull(REF, `<!-- agent -->\nline two`)
+  expect(fake.calls).toEqual([
+    [`gh`, `pr`, `comment`, `3`, `--repo`, `spy4x/financy`, `--body`, `<!-- agent -->\nline two`],
+  ])
 })

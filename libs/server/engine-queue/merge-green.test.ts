@@ -1,6 +1,7 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { ghCli, type MainCommit } from "./github.ts"
+import { gatePassedHead } from "./gate-sweep.ts"
 import { HOLD_UNTIL_UNPAUSED } from "./holds.ts"
 import {
   type LeadRoom,
@@ -11,6 +12,7 @@ import {
   REQUIRED_CHECKS,
   verdict,
 } from "./merge-green.ts"
+import { type MainMerge, MainMerged, type MergeMain, type MergeMainPull } from "./merge-main.ts"
 import { anotherRunWorks, type Decision, DecisionKind } from "./queue.ts"
 import { TEXT_MAX } from "./refs.ts"
 import {
@@ -34,6 +36,17 @@ const REPO = `spy4x/rostok`
 const NEXT = `spy4x/ringmaster-next#7`
 const GREEN_MAIN: MainCommit[] = [{ oid: `c`.repeat(40), state: `SUCCESS`, contexts: [] }]
 
+/** A merge of main that answers `answer` and records every PR it was asked to merge. */
+function fakeMergeMain(answer: MainMerge = { kind: MainMerged.Pushed, head: OTHER, lock: false }) {
+  const calls: MergeMainPull[] = []
+  const mergeMain: MergeMain = (pull) => {
+    calls.push(pull)
+    return Promise.resolve(answer)
+  }
+  return { calls, mergeMain }
+}
+type FakeMergeMain = ReturnType<typeof fakeMergeMain>
+
 const passed = (head = HEAD) => ({
   author: { login: `spy4x` },
   body: `<!-- agent -->\nGate passed.\n<!-- gate-passed ${head} -->`,
@@ -49,6 +62,9 @@ const view = (over: Record<string, unknown> = {}) => ({
   headRefOid: HEAD,
   isDraft: false,
   mergeable: `MERGEABLE`,
+  baseRefName: `main`,
+  headRefName: `feat/thing`,
+  isCrossRepository: false,
   comments: [passed()],
   statusCheckRollup: [check(`ci/woodpecker/pr/ci`)],
   ...over,
@@ -73,6 +89,7 @@ interface Fakes {
   heads: ReturnType<typeof fakeRedHeads>
   leads: ReturnType<typeof fakeLeads>
   room?: LeadRoom
+  merges?: FakeMergeMain
 }
 
 /** The fakes and the log of one {@link mergeGreen} over `candidates`. */
@@ -82,6 +99,7 @@ async function run(
   oldEngine: () => Promise<string> = () => Promise.resolve(`inactive\n`),
   fakes: Fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads() },
 ) {
+  const merges = fakes.merges ?? fakeMergeMain()
   const fake = fakes.gh
   if (!fake.mainCommits.has(REPO)) fake.mainCommits.set(REPO, GREEN_MAIN)
   if (!fake.mergeViews.has(PR)) fake.mergeViews.set(PR, view())
@@ -94,10 +112,11 @@ async function run(
     redHeads: fakes.heads,
     room: fakes.room ?? roomOf(),
     startLead: fakes.leads.startLead,
+    mergeMain: merges.mergeMain,
     log: (line) => log.push(line),
   })
   const writes = fake.calls.filter((argv) => argv[1] === `pr` && argv[2] !== `view`)
-  return { fake, log, writes, ...fakes }
+  return { fake, log, writes, ...fakes, merges }
 }
 
 const mergeOf = (pr = `5`, repo = REPO, head = HEAD) => [
@@ -357,7 +376,7 @@ Deno.test(`a draft does not merge`, () => {
   held({ isDraft: true }, `it is a draft`)
 })
 
-for (const mergeable of [`CONFLICTING`, `UNKNOWN`, `SOMETHING_NEW`]) {
+for (const mergeable of [`UNKNOWN`, `SOMETHING_NEW`]) {
   Deno.test(`a PR GitHub calls ${mergeable} does not merge`, () => {
     held({ mergeable }, `GitHub says it is ${mergeable}`)
   })
@@ -577,6 +596,7 @@ Deno.test(`a port that throws something odd is still one line`, async () => {
     redHeads: fakeRedHeads(),
     room: roomOf(),
     startLead: fakeLeads().startLead,
+    mergeMain: fakeMergeMain().mergeMain,
     log: (line) => log.push(line),
   })
   expect(log).toEqual([`merge-green: spy4x/rostok#5 failed: line one line two`])
@@ -794,4 +814,169 @@ Deno.test(`a refusing old engine still lets the shadow PRs be judged`, async () 
   expect(writes).toEqual([])
   expect(log[0]).toContain(`merge-green: refused 1 PR(s)`)
   expect(log[1]).toBe(`merge-green: ${next} would merge at aaaaaaa`)
+})
+
+// A conflicting PR (docs/engine-queue.md, "A conflicting PR").
+
+/** {@link PR} as GitHub calls it `CONFLICTING`, with `over` on the fresh read. */
+const conflicting = (over: Record<string, unknown> = {}) => (gh: FakeGh) =>
+  void gh.mergeViews.set(PR, view({ mergeable: `CONFLICTING`, ...over }))
+
+/** The fakes of a pass whose merge of main answers `answer`. */
+const mergingTo = (answer: MainMerge, over: Partial<Fakes> = {}): Fakes => ({
+  gh: fakeGh(),
+  ci: fakeCi(),
+  heads: fakeRedHeads(),
+  leads: fakeLeads(),
+  merges: fakeMergeMain(answer),
+  ...over,
+})
+
+const stopped = (why: string): MainMerge => ({ kind: MainMerged.Stopped, why })
+
+/** The comments {@link run} posted, as the gate sweep reads them. */
+const posted = (writes: string[][]) =>
+  writes.filter((argv) => argv[2] === `comment`).map((argv) => ({
+    author: { login: `spy4x` },
+    body: argv[argv.indexOf(`--body`) + 1],
+  }))
+
+Deno.test(`a conflicting PR is held like any other when its author, state, head, gate or draft hold it`, () => {
+  const c = { mergeable: `CONFLICTING` }
+  held({ ...c, author: { login: `someone` } }, `its author is not spy4x`)
+  held({ ...c, state: `CLOSED` }, `it is CLOSED`)
+  held({ ...c, headRefOid: OTHER }, `its head moved after the gate`)
+  held({ ...c, comments: [] }, `its head has no passed gate`)
+  held({ ...c, isDraft: true }, `it is a draft`)
+})
+
+Deno.test(`a conflicting PR with a [WIP] title gets main merged in before its title is dropped`, async () => {
+  expect(verdict(candidate(), view({ mergeable: `CONFLICTING`, title: `[WIP] x` }), {
+    commits: GREEN_MAIN,
+  })).toEqual({ act: MergeAct.MergeMain })
+  const { merges, writes } = await run([candidate()], conflicting({ title: `[WIP] x` }))
+  expect(merges.calls).toHaveLength(1)
+  expect(writes.map((argv) => argv[2])).toEqual([`comment`])
+})
+
+Deno.test(`a conflicting PR of a project in shadow mode only says it would merge main`, async () => {
+  const { heads, leads, log, merges, writes } = await run(
+    [candidate({ live: false })],
+    conflicting(),
+    undefined,
+    mergingTo(stopped(`these files conflict: "a.ts"`)),
+  )
+  expect(log).toEqual([
+    `merge-green: ${PR} would merge main (origin/main) into its branch at aaaaaaa`,
+  ])
+  expect([merges.calls, writes, leads.started, [...heads.rows]]).toEqual([[], [], [], []])
+})
+
+Deno.test(`a clean merge of main is pushed, and its comment moves the gate marker to the new head`, async () => {
+  const { leads, log, merges, writes } = await run([candidate()], conflicting())
+  expect(merges.calls).toEqual([{
+    pr: PR,
+    head: HEAD,
+    base: `main`,
+    branch: `feat/thing`,
+    fork: false,
+  }])
+  const comments = posted(writes)
+  expect(comments).toHaveLength(1)
+  expect(comments[0].body).toContain(`<!-- agent -->\nThe engine merged \`origin/main\``)
+  expect(comments[0].body).toContain(
+    `the merge applied cleanly. The reviewer gate passed on ${HEAD}`,
+  )
+  expect(comments[0].body).toContain(`Reviewer gate passed on ${OTHER}.`)
+  expect(gatePassedHead(comments)).toBe(OTHER)
+  expect(writes.filter((argv) => argv[2] !== `comment`)).toEqual([])
+  expect(leads.started).toEqual([])
+  expect(log).toEqual([
+    `merge-green: ${PR} merged origin/main into its branch and pushed ${OTHER}, the gate marker ` +
+    `moved to it`,
+  ])
+})
+
+Deno.test(`a merge of main whose only conflict was deno.lock is pushed with a comment saying so`, async () => {
+  const fakes = mergingTo({ kind: MainMerged.Pushed, head: OTHER, lock: true })
+  const { log, writes } = await run([candidate()], conflicting(), undefined, fakes)
+  const comments = posted(writes)
+  expect(comments[0].body).toContain(`only \`deno.lock\` conflicted`)
+  expect(gatePassedHead(comments)).toBe(OTHER)
+  expect(log[0]).toContain(`pushed ${OTHER}`)
+})
+
+Deno.test(`a conflict in other files starts one lead run naming them, claimed once per head`, async () => {
+  const fakes = mergingTo(stopped(`these files conflict: "a.ts", "b.ts"`))
+  const first = await run([candidate()], conflicting(), undefined, fakes)
+  expect(first.leads.started.map(({ source, reason }) => [source, reason])).toEqual([[
+    `merge-green: conflict`,
+    `${PR} conflicts with origin/main, and the engine could not merge it in: these files ` +
+    `conflict: "a.ts", "b.ts". Merge origin/main into the branch, resolve the conflict, and run ` +
+    `the reviewer gate again on the new head.`,
+  ]])
+  expect(first.log).toEqual([`merge-green: ${PR} started a lead run`])
+  expect(first.writes).toEqual([])
+  expect([...first.heads.rows]).toEqual([`${PR}@${HEAD}:5`])
+  const again = await run([candidate()], conflicting(), undefined, { ...fakes, gh: fakeGh() })
+  expect(again.leads.started).toHaveLength(1)
+  expect(again.merges.calls).toHaveLength(1)
+  expect(again.log).toEqual([
+    `merge-green: ${PR} held: a lead run already took its conflicting head aaaaaaa`,
+  ])
+})
+
+Deno.test(`a merge of main that adds nothing is held, with no push, comment or lead run`, async () => {
+  const fakes = mergingTo({ kind: MainMerged.Nothing })
+  const { heads, leads, log, writes } = await run([candidate()], conflicting(), undefined, fakes)
+  expect(log).toEqual([
+    `merge-green: ${PR} held: GitHub says it is CONFLICTING, but origin/main is in its branch at ` +
+    `aaaaaaa already`,
+  ])
+  expect([writes, leads.started, [...heads.rows]]).toEqual([[], [], []])
+})
+
+Deno.test(`a merge of main whose push failed starts a lead run with the step's reason`, async () => {
+  const why = `pushing the merge failed: ! [remote rejected] HEAD -> <branch> (pre-push hook)`
+  const fakes = mergingTo(stopped(why))
+  const { leads, writes } = await run([candidate()], conflicting(), undefined, fakes)
+  expect(leads.started).toHaveLength(1)
+  expect(leads.started[0].reason).toContain(`could not merge it in: ${why}.`)
+  expect(writes).toEqual([])
+})
+
+Deno.test(`a conflict's lead run that did not start gives its claim back`, async () => {
+  const fakes = mergingTo(stopped(`these files conflict: "a.ts"`), {
+    leads: fakeLeads({ line: `lead run failed: no unit`, notStarted: true }),
+  })
+  const { heads, log } = await run([candidate()], conflicting(), undefined, fakes)
+  expect(log).toEqual([`merge-green: ${PR} lead run failed: no unit`])
+  expect(heads.rows.size).toBe(0)
+})
+
+Deno.test(`a conflict's lead run waits, unrecorded, while there is no room`, async () => {
+  const room: LeadRoom = { why: () => Promise.resolve(`the ceiling is full`), take: () => {} }
+  const fakes = mergingTo(stopped(`these files conflict: "a.ts"`), { room })
+  const { heads, leads, log } = await run([candidate()], conflicting(), undefined, fakes)
+  expect(log).toEqual([`merge-green: ${PR} held: no room for a lead run: the ceiling is full`])
+  expect([leads.started, [...heads.rows]]).toEqual([[], []])
+})
+
+Deno.test(`a gate comment GitHub refuses after the push is one line, and the next PR still merges`, async () => {
+  const next = `spy4x/rostok#6`
+  const { log } = await run([candidate(), candidate({ pr: next })], (gh) => {
+    conflicting()(gh)
+    gh.mergeViews.set(next, view())
+    gh.refused.add(`comment ${PR}`)
+  })
+  expect(log[0]).toContain(
+    `merge-green: ${PR} merged origin/main into its branch and pushed ${OTHER}, but the gate ` +
+      `comment failed: gh pr comment failed`,
+  )
+  expect(log[1]).toBe(`merge-green: ${next} merged at aaaaaaa`)
+})
+
+Deno.test(`a conflicting PR from a fork is handed to the merge as one, which stops it`, async () => {
+  const { merges } = await run([candidate()], conflicting({ isCrossRepository: true }))
+  expect(merges.calls[0].fork).toBe(true)
 })

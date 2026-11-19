@@ -87,7 +87,8 @@ export interface FakeGh {
    */
   stepHits: Map<string, unknown[]>
   /**
-   * The writes GitHub refuses, as `edit`, `merge`, `label`, `link` or `close`, then a space and
+   * The writes GitHub refuses, as `edit`, `merge`, `comment`, `label`, `link` or `close`, then a
+   * space and
    * `owner/repo#n`. A close that goes through sets the issue's view to `CLOSED`.
    */
   refused: Set<string>
@@ -191,7 +192,7 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     if (!closing || fake.failing.has(ref)) return failed(`Could not resolve to a PullRequest`)
     return json({ closingIssuesReferences: closing })
   }
-  if (args[0] === `pr` && (args[1] === `edit` || args[1] === `merge`)) {
+  if (args[0] === `pr` && [`edit`, `merge`, `comment`].includes(args[1])) {
     const refused = fake.refused.has(`${args[1]} ${args[4]}#${args[2]}`)
     return refused ? failed(`GitHub refused the ${args[1]}`) : done(``)
   }

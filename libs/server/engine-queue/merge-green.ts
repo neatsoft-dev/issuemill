@@ -3,7 +3,8 @@
  * dispatcher merges the gate-passed PRs the sweep found, without a lead run. This code merges to
  * the owner's repositories unattended, so every doubt holds the PR until the next sweep. Each PR is
  * read fresh right before its merge, and {@link verdict} decides on that read alone. A PR whose
- * checks went red is restarted once per head or handed to a lead run (`ci-flake.ts`). A PR of a
+ * checks went red is restarted once per head or handed to a lead run (`ci-flake.ts`). A PR GitHub
+ * calls `CONFLICTING` gets its base branch merged in, or a lead run (`merge-main.ts`). A PR of a
  * project in shadow mode is read and judged the same way, and only its log line says what would
  * happen. Outcomes are log lines: nothing throws out of a pass, and one PR's failure never stops
  * the next.
@@ -15,6 +16,7 @@ import { type CiPipelines, judgeRed, RedKind } from "./ci-flake.ts"
 import { type GatePassed, gatePassedHead } from "./gate-sweep.ts"
 import type { GitHub, MainCommit, MergeView } from "./github.ts"
 import { emptyParkHeld, emptyParkHold, idleHold, projectHeld } from "./holds.ts"
+import { MainMerged, type MergeMain } from "./merge-main.ts"
 import type { Inputs } from "./mirror.ts"
 import { closeNarrowed } from "./narrowed.ts"
 import { type Decision, DecisionKind, type QueueItem } from "./queue.ts"
@@ -49,6 +51,9 @@ const RED_CHECK = [...RED, `TIMED_OUT`, `CANCELLED`, `STARTUP_FAILURE`, `ACTION_
 
 /** The source a lead run started on a red pipeline names. */
 const RED_SOURCE = `merge-green: red pipeline`
+
+/** The source a lead run started on a conflict names. */
+const CONFLICT_SOURCE = `merge-green: conflict`
 
 /** What a lead run on a red pipeline is told first. */
 const READ_LOG = `. Read the failed step's log in Woodpecker before you change anything.`
@@ -120,6 +125,8 @@ export enum MergeAct {
   Merge,
   /** Every check finished and one failed: judge the red pipelines. */
   Red,
+  /** GitHub calls it `CONFLICTING`: merge its base branch into it (`merge-main.ts`). */
+  MergeMain,
 }
 
 /** The decision on one PR. */
@@ -128,6 +135,7 @@ export type Verdict =
   | { act: MergeAct.DropWip; title: string }
   | { act: MergeAct.Merge }
   | { act: MergeAct.Red; urls: string[] }
+  | { act: MergeAct.MergeMain }
 
 /** The default branch as read for this PR, or why it could not be read. */
 export type MainRead = { commits: readonly MainCommit[] } | { error: string }
@@ -201,6 +209,8 @@ export function verdict(pr: MergeCandidate, view: MergeView, main: MainRead): Ve
     return hold(`its head has no passed gate`)
   }
   if (view.isDraft) return hold(`it is a draft`)
+  // Before the title: a `[WIP]` PR that conflicts gets main first, and its title waits.
+  if (view.mergeable === `CONFLICTING`) return { act: MergeAct.MergeMain }
   if (view.mergeable !== `MERGEABLE`) return hold(`GitHub says it is ${view.mergeable}`)
   if (view.title.startsWith(WIP)) {
     const title = view.title.slice(WIP.length).trim()
@@ -223,6 +233,8 @@ export enum RedAct {
   Refused = 3,
   /** A failed lead run gave the head back, which happens once, so a head gets two lead runs. */
   Retaken = 4,
+  /** A lead run took a conflicting head whose base branch the engine could not merge in. */
+  Conflict = 5,
 }
 
 /** The memory of what merge on green did about each red head. */
@@ -323,6 +335,8 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState`> {
   room: LeadRoom
   /** Starts a lead run on `item`, outside the queue (`startUnqueued`, `starter.ts`). */
   startLead(item: BriefItem): Promise<LeadStart>
+  /** Merges a conflicting PR's base branch into it (`merge-main.ts`). */
+  mergeMain: MergeMain
   log(line: string): void
 }
 
@@ -375,6 +389,63 @@ async function settleRed(pr: MergeCandidate, urls: string[], deps: MergeDeps): P
 }
 
 /**
+ * What to do about `pr`, which GitHub calls `CONFLICTING` in the fresh read `view`: merge its base
+ * branch into it in code (`merge-main.ts`). A pushed merge keeps the gate, so its comment carries
+ * the gate marker of the new head, for the next sweep to find; CI runs on it, and a later sweep
+ * merges it on green. A merge that adds nothing holds it. A merge that stopped starts a lead run
+ * on its item, as a red head does ({@link settleRed}): when the room allows it, once per head
+ * ({@link RedAct.Conflict}). A head a lead run took is not merged again. A shadow PR only says what
+ * would happen.
+ */
+async function settleConflict(pr: MergeCandidate, view: MergeView, deps: MergeDeps) {
+  const head = pr.head.slice(0, 7)
+  const base = `origin/${view.baseRefName}`
+  if (!pr.live) return `would merge main (${base}) into its branch at ${head}`
+  const took = `held: a lead run already took its conflicting head ${head}`
+  if (await deps.redHeads.has(pr.pr, pr.head, RedAct.Conflict)) return took
+  const merged = await deps.mergeMain({
+    pr: pr.pr,
+    head: pr.head,
+    base: view.baseRefName,
+    branch: view.headRefName,
+    fork: view.isCrossRepository,
+  })
+  if (merged.kind === MainMerged.Pushed) {
+    const how = merged.lock
+      ? `only \`deno.lock\` conflicted: it took the base branch's \`deno.lock\`, ran ` +
+        `\`deno install\` until the lock settled, and changed nothing else`
+      : `the merge applied cleanly`
+    const body = `<!-- agent -->\nThe engine merged \`${base}\` into this branch because GitHub ` +
+      `reported a conflict; ${how}. The reviewer gate passed on ${pr.head}.\n\n` +
+      `Reviewer gate passed on ${merged.head}.\n\n<!-- gate-passed ${merged.head} -->`
+    const line = `merged ${base} into its branch and pushed ${merged.head}`
+    // The push already moved the head: a failed comment only leaves the new head without a gate.
+    return await deps.github.commentPull(pr.pr, body).then(
+      () => `${line}, the gate marker moved to it`,
+      (error) => `${line}, but the gate comment failed: ${messageOf(error)}`,
+    )
+  }
+  if (merged.kind === MainMerged.Nothing) {
+    return `held: GitHub says it is CONFLICTING, but ${base} is in its branch at ${head} already`
+  }
+  const full = await deps.room.why(pr.item)
+  if (full) return `held: no room for a lead run: ${full}`
+  if (!await deps.redHeads.claim(pr.pr, pr.head, RedAct.Conflict, pr.item)) return took
+  const started = await deps.startLead({
+    issue: pr.item,
+    title: pr.title,
+    source: CONFLICT_SOURCE,
+    reason: `${pr.pr} conflicts with ${base}, and the engine could not merge it in: ` +
+      `${merged.why}. Merge ${base} into the branch, resolve the conflict, and run the reviewer ` +
+      `gate again on the new head.`,
+    handoff: null,
+  })
+  if (started.notStarted) await deps.redHeads.release(pr.pr, pr.head, RedAct.Conflict)
+  else deps.room.take(pr.item)
+  return started.line
+}
+
+/**
  * Reads `pr` fresh, decides and acts on it, and answers its log lines: the outcome, then after a
  * merge one per narrowed issue it closed or could not (`narrowed.ts`). A shadow PR only says what
  * it would do. A failure throws, for {@link mergeGreen} to log.
@@ -388,6 +459,9 @@ async function settlePull(pr: MergeCandidate, deps: MergeDeps): Promise<string[]
   const decided = verdict(pr, view, main)
   if (decided.act === MergeAct.Hold) return [`${pr.pr} held: ${decided.why}`]
   if (decided.act === MergeAct.Red) return [`${pr.pr} ${await settleRed(pr, decided.urls, deps)}`]
+  if (decided.act === MergeAct.MergeMain) {
+    return [`${pr.pr} ${await settleConflict(pr, view, deps)}`]
+  }
   if (decided.act === MergeAct.DropWip) {
     if (!pr.live) return [`${pr.pr} would drop ${WIP}`]
     // The new title starts the full pipeline, so the merge waits for a later sweep to see it green.

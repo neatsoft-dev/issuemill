@@ -1,0 +1,228 @@
+/**
+ * The scratch worktree the engine's git work in code runs in: the pin bump (`pin-bump.ts`) and the
+ * merge of main into a conflicting gate-passed PR (`merge-main.ts`). Every command runs through the
+ * injected {@link ScratchRun}, each argument its own array element, never through a shell, and each
+ * step has a deadline. The work happens in a detached worktree of the project's main checkout in a
+ * fresh temporary folder, removed on every path, and a push is bounded, keeps the repository's
+ * hooks and is never forced.
+ *
+ * @module
+ */
+import { join } from "@std/path"
+import type { RunCommandResult } from "@spy4x/platform/server/run-command"
+import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
+import { beforeDeadline } from "./rescue.ts"
+
+/** How long one `gh` read or `git` step other than the push may take. */
+export const STEP_MS = 120_000
+/** How long one `deno install` may take. */
+export const INSTALL_MS = 600_000
+/** How long the push may take: it runs the repository's pre-push hook. */
+export const PUSH_MS = 900_000
+/** How long `timeout` waits after its SIGTERM before it kills the push's process group. */
+const KILL_AFTER_S = 5
+/** The time past a step's deadline its call still waits for, before it answers without it. */
+const GRACE_MS = 10_000
+/** The most `deno install` runs one change spends on getting {@link LOCK} to settle. */
+export const LOCK_ROUNDS = 6
+/** The longest output tail a stopped step names. */
+export const TAIL_CHARS = 300
+/** The file `deno install` rewrites. */
+export const LOCK = `deno.lock`
+/** The `git` modes of a regular file: any other entry, a symlink above all, may lead outside. */
+export const REGULAR_MODES = [`100644`, `100755`]
+
+/** Runs one command; `runCommand` from `@spy4x/platform/server/run-command` is one. */
+export type ScratchRun = (
+  argv: string[],
+  options: { signal: AbortSignal; cwd?: string },
+) => Promise<RunCommandResult>
+
+/** The files the work reads and writes, as `runtimeFileSystem` gives them. */
+export interface ScratchFiles {
+  readText(path: string): Promise<string | null>
+  writeText(path: string, text: string): Promise<void>
+  mkdirp(path: string): Promise<void>
+  makeTempDir(parent: string): Promise<string>
+  removeTree(path: string): Promise<void>
+}
+
+/** {@link ScratchFiles} over the runtime's file system. */
+export const runtimeScratchFiles: ScratchFiles = {
+  readText: (path) => runtimeFileSystem.readText(path),
+  writeText: (path, text) => runtimeFileSystem.writeText(path, text),
+  mkdirp: (path) => runtimeFileSystem.mkdirp(path),
+  makeTempDir: (parent) => runtimeFileSystem.makeTempDir!(parent),
+  removeTree: (path) => runtimeFileSystem.removeTree!(path),
+}
+
+/** What the work needs from the host. */
+export interface ScratchPorts {
+  run: ScratchRun
+  files: ScratchFiles
+  /** The home folder: main checkouts are `<home>/sync/code/<name>`. */
+  home: string
+  /** How long the push may take; {@link PUSH_MS} unless a test shortens it. */
+  pushMs?: number
+}
+
+/** A step that stopped the work: what the answer names. */
+export class StepStop extends Error {}
+
+/**
+ * Whether GitHub's branch name `name` is safe in `refs/heads/<name>`: the rules of
+ * `git check-ref-format` over an allowlist of characters, so no option, space or control character
+ * ever reaches a command.
+ */
+export function safeBranch(name: string): boolean {
+  return name.length <= 255 && /^[A-Za-z0-9_][A-Za-z0-9_./+=#-]*$/.test(name) &&
+    !/\.\.|\/\/|\/\.|@\{|\.lock(\/|$)|[/.]$/.test(name)
+}
+
+/** The end of a failed command's output, on one line, with no backtick. */
+export function tailOf(result: RunCommandResult): string {
+  const text = (result.stderr || result.stdout).replace(/\s+/g, ` `).replaceAll(`\``, `'`).trim()
+  return text.slice(-TAIL_CHARS) || `it exited with code ${result.code}`
+}
+
+/** The steps of one piece of work, each with its name and deadline. */
+export interface Steps {
+  /**
+   * Runs `argv` and answers its result, failed or not; throws a {@link StepStop} only when it did
+   * not finish by its deadline.
+   */
+  attempt(name: string, argv: string[], ms?: number, cwd?: string): Promise<RunCommandResult>
+  /** Runs `argv` and answers its stdout; throws a {@link StepStop} naming `name` when it fails. */
+  step(name: string, argv: string[], ms?: number, cwd?: string): Promise<string>
+  /** Keeps `branch` out of every later stop's text: git's errors quote it. */
+  hide(branch: string): void
+}
+
+/** The {@link Steps} over `run`. */
+export function stepsOf(run: ScratchRun): Steps {
+  let branch = ``
+  const attempt = async (name: string, argv: string[], ms = STEP_MS, cwd?: string) => {
+    const signal = AbortSignal.timeout(ms)
+    let out: RunCommandResult | null
+    try {
+      out = await beforeDeadline(signal, () => run(argv, { signal, ...(cwd ? { cwd } : {}) }))
+    } catch (error) {
+      out = { success: false, code: -1, stdout: ``, stderr: String(error) }
+    }
+    // `timeout` exits 124 when its deadline killed the command, and 137 when SIGKILL was needed.
+    const killed = argv[0] === `timeout` && [124, 137].includes(out?.code ?? 0)
+    if (!out || killed) throw new StepStop(`${name} did not finish by its deadline`)
+    return out
+  }
+  return {
+    attempt,
+    async step(name, argv, ms, cwd) {
+      const out = await attempt(name, argv, ms, cwd)
+      if (out.success) return out.stdout
+      const tail = tailOf(out)
+      throw new StepStop(`${name} failed: ${branch ? tail.replaceAll(branch, `<branch>`) : tail}`)
+    },
+    hide: (name) => void (branch = name),
+  }
+}
+
+/** A fresh {@link STEP_MS} deadline. */
+const timeout = () => AbortSignal.timeout(STEP_MS)
+
+/** Where {@link inScratchTree} makes its worktree, and from what. */
+export interface TreeSpec {
+  /** `owner/repo`: its main checkout is `<home>/sync/code/<repo>`. */
+  repo: string
+  /** The refspecs fetched from `origin` first, each into a ref of {@link refs}. */
+  fetch: string[]
+  /** The engine's own refs the fetch writes, deleted afterwards. */
+  refs: string[]
+  /** The commit or ref the worktree is detached at. */
+  at: string
+  /** The fetch's step name. */
+  fetchStep: string
+}
+
+/** The worktree {@link inScratchTree} hands its work: its folder and its `git` argv. */
+export interface Tree {
+  dir: string
+  git(...args: string[]): string[]
+}
+
+/**
+ * Runs `work` in a detached worktree of `spec.repo`'s main checkout at `spec.at`, after fetching
+ * `spec.fetch`, in a fresh temporary folder under `<home>/.local/state/ringmaster-next/pins`, the
+ * one folder the dispatcher may write there for this. The worktree, the refs the fetch wrote and
+ * the folder are removed on every path. Fetching into refs of its own, never `FETCH_HEAD`, keeps
+ * it from racing another fetch in the shared checkout.
+ */
+export async function inScratchTree<T>(
+  ports: ScratchPorts,
+  steps: Steps,
+  spec: TreeSpec,
+  work: (tree: Tree) => Promise<T>,
+): Promise<T> {
+  const { run, files } = ports
+  const main = join(ports.home, `sync`, `code`, spec.repo.split(`/`)[1])
+  const parent = join(ports.home, `.local`, `state`, `ringmaster-next`, `pins`)
+  await files.mkdirp(parent)
+  const temp = await files.makeTempDir(parent)
+  const dir = join(temp, `tree`)
+  const inMain = (...args: string[]) => [`git`, `-C`, main, ...args]
+  let added = false
+  try {
+    await steps.step(spec.fetchStep, inMain(`fetch`, `origin`, ...spec.fetch))
+    await steps.step(`adding the worktree`, inMain(`worktree`, `add`, `--detach`, dir, spec.at))
+    added = true
+    return await work({ dir, git: (...args) => [`git`, `-C`, dir, ...args] })
+  } finally {
+    if (added) {
+      await run(inMain(`worktree`, `remove`, `--force`, dir), { signal: timeout() })
+        .catch(() => null)
+    }
+    for (const ref of spec.refs) {
+      await run(inMain(`update-ref`, `-d`, ref), { signal: timeout() }).catch(() => null)
+    }
+    await files.removeTree(temp).catch(() => null)
+    await run(inMain(`worktree`, `prune`), { signal: timeout() }).catch(() => null)
+  }
+}
+
+/**
+ * Runs `deno install` in `dir` until {@link LOCK} settles, at most {@link LOCK_ROUNDS} times, then
+ * `deno install --frozen`, as the apps' images install; throws a {@link StepStop} when either
+ * fails.
+ */
+export async function settleLock(ports: ScratchPorts, steps: Steps, dir: string): Promise<void> {
+  let before = await ports.files.readText(join(dir, LOCK))
+  let settled = false
+  for (let round = 0; round < LOCK_ROUNDS && !settled; round++) {
+    await steps.step(`refreshing the lock`, [`deno`, `install`], INSTALL_MS, dir)
+    const after = await ports.files.readText(join(dir, LOCK))
+    settled = after === before
+    before = after
+  }
+  if (!settled) {
+    throw new StepStop(`the lock did not settle after ${LOCK_ROUNDS} runs of deno install`)
+  }
+  await steps.step(`checking the lock`, [`deno`, `install`, `--frozen`], INSTALL_MS, dir)
+}
+
+/**
+ * Pushes the worktree's `HEAD` to `branch` on `origin`, a step named `name`. Fully qualified and
+ * never forced, so a name like `+main` cannot turn into a force push. `timeout` signals its whole
+ * process group, so the pre-push hook and its children die with git; killing git alone leaves the
+ * hook holding the output pipe the call waits on.
+ */
+export async function pushHead(
+  ports: ScratchPorts,
+  steps: Steps,
+  tree: Tree,
+  branch: string,
+  name: string,
+): Promise<void> {
+  const pushMs = ports.pushMs ?? PUSH_MS
+  const bounded = [`timeout`, `--kill-after=${KILL_AFTER_S}s`, `${pushMs / 1000}s`]
+  const push = tree.git(`push`, `origin`, `HEAD:refs/heads/${branch}`)
+  await steps.step(name, [...bounded, ...push], pushMs + GRACE_MS)
+}

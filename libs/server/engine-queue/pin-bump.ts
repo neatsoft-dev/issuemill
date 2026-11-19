@@ -5,42 +5,37 @@
  * and pushes one commit, so the woken lead finds the app on the new version. The result, pushed,
  * nothing to move or stopped at a step, becomes the woken item's reason ({@link PinBump}).
  *
- * Every command runs through the injected {@link PinBumpPorts.run}, each argument its own array
- * element, never through a shell. The branch name comes from GitHub and is untrusted: it is checked
- * by {@link safeBranch} before any git command sees it, and the versions come only from refs that
- * match {@link JSR_REF}. The work happens in a detached worktree of the project's main checkout in
- * a fresh temporary folder, removed on every path.
+ * Every command runs through the injected {@link PinBumpPorts.run}, in the scratch worktree of
+ * `scratch-tree.ts`. The branch name comes from GitHub and is untrusted: it is checked by
+ * {@link safeBranch} before any git command sees it, and the versions come only from refs that
+ * match {@link JSR_REF}.
  *
  * @module
  */
 import { join } from "@std/path"
-import type { RunCommandResult } from "@spy4x/platform/server/run-command"
-import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { type } from "arktype"
 import { OWNER } from "@server/engine-waiting/classify.ts"
 import { ISSUE_REF, JSR_REF } from "./refs.ts"
-import { beforeDeadline } from "./rescue.ts"
+import {
+  inScratchTree,
+  LOCK,
+  pushHead,
+  REGULAR_MODES,
+  runtimeScratchFiles,
+  safeBranch,
+  type ScratchFiles,
+  type ScratchPorts,
+  type ScratchRun,
+  settleLock,
+  stepsOf,
+  StepStop,
+  TAIL_CHARS,
+} from "./scratch-tree.ts"
 
-/** How long one `gh` read or `git` step other than the push may take. */
-export const STEP_MS = 120_000
-/** How long one `deno install` may take. */
-export const INSTALL_MS = 600_000
-/** How long the push may take: it runs the repository's pre-push hook. */
-export const PUSH_MS = 900_000
-/** How long `timeout` waits after its SIGTERM before it kills the push's process group. */
-const KILL_AFTER_S = 5
-/** The time past a step's deadline its call still waits for, before it answers without it. */
-const GRACE_MS = 10_000
-/** The most `deno install` runs one bump spends on getting {@link LOCK} to settle. */
-export const LOCK_ROUNDS = 6
-/** The longest output tail a stopped step names. */
-const TAIL_CHARS = 300
+export { INSTALL_MS, LOCK_ROUNDS, PUSH_MS, safeBranch, STEP_MS } from "./scratch-tree.ts"
+
 /** The file names that hold an app's pins. */
 const MANIFESTS = [`deno.json`, `deno.jsonc`]
-/** The file `deno install` rewrites. */
-const LOCK = `deno.lock`
-/** The `git` modes of a regular file: any other entry, a symlink above all, may lead outside. */
-const REGULAR_MODES = [`100644`, `100755`]
 /** An exact version in a manifest; a range such as `^1.2.0` does not match. */
 const EXACT_VERSION = String.raw`\d{1,9}\.\d{1,9}\.\d{1,9}(?:-[0-9A-Za-z.-]{1,64})?`
 /** The fields of `gh pr list` that pick the branch. */
@@ -59,57 +54,22 @@ const OpenPulls = type({
 }).array()
 
 /** Runs one command; `runCommand` from `@spy4x/platform/server/run-command` is one. */
-export type PinRun = (
-  argv: string[],
-  options: { signal: AbortSignal; cwd?: string },
-) => Promise<RunCommandResult>
+export type PinRun = ScratchRun
 
 /** The files a bump reads and writes, as `runtimeFileSystem` gives them. */
-export interface PinFiles {
-  readText(path: string): Promise<string | null>
-  writeText(path: string, text: string): Promise<void>
-  mkdirp(path: string): Promise<void>
-  makeTempDir(parent: string): Promise<string>
-  removeTree(path: string): Promise<void>
-}
+export type PinFiles = ScratchFiles
 
 /** {@link PinFiles} over the runtime's file system. */
-export const runtimePinFiles: PinFiles = {
-  readText: (path) => runtimeFileSystem.readText(path),
-  writeText: (path, text) => runtimeFileSystem.writeText(path, text),
-  mkdirp: (path) => runtimeFileSystem.mkdirp(path),
-  makeTempDir: (parent) => runtimeFileSystem.makeTempDir!(parent),
-  removeTree: (path) => runtimeFileSystem.removeTree!(path),
-}
+export const runtimePinFiles: PinFiles = runtimeScratchFiles
 
 /** What a bump needs from the host. */
-export interface PinBumpPorts {
-  run: PinRun
-  files: PinFiles
-  /** The home folder: main checkouts are `<home>/sync/code/<name>`. */
-  home: string
-  /** How long the push may take; {@link PUSH_MS} unless a test shortens it. */
-  pushMs?: number
-}
+export type PinBumpPorts = ScratchPorts
 
 /**
  * Bumps the pins of the item `issue` to the published versions `refs` and answers what happened, in
  * words, for its reason. Never throws.
  */
 export type PinBump = (issue: string, refs: readonly string[]) => Promise<string>
-
-/** A step that stopped the bump: what the reason names. */
-class BumpStop extends Error {}
-
-/**
- * Whether GitHub's head branch name `name` is safe in `refs/heads/<name>`: the rules of
- * `git check-ref-format` over an allowlist of characters, so no option, space or control character
- * ever reaches a command.
- */
-export function safeBranch(name: string): boolean {
-  return name.length <= 255 && /^[A-Za-z0-9_][A-Za-z0-9_./+=#-]*$/.test(name) &&
-    !/\.\.|\/\/|\/\.|@\{|\.lock(\/|$)|[/.]$/.test(name)
-}
 
 /** The parts of an exact version: its three numbers and its pre-release identifiers. */
 function partsOf(version: string): { core: number[]; pre: string[] } {
@@ -163,12 +123,12 @@ function wantedOf(refs: readonly string[]): Wanted[] {
   const wanted = new Map<string, Wanted>()
   for (const ref of refs) {
     const match = JSR_REF.exec(ref)
-    if (!match) throw new BumpStop(`${ref.slice(0, 120)} is no exact jsr: version`)
+    if (!match) throw new StepStop(`${ref.slice(0, 120)} is no exact jsr: version`)
     const [, scope, base, version] = match
     const name = `@${scope}/${base}`
     const other = wanted.get(name)
     if (other && other.version !== version) {
-      throw new BumpStop(`it waits on two versions of ${name}: ${other.version} and ${version}`)
+      throw new StepStop(`it waits on two versions of ${name}: ${other.version} and ${version}`)
     }
     wanted.set(name, { name, version, pattern: pinPattern(scope, base) })
   }
@@ -177,12 +137,6 @@ function wantedOf(refs: readonly string[]): Wanted[] {
 
 /** The versions of the exact pins of `want` in the manifest text `text`. */
 const pinsIn = (text: string, want: Wanted) => [...text.matchAll(want.pattern)].map((m) => m[3])
-
-/** The end of a failed command's output, on one line, with no backtick. */
-function tailOf(result: RunCommandResult): string {
-  const text = (result.stderr || result.stdout).replace(/\s+/g, ` `).replaceAll(`\``, `'`).trim()
-  return text.slice(-TAIL_CHARS) || `it exited with code ${result.code}`
-}
 
 /** The bump's commit subject, under 72 characters however long the names are. */
 function subjectOf(moving: readonly Wanted[]): string {
@@ -194,33 +148,16 @@ function subjectOf(moving: readonly Wanted[]): string {
 }
 
 /**
- * The one bump {@link pinBumper} makes, in steps; a failed step throws a {@link BumpStop} naming
+ * The one bump {@link pinBumper} makes, in steps; a failed step throws a {@link StepStop} naming
  * it. Answers what it did.
  */
 async function bump(ports: PinBumpPorts, issue: string, refs: readonly string[]): Promise<string> {
-  const { run, files } = ports
-  // Set once the head branch is known: git's errors quote it, and it must not reach the reason.
-  let branch = ``
-  const step = async (name: string, argv: string[], ms = STEP_MS, cwd?: string) => {
-    const signal = AbortSignal.timeout(ms)
-    let out: RunCommandResult | null
-    try {
-      out = await beforeDeadline(signal, () => run(argv, { signal, ...(cwd ? { cwd } : {}) }))
-    } catch (error) {
-      out = { success: false, code: -1, stdout: ``, stderr: String(error) }
-    }
-    // `timeout` exits 124 when its deadline killed the command, and 137 when SIGKILL was needed.
-    const killed = argv[0] === `timeout` && [124, 137].includes(out?.code ?? 0)
-    if (!out || killed) throw new BumpStop(`${name} did not finish by its deadline`)
-    if (!out.success) {
-      const tail = tailOf(out)
-      throw new BumpStop(`${name} failed: ${branch ? tail.replaceAll(branch, `<branch>`) : tail}`)
-    }
-    return out.stdout
-  }
+  const { files } = ports
+  const steps = stepsOf(ports.run)
+  const step = steps.step
   const [, repo, number] = ISSUE_REF.exec(issue) ?? []
   if (!repo || repo.split(`/`).some((part) => /^\.+$/.test(part))) {
-    throw new BumpStop(`${issue.slice(0, 120)} is no owner/repo#n`)
+    throw new StepStop(`${issue.slice(0, 120)} is no owner/repo#n`)
   }
   const wanted = wantedOf(refs)
   const listed = await step(`reading the open pull requests`, [
@@ -240,11 +177,11 @@ async function bump(ports: PinBumpPorts, issue: string, refs: readonly string[])
   try {
     raw = JSON.parse(listed)
   } catch {
-    throw new BumpStop(`gh pr list printed no JSON`)
+    throw new StepStop(`gh pr list printed no JSON`)
   }
   const pulls = OpenPulls(raw)
   if (pulls instanceof type.errors) {
-    throw new BumpStop(`gh pr list answered an unexpected shape: ${pulls.summary.slice(0, 200)}`)
+    throw new StepStop(`gh pr list answered an unexpected shape: ${pulls.summary.slice(0, 200)}`)
   }
   const closesIt = (pull: (typeof pulls)[number]) =>
     (pull.closingIssuesReferences ?? []).some((ref) =>
@@ -256,30 +193,28 @@ async function bump(ports: PinBumpPorts, issue: string, refs: readonly string[])
   )
   if (own.length === 0) return `No open pull request of ${OWNER} closes it, so no pin moved.`
   const numbers = own.map((pull) => `#${pull.number}`).join(`, `)
-  if (own.length > 1) throw new BumpStop(`more than one open pull request closes it: ${numbers}`)
-  branch = own[0].headRefName
+  if (own.length > 1) throw new StepStop(`more than one open pull request closes it: ${numbers}`)
+  const branch = own[0].headRefName
+  steps.hide(branch)
   // The name itself stays out of the reason: it would reach the lead's brief.
   if (!safeBranch(branch) || [`main`, `master`].includes(branch)) {
-    throw new BumpStop(`pull request ${numbers} has a head branch the tick does not push to`)
+    throw new StepStop(`pull request ${numbers} has a head branch the tick does not push to`)
   }
-  const main = join(ports.home, `sync`, `code`, repo.split(`/`)[1])
-  const parent = join(ports.home, `.local`, `state`, `ringmaster-next`, `pins`)
-  await files.mkdirp(parent)
-  const temp = await files.makeTempDir(parent)
-  const dir = join(temp, `tree`)
   // A ref of its own: a fetch into FETCH_HEAD could race another fetch in the shared checkout.
   const ref = `refs/ringmaster-next/pin/${number}`
-  const inMain = (...args: string[]) => [`git`, `-C`, main, ...args]
-  const git = (...args: string[]) => [`git`, `-C`, dir, ...args]
-  let added = false
-  try {
-    await step(`fetching the branch`, inMain(`fetch`, `origin`, `+refs/heads/${branch}:${ref}`))
-    await step(`adding the worktree`, inMain(`worktree`, `add`, `--detach`, dir, ref))
-    added = true
+  const spec = {
+    repo,
+    fetch: [`+refs/heads/${branch}:${ref}`],
+    refs: [ref],
+    at: ref,
+    fetchStep: `fetching the branch`,
+  }
+  return await inScratchTree(ports, steps, spec, async (tree) => {
+    const { dir, git } = tree
     const paths = manifestsIn(await step(`listing the manifests`, git(`ls-files`, `--stage`, `-z`)))
     const read = async (path: string) => {
       const text = await files.readText(join(dir, path))
-      if (text === null) throw new BumpStop(`the tracked manifest ${path} cannot be read`)
+      if (text === null) throw new StepStop(`the tracked manifest ${path} cannot be read`)
       return text
     }
     const texts = await Promise.all(paths.map(read))
@@ -308,18 +243,7 @@ async function bump(ports: PinBumpPorts, issue: string, refs: readonly string[])
       }
       if (text !== texts[index]) await files.writeText(join(dir, path), text)
     }
-    let before = await files.readText(join(dir, LOCK))
-    let settled = false
-    for (let round = 0; round < LOCK_ROUNDS && !settled; round++) {
-      await step(`refreshing the lock`, [`deno`, `install`], INSTALL_MS, dir)
-      const after = await files.readText(join(dir, LOCK))
-      settled = after === before
-      before = after
-    }
-    if (!settled) {
-      throw new BumpStop(`the lock did not settle after ${LOCK_ROUNDS} runs of deno install`)
-    }
-    await step(`checking the lock`, [`deno`, `install`, `--frozen`], INSTALL_MS, dir)
+    await settleLock(ports, steps, dir)
     const left = (await Promise.all(paths.map(read))).flatMap((text, index) =>
       moving.flatMap((want) =>
         pinsIn(text, want).filter((pin) => compareVersions(pin, want.version) < 0)
@@ -327,34 +251,17 @@ async function bump(ports: PinBumpPorts, issue: string, refs: readonly string[])
       )
     )
     if (left.length > 0) {
-      throw new BumpStop(`older pins remain, so nothing was committed: ${left.join(`, `)}`)
+      throw new StepStop(`older pins remain, so nothing was committed: ${left.join(`, `)}`)
     }
     // Tracked files only: `deno install` can leave a `node_modules` the repository does not ignore.
     await step(`staging the bump`, git(`add`, `-u`))
     await step(`committing the bump`, git(`commit`, `-m`, subjectOf(moving)))
     const commit = (await step(`reading the commit`, git(`rev-parse`, `HEAD`))).trim()
-    // Fully qualified and never forced, so a name like `+main` cannot turn into a force push.
-    // `timeout` signals its whole process group, so the pre-push hook and its children die with
-    // git; killing git alone leaves the hook holding the output pipe the call waits on.
-    const pushMs = ports.pushMs ?? PUSH_MS
-    const bounded = [`timeout`, `--kill-after=${KILL_AFTER_S}s`, `${pushMs / 1000}s`]
-    const push = git(`push`, `origin`, `HEAD:refs/heads/${branch}`)
-    await step(`pushing the bump`, [...bounded, ...push], pushMs + GRACE_MS)
+    await pushHead(ports, steps, tree, branch, `pushing the bump`)
     return `The tick bumped ${specs(moving)} on the branch of ${numbers} and pushed commit ` +
       `${commit}.${stays}`
-  } finally {
-    if (added) {
-      await run(inMain(`worktree`, `remove`, `--force`, dir), { signal: timeout() })
-        .catch(() => null)
-    }
-    await run(inMain(`update-ref`, `-d`, ref), { signal: timeout() }).catch(() => null)
-    await files.removeTree(temp).catch(() => null)
-    await run(inMain(`worktree`, `prune`), { signal: timeout() }).catch(() => null)
-  }
+  })
 }
-
-/** A fresh {@link STEP_MS} deadline. */
-const timeout = () => AbortSignal.timeout(STEP_MS)
 
 /**
  * The tracked manifests in the output of `git ls-files --stage -z`. A manifest or lock that is no
@@ -369,7 +276,7 @@ function manifestsIn(listing: string): string[] {
     [...MANIFESTS, LOCK].includes(path.slice(path.lastIndexOf(`/`) + 1))
   )
   const odd = named.find(({ mode }) => !REGULAR_MODES.includes(mode))
-  if (odd) throw new BumpStop(`a tracked manifest or lock is no regular file (mode ${odd.mode})`)
+  if (odd) throw new StepStop(`a tracked manifest or lock is no regular file (mode ${odd.mode})`)
   return named.map(({ path }) => path).filter((path) => !path.endsWith(LOCK))
 }
 
@@ -386,7 +293,7 @@ export function pinBumper(ports: PinBumpPorts): PinBump {
     try {
       return await bump(ports, issue, refs)
     } catch (error) {
-      const why = error instanceof BumpStop ? error.message : String(error).slice(-TAIL_CHARS)
+      const why = error instanceof StepStop ? error.message : String(error).slice(-TAIL_CHARS)
       return `The pin bump to ${refs.join(`, `)} stopped: ${why}. The lead must bump them itself.`
     }
   }

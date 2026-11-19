@@ -2,9 +2,10 @@
  * What the queue reads from GitHub, through the `gh` CLI behind an injected {@link Exec} port.
  * Every answer is checked with arktype before it is used: a reply that is no JSON or has the wrong
  * shape throws, naming the command. These methods write to GitHub:
- * - {@link GitHub.dropWip} and {@link GitHub.mergePull}, which only the dispatcher's merge on green
- *   calls (`merge-green.ts`), and {@link GitHub.closeIssue}, which only its close-out of a narrowed
- *   issue (`narrowed.ts`) and the end of a live red main (`live-red-main.ts`) call;
+ * - {@link GitHub.dropWip}, {@link GitHub.mergePull} and {@link GitHub.commentPull}, which only the
+ *   dispatcher's merge on green calls (`merge-green.ts`), and {@link GitHub.closeIssue}, which
+ *   only its close-out of a narrowed issue (`narrowed.ts`) and the end of a live red main
+ *   (`live-red-main.ts`) call;
  * - {@link GitHub.createIssue}, which only the fix issue of a live red main calls;
  * - {@link GitHub.linkBlockedBy}, which a run calls through `engine:agent-run link`, and which
  *   settling a waiting run calls for its `waits_on` (`settle.ts`).
@@ -145,7 +146,8 @@ const Closing = GateView.pick(`closingIssuesReferences`)
 
 /** The fields merge on green reads of a pull request, right before it merges (`MergeView`). */
 export const MERGE_PR_FIELDS =
-  `author,state,headRefOid,title,isDraft,mergeable,comments,statusCheckRollup,body`
+  `author,state,headRefOid,title,isDraft,mergeable,comments,statusCheckRollup,body,` +
+  `baseRefName,headRefName,isCrossRepository`
 
 /** A pull request as merge on green reads it. A check run has a `name`, a status a `context`. */
 export const MergeView = type({
@@ -156,6 +158,10 @@ export const MergeView = type({
   isDraft: `boolean`,
   mergeable: `string`,
   "body?": `string | null`,
+  /** The branch it merges into, and its own branch, which may live in a fork. */
+  baseRefName: `string`,
+  headRefName: `string`,
+  isCrossRepository: `boolean`,
   comments: type({ author: Login, body: `string` }).array().or(`null`),
   statusCheckRollup: type({
     "name?": `string | null`,
@@ -320,6 +326,8 @@ export interface GitHub {
   dropWip(ref: string, title: string): Promise<void>
   /** Squash-merges the pull request `ref`; GitHub refuses when its head is no longer `head`. */
   mergePull(ref: string, head: string): Promise<void>
+  /** Comments `body` on the pull request `ref`; throws when `gh` fails. */
+  commentPull(ref: string, body: string): Promise<void>
   /**
    * The issues of `ref`'s repository, open or closed, whose body GitHub's search finds `ref` in,
    * at most 100. Only a filter: the caller reads each body itself.
@@ -658,6 +666,10 @@ export function ghCli(exec: Exec): GitHub {
         `--match-head-commit`,
         head,
       ])
+    },
+    commentPull(ref, body) {
+      const [repo, n] = parts(ref)
+      return write([`pr`, `comment`, n, `--repo`, repo, `--body`, body])
     },
     async linkBlockedBy(ref, blocker) {
       const [repo, n] = parts(ref)

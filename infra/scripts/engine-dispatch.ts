@@ -7,9 +7,10 @@
  * that starts runs from the queue or merges: beyond the tick's `gh` and `/usr/bin/cat` it may run
  * `systemctl`, which reads the old engine's state, `systemd-run`, which launches a run's unit, and
  * `claude`, which reads the usage (`usage-reader.ts`), `git` and `deno`, which bump an app's
- * pins before a release wake (`pin-bump.ts`) in `~/.local/state/ringmaster-next/pins`, and
- * `gitleaks`, which scans the urgent push of a live project's red main (`live-red-main.ts`) before
- * it goes to `ntfy-cloud.antonshubin.com`, the host of `NTFY_URL` in the accounts file.
+ * pins before a release wake (`pin-bump.ts`) and merge main into a conflicting gate-passed PR
+ * (`merge-main.ts`), both in `~/.local/state/ringmaster-next/pins`, and `gitleaks`, which scans
+ * the urgent push of a live project's red main (`live-red-main.ts`) before it goes to
+ * `ntfy-cloud.antonshubin.com`, the host of `NTFY_URL` in the accounts file.
  *
  * @module
  */
@@ -21,7 +22,9 @@ import { runCommand } from "@spy4x/platform/server/run-command"
 import { shutdownSignal } from "@spy4x/platform/server/shutdown-signal"
 import { dispatch, readSignals, startingPass } from "../../libs/server/engine-queue/dispatcher.ts"
 import { ghCli } from "../../libs/server/engine-queue/github.ts"
-import { pinBumper, runtimePinFiles } from "../../libs/server/engine-queue/pin-bump.ts"
+import { mergeMainer } from "../../libs/server/engine-queue/merge-main.ts"
+import { pinBumper } from "../../libs/server/engine-queue/pin-bump.ts"
+import { runtimeScratchFiles } from "../../libs/server/engine-queue/scratch-tree.ts"
 import {
   LEAD_BRIEF_FILE,
   oldEngineState,
@@ -92,17 +95,19 @@ export async function main(signal: AbortSignal): Promise<number> {
     return 1
   }
   try {
+    const scratch = {
+      run: (argv: string[], { signal, cwd }: { signal: AbortSignal; cwd?: string }) =>
+        runCommand(argv, { signal, cwd }),
+      files: runtimeScratchFiles,
+      home,
+    }
     const tick = {
       sql,
       github: ghCli((argv, { signal }) => runCommand(argv, { signal })),
       now: () => new Date(),
       signals: hostSignals(),
       conditions: hostConditionReads(),
-      pins: pinBumper({
-        run: (argv, { signal, cwd }) => runCommand(argv, { signal, cwd }),
-        files: runtimePinFiles,
-        home,
-      }),
+      pins: pinBumper(scratch),
     }
     const starter = hostStarter(sql, home)
     const push = hostPusher(sql, processEnv)
@@ -113,7 +118,8 @@ export async function main(signal: AbortSignal): Promise<number> {
         now: () => new Date(),
       }),
       read: () => readSignals(sql),
-      pass: () => startingPass(tick, starter, console.log, hostCiReads(), push),
+      pass: () =>
+        startingPass(tick, starter, console.log, hostCiReads(), push, mergeMainer(scratch)),
       now: () => Date.now(),
       // An abort ends the wait early; the loop then sees the signal and stops.
       sleep: (ms) => delay(ms, { signal }).catch(() => {}),

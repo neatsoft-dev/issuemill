@@ -422,7 +422,7 @@ After its starts, a pass merges the gate-passed PRs its sweep found, without a l
 happens inside the tick's transaction. The tick hands over a PR only when the pass is not paused,
 no running run holds its item, and the pass did not just decide to start a run on that item. A PR
 of a project in shadow mode is read and judged like any other, but writes nothing: its line says
-what would happen (`would merge`, `would restart`, `would start a lead run`).
+what would happen (`would merge`, `would restart`, `would start a lead run`, `would merge main`).
 
 The old engine must be stopped, as for a start: one `systemctl --user is-active
 runs-dashboard.service` per pass with a live PR, and anything but `inactive` or `failed` refuses
@@ -435,7 +435,9 @@ repository's default branch, and the first row that applies decides:
 | Its author is not `spy4x`, or it is not `OPEN`                                 | Held                                         |
 | Its head differs from the head the sweep found                                 | Held                                         |
 | The newest gate marker names another commit, or a newer comment says it failed | Held                                         |
-| It is a draft, or GitHub does not call it `MERGEABLE`                          | Held                                         |
+| It is a draft                                                                  | Held                                         |
+| GitHub calls it `CONFLICTING`                                                  | Main merged in, below                        |
+| GitHub calls it anything else but `MERGEABLE`                                  | Held                                         |
 | Its title starts with `[WIP]`                                                  | `[WIP]` dropped, merged by a later sweep     |
 | Every check finished and one failed                                            | A red pipeline, below                        |
 | No checks, only `*/wip` checks, or any check not green                         | Held                                         |
@@ -667,6 +669,38 @@ alone and its ask stays open. Undo works only until the tick has applied the ans
 is refused as undone already, and an Undo that commits while a pass runs fails that pass, so the
 next one reads the undone answer.
 
+#### A conflicting PR
+
+Two leads work on one repository at once, so a PR whose gate passed often conflicts once the other
+lead's PR merges. Merge on green then merges the base branch into it in code (`merge-main.ts`,
+ported from the old engine's `mergeBase`), with a merge commit, never a rebase or a force push. It
+works in a detached worktree of the main checkout `~/sync/code/<repo>` at the gate's head, in a
+temporary folder under `~/.local/state/ringmaster-next/pins` that is removed on every path, shared
+with the pin bump (`scratch-tree.ts`).
+
+| What the merge finds                                                         | Result                                   |
+| ---------------------------------------------------------------------------- | ---------------------------------------- |
+| A head branch in a fork, `main`, `master` or its base, or an unsafe name     | A lead run, before any command runs      |
+| The merge applies cleanly                                                    | Pushed, with a comment moving the gate   |
+| Only the root `deno.lock` conflicts: the base's lock, `deno install` settles it | Pushed, with the same comment          |
+| Any other file conflicts                                                     | A lead run, naming the files             |
+| `deno install` changes any other file, or the lock does not settle           | A lead run                               |
+| The merge adds nothing                                                       | Held                                     |
+| A step fails: the fetch, the worktree, the merge, the push or its hook       | A lead run, naming the step              |
+
+The push is bounded, keeps the pre-push hook and is never forced; it goes onto the gate's head, so a
+branch that moved since refuses it. A clean merge of main keeps the gate (the owner's decision on
+spy4x/ringmaster-next#262): the comment, starting `<!-- agent -->`, says the engine merged
+`origin/<base>` because GitHub reported a conflict, that the gate passed on the old head, and ends
+with `Reviewer gate passed on <new head>.` and its gate marker, so the next sweep finds the new
+head. CI runs on it, and a later sweep merges it on green. A comment GitHub refuses is a line, and
+the new head then has no gate.
+
+The lead run starts as a red head's does, with the same room, and its own `ci_red_heads` row (act
+5) once per head: a head a lead run took is not merged again, and a lead run that did not start
+gives the row back. File names are JSON-quoted, cut, and have every `<!--` broken up; the head
+branch's name never reaches the reason.
+
 ## Tables
 
 | Table             | What it holds                                                                          |
@@ -747,7 +781,8 @@ and recorded in `issue_links`, at most 50; a `related` one is not written yet. A
 
 The code is in `libs/server/engine-queue/`, one file per step of the pass. `tick.ts` runs the
 pass, `dispatcher.ts` decides when, `starter.ts` starts the decided runs, and `merge-green.ts`
-merges the gate-passed PRs, and `live-red-main.ts` reads main of each live project. The tick takes no
+merges the gate-passed PRs, merging main into a conflicting one through `merge-main.ts`, and
+`live-red-main.ts` reads main of each live project. The tick takes no
 runner but the dispatcher's pin bump (`pin-bump.ts`); `engine:tick` may run `gh` and `/usr/bin/cat` and nothing else
 (`--allow-run=gh,/usr/bin/cat`). Tests sit beside the code, and the
 `engine-queue` and `engine-dispatcher` integration tests in `tests/integration/` run on Postgres.

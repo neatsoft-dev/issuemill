@@ -13,6 +13,7 @@ import type { CiPipelines } from "./ci-flake.ts"
 import { runTick } from "./cli.ts"
 import { hostLiveRedDeps, liveRedMains } from "./live-red-main.ts"
 import { leadRoom, mergeGreen, NO_ROOM } from "./merge-green.ts"
+import { MainMerged, type MergeMain } from "./merge-main.ts"
 import {
   ceilingOf,
   readRunningRows,
@@ -221,8 +222,9 @@ export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promi
  * push goes through `push`, so the tick and the merges see a fresh red main, then a tick with
  * `deps`, logged as the tick's JSON outcome on one line, then, with the tick committed, the lead
  * runs it decided to start and the gate-passed PRs it found ready to merge (`merge-green.ts`),
- * whose red pipelines go through `ci`. Without `ci` no pipeline can be read or restarted, so every
- * red PR goes to a lead run. Without `push` no push goes out, and each pass tries it again.
+ * whose red pipelines go through `ci` and whose conflicts through `mergeMain`. Without `ci` no
+ * pipeline can be read or restarted, so every red PR goes to a lead run; without `mergeMain` every
+ * conflicting PR does. Without `push` no push goes out, and each pass tries it again.
  */
 export async function startingPass(
   deps: TickDeps,
@@ -230,6 +232,7 @@ export async function startingPass(
   log: (text: string) => void,
   ci: CiPipelines = NO_CI,
   push: Pusher = NO_PUSH,
+  mergeMain: MergeMain = NO_MERGE_MAIN,
 ): Promise<void> {
   await starter.closeDeadRuns().catch((error) =>
     log(`dispatcher: dead runs not closed: ${error instanceof Error ? error.message : error}`)
@@ -245,9 +248,14 @@ export async function startingPass(
     redHeads: redHeads(deps.sql, deps.now),
     room: room ? leadRoom(room) : NO_ROOM,
     startLead: (item) => startUnqueued(starter, item),
+    mergeMain,
     log,
   })
 }
+
+/** A merge of main that never runs, so the conflict goes to a lead run. */
+const NO_MERGE_MAIN: MergeMain = () =>
+  Promise.resolve({ kind: MainMerged.Stopped, why: `this host merges no main in code` })
 
 /** A pusher that sends nothing. */
 const NO_PUSH: Pusher = () => Promise.resolve({ sent: false, detail: `no pusher` })
