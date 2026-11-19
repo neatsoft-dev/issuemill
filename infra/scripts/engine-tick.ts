@@ -18,6 +18,7 @@ import {
   machineSignals,
   PRESSURE_FILE,
 } from "../../libs/server/engine-queue/load-hold.ts"
+import { type CiPipelines, hostCiPipelines } from "../../libs/server/engine-queue/ci-flake.ts"
 import { type ConditionReads, hostConditions } from "../../libs/server/engine-queue/wakes.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
 
@@ -57,6 +58,14 @@ export const hostSignals = (): LoadSignals =>
 /** This host's reads of JSR and Woodpecker, for the tick and the dispatcher. */
 export const hostConditionReads = (): ConditionReads =>
   hostConditions({
+    readText: (path) => runtimeFileSystem.readText(path),
+    fetch: (input, init) => fetch(input, init),
+    home: processEnv.get(`HOME`),
+  })
+
+/** This host's Woodpecker, for merge on green's red pipelines in the dispatcher. */
+export const hostCiReads = (): CiPipelines =>
+  hostCiPipelines({
     readText: (path) => runtimeFileSystem.readText(path),
     fetch: (input, init) => fetch(input, init),
     home: processEnv.get(`HOME`),

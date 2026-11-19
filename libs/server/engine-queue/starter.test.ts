@@ -14,6 +14,7 @@ import {
   refusal,
   startDecided,
   type StarterDeps,
+  startUnqueued,
 } from "./starter.ts"
 
 const ISSUE = `spy4x/seed#2`
@@ -518,4 +519,43 @@ Deno.test(`a parked row outside the home's sync/code folder is never started`, a
     `starter: continue ${PARKED.id} refused for good: its folder /home/other/sync/code/x is not ` +
     `in /home/me/sync/code`,
   ])
+})
+
+// A lead run outside the queue (merge on green's red pipelines).
+
+/** {@link startUnqueued} on {@link ISSUE} with a brief from `brief` and a start from `start`. */
+const unqueued = (
+  brief: () => Promise<string>,
+  start: (input: StartInput) => Promise<Outcome> = () => Promise.resolve(started),
+) => startUnqueued({ leadBrief: brief, start, home: `/home/me` }, item(ISSUE, { reason: `red` }))
+
+Deno.test(`a lead run outside the queue starts with the item's brief`, async () => {
+  const inputs: StartInput[] = []
+  const result = await unqueued(() => Promise.resolve(`The brief.`), (input) => {
+    inputs.push(input)
+    return Promise.resolve(started)
+  })
+  expect(result).toEqual({ line: `started a lead run: {"id":"run-1"}`, notStarted: false })
+  expect(inputs.map(({ issue, mode }) => [issue, mode])).toEqual([[ISSUE, RunMode.Lead]])
+  expect(inputs[0].brief).toContain(`- Where an earlier run left it: red`)
+})
+
+Deno.test(`a lead run outside the queue does not start on an empty brief`, async () => {
+  expect(await unqueued(() => Promise.resolve(`  `))).toEqual({
+    line: `lead run not started: the lead brief is empty`,
+    notStarted: true,
+  })
+})
+
+Deno.test(`a refused start outside the queue says no run started`, async () => {
+  const refused: Outcome = { code: 1, body: { success: false, error: `no unit` } }
+  expect(await unqueued(() => Promise.resolve(`b`), () => Promise.resolve(refused))).toEqual({
+    line: `lead run failed: no unit`,
+    notStarted: true,
+  })
+})
+
+Deno.test(`a start outside the queue that throws may have left a run going`, async () => {
+  const thrown = await unqueued(() => Promise.resolve(`b`), () => Promise.reject(new Error(`lost`)))
+  expect(thrown).toEqual({ line: `lead run failed: lost`, notStarted: false })
 })

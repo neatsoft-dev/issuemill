@@ -164,7 +164,7 @@ async function jsrPublished(host: Pick<SignalHost, `fetch`>, ref: string): Promi
 }
 
 /** The Woodpecker token in the accounts file, or `null` without a home folder or a token. */
-async function tokenOf(host: ConditionHost): Promise<string | null> {
+export async function tokenOf(host: ConditionHost): Promise<string | null> {
   return host.home ? ciTokenOf(await host.readText(`${host.home}/${ACCOUNTS_FILE}`)) : null
 }
 
@@ -173,8 +173,14 @@ async function tokenOf(host: ConditionHost): Promise<string | null> {
  * the `Authorization` header to {@link WOODPECKER}. Throws on a network error, a timeout after
  * {@link CI_TIMEOUT_MS}, a redirect, an answer over {@link ANSWER_MAX_BYTES} or one that is no JSON.
  */
-async function woodpecker(host: ConditionHost, token: string, path: string): Promise<unknown> {
+export async function woodpecker(
+  host: ConditionHost,
+  token: string,
+  path: string,
+  method = `GET`,
+): Promise<unknown> {
   const response = await host.fetch(`${WOODPECKER}/api/${path}`, {
+    method,
     headers: { Authorization: `Bearer ${token}` },
     redirect: `error`,
     signal: AbortSignal.timeout(CI_TIMEOUT_MS),

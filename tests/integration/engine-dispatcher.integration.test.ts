@@ -7,6 +7,9 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { main as tickCli } from "@server/engine-queue/cli.ts"
 import { readSignals, startingPass } from "@server/engine-queue/dispatcher.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
+import { HOLD_UNTIL_UNPAUSED } from "@server/engine-queue/holds.ts"
+import { RedAct } from "@server/engine-queue/merge-green.ts"
+import { USAGE_UNKNOWN } from "@server/engine-queue/stops.ts"
 import { readParked } from "@server/engine-queue/mirror.ts"
 import { DecisionKind, type QueueItem, QueueStatus } from "@server/engine-queue/queue.ts"
 import { noLeadRoom } from "@server/engine-queue/room.ts"
@@ -25,6 +28,7 @@ import {
   giveBackParked,
   readBriefItem,
   readItems,
+  redHeads,
   saveItem,
 } from "@server/engine-queue/store.ts"
 import {
@@ -1254,6 +1258,139 @@ Deno.test(`a gate-passed PR of a project in shadow mode does not merge`, async (
     )
     expect(fake.calls.filter(isMerge)).toEqual([])
     expect(calls.state).toBe(0)
+  })
+})
+
+Deno.test(`a red gate-passed PR of a live project gets one lead run per head, when a start may go`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    const fake = gatePassedGh()
+    const red = { context: `ci/woodpecker/pr/ci`, state: `FAILURE`, targetUrl: `x` }
+    fake.mergeViews.set(GATE_PR, {
+      ...fake.mergeViews.get(GATE_PR) as object,
+      statusCheckRollup: [red],
+    })
+    const started: StartInput[] = []
+    const { deps } = starter(sql, (input) => {
+      started.push(input)
+      return Promise.resolve()
+    })
+    const log: string[] = []
+    // The first pass has no usage reading, so nothing may start, and the second starts financy's
+    // queued issue, which takes its one lead slot: neither records the head. Each later pass sweeps
+    // again, 11 minutes on, and finds the same red head.
+    for (
+      const [i, at] of [0, 11, 22, 33].map((m) => new Date(NOW.getTime() + m * 60_000)).entries()
+    ) {
+      if (i > 0) await freshUsage(sql, at)
+      const tick = {
+        sql,
+        github: ghCli(fake.exec),
+        now: () => at,
+        signals: signals(),
+        conditions: conditions(),
+      }
+      await startingPass(tick, { ...deps, now: () => at }, (text) => log.push(text))
+    }
+    expect(started.filter((input) => input.issue === GATE_PR).length).toBe(1)
+    expect(started.find((input) => input.issue === GATE_PR)?.brief).toContain(
+      `- Where an earlier run left it: ${GATE_PR} is red: a red check is not a Woodpecker pipeline`,
+    )
+    expect(log.filter((line) => line.startsWith(`merge-green:`))).toEqual([
+      `merge-green: ${GATE_PR} held: no room for a lead run: ${USAGE_UNKNOWN}`,
+      `merge-green: ${GATE_PR} held: no room for a lead run: financy has 1 of 1 lead runs`,
+      `merge-green: ${GATE_PR} started a lead run: {"id":"run-1"}`,
+      `merge-green: ${GATE_PR} held: a lead run already took its red head aaaaaaa`,
+    ])
+    expect(await sql`SELECT pr, head, act FROM ci_red_heads`).toEqual([
+      { pr: GATE_PR, head: GATE_HEAD, act: 2 },
+    ])
+    expect(fake.calls.filter(isMerge)).toEqual([])
+  })
+})
+
+Deno.test(`a red gate-passed PR starts no lead run while the owner holds its project`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    // What `agent-run stop --project financy` writes.
+    await sql`INSERT INTO engine_meta (key, value)
+      VALUES ('idle_hold:financy', ${HOLD_UNTIL_UNPAUSED})`
+    const fake = gatePassedGh()
+    const red = { context: `ci/woodpecker/pr/ci`, state: `FAILURE`, targetUrl: `x` }
+    fake.mergeViews.set(GATE_PR, {
+      ...fake.mergeViews.get(GATE_PR) as object,
+      statusCheckRollup: [red],
+    })
+    const started: StartInput[] = []
+    const { deps } = starter(sql, (input) => {
+      started.push(input)
+      return Promise.resolve()
+    })
+    const log: string[] = []
+    await freshUsage(sql, NOW)
+    const tick = {
+      sql,
+      github: ghCli(fake.exec),
+      now: () => NOW,
+      signals: signals(),
+      conditions: conditions(),
+    }
+    await startingPass(tick, deps, (text) => log.push(text))
+    expect(started).toEqual([])
+    expect(log.filter((line) => line.startsWith(`merge-green:`))).toEqual([
+      `merge-green: ${GATE_PR} held: no room for a lead run: its project is held until unpaused`,
+    ])
+    expect(await sql`SELECT pr FROM ci_red_heads`).toEqual([])
+  })
+})
+
+Deno.test(`a red head's act is claimed once and can be released`, async () => {
+  await withSchema(async (sql) => {
+    const heads = redHeads(sql, () => NOW)
+    const claim = (act: RedAct) => heads.claim(GATE_PR, GATE_HEAD, act, GATE_PR)
+    expect(await claim(RedAct.Restarted)).toBe(true)
+    expect(await claim(RedAct.Restarted)).toBe(false)
+    expect(await heads.has(GATE_PR, GATE_HEAD, RedAct.Refused)).toBe(false)
+    expect(await claim(RedAct.Lead)).toBe(true)
+    await heads.release(GATE_PR, GATE_HEAD, RedAct.Lead)
+    expect(await claim(RedAct.Lead)).toBe(true)
+    expect(await heads.has(GATE_PR, GATE_HEAD, RedAct.Lead)).toBe(true)
+  })
+})
+
+Deno.test(`a red head's lead run that failed gives the head back, and one that ended keeps it`, async () => {
+  await withSchema(async (sql) => {
+    const heads = redHeads(sql, () => NOW)
+    const claim = () => heads.claim(GATE_PR, GATE_HEAD, RedAct.Lead, GATE_PR)
+    expect(await claim()).toBe(true)
+    const id = uuidV7()
+    await runRow(sql, id, RunStatus.Done)
+    await sql`UPDATE runs SET issue = ${GATE_PR} WHERE id = ${id}`
+    expect(await claim()).toBe(false)
+    // A lead run that died at once at the usage limit ends failed.
+    await sql`UPDATE runs SET status = ${RunStatus.Failed} WHERE id = ${id}`
+    expect(await claim()).toBe(true)
+    expect(await sql`SELECT act FROM ci_red_heads ORDER BY act`).toEqual([
+      { act: RedAct.Lead },
+      { act: RedAct.Retaken },
+    ])
+  })
+})
+
+Deno.test(`a red head whose lead runs all fail gets two lead runs, never more`, async () => {
+  await withSchema(async (sql) => {
+    let at = NOW
+    const heads = redHeads(sql, () => at)
+    const won: boolean[] = []
+    // Five rounds: each claims the head, then the lead run it would start ends failed.
+    for (let round = 0; round < 5; round++) {
+      won.push(await heads.claim(GATE_PR, GATE_HEAD, RedAct.Lead, GATE_PR))
+      at = new Date(at.getTime() + 60_000)
+      const id = uuidV7()
+      await runRow(sql, id, RunStatus.Failed)
+      await sql`UPDATE runs SET issue = ${GATE_PR}, started_at = ${at} WHERE id = ${id}`
+    }
+    expect(won).toEqual([true, true, false, false, false])
   })
 })
 

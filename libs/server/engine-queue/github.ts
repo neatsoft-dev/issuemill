@@ -161,6 +161,9 @@ export const MergeView = type({
     "context?": `string | null`,
     "conclusion?": `string | null`,
     "state?": `string | null`,
+    /** Where a check run's details are, and a status's target: a Woodpecker pipeline. */
+    "detailsUrl?": `string | null`,
+    "targetUrl?": `string | null`,
   }).array().or(`null`),
 })
 export type MergeView = typeof MergeView.infer

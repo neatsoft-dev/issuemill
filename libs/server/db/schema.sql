@@ -2592,3 +2592,14 @@ CREATE TABLE tick_parked_events (
 
 CREATE UNIQUE INDEX tick_parked_events_one_end ON tick_parked_events (parked_id)
     WHERE kind IN (1, 3);
+
+-- What merge on green did about a gate-passed PR whose pipeline went red: 1 restarted, 2 lead run,
+-- 3 restart refused, 4 lead run retaken. One row per act and head, so each happens once per head.
+CREATE TABLE ci_red_heads (
+    pr TEXT NOT NULL,
+    head TEXT NOT NULL,
+    act INT2 NOT NULL,
+    at TIMESTAMPTZ(3) NOT NULL,
+    PRIMARY KEY (pr, head, act),
+    CONSTRAINT ci_red_heads_act_check CHECK (act BETWEEN 1 AND 4)
+);

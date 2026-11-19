@@ -38,7 +38,7 @@ import { BRIEF_MAX_BYTES } from "../../libs/server/engine-runs/flags.ts"
 import { activeRuns, start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
 import { hostEngineDeps, hostFiles } from "./engine-run.ts"
-import { hostConditionReads, hostSignals } from "./engine-tick.ts"
+import { hostCiReads, hostConditionReads, hostSignals } from "./engine-tick.ts"
 
 /** How long the read of the old engine's state may take. */
 const GUARD_TIMEOUT_MS = 10_000
@@ -102,7 +102,7 @@ export async function main(signal: AbortSignal): Promise<number> {
         now: () => new Date(),
       }),
       read: () => readSignals(sql),
-      pass: () => startingPass(tick, starter, console.log),
+      pass: () => startingPass(tick, starter, console.log, hostCiReads()),
       now: () => Date.now(),
       // An abort ends the wait early; the loop then sees the signal and stops.
       sleep: (ms) => delay(ms, { signal }).catch(() => {}),

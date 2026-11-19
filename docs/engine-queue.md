@@ -414,13 +414,14 @@ failure there is one log line and the pass goes on.
 
 After its starts, a pass merges the gate-passed PRs its sweep found, without a lead run
 (`merge-green.ts`). Only the dispatcher does this: `engine:tick` merges nothing, and no GitHub write
-happens inside the tick's transaction. The tick hands over a PR only when its project is off shadow
-mode, the pass is not paused, no running run holds its item, and the pass did not just decide to
-start a run on that item.
+happens inside the tick's transaction. The tick hands over a PR only when the pass is not paused,
+no running run holds its item, and the pass did not just decide to start a run on that item. A PR
+of a project in shadow mode is read and judged like any other, but writes nothing: its line says
+what would happen (`would merge`, `would restart`, `would start a lead run`).
 
 The old engine must be stopped, as for a start: one `systemctl --user is-active
-runs-dashboard.service` per pass with a PR to merge, and anything but `inactive` or `failed` refuses
-every merge of the pass with one `merge-green: refused` line. Then each PR is read fresh, with its
+runs-dashboard.service` per pass with a live PR, and anything but `inactive` or `failed` refuses
+every live PR of the pass with one `merge-green: refused` line. Then each PR is read fresh, with its
 repository's default branch, and the first row that applies decides:
 
 | Fresh read                                                                     | Result                                       |
@@ -431,6 +432,7 @@ repository's default branch, and the first row that applies decides:
 | The newest gate marker names another commit, or a newer comment says it failed | Held                                         |
 | It is a draft, or GitHub does not call it `MERGEABLE`                          | Held                                         |
 | Its title starts with `[WIP]`                                                  | `[WIP]` dropped, merged by a later sweep     |
+| Every check finished and one failed                                            | A red pipeline, below                        |
 | No checks, only `*/wip` checks, or any check not green                         | Held                                         |
 | In `spy4x/ringmaster-next`, `ci` or `ci-browser` is not green by name          | Held                                         |
 | The newest commit of main with finished checks is red                          | Held, unless the item is that main's fix issue |
@@ -462,6 +464,41 @@ No other issue the body names is ever closed, so `Unblocks #5` or `Follow-up to 
 A failed read keeps the issue open, and a failed read or close is a line. A closed issue is never
 read again, so a second pass posts no second comment. A project in shadow mode merges nothing
 here, so nothing of it is closed.
+
+#### A red pipeline
+
+A gate-passed PR whose checks all finished with one failed is judged by its Woodpecker pipelines
+(`ci-flake.ts`, ported from the old engine's `src/ci-flake.ts`). Each red check's target must be a
+pipeline on `ci.antonshubin.com`; its failed steps are read, service containers left out.
+
+| What the pipelines show                                                              | Result                                 |
+| ------------------------------------------------------------------------------------ | -------------------------------------- |
+| A check that is no Woodpecker pipeline, a pipeline unread, or no failed step listed  | A lead run                             |
+| Every failed step's name has `secrets`, `gitleaks`, `lint`, `fmt`, `format`, `type`  | A lead run, no log read                |
+| A step with no id, a log unread, or a log with no passing fault                      | A lead run, naming its failing tests   |
+| Every log ends on a passing fault, and this head was not restarted                   | The pipelines restarted                |
+| Every log ends on a passing fault, and this head was restarted before                | A lead run                             |
+
+A passing fault is a dropped connection, a timeout, a registry error or a Lighthouse performance
+score, in the last 50 lines of the log; a failed test, a type error, a refused connection or a wrong
+package checksum anywhere in the log is a real failure and wins. `ci_red_heads` holds one row per
+PR, head and act, so a head is restarted once and gets one lead run, two after a failed one: the
+row is written before the restart, and a restart Woodpecker refuses is not tried again; its own
+row (act 3) tells the next lead run the restart was refused. A lead run that surely did not start
+gives its row back. One whose run ended failed, as a run at the usage limit does at once, gives it
+back once, which its own row (act 4) records, so a head gets two lead runs at most.
+
+The lead run starts outside the queue (`startUnqueued`, `starter.ts`), with the reason in its
+brief, but only where a queue start could: the tick hands merge on green what its pass left of the
+room (`leadRoom`, `merge-green.ts`). A stop (paused, the budget, the ceiling, usage), the load hold
+or no focus holds every one; the headroom hold holds one outside the focus; the project's idle hold
+(`agent-run stop --project`) and the item's empty-park hold hold it; the ceiling and the project
+limits count the queue's starts of the pass and each red lead run before it; a running run that
+works on the item holds it. A held head writes no row, so a later sweep tries again. The old
+queue's hold does not apply, since a live project has none, and neither does the tooling hold,
+which never holds work that finishes a merge. Test names and step names in that reason are
+JSON-quoted, cut, and have every `<!--` broken up, since they come from the build. The Woodpecker
+token from the accounts file goes only into the `Authorization` header to `ci.antonshubin.com`.
 
 ### Claims
 

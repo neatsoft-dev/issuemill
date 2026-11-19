@@ -1,7 +1,9 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { ghCli, type MainCommit } from "./github.ts"
+import { HOLD_UNTIL_UNPAUSED } from "./holds.ts"
 import {
+  type LeadRoom,
   MergeAct,
   type MergeCandidate,
   mergeCandidates,
@@ -9,11 +11,21 @@ import {
   REQUIRED_CHECKS,
   verdict,
 } from "./merge-green.ts"
-import { type Decision, DecisionKind } from "./queue.ts"
+import { anotherRunWorks, type Decision, DecisionKind } from "./queue.ts"
 import { TEXT_MAX } from "./refs.ts"
+import {
+  fakeCi,
+  fakeLeads,
+  fakeRedHeads,
+  pipelineOf,
+  pipelineUrl,
+  ROOM_NOW,
+  roomOf,
+} from "./testing/fake-ci.ts"
 import { type FakeGh, fakeGh } from "./testing/fake-gh.ts"
 import { inputs, running } from "./testing/inputs.ts"
 import { issue } from "./testing/sample.ts"
+import { stopReason } from "./stops.ts"
 
 const HEAD = `a`.repeat(40)
 const OTHER = `b`.repeat(40)
@@ -48,28 +60,43 @@ const candidate = (over: Partial<MergeCandidate> = {}): MergeCandidate => ({
   item: `spy4x/rostok#1`,
   title: `feat: thing`,
   fixesRedMain: false,
+  live: true,
   builtFor: null,
   ...over,
 })
 
-/** The fake `gh` and the log of one {@link mergeGreen} over `candidates`. */
+/** The fakes of one {@link mergeGreen}, which {@link run} hands to `setup` before the pass. */
+interface Fakes {
+  gh: FakeGh
+  ci: ReturnType<typeof fakeCi>
+  heads: ReturnType<typeof fakeRedHeads>
+  leads: ReturnType<typeof fakeLeads>
+  room?: LeadRoom
+}
+
+/** The fakes and the log of one {@link mergeGreen} over `candidates`. */
 async function run(
   candidates: MergeCandidate[],
-  setup: (fake: FakeGh) => void = () => {},
+  setup: (fake: FakeGh, fakes: Fakes) => void = () => {},
   oldEngine: () => Promise<string> = () => Promise.resolve(`inactive\n`),
+  fakes: Fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads() },
 ) {
-  const fake = fakeGh()
-  fake.mainCommits.set(REPO, GREEN_MAIN)
-  fake.mergeViews.set(PR, view())
-  setup(fake)
+  const fake = fakes.gh
+  if (!fake.mainCommits.has(REPO)) fake.mainCommits.set(REPO, GREEN_MAIN)
+  if (!fake.mergeViews.has(PR)) fake.mergeViews.set(PR, view())
+  setup(fake, fakes)
   const log: string[] = []
   await mergeGreen(candidates, {
     github: ghCli(fake.exec),
     oldEngineState: oldEngine,
+    ci: fakes.ci,
+    redHeads: fakes.heads,
+    room: fakes.room ?? roomOf(),
+    startLead: fakes.leads.startLead,
     log: (line) => log.push(line),
   })
   const writes = fake.calls.filter((argv) => argv[1] === `pr` && argv[2] !== `view`)
-  return { fake, log, writes }
+  return { fake, log, writes, ...fakes }
 }
 
 const mergeOf = (pr = `5`, repo = REPO, head = HEAD) => [
@@ -150,16 +177,16 @@ Deno.test(`a pass with no PR to merge reads nothing and logs nothing`, async () 
 const found = { pr: PR, head: HEAD, item: `spy4x/rostok#1`, title: `feat: thing` }
 const LIVE = new Set([`rostok`])
 
-Deno.test(`a PR of a project in shadow mode is not handed over`, () => {
-  expect(mergeCandidates([found], inputs(), new Set([`financy`]), [])).toEqual([])
+Deno.test(`a PR of a project in shadow mode is handed over only to be judged`, () => {
+  expect(mergeCandidates([found], inputs(), new Set([`financy`]), [])).toEqual([
+    { ...found, fixesRedMain: false, live: false, builtFor: null },
+  ])
 })
 
 Deno.test(`a PR of a live project is handed over`, () => {
-  expect(mergeCandidates([found], inputs(), LIVE, [])).toEqual([{
-    ...found,
-    fixesRedMain: false,
-    builtFor: null,
-  }])
+  expect(mergeCandidates([found], inputs(), LIVE, [])).toEqual([
+    { ...found, fixesRedMain: false, live: true, builtFor: null },
+  ])
 })
 
 Deno.test(`a PR whose item a running run holds is not handed over`, () => {
@@ -360,18 +387,34 @@ Deno.test(`a head with only wip checks does not merge`, () => {
 
 for (
   const [name, rollup] of [
-    [`failed`, check(`ci`, `FAILURE`)],
-    [`cancelled`, check(`ci`, `CANCELLED`)],
     [`still running with an empty conclusion`, check(`ci`, ``)],
     [`still running with no conclusion`, check(`ci`, null)],
     [`a pending status`, status(`ci`, `PENDING`)],
-    [`an errored status`, status(`ci`, `ERROR`)],
   ] as const
 ) {
   Deno.test(`a check that is ${name} holds the merge`, () => {
     held({ statusCheckRollup: [check(`other`), rollup] }, `1 check(s) are not green`)
   })
 }
+
+for (
+  const [name, rollup] of [
+    [`failed`, { ...check(`ci`, `FAILURE`), detailsUrl: pipelineUrl(41) }],
+    [`cancelled`, { ...check(`ci`, `CANCELLED`), detailsUrl: pipelineUrl(41) }],
+    [`an errored status`, { ...status(`ci`, `ERROR`), targetUrl: pipelineUrl(41) }],
+  ] as const
+) {
+  Deno.test(`a check that is ${name} with every other check done makes the PR red`, () => {
+    expect(verdict(candidate(), view({ statusCheckRollup: [check(`other`), rollup] }), {
+      commits: GREEN_MAIN,
+    })).toEqual({ act: MergeAct.Red, urls: [pipelineUrl(41)] })
+  })
+}
+
+Deno.test(`a failed check beside one still running holds the PR until both finish`, () => {
+  const rollup = [check(`ci`, `FAILURE`), status(`ci-browser`, `PENDING`)]
+  held({ statusCheckRollup: rollup }, `2 check(s) are not green`)
+})
 
 for (const conclusion of [`SUCCESS`, `NEUTRAL`, `SKIPPED`]) {
   Deno.test(`a check concluding ${conclusion} counts as green`, () => {
@@ -405,7 +448,7 @@ Deno.test(`another repository needs no check by name`, () => {
   merges(GREEN_MAIN)
 })
 
-Deno.test(`a huge rollup with one red check holds the merge on one short line`, async () => {
+Deno.test(`a huge rollup with one red check is judged on one short line`, async () => {
   const statusCheckRollup = [
     ...Array.from({ length: 20_000 }, (_, n) => check(`check-${n}`)),
     check(`x`.repeat(100_000), `FAILURE`),
@@ -414,7 +457,7 @@ Deno.test(`a huge rollup with one red check holds the merge on one short line`, 
     fake.mergeViews.set(PR, view({ statusCheckRollup }))
   })
   expect(writes).toEqual([])
-  expect(log).toEqual([`merge-green: spy4x/rostok#5 held: 1 check(s) are not green`])
+  expect(log).toEqual([`merge-green: spy4x/rostok#5 started a lead run`])
 })
 
 // Rows 17 to 20: main.
@@ -498,7 +541,225 @@ Deno.test(`a port that throws something odd is still one line`, async () => {
   await mergeGreen([candidate()], {
     github,
     oldEngineState: () => Promise.resolve(`inactive`),
+    ci: fakeCi(),
+    redHeads: fakeRedHeads(),
+    room: roomOf(),
+    startLead: fakeLeads().startLead,
     log: (line) => log.push(line),
   })
   expect(log).toEqual([`merge-green: spy4x/rostok#5 failed: line one line two`])
+})
+
+// A red pipeline (docs/engine-queue.md, "A red pipeline").
+
+const RED_URL = pipelineUrl(41)
+const redView = () =>
+  view({ statusCheckRollup: [{ ...status(`ci`, `FAILURE`), targetUrl: RED_URL }] })
+
+/** {@link PR} red on pipeline 41, whose step 7 `test` logged `lines`. */
+const redOn = (lines: string[], step = `test`) => (gh: FakeGh, { ci }: Fakes) => {
+  gh.mergeViews.set(PR, redView())
+  ci.pipelines.set(`3/41`, pipelineOf([[step, `failure`, 7]]))
+  ci.logs.set(`3/41/7`, lines)
+}
+
+Deno.test(`a red gate-passed PR with a passing fault is restarted once per head, never twice`, async () => {
+  const first = await run([candidate()], redOn([`error: ECONNRESET`]))
+  expect(first.ci.restarts).toEqual([`3/41`])
+  expect(first.leads.started).toEqual([])
+  expect(first.log).toEqual([`merge-green: ${PR} restarted 1 pipeline(s) on network at aaaaaaa`])
+  // The restarted pipeline failed the same way on the same head: a lead run, no second restart.
+  const again = await run([candidate()], redOn([`error: ECONNRESET`]), undefined, {
+    gh: fakeGh(),
+    ci: fakeCi(),
+    heads: first.heads,
+    leads: fakeLeads(),
+  })
+  expect(again.ci.restarts).toEqual([])
+  expect(again.leads.started.map(({ issue, reason }) => ({ issue, reason }))).toEqual([{
+    issue: `spy4x/rostok#1`,
+    reason: `${PR} is red: it failed again after one restart at aaaaaaa. Read the failed step's ` +
+      `log in Woodpecker before you change anything.`,
+  }])
+})
+
+Deno.test(`a red PR on a new head is restarted again`, async () => {
+  const fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads() }
+  await fakes.heads.claim(PR, OTHER, 1, `spy4x/rostok#1`)
+  const { ci } = await run([candidate()], redOn([`503 Service Unavailable`]), undefined, fakes)
+  expect(ci.restarts).toEqual([`3/41`])
+})
+
+Deno.test(`a red PR that failed on a deterministic step starts a lead run instead`, async () => {
+  const { ci, leads, log } = await run([candidate()], redOn([`ECONNRESET`], `lint`))
+  expect(ci.restarts).toEqual([])
+  expect(ci.logReads).toEqual([])
+  expect(leads.started.map(({ source, reason }) => [source, reason])).toEqual([[
+    `merge-green: red pipeline`,
+    `${PR} is red: it failed on deterministic steps ("lint"), so it was not restarted. Read the ` +
+    `failed step's log in Woodpecker before you change anything.`,
+  ]])
+  expect(log).toEqual([`merge-green: ${PR} started a lead run`])
+})
+
+Deno.test(`a red PR with an unknown failure starts a lead run`, async () => {
+  const { ci, leads } = await run([candidate()], redOn([`something new broke`]))
+  expect(ci.restarts).toEqual([])
+  expect(leads.started).toHaveLength(1)
+  expect(leads.started[0].reason).toContain(`the log shows no passing fault`)
+})
+
+Deno.test(`a red head gets one lead run, and the next pass holds it`, async () => {
+  const fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads() }
+  await fakes.heads.claim(PR, HEAD, 2, `spy4x/rostok#1`)
+  const { leads, log } = await run([candidate()], redOn([`something new broke`]), undefined, fakes)
+  expect(leads.started).toEqual([])
+  expect(log).toEqual([`merge-green: ${PR} held: a lead run already took its red head aaaaaaa`])
+})
+
+Deno.test(`a lead run that did not start lets the next pass try again`, async () => {
+  const fakes = {
+    gh: fakeGh(),
+    ci: fakeCi(),
+    heads: fakeRedHeads(),
+    leads: fakeLeads({ line: `lead run failed: no unit`, notStarted: true }),
+  }
+  const { heads, log } = await run([candidate()], redOn([`something new broke`]), undefined, fakes)
+  expect(log).toEqual([`merge-green: ${PR} lead run failed: no unit`])
+  expect(heads.rows.size).toBe(0)
+})
+
+Deno.test(`a restart Woodpecker refuses is not tried again`, async () => {
+  const { ci, heads, log } = await run([candidate()], (gh, fakes) => {
+    redOn([`ECONNRESET`])(gh, fakes)
+    fakes.ci.refused.add(`3/41`)
+  })
+  expect(ci.restarts).toEqual([`3/41`])
+  expect(log).toEqual([`merge-green: ${PR} Woodpecker refused the restart of 3/41`])
+  expect(heads.rows).toEqual(new Set([`${PR}@${HEAD}:1`, `${PR}@${HEAD}:3`]))
+})
+
+Deno.test(`after a refused restart the lead run is told the restart was refused`, async () => {
+  const refuse = (gh: FakeGh, fakes: Fakes) => {
+    redOn([`ECONNRESET`])(gh, fakes)
+    fakes.ci.refused.add(`3/41`)
+  }
+  const first = await run([candidate()], refuse)
+  const again = await run([candidate()], refuse, undefined, {
+    gh: fakeGh(),
+    ci: fakeCi(),
+    heads: first.heads,
+    leads: fakeLeads(),
+  })
+  expect(again.ci.restarts).toEqual([])
+  expect(again.leads.started.map(({ reason }) => reason)).toEqual([
+    `${PR} is red: it failed on network, and Woodpecker refused its restart at aaaaaaa. Read the ` +
+    `failed step's log in Woodpecker before you change anything.`,
+  ])
+})
+
+Deno.test(`a red PR waits, unrecorded, while the day's budget is reached`, async () => {
+  const stop = stopReason(inputs({ spentMicros: 300_000_000 }))
+  const fakes = {
+    gh: fakeGh(),
+    ci: fakeCi(),
+    heads: fakeRedHeads(),
+    leads: fakeLeads(),
+    room: roomOf(9, { stop }),
+  }
+  const { heads, leads, log } = await run([candidate()], redOn([`something new`]), undefined, fakes)
+  expect(leads.started).toEqual([])
+  expect(heads.rows.size).toBe(0)
+  expect(log).toEqual([
+    `merge-green: ${PR} held: no room for a lead run: today's $300.00 reached the $300 budget`,
+  ])
+})
+
+Deno.test(`red PRs of one project start no more lead runs than its limit`, async () => {
+  const second = `spy4x/rostok#6`
+  const fakes = {
+    gh: fakeGh(),
+    ci: fakeCi(),
+    heads: fakeRedHeads(),
+    leads: fakeLeads(),
+    room: roomOf(1),
+  }
+  const { heads, leads, log } = await run(
+    [candidate(), candidate({ pr: second, item: `spy4x/rostok#2` })],
+    (gh, fakes) => {
+      redOn([`something new`])(gh, fakes)
+      gh.mergeViews.set(second, redView())
+    },
+    undefined,
+    fakes,
+  )
+  expect(leads.started.map(({ issue }) => issue)).toEqual([`spy4x/rostok#1`])
+  expect([...heads.rows]).toEqual([`${PR}@${HEAD}:2`])
+  expect(log[1]).toBe(
+    `merge-green: ${second} held: no room for a lead run: rostok has 1 of 1 lead runs`,
+  )
+})
+
+Deno.test(`a lead run outside the focus waits while the load leaves room only for the focus`, async () => {
+  const room: LeadRoom = roomOf(9, { headroom: `CI backlog 3 pending over 2`, focus: new Set() })
+  expect(await room.why(`spy4x/rostok#1`)).toBe(`held for the focus: CI backlog 3 pending over 2`)
+})
+
+Deno.test(`a red PR's lead run waits while its project is held or its issue parked empty`, async () => {
+  // Room for the lead in rostok, so only the hold under test can hold it.
+  const limits = new Map([[`rostok`, 9]])
+  const idle = roomOf(9, {
+    inputs: inputs({ limits, idleHolds: new Map([[`rostok`, HOLD_UNTIL_UNPAUSED]]) }),
+  })
+  expect(await idle.why(`spy4x/rostok#1`)).toBe(`its project is held until unpaused`)
+  const ended = new Date(ROOM_NOW.getTime() - 60_000)
+  const park = { status: `parked`, startedAt: ended, endedAt: ended, result: {} }
+  const resting = roomOf(9, {
+    inputs: inputs({ limits, endedRuns: new Map([[`spy4x/rostok#1`, [park]]]) }),
+  })
+  expect(await resting.why(`spy4x/rostok#1`)).toBe(
+    `parked with nothing done, held until 2026-11-12T05:59:00.000Z`,
+  )
+  expect(await roomOf().why(`spy4x/rostok#1`)).toBe(null)
+})
+
+Deno.test(`a red PR's lead run waits while a running run works on its item`, async () => {
+  const seen: string[] = []
+  const room = roomOf(9, {
+    overlap: (issue) => {
+      seen.push(issue)
+      return Promise.resolve(anotherRunWorks(`spy4x/rostok#7`))
+    },
+  })
+  expect(await room.why(`spy4x/rostok#1`)).toBe(`another run works on spy4x/rostok#7`)
+  expect(seen).toEqual([`spy4x/rostok#1`])
+})
+
+Deno.test(`a red PR of a project in shadow mode only says what would happen`, async () => {
+  const shadow = candidate({ live: false })
+  const restart = await run([shadow], redOn([`ECONNRESET`]), () => Promise.reject(new Error(`x`)))
+  expect(restart.log).toEqual([`merge-green: ${PR} would restart 1 pipeline(s) on network`])
+  const lead = await run([shadow], redOn([`FAILURES`]))
+  expect(lead.log[0]).toContain(`merge-green: ${PR} would start a lead run on spy4x/rostok#1: it`)
+  for (const { ci, heads, leads, writes } of [restart, lead]) {
+    expect([ci.restarts, leads.started, writes, [...heads.rows]]).toEqual([[], [], [], []])
+  }
+})
+
+Deno.test(`a green PR of a project in shadow mode would merge and writes nothing`, async () => {
+  const { log, writes } = await run([candidate({ live: false })])
+  expect(writes).toEqual([])
+  expect(log).toEqual([`merge-green: ${PR} would merge at aaaaaaa`])
+})
+
+Deno.test(`a refusing old engine still lets the shadow PRs be judged`, async () => {
+  const next = `spy4x/rostok#6`
+  const { log, writes } = await run(
+    [candidate(), candidate({ pr: next, live: false })],
+    (fake) => fake.mergeViews.set(next, view()),
+    () => Promise.resolve(`active\n`),
+  )
+  expect(writes).toEqual([])
+  expect(log[0]).toContain(`merge-green: refused 1 PR(s)`)
+  expect(log[1]).toBe(`merge-green: ${next} would merge at aaaaaaa`)
 })

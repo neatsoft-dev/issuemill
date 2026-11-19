@@ -1,0 +1,125 @@
+/**
+ * A fake Woodpecker and a fake red-head memory for merge on green's red pipelines: answers from
+ * maps, and every call recorded, so a test never reaches the CI server or the database.
+ *
+ * @module
+ */
+import type { CiPipelines, Pipeline, PipelineRef } from "../ci-flake.ts"
+import {
+  type LeadRoom,
+  leadRoom,
+  type LeadStart,
+  type RedAct,
+  type RedHeads,
+  type RoomState,
+} from "../merge-green.ts"
+import type { BriefItem } from "../starter.ts"
+import { inputs } from "./inputs.ts"
+
+/** A pipeline address on the owner's Woodpecker server, for a check's `targetUrl`. */
+export const pipelineUrl = (number: number, id = 3) =>
+  `https://ci.antonshubin.com/repos/${id}/pipeline/${number}`
+
+/** A pipeline with one workflow whose steps are `steps`, each `[name, state, id?, type?]`. */
+export function pipelineOf(
+  steps: readonly [string, string, number?, string?][],
+  status = `failure`,
+): Pipeline {
+  const children = steps.map(([name, state, id, type]) => ({
+    name,
+    state,
+    ...(id === undefined ? {} : { id }),
+    ...(type === undefined ? {} : { type }),
+  }))
+  return { status, workflows: [{ name: `ci`, state: status, children }] }
+}
+
+/** A Woodpecker that answers from maps and records each log read and restart. */
+export interface FakeCi extends CiPipelines {
+  /** Pipelines by `id/number`; a missing one cannot be read. */
+  pipelines: Map<string, Pipeline>
+  /** Step logs by `id/number/step`; a missing one cannot be read. */
+  logs: Map<string, string[]>
+  /** Pipelines, `id/number`, whose restart Woodpecker refuses. */
+  refused: Set<string>
+  /** Every log read, `id/number/step`. */
+  logReads: string[]
+  /** Every restart asked for, `id/number`. */
+  restarts: string[]
+}
+
+const key = ({ id, number }: PipelineRef) => `${id}/${number}`
+
+/** An empty fake Woodpecker. */
+export function fakeCi(): FakeCi {
+  const fake: FakeCi = {
+    pipelines: new Map(),
+    logs: new Map(),
+    refused: new Set(),
+    logReads: [],
+    restarts: [],
+    pipeline: (ref) => Promise.resolve(fake.pipelines.get(key(ref)) ?? null),
+    stepLog: (ref, step) => {
+      fake.logReads.push(`${key(ref)}/${step}`)
+      return Promise.resolve(fake.logs.get(`${key(ref)}/${step}`) ?? null)
+    },
+    restart: (ref) => {
+      fake.restarts.push(key(ref))
+      return Promise.resolve(!fake.refused.has(key(ref)))
+    },
+  }
+  return fake
+}
+
+/** An in-memory {@link RedHeads}: `rows` holds `pr@head:act`. */
+export function fakeRedHeads(): RedHeads & { rows: Set<string> } {
+  const rows = new Set<string>()
+  const of = (pr: string, head: string, act: RedAct) => `${pr}@${head}:${act}`
+  return {
+    rows,
+    claim(pr, head, act) {
+      const row = of(pr, head, act)
+      if (rows.has(row)) return Promise.resolve(false)
+      rows.add(row)
+      return Promise.resolve(true)
+    },
+    release(pr, head, act) {
+      rows.delete(of(pr, head, act))
+      return Promise.resolve()
+    },
+    has: (pr, head, act) => Promise.resolve(rows.has(of(pr, head, act))),
+  }
+}
+
+/**
+ * The lead room of a pass at `ROOM_NOW` that stops and holds nothing, with spy4x/rostok in focus,
+ * a lead limit of `limit` there and no running run; `over` changes any part.
+ */
+export function roomOf(limit = 9, over: Partial<RoomState> = {}): LeadRoom {
+  return leadRoom({
+    stop: null,
+    headroom: null,
+    focus: new Set([`spy4x/rostok`]),
+    items: [],
+    inputs: inputs({ limits: new Map([[`rostok`, limit]]) }),
+    started: [],
+    now: ROOM_NOW,
+    overlap: () => Promise.resolve(null),
+    ...over,
+  })
+}
+
+/** When {@link roomOf}'s pass runs. */
+export const ROOM_NOW = new Date(`2026-11-12T05:00:00.000Z`)
+
+/** A lead starter that records each item and answers `answer`. */
+export function fakeLeads(answer: LeadStart = { line: `started a lead run`, notStarted: false }) {
+  const started: BriefItem[] = []
+  return {
+    started,
+    startLead: (item: BriefItem) => {
+      started.push(item)
+      return Promise.resolve(answer)
+    },
+  }
+}

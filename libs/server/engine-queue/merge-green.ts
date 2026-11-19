@@ -2,19 +2,25 @@
  * Merge on green (docs/engine-queue.md, "Merge on green"): after a tick has committed, the
  * dispatcher merges the gate-passed PRs the sweep found, without a lead run. This code merges to
  * the owner's repositories unattended, so every doubt holds the PR until the next sweep. Each PR is
- * read fresh right before its merge, and {@link verdict} decides on that read alone. Outcomes are
- * log lines: nothing throws out of a pass, and one PR's failure never stops the next.
+ * read fresh right before its merge, and {@link verdict} decides on that read alone. A PR whose
+ * checks went red is restarted once per head or handed to a lead run (`ci-flake.ts`). A PR of a
+ * project in shadow mode is read and judged the same way, and only its log line says what would
+ * happen. Outcomes are log lines: nothing throws out of a pass, and one PR's failure never stops
+ * the next.
  *
  * @module
  */
 import { OWNER } from "@server/engine-waiting/classify.ts"
+import { type CiPipelines, judgeRed, RedKind } from "./ci-flake.ts"
 import { type GatePassed, gatePassedHead } from "./gate-sweep.ts"
 import type { GitHub, MainCommit, MergeView } from "./github.ts"
+import { emptyParkHeld, emptyParkHold, idleHold, projectHeld } from "./holds.ts"
 import type { Inputs } from "./mirror.ts"
 import { closeNarrowed } from "./narrowed.ts"
 import { type Decision, DecisionKind, type QueueItem } from "./queue.ts"
 import { projectOf, repoOf } from "./refs.ts"
-import { guard, oneLine, type StarterDeps } from "./starter.ts"
+import { noLeadRoom, type Slot } from "./room.ts"
+import { type BriefItem, guard, oneLine, type StarterDeps } from "./starter.ts"
 
 /** What starts every line merge on green logs. */
 const SOURCE = `merge-green`
@@ -37,6 +43,15 @@ export const UNFINISHED: readonly string[] = [`PENDING`, `EXPECTED`]
 /** The combined states of a commit whose checks failed. */
 export const RED: readonly string[] = [`FAILURE`, `ERROR`]
 
+/** The conclusions of a check run, and the states of a status, that failed. */
+const RED_CHECK = [...RED, `TIMED_OUT`, `CANCELLED`, `STARTUP_FAILURE`, `ACTION_REQUIRED`]
+
+/** The source a lead run started on a red pipeline names. */
+const RED_SOURCE = `merge-green: red pipeline`
+
+/** What a lead run on a red pipeline is told first. */
+const READ_LOG = `. Read the failed step's log in Woodpecker before you change anything.`
+
 /** The checks a repository needs green by name, because GitHub does not enforce them there. */
 export const REQUIRED_CHECKS: ReadonlyMap<string, readonly string[]> = new Map([
   [`spy4x/ringmaster-next`, [`ci/woodpecker/pr/ci`, `ci/woodpecker/pr/ci-browser`]],
@@ -46,6 +61,8 @@ export const REQUIRED_CHECKS: ReadonlyMap<string, readonly string[]> = new Map([
 export interface MergeCandidate extends GatePassed {
   /** Whether its item is the fix issue of its repository's red main. */
   fixesRedMain: boolean
+  /** Whether its project is off shadow mode; a shadow PR is only judged, and nothing is written. */
+  live: boolean
   /**
    * The issue of the queue item whose stored `merge` entries name this PR: the issue a run built it
    * for, or `null` when no item names it. Only this issue may be closed as narrowed (`narrowed.ts`).
@@ -54,9 +71,10 @@ export interface MergeCandidate extends GatePassed {
 }
 
 /**
- * The PRs of `found` this pass may merge: none while paused, and only those of a project off shadow
- * mode whose item no running run holds and no run is about to hold, which a `start` or `continue`
- * decision of this pass says. `items` are the queue's rows, read for {@link MergeCandidate.builtFor}.
+ * The PRs of `found` this pass may judge: none while paused, and only those whose item no running
+ * run holds and no run is about to hold, which a `start` or `continue` decision of this pass says.
+ * Only those of a project off shadow mode are `live`. `items` are the queue's rows, read for
+ * {@link MergeCandidate.builtFor}.
  */
 export function mergeCandidates(
   found: readonly GatePassed[],
@@ -74,13 +92,11 @@ export function mergeCandidates(
   const builtFor = (pr: string) =>
     rows.find(({ merges }) => merges?.some((merge) => merge.pr === pr))?.issue ?? null
   return found
-    .filter(({ item }) =>
-      live.has(projectOf(item)) && !starting.has(item) &&
-      !inputs.running.some((run) => run.issue === item)
-    )
+    .filter(({ item }) => !starting.has(item) && !inputs.running.some((run) => run.issue === item))
     .map((pr) => ({
       ...pr,
       fixesRedMain: inputs.redMains.some((main) => main.issue === pr.item),
+      live: live.has(projectOf(pr.item)),
       builtFor: builtFor(pr.pr),
     }))
 }
@@ -90,6 +106,8 @@ export enum MergeAct {
   Hold = 1,
   DropWip,
   Merge,
+  /** Every check finished and one failed: judge the red pipelines. */
+  Red,
 }
 
 /** The decision on one PR. */
@@ -97,14 +115,28 @@ export type Verdict =
   | { act: MergeAct.Hold; why: string }
   | { act: MergeAct.DropWip; title: string }
   | { act: MergeAct.Merge }
+  | { act: MergeAct.Red; urls: string[] }
 
 /** The default branch as read for this PR, or why it could not be read. */
 export type MainRead = { commits: readonly MainCommit[] } | { error: string }
 
 const hold = (why: string): Verdict => ({ act: MergeAct.Hold, why })
 
+type Rollup = NonNullable<MergeView[`statusCheckRollup`]>
+
+/**
+ * The addresses of the failed checks when every check on the head finished and one failed, else
+ * `null`: a check still running holds the PR, and a restart waits for it.
+ */
+function redChecks(rollup: Rollup): string[] | null {
+  const states = rollup.map((check) => check.conclusion ?? check.state ?? ``)
+  if (!states.every((state) => GREEN.includes(state) || RED_CHECK.includes(state))) return null
+  const red = rollup.filter((_, i) => RED_CHECK.includes(states[i]))
+  return red.length > 0 ? red.map((check) => check.targetUrl ?? check.detailsUrl ?? ``) : null
+}
+
 /** Why the checks on the PR's head hold it, or `null` when they allow the merge. */
-function checksHold(repo: string, rollup: NonNullable<MergeView[`statusCheckRollup`]>) {
+function checksHold(repo: string, rollup: Rollup) {
   if (rollup.length === 0) return `its head has no checks`
   const checks = rollup.map((check) => ({
     name: check.name ?? check.context ?? ``,
@@ -152,23 +184,178 @@ export function verdict(pr: MergeCandidate, view: MergeView, main: MainRead): Ve
     const title = view.title.slice(WIP.length).trim()
     return title ? { act: MergeAct.DropWip, title } : hold(`its title is only ${WIP}`)
   }
-  const why = checksHold(repoOf(pr.pr), view.statusCheckRollup ?? []) ??
-    mainHold(main, pr.fixesRedMain)
+  const rollup = view.statusCheckRollup ?? []
+  const urls = redChecks(rollup)
+  if (urls) return { act: MergeAct.Red, urls }
+  const why = checksHold(repoOf(pr.pr), rollup) ?? mainHold(main, pr.fixesRedMain)
   return why ? hold(why) : { act: MergeAct.Merge }
 }
 
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error)
 
+/** What merge on green did about a red head, once per head each (`ci_red_heads`). */
+export enum RedAct {
+  Restarted = 1,
+  Lead = 2,
+  /** Woodpecker refused the restart, so the next red says so to its lead run. */
+  Refused = 3,
+  /** A failed lead run gave the head back, which happens once, so a head gets two lead runs. */
+  Retaken = 4,
+}
+
+/** The memory of what merge on green did about each red head. */
+export interface RedHeads {
+  /**
+   * Records `act` on `pr` at `head`; false when it was recorded before. A lead run's record
+   * whose run on `item` failed is taken again once, so a run that died at once does not hold the
+   * head, and a lead run that keeps failing does not start again on every sweep.
+   */
+  claim(pr: string, head: string, act: RedAct, item: string): Promise<boolean>
+  /** Whether `act` on `pr` at `head` was recorded. */
+  has(pr: string, head: string, act: RedAct): Promise<boolean>
+  /** Forgets `act` on `pr` at `head`, after a lead run that did not start. */
+  release(pr: string, head: string, act: RedAct): Promise<void>
+}
+
+/**
+ * How a lead run on a red pipeline's item went: its log text, and whether it surely did not
+ * start.
+ */
+export interface LeadStart {
+  line: string
+  notStarted: boolean
+}
+
+/** Whether a lead run on a red pipeline may start this pass, as a queue start would. */
+export interface LeadRoom {
+  /** Why a lead run on `item` may not start now, or `null`. */
+  why(item: string): Promise<string | null>
+  /** Counts a lead run started on `item` against the room of the rest of the pass. */
+  take(item: string): void
+}
+
+/** What the tick knew about this pass's room for lead runs, for {@link leadRoom}. */
+export interface RoomState {
+  /** Why nothing starts this pass: a stop (`stops.ts`), the load hold or no focus; or `null`. */
+  stop: string | null
+  /** Why work outside the focus waits this pass, or `null`. */
+  headroom: string | null
+  /** The focus repositories. */
+  focus: ReadonlySet<string>
+  /** The queue rows. */
+  items: readonly QueueItem[]
+  inputs: Pick<Inputs, `ceiling` | `limits` | `running` | `idleHolds` | `endedRuns`>
+  /** The lead runs this pass starts already. */
+  started: readonly Slot[]
+  /** When the pass ran, for the idle and empty-park holds. */
+  now: Date
+  /** Why a running run already works on an item, or `null` (`otherRunOverlap`, `overlap.ts`). */
+  overlap(issue: string): Promise<string | null>
+}
+
+/**
+ * The room the queue's own starts left, checked in the queue's order: the stop, the load hold and
+ * the focus hold every lead run on a red pipeline; the project's idle hold and the item's
+ * empty-park hold (`holds.ts`) hold it; the ceiling and the project limits count the lead runs as
+ * they start (`room.ts`); a running run that works on the item holds it last, since that reads
+ * GitHub. Pure but for its count of what it took and the overlap's reads.
+ */
+export function leadRoom(state: RoomState): LeadRoom {
+  const started = [...state.started]
+  const slot = (item: string): Slot => ({
+    project: projectOf(item),
+    issue: item,
+    exclusive: state.items.find(({ issue }) => issue === item)?.exclusive ?? false,
+    source: RED_SOURCE,
+  })
+  return {
+    async why(item) {
+      if (state.stop) return state.stop
+      if (state.headroom && !state.focus.has(repoOf(item))) {
+        return `held for the focus: ${state.headroom}`
+      }
+      const idle = idleHold(state.inputs.idleHolds, projectOf(item), state.now)
+      if (idle) return projectHeld(idle)
+      const resting = emptyParkHold(state.inputs.endedRuns.get(item) ?? [], state.now)
+      if (resting) return emptyParkHeld(resting)
+      const full = noLeadRoom(slot(item), state.items, state.inputs, started)
+      return full ? full.why : await state.overlap(item)
+    },
+    take: (item) => void started.push(slot(item)),
+  }
+}
+
+/** A room with nothing in it, for a pass whose tick did not run. */
+export const NO_ROOM: LeadRoom = {
+  why: () => Promise.resolve(`no tick ran this pass`),
+  take: () => {},
+}
+
 /** What merge on green needs from the machine. */
 export interface MergeDeps extends Pick<StarterDeps, `oldEngineState`> {
   github: GitHub
+  /** Woodpecker, for the red pipelines. */
+  ci: CiPipelines
+  redHeads: RedHeads
+  /** The room for lead runs this pass. */
+  room: LeadRoom
+  /** Starts a lead run on `item`, outside the queue (`startUnqueued`, `starter.ts`). */
+  startLead(item: BriefItem): Promise<LeadStart>
   log(line: string): void
 }
 
 /**
+ * What to do about `pr`, whose checks on its head are red at `urls` ({@link judgeRed}). A passing
+ * fault restarts its pipelines once per head; a head restarted before, a deterministic step, a real
+ * failure or an unknown one starts a lead run on its item, one per head and one more after a
+ * failed one ({@link RedHeads}), when the room allows it ({@link LeadRoom}); else the head waits
+ * for a later sweep, unrecorded. A shadow PR only says what would happen and records nothing, so
+ * it cannot tell a restarted head from a new one.
+ */
+async function settleRed(pr: MergeCandidate, urls: string[], deps: MergeDeps): Promise<string> {
+  const call = await judgeRed(deps.ci, urls)
+  const head = pr.head.slice(0, 7)
+  let reason = call.kind === RedKind.Lead ? call.reason : ``
+  if (call.kind === RedKind.Restart) {
+    const what = `${call.pipelines.length} pipeline(s) on ${call.faults.join(`, `)}`
+    if (!pr.live) return `would restart ${what}`
+    if (await deps.redHeads.claim(pr.pr, pr.head, RedAct.Restarted, pr.item)) {
+      // Recorded first: a restart Woodpecker refuses is not tried again, and the next red goes
+      // to a lead run.
+      const refused = []
+      for (const ref of call.pipelines) {
+        if (!await deps.ci.restart(ref)) refused.push(`${ref.id}/${ref.number}`)
+      }
+      if (refused.length === 0) return `restarted ${what} at ${head}`
+      await deps.redHeads.claim(pr.pr, pr.head, RedAct.Refused, pr.item)
+      return `Woodpecker refused the restart of ${refused.join(`, `)}`
+    }
+    reason = await deps.redHeads.has(pr.pr, pr.head, RedAct.Refused)
+      ? `it failed on ${call.faults.join(`, `)}, and Woodpecker refused its restart at ${head}`
+      : `it failed again after one restart at ${head}`
+  }
+  if (!pr.live) return `would start a lead run on ${pr.item}: ${reason}`
+  const full = await deps.room.why(pr.item)
+  if (full) return `held: no room for a lead run: ${full}`
+  if (!await deps.redHeads.claim(pr.pr, pr.head, RedAct.Lead, pr.item)) {
+    return `held: a lead run already took its red head ${head}`
+  }
+  const started = await deps.startLead({
+    issue: pr.item,
+    title: pr.title,
+    source: RED_SOURCE,
+    reason: `${pr.pr} is red: ${reason}${READ_LOG}`,
+    handoff: null,
+  })
+  if (started.notStarted) await deps.redHeads.release(pr.pr, pr.head, RedAct.Lead)
+  else deps.room.take(pr.item)
+  return started.line
+}
+
+/**
  * Reads `pr` fresh, decides and acts on it, and answers its log lines: the outcome, then after a
- * merge one per narrowed issue it closed or could not (`narrowed.ts`). A failure throws, for
- * {@link mergeGreen} to log.
+ * merge one per narrowed issue it closed or could not (`narrowed.ts`). A shadow PR only says what
+ * it would do. A failure throws, for {@link mergeGreen} to log.
  */
 async function settlePull(pr: MergeCandidate, deps: MergeDeps): Promise<string[]> {
   const view = await deps.github.mergeView(pr.pr)
@@ -178,11 +365,14 @@ async function settlePull(pr: MergeCandidate, deps: MergeDeps): Promise<string[]
   )
   const decided = verdict(pr, view, main)
   if (decided.act === MergeAct.Hold) return [`${pr.pr} held: ${decided.why}`]
+  if (decided.act === MergeAct.Red) return [`${pr.pr} ${await settleRed(pr, decided.urls, deps)}`]
   if (decided.act === MergeAct.DropWip) {
+    if (!pr.live) return [`${pr.pr} would drop ${WIP}`]
     // The new title starts the full pipeline, so the merge waits for a later sweep to see it green.
     await deps.github.dropWip(pr.pr, decided.title)
     return [`${pr.pr} dropped ${WIP}, the full pipeline runs next`]
   }
+  if (!pr.live) return [`${pr.pr} would merge at ${pr.head.slice(0, 7)}`]
   await deps.github.mergePull(pr.pr, pr.head)
   const merged = `${pr.pr} merged at ${pr.head.slice(0, 7)}`
   return [merged, ...await closeNarrowed(deps.github, pr.pr, pr.builtFor, view.body)]
@@ -190,20 +380,20 @@ async function settlePull(pr: MergeCandidate, deps: MergeDeps): Promise<string[]
 
 /**
  * Acts on `candidates` one after another, after the tick has committed. A pass without one reads
- * nothing. The old engine's state is read once: while it may be running this pass merges nothing,
- * because two engines must never merge at once. Each PR logs one line, and a merged one also a
- * line per narrowed issue it closed or could not. Never throws.
+ * nothing. With a live PR among them the old engine's state is read once: while it may be running
+ * this pass writes nothing for a live PR, because two engines must never merge at once; the shadow
+ * PRs, which write nothing, still go. Each PR logs one line, and a merged one also a line per
+ * narrowed issue it closed or could not. Never throws.
  */
 export async function mergeGreen(
   candidates: readonly MergeCandidate[],
   deps: MergeDeps,
 ): Promise<void> {
   if (candidates.length === 0) return
-  const refused = await guard(deps)
-  if (refused) {
-    return deps.log(oneLine(`${SOURCE}: refused ${candidates.length} PR(s): ${refused}`))
-  }
-  for (const pr of candidates) {
+  const live = candidates.filter((pr) => pr.live)
+  const refused = live.length > 0 ? await guard(deps) : null
+  if (refused) deps.log(oneLine(`${SOURCE}: refused ${live.length} PR(s): ${refused}`))
+  for (const pr of refused ? candidates.filter((pr) => !pr.live) : candidates) {
     const failed = (error: unknown) => [`${pr.pr} failed: ${messageOf(error)}`]
     const lines = await settlePull(pr, deps).catch(failed)
     for (const line of lines) deps.log(oneLine(`${SOURCE}: ${line}`))

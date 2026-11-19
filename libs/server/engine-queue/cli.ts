@@ -4,7 +4,7 @@
  *
  * @module
  */
-import type { MergeCandidate } from "./merge-green.ts"
+import type { MergeCandidate, RoomState } from "./merge-green.ts"
 import { type Decision, DecisionKind } from "./queue.ts"
 import { tick, type TickDeps } from "./tick.ts"
 
@@ -43,12 +43,13 @@ export async function runTick(
   outcome: Outcome
   decisions: readonly Decision[]
   toMerge: readonly MergeCandidate[]
+  room: RoomState | null
 }> {
   try {
     const result = await tick(deps)
     if (!result) {
       const body = { success: true as const, output: { skipped: `another tick runs` } }
-      return { outcome: { code: 0, body }, decisions: [], toMerge: [] }
+      return { outcome: { code: 0, body }, decisions: [], toMerge: [], room: null }
     }
     const output = {
       tickId: result.tickId,
@@ -60,10 +61,11 @@ export async function runTick(
       outcome: { code: 0, body: { success: true, output } },
       decisions: result.decisions,
       toMerge: result.toMerge,
+      room: result.room,
     }
   } catch (error) {
     const body = { success: false as const, error: (error as Error).message }
-    return { outcome: { code: 1, body }, decisions: [], toMerge: [] }
+    return { outcome: { code: 1, body }, decisions: [], toMerge: [], room: null }
   }
 }
 

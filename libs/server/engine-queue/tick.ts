@@ -38,7 +38,7 @@ import {
   type LoadSignals,
   readOnce,
 } from "./load-hold.ts"
-import { type MergeCandidate, mergeCandidates } from "./merge-green.ts"
+import { type MergeCandidate, mergeCandidates, type RoomState } from "./merge-green.ts"
 import { type Inputs, type ParkedRun, readInputs, runProject } from "./mirror.ts"
 import { milestoneFirst, toolingWaits } from "./milestone-first.ts"
 import { otherRunOverlap } from "./overlap.ts"
@@ -143,6 +143,8 @@ export interface TickResult {
   lines: string[]
   waiting: WaitingOutcome
   toMerge: MergeCandidate[]
+  /** What this pass left of the room for lead runs, for merge on green's red pipelines. */
+  room: RoomState
 }
 
 /** A decision before the tick stamps it: `rank` and `waitsOn` default to none. */
@@ -333,6 +335,9 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
       finishing: inputs.finishing,
       letThrough: [],
     }
+    let headroom: string | null = null
+    // One per pass, shared with merge on green's red lead runs, so each GitHub read happens once.
+    const overlap = otherRunOverlap(deps.github, inputs.running)
     const focus = focusRepos(inputs.focus, inputs.focusToday)
     const ofFocus = (run: ParkedRun) => focus.has(`spy4x/${runProject(null, run.issue, run.cwd)}`)
     // The rows are copied for each call: `continueParked` reads them once per parked run.
@@ -362,7 +367,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
       lines.push(...wakes.lines, ...built.lines, ...await bumpWakes(wakes, live, deps.pins))
       lines.push(...applyWakes(rows, wakes))
       await landWatches(tx, rows, wakes, now)
-      const headroom = held ? null : await headroomHold(inputs.loadLimits, signals)
+      headroom = held ? null : await headroomHold(inputs.loadLimits, signals)
       // A planning run is new work: a held pass starts none, and between the limits only the focus's.
       if (!held) {
         const plans = projectPlans(
@@ -387,7 +392,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
         conditions: deps.conditions,
         focus,
         headroom,
-        overlap: otherRunOverlap(deps.github, inputs.running),
+        overlap,
       }, decide)
       // A full ceiling ended the pass with its own row, in the queue or among these continuations.
       if (counts && !await continueRuns(others)) {
@@ -402,7 +407,18 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
     await recordParked(tx, parkedEvents, now)
     if (held) await recordLoadHold(tx, tickId, held, now)
     const toMerge = mergeCandidates(swept.found, inputs, live, decisions, rows.items.values())
-    return { tickId, decisions, lines, waiting, toMerge }
+    const room: RoomState = {
+      stop: reason ?? (hold ? `held: ${hold.why}` : null) ??
+        (inputs.focus.length === 0 ? NO_FOCUS : null),
+      headroom,
+      focus,
+      items: [...rows.items.values()],
+      inputs,
+      started,
+      now,
+      overlap,
+    }
+    return { tickId, decisions, lines, waiting, toMerge, room }
   }) as TickResult | null
 }
 

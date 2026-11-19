@@ -1,15 +1,17 @@
 /**
  * The shadow queue in Postgres: `queue_items`, `tick_decisions`, `queue_projects` and `queue_plan`
- * (`2026_12_16_0007_engine_queue.sql`), `tick_red_mains`, `tick_release_steps` and
- * `tick_parked_events`. Plain queries, one per need; the tick decides. Never an `engine_*` table:
- * those belong to the mirror.
+ * (`2026_12_16_0007_engine_queue.sql`), `tick_red_mains`, `tick_release_steps`,
+ * `tick_parked_events` and `ci_red_heads`. Plain queries, one per need; the tick decides. Never an
+ * `engine_*` table: those belong to the mirror.
  *
  * @module
  */
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { RunMode } from "@domain/engine"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import type { HeldPass } from "./load-hold.ts"
+import { RedAct, type RedHeads } from "./merge-green.ts"
 import type { PlanHashes, PlanState } from "./plan.ts"
 import {
   type Decision,
@@ -277,6 +279,42 @@ export async function savePlan(
       milestone_hash = excluded.milestone_hash, urgent_hash = excluded.urgent_hash,
       planned_at = excluded.planned_at`
 }
+
+/**
+ * Merge on green's memory of red heads in `ci_red_heads`: a claim is one insert that only one of
+ * two callers can win, so each act happens once per head. A lead run's record is taken again at
+ * most once, which its own row (`RedAct.Retaken`) records, so a head gets two lead runs at most.
+ */
+export const redHeads = (sql: postgres.Sql, now: () => Date): RedHeads => ({
+  claim: (pr, head, act, item) =>
+    sql.begin(async (tx) => {
+      // A lead run that failed, as one at the usage limit does at once, gives its head back once.
+      if (act === RedAct.Lead) {
+        const back = await tx`DELETE FROM ci_red_heads h
+          WHERE pr = ${pr} AND head = ${head} AND act = ${act}
+          AND NOT EXISTS (SELECT 1 FROM ci_red_heads
+            WHERE pr = ${pr} AND head = ${head} AND act = ${RedAct.Retaken})
+          AND (SELECT status FROM runs WHERE issue = ${item} AND mode = ${RunMode.Lead}
+            AND started_at >= h.at ORDER BY started_at DESC LIMIT 1) = ${RunStatus.Failed}
+          RETURNING act`
+        if (back.length === 1) {
+          await tx`INSERT INTO ci_red_heads (pr, head, act, at)
+            VALUES (${pr}, ${head}, ${RedAct.Retaken}, ${now()})`
+        }
+      }
+      const rows = await tx`INSERT INTO ci_red_heads (pr, head, act, at)
+        VALUES (${pr}, ${head}, ${act}, ${now()}) ON CONFLICT DO NOTHING RETURNING act`
+      return rows.length === 1
+    }),
+  async has(pr, head, act) {
+    const rows = await sql`SELECT 1 FROM ci_red_heads
+      WHERE pr = ${pr} AND head = ${head} AND act = ${act}`
+    return rows.length === 1
+  },
+  async release(pr, head, act) {
+    await sql`DELETE FROM ci_red_heads WHERE pr = ${pr} AND head = ${head} AND act = ${act}`
+  },
+})
 
 /** The projects set off shadow mode; every other project is in it. */
 export async function liveProjects(sql: postgres.Sql): Promise<Set<string>> {

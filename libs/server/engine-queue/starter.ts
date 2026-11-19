@@ -230,6 +230,34 @@ async function startOne(deps: StarterDeps, issue: string, brief: string): Promis
 }
 
 /**
+ * Starts a lead run on `item` without claiming a queue row: merge on green's run on a red pipeline
+ * (`merge-green.ts`), whose item may have no row. The caller has passed {@link guard} and records
+ * the start per head. `notStarted` is true only when no run can be running: the brief could
+ * not be read, or the start answered a failure; a start that throws may have left a unit running.
+ */
+export async function startUnqueued(
+  deps: Pick<StarterDeps, `leadBrief` | `start` | `home`>,
+  item: BriefItem,
+): Promise<{ line: string; notStarted: boolean }> {
+  let brief: string
+  try {
+    brief = await deps.leadBrief()
+    if (!brief.trim()) throw new Error(`the lead brief is empty`)
+  } catch (error) {
+    return { line: `lead run not started: ${messageOf(error)}`, notStarted: true }
+  }
+  try {
+    const { body } = await deps.start({ ...leadInput(item, brief, deps.home), id: uuidV7() })
+    if (body.success) {
+      return { line: `started a lead run: ${JSON.stringify(body.output)}`, notStarted: false }
+    }
+    return { line: `lead run failed: ${oneLine(body.error)}`, notStarted: true }
+  } catch (error) {
+    return { line: `lead run failed: ${messageOf(error)}`, notStarted: false }
+  }
+}
+
+/**
  * Starts one lead run per `start` decision and per `continue` decision, in order. A pass without
  * one checks nothing. The old engine's state is read once, and anything but a stopped state
  * refuses every start of the pass. A failed start is logged and the next decision still goes on.

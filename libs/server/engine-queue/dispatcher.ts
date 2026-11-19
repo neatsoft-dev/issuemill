@@ -8,8 +8,9 @@
  */
 import type postgres from "postgres"
 import { WAITING_EVERY_MS } from "@server/engine-waiting/waiting.ts"
+import type { CiPipelines } from "./ci-flake.ts"
 import { runTick } from "./cli.ts"
-import { mergeGreen } from "./merge-green.ts"
+import { leadRoom, mergeGreen, NO_ROOM } from "./merge-green.ts"
 import {
   ceilingOf,
   readRunningRows,
@@ -20,8 +21,8 @@ import {
 } from "./mirror.ts"
 import { readOwnCeiling, readOwnLimits, readOwnPause, readOwnProjects } from "./own-settings.ts"
 import { ceilingFull } from "./room.ts"
-import { startDecided, type StarterDeps } from "./starter.ts"
-import { liveProjects } from "./store.ts"
+import { startDecided, type StarterDeps, startUnqueued } from "./starter.ts"
+import { liveProjects, redHeads } from "./store.ts"
 import type { TickDeps } from "./tick.ts"
 
 /**
@@ -216,22 +217,35 @@ export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promi
  * One pass: closes the runs whose unit died, so the tick can expire their claims (a failure is
  * logged and the pass goes on), then a tick with `deps`, logged as the tick's JSON outcome on one
  * line, then, with the tick committed, the lead runs it decided to start and the gate-passed PRs
- * it found ready to merge (`merge-green.ts`).
+ * it found ready to merge (`merge-green.ts`), whose red pipelines go through `ci`. Without `ci`
+ * no pipeline can be read or restarted, so every red PR goes to a lead run.
  */
 export async function startingPass(
   deps: TickDeps,
   starter: StarterDeps,
   log: (text: string) => void,
+  ci: CiPipelines = NO_CI,
 ): Promise<void> {
   await starter.closeDeadRuns().catch((error) =>
     log(`dispatcher: dead runs not closed: ${error instanceof Error ? error.message : error}`)
   )
-  const { outcome, decisions, toMerge } = await runTick(deps)
+  const { outcome, decisions, toMerge, room } = await runTick(deps)
   log(`dispatcher: ${JSON.stringify(outcome.body)}`)
   await startDecided(decisions, starter)
   await mergeGreen(toMerge, {
     github: deps.github,
     oldEngineState: () => starter.oldEngineState(),
+    ci,
+    redHeads: redHeads(deps.sql, deps.now),
+    room: room ? leadRoom(room) : NO_ROOM,
+    startLead: (item) => startUnqueued(starter, item),
     log,
   })
+}
+
+/** A Woodpecker that reads nothing and restarts nothing. */
+const NO_CI: CiPipelines = {
+  pipeline: () => Promise.resolve(null),
+  stepLog: () => Promise.resolve(null),
+  restart: () => Promise.resolve(false),
 }
