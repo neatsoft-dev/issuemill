@@ -1,8 +1,9 @@
 /**
  * What the queue reads from GitHub, through the `gh` CLI behind an injected {@link Exec} port.
  * Every answer is checked with arktype before it is used: a reply that is no JSON or has the wrong
- * shape throws, naming the command. Only {@link GitHub.dropWip} and {@link GitHub.mergePull} write
- * to GitHub, and only the dispatcher's merge on green calls them (`merge-green.ts`).
+ * shape throws, naming the command. Three methods write to GitHub: {@link GitHub.dropWip} and
+ * {@link GitHub.mergePull}, which only the dispatcher's merge on green calls (`merge-green.ts`), and
+ * {@link GitHub.linkBlockedBy}, which a run calls through `engine:agent-run link`.
  *
  * @module
  */
@@ -51,6 +52,11 @@ export type IssueView = typeof IssueView.infer
 
 /** An issue as GitHub's REST API gives it, with the fields a relation needs. */
 const RestIssue = type({ number: `number.integer > 0`, state: `string`, repository_url: `string` })
+
+/** An issue another one is linked to: GitHub's links name it by this numeric id. */
+const LinkedIssue = type({ id: `number.integer > 0` })
+/** The blocker a new link reads first. */
+const Blocker = LinkedIssue.and({ state: `string`, "title?": `string | null` })
 
 const NeedView = type({ state: `string`, url: `string` })
 const State = type({ state: `string` })
@@ -248,6 +254,11 @@ export interface GitHub {
   dropWip(ref: string, title: string): Promise<void>
   /** Squash-merges the pull request `ref`; GitHub refuses when its head is no longer `head`. */
   mergePull(ref: string, head: string): Promise<void>
+  /**
+   * Makes `blocker` block `ref` on GitHub, unless it already does, and answers the blocker's state
+   * and title. Throws on a malformed reference before any `gh` call, and when `gh` fails.
+   */
+  linkBlockedBy(ref: string, blocker: string): Promise<{ open: boolean; title: string | null }>
   /**
    * The URLs of the pull requests named in `text` whose checks still run, one `gh` call per
    * distinct pull request, one after another. A `gh` error or unreadable output counts as not
@@ -462,6 +473,17 @@ export function ghCli(exec: Exec): GitHub {
         `--match-head-commit`,
         head,
       ])
+    },
+    async linkBlockedBy(ref, blocker) {
+      const [repo, n] = parts(ref)
+      const [blockerRepo, blockerN] = parts(blocker)
+      const found = await gh([`api`, `repos/${blockerRepo}/issues/${blockerN}`], Blocker)
+      const path = `repos/${repo}/issues/${n}/dependencies/blocked_by`
+      const listed = await gh([`api`, `${path}?per_page=100`], LinkedIssue.array())
+      if (!listed.some((issue) => issue.id === found.id)) {
+        await write([`api`, `--method`, `POST`, path, `-F`, `issue_id=${found.id}`])
+      }
+      return { open: found.state === `open`, title: found.title ?? null }
     },
     async pendingChecks(text) {
       const pulls = new Map(

@@ -7,7 +7,7 @@ engine's own `lessons` table; the mirrored `engine_lessons` stays the old engine
 
 Until the handover ([spy4x/ringmaster#60](https://github.com/spy4x/ringmaster/issues/60)), the
 retro runs in shadow mode: it expires lessons and prints its brief, and it starts no run, sends no
-push and writes nothing to GitHub. The dispatcher's lead runs carry the old engine's brief without
+push and writes nothing to GitHub. The dispatcher's lead runs carry the lead brief without
 the open lessons yet; the handover wires the lessons and the retro's brief to their starts.
 
 **You need:** this instance's Postgres with its migrations applied, and for the retro the mirror
@@ -88,7 +88,7 @@ The daily retro, in this order:
    `## Open lessons by kind` and `## Commands`. Before the handover the brief's places name what is
    true now: `{{database}}` is a placeholder that says a retro run cannot read the new engine's
    database yet, `{{state}}` is the engine's runs folder (`ENGINE_RUNS_DIR`), and the commands line
-   says `agent-run` is not wired yet and names `deno task engine:lesson`.
+   names `deno task engine:agent-run` (`note`, `link` and `lesson`) and `deno task engine:lesson`.
 
 It prints `Expired <n> lessons.`, then either `retro: paused: <reason>` or the shadow line and the
 whole brief, so the journal keeps it. `ENGINE_BRIEFS_DIR` is required, an absolute path; without

@@ -201,6 +201,7 @@ const TIMELINE: Partial<Record<RunEventKind, string>> = {
   [RunEventKind.End]: `end`,
   [RunEventKind.OverAlert]: `over100`,
   [RunEventKind.HandoffNudge]: `handoff-nudge`,
+  [RunEventKind.Note]: `note`,
 }
 
 /**

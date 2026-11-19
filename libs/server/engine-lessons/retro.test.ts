@@ -54,6 +54,12 @@ function deps(
 
 const TEMPLATE_FILE = { [`/old/src/${RETRO_TEMPLATE}`]: TEMPLATE }
 
+Deno.test(`the retro's commands line names the new engine's agent-run and lesson tasks`, () => {
+  expect(SHADOW_COMMANDS).toContain(`deno task engine:agent-run`)
+  expect(SHADOW_COMMANDS).toContain(`deno task engine:lesson`)
+  expect(SHADOW_COMMANDS).not.toContain(`not wired`)
+})
+
 Deno.test(`the shadow retro expires lessons, then prints its brief with every kind`, async () => {
   const { deps: d, calls } = deps(null, TEMPLATE_FILE)
   const outcome = await main([], d)

@@ -2245,10 +2245,10 @@ CREATE TABLE run_events (
     run_id UUID NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
     at TIMESTAMPTZ(3) NOT NULL,
     -- 1 start, 2 error, 3 tool, 4 stop request, 5 stop, 6 end, 7 over the cost alert,
-    -- 8 stop now request, 9 handoff nudge.
+    -- 8 stop now request, 9 handoff nudge, 10 note.
     kind INT2 NOT NULL,
     detail TEXT NOT NULL,
-    CONSTRAINT run_events_kind_check CHECK (kind BETWEEN 1 AND 9)
+    CONSTRAINT run_events_kind_check CHECK (kind BETWEEN 1 AND 10)
 );
 
 CREATE INDEX run_events_by_run ON run_events (run_id, kind, id);
@@ -2546,3 +2546,17 @@ CREATE TABLE tick_release_steps (
     stage TEXT NOT NULL,
     PRIMARY KEY (release_id, stage)
 );
+
+-- The links between issues the new engine made on GitHub, apart from the mirror's
+-- engine_issue_links. GitHub ignores letter case in a repository's name, so the index does too.
+CREATE TABLE issue_links (
+    from_issue TEXT NOT NULL,
+    to_issue TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    open BOOLEAN NOT NULL,
+    title TEXT,
+    at TIMESTAMPTZ(3) NOT NULL,
+    CONSTRAINT issue_links_kind_check CHECK (kind IN ('blocked_by'))
+);
+
+CREATE UNIQUE INDEX issue_links_one_per_pair ON issue_links (lower(from_issue), lower(to_issue), kind);

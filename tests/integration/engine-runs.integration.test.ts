@@ -209,6 +209,17 @@ Deno.test(`start, supervise and finish record the status, cost, turns and result
   })
 })
 
+Deno.test(`the unit and claude get the run id as both ENGINE_RUN_ID and AGENT_RUN_ID`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    expect(w.runner.started[0].env).toMatchObject({ ENGINE_RUN_ID: id, AGENT_RUN_ID: id })
+    await supervise(w.deps, id)
+    expect(w.execs[0]).toContain(`ENGINE_RUN_ID=${id}`)
+    expect(w.execs[0]).toContain(`AGENT_RUN_ID=${id}`)
+  })
+})
+
 Deno.test(`a unit that cannot start marks the run failed with the reason`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)

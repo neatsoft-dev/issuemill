@@ -10,6 +10,7 @@ import type { RunOutcome } from "./answer.ts"
 import type { Estimate } from "./cost.ts"
 import type { RunMode } from "@domain/engine"
 import { type Run, RunEventKind, RunStatus } from "./run.ts"
+import { ACTIVITY_MAX } from "./stream.ts"
 
 /** The longest event detail kept: a brief's start or an error, never a whole file. */
 export const DETAIL_MAX = 500
@@ -79,6 +80,25 @@ export async function addEvent(
 ): Promise<void> {
   await sql`INSERT INTO run_events (id, run_id, at, kind, detail)
     VALUES (${uuidV7()}, ${id}, ${at}, ${kind}, ${detail.slice(0, DETAIL_MAX)})`
+}
+
+/**
+ * Records the note `text` of run `id` as an event and as the run's activity, each cut to its limit.
+ * Answers false, and saves nothing, when no run has that id.
+ */
+export async function saveNote(
+  sql: postgres.Sql,
+  id: string,
+  text: string,
+  at: Date,
+): Promise<boolean> {
+  return await sql.begin(async (tx) => {
+    const run = await tx`UPDATE runs SET activity = ${text.slice(0, ACTIVITY_MAX)} WHERE id = ${id}`
+    if (run.count !== 1) return false
+    await tx`INSERT INTO run_events (id, run_id, at, kind, detail)
+      VALUES (${uuidV7()}, ${id}, ${at}, ${RunEventKind.Note}, ${text.slice(0, DETAIL_MAX)})`
+    return true
+  })
 }
 
 /** The latest event of `kind` of run `id`, or null. */

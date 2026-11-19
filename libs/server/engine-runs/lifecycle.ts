@@ -115,6 +115,9 @@ export function runView(run: Run) {
   }
 }
 
+/** The run's id under both names: the engine's commands read one, a lead's brief names the other. */
+const runIdEnv = (id: string) => ({ ENGINE_RUN_ID: id, AGENT_RUN_ID: id })
+
 /** Kept variables of the engine's own environment, for a unit. */
 function keptEnv(env: EnvReader): Record<string, string> {
   const kept: Record<string, string> = {}
@@ -166,7 +169,7 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
       id: run.id,
       deadlineSec: run.deadlineSec,
       cwd: run.cwd,
-      env: { ...keptEnv(deps.env), ...deps.engineEnv, ENGINE_RUN_ID: run.id },
+      env: { ...keptEnv(deps.env), ...deps.engineEnv, ...runIdEnv(run.id) },
       main: [...deps.self, `supervise`, run.id],
       stopPost: [...deps.self, `finish`, run.id],
     })
@@ -196,7 +199,7 @@ export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> 
   if (!run) return fail(`no run ${id}`)
   if (run.status !== RunStatus.Running) return fail(`run ${id} is ${STATUS_NAMES[run.status]}`)
   const paths = runFiles(deps.runsDir, id)
-  const env = Object.entries({ ...keptEnv(deps.env), ENGINE_RUN_ID: id })
+  const env = Object.entries({ ...keptEnv(deps.env), ...runIdEnv(id) })
     .map(([name, value]) => `${name}=${value}`)
   const child = deps.exec([
     `/usr/bin/env`,

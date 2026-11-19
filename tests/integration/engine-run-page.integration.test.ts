@@ -285,6 +285,18 @@ Deno.test(`a run of the new engine shows its handoff nudge on the timeline`, asy
   })
 })
 
+Deno.test(`a run of the new engine shows its own note on the timeline`, async () => {
+  await withMirror(async (sql, app) => {
+    await insertRun(sql, RUN)
+    const at = new Date(`2026-11-11T21:30:00.000Z`)
+    await addEvent(sql, RUN.id, RunEventKind.Note, `merged the first step`, at)
+    const page = await readEngineRun(app, RUN.id, NOW)
+    expect(page?.events).toEqual([
+      { at: at.toISOString(), kind: `note`, detail: `merged the first step` },
+    ])
+  })
+})
+
 Deno.test(`a run of the old engine shows its handoff nudge on the page and to the MCP tools`, async () => {
   await withMirror(async (sql, app) => {
     const at = new Date(`2026-11-11T21:35:00.000Z`)

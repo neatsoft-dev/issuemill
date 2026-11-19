@@ -41,6 +41,8 @@ export enum RunEventKind {
   StopNowRequest = 8,
   /** A long lead run was advised to hand off: the flag file exists, and no stop was asked. */
   HandoffNudge = 9,
+  /** The run's own progress note, from `engine:agent-run note`. */
+  Note = 10,
 }
 
 /** The lowercase name of each status, as the CLI prints it. */

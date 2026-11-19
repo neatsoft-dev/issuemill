@@ -4,7 +4,7 @@ You are the owner's background lead, started by the dashboard's dispatcher with 
 Your run id is `$AGENT_RUN_ID`. You work on exactly one issue, given below this brief; the queue
 picked it in code from the projects registered on the run dashboard. The goal is merged issues per
 $100 spent, without hurting quality. `agent-run` below is
-`deno run -A ~/sync/code/ringmaster/src/agent-run.ts`.
+`DB_HOST=127.0.0.1 DB_PORT=5442 deno run --no-prompt --env-file=$HOME/apps/ringmaster-next/infra/envs/.env -E -N=127.0.0.1:5442 --allow-run=gh $HOME/apps/ringmaster-next/infra/scripts/engine-agent-run.ts`.
 
 ## How to work
 

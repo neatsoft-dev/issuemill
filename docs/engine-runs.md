@@ -106,7 +106,27 @@ The unit gets `DB_HOST`, `DB_PORT`, `ENGINE_RUNS_DIR`, `ENGINE_ENV_FILE` and, wh
 `ENGINE_ACCOUNTS_FILE` on its command line;
 the database login stays in the env file, so it never shows in `systemctl status`. `claude` gets
 none of them: only `PATH`, `HOME`, `USER`, `LANG`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`
-and `ENGINE_RUN_ID`. A `claude` the unit cannot find means it is not on the `PATH` you start from.
+and the run's id, as both `ENGINE_RUN_ID` and `AGENT_RUN_ID`. A `claude` the unit cannot find means it is not on the `PATH` you start from.
+
+## Inside a run
+
+`deno task engine:agent-run` is what a lead's brief calls `agent-run`. A lead works in another
+repository's checkout, so the brief spells out the whole command, with the live checkout's paths.
+Each command prints one JSON line and exits with its code.
+
+| Command                                           | What it does                                                                                         |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `note <text...>`                                  | Adds a `note` to the run's timeline, cut to 500 characters, and sets its activity, cut to 300        |
+| `link <owner/repo#n> --blocked-by <owner/repo#n>` | Makes the second issue block the first on GitHub, unless it already does, and records it in `issue_links` |
+| `lesson ...`                                      | The same as [`engine:lesson`](engine-lessons.md#enginelesson)                                        |
+
+`note` is refused outside a run: without a valid `ENGINE_RUN_ID`, or with an id that names no run.
+`link` checks both references before it calls `gh`, and refuses an issue linked to itself. When `gh`
+fails, the error starts with `link failed` and nothing is recorded; running it again is safe.
+`issue_links` is the new engine's own table: the mirror's `engine_issue_links` stops changing at the
+handover.
+
+The task may reach only Postgres and run only `gh`.
 
 ## From the API
 

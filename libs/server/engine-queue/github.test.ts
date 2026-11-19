@@ -11,6 +11,60 @@ function setup(): { fake: FakeGh; github: ReturnType<typeof ghCli> } {
   return { fake, github: ghCli(fake.exec) }
 }
 
+const BLOCKER = {
+  id: 7001,
+  number: 9,
+  state: `closed`,
+  title: `The base`,
+  repository_url: `https://api.github.com/repos/spy4x/seed`,
+}
+
+Deno.test(`linkBlockedBy posts a missing link with the blocker's numeric id`, async () => {
+  const { fake, github } = setup()
+  fake.restIssues.set(`spy4x/seed#9`, BLOCKER)
+  expect(await github.linkBlockedBy(REF, `spy4x/seed#9`)).toEqual({
+    open: false,
+    title: `The base`,
+  })
+  expect(fake.calls).toEqual([
+    [`gh`, `api`, `repos/spy4x/seed/issues/9`],
+    [`gh`, `api`, `repos/spy4x/financy/issues/3/dependencies/blocked_by?per_page=100`],
+    [
+      `gh`,
+      `api`,
+      `--method`,
+      `POST`,
+      `repos/spy4x/financy/issues/3/dependencies/blocked_by`,
+      `-F`,
+      `issue_id=7001`,
+    ],
+  ])
+})
+
+Deno.test(`linkBlockedBy posts nothing when GitHub already lists the blocker`, async () => {
+  const { fake, github } = setup()
+  fake.restIssues.set(`spy4x/seed#9`, BLOCKER)
+  fake.blockedBy.set(REF, [BLOCKER])
+  await github.linkBlockedBy(REF, `spy4x/seed#9`)
+  expect(fake.calls.filter((call) => call.includes(`POST`))).toEqual([])
+})
+
+Deno.test(`linkBlockedBy refuses a malformed reference before any gh call`, async () => {
+  const { fake, github } = setup()
+  await expect(github.linkBlockedBy(`spy4x/..#3`, `spy4x/seed#9`)).rejects.toThrow(
+    `no owner/repo#n`,
+  )
+  await expect(github.linkBlockedBy(REF, `seed#9`)).rejects.toThrow(`no owner/repo#n`)
+  expect(fake.calls).toEqual([])
+})
+
+Deno.test(`linkBlockedBy throws when the post fails`, async () => {
+  const { fake, github } = setup()
+  fake.restIssues.set(`spy4x/seed#9`, BLOCKER)
+  fake.refused.add(`link ${REF}`)
+  await expect(github.linkBlockedBy(REF, `spy4x/seed#9`)).rejects.toThrow(`GitHub refused the link`)
+})
+
 Deno.test(`a gh failure throws with the command and its error`, async () => {
   const { github } = setup()
   await expect(github.listIssues(`spy4x/financy`)).rejects.toThrow(`gh issue list failed`)

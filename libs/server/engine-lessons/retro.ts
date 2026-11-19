@@ -22,8 +22,8 @@ export const SHADOW_DATABASE =
 
 /** The brief's `## Commands` line before the handover. */
 export const SHADOW_COMMANDS =
-  `agent-run is not wired to the new engine before the handover (spy4x/ringmaster#60); ` +
-  `lessons are \`deno task engine:lesson\``
+  `agent-run is \`deno task engine:agent-run\`, with the commands note, link and lesson; ` +
+  `lessons are also \`deno task engine:lesson\``
 
 /** The line before the brief: nothing was started. */
 export const SHADOW_LINE =

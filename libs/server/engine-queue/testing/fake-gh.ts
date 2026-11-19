@@ -25,9 +25,12 @@ export type View = Issue & {
 
 /** A REST issue as `gh api` answers it. */
 export interface RestIssue {
+  /** GitHub's numeric id, which a blocked-by link names. */
+  id?: number
   number: number
   state: string
   repository_url: string
+  title?: string | null
 }
 
 /** The fake, with its answers open to the test. */
@@ -43,6 +46,8 @@ export interface FakeGh {
   views: Map<string, View>
   /** Blocked-by lists by `owner/repo#n`; none when missing. */
   blockedBy: Map<string, RestIssue[]>
+  /** `gh api repos/<repo>/issues/<n>` answers by `owner/repo#n`; a missing one fails with a 404. */
+  restIssues: Map<string, RestIssue>
   /** Parents by `owner/repo#n`; a missing one fails with a 404. */
   parents: Map<string, RestIssue>
   /** Open pull requests by repository; none when missing. */
@@ -67,7 +72,7 @@ export interface FakeGh {
   mergeViews: Map<string, unknown>
   /** The default branch's commits by repository, newest first; a missing one fails. */
   mainCommits: Map<string, MainCommit[]>
-  /** The writes GitHub refuses, as `edit owner/repo#n` or `merge owner/repo#n`. */
+  /** The writes GitHub refuses, as `edit`, `merge` or `link`, then a space and `owner/repo#n`. */
   refused: Set<string>
   /**
    * `gh pr checks` buckets by `owner/repo#n`. A missing one fails with no output, as a number that
@@ -98,6 +103,7 @@ export function fakeGh(): FakeGh {
     milestones: new Map(),
     views: new Map(),
     blockedBy: new Map(),
+    restIssues: new Map(),
     parents: new Map(),
     pulls: new Map(),
     labeled: new Map(),
@@ -194,7 +200,24 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     const repo = args[3]
     return fake.failing.has(repo) ? failed(`HTTP 502`) : json(fake.pulls.get(repo) ?? [])
   }
+  if (args[0] === `api` && args[1] === `--method` && args[2] === `POST`) {
+    const link = /^repos\/([^/]+\/[^/]+)\/issues\/(\d+)\/dependencies\/blocked_by$/.exec(args[3])
+    const id = Number(args[5]?.slice(`issue_id=`.length))
+    const blocker = [...fake.restIssues.values()].find((issue) => issue.id === id)
+    if (!link || args[4] !== `-F` || !blocker) return failed(`HTTP 422: Validation Failed`)
+    const ref = `${link[1]}#${link[2]}`
+    if (fake.refused.has(`link ${ref}`)) return failed(`GitHub refused the link`)
+    fake.blockedBy.set(ref, [...fake.blockedBy.get(ref) ?? [], blocker])
+    return json(blocker)
+  }
   const path = args[1] ?? ``
+  const rest = /^repos\/([^/]+\/[^/]+)\/issues\/(\d+)$/.exec(path)
+  if (rest) {
+    const issue = fake.restIssues.get(`${rest[1]}#${rest[2]}`)
+    return issue && !fake.failing.has(`${rest[1]}#${rest[2]}`)
+      ? json(issue)
+      : failed(`HTTP 404: Not Found`)
+  }
   const milestones = /^repos\/([^/]+\/[^/]+)\/milestones\?/.exec(path)
   if (milestones) {
     if (fake.failing.has(milestones[1])) return failed(`HTTP 502`)
