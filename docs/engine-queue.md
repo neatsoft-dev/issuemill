@@ -209,7 +209,7 @@ The rest runs in one transaction; another tick running at the same time makes th
    ([spy4x/ringmaster#414](https://github.com/spy4x/ringmaster/issues/414)). A project its idle
    hold holds (see step 7) is passed over without a row, as the old tick does
    ([spy4x/ringmaster#413](https://github.com/spy4x/ringmaster/issues/413)). No lead slot is
-   `skipped`; else `would_plan`, which takes a slot.
+   `skipped`; else `would_plan`, or `plan` on a live project, which takes a slot.
 7. **Each item already `waiting`** in the shadow queue gets one `skipped` row, `it waits in the new
    queue`, before the walk below. It takes no slot and counts in no total, so the pass ends as it
    would without the row. The parity report reads it ([engine-parity.md](engine-parity.md)).
@@ -352,7 +352,7 @@ The dispatcher does not watch these conditions: it keeps polling, so a wake can 
 one pass after the old tick acts on it. The parity report explains that delay as the cause
 `WokenFirst` ([engine-parity.md](engine-parity.md)).
 
-The planning runs and continuations are decisions only: the old engine starts both, and records
+In shadow mode, the planning runs and continuations are decisions only: the old engine starts both, and records
 its own `refused` and `continued` events. The old engine's `AGENT_RUN_PLAN=off` is not ported,
 since this repository has no environment setting for the tick.
 
@@ -672,8 +672,9 @@ next one reads the undone answer.
 | Table             | What it holds                                                                          |
 | ----------------- | -------------------------------------------------------------------------------------- |
 | `queue_items`     | One row per issue: rank, status (1 queued, 2 waiting, 3 dropped, 4 claimed, 5 blocked, 6 done), reason, blockers, a claim's `run_id` and `lease_until`, and what the last run left: `handoff`, `attempts`, `merges`, `last_run_status` |
-| `tick_decisions`  | One row per decision (kind 1–15), all rows of a tick sharing `tick_id`                 |
+| `tick_decisions`  | One row per decision (kind 1–16), all rows of a tick sharing `tick_id`                 |
 | `tick_parked_events` | One row per event of a parked run on a live project: kind 1 continued (by the run in `detail`), 2 refused, 3 issue closed, 4 chain ended |
+| `tick_plan_inputs` | One row per focus repository: the candidates of the last planning run the starter claimed, when, and the order its answer gave |
 | `queue_projects`  | Per project, `shadow` and `holds_carried_at`; a project without a row is in shadow mode |
 | `queue_plan`      | One row: the last plan's hashes and time, which decide when to plan again              |
 | `gate_sweep`      | One row: when the last gate sweep started                                              |
@@ -683,8 +684,7 @@ next one reads the undone answer.
 | `tick_release_steps` | One row per release and stage the tick has recorded (`release_id`, `stage`)         |
 
 A queued item of a project set to `shadow = false` gets `start`, and its parked runs get
-`continue`. Its planning runs still start nothing: they get `stopped` with the reason "live starts
-arrive with the handover (spy4x/ringmaster#60)".
+`continue`, and its planning runs get `plan` ([below](#planning-runs-on-a-live-project)).
 
 ### Parked runs on a live project
 
@@ -713,6 +713,35 @@ starter read it from its `runs` row, which a kind-1 event names as a continuatio
 most two continuations, counted back through both engines' `continued` links (the old
 `MAX_CONTINUATIONS`). The run that parks after the second gets a `skipped` row that says its chain
 holds 2 continuations, the limit, and on a live project a kind-4 event keeps it from coming back.
+
+### Planning runs on a live project
+
+A focus repository of a live project that step 6 would plan gets `plan`, under the same budget,
+ceiling and per-project limits as a `start`. Its repository must be a plain `owner/name`, and every
+candidate an issue of it or of `spy4x/dotfiles` or `spy4x/ringmaster`, the tooling fixes the first
+focus repository's plan carries; the folder comes from the repository alone. The tick checks this
+before the lead slot, so a plan that fails it is `skipped` and takes no slot. After the commit, the
+starter checks the same again, then claims the start in
+`tick_plan_inputs`: one row per repository with the candidates and the time, which a second claim
+within 12 hours cannot replace. The tick reads that row as the last planning input when it is newer
+than the mirrored `planner_input:<repo>`, so the next pass plans again only after the gap. The
+claim is kept after a failed start, as the old engine keeps its stamp, so a broken unit is not
+retried on every pass.
+
+The run is a `Plan` run in `<home>/sync/code/<name>`, on `opus` at medium effort, with 20 minutes,
+$5 and 40 turns. Its brief is `plan-brief.md`, then the repository, the candidates in the queue's
+order now, and the relations `engine_issue_links` already records from them, every GitHub-written
+value on one line. While it runs, it takes a lead slot of its project and no second planning run
+of that project starts.
+
+When it ends, settling it applies its answer (`apply-plan.ts`), as data: the repository and the
+candidates come from its `tick_plan_inputs` row, never from the answer. A run that did not end
+`done`, or an answer with no `order` list, changes nothing, and a note on the run says why. Else
+`order`, cut to the candidates, each once, is stored in `order_refs` for every later plan and
+ranks the candidates' queued items now, tooling candidates included, as in the old engine: the
+ranks they hold are handed out again in that order, so items that are no candidate keep their
+places. Each `blocked_by` relation from a candidate to another `spy4x/` issue is linked on GitHub
+and recorded in `issue_links`, at most 50; a `related` one is not written yet. A closing note counts what was applied and what was left out.
 
 ## Code
 

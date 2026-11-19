@@ -58,10 +58,16 @@ export const GROUPS: TestGroup[] = [
       ...TIMING_SENSITIVE,
       `libs/server/engine-mirror/checkouts.test.ts`,
       `libs/server/engine-queue/rescue.test.ts`,
+      `libs/server/engine-queue/starter.test.ts`,
       `libs/server/engine-queue/pin-bump.test.ts`,
     ],
   },
   { flags: APP_FLAGS, paths: TIMING_SENSITIVE, serial: true },
+  // The starter's test renders the planning brief from its file.
+  {
+    flags: [`--allow-read=libs/server/engine-queue/plan-brief.md`],
+    paths: [`libs/server/engine-queue/starter.test.ts`],
+  },
   // Fresh reads its build id from DENO_DEPLOYMENT_ID, GITHUB_SHA or CI_COMMIT_SHA when it loads.
   {
     flags: [

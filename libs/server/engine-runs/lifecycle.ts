@@ -72,7 +72,10 @@ export interface EngineDeps {
   push: Pusher
   /** Writes one line to the engine's log (the unit's journal); never throws. */
   log(line: string): void
-  /** Applies an ended run's answer to the queue item it claimed (`@server/engine-queue/settle.ts`). */
+  /**
+   * Applies an ended run's answer to the queue item it claimed, or a planning run's to its
+   * repository's queue (`@server/engine-queue/settle.ts`).
+   */
   settle(run: Run): Promise<void>
   /** Whether systemd, of the machine or of this user, is stopping: a reboot, shutdown or logout. */
   shuttingDown(): Promise<boolean>
@@ -113,12 +116,20 @@ export interface StartInput {
   issue?: string
 }
 
+/** Each mode's name, as the CLI prints it. */
+const MODE_NAMES: Record<RunMode, string> = {
+  [RunMode.Read]: `read`,
+  [RunMode.Write]: `write`,
+  [RunMode.Lead]: `lead`,
+  [RunMode.Plan]: `plan`,
+}
+
 /** A run as the CLI prints it. */
 export function runView(run: Run) {
   return {
     ...run,
     status: STATUS_NAMES[run.status],
-    mode: run.mode === RunMode.Read ? `read` : run.mode === RunMode.Lead ? `lead` : `write`,
+    mode: MODE_NAMES[run.mode],
   }
 }
 

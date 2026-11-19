@@ -8,7 +8,7 @@
 import type postgres from "postgres"
 import { DAILY_BUDGET_USD } from "@domain/engine"
 import { type Inputs, planningOf, readPaused, type Usage, USAGE_MAX_AGE_MS } from "./mirror.ts"
-import { liveProjects } from "./store.ts"
+import { liveProjects, readPlanInputs } from "./store.ts"
 
 /** The `engine_usage` row. */
 export interface UsageRow {
@@ -69,7 +69,9 @@ export function readOwnProjects(sql: postgres.Sql) {
  * `mirrored` with the pause, budget, lead limits, focus and usage replaced by the new engine's own,
  * read inside the tick's transaction, and the ceiling too once one is set here. A focus repository
  * the mirror gives no lead limit keeps its mirrored planning order and input too, so it is not
- * planned again on every pass.
+ * planned again on every pass. A focus repository's planning input is the starter's own
+ * (`tick_plan_inputs`) when that is newer than the mirrored one, and so is its order once a
+ * planning run's answer gave one (`apply-plan.ts`).
  */
 export async function ownInputs(
   tx: postgres.Sql,
@@ -84,9 +86,18 @@ export async function ownInputs(
   const planning = await tx<{ key: string; value: string }[]>`
     SELECT key, value FROM engine_meta
      WHERE key LIKE 'planner_order:%' OR key LIKE 'planner_input:%'`
+  const { orders, planInputs } = planningOf(new Map(planning.map((r) => [r.key, r.value])), focus)
+  for (const [repo, own] of await readPlanInputs(tx)) {
+    const last = planInputs.get(repo)
+    if (!focus.includes(repo)) continue
+    if (last && Date.parse(own.at) <= Date.parse(last.at)) continue
+    planInputs.set(repo, { at: own.at, refs: own.refs })
+    if (own.order) orders.set(repo, own.order)
+  }
   return {
     ...mirrored,
-    ...planningOf(new Map(planning.map((row) => [row.key, row.value])), focus),
+    orders,
+    planInputs,
     paused: await readOwnPause(tx),
     budgetUsd: budget?.usd ?? DAILY_BUDGET_USD,
     ceiling: ceiling === undefined ? mirrored.ceiling : ceiling,

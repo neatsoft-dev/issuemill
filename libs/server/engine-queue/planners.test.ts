@@ -2,11 +2,13 @@
 import { expect } from "@std/expect"
 import { RunMode } from "@domain/engine"
 import { HOLD_UNTIL_UNPAUSED } from "./holds.ts"
-import { PLAN_MAX_AGE_MS, PLAN_MIN_GAP_MS } from "./plan.ts"
+import { PLAN_MAX_AGE_MS, PLAN_MIN_GAP_MS, projectPlans } from "./plan.ts"
 import { planners } from "./planners.ts"
-import { DecisionKind, LIVE_LATER } from "./queue.ts"
+import { DecisionKind } from "./queue.ts"
 import type { Slot } from "./room.ts"
+import { planRefusal } from "./starter.ts"
 import { inputs, item, running } from "./testing/inputs.ts"
+import { issue } from "./testing/sample.ts"
 
 const NOW = new Date(`2026-11-12T05:00:00Z`)
 const REPO = `spy4x/financy`
@@ -68,19 +70,59 @@ Deno.test(`a running planning run of the project plans nothing, without a row`, 
   expect(lead.started).toEqual([])
 })
 
-Deno.test(`no slot under the ceiling is a skipped row too, and a live project starts nothing`, () => {
-  const full = decide(plan(1, 2), { ceiling: 1 }, new Set(), [item(`spy4x/oko#1`)])
-  expect(full.rows.map((row) => row.reason)).toEqual([
-    `planning ${REPO}: 1 of 1 lead runs are active overall`,
-  ])
+Deno.test(`no slot under the ceiling is a skipped row too, for a live project as well`, () => {
+  for (const live of [new Set<string>(), new Set([`financy`])]) {
+    const full = decide(plan(1, 2), { ceiling: 1 }, live, [item(`spy4x/oko#1`)])
+    expect(full.rows.map((row) => row.reason)).toEqual([
+      `planning ${REPO}: 1 of 1 lead runs are active overall`,
+    ])
+  }
+})
+
+Deno.test(`a live project gets a plan decision with its repository and candidates, and it takes the slot`, () => {
   const live = decide(plan(1, 2), {}, new Set([`financy`]))
   expect(live.rows).toEqual([{
-    kind: DecisionKind.Stopped,
-    reason: LIVE_LATER,
+    kind: DecisionKind.Plan,
+    reason: `plan ${REPO}: 2 candidates`,
+    project: `financy`,
+    issue: null,
+    plan: { repo: REPO, candidates: plan(1, 2) },
+  }])
+  expect(live.started).toEqual([{ project: `financy`, issue: null, exclusive: false, source: `` }])
+  // Another project's live mode leaves this one in shadow mode.
+  expect(decide(plan(1, 2), {}, new Set([`seed`])).rows.map((row) => row.kind)).toEqual([
+    DecisionKind.WouldPlan,
+  ])
+})
+
+Deno.test(`the first focus repository's plan with a p2-high tooling fix passes the starter's check`, () => {
+  const focus = { repo: REPO, issues: [issue(1), issue(2)], milestones: [] }
+  const tooling = [{ repo: `spy4x/dotfiles`, issues: [issue(7, [`p2-high`])] }]
+  const plans = projectPlans([focus], tooling, new Set())
+  const rows = planners(plans, inputs(), [], [], new Set([`financy`]), NOW)
+  expect(rows.map((row) => row.kind)).toEqual([DecisionKind.Plan])
+  expect(rows[0].plan!.candidates.map((c) => c.issue)).toContain(`spy4x/dotfiles#7`)
+  expect(planRefusal(rows[0].plan!)).toBe(null)
+})
+
+Deno.test(`a live plan the starter would refuse is skipped and takes no lead slot`, () => {
+  const candidates = [...plan(1), { issue: `spy4x/seed#9`, title: `X`, source: `p1` }]
+  const { rows, started } = decide(candidates, {}, new Set([`financy`]))
+  expect(rows).toEqual([{
+    kind: DecisionKind.Skipped,
+    reason: `planning ${REPO}: its candidate spy4x/seed#9 is no issue of ${REPO} ` +
+      `or a tooling repository`,
     project: `financy`,
     issue: null,
   }])
-  expect(live.started).toEqual([])
+  expect(started).toEqual([])
+})
+
+Deno.test(`a running planning run of a live project plans nothing, without a row`, () => {
+  const planning = running({ mode: RunMode.Plan, cwd: `/home/me/sync/code/financy` })
+  const live = new Set([`financy`])
+  const limits = new Map([[`financy`, 2]])
+  expect(decide(plan(1, 2), { running: [planning], limits }, live).rows).toEqual([])
 })
 
 Deno.test(`an idle-held project plans nothing, without a row, until its hold ends`, () => {

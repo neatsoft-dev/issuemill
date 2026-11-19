@@ -25,12 +25,14 @@ import { pinBumper, runtimePinFiles } from "../../libs/server/engine-queue/pin-b
 import {
   LEAD_BRIEF_FILE,
   oldEngineState,
+  PLAN_BRIEF_FILE,
   type StarterDeps,
 } from "../../libs/server/engine-queue/starter.ts"
-import { readParked } from "../../libs/server/engine-queue/mirror.ts"
+import { readParked, readRelations } from "../../libs/server/engine-queue/mirror.ts"
 import {
   claimItem,
   claimParked,
+  claimPlan,
   giveBackItem,
   giveBackParked,
   readBriefItem,
@@ -61,6 +63,12 @@ function hostStarter(sql: Parameters<typeof hostEngineDeps>[0], home: string): S
     readParked: (id) => readParked(sql, id),
     claimParked: (parkedId, runId, now) => claimParked(sql, parkedId, runId, now),
     giveBackParked: (runId) => giveBackParked(sql, runId),
+    planBrief: async () =>
+      new TextDecoder().decode(
+        await hostFiles.readText(fromFileUrl(PLAN_BRIEF_FILE), BRIEF_MAX_BYTES),
+      ),
+    claimPlan: (repo, refs, now) => claimPlan(sql, repo, refs, now),
+    readRelations: (refs) => readRelations(sql, refs),
     closeDeadRuns: async () => {
       await activeRuns(engine)
     },

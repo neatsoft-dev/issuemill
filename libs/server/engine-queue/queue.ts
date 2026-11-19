@@ -3,6 +3,7 @@
  *
  * @module
  */
+import type { Candidate } from "./plan.ts"
 
 /** Where a queue item stands. */
 export enum QueueStatus {
@@ -52,7 +53,7 @@ export enum DecisionKind {
   Waiting = 3,
   /** The item left the queue. */
   Dropped = 4,
-  /** The pass ended, or a planning run of a live project does not start yet. */
+  /** The pass ended. */
   Stopped = 5,
   /** The old engine would continue a parked lead run, named in the reason, from its handoff. */
   WouldContinue = 6,
@@ -74,6 +75,8 @@ export enum DecisionKind {
   Start = 14,
   /** The engine continues the parked lead run `parked` from its handoff: its project is live. */
   Continue = 15,
+  /** The engine starts a planning run on the focus repository in `plan`: its project is live. */
+  Plan = 16,
 }
 
 /** The kinds that choose an item for a lead run, recorded in shadow mode or off it. */
@@ -98,9 +101,6 @@ export const RELEASE_KINDS = [DecisionKind.WouldHoldRelease, DecisionKind.WouldR
  * and say nothing about whether it would start.
  */
 export const UNCOMPARED_KINDS = [...RED_MAIN_KINDS, ...RELEASE_KINDS]
-
-/** Why a planning run of a project off shadow mode still starts nothing. */
-export const LIVE_LATER = `live starts arrive with the handover (spy4x/ringmaster#60)`
 
 /**
  * Why an item the old tick merges in code is skipped: its queue row has a PR to merge once the
@@ -227,4 +227,13 @@ export interface Decision {
   waitsOn: string[]
   /** The parked run a `continue` decision continues; not stored, the starter reads it. */
   parked?: string
+  /** What a `plan` decision's planning run plans; not stored, the starter briefs it. */
+  plan?: PlanStart
+}
+
+/** The repository a planning run orders and its candidates, in the queue's order now. */
+export interface PlanStart {
+  /** `owner/repo`, from the projects registry. */
+  repo: string
+  candidates: readonly Candidate[]
 }

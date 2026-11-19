@@ -8,6 +8,6 @@ export enum RunMode {
   /** Every tool, without prompts. */
   Write = 2,
   Lead = 3,
-  /** A planning run: read-only, and it takes a lead slot of its project. */
+  /** A planning run: every tool, without prompts, as a lead; it takes a lead slot of its project. */
   Plan = 4,
 }

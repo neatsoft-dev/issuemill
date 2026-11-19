@@ -14,13 +14,14 @@ import { readEngineRun } from "@server/engine-run/read-run.ts"
 import { runTick } from "@server/engine-queue/cli.ts"
 import { readSignals } from "@server/engine-queue/dispatcher.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
-import { readInputs, readParked, spentToday } from "@server/engine-queue/mirror.ts"
+import { readInputs, readParked, readRelations, spentToday } from "@server/engine-queue/mirror.ts"
 import { anotherRunWorks, type Decision, DecisionKind } from "@server/engine-queue/queue.ts"
 import { projectFull } from "@server/engine-queue/room.ts"
 import { startDecided, type StarterDeps } from "@server/engine-queue/starter.ts"
 import {
   claimItem,
   claimParked,
+  claimPlan,
   giveBackItem,
   giveBackParked,
   readBriefItem,
@@ -76,6 +77,10 @@ async function liveFinancy(sql: postgres.Sql, leads: number) {
   await sql`INSERT INTO queue_projects (project, shadow, updated_at)
     VALUES ('financy', FALSE, ${NOW})`
   await sql`INSERT INTO engine_usage (session, weekly, read_at) VALUES (10, 10, ${NOW})`
+  // Planned already, so no planning run takes the lead slots these tests count.
+  const input = { at: NOW.toISOString(), refs: [`spy4x/financy#1`, `spy4x/financy#2`] }
+  await sql`INSERT INTO engine_meta (key, value)
+    VALUES ('planner_input:spy4x/financy', ${JSON.stringify(input)})`
 }
 
 /** What a row of the new engine's `runs` differs in. */
@@ -252,6 +257,9 @@ Deno.test(`a start the index refuses gives its item back and the next decision g
       readParked: (id) => readParked(sql, id),
       claimParked: (parkedId, runId, now) => claimParked(sql, parkedId, runId, now),
       giveBackParked: (runId) => giveBackParked(sql, runId),
+      planBrief: () => Promise.resolve(`The plan brief.`),
+      claimPlan: (repo, refs, now) => claimPlan(sql, repo, refs, now),
+      readRelations: (refs) => readRelations(sql, refs),
       closeDeadRuns: () => Promise.resolve(),
       start: (input) => start(engine, input),
       now: () => NOW,
@@ -275,6 +283,72 @@ Deno.test(`a start the index refuses gives its item back and the next decision g
     expect(log[0]).toBe(`starter: ${ISSUE} failed: a lead already runs on ${ISSUE}`)
     const leads = await sql<{ id: string }[]>`SELECT id FROM runs WHERE issue = ${ISSUE}`
     expect(leads.map((row) => row.id)).toEqual([first])
+  })
+})
+
+Deno.test(`a plan decision records a running planning run that takes a lead slot`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql, 1)
+    const runner = fakeRunner()
+    const engine: EngineDeps = {
+      sql,
+      runner,
+      files: fakeFiles(),
+      exec: () => Promise.reject(new Error(`no process runs here`)),
+      now: () => NOW,
+      sleep: () => Promise.resolve(),
+      env: { get: () => undefined },
+      runsDir: `/state/runs`,
+      self: [`/usr/bin/deno`],
+      engineEnv: {},
+      push: () => Promise.resolve({ sent: false, detail: `no pushes in these tests` }),
+      settle: () => Promise.resolve(),
+      shuttingDown: () => Promise.resolve(false),
+      bootedAt: () => Promise.resolve(null),
+      log: () => {},
+    }
+    const log: string[] = []
+    const deps: StarterDeps = {
+      oldEngineState: () =>
+        Promise.resolve(`inactive
+`),
+      leadBrief: () => Promise.resolve(`The brief.`),
+      readItem: (ref) => readBriefItem(sql, ref),
+      claim: (ref, runId, leaseUntil, now) => claimItem(sql, ref, runId, leaseUntil, now),
+      giveBack: (runId) => giveBackItem(sql, runId, NOW),
+      readParked: (id) => readParked(sql, id),
+      claimParked: (parkedId, runId, now) => claimParked(sql, parkedId, runId, now),
+      giveBackParked: (runId) => giveBackParked(sql, runId),
+      planBrief: () => Promise.resolve(`The plan brief.`),
+      claimPlan: (repo, refs, now) => claimPlan(sql, repo, refs, now),
+      readRelations: (refs) => readRelations(sql, refs),
+      closeDeadRuns: () => Promise.resolve(),
+      start: (input) => start(engine, input),
+      now: () => NOW,
+      home: `/home/me`,
+      log: (line) => log.push(line),
+    }
+    const candidates = [{ issue: ISSUE, title: `Fix it`, source: `p1` }]
+    await startDecided([{
+      kind: DecisionKind.Plan,
+      reason: `plan spy4x/financy: 2 candidates`,
+      project: `financy`,
+      issue: null,
+      rank: null,
+      waitsOn: [],
+      plan: { repo: `spy4x/financy`, candidates },
+    }], deps)
+    expect(log).toEqual([expect.stringMatching(/^starter: plan spy4x\/financy started: /)])
+    const runs = await sql`SELECT id, mode, cwd, issue, status FROM runs`
+    expect(runs).toEqual([{
+      id: expect.any(String),
+      mode: RunMode.Plan,
+      cwd: `/home/me/sync/code/financy`,
+      issue: null,
+      status: RunStatus.Running,
+    }])
+    expect(runner.started.length).toBe(1)
+    expect(await readSignals(sql)).toMatchObject({ leads: [runs[0].id], free: false })
   })
 })
 

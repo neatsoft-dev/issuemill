@@ -2229,7 +2229,7 @@ CREATE TABLE runs (
     -- The issue or pull request it works on, `owner/repo#n`: GitHub numbers both from one sequence.
     issue TEXT,
     CONSTRAINT runs_name_check CHECK (length(name) BETWEEN 1 AND 100),
-    CONSTRAINT runs_mode_check CHECK (mode IN (1, 2, 3)),
+    CONSTRAINT runs_mode_check CHECK (mode IN (1, 2, 3, 4)),
     CONSTRAINT runs_status_check CHECK (status BETWEEN 1 AND 10),
     CONSTRAINT runs_limits_check CHECK (deadline_sec > 0 AND budget_micros > 0 AND max_turns > 0),
     CONSTRAINT runs_ended_check CHECK ((status = 1) = (ended_at IS NULL))
@@ -2311,13 +2311,13 @@ CREATE TABLE tick_decisions (
     issue TEXT,
     -- 1 would_start, 2 skipped, 3 waiting, 4 dropped, 5 stopped, 6 would_continue, 7 would_plan,
     -- 8 would_hold_merge, 9 would_file_fix, 10 would_alert, 11 would_release,
-    -- 12 would_hold_release, 13 would_release_step, 14 start, 15 continue.
+    -- 12 would_hold_release, 13 would_release_step, 14 start, 15 continue, 16 plan.
     kind INT2 NOT NULL,
     reason TEXT NOT NULL,
     rank INT4,
     -- The issues a `waiting` decision waits on.
     waits_on TEXT[] NOT NULL DEFAULT '{}',
-    CONSTRAINT tick_decisions_kind_check CHECK (kind BETWEEN 1 AND 15)
+    CONSTRAINT tick_decisions_kind_check CHECK (kind BETWEEN 1 AND 16)
 );
 
 CREATE INDEX tick_decisions_by_tick ON tick_decisions (tick_id, id);
@@ -2593,6 +2593,16 @@ CREATE TABLE tick_parked_events (
 
 CREATE UNIQUE INDEX tick_parked_events_one_end ON tick_parked_events (parked_id)
     WHERE kind IN (1, 3);
+
+-- Per focus repository: the candidates the engine's last planning run was given, and when the
+-- starter claimed that start. Not `engine_meta`: that belongs to the mirror. `order_refs`: the
+-- order that run's answer gave, NULL until one ended with an order.
+CREATE TABLE tick_plan_inputs (
+    repo TEXT PRIMARY KEY,
+    refs TEXT[] NOT NULL,
+    at TIMESTAMPTZ(3) NOT NULL,
+    order_refs TEXT[]
+);
 
 -- What merge on green did about a gate-passed PR whose pipeline went red: 1 restarted, 2 lead run,
 -- 3 restart refused, 4 lead run retaken. One row per act and head, so each happens once per head.

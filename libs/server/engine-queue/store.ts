@@ -1,8 +1,8 @@
 /**
  * The shadow queue in Postgres: `queue_items`, `tick_decisions`, `queue_projects` and `queue_plan`
  * (`2026_12_16_0007_engine_queue.sql`), `tick_red_mains`, `tick_release_steps`,
- * `tick_parked_events` and `ci_red_heads`. Plain queries, one per need; the tick decides. Never an
- * `engine_*` table: those belong to the mirror.
+ * `tick_parked_events`, `tick_plan_inputs` and `ci_red_heads`. Plain queries, one per need; the tick
+ * decides. Never an `engine_*` table: those belong to the mirror.
  *
  * @module
  */
@@ -12,7 +12,8 @@ import { RunMode } from "@domain/engine"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import type { HeldPass } from "./load-hold.ts"
 import { RedAct, type RedHeads } from "./merge-green.ts"
-import type { PlanHashes, PlanState } from "./plan.ts"
+import type { PlanInput } from "./mirror.ts"
+import { PLAN_MIN_GAP_MS, type PlanHashes, type PlanState } from "./plan.ts"
 import {
   type Decision,
   MAX_ATTEMPTS,
@@ -145,6 +146,36 @@ export async function claimParked(
 export async function giveBackParked(sql: postgres.Sql, runId: string): Promise<void> {
   await sql`
     DELETE FROM tick_parked_events WHERE kind = ${ParkedEventKind.Continued} AND detail = ${runId}`
+}
+
+/**
+ * Records `refs` as the planning input of `repo` at `now`, for the planning run about to start;
+ * answers false when a start of `repo` was claimed less than {@link PLAN_MIN_GAP_MS} ago, so two
+ * starters never start two planning runs on one input. The tick plans only after that gap anyway.
+ */
+export async function claimPlan(
+  sql: postgres.Sql,
+  repo: string,
+  refs: readonly string[],
+  now: Date,
+): Promise<boolean> {
+  const before = new Date(now.getTime() - PLAN_MIN_GAP_MS)
+  const rows = await sql`
+    INSERT INTO tick_plan_inputs (repo, refs, at) VALUES (${repo}, ${sql.array([...refs])}, ${now})
+    ON CONFLICT (repo) DO UPDATE SET refs = EXCLUDED.refs, at = EXCLUDED.at
+     WHERE tick_plan_inputs.at <= ${before} RETURNING repo`
+  return rows.length === 1
+}
+
+/** The planning input the starter last claimed for each repository (`tick_plan_inputs`). */
+export async function readPlanInputs(
+  sql: postgres.Sql,
+): Promise<Map<string, PlanInput & { order: string[] | null }>> {
+  const rows = await sql<{ repo: string; refs: string[]; at: Date; order: string[] | null }[]>`
+    SELECT repo, refs, at, order_refs AS "order" FROM tick_plan_inputs`
+  return new Map(
+    rows.map(({ repo, refs, at, order }) => [repo, { at: at.toISOString(), refs, order }]),
+  )
 }
 
 /** Records the refusals and closed issues the tick found on parked runs. */

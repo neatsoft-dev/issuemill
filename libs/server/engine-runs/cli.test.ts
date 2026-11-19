@@ -22,10 +22,10 @@ function untouched(reads: string[] = []): CliDeps {
   return deps
 }
 
-Deno.test(`a run prints its mode as read, write or lead`, () => {
-  const printed = [RunMode.Read, RunMode.Write, RunMode.Lead]
+Deno.test(`a run prints its mode as read, write, lead or plan`, () => {
+  const printed = [RunMode.Read, RunMode.Write, RunMode.Lead, RunMode.Plan]
     .map((mode) => runView({ ...RUN, mode }).mode)
-  expect(printed).toEqual([`read`, `write`, `lead`])
+  expect(printed).toEqual([`read`, `write`, `lead`, `plan`])
 })
 
 Deno.test(`a bad command or argument exits 2 with the usage and runs nothing`, async () => {

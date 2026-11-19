@@ -10,11 +10,12 @@
  */
 import type postgres from "postgres"
 import { type } from "arktype"
-import { readRunResult } from "@domain/engine"
+import { readRunResult, RunMode } from "@domain/engine"
 import { type Run, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { saveIssueLink, saveNote } from "@server/engine-runs/store.ts"
 import { STOP_TIMEOUT_SEC } from "@server/engine-runs/systemd-runner.ts"
 import { handoffWith } from "./answered.ts"
+import { applyPlan } from "./apply-plan.ts"
 import type { GitHub } from "./github.ts"
 import { afterAttempt, QueueStatus, type RunMerge } from "./queue.ts"
 import { issueRefs, TEXT_MAX, waitRefs } from "./refs.ts"
@@ -249,11 +250,14 @@ export interface SettleDeps {
  *
  * A parked run's watches are stored with the settle time as their `pendingSince`, and any other end
  * clears them, as the old `setWatches`.
+ *
+ * A planning run holds no item: its answer orders its repository's queue instead (`apply-plan.ts`).
  */
 export async function settleRun(
   deps: SettleDeps,
-  run: Pick<Run, `id` | `status` | `result` | `cwd` | `startedAt`>,
+  run: Pick<Run, `id` | `name` | `mode` | `status` | `result` | `cwd` | `startedAt`>,
 ): Promise<void> {
+  if (run.mode === RunMode.Plan) return await applyPlan(deps, run)
   const { sql } = deps
   const [item] = await sql<ClaimedItem[]>`
     SELECT issue, handoff, attempts, last_run_status AS "lastRunStatus" FROM queue_items

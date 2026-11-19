@@ -1,0 +1,129 @@
+/**
+ * Applies an ended planning run's answer to the queue (docs/engine-queue.md, "Planning runs on a
+ * live project"), the idea of the old engine's `applyPlan` (`src/agent-run.ts`). The answer is
+ * model-written, so it is data: its repository and candidates come from the engine's own
+ * `tick_plan_inputs` row, never from the answer, and every entry that is no candidate of that
+ * repository is left out and counted in the run's closing note.
+ *
+ * @module
+ */
+import type postgres from "postgres"
+import { type } from "arktype"
+import { RunMode } from "@domain/engine"
+import { type Run, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
+import { saveIssueLink, saveNote } from "@server/engine-runs/store.ts"
+import type { GitHub } from "./github.ts"
+import { ordered } from "./plan.ts"
+import { QueueStatus } from "./queue.ts"
+
+/** The most relations one answer may write. */
+export const PLAN_RELATIONS_MAX = 50
+
+/** What a planning run's name starts with; the rest is its repository (`starter.ts`). */
+const NAME_PREFIX = `plan `
+
+/** A list in the answer; its entries are checked one by one. */
+const List = type(`unknown[]`)
+/** An issue in one of the owner's repositories. */
+const OwnedRef = type(/^spy4x\/[\w.-]+#\d+$/)
+/** A relation the queue may write: both ends the owner's issues, a kind it knows. */
+const Relation = type({ from: OwnedRef, to: OwnedRef, kind: `'blocked_by' | 'related'` })
+
+/** What {@link applyPlan} needs from the host. */
+export interface ApplyPlanDeps {
+  sql: postgres.Sql
+  github: Pick<GitHub, `linkBlockedBy`>
+  now(): Date
+}
+
+/** The parts of a run {@link applyPlan} reads. */
+export type PlanRun = Pick<Run, `id` | `name` | `mode` | `status` | `result`>
+
+/**
+ * Applies `run`'s answer when it is a planning run; any other run changes nothing.
+ *
+ * - The run did not end `done`, its repository has no planning input, or its answer has no `order`:
+ *   nothing changes and a note says why.
+ * - Else its `order`, cut to the candidates it was given, each once, is stored for every later plan
+ *   (`tick_plan_inputs.order_refs`) and ranks the repository's queued items now: the ranks they
+ *   hold are handed out again in the new order, so items that are no candidate keep their places.
+ * - Each `blocked_by` relation from a candidate to another of the owner's issues is linked on GitHub
+ *   and recorded in `issue_links`; a link that fails is a note. A `related` relation is not
+ *   written: this engine has no place for one yet.
+ *
+ * Running it twice leaves the same queue: the order and ranks come out the same, and a link GitHub
+ * already lists is not posted again.
+ */
+export async function applyPlan(deps: ApplyPlanDeps, run: PlanRun): Promise<void> {
+  if (run.mode !== RunMode.Plan) return
+  const note = (text: string) => saveNote(deps.sql, run.id, `plan: ${text}`, deps.now())
+  const keep = `the queue keeps its order`
+  if (run.status !== RunStatus.Done) {
+    return void await note(`ended ${STATUS_NAMES[run.status]}; ${keep}`)
+  }
+  const repo = run.name.startsWith(NAME_PREFIX) ? run.name.slice(NAME_PREFIX.length) : ``
+  const [input] = await deps.sql<{ refs: string[] }[]>`
+    SELECT refs FROM tick_plan_inputs WHERE repo = ${repo}`
+  if (!input) return void await note(`no planning input for "${repo.slice(0, 100)}"; ${keep}`)
+  const listed = List(run.result?.order)
+  if (listed instanceof type.errors) return void await note(`the answer has no order; ${keep}`)
+  const candidates = new Set(input.refs)
+  const order = [...new Set(listed.filter((ref) => typeof ref === `string` && candidates.has(ref)))]
+    .map(String)
+  const ignored = listed.length - order.length
+  await deps.sql.begin(async (tx) => {
+    await tx`UPDATE tick_plan_inputs SET order_refs = ${tx.array(order)} WHERE repo = ${repo}`
+    await rerank(tx, input.refs, order, deps.now())
+  })
+  const relations = List(run.result?.relations)
+  const all = relations instanceof type.errors ? [] : relations
+  const proposed = all.slice(0, PLAN_RELATIONS_MAX)
+  let written = 0
+  let skipped = all.length - proposed.length
+  for (const raw of proposed) {
+    const relation = Relation(raw)
+    if (
+      relation instanceof type.errors || relation.kind !== `blocked_by` ||
+      !candidates.has(relation.from) || relation.from.toLowerCase() === relation.to.toLowerCase()
+    ) {
+      skipped++
+      continue
+    }
+    try {
+      const blocker = await deps.github.linkBlockedBy(relation.from, relation.to)
+      await saveIssueLink(deps.sql, relation.from, relation.to, blocker, deps.now())
+      written++
+    } catch (error) {
+      await note(
+        `could not link ${relation.from} blocked by ${relation.to}: ${(error as Error).message}`,
+      )
+    }
+  }
+  await note(
+    `order of ${order.length} applied to ${repo}, ${ignored} entries left out; ` +
+      `${written} of ${all.length} relations written, ${skipped} left out`,
+  )
+}
+
+/**
+ * Hands the ranks the queued items of `refs` hold out again in `order`: the items it names first,
+ * in its order, inside each source group (`ordered`), then the rest by rank. An unblock item at rank
+ * 0 is left as it is.
+ */
+async function rerank(
+  tx: postgres.TransactionSql,
+  refs: readonly string[],
+  order: readonly string[],
+  now: Date,
+): Promise<void> {
+  const rows = await tx<{ issue: string; title: string; source: string; rank: number }[]>`
+    SELECT issue, title, source, rank FROM queue_items
+     WHERE issue = ANY(${tx.array([...refs])}) AND status = ${QueueStatus.Queued} AND rank > 0
+     ORDER BY rank, issue`
+  const ranks = rows.map((row) => row.rank)
+  for (const [index, row] of ordered(rows, order).entries()) {
+    if (row.rank === ranks[index]) continue
+    await tx`UPDATE queue_items SET rank = ${ranks[index]}, updated_at = ${now}
+      WHERE issue = ${row.issue} AND status = ${QueueStatus.Queued} AND rank > 0`
+  }
+}

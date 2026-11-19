@@ -7,7 +7,6 @@ import {
   blockedReason,
   CHECKS_RUNNING,
   DecisionKind,
-  LIVE_LATER,
   MERGING,
   oldQueueHolds,
   RELEASING,
@@ -377,7 +376,7 @@ const SILENT_ROWS: [string, Partial<DecisionRow>][] = [
   [`a dropped item`, { kind: DecisionKind.Dropped, reason: `no longer a candidate` }],
   [`an unreadable blocker list`, { reason: `gh could not read what blocks it` }],
   [`too many needs`, { reason: `it names 51 issues it needs first, over 50` }],
-  [`a live project's stop`, { kind: DecisionKind.Stopped, reason: LIVE_LATER }],
+  [`a live planning run`, { kind: DecisionKind.Plan, reason: `plan ${SEED}: 2 candidates` }],
   [`a continuation`, { kind: DecisionKind.WouldContinue, reason: `continue parked run r1` }],
   [`a refused continuation`, { reason: `continue r1: ${anotherRunWorks(PARKED)}` }],
   [`a gate-sweep start`, {

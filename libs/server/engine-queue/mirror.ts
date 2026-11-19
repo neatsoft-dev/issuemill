@@ -110,6 +110,26 @@ export async function readParked(sql: postgres.Sql, id: string): Promise<ParkedS
   return row ?? null
 }
 
+/** A relation recorded on GitHub between a candidate and another issue (`engine_issue_links`). */
+export interface RecordedRelation {
+  from: string
+  to: string
+  kind: string
+  /** Whether `to` is open; `null` when unknown. */
+  open: boolean | null
+}
+
+/** The most relations a planning run's brief lists. */
+export const RELATIONS_MAX = 200
+
+/** The relations recorded from each of `refs`, at most {@link RELATIONS_MAX}, for a planning brief. */
+export function readRelations(sql: postgres.Sql, refs: readonly string[]) {
+  return sql<RecordedRelation[]>`
+    SELECT from_issue AS "from", to_issue AS "to", kind, open FROM engine_issue_links
+     WHERE from_issue = ANY(${sql.array([...refs])}) ORDER BY from_issue, kind, to_issue
+     LIMIT ${RELATIONS_MAX}`
+}
+
 /** Everything the tick reads from the mirror, from one snapshot. */
 export interface Inputs {
   /** Why the pass is paused, or `null`: the old engine's pause, or the own one on a live pass. */

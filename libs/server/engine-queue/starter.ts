@@ -1,6 +1,7 @@
 /**
  * The starter (docs/engine-queue.md, "When a pass runs"): after a tick has committed, it starts one
- * lead run for each `start` and each `continue` decision, through the run lifecycle
+ * lead run for each `start` and each `continue` decision, and one planning run for each `plan`
+ * decision, through the run lifecycle
  * (`@server/engine-runs`). Only the dispatcher calls it; `engine:tick` records its decisions and
  * starts nothing. Every machine access is a port, so the tests run no process. Nothing throws out
  * of a pass: a refusal or a failure is one log line.
@@ -11,9 +12,10 @@ import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { RunMode } from "@domain/engine"
 import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
-import type { ParkedStart } from "./mirror.ts"
+import type { ParkedStart, RecordedRelation } from "./mirror.ts"
 import { MODELS } from "./parked.ts"
-import { type Decision, DecisionKind, type QueueItem } from "./queue.ts"
+import { TOOLING_REPOS } from "./plan.ts"
+import { type Decision, DecisionKind, type PlanStart, type QueueItem } from "./queue.ts"
 import { ISSUE_REF } from "./refs.ts"
 
 /** The old engine's service: while it may be running, the new engine starts nothing. */
@@ -30,6 +32,17 @@ export const LEAD_BUDGET_MICROS = 100_000_000
 export const LEAD_MAX_TURNS = 99_999
 /** How long a claim holds its item: the run's deadline plus 15 minutes, as in the old engine. */
 export const LEAD_LEASE_MS = (LEAD_DEADLINE_SEC + 900) * 1000
+
+/** The text every planning run's brief starts with. */
+export const PLAN_BRIEF_FILE = new URL(`./plan-brief.md`, import.meta.url)
+
+/** A planning run's limits, as the old engine's: 20 minutes, $5 and 40 turns. */
+export const PLAN_DEADLINE_SEC = 1_200
+export const PLAN_BUDGET_MICROS = 5_000_000
+export const PLAN_MAX_TURNS = 40
+
+/** A repository the starter plans: `owner/name`, each part a plain folder name. */
+const REPO = /^[\w.-]+\/[\w.-]+$/
 
 /** The longest GitHub-sourced value a brief or a log line carries. */
 const LINE_MAX = 500
@@ -55,6 +68,12 @@ export interface StarterDeps {
   claimParked(parkedId: string, runId: string, now: Date): Promise<boolean>
   /** Lets the parked run the run `runId` claimed wait again. */
   giveBackParked(runId: string): Promise<void>
+  /** The text of {@link PLAN_BRIEF_FILE}. */
+  planBrief(): Promise<string>
+  /** Records `refs` as `repo`'s planning input; false when a start was claimed too recently. */
+  claimPlan(repo: string, refs: readonly string[], now: Date): Promise<boolean>
+  /** The relations already recorded from the candidates `refs`. */
+  readRelations(refs: readonly string[]): Promise<RecordedRelation[]>
   /** Closes the `runs` rows left running by a unit that died before `finish`. */
   closeDeadRuns(): Promise<void>
   /** Starts one run through the lifecycle. */
@@ -196,6 +215,108 @@ async function continueOne(deps: StarterDeps, parkedId: string, brief: string): 
   }
 }
 
+/**
+ * The brief of the planning run on `plan`: the shared text, the repository, its candidates in the
+ * queue's order now, and the relations already recorded from them. Every GitHub-written value is
+ * on one line of its own.
+ */
+export function planBriefText(
+  brief: string,
+  plan: PlanStart,
+  relations: readonly RecordedRelation[],
+): string {
+  const candidates = plan.candidates.map((candidate) =>
+    `- ${oneLine(candidate.issue)}: ${oneLine(candidate.title)} (source: ${
+      oneLine(candidate.source)
+    })`
+  )
+  const known = relations.map((relation) => {
+    const state = relation.open === null ? `` : relation.open ? ` (open)` : ` (closed)`
+    return `- ${oneLine(relation.from)} ${oneLine(relation.kind)} ${oneLine(relation.to)}${state}`
+  })
+  return [
+    brief.trim(),
+    `## Your repository`,
+    plan.repo,
+    `## Candidates, in the queue's order now`,
+    candidates.join(`\n`),
+    `## Relations already recorded`,
+    known.length ? known.join(`\n`) : `None.`,
+  ].join(`\n\n`)
+}
+
+/**
+ * Why `plan` may not be started, or `null`: its repository must be `owner/name` with plain folder
+ * names, since its folder is `<home>/sync/code/<name>`, and each candidate an issue of it or of a
+ * {@link TOOLING_REPOS} repository, which the first focus repository's plan carries
+ * (`projectPlans`). The folder comes from the repository alone, never from a candidate.
+ */
+export function planRefusal(plan: PlanStart): string | null {
+  const parts = plan.repo.split(`/`)
+  if (!REPO.test(plan.repo) || parts.some((part) => part === `.` || part === `..`)) {
+    return `its repository ${oneLine(plan.repo)} is no owner/name`
+  }
+  const other = plan.candidates.find((candidate) => {
+    const repo = ISSUE_REF.exec(candidate.issue)?.[1] ?? ``
+    return repo !== plan.repo && !TOOLING_REPOS.includes(repo)
+  })
+  return other
+    ? `its candidate ${oneLine(other.issue)} is no issue of ${plan.repo} or a tooling repository`
+    : null
+}
+
+/** The planning run on `plan`, in its repository's folder under `<home>/sync/code`. */
+export const planInput = (
+  plan: PlanStart,
+  brief: string,
+  relations: readonly RecordedRelation[],
+  home: string,
+): StartInput => ({
+  name: `plan ${plan.repo}`,
+  mode: RunMode.Plan,
+  model: `opus`,
+  effort: `medium`,
+  cwd: `${home}/sync/code/${plan.repo.slice(plan.repo.indexOf(`/`) + 1)}`,
+  deadlineSec: PLAN_DEADLINE_SEC,
+  budgetMicros: PLAN_BUDGET_MICROS,
+  maxTurns: PLAN_MAX_TURNS,
+  allow: [],
+  brief: planBriefText(brief, plan, relations),
+})
+
+/**
+ * Claims `plan`'s planning input and starts its planning run, and logs how that went. The claim is
+ * kept after a failed start too, as the old engine keeps its stamp: a broken unit is not retried on
+ * every pass.
+ */
+async function planOne(deps: StarterDeps, plan: PlanStart, brief: string): Promise<void> {
+  const label = `plan ${oneLine(plan.repo)}`
+  try {
+    const refused = planRefusal(plan)
+    if (refused) return deps.log(`starter: ${label} refused: ${refused}`)
+    const refs = plan.candidates.map((candidate) => candidate.issue).sort()
+    if (!await deps.claimPlan(plan.repo, refs, deps.now())) {
+      return deps.log(`starter: ${label} skipped: another start claimed it`)
+    }
+    const relations = await deps.readRelations(refs)
+    const { body } = await deps.start(planInput(plan, brief, relations, deps.home))
+    if (body.success) return deps.log(`starter: ${label} started: ${JSON.stringify(body.output)}`)
+    deps.log(`starter: ${label} failed: ${oneLine(body.error)}`)
+  } catch (error) {
+    deps.log(`starter: ${label} failed: ${messageOf(error)}`)
+  }
+}
+
+/** The text `read` gives, or why it cannot brief a run: it failed or is blank. */
+async function briefOf(read: () => Promise<string>, name: string): Promise<string | Error> {
+  try {
+    const brief = await read()
+    return brief.trim() ? brief : new Error(`the ${name} brief is empty`)
+  } catch (error) {
+    return new Error(messageOf(error))
+  }
+}
+
 /** Why this pass may not start or merge anything, or `null` when it may. A failed read refuses. */
 export async function guard(deps: Pick<StarterDeps, `oldEngineState`>): Promise<string | null> {
   try {
@@ -258,15 +379,16 @@ export async function startUnqueued(
 }
 
 /**
- * Starts one lead run per `start` decision and per `continue` decision, in order. A pass without
- * one checks nothing. The old engine's state is read once, and anything but a stopped state
- * refuses every start of the pass. A failed start is logged and the next decision still goes on.
+ * Starts one lead run per `start` decision and per `continue` decision, in order, then one planning
+ * run per `plan` decision. A pass without one checks nothing. The old engine's state is read once,
+ * and anything but a stopped state refuses every start of the pass. A brief that cannot be read
+ * refuses the starts that need it. A failed start is logged and the next decision still goes on.
  */
 export async function startDecided(
   decisions: readonly Decision[],
   deps: StarterDeps,
 ): Promise<void> {
-  const starts = decisions.flatMap((decision) => {
+  const leads = decisions.flatMap((decision) => {
     if (decision.kind === DecisionKind.Start && decision.issue) {
       return [(brief: string) => startOne(deps, decision.issue!, brief)]
     }
@@ -275,15 +397,27 @@ export async function startDecided(
     }
     return []
   })
-  if (starts.length === 0) return
+  const plans = decisions.flatMap((decision) =>
+    decision.kind === DecisionKind.Plan && decision.plan
+      ? [(brief: string) => planOne(deps, decision.plan!, brief)]
+      : []
+  )
+  const count = leads.length + plans.length
+  if (count === 0) return
   const refused = await guard(deps)
-  if (refused) return deps.log(`starter: refused ${starts.length} start(s): ${refused}`)
-  let brief: string
-  try {
-    brief = await deps.leadBrief()
-    if (!brief.trim()) throw new Error(`the lead brief is empty`)
-  } catch (error) {
-    return deps.log(`starter: refused ${starts.length} start(s): ${messageOf(error)}`)
+  if (refused) return deps.log(`starter: refused ${count} start(s): ${refused}`)
+  for (
+    const [starts, read, name] of [
+      [leads, () => deps.leadBrief(), `lead`],
+      [plans, () => deps.planBrief(), `plan`],
+    ] as const
+  ) {
+    if (starts.length === 0) continue
+    const brief = await briefOf(read, name)
+    if (brief instanceof Error) {
+      deps.log(`starter: refused ${starts.length} start(s): ${brief.message}`)
+      continue
+    }
+    for (const start of starts) await start(brief)
   }
-  for (const start of starts) await start(brief)
 }

@@ -4,14 +4,17 @@ import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { RunMode } from "@domain/engine"
+import { PLAN_RELATIONS_MAX } from "@server/engine-queue/apply-plan.ts"
 import { main as tickCli } from "@server/engine-queue/cli.ts"
 import { readSignals, startingPass } from "@server/engine-queue/dispatcher.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
 import { HOLD_UNTIL_UNPAUSED } from "@server/engine-queue/holds.ts"
 import { RedAct } from "@server/engine-queue/merge-green.ts"
 import { USAGE_UNKNOWN } from "@server/engine-queue/stops.ts"
-import { readParked } from "@server/engine-queue/mirror.ts"
+import { readParked, readRelations } from "@server/engine-queue/mirror.ts"
 import { DecisionKind, type QueueItem, QueueStatus } from "@server/engine-queue/queue.ts"
+import { PLAN_MIN_GAP_MS } from "@server/engine-queue/plan.ts"
 import { noLeadRoom } from "@server/engine-queue/room.ts"
 import { type SettleDeps, settleRun } from "@server/engine-queue/settle.ts"
 import {
@@ -23,6 +26,7 @@ import {
 import {
   claimItem,
   claimParked,
+  claimPlan,
   expireClaims,
   giveBackItem,
   giveBackParked,
@@ -198,6 +202,9 @@ function starter(sql: postgres.Sql, onStart: (input: StartInput) => Promise<void
     readParked: (id) => readParked(sql, id),
     claimParked: (parkedId, runId, now) => claimParked(sql, parkedId, runId, now),
     giveBackParked: (runId) => giveBackParked(sql, runId),
+    planBrief: () => Promise.resolve(`The plan brief.`),
+    claimPlan: (repo, refs, now) => claimPlan(sql, repo, refs, now),
+    readRelations: (refs) => readRelations(sql, refs),
     closeDeadRuns: () => Promise.resolve(),
     start: async (input) => {
       await onStart(input)
@@ -450,6 +457,8 @@ const settleOf = (
     ...(rescue ? { rescue } : {}),
   }, {
     id,
+    name: `lead`,
+    mode: RunMode.Lead,
     status,
     result,
     cwd: CWD,
@@ -997,6 +1006,266 @@ Deno.test(`two passes in a row start a live project's item once`, async () => {
     })
     const starts = await sql`SELECT 1 FROM tick_decisions WHERE kind = ${DecisionKind.Start}`
     expect(starts.length).toBe(1)
+  })
+})
+
+/** A pass at `at` on financy's open issues 1 and 2, two candidates for a planning run. */
+async function planPass(sql: postgres.Sql, at: Date, deps: StarterDeps): Promise<void> {
+  const fake = fakeGh()
+  const issues = [issue(1, [`p1-critical`]), issue(2, [`p1-critical`])]
+  fake.issues.set(`spy4x/financy`, issues)
+  for (const repo of [`spy4x/dotfiles`, `spy4x/ringmaster`]) fake.issues.set(repo, [])
+  for (const each of issues) {
+    fake.views.set(`spy4x/financy#${each.number}`, fake.view(each, `spy4x/financy`))
+  }
+  const log: string[] = []
+  await freshUsage(sql, at)
+  const tick = { ...tickDeps(sql, at), github: ghCli(fake.exec) }
+  await startingPass(tick, { ...deps, now: () => at }, (text) => log.push(text))
+  expect(log.at(-1)).toMatch(/^dispatcher: \{"success":true,/)
+}
+
+const planRows = (sql: postgres.Sql) =>
+  sql`SELECT project, issue, reason FROM tick_decisions WHERE kind = ${DecisionKind.Plan}`
+
+Deno.test(`a live project with new candidates starts one planning run over two passes`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    const started: StartInput[] = []
+    const { deps } = starter(sql, (input) => {
+      started.push(input)
+      return Promise.resolve()
+    })
+    await planPass(sql, NOW, deps)
+    // The fake start leaves no running row, so only the claimed input keeps the second pass from
+    // planning again; its free slot starts a lead run.
+    await planPass(sql, NOW, deps)
+    const plans = started.filter((input) => input.mode === RunMode.Plan)
+    expect(plans.map(({ name, mode, cwd }) => ({ name, mode, cwd }))).toEqual([
+      { name: `plan spy4x/financy`, mode: RunMode.Plan, cwd: `/home/me/sync/code/financy` },
+    ])
+    expect(plans[0].brief).toContain(
+      `## Candidates, in the queue's order now\n\n- spy4x/financy#`,
+    )
+    expect(await planRows(sql)).toEqual([
+      { project: `financy`, issue: null, reason: `plan spy4x/financy: 2 candidates` },
+    ])
+    expect(await sql`SELECT repo, refs, at FROM tick_plan_inputs`).toEqual([
+      { repo: `spy4x/financy`, refs: [`spy4x/financy#1`, `spy4x/financy#2`], at: NOW },
+    ])
+  })
+})
+
+Deno.test(`a running planning run of a live project keeps a second one from starting`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+        max_turns, started_at, status)
+      VALUES (${uuidV7()}, 'plan', ${RunMode.Plan}, 'opus', 'medium', '/home/me/sync/code/financy',
+        1200, 5000000, 40, ${NOW}, ${RunStatus.Running})`
+    const started: StartInput[] = []
+    const { deps } = starter(sql, (input) => {
+      started.push(input)
+      return Promise.resolve()
+    })
+    await planPass(sql, NOW, deps)
+    expect(started).toEqual([])
+    expect(await planRows(sql)).toEqual([])
+  })
+})
+
+Deno.test(`a planning start is claimed once per gap: a second claim fails until 12 hours pass`, async () => {
+  await withSchema(async (sql) => {
+    const refs = [`spy4x/financy#1`]
+    const later = (ms: number) => new Date(NOW.getTime() + ms)
+    expect(await claimPlan(sql, `spy4x/financy`, refs, NOW)).toBe(true)
+    expect(await claimPlan(sql, `spy4x/financy`, refs, later(PLAN_MIN_GAP_MS - 1))).toBe(false)
+    expect(await claimPlan(sql, `spy4x/seed`, refs, NOW)).toBe(true)
+    expect(await claimPlan(sql, `spy4x/financy`, [], later(PLAN_MIN_GAP_MS))).toBe(true)
+    expect(await sql`SELECT refs, at FROM tick_plan_inputs WHERE repo = 'spy4x/financy'`)
+      .toEqual([{ refs: [], at: later(PLAN_MIN_GAP_MS) }])
+  })
+})
+
+const FINANCY_REFS = [1, 2, 3].map((n) => `spy4x/financy#${n}`)
+
+/**
+ * A planning run on financy whose input named issues 1 to 3, queued at ranks 1, 3 and 4 around a
+ * seed item at rank 2, plus the `tooling` candidates queued from rank 5 on, settled with `status`
+ * and `result`; GitHub answers the links. Answers its id.
+ */
+async function settlePlan(
+  sql: postgres.Sql,
+  result: Record<string, unknown> | null,
+  status = RunStatus.Done,
+  gh: FakeGh = fakeGh(),
+  tooling: readonly string[] = [],
+) {
+  await claimPlan(sql, `spy4x/financy`, [...FINANCY_REFS, ...tooling], NOW)
+  const ranks = [1, 3, 4, 2, ...tooling.map((_, index) => 5 + index)]
+  for (const [index, ref] of [...FINANCY_REFS, `spy4x/seed#9`, ...tooling].entries()) {
+    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, planned_at,
+        updated_at)
+      VALUES (${uuidV7()}, ${ref}, ${ref.split(`/`)[1].split(`#`)[0]}, 't', 'backlog',
+        ${ranks[index]}, ${QueueStatus.Queued}, ${NOW}, ${NOW})`
+  }
+  const id = uuidV7()
+  await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+      max_turns, started_at, ended_at, status)
+    VALUES (${id}, 'plan spy4x/financy', ${RunMode.Plan}, 'opus', 'medium',
+      '/home/me/sync/code/financy', 1200, 5000000, 40, ${NOW}, ${NOW}, ${status})`
+  await settleRun({
+    sql,
+    github: { ...ghCli(gh.exec), isOpen: () => Promise.reject(new Error(`asked GitHub`)) },
+    now: () => NOW,
+  }, {
+    id,
+    name: `plan spy4x/financy`,
+    mode: RunMode.Plan,
+    status,
+    result,
+    cwd: `/home/me/sync/code/financy`,
+    startedAt: NOW,
+  })
+  return id
+}
+
+/** Every queue item by rank, and the order stored for financy's next plan. */
+const planOutcome = async (sql: postgres.Sql) => ({
+  ranks: (await sql`SELECT issue, rank FROM queue_items ORDER BY rank, issue`)
+    .map((row) => `${row.issue}@${row.rank}`),
+  order: (await sql`SELECT order_refs FROM tick_plan_inputs WHERE repo = 'spy4x/financy'`)[0]
+    ?.order_refs,
+})
+
+const UNTOUCHED = {
+  ranks: [`spy4x/financy#1@1`, `spy4x/seed#9@2`, `spy4x/financy#2@3`, `spy4x/financy#3@4`],
+  order: null,
+}
+
+Deno.test(`a done planning run's order ranks its candidates now and is kept for the next plan`, async () => {
+  await withSchema(async (sql) => {
+    const order = [`spy4x/financy#3`, `spy4x/seed#9`, `spy4x/financy#1`, `spy4x/financy#3`, 42]
+    const id = await settlePlan(sql, { status: `done`, order })
+    expect(await planOutcome(sql)).toEqual({
+      // The seed item keeps its place: only financy's own ranks are handed out again.
+      ranks: [`spy4x/financy#3@1`, `spy4x/seed#9@2`, `spy4x/financy#1@3`, `spy4x/financy#2@4`],
+      order: [`spy4x/financy#3`, `spy4x/financy#1`],
+    })
+    expect(await notesOf(sql, id)).toEqual([
+      `plan: order of 2 applied to spy4x/financy, 3 entries left out; ` +
+      `0 of 0 relations written, 0 left out`,
+    ])
+  })
+})
+
+Deno.test(`a planning run links only a candidate's blocked_by relation to the owner's issue`, async () => {
+  await withSchema(async (sql) => {
+    const gh = fakeGh()
+    gh.restIssues.set(`spy4x/seed#4`, SEED_4)
+    const relations = [
+      { from: `spy4x/financy#1`, to: `spy4x/seed#4`, kind: `blocked_by`, reason: `r` },
+      { from: `spy4x/seed#9`, to: `spy4x/seed#4`, kind: `blocked_by` },
+      { from: `spy4x/financy#2`, to: `denoland/deno#1`, kind: `blocked_by` },
+      { from: `spy4x/financy#2`, to: `spy4x/seed#4`, kind: `related` },
+      { from: `spy4x/financy#2`, to: `spy4x/FINANCY#2`, kind: `blocked_by` },
+      { from: `spy4x/financy#2`, to: `spy4x/seed#4`, kind: `duplicate` },
+      `spy4x/financy#3 blocked_by spy4x/seed#4`,
+    ]
+    const id = await settlePlan(sql, { order: [], relations }, RunStatus.Done, gh)
+    expect(gh.blockedBy.get(`spy4x/financy#1`)).toEqual([SEED_4])
+    expect(linkPosts(gh)).toHaveLength(1)
+    expect((await issueLinks(sql)).map((link) => `${link.from_issue} ${link.to_issue}`))
+      .toEqual([`spy4x/financy#1 spy4x/seed#4`])
+    expect(await notesOf(sql, id)).toEqual([
+      `plan: order of 0 applied to spy4x/financy, 0 entries left out; ` +
+      `1 of 7 relations written, 6 left out`,
+    ])
+  })
+})
+
+Deno.test(`a planning run orders and links its tooling candidates as its own`, async () => {
+  await withSchema(async (sql) => {
+    const gh = fakeGh()
+    gh.restIssues.set(`spy4x/seed#4`, SEED_4)
+    const order = [`spy4x/dotfiles#7`, `spy4x/financy#2`]
+    const relations = [{ from: `spy4x/dotfiles#7`, to: `spy4x/seed#4`, kind: `blocked_by` }]
+    const id = await settlePlan(sql, { order, relations }, RunStatus.Done, gh, [`spy4x/dotfiles#7`])
+    expect(await planOutcome(sql)).toEqual({
+      ranks: [
+        `spy4x/dotfiles#7@1`,
+        `spy4x/seed#9@2`,
+        `spy4x/financy#2@3`,
+        `spy4x/financy#1@4`,
+        `spy4x/financy#3@5`,
+      ],
+      order,
+    })
+    expect(gh.blockedBy.get(`spy4x/dotfiles#7`)).toEqual([SEED_4])
+    expect(await notesOf(sql, id)).toEqual([
+      `plan: order of 2 applied to spy4x/financy, 0 entries left out; ` +
+      `1 of 1 relations written, 0 left out`,
+    ])
+  })
+})
+
+Deno.test(`a planning run's relations past the 50th are left out unread`, async () => {
+  await withSchema(async (sql) => {
+    const gh = fakeGh()
+    gh.restIssues.set(`spy4x/seed#4`, SEED_4)
+    const related = { from: `spy4x/financy#1`, to: `spy4x/seed#4`, kind: `related` }
+    const relations = [
+      ...Array(PLAN_RELATIONS_MAX).fill(related),
+      { ...related, kind: `blocked_by` },
+    ]
+    const id = await settlePlan(sql, { order: [], relations }, RunStatus.Done, gh)
+    expect(linkPosts(gh)).toEqual([])
+    expect(await notesOf(sql, id)).toEqual([
+      `plan: order of 0 applied to spy4x/financy, 0 entries left out; ` +
+      `0 of 51 relations written, 51 left out`,
+    ])
+  })
+})
+
+for (
+  const [what, result, status, note] of [
+    [`a failed planning run`, { order: [`spy4x/financy#3`] }, RunStatus.Failed, `ended failed`],
+    [
+      `an answer whose order is no list`,
+      { order: `spy4x/financy#3` },
+      RunStatus.Done,
+      `the answer has no order`,
+    ],
+    [`a run with no answer`, null, RunStatus.Done, `the answer has no order`],
+  ] as const
+) {
+  Deno.test(`${what} leaves the queue and the stored order as they are, and says why`, async () => {
+    await withSchema(async (sql) => {
+      const id = await settlePlan(sql, result, status)
+      expect(await planOutcome(sql)).toEqual(UNTOUCHED)
+      expect(await notesOf(sql, id)).toEqual([`plan: ${note}; the queue keeps its order`])
+    })
+  })
+}
+
+Deno.test(`settling a planning run twice leaves the same queue`, async () => {
+  await withSchema(async (sql) => {
+    const result = { order: [`spy4x/financy#2`] }
+    await settlePlan(sql, result)
+    const once = await planOutcome(sql)
+    const id = uuidV7()
+    await runRow(sql, id, RunStatus.Done)
+    await settleRun({ sql, github: ghCli(fakeGh().exec), now: () => NOW }, {
+      id,
+      name: `plan spy4x/financy`,
+      mode: RunMode.Plan,
+      status: RunStatus.Done,
+      result,
+      cwd: `/w`,
+      startedAt: NOW,
+    })
+    expect(await planOutcome(sql)).toEqual(once)
+    expect(once.ranks[0]).toBe(`spy4x/financy#2@1`)
   })
 })
 

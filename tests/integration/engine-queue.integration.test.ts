@@ -23,10 +23,11 @@ import {
   WATCHING,
 } from "@server/engine-queue/queue.ts"
 import type { LoadSignals } from "@server/engine-queue/load-hold.ts"
+import { PLAN_MAX_AGE_MS, PLAN_MIN_GAP_MS } from "@server/engine-queue/plan.ts"
 import { leadBriefText } from "@server/engine-queue/starter.ts"
 import { ownInputs } from "@server/engine-queue/own-settings.ts"
 import { NO_FOCUS, USAGE_UNKNOWN } from "@server/engine-queue/stops.ts"
-import { claimParked, readBriefItem } from "@server/engine-queue/store.ts"
+import { claimParked, claimPlan, readBriefItem } from "@server/engine-queue/store.ts"
 import { STALE_NOTE, tick } from "@server/engine-queue/tick.ts"
 import { type ConditionReads, MAX_WATCH_MS } from "@server/engine-queue/wakes.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
@@ -944,9 +945,7 @@ Deno.test(`the tick never runs anything but gh, in shadow mode or off it`, async
 
 Deno.test(`a start takes its project's lead slot, so the next item waits for one`, async () => {
   await withSchema(async (sql) => {
-    await project(sql, FINANCY, 1)
-    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
-      VALUES ('financy', FALSE, ${NOW})`
+    await liveFinancy(sql)
     await ownUsage(sql)
     await tick(deps(sql, github(issue(1, [`p1-critical`]), issue(2, [`p1-critical`]))))
     const rows = (await decisions(sql)).filter((d) => d.issue !== null)
@@ -1215,6 +1214,50 @@ Deno.test(`a live parked run is decided as a continue, and a shadow one only wou
       DecisionKind.WouldContinue,
       `continue parked run ${id}`,
     ])
+  })
+})
+
+Deno.test(`a live project's own planning input holds its next plan until it is 12 hours old`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 5)
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+      VALUES ('financy', FALSE, ${NOW})`
+    await ownUsage(sql)
+    // The mirrored input is a week old; the starter's own, newer one is the last input.
+    await meta(
+      sql,
+      `planner_input:${FINANCY}`,
+      JSON.stringify({ at: new Date(NOW.getTime() - PLAN_MAX_AGE_MS).toISOString(), refs: [] }),
+    )
+    await claimPlan(sql, FINANCY, [`${FINANCY}#1`], new Date(NOW.getTime() - PLAN_MIN_GAP_MS + 1))
+    const plans = async () =>
+      (await tick(deps(sql, github(issue(1), issue(2)))))?.decisions
+        .filter((d) => d.kind === DecisionKind.Plan).map((d) => d.plan)
+    expect(await plans()).toEqual([])
+    await sql`UPDATE tick_plan_inputs SET at = ${new Date(NOW.getTime() - PLAN_MIN_GAP_MS)}`
+    expect(await plans()).toEqual([{
+      repo: FINANCY,
+      candidates: [
+        { issue: `${FINANCY}#1`, title: `Issue 1`, source: expect.any(String) },
+        { issue: `${FINANCY}#2`, title: `Issue 2`, source: expect.any(String) },
+      ],
+    }])
+  })
+})
+
+Deno.test(`a live project's next plan follows the order its last planning run gave`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 5)
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+      VALUES ('financy', FALSE, ${NOW})`
+    await ownUsage(sql)
+    await claimPlan(sql, FINANCY, [`${FINANCY}#1`, `${FINANCY}#2`], NOW)
+    await sql`UPDATE tick_plan_inputs SET order_refs = ${
+      sql.array([`${FINANCY}#2`, `${FINANCY}#1`])
+    }`
+    await tick(deps(sql, github(issue(1), issue(2))))
+    const rows = await sql`SELECT issue FROM queue_items ORDER BY rank, issue`
+    expect(rows.map((row) => row.issue)).toEqual([`${FINANCY}#2`, `${FINANCY}#1`])
   })
 })
 
