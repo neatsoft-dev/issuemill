@@ -14,7 +14,8 @@ applied, the mirror filling `engine_projects`, and `gh` signed in on the `PATH`.
 
 ## What it reads
 
-Every registered project's repository (`engine_projects`, in the mirror's order), then
+Every registered project's repository (`engine_projects`, in the mirror's order, then
+`projects_added` by name), then
 `spy4x/dotfiles` and `spy4x/ringmaster`, once each, whatever their lead limit. For each, two `gh`
 calls, both read-only: the open issues with their bodies (at most 200) and the open pull requests
 with their checks and comments (at most 100). Every answer is checked against its expected shape

@@ -334,8 +334,9 @@ interface WakeRow {
 
 /**
  * What the old queue's `queued` and `waiting` rows wake on now, each distinct JSR version, pipeline
- * and pipelines hold read once. For a live project, `waits_on` comes from the new queue's waiting
- * rows instead (`carry-over.ts`), and its old rows add only their watches. A settled watch wakes its row before anything else does, as the old
+ * and pipelines hold read once. A live project's old rows add nothing: its `waits_on` comes from the
+ * new queue's waiting rows instead (`carry-over.ts`), and its watches from the new queue's queued
+ * rows. A settled watch wakes its row before anything else does, as the old
  * tick settles watches first; then the first entry of `waits_on` that holds names the wake: a
  * published version, a pipelines hold Woodpecker finds met (not met or unreadable keeps it
  * waiting), or a start date arrived at `now`, which needs no read. A published version whose release
@@ -353,7 +354,7 @@ export async function readWakes(
      WHERE status IN ('queued', 'waiting')
        AND (watches IS NOT NULL OR (status = 'waiting' AND waits_on IS NOT NULL))
      ORDER BY issue`
-  // A live project's waits are the new queue's own: its old rows keep only their watches.
+  // A live project's waits and watches are the new queue's own: its old rows never change again.
   const live = await liveProjects(tx)
   const isLive = (issue: string) => live.has(projectOf(issue))
   const ownWaiting = (await tx<WakeRow[]>`
@@ -361,7 +362,7 @@ export async function readWakes(
       FROM queue_items WHERE status = ${QueueStatus.Waiting} AND cardinality(waits_on) > 0
      ORDER BY issue`).filter((row) => isLive(row.issue))
   const ownWaits = new Map(ownWaiting.map((row) => [row.issue, stringList(row.waitsOn)]))
-  const kept = old.filter((row) => !isLive(row.issue) || row.watches !== null)
+  const kept = old.filter((row) => !isLive(row.issue))
   const listed = new Set(kept.map((row) => row.issue))
   const rows = [...kept, ...ownWaiting.filter((row) => !listed.has(row.issue))]
     .sort((a, b) => a.issue.localeCompare(b.issue))

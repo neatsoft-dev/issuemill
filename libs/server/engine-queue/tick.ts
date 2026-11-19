@@ -24,7 +24,7 @@ import {
   updatedTimes,
   waitOnBlockers,
 } from "./build.ts"
-import { carryOldHolds, withoutLiveHolds } from "./carry-over.ts"
+import { carryOldHolds, withoutLiveOldQueue } from "./carry-over.ts"
 import { focusBlockers, focusRepos, inFocus } from "./focus.ts"
 import { adoptGates, sweepGates } from "./gate-sweep.ts"
 import type { GitHub } from "./github.ts"
@@ -310,7 +310,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
     const live = await liveProjects(tx)
     const mirrored = await readInputs(tx, now)
     const inputs = live.size > 0
-      ? withoutLiveHolds(await ownInputs(tx, mirrored, now), live)
+      ? withoutLiveOldQueue(await ownInputs(tx, mirrored, now), live)
       : mirrored
     // Before the stops, as in the old tick: a gate-passed PR is adopted at any limit.
     decisions.push(...await adoptGates(tx, swept.found, inputs.running, now))

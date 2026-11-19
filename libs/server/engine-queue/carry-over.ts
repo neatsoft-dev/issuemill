@@ -3,14 +3,16 @@
  * project owns its queue"). The old engine is off, so its `waiting`, `blocked` and `done` rows never
  * change again; obeyed as they stand, they would hold their items forever. The first pass after a
  * project goes live copies each hold into `queue_items`, where the new queue's own wakes and
- * answers move it on, and from then on the tick reads no old hold of that project.
+ * answers move it on, and from then on the tick reads nothing of that project's old queue
+ * ({@link withoutLiveOldQueue}).
  *
  * @module
  */
 import type postgres from "postgres"
 import { newItem, type Rows } from "./build.ts"
 import type { HeldItem, Inputs } from "./mirror.ts"
-import { QueueStatus } from "./queue.ts"
+import { type QueueItem, QueueStatus } from "./queue.ts"
+import { shadowMains } from "./red-main.ts"
 import { projectOf } from "./refs.ts"
 import { markHoldsCarried, saveItem, uncarriedProjects } from "./store.ts"
 
@@ -21,8 +23,20 @@ const CARRIED: Record<string, QueueStatus> = {
   done: QueueStatus.Done,
 }
 
-/** The statuses of a row the new queue does not own yet: no run, wait or answer has moved it. */
+/** The statuses of a row the new queue may not own yet. */
 const UNOWNED = [QueueStatus.Queued, QueueStatus.Dropped]
+
+/**
+ * Whether the new queue moved `item` by itself, so a carried hold must not overwrite it: its status
+ * is not {@link UNOWNED}, it names a run, it holds a handoff, merges or failed attempts (a run's
+ * answer, or the gate sweep's adoption of a gate-passed PR), or it is queued with a reason, which
+ * only the new queue gives a queued row: a wake's note, a settled watch, or a run's end such as
+ * `stopped`.
+ */
+export const ownedByNewQueue = (item: QueueItem) =>
+  !UNOWNED.includes(item.status) || item.runId !== null || item.handoff !== null ||
+  item.merges !== null || item.attempts > 0 ||
+  (item.status === QueueStatus.Queued && item.reason !== null)
 
 /** The reason a carried row records: the old status and the old reason. */
 export const fromOldQueue = (held: Pick<HeldItem, `status` | `reason`>) =>
@@ -35,8 +49,9 @@ export const fromOldQueue = (held: Pick<HeldItem, `status` | `reason`>) =>
  * The row is saved with the pass time, so a pass that stops before the walk loses the old stamp
  * (rare: a project goes live once). `blocked` and `done`
  * become their new statuses. Only a row the new queue does not own yet takes a hold: a queued or
- * dropped row that names no run, or none, which the hold creates from the old row's title, source
- * and rank, so a later plan cannot queue it as new. Any other row keeps its own state.
+ * dropped row nothing of the new queue moved ({@link ownedByNewQueue}), or none, which the hold
+ * creates from the old row's title, source and rank, so a later plan cannot queue it as new. Any
+ * other row keeps its own state.
  */
 export function carryHolds(
   rows: Rows,
@@ -48,7 +63,7 @@ export function carryHolds(
     const status = CARRIED[hold.status]
     if (status === undefined || !projects.has(projectOf(hold.issue))) continue
     let item = rows.items.get(hold.issue)
-    if (item && (item.runId !== null || !UNOWNED.includes(item.status))) continue
+    if (item && ownedByNewQueue(item)) continue
     if (!item) {
       item = newItem(hold.issue, hold.title, hold.source, hold.rank)
       rows.items.set(hold.issue, item)
@@ -84,14 +99,76 @@ export async function carryOldHolds(
 }
 
 /**
- * `inputs` without the old queue's holds of the `live` projects: the new queue owns those items, so
- * neither the walk, the plan's settled issues nor `milestoneFirst` reads their old status.
+ * The fields of {@link Inputs} that are no old-queue state: settings, runs, and `handoffs`. A
+ * handoff is text an old lead left for the next run, not a hold, and {@link carryHolds} does not
+ * carry it, so a live project still reads it rather than lose that work.
  */
-export function withoutLiveHolds(inputs: Inputs, live: ReadonlySet<string>): Inputs {
-  const own = (issue: string) => !live.has(projectOf(issue))
-  return {
-    ...inputs,
-    held: new Map([...inputs.held].filter(([issue]) => own(issue))),
-    blockedOrDone: inputs.blockedOrDone.filter(own),
+const NOT_OLD_QUEUE = [
+  `paused`,
+  `budgetUsd`,
+  `spentMicros`,
+  `ceiling`,
+  `usage`,
+  `focus`,
+  `focusToday`,
+  `limits`,
+  `orders`,
+  `planInputs`,
+  `running`,
+  `parked`,
+  `idleHolds`,
+  `endedRuns`,
+  `loadLimits`,
+  `finishing`,
+  `handoffs`,
+] as const satisfies readonly (keyof Inputs)[]
+
+/** The fields of {@link Inputs} the old queue's rows, releases and red mains fill. */
+type OldQueueField = Exclude<keyof Inputs, typeof NOT_OLD_QUEUE[number]>
+
+/** Whether `ref` (`owner/repo#n`) belongs to a project in shadow mode. */
+const shadow = (live: ReadonlySet<string>) => (ref: string) => !live.has(projectOf(ref))
+const issues = (refs: string[], live: ReadonlySet<string>) => refs.filter(shadow(live))
+const rowsOf = <T extends { issue: string }>(list: T[], live: ReadonlySet<string>) =>
+  list.filter((row) => shadow(live)(row.issue))
+
+/**
+ * How each old-queue field drops a live project's entries. Every field of {@link Inputs} is either
+ * here or in {@link NOT_OLD_QUEUE}, so the type check fails until a new field is classified.
+ */
+const DROP_LIVE: {
+  [K in OldQueueField]: (value: Inputs[K], live: ReadonlySet<string>) => Inputs[K]
+} = {
+  claimed: issues,
+  taken: issues,
+  merging: issues,
+  releasing: issues,
+  watching: issues,
+  waitingMerges: issues,
+  blockedOrDone: issues,
+  mergeAfter: issues,
+  mergeStopped: issues,
+  held: (held, live) => new Map([...held].filter(([issue]) => shadow(live)(issue))),
+  pendingMerges: rowsOf,
+  releases: rowsOf,
+  releaseChain: rowsOf,
+  redMains: shadowMains,
+}
+
+/** Every old-queue field of {@link Inputs}, which a live project never reads. */
+export const OLD_QUEUE_FIELDS = Object.keys(DROP_LIVE) as OldQueueField[]
+
+/**
+ * `inputs` without anything of the old queue for the `live` projects: their old rows' holds,
+ * claims, merges, watches, merge flags and releases, and the red mains of their repositories. The
+ * old engine is off, so those never change again; the new queue owns the items, the dispatcher a
+ * live repository's red main (`live-red-main.ts`). The handoffs stay ({@link NOT_OLD_QUEUE}).
+ */
+export function withoutLiveOldQueue(inputs: Inputs, live: ReadonlySet<string>): Inputs {
+  const own: Record<string, unknown> = { ...inputs }
+  for (const field of OLD_QUEUE_FIELDS) {
+    const drop = DROP_LIVE[field] as (value: unknown, live: ReadonlySet<string>) => unknown
+    own[field] = drop(inputs[field], live)
   }
+  return own as unknown as Inputs
 }

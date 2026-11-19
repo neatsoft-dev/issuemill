@@ -1,9 +1,10 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import type { Rows } from "./build.ts"
-import { carryHolds, fromOldQueue, withoutLiveHolds } from "./carry-over.ts"
-import type { HeldItem } from "./mirror.ts"
+import { carryHolds, fromOldQueue, OLD_QUEUE_FIELDS, withoutLiveOldQueue } from "./carry-over.ts"
+import type { HeldItem, Inputs } from "./mirror.ts"
 import { QueueStatus } from "./queue.ts"
+import type { MirroredRelease } from "./releases.ts"
 import { inputs, item } from "./testing/inputs.ts"
 
 const OLD = new Date(`2026-11-10T05:00:00.000Z`)
@@ -104,13 +105,91 @@ Deno.test(`holds of a project not being carried change nothing`, () => {
   expect(rows.items.get(`spy4x/seed#1`)!.status).toBe(QueueStatus.Queued)
 })
 
-Deno.test(`a live project's old holds leave the inputs; a shadow project's stay`, () => {
-  const mirrored = inputs({
-    held: heldOf(hold(`spy4x/financy#1`, `waiting`), hold(`spy4x/seed#2`, `done`)),
-    blockedOrDone: [`spy4x/financy#3`, `spy4x/seed#2`],
-  })
-  const own = withoutLiveHolds(mirrored, LIVE)
-  expect([...own.held.keys()]).toEqual([`spy4x/seed#2`])
-  expect(own.blockedOrDone).toEqual([`spy4x/seed#2`])
-  expect(mirrored.held.size).toBe(2)
+const LIVE_ISSUE = `spy4x/financy#1`
+const SHADOW_ISSUE = `spy4x/seed#2`
+
+/** A release of `ref` as the mirror holds it. */
+const release = (ref: string, id: number): MirroredRelease => ({
+  id,
+  repo: ref.split(`#`)[0],
+  issue: ref,
+  version: `1.0.0`,
+  stage: `queued`,
+  joinedTo: null,
+  createdAt: OLD,
+})
+
+/**
+ * One entry of each old-queue field for the live issue and one for the shadow issue. A field
+ * missing here fails the test below, so a new old-queue field gets a sample.
+ */
+const SAMPLES: { [K in (typeof OLD_QUEUE_FIELDS)[number]]: Inputs[K] } = {
+  claimed: [LIVE_ISSUE, SHADOW_ISSUE],
+  taken: [LIVE_ISSUE, SHADOW_ISSUE],
+  merging: [LIVE_ISSUE, SHADOW_ISSUE],
+  releasing: [LIVE_ISSUE, SHADOW_ISSUE],
+  watching: [LIVE_ISSUE, SHADOW_ISSUE],
+  waitingMerges: [LIVE_ISSUE, SHADOW_ISSUE],
+  blockedOrDone: [LIVE_ISSUE, SHADOW_ISSUE],
+  mergeAfter: [LIVE_ISSUE, SHADOW_ISSUE],
+  mergeStopped: [LIVE_ISSUE, SHADOW_ISSUE],
+  held: heldOf(hold(LIVE_ISSUE, `waiting`), hold(SHADOW_ISSUE, `done`)),
+  pendingMerges: [LIVE_ISSUE, SHADOW_ISSUE].map((issue) => ({ issue, merges: [{ pr: issue }] })),
+  releases: [release(LIVE_ISSUE, 1), release(SHADOW_ISSUE, 2)],
+  releaseChain: [LIVE_ISSUE, SHADOW_ISSUE].map((issue) => ({
+    issue,
+    source: `unblock:spy4x/seed#9`,
+    unmerged: true,
+  })),
+  redMains: [`spy4x/financy`, `spy4x/seed`].map((repo) => ({ repo, pipeline: 7, issue: null })),
+}
+
+/** The issue, or for a red main the repository, each entry of `value` names. */
+function namesOf(value: unknown): string[] {
+  const entries = value instanceof Map
+    ? [...value.keys()]
+    : value as (string | { issue: string } | { repo: string; pipeline: number })[]
+  return entries.map((entry) =>
+    typeof entry === `string` ? entry : `pipeline` in entry ? entry.repo : entry.issue
+  )
+}
+
+Deno.test(`every old-queue field drops a live project's entries and keeps a shadow one's`, () => {
+  expect(OLD_QUEUE_FIELDS.toSorted()).toEqual(Object.keys(SAMPLES).toSorted())
+  const mirrored = inputs(SAMPLES)
+  const own = withoutLiveOldQueue(mirrored, LIVE)
+  for (const field of OLD_QUEUE_FIELDS) {
+    const kept = field === `redMains` ? [`spy4x/seed`] : [SHADOW_ISSUE]
+    expect([field, namesOf(own[field])]).toEqual([field, kept])
+    expect([field, namesOf(mirrored[field]).length]).toEqual([field, 2])
+  }
+})
+
+Deno.test(`a live project keeps an old lead's handoff, as a shadow project does`, () => {
+  const handoffs = new Map([[LIVE_ISSUE, `PR 3 waits on CI`], [SHADOW_ISSUE, `PR 4 is open`]])
+  expect(withoutLiveOldQueue(inputs({ handoffs }), LIVE).handoffs).toEqual(handoffs)
+})
+
+Deno.test(`a row the new queue moved itself keeps its state when a hold is carried`, () => {
+  const merges = [{ pr: `spy4x/financy#50`, head: `a`.repeat(40) }]
+  const owned = [
+    item(`spy4x/financy#1`, { handoff: `PR spy4x/financy#50 passed its gate`, merges }),
+    item(`spy4x/financy#2`, { handoff: `PR spy4x/financy#51 is open` }),
+    item(`spy4x/financy#3`, { merges }),
+    item(`spy4x/financy#4`, { attempts: 1 }),
+    item(`spy4x/financy#5`, { reason: `jsr:@spy4x/a@1.0.0 is published` }),
+  ]
+  const rows = rowsOf(...owned.map((row) => ({ ...row })))
+  const holds = heldOf(
+    ...[1, 2, 3, 4, 5].map((n) => hold(`spy4x/financy#${n}`, `waiting`, [`jsr:@spy4x/a@1.0.0`])),
+  )
+  expect(carryHolds(rows, holds, LIVE)).toEqual([])
+  expect([...rows.items.values()]).toEqual(owned)
+})
+
+Deno.test(`a queued row with no run and nothing of its own takes the hold`, () => {
+  const rows = rowsOf(item(`spy4x/financy#1`))
+  expect(carryHolds(rows, heldOf(hold(`spy4x/financy#1`, `blocked`)), LIVE))
+    .toEqual([`spy4x/financy#1`])
+  expect(rows.items.get(`spy4x/financy#1`)!.status).toBe(QueueStatus.Blocked)
 })

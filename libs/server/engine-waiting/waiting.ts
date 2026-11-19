@@ -92,10 +92,17 @@ export async function checkWaiting(deps: WaitingDeps, now: Date): Promise<Waitin
   return out
 }
 
-/** Every registered project's repository, then `TOOLING_REPOS`, once each. */
+/**
+ * Every registered project's repository, the mirrored ones by position and then the ones added in
+ * this instance by name, then `TOOLING_REPOS`, once each.
+ */
 async function waitingRepos(sql: postgres.Sql): Promise<string[]> {
   const rows = await sql<{ repo: string }[]>`
-    SELECT repo FROM engine_projects ORDER BY position, name`
+    SELECT repo FROM (
+      SELECT repo, position, name, 0 AS added FROM engine_projects
+      UNION ALL
+      SELECT repo, 0, name, 1 FROM projects_added
+    ) p ORDER BY added, position, name`
   return [...new Set([...rows.map((row) => row.repo), ...TOOLING_REPOS])]
 }
 

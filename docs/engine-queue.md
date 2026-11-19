@@ -54,12 +54,18 @@ live carries that project's old holds into `queue_items` once (`carry-over.ts`) 
 time in `queue_projects.holds_carried_at`, so no later pass carries them again. A `waiting` row
 becomes `waiting` on the same `waits_on`, `blocked` and `done` rows become their new statuses,
 and the reason starts `carried from the old queue`. Only a row the new queue does not own yet takes
-a hold: a queued or dropped row that names no run, or none, which the hold creates from the old
-row's title, source and rank. From then on the pass reads no old `done`, `blocked` or `waiting`
-row of a live project: step 7 never skips its items as `the old queue holds it …`, the plan's
-settled issues and `milestoneFirst` read the new queue only, and its condition wakes read the new
-queue's `waits_on` (the old rows add only their pipeline watches). A project in shadow mode reads
-the old holds as before.
+a hold: a queued or dropped row that names no run and holds no handoff, merges or failed attempts,
+and, if queued, no reason (a wake's note, a settled watch or a run's end, such as `stopped`), or
+none, which the hold creates from the old row's title, source and rank. A row the gate sweep adopted with its PR's merge keeps it.
+
+From then on the pass reads nothing of a live project's old queue (`withoutLiveOldQueue`): no old
+hold, claim, `merges`, watch, `merge_after`, `merge_stopped`, release or `unblock:` chain of its
+issues, and no mirrored red main of its repositories, whose red main is the dispatcher's
+([live-red-main.ts](../libs/server/engine-queue/live-red-main.ts)). Step 7 never skips its items as
+merging, watching or `the old queue holds it …`; the plan's settled issues and `milestoneFirst`
+read the new queue only; and its condition wakes read only the new queue's `waits_on` and watches.
+The old rows' handoffs stay: they are text an old lead left for the next run, not a hold, and the
+carry does not copy them. A project in shadow mode reads the old queue as before.
 
 What bad input does:
 
@@ -216,10 +222,11 @@ The rest runs in one transaction; another tick running at the same time makes th
    **Each queued item**, the focus's first and each group by rank, then gets one row:
    - `skipped`, checked first, before the load hold, any slot or the ceiling: the old tick merges
      its PR in code when the checks pass (its old queue row has `merges` set and is `queued`, or
-     `waiting` and queued again by the old `requeueWaiting` in the same pass), so it takes no slot;
-   - `skipped`, next, before the load hold, any slot or the ceiling: the old tick watches its
-     pipeline and no watch settled in this pass (reason
-     `the tick watches its pipeline until it settles`);
+     `waiting` and queued again by the old `requeueWaiting` in the same pass, read for a project in
+     shadow mode only), or its new queue row has `merges`, so it takes no slot;
+   - `skipped`, next, before the load hold, any slot or the ceiling: the tick watches its
+     pipeline (the old row's watch in a project in shadow mode, the new row's in a live one) and no
+     watch settled in this pass (reason `the tick watches its pipeline until it settles`);
    - `skipped`, next, before any slot or the ceiling, in a project in shadow mode
      ([A live project owns its queue](#a-live-project-owns-its-queue)): its old queue row is `done`, `blocked` or
      `waiting`, which the reason names (`the old queue holds it done`), so it takes no slot. The
@@ -242,8 +249,9 @@ The rest runs in one transaction; another tick running at the same time makes th
      journal shows the homelab's local time;
    - `skipped`, checked next, before the lead slot: a `p1-tooling` or `tooling` item while its
      project has milestone work queued, claimed now (in this queue, the old queue's `claimed`
-     status, or a running run) or waiting on other issues, unless that work needs it first or the item has a
-     handoff or a merge to finish (reason `tooling waits while <issue> is open`);
+     status, or a running run) or waiting on another issue or a JSR version (not on the owner, a
+     date or only on pipelines), unless that work needs it first or the item has a handoff or a
+     merge to finish (reason `tooling waits while <issue> is open`);
    - `skipped`: no lead slot (its project's limit, which never holds back an item with
      `merge_after` or a watch that passed, or an exclusive item holds the project), its body names
      more than 5 distinct `Needs pipelines:` lines (each costs up to 11 Woodpecker requests per

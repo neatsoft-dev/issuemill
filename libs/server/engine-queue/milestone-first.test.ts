@@ -57,14 +57,21 @@ Deno.test(`a queued milestone item the old queue holds as blocked or done does n
     .toBe(work.issue)
 })
 
-Deno.test(`a waiting milestone item holds only while it waits on other issues`, () => {
+Deno.test(`a waiting milestone item holds only while it waits on an issue or a JSR version`, () => {
   const blocked = milestone(`spy4x/ringmaster#268`, {
     status: QueueStatus.Waiting,
     waitsOn: [`spy4x/dotfiles#9`],
   })
   expect(milestoneFirst(fix, [fix, blocked], none)).toBe(blocked.issue)
-  const onOwner = { ...blocked, waitsOn: [] }
-  expect(milestoneFirst(fix, [fix, onOwner], none)).toBe(null)
+  const onJsr = { ...blocked, waitsOn: [`jsr:@spy4x/preact-ui@16.6.0`] }
+  expect(milestoneFirst(fix, [fix, onJsr], none)).toBe(blocked.issue)
+  const pipelines = `pipelines spy4x/seed pull_request_metadata 20 after 2231`
+  const mixed = { ...blocked, waitsOn: [`not before 2026-12-01`, pipelines, `spy4x/dotfiles#9`] }
+  expect(milestoneFirst(fix, [fix, mixed], none)).toBe(blocked.issue)
+  for (const waitsOn of [[], [`not before 2026-12-01`], [pipelines]]) {
+    const free = { ...blocked, waitsOn }
+    expect([waitsOn, milestoneFirst(fix, [fix, free], none)]).toEqual([waitsOn, null])
+  }
 })
 
 Deno.test(`a tooling item the milestone needs through a chain of waits is never held`, () => {

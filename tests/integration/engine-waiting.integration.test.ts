@@ -261,6 +261,31 @@ Deno.test(`a read lists what waits on the owner and opens one ask each, as the o
   })
 })
 
+/** The repositories a read listed issues of, in order. */
+const listed = (fake: FakeGh) =>
+  fake.calls.filter((argv) => argv.slice(1, 3).join(` `) === `issue list`).map((argv) => argv[4])
+
+Deno.test(`a project added in this instance only is read too`, async () => {
+  await withSchema(async (sql) => {
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('financy', ${FINANCY})`
+    const fake = github()
+    const outcome = await checkWaiting(deps(sql, fake), NOW)
+    expect([outcome.repos, outcome.errors]).toEqual([3, []])
+    expect(listed(fake)).toEqual([FINANCY, DOTFILES, RINGMASTER])
+    expect(await waitingRows(sql)).toEqual(EXPECTED_ROWS)
+  })
+})
+
+Deno.test(`a project both mirrored and added here is read once`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY)
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('financy', ${FINANCY})`
+    const fake = github()
+    expect((await checkWaiting(deps(sql, fake), NOW)).repos).toBe(3)
+    expect(listed(fake)).toEqual([FINANCY, DOTFILES, RINGMASTER])
+  })
+})
+
 Deno.test(`GitHub is read at most every 10 minutes`, async () => {
   await withSchema(async (sql) => {
     await project(sql, FINANCY)

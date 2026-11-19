@@ -857,6 +857,30 @@ Deno.test(`a live project's frozen old wait no longer wakes its item`, async () 
   })
 })
 
+Deno.test(`a live project's item whose old row still merges a PR is started, not skipped as merging`, async () => {
+  await withSchema(async (sql) => {
+    const gh = await liveFinancyWith(sql)
+    await oldItem(sql, `${FINANCY}#1`, { merges: { pr: 12 } })
+    const result = await tick(deps(sql, gh(`OPEN`, P1(1))))
+    expect(rowsOf(result?.decisions)).toEqual([
+      [DecisionKind.Start, `${FINANCY}#1`, `next in the queue: p1`],
+    ])
+  })
+})
+
+Deno.test(`a live project's old pipeline watch neither wakes nor holds its item`, async () => {
+  await withSchema(async (sql) => {
+    const gh = await liveFinancyWith(sql)
+    // An empty list counts as passed: a shadow project's item wakes on it (see below).
+    await oldItem(sql, `${FINANCY}#1`, { watches: [] })
+    const result = await tick(deps(sql, gh(`OPEN`, P1(1))))
+    expect(rowsOf(result?.decisions)).toEqual([
+      [DecisionKind.Start, `${FINANCY}#1`, `next in the queue: p1`],
+    ])
+    expect(result?.lines.filter((line) => line.startsWith(`pipeline watch`))).toEqual([])
+  })
+})
+
 Deno.test(`the inputs name only queued old items with a PR to merge`, async () => {
   await withSchema(async (sql) => {
     await oldItem(sql, `${FINANCY}#1`, { merges: { pr: 1 } })
