@@ -457,8 +457,11 @@ async function focusFinancy(sql: postgres.Sql) {
     VALUES ('financy', 1, ${NOW})`
 }
 
+/** A secret scan that finds nothing. */
+const clean = () => Promise.resolve(true)
+
 const tickOn = (sql: postgres.Sql, github: GitHub) =>
-  tick({ sql, github, now: () => NOW, signals: signals(), conditions: conditions() })
+  tick({ sql, github, now: () => NOW, signals: signals(), conditions: conditions(), scan: clean })
 
 const tickWith = (sql: postgres.Sql, fake: ReturnType<typeof fakeGh>) =>
   tickOn(sql, ghCli(fake.exec))
@@ -586,12 +589,15 @@ Deno.test(`an answer that arrives after the labels were read waits for the next 
     fake.issues.set(FINANCY, [...fake.issues.get(FINANCY)!, ...other.issues.get(FINANCY)!])
     fake.views.set(late.issue, other.views.get(late.issue)!)
     const github = ghCli(fake.exec)
-    let answered = false
+    // The pass that posts answers reads the first issue before the label read does, so the late
+    // answer arrives at the second read of it.
+    let reads = 0
     const result = await tickOn(sql, {
       ...github,
       viewIssue: async (ref) => {
-        if (!answered) await answerRow(app, { askId: late.askId, option: 0 }, actor)
-        answered = true
+        if (ref === first.issue && ++reads === 2) {
+          await answerRow(app, { askId: late.askId, option: 0 }, actor)
+        }
         return await github.viewIssue(ref)
       },
     })

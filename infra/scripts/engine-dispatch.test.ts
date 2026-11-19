@@ -38,12 +38,14 @@ Deno.test(`the engine:dispatch task may read every brief the starter reads`, asy
   }
 })
 
-Deno.test(`the engine:tick task may run gh and /usr/bin/cat and no other program`, async () => {
+Deno.test(`the engine:tick task may run gh, /usr/bin/cat and gitleaks, write only the runs folder, and run no other program`, async () => {
   const { flags, script } = await flagsOf(`engine:tick`)
   expect(flags).toEqual([...PERMISSIONS])
   expect(flags.filter((flag) => flag.startsWith(`--allow-run`) || flag.startsWith(`-A`))).toEqual([
-    `--allow-run=gh,/usr/bin/cat`,
+    `--allow-run=gh,/usr/bin/cat,gitleaks`,
   ])
-  expect(flags.some((flag) => flag.startsWith(`-W`))).toBe(false)
+  expect(flags.filter((flag) => flag.startsWith(`-W`))).toEqual([
+    `-W=$HOME/.local/state/ringmaster-next/runs`,
+  ])
   expect(script).toBe(`./infra/scripts/engine-tick.ts`)
 })

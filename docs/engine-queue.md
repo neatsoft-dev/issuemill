@@ -9,7 +9,8 @@ shadow mode gets `start`, and the dispatcher starts its lead run after the tick 
 decisions with what the old engine did.
 
 **You need:** this instance's Postgres with its migrations applied, the mirror filling the
-`engine_*` tables ([engine-mirror.md](engine-mirror.md)), and `gh` signed in on the `PATH`.
+`engine_*` tables ([engine-mirror.md](engine-mirror.md)), `gh` signed in on the `PATH`, and
+`gitleaks` on the `PATH`, which scans each answer the pass posts on GitHub.
 
 ```sh
 deno task engine:tick
@@ -95,6 +96,10 @@ saying the gate failed; comments by other accounts and the owner's unmarked ones
 Its item is its one closing issue in its own repository, else the PR itself. A failed search, or a
 failed read of one PR, is a line of the output's `queue`; the other PRs are still read, and the
 sweep never fails the pass.
+
+Then, still outside the transaction, the owner's answers are posted on their issues
+([below](#answers-posted-on-github)), and `needs-decision` comes off the issues of answered
+decisions ([below](#answered-decisions)).
 
 The rest runs in one transaction; another tick running at the same time makes this one answer
 `another tick runs` and write nothing.
@@ -673,6 +678,50 @@ to that. `cat` reads the CPU pressure file. `ENGINE_RUNS_DIR` does not widen tha
 runs folder fails its starts. The Woodpecker token goes only to `ci.antonshubin.com`. SIGTERM or
 SIGINT stops it after the current pass.
 
+### Answers posted on GitHub
+
+Every pass, before the answered decisions below and outside the transaction, posts each live
+answer to Now's "Needs you" (`ask_answers`, [engine-asks.md](engine-asks.md#answers-to-needs-you))
+once as a comment on its issue (`answer-comments.ts`), oldest first, so the issue keeps the owner's
+choice. The issue is the ask's, from this instance's `asks` or else the mirrored `engine_asks`, or
+a blocked item's own. An answer whose ask has no issue waits, unmarked. The comment is the old
+engine's, with a marker:
+
+```markdown
+<!-- agent -->
+
+The owner answered this question on the run dashboard.
+
+> Ship v2?
+
+Answer:
+
+> Picked "Ship".
+
+<!-- owner-answer <answer id> -->
+```
+
+Mark done says "The owner marked this done" and `Note:`; the question is left out for a blocked
+item, and the label and quote when there is no note. Each answer takes one short transaction that
+locks its row while it is live and not yet commented, reads the issue, posts, and sets
+`ask_answers.commented_at`; an Undo at that moment waits and then finds it posted. When the
+issue's comments already hold the owner's marker, a pass crashed after its post: it is marked and
+nothing is posted again. Unlike the old engine, the comment goes on the issue, never on a run's
+pull request.
+
+- An `outside` ask's answer is marked without a comment.
+- An issue the owner did not open gets no comment; the answer is marked and the line is
+  `left the owner's answer unposted: <issue> is not the owner's`.
+- The comment goes through the secret scan of pushes (`gitleaks`) first. When the scan refuses it,
+  nothing is posted, the answer stays unmarked, and the line is
+  `could not post the owner's answer on <issue>: the secret scan refused it`.
+- When GitHub fails, the line is `could not post the owner's answer on <issue>: <error>` (at most
+  300 characters of error), the answer stays unmarked, and the next pass tries again.
+- After the post, an answer to a `decision` or `question` takes `needs-decision` off the issue,
+  unless another open decision or question names it in `asks` or `engine_asks` (a GitHub
+  question's own mirror, source `github:question:…`, does not count). A failed removal is the line
+  `could not remove needs-decision from <issue>: <error>` and is not tried again.
+
 ### Answered decisions
 
 A lead that ends `blocked` on a decision leaves its item blocked, with the run's id on the row, and
@@ -865,8 +914,9 @@ The code is in `libs/server/engine-queue/`, one file per step of the pass. `tick
 pass, `dispatcher.ts` decides when, `starter.ts` starts the decided runs, and `merge-green.ts`
 merges the gate-passed PRs, merging main into a conflicting one through `merge-main.ts`, and
 `live-red-main.ts` reads main of each live project. The tick takes no
-runner but the dispatcher's pin bump (`pin-bump.ts`); `engine:tick` may run `gh` and `/usr/bin/cat` and nothing else
-(`--allow-run=gh,/usr/bin/cat`). Tests sit beside the code, and the
+runner but the dispatcher's pin bump (`pin-bump.ts`); `engine:tick` may run `gh`, `/usr/bin/cat`
+and `gitleaks` and nothing else (`--allow-run=gh,/usr/bin/cat,gitleaks`), and write only the runs
+folder, where `gitleaks` reads each answer it scans. Tests sit beside the code, and the
 `engine-queue` and `engine-dispatcher` integration tests in `tests/integration/` run on Postgres.
 
 ## Next

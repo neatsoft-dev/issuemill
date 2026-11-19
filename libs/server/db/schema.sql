@@ -2560,6 +2560,7 @@ CREATE TABLE ask_answers (
     answered_by INT4 NOT NULL,
     answered_at TIMESTAMPTZ(3) NOT NULL DEFAULT now(),
     undone_at TIMESTAMPTZ(3),
+    commented_at TIMESTAMPTZ(3),
     CONSTRAINT ask_answers_row_check CHECK (
         (ask_id IS NOT NULL AND issue IS NULL AND blocked_since IS NULL)
         OR (ask_id IS NULL AND issue IS NOT NULL AND blocked_since IS NOT NULL)

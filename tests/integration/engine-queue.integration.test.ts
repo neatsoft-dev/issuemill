@@ -173,6 +173,7 @@ const deps = (
   now: () => NOW,
   signals: load,
   conditions: reads,
+  scan: () => Promise.resolve(true),
 })
 
 async function decisions(sql: postgres.Sql) {

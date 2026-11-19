@@ -530,6 +530,7 @@ Deno.test(`a paused tick still reads GitHub for the list and prints what it did`
       now: () => NOW,
       signals: signals(null, null),
       conditions: conditions(),
+      scan: () => Promise.resolve(true),
     }
     const result = await tick(tickDeps)
     expect(result?.decisions.map((d) => d.kind)).toEqual([DecisionKind.Stopped])

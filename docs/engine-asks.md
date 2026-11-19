@@ -96,14 +96,14 @@ Now's "Needs you" rows, the mirrored asks, the new engine's own GitHub asks and 
 item is blocked on the run that asked, and blocked queue items, can be answered: a decision with
 one of its options, a note, or both; a GitHub question with one of its parsed options, or else as
 any other ask; any other ask and a blocked item with **Mark done** and an optional note. Undo takes
-an answer back until the tick has applied it. A run's page answers the same rows of that run, with
-the same commands, Undo and messages. The answer is stored in this instance only: nothing is
-written to the mirrored `engine_asks` or `engine_queue`, nothing reaches the old engine's file, and
-no comment is posted on GitHub. The next tick applies the answer to one of the new engine's own
-decisions: it removes `needs-decision` from the issue, closes the ask and queues the item again
-([engine-queue.md](engine-queue.md#answered-decisions)). An answer to a mirrored ask or item, or
-to a GitHub ask, is only stored; posting it to GitHub is
-[spy4x/ringmaster-next#270](https://github.com/spy4x/ringmaster-next/issues/270). The old engine also commented on the pull request; this instance does not yet.
+an answer back until the tick has posted or applied it. A run's page answers the same rows of that
+run, with the same commands, Undo and messages. The answer is stored in this instance: nothing is
+written to the mirrored `engine_asks` or `engine_queue`, and nothing reaches the old engine's
+file. The next tick posts every answer once as a comment on its issue, when that issue is the
+owner's, and takes `needs-decision` off it
+([engine-queue.md](engine-queue.md#answers-posted-on-github)); the old engine commented on a run's
+pull request instead. It also applies the answer to one of the new engine's own decisions: it
+closes the ask and queues the item again ([engine-queue.md](engine-queue.md#answered-decisions)).
 
 **You need:** an account with the administrator role, and its second factor. Anyone else
 signed in gets 403 `ENGINE_ADMIN_ONLY`, and nothing is stored.
@@ -141,11 +141,12 @@ Both take the same-origin check every signed-in write takes. Each refusal writes
 | 409    | `ASK_NOT_WAITING`       | Now does not list the row: the ask is closed, the decision's item is no longer blocked on its run, or the item is not blocked since that moment. |
 | 409    | `ASK_ANSWERED`          | The row has an answer that is not undone. Two answers at once: one wins. |
 | 404    | `ANSWER_NOT_FOUND`      | Undo of an id no answer has.                                             |
-| 409    | `ANSWER_UNDONE`         | Undo of an answer undone already, or of one whose own ask is closed because the tick applied it. |
+| 409    | `ANSWER_UNDONE`         | Undo of an answer undone already, of one the tick has posted on GitHub, or of one whose own ask is closed because the tick applied it. |
 
 One transaction writes the row in `ask_answers` (`2026_12_16_0015_ask_answers.sql`: the row's
-address, `answer` or `done`, the option's index and label, the note, who and when, and `undone_at`
-for Undo), an `audit_events` row of kind `ask.answered`, `ask.done` or `ask.undone` with the row's
+address, `answer` or `done`, the option's index and label, the note, who and when, `undone_at`
+for Undo, and `commented_at`, set by the tick once the answer is posted on GitHub or will never be,
+from `2026_12_16_0052_ask_answers_commented.sql`), an `audit_events` row of kind `ask.answered`, `ask.done` or `ask.undone` with the row's
 address, the option's label and the note's length (never its text), and an engine change
 notification, so open dashboards read their data again. A partial unique index keeps one live
 answer per row. The table has no foreign key to the mirrored tables, which the mirror deletes and

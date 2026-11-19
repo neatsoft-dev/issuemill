@@ -1,0 +1,258 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import type { SecretScan } from "@server/engine-pushes/scan.ts"
+import {
+  answerComment,
+  answerMarker,
+  type CommentStore,
+  type PendingAnswer,
+  postAnswers,
+} from "./answer-comments.ts"
+import { ghCli } from "./github.ts"
+import { type FakeGh, fakeGh, type View } from "./testing/fake-gh.ts"
+import { issue } from "./testing/sample.ts"
+
+const REF = `spy4x/seed#7`
+const ID = `019a0000-0000-7000-8000-000000000001`
+const ASK = `019a0000-0000-7000-8000-0000000000a1`
+
+/** An answer to the decision `ASK` on {@link REF}. */
+const decisionAnswer = (change: Partial<PendingAnswer> = {}): PendingAnswer => ({
+  id: ID,
+  kind: `answer`,
+  option: `Ship it`,
+  note: null,
+  ask: { id: ASK, kind: `decision`, question: `Ship v2?\nOr wait?` },
+  issue: REF,
+  ...change,
+})
+
+/** A store over a list: `commented` holds the marked ids, `open` the other open decisions. */
+function memoryStore(answers: PendingAnswer[], open: { issue: string; askId: string }[] = []) {
+  const commented = new Set<string>()
+  const gone = new Set<string>()
+  const store: CommentStore = {
+    pending: () => Promise.resolve(answers.filter((answer) => !commented.has(answer.id))),
+    async locked(id, post) {
+      if (commented.has(id) || gone.has(id)) return false
+      if (await post()) commented.add(id)
+      return true
+    },
+    otherOpenDecision: (ref, askId) =>
+      Promise.resolve(open.some((row) => row.issue === ref && row.askId !== askId)),
+  }
+  return { store, commented, gone }
+}
+
+/** A fake `gh` that shows {@link REF} by `author`, with `labels` and `comments`. */
+function gitHub(
+  { author = `spy4x`, labels = [`needs-decision`], comments = [] as View[`comments`] } = {},
+): FakeGh {
+  const gh = fakeGh()
+  const view = gh.view(issue(7, labels))
+  gh.views.set(REF, { ...view, author: { login: author }, comments })
+  return gh
+}
+
+const clean: SecretScan = () => Promise.resolve(true)
+
+/** The comment bodies `gh` was asked to post. */
+const posted = (gh: FakeGh) =>
+  gh.calls.filter((argv) => argv[1] === `issue` && argv[2] === `comment`).map((argv) => argv.at(-1))
+
+/** Whether `gh` was asked to remove `needs-decision`. */
+const removed = (gh: FakeGh) => gh.calls.some((argv) => argv.includes(`--remove-label`))
+
+Deno.test(`an option picked on the engine's own decision is posted with the question and the marker, marked, and takes needs-decision off`, async () => {
+  const gh = gitHub()
+  const { store, commented } = memoryStore([decisionAnswer()])
+  const lines = await postAnswers(store, ghCli(gh.exec), clean)
+  expect(lines).toEqual([])
+  expect(posted(gh)).toEqual([
+    `<!-- agent -->\n\nThe owner answered this question on the run dashboard.\n\n> Ship v2?\n> Or wait?\n\nAnswer:\n\n> Picked "Ship it".\n\n${
+      answerMarker(ID)
+    }\n`,
+  ])
+  expect(commented.has(ID)).toBe(true)
+  expect(removed(gh)).toBe(true)
+  expect(gh.views.get(REF)!.labels).toEqual([])
+})
+
+Deno.test(`an option and a note on a GitHub question are both posted and take needs-decision off`, async () => {
+  const gh = gitHub()
+  const answer = decisionAnswer({
+    note: `Keep the old flag.`,
+    ask: { id: ASK, kind: `question`, question: `Which flag?` },
+  })
+  const { store, commented } = memoryStore([answer])
+  expect(await postAnswers(store, ghCli(gh.exec), clean)).toEqual([])
+  expect(posted(gh)[0]).toContain(`Answer:\n\n> Picked "Ship it".\n>\n> Keep the old flag.`)
+  expect(commented.has(ID)).toBe(true)
+  expect(removed(gh)).toBe(true)
+})
+
+Deno.test(`an answer keeps needs-decision while another open decision names the issue`, async () => {
+  const gh = gitHub()
+  const other = `019a0000-0000-7000-8000-0000000000a2`
+  const { store, commented } = memoryStore([decisionAnswer()], [{ issue: REF, askId: other }])
+  expect(await postAnswers(store, ghCli(gh.exec), clean)).toEqual([])
+  expect(posted(gh)).toHaveLength(1)
+  expect(commented.has(ID)).toBe(true)
+  expect(removed(gh)).toBe(false)
+})
+
+Deno.test(`Mark done of an action without a note says it was marked done, quotes the question and has no Note`, async () => {
+  const gh = gitHub({ labels: [] })
+  const answer = decisionAnswer({
+    kind: `done`,
+    option: null,
+    ask: { id: ASK, kind: `action`, question: `Rotate the key` },
+  })
+  const { store, commented } = memoryStore([answer])
+  expect(await postAnswers(store, ghCli(gh.exec), clean)).toEqual([])
+  expect(posted(gh)).toEqual([
+    `<!-- agent -->\n\nThe owner marked this done on the run dashboard.\n\n> Rotate the key\n\n${
+      answerMarker(ID)
+    }\n`,
+  ])
+  expect(commented.has(ID)).toBe(true)
+})
+
+Deno.test(`Mark done of a blocked item with a note posts the note and no question`, async () => {
+  const gh = gitHub()
+  const answer = decisionAnswer({ kind: `done`, option: null, note: `Done by hand.`, ask: null })
+  const { store } = memoryStore([answer])
+  expect(await postAnswers(store, ghCli(gh.exec), clean)).toEqual([])
+  expect(posted(gh)).toEqual([
+    `<!-- agent -->\n\nThe owner marked this done on the run dashboard.\n\nNote:\n\n> Done by hand.\n\n${
+      answerMarker(ID)
+    }\n`,
+  ])
+  // A blocked item's answer settles no decision, so the label stays.
+  expect(removed(gh)).toBe(false)
+})
+
+Deno.test(`an answer to an outside ask is marked without any GitHub call`, async () => {
+  const gh = gitHub()
+  const answer = decisionAnswer({ ask: { id: ASK, kind: `outside`, question: `Stranger's PR` } })
+  const { store, commented } = memoryStore([answer])
+  expect(await postAnswers(store, ghCli(gh.exec), clean)).toEqual([])
+  expect(gh.calls).toEqual([])
+  expect(commented.has(ID)).toBe(true)
+})
+
+Deno.test(`an answer the store no longer holds live is left alone`, async () => {
+  const gh = gitHub()
+  const { store, gone } = memoryStore([decisionAnswer()])
+  gone.add(ID)
+  expect(await postAnswers(store, ghCli(gh.exec), clean)).toEqual([])
+  expect(gh.calls).toEqual([])
+})
+
+Deno.test(`a second pass after a post changes nothing`, async () => {
+  const gh = gitHub()
+  const { store } = memoryStore([decisionAnswer()])
+  await postAnswers(store, ghCli(gh.exec), clean)
+  const calls = gh.calls.length
+  expect(await postAnswers(store, ghCli(gh.exec), clean)).toEqual([])
+  expect(gh.calls).toHaveLength(calls)
+})
+
+Deno.test(`an answer on an issue someone else opened is marked unposted with a line`, async () => {
+  const gh = gitHub({ author: `stranger` })
+  const { store, commented } = memoryStore([decisionAnswer()])
+  expect(await postAnswers(store, ghCli(gh.exec), clean)).toEqual([
+    `left the owner's answer unposted: ${REF} is not the owner's`,
+  ])
+  expect(posted(gh)).toEqual([])
+  expect(removed(gh)).toBe(false)
+  expect(commented.has(ID)).toBe(true)
+})
+
+Deno.test(`a marker the owner already posted means a crash after the post: marked, no second comment, label still taken off`, async () => {
+  const gh = gitHub({
+    comments: [{ author: { login: `spy4x` }, body: `x\n${answerMarker(ID)}\n` }],
+  })
+  const { store, commented } = memoryStore([decisionAnswer()])
+  expect(await postAnswers(store, ghCli(gh.exec), clean)).toEqual([])
+  expect(posted(gh)).toEqual([])
+  expect(commented.has(ID)).toBe(true)
+  expect(removed(gh)).toBe(true)
+})
+
+Deno.test(`a marker in someone else's comment does not stop the post`, async () => {
+  const gh = gitHub({ comments: [{ author: { login: `stranger` }, body: answerMarker(ID) }] })
+  const { store } = memoryStore([decisionAnswer()])
+  await postAnswers(store, ghCli(gh.exec), clean)
+  expect(posted(gh)).toHaveLength(1)
+})
+
+Deno.test(`an answer the secret scan refuses is not posted, not marked, and gets a line`, async () => {
+  const gh = gitHub()
+  const scanned: string[] = []
+  const refuse: SecretScan = (text) => {
+    scanned.push(text)
+    return Promise.resolve(false)
+  }
+  const { store, commented } = memoryStore([decisionAnswer({ note: `ghp_secret` })])
+  expect(await postAnswers(store, ghCli(gh.exec), refuse)).toEqual([
+    `could not post the owner's answer on ${REF}: the secret scan refused it`,
+  ])
+  expect(scanned).toEqual([answerComment(decisionAnswer({ note: `ghp_secret` }))])
+  expect(posted(gh)).toEqual([])
+  expect(removed(gh)).toBe(false)
+  expect(commented.has(ID)).toBe(false)
+})
+
+Deno.test(`an issue GitHub cannot show leaves the answer unmarked with one short line, and the next pass tries again`, async () => {
+  const gh = fakeGh()
+  const { store, commented } = memoryStore([decisionAnswer()])
+  const [line, ...rest] = await postAnswers(store, ghCli(gh.exec), clean)
+  expect(rest).toEqual([])
+  expect(line).toMatch(/^could not post the owner's answer on spy4x\/seed#7: /)
+  expect(line.length).toBeLessThanOrEqual(
+    `could not post the owner's answer on ${REF}: `.length + 300,
+  )
+  expect(commented.has(ID)).toBe(false)
+  gh.views.set(REF, gh.view(issue(7)))
+  expect(await postAnswers(store, ghCli(gh.exec), clean)).toEqual([])
+  expect(commented.has(ID)).toBe(true)
+})
+
+Deno.test(`a comment GitHub refuses leaves the answer unmarked with a line, and the next pass tries again`, async () => {
+  const gh = gitHub()
+  gh.refused.add(`comment ${REF}`)
+  const { store, commented } = memoryStore([decisionAnswer()])
+  expect(await postAnswers(store, ghCli(gh.exec), clean)).toEqual([
+    expect.stringMatching(/^could not post the owner's answer on spy4x\/seed#7: .*refused/),
+  ])
+  expect(commented.has(ID)).toBe(false)
+  expect(removed(gh)).toBe(false)
+  gh.refused.delete(`comment ${REF}`)
+  await postAnswers(store, ghCli(gh.exec), clean)
+  // The refused try and the one that went through: one comment on the issue.
+  expect(gh.views.get(REF)!.comments).toHaveLength(1)
+  expect(commented.has(ID)).toBe(true)
+})
+
+Deno.test(`a label removal GitHub refuses keeps the comment and the mark, with a line`, async () => {
+  const gh = gitHub()
+  gh.refused.add(`label ${REF}`)
+  const { store, commented } = memoryStore([decisionAnswer()])
+  expect(await postAnswers(store, ghCli(gh.exec), clean)).toEqual([
+    expect.stringMatching(/^could not remove needs-decision from spy4x\/seed#7: /),
+  ])
+  expect(posted(gh)).toHaveLength(1)
+  expect(commented.has(ID)).toBe(true)
+})
+
+Deno.test(`a store that cannot list answers is one line, never a throw`, async () => {
+  const store: CommentStore = {
+    pending: () => Promise.reject(new Error(`connection\nrefused`)),
+    locked: () => Promise.resolve(false),
+    otherOpenDecision: () => Promise.resolve(false),
+  }
+  expect(await postAnswers(store, ghCli(fakeGh().exec), clean)).toEqual([
+    `could not read the owner's answers: connection refused`,
+  ])
+})

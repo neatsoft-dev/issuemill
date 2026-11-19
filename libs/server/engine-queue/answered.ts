@@ -16,10 +16,10 @@ import { TEXT_MAX } from "./refs.ts"
 const SEPARATOR = `\n\n`
 
 /** The label that keeps the plan away from an issue until the owner has answered. */
-const NEEDS_DECISION = `needs-decision`
+export const NEEDS_DECISION = `needs-decision`
 
 /** The most characters of a `gh` error a line carries. */
-const ERROR_MAX = 300
+export const ERROR_MAX = 300
 
 /** The owner's answer as stored: the picked option, the note, or both. */
 export function composeAnswer(option: string | null, note: string | null): string {
@@ -27,7 +27,8 @@ export function composeAnswer(option: string | null, note: string | null): strin
 }
 
 /** `text` as a Markdown block quote, line by line. */
-const quote = (text: string) => text.split(`\n`).map((line) => `> ${line}`.trimEnd()).join(`\n`)
+export const quote = (text: string) =>
+  text.split(`\n`).map((line) => `> ${line}`.trimEnd()).join(`\n`)
 
 /** The handoff section an answer adds for the next run. */
 export function decisionSection(question: string, answer: string): string {

@@ -21,7 +21,7 @@ import {
 } from "@spy4x/platform/server/process"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import type postgres from "postgres"
-import { gitleaksScan } from "../../libs/server/engine-pushes/scan.ts"
+import { gitleaksScan, type SecretScan } from "../../libs/server/engine-pushes/scan.ts"
 import { type Pusher, pusher } from "../../libs/server/engine-pushes/send.ts"
 import { ghCli } from "../../libs/server/engine-queue/github.ts"
 import { rescueRun } from "../../libs/server/engine-queue/rescue.ts"
@@ -127,12 +127,25 @@ export function accountsFile(env: EnvReader): string {
   return env.get(`ENGINE_ACCOUNTS_FILE`) || `${home}/sync/code/homelab/.env.accounts`
 }
 
+/** The engine's {@link SecretScan} on this host: `gitleaks`, with its text in the runs folder. */
+export function hostScan(env: EnvReader): SecretScan {
+  const dir = runsDir(env)
+  return gitleaksScan({
+    dir,
+    async writePrivate(path, text) {
+      await hostFiles.makePrivateDir(dir)
+      await hostFiles.writePrivate(path, text)
+    },
+    remove: (path) => hostFiles.remove(path),
+    exec: (argv, signal) => runCommand(argv, { signal }),
+  })
+}
+
 /**
- * The engine's {@link Pusher} on this host: the account tokens file, `gitleaks` with its text in
- * the runs folder, and the platform `fetch` (docs/engine-pushes.md).
+ * The engine's {@link Pusher} on this host: the account tokens file, {@link hostScan}, and the
+ * platform `fetch` (docs/engine-pushes.md).
  */
 export function hostPusher(sql: postgres.Sql, env: EnvReader): Pusher {
-  const dir = runsDir(env)
   return pusher({
     sql,
     env,
@@ -140,15 +153,7 @@ export function hostPusher(sql: postgres.Sql, env: EnvReader): Pusher {
     fetch: globalThis.fetch,
     readAccounts: async () =>
       new TextDecoder().decode(await hostFiles.readText(accountsFile(env), ACCOUNTS_MAX_BYTES)),
-    scan: gitleaksScan({
-      dir,
-      async writePrivate(path, text) {
-        await hostFiles.makePrivateDir(dir)
-        await hostFiles.writePrivate(path, text)
-      },
-      remove: (path) => hostFiles.remove(path),
-      exec: (argv, signal) => runCommand(argv, { signal }),
-    }),
+    scan: hostScan(env),
   })
 }
 

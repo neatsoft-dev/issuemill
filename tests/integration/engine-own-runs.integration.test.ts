@@ -138,6 +138,7 @@ async function tick(sql: postgres.Sql): Promise<readonly Decision[]> {
     now: () => NOW,
     signals: signals(),
     conditions: conditions(),
+    scan: () => Promise.resolve(true),
   })
   expect(outcome.body.success).toBe(true)
   return decisions

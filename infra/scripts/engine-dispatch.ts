@@ -45,7 +45,7 @@ import { usageRefresher, usageStore } from "../../libs/server/engine-queue/usage
 import { BRIEF_MAX_BYTES } from "../../libs/server/engine-runs/flags.ts"
 import { activeRuns, start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
-import { hostEngineDeps, hostFiles, hostPusher } from "./engine-run.ts"
+import { hostEngineDeps, hostFiles, hostPusher, hostScan } from "./engine-run.ts"
 import { hostCiReads, hostConditionReads, hostSignals } from "./engine-tick.ts"
 
 /** How long the read of the old engine's state may take. */
@@ -111,6 +111,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       signals: hostSignals(),
       conditions: hostConditionReads(),
       pins: pinBumper(scratch),
+      scan: hostScan(processEnv),
     }
     const starter = hostStarter(sql, home)
     const push = hostPusher(sql, processEnv)

@@ -13,6 +13,8 @@
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { checkWaiting, type WaitingOutcome } from "@server/engine-waiting/waiting.ts"
+import type { SecretScan } from "@server/engine-pushes/scan.ts"
+import { postAnswers, sqlCommentStore } from "./answer-comments.ts"
 import { applyAnswers, readyAnswers } from "./answered.ts"
 import {
   queueBlockers,
@@ -132,6 +134,8 @@ export interface TickDeps {
    * without it the woken item's reason says no pin moved.
    */
   pins?: PinBump
+  /** The secret scan each owner's answer passes before it is posted on GitHub. */
+  scan: SecretScan
 }
 
 /**
@@ -245,7 +249,8 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * Runs one pass, in the old engine's order. First the "Waiting on you" step
  * (`@server/engine-waiting`), outside the pass's transaction and before the stops, so the list
  * stays fresh while paused or at a limit; it never fails the pass. Then the gate sweep's GitHub
- * read (`gate-sweep.ts`) and the `needs-decision` removal for answered decisions (`answered.ts`),
+ * read (`gate-sweep.ts`), the owner's answers posted on their issues (`answer-comments.ts`) and the
+ * `needs-decision` removal for answered decisions (`answered.ts`),
  * outside the transaction too, whose lines join the pass's; inside it, first the expired claims are
  * queued again (`expireClaims`), the ready answers applied, then, before the stops as in the old tick,
  * each gate-passed PR it found is a `would_start` row (or `skipped` while a run holds its item)
@@ -300,6 +305,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
   const waiting = await checkWaiting(deps, now)
   const swept = await sweepGates(deps, now)
   lines.push(...swept.lines)
+  lines.push(...await postAnswers(sqlCommentStore(deps.sql), deps.github, deps.scan))
   const answers = await readyAnswers(deps.sql, deps.github)
   lines.push(...answers.lines)
   return await deps.sql.begin(`ISOLATION LEVEL REPEATABLE READ`, async (tx) => {

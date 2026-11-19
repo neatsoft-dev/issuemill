@@ -1,0 +1,285 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import postgres from "postgres"
+import { UserRole } from "@domain/identity"
+import { buildPostgresOptions } from "@spy4x/server/db/postgres"
+import { requireDbConnection } from "@spy4x/server/db/testing"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { type AnswerActor, undoAnswer } from "@server/engine-asks/answers.ts"
+import { answerMarker, postAnswers, sqlCommentStore } from "@server/engine-queue/answer-comments.ts"
+import { ghCli } from "@server/engine-queue/github.ts"
+import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
+import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
+import { issue as sampleIssue } from "@server/engine-queue/testing/sample.ts"
+import { tick } from "@server/engine-queue/tick.ts"
+import { applyMigrations } from "./migrations.ts"
+
+/**
+ * Answers posted on GitHub (docs/engine-queue.md, "Answers posted on GitHub") on a real Postgres
+ * with every migration applied: which answers the pass reads, from `asks` and the mirrored
+ * `engine_asks`, which other asks keep `needs-decision`, the row lock against Undo, and Undo of a
+ * posted answer. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md);
+ * it fails when they are missing rather than skipping.
+ */
+
+const NOW = new Date(`2026-11-19T10:00:00.000Z`)
+const EARLIER = new Date(`2026-11-19T09:00:00.000Z`)
+const FINANCY = `spy4x/financy`
+const clean = () => Promise.resolve(true)
+
+/** Runs `body` on a fresh schema: `sql` as the tick connects, `app` as the API does (camel). */
+async function withSchema(
+  body: (sql: postgres.Sql, app: postgres.Sql) => Promise<void>,
+): Promise<void> {
+  const settings = buildPostgresOptions(requireDbConnection())
+  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
+  const schema = `engine_answer_comments_test_${uuidV7().replaceAll(`-`, ``)}`
+  const options = { connection: { options: `-c search_path=${schema}` }, onnotice: () => {} }
+  const sql = postgres({ ...settings, max: 4, ...options })
+  const app = postgres({ ...settings, max: 4, transform: postgres.camel, ...options })
+  try {
+    await admin`CREATE SCHEMA ${admin(schema)}`
+    await applyMigrations(sql)
+    await body(sql, app)
+  } finally {
+    await app.end({ timeout: 5 })
+    await sql.end({ timeout: 5 })
+    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
+    await admin.end({ timeout: 5 })
+  }
+}
+
+/** A signed-in operator, as the audit rows name one. */
+async function operator(sql: postgres.Sql): Promise<AnswerActor> {
+  const [{ id }] = await sql<{ id: number }[]>`
+    WITH auth_user AS (INSERT INTO auth_users DEFAULT VALUES RETURNING id)
+    INSERT INTO users (id, first_name, last_name, role)
+    SELECT id, 'Test', 'Operator', ${UserRole.ADMIN} FROM auth_user RETURNING id`
+  return { userId: id, requestId: null }
+}
+
+/** What {@link addAsk} writes; `table` is `asks` unless it says the mirror's. */
+interface AskOver {
+  table?: `asks` | `engine_asks`
+  issue?: string | null
+  kind?: string
+  source?: string
+  closedAt?: Date | null
+}
+
+let questionNumber = 0
+
+/** Adds an ask on `spy4x/financy#7` unless `over` says otherwise; answers its id. */
+async function addAsk(sql: postgres.Sql, over: AskOver = {}): Promise<string> {
+  const id = uuidV7()
+  const issue = over.issue === undefined ? `${FINANCY}#7` : over.issue
+  await sql`INSERT INTO ${sql(over.table ?? `asks`)}
+      (id, project, issue, source, kind, question, created_at, closed_at)
+    VALUES (${id}, 'financy', ${issue}, ${over.source ?? `run:${id}`}, ${over.kind ?? `decision`},
+      ${`Ship v2? (${++questionNumber})`}, ${EARLIER}, ${over.closedAt ?? null})`
+  return id
+}
+
+/** Adds a live answer `Ship` to ask `askId`, or Mark done of a blocked item; answers its id. */
+async function addAnswer(
+  sql: postgres.Sql,
+  to: { askId: string } | { issue: string },
+  over: { undoneAt?: Date; commentedAt?: Date } = {},
+): Promise<string> {
+  const id = uuidV7()
+  const ask = `askId` in to
+  await sql`INSERT INTO ask_answers (id, ask_id, issue, blocked_since, kind, option_index,
+      option_label, note, answered_by, answered_at, undone_at, commented_at)
+    VALUES (${id}, ${ask ? to.askId : null}, ${ask ? null : to.issue}, ${ask ? null : EARLIER},
+      ${ask ? `answer` : `done`}, ${ask ? 0 : null}, ${ask ? `Ship` : null},
+      ${ask ? null : `Done by hand.`}, 1, ${EARLIER}, ${over.undoneAt ?? null},
+      ${over.commentedAt ?? null})`
+  return id
+}
+
+/** A fake `gh` that shows the owner's `spy4x/financy#n` with `labels`. */
+function githubWith(refs: string[], labels = [`needs-decision`]) {
+  const fake = fakeGh()
+  for (const ref of refs) {
+    fake.views.set(ref, fake.view(sampleIssue(Number(ref.split(`#`)[1]), labels), FINANCY))
+  }
+  return fake
+}
+
+const commentedAt = async (sql: postgres.Sql, id: string) =>
+  (await sql`SELECT commented_at FROM ask_answers WHERE id = ${id}`)[0].commented_at as Date | null
+
+const comments = (fake: ReturnType<typeof fakeGh>) =>
+  fake.calls.filter((call) => call[1] === `issue` && call[2] === `comment`)
+
+const removals = (fake: ReturnType<typeof fakeGh>) =>
+  fake.calls.filter((call) => call.includes(`--remove-label`))
+
+const pass = (sql: postgres.Sql, fake: ReturnType<typeof fakeGh>) =>
+  postAnswers(sqlCommentStore(sql), ghCli(fake.exec), clean)
+
+Deno.test(`the migration adds ask_answers.commented_at, empty for every answer`, async () => {
+  await withSchema(async (sql) => {
+    const id = await addAnswer(sql, { askId: await addAsk(sql) })
+    const [column] = await sql`SELECT data_type, is_nullable FROM information_schema.columns
+      WHERE table_schema = current_schema() AND table_name = 'ask_answers'
+        AND column_name = 'commented_at'`
+    expect(column).toEqual({ data_type: `timestamp with time zone`, is_nullable: `YES` })
+    expect(await commentedAt(sql, id)).toBeNull()
+  })
+})
+
+Deno.test(`a tick posts an answer to the engine's own decision once and marks it`, async () => {
+  await withSchema(async (sql) => {
+    // Checks that just ran, so the pass does not repeat them on the fake `gh`.
+    await sql`INSERT INTO gate_sweep (swept_at) VALUES (${NOW})`
+    await sql`INSERT INTO waiting_checks (repo, checked_at) VALUES (${FINANCY}, ${NOW})`
+    await sql`INSERT INTO engine_projects (name, repo, added_at, position)
+      VALUES ('financy', ${FINANCY}, ${NOW}, 0)`
+    const id = await addAnswer(sql, { askId: await addAsk(sql) })
+    const fake = githubWith([`${FINANCY}#7`])
+    fake.issues.set(FINANCY, [sampleIssue(7, [`needs-decision`])])
+    for (const repo of [`spy4x/dotfiles`, `spy4x/ringmaster`]) fake.issues.set(repo, [])
+    const deps = { sql, now: () => NOW, signals: signals(), conditions: conditions(), scan: clean }
+    await tick({ ...deps, github: ghCli(fake.exec) })
+    await tick({ ...deps, github: ghCli(fake.exec) })
+    expect(comments(fake)).toHaveLength(1)
+    expect(comments(fake)[0].at(-1)).toContain(answerMarker(id))
+    expect(await commentedAt(sql, id)).toBeInstanceOf(Date)
+    expect(removals(fake)).toHaveLength(1)
+  })
+})
+
+Deno.test(`an answer to a mirrored engine_asks ask is posted on its issue`, async () => {
+  await withSchema(async (sql) => {
+    const askId = await addAsk(sql, { table: `engine_asks`, issue: `${FINANCY}#8` })
+    const id = await addAnswer(sql, { askId })
+    const fake = githubWith([`${FINANCY}#8`])
+    expect(await pass(sql, fake)).toEqual([])
+    expect(comments(fake).map((call) => call.slice(3, 6))).toEqual([[`8`, `--repo`, FINANCY]])
+    expect(await commentedAt(sql, id)).toBeInstanceOf(Date)
+  })
+})
+
+Deno.test(`a blocked item's Mark done is posted on the item's issue`, async () => {
+  await withSchema(async (sql) => {
+    const id = await addAnswer(sql, { issue: `${FINANCY}#9` })
+    const fake = githubWith([`${FINANCY}#9`])
+    expect(await pass(sql, fake)).toEqual([])
+    expect(comments(fake)[0].at(-1)).toContain(`Note:\n\n> Done by hand.`)
+    expect(await commentedAt(sql, id)).toBeInstanceOf(Date)
+  })
+})
+
+Deno.test(`an answer to an ask with no issue calls no gh and stays unmarked`, async () => {
+  await withSchema(async (sql) => {
+    const id = await addAnswer(sql, { askId: await addAsk(sql, { issue: null }) })
+    const fake = githubWith([])
+    expect(await pass(sql, fake)).toEqual([])
+    expect(fake.calls).toEqual([])
+    expect(await commentedAt(sql, id)).toBeNull()
+  })
+})
+
+Deno.test(`an undone answer and one already commented are not read again`, async () => {
+  await withSchema(async (sql) => {
+    const undone = await addAnswer(sql, { askId: await addAsk(sql) }, { undoneAt: EARLIER })
+    await addAnswer(sql, { askId: await addAsk(sql) }, { commentedAt: EARLIER })
+    const fake = githubWith([`${FINANCY}#7`])
+    expect(await pass(sql, fake)).toEqual([])
+    expect(fake.calls).toEqual([])
+    expect(await commentedAt(sql, undone)).toBeNull()
+    expect(await sqlCommentStore(sql).locked(undone, () => Promise.resolve(true))).toBe(false)
+  })
+})
+
+Deno.test(`an answer to an outside ask is marked without a gh call`, async () => {
+  await withSchema(async (sql) => {
+    const id = await addAnswer(sql, { askId: await addAsk(sql, { kind: `outside` }) })
+    const fake = githubWith([`${FINANCY}#7`])
+    expect(await pass(sql, fake)).toEqual([])
+    expect(fake.calls).toEqual([])
+    expect(await commentedAt(sql, id)).toBeInstanceOf(Date)
+  })
+})
+
+Deno.test(`another open decision on the issue, in asks or engine_asks, keeps needs-decision`, async () => {
+  await withSchema(async (sql) => {
+    for (const table of [`asks`, `engine_asks`] as const) {
+      const ref = table === `asks` ? `${FINANCY}#11` : `${FINANCY}#12`
+      await addAsk(sql, { table, issue: ref, kind: `question`, source: `old:${table}` })
+      await addAnswer(sql, { askId: await addAsk(sql, { issue: ref }) })
+      const fake = githubWith([ref])
+      expect(await pass(sql, fake)).toEqual([])
+      expect(comments(fake)).toHaveLength(1)
+      expect(removals(fake)).toEqual([])
+    }
+  })
+})
+
+Deno.test(`a closed decision, an open action and a GitHub question's mirror do not keep needs-decision`, async () => {
+  await withSchema(async (sql) => {
+    const ref = `${FINANCY}#13`
+    await addAsk(sql, { issue: ref, closedAt: EARLIER })
+    await addAsk(sql, { issue: ref, kind: `action` })
+    await addAsk(sql, {
+      table: `engine_asks`,
+      issue: ref,
+      kind: `question`,
+      source: `github:question:https://github.com/spy4x/financy/issues/13`,
+    })
+    await addAnswer(sql, { askId: await addAsk(sql, { issue: ref }) })
+    const fake = githubWith([ref])
+    expect(await pass(sql, fake)).toEqual([])
+    expect(removals(fake)).toHaveLength(1)
+  })
+})
+
+Deno.test(`Undo of a posted answer answers undone already and writes nothing`, async () => {
+  await withSchema(async (sql, app) => {
+    const actor = await operator(sql)
+    const id = await addAnswer(sql, { askId: await addAsk(sql) })
+    await pass(sql, githubWith([`${FINANCY}#7`]))
+    expect(await undoAnswer(app, id, actor)).toBe(`undone_already`)
+    const [answer] = await sql`SELECT undone_at FROM ask_answers WHERE id = ${id}`
+    expect(answer.undone_at).toBeNull()
+    expect(await sql`SELECT 1 FROM audit_events WHERE entity_id = ${id}`).toHaveLength(0)
+  })
+})
+
+Deno.test(`Undo while a pass holds the answer's row lock waits, then answers undone already`, async () => {
+  await withSchema(async (sql, app) => {
+    const actor = await operator(sql)
+    const id = await addAnswer(sql, { askId: await addAsk(sql) })
+    let undo: Promise<unknown> = Promise.resolve()
+    const marked = await sqlCommentStore(sql).locked(id, async () => {
+      undo = undoAnswer(app, id, actor)
+      const deadline = Date.now() + 5000
+      while (true) {
+        const waiting = await sql`SELECT 1 FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock'
+            AND query LIKE '%ask_answers%'`
+        if (waiting.length > 0) break
+        if (Date.now() > deadline) throw new Error(`Undo never waited for the pass`)
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      return true
+    })
+    expect(marked).toBe(true)
+    expect(await undo).toBe(`undone_already`)
+    const [answer] = await sql`SELECT undone_at, commented_at FROM ask_answers WHERE id = ${id}`
+    expect(answer.undone_at).toBeNull()
+    expect(answer.commented_at).toBeInstanceOf(Date)
+  })
+})
+
+Deno.test(`Undo before the pass takes the answer back, so nothing is posted`, async () => {
+  await withSchema(async (sql, app) => {
+    const actor = await operator(sql)
+    const id = await addAnswer(sql, { askId: await addAsk(sql) })
+    expect(await undoAnswer(app, id, actor)).toBe(`undone`)
+    const fake = githubWith([`${FINANCY}#7`])
+    expect(await pass(sql, fake)).toEqual([])
+    expect(fake.calls).toEqual([])
+  })
+})

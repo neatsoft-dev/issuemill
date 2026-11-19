@@ -6,7 +6,7 @@ import { PERMISSIONS, readPressure } from "./engine-tick.ts"
 
 const PRESSURE = `some avg10=0.00 avg60=12.50 avg300=0.00 total=1\n`
 
-Deno.test(`the engine:tick task may run gh and /usr/bin/cat and no other program`, async () => {
+Deno.test(`the engine:tick task may run gh, /usr/bin/cat and gitleaks and no other program`, async () => {
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>
   }
@@ -14,7 +14,7 @@ Deno.test(`the engine:tick task may run gh and /usr/bin/cat and no other program
   const flags = words.filter((word) => word.startsWith(`-`) && !word.startsWith(`--env-file=`))
   expect(flags).toEqual([...PERMISSIONS])
   expect(flags.filter((flag) => flag.startsWith(`--allow-run`) || flag.startsWith(`-A`))).toEqual([
-    `--allow-run=gh,/usr/bin/cat`,
+    `--allow-run=gh,/usr/bin/cat,gitleaks`,
   ])
 })
 

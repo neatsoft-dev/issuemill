@@ -238,6 +238,7 @@ Deno.test(`a pass in shadow mode records would_start, runs only gh and starts no
         now: () => NOW,
         signals: signals(),
         conditions: conditions(),
+        scan: () => Promise.resolve(true),
       },
       deps,
       (text) => log.push(text),
@@ -275,6 +276,7 @@ Deno.test(`a live project's run starts only after the tick's transaction has com
         now: () => NOW,
         signals: signals(),
         conditions: conditions(),
+        scan: () => Promise.resolve(true),
       },
       deps,
       (text) => log.push(text),
@@ -312,6 +314,7 @@ Deno.test(`a started lead run's brief says why now and carries the open lessons 
         now: () => NOW,
         signals: signals(),
         conditions: conditions(),
+        scan: () => Promise.resolve(true),
       },
       deps,
       () => {},
@@ -342,6 +345,7 @@ Deno.test(`a failed pass logs the tick's error, starts nothing and throws nothin
         now: () => NOW,
         signals: signals(null, null),
         conditions: conditions(),
+        scan: () => Promise.resolve(true),
       },
       deps,
       (text) => log.push(text),
@@ -367,6 +371,7 @@ const tickDeps = (sql: postgres.Sql, at: Date) => ({
   now: () => at,
   signals: signals(),
   conditions: conditions(),
+  scan: () => Promise.resolve(true),
 })
 
 /** One pass at `at`, whose tick must succeed; answers the lines it logged. */
@@ -1539,6 +1544,7 @@ Deno.test(`a gate-passed PR of a live project merges after the tick commits, wit
         now: () => NOW,
         signals: signals(),
         conditions: conditions(),
+        scan: () => Promise.resolve(true),
       },
       deps,
       (text) => log.push(text),
@@ -1572,6 +1578,7 @@ Deno.test(`a gate-passed PR of a project in shadow mode does not merge`, async (
         now: () => NOW,
         signals: signals(),
         conditions: conditions(),
+        scan: () => Promise.resolve(true),
       },
       deps,
       () => {},
@@ -1609,6 +1616,7 @@ Deno.test(`a red gate-passed PR of a live project gets one lead run per head, wh
         now: () => at,
         signals: signals(),
         conditions: conditions(),
+        scan: () => Promise.resolve(true),
       }
       await startingPass(tick, { ...deps, now: () => at }, (text) => log.push(text))
     }
@@ -1654,6 +1662,7 @@ Deno.test(`a red gate-passed PR starts no lead run while the owner holds its pro
       now: () => NOW,
       signals: signals(),
       conditions: conditions(),
+      scan: () => Promise.resolve(true),
     }
     await startingPass(tick, deps, (text) => log.push(text))
     expect(started).toEqual([])
@@ -1740,6 +1749,7 @@ Deno.test(`a gate-passed PR whose item a running run holds does not merge`, asyn
         now: () => NOW,
         signals: signals(),
         conditions: conditions(),
+        scan: () => Promise.resolve(true),
       },
       deps,
       () => {},
@@ -1758,6 +1768,7 @@ Deno.test(`engine:tick merges nothing, even for a live project`, async () => {
       now: () => NOW,
       signals: signals(),
       conditions: conditions(),
+      scan: () => Promise.resolve(true),
     })
     expect(code).toBe(0)
     expect(fake.calls.some((argv) => argv[3] === `9` && argv[2] === `view`)).toBe(true)

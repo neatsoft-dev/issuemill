@@ -185,7 +185,7 @@
       "description": "Records one ask of the new engine, what waits on the owner; a new decision sends one push (docs/engine-asks.md)"
     },
     "engine:tick": {
-      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT,ci.antonshubin.com,jsr.io -R=$HOME/sync/code/homelab/.env.accounts --allow-run=gh,/usr/bin/cat ./infra/scripts/engine-tick.ts",
+      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT,ci.antonshubin.com,jsr.io -R=$HOME/sync/code/homelab/.env.accounts -W=$HOME/.local/state/ringmaster-next/runs --allow-run=gh,/usr/bin/cat,gitleaks ./infra/scripts/engine-tick.ts",
       "description": "Runs one tick of the new engine: builds its queue and records its decisions, starting nothing (docs/engine-queue.md)"
     },
     "engine:dispatch": {

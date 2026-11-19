@@ -224,6 +224,7 @@ async function parkedLine(
       now: () => at(pass.time),
       signals: signals(pass.pressure),
       conditions: conditions({ pipelineStatus: () => Promise.resolve(pass.pipeline ?? null) }),
+      scan: () => Promise.resolve(true),
     })
   }
   if (passes.every((pass) => pass.time < oldStart)) await oldLeadRun(sql, oldStart)
@@ -619,6 +620,7 @@ Deno.test(`real ticks around a hold leave an old-queue waiting issue unexplained
         now: () => at(time),
         signals: signals(pressure, 0),
         conditions: conditions(),
+        scan: () => Promise.resolve(true),
       })
 
     await pass(`05:00`, 0)
@@ -897,6 +899,7 @@ async function closedIssueStart(
       now: () => at(time),
       signals: signals(),
       conditions: conditions(),
+      scan: () => Promise.resolve(true),
     })
   }
   const db = createOldEngine()

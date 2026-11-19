@@ -2,8 +2,9 @@
  * `deno task engine:tick`: one shadow tick of the new engine (docs/engine-queue.md). Wires the tick
  * to this host: Postgres from the `DB_*` variables, `gh`, the user's CPU pressure, Woodpecker's
  * backlog and pipelines, and JSR's package versions. Prints one JSON line and exits with the
- * tick's code. It runs `gh` and `/usr/bin/cat`, which reads the pressure file because Deno opens a
- * file under `/sys` only with `--allow-all`: the task grants `--allow-run=gh,/usr/bin/cat` only.
+ * tick's code. It runs `gh`, `/usr/bin/cat`, which reads the pressure file because Deno opens a
+ * file under `/sys` only with `--allow-all`, and `gitleaks`, which scans each owner's answer before
+ * it is posted (`answer-comments.ts`) from a file in the runs folder, the one folder it may write.
  *
  * @module
  */
@@ -21,6 +22,7 @@ import {
 import { type CiPipelines, hostCiPipelines } from "../../libs/server/engine-queue/ci-flake.ts"
 import { type ConditionReads, hostConditions } from "../../libs/server/engine-queue/wakes.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
+import { hostScan } from "./engine-run.ts"
 
 /** The `engine:tick` task's permissions; `tests` in this folder hold the task to them. */
 export const PERMISSIONS = [
@@ -28,7 +30,8 @@ export const PERMISSIONS = [
   `-E`,
   `-N=$DB_HOST:$DB_PORT,ci.antonshubin.com,jsr.io`,
   `-R=$HOME/sync/code/homelab/.env.accounts`,
-  `--allow-run=gh,/usr/bin/cat`,
+  `-W=$HOME/.local/state/ringmaster-next/runs`,
+  `--allow-run=gh,/usr/bin/cat,gitleaks`,
 ] as const
 
 /** How long the pressure read may take: it runs inside the tick's transaction. */
@@ -86,6 +89,7 @@ export async function main(args: string[]): Promise<number> {
       now: () => new Date(),
       signals: hostSignals(),
       conditions: hostConditionReads(),
+      scan: hostScan(processEnv),
     })
     console.log(JSON.stringify(outcome.body))
     return outcome.code

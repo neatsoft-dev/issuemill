@@ -4,7 +4,7 @@
  * `engine_asks` or `engine_queue`, and never into the old engine's file, so nothing reaches the
  * old engine before the handover. The tick reads the answer to a decision of the new engine's
  * own, removes `needs-decision` from its issue on GitHub, and queues its blocked item again
- * (`engine-queue/answered.ts`).
+ * (`engine-queue/answered.ts`); it posts every answer on its issue (`engine-queue/answer-comments.ts`).
  *
  * @module
  */
@@ -112,8 +112,9 @@ export async function answerRow(
 /**
  * Undo: takes back the live answer `id` by setting its `undone_at`, so its row waits unanswered
  * again, in one transaction with its `ask.undone` audit row and a change notice. An id no answer
- * has is `not_found`; one undone already, or whose own ask is closed because the tick applied it
- * or `closeStaleDecisions` found its item moved on, is `undone_already`; neither writes anything.
+ * has is `not_found`; one undone already, one the tick has posted on GitHub (`commented_at`, as
+ * the comment is public by then), or one whose own ask is closed because the tick applied it or
+ * `closeStaleDecisions` found its item moved on, is `undone_already`; neither writes anything.
  */
 export async function undoAnswer(
   sql: postgres.Sql,
@@ -122,12 +123,12 @@ export async function undoAnswer(
 ): Promise<UndoOutcome> {
   return await sql.begin(async (tx) => {
     const db = tx as unknown as postgres.Sql
-    // Its own statement: it waits for a tick applying this answer, so the update below
-    // takes a newer snapshot and sees the ask closed.
+    // Its own statement: it waits for a tick applying or posting this answer, so the update
+    // below takes a newer snapshot and sees the ask closed or the answer commented.
     await db`SELECT 1 FROM ask_answers WHERE id = ${id} FOR UPDATE`
     const [undone] = await db<{ askId: string | null; issue: string | null; since: Date | null }[]>`
       UPDATE ask_answers ans SET undone_at = now()
-      WHERE ans.id = ${id} AND ans.undone_at IS NULL
+      WHERE ans.id = ${id} AND ans.undone_at IS NULL AND ans.commented_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM asks a WHERE a.id = ans.ask_id AND a.closed_at IS NOT NULL)
       RETURNING ans.ask_id AS "askId", ans.issue, ans.blocked_since AS since`
     if (!undone) {
