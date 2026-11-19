@@ -6,6 +6,7 @@
  * @module
  */
 import { type } from "arktype"
+import type { LoadLimits } from "@domain/engine"
 
 /** The `engine_meta` key of the CPU pressure limit in percent, 0 for off. */
 export const PRESSURE_KEY = `cpu_pressure_percent`
@@ -34,19 +35,8 @@ export const ACCOUNTS_FILE = `sync/code/homelab/.env.accounts`
 /** How long Woodpecker may take: the call runs inside the tick's transaction. */
 export const CI_TIMEOUT_MS = 5_000
 
-/** The limits the old engine's Limits page sets. */
-export interface LoadLimits {
-  /** CPU pressure in percent, 0 for off. */
-  pressure: number
-  /** Pending CI workflows, 0 for off. */
-  ci: number
-  /** The CPU pressure in percent above which only the focus starts, 0 for off. */
-  pressureOther: number
-  /** The pending CI workflows above which only the focus starts, 0 for off. */
-  ciOther: number
-  /** Finishing runs active at once in a held pass, 0 for none through. */
-  finishCap: number
-}
+/** The limits the old engine's Limits page sets; the domain owns the type. */
+export type { LoadLimits }
 
 /** The load signals now, each `null` when it cannot be read. */
 export interface LoadSignals {

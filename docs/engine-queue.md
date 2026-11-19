@@ -24,9 +24,9 @@ The tick writes only this instance's tables, never the mirror's or GitHub.
 
 | Source               | What the tick takes from it                                                                                                                                                                      |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| The mirror           | The old engine's settings (paused, daily budget, overall ceiling, each repository's planner order and planning input), projects and lead limits, runs, events, the issues its queue claimed, its queue rows' handoffs, merges and merge flags, its red mains, and its releases (never their recipes). |
+| The mirror           | The old engine's settings (paused, daily budget, overall ceiling, load limits, each repository's planner order and planning input), projects and lead limits, runs, events, the issues its queue claimed, its queue rows' handoffs, merges and merge flags, its red mains, and its releases (never their recipes). |
 | The usage cache      | Session and weekly usage, as the old engine cached it, on a pass with no live project. The tick never runs `claude -p /usage`; the dispatcher does, for `engine_usage`.                          |
-| Own settings         | On a pass with a live project: the pause, daily budget, lead limits, focus and usage in the table below.                                                                                         |
+| Own settings         | On a pass with a live project: the pause, daily budget, lead limits, focus, usage, ceiling and load limits in the table below.                                                                    |
 | GitHub, through `gh` | Focus repositories' issues and milestones, tooling fixes from `spy4x/dotfiles` and `spy4x/ringmaster`, blockers, stale claims, the checks of pull requests a handoff names, and every 10 minutes "Waiting on you" and the owner's open PRs with their comments (the gate sweep). |
 | This instance's `runs` | The new engine's running runs, which take lead slots as the old engine's do, and today's spend: each run's cost or, without one, its estimate, added to the old engine's. |
 
@@ -46,6 +46,7 @@ changing once the old engine is off (`own-settings.ts`):
 | Focus           | The registered projects, mirrored or added here, whose limit in `v_lead_limits` is above 0.                                                    |
 | Usage           | `engine_usage`, which the dispatcher fills ([When a pass runs](#when-a-pass-runs)). No row, a reading 15 minutes old or more, or one dated in the future is unknown, and unknown usage stops the pass. |
 | Overall ceiling | `engine_ceiling` ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)), 0 meaning none, in the tick and the dispatcher; with no row, the mirrored `max_leads`. |
+| Load limits     | `engine_load_limits` ([Set the load limits](#set-the-load-limits)), all five at once; with no row, the mirrored ones. |
 
 ### A live project owns its queue
 
@@ -143,7 +144,9 @@ The rest runs in one transaction; another tick running at the same time makes th
    **The load hold** comes next and does not end the pass. It holds when the user's CPU pressure
    (`some avg60` in `/sys/fs/cgroup/user.slice/cpu.pressure`) is above `cpu_pressure_percent`
    (default 40), or when Woodpecker's pending workflows are above `ci_pending_limit` (default 4).
-   A limit of 0 turns its signal off, and an unset or invalid limit reads as its default. Pressure
+   A limit of 0 turns its signal off, and an unset or invalid limit reads as its default. A pass
+   with a live project reads every load limit, the lower ones and the cap too, from
+   `engine_load_limits` once a row is there ([Set the load limits](#set-the-load-limits)). Pressure
    is read first; Woodpecker is asked only when pressure did not hold. A signal that cannot be read
    never holds. A held pass starts no planning run and skips every queued item as `held: <why>`,
    except finishing runs: parked continuations, and items with a handoff or a merge to finish
@@ -740,6 +743,45 @@ The lead run starts as a red head's does, with the same room, and its own `ci_re
 5) once per head: a head a lead run took is not merged again, and a lead run that did not start
 gives the row back. File names are JSON-quoted, cut, and have every `<!--` broken up; the head
 branch's name never reaches the reason.
+
+## Set the load limits
+
+The command `engine.load_limits.set` sets the engine's own load-hold limits, all five at once:
+
+```json
+{
+  "value": { "pressure": 60, "ci": 8, "pressureOther": 30, "ciOther": 4, "finishCap": 3 },
+  "expected": { "pressure": 40, "ci": 4, "pressureOther": 20, "ciOther": 2, "finishCap": 2 }
+}
+```
+
+`value` holds the new limits, in the ranges of the old engine's Limits page: `pressure` and
+`pressureOther` (CPU pressure in percent) whole numbers from 0 to 100, `ci`, `ciOther` (pending CI
+workflows) and `finishCap` (finishing runs in a held pass) whole numbers from 0 to 99. 0 turns a
+limit off. `expected` holds the limits the page showed. Who may send it, the idempotency key and
+the same-origin check are as for the lead limit
+([engine-projects.md](engine-projects.md#set-the-lead-limit)). The answers, in order:
+
+| Answer | Code                  | When                                                                                         |
+| ------ | --------------------- | -------------------------------------------------------------------------------------------- |
+| 400    | `LOAD_LIMITS_INVALID` | The payload is not exactly `{ value, expected }`, each with the five keys and no other, `value` in the ranges above and `expected` whole numbers from 0. |
+| 409    | `LOAD_LIMITS_CHANGED` | The limits now are neither `expected` nor `value`; `details.current` holds them.            |
+| 200    |                       | `{ limits, previous }`: the limits now and the ones before.                                  |
+
+The limits now are the row set here (`engine_load_limits`) when there is one, else the mirrored
+`cpu_pressure_percent`, `ci_pending_limit`, `cpu_pressure_other_percent`,
+`ci_pending_other_limit` and `load_finish_cap`, each read as the load hold reads it. So the first
+set sends those as `expected`. A `value` equal to the limits now writes nothing, whatever
+`expected` says, so a retry of a change that landed answers 200 again. Undo is the same command
+with `value` and `expected` swapped. A change writes the `engine_load_limits` row (the limits, who
+set them and when), an `audit_events` row of kind `engine.load_limits_set` with `{ old, new }` in
+`details`, and an engine change notification. Two sets at once take one lock, so the second
+answers 409, or 200 unchanged.
+
+Only a pass with a live project reads the row; with no project live, the tick keeps the mirrored
+limits, like every other setting. The set never writes the mirrored `engine_meta` nor the old
+engine's file. No page shows the limits yet, so the command is sent over the socket or
+`POST /api/call/engine.load_limits.set`.
 
 ## Tables
 

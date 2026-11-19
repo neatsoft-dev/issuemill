@@ -2,13 +2,19 @@
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { UserMFAStatus, UserRole } from "@domain/identity"
-import { CEILING_SET_EVENT, PROJECT_LIVE_SET_EVENT } from "@domain/engine"
+import {
+  CEILING_SET_EVENT,
+  LOAD_LIMITS_SET_EVENT,
+  type LoadLimits,
+  PROJECT_LIVE_SET_EVENT,
+} from "@domain/engine"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { SecondFactorStatus } from "@spy4x/server/sign-in"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
 import { readCeiling } from "@server/engine-settings/ceiling.ts"
+import { readLoadLimits } from "@server/engine-settings/load-limits.ts"
 import { liveProjects } from "@server/engine-queue/store.ts"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
 import {
@@ -19,8 +25,9 @@ import { type EngineCallOptions, engineCalls } from "./engine-calls.ts"
 import { applyMigrations } from "./migrations.ts"
 
 /**
- * Setting a project live or back to shadow mode (`engine.project.live`) and setting the engine's
- * own lead ceiling (`engine.ceiling.set`), docs/engine-projects.md, on a real Postgres with every
+ * Setting a project live or back to shadow mode (`engine.project.live`), setting the engine's own
+ * lead ceiling (`engine.ceiling.set`), docs/engine-projects.md, and its own load-hold limits
+ * (`engine.load_limits.set`), docs/engine-queue.md, on a real Postgres with every
  * migration applied: what each set writes, what each refusal leaves untouched and who may set.
  * Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md); it fails when
  * they are missing rather than skipping.
@@ -97,6 +104,7 @@ async function written(sql: postgres.Sql) {
   return {
     projects: await sql`SELECT project, shadow FROM queue_projects ORDER BY project`,
     ceiling: await sql`SELECT max_leads, updated_by FROM engine_ceiling`,
+    loadLimits: await sql`SELECT * FROM engine_load_limits`,
     audit: await sql`SELECT event_kind, details FROM audit_events ORDER BY id`,
     meta: await sql`SELECT * FROM engine_meta ORDER BY key`,
   }
@@ -110,6 +118,11 @@ const audits = (sql: postgres.Sql, event: string) =>
 
 const live = (name: unknown, value: unknown) => ({ name, live: value })
 const ceiling = (value: unknown, expected: unknown) => ({ value, expected })
+const limits = (value: unknown, expected: unknown) => ({ value, expected })
+
+/** The old engine's default load limits: what a schema with no limits set anywhere reads. */
+const DEFAULTS: LoadLimits = { pressure: 40, ci: 4, pressureOther: 20, ciOther: 2, finishCap: 2 }
+const BUSIER: LoadLimits = { pressure: 60, ci: 8, pressureOther: 30, ciOther: 4, finishCap: 3 }
 
 Deno.test(`an administrator sets dotfiles live and back to shadow, with an audit row and a notice each time`, async () => {
   await withWorld(async (world) => {
@@ -201,8 +214,100 @@ Deno.test(`with no own ceiling the mirrored one is read, and a stale expected is
   })
 })
 
+Deno.test(`an administrator sets the load limits over the mirrored ones, with who set them, one audit row and one notice`, async () => {
+  await withWorld(async (world) => {
+    // No own row yet: `expected` is the mirrored limits, here the defaults.
+    const set = await world.call(`engine.load_limits.set`, limits(BUSIER, DEFAULTS))
+    expect(set.status).toBe(200)
+    expect(await set.json()).toEqual({ limits: BUSIER, previous: DEFAULTS })
+    expect(await readLoadLimits(world.sql)).toEqual(BUSIER)
+    expect(
+      await world.sql`
+        SELECT pressure, ci, pressure_other, ci_other, finish_cap, updated_by
+          FROM engine_load_limits`,
+    ).toEqual([{
+      pressure: 60,
+      ci: 8,
+      pressure_other: 30,
+      ci_other: 4,
+      finish_cap: 3,
+      updated_by: world.admin,
+    }])
+    expect(await audits(world.sql, LOAD_LIMITS_SET_EVENT)).toEqual([{
+      actor_user_id: world.admin,
+      request_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      entity_type: `engine`,
+      details: { old: DEFAULTS, new: BUSIER },
+    }])
+    expect(await world.notices()).toHaveLength(1)
+    // A second set updates the one row.
+    const back = await world.call(`engine.load_limits.set`, limits(DEFAULTS, BUSIER))
+    expect(await back.json()).toEqual({ limits: DEFAULTS, previous: BUSIER })
+    expect(await world.sql`SELECT count(*)::int AS rows FROM engine_load_limits`)
+      .toEqual([{ rows: 1 }])
+  })
+})
+
+Deno.test(`with no own load limits the mirrored ones are read, and a set to them writes nothing`, async () => {
+  await withWorld(async (world) => {
+    await world.sql`INSERT INTO engine_meta (key, value) VALUES
+      ('cpu_pressure_percent', '70'), ('ci_pending_limit', '9'), ('load_finish_cap', '5')`
+    const mirrored = { pressure: 70, ci: 9, pressureOther: 35, ciOther: 5, finishCap: 5 }
+    expect(await readLoadLimits(world.sql)).toEqual(mirrored)
+    const before = await written(world.sql)
+
+    const same = await world.call(`engine.load_limits.set`, limits(mirrored, BUSIER))
+    expect(same.status).toBe(200)
+    expect(await same.json()).toEqual({ limits: mirrored, previous: mirrored })
+    expect(await written(world.sql)).toEqual(before)
+    expect(await world.notices()).toEqual([])
+  })
+})
+
+Deno.test(`a stale expected is 409 LOAD_LIMITS_CHANGED with the limits now, writing nothing`, async () => {
+  await withWorld(async (world) => {
+    await world.sql`INSERT INTO engine_meta (key, value) VALUES ('cpu_pressure_percent', '70')`
+    const before = await written(world.sql)
+    const stale = await world.call(`engine.load_limits.set`, limits(BUSIER, DEFAULTS))
+    expect(stale.status).toBe(409)
+    expect((await stale.json()).error).toMatchObject({
+      reason: `LOAD_LIMITS_CHANGED`,
+      details: {
+        code: `LOAD_LIMITS_CHANGED`,
+        current: { ...DEFAULTS, pressure: 70, pressureOther: 35 },
+      },
+    })
+    expect(await written(world.sql)).toEqual(before)
+    expect(await world.notices()).toEqual([])
+  })
+})
+
+Deno.test(`load limits out of range, not whole, missing a key or with an extra key are 400 LOAD_LIMITS_INVALID, writing nothing`, async () => {
+  await withWorld(async (world) => {
+    const before = await written(world.sql)
+    const { finishCap: _, ...missing } = BUSIER
+    for (
+      const payload of [
+        limits({ ...BUSIER, pressure: 101 }, DEFAULTS),
+        limits({ ...BUSIER, ci: 100 }, DEFAULTS),
+        limits({ ...BUSIER, finishCap: 2.5 }, DEFAULTS),
+        limits(missing, DEFAULTS),
+        limits({ ...BUSIER, extra: 1 }, DEFAULTS),
+        limits(BUSIER, { ...DEFAULTS, ci: -1 }),
+        { value: BUSIER, expected: DEFAULTS, more: true },
+      ]
+    ) {
+      const response = await world.call(`engine.load_limits.set`, payload)
+      expect(response.status, JSON.stringify(payload)).toBe(400)
+      expect((await response.json()).error.reason).toBe(`LOAD_LIMITS_INVALID`)
+    }
+    expect(await written(world.sql)).toEqual(before)
+    expect(await world.notices()).toEqual([])
+  })
+})
+
 for (const role of [UserRole.VIEWER, UserRole.OPERATOR, UserRole.SUPERVISOR]) {
-  Deno.test(`role ${role} is 403 ENGINE_ADMIN_ONLY on both sets, and writes nothing`, async () => {
+  Deno.test(`role ${role} is 403 ENGINE_ADMIN_ONLY on every set, and writes nothing`, async () => {
     await withWorld(async (world) => {
       const call = engineCalls(world.app, await account(world.sql, role), () => NOW)
       const before = await written(world.sql)
@@ -210,6 +315,7 @@ for (const role of [UserRole.VIEWER, UserRole.OPERATOR, UserRole.SUPERVISOR]) {
         const [name, payload] of [
           [`engine.project.live`, live(`dotfiles`, true)],
           [`engine.ceiling.set`, ceiling(2, 0)],
+          [`engine.load_limits.set`, limits(BUSIER, DEFAULTS)],
         ] as const
       ) {
         const response = await call(name, payload)
@@ -222,7 +328,7 @@ for (const role of [UserRole.VIEWER, UserRole.OPERATOR, UserRole.SUPERVISOR]) {
   })
 }
 
-Deno.test(`without the second factor (401), cross-site (403) or signed out (401), both sets write nothing`, async () => {
+Deno.test(`without the second factor (401), cross-site (403) or signed out (401), no set writes anything`, async () => {
   await withWorld(async (world) => {
     const before = await written(world.sql)
     const pending = engineCalls(
@@ -240,6 +346,7 @@ Deno.test(`without the second factor (401), cross-site (403) or signed out (401)
       const [name, payload] of [
         [`engine.project.live`, live(`dotfiles`, true)],
         [`engine.ceiling.set`, ceiling(2, 0)],
+        [`engine.load_limits.set`, limits(BUSIER, DEFAULTS)],
       ] as const
     ) {
       expect((await pending(name, payload)).status, name).toBe(401)

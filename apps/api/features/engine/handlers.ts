@@ -7,6 +7,8 @@ import {
   CeilingBody,
   EngineError,
   LeadLimitBody,
+  type LoadLimits,
+  LoadLimitsBody,
   PauseBody,
   ProjectLiveBody,
   ProjectName,
@@ -23,11 +25,13 @@ import type { SetLeadLimitOutcome } from "@server/engine-settings/lead-limit.ts"
 import type { SetPauseOutcome } from "@server/engine-settings/pause.ts"
 import type { SetProjectLiveOutcome } from "@server/engine-settings/live.ts"
 import type { SetCeilingOutcome } from "@server/engine-settings/ceiling.ts"
+import type { SetLoadLimitsOutcome } from "@server/engine-settings/load-limits.ts"
 import type {
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
   EngineBudgetSetCommand,
   EngineCeilingSetCommand,
+  EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
   EngineProjectAddCommand,
   EngineProjectLeadLimitCommand,
@@ -72,6 +76,12 @@ export interface EngineHandlerDependencies {
   setProjectLive(name: string, live: boolean, actor: AnswerActor): Promise<SetProjectLiveOutcome>
   /** Sets the own lead ceiling to `value` (0 for none) when it is `expected` now. */
   setCeiling(value: number, expected: number, actor: AnswerActor): Promise<SetCeilingOutcome>
+  /** Sets the own load-hold limits to `value` when they are `expected` now. */
+  setLoadLimits(
+    value: LoadLimits,
+    expected: LoadLimits,
+    actor: AnswerActor,
+  ): Promise<SetLoadLimitsOutcome>
   now?: () => Date
 }
 
@@ -308,6 +318,26 @@ export function createEngineCeilingSetHandler(
     if (body instanceof type.errors) throw new EngineError(`CEILING_INVALID`)
     const result = await dependencies.setCeiling(body.value, body.expected, actor)
     if (result.outcome === `changed`) throw new EngineError(`CEILING_CHANGED`, result.current)
+    return result.change
+  }
+}
+
+/**
+ * `engine.load_limits.set`: sets the new engine's own load-hold limits with a `LoadLimitsBody`
+ * `{ value, expected }` and answers the `LoadLimitsChange`. A payload that is no `LoadLimitsBody`
+ * is `LOAD_LIMITS_INVALID`; limits that are neither `expected` nor `value` now are
+ * `LOAD_LIMITS_CHANGED` with the limits now. A `value` equal to the limits now writes nothing
+ * whatever `expected` says.
+ */
+export function createEngineLoadLimitsSetHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EngineLoadLimitsSetCommand> {
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const body = LoadLimitsBody(data.payload)
+    if (body instanceof type.errors) throw new EngineError(`LOAD_LIMITS_INVALID`)
+    const result = await dependencies.setLoadLimits(body.value, body.expected, actor)
+    if (result.outcome === `changed`) throw new EngineError(`LOAD_LIMITS_CHANGED`, result.current)
     return result.change
   }
 }

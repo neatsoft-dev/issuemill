@@ -272,6 +272,22 @@ export function ceilingOf(value: string | undefined): number | null {
   return value !== undefined && /^[1-9][0-9]{0,8}$/.test(value) ? Number(value) : null
 }
 
+/**
+ * The load-hold limits the `engine_meta` rows `meta` set, each invalid or missing one read as its
+ * default; a lower limit's default is half of its upper limit in force.
+ */
+export function loadLimitsOf(meta: ReadonlyMap<string, string>): LoadLimits {
+  const pressure = pressureLimitOf(meta.get(PRESSURE_KEY))
+  const ci = ciLimitOf(meta.get(CI_KEY))
+  return {
+    pressure,
+    ci,
+    pressureOther: pressureOtherLimitOf(meta.get(PRESSURE_OTHER_KEY), pressure),
+    ciOther: ciOtherLimitOf(meta.get(CI_OTHER_KEY), ci),
+    finishCap: finishCapOf(meta.get(FINISH_CAP_KEY)),
+  }
+}
+
 /** The usage the cached `value` holds at `now`, or `null` when it is missing, stale or bad. */
 export function usageOf(value: string | undefined, now: Date): Usage | null {
   if (value === undefined) return null
@@ -502,16 +518,7 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     held: new Map(held.map((row) => [row.issue, { ...row, waitsOn: stringList(row.waitsOn) }])),
     idleHolds,
     endedRuns,
-    loadLimits: {
-      pressure: pressureLimitOf(meta.get(PRESSURE_KEY)),
-      ci: ciLimitOf(meta.get(CI_KEY)),
-      pressureOther: pressureOtherLimitOf(
-        meta.get(PRESSURE_OTHER_KEY),
-        pressureLimitOf(meta.get(PRESSURE_KEY)),
-      ),
-      ciOther: ciOtherLimitOf(meta.get(CI_OTHER_KEY), ciLimitOf(meta.get(CI_KEY))),
-      finishCap: finishCapOf(meta.get(FINISH_CAP_KEY)),
-    },
+    loadLimits: loadLimitsOf(meta),
     finishing,
     handoffs: new Map(handoffs.map((row) => [row.issue, row.handoff])),
     mergeAfter: mergeRuns.filter((row) => row.after).map((row) => row.issue),

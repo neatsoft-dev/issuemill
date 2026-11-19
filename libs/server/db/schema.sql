@@ -2625,6 +2625,19 @@ CREATE TABLE engine_ceiling (
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
 );
 
+-- The new engine's own load-hold limits (docs/engine-queue.md, "Set the load limits"): 0 turns a
+-- limit off. One row at most; without one the mirrored limits hold.
+CREATE TABLE engine_load_limits (
+    id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
+    pressure INT4 NOT NULL CHECK (pressure BETWEEN 0 AND 100),
+    ci INT4 NOT NULL CHECK (ci BETWEEN 0 AND 99),
+    pressure_other INT4 NOT NULL CHECK (pressure_other BETWEEN 0 AND 100),
+    ci_other INT4 NOT NULL CHECK (ci_other BETWEEN 0 AND 99),
+    finish_cap INT4 NOT NULL CHECK (finish_cap BETWEEN 0 AND 99),
+    updated_by INT4 NOT NULL,
+    updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
+);
+
 -- The tick's gate sweep (docs/engine-queue.md): when the last sweep started, one row at most, and
 -- each PR head it adopted.
 CREATE TABLE gate_sweep (

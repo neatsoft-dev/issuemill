@@ -79,6 +79,8 @@ const REASONS: Record<ErrorReason, true> = {
   PROJECT_LIVE_INVALID: true,
   CEILING_CHANGED: true,
   CEILING_INVALID: true,
+  LOAD_LIMITS_CHANGED: true,
+  LOAD_LIMITS_INVALID: true,
   NO_SUBSCRIPTION: true,
   NOT_DRAFT_OR_SCHEDULED: true,
   NOTE_FULL: true,

@@ -201,6 +201,10 @@ export default {
     "Le plafond d’exécutions principales a changé depuis l’ouverture de cette page. Rien n’a été enregistré.",
   "Reason.CEILING_INVALID":
     "Choisissez un nombre entier de 0 à 99 ; 0 signifie aucun plafond. Rien n’a été enregistré.",
+  "Reason.LOAD_LIMITS_CHANGED":
+    "Les limites de charge ont changé depuis que vous avez ouvert cette page. Rien n’a été enregistré.",
+  "Reason.LOAD_LIMITS_INVALID":
+    "Choisissez des nombres entiers : pression CPU de 0 à 100, le reste de 0 à 99 ; 0 signifie désactivé. Rien n’a été enregistré.",
   "Reason.PROJECT_LIVE_INVALID": "Choisissez en direct ou mode fantôme. Rien n’a été enregistré.",
   "Reason.PERIOD_NOT_OFFERED":
     "Ce forfait n’est pas proposé pour cette période de facturation. Choisissez l’autre.",

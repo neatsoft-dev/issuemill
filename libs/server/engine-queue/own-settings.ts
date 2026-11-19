@@ -6,7 +6,7 @@
  * @module
  */
 import type postgres from "postgres"
-import { DAILY_BUDGET_USD } from "@domain/engine"
+import { DAILY_BUDGET_USD, type LoadLimits } from "@domain/engine"
 import { type Inputs, planningOf, readPaused, type Usage, USAGE_MAX_AGE_MS } from "./mirror.ts"
 import { liveProjects, readPlanInputs } from "./store.ts"
 
@@ -44,6 +44,18 @@ export async function readOwnCeiling(sql: postgres.Sql): Promise<number | null |
   return row === undefined ? undefined : row.ceiling > 0 ? row.ceiling : null
 }
 
+/**
+ * The own load-hold limits (`engine_load_limits`, docs/engine-queue.md, "Set the load limits"), or
+ * `undefined` without a row, where the mirrored limits hold.
+ */
+export async function readOwnLoadLimits(sql: postgres.Sql): Promise<LoadLimits | undefined> {
+  const [row] = await sql<LoadLimits[]>`
+    SELECT pressure, ci, pressure_other AS "pressureOther", ci_other AS "ciOther",
+           finish_cap AS "finishCap"
+      FROM engine_load_limits`
+  return row === undefined ? undefined : { ...row }
+}
+
 /** The lead limits in force: each one set here, else the mirrored one. */
 export function readOwnLimits(sql: postgres.Sql) {
   return sql<{ project: string; max_leads: number }[]>`
@@ -67,7 +79,8 @@ export function readOwnProjects(sql: postgres.Sql) {
 
 /**
  * `mirrored` with the pause, budget, lead limits, focus and usage replaced by the new engine's own,
- * read inside the tick's transaction, and the ceiling too once one is set here. A focus repository
+ * read inside the tick's transaction, and the ceiling and the load-hold limits too once they are
+ * set here. A focus repository
  * the mirror gives no lead limit keeps its mirrored planning order and input too, so it is not
  * planned again on every pass. A focus repository's planning input is the starter's own
  * (`tick_plan_inputs`) when that is newer than the mirrored one, and so is its order once a
@@ -81,6 +94,7 @@ export async function ownInputs(
   const [budget] = await tx<{ usd: number }[]>`SELECT usd FROM daily_budget`
   const [usage] = await tx<UsageRow[]>`SELECT session, weekly, read_at FROM engine_usage`
   const ceiling = await readOwnCeiling(tx)
+  const loadLimits = await readOwnLoadLimits(tx)
   const limits = await readOwnLimits(tx)
   const focus = (await readOwnProjects(tx)).filter((p) => p.leads > 0).map((p) => p.repo)
   const planning = await tx<{ key: string; value: string }[]>`
@@ -101,6 +115,7 @@ export async function ownInputs(
     paused: await readOwnPause(tx),
     budgetUsd: budget?.usd ?? DAILY_BUDGET_USD,
     ceiling: ceiling === undefined ? mirrored.ceiling : ceiling,
+    loadLimits: loadLimits ?? mirrored.loadLimits,
     limits: new Map(limits.map((row) => [row.project, row.max_leads])),
     focus,
     usage: ownUsage(usage, now),

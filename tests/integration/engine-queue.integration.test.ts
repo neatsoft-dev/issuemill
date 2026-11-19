@@ -1792,6 +1792,57 @@ Deno.test(`with a live project and no own ceiling, the mirrored ceiling of 1 sto
   })
 })
 
+/** The own load limits, as `engine.load_limits.set` writes them, with CPU pressure at `pressure`. */
+const ownLoadLimits = (sql: postgres.Sql, pressure: number) =>
+  sql`INSERT INTO engine_load_limits (pressure, ci, pressure_other, ci_other, finish_cap, updated_by)
+    VALUES (${pressure}, 4, ${pressure}, 2, 2, 1)`
+
+/** The load holds one pass records with CPU pressure at 50%. */
+async function busyHolds(sql: postgres.Sql) {
+  await tick(deps(sql, github(issue(1, [`p1-critical`])), signals(50, 0)))
+  return (await loadHolds(sql)).map((row) => [row.signal, row.lim])
+}
+
+Deno.test(`with a live project, the own load limits hold a pass at 50% that the mirrored 90% lets through`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await ownUsage(sql)
+    await meta(sql, `cpu_pressure_percent`, `90`)
+    await meta(sql, `cpu_pressure_other_percent`, `90`)
+    await ownLoadLimits(sql, 30)
+    expect(await busyHolds(sql)).toEqual([[`cpu-pressure`, 30]])
+  })
+})
+
+Deno.test(`with a live project, the own load limits let a pass at 50% through that the mirrored 10% holds`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await ownUsage(sql)
+    await meta(sql, `cpu_pressure_percent`, `10`)
+    await ownLoadLimits(sql, 90)
+    expect(await busyHolds(sql)).toEqual([])
+  })
+})
+
+Deno.test(`with a live project and no own load limits, the mirrored 10% holds a pass at 50%`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await ownUsage(sql)
+    await meta(sql, `cpu_pressure_percent`, `10`)
+    expect(await busyHolds(sql)).toEqual([[`cpu-pressure`, 10]])
+  })
+})
+
+Deno.test(`with no live project, the own load limits are ignored and the mirrored 10% holds a pass at 50%`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 1)
+    await planned(sql)
+    await meta(sql, `cpu_pressure_percent`, `10`)
+    await ownLoadLimits(sql, 90)
+    expect(await busyHolds(sql)).toEqual([[`cpu-pressure`, 10]])
+  })
+})
+
 Deno.test(`with a live project and no usage reading, the pass stops`, async () => {
   await withSchema(async (sql) => {
     await liveFinancy(sql)

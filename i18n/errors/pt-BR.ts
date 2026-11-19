@@ -187,6 +187,10 @@ export default {
   "Reason.CEILING_CHANGED":
     "O teto de execuções principais mudou desde que você abriu esta página. Nada foi salvo.",
   "Reason.CEILING_INVALID": "Escolha um número inteiro de 0 a 99; 0 é sem teto. Nada foi salvo.",
+  "Reason.LOAD_LIMITS_CHANGED":
+    "Os limites de carga mudaram desde que você abriu esta página. Nada foi salvo.",
+  "Reason.LOAD_LIMITS_INVALID":
+    "Escolha números inteiros: pressão de CPU de 0 a 100 e o resto de 0 a 99; 0 é desligado. Nada foi salvo.",
   "Reason.PROJECT_LIVE_INVALID": "Escolha ao vivo ou modo sombra. Nada foi salvo.",
   "Reason.PERIOD_NOT_OFFERED":
     "Este plano não é vendido nesse período de cobrança. Escolha o outro.",

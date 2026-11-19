@@ -8,6 +8,7 @@ import {
   ENGINE_CHANGED_MESSAGES,
   ENGINE_ERROR_MESSAGES,
   type EngineFixedCode,
+  type LoadLimits,
   type ProjectCheck,
   type RunStop,
   type WaitingAnswer,
@@ -29,6 +30,7 @@ import {
   EngineAnswerUndoCommand,
   EngineBudgetSetCommand,
   EngineCeilingSetCommand,
+  EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
   EngineProjectAddCommand,
   EngineProjectLeadLimitCommand,
@@ -43,6 +45,7 @@ import {
   createEngineAnswerUndoHandler,
   createEngineBudgetSetHandler,
   createEngineCeilingSetHandler,
+  createEngineLoadLimitsSetHandler,
   createEnginePauseSetHandler,
   createEngineProjectAddHandler,
   createEngineProjectLeadLimitHandler,
@@ -77,13 +80,16 @@ const STATES: Record<string, Exclude<ProjectCheck, `free`>> = {
 }
 /** Today's spend the fake budget store answers, in micro-dollars. */
 const TODAY_MICROS = 12_500_000
+/** The load limits the fake store starts with: the old engine's defaults. */
+const LIMITS: LoadLimits = { pressure: 40, ci: 4, pressureOther: 20, ciOther: 2, finishCap: 2 }
 
 /**
  * The engine operations as the API serves them: `POST /api/call/<name>` over a command bus with
  * the session gate and the idempotency middleware, the real handlers, and stores in memory that
  * behave as Postgres's do: a row answered once is answered already, an answer undone once is
  * undone already, a run asked to stop answers the pending stop again, a name added once exists,
- * and a lead limit (`seed` at 2) or the budget ($300) set to the value now writes nothing.
+ * and a lead limit (`seed` at 2), the budget ($300) or the load limits ({@link LIMITS}) set to the
+ * value now writes nothing.
  */
 function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signedIn = true) {
   const answers: [AnswerInput, Audit][] = []
@@ -98,12 +104,14 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   const pauseSets: [string | null, string | null, Audit][] = []
   const liveSets: [string, boolean, Audit][] = []
   const ceilingSets: [number, number, Audit][] = []
+  const loadLimitSets: [LoadLimits, LoadLimits, Audit][] = []
   const registered = new Set(Object.keys(STATES))
   const limits = new Map([[`seed`, 2]])
   const live = new Set<string>()
   let budget = 300
   let pause: string | null = null
   let ceiling = 0
+  let loadLimits: LoadLimits = LIMITS
   const bus = new CommandBus()
   bus.use(createSessionGate([]))
   bus.use(createIdempotencyMiddleware({ store: new MemoryIdempotencyStore({}) }))
@@ -192,6 +200,18 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       ceiling = value
       return Promise.resolve({ outcome: `set` as const, change })
     },
+    setLoadLimits: (value: LoadLimits, expected: LoadLimits, actor: Audit) => {
+      loadLimitSets.push([value, expected, actor])
+      const current = loadLimits
+      const change = { limits: value, previous: current }
+      const same = (a: LoadLimits, b: LoadLimits) => JSON.stringify(a) === JSON.stringify(b)
+      if (same(value, current)) return Promise.resolve({ outcome: `unchanged` as const, change })
+      if (!same(current, expected)) {
+        return Promise.resolve({ outcome: `changed` as const, current })
+      }
+      loadLimits = value
+      return Promise.resolve({ outcome: `set` as const, change })
+    },
   }
   bus.register(EngineAnswerCommand, createEngineAnswerHandler(dependencies))
   bus.register(EngineAnswerUndoCommand, createEngineAnswerUndoHandler(dependencies))
@@ -202,6 +222,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   bus.register(EnginePauseSetCommand, createEnginePauseSetHandler(dependencies))
   bus.register(EngineProjectLiveCommand, createEngineProjectLiveHandler(dependencies))
   bus.register(EngineCeilingSetCommand, createEngineCeilingSetHandler(dependencies))
+  bus.register(EngineLoadLimitsSetCommand, createEngineLoadLimitsSetHandler(dependencies))
   const logged: unknown[][] = []
   const route = createCallRoute({
     operations: createEngineOperations({
@@ -214,6 +235,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       setPause: (command) => bus.execute(command),
       setProjectLive: (command) => bus.execute(command),
       setCeiling: (command) => bus.execute(command),
+      setLoadLimits: (command) => bus.execute(command),
     }),
     mapError: toRequestError,
     log: (...data) => logged.push(data),
@@ -246,8 +268,20 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
     pauseSets,
     liveSets,
     ceilingSets,
+    loadLimitSets,
     logged,
-    writes: () => [answers, undos, stops, adds, sets, budgetSets, pauseSets, liveSets, ceilingSets],
+    writes: () => [
+      answers,
+      undos,
+      stops,
+      adds,
+      sets,
+      budgetSets,
+      pauseSets,
+      liveSets,
+      ceilingSets,
+      loadLimitSets,
+    ],
   }
 }
 
@@ -284,6 +318,7 @@ describe(`engine operations`, () => {
       setPause: () => Promise.reject(new Error(`not sent`)),
       setProjectLive: () => Promise.reject(new Error(`not sent`)),
       setCeiling: () => Promise.reject(new Error(`not sent`)),
+      setLoadLimits: () => Promise.reject(new Error(`not sent`)),
     })
     expect(Object.entries(operations).map(([name, { kind }]) => [name, kind])).toEqual([
       [`engine.answer`, `command`],
@@ -295,6 +330,7 @@ describe(`engine operations`, () => {
       [`engine.pause.set`, `command`],
       [`engine.project.live`, `command`],
       [`engine.ceiling.set`, `command`],
+      [`engine.load_limits.set`, `command`],
     ])
   })
 
@@ -391,6 +427,7 @@ const WRITES = [
   [`engine.pause.set`, json({ value: `away`, expected: null })],
   [`engine.project.live`, json({ name: `seed`, live: true })],
   [`engine.ceiling.set`, json({ value: 2, expected: 0 })],
+  [`engine.load_limits.set`, json({ value: { ...LIMITS, pressure: 60 }, expected: LIMITS })],
 ] as const
 
 describe(`engine operations need the administrator role`, () => {
@@ -1006,5 +1043,72 @@ describe(`engine.ceiling.set over POST /api/call`, () => {
     const { call } = harness()
     expect((await call(`engine.ceiling.set`, ceilingBody(99, 0))).status).toBe(200)
     expect((await call(`engine.ceiling.set`, ceilingBody(0, 99))).status).toBe(200)
+  })
+})
+
+const limitsBody = (value: unknown, expected: unknown = LIMITS) => json({ value, expected })
+const BUSIER: LoadLimits = { pressure: 60, ci: 8, pressureOther: 30, ciOther: 4, finishCap: 3 }
+
+describe(`engine.load_limits.set over POST /api/call`, () => {
+  it(`sets the load limits and answers them with the ones before`, async () => {
+    const { call, loadLimitSets } = harness()
+    const response = await call(`engine.load_limits.set`, limitsBody(BUSIER))
+    expect(await response.json()).toEqual({ result: { limits: BUSIER, previous: LIMITS } })
+    expect(loadLimitSets.map(([value, expected]) => [value, expected])).toEqual([[BUSIER, LIMITS]])
+    expect(loadLimitSets[0][2].userId).toBe(USER)
+  })
+
+  it(`answers 409 LOAD_LIMITS_CHANGED with the limits now in its details`, async () => {
+    const { call } = harness()
+    await call(`engine.load_limits.set`, limitsBody(BUSIER))
+
+    const stale = limitsBody({ ...LIMITS, finishCap: 5 })
+    expect(await refusal(await call(`engine.load_limits.set`, stale))).toMatchObject({
+      status: 409,
+      reason: `LOAD_LIMITS_CHANGED`,
+      message: `The load limits changed since you opened this page. Nothing was saved.`,
+      details: { code: `LOAD_LIMITS_CHANGED`, current: BUSIER },
+    })
+  })
+
+  it(`answers 400 LOAD_LIMITS_INVALID for any payload that is no LoadLimitsBody, setting nothing`, async () => {
+    const { call, loadLimitSets } = harness()
+    const { finishCap: _, ...missing } = LIMITS
+    const bodies = [
+      limitsBody({ ...LIMITS, pressure: 101 }),
+      limitsBody({ ...LIMITS, pressureOther: 101 }),
+      limitsBody({ ...LIMITS, ci: 100 }),
+      limitsBody({ ...LIMITS, ciOther: 100 }),
+      limitsBody({ ...LIMITS, finishCap: 100 }),
+      limitsBody({ ...LIMITS, pressure: -1 }),
+      limitsBody({ ...LIMITS, ci: 1.5 }),
+      limitsBody({ ...LIMITS, ci: `4` }),
+      limitsBody(missing),
+      limitsBody({ ...LIMITS, project: `seed` }),
+      limitsBody(BUSIER, { ...LIMITS, pressure: -1 }),
+      limitsBody(BUSIER, { ...LIMITS, ci: 0.5 }),
+      limitsBody(BUSIER, missing),
+      limitsBody(BUSIER, { ...LIMITS, extra: 1 }),
+      limitsBody(BUSIER, null),
+      json({ value: BUSIER }),
+      json({ value: BUSIER, expected: LIMITS, project: `seed` }),
+      `null`,
+    ]
+    for (const body of bodies) {
+      expect(await refusal(await call(`engine.load_limits.set`, body)), body)
+        .toMatchObject(refused(400, `LOAD_LIMITS_INVALID`))
+    }
+    expect(ENGINE_ERROR_MESSAGES.LOAD_LIMITS_INVALID).toBe(
+      `Choose whole numbers: CPU pressure from 0 to 100, the rest from 0 to 99, where 0 is off. Nothing was saved.`,
+    )
+    expect(loadLimitSets).toEqual([])
+  })
+
+  it(`accepts the bounds: 0 for every limit, 100 for both pressures and 99 for the rest`, async () => {
+    const { call } = harness()
+    const top = { pressure: 100, ci: 99, pressureOther: 100, ciOther: 99, finishCap: 99 }
+    const off = { pressure: 0, ci: 0, pressureOther: 0, ciOther: 0, finishCap: 0 }
+    expect((await call(`engine.load_limits.set`, limitsBody(top))).status).toBe(200)
+    expect((await call(`engine.load_limits.set`, limitsBody(off, top))).status).toBe(200)
   })
 })

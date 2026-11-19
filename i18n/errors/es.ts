@@ -192,6 +192,10 @@ export default {
   "Reason.CEILING_CHANGED":
     "El tope de ejecuciones principales cambió desde que abriste esta página. No se guardó nada.",
   "Reason.CEILING_INVALID": "Elige un número entero del 0 al 99; 0 es sin tope. No se guardó nada.",
+  "Reason.LOAD_LIMITS_CHANGED":
+    "Los límites de carga cambiaron desde que abriste esta página. No se guardó nada.",
+  "Reason.LOAD_LIMITS_INVALID":
+    "Elige números enteros: presión de CPU del 0 al 100 y el resto del 0 al 99; 0 es apagado. No se guardó nada.",
   "Reason.PROJECT_LIVE_INVALID": "Elige en vivo o modo sombra. No se guardó nada.",
   "Reason.PERIOD_NOT_OFFERED":
     "Este plan no se vende con ese periodo de facturación. Elige el otro.",

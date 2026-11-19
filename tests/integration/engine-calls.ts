@@ -10,6 +10,7 @@ import { setLeadLimit } from "@server/engine-settings/lead-limit.ts"
 import { setPause } from "@server/engine-settings/pause.ts"
 import { setProjectLive } from "@server/engine-settings/live.ts"
 import { setCeiling } from "@server/engine-settings/ceiling.ts"
+import { setLoadLimits } from "@server/engine-settings/load-limits.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
 import {
@@ -23,6 +24,7 @@ import {
   EngineAnswerUndoCommand,
   EngineBudgetSetCommand,
   EngineCeilingSetCommand,
+  EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
   EngineProjectAddCommand,
   EngineProjectLeadLimitCommand,
@@ -35,6 +37,7 @@ import {
   createEngineAnswerUndoHandler,
   createEngineBudgetSetHandler,
   createEngineCeilingSetHandler,
+  createEngineLoadLimitsSetHandler,
   createEnginePauseSetHandler,
   createEngineProjectAddHandler,
   createEngineProjectLeadLimitHandler,
@@ -87,6 +90,7 @@ export function engineCalls(
     setPause: (value, expected, actor) => setPause(app, value, expected, actor),
     setProjectLive: (name, live, actor) => setProjectLive(app, name, live, actor),
     setCeiling: (value, expected, actor) => setCeiling(app, value, expected, actor),
+    setLoadLimits: (value, expected, actor) => setLoadLimits(app, value, expected, actor),
     now,
   }
   bus.register(EngineAnswerCommand, createEngineAnswerHandler(dependencies))
@@ -98,6 +102,7 @@ export function engineCalls(
   bus.register(EnginePauseSetCommand, createEnginePauseSetHandler(dependencies))
   bus.register(EngineProjectLiveCommand, createEngineProjectLiveHandler(dependencies))
   bus.register(EngineCeilingSetCommand, createEngineCeilingSetHandler(dependencies))
+  bus.register(EngineLoadLimitsSetCommand, createEngineLoadLimitsSetHandler(dependencies))
   const route = createCallRoute({
     operations: createEngineOperations({
       answer: (command) => bus.execute(command),
@@ -109,6 +114,7 @@ export function engineCalls(
       setPause: (command) => bus.execute(command),
       setProjectLive: (command) => bus.execute(command),
       setCeiling: (command) => bus.execute(command),
+      setLoadLimits: (command) => bus.execute(command),
     }),
     mapError: toRequestError,
     log: () => {},

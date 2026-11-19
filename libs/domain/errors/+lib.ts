@@ -37,6 +37,7 @@ import type {
   BudgetErrorCode,
   CeilingErrorCode,
   LeadLimitErrorCode,
+  LoadLimitsErrorCode,
   PauseErrorCode,
   ProjectAddErrorCode,
   ProjectLiveErrorCode,
@@ -107,6 +108,7 @@ export type ErrorReason =
   | BudgetErrorCode
   | PauseErrorCode
   | CeilingErrorCode
+  | LoadLimitsErrorCode
   | ProjectLiveErrorCode
   | RunStopErrorCode
   | AskAnswerErrorCode

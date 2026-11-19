@@ -2,6 +2,7 @@ import type {
   BudgetChange,
   CeilingChange,
   LeadLimitChange,
+  LoadLimitsChange,
   PauseChange,
   ProjectLiveChange,
   WaitingAnswer,
@@ -13,6 +14,7 @@ import {
   EngineAnswerUndoCommand,
   EngineBudgetSetCommand,
   EngineCeilingSetCommand,
+  EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
   EngineProjectAddCommand,
   type EngineProjectAddResult,
@@ -33,13 +35,14 @@ export interface EngineOperationDependencies {
   setPause(command: EnginePauseSetCommand): Promise<PauseChange>
   setProjectLive(command: EngineProjectLiveCommand): Promise<ProjectLiveChange>
   setCeiling(command: EngineCeilingSetCommand): Promise<CeilingChange>
+  setLoadLimits(command: EngineLoadLimitsSetCommand): Promise<LoadLimitsChange>
 }
 
 /**
  * The engine's writes: `engine.answer`, `engine.answer.undo` and `engine.run.stop` from Now and a
  * project's page, and `engine.project.add`, `engine.project.lead-limit` and `engine.budget.set`
- * from the Projects, project and Limits pages, and `engine.pause.set`, `engine.project.live` and
- * `engine.ceiling.set`, which have no page yet. Each
+ * from the Projects, project and Limits pages, and `engine.pause.set`, `engine.project.live`,
+ * `engine.ceiling.set` and `engine.load_limits.set`, which have no page yet. Each
  * is a command, so a retry with its idempotency key runs once. The payload is passed on unread: the
  * handler checks the role first, then the payload (`handlers.ts`).
  */
@@ -108,6 +111,13 @@ export function createEngineOperations(
       handle: async ({ actor, requestId, payload, idempotencyKey }) =>
         await dependencies.setCeiling(
           new EngineCeilingSetCommand({ actor, payload, requestId, idempotencyKey }),
+        ),
+    },
+    "engine.load_limits.set": {
+      kind: "command",
+      handle: async ({ actor, requestId, payload, idempotencyKey }) =>
+        await dependencies.setLoadLimits(
+          new EngineLoadLimitsSetCommand({ actor, payload, requestId, idempotencyKey }),
         ),
     },
   }

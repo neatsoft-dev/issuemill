@@ -200,6 +200,10 @@ export default {
     "Die Obergrenze für Lead-Läufe hat sich geändert, seit du diese Seite geöffnet hast. Es wurde nichts gespeichert.",
   "Reason.CEILING_INVALID":
     "Wähle eine ganze Zahl von 0 bis 99; 0 heißt keine Obergrenze. Es wurde nichts gespeichert.",
+  "Reason.LOAD_LIMITS_CHANGED":
+    "Die Lastgrenzen haben sich geändert, seit du diese Seite geöffnet hast. Es wurde nichts gespeichert.",
+  "Reason.LOAD_LIMITS_INVALID":
+    "Wähle ganze Zahlen: CPU-Druck von 0 bis 100, den Rest von 0 bis 99; 0 heißt aus. Es wurde nichts gespeichert.",
   "Reason.PROJECT_LIVE_INVALID": "Wähle live oder Schattenmodus. Es wurde nichts gespeichert.",
   "Reason.PERIOD_NOT_OFFERED":
     "Diesen Tarif gibt es für diesen Abrechnungszeitraum nicht. Wähle den anderen.",

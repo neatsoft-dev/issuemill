@@ -164,6 +164,9 @@ export default {
   "Reason.PAUSE_INVALID": "请填写 1 到 300 个字符的原因，或恢复运行。未保存任何内容。",
   "Reason.CEILING_CHANGED": "你打开此页面后，主运行总上限已被更改。未保存任何内容。",
   "Reason.CEILING_INVALID": "请选择 0 到 99 之间的整数，0 表示不设上限。未保存任何内容。",
+  "Reason.LOAD_LIMITS_CHANGED": "你打开此页面后，负载上限已被更改。未保存任何内容。",
+  "Reason.LOAD_LIMITS_INVALID":
+    "请选择整数：CPU 压力为 0 到 100，其余为 0 到 99，0 表示关闭。未保存任何内容。",
   "Reason.PROJECT_LIVE_INVALID": "请选择正式运行或影子模式。未保存任何内容。",
   "Reason.PERIOD_NOT_OFFERED": "该套餐不支持这个计费周期，请选择另一个。",
   "Reason.PHOTO_CONTENT": "文件内容与其图片类型不符。",
