@@ -81,6 +81,7 @@ Deno.test(`a start decision starts one lead run with the lead's limits`, async (
   expect(inputs).toEqual([{
     id: claims[0].runId,
     name: `lead ${ISSUE}`,
+    issue: ISSUE,
     mode: RunMode.Lead,
     model: `opus`,
     effort: `medium`,

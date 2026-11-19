@@ -1,7 +1,8 @@
 import type postgres from "postgres"
 import { type EngineKpis, FAILED_STATUSES } from "@domain/engine"
+import { RunStatus } from "@server/engine-runs/run.ts"
 import { localDayBounds, localDays } from "./days.ts"
-import { readRunFacts, type RunFact } from "./runs.ts"
+import { readNewRunFacts, readRunFacts, type RunFact } from "./runs.ts"
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -9,22 +10,28 @@ const WEEK_MS = 7 * 24 * 60 * 60 * 1000
 
 /**
  * What the lead's runs that started on today's engine day cost, in micros (millionths of a
- * dollar): the sum the old engine stops the loop on. Interactive sessions do not count. Postgres
- * sums `cost_micros` as `numeric` and postgres.js reads `int8` as a string, so the sum is cast to
- * `int8` and parsed here, an exact integer far below `Number.MAX_SAFE_INTEGER`.
+ * dollar): the sum the old engine stops the loop on, plus the new engine's runs, each at its cost
+ * or, without one, at its estimate. Interactive sessions do not count. Postgres sums `cost_micros`
+ * as `numeric` and postgres.js reads `int8` as a string, so the sum is cast to `int8` and parsed
+ * here, an exact integer far below `Number.MAX_SAFE_INTEGER`.
  */
 export async function readTodayMicros(sql: postgres.Sql, now: Date): Promise<number> {
   const { start, end } = localDayBounds(now)
   const [row] = await sql<{ micros: string }[]>`
-    SELECT COALESCE(SUM(cost_micros), 0)::int8 AS micros FROM engine_runs
-    WHERE started_at >= ${start} AND started_at < ${end}`
+    SELECT COALESCE(SUM(micros), 0)::int8 AS micros FROM (
+      SELECT cost_micros AS micros, started_at FROM engine_runs
+      UNION ALL
+      SELECT COALESCE(cost_micros, estimate_micros), started_at FROM runs
+    ) spend WHERE started_at >= ${start} AND started_at < ${end}`
   return Number(row.micros)
 }
 
 /**
  * The key figures: merged issues (`v_goal`) and spend in micros over 7 and 30 engine days, runs started
  * today, runs running now, and runs that ended badly in the last 7 × 24 hours. `v_goal` has no
- * project, so a project's figures come from its runs instead ({@link projectKpis}).
+ * project, so a project's figures come from its runs instead ({@link projectKpis}). The new
+ * engine's runs count in the spend, the runs started today and the runs running now, and in every
+ * figure of a project; the overall merged and failed figures are still the old engine's.
  */
 export async function readKpis(
   sql: postgres.Sql,
@@ -32,8 +39,8 @@ export async function readKpis(
   project: string | null = null,
 ): Promise<EngineKpis> {
   if (project !== null) {
-    const runs = (await readRunFacts(sql)).filter((run) => run.project === project)
-    return projectKpis(runs, now)
+    const runs = [...await readRunFacts(sql), ...await readNewRunFacts(sql)]
+    return projectKpis(runs.filter((run) => run.project === project), now)
   }
   const days = localDays(now, 30)
   const [goal] = await sql<{ merged7: number; merged30: number }[]>`
@@ -55,13 +62,24 @@ export async function readKpis(
       COALESCE(SUM(cost_micros) FILTER (WHERE engine_local_day(started_at) >= ${days[0]}), 0)
         ::int8 AS "cost30Micros"
     FROM engine_runs`
+  const [own] = await sql<
+    { today: number; running: number; cost7Micros: string; cost30Micros: string }[]
+  >`
+    SELECT
+      COUNT(*) FILTER (WHERE started_at >= ${localDayBounds(now).start})::int4 AS today,
+      COUNT(*) FILTER (WHERE status = ${RunStatus.Running})::int4 AS running,
+      COALESCE(SUM(COALESCE(cost_micros, estimate_micros))
+        FILTER (WHERE engine_local_day(started_at) >= ${days[23]}), 0)::int8 AS "cost7Micros",
+      COALESCE(SUM(COALESCE(cost_micros, estimate_micros))
+        FILTER (WHERE engine_local_day(started_at) >= ${days[0]}), 0)::int8 AS "cost30Micros"
+    FROM runs`
   return {
     merged7: goal.merged7,
-    cost7Micros: Number(runs.cost7Micros),
+    cost7Micros: Number(runs.cost7Micros) + Number(own.cost7Micros),
     merged30: goal.merged30,
-    cost30Micros: Number(runs.cost30Micros),
-    runsToday: runs.today,
-    runningNow: runs.running,
+    cost30Micros: Number(runs.cost30Micros) + Number(own.cost30Micros),
+    runsToday: runs.today + own.today,
+    runningNow: runs.running + own.running,
     failed7: runs.failed,
   }
 }

@@ -31,6 +31,7 @@ function toRun(row: postgres.Row): Run {
     budgetMicros: Number(row.budget_micros),
     maxTurns: row.max_turns,
     allow: row.allow,
+    issue: row.issue,
     startedAt: row.started_at,
     endedAt: row.ended_at,
     status: row.status as RunStatus,
@@ -41,14 +42,19 @@ function toRun(row: postgres.Row): Run {
   }
 }
 
-/** Adds a run, `running` from `run.startedAt`. */
-export async function insertRun(sql: postgres.Sql, run: Run): Promise<void> {
-  await sql`
+/**
+ * Adds a run, `running` from `run.startedAt`. Answers false, adding nothing, when it is a lead run
+ * on an issue another running lead holds (`runs_one_lead_per_issue`); any other error throws.
+ */
+export async function insertRun(sql: postgres.Sql, run: Run): Promise<boolean> {
+  const added = await sql`
     INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros, max_turns,
-      allow, started_at, status)
+      allow, issue, started_at, status)
     VALUES (${run.id}, ${run.name}, ${run.mode}, ${run.model}, ${run.effort}, ${run.cwd},
       ${run.deadlineSec}, ${run.budgetMicros}, ${run.maxTurns}, ${sql.array(run.allow)},
-      ${run.startedAt}, ${RunStatus.Running})`
+      ${run.issue}, ${run.startedAt}, ${RunStatus.Running})
+    ON CONFLICT (issue) WHERE status = 1 AND mode = 3 AND issue IS NOT NULL DO NOTHING`
+  return added.count === 1
 }
 
 /** One run, or null. */

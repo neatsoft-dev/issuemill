@@ -15,6 +15,7 @@ import {
   RUNS_SHOWN,
 } from "@domain/engine"
 import { createFormatters, type FormatSettings } from "@spy4x/time/format"
+import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { isoTime } from "./days.ts"
 
 interface RunRecord {
@@ -93,6 +94,34 @@ export async function readRunFacts(
     status: row.status,
     startedAt: row.startedAt.toISOString(),
     costMicros: Number(row.costMicros ?? 0),
+  }))
+}
+
+/**
+ * Every run of the new engine as a {@link RunFact}, at its cost or, without one, at its estimate.
+ * Apart from {@link readRunFacts}, whose ids {@link readRuns} looks up in `engine_runs`.
+ */
+export async function readNewRunFacts(sql: postgres.Sql): Promise<RunFact[]> {
+  const rows = await sql<
+    {
+      id: string
+      issue: string | null
+      cwd: string
+      status: RunStatus
+      startedAt: Date
+      costMicros: string
+    }[]
+  >`
+    SELECT id, issue, cwd, status, started_at AS "startedAt",
+      COALESCE(cost_micros, estimate_micros) AS "costMicros"
+    FROM runs`
+  return rows.map((row) => ({
+    id: row.id,
+    issue: row.issue,
+    project: projectOf(row.issue, row.cwd),
+    status: STATUS_NAMES[row.status],
+    startedAt: row.startedAt.toISOString(),
+    costMicros: Number(row.costMicros),
   }))
 }
 
@@ -183,8 +212,9 @@ export async function readRunPage(
 }
 
 /**
- * Every run going now, of `project` when given, newest first, each with its newest progress note
- * ({@link nowNote}). The note's detail is cut in the query, so a huge note costs no memory.
+ * Every run going now in either engine, of `project` when given, newest first, each with its
+ * newest progress note ({@link nowNote}). The note's detail is cut in the query, so a huge note
+ * costs no memory. A run of the new engine records no notes, and shows its estimate until it ends.
  */
 export async function readRunning(
   sql: postgres.Sql,
@@ -200,7 +230,13 @@ export async function readRunning(
     FROM engine_runs r LEFT JOIN engine_queue q ON q.issue = r.issue
       LEFT JOIN engine_runs p ON p.id = r.parent
     WHERE r.status = 'running'
-    ORDER BY r.started_at DESC, r.id DESC`
+    UNION ALL
+    SELECT r.id, r.name, r.mode, r.cwd, NULL::uuid, NULL::text, r.issue, r.started_at, r.ended_at,
+      ${STATUS_NAMES[RunStatus.Running]}::text, COALESCE(r.cost_micros, r.estimate_micros), q.title,
+      NULL::text
+    FROM runs r LEFT JOIN queue_items q ON q.issue = r.issue
+    WHERE r.status = ${RunStatus.Running}
+    ORDER BY "startedAt" DESC, id DESC`
   return rows
     .filter((row) => project === null || projectOf(row.issue, row.cwd) === project)
     .map((row) => ({ ...toEngineRun(row, undefined), note: nowNote(row.note) }))

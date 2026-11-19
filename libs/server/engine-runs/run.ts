@@ -70,6 +70,8 @@ export interface Run {
   maxTurns: number
   /** Tools a read-only run may use besides the read tools (`--allowedTools`). */
   allow: string[]
+  /** The issue or pull request it works on, `owner/repo#n`, or `null` for none. */
+  issue: string | null
   startedAt: Date
   endedAt: Date | null
   status: RunStatus

@@ -7,10 +7,16 @@
  * @module
  */
 import type postgres from "postgres"
-import type { RunMode } from "@domain/engine"
 import { WAITING_EVERY_MS } from "@server/engine-waiting/waiting.ts"
 import { runTick } from "./cli.ts"
-import { ceilingOf, type RunningRun, runProject, SLOT_MODES } from "./mirror.ts"
+import {
+  ceilingOf,
+  readRunningRows,
+  type RunningRow,
+  type RunningRun,
+  runProject,
+  SLOT_MODES,
+} from "./mirror.ts"
 import { ceilingFull } from "./room.ts"
 import { startDecided, type StarterDeps } from "./starter.ts"
 import type { TickDeps } from "./tick.ts"
@@ -59,8 +65,8 @@ export interface SignalRows {
   projects: { name: string; leads: number }[]
   /** The `engine_project_limits` rows. */
   limits: { project: string; max_leads: number }[]
-  /** The running runs. */
-  runs: { id: string; project: string | null; issue: string | null; cwd: string; mode: RunMode }[]
+  /** The running runs of both engines. */
+  runs: RunningRow[]
 }
 
 /**
@@ -107,8 +113,7 @@ export async function readSignals(sql: postgres.Sql): Promise<Signals> {
       SELECT p.name, COALESCE(l.max_leads, 0) AS leads FROM engine_projects p
         LEFT JOIN engine_project_limits l ON l.project = p.name`,
     limits: await tx<SignalRows[`limits`]>`SELECT project, max_leads FROM engine_project_limits`,
-    runs: await tx<SignalRows[`runs`]>`
-      SELECT id, project, issue, cwd, mode FROM engine_runs WHERE status = 'running'`,
+    runs: await readRunningRows(tx),
   }))
   return signalsOf(rows)
 }

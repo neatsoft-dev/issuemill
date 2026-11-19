@@ -1,6 +1,6 @@
 /**
  * Whether a run the old engine would start gets a lead slot now: the old engine's `noLeadRoom` and
- * `LEAD_ROOM` (`src/agent-run.ts`), over the mirror's running runs and what this pass would start.
+ * `LEAD_ROOM` (`src/agent-run.ts`), over both engines' running runs and what this pass would start.
  * Pure.
  *
  * @module

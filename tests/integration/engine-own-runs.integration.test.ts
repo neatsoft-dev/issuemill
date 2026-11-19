@@ -1,0 +1,366 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import postgres from "postgres"
+import { buildPostgresOptions } from "@spy4x/server/db/postgres"
+import { requireDbConnection } from "@spy4x/server/db/testing"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { RunMode } from "@domain/engine"
+import { readKpis, readTodayMicros } from "@server/engine-overview/kpis.ts"
+import { readRunningByProject } from "@server/engine-overview/project-list.ts"
+import { readEngineOverview } from "@server/engine-overview/read-overview.ts"
+import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
+import { readRunning } from "@server/engine-overview/runs.ts"
+import { readEngineRun } from "@server/engine-run/read-run.ts"
+import { runTick } from "@server/engine-queue/cli.ts"
+import { readSignals } from "@server/engine-queue/dispatcher.ts"
+import { ghCli } from "@server/engine-queue/github.ts"
+import { readInputs, spentToday } from "@server/engine-queue/mirror.ts"
+import { anotherRunWorks, type Decision, DecisionKind } from "@server/engine-queue/queue.ts"
+import { projectFull } from "@server/engine-queue/room.ts"
+import { startDecided, type StarterDeps } from "@server/engine-queue/starter.ts"
+import { claimItem, giveBackItem, readBriefItem } from "@server/engine-queue/store.ts"
+import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
+import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
+import { issue } from "@server/engine-queue/testing/sample.ts"
+import { type EngineDeps, start } from "@server/engine-runs/lifecycle.ts"
+import { RunStatus } from "@server/engine-runs/run.ts"
+import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
+import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
+import { applyMigrations } from "./migrations.ts"
+
+/**
+ * The new engine's own runs in lead slots and spend (spy4x/ringmaster-next#202), on a real Postgres
+ * with every migration applied and a fake `gh`. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME`
+ * (recipe in docs/handoff.md); it fails when they are missing rather than skipping.
+ */
+
+const NOW = new Date(`2026-11-12T05:00:00.000Z`)
+const YESTERDAY = new Date(NOW.getTime() - 24 * 60 * 60 * 1000)
+const ISSUE = `spy4x/financy#1`
+const OTHER_ISSUE = `spy4x/financy#2`
+const BUSY_ISSUE = `spy4x/financy#9`
+
+async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
+  const settings = buildPostgresOptions(requireDbConnection())
+  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
+  const schema = `engine_own_runs_test_${uuidV7().replaceAll(`-`, ``)}`
+  const sql = postgres({
+    ...settings,
+    max: 4,
+    connection: { options: `-c search_path=${schema}` },
+    onnotice: () => {},
+  })
+  try {
+    await admin`CREATE SCHEMA ${admin(schema)}`
+    await applyMigrations(sql)
+    await body(sql)
+  } finally {
+    await sql.end({ timeout: 5 })
+    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
+    await admin.end({ timeout: 5 })
+  }
+}
+
+/** Registers financy off shadow mode with a lead limit of `leads`. */
+async function liveFinancy(sql: postgres.Sql, leads: number) {
+  await sql`INSERT INTO engine_projects (name, repo, added_at, position)
+    VALUES ('financy', 'spy4x/financy', ${NOW}, 0)`
+  await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
+    VALUES ('financy', ${leads}, ${NOW})`
+  await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+    VALUES ('financy', FALSE, ${NOW})`
+}
+
+/** What a row of the new engine's `runs` differs in. */
+interface NewRun {
+  issue?: string | null
+  mode?: RunMode
+  status?: RunStatus
+  costMicros?: number | null
+  estimateMicros?: number
+  startedAt?: Date
+}
+
+/** Adds a row to the new engine's `runs`, by default a lead running on {@link BUSY_ISSUE}. */
+async function newRun(sql: postgres.Sql, over: NewRun = {}): Promise<string> {
+  const id = uuidV7()
+  const status = over.status ?? RunStatus.Running
+  await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+      max_turns, issue, started_at, ended_at, status, cost_micros, estimate_micros)
+    VALUES (${id}, 'lead', ${over.mode ?? RunMode.Lead}, 'opus', 'medium', '/home/me/sync/code',
+      600, 1000000, 10, ${over.issue === undefined ? BUSY_ISSUE : over.issue},
+      ${over.startedAt ?? NOW}, ${status === RunStatus.Running ? null : NOW}, ${status},
+      ${over.costMicros ?? null}, ${over.estimateMicros ?? 0})`
+  return id
+}
+
+/** Adds a run of the old engine on financy to the mirror. */
+async function oldRun(
+  sql: postgres.Sql,
+  over: { status?: string; costMicros?: number; startedAt?: Date } = {},
+): Promise<string> {
+  const id = uuidV7()
+  await sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, deadline_sec,
+      budget_micros, max_turns, allow, started_at, status, project, cost_micros)
+    VALUES (${id}, 'lead', ${RunMode.Lead}, 'opus', 'medium', '/home/me/sync/code/financy', 600,
+      1000000, 10, '[]', ${over.startedAt ?? NOW}, ${over.status ?? `running`}, 'financy',
+      ${over.costMicros ?? null})`
+  return id
+}
+
+/** One tick that must succeed, with open issues {@link ISSUE} and {@link OTHER_ISSUE} on GitHub. */
+async function tick(sql: postgres.Sql): Promise<readonly Decision[]> {
+  const fake = fakeGh()
+  const open = [issue(1, [`p1-critical`]), issue(2, [`p1-critical`])]
+  fake.issues.set(`spy4x/financy`, open)
+  for (const repo of [`spy4x/dotfiles`, `spy4x/ringmaster`]) fake.issues.set(repo, [])
+  for (const item of open) {
+    fake.views.set(`spy4x/financy#${item.number}`, fake.view(item, `spy4x/financy`))
+  }
+  const { outcome, decisions } = await runTick({
+    sql,
+    github: ghCli(fake.exec),
+    now: () => NOW,
+    signals: signals(),
+    conditions: conditions(),
+  })
+  expect(outcome.body.success).toBe(true)
+  return decisions
+}
+
+const startsOf = (decisions: readonly Decision[]) =>
+  decisions.filter((decision) => decision.kind === DecisionKind.Start).map((d) => d.issue)
+
+Deno.test(`a project at its limit through a running new lead starts no further lead`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql, 1)
+    await newRun(sql)
+    const decisions = await tick(sql)
+    expect(startsOf(decisions)).toEqual([])
+    expect(decisions.map((decision) => decision.reason)).toContain(projectFull(`financy`, 1, 1))
+  })
+})
+
+Deno.test(`a project below its limit with a running new lead still starts the next item`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql, 2)
+    await newRun(sql)
+    expect(startsOf(await tick(sql))).toEqual([ISSUE])
+  })
+})
+
+Deno.test(`a new lead that ended frees its slot`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql, 1)
+    await newRun(sql, { status: RunStatus.Done })
+    expect(startsOf(await tick(sql))).toEqual([ISSUE])
+  })
+})
+
+for (const mode of [RunMode.Read, RunMode.Write]) {
+  Deno.test(`a running new run of mode ${mode} is listed as running and takes no lead slot`, async () => {
+    await withSchema(async (sql) => {
+      await liveFinancy(sql, 1)
+      const id = await newRun(sql, { mode })
+      expect((await readRunning(sql)).map((run) => [run.id, run.status])).toEqual([[id, `running`]])
+      expect(startsOf(await tick(sql))).toEqual([ISSUE])
+    })
+  })
+}
+
+Deno.test(`a queued item a new lead already works on is skipped`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql, 3)
+    await newRun(sql, { issue: ISSUE })
+    const decisions = await tick(sql)
+    expect(decisions.find((decision) => decision.issue === ISSUE)).toMatchObject({
+      kind: DecisionKind.Skipped,
+      reason: anotherRunWorks(ISSUE),
+    })
+    expect(startsOf(decisions)).toEqual([OTHER_ISSUE])
+  })
+})
+
+Deno.test(`a ceiling filled by an old and a new lead stops the pass`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql, 5)
+    await sql`INSERT INTO engine_meta (key, value) VALUES ('max_leads', '2')`
+    await oldRun(sql)
+    await newRun(sql)
+    const decisions = await tick(sql)
+    expect(startsOf(decisions)).toEqual([])
+    expect(decisions.map((decision) => decision.reason)).toContain(`2 lead runs are active`)
+  })
+})
+
+Deno.test(`the dispatcher's signals count a new lead against the project's limit`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql, 1)
+    expect((await readSignals(sql)).free).toBe(true)
+    const id = await newRun(sql)
+    expect(await readSignals(sql)).toMatchObject({ leads: [id], free: false })
+  })
+})
+
+/** The queue row of `ref`, queued. */
+async function queued(sql: postgres.Sql, ref: string) {
+  await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, planned_at,
+      updated_at)
+    VALUES (${uuidV7()}, ${ref}, 'financy', 'Fix it', 'p1', 1, 1, ${NOW}, ${NOW})`
+}
+
+Deno.test(`a start the index refuses gives its item back and the next decision goes on`, async () => {
+  await withSchema(async (sql) => {
+    await queued(sql, ISSUE)
+    await queued(sql, OTHER_ISSUE)
+    const first = await newRun(sql, { issue: ISSUE })
+    const runner = fakeRunner()
+    const engine: EngineDeps = {
+      sql,
+      runner,
+      files: fakeFiles(),
+      exec: () => Promise.reject(new Error(`no process runs here`)),
+      now: () => NOW,
+      sleep: () => Promise.resolve(),
+      env: { get: () => undefined },
+      runsDir: `/state/runs`,
+      self: [`/usr/bin/deno`],
+      engineEnv: {},
+      push: () => Promise.resolve({ sent: false, detail: `no pushes in these tests` }),
+      log: () => {},
+    }
+    const log: string[] = []
+    const deps: StarterDeps = {
+      oldEngineState: () => Promise.resolve(`inactive\n`),
+      leadBrief: () => Promise.resolve(`The brief.`),
+      readItem: (ref) => readBriefItem(sql, ref),
+      claim: (ref, runId, leaseUntil, now) => claimItem(sql, ref, runId, leaseUntil, now),
+      giveBack: (runId) => giveBackItem(sql, runId, NOW),
+      closeDeadRuns: () => Promise.resolve(),
+      start: (input) => start(engine, input),
+      now: () => NOW,
+      home: `/home/me`,
+      log: (line) => log.push(line),
+    }
+    const decision = (ref: string): Decision => ({
+      kind: DecisionKind.Start,
+      reason: `p1`,
+      project: `financy`,
+      issue: ref,
+      rank: 1,
+      waitsOn: [],
+    })
+    await startDecided([decision(ISSUE), decision(OTHER_ISSUE)], deps)
+    const items = await sql<{ issue: string; status: number; run_id: string | null }[]>`
+      SELECT issue, status, run_id FROM queue_items ORDER BY issue`
+    expect(items[0]).toMatchObject({ issue: ISSUE, status: 1, run_id: null })
+    expect(items[1]).toMatchObject({ issue: OTHER_ISSUE, status: 4 })
+    expect(runner.started.map((unit) => unit.id)).toEqual([items[1].run_id])
+    expect(log[0]).toBe(`starter: ${ISSUE} failed: a lead already runs on ${ISSUE}`)
+    const leads = await sql<{ id: string }[]>`SELECT id FROM runs WHERE issue = ${ISSUE}`
+    expect(leads.map((row) => row.id)).toEqual([first])
+  })
+})
+
+const SPEND_CASES: { name: string; run: NewRun; micros: number }[] = [
+  {
+    name: `an ended new run with a cost counts its cost`,
+    run: { status: RunStatus.Done, costMicros: 700, estimateMicros: 900 },
+    micros: 700,
+  },
+  {
+    name: `a running new run counts its estimate`,
+    run: { estimateMicros: 900 },
+    micros: 900,
+  },
+  {
+    name: `an ended new run with no cost counts its estimate`,
+    run: { status: RunStatus.Failed, estimateMicros: 900 },
+    micros: 900,
+  },
+  {
+    name: `a new run from yesterday is not in today's spend`,
+    run: { status: RunStatus.Done, costMicros: 700, startedAt: YESTERDAY },
+    micros: 0,
+  },
+]
+
+for (const { name, run, micros } of SPEND_CASES) {
+  Deno.test(name, async () => {
+    await withSchema(async (sql) => {
+      await newRun(sql, run)
+      expect(await spentToday(sql, NOW)).toBe(micros)
+      expect(await readTodayMicros(sql, NOW)).toBe(micros)
+    })
+  })
+}
+
+Deno.test(`old and new runs on one day sum up in the tick, on Now, on Limits and on Spend`, async () => {
+  await withSchema(async (sql) => {
+    await oldRun(sql, { status: `done`, costMicros: 1_000 })
+    await newRun(sql, { status: RunStatus.Done, costMicros: 200, estimateMicros: 999 })
+    await newRun(sql, { issue: OTHER_ISSUE, estimateMicros: 30 })
+    const inputs = await sql.begin((tx) => readInputs(tx, NOW))
+    expect(inputs.spentMicros).toBe(1_230)
+    const overview = await readEngineOverview(sql, NOW)
+    expect(overview.todayMicros).toBe(1_230)
+    // The Limits page shows the banner's figure (`LimitsView.tsx`).
+    expect(overview.banner.todayMicros).toBe(1_230)
+    expect((await readEngineSpend(sql, NOW, null)).todayMicros).toBe(1_230)
+  })
+})
+
+Deno.test(`the key figures add the new engine's spend, runs today and running runs`, async () => {
+  await withSchema(async (sql) => {
+    await oldRun(sql, { costMicros: 1_000 })
+    await newRun(sql, { estimateMicros: 30 })
+    await newRun(sql, { status: RunStatus.Done, issue: ISSUE, costMicros: 200 })
+    await newRun(sql, { status: RunStatus.Done, issue: null, costMicros: 5, startedAt: YESTERDAY })
+    expect(await readKpis(sql, NOW)).toMatchObject({
+      cost7Micros: 1_235,
+      cost30Micros: 1_235,
+      runsToday: 3,
+      runningNow: 2,
+    })
+    expect(await readKpis(sql, NOW, `financy`)).toMatchObject({
+      cost7Micros: 1_230,
+      cost30Micros: 1_230,
+      merged7: 1,
+      runsToday: 3,
+      runningNow: 2,
+    })
+  })
+})
+
+Deno.test(`Now lists both engines' running runs newest first, a new one with its queue title`, async () => {
+  await withSchema(async (sql) => {
+    await queued(sql, BUSY_ISSUE)
+    const older = await oldRun(sql, { startedAt: new Date(NOW.getTime() - 60_000) })
+    const newer = await newRun(sql, { estimateMicros: 30 })
+    await newRun(sql, { status: RunStatus.Done, issue: ISSUE })
+    const running = await readRunning(sql)
+    expect(running.map((run) => run.id)).toEqual([newer, older])
+    expect(running[0]).toMatchObject({
+      issue: BUSY_ISSUE,
+      title: `Fix it`,
+      status: `running`,
+      project: `financy`,
+      costMicros: 30,
+      note: null,
+    })
+    expect((await readRunning(sql, `financy`)).length).toBe(2)
+    expect((await readRunningByProject(sql)).get(`financy`)).toBe(2)
+  })
+})
+
+Deno.test(`a new run's page shows its issue and its queue title`, async () => {
+  await withSchema(async (sql) => {
+    await queued(sql, BUSY_ISSUE)
+    const id = await newRun(sql)
+    expect(await readEngineRun(sql, id, NOW)).toMatchObject({
+      issue: BUSY_ISSUE,
+      title: `Fix it`,
+      project: `financy`,
+    })
+  })
+})

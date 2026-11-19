@@ -34,7 +34,14 @@ import {
 } from "@server/engine-runs/run.ts"
 import { handoffText, wrapUpText } from "@server/engine-runs/claude-args.ts"
 import { readRunStop, recordStop } from "@server/engine-runs/stop-request.ts"
-import { addEvent, getRun, ingestState, runEvents, saveIngest } from "@server/engine-runs/store.ts"
+import {
+  addEvent,
+  closeRun,
+  getRun,
+  ingestState,
+  runEvents,
+  saveIngest,
+} from "@server/engine-runs/store.ts"
 import { type FakeFiles, fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { type FakeRunner, fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import { ANSWER, resultLine, spendLine } from "@server/engine-runs/testing/sample.ts"
@@ -694,6 +701,78 @@ Deno.test(`a graceful stop from the command line replaces the nudge's text`, asy
     expect(w.files.text(runFiles(RUNS_DIR, run.id).stopFlag)).toBe(
       wrapUpText(new Date(w.clock.at)),
     )
+  })
+})
+
+const LEAD_ISSUE = `spy4x/financy#7`
+const LEAD: StartInput = { ...INPUT, mode: RunMode.Lead, issue: LEAD_ISSUE }
+
+const rowsOn = async (sql: postgres.Sql, issue: string) =>
+  (await sql<{ id: string }[]>`SELECT id FROM runs WHERE issue = ${issue}`).map((row) => row.id)
+
+Deno.test(`a second lead on a running issue is refused and leaves no trace`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const first = await started(w, LEAD)
+    const filesBefore = w.files.files.size
+    const outcome = await start(w.deps, LEAD)
+    expect(outcome).toEqual({
+      code: 1,
+      body: { success: false, error: `a lead already runs on ${LEAD_ISSUE}` },
+    })
+    expect(w.runner.started.map((unit) => unit.id)).toEqual([first])
+    expect(w.files.files.size).toBe(filesBefore)
+    expect(await rowsOn(sql, LEAD_ISSUE)).toEqual([first])
+    expect((await getRun(sql, first))?.status).toBe(RunStatus.Running)
+  })
+})
+
+Deno.test(`a lead may start on an issue whose earlier lead ended`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const first = await started(w, LEAD)
+    await closeRun(sql, first, RunStatus.Done, w.deps.now())
+    const second = await started(w, LEAD)
+    expect((await rowsOn(sql, LEAD_ISSUE)).sort()).toEqual([first, second].sort())
+  })
+})
+
+Deno.test(`two leads with no issue both start`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const lead = { ...INPUT, mode: RunMode.Lead }
+    await started(w, lead)
+    await started(w, lead)
+    expect(w.runner.started.length).toBe(2)
+  })
+})
+
+for (const mode of [RunMode.Read, RunMode.Write]) {
+  Deno.test(`a run of mode ${mode} may start on an issue a lead runs on`, async () => {
+    await withSchema(async (sql) => {
+      const w = world(sql)
+      await started(w, LEAD)
+      await started(w, { ...LEAD, mode })
+      expect((await rowsOn(sql, LEAD_ISSUE)).length).toBe(2)
+    })
+  })
+}
+
+Deno.test(`of two leads started at once on one issue exactly one wins`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const outcomes = await Promise.all([start(w.deps, LEAD), start(w.deps, LEAD)])
+    expect(outcomes.filter((outcome) => outcome.body.success).length).toBe(1)
+    expect(w.runner.started.length).toBe(1)
+    expect((await rowsOn(sql, LEAD_ISSUE)).length).toBe(1)
+  })
+})
+
+Deno.test(`an insert that fails for another reason still throws`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w, LEAD)
+    await expect(start(w.deps, { ...INPUT, id })).rejects.toThrow(`runs_pkey`)
   })
 })
 

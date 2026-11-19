@@ -18,6 +18,7 @@ export const RUN: Run = {
   budgetMicros: 500_000,
   maxTurns: 3,
   allow: [`Bash(git log:*)`],
+  issue: null,
   startedAt: new Date(`2026-11-12T10:00:00.000Z`),
   endedAt: null,
   status: RunStatus.Running,

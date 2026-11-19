@@ -1,6 +1,7 @@
 /**
  * The old engine's settings and live state, read from the mirror's `engine_*` tables
- * (docs/engine-mirror.md), so the shadow tick decides on the inputs the old tick decides on. Read
+ * (docs/engine-mirror.md), so the shadow tick decides on the inputs the old tick decides on, plus
+ * the new engine's own running runs and spend from `runs`. Read
  * only: nothing here writes, and nothing starts a process. A missing row means the old engine's
  * default; a row whose value it cannot read throws, naming the row, except the usage cache, which
  * is then unreadable and stops nothing, as in the old engine.
@@ -25,6 +26,7 @@ import {
   pressureLimitOf,
   pressureOtherLimitOf,
 } from "./load-hold.ts"
+import { RunStatus } from "@server/engine-runs/run.ts"
 import { UNBLOCK } from "./queue.ts"
 import type { PendingMerge, RedMain } from "./red-main.ts"
 import { ISSUE_REF } from "./refs.ts"
@@ -61,7 +63,7 @@ export const PlanInput = type({
 export type PlanInput = typeof PlanInput.infer
 const PlanInputJson = type(`string.json.parse`).pipe((data) => PlanInput(data))
 
-/** A run of the old engine that is still running. */
+/** A run of either engine that is still running. */
 export interface RunningRun {
   /** `owner/repo#n`, or `null` for a run on no issue. */
   issue: string | null
@@ -248,14 +250,35 @@ export async function readPaused(sql: postgres.Sql): Promise<string | null> {
 }
 
 /**
- * What the old engine's runs that started on `now`'s engine day (the homelab's day) have spent, in
- * millionths of a dollar: the old `todayMicros`.
+ * What both engines' runs that started on `now`'s engine day (the homelab's day) have spent, in
+ * millionths of a dollar: the old `todayMicros`, plus the new engine's runs, each at its cost or,
+ * without one, at its estimate.
  */
 export async function spentToday(sql: postgres.Sql, now: Date): Promise<number> {
   const [{ spent }] = await sql<{ spent: string }[]>`
-    SELECT COALESCE(SUM(cost_micros), 0) AS spent FROM engine_runs
-     WHERE engine_local_day(started_at) = engine_local_day(${now})`
+    SELECT COALESCE(SUM(micros), 0)::int8 AS spent FROM (
+      SELECT cost_micros AS micros, started_at FROM engine_runs
+      UNION ALL
+      SELECT COALESCE(cost_micros, estimate_micros), started_at FROM runs
+    ) spend WHERE engine_local_day(started_at) = engine_local_day(${now})`
   return Number(spent)
+}
+
+/** A running run's row in either engine's table; the new engine's `runs` has no `project`. */
+export interface RunningRow {
+  id: string
+  project: string | null
+  issue: string | null
+  cwd: string
+  mode: RunMode
+}
+
+/** The running runs of both engines: the mirror's `engine_runs` and this instance's `runs`. */
+export function readRunningRows(sql: postgres.Sql) {
+  return sql<RunningRow[]>`
+    SELECT id, project, issue, cwd, mode FROM engine_runs WHERE status = 'running'
+    UNION ALL
+    SELECT id, NULL, issue, cwd, mode FROM runs WHERE status = ${RunStatus.Running}`
 }
 
 /**
@@ -283,10 +306,7 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
      WHERE f.focus_until IS NOT NULL ORDER BY p.position, p.name`
   const limits = await tx<{ project: string; max_leads: number }[]>`
     SELECT project, max_leads FROM engine_project_limits`
-  const runs = await tx<
-    { project: string | null; issue: string | null; cwd: string; mode: RunMode }[]
-  >`
-    SELECT project, issue, cwd, mode FROM engine_runs WHERE status = 'running'`
+  const runs = await readRunningRows(tx)
   const parked = await tx<ParkedRun[]>`
     SELECT r.id, r.issue, r.cwd, r.model FROM engine_runs r
      WHERE r.status = 'parked' AND r.mode = ${RunMode.Lead} AND r.parent IS NULL

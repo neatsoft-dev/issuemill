@@ -100,6 +100,8 @@ export interface StartInput {
   brief: string
   /** The run's id, when the caller recorded it before the start; a new one otherwise. */
   id?: string
+  /** The issue or pull request it works on, `owner/repo#n`. */
+  issue?: string
 }
 
 /** A run as the CLI prints it. */
@@ -123,7 +125,8 @@ function keptEnv(env: EnvReader): Record<string, string> {
 
 /**
  * Records a run, writes its brief and launches its unit. A unit that cannot start ends the run as
- * failed with an error event.
+ * failed with an error event. A second lead on an issue a lead runs on is refused: it leaves no
+ * row, no files and no unit.
  */
 export async function start(deps: EngineDeps, input: StartInput): Promise<Outcome> {
   const run: Run = {
@@ -137,6 +140,7 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
     budgetMicros: input.budgetMicros,
     maxTurns: input.maxTurns,
     allow: input.allow,
+    issue: input.issue ?? null,
     startedAt: deps.now(),
     endedAt: null,
     status: RunStatus.Running,
@@ -145,7 +149,7 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
     turns: null,
     result: null,
   }
-  await insertRun(deps.sql, run)
+  if (!await insertRun(deps.sql, run)) return fail(`a lead already runs on ${run.issue}`)
   const paths = runFiles(deps.runsDir, run.id)
   const started = await (async () => {
     try {

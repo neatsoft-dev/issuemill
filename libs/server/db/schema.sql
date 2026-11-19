@@ -2226,6 +2226,8 @@ CREATE TABLE runs (
     -- The cost so far at API prices, and the last calls it counted (docs/engine-runs.md).
     estimate_micros INT8 NOT NULL DEFAULT 0,
     estimate_recent JSONB NOT NULL DEFAULT '[]',
+    -- The issue or pull request it works on, `owner/repo#n`: GitHub numbers both from one sequence.
+    issue TEXT,
     CONSTRAINT runs_name_check CHECK (length(name) BETWEEN 1 AND 100),
     CONSTRAINT runs_mode_check CHECK (mode IN (1, 2, 3)),
     CONSTRAINT runs_status_check CHECK (status BETWEEN 1 AND 10),
@@ -2235,6 +2237,8 @@ CREATE TABLE runs (
 
 CREATE INDEX runs_running ON runs (started_at) WHERE status = 1;
 CREATE INDEX runs_by_start ON runs (started_at DESC);
+CREATE UNIQUE INDEX runs_one_lead_per_issue ON runs (issue)
+    WHERE status = 1 AND mode = 3 AND issue IS NOT NULL;
 
 CREATE TABLE run_events (
     id UUID PRIMARY KEY,

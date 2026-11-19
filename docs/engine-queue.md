@@ -27,6 +27,7 @@ The tick writes only this instance's tables, never the mirror's or GitHub.
 | The mirror           | The old engine's settings (paused, daily budget, overall ceiling, each repository's planner order and planning input), projects and lead limits, runs, events, the issues its queue claimed, its queue rows' handoffs, merges and merge flags, its red mains, and its releases (never their recipes). |
 | The usage cache      | Session and weekly usage, as the old engine cached it. The tick never runs `claude -p /usage`.                                                                                                   |
 | GitHub, through `gh` | Focus repositories' issues and milestones, tooling fixes from `spy4x/dotfiles` and `spy4x/ringmaster`, blockers, stale claims, the checks of pull requests a handoff names, and every 10 minutes "Waiting on you" and the owner's open PRs with their comments (the gate sweep). |
+| This instance's `runs` | The new engine's running runs, which take lead slots as the old engine's do, and today's spend: each run's cost or, without one, its estimate, added to the old engine's. |
 
 A missing mirror row means the old engine's default. "Waiting on you" covers every registered
 repository ([engine-waiting.md](engine-waiting.md)).
@@ -279,8 +280,9 @@ does until the handover (spy4x/ringmaster#60).
 The dispatcher, `deno task engine:dispatch`, runs passes on the homelab, the way the old
 dashboard's dispatcher runs the old tick
 ([homelab-engine-jobs.md](homelab-engine-jobs.md#the-engine-dispatcher)). Every 15 seconds it
-reads the mirror: the running lead and planning runs, the mirrored project limits (not those set
-here, as the tick), and the `paused` and `max_leads` settings. A slot is free when the engine is not paused, the overall
+reads the running lead and planning runs of both engines (the mirror's `engine_runs` and this
+instance's `runs`) and, from the mirror, the project limits (not those set
+here, as the tick) and the `paused` and `max_leads` settings. A slot is free when the engine is not paused, the overall
 ceiling is not full, and some registered project runs fewer lead slots than its limit, counted as
 the tick counts them. With a free slot, a pass runs on the first read, at once after a settings
 change, 10 seconds after a lead run ends, and every 5 minutes while the slot stays free. With no
@@ -297,7 +299,9 @@ JSON on one line prefixed `dispatcher:`. After the tick has committed, the start
   allows a start. Anything else, no output, or a command that cannot run refuses every start of the
   pass, with one `starter: refused` line in the log. A pass without a `start` row checks nothing.
 - **Each run** is named `lead <issue>`, in lead mode on `opus` at `medium` effort, in
-  `~/sync/code`, with a deadline of 3 hours, a budget of $100 and at most 99999 turns.
+  `~/sync/code`, with a deadline of 3 hours, a budget of $100 and at most 99999 turns. It records
+  its issue in `runs.issue`, and a second lead on an issue a lead runs on is refused
+  ([engine-runs.md](engine-runs.md#one-lead-per-issue)): its start answers a failure.
 - **Its brief** is `lead-brief.md`, the old engine's lead brief, then `## Your issue` with the issue,
   title, source and where an earlier run left it, read from the item's `queue_items` row. Each value
   is cut to one line of at most 500 characters.

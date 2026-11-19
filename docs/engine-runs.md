@@ -144,6 +144,25 @@ In Postgres it owns the tables `runs` and `run_events` (`2026_12_16_0006_engine_
 never the `engine_*` tables, which the [mirror](engine-mirror.md) and the
 [transcript import](engine-import.md) fill.
 
+## One lead per issue
+
+`runs.issue` names the issue or pull request a run works on, as `owner/repo#n`. GitHub numbers both
+from one sequence per repository, so the one column covers both. The dispatcher's lead runs set it;
+`engine:run start` has no flag for it, so a run started by hand has none.
+
+At most one running lead holds an issue: the unique index `runs_one_lead_per_issue` covers running
+lead runs with an issue. A second lead on that issue gets a failed `start` naming the issue, with no
+row, no files and no unit, also when two starts race. A lead may start once the first has ended, and
+read and write runs and runs with no issue are never refused.
+
+## What counts on the panel
+
+The new engine's runs take lead slots in the [tick and the dispatcher](engine-queue.md#when-a-pass-runs),
+and show in [Now](engine-overview.md)'s running list and key figures. Spend counts a run's
+`cost_micros` or, while it has none, its `estimate_micros`, so a running run counts what it has
+spent so far. The Runs page still reads only the mirror. The daily charts read the
+[transcript import](engine-import.md), through `v_daily_spend`.
+
 ## Apart from the old instance
 
 The old engine (`agent-run`, in [spy4x/ringmaster](https://github.com/spy4x/ringmaster)) keeps

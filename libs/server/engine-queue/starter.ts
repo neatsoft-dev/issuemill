@@ -96,6 +96,7 @@ export function leadBriefText(brief: string, item: BriefItem): string {
 /** The run that works on `item`. */
 export const leadInput = (item: BriefItem, brief: string, home: string): StartInput => ({
   name: `lead ${item.issue}`,
+  issue: item.issue,
   mode: RunMode.Lead,
   model: `opus`,
   effort: `medium`,

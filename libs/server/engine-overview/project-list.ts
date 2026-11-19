@@ -1,5 +1,6 @@
 import type postgres from "postgres"
 import { type ProjectListRow, projectOf } from "@domain/engine"
+import { RunStatus } from "@server/engine-runs/run.ts"
 import { readProjectNames } from "./projects.ts"
 import { readSlugSpend, spendByProject } from "./spend.ts"
 import { readWaiting } from "./waiting.ts"
@@ -8,12 +9,17 @@ import { readWaiting } from "./waiting.ts"
 const tally = (counts: Map<string, number>, name: string) =>
   counts.set(name, (counts.get(name) ?? 0) + 1)
 
-/** The runs going now, counted per project: each run's project comes from its issue and folder. */
+/**
+ * Both engines' runs going now, counted per project: each run's project comes from its issue and
+ * folder.
+ */
 export async function readRunningByProject(db: postgres.Sql): Promise<Map<string, number>> {
   const running = new Map<string, number>()
   for (
     const run of await db<{ issue: string | null; cwd: string }[]>`
-      SELECT issue, cwd FROM engine_runs WHERE status = 'running'`
+      SELECT issue, cwd FROM engine_runs WHERE status = 'running'
+      UNION ALL
+      SELECT issue, cwd FROM runs WHERE status = ${RunStatus.Running}`
   ) tally(running, projectOf(run.issue, run.cwd))
   return running
 }

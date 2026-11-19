@@ -213,12 +213,13 @@ export async function readNewRun(
   now: Date,
 ): Promise<EngineRunPage | null> {
   const [row] = await sql<(Omit<RunPageRow, `status`> & { status: RunStatus })[]>`
-    SELECT id, name, mode, left(model, ${MAX_TEXT}) AS model, cwd, NULL::uuid AS parent,
-      NULL::text AS issue, started_at AS "startedAt", ended_at AS "endedAt", status,
-      left(activity, ${MAX_TEXT}) AS activity, cost_micros AS "costMicros", turns,
-      result::text AS "resultJson", NULL::text AS title, NULL::text AS "parentIssue",
-      NULL::timestamptz AS "parentStartedAt", NULL::int2 AS "parentMode"
-    FROM runs WHERE id = ${id}`
+    SELECT r.id, r.name, r.mode, left(r.model, ${MAX_TEXT}) AS model, r.cwd, NULL::uuid AS parent,
+      r.issue, r.started_at AS "startedAt", r.ended_at AS "endedAt", r.status,
+      left(r.activity, ${MAX_TEXT}) AS activity, r.cost_micros AS "costMicros", r.turns,
+      r.result::text AS "resultJson", left(q.title, ${MAX_TEXT}) AS title,
+      NULL::text AS "parentIssue", NULL::timestamptz AS "parentStartedAt",
+      NULL::int2 AS "parentMode"
+    FROM runs r LEFT JOIN queue_items q ON q.issue = r.issue WHERE r.id = ${id}`
   if (!row) return null
   const kinds = Object.keys(TIMELINE).map(Number)
   const events = await sql<{ at: Date; kind: RunEventKind; detail: string }[]>`
