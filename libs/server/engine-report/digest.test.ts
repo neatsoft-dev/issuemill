@@ -4,6 +4,7 @@ import {
   type Digest,
   digestText,
   firstSentence,
+  memoryLine,
   NOTE_MAX,
   QUOTE_MAX,
   quoted,
@@ -28,6 +29,31 @@ Deno.test(`good news alone fills the achievements without a none line`, () => {
 
 Deno.test(`an empty obstacle list leaves the section out`, () => {
   expect(digestText({ ...QUIET, obstacles: [] })).not.toContain(`Obstacles`)
+  expect(digestText({ ...QUIET, obstacles: [], memory: { dirty: 0, behind: 0 } }))
+    .not.toContain(`Obstacles`)
+})
+
+Deno.test(`a dirty, behind or unreadable memory checkout is an obstacle`, () => {
+  const memory = `the memory checkout ~/sync/code/ai-memory`
+  const cases: [Digest[`memory`], string][] = [
+    [{ dirty: 1, behind: 0 }, `${memory} has 1 uncommitted change`],
+    [{ dirty: 0, behind: 1 }, `${memory} is 1 commit behind origin/main`],
+    [
+      { dirty: 2, behind: 3 },
+      `${memory} has 2 uncommitted changes and is 3 commits behind origin/main`,
+    ],
+    [null, `${memory} could not be read`],
+  ]
+  for (const [state, line] of cases) {
+    expect(digestText({ ...QUIET, obstacles: [], memory: state })).toContain(
+      `\n\nObstacles\n- ${line}\n`,
+    )
+  }
+  expect(digestText({ ...FULL, memory: null })).toContain(
+    `- spy4x/ringmaster#9 "Slow CI"\n- ${memory} could not be read\n`,
+  )
+  expect(memoryLine(undefined)).toBeNull()
+  expect(memoryLine({ dirty: 0, behind: 0 })).toBeNull()
 })
 
 Deno.test(`quoted text stays on one line and within the quote limit`, () => {

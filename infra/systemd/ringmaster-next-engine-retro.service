@@ -1,5 +1,5 @@
 # The new engine's daily retro in shadow mode (docs/engine-lessons.md): expires the lessons in this
-# checkout's Postgres and prints the retro's brief, built from the old repository's template. It
+# checkout's Postgres and prints the retro's brief, built from this repository's template. It
 # starts no run, sends no push and writes nothing to GitHub: the brief only goes to the journal.
 # Started by the timer of the same name; install and check it as docs/homelab-engine-jobs.md, "The daily
 # retro", says.
@@ -12,10 +12,10 @@ Type=oneshot
 WorkingDirectory=%h/apps/ringmaster-next
 # The database credentials come from infra/envs/.env, which `deno task engine:retro` loads; these
 # win over the file's DB_HOST and DB_PORT, which name the Compose network, not this host. The
-# briefs keep one source until the handover: the old repository's.
+# retro's brief is this repository's own (libs/server/engine-lessons/retro-brief.md).
 Environment=PATH=%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
 Environment=DB_HOST=127.0.0.1 DB_PORT=5442
-Environment=ENGINE_BRIEFS_DIR=%h/sync/code/ringmaster/src
+Environment=ENGINE_BRIEFS_DIR=%h/apps/ringmaster-next/libs/server/engine-lessons
 ExecStart=%h/.deno/bin/deno task engine:retro
 TimeoutStartSec=5min
 Nice=10

@@ -277,6 +277,10 @@ $100 spent, without hurting quality. `agent-run` below is
 - An obstacle you spot outside your issue (the global rule "Self-improving tools", the `issues`
   skill "Obstacles") → file it at `p1-tooling` and stay on your issue. The queue takes it first, and
   the digest lists it for the owner.
+- A run that changes a rule writes its decision file in a worktree of `spy4x/ai-memory` cut from
+  `origin/main`, in the format of that repository's `decisions/README.md`, and lands it by pull
+  request. Never write it in the main checkout `~/sync/code/ai-memory`: it can hold the owner's
+  uncommitted changes, and a file left there is in no commit and blocks its fast-forward.
 - Never touch the owner's freelance repositories or anything outside the issue.
 
 ## Your final answer

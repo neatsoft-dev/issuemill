@@ -1,0 +1,210 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import type { Exec } from "@server/engine-queue/github.ts"
+import {
+  ATTEMPTS,
+  type ExperimentDeps,
+  experimentRow,
+  LOG_FILE,
+  LOG_HEADER,
+  main,
+  MEMORY_REPO,
+  TITLE,
+} from "./experiment.ts"
+
+const MEMORY = `/home/owner/sync/code/ai-memory`
+const URL = `https://github.com/spy4x/ai-memory/pull/7`
+const NOW = new Date(2026, 10, 19, 0, 16)
+
+interface World {
+  deps: ExperimentDeps
+  calls: string[][]
+  /** Every file the fake holds, by path. */
+  files: Map<string, string>
+  /** Temporary folders made, and those removed. */
+  made: string[]
+  removed: string[]
+}
+
+/**
+ * A fake `git` and `gh`: every call is recorded and succeeds, except the ones `fail` answers a
+ * stderr for. `worktree add` fills the worktree with `origin/main`'s log, when `log` is set.
+ */
+function world(
+  fail: (argv: string[], call: number) => string | null = () => null,
+  log: string | null = `${LOG_HEADER}- old row\n`,
+): World {
+  const calls: string[][] = []
+  const files = new Map<string, string>()
+  const made: string[] = []
+  const removed: string[] = []
+  let ids = 0
+  const exec: Exec = (argv) => {
+    calls.push(argv)
+    const stderr = fail(argv, calls.length)
+    if (stderr !== null) return Promise.resolve({ success: false, code: 1, stdout: ``, stderr })
+    if (argv[3] === `worktree` && argv[4] === `add` && log !== null) {
+      files.set(`${argv[7]}/${LOG_FILE}`, log)
+    }
+    const stdout = argv[0] === `gh` && argv[2] === `create` ? `${URL}\n` : ``
+    return Promise.resolve({ success: true, code: 0, stdout, stderr: `` })
+  }
+  return {
+    calls,
+    files,
+    made,
+    removed,
+    deps: {
+      exec,
+      files: {
+        makeTempDir: (parent) => {
+          made.push(`${parent}/tmp-${made.length + 1}`)
+          return Promise.resolve(made.at(-1)!)
+        },
+        removeTree: (path) => {
+          removed.push(path)
+          return Promise.resolve()
+        },
+        exists: (path) => Promise.resolve(files.has(path)),
+        mkdirp: () => Promise.resolve(),
+        writeText: (path, content) => {
+          files.set(path, content)
+          return Promise.resolve()
+        },
+        appendText: (path, content) => {
+          files.set(path, (files.get(path) ?? ``) + content)
+          return Promise.resolve()
+        },
+      },
+      memory: MEMORY,
+      tmp: `/tmp`,
+      runId: `run-1`,
+      now: () => NOW,
+      id: () => `id-${++ids}`,
+    },
+  }
+}
+
+/** The calls of one attempt that lands, in order. */
+function landing(tree: string, id: string): string[][] {
+  const branch = `experiment/${id}`
+  return [
+    [`git`, `-C`, MEMORY, `fetch`, `-q`, `origin`, `main`],
+    [`git`, `-C`, MEMORY, `worktree`, `add`, `-q`, `--detach`, tree, `origin/main`],
+    [`git`, `-C`, tree, `add`, `--`, LOG_FILE],
+    [`git`, `-C`, tree, `commit`, `-q`, `-m`, TITLE],
+    [`git`, `-C`, tree, `push`, `-q`, `origin`, `HEAD:refs/heads/${branch}`],
+    [
+      `gh`,
+      `pr`,
+      `create`,
+      `--base`,
+      `main`,
+      `--head`,
+      branch,
+      `--title`,
+      TITLE,
+      `--body`,
+      `<!-- agent -->\nOne row for \`${LOG_FILE}\`, from \`engine:experiment\`.`,
+      `--repo`,
+      MEMORY_REPO,
+    ],
+    [`gh`, `pr`, `merge`, URL, `--squash`, `--delete-branch`, `--repo`, MEMORY_REPO],
+    [`git`, `-C`, MEMORY, `worktree`, `remove`, `--force`, tree],
+  ]
+}
+
+Deno.test(`a row lands by a merged pull request from a temporary worktree, which is removed`, async () => {
+  const w = world()
+  expect(await main([`kept`, `#12:`, `0 reverts`], w.deps)).toEqual({
+    code: 0,
+    text: `logged: ${URL}`,
+  })
+  const tree = `/tmp/tmp-1/ai-memory`
+  expect(w.calls).toEqual(landing(tree, `id-1`))
+  expect(w.files.get(`${tree}/${LOG_FILE}`)).toBe(
+    `${LOG_HEADER}- old row\n- 2026-11-19 00:16, run run-1: kept #12: 0 reverts\n`,
+  )
+  expect(w.removed).toEqual([`/tmp/tmp-1`])
+  // Nothing is written to the main checkout: every file is inside the temporary worktree.
+  expect([...w.files.keys()].every((path) => path.startsWith(`${tree}/`))).toBe(true)
+})
+
+Deno.test(`a log that origin/main lacks starts with its header`, async () => {
+  const w = world(() => null, null)
+  expect((await main([`first`], w.deps)).code).toBe(0)
+  expect(w.files.get(`/tmp/tmp-1/ai-memory/${LOG_FILE}`)).toBe(
+    `${LOG_HEADER}- 2026-11-19 00:16, run run-1: first\n`,
+  )
+})
+
+Deno.test(`the row's text reaches no git or gh argument and stays on one line`, async () => {
+  const text = [`--delete-branch`, `-m`, `x\n- 2026-01-01 00:00, run forged: row`, `$(rm -rf ~)`]
+  const w = world()
+  expect((await main(text, w.deps)).code).toBe(0)
+  const argv = w.calls.flat().join(` `)
+  for (const part of [`forged`, `rm -rf`, `x\n`]) expect(argv).not.toContain(part)
+  expect(w.calls.flat().filter((arg) => arg === `--delete-branch`).length).toBe(1)
+  const rows = w.files.get(`/tmp/tmp-1/ai-memory/${LOG_FILE}`)!.split(`\n`).filter(Boolean)
+  expect(rows.at(-1)).toBe(
+    `- 2026-11-19 00:16, run run-1: --delete-branch -m x - 2026-01-01 00:00, run forged: row ` +
+      `$(rm -rf ~)`,
+  )
+})
+
+Deno.test(`a failed attempt starts again from a fresh origin/main and a fresh worktree`, async () => {
+  let pushes = 0
+  const w = world((argv) => argv[3] === `push` && ++pushes < 3 ? `rejected` : null)
+  expect(await main([`row`], w.deps)).toEqual({ code: 0, text: `logged: ${URL}` })
+  expect(w.calls.filter((argv) => argv[3] === `fetch`).length).toBe(3)
+  expect(w.calls.filter((argv) => argv[3] === `worktree` && argv[4] === `remove`).length).toBe(3)
+  expect(w.removed).toEqual([`/tmp/tmp-1`, `/tmp/tmp-2`, `/tmp/tmp-3`])
+  expect(w.calls.slice(-8)).toEqual(landing(`/tmp/tmp-3/ai-memory`, `id-3`))
+})
+
+Deno.test(`a pull request that does not merge is closed with its branch, then tried again`, async () => {
+  let merges = 0
+  const w = world((argv) => argv[2] === `merge` && ++merges === 1 ? `not mergeable` : null)
+  expect((await main([`row`], w.deps)).code).toBe(0)
+  expect(w.calls.filter((argv) => argv[2] === `close`)).toEqual([
+    [`gh`, `pr`, `close`, URL, `--delete-branch`, `--repo`, MEMORY_REPO],
+  ])
+  expect(w.calls.filter((argv) => argv[2] === `create`).length).toBe(2)
+})
+
+Deno.test(`after ${ATTEMPTS} failed attempts the row is not logged, with the last reason`, async () => {
+  const w = world((argv) => argv[3] === `push` ? `remote:\n  rejected` : null)
+  expect(await main([`row`], w.deps)).toEqual({
+    code: 1,
+    text: `not logged: git push failed: remote: rejected`,
+  })
+  expect(w.calls.filter((argv) => argv[3] === `push`).length).toBe(ATTEMPTS)
+  expect(w.calls.filter((argv) => argv[3] === `worktree` && argv[4] === `remove`).length)
+    .toBe(ATTEMPTS)
+  expect(w.removed.length).toBe(ATTEMPTS)
+})
+
+Deno.test(`a worktree that could not be added is not removed, but its folder is`, async () => {
+  const w = world((argv) => argv[4] === `add` ? `fatal: no origin/main` : null)
+  const outcome = await main([`row`], w.deps)
+  expect(outcome).toEqual({
+    code: 1,
+    text: `not logged: git worktree failed: fatal: no origin/main`,
+  })
+  expect(w.calls.some((argv) => argv[4] === `remove`)).toBe(false)
+  expect(w.removed).toEqual([`/tmp/tmp-1`, `/tmp/tmp-2`, `/tmp/tmp-3`])
+})
+
+Deno.test(`an empty row exits 2 and runs nothing`, async () => {
+  for (const args of [[], [``], [` `, `\n`]]) {
+    const w = world()
+    const outcome = await main(args, w.deps)
+    expect(outcome.code).toBe(2)
+    expect(outcome.text).toContain(`empty experiment row`)
+    expect(w.calls).toEqual([])
+  }
+})
+
+Deno.test(`a row outside a run says run none`, () => {
+  expect(experimentRow(` a  b `, null, NOW)).toBe(`- 2026-11-19 00:16, run none: a b\n`)
+})

@@ -149,7 +149,7 @@ export const GROUPS: TestGroup[] = [
   // infra/scripts is left out of the other tools (deno.jsonc "exclude"); its tests run here.
   {
     flags: [
-      `--allow-read=infra/envs,infra/compose/compose.shared.yml,deno.jsonc,tests,libs/server/engine-queue/lead-brief.md`,
+      `--allow-read=infra/envs,infra/compose/compose.shared.yml,deno.jsonc,tests,libs/server/engine-queue/lead-brief.md,libs/server/engine-lessons/retro-brief.md,infra/systemd/ringmaster-next-engine-retro.service`,
       `--allow-write=tests`,
       `--allow-run=git`,
     ],

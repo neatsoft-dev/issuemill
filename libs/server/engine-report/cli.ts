@@ -12,15 +12,17 @@ import { fitPush } from "@server/engine-pushes/fit.ts"
 import { NTFY_MAX_BYTES, PushKind } from "@server/engine-pushes/push.ts"
 import type { Pusher } from "@server/engine-pushes/send.ts"
 import { pushesLive } from "@server/engine-pushes/settings.ts"
-import { type Digest, digestText, type Obstacle } from "./digest.ts"
+import { type Digest, digestText, type MemoryState, type Obstacle } from "./digest.ts"
 
 /** What the command needs. */
 export interface ReportCliDeps {
   now(): Date
   /** Every fact of the window but the obstacles: see `readDigest`. */
-  read(since: Date, now: Date): Promise<Omit<Digest, `obstacles`>>
+  read(since: Date, now: Date): Promise<Omit<Digest, `obstacles` | `memory`>>
   /** The open `p1-tooling` issues, or `null` when they could not be read. */
   obstacles(): Promise<Obstacle[] | null>
+  /** The memory checkout's state, or `null` when git could not read it; left out, it is skipped. */
+  memory?(): Promise<MemoryState | null>
   env: EnvReader
   push: Pusher
 }
@@ -86,8 +88,12 @@ export async function main(
   const since = new Date(now.getTime() - parsed.seconds * 1000)
   let text
   try {
-    const [facts, obstacles] = await Promise.all([deps.read(since, now), deps.obstacles()])
-    text = digestText({ ...facts, obstacles })
+    const [facts, obstacles, memory] = await Promise.all([
+      deps.read(since, now),
+      deps.obstacles(),
+      deps.memory?.(),
+    ])
+    text = digestText({ ...facts, obstacles, memory })
   } catch (error) {
     return { code: 1, text: `the report could not be read: ${(error as Error).message}` }
   }

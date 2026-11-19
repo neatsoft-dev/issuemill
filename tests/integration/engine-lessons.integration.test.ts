@@ -351,7 +351,7 @@ function retro(sql: postgres.Sql) {
     expire: () => expireLessons(sql, T0),
     paused: () => readPaused(sql),
     kinds: () => lessonKinds(sql, null),
-    readText: (path) => Promise.resolve(path === `/old/src/agent-retro-brief.md` ? TEMPLATE : null),
+    readText: (path) => Promise.resolve(path === `/old/src/retro-brief.md` ? TEMPLATE : null),
     state: RUNS_DIR,
   })
 }

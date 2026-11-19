@@ -1,0 +1,166 @@
+/**
+ * `engine:experiment <row>`: adds one row to the background lead's experiment log in
+ * spy4x/ai-memory (docs/engine-lessons.md). The row is committed in a temporary worktree cut from
+ * `origin/main` and lands by a pull request that is merged at once, so the main checkout's
+ * uncommitted changes and local commits neither stop the row nor travel with it, and the main
+ * checkout's files and branches are never touched.
+ *
+ * Every program runs from an argument list through the injected {@link Exec}, never a shell. The
+ * row's text reaches only the log file: no argument of `git` or `gh` holds it, so it cannot become
+ * a flag.
+ *
+ * @module
+ */
+import type { Exec } from "@server/engine-queue/github.ts"
+
+/** The memory repository the row lands in. */
+export const MEMORY_REPO = `spy4x/ai-memory`
+
+/** The log file, relative to the repository's root. */
+export const LOG_FILE = `experiments/background-lead.md`
+
+/** The log's first line, when the file does not exist yet. */
+export const LOG_HEADER = `# Background lead experiments\n\n`
+
+/** How many times the row is built and landed before the command gives up. */
+export const ATTEMPTS = 3
+
+/** How long one `git` or `gh` call may take before it is killed. */
+export const STEP_TIMEOUT_MS = 60_000
+
+/** The commit's subject and the pull request's title. */
+export const TITLE = `chore(experiments): add a background lead row`
+
+/** How the command is called. */
+export const USAGE = `usage: engine:experiment <row text>`
+
+/** The files the command writes: only inside the temporary folder it makes. */
+export interface ExperimentFiles {
+  makeTempDir(parent: string): Promise<string>
+  removeTree(path: string): Promise<void>
+  exists(path: string): Promise<boolean>
+  mkdirp(path: string): Promise<void>
+  writeText(path: string, content: string): Promise<void>
+  appendText(path: string, content: string): Promise<void>
+}
+
+/** What the command needs. */
+export interface ExperimentDeps {
+  exec: Exec
+  files: ExperimentFiles
+  /** The main memory checkout, which only lends its object store and remote. */
+  memory: string
+  /** The folder the temporary worktree's parent is made in. */
+  tmp: string
+  /** The run that logs the row, or null outside a run. */
+  runId: string | null
+  now(): Date
+  /** A fresh id for the pull request's branch. */
+  id(): string
+}
+
+/** The command's exit code and the text it prints. */
+export interface ExperimentOutcome {
+  code: number
+  text: string
+}
+
+/** `2026-11-19 00:16` in the host's local time, as the log's earlier rows have it. */
+export function localStamp(date: Date): string {
+  const two = (n: number) => String(n).padStart(2, `0`)
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ` +
+    `${two(date.getHours())}:${two(date.getMinutes())}`
+}
+
+/** The log row: one line, its whitespace folded, so the text cannot add a line of its own. */
+export function experimentRow(text: string, runId: string | null, now: Date): string {
+  return `- ${localStamp(now)}, run ${runId ?? `none`}: ${text.replace(/\s+/g, ` `).trim()}\n`
+}
+
+/** Runs one step; its trimmed stdout, or a throw naming the step and git's or gh's reason. */
+async function step(deps: ExperimentDeps, argv: string[]): Promise<string> {
+  const out = await deps.exec(argv, { signal: AbortSignal.timeout(STEP_TIMEOUT_MS) })
+  if (!out.success) {
+    const name = argv[0] === `git` ? `git ${argv[3]}` : `${argv[0]} ${argv[1]} ${argv[2]}`
+    throw new Error(`${name} failed: ${out.stderr.trim().replace(/\s+/g, ` `).slice(0, 300)}`)
+  }
+  return out.stdout.trim()
+}
+
+/**
+ * One attempt: fetch `origin/main`, cut a detached worktree from it in a new temporary folder,
+ * append the row, commit only the log, push the commit to a new branch, open its pull request and
+ * merge it. A pull request that does not merge is closed with its branch. The worktree and its
+ * folder are removed whatever happens. Answers the merged pull request's URL; a failed step throws.
+ */
+async function land(deps: ExperimentDeps, row: string): Promise<string> {
+  const git = (dir: string, ...args: string[]) => step(deps, [`git`, `-C`, dir, ...args])
+  await git(deps.memory, `fetch`, `-q`, `origin`, `main`)
+  const folder = await deps.files.makeTempDir(deps.tmp)
+  const tree = `${folder}/ai-memory`
+  let added = false
+  try {
+    await git(deps.memory, `worktree`, `add`, `-q`, `--detach`, tree, `origin/main`)
+    added = true
+    const file = `${tree}/${LOG_FILE}`
+    if (!await deps.files.exists(file)) {
+      await deps.files.mkdirp(file.slice(0, file.lastIndexOf(`/`)))
+      await deps.files.writeText(file, LOG_HEADER)
+    }
+    await deps.files.appendText(file, row)
+    await git(tree, `add`, `--`, LOG_FILE)
+    await git(tree, `commit`, `-q`, `-m`, TITLE)
+    const branch = `experiment/${deps.id()}`
+    await git(tree, `push`, `-q`, `origin`, `HEAD:refs/heads/${branch}`)
+    const gh = (...args: string[]) => step(deps, [`gh`, ...args, `--repo`, MEMORY_REPO])
+    const url = await gh(
+      `pr`,
+      `create`,
+      `--base`,
+      `main`,
+      `--head`,
+      branch,
+      `--title`,
+      TITLE,
+      `--body`,
+      `<!-- agent -->\nOne row for \`${LOG_FILE}\`, from \`engine:experiment\`.`,
+    )
+    try {
+      await gh(`pr`, `merge`, url, `--squash`, `--delete-branch`)
+    } catch (error) {
+      await gh(`pr`, `close`, url, `--delete-branch`).catch(() => null)
+      throw error
+    }
+    return url
+  } finally {
+    if (added) {
+      await deps.exec([`git`, `-C`, deps.memory, `worktree`, `remove`, `--force`, tree], {
+        signal: AbortSignal.timeout(STEP_TIMEOUT_MS),
+      }).catch(() => null)
+    }
+    await deps.files.removeTree(folder).catch(() => null)
+  }
+}
+
+/**
+ * Lands the row of `args`, joined by spaces, in at most {@link ATTEMPTS} attempts. Exit 0 prints
+ * `logged: <pull request URL>`; a row that did not land exits 1 with `not logged: <reason>`, the
+ * last attempt's; an empty row exits 2 and runs nothing.
+ */
+export async function main(
+  args: readonly string[],
+  deps: ExperimentDeps,
+): Promise<ExperimentOutcome> {
+  const text = args.join(` `)
+  if (!text.trim()) return { code: 2, text: `empty experiment row\n${USAGE}` }
+  const row = experimentRow(text, deps.runId, deps.now())
+  let reason = ``
+  for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
+    try {
+      return { code: 0, text: `logged: ${await land(deps, row)}` }
+    } catch (error) {
+      reason = (error as Error).message
+    }
+  }
+  return { code: 1, text: `not logged: ${reason}` }
+}

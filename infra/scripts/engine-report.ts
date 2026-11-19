@@ -1,15 +1,18 @@
 /**
  * `deno task engine:report [--since <duration>] [--ntfy]`: the new engine's daily report from the
  * mirror tables, read only (docs/engine-report.md). Wires the command to this host: Postgres from
- * the `DB_*` variables, `gh` for the obstacles, and the push module as `engine:push` has it. Prints
- * the report and exits with the command's code. It runs no program but `gh` and `gitleaks`.
+ * the `DB_*` variables, `gh` for the obstacles, `git` for the memory checkout, and the push module
+ * as `engine:push` has it. Prints the report and exits with the command's code. It runs no program
+ * but `gh`, `gitleaks` and `git`.
  *
  * @module
  */
 import { createSqlFromEnv } from "@spy4x/server/db"
 import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/process"
 import { runCommand } from "@spy4x/platform/server/run-command"
+import type { Exec } from "../../libs/server/engine-queue/github.ts"
 import { main as reportCli } from "../../libs/server/engine-report/cli.ts"
+import { memoryDir, readMemory } from "../../libs/server/engine-report/memory.ts"
 import { readObstacles } from "../../libs/server/engine-report/obstacles.ts"
 import { readDigest } from "../../libs/server/engine-report/read.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
@@ -25,7 +28,7 @@ export const PERMISSIONS = [
   `-N`,
   `-R`,
   `-W`,
-  `--allow-run=gh,gitleaks`,
+  `--allow-run=gh,gitleaks,git`,
 ] as const
 
 /** Prints the report for `args` and answers its exit code. */
@@ -36,10 +39,12 @@ export async function main(args: string[]): Promise<number> {
     return 1
   }
   try {
+    const exec: Exec = (argv, { signal }) => runCommand(argv, { signal })
     const outcome = await reportCli(args, {
       now: () => new Date(),
       read: (since, now) => readDigest(sql, since, now),
-      obstacles: () => readObstacles((argv, { signal }) => runCommand(argv, { signal })),
+      obstacles: () => readObstacles(exec),
+      memory: () => readMemory(exec, memoryDir(processEnv)),
       env: processEnv,
       push: hostPusher(sql, processEnv),
     })

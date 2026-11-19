@@ -13,8 +13,11 @@ import type { LessonGroup } from "./lessons.ts"
 /** The pause the old engine sets after two failed tick runs; it does not stop the retro. */
 export const FAILURE_PAUSE = `two tick runs failed in a row`
 
-/** The retro template's file name, in the {@link briefsDir} folder. */
-export const RETRO_TEMPLATE = `agent-retro-brief.md`
+/**
+ * The retro template's file name, in the {@link briefsDir} folder: this folder's `retro-brief.md`,
+ * which names only this engine's commands and tables.
+ */
+export const RETRO_TEMPLATE = `retro-brief.md`
 
 /** What `{{database}}` names before the handover: the new engine has no run database to query. */
 export const SHADOW_DATABASE =
@@ -23,7 +26,8 @@ export const SHADOW_DATABASE =
 /** The brief's `## Commands` line before the handover. */
 export const SHADOW_COMMANDS =
   `agent-run is \`deno task engine:agent-run\`, with the commands note, link and lesson; ` +
-  `lessons are also \`deno task engine:lesson\``
+  `lessons are also \`deno task engine:lesson\`; ` +
+  `a decision row is \`deno task engine:experiment "<row>"\``
 
 /** The line before the brief: nothing was started. */
 export const SHADOW_LINE =

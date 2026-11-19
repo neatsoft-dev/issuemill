@@ -116,3 +116,12 @@ Deno.test(`a failed read exits with 1 and pushes nothing`, async () => {
   })
   expect(w.pushes).toEqual([])
 })
+
+Deno.test(`the memory checkout's state reaches the report's obstacles`, async () => {
+  const w = world({}, QUIET)
+  w.deps.memory = () => Promise.resolve({ dirty: 2, behind: 0 })
+  const outcome = await main([], w.deps)
+  expect(outcome.text).toContain(
+    `- the memory checkout ~/sync/code/ai-memory has 2 uncommitted changes`,
+  )
+})

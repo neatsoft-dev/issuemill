@@ -197,7 +197,7 @@
       "description": "Compares one UTC day of the new engine's shadow tick with the old engine's lead starts, per project, read only; --day <yyyy-mm-dd>, --markdown for a GitHub comment (docs/engine-shadow-report.md)"
     },
     "engine:report": {
-      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N -R -W --allow-run=gh,gitleaks ./infra/scripts/engine-report.ts",
+      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N -R -W --allow-run=gh,gitleaks,git ./infra/scripts/engine-report.ts",
       "description": "Prints the new engine's daily report of the window, read only from the mirror tables; --since <duration> (24h), --ntfy pushes it only once pushes are live (docs/engine-report.md)"
     },
     "engine:lesson": {
@@ -207,6 +207,10 @@
     "engine:agent-run": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT --allow-run=gh ./infra/scripts/engine-agent-run.ts",
       "description": "What a lead of the new engine calls agent-run: note <text>, link <owner/repo#n> --blocked-by <owner/repo#n>, lesson <args> (docs/engine-runs.md)"
+    },
+    "engine:experiment": {
+      "command": "deno run --no-prompt -E -R -W --allow-run=git,gh ./infra/scripts/engine-experiment.ts",
+      "description": "Lands one row in the background lead's experiment log in spy4x/ai-memory by pull request, from a temporary worktree of origin/main; exits 1 with not logged: <reason> (docs/engine-lessons.md)"
     },
     "engine:retro": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -R ./infra/scripts/engine-retro.ts",

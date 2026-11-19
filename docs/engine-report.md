@@ -75,7 +75,10 @@ Then, in this order, each section only when it has something:
    link recorded of it (`issue_links`, the mirror's `engine_issue_links`) is closed. The report asks
    GitHub nothing, so a blocker closed after its link was last recorded still reads as open.
 5. **Obstacles**: the open `p1-tooling` issues of every `spy4x/*` repository, or a line that says
-   `gh` could not list them in 60 seconds.
+   `gh` could not list them in 60 seconds, then one line when the memory checkout
+   `~/sync/code/ai-memory` (`ENGINE_MEMORY_DIR`) has uncommitted changes or is behind
+   `origin/main`, with the counts, or when `git` could not read it. A clean, current checkout adds
+   no line. The report fetches `origin/main` first and changes nothing else in the checkout.
 6. **Bottlenecks**: the load holds, the 5 lesson kinds with the most minutes, and the 5 slowest
    steps.
 7. Whether the loop is paused, and why: the [engine's own pause](engine-pause.md) while any project

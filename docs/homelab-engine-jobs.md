@@ -85,9 +85,8 @@ A systemd user timer runs the new engine's retro in shadow mode at 00:05 every d
 retro's brief to the journal. It starts no run, sends no push and writes nothing to GitHub. Its
 pause rule reads the mirror's tables.
 
-The brief's template comes from the old repository's `src`
-(`ENGINE_BRIEFS_DIR=%h/sync/code/ringmaster/src` in the unit), so the briefs keep one source until
-the handover.
+The brief's template is this repository's `libs/server/engine-lessons/retro-brief.md`
+(`ENGINE_BRIEFS_DIR=%h/apps/ringmaster-next/libs/server/engine-lessons` in the unit).
 
 Install or refresh it:
 

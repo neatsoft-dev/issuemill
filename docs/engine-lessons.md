@@ -68,13 +68,14 @@ The two newest details are quoted: on one line, at most 300 characters, so a det
 a line of the brief. `None yet.` stands for no open lesson.
 
 A lead run's brief (`leadBrief`) carries the top 5 kinds under `## Open lessons`, after the tick
-template and `## Your issue`. The retro's brief carries every kind. Both are the old engine's
-briefs, byte for byte.
+template and `## Your issue`. The retro's brief carries every kind. Its template is this
+repository's own `libs/server/engine-lessons/retro-brief.md`, which names only this engine's
+commands, tables and units.
 
 ## engine:retro
 
 ```sh
-ENGINE_BRIEFS_DIR=/home/spy4x/sync/code/ringmaster/src deno task engine:retro
+ENGINE_BRIEFS_DIR=$PWD/libs/server/engine-lessons deno task engine:retro
 ```
 
 The daily retro, in this order:
@@ -84,7 +85,7 @@ The daily retro, in this order:
 2. It stops when the old engine is paused (`engine_meta` key `paused`), unless the pause starts
    with `two tick runs failed in a row`: the retro runs to fix that. The day's budget never stops
    it.
-3. It builds the brief: `agent-retro-brief.md` from `ENGINE_BRIEFS_DIR`, then
+3. It builds the brief: `retro-brief.md` from `ENGINE_BRIEFS_DIR`, then
    `## Open lessons by kind` and `## Commands`. Before the handover the brief's places name what is
    true now: `{{database}}` is a placeholder that says a retro run cannot read the new engine's
    database yet, `{{state}}` is the engine's runs folder (`ENGINE_RUNS_DIR`), and the commands line
@@ -98,6 +99,29 @@ or when Postgres fails, it exits with 1 as well. It takes no arguments.
 The task may reach only Postgres and read files. It may not write files or run any program, and its
 code holds no pusher, so a shadow retro can send no push and write nothing to GitHub. A daily unit
 runs it at 00:05: [install it](homelab-engine-jobs.md#the-daily-retro).
+
+## engine:experiment
+
+```sh
+deno task engine:experiment "Retro 2026-11-19, kept: #12, 0 reverts"
+```
+
+The retro logs each decision as one row of `experiments/background-lead.md` in spy4x/ai-memory:
+`- <local date time>, run <ENGINE_RUN_ID or none>: <text>`, the text folded onto one line. One
+attempt fetches `origin/main` into the memory checkout (`ENGINE_MEMORY_DIR`, or
+`~/sync/code/ai-memory`), cuts a detached worktree from it in a new folder under `TMPDIR` (or
+`/tmp`), appends the row, commits only that file, pushes the commit to a new `experiment/<id>`
+branch, opens its pull request and merges it. A pull request that does not merge is closed with its
+branch. The worktree and its folder are removed whatever happens.
+
+The main checkout lends its objects and remote only: its files, branches and uncommitted changes are
+never touched, so the owner's work in progress neither stops the row nor travels with it. A failed
+attempt starts again from a fresh `origin/main`, 3 attempts in all. A row that did not land exits
+with 1 and prints `not logged: <reason>`; an empty row exits with 2 and runs nothing; a landed row
+prints `logged: <pull request URL>`.
+
+`git` and `gh` run from argument lists, never a shell, and the row's text goes only into the file:
+no argument holds it, so it cannot become a flag. The task may run only `git` and `gh`.
 
 ## The table
 

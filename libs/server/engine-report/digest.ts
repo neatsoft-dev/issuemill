@@ -129,6 +129,31 @@ export interface Digest {
   followUps: FollowUpRun[]
   /** Ids of the window's runs that parked on their deadline request. */
   parkedAtDeadline: string[]
+  /** The memory checkout's state; `null` when git could not read it, missing when not read. */
+  memory?: MemoryState | null
+}
+
+/** The memory checkout's uncommitted changes and the commits it lacks from `origin/main`. */
+export interface MemoryState {
+  dirty: number
+  behind: number
+}
+
+/**
+ * The obstacle line for the memory checkout, naming only the counts above zero; `null` when it is
+ * clean and current, or was not read.
+ */
+export function memoryLine(memory: MemoryState | null | undefined): string | null {
+  if (memory === undefined) return null
+  if (memory === null) return `the memory checkout ~/sync/code/ai-memory could not be read`
+  const { dirty, behind } = memory
+  const parts = [
+    dirty > 0 ? `has ${dirty} uncommitted ${dirty === 1 ? `change` : `changes`}` : null,
+    behind > 0 ? `is ${behind} ${behind === 1 ? `commit` : `commits`} behind origin/main` : null,
+  ].filter(Boolean)
+  return parts.length > 0
+    ? `the memory checkout ~/sync/code/ai-memory ${parts.join(` and `)}`
+    : null
 }
 
 /** `$12.34` from millionths of a dollar; `$?` for an unknown cost. */
@@ -307,13 +332,19 @@ function waiting(d: Digest): string[] {
   return out
 }
 
-/** The open `p1-tooling` issues, or that they could not be read; empty when there are none. */
+/**
+ * The open `p1-tooling` issues, or that they could not be read, then the memory checkout's line;
+ * empty when there is neither.
+ */
 function obstacles(d: Digest): string[] {
-  if (d.obstacles === null) {
-    return [``, `Obstacles`, `- the open p1-tooling issues could not be read`]
-  }
-  if (d.obstacles.length === 0) return []
-  return [``, `Obstacles`, ...d.obstacles.map((o) => `- ${o.issue} ${quoted(null, o.title)}`)]
+  const memory = memoryLine(d.memory)
+  const lines = [
+    ...d.obstacles === null
+      ? [`- the open p1-tooling issues could not be read`]
+      : d.obstacles.map((o) => `- ${o.issue} ${quoted(null, o.title)}`),
+    ...memory ? [`- ${memory}`] : [],
+  ]
+  return lines.length > 0 ? [``, `Obstacles`, ...lines] : []
 }
 
 /** How the window's last load hold reads in the digest, as the old engine words it. */
