@@ -1,0 +1,74 @@
+/**
+ * The close-out of a narrowed issue (docs/engine-queue.md, "Merge on green"), ported from the old
+ * engine's `narrowedScopeFinished` (`src/merge-ready.ts`). An issue narrowed to its first step,
+ * whose later steps are issues of their own that start with `Step of <ref>`, stays open after its
+ * PR merges, because that PR closes no issue on GitHub. Right after merge on green merges a PR,
+ * this closes the issue the PR was built for when the PR finished its narrowed scope, with a
+ * comment naming the PR. A PR's body is model-written, so a doubt keeps the issue open: closing
+ * wrongly hides unfinished work. Never throws.
+ *
+ * @module
+ */
+import { OWNER } from "@server/engine-waiting/classify.ts"
+import type { GitHub, StepHit } from "./github.ts"
+import { ISSUE_REF, refsIn, repoOf, stepOf, TEXT_MAX } from "./refs.ts"
+
+/**
+ * A line naming the issue says work is left when it has one of these anywhere: `Ref`, `Refs`,
+ * `Part of`, `Partly`, `Partially` or a negated close such as `does not close` or `won't close`.
+ * A false match only keeps the issue open, which is the safe error.
+ */
+const WORK_LEFT =
+  /\brefs?\b|\bpart of\b|\bpartly\b|\bpartially\b|\bnot clos(?:e|es|ing)\b|\b(?:doesn|don|won)['’]t close\b/i
+
+/** The lines of a PR's body, cut to {@link TEXT_MAX}. */
+const linesOf = (body: string) => body.slice(0, TEXT_MAX).split(/\r\n|\r|\n/)
+
+/**
+ * Whether the merged PR whose body is `body` finished the narrowed issue `issue`: an issue by the
+ * owner among `hits` has a later-step line naming it (the search only filters, {@link stepOf}
+ * decides), and no line of `body` naming it says work is left ({@link WORK_LEFT}). Pure.
+ */
+export function scopeFinished(issue: string, body: string, hits: readonly StepHit[]): boolean {
+  const repo = repoOf(issue)
+  const narrowed = hits.some((hit) =>
+    hit.author?.login === OWNER && stepOf(hit.body ?? ``, `${repo}#${hit.number}`).includes(issue)
+  )
+  if (!narrowed) return false
+  const naming = linesOf(body).filter((line) => refsIn(line, issue).includes(issue))
+  return naming.length > 0 && !naming.some((line) => WORK_LEFT.test(line))
+}
+
+/** The comment the close-out posts on `issue` as it closes it, naming the merged `pr`. */
+export function closingComment(pr: string): string {
+  const [, repo, n] = ISSUE_REF.exec(pr)!
+  return `<!-- agent -->\nMerged https://github.com/${repo}/pull/${n} after the checks passed. ` +
+    `It finished this issue's narrowed scope, and its later steps carry the rest.`
+}
+
+const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error)
+
+/**
+ * Closes `issue`, the issue of the queue item `pr` was built for, when `pr`, merged just now with
+ * `body`, finished it ({@link scopeFinished}), with {@link closingComment}. Nothing else the body
+ * names is ever closed, so a passing mention such as `Unblocks #5` closes nothing. A PR in another
+ * repository, such as a library's, never finishes an issue: it only prepares the work. An issue
+ * already closed is left alone, so a second pass posts nothing. Answers a line when it closed the
+ * issue or a read or the close failed; a failure keeps the issue open.
+ */
+export async function closeNarrowed(
+  github: Pick<GitHub, `isOpenIssue` | `stepIssues` | `closeIssue`>,
+  pr: string,
+  issue: string | null,
+  body: string | null | undefined,
+): Promise<string[]> {
+  if (!issue || !body || issue === pr || repoOf(issue) !== repoOf(pr)) return []
+  try {
+    if (!await github.isOpenIssue(issue)) return []
+    if (!scopeFinished(issue, body, await github.stepIssues(issue))) return []
+    await github.closeIssue(issue, closingComment(pr))
+    return [`closed ${issue}: ${pr} finished its narrowed scope`]
+  } catch (error) {
+    return [`${issue} stays open: ${messageOf(error)}`]
+  }
+}

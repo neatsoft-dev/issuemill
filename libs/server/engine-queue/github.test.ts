@@ -306,7 +306,7 @@ const MERGE_VIEW = {
   statusCheckRollup: [{ context: `ci/woodpecker/pr/ci`, state: `SUCCESS` }],
 }
 
-Deno.test(`the fresh read of a pull request asks for every field the merge decides on`, async () => {
+Deno.test(`the fresh read of a pull request asks for every field the merge and its close-out read`, async () => {
   const { fake, github } = setup()
   fake.mergeViews.set(REF, MERGE_VIEW)
   expect(await github.mergeView(REF)).toEqual(MERGE_VIEW)
@@ -318,7 +318,7 @@ Deno.test(`the fresh read of a pull request asks for every field the merge decid
     `-R`,
     `spy4x/financy`,
     `--json`,
-    `author,state,headRefOid,title,isDraft,mergeable,comments,statusCheckRollup`,
+    `author,state,headRefOid,title,isDraft,mergeable,comments,statusCheckRollup,body`,
   ]])
 })
 
@@ -394,6 +394,36 @@ Deno.test(`a refused label removal throws with GitHub's error`, async () => {
   fake.refused.add(`label ${REF}`)
   await expect(github.removeLabel(REF, `needs-decision`)).rejects.toThrow(
     `gh issue edit failed: GitHub refused`,
+  )
+})
+
+Deno.test(`the step search looks for the issue in every body of its repository, open or closed`, async () => {
+  const { fake, github } = setup()
+  const hits = [{ number: 4, body: `Step of #3`, author: { login: `spy4x` } }]
+  fake.stepHits.set(`spy4x/financy`, hits)
+  expect(await github.stepIssues(REF)).toEqual(hits)
+  expect(fake.calls).toEqual([[
+    `gh`,
+    `issue`,
+    `list`,
+    `-R`,
+    `spy4x/financy`,
+    `--state`,
+    `all`,
+    `--search`,
+    `"${REF}" in:body`,
+    `--limit`,
+    `100`,
+    `--json`,
+    `number,body,author`,
+  ]])
+})
+
+Deno.test(`a refused close throws with GitHub's error`, async () => {
+  const { fake, github } = setup()
+  fake.refused.add(`close ${REF}`)
+  await expect(github.closeIssue(REF, `done`)).rejects.toThrow(
+    `gh issue close failed: GitHub refused`,
   )
 })
 

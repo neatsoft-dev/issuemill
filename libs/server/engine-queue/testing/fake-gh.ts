@@ -81,8 +81,13 @@ export interface FakeGh {
   /** The default branch's commits by repository, newest first; a missing one fails. */
   mainCommits: Map<string, MainCommit[]>
   /**
-   * The writes GitHub refuses, as `edit`, `merge`, `label` or `link`, then a space and
-   * `owner/repo#n`.
+   * What `gh issue list --search` finds by repository, as `STEP_HIT_FIELDS` asks for it; a
+   * repository not here makes the search fail.
+   */
+  stepHits: Map<string, unknown[]>
+  /**
+   * The writes GitHub refuses, as `edit`, `merge`, `label`, `link` or `close`, then a space and
+   * `owner/repo#n`. A close that goes through sets the issue's view to `CLOSED`.
    */
   refused: Set<string>
   /**
@@ -125,6 +130,7 @@ export function fakeGh(): FakeGh {
     mergeViews: new Map(),
     closing: new Map(),
     mainCommits: new Map(),
+    stepHits: new Map(),
     refused: new Set(),
     checks: new Map(),
     failing: new Set(),
@@ -180,6 +186,20 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
   if (args[0] === `pr` && (args[1] === `edit` || args[1] === `merge`)) {
     const refused = fake.refused.has(`${args[1]} ${args[4]}#${args[2]}`)
     return refused ? failed(`GitHub refused the ${args[1]}`) : done(``)
+  }
+  if (args[0] === `issue` && args[1] === `list` && args.includes(`--search`)) {
+    const repo = args[3]
+    const hits = fake.stepHits.get(repo)
+    return hits && !fake.failing.has(repo) ? json(hits) : failed(`could not search ${repo}`)
+  }
+  if (args[0] === `issue` && args[1] === `close`) {
+    const ref = `${args[4]}#${args[2]}`
+    if (fake.refused.has(`close ${ref}`) || fake.failing.has(ref)) {
+      return failed(`GitHub refused the close`)
+    }
+    const view = fake.views.get(ref)
+    if (view) fake.views.set(ref, { ...view, state: `CLOSED` })
+    return done(``)
   }
   if (args[0] === `issue` && args[1] === `edit`) {
     const [n, repo, label] = [args[2], args[4], args[6]]

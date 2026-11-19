@@ -13,6 +13,7 @@ import { type Decision, DecisionKind } from "./queue.ts"
 import { TEXT_MAX } from "./refs.ts"
 import { type FakeGh, fakeGh } from "./testing/fake-gh.ts"
 import { inputs, running } from "./testing/inputs.ts"
+import { issue } from "./testing/sample.ts"
 
 const HEAD = `a`.repeat(40)
 const OTHER = `b`.repeat(40)
@@ -47,6 +48,7 @@ const candidate = (over: Partial<MergeCandidate> = {}): MergeCandidate => ({
   item: `spy4x/rostok#1`,
   title: `feat: thing`,
   fixesRedMain: false,
+  builtFor: null,
   ...over,
 })
 
@@ -153,7 +155,11 @@ Deno.test(`a PR of a project in shadow mode is not handed over`, () => {
 })
 
 Deno.test(`a PR of a live project is handed over`, () => {
-  expect(mergeCandidates([found], inputs(), LIVE, [])).toEqual([{ ...found, fixesRedMain: false }])
+  expect(mergeCandidates([found], inputs(), LIVE, [])).toEqual([{
+    ...found,
+    fixesRedMain: false,
+    builtFor: null,
+  }])
 })
 
 Deno.test(`a PR whose item a running run holds is not handed over`, () => {
@@ -173,6 +179,16 @@ Deno.test(`a PR whose item this pass starts a run on is not handed over`, () => 
   expect(mergeCandidates([found], inputs(), LIVE, [start])).toEqual([])
   expect(mergeCandidates([found], inputs(), LIVE, [{ ...start, kind: DecisionKind.WouldStart }]))
     .toHaveLength(1)
+})
+
+Deno.test(`a PR is built for the queue item whose stored merge entries name it`, () => {
+  const items = [
+    { issue: `spy4x/rostok#2`, merges: [{ pr: `spy4x/rostok#9`, head: HEAD }] },
+    { issue: `spy4x/rostok#3`, merges: null },
+    { issue: `spy4x/rostok#4`, merges: [{ pr: PR, head: HEAD }] },
+  ]
+  expect(mergeCandidates([found], inputs(), LIVE, [], items)[0].builtFor).toBe(`spy4x/rostok#4`)
+  expect(mergeCandidates([found], inputs(), LIVE, [], items.slice(0, 2))[0].builtFor).toBeNull()
 })
 
 Deno.test(`a paused pass hands over no PR`, () => {
@@ -200,6 +216,28 @@ Deno.test(`a PR that cannot be read is one line, and the next PR still merges`, 
   expect(log.length).toBe(2)
   expect(log[0]).toContain(`merge-green: spy4x/rostok#5 failed: gh pr view failed`)
   expect(log[1]).toBe(`merge-green: spy4x/rostok#6 merged at aaaaaaa`)
+})
+
+Deno.test(`a merge closes the narrowed issue the PR finished, and logs it after the merge`, async () => {
+  const narrowed = `spy4x/rostok#1`
+  const { fake, log } = await run([candidate({ builtFor: narrowed })], (fake) => {
+    fake.mergeViews.set(PR, view({ body: `Narrows #1 to its first step.` }))
+    fake.views.set(narrowed, fake.view(issue(1), REPO))
+    fake.stepHits.set(REPO, [{ number: 2, body: `Step of #1`, author: { login: `spy4x` } }])
+  })
+  expect(log).toEqual([
+    `merge-green: spy4x/rostok#5 merged at aaaaaaa`,
+    `merge-green: closed ${narrowed}: ${PR} finished its narrowed scope`,
+  ])
+  expect(fake.views.get(narrowed)?.state).toBe(`CLOSED`)
+})
+
+Deno.test(`a held PR closes no narrowed issue`, async () => {
+  const { fake } = await run([candidate({ builtFor: `spy4x/rostok#1` })], (fake) => {
+    fake.mergeViews.set(PR, view({ isDraft: true, body: `Narrows #1 to its first step.` }))
+    fake.stepHits.set(REPO, [{ number: 2, body: `Step of #1`, author: { login: `spy4x` } }])
+  })
+  expect(fake.calls.some((argv) => argv[2] === `close`)).toBe(false)
 })
 
 Deno.test(`a fresh read of the wrong shape is one line and no merge`, async () => {

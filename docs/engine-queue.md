@@ -414,6 +414,27 @@ does not hold a merge. The merge passes `--match-head-commit`, so GitHub refuses
 lands after the read. Every outcome is one `merge-green:` log line, and a failed title edit or merge
 is tried again by the next sweep.
 
+Right after a merge, the pass may close the issue the PR was built for (`narrowed.ts`). An issue
+narrowed to its first step has later steps that are issues of their own, whose bodies start with
+`Step of <ref>` or `Step 2 of <ref>`. Its first step's PR closes no issue on GitHub, so the issue
+stays open after the merge. The issue the PR was built for is the queue item whose stored `merge`
+entries name the PR; a PR no item names closes nothing. That issue is closed as completed, with an
+`<!-- agent -->` comment naming the PR, when all of these hold:
+
+- the PR is in the issue's own repository: a library PR only prepares the work;
+- the issue is open;
+- an issue by `spy4x` in that repository, open or closed, has a `Step of` line naming it, outside
+  fenced code (GitHub's search for the reference in bodies only filters);
+- the merged PR's body names it on a line, such as `Narrows #5 to its first step.`;
+- no line of the PR's body that names it says `Ref`, `Refs`, `Part of`, `Partly`, `Partially` or a
+  negated close (`not close`, `doesn't close`, `won't close`). A PR that says `Part of #5` keeps #5
+  open.
+
+No other issue the body names is ever closed, so `Unblocks #5` or `Follow-up to #5` closes nothing.
+A failed read keeps the issue open, and a failed read or close is a line. A closed issue is never
+read again, so a second pass posts no second comment. A project in shadow mode merges nothing
+here, so nothing of it is closed.
+
 ### Claims
 
 One issue gets one lead run, also across a crash. The starter makes the run's id, then claims the

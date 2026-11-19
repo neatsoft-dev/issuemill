@@ -13,6 +13,7 @@ import {
   startDateArrived,
   startDateHold,
   startDateReason,
+  stepOf,
   TEXT_MAX,
   textBlockers,
 } from "./refs.ts"
@@ -417,4 +418,15 @@ Deno.test(`the worst "Not before" body is read in under 100 ms`, () => {
     expect(startDateHold(body, TODAY)).toBeNull()
     expect(performance.now() - started).toBeLessThan(100)
   }
+})
+
+Deno.test(`a later step names its first step in a "Step of" or "Step 2 of" line`, () => {
+  const body =
+    `Step of #5 (step 2 of 3).\nStep 3 of spy4x/seed#9\nStep of https://github.com/spy4x/financy/issues/7`
+  expect(stepOf(body, OWN)).toEqual([`spy4x/financy#5`, `spy4x/seed#9`, `spy4x/financy#7`])
+})
+
+Deno.test(`a "Step of" line inside fenced code, mid-sentence or naming itself counts for nothing`, () => {
+  const body = "```\nStep of #5\n```\nThis is no Step of #6.\nStep of #3"
+  expect(stepOf(body, OWN)).toEqual([])
 })

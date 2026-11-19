@@ -1,9 +1,10 @@
 /**
  * What the queue reads from GitHub, through the `gh` CLI behind an injected {@link Exec} port.
  * Every answer is checked with arktype before it is used: a reply that is no JSON or has the wrong
- * shape throws, naming the command. Three methods write to GitHub:
+ * shape throws, naming the command. These methods write to GitHub:
  * - {@link GitHub.dropWip} and {@link GitHub.mergePull}, which only the dispatcher's merge on green
- *   calls (`merge-green.ts`);
+ *   calls (`merge-green.ts`), and {@link GitHub.closeIssue}, which only its close-out of a narrowed
+ *   issue calls (`narrowed.ts`);
  * - {@link GitHub.linkBlockedBy}, which a run calls through `engine:agent-run link`, and which
  *   settling a waiting run calls for its `waits_on` (`settle.ts`).
  *
@@ -143,7 +144,7 @@ const Closing = GateView.pick(`closingIssuesReferences`)
 
 /** The fields merge on green reads of a pull request, right before it merges (`MergeView`). */
 export const MERGE_PR_FIELDS =
-  `author,state,headRefOid,title,isDraft,mergeable,comments,statusCheckRollup`
+  `author,state,headRefOid,title,isDraft,mergeable,comments,statusCheckRollup,body`
 
 /** A pull request as merge on green reads it. A check run has a `name`, a status a `context`. */
 export const MergeView = type({
@@ -153,6 +154,7 @@ export const MergeView = type({
   headRefOid: `string`,
   isDraft: `boolean`,
   mergeable: `string`,
+  "body?": `string | null`,
   comments: type({ author: Login, body: `string` }).array().or(`null`),
   statusCheckRollup: type({
     "name?": `string | null`,
@@ -162,6 +164,17 @@ export const MergeView = type({
   }).array().or(`null`),
 })
 export type MergeView = typeof MergeView.infer
+
+/** The fields the close-out of a narrowed issue reads of the issues that name it (`StepHit`). */
+export const STEP_HIT_FIELDS = `number,body,author`
+
+/** An issue, open or closed, whose body names another, as `gh issue list --search` gives it. */
+export const StepHit = type({
+  number: `number.integer > 0`,
+  "body?": `string | null`,
+  author: Login,
+})
+export type StepHit = typeof StepHit.infer
 
 /** The newest commits of a repository's default branch and their combined check states. */
 const MAIN_QUERY = `query($owner: String!, $name: String!) {
@@ -274,6 +287,13 @@ export interface GitHub {
   dropWip(ref: string, title: string): Promise<void>
   /** Squash-merges the pull request `ref`; GitHub refuses when its head is no longer `head`. */
   mergePull(ref: string, head: string): Promise<void>
+  /**
+   * The issues of `ref`'s repository, open or closed, whose body GitHub's search finds `ref` in,
+   * at most 100. Only a filter: the caller reads each body itself.
+   */
+  stepIssues(ref: string): Promise<StepHit[]>
+  /** Closes the issue `ref` as completed with the comment `body`; throws when `gh` fails. */
+  closeIssue(ref: string, body: string): Promise<void>
   /** Removes `label` from the issue `ref`; throws when `gh` fails. */
   removeLabel(ref: string, label: string): Promise<void>
   /**
@@ -507,6 +527,30 @@ export function ghCli(exec: Exec): GitHub {
     dropWip(ref, title) {
       const [repo, n] = parts(ref)
       return write([`pr`, `edit`, n, `--repo`, repo, `--title`, title])
+    },
+    stepIssues(ref) {
+      const [repo] = parts(ref)
+      return gh(
+        [
+          `issue`,
+          `list`,
+          `-R`,
+          repo,
+          `--state`,
+          `all`,
+          `--search`,
+          `"${ref}" in:body`,
+          `--limit`,
+          `100`,
+          `--json`,
+          STEP_HIT_FIELDS,
+        ],
+        StepHit.array(),
+      )
+    },
+    closeIssue(ref, body) {
+      const [repo, n] = parts(ref)
+      return write([`issue`, `close`, n, `-R`, repo, `--reason`, `completed`, `--comment`, body])
     },
     async removeLabel(ref, label) {
       const [repo, n] = parts(ref)

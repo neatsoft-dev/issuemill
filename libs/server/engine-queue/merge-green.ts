@@ -11,7 +11,8 @@ import { OWNER } from "@server/engine-waiting/classify.ts"
 import { type GatePassed, gatePassedHead } from "./gate-sweep.ts"
 import type { GitHub, MainCommit, MergeView } from "./github.ts"
 import type { Inputs } from "./mirror.ts"
-import { type Decision, DecisionKind } from "./queue.ts"
+import { closeNarrowed } from "./narrowed.ts"
+import { type Decision, DecisionKind, type QueueItem } from "./queue.ts"
 import { projectOf, repoOf } from "./refs.ts"
 import { guard, oneLine, type StarterDeps } from "./starter.ts"
 
@@ -42,24 +43,33 @@ export const REQUIRED_CHECKS: ReadonlyMap<string, readonly string[]> = new Map([
 export interface MergeCandidate extends GatePassed {
   /** Whether its item is the fix issue of its repository's red main. */
   fixesRedMain: boolean
+  /**
+   * The issue of the queue item whose stored `merge` entries name this PR: the issue a run built it
+   * for, or `null` when no item names it. Only this issue may be closed as narrowed (`narrowed.ts`).
+   */
+  builtFor: string | null
 }
 
 /**
  * The PRs of `found` this pass may merge: none while paused, and only those of a project off shadow
  * mode whose item no running run holds and no run is about to hold, which a `start` or `continue`
- * decision of this pass says.
+ * decision of this pass says. `items` are the queue's rows, read for {@link MergeCandidate.builtFor}.
  */
 export function mergeCandidates(
   found: readonly GatePassed[],
   inputs: Pick<Inputs, `paused` | `running` | `redMains`>,
   live: ReadonlySet<string>,
   decisions: readonly Decision[],
+  items: Iterable<Pick<QueueItem, `issue` | `merges`>> = [],
 ): MergeCandidate[] {
   if (inputs.paused) return []
   const starting = new Set(
     decisions.filter(({ kind }) => kind === DecisionKind.Start || kind === DecisionKind.Continue)
       .map(({ issue }) => issue),
   )
+  const rows = [...items]
+  const builtFor = (pr: string) =>
+    rows.find(({ merges }) => merges?.some((merge) => merge.pr === pr))?.issue ?? null
   return found
     .filter(({ item }) =>
       live.has(projectOf(item)) && !starting.has(item) &&
@@ -68,6 +78,7 @@ export function mergeCandidates(
     .map((pr) => ({
       ...pr,
       fixesRedMain: inputs.redMains.some((main) => main.issue === pr.item),
+      builtFor: builtFor(pr.pr),
     }))
 }
 
@@ -151,28 +162,34 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState`> {
   log(line: string): void
 }
 
-/** Reads `pr` fresh, decides and acts on it. A failure throws, for {@link mergeGreen} to log. */
-async function settlePull(pr: MergeCandidate, deps: MergeDeps): Promise<string> {
+/**
+ * Reads `pr` fresh, decides and acts on it, and answers its log lines: the outcome, then after a
+ * merge one per narrowed issue it closed or could not (`narrowed.ts`). A failure throws, for
+ * {@link mergeGreen} to log.
+ */
+async function settlePull(pr: MergeCandidate, deps: MergeDeps): Promise<string[]> {
   const view = await deps.github.mergeView(pr.pr)
   const main: MainRead = await deps.github.mainCommits(repoOf(pr.pr)).then(
     (commits) => ({ commits }),
     (error) => ({ error: messageOf(error) }),
   )
   const decided = verdict(pr, view, main)
-  if (decided.act === MergeAct.Hold) return `held: ${decided.why}`
+  if (decided.act === MergeAct.Hold) return [`${pr.pr} held: ${decided.why}`]
   if (decided.act === MergeAct.DropWip) {
     // The new title starts the full pipeline, so the merge waits for a later sweep to see it green.
     await deps.github.dropWip(pr.pr, decided.title)
-    return `dropped ${WIP}, the full pipeline runs next`
+    return [`${pr.pr} dropped ${WIP}, the full pipeline runs next`]
   }
   await deps.github.mergePull(pr.pr, pr.head)
-  return `merged at ${pr.head.slice(0, 7)}`
+  const merged = `${pr.pr} merged at ${pr.head.slice(0, 7)}`
+  return [merged, ...await closeNarrowed(deps.github, pr.pr, pr.builtFor, view.body)]
 }
 
 /**
  * Acts on `candidates` one after another, after the tick has committed. A pass without one reads
  * nothing. The old engine's state is read once: while it may be running this pass merges nothing,
- * because two engines must never merge at once. Each PR logs one line. Never throws.
+ * because two engines must never merge at once. Each PR logs one line, and a merged one also a
+ * line per narrowed issue it closed or could not. Never throws.
  */
 export async function mergeGreen(
   candidates: readonly MergeCandidate[],
@@ -184,7 +201,8 @@ export async function mergeGreen(
     return deps.log(oneLine(`${SOURCE}: refused ${candidates.length} PR(s): ${refused}`))
   }
   for (const pr of candidates) {
-    const outcome = await settlePull(pr, deps).catch((error) => `failed: ${messageOf(error)}`)
-    deps.log(oneLine(`${SOURCE}: ${pr.pr} ${outcome}`))
+    const failed = (error: unknown) => [`${pr.pr} failed: ${messageOf(error)}`]
+    const lines = await settlePull(pr, deps).catch(failed)
+    for (const line of lines) deps.log(oneLine(`${SOURCE}: ${line}`))
   }
 }

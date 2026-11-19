@@ -392,7 +392,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
     await insertDecisions(tx, tickId, decisions, now)
     await recordParked(tx, parkedEvents, now)
     if (held) await recordLoadHold(tx, tickId, held, now)
-    const toMerge = mergeCandidates(swept.found, inputs, live, decisions)
+    const toMerge = mergeCandidates(swept.found, inputs, live, decisions, rows.items.values())
     return { tickId, decisions, lines, waiting, toMerge }
   }) as TickResult | null
 }

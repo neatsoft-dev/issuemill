@@ -280,6 +280,20 @@ function unfenced(text: string): string {
   }).join(`\n`)
 }
 
+/** A split step's `Step of <ref>` or `Step 2 of <ref>` line; group 1 is the reference. */
+const STEP_LINE = new RegExp(String.raw`^Step(?:[ \t]+\d+)? of[ \t]+(${REF})`, `gm`)
+
+/**
+ * The issues a later step's body names in `Step of <ref>` or `Step 2 of <ref>` lines, as
+ * `owner/repo#n` (see {@link refsIn}; trailing text such as `(step 2 of 2).` is fine), outside
+ * fenced code. `own` itself is left out.
+ */
+export function stepOf(body: string, own: string): string[] {
+  const text = unfenced(body.slice(0, TEXT_MAX))
+  const refs = [...text.matchAll(STEP_LINE)].flatMap(([, ref]) => refsIn(ref, own))
+  return [...new Set(refs)].filter((ref) => ref !== own)
+}
+
 /** A comment as `gh issue view --json comments` gives it. */
 export interface Comment {
   author: { login: string } | null
