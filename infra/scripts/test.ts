@@ -54,7 +54,11 @@ export const GROUPS: TestGroup[] = [
       `libs`,
       `e2e/fixtures`,
     ],
-    ignore: [...TIMING_SENSITIVE, `libs/server/engine-mirror/checkouts.test.ts`],
+    ignore: [
+      ...TIMING_SENSITIVE,
+      `libs/server/engine-mirror/checkouts.test.ts`,
+      `libs/server/engine-queue/rescue.test.ts`,
+    ],
   },
   { flags: APP_FLAGS, paths: TIMING_SENSITIVE, serial: true },
   // Fresh reads its build id from DENO_DEPLOYMENT_ID, GITHUB_SHA or CI_COMMIT_SHA when it loads.
@@ -69,6 +73,11 @@ export const GROUPS: TestGroup[] = [
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-run=git`],
     paths: [`apps/mpa/changelog-start.test.ts`],
+  },
+  // The rescue of a run with no answer pushes with real git in a temporary home.
+  {
+    flags: [`--allow-read`, `--allow-write`, `--allow-run=git`],
+    paths: [`libs/server/engine-queue/rescue.test.ts`],
   },
   // Each test below reads files, so it runs with its own read grant.
   {

@@ -30,8 +30,9 @@ types `start`, or when the dispatcher starts a lead run for a project off shadow
    and records its asks ([engine asks](engine-asks.md)) and one lesson per command it was refused
    ([engine lessons](engine-lessons.md#denied-commands)), and moves the queue item the run claimed
    ([claims](engine-queue.md#claims)). A second `finish` changes and sends nothing. The unit's
-   `TimeoutStopSec` is 300 seconds, so a `gh` read that hangs for its full 60 seconds does not get
-   `finish` killed; the same limit is how long systemd waits for the main process after a stop
+   `TimeoutStopSec` is 720 seconds: the rescue of a run with no answer may push for 10 minutes
+   ([claims](engine-queue.md#claims)), and a `gh` read that hangs for its full 60 seconds must not
+   get `finish` killed; the same limit is how long systemd waits for the main process after a stop
    signal.
 
 The run id is a UUID version 7 and is also `claude`'s `--session-id`. Money is in micros (one

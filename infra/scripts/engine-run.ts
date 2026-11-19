@@ -24,10 +24,12 @@ import type postgres from "postgres"
 import { gitleaksScan } from "../../libs/server/engine-pushes/scan.ts"
 import { type Pusher, pusher } from "../../libs/server/engine-pushes/send.ts"
 import { ghCli } from "../../libs/server/engine-queue/github.ts"
+import { rescueRun } from "../../libs/server/engine-queue/rescue.ts"
 import { settleRun } from "../../libs/server/engine-queue/settle.ts"
 import { type CliDeps, main as runCli } from "../../libs/server/engine-runs/cli.ts"
 import { readBounded, type RunFilesPort } from "../../libs/server/engine-runs/files.ts"
 import type { EngineDeps } from "../../libs/server/engine-runs/lifecycle.ts"
+import { runFiles } from "../../libs/server/engine-runs/run.ts"
 import { systemdRunner } from "../../libs/server/engine-runs/systemd-runner.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
 
@@ -150,8 +152,33 @@ export function hostPusher(sql: postgres.Sql, env: EnvReader): Pusher {
   })
 }
 
+/** The longest event log the rescue of a run with no answer reads. */
+export const EVENTS_MAX_BYTES = 64 * 1024 * 1024
+
+/**
+ * Run `id`'s event log in the runs folder `dir`, read through `files`, or `null` when it is
+ * missing, unreadable or longer than `max` bytes.
+ */
+export async function readEvents(
+  files: Pick<typeof hostFiles, `readText`>,
+  dir: string,
+  id: string,
+  max = EVENTS_MAX_BYTES,
+): Promise<string | null> {
+  try {
+    return new TextDecoder().decode(await files.readText(runFiles(dir, id).events, max))
+  } catch {
+    return null
+  }
+}
+
 /** The run lifecycle's ports on this host, for this script and the dispatcher. */
 export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
+  const dir = runsDir(env)
+  const home = env.get(`HOME`)
+  const exec = (argv: string[], { signal }: { signal: AbortSignal }) => runCommand(argv, { signal })
+  const now = () => new Date()
+  const rescue = { sql, exec, now, readEvents: (id: string) => readEvents(hostFiles, dir, id) }
   return {
     sql,
     runner: systemdRunner(),
@@ -160,7 +187,7 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
     now: () => new Date(),
     sleep: (ms, signal) => delay(ms, { signal }).catch(() => {}),
     env,
-    runsDir: runsDir(env),
+    runsDir: dir,
     self: [Deno.execPath(), `run`, `--env-file=${envFile(env)}`, ...PERMISSIONS, SELF],
     engineEnv: engineEnv(env),
     push: hostPusher(sql, env),
@@ -169,8 +196,10 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
     settle: (run) =>
       settleRun({
         sql,
-        github: ghCli((argv, { signal }) => runCommand(argv, { signal })),
+        github: ghCli(exec),
         now: () => new Date(),
+        // Without a home there is no main checkout to find the worktrees from.
+        ...(home ? { rescue: (ended, issue) => rescueRun({ ...rescue, home }, ended, issue) } : {}),
       }, run),
   }
 }

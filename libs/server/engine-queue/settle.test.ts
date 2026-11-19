@@ -1,9 +1,9 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
-import { RunStatus } from "@server/engine-runs/run.ts"
+import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { QueueStatus } from "./queue.ts"
 import { RUN_WAITS_MAX, TEXT_MAX } from "./refs.ts"
-import { type ClaimedItem, parseMerges, RUN_MERGES_MAX, settlement } from "./settle.ts"
+import { type ClaimedItem, needsRescue, parseMerges, RUN_MERGES_MAX, settlement } from "./settle.ts"
 
 const ISSUE = `spy4x/seed#7`
 const HEAD = `a`.repeat(40)
@@ -146,6 +146,52 @@ for (
     })
   })
 }
+
+const RESCUED = [
+  `## Unpushed work`,
+  `- \`/w/fix/a\` on branch \`fix/a\`: 2 commits pushed to origin.`,
+]
+
+Deno.test(`only a failed, timeout, budget or turns end with no summary and no handoff is rescued`, () => {
+  for (const status of [RunStatus.Failed, RunStatus.Timeout, RunStatus.Budget, RunStatus.Turns]) {
+    expect(needsRescue({ status, result: null }), STATUS_NAMES[status]).toBe(true)
+    expect(needsRescue({ status, result: { summary: ` `, handoff: `\n` } })).toBe(true)
+    expect(needsRescue({ status, result: { summary: `S` } })).toBe(false)
+    expect(needsRescue({ status, result: { handoff: `H` } })).toBe(false)
+  }
+  for (
+    const status of [
+      RunStatus.Running,
+      RunStatus.Done,
+      RunStatus.Parked,
+      RunStatus.Blocked,
+      RunStatus.Waiting,
+      RunStatus.Stopped,
+    ]
+  ) {
+    expect(needsRescue({ status, result: null }), STATUS_NAMES[status]).toBe(false)
+  }
+})
+
+Deno.test(`a rescued failed run keeps the stored handoff, a blank line, then the section`, () => {
+  const row = settlement({ status: RunStatus.Failed, result: null }, claimed(), true, RESCUED)
+  expect(row).toMatchObject({ reason: `failed: no answer`, attempts: 1 })
+  expect(row?.handoff).toBe(`stored\n\n${RESCUED.join(`\n`)}`)
+  const fresh = settlement(
+    { status: RunStatus.Timeout, result: null },
+    claimed({ handoff: null }),
+    true,
+    RESCUED,
+  )
+  expect(fresh?.handoff).toBe(RESCUED.join(`\n`))
+})
+
+Deno.test(`a rescue section is kept whole after a stored handoff at the text limit`, () => {
+  const item = claimed({ handoff: `x`.repeat(TEXT_MAX) })
+  const row = settlement({ status: RunStatus.Failed, result: null }, item, true, RESCUED)
+  expect(row?.handoff?.length).toBe(TEXT_MAX)
+  expect(row?.handoff?.endsWith(`\n\n${RESCUED.join(`\n`)}`)).toBe(true)
+})
 
 Deno.test(`a run still running settles nothing`, () => {
   expect(settle(RunStatus.Running, ANSWER)).toBe(null)

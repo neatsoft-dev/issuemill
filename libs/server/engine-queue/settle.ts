@@ -10,6 +10,8 @@
 import type postgres from "postgres"
 import { readRunResult } from "@domain/engine"
 import { type Run, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
+import { STOP_TIMEOUT_SEC } from "@server/engine-runs/systemd-runner.ts"
+import { handoffWith } from "./answered.ts"
 import type { GitHub } from "./github.ts"
 import { afterAttempt, QueueStatus, type RunMerge } from "./queue.ts"
 import { issueRefs, TEXT_MAX, waitRefs } from "./refs.ts"
@@ -71,14 +73,33 @@ const filled = (text: string | null | undefined) => text?.trim() ? text : null
 
 const capped = (text: string | null) => text === null ? null : text.slice(0, TEXT_MAX)
 
+/** The ends that count a failed attempt; with no answer, their unpushed work is rescued. */
+const FAILED_ENDS: readonly RunStatus[] = [
+  RunStatus.Failed,
+  RunStatus.Timeout,
+  RunStatus.Budget,
+  RunStatus.Turns,
+]
+
+/**
+ * Whether `run` ended with no answer, so its unpushed work is rescued (`rescue.ts`): it failed,
+ * timed out or hit its budget or turns, and its answer holds no summary and no handoff.
+ */
+export function needsRescue(run: Pick<Run, `status` | `result`>): boolean {
+  const answer = readRunResult(run.result) ?? {}
+  return FAILED_ENDS.includes(run.status) && !filled(answer.summary) && !filled(answer.handoff)
+}
+
 /**
  * The row `run`'s end leaves on `item`, or `null` for a run that has not ended. `issueOpen` is what
- * GitHub says of a `done` run's issue, `true` when it could not say.
+ * GitHub says of a `done` run's issue, `true` when it could not say. `rescued` holds the handoff
+ * lines of the rescue of a run with no answer, added after the stored handoff.
  */
 export function settlement(
   run: Pick<Run, `status` | `result`>,
   item: ClaimedItem,
   issueOpen: boolean,
+  rescued: string[] = [],
 ): Settlement | null {
   const answer = readRunResult(run.result) ?? {}
   const summary = filled(answer.summary)
@@ -133,7 +154,10 @@ export function settlement(
     case RunStatus.Timeout:
     case RunStatus.Budget:
     case RunStatus.Turns:
-      return failed(`${STATUS_NAMES[run.status]}: ${noAnswer}`)
+      return failed(
+        `${STATUS_NAMES[run.status]}: ${noAnswer}`,
+        rescued.length ? handoffWith(kept, rescued.join(`\n`)) : kept,
+      )
   }
 }
 
@@ -142,6 +166,8 @@ export interface SettleDeps {
   sql: postgres.Sql
   github: Pick<GitHub, `isOpen`>
   now(): Date
+  /** Pushes the unpushed work of a run with no answer on `issue`; returns its handoff lines. */
+  rescue?(run: Pick<Run, `id` | `cwd` | `startedAt`>, issue: string): Promise<string[]>
 }
 
 /**
@@ -149,10 +175,14 @@ export interface SettleDeps {
  * GitHub nothing. The update is conditional on the claim, so a second call, or a lease that expired
  * meanwhile, changes nothing. A waiting or blocked item keeps its `run_id`, which is what lets an
  * exclusive one hold its project (`room.ts`).
+ *
+ * A run with no answer ({@link needsRescue}) first has its claim's lease extended past the unit's
+ * stop limit, so the tick cannot hand the item to another run while `rescue` pushes; its lines then
+ * join the stored handoff. A `rescue` that throws settles the item without them.
  */
 export async function settleRun(
   deps: SettleDeps,
-  run: Pick<Run, `id` | `status` | `result`>,
+  run: Pick<Run, `id` | `status` | `result` | `cwd` | `startedAt`>,
 ): Promise<void> {
   const { sql } = deps
   const [item] = await sql<ClaimedItem[]>`
@@ -160,7 +190,18 @@ export async function settleRun(
     WHERE run_id = ${run.id} AND status = ${QueueStatus.Claimed}`
   if (!item) return
   const open = run.status === RunStatus.Done && await deps.github.isOpen(item.issue)
-  const row = settlement(run, item, open)
+  let rescued: string[] = []
+  if (deps.rescue && needsRescue(run)) {
+    const lease = new Date(deps.now().getTime() + STOP_TIMEOUT_SEC * 1000)
+    await sql`UPDATE queue_items SET lease_until = GREATEST(lease_until, ${lease})
+      WHERE run_id = ${run.id} AND status = ${QueueStatus.Claimed}`
+    try {
+      rescued = await deps.rescue(run, item.issue)
+    } catch {
+      // Nothing here stops the item from settling: it settles without the lines.
+    }
+  }
+  const row = settlement(run, item, open, rescued)
   if (!row) return
   const keepsRun = row.status === QueueStatus.Waiting || row.status === QueueStatus.Blocked
   await sql`

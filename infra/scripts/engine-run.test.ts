@@ -1,7 +1,7 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
-import { engineEnv, PERMISSIONS, runsDir } from "./engine-run.ts"
+import { engineEnv, EVENTS_MAX_BYTES, PERMISSIONS, readEvents, runsDir } from "./engine-run.ts"
 
 const env = (values: Record<string, string>) => ({ get: (name: string) => values[name] })
 
@@ -31,4 +31,23 @@ Deno.test(`a unit gets where Postgres is, never its login`, () => {
   expect(Object.keys(passed).sort()).toEqual(
     [`DB_HOST`, `DB_PORT`, `ENGINE_ENV_FILE`, `ENGINE_RUNS_DIR`],
   )
+})
+
+Deno.test(`a run's event log is read capped; a missing or too long one is null`, async () => {
+  const asked: [string, number][] = []
+  const files = (text: string | null) => ({
+    readText: (path: string, max: number) => {
+      asked.push([path, max])
+      if (text === null) return Promise.reject(new Error(`no file ${path}`))
+      const bytes = new TextEncoder().encode(text)
+      return bytes.length > max
+        ? Promise.reject(new Error(`${path} is over ${max} bytes`))
+        : Promise.resolve(bytes)
+    },
+  })
+  expect(await readEvents(files(`{}\n`), `/runs`, `r1`)).toBe(`{}\n`)
+  expect(asked).toEqual([[`/runs/r1/events.jsonl`, 64 * 1024 * 1024]])
+  expect(EVENTS_MAX_BYTES).toBe(64 * 1024 * 1024)
+  expect(await readEvents(files(null), `/runs`, `r1`)).toBeNull()
+  expect(await readEvents(files(`12345`), `/runs`, `r1`, 4)).toBeNull()
 })

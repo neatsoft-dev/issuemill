@@ -9,7 +9,7 @@ import { readSignals, startingPass } from "@server/engine-queue/dispatcher.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
 import { DecisionKind, type QueueItem, QueueStatus } from "@server/engine-queue/queue.ts"
 import { noLeadRoom } from "@server/engine-queue/room.ts"
-import { settleRun } from "@server/engine-queue/settle.ts"
+import { type SettleDeps, settleRun } from "@server/engine-queue/settle.ts"
 import {
   LEAD_LEASE_MS,
   leadBriefText,
@@ -30,7 +30,8 @@ import {
   usageStore,
 } from "@server/engine-queue/usage-reader.ts"
 import type { StartInput } from "@server/engine-runs/lifecycle.ts"
-import { RunStatus } from "@server/engine-runs/run.ts"
+import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
+import { STOP_TIMEOUT_SEC } from "@server/engine-runs/systemd-runner.ts"
 import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
@@ -414,14 +415,28 @@ async function settledOf(sql: postgres.Sql) {
   return row
 }
 
-/** Settles a run with this id, status and answer; GitHub says the issue is `open`. */
+/** The working folder of every settled run. */
+const CWD = `/w/fix/rescue`
+
+/**
+ * Settles a run with this id, status and answer; GitHub says the issue is `open`, and `rescue`,
+ * when given, stands in for the push of a run with no answer.
+ */
 const settleOf = (
   sql: postgres.Sql,
   id: string,
   status: RunStatus,
   result: Record<string, unknown> | null,
   isOpen: () => Promise<boolean> = () => Promise.resolve(true),
-) => settleRun({ sql, github: { isOpen }, now: () => NOW }, { id, status, result })
+  rescue?: SettleDeps[`rescue`],
+) =>
+  settleRun({ sql, github: { isOpen }, now: () => NOW, ...(rescue ? { rescue } : {}) }, {
+    id,
+    status,
+    result,
+    cwd: CWD,
+    startedAt: NOW,
+  })
 
 Deno.test(`a parked run's handoff reaches the next run's brief from the queue`, async () => {
   await withSchema(async (sql) => {
@@ -503,6 +518,97 @@ Deno.test(`a run that holds no claimed item changes no row and asks GitHub nothi
     })
     expect(await settledOf(sql)).toEqual(before)
     expect(asked).toBe(0)
+  })
+})
+
+const RESCUED = [
+  `## Unpushed work`,
+  `- \`${CWD}\` on branch \`fix/rescue\`: 2 commits pushed to origin.`,
+]
+
+Deno.test(`a run with no answer extends its lease, is rescued and its brief names the branch`, async () => {
+  await withSchema(async (sql) => {
+    const id = uuidV7()
+    await queueRow(sql, QueueStatus.Claimed, id, PAST)
+    await sql`UPDATE queue_items SET handoff = 'Older handoff'`
+    const asked: unknown[] = []
+    let lease: Date | null = null
+    await settleOf(sql, id, RunStatus.Failed, null, undefined, async (run, issue) => {
+      asked.push(run.id, run.cwd, run.startedAt, issue)
+      lease = (await claimOf(sql)).lease_until
+      return RESCUED
+    })
+    expect(asked).toEqual([id, CWD, NOW, ISSUE])
+    expect(lease).toEqual(new Date(NOW.getTime() + STOP_TIMEOUT_SEC * 1000))
+    expect(await settledOf(sql)).toMatchObject({
+      status: QueueStatus.Queued,
+      reason: `failed: no answer`,
+      handoff: `Older handoff\n\n${RESCUED.join(`\n`)}`,
+      attempts: 1,
+      run_id: null,
+      lease_until: null,
+    })
+    const brief = leadBriefText(`B`, (await readBriefItem(sql, ISSUE))!)
+    expect(brief).toContain(`## The last run's handoff`)
+    expect(brief).toContain(`on branch \`fix/rescue\`: 2 commits pushed to origin.`)
+  })
+})
+
+Deno.test(`the rescue never shortens a lease that already runs longer`, async () => {
+  await withSchema(async (sql) => {
+    const id = uuidV7()
+    const later = new Date(NOW.getTime() + 24 * 3600_000)
+    await queueRow(sql, QueueStatus.Claimed, id, later)
+    let lease: Date | null = null
+    await settleOf(sql, id, RunStatus.Timeout, null, undefined, async () => {
+      lease = (await claimOf(sql)).lease_until
+      return []
+    })
+    expect(lease).toEqual(later)
+    expect((await settledOf(sql)).handoff).toBeNull()
+  })
+})
+
+for (
+  const [status, result] of [
+    [RunStatus.Failed, { summary: `gave up` }],
+    [RunStatus.Turns, { handoff: `Next: push fix/rescue` }],
+    [RunStatus.Done, null],
+    [RunStatus.Parked, null],
+    [RunStatus.Blocked, null],
+    [RunStatus.Waiting, null],
+    [RunStatus.Stopped, null],
+  ] as const
+) {
+  Deno.test(`a ${STATUS_NAMES[status]} run answering ${JSON.stringify(result)} is not rescued`, async () => {
+    await withSchema(async (sql) => {
+      const id = uuidV7()
+      await queueRow(sql, QueueStatus.Claimed, id, FUTURE)
+      let called = 0
+      await settleOf(sql, id, status, result, undefined, () => {
+        called++
+        return Promise.resolve(RESCUED)
+      })
+      expect(called).toBe(0)
+      expect((await settledOf(sql)).handoff ?? ``).not.toContain(`Unpushed work`)
+    })
+  })
+}
+
+Deno.test(`a rescue that throws still settles the item as a failed attempt`, async () => {
+  await withSchema(async (sql) => {
+    const id = uuidV7()
+    await queueRow(sql, QueueStatus.Claimed, id, FUTURE)
+    await settleOf(sql, id, RunStatus.Budget, null, undefined, () => {
+      throw new Error(`no git`)
+    })
+    expect(await settledOf(sql)).toMatchObject({
+      status: QueueStatus.Queued,
+      reason: `budget: no answer`,
+      handoff: null,
+      attempts: 1,
+      run_id: null,
+    })
   })
 })
 

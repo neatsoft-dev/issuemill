@@ -93,6 +93,13 @@ export const HANDOFF_AT_SEC = 90 * 60
 /** A lead run gets the handoff nudge only with a deadline longer than this: 105 minutes. */
 export const HANDOFF_MIN_DEADLINE_SEC = HANDOFF_AT_SEC + 900
 
+/**
+ * How long all the pushes of one run with no answer may take together (`engine-queue/rescue.ts`):
+ * a pre-push hook can run a full check. Here, so the unit's stop limit can outlast it without
+ * engine-runs importing the queue.
+ */
+export const RESCUE_PUSH_MS = 10 * 60_000
+
 /** How often the supervisor reads new events into the database. */
 export const INGEST_POLL_MS = 60_000
 

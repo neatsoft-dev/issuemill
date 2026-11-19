@@ -406,7 +406,21 @@ row; a blank text counts as none.
 | `blocked`                                        | blocked               | the decision's question, `needs_owner` or S    | H or stored       |
 | `waiting`                                        | waiting               | S                                              | H or stored       |
 | `stopped`                                        | queued                | `stopped`                                      | H or stored       |
-| `failed`, `timeout`, `budget`, `turns`           | failed attempt        | `<status>: <S or no answer>`                   | H or stored       |
+| `failed`, `timeout`, `budget`, `turns`           | failed attempt        | `<status>: <S or no answer>`                   | H or stored; with no S and no H, stored plus the rescue's lines |
+
+A `failed`, `timeout`, `budget` or `turns` run whose answer holds no summary and no handoff first
+has its unpushed work rescued (`rescue.ts`, ported from the old engine), so the next run does not
+build it again. Settling first extends the claim's lease to at least the unit's stop limit
+(`TimeoutStopSec`, 720 seconds) ahead, so no tick hands the item to another run while the pushes
+run. A worktree counts when it is linked to `~/sync/code/<repo name>`, is on a branch other than
+`main` or `master`, and the run's working folder or its own tool calls (never a tool result or a
+message) name it. A worktree another running run's working folder or tool calls name is left
+alone; while such a run's log cannot be read, only this run's own working folder is pushed. A
+branch is pushed only when its tip was committed at or after the run's start, never when it has no
+`origin/<branch>` ref and its pull request already merged, and always with a fully qualified
+refspec. The merged checks and the pushes share one 10-minute deadline. The outcome is a
+`## Unpushed work` section after the stored handoff, one line per worktree, and each line is also a
+note event on the run. A rescue that fails settles the item without the section.
 
 A parked run also stores its `waits_on` and its valid `merge` entries, and a waiting run its
 `waits_on`. A waiting or blocked item keeps its `run_id`, so an exclusive one still holds its project;
@@ -420,9 +434,10 @@ reason at 65,536 characters, `waits_on` at 20 different references of at most 24
 
 `deno task engine:tick` records the same decisions and never starts a run or merges a PR.
 
-The dispatcher may run `gh`, `/usr/bin/cat`, `systemctl`, `systemd-run` and `claude` and nothing else. Beyond
-Postgres it reads only the account tokens file and the lead brief, writes only the runs folder
-`~/.local/state/ringmaster-next/runs`, and reaches only `ci.antonshubin.com` and `jsr.io`; `cat`
+The dispatcher may run `gh`, `git`, `/usr/bin/cat`, `systemctl`, `systemd-run` and `claude` and
+nothing else; `git` pushes a dead run's unpushed work. Beyond Postgres it reads only the account
+tokens file, the lead brief and the runs folder `~/.local/state/ringmaster-next/runs` (a dead run's
+event log), writes only that runs folder, and reaches only `ci.antonshubin.com` and `jsr.io`; `cat`
 reads the CPU pressure file. `ENGINE_RUNS_DIR` does not widen that grant, so a dispatcher with another
 runs folder fails its starts. The Woodpecker token goes only to `ci.antonshubin.com`. SIGTERM or
 SIGINT stops it after the current pass.

@@ -1,6 +1,14 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
-import { execLine, parseShow, systemdRunner, unitCommand } from "./systemd-runner.ts"
+import {
+  execLine,
+  parseShow,
+  STOP_TIMEOUT_SEC,
+  systemdRunner,
+  unitCommand,
+} from "./systemd-runner.ts"
+import { GH_TIMEOUT_MS } from "@server/engine-queue/github.ts"
+import { RESCUE_PUSH_MS } from "./run.ts"
 import type { UnitSpec } from "./runner.ts"
 import { fakeSpawner } from "./testing/fake-spawner.ts"
 import { RUN } from "./testing/sample.ts"
@@ -32,13 +40,17 @@ Deno.test(`the unit has the deadline and the stop timeout, kills its whole tree 
   expect(argv).toContain(`--expand-environment=no`)
   expect(props(argv)).toEqual([
     `RuntimeMaxSec=5`,
-    `TimeoutStopSec=300`,
+    `TimeoutStopSec=720`,
     `KillMode=control-group`,
     `TasksMax=4000`,
     `MemoryMax=8G`,
     `WorkingDirectory=/work/a b`,
     `ExecStopPost="/bin/deno" "run" "/repo/engine-run.ts" "finish" "${RUN.id}"`,
   ])
+})
+
+Deno.test(`the stop limit outlasts the pushes of a run with no answer plus one gh read`, () => {
+  expect(STOP_TIMEOUT_SEC * 1000).toBeGreaterThan(RESCUE_PUSH_MS + GH_TIMEOUT_MS)
 })
 
 Deno.test(`the main process starts from an empty environment plus the given variables`, () => {
