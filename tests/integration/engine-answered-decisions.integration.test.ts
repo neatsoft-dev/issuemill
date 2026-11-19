@@ -12,10 +12,10 @@ import { applyAnswers, decisionSection, readyAnswers } from "@server/engine-queu
 import { ghCli, type GitHub } from "@server/engine-queue/github.ts"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
 import { TEXT_MAX } from "@server/engine-queue/refs.ts"
-import { leadBriefText } from "@server/engine-queue/starter.ts"
+import { leadBriefText, NO_WHY } from "@server/engine-queue/starter.ts"
 import { claimItem, giveBackItem, readBriefItem } from "@server/engine-queue/store.ts"
 import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
-import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
+import { conditions, NO_FACTS, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue as sampleIssue } from "@server/engine-queue/testing/sample.ts"
 import { tick } from "@server/engine-queue/tick.ts"
 import { recordRunAsks } from "@server/engine-runs/asks.ts"
@@ -742,7 +742,7 @@ Deno.test(`the next run's brief carries the question and the answer`, async () =
     await apply(sql)
     const item = await readBriefItem(app, made.issue)
     if (!item) throw new Error(`the queue row is gone`)
-    const brief = leadBriefText(`The lead brief.`, item)
+    const brief = leadBriefText(`The lead brief.`, item, NO_WHY, NO_FACTS)
     expect(brief).toContain(`## The owner's decision`)
     expect(brief).toContain(`> Ship v2?`)
     expect(brief).toContain(`> Picked "Ship".\n>\n> Tell the client.`)

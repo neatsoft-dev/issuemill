@@ -8,7 +8,11 @@ import type { LoadSignals } from "../load-hold.ts"
 import type { Inputs, RunningRun } from "../mirror.ts"
 import { type QueueItem, QueueStatus } from "../queue.ts"
 import { projectOf } from "../refs.ts"
+import type { PassFacts } from "../starter.ts"
 import type { ConditionReads } from "../wakes.ts"
+
+/** A pass with no load line and no open lessons, for a lead brief. */
+export const NO_FACTS: PassFacts = { load: null, lessons: `None yet.` }
 
 /** Inputs that stop nothing: one focus repository, spy4x/financy, with a lead limit of 1. */
 export const inputs = (over: Partial<Inputs> = {}): Inputs => ({

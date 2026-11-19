@@ -20,6 +20,7 @@ import { type SettleDeps, settleRun } from "@server/engine-queue/settle.ts"
 import {
   LEAD_LEASE_MS,
   leadBriefText,
+  NO_WHY,
   startDecided,
   type StarterDeps,
 } from "@server/engine-queue/starter.ts"
@@ -40,11 +41,12 @@ import {
   usageRefresher,
   usageStore,
 } from "@server/engine-queue/usage-reader.ts"
+import { addLesson, BRIEF_LESSON_KINDS, lessonKinds } from "@server/engine-lessons/lessons.ts"
 import type { StartInput } from "@server/engine-runs/lifecycle.ts"
 import { RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { STOP_TIMEOUT_SEC } from "@server/engine-runs/systemd-runner.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
-import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
+import { conditions, NO_FACTS, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import { applyMigrations } from "./migrations.ts"
 
@@ -206,6 +208,8 @@ function starter(sql: postgres.Sql, onStart: (input: StartInput) => Promise<void
     claimPlan: (repo, refs, now) => claimPlan(sql, repo, refs, now),
     readRelations: (refs) => readRelations(sql, refs),
     closeDeadRuns: () => Promise.resolve(),
+    signals: { pressure: () => Promise.resolve(null), ciPending: () => Promise.resolve(null) },
+    openLessons: () => lessonKinds(sql, BRIEF_LESSON_KINDS),
     start: async (input) => {
       await onStart(input)
       return { code: 0, body: { success: true, output: { id: `run-1` } } }
@@ -280,6 +284,45 @@ Deno.test(`a live project's run starts only after the tick's transaction has com
     expect(seen[0].brief).toContain(`## Your issue\n\n- Issue: spy4x/financy#1\n- Title: `)
     expect(log.length).toBe(1)
     expect(log[0]).toContain(`"kind":"start"`)
+  })
+})
+
+Deno.test(`a started lead run's brief says why now and carries the open lessons from Postgres`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, `spy4x/financy`, 1)
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+      VALUES ('financy', FALSE, ${NOW})`
+    await freshUsage(sql, NOW)
+    await addLesson(sql, NOW, {
+      kind: `slow-ci`,
+      minutes: 13,
+      tokens: null,
+      detail: `CI took 13 minutes`,
+      runId: null,
+    })
+    const briefs: string[] = []
+    const { deps } = starter(sql, (input) => {
+      briefs.push(input.brief)
+      return Promise.resolve()
+    })
+    await startingPass(
+      {
+        sql,
+        github: ghCli(financyGh().exec),
+        now: () => NOW,
+        signals: signals(),
+        conditions: conditions(),
+      },
+      deps,
+      () => {},
+    )
+    expect(briefs.length).toBe(1)
+    expect(briefs[0]).toMatch(/\n- Why now: next in the queue: [^\n]+\n/)
+    expect(briefs[0].split(`\n\n## Open lessons\n\n`)[1]).toBe(
+      `- slow-ci: 1 open, 13 min, newest ${
+        NOW.toISOString().slice(0, 10)
+      }. Newest: "CI took 13 minutes"`,
+    )
   })
 })
 
@@ -505,7 +548,9 @@ Deno.test(`a parked run's handoff reaches the next run's brief from the queue`, 
     const handoff = `Next: open the PR.\n\n- then wait for CI`
     await settleOf(sql, id, RunStatus.Parked, { summary: `Parked`, handoff })
     const item = (await readBriefItem(sql, ISSUE))!
-    expect(leadBriefText(`B`, item)).toContain(`## The last run's handoff\n\n${handoff}`)
+    expect(leadBriefText(`B`, item, NO_WHY, NO_FACTS)).toContain(
+      `## The last run's handoff\n\n${handoff}`,
+    )
   })
 })
 
@@ -754,7 +799,7 @@ Deno.test(`a run with no answer extends its lease, is rescued and its brief name
       run_id: null,
       lease_until: null,
     })
-    const brief = leadBriefText(`B`, (await readBriefItem(sql, ISSUE))!)
+    const brief = leadBriefText(`B`, (await readBriefItem(sql, ISSUE))!, NO_WHY, NO_FACTS)
     expect(brief).toContain(`## The last run's handoff`)
     expect(brief).toContain(`on branch \`fix/rescue\`: 2 commits pushed to origin.`)
   })

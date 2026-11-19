@@ -40,6 +40,7 @@ import {
   giveBackParked,
   readBriefItem,
 } from "../../libs/server/engine-queue/store.ts"
+import { BRIEF_LESSON_KINDS, lessonKinds } from "../../libs/server/engine-lessons/lessons.ts"
 import { usageRefresher, usageStore } from "../../libs/server/engine-queue/usage-reader.ts"
 import { BRIEF_MAX_BYTES } from "../../libs/server/engine-runs/flags.ts"
 import { activeRuns, start } from "../../libs/server/engine-runs/lifecycle.ts"
@@ -75,6 +76,8 @@ function hostStarter(sql: Parameters<typeof hostEngineDeps>[0], home: string): S
     closeDeadRuns: async () => {
       await activeRuns(engine)
     },
+    signals: hostSignals(),
+    openLessons: () => lessonKinds(sql, BRIEF_LESSON_KINDS),
     start: (input) => start(engine, input),
     now: () => new Date(),
     home,

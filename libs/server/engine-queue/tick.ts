@@ -715,7 +715,13 @@ async function pass(
     const stale = state.stale.has(item.issue) || found.stale
     const reason = startReason(item, stale, wokenReason(wake))
     const kind = live.has(item.project) ? DecisionKind.Start : DecisionKind.WouldStart
-    decide({ kind, reason, ...of(item) })
+    decide({
+      kind,
+      reason,
+      ...of(item),
+      ...(stale ? { stale } : {}),
+      ...(passesLimit ? { mergeRun: true } : {}),
+    })
     state.started.push(item)
     loadHeld?.letThrough.push(item.issue)
     starts++

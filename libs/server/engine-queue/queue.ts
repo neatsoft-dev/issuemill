@@ -229,6 +229,10 @@ export interface Decision {
   parked?: string
   /** What a `plan` decision's planning run plans; not stored, the starter briefs it. */
   plan?: PlanStart
+  /** A `start` on a stale claim; not stored, the starter's brief says so. */
+  stale?: boolean
+  /** A `start` whose merge's checks went green (`MergeRun.after`); not stored, the brief says so. */
+  mergeRun?: boolean
 }
 
 /** The repository a planning run orders and its candidates, in the queue's order now. */

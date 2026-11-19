@@ -4,16 +4,17 @@ import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { leadBrief } from "@server/engine-lessons/brief.ts"
 import { main as lessonCli } from "@server/engine-lessons/cli.ts"
 import {
   BRIEF_LESSON_KINDS,
   expireLessons,
   lessonKinds,
+  lessonLines,
   recordDenials,
 } from "@server/engine-lessons/lessons.ts"
 import { FAILURE_PAUSE, main as retroCli, SHADOW_LINE } from "@server/engine-lessons/retro.ts"
 import { readPaused } from "@server/engine-queue/mirror.ts"
+import { leadBriefText } from "@server/engine-queue/starter.ts"
 import { type EngineDeps, finish, start } from "@server/engine-runs/lifecycle.ts"
 import { RunMode } from "@domain/engine"
 import { runFiles } from "@server/engine-runs/run.ts"
@@ -137,17 +138,11 @@ Deno.test(`a lesson recorded with engine:lesson shows in a lead brief's open les
       `13 minutes\nfor "one" test`,
     ])
     expect(outcome.code).toBe(0)
-    const brief = leadBrief(
+    const brief = leadBriefText(
       `# Tick`,
-      {
-        issue: `spy4x/seed#1`,
-        title: `T`,
-        source: `milestone:M`,
-        reason: null,
-        handoff: null,
-        staleClaim: false,
-      },
-      await lessonKinds(sql, BRIEF_LESSON_KINDS),
+      { issue: `spy4x/seed#1`, title: `T`, source: `milestone:M`, reason: null, handoff: null },
+      { why: null, stale: false, mergeRun: false },
+      { load: null, lessons: lessonLines(await lessonKinds(sql, BRIEF_LESSON_KINDS)) },
     )
     expect(brief.split(`\n\n## Open lessons\n\n`)[1]).toBe(
       `- slow-ci: 1 open, 13 min, 4000 tokens, newest 2026-11-13. Newest: "CI took 13 minutes for \\"one\\" test"`,

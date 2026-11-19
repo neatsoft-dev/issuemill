@@ -24,14 +24,14 @@ import {
 } from "@server/engine-queue/queue.ts"
 import type { LoadSignals } from "@server/engine-queue/load-hold.ts"
 import { PLAN_MAX_AGE_MS, PLAN_MIN_GAP_MS } from "@server/engine-queue/plan.ts"
-import { leadBriefText } from "@server/engine-queue/starter.ts"
+import { leadBriefText, NO_WHY } from "@server/engine-queue/starter.ts"
 import { ownInputs } from "@server/engine-queue/own-settings.ts"
 import { NO_FOCUS, USAGE_UNKNOWN } from "@server/engine-queue/stops.ts"
 import { claimParked, claimPlan, readBriefItem } from "@server/engine-queue/store.ts"
 import { STALE_NOTE, tick } from "@server/engine-queue/tick.ts"
 import { type ConditionReads, MAX_WATCH_MS } from "@server/engine-queue/wakes.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
-import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
+import { conditions, NO_FACTS, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
 
@@ -1440,10 +1440,16 @@ Deno.test(`a stale claim and the old engine's own claim are planned and would st
         updated_at) VALUES (${`${FINANCY}#5`}, 't', 'p1', 1, 'claimed', ${uuidV7()}, ${NOW},
         ${NOW})`
     await run(sql, { mode: 1, issue: `${FINANCY}#6` })
-    await tick(deps(sql, fake))
+    const result = await tick(deps(sql, fake))
     expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
       [DecisionKind.WouldStart, `${FINANCY}#3`, `next in the queue: p1; ${STALE_NOTE}`],
       [DecisionKind.WouldStart, `${FINANCY}#5`, `next in the queue: p1`],
+    ])
+    // The starter's brief reads the flag, not the reason's text.
+    const starts = result?.decisions.filter((d) => d.kind === DecisionKind.WouldStart)
+    expect(starts?.map((d) => [d.issue, d.stale])).toEqual([
+      [`${FINANCY}#3`, true],
+      [`${FINANCY}#5`, undefined],
     ])
   })
 })
@@ -2862,7 +2868,7 @@ async function ownWatchTick(sql: postgres.Sql, status: string) {
   await settledRow(sql, `${FINANCY}#1`, { handoff: `H`, watches: watch({ pendingSince: NOW_ISO }) })
   await tick(deps(sql, github(P1(1), P1(2)), signals(), pipeline(status)))
   const [row] = await sql`SELECT watches FROM queue_items WHERE issue = ${`${FINANCY}#1`}`
-  const brief = leadBriefText(`B`, (await readBriefItem(sql, `${FINANCY}#1`))!)
+  const brief = leadBriefText(`B`, (await readBriefItem(sql, `${FINANCY}#1`))!, NO_WHY, NO_FACTS)
   return { rows: await queueRows(sql), watches: row.watches, brief }
 }
 
@@ -3751,11 +3757,13 @@ Deno.test(`a full project starts a merge_after item, in a held pass too, but not
       await run(sql)
       await oldItem(sql, `${FINANCY}#1`, { mergeAfter: true })
       await oldItem(sql, `${FINANCY}#2`, { mergeStopped: true })
-      await tick(deps(sql, github(P1(1), P1(2)), load))
+      const result = await tick(deps(sql, github(P1(1), P1(2)), load))
       expect((await held(sql)).slice(0, 2)).toEqual([
         [DecisionKind.WouldStart, `${FINANCY}#1`, START],
         [DecisionKind.Skipped, `${FINANCY}#2`, `financy has 2 of 1 lead runs`],
       ])
+      // The starter's brief names it a merge run from this flag.
+      expect(result?.decisions.find((d) => d.issue === `${FINANCY}#1`)?.mergeRun).toBe(true)
     })
   }
 })
@@ -3896,7 +3904,9 @@ Deno.test(`a new plan keeps a parked item with stored merges queued, with its ha
 /** Asserts `ref`'s row holds no handoff and its next brief has no handoff section. */
 async function handoffIsGone(sql: postgres.Sql, ref: string) {
   expect((await leftOf(sql, ref)).handoff).toBe(null)
-  expect(leadBriefText(`B`, (await readBriefItem(sql, ref))!)).not.toContain(`handoff`)
+  expect(leadBriefText(`B`, (await readBriefItem(sql, ref))!, NO_WHY, NO_FACTS)).not.toContain(
+    `handoff`,
+  )
 }
 
 Deno.test(`an item a new plan no longer lists loses its handoff, a listed one keeps it`, async () => {

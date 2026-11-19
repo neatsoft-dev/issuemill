@@ -11,7 +11,13 @@
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { RunMode } from "@domain/engine"
+import {
+  BRIEF_LESSON_KINDS,
+  type LessonGroup,
+  lessonLines,
+} from "@server/engine-lessons/lessons.ts"
 import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
+import type { LoadSignals } from "./load-hold.ts"
 import type { ParkedStart, RecordedRelation } from "./mirror.ts"
 import { MODELS } from "./parked.ts"
 import { TOOLING_REPOS } from "./plan.ts"
@@ -76,6 +82,10 @@ export interface StarterDeps {
   readRelations(refs: readonly string[]): Promise<RecordedRelation[]>
   /** Closes the `runs` rows left running by a unit that died before `finish`. */
   closeDeadRuns(): Promise<void>
+  /** The load signals, read once per pass that starts a lead run. */
+  signals: LoadSignals
+  /** The open lessons by kind, most minutes first (`lessonKinds`, `engine-lessons`). */
+  openLessons(): Promise<LessonGroup[]>
   /** Starts one run through the lifecycle. */
   start(input: StartInput): Promise<Outcome>
   now(): Date
@@ -110,23 +120,120 @@ export function refusal(output: string): string | null {
   return state ? `${OLD_ENGINE_UNIT} is "${oneLine(state)}"` : `${OLD_ENGINE_UNIT} printed no state`
 }
 
+/** What every lead brief of one pass shares, read once at start time. */
+export interface PassFacts {
+  /** The `- Load:` line, or `null` when no signal could be read. */
+  load: string | null
+  /** The `## Open lessons` section's body. */
+  lessons: string
+}
+
+/** What a lead brief says about why its run starts, from the tick's decision. */
+export interface StartWhy {
+  /** The decision's reason, or `null` for a start outside the queue. */
+  why: string | null
+  /** The claim on the issue is stale. */
+  stale: boolean
+  /** The merge it waited on went green. */
+  mergeRun: boolean
+}
+
+/** A start outside the queue: its item's reason says why. */
+export const NO_WHY: StartWhy = { why: null, stale: false, mergeRun: false }
+
+/** The lines a merge run's and a stale claim's brief carry, as the old engine's brief words them. */
+export const MERGE_RUN_LINE =
+  `- Merge run: the checks it waited on are green (the handoff names them); merge any PR it names, do the close-out and the after steps only. It runs outside its project's lead limit.`
+export const STALE_CLAIM_LINE =
+  `- Claim: stale (\`in-progress\`, no commit or new claim for 24 hours); resume it, see the brief`
+
+/** The note `## Open lessons` carries when they could not be read. */
+export const LESSONS_UNREAD = `Could not be read this pass.`
+
 /**
- * The brief of `item`'s lead run: the shared text, the item, then the handoff the last run stored,
- * its lines kept as written.
+ * The `- Load:` line, as the old engine's: `- Load: user CPU pressure 12% (60 s average), CI backlog
+ * 2 pending (at the tick)`, without each part that is `null`, or `null` when both are.
  */
-export function leadBriefText(brief: string, item: BriefItem): string {
+export function loadLine(pressure: number | null, ciPending: number | null): string | null {
+  const parts = [
+    ...(pressure === null ? [] : [`user CPU pressure ${pressure}% (60 s average)`]),
+    ...(ciPending === null ? [] : [`CI backlog ${ciPending} pending`]),
+  ]
+  return parts.length ? `- Load: ${parts.join(`, `)} (at the tick)` : null
+}
+
+/** `read`'s value, or `null` when it throws: a signal that cannot be read is left out. */
+const orNull = async <T>(read: () => Promise<T | null>): Promise<T | null> => {
+  try {
+    return await read()
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The facts every lead brief of a pass shares: the load and the project's open lessons, the
+ * {@link BRIEF_LESSON_KINDS} kinds with the most minutes. Neither read fails a start: a signal that
+ * cannot be read is left out, and lessons that cannot be read leave {@link LESSONS_UNREAD}.
+ */
+export async function passFacts(
+  deps: Pick<StarterDeps, `signals` | `openLessons` | `log`>,
+): Promise<PassFacts> {
+  const load = loadLine(
+    await orNull(() => deps.signals.pressure()),
+    await orNull(() => deps.signals.ciPending()),
+  )
+  try {
+    return {
+      load,
+      lessons: lessonLines((await deps.openLessons()).slice(0, BRIEF_LESSON_KINDS)),
+    }
+  } catch (error) {
+    deps.log(`starter: open lessons not read: ${messageOf(error)}`)
+    return { load, lessons: LESSONS_UNREAD }
+  }
+}
+
+/**
+ * The brief of `item`'s lead run: the shared text, `## Your issue` with the item, why it starts now,
+ * whether it is a merge run, the load and whether its claim is stale, then the handoff the last run
+ * stored, its lines kept as written, and `## Open lessons`. Every GitHub-written value is on one line.
+ */
+export function leadBriefText(
+  brief: string,
+  item: BriefItem,
+  start: StartWhy,
+  facts: PassFacts,
+): string {
   const lines = [
     `- Issue: ${oneLine(item.issue)}`,
     `- Title: ${oneLine(item.title)}`,
     `- Source: ${oneLine(item.source)}`,
     ...(item.reason ? [`- Where an earlier run left it: ${oneLine(item.reason)}`] : []),
+    ...(start.why ? [`- Why now: ${oneLine(start.why)}`] : []),
+    ...(start.mergeRun ? [MERGE_RUN_LINE] : []),
+    ...(facts.load ? [facts.load] : []),
+    ...(start.stale ? [STALE_CLAIM_LINE] : []),
   ]
   const handoff = item.handoff ? [`## The last run's handoff`, item.handoff] : []
-  return [brief.trim(), `## Your issue`, lines.join(`\n`), ...handoff].join(`\n\n`)
+  return [
+    brief.trim(),
+    `## Your issue`,
+    lines.join(`\n`),
+    ...handoff,
+    `## Open lessons`,
+    facts.lessons,
+  ].join(`\n\n`)
 }
 
 /** The run that works on `item`. */
-export const leadInput = (item: BriefItem, brief: string, home: string): StartInput => ({
+export const leadInput = (
+  item: BriefItem,
+  brief: string,
+  home: string,
+  start: StartWhy,
+  facts: PassFacts,
+): StartInput => ({
   name: `lead ${item.issue}`,
   issue: item.issue,
   mode: RunMode.Lead,
@@ -137,20 +244,28 @@ export const leadInput = (item: BriefItem, brief: string, home: string): StartIn
   budgetMicros: LEAD_BUDGET_MICROS,
   maxTurns: LEAD_MAX_TURNS,
   allow: [],
-  brief: leadBriefText(brief, item),
+  brief: leadBriefText(brief, item, start, facts),
 })
 
 /**
  * The brief of the run that continues `parked`: the shared text, the issue, then the parked run's
  * handoff, its lines kept as written.
  */
-export function continueBriefText(brief: string, parked: ParkedStart): string {
+export function continueBriefText(brief: string, parked: ParkedStart, facts: PassFacts): string {
   const lines = [
     `- Issue: ${parked.issue ? oneLine(parked.issue) : `none`}`,
     `- Continues: the parked run ${parked.id}, from its handoff`,
+    ...(facts.load ? [facts.load] : []),
   ]
-  const handoff = [`## The last run's handoff`, parked.handoff]
-  return [brief.trim(), `## Your issue`, lines.join(`\n`), ...handoff].join(`\n\n`)
+  return [
+    brief.trim(),
+    `## Your issue`,
+    lines.join(`\n`),
+    `## The last run's handoff`,
+    parked.handoff,
+    `## Open lessons`,
+    facts.lessons,
+  ].join(`\n\n`)
 }
 
 /**
@@ -175,7 +290,11 @@ export function parkedRefusal(parked: ParkedStart, home: string): string | null 
 }
 
 /** The run that continues `parked`: a lead run with its model and folder. */
-export const continueInput = (parked: ParkedStart, brief: string): StartInput => ({
+export const continueInput = (
+  parked: ParkedStart,
+  brief: string,
+  facts: PassFacts,
+): StartInput => ({
   name: parked.issue ? `lead ${parked.issue}` : `lead`,
   ...(parked.issue ? { issue: parked.issue } : {}),
   mode: RunMode.Lead,
@@ -186,7 +305,7 @@ export const continueInput = (parked: ParkedStart, brief: string): StartInput =>
   budgetMicros: LEAD_BUDGET_MICROS,
   maxTurns: LEAD_MAX_TURNS,
   allow: [],
-  brief: continueBriefText(brief, parked),
+  brief: continueBriefText(brief, parked, facts),
 })
 
 /**
@@ -195,7 +314,12 @@ export const continueInput = (parked: ParkedStart, brief: string): StartInput =>
  * again. A start that answers a failure gives the claim back; one that throws keeps it, because
  * its unit may be running.
  */
-async function continueOne(deps: StarterDeps, parkedId: string, brief: string): Promise<void> {
+async function continueOne(
+  deps: StarterDeps,
+  parkedId: string,
+  brief: string,
+  facts: PassFacts,
+): Promise<void> {
   const label = `continue ${parkedId}`
   try {
     const id = uuidV7()
@@ -206,7 +330,7 @@ async function continueOne(deps: StarterDeps, parkedId: string, brief: string): 
     }
     const refused = parkedRefusal(parked, deps.home)
     if (refused) return deps.log(`starter: ${label} refused for good: ${refused}`)
-    const { body } = await deps.start({ ...continueInput(parked, brief), id })
+    const { body } = await deps.start({ ...continueInput(parked, brief, facts), id })
     if (body.success) return deps.log(`starter: ${label} started: ${JSON.stringify(body.output)}`)
     deps.log(`starter: ${label} failed: ${oneLine(body.error)}`)
     await deps.giveBackParked(id)
@@ -331,7 +455,13 @@ export async function guard(deps: Pick<StarterDeps, `oldEngineState`>): Promise<
  * answers a failure gives the item back. A start that throws keeps the claim, because its unit may
  * be running: the lease decides (`expireClaims`, `store.ts`).
  */
-async function startOne(deps: StarterDeps, issue: string, brief: string): Promise<void> {
+async function startOne(
+  deps: StarterDeps,
+  issue: string,
+  start: StartWhy,
+  brief: string,
+  facts: PassFacts,
+): Promise<void> {
   try {
     const id = uuidV7()
     const item = await deps.readItem(issue)
@@ -341,7 +471,7 @@ async function startOne(deps: StarterDeps, issue: string, brief: string): Promis
     if (!await deps.claim(issue, id, leaseUntil, now)) {
       return deps.log(`starter: ${issue} skipped: it is no longer queued`)
     }
-    const { body } = await deps.start({ ...leadInput(item, brief, deps.home), id })
+    const { body } = await deps.start({ ...leadInput(item, brief, deps.home, start, facts), id })
     if (body.success) return deps.log(`starter: ${issue} started: ${JSON.stringify(body.output)}`)
     deps.log(`starter: ${issue} failed: ${oneLine(body.error)}`)
     await deps.giveBack(id)
@@ -355,9 +485,11 @@ async function startOne(deps: StarterDeps, issue: string, brief: string): Promis
  * (`merge-green.ts`), whose item may have no row. The caller has passed {@link guard} and records
  * the start per head. `notStarted` is true only when no run can be running: the brief could
  * not be read, or the start answered a failure; a start that throws may have left a unit running.
+ * Its brief has no `Why now` line, since the item's reason says why, but the load and the open
+ * lessons, as {@link passFacts} reads them.
  */
 export async function startUnqueued(
-  deps: Pick<StarterDeps, `leadBrief` | `start` | `home`>,
+  deps: Pick<StarterDeps, `leadBrief` | `start` | `home` | `signals` | `openLessons` | `log`>,
   item: BriefItem,
 ): Promise<{ line: string; notStarted: boolean }> {
   let brief: string
@@ -368,7 +500,10 @@ export async function startUnqueued(
     return { line: `lead run not started: ${messageOf(error)}`, notStarted: true }
   }
   try {
-    const { body } = await deps.start({ ...leadInput(item, brief, deps.home), id: uuidV7() })
+    const { body } = await deps.start({
+      ...leadInput(item, brief, deps.home, NO_WHY, await passFacts(deps)),
+      id: uuidV7(),
+    })
     if (body.success) {
       return { line: `started a lead run: ${JSON.stringify(body.output)}`, notStarted: false }
     }
@@ -382,7 +517,9 @@ export async function startUnqueued(
  * Starts one lead run per `start` decision and per `continue` decision, in order, then one planning
  * run per `plan` decision. A pass without one checks nothing. The old engine's state is read once,
  * and anything but a stopped state refuses every start of the pass. A brief that cannot be read
- * refuses the starts that need it. A failed start is logged and the next decision still goes on.
+ * refuses the starts that need it. The load and the open lessons are read once, for every lead
+ * brief of the pass ({@link passFacts}). A failed start is logged and the next decision still goes
+ * on.
  */
 export async function startDecided(
   decisions: readonly Decision[],
@@ -390,10 +527,19 @@ export async function startDecided(
 ): Promise<void> {
   const leads = decisions.flatMap((decision) => {
     if (decision.kind === DecisionKind.Start && decision.issue) {
-      return [(brief: string) => startOne(deps, decision.issue!, brief)]
+      const start = {
+        why: decision.reason,
+        stale: decision.stale === true,
+        mergeRun: decision.mergeRun === true,
+      }
+      return [
+        (brief: string, facts: PassFacts) => startOne(deps, decision.issue!, start, brief, facts),
+      ]
     }
     if (decision.kind === DecisionKind.Continue && decision.parked) {
-      return [(brief: string) => continueOne(deps, decision.parked!, brief)]
+      return [
+        (brief: string, facts: PassFacts) => continueOne(deps, decision.parked!, brief, facts),
+      ]
     }
     return []
   })
@@ -406,18 +552,21 @@ export async function startDecided(
   if (count === 0) return
   const refused = await guard(deps)
   if (refused) return deps.log(`starter: refused ${count} start(s): ${refused}`)
-  for (
-    const [starts, read, name] of [
-      [leads, () => deps.leadBrief(), `lead`],
-      [plans, () => deps.planBrief(), `plan`],
-    ] as const
-  ) {
-    if (starts.length === 0) continue
-    const brief = await briefOf(read, name)
+  if (leads.length) {
+    const brief = await briefOf(() => deps.leadBrief(), `lead`)
     if (brief instanceof Error) {
-      deps.log(`starter: refused ${starts.length} start(s): ${brief.message}`)
-      continue
+      deps.log(`starter: refused ${leads.length} start(s): ${brief.message}`)
+    } else {
+      const facts = await passFacts(deps)
+      for (const lead of leads) await lead(brief, facts)
     }
-    for (const start of starts) await start(brief)
+  }
+  if (plans.length) {
+    const brief = await briefOf(() => deps.planBrief(), `plan`)
+    if (brief instanceof Error) {
+      deps.log(`starter: refused ${plans.length} start(s): ${brief.message}`)
+    } else {
+      for (const plan of plans) await plan(brief)
+    }
   }
 }

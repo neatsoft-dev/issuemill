@@ -80,8 +80,8 @@ $100 spent, without hurting quality. `agent-run` below is
   `agent-run link <issue> --blocked-by <blocker>` before you end `waiting`, so no later run pays to
   find it again. The queue itself holds an issue until the date (UTC) on a `Not before: YYYY-MM-DD`
   line in its body, so a date that has arrived is no reason to end `waiting`.
-- An issue marked `Why now` below is one that another issue waits on, in this project or another.
-  It is yours to build in its own repository: every project of the owner is open to you, so never
+- An issue whose `Why now` below says another issue waits on it is one that issue needs, in this
+  project or another. It is yours to build in its own repository: every project of the owner is open to you, so never
   end `waiting` only because the work lives in another repository.
 - An issue marked `Claim: stale` below carries `in-progress` from a session with no commit and no
   new claim for 24 hours. Re-claim it with a comment naming your run id, and resume it on its open PR's

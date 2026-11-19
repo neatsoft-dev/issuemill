@@ -415,8 +415,15 @@ JSON on one line prefixed `dispatcher:`. After the tick has committed, the start
   ([engine-runs.md](engine-runs.md#one-lead-per-issue)): its start answers a failure.
 - **Its brief** is `lead-brief.md`, the old engine's lead brief, then `## Your issue` with the issue,
   title, source and where an earlier run left it, read from the item's `queue_items` row. Each value
-  is cut to one line of at most 500 characters. A handoff the last run stored follows under
-  `## The last run's handoff`, its lines kept as written.
+  is cut to one line of at most 500 characters. Then `- Why now:` with the tick's reason for the
+  start, `- Merge run:` when the merge it waited on went green, `- Load:` with the CPU pressure and
+  the CI backlog read at start time (a signal that cannot be read is left out), and
+  `- Claim: stale` when its claim is stale; the tick sets the last two from flags on the decision,
+  not from its reason's text. A handoff the last run stored follows under
+  `## The last run's handoff`, its lines kept as written, and `## Open lessons` ends the brief
+  ([engine-lessons.md](engine-lessons.md#what-a-brief-shows)). A run continued from a parked one
+  gets the load and the open lessons too; a lead run merge on green starts has no `Why now`, since
+  its item's reason says why.
 - **A failure stays in its pass.** A failed start or a row that is gone is one log line, and the
   next `start` row still goes on.
 

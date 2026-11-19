@@ -8,8 +8,8 @@ report ([engine-report.md](engine-report.md)) groups the open lessons of both ta
 
 Until the handover ([spy4x/ringmaster#60](https://github.com/spy4x/ringmaster/issues/60)), the
 retro runs in shadow mode: it expires lessons and prints its brief, and it starts no run, sends no
-push and writes nothing to GitHub. The dispatcher's lead runs carry the lead brief without
-the open lessons yet; the handover wires the lessons and the retro's brief to their starts.
+push and writes nothing to GitHub. The dispatcher's lead runs already carry the open lessons in
+their brief; the handover wires the retro's brief to its start.
 
 **You need:** this instance's Postgres with its migrations applied, and for the retro the mirror
 running ([engine-mirror.md](engine-mirror.md)), since its pause rule reads the mirror's
@@ -68,8 +68,10 @@ Minutes and tokens are left out when they are 0, and the date is the newest less
 The two newest details are quoted: on one line, at most 300 characters, so a detail cannot pass for
 a line of the brief. `None yet.` stands for no open lesson.
 
-A lead run's brief (`leadBrief`) carries the top 5 kinds under `## Open lessons`, after the tick
-template and `## Your issue`. The retro's brief carries every kind. Its template is this
+A lead run's brief (`leadBriefText`, `engine-queue/starter.ts`) carries the top 5 kinds under
+`## Open lessons`, at its end, read once per dispatcher pass. Lessons have no project, so every
+lead brief gets the same open lessons, as in the old engine; a failed read leaves
+`Could not be read this pass.` and the run still starts. A continued run's brief carries them too. The retro's brief carries every kind. Its template is this
 repository's own `libs/server/engine-lessons/retro-brief.md`, which names only this engine's
 commands, tables and units.
 

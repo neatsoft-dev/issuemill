@@ -19,7 +19,8 @@ import {
   watchOnce,
 } from "@server/engine-runs/lifecycle.ts"
 import { ingest } from "@server/engine-runs/ingest.ts"
-import { LEAD_DEADLINE_SEC, leadInput } from "@server/engine-queue/starter.ts"
+import { LEAD_DEADLINE_SEC, leadInput, NO_WHY } from "@server/engine-queue/starter.ts"
+import { NO_FACTS } from "@server/engine-queue/testing/inputs.ts"
 import { PAUSE_SET_EVENT, RunMode } from "@domain/engine"
 import {
   DEADLINE_WRAP_MIN_DEADLINE_SEC,
@@ -717,7 +718,7 @@ Deno.test(`the dispatcher's lead run is stored as a lead and nudged once at 90 m
       reason: null,
       handoff: null,
     }
-    const id = await started(w, leadInput(item, `The brief.`, `/home/owner`))
+    const id = await started(w, leadInput(item, `The brief.`, `/home/owner`, NO_WHY, NO_FACTS))
     const run = (await getRun(sql, id))!
     expect(run.mode).toBe(RunMode.Lead)
 
