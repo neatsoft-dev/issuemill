@@ -60,7 +60,7 @@ export interface StarterDeps {
  * `text` on one line, at most {@link LINE_MAX} characters: GitHub writes titles and sources, and a
  * line break in one could otherwise add a section of its own to the brief.
  */
-const oneLine = (text: string) =>
+export const oneLine = (text: string) =>
   text.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ` `).trim().slice(0, LINE_MAX)
 
 const messageOf = (error: unknown) =>
@@ -112,8 +112,8 @@ export const leadInput = (item: BriefItem, brief: string, home: string): StartIn
   brief: leadBriefText(brief, item),
 })
 
-/** Why this pass may not start anything, or `null` when it may. A failed read refuses. */
-async function guard(deps: StarterDeps): Promise<string | null> {
+/** Why this pass may not start or merge anything, or `null` when it may. A failed read refuses. */
+export async function guard(deps: Pick<StarterDeps, `oldEngineState`>): Promise<string | null> {
   try {
     return refusal(await deps.oldEngineState())
   } catch (error) {

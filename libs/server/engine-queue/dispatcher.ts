@@ -9,6 +9,7 @@
 import type postgres from "postgres"
 import { WAITING_EVERY_MS } from "@server/engine-waiting/waiting.ts"
 import { runTick } from "./cli.ts"
+import { mergeGreen } from "./merge-green.ts"
 import {
   ceilingOf,
   readRunningRows,
@@ -195,7 +196,8 @@ export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promi
 /**
  * One pass: closes the runs whose unit died, so the tick can expire their claims (a failure is
  * logged and the pass goes on), then a tick with `deps`, logged as the tick's JSON outcome on one
- * line, then, with the tick committed, the lead runs it decided to start.
+ * line, then, with the tick committed, the lead runs it decided to start and the gate-passed PRs
+ * it found ready to merge (`merge-green.ts`).
  */
 export async function startingPass(
   deps: TickDeps,
@@ -205,7 +207,12 @@ export async function startingPass(
   await starter.closeDeadRuns().catch((error) =>
     log(`dispatcher: dead runs not closed: ${error instanceof Error ? error.message : error}`)
   )
-  const { outcome, decisions } = await runTick(deps)
+  const { outcome, decisions, toMerge } = await runTick(deps)
   log(`dispatcher: ${JSON.stringify(outcome.body)}`)
   await startDecided(decisions, starter)
+  await mergeGreen(toMerge, {
+    github: deps.github,
+    oldEngineState: () => starter.oldEngineState(),
+    log,
+  })
 }

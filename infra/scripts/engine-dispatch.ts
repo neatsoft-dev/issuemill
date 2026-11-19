@@ -1,9 +1,10 @@
 /**
  * `deno task engine:dispatch`: the new engine's dispatcher (docs/engine-queue.md, "When a pass
  * runs"). Polls the mirror and runs one tick per pass in this process, wired as `engine:tick` wires
- * it, on one Postgres pool, then starts the lead runs the tick decided (`starter.ts`). Runs until
- * SIGINT or SIGTERM, then stops after the current pass and closes the pool. It is the only engine
- * command that starts runs from the queue: beyond the tick's `gh` and `/usr/bin/cat` it may run
+ * it, on one Postgres pool, then starts the lead runs the tick decided (`starter.ts`) and merges
+ * the gate-passed PRs it found (`merge-green.ts`, through the same `gh` port). Runs until SIGINT or
+ * SIGTERM, then stops after the current pass and closes the pool. It is the only engine command
+ * that starts runs from the queue or merges: beyond the tick's `gh` and `/usr/bin/cat` it may run
  * `systemctl`, which reads the old engine's state, and `systemd-run`, which launches a run's unit.
  *
  * @module

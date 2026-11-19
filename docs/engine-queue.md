@@ -82,8 +82,9 @@ The rest runs in one transaction; another tick running at the same time makes th
    head adopted before is left alone. One whose item a running run works on is `skipped`
    (`gate-sweep left <pr>: a run holds <item>`) and not recorded, so the next sweep tries it again. Any other is
    a `would_start` row at rank 0 whose reason starts with `gate-sweep:`, recorded in
-   `gate_adoptions`. These rows take no lead slot and change no queue item: the old engine merges
-   the PR in code once its checks pass.
+   `gate_adoptions`. These rows take no lead slot and change no queue item. The dispatcher merges
+   the PR of a live project ([merge on green](#merge-on-green)); the old engine merges the others
+   in code once their checks pass.
 
    **The red mains** come next, also before the stops, because the old engine's `mergeReady` runs
    before them too. While the pass is paused (by the own pause with a live project, else by the
@@ -274,7 +275,8 @@ since this repository has no environment setting for the tick.
 
 Merges in code are a decision only: an item the old tick merges is skipped
 ([spy4x/ringmaster#377](https://github.com/spy4x/ringmaster/issues/377)), and the old engine still
-merges. The gate sweep is a decision only too. So is a red main: the tick files no fix issue,
+merges. In the tick the gate sweep is a decision only too; the dispatcher does the merging
+([merge on green](#merge-on-green)). A red main is a decision only: the tick files no fix issue,
 sends no alert and calls neither GitHub nor Woodpecker for it. It reads the mirror, so unlike the
 old tick it holds while the mirrored row exists even when Woodpecker cannot be read. Releases are a
 decision only too: the tick publishes, tags and pushes nothing and calls neither GitHub, JSR nor
@@ -321,6 +323,38 @@ JSON on one line prefixed `dispatcher:`. After the tick has committed, the start
 
 Before its tick, a pass closes the `runs` rows left running by a unit that died before `finish`. A
 failure there is one log line and the pass goes on.
+
+### Merge on green
+
+After its starts, a pass merges the gate-passed PRs its sweep found, without a lead run
+(`merge-green.ts`). Only the dispatcher does this: `engine:tick` merges nothing, and no GitHub write
+happens inside the tick's transaction. The tick hands over a PR only when its project is off shadow
+mode, the pass is not paused, no running run holds its item, and the pass did not just decide to
+start a run on that item.
+
+The old engine must be stopped, as for a start: one `systemctl --user is-active
+runs-dashboard.service` per pass with a PR to merge, and anything but `inactive` or `failed` refuses
+every merge of the pass with one `merge-green: refused` line. Then each PR is read fresh, with its
+repository's default branch, and the first row that applies decides:
+
+| Fresh read                                                                     | Result                                       |
+| ------------------------------------------------------------------------------ | -------------------------------------------- |
+| The PR cannot be read                                                          | Failure line, the next PR goes on            |
+| Its author is not `spy4x`, or it is not `OPEN`                                 | Held                                         |
+| Its head differs from the head the sweep found                                 | Held                                         |
+| The newest gate marker names another commit, or a newer comment says it failed | Held                                         |
+| It is a draft, or GitHub does not call it `MERGEABLE`                          | Held                                         |
+| Its title starts with `[WIP]`                                                  | `[WIP]` dropped, merged by a later sweep     |
+| No checks, only `*/wip` checks, or any check not green                         | Held                                         |
+| In `spy4x/ringmaster-next`, `ci` or `ci-browser` is not green by name          | Held                                         |
+| The newest commit of main with finished checks is red                          | Held, unless the item is that main's fix issue |
+| Main cannot be read, or none of its newest 20 commits has finished checks      | Held                                         |
+| Anything else                                                                  | Squash-merged, branch deleted                |
+
+A green check concludes `SUCCESS`, `NEUTRAL` or `SKIPPED`. A newer commit of main that still runs
+does not hold a merge. The merge passes `--match-head-commit`, so GitHub refuses it when a push
+lands after the read. Every outcome is one `merge-green:` log line, and a failed title edit or merge
+is tried again by the next sweep.
 
 ### Claims
 
@@ -376,7 +410,7 @@ A run's answer is written by a model, so each field is capped before it is store
 reason at 65,536 characters, `waits_on` at 20 different references of at most 240 characters, and
 `merge` at 20 entries. One handoff costs at most 20 `gh` calls per tick for its pending checks.
 
-`deno task engine:tick` records the same decisions and never starts a run.
+`deno task engine:tick` records the same decisions and never starts a run or merges a PR.
 
 The dispatcher may run `gh`, `/usr/bin/cat`, `systemctl` and `systemd-run` and nothing else. Beyond
 Postgres it reads only the account tokens file and the lead brief, writes only the runs folder
@@ -406,7 +440,8 @@ start nothing: they get `stopped` with the reason "live starts arrive with the h
 ## Code
 
 The code is in `libs/server/engine-queue/`, one file per step of the pass. `tick.ts` runs the
-pass, `dispatcher.ts` decides when, and `starter.ts` starts the decided runs. The tick takes no
+pass, `dispatcher.ts` decides when, `starter.ts` starts the decided runs, and `merge-green.ts`
+merges the gate-passed PRs. The tick takes no
 runner; `engine:tick` may run `gh` and `/usr/bin/cat` and nothing else
 (`--allow-run=gh,/usr/bin/cat`). Tests sit beside the code, and the
 `engine-queue` and `engine-dispatcher` integration tests in `tests/integration/` run on Postgres.

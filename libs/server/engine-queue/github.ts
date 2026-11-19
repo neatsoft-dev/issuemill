@@ -1,7 +1,8 @@
 /**
  * What the queue reads from GitHub, through the `gh` CLI behind an injected {@link Exec} port.
  * Every answer is checked with arktype before it is used: a reply that is no JSON or has the wrong
- * shape throws, naming the command. Nothing here writes to GitHub.
+ * shape throws, naming the command. Only {@link GitHub.dropWip} and {@link GitHub.mergePull} write
+ * to GitHub, and only the dispatcher's merge on green calls them (`merge-green.ts`).
  *
  * @module
  */
@@ -127,6 +128,61 @@ export const GateView = type({
 })
 export type GateView = typeof GateView.infer
 
+/** The fields merge on green reads of a pull request, right before it merges (`MergeView`). */
+export const MERGE_PR_FIELDS =
+  `author,state,headRefOid,title,isDraft,mergeable,comments,statusCheckRollup`
+
+/** A pull request as merge on green reads it. A check run has a `name`, a status a `context`. */
+export const MergeView = type({
+  title: `string`,
+  author: Login,
+  state: `string`,
+  headRefOid: `string`,
+  isDraft: `boolean`,
+  mergeable: `string`,
+  comments: type({ author: Login, body: `string` }).array().or(`null`),
+  statusCheckRollup: type({
+    "name?": `string | null`,
+    "context?": `string | null`,
+    "conclusion?": `string | null`,
+    "state?": `string | null`,
+  }).array().or(`null`),
+})
+export type MergeView = typeof MergeView.infer
+
+/** The newest commits of a repository's default branch and their combined check states. */
+const MAIN_QUERY = `query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    defaultBranchRef { target { ... on Commit {
+      history(first: 20) { nodes { oid statusCheckRollup { state } } }
+    } } }
+  }
+}`
+
+/** What {@link MAIN_QUERY} answers. */
+const MainHistory = type({
+  data: {
+    repository: {
+      defaultBranchRef: {
+        target: {
+          history: {
+            nodes: type({
+              oid: `string`,
+              statusCheckRollup: type({ state: `string` }).or(`null`),
+            }).array(),
+          },
+        },
+      },
+    },
+  },
+})
+
+/** One commit of a default branch; `state` is `null` when it has no checks. */
+export interface MainCommit {
+  oid: string
+  state: string | null
+}
+
 /** The `--jq` filter that prints, per timeline page, when `in-progress` was added, as a list. */
 const LABELED_JQ =
   `[.[] | select(.event == "labeled" and .label.name == "in-progress") | .created_at]`
@@ -184,6 +240,14 @@ export interface GitHub {
   ownOpenPulls(owner: string): Promise<SearchedPull[]>
   /** One pull request, `owner/repo#n`, as the gate sweep reads it. */
   gateView(ref: string): Promise<GateView>
+  /** One pull request, `owner/repo#n`, as merge on green reads it. */
+  mergeView(ref: string): Promise<MergeView>
+  /** The newest 20 commits of `repo`'s default branch, newest first. */
+  mainCommits(repo: string): Promise<MainCommit[]>
+  /** Sets the title of the pull request `ref`, which drops its `[WIP]`. */
+  dropWip(ref: string, title: string): Promise<void>
+  /** Squash-merges the pull request `ref`; GitHub refuses when its head is no longer `head`. */
+  mergePull(ref: string, head: string): Promise<void>
   /**
    * The URLs of the pull requests named in `text` whose checks still run, one `gh` call per
    * distinct pull request, one after another. A `gh` error or unreadable output counts as not
@@ -223,6 +287,12 @@ export function ghCli(exec: Exec): GitHub {
   const view = (ref: string, fields: string) => {
     const [repo, n] = parts(ref)
     return [`issue`, `view`, n, `-R`, repo, `--json`, fields]
+  }
+  /** Runs `gh args`, which prints nothing to check; throws when it fails. */
+  const write = async (args: string[]): Promise<void> => {
+    const out = await exec([`gh`, ...args], { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
+    if (out.success) return
+    throw new Error(`gh ${args.slice(0, 2).join(` `)} failed: ${out.stderr.trim().slice(0, 300)}`)
   }
   return {
     listIssues: (repo) =>
@@ -350,6 +420,48 @@ export function ghCli(exec: Exec): GitHub {
     gateView(ref) {
       const [repo, n] = parts(ref)
       return gh([`pr`, `view`, n, `-R`, repo, `--json`, GATE_PR_FIELDS], GateView)
+    },
+    mergeView(ref) {
+      const [repo, n] = parts(ref)
+      return gh([`pr`, `view`, n, `-R`, repo, `--json`, MERGE_PR_FIELDS], MergeView)
+    },
+    async mainCommits(repo) {
+      const [owner, name] = parts(`${repo}#1`)[0].split(`/`)
+      const { data } = await gh(
+        [
+          `api`,
+          `graphql`,
+          `-f`,
+          `query=${MAIN_QUERY}`,
+          `-f`,
+          `owner=${owner}`,
+          `-f`,
+          `name=${name}`,
+        ],
+        MainHistory,
+      )
+      return data.repository.defaultBranchRef.target.history.nodes.map((commit) => ({
+        oid: commit.oid,
+        state: commit.statusCheckRollup?.state ?? null,
+      }))
+    },
+    dropWip(ref, title) {
+      const [repo, n] = parts(ref)
+      return write([`pr`, `edit`, n, `--repo`, repo, `--title`, title])
+    },
+    mergePull(ref, head) {
+      const [repo, n] = parts(ref)
+      return write([
+        `pr`,
+        `merge`,
+        n,
+        `--repo`,
+        repo,
+        `--squash`,
+        `--delete-branch`,
+        `--match-head-commit`,
+        head,
+      ])
     },
     async pendingChecks(text) {
       const pulls = new Map(

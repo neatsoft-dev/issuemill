@@ -202,3 +202,96 @@ Deno.test(`the claim's time is the latest in-progress label over every timeline 
   fake.raw.set(`api repos/spy4x/financy/issues/3/timeline?per_page=100 --paginate --jq`, `[1]\n`)
   await expect(github.inProgressSince(REF)).rejects.toThrow(`unexpected shape`)
 })
+
+const MERGE_VIEW = {
+  title: `feat: thing`,
+  author: { login: `spy4x` },
+  state: `OPEN`,
+  headRefOid: `a`.repeat(40),
+  isDraft: false,
+  mergeable: `MERGEABLE`,
+  comments: [],
+  statusCheckRollup: [{ context: `ci/woodpecker/pr/ci`, state: `SUCCESS` }],
+}
+
+Deno.test(`the fresh read of a pull request asks for every field the merge decides on`, async () => {
+  const { fake, github } = setup()
+  fake.mergeViews.set(REF, MERGE_VIEW)
+  expect(await github.mergeView(REF)).toEqual(MERGE_VIEW)
+  expect(fake.calls).toEqual([[
+    `gh`,
+    `pr`,
+    `view`,
+    `3`,
+    `-R`,
+    `spy4x/financy`,
+    `--json`,
+    `author,state,headRefOid,title,isDraft,mergeable,comments,statusCheckRollup`,
+  ]])
+})
+
+Deno.test(`a fresh read of the wrong shape or a failed one throws`, async () => {
+  const { fake, github } = setup()
+  await expect(github.mergeView(REF)).rejects.toThrow(`gh pr view failed`)
+  fake.mergeViews.set(REF, { ...MERGE_VIEW, isDraft: `no` })
+  await expect(github.mergeView(REF)).rejects.toThrow(`unexpected shape`)
+})
+
+Deno.test(`main's commits are read newest first, a commit without checks as no state`, async () => {
+  const { fake, github } = setup()
+  const commits = [{ oid: `a`, state: `PENDING` }, { oid: `b`, state: null }]
+  fake.mainCommits.set(`spy4x/financy`, commits)
+  expect(await github.mainCommits(`spy4x/financy`)).toEqual(commits)
+  expect(fake.calls[0].slice(0, 3)).toEqual([`gh`, `api`, `graphql`])
+  expect(fake.calls[0]).toContain(`owner=spy4x`)
+  expect(fake.calls[0]).toContain(`name=financy`)
+  expect(fake.calls[0].find((arg) => arg.startsWith(`query=`))).toContain(`history(first: 20)`)
+})
+
+Deno.test(`a main read that fails, or answers no default branch, throws`, async () => {
+  const { fake, github } = setup()
+  await expect(github.mainCommits(`spy4x/financy`)).rejects.toThrow(`gh api graphql failed`)
+  fake.raw.set(
+    `api graphql -f ${fake.calls[0][4]}`,
+    JSON.stringify({ data: { repository: { defaultBranchRef: null } } }),
+  )
+  await expect(github.mainCommits(`spy4x/financy`)).rejects.toThrow(`unexpected shape`)
+})
+
+Deno.test(`a repository named . or .. never reaches the main read`, async () => {
+  const { fake, github } = setup()
+  await expect(github.mainCommits(`spy4x/..`)).rejects.toThrow(`no owner/repo#n`)
+  expect(fake.calls).toEqual([])
+})
+
+Deno.test(`dropping [WIP] sets the title on the named repository`, async () => {
+  const { fake, github } = setup()
+  await github.dropWip(REF, `feat: thing`)
+  expect(fake.calls).toEqual([
+    [`gh`, `pr`, `edit`, `3`, `--repo`, `spy4x/financy`, `--title`, `feat: thing`],
+  ])
+})
+
+Deno.test(`the merge squashes, deletes the branch and pins the head commit`, async () => {
+  const { fake, github } = setup()
+  await github.mergePull(REF, `a`.repeat(40))
+  expect(fake.calls).toEqual([[
+    `gh`,
+    `pr`,
+    `merge`,
+    `3`,
+    `--repo`,
+    `spy4x/financy`,
+    `--squash`,
+    `--delete-branch`,
+    `--match-head-commit`,
+    `a`.repeat(40),
+  ]])
+})
+
+Deno.test(`a refused title edit or merge throws with GitHub's error`, async () => {
+  const { fake, github } = setup()
+  fake.refused.add(`edit ${REF}`).add(`merge ${REF}`)
+  await expect(github.dropWip(REF, `x`)).rejects.toThrow(`gh pr edit failed: GitHub refused`)
+  await expect(github.mergePull(REF, `a`)).rejects.toThrow(`gh pr merge failed: GitHub refused`)
+})

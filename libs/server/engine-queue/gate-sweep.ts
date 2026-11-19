@@ -2,13 +2,13 @@
  * The gate sweep, ported from the old engine's `adoptGatePassed` (`src/merge-ready.ts`,
  * docs/engine-queue.md): every open PR the owner opened in any of the owner's repositories whose
  * reviewer gate passed on its head commit is handed to "merge on green", even when no run of the
- * old engine holds its item. The old engine merges in code; this one records what it would do, as
- * decision rows.
+ * old engine holds its item. The tick records each one as a decision row and hands the PRs of live
+ * projects to the dispatcher, which merges them once the tick has committed (`merge-green.ts`).
  *
  * Two halves. {@link sweepGates} reads GitHub, outside the tick's transaction, at most every
  * {@link SWEEP_EVERY_MS} and never while paused. {@link adoptGates} runs inside the transaction and
  * decides each PR found. Every comment body is untrusted: each is cut to {@link TEXT_MAX} and both
- * patterns run in time linear in its length. Nothing here writes to GitHub.
+ * patterns run in time linear in its length. The sweep only reads GitHub.
  *
  * @module
  */

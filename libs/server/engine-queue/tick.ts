@@ -35,6 +35,7 @@ import {
   type LoadSignals,
   readOnce,
 } from "./load-hold.ts"
+import { type MergeCandidate, mergeCandidates } from "./merge-green.ts"
 import { type Inputs, type ParkedRun, readInputs, runProject } from "./mirror.ts"
 import { milestoneFirst, toolingWaits } from "./milestone-first.ts"
 import { continueParked } from "./parked.ts"
@@ -114,14 +115,15 @@ export interface TickDeps {
 }
 
 /**
- * One pass's result: its id, its decisions in order, the queue changes it made, and what its
- * "Waiting on you" step did.
+ * One pass's result: its id, its decisions in order, the queue changes it made, what its
+ * "Waiting on you" step did, and the gate-passed PRs the dispatcher may merge once it has committed.
  */
 export interface TickResult {
   tickId: string
   decisions: Decision[]
   lines: string[]
   waiting: WaitingOutcome
+  toMerge: MergeCandidate[]
 }
 
 /** A decision before the tick stamps it: `rank` and `waitsOn` default to none. */
@@ -334,7 +336,8 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
     }
     await insertDecisions(tx, tickId, decisions, now)
     if (held) await recordLoadHold(tx, tickId, held, now)
-    return { tickId, decisions, lines, waiting }
+    const toMerge = mergeCandidates(swept.found, inputs, live, decisions)
+    return { tickId, decisions, lines, waiting, toMerge }
   }) as TickResult | null
 }
 

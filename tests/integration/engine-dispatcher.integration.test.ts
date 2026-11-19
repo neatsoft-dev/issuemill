@@ -4,6 +4,7 @@ import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { main as tickCli } from "@server/engine-queue/cli.ts"
 import { readSignals, startingPass } from "@server/engine-queue/dispatcher.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
 import { DecisionKind, type QueueItem, QueueStatus } from "@server/engine-queue/queue.ts"
@@ -795,6 +796,139 @@ Deno.test(`a pass closes dead runs before its tick, so their claims expire in th
     }
     const log = await passAt(sql, NOW, closing)
     expect(log.join(`\n`)).toContain(`lease expired: ${ISSUE}`)
+  })
+})
+
+const GATE_PR = `spy4x/financy#9`
+const GATE_HEAD = `a`.repeat(40)
+
+/** A fake `gh` on which {@link GATE_PR} passed its gate, its checks and main green. */
+function gatePassedGh() {
+  const fake = financyGh()
+  const comments = [{
+    author: { login: `spy4x` },
+    body: `<!-- agent -->\nGate passed.\n<!-- gate-passed ${GATE_HEAD} -->`,
+  }]
+  const pull = { title: `feat: thing`, author: { login: `spy4x` }, headRefOid: GATE_HEAD, comments }
+  fake.search = [{ number: 9, repository: { nameWithOwner: `spy4x/financy` }, url: `x` }]
+  fake.gateViews.set(GATE_PR, { ...pull, url: `x`, closingIssuesReferences: [] })
+  fake.mergeViews.set(GATE_PR, {
+    ...pull,
+    state: `OPEN`,
+    isDraft: false,
+    mergeable: `MERGEABLE`,
+    statusCheckRollup: [{ context: `ci/woodpecker/pr/ci`, state: `SUCCESS` }],
+  })
+  fake.mainCommits.set(`spy4x/financy`, [{ oid: `c`.repeat(40), state: `SUCCESS` }])
+  return fake
+}
+
+const isMerge = (argv: string[]) => argv[1] === `pr` && argv[2] === `merge`
+
+Deno.test(`a gate-passed PR of a live project merges after the tick commits, with no lead run`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    const fake = gatePassedGh()
+    const seen: number[] = []
+    const exec: typeof fake.exec = async (argv, options) => {
+      if (isMerge(argv)) {
+        // Another connection of the pool sees only what the tick has committed.
+        const rows = await sql`SELECT 1 FROM tick_decisions WHERE issue = ${GATE_PR}`
+        seen.push(rows.length)
+      }
+      return await fake.exec(argv, options)
+    }
+    const started: StartInput[] = []
+    const { deps } = starter(sql, (input) => {
+      started.push(input)
+      return Promise.resolve()
+    })
+    const log: string[] = []
+    await startingPass(
+      {
+        sql,
+        github: ghCli(exec),
+        now: () => NOW,
+        signals: signals(),
+        conditions: conditions(),
+      },
+      deps,
+      (text) => log.push(text),
+    )
+    expect(fake.calls.filter(isMerge).map((argv) => argv.slice(3))).toEqual([
+      [
+        `9`,
+        `--repo`,
+        `spy4x/financy`,
+        `--squash`,
+        `--delete-branch`,
+        `--match-head-commit`,
+        GATE_HEAD,
+      ],
+    ])
+    expect(seen).toEqual([1])
+    expect(started.some((input) => input.issue === GATE_PR)).toBe(false)
+    expect(log.at(-1)).toBe(`merge-green: ${GATE_PR} merged at aaaaaaa`)
+  })
+})
+
+Deno.test(`a gate-passed PR of a project in shadow mode does not merge`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, `spy4x/financy`, 1)
+    const fake = gatePassedGh()
+    const { deps, calls } = starter(sql, () => Promise.resolve())
+    await startingPass(
+      {
+        sql,
+        github: ghCli(fake.exec),
+        now: () => NOW,
+        signals: signals(),
+        conditions: conditions(),
+      },
+      deps,
+      () => {},
+    )
+    expect(fake.calls.filter(isMerge)).toEqual([])
+    expect(calls.state).toBe(0)
+  })
+})
+
+Deno.test(`a gate-passed PR whose item a running run holds does not merge`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await run(sql, uuidV7(), 3)
+    await sql`UPDATE engine_runs SET issue = ${GATE_PR}`
+    const fake = gatePassedGh()
+    const { deps } = starter(sql, () => Promise.resolve())
+    await startingPass(
+      {
+        sql,
+        github: ghCli(fake.exec),
+        now: () => NOW,
+        signals: signals(),
+        conditions: conditions(),
+      },
+      deps,
+      () => {},
+    )
+    expect(fake.calls.filter(isMerge)).toEqual([])
+  })
+})
+
+Deno.test(`engine:tick merges nothing, even for a live project`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    const fake = gatePassedGh()
+    const { code } = await tickCli([], {
+      sql,
+      github: ghCli(fake.exec),
+      now: () => NOW,
+      signals: signals(),
+      conditions: conditions(),
+    })
+    expect(code).toBe(0)
+    expect(fake.calls.some((argv) => argv[3] === `9` && argv[2] === `view`)).toBe(true)
+    expect(fake.calls.filter((argv) => [`merge`, `edit`].includes(argv[2]))).toEqual([])
   })
 })
 

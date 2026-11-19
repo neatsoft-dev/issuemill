@@ -9,6 +9,8 @@ import {
   type Exec,
   GATE_PR_FIELDS,
   type Issue,
+  type MainCommit,
+  MERGE_PR_FIELDS,
   WAITING_ISSUE_FIELDS,
   WAITING_PR_FIELDS,
 } from "../github.ts"
@@ -61,6 +63,12 @@ export interface FakeGh {
   search: unknown[] | null
   /** `gh pr view` answers for the gate sweep by `owner/repo#n`; a missing one fails. */
   gateViews: Map<string, unknown>
+  /** `gh pr view` answers for merge on green by `owner/repo#n`; a missing one fails. */
+  mergeViews: Map<string, unknown>
+  /** The default branch's commits by repository, newest first; a missing one fails. */
+  mainCommits: Map<string, MainCommit[]>
+  /** The writes GitHub refuses, as `edit owner/repo#n` or `merge owner/repo#n`. */
+  refused: Set<string>
   /**
    * `gh pr checks` buckets by `owner/repo#n`. A missing one fails with no output, as a number that
    * is an issue does; a pending bucket exits non-zero and still prints the JSON, as `gh` does.
@@ -97,6 +105,9 @@ export function fakeGh(): FakeGh {
     waitingPulls: new Map(),
     search: [],
     gateViews: new Map(),
+    mergeViews: new Map(),
+    mainCommits: new Map(),
+    refused: new Set(),
     checks: new Map(),
     failing: new Set(),
     raw: new Map(),
@@ -136,6 +147,27 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     const ref = `${args[4]}#${args[2]}`
     const view = fake.gateViews.get(ref)
     return view && !fake.failing.has(ref) ? json(view) : failed(`Could not resolve to a PR`)
+  }
+  if (args[0] === `pr` && args[1] === `view` && args.includes(MERGE_PR_FIELDS)) {
+    const ref = `${args[4]}#${args[2]}`
+    const view = fake.mergeViews.get(ref)
+    return view && !fake.failing.has(ref) ? json(view) : failed(`Could not resolve to a PR`)
+  }
+  if (args[0] === `pr` && (args[1] === `edit` || args[1] === `merge`)) {
+    const refused = fake.refused.has(`${args[1]} ${args[4]}#${args[2]}`)
+    return refused ? failed(`GitHub refused the ${args[1]}`) : done(``)
+  }
+  if (args[0] === `api` && args[1] === `graphql`) {
+    const owner = args.find((arg) => arg.startsWith(`owner=`))?.slice(`owner=`.length)
+    const name = args.find((arg) => arg.startsWith(`name=`))?.slice(`name=`.length)
+    const commits = fake.mainCommits.get(`${owner}/${name}`)
+    if (!commits) return failed(`HTTP 502`)
+    const nodes = commits.map(({ oid, state }) => ({
+      oid,
+      statusCheckRollup: state === null ? null : { state },
+    }))
+    const target = { history: { nodes } }
+    return json({ data: { repository: { defaultBranchRef: { target } } } })
   }
   if (args[0] === `pr` && args[1] === `checks`) {
     const ref = `${args[4]}#${args[2]}`
