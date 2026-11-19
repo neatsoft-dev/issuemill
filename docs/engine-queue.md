@@ -47,6 +47,20 @@ changing once the old engine is off (`own-settings.ts`):
 | Usage           | `engine_usage`, which the dispatcher fills ([When a pass runs](#when-a-pass-runs)). No row, a reading 15 minutes old or more, or one dated in the future is unknown, and unknown usage stops the pass. |
 | Overall ceiling | `engine_ceiling` ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)), 0 meaning none, in the tick and the dispatcher; with no row, the mirrored `max_leads`. |
 
+### A live project owns its queue
+
+The old engine is off, so its queue rows never change again. The first pass after a project goes
+live carries that project's old holds into `queue_items` once (`carry-over.ts`) and records the
+time in `queue_projects.holds_carried_at`, so no later pass carries them again. A `waiting` row
+becomes `waiting` on the same `waits_on`, `blocked` and `done` rows become their new statuses,
+and the reason starts `carried from the old queue`. Only a row the new queue does not own yet takes
+a hold: a queued or dropped row that names no run, or none, which the hold creates from the old
+row's title, source and rank. From then on the pass reads no old `done`, `blocked` or `waiting`
+row of a live project: step 7 never skips its items as `the old queue holds it …`, the plan's
+settled issues and `milestoneFirst` read the new queue only, and its condition wakes read the new
+queue's `waits_on` (the old rows add only their pipeline watches). A project in shadow mode reads
+the old holds as before.
+
 What bad input does:
 
 - A planner order that is no list of `owner/repo#n` fails the tick.
@@ -201,7 +215,8 @@ The rest runs in one transaction; another tick running at the same time makes th
    - `skipped`, next, before the load hold, any slot or the ceiling: the old tick watches its
      pipeline and no watch settled in this pass (reason
      `the tick watches its pipeline until it settles`);
-   - `skipped`, next, before any slot or the ceiling: its old queue row is `done`, `blocked` or
+   - `skipped`, next, before any slot or the ceiling, in a project in shadow mode
+     ([A live project owns its queue](#a-live-project-owns-its-queue)): its old queue row is `done`, `blocked` or
      `waiting`, which the reason names (`the old queue holds it done`), so it takes no slot. The
      old tick starts only `queued` items, but first queues a `waiting` one again when its issue
      changed after the row's `updated_at`, an issue in its `waits_on` is closed, a JSR version in it
@@ -268,7 +283,8 @@ The old tick wakes a parked item on six conditions: an issue it waits on closed,
 changed, a JSR version it waits on is published, its start date arrived, Woodpecker lists the green
 pipelines its pipelines hold asks for, or the pipelines it watches settled. The first two come from
 `gh` (`requeueReason` in `build.ts`). Just before the queue is built, the pass reads the other four
-(`wakes.ts`). A pass that stops earlier reads none of them. Each distinct JSR ref, pipelines hold
+(`wakes.ts`), from the old queue's rows, and for a live project from the new queue's. A pass that
+stops earlier reads none of them. Each distinct JSR ref, pipelines hold
 and pipeline URL is read once, and a read that fails counts as not published, not met or
 unreadable. A start date needs no read.
 
@@ -534,7 +550,7 @@ next one reads the undone answer.
 | `queue_items`     | One row per issue: rank, status (1 queued, 2 waiting, 3 dropped, 4 claimed, 5 blocked, 6 done), reason, blockers, a claim's `run_id` and `lease_until`, and what the last run left: `handoff`, `attempts`, `merges`, `last_run_status` |
 | `tick_decisions`  | One row per decision (kind 1–15), all rows of a tick sharing `tick_id`                 |
 | `tick_parked_events` | One row per event of a parked run on a live project: kind 1 continued (by the run in `detail`), 2 refused, 3 issue closed |
-| `queue_projects`  | Per project, `shadow`; a project without a row is in shadow mode                       |
+| `queue_projects`  | Per project, `shadow` and `holds_carried_at`; a project without a row is in shadow mode |
 | `queue_plan`      | One row: the last plan's hashes and time, which decide when to plan again              |
 | `gate_sweep`      | One row: when the last gate sweep started                                              |
 | `gate_adoptions`  | One row per PR head the gate sweep adopted (`pr`, `head`, `adopted_at`)                |

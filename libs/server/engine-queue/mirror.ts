@@ -187,7 +187,11 @@ export interface Inputs {
 /** An old queue row the old tick does not start as it stands: `done`, `blocked` or `waiting`. */
 export interface HeldItem {
   issue: string
+  title: string
+  source: string
+  rank: number
   status: string
+  reason: string | null
   /** The row's last write: the old `requeueWaiting` compares it with the issue's `updatedAt`. */
   updatedAt: Date
   /** What a `waiting` row waits on. */
@@ -372,8 +376,9 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
   const watching = await tx<{ issue: string }[]>`
     SELECT issue FROM engine_queue
      WHERE status = 'queued' AND watches IS NOT NULL AND merges IS NULL ORDER BY issue`
-  const held = await tx<{ issue: string; status: string; updatedAt: Date; waitsOn: unknown }[]>`
-    SELECT issue, status, updated_at AS "updatedAt", waits_on AS "waitsOn" FROM engine_queue
+  const held = await tx<(Omit<HeldItem, `waitsOn`> & { waitsOn: unknown })[]>`
+    SELECT issue, title, source, rank, status, reason, updated_at AS "updatedAt",
+      waits_on AS "waitsOn" FROM engine_queue
      WHERE status IN ('blocked', 'done', 'waiting') ORDER BY issue`
   const waitingMerges = await tx<{ issue: string }[]>`
     SELECT issue FROM engine_queue

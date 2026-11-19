@@ -721,11 +721,116 @@ Deno.test(`the inputs hold each old item done, blocked or waiting with its statu
     await oldItem(sql, `${FINANCY}#5`, { status: `claimed` })
     const inputs = await sql.begin((tx) => readInputs(tx, NOW))
     const held = (n: number, status: string, waitsOn: string[] = []) =>
-      [`${FINANCY}#${n}`, { issue: `${FINANCY}#${n}`, status, updatedAt: NOW, waitsOn }] as const
+      [`${FINANCY}#${n}`, {
+        issue: `${FINANCY}#${n}`,
+        title: `t`,
+        source: `p1`,
+        rank: 1,
+        status,
+        reason: null,
+        updatedAt: NOW,
+        waitsOn,
+      }] as const
     expect(inputs.held).toEqual(
       new Map([held(1, `waiting`, [`spy4x/seed#4`]), held(2, `done`), held(4, `blocked`)]),
     )
     expect(inputs.blockedOrDone).toEqual([`${FINANCY}#2`, `${FINANCY}#4`])
+  })
+})
+
+/** Financy's issue 9, which other items wait on, `OPEN` or `CLOSED`. */
+const BLOCKER = `${FINANCY}#9`
+
+/** Financy live at `leads` with own usage; answers a fake `gh` with `issues` open and 9 in `state`. */
+async function liveFinancyWith(sql: postgres.Sql, leads = 1) {
+  await liveFinancy(sql, leads)
+  await ownUsage(sql)
+  return (state: `OPEN` | `CLOSED`, ...issues: ReturnType<typeof issue>[]) => {
+    const fake = github(...issues)
+    fake.views.set(BLOCKER, { ...fake.view(issue(9), FINANCY), state })
+    return fake
+  }
+}
+
+/** Adds `ref`'s new queue row, waiting on `waitsOn`. */
+const ownWaiting = (sql: postgres.Sql, ref: string, waitsOn: string[]) =>
+  sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, waits_on,
+      planned_at, updated_at)
+    VALUES (${uuidV7()}, ${ref}, ${ref.split(`/`)[1].split(`#`)[0]}, 't', 'p1', 1,
+      ${QueueStatus.Waiting}, ${sql.array(waitsOn)}, ${NOW}, ${NOW})`
+
+Deno.test(`a live project's old waiting item waits in the new queue and starts when its blocker closes`, async () => {
+  await withSchema(async (sql) => {
+    const gh = await liveFinancyWith(sql)
+    await oldItem(sql, `${FINANCY}#1`, { status: `waiting`, waitsOn: [BLOCKER] })
+    const first = await tick(deps(sql, gh(`OPEN`, P1(1))))
+    expect(rowsOf(first?.decisions)).toEqual([
+      [DecisionKind.Skipped, `${FINANCY}#1`, WAITS_IN_QUEUE],
+      [DecisionKind.Stopped, null, `no queued item`],
+    ])
+    expect((await items(sql)).map((row) => [row.issue, row.status, row.waits_on])).toEqual([
+      [`${FINANCY}#1`, QueueStatus.Waiting, [BLOCKER]],
+    ])
+    const second = await tick(deps(sql, gh(`CLOSED`, P1(1))))
+    expect(rowsOf(second?.decisions)).toEqual([
+      [DecisionKind.Start, `${FINANCY}#1`, `next in the queue: p1`],
+    ])
+  })
+})
+
+Deno.test(`a live project's old blocked, done and waiting items are carried once, never skipped as old holds`, async () => {
+  await withSchema(async (sql) => {
+    const gh = await liveFinancyWith(sql, 2)
+    await oldItem(sql, `${FINANCY}#1`, { status: `blocked` })
+    await oldItem(sql, `${FINANCY}#2`, { status: `done` })
+    await oldItem(sql, `${FINANCY}#3`, { status: `waiting`, waitsOn: [BLOCKER] })
+    const open = () => gh(`OPEN`, P1(1), P1(2), P1(3), P1(4))
+    const result = await tick(deps(sql, open()))
+    expect(rowsOf(result?.decisions)).toEqual([
+      [DecisionKind.Skipped, `${FINANCY}#3`, WAITS_IN_QUEUE],
+      [DecisionKind.Start, `${FINANCY}#4`, `next in the queue: p1`],
+    ])
+    expect((await items(sql)).map((row) => [row.issue, row.status, row.reason])).toEqual([
+      [`${FINANCY}#1`, QueueStatus.Blocked, `carried from the old queue, blocked`],
+      [`${FINANCY}#2`, QueueStatus.Done, `carried from the old queue, done`],
+      [`${FINANCY}#3`, QueueStatus.Waiting, `carried from the old queue, waiting`],
+      [`${FINANCY}#4`, QueueStatus.Queued, null],
+    ])
+    // An answer queues 1 again: its old row still says blocked, and no later pass carries it.
+    await sql`UPDATE queue_items SET status = ${QueueStatus.Queued}, reason = NULL
+      WHERE issue = ${`${FINANCY}#1`}`
+    const again = await tick(deps(sql, open()))
+    expect(rowsOf(again?.decisions)).toEqual([
+      [DecisionKind.Skipped, `${FINANCY}#3`, WAITS_IN_QUEUE],
+      [DecisionKind.Start, `${FINANCY}#1`, `next in the queue: p1`],
+      [DecisionKind.Start, `${FINANCY}#4`, `next in the queue: p1`],
+    ])
+  })
+})
+
+Deno.test(`a live project's item waiting on a JSR version in the new queue only is woken when it is published`, async () => {
+  await withSchema(async (sql) => {
+    const gh = await liveFinancyWith(sql)
+    await ownWaiting(sql, `${FINANCY}#1`, [JSR])
+    const result = await tick(deps(sql, gh(`OPEN`, P1(1)), signals(), published))
+    expect(rowsOf(result?.decisions)).toEqual([
+      [DecisionKind.Start, `${FINANCY}#1`, `woken: ${JSR} is published`],
+    ])
+  })
+})
+
+Deno.test(`a live project's frozen old wait no longer wakes its item`, async () => {
+  await withSchema(async (sql) => {
+    const gh = await liveFinancyWith(sql)
+    // Carried already; since then the new queue put 1 waiting on an open issue of its own.
+    await sql`UPDATE queue_projects SET holds_carried_at = ${NOW}`
+    await oldItem(sql, `${FINANCY}#1`, { status: `waiting`, waitsOn: [`not before 2026-11-01`] })
+    await ownWaiting(sql, `${FINANCY}#1`, [BLOCKER])
+    const result = await tick(deps(sql, gh(`OPEN`, P1(1))))
+    expect(rowsOf(result?.decisions)).toEqual([
+      [DecisionKind.Skipped, `${FINANCY}#1`, WAITS_IN_QUEUE],
+      [DecisionKind.Stopped, null, `no queued item`],
+    ])
   })
 })
 

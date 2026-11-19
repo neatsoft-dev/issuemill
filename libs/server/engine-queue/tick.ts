@@ -23,6 +23,7 @@ import {
   updatedTimes,
   waitOnBlockers,
 } from "./build.ts"
+import { carryOldHolds, withoutLiveHolds } from "./carry-over.ts"
 import { focusBlockers, focusRepos, inFocus } from "./focus.ts"
 import { adoptGates, sweepGates } from "./gate-sweep.ts"
 import type { GitHub } from "./github.ts"
@@ -242,7 +243,9 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * project, else by the old engine's): a `would_hold_merge` row per
  * held item, and a `would_file_fix` and a `would_alert` row per new streak. Then the releases
  * (`releases.ts`), under the same condition: a `would_release_step` row per stage not recorded yet
- * and a `would_hold_release` row per held queued release. Then the stops (paused,
+ * and a `would_hold_release` row per held queued release. Then a project that just went live has its
+ * old queue holds carried into the new queue (`carry-over.ts`); no live project's old hold is read.
+ * Then the stops (paused,
  * budget, the overall ceiling, usage), each one `stopped` row that ends the pass. Then the load hold (`load-hold.ts`): a held pass plans
  * nothing, lets only finishing runs through up to its cap, skips every other item, ends with its own
  * `stopped` row unless a ceiling or {@link NO_FOCUS} ended it first, and is recorded in
@@ -257,7 +260,7 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * queued item, the focus's first and each group by rank: `skipped` (the old tick merges its PR or
  * finishes its release in code, its row `queued` with merges or an unfinished release, or `waiting`
  * with either and queued again by the old `requeueWaiting`, checked first; its pipeline watch has
- * not settled, checked next; its old queue
+ * not settled, checked next; its project is in shadow mode and its old queue
  * row is `done`, `blocked`, or `waiting` and not queued again, checked next; outside the focus with
  * no handoff or merge to finish while over a lower limit, checked next; its project is idle-held,
  * or its last runs parked with nothing done (`holds.ts`), checked next; a `p1-tooling` or `tooling`
@@ -296,7 +299,9 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
     lines.push(...await applyAnswers(tx, now, answers.ready))
     const live = await liveProjects(tx)
     const mirrored = await readInputs(tx, now)
-    const inputs = live.size > 0 ? await ownInputs(tx, mirrored, now) : mirrored
+    const inputs = live.size > 0
+      ? withoutLiveHolds(await ownInputs(tx, mirrored, now), live)
+      : mirrored
     // Before the stops, as in the old tick: a gate-passed PR is adopted at any limit.
     decisions.push(...await adoptGates(tx, swept.found, inputs.running, now))
     // Before the stops too: the old `mergeReady` returns at once only while paused.
@@ -309,6 +314,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
       changed: new Set(),
       handoffGone: new Set(),
     }
+    lines.push(...await carryOldHolds(tx, rows, mirrored.held, now))
     const started: Slot[] = []
     const reason = stopReason(inputs, live.size > 0)
     const signals = readOnce(deps.signals)

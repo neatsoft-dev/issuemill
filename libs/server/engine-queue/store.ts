@@ -285,6 +285,24 @@ export async function liveProjects(sql: postgres.Sql): Promise<Set<string>> {
   return new Set(rows.map((row) => row.project))
 }
 
+/** The live projects whose old queue holds no pass has carried into `queue_items` yet. */
+export async function uncarriedProjects(sql: postgres.Sql): Promise<Set<string>> {
+  const rows = await sql<{ project: string }[]>`
+    SELECT project FROM queue_projects WHERE NOT shadow AND holds_carried_at IS NULL`
+  return new Set(rows.map((row) => row.project))
+}
+
+/** Records that `projects`' old queue holds were carried at `now`, so no later pass carries them. */
+export async function markHoldsCarried(
+  sql: postgres.Sql,
+  projects: ReadonlySet<string>,
+  now: Date,
+): Promise<void> {
+  if (projects.size === 0) return
+  await sql`UPDATE queue_projects SET holds_carried_at = ${now}
+    WHERE project IN ${sql([...projects])} AND holds_carried_at IS NULL`
+}
+
 /**
  * Takes the tick's lock for the rest of `tx`, or answers false when another tick holds it, so two
  * ticks never build the queue at once. The key names the schema: an advisory lock spans the

@@ -14,7 +14,9 @@ const TOOLING = [`p1-tooling`, `tooling`]
  * The milestone item `item` waits behind, or `null`: the first, by rank, of its project's
  * `milestone:` items that is queued, claimed (its row is claimed, it is in `inputs.taken`, the old
  * queue's `claimed` status, or a running run works on it), or waiting on other issues. A queued item
- * the old queue holds as `blocked` or `done` does not hold: the tick skips it, so it never starts. Only `p1-tooling` and `tooling` items are held. A milestone item
+ * the old queue holds as `blocked` or `done` does not hold: the tick skips it, so it never starts.
+ * For a live project the tick passes no old hold (`withoutLiveHolds`, `carry-over.ts`), so this
+ * reads the new queue only, where the old holds were carried once. Only `p1-tooling` and `tooling` items are held. A milestone item
  * waiting on the owner (nothing in `waitsOn`) does not hold: his answer may take days. What the
  * milestone needs first, through any chain of `waitsOn`, is never held, or neither would ever
  * start. An item with a handoff or one that finishes a merge is never held: its work is half done.

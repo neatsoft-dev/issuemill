@@ -2328,7 +2328,9 @@ CREATE INDEX tick_decisions_by_at ON tick_decisions (at DESC);
 CREATE TABLE queue_projects (
     project TEXT PRIMARY KEY,
     shadow BOOLEAN NOT NULL DEFAULT TRUE,
-    updated_at TIMESTAMPTZ(3) NOT NULL
+    updated_at TIMESTAMPTZ(3) NOT NULL,
+    -- When the tick carried the project's old queue holds into `queue_items`; NULL before.
+    holds_carried_at TIMESTAMPTZ(3)
 );
 
 -- The last plan of the queue: what it was made from, as the old engine's hashes, and when. The tick

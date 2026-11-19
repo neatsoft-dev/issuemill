@@ -23,10 +23,12 @@ import {
   JSR_REF,
   PIPELINES_REF,
   pipelinesReason,
+  projectOf,
   startDateArrived,
   startDateReason,
   TEXT_MAX,
 } from "./refs.ts"
+import { liveProjects } from "./store.ts"
 
 /** How long one JSR read may take before it counts as not published. */
 export const JSR_TIMEOUT_MS = 10_000
@@ -306,9 +308,21 @@ async function readAll<T>(
   return new Map(await Array.fromAsync(pairs))
 }
 
+/** A queue row as {@link readWakes} reads it, from either queue. */
+interface WakeRow {
+  issue: string
+  title: string
+  source: string
+  rank: number
+  status: string
+  watches: unknown
+  waitsOn: unknown
+}
+
 /**
  * What the old queue's `queued` and `waiting` rows wake on now, each distinct JSR version, pipeline
- * and pipelines hold read once. A settled watch wakes its row before anything else does, as the old
+ * and pipelines hold read once. For a live project, `waits_on` comes from the new queue's waiting
+ * rows instead (`carry-over.ts`), and its old rows add only their watches. A settled watch wakes its row before anything else does, as the old
  * tick settles watches first; then the first entry of `waits_on` that holds names the wake: a
  * published version, a pipelines hold Woodpecker finds met (not met or unreadable keeps it
  * waiting), or a start date arrived at `now`, which needs no read. A published version whose release
@@ -321,21 +335,23 @@ export async function readWakes(
   conditions: ConditionReads,
   now: Date,
 ): Promise<Wakes> {
-  const rows = await tx<
-    {
-      issue: string
-      title: string
-      source: string
-      rank: number
-      status: string
-      watches: unknown
-      waitsOn: unknown
-    }[]
-  >`
+  const old = await tx<WakeRow[]>`
     SELECT issue, title, source, rank, status, watches, waits_on AS "waitsOn" FROM engine_queue
      WHERE status IN ('queued', 'waiting')
        AND (watches IS NOT NULL OR (status = 'waiting' AND waits_on IS NOT NULL))
      ORDER BY issue`
+  // A live project's waits are the new queue's own: its old rows keep only their watches.
+  const live = await liveProjects(tx)
+  const isLive = (issue: string) => live.has(projectOf(issue))
+  const ownWaiting = (await tx<WakeRow[]>`
+    SELECT issue, title, source, rank, 'waiting' AS status, NULL AS watches, waits_on AS "waitsOn"
+      FROM queue_items WHERE status = ${QueueStatus.Waiting} AND cardinality(waits_on) > 0
+     ORDER BY issue`).filter((row) => isLive(row.issue))
+  const ownWaits = new Map(ownWaiting.map((row) => [row.issue, stringList(row.waitsOn)]))
+  const kept = old.filter((row) => !isLive(row.issue) || row.watches !== null)
+  const listed = new Set(kept.map((row) => row.issue))
+  const rows = [...kept, ...ownWaiting.filter((row) => !listed.has(row.issue))]
+    .sort((a, b) => a.issue.localeCompare(b.issue))
   // A run's watch the new queue stored stands in for the mirrored row's, which stops changing once
   // the old engine is off.
   const own = await tx<
@@ -345,8 +361,8 @@ export async function readWakes(
      WHERE status = ${QueueStatus.Queued} AND watches IS NOT NULL ORDER BY issue`
   const ownIssues = new Set(own.map((row) => row.issue))
   for (const row of own) {
-    const old = rows.find((each) => each.issue === row.issue)
-    if (old) old.watches = row.watches
+    const mirrored = rows.find((each) => each.issue === row.issue)
+    if (mirrored) mirrored.watches = row.watches
     else rows.push({ ...row, status: `queued`, waitsOn: null })
   }
   const lines: string[] = []
@@ -360,10 +376,13 @@ export async function readWakes(
       lines.push(`pipeline watch of ${row.issue} failed: ${watches.summary.slice(0, 300)}`)
     } else watchesOf.set(row.issue, watches)
   }
-  const waitsOf = (row: { status: string; waitsOn: unknown }) =>
-    row.status === `waiting` ? stringList(row.waitsOn) : []
-  const refsOf = (row: { status: string; waitsOn: unknown }) =>
-    waitsOf(row).filter((ref) => JSR_REF.test(ref))
+  const waitsOf = (row: WakeRow) =>
+    isLive(row.issue)
+      ? ownWaits.get(row.issue) ?? []
+      : row.status === `waiting`
+      ? stringList(row.waitsOn)
+      : []
+  const refsOf = (row: WakeRow) => waitsOf(row).filter((ref) => JSR_REF.test(ref))
   const urls = new Set([...watchesOf.values()].flat().map((watch) => watch.pipeline))
   const statuses = await readAll(urls, (url) => conditions.pipelineStatus(url), null)
   const refs = new Set(rows.flatMap(refsOf))
