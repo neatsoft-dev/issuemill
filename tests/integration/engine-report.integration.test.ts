@@ -16,6 +16,7 @@ import {
 import { DIGEST_TITLE, main, SHADOW_SKIP } from "@server/engine-report/cli.ts"
 import { digestText, type Obstacle, type ReportRun } from "@server/engine-report/digest.ts"
 import { CLOSED_MARK, readDigest } from "@server/engine-report/read.ts"
+import { factsJson, storeDigest } from "@server/engine-report/store.ts"
 import {
   EARLY_MICROS,
   FULL,
@@ -309,6 +310,7 @@ function world(
       readAccounts: () => Promise.resolve(ACCOUNTS),
       scan: () => Promise.resolve(true),
     }),
+    store: (digest: Parameters<typeof storeDigest>[1]) => storeDigest(sql, digest),
   }
   return { ntfy, report: (args) => main(args, deps) }
 }
@@ -562,7 +564,7 @@ Deno.test(`empty mirror tables give the old engine's quiet report`, async () => 
   })
 })
 
-Deno.test(`--ntfy before the handover sends no request and records no push`, async () => {
+Deno.test(`--ntfy before the handover stores the digest, sends no request and records no push`, async () => {
   await withSchema(async (sql) => {
     for (const env of [{}, { ENGINE_NTFY_TOPIC: `engine-test`, ENGINE_PUSHES_LIVE: `false` }]) {
       const w = world(sql, env)
@@ -573,10 +575,13 @@ Deno.test(`--ntfy before the handover sends no request and records no push`, asy
       expect(w.ntfy.taken).toEqual([])
     }
     expect(await sql`SELECT id FROM pushes`).toHaveLength(0)
+    const rows = await sql`SELECT at, since, text FROM digests`
+    const row = { at: NOW, since: new Date(NOW.getTime() - 6 * 3_600_000), text: QUIET_TEXT }
+    expect([...rows]).toEqual([row, row])
   })
 })
 
-Deno.test(`--ntfy when live sends one digest push and records it`, async () => {
+Deno.test(`--ntfy when live stores the digest, sends one digest push and records it`, async () => {
   await withSchema(async (sql) => {
     await insertFull(sql)
     const live = { ENGINE_NTFY_TOPIC: `engine-test`, ENGINE_PUSHES_LIVE: `true` }
@@ -594,6 +599,23 @@ Deno.test(`--ntfy when live sends one digest push and records it`, async () => {
     expect([...rows]).toEqual([
       { kind: PushKind.Digest, title: DIGEST_TITLE, run_id: null, live: true },
     ])
+    const digests = await sql`SELECT at, since, text FROM digests`
+    expect([...digests]).toEqual([
+      { at: NOW, since: new Date(NOW.getTime() - 6 * 3_600_000), text: FULL_TEXT },
+    ])
+  })
+})
+
+Deno.test(`storeDigest writes a row that reads back with its facts as JSON`, async () => {
+  await withSchema(async (sql) => {
+    const since = new Date(NOW.getTime() - 6 * 3_600_000)
+    const facts = { ...FULL, since, notes: new Map([[IDS.merged, [`a note`]]]) }
+    const id = await storeDigest(sql, { at: NOW, since, text: FULL_TEXT, facts })
+    const [row] = await sql`SELECT id, at, since, text, facts FROM digests`
+    expect(row).toEqual({ id, at: NOW, since, text: FULL_TEXT, facts: factsJson(facts) })
+    expect(row.facts.notes).toEqual({ [IDS.merged]: [`a note`] })
+    expect(row.facts.since).toBe(since.toISOString())
+    expect(row.facts.runs).toEqual(JSON.parse(JSON.stringify(FULL.runs)))
   })
 })
 

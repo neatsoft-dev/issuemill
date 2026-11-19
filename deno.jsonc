@@ -198,7 +198,7 @@
     },
     "engine:report": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N -R -W --allow-run=gh,gitleaks,git ./infra/scripts/engine-report.ts",
-      "description": "Prints the new engine's daily report of the window, read only from the mirror tables; --since <duration> (24h), --ntfy pushes it only once pushes are live (docs/engine-report.md)"
+      "description": "Prints the new engine's daily report of the window from the mirror tables; --since <duration> (24h), --ntfy stores it as a digests row and pushes it only once pushes are live (docs/engine-report.md)"
     },
     "engine:lesson": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT ./infra/scripts/engine-lesson.ts",

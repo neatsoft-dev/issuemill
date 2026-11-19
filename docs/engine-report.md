@@ -2,7 +2,8 @@
 
 How the new engine writes the daily report the owner reads each morning, as the old engine's
 digest does ([spy4x/ringmaster#182](https://github.com/spy4x/ringmaster/issues/182)). It reads the
-mirror's tables, read only, so the same facts give the same text as the old report. Some facts come
+mirror's tables, so the same facts give the same text as the old report; it writes only with
+`--ntfy`: the digest's row ([What is stored](#what-is-stored)) and a push it sends. Some facts come
 from this instance as well:
 
 - **The new engine's own runs** (`runs`, with their notes from `run_events`) join the mirrored runs.
@@ -47,10 +48,21 @@ deno task engine:report --since 24h --ntfy
 | Flag                 | What it does                                             | Default |
 | -------------------- | -------------------------------------------------------- | ------- |
 | `--since <duration>` | The window, ending now: `90`, `90s`, `30m`, `2h` or `1d` | `24h`   |
-| `--ntfy`             | Pushes the report too, once pushes are live              | off     |
+| `--ntfy`             | Stores the report, and pushes it once pushes are live    | off     |
 
 The window is 1 second to 7 days. A bad argument exits with 2 and reads nothing; a failed read
-exits with 1. A push never fails the command: its outcome is the output's last line.
+exits with 1 and stores nothing. A push never fails the command: its outcome is the output's last
+line.
+
+## What is stored
+
+Each `--ntfy` run stores one `digests` row, in shadow mode too, so the history fills before the
+handover; a run without `--ntfy` stores nothing. The row holds when the report was made (`at`, the
+window's end), the window's start (`since`), the whole printed report (`text`, never the push's cut
+body nor the push line) and the facts it was made from (`facts`, the `Digest` object as JSON).
+
+The row is stored before the push. When it cannot be stored, the push still goes, the output gets
+`Digest not stored: <error>.` above its push line, and the command exits with 1.
 
 ## What the report says
 
@@ -105,7 +117,7 @@ every push. A digest is no good news, so the good-news cap never holds it back. 
 cut to 4096 bytes: whole items go from the end, and a last line names the command that prints all
 of them. A push ntfy took is a `pushes` row of kind 4.
 
-Before that, `--ntfy` sends nothing and records nothing. The output then ends with
+Before that, `--ntfy` sends no push and records none; it still stores the digest. The output then ends with
 `Push skipped: shadow mode, ENGINE_PUSHES_LIVE is not true before the handover.`
 
 The daily unit runs `engine:report --since 24h --ntfy` at 09:00 local time

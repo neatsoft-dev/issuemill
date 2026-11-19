@@ -1,8 +1,8 @@
 /**
  * `engine:report [--since <duration>] [--ntfy]`: the daily report of the window that ends now
- * (docs/engine-report.md). Prints the report's text. `--ntfy` pushes it through the push module
- * only when pushes are live (`ENGINE_PUSHES_LIVE=true`); before the handover it sends and records
- * nothing, and the output says so.
+ * (docs/engine-report.md). Prints the report's text. `--ntfy` stores it as a `digests` row, and
+ * pushes it through the push module only when pushes are live (`ENGINE_PUSHES_LIVE=true`); before
+ * the handover it sends and records no push, and the output says so.
  *
  * @module
  */
@@ -13,6 +13,7 @@ import { NTFY_MAX_BYTES, PushKind } from "@server/engine-pushes/push.ts"
 import type { Pusher } from "@server/engine-pushes/send.ts"
 import { pushesLive } from "@server/engine-pushes/settings.ts"
 import { type Digest, digestText, type MemoryState, type Obstacle } from "./digest.ts"
+import type { StoredDigest } from "./store.ts"
 
 /** What the command needs. */
 export interface ReportCliDeps {
@@ -25,6 +26,8 @@ export interface ReportCliDeps {
   memory?(): Promise<MemoryState | null>
   env: EnvReader
   push: Pusher
+  /** Stores the digest a `--ntfy` run made and answers its id: see `storeDigest`. */
+  store(digest: StoredDigest): Promise<string>
 }
 
 /** The command's exit code and the text it prints. */
@@ -70,9 +73,10 @@ export function reportArgs(args: readonly string[]): ReportArgs {
 }
 
 /**
- * Makes the report and, with `--ntfy`, pushes it as kind digest, cut to a push's size. A bad
- * argument answers exit code 2 and reads nothing; a failed read answers 1. A push never fails the
- * command: what came of it is the output's last line.
+ * Makes the report and, with `--ntfy`, stores it whole and pushes it as kind digest, cut to a
+ * push's size. A bad argument answers exit code 2 and reads nothing; a failed read answers 1. A
+ * failed store answers 1 and says so, but never stops the push. A push never fails the command:
+ * what came of it is the output's last line.
  */
 export async function main(
   args: readonly string[],
@@ -86,21 +90,38 @@ export async function main(
   }
   const now = deps.now()
   const since = new Date(now.getTime() - parsed.seconds * 1000)
+  let facts: Digest
   let text
   try {
-    const [facts, obstacles, memory] = await Promise.all([
+    const [read, obstacles, memory] = await Promise.all([
       deps.read(since, now),
       deps.obstacles(),
       deps.memory?.(),
     ])
-    text = digestText({ ...facts, obstacles, memory })
+    facts = { ...read, obstacles, memory }
+    text = digestText(facts)
   } catch (error) {
     return { code: 1, text: `the report could not be read: ${(error as Error).message}` }
   }
   if (!parsed.ntfy) return { code: 0, text }
-  if (!pushesLive(deps.env)) return { code: 0, text: `${text}\n\n${SHADOW_SKIP}` }
+  let stored = ``
+  try {
+    await deps.store({ at: now, since, text, facts })
+  } catch (error) {
+    stored = `${notStored(error)}\n`
+  }
+  const code = stored ? 1 : 0
+  if (!pushesLive(deps.env)) return { code, text: `${text}\n\n${stored}${SHADOW_SKIP}` }
   const body = fitPush(text, NTFY_MAX_BYTES, `deno task engine:report --since ${parsed.since}`)
   const outcome = await deps.push({ kind: PushKind.Digest, title: DIGEST_TITLE, body }, null)
   const said = outcome.sent ? `Push: ${outcome.detail}.` : `Push not sent: ${outcome.detail}.`
-  return { code: 0, text: `${text}\n\n${said}` }
+  return { code, text: `${text}\n\n${stored}${said}` }
+}
+
+/** The longest part of a store error the output keeps, so a database error cannot flood it. */
+const ERROR_MAX = 200
+
+/** The line the output gets when the digest could not be stored. */
+export function notStored(error: unknown): string {
+  return `Digest not stored: ${String((error as Error)?.message ?? error).slice(0, ERROR_MAX)}.`
 }

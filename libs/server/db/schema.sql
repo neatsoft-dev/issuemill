@@ -2470,6 +2470,22 @@ CREATE TABLE pushes (
 
 CREATE INDEX pushes_by_kind ON pushes (kind, at);
 
+-- The new engine's daily digests (docs/engine-report.md): one row per `engine:report --ntfy` run,
+-- shadow mode included.
+CREATE TABLE digests (
+    id UUID PRIMARY KEY,
+    -- When it was made: the window's end.
+    at TIMESTAMPTZ(3) NOT NULL,
+    -- The window's start.
+    since TIMESTAMPTZ(3) NOT NULL,
+    -- The whole report as printed, never the push's cut body.
+    text TEXT NOT NULL,
+    -- The facts the text was made from: the `Digest` object of libs/server/engine-report/digest.ts.
+    facts JSONB NOT NULL
+);
+
+CREATE INDEX digests_by_at ON digests (at DESC);
+
 -- The new engine's asks (docs/engine-asks.md): everything that waits on the owner, one row per
 -- source, kind and question.
 CREATE TABLE asks (

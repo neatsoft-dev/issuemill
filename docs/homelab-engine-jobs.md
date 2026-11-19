@@ -50,8 +50,8 @@ after the pass it is in. The old engine is untouched either way.
 ## The daily report
 
 A systemd user timer writes the new engine's daily report at 09:00 every day
-([engine-report.md](engine-report.md)). Until the handover it pushes nothing: the report goes to
-the journal only.
+([engine-report.md](engine-report.md)). Each run stores the report as a `digests` row. Until the
+handover it pushes nothing: the report goes to the journal and that row only.
 
 Install or refresh it:
 

@@ -1,8 +1,9 @@
 /**
  * `deno task engine:report [--since <duration>] [--ntfy]`: the new engine's daily report from the
- * mirror tables, read only (docs/engine-report.md). Wires the command to this host: Postgres from
- * the `DB_*` variables, `gh` for the obstacles, `git` for the memory checkout, and the push module
- * as `engine:push` has it. Prints the report and exits with the command's code. It runs no program
+ * mirror tables (docs/engine-report.md). Without `--ntfy` it only reads; with it, it stores the
+ * digest as a `digests` row and records a push it sends. Wires the command to this host: Postgres
+ * from the `DB_*` variables, `gh` for the obstacles, `git` for the memory checkout, and the push
+ * module as `engine:push` has it. Prints the report and exits with the command's code. It runs no program
  * but `gh`, `gitleaks` and `git`.
  *
  * @module
@@ -15,6 +16,7 @@ import { main as reportCli } from "../../libs/server/engine-report/cli.ts"
 import { memoryDir, readMemory } from "../../libs/server/engine-report/memory.ts"
 import { readObstacles } from "../../libs/server/engine-report/obstacles.ts"
 import { readDigest } from "../../libs/server/engine-report/read.ts"
+import { storeDigest } from "../../libs/server/engine-report/store.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
 import { hostPusher } from "./engine-run.ts"
 
@@ -47,6 +49,7 @@ export async function main(args: string[]): Promise<number> {
       memory: () => readMemory(exec, memoryDir(processEnv)),
       env: processEnv,
       push: hostPusher(sql, processEnv),
+      store: (digest) => storeDigest(sql, digest),
     })
     console.log(outcome.text)
     return outcome.code
