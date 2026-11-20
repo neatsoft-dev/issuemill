@@ -2,11 +2,14 @@
  * Answered decisions (docs/engine-queue.md, "Answered decisions"): the owner's live answer to the
  * decision a blocked run asked queues its item again, with the question and the answer in the
  * handoff the next run reads. The wording is the old engine's (`src/asks.ts`).
+ * Marked done (docs/engine-queue.md, "Marked done"): the owner's live Mark done of a blocked item
+ * or of a run's action queues that item again the same way.
  *
  * @module
  */
 import type postgres from "postgres"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { IN_PROGRESS } from "./close-out.ts"
 import type { GitHub } from "./github.ts"
 import { hasLabel } from "./plan.ts"
 import { QueueStatus } from "./queue.ts"
@@ -75,24 +78,55 @@ export interface ReadyAnswers {
 }
 
 /**
- * Takes `needs-decision` off each issue with a live answer, because the plan refuses an issue that
- * carries it. Runs outside the tick's transaction, so no row lock is held during a `gh` call. An
- * issue GitHub fails on is left out, so its item stays blocked and the next pass tries again.
+ * The issues whose blocked item a live Mark done would queue again ({@link applyDone}), and whether
+ * that item names no run.
+ */
+const doneIssues = (sql: postgres.Sql) =>
+  sql<{ issue: string; noRun: boolean }[]>`
+    SELECT q.issue, q.run_id IS NULL AS "noRun" FROM ask_answers ans
+    JOIN queue_items q ON q.issue = ans.issue AND q.status = ${QueueStatus.Blocked}
+      AND q.updated_at = ans.blocked_since
+    WHERE ans.kind = 'done' AND ans.ask_id IS NULL
+      AND ans.undone_at IS NULL AND ans.applied_at IS NULL
+    UNION
+    SELECT q.issue, false FROM ask_answers ans
+    JOIN asks a ON a.id = ans.ask_id
+    JOIN queue_items q ON q.run_id = a.run_id AND q.status = ${QueueStatus.Blocked}
+    WHERE ans.kind = 'done' AND ans.undone_at IS NULL AND ans.applied_at IS NULL
+      AND a.closed_at IS NULL AND a.kind = 'action' AND a.source = 'run:' || a.run_id::text
+    ORDER BY issue`
+
+/**
+ * Takes `needs-decision` off each issue with a live answer, or a live Mark done that would queue its
+ * item again, because the plan refuses an issue that carries it. A Mark done of an item that names
+ * no run also takes `in-progress` off: no run the engine knows of claims that issue, the owner's
+ * Mark done releases it, and no later pass then drops the item for that label. Runs outside the
+ * tick's transaction, so no row lock is held during a `gh` call. An issue GitHub fails on is left
+ * out, so its item stays blocked and the next pass tries again.
  */
 export async function readyAnswers(sql: postgres.Sql, github: GitHub): Promise<ReadyAnswers> {
-  const rows = await sql<{ issue: string }[]>`
+  const decided = await sql<{ issue: string }[]>`
     SELECT DISTINCT q.issue ${liveAnswers(sql)} ORDER BY q.issue`
+  const kinds = new Map(decided.map(({ issue }) => [issue, `decision`]))
+  const released = new Set<string>()
+  for (const { issue, noRun } of await doneIssues(sql)) {
+    if (!kinds.has(issue)) kinds.set(issue, `done`)
+    if (noRun) released.add(issue)
+  }
   const ready = new Set<string>()
   const lines: string[] = []
-  for (const { issue } of rows) {
+  for (const [issue, kind] of kinds) {
     try {
       const view = await github.viewIssue(issue)
       // `gh` may refuse to remove a label the repository does not have.
       if (hasLabel(view, NEEDS_DECISION)) await github.removeLabel(issue, NEEDS_DECISION)
+      if (released.has(issue) && hasLabel(view, IN_PROGRESS)) {
+        await github.removeLabel(issue, IN_PROGRESS)
+      }
       ready.add(issue)
     } catch (error) {
       const why = (error as Error).message.replace(/\s+/g, ` `).slice(0, ERROR_MAX)
-      lines.push(`decision answer waits: ${issue}: ${why}`)
+      lines.push(`${kind} answer waits: ${issue}: ${why}`)
     }
   }
   return { ready, lines }
@@ -131,6 +165,119 @@ export async function applyAnswers(
       UPDATE asks SET answer = ${answer}, answered_at = ${now}, closed_at = ${now}
       WHERE id = ${row.askId}`
     lines.push(`decision answered: ${row.issue}`)
+  }
+  await announceEngineChange(tx, lines.length)
+  return lines
+}
+
+/** The handoff section a Mark done adds: what was asked and the note, each only when there is one. */
+export function doneSection(asked: string | null, note: string | null): string {
+  return [
+    `## The owner marked this done`,
+    ...(asked?.trim() ? [`What was asked:`, quote(asked)] : []),
+    ...(note?.trim() ? [`Note:`, quote(note)] : []),
+  ].join(`\n\n`)
+}
+
+/** What a run's action ask's `answer` holds once the owner has marked it done. */
+export const doneAnswer = (note: string | null) =>
+  [`Marked done.`, note?.trim() ?? ``].filter(Boolean).join(`\n\n`)
+
+/** A live Mark done of a blocked item still blocked since the time the owner saw. */
+interface DoneItem {
+  answerId: string
+  issue: string
+  reason: string | null
+  handoff: string | null
+  note: string | null
+}
+
+/** A live Mark done of a run's open action ask. */
+interface DoneAction {
+  answerId: string
+  askId: string
+  issue: string | null
+  question: string
+  runId: string
+  note: string | null
+}
+
+/**
+ * Queues `issue`'s blocked item again as an answered decision's is, at rank 0 with `attempts` and
+ * `run_id` kept, and `section` after its `handoff`. Answers whether a row changed.
+ */
+async function requeue(
+  tx: postgres.TransactionSql,
+  now: Date,
+  issue: string,
+  handoff: string | null,
+  section: string,
+): Promise<boolean> {
+  const { count } = await tx`
+    UPDATE queue_items SET status = ${QueueStatus.Queued}, rank = 0, reason = NULL,
+      waits_on = '{}', lease_until = NULL, handoff = ${handoffWith(handoff, section)},
+      updated_at = ${now}
+    WHERE issue = ${issue} AND status = ${QueueStatus.Blocked}`
+  return count > 0
+}
+
+/**
+ * Applies the owner's live Mark done answers (docs/engine-queue.md, "Marked done"). One to a
+ * blocked item queues that item again when it is still blocked since the time the owner saw, at
+ * rank 0 with its `attempts` and `run_id` kept and the done section in its handoff; one to a run's
+ * open action ask closes the ask and queues the item blocked on that run, if any, the same way.
+ * Either sets the answer's `applied_at`. Only an item of a `ready` issue ({@link readyAnswers})
+ * is queued: an answer whose item's issue is not ready waits for the next pass. A Mark done whose
+ * item is no longer blocked since that time stays live and changes nothing; one to any other ask is
+ * not this function's. The answer and ask rows stay locked until the tick commits, so an Undo
+ * either lands first, which fails this pass, or waits and finds the answer applied. A second call
+ * finds nothing live and changes nothing. Answers one line per applied answer.
+ */
+export async function applyDone(
+  tx: postgres.TransactionSql,
+  now: Date,
+  ready: ReadonlySet<string>,
+): Promise<string[]> {
+  const lines: string[] = []
+  const items = await tx<DoneItem[]>`
+    SELECT ans.id AS "answerId", q.issue, q.reason, q.handoff, ans.note
+    FROM ask_answers ans
+    JOIN queue_items q ON q.issue = ans.issue AND q.status = ${QueueStatus.Blocked}
+      AND q.updated_at = ans.blocked_since
+    WHERE ans.kind = 'done' AND ans.ask_id IS NULL
+      AND ans.undone_at IS NULL AND ans.applied_at IS NULL
+      AND q.issue = ANY(${[...ready]}::text[])
+    ORDER BY ans.answered_at, ans.id
+    FOR UPDATE OF ans, q`
+  for (const row of items) {
+    if (!await requeue(tx, now, row.issue, row.handoff, doneSection(row.reason, row.note))) continue
+    await tx`UPDATE ask_answers SET applied_at = ${now} WHERE id = ${row.answerId}`
+    lines.push(`done applied: ${row.issue}`)
+  }
+  const actions = await tx<DoneAction[]>`
+    SELECT ans.id AS "answerId", a.id AS "askId", a.issue, a.question, a.run_id AS "runId",
+      ans.note
+    FROM ask_answers ans
+    JOIN asks a ON a.id = ans.ask_id
+    WHERE ans.kind = 'done' AND ans.undone_at IS NULL AND ans.applied_at IS NULL
+      AND a.closed_at IS NULL AND a.kind = 'action' AND a.source = 'run:' || a.run_id::text
+    ORDER BY ans.answered_at, ans.id
+    FOR UPDATE OF ans, a`
+  for (const row of actions) {
+    const blocked = await tx<{ issue: string; handoff: string | null }[]>`
+      SELECT issue, handoff FROM queue_items
+      WHERE run_id = ${row.runId} AND status = ${QueueStatus.Blocked}
+      ORDER BY issue
+      FOR UPDATE`
+    // An action with no blocked item needs no GitHub step, so it is always ready.
+    if (blocked.some((item) => !ready.has(item.issue))) continue
+    await tx`
+      UPDATE asks SET answer = ${doneAnswer(row.note)}, answered_at = ${now}, closed_at = ${now}
+      WHERE id = ${row.askId}`
+    await tx`UPDATE ask_answers SET applied_at = ${now} WHERE id = ${row.answerId}`
+    const section = doneSection(row.question, row.note)
+    for (const item of blocked) await requeue(tx, now, item.issue, item.handoff, section)
+    lines.push(`done applied: ${row.issue ?? `ask ${row.askId}`}`)
   }
   await announceEngineChange(tx, lines.length)
   return lines

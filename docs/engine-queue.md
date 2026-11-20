@@ -824,6 +824,58 @@ The lead run starts as a red head's does, with the same room, and its own `ci_re
 gives the row back. File names are JSON-quoted, cut, and have every `<!--` broken up; the head
 branch's name never reaches the reason.
 
+### Marked done
+
+Mark done on Now's "Needs you" moves the queue too. A live Mark done (not undone, not applied yet,
+`ask_answers.applied_at`) targets one of two things:
+
+- **A blocked item.** `queue_items` holds that issue blocked and last changed at the moment the
+  owner saw it blocked (the answer's `blocked_since`). An item blocked again later, no longer
+  blocked, or not in `queue_items` (Now still reads blocked items from the old `engine_queue`,
+  [#304](https://github.com/spy4x/ringmaster-next/issues/304)) is left alone, and the answer stays
+  live.
+- **A run's action** (an ask of kind `action` sourced `run:<run id>`, still open), and the item
+  blocked on that run, if there is one. An item blocked on another run stays blocked.
+
+The plan and the start check refuse an issue labelled `needs-decision`, and one labelled
+`in-progress` unless they count the label as the engine's own claim, as they do for an item that
+names a run. So before its transaction, with the answered decisions, the tick removes from the
+issue of each item a live Mark done would queue:
+
+- `needs-decision`, always;
+- `in-progress`, when the item is a marked-done blocked item that names no run. A lead's label
+  outlives its run, no run the engine knows of claims the issue, and the owner's Mark done releases
+  it. With the label gone, no later pass drops the item for it, paused or not, and the next lead
+  claims the issue again with the label, as for any queued item. An action's item names its run,
+  and the kept `run_id` marks the lead's label as the item's own claim, as for an answered
+  decision, so that label stays.
+
+When GitHub cannot show the issue or refuses a removal, the tick logs one
+`done answer waits: <issue>: <error>` line, the item stays blocked, the answer stays live, and the
+next pass tries again. An action with no blocked item needs no GitHub call.
+
+Right after the answered decisions and also while paused, the tick queues each such item again: rank
+0, no reason, `waits_on` or lease, `attempts` and `run_id` kept. An action's ask closes with
+`Marked done.` and the note as its answer. Either sets the answer's `applied_at` and logs one
+`done applied: <issue>` line. The section added to the handoff names what was asked, the action's
+question or the item's block reason, and the note, each left out when there is none:
+
+```markdown
+## The owner marked this done
+
+What was asked:
+
+> Needs the owner's deploy key
+
+Note:
+
+> Key added.
+```
+
+A Mark done of any other ask, a GitHub question or a mirrored ask, is only posted on its issue
+([Answers posted on GitHub](#answers-posted-on-github)). Undo is refused once the answer is
+applied, and an Undo that commits while a pass runs fails that pass, as for a decision.
+
 ## Set the load limits
 
 The command `engine.load_limits.set` sets the engine's own load-hold limits, all five at once:

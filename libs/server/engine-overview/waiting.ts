@@ -175,10 +175,11 @@ export function waitingRows(
  * queue item is no longer blocked by that run: the old engine closes those on its next tick and
  * hides them until then. The old engine is switched off, so its GitHub asks are left out: the new
  * engine's own open GitHub asks (sourced `github:`) stand for them, and its `waiting_checks` say
- * how fresh they are. Of its other asks, only a run's open decision whose item is blocked on that
- * run is listed. A project's asks are those of its `project` column, its blocked
- * items those of its issues' repository, and its checks those of a repository with its name;
- * another project's ask never hides this project's blocked item.
+ * how fresh they are. Of its other asks, a run's open action is listed, so the owner can mark it
+ * done, and a run's open decision only while its item is blocked on that run. A project's asks are
+ * those of its `project` column, its blocked items those of its issues' repository, and its checks
+ * those of a repository with its name; another project's ask never hides this project's blocked
+ * item.
  */
 export async function readWaiting(
   sql: postgres.Sql,
@@ -199,6 +200,7 @@ export async function readWaiting(
       a.created_at AS "createdAt"
     FROM asks a
     WHERE a.closed_at IS NULL AND (a.source LIKE 'github:%'
+      OR (a.kind = 'action' AND a.source = 'run:' || a.run_id::text)
       OR (a.kind = 'decision' AND a.source = 'run:' || a.run_id::text
         AND EXISTS (SELECT 1 FROM queue_items q WHERE q.run_id = a.run_id
           AND q.status = ${QueueStatus.Blocked})))

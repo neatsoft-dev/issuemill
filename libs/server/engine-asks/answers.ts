@@ -113,8 +113,9 @@ export async function answerRow(
  * Undo: takes back the live answer `id` by setting its `undone_at`, so its row waits unanswered
  * again, in one transaction with its `ask.undone` audit row and a change notice. An id no answer
  * has is `not_found`; one undone already, one the tick has posted on GitHub (`commented_at`, as
- * the comment is public by then), or one whose own ask is closed because the tick applied it or
- * `closeStaleDecisions` found its item moved on, is `undone_already`; neither writes anything.
+ * the comment is public by then), a Mark done the tick has applied (`applied_at`, as its item has
+ * moved on), or one whose own ask is closed because the tick applied it or `closeStaleDecisions`
+ * found its item moved on, is `undone_already`; neither writes anything.
  */
 export async function undoAnswer(
   sql: postgres.Sql,
@@ -124,11 +125,11 @@ export async function undoAnswer(
   return await sql.begin(async (tx) => {
     const db = tx as unknown as postgres.Sql
     // Its own statement: it waits for a tick applying or posting this answer, so the update
-    // below takes a newer snapshot and sees the ask closed or the answer commented.
+    // below takes a newer snapshot and sees the ask closed or the answer commented or applied.
     await db`SELECT 1 FROM ask_answers WHERE id = ${id} FOR UPDATE`
     const [undone] = await db<{ askId: string | null; issue: string | null; since: Date | null }[]>`
       UPDATE ask_answers ans SET undone_at = now()
-      WHERE ans.id = ${id} AND ans.undone_at IS NULL AND ans.commented_at IS NULL
+      WHERE ans.id = ${id} AND ans.undone_at IS NULL AND ans.commented_at IS NULL AND ans.applied_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM asks a WHERE a.id = ans.ask_id AND a.closed_at IS NOT NULL)
       RETURNING ans.ask_id AS "askId", ans.issue, ans.blocked_since AS since`
     if (!undone) {

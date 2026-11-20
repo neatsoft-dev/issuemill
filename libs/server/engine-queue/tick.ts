@@ -15,7 +15,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { checkWaiting, type WaitingOutcome } from "@server/engine-waiting/waiting.ts"
 import type { SecretScan } from "@server/engine-pushes/scan.ts"
 import { postAnswers, sqlCommentStore } from "./answer-comments.ts"
-import { applyAnswers, readyAnswers } from "./answered.ts"
+import { applyAnswers, applyDone, readyAnswers } from "./answered.ts"
 import {
   queueBlockers,
   replan,
@@ -317,6 +317,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
     for (const issue of await expireClaims(tx, now)) lines.push(`lease expired: ${issue}`)
     // Before the stops too, so a paused pass applies an answer, and the rows below show its item.
     lines.push(...await applyAnswers(tx, now, answers.ready))
+    lines.push(...await applyDone(tx, now, answers.ready))
     const live = await liveProjects(tx)
     const mirrored = await readInputs(tx, now)
     const inputs = live.size > 0

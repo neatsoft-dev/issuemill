@@ -8,7 +8,13 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { type AnswerActor, answerRow, undoAnswer } from "@server/engine-asks/answers.ts"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
-import { applyAnswers, decisionSection, readyAnswers } from "@server/engine-queue/answered.ts"
+import {
+  applyAnswers,
+  applyDone,
+  decisionSection,
+  doneSection,
+  readyAnswers,
+} from "@server/engine-queue/answered.ts"
 import { ghCli, type GitHub } from "@server/engine-queue/github.ts"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
 import { TEXT_MAX } from "@server/engine-queue/refs.ts"
@@ -394,7 +400,7 @@ Deno.test(`applying an answer tells open dashboards to read again`, async () => 
   })
 })
 
-Deno.test(`Now lists a run's open decision blocked on it and a GitHub ask, and hides every other ask`, async () => {
+Deno.test(`Now lists a run's open decision blocked on it, a run's open action and a GitHub ask, and hides every other ask`, async () => {
   await withSchema(async (sql, app) => {
     const listed = await scene(sql, { answer: null })
     await scene(sql, { answer: null, otherRun: true })
@@ -402,15 +408,27 @@ Deno.test(`Now lists a run's open decision blocked on it and a GitHub ask, and h
     await scene(sql, { answer: null, closedAt: EARLIER })
     await scene(sql, { answer: null, source: `ask:{run}` })
     const github = await scene(sql, { answer: null, source: `github:spy4x/financy#1` })
-    await scene(sql, { answer: null, kind: `action` })
+    const action = await scene(sql, { answer: null, kind: `action` })
+    await scene(sql, { answer: null, kind: `action`, closedAt: EARLIER })
+    // The item Now reads as blocked on the action's run: the action stands for it.
+    await sql`INSERT INTO engine_queue (issue, title, source, rank, status, reason, run_id,
+        planned_at, updated_at)
+      VALUES (${action.issue}, 'Fix sync', 'p1', 4, 'blocked', ${QUESTION}, ${action.runId},
+        ${EARLIER}, ${EARLIER})`
     const { rows } = await readWaiting(app)
-    expect(rows.map((row) => row.askId).sort()).toEqual([listed.askId, github.askId].sort())
+    expect(rows.map((row) => row.askId).sort()).toEqual(
+      [listed.askId, github.askId, action.askId].sort(),
+    )
     expect(rows.find((row) => row.askId === listed.askId)).toMatchObject({
       kind: `decision`,
       issue: listed.issue,
       project: `financy`,
     })
-    expect((await readWaiting(app, `financy`)).rows).toHaveLength(2)
+    expect(rows.find((row) => row.askId === action.askId)).toMatchObject({
+      kind: `action`,
+      issue: action.issue,
+    })
+    expect((await readWaiting(app, `financy`)).rows).toHaveLength(3)
     expect((await readWaiting(app, `seed`)).rows).toHaveLength(0)
   })
 })
@@ -470,10 +488,10 @@ const tickWith = (sql: postgres.Sql, fake: ReturnType<typeof fakeGh>) =>
 const removals = (fake: ReturnType<typeof fakeGh>) =>
   fake.calls.filter((call) => call[1] === `issue` && call[2] === `edit`)
 
-/** The one removal of `needs-decision` from `ref`, as `gh` receives it. */
-const removalOf = (ref: string) => {
+/** The one removal of `label` from `ref`, as `gh` receives it. */
+const removalOf = (ref: string, label = `needs-decision`) => {
   const [repo, n] = ref.split(`#`)
-  return [`gh`, `issue`, `edit`, n, `-R`, repo, `--remove-label`, `needs-decision`]
+  return [`gh`, `issue`, `edit`, n, `-R`, repo, `--remove-label`, label]
 }
 
 const LABELLED = [`p1-critical`, `needs-decision`, `in-progress`]
@@ -752,5 +770,372 @@ Deno.test(`the next run's brief carries the question and the answer`, async () =
     expect(brief).toContain(`## The owner's decision`)
     expect(brief).toContain(`> Ship v2?`)
     expect(brief).toContain(`> Picked "Ship".\n>\n> Tell the client.`)
+  })
+})
+
+/** The reason a blocked item without an ask gives (docs/engine-queue.md, "Marked done"). */
+const BLOCK_REASON = `Needs the owner's deploy key`
+
+/** What {@link blockedDone} lays over a blocked item and the owner's Mark done of it. */
+interface BlockedDoneOver {
+  status?: QueueStatus
+  /** When the item was last changed; the Mark done names {@link EARLIER}. */
+  updatedAt?: Date
+  handoff?: string | null
+  note?: string | null
+  undoneAt?: Date | null
+  /** The item names no run, as every blocked item of the live queue does. */
+  noRun?: boolean
+}
+
+/** Adds a blocked item of its own run and the owner's Mark done of it; answers their ids. */
+async function blockedDone(sql: postgres.Sql, over: BlockedDoneOver = {}) {
+  const runId = over.noRun ? null : await addRun(sql)
+  const issue = `spy4x/financy#${++issueNumber}`
+  await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, reason,
+      waits_on, run_id, lease_until, handoff, attempts, planned_at, updated_at)
+    VALUES (${uuidV7()}, ${issue}, 'financy', 'Fix sync', 'p1', 4,
+      ${over.status ?? QueueStatus.Blocked}, ${BLOCK_REASON},
+      ${sql.array([`spy4x/financy#900`])}, ${runId}, null, ${over.handoff ?? null}, 1,
+      ${EARLIER}, ${over.updatedAt ?? EARLIER})`
+  const answerId = uuidV7()
+  await sql`INSERT INTO ask_answers (id, issue, blocked_since, kind, note, answered_by,
+      answered_at, undone_at)
+    VALUES (${answerId}, ${issue}, ${EARLIER}, 'done',
+      ${over.note === undefined ? `Key added.` : over.note}, 1, ${EARLIER},
+      ${over.undoneAt ?? null})`
+  return { runId, issue, answerId }
+}
+
+/** A run's open action ask, its item, and the owner's Mark done of it. */
+const actionDone = (sql: postgres.Sql, over: SceneOver = {}) =>
+  scene(sql, {
+    kind: `action`,
+    answer: { kind: `done`, index: null, label: null, note: `Deployed.` },
+    ...over,
+  })
+
+/**
+ * Applies the live Mark done answers in a transaction of its own, as of `at`, with every issue
+ * ready, as a pass whose `gh` calls all worked does; answers its lines.
+ */
+const markDone = (sql: postgres.Sql, at = NOW) =>
+  sql.begin(async (tx) => {
+    const rows = await tx<{ issue: string }[]>`SELECT issue FROM queue_items`
+    return await applyDone(tx, at, new Set(rows.map(({ issue }) => issue)))
+  })
+
+const appliedAt = async (sql: postgres.Sql, id: string) =>
+  (await sql`SELECT applied_at FROM ask_answers WHERE id = ${id}`)[0].applied_at
+
+/** Applies Mark done answers and expects `made`'s item and answer to stay as they were. */
+async function expectDoneUntouched(sql: postgres.Sql, made: { issue: string; answerId: string }) {
+  const before = await itemOf(sql, made.issue)
+  expect(await markDone(sql)).toEqual([])
+  expect(await itemOf(sql, made.issue)).toEqual(before)
+  expect(await appliedAt(sql, made.answerId)).toBeNull()
+}
+
+Deno.test(`Mark done of a blocked item queues it at rank 0 with the reason and the note`, async () => {
+  await withSchema(async (sql) => {
+    const made = await blockedDone(sql, { handoff: `Next: open the PR.` })
+    expect(await markDone(sql)).toEqual([`done applied: ${made.issue}`])
+    expect(await itemOf(sql, made.issue)).toEqual({
+      status: QueueStatus.Queued,
+      rank: 0,
+      reason: null,
+      waits_on: [],
+      run_id: made.runId,
+      lease_until: null,
+      handoff: [
+        `Next: open the PR.`,
+        `## The owner marked this done`,
+        `What was asked:`,
+        `> Needs the owner's deploy key`,
+        `Note:`,
+        `> Key added.`,
+      ].join(`\n\n`),
+      attempts: 1,
+      updated_at: NOW,
+    })
+    expect(await appliedAt(sql, made.answerId)).toEqual(NOW)
+  })
+})
+
+Deno.test(`Mark done without a note leaves the note out of the section`, async () => {
+  await withSchema(async (sql) => {
+    const made = await blockedDone(sql, { note: null })
+    await markDone(sql)
+    expect((await itemOf(sql, made.issue)).handoff).toBe(doneSection(BLOCK_REASON, null))
+    expect(doneSection(BLOCK_REASON, null)).not.toContain(`Note:`)
+    expect(doneSection(null, null)).toBe(`## The owner marked this done`)
+  })
+})
+
+Deno.test(`Mark done of an item blocked again since the owner saw it changes nothing`, async () => {
+  await withSchema(async (sql) => {
+    await expectDoneUntouched(sql, await blockedDone(sql, { updatedAt: LATER }))
+  })
+})
+
+Deno.test(`Mark done of an item that is no longer blocked changes nothing`, async () => {
+  await withSchema(async (sql) => {
+    for (const status of [QueueStatus.Queued, QueueStatus.Done]) {
+      await expectDoneUntouched(sql, await blockedDone(sql, { status }))
+    }
+  })
+})
+
+Deno.test(`an undone Mark done leaves the item blocked`, async () => {
+  await withSchema(async (sql) => {
+    await expectDoneUntouched(sql, await blockedDone(sql, { undoneAt: EARLIER }))
+  })
+})
+
+Deno.test(`a second Mark done pass changes nothing`, async () => {
+  await withSchema(async (sql) => {
+    const blocked = await blockedDone(sql)
+    const action = await actionDone(sql)
+    await markDone(sql)
+    const before = [
+      await itemOf(sql, blocked.issue),
+      await itemOf(sql, action.issue),
+      await askOf(sql, action.askId),
+    ]
+    expect(await markDone(sql, LATER)).toEqual([])
+    expect([
+      await itemOf(sql, blocked.issue),
+      await itemOf(sql, action.issue),
+      await askOf(sql, action.askId),
+    ]).toEqual(before)
+  })
+})
+
+Deno.test(`Mark done of a run's action closes it and queues the item blocked on that run`, async () => {
+  await withSchema(async (sql) => {
+    const made = await actionDone(sql)
+    expect(await markDone(sql)).toEqual([`done applied: ${made.issue}`])
+    expect(await askOf(sql, made.askId)).toEqual({
+      answer: `Marked done.\n\nDeployed.`,
+      answered_at: NOW,
+      closed_at: NOW,
+    })
+    expect(await itemOf(sql, made.issue)).toMatchObject({
+      status: QueueStatus.Queued,
+      rank: 0,
+      reason: null,
+      waits_on: [],
+      run_id: made.runId,
+      attempts: 1,
+      handoff: doneSection(QUESTION, `Deployed.`),
+    })
+    expect(await appliedAt(sql, made.answerId)).toEqual(NOW)
+  })
+})
+
+Deno.test(`Mark done of a run's action without a blocked item still closes the action`, async () => {
+  await withSchema(async (sql) => {
+    const made = await actionDone(sql, { status: QueueStatus.Queued })
+    const before = await itemOf(sql, made.issue)
+    expect(await markDone(sql)).toEqual([`done applied: ${made.issue}`])
+    expect((await askOf(sql, made.askId)).closed_at).toEqual(NOW)
+    expect(await itemOf(sql, made.issue)).toEqual(before)
+  })
+})
+
+Deno.test(`Mark done of a run's action leaves an item blocked on another run blocked`, async () => {
+  await withSchema(async (sql) => {
+    const made = await actionDone(sql, { otherRun: true })
+    const before = await itemOf(sql, made.issue)
+    await markDone(sql)
+    expect((await askOf(sql, made.askId)).closed_at).toEqual(NOW)
+    expect(await itemOf(sql, made.issue)).toEqual(before)
+  })
+})
+
+Deno.test(`Mark done of a GitHub ask or a run's decision is not applied`, async () => {
+  await withSchema(async (sql) => {
+    const others: SceneOver[] = [
+      { source: `github:spy4x/financy#1` },
+      { kind: `action`, source: `github:spy4x/financy#2` },
+      { kind: `decision` },
+    ]
+    for (const over of others) {
+      const made = await actionDone(sql, over)
+      const before = [await itemOf(sql, made.issue), await askOf(sql, made.askId)]
+      expect(await markDone(sql)).toEqual([])
+      expect([await itemOf(sql, made.issue), await askOf(sql, made.askId)]).toEqual(before)
+      expect(await appliedAt(sql, made.answerId)).toBeNull()
+    }
+  })
+})
+
+Deno.test(`Undo of an applied Mark done reports undone already and writes nothing`, async () => {
+  await withSchema(async (sql, app) => {
+    const actor = await operator(sql)
+    const made = await blockedDone(sql)
+    await markDone(sql)
+    expect(await undoAnswer(app, made.answerId, actor)).toBe(`undone_already`)
+    const [answer] = await sql`SELECT undone_at FROM ask_answers WHERE id = ${made.answerId}`
+    expect(answer.undone_at).toBeNull()
+    expect(await sql`SELECT 1 FROM audit_events WHERE entity_id = ${made.answerId}`).toHaveLength(0)
+  })
+})
+
+Deno.test(`Undo during a pass that applies a Mark done waits and reports undone already`, async () => {
+  await withSchema(async (sql, app) => {
+    const actor = await operator(sql)
+    const made = await blockedDone(sql)
+    let undo: Promise<unknown> = Promise.resolve()
+    await sql.begin(`ISOLATION LEVEL REPEATABLE READ`, async (tx) => {
+      await applyDone(tx, NOW, new Set([made.issue]))
+      undo = undoAnswer(app, made.answerId, actor)
+      const deadline = Date.now() + 5000
+      while (true) {
+        const waiting = await sql`SELECT 1 FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock'
+            AND query LIKE '%ask_answers%'`
+        if (waiting.length > 0) break
+        if (Date.now() > deadline) throw new Error(`Undo never waited for the pass`)
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+    })
+    expect(await undo).toBe(`undone_already`)
+    const [answer] = await sql`SELECT undone_at, applied_at FROM ask_answers
+      WHERE id = ${made.answerId}`
+    expect(answer).toEqual({ undone_at: null, applied_at: NOW })
+    expect((await itemOf(sql, made.issue)).status).toBe(QueueStatus.Queued)
+  })
+})
+
+Deno.test(`Undo of a Mark done committed after a pass began fails that pass, so the item stays blocked`, async () => {
+  await withSchema(async (sql, app) => {
+    const actor = await operator(sql)
+    const made = await blockedDone(sql)
+    const pass = sql.begin(`ISOLATION LEVEL REPEATABLE READ`, async (tx) => {
+      await tx`SELECT 1 FROM queue_items`
+      expect(await undoAnswer(app, made.answerId, actor)).toBe(`undone`)
+      await applyDone(tx, NOW, new Set([made.issue]))
+    })
+    await expect(pass).rejects.toThrow(`could not serialize access`)
+    await expectDoneUntouched(sql, made)
+  })
+})
+
+Deno.test(`a paused tick applies a Mark done anyway`, async () => {
+  await withSchema(async (sql) => {
+    await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', 'owner away')`
+    const made = await blockedDone(sql)
+    const result = await tickWith(sql, githubWith(made.issue, [`p1-critical`]))
+    expect(result?.lines).toContain(`done applied: ${made.issue}`)
+    expect((await itemOf(sql, made.issue)).status).toBe(QueueStatus.Queued)
+  })
+})
+
+Deno.test(`Mark done near the handoff cap shortens the old handoff and keeps the section whole`, async () => {
+  await withSchema(async (sql) => {
+    const made = await blockedDone(sql, { handoff: `h`.repeat(TEXT_MAX - 10) })
+    await markDone(sql)
+    const { handoff } = await itemOf(sql, made.issue)
+    expect(handoff).toHaveLength(TEXT_MAX)
+    expect(handoff.endsWith(`h\n\n${doneSection(BLOCK_REASON, `Key added.`)}`)).toBe(true)
+  })
+})
+
+/** Expects `issue`'s item queued with the Mark done section in its handoff. */
+async function expectDoneQueued(sql: postgres.Sql, issue: string) {
+  expect(await itemOf(sql, issue)).toMatchObject({
+    status: QueueStatus.Queued,
+    handoff: expect.stringContaining(`## The owner marked this done`),
+  })
+}
+
+/** A focus item that names no run, on an issue its lead left `in-progress`, and its Mark done. */
+async function noRunDone(sql: postgres.Sql) {
+  await focusFinancy(sql)
+  const made = await blockedDone(sql, { noRun: true })
+  return { made, fake: githubWith(made.issue, [`p1-critical`, `in-progress`]) }
+}
+
+Deno.test(`Mark done of an item with no run removes in-progress, so a paused pass and the next keep it`, async () => {
+  await withSchema(async (sql) => {
+    const { made, fake } = await noRunDone(sql)
+    await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', 'owner away')`
+    expect((await tickWith(sql, fake))?.lines).toContain(`done applied: ${made.issue}`)
+    await sql`DELETE FROM engine_meta WHERE key = 'paused'`
+    const next = await tickWith(sql, fake)
+    expect(next?.lines.some((line) => line.startsWith(`planned `))).toBe(true)
+    await expectDoneQueued(sql, made.issue)
+    expect(removals(fake)).toEqual([removalOf(made.issue, `in-progress`)])
+  })
+})
+
+Deno.test(`Mark done of an item with no run keeps it queued through two unpaused passes`, async () => {
+  await withSchema(async (sql) => {
+    const { made, fake } = await noRunDone(sql)
+    expect((await tickWith(sql, fake))?.lines).toContain(`done applied: ${made.issue}`)
+    await tickWith(sql, fake)
+    await expectDoneQueued(sql, made.issue)
+    expect(removals(fake)).toEqual([removalOf(made.issue, `in-progress`)])
+  })
+})
+
+Deno.test(`Mark done of a run's action leaves its lead's in-progress label on the issue`, async () => {
+  await withSchema(async (sql) => {
+    await focusFinancy(sql)
+    const made = await actionDone(sql)
+    const fake = githubWith(made.issue, [`p1-critical`, `in-progress`])
+    expect((await tickWith(sql, fake))?.lines).toContain(`done applied: ${made.issue}`)
+    await tickWith(sql, fake)
+    expect(removals(fake)).toEqual([])
+    await expectDoneQueued(sql, made.issue)
+    expect((await itemOf(sql, made.issue)).run_id).toBe(made.runId)
+  })
+})
+
+Deno.test(`Mark done removes needs-decision so its item survives the pass`, async () => {
+  await withSchema(async (sql) => {
+    await focusFinancy(sql)
+    const made = await blockedDone(sql, { noRun: true })
+    const fake = githubWith(made.issue, [`p1-critical`, `needs-decision`])
+    expect((await tickWith(sql, fake))?.lines).toContain(`done applied: ${made.issue}`)
+    await expectDoneQueued(sql, made.issue)
+    expect(removals(fake)).toEqual([removalOf(made.issue)])
+  })
+})
+
+/**
+ * Marks done an item with no run on an issue labelled `labels`, has GitHub refuse the label's
+ * removal, and expects one waiting line, the item still blocked and the answer unapplied.
+ */
+async function expectRefusedRemovalWaits(sql: postgres.Sql, labels: string[]) {
+  await focusFinancy(sql)
+  const made = await blockedDone(sql, { noRun: true })
+  const fake = githubWith(made.issue, labels)
+  fake.refused.add(`label ${made.issue}`)
+  const result = await tickWith(sql, fake)
+  expect(result?.lines.filter((line) => line.startsWith(`done answer waits:`))).toEqual([
+    `done answer waits: ${made.issue}: gh issue edit failed: GitHub refused the label removal`,
+  ])
+  expect((await itemOf(sql, made.issue)).status).toBe(QueueStatus.Blocked)
+  expect(await appliedAt(sql, made.answerId)).toBeNull()
+}
+
+Deno.test(`a refused needs-decision removal keeps a done item blocked and its answer unapplied`, async () => {
+  await withSchema((sql) => expectRefusedRemovalWaits(sql, [`p1-critical`, `needs-decision`]))
+})
+
+Deno.test(`a refused in-progress removal keeps a done item blocked and its answer unapplied`, async () => {
+  await withSchema((sql) => expectRefusedRemovalWaits(sql, [`p1-critical`, `in-progress`]))
+})
+
+Deno.test(`Mark done of a run's action with no blocked item closes it while GitHub is down`, async () => {
+  await withSchema(async (sql) => {
+    await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', 'owner away')`
+    const made = await actionDone(sql, { status: QueueStatus.Queued })
+    const down = ghCli(() => Promise.reject(new Error(`gh unreachable`)))
+    expect((await tickOn(sql, down))?.lines).toContain(`done applied: ${made.issue}`)
+    expect((await askOf(sql, made.askId)).closed_at).toEqual(NOW)
+    expect(await appliedAt(sql, made.answerId)).toEqual(NOW)
   })
 })

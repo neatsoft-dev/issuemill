@@ -8,8 +8,9 @@ push.
 
 Until the handover ([spy4x/ringmaster#60](https://github.com/spy4x/ringmaster/issues/60)), the
 "Needs you" card on Now reads the mirrored `engine_asks`, except their GitHub asks, and of the
-`asks` table every open GitHub ask (source `github:`) and a run's own decision while its item is
-blocked on that run. The old engine is switched off, so its GitHub asks are frozen and the new
+`asks` table every open GitHub ask (source `github:`), a run's own open action, which stands for
+the item blocked on that run, and a run's own decision while its item is blocked on that run. The
+old engine is switched off, so its GitHub asks are frozen and the new
 engine's stand for them. What Now lists is answered in Now's answer panel
 ([engine-overview.md](engine-overview.md#now)), or in place on its run's page
 ([engine-run-page.md](engine-run-page.md#needs-you)), through the API of
@@ -92,8 +93,8 @@ its index entry under Postgres's limit in any script. Ids are UUID version 7.
 
 ## Answers to "Needs you"
 
-Now's "Needs you" rows, the mirrored asks, the new engine's own GitHub asks and decisions whose
-item is blocked on the run that asked, and blocked queue items, can be answered: a decision with
+Now's "Needs you" rows, the mirrored asks, the new engine's own GitHub asks, actions and decisions
+whose item is blocked on the run that asked, and blocked queue items, can be answered: a decision with
 one of its options, a note, or both; a GitHub question with one of its parsed options, or else as
 any other ask; any other ask and a blocked item with **Mark done** and an optional note. Undo takes
 an answer back until the tick has posted or applied it. A run's page answers the same rows of that
@@ -103,7 +104,9 @@ file. The next tick posts every answer once as a comment on its issue, when that
 owner's, and takes `needs-decision` off it
 ([engine-queue.md](engine-queue.md#answers-posted-on-github)); the old engine commented on a run's
 pull request instead. It also applies the answer to one of the new engine's own decisions: it
-closes the ask and queues the item again ([engine-queue.md](engine-queue.md#answered-decisions)).
+closes the ask and queues the item again ([engine-queue.md](engine-queue.md#answered-decisions)),
+and a Mark done of a blocked item or of a run's own action queues that item again
+([engine-queue.md](engine-queue.md#marked-done)).
 
 **You need:** an account with the administrator role, and its second factor. Anyone else
 signed in gets 403 `ENGINE_ADMIN_ONLY`, and nothing is stored.
@@ -141,13 +144,14 @@ Both take the same-origin check every signed-in write takes. Each refusal writes
 | 409    | `ASK_NOT_WAITING`       | Now does not list the row: the ask is closed, the decision's item is no longer blocked on its run, or the item is not blocked since that moment. |
 | 409    | `ASK_ANSWERED`          | The row has an answer that is not undone. Two answers at once: one wins. |
 | 404    | `ANSWER_NOT_FOUND`      | Undo of an id no answer has.                                             |
-| 409    | `ANSWER_UNDONE`         | Undo of an answer undone already, of one the tick has posted or filed on GitHub, or of one whose own ask is closed because the tick applied it. |
+| 409    | `ANSWER_UNDONE`         | Undo of an answer undone already, of one the tick has posted or filed on GitHub, or of one the tick has applied: a Mark done that moved its item or closed its action, or an answer whose own ask is closed. |
 
 One transaction writes the row in `ask_answers` (`2026_12_16_0015_ask_answers.sql`: the row's
 address, `answer` or `done`, the option's index and label, the note, who and when, `undone_at`
 for Undo, and `commented_at`, set by the tick once the answer is posted on GitHub, or its note filed as an issue
 ([engine-queue.md](engine-queue.md#notes-filed-as-issues)), or will never be,
-from `2026_12_16_0052_ask_answers_commented.sql`), an `audit_events` row of kind `ask.answered`, `ask.done` or `ask.undone` with the row's
+from `2026_12_16_0052_ask_answers_commented.sql`, and `applied_at`, set once the tick has applied a
+Mark done, from `2026_12_16_0056_ask_answers_applied.sql`), an `audit_events` row of kind `ask.answered`, `ask.done` or `ask.undone` with the row's
 address, the option's label and the note's length (never its text), and an engine change
 notification, so open dashboards read their data again. A partial unique index keeps one live
 answer per row. The table has no foreign key to the mirrored tables, which the mirror deletes and
