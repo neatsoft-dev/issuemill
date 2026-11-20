@@ -261,7 +261,9 @@ describe(`A Limits page's pause`, () => {
     let answer!: () => void
     const { seen, page } = fakeEngine({
       setPause: () =>
-        new Promise((resolve) => answer = () => resolve({ reason: `x`, previous: null })),
+        new Promise((resolve) =>
+          answer = () => resolve({ reason: `x`, previous: null, until: null })
+        ),
     })
     const done = page.changePause(`x`, null)
     page.dispose()
