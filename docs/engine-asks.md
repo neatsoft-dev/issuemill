@@ -141,11 +141,12 @@ Both take the same-origin check every signed-in write takes. Each refusal writes
 | 409    | `ASK_NOT_WAITING`       | Now does not list the row: the ask is closed, the decision's item is no longer blocked on its run, or the item is not blocked since that moment. |
 | 409    | `ASK_ANSWERED`          | The row has an answer that is not undone. Two answers at once: one wins. |
 | 404    | `ANSWER_NOT_FOUND`      | Undo of an id no answer has.                                             |
-| 409    | `ANSWER_UNDONE`         | Undo of an answer undone already, of one the tick has posted on GitHub, or of one whose own ask is closed because the tick applied it. |
+| 409    | `ANSWER_UNDONE`         | Undo of an answer undone already, of one the tick has posted or filed on GitHub, or of one whose own ask is closed because the tick applied it. |
 
 One transaction writes the row in `ask_answers` (`2026_12_16_0015_ask_answers.sql`: the row's
 address, `answer` or `done`, the option's index and label, the note, who and when, `undone_at`
-for Undo, and `commented_at`, set by the tick once the answer is posted on GitHub or will never be,
+for Undo, and `commented_at`, set by the tick once the answer is posted on GitHub, or its note filed as an issue
+([engine-queue.md](engine-queue.md#notes-filed-as-issues)), or will never be,
 from `2026_12_16_0052_ask_answers_commented.sql`), an `audit_events` row of kind `ask.answered`, `ask.done` or `ask.undone` with the row's
 address, the option's label and the note's length (never its text), and an engine change
 notification, so open dashboards read their data again. A partial unique index keeps one live

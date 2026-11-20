@@ -63,7 +63,7 @@ export function answerComment(answer: PendingAnswer): string {
 }
 
 /** `error`'s message on one line, at most {@link ERROR_MAX} characters. */
-const why = (error: unknown) =>
+export const why = (error: unknown) =>
   (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ` `).slice(0, ERROR_MAX)
 
 /**

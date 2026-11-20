@@ -6,7 +6,8 @@
  *   dispatcher's merge on green calls (`merge-green.ts`), and {@link GitHub.closeIssue}, which
  *   only its close-out of a narrowed issue (`narrowed.ts`) and the end of a live red main
  *   (`live-red-main.ts`) call;
- * - {@link GitHub.createIssue}, which only the fix issue of a live red main calls;
+ * - {@link GitHub.createIssue}, which the fix issue of a live red main and an owner's note filed
+ *   as an issue (`owner-notes.ts`) call;
  * - {@link GitHub.linkBlockedBy}, which a run calls through `engine:agent-run link`, and which
  *   settling a waiting run calls for its `waits_on` (`settle.ts`).
  *
@@ -14,6 +15,7 @@
  */
 import { type } from "arktype"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
+import { OWNER } from "./plan.ts"
 import { ISSUE_REF } from "./refs.ts"
 
 /** Runs one command; the tick's only way to start a process. */
@@ -385,7 +387,17 @@ export interface GitHub {
   closingPulls(repo: string): Promise<ClosingPull[]>
   /** Comments `body` on the issue `ref`; throws when `gh` fails. */
   commentIssue(ref: string, body: string): Promise<void>
+  /**
+   * An issue of `repo`, open or closed, that the owner ({@link OWNER}) opened and whose body holds
+   * `marker`, as `owner/repo#n`, or `null`; an outsider's issue never counts. Only the UUID in
+   * `marker` goes into GitHub's search, which is only a filter. Throws when `marker` holds no UUID
+   * and when `gh` fails.
+   */
+  issueWithMarker(repo: string, marker: string): Promise<string | null>
 }
+
+/** A UUID, the only part of a marker that goes into a search. */
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
 
 /** {@link GitHub} over `gh`, run through `exec`. */
 export function ghCli(exec: Exec): GitHub {
@@ -759,6 +771,30 @@ export function ghCli(exec: Exec): GitHub {
     commentIssue(ref, body) {
       const [repo, n] = parts(ref)
       return write([`issue`, `comment`, n, `--repo`, repo, `--body`, body])
+    },
+    async issueWithMarker(repo, marker) {
+      const [checked] = parts(`${repo}#1`)
+      const id = UUID.exec(marker)?.[0]
+      if (!id) throw new Error(`the marker holds no UUID`)
+      const found = await gh(
+        [
+          `issue`,
+          `list`,
+          `-R`,
+          checked,
+          `--state`,
+          `all`,
+          `--search`,
+          `"${id}" in:body`,
+          `--json`,
+          STEP_HIT_FIELDS,
+        ],
+        StepHit.array(),
+      )
+      const hit = found.find((issue) =>
+        issue.author?.login === OWNER && issue.body?.includes(marker)
+      )
+      return hit ? `${checked}#${hit.number}` : null
     },
   }
 }

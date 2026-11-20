@@ -8,6 +8,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { type AnswerActor, undoAnswer } from "@server/engine-asks/answers.ts"
 import { answerMarker, postAnswers, sqlCommentStore } from "@server/engine-queue/answer-comments.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
+import { fileNotes, noteMarker, sqlNoteStore } from "@server/engine-queue/owner-notes.ts"
 import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue as sampleIssue } from "@server/engine-queue/testing/sample.ts"
@@ -18,7 +19,7 @@ import { applyMigrations } from "./migrations.ts"
  * Answers posted on GitHub (docs/engine-queue.md, "Answers posted on GitHub") on a real Postgres
  * with every migration applied: which answers the pass reads, from `asks` and the mirrored
  * `engine_asks`, which other asks keep `needs-decision`, the row lock against Undo, and Undo of a
- * posted answer. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md);
+ * posted answer; and the notes on asks with no issue filed as issues ("Notes filed as issues"). Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md);
  * it fails when they are missing rather than skipping.
  */
 
@@ -84,7 +85,7 @@ async function addAsk(sql: postgres.Sql, over: AskOver = {}): Promise<string> {
 async function addAnswer(
   sql: postgres.Sql,
   to: { askId: string } | { issue: string },
-  over: { undoneAt?: Date; commentedAt?: Date } = {},
+  over: { undoneAt?: Date; commentedAt?: Date; note?: string } = {},
 ): Promise<string> {
   const id = uuidV7()
   const ask = `askId` in to
@@ -92,7 +93,7 @@ async function addAnswer(
       option_label, note, answered_by, answered_at, undone_at, commented_at)
     VALUES (${id}, ${ask ? to.askId : null}, ${ask ? null : to.issue}, ${ask ? null : EARLIER},
       ${ask ? `answer` : `done`}, ${ask ? 0 : null}, ${ask ? `Ship` : null},
-      ${ask ? null : `Done by hand.`}, 1, ${EARLIER}, ${over.undoneAt ?? null},
+      ${over.note ?? (ask ? null : `Done by hand.`)}, 1, ${EARLIER}, ${over.undoneAt ?? null},
       ${over.commentedAt ?? null})`
   return id
 }
@@ -117,6 +118,12 @@ const removals = (fake: ReturnType<typeof fakeGh>) =>
 
 const pass = (sql: postgres.Sql, fake: ReturnType<typeof fakeGh>) =>
   postAnswers(sqlCommentStore(sql), ghCli(fake.exec), clean)
+
+const notes = (sql: postgres.Sql, fake: ReturnType<typeof fakeGh>) =>
+  fileNotes(sqlNoteStore(sql), ghCli(fake.exec), clean)
+
+const creates = (fake: ReturnType<typeof fakeGh>) =>
+  fake.calls.filter((call) => call[1] === `issue` && call[2] === `create`)
 
 Deno.test(`the migration adds ask_answers.commented_at, empty for every answer`, async () => {
   await withSchema(async (sql) => {
@@ -171,13 +178,84 @@ Deno.test(`a blocked item's Mark done is posted on the item's issue`, async () =
   })
 })
 
-Deno.test(`an answer to an ask with no issue calls no gh and stays unmarked`, async () => {
+Deno.test(`an option without a note, on an ask with no issue, calls no gh and stays unmarked`, async () => {
   await withSchema(async (sql) => {
     const id = await addAnswer(sql, { askId: await addAsk(sql, { issue: null }) })
     const fake = githubWith([])
     expect(await pass(sql, fake)).toEqual([])
+    expect(await notes(sql, fake)).toEqual([])
     expect(fake.calls).toEqual([])
     expect(await commentedAt(sql, id)).toBeNull()
+  })
+})
+
+Deno.test(`a tick files a note on an ask with no issue once, and marks it`, async () => {
+  await withSchema(async (sql) => {
+    await sql`INSERT INTO gate_sweep (swept_at) VALUES (${NOW})`
+    await sql`INSERT INTO waiting_checks (repo, checked_at) VALUES (${FINANCY}, ${NOW})`
+    await sql`INSERT INTO engine_projects (name, repo, added_at, position)
+      VALUES ('financy', ${FINANCY}, ${NOW}, 0)`
+    const id = await addAnswer(sql, { askId: await addAsk(sql, { issue: null }) }, {
+      note: `Add X`,
+    })
+    const fake = githubWith([])
+    fake.issues.set(FINANCY, [])
+    fake.stepHits.set(FINANCY, [])
+    for (const repo of [`spy4x/dotfiles`, `spy4x/ringmaster`]) fake.issues.set(repo, [])
+    const deps = { sql, now: () => NOW, signals: signals(), conditions: conditions(), scan: clean }
+    const first = await tick({ ...deps, github: ghCli(fake.exec) })
+    await tick({ ...deps, github: ghCli(fake.exec) })
+    expect(creates(fake)).toHaveLength(1)
+    expect(creates(fake)[0]).toContain(`p2-high`)
+    expect(creates(fake)[0].join(`\n`)).toContain(noteMarker(id))
+    expect(first?.lines).toContain(`filed the owner's note ${id} as ${FINANCY}#1`)
+    expect(await commentedAt(sql, id)).toBeInstanceOf(Date)
+  })
+})
+
+Deno.test(`a note filed before a crash, but not marked, is found and marked without a second issue`, async () => {
+  await withSchema(async (sql) => {
+    const id = await addAnswer(sql, { askId: await addAsk(sql, { issue: null }) }, {
+      note: `Add X`,
+    })
+    const fake = githubWith([])
+    fake.stepHits.set(FINANCY, [{ number: 21, body: noteMarker(id), author: { login: `spy4x` } }])
+    expect(await notes(sql, fake)).toEqual([`found the owner's note ${id} as ${FINANCY}#21`])
+    expect(creates(fake)).toEqual([])
+    expect(await commentedAt(sql, id)).toBeInstanceOf(Date)
+  })
+})
+
+Deno.test(`an outside ask, a blank note, an undone or posted answer and an ask with an issue file nothing`, async () => {
+  await withSchema(async (sql) => {
+    const note = { note: `Add X` }
+    await addAnswer(sql, { askId: await addAsk(sql, { issue: null, kind: `outside` }) }, note)
+    await addAnswer(sql, { askId: await addAsk(sql, { issue: null }) }, { note: ` \n\t ` })
+    await addAnswer(sql, { askId: await addAsk(sql, { issue: null }) }, {
+      ...note,
+      undoneAt: EARLIER,
+    })
+    await addAnswer(sql, { askId: await addAsk(sql, { issue: null }) }, {
+      ...note,
+      commentedAt: EARLIER,
+    })
+    await addAnswer(sql, { askId: await addAsk(sql) }, note)
+    const fake = githubWith([])
+    fake.stepHits.set(FINANCY, [])
+    expect(await notes(sql, fake)).toEqual([])
+    expect(fake.calls).toEqual([])
+  })
+})
+
+Deno.test(`a note on a mirrored engine_asks ask with no issue is filed too`, async () => {
+  await withSchema(async (sql) => {
+    const askId = await addAsk(sql, { table: `engine_asks`, issue: null })
+    const id = await addAnswer(sql, { askId }, { note: `Add X` })
+    const fake = githubWith([])
+    fake.stepHits.set(FINANCY, [])
+    expect(await notes(sql, fake)).toEqual([`filed the owner's note ${id} as ${FINANCY}#1`])
+    expect(creates(fake)[0]).toContain(FINANCY)
+    expect(await commentedAt(sql, id)).toBeInstanceOf(Date)
   })
 })
 

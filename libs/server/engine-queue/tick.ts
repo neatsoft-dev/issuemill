@@ -45,6 +45,7 @@ import { type MergeCandidate, mergeCandidates, type RoomState } from "./merge-gr
 import { type Inputs, type ParkedRun, readInputs, runProject } from "./mirror.ts"
 import { milestoneFirst, toolingWaits } from "./milestone-first.ts"
 import { otherRunOverlap } from "./overlap.ts"
+import { fileNotes, sqlNoteStore } from "./owner-notes.ts"
 import { continueParked } from "./parked.ts"
 import {
   buildPlans,
@@ -249,7 +250,8 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * Runs one pass, in the old engine's order. First the "Waiting on you" step
  * (`@server/engine-waiting`), outside the pass's transaction and before the stops, so the list
  * stays fresh while paused or at a limit; it never fails the pass. Then the gate sweep's GitHub
- * read (`gate-sweep.ts`), the owner's answers posted on their issues (`answer-comments.ts`) and the
+ * read (`gate-sweep.ts`), the owner's answers posted on their issues (`answer-comments.ts`), the owner's notes on asks
+ * with no issue filed as issues (`owner-notes.ts`) and the
  * `needs-decision` removal for answered decisions (`answered.ts`),
  * outside the transaction too, whose lines join the pass's; inside it, first the expired claims are
  * queued again (`expireClaims`), the ready answers applied, then, before the stops as in the old tick,
@@ -306,6 +308,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
   const swept = await sweepGates(deps, now)
   lines.push(...swept.lines)
   lines.push(...await postAnswers(sqlCommentStore(deps.sql), deps.github, deps.scan))
+  lines.push(...await fileNotes(sqlNoteStore(deps.sql), deps.github, deps.scan))
   const answers = await readyAnswers(deps.sql, deps.github)
   lines.push(...answers.lines)
   return await deps.sql.begin(`ISOLATION LEVEL REPEATABLE READ`, async (tx) => {

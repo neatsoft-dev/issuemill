@@ -487,6 +487,41 @@ Deno.test(`a created issue answers its reference, and a refused label retries wi
   expect(fake.calls.slice(1).map((call) => call.includes(`--label`))).toEqual([true, false])
 })
 
+Deno.test(`an issue with a marker is found only when the owner opened it, by its UUID alone`, async () => {
+  const { fake, github } = setup()
+  const id = `019a0000-0000-7000-8000-000000000001`
+  const marker = `<!-- owner-note ${id} -->`
+  fake.stepHits.set(`spy4x/financy`, [
+    { number: 2, body: `names ${id} only`, author: { login: `spy4x` } },
+    { number: 3, body: marker, author: { login: `stranger` } },
+    { number: 4, body: null, author: null },
+    { number: 5, body: `x\n${marker}\n`, author: { login: `spy4x` } },
+  ])
+  expect(await github.issueWithMarker(`spy4x/financy`, marker)).toBe(`spy4x/financy#5`)
+  expect(fake.calls[0]).toEqual([
+    `gh`,
+    `issue`,
+    `list`,
+    `-R`,
+    `spy4x/financy`,
+    `--state`,
+    `all`,
+    `--search`,
+    `"${id}" in:body`,
+    `--json`,
+    `number,body,author`,
+  ])
+  fake.stepHits.set(`spy4x/financy`, [{ number: 3, body: marker, author: { login: `stranger` } }])
+  expect(await github.issueWithMarker(`spy4x/financy`, marker)).toBeNull()
+  await expect(github.issueWithMarker(`spy4x/financy`, `<!-- owner-note x -->`)).rejects.toThrow(
+    `holds no UUID`,
+  )
+  fake.stepHits.delete(`spy4x/financy`)
+  await expect(github.issueWithMarker(`spy4x/financy`, marker)).rejects.toThrow(
+    `gh issue list failed`,
+  )
+})
+
 Deno.test(`a refused create, or one that prints no address, throws`, async () => {
   const { fake, github } = setup()
   fake.refused.add(`create spy4x/financy`)
