@@ -51,9 +51,11 @@ The keys match the physical key, so they work on a Cyrillic layout too.
 `GET /api/engine/projects` takes no input. It reads in one repeatable-read, read-only snapshot with
 a fixed number of queries, whatever the number of projects: the project names (3), the running
 runs, the `queued` items, the lead limits (`v_lead_limits`: [set here](engine-projects.md#set-the-lead-limit), else mirrored), the "Needs you" rows (up to 5, as Now reads them) and
-the 7-day sessions summed by folder (1). Each fact is read for every project at once and counted
-in code, because a run's project comes from its issue and folder and a session's from its folder
-and the project names. Each row is about 100 bytes of JSON, so 1,000 projects are under 200 KB.
+the 7-day sessions summed by folder (1), the live projects (`queue_projects` off shadow mode), and,
+for the [Limits page](limits-page.md), the engine's own pause and the lead ceiling. Each fact is
+read for every project at once and counted in code, because a run's project comes from its issue
+and folder and a session's from its folder and the project names. A row with a 100-character name
+is about 210 bytes of JSON, so 1,000 projects are under 215 KB.
 
 The page reads again on every mirror hint while it is open, as Now does
 ([live updates](engine-overview.md#live-updates)).

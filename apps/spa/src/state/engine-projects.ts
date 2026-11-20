@@ -5,8 +5,11 @@ import { apiFetch } from "./api.ts"
 /** The API path of every project's row, as the Projects page lists them. */
 export const ENGINE_PROJECTS_PATH = `/api/engine/projects`
 
-/** One read's outcome: every project's row, or why they could not be read. */
-export type EngineProjectsRead = { ok: true; projects: ProjectListRow[] } | {
+/** The engine-wide part of the read: its own pause and the lead ceiling, which Limits sets. */
+export type EngineSettings = Pick<EngineProjectList, `pause` | `ceiling`>
+
+/** One read's outcome: every project's row and the engine's settings, or why it failed. */
+export type EngineProjectsRead = ({ ok: true } & EngineProjectList) | {
   ok: false
   error: string
 }
@@ -20,16 +23,15 @@ export interface EngineProjectsDependencies {
 export const engineProjectsHttp: EngineProjectsDependencies = {
   read: async () => {
     const result = await apiFetch<EngineProjectList>(ENGINE_PROJECTS_PATH, {})
-    return result.ok
-      ? { ok: true, projects: result.data.projects }
-      : { ok: false, error: result.error.message }
+    return result.ok ? { ok: true, ...result.data } : { ok: false, error: result.error.message }
   },
 }
 
 /**
- * The Projects page's state: the last read of every project (`null` until the first one arrives)
- * and why the last read failed. It reads only while the page is open (`open` returns the close),
- * so a hint that the mirror changed costs nothing on any other page. An answer older than a later
+ * The Projects and Limits pages' state: the last read of every project and of the engine's settings
+ * (each `null` until the first one arrives) and why the last read failed. It reads only while a
+ * page is open (`open` returns the close), so a hint that the mirror changed costs nothing on any
+ * other page. An answer older than a later
  * read, or one that arrives after the page closed or the person signed out, is dropped. A failed
  * read keeps the projects already shown.
  */
@@ -37,6 +39,7 @@ export function createEngineProjectsStore(
   dependencies: EngineProjectsDependencies = engineProjectsHttp,
 ) {
   const projects = signal<ProjectListRow[] | null>(null)
+  const engine = signal<EngineSettings | null>(null)
   const error = signal<string | null>(null)
   let opened = 0
   let reads = 0
@@ -50,6 +53,7 @@ export function createEngineProjectsStore(
       if (!current()) return
       if (result.ok) {
         projects.value = result.projects
+        engine.value = { pause: result.pause, ceiling: result.ceiling }
         error.value = null
       } else error.value = result.error
     } catch (cause) {
@@ -72,10 +76,11 @@ export function createEngineProjectsStore(
   function reset(): void {
     reads++
     projects.value = null
+    engine.value = null
     error.value = null
   }
 
-  return { projects, error, refresh, open, reset }
+  return { projects, engine, error, refresh, open, reset }
 }
 
 export type EngineProjectsStore = ReturnType<typeof createEngineProjectsStore>

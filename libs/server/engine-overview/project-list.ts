@@ -1,6 +1,9 @@
 import type postgres from "postgres"
-import { type ProjectListRow, projectOf } from "@domain/engine"
+import { type EngineProjectList, projectOf } from "@domain/engine"
+import { readOwnPause } from "@server/engine-queue/own-settings.ts"
+import { liveProjects } from "@server/engine-queue/store.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
+import { readCeiling } from "@server/engine-settings/ceiling.ts"
 import { readProjectNames } from "./projects.ts"
 import { readSlugSpend, spendByProject } from "./spend.ts"
 import { readWaiting } from "./waiting.ts"
@@ -31,9 +34,12 @@ export async function readRunningByProject(db: postgres.Sql): Promise<Map<string
  * as "Spend by project, 7 days" reads it. Read in one read-only snapshot with a fixed number of
  * queries, whatever the number of projects: each fact is read for every project at once and
  * counted in code, since a run's project comes from its issue and folder, and a session's from its
- * folder slug and the project names.
+ * folder slug and the project names. Each row also says whether the project is live
+ * ({@link liveProjects}), and the list carries the engine's own pause ({@link readOwnPause}) and
+ * the lead ceiling ({@link readCeiling}): the values the Limits page's sets compare `expected`
+ * with.
  */
-export async function readProjectList(sql: postgres.Sql, now: Date): Promise<ProjectListRow[]> {
+export async function readProjectList(sql: postgres.Sql, now: Date): Promise<EngineProjectList> {
   return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
     const db = tx as unknown as postgres.Sql
     const names = await readProjectNames(db)
@@ -53,13 +59,16 @@ export async function readProjectList(sql: postgres.Sql, now: Date): Promise<Pro
       if (row.answer === null) tally(needsYou, row.project)
     }
     const spend = spendByProject(await readSlugSpend(db, now), names)
-    return names.map((name) => ({
+    const live = await liveProjects(db)
+    const projects = names.map((name) => ({
       name,
       running: running.get(name) ?? 0,
       leadLimit: limits.get(name) ?? 0,
       queued: queued.get(name) ?? 0,
       needsYou: needsYou.get(name) ?? 0,
       spend7Micros: spend.get(name)?.micros ?? 0,
+      live: live.has(name),
     }))
+    return { projects, pause: await readOwnPause(db), ceiling: await readCeiling(db) }
   })
 }

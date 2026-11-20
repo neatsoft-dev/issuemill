@@ -2,22 +2,32 @@
  * What the Limits page changes (spy4x/ringmaster#288): the daily budget through Spend's saver
  * (`createBudget` in `budget-actions.ts`) and each project's lead limit through the project
  * page's own write path ({@link createLeadLimit}), with what landed shown in the Limits page's
- * reads.
+ * reads; and the engine's pause, lead ceiling and each project's live switch
+ * (spy4x/ringmaster-next#274), through their own commands.
  *
  * @module
  */
-import { projectLabel } from "@domain/engine"
+import { type Signal, signal } from "@preact/signals"
+import {
+  type CeilingChange,
+  type PauseChange,
+  projectLabel,
+  type ProjectLiveChange,
+} from "@domain/engine"
+import { RealtimeRequestError } from "@spy4x/realtime"
 import { usd } from "@ui/engine-overview-text.ts"
 import { LIMITS_TEXT } from "@ui/limits-text.ts"
 import { leadLimitNote } from "@ui/project-text.ts"
+import { callCommand } from "../modules.ts"
 import { type BudgetDependencies, budgetHttp } from "./budget-actions.ts"
 import { engineOverviewStore, needsYouStore } from "./engine-overview.ts"
-import { engineProjectsStore } from "./engine-projects.ts"
+import { engineProjectsStore, type EngineSettings } from "./engine-projects.ts"
 import {
   createLeadLimit,
   type LeadLimit,
   type ProjectActionsDependencies,
   projectActionsHttp,
+  refusal,
 } from "./project-actions.ts"
 
 /** Sets `budgetUsd` in a store's read of all projects, if it holds one. */
@@ -56,8 +66,58 @@ export const limitsLeadLimitHttp: ProjectActionsDependencies = {
   },
 }
 
+/** The engine-wide writes of the Limits page, and where what landed goes. */
+export interface LimitsEngineDependencies {
+  /** The command `engine.pause.set`; a refusal rejects with `RealtimeRequestError`. */
+  setPause: (body: { value: string | null; expected: string | null }) => Promise<PauseChange>
+  /** The command `engine.ceiling.set`; a refusal rejects with `RealtimeRequestError`. */
+  setCeiling: (body: { value: number; expected: number }) => Promise<CeilingChange>
+  /** The command `engine.project.live`; a refusal rejects with `RealtimeRequestError`. */
+  setLive: (body: { name: string; live: boolean }) => Promise<ProjectLiveChange>
+  /** A pause, ceiling or live switch the API confirmed or a 409 named, for the read to show. */
+  applied: (change: Partial<EngineSettings> | { name: string; live: boolean }) => void
+}
+
+/** Puts `change` into the projects read, if it holds one. */
+function applyEngine(change: Partial<EngineSettings> | { name: string; live: boolean }): void {
+  const store = engineProjectsStore
+  if (`name` in change) {
+    const rows = store.projects.peek()
+    if (rows?.some((row) => row.name === change.name)) {
+      store.projects.value = rows.map((row) =>
+        row.name === change.name ? { ...row, live: change.live } : row
+      )
+    }
+    return
+  }
+  const engine = store.engine.peek()
+  if (engine) store.engine.value = { ...engine, ...change }
+}
+
+/** The Limits page's engine-wide writes over the API, with what landed put into its read. */
+export const limitsEngineHttp: LimitsEngineDependencies = {
+  setPause: (body) => callCommand(`engine.pause.set`, body),
+  setCeiling: (body) => callCommand(`engine.ceiling.set`, body),
+  setLive: (body) => callCommand(`engine.project.live`, body),
+  applied: applyEngine,
+}
+
 /** The toast after a lead limit change, any project's; a later change replaces it. */
 export const LIMITS_LEAD_TOAST = `limits-lead-limit`
+
+/** The toast after a pause, ceiling or live change; a later change replaces it. */
+export const LIMITS_ENGINE_TOAST = `limits-engine`
+
+/** The words of a refusal: the API's own, or `fallback` when it gave none or never answered. */
+const refusalWords = (cause: unknown, fallback: string): string =>
+  cause instanceof RealtimeRequestError && cause.message ? cause.message : fallback
+
+/** The pause a `PAUSE_CHANGED` refusal names (`details.current`), or `undefined` for any other. */
+function pauseNow(cause: unknown): string | null | undefined {
+  if (!(cause instanceof RealtimeRequestError) || cause.code !== `conflict`) return undefined
+  const current = (cause.details as { current?: unknown } | undefined)?.current
+  return typeof current === `string` || current === null ? current : undefined
+}
 
 /** A toast the Limits page raises, as the app's toast store takes it. */
 export interface LimitsToast {
@@ -71,6 +131,9 @@ export interface LimitsToast {
 /** What one Limits page reaches outside its savers. Injected so tests need no page. */
 export interface LimitsPagePorts {
   leadLimit?: ProjectActionsDependencies
+  engine?: LimitsEngineDependencies
+  /** Focuses the lead ceiling's stepper. */
+  focusCeiling?: () => void
   /** Raises a success toast; a toast with the same `id` replaces the one shown. */
   toast: (toast: LimitsToast) => void
   /** Focuses `name`'s lead limit stepper. */
@@ -85,7 +148,9 @@ export interface LimitsPagePorts {
  * raises a toast with Undo, which focuses the stepper that changed and saves the old number back
  * the same way, with the two numbers swapped. A change that found the number set elsewhere already
  * gets no Undo: undoing would put back a number this page never confirmed. The budget has its own
- * saver (`createBudget` in `budget-actions.ts`).
+ * saver (`createBudget` in `budget-actions.ts`). The lead ceiling saves the same way as a lead
+ * limit; the pause and each live switch save once, after the screen's dialog confirmed them, with a
+ * toast and no Undo.
  */
 export function createLimitsPage(ports: LimitsPagePorts) {
   const limits = new Map<string, LeadLimit>()
@@ -127,12 +192,124 @@ export function createLimitsPage(ports: LimitsPagePorts) {
     })
   }
 
-  /** Closes the page: saves still on their way report nothing. */
-  function dispose(): void {
-    for (const limit of limits.values()) limit.dispose()
+  const engine = ports.engine ?? limitsEngineHttp
+  let disposed = false
+
+  /**
+   * The lead ceiling's saver: the lead limit's ({@link createLeadLimit}), so rapid steps queue the
+   * same way, over `engine.ceiling.set`.
+   */
+  const ceiling = createLeadLimit(``, {
+    ...projectActionsHttp,
+    setLeadLimit: async (_, body) => {
+      const change = await engine.setCeiling(body)
+      return { name: ``, leadLimit: change.ceiling, previous: change.previous, running: 0 }
+    },
+    applied: (_, value) => engine.applied({ ceiling: value }),
+  }, LIMITS_TEXT.ceilingFailed)
+
+  /** Saves the lead ceiling `next` over `known`, the ceiling the page shows, with Undo. */
+  async function changeCeiling(next: number, known: number): Promise<void> {
+    const outcome = await ceiling.set(next, known)
+    if (!outcome) return
+    if (outcome.already) {
+      ports.toast({
+        id: LIMITS_ENGINE_TOAST,
+        title: LIMITS_TEXT.ceilingIs(outcome.to),
+        body: LIMITS_TEXT.leadLimitAlready,
+        dataE2E: `limits-ceiling-toast`,
+      })
+      return
+    }
+    ports.toast({
+      id: LIMITS_ENGINE_TOAST,
+      title: LIMITS_TEXT.ceilingSet(outcome.to),
+      body: LIMITS_TEXT.ceilingHelp,
+      dataE2E: `limits-ceiling-toast`,
+      action: {
+        label: LIMITS_TEXT.undo,
+        dataE2E: `limits-ceiling-undo`,
+        onAction: () => {
+          ports.focusCeiling?.()
+          void changeCeiling(outcome.from, outcome.to)
+        },
+      },
+    })
   }
 
-  return { leadLimit, changeLeadLimit, dispose }
+  /** Why the last pause or resume was not saved, or `null`. */
+  const pauseMessage = signal<string | null>(null)
+
+  /**
+   * Pauses the engine for `value`, or resumes it on `null`, over `expected`, the pause the page
+   * last read. A 409 shows the pause now and the API's words; any other refusal only the words.
+   */
+  async function changePause(value: string | null, expected: string | null): Promise<void> {
+    pauseMessage.value = null
+    try {
+      const change = await engine.setPause({ value, expected })
+      engine.applied({ pause: change.reason })
+      if (disposed) return
+      ports.toast({
+        id: LIMITS_ENGINE_TOAST,
+        title: change.reason === null ? LIMITS_TEXT.resumed : LIMITS_TEXT.paused,
+        body: change.reason ?? LIMITS_TEXT.resumeBody,
+        dataE2E: `limits-pause-toast`,
+      })
+    } catch (cause) {
+      const current = pauseNow(cause)
+      if (current !== undefined) engine.applied({ pause: current })
+      if (!disposed) pauseMessage.value = refusalWords(cause, LIMITS_TEXT.pauseFailed)
+    }
+  }
+
+  const liveMessages = new Map<string, Signal<string | null>>()
+
+  /** Why `name`'s last live switch was not saved, or `null`. */
+  function liveMessage(name: string): Signal<string | null> {
+    let message = liveMessages.get(name)
+    if (!message) liveMessages.set(name, message = signal<string | null>(null))
+    return message
+  }
+
+  /** Sets `name` live, or back in shadow mode; a refusal shows the API's words under its row. */
+  async function changeLive(name: string, live: boolean): Promise<void> {
+    const message = liveMessage(name)
+    message.value = null
+    try {
+      const change = await engine.setLive({ name, live })
+      engine.applied({ name, live: change.live })
+      if (disposed) return
+      const label = projectLabel(name)
+      ports.toast({
+        id: LIMITS_ENGINE_TOAST,
+        title: change.live ? LIMITS_TEXT.isLive(label) : LIMITS_TEXT.isShadow(label),
+        body: change.live ? LIMITS_TEXT.liveBody(label) : LIMITS_TEXT.shadowBody(label),
+        dataE2E: `limits-live-toast`,
+      })
+    } catch (cause) {
+      if (!disposed) message.value = refusal(cause, LIMITS_TEXT.liveFailed).message
+    }
+  }
+
+  /** Closes the page: saves still on their way report nothing. */
+  function dispose(): void {
+    disposed = true
+    for (const limit of limits.values()) limit.dispose()
+    ceiling.dispose()
+  }
+
+  return {
+    leadLimit,
+    changeLeadLimit,
+    ceiling,
+    changeCeiling,
+    pauseMessage,
+    changePause,
+    liveMessage,
+    changeLive,
+    dispose,
+  }
 }
 
 export type LimitsPage = ReturnType<typeof createLimitsPage>

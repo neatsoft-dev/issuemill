@@ -14,10 +14,13 @@ import { FormatContext } from "@spy4x/preact-ui/format"
 import { createFormatters } from "@spy4x/time/format"
 import {
   BUDGET_EDIT,
+  CEILING_ID,
   leadLimitId,
   LIMITS_OFFLINE_ID,
   LimitsScreen,
   type LimitsScreenProps,
+  liveId,
+  PAUSE_BUTTON,
 } from "./limits-screen.tsx"
 import { BUDGET_TEXT } from "./budget-field.tsx"
 
@@ -28,6 +31,7 @@ const row = (over: Partial<ProjectListRow> = {}): ProjectListRow => ({
   queued: 0,
   needsYou: 0,
   spend7Micros: 0,
+  live: false,
   ...over,
 })
 
@@ -71,12 +75,24 @@ interface Calls {
   budgets: number[]
   limits: [string, number][]
   retried: { budget: number; projects: number }
+  pauses: (string | null)[]
+  ceilings: number[]
+  lives: [string, boolean][]
 }
+
+const newCalls = (): Calls => ({
+  budgets: [],
+  limits: [],
+  retried: { budget: 0, projects: 0 },
+  pauses: [],
+  ceilings: [],
+  lives: [],
+})
 
 /** Renders the page with `props` over the defaults; a second call re-renders the same root. */
 async function mount(
   props: Partial<LimitsScreenProps> = {},
-  calls: Calls = { budgets: [], limits: [], retried: { budget: 0, projects: 0 } },
+  calls: Calls = newCalls(),
 ): Promise<Calls> {
   if (!root) {
     root = document.createElement(`div`)
@@ -98,6 +114,19 @@ async function mount(
           onRetryProjects={() => calls.retried.projects++}
           leadLimitOf={() => ({ value: null, message: null })}
           onLeadLimit={(name, next) => calls.limits.push([name, next])}
+          engine={{ pause: null, ceiling: 4 }}
+          pauseMessage={null}
+          onPause={(reason) => {
+            calls.pauses.push(reason)
+            return Promise.resolve()
+          }}
+          ceilingState={{ value: null, message: null }}
+          onCeiling={(next) => calls.ceilings.push(next)}
+          liveMessageOf={() => null}
+          onLive={(name, live) => {
+            calls.lives.push([name, live])
+            return Promise.resolve()
+          }}
           online
           projectHref={(name) => `/projects/${name}`}
           navigate={() => {}}
@@ -117,6 +146,14 @@ const editButton = () =>
   document.querySelector<HTMLButtonElement>(`[data-e2e="${BUDGET_EDIT}"] button`)
 const field = () => document.querySelector<HTMLInputElement>(`[data-e2e="${BUDGET_EDIT}"] input`)
 const stepper = (name: string) => document.getElementById(leadLimitId(name))
+const pauseButton = () => document.querySelector<HTMLButtonElement>(`[data-e2e="${PAUSE_BUTTON}"]`)
+const ceiling = () => document.getElementById(CEILING_ID)
+const liveSwitch = (name: string) => document.getElementById(liveId(name))
+const dialog = (e2e: string) =>
+  document.querySelector<HTMLDialogElement>(`dialog[data-e2e="${e2e}"]`)
+const confirm = () => document.querySelector(`[data-e2e="limits-dialog-confirm"]`)
+const cancel = () => document.querySelector(`[data-e2e="limits-dialog-cancel"]`)
+const reason = () => document.querySelector<HTMLInputElement>(`[data-e2e="limits-pause-reason"]`)
 /**
  * An element's name, so a focus check compares short strings: comparing happy-dom elements makes
  * a failing assertion print the whole DOM, which runs for minutes.
@@ -302,7 +339,7 @@ describe(`The daily budget`, () => {
 
   it(`after a conflict whose read arrived before the answer shows the budget now at once`, async () => {
     const message = `The daily budget changed since you opened this page.`
-    const calls: Calls = { budgets: [], limits: [], retried: { budget: 0, projects: 0 } }
+    const calls: Calls = newCalls()
     const onBudget = async (next: number) => {
       calls.budgets.push(next)
       await mount({ budget: { budgetUsd: 200, todayMicros: 42_000_000 }, onBudget }, calls)
@@ -364,9 +401,199 @@ describe(`The lead limits`, () => {
   })
 })
 
-describe(`j and k`, () => {
-  it(`move focus from the budget through each stepper and back, stopping at the ends`, async () => {
+/** Types `typed` into the open pause dialog's reason field. */
+async function typeReason(typed: string) {
+  const input = reason()
+  if (!input) throw new Error(`the pause dialog is not open`)
+  await act(() => {
+    input.value = typed
+    input.dispatchEvent(new window.Event(`input`, { bubbles: true }) as unknown as Event)
+  })
+}
+
+describe(`The engine group`, () => {
+  it(`comes first, with the pause running, a quiet Pause… button and the ceiling's stepper`, async () => {
     await mount()
+    const groups = all(`limits-engine`).concat(all(`limits-budget`), all(`limits-leads`))
+    expect(groups.map((group) => group.querySelector(`h2, h3`)?.textContent)).toEqual([
+      `Engine`,
+      `Daily budget`,
+      `Lead limits`,
+    ])
+    expect(text(`limits-engine`)).toContain(
+      `Pause stops new runs; runs already going finish. The ceiling caps lead runs across every project.`,
+    )
+    expect(text(`limits-pause-status`)).toBe(`Running`)
+    expect(pauseButton()?.textContent).toBe(`Pause…`)
+    // Secondary, never the page's primary action, and finger-sized.
+    expect(pauseButton()?.className.split(` `)).toEqual(
+      expect.arrayContaining([`min-h-11`, `sm:min-h-9`]),
+    )
+    expect(pauseButton()?.className).not.toContain(`bg-primary`)
+    expect(ceiling()?.getAttribute(`aria-label`)).toBe(`Lead ceiling`)
+    expect(ceiling()?.textContent).toBe(`4`)
+    expect(text(`limits-ceiling-row`)).toContain(
+      `The most lead runs at once across every project. Off: no ceiling.`,
+    )
+    await mount({ engine: { pause: null, ceiling: 0 } })
+    expect(ceiling()?.getAttribute(`aria-valuetext`)).toBe(`Off`)
+  })
+
+  it(`pauses only after the dialog has a reason of 1 to 300 characters, sent trimmed`, async () => {
+    const calls = await mount()
+    await click(pauseButton())
+    expect(dialog(`limits-pause-dialog`)?.open).toBe(true)
+    expect(text(`limits-pause-dialog`)).toContain(`Pause the engine?`)
+    expect(text(`limits-pause-dialog`)).toContain(
+      `No new run starts until you resume. Runs already going finish.`,
+    )
+    expect(document.querySelector(`label[for="${reason()?.id}"]`)?.textContent).toContain(`Reason`)
+    expect(confirm()?.textContent).toBe(`Pause`)
+    for (const typed of [``, `   `, `x`.repeat(301)]) {
+      await typeReason(typed)
+      await click(confirm())
+      await settle()
+      expect(calls.pauses).toEqual([])
+      expect(focused()).toBe(nameOf(reason()))
+      const said = document.getElementById(reason()!.getAttribute(`aria-describedby`)!)
+      expect(said?.textContent).toBe(
+        typed.length > 300 ? `Keep the reason to 300 characters.` : `Say why you pause the engine.`,
+      )
+    }
+    await typeReason(`  ${`x`.repeat(299)}  `)
+    await click(confirm())
+    await settle()
+    expect(calls.pauses).toEqual([`x`.repeat(299)])
+    expect(dialog(`limits-pause-dialog`)).toBeNull()
+  })
+
+  it(`keeps the pause dialog open and busy until the API answered`, async () => {
+    let answer = () => {}
+    await mount({ onPause: () => new Promise<void>((resolve) => answer = resolve) })
+    await click(pauseButton())
+    await typeReason(`deploy freeze`)
+    await click(confirm())
+    expect(dialog(`limits-pause-dialog`)?.open).toBe(true)
+    expect(confirm()?.getAttribute(`aria-busy`)).toBe(`true`)
+    answer()
+    await settle()
+    expect(dialog(`limits-pause-dialog`)).toBeNull()
+  })
+
+  it(`sends nothing when the pause dialog is cancelled, and gives focus back to its button`, async () => {
+    const calls = await mount()
+    pauseButton()!.focus()
+    await click(pauseButton())
+    await typeReason(`deploy freeze`)
+    await click(cancel())
+    expect(dialog(`limits-pause-dialog`)).toBeNull()
+    expect(calls.pauses).toEqual([])
+    expect(focused()).toBe(nameOf(pauseButton()))
+  })
+
+  it(`shows the reason while paused and resumes only after its own dialog confirmed`, async () => {
+    const calls = await mount({ engine: { pause: `deploy freeze`, ceiling: 4 } })
+    expect(text(`limits-pause-status`)).toBe(`Paused: deploy freeze`)
+    expect(pauseButton()?.textContent).toBe(`Resume`)
+    await click(pauseButton())
+    expect(text(`limits-resume-dialog`)).toContain(`Resume the engine?`)
+    expect(text(`limits-resume-dialog`)).toContain(`New runs start again.`)
+    expect(reason()).toBeNull()
+    await click(cancel())
+    expect(calls.pauses).toEqual([])
+    await click(pauseButton())
+    expect(confirm()?.textContent).toBe(`Resume`)
+    await click(confirm())
+    await settle()
+    expect(calls.pauses).toEqual([null])
+    expect(dialog(`limits-resume-dialog`)).toBeNull()
+  })
+
+  it(`shows why a pause was refused under its row, tied to its button`, async () => {
+    const message = `The pause changed since you opened this page.`
+    await mount({ pauseMessage: message })
+    expect(text(`limits-pause-message`)).toBe(message)
+    expect(pauseButton()?.getAttribute(`aria-describedby`)).toBe(`${PAUSE_BUTTON}-message`)
+  })
+
+  it(`reports each ceiling step at once and shows the value being saved and a refusal`, async () => {
+    const calls = await mount()
+    await click(ceiling()!.parentElement!.querySelector(`button[aria-label="Increase"]`))
+    await press(`End`, ceiling())
+    await press(`Home`, ceiling())
+    expect(calls.ceilings).toEqual([5, 99, 0])
+    const message = `The lead ceiling changed since you opened this page. It's now 6.`
+    await mount({ ceilingState: { value: 7, message } }, calls)
+    expect(ceiling()?.textContent).toBe(`7`)
+    expect(text(`limits-ceiling-message`)).toBe(message)
+    expect(ceiling()?.getAttribute(`aria-describedby`)).toBe(`${CEILING_ID}-message`)
+  })
+})
+
+describe(`The live switches`, () => {
+  it(`show each project's mode as a switch named after it, beside the word Live`, async () => {
+    await mount({ projects: [row(), row({ name: `seed`, live: true })] })
+    for (const [name, live] of [[`financy`, `false`], [`seed`, `true`]]) {
+      expect(liveSwitch(name)?.getAttribute(`role`)).toBe(`switch`)
+      expect(liveSwitch(name)?.getAttribute(`aria-label`)).toBe(`Live: ${name}`)
+      expect(liveSwitch(name)?.getAttribute(`aria-checked`)).toBe(live)
+      // The word is part of the same label, a finger-sized target that presses the switch.
+      const label = liveSwitch(name)!.closest(`label`)
+      expect(label?.textContent).toBe(`Live`)
+      expect(label?.className.split(` `)).toEqual(
+        expect.arrayContaining([`min-h-11`, `sm:min-h-9`]),
+      )
+    }
+  })
+
+  it(`set a project live only after its dialog confirmed, and leave it as it was on Cancel`, async () => {
+    const calls = await mount()
+    await click(liveSwitch(`financy`))
+    expect(text(`limits-live-dialog`)).toContain(`Set financy live?`)
+    expect(text(`limits-live-dialog`)).toContain(
+      `The new engine starts runs in financy. The old engine should stop running there.`,
+    )
+    await click(cancel())
+    expect(dialog(`limits-live-dialog`)).toBeNull()
+    expect(calls.lives).toEqual([])
+    expect(liveSwitch(`financy`)?.getAttribute(`aria-checked`)).toBe(`false`)
+    await click(liveSwitch(`financy`))
+    expect(confirm()?.textContent).toBe(`Set live`)
+    await click(confirm())
+    await settle()
+    expect(calls.lives).toEqual([[`financy`, true]])
+    expect(dialog(`limits-live-dialog`)).toBeNull()
+  })
+
+  it(`put a live project back in shadow mode only after its dialog confirmed`, async () => {
+    const calls = await mount({ projects: [row({ live: true })] })
+    await click(liveSwitch(`financy`))
+    expect(text(`limits-live-dialog`)).toContain(`Put financy back in shadow mode?`)
+    expect(text(`limits-live-dialog`)).toContain(
+      `The new engine stops starting runs in financy and only compares with the old one.`,
+    )
+    expect(confirm()?.textContent).toBe(`Back to shadow`)
+    await click(confirm())
+    await settle()
+    expect(calls.lives).toEqual([[`financy`, false]])
+  })
+
+  it(`show why a switch was refused under that row only, tied to its switch`, async () => {
+    const message = `Only an admin changes the engine.`
+    await mount({ liveMessageOf: (name) => name === `seed` ? message : null })
+    expect(all(`limits-live-message`).map((e) => e.textContent)).toEqual([message])
+    expect(liveSwitch(`seed`)?.getAttribute(`aria-describedby`)).toBe(`${liveId(`seed`)}-message`)
+    expect(liveSwitch(`financy`)?.hasAttribute(`aria-describedby`)).toBe(false)
+  })
+})
+
+describe(`j and k`, () => {
+  it(`move focus from the pause button, the ceiling and the budget through each stepper and back, stopping at the ends, past the live switches`, async () => {
+    await mount()
+    await press(`j`)
+    expect(focused()).toBe(nameOf(pauseButton()))
+    await press(`j`)
+    expect(focused()).toBe(nameOf(ceiling()))
     await press(`j`)
     expect(focused()).toBe(nameOf(editButton()))
     await press(`j`)
@@ -379,7 +606,10 @@ describe(`j and k`, () => {
     await press(`k`)
     expect(focused()).toBe(nameOf(editButton()))
     await press(`k`)
-    expect(focused()).toBe(nameOf(editButton()))
+    await press(`k`)
+    expect(focused()).toBe(nameOf(pauseButton()))
+    await press(`k`)
+    expect(focused()).toBe(nameOf(pauseButton()))
   })
 
   it(`start from the last limit on k, and do nothing while the budget field is open or single keys are off`, async () => {
@@ -409,6 +639,19 @@ describe(`The Limits page's other states`, () => {
     }
     await press(`ArrowUp`, stepper(`financy`))
     expect(calls.limits).toEqual([])
+    // The engine's controls too: the pause button, the ceiling and every live switch.
+    expect(pauseButton()?.disabled).toBe(true)
+    expect(pauseButton()?.getAttribute(`aria-describedby`)).toBe(LIMITS_OFFLINE_ID)
+    expect(ceiling()?.getAttribute(`aria-disabled`)).toBe(`true`)
+    await press(`ArrowUp`, ceiling())
+    for (const name of [`financy`, `seed`]) {
+      expect((liveSwitch(name) as HTMLButtonElement).disabled).toBe(true)
+      expect(liveSwitch(name)?.getAttribute(`aria-describedby`)).toBe(LIMITS_OFFLINE_ID)
+      await click(liveSwitch(name))
+    }
+    expect(calls.ceilings).toEqual([])
+    expect(dialog(`limits-live-dialog`)).toBeNull()
+    expect(all(`limits-offline`).length).toBe(1)
     await mount({ online: true })
     expect(one(`limits-offline`)).toBeNull()
     expect(editButton()).not.toBeNull()
@@ -431,7 +674,7 @@ describe(`The Limits page's other states`, () => {
 
   it(`shows nothing for 300 ms, then four skeleton rows in one status named Loading limits`, async () => {
     using time = new FakeTime()
-    await mount({ budget: null, projects: null })
+    await mount({ budget: null, projects: null, engine: null })
     const loading = all(`limits-loading`)
     expect(loading.length).toBe(1)
     expect(loading[0].getAttribute(`role`)).toBe(`status`)
@@ -449,18 +692,22 @@ describe(`The Limits page's other states`, () => {
       budget: null,
       budgetError: `HTTP 502`,
       projects: null,
+      engine: null,
       projectsError: `HTTP 502`,
     })
     expect(text(`limits-budget`)).toContain(
       `Couldn't load the daily budget. Check your connection, then try again.`,
     )
-    expect(text(`limits-leads`)).toContain(
-      `Couldn't load projects. Check your connection, then try again.`,
-    )
-    const [budget, projects] = all(`limits-error`).map((e) => e.querySelector(`button`)!)
+    // The engine group comes from the projects read, so it shows that read's error too.
+    for (const group of [`limits-engine`, `limits-leads`]) {
+      expect(text(group)).toContain(
+        `Couldn't load projects. Check your connection, then try again.`,
+      )
+    }
+    const [engine, budget, projects] = all(`limits-error`).map((e) => e.querySelector(`button`)!)
     await click(budget)
     await click(projects)
-    await click(projects)
+    await click(engine)
     expect(calls.retried).toEqual({ budget: 1, projects: 2 })
     // Each error spans the column, like the cards, rather than a narrower centred box.
     for (const error of all(`limits-error`)) {
@@ -478,8 +725,11 @@ describe(`The Limits page's other states`, () => {
       budget: { budgetUsd: 300, todayMicros: 42_000_000 },
       budgetError: null,
       projects: null,
+      engine: null,
     })
     expect(editButton()).not.toBeNull()
-    expect(all(`limits-loading`).length).toBe(1)
+    // The engine group waits for the projects read, as the lead limits do.
+    expect(all(`limits-loading`).length).toBe(2)
+    expect(pauseButton()).toBeNull()
   })
 })

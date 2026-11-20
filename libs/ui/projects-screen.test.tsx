@@ -22,6 +22,7 @@ const row = (name: string, over: Partial<ProjectListRow> = {}): ProjectListRow =
   queued: 0,
   needsYou: 0,
   spend7Micros: 0,
+  live: false,
   ...over,
 })
 

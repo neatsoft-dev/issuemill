@@ -101,8 +101,9 @@ limits, so the shadow tick keeps comparing with the old engine honestly
 
 ## Set a project live
 
-A project in shadow mode only has its decisions recorded; a live project gets real runs, and while
-any project is live the whole pass reads the new engine's own settings
+Each project's "Live" switch on [Limits](limits-page.md#what-it-shows) sends this command after a
+confirmation. A project in shadow mode only has its decisions recorded; a live project gets real
+runs, and while any project is live the whole pass reads the new engine's own settings
 ([engine-queue.md](engine-queue.md#what-it-reads)). The command `engine.project.live` with
 `{ "name": "dotfiles", "live": true }` sets a project live; `"live": false` sets it back to shadow
 mode, which is the undo. It has no `expected`: either state is safe to ask for twice. It goes like
@@ -125,7 +126,8 @@ returns every pass to the old engine's settings at the next tick; runs already g
 
 ## Set the lead ceiling
 
-The lead ceiling is the most lead runs the engine starts at once across every project. The command
+The lead ceiling is the most lead runs the engine starts at once across every project; the "Lead
+ceiling" stepper on [Limits](limits-page.md#what-it-shows) sets it. The command
 `engine.ceiling.set` with `{ "value": 2, "expected": 0 }` sets the engine's own ceiling: `value` is
 the new ceiling, from 0 to 99, where 0 is no ceiling, as in the old engine's Limits form; `expected`
 is the ceiling the page showed. Who may send it, the idempotency key and the same-origin check are
@@ -147,8 +149,8 @@ change notification. Two sets at once take one lock, so the second answers 409, 
 While any project is live, the tick and the dispatcher stop starting runs once the lead runs going
 reach this ceiling; with no row here they keep the mirrored one. With no project live they read
 only the mirrored ceiling, like every other setting. The set never writes the mirrored `engine_meta`
-nor the old engine's file. No page shows the ceiling yet, and no CLI sets limits, so the command is
-sent over the socket or `POST /api/call/engine.ceiling.set`.
+nor the old engine's file. Limits shows and sets it; no CLI sets limits, so outside that page the
+command is sent over the socket or `POST /api/call/engine.ceiling.set`.
 
 ## Next
 

@@ -2,7 +2,7 @@ import { useEffect, useMemo } from "preact/hooks"
 import { Redirect, useLocation } from "wouter-preact"
 import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { canOpenAdmin } from "@domain/identity"
-import { BUDGET_EDIT, leadLimitId, LimitsScreen } from "@ui/limits-screen.tsx"
+import { BUDGET_EDIT, CEILING_ID, leadLimitId, LimitsScreen } from "@ui/limits-screen.tsx"
 import { projectPath, SCREEN_PATHS } from "@ui/progressive.tsx"
 import { singleKeys } from "@platform/shortcuts.ts"
 import { engineOverviewStore as overviewStore } from "../state/engine-overview.ts"
@@ -10,6 +10,7 @@ import { engineProjectsStore as projectsStore } from "../state/engine-projects.t
 import { createBudget } from "../state/budget-actions.ts"
 import {
   createLimitsPage,
+  LIMITS_ENGINE_TOAST,
   LIMITS_LEAD_TOAST,
   limitsBudgetHttp,
   limitsLeadLimitHttp,
@@ -25,6 +26,7 @@ const openLimitsPage = () =>
     leadLimit: limitsLeadLimitHttp,
     toast: (toast) => toasts.success(toast),
     focusLeadLimit: (name) => document.getElementById(leadLimitId(name))?.focus(),
+    focusCeiling: () => document.getElementById(CEILING_ID)?.focus(),
     budgetUsd: () => overviewStore.overview.peek()?.banner.budgetUsd ?? 0,
   })
 
@@ -37,7 +39,8 @@ const openBudget = () =>
 
 /**
  * Wires `/limits` to two reads: the overview of all projects (the budget and today's spend, the
- * store Now shares) and the projects list (each lead limit and its runs going), both read while the
+ * store Now shares) and the projects list (each lead limit, live switch and its runs going, and the
+ * engine's own pause and lead ceiling), both read while the
  * page is open and again on every hint that the mirror changed. The page's savers are its own,
  * made when it opens and disposed when it closes ({@link createLimitsPage}, and Spend's
  * {@link createBudget}). A person below
@@ -54,6 +57,7 @@ export function LimitsView() {
   useEffect(() => () => {
     page.dispose()
     toasts.remove(LIMITS_LEAD_TOAST)
+    toasts.remove(LIMITS_ENGINE_TOAST)
   }, [page])
   useEffect(() => () => budgetSaver.dispose(), [budgetSaver])
   if (!operator) return <Redirect to={SCREEN_PATHS.home} replace />
@@ -64,6 +68,7 @@ export function LimitsView() {
     ? { budgetUsd: overview.banner.budgetUsd, todayMicros: overview.banner.todayMicros }
     : null
   const projects = projectsStore.projects.value
+  const engine = projectsStore.engine.value
   return (
     <LimitsScreen
       budget={budget}
@@ -83,6 +88,13 @@ export function LimitsView() {
           next,
           projects?.find((row) => row.name === name)?.leadLimit ?? 0,
         )}
+      engine={engine}
+      pauseMessage={page.pauseMessage.value}
+      onPause={(reason) => page.changePause(reason, engine?.pause ?? null)}
+      ceilingState={{ value: page.ceiling.value.value, message: page.ceiling.message.value }}
+      onCeiling={(next) => void page.changeCeiling(next, engine?.ceiling ?? 0)}
+      liveMessageOf={(name) => page.liveMessage(name).value}
+      onLive={(name, live) => page.changeLive(name, live)}
       online={network.online.value}
       projectHref={projectPath}
       navigate={navigate}

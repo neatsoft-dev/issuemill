@@ -6,10 +6,12 @@ import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { signUpWithCode } from "./fixtures/sign-up.ts"
 
 /**
- * Limits (`/limits`, spy4x/ringmaster#288): `g l` opens it, j and k walk its controls, an arrow
- * sets a project's lead limit with Undo, the budget's field saves a new budget with Undo, a limit
- * changed elsewhere after the page loaded survives the page's stale step, and the page passes
- * axe-core at 390 px without sideways scrolling, with every link at least 44 px tall.
+ * Limits (`/limits`, spy4x/ringmaster#288 and spy4x/ringmaster-next#274): `g l` opens it, j and k
+ * walk its controls, an arrow sets a project's lead limit with Undo, the budget's field saves a new
+ * budget with Undo, a limit changed elsewhere after the page loaded survives the page's stale step,
+ * the engine pauses with a reason and resumes through dialogs, the lead ceiling steps with Undo, a
+ * live switch asks before it changes, and the page passes axe-core at 390 px without sideways
+ * scrolling, with every link at least 44 px tall.
  */
 
 const appBase = "http://app.localhost"
@@ -70,11 +72,18 @@ async function violationsInMain(page: Page): Promise<string[]> {
 const overflow = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
 
-/** Each link and button shown in `<main>` that is shorter than 44 px, by its name or text. */
+/**
+ * Each link and button shown in `<main>` that is shorter than 44 px, by its name or text. A control
+ * inside a `<label>` is measured by the label, since a tap anywhere on it works the control: the
+ * live switch and its word "Live".
+ */
 const shortTargets = (page: Page) =>
   page.evaluate(() =>
     [...document.querySelectorAll<HTMLElement>(`main a, main button, main [role=spinbutton]`)]
-      .filter((element) => element.checkVisibility() && element.getBoundingClientRect().height < 44)
+      .filter((element) =>
+        element.checkVisibility() &&
+        (element.closest(`label`) ?? element).getBoundingClientRect().height < 44
+      )
       .map((element) => element.getAttribute(`aria-label`) ?? element.textContent?.trim() ?? ``)
   )
 
@@ -113,19 +122,25 @@ test.describe("the Limits page", () => {
       await expect(firstStepper).toHaveText("Off")
       await expect(secondStepper).toHaveText("Off")
 
-      // j starts at the budget, then each row's stepper in the list's order; k goes back. Other
-      // specs' projects may sort before these, so the steps are counted by place in the list.
+      // j starts at the pause button, then the lead ceiling, the budget and each row's stepper in
+      // the list's order; k goes back. Other specs' projects may sort before these, so the steps
+      // are counted by place in the list (the ceiling is the first spinbutton).
+      const pauseButton = page.locator("[data-e2e=limits-pause]")
       const budgetButton = page.locator("[data-e2e=limits-budget-edit] button")
       const steppers = page.getByRole("spinbutton")
       await expect(budgetButton).toHaveAccessibleName(/^Change daily budget, now \$/)
       await press(page, "j")
+      await expect(pauseButton).toBeFocused()
+      await page.keyboard.press("j")
+      await expect(steppers.nth(0)).toBeFocused()
+      await page.keyboard.press("j")
       await expect(budgetButton).toBeFocused()
       await page.keyboard.press("j")
-      await expect(steppers.nth(0)).toBeFocused()
-      await page.keyboard.press("j")
       await expect(steppers.nth(1)).toBeFocused()
+      await page.keyboard.press("j")
+      await expect(steppers.nth(2)).toBeFocused()
       await page.keyboard.press("k")
-      await expect(steppers.nth(0)).toBeFocused()
+      await expect(steppers.nth(1)).toBeFocused()
       await page.keyboard.press("k")
       await expect(budgetButton).toBeFocused()
       await firstStepper.focus()
@@ -212,4 +227,157 @@ test.describe("the Limits page", () => {
       await cleanup(request, email)
     }
   })
+
+  test("the engine pauses with a reason and resumes, the lead ceiling steps with Undo, a live switch asks first, and it passes axe-core at 390 px", async ({ page, request }) => {
+    test.setTimeout(120_000)
+    const email = `e2e-limits-engine-${uuidV7().slice(-8)}@example.com`
+    const name = `e2e-${uuidV7().slice(-8)}c`
+    let before: EngineNow | null = null
+    try {
+      await signUpAdmin(request, email)
+      const checkout = await request.post(`${appBase}/api/test/engine-checkout`, {
+        data: { name },
+      })
+      expect(checkout.ok(), await checkout.text()).toBe(true)
+      await signIn(page, email, password)
+      await addProject(page, name)
+      before = await engineNow(page, name)
+      expect(before.pause, `the engine starts running`).toBeNull()
+      await page.setViewportSize({ width: 390, height: 1200 })
+      await gotoApp(page, `/limits`, page.locator("[data-e2e=limits-pause]"))
+
+      // Pause: the dialog refuses an empty reason, sends a trimmed one, and focus comes back.
+      const pauseButton = page.locator("[data-e2e=limits-pause]")
+      const status = page.locator("[data-e2e=limits-pause-status]")
+      await expect(status).toHaveText("Running")
+      await expect(pauseButton).toHaveText("Pause…")
+      await pauseButton.click()
+      const pauseDialog = page.locator("[data-e2e=limits-pause-dialog]")
+      await expect(pauseDialog).toBeVisible()
+      await expect(pauseDialog.getByRole("heading")).toHaveText("Pause the engine?")
+      await page.locator("[data-e2e=limits-dialog-confirm]").click()
+      await expect(pauseDialog).toContainText("Say why you pause the engine.")
+      await expect(page.locator("[data-e2e=limits-pause-reason]")).toBeFocused()
+      expect(await violationsInMain(page), `Limits' pause dialog at 390 px`).toEqual([])
+      await page.locator("[data-e2e=limits-pause-reason]").fill("  e2e: checking the pause  ")
+      await page.locator("[data-e2e=limits-dialog-confirm]").click()
+      await expect(pauseDialog).toBeHidden()
+      await expect(page.locator("[data-e2e=limits-pause-toast]")).toContainText("Engine paused.")
+      await expect(status).toHaveText("Paused: e2e: checking the pause")
+      await expect(pauseButton).toHaveText("Resume")
+      await expect(pauseButton).toBeFocused()
+      expect((await engineNow(page, name)).pause).toBe("e2e: checking the pause")
+
+      // Resume: Escape closes the dialog and changes nothing; confirming resumes.
+      await pauseButton.click()
+      const resumeDialog = page.locator("[data-e2e=limits-resume-dialog]")
+      await expect(resumeDialog).toBeVisible()
+      await expect(resumeDialog).toContainText("New runs start again.")
+      await page.keyboard.press("Escape")
+      await expect(resumeDialog).toBeHidden()
+      await expect(pauseButton).toBeFocused()
+      await expect(status).toHaveText("Paused: e2e: checking the pause")
+      await pauseButton.click()
+      await page.locator("[data-e2e=limits-dialog-confirm]").click()
+      await expect(page.locator("[data-e2e=limits-pause-toast]")).toContainText("Engine resumed.")
+      await expect(status).toHaveText("Running")
+      await expect(pauseButton).toBeFocused()
+      expect((await engineNow(page, name)).pause).toBeNull()
+
+      // The lead ceiling saves at each step, with a toast whose Undo puts the old value back.
+      const ceiling = page.getByRole("spinbutton", { name: "Lead ceiling" })
+      const from = before.ceiling
+      const to = from >= 99 ? from - 1 : from + 1
+      await ceiling.focus()
+      await page.keyboard.press(from >= 99 ? "ArrowDown" : "ArrowUp")
+      const ceilingToast = page.locator("[data-e2e=limits-ceiling-toast]")
+      await expect(ceilingToast).toContainText(`Lead ceiling set to ${to}.`)
+      await expect(ceiling).toHaveText(String(to))
+      expect((await engineNow(page, name)).ceiling).toBe(to)
+      await page.locator("[data-e2e=limits-ceiling-undo]").click()
+      await expect(ceiling).toHaveText(from === 0 ? "Off" : String(from))
+      await expect(ceiling).toBeFocused()
+      expect((await engineNow(page, name)).ceiling).toBe(from)
+
+      // A live switch asks first: Cancel leaves it off, confirming sets it live, and the switch
+      // back to shadow mode asks too. Space works it, as for a keyboard user: at 390 px the
+      // ceiling's toast sits over the last row.
+      const live = page.getByRole("switch", { name: `Live: ${name}` })
+      const liveDialog = page.locator("[data-e2e=limits-live-dialog]")
+      await expect(live).not.toBeChecked()
+      await live.press("Space")
+      await expect(liveDialog.getByRole("heading")).toHaveText(`Set ${name} live?`)
+      await page.locator("[data-e2e=limits-dialog-cancel]").click()
+      await expect(liveDialog).toBeHidden()
+      await expect(live).not.toBeChecked()
+      await expect(live).toBeFocused()
+      expect((await engineNow(page, name)).live).toBe(false)
+      await live.press("Space")
+      await page.locator("[data-e2e=limits-dialog-confirm]").click()
+      const liveToast = page.locator("[data-e2e=limits-live-toast]")
+      await expect(liveToast).toContainText(`${name} is live.`)
+      await expect(live).toBeChecked()
+      expect((await engineNow(page, name)).live).toBe(true)
+      await live.press("Space")
+      await expect(liveDialog.getByRole("heading")).toHaveText(
+        `Put ${name} back in shadow mode?`,
+      )
+      await page.locator("[data-e2e=limits-dialog-confirm]").click()
+      await expect(liveToast).toContainText(`${name} is in shadow mode.`)
+      await expect(live).not.toBeChecked()
+      expect((await engineNow(page, name)).live).toBe(false)
+
+      expect(await violationsInMain(page), `Limits' engine group at 390 px`).toEqual([])
+      expect(await overflow(page), `Limits scrolls sideways at 390 px`).toBeLessThanOrEqual(0)
+      expect(await shortTargets(page), `targets under 44 px on Limits at 390 px`).toEqual([])
+      await page.screenshot({
+        path: test.info().outputPath(`limits-engine-390.png`),
+        fullPage: true,
+      })
+    } finally {
+      // The pause, the ceiling and the live switch are the whole stack's: put them back.
+      if (before !== null) {
+        const now = await engineNow(page, name)
+        if (now.pause !== before.pause) {
+          await callOperation(page, appBase, `engine.pause.set`, {
+            value: before.pause,
+            expected: now.pause,
+          })
+        }
+        if (now.ceiling !== before.ceiling) {
+          await callOperation(page, appBase, `engine.ceiling.set`, {
+            value: before.ceiling,
+            expected: now.ceiling,
+          })
+        }
+        if (now.live) {
+          await callOperation(page, appBase, `engine.project.live`, { name, live: false })
+        }
+      }
+      await cleanup(request, email)
+    }
+  })
 })
+
+/** The engine's own pause and lead ceiling, and whether `name` is live, as the API reads them. */
+interface EngineNow {
+  pause: string | null
+  ceiling: number
+  live: boolean
+}
+
+/** Reads {@link EngineNow} with the page's own session. */
+async function engineNow(page: Page, name: string): Promise<EngineNow> {
+  const response = await page.request.get(`${appBase}/api/engine/projects`)
+  expect(response.ok(), await response.text()).toBe(true)
+  const read = (await response.json()) as {
+    pause: string | null
+    ceiling: number
+    projects: { name: string; live: boolean }[]
+  }
+  return {
+    pause: read.pause,
+    ceiling: read.ceiling,
+    live: read.projects.find((row) => row.name === name)?.live ?? false,
+  }
+}

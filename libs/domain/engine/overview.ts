@@ -222,12 +222,21 @@ export interface ProjectListRow {
   needsYou: number
   /** What its sessions cost over the last {@link ACROSS_DAYS} × 24 hours, in micros. */
   spend7Micros: number
+  /** Whether the new engine starts its runs: a `queue_projects` row set off shadow mode. */
+  live: boolean
 }
 
 /** What `GET /api/engine/projects` answers. */
 export interface EngineProjectList {
   /** Every project with a page, in the order of `projectNames`: most runs first, then by name. */
   projects: ProjectListRow[]
+  /**
+   * The new engine's own pause reason, `null` when it runs: the one `engine.pause.set` compares
+   * `expected` with, never the old engine's mirrored pause.
+   */
+  pause: string | null
+  /** The lead ceiling in force, as `engine.ceiling.set` compares it: 0 is none. */
+  ceiling: number
 }
 
 /** How many characters of a running run's newest progress note Now shows. */

@@ -10,6 +10,7 @@ const ROW = {
   queued: 0,
   needsYou: 0,
   spend7Micros: 3_000_000,
+  live: false,
 } satisfies ProjectListRow
 
 /** A store whose reads wait until the test settles them, in any order. */
@@ -27,9 +28,19 @@ describe(`engine projects store`, () => {
     await data.refresh()
     expect(pending).toHaveLength(0)
     data.open()
-    pending[0]({ ok: true, projects: [ROW] })
+    pending[0]({ ok: true, projects: [ROW], pause: null, ceiling: 0 })
     await Promise.resolve()
     expect(data.projects.value).toEqual([ROW])
+  })
+
+  it(`keeps the engine's own pause and ceiling from a read, and forgets them on reset`, async () => {
+    const { data, pending } = store()
+    data.open()
+    pending[0]({ ok: true, projects: [ROW], pause: `deploy freeze`, ceiling: 4 })
+    await Promise.resolve()
+    expect(data.engine.value).toEqual({ pause: `deploy freeze`, ceiling: 4 })
+    data.reset()
+    expect(data.engine.value).toBeNull()
   })
 
   it(`reads again on a refresh while open, and stops once the page closes`, () => {
@@ -46,7 +57,7 @@ describe(`engine projects store`, () => {
   it(`keeps the projects shown and records the reason when a read fails, then clears it`, async () => {
     const { data, pending } = store()
     data.open()
-    pending[0]({ ok: true, projects: [ROW] })
+    pending[0]({ ok: true, projects: [ROW], pause: null, ceiling: 0 })
     await Promise.resolve()
     void data.refresh()
     pending[1]({ ok: false, error: `Server error` })
@@ -54,7 +65,7 @@ describe(`engine projects store`, () => {
     expect(data.projects.value).toEqual([ROW])
     expect(data.error.value).toBe(`Server error`)
     void data.refresh()
-    pending[2]({ ok: true, projects: [] })
+    pending[2]({ ok: true, projects: [], pause: null, ceiling: 0 })
     await Promise.resolve()
     expect(data.error.value).toBeNull()
   })
@@ -71,9 +82,9 @@ describe(`engine projects store`, () => {
     const { data, pending } = store()
     data.open()
     void data.refresh()
-    pending[1]({ ok: true, projects: [ROW] })
+    pending[1]({ ok: true, projects: [ROW], pause: null, ceiling: 0 })
     await Promise.resolve()
-    pending[0]({ ok: true, projects: [] })
+    pending[0]({ ok: true, projects: [], pause: null, ceiling: 0 })
     await Promise.resolve()
     expect(data.projects.value).toEqual([ROW])
   })
@@ -82,12 +93,12 @@ describe(`engine projects store`, () => {
     const { data, pending } = store()
     const close = data.open()
     close()
-    pending[0]({ ok: true, projects: [ROW] })
+    pending[0]({ ok: true, projects: [ROW], pause: null, ceiling: 0 })
     await Promise.resolve()
     expect(data.projects.value).toBeNull()
     data.open()
     data.reset()
-    pending[1]({ ok: true, projects: [ROW] })
+    pending[1]({ ok: true, projects: [ROW], pause: null, ceiling: 0 })
     await Promise.resolve()
     expect(data.projects.value).toBeNull()
   })

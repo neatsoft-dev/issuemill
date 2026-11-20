@@ -1,8 +1,10 @@
 /**
- * Limits (spy4x/ringmaster#288): what the lead may spend and run, set from one page. The daily
- * budget comes first, an inline field that saves once on Enter or blur; then one row per project
- * with its lead limit, a stepper that applies each step at once. No control saves a value the owner
- * did not change. `j` and `k` move between the controls.
+ * Limits (spy4x/ringmaster#288): what the lead may spend and run, set from one page. The engine
+ * comes first (spy4x/ringmaster-next#274): its pause, which a dialog confirms with a reason, and
+ * the lead ceiling, a stepper. Then the daily budget, an inline field that saves once on Enter or
+ * blur; then one row per project with its lead limit, a stepper that applies each step at once, and
+ * its live switch, which a dialog confirms. No control saves a value the owner did not change. `j`
+ * and `k` move between the buttons and steppers; the live switches are reached by Tab.
  *
  * @module
  */
@@ -10,17 +12,27 @@ import type { JSX } from "preact"
 import { useEffect, useRef, useState } from "preact/hooks"
 import { Button } from "@spy4x/preact-ui/button"
 import { Card } from "@spy4x/preact-ui/card"
+import { ConfirmDialog } from "@spy4x/preact-ui/confirm-dialog"
 import { EmptyState } from "@spy4x/preact-ui/empty-state"
 import { ErrorState } from "@spy4x/preact-ui/error-state"
+import { Field } from "@spy4x/preact-ui/field"
 import { useFormat } from "@spy4x/preact-ui/format"
 import { useHotkeys } from "@spy4x/preact-ui/hotkeys"
+import { Input } from "@spy4x/preact-ui/input"
 import { Stack } from "@spy4x/preact-ui/layout"
 import { Link } from "@spy4x/preact-ui/link"
 import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
 import { NumberStepper } from "@spy4x/preact-ui/number-stepper"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { SettingGroup, SettingList, SettingRow } from "@spy4x/preact-ui/setting-row"
-import { projectLabel, type ProjectListRow } from "@domain/engine"
+import { ToggleSwitch } from "@spy4x/preact-ui/toggle-switch"
+import {
+  type EngineProjectList,
+  MAX_LEAD_CEILING,
+  PAUSE_REASON_MAX,
+  projectLabel,
+  type ProjectListRow,
+} from "@domain/engine"
 import { usdMicros } from "./engine-overview-text.ts"
 import { LINK } from "./engine-parts.tsx"
 import { BudgetField } from "./budget-field.tsx"
@@ -48,6 +60,24 @@ export const LIMITS_OFFLINE_ID = `limits-offline`
 
 /** The id of a project's lead limit spinbutton, which focus returns to after its Undo. */
 export const leadLimitId = (name: string): string => `limits-lead-${encodeURIComponent(name)}`
+
+/** `data-e2e` of the pause button, which reads "Pause…" or "Resume". */
+export const PAUSE_BUTTON = `limits-pause`
+
+/** The id of the lead ceiling's spinbutton, which focus returns to after its Undo. */
+export const CEILING_ID = `limits-ceiling`
+
+/** The id of a project's live switch. */
+export const liveId = (name: string): string => `limits-live-${encodeURIComponent(name)}`
+
+/** The engine's own pause and the lead ceiling, as the projects read gives them. */
+export type LimitsEngine = Pick<EngineProjectList, `pause` | `ceiling`>
+
+/** The confirm dialog open on the page, if any. */
+type LimitsDialog =
+  | { kind: `pause` }
+  | { kind: `resume` }
+  | { kind: `live`; name: string; live: boolean }
 
 /** The daily budget and today's spend. */
 export interface LimitsBudget {
@@ -77,6 +107,26 @@ export interface LimitsScreenProps {
   leadLimitOf: (name: string) => LeadLimitState
   /** Sets `name`'s lead limit to `next`, at once. */
   onLeadLimit: (name: string, next: number) => void
+  /** The engine's pause and ceiling, from the projects read; `null` while none has arrived. */
+  engine: LimitsEngine | null
+  /** Why the last pause or resume was not saved, or `null`. */
+  pauseMessage: string | null
+  /**
+   * Pauses the engine for `reason`, already trimmed and valid, or resumes it on `null`, after its
+   * dialog confirmed. Resolves once the API answered either way; the dialog closes then.
+   */
+  onPause: (reason: string | null) => Promise<void>
+  /** Where the lead ceiling stands while the page changes it. */
+  ceilingState: LeadLimitState
+  /** Sets the lead ceiling to `next`, at once. */
+  onCeiling: (next: number) => void
+  /** Why `name`'s last live switch was not saved, or `null`. */
+  liveMessageOf: (name: string) => string | null
+  /**
+   * Sets `name` live, or back in shadow mode, after its dialog confirmed. Resolves once the API
+   * answered either way; the dialog closes then.
+   */
+  onLive: (name: string, live: boolean) => Promise<void>
   /** Whether the browser has a network; offline every control is disabled. */
   online: boolean
   /** A project's page. */
@@ -88,8 +138,9 @@ export interface LimitsScreenProps {
 
 /** The Limits page; see the module's comment. */
 export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
-  const { budget, budgetError, projects, projectsError, online, singleKeys = true } = props
+  const { budget, budgetError, projects, projectsError, engine, online, singleKeys = true } = props
   const page = useRef<HTMLDivElement>(null)
+  const [dialog, setDialog] = useState<LimitsDialog | null>(null)
   useHotkeys([
     { keys: `j`, handler: () => moveFocus(page.current, 1) },
     { keys: `k`, handler: () => moveFocus(page.current, -1) },
@@ -109,6 +160,13 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
           )}
         {pending ? <Loading rows={4} /> : (
           <>
+            <SettingGroup title={T.engineTitle} description={T.engineHelp} dataE2E="limits-engine">
+              {engine !== null
+                ? <EngineList {...props} engine={engine} onOpen={setDialog} />
+                : projectsError !== null
+                ? <ReadError message={T.projectsError} onRetry={props.onRetryProjects} />
+                : <Loading rows={2} />}
+            </SettingGroup>
             <SettingGroup title={T.budgetTitle} description={T.budgetHelp} dataE2E="limits-budget">
               {budget !== null
                 ? <BudgetList {...props} budget={budget} />
@@ -123,7 +181,7 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
                     {projectsError !== null && online
                       ? <ReadError message={T.projectsError} onRetry={props.onRetryProjects} />
                       : null}
-                    <LeadList {...props} projects={projects} />
+                    <LeadList {...props} projects={projects} onOpen={setDialog} />
                   </>
                 )
                 : projectsError !== null
@@ -133,19 +191,205 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
           </>
         )}
       </Stack>
+      {dialog === null
+        ? null
+        : dialog.kind === `pause`
+        ? <PauseDialog onPause={props.onPause} onClose={() => setDialog(null)} />
+        : (
+          <ConfirmChange
+            dialog={dialog}
+            onConfirm={() =>
+              dialog.kind === `resume`
+                ? props.onPause(null)
+                : props.onLive(dialog.name, dialog.live)}
+            onClose={() => setDialog(null)}
+          />
+        )}
     </div>
   )
 }
 
 /**
- * Focuses the next (`by` 1) or previous (-1) limit on the page: the budget's edit button, then each
- * project's stepper. With none focused, `j` takes the first and `k` the last; the ends do not wrap.
+ * A confirm dialog that runs `onConfirm`, busy until it settles, then closes. Every way of
+ * cancelling is refused while busy, as {@link ConfirmDialog} does: the request is already sent.
+ */
+function useConfirm(onConfirm: () => Promise<void>, onClose: () => void) {
+  const [busy, setBusy] = useState(false)
+  return {
+    busy,
+    run: () => {
+      if (busy) return
+      setBusy(true)
+      void onConfirm().finally(onClose)
+    },
+  }
+}
+
+/** "Resume the engine?" or "Set financy live?": no input, one confirm. */
+function ConfirmChange(
+  { dialog, onConfirm, onClose }: {
+    dialog: Exclude<LimitsDialog, { kind: `pause` }>
+    onConfirm: () => Promise<void>
+    onClose: () => void
+  },
+): JSX.Element {
+  const { busy, run } = useConfirm(onConfirm, onClose)
+  const name = dialog.kind === `live` ? projectLabel(dialog.name) : ``
+  const [title, message, confirm] = dialog.kind === `resume`
+    ? [T.resumeTitle, T.resumeBody, T.resumeConfirm]
+    : dialog.live
+    ? [T.liveTitle(name), T.liveBody(name), T.liveConfirm]
+    : [T.shadowTitle(name), T.shadowBody(name), T.shadowConfirm]
+  return (
+    <ConfirmDialog
+      title={title}
+      message={message}
+      confirmLabel={confirm}
+      cancelLabel={T.cancel}
+      busy={busy}
+      onConfirm={run}
+      onCancel={onClose}
+      dataE2E={dialog.kind === `resume` ? `limits-resume-dialog` : `limits-live-dialog`}
+      confirmDataE2E="limits-dialog-confirm"
+      cancelDataE2E="limits-dialog-cancel"
+    />
+  )
+}
+
+/** The id of the pause dialog's reason field. */
+const REASON_ID = `limits-pause-reason`
+
+/**
+ * "Pause the engine?" with its required reason: 1 to {@link PAUSE_REASON_MAX} characters once
+ * trimmed, checked here, so a bad reason sends nothing and focus goes to the field.
+ */
+function PauseDialog(
+  { onPause, onClose }: { onPause: (reason: string) => Promise<void>; onClose: () => void },
+): JSX.Element {
+  const [reason, setReason] = useState(``)
+  const [tried, setTried] = useState(false)
+  const field = useRef<HTMLInputElement>(null)
+  const trimmed = reason.trim()
+  const problem = trimmed === ``
+    ? T.reasonEmpty
+    : trimmed.length > PAUSE_REASON_MAX
+    ? T.reasonLong(PAUSE_REASON_MAX)
+    : null
+  const { busy, run } = useConfirm(() => onPause(trimmed), onClose)
+  return (
+    <ConfirmDialog
+      title={T.pauseTitle}
+      confirmLabel={T.pauseConfirm}
+      cancelLabel={T.cancel}
+      busy={busy}
+      onConfirm={() => {
+        setTried(true)
+        if (problem === null) run()
+        else field.current?.focus()
+      }}
+      onCancel={onClose}
+      dataE2E="limits-pause-dialog"
+      confirmDataE2E="limits-dialog-confirm"
+      cancelDataE2E="limits-dialog-cancel"
+    >
+      <Stack gap="md">
+        <p>{T.pauseBody}</p>
+        <Field id={REASON_ID} label={T.reasonLabel} error={tried ? problem : null} required>
+          <Input
+            ref={field}
+            data-e2e="limits-pause-reason"
+            autocomplete="off"
+            value={reason}
+            onInput={(event) => setReason(event.currentTarget.value)}
+          />
+        </Field>
+      </Stack>
+    </ConfirmDialog>
+  )
+}
+
+/** "Pause · Running · [Pause…]" and "Lead ceiling · help · − Off +", each with its refusal. */
+function EngineList(
+  { engine, online, pauseMessage, ceilingState, onCeiling, onOpen }: LimitsScreenProps & {
+    engine: LimitsEngine
+    onOpen: (dialog: LimitsDialog) => void
+  },
+): JSX.Element {
+  const paused = engine.pause !== null
+  return (
+    <SettingList>
+      <SettingRow
+        label={T.pauseLabel}
+        value={
+          <span class="flex flex-col gap-2">
+            <span dir="auto" class="wrap-anywhere" data-e2e="limits-pause-status">
+              {paused ? T.pausedFor(engine.pause!) : T.engineRunning}
+            </span>
+            {pauseMessage
+              ? (
+                <span id={`${PAUSE_BUTTON}-message`}>
+                  <ErrorState message={pauseMessage} dataE2E="limits-pause-message" />
+                </span>
+              )
+              : null}
+          </span>
+        }
+        action={
+          <Button
+            variant="secondary"
+            class={TAP}
+            disabled={!online}
+            onClick={() => onOpen({ kind: paused ? `resume` : `pause` })}
+            aria-describedby={describedBy(online, pauseMessage, `${PAUSE_BUTTON}-message`)}
+            data-e2e={PAUSE_BUTTON}
+          >
+            {paused ? T.resume : T.pauseOpen}
+          </Button>
+        }
+        dataE2E="limits-pause-row"
+      />
+      <SettingRow
+        label={T.ceilingLabel}
+        value={
+          <span class="flex flex-col gap-2">
+            <span>{T.ceilingHelp}</span>
+            {ceilingState.message
+              ? (
+                <span id={`${CEILING_ID}-message`}>
+                  <ErrorState message={ceilingState.message} dataE2E="limits-ceiling-message" />
+                </span>
+              )
+              : null}
+          </span>
+        }
+        action={
+          <NumberStepper
+            id={CEILING_ID}
+            value={ceilingState.value ?? engine.ceiling}
+            onChange={onCeiling}
+            max={MAX_LEAD_CEILING}
+            zeroLabel={T.off}
+            disabled={!online}
+            label={T.ceilingLabel}
+            aria-describedby={describedBy(online, ceilingState.message, `${CEILING_ID}-message`)}
+          />
+        }
+        dataE2E="limits-ceiling-row"
+      />
+    </SettingList>
+  )
+}
+
+/**
+ * Focuses the next (`by` 1) or previous (-1) limit on the page, in page order: the pause button,
+ * the ceiling's stepper, the budget's edit button, then each project's stepper. The live switches
+ * are left to Tab. With none focused, `j` takes the first and `k` the last; the ends do not wrap.
  */
 function moveFocus(page: HTMLElement | null, by: 1 | -1): void {
   if (!page) return
   const controls = [
     ...page.querySelectorAll<HTMLElement>(
-      `[data-e2e="${BUDGET_EDIT}"] button:not(:disabled), [role="spinbutton"]`,
+      `[data-e2e="${PAUSE_BUTTON}"]:not(:disabled), [data-e2e="${BUDGET_EDIT}"] button:not(:disabled), [role="spinbutton"]`,
     ),
   ]
   if (controls.length === 0) return
@@ -220,7 +464,10 @@ function BudgetList(
 
 /** One row per project, in the API's order, or how to add the first one. */
 function LeadList(
-  props: LimitsScreenProps & { projects: ProjectListRow[] },
+  props: LimitsScreenProps & {
+    projects: ProjectListRow[]
+    onOpen: (dialog: LimitsDialog) => void
+  },
 ): JSX.Element {
   const { projects, navigate } = props
   if (projects.length === 0) {
@@ -255,16 +502,21 @@ function LeadList(
   )
 }
 
-/** "financy · 2 running · View project · − 3 +", the API's words under it after a refusal. */
+/**
+ * "financy · 2 running · View project · [ ] Live · − 3 +", the API's words under it after a
+ * refusal. The switch only opens its dialog; the read's `live` moves it once the API confirmed.
+ */
 function LeadRow(
-  { project, online, leadLimitOf, onLeadLimit, projectHref, navigate }: LimitsScreenProps & {
-    project: ProjectListRow
-  },
+  { project, online, leadLimitOf, onLeadLimit, liveMessageOf, onOpen, projectHref, navigate }:
+    & LimitsScreenProps
+    & { project: ProjectListRow; onOpen: (dialog: LimitsDialog) => void },
 ): JSX.Element {
   const format = useFormat()
   const name = projectLabel(project.name)
   const state = leadLimitOf(project.name)
   const id = leadLimitId(project.name)
+  const switchId = liveId(project.name)
+  const liveMessage = liveMessageOf(project.name)
   return (
     <SettingRow
       label={name}
@@ -286,6 +538,25 @@ function LeadRow(
               {T.viewProject}
             </Link>
           </span>
+          {/* The label makes the word a touch target too: a click on it presses the switch. */}
+          <label class={`${TAP} inline-flex w-fit cursor-pointer items-center gap-2`}>
+            <ToggleSwitch
+              id={switchId}
+              value={project.live}
+              onChange={(live) => onOpen({ kind: `live`, name: project.name, live })}
+              disabled={!online}
+              ariaLabel={T.liveOf(name)}
+              aria-describedby={describedBy(online, liveMessage, `${switchId}-message`)}
+            />
+            <span data-e2e="limits-live-label">{T.live}</span>
+          </label>
+          {liveMessage
+            ? (
+              <span id={`${switchId}-message`}>
+                <ErrorState message={liveMessage} dataE2E="limits-live-message" />
+              </span>
+            )
+            : null}
           {state.message
             ? (
               <span id={`${id}-message`}>

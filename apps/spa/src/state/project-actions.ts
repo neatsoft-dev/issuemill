@@ -69,11 +69,12 @@ export interface LeadLimitOutcome {
  * rapid clicks never send a stale `expected` and never race. A 409 shows the limit now and the
  * API's words; any other refusal puts the last confirmed limit back with the API's words. Once
  * disposed, a save still on its way finishes, but `set` resolves with `null`, so the page that
- * follows hears nothing of it.
+ * follows hears nothing of it. `failed` is the words of a refusal that came with none.
  */
 export function createLeadLimit(
   project: string,
   dependencies: ProjectActionsDependencies = projectActionsHttp,
+  failed: string = PROJECT_TEXT.leadLimitFailed,
 ) {
   /** The number shown while a change is on its way; `null` shows the page's read. */
   const value = signal<number | null>(null)
@@ -108,7 +109,7 @@ export function createLeadLimit(
         dependencies.applied(project, confirmed)
       }
     } catch (cause) {
-      const refused = refusal(cause, PROJECT_TEXT.leadLimitFailed)
+      const refused = refusal(cause, failed)
       if (refused.current !== undefined) dependencies.applied(project, refused.current)
       message.value = refused.message
       return null

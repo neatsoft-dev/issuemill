@@ -1,15 +1,16 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import type { MiddlewareHandler } from "hono"
-import type {
-  EngineOverview,
-  EngineProjectList,
-  EngineRunList,
-  EngineRunPage,
-  EngineSpend,
-  ProjectCheck,
-  ProjectListRow,
-  RunListRow,
+import {
+  type EngineOverview,
+  type EngineProjectList,
+  type EngineRunList,
+  type EngineRunPage,
+  type EngineSpend,
+  PAUSE_REASON_MAX,
+  type ProjectCheck,
+  type ProjectListRow,
+  type RunListRow,
 } from "@domain/engine"
 import { UserRole } from "@domain/identity"
 import type { APIContext } from "../_types.ts"
@@ -65,13 +66,21 @@ const projectRow = (i: number): ProjectListRow => ({
   queued: 17,
   needsYou: 4,
   spend7Micros: 1_234_567_891,
+  live: true,
 })
+
+/** The list with one project, a pause as long as a reason may be and a ceiling. */
+const PROJECT_LIST: EngineProjectList = {
+  projects: [projectRow(1)],
+  pause: `r`.repeat(PAUSE_REASON_MAX),
+  ceiling: 5,
+}
 
 function buildApp(
   auth: APIContext["Variables"]["auth"] | null,
   failing = false,
   list: RunListRow[] = [listRow(1)],
-  projectList: EngineProjectList = { projects: [projectRow(1)] },
+  projectList: EngineProjectList = PROJECT_LIST,
 ) {
   const calls: unknown[] = []
   const projects: [Date, string][] = []
@@ -447,7 +456,7 @@ describe(`project list route`, () => {
     const response = await getProjects(app, `?limit=1`)
 
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ projects: [projectRow(1)] })
+    expect(await response.json()).toEqual(PROJECT_LIST)
     expect(calls).toEqual([[`projects`, NOW]])
     expect(limited).toHaveLength(1)
   })
@@ -474,13 +483,13 @@ describe(`project list route`, () => {
     expect((await getProjects(app)).status).toBe(500)
   })
 
-  it(`answers 1,000 projects with 100-character names in under 200 KB of JSON`, async () => {
+  it(`answers 1,000 projects with 100-character names in under 215 KB of JSON`, async () => {
     const projects = Array.from({ length: 1_000 }, (_, i) => projectRow(i))
-    const { app } = buildApp(operator, false, undefined, { projects })
+    const { app } = buildApp(operator, false, undefined, { ...PROJECT_LIST, projects })
     const body = await (await getProjects(app)).text()
 
     expect(JSON.parse(body).projects).toHaveLength(1_000)
-    expect(body.length).toBeLessThan(200_000)
+    expect(body.length).toBeLessThan(215_000)
   })
 })
 

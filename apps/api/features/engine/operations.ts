@@ -41,8 +41,9 @@ export interface EngineOperationDependencies {
 /**
  * The engine's writes: `engine.answer`, `engine.answer.undo` and `engine.run.stop` from Now and a
  * project's page, and `engine.project.add`, `engine.project.lead-limit` and `engine.budget.set`
- * from the Projects, project and Limits pages, and `engine.pause.set`, `engine.project.live`,
- * `engine.ceiling.set` and `engine.load_limits.set`, which have no page yet. Each
+ * from the Projects, project and Limits pages, `engine.pause.set`, `engine.project.live` and
+ * `engine.ceiling.set` from the Limits page, and `engine.load_limits.set`, which has no page yet.
+ * Each
  * is a command, so a retry with its idempotency key runs once. The payload is passed on unread: the
  * handler checks the role first, then the payload (`handlers.ts`).
  */

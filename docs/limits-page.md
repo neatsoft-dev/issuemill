@@ -1,7 +1,8 @@
 # Limits
 
-Limits is where the administrator sets what the lead may spend and run: the daily budget for every
-project, and each project's lead limit, the most lead runs the lead starts there at once.
+Limits is where the administrator sets what the lead may spend and run: the engine's pause and lead
+ceiling, the daily budget for every project, and each project's lead limit, the most lead runs the
+lead starts there at once, and whether the new engine runs it (live) or only compares (shadow).
 
 **You need:** an account with the operator role or higher, and its second factor, to open it; a
 change needs the administrator role (an operator or supervisor gets 403 `ENGINE_ADMIN_ONLY`).
@@ -13,11 +14,23 @@ change needs the administrator role (an operator or supervisor gets 403 `ENGINE_
 | SPA, `/limits`                                | The page. The rail's "Limits" (in the Account sheet on a phone), `g l`, the palette's "Go to limits" (or "limit", "lead limit", "budget", "concurrency", "slots"), Spend's "All limits" and Now's spent-budget alarm open it. Anyone below operator goes to the app's home. |
 | The command `engine.budget.set`               | Sets the daily budget ([engine-budget.md](engine-budget.md)).   |
 | The command `engine.project.lead-limit`       | Sets one project's lead limit ([engine-projects.md](engine-projects.md#set-the-lead-limit)). |
+| The command `engine.pause.set`                | Pauses or resumes the engine ([engine-pause.md](engine-pause.md)).                       |
+| The command `engine.ceiling.set`              | Sets the lead ceiling ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)).    |
+| The command `engine.project.live`             | Sets one project live or back in shadow mode ([engine-projects.md](engine-projects.md#set-a-project-live)). |
 
 The admin app has no Limits page: its counterpart waits for the owner's word (`AGENTS.md`).
 
 ## What it shows
 
+- **Engine**, first:
+  - **Pause**: "Running" or "Paused: <reason>", and a quiet button. "Pause…" opens a dialog that
+    asks for a reason (1 to 300 characters once trimmed, checked in the dialog before any request);
+    "Resume" opens one that only asks to confirm. The page sends the pause it last read as
+    `expected`: the engine's own pause, the one `engine.pause.set` compares with, not the mirrored
+    one the banner may show. A landed change toasts "Engine paused." or "Engine resumed.", with no
+    Undo: the dialog is the guard.
+  - **Lead ceiling**: a stepper from Off (0) to 99, saved at each step like a lead limit, with a
+    toast "Lead ceiling set to N." and Undo, which focuses the stepper again.
 - **Daily budget**: the budget, today's spend, and an edit button that opens a field of whole
   dollars from 0 to 1000. It is Spend's field and saver, shared (`BudgetField` in
   `libs/ui/budget-field.tsx`, `createBudget` in `apps/spa/src/state/budget-actions.ts`), so it
@@ -27,23 +40,30 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   also focuses the budget's edit button again.
 - **Lead limits**: one row per project, in the API's order, with its runs going, "View project" and
   a stepper from Off (0) to 10. A step saves at once and toasts "<project>: lead limit set to N."
-  with Undo, which focuses the stepper again.
-- A change made elsewhere since the page read it (a 409) shows the number now and the API's words:
-  in the budget field, which stays open, or under that project's row. The number comes from the
-  409's own answer (`details.current`), with no second request.
-- Offline the budget is plain text, every stepper is disabled, and the page says why once, under
-  its title.
+  with Undo, which focuses the stepper again. Each row also has a "Live" switch (named
+  "Live: <project>"): turning it on asks "Set <project> live?", off asks "Put <project> back in
+  shadow mode?"; Cancel leaves it as it was. A landed switch toasts "<project> is live." or
+  "<project> is in shadow mode."
+- A change made elsewhere since the page read it (a 409) shows the value now and the API's words:
+  in the budget field, which stays open, or under the pause, the ceiling or that project's row.
+  The value comes from the 409's own answer (`details.current`), with no second request. Any other
+  refusal (403 `ENGINE_ADMIN_ONLY` for an operator, 400) shows the API's words under its row.
+- Offline the budget is plain text, the pause button, every stepper and every switch are disabled,
+  and the page says why once, under its title.
 - The page shows nothing for 300 ms, then skeletons; a failed read gives its group its own error
-  with "Try again", and the other group still shows. With no project, it offers Add project.
+  with "Try again", and the other groups still show. The Engine group comes from the projects read,
+  so it waits for and fails with that read, as the lead limits do. With no project, it offers Add
+  project.
 
-`j` and `k` move focus from the budget's edit button through each stepper and back, stopping at
-the ends; they do nothing while the budget field is open or single-key shortcuts are off.
+`j` and `k` move focus through the pause button, the ceiling's stepper, the budget's edit button
+and each lead limit's stepper, and back, stopping at the ends; they do nothing while the budget
+field is open or single-key shortcuts are off. The live switches are reached by Tab.
 
 ## How it reads
 
 It shares two reads: Now's overview of all projects (`GET /api/engine/overview`, for the budget
-and today's spend) and the Projects page's list (`GET /api/engine/projects`, for each lead limit and
-its runs going). Both are read while the page is open and again on every hint that the mirror
+and today's spend) and the Projects page's list (`GET /api/engine/projects`, for each lead limit,
+live switch and its runs going, and the engine's own pause and lead ceiling). Both are read while the page is open and again on every hint that the mirror
 changed. Each save is one request; the page's savers are made when it opens and dropped when it
 closes, so a save still on its way never reports on the next page.
 

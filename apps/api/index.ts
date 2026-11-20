@@ -285,7 +285,7 @@ app.route(
     limit: rateLimits.normal,
     overview: () => allProjectsOverview.get(ALL_PROJECTS),
     project: (_now, name) => projectOverviews.get(name),
-    projects: async (now) => ({ projects: await readProjectList(sql, now) }),
+    projects: (now) => readProjectList(sql, now),
     runs: (request, format) => readRunPage(sql, request, format),
     runCursor: runListCursor,
     run: (id, now) => readEngineRun(sql, id, now),

@@ -169,7 +169,9 @@ Deno.test(`an administrator sets a lead limit with its audit row, and every page
         details: { project: `seed`, old: 1, new: 3 },
         dated: true,
       }])
-      expect((await readProjectList(app, NOW)).find((row) => row.name === `seed`)?.leadLimit)
+      expect(
+        (await readProjectList(app, NOW)).projects.find((row) => row.name === `seed`)?.leadLimit,
+      )
         .toBe(3)
       const page = await readEngineProject(app, NOW, `seed`)
       expect([page?.leadLimit, page?.anyLeadLimit]).toEqual([3, true])
@@ -196,9 +198,10 @@ Deno.test(`a limit of 0 set here turns the project off on its page and the overv
     expect((await readEngineOverview(app, NOW)).anyLeadLimit).toBe(false)
     const page = await readEngineProject(app, NOW, `seed`)
     expect([page?.leadLimit, page?.anyLeadLimit]).toEqual([0, false])
-    expect((await readProjectList(app, NOW)).map((row) => [row.name, row.leadLimit])).toEqual([
-      [`seed`, 0],
-    ])
+    expect((await readProjectList(app, NOW)).projects.map((row) => [row.name, row.leadLimit]))
+      .toEqual([
+        [`seed`, 0],
+      ])
   })
 })
 

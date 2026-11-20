@@ -1,6 +1,7 @@
 # Pause the engine
 
-Pause or resume the new engine in this instance through the API. No page sets it yet; the engine
+Pause or resume the new engine in this instance from [Limits](limits-page.md#what-it-shows), which
+sends the command below after a confirmation, or through the API directly. The engine
 also pauses itself after two failed lead runs in a row ([below](#the-engine-pauses-itself)).
 
 **You need:** an account with the administrator role and its second factor. Anyone else signed in

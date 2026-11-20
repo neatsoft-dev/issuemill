@@ -1,19 +1,28 @@
 /**
  * The Limits page's lead limit savers, their toasts and Undo, and the ports of its budget saver,
- * against fake API answers.
+ * the engine's pause, ceiling and live switches, against fake API answers.
  */
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { installLocalStorage } from "@spy4x/platform/browser/testing"
-import type { RealtimeRequestError } from "@spy4x/realtime"
-import type { EngineOverview, LeadLimitChange, ProjectListRow } from "@domain/engine"
+import { RealtimeRequestError } from "@spy4x/realtime"
+import type {
+  CeilingChange,
+  EngineOverview,
+  LeadLimitChange,
+  PauseChange,
+  ProjectListRow,
+} from "@domain/engine"
 import { configureModules, startModules, stopChanges } from "../modules.ts"
 import { engineOverviewStore, needsYouStore } from "./engine-overview.ts"
 import { engineProjectsStore } from "./engine-projects.ts"
 import {
   createLimitsPage,
+  LIMITS_ENGINE_TOAST,
   LIMITS_LEAD_TOAST,
   limitsBudgetHttp,
+  type LimitsEngineDependencies,
+  limitsEngineHttp,
   limitsLeadLimitHttp,
   type LimitsToast,
 } from "./limits-actions.ts"
@@ -168,6 +177,173 @@ describe(`A Limits page's lead limits`, () => {
   })
 })
 
+/** A page over a fake engine API whose answers the test gives, recording what it sent and did. */
+function fakeEngine(over: Partial<LimitsEngineDependencies> = {}) {
+  const seen = {
+    sent: [] as [string, unknown][],
+    applied: [] as unknown[],
+    toasts: [] as LimitsToast[],
+    focused: [] as string[],
+  }
+  const engine: LimitsEngineDependencies = {
+    setPause: (body) => {
+      seen.sent.push([`pause`, body])
+      return Promise.resolve({ reason: body.value, previous: body.expected } as PauseChange)
+    },
+    setCeiling: (body) => {
+      seen.sent.push([`ceiling`, body])
+      return Promise.resolve({ ceiling: body.value, previous: body.expected } as CeilingChange)
+    },
+    setLive: (body) => {
+      seen.sent.push([`live`, body])
+      return Promise.resolve({ ...body, previous: !body.live })
+    },
+    applied: (change) => seen.applied.push(change),
+    ...over,
+  }
+  const page = createLimitsPage({
+    engine,
+    toast: (toast) => seen.toasts.push(toast),
+    focusLeadLimit: (name) => seen.focused.push(`lead:${name}`),
+    focusCeiling: () => seen.focused.push(`ceiling`),
+    budgetUsd: () => 300,
+  })
+  return { seen, page }
+}
+
+/** A 409 as the realtime client raises it, naming `current`. */
+const conflict = (message: string, current: unknown) =>
+  new RealtimeRequestError(`conflict`, message, { code: `CHANGED`, current })
+
+describe(`A Limits page's pause`, () => {
+  it(`sends the reason with the pause the page last read as expected, and toasts what landed`, async () => {
+    const { seen, page } = fakeEngine()
+    await page.changePause(`deploy freeze`, null)
+    await page.changePause(null, `deploy freeze`)
+    expect(seen.sent).toEqual([
+      [`pause`, { value: `deploy freeze`, expected: null }],
+      [`pause`, { value: null, expected: `deploy freeze` }],
+    ])
+    expect(seen.applied).toEqual([{ pause: `deploy freeze` }, { pause: null }])
+    expect(seen.toasts.map(({ id, title, body, action }) => [id, title, body, action])).toEqual([
+      [LIMITS_ENGINE_TOAST, `Engine paused.`, `deploy freeze`, undefined],
+      [LIMITS_ENGINE_TOAST, `Engine resumed.`, `New runs start again.`, undefined],
+    ])
+  })
+
+  it(`after a 409 shows the pause now from the answer and the API's words, without a toast`, async () => {
+    const message = `The pause changed since you opened this page.`
+    const { seen, page } = fakeEngine({
+      setPause: () => Promise.reject(conflict(message, `someone else's reason`)),
+    })
+    await page.changePause(`deploy freeze`, null)
+    expect(seen.applied).toEqual([{ pause: `someone else's reason` }])
+    expect(page.pauseMessage.value).toBe(message)
+    expect(seen.toasts).toEqual([])
+  })
+
+  it(`after any other refusal shows the API's words and changes nothing shown`, async () => {
+    const { seen, page } = fakeEngine({
+      setPause: () =>
+        Promise.reject(new RealtimeRequestError(`forbidden`, `Only an admin changes the engine.`)),
+    })
+    await page.changePause(`deploy freeze`, null)
+    expect(seen.applied).toEqual([])
+    expect(page.pauseMessage.value).toBe(`Only an admin changes the engine.`)
+    const lost = fakeEngine({ setPause: () => Promise.reject(new Error(`offline`)) })
+    await lost.page.changePause(`deploy freeze`, null)
+    expect(lost.page.pauseMessage.value).toBe(
+      `Couldn't change the pause. Check your connection, then try again.`,
+    )
+  })
+
+  it(`raises no toast for a pause answered after the page closed`, async () => {
+    let answer!: () => void
+    const { seen, page } = fakeEngine({
+      setPause: () =>
+        new Promise((resolve) => answer = () => resolve({ reason: `x`, previous: null })),
+    })
+    const done = page.changePause(`x`, null)
+    page.dispose()
+    answer()
+    await done
+    expect(seen.toasts).toEqual([])
+  })
+})
+
+describe(`A Limits page's lead ceiling`, () => {
+  it(`sends the step over the ceiling shown and toasts it with Undo, which focuses the stepper and sets it back`, async () => {
+    const { seen, page } = fakeEngine()
+    await page.changeCeiling(5, 4)
+    expect(seen.sent).toEqual([[`ceiling`, { value: 5, expected: 4 }]])
+    expect(seen.applied).toEqual([{ ceiling: 5 }])
+    const [toast] = seen.toasts
+    expect([toast.id, toast.title]).toEqual([LIMITS_ENGINE_TOAST, `Lead ceiling set to 5.`])
+    toast.action!.onAction()
+    await settle()
+    expect(seen.focused).toEqual([`ceiling`])
+    expect(seen.sent.at(-1)).toEqual([`ceiling`, { value: 4, expected: 5 }])
+    await page.changeCeiling(0, 4)
+    expect(seen.toasts.at(-1)?.title).toBe(`Lead ceiling set to Off.`)
+  })
+
+  it(`after a 409 shows the ceiling the answer names and the API's words, with no second request`, async () => {
+    const message = `The lead ceiling changed since you opened this page. It's now 6.`
+    const { seen, page } = fakeEngine({
+      setCeiling: (body) => {
+        seen.sent.push([`ceiling`, body])
+        return Promise.reject(conflict(message, 6))
+      },
+    })
+    await page.changeCeiling(5, 4)
+    expect(seen.sent).toHaveLength(1)
+    expect(seen.applied).toEqual([{ ceiling: 6 }])
+    expect(page.ceiling.message.value).toBe(message)
+    expect(seen.toasts).toEqual([])
+  })
+
+  it(`offers no Undo for a ceiling set elsewhere already`, async () => {
+    const { seen, page } = fakeEngine({
+      setCeiling: () => Promise.resolve({ ceiling: 5, previous: 5 }),
+    })
+    await page.changeCeiling(5, 4)
+    expect(seen.toasts.map(({ title, action }) => [title, action])).toEqual([
+      [`Lead ceiling is 5.`, undefined],
+    ])
+  })
+})
+
+describe(`A Limits page's live switches`, () => {
+  it(`send the project and its new mode, and toast it`, async () => {
+    const { seen, page } = fakeEngine()
+    await page.changeLive(`financy`, true)
+    await page.changeLive(`seed`, false)
+    expect(seen.sent).toEqual([
+      [`live`, { name: `financy`, live: true }],
+      [`live`, { name: `seed`, live: false }],
+    ])
+    expect(seen.applied).toEqual([
+      { name: `financy`, live: true },
+      { name: `seed`, live: false },
+    ])
+    expect(seen.toasts.map(({ title }) => title)).toEqual([
+      `financy is live.`,
+      `seed is in shadow mode.`,
+    ])
+  })
+
+  it(`show a refusal's words under that project only`, async () => {
+    const { seen, page } = fakeEngine({
+      setLive: () =>
+        Promise.reject(new RealtimeRequestError(`forbidden`, `Only an admin changes the engine.`)),
+    })
+    await page.changeLive(`seed`, true)
+    expect(page.liveMessage(`seed`).value).toBe(`Only an admin changes the engine.`)
+    expect(page.liveMessage(`financy`).value).toBeNull()
+    expect(seen.applied).toEqual([])
+  })
+})
+
 describe(`The Limits page's writes`, () => {
   it(`go only to this instance's same-origin operations, each with its own key`, async () => {
     const sent = await overHttp(() => Response.json({ result: {} }), async () => {
@@ -210,10 +386,74 @@ describe(`The Limits page's writes`, () => {
     ])
   })
 
+  it(`send the pause, the ceiling and a live switch to their own operations`, async () => {
+    const sent = await overHttp(() => Response.json({ result: {} }), async () => {
+      await limitsEngineHttp.setPause({ value: `deploy freeze`, expected: null })
+      await limitsEngineHttp.setCeiling({ value: 5, expected: 4 })
+      await limitsEngineHttp.setLive({ name: `seed`, live: true })
+    })
+    expect(sent.map(({ path, body }) => [path, body])).toEqual([
+      [`/api/call/engine.pause.set`, { value: `deploy freeze`, expected: null }],
+      [`/api/call/engine.ceiling.set`, { value: 5, expected: 4 }],
+      [`/api/call/engine.project.live`, { name: `seed`, live: true }],
+    ])
+    for (const { key } of sent) expect(key).toMatch(UUID_V7)
+  })
+
+  it(`show a landed pause, ceiling and live switch in the projects read`, () => {
+    engineProjectsStore.projects.value = [
+      {
+        name: `financy`,
+        running: 0,
+        leadLimit: 0,
+        queued: 0,
+        needsYou: 0,
+        spend7Micros: 0,
+        live: false,
+      },
+      {
+        name: `seed`,
+        running: 0,
+        leadLimit: 0,
+        queued: 0,
+        needsYou: 0,
+        spend7Micros: 0,
+        live: false,
+      },
+    ]
+    engineProjectsStore.engine.value = { pause: null, ceiling: 4 }
+    try {
+      limitsEngineHttp.applied({ pause: `deploy freeze` })
+      limitsEngineHttp.applied({ ceiling: 6 })
+      limitsEngineHttp.applied({ name: `seed`, live: true })
+      limitsEngineHttp.applied({ name: `gone`, live: true })
+      expect(engineProjectsStore.engine.value).toEqual({ pause: `deploy freeze`, ceiling: 6 })
+      expect(engineProjectsStore.projects.value?.map((row) => row.live)).toEqual([false, true])
+    } finally {
+      engineProjectsStore.reset()
+    }
+  })
+
   it(`show a landed lead limit in its own row of the projects read only`, () => {
     const rows: ProjectListRow[] = [
-      { name: `financy`, running: 2, leadLimit: 3, queued: 0, needsYou: 0, spend7Micros: 0 },
-      { name: `seed`, running: 0, leadLimit: 0, queued: 0, needsYou: 0, spend7Micros: 0 },
+      {
+        name: `financy`,
+        running: 2,
+        leadLimit: 3,
+        queued: 0,
+        needsYou: 0,
+        spend7Micros: 0,
+        live: false,
+      },
+      {
+        name: `seed`,
+        running: 0,
+        leadLimit: 0,
+        queued: 0,
+        needsYou: 0,
+        spend7Micros: 0,
+        live: false,
+      },
     ]
     engineProjectsStore.projects.value = rows
     try {

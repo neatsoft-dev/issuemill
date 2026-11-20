@@ -95,9 +95,10 @@ export interface EngineRouteDependencies {
  *
  * - `GET /overview` answers the {@link EngineOverview} of all projects.
  * - `GET /projects` answers the {@link EngineProjectList}: one row per project with a page, with its
- *   runs going now, lead limit, queued items, "Needs you" rows and 7-day spend. It takes no input;
- *   its read is a fixed number of queries whatever the number of projects, and each row is about
- *   100 bytes of JSON.
+ *   runs going now, lead limit, queued items, "Needs you" rows, 7-day spend and whether it is live,
+ *   and the engine's own pause and lead ceiling, which the Limits page sets. It takes no input;
+ *   its read is a fixed number of queries whatever the number of projects, and a row with a
+ *   100-character name is about 210 bytes of JSON.
  * - `GET /projects/:name` answers one project's {@link EngineOverview}. A name that is not a
  *   {@link ProjectName} answers 404 and reads nothing; a valid name that no project with a page has
  *   answers 404 too, as the old dashboard's missing project page did. The name reaches SQL only as

@@ -583,7 +583,7 @@ Deno.test(`the Runs page's list holds every run, newest first, with its queue ti
   })
 })
 
-Deno.test(`the Projects page lists every project with its running, lead limit, queued, needs-you and 7-day spend`, async () => {
+Deno.test(`the Projects page lists every project with its running, lead limit, queued, needs-you, 7-day spend and live switch, and the own pause and the ceiling`, async () => {
   await withSchema(async (sql, app) => {
     const zondAsk = `0190f5c2-0000-7000-8000-0000000000e1`
     const zondAnswered = `0190f5c2-0000-7000-8000-0000000000e2`
@@ -637,9 +637,32 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
       VALUES (${uuidV7()}, ${zondAnswered}, 'done', 1)`
     // Added here, with nothing else yet.
     await sql`INSERT INTO projects_added (name, repo) VALUES ('fresh', 'spy4x/fresh')`
+    // The old engine's pause and ceiling, mirrored, and the new engine's own pause.
+    await sql`INSERT INTO engine_meta (key, value)
+      VALUES ('paused', 'old engine pause'), ('max_leads', '3')
+      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`
+    await sql`INSERT INTO engine_pause (reason) VALUES ('own pause')`
+    // seed has a row but stays in shadow mode.
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+      VALUES ('seed', true, ${FIXTURE_NOW})`
 
-    const rows = await readProjectList(app, new Date(FIXTURE_NOW))
-    expect(await readProjectList(sql, new Date(FIXTURE_NOW))).toEqual(rows)
+    // With no live project a pass obeys the mirrored pause, but the page reads the own one, which
+    // `engine.pause.set` compares with; without an own ceiling, the mirrored one holds.
+    const shadow = await readProjectList(app, new Date(FIXTURE_NOW))
+    expect({ pause: shadow.pause, ceiling: shadow.ceiling }).toEqual({
+      pause: `own pause`,
+      ceiling: 3,
+    })
+    expect(shadow.projects.some((row) => row.live)).toBe(false)
+
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+      VALUES ('zond', false, ${FIXTURE_NOW})`
+    await sql`INSERT INTO engine_ceiling (max_leads, updated_by) VALUES (7, 1)`
+    const list = await readProjectList(app, new Date(FIXTURE_NOW))
+    expect(await readProjectList(sql, new Date(FIXTURE_NOW))).toEqual(list)
+    // The own ceiling wins over the mirrored one.
+    expect({ pause: list.pause, ceiling: list.ceiling }).toEqual({ pause: `own pause`, ceiling: 7 })
+    const rows = list.projects
 
     // Exactly the projects with a page, in their order.
     expect(rows.map((row) => row.name)).toEqual(await readProjectNames(sql))
@@ -651,6 +674,7 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
       queued: 0,
       needsYou: 0,
       spend7Micros: 0,
+      live: false,
     })
     // Only `queued` counts as queued; the session at the cutoff counts, the $99 one a millisecond
     // older does not.
@@ -661,6 +685,7 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
       queued: 2,
       needsYou: 1,
       spend7Micros: 300_000,
+      live: true,
     })
     // seed: its stored limit, its blocked item, its sessions in three folders.
     expect(byName.get(`seed`)).toEqual({
@@ -670,6 +695,7 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
       queued: 0,
       needsYou: 1,
       spend7Micros: 3_900_000,
+      live: false,
     })
     expect(byName.get(`ringmaster`)).toMatchObject({ running: 1, leadLimit: 0, needsYou: 1 })
     expect(byName.get(`caldav-mcp`)).toMatchObject({ running: 0, spend7Micros: 700_000 })
@@ -694,7 +720,7 @@ Deno.test(`a project's page reads its 7-day spend from its sessions, as the Proj
       })
     })
     const now = new Date(FIXTURE_NOW)
-    const rows = await readProjectList(app, now)
+    const rows = (await readProjectList(app, now)).projects
     expect(rows.length).toBeGreaterThan(1)
     for (const row of rows) {
       expect((await readEngineProject(app, now, row.name))?.spend7Micros, row.name)
