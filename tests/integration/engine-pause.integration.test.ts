@@ -98,16 +98,25 @@ async function account(sql: postgres.Sql, role: UserRole): Promise<number> {
   return id
 }
 
-/** Pauses the engine for `reason` as an earlier set left it. */
-const seed = (sql: postgres.Sql, reason: string) =>
-  sql`INSERT INTO engine_pause (reason, updated_at) VALUES (${reason}, ${SEEDED_AT})`
+/** Pauses the engine for `reason` until `until` (`null`: no end), as an earlier set left it. */
+const seed = (sql: postgres.Sql, reason: string, until: Date | null = null) =>
+  sql`
+    INSERT INTO engine_pause (reason, updated_at, until) VALUES (${reason}, ${SEEDED_AT}, ${until})`
 
 const body = (value: unknown, expected: unknown) => ({ value, expected })
+/** A payload with an end. */
+const timed = (value: unknown, expected: unknown, until: unknown) => ({ value, expected, until })
+
+/** An hour, and a day, in milliseconds. */
+const HOUR = 3_600_000
+const DAY = 24 * HOUR
+/** A time `ms` after the handler's clock. */
+const after = (ms: number) => new Date(NOW.getTime() + ms)
 
 /** Everything a set may write, to compare before and after a call that must write nothing. */
 async function written(sql: postgres.Sql) {
   return {
-    pause: await sql`SELECT id, reason, updated_at FROM engine_pause`,
+    pause: await sql`SELECT id, reason, updated_at, until FROM engine_pause`,
     audit: await sql`SELECT event_kind, details FROM audit_events ORDER BY id`,
     meta: await sql`SELECT * FROM engine_meta ORDER BY key`,
   }
@@ -125,13 +134,24 @@ const audits = (sql: postgres.Sql) =>
     SELECT event_kind, actor_user_id, request_id, entity_type, details
     FROM audit_events WHERE event_kind = ${PAUSE_SET_EVENT} ORDER BY id`
 
-/** The one audit row a change from `old` to `next` by `actor` leaves. */
-const auditRow = (actor: number, old: string | null, next: string | null) => ({
+/** The one audit row a change from `old` to `next` (ending `oldUntil`, `until`) by `actor` leaves. */
+const auditRow = (
+  actor: number,
+  old: string | null,
+  next: string | null,
+  oldUntil: Date | null = null,
+  until: Date | null = null,
+) => ({
   event_kind: PAUSE_SET_EVENT,
   actor_user_id: actor,
   request_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
   entity_type: `engine`,
-  details: { old, new: next },
+  details: {
+    old,
+    new: next,
+    oldUntil: oldUntil?.toISOString() ?? null,
+    until: until?.toISOString() ?? null,
+  },
 })
 
 /** Expects `call` to be refused with 409 `PAUSE_CHANGED` naming `current`, writing nothing. */
@@ -152,7 +172,7 @@ Deno.test(`with no pause, a reason pauses the engine with its row, audit row and
     const response = await world.put(body(`x`, null))
 
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ reason: `x`, previous: null })
+    expect(await response.json()).toEqual({ reason: `x`, previous: null, until: null })
     expect(await world.sql`SELECT id, reason FROM engine_pause`).toEqual([{
       id: true,
       reason: `x`,
@@ -168,7 +188,7 @@ Deno.test(`a paused engine resumes on null: the row is gone, with an audit row a
     const response = await world.put(body(null, `a`))
 
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ reason: null, previous: `a` })
+    expect(await response.json()).toEqual({ reason: null, previous: `a`, until: null })
     expect(await world.sql`SELECT reason FROM engine_pause`).toEqual([])
     expect(await audits(world.sql)).toEqual([auditRow(world.admin, `a`, null)])
     expect(await world.notices()).toHaveLength(1)
@@ -181,7 +201,7 @@ Deno.test(`a new reason replaces the one now and moves updated_at, with an audit
     const response = await world.put(body(`b`, `a`))
 
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ reason: `b`, previous: `a` })
+    expect(await response.json()).toEqual({ reason: `b`, previous: `a`, until: null })
     const rows = await world.sql<{ reason: string; updated_at: Date }[]>`
       SELECT reason, updated_at FROM engine_pause`
     expect(rows.map((row) => row.reason)).toEqual([`b`])
@@ -198,7 +218,7 @@ Deno.test(`the reason it has already answers 200 and writes no row, audit row or
     const response = await world.put(body(`a`, `a`))
 
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ reason: `a`, previous: `a` })
+    expect(await response.json()).toEqual({ reason: `a`, previous: `a`, until: null })
     expect(await written(world.sql)).toEqual(before)
     expect(await world.notices()).toEqual([])
   })
@@ -210,7 +230,7 @@ Deno.test(`resuming an engine that is not paused answers 200 and writes nothing`
     const response = await world.put(body(null, null))
 
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ reason: null, previous: null })
+    expect(await response.json()).toEqual({ reason: null, previous: null, until: null })
     expect(await written(world.sql)).toEqual(before)
     expect(await world.notices()).toEqual([])
   })
@@ -236,6 +256,165 @@ Deno.test(`expected is compared exactly: another case or spacing is 409 PAUSE_CH
   })
 })
 
+/** The rows of `engine_pause`: reason and end. */
+const rows = (sql: postgres.Sql) =>
+  sql<{ reason: string; until: Date | null }[]>`SELECT reason, until FROM engine_pause`
+
+Deno.test(`with no pause, a reason with an end pauses until it, with the end in the answer and audit`, async () => {
+  await withWorld(async (world) => {
+    const end = after(9 * HOUR)
+    const response = await world.put(timed(`x`, null, `2026-11-16T02:00:00+07:00`))
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ reason: `x`, previous: null, until: end.toISOString() })
+    expect(await rows(world.sql)).toEqual([{ reason: `x`, until: end }])
+    expect(await audits(world.sql)).toEqual([auditRow(world.admin, null, `x`, null, end)])
+    expect(await world.notices()).toHaveLength(1)
+  })
+})
+
+Deno.test(`the reason and the end it has already, written another way, answer 200 and write nothing`, async () => {
+  await withWorld(async (world) => {
+    const end = after(HOUR)
+    await seed(world.sql, `a`, end)
+    const before = await written(world.sql)
+    const response = await world.put(timed(`a`, `a`, `2026-11-15T12:00:00.000+01:00`))
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ reason: `a`, previous: `a`, until: end.toISOString() })
+    expect(await written(world.sql)).toEqual(before)
+    expect(await world.notices()).toEqual([])
+  })
+})
+
+Deno.test(`the same reason with another end moves the end and updated_at, with an audit row and a notice`, async () => {
+  await withWorld(async (world) => {
+    const [first, second] = [after(HOUR), after(2 * HOUR)]
+    await seed(world.sql, `a`, first)
+    const response = await world.put(timed(`a`, `a`, second.toISOString()))
+
+    expect(await response.json()).toEqual({
+      reason: `a`,
+      previous: `a`,
+      until: second.toISOString(),
+    })
+    const [row] = await world.sql<{ until: Date; updated_at: Date }[]>`
+      SELECT until, updated_at FROM engine_pause`
+    expect(row.until).toEqual(second)
+    expect(row.updated_at.getTime()).toBeGreaterThan(SEEDED_AT.getTime())
+    expect(await audits(world.sql)).toEqual([auditRow(world.admin, `a`, `a`, first, second)])
+    expect(await world.notices()).toHaveLength(1)
+  })
+})
+
+Deno.test(`the same reason with no end lifts the end of a timed pause, and an end goes on an endless one`, async () => {
+  await withWorld(async (world) => {
+    const end = after(HOUR)
+    await seed(world.sql, `a`, end)
+    expect(await (await world.put(body(`a`, `a`))).json())
+      .toEqual({ reason: `a`, previous: `a`, until: null })
+    expect(await rows(world.sql)).toEqual([{ reason: `a`, until: null }])
+    expect(await (await world.put(timed(`a`, `a`, end.toISOString()))).json())
+      .toEqual({ reason: `a`, previous: `a`, until: end.toISOString() })
+    expect(await rows(world.sql)).toEqual([{ reason: `a`, until: end }])
+    expect(await audits(world.sql)).toEqual([
+      auditRow(world.admin, `a`, `a`, end, null),
+      auditRow(world.admin, `a`, `a`, null, end),
+    ])
+    expect(await world.notices()).toHaveLength(2)
+  })
+})
+
+Deno.test(`a new reason replaces the reason and the end of a timed pause`, async () => {
+  await withWorld(async (world) => {
+    const end = after(HOUR)
+    await seed(world.sql, `a`, end)
+    const response = await world.put(body(`b`, `a`))
+
+    expect(await response.json()).toEqual({ reason: `b`, previous: `a`, until: null })
+    expect(await rows(world.sql)).toEqual([{ reason: `b`, until: null }])
+    expect(await audits(world.sql)).toEqual([auditRow(world.admin, `a`, `b`, end, null)])
+  })
+})
+
+Deno.test(`resuming a timed pause deletes its row, with its end in the audit row`, async () => {
+  await withWorld(async (world) => {
+    const end = after(HOUR)
+    await seed(world.sql, `a`, end)
+    const response = await world.put(body(null, `a`))
+
+    expect(await response.json()).toEqual({ reason: null, previous: `a`, until: null })
+    expect(await rows(world.sql)).toEqual([])
+    expect(await audits(world.sql)).toEqual([auditRow(world.admin, `a`, null, end, null)])
+    expect(await world.notices()).toHaveLength(1)
+  })
+})
+
+Deno.test(`a pause past its end is none: a set over it overwrites its reason and its end`, async () => {
+  await withWorld(async (world) => {
+    await seed(world.sql, `a`, after(-1))
+    const response = await world.put(body(`b`, null))
+
+    expect(await response.json()).toEqual({ reason: `b`, previous: null, until: null })
+    expect(await rows(world.sql)).toEqual([{ reason: `b`, until: null }])
+    expect(await audits(world.sql)).toEqual([auditRow(world.admin, null, `b`)])
+    expect(await world.notices()).toHaveLength(1)
+  })
+})
+
+Deno.test(`a pause that ends exactly at the clock is none, and its own reason sets it again`, async () => {
+  await withWorld(async (world) => {
+    await seed(world.sql, `a`, NOW)
+    const end = after(HOUR)
+    const response = await world.put(timed(`a`, null, end.toISOString()))
+
+    expect(await response.json()).toEqual({ reason: `a`, previous: null, until: end.toISOString() })
+    expect(await rows(world.sql)).toEqual([{ reason: `a`, until: end }])
+    expect(await audits(world.sql)).toEqual([auditRow(world.admin, null, `a`, null, end)])
+  })
+})
+
+Deno.test(`resuming when only a pause past its end is left answers 200 and writes nothing`, async () => {
+  await withWorld(async (world) => {
+    await seed(world.sql, `a`, after(-HOUR))
+    const before = await written(world.sql)
+    const response = await world.put(body(null, null))
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ reason: null, previous: null, until: null })
+    expect(await written(world.sql)).toEqual(before)
+    expect(await world.notices()).toEqual([])
+  })
+})
+
+Deno.test(`a caller who saw a pause that has ended gets 409 PAUSE_CHANGED with null`, async () => {
+  await withWorld(async (world) => {
+    await seed(world.sql, `a`, after(-HOUR))
+    for (const value of [`b`, `a`, null]) await expectChanged(world, body(value, `a`), null)
+  })
+})
+
+Deno.test(`an end exactly 366 days after the clock is stored`, async () => {
+  await withWorld(async (world) => {
+    const end = after(366 * DAY)
+    expect((await world.put(timed(`x`, null, end.toISOString()))).status).toBe(200)
+    expect(await rows(world.sql)).toEqual([{ reason: `x`, until: end }])
+  })
+})
+
+Deno.test(`a retry with an end under the same idempotency key sets once and replays the first answer`, async () => {
+  await withWorld(async (world) => {
+    const payload = timed(`x`, null, after(HOUR).toISOString())
+    const first = await world.put(payload, { key: `pause-until-retry` })
+    const again = await world.put(payload, { key: `pause-until-retry` })
+
+    expect([first.status, again.status]).toEqual([200, 200])
+    expect(await again.json()).toEqual(await first.json())
+    expect(await audits(world.sql)).toEqual([auditRow(world.admin, null, `x`, null, after(HOUR))])
+    expect(await world.notices()).toHaveLength(1)
+  })
+})
+
 const INVALID: [string, unknown][] = [
   [`an empty reason`, body(``, null)],
   [`a reason of spaces only`, body(`   `, null)],
@@ -248,6 +427,14 @@ const INVALID: [string, unknown][] = [
   [`no expected`, { value: `x` }],
   [`an extra key`, { value: `x`, expected: null, project: `seed` }],
   [`no object`, `x`],
+  [`an end on a resume`, timed(null, null, after(HOUR).toISOString())],
+  [`an end with no zone`, timed(`x`, null, `2026-11-16T10:00:00`)],
+  [`an end that is no time`, timed(`x`, null, `tomorrow`)],
+  [`an end on a day the month lacks`, timed(`x`, null, `2026-11-31T10:00:00Z`)],
+  [`an end as a number`, timed(`x`, null, after(HOUR).getTime())],
+  [`an end at the server's clock`, timed(`x`, null, NOW.toISOString())],
+  [`an end before the server's clock`, timed(`x`, null, after(-1).toISOString())],
+  [`an end more than 366 days ahead`, timed(`x`, null, after(366 * DAY + 1).toISOString())],
 ]
 
 for (const paused of [null, `a`]) {
@@ -271,7 +458,7 @@ Deno.test(`a reason is stored and answered trimmed, as a change from no pause`, 
   await withWorld(async (world) => {
     const response = await world.put(body(`  x  `, null))
 
-    expect(await response.json()).toEqual({ reason: `x`, previous: null })
+    expect(await response.json()).toEqual({ reason: `x`, previous: null, until: null })
     expect(await stored(world.sql)).toBe(`x`)
     expect(await audits(world.sql)).toEqual([auditRow(world.admin, null, `x`)])
     expect(await world.notices()).toHaveLength(1)
@@ -283,7 +470,7 @@ Deno.test(`a reason is stored and answered trimmed, as a change from another rea
     await seed(world.sql, `a`)
     const response = await world.put(body(`  x  `, `a`))
 
-    expect(await response.json()).toEqual({ reason: `x`, previous: `a` })
+    expect(await response.json()).toEqual({ reason: `x`, previous: `a`, until: null })
     expect(await stored(world.sql)).toBe(`x`)
     expect(await audits(world.sql)).toEqual([auditRow(world.admin, `a`, `x`)])
     expect(await world.notices()).toHaveLength(1)
@@ -296,7 +483,7 @@ Deno.test(`a reason that trims to the one now is no change`, async () => {
     const before = await written(world.sql)
     const response = await world.put(body(`  x  `, `x`))
 
-    expect(await response.json()).toEqual({ reason: `x`, previous: `x` })
+    expect(await response.json()).toEqual({ reason: `x`, previous: `x`, until: null })
     expect(await written(world.sql)).toEqual(before)
     expect(await world.notices()).toEqual([])
   })

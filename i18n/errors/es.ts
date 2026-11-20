@@ -188,7 +188,8 @@ export default {
   "Reason.PASSWORD_LOCKED":
     "Demasiadas contraseñas incorrectas. Espera un rato y vuelve a intentarlo.",
   "Reason.PAUSE_CHANGED": "La pausa cambió desde que abriste esta página. No se guardó nada.",
-  "Reason.PAUSE_INVALID": "Escribe un motivo de 1 a 300 caracteres o reanuda. No se guardó nada.",
+  "Reason.PAUSE_INVALID":
+    "Escribe un motivo de 1 a 300 caracteres y una hora de fin dentro de los próximos 366 días o ninguna, o reanuda. No se guardó nada.",
   "Reason.CEILING_CHANGED":
     "El tope de ejecuciones principales cambió desde que abriste esta página. No se guardó nada.",
   "Reason.CEILING_INVALID": "Elige un número entero del 0 al 99; 0 es sin tope. No se guardó nada.",

@@ -183,7 +183,8 @@ export default {
   "Reason.PASSWORD_INVALID": "Senha errada. Tente de novo.",
   "Reason.PASSWORD_LOCKED": "Muitas senhas erradas. Espere um pouco e tente de novo.",
   "Reason.PAUSE_CHANGED": "A pausa mudou desde que você abriu esta página. Nada foi salvo.",
-  "Reason.PAUSE_INVALID": "Escreva um motivo de 1 a 300 caracteres ou retome. Nada foi salvo.",
+  "Reason.PAUSE_INVALID":
+    "Escreva um motivo de 1 a 300 caracteres e um horário de fim nos próximos 366 dias ou nenhum, ou retome. Nada foi salvo.",
   "Reason.CEILING_CHANGED":
     "O teto de execuções principais mudou desde que você abriu esta página. Nada foi salvo.",
   "Reason.CEILING_INVALID": "Escolha um número inteiro de 0 a 99; 0 é sem teto. Nada foi salvo.",

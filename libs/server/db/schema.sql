@@ -2618,11 +2618,13 @@ CREATE TABLE daily_budget (
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
 );
 
--- The new engine's own pause (docs/engine-queue.md): a row means paused. One row at most.
+-- The new engine's own pause (docs/engine-pause.md): a row means paused until `until`, or with no
+-- end when it is NULL. One row at most.
 CREATE TABLE engine_pause (
     id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
     reason TEXT NOT NULL CHECK (reason <> ''),
-    updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
+    updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now(),
+    until TIMESTAMPTZ(3)
 );
 
 -- The new engine's own usage reading, in percent (docs/engine-queue.md). One row at most.

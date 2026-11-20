@@ -1169,7 +1169,7 @@ async function endedLead(
 const pausePushes = (w: World) => w.pushed.filter(([push]) => push.title === `Ringmaster paused`)
 
 const pauseAudits = (sql: postgres.Sql) =>
-  sql<{ actorUserId: number | null; details: { old: string | null; new: string | null } }[]>`
+  sql<{ actorUserId: number | null; details: Record<string, string | null> }[]>`
     SELECT actor_user_id AS "actorUserId", details FROM audit_events
     WHERE event_kind = ${PAUSE_SET_EVENT} ORDER BY id`
 
@@ -1182,7 +1182,7 @@ Deno.test(`two failed lead runs in a row pause the engine, audited as the engine
     const reason = failurePauseReason(second)
     expect(await readOwnPause(sql)).toBe(reason)
     expect(await pauseAudits(sql)).toEqual([
-      { actorUserId: null, details: { old: null, new: reason } },
+      { actorUserId: null, details: { old: null, new: reason, oldUntil: null, until: null } },
     ])
     const pushes = pausePushes(w)
     expect(pushes.length).toBe(1)
@@ -1258,6 +1258,38 @@ Deno.test(`an engine paused already is neither written nor pushed by two failed 
     expect(await readOwnPause(sql)).toBe(`owner away`)
     expect((await pauseAudits(sql)).length).toBe(1)
     expect(pausePushes(w)).toEqual([])
+  })
+})
+
+// The failure pause reads the wall clock, so these ends are set from it.
+Deno.test(`an engine paused until a time ahead is neither written nor pushed by two failed leads`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const until = new Date(Date.now() + 86_400_000)
+    await setPause(sql, `owner away`, null, { userId: null, requestId: null }, until)
+    await endedLead(w, `spy4x/seed#1`)
+    await endedLead(w, `spy4x/seed#2`)
+    expect(await sql`SELECT reason, until FROM engine_pause`).toEqual([
+      { reason: `owner away`, until },
+    ])
+    expect((await pauseAudits(sql)).length).toBe(1)
+    expect(pausePushes(w)).toEqual([])
+  })
+})
+
+Deno.test(`a pause past its end is replaced by the failure pause, which has no end`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await sql`INSERT INTO engine_pause (reason, until)
+      VALUES ('owner away', ${new Date(Date.now() - 3_600_000)})`
+    await endedLead(w, `spy4x/seed#1`)
+    const last = await endedLead(w, `spy4x/seed#2`)
+    const reason = failurePauseReason(last)
+    expect(await sql`SELECT reason, until FROM engine_pause`).toEqual([{ reason, until: null }])
+    expect(await pauseAudits(sql)).toEqual([
+      { actorUserId: null, details: { old: null, new: reason, oldUntil: null, until: null } },
+    ])
+    expect(pausePushes(w).length).toBe(1)
   })
 })
 

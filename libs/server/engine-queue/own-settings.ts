@@ -24,10 +24,28 @@ export function ownUsage(row: UsageRow | undefined, now: Date): Usage | null {
   return age >= 0 && age < USAGE_MAX_AGE_MS ? { session: row.session, weekly: row.weekly } : null
 }
 
-/** Why the new engine is paused (`engine_pause`), or `null`. */
-export async function readOwnPause(sql: postgres.Sql): Promise<string | null> {
-  const [row] = await sql<{ reason: string }[]>`SELECT reason FROM engine_pause`
-  return row?.reason ?? null
+/** The own pause in force: its reason and its end, `null` for none. */
+export interface ActivePause {
+  reason: string
+  until: Date | null
+}
+
+/**
+ * The own pause (`engine_pause`) in force at `now`, or `null`: a pause whose `until` is at or
+ * before `now` has ended, though its row stays (docs/engine-pause.md, "A pause until a time").
+ */
+export async function readActivePause(
+  sql: postgres.Sql,
+  now = new Date(),
+): Promise<ActivePause | null> {
+  const [row] = await sql<ActivePause[]>`
+    SELECT reason, until FROM engine_pause WHERE until IS NULL OR until > ${now}`
+  return row ? { reason: row.reason, until: row.until } : null
+}
+
+/** Why the new engine is paused at `now` (`engine_pause`), or `null`. */
+export async function readOwnPause(sql: postgres.Sql, now = new Date()): Promise<string | null> {
+  return (await readActivePause(sql, now))?.reason ?? null
 }
 
 /** Why a pass is paused: the own pause while a project is live, else the mirrored one. */
@@ -112,7 +130,7 @@ export async function ownInputs(
     ...mirrored,
     orders,
     planInputs,
-    paused: await readOwnPause(tx),
+    paused: await readOwnPause(tx, now),
     budgetUsd: budget?.usd ?? DAILY_BUDGET_USD,
     ceiling: ceiling === undefined ? mirrored.ceiling : ceiling,
     loadLimits: loadLimits ?? mirrored.loadLimits,

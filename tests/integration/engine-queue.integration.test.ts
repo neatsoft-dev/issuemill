@@ -1721,6 +1721,30 @@ Deno.test(`with a live project, the own pause stops the pass with its reason`, a
   })
 })
 
+/** The own pause until `until`, set by a call before the pass. */
+const ownPauseUntil = (sql: postgres.Sql, until: Date) =>
+  sql`INSERT INTO engine_pause (reason, until) VALUES ('owner away', ${until})`
+
+Deno.test(`with a live project, an own pause whose end the pass's clock has passed lets the issue start with no resume`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await ownUsage(sql)
+    await ownPauseUntil(sql, new Date(NOW.getTime() - 60_000))
+    expect(await tickRows(sql)).toEqual(STARTS)
+    expect(await sql`SELECT reason FROM engine_pause`).toEqual([{ reason: `owner away` }])
+  })
+})
+
+// The end lies before the wall clock of any run today, so only the pass's own clock keeps it ahead.
+Deno.test(`with a live project, an own pause ending after the pass's clock stops the pass with its reason`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await ownUsage(sql)
+    await ownPauseUntil(sql, new Date(NOW.getTime() + 60_000))
+    expect(await tickRows(sql)).toEqual([[DecisionKind.Stopped, null, `paused: owner away`]])
+  })
+})
+
 Deno.test(`with a live project, spend at the own budget stops the pass`, async () => {
   await withSchema(async (sql) => {
     await liveFinancy(sql)

@@ -43,7 +43,7 @@ Now answers one question: what runs now, and what needs the owner. Top to bottom
    issue is now blocked, or two failures block it, or a run with no issue counts nothing. A run that
    cost over $100, stalls of the headless loop and an old transcript import are not alarms on Now.
 4. **Banners** over the lists, as warnings: the pause a pass obeys with its reason, which is the
-   [engine's own pause](engine-pause.md) while any project is live, else the mirrored one (no button,
+   [engine's own pause](engine-pause.md) while any project is live (none once its end has passed), else the mirrored one (no button,
    so it is no red alarm: `engine.pause.set` lifts the own pause, and `agent-run unpause` on the old
    engine lifts the mirrored one), the newest GitHub check older than 15 minutes, and one per
    repository the last check could not read, both from the new engine's `waiting_checks`.

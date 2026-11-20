@@ -161,7 +161,8 @@ export default {
   "Reason.PASSWORD_INVALID": "密码错误，请重试。",
   "Reason.PASSWORD_LOCKED": "密码错误次数过多，请稍后再试。",
   "Reason.PAUSE_CHANGED": "你打开此页面后，暂停状态已被更改。未保存任何内容。",
-  "Reason.PAUSE_INVALID": "请填写 1 到 300 个字符的原因，或恢复运行。未保存任何内容。",
+  "Reason.PAUSE_INVALID":
+    "请填写 1 到 300 个字符的原因，结束时间可不填或设在未来 366 天内，或恢复运行。未保存任何内容。",
   "Reason.CEILING_CHANGED": "你打开此页面后，主运行总上限已被更改。未保存任何内容。",
   "Reason.CEILING_INVALID": "请选择 0 到 99 之间的整数，0 表示不设上限。未保存任何内容。",
   "Reason.LOAD_LIMITS_CHANGED": "你打开此页面后，负载上限已被更改。未保存任何内容。",

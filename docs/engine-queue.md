@@ -41,7 +41,7 @@ changing once the old engine is off (`own-settings.ts`):
 
 | Setting         | What a pass with a live project reads                                                                                                          |
 | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Pause           | `engine_pause` ([engine-pause.md](engine-pause.md)): a row means paused. The mirrored pause is ignored, by the stops, the gate sweep and the dispatcher. |
+| Pause           | `engine_pause` ([engine-pause.md](engine-pause.md)): a row means paused, unless its `until` is at or before the pass's clock. The mirrored pause is ignored, by the stops, the gate sweep and the dispatcher. |
 | Daily budget    | `daily_budget` ([engine-budget.md](engine-budget.md)), else $300. The mirrored budget is ignored.                                              |
 | Lead limits     | `v_lead_limits` ([engine-projects.md](engine-projects.md#set-the-lead-limit)), in the tick and the dispatcher.                                 |
 | Focus           | The registered projects, mirrored or added here, whose limit in `v_lead_limits` is above 0.                                                    |

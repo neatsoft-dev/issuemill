@@ -9,6 +9,7 @@ import {
   LeadLimitBody,
   type LoadLimits,
   LoadLimitsBody,
+  PAUSE_UNTIL_MAX_DAYS,
   PauseBody,
   ProjectLiveBody,
   ProjectName,
@@ -66,11 +67,16 @@ export interface EngineHandlerDependencies {
     actor: AnswerActor,
     at: Date,
   ): Promise<SetBudgetOutcome>
-  /** Pauses for the reason `value`, or resumes on `null`, when the reason now is `expected`. */
+  /**
+   * Pauses for the reason `value` until `until` (`null`: no end), or resumes on `null`, when the
+   * reason in force at `at` is `expected`.
+   */
   setPause(
     value: string | null,
     expected: string | null,
     actor: AnswerActor,
+    until: Date | null,
+    at: Date,
   ): Promise<SetPauseOutcome>
   /** Sets a project live, or back to shadow on `false`, with its audit row. */
   setProjectLive(name: string, live: boolean, actor: AnswerActor): Promise<SetProjectLiveOutcome>
@@ -261,19 +267,27 @@ export function createEngineBudgetSetHandler(
 }
 
 /**
- * `engine.pause.set`: pauses the new engine or resumes it with a `PauseBody` `{ value, expected }`
- * and answers the `PauseChange`. A payload that is no `PauseBody` is `PAUSE_INVALID`; a reason that
- * is not `expected` now is `PAUSE_CHANGED` with the reason now. A `value` equal to `expected` and to
- * the reason now writes nothing.
+ * `engine.pause.set`: pauses the new engine or resumes it with a `PauseBody`
+ * `{ value, expected, until? }` and answers the `PauseChange`. A payload that is no `PauseBody`, or
+ * an `until` at or before the clock or more than {@link PAUSE_UNTIL_MAX_DAYS} days after it, is
+ * `PAUSE_INVALID`; a reason that is not `expected` now is `PAUSE_CHANGED` with the reason now. A
+ * `value` and `until` equal to the pause now write nothing.
  */
 export function createEnginePauseSetHandler(
   dependencies: EngineHandlerDependencies,
 ): CommandHandler<EnginePauseSetCommand> {
+  const now = dependencies.now ?? (() => new Date())
   return async ({ data }) => {
     const actor = await administrator(dependencies, data)
     const body = PauseBody(data.payload)
     if (body instanceof type.errors) throw new EngineError(`PAUSE_INVALID`)
-    const result = await dependencies.setPause(body.value, body.expected, actor)
+    const at = now()
+    const until = body.until ?? null
+    const ahead = until === null ? 1 : until.getTime() - at.getTime()
+    if (ahead <= 0 || ahead > PAUSE_UNTIL_MAX_DAYS * 86_400_000) {
+      throw new EngineError(`PAUSE_INVALID`)
+    }
+    const result = await dependencies.setPause(body.value, body.expected, actor, until, at)
     if (result.outcome === `changed`) throw new EngineError(`PAUSE_CHANGED`, result.current)
     return result.change
   }

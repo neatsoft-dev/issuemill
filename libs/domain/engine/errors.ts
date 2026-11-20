@@ -8,7 +8,7 @@ import {
   MAX_PRESSURE_PERCENT,
 } from "./load-limits.ts"
 import { MAX_DAILY_BUDGET_USD } from "./overview.ts"
-import { PAUSE_REASON_MAX, type PauseErrorCode } from "./pause.ts"
+import { PAUSE_REASON_MAX, PAUSE_UNTIL_MAX_DAYS, type PauseErrorCode } from "./pause.ts"
 import {
   type LeadLimitErrorCode,
   MAX_PROJECT_LEADS,
@@ -69,7 +69,8 @@ export const ENGINE_ERROR_MESSAGES: Record<EngineFixedCode, string> = {
   BUDGET_INVALID:
     `Choose a whole number of dollars from 0 to ${MAX_DAILY_BUDGET_USD}. Nothing was saved.`,
   PAUSE_INVALID:
-    `Write a reason of 1 to ${PAUSE_REASON_MAX} characters, or resume. Nothing was saved.`,
+    `Write a reason of 1 to ${PAUSE_REASON_MAX} characters, and an end time within the next ` +
+    `${PAUSE_UNTIL_MAX_DAYS} days or none, or resume. Nothing was saved.`,
   PROJECT_LIVE_INVALID: `Choose live or shadow. Nothing was saved.`,
   CEILING_INVALID:
     `Choose a whole number from 0 to ${MAX_LEAD_CEILING}, where 0 is no ceiling. Nothing was saved.`,

@@ -195,7 +195,7 @@ export default {
   "Reason.PAUSE_CHANGED":
     "Die Pause hat sich geändert, seit du diese Seite geöffnet hast. Es wurde nichts gespeichert.",
   "Reason.PAUSE_INVALID":
-    "Gib einen Grund mit 1 bis 300 Zeichen an oder setze den Betrieb fort. Es wurde nichts gespeichert.",
+    "Gib einen Grund mit 1 bis 300 Zeichen an und ein Ende innerhalb der nächsten 366 Tage oder keines, oder setze den Betrieb fort. Es wurde nichts gespeichert.",
   "Reason.CEILING_CHANGED":
     "Die Obergrenze für Lead-Läufe hat sich geändert, seit du diese Seite geöffnet hast. Es wurde nichts gespeichert.",
   "Reason.CEILING_INVALID":

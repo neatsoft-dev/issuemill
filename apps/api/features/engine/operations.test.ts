@@ -101,7 +101,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   const adds: [string, Audit][] = []
   const sets: [string, number, number, Audit][] = []
   const budgetSets: [number, number, Audit, Date][] = []
-  const pauseSets: [string | null, string | null, Audit][] = []
+  const pauseSets: [string | null, string | null, Audit, Date | null, Date][] = []
   const liveSets: [string, boolean, Audit][] = []
   const ceilingSets: [number, number, Audit][] = []
   const loadLimitSets: [LoadLimits, LoadLimits, Audit][] = []
@@ -173,12 +173,18 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       const outcome = value === current ? `unchanged` as const : `set` as const
       return Promise.resolve({ outcome, change })
     },
-    setPause: (value: string | null, expected: string | null, actor: Audit) => {
-      pauseSets.push([value, expected, actor])
+    setPause: (
+      value: string | null,
+      expected: string | null,
+      actor: Audit,
+      until: Date | null,
+      at: Date,
+    ) => {
+      pauseSets.push([value, expected, actor, until, at])
       const current = pause
       if (current !== expected) return Promise.resolve({ outcome: `changed` as const, current })
       pause = value
-      const change = { reason: value, previous: current }
+      const change = { reason: value, previous: current, until: until?.toISOString() ?? null }
       const outcome = value === current ? `unchanged` as const : `set` as const
       return Promise.resolve({ outcome, change })
     },
@@ -856,9 +862,11 @@ describe(`engine.pause.set over POST /api/call`, () => {
 
     const paused = await call(`engine.pause.set`, pauseBody(`  away  `, null))
     expect(paused.status).toBe(200)
-    expect(await paused.json()).toEqual({ result: { reason: `away`, previous: null } })
+    expect(await paused.json()).toEqual({ result: { reason: `away`, previous: null, until: null } })
     const resumed = await call(`engine.pause.set`, pauseBody(null, `away`))
-    expect(await resumed.json()).toEqual({ result: { reason: null, previous: `away` } })
+    expect(await resumed.json()).toEqual({
+      result: { reason: null, previous: `away`, until: null },
+    })
 
     expect(pauseSets.map(([value, expected]) => [value, expected])).toEqual([
       [`away`, null],
@@ -926,7 +934,8 @@ describe(`engine.pause.set over POST /api/call`, () => {
         .toMatchObject(refused(400, `PAUSE_INVALID`))
     }
     expect(ENGINE_ERROR_MESSAGES.PAUSE_INVALID).toBe(
-      `Write a reason of 1 to 300 characters, or resume. Nothing was saved.`,
+      `Write a reason of 1 to 300 characters, and an end time within the next 366 days or none, ` +
+        `or resume. Nothing was saved.`,
     )
     expect(pauseSets).toEqual([])
   })
@@ -937,6 +946,52 @@ describe(`engine.pause.set over POST /api/call`, () => {
 
     expect((await call(`engine.pause.set`, pauseBody(`  ${reason}  `, null))).status).toBe(200)
     expect(pauseSets.map(([value]) => value)).toEqual([reason])
+  })
+
+  it(`answers 400 PAUSE_INVALID for an end that is no zoned time, not ahead, too far or on a resume`, async () => {
+    const { call, pauseSets } = harness()
+    const day = 86_400_000
+    const ends = [
+      `2026-11-13T10:00:00`,
+      `2026-11-13`,
+      `2026-11-13 10:00:00Z`,
+      `2026-02-30T10:00:00Z`,
+      `2026-11-13T24:00:00Z`,
+      `tomorrow`,
+      5,
+      NOW.toISOString(),
+      new Date(NOW.getTime() - 1).toISOString(),
+      new Date(NOW.getTime() + 366 * day + 1).toISOString(),
+    ]
+    for (const until of ends) {
+      const body = json({ value: `away`, expected: null, until })
+      expect(await refusal(await call(`engine.pause.set`, body)), String(until))
+        .toMatchObject(refused(400, `PAUSE_INVALID`))
+    }
+    const resume = json({ value: null, expected: null, until: `2026-11-13T10:00:00Z` })
+    expect(await refusal(await call(`engine.pause.set`, resume)))
+      .toMatchObject(refused(400, `PAUSE_INVALID`))
+    expect(pauseSets).toEqual([])
+  })
+
+  it(`passes an end with an offset as its instant, up to 366 days ahead, with the server's clock`, async () => {
+    const { call, pauseSets } = harness()
+    const last = new Date(NOW.getTime() + 366 * 86_400_000).toISOString()
+
+    const paused = await call(
+      `engine.pause.set`,
+      json({ value: `away`, expected: null, until: `2026-11-12T17:00:00.001+07:00` }),
+    )
+    expect(await paused.json()).toEqual({
+      result: { reason: `away`, previous: null, until: `2026-11-12T10:00:00.001Z` },
+    })
+    await call(`engine.pause.set`, json({ value: `away`, expected: `away`, until: last }))
+    await call(`engine.pause.set`, json({ value: `away`, expected: `away`, until: null }))
+    expect(pauseSets.map(([, , , until, at]) => [until?.toISOString() ?? null, at])).toEqual([
+      [`2026-11-12T10:00:00.001Z`, NOW],
+      [last, NOW],
+      [null, NOW],
+    ])
   })
 })
 

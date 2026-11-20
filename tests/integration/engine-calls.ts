@@ -87,7 +87,8 @@ export function engineCalls(
     addProject: (name, actor) => addProject(app, name, actor),
     setLeadLimit: (name, value, expected, actor) => setLeadLimit(app, name, value, expected, actor),
     setBudget: (value, expected, actor, at) => setBudget(app, value, expected, actor, at),
-    setPause: (value, expected, actor) => setPause(app, value, expected, actor),
+    setPause: (value, expected, actor, until, at) =>
+      setPause(app, value, expected, actor, until, at),
     setProjectLive: (name, live, actor) => setProjectLive(app, name, live, actor),
     setCeiling: (value, expected, actor) => setCeiling(app, value, expected, actor),
     setLoadLimits: (value, expected, actor) => setLoadLimits(app, value, expected, actor),

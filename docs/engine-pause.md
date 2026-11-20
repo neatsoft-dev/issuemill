@@ -10,6 +10,9 @@ gets 403 `ENGINE_ADMIN_ONLY`, before the payload is read.
 
 The command `engine.pause.set` with `{ "value": "Deploying the homelab", "expected": null }` pauses
 the engine: `value` is the reason, and `expected` is the reason the caller last saw, `null` for none.
+An optional `until`, such as `"2026-11-21T09:00:00+07:00"`, ends the pause at that time ([below](#a-pause-until-a-time)):
+an ISO 8601 date-time with `Z` or an offset, after the server's clock and at most 366 days after
+it. Absent or `null`, the pause has no end.
 `{ "value": null, "expected": "Deploying the homelab" }` resumes it. It goes over the socket or
 `POST /api/call/engine.pause.set`, with an idempotency key: a retry with the same key sets once and
 answers the first answer again. It sits behind the same-origin check, as every engine write. A body
@@ -17,12 +20,13 @@ over the call route's 64 KiB cap is refused with 413 before the command runs. Th
 
 | Answer | Code            | When                                                                                                                                                                  |
 | ------ | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 400    | `PAUSE_INVALID` | The payload is not exactly `{ value, expected }`, with `value` `null` or a text of 1 to 300 characters after the trim that holds no NUL or broken surrogate pair, and `expected` a text or `null`. |
+| 400    | `PAUSE_INVALID` | The payload is not exactly `{ value, expected }` with an optional `until`, with `value` `null` or a text of 1 to 300 characters after the trim that holds no NUL or broken surrogate pair, `expected` a text or `null`, and `until` `null` or a date-time with a zone. A resume (`value` `null`) with an `until`, and an `until` at or before the server's clock or more than 366 days after it, are refused too. |
 | 409    | `PAUSE_CHANGED` | The reason now is not exactly `expected`; `details.current` holds it, `null` when the engine is not paused, and the message says it.                                   |
-| 200    |                 | `{ reason, previous }`: the reason now and the one before, each `null` when the engine is not paused.                                                                   |
+| 200    |                 | `{ reason, previous, until }`: the reason now and the one before, each `null` when the engine is not paused, and when the pause now ends (ISO, UTC), `null` when not paused or with no end. |
 
 The reason is checked against `expected` first. When `value` and `expected` both equal the reason
-now, the command answers 200 with `previous` equal to `reason` and writes nothing. A retry under the
+now and `until` names the same instant as the end now (or both are none), the command answers 200
+with `previous` equal to `reason` and writes nothing. The same reason with another end is a change. A retry under the
 same key replays the first answer; a retry under a new key of a change that landed still sends the
 old `expected`, so it answers 409 `PAUSE_CHANGED` and writes nothing, and the change is logged once.
 
@@ -30,12 +34,22 @@ old `expected`, so it answers 409 `PAUSE_CHANGED` and writes nothing, and the ch
 
 In one transaction, a change writes:
 
-- the one row of `engine_pause`: the reason and when it was set. Resuming deletes the row;
-- an `audit_events` row of kind `engine.pause_set`, with `{ old, new }` in `details`, the actor and
-  the request id;
+- the one row of `engine_pause`: the reason, its end (`until`, `NULL` for none) and when it was
+  set. A new reason replaces the end too. Resuming deletes the row;
+- an `audit_events` row of kind `engine.pause_set`, with `{ old, new, oldUntil, until }` in
+  `details` (the reasons, and the ends as ISO times or `null`; `oldUntil` is the end of the pause
+  in force before the call), the actor and the request id;
 - an engine change notification.
 
 Two sets take one lock, so the second reads the first's reason and answers 409.
+
+## A pause until a time
+
+A pause with an `until` ends by itself: a pass whose clock is at or past that time reads no pause
+and starts work again, with no one resuming it. Nothing deletes the row or writes an audit row when
+the time passes; the row stays until the next set. That set treats it as no pause: its `expected`
+must be `null`, a resume answers 200 and writes nothing, and a new pause overwrites the old reason
+and end. Now, the admin overview and the daily report show the pause only while it is in force.
 
 ## The engine pauses itself
 
@@ -46,8 +60,9 @@ skipped: they cost no attempt. Read, write and planning runs never count. The re
 `two lead runs failed in a row, the last <run id>`, the audit row's actor is empty (the engine,
 not a person), and one urgent push titled `Ringmaster paused` names the reason, both runs with
 their issues, and how to resume. Resuming stays yours: the call above, with `value` `null` and
-`expected` the reason. When the engine is paused already, for any reason, nothing is written and
-no push goes out. `finish` checks this after every run it closes, and so does `status` for a run
+`expected` the reason. This pause has no end. When the engine is paused already, for any reason and
+until any time ahead, nothing is written and no push goes out; a pause past its end counts as none,
+so this one replaces it. `finish` checks this after every run it closes, and so does `status` for a run
 whose unit died; a check that fails leaves the run closed and records an error event (or a log
 line). A pass with a live project then stops with `paused: <reason>` as its decision.
 

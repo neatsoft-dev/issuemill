@@ -196,7 +196,7 @@ export default {
   "Reason.PAUSE_CHANGED":
     "La pause a changé depuis l’ouverture de cette page. Rien n’a été enregistré.",
   "Reason.PAUSE_INVALID":
-    "Indiquez un motif de 1 à 300 caractères, ou reprenez. Rien n’a été enregistré.",
+    "Indiquez un motif de 1 à 300 caractères et une heure de fin dans les 366 prochains jours ou aucune, ou reprenez. Rien n’a été enregistré.",
   "Reason.CEILING_CHANGED":
     "Le plafond d’exécutions principales a changé depuis l’ouverture de cette page. Rien n’a été enregistré.",
   "Reason.CEILING_INVALID":
