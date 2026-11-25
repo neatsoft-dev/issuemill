@@ -40,7 +40,7 @@ const openBudget = () =>
 /**
  * Wires `/limits` to two reads: the overview of all projects (the budget and today's spend, the
  * store Now shares) and the projects list (each lead limit, live switch and its runs going, and the
- * engine's own pause and lead ceiling), both read while the
+ * engine's own pause and lead ceiling, and who changed each setting last), both read while the
  * page is open and again on every hint that the mirror changed. The page's savers are its own,
  * made when it opens and disposed when it closes ({@link createLimitsPage}, and Spend's
  * {@link createBudget}). A person below
@@ -89,6 +89,7 @@ export function LimitsView() {
           projects?.find((row) => row.name === name)?.leadLimit ?? 0,
         )}
       engine={engine}
+      changes={projectsStore.changes.value}
       pauseMessage={page.pauseMessage.value}
       onPause={(reason) => page.changePause(reason, engine?.pause ?? null)}
       ceilingState={{ value: page.ceiling.value.value, message: page.ceiling.message.value }}

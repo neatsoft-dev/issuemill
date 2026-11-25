@@ -74,6 +74,15 @@ export const LIMITS_TEXT = {
   leadLimitSet: (name: string, n: number) => `${name}: lead limit set to ${n || PROJECT_TEXT.off}.`,
   leadLimitIs: (name: string, n: number) => `${name}: lead limit is ${n || PROJECT_TEXT.off}.`,
   leadLimitAlready: PROJECT_TEXT.leadLimitAlready,
+  /** Starts the line under a setting: "Changed by Ada Lovelace, 3 days ago". */
+  changedBy: `Changed by`,
+  /** In a project's row, which holds two settings, each line names its own. */
+  leadLimitChangedBy: `Lead limit changed by`,
+  liveChangedBy: `Live changed by`,
+  /** Who, when the engine made the change itself (its failure pause). */
+  byEngine: `the engine`,
+  /** Who, when the account that made it was deleted since. */
+  byDeleted: `a deleted account`,
   off: PROJECT_TEXT.off,
   undo: PROJECT_TEXT.undo,
 } as const

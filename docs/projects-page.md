@@ -52,7 +52,8 @@ The keys match the physical key, so they work on a Cyrillic layout too.
 a fixed number of queries, whatever the number of projects: the project names (3), the running
 runs, the `queued` items, the lead limits (`v_lead_limits`: [set here](engine-projects.md#set-the-lead-limit), else mirrored), the "Needs you" rows (up to 5, as Now reads them) and
 the 7-day sessions summed by folder (1), the live projects (`queue_projects` off shadow mode), and,
-for the [Limits page](limits-page.md), the engine's own pause and the lead ceiling. Each fact is
+for the [Limits page](limits-page.md), the engine's own pause, the lead ceiling and the newest
+audit row of each Limits setting (`changes`, 1). Each fact is
 read for every project at once and counted in code, because a run's project comes from its issue
 and folder and a session's from its folder and the project names. A row with a 100-character name
 is about 210 bytes of JSON, so 1,000 projects are under 215 KB.

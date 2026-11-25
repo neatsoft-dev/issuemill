@@ -43,6 +43,31 @@ describe(`engine projects store`, () => {
     expect(data.engine.value).toBeNull()
   })
 
+  it(`keeps who changed each setting from a read, none from an older server, and forgets on reset`, async () => {
+    const { data, pending } = store()
+    data.open()
+    const changes = {
+      pause: { at: `2026-11-15T10:00:00.000Z`, by: null, engine: true },
+      ceiling: null,
+      budget: null,
+      leadLimit: {},
+      live: {},
+    }
+    pending[0]({ ok: true, projects: [ROW], pause: `two runs failed`, ceiling: 0, changes })
+    await Promise.resolve()
+    expect(data.changes.value).toEqual(changes)
+    void data.refresh()
+    pending[1]({ ok: true, projects: [ROW], pause: null, ceiling: 0 })
+    await Promise.resolve()
+    expect(data.changes.value).toBeNull()
+    void data.refresh()
+    pending[2]({ ok: true, projects: [ROW], pause: null, ceiling: 0, changes })
+    await Promise.resolve()
+    expect(data.changes.value).toEqual(changes)
+    data.reset()
+    expect(data.changes.value).toBeNull()
+  })
+
   it(`reads again on a refresh while open, and stops once the page closes`, () => {
     const { data, pending } = store()
     const close = data.open()

@@ -1,7 +1,7 @@
 /**
  * The Limits page, `LimitsScreen`, in a happy-dom page: the budget's field (typing, Enter, Escape,
  * a refused text, a conflict), each project's stepper, `j` and `k`, and the loading, error, empty
- * and offline states.
+ * and offline states, and the line under each setting that says who changed it last.
  */
 import { expect } from "@std/expect"
 import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
@@ -9,7 +9,7 @@ import { FakeTime } from "@std/testing/time"
 import { Window } from "happy-dom"
 import { render } from "preact"
 import { act } from "preact/test-utils"
-import type { ProjectListRow } from "@domain/engine"
+import type { ProjectListRow, SettingChanges } from "@domain/engine"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { createFormatters } from "@spy4x/time/format"
 import {
@@ -731,5 +731,68 @@ describe(`The Limits page's other states`, () => {
     // The engine group waits for the projects read, as the lead limits do.
     expect(all(`limits-loading`).length).toBe(2)
     expect(pauseButton()).toBeNull()
+  })
+})
+
+describe(`Who changed each setting last`, () => {
+  const NOW = Date.parse(`2026-11-15T10:00:00.000Z`)
+  const AT = `2026-11-12T10:00:00.000Z`
+  const person = (by: string) => ({ at: AT, by, engine: false })
+  const NONE: SettingChanges = { pause: null, ceiling: null, budget: null, leadLimit: {}, live: {} }
+
+  it(`shows no line for a setting never changed here, nor from an older server`, async () => {
+    await mount({ changes: NONE })
+    expect(document.body.textContent).not.toContain(`changed by`)
+    expect(document.body.textContent).not.toContain(`Changed by`)
+    await mount({ changes: undefined })
+    expect(document.body.textContent).not.toContain(`Changed by`)
+  })
+
+  it(`names the person under each engine and budget setting, with when in a time`, async () => {
+    using _time = new FakeTime(NOW)
+    await mount({
+      changes: {
+        ...NONE,
+        pause: person(`Ada Lovelace`),
+        ceiling: person(`owner@example.com`),
+        budget: person(`Grace Hopper`),
+      },
+    })
+    expect(text(`limits-pause-changed`)).toBe(`Changed by Ada Lovelace, 3 days ago`)
+    expect(text(`limits-ceiling-changed`)).toBe(`Changed by owner@example.com, 3 days ago`)
+    expect(text(`limits-budget-changed`)).toBe(`Changed by Grace Hopper, 3 days ago`)
+    expect(one(`limits-pause-changed`)?.querySelector(`time`)?.getAttribute(`datetime`)).toBe(AT)
+    // A long name wraps rather than scrolls. Its `translate="no"` is checked in Chromium
+    // (e2e/limits.e2e.ts): happy-dom has no `translate` property, so Preact drops a `false` one.
+    expect(one(`limits-pause-changed`)?.querySelector(`bdi`)?.textContent).toBe(`Ada Lovelace`)
+    expect(one(`limits-pause-changed`)?.className).toContain(`wrap-anywhere`)
+  })
+
+  it(`reads the engine's own change as the engine`, async () => {
+    await mount({ changes: { ...NONE, pause: { at: AT, by: null, engine: true } } })
+    expect(text(`limits-pause-changed`)).toMatch(/^Changed by the engine, /)
+  })
+
+  it(`reads a change by an account deleted since as a deleted account`, async () => {
+    await mount({ changes: { ...NONE, ceiling: { at: AT, by: null, engine: false } } })
+    expect(text(`limits-ceiling-changed`)).toMatch(/^Changed by a deleted account, /)
+  })
+
+  it(`puts a project's line on that project's row only, each setting named`, async () => {
+    await mount({
+      changes: {
+        ...NONE,
+        leadLimit: { financy: person(`Ada Lovelace`) },
+        live: { financy: person(`Grace Hopper`) },
+      },
+    })
+    const [financy, seed] = all(`limits-row`)
+    const line = (row: Element, e2e: string) =>
+      (row.querySelector(`[data-e2e="${e2e}"]`)?.textContent ?? ``).replace(/\s+/g, ` `)
+    expect(line(financy, `limits-lead-changed`)).toMatch(/^Lead limit changed by Ada Lovelace, /)
+    expect(line(financy, `limits-live-changed`)).toMatch(/^Live changed by Grace Hopper, /)
+    // Counted, not compared with null: a failing match would print a whole happy-dom element.
+    expect(seed.querySelectorAll(`[data-e2e="limits-lead-changed"]`).length).toBe(0)
+    expect(seed.querySelectorAll(`[data-e2e="limits-live-changed"]`).length).toBe(0)
   })
 })

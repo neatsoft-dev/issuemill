@@ -44,6 +44,12 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   "Live: <project>"): turning it on asks "Set <project> live?", off asks "Put <project> back in
   shadow mode?"; Cancel leaves it as it was. A landed switch toasts "<project> is live." or
   "<project> is in shadow mode."
+- **Who changed it last**: under the pause, the ceiling and the budget, a small muted line
+  "Changed by <name>, <when>"; in a project's row "Lead limit changed by …" and, right under its
+  switch, "Live changed by …". The name is the person's first and last name, else their sign-in
+  address; "the engine" when nobody made it (the engine pauses itself after failed runs), and "a
+  deleted account" when the account is gone. When is relative ("3 days ago"), the exact time on
+  hover. A setting never changed in this instance has no line.
 - A change made elsewhere since the page read it (a 409) shows the value now and the API's words:
   in the budget field, which stays open, or under the pause, the ceiling or that project's row.
   The value comes from the 409's own answer (`details.current`), with no second request. Any other
@@ -64,7 +70,15 @@ field is open or single-key shortcuts are off. The live switches are reached by 
 It shares two reads: Now's overview of all projects (`GET /api/engine/overview`, for the budget
 and today's spend) and the Projects page's list (`GET /api/engine/projects`, for each lead limit,
 live switch and its runs going, and the engine's own pause and lead ceiling). Both are read while the page is open and again on every hint that the mirror
-changed. Each save is one request; the page's savers are made when it opens and dropped when it
+changed.
+
+The projects read also carries `changes`: the newest `audit_events` row of each setting, the one
+its setter writes in the same transaction, per project for the lead limits and live switches, in
+one query (`readSettingChanges`, `libs/server/engine-overview/setting-changes.ts`). A row with
+neither actor nor request is the engine's own; one whose actor was deleted keeps its request and
+reads as a deleted account. Of two rows at the same instant the higher id wins.
+`tests/integration/engine-setting-changes.integration.test.ts` covers it against a real Postgres.
+An older server sends no `changes`, and the page then shows no line. Each save is one request; the page's savers are made when it opens and dropped when it
 closes, so a save still on its way never reports on the next page.
 
 ## Next

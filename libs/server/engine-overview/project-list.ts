@@ -5,6 +5,7 @@ import { liveProjects } from "@server/engine-queue/store.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { readCeiling } from "@server/engine-settings/ceiling.ts"
 import { readProjectNames } from "./projects.ts"
+import { readSettingChanges } from "./setting-changes.ts"
 import { readSlugSpend, spendByProject } from "./spend.ts"
 import { readWaiting } from "./waiting.ts"
 
@@ -37,7 +38,7 @@ export async function readRunningByProject(db: postgres.Sql): Promise<Map<string
  * folder slug and the project names. Each row also says whether the project is live
  * ({@link liveProjects}), and the list carries the engine's own pause ({@link readOwnPause}) and
  * the lead ceiling ({@link readCeiling}): the values the Limits page's sets compare `expected`
- * with.
+ * with, and who changed each Limits setting last ({@link readSettingChanges}).
  */
 export async function readProjectList(sql: postgres.Sql, now: Date): Promise<EngineProjectList> {
   return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
@@ -69,6 +70,11 @@ export async function readProjectList(sql: postgres.Sql, now: Date): Promise<Eng
       spend7Micros: spend.get(name)?.micros ?? 0,
       live: live.has(name),
     }))
-    return { projects, pause: await readOwnPause(db), ceiling: await readCeiling(db) }
+    return {
+      projects,
+      pause: await readOwnPause(db),
+      ceiling: await readCeiling(db),
+      changes: await readSettingChanges(db),
+    }
   })
 }

@@ -1,5 +1,5 @@
 import { signal } from "@preact/signals"
-import type { EngineProjectList, ProjectListRow } from "@domain/engine"
+import type { EngineProjectList, ProjectListRow, SettingChanges } from "@domain/engine"
 import { apiFetch } from "./api.ts"
 
 /** The API path of every project's row, as the Projects page lists them. */
@@ -40,6 +40,8 @@ export function createEngineProjectsStore(
 ) {
   const projects = signal<ProjectListRow[] | null>(null)
   const engine = signal<EngineSettings | null>(null)
+  // Who changed each Limits setting last; `null` until a read carries it (an older server never does).
+  const changes = signal<SettingChanges | null>(null)
   const error = signal<string | null>(null)
   let opened = 0
   let reads = 0
@@ -54,6 +56,7 @@ export function createEngineProjectsStore(
       if (result.ok) {
         projects.value = result.projects
         engine.value = { pause: result.pause, ceiling: result.ceiling }
+        changes.value = result.changes ?? null
         error.value = null
       } else error.value = result.error
     } catch (cause) {
@@ -77,10 +80,11 @@ export function createEngineProjectsStore(
     reads++
     projects.value = null
     engine.value = null
+    changes.value = null
     error.value = null
   }
 
-  return { projects, engine, error, refresh, open, reset }
+  return { projects, engine, changes, error, refresh, open, reset }
 }
 
 export type EngineProjectsStore = ReturnType<typeof createEngineProjectsStore>

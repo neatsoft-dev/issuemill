@@ -237,6 +237,28 @@ export interface EngineProjectList {
   pause: string | null
   /** The lead ceiling in force, as `engine.ceiling.set` compares it: 0 is none. */
   ceiling: number
+  /** Who changed each Limits setting last; absent from an older server: the page shows no line. */
+  changes?: SettingChanges
+}
+
+/** Who changed a setting last, and when. */
+export interface SettingChange {
+  /** When, ISO 8601. */
+  at: string
+  /** The person's name (else their sign-in address); `null` for the engine or a deleted account. */
+  by: string | null
+  /** True when no person made it: its audit row has neither actor nor request. */
+  engine: boolean
+}
+
+/** The newest change of each Limits setting made here; a setting never changed here has none. */
+export interface SettingChanges {
+  pause: SettingChange | null
+  ceiling: SettingChange | null
+  budget: SettingChange | null
+  /** By project name; a project absent has none. */
+  leadLimit: Record<string, SettingChange>
+  live: Record<string, SettingChange>
 }
 
 /** How many characters of a running run's newest progress note Now shows. */

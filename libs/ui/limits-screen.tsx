@@ -4,7 +4,8 @@
  * the lead ceiling, a stepper. Then the daily budget, an inline field that saves once on Enter or
  * blur; then one row per project with its lead limit, a stepper that applies each step at once, and
  * its live switch, which a dialog confirms. No control saves a value the owner did not change. `j`
- * and `k` move between the buttons and steppers; the live switches are reached by Tab.
+ * and `k` move between the buttons and steppers; the live switches are reached by Tab. Under each
+ * setting a line says who changed it last, and when (spy4x/ringmaster-next#336).
  *
  * @module
  */
@@ -16,7 +17,7 @@ import { ConfirmDialog } from "@spy4x/preact-ui/confirm-dialog"
 import { EmptyState } from "@spy4x/preact-ui/empty-state"
 import { ErrorState } from "@spy4x/preact-ui/error-state"
 import { Field } from "@spy4x/preact-ui/field"
-import { useFormat } from "@spy4x/preact-ui/format"
+import { useFormat, When } from "@spy4x/preact-ui/format"
 import { useHotkeys } from "@spy4x/preact-ui/hotkeys"
 import { Input } from "@spy4x/preact-ui/input"
 import { Stack } from "@spy4x/preact-ui/layout"
@@ -32,6 +33,8 @@ import {
   PAUSE_REASON_MAX,
   projectLabel,
   type ProjectListRow,
+  type SettingChange,
+  type SettingChanges,
 } from "@domain/engine"
 import { usdMicros } from "./engine-overview-text.ts"
 import { LINK } from "./engine-parts.tsx"
@@ -134,6 +137,33 @@ export interface LimitsScreenProps {
   navigate?: Navigate
   /** Whether single-key shortcuts (`j`, `k`) are on. */
   singleKeys?: boolean
+  /** Who changed each setting last, from the projects read; absent or `null`, no line shows. */
+  changes?: SettingChanges | null
+}
+
+/**
+ * "Changed by Ada Lovelace, 3 days ago" under a setting: `the engine` for its own change, `a deleted
+ * account` when the person's account is gone. Nothing when the setting was never changed here.
+ */
+function ChangedLine(
+  { change, lead = T.changedBy, dataE2E }: {
+    change: SettingChange | null | undefined
+    lead?: string
+    dataE2E: string
+  },
+): JSX.Element | null {
+  if (!change) return null
+  return (
+    <span class="text-xs text-muted wrap-anywhere" data-e2e={dataE2E}>
+      {lead}
+      {` `}
+      {change.engine
+        ? T.byEngine
+        : change.by === null
+        ? T.byDeleted
+        : <bdi translate={false}>{change.by}</bdi>}, <When at={change.at} />
+    </span>
+  )
 }
 
 /** The Limits page; see the module's comment. */
@@ -310,7 +340,7 @@ function PauseDialog(
 
 /** "Pause · Running · [Pause…]" and "Lead ceiling · help · − Off +", each with its refusal. */
 function EngineList(
-  { engine, online, pauseMessage, ceilingState, onCeiling, onOpen }: LimitsScreenProps & {
+  { engine, changes, online, pauseMessage, ceilingState, onCeiling, onOpen }: LimitsScreenProps & {
     engine: LimitsEngine
     onOpen: (dialog: LimitsDialog) => void
   },
@@ -325,6 +355,7 @@ function EngineList(
             <span dir="auto" class="wrap-anywhere" data-e2e="limits-pause-status">
               {paused ? T.pausedFor(engine.pause!) : T.engineRunning}
             </span>
+            <ChangedLine change={changes?.pause} dataE2E="limits-pause-changed" />
             {pauseMessage
               ? (
                 <span id={`${PAUSE_BUTTON}-message`}>
@@ -353,6 +384,7 @@ function EngineList(
         value={
           <span class="flex flex-col gap-2">
             <span>{T.ceilingHelp}</span>
+            <ChangedLine change={changes?.ceiling} dataE2E="limits-ceiling-changed" />
             {ceilingState.message
               ? (
                 <span id={`${CEILING_ID}-message`}>
@@ -436,16 +468,19 @@ const describedBy = (online: boolean, message: string | null, messageId: string)
  * ({@link BudgetField}).
  */
 function BudgetList(
-  { budget, online, onBudget }: LimitsScreenProps & { budget: LimitsBudget },
+  { budget, changes, online, onBudget }: LimitsScreenProps & { budget: LimitsBudget },
 ): JSX.Element {
   return (
     <SettingList>
       <SettingRow
         label={T.budgetLabel}
-        // Its own direction, so an Arabic page reads "$42 spent today" whole and in order.
         value={
-          <span dir="auto" data-e2e="limits-spent">
-            {T.spentToday(usdMicros(budget.todayMicros))}
+          <span class="flex flex-col gap-2">
+            {/* Its own direction, so an Arabic page reads "$42 spent today" whole and in order. */}
+            <span dir="auto" data-e2e="limits-spent">
+              {T.spentToday(usdMicros(budget.todayMicros))}
+            </span>
+            <ChangedLine change={changes?.budget} dataE2E="limits-budget-changed" />
           </span>
         }
         action={
@@ -507,7 +542,17 @@ function LeadList(
  * refusal. The switch only opens its dialog; the read's `live` moves it once the API confirmed.
  */
 function LeadRow(
-  { project, online, leadLimitOf, onLeadLimit, liveMessageOf, onOpen, projectHref, navigate }:
+  {
+    project,
+    changes,
+    online,
+    leadLimitOf,
+    onLeadLimit,
+    liveMessageOf,
+    onOpen,
+    projectHref,
+    navigate,
+  }:
     & LimitsScreenProps
     & { project: ProjectListRow; onOpen: (dialog: LimitsDialog) => void },
 ): JSX.Element {
@@ -538,6 +583,11 @@ function LeadRow(
               {T.viewProject}
             </Link>
           </span>
+          <ChangedLine
+            change={changes?.leadLimit[project.name]}
+            lead={T.leadLimitChangedBy}
+            dataE2E="limits-lead-changed"
+          />
           {/* The label makes the word a touch target too: a click on it presses the switch. */}
           <label class={`${TAP} inline-flex w-fit cursor-pointer items-center gap-2`}>
             <ToggleSwitch
@@ -550,6 +600,12 @@ function LeadRow(
             />
             <span data-e2e="limits-live-label">{T.live}</span>
           </label>
+          {/* Right under the switch, and named, so it never reads as the lead limit's. */}
+          <ChangedLine
+            change={changes?.live[project.name]}
+            lead={T.liveChangedBy}
+            dataE2E="limits-live-changed"
+          />
           {liveMessage
             ? (
               <span id={`${switchId}-message`}>

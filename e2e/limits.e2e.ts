@@ -7,8 +7,9 @@ import { signUpWithCode } from "./fixtures/sign-up.ts"
 
 /**
  * Limits (`/limits`, spy4x/ringmaster#288 and spy4x/ringmaster-next#274): `g l` opens it, j and k
- * walk its controls, an arrow sets a project's lead limit with Undo, the budget's field saves a new
- * budget with Undo, a limit changed elsewhere after the page loaded survives the page's stale step,
+ * walk its controls, an arrow sets a project's lead limit with Undo and its row names who changed
+ * it, the budget's field saves a new budget with Undo, a limit changed elsewhere after the page
+ * loaded survives the page's stale step,
  * the engine pauses with a reason and resumes through dialogs, the lead ceiling steps with Undo, a
  * live switch asks before it changes, and the page passes axe-core at 390 px without sideways
  * scrolling, with every link at least 44 px tall.
@@ -154,6 +155,17 @@ test.describe("the Limits page", () => {
       await expect(firstStepper).toHaveText("Off")
       await expect(firstStepper).toBeFocused()
       await expect(leadToast).toContainText(`${first}: lead limit set to Off.`)
+      // The row names who changed it last: this person, who signed up with no name, by their
+      // address, which a translator leaves alone. The other project was never changed: no line.
+      const changed = page.locator("[data-e2e=limits-row]").filter({ hasText: first })
+        .locator("[data-e2e=limits-lead-changed]")
+      await expect(changed).toHaveText(new RegExp(`^Lead limit changed by ${email}, `))
+      await expect(changed.locator("bdi")).toHaveAttribute("translate", "no")
+      await expect(changed.locator("time")).toHaveAttribute("datetime", /^\d{4}-\d\d-\d\dT/)
+      await expect(
+        page.locator("[data-e2e=limits-row]").filter({ hasText: second })
+          .locator("[data-e2e=limits-lead-changed]"),
+      ).toHaveCount(0)
 
       // The budget's field saves a new budget on Enter; Undo puts the old one back.
       const next = original >= 1000 ? original - 1 : original + 1
