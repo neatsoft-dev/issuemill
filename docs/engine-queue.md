@@ -48,6 +48,7 @@ changing once the old engine is off (`own-settings.ts`):
 | Usage           | `engine_usage`, which the dispatcher fills ([When a pass runs](#when-a-pass-runs)). No row, a reading 15 minutes old or more, or one dated in the future is unknown, and unknown usage stops the pass. |
 | Overall ceiling | `engine_ceiling` ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)), 0 meaning none, in the tick and the dispatcher; with no row, the mirrored `max_leads`. |
 | Load limits     | `engine_load_limits` ([Set the load limits](#set-the-load-limits)), all five at once; with no row, the mirrored ones. |
+| Project stops   | `project_stops` ([engine-projects.md](engine-projects.md#stop-a-project)): a stopped project starts, continues and plans nothing. The old engine has no such stop, so a pass with no live project reads none. |
 
 ### A live project owns its queue
 
@@ -246,6 +247,9 @@ The rest runs in one transaction; another tick running at the same time makes th
      ([spy4x/ringmaster#394](https://github.com/spy4x/ringmaster/issues/394));
    - `skipped`, checked next, while a signal is over its lower limit: the item is outside the focus
      and has no handoff or merge to finish (reason `held for the focus: <why>`);
+   - `skipped`, checked next, on a pass with a live project: its project is stopped
+     (`project_stops`, [engine-projects.md](engine-projects.md#stop-a-project); reason
+     `its project is stopped: <reason>`);
    - `skipped`, checked next, before the lead slot (`holds.ts`,
      [spy4x/ringmaster#405](https://github.com/spy4x/ringmaster/issues/405)): its project's idle
      hold (`engine_meta` key `idle_hold:<project>`) has not ended (reason
@@ -548,7 +552,8 @@ back once, which its own row (act 4) records, so a head gets two lead runs at mo
 The lead run starts outside the queue (`startUnqueued`, `starter.ts`), with the reason in its
 brief, but only where a queue start could: the tick hands merge on green what its pass left of the
 room (`leadRoom`, `merge-green.ts`). A stop (paused, the budget, the ceiling, usage), the load hold
-or no focus holds every one; the headroom hold holds one outside the focus; the project's idle hold
+or no focus holds every one; the headroom hold holds one outside the focus; the project's stop
+([engine-projects.md](engine-projects.md#stop-a-project)), its idle hold
 (`agent-run stop --project`) and the item's empty-park hold hold it; the ceiling and the project
 limits count the queue's starts of the pass and each red lead run before it; a running run that
 works on the item holds it. A held head writes no row, so a later sweep tries again. The old
@@ -936,6 +941,11 @@ A queued item of a project set to `shadow = false` gets `start`, and its parked 
 
 ### Parked runs on a live project
 
+A parked run of a stopped project
+([engine-projects.md](engine-projects.md#stop-a-project)) stays parked: a `skipped` row says
+`its project is stopped: <reason>`, nothing is read and nothing is recorded, so it continues once
+the stop is cleared.
+
 Before a parked run of a live project is decided, the tick reads its issue's state
 (`gh api repos/<repo>/issues/<n>`). A closed issue ends the run for good: a `skipped` row says
 "is closed, so the run ends", and a kind-3 event in `tick_parked_events` keeps it from coming back,
@@ -964,6 +974,7 @@ holds 2 continuations, the limit, and on a live project a kind-4 event keeps it 
 
 ### Planning runs on a live project
 
+A stopped project, like an idle-held one, plans nothing and writes no row.
 A focus repository of a live project that step 6 would plan gets `plan`, under the same budget,
 ceiling and per-project limits as a `start`. Its repository must be a plain `owner/name`, and every
 candidate an issue of it or of `spy4x/dotfiles` or `spy4x/ringmaster`, the tooling fixes the first

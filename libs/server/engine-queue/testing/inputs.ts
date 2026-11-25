@@ -37,6 +37,7 @@ export const inputs = (over: Partial<Inputs> = {}): Inputs => ({
   blockedOrDone: [],
   held: new Map(),
   idleHolds: new Map(),
+  stops: new Map(),
   endedRuns: new Map(),
   loadLimits: { pressure: 40, ci: 4, pressureOther: 20, ciOther: 2, finishCap: 2 },
   finishing: 0,

@@ -205,6 +205,10 @@ export default {
   "Reason.LOAD_LIMITS_INVALID":
     "Wähle ganze Zahlen: CPU-Druck von 0 bis 100, den Rest von 0 bis 99; 0 heißt aus. Es wurde nichts gespeichert.",
   "Reason.PROJECT_LIVE_INVALID": "Wähle live oder Schattenmodus. Es wurde nichts gespeichert.",
+  "Reason.PROJECT_STOP_CHANGED":
+    "Der Stopp hat sich geändert, seit du diese Seite geöffnet hast. Es wurde nichts gespeichert.",
+  "Reason.PROJECT_STOP_INVALID":
+    "Gib einen Grund mit 1 bis 300 Zeichen an, oder hebe den Stopp auf. Es wurde nichts gespeichert.",
   "Reason.PERIOD_NOT_OFFERED":
     "Diesen Tarif gibt es für diesen Abrechnungszeitraum nicht. Wähle den anderen.",
   "Reason.PHOTO_CONTENT": "Der Inhalt dieser Datei passt nicht zu ihrem Bildformat.",

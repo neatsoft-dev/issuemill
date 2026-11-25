@@ -19,8 +19,8 @@ import { planRefusal } from "./starter.ts"
  * Decides a planning run for each focus repository's plan (`plans`) that has two candidates or
  * more, one of them not in its last planning input once that input is {@link PLAN_MIN_GAP_MS}
  * old, or whose last input is missing or {@link PLAN_MAX_AGE_MS} old. A repository with a
- * running planning run of its project, or whose project an idle hold holds (`idleHold`), is
- * passed over without a row, as the old tick does. Then: a live project's plan the starter would
+ * running planning run of its project, or whose project is stopped (`inputs.stops`) or held by an
+ * idle hold (`idleHold`), is passed over without a row, as the old tick does an idle hold. Then: a live project's plan the starter would
  * refuse (`planRefusal`) is `skipped` and takes no slot; no lead slot is `skipped`; else a project
  * in `live` (off shadow mode) gets `plan`, carrying the repository and its candidates, and any
  * other `would_plan`. Both take a slot in `started` for the rest of the pass.
@@ -48,7 +48,7 @@ export function planners(
     )
     if (planning) continue
     const project = repo.slice(repo.indexOf(`/`) + 1)
-    if (idleHold(inputs.idleHolds, project, now)) continue
+    if (inputs.stops.has(project) || idleHold(inputs.idleHolds, project, now)) continue
     const slot: Slot = { project, issue: null, exclusive: false, source: `` }
     const at = { project, issue: null }
     // Refused here, before the slot: the starter would refuse it before its claim, so the same

@@ -188,6 +188,10 @@ export default {
   "Reason.LOAD_LIMITS_INVALID":
     "整数を選んでください。CPU負荷は0から100、それ以外は0から99です（0はオフ）。何も保存されていません。",
   "Reason.PROJECT_LIVE_INVALID": "ライブかシャドーモードを選んでください。何も保存されていません。",
+  "Reason.PROJECT_STOP_CHANGED":
+    "このページを開いた後に停止の状態が変更されました。何も保存されていません。",
+  "Reason.PROJECT_STOP_INVALID":
+    "理由を1〜300文字で入力するか、停止を解除してください。何も保存されていません。",
   "Reason.PERIOD_NOT_OFFERED":
     "このプランはその請求期間では購入できません。もう一方を選んでください。",
   "Reason.PHOTO_CONTENT": "ファイルの中身が画像の種類と一致しません。",

@@ -17,7 +17,7 @@ import { type CiPipelines, judgeRed, RedKind } from "./ci-flake.ts"
 import { type CheckoutPorts, closeOut, prIssues } from "./close-out.ts"
 import { type GatePassed, gatePassedHead } from "./gate-sweep.ts"
 import type { GitHub, MainCommit, MergeView } from "./github.ts"
-import { emptyParkHeld, emptyParkHold, idleHold, projectHeld } from "./holds.ts"
+import { emptyParkHeld, emptyParkHold, idleHold, projectHeld, projectStopped } from "./holds.ts"
 import { MainMerged, type MergeMain } from "./merge-main.ts"
 import type { Inputs } from "./mirror.ts"
 import { closeNarrowed } from "./narrowed.ts"
@@ -280,7 +280,7 @@ export interface RoomState {
   focus: ReadonlySet<string>
   /** The queue rows. */
   items: readonly QueueItem[]
-  inputs: Pick<Inputs, `ceiling` | `limits` | `running` | `idleHolds` | `endedRuns`>
+  inputs: Pick<Inputs, `ceiling` | `limits` | `running` | `stops` | `idleHolds` | `endedRuns`>
   /** The lead runs this pass starts already. */
   started: readonly Slot[]
   /** When the pass ran, for the idle and empty-park holds. */
@@ -291,8 +291,8 @@ export interface RoomState {
 
 /**
  * The room the queue's own starts left, checked in the queue's order: the stop, the load hold and
- * the focus hold every lead run on a red pipeline; the project's idle hold and the item's
- * empty-park hold (`holds.ts`) hold it; the ceiling and the project limits count the lead runs as
+ * the focus hold every lead run on a red pipeline; the project's stop, its idle hold and the
+ * item's empty-park hold (`holds.ts`) hold it; the ceiling and the project limits count the lead runs as
  * they start (`room.ts`); a running run that works on the item holds it last, since that reads
  * GitHub. Pure but for its count of what it took and the overlap's reads.
  */
@@ -310,6 +310,8 @@ export function leadRoom(state: RoomState): LeadRoom {
       if (state.headroom && !state.focus.has(repoOf(item))) {
         return `held for the focus: ${state.headroom}`
       }
+      const stop = state.inputs.stops.get(projectOf(item))
+      if (stop !== undefined) return projectStopped(stop)
       const idle = idleHold(state.inputs.idleHolds, projectOf(item), state.now)
       if (idle) return projectHeld(idle)
       const resting = emptyParkHold(state.inputs.endedRuns.get(item) ?? [], state.now)

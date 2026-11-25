@@ -96,8 +96,8 @@ export function readOwnProjects(sql: postgres.Sql) {
 }
 
 /**
- * `mirrored` with the pause, budget, lead limits, focus and usage replaced by the new engine's own,
- * read inside the tick's transaction, and the ceiling and the load-hold limits too once they are
+ * `mirrored` with the pause, budget, lead limits, project stops, focus and usage replaced by the new
+ * engine's own, read inside the tick's transaction, and the ceiling and the load-hold limits too once they are
  * set here. A focus repository
  * the mirror gives no lead limit keeps its mirrored planning order and input too, so it is not
  * planned again on every pass. A focus repository's planning input is the starter's own
@@ -114,6 +114,8 @@ export async function ownInputs(
   const ceiling = await readOwnCeiling(tx)
   const loadLimits = await readOwnLoadLimits(tx)
   const limits = await readOwnLimits(tx)
+  const stops = await tx<{ project: string; reason: string }[]>`
+    SELECT project, reason FROM project_stops`
   const focus = (await readOwnProjects(tx)).filter((p) => p.leads > 0).map((p) => p.repo)
   const planning = await tx<{ key: string; value: string }[]>`
     SELECT key, value FROM engine_meta
@@ -135,6 +137,7 @@ export async function ownInputs(
     ceiling: ceiling === undefined ? mirrored.ceiling : ceiling,
     loadLimits: loadLimits ?? mirrored.loadLimits,
     limits: new Map(limits.map((row) => [row.project, row.max_leads])),
+    stops: new Map(stops.map((row) => [row.project, row.reason])),
     focus,
     usage: ownUsage(usage, now),
   }

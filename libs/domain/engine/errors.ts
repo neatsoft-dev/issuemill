@@ -14,14 +14,15 @@ import {
   MAX_PROJECT_LEADS,
   type ProjectAddErrorCode,
   type ProjectLiveErrorCode,
+  type ProjectStopErrorCode,
 } from "./project.ts"
 import type { RunStopErrorCode } from "./run.ts"
 
 /**
  * Why an engine operation was refused: the person is below administrator, an answer or Undo was
  * refused, a stop was refused, the run does not exist, "Add project" refused a name, the project
- * has no page, or a lead limit, a live set, the daily budget, the pause, the ceiling or the load
- * limits were refused.
+ * has no page, or a lead limit, a live set, a project stop, the daily budget, the pause, the ceiling
+ * or the load limits were refused.
  */
 export type EngineErrorCode =
   | `ENGINE_ADMIN_ONLY`
@@ -32,6 +33,7 @@ export type EngineErrorCode =
   | `PROJECT_NOT_FOUND`
   | LeadLimitErrorCode
   | ProjectLiveErrorCode
+  | ProjectStopErrorCode
   | BudgetErrorCode
   | PauseErrorCode
   | CeilingErrorCode
@@ -41,7 +43,13 @@ export type EngineErrorCode =
 export type EngineNumberChangedCode = `LEAD_LIMIT_CHANGED` | `BUDGET_CHANGED` | `CEILING_CHANGED`
 
 /** A refusal that names the value now, because the page showed another one. */
-export type EngineChangedCode = EngineNumberChangedCode | `PAUSE_CHANGED` | `LOAD_LIMITS_CHANGED`
+export type EngineChangedCode =
+  | EngineNumberChangedCode
+  | EngineReasonChangedCode
+  | `LOAD_LIMITS_CHANGED`
+
+/** A refusal that names the reason now, `null` for none, because the page showed another one. */
+export type EngineReasonChangedCode = `PAUSE_CHANGED` | `PROJECT_STOP_CHANGED`
 
 /** A refusal whose words are always the same. */
 export type EngineFixedCode = Exclude<EngineErrorCode, EngineChangedCode>
@@ -72,6 +80,8 @@ export const ENGINE_ERROR_MESSAGES: Record<EngineFixedCode, string> = {
     `Write a reason of 1 to ${PAUSE_REASON_MAX} characters, and an end time within the next ` +
     `${PAUSE_UNTIL_MAX_DAYS} days or none, or resume. Nothing was saved.`,
   PROJECT_LIVE_INVALID: `Choose live or shadow. Nothing was saved.`,
+  PROJECT_STOP_INVALID:
+    `Write a reason of 1 to ${PAUSE_REASON_MAX} characters, or clear the stop. Nothing was saved.`,
   CEILING_INVALID:
     `Choose a whole number from 0 to ${MAX_LEAD_CEILING}, where 0 is no ceiling. Nothing was saved.`,
   LOAD_LIMITS_INVALID:
@@ -86,6 +96,7 @@ export const ENGINE_CHANGED_MESSAGES:
   & Record<EngineNumberChangedCode, (current: number) => string>
   & {
     PAUSE_CHANGED: (current: string | null) => string
+    PROJECT_STOP_CHANGED: (current: string | null) => string
     LOAD_LIMITS_CHANGED: (current: LoadLimits) => string
   } = {
     LEAD_LIMIT_CHANGED: (current) =>
@@ -98,6 +109,10 @@ export const ENGINE_CHANGED_MESSAGES:
       current === null
         ? `The pause changed since you opened this page. The engine is running now. Nothing was saved.`
         : `The pause changed since you opened this page. It's now paused for "${current}". Nothing was saved.`,
+    PROJECT_STOP_CHANGED: (current) =>
+      current === null
+        ? `The stop changed since you opened this page. The project is not stopped now. Nothing was saved.`
+        : `The stop changed since you opened this page. It's now stopped for "${current}". Nothing was saved.`,
     // Five numbers are too many for one sentence; the page shows them from `details.current`.
     LOAD_LIMITS_CHANGED: () =>
       `The load limits changed since you opened this page. Nothing was saved.`,
@@ -112,7 +127,7 @@ export class EngineError extends Error {
   readonly current?: number | string | null | LoadLimits
   constructor(code: EngineFixedCode)
   constructor(code: EngineNumberChangedCode, current: number)
-  constructor(code: `PAUSE_CHANGED`, current: string | null)
+  constructor(code: EngineReasonChangedCode, current: string | null)
   constructor(code: `LOAD_LIMITS_CHANGED`, current: LoadLimits)
   constructor(
     public readonly code: EngineErrorCode,

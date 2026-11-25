@@ -14,6 +14,7 @@ import {
   ProjectLiveBody,
   ProjectName,
   projectRepo,
+  ProjectStopBody,
   StopRunBody,
 } from "@domain/engine"
 import { canSteerEngine, type UserRole } from "@domain/identity"
@@ -25,6 +26,7 @@ import type { SetBudgetOutcome } from "@server/engine-settings/budget.ts"
 import type { SetLeadLimitOutcome } from "@server/engine-settings/lead-limit.ts"
 import type { SetPauseOutcome } from "@server/engine-settings/pause.ts"
 import type { SetProjectLiveOutcome } from "@server/engine-settings/live.ts"
+import type { SetProjectStopOutcome } from "@server/engine-settings/stop.ts"
 import type { SetCeilingOutcome } from "@server/engine-settings/ceiling.ts"
 import type { SetLoadLimitsOutcome } from "@server/engine-settings/load-limits.ts"
 import type {
@@ -37,6 +39,7 @@ import type {
   EngineProjectAddCommand,
   EngineProjectLeadLimitCommand,
   EngineProjectLiveCommand,
+  EngineProjectStopCommand,
   EngineRunStopCommand,
   EngineWritePayload,
 } from "../../cqrs/commands.ts"
@@ -80,6 +83,13 @@ export interface EngineHandlerDependencies {
   ): Promise<SetPauseOutcome>
   /** Sets a project live, or back to shadow on `false`, with its audit row. */
   setProjectLive(name: string, live: boolean, actor: AnswerActor): Promise<SetProjectLiveOutcome>
+  /** Stops a project for the reason `value`, or clears its stop on `null`, when it is `expected`. */
+  setProjectStop(
+    name: string,
+    value: string | null,
+    expected: string | null,
+    actor: AnswerActor,
+  ): Promise<SetProjectStopOutcome>
   /** Sets the own lead ceiling to `value` (0 for none) when it is `expected` now. */
   setCeiling(value: number, expected: number, actor: AnswerActor): Promise<SetCeilingOutcome>
   /** Sets the own load-hold limits to `value` when they are `expected` now. */
@@ -313,6 +323,35 @@ export function createEngineProjectLiveHandler(
     if (body instanceof type.errors) throw new EngineError(`PROJECT_LIVE_INVALID`)
     const result = await dependencies.setProjectLive(name, body.live, actor)
     if (result.outcome === `not_found`) throw new EngineError(`PROJECT_NOT_FOUND`)
+    return result.change
+  }
+}
+
+/**
+ * `engine.project.stop`: stops project `name` for a reason, or clears its stop, with
+ * `{ name, value, expected }` and answers the `ProjectStopChange`. A name that is not a
+ * `ProjectName`, or that no project with a page has, is `PROJECT_NOT_FOUND`; a payload that is no
+ * object, or whose other keys are no `ProjectStopBody`, is `PROJECT_STOP_INVALID`; a reason that is
+ * not `expected` now is `PROJECT_STOP_CHANGED` with the reason now. A `value` equal to the reason
+ * now writes nothing.
+ */
+export function createEngineProjectStopHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EngineProjectStopCommand> {
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const payload = NamedPayload(data.payload)
+    if (payload instanceof type.errors) throw new EngineError(`PROJECT_STOP_INVALID`)
+    const { name: given, ...rest } = payload
+    const name = ProjectName(given)
+    if (name instanceof type.errors) throw new EngineError(`PROJECT_NOT_FOUND`)
+    const body = ProjectStopBody(rest)
+    if (body instanceof type.errors) throw new EngineError(`PROJECT_STOP_INVALID`)
+    const result = await dependencies.setProjectStop(name, body.value, body.expected, actor)
+    if (result.outcome === `not_found`) throw new EngineError(`PROJECT_NOT_FOUND`)
+    if (result.outcome === `changed`) {
+      throw new EngineError(`PROJECT_STOP_CHANGED`, result.current)
+    }
     return result.change
   }
 }

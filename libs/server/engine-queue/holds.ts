@@ -87,6 +87,9 @@ export function idleHold(
 const holdEnd = (until: string) =>
   until === HOLD_UNTIL_UNPAUSED ? `until unpaused` : `until ${until}`
 
+/** The reason an item, a planning run or a continuation of a stopped project records. */
+export const projectStopped = (reason: string) => `its project is stopped: ${reason}`
+
 /** The reason an item of an idle-held project records. */
 export const projectHeld = (until: string) => `its project is held ${holdEnd(until)}`
 

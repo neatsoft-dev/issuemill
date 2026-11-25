@@ -126,6 +126,9 @@ updates the demo in the same PR:
 - **The daily budget set here** (`daily_budget`,
   [engine-budget.md](engine-budget.md)) is wiped like the rest and seeded
   with nothing: a demo server mirrors no budget, so its pages show the default $300.
+- **Project stops** (`project_stops`, [engine-projects.md](engine-projects.md#stop-a-project)) are
+  wiped like the rest and seeded with nothing: a demo server has no projects with a page, so there
+  is no project to stop.
 - **The engine's own lead ceiling** (`engine_ceiling`,
   [engine-projects.md](engine-projects.md#set-the-lead-ceiling)) is wiped like the rest and seeded
   with nothing: a demo server runs no engine.

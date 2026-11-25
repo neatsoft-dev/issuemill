@@ -12,6 +12,7 @@
  */
 import type { GitHub, IssueState } from "./github.ts"
 import { RunMode } from "@domain/engine"
+import { projectStopped } from "./holds.ts"
 import { finishCapped, type HeldPass } from "./load-hold.ts"
 import {
   type Inputs,
@@ -84,7 +85,8 @@ const stateOf = (github: GitHub, issue: string): Promise<IssueState | null> =>
 
 /**
  * Decides each parked run in order: a run whose chain holds {@link MAX_CONTINUATIONS} stays parked
- * (`skipped`, recorded on a live project); the overall ceiling ends the pass (`stopped`, and `true`
+ * (`skipped`, recorded on a live project); a stopped project's run stays parked (`skipped`); the
+ * overall ceiling ends the pass (`stopped`, and `true`
  * is returned); in a `held` pass, a reached finishing cap is `skipped`. A project in `live` (off
  * shadow mode) has its issue's state read next: a closed issue ends the run (`skipped`, recorded),
  * a 404 or 410 is a lasting refusal, and a failed read waits (`skipped`). Then a refusal or a full
@@ -120,6 +122,12 @@ export async function continueParked(
         `its chain holds ${MAX_CONTINUATIONS} continuations, the limit, so it stays parked`
       if (isLive) record({ parked: parked.id, kind: ParkedEventKind.ChainEnded, detail: why })
       skip(why)
+      continue
+    }
+    // A stopped project starts nothing, a continuation neither; the run stays parked.
+    const stop = inputs.stops.get(slot.project)
+    if (stop !== undefined) {
+      skip(projectStopped(stop))
       continue
     }
     // Nothing changes between the checks, so the room is read once, in the old engine's order:

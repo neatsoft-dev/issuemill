@@ -26,6 +26,13 @@ const zoned = (text: string) => {
 }
 
 /**
+ * A reason to hold work, the pause's or a project stop's: trimmed to 1 to {@link PAUSE_REASON_MAX}
+ * characters that Postgres stores as sent.
+ */
+export const HoldReason = type(`string.trim`)
+  .to(type(`string`).atLeastLength(1).atMostLength(PAUSE_REASON_MAX).narrow(storable))
+
+/**
  * The payload of `engine.pause.set` (docs/engine-pause.md): `value` is the reason to pause for,
  * trimmed to 1 to {@link PAUSE_REASON_MAX} characters, or `null` to resume. `expected` is the reason
  * the caller last saw, `null` for none, compared exactly. `until` is when the pause ends, a zoned
@@ -34,9 +41,7 @@ const zoned = (text: string) => {
  */
 export const PauseBody = type({
   "+": `reject`,
-  value: type(`string.trim`)
-    .to(type(`string`).atLeastLength(1).atMostLength(PAUSE_REASON_MAX).narrow(storable))
-    .or(`null`),
+  value: HoldReason.or(`null`),
   expected: `string | null`,
   "until?": type(`string`).narrow(zoned).pipe((text) => new Date(text)).or(`null`),
 }).narrow((body) => body.value !== null || body.until == null)

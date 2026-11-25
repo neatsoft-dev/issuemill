@@ -1,4 +1,4 @@
-# Add a project, set its lead limit, set it live
+# Add a project, set its lead limit, set it live, stop it
 
 "Add project" registers one of the owner's GitHub repositories as a project in this instance. A
 new project starts with lead limit 0, so the lead plans and starts nothing there until its limit
@@ -123,6 +123,40 @@ nothing. A change writes, in one transaction, the project's `queue_projects` row
 opposite of `live`), an `audit_events` row of kind `project.live_set` with `{ project, old, new }`
 in `details`, and an engine change notification. Setting the last live project back to shadow mode
 returns every pass to the old engine's settings at the next tick; runs already going finish.
+
+## Stop a project
+
+A stop keeps one project from starting anything while the rest of the engine runs on, for example
+while its CI is broken. The command `engine.project.stop` with
+`{ "name": "financy", "value": "broken CI", "expected": null }` stops a project: `value` is the
+reason, `expected` the reason the page showed, `null` when it showed none. `"value": null` clears
+the stop. It goes like the lead limit: an idempotency key, the administrator role with the second
+factor (anyone else signed in: 403 `ENGINE_ADMIN_ONLY` before the payload is read; an administrator
+whose second factor is pending: 401), and the same-origin check. The answers, in order:
+
+| Answer | Code                   | When                                                                              |
+| ------ | ---------------------- | --------------------------------------------------------------------------------- |
+| 400    | `PROJECT_STOP_INVALID` | The payload is not an object.                                                     |
+| 404    |                        | `name` is no project name: "Project not found".                                   |
+| 400    | `PROJECT_STOP_INVALID` | Besides `name`, the payload is not exactly `{ value, expected }` with `value` a reason of 1 to 300 characters after trimming (no NUL, no broken surrogate pair, as the [pause](engine-pause.md) takes) or `null`, and `expected` a string or `null`. |
+| 404    |                        | No project with a page has the name: "Project not found".                         |
+| 409    | `PROJECT_STOP_CHANGED` | The reason now is not `expected`; `details.current` holds it (`null` for none), and the message says it. |
+| 200    |                        | `{ name, reason, previous }`: the reason now and the one before, `null` for none. |
+
+The `expected` check comes first, so a `value` equal to the reason now answers 200 unchanged only
+when `expected` matches too; then it writes nothing. Undo is the same command, a new key, with
+`value` and `expected` swapped. A change writes, in one transaction under a lock per project, the
+project's `project_stops` row (the reason, who set it and when; clearing deletes it), an
+`audit_events` row of kind `project.stop_set` with `{ project, old, new }` in `details`, and an
+engine change notification.
+
+The tick reads the stops only on a pass with a live project, as it reads every own setting
+([engine-queue.md](engine-queue.md#what-it-reads)); the old engine has no such stop, so with no
+project live a stop does nothing. A stopped project's queue items are skipped with
+`its project is stopped: <reason>`, its parked runs stay parked, it plans nothing, and merge on
+green starts no lead run for its red PRs. Every other project in the same pass starts as before.
+A stop never ends runs already going and never holds a merge. No page sets it yet, so the command
+is sent over the socket or `POST /api/call/engine.project.stop`.
 
 ## Set the lead ceiling
 

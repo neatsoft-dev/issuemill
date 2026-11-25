@@ -138,7 +138,7 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [Limits](limits-page.md): what `/limits` sets, the daily budget and each project's lead limit,
   its keys, and what a conflict shows.
 - [Add a project](engine-projects.md): how `/projects/new` registers a repository at lead limit 0,
-  and what it refuses; how the API sets a project's lead limit.
+  and what it refuses; how the API sets a project's lead limit, sets it live and stops it.
 
 ## Reference
 

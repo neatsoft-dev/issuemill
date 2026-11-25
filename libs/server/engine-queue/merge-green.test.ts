@@ -786,6 +786,19 @@ Deno.test(`a red PR's lead run waits while its project is held or its issue park
   expect(await roomOf().why(`spy4x/rostok#1`)).toBe(null)
 })
 
+Deno.test(`a red PR's lead run waits while its project is stopped, and another project's stop holds nothing`, async () => {
+  // Room for the lead in rostok, so only the stop can hold it.
+  const limits = new Map([[`rostok`, 9]])
+  const stopped = roomOf(9, {
+    inputs: inputs({ limits, stops: new Map([[`rostok`, `broken CI`]]) }),
+  })
+  expect(await stopped.why(`spy4x/rostok#1`)).toBe(`its project is stopped: broken CI`)
+  const other = roomOf(9, {
+    inputs: inputs({ limits, stops: new Map([[`financy`, `broken CI`]]) }),
+  })
+  expect(await other.why(`spy4x/rostok#1`)).toBe(null)
+})
+
 Deno.test(`a red PR's lead run waits while a running run works on its item`, async () => {
   const seen: string[] = []
   const room = roomOf(9, {

@@ -7,6 +7,7 @@ import {
   LOAD_LIMITS_SET_EVENT,
   type LoadLimits,
   PROJECT_LIVE_SET_EVENT,
+  PROJECT_STOP_SET_EVENT,
 } from "@domain/engine"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
@@ -25,7 +26,8 @@ import { type EngineCallOptions, engineCalls } from "./engine-calls.ts"
 import { applyMigrations } from "./migrations.ts"
 
 /**
- * Setting a project live or back to shadow mode (`engine.project.live`), setting the engine's own
+ * Setting a project live or back to shadow mode (`engine.project.live`), stopping a project or
+ * clearing its stop (`engine.project.stop`), setting the engine's own
  * lead ceiling (`engine.ceiling.set`), docs/engine-projects.md, and its own load-hold limits
  * (`engine.load_limits.set`), docs/engine-queue.md, on a real Postgres with every
  * migration applied: what each set writes, what each refusal leaves untouched and who may set.
@@ -105,6 +107,7 @@ async function written(sql: postgres.Sql) {
     projects: await sql`SELECT project, shadow FROM queue_projects ORDER BY project`,
     ceiling: await sql`SELECT max_leads, updated_by FROM engine_ceiling`,
     loadLimits: await sql`SELECT * FROM engine_load_limits`,
+    stops: await sql`SELECT * FROM project_stops ORDER BY project`,
     audit: await sql`SELECT event_kind, details FROM audit_events ORDER BY id`,
     meta: await sql`SELECT * FROM engine_meta ORDER BY key`,
   }
@@ -119,6 +122,7 @@ const audits = (sql: postgres.Sql, event: string) =>
 const live = (name: unknown, value: unknown) => ({ name, live: value })
 const ceiling = (value: unknown, expected: unknown) => ({ value, expected })
 const limits = (value: unknown, expected: unknown) => ({ value, expected })
+const stop = (value: unknown, expected: unknown) => ({ name: `dotfiles`, value, expected })
 
 /** The old engine's default load limits: what a schema with no limits set anywhere reads. */
 const DEFAULTS: LoadLimits = { pressure: 40, ci: 4, pressureOther: 20, ciOther: 2, finishCap: 2 }
@@ -328,6 +332,113 @@ for (const role of [UserRole.VIEWER, UserRole.OPERATOR, UserRole.SUPERVISOR]) {
   })
 }
 
+/** The audit row of a stop set by the administrator, from `old` to `next`. */
+const stopAudit = (world: World, old: string | null, next: string | null) => ({
+  actor_user_id: world.admin,
+  request_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+  entity_type: `project`,
+  details: { project: `dotfiles`, old, new: next },
+})
+
+Deno.test(`an administrator stops dotfiles, changes the reason and clears the stop, with who set it, an audit row and a notice each time`, async () => {
+  await withWorld(async (world) => {
+    const on = await world.call(`engine.project.stop`, stop(`broken CI`, null))
+    expect(on.status).toBe(200)
+    expect(await on.json()).toEqual({ name: `dotfiles`, reason: `broken CI`, previous: null })
+    expect(await world.sql`SELECT project, reason, updated_by FROM project_stops`)
+      .toEqual([{ project: `dotfiles`, reason: `broken CI`, updated_by: world.admin }])
+
+    const other = await world.call(`engine.project.stop`, stop(`owner away`, `broken CI`))
+    expect(await other.json()).toEqual({
+      name: `dotfiles`,
+      reason: `owner away`,
+      previous: `broken CI`,
+    })
+    expect(await world.sql`SELECT reason FROM project_stops`).toEqual([{ reason: `owner away` }])
+
+    const off = await world.call(`engine.project.stop`, stop(null, `owner away`))
+    expect(await off.json()).toEqual({ name: `dotfiles`, reason: null, previous: `owner away` })
+    expect(await world.sql`SELECT * FROM project_stops`).toEqual([])
+
+    expect(await audits(world.sql, PROJECT_STOP_SET_EVENT)).toEqual([
+      stopAudit(world, null, `broken CI`),
+      stopAudit(world, `broken CI`, `owner away`),
+      stopAudit(world, `owner away`, null),
+    ])
+    expect(await world.notices()).toHaveLength(3)
+  })
+})
+
+Deno.test(`a stop set to the reason it has, or a clear of no stop, writes nothing and answers 200`, async () => {
+  await withWorld(async (world) => {
+    const empty = await written(world.sql)
+    const none = await world.call(`engine.project.stop`, stop(null, null))
+    expect(await none.json()).toEqual({ name: `dotfiles`, reason: null, previous: null })
+    expect(await written(world.sql)).toEqual(empty)
+    expect(await world.notices()).toEqual([])
+
+    await world.call(`engine.project.stop`, stop(`broken CI`, null))
+    await world.notices()
+    const before = await written(world.sql)
+    const same = await world.call(`engine.project.stop`, stop(`broken CI`, `broken CI`))
+    expect(await same.json()).toEqual({
+      name: `dotfiles`,
+      reason: `broken CI`,
+      previous: `broken CI`,
+    })
+    expect(await written(world.sql)).toEqual(before)
+    expect(await world.notices()).toEqual([])
+  })
+})
+
+Deno.test(`a stale expected is 409 PROJECT_STOP_CHANGED with the reason now or null, writing nothing`, async () => {
+  await withWorld(async (world) => {
+    const unset = await world.call(`engine.project.stop`, stop(`broken CI`, `x`))
+    expect(unset.status).toBe(409)
+    expect((await unset.json()).error).toMatchObject({
+      reason: `PROJECT_STOP_CHANGED`,
+      details: { code: `PROJECT_STOP_CHANGED`, current: null },
+    })
+    expect((await written(world.sql)).stops).toEqual([])
+
+    await world.call(`engine.project.stop`, stop(`broken CI`, null))
+    await world.notices()
+    const before = await written(world.sql)
+    const stale = await world.call(`engine.project.stop`, stop(`owner away`, null))
+    expect(stale.status).toBe(409)
+    expect((await stale.json()).error).toMatchObject({
+      reason: `PROJECT_STOP_CHANGED`,
+      details: { code: `PROJECT_STOP_CHANGED`, current: `broken CI` },
+    })
+    expect(await written(world.sql)).toEqual(before)
+    expect(await world.notices()).toEqual([])
+  })
+})
+
+Deno.test(`a stop of a project without a page is 404 and an invalid reason or body is 400 PROJECT_STOP_INVALID, writing nothing`, async () => {
+  await withWorld(async (world) => {
+    const before = await written(world.sql)
+    const ghost = { name: `ghost`, value: `broken CI`, expected: null }
+    expect((await world.call(`engine.project.stop`, ghost)).status).toBe(404)
+    const bodies: unknown[] = [
+      stop(``, null),
+      stop(`   `, null),
+      stop(`x`.repeat(301), null),
+      stop(`a\0b`, null),
+      stop(5, null),
+      { name: `dotfiles`, value: `broken CI` },
+      { name: `dotfiles`, value: `broken CI`, expected: null, until: null },
+    ]
+    for (const body of bodies) {
+      const response = await world.call(`engine.project.stop`, body)
+      expect(response.status, JSON.stringify(body).slice(0, 60)).toBe(400)
+      expect((await response.json()).error.reason).toBe(`PROJECT_STOP_INVALID`)
+    }
+    expect(await written(world.sql)).toEqual(before)
+    expect(await world.notices()).toEqual([])
+  })
+})
+
 Deno.test(`without the second factor (401), cross-site (403) or signed out (401), no set writes anything`, async () => {
   await withWorld(async (world) => {
     const before = await written(world.sql)
@@ -345,6 +456,7 @@ Deno.test(`without the second factor (401), cross-site (403) or signed out (401)
     for (
       const [name, payload] of [
         [`engine.project.live`, live(`dotfiles`, true)],
+        [`engine.project.stop`, stop(`broken CI`, null)],
         [`engine.ceiling.set`, ceiling(2, 0)],
         [`engine.load_limits.set`, limits(BUSIER, DEFAULTS)],
       ] as const

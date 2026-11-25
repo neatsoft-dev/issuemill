@@ -264,6 +264,18 @@ Deno.test(`a parked run of a live project continues and takes its project's slot
   expect(events).toEqual([])
 })
 
+Deno.test(`a parked run of a stopped project stays parked, reads nothing and takes no slot`, async () => {
+  const gh = github()
+  const stops = new Map([[`financy`, `broken CI`]])
+  const { rows, started, events } = await decide({ parked: [parked()], stops }, LIVE, gh)
+  expect(rows.map((row) => [row.kind, row.reason])).toEqual([
+    [DecisionKind.Skipped, `continue ${ID}: its project is stopped: broken CI`],
+  ])
+  expect(started).toEqual([])
+  expect(events).toEqual([])
+  expect(gh.fake.calls).toEqual([])
+})
+
 Deno.test(`a closed issue ends a live parked run with an event that says so`, async () => {
   const gh = github()
   gh.fake.restIssues.get(`spy4x/financy#1`)!.state = `closed`

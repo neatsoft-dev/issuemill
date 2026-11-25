@@ -18,6 +18,7 @@ import type {
   LoadLimitsChange,
   PauseChange,
   ProjectLiveChange,
+  ProjectStopChange,
   RunStop,
   WaitingAnswer,
 } from "@domain/engine"
@@ -192,6 +193,12 @@ export class EnginePauseSetCommand implements Command<EngineWritePayload, PauseC
 /** An administrator sets a project live or back to shadow (docs/engine-projects.md). */
 export class EngineProjectLiveCommand implements Command<EngineWritePayload, ProjectLiveChange> {
   __resultType?: ProjectLiveChange
+  constructor(public data: EngineWritePayload) {}
+}
+
+/** An administrator stops a project or clears its stop (docs/engine-projects.md). */
+export class EngineProjectStopCommand implements Command<EngineWritePayload, ProjectStopChange> {
+  __resultType?: ProjectStopChange
   constructor(public data: EngineWritePayload) {}
 }
 

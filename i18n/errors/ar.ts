@@ -211,6 +211,8 @@ export default {
   "Reason.LOAD_LIMITS_INVALID":
     "اختر أعدادًا صحيحة: ضغط المعالج من 0 إلى 100، والباقي من 0 إلى 99، و0 يعني إيقافه. لم يُحفظ شيء.",
   "Reason.PROJECT_LIVE_INVALID": "اختر التشغيل الفعلي أو وضع الظل. لم يُحفظ شيء.",
+  "Reason.PROJECT_STOP_CHANGED": "تغيّر الإيقاف منذ أن فتحت هذه الصفحة. لم يُحفظ شيء.",
+  "Reason.PROJECT_STOP_INVALID": "اكتب سببًا من 1 إلى 300 حرف، أو ألغِ الإيقاف. لم يُحفظ شيء.",
   "Reason.PERIOD_NOT_OFFERED": "هذه الخطة لا تُباع لفترة الفوترة هذه. اختر الفترة الأخرى.",
   "Reason.PHOTO_CONTENT": "محتوى هذا الملف لا يطابق نوع الصورة.",
   "Reason.PHOTO_NOT_FOUND": "هذه الصورة لم تعد موجودة.",

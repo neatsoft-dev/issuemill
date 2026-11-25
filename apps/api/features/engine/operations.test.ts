@@ -35,6 +35,7 @@ import {
   EngineProjectAddCommand,
   EngineProjectLeadLimitCommand,
   EngineProjectLiveCommand,
+  EngineProjectStopCommand,
   EngineRunStopCommand,
 } from "../../cqrs/commands.ts"
 import { createSessionGate } from "../../cqrs/session-gate.ts"
@@ -50,6 +51,7 @@ import {
   createEngineProjectAddHandler,
   createEngineProjectLeadLimitHandler,
   createEngineProjectLiveHandler,
+  createEngineProjectStopHandler,
   createEngineRunStopHandler,
 } from "./handlers.ts"
 import { createEngineOperations } from "./operations.ts"
@@ -103,6 +105,8 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   const budgetSets: [number, number, Audit, Date][] = []
   const pauseSets: [string | null, string | null, Audit, Date | null, Date][] = []
   const liveSets: [string, boolean, Audit][] = []
+  const stopSets: [string, string | null, string | null, Audit][] = []
+  const stopped = new Map<string, string>()
   const ceilingSets: [number, number, Audit][] = []
   const loadLimitSets: [LoadLimits, LoadLimits, Audit][] = []
   const registered = new Set(Object.keys(STATES))
@@ -197,6 +201,22 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       const outcome = value === change.previous ? `unchanged` as const : `set` as const
       return Promise.resolve({ outcome, change })
     },
+    setProjectStop: (
+      name: string,
+      value: string | null,
+      expected: string | null,
+      actor: Audit,
+    ) => {
+      stopSets.push([name, value, expected, actor])
+      if (!limits.has(name)) return Promise.resolve({ outcome: `not_found` as const })
+      const current = stopped.get(name) ?? null
+      if (current !== expected) return Promise.resolve({ outcome: `changed` as const, current })
+      if (value === null) stopped.delete(name)
+      else stopped.set(name, value)
+      const change = { name, reason: value, previous: current }
+      const outcome = value === current ? `unchanged` as const : `set` as const
+      return Promise.resolve({ outcome, change })
+    },
     setCeiling: (value: number, expected: number, actor: Audit) => {
       ceilingSets.push([value, expected, actor])
       const current = ceiling
@@ -227,6 +247,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   bus.register(EngineBudgetSetCommand, createEngineBudgetSetHandler(dependencies))
   bus.register(EnginePauseSetCommand, createEnginePauseSetHandler(dependencies))
   bus.register(EngineProjectLiveCommand, createEngineProjectLiveHandler(dependencies))
+  bus.register(EngineProjectStopCommand, createEngineProjectStopHandler(dependencies))
   bus.register(EngineCeilingSetCommand, createEngineCeilingSetHandler(dependencies))
   bus.register(EngineLoadLimitsSetCommand, createEngineLoadLimitsSetHandler(dependencies))
   const logged: unknown[][] = []
@@ -240,6 +261,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       setBudget: (command) => bus.execute(command),
       setPause: (command) => bus.execute(command),
       setProjectLive: (command) => bus.execute(command),
+      setProjectStop: (command) => bus.execute(command),
       setCeiling: (command) => bus.execute(command),
       setLoadLimits: (command) => bus.execute(command),
     }),
@@ -273,6 +295,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
     budgetSets,
     pauseSets,
     liveSets,
+    stopSets,
     ceilingSets,
     loadLimitSets,
     logged,
@@ -285,6 +308,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       budgetSets,
       pauseSets,
       liveSets,
+      stopSets,
       ceilingSets,
       loadLimitSets,
     ],
@@ -323,6 +347,7 @@ describe(`engine operations`, () => {
       setBudget: () => Promise.reject(new Error(`not sent`)),
       setPause: () => Promise.reject(new Error(`not sent`)),
       setProjectLive: () => Promise.reject(new Error(`not sent`)),
+      setProjectStop: () => Promise.reject(new Error(`not sent`)),
       setCeiling: () => Promise.reject(new Error(`not sent`)),
       setLoadLimits: () => Promise.reject(new Error(`not sent`)),
     })
@@ -335,6 +360,7 @@ describe(`engine operations`, () => {
       [`engine.budget.set`, `command`],
       [`engine.pause.set`, `command`],
       [`engine.project.live`, `command`],
+      [`engine.project.stop`, `command`],
       [`engine.ceiling.set`, `command`],
       [`engine.load_limits.set`, `command`],
     ])
@@ -432,6 +458,7 @@ const WRITES = [
   [`engine.budget.set`, json({ value: 150, expected: 300 })],
   [`engine.pause.set`, json({ value: `away`, expected: null })],
   [`engine.project.live`, json({ name: `seed`, live: true })],
+  [`engine.project.stop`, json({ name: `seed`, value: `broken CI`, expected: null })],
   [`engine.ceiling.set`, json({ value: 2, expected: 0 })],
   [`engine.load_limits.set`, json({ value: { ...LIMITS, pressure: 60 }, expected: LIMITS })],
 ] as const
@@ -1044,6 +1071,116 @@ describe(`engine.project.live over POST /api/call`, () => {
         .toMatchObject(refused(400, `PROJECT_LIVE_INVALID`))
     }
     expect(liveSets).toEqual([])
+  })
+})
+
+const stopBody = (value: unknown, expected: unknown) => json({ name: `seed`, value, expected })
+
+describe(`engine.project.stop over POST /api/call`, () => {
+  it(`stops a project with the reason trimmed and clears it on null, with the call's id on the audit row`, async () => {
+    const { call, stopSets } = harness()
+
+    const on = await call(`engine.project.stop`, stopBody(`  broken CI  `, null))
+    expect(on.status).toBe(200)
+    expect(await on.json()).toEqual({
+      result: { name: `seed`, reason: `broken CI`, previous: null },
+    })
+    const off = await call(`engine.project.stop`, stopBody(null, `broken CI`))
+    expect(await off.json()).toEqual({
+      result: { name: `seed`, reason: null, previous: `broken CI` },
+    })
+
+    expect(stopSets.map(([name, value, expected]) => [name, value, expected])).toEqual([
+      [`seed`, `broken CI`, null],
+      [`seed`, null, `broken CI`],
+    ])
+    expect(stopSets[0][3].userId).toBe(USER)
+    expect(stopSets[0][3].requestId).toMatch(/^[0-9a-f-]{36}$/)
+  })
+
+  it(`stops a project once: the same key replays the first change`, async () => {
+    const { call, stopSets } = harness()
+    const body = stopBody(`broken CI`, null)
+    const first = await (await call(`engine.project.stop`, body, `retry-9`)).json()
+    const again = await (await call(`engine.project.stop`, body, `retry-9`)).json()
+
+    expect(again).toEqual(first)
+    expect(stopSets).toHaveLength(1)
+  })
+
+  it(`answers 409 PROJECT_STOP_CHANGED with the reason now in its words and details`, async () => {
+    const { call } = harness()
+    await call(`engine.project.stop`, stopBody(`broken CI`, null))
+
+    const stale = await call(`engine.project.stop`, stopBody(`other`, null))
+    expect(await refusal(stale)).toMatchObject({
+      status: 409,
+      reason: `PROJECT_STOP_CHANGED`,
+      message:
+        `The stop changed since you opened this page. It's now stopped for "broken CI". Nothing was saved.`,
+      details: { code: `PROJECT_STOP_CHANGED`, current: `broken CI` },
+    })
+  })
+
+  it(`answers 409 PROJECT_STOP_CHANGED with null when the project is not stopped, and says so`, async () => {
+    const { call } = harness()
+
+    const stale = await call(`engine.project.stop`, stopBody(`broken CI`, `x`))
+    expect(await refusal(stale)).toMatchObject({
+      status: 409,
+      reason: `PROJECT_STOP_CHANGED`,
+      message:
+        `The stop changed since you opened this page. The project is not stopped now. Nothing was saved.`,
+      details: { code: `PROJECT_STOP_CHANGED`, current: null },
+    })
+  })
+
+  it(`answers 404 to a project without a page, and to a name no project may have, asking the store only for a valid name`, async () => {
+    const { call, stopSets } = harness()
+    for (const name of [`ghost`, `a/b`, 5, undefined]) {
+      const body = json({ name, value: `broken CI`, expected: null })
+      const response = await call(`engine.project.stop`, body)
+      expect(response.status, String(name)).toBe(404)
+      expect(await apiError(response), String(name)).toMatchObject({
+        code: `not_found`,
+        message: ENGINE_ERROR_MESSAGES.PROJECT_NOT_FOUND,
+      })
+    }
+    expect(stopSets.map(([name]) => name)).toEqual([`ghost`])
+  })
+
+  it(`answers 400 PROJECT_STOP_INVALID for any payload that is no { name, value, expected }, setting nothing`, async () => {
+    const { call, stopSets } = harness()
+    const bodies = [
+      stopBody(``, null),
+      stopBody(`   `, null),
+      stopBody(`x`.repeat(301), null),
+      stopBody(5, null),
+      stopBody(`a\0b`, null),
+      stopBody(`a\ud800b`, null),
+      stopBody(`broken CI`, 5),
+      json({ name: `seed`, expected: null }),
+      json({ name: `seed`, value: `broken CI` }),
+      json({ name: `seed`, value: `broken CI`, expected: null, until: null }),
+      `null`,
+      `"seed"`,
+    ]
+    for (const body of bodies) {
+      expect(await refusal(await call(`engine.project.stop`, body)), body.slice(0, 40))
+        .toMatchObject(refused(400, `PROJECT_STOP_INVALID`))
+    }
+    expect(ENGINE_ERROR_MESSAGES.PROJECT_STOP_INVALID).toBe(
+      `Write a reason of 1 to 300 characters, or clear the stop. Nothing was saved.`,
+    )
+    expect(stopSets).toEqual([])
+  })
+
+  it(`accepts a reason of 300 characters after the trim`, async () => {
+    const { call, stopSets } = harness()
+    const reason = `x`.repeat(300)
+
+    expect((await call(`engine.project.stop`, stopBody(`  ${reason}  `, null))).status).toBe(200)
+    expect(stopSets.map(([, value]) => value)).toEqual([reason])
   })
 })
 

@@ -169,6 +169,8 @@ export default {
   "Reason.LOAD_LIMITS_INVALID":
     "请选择整数：CPU 压力为 0 到 100，其余为 0 到 99，0 表示关闭。未保存任何内容。",
   "Reason.PROJECT_LIVE_INVALID": "请选择正式运行或影子模式。未保存任何内容。",
+  "Reason.PROJECT_STOP_CHANGED": "你打开此页面后，停止状态已被更改。未保存任何内容。",
+  "Reason.PROJECT_STOP_INVALID": "请填写 1 到 300 个字符的原因，或解除停止。未保存任何内容。",
   "Reason.PERIOD_NOT_OFFERED": "该套餐不支持这个计费周期，请选择另一个。",
   "Reason.PHOTO_CONTENT": "文件内容与其图片类型不符。",
   "Reason.PHOTO_NOT_FOUND": "这张照片已不存在。",

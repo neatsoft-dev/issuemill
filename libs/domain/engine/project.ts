@@ -1,4 +1,5 @@
 import { type } from "arktype"
+import { HoldReason } from "./pause.ts"
 
 /** The project of a session in `~/sync/code` itself. */
 export const WORKSPACE = `workspace`
@@ -144,6 +145,36 @@ export interface ProjectLiveChange {
 
 /** Why a live set was refused: besides `name`, a body that is no {@link ProjectLiveBody}. */
 export type ProjectLiveErrorCode = `PROJECT_LIVE_INVALID`
+
+/** The audit kind of a project stop set or cleared; its details are `{ project, old, new }`. */
+export const PROJECT_STOP_SET_EVENT = `project.stop_set`
+
+/**
+ * The payload of `engine.project.stop` without its `name` (docs/engine-projects.md, "Stop a
+ * project"): `value` is the reason to stop the project for, as a pause's reason, or `null` to
+ * clear the stop. `expected` is the reason the caller last saw, `null` for none, compared exactly.
+ * Any other key is refused.
+ */
+export const ProjectStopBody = type({
+  "+": `reject`,
+  value: HoldReason.or(`null`),
+  expected: `string | null`,
+})
+
+/** What a stop set answers: the project's stop reason now and the one before, `null` for none. */
+export interface ProjectStopChange {
+  name: string
+  /** Why the project is stopped now; `null` when it is not. */
+  reason: string | null
+  /** The reason before this call; the same as `reason` when the call changed nothing. */
+  previous: string | null
+}
+
+/**
+ * Why a stop set was refused: besides `name`, a body that is no {@link ProjectStopBody}, or a
+ * reason that is not the `expected` one any more (`details.current` holds it, `null` for none).
+ */
+export type ProjectStopErrorCode = `PROJECT_STOP_INVALID` | `PROJECT_STOP_CHANGED`
 
 /**
  * The projects that get a page: every project with a run, a queue item, a stored lead limit or a

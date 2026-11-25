@@ -5,6 +5,7 @@ import type {
   LoadLimitsChange,
   PauseChange,
   ProjectLiveChange,
+  ProjectStopChange,
   WaitingAnswer,
 } from "@domain/engine"
 import type { Actor } from "@domain/identity"
@@ -20,6 +21,7 @@ import {
   type EngineProjectAddResult,
   EngineProjectLeadLimitCommand,
   EngineProjectLiveCommand,
+  EngineProjectStopCommand,
   EngineRunStopCommand,
   type EngineRunStopResult,
 } from "../../cqrs/commands.ts"
@@ -34,6 +36,7 @@ export interface EngineOperationDependencies {
   setBudget(command: EngineBudgetSetCommand): Promise<BudgetChange>
   setPause(command: EnginePauseSetCommand): Promise<PauseChange>
   setProjectLive(command: EngineProjectLiveCommand): Promise<ProjectLiveChange>
+  setProjectStop(command: EngineProjectStopCommand): Promise<ProjectStopChange>
   setCeiling(command: EngineCeilingSetCommand): Promise<CeilingChange>
   setLoadLimits(command: EngineLoadLimitsSetCommand): Promise<LoadLimitsChange>
 }
@@ -42,7 +45,8 @@ export interface EngineOperationDependencies {
  * The engine's writes: `engine.answer`, `engine.answer.undo` and `engine.run.stop` from Now and a
  * project's page, and `engine.project.add`, `engine.project.lead-limit` and `engine.budget.set`
  * from the Projects, project and Limits pages, `engine.pause.set`, `engine.project.live` and
- * `engine.ceiling.set` from the Limits page, and `engine.load_limits.set`, which has no page yet.
+ * `engine.ceiling.set` from the Limits page, and `engine.project.stop` and
+ * `engine.load_limits.set`, which have no page yet.
  * Each
  * is a command, so a retry with its idempotency key runs once. The payload is passed on unread: the
  * handler checks the role first, then the payload (`handlers.ts`).
@@ -105,6 +109,13 @@ export function createEngineOperations(
       handle: async ({ actor, requestId, payload, idempotencyKey }) =>
         await dependencies.setProjectLive(
           new EngineProjectLiveCommand({ actor, payload, requestId, idempotencyKey }),
+        ),
+    },
+    "engine.project.stop": {
+      kind: "command",
+      handle: async ({ actor, requestId, payload, idempotencyKey }) =>
+        await dependencies.setProjectStop(
+          new EngineProjectStopCommand({ actor, payload, requestId, idempotencyKey }),
         ),
     },
     "engine.ceiling.set": {

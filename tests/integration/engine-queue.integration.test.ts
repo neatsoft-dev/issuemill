@@ -7,7 +7,12 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { main } from "@server/engine-queue/cli.ts"
 import { ghCli, type GitHub } from "@server/engine-queue/github.ts"
 import { hostLiveRedDeps, liveRedMains } from "@server/engine-queue/live-red-main.ts"
-import { emptyParkHeld, HOLD_UNTIL_UNPAUSED, projectHeld } from "@server/engine-queue/holds.ts"
+import {
+  emptyParkHeld,
+  HOLD_UNTIL_UNPAUSED,
+  projectHeld,
+  projectStopped,
+} from "@server/engine-queue/holds.ts"
 import { readInputs, readParked, USAGE_MAX_AGE_MS } from "@server/engine-queue/mirror.ts"
 import { unreadClosing } from "@server/engine-queue/overlap.ts"
 import {
@@ -1690,6 +1695,53 @@ async function tickRows(sql: postgres.Sql) {
 }
 
 const STARTS = [[DecisionKind.Start, `${FINANCY}#1`, `next in the queue: p1`]]
+
+/** Stops financy for `broken CI`, as `engine.project.stop` writes it. */
+const stopFinancy = (sql: postgres.Sql) =>
+  sql`INSERT INTO project_stops (project, reason, updated_by) VALUES ('financy', 'broken CI', 1)`
+
+Deno.test(`a stopped project starts nothing while another live project starts in the same pass`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await project(sql, `spy4x/seed`, 1, 1)
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+      VALUES ('seed', FALSE, ${NOW})`
+    await ownUsage(sql)
+    await stopFinancy(sql)
+    const fake = github(issue(1, [`p1-critical`]))
+    fake.issues.set(`spy4x/seed`, [issue(2, [`p1-critical`])])
+    fake.views.set(`spy4x/seed#2`, fake.view(issue(2, [`p1-critical`]), `spy4x/seed`))
+    expect(rowsOf((await tick(deps(sql, fake)))?.decisions)).toEqual([
+      [DecisionKind.Skipped, `${FINANCY}#1`, projectStopped(`broken CI`)],
+      [DecisionKind.Start, `spy4x/seed#2`, `next in the queue: p1`],
+    ])
+  })
+})
+
+Deno.test(`a live project whose stop is cleared starts again`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await ownUsage(sql)
+    await stopFinancy(sql)
+    expect(await tickRows(sql)).toEqual([
+      [DecisionKind.Skipped, `${FINANCY}#1`, projectStopped(`broken CI`)],
+      [DecisionKind.Stopped, null, `1 queued item(s) skipped, none started`],
+    ])
+    await sql`DELETE FROM project_stops`
+    expect(await tickRows(sql)).toEqual(STARTS)
+  })
+})
+
+Deno.test(`with no live project, a stop is ignored and the mirror decides`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 1)
+    await planned(sql)
+    await stopFinancy(sql)
+    expect(await tickRows(sql)).toEqual([
+      [DecisionKind.WouldStart, `${FINANCY}#1`, `next in the queue: p1`],
+    ])
+  })
+})
 
 Deno.test(`with no live project, the tick ignores the own settings and obeys the mirror`, async () => {
   await withSchema(async (sql) => {

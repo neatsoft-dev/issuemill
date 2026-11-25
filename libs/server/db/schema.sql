@@ -2645,6 +2645,15 @@ CREATE TABLE engine_ceiling (
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
 );
 
+-- Each project stopped from the API (docs/engine-projects.md, "Stop a project"), with why: a pass
+-- with a live project starts no run there. Clearing the stop deletes the row.
+CREATE TABLE project_stops (
+    project TEXT PRIMARY KEY,
+    reason TEXT NOT NULL,
+    updated_by INT4 NOT NULL,
+    updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
+);
+
 -- The new engine's own load-hold limits (docs/engine-queue.md, "Set the load limits"): 0 turns a
 -- limit off. One row at most; without one the mirrored limits hold.
 CREATE TABLE engine_load_limits (

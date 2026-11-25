@@ -163,6 +163,8 @@ const ENGINE_ERROR_CODES: Record<
   PAUSE_INVALID: "bad_request",
   PAUSE_CHANGED: "conflict",
   PROJECT_LIVE_INVALID: "bad_request",
+  PROJECT_STOP_INVALID: "bad_request",
+  PROJECT_STOP_CHANGED: "conflict",
   CEILING_INVALID: "bad_request",
   CEILING_CHANGED: "conflict",
   LOAD_LIMITS_INVALID: "bad_request",

@@ -206,6 +206,10 @@ export default {
   "Reason.LOAD_LIMITS_INVALID":
     "Choisissez des nombres entiers : pression CPU de 0 à 100, le reste de 0 à 99 ; 0 signifie désactivé. Rien n’a été enregistré.",
   "Reason.PROJECT_LIVE_INVALID": "Choisissez en direct ou mode fantôme. Rien n’a été enregistré.",
+  "Reason.PROJECT_STOP_CHANGED":
+    "L’arrêt a changé depuis l’ouverture de cette page. Rien n’a été enregistré.",
+  "Reason.PROJECT_STOP_INVALID":
+    "Indiquez un motif de 1 à 300 caractères, ou levez l’arrêt. Rien n’a été enregistré.",
   "Reason.PERIOD_NOT_OFFERED":
     "Ce forfait n’est pas proposé pour cette période de facturation. Choisissez l’autre.",
   "Reason.PHOTO_CONTENT": "Le contenu de ce fichier ne correspond pas à son type d’image.",

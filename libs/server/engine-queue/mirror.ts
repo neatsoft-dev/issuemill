@@ -187,6 +187,11 @@ export interface Inputs {
   /** Each project's idle hold (`idle_hold:<project>`), an ISO time, ended or not. */
   idleHolds: Map<string, string>
   /**
+   * Each stopped project with why (`project_stops`, docs/engine-projects.md, "Stop a project"): the
+   * new engine's own setting, so the mirror gives none and a pass with a live project reads it.
+   */
+  stops: Map<string, string>
+  /**
    * Each issue's last {@link EMPTY_PARK_RUNS} runs that are not running, newest first, of any name
    * and mode: what the old `emptyParkHold` reads.
    */
@@ -517,6 +522,7 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     blockedOrDone: held.filter((row) => row.status !== `waiting`).map((row) => row.issue),
     held: new Map(held.map((row) => [row.issue, { ...row, waitsOn: stringList(row.waitsOn) }])),
     idleHolds,
+    stops: new Map(),
     endedRuns,
     loadLimits: loadLimitsOf(meta),
     finishing,

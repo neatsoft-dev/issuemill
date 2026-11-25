@@ -198,6 +198,10 @@ export default {
   "Reason.LOAD_LIMITS_INVALID":
     "Elige números enteros: presión de CPU del 0 al 100 y el resto del 0 al 99; 0 es apagado. No se guardó nada.",
   "Reason.PROJECT_LIVE_INVALID": "Elige en vivo o modo sombra. No se guardó nada.",
+  "Reason.PROJECT_STOP_CHANGED":
+    "La parada cambió desde que abriste esta página. No se guardó nada.",
+  "Reason.PROJECT_STOP_INVALID":
+    "Escribe un motivo de 1 a 300 caracteres, o quita la parada. No se guardó nada.",
   "Reason.PERIOD_NOT_OFFERED":
     "Este plan no se vende con ese periodo de facturación. Elige el otro.",
   "Reason.PHOTO_CONTENT": "El contenido de este archivo no coincide con su tipo de imagen.",

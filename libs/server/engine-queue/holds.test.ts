@@ -8,6 +8,7 @@ import {
   HOLD_UNTIL_UNPAUSED,
   idleHold,
   projectHeld,
+  projectStopped,
 } from "./holds.ts"
 
 const NOW = new Date(`2026-11-17T12:00:00.000Z`)
@@ -128,7 +129,8 @@ Deno.test(`an idle hold holds its project until its time, or until unpaused`, ()
   expect(idleHold(holds, `zond`, NOW)).toBe(null)
 })
 
-Deno.test(`the reasons name the hold's end, or that it waits for an unpause`, () => {
+Deno.test(`the reasons name the stop's reason, the hold's end, or that it waits for an unpause`, () => {
+  expect(projectStopped(`broken CI`)).toBe(`its project is stopped: broken CI`)
   expect(projectHeld(HOLD_UNTIL_UNPAUSED)).toBe(`its project is held until unpaused`)
   expect(projectHeld(`2026-11-17T12:01:00.000Z`)).toBe(
     `its project is held until 2026-11-17T12:01:00.000Z`,

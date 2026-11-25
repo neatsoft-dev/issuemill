@@ -135,6 +135,16 @@ Deno.test(`an idle-held project plans nothing, without a row, until its hold end
   expect(other.rows.map((row) => row.kind)).toEqual([DecisionKind.WouldPlan])
 })
 
+Deno.test(`a stopped live project plans nothing, without a row, and plans again once the stop is cleared`, () => {
+  const live = new Set([`financy`])
+  const stopped = decide(plan(1, 2), { stops: new Map([[`financy`, `broken CI`]]) }, live)
+  expect(stopped).toEqual({ rows: [], started: [] })
+  // A stop of another project, or none, stops nothing here.
+  const other = decide(plan(1, 2), { stops: new Map([[`seed`, `broken CI`]]) }, live)
+  expect(other.rows.map((row) => row.kind)).toEqual([DecisionKind.Plan])
+  expect(decide(plan(1, 2), {}, live).rows.map((row) => row.kind)).toEqual([DecisionKind.Plan])
+})
+
 Deno.test(`a new candidate plans nothing while the last input is younger than 12 hours`, () => {
   const at = (ms: number) => new Map([[REPO, input([1, 2], new Date(NOW.getTime() - ms))]])
   expect(decide(plan(1, 2, 3), { planInputs: at(11 * 3_600_000) }).rows).toEqual([])

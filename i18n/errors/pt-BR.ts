@@ -193,6 +193,9 @@ export default {
   "Reason.LOAD_LIMITS_INVALID":
     "Escolha números inteiros: pressão de CPU de 0 a 100 e o resto de 0 a 99; 0 é desligado. Nada foi salvo.",
   "Reason.PROJECT_LIVE_INVALID": "Escolha ao vivo ou modo sombra. Nada foi salvo.",
+  "Reason.PROJECT_STOP_CHANGED": "A parada mudou desde que você abriu esta página. Nada foi salvo.",
+  "Reason.PROJECT_STOP_INVALID":
+    "Escreva um motivo de 1 a 300 caracteres, ou retire a parada. Nada foi salvo.",
   "Reason.PERIOD_NOT_OFFERED":
     "Este plano não é vendido nesse período de cobrança. Escolha o outro.",
   "Reason.PHOTO_CONTENT": "O conteúdo deste arquivo não corresponde ao tipo de imagem dele.",

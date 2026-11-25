@@ -6,6 +6,7 @@ import { setBudget } from "@server/engine-settings/budget.ts"
 import { setLeadLimit } from "@server/engine-settings/lead-limit.ts"
 import { setPause } from "@server/engine-settings/pause.ts"
 import { setProjectLive } from "@server/engine-settings/live.ts"
+import { setProjectStop } from "@server/engine-settings/stop.ts"
 import { setCeiling } from "@server/engine-settings/ceiling.ts"
 import { setLoadLimits } from "@server/engine-settings/load-limits.ts"
 import type { EngineHandlerDependencies } from "../features/engine/handlers.ts"
@@ -25,6 +26,8 @@ export const engineDependencies: EngineHandlerDependencies = {
   setBudget: (value, expected, actor, at) => setBudget(sql, value, expected, actor, at),
   setPause: (value, expected, actor, until, at) => setPause(sql, value, expected, actor, until, at),
   setProjectLive: (name, live, actor) => setProjectLive(sql, name, live, actor),
+  setProjectStop: (name, value, expected, actor) =>
+    setProjectStop(sql, name, value, expected, actor),
   setCeiling: (value, expected, actor) => setCeiling(sql, value, expected, actor),
   setLoadLimits: (value, expected, actor) => setLoadLimits(sql, value, expected, actor),
 }

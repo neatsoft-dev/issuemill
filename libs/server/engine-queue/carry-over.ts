@@ -117,6 +117,7 @@ const NOT_OLD_QUEUE = [
   `running`,
   `parked`,
   `idleHolds`,
+  `stops`,
   `endedRuns`,
   `loadLimits`,
   `finishing`,
