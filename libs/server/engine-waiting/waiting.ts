@@ -171,7 +171,8 @@ export const contextOf = (row: WaitingItem): string =>
  * a new row opens an ask sourced `github:<kind>:<url>`, one that went and came back while
  * unanswered opens again, and an open GitHub ask of the project that is not among `rows` closes.
  * An unanswered ask takes the row's current options and context. An ask the owner answered stays
- * closed. An ask already as the row says is not written, so a second identical read changes
+ * as it is: one answered on GitHub (`answered_at`) or on Now (a live, not undone `ask_answers`
+ * row) neither opens again nor takes new options or context. An ask already as the row says is not written, so a second identical read changes
  * nothing. Answers how many asks it opened or changed, and how many it closed.
  */
 export async function syncGithubAsks(
@@ -193,7 +194,9 @@ export async function syncGithubAsks(
         ${question}, ${options}, ${contextOf(row)}, ${row.url}, ${new Date(row.since)})
       ON CONFLICT (source, kind, question) DO UPDATE
         SET closed_at = NULL, options = excluded.options, context = excluded.context
-      WHERE asks.answered_at IS NULL AND (asks.closed_at IS NOT NULL
+      WHERE asks.answered_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM ask_answers w WHERE w.ask_id = asks.id AND w.undone_at IS NULL)
+        AND (asks.closed_at IS NOT NULL
         OR asks.options <> excluded.options OR asks.context <> excluded.context)
       RETURNING id`
     opened += written.length

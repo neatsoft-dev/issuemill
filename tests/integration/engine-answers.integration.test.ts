@@ -16,6 +16,7 @@ import {
 } from "@server/engine-mirror/testing/old-engine.ts"
 import { answerRow } from "@server/engine-asks/answers.ts"
 import { readAnswers, readWaiting } from "@server/engine-overview/waiting.ts"
+import { QueueStatus } from "@server/engine-queue/queue.ts"
 import {
   crossSiteHeaders,
   sameOriginHeaders,
@@ -651,5 +652,116 @@ Deno.test(`a blocked item the old engine blocks again later waits unanswered, it
     expect((await client.answer({ issue: BLOCKED_ISSUE, since: BLOCKED_SINCE })).status).toBe(409)
     expect((await client.answer({ issue: BLOCKED_ISSUE, since: later })).status).toBe(200)
     db.close()
+  })
+})
+
+const LIVE_ISSUE = `spy4x/financy#8`
+const LIVE_SINCE = `2026-11-12T09:30:00.000Z`
+
+/** Stores `project` as the new engine's switch does: live when `shadow` is false. */
+const switchProject = (sql: postgres.Sql, project: string, shadow: boolean) =>
+  sql`INSERT INTO queue_projects (project, shadow, updated_at) VALUES (${project}, ${shadow}, ${NOW})`
+
+/** A new engine's `queue_items` row of `issue` in `status`, last changed at `LIVE_SINCE`. */
+async function queueItem(
+  sql: postgres.Sql,
+  issue: string,
+  status = QueueStatus.Blocked,
+  runId: string | null = null,
+) {
+  const project = issue.split(`/`)[1].split(`#`)[0]
+  await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, reason,
+      run_id, planned_at, updated_at)
+    VALUES (${uuidV7()}, ${issue}, ${project}, ${`New ${issue}`}, 'p1', 1, ${status},
+      'Needs a key', ${runId}, ${LIVE_SINCE}, ${LIVE_SINCE})`
+}
+
+/** Now's blocked rows of `project` (every project when null) as `[issue, since]`. */
+async function blockedRows(app: postgres.Sql, project: string | null = null) {
+  const { rows } = await readWaiting(app, project)
+  return rows.filter((row) => row.kind === `blocked`).map((row) => [row.issue, row.since])
+}
+
+const SOURCE_ROWS: [string, boolean | null, string[][]][] = [
+  [`no queue_projects row`, null, [[BLOCKED_ISSUE, BLOCKED_SINCE]]],
+  [`a project in shadow mode`, true, [[BLOCKED_ISSUE, BLOCKED_SINCE]]],
+  [`a live project`, false, [[LIVE_ISSUE, LIVE_SINCE]]],
+]
+
+for (const [label, shadow, expected] of SOURCE_ROWS) {
+  Deno.test(`for ${label}, Now lists the blocked items of ${shadow === false ? `queue_items only` : `engine_queue only`}`, async () => {
+    await withSchema(async (sql, app) => {
+      await mirroredAsks(sql)
+      if (shadow !== null) await switchProject(sql, `financy`, shadow)
+      await queueItem(sql, LIVE_ISSUE)
+      expect(await blockedRows(app)).toEqual(expected)
+    })
+  })
+}
+
+Deno.test(`a live project's queue item that is not blocked is not listed`, async () => {
+  await withSchema(async (sql, app) => {
+    await switchProject(sql, `financy`, false)
+    for (
+      const status of [
+        QueueStatus.Queued,
+        QueueStatus.Waiting,
+        QueueStatus.Dropped,
+        QueueStatus.Done,
+      ]
+    ) {
+      await queueItem(sql, `spy4x/financy#${10 + status}`, status)
+    }
+    expect(await blockedRows(app)).toEqual([])
+  })
+})
+
+Deno.test(`Now of one project lists that project's blocked items from either queue`, async () => {
+  await withSchema(async (sql, app) => {
+    await mirroredAsks(sql)
+    await switchProject(sql, `seed`, false)
+    await queueItem(sql, `spy4x/seed#5`)
+    await queueItem(sql, LIVE_ISSUE)
+    expect(await blockedRows(app, `seed`)).toEqual([[`spy4x/seed#5`, LIVE_SINCE]])
+    expect(await blockedRows(app, `financy`)).toEqual([[BLOCKED_ISSUE, BLOCKED_SINCE]])
+  })
+})
+
+Deno.test(`a live blocked item whose run has an open decision is listed as that decision only`, async () => {
+  await withSchema(async (sql, app) => {
+    const runId = uuidV7()
+    await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+        max_turns, started_at, ended_at, status)
+      VALUES (${runId}, 'lead', 3, 'opus', 'medium', '/home/u/sync/code/financy', 600, 1000000, 10,
+        ${LIVE_SINCE}, ${LIVE_SINCE}, 4)`
+    await switchProject(sql, `financy`, false)
+    await queueItem(sql, LIVE_ISSUE, QueueStatus.Blocked, runId)
+    await sql`INSERT INTO asks (id, project, issue, run_id, source, kind, question, options,
+        created_at)
+      VALUES (${uuidV7()}, 'financy', ${LIVE_ISSUE}, ${runId}, ${`run:${runId}`}, 'decision',
+        'Which way?', ${sql.json([{ label: `Left`, detail: `` }, { label: `Right`, detail: `` }])},
+        ${LIVE_SINCE})`
+    const { rows } = await readWaiting(app)
+    expect(rows.map((row) => [row.kind, row.issue])).toEqual([[`decision`, LIVE_ISSUE]])
+  })
+})
+
+Deno.test(`Mark done of a live project's blocked item, and Undo, which lets it wait again`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    await switchProject(sql, `financy`, false)
+    await queueItem(sql, LIVE_ISSUE)
+    const client = api(app, { id: admin, role: UserRole.ADMIN })
+    const title = `New ${LIVE_ISSUE}`
+    expect(await nowRows(app)).toEqual([[`blocked`, title, null]])
+
+    const blocked = await client.answer({ issue: LIVE_ISSUE, since: LIVE_SINCE })
+    expect(blocked.status).toBe(200)
+    const done = await blocked.json()
+    expect(done).toMatchObject({ kind: `done` })
+    expect(await nowRows(app)).toEqual([[`blocked`, title, `done`]])
+
+    expect((await client.undo(done.id)).status).toBe(200)
+    expect(await nowRows(app)).toEqual([[`blocked`, title, null]])
   })
 })

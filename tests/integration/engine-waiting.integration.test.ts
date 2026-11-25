@@ -404,6 +404,66 @@ Deno.test(`an item that left closes its ask, and one that comes back unanswered 
   })
 })
 
+/** Stores a Done on Now for ask `id`, undone at `undoneAt` when given, as answers and Undo do. */
+const doneOnNow = (sql: postgres.Sql, id: string, undoneAt: Date | null = null) =>
+  sql`INSERT INTO ask_answers (id, ask_id, kind, answered_by, undone_at)
+    VALUES (${uuidV7()}, ${id}, 'done', 1, ${undoneAt})`
+
+/**
+ * Reads FINANCY's first waiting issue, answers its ask on Now with `undoneAt` as {@link doneOnNow}
+ * does, lets the issue leave and come back; answers the ask's id, when it left and what the read
+ * that saw it back opened.
+ */
+async function answeredThenBack(sql: postgres.Sql, undoneAt: Date | null) {
+  await project(sql, FINANCY)
+  const fake = github()
+  await checkWaiting(deps(sql, fake), NOW)
+  const [manual] = await sql`SELECT id FROM asks WHERE url = ${url(FINANCY, `issues`, 1)}`
+  await doneOnNow(sql, manual.id, undoneAt)
+  const issues = fake.waitingIssues.get(FINANCY)!
+  fake.waitingIssues.set(FINANCY, issues.slice(1))
+  const left = later(WAITING_EVERY_MS)
+  expect((await checkWaiting(deps(sql, fake), left)).closed).toBe(1)
+  fake.waitingIssues.set(FINANCY, issues)
+  const back = await checkWaiting(deps(sql, fake), later(2 * WAITING_EVERY_MS))
+  return { id: manual.id as string, left, opened: back.opened }
+}
+
+Deno.test(`an ask answered on Now stays closed when its item leaves and comes back`, async () => {
+  await withSchema(async (sql) => {
+    const { id, left, opened } = await answeredThenBack(sql, null)
+    expect(opened).toBe(0)
+    expect(await sql`SELECT closed_at FROM asks WHERE id = ${id}`).toEqual([{ closed_at: left }])
+  })
+})
+
+Deno.test(`an ask whose Now answer was undone opens again when its item comes back`, async () => {
+  await withSchema(async (sql) => {
+    const { id, opened } = await answeredThenBack(sql, NOW)
+    expect(opened).toBe(1)
+    expect(await sql`SELECT closed_at FROM asks WHERE id = ${id}`).toEqual([{ closed_at: null }])
+  })
+})
+
+Deno.test(`an open ask answered on Now keeps its options when its issue's options change`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY)
+    const fake = github()
+    await checkWaiting(deps(sql, fake), NOW)
+    const [ask] = await sql`SELECT id, options, context FROM asks
+      WHERE url = ${url(FINANCY, `issues`, 2)}`
+    await doneOnNow(sql, ask.id)
+    const issues = fake.waitingIssues.get(FINANCY)!
+    fake.waitingIssues.set(FINANCY, [
+      ghIssue(FINANCY, 2, [`needs-decision`], { body: `- A. Yes.\n- B. No.\n\nMy pick: A.` }),
+      ...issues.filter((issue) => (issue as { number: number }).number !== 2),
+    ])
+    expect((await checkWaiting(deps(sql, fake), later(WAITING_EVERY_MS))).opened).toBe(0)
+    const [after] = await sql`SELECT id, options, context FROM asks WHERE id = ${ask.id}`
+    expect(after).toEqual(ask)
+  })
+})
+
 Deno.test(`a question whose options changed takes them`, async () => {
   await withSchema(async (sql) => {
     await project(sql, FINANCY)

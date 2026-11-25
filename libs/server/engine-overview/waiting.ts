@@ -176,10 +176,12 @@ export function waitingRows(
  * hides them until then. The old engine is switched off, so its GitHub asks are left out: the new
  * engine's own open GitHub asks (sourced `github:`) stand for them, and its `waiting_checks` say
  * how fresh they are. Of its other asks, a run's open action is listed, so the owner can mark it
- * done, and a run's open decision only while its item is blocked on that run. A project's asks are
- * those of its `project` column, its blocked items those of its issues' repository, and its checks
- * those of a repository with its name; another project's ask never hides this project's blocked
- * item.
+ * done, and a run's open decision only while its item is blocked on that run. Blocked items of a
+ * live project (a `queue_projects` row not in shadow) come from the new engine's `queue_items`
+ * (status blocked); those of any other project from the old engine's frozen `engine_queue`, never
+ * both. A project's asks are those of its `project` column, its blocked items those of its
+ * `queue_items` project or of its old issues' repository, and its checks those of a repository
+ * with its name; another project's ask never hides this project's blocked item.
  */
 export async function readWaiting(
   sql: postgres.Sql,
@@ -206,11 +208,23 @@ export async function readWaiting(
           AND q.status = ${QueueStatus.Blocked})))
     ORDER BY a.created_at, a.id`
   const asks = [...mirrored, ...own].filter((row) => mine(row.project))
-  const blocked = await sql<BlockedRecord[]>`
-    SELECT issue, title, reason, run_id AS "runId", updated_at AS "updatedAt"
-    FROM engine_queue
-    WHERE status = 'blocked' ORDER BY updated_at, issue`
-    .then((rows) => rows.filter((row) => mine(projectOf(row.issue, ``))))
+  const live = await sql<{ project: string }[]>`SELECT project FROM queue_projects WHERE NOT shadow`
+    .then((rows) => new Set(rows.map((row) => row.project)))
+  // A live project's blocked items come from the new engine's queue only, any other project's
+  // from the old engine's frozen one only.
+  const blocked = await sql<(BlockedRecord & { project: string; own: boolean })[]>`
+    SELECT issue, title, reason, run_id AS "runId", updated_at AS "updatedAt", project, TRUE AS own
+    FROM queue_items WHERE status = ${QueueStatus.Blocked}
+    UNION ALL
+    SELECT issue, title, reason, run_id, updated_at, '', FALSE
+    FROM engine_queue WHERE status = 'blocked'
+    ORDER BY "updatedAt", issue`
+    .then((rows) =>
+      rows.flatMap(({ project: column, own, ...row }) => {
+        const name = own ? column : projectOf(row.issue, ``)
+        return live.has(name) === own && mine(name) ? [row] : []
+      })
+    )
   const checks = await sql<{ repo: string; checkedAt: Date; error: string | null }[]>`
     SELECT repo, checked_at AS "checkedAt", error FROM waiting_checks ORDER BY repo`
     .then((rows) => rows.filter((row) => mine(row.repo.split(`/`)[1] ?? ``)))

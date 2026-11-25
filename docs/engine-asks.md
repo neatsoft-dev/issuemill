@@ -10,8 +10,10 @@ Until the handover ([spy4x/ringmaster#60](https://github.com/spy4x/ringmaster/is
 "Needs you" card on Now reads the mirrored `engine_asks`, except their GitHub asks, and of the
 `asks` table every open GitHub ask (source `github:`), a run's own open action, which stands for
 the item blocked on that run, and a run's own decision while its item is blocked on that run. The
-old engine is switched off, so its GitHub asks are frozen and the new
-engine's stand for them. What Now lists is answered in Now's answer panel
+old engine is switched off, so its GitHub asks are frozen and the new engine's stand for them. Its
+blocked queue items are a live project's `queue_items` (status blocked) and any other project's
+`engine_queue` rows, never both: a live project is one whose `queue_projects` row is out of shadow
+mode. What Now lists is answered in Now's answer panel
 ([engine-overview.md](engine-overview.md#now)), or in place on its run's page
 ([engine-run-page.md](engine-run-page.md#needs-you)), through the API of
 [Answers to "Needs you"](#answers-to-needs-you) below.

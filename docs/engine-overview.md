@@ -54,7 +54,8 @@ Now answers one question: what runs now, and what needs the owner. Top to bottom
    the lead checks the queue every 30 minutes, or, when every project's lead limit is 0, says so
    with **Open projects**.
 6. **Needs you**, hidden when empty: the open asks ([engine-asks.md](engine-asks.md): the new
-   engine's own GitHub asks, not the old engine's frozen ones) and blocked queue items, oldest first, one line
+   engine's own GitHub asks, not the old engine's frozen ones) and blocked queue items (a live project's from the new engine's queue, any other's from the old
+   one's, as engine-asks.md says), oldest first, one line
    each with its kind (an outlined badge, or for a blocked item the queue's "Blocked" status mark),
    project, age and "Pushed 14:02", the time of the run's first `ask` push at or after the row's
    start. The first 10 show; "Show N more" reveals the rest in place and moves

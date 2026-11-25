@@ -80,7 +80,9 @@ URL), the title as the question, the options and the URL. Its context is the bod
 a blank line and the reason, or the reason alone when the body gives none. A new row opens an
 ask; one that went and came back while unanswered opens again; an open GitHub ask of the project
 that is not among the rows closes. An unanswered ask takes the row's current options and context,
-so an edited issue body shows on the next read. An ask the owner answered stays closed. An ask already as its row says is not written, so
+so an edited issue body shows on the next read. An ask the owner answered, on GitHub or with a live (not undone) answer on Now, neither opens
+again nor takes new options or context; one answered on Now stays open while its row is there, and
+the tick posts the answer on the issue. An ask already as its row says is not written, so
 a second read of the same GitHub state changes nothing.
 
 ## Stale decisions
