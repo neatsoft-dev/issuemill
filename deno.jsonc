@@ -614,8 +614,11 @@
   },
 
   // #region Preact Configs
+  // `deno.ns` (which brings `esnext`) is listed because one file's `<reference lib="deno.ns" />`
+  // adds it to every file type-checked with it: without it here, a pull request that tests only
+  // a few files lacks the libs a full run has (`Array.fromAsync`, `Deno.*`) and fails to compile.
   "compilerOptions": {
-    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "lib": ["ES2024", "DOM", "DOM.Iterable", "deno.ns"],
     "jsx": "react-jsx",
     "jsxImportSource": "preact"
   }

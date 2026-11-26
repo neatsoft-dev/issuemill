@@ -1,5 +1,6 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
+import { parse } from "@std/jsonc"
 import {
   changesOf,
   failuresOf,
@@ -233,4 +234,13 @@ Deno.test("prints a failed test with its output, and drops the tests that passed
     `fails => ./a.test.ts:2:6`,
     `error: Error: boom`,
   ])
+})
+
+Deno.test("type-checks a pull request's few files with the libs a full run gets", async () => {
+  // A full run type-checks some file with `<reference lib="deno.ns" />`, which lends its libs to
+  // every other file; a pull request's run may hold none, so the config must list them itself.
+  const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
+    compilerOptions: { lib: string[] }
+  }
+  expect(config.compilerOptions.lib).toContain(`deno.ns`)
 })
