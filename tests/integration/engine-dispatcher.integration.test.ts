@@ -45,6 +45,9 @@ import { addLesson, BRIEF_LESSON_KINDS, lessonKinds } from "@server/engine-lesso
 import type { StartInput } from "@server/engine-runs/lifecycle.ts"
 import { RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { STOP_TIMEOUT_SEC } from "@server/engine-runs/systemd-runner.ts"
+import { hostTroubleDeps, sqlMarks, USAGE_KEY } from "@server/engine-queue/trouble-pushes.ts"
+import { type Push, PushKind } from "@server/engine-pushes/push.ts"
+import type { Pusher } from "@server/engine-pushes/send.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, NO_FACTS, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
@@ -1792,5 +1795,48 @@ Deno.test(`a failure to close dead runs is logged and the pass goes on`, async (
     const log = await passAt(sql, NOW, failing)
     expect(log[0]).toBe(`dispatcher: dead runs not closed: no bus`)
     expect(started.length).toBe(1)
+  })
+})
+
+Deno.test(`the trouble pushes keep their marks in tick_push_marks`, async () => {
+  await withSchema(async (sql) => {
+    const marks = sqlMarks(sql)
+    expect(await marks.get(`dry_pushed`)).toBe(null)
+    await marks.set(`dry_pushed`, `a`)
+    await marks.set(`dry_pushed`, `b`)
+    expect(await marks.get(`dry_pushed`)).toBe(`b`)
+    await marks.clear(`dry_pushed`)
+    expect(await marks.get(`dry_pushed`)).toBe(null)
+  })
+})
+
+Deno.test(`a starting pass stopped by unknown usage sends the unknown-usage push`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    const pushes: Push[] = []
+    const push: Pusher = (sent) => {
+      pushes.push(sent)
+      return Promise.resolve({ sent: true, detail: `sent` })
+    }
+    const { deps } = starter(sql, () => Promise.resolve())
+    await startingPass(tickDeps(sql, NOW), deps, () => {}, undefined, push)
+    expect(pushes.filter((sent) => sent.kind === PushKind.Urgent).map((sent) => sent.body))
+      .toEqual([expect.stringContaining(`usage reading failed or is stale`)])
+    expect(await sqlMarks(sql).get(USAGE_KEY)).toBe(NOW.toISOString())
+  })
+})
+
+Deno.test(`the trouble pushes see a lead run of a live project only`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    const deps = hostTroubleDeps(sql, () => Promise.reject(), () => NOW, () => {})
+    const live = await deps.live()
+    expect([...live]).toEqual([`financy`])
+    await run(sql, uuidV7(), 1)
+    expect(await deps.leadActive(live)).toBe(false)
+    expect(await deps.leadActive(new Set([`oko`]))).toBe(false)
+    await run(sql, uuidV7(), 3)
+    expect(await deps.leadActive(live)).toBe(true)
+    expect(await deps.leadActive(new Set([`oko`]))).toBe(false)
   })
 })

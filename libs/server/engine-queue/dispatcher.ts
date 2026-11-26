@@ -28,6 +28,7 @@ import { ceilingFull } from "./room.ts"
 import { startDecided, type StarterDeps, startUnqueued } from "./starter.ts"
 import { liveProjects, redHeads } from "./store.ts"
 import type { TickDeps } from "./tick.ts"
+import { hostTroubleDeps, troublePushes } from "./trouble-pushes.ts"
 
 /**
  * How often the mirror is read. The old engine polled its SQLite file every 3 seconds; the mirror
@@ -231,8 +232,9 @@ export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promi
  * runs it decided to start and the gate-passed PRs it found ready to merge (`merge-green.ts`),
  * whose red pipelines go through `ci` and whose conflicts through `mergeMain`. Without `ci` no
  * pipeline can be read or restarted, so every red PR goes to a lead run; without `mergeMain` every
- * conflicting PR does. Without `push` no push goes out, and each pass tries it again. Without
- * `checkouts` a merge's close-out cleans no worktree or branch (`close-out.ts`).
+ * conflicting PR does. Last, the trouble pushes (`trouble-pushes.ts`) through `push`. Without
+ * `push` no push goes out, and each pass tries it again. Without `checkouts` a merge's close-out
+ * cleans no worktree or branch (`close-out.ts`).
  */
 export async function startingPass(
   deps: TickDeps,
@@ -261,6 +263,7 @@ export async function startingPass(
     checkouts,
     log,
   })
+  await troublePushes(decisions, hostTroubleDeps(deps.sql, push, deps.now, log))
 }
 
 /** A merge of main that never runs, so the conflict goes to a lead run. */

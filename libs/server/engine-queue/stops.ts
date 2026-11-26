@@ -16,6 +16,12 @@ export const WEEKLY_STOP = 95
 /** Why nothing starts when no registered project has a lead limit above 0. */
 export const NO_FOCUS = `no registered project has a lead limit above 0; set one on the dashboard`
 
+/** The end of a pass whose queue held no queued item, only waiting or no items. */
+export const NO_QUEUED_ITEM = `no queued item`
+
+/** The end of a pass that skipped `skipped` queued items and started none. */
+export const noneStarted = (skipped: number) => `${skipped} queued item(s) skipped, none started`
+
 /** Why a pass with a live project starts nothing while its usage cannot be read. */
 export const USAGE_UNKNOWN = `usage is unknown, so nothing starts until it can be read`
 

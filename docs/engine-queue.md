@@ -597,6 +597,35 @@ shadow tick wrote, or one there before, counts as pushed. A fix issue that canno
 row without one, and the next pass tries again. A fix issue that cannot be closed is a line; the row
 still goes. Every outcome is one `red-main:` line.
 
+### Trouble pushes
+
+Last in each pass, the dispatcher reads the tick's decisions for three kinds of trouble
+(`trouble-pushes.ts`): the first two are ported from the old engine's `pushGhFailures` and
+`dryPush`, and the third is new. Only the decisions of live projects count, because the old engine
+still sends its two pushes for the projects in shadow mode; with no live project nothing is read or sent.
+
+- **gh failed:** each decision whose reason starts with `gh could not read` names a read site, the
+  reason with its refs written as "an issue" (`gh could not read an issue`, `gh could not read what
+  blocks an issue`, `gh could not read what an issue closes`). Each site gets one urgent push a
+  local engine day, naming the items it failed on. The gate sweep's failed reads are only lines of
+  the pass and name no project, so they send nothing.
+- **Nothing to start:** live items are held (`skipped` or `waiting`), none of a live project
+  starts, continues or plans, no lead or planning run of a live project is running, and the pass
+  ended only for that (`no queued item`, or `<n> queued item(s) skipped, none started`; a pause,
+  the ceiling or a load hold sends nothing). One push of kind ask names the three most frequent
+  reasons with their counts. It is sent once; a pass that starts a run of a live project clears it.
+- **Usage unknown:** the pass stopped because the usage reading failed or is stale (`usage is
+  unknown, so nothing starts until it can be read`). It reads no queue, so nothing starts until the
+  reading is fixed. Unless a lead or planning run of a live project is running, one urgent push
+  says so, once per outage: any pass not stopped this way clears its mark. A pass that starts,
+  continues or plans a run of a live project anyway (a gate-passed PR is adopted before the stops)
+  sends nothing and leaves the mark as it is.
+
+Each push's mark (`gh_failed:<site>` holding the day's start, `dry_pushed` and `usage_unknown`
+holding when it went out) is written to `tick_push_marks` only once the push was sent, so a failed push is tried again
+next pass. Each push logs one `trouble-push:` line; an error of the pusher or the store is one line
+and the pass goes on.
+
 ### Claims
 
 One issue gets one lead run, also across a crash. The starter makes the run's id, then claims the
@@ -941,6 +970,7 @@ engine's file. No page shows the limits yet, so the command is sent over the soc
 | `tick_load_holds` | One row per held pass: signal, value, limit and what it let through; kept for 30 days |
 | `tick_red_mains`  | One row per red streak the tick has decided, or the dispatcher found on a live project (`repo`, `pipeline`, `issue`, `pushed`), deleted when main is green |
 | `tick_release_steps` | One row per release and stage the tick has recorded (`release_id`, `stage`)         |
+| `tick_push_marks` | One row per trouble push sent (`key`, `value`): [trouble pushes](#trouble-pushes) |
 
 A queued item of a project set to `shadow = false` gets `start`, and its parked runs get
 `continue`, and its planning runs get `plan` ([below](#planning-runs-on-a-live-project)).
@@ -1013,10 +1043,11 @@ and recorded in `issue_links`, at most 50; a `related` one is not written yet. A
 The code is in `libs/server/engine-queue/`, one file per step of the pass. `tick.ts` runs the
 pass, `dispatcher.ts` decides when, `starter.ts` starts the decided runs, and `merge-green.ts`
 merges the gate-passed PRs, merging main into a conflicting one through `merge-main.ts`, and
-`live-red-main.ts` reads main of each live project. The tick takes no
-runner but the dispatcher's pin bump (`pin-bump.ts`); `engine:tick` may run `gh`, `/usr/bin/cat`
-and `gitleaks` and nothing else (`--allow-run=gh,/usr/bin/cat,gitleaks`), and write only the runs
-folder, where `gitleaks` reads each answer it scans. Tests sit beside the code, and the
+`live-red-main.ts` reads main of each live project, and `trouble-pushes.ts` sends the trouble
+pushes. The tick takes no runner but the dispatcher's pin bump (`pin-bump.ts`); `engine:tick` may
+run `gh`, `/usr/bin/cat` and `gitleaks` and nothing else (`--allow-run=gh,/usr/bin/cat,gitleaks`),
+and write only the runs folder, where `gitleaks` reads each answer it scans. Tests sit beside the
+code, and the
 `engine-queue` and `engine-dispatcher` integration tests in `tests/integration/` run on Postgres.
 
 ## Next

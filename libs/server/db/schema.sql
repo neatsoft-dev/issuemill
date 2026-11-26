@@ -2701,6 +2701,13 @@ CREATE TABLE tick_red_mains (
     pushed BOOLEAN NOT NULL DEFAULT true
 );
 
+-- What the dispatcher's trouble pushes sent (docs/engine-queue.md, "Trouble pushes"): one key per
+-- push, written once it was sent.
+CREATE TABLE tick_push_marks (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
 -- The release stages the shadow tick has decided (docs/engine-queue.md), one row per release and
 -- stage.
 CREATE TABLE tick_release_steps (

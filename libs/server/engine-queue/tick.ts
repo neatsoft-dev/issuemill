@@ -82,7 +82,7 @@ import { heldReleases, releaseSteps } from "./releases.ts"
 import { ceilingFull, noLeadRoom, type Slot } from "./room.ts"
 import { resumable, staleClaims } from "./stale.ts"
 import { ownInputs } from "./own-settings.ts"
-import { NO_FOCUS, stopReason } from "./stops.ts"
+import { NO_FOCUS, NO_QUEUED_ITEM, noneStarted, stopReason } from "./stops.ts"
 import {
   expireClaims,
   insertDecisions,
@@ -565,9 +565,7 @@ function passEnd(
   if (counts.heldForFocus > 0) {
     return `${counts.heldForFocus} queued item(s) held for the focus: ${headroom}`
   }
-  return counts.skipped
-    ? `${counts.skipped} queued item(s) skipped, none started`
-    : `no queued item`
+  return counts.skipped ? noneStarted(counts.skipped) : NO_QUEUED_ITEM
 }
 
 /**
