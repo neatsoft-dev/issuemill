@@ -228,6 +228,11 @@ export interface Decision {
   waitsOn: string[]
   /** The parked run a `continue` decision continues; not stored, the starter reads it. */
   parked?: string
+  /**
+   * A `start` decision whose run continues from a handoff or finishes a merge; not stored, the
+   * starter marks the run (`runs.finishing`).
+   */
+  finishing?: true
   /** What a `plan` decision's planning run plans; not stored, the starter briefs it. */
   plan?: PlanStart
   /** Why a `start` decision's run is a follow-up run; not stored, the starter records it. */

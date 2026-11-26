@@ -47,14 +47,15 @@ function toRun(row: postgres.Row): Run {
 /**
  * Adds a run, `running` from `run.startedAt`. Answers false, adding nothing, when it is a lead run
  * on an issue another running lead holds (`runs_one_lead_per_issue`); any other error throws.
+ * A `finishing` run is marked so the load hold counts it while it runs (`runs.finishing`).
  */
-export async function insertRun(sql: postgres.Sql, run: Run): Promise<boolean> {
+export async function insertRun(sql: postgres.Sql, run: Run, finishing = false): Promise<boolean> {
   const added = await sql`
     INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros, max_turns,
-      allow, issue, started_at, status, cause)
+      allow, issue, started_at, status, cause, finishing)
     VALUES (${run.id}, ${run.name}, ${run.mode}, ${run.model}, ${run.effort}, ${run.cwd},
       ${run.deadlineSec}, ${run.budgetMicros}, ${run.maxTurns}, ${sql.array(run.allow)},
-      ${run.issue}, ${run.startedAt}, ${RunStatus.Running}, ${run.cause ?? null})
+      ${run.issue}, ${run.startedAt}, ${RunStatus.Running}, ${run.cause ?? null}, ${finishing})
     ON CONFLICT (issue) WHERE status = 1 AND mode = 3 AND issue IS NOT NULL DO NOTHING`
   return added.count === 1
 }

@@ -330,7 +330,12 @@ async function continueOne(
     }
     const refused = parkedRefusal(parked, deps.home)
     if (refused) return deps.log(`starter: ${label} refused for good: ${refused}`)
-    const input = { ...continueInput(parked, brief, facts), id, cause: `handoff` as const }
+    const input = {
+      ...continueInput(parked, brief, facts),
+      id,
+      cause: `handoff` as const,
+      finishing: true,
+    }
     const { body } = await deps.start(input)
     if (body.success) return deps.log(`starter: ${label} started: ${JSON.stringify(body.output)}`)
     deps.log(`starter: ${label} failed: ${oneLine(body.error)}`)
@@ -453,12 +458,16 @@ export async function guard(deps: Pick<StarterDeps, `oldEngineState`>): Promise<
 
 /**
  * Claims `issue` and starts its lead run under the claimed id, recording the decision's `cause`,
- * and logs how that went. A start that answers a failure gives the item back. A start that throws keeps the claim, because its unit may
- * be running: the lease decides (`expireClaims`, `store.ts`).
+ * and logs how that went. A start that answers a failure gives the item back. A start that throws
+ * keeps the claim, because its unit may be running: the lease decides (`expireClaims`,
+ * `store.ts`). A `finishing` run (the tick's decision says so: a handoff to continue or a merge to
+ * finish) is marked, so the load hold counts it while it runs; a continuation of a parked run
+ * always is.
  */
 async function startOne(
   deps: StarterDeps,
   issue: string,
+  finishing: boolean,
   cause: FollowUpCause | undefined,
   start: StartWhy,
   brief: string,
@@ -476,6 +485,7 @@ async function startOne(
     const input = {
       ...leadInput(item, brief, deps.home, start, facts),
       id,
+      finishing,
       ...(cause ? { cause } : {}),
     }
     const { body } = await deps.start(input)
@@ -542,9 +552,10 @@ export async function startDecided(
         mergeRun: decision.mergeRun === true,
       }
       const { cause } = decision
+      const finishing = decision.finishing === true
       return [
         (brief: string, facts: PassFacts) =>
-          startOne(deps, decision.issue!, cause, start, brief, facts),
+          startOne(deps, decision.issue!, finishing, cause, start, brief, facts),
       ]
     }
     if (decision.kind === DecisionKind.Continue && decision.parked) {

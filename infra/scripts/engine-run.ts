@@ -204,6 +204,7 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
   const exec = (argv: string[], { signal }: { signal: AbortSignal }) => runCommand(argv, { signal })
   const now = () => new Date()
   const rescue = { sql, exec, now, readEvents: (id: string) => readEvents(hostFiles, dir, id) }
+  const push = hostPusher(sql, env)
   return {
     sql,
     runner: systemdRunner(),
@@ -215,7 +216,7 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
     runsDir: dir,
     self: [Deno.execPath(), `run`, `--env-file=${envFile(env)}`, ...PERMISSIONS, SELF],
     engineEnv: engineEnv(env),
-    push: hostPusher(sql, env),
+    push,
     // Standard error, so the one JSON line on standard output stays the outcome.
     log: (line) => console.error(line),
     settle: (run) =>
@@ -223,6 +224,7 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
         sql,
         github: ghCli(exec),
         now: () => new Date(),
+        push,
         // Without a home there is no main checkout to find the worktrees from.
         ...(home ? { rescue: (ended, issue) => rescueRun({ ...rescue, home }, ended, issue) } : {}),
       }, run),

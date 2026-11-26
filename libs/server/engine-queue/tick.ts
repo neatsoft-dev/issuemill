@@ -321,7 +321,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
     const live = await liveProjects(tx)
     const mirrored = await readInputs(tx, now)
     const inputs = live.size > 0
-      ? withoutLiveOldQueue(await ownInputs(tx, mirrored, now), live)
+      ? withoutLiveOldQueue(await ownInputs(tx, mirrored, now, live), live)
       : mirrored
     // Before the stops, as in the old tick: a gate-passed PR is adopted at any limit.
     decisions.push(...await adoptGates(tx, swept.found, inputs.running, now))
@@ -735,6 +735,7 @@ async function pass(
       kind,
       reason,
       ...of(item),
+      ...(finishing ? { finishing: true } : {}),
       ...(cause ? { cause } : {}),
       ...(stale ? { stale } : {}),
       ...(passesLimit ? { mergeRun: true } : {}),

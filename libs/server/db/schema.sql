@@ -2232,6 +2232,9 @@ CREATE TABLE runs (
     issue TEXT,
     -- Why the starter started a follow-up run (docs/engine-report.md); NULL for a fresh one.
     cause TEXT,
+    -- A lead run that finishes work: it continues a parked run, or works a queue item that
+    -- continues from a handoff or finishes a merge. The load hold counts the running ones.
+    finishing BOOLEAN NOT NULL DEFAULT false,
     CONSTRAINT runs_name_check CHECK (length(name) BETWEEN 1 AND 100),
     CONSTRAINT runs_mode_check CHECK (mode IN (1, 2, 3, 4)),
     CONSTRAINT runs_status_check CHECK (status BETWEEN 1 AND 10),
@@ -2767,4 +2770,13 @@ CREATE TABLE ci_red_heads (
     at TIMESTAMPTZ(3) NOT NULL,
     PRIMARY KEY (pr, head, act),
     CONSTRAINT ci_red_heads_act_check CHECK (act BETWEEN 1 AND 5)
+);
+
+-- The new engine's idle hold on a project (libs/server/engine-queue/idle-hold.ts): no new lead
+-- run of it starts before `until`. The row stays after the hold ends: the next idle streak counts
+-- only runs started after it. Resuming the engine sets every later `until` to the resume time.
+CREATE TABLE project_idle_holds (
+    -- The repository's name, as `queue_items.project`.
+    project TEXT PRIMARY KEY,
+    until TIMESTAMPTZ(3) NOT NULL
 );

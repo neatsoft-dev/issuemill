@@ -14,11 +14,13 @@ import { readRunResult, RunMode } from "@domain/engine"
 import { type Run, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { saveIssueLink, saveNote } from "@server/engine-runs/store.ts"
 import { STOP_TIMEOUT_SEC } from "@server/engine-runs/systemd-runner.ts"
+import type { Pusher } from "@server/engine-pushes/send.ts"
 import { handoffWith } from "./answered.ts"
 import { applyPlan } from "./apply-plan.ts"
 import type { GitHub } from "./github.ts"
+import { holdOnIdleStreak } from "./idle-hold.ts"
 import { afterAttempt, QueueStatus, type RunMerge } from "./queue.ts"
-import { issueRefs, TEXT_MAX, waitRefs } from "./refs.ts"
+import { issueRefs, projectOf, TEXT_MAX, waitRefs } from "./refs.ts"
 import { PIPELINE_URL, pipelineAddress, type PipelineWatch } from "./wakes.ts"
 
 /** The most merges kept from one run's answer. */
@@ -233,6 +235,8 @@ export interface SettleDeps {
   now(): Date
   /** Pushes the unpushed work of a run with no answer on `issue`; returns its handoff lines. */
   rescue?(run: Pick<Run, `id` | `cwd` | `startedAt`>, issue: string): Promise<string[]>
+  /** Sends the push of an idle hold (`idle-hold.ts`). */
+  push: Pusher
 }
 
 /**
@@ -251,11 +255,17 @@ export interface SettleDeps {
  * A parked run's watches are stored with the settle time as their `pendingSince`, and any other end
  * clears them, as the old `setWatches`.
  *
+ * A run that ends `waiting` or `blocked` may then hold its item's project after an idle streak
+ * (`holdOnIdleStreak`), only from the call that settled the item.
+ *
  * A planning run holds no item: its answer orders its repository's queue instead (`apply-plan.ts`).
  */
 export async function settleRun(
   deps: SettleDeps,
-  run: Pick<Run, `id` | `name` | `mode` | `status` | `result` | `cwd` | `startedAt`>,
+  run: Pick<
+    Run,
+    `id` | `name` | `mode` | `status` | `result` | `cwd` | `startedAt` | `costMicros`
+  >,
 ): Promise<void> {
   if (run.mode === RunMode.Plan) return await applyPlan(deps, run)
   const { sql } = deps
@@ -282,7 +292,7 @@ export async function settleRun(
   const watches = row.watches?.map((watch) => ({ ...watch, pendingSince })) ?? null
   if (row.status === QueueStatus.Waiting) await linkWaits(deps, run.id, item.issue, row.waitsOn)
   const keepsRun = row.status === QueueStatus.Waiting || row.status === QueueStatus.Blocked
-  await sql`
+  const settled = await sql`
     UPDATE queue_items SET status = ${row.status}, reason = ${row.reason},
       handoff = ${row.handoff}, attempts = ${row.attempts},
       rank = COALESCE(${row.rank}::int4, rank), waits_on = ${sql.array(row.waitsOn)},
@@ -292,4 +302,8 @@ export async function settleRun(
       run_id = CASE WHEN ${keepsRun}::boolean THEN run_id END,
       lease_until = NULL, updated_at = ${deps.now()}
     WHERE run_id = ${run.id} AND status = ${QueueStatus.Claimed}`
+  const idle = run.status === RunStatus.Waiting || run.status === RunStatus.Blocked
+  if (settled.count === 1 && idle) {
+    await holdOnIdleStreak(sql, deps.push, run, projectOf(item.issue), deps.now())
+  }
 }

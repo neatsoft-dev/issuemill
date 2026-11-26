@@ -9,7 +9,6 @@ import { PLAN_RELATIONS_MAX } from "@server/engine-queue/apply-plan.ts"
 import { main as tickCli } from "@server/engine-queue/cli.ts"
 import { readSignals, startingPass } from "@server/engine-queue/dispatcher.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
-import { HOLD_UNTIL_UNPAUSED } from "@server/engine-queue/holds.ts"
 import { RedAct } from "@server/engine-queue/merge-green.ts"
 import { USAGE_UNKNOWN } from "@server/engine-queue/stops.ts"
 import { readParked, readRelations } from "@server/engine-queue/mirror.ts"
@@ -489,6 +488,10 @@ async function settledOf(sql: postgres.Sql) {
 /** The working folder of every settled run. */
 const CWD = `/w/fix/rescue`
 
+/** A pusher that sends nothing: no settle in these tests holds a project idle. */
+const noPush: SettleDeps[`push`] = () =>
+  Promise.resolve({ sent: false, detail: `no pushes in these tests` })
+
 /**
  * Settles a run with this id, status and answer; GitHub says the issue is `open`, `rescue`, when
  * given, stands in for the push of a run with no answer, and `gh` answers the links.
@@ -506,6 +509,7 @@ const settleOf = (
     sql,
     github: { ...ghCli(gh.exec), isOpen },
     now: () => NOW,
+    push: noPush,
     ...(rescue ? { rescue } : {}),
   }, {
     id,
@@ -515,6 +519,7 @@ const settleOf = (
     result,
     cwd: CWD,
     startedAt: NOW,
+    costMicros: null,
   })
 
 /** Settles a waiting run that waits on `waitsOn`, with `gh` answering the links. */
@@ -1172,6 +1177,7 @@ async function settlePlan(
     sql,
     github: { ...ghCli(gh.exec), isOpen: () => Promise.reject(new Error(`asked GitHub`)) },
     now: () => NOW,
+    push: noPush,
   }, {
     id,
     name: `plan spy4x/financy`,
@@ -1180,6 +1186,7 @@ async function settlePlan(
     result,
     cwd: `/home/me/sync/code/financy`,
     startedAt: NOW,
+    costMicros: null,
   })
   return id
 }
@@ -1309,7 +1316,7 @@ Deno.test(`settling a planning run twice leaves the same queue`, async () => {
     const once = await planOutcome(sql)
     const id = uuidV7()
     await runRow(sql, id, RunStatus.Done)
-    await settleRun({ sql, github: ghCli(fakeGh().exec), now: () => NOW }, {
+    await settleRun({ sql, github: ghCli(fakeGh().exec), now: () => NOW, push: noPush }, {
       id,
       name: `plan spy4x/financy`,
       mode: RunMode.Plan,
@@ -1317,6 +1324,7 @@ Deno.test(`settling a planning run twice leaves the same queue`, async () => {
       result,
       cwd: `/w`,
       startedAt: NOW,
+      costMicros: null,
     })
     expect(await planOutcome(sql)).toEqual(once)
     expect(once.ranks[0]).toBe(`spy4x/financy#2@1`)
@@ -1644,9 +1652,10 @@ Deno.test(`a red gate-passed PR of a live project gets one lead run per head, wh
 Deno.test(`a red gate-passed PR starts no lead run while the owner holds its project`, async () => {
   await withSchema(async (sql) => {
     await liveFinancy(sql)
-    // What `agent-run stop --project financy` writes.
-    await sql`INSERT INTO engine_meta (key, value)
-      VALUES ('idle_hold:financy', ${HOLD_UNTIL_UNPAUSED})`
+    // What `engine.project.stop` writes. A live project never reads the old engine's
+    // `idle_hold:financy` (docs/engine-queue.md, "What it reads").
+    await sql`INSERT INTO project_stops (project, reason, updated_by)
+      VALUES ('financy', 'broken CI', 1)`
     const fake = gatePassedGh()
     const red = { context: `ci/woodpecker/pr/ci`, state: `FAILURE`, targetUrl: `x` }
     fake.mergeViews.set(GATE_PR, {
@@ -1671,7 +1680,7 @@ Deno.test(`a red gate-passed PR starts no lead run while the owner holds its pro
     await startingPass(tick, deps, (text) => log.push(text))
     expect(started).toEqual([])
     expect(log.filter((line) => line.startsWith(`merge-green:`))).toEqual([
-      `merge-green: ${GATE_PR} held: no room for a lead run: its project is held until unpaused`,
+      `merge-green: ${GATE_PR} held: no room for a lead run: its project is stopped: broken CI`,
     ])
     expect(await sql`SELECT pr FROM ci_red_heads`).toEqual([])
   })

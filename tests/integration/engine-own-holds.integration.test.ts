@@ -1,0 +1,455 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import postgres from "postgres"
+import { buildPostgresOptions } from "@spy4x/server/db/postgres"
+import { requireDbConnection } from "@spy4x/server/db/testing"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import type { Push } from "@server/engine-pushes/push.ts"
+import { ghCli } from "@server/engine-queue/github.ts"
+import { emptyParkHeld, emptyParkHold, projectHeld } from "@server/engine-queue/holds.ts"
+import { holdOnIdleStreak, IDLE_HOLD_MS } from "@server/engine-queue/idle-hold.ts"
+import { readInputs } from "@server/engine-queue/mirror.ts"
+import { ownInputs } from "@server/engine-queue/own-settings.ts"
+import { type Decision, DecisionKind } from "@server/engine-queue/queue.ts"
+import { settleRun } from "@server/engine-queue/settle.ts"
+import { startDecided, type StarterDeps } from "@server/engine-queue/starter.ts"
+import { claimItem, giveBackItem, readBriefItem } from "@server/engine-queue/store.ts"
+import { tick } from "@server/engine-queue/tick.ts"
+import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
+import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
+import { issue } from "@server/engine-queue/testing/sample.ts"
+import { type EngineDeps, start } from "@server/engine-runs/lifecycle.ts"
+import { RunStatus } from "@server/engine-runs/run.ts"
+import { getRun } from "@server/engine-runs/store.ts"
+import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
+import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
+import { applyMigrations } from "./migrations.ts"
+
+/**
+ * The holds and counts a pass with a live project reads from the new engine's own runs, never from
+ * the mirrored `engine_runs` and `engine_events`: the rest after an empty park, the idle hold with
+ * its one push, and the load hold's finishing count. On a real Postgres with every migration
+ * applied. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md); it fails
+ * when they are missing rather than skipping.
+ */
+
+const NOW = new Date(`2026-11-12T05:00:00.000Z`)
+const FINANCY = `spy4x/financy`
+const REF = `${FINANCY}#1`
+const LIVE = new Set([`financy`])
+const HEAD = `a`.repeat(40)
+const minutesAgo = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000)
+const P1 = (n: number) => issue(n, [`p1-critical`])
+
+async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
+  const settings = buildPostgresOptions(requireDbConnection())
+  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
+  const schema = `engine_own_holds_test_${uuidV7().replaceAll(`-`, ``)}`
+  const sql = postgres({
+    ...settings,
+    max: 4,
+    connection: { options: `-c search_path=${schema}` },
+    onnotice: () => {},
+  })
+  try {
+    await admin`CREATE SCHEMA ${admin(schema)}`
+    await applyMigrations(sql)
+    // A gate sweep and a waiting read that just ran, so a pass asks `gh` neither.
+    await sql`INSERT INTO gate_sweep (swept_at) VALUES (${NOW})`
+    await sql`INSERT INTO waiting_checks (repo, checked_at) VALUES (${FINANCY}, ${NOW})`
+    await body(sql)
+  } finally {
+    await sql.end({ timeout: 5 })
+    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
+    await admin.end({ timeout: 5 })
+  }
+}
+
+/** Sets financy off shadow mode with a lead limit of `leads`, planned, with a fresh usage reading. */
+async function live(sql: postgres.Sql, leads = 1) {
+  await sql`INSERT INTO engine_projects (name, repo, added_at, position)
+    VALUES ('financy', ${FINANCY}, ${NOW}, 0)`
+  await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
+    VALUES ('financy', ${leads}, ${NOW})`
+  const refs = Array.from({ length: 100 }, (_, i) => `${FINANCY}#${i + 1}`)
+  await sql`INSERT INTO engine_meta (key, value)
+    VALUES (${`planner_input:${FINANCY}`}, ${JSON.stringify({ at: NOW.toISOString(), refs })})`
+  await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+    VALUES ('financy', FALSE, ${NOW})`
+  await sql`INSERT INTO engine_usage (session, weekly, read_at) VALUES (10, 10, ${minutesAgo(1)})`
+}
+
+/** A run of the new engine on `ref`: by default a lead run that parked with nothing done. */
+interface Own {
+  status?: RunStatus
+  result?: unknown
+  startedAt?: Date
+  /** When it ended; 10 minutes ago by default, and never for a running run. */
+  endedAt?: Date
+  finishing?: boolean
+}
+
+/** Adds a run of the new engine on `ref` (`Own`); answers its id. */
+async function own(sql: postgres.Sql, ref: string, over: Own = {}): Promise<string> {
+  const id = uuidV7()
+  const status = over.status ?? RunStatus.Parked
+  const ended = status === RunStatus.Running ? null : over.endedAt ?? minutesAgo(10)
+  const result = over.result === undefined
+    ? { summary: `Waiting for the owner.`, handoff: `Next: ask again tomorrow.` }
+    : over.result
+  await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+      max_turns, started_at, ended_at, status, result, issue, finishing)
+    VALUES (${id}, ${`lead ${ref}`}, 3, 'opus', 'medium', '/home/me/sync/code', 10800, 100000000,
+      99999, ${over.startedAt ?? minutesAgo(30)}, ${ended}, ${status},
+      ${result === null ? null : sql.json(result as never)}, ${ref}, ${over.finishing ?? false})`
+  return id
+}
+
+/** Adds a run of the old engine on `ref`, as the mirror copies it, that parked with nothing done. */
+async function oldPark(sql: postgres.Sql, ref: string, status = `parked`): Promise<string> {
+  const id = uuidV7()
+  await sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, issue, deadline_sec,
+      budget_micros, max_turns, allow, started_at, ended_at, status, result, project)
+    VALUES (${id}, 'tick', 3, 'opus', 'medium', '/home/me/sync/code', ${ref}, 600, 1000000, 10,
+      '[]', ${minutesAgo(30)}, ${status === `running` ? null : minutesAgo(10)}, ${status},
+      ${sql.json({ summary: `Nothing.` })}, ${ref.slice(ref.indexOf(`/`) + 1, ref.indexOf(`#`))})`
+  return id
+}
+
+/** One pass with financy's issues `numbers` open; answers its decisions. */
+async function pass(sql: postgres.Sql, ...numbers: number[]): Promise<readonly Decision[]> {
+  const fake = fakeGh()
+  const open = numbers.map(P1)
+  fake.issues.set(FINANCY, open)
+  for (const repo of [`spy4x/dotfiles`, `spy4x/ringmaster`]) fake.issues.set(repo, [])
+  for (const each of open) fake.views.set(`${FINANCY}#${each.number}`, fake.view(each, FINANCY))
+  const result = await tick({
+    sql,
+    github: ghCli(fake.exec),
+    now: () => NOW,
+    signals: signals(),
+    conditions: conditions(),
+    scan: () => Promise.resolve(true),
+  })
+  return result?.decisions ?? []
+}
+
+const rows = (decisions: readonly Decision[]) => decisions.map((d) => [d.kind, d.issue, d.reason])
+
+/** The inputs a pass with financy live decides on. */
+const liveInputs = (sql: postgres.Sql) =>
+  sql.begin(async (tx) =>
+    await ownInputs(tx as unknown as postgres.Sql, await readInputs(tx, NOW), NOW, LIVE)
+  )
+
+/** When the rest on `REF` ends after the own runs `runs`, newest first, or `null`. */
+async function restAfter(sql: postgres.Sql, runs: Own[]): Promise<Date | null> {
+  await live(sql)
+  for (const run of runs) await own(sql, REF, run)
+  return emptyParkHold((await liveInputs(sql)).endedRuns.get(REF) ?? [], NOW)
+}
+
+Deno.test(`a live issue whose own run parked with nothing done rests an hour, named in its decision`, async () => {
+  await withSchema(async (sql) => {
+    await live(sql)
+    await own(sql, REF)
+    // The mirror's empty park on issue 2 holds nothing on a live project.
+    await oldPark(sql, `${FINANCY}#2`)
+    expect(rows(await pass(sql, 1, 2))).toEqual([
+      [DecisionKind.Skipped, REF, emptyParkHeld(new Date(minutesAgo(10).getTime() + 3600_000))],
+      [DecisionKind.Start, `${FINANCY}#2`, `next in the queue: p1`],
+    ])
+  })
+})
+
+Deno.test(`two own empty parks in a row rest the issue two hours`, async () => {
+  await withSchema(async (sql) => {
+    const runs = [{ startedAt: minutesAgo(30) }, {
+      startedAt: minutesAgo(90),
+      endedAt: minutesAgo(60),
+    }]
+    expect(await restAfter(sql, runs)).toEqual(new Date(minutesAgo(10).getTime() + 2 * 3600_000))
+  })
+})
+
+Deno.test(`an own park with a PR rests nothing`, async () => {
+  await withSchema(async (sql) => {
+    expect(await restAfter(sql, [{ result: { prs: [`${FINANCY}#9`] } }])).toBe(null)
+  })
+})
+
+Deno.test(`an own park with a valid merge rests nothing`, async () => {
+  await withSchema(async (sql) => {
+    const result = { merge: [{ pr: `${FINANCY}#9`, head: HEAD }] }
+    expect(await restAfter(sql, [{ result }])).toBe(null)
+  })
+})
+
+Deno.test(`an own done run after earlier empty parks rests nothing`, async () => {
+  await withSchema(async (sql) => {
+    const runs = [
+      { status: RunStatus.Done, result: { summary: `Done.` } },
+      { startedAt: minutesAgo(90), endedAt: minutesAgo(60) },
+      { startedAt: minutesAgo(150), endedAt: minutesAgo(120) },
+    ]
+    expect(await restAfter(sql, runs)).toBe(null)
+  })
+})
+
+Deno.test(`an own empty park whose rest has passed rests nothing`, async () => {
+  await withSchema(async (sql) => {
+    expect(await restAfter(sql, [{ startedAt: minutesAgo(120), endedAt: minutesAgo(61) }]))
+      .toBe(null)
+  })
+})
+
+Deno.test(`a project that is not live still rests on the mirror's ended runs`, async () => {
+  await withSchema(async (sql) => {
+    await live(sql)
+    await oldPark(sql, `spy4x/seed#1`)
+    await own(sql, `spy4x/seed#1`, { status: RunStatus.Done, startedAt: NOW, endedAt: NOW })
+    const runs = (await liveInputs(sql)).endedRuns.get(`spy4x/seed#1`) ?? []
+    expect(runs.map((run) => run.status)).toEqual([`parked`])
+  })
+})
+
+/** The pushes sent so far, and a pusher that records them. */
+function pushes() {
+  const sent: Push[] = []
+  const push = (each: Push) => {
+    sent.push(each)
+    return Promise.resolve({ sent: true, detail: `sent` })
+  }
+  return { sent, push }
+}
+
+/**
+ * Ends the new engine's lead run on financy's issue `n`, started `startedAt`, as `status` with
+ * `result`, on its claimed queue item, and settles it with `push`. Answers the run's id.
+ */
+async function idleEnd(
+  sql: postgres.Sql,
+  push: ReturnType<typeof pushes>[`push`],
+  n: number,
+  over: Own = {},
+): Promise<string> {
+  const ref = `${FINANCY}#${n}`
+  const id = await own(sql, ref, {
+    status: RunStatus.Waiting,
+    result: { summary: `Waits on the owner.` },
+    startedAt: minutesAgo(60 - n),
+    endedAt: minutesAgo(30 - n),
+    ...over,
+  })
+  await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, run_id,
+      lease_until, planned_at, updated_at)
+    VALUES (${uuidV7()}, ${ref}, 'financy', 'Fix it', 'p1', ${n}, 4, ${id}, ${NOW}, ${NOW}, ${NOW})`
+  await settle(sql, push, id)
+  return id
+}
+
+const settle = async (sql: postgres.Sql, push: ReturnType<typeof pushes>[`push`], id: string) =>
+  await settleRun({
+    sql,
+    github: {
+      isOpen: () => Promise.resolve(true),
+      linkBlockedBy: () => Promise.reject(new Error(`no links in these tests`)),
+    },
+    now: () => NOW,
+    push,
+  }, (await getRun(sql, id))!)
+
+const holds = (sql: postgres.Sql) => sql`SELECT project, until FROM project_idle_holds`
+const TITLE = `financy: nothing the lead can start`
+
+Deno.test(`three idle ends in a row hold the project six hours and push once`, async () => {
+  await withSchema(async (sql) => {
+    const { sent, push } = pushes()
+    await idleEnd(sql, push, 1)
+    await idleEnd(sql, push, 2, { status: RunStatus.Blocked })
+    await idleEnd(sql, push, 3)
+    expect(await holds(sql)).toEqual([{
+      project: `financy`,
+      until: new Date(NOW.getTime() + IDLE_HOLD_MS),
+    }])
+    expect(sent.map((each) => each.title)).toEqual([TITLE])
+  })
+})
+
+Deno.test(`two idle ends hold nothing`, async () => {
+  await withSchema(async (sql) => {
+    const { sent, push } = pushes()
+    await idleEnd(sql, push, 1)
+    await idleEnd(sql, push, 2)
+    expect(await holds(sql)).toEqual([])
+    expect(sent).toEqual([])
+  })
+})
+
+Deno.test(`three idle ends, one with a PR, hold nothing`, async () => {
+  await withSchema(async (sql) => {
+    const { sent, push } = pushes()
+    await idleEnd(sql, push, 1)
+    await idleEnd(sql, push, 2, { result: { prs: [`${FINANCY}#9`] } })
+    await idleEnd(sql, push, 3)
+    expect(await holds(sql)).toEqual([])
+    expect(sent).toEqual([])
+  })
+})
+
+Deno.test(`three idle ends while a hold lasts send no second push`, async () => {
+  await withSchema(async (sql) => {
+    const until = new Date(NOW.getTime() + 3600_000)
+    await sql`INSERT INTO project_idle_holds (project, until) VALUES ('financy', ${until})`
+    const { sent, push } = pushes()
+    for (const n of [1, 2, 3]) await idleEnd(sql, push, n)
+    expect(await holds(sql)).toEqual([{ project: `financy`, until }])
+    expect(sent).toEqual([])
+  })
+})
+
+Deno.test(`a settle or a hold check replayed for the same run sends no second push`, async () => {
+  await withSchema(async (sql) => {
+    const { sent, push } = pushes()
+    await idleEnd(sql, push, 1)
+    await idleEnd(sql, push, 2)
+    const last = await idleEnd(sql, push, 3)
+    await settle(sql, push, last)
+    expect(await holdOnIdleStreak(sql, push, (await getRun(sql, last))!, `financy`, NOW))
+      .toBe(false)
+    expect(sent.map((each) => each.title)).toEqual([TITLE])
+  })
+})
+
+Deno.test(`idle ends that started before the last hold's end do not count`, async () => {
+  await withSchema(async (sql) => {
+    const until = minutesAgo(1)
+    await sql`INSERT INTO project_idle_holds (project, until) VALUES ('financy', ${until})`
+    const { sent, push } = pushes()
+    for (const n of [1, 2, 3]) await idleEnd(sql, push, n)
+    expect(await holds(sql)).toEqual([{ project: `financy`, until }])
+    expect(sent).toEqual([])
+  })
+})
+
+Deno.test(`a held live project's item is skipped with the hold's end`, async () => {
+  await withSchema(async (sql) => {
+    await live(sql)
+    const until = new Date(NOW.getTime() + IDLE_HOLD_MS)
+    await sql`INSERT INTO project_idle_holds (project, until) VALUES ('financy', ${until})`
+    // The mirror's ended hold copy holds nothing on a live project, and its live one is ignored.
+    await sql`INSERT INTO engine_meta (key, value) VALUES ('idle_hold:financy', '2000-01-01T00:00:00Z')`
+    expect(rows(await pass(sql, 1))).toEqual([
+      [DecisionKind.Skipped, REF, projectHeld(until.toISOString())],
+      [DecisionKind.Stopped, null, `1 queued item(s) skipped, none started`],
+    ])
+  })
+})
+
+/** Adds a running run of the old engine marked finishing. */
+async function oldFinishing(sql: postgres.Sql) {
+  const id = await oldPark(sql, `spy4x/seed#4`, `running`)
+  await sql`INSERT INTO engine_events (source_rowid, run_id, at, kind, detail)
+    VALUES (1, ${id}, ${NOW}, 'finishing', 'x')`
+}
+
+Deno.test(`a running own run marked finishing counts beside the old engine's`, async () => {
+  await withSchema(async (sql) => {
+    await live(sql)
+    await oldFinishing(sql)
+    await own(sql, `${FINANCY}#7`, { status: RunStatus.Running, finishing: true })
+    expect((await liveInputs(sql)).finishing).toBe(2)
+  })
+})
+
+Deno.test(`an own run marked finishing that ended does not count`, async () => {
+  await withSchema(async (sql) => {
+    await live(sql)
+    await own(sql, `${FINANCY}#7`, { status: RunStatus.Parked, finishing: true })
+    expect((await liveInputs(sql)).finishing).toBe(0)
+  })
+})
+
+Deno.test(`a running own run not marked finishing does not count`, async () => {
+  await withSchema(async (sql) => {
+    await live(sql)
+    await own(sql, `${FINANCY}#7`, { status: RunStatus.Running })
+    expect((await liveInputs(sql)).finishing).toBe(0)
+  })
+})
+
+Deno.test(`a live item that continues a handoff is a finishing start; a first run is not`, async () => {
+  await withSchema(async (sql) => {
+    await live(sql, 2)
+    await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, handoff,
+        planned_at, updated_at)
+      VALUES (${uuidV7()}, ${REF}, 'financy', 'Fix it', 'p1', 1, 1, 'Next: open the PR.', ${NOW},
+        ${NOW})`
+    const starts = (await pass(sql, 1, 2)).filter((d) => d.kind === DecisionKind.Start)
+    expect(starts.map((d) => [d.issue, d.finishing])).toEqual([
+      [REF, true],
+      [`${FINANCY}#2`, undefined],
+    ])
+  })
+})
+
+Deno.test(`the starter marks a finishing start's run, and leaves a first run unmarked`, async () => {
+  await withSchema(async (sql) => {
+    for (const n of [1, 2]) {
+      await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status,
+          planned_at, updated_at)
+        VALUES (${uuidV7()}, ${`${FINANCY}#${n}`}, 'financy', 'Fix it', 'p1', ${n}, 1, ${NOW},
+          ${NOW})`
+    }
+    const engine: EngineDeps = {
+      sql,
+      runner: fakeRunner(),
+      files: fakeFiles(),
+      exec: () => Promise.reject(new Error(`no process runs here`)),
+      now: () => NOW,
+      sleep: () => Promise.resolve(),
+      env: { get: () => undefined },
+      runsDir: `/state/runs`,
+      self: [`/usr/bin/deno`],
+      engineEnv: {},
+      push: () => Promise.resolve({ sent: false, detail: `no pushes in these tests` }),
+      settle: () => Promise.resolve(),
+      shuttingDown: () => Promise.resolve(false),
+      bootedAt: () => Promise.resolve(null),
+      log: () => {},
+    }
+    const deps: StarterDeps = {
+      oldEngineState: () => Promise.resolve(`inactive\n`),
+      leadBrief: () => Promise.resolve(`The brief.`),
+      readItem: (ref) => readBriefItem(sql, ref),
+      claim: (ref, runId, leaseUntil, now) => claimItem(sql, ref, runId, leaseUntil, now),
+      giveBack: (runId) => giveBackItem(sql, runId, NOW),
+      readParked: () => Promise.resolve(null),
+      claimParked: () => Promise.resolve(false),
+      giveBackParked: () => Promise.resolve(),
+      planBrief: () => Promise.reject(new Error(`no planning run here`)),
+      claimPlan: () => Promise.resolve(false),
+      readRelations: () => Promise.resolve([]),
+      closeDeadRuns: () => Promise.resolve(),
+      signals: { pressure: () => Promise.resolve(null), ciPending: () => Promise.resolve(null) },
+      openLessons: () => Promise.resolve([]),
+      start: (input) => start(engine, input),
+      now: () => NOW,
+      home: `/home/me`,
+      log: () => {},
+    }
+    const decision = (ref: string): Decision => ({
+      kind: DecisionKind.Start,
+      reason: `p1`,
+      project: `financy`,
+      issue: ref,
+      rank: 1,
+      waitsOn: [],
+    })
+    await startDecided([{ ...decision(REF), finishing: true }, decision(`${FINANCY}#2`)], deps)
+    expect(await sql`SELECT issue, finishing FROM runs ORDER BY issue`).toEqual([
+      { issue: REF, finishing: true },
+      { issue: `${FINANCY}#2`, finishing: false },
+    ])
+  })
+})

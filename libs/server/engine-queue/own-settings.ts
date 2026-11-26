@@ -7,7 +7,11 @@
  */
 import type postgres from "postgres"
 import { DAILY_BUDGET_USD, type LoadLimits } from "@domain/engine"
+import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
+import { EMPTY_PARK_RUNS, type EndedRun } from "./holds.ts"
+import { readOwnIdleHolds } from "./idle-hold.ts"
 import { type Inputs, planningOf, readPaused, type Usage, USAGE_MAX_AGE_MS } from "./mirror.ts"
+import { projectOf } from "./refs.ts"
 import { liveProjects, readPlanInputs } from "./store.ts"
 
 /** The `engine_usage` row. */
@@ -95,6 +99,54 @@ export function readOwnProjects(sql: postgres.Sql) {
     ORDER BY p.added, p.position, p.name`
 }
 
+/** What the new engine's own runs give a pass with live projects ({@link withOwnRuns}). */
+export interface OwnRuns {
+  /** Each project's own idle hold (`project_idle_holds`), an ISO time, ended or not. */
+  idleHolds: Map<string, string>
+  /** The live projects' issues' last ended own runs, newest first. */
+  endedRuns: Map<string, EndedRun[]>
+  /** The own running runs marked finishing (`runs.finishing`). */
+  finishing: number
+}
+
+/**
+ * `inputs` with the `live` projects' idle holds and issues' ended runs taken from `own` only, never
+ * from the mirror, and the own finishing runs added to the old engine's, which may still run.
+ */
+export function withOwnRuns(inputs: Inputs, live: ReadonlySet<string>, own: OwnRuns): Inputs {
+  const mirrored = <T>(map: Map<string, T>, key: (k: string) => string) =>
+    [...map].filter(([k]) => !live.has(key(k)))
+  return {
+    ...inputs,
+    idleHolds: new Map([
+      ...mirrored(inputs.idleHolds, (project) => project),
+      ...[...own.idleHolds].filter(([project]) => live.has(project)),
+    ]),
+    endedRuns: new Map([...mirrored(inputs.endedRuns, projectOf), ...own.endedRuns]),
+    finishing: inputs.finishing + own.finishing,
+  }
+}
+
+/** The new engine's own runs for the `live` projects, read inside the tick's transaction. */
+export async function readOwnRuns(tx: postgres.Sql, live: ReadonlySet<string>): Promise<OwnRuns> {
+  const ended = await tx<
+    { issue: string; status: RunStatus; startedAt: Date; endedAt: Date | null; result: unknown }[]
+  >`
+    SELECT issue, status, started_at AS "startedAt", ended_at AS "endedAt", result FROM (
+      SELECT *, row_number() OVER (PARTITION BY issue ORDER BY started_at DESC, id DESC) AS n
+        FROM runs WHERE issue IS NOT NULL AND status <> ${RunStatus.Running}
+         AND split_part(split_part(issue, '#', 1), '/', 2) = ANY(${tx.array([...live])})) r
+     WHERE n <= ${EMPTY_PARK_RUNS} ORDER BY issue, n`
+  const endedRuns = new Map<string, EndedRun[]>()
+  for (const { issue, status, ...run } of ended) {
+    endedRuns.set(issue, [...endedRuns.get(issue) ?? [], { ...run, status: STATUS_NAMES[status] }])
+  }
+  const [{ finishing }] = await tx<{ finishing: number }[]>`
+    SELECT COUNT(*)::int AS finishing FROM runs
+     WHERE status = ${RunStatus.Running} AND finishing`
+  return { idleHolds: await readOwnIdleHolds(tx), endedRuns, finishing }
+}
+
 /**
  * `mirrored` with the pause, budget, lead limits, project stops, focus and usage replaced by the new
  * engine's own, read inside the tick's transaction, and the ceiling and the load-hold limits too once they are
@@ -102,12 +154,14 @@ export function readOwnProjects(sql: postgres.Sql) {
  * the mirror gives no lead limit keeps its mirrored planning order and input too, so it is not
  * planned again on every pass. A focus repository's planning input is the starter's own
  * (`tick_plan_inputs`) when that is newer than the mirrored one, and so is its order once a
- * planning run's answer gave one (`apply-plan.ts`).
+ * planning run's answer gave one (`apply-plan.ts`). The `live` projects' idle holds, empty-park
+ * rests and the finishing count read the own runs too ({@link withOwnRuns}).
  */
 export async function ownInputs(
   tx: postgres.Sql,
   mirrored: Inputs,
   now: Date,
+  live: ReadonlySet<string>,
 ): Promise<Inputs> {
   const [budget] = await tx<{ usd: number }[]>`SELECT usd FROM daily_budget`
   const [usage] = await tx<UsageRow[]>`SELECT session, weekly, read_at FROM engine_usage`
@@ -128,17 +182,21 @@ export async function ownInputs(
     planInputs.set(repo, { at: own.at, refs: own.refs })
     if (own.order) orders.set(repo, own.order)
   }
-  return {
-    ...mirrored,
-    orders,
-    planInputs,
-    paused: await readOwnPause(tx, now),
-    budgetUsd: budget?.usd ?? DAILY_BUDGET_USD,
-    ceiling: ceiling === undefined ? mirrored.ceiling : ceiling,
-    loadLimits: loadLimits ?? mirrored.loadLimits,
-    limits: new Map(limits.map((row) => [row.project, row.max_leads])),
-    stops: new Map(stops.map((row) => [row.project, row.reason])),
-    focus,
-    usage: ownUsage(usage, now),
-  }
+  return withOwnRuns(
+    {
+      ...mirrored,
+      orders,
+      planInputs,
+      paused: await readOwnPause(tx, now),
+      budgetUsd: budget?.usd ?? DAILY_BUDGET_USD,
+      ceiling: ceiling === undefined ? mirrored.ceiling : ceiling,
+      loadLimits: loadLimits ?? mirrored.loadLimits,
+      limits: new Map(limits.map((row) => [row.project, row.max_leads])),
+      stops: new Map(stops.map((row) => [row.project, row.reason])),
+      focus,
+      usage: ownUsage(usage, now),
+    },
+    live,
+    await readOwnRuns(tx, live),
+  )
 }

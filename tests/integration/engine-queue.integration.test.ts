@@ -1988,7 +1988,7 @@ Deno.test(`with a live project, an own lead limit of 0 over a mirrored 3 starts 
       VALUES ('financy', 0, 1)`
     expect(await tickRows(sql)).toEqual([[DecisionKind.Stopped, null, NO_FOCUS]])
     const own = await sql.begin(async (tx) =>
-      ownInputs(tx as unknown as postgres.Sql, await readInputs(tx, NOW), NOW)
+      ownInputs(tx as unknown as postgres.Sql, await readInputs(tx, NOW), NOW, new Set([`financy`]))
     )
     expect(own.limits.get(`financy`)).toBe(0)
   })
@@ -2016,7 +2016,7 @@ Deno.test(`the own focus lists mirrored projects by position, then added ones, e
       VALUES ('oko', 'spy4x/oko'), ('financy', ${FINANCY})`
     await sql`INSERT INTO project_lead_limits (project, max_leads, updated_by) VALUES ('oko', 1, 1)`
     const inputs = await sql.begin(async (tx) =>
-      await ownInputs(tx as unknown as postgres.Sql, await readInputs(tx, NOW), NOW)
+      await ownInputs(tx as unknown as postgres.Sql, await readInputs(tx, NOW), NOW, new Set())
     )
     expect(inputs.focus).toEqual([FINANCY, `spy4x/seed`, `spy4x/oko`])
   })

@@ -116,6 +116,8 @@ export interface StartInput {
   issue?: string
   /** Why the starter starts it, for a follow-up run; none for a fresh one. */
   cause?: FollowUpCause
+  /** It finishes work, so the load hold counts it while it runs (`runs.finishing`). */
+  finishing?: boolean
 }
 
 /** Each mode's name, as the CLI prints it. */
@@ -175,7 +177,9 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
     result: null,
     cause: input.cause ?? null,
   }
-  if (!await insertRun(deps.sql, run)) return fail(`a lead already runs on ${run.issue}`)
+  if (!await insertRun(deps.sql, run, input.finishing === true)) {
+    return fail(`a lead already runs on ${run.issue}`)
+  }
   const paths = runFiles(deps.runsDir, run.id)
   const started = await (async () => {
     try {

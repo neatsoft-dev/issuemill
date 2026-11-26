@@ -178,7 +178,14 @@ Deno.test(`a start decision without a cause starts one lead run with the lead's 
     brief:
       `The brief.\n\n## Your issue\n\n- Issue: ${ISSUE}\n- Title: Fix the thing\n- Source: p1\n` +
       `- Why now: next in the queue: p1\n\n## Open lessons\n\nNone yet.`,
+    finishing: false,
   }])
+})
+
+Deno.test(`a start decision the tick marks finishing starts a run marked finishing`, async () => {
+  const { deps, inputs } = fake()
+  await startDecided([{ ...decision(ISSUE), finishing: true }], deps)
+  expect(inputs.map((input) => input.finishing)).toEqual([true])
 })
 
 Deno.test(`decisions start in order and only the start kind starts a run`, async () => {
@@ -670,6 +677,7 @@ Deno.test(`a continue decision starts a handoff follow-up from the parked row's 
       `${PARKED.id}, from its handoff\n\n## The last run's handoff\n\n${PARKED.handoff}\n\n` +
       `## Open lessons\n\nNone yet.`,
     cause: `handoff`,
+    finishing: true,
   }])
 })
 

@@ -29,7 +29,7 @@ The tick writes only this instance's tables, never the mirror's or GitHub.
 | The usage cache      | Session and weekly usage, as the old engine cached it, on a pass with no live project. The tick never runs `claude -p /usage`; the dispatcher does, for `engine_usage`.                          |
 | Own settings         | On a pass with a live project: the pause, daily budget, lead limits, focus, usage, ceiling and load limits in the table below.                                                                    |
 | GitHub, through `gh` | Focus repositories' issues and milestones, tooling fixes from `spy4x/dotfiles` and `spy4x/ringmaster`, blockers, stale claims, the checks of pull requests a handoff names, and every 10 minutes "Waiting on you" and the owner's open PRs with their comments (the gate sweep). |
-| This instance's `runs` | The new engine's running runs, which take lead slots as the old engine's do, and today's spend: each run's cost or, without one, its estimate, added to the old engine's. |
+| This instance's `runs` | The new engine's running runs, which take lead slots as the old engine's do, and today's spend: each run's cost or, without one, its estimate, added to the old engine's. For a live project also its ended runs and finishing marks (table below). |
 
 A missing mirror row means the old engine's default. "Waiting on you" covers every registered
 repository ([engine-waiting.md](engine-waiting.md)).
@@ -49,6 +49,9 @@ changing once the old engine is off (`own-settings.ts`):
 | Overall ceiling | `engine_ceiling` ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)), 0 meaning none, in the tick and the dispatcher; with no row, the mirrored `max_leads`. |
 | Load limits     | `engine_load_limits` ([Set the load limits](#set-the-load-limits)), all five at once; with no row, the mirrored ones. |
 | Project stops   | `project_stops` ([engine-projects.md](engine-projects.md#stop-a-project)): a stopped project starts, continues and plans nothing. The old engine has no such stop, so a pass with no live project reads none. |
+| Idle holds      | A live project's from `project_idle_holds` only ([Idle holds](#idle-holds)); another project's from the mirror's `idle_hold:<project>`. |
+| Empty parks     | A live project's issue's last ended runs from `runs` only, never `engine_runs`; another project's from the mirror.                         |
+| Finishing runs  | The old engine's running runs marked `finishing` in `engine_events`, plus the own running runs with `runs.finishing` set.                     |
 
 ### A live project owns its queue
 
@@ -158,7 +161,9 @@ The rest runs in one transaction; another tick running at the same time makes th
    except finishing runs: parked continuations, and items with a handoff or a merge to finish
    (`merge_after` or `merge_stopped`) in the old engine's queue that are `queued`, or `waiting` and
    queued again by its `requeueWaiting` in the same pass. Those pass while fewer than `load_finish_cap` (default 2, 0 for none) are active, counting the old
-   engine's running runs marked `finishing` and the ones this pass would start. The pass
+   engine's running runs marked `finishing`, with a live project also the own running runs marked
+   finishing (`runs.finishing`, set by the starter on a continuation and on a `start` with a
+   handoff or a merge to finish), and the ones this pass would start. The pass
    ends with one `stopped` row that says why and how many it let through, unless a full ceiling or
    step 4 ends it first. Each held pass adds a row to `tick_load_holds`.
 
@@ -252,9 +257,11 @@ The rest runs in one transaction; another tick running at the same time makes th
      `its project is stopped: <reason>`);
    - `skipped`, checked next, before the lead slot (`holds.ts`,
      [spy4x/ringmaster#405](https://github.com/spy4x/ringmaster/issues/405)): its project's idle
-     hold (`engine_meta` key `idle_hold:<project>`) has not ended (reason
+     hold (`engine_meta` key `idle_hold:<project>`; for a live project `project_idle_holds`, see
+     [Idle holds](#idle-holds)) has not ended (reason
      `its project is held until <ISO time>`, or `until unpaused`); else its last ended runs (up to
-     6, any name or mode, newest first) parked with nothing done: no PR, no valid merge or pipeline
+     6, any name or mode, newest first; for a live project's issue the own `runs` only) parked
+     with nothing done: no PR, no valid merge or pipeline
      watch in the answer, and no tag or release named in its summary or handoff. `n` such parks in
      a row hold it 1 hour, doubled for each further one, at most 24 hours, after the newest ended
      (reason `parked with nothing done, held until <ISO time>`). The times are UTC, where the old
@@ -388,8 +395,9 @@ decision only too: the tick publishes, tags and pushes nothing and calls neither
 Woodpecker for them. The old tick resolves a failed release by reading GitHub and JSR; the shadow
 tick reads the mirror, so a failed release holds its repository until the mirror shows `resolved`.
 An item with an unfinished release is skipped like one the old tick merges, and takes no lead slot.
-The idle hold is read, never set: the old engine sets it after an idle streak. Not here yet:
-answers, leases, the hold's setting, and the merges and releases themselves, which the old engine
+The mirrored idle hold is read, never set: the old engine sets it after an idle streak. A live
+project's hold is set here ([Idle holds](#idle-holds)). Not here yet: answers, leases, and the
+merges and releases themselves, which the old engine
 does until the handover (spy4x/ringmaster#60).
 
 ## When a pass runs
@@ -559,8 +567,9 @@ The lead run starts outside the queue (`startUnqueued`, `starter.ts`), with the 
 brief, but only where a queue start could: the tick hands merge on green what its pass left of the
 room (`leadRoom`, `merge-green.ts`). A stop (paused, the budget, the ceiling, usage), the load hold
 or no focus holds every one; the headroom hold holds one outside the focus; the project's stop
-([engine-projects.md](engine-projects.md#stop-a-project)), its idle hold
-(`agent-run stop --project`) and the item's empty-park hold hold it; the ceiling and the project
+([engine-projects.md](engine-projects.md#stop-a-project)), its idle hold (`project_idle_holds`;
+the old `agent-run stop --project` holds only a project that is not live) and the item's empty-park
+hold hold it; the ceiling and the project
 limits count the queue's starts of the pass and each red lead run before it; a running run that
 works on the item holds it. A held head writes no row, so a later sweep tries again. The old
 queue's hold does not apply, since a live project has none, and neither does the tooling hold,
@@ -916,6 +925,19 @@ A Mark done of any other ask, a GitHub question or a mirrored ask, is only poste
 ([Answers posted on GitHub](#answers-posted-on-github)). Undo is refused once the answer is
 applied, and an Undo that commits while a pass runs fails that pass, as for a decision.
 
+### Idle holds
+
+A live project whose own lead runs keep ending with nothing started is held, as in the old engine
+(`idle-hold.ts`). When a run that claimed a queue item ends `waiting` or `blocked` and its item
+settles, the project's last 3 ended lead runs (any of its issues, newest first) that started after
+its stored hold are read. All 3 `waiting` or `blocked` with no PR in the answer → the project is
+held 6 hours from now in `project_idle_holds`, and one push goes out:
+`<project>: nothing the lead can start`, naming the 3 issues and the hold's end. Only runs started
+after the stored hold count, so a run settled again, or one that ends while the hold lasts, sends
+nothing; two ends at once take one lock. Resuming the engine (`engine.pause.set` to `null`, even
+when it was not paused) sets every hold that still lasts to the resume time, as the old `unpause`.
+The row stays: the next streak counts only runs started after it.
+
 ## Set the load limits
 
 The command `engine.load_limits.set` sets the engine's own load-hold limits, all five at once:
@@ -970,6 +992,7 @@ engine's file. No page shows the limits yet, so the command is sent over the soc
 | `tick_load_holds` | One row per held pass: signal, value, limit and what it let through; kept for 30 days |
 | `tick_red_mains`  | One row per red streak the tick has decided, or the dispatcher found on a live project (`repo`, `pipeline`, `issue`, `pushed`), deleted when main is green |
 | `tick_release_steps` | One row per release and stage the tick has recorded (`release_id`, `stage`)         |
+| `project_idle_holds` | One row per live project ever held after an idle streak: `until`, ended or not   |
 | `tick_push_marks` | One row per trouble push sent (`key`, `value`): [trouble pushes](#trouble-pushes) |
 
 A queued item of a project set to `shadow = false` gets `start`, and its parked runs get
