@@ -6,6 +6,7 @@ import { dispatch } from "./dispatcher.ts"
 import type { Exec } from "./github.ts"
 import type { Usage } from "./mirror.ts"
 import {
+  NO_SESSION_LINE,
   parseUsage,
   readUsage,
   USAGE_READ_EVERY_MS,
@@ -20,6 +21,20 @@ Current week (all models): 61% used · resets Nov 25, 2am (Asia/Ho_Chi_Minh)
 Current week (Fable): 6% used · resets Nov 25, 2am (Asia/Ho_Chi_Minh)
 
 What's contributing to your usage?
+`
+/** Real output of 2026-11-26, with no 5-hour window open and a warning line first. */
+const OUTPUT_WITHOUT_SESSION =
+  `Warning: Code Mode (experimental) isn't available: for now it only works in the terminal, with claude -p, and in Agent SDK apps, and not in cloud, remote, or prewarmed sessions. Starting with the ordinary tools.
+You are currently using your subscription to power your Claude Code usage
+
+Current week (all models): 2% used · resets Dec 2, 2am (Asia/Ho_Chi_Minh)
+Current week (Fable): 0% used · resets Dec 2, 2am (Asia/Ho_Chi_Minh)
+
+What's contributing to your usage?
+Approximate · sessions on this machine only · shares overlap
+
+Last 24h · 5094 requests · 23 sessions
+  40%  Start fresh when you switch tasks · run /clear
 `
 const SESSION = `Current session: 19% used · resets Nov 19, 12:50pm (Asia/Ho_Chi_Minh)`
 const WEEKLY = `Current week (all models): 61% used · resets Nov 25, 2am (Asia/Ho_Chi_Minh)`
@@ -49,7 +64,7 @@ interface World {
 
 /** A refresher on an in-memory store, with a clock the test moves. */
 function world({ live = true, row = null, run, failSave, failLive }: World = {}) {
-  const state = { now: NOW, row, calls: [] as string[][], saves: 0 }
+  const state = { now: NOW, row, calls: [] as string[][], saves: 0, logged: [] as string[] }
   const refresh = usageRefresher({
     run: (argv, options) => {
       state.calls.push(argv)
@@ -66,6 +81,7 @@ function world({ live = true, row = null, run, failSave, failLive }: World = {})
       },
     },
     now: () => state.now,
+    log: (text) => state.logged.push(text),
   })
   return { state, refresh }
 }
@@ -101,12 +117,38 @@ Deno.test(`the Fable line is never taken as the weekly usage`, () => {
   expect(parseUsage(`${SESSION}\n${FABLE}`)).toBeNull()
 })
 
-Deno.test(`output without the session line is unknown usage`, () => {
-  expect(parseUsage(`${WEEKLY}\n${FABLE}`)).toBeNull()
+Deno.test(`real output without a session line, after a warning line, reads session 0`, () => {
+  expect(parseUsage(OUTPUT_WITHOUT_SESSION)).toEqual({ session: 0, weekly: 2 })
+})
+
+Deno.test(`output without the session line reads session 0`, () => {
+  expect(parseUsage(`${WEEKLY}\n${FABLE}`)).toEqual({ session: 0, weekly: 61 })
+})
+
+Deno.test(`output with neither line is unknown usage`, () => {
+  expect(parseUsage(`You are currently using your subscription\n${FABLE}`)).toBeNull()
 })
 
 Deno.test(`output without the weekly line is unknown usage`, () => {
   expect(parseUsage(SESSION)).toBeNull()
+})
+
+Deno.test(`a renamed session line is unknown usage, not session 0`, () => {
+  expect(parseUsage(`Current session (5h): 40% used\n${WEEKLY}`)).toBeNull()
+})
+
+Deno.test(`a reading without a session line logs one warning and is stored`, async () => {
+  const { state, refresh } = world({ run: () => Promise.resolve(ran(OUTPUT_WITHOUT_SESSION)) })
+  await refresh()
+  expect(state.logged).toEqual([NO_SESSION_LINE])
+  expect(state.row?.usage).toEqual({ session: 0, weekly: 2 })
+})
+
+Deno.test(`a reading with a session line logs nothing`, async () => {
+  const { state, refresh } = world()
+  await refresh()
+  expect(state.logged).toEqual([])
+  expect(state.row?.usage).toEqual(READ)
 })
 
 Deno.test(`lines without the resets tail still parse`, () => {

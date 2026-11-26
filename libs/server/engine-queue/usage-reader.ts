@@ -17,19 +17,40 @@ export const USAGE_READ_TIMEOUT_MS = 60_000
 
 const USAGE_COMMAND = [`claude`, `-p`, `/usage`, `--no-session-persistence`]
 const SESSION_LINE = /^Current session: (\d{1,3})% used/m
+const SESSION_START = /^Current session/m
 const WEEKLY_LINE = /^Current week \(all models\): (\d{1,3})% used/m
 
-/** The usage in the output of `claude -p /usage`, or `null` unless both lines are there. */
+/** The warning a reading without a session line logs. */
+export const NO_SESSION_LINE =
+  `dispatcher: claude -p /usage printed no session line; session usage reads 0 and the session stop is off`
+
+/**
+ * The usage in the output of `claude -p /usage`, or `null` without the weekly line or with a line
+ * starting `Current session` it cannot read. Claude Code 2.1.331 prints no session line, even while
+ * sessions run, so a missing one reads as session 0, which means "not known": the session stop is
+ * off until the line comes back, and only the weekly stop guards the engine.
+ */
 export function parseUsage(text: string): Usage | null {
-  const session = SESSION_LINE.exec(text)
   const weekly = WEEKLY_LINE.exec(text)
-  return session && weekly ? { session: Number(session[1]), weekly: Number(weekly[1]) } : null
+  if (!weekly) return null
+  const session = SESSION_LINE.exec(text)
+  if (!session && SESSION_START.test(text)) return null
+  return { session: session ? Number(session[1]) : 0, weekly: Number(weekly[1]) }
 }
 
-/** Reads usage through `run`; `null` when the command fails or prints no usage. */
-export async function readUsage(run: Exec): Promise<Usage | null> {
+/**
+ * Reads usage through `run`; `null` when the command fails or prints no usage. A reading without a
+ * session line calls `warn` with {@link NO_SESSION_LINE}.
+ */
+export async function readUsage(
+  run: Exec,
+  warn: (text: string) => void = () => {},
+): Promise<Usage | null> {
   const result = await run(USAGE_COMMAND, { signal: AbortSignal.timeout(USAGE_READ_TIMEOUT_MS) })
-  return result.success ? parseUsage(result.stdout) : null
+  if (!result.success) return null
+  const usage = parseUsage(result.stdout)
+  if (usage && !SESSION_START.test(result.stdout)) warn(NO_SESSION_LINE)
+  return usage
 }
 
 /** What the refresher needs from the database. */
@@ -65,6 +86,8 @@ export interface UsageRefresherDeps {
   run: Exec
   store: UsageStore
   now(): Date
+  /** Takes the warning of a reading without a session line. */
+  log(text: string): void
 }
 
 /**
@@ -85,7 +108,7 @@ export function usageRefresher(deps: UsageRefresherDeps): () => Promise<void> {
     const readAt = await deps.store.readAt()
     if (readAt && recent(readAt)) return
     lastAttempt = deps.now()
-    const usage = await readUsage(deps.run)
+    const usage = await readUsage(deps.run, deps.log)
     if (!usage) throw new Error(`claude -p /usage failed or printed no usage`)
     await deps.store.save(usage, deps.now())
   }

@@ -407,7 +407,13 @@ free slot, a pass still runs every 10 minutes, so what waits on the owner stays 
 copies the old engine every 5 minutes, so a pass can come that much after the old engine's.
 
 Before each read, while a project is live, the dispatcher refreshes `engine_usage` with
-`claude -p /usage --no-session-persistence`, killed after 60 seconds. It tries at most once every
+`claude -p /usage --no-session-persistence`, killed after 60 seconds. It takes the weekly usage
+from the line starting `Current week (all models): N% used` and the session usage from the line
+starting `Current session: N% used`; other lines are ignored. Claude Code 2.1.331 prints no session
+line, even while sessions run. A missing one reads as session 0, which means "not known": the 90%
+session stop does not apply until the line comes back, only the weekly stop guards the engine,
+and each such reading logs one `dispatcher: claude -p /usage printed no session line` warning. No
+weekly line, or a line starting `Current session` it cannot read, is a failed read. It tries at most once every
 6 minutes, also after a failure, and a restart makes no call while the stored reading is younger
 than that. A failed read or write is one `dispatcher: usage not refreshed` line, keeps the stored
 reading and never skips the poll.

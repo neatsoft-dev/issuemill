@@ -395,6 +395,7 @@ const refresherAt = (sql: postgres.Sql, session: number, now = NOW) =>
       }),
     store: usageStore(sql),
     now: () => now,
+    log: () => {},
   })
 
 Deno.test(`the refresher's reading lets a live tick start, and 90% of the session stops it`, async () => {
