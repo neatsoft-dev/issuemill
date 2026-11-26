@@ -120,15 +120,32 @@ describe("the Keyboard shortcuts dialog", () => {
   })
 })
 
-describe("the Keyboard shortcuts dialog's height", () => {
-  it("is pinned when the switch is pressed, so the switch stays put, and freed once it closes", async () => {
+describe("the Keyboard shortcuts switch under the pointer", () => {
+  it("pins the dialog's and the list's height on a press, so the list never shrinks under the footer, and frees both once it closes", async () => {
     await mount(true)
     const dialog = document.querySelector<HTMLDialogElement>("dialog")!
-    expect(dialog.style.minHeight).toBe("")
+    const list = document.querySelector("dialog > footer")!.previousElementSibling as HTMLElement
+    expect(list.querySelector("dl")).not.toBeNull()
+    expect([dialog.style.height, list.style.minHeight, list.style.flexShrink]).toEqual(["", "", ""])
     await act(() => document.querySelector<HTMLButtonElement>("[role=switch]")!.click())
-    expect(dialog.style.minHeight).toMatch(/^\d+px$/)
+    expect(dialog.style.height).toMatch(/^\d+px$/)
+    expect(list.style.minHeight).toMatch(/^\d+px$/)
+    expect(list.style.flexShrink).toBe("0")
     await mount(false, ROWS, false)
-    expect(dialog.style.minHeight).toBe("")
+    expect([dialog.style.height, list.style.minHeight, list.style.flexShrink]).toEqual(["", "", ""])
+  })
+
+  it("scrolls the dialog by as much as the rows that come back push the switch down", async () => {
+    await mount(false)
+    const dialog = document.querySelector<HTMLDialogElement>("dialog")!
+    const footer = document.querySelector<HTMLElement>("[data-e2e=shortcuts-footer]")!
+    // happy-dom lays nothing out: the footer reports the top the test sets.
+    let top = 700
+    footer.getBoundingClientRect = () => ({ top } as DOMRect)
+    await act(() => footer.querySelector<HTMLButtonElement>("[role=switch]")!.click())
+    top = 790
+    await mount(true)
+    expect(dialog.scrollTop).toBe(90)
   })
 })
 

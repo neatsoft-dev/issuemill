@@ -1,5 +1,5 @@
 import type { JSX } from "preact"
-import { useEffect, useRef } from "preact/hooks"
+import { useEffect, useLayoutEffect, useRef } from "preact/hooks"
 import { activeShortcuts } from "@spy4x/preact-ui/hotkeys"
 import { ShortcutsDialog } from "@spy4x/preact-ui/shortcuts-dialog"
 import { ToggleField } from "@spy4x/preact-ui/toggle-field"
@@ -65,8 +65,8 @@ export interface ShortcutsProps {
 /**
  * The "Keyboard shortcuts" dialog: the rows that work now (preact-ui's `activeShortcuts`), the same list the
  * app binds, so it never shows a key that does nothing. Its footer says when shortcuts do not
- * work and holds the switch that turns the single keys off on this device; the dialog keeps its
- * height while it is open after the switch is pressed, so the switch stays under the pointer.
+ * work and holds the switch that turns the single keys off on this device; once the switch is
+ * pressed, the dialog keeps its height and scrolls so the switch stays under the pointer.
  */
 export function ShortcutsList(
   { rows, open, onClose, singleKeys, onSingleKeys }: ShortcutsProps,
@@ -77,27 +77,45 @@ export function ShortcutsList(
     description: t.t(row.description),
     group: t.t(row.group),
   }))
-  // The switch drops or restores rows, and the dialog is centred, so it would jump away from the
-  // pointer. A press on the switch pins the dialog's height until it closes, and the footer keeps
-  // to the bottom (`[&>footer]:mt-auto`), so the switch stays where it was.
-  const pinned = useRef<HTMLDialogElement | null>(null)
+  // The switch drops or restores the rows above it, so it would jump away from the pointer. A press
+  // on the switch pins, until the dialog closes, the dialog's height (it is centred, so its top
+  // stays too) and the list's (the part above the footer, which then neither shrinks nor gives way
+  // to the footer). Rows that come back still grow the list, so the dialog scrolls by as much as
+  // the switch moved, and the switch stays where it was.
+  const pinned = useRef<
+    { dialog: HTMLDialogElement; list: HTMLElement; footer: HTMLElement; top: number } | null
+  >(null)
   useEffect(() => {
     if (open || !pinned.current) return
-    pinned.current.style.removeProperty("min-height")
+    const { dialog, list } = pinned.current
+    dialog.style.removeProperty("height")
+    list.style.removeProperty("min-height")
+    list.style.removeProperty("flex-shrink")
     pinned.current = null
   }, [open])
+  useLayoutEffect(() => {
+    const anchor = pinned.current
+    if (!anchor) return
+    const top = anchor.footer.getBoundingClientRect().top
+    anchor.dialog.scrollTop += top - anchor.top
+    anchor.top = anchor.footer.getBoundingClientRect().top
+  }, [singleKeys])
   const keepHeight = (event: JSX.TargetedMouseEvent<HTMLDivElement>) => {
-    const dialog = event.currentTarget.closest("dialog")
-    if (!dialog) return
-    dialog.style.minHeight = `${dialog.offsetHeight}px`
-    pinned.current = dialog
+    const footer = event.currentTarget
+    const dialog = footer.closest("dialog")
+    const list = footer.closest("footer")?.previousElementSibling
+    if (!dialog || !(list instanceof HTMLElement)) return
+    dialog.style.height = `${dialog.offsetHeight}px`
+    list.style.minHeight = `${list.offsetHeight}px`
+    list.style.flexShrink = `0`
+    pinned.current = { dialog, list, footer, top: footer.getBoundingClientRect().top }
   }
   return (
     <ShortcutsDialog
       open={open}
       onClose={onClose}
       shortcuts={active}
-      class="sm:max-w-lg [&>footer]:mt-auto"
+      class="sm:max-w-lg"
       footer={
         <div class="w-full" data-e2e="shortcuts-footer" onClickCapture={keepHeight}>
           <ToggleField

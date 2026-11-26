@@ -191,6 +191,10 @@ test.describe("keyboard shortcuts", () => {
             dialog.getAnimations({ subtree: true }).map((animation) => animation.finished),
           )
         )
+        // On a phone the list outgrows the screen and the dialog scrolls. A click scrolls the
+        // switch into view before it presses; hovering first scrolls the same way, so `before` is
+        // where the pointer is.
+        await toggle.hover()
         const before = await toggle.boundingBox()
         await toggle.click()
         await expect(toggle).toHaveAttribute("aria-checked", "false")
@@ -199,6 +203,35 @@ test.describe("keyboard shortcuts", () => {
         await expect(toggle).toHaveAttribute("aria-checked", "true")
         const on = await toggle.boundingBox()
         expect([off?.y, on?.y], `width ${width}`).toEqual([before?.y, before?.y])
+
+        // Opened with the single keys off, turning them on brings rows back above the switch.
+        await toggle.click()
+        await expect(toggle).toHaveAttribute("aria-checked", "false")
+        await page.keyboard.press("Escape")
+        await expect(list).toBeHidden()
+        await press(page, "Control+k")
+        await expect(page.locator("[data-e2e=palette]")).toBeVisible()
+        await page.keyboard.type("Keyboard shortcuts")
+        await page.getByRole("option", { name: /Keyboard shortcuts/ }).first().click()
+        await expect(list).toBeVisible()
+        await list.evaluate((dialog) =>
+          Promise.all(
+            dialog.getAnimations({ subtree: true }).map((animation) => animation.finished),
+          )
+        )
+        await toggle.hover()
+        const offStart = await toggle.boundingBox()
+        await toggle.click()
+        await expect(toggle).toHaveAttribute("aria-checked", "true")
+        const onFromOff = await toggle.boundingBox()
+        expect(onFromOff?.y, `width ${width}, opened off`).toBe(offStart?.y)
+        // No row is drawn over the footer.
+        const gap = await list.evaluate((dialog) => {
+          const rows = dialog.querySelectorAll("dl > div")
+          const last = rows[rows.length - 1].getBoundingClientRect()
+          return dialog.querySelector("footer")!.getBoundingClientRect().top - last.bottom
+        })
+        expect(gap, `width ${width}, opened off`).toBeGreaterThanOrEqual(0)
         await page.keyboard.press("Escape")
         await expect(list).toBeHidden()
       }
