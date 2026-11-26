@@ -188,17 +188,23 @@ export interface DispatcherDeps {
   /** Waits `ms`, or less when the loop's signal aborts. */
   sleep(ms: number): Promise<void>
   log(text: string): void
+  /** Tells the service manager's watchdog the loop is alive; without it nobody is told. */
+  beat?(): Promise<void>
 }
 
 /**
  * Poll and start passes until `signal` aborts, one pass at a time: the next poll waits for the
- * pass to end, and an abort during a pass stops the loop after it. Each poll first refreshes the
- * usage reading; a failed refresh is logged and that poll goes on, and an abort during it ends the
- * loop. A failed read or pass is logged and the loop goes on.
+ * pass to end, and an abort during a pass stops the loop after it. Each poll first beats the
+ * watchdog, then refreshes the usage reading; a failed beat or refresh is logged and that poll goes
+ * on, and an abort during the refresh ends the loop. A failed read or pass is logged and the loop
+ * goes on.
  */
 export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promise<void> {
   let memo = START
   while (!signal.aborted) {
+    await deps.beat?.().catch((error) =>
+      deps.log(`dispatcher: watchdog not told: ${error instanceof Error ? error.message : error}`)
+    )
     try {
       await deps.refreshUsage()
     } catch (error) {

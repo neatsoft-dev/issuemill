@@ -32,6 +32,7 @@ Install or refresh it; `restart` makes a running dispatcher load the new code:
 ```sh
 cd /home/spy4x/apps/ringmaster-next
 systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-dispatcher.service"
+systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-dispatcher-failed.service"
 systemctl --user daemon-reload
 systemctl --user enable --now ringmaster-next-engine-dispatcher.service
 systemctl --user restart ringmaster-next-engine-dispatcher.service
@@ -46,6 +47,34 @@ journalctl --user -u ringmaster-next-engine-dispatcher.service -n 20 --no-pager
 
 To stop it, `systemctl --user disable --now ringmaster-next-engine-dispatcher.service`. It ends
 after the pass it is in. The old engine is untouched either way.
+
+### When the dispatcher stops
+
+Two cases send one urgent push each through `deno task engine:push`
+([engine-pushes.md](engine-pushes.md)), with the command that shows why:
+
+- **It crash-loops.** systemd restarts a crashed dispatcher 30 seconds later. Past 5 starts in 10
+  minutes it stops restarting, the unit fails, and its `OnFailure=` starts
+  `ringmaster-next-engine-dispatcher-failed.service`, which sends `ringmaster-next: dispatcher
+  stopped`. Once the cause is fixed, start it again with
+  `systemctl --user reset-failed ringmaster-next-engine-dispatcher.service` and
+  `systemctl --user start ringmaster-next-engine-dispatcher.service`.
+- **It hangs.** Every poll pings the unit's watchdog with `systemd-notify`. A poll that has not
+  ended in 30 minutes gets the dispatcher killed and restarted, and its `ExecStopPost=` sends
+  `ringmaster-next: dispatcher hung`.
+
+A push that cannot go out, such as one the handover guard holds back, fails neither unit; its JSON
+line is in the journal. Check that the failure unit is linked and that the dispatcher runs under
+its watchdog and start limit:
+
+```sh
+systemctl --user cat ringmaster-next-engine-dispatcher-failed.service --no-pager
+systemctl --user show ringmaster-next-engine-dispatcher.service -p OnFailure -p WatchdogUSec -p StartLimitBurst -p RestartMode
+journalctl --user -u ringmaster-next-engine-dispatcher-failed.service -n 5 --no-pager
+```
+
+`OnFailure` names the failure unit, `WatchdogUSec` reads `30min`, `StartLimitBurst` `5` and
+`RestartMode` `direct`. The journal of the failure unit is empty until it first sends.
 
 ## The daily report
 

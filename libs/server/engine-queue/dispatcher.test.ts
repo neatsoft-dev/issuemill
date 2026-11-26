@@ -343,3 +343,39 @@ Deno.test(`an abort during the refresh starts no further work in that poll`, asy
   }, controller.signal)
   expect(seen).toEqual([`refresh`])
 })
+
+Deno.test(`every poll beats the watchdog first, and a failed beat stops nothing`, async () => {
+  const controller = new AbortController()
+  const seen: string[] = []
+  let beats = 0
+  let sleeps = 0
+  await dispatch({
+    beat: () => {
+      seen.push(`beat`)
+      return ++beats === 1 ? Promise.reject(new Error(`no socket`)) : Promise.resolve()
+    },
+    refreshUsage: () => {
+      seen.push(`refresh`)
+      return Promise.resolve()
+    },
+    read: () => Promise.resolve(signals([])),
+    pass: () => {
+      seen.push(`pass`)
+      return Promise.resolve()
+    },
+    now: () => 0,
+    sleep: () => {
+      if (++sleeps === 2) controller.abort()
+      return Promise.resolve()
+    },
+    log: (text) => seen.push(text),
+  }, controller.signal)
+  expect(seen).toEqual([
+    `beat`,
+    `dispatcher: watchdog not told: no socket`,
+    `refresh`,
+    `pass`,
+    `beat`,
+    `refresh`,
+  ])
+})

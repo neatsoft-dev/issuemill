@@ -4,6 +4,65 @@ import { parse } from "@std/jsonc"
 import { fromFileUrl, relative } from "@std/path"
 import { LEAD_BRIEF_FILE, PLAN_BRIEF_FILE } from "../../libs/server/engine-queue/starter.ts"
 import { PERMISSIONS } from "./engine-tick.ts"
+import { BEAT_COMMAND, watchdogBeat } from "./engine-dispatch.ts"
+
+const UNIT = `infra/systemd/ringmaster-next-engine-dispatcher.service`
+
+/** The values of `key` in a unit file, in order. */
+function values(unit: string, key: string): string[] {
+  return [...unit.matchAll(new RegExp(`^${key}=(.*)$`, `gm`))].map((match) => match[1])
+}
+
+/** `deno task <name> --urgent`, as a unit's command line names it, or null. */
+function urgentTask(line: string): string | null {
+  return line.match(/deno task ([\w:-]+) --urgent /)?.[1] ?? null
+}
+
+async function taskNames(): Promise<string[]> {
+  const config = parse(await Deno.readTextFile(`deno.jsonc`)) as { tasks: Record<string, unknown> }
+  return Object.keys(config.tasks)
+}
+
+Deno.test(`a dispatcher that crash-loops stops restarting and starts its failed unit, which sends one urgent push`, async () => {
+  const unit = await Deno.readTextFile(UNIT)
+  expect(values(unit, `Restart`)).toEqual([`on-failure`])
+  // Without a limit that restarts 30s apart can reach, systemd restarts a crash loop forever.
+  expect(values(unit, `RestartSec`)).toEqual([`30s`])
+  expect(values(unit, `StartLimitIntervalSec`)).toEqual([`10min`])
+  expect(values(unit, `StartLimitBurst`)).toEqual([`5`])
+  // An auto-restart through the failed state would push on every single crash.
+  expect(values(unit, `RestartMode`)).toEqual([`direct`])
+  const [failed] = values(unit, `OnFailure`)
+  const handler = await Deno.readTextFile(`infra/systemd/${failed}`)
+  const [start] = values(handler, `ExecStart`)
+  // `-`: a push that cannot go out never fails the handler.
+  expect(start.startsWith(`-`)).toBe(true)
+  expect(await taskNames()).toContain(urgentTask(start))
+})
+
+Deno.test(`a dispatcher whose poll stops pinging is killed by its watchdog and sends one urgent push`, async () => {
+  const unit = await Deno.readTextFile(UNIT)
+  expect(values(unit, `WatchdogSec`)).toEqual([`30min`])
+  // The ping comes from a child of the task, not the unit's main process.
+  expect(values(unit, `NotifyAccess`)).toEqual([`all`])
+  const [post] = values(unit, `ExecStopPost`)
+  expect(post.startsWith(`-`)).toBe(true)
+  expect(post).toContain(`test "$$SERVICE_RESULT" = watchdog || exit 0;`)
+  expect(await taskNames()).toContain(urgentTask(post))
+})
+
+Deno.test(`the watchdog ping runs only under a watchdog, and a failed ping throws`, async () => {
+  const ran: string[][] = []
+  const run = (success: boolean) => (argv: string[]) => {
+    ran.push(argv)
+    return Promise.resolve({ success })
+  }
+  expect(watchdogBeat({ get: () => undefined }, run(true))).toBeUndefined()
+  const env = { get: (name: string) => (name === `WATCHDOG_USEC` ? `1800000000` : undefined) }
+  await watchdogBeat(env, run(true))!()
+  expect(ran).toEqual([BEAT_COMMAND])
+  await expect(watchdogBeat(env, run(false))!()).rejects.toThrow(`systemd-notify failed`)
+})
 
 /** The permission flags of `task`, without the env file's flag. */
 async function flagsOf(task: string): Promise<{ flags: string[]; script: string | undefined }> {
@@ -17,7 +76,7 @@ async function flagsOf(task: string): Promise<{ flags: string[]; script: string 
   }
 }
 
-Deno.test(`the engine:dispatch task may start runs, read usage, push rescued work and pin bumps, send urgent pushes, and reach nothing else`, async () => {
+Deno.test(`the engine:dispatch task may start runs, read usage, push rescued work and pin bumps, send urgent pushes, ping its watchdog, and reach nothing else`, async () => {
   const { flags, script } = await flagsOf(`engine:dispatch`)
   expect(flags).toEqual([
     `--no-prompt`,
@@ -25,7 +84,7 @@ Deno.test(`the engine:dispatch task may start runs, read usage, push rescued wor
     `-N=$DB_HOST:$DB_PORT,ci.antonshubin.com,jsr.io,ntfy-cloud.antonshubin.com`,
     `-R=$HOME/sync/code/homelab/.env.accounts,./libs/server/engine-queue/lead-brief.md,./libs/server/engine-queue/plan-brief.md,$HOME/.local/state/ringmaster-next/runs,$HOME/.local/state/ringmaster-next/pins`,
     `-W=$HOME/.local/state/ringmaster-next/runs,$HOME/.local/state/ringmaster-next/pins`,
-    `--allow-run=gh,git,deno,timeout,/usr/bin/cat,systemctl,systemd-run,claude,gitleaks`,
+    `--allow-run=gh,git,deno,timeout,/usr/bin/cat,systemctl,systemd-run,systemd-notify,claude,gitleaks`,
   ])
   expect(script).toBe(`./infra/scripts/engine-dispatch.ts`)
 })

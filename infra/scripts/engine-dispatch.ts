@@ -10,14 +10,15 @@
  * pins before a release wake (`pin-bump.ts`) and merge main into a conflicting gate-passed PR
  * (`merge-main.ts`), both in `~/.local/state/ringmaster-next/pins`, and `gitleaks`, which scans
  * the urgent push of a live project's red main (`live-red-main.ts`) before it goes to
- * `ntfy-cloud.antonshubin.com`, the host of `NTFY_URL` in the accounts file.
+ * `ntfy-cloud.antonshubin.com`, the host of `NTFY_URL` in the accounts file. Under its unit's
+ * watchdog it runs `systemd-notify` once a poll ({@link watchdogBeat}).
  *
  * @module
  */
 import { delay } from "@std/async/delay"
 import { fromFileUrl } from "@std/path"
 import { createSqlFromEnv } from "@spy4x/server/db"
-import { exitProcess, processEnv } from "@spy4x/platform/server/process"
+import { type EnvReader, exitProcess, processEnv } from "@spy4x/platform/server/process"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { shutdownSignal } from "@spy4x/platform/server/shutdown-signal"
 import { dispatch, readSignals, startingPass } from "../../libs/server/engine-queue/dispatcher.ts"
@@ -50,6 +51,27 @@ import { hostCiReads, hostConditionReads, hostSignals } from "./engine-tick.ts"
 
 /** How long the read of the old engine's state may take. */
 const GUARD_TIMEOUT_MS = 10_000
+
+/** How long one watchdog ping may take. */
+const BEAT_TIMEOUT_MS = 10_000
+
+/** The command that pings the unit's watchdog; the unit's `NotifyAccess=all` lets a child send it. */
+export const BEAT_COMMAND = [`systemd-notify`, `WATCHDOG=1`]
+
+/**
+ * The watchdog ping, or none when the service manager set no watchdog (`WATCHDOG_USEC`), as when
+ * the task runs by hand. A ping that fails throws, so the loop logs it.
+ */
+export function watchdogBeat(
+  env: EnvReader,
+  run: (argv: string[], options: { signal: AbortSignal }) => Promise<{ success: boolean }>,
+): (() => Promise<void>) | undefined {
+  if (!env.get(`WATCHDOG_USEC`)) return undefined
+  return async () => {
+    const result = await run(BEAT_COMMAND, { signal: AbortSignal.timeout(BEAT_TIMEOUT_MS) })
+    if (!result.success) throw new Error(`${BEAT_COMMAND[0]} failed`)
+  }
+}
 
 /** This host's starter, on the run lifecycle `engine:run` uses. */
 function hostStarter(sql: Parameters<typeof hostEngineDeps>[0], home: string): StarterDeps {
@@ -132,6 +154,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       // An abort ends the wait early; the loop then sees the signal and stops.
       sleep: (ms) => delay(ms, { signal }).catch(() => {}),
       log: console.error,
+      beat: watchdogBeat(processEnv, (argv, { signal }) => runCommand(argv, { signal })),
     }, signal)
     console.error(`dispatcher: stopped`)
     return 0
