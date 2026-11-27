@@ -7,9 +7,11 @@ import { Input } from "@spy4x/preact-ui/input"
 import { Stack } from "@spy4x/preact-ui/layout"
 import { Notice } from "@spy4x/preact-ui/notice"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
+import { RadioChips } from "@spy4x/preact-ui/radio-chips"
 import { type Navigate, RINGMASTER_PATHS, ScreenForm } from "./progressive.tsx"
 import { FORM_WIDTH } from "./tag-editor-screen.tsx"
 import {
+  ACCOUNT_ERRORS,
   FIELD_ERRORS,
   PROJECT_ADD_TEXT as TEXT,
   type ProjectAddError,
@@ -20,6 +22,15 @@ export interface ProjectAddScreenProps {
   /** The repository name as typed. */
   value: string
   onValueChange: (value: string) => void
+  /** The accounts the host has a sign-in for, by name; `null` while they are read. */
+  accounts?: readonly string[] | null
+  /** Why the accounts were not read, while `accounts` is `null`; `null` or absent for none. */
+  accountsError?: string | null
+  /** Reads the accounts again, after `accountsError`. */
+  onAccountsRetry?: () => void
+  /** The account picked, or `` for none yet. */
+  account?: string
+  onAccountChange?: (account: string) => void
   /** Why the name was refused, or why the add did not go through; `null` for none. */
   error: ProjectAddError | null
   /**
@@ -38,15 +49,32 @@ export interface ProjectAddScreenProps {
 /**
  * `/projects/new`: registers a repository of the owner's as a project, at lead limit 0. One field,
  * the repository name, checked as it is typed; refusals are tied to the field and take focus there.
+ * Then the Claude account its runs sign in as, one chip per account the host has a sign-in for;
+ * none is picked for the owner unless the host has only one.
  */
 export function ProjectAddScreen(props: ProjectAddScreenProps): JSX.Element {
   const { value, onValueChange, error, refusals, pending, offline = false, onAdd, navigate } = props
+  const { accounts = null, accountsError = null, account = ``, onAccountChange } = props
   const box = useRef<HTMLDivElement>(null)
+  const chips = (accounts?.length ?? 0) > 0
   const fieldError = error && FIELD_ERRORS.includes(error.kind) ? projectAddMessage(error) : null
-  const formError = error && !fieldError ? projectAddMessage(error) : null
+  const accountError = error && chips && ACCOUNT_ERRORS.includes(error.kind)
+    ? projectAddMessage(error)
+    : null
+  const formError = error && !fieldError && !accountError ? projectAddMessage(error) : null
+  // The last refusal whose focus went to the field or a chip. An account refused before the chips
+  // are drawn shows under the form first; once they are drawn, it moves there and so does focus.
+  const placed = useRef(0)
   useEffect(() => {
-    if (refusals > 0 && fieldError) box.current?.querySelector<HTMLElement>(`input`)?.focus()
-  }, [refusals])
+    if (refusals === placed.current) return
+    if (fieldError) box.current?.querySelector<HTMLElement>(`input`)?.focus()
+    else if (accountError) {
+      const picks = box.current?.querySelectorAll<HTMLInputElement>(`input[name=account]`)
+      const checked = [...(picks ?? [])].find((pick) => pick.checked)
+      ;(checked ?? picks?.[0])?.focus()
+    } else return
+    placed.current = refusals
+  }, [refusals, accountError !== null])
 
   return (
     <Stack gap="xl">
@@ -76,6 +104,50 @@ export function ProjectAddScreen(props: ProjectAddScreenProps): JSX.Element {
                 onInput={(e) => onValueChange(e.currentTarget.value)}
               />
             </Field>
+            {accounts === null && accountsError !== null
+              ? (
+                <div class="flex flex-col items-start gap-3" data-e2e="project-add-accounts-error">
+                  <ErrorState message={TEXT.accountsFailed(accountsError)} />
+                  <Button
+                    variant="secondary"
+                    onClick={props.onAccountsRetry}
+                    class="min-h-11 sm:min-h-9"
+                    data-e2e="project-add-accounts-retry"
+                  >
+                    {TEXT.retry}
+                  </Button>
+                </div>
+              )
+              : accounts === null
+              ? <p class="text-sm text-muted">{TEXT.accountsLoading}</p>
+              : accounts.length === 0
+              ? <Notice tone="warning" title={TEXT.account}>{TEXT.noAccounts}</Notice>
+              : (
+                <div class="flex flex-col gap-1" data-e2e="project-add-account">
+                  <RadioChips
+                    legend={TEXT.account}
+                    name="account"
+                    value={account}
+                    onChange={(next) => onAccountChange?.(next)}
+                    options={accounts.map((name) => ({
+                      value: name,
+                      label: <bdi translate={false}>{name}</bdi>,
+                      inputAttributes: {
+                        "aria-describedby": accountError
+                          ? "project-add-account-hint project-add-account-error"
+                          : "project-add-account-hint",
+                        "data-e2e": `project-add-account-${name}`,
+                      },
+                    }))}
+                  />
+                  <p id="project-add-account-hint" class="text-sm text-muted">
+                    {TEXT.accountHint}
+                  </p>
+                  <div id="project-add-account-error">
+                    <ErrorState message={accountError} dataE2E="project-add-error" />
+                  </div>
+                </div>
+              )}
             <ErrorState focusOnAppear message={formError} dataE2E="project-add-error" />
             {
               // On a phone the primary button is on top at full width, Cancel under it; from `sm`

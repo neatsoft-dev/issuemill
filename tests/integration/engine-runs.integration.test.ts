@@ -61,6 +61,8 @@ import { applyMigrations } from "./migrations.ts"
  */
 
 const RUNS_DIR = `/state/runs`
+/** Fake sign-in tokens, one per account; never a real one. */
+const TOKENS = { personal: `fake-token-personal-7f3a`, neatsoft: `fake-token-neatsoft-91c2` }
 const T0 = new Date(`2026-11-12T10:00:00.000Z`)
 
 const INPUT: StartInput = {
@@ -106,6 +108,10 @@ interface World {
   /** What the fake `claude` does when the supervisor runs it; answers its exit code. */
   claude: { run: (events: string) => number }
   execs: string[][]
+  /** The environment of each `exec`, in order: exactly what the child gets. */
+  childEnvs: Record<string, string>[]
+  /** Each account's token file on the fake host; a missing entry is a missing file. */
+  tokens: Map<string, string>
   env: Map<string, string>
   /** The runs `settle` was called with, and what it does for each. */
   settled: Run[]
@@ -126,6 +132,8 @@ function world(sql: postgres.Sql): World {
   const env = new Map([[`PATH`, `/usr/bin`], [`HOME`, `/home/owner`], [`DB_PASS`, `secret`]])
   const claude = { run: (_events: string) => 0 }
   const execs: string[][] = []
+  const childEnvs: Record<string, string>[] = []
+  const tokens = new Map(Object.entries(TOKENS))
   const settled: Run[] = []
   const settle = { run: (_run: Run) => Promise.resolve() }
   const logged: string[] = []
@@ -136,14 +144,16 @@ function world(sql: postgres.Sql): World {
     sql,
     runner,
     files,
-    exec(argv) {
+    exec(argv, childEnv) {
       execs.push(argv)
+      childEnvs.push(childEnv)
       const events = argv.find((arg) => arg.endsWith(`/events.jsonl`))!
       const code = claude.run(events)
       return Promise.resolve(
         { success: code === 0, code, stdout: ``, stderr: `` } as RunCommandResult,
       )
     },
+    accountToken: (account) => Promise.resolve(tokens.get(account) ?? null),
     now: () => new Date(clock.at),
     sleep(ms, signal) {
       clock.at += ms
@@ -178,6 +188,8 @@ function world(sql: postgres.Sql): World {
     clock,
     claude,
     execs,
+    childEnvs,
+    tokens,
     env,
     settled,
     settle,
@@ -231,6 +243,7 @@ Deno.test(`start, supervise and finish record the status, cost, turns and result
 
     expect((await supervise(w.deps, id)).code).toBe(0)
     expect(w.execs[0].join(` `)).not.toContain(`DB_PASS`)
+    expect(w.childEnvs[0].DB_PASS).toBeUndefined()
     w.env.set(`SERVICE_RESULT`, `success`)
     expect((await finish(w.deps, id)).body).toEqual({
       success: true,
@@ -253,8 +266,95 @@ Deno.test(`the unit and claude get the run id as both ENGINE_RUN_ID and AGENT_RU
     const id = await started(w)
     expect(w.runner.started[0].env).toMatchObject({ ENGINE_RUN_ID: id, AGENT_RUN_ID: id })
     await supervise(w.deps, id)
-    expect(w.execs[0]).toContain(`ENGINE_RUN_ID=${id}`)
-    expect(w.execs[0]).toContain(`AGENT_RUN_ID=${id}`)
+    expect(w.childEnvs[0]).toMatchObject({ ENGINE_RUN_ID: id, AGENT_RUN_ID: id })
+  })
+})
+
+/** `project` runs on `account`, as `engine.project.account` writes it. */
+const onAccount = (sql: postgres.Sql, project: string, account: string) =>
+  sql`INSERT INTO project_accounts (project, account, updated_by)
+    VALUES (${project}, ${account}, 1)`
+
+const NEATSOFT_INPUT: StartInput = { ...INPUT, cwd: `/home/owner/sync/code/client-app` }
+
+Deno.test(`a run signs in as its project's account, and a run of no project as personal`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await onAccount(sql, `client-app`, `neatsoft`)
+    const client = await started(w, NEATSOFT_INPUT)
+    const other = await started(w)
+    expect((await getRun(sql, client))!.account).toBe(`neatsoft`)
+    expect((await getRun(sql, other))!.account).toBe(`personal`)
+    await supervise(w.deps, client)
+    await supervise(w.deps, other)
+    expect(w.childEnvs.map((env) => env.CLAUDE_CODE_OAUTH_TOKEN)).toEqual([
+      TOKENS.neatsoft,
+      TOKENS.personal,
+    ])
+  })
+})
+
+Deno.test(`a project whose account has no token file starts no run and leaves nothing`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await onAccount(sql, `client-app`, `neatsoft`)
+    w.tokens.delete(`neatsoft`)
+    const outcome = await start(w.deps, NEATSOFT_INPUT)
+    expect(outcome.body).toEqual({ success: false, error: `No sign-in for account neatsoft` })
+    expect(await sql`SELECT id FROM runs`).toEqual([])
+    expect(w.runner.started).toEqual([])
+    expect(w.files.files.size).toBe(0)
+    // Another project keeps starting on its own account.
+    await started(w)
+    expect(w.runner.started.length).toBe(1)
+  })
+})
+
+Deno.test(`a token removed after the start fails the run in the supervisor, with no fallback`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await onAccount(sql, `client-app`, `neatsoft`)
+    const id = await started(w, NEATSOFT_INPUT)
+    w.tokens.delete(`neatsoft`)
+    const outcome = await supervise(w.deps, id)
+    expect(outcome.code).toBe(1)
+    expect(w.execs).toEqual([])
+    expect((await runEvents(sql, id)).at(-1)).toMatchObject({
+      kind: RunEventKind.Error,
+      detail: `No sign-in for account neatsoft`,
+    })
+  })
+})
+
+Deno.test(`a planted token reaches only claude's environment: no row, file, log, unit or argument holds it`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    w.claude.run = (events) => {
+      w.files.append(events, `${spendLine(`msg_1`, 100)}\n${resultLine()}\n`)
+      return 0
+    }
+    const id = await started(w)
+    await supervise(w.deps, id)
+    w.env.set(`SERVICE_RESULT`, `success`)
+    await finish(w.deps, id)
+    // The positive control: the token did reach claude.
+    expect(w.childEnvs[0].CLAUDE_CODE_OAUTH_TOKEN).toBe(TOKENS.personal)
+    const tables = await sql<{ name: string }[]>`
+      SELECT table_name AS name FROM information_schema.tables
+       WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'`
+    expect(tables.length).toBeGreaterThan(10)
+    const rows: unknown[] = []
+    for (const { name } of tables) rows.push(await sql`SELECT * FROM ${sql(name)}`)
+    const files = [...w.files.files.values()].map((bytes) => new TextDecoder().decode(bytes))
+    const seen = JSON.stringify({
+      rows,
+      files,
+      logged: w.logged,
+      units: w.runner.started,
+      argv: w.execs,
+    })
+    expect(seen).toContain(id)
+    expect(seen).not.toContain(TOKENS.personal)
   })
 })
 

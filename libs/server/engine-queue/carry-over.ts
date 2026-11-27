@@ -118,6 +118,8 @@ const NOT_OLD_QUEUE = [
   `parked`,
   `idleHolds`,
   `stops`,
+  `accounts`,
+  `accountHolds`,
   `endedRuns`,
   `loadLimits`,
   `finishing`,

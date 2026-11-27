@@ -22,7 +22,8 @@ import { finalStatus } from "./final-status.ts"
 import type { RunFilesPort } from "./files.ts"
 import { ingest } from "./ingest.ts"
 import { answerPushes, warnOver } from "./pushes.ts"
-import { type FollowUpCause, RunMode } from "@domain/engine"
+import { DEFAULT_ACCOUNT, type FollowUpCause, noSignIn, projectOf, RunMode } from "@domain/engine"
+import { readProjectAccount } from "@server/engine-settings/account.ts"
 import {
   DEADLINE_WRAP_MIN_DEADLINE_SEC,
   DEADLINE_WRAP_SEC,
@@ -56,8 +57,16 @@ export interface EngineDeps {
   sql: postgres.Sql
   runner: Runner
   files: RunFilesPort
-  /** Runs a command to its end: the supervisor's `claude`. */
-  exec(argv: string[]): Promise<RunCommandResult>
+  /**
+   * Runs a command to its end in exactly the environment `env`, nothing inherited: the
+   * supervisor's `claude`. The environment never shows on a command line.
+   */
+  exec(argv: string[], env: Record<string, string>): Promise<RunCommandResult>
+  /**
+   * The sign-in token of Claude account `account` (an `AccountName`), read from its file on the
+   * host when asked; `null` when the file is missing or empty. Never logged, stored or printed.
+   */
+  accountToken(account: string): Promise<string | null>
   now(): Date
   /** Waits `ms`, or less when `signal` aborts. */
   sleep(ms: number, signal?: AbortSignal): Promise<void>
@@ -152,10 +161,14 @@ function keptEnv(env: EnvReader): Record<string, string> {
 
 /**
  * Records a run, writes its brief and launches its unit. A unit that cannot start ends the run as
- * failed with an error event. A second lead on an issue a lead runs on is refused: it leaves no
- * row, no files and no unit.
+ * failed with an error event. A second lead on an issue a lead runs on is refused, and so is a run
+ * whose project's account has no sign-in on the host (never another account instead): each leaves
+ * no row, no files and no unit. The run signs in as its project's account, `personal` for a run of
+ * no project.
  */
 export async function start(deps: EngineDeps, input: StartInput): Promise<Outcome> {
+  const account = await readProjectAccount(deps.sql, projectOf(input.issue ?? null, input.cwd))
+  if (await deps.accountToken(account) === null) return fail(noSignIn(account))
   const run: Run = {
     id: input.id ?? uuidV7(),
     name: input.name,
@@ -176,6 +189,7 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
     turns: null,
     result: null,
     cause: input.cause ?? null,
+    account,
   }
   if (!await insertRun(deps.sql, run, input.finishing === true)) {
     return fail(`a lead already runs on ${run.issue}`)
@@ -214,7 +228,10 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
 const FEED = `umask 077; p=$1 e=$2 r=$3; shift 3; exec "$@" < "$p" >> "$e" 2>> "$r"`
 
 /**
- * The unit's main process: runs `claude` in an empty environment plus the kept variables, about
+ * The unit's main process: runs `claude` in an empty environment plus the kept variables and its
+ * account's token as `CLAUDE_CODE_OAUTH_TOKEN`, read from the host's file now. With no token the
+ * run fails with an error event and `claude` never starts, so it never falls back to the
+ * machine's default login. While `claude` runs it, about
  * once a minute reads its new events into the database and turns an overdue graceful stop into an
  * immediate one, and every {@link STOP_POLL_MS} acts on a stop asked from the API
  * ({@link stopCheck}). Exits with `claude`'s code.
@@ -224,13 +241,16 @@ export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> 
   if (!run) return fail(`no run ${id}`)
   if (run.status !== RunStatus.Running) return fail(`run ${id} is ${STATUS_NAMES[run.status]}`)
   const paths = runFiles(deps.runsDir, id)
-  const env = Object.entries({ ...keptEnv(deps.env), ...runIdEnv(id) })
-    .map(([name, value]) => `${name}=${value}`)
+  const account = run.account ?? DEFAULT_ACCOUNT
+  const token = await deps.accountToken(account)
+  if (token === null) {
+    const reason = noSignIn(account)
+    await addEvent(deps.sql, id, RunEventKind.Error, reason, deps.now())
+    return fail(reason)
+  }
+  const env = { ...keptEnv(deps.env), ...runIdEnv(id), CLAUDE_CODE_OAUTH_TOKEN: token }
   const child = deps.exec([
-    `/usr/bin/env`,
-    `-i`,
-    ...env,
-    `sh`,
+    `/bin/sh`,
     `-c`,
     FEED,
     `sh`,
@@ -238,7 +258,7 @@ export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> 
     paths.events,
     paths.stderr,
     ...claudeArgs(run, paths.stopFlag),
-  ])
+  ], env)
   const done = new AbortController()
   // A failed step is logged and tried again on the next tick: the run itself goes on.
   const every = async (ms: number, step: SuperviseStep, once: () => Promise<void>) => {

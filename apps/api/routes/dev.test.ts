@@ -371,6 +371,7 @@ async function postCheckout(body: unknown, isDev = true) {
     written.push(values)
     return Promise.resolve([])
   }
+  sql.begin = (run: (tx: typeof sql) => Promise<unknown>) => run(sql)
   const response = await createDevRoute({
     isDev,
     db: {} as DevRouteDeps["db"],
@@ -390,10 +391,20 @@ Deno.test("the engine checkout route records a repository name's checkout in dev
   expect(await postCheckout({ name: "financy" })).toEqual({ status: 200, written: [["financy"]] })
 })
 
+Deno.test("the engine checkout route with an account also records that account's sign-in", async () => {
+  const { status, written } = await postCheckout({ name: "financy", account: "neatsoft" })
+  expect(status).toBe(200)
+  expect(written.slice(0, 2)).toEqual([["financy"], ["neatsoft"]])
+})
+
 Deno.test("the engine checkout route refuses outside development or a bad name, and writes nothing", async () => {
   expect(await postCheckout({ name: "financy" }, false)).toEqual({ status: 403, written: [] })
   for (const name of ["", "..", "-rf", "a/b", "x".repeat(101), 7]) {
     expect(await postCheckout({ name }), String(name)).toEqual({ status: 400, written: [] })
+  }
+  for (const account of ["", "Neatsoft", "-x", 7]) {
+    expect(await postCheckout({ name: "financy", account }), String(account))
+      .toEqual({ status: 400, written: [] })
   }
 })
 

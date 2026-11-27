@@ -1,9 +1,11 @@
 import type postgres from "postgres"
-import { type EngineProjectList, projectOf } from "@domain/engine"
+import { accountOf, type EngineProjectList, projectOf } from "@domain/engine"
 import { readOwnPause } from "@server/engine-queue/own-settings.ts"
 import { liveProjects } from "@server/engine-queue/store.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
+import { readProjectAccounts } from "@server/engine-settings/account.ts"
 import { readCeiling } from "@server/engine-settings/ceiling.ts"
+import { readAccountUsage } from "./accounts.ts"
 import { readProjectNames } from "./projects.ts"
 import { readSettingChanges } from "./setting-changes.ts"
 import { readSlugSpend, spendByProject } from "./spend.ts"
@@ -30,7 +32,8 @@ export async function readRunningByProject(db: postgres.Sql): Promise<Map<string
 
 /**
  * Every project with a page ({@link readProjectNames}), in its order, with its runs going now, its
- * lead limit (`v_lead_limits`: this instance's, else the mirrored one, else 0), its `queued` queue items, its unanswered "Needs you" rows as
+ * lead limit (`v_lead_limits`: this instance's, else the mirrored one, else 0), its Claude account
+ * (`personal` without one), its `queued` queue items, its unanswered "Needs you" rows as
  * {@link readWaiting} gives them to Now, and its sessions' spend since 7 × 24 hours before `now`,
  * as "Spend by project, 7 days" reads it. Read in one read-only snapshot with a fixed number of
  * queries, whatever the number of projects: each fact is read for every project at once and
@@ -38,7 +41,8 @@ export async function readRunningByProject(db: postgres.Sql): Promise<Map<string
  * folder slug and the project names. Each row also says whether the project is live
  * ({@link liveProjects}), and the list carries the engine's own pause ({@link readOwnPause}) and
  * the lead ceiling ({@link readCeiling}): the values the Limits page's sets compare `expected`
- * with, and who changed each Limits setting last ({@link readSettingChanges}).
+ * with, who changed each Limits setting last ({@link readSettingChanges}), and every account
+ * with its usage ({@link readAccountUsage}).
  */
 export async function readProjectList(sql: postgres.Sql, now: Date): Promise<EngineProjectList> {
   return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
@@ -61,6 +65,7 @@ export async function readProjectList(sql: postgres.Sql, now: Date): Promise<Eng
     }
     const spend = spendByProject(await readSlugSpend(db, now), names)
     const live = await liveProjects(db)
+    const accounts = await readProjectAccounts(db)
     const projects = names.map((name) => ({
       name,
       running: running.get(name) ?? 0,
@@ -69,11 +74,13 @@ export async function readProjectList(sql: postgres.Sql, now: Date): Promise<Eng
       needsYou: needsYou.get(name) ?? 0,
       spend7Micros: spend.get(name)?.micros ?? 0,
       live: live.has(name),
+      account: accountOf(accounts, name),
     }))
     return {
       projects,
       pause: await readOwnPause(db),
       ceiling: await readCeiling(db),
+      accounts: await readAccountUsage(db, names, now),
       changes: await readSettingChanges(db),
     }
   })

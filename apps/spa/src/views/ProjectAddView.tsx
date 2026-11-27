@@ -10,7 +10,7 @@ import { projectAddedMessage, type ProjectAddError } from "@ui/project-add-text.
 import { RealtimeRequestError } from "@spy4x/realtime"
 import { callCommand } from "../modules.ts"
 import { apiFetch } from "../state/api.ts"
-import { ENGINE_PROJECTS_PATH } from "../state/engine-projects.ts"
+import { ENGINE_PROJECTS_PATH, engineProjectsStore } from "../state/engine-projects.ts"
 import { sessionState } from "../state/session.ts"
 import { toasts } from "../state/toasts.ts"
 
@@ -24,6 +24,8 @@ const REFUSALS: Record<string, ProjectAddError[`kind`]> = {
   PROJECT_NAME_INVALID: `invalid`,
   PROJECT_EXISTS: `exists`,
   PROJECT_NO_CHECKOUT: `no_checkout`,
+  ACCOUNT_INVALID: `no_account`,
+  ACCOUNT_NOT_SIGNED_IN: `not_signed_in`,
 }
 
 /**
@@ -31,7 +33,8 @@ const REFUSALS: Record<string, ProjectAddError[`kind`]> = {
  * name is refused at once as it is typed; a valid one is checked with the API once typing pauses,
  * which says when it is a project already. A missing checkout is said only on submit. After an add
  * the person lands on the project's page, whose heading the route announcer focuses, and a toast
- * says the lead starts nothing there yet. Open dashboards refresh through the engine change hint
+ * says the lead starts nothing there yet. The accounts on offer are the Projects read's signed-in
+ * ones; the owner picks one, unless there is only one. Open dashboards refresh through the engine change hint
  * the add sends.
  */
 export function ProjectAddView() {
@@ -40,7 +43,9 @@ export function ProjectAddView() {
   const [error, setError] = useState<ProjectAddError | null>(null)
   const [refusals, setRefusals] = useState(0)
   const [pending, setPending] = useState(false)
+  const [picked, setPicked] = useState(``)
   useEffect(() => network.watch(), [])
+  useEffect(() => engineProjectsStore.open(), [])
   // The name typed now: an answer to the check of an older one is dropped.
   const current = useRef(``)
   const [check] = useState(() =>
@@ -56,6 +61,11 @@ export function ProjectAddView() {
     return <Redirect to={SCREEN_PATHS.home} replace />
   }
   const offline = !network.online.value
+  const read = engineProjectsStore.projects.value !== null
+  const accounts = read
+    ? engineProjectsStore.accounts.value.filter((row) => row.signedIn).map((row) => row.name)
+    : null
+  const account = picked || (accounts?.length === 1 ? accounts[0] : ``)
 
   const refuse = (refusal: ProjectAddError) => {
     setError(refusal)
@@ -78,9 +88,10 @@ export function ProjectAddView() {
     check.cancel()
     if (typeof RepositoryName(name) !== `string`) return refuse({ kind: `invalid`, name })
     if (offline) return refuse({ kind: `offline`, name })
+    if (account === ``) return refuse({ kind: `no_account`, name })
     setPending(true)
     try {
-      await callCommand(`engine.project.add`, { name })
+      await callCommand(`engine.project.add`, { name, account })
     } catch (cause) {
       const reason = cause instanceof RealtimeRequestError ? cause.reason : undefined
       return refuse({ kind: REFUSALS[reason ?? ``] ?? `failed`, name })
@@ -95,6 +106,11 @@ export function ProjectAddView() {
     <ProjectAddScreen
       value={value}
       onValueChange={change}
+      accounts={accounts}
+      accountsError={read ? null : engineProjectsStore.error.value}
+      onAccountsRetry={() => void engineProjectsStore.refresh()}
+      account={account}
+      onAccountChange={setPicked}
       error={error}
       refusals={refusals}
       pending={pending}

@@ -44,6 +44,14 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   "Live: <project>"): turning it on asks "Set <project> live?", off asks "Put <project> back in
   shadow mode?"; Cancel leaves it as it was. A landed switch toasts "<project> is live." or
   "<project> is in shadow mode."
+- **Claude accounts**: one read-only row per account with a sign-in or a project, with its
+  session and weekly usage and when it was read, its projects, and a danger line when it has no
+  sign-in or is at the stop (90% session, 95% weekly), which holds its projects. Only `personal`'s
+  usage is read: when its reading is unknown (none, 15 minutes old or more, or dated ahead, as the
+  queue reads it), a danger line says its projects start nothing until it can be read. Every other
+  account says its usage is not read and its projects start without a usage check
+  ([Accounts](engine-queue.md#accounts), [Set the account](engine-projects.md#set-the-account)).
+  Hidden when there is none.
 - **Who changed it last**: under the pause, the ceiling and the budget, a small muted line
   "Changed by <name>, <when>"; in a project's row "Lead limit changed by …" and, right under its
   switch, "Live changed by …". The name is the person's first and last name, else their sign-in

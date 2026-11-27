@@ -1,4 +1,5 @@
 import { type } from "arktype"
+import { AccountName } from "./account.ts"
 import { HoldReason } from "./pause.ts"
 
 /** The project of a session in `~/sync/code` itself. */
@@ -60,8 +61,11 @@ export const ProjectName = type(/^[\w.-]{1,100}$/)
  */
 export const RepositoryName = type(/^[A-Za-z0-9_][\w.-]{0,99}$/)
 
-/** The payload of `engine.project.add`; any other key is refused. */
-export const AddProjectBody = type({ "+": `reject`, name: RepositoryName })
+/**
+ * The payload of `engine.project.add`: the repository name and the Claude account its runs sign in
+ * as (`account.ts`). Any other key is refused.
+ */
+export const AddProjectBody = type({ "+": `reject`, name: RepositoryName, account: AccountName })
 
 /** The owner of the registered repositories. */
 export const PROJECT_OWNER = `spy4x`

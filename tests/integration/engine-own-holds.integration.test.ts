@@ -76,7 +76,9 @@ async function live(sql: postgres.Sql, leads = 1) {
     VALUES (${`planner_input:${FINANCY}`}, ${JSON.stringify({ at: NOW.toISOString(), refs })})`
   await sql`INSERT INTO queue_projects (project, shadow, updated_at)
     VALUES ('financy', FALSE, ${NOW})`
-  await sql`INSERT INTO engine_usage (session, weekly, read_at) VALUES (10, 10, ${minutesAgo(1)})`
+  await sql`INSERT INTO engine_accounts (account) VALUES ('personal')`
+  await sql`INSERT INTO engine_usage (account, session, weekly, read_at)
+    VALUES ('personal', 10, 10, ${minutesAgo(1)})`
 }
 
 /** A run of the new engine on `ref`: by default a lead run that parked with nothing done. */
@@ -406,6 +408,7 @@ Deno.test(`the starter marks a finishing start's run, and leaves a first run unm
       runner: fakeRunner(),
       files: fakeFiles(),
       exec: () => Promise.reject(new Error(`no process runs here`)),
+      accountToken: () => Promise.resolve(`fake-token`),
       now: () => NOW,
       sleep: () => Promise.resolve(),
       env: { get: () => undefined },

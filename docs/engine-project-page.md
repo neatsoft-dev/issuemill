@@ -26,6 +26,9 @@ have none. Its screen is `ProjectScreen` (`libs/ui/project-screen.tsx`), wired b
   while a run goes and the browser is online, and "Open on GitHub".
 - **Lead limit**: a stepper from 0 ("Off") to 10 that applies each change at once
   ([Set the lead limit](engine-projects.md#set-the-lead-limit)). See [The lead limit](#the-lead-limit).
+- **Claude account**: chips, one per account with a sign-in on the host, that apply a pick at once
+  with a toast and Undo ([Set the account](engine-projects.md#set-the-account)). An account with no
+  sign-in shows a danger notice above them, since none of the project's runs start.
 - **Running now** and **Needs you**: Now's rows for this project, hidden when empty. A "Needs you"
   row opens its run or its GitHub item; answering stays on [Now](engine-overview.md#now).
 - **Queue · N**: the open items, blocked first, each with what its status means; a waiting item

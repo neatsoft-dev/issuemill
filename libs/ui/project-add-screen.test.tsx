@@ -151,6 +151,100 @@ describe("ProjectAddScreen", () => {
     expect(find("[data-e2e=project-add-submit]").textContent).toBe("Add project")
   })
 
+  it("offers one chip per signed-in account and hands the pick to the app", async () => {
+    const calls: unknown[][] = []
+    await mount(
+      <ProjectAddScreen
+        {...pageProps(calls, {
+          accounts: ["neatsoft", "personal"],
+          account: "",
+          onAccountChange: (account) => void calls.push(["account", account]),
+        })}
+      />,
+    )
+    const chips = [...document.querySelectorAll<HTMLInputElement>("input[name=account]")]
+    expect(chips.map((chip) => [chip.value, chip.checked])).toEqual([
+      ["neatsoft", false],
+      ["personal", false],
+    ])
+    await click("[data-e2e=project-add-account-neatsoft]")
+    expect(calls).toEqual([["account", "neatsoft"]])
+  })
+
+  it("says how to sign in when the host has no account", async () => {
+    await mount(<ProjectAddScreen {...pageProps([], { accounts: [] })} />)
+    expect(document.body.textContent).toContain("No account has a sign-in on this machine.")
+    expect(document.querySelectorAll("input[name=account]").length).toBe(0)
+  })
+
+  it("asks for an account when none was picked", async () => {
+    await mount(
+      <ProjectAddScreen
+        {...pageProps([], {
+          accounts: ["personal"],
+          error: { kind: "no_account", name: "financy" },
+          refusals: 1,
+        })}
+      />,
+    )
+    expect(find("[data-e2e=project-add-error]").textContent).toContain(
+      "Choose the Claude account its runs sign in as.",
+    )
+  })
+
+  it("ties a refused pick to every chip and moves focus to the first one", async () => {
+    await mount(
+      <ProjectAddScreen
+        {...pageProps([], {
+          accounts: ["neatsoft", "personal"],
+          error: { kind: "no_account", name: "financy" },
+          refusals: 1,
+        })}
+      />,
+    )
+    for (const name of ["neatsoft", "personal"]) {
+      expect(descriptionOf(`[data-e2e=project-add-account-${name}]`)).toContain(
+        "Choose the Claude account its runs sign in as.",
+      )
+    }
+    expect(focused()).toBe("project-add-account-neatsoft")
+  })
+
+  it("moves focus to the first chip when an account was refused before the chips were drawn", async () => {
+    const refused = { error: { kind: "no_account", name: "financy" } as const, refusals: 1 }
+    await mount(<ProjectAddScreen {...pageProps([], { accounts: null, ...refused })} />)
+    expect(focused()).toBe("project-add-error")
+    await mount(
+      <ProjectAddScreen {...pageProps([], { accounts: ["neatsoft", "personal"], ...refused })} />,
+    )
+    expect(focused()).toBe("project-add-account-neatsoft")
+    // A later read that draws the chips again leaves focus where the person moved it.
+    find<HTMLInputElement>(NAME).focus()
+    await mount(
+      <ProjectAddScreen {...pageProps([], { accounts: ["neatsoft", "personal"], ...refused })} />,
+    )
+    expect(focused()).toBe("project-add-name")
+  })
+
+  it("says why the accounts were not read instead of reading forever, and retries", async () => {
+    const calls: unknown[][] = []
+    await mount(
+      <ProjectAddScreen
+        {...pageProps(calls, {
+          accounts: null,
+          accountsError: "Network error",
+          onAccountsRetry: () => void calls.push(["retry"]),
+        })}
+      />,
+    )
+    expect(find("[data-e2e=project-add-accounts-error]").textContent).toContain(
+      "The accounts on this machine were not read: Network error",
+    )
+    expect(document.body.textContent).not.toContain("Reading the accounts on this machine")
+    await click("[data-e2e=project-add-accounts-retry]")
+    expect(calls).toEqual([["retry"]])
+  })
+
   it("leaves through Cancel to Projects without adding anything", async () => {
     const calls: unknown[][] = []
     await mount(<ProjectAddScreen {...pageProps(calls)} />)

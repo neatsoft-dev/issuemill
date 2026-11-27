@@ -66,12 +66,15 @@ test.describe("Projects", () => {
     try {
       await signUpAdmin(request, email)
       const checkout = await request.post(`${appBase}/api/test/engine-checkout`, {
-        data: { name },
+        data: { name, account: "personal" },
       })
       expect(checkout.ok(), await checkout.text()).toBe(true)
       await signIn(page, email, password)
       // Added as the page's own Add project does, at lead limit 0.
-      const added = await callOperation(page, appBase, `engine.project.add`, { name })
+      const added = await callOperation(page, appBase, `engine.project.add`, {
+        name,
+        account: "personal",
+      })
       expect(added.status(), await added.text()).toBe(200)
 
       const rows = page.locator("[data-e2e=projects-row]")
@@ -79,7 +82,8 @@ test.describe("Projects", () => {
       await gotoApp(page, `/projects`, mine)
       await expect(page.locator("[data-e2e=page-title]")).toHaveText("Projects")
       await expect(mine).toHaveCount(1)
-      await expect(mine.locator("td").nth(1)).toHaveText("Lead limit Off")
+      await expect(mine.locator("td").nth(1)).toHaveText("personal")
+      await expect(mine.locator("td").nth(2)).toHaveText("Lead limit Off")
 
       // Tall enough that nothing sits under the phone's fixed tab bar (axe-core's target-size).
       for (const width of [390, 1440]) {

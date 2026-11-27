@@ -79,8 +79,11 @@ test.describe("a project's page", () => {
     const blockedIssue = `spy4x/${name}#97`
     try {
       await signUpAdmin(request, email)
-      // A checkout, so the project can be added, and a run of it still going in the old engine.
-      const checkout = await request.post(`${appBase}/api/test/engine-checkout`, { data: { name } })
+      // A checkout and a sign-in for personal, so the project can be added on that account, and a
+      // run of it still going in the old engine.
+      const checkout = await request.post(`${appBase}/api/test/engine-checkout`, {
+        data: { name, account: `personal` },
+      })
       expect(checkout.ok(), await checkout.text()).toBe(true)
       const run = await request.post(`${appBase}/api/test/engine-run`, {
         data: { name: `e2e-${uuidV7().slice(-8)}`, project: name, activity: `e2e` },
@@ -100,6 +103,8 @@ test.describe("a project's page", () => {
       await signIn(page, email, password)
       await gotoApp(page, `/projects/new`, page.locator("[data-e2e=project-add-name]"))
       await page.locator("[data-e2e=project-add-name]").fill(name)
+      // Picked, as other specs may have signed in more accounts, which leaves none picked.
+      await page.locator("[data-e2e=project-add-account-personal]").check()
       await page.locator("[data-e2e=project-add-submit]").click()
       await expect(page).toHaveURL(`/projects/${name}`)
       await expect(page.locator("[data-e2e=project-title]")).toHaveText(name)

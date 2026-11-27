@@ -8,7 +8,8 @@ import {
   USAGE_MAX_AGE_MS,
   usageOf,
 } from "./mirror.ts"
-import { stopReason, USAGE_UNKNOWN } from "./stops.ts"
+import { projectHold } from "./holds.ts"
+import { accountStop, stopReason, USAGE_UNKNOWN } from "./stops.ts"
 import { inputs, running } from "./testing/inputs.ts"
 
 const NOW = new Date(`2026-11-12T05:00:00Z`)
@@ -46,30 +47,61 @@ Deno.test(`usage stops at 90% of the session and 95% of the week, not a point be
   expect(at(0, 95)).toBe(`weekly usage at 95%`)
 })
 
-Deno.test(`unknown usage stops a live pass, and only a live one`, () => {
-  expect(stopReason(inputs({ usage: null }), true)).toBe(USAGE_UNKNOWN)
+Deno.test(`a live pass never stops on usage as a whole: each account holds its own projects`, () => {
+  expect(stopReason(inputs({ usage: null }), true)).toBe(null)
+  expect(stopReason(inputs({ usage: { session: 99, weekly: 99 } }), true)).toBe(null)
   expect(stopReason(inputs({ usage: null }), false)).toBe(null)
-  expect(stopReason(inputs({ usage: null }))).toBe(null)
 })
 
-Deno.test(`a live pass with a usage reading below the limits stops nothing`, () => {
-  expect(stopReason(inputs({ usage: { session: 89, weekly: 94 } }), true)).toBe(null)
-})
-
-Deno.test(`a live pass checks unknown usage last, after the pause, budget and ceiling`, () => {
+Deno.test(`a live pass still stops on the pause, budget and ceiling`, () => {
   const live = (over: Parameters<typeof inputs>[0]) => stopReason(inputs(over), true)
   expect(live({ paused: `owner` })).toBe(`paused: owner`)
   expect(live({ spentMicros: 300_000_000 })).toBe(`today's $300.00 reached the $300 budget`)
   expect(live({ ceiling: 1, running: [lead] })).toBe(`a lead run is active`)
 })
 
-Deno.test(`a live pass keeps the 90% session and 95% weekly stops`, () => {
-  expect(stopReason(inputs({ usage: { session: 90, weekly: 0 } }), true)).toBe(
-    `session usage at 90%`,
+Deno.test(`an account holds on no sign-in first, then 90% session or 95% weekly`, () => {
+  expect(accountStop(`neatsoft`, false, { session: 99, weekly: 99 })).toBe(
+    `No sign-in for account neatsoft`,
   )
-  expect(stopReason(inputs({ usage: { session: 0, weekly: 95 } }), true)).toBe(
-    `weekly usage at 95%`,
+  expect(accountStop(`neatsoft`, true, { session: 90, weekly: 99 })).toBe(
+    `session usage of neatsoft at 90%`,
   )
+  expect(accountStop(`neatsoft`, true, { session: 89, weekly: 95 })).toBe(
+    `weekly usage of neatsoft at 95%`,
+  )
+  expect(accountStop(`neatsoft`, true, { session: 89, weekly: 94 })).toBe(null)
+  expect(accountStop(`personal`, true, { session: 0, weekly: 95 })).toBe(
+    `weekly usage of personal at 95%`,
+  )
+})
+
+Deno.test(`unknown usage holds personal, whose usage is read, and no other account`, () => {
+  expect(accountStop(`personal`, true, null)).toBe(USAGE_UNKNOWN)
+  expect(USAGE_UNKNOWN).toBe(
+    `usage of personal is unknown, so its projects start nothing until it can be read`,
+  )
+  expect(accountStop(`neatsoft`, true, null)).toBe(null)
+  expect(accountStop(`personal`, false, null)).toBe(`No sign-in for account personal`)
+})
+
+Deno.test(`a project is held by its own account only, personal when none is set, and its stop comes first`, () => {
+  const held = inputs({
+    accounts: new Map([[`financy`, `neatsoft`]]),
+    accountHolds: new Map([[`neatsoft`, `session usage of neatsoft at 91%`]]),
+  })
+  expect(projectHold(held, `financy`)).toBe(
+    `its account is held: session usage of neatsoft at 91%`,
+  )
+  expect(projectHold(held, `seed`)).toBe(null)
+  const personal = {
+    ...held,
+    accountHolds: new Map([[`personal`, `No sign-in for account personal`]]),
+  }
+  expect(projectHold(personal, `seed`)).toBe(`its account is held: No sign-in for account personal`)
+  expect(projectHold(personal, `financy`)).toBe(null)
+  const stopped = { ...held, stops: new Map([[`financy`, `broken CI`]]) }
+  expect(projectHold(stopped, `financy`)).toBe(`its project is stopped: broken CI`)
 })
 
 Deno.test(`a run that is no lead or planning run never fills the ceiling`, () => {

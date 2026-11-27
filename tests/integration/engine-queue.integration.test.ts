@@ -8,6 +8,7 @@ import { main } from "@server/engine-queue/cli.ts"
 import { ghCli, type GitHub } from "@server/engine-queue/github.ts"
 import { hostLiveRedDeps, liveRedMains } from "@server/engine-queue/live-red-main.ts"
 import {
+  accountHeld,
   emptyParkHeld,
   HOLD_UNTIL_UNPAUSED,
   projectHeld,
@@ -91,14 +92,24 @@ async function project(sql: postgres.Sql, repo: string, leads: number, position 
 const meta = (sql: postgres.Sql, key: string, value: string) =>
   sql`INSERT INTO engine_meta (key, value) VALUES (${key}, ${value})`
 
-/** The new engine's own usage reading: by default low, and taken a minute before {@link NOW}. */
-const ownUsage = (
+/**
+ * The new engine's own usage reading of `account` (`personal` by default), which the host also
+ * has a sign-in for: by default low, and taken a minute before {@link NOW}.
+ */
+async function ownUsage(
   sql: postgres.Sql,
-  over: { session?: number; weekly?: number; readAt?: Date } = {},
-) =>
-  sql`INSERT INTO engine_usage (session, weekly, read_at)
-    VALUES (${over.session ?? 10}, ${over.weekly ?? 10},
+  over: { session?: number; weekly?: number; readAt?: Date; account?: string } = {},
+) {
+  const account = over.account ?? `personal`
+  await signedIn(sql, account)
+  await sql`INSERT INTO engine_usage (account, session, weekly, read_at)
+    VALUES (${account}, ${over.session ?? 10}, ${over.weekly ?? 10},
       ${over.readAt ?? new Date(NOW.getTime() - 60_000)})`
+}
+
+/** Records that the host has a token file for `account`, as the dispatcher does. */
+const signedIn = (sql: postgres.Sql, account: string) =>
+  sql`INSERT INTO engine_accounts (account) VALUES (${account}) ON CONFLICT DO NOTHING`
 
 /**
  * Records that the old engine just gave `repo`'s planning run its issues 1 to 100, so no test that
@@ -1920,41 +1931,78 @@ Deno.test(`with no live project, the own load limits are ignored and the mirrore
   })
 })
 
-Deno.test(`with a live project and no usage reading, the pass stops`, async () => {
+/** Puts financy on the `neatsoft` account, as `engine.project.account` writes it. */
+const onNeatsoft = (sql: postgres.Sql) =>
+  sql`INSERT INTO project_accounts (project, account, updated_by)
+    VALUES ('financy', 'neatsoft', 1)`
+
+/** What a live pass whose only project is held on its account answers: the issue skipped. */
+const heldOn = (reason: string) => [
+  [DecisionKind.Skipped, `${FINANCY}#1`, accountHeld(reason)],
+  [DecisionKind.Stopped, null, `1 queued item(s) skipped, none started`],
+]
+
+Deno.test(`with a live project on personal, a missing, 15-minute-old or future reading holds it`, async () => {
+  const readings = [null, NOW.getTime() - USAGE_MAX_AGE_MS, NOW.getTime() + 1]
+  for (const readAt of readings) {
+    await withSchema(async (sql) => {
+      await liveFinancy(sql)
+      if (readAt === null) await signedIn(sql, `personal`)
+      else await ownUsage(sql, { readAt: new Date(readAt) })
+      expect(await tickRows(sql), String(readAt)).toEqual(heldOn(USAGE_UNKNOWN))
+    })
+  }
+})
+
+Deno.test(`a live project on another account starts with no usage reading of its account`, async () => {
   await withSchema(async (sql) => {
     await liveFinancy(sql)
-    expect(await tickRows(sql)).toEqual([[DecisionKind.Stopped, null, USAGE_UNKNOWN]])
+    await signedIn(sql, `neatsoft`)
+    await onNeatsoft(sql)
+    expect(await tickRows(sql)).toEqual(STARTS)
   })
 })
 
-Deno.test(`with a live project, a usage reading exactly 15 minutes old stops the pass`, async () => {
-  await withSchema(async (sql) => {
-    await liveFinancy(sql)
-    await ownUsage(sql, { readAt: new Date(NOW.getTime() - USAGE_MAX_AGE_MS) })
-    expect(await tickRows(sql)).toEqual([[DecisionKind.Stopped, null, USAGE_UNKNOWN]])
-  })
-})
-
-Deno.test(`with a live project, a usage reading dated in the future stops the pass`, async () => {
-  await withSchema(async (sql) => {
-    await liveFinancy(sql)
-    await ownUsage(sql, { readAt: new Date(NOW.getTime() + 1) })
-    expect(await tickRows(sql)).toEqual([[DecisionKind.Stopped, null, USAGE_UNKNOWN]])
-  })
-})
-
-Deno.test(`with a live project, 90% of the session or 95% of the week stops the pass`, async () => {
+Deno.test(`with a live project, 90% of the session or 95% of the week holds its account`, async () => {
   const cases = [
-    [{ session: 90 }, `session usage at 90%`],
-    [{ weekly: 95 }, `weekly usage at 95%`],
+    [{ session: 90 }, `session usage of personal at 90%`],
+    [{ weekly: 95 }, `weekly usage of personal at 95%`],
   ] as const
   for (const [usage, reason] of cases) {
     await withSchema(async (sql) => {
       await liveFinancy(sql)
       await ownUsage(sql, usage)
-      expect(await tickRows(sql)).toEqual([[DecisionKind.Stopped, null, reason]])
+      expect(await tickRows(sql)).toEqual(heldOn(reason))
     })
   }
+})
+
+Deno.test(`a live project whose account has no sign-in on the host starts nothing, with no fallback`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await ownUsage(sql)
+    await onNeatsoft(sql)
+    expect(await tickRows(sql)).toEqual(heldOn(`No sign-in for account neatsoft`))
+  })
+})
+
+Deno.test(`personal over its usage limit holds only its own projects`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await project(sql, `spy4x/seed`, 1, 1)
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+      VALUES ('seed', FALSE, ${NOW})`
+    await ownUsage(sql, { weekly: 95 })
+    await signedIn(sql, `neatsoft`)
+    await onNeatsoft(sql)
+    const fake = github(issue(1, [`p1-critical`]))
+    fake.issues.set(`spy4x/seed`, [issue(2, [`p1-critical`])])
+    fake.views.set(`spy4x/seed#2`, fake.view(issue(2, [`p1-critical`]), `spy4x/seed`))
+    expect(rowsOf((await tick(deps(sql, fake)))?.decisions)).toEqual([
+      [DecisionKind.Start, `${FINANCY}#1`, `next in the queue: p1`],
+      [DecisionKind.Skipped, `spy4x/seed#2`, accountHeld(`weekly usage of personal at 95%`)],
+    ])
+  })
 })
 
 Deno.test(`with a live project and every own setting clear, the project's issue starts`, async () => {

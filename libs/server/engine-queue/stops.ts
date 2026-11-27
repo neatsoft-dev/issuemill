@@ -5,16 +5,36 @@
  *
  * @module
  */
-import { overBudget } from "@domain/engine"
-import type { Inputs } from "./mirror.ts"
+import { noSignIn, overBudget, SESSION_STOP, USAGE_ACCOUNT, WEEKLY_STOP } from "@domain/engine"
+import type { Inputs, Usage } from "./mirror.ts"
 
-/** Session usage at or above this percent stops every start. */
-export const SESSION_STOP = 90
-/** Weekly usage at or above this percent stops every start. */
-export const WEEKLY_STOP = 95
+export { SESSION_STOP, WEEKLY_STOP }
 
 /** Why nothing starts when no registered project has a lead limit above 0. */
 export const NO_FOCUS = `no registered project has a lead limit above 0; set one on the dashboard`
+
+/** Why nothing of {@link USAGE_ACCOUNT} starts in a live pass while its usage cannot be read. */
+export const USAGE_UNKNOWN =
+  `usage of ${USAGE_ACCOUNT} is unknown, so its projects start nothing until it can be read`
+
+/**
+ * Why nothing of Claude account `account` starts in a pass with a live project, or `null`, in this
+ * order: the host has no sign-in for it (`signedIn` false); its usage is unknown (`usage` null:
+ * missing, stale or ahead), which holds {@link USAGE_ACCOUNT} only, as the old engine stopped on
+ * it; its session or weekly usage is high. No other account's usage is ever read, so unknown usage
+ * holds none of them (docs/engine-queue.md, "Accounts"). Pure.
+ */
+export function accountStop(
+  account: string,
+  signedIn: boolean,
+  usage: Usage | null,
+): string | null {
+  if (!signedIn) return noSignIn(account)
+  if (!usage) return account === USAGE_ACCOUNT ? USAGE_UNKNOWN : null
+  if (usage.session >= SESSION_STOP) return `session usage of ${account} at ${usage.session}%`
+  if (usage.weekly >= WEEKLY_STOP) return `weekly usage of ${account} at ${usage.weekly}%`
+  return null
+}
 
 /** The end of a pass whose queue held no queued item, only waiting or no items. */
 export const NO_QUEUED_ITEM = `no queued item`
@@ -22,16 +42,16 @@ export const NO_QUEUED_ITEM = `no queued item`
 /** The end of a pass that skipped `skipped` queued items and started none. */
 export const noneStarted = (skipped: number) => `${skipped} queued item(s) skipped, none started`
 
-/** Why a pass with a live project starts nothing while its usage cannot be read. */
-export const USAGE_UNKNOWN = `usage is unknown, so nothing starts until it can be read`
-
 /** `$12.34` from millionths of a dollar. */
 const dollars = (micros: number) => `$${(micros / 1e6).toFixed(2)}`
 
 /**
  * Why no lead may start, or `null`, checked in this order: paused; today's spend reached the daily
- * budget; the overall ceiling is reached; session or weekly usage is high. An unreadable usage
- * stops a `live` pass, one with a project off shadow mode, and no other, as in the old engine.
+ * budget; the overall ceiling is reached; session or weekly usage is high. A `live` pass, one with
+ * a project off shadow mode, skips the usage checks: it holds each account's projects on that
+ * account's sign-in, and only {@link USAGE_ACCOUNT}'s projects on usage, the one account whose
+ * usage is read ({@link accountStop}, `Inputs.accountHolds`). So a usage hold on `personal` holds
+ * only its own projects, and the other accounts' projects start with no usage check.
  * {@link NO_FOCUS} is the tick's, after the parked runs, as in the old engine.
  */
 export function stopReason(inputs: Inputs, live = false): string | null {
@@ -43,8 +63,9 @@ export function stopReason(inputs: Inputs, live = false): string | null {
   if (inputs.ceiling !== null && leads >= inputs.ceiling) {
     return leads === 1 ? `a lead run is active` : `${leads} lead runs are active`
   }
+  if (live) return null
   const usage = inputs.usage
   if (usage && usage.session >= SESSION_STOP) return `session usage at ${usage.session}%`
   if (usage && usage.weekly >= WEEKLY_STOP) return `weekly usage at ${usage.weekly}%`
-  return live && !usage ? USAGE_UNKNOWN : null
+  return null
 }

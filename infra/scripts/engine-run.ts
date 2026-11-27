@@ -8,7 +8,7 @@
  *
  * @module
  */
-import { chmod, mkdir, open, readFile, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdir, open, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { fromFileUrl } from "@std/path"
 import { delay } from "@std/async"
 import { createSqlFromEnv } from "@spy4x/server/db"
@@ -19,7 +19,7 @@ import {
   processEnv,
   processStdin,
 } from "@spy4x/platform/server/process"
-import { runCommand } from "@spy4x/platform/server/run-command"
+import { type CommandSpawner, runCommand } from "@spy4x/platform/server/run-command"
 import type postgres from "postgres"
 import { gitleaksScan, type SecretScan } from "../../libs/server/engine-pushes/scan.ts"
 import { type Pusher, pusher } from "../../libs/server/engine-pushes/send.ts"
@@ -27,6 +27,10 @@ import { ghCli } from "../../libs/server/engine-queue/github.ts"
 import { rescueRun } from "../../libs/server/engine-queue/rescue.ts"
 import { settleRun } from "../../libs/server/engine-queue/settle.ts"
 import { type CliDeps, main as runCli } from "../../libs/server/engine-runs/cli.ts"
+import {
+  type AccountFilesPort,
+  readAccountToken,
+} from "../../libs/server/engine-runs/account-token.ts"
 import { readBounded, type RunFilesPort } from "../../libs/server/engine-runs/files.ts"
 import type { EngineDeps } from "../../libs/server/engine-runs/lifecycle.ts"
 import { runFiles } from "../../libs/server/engine-runs/run.ts"
@@ -40,7 +44,7 @@ const SELF = fromFileUrl(import.meta.url)
 /**
  * The permissions of every engine command, the `engine:run` task's and the units' alike:
  * `tests` in this folder hold the task to them. `--allow-run` is whole, because the supervisor
- * runs `env`, which runs `claude`.
+ * runs `sh`, which runs `claude`.
  */
 export const PERMISSIONS = [`--no-prompt`, `-E`, `-N`, `-R`, `-W`, `--allow-run`] as const
 
@@ -114,6 +118,26 @@ export const hostFiles: RunFilesPort & { readText(path: string, max: number): Pr
       return bytes
     },
   }
+
+/** {@link AccountFilesPort} over `node:fs`: the Claude accounts' token files. */
+export const hostAccountFiles: AccountFilesPort = {
+  readFrom: (path, offset, length) => hostFiles.readFrom(path, offset, length),
+  async list(path) {
+    try {
+      return await readdir(path)
+    } catch (error) {
+      if ((error as { code?: string }).code === `ENOENT`) return []
+      throw error
+    }
+  },
+}
+
+/**
+ * A spawner whose child gets exactly the `env` it is given and nothing inherited, so a token set
+ * there reaches that child alone and never a command line.
+ */
+export const clearEnvSpawner: CommandSpawner = (command, options) =>
+  new Deno.Command(command, { ...options, clearEnv: true })
 
 /** The longest account tokens file read. */
 const ACCOUNTS_MAX_BYTES = 64 * 1024
@@ -209,7 +233,10 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
     sql,
     runner: systemdRunner(),
     files: hostFiles,
-    exec: (argv) => runCommand(argv),
+    exec: (argv, childEnv) => runCommand(argv, { env: childEnv, spawn: clearEnvSpawner }),
+    // Without a home there is no token file, so no run starts.
+    accountToken: (account) =>
+      home ? readAccountToken(hostAccountFiles, home, account) : Promise.resolve(null),
     now: () => new Date(),
     sleep: (ms, signal) => delay(ms, { signal }).catch(() => {}),
     env,

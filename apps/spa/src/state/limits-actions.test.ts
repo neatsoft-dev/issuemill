@@ -412,6 +412,7 @@ describe(`The Limits page's writes`, () => {
         needsYou: 0,
         spend7Micros: 0,
         live: false,
+        account: `personal`,
       },
       {
         name: `seed`,
@@ -421,6 +422,7 @@ describe(`The Limits page's writes`, () => {
         needsYou: 0,
         spend7Micros: 0,
         live: false,
+        account: `personal`,
       },
     ]
     engineProjectsStore.engine.value = { pause: null, ceiling: 4 }
@@ -446,6 +448,7 @@ describe(`The Limits page's writes`, () => {
         needsYou: 0,
         spend7Micros: 0,
         live: false,
+        account: `personal`,
       },
       {
         name: `seed`,
@@ -455,6 +458,7 @@ describe(`The Limits page's writes`, () => {
         needsYou: 0,
         spend7Micros: 0,
         live: false,
+        account: `personal`,
       },
     ]
     engineProjectsStore.projects.value = rows

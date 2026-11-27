@@ -192,6 +192,12 @@ export default {
     "このページを開いた後に停止の状態が変更されました。何も保存されていません。",
   "Reason.PROJECT_STOP_INVALID":
     "理由を1〜300文字で入力するか、停止を解除してください。何も保存されていません。",
+  "Reason.ACCOUNT_INVALID":
+    "アカウントを選んでください。小文字、数字、ハイフンで40文字まで。何も保存されていません。",
+  "Reason.ACCOUNT_NOT_SIGNED_IN":
+    "このアカウントはこのマシンでサインインしていません。先に claude-as <account> --setup を実行してください。何も保存されていません。",
+  "Reason.ACCOUNT_CHANGED":
+    "このページを開いた後にアカウントが変更されました。何も保存されていません。",
   "Reason.PERIOD_NOT_OFFERED":
     "このプランはその請求期間では購入できません。もう一方を選んでください。",
   "Reason.PHOTO_CONTENT": "ファイルの中身が画像の種類と一致しません。",

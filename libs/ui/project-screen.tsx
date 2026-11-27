@@ -2,6 +2,7 @@
  * A project's page (spy4x/ringmaster#287): how loaded the project is, and how many runs the lead may
  * start there. Under the header come the lead limit, a stepper that applies at once, the runs going
  * now and "Needs you" (Now's rows), the queue with the blocked items first, and the newest runs.
+ * Under it the Claude account the project's runs sign in as, picked from the host's sign-ins.
  * `l` focuses the lead limit; its arrows step it and `0` turns it off. "Stop all runs", in the
  * More actions menu, asks first.
  *
@@ -20,8 +21,10 @@ import { useHotkeys } from "@spy4x/preact-ui/hotkeys"
 import { Section, Stack } from "@spy4x/preact-ui/layout"
 import { Link } from "@spy4x/preact-ui/link"
 import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
+import { Notice } from "@spy4x/preact-ui/notice"
 import { NumberStepper } from "@spy4x/preact-ui/number-stepper"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
+import { RadioChips } from "@spy4x/preact-ui/radio-chips"
 import { useRowCursor } from "@spy4x/preact-ui/row-cursor"
 import {
   type EngineOverview,
@@ -73,6 +76,17 @@ export interface LeadLimitState {
   message: string | null
 }
 
+/** The id of the account picker's group, its help pointing at it. */
+export const ACCOUNT_ID = `project-account`
+
+/** Where the project's account stands while the page changes it. */
+export interface AccountState {
+  /** The account shown while a change is being saved; `null` shows the page's own. */
+  value: string | null
+  /** Why the last change was not saved, in the API's words, or `null`. */
+  message: string | null
+}
+
 export interface ProjectScreenProps {
   /** The project's name, as the address has it. */
   project: string
@@ -89,6 +103,10 @@ export interface ProjectScreenProps {
   leadLimit: LeadLimitState
   /** Sets the lead limit to `next`, at once. */
   onLeadLimit: (next: number) => void
+  /** The project's account while the page changes it; absent before the page wires it. */
+  account?: AccountState
+  /** Sets the project's Claude account to `next`, at once. */
+  onAccount?: (next: string) => void
   /** Whether the "Stop all runs" confirmation is open. */
   stopConfirm: boolean
   /** Opens or closes the "Stop all runs" confirmation. */
@@ -317,6 +335,7 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
         ? <ReadError what={projectLabel(project)} onRetry={props.onRetry} />
         : null}
       <LeadLimit {...props} overview={overview} stepper={stepper} />
+      <Account {...props} overview={overview} />
       {overview.running.length > 0
         ? (
           <Section
@@ -452,6 +471,67 @@ function LeadLimit(
       )}
       <div id={`${LEAD_LIMIT_ID}-message`}>
         <ErrorState message={leadLimit.message} dataE2E="lead-limit-message" />
+      </div>
+    </div>
+  )
+}
+
+/**
+ * The Claude account the project's runs sign in as: one chip per account the host has a sign-in
+ * for, plus the project's own when it has none, applied at once like the lead limit. An account
+ * with no sign-in says in the danger tone that no run starts; offline the chips are inert and say
+ * why; a refused change shows the API's words under them.
+ */
+function Account(
+  { project, overview, online, account: state, onAccount }: ProjectScreenProps & {
+    overview: EngineOverview
+  },
+): JSX.Element | null {
+  const account = overview.account
+  if (account === null) return null
+  const value = state?.value ?? account.name
+  const names = account.offered.includes(account.name)
+    ? account.offered
+    : [...account.offered, account.name].sort()
+  const described = [
+    `${ACCOUNT_ID}-help`,
+    online ? null : `${ACCOUNT_ID}-offline`,
+    state?.message ? `${ACCOUNT_ID}-message` : null,
+  ].filter(Boolean).join(` `)
+  return (
+    <div class="flex flex-col gap-2" data-e2e="project-account">
+      {account.signedIn
+        ? null
+        : (
+          <Notice tone="danger" title={T.noSignInTitle(account.name)} data-e2e="project-no-sign-in">
+            <span dir="auto">{T.noSignInBody(account.name)}</span>
+          </Notice>
+        )}
+      <RadioChips
+        legend={T.account}
+        legendClass="mb-2 font-medium"
+        name={ACCOUNT_ID}
+        value={value}
+        onChange={(next) => onAccount?.(next)}
+        options={names.map((name) => ({
+          value: name,
+          label: <bdi translate={false}>{name}</bdi>,
+          disabled: !online || onAccount === undefined,
+          inputAttributes: { "aria-describedby": described, "data-e2e": `project-account-${name}` },
+        }))}
+      />
+      <p id={`${ACCOUNT_ID}-help`} class="text-sm text-muted" dir="auto">
+        {account.offered.length === 0 ? T.noAccounts : T.accountHelp(projectLabel(project))}
+      </p>
+      {online
+        ? null
+        : (
+          <p id={`${ACCOUNT_ID}-offline`} class="text-sm text-muted" data-e2e="account-offline">
+            {T.accountOffline}
+          </p>
+        )}
+      <div id={`${ACCOUNT_ID}-message`}>
+        <ErrorState message={state?.message ?? null} dataE2E="account-message" />
       </div>
     </div>
   )

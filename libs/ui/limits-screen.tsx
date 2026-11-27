@@ -1,7 +1,8 @@
 /**
  * Limits (spy4x/ringmaster#288): what the lead may spend and run, set from one page. The engine
  * comes first (spy4x/ringmaster-next#274): its pause, which a dialog confirms with a reason, and
- * the lead ceiling, a stepper. Then the daily budget, an inline field that saves once on Enter or
+ * the lead ceiling, a stepper. Then each Claude account with its own usage, read only
+ * (spy4x/ringmaster-next#358). Then the daily budget, an inline field that saves once on Enter or
  * blur; then one row per project with its lead limit, a stepper that applies each step at once, and
  * its live switch, which a dialog confirms. No control saves a value the owner did not change. `j`
  * and `k` move between the buttons and steppers; the live switches are reached by Tab. Under each
@@ -28,13 +29,17 @@ import { PageHeader } from "@spy4x/preact-ui/page-header"
 import { SettingGroup, SettingList, SettingRow } from "@spy4x/preact-ui/setting-row"
 import { ToggleSwitch } from "@spy4x/preact-ui/toggle-switch"
 import {
+  type AccountUsage,
   type EngineProjectList,
   MAX_LEAD_CEILING,
   PAUSE_REASON_MAX,
   projectLabel,
   type ProjectListRow,
+  SESSION_STOP,
   type SettingChange,
   type SettingChanges,
+  USAGE_ACCOUNT,
+  WEEKLY_STOP,
 } from "@domain/engine"
 import { usdMicros } from "./engine-overview-text.ts"
 import { LINK } from "./engine-parts.tsx"
@@ -139,6 +144,8 @@ export interface LimitsScreenProps {
   singleKeys?: boolean
   /** Who changed each setting last, from the projects read; absent or `null`, no line shows. */
   changes?: SettingChanges | null
+  /** Every Claude account with its projects and last usage reading; none hides the group. */
+  accounts?: readonly AccountUsage[]
 }
 
 /**
@@ -197,6 +204,17 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
                 ? <ReadError message={T.projectsError} onRetry={props.onRetryProjects} />
                 : <Loading rows={2} />}
             </SettingGroup>
+            {props.accounts && props.accounts.length > 0
+              ? (
+                <SettingGroup
+                  title={T.accountsTitle}
+                  description={T.accountsHelp(SESSION_STOP, WEEKLY_STOP)}
+                  dataE2E="limits-accounts"
+                >
+                  <AccountList accounts={props.accounts} />
+                </SettingGroup>
+              )
+              : null}
             <SettingGroup title={T.budgetTitle} description={T.budgetHelp} dataE2E="limits-budget">
               {budget !== null
                 ? <BudgetList {...props} budget={budget} />
@@ -493,6 +511,66 @@ function BudgetList(
         }
         dataE2E="limits-budget-row"
       />
+    </SettingList>
+  )
+}
+
+/**
+ * One row per Claude account, read only: its last session and weekly usage and when it was read,
+ * its projects, and in the danger tone when it has no sign-in, is over its limit, or is
+ * {@link USAGE_ACCOUNT} with its usage unknown, since then its projects start nothing. Only that
+ * account's usage is read; the others say so.
+ */
+function AccountList({ accounts }: { accounts: readonly AccountUsage[] }): JSX.Element {
+  return (
+    <SettingList>
+      {accounts.map((account) => {
+        const usage = account.usage
+        const read = account.name === USAGE_ACCOUNT
+        const over = usage !== null &&
+          (usage.session >= SESSION_STOP || usage.weekly >= WEEKLY_STOP)
+        const warning = !account.signedIn
+          ? T.accountNoSignIn
+          : over
+          ? T.accountOver
+          : usage === null && read
+          ? T.accountUnknown
+          : null
+        return (
+          <SettingRow
+            key={account.name}
+            label={account.name}
+            value={
+              <span class="flex flex-col gap-1">
+                {usage === null
+                  ? read ? null : <span class="text-muted">{T.accountNotRead}</span>
+                  : (
+                    <span class="tabular-nums" data-e2e="limits-account-usage">
+                      {T.accountUsage(usage.session, usage.weekly)}
+                      <span class="text-xs text-muted">
+                        {` · ${T.accountRead} `}
+                        <When at={usage.readAt} />
+                      </span>
+                    </span>
+                  )}
+                {warning === null
+                  ? null
+                  : (
+                    <span class="text-sm text-danger" data-e2e="limits-account-warning">
+                      {warning}
+                    </span>
+                  )}
+                <span class="text-xs text-muted wrap-anywhere" dir="auto">
+                  {account.projects.length === 0
+                    ? T.accountNoProjects
+                    : T.accountProjects(account.projects.join(`, `))}
+                </span>
+              </span>
+            }
+            dataE2E="limits-account-row"
+          />
+        )
+      })}
     </SettingList>
   )
 }

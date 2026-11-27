@@ -48,6 +48,17 @@ export const PROJECT_TEXT = {
       : `Runs already going finish. No new one starts until fewer than ${n} run.`,
   raised: (budget: string) => `The ${budget} daily budget still applies.`,
   undo: `Undo`,
+  account: `Claude account`,
+  accountHelp: (name: string) =>
+    `Runs in ${name} sign in as this account, and count against its session and weekly limits.`,
+  accountOffline: `Connect to change the account.`,
+  accountFailed: `Couldn't change the account. Check your connection, then try again.`,
+  accountSet: (name: string) => `Account set to ${name}.`,
+  accountNext: `Runs going now keep their account. The next one signs in as this one.`,
+  noSignInTitle: (name: string) => `No sign-in for account ${name}`,
+  noSignInBody: (name: string) =>
+    `No run of this project starts until you run claude-as ${name} --setup on this machine, or pick another account.`,
+  noAccounts: `No account has a sign-in on this machine. Run claude-as <name> --setup first.`,
   queueTitle: (n: number) => `Queue · ${n}`,
   queueEmpty: `The queue is empty. Open issues join it at the lead's next check.`,
   waitsOn: `Waits on`,

@@ -82,6 +82,7 @@ function engine(sql: postgres.Sql, files = fakeFiles()): EngineDeps {
     runner: fakeRunner(),
     files,
     exec: () => Promise.reject(new Error(`no claude in these tests`)),
+    accountToken: () => Promise.resolve(`fake-token`),
     now: () => T0,
     sleep: () => Promise.resolve(),
     env: { get: (name) => name === `SERVICE_RESULT` ? `success` : undefined },

@@ -1,5 +1,6 @@
 import { type } from "arktype"
 import {
+  AccountBody,
   AddProjectBody,
   AnswerBody,
   type AnswerInput,
@@ -21,6 +22,7 @@ import { canSteerEngine, type UserRole } from "@domain/identity"
 import type { CommandHandler } from "@spy4x/platform/cqrs"
 import type { AnswerActor, AnswerOutcome, UndoOutcome } from "@server/engine-asks/answers.ts"
 import type { AskStopOutcome } from "@server/engine-runs/stop-request.ts"
+import type { SetAccountOutcome } from "@server/engine-settings/account.ts"
 import type { AddProjectOutcome } from "@server/engine-settings/add-project.ts"
 import type { SetBudgetOutcome } from "@server/engine-settings/budget.ts"
 import type { SetLeadLimitOutcome } from "@server/engine-settings/lead-limit.ts"
@@ -36,6 +38,7 @@ import type {
   EngineCeilingSetCommand,
   EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
+  EngineProjectAccountCommand,
   EngineProjectAddCommand,
   EngineProjectLeadLimitCommand,
   EngineProjectLiveCommand,
@@ -54,8 +57,15 @@ export interface EngineHandlerDependencies {
   undoAnswer(id: string, actor: AnswerActor): Promise<UndoOutcome>
   /** Asks run `id` to stop at `at`, gracefully or now, with its audit row. */
   stopRun(id: string, now: boolean, actor: AnswerActor, at: Date): Promise<AskStopOutcome>
-  /** Registers a valid repository name as `spy4x/<name>`, with its audit row. */
-  addProject(name: string, actor: AnswerActor): Promise<AddProjectOutcome>
+  /** Registers a valid repository name as `spy4x/<name>` on `account`, with its audit row. */
+  addProject(name: string, account: string, actor: AnswerActor): Promise<AddProjectOutcome>
+  /** Sets a project's account to `value` when it is `expected` now, with its audit row. */
+  setProjectAccount(
+    name: string,
+    value: string,
+    expected: string,
+    actor: AnswerActor,
+  ): Promise<SetAccountOutcome>
   /** Sets a project's lead limit to `value` when it is `expected` now, with its audit row. */
   setLeadLimit(
     name: string,
@@ -215,11 +225,59 @@ export function createEngineProjectAddHandler(
   return async ({ data }) => {
     const actor = await administrator(dependencies, data)
     const body = AddProjectBody(data.payload)
-    if (body instanceof type.errors) throw new EngineError(`PROJECT_NAME_INVALID`)
-    const outcome = await dependencies.addProject(body.name, actor)
+    if (body instanceof type.errors) {
+      // A bad or missing account alone says so; anything else is the name's refusal, as before.
+      const named = AddProjectBody.omit(`account`)(omitAccount(data.payload))
+      const accountBad = !(named instanceof type.errors)
+      throw new EngineError(accountBad ? `ACCOUNT_INVALID` : `PROJECT_NAME_INVALID`)
+    }
+    const outcome = await dependencies.addProject(body.name, body.account, actor)
     if (outcome === `exists`) throw new EngineError(`PROJECT_EXISTS`)
     if (outcome === `no_checkout`) throw new EngineError(`PROJECT_NO_CHECKOUT`)
-    return { name: body.name, repo: projectRepo(body.name) }
+    if (outcome === `not_offered`) throw new EngineError(`ACCOUNT_NOT_SIGNED_IN`)
+    return { name: body.name, repo: projectRepo(body.name), account: body.account }
+  }
+}
+
+/** `payload` without its `account` key, to read the rest of an add on its own. */
+function omitAccount(payload: unknown): unknown {
+  if (typeof payload !== `object` || payload === null || Array.isArray(payload)) return payload
+  const { account: _, ...rest } = payload as Record<string, unknown>
+  return rest
+}
+
+/**
+ * `engine.project.account`: sets project `name`'s account with `{ name, value, expected }` (an
+ * `AccountBody` beside the name) and answers the `ProjectAccountChange`. A name that is not a
+ * `ProjectName`, or that no project with a page has, is `PROJECT_NOT_FOUND`; a payload that is no
+ * object, or whose value is no `AccountName`, is `ACCOUNT_INVALID`; an account that is not
+ * `expected` now is `ACCOUNT_CHANGED` with the account now; one with no token file on the host is
+ * `ACCOUNT_NOT_SIGNED_IN`. A `value` equal to the account now writes nothing.
+ */
+export function createEngineProjectAccountHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EngineProjectAccountCommand> {
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const payload = NamedPayload(data.payload)
+    if (payload instanceof type.errors) throw new EngineError(`ACCOUNT_INVALID`)
+    const { name: given, ...rest } = payload
+    const name = ProjectName(given)
+    if (name instanceof type.errors) throw new EngineError(`PROJECT_NOT_FOUND`)
+    const body = AccountBody(rest)
+    if (body instanceof type.errors) throw new EngineError(`ACCOUNT_INVALID`)
+    const result = await dependencies.setProjectAccount(name, body.value, body.expected, actor)
+    switch (result.outcome) {
+      case `set`:
+      case `unchanged`:
+        return result.change
+      case `not_found`:
+        throw new EngineError(`PROJECT_NOT_FOUND`)
+      case `changed`:
+        throw new EngineError(`ACCOUNT_CHANGED`, result.current)
+      case `not_offered`:
+        throw new EngineError(`ACCOUNT_NOT_SIGNED_IN`)
+    }
   }
 }
 

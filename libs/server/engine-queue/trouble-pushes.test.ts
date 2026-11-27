@@ -3,7 +3,7 @@ import { expect } from "@std/expect"
 import { localDayBounds } from "@server/engine-overview/days.ts"
 import { type Push, PushKind, type PushOutcome } from "@server/engine-pushes/push.ts"
 import { type Decision, DecisionKind } from "./queue.ts"
-import { NO_QUEUED_ITEM, noneStarted, USAGE_UNKNOWN } from "./stops.ts"
+import { NO_QUEUED_ITEM, noneStarted } from "./stops.ts"
 import { DRY_KEY, ghKey, type TroubleDeps, troublePushes, USAGE_KEY } from "./trouble-pushes.ts"
 
 const NOW = new Date(`2026-11-20T05:00:00.000Z`)
@@ -28,10 +28,15 @@ const allHeld = (project = `financy`) => [
 ]
 
 /** Fake deps with marks in a map; `sent` says whether the fake pusher's push went out. */
-function fake(options: { live?: string[]; lead?: boolean; sent?: boolean } = {}) {
+function fake(
+  options: { live?: string[]; lead?: boolean; sent?: boolean; unknown?: string[] } = {},
+) {
   const marks = new Map<string, string>()
   const pushes: Push[] = []
   const log: string[] = []
+  /** The live projects held by `personal`'s unknown usage; none while it is known. */
+  const usage = { unknown: options.unknown ?? [] }
+  const leadSets: string[][] = []
   const deps: TroubleDeps = {
     marks: {
       get: (key) => Promise.resolve(marks.get(key) ?? null),
@@ -39,7 +44,11 @@ function fake(options: { live?: string[]; lead?: boolean; sent?: boolean } = {})
       clear: (key) => Promise.resolve(void marks.delete(key)),
     },
     live: () => Promise.resolve(new Set(options.live ?? [`financy`])),
-    leadActive: () => Promise.resolve(options.lead ?? false),
+    leadActive: (live) => {
+      leadSets.push([...live])
+      return Promise.resolve(options.lead ?? false)
+    },
+    usageUnknown: () => Promise.resolve(new Set(usage.unknown)),
     push: (push): Promise<PushOutcome> => {
       pushes.push(push)
       const sent = options.sent ?? true
@@ -48,7 +57,7 @@ function fake(options: { live?: string[]; lead?: boolean; sent?: boolean } = {})
     now: () => NOW,
     log: (text) => log.push(text),
   }
-  return { deps, marks, pushes, log }
+  return { deps, marks, pushes, log, usage, leadSets }
 }
 
 Deno.test(`gh-1: a failed gh read of a live project sends one urgent push and marks today`, async () => {
@@ -192,55 +201,71 @@ Deno.test(`dry: a nothing-to-start push that did not go out sets no mark`, async
   expect(marks.has(DRY_KEY)).toBe(false)
 })
 
-const unknown = [decision(DecisionKind.Stopped, USAGE_UNKNOWN, null, null)]
+const quiet = [decision(DecisionKind.Stopped, NO_QUEUED_ITEM, null, null)]
 const urgent = (pushes: Push[]) => pushes.filter((push) => push.kind === PushKind.Urgent)
 
-Deno.test(`usage: a pass stopped by unknown usage sends one urgent push and marks it`, async () => {
-  const { deps, marks, pushes } = fake()
-  await troublePushes(unknown, deps)
-  await troublePushes(unknown, deps)
+Deno.test(`usage: personal's unknown usage sends one urgent push naming its projects, and marks it`, async () => {
+  const { deps, marks, pushes } = fake({ unknown: [`financy`] })
+  await troublePushes(quiet, deps)
+  await troublePushes(quiet, deps)
   expect(pushes).toHaveLength(1)
   expect(pushes[0].kind).toBe(PushKind.Urgent)
-  expect(pushes[0].body).toContain(`usage reading failed or is stale`)
+  expect(pushes[0].title).toBe(`Engine: usage of personal unknown`)
+  expect(pushes[0].body).toBe(
+    `The usage reading of personal failed or is stale, so no run of its projects starts until ` +
+      `it can be read again: financy.`,
+  )
   expect(marks.get(USAGE_KEY)).toBe(NOW.toISOString())
 })
 
 Deno.test(`usage: an earlier nothing-to-start push does not silence the unknown-usage push`, async () => {
-  const { deps, pushes } = fake()
+  const { deps, pushes, usage } = fake()
   await troublePushes(allHeld(), deps)
-  await troublePushes(unknown, deps)
+  usage.unknown = [`financy`]
+  await troublePushes(quiet, deps)
   expect(pushes.map((push) => push.kind)).toEqual([PushKind.Ask, PushKind.Urgent])
 })
 
-Deno.test(`usage: a second outage after a recovered pass sends a second urgent push`, async () => {
-  const { deps, marks, pushes } = fake()
-  await troublePushes(unknown, deps)
-  await troublePushes([decision(DecisionKind.Stopped, NO_QUEUED_ITEM, null, null)], deps)
+Deno.test(`usage: a second outage after a known reading sends a second urgent push`, async () => {
+  const { deps, marks, pushes, usage } = fake({ unknown: [`financy`] })
+  await troublePushes(quiet, deps)
+  usage.unknown = []
+  await troublePushes(quiet, deps)
   expect(marks.has(USAGE_KEY)).toBe(false)
-  await troublePushes(unknown, deps)
+  usage.unknown = [`financy`]
+  await troublePushes(quiet, deps)
   expect(urgent(pushes)).toHaveLength(2)
 })
 
-Deno.test(`usage: a pass that starts a live project's run sends no unknown-usage push`, async () => {
-  const { deps, marks, pushes } = fake()
+Deno.test(`usage: a pass that starts a run of personal's project sends no unknown-usage push`, async () => {
+  const { deps, marks, pushes } = fake({ unknown: [`financy`] })
   marks.set(USAGE_KEY, NOW.toISOString())
-  await troublePushes([decision(DecisionKind.WouldStart, `gate passed`), ...unknown], deps)
+  await troublePushes([decision(DecisionKind.WouldStart, `gate passed`)], deps)
   expect(marks.get(USAGE_KEY)).toBe(NOW.toISOString())
   marks.delete(USAGE_KEY)
-  await troublePushes([decision(DecisionKind.WouldStart, `gate passed`), ...unknown], deps)
+  await troublePushes([decision(DecisionKind.WouldStart, `gate passed`)], deps)
   expect(pushes).toEqual([])
 })
 
+Deno.test(`usage: a run starting on another account does not silence personal's unknown-usage push`, async () => {
+  const { deps, pushes, leadSets } = fake({ live: [`financy`, `seed`], unknown: [`seed`] })
+  await troublePushes([decision(DecisionKind.Start, `next in the queue: p1`)], deps)
+  expect(urgent(pushes)).toHaveLength(1)
+  expect(urgent(pushes)[0].body).toContain(`: seed.`)
+  // Only personal's projects are asked about for a running lead run.
+  expect(leadSets).toEqual([[`seed`]])
+})
+
 Deno.test(`usage: an unknown-usage push that did not go out sets no mark`, async () => {
-  const { deps, marks, pushes } = fake({ sent: false })
-  await troublePushes(unknown, deps)
+  const { deps, marks, pushes } = fake({ sent: false, unknown: [`financy`] })
+  await troublePushes(quiet, deps)
   expect(pushes).toHaveLength(1)
   expect(marks.has(USAGE_KEY)).toBe(false)
 })
 
-Deno.test(`usage: a running lead run of a live project sends no unknown-usage push`, async () => {
-  const { deps, pushes } = fake({ lead: true })
-  await troublePushes(unknown, deps)
+Deno.test(`usage: a running lead run of personal's project sends no unknown-usage push`, async () => {
+  const { deps, pushes } = fake({ lead: true, unknown: [`financy`] })
+  await troublePushes(quiet, deps)
   expect(pushes).toEqual([])
 })
 

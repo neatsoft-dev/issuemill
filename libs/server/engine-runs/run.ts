@@ -89,6 +89,11 @@ export interface Run {
    * only by the report's SQL, so a run read back leaves it out.
    */
   cause?: FollowUpCause | null
+  /**
+   * The Claude account it signs in as (`runs.account`): its project's, `personal` for a run of no
+   * project. `start` sets it; a run read back always has it.
+   */
+  account?: string
 }
 
 /** How long a graceful stop waits for the run to wrap up before the supervisor stops it at once. */

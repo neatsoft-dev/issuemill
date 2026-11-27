@@ -210,6 +210,12 @@ export default {
     "L’arrêt a changé depuis l’ouverture de cette page. Rien n’a été enregistré.",
   "Reason.PROJECT_STOP_INVALID":
     "Indiquez un motif de 1 à 300 caractères, ou levez l’arrêt. Rien n’a été enregistré.",
+  "Reason.ACCOUNT_INVALID":
+    "Choisissez un compte : minuscules, chiffres et tirets, jusqu’à 40 caractères. Rien n’a été enregistré.",
+  "Reason.ACCOUNT_NOT_SIGNED_IN":
+    "Ce compte n’est pas connecté sur cette machine. Lancez d’abord claude-as <account> --setup. Rien n’a été enregistré.",
+  "Reason.ACCOUNT_CHANGED":
+    "Le compte a changé depuis l’ouverture de cette page. Rien n’a été enregistré.",
   "Reason.PERIOD_NOT_OFFERED":
     "Ce forfait n’est pas proposé pour cette période de facturation. Choisissez l’autre.",
   "Reason.PHOTO_CONTENT": "Le contenu de ce fichier ne correspond pas à son type d’image.",

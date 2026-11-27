@@ -5,7 +5,8 @@
  * @module
  */
 import type postgres from "postgres"
-import type { EngineAcrossProjects, EngineOverview } from "@domain/engine"
+import type { EngineAcrossProjects, EngineOverview, ProjectAccount } from "@domain/engine"
+import { readOfferedAccounts, readProjectAccount } from "@server/engine-settings/account.ts"
 import { readBanner } from "./banner.ts"
 import { readDaily } from "./daily.ts"
 import { readKpis, readTodayMicros } from "./kpis.ts"
@@ -85,6 +86,7 @@ async function readCards(
     running: await readRunning(db, project),
     anyLeadLimit,
     leadLimit,
+    account: project === null ? null : await readAccount(db, project),
     spend7Micros: project === null
       ? null
       : spendByProject(await readSlugSpend(db, now), projects).get(project)?.micros ?? 0,
@@ -92,6 +94,13 @@ async function readCards(
     queue: await readQueue(db, project),
     acrossProjects: project === null ? await readAcrossProjects(db, now, projects) : null,
   }
+}
+
+/** `project`'s account on its page, with the accounts the host has a sign-in for. */
+async function readAccount(db: postgres.Sql, project: string): Promise<ProjectAccount> {
+  const name = await readProjectAccount(db, project)
+  const offered = await readOfferedAccounts(db)
+  return { name, signedIn: offered.includes(name), offered }
 }
 
 /** The cards only the overview of all projects shows, as the old dashboard had them. */

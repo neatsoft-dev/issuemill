@@ -11,6 +11,7 @@ const ROW = {
   needsYou: 0,
   spend7Micros: 3_000_000,
   live: false,
+  account: `personal`,
 } satisfies ProjectListRow
 
 /** A store whose reads wait until the test settles them, in any order. */

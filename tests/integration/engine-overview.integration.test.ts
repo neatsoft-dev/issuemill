@@ -19,6 +19,7 @@ import { readEngineOverview, readEngineProject } from "@server/engine-overview/r
 import { readKpis } from "@server/engine-overview/kpis.ts"
 import { readRunList, readRunPage } from "@server/engine-overview/runs.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
+import { USAGE_MAX_AGE_MS } from "@server/engine-queue/mirror.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
 import {
   FIXTURE_NOW,
@@ -675,6 +676,7 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
       needsYou: 0,
       spend7Micros: 0,
       live: false,
+      account: `personal`,
     })
     // Only `queued` counts as queued; the session at the cutoff counts, the $99 one a millisecond
     // older does not.
@@ -686,6 +688,7 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
       needsYou: 1,
       spend7Micros: 300_000,
       live: true,
+      account: `personal`,
     })
     // seed: its stored limit, its blocked item, its sessions in three folders.
     expect(byName.get(`seed`)).toEqual({
@@ -696,11 +699,35 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
       needsYou: 1,
       spend7Micros: 3_900_000,
       live: false,
+      account: `personal`,
     })
     expect(byName.get(`ringmaster`)).toMatchObject({ running: 1, leadLimit: 0, needsYou: 1 })
     expect(byName.get(`caldav-mcp`)).toMatchObject({ running: 0, spend7Micros: 700_000 })
     // A session-only project (financy) has no page, so no row.
     expect(byName.has(`financy`)).toBe(false)
+  })
+})
+
+Deno.test(`Limits shows a usage reading 15 minutes old or dated ahead as unknown, as the queue reads it`, async () => {
+  await withSchema(async (sql, app) => {
+    const now = new Date(FIXTURE_NOW)
+    const readAt = (ms: number) => new Date(now.getTime() + ms)
+    const saveAt = (ms: number) =>
+      sql`INSERT INTO engine_usage (account, session, weekly, read_at)
+        VALUES ('personal', 99, 99, ${readAt(ms)})
+        ON CONFLICT (account) DO UPDATE SET read_at = excluded.read_at`
+    const personal = async () =>
+      (await readProjectList(app, now)).accounts?.find((row) => row.name === `personal`)?.usage
+    await saveAt(1 - USAGE_MAX_AGE_MS)
+    expect(await personal()).toEqual({
+      session: 99,
+      weekly: 99,
+      readAt: readAt(1 - USAGE_MAX_AGE_MS).toISOString(),
+    })
+    await saveAt(-USAGE_MAX_AGE_MS)
+    expect(await personal()).toBe(null)
+    await saveAt(1)
+    expect(await personal()).toBe(null)
   })
 })
 

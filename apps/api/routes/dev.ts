@@ -7,7 +7,7 @@ import { PASSWORD_METHOD } from "@spy4x/server/auth/password"
 import { normalizeEmail } from "@spy4x/server/auth"
 import { authEmailSchema, authLoginSchema, UserRole } from "@domain/identity"
 import { GroupRole } from "@domain/groups"
-import { ProjectName, RepositoryName, RunMode } from "@domain/engine"
+import { AccountName, ProjectName, RepositoryName, RunMode } from "@domain/engine"
 import { recordAccessChange } from "@server/groups/group-change-log.ts"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
@@ -102,7 +102,9 @@ export interface DevRouteDeps {
  * blocked runs leave Now's "Needs you" and never push another spec's rows past its first ten.
  *
  * `POST /engine-checkout` with `{ name }` records a checkout of `spy4x/<name>` on the host, as a
- * mirror pass does, so the "Add project" e2e spec can add a project. It answers `{ success }`.
+ * mirror pass does, so the "Add project" e2e spec can add a project. With `account`, it also records
+ * a sign-in for that Claude account in `engine_accounts`, as the dispatcher does when it finds the
+ * account's token file, and announces the change. It answers `{ success }`.
  *
  * `GET /free-plan` answers `{ allowsNothing }`: whether billing is on and the free plan allows
  * nothing. The e2e sign-up fixture then puts each new group on the paid plan, so the specs run on
@@ -360,6 +362,15 @@ export function createDevRoute(deps: DevRouteDeps) {
       await deps.sql`
         INSERT INTO engine_checkouts (name, seen_at) VALUES (${validation.data.name}, NOW())
         ON CONFLICT (name) DO UPDATE SET seen_at = EXCLUDED.seen_at`
+      const { account } = validation.data
+      if (account) {
+        await deps.sql.begin(async (tx) => {
+          await tx`
+            INSERT INTO engine_accounts (account, seen_at) VALUES (${account}, NOW())
+            ON CONFLICT (account) DO NOTHING`
+          await announceEngineChange(tx, 1)
+        })
+      }
       return c.json({ success: true })
     })
     .post("/starter-data", async (c) => {
@@ -490,7 +501,7 @@ const engineUnblockSchema = type({
 })
 
 /** The body of `POST /engine-checkout`. */
-const engineCheckoutSchema = type({ name: RepositoryName })
+const engineCheckoutSchema = type({ name: RepositoryName, "account?": AccountName })
 
 /** The body of `POST /set-role`. */
 const setRoleSchema = authLoginSchema.and({

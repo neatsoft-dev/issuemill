@@ -31,7 +31,7 @@ import { followUpCause } from "./follow-up.ts"
 import { focusBlockers, focusRepos, inFocus } from "./focus.ts"
 import { adoptGates, sweepGates } from "./gate-sweep.ts"
 import type { GitHub } from "./github.ts"
-import { emptyParkHeld, emptyParkHold, idleHold, projectHeld, projectStopped } from "./holds.ts"
+import { emptyParkHeld, emptyParkHold, idleHold, projectHeld, projectHold } from "./holds.ts"
 import {
   finishCapped,
   headroomHold,
@@ -655,9 +655,9 @@ async function pass(
       heldForFocus++
       continue
     }
-    const stop = inputs.stops.get(item.project)
-    if (stop !== undefined) {
-      decide({ kind: DecisionKind.Skipped, reason: projectStopped(stop), ...of(item) })
+    const stop = projectHold(inputs, item.project)
+    if (stop !== null) {
+      decide({ kind: DecisionKind.Skipped, reason: stop, ...of(item) })
       skipped++
       continue
     }

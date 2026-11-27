@@ -202,6 +202,11 @@ export default {
     "La parada cambió desde que abriste esta página. No se guardó nada.",
   "Reason.PROJECT_STOP_INVALID":
     "Escribe un motivo de 1 a 300 caracteres, o quita la parada. No se guardó nada.",
+  "Reason.ACCOUNT_INVALID":
+    "Elige una cuenta: minúsculas, dígitos y guiones, hasta 40 caracteres. No se guardó nada.",
+  "Reason.ACCOUNT_NOT_SIGNED_IN":
+    "Esta cuenta no tiene sesión iniciada en esta máquina. Ejecuta primero claude-as <account> --setup. No se guardó nada.",
+  "Reason.ACCOUNT_CHANGED": "La cuenta cambió desde que abriste esta página. No se guardó nada.",
   "Reason.PERIOD_NOT_OFFERED":
     "Este plan no se vende con ese periodo de facturación. Elige el otro.",
   "Reason.PHOTO_CONTENT": "El contenido de este archivo no coincide con su tipo de imagen.",

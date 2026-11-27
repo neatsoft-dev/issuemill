@@ -4,6 +4,7 @@ import { createIdempotencyMiddleware, PostgresIdempotencyStore } from "@spy4x/se
 import { liveUserRole } from "@server/auth/admin-users.ts"
 import { answerRow, undoAnswer } from "@server/engine-asks/answers.ts"
 import { askStop } from "@server/engine-runs/stop-request.ts"
+import { setProjectAccount } from "@server/engine-settings/account.ts"
 import { addProject } from "@server/engine-settings/add-project.ts"
 import { setBudget } from "@server/engine-settings/budget.ts"
 import { setLeadLimit } from "@server/engine-settings/lead-limit.ts"
@@ -27,6 +28,7 @@ import {
   EngineCeilingSetCommand,
   EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
+  EngineProjectAccountCommand,
   EngineProjectAddCommand,
   EngineProjectLeadLimitCommand,
   EngineProjectLiveCommand,
@@ -41,6 +43,7 @@ import {
   createEngineCeilingSetHandler,
   createEngineLoadLimitsSetHandler,
   createEnginePauseSetHandler,
+  createEngineProjectAccountHandler,
   createEngineProjectAddHandler,
   createEngineProjectLeadLimitHandler,
   createEngineProjectLiveHandler,
@@ -87,7 +90,7 @@ export function engineCalls(
     answer: (input, actor) => answerRow(app, input, actor),
     undoAnswer: (id, actor) => undoAnswer(app, id, actor),
     stopRun: (id, stopNow, actor, at) => askStop(app, id, stopNow, actor, at),
-    addProject: (name, actor) => addProject(app, name, actor),
+    addProject: (name, account, actor) => addProject(app, name, account, actor),
     setLeadLimit: (name, value, expected, actor) => setLeadLimit(app, name, value, expected, actor),
     setBudget: (value, expected, actor, at) => setBudget(app, value, expected, actor, at),
     setPause: (value, expected, actor, until, at) =>
@@ -95,6 +98,8 @@ export function engineCalls(
     setProjectLive: (name, live, actor) => setProjectLive(app, name, live, actor),
     setProjectStop: (name, value, expected, actor) =>
       setProjectStop(app, name, value, expected, actor),
+    setProjectAccount: (name, value, expected, actor) =>
+      setProjectAccount(app, name, value, expected, actor),
     setCeiling: (value, expected, actor) => setCeiling(app, value, expected, actor),
     setLoadLimits: (value, expected, actor) => setLoadLimits(app, value, expected, actor),
     now,
@@ -108,6 +113,7 @@ export function engineCalls(
   bus.register(EnginePauseSetCommand, createEnginePauseSetHandler(dependencies))
   bus.register(EngineProjectLiveCommand, createEngineProjectLiveHandler(dependencies))
   bus.register(EngineProjectStopCommand, createEngineProjectStopHandler(dependencies))
+  bus.register(EngineProjectAccountCommand, createEngineProjectAccountHandler(dependencies))
   bus.register(EngineCeilingSetCommand, createEngineCeilingSetHandler(dependencies))
   bus.register(EngineLoadLimitsSetCommand, createEngineLoadLimitsSetHandler(dependencies))
   const route = createCallRoute({
@@ -121,6 +127,7 @@ export function engineCalls(
       setPause: (command) => bus.execute(command),
       setProjectLive: (command) => bus.execute(command),
       setProjectStop: (command) => bus.execute(command),
+      setProjectAccount: (command) => bus.execute(command),
       setCeiling: (command) => bus.execute(command),
       setLoadLimits: (command) => bus.execute(command),
     }),

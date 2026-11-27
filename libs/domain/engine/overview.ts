@@ -1,3 +1,4 @@
+import type { AccountUsage } from "./account.ts"
 import type { WaitingAnswer } from "./answer.ts"
 import type { RunMode } from "./run-mode.ts"
 
@@ -35,6 +36,8 @@ export interface EngineOverview {
    * the overview of all projects.
    */
   leadLimit: number | null
+  /** The Claude account the project runs on, as its page shows it; `null` on the overview. */
+  account: ProjectAccount | null
   /**
    * What the project's sessions cost since 7 × 24 hours before {@link now}, in micros, as
    * {@link ProjectListRow.spend7Micros} reads it; `null` on the overview of all projects.
@@ -44,6 +47,16 @@ export interface EngineOverview {
   queue: EngineQueue
   /** The cards across projects; `null` on a project's page, which never shows them. */
   acrossProjects: EngineAcrossProjects | null
+}
+
+/** A project's Claude account on its page, and the accounts it may move to. */
+export interface ProjectAccount {
+  /** The account it runs on: its own, else `personal`. */
+  name: string
+  /** Whether the host has a sign-in for it; without one no run of the project starts. */
+  signedIn: boolean
+  /** The accounts the host has a sign-in for, by name: what `engine.project.account` takes. */
+  offered: string[]
 }
 
 /** The overview's cards across projects, each over the last {@link ACROSS_DAYS} × 24 hours. */
@@ -224,6 +237,8 @@ export interface ProjectListRow {
   spend7Micros: number
   /** Whether the new engine starts its runs: a `queue_projects` row set off shadow mode. */
   live: boolean
+  /** The Claude account its runs sign in as: its own, else `personal`. */
+  account: string
 }
 
 /** What `GET /api/engine/projects` answers. */
@@ -237,6 +252,12 @@ export interface EngineProjectList {
   pause: string | null
   /** The lead ceiling in force, as `engine.ceiling.set` compares it: 0 is none. */
   ceiling: number
+  /**
+   * Every account a project runs on or the host has a sign-in for, by name, with its usage: what
+   * Limits shows and Add project offers (those with `signedIn`). Absent from an older server:
+   * Limits shows no accounts and Add project offers none.
+   */
+  accounts?: AccountUsage[]
   /** Who changed each Limits setting last; absent from an older server: the page shows no line. */
   changes?: SettingChanges
 }

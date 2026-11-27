@@ -2235,6 +2235,8 @@ CREATE TABLE runs (
     -- A lead run that finishes work: it continues a parked run, or works a queue item that
     -- continues from a handoff or finishes a merge. The load hold counts the running ones.
     finishing BOOLEAN NOT NULL DEFAULT false,
+    -- The Claude account it signed in as (docs/engine-projects.md, "Set the account").
+    account TEXT NOT NULL DEFAULT 'personal',
     CONSTRAINT runs_name_check CHECK (length(name) BETWEEN 1 AND 100),
     CONSTRAINT runs_mode_check CHECK (mode IN (1, 2, 3, 4)),
     CONSTRAINT runs_status_check CHECK (status BETWEEN 1 AND 10),
@@ -2631,12 +2633,12 @@ CREATE TABLE engine_pause (
     until TIMESTAMPTZ(3)
 );
 
--- The new engine's own usage reading, in percent (docs/engine-queue.md). One row at most.
+-- The new engine's own usage readings, in percent (docs/engine-queue.md): one per Claude account.
 CREATE TABLE engine_usage (
-    id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
     session INT4 NOT NULL,
     weekly INT4 NOT NULL,
-    read_at TIMESTAMPTZ(3) NOT NULL
+    read_at TIMESTAMPTZ(3) NOT NULL,
+    account TEXT PRIMARY KEY
 );
 
 -- The new engine's own lead ceiling (docs/engine-projects.md): 0 is no ceiling. One row at most;
@@ -2655,6 +2657,21 @@ CREATE TABLE project_stops (
     reason TEXT NOT NULL,
     updated_by INT4 NOT NULL,
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
+);
+
+-- The Claude account each project runs on (docs/engine-projects.md, "Set the account"); a project
+-- without a row runs on `personal`.
+CREATE TABLE project_accounts (
+    project TEXT PRIMARY KEY,
+    account TEXT NOT NULL CHECK (account ~ '^[a-z0-9][a-z0-9-]{0,39}$'),
+    updated_by INT4 NOT NULL,
+    updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
+);
+
+-- The accounts on offer: the profiles whose token file the dispatcher last found non-empty.
+CREATE TABLE engine_accounts (
+    account TEXT PRIMARY KEY CHECK (account ~ '^[a-z0-9][a-z0-9-]{0,39}$'),
+    seen_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
 );
 
 -- The new engine's own load-hold limits (docs/engine-queue.md, "Set the load limits"): 0 turns a

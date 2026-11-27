@@ -59,6 +59,7 @@ async function aRun(sql: postgres.Sql): Promise<string> {
     runner: fakeRunner(),
     files: fakeFiles(),
     exec: () => Promise.reject(new Error(`no claude in these tests`)),
+    accountToken: () => Promise.resolve(`fake-token`),
     now: () => T0,
     sleep: () => Promise.resolve(),
     env: { get: () => undefined },

@@ -196,6 +196,11 @@ export default {
   "Reason.PROJECT_STOP_CHANGED": "A parada mudou desde que você abriu esta página. Nada foi salvo.",
   "Reason.PROJECT_STOP_INVALID":
     "Escreva um motivo de 1 a 300 caracteres, ou retire a parada. Nada foi salvo.",
+  "Reason.ACCOUNT_INVALID":
+    "Escolha uma conta: letras minúsculas, dígitos e hifens, até 40 caracteres. Nada foi salvo.",
+  "Reason.ACCOUNT_NOT_SIGNED_IN":
+    "Esta conta não está conectada nesta máquina. Rode claude-as <account> --setup primeiro. Nada foi salvo.",
+  "Reason.ACCOUNT_CHANGED": "A conta mudou desde que você abriu esta página. Nada foi salvo.",
   "Reason.PERIOD_NOT_OFFERED":
     "Este plano não é vendido nesse período de cobrança. Escolha o outro.",
   "Reason.PHOTO_CONTENT": "O conteúdo deste arquivo não corresponde ao tipo de imagem dele.",

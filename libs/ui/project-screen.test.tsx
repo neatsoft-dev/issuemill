@@ -123,6 +123,7 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
     anyLeadLimit: true,
     leadLimit: 3,
     spend7Micros: 146_000_000,
+    account: { name: `personal`, signedIn: true, offered: [`neatsoft`, `personal`] },
     waiting: { rows: [], checkedAt: ago(3), failures: [] },
     queue: { counts: { queued: 7 }, open: [item()] },
     acrossProjects: null,
@@ -164,6 +165,7 @@ const formats = createFormatters({ locale: `en-GB`, timeZone: `UTC` })
 
 interface Calls {
   limits: number[]
+  accounts: string[]
   confirm: boolean[]
   stops: number
   opened: string[]
@@ -172,7 +174,7 @@ interface Calls {
 
 /** Renders the page with `props` over the defaults; a second call re-renders the same root. */
 async function mount(props: Partial<ProjectScreenProps> = {}): Promise<Calls> {
-  const calls: Calls = { limits: [], confirm: [], stops: 0, opened: [], retried: 0 }
+  const calls: Calls = { limits: [], accounts: [], confirm: [], stops: 0, opened: [], retried: 0 }
   if (!root) {
     root = document.createElement(`div`)
     document.body.append(root)
@@ -189,6 +191,8 @@ async function mount(props: Partial<ProjectScreenProps> = {}): Promise<Calls> {
           online
           leadLimit={{ value: null, message: null }}
           onLeadLimit={(next) => calls.limits.push(next)}
+          account={{ value: null, message: null }}
+          onAccount={(next) => calls.accounts.push(next)}
           stopConfirm={false}
           onStopConfirm={(open) => calls.confirm.push(open)}
           stopping={false}
@@ -349,6 +353,72 @@ describe(`The lead limit`, () => {
     await mount({ singleKeys: false })
     await press(`l`)
     expect(document.activeElement?.id).not.toBe(LEAD_LIMIT_ID)
+  })
+})
+
+const radio = (name: string) =>
+  document.querySelector<HTMLInputElement>(`[data-e2e="project-account-${name}"]`)
+
+describe(`The Claude account`, () => {
+  it(`shows the project's account checked among the host's sign-ins, with its help`, async () => {
+    await mount()
+    expect(radio(`personal`)?.checked).toBe(true)
+    expect(radio(`neatsoft`)?.checked).toBe(false)
+    expect(text(`project-account`)).toContain(
+      `Runs in financy sign in as this account, and count against its session and weekly limits.`,
+    )
+    expect(one(`project-no-sign-in`)).toBeNull()
+  })
+
+  it(`reports a pick at once`, async () => {
+    const calls = await mount()
+    await click(radio(`neatsoft`))
+    expect(calls.accounts).toEqual([`neatsoft`])
+  })
+
+  it(`says no run starts when the project's account has no sign-in, and still lists it`, async () => {
+    await mount({
+      overview: overview({
+        account: { name: `client`, signedIn: false, offered: [`neatsoft`, `personal`] },
+      }),
+    })
+    expect(text(`project-no-sign-in`)).toContain(`No sign-in for account client`)
+    expect(text(`project-no-sign-in`)).toContain(`claude-as client --setup`)
+    expect(radio(`client`)?.checked).toBe(true)
+  })
+
+  it(`shows the account being saved, and why a change was refused`, async () => {
+    const message =
+      `The account changed since you opened this page. It's now neatsoft. Nothing was saved.`
+    await mount({ account: { value: `neatsoft`, message: null } })
+    expect(radio(`neatsoft`)?.checked).toBe(true)
+    await mount({ account: { value: null, message } })
+    expect(text(`account-message`)).toBe(message)
+    expect(radio(`personal`)?.getAttribute(`aria-describedby`)).toContain(`project-account-message`)
+  })
+
+  // A browser moves focus off an input that turns disabled; happy-dom does not, so the enabled
+  // check is what guards the focus here.
+  it(`keeps the chips enabled while a change and its Undo save, so focus stays on them`, async () => {
+    await mount()
+    radio(`neatsoft`)?.focus()
+    await click(radio(`neatsoft`))
+    await mount({ account: { value: `neatsoft`, message: null } })
+    expect(document.activeElement).toBe(radio(`neatsoft`))
+    expect([radio(`neatsoft`)?.disabled, radio(`personal`)?.disabled]).toEqual([false, false])
+    const undone = overview({
+      account: { name: `neatsoft`, signedIn: true, offered: [`neatsoft`, `personal`] },
+    })
+    await mount({ overview: undone, account: { value: `personal`, message: null } })
+    expect(radio(`personal`)?.checked).toBe(true)
+    expect(document.activeElement).toBe(radio(`neatsoft`))
+    expect([radio(`neatsoft`)?.disabled, radio(`personal`)?.disabled]).toEqual([false, false])
+  })
+
+  it(`is inert offline and says how to change it`, async () => {
+    await mount({ online: false })
+    expect(radio(`neatsoft`)?.disabled).toBe(true)
+    expect(text(`account-offline`)).toBe(`Connect to change the account.`)
   })
 })
 

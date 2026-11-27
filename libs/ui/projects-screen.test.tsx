@@ -23,6 +23,7 @@ const row = (name: string, over: Partial<ProjectListRow> = {}): ProjectListRow =
   needsYou: 0,
   spend7Micros: 0,
   live: false,
+  account: `personal`,
   ...over,
 })
 
@@ -122,15 +123,15 @@ describe(`Projects' rows`, () => {
     await mount()
     expect(rows().map((tr) => tr.querySelector(`[data-e2e="projects-row-link"]`)?.textContent))
       .toEqual([`financy`, `seed`, `zond`, `a b#c`])
-    expect(cells()[0]).toEqual([`2 of 3 running`, `7`, `1`, `$112`])
-    expect(metas()[0]).toEqual([`2 of 3 running`, `7 queued`, `1 needs you`, `$112`])
+    expect(cells()[0]).toEqual([`personal`, `2 of 3 running`, `7`, `1`, `$112`])
+    expect(metas()[0]).toEqual([`2 of 3 running`, `personal`, `7 queued`, `1 needs you`, `$112`])
   })
 
   it(`reads a lead limit of 0 as Off`, async () => {
     await mount()
-    expect(cells()[1][0]).toBe(`1 running · lead limit Off`)
-    expect(cells()[2][0]).toBe(`Lead limit Off`)
-    expect(cells()[3][0]).toBe(`0 of 1 running`)
+    expect(cells()[1][1]).toBe(`1 running · lead limit Off`)
+    expect(cells()[2][1]).toBe(`Lead limit Off`)
+    expect(cells()[3][1]).toBe(`0 of 1 running`)
   })
 
   it(`decides Off and the plural on the numbers, not on the locale's digits`, async () => {
@@ -142,9 +143,9 @@ describe(`Projects' rows`, () => {
 
   it(`leaves a zero queue, needs-you or spend out instead of writing 0`, async () => {
     await mount()
-    expect(cells()[2]).toEqual([`Lead limit Off`, ``, ``, ``])
-    expect(metas()[2]).toEqual([`Lead limit Off`])
-    expect(metas()[1]).toEqual([`1 running · lead limit Off`, `$4.50`])
+    expect(cells()[2]).toEqual([`personal`, `Lead limit Off`, ``, ``, ``])
+    expect(metas()[2]).toEqual([`Lead limit Off`, `personal`])
+    expect(metas()[1]).toEqual([`1 running · lead limit Off`, `personal`, `$4.50`])
   })
 
   it(`wraps the name and every fact in bdi, so a right-to-left page keeps their order`, async () => {
@@ -153,6 +154,18 @@ describe(`Projects' rows`, () => {
     expect([...meta.children].every((part) => part.tagName === `BDI`)).toBe(true)
     expect(one(`projects-row-link`)!.firstElementChild?.tagName).toBe(`BDI`)
     expect(rows()[0].querySelectorAll(`td bdi`).length).toBeGreaterThanOrEqual(8)
+  })
+
+  it(`shows each project's account, and flags one the host has no sign-in for`, async () => {
+    await mount({
+      projects: [row(`financy`, { account: `neatsoft` }), row(`seed`)],
+      accounts: [
+        { name: `neatsoft`, signedIn: false, projects: [`financy`], usage: null },
+        { name: `personal`, signedIn: true, projects: [`seed`], usage: null },
+      ],
+    })
+    expect(cells().map((cell) => cell[0])).toEqual([`neatsoft · no sign-in`, `personal`])
+    expect(metas()[0][1]).toBe(`neatsoft · no sign-in`)
   })
 
   it(`links each row to its project's page, the name encoded`, async () => {

@@ -75,6 +75,9 @@ ImportPlace.tags	1331275bc537b4c2
 ImportPlace.tagsEntry	83b281ac9c5bbe2c
 ImportProblem.line	9f4a5acd0a57b0ce
 ImportProblem.lineField	19e642856bffa01b
+Reason.ACCOUNT_CHANGED	c7f0f709f38bbdf3
+Reason.ACCOUNT_INVALID	890a80ded59e3b15
+Reason.ACCOUNT_NOT_SIGNED_IN	18eaf544524a8f35
 Reason.ADDRESS_NOT_PROVEN	15597fc289f10bee
 Reason.ALREADY_MEMBER	8939252c120e4b1f
 Reason.ALREADY_SUBSCRIBED	cb8d9f81e31e2857

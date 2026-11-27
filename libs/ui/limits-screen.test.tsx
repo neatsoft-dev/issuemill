@@ -32,6 +32,7 @@ const row = (over: Partial<ProjectListRow> = {}): ProjectListRow => ({
   needsYou: 0,
   spend7Micros: 0,
   live: false,
+  account: `personal`,
   ...over,
 })
 
@@ -243,6 +244,56 @@ describe(`The Limits page`, () => {
       )
       expect(link.className.split(` `)).not.toContain(`underline`)
     }
+  })
+})
+
+describe(`The Claude accounts`, () => {
+  const READ_AT = `2026-11-12T09:58:00.000Z`
+  it(`shows each account's usage and projects, and flags one over its limit or without a sign-in`, async () => {
+    await mount({
+      accounts: [
+        {
+          name: `neatsoft`,
+          signedIn: true,
+          projects: [`ringmaster-next`],
+          usage: { session: 92, weekly: 40, readAt: READ_AT },
+        },
+        { name: `client`, signedIn: true, projects: [`financy`, `seed`], usage: null },
+        {
+          name: `other`,
+          signedIn: false,
+          projects: [],
+          usage: { session: 1, weekly: 2, readAt: READ_AT },
+        },
+      ],
+    })
+    const rows = [...document.querySelectorAll(`[data-e2e="limits-account-row"]`)]
+    const texts = rows.map((row) => (row.textContent ?? ``).replace(/\s+/g, ` `))
+    expect(texts[0]).toContain(`Session 92% · week 40%`)
+    expect(texts[0]).toContain(`Over its limit: its projects start nothing new.`)
+    expect(texts[0]).toContain(`Projects: ringmaster-next`)
+    expect(texts[1]).toContain(`Usage not read: its projects start without a usage check.`)
+    expect(texts[1]).toContain(`Projects: financy, seed`)
+    expect(texts[1]).not.toContain(`start nothing`)
+    expect(texts[2]).toContain(`No sign-in on this machine: its projects start nothing.`)
+    expect(texts[2]).toContain(`No project runs on it.`)
+  })
+
+  it(`flags personal, the one account whose usage is read, when its usage is unknown`, async () => {
+    await mount({
+      accounts: [{ name: `personal`, signedIn: true, projects: [`seed`], usage: null }],
+    })
+    const row = document.querySelector(`[data-e2e="limits-account-row"]`)
+    const text = (row?.textContent ?? ``).replace(/\s+/g, ` `)
+    expect(row?.querySelector(`[data-e2e="limits-account-warning"]`)?.textContent).toBe(
+      `Usage unknown: its projects start nothing until it can be read.`,
+    )
+    expect(text).not.toContain(`Usage not read`)
+  })
+
+  it(`draws no accounts group before a read carries them`, async () => {
+    await mount()
+    expect(document.querySelector(`[data-e2e="limits-accounts"]`)).toBeNull()
   })
 })
 

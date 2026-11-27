@@ -45,7 +45,7 @@ changing once the old engine is off (`own-settings.ts`):
 | Daily budget    | `daily_budget` ([engine-budget.md](engine-budget.md)), else $300. The mirrored budget is ignored.                                              |
 | Lead limits     | `v_lead_limits` ([engine-projects.md](engine-projects.md#set-the-lead-limit)), in the tick and the dispatcher.                                 |
 | Focus           | The registered projects, mirrored or added here, whose limit in `v_lead_limits` is above 0.                                                    |
-| Usage           | `engine_usage`, which the dispatcher fills ([When a pass runs](#when-a-pass-runs)). No row, a reading 15 minutes old or more, or one dated in the future is unknown, and unknown usage stops the pass. |
+| Usage           | `engine_usage`, one row per Claude account, which the dispatcher fills for `personal` only ([When a pass runs](#when-a-pass-runs)). No row, a reading 15 minutes old or more, or one dated in the future is unknown. With a live project, an account with no sign-in (`engine_accounts`) holds only the projects on that account, and so does `personal` with session usage at 90%, weekly at 95% or its usage unknown; the others go on ([Accounts](#accounts)). |
 | Overall ceiling | `engine_ceiling` ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)), 0 meaning none, in the tick and the dispatcher; with no row, the mirrored `max_leads`. |
 | Load limits     | `engine_load_limits` ([Set the load limits](#set-the-load-limits)), all five at once; with no row, the mirrored ones. |
 | Project stops   | `project_stops` ([engine-projects.md](engine-projects.md#stop-a-project)): a stopped project starts, continues and plans nothing. The old engine has no such stop, so a pass with no live project reads none. |
@@ -79,7 +79,8 @@ What bad input does:
 - A planning input that is no `{ at, refs }` with a readable time and a list of `owner/repo#n`
   counts as missing, so the repository is planned again.
 - With no live project, a usage cache that is missing, unreadable or older than 15 minutes stops
-  nothing, as in the old engine. With a live project, unknown usage stops the pass.
+  nothing, as in the old engine. With a live project it holds nothing either, and each failed
+  reading is logged ([Accounts](#accounts)).
 - Every GitHub answer is checked against its expected shape, and every call has a deadline.
 
 ## One pass
@@ -148,7 +149,9 @@ The rest runs in one transaction; another tick running at the same time makes th
    another row with that source in the same repository is `queued` or `claimed` with no release yet.
 2. **The stops**, in the old engine's order: paused, today's spend at the budget, the overall
    ceiling reached, session usage at 90% or weekly at 95%. The first that holds is one `stopped`
-   row, and the pass ends.
+   row, and the pass ends. With a live project the usage is no stop of the pass: the reading of
+   `personal`, the one account read, holds only its projects, whose items record
+   `its account is held: …` ([Accounts](#accounts)).
 
    **The load hold** comes next and does not end the pass. It holds when the user's CPU pressure
    (`some avg60` in `/sys/fs/cgroup/user.slice/cpu.pressure`) is above `cpu_pressure_percent`
@@ -414,8 +417,11 @@ change, 10 seconds after a lead run ends, and every 5 minutes while the slot sta
 free slot, a pass still runs every 10 minutes, so what waits on the owner stays fresh. The mirror
 copies the old engine every 5 minutes, so a pass can come that much after the old engine's.
 
-Before each read, while a project is live, the dispatcher refreshes `engine_usage` with
-`claude -p /usage --no-session-persistence`, killed after 60 seconds. It takes the weekly usage
+Before each read, the dispatcher records the accounts whose token file is non-empty in
+`engine_accounts`. Then, while a live project runs on `personal`, it refreshes that account's row
+of `engine_usage` with `claude -p /usage --no-session-persistence`, killed after 60 seconds, with
+no token: the read goes through the host's default `claude` login, which is assumed to be
+`personal` ([Accounts](#accounts)). It takes the weekly usage
 from the line starting `Current week (all models): N% used` and the session usage from the line
 starting `Current session: N% used`; other lines are ignored. Claude Code 2.1.331 prints no session
 line, even while sessions run. A missing one reads as session 0, which means "not known": the 90%
@@ -425,6 +431,25 @@ weekly line, or a line starting `Current session` it cannot read, is a failed re
 6 minutes, also after a failure, and a restart makes no call while the stored reading is younger
 than that. A failed read or write is one `dispatcher: usage not refreshed` line, keeps the stored
 reading and never skips the poll.
+
+### Accounts
+
+Each live project's account is held on its own, and the other accounts' projects go on. No
+sign-in on the host holds any account's projects (`its account is held: No sign-in for account
+…`). Usage holds only `personal`'s: session usage at 90%, weekly usage at 95%, or a reading that
+is unknown (`usage of personal is unknown, so its projects start nothing until it can be read`),
+as the old engine stopped on it.
+
+Only `personal`'s usage is read, through the host's default `claude` login with no token. That
+assumes the default login is the `personal` account; the dispatcher's environment sets no
+`CLAUDE_CODE_OAUTH_TOKEN`, which would replace it. The other accounts' tokens come from
+`claude-as <profile> --setup`, which stores a `claude setup-token` token. Such a token lacks the
+`user:profile` scope that reading limits needs: with it, `claude -p /usage` prints only the cost
+summary (`TOKEN_USAGE_OUTPUT` in `usage-reader.ts`). So no `/usage` read is spawned for them, their
+projects start without a usage check, and the dispatcher logs `dispatcher: usage of <account> is
+not read: …` once per process for each. Such an account over its limit keeps starting runs until
+Anthropic refuses them. Reading another account's usage needs a login of its own on the host
+(`/login` as that account in its own config folder), which no code reads yet.
 
 Each pass is one tick in the dispatcher's own process, on its Postgres pool, and logs the tick's
 JSON on one line prefixed `dispatcher:`. After the tick has committed, the starter
@@ -623,12 +648,13 @@ still sends its two pushes for the projects in shadow mode; with no live project
   ended only for that (`no queued item`, or `<n> queued item(s) skipped, none started`; a pause,
   the ceiling or a load hold sends nothing). One push of kind ask names the three most frequent
   reasons with their counts. It is sent once; a pass that starts a run of a live project clears it.
-- **Usage unknown:** the pass stopped because the usage reading failed or is stale (`usage is
-  unknown, so nothing starts until it can be read`). It reads no queue, so nothing starts until the
-  reading is fixed. Unless a lead or planning run of a live project is running, one urgent push
-  says so, once per outage: any pass not stopped this way clears its mark. A pass that starts,
-  continues or plans a run of a live project anyway (a gate-passed PR is adopted before the stops)
-  sends nothing and leaves the mark as it is.
+- **Usage unknown:** the reading of `personal` is missing, stale or dated ahead while live projects
+  run on it, so those projects start nothing until it is fixed; the other accounts' go on. Unless
+  a lead or planning run of one of them is running, one urgent push names them, once per outage: a
+  pass with the reading known again clears its mark. A pass that starts, continues or plans a run
+  of one of them anyway (a gate-passed PR is adopted before the stops) sends nothing and leaves the
+  mark as it is. It reads the reading itself, not the pass's end, so a paused pass can send it too,
+  and it can go out next to "Nothing to start" when those projects were all that was queued.
 
 Each push's mark (`gh_failed:<site>` holding the day's start, `dry_pushed` and `usage_unknown`
 holding when it went out) is written to `tick_push_marks` only once the push was sent, so a failed push is tried again

@@ -33,6 +33,7 @@ import type { NotificationErrorCode } from "@domain/notifications"
 import type { SubscriberTokenRefusal } from "@domain/subscribers"
 import type { TagErrorCode } from "@domain/tags"
 import type {
+  AccountErrorCode,
   AskAnswerErrorCode,
   BudgetErrorCode,
   CeilingErrorCode,
@@ -112,6 +113,7 @@ export type ErrorReason =
   | LoadLimitsErrorCode
   | ProjectLiveErrorCode
   | ProjectStopErrorCode
+  | AccountErrorCode
   | RunStopErrorCode
   | AskAnswerErrorCode
   | SpendErrorCode

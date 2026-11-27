@@ -7,6 +7,8 @@
  * @module
  */
 import { type } from "arktype"
+import { accountOf } from "@domain/engine"
+import type { Inputs } from "./mirror.ts"
 
 /** The hold after one empty park; each further empty park in a row doubles it. */
 export const EMPTY_PARK_HOLD_MS = 3600_000
@@ -89,6 +91,23 @@ const holdEnd = (until: string) =>
 
 /** The reason an item, a planning run or a continuation of a stopped project records. */
 export const projectStopped = (reason: string) => `its project is stopped: ${reason}`
+
+/** The reason an item, planning run or continuation of a project on a held account records. */
+export const accountHeld = (reason: string) => `its account is held: ${reason}`
+
+/**
+ * Why nothing of `project` starts now, or `null`: its own stop (`inputs.stops`) first, else the
+ * hold of the Claude account it runs on (`inputs.accountHolds`), `personal` when none is set.
+ */
+export function projectHold(
+  inputs: Pick<Inputs, `stops` | `accounts` | `accountHolds`>,
+  project: string,
+): string | null {
+  const stop = inputs.stops.get(project)
+  if (stop !== undefined) return projectStopped(stop)
+  const held = inputs.accountHolds.get(accountOf(inputs.accounts, project))
+  return held === undefined ? null : accountHeld(held)
+}
 
 /** The reason an item of an idle-held project records. */
 export const projectHeld = (until: string) => `its project is held ${holdEnd(until)}`

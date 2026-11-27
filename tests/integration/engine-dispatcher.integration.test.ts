@@ -9,9 +9,9 @@ import { PLAN_RELATIONS_MAX } from "@server/engine-queue/apply-plan.ts"
 import { main as tickCli } from "@server/engine-queue/cli.ts"
 import { readSignals, startingPass } from "@server/engine-queue/dispatcher.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
+import { accountHeld } from "@server/engine-queue/holds.ts"
 import { RedAct } from "@server/engine-queue/merge-green.ts"
-import { USAGE_UNKNOWN } from "@server/engine-queue/stops.ts"
-import { readParked, readRelations } from "@server/engine-queue/mirror.ts"
+import { readParked, readRelations, USAGE_MAX_AGE_MS } from "@server/engine-queue/mirror.ts"
 import { DecisionKind, type QueueItem, QueueStatus } from "@server/engine-queue/queue.ts"
 import { PLAN_MIN_GAP_MS } from "@server/engine-queue/plan.ts"
 import { noLeadRoom } from "@server/engine-queue/room.ts"
@@ -94,10 +94,21 @@ async function project(sql: postgres.Sql, repo: string, leads: number | null) {
   }
 }
 
-/** A low usage reading taken at `at`, which a live project's pass needs to start anything. */
-const freshUsage = (sql: postgres.Sql, at: Date) =>
-  sql`INSERT INTO engine_usage (session, weekly, read_at) VALUES (10, 10, ${at})
-    ON CONFLICT (id) DO UPDATE SET read_at = excluded.read_at`
+/** Records that the host has a token file for `personal`, as the dispatcher does. */
+const signedIn = (sql: postgres.Sql) =>
+  sql`INSERT INTO engine_accounts (account) VALUES ('personal') ON CONFLICT DO NOTHING`
+
+/**
+ * A low usage reading of `personal` taken at `at`, with its sign-in, which a live project's pass
+ * needs to start anything on that account.
+ */
+async function freshUsage(sql: postgres.Sql, at: Date) {
+  await signedIn(sql)
+  await sql`INSERT INTO engine_usage (account, session, weekly, read_at)
+    VALUES ('personal', 10, 10, ${at})
+    ON CONFLICT (account) DO UPDATE
+      SET session = excluded.session, weekly = excluded.weekly, read_at = excluded.read_at`
+}
 
 /** Adds a run of the old engine on financy. */
 async function run(sql: postgres.Sql, id: string, mode: number, status = `running`) {
@@ -400,23 +411,27 @@ const refresherAt = (sql: postgres.Sql, session: number, now = NOW) =>
     log: () => {},
   })
 
-Deno.test(`the refresher's reading lets a live tick start, and 90% of the session stops it`, async () => {
+Deno.test(`the refresher's reading lets a live tick start, and 90% of the session holds its account`, async () => {
   const cases = [
-    [20, DecisionKind.Start, `next in the queue: p1`],
-    [90, DecisionKind.Stopped, `session usage at 90%`],
+    [20, [[DecisionKind.Start, `next in the queue: p1`]]],
+    [90, [
+      [DecisionKind.Skipped, accountHeld(`session usage of personal at 90%`)],
+      [DecisionKind.Stopped, `1 queued item(s) skipped, none started`],
+    ]],
   ] as const
-  for (const [session, kind, reason] of cases) {
+  for (const [session, expected] of cases) {
     await withSchema(async (sql) => {
       await liveFinancy(sql)
+      await signedIn(sql)
       await refresherAt(sql, session)()
       const { deps } = starter(sql, () => Promise.resolve())
       await startingPass(tickDeps(sql, NOW), { ...deps, now: () => NOW }, () => {})
-      expect(await sql`SELECT session, weekly, read_at FROM engine_usage`).toEqual([
-        { session, weekly: 10, read_at: NOW },
+      expect(await sql`SELECT account, session, weekly, read_at FROM engine_usage`).toEqual([
+        { account: `personal`, session, weekly: 10, read_at: NOW },
       ])
       const rows = await sql<{ kind: number; reason: string }[]>`
-        SELECT kind, reason FROM tick_decisions`
-      expect(rows.map((row) => [row.kind, row.reason])).toEqual([[kind, reason]])
+        SELECT kind, reason FROM tick_decisions ORDER BY kind`
+      expect(rows.map((row) => [row.kind, row.reason])).toEqual(expected)
     })
   }
 })
@@ -424,13 +439,13 @@ Deno.test(`the refresher's reading lets a live tick start, and 90% of the sessio
 Deno.test(`a later reading replaces the one row, also one dated in the future`, async () => {
   await withSchema(async (sql) => {
     await liveFinancy(sql)
-    await sql`INSERT INTO engine_usage (session, weekly, read_at)
-      VALUES (1, 2, ${new Date(NOW.getTime() + 60_000)})`
+    await sql`INSERT INTO engine_usage (account, session, weekly, read_at)
+      VALUES ('personal', 1, 2, ${new Date(NOW.getTime() + 60_000)})`
     await refresherAt(sql, 30)()
     const later = new Date(NOW.getTime() + USAGE_READ_EVERY_MS)
     await refresherAt(sql, 40, later)()
-    expect(await sql`SELECT session, weekly, read_at FROM engine_usage`).toEqual([
-      { session: 40, weekly: 10, read_at: later },
+    expect(await sql`SELECT account, session, weekly, read_at FROM engine_usage`).toEqual([
+      { account: `personal`, session: 40, weekly: 10, read_at: later },
     ])
   })
 })
@@ -1615,13 +1630,18 @@ Deno.test(`a red gate-passed PR of a live project gets one lead run per head, wh
       return Promise.resolve()
     })
     const log: string[] = []
-    // The first pass has no usage reading, so nothing may start, and the second starts financy's
+    await signedIn(sql)
+    // The first pass reads weekly usage at 95%, so nothing may start, and the second starts financy's
     // queued issue, which takes its one lead slot: neither records the head. Each later pass sweeps
     // again, 11 minutes on, and finds the same red head.
     for (
       const [i, at] of [0, 11, 22, 33].map((m) => new Date(NOW.getTime() + m * 60_000)).entries()
     ) {
       if (i > 0) await freshUsage(sql, at)
+      else {
+        await sql`INSERT INTO engine_usage (account, session, weekly, read_at)
+          VALUES ('personal', 10, 95, ${at})`
+      }
       const tick = {
         sql,
         github: ghCli(fake.exec),
@@ -1637,7 +1657,9 @@ Deno.test(`a red gate-passed PR of a live project gets one lead run per head, wh
       `- Where an earlier run left it: ${GATE_PR} is red: a red check is not a Woodpecker pipeline`,
     )
     expect(log.filter((line) => line.startsWith(`merge-green:`))).toEqual([
-      `merge-green: ${GATE_PR} held: no room for a lead run: ${USAGE_UNKNOWN}`,
+      `merge-green: ${GATE_PR} held: no room for a lead run: ${
+        accountHeld(`weekly usage of personal at 95%`)
+      }`,
       `merge-green: ${GATE_PR} held: no room for a lead run: financy has 1 of 1 lead runs`,
       `merge-green: ${GATE_PR} started a lead run: {"id":"run-1"}`,
       `merge-green: ${GATE_PR} held: a lead run already took its red head aaaaaaa`,
@@ -1819,9 +1841,10 @@ Deno.test(`the trouble pushes keep their marks in tick_push_marks`, async () => 
   })
 })
 
-Deno.test(`a starting pass stopped by unknown usage sends the unknown-usage push`, async () => {
+Deno.test(`a starting pass with personal's usage unknown sends the unknown-usage push`, async () => {
   await withSchema(async (sql) => {
     await liveFinancy(sql)
+    await signedIn(sql)
     const pushes: Push[] = []
     const push: Pusher = (sent) => {
       pushes.push(sent)
@@ -1830,8 +1853,23 @@ Deno.test(`a starting pass stopped by unknown usage sends the unknown-usage push
     const { deps } = starter(sql, () => Promise.resolve())
     await startingPass(tickDeps(sql, NOW), deps, () => {}, undefined, push)
     expect(pushes.filter((sent) => sent.kind === PushKind.Urgent).map((sent) => sent.body))
-      .toEqual([expect.stringContaining(`usage reading failed or is stale`)])
+      .toEqual([expect.stringContaining(`usage reading of personal failed or is stale`)])
     expect(await sqlMarks(sql).get(USAGE_KEY)).toBe(NOW.toISOString())
+  })
+})
+
+Deno.test(`the trouble pushes read personal's live projects as held only while its reading is unknown`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    const deps = hostTroubleDeps(sql, () => Promise.reject(), () => NOW, () => {})
+    const live = new Set([`financy`, `seed`])
+    await sql`INSERT INTO project_accounts (project, account, updated_by)
+      VALUES ('seed', 'neatsoft', 1)`
+    expect([...await deps.usageUnknown(live)]).toEqual([`financy`])
+    await freshUsage(sql, new Date(NOW.getTime() - USAGE_MAX_AGE_MS))
+    expect([...await deps.usageUnknown(live)]).toEqual([`financy`])
+    await freshUsage(sql, new Date(NOW.getTime() - USAGE_MAX_AGE_MS + 1))
+    expect([...await deps.usageUnknown(live)]).toEqual([])
   })
 })
 

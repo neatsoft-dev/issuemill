@@ -3,27 +3,30 @@
  * engine's `pushGhFailures` and `dryPush` in `src/agent-run.ts`: after each pass, one urgent push
  * per `gh` read that failed, at most once a local engine day, and one push when the queue holds
  * work but nothing can start, sent once until a run starts again. New here: one urgent push per
- * outage of the usage reading, which stops every start. Only live projects count: the
- * old engine still sends both for the projects in shadow mode. A mark in `tick_push_marks` is
+ * outage of the usage reading of `personal`, which holds its projects. Only live projects count:
+ * the old engine still sends both for the projects in shadow mode. A mark in `tick_push_marks` is
  * written only once its push was sent, so a failed push is tried again next pass. Fails open: an
  * error is one line and never stops the pass.
  *
  * @module
  */
 import type postgres from "postgres"
+import { accountOf, USAGE_ACCOUNT } from "@domain/engine"
 import { localDayBounds } from "@server/engine-overview/days.ts"
 import { PushKind } from "@server/engine-pushes/push.ts"
 import type { Pusher } from "@server/engine-pushes/send.ts"
+import { readProjectAccounts } from "@server/engine-settings/account.ts"
 import { readRunningRows, runProject, SLOT_MODES } from "./mirror.ts"
+import { ownUsage, type UsageRow } from "./own-settings.ts"
 import { type Decision, DecisionKind } from "./queue.ts"
-import { NO_QUEUED_ITEM, noneStarted, USAGE_UNKNOWN } from "./stops.ts"
+import { NO_QUEUED_ITEM, noneStarted } from "./stops.ts"
 import { liveProjects } from "./store.ts"
 
 /** What starts every line this step logs. */
 const LOG = `trouble-push:`
 /** The mark of the "nothing to start" push; a start clears it. */
 export const DRY_KEY = `dry_pushed`
-/** The mark of the unknown-usage push; any pass not stopped by unknown usage clears it. */
+/** The mark of the unknown-usage push; a pass with the usage known again clears it. */
 export const USAGE_KEY = `usage_unknown`
 /** The mark of a failed `gh` read's push: the start of the local day it last went out. */
 export const ghKey = (site: string) => `gh_failed:${site}`
@@ -56,6 +59,11 @@ export interface TroubleDeps {
   live(): Promise<ReadonlySet<string>>
   /** Whether a lead or planning run of one of the `live` projects is running. */
   leadActive(live: ReadonlySet<string>): Promise<boolean>
+  /**
+   * The `live` projects on {@link USAGE_ACCOUNT} while its usage reading is unknown (none, stale
+   * or dated ahead), which holds them; none while the reading is known.
+   */
+  usageUnknown(live: ReadonlySet<string>): Promise<ReadonlySet<string>>
   push: Pusher
   now(): Date
   log(text: string): void
@@ -127,10 +135,6 @@ async function pushGhFailures(deps: TroubleDeps, sites: Map<string, string[]>): 
   }
 }
 
-/** Whether the pass stopped because the usage reading failed or is stale. */
-const usageUnknown = (decisions: readonly Decision[]) =>
-  decisions.some((d) => d.kind === DecisionKind.Stopped && d.reason === USAGE_UNKNOWN)
-
 /** The "nothing to start" push, once until a run starts again. */
 async function pushDry(
   deps: TroubleDeps,
@@ -153,32 +157,34 @@ async function pushDry(
 }
 
 /**
- * The urgent push for a pass stopped by {@link USAGE_UNKNOWN}, once per outage: the tick reads no
- * queue then, so nothing starts until the reading is fixed. A pass that starts something of a live
- * project anyway (a gate-passed PR adopted before the stops) sends nothing and keeps the mark; any
- * other pass not stopped by it clears the mark.
+ * The urgent push while the usage of {@link USAGE_ACCOUNT} is unknown, once per outage: its live
+ * projects start nothing until the reading is fixed, and the other accounts' go on. A pass that
+ * starts, continues or plans a run of one of those projects anyway (a gate-passed PR adopted
+ * before the stops) sends nothing and keeps the mark; a pass with the reading known again clears
+ * it. Nothing is sent while a lead or planning run of one of them is running.
  */
 async function pushUsageUnknown(
   deps: TroubleDeps,
   decisions: readonly Decision[],
   live: ReadonlySet<string>,
 ) {
-  if (dryReasons(decisions, live).started) return
-  if (!usageUnknown(decisions)) return await deps.marks.clear(USAGE_KEY)
-  if (await deps.marks.get(USAGE_KEY) || await deps.leadActive(live)) return
+  const held = await deps.usageUnknown(live)
+  if (dryReasons(decisions, held).started) return
+  if (held.size === 0) return await deps.marks.clear(USAGE_KEY)
+  if (await deps.marks.get(USAGE_KEY) || await deps.leadActive(held)) return
   const outcome = await deps.push({
     kind: PushKind.Urgent,
-    title: `Engine: nothing to start`,
-    body: `The usage reading failed or is stale, so no run starts and no tokens are spent until ` +
-      `it can be read again.`,
+    title: `Engine: usage of ${USAGE_ACCOUNT} unknown`,
+    body: `The usage reading of ${USAGE_ACCOUNT} failed or is stale, so no run of its projects ` +
+      `starts until it can be read again: ${[...held].sort().join(`, `)}.`,
   }, null)
   deps.log(`${LOG} usage unknown: ${outcome.detail}`)
   if (outcome.sent) await deps.marks.set(USAGE_KEY, deps.now().toISOString())
 }
 
 /**
- * The three trouble pushes for one pass's `decisions`. With no live project nothing is read or sent.
- * Each push fails open: its error is one line and the others still run.
+ * The three trouble pushes for one pass's `decisions`. With no live project nothing is read or
+ * sent. Each push fails open: its error is one line and the others still run.
  */
 export async function troublePushes(
   decisions: readonly Decision[],
@@ -228,6 +234,13 @@ export function hostTroubleDeps(
       (await readRunningRows(sql)).some((run) =>
         SLOT_MODES.includes(run.mode) && live.has(runProject(run.project, run.issue, run.cwd))
       ),
+    usageUnknown: async (live) => {
+      const [row] = await sql<UsageRow[]>`
+        SELECT session, weekly, read_at FROM engine_usage WHERE account = ${USAGE_ACCOUNT}`
+      if (ownUsage(row, now())) return new Set()
+      const accounts = await readProjectAccounts(sql)
+      return new Set([...live].filter((project) => accountOf(accounts, project) === USAGE_ACCOUNT))
+    },
     push,
     now,
     log,

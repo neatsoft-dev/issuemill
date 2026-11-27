@@ -45,9 +45,14 @@ async function signUpAdmin(request: APIRequestContext, email: string): Promise<v
   expect(promoted.ok(), await promoted.text()).toBe(true)
 }
 
-/** Records a checkout of `spy4x/<name>` on the host, as the mirror's pass would. */
+/**
+ * Records a checkout of `spy4x/<name>` on the host, as the mirror's pass would, and a sign-in for
+ * the `personal` Claude account, as the dispatcher records one when it finds its token file.
+ */
 async function addCheckout(request: APIRequestContext, name: string): Promise<void> {
-  const added = await request.post(`${appBase}/api/test/engine-checkout`, { data: { name } })
+  const added = await request.post(`${appBase}/api/test/engine-checkout`, {
+    data: { name, account: "personal" },
+  })
   expect(added.ok(), await added.text()).toBe(true)
 }
 
@@ -100,6 +105,8 @@ test.describe("Add project", () => {
 
       await page.locator(field).fill(name)
       await expect(page.locator(field)).not.toHaveAttribute("aria-invalid", "true")
+      // The account its runs sign in as: one with a sign-in on the host.
+      await page.locator("[data-e2e=project-add-account-personal]").check()
       await page.locator("[data-e2e=project-add-submit]").click()
 
       await expect(page).toHaveURL(`/projects/${name}`)
@@ -122,12 +129,42 @@ test.describe("Add project", () => {
     }
   })
 
+  test("says when the accounts were not read, and reads them again on Try again", async ({ page, request }) => {
+    test.setTimeout(90_000)
+    const email = `e2e-add-project-read-${uuidV7().slice(-8)}@example.com`
+    let failRead = true
+    try {
+      await signUpAdmin(request, email)
+      await addCheckout(request, `e2e-${uuidV7().slice(-8)}`)
+      await signIn(page, email, password)
+      await page.route(
+        (url) => url.pathname === `/api/engine/projects`,
+        (route) =>
+          failRead
+            ? route.fulfill({ status: 500, json: { error: { message: "down" } } })
+            : route.continue(),
+      )
+      const failed = page.locator("[data-e2e=project-add-accounts-error]")
+      await gotoApp(page, `/projects/new`, failed)
+      await expect(failed).toContainText("The accounts on this machine were not read")
+      await expect(page.getByText("Reading the accounts on this machine")).toHaveCount(0)
+      failRead = false
+      await page.locator("[data-e2e=project-add-accounts-retry]").click()
+      await expect(page.locator("[data-e2e=project-add-account-personal]")).toBeVisible()
+      await expect(failed).toHaveCount(0)
+    } finally {
+      await cleanup(request, email)
+    }
+  })
+
   test("passes axe-core in light and dark at 390 and 1440 px and never scrolls sideways", async ({ page, request }) => {
     test.setTimeout(90_000)
     const email = `e2e-add-project-axe-${uuidV7().slice(-8)}@example.com`
     const field = page.locator("[data-e2e=project-add-name]")
     try {
       await signUpAdmin(request, email)
+      // A signed-in account, so its chips are checked too.
+      await addCheckout(request, `e2e-${uuidV7().slice(-8)}`)
       await signIn(page, email, password)
       for (const scheme of [`light`, `dark`] as const) {
         await page.emulateMedia({ colorScheme: scheme })

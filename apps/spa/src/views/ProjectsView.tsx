@@ -20,6 +20,7 @@ export function ProjectsView() {
   return (
     <ProjectsScreen
       projects={store.projects.value}
+      accounts={store.accounts.value}
       error={store.error.value}
       onRetry={() => void store.refresh()}
       projectHref={projectPath}

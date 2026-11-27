@@ -2,6 +2,7 @@ import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { type } from "arktype"
 import {
+  AccountName,
   AddProjectBody,
   AnswerBody,
   answerChoice,
@@ -274,11 +275,22 @@ describe(`RepositoryName`, () => {
     }
   })
 
-  it(`the add body takes the name alone`, () => {
-    expect(AddProjectBody({ name: `seed` })).toEqual({ name: `seed` })
-    expect(AddProjectBody({ name: `seed`, repo: `x` })).toBeInstanceOf(type.errors)
-    expect(AddProjectBody({ name: `..` })).toBeInstanceOf(type.errors)
+  it(`the add body takes the name and an account, nothing else`, () => {
+    expect(AddProjectBody({ name: `seed`, account: `neatsoft` }))
+      .toEqual({ name: `seed`, account: `neatsoft` })
+    expect(AddProjectBody({ name: `seed` })).toBeInstanceOf(type.errors)
+    expect(AddProjectBody({ name: `seed`, account: `x`, repo: `x` })).toBeInstanceOf(type.errors)
+    expect(AddProjectBody({ name: `..`, account: `x` })).toBeInstanceOf(type.errors)
     expect(AddProjectBody(null)).toBeInstanceOf(type.errors)
+  })
+
+  it(`an account name is a lowercase profile that cannot leave its folder`, () => {
+    for (const name of [`personal`, `neatsoft`, `client-a`, `0`, `a`.repeat(40)]) {
+      expect(AccountName(name)).toBe(name)
+    }
+    for (const name of [``, `-x`, `../x`, `Neat`, `a b`, `a/b`, `a.b`, `a`.repeat(41)]) {
+      expect(AccountName(name)).toBeInstanceOf(type.errors)
+    }
   })
 })
 

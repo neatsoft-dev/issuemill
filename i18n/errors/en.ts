@@ -191,6 +191,11 @@ export default {
   "Reason.PROJECT_STOP_CHANGED": "The stop changed since you opened this page. Nothing was saved.",
   "Reason.PROJECT_STOP_INVALID":
     "Write a reason of 1 to 300 characters, or clear the stop. Nothing was saved.",
+  "Reason.ACCOUNT_INVALID":
+    "Choose an account: lowercase letters, digits and dashes, up to 40 characters. Nothing was saved.",
+  "Reason.ACCOUNT_NOT_SIGNED_IN":
+    "This account has no sign-in on this machine. Run claude-as <account> --setup first. Nothing was saved.",
+  "Reason.ACCOUNT_CHANGED": "The account changed since you opened this page. Nothing was saved.",
   "Reason.PERIOD_NOT_OFFERED":
     "This plan isn't sold for that billing period. Choose the other one.",
   "Reason.PHOTO_CONTENT": "This file's contents don't match its image type.",

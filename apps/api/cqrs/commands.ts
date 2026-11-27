@@ -17,6 +17,7 @@ import type {
   LeadLimitChange,
   LoadLimitsChange,
   PauseChange,
+  ProjectAccountChange,
   ProjectLiveChange,
   ProjectStopChange,
   RunStop,
@@ -159,10 +160,11 @@ export class EngineRunStopCommand implements Command<EngineWritePayload, EngineR
   constructor(public data: EngineWritePayload) {}
 }
 
-/** A project "Add project" registered: its name and its repository, `spy4x/<name>`. */
+/** A project "Add project" registered: its name, its repository `spy4x/<name>`, its account. */
 export interface EngineProjectAddResult {
   name: string
   repo: string
+  account: string
 }
 
 /** An administrator registers a project (docs/engine-projects.md). */
@@ -199,6 +201,13 @@ export class EngineProjectLiveCommand implements Command<EngineWritePayload, Pro
 /** An administrator stops a project or clears its stop (docs/engine-projects.md). */
 export class EngineProjectStopCommand implements Command<EngineWritePayload, ProjectStopChange> {
   __resultType?: ProjectStopChange
+  constructor(public data: EngineWritePayload) {}
+}
+
+/** An administrator sets the Claude account a project runs on (docs/engine-projects.md). */
+export class EngineProjectAccountCommand
+  implements Command<EngineWritePayload, ProjectAccountChange> {
+  __resultType?: ProjectAccountChange
   constructor(public data: EngineWritePayload) {}
 }
 

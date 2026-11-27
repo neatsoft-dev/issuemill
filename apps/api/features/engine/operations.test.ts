@@ -32,6 +32,7 @@ import {
   EngineCeilingSetCommand,
   EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
+  EngineProjectAccountCommand,
   EngineProjectAddCommand,
   EngineProjectLeadLimitCommand,
   EngineProjectLiveCommand,
@@ -48,6 +49,7 @@ import {
   createEngineCeilingSetHandler,
   createEngineLoadLimitsSetHandler,
   createEnginePauseSetHandler,
+  createEngineProjectAccountHandler,
   createEngineProjectAddHandler,
   createEngineProjectLeadLimitHandler,
   createEngineProjectLiveHandler,
@@ -100,7 +102,10 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   const answered = new Set<string>()
   const undone = new Set<string>()
   const pending = new Map<string, RunStop>()
-  const adds: [string, Audit][] = []
+  const adds: [string, string, Audit][] = []
+  const accountSets: [string, string, string, Audit][] = []
+  const accounts = new Map([[`seed`, `personal`]])
+  const offered = new Set([`personal`, `neatsoft`])
   const sets: [string, number, number, Audit][] = []
   const budgetSets: [number, number, Audit, Date][] = []
   const pauseSets: [string | null, string | null, Audit, Date | null, Date][] = []
@@ -152,9 +157,10 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       pending.set(id, stop)
       return Promise.resolve({ outcome: `asked` as const, stop })
     },
-    addProject: (name: string, actor: Audit) => {
-      adds.push([name, actor])
+    addProject: (name: string, account: string, actor: Audit) => {
+      adds.push([name, account, actor])
       if (registered.has(name)) return Promise.resolve(STATES[name] ?? `exists`)
+      if (!offered.has(account)) return Promise.resolve(`not_offered` as const)
       registered.add(name)
       return Promise.resolve(`added` as const)
     },
@@ -217,6 +223,17 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       const outcome = value === current ? `unchanged` as const : `set` as const
       return Promise.resolve({ outcome, change })
     },
+    setProjectAccount: (name: string, value: string, expected: string, actor: Audit) => {
+      accountSets.push([name, value, expected, actor])
+      const current = accounts.get(name)
+      if (current === undefined) return Promise.resolve({ outcome: `not_found` as const })
+      const change = { name, account: value, previous: current }
+      if (value === current) return Promise.resolve({ outcome: `unchanged` as const, change })
+      if (current !== expected) return Promise.resolve({ outcome: `changed` as const, current })
+      if (!offered.has(value)) return Promise.resolve({ outcome: `not_offered` as const })
+      accounts.set(name, value)
+      return Promise.resolve({ outcome: `set` as const, change })
+    },
     setCeiling: (value: number, expected: number, actor: Audit) => {
       ceilingSets.push([value, expected, actor])
       const current = ceiling
@@ -248,6 +265,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   bus.register(EnginePauseSetCommand, createEnginePauseSetHandler(dependencies))
   bus.register(EngineProjectLiveCommand, createEngineProjectLiveHandler(dependencies))
   bus.register(EngineProjectStopCommand, createEngineProjectStopHandler(dependencies))
+  bus.register(EngineProjectAccountCommand, createEngineProjectAccountHandler(dependencies))
   bus.register(EngineCeilingSetCommand, createEngineCeilingSetHandler(dependencies))
   bus.register(EngineLoadLimitsSetCommand, createEngineLoadLimitsSetHandler(dependencies))
   const logged: unknown[][] = []
@@ -262,6 +280,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       setPause: (command) => bus.execute(command),
       setProjectLive: (command) => bus.execute(command),
       setProjectStop: (command) => bus.execute(command),
+      setProjectAccount: (command) => bus.execute(command),
       setCeiling: (command) => bus.execute(command),
       setLoadLimits: (command) => bus.execute(command),
     }),
@@ -296,6 +315,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
     pauseSets,
     liveSets,
     stopSets,
+    accountSets,
     ceilingSets,
     loadLimitSets,
     logged,
@@ -309,6 +329,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       pauseSets,
       liveSets,
       stopSets,
+      accountSets,
       ceilingSets,
       loadLimitSets,
     ],
@@ -348,6 +369,7 @@ describe(`engine operations`, () => {
       setPause: () => Promise.reject(new Error(`not sent`)),
       setProjectLive: () => Promise.reject(new Error(`not sent`)),
       setProjectStop: () => Promise.reject(new Error(`not sent`)),
+      setProjectAccount: () => Promise.reject(new Error(`not sent`)),
       setCeiling: () => Promise.reject(new Error(`not sent`)),
       setLoadLimits: () => Promise.reject(new Error(`not sent`)),
     })
@@ -361,6 +383,7 @@ describe(`engine operations`, () => {
       [`engine.pause.set`, `command`],
       [`engine.project.live`, `command`],
       [`engine.project.stop`, `command`],
+      [`engine.project.account`, `command`],
       [`engine.ceiling.set`, `command`],
       [`engine.load_limits.set`, `command`],
     ])
@@ -453,12 +476,13 @@ const WRITES = [
   [`engine.answer`, json({ askId: ASK, option: 0 })],
   [`engine.answer.undo`, json({ id: ANSWER_ID })],
   [`engine.run.stop`, json({ id: RUN_ID, now: false })],
-  [`engine.project.add`, json({ name: `financy` })],
+  [`engine.project.add`, json({ name: `financy`, account: `neatsoft` })],
   [`engine.project.lead-limit`, json({ name: `seed`, value: 5, expected: 2 })],
   [`engine.budget.set`, json({ value: 150, expected: 300 })],
   [`engine.pause.set`, json({ value: `away`, expected: null })],
   [`engine.project.live`, json({ name: `seed`, live: true })],
   [`engine.project.stop`, json({ name: `seed`, value: `broken CI`, expected: null })],
+  [`engine.project.account`, json({ name: `seed`, value: `neatsoft`, expected: `personal` })],
   [`engine.ceiling.set`, json({ value: 2, expected: 0 })],
   [`engine.load_limits.set`, json({ value: { ...LIMITS, pressure: 60 }, expected: LIMITS })],
 ] as const
@@ -642,11 +666,18 @@ const budgetBody = (value: unknown, expected: unknown) => json({ value, expected
 describe(`engine settings operations`, () => {
   it(`adds a free name and answers its repository, with the call's id on the audit row`, async () => {
     const { call, adds } = harness()
-    const response = await call(`engine.project.add`, json({ name: `financy` }))
+    const response = await call(
+      `engine.project.add`,
+      json({ name: `financy`, account: `neatsoft` }),
+    )
 
-    expect(await response.json()).toEqual({ result: { name: `financy`, repo: `spy4x/financy` } })
-    expect(adds.map(([name, actor]) => [name, actor.userId])).toEqual([[`financy`, USER]])
-    expect(adds[0][1].requestId).toMatch(/^[0-9a-f-]{36}$/)
+    expect(await response.json()).toEqual({
+      result: { name: `financy`, repo: `spy4x/financy`, account: `neatsoft` },
+    })
+    expect(adds.map(([name, account, actor]) => [name, account, actor.userId])).toEqual([
+      [`financy`, `neatsoft`, USER],
+    ])
+    expect(adds[0][2].requestId).toMatch(/^[0-9a-f-]{36}$/)
   })
 
   it(`sets a lead limit and answers the new, the previous and the running`, async () => {
@@ -698,7 +729,7 @@ describe(`engine settings operations`, () => {
 describe(`a retried engine settings call`, () => {
   it(`adds a project once: the same key replays the first answer, a new key is PROJECT_EXISTS`, async () => {
     const { call, adds } = harness()
-    const body = json({ name: `financy` })
+    const body = json({ name: `financy`, account: `personal` })
     const first = await (await call(`engine.project.add`, body, `retry-5`)).json()
     const again = await (await call(`engine.project.add`, body, `retry-5`)).json()
 
@@ -735,10 +766,14 @@ describe(`a retried engine settings call`, () => {
 describe(`engine settings refusals over POST /api/call`, () => {
   it(`answers 409 PROJECT_EXISTS and 400 PROJECT_NO_CHECKOUT with their own words`, async () => {
     const { call } = harness()
-    expect(await refusal(await call(`engine.project.add`, json({ name: `seed` })))).toMatchObject(
+    expect(
+      await refusal(await call(`engine.project.add`, json({ name: `seed`, account: `personal` }))),
+    ).toMatchObject(
       refused(409, `PROJECT_EXISTS`),
     )
-    expect(await refusal(await call(`engine.project.add`, json({ name: `ghost` })))).toMatchObject(
+    expect(
+      await refusal(await call(`engine.project.add`, json({ name: `ghost`, account: `personal` }))),
+    ).toMatchObject(
       refused(400, `PROJECT_NO_CHECKOUT`),
     )
   })
@@ -749,11 +784,12 @@ describe(`engine settings refusals over POST /api/call`, () => {
       `null`,
       `"financy"`,
       `{}`,
-      json({ name: `..` }),
-      json({ name: `spy4x/financy` }),
-      json({ name: `-rf` }),
-      json({ name: `a`.repeat(101) }),
-      json({ name: `financy`, owner: `someone` }),
+      json({ name: `..`, account: `personal` }),
+      json({ name: `spy4x/financy`, account: `personal` }),
+      json({ name: `-rf`, account: `personal` }),
+      json({ name: `a`.repeat(101), account: `personal` }),
+      json({ name: `financy`, account: `personal`, owner: `someone` }),
+      json({ name: `..`, account: `../x` }),
     ]
     for (const body of bodies) {
       expect(await refusal(await call(`engine.project.add`, body)), body.slice(0, 40))
@@ -763,6 +799,31 @@ describe(`engine settings refusals over POST /api/call`, () => {
       `Use the repository name only: letters, digits, dots, dashes and underscores, up to 100 characters.`,
     )
     expect(adds).toEqual([])
+  })
+
+  it(`answers 400 ACCOUNT_INVALID to an add whose name is fine but whose account is missing or no profile name, adding nothing`, async () => {
+    const { call, adds } = harness()
+    const bodies = [
+      json({ name: `financy` }),
+      json({ name: `financy`, account: `` }),
+      json({ name: `financy`, account: `../personal` }),
+      json({ name: `financy`, account: `-rf` }),
+      json({ name: `financy`, account: `NeatSoft` }),
+      json({ name: `financy`, account: 7 }),
+    ]
+    for (const body of bodies) {
+      expect(await refusal(await call(`engine.project.add`, body)), body)
+        .toMatchObject(refused(400, `ACCOUNT_INVALID`))
+    }
+    expect(adds).toEqual([])
+  })
+
+  it(`answers 400 ACCOUNT_NOT_SIGNED_IN to an add on an account with no sign-in on the host`, async () => {
+    const { call } = harness()
+    const body = json({ name: `financy`, account: `client` })
+    expect(await refusal(await call(`engine.project.add`, body))).toMatchObject(
+      refused(400, `ACCOUNT_NOT_SIGNED_IN`),
+    )
   })
 
   it(`answers 409 LEAD_LIMIT_CHANGED with the limit now in its words and details`, async () => {
@@ -882,6 +943,79 @@ describe(`engine settings refusals over POST /api/call`, () => {
 })
 
 const pauseBody = (value: unknown, expected: unknown) => json({ value, expected })
+
+describe(`engine.project.account over POST /api/call`, () => {
+  const account = (name: unknown, value: unknown, expected: unknown) =>
+    json({ name, value, expected })
+
+  it(`sets a project's account and answers the new and the previous, with the call's id on the audit row`, async () => {
+    const { call, accountSets } = harness()
+    const response = await call(`engine.project.account`, account(`seed`, `neatsoft`, `personal`))
+
+    expect(await response.json()).toEqual({
+      result: { name: `seed`, account: `neatsoft`, previous: `personal` },
+    })
+    expect(accountSets[0].slice(0, 3)).toEqual([`seed`, `neatsoft`, `personal`])
+    expect(accountSets[0][3].userId).toBe(USER)
+    expect(accountSets[0][3].requestId).toMatch(/^[0-9a-f-]{36}$/)
+  })
+
+  it(`sets an account once: the same key replays the first change`, async () => {
+    const { call, accountSets } = harness()
+    const body = account(`seed`, `neatsoft`, `personal`)
+    const first = await (await call(`engine.project.account`, body, `retry-acc`)).json()
+    const again = await (await call(`engine.project.account`, body, `retry-acc`)).json()
+
+    expect(again).toEqual(first)
+    expect(accountSets).toHaveLength(1)
+  })
+
+  it(`answers 409 ACCOUNT_CHANGED with the account now in its words and details`, async () => {
+    const { call } = harness()
+    const response = await call(`engine.project.account`, account(`seed`, `neatsoft`, `other`))
+
+    expect(response.status).toBe(409)
+    expect(await apiError(response)).toMatchObject({
+      reason: `ACCOUNT_CHANGED`,
+      message: ENGINE_CHANGED_MESSAGES.ACCOUNT_CHANGED(`personal`),
+      details: { current: `personal` },
+    })
+  })
+
+  it(`answers 400 ACCOUNT_NOT_SIGNED_IN to an account with no sign-in on the host, setting nothing`, async () => {
+    const { call } = harness()
+    const response = await call(`engine.project.account`, account(`seed`, `client`, `personal`))
+    expect(await refusal(response)).toMatchObject(refused(400, `ACCOUNT_NOT_SIGNED_IN`))
+  })
+
+  it(`answers 400 ACCOUNT_INVALID for any value that is no profile name, asking nothing`, async () => {
+    const { call, accountSets } = harness()
+    const bodies = [
+      `null`,
+      account(`seed`, `../neatsoft`, `personal`),
+      account(`seed`, `Neat`, `personal`),
+      account(`seed`, `-x`, `personal`),
+      account(`seed`, `a`.repeat(41), `personal`),
+      account(`seed`, null, `personal`),
+      account(`seed`, `neatsoft`, null),
+      json({ name: `seed`, value: `neatsoft`, expected: `personal`, token: `x` }),
+    ]
+    for (const body of bodies) {
+      expect(await refusal(await call(`engine.project.account`, body)), body)
+        .toMatchObject(refused(400, `ACCOUNT_INVALID`))
+    }
+    expect(accountSets).toEqual([])
+  })
+
+  it(`answers 404 to a project without a page, and to a name no project may have`, async () => {
+    const { call, accountSets } = harness()
+    for (const name of [`ghost`, `../seed`]) {
+      const response = await call(`engine.project.account`, account(name, `neatsoft`, `personal`))
+      expect(response.status, name).toBe(404)
+    }
+    expect(accountSets.map(([name]) => name)).toEqual([`ghost`])
+  })
+})
 
 describe(`engine.pause.set over POST /api/call`, () => {
   it(`pauses with the reason trimmed and resumes on null, with the call's id on the audit row`, async () => {

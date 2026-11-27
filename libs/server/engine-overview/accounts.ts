@@ -1,0 +1,38 @@
+import type postgres from "postgres"
+import { accountOf, type AccountUsage, DEFAULT_ACCOUNT } from "@domain/engine"
+import { ownUsage } from "@server/engine-queue/own-settings.ts"
+import { readOfferedAccounts, readProjectAccounts } from "@server/engine-settings/account.ts"
+
+/**
+ * Every Claude account that a project of `names` runs on or that the host has a sign-in for, by
+ * name, each with its projects in the order of `names` and its usage reading at `now`. A reading
+ * the queue would not trust (15 minutes old or more, or dated ahead: {@link ownUsage}) is none, so
+ * the page never shows an old reading as current. `personal` is always listed, since a run of no
+ * project signs in as it. Names only: no token is read here.
+ */
+export async function readAccountUsage(
+  db: postgres.Sql,
+  names: readonly string[],
+  now: Date,
+): Promise<AccountUsage[]> {
+  const accounts = await readProjectAccounts(db)
+  const offered = new Set(await readOfferedAccounts(db))
+  // Aliased, so the row reads the same on a connection that turns names to camel case.
+  const usage = new Map(
+    (await db<{ account: string; session: number; weekly: number; readAt: Date }[]>`
+      SELECT account, session, weekly, read_at AS "readAt" FROM engine_usage`)
+      .map((row) => [row.account, row]),
+  )
+  const used = names.map((project) => accountOf(accounts, project))
+  const all = new Set([DEFAULT_ACCOUNT, ...offered, ...used])
+  return [...all].sort().map((name) => {
+    const row = usage.get(name)
+    const fresh = row && ownUsage({ ...row, read_at: row.readAt }, now)
+    return {
+      name,
+      signedIn: offered.has(name),
+      projects: names.filter((project) => accountOf(accounts, project) === name),
+      usage: row && fresh ? { ...fresh, readAt: row.readAt.toISOString() } : null,
+    }
+  })
+}

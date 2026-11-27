@@ -192,6 +192,17 @@ export interface Inputs {
    */
   stops: Map<string, string>
   /**
+   * The Claude account of each project that has one set (`project_accounts`); any other runs on
+   * `personal`. The new engine's own setting, so the mirror gives none.
+   */
+  accounts: Map<string, string>
+  /**
+   * Why each held Claude account starts nothing (docs/engine-queue.md, "Accounts"): no sign-in on
+   * the host, or its usage high; unknown usage holds nothing. Only a pass with a live project reads them; an account
+   * with no entry is free.
+   */
+  accountHolds: Map<string, string>
+  /**
    * Each issue's last {@link EMPTY_PARK_RUNS} runs that are not running, newest first, of any name
    * and mode: what the old `emptyParkHold` reads.
    */
@@ -523,6 +534,8 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     held: new Map(held.map((row) => [row.issue, { ...row, waitsOn: stringList(row.waitsOn) }])),
     idleHolds,
     stops: new Map(),
+    accounts: new Map(),
+    accountHolds: new Map(),
     endedRuns,
     loadLimits: loadLimitsOf(meta),
     finishing,

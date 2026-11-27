@@ -1,3 +1,4 @@
+import type { AccountErrorCode } from "./account.ts"
 import type { AskAnswerErrorCode } from "./answer.ts"
 import type { BudgetErrorCode } from "./budget.ts"
 import { type CeilingErrorCode, MAX_LEAD_CEILING } from "./ceiling.ts"
@@ -34,6 +35,7 @@ export type EngineErrorCode =
   | LeadLimitErrorCode
   | ProjectLiveErrorCode
   | ProjectStopErrorCode
+  | AccountErrorCode
   | BudgetErrorCode
   | PauseErrorCode
   | CeilingErrorCode
@@ -49,7 +51,7 @@ export type EngineChangedCode =
   | `LOAD_LIMITS_CHANGED`
 
 /** A refusal that names the reason now, `null` for none, because the page showed another one. */
-export type EngineReasonChangedCode = `PAUSE_CHANGED` | `PROJECT_STOP_CHANGED`
+export type EngineReasonChangedCode = `PAUSE_CHANGED` | `PROJECT_STOP_CHANGED` | `ACCOUNT_CHANGED`
 
 /** A refusal whose words are always the same. */
 export type EngineFixedCode = Exclude<EngineErrorCode, EngineChangedCode>
@@ -80,6 +82,10 @@ export const ENGINE_ERROR_MESSAGES: Record<EngineFixedCode, string> = {
     `Write a reason of 1 to ${PAUSE_REASON_MAX} characters, and an end time within the next ` +
     `${PAUSE_UNTIL_MAX_DAYS} days or none, or resume. Nothing was saved.`,
   PROJECT_LIVE_INVALID: `Choose live or shadow. Nothing was saved.`,
+  ACCOUNT_INVALID:
+    `Choose an account: lowercase letters, digits and dashes, up to 40 characters. Nothing was saved.`,
+  ACCOUNT_NOT_SIGNED_IN:
+    `This account has no sign-in on this machine. Run claude-as <account> --setup first. Nothing was saved.`,
   PROJECT_STOP_INVALID:
     `Write a reason of 1 to ${PAUSE_REASON_MAX} characters, or clear the stop. Nothing was saved.`,
   CEILING_INVALID:
@@ -97,6 +103,7 @@ export const ENGINE_CHANGED_MESSAGES:
   & {
     PAUSE_CHANGED: (current: string | null) => string
     PROJECT_STOP_CHANGED: (current: string | null) => string
+    ACCOUNT_CHANGED: (current: string | null) => string
     LOAD_LIMITS_CHANGED: (current: LoadLimits) => string
   } = {
     LEAD_LIMIT_CHANGED: (current) =>
@@ -113,6 +120,8 @@ export const ENGINE_CHANGED_MESSAGES:
       current === null
         ? `The stop changed since you opened this page. The project is not stopped now. Nothing was saved.`
         : `The stop changed since you opened this page. It's now stopped for "${current}". Nothing was saved.`,
+    ACCOUNT_CHANGED: (current) =>
+      `The account changed since you opened this page. It's now ${current}. Nothing was saved.`,
     // Five numbers are too many for one sentence; the page shows them from `details.current`.
     LOAD_LIMITS_CHANGED: () =>
       `The load limits changed since you opened this page. Nothing was saved.`,

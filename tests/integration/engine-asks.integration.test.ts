@@ -74,6 +74,7 @@ function world(sql: postgres.Sql): World {
     runner: fakeRunner(),
     files,
     exec: () => Promise.reject(new Error(`no claude in these tests`)),
+    accountToken: () => Promise.resolve(`fake-token`),
     now,
     sleep: () => Promise.resolve(),
     env: reader,

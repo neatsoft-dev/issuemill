@@ -6,7 +6,8 @@
  * SIGTERM, then stops after the current pass and closes the pool. It is the only engine command
  * that starts runs from the queue or merges: beyond the tick's `gh` and `/usr/bin/cat` it may run
  * `systemctl`, which reads the old engine's state, `systemd-run`, which launches a run's unit, and
- * `claude`, which reads the usage (`usage-reader.ts`), `git` and `deno`, which bump an app's
+ * `claude`, which reads the usage of `personal` through the host's default login, with no token
+ * (`usage-reader.ts`), `git` and `deno`, which bump an app's
  * pins before a release wake (`pin-bump.ts`) and merge main into a conflicting gate-passed PR
  * (`merge-main.ts`), both in `~/.local/state/ringmaster-next/pins`, and `gitleaks`, which scans
  * the urgent push of a live project's red main (`live-red-main.ts`) before it goes to
@@ -42,11 +43,23 @@ import {
   readBriefItem,
 } from "../../libs/server/engine-queue/store.ts"
 import { BRIEF_LESSON_KINDS, lessonKinds } from "../../libs/server/engine-lessons/lessons.ts"
-import { usageRefresher, usageStore } from "../../libs/server/engine-queue/usage-reader.ts"
+import {
+  accountsRecorder,
+  saveAccounts,
+  usageRefresher,
+  usageStore,
+} from "../../libs/server/engine-queue/usage-reader.ts"
+import { signedInAccounts } from "../../libs/server/engine-runs/account-token.ts"
 import { BRIEF_MAX_BYTES } from "../../libs/server/engine-runs/flags.ts"
 import { activeRuns, start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
-import { hostEngineDeps, hostFiles, hostPusher, hostScan } from "./engine-run.ts"
+import {
+  hostAccountFiles,
+  hostEngineDeps,
+  hostFiles,
+  hostPusher,
+  hostScan,
+} from "./engine-run.ts"
 import { hostCiReads, hostConditionReads, hostSignals } from "./engine-tick.ts"
 
 /** How long the read of the old engine's state may take. */
@@ -137,13 +150,23 @@ export async function main(signal: AbortSignal): Promise<number> {
     }
     const starter = hostStarter(sql, home)
     const push = hostPusher(sql, processEnv)
+    const recordAccounts = accountsRecorder({
+      signedIn: () => signedInAccounts(hostAccountFiles, home),
+      save: saveAccounts(sql),
+      now: () => new Date(),
+    })
+    const refresh = usageRefresher({
+      // No token: the read goes through the default login, which a setup token cannot replace.
+      run: (argv, { signal }) => runCommand(argv, { signal }),
+      store: usageStore(sql),
+      now: () => new Date(),
+      log: console.error,
+    })
     await dispatch({
-      refreshUsage: usageRefresher({
-        run: (argv, { signal }) => runCommand(argv, { signal }),
-        store: usageStore(sql),
-        now: () => new Date(),
-        log: console.error,
-      }),
+      refreshUsage: async () => {
+        await recordAccounts()
+        await refresh()
+      },
       read: () => readSignals(sql),
       pass: () =>
         startingPass(tick, starter, console.log, hostCiReads(), push, mergeMainer(scratch), {

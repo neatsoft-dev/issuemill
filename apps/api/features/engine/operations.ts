@@ -4,6 +4,7 @@ import type {
   LeadLimitChange,
   LoadLimitsChange,
   PauseChange,
+  ProjectAccountChange,
   ProjectLiveChange,
   ProjectStopChange,
   WaitingAnswer,
@@ -17,6 +18,7 @@ import {
   EngineCeilingSetCommand,
   EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
+  EngineProjectAccountCommand,
   EngineProjectAddCommand,
   type EngineProjectAddResult,
   EngineProjectLeadLimitCommand,
@@ -37,6 +39,7 @@ export interface EngineOperationDependencies {
   setPause(command: EnginePauseSetCommand): Promise<PauseChange>
   setProjectLive(command: EngineProjectLiveCommand): Promise<ProjectLiveChange>
   setProjectStop(command: EngineProjectStopCommand): Promise<ProjectStopChange>
+  setProjectAccount(command: EngineProjectAccountCommand): Promise<ProjectAccountChange>
   setCeiling(command: EngineCeilingSetCommand): Promise<CeilingChange>
   setLoadLimits(command: EngineLoadLimitsSetCommand): Promise<LoadLimitsChange>
 }
@@ -116,6 +119,13 @@ export function createEngineOperations(
       handle: async ({ actor, requestId, payload, idempotencyKey }) =>
         await dependencies.setProjectStop(
           new EngineProjectStopCommand({ actor, payload, requestId, idempotencyKey }),
+        ),
+    },
+    "engine.project.account": {
+      kind: "command",
+      handle: async ({ actor, requestId, payload, idempotencyKey }) =>
+        await dependencies.setProjectAccount(
+          new EngineProjectAccountCommand({ actor, payload, requestId, idempotencyKey }),
         ),
     },
     "engine.ceiling.set": {

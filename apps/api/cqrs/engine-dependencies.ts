@@ -1,6 +1,7 @@
 import { liveUserRole } from "@server/auth/admin-users.ts"
 import { answerRow, undoAnswer } from "@server/engine-asks/answers.ts"
 import { askStop } from "@server/engine-runs/stop-request.ts"
+import { setProjectAccount } from "@server/engine-settings/account.ts"
 import { addProject } from "@server/engine-settings/add-project.ts"
 import { setBudget } from "@server/engine-settings/budget.ts"
 import { setLeadLimit } from "@server/engine-settings/lead-limit.ts"
@@ -21,13 +22,15 @@ export const engineDependencies: EngineHandlerDependencies = {
   answer: (input, actor) => answerRow(sql, input, actor),
   undoAnswer: (id, actor) => undoAnswer(sql, id, actor),
   stopRun: (id, now, actor, at) => askStop(sql, id, now, actor, at),
-  addProject: (name, actor) => addProject(sql, name, actor),
+  addProject: (name, account, actor) => addProject(sql, name, account, actor),
   setLeadLimit: (name, value, expected, actor) => setLeadLimit(sql, name, value, expected, actor),
   setBudget: (value, expected, actor, at) => setBudget(sql, value, expected, actor, at),
   setPause: (value, expected, actor, until, at) => setPause(sql, value, expected, actor, until, at),
   setProjectLive: (name, live, actor) => setProjectLive(sql, name, live, actor),
   setProjectStop: (name, value, expected, actor) =>
     setProjectStop(sql, name, value, expected, actor),
+  setProjectAccount: (name, value, expected, actor) =>
+    setProjectAccount(sql, name, value, expected, actor),
   setCeiling: (value, expected, actor) => setCeiling(sql, value, expected, actor),
   setLoadLimits: (value, expected, actor) => setLoadLimits(sql, value, expected, actor),
 }

@@ -121,6 +121,17 @@ the database login stays in the env file, so it never shows in `systemctl status
 none of them: only `PATH`, `HOME`, `USER`, `LANG`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`
 and the run's id, as both `ENGINE_RUN_ID` and `AGENT_RUN_ID`. A `claude` the unit cannot find means it is not on the `PATH` you start from.
 
+## Accounts
+
+A run signs in as its project's Claude account ([engine-projects.md](engine-projects.md#set-the-account)),
+`personal` for a run of no project, and records it in `runs.account`. `start` refuses a run
+whose account has no non-empty token file `~/.config/claude-<name>/token` (at most 4 KiB): it
+answers `No sign-in for account <name>` and leaves no row, file or unit. The supervisor reads the
+file again when `claude` starts and passes it only as `CLAUDE_CODE_OAUTH_TOKEN` in the child's
+environment, which holds nothing else but the kept variables: no command line, prompt, event, log,
+row or API answer holds it. A file removed in between fails the run with that error event. A run
+never falls back to the machine's default login or to another account.
+
 ## Inside a run
 
 `deno task engine:agent-run` is what a lead's brief calls `agent-run`. A lead works in another

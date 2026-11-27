@@ -1,7 +1,8 @@
 /**
  * Projects (spy4x/ringmaster#237): every project with its runs going now against its lead limit,
- * its queued items, what needs the owner and its spend over 7 days, so a glance tells a busy
- * project from an idle one. A row opens the project's page; `j`/`k`/Enter move through the rows
+ * the Claude account it runs on, its queued items, what needs the owner and its spend over 7 days,
+ * so a glance tells a busy project from an idle one. An account the host has no sign-in for says
+ * so, since none of its runs start. A row opens the project's page; `j`/`k`/Enter move through the rows
  * and open one. Add project is the one action; the SPA binds `c` to it.
  *
  * @module
@@ -19,7 +20,7 @@ import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
 import { PageAction, PageHeader } from "@spy4x/preact-ui/page-header"
 import { IconPlus } from "@spy4x/preact-icons"
 import type { Formatters } from "@spy4x/time/format"
-import type { ProjectListRow } from "@domain/engine"
+import type { AccountUsage, ProjectListRow } from "@domain/engine"
 import { usdMicros } from "./engine-overview-text.ts"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
 import { type Navigate, PROJECT_NEW_PATH } from "./progressive.tsx"
@@ -28,9 +29,10 @@ import { PROJECT_ADD_TEXT } from "./project-add-text.ts"
 /** Every fixed string of the Projects page, in the spec's words. */
 export const PROJECTS_TEXT = {
   title: `Projects`,
-  subtitle: `Each project's lead limit, queue and spend`,
+  subtitle: `Each project's account, lead limit, queue and spend`,
   caption: `Projects`,
   project: `Project`,
+  account: `Account`,
   running: `Running`,
   queued: `Queued`,
   needsYou: `Needs you`,
@@ -50,6 +52,8 @@ export const PROJECTS_TEXT = {
       : `${runningText} of ${limitText} running`,
   queuedCount: (n: string) => `${n} queued`,
   needsYouCount: (n: number, text: string) => `${text} need${n === 1 ? `s` : ``} you`,
+  /** An account the host has no sign-in for: none of its projects' runs start. */
+  noSignIn: `no sign-in`,
 } as const
 
 /** A link or button alone on its line: the house touch target (ui-layout rule 8). */
@@ -73,6 +77,8 @@ export interface ProjectsScreenProps {
   error: string | null
   /** Reads the projects again. */
   onRetry: () => void
+  /** Every account with whether the host has a sign-in for it; an account absent is not flagged. */
+  accounts?: readonly AccountUsage[]
   /** A project's page. */
   projectHref: (name: string) => string
   navigate?: Navigate
@@ -186,11 +192,15 @@ const shown = (n: number, format: Formatters): string | null => n === 0 ? null :
 
 /** The table over projects that exist. */
 function ProjectsTable(
-  { projects, projectHref, navigate, singleKeys = true }: ProjectsScreenProps & {
+  { projects, accounts = [], projectHref, navigate, singleKeys = true }: ProjectsScreenProps & {
     projects: ProjectListRow[]
   },
 ): JSX.Element {
   const format = useFormat()
+  const signedOut = new Set(accounts.filter((a) => !a.signedIn).map((a) => a.name))
+  const account = (row: ProjectListRow, extra = ``) => (
+    <AccountName name={row.account} signedIn={!signedOut.has(row.account)} class={extra} />
+  )
   const columns: DataTableColumn<ProjectListRow, `name`>[] = [
     {
       id: `project`,
@@ -214,6 +224,7 @@ function ProjectsTable(
               data-e2e="projects-row-meta"
             >
               <bdi class="w-0 min-w-0 flex-1 truncate">{loadText(row, format)}</bdi>
+              {account(row, `shrink-0`)}
               {queued ? <bdi class="shrink-0">{PROJECTS_TEXT.queuedCount(queued)}</bdi> : null}
               {needsYou
                 ? <bdi class="shrink-0">{PROJECTS_TEXT.needsYouCount(row.needsYou, needsYou)}</bdi>
@@ -225,6 +236,11 @@ function ProjectsTable(
           </div>
         )
       },
+    },
+    {
+      id: `account`,
+      header: PROJECTS_TEXT.account,
+      render: (row) => account(row),
     },
     {
       id: `running`,
@@ -267,5 +283,17 @@ function ProjectsTable(
       rowDataE2E="projects-row"
       cursor={{ onOpen: (row) => navigate?.(projectHref(row.name)), enabled: singleKeys }}
     />
+  )
+}
+
+/** An account's name, with "no sign-in" in the danger tone when the host has none for it. */
+function AccountName(
+  { name, signedIn, class: extra }: { name: string; signedIn: boolean; class: string },
+): JSX.Element {
+  return (
+    <bdi class={`whitespace-nowrap ${extra}`} translate={false} data-e2e="projects-row-account">
+      {name}
+      {signedIn ? null : <span class="text-danger">{` · ${PROJECTS_TEXT.noSignIn}`}</span>}
+    </bdi>
   )
 }

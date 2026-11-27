@@ -6,11 +6,14 @@ import { dispatch } from "./dispatcher.ts"
 import type { Exec } from "./github.ts"
 import type { Usage } from "./mirror.ts"
 import {
+  accountsRecorder,
   NO_SESSION_LINE,
   parseUsage,
   readUsage,
+  TOKEN_USAGE_OUTPUT,
   USAGE_READ_EVERY_MS,
   USAGE_READ_TIMEOUT_MS,
+  usageNotRead,
   usageRefresher,
 } from "./usage-reader.ts"
 
@@ -55,23 +58,36 @@ const ran = (stdout: string, code = 0): RunCommandResult => ({
 })
 
 interface World {
-  live?: boolean
+  /** The accounts of the live projects; `personal` alone by default, none for no live project. */
+  accounts?: string[]
+  /** `personal`'s stored reading. */
   row?: { usage: Usage; readAt: Date } | null
   run?: Exec
   failSave?: boolean
   failLive?: boolean
 }
 
-/** A refresher on an in-memory store, with a clock the test moves. */
-function world({ live = true, row = null, run, failSave, failLive }: World = {}) {
-  const state = { now: NOW, row, calls: [] as string[][], saves: 0, logged: [] as string[] }
+/** A refresher on an in-memory store of `personal`'s one row, with a clock the test moves. */
+function world({ accounts = [`personal`], row = null, run, failSave, failLive }: World = {}) {
+  const state = {
+    now: NOW,
+    accounts,
+    row,
+    calls: [] as string[][],
+    /** The option names of each call: a token would be an `env` among them. */
+    options: [] as string[][],
+    saves: 0,
+    logged: [] as string[],
+  }
   const refresh = usageRefresher({
     run: (argv, options) => {
       state.calls.push(argv)
+      state.options.push(Object.keys(options))
       return run ? run(argv, options) : Promise.resolve(ran(OUTPUT))
     },
     store: {
-      live: () => failLive ? Promise.reject(new Error(`database is away`)) : Promise.resolve(live),
+      accounts: () =>
+        failLive ? Promise.reject(new Error(`database is away`)) : Promise.resolve(state.accounts),
       readAt: () => Promise.resolve(state.row?.readAt ?? null),
       save: (usage, readAt) => {
         if (failSave) return Promise.reject(new Error(`database is away`))
@@ -125,6 +141,32 @@ Deno.test(`output without the session line reads session 0`, () => {
   expect(parseUsage(`${WEEKLY}\n${FABLE}`)).toEqual({ session: 0, weekly: 61 })
 })
 
+Deno.test(`the real output of a setup token, a cost summary without limits, is unknown usage`, () => {
+  expect(parseUsage(TOKEN_USAGE_OUTPUT)).toBe(null)
+})
+
+Deno.test(`another account's live project spawns no read and logs once that it starts unchecked`, async () => {
+  const { state, refresh } = world({ accounts: [`neatsoft`] })
+  await refresh()
+  expect(state.logged).toEqual([usageNotRead(`neatsoft`)])
+  expect(state.logged[0]).toContain(`so its projects start without a usage check`)
+  state.now = new Date(NOW.getTime() + 10 * USAGE_READ_EVERY_MS)
+  await refresh()
+  expect(state.logged).toEqual([usageNotRead(`neatsoft`)])
+  expect(state.calls).toEqual([])
+  expect(state.saves).toBe(0)
+})
+
+Deno.test(`only personal is read when live projects run on it and on other accounts`, async () => {
+  const { state, refresh } = world({ accounts: [`client`, `neatsoft`, `personal`] })
+  await refresh()
+  expect(state.calls).toHaveLength(1)
+  // The signal is its one option: no `env`, so no account's token replaces the default login.
+  expect(state.options).toEqual([[`signal`]])
+  expect(state.row).toEqual({ usage: READ, readAt: NOW })
+  expect(state.logged).toEqual([usageNotRead(`client`), usageNotRead(`neatsoft`)])
+})
+
 Deno.test(`output with neither line is unknown usage`, () => {
   expect(parseUsage(`You are currently using your subscription\n${FABLE}`)).toBeNull()
 })
@@ -166,7 +208,7 @@ Deno.test(`the phrases in the middle of a line are unknown usage`, () => {
     .toBeNull()
 })
 
-Deno.test(`a read runs exactly the usage command under a 60-second timeout`, async () => {
+Deno.test(`a read runs exactly the usage command under a 60-second timeout, with no token`, async () => {
   const timeouts: number[] = []
   const signal = new AbortController().signal
   const timeout = stub(AbortSignal, `timeout`, (ms: number) => {
@@ -174,15 +216,16 @@ Deno.test(`a read runs exactly the usage command under a 60-second timeout`, asy
     return signal
   })
   try {
-    const seen: { argv: string[]; signal: AbortSignal }[] = []
+    const seen: { argv: string[]; options: object }[] = []
     const usage = await readUsage((argv, options) => {
-      seen.push({ argv, signal: options.signal })
+      seen.push({ argv, options })
       return Promise.resolve(ran(OUTPUT))
     })
     expect(usage).toEqual(READ)
+    // The signal is the only option: no `env`, so the default login reads the usage.
     expect(seen).toEqual([{
       argv: [`claude`, `-p`, `/usage`, `--no-session-persistence`],
-      signal,
+      options: { signal },
     }])
     expect(timeouts).toEqual([USAGE_READ_TIMEOUT_MS])
     expect(USAGE_READ_TIMEOUT_MS).toBe(60_000)
@@ -200,7 +243,7 @@ Deno.test(`usage is read every 6 minutes`, () => {
 })
 
 Deno.test(`with no live project nothing is read or written`, async () => {
-  const { state, refresh } = world({ live: false })
+  const { state, refresh } = world({ accounts: [] })
   await refresh()
   expect(state.calls).toEqual([])
   expect(state.saves).toBe(0)
@@ -325,4 +368,40 @@ Deno.test(`Postgres failing on the write is logged and the read is not repeated 
   expect(polled).toBe(true)
   await poll(refresh)
   expect(state.calls.length).toBe(1)
+})
+
+Deno.test(`the accounts on offer are recorded when they change, and the same set twice writes once`, async () => {
+  let signedIn = [`neatsoft`, `personal`]
+  const saved: string[][] = []
+  const record = accountsRecorder({
+    signedIn: () => Promise.resolve(signedIn),
+    save: (accounts) => {
+      saved.push(accounts)
+      return Promise.resolve()
+    },
+    now: () => NOW,
+  })
+  await record()
+  await record()
+  signedIn = [`personal`]
+  await record()
+  expect(saved).toEqual([[`neatsoft`, `personal`], [`personal`]])
+})
+
+Deno.test(`a failed save of the accounts is tried again on the next poll`, async () => {
+  let fail = true
+  const saved: string[][] = []
+  const record = accountsRecorder({
+    signedIn: () => Promise.resolve([`personal`]),
+    save: (accounts) => {
+      if (fail) return Promise.reject(new Error(`database is away`))
+      saved.push(accounts)
+      return Promise.resolve()
+    },
+    now: () => NOW,
+  })
+  await expect(record()).rejects.toThrow(`database is away`)
+  fail = false
+  await record()
+  expect(saved).toEqual([[`personal`]])
 })

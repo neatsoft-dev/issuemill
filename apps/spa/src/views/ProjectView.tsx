@@ -10,6 +10,7 @@ import { leadLimitNote, PROJECT_TEXT as T, stopAllMessage } from "@ui/project-te
 import { singleKeys } from "@platform/shortcuts.ts"
 import { engineOverviewStore as store } from "../state/engine-overview.ts"
 import { createLeadLimit, type LeadLimit, stopProjectRuns } from "../state/project-actions.ts"
+import { createProjectAccount, type ProjectAccount } from "../state/project-account.ts"
 import { sessionState } from "../state/session.ts"
 import { toasts } from "../state/toasts.ts"
 
@@ -17,6 +18,8 @@ const network = createOnlineStatus()
 
 /** The toast after a lead limit change; a later change replaces it. */
 const LEAD_LIMIT_TOAST = `lead-limit-set`
+/** The toast after an account change; a later change replaces it. */
+const ACCOUNT_TOAST = `account-set`
 
 /**
  * What the palette and the shortcuts reach on the open project's page: the lead limit, and the
@@ -84,6 +87,26 @@ async function changeLeadLimit(limit: LeadLimit, next: number, known: number): P
   })
 }
 
+/**
+ * Saves an account change and, once it lands, says so in a toast with Undo, which sets the account
+ * back the same way. An account set elsewhere already gets no Undo, as the lead limit's does.
+ */
+async function changeAccount(account: ProjectAccount, next: string, known: string): Promise<void> {
+  const outcome = await account.set(next, known)
+  if (!outcome) return
+  toasts.success({
+    id: ACCOUNT_TOAST,
+    title: T.accountSet(outcome.to),
+    body: T.accountNext,
+    dataE2E: `account-toast`,
+    action: outcome.already ? undefined : {
+      label: T.undo,
+      dataE2E: `account-undo`,
+      onAction: () => void changeAccount(account, outcome.from, outcome.to),
+    },
+  })
+}
+
 /** Asks each of the project's runs going now to wrap up and stop, then says how that went. */
 async function stopAll(project: string): Promise<void> {
   stopping.value = true
@@ -112,11 +135,14 @@ export function ProjectView({ name }: { name: string }) {
   useEffect(() => network.watch(), [])
   // One lead limit per open page: a save started here never reports on another project's page.
   const leadLimit = useMemo(() => createLeadLimit(project), [project])
+  const account = useMemo(() => createProjectAccount(project), [project])
   useEffect(() => () => {
     leadLimit.dispose()
+    account.dispose()
     stopConfirm.value = false
     toasts.remove(LEAD_LIMIT_TOAST)
-  }, [leadLimit])
+    toasts.remove(ACCOUNT_TOAST)
+  }, [leadLimit, account])
   // Until the open above runs, the store still holds the page shown before this one.
   const mine = store.scope.value === project
   const overview = mine ? store.overview.value : null
@@ -141,6 +167,8 @@ export function ProjectView({ name }: { name: string }) {
       online={online}
       leadLimit={{ value: leadLimit.value.value, message: leadLimit.message.value }}
       onLeadLimit={(next) => void changeLeadLimit(leadLimit, next, overview?.leadLimit ?? 0)}
+      account={{ value: account.value.value, message: account.message.value }}
+      onAccount={(next) => void changeAccount(account, next, overview?.account?.name ?? next)}
       stopConfirm={stopConfirm.value}
       onStopConfirm={(open) => stopConfirm.value = open}
       stopping={stopping.value}

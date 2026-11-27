@@ -12,7 +12,7 @@
  */
 import type { GitHub, IssueState } from "./github.ts"
 import { RunMode } from "@domain/engine"
-import { projectStopped } from "./holds.ts"
+import { projectHold } from "./holds.ts"
 import { finishCapped, type HeldPass } from "./load-hold.ts"
 import {
   type Inputs,
@@ -125,9 +125,9 @@ export async function continueParked(
       continue
     }
     // A stopped project starts nothing, a continuation neither; the run stays parked.
-    const stop = inputs.stops.get(slot.project)
-    if (stop !== undefined) {
-      skip(projectStopped(stop))
+    const stop = projectHold(inputs, slot.project)
+    if (stop !== null) {
+      skip(stop)
       continue
     }
     // Nothing changes between the checks, so the room is read once, in the old engine's order:

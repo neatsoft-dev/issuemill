@@ -13,6 +13,7 @@ import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
 import { createOldEngine, insertRow } from "@server/engine-mirror/testing/old-engine.ts"
 import { checkProject } from "@server/engine-overview/check-project.ts"
 import { addProject } from "@server/engine-settings/add-project.ts"
+import { saveOfferedAccounts } from "@server/engine-settings/account.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { createEngineRoute } from "../../apps/api/routes/engine.ts"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
@@ -49,6 +50,8 @@ async function withSchema(
   try {
     await admin`CREATE SCHEMA ${admin(schema)}`
     await applyMigrations(sql)
+    // The host has a sign-in for these two, as the dispatcher records it.
+    await saveOfferedAccounts(sql, [`personal`, `neatsoft`], NOW)
     await body(sql, app, schema)
   } finally {
     await app.end({ timeout: 5 })
@@ -96,12 +99,13 @@ function api(app: postgres.Sql, who: { id: number; role: UserRole } | null) {
   }
 }
 
-const body = (name: string) => ({ name })
+const body = (name: string, account = `neatsoft`) => ({ name, account })
 
 /** Everything an add may write, to compare before and after a refusal. */
 async function written(sql: postgres.Sql) {
   return {
     added: await sql`SELECT name, repo, added_by FROM projects_added ORDER BY name`,
+    accounts: await sql`SELECT project, account FROM project_accounts ORDER BY project`,
     audit: await sql`SELECT event_kind, details FROM audit_events ORDER BY id`,
     projects: await sql`SELECT name FROM engine_projects ORDER BY name`,
     limits: await sql`SELECT project FROM engine_project_limits ORDER BY project`,
@@ -156,9 +160,16 @@ Deno.test(`an administrator adds a repository with a checkout, at lead limit 0, 
       )
 
       expect(response.status).toBe(200)
-      expect(await response.json()).toEqual({ name: `financy`, repo: `spy4x/financy` })
+      expect(await response.json()).toEqual({
+        name: `financy`,
+        repo: `spy4x/financy`,
+        account: `neatsoft`,
+      })
       expect(await sql`SELECT name, repo, added_by FROM projects_added`).toEqual([
         { name: `financy`, repo: `spy4x/financy`, added_by: admin },
+      ])
+      expect(await sql`SELECT project, account, updated_by FROM project_accounts`).toEqual([
+        { project: `financy`, account: `neatsoft`, updated_by: admin },
       ])
       expect(
         await sql`
@@ -168,7 +179,7 @@ Deno.test(`an administrator adds a repository with a checkout, at lead limit 0, 
         actor_user_id: admin,
         request_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
         entity_type: `project`,
-        details: { name: `financy`, repo: `spy4x/financy` },
+        details: { name: `financy`, repo: `spy4x/financy`, account: `neatsoft` },
       }])
       // No lead limit row: the lead plans nothing there until one is set.
       expect(await sql`SELECT * FROM engine_project_limits`).toEqual([])
@@ -232,16 +243,16 @@ Deno.test(`two adds of one name at once add it once`, async () => {
     const actor = { userId: admin, requestId: null }
 
     const outcomes = await Promise.all([
-      addProject(app, `financy`, actor),
-      addProject(app, `financy`, actor),
-      addProject(app, `financy`, actor),
+      addProject(app, `financy`, `personal`, actor),
+      addProject(app, `financy`, `personal`, actor),
+      addProject(app, `financy`, `personal`, actor),
     ])
     expect(outcomes.toSorted()).toEqual([`added`, `exists`, `exists`])
     expect((await written(sql)).audit).toHaveLength(1)
   })
 })
 
-Deno.test(`a bad name or a name with no checkout answers 400 and writes nothing`, async () => {
+Deno.test(`a bad name, a name with no checkout, or an account with no sign-in answers 400 and writes nothing`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
     await recordCheckouts(sql, [`financy`], NOW)
@@ -255,6 +266,12 @@ Deno.test(`a bad name or a name with no checkout answers 400 and writes nothing`
       expect(response.status, JSON.stringify(bad)).toBe(400)
       expect((await response.json()).error.reason, JSON.stringify(bad)).toBe(`PROJECT_NAME_INVALID`)
     }
+    const unsigned = await client.add(body(`financy`, `client`))
+    expect(unsigned.status).toBe(400)
+    expect((await unsigned.json()).error.reason).toBe(`ACCOUNT_NOT_SIGNED_IN`)
+    const noAccount = await client.add({ name: `financy` })
+    expect(noAccount.status).toBe(400)
+    expect((await noAccount.json()).error.reason).toBe(`ACCOUNT_INVALID`)
     const missing = await client.add(body(`ghost`))
     expect(missing.status).toBe(400)
     expect((await missing.json()).error.reason).toBe(`PROJECT_NO_CHECKOUT`)

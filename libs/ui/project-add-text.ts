@@ -13,6 +13,13 @@ export const PROJECT_ADD_TEXT = {
   placeholder: `financy`,
   hint:
     `A GitHub repository with a checkout on this machine. It starts with lead limit 0, so the lead does nothing there until you raise it.`,
+  account: `Claude account`,
+  accountHint: `Its runs sign in as this account, and count against its limits.`,
+  accountsLoading: `Reading the accounts on this machine…`,
+  accountsFailed: (error: string) => `The accounts on this machine were not read: ${error}`,
+  retry: `Try again`,
+  noAccounts:
+    `No account has a sign-in on this machine. Run claude-as <name> --setup, then reload this page.`,
   submit: `Add project`,
   submitting: `Adding…`,
   cancel: `Cancel`,
@@ -21,10 +28,18 @@ export const PROJECT_ADD_TEXT = {
   invalid:
     `Use the repository name only: letters, digits, dots, dashes and underscores, up to 100 characters.`,
   failed: `The project was not added. Try again.`,
+  pickAccount: `Choose the Claude account its runs sign in as.`,
 } as const
 
 /** Why a name was refused, or why the add did not go through. */
-export type ProjectAddErrorKind = `invalid` | `exists` | `no_checkout` | `offline` | `failed`
+export type ProjectAddErrorKind =
+  | `invalid`
+  | `exists`
+  | `no_checkout`
+  | `offline`
+  | `failed`
+  | `no_account`
+  | `not_signed_in`
 
 /** A refusal and the name it is about, as typed when it was refused. */
 export interface ProjectAddError {
@@ -34,6 +49,9 @@ export interface ProjectAddError {
 
 /** The kinds the name field owns; the others show under the form. */
 export const FIELD_ERRORS: readonly ProjectAddErrorKind[] = [`invalid`, `exists`, `no_checkout`]
+
+/** The refusals that belong to the account chips, shown under them and tied to each one. */
+export const ACCOUNT_ERRORS: readonly ProjectAddErrorKind[] = [`no_account`, `not_signed_in`]
 
 /** What a refusal says, with its name in it. */
 export function projectAddMessage({ kind, name }: ProjectAddError): string {
@@ -48,6 +66,10 @@ export function projectAddMessage({ kind, name }: ProjectAddError): string {
       return PROJECT_ADD_TEXT.offline
     case `failed`:
       return PROJECT_ADD_TEXT.failed
+    case `no_account`:
+      return PROJECT_ADD_TEXT.pickAccount
+    case `not_signed_in`:
+      return `That account has no sign-in on this machine any more. Choose another one.`
   }
 }
 

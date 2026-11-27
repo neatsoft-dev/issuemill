@@ -209,6 +209,12 @@ export default {
     "Der Stopp hat sich geändert, seit du diese Seite geöffnet hast. Es wurde nichts gespeichert.",
   "Reason.PROJECT_STOP_INVALID":
     "Gib einen Grund mit 1 bis 300 Zeichen an, oder hebe den Stopp auf. Es wurde nichts gespeichert.",
+  "Reason.ACCOUNT_INVALID":
+    "Wähle ein Konto: Kleinbuchstaben, Ziffern und Bindestriche, bis zu 40 Zeichen. Es wurde nichts gespeichert.",
+  "Reason.ACCOUNT_NOT_SIGNED_IN":
+    "Dieses Konto ist auf diesem Rechner nicht angemeldet. Führe zuerst claude-as <account> --setup aus. Es wurde nichts gespeichert.",
+  "Reason.ACCOUNT_CHANGED":
+    "Das Konto hat sich geändert, seit du diese Seite geöffnet hast. Es wurde nichts gespeichert.",
   "Reason.PERIOD_NOT_OFFERED":
     "Diesen Tarif gibt es für diesen Abrechnungszeitraum nicht. Wähle den anderen.",
   "Reason.PHOTO_CONTENT": "Der Inhalt dieser Datei passt nicht zu ihrem Bildformat.",

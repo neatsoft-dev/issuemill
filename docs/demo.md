@@ -123,6 +123,11 @@ updates the demo in the same PR:
   are wiped like the rest and seeded with nothing: a demo server has no projects with a page, so
   there is no limit to set. The view `v_lead_limits` reads that table and the mirrored limits, so
   it shows no rows and needs no change.
+- **Project accounts** (`project_accounts`, and `engine_accounts` among the `engine_*` tables,
+  [engine-projects.md](engine-projects.md#set-the-account)) are wiped like the rest and seeded with
+  nothing: a demo server has no projects with a page and no Claude sign-ins, so there is no account
+  to show or set. `runs.account` and `engine_usage.account` need no seed, since no run or reading is
+  seeded.
 - **The daily budget set here** (`daily_budget`,
   [engine-budget.md](engine-budget.md)) is wiped like the rest and seeded
   with nothing: a demo server mirrors no budget, so its pages show the default $300.

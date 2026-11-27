@@ -213,6 +213,11 @@ export default {
   "Reason.PROJECT_LIVE_INVALID": "اختر التشغيل الفعلي أو وضع الظل. لم يُحفظ شيء.",
   "Reason.PROJECT_STOP_CHANGED": "تغيّر الإيقاف منذ أن فتحت هذه الصفحة. لم يُحفظ شيء.",
   "Reason.PROJECT_STOP_INVALID": "اكتب سببًا من 1 إلى 300 حرف، أو ألغِ الإيقاف. لم يُحفظ شيء.",
+  "Reason.ACCOUNT_INVALID":
+    "اختر حسابًا: أحرف إنجليزية صغيرة وأرقام وشرطات، حتى 40 حرفًا. لم يُحفظ شيء.",
+  "Reason.ACCOUNT_NOT_SIGNED_IN":
+    "هذا الحساب غير مسجَّل الدخول على هذا الجهاز. شغّل claude-as <account> --setup أولًا. لم يُحفظ شيء.",
+  "Reason.ACCOUNT_CHANGED": "تغيّر الحساب منذ أن فتحت هذه الصفحة. لم يُحفظ شيء.",
   "Reason.PERIOD_NOT_OFFERED": "هذه الخطة لا تُباع لفترة الفوترة هذه. اختر الفترة الأخرى.",
   "Reason.PHOTO_CONTENT": "محتوى هذا الملف لا يطابق نوع الصورة.",
   "Reason.PHOTO_NOT_FOUND": "هذه الصورة لم تعد موجودة.",

@@ -90,6 +90,7 @@ export function LimitsView() {
         )}
       engine={engine}
       changes={projectsStore.changes.value}
+      accounts={projectsStore.accounts.value}
       pauseMessage={page.pauseMessage.value}
       onPause={(reason) => page.changePause(reason, engine?.pause ?? null)}
       ceilingState={{ value: page.ceiling.value.value, message: page.ceiling.message.value }}

@@ -6,15 +6,16 @@
  * @module
  */
 import type postgres from "postgres"
-import { DAILY_BUDGET_USD, type LoadLimits } from "@domain/engine"
+import { DAILY_BUDGET_USD, DEFAULT_ACCOUNT, type LoadLimits } from "@domain/engine"
 import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { EMPTY_PARK_RUNS, type EndedRun } from "./holds.ts"
 import { readOwnIdleHolds } from "./idle-hold.ts"
 import { type Inputs, planningOf, readPaused, type Usage, USAGE_MAX_AGE_MS } from "./mirror.ts"
 import { projectOf } from "./refs.ts"
+import { accountStop } from "./stops.ts"
 import { liveProjects, readPlanInputs } from "./store.ts"
 
-/** The `engine_usage` row. */
+/** One `engine_usage` row: one account's reading. */
 export interface UsageRow {
   session: number
   weekly: number
@@ -149,7 +150,8 @@ export async function readOwnRuns(tx: postgres.Sql, live: ReadonlySet<string>): 
 
 /**
  * `mirrored` with the pause, budget, lead limits, project stops, focus and usage replaced by the new
- * engine's own, read inside the tick's transaction, and the ceiling and the load-hold limits too once they are
+ * engine's own, the projects' accounts and each held account's reason added (`accountStop`), read
+ * inside the tick's transaction, and the ceiling and the load-hold limits too once they are
  * set here. A focus repository
  * the mirror gives no lead limit keeps its mirrored planning order and input too, so it is not
  * planned again on every pass. A focus repository's planning input is the starter's own
@@ -164,7 +166,23 @@ export async function ownInputs(
   live: ReadonlySet<string>,
 ): Promise<Inputs> {
   const [budget] = await tx<{ usd: number }[]>`SELECT usd FROM daily_budget`
-  const [usage] = await tx<UsageRow[]>`SELECT session, weekly, read_at FROM engine_usage`
+  const usage = new Map(
+    (await tx<(UsageRow & { account: string })[]>`
+      SELECT account, session, weekly, read_at FROM engine_usage`).map((row) => [row.account, row]),
+  )
+  const accountRows = await tx<{ project: string; account: string }[]>`
+    SELECT project, account FROM project_accounts`
+  const offered = new Set(
+    (await tx<{ account: string }[]>`SELECT account FROM engine_accounts`).map((row) =>
+      row.account
+    ),
+  )
+  const accounts = new Map(accountRows.map((row) => [row.project, row.account]))
+  const accountHolds = new Map<string, string>()
+  for (const account of new Set([DEFAULT_ACCOUNT, ...accounts.values()])) {
+    const hold = accountStop(account, offered.has(account), ownUsage(usage.get(account), now))
+    if (hold !== null) accountHolds.set(account, hold)
+  }
   const ceiling = await readOwnCeiling(tx)
   const loadLimits = await readOwnLoadLimits(tx)
   const limits = await readOwnLimits(tx)
@@ -193,8 +211,11 @@ export async function ownInputs(
       loadLimits: loadLimits ?? mirrored.loadLimits,
       limits: new Map(limits.map((row) => [row.project, row.max_leads])),
       stops: new Map(stops.map((row) => [row.project, row.reason])),
+      accounts,
+      accountHolds,
       focus,
-      usage: ownUsage(usage, now),
+      // Read for the record only: a live pass holds each account on its own reading instead.
+      usage: ownUsage(usage.get(DEFAULT_ACCOUNT), now),
     },
     live,
     await readOwnRuns(tx, live),

@@ -1,4 +1,4 @@
-# Add a project, set its lead limit, set it live, stop it
+# Add a project, set its lead limit and account, set it live, stop it
 
 "Add project" registers one of the owner's GitHub repositories as a project in this instance. A
 new project starts with lead limit 0, so the lead plans and starts nothing there until its limit
@@ -13,11 +13,11 @@ has seen.
 
 | Where                                  | What                                                                       |
 | -------------------------------------- | -------------------------------------------------------------------------- |
-| SPA, `/projects/new`                   | The page: one field, the repository name.                                  |
+| SPA, `/projects/new`                   | The page: the repository name and the Claude account its runs sign in as.  |
 | [Projects](projects-page.md)           | "Add project", its primary action; `c` opens it too.                       |
 | Command palette                        | "Add project", also found by `register`, `new project` and `repo`.         |
 | `GET /api/engine/projects/:name/check` | The page's check as you type: `{ name, state }`.                           |
-| The command `engine.project.add`       | The add, with `{ "name": "financy" }`: `{ name, repo }`.                   |
+| The command `engine.project.add`       | The add, with `{ "name": "financy", "account": "personal" }`: `{ name, repo, account }`. |
 
 The command goes over the socket or `POST /api/call/engine.project.add`, with an idempotency key:
 a retry with the same key adds once and answers the first answer again. Anyone below operator gets
@@ -34,7 +34,9 @@ and underscores, up to 100 characters, not starting with a dot or a dash. The an
 
 | Answer                                   | Code                  | When                                               |
 | ---------------------------------------- | --------------------- | -------------------------------------------------- |
-| 400                                      | `PROJECT_NAME_INVALID` | The payload is not exactly `{ name }` with such a name. |
+| 400                                      | `PROJECT_NAME_INVALID` | The payload is not exactly `{ name, account }` with such a name. |
+| 400                                      | `ACCOUNT_INVALID`      | The name is fine, but `account` is missing or no account name. |
+| 400                                      | `ACCOUNT_NOT_SIGNED_IN` | The host has no sign-in for `account` ([Set the account](#set-the-account)). |
 | 409                                      | `PROJECT_EXISTS`       | The old engine's registry or this one has it.      |
 | 400                                      | `PROJECT_NO_CHECKOUT`  | The mirror's last pass saw no checkout of it.      |
 | 200                                      |                        | Added.                                             |
@@ -45,7 +47,7 @@ typing pauses. It says a missing checkout only on submit.
 ## What it writes
 
 One transaction writes the row in `projects_added` (`name`, `repo` as `spy4x/<name>`, who added
-it and when), an `audit_events` row of kind `project.added` with the name and the repository in
+it and when), its row in `project_accounts`, an `audit_events` row of kind `project.added` with the name and the repository in
 `details`, and an engine change notification, so open dashboards read their data again
 ([engine-mirror.md](engine-mirror.md#change-notifications)). Two adds of the same name take one
 lock, and the second answers 409.
@@ -98,6 +100,43 @@ engine keeps its own limit until the handover
 the dispatcher and the tick read `v_lead_limits` too. With none live they read only the mirrored
 limits, so the shadow tick keeps comparing with the old engine honestly
 ([engine-queue.md](engine-queue.md#what-it-reads)).
+
+## Set the account
+
+Each project runs on one Claude account: a profile name such as `personal`, `neatsoft` or a
+client's, lowercase letters, digits and dashes, up to 40. Its sign-in is the token file
+`~/.config/claude-<name>/token` on the engine's host, which `claude-as <name> --setup` writes
+(dotfiles `docs/claude-accounts.md`). Only the name is stored, in `project_accounts`; a project
+without a row runs on `personal`, the machine's login before accounts existed. How a run uses the
+token: [engine-runs.md](engine-runs.md#accounts).
+
+The accounts on offer are the ones whose token file the dispatcher last found non-empty, in
+`engine_accounts`; it looks on every poll and replaces the set when it changes. The project's page
+shows the account as chips, one per account on offer, and applies a pick at once with a toast and
+Undo; the chips stay focusable while it saves, and a pick made then is ignored. Add project asks for
+one, picks it for you only when the host has one, and says so with Try again when the accounts could
+not be read. Projects shows each
+project's account, and an account with no sign-in shows "no sign-in" there and a danger notice on
+the project's page, because none of its runs start. Limits shows each account's usage
+([limits-page.md](limits-page.md)).
+
+The command `engine.project.account` with `{ "name": "financy", "value": "neatsoft", "expected":
+"personal" }` sets it, with an idempotency key, the administrator role and the second factor,
+like the lead limit. The answers, in order:
+
+| Answer | Code                    | When                                                                     |
+| ------ | ----------------------- | ------------------------------------------------------------------------ |
+| 400    | `ACCOUNT_INVALID`       | The payload is not an object.                                            |
+| 404    |                         | `name` is no project name, or no project with a page has it.             |
+| 400    | `ACCOUNT_INVALID`       | Besides `name`, the payload is not exactly `{ value, expected }` with `value` an account name. |
+| 200    |                         | `value` is the account now: `previous` equals `account`, nothing written. |
+| 409    | `ACCOUNT_CHANGED`       | The account now is not `expected`; `details.current` holds it.           |
+| 400    | `ACCOUNT_NOT_SIGNED_IN` | The host has no sign-in for `value`.                                     |
+| 200    |                         | `{ name, account, previous }`.                                           |
+
+A change writes the `project_accounts` row, an `audit_events` row of kind `project.account_set`
+with `{ project, old, new }`, and an engine change notification, in one transaction. Runs going
+now keep the account they started on (`runs.account`); the next one signs in as the new one.
 
 ## Set a project live
 

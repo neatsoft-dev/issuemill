@@ -45,10 +45,11 @@ async function signUpAdmin(request: APIRequestContext, email: string): Promise<v
   expect(promoted.ok(), await promoted.text()).toBe(true)
 }
 
-/** Adds the project `name` through the form, as a person does. */
+/** Adds the project `name` on the `personal` account through the form, as a person does. */
 async function addProject(page: Page, name: string): Promise<void> {
   await gotoApp(page, `/projects/new`, page.locator("[data-e2e=project-add-name]"))
   await page.locator("[data-e2e=project-add-name]").fill(name)
+  await page.locator("[data-e2e=project-add-account-personal]").check()
   await page.locator("[data-e2e=project-add-submit]").click()
   await expect(page).toHaveURL(`/projects/${name}`)
 }
@@ -105,7 +106,7 @@ test.describe("the Limits page", () => {
       await signUpAdmin(request, email)
       for (const name of [first, second]) {
         const checkout = await request.post(`${appBase}/api/test/engine-checkout`, {
-          data: { name },
+          data: { name, account: "personal" },
         })
         expect(checkout.ok(), await checkout.text()).toBe(true)
       }
@@ -218,7 +219,9 @@ test.describe("the Limits page", () => {
       }
       expect(projects.find((row) => row.name === first)?.leadLimit).toBe(2)
 
-      await page.setViewportSize({ width: 390, height: 1200 })
+      // Tall enough that nothing sits under the phone's fixed tab bar (axe-core's target-size), now
+      // that the Claude accounts group lists every project of the stack's `personal` account.
+      await page.setViewportSize({ width: 390, height: 2400 })
       await page.reload()
       await expect(firstStepper).toHaveText("2")
       expect(await violationsInMain(page), `Limits at 390 px`).toEqual([])
@@ -248,7 +251,7 @@ test.describe("the Limits page", () => {
     try {
       await signUpAdmin(request, email)
       const checkout = await request.post(`${appBase}/api/test/engine-checkout`, {
-        data: { name },
+        data: { name, account: "personal" },
       })
       expect(checkout.ok(), await checkout.text()).toBe(true)
       await signIn(page, email, password)

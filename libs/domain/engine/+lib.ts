@@ -7,6 +7,7 @@
 export * from "./overview.ts"
 export * from "./needs-you.ts"
 export * from "./project.ts"
+export * from "./account.ts"
 export * from "./across-projects.ts"
 export * from "./run.ts"
 export * from "./run-mode.ts"

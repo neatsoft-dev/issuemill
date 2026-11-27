@@ -76,7 +76,9 @@ async function liveFinancy(sql: postgres.Sql, leads: number) {
     VALUES ('financy', ${leads}, ${NOW})`
   await sql`INSERT INTO queue_projects (project, shadow, updated_at)
     VALUES ('financy', FALSE, ${NOW})`
-  await sql`INSERT INTO engine_usage (session, weekly, read_at) VALUES (10, 10, ${NOW})`
+  await sql`INSERT INTO engine_accounts (account) VALUES ('personal')`
+  await sql`INSERT INTO engine_usage (account, session, weekly, read_at)
+    VALUES ('personal', 10, 10, ${NOW})`
   // Planned already, so no planning run takes the lead slots these tests count.
   const input = { at: NOW.toISOString(), refs: [`spy4x/financy#1`, `spy4x/financy#2`] }
   await sql`INSERT INTO engine_meta (key, value)
@@ -236,6 +238,7 @@ Deno.test(`a start the index refuses gives its item back and the next decision g
       runner,
       files: fakeFiles(),
       exec: () => Promise.reject(new Error(`no process runs here`)),
+      accountToken: () => Promise.resolve(`fake-token`),
       now: () => NOW,
       sleep: () => Promise.resolve(),
       env: { get: () => undefined },
@@ -298,6 +301,7 @@ Deno.test(`a plan decision records a running planning run that takes a lead slot
       runner,
       files: fakeFiles(),
       exec: () => Promise.reject(new Error(`no process runs here`)),
+      accountToken: () => Promise.resolve(`fake-token`),
       now: () => NOW,
       sleep: () => Promise.resolve(),
       env: { get: () => undefined },
