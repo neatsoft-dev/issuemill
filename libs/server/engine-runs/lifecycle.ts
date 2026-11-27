@@ -427,9 +427,11 @@ async function holdLimited(deps: EngineDeps, run: Run, refusal: LimitRefusal): P
 /** Why a run with no result ended stopped rather than failed, in its End event. */
 const SHUTDOWN = `the machine is shutting down`
 
-/** systemd's `Result` as `ExecStopPost` gets it, or null when it is not one. */
-function serviceResult(env: EnvReader): string | null {
-  const value = env.get(`SERVICE_RESULT`)
+/** What the End event of a run says when its unit ended without running `finish`. */
+const GONE = `unit gone without finish`
+
+/** systemd's `Result` (`SERVICE_RESULT` in `ExecStopPost`), or null when it is not one. */
+function serviceResult(value: string | undefined): string | null {
   return value && /^[a-z-]{1,32}$/.test(value) ? value : null
 }
 
@@ -449,8 +451,12 @@ function deniedOf(run: Run): string[] {
  * run was refused, moves the queue item the run claimed, and pauses the engine after two failed
  * lead runs in a row ({@link pauseOnTwoFailures}). A run with no result that systemd cut off while
  * the machine shuts down ends stopped. A second call changes and sends nothing.
+ *
+ * @param gone systemd's result of a unit that ended without its `finish`, when
+ *   {@link activeRuns} finishes the run instead: it replaces `SERVICE_RESULT`, and the End event
+ *   says the unit was gone
  */
-export async function finish(deps: EngineDeps, id: string): Promise<Outcome> {
+export async function finish(deps: EngineDeps, id: string, gone?: string): Promise<Outcome> {
   const paths = runFiles(deps.runsDir, id)
   const before = await getRun(deps.sql, id)
   if (!before) return fail(`no run ${id}`)
@@ -460,7 +466,7 @@ export async function finish(deps: EngineDeps, id: string): Promise<Outcome> {
   }
   const run = (await getRun(deps.sql, id))!
   if (run.status !== RunStatus.Running) return ok({ id, status: STATUS_NAMES[run.status] })
-  const systemd = serviceResult(deps.env)
+  const systemd = serviceResult(gone ?? deps.env.get(`SERVICE_RESULT`))
   const stopped = await lastEvent(deps.sql, id, RunEventKind.Stop) !== null
   // A run cut off by a reboot or shutdown ends stopped, so it costs its issue no attempt.
   const shutdown = !run.result && !stopped && systemd !== `timeout` &&
@@ -487,7 +493,9 @@ export async function finish(deps: EngineDeps, id: string): Promise<Outcome> {
       deps.sql,
       id,
       RunEventKind.End,
-      `${STATUS_NAMES[status]} (${shutdown ? `${SHUTDOWN}, ` : ``}${held}${systemd ?? `?`})`,
+      `${STATUS_NAMES[status]} (${shutdown ? `${SHUTDOWN}, ` : ``}${held}${
+        gone === undefined ? `` : `${GONE}, `
+      }${systemd ?? `?`})`,
       deps.now(),
     )
     const ended = (await getRun(deps.sql, id))!
@@ -583,12 +591,14 @@ async function stopNow(
 }
 
 /**
- * The runs still going. A row marked running whose unit is gone (it died before `finish` ran) is
- * closed as stopped or failed, and the queue item it claimed moves on; a failure to move it is
- * logged and the next row still goes on. It is stopped when a stop was asked, or when it started
- * before the machine's last boot, since a reboot is no failed attempt. A row under a minute old, or
- * one whose unit systemd cannot report, is kept rather than guessed. A closed row then counts
- * toward the failure pause ({@link pauseOnTwoFailures}); a failed check is logged.
+ * The runs still going. A row marked running whose unit is gone (it ended before `finish` ran) is
+ * closed as stopped when a stop was asked, or when it started before the machine's last boot, since
+ * a reboot is no failed attempt; the queue item it claimed moves on, and a failure to move it is
+ * logged and the next row still goes on. Any other such row gets the {@link finish} it missed, with
+ * the unit's systemd result, so an answer it left in its events still counts, pushes and asks; a
+ * finish that throws or fails is logged and the row is closed as failed instead. A row under a
+ * minute old, or one whose unit systemd cannot report, is kept rather than guessed. A closed row
+ * then counts toward the failure pause ({@link pauseOnTwoFailures}); a failed check is logged.
  */
 export async function activeRuns(deps: EngineDeps): Promise<Run[]> {
   const active: Run[] = []
@@ -609,9 +619,19 @@ export async function activeRuns(deps: EngineDeps): Promise<Run[]> {
     const bootedAt = await booted
     const restarted = !stopped && bootedAt !== null && run.startedAt < bootedAt
     const status = stopped || restarted ? RunStatus.Stopped : RunStatus.Failed
+    if (status === RunStatus.Failed) {
+      // The unit may have ended with an answer while `finish` could not run (a deploy rewrote its
+      // code), so finish it here; the close below runs only when that did not close the row.
+      try {
+        const finished = await finish(deps, run.id, state.result)
+        if (!finished.body.success) logError(`run.finish_failed`, run.id, finished.body.error)
+      } catch (error) {
+        logError(`run.finish_failed`, run.id, error)
+      }
+    }
     if (await closeRun(deps.sql, run.id, status, deps.now())) {
       const cause = restarted ? `the machine restarted, ` : ``
-      const why = `${STATUS_NAMES[status]} (${cause}unit gone without finish, ${state.result})`
+      const why = `${STATUS_NAMES[status]} (${cause}${GONE}, ${state.result})`
       await addEvent(deps.sql, run.id, RunEventKind.End, why, deps.now())
       const ended = (await getRun(deps.sql, run.id))!
       try {

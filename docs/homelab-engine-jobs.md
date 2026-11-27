@@ -201,8 +201,8 @@ removes it however the deploy ends; a marker it cannot write deploys nothing tha
 stop`. While the marker is fresh the dispatcher starts and merges nothing
 ([engine-queue.md](engine-queue.md#when-a-pass-runs)). A marker 45 minutes old, the unit's own time
 limit, is ignored, so one left behind never stops the engine for good. A run that ends during a
-deploy can still fail its `finish`: retrying it is the second step,
-[#415](https://github.com/spy4x/ringmaster-next/issues/415).
+deploy can still fail its `finish`; the dispatcher then runs that `finish` itself
+([engine-runs.md](engine-runs.md)), so the run keeps its answer.
 
 The state file is `~/.local/state/ringmaster-next/engine-update.json`: the deployed commit, the
 commit last tried and its failures. A missing or unreadable file means nothing is deployed yet, so

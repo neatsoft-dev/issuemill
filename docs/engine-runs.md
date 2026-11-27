@@ -76,10 +76,18 @@ Every command prints one JSON line, `{ "success": true, "output": … }` or
 
 A run can also be stopped from the API: [From the API](#from-the-api).
 
-`wait` exits with 124 when the run still runs at its timeout. `status` closes a row whose unit is
-gone without a `finish` (as `stopped` after a stop or when it started before the machine's last
-boot, the `btime` of `/proc/stat`; `failed` otherwise), moves the queue item it claimed, and counts
-it toward the [failure pause](engine-pause.md#the-engine-pauses-itself); a row under a minute old, or one whose unit systemd cannot report, stays `running`.
+`wait` exits with 124 when the run still runs at its timeout. `status` and the dispatcher close a
+row whose unit is gone without a `finish`. After a stop, or when it started before the machine's
+last boot (the `btime` of `/proc/stat`), it ends `stopped`, moves the queue item it claimed, and
+counts toward the [failure pause](engine-pause.md#the-engine-pauses-itself). The dispatcher cannot
+read `/proc/stat`, so for it the boot time is unknown and a pre-boot run takes the next path.
+Otherwise they run the `finish` it missed, with the unit's systemd result, so a run that answered
+before its `finish` died (a deploy rewrote its code) ends with its answer's status, pushes and
+asks. Without an answer it ends as `finalStatus` decides
+([final-status.ts](../libs/server/engine-runs/final-status.ts)): `timeout`, `limited`, `budget`,
+`turns`, `stopped` while the machine shuts down, else `failed`. A `finish` that throws before it
+closes the row leaves it `failed`. The End event says `unit gone without
+finish`. A row under a minute old, or one whose unit systemd cannot report, stays `running`.
 
 `start` takes:
 

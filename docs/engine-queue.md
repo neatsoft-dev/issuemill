@@ -878,7 +878,8 @@ clears the watches. One handoff costs at most 20 `gh` calls per tick for its pen
 `deno task engine:tick` records the same decisions and never starts a run or merges a PR.
 
 The dispatcher may run `gh`, `git`, `deno`, `timeout`, `/usr/bin/cat`, `systemctl`, `systemd-run`
-and `claude` and nothing else; `git` pushes a dead run's unpushed work and a [pin bump](#pin-bump),
+and `claude`, `docker`, which removes the containers of a run whose unit ended without its `finish`,
+and nothing else; `git` pushes a dead run's unpushed work and a [pin bump](#pin-bump),
 which `deno` refreshes the lock for and `timeout` bounds. Beyond Postgres its own code reads only
 the account tokens file, the lead brief, the runs folder `~/.local/state/ringmaster-next/runs` (a
 dead run's event log) and the pins folder `~/.local/state/ringmaster-next/pins`, writes only those

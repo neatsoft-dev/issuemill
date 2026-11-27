@@ -813,7 +813,7 @@ Deno.test(`a dead run is settled once when it is closed`, async () => {
   })
 })
 
-Deno.test(`a settle that throws for a dead run is logged and the next dead run still closes`, async () => {
+Deno.test(`a settle that throws for a dead run is recorded on it and the next dead run still closes`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
     const first = await started(w)
@@ -825,12 +825,14 @@ Deno.test(`a settle that throws for a dead run is logged and the next dead run s
     w.settle.run = () => Promise.reject(new Error(`no database`))
     expect(await activeRuns(w.deps)).toEqual([])
     expect(w.settled.map((run) => run.id).sort()).toEqual([first, second].sort())
-    expect(w.logged.map((line) => JSON.parse(line)).map((line) => line.message)).toEqual([
-      `no database`,
-      `no database`,
-    ])
-    expect((await getRun(sql, first))!.status).toBe(RunStatus.Failed)
-    expect((await getRun(sql, second))!.status).toBe(RunStatus.Failed)
+    // The dead runs are finished, and `finish` records a failed settle as an error event.
+    for (const id of [first, second]) {
+      const errors = (await runEvents(sql, id)).filter((e) => e.kind === RunEventKind.Error)
+      expect(errors.map((e) => e.detail)).toEqual([
+        `the run's queue item was not settled: no database`,
+      ])
+      expect((await getRun(sql, id))!.status).toBe(RunStatus.Failed)
+    }
   })
 })
 
@@ -1395,6 +1397,103 @@ Deno.test(`a run whose unit is gone is closed as failed when the boot time is un
   })
 })
 
+Deno.test(`a settle that throws for a gone unit closed as stopped is logged`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    w.boot.at = new Date(T0.getTime() + 30_000)
+    w.settle.run = () => Promise.reject(new Error(`no database`))
+    await goneAfterMinute(w, id)
+    expect((await getRun(sql, id))!.status).toBe(RunStatus.Stopped)
+    expect(w.logged.map((line) => JSON.parse(line))).toEqual([
+      { level: `error`, event: `run.settle_failed`, runId: id, message: `no database` },
+    ])
+  })
+})
+
+// A unit that ended without its finish (a deploy rewrote its code) is finished by activeRuns.
+
+Deno.test(`a gone unit's run that answered done ends done, and its End event names the gone unit`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    w.files.append(runFiles(RUNS_DIR, id).events, `${resultLine()}\n`)
+    expect(await goneAfterMinute(w, id)).toEqual([])
+    expect((await getRun(sql, id))!.status).toBe(RunStatus.Done)
+    expect((await runEvents(sql, id)).at(-1)?.detail).toBe(
+      `done (unit gone without finish, success)`,
+    )
+    expect(w.settled.map((run) => run.status)).toEqual([RunStatus.Done])
+    expect(w.docker.calls.length).toBeGreaterThan(0)
+  })
+})
+
+Deno.test(`a gone unit's parked run records its ask and sends its push once, however often activeRuns runs`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const answer = {
+      ...ANSWER,
+      status: `parked`,
+      needs_owner: `Rotate the key`,
+      good_news: `Shipped`,
+    }
+    w.files.append(runFiles(RUNS_DIR, id).events, `${resultLine({ structured_output: answer })}\n`)
+    await goneAfterMinute(w, id)
+    await activeRuns(w.deps)
+    await activeRuns(w.deps)
+    expect((await getRun(sql, id))!.status).toBe(RunStatus.Parked)
+    const asks = await sql`SELECT kind, question, run_id FROM asks ORDER BY id`
+    expect(asks.map((ask) => [ask.kind, ask.question, ask.run_id])).toEqual([
+      [`action`, `Rotate the key`, id],
+    ])
+    expect(w.pushed.map(([push, runId]) => [push.kind, runId])).toEqual([[PushKind.Good, id]])
+    expect(w.settled.map((run) => run.id)).toEqual([id])
+  })
+})
+
+Deno.test(`a gone unit's run with systemd result timeout ends timed out`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    w.runner.states.set(id, { alive: false, result: `timeout` })
+    w.clock.at = T0.getTime() + 61_000
+    await activeRuns(w.deps)
+    expect((await getRun(sql, id))!.status).toBe(RunStatus.Timeout)
+    expect((await runEvents(sql, id)).at(-1)?.detail).toBe(
+      `timeout (unit gone without finish, timeout)`,
+    )
+  })
+})
+
+Deno.test(`a gone unit whose finish throws is closed as failed and logged, and the next row still goes on`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const broken = await started(w)
+    // A later start, so `activeRuns` reaches the broken row first.
+    w.clock.at += 1000
+    const next = await started(w)
+    w.files.append(runFiles(RUNS_DIR, next).events, `${resultLine()}\n`)
+    w.docker.answer = (args) => {
+      if (args.includes(`label=agent-run=${broken}`)) throw new Error(`docker hung up`)
+      return { success: true, code: 0, stdout: ``, stderr: `` }
+    }
+    w.runner.states.set(next, { alive: false, result: `success` })
+    expect(await goneAfterMinute(w, broken)).toEqual([])
+    expect((await getRun(sql, broken))!.status).toBe(RunStatus.Failed)
+    expect((await runEvents(sql, broken)).at(-1)?.detail).toBe(
+      `failed (unit gone without finish, success)`,
+    )
+    expect(w.logged.map((line) => JSON.parse(line))).toEqual([
+      { level: `error`, event: `run.finish_failed`, runId: broken, message: `docker hung up` },
+    ])
+    expect(w.settled.map((run) => [run.id, run.status])).toEqual([
+      [broken, RunStatus.Failed],
+      [next, RunStatus.Done],
+    ])
+  })
+})
+
 // The pause after two failed lead runs.
 
 /** A lead run on `issue` that ends through `finish`: no answer unless `line`, after `result`. */
@@ -1696,7 +1795,7 @@ Deno.test(`a lead whose unit died after a failed lead pauses the engine`, async 
   })
 })
 
-Deno.test(`a failure pause that throws for a dead lead is logged and the run stays closed`, async () => {
+Deno.test(`a failure pause that throws for a dead lead is recorded on it and the run stays closed`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
     await endedLead(w, `spy4x/seed#1`)
@@ -1706,8 +1805,9 @@ Deno.test(`a failure pause that throws for a dead lead is logged and the run sta
     w.clock.at += 61_000
     expect(await activeRuns(w.deps)).toEqual([])
     expect((await getRun(sql, dead))!.status).toBe(RunStatus.Failed)
-    expect(w.logged.map((line) => JSON.parse(line))).toMatchObject([
-      { level: `error`, event: `run.failure_pause_failed`, runId: dead },
+    const errors = (await runEvents(sql, dead)).filter((e) => e.kind === RunEventKind.Error)
+    expect(errors.map((e) => e.detail)).toEqual([
+      expect.stringMatching(/^the failure pause was not checked: /),
     ])
   })
 })
