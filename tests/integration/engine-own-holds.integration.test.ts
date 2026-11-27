@@ -456,3 +456,17 @@ Deno.test(`the starter marks a finishing start's run, and leaves a first run unm
     ])
   })
 })
+
+Deno.test(`each registered repository carries its project's account, personal when none is set`, async () => {
+  await withSchema(async (sql) => {
+    await live(sql)
+    await sql`INSERT INTO engine_projects (name, repo, added_at, position)
+      VALUES ('ringmaster', 'spy4x/ringmaster', ${NOW}, 1)`
+    await sql`INSERT INTO project_accounts (project, account, updated_by)
+      VALUES ('ringmaster', 'neatsoft', 1)`
+    expect([...(await liveInputs(sql)).repoAccounts]).toEqual([
+      [FINANCY, `personal`],
+      [`spy4x/ringmaster`, `neatsoft`],
+    ])
+  })
+})

@@ -119,6 +119,7 @@ const NOT_OLD_QUEUE = [
   `idleHolds`,
   `stops`,
   `accounts`,
+  `repoAccounts`,
   `accountHolds`,
   `endedRuns`,
   `loadLimits`,

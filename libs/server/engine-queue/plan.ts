@@ -5,6 +5,7 @@
  *
  * @module
  */
+import { accountOf } from "@domain/engine"
 import type { Issue, Milestone } from "./github.ts"
 import type { Inputs } from "./mirror.ts"
 import { type QueueItem, QueueStatus } from "./queue.ts"
@@ -166,9 +167,13 @@ export function ordered<T extends Candidate>(
 }
 
 /**
- * Each focus repository's plan, in the order listed: its {@link buildPlan}, the tooling groups
- * with the first only, ordered by its planning run's stored order (`orders`, repository → refs),
- * and no issue twice across repositories.
+ * Each focus repository's plan, in the order listed: its {@link buildPlan}, ordered by its planning
+ * run's stored order (`orders`, repository → refs), and no issue twice across repositories. Each
+ * tooling group goes with the first focus repository on the same Claude account (`accounts`,
+ * repository → account, `personal` when missing), so a planning run, which signs in as its
+ * project's account, reads and orders only issues of its own account; a group whose account has
+ * no focus repository is planned nowhere. A lead run signs in as its issue's own repository's
+ * account whatever plan holds the issue (`lifecycle.ts`).
  */
 export function projectPlans(
   focus: readonly FocusState[],
@@ -176,10 +181,14 @@ export function projectPlans(
   settled: ReadonlySet<string>,
   orders: ReadonlyMap<string, readonly string[]> = new Map(),
   ours: ReadonlySet<string> = new Set(),
+  accounts: ReadonlyMap<string, string> = new Map(),
 ): { repo: string; plan: Candidate[] }[] {
   const seen = new Set<string>()
-  return focus.map((state, index) => {
-    const own = buildPlan(state, index === 0 ? tooling : [], settled, ours)
+  const account = (repo: string) => accountOf(accounts, repo)
+  const carrier = (repo: string) => focus.find((state) => account(state.repo) === account(repo))
+  return focus.map((state) => {
+    const fixes = tooling.filter((group) => carrier(group.repo) === state)
+    const own = buildPlan(state, fixes, settled, ours)
     const plan = ordered(own, orders.get(state.repo)).filter((c) => !seen.has(c.issue))
     for (const candidate of plan) seen.add(candidate.issue)
     return { repo: state.repo, plan }
@@ -193,8 +202,9 @@ export function buildPlans(
   settled: ReadonlySet<string>,
   orders: ReadonlyMap<string, readonly string[]> = new Map(),
   ours: ReadonlySet<string> = new Set(),
+  accounts: ReadonlyMap<string, string> = new Map(),
 ): Candidate[] {
-  return projectPlans(focus, tooling, settled, orders, ours).flatMap((p) => p.plan)
+  return projectPlans(focus, tooling, settled, orders, ours, accounts).flatMap((p) => p.plan)
 }
 
 /**

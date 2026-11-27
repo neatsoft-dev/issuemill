@@ -197,6 +197,12 @@ export interface Inputs {
    */
   accounts: Map<string, string>
   /**
+   * The Claude account of each registered project's repository, `owner/repo` → account: what
+   * keeps another account's tooling issues out of a plan (`projectPlans`). A repository of no
+   * project is `personal`. The new engine's own setting, so the mirror gives none.
+   */
+  repoAccounts: Map<string, string>
+  /**
    * Why each held Claude account starts nothing (docs/engine-queue.md, "Accounts"): no sign-in on
    * the host, or its usage high; unknown usage holds nothing. Only a pass with a live project reads them; an account
    * with no entry is free.
@@ -535,6 +541,7 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     idleHolds,
     stops: new Map(),
     accounts: new Map(),
+    repoAccounts: new Map(),
     accountHolds: new Map(),
     endedRuns,
     loadLimits: loadLimitsOf(meta),

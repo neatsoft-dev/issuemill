@@ -60,6 +60,28 @@ Deno.test(`several focus repositories plan each in its own order, as listed, no 
   expect(twice.filter((c) => c.issue === `spy4x/dotfiles#5`).length).toBe(1)
 })
 
+Deno.test(`a project's plan takes only the tooling issues of repositories on its own account`, () => {
+  const next = { repo: `spy4x/ringmaster-next`, issues: [issue(1)], milestones: [] }
+  const financy = { repo: `spy4x/financy`, issues: [issue(2)], milestones: [] }
+  const tooling = [
+    ...fixes(issue(3, [`p2-high`])),
+    { repo: `spy4x/ringmaster`, issues: [issue(4, [`p2-high`])] },
+  ]
+  const accounts = new Map([
+    [`spy4x/ringmaster-next`, `neatsoft`],
+    [`spy4x/ringmaster`, `neatsoft`],
+    [`spy4x/financy`, `personal`],
+  ])
+  const plans = projectPlans([next, financy], tooling, none, new Map(), new Set(), accounts)
+  expect(plans.map((p) => [p.repo, p.plan.map((c) => c.issue)])).toEqual([
+    [`spy4x/ringmaster-next`, [`spy4x/ringmaster#4`, `spy4x/ringmaster-next#1`]],
+    [`spy4x/financy`, [`spy4x/dotfiles#3`, `spy4x/financy#2`]],
+  ])
+  // With no personal project in focus, the dotfiles issue is planned nowhere.
+  const alone = buildPlans([next], tooling, none, new Map(), new Set(), accounts)
+  expect(alone.map((c) => c.issue)).toEqual([`spy4x/ringmaster#4`, `spy4x/ringmaster-next#1`])
+})
+
 Deno.test(`the backlog waits until no milestone has work, and never holds a milestone issue`, () => {
   const focus = {
     repo: `spy4x/financy`,

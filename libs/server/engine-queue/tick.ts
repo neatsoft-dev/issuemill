@@ -387,6 +387,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
           settledIssues(rows.items.values(), inputs),
           inputs.orders,
           built.ours,
+          inputs.repoAccounts,
         ).filter(({ repo }) => !headroom || focus.has(repo))
         for (const decision of planners(plans, inputs, rows.items.values(), started, live, now)) {
           decide(decision)
@@ -512,6 +513,7 @@ async function buildQueue(
       settledIssues(rows.items.values(), inputs),
       inputs.orders,
       ours,
+      inputs.repoAccounts,
     )
     replan(rows, plan, inputs)
     await savePlan(tx, hashes, now)

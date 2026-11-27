@@ -6,7 +6,7 @@
  * @module
  */
 import type postgres from "postgres"
-import { DAILY_BUDGET_USD, DEFAULT_ACCOUNT, type LoadLimits } from "@domain/engine"
+import { accountOf, DAILY_BUDGET_USD, DEFAULT_ACCOUNT, type LoadLimits } from "@domain/engine"
 import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { EMPTY_PARK_RUNS, type EndedRun } from "./holds.ts"
 import { readOwnIdleHolds } from "./idle-hold.ts"
@@ -188,7 +188,9 @@ export async function ownInputs(
   const limits = await readOwnLimits(tx)
   const stops = await tx<{ project: string; reason: string }[]>`
     SELECT project, reason FROM project_stops`
-  const focus = (await readOwnProjects(tx)).filter((p) => p.leads > 0).map((p) => p.repo)
+  const projects = await readOwnProjects(tx)
+  const repoAccounts = new Map(projects.map((p) => [p.repo, accountOf(accounts, p.name)]))
+  const focus = projects.filter((p) => p.leads > 0).map((p) => p.repo)
   const planning = await tx<{ key: string; value: string }[]>`
     SELECT key, value FROM engine_meta
      WHERE key LIKE 'planner_order:%' OR key LIKE 'planner_input:%'`
@@ -212,6 +214,7 @@ export async function ownInputs(
       limits: new Map(limits.map((row) => [row.project, row.max_leads])),
       stops: new Map(stops.map((row) => [row.project, row.reason])),
       accounts,
+      repoAccounts,
       accountHolds,
       focus,
       // Read for the record only: a live pass holds each account on its own reading instead.

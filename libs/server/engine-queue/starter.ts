@@ -378,8 +378,8 @@ export function planBriefText(
 /**
  * Why `plan` may not be started, or `null`: its repository must be `owner/name` with plain folder
  * names, since its folder is `<home>/sync/code/<name>`, and each candidate an issue of it or of a
- * {@link TOOLING_REPOS} repository, which the first focus repository's plan carries
- * (`projectPlans`). The folder comes from the repository alone, never from a candidate.
+ * {@link TOOLING_REPOS} repository, which the first focus repository on the same account
+ * carries (`projectPlans`). The folder comes from the repository alone, never from a candidate.
  */
 export function planRefusal(plan: PlanStart): string | null {
   const parts = plan.repo.split(`/`)

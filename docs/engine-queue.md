@@ -207,7 +207,13 @@ The rest runs in one transaction; another tick running at the same time makes th
    new label and no commit on a pull request that works on it for 24 hours, and no running run
    works on it), the old engine's queue claimed it, or its item in the new queue names a run. The plan is
    the old engine's (`p1-critical`, `p1-tooling`, `p2-high` tooling fixes, the due-first
-   milestone, else the backlog, in the planning run's order); a `p1-tooling` issue of the planned
+   milestone, else the backlog, in the planning run's order). A tooling repository's issues
+   join only the plan of the first focus repository on the same Claude account, so they rank in
+   that plan and a planning run, which signs in as its project's account, never reads or orders
+   another account's issues. A repository's account is that of the project whose repository it
+   is, else `personal`; with no focus repository on that account its issues are planned nowhere.
+   A lead run signs in as its issue's own repository's account whichever plan holds the issue
+   (`libs/server/engine-runs/lifecycle.ts`). A `p1-tooling` issue of the planned
    milestone keeps its place but takes the source `milestone:<title>`. The plan moves past a
    milestone whose open issues are all settled: waiting or claimed in this queue, claimed in the
    old one or worked on by a running run, or `blocked` or `done` in the old queue. New issues are queued,
@@ -1063,7 +1069,7 @@ A stopped project, like an idle-held one, plans nothing and writes no row.
 A focus repository of a live project that step 6 would plan gets `plan`, under the same budget,
 ceiling and per-project limits as a `start`. Its repository must be a plain `owner/name`, and every
 candidate an issue of it or of `spy4x/dotfiles` or `spy4x/ringmaster`, the tooling fixes the first
-focus repository's plan carries; the folder comes from the repository alone. The tick checks this
+focus repository on the same account carries; the folder comes from the repository alone. The tick checks this
 before the lead slot, so a plan that fails it is `skipped` and takes no slot. After the commit, the
 starter checks the same again, then claims the start in
 `tick_plan_inputs`: one row per repository with the candidates and the time, which a second claim
