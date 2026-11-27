@@ -244,6 +244,33 @@ function hookAnswer(fake: FakeGh, args: string[]): RunCommandResult | null {
   return done(`${delivery.number} ${delivery.sha}\n`)
 }
 
+/** One alias of the blocker states query: its index, owner, name and number. */
+const BLOCKER_ALIAS =
+  /b(\d+): repository\(owner: "([^"]+)", name: "([^"]+)"\) \{ issueOrPullRequest\(number: (\d+)\)/g
+
+/**
+ * The blocker states query answered from `views`, as GitHub does, ignoring letter case: a ref with no view is a `null`
+ * node and makes `gh` exit non-zero, with the others still printed. A ref in `failing` fails it all.
+ */
+function blockerAnswer(fake: FakeGh, aliases: RegExpMatchArray[]): RunCommandResult {
+  const data: Record<string, unknown> = {}
+  let missing = false
+  for (const [, index, owner, name, n] of aliases) {
+    const ref = `${owner}/${name}#${n}`
+    if (fake.failing.has(ref)) return failed(`HTTP 502`)
+    // GitHub ignores letter case in a repository's name.
+    const view = [...fake.views].find(([key]) => key.toLowerCase() === ref.toLowerCase())?.[1]
+    if (!view) missing = true
+    data[`b${index}`] = {
+      issueOrPullRequest: view ? { state: view.state, title: view.title } : null,
+    }
+  }
+  const stdout = JSON.stringify({ data })
+  return missing
+    ? { success: false, code: 1, stdout, stderr: `gh: Could not resolve` }
+    : done(stdout)
+}
+
 function answer(fake: FakeGh, args: string[]): RunCommandResult {
   const json = (value: unknown) => done(JSON.stringify(value))
   if (args[0] === `issue` && args[1] === `list` && args.includes(WAITING_ISSUE_FIELDS)) {
@@ -360,6 +387,9 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     if (list) fake.issues.set(repo, list.map(without))
     return done(``)
   }
+  const blockers = args[0] === `api` && args[1] === `graphql` &&
+    [...(args[3] ?? ``).matchAll(BLOCKER_ALIAS)]
+  if (blockers && blockers.length > 0) return blockerAnswer(fake, blockers)
   if (args[0] === `api` && args[1] === `graphql`) {
     const owner = args.find((arg) => arg.startsWith(`owner=`))?.slice(`owner=`.length)
     const name = args.find((arg) => arg.startsWith(`name=`))?.slice(`name=`.length)

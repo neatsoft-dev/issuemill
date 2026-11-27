@@ -202,9 +202,14 @@ The rest runs in one transaction; another tick running at the same time makes th
    current milestone or its set of open issues changed, the set of `p1-critical`, `p1-tooling`
    and `p2-high` tooling candidates changed, or the plan is 7 days old. Otherwise the queue keeps
    its order: an issue raised from `p4-low` to `p3-medium` waits for the next plan. Before that,
-   each waiting item whose issue changed on GitHub after its row, one of whose blockers is
-   closed, one of whose JSR refs is published, or whose start date arrived (see
-   [Condition wakes](#condition-wakes)) is queued again. A new plan never moves a queued item with
+   the pass reads the state of every issue a waiting item waits on in one GraphQL call (at most
+   100, the lowest ranks first; the rest count as open until a later tick) and records it in
+   `issue_links`, for each recorded link to that issue and for each waiting item's own, so the
+   report reads it with no GitHub call of its own. Then each waiting item whose issue changed on
+   GitHub after its row, every one of whose blockers that call found closed, one of whose JSR
+   refs is published, or whose start date arrived (see [Condition wakes](#condition-wakes)) is
+   queued again. A blocker GitHub cannot find counts as open. When the call fails, the pass logs
+   one line, records nothing and queues no item again for its blockers. A new plan never moves a queued item with
    a merge to finish to `waiting`, and does not drop one with `merge_after` or with merges a parked
    run stored that it no longer lists;
    `merge_stopped` alone does not keep an unplanned item. An `in-progress` issue is no candidate unless its claim is stale (no

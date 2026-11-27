@@ -1,7 +1,10 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import {
+  anyIssueClosed,
+  BLOCKER_STATES_MAX,
   queueBlockers,
+  refreshBlockers,
   replan,
   requeueReason,
   requeueWaiting,
@@ -127,7 +130,8 @@ Deno.test(`a waiting item on a published JSR version is queued, and GitHub is no
     item(`spy4x/seed#${number}`, { status: QueueStatus.Waiting, waitsOn })
   const rows = rowsOf(waiting(1, [unmet, met]), waiting(2, [unmet]))
   const fake = fakeGh()
-  const lines = await requeueWaiting(rows, ghCli(fake.exec), [], new Set([met]), NOW)
+  const { states } = await refreshBlockers(rows, ghCli(fake.exec))
+  const lines = await requeueWaiting(rows, states, [], new Set([met]), NOW)
   expect(lines).toEqual([`queued spy4x/seed#1 again: ${met} is published`])
   expect(rows.items.get(`spy4x/seed#2`)?.status).toBe(QueueStatus.Waiting)
   expect(fake.calls).toEqual([])
@@ -137,19 +141,12 @@ Deno.test(`a waiting item is queued on its start date, and GitHub is not asked a
   const waiting = (number: number, date: string) =>
     item(`spy4x/seed#${number}`, { status: QueueStatus.Waiting, waitsOn: [`not before ${date}`] })
   const rows = rowsOf(waiting(1, `2026-11-12`), waiting(2, `2026-11-13`))
-  // `isOpen` answers a malformed ref without running `gh`, so only a spy on it can see the question.
-  const asked: string[] = []
-  const github = {
-    ...ghCli(fakeGh().exec),
-    isOpen: (ref: string) => {
-      asked.push(ref)
-      return Promise.resolve(true)
-    },
-  }
-  const lines = await requeueWaiting(rows, github, [], new Set(), NOW)
+  const fake = fakeGh()
+  const { states } = await refreshBlockers(rows, ghCli(fake.exec))
+  const lines = await requeueWaiting(rows, states, [], new Set(), NOW)
   expect(lines).toEqual([`queued spy4x/seed#1 again: its start date 2026-11-12 arrived`])
   expect(rows.items.get(`spy4x/seed#2`)?.status).toBe(QueueStatus.Waiting)
-  expect(asked).toEqual([])
+  expect(fake.calls).toEqual([])
 })
 
 Deno.test(`a pipelines hold never asks GitHub, and alone queues nothing again`, async () => {
@@ -163,10 +160,10 @@ Deno.test(`a pipelines hold never asks GitHub, and alone queues nothing again`, 
     },
   }
   const row = item(`spy4x/seed#1`, { status: QueueStatus.Waiting, waitsOn: [hold] })
-  expect(await requeueReason(github, row, new Map(), new Set(), NOW)).toBe(null)
+  expect(await requeueReason(anyIssueClosed(github), row, new Map(), new Set(), NOW)).toBe(null)
   expect(asked).toEqual([])
   const both = { ...row, waitsOn: [hold, `spy4x/seed#2`] }
-  expect(await requeueReason(github, both, new Map(), new Set(), NOW))
+  expect(await requeueReason(anyIssueClosed(github), both, new Map(), new Set(), NOW))
     .toBe(`an issue it waits on is closed`)
   expect(asked).toEqual([`spy4x/seed#2`])
 })
@@ -177,7 +174,7 @@ Deno.test(`the first entry of waits_on that holds names why an item is queued ag
   const waiting = (number: number, waitsOn: string[]) =>
     item(`spy4x/seed#${number}`, { status: QueueStatus.Waiting, waitsOn })
   const rows = rowsOf(waiting(1, [date, met]), waiting(2, [met, date]))
-  const lines = await requeueWaiting(rows, ghCli(fakeGh().exec), [], new Set([met]), NOW)
+  const lines = await requeueWaiting(rows, new Map(), [], new Set([met]), NOW)
   expect(lines).toEqual([
     `queued spy4x/seed#1 again: its start date 2026-11-12 arrived`,
     `queued spy4x/seed#2 again: ${met} is published`,
@@ -376,7 +373,7 @@ Deno.test(`the exclusive label is mirrored for the repositories read, others kee
   expect([...rows.items.values()].map((i) => i.exclusive)).toEqual([true, false, true])
 })
 
-Deno.test(`a waiting item is queued again when its issue changed after the row or a blocker closed`, async () => {
+Deno.test(`a waiting item is queued again when its issue changed or its last blocker closed on GitHub`, async () => {
   const fake = fakeGh()
   const github = ghCli(fake.exec)
   const at = new Date(`2026-11-10T00:00:00Z`)
@@ -390,41 +387,79 @@ Deno.test(`a waiting item is queued again when its issue changed after the row o
     })
   const changed = { ...issue(1), updatedAt: `2026-11-10T00:00:01Z` }
   const same = { ...issue(2), updatedAt: at.toISOString() }
-  fake.views.set(`spy4x/oko#8`, { ...fake.view(issue(8), `spy4x/oko`), state: `CLOSED` })
+  const closed = (n: number) => ({ ...fake.view(issue(n), `spy4x/oko`), state: `CLOSED` })
+  fake.views.set(`spy4x/oko#8`, closed(8))
+  fake.views.set(`spy4x/oko#10`, closed(10))
   fake.views.set(`spy4x/oko#9`, fake.view(issue(9), `spy4x/oko`))
   const rows = rowsOf(
     waiting(1, [`spy4x/oko#9`]),
     waiting(2, [`spy4x/oko#9`]),
-    // 3 waits on an unreadable issue, which counts as open; 4 on a closed one, after an open one.
+    // 3 waits on an issue GitHub cannot find, which counts as open; 4 on one closed of two open.
     waiting(3, [`spy4x/oko#7`]),
     waiting(4, [`spy4x/oko#9`, `spy4x/oko#8`], 0),
+    // 6 waits on two issues, both closed, the second in another letter case.
+    waiting(6, [`spy4x/oko#8`, `spy4x/OKO#10`]),
     item(`spy4x/seed#5`),
   )
-  const lines = await requeueWaiting(
-    rows,
-    github,
-    [{
-      repo: `spy4x/seed`,
-      issues: [changed, same],
-    }],
-    new Set(),
-    NOW,
-  )
+  const refreshed = await refreshBlockers(rows, github)
+  expect(refreshed.lines).toEqual([])
+  const lists = [{ repo: `spy4x/seed`, issues: [changed, same] }]
+  const lines = await requeueWaiting(rows, refreshed.states, lists, new Set(), NOW)
   expect(lines).toEqual([
-    `queued spy4x/seed#4 again: an issue it waits on is closed`,
     `queued spy4x/seed#1 again: its issue changed`,
+    `queued spy4x/seed#6 again: every issue it waits on is closed`,
   ])
-  expect(rows.items.get(`spy4x/seed#1`)).toMatchObject({
+  expect(rows.items.get(`spy4x/seed#6`)).toMatchObject({
     status: QueueStatus.Queued,
     reason: null,
     waitsOn: [],
   })
-  expect(rows.items.get(`spy4x/seed#2`)?.status).toBe(QueueStatus.Waiting)
-  expect(rows.items.get(`spy4x/seed#3`)?.status).toBe(QueueStatus.Waiting)
-  expect([...rows.changed].sort()).toEqual([`spy4x/seed#1`, `spy4x/seed#4`])
-  // Its own issue changed: none of what it waits on is asked about.
-  expect(fake.calls.filter((argv) => argv.includes(`9`) && argv.includes(`spy4x/oko`)).length)
-    .toBe(2)
+  for (const n of [2, 3, 4]) {
+    expect(rows.items.get(`spy4x/seed#${n}`)?.status).toBe(QueueStatus.Waiting)
+  }
+  expect([...rows.changed].sort()).toEqual([`spy4x/seed#1`, `spy4x/seed#6`])
+  expect(fake.calls.map((argv) => argv.slice(0, 3))).toEqual([[`gh`, `api`, `graphql`]])
+})
+
+Deno.test(`one GitHub call reads the states of every waiting item's blockers, at most the cap`, async () => {
+  const fake = fakeGh()
+  const count = BLOCKER_STATES_MAX + 20
+  const rows = rowsOf(
+    ...Array.from({ length: count }, (_, i) =>
+      item(`spy4x/seed#${i + 1}`, {
+        status: QueueStatus.Waiting,
+        waitsOn: [`spy4x/oko#${i + 1}`],
+        rank: i + 1,
+      })),
+  )
+  for (let n = 1; n <= count; n++) {
+    fake.views.set(`spy4x/oko#${n}`, { ...fake.view(issue(n), `spy4x/oko`), state: `CLOSED` })
+  }
+  const { states } = await refreshBlockers(rows, ghCli(fake.exec))
+  expect(fake.calls.length).toBe(1)
+  expect(states?.size).toBe(BLOCKER_STATES_MAX)
+  // The lowest ranks are read first; the rest wait for a later tick.
+  expect(states?.get(`spy4x/oko#1`)?.open).toBe(false)
+  expect(states?.has(`spy4x/oko#${count}`)).toBe(false)
+  const lines = await requeueWaiting(rows, states, [], new Set(), NOW)
+  expect(lines.length).toBe(BLOCKER_STATES_MAX)
+})
+
+Deno.test(`a failed blocker refresh logs one line and queues nothing again`, async () => {
+  const fake = fakeGh()
+  fake.views.set(`spy4x/oko#8`, { ...fake.view(issue(8), `spy4x/oko`), state: `CLOSED` })
+  fake.views.set(`spy4x/oko#9`, { ...fake.view(issue(9), `spy4x/oko`), state: `CLOSED` })
+  fake.failing.add(`spy4x/oko#9`)
+  const waiting = (n: number, waitsOn: string[]) =>
+    item(`spy4x/seed#${n}`, { status: QueueStatus.Waiting, waitsOn })
+  const rows = rowsOf(waiting(1, [`spy4x/oko#8`]), waiting(2, [`spy4x/oko#8`, `spy4x/oko#9`]))
+  const refreshed = await refreshBlockers(rows, ghCli(fake.exec))
+  expect(refreshed.states).toBe(null)
+  expect(refreshed.lines).toEqual([
+    `could not refresh blocker states: gh api graphql failed: HTTP 502`,
+  ])
+  expect(await requeueWaiting(rows, refreshed.states, [], new Set(), NOW)).toEqual([])
+  expect(rows.changed.size).toBe(0)
 })
 
 Deno.test(`a blocker with a stale in-progress claim is queued first, a live claim is not`, async () => {

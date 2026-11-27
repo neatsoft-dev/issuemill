@@ -1514,7 +1514,7 @@ Deno.test(`an unblock item outside the focus checks its own stale claim`, async 
   })
 })
 
-Deno.test(`a waiting item is queued again when what it waits on closes or its issue changes`, async () => {
+Deno.test(`a waiting item is queued again when what it waits on closes or its issue changes, and the blocker state is recorded`, async () => {
   await withSchema(async (sql) => {
     await project(sql, FINANCY, 1)
     const fake = github(issue(1, [`p1-critical`]))
@@ -1531,11 +1531,17 @@ Deno.test(`a waiting item is queued again when what it waits on closes or its is
     const same = await tick(deps(sql, fake))
     expect(same?.lines.filter((line) => line.includes(`again`))).toEqual([])
     expect((await items(sql))[0]).toMatchObject({ status: QueueStatus.Waiting })
+    const links = () => sql`SELECT from_issue, to_issue, open, title FROM issue_links`
+    expect(await links()).toEqual([
+      { from_issue: `${FINANCY}#1`, to_issue: `spy4x/seed#4`, open: true, title: `Issue 4` },
+    ])
     fake.views.set(`spy4x/seed#4`, { ...fake.view(issue(4), `spy4x/seed`), state: `CLOSED` })
     fake.blockedBy.set(`${FINANCY}#1`, [])
     const closed = await tick(deps(sql, fake))
-    expect(closed?.lines[0]).toBe(`queued ${FINANCY}#1 again: an issue it waits on is closed`)
+    expect(closed?.lines[0]).toBe(`queued ${FINANCY}#1 again: every issue it waits on is closed`)
     expect(closed?.decisions.map((d) => d.kind)).toEqual([DecisionKind.WouldStart])
+    // The closed state is recorded, so the report reads it with no GitHub call of its own.
+    expect((await links()).map((link) => link.open)).toEqual([false])
   })
   await withSchema(async (sql) => {
     await project(sql, FINANCY, 1)

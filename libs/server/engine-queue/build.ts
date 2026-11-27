@@ -7,7 +7,7 @@
  */
 import { pooledMap } from "@std/async"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import type { GitHub, Issue } from "./github.ts"
+import type { BlockerState, GitHub, Issue } from "./github.ts"
 import { type Candidate, hasLabel, isCandidate, type RepoIssues } from "./plan.ts"
 import {
   blockedReason,
@@ -83,15 +83,40 @@ export function updatedTimes(lists: readonly RepoIssues[]): Map<string, number> 
 }
 
 /**
- * Why the old engine's `requeueWaiting` would queue a waiting row again, or `null`: its issue's
- * `updatedAt` in `updated` ({@link updatedTimes}) is later than the row's own last write, or, in
- * the order of its `waitsOn`, its start date has arrived at `now`, a JSR version it waits on is in
- * `published`, or `gh issue view` shows an issue it waits on as not open (a `gh` error counts as
- * open). GitHub is never asked about a start date, a JSR version or a pipelines hold: a met hold
- * wakes its row through the condition wakes (`wakes.ts`).
+ * Why the issues a waiting row waits on queue it again, or `null`. It gets only the row's issue
+ * refs (no start date, JSR version or pipelines hold), at least one.
+ */
+export type IssuesReason = (refs: string[]) => string | null | Promise<string | null>
+
+/**
+ * The old engine's rule ({@link requeueReason}): an issue `gh issue view` shows as not open, asked
+ * one at a time until one is (a `gh` error counts as open).
+ */
+export const anyIssueClosed = (github: Pick<GitHub, `isOpen`>): IssuesReason => async (refs) => {
+  for (const ref of refs) if (!await github.isOpen(ref)) return `an issue it waits on is closed`
+  return null
+}
+
+/**
+ * The queue's own rule: every issue the row waits on is closed in `states`, this tick's
+ * {@link refreshBlockers}. A ref `states` lacks counts as open, and no `states` (a failed refresh)
+ * queues nothing again.
+ */
+export const allIssuesClosed = (states: BlockerStates | null): IssuesReason => (refs) =>
+  states && refs.every((ref) => states.get(ref.toLowerCase())?.open === false)
+    ? `every issue it waits on is closed`
+    : null
+
+/**
+ * Why a waiting row would be queued again, or `null`: its issue's `updatedAt` in `updated`
+ * ({@link updatedTimes}) is later than the row's own last write, or, in the order of its `waitsOn`,
+ * its start date has arrived at `now` or a JSR version it waits on is in `published`; else, when it
+ * waits on issues, what `issues` says of them ({@link anyIssueClosed} for the old engine's queue,
+ * {@link allIssuesClosed} for this one). GitHub is never asked about a start date, a JSR version or
+ * a pipelines hold: a met hold wakes its row through the condition wakes (`wakes.ts`).
  */
 export async function requeueReason(
-  github: GitHub,
+  issues: IssuesReason,
   row: Pick<QueueItem, `issue` | `updatedAt` | `waitsOn`>,
   updated: ReadonlyMap<string, number>,
   published: ReadonlySet<string>,
@@ -107,32 +132,71 @@ export async function requeueReason(
       if (startDateArrived(ref, now)) return startDateReason(ref)
     } else if (JSR_REF.test(ref)) {
       if (published.has(ref)) return `${ref} is published`
-    } else if (!PIPELINES_REF.test(ref) && !await github.isOpen(ref)) {
-      return `an issue it waits on is closed`
     }
   }
-  return null
+  const refs = issueRefs(row.waitsOn)
+  return refs.length > 0 ? await issues(refs) : null
 }
+
+/** The entries of `waitsOn` that name an issue: no start date, JSR version or pipelines hold. */
+const issueRefs = (waitsOn: readonly string[]) =>
+  waitsOn.filter((ref) =>
+    !NOT_BEFORE_REF.test(ref) && !JSR_REF.test(ref) && !PIPELINES_REF.test(ref)
+  )
+
+/** The most blockers {@link refreshBlockers} asks GitHub about in one tick. */
+export const BLOCKER_STATES_MAX = 100
+
+/** Blocker states by lower-cased `owner/repo#n`, as {@link GitHub.blockerStates} answers them. */
+export type BlockerStates = ReadonlyMap<string, BlockerState>
+
+/**
+ * The state of every issue a waiting item of `rows` waits on, read from GitHub in one call, at most
+ * {@link BLOCKER_STATES_MAX} of them by the items' rank (the rest count as open until a later
+ * tick). `null` and one line when the read fails, so nothing is recorded or queued again on it.
+ */
+export async function refreshBlockers(
+  rows: Rows,
+  github: Pick<GitHub, `blockerStates`>,
+): Promise<{ states: BlockerStates | null; lines: string[] }> {
+  const refs = new Map<string, string>()
+  for (const item of waitingByRank(rows)) {
+    for (const ref of issueRefs(item.waitsOn)) refs.set(ref.toLowerCase(), ref)
+  }
+  try {
+    const asked = [...refs.values()].slice(0, BLOCKER_STATES_MAX)
+    return { states: await github.blockerStates(asked), lines: [] }
+  } catch (error) {
+    return {
+      states: null,
+      lines: [`could not refresh blocker states: ${(error as Error).message.slice(0, 300)}`],
+    }
+  }
+}
+
+/** The waiting rows of `rows`, lowest rank first. */
+const waitingByRank = (rows: Rows) =>
+  [...rows.items.values()].filter((item) => item.status === QueueStatus.Waiting)
+    .sort((a, b) => a.rank - b.rank || a.issue.localeCompare(b.issue))
 
 /**
  * Queues a waiting item again, its reason and `waitsOn` cleared, when {@link requeueReason} gives a
- * reason from `lists` (the open issues just read), `published` (the JSR versions that count as
- * published) and `now`. An item queued again while another blocker is still open goes back to
- * waiting when the pass checks it. Returns one line per item, by rank.
+ * reason from `states` (this tick's {@link refreshBlockers}, through {@link allIssuesClosed}),
+ * `lists` (the open issues just read), `published` (the JSR versions that count as published) and
+ * `now`. Returns one line per item, by rank.
  */
 export async function requeueWaiting(
   rows: Rows,
-  github: GitHub,
+  states: BlockerStates | null,
   lists: readonly RepoIssues[],
   published: ReadonlySet<string>,
   now: Date,
 ): Promise<string[]> {
   const updated = updatedTimes(lists)
-  const waiting = [...rows.items.values()].filter((item) => item.status === QueueStatus.Waiting)
-    .sort((a, b) => a.rank - b.rank || a.issue.localeCompare(b.issue))
+  const issues = allIssuesClosed(states)
   const lines: string[] = []
-  for (const item of waiting) {
-    const why = await requeueReason(github, item, updated, published, now)
+  for (const item of waitingByRank(rows)) {
+    const why = await requeueReason(issues, item, updated, published, now)
     if (!why) continue
     item.status = QueueStatus.Queued
     item.reason = null

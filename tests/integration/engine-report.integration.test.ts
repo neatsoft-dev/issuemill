@@ -4,6 +4,7 @@ import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { saveBlockerStates } from "@server/engine-queue/store.ts"
 import { fitPush } from "@server/engine-pushes/fit.ts"
 import { NTFY_MAX_BYTES, PushKind } from "@server/engine-pushes/push.ts"
 import { pusher } from "@server/engine-pushes/send.ts"
@@ -820,6 +821,29 @@ Deno.test(`a waiting item shows what it waits on, its closed blockers marked clo
         [`spy4x/ringmaster-next#204${CLOSED_MARK}`, `spy4x/ringmaster-next#300`],
         [`https://github.com/spy4x/ringmaster-next/pull/210`],
       ],
+    ])
+  })
+})
+
+Deno.test(`a blocker a tick found closed on GitHub shows as closed, its old open link and no link alike`, async () => {
+  await withSchema(async (sql) => {
+    await liveProject(sql, `seed`)
+    const item = { issue: `spy4x/seed#20`, waitsOn: [`spy4x/seed#21`, `spy4x/Seed#22`] }
+    await ownItem(sql, item.issue, 2, { waitsOn: item.waitsOn })
+    // #21 was linked while open; #22 came from "Needs first" text and has no link yet.
+    await sql`INSERT INTO issue_links (from_issue, to_issue, kind, open, at)
+      VALUES (${item.issue}, 'spy4x/seed#21', 'blocked_by', true, ${at(`11T00:00`)})`
+    const closed = { open: false, title: `Done` }
+    await sql.begin((tx) =>
+      saveBlockerStates(
+        tx,
+        [item],
+        new Map([[`spy4x/seed#21`, closed], [`spy4x/seed#22`, closed]]),
+        at(`12T02:00`),
+      )
+    )
+    expect((await readDigest(sql, SINCE, NOW)).waiting.map((w) => w.waitsOn)).toEqual([
+      [`spy4x/seed#21${CLOSED_MARK}`, `spy4x/Seed#22${CLOSED_MARK}`],
     ])
   })
 })

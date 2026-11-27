@@ -122,6 +122,36 @@ Deno.test(`a missing parent is none`, async () => {
   expect(await github.parent(REF)).toBe(`spy4x/financy#21`)
 })
 
+Deno.test(`blocker states come in one query, keyed lower-case, leaving out what GitHub cannot find`, async () => {
+  const { fake, github } = setup()
+  fake.views.set(`spy4x/seed#1`, fake.view(issue(1)))
+  fake.views.set(`spy4x/seed#2`, { ...fake.view(issue(2)), state: `CLOSED` })
+  fake.views.set(`spy4x/seed#4`, { ...fake.view(issue(4)), state: `MERGED` })
+  expect(await github.blockerStates([])).toEqual(new Map())
+  expect(fake.calls).toEqual([])
+  const states = await github.blockerStates([
+    `spy4x/Seed#1`,
+    `spy4x/seed#2`,
+    `spy4x/seed#3`,
+    `spy4x/seed#4`,
+    `spy4x/..#1`,
+  ])
+  expect(states).toEqual(
+    new Map([
+      [`spy4x/seed#1`, { open: true, title: `Issue 1` }],
+      [`spy4x/seed#2`, { open: false, title: `Issue 2` }],
+      [`spy4x/seed#4`, { open: false, title: `Issue 4` }],
+    ]),
+  )
+  expect(fake.calls.length).toBe(1)
+})
+
+Deno.test(`blocker states throw when gh prints no answer`, async () => {
+  const { fake, github } = setup()
+  fake.failing.add(`spy4x/seed#1`)
+  await expect(github.blockerStates([`spy4x/seed#1`])).rejects.toThrow(`HTTP 502`)
+})
+
 Deno.test(`an issue counts as open unless gh shows another state; an unreadable one is open`, async () => {
   const { fake, github } = setup()
   fake.views.set(`spy4x/seed#1`, fake.view(issue(1)))

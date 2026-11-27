@@ -17,7 +17,9 @@ import type { SecretScan } from "@server/engine-pushes/scan.ts"
 import { postAnswers, sqlCommentStore } from "./answer-comments.ts"
 import { applyAnswers, applyDone, readyAnswers } from "./answered.ts"
 import {
+  anyIssueClosed,
   queueBlockers,
+  refreshBlockers,
   replan,
   requeueReason,
   requeueWaiting,
@@ -94,6 +96,7 @@ import {
   readReleaseSteps,
   recordLoadHold,
   recordParked,
+  saveBlockerStates,
   saveItem,
   savePlan,
   saveRedStreaks,
@@ -505,7 +508,15 @@ async function buildQueue(
   const held = [...rows.items.values()].filter((item) => item.runId !== null)
     .map((item) => item.issue)
   const ours = resumable([...inputs.claimed, ...held], [...stale], inputs.running)
-  const lines = await requeueWaiting(rows, github, [...focus, ...tooling], published, now)
+  const refreshed = await refreshBlockers(rows, github)
+  if (refreshed.states) {
+    const waiting = [...rows.items.values()].filter((item) => item.status === QueueStatus.Waiting)
+    await saveBlockerStates(tx, waiting, refreshed.states, now)
+  }
+  const lines = [
+    ...refreshed.lines,
+    ...await requeueWaiting(rows, refreshed.states, [...focus, ...tooling], published, now),
+  ]
   const queued = [...rows.items.values()].filter((item) => item.status === QueueStatus.Queued)
     .length
   const hashes = await planHashes(focus, tooling)
@@ -622,7 +633,13 @@ async function pass(
     const held = inputs.held.get(item.issue)
     const requeued = held?.status === `waiting` && (wake !== undefined ||
       (!loadHeld || handoff !== undefined || direct || waitingMerge) &&
-        await requeueReason(github, held, state.updated, state.wakes.published, state.now) !== null)
+        await requeueReason(
+            anyIssueClosed(github),
+            held,
+            state.updated,
+            state.wakes.published,
+            state.now,
+          ) !== null)
     // First, as in the old tick: an item it merges in code takes no slot, even past the ceiling.
     if (merging.has(item.issue) || storedMerges || (requeued && waitingMerge)) {
       const reason = releasing.has(item.issue) && !withMerges.has(item.issue) && !storedMerges

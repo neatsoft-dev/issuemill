@@ -1,7 +1,8 @@
 /**
  * The shadow queue in Postgres: `queue_items`, `tick_decisions`, `queue_projects` and `queue_plan`
  * (`2026_12_16_0007_engine_queue.sql`), `tick_red_mains`, `tick_release_steps`,
- * `tick_parked_events`, `tick_plan_inputs` and `ci_red_heads`. Plain queries, one per need; the tick
+ * `tick_parked_events`, `tick_plan_inputs` and `ci_red_heads`, and the blocker states of
+ * `issue_links` (`2026_12_16_0035_issue_links.sql`). Plain queries, one per need; the tick
  * decides. Never an `engine_*` table: those belong to the mirror.
  *
  * @module
@@ -389,4 +390,37 @@ export async function lockTick(tx: postgres.TransactionSql): Promise<boolean> {
   const [{ locked }] = await tx<{ locked: boolean }[]>`
     SELECT pg_try_advisory_xact_lock(hashtext('engine-queue-tick:' || current_schema())) AS locked`
   return locked
+}
+
+/** The longest blocker title {@link saveBlockerStates} records: GitHub's own limit is 256. */
+export const BLOCKER_TITLE_MAX = 300
+
+/**
+ * Records this tick's blocker `states` (lower-cased ref → state, {@link refreshBlockers} in
+ * `build.ts`) in `issue_links` at `now`: every recorded "blocked by" link to a refreshed blocker
+ * takes its state, and each of `waiting`'s links to one is recorded, so the report reads it with no
+ * GitHub call of its own. A ref `states` lacks keeps what was recorded.
+ */
+export async function saveBlockerStates(
+  tx: postgres.TransactionSql,
+  waiting: readonly Pick<QueueItem, `issue` | `waitsOn`>[],
+  states: ReadonlyMap<string, { open: boolean; title: string | null }>,
+  now: Date,
+): Promise<void> {
+  for (const [ref, state] of states) {
+    await tx`UPDATE issue_links SET open = ${state.open}, at = ${now}
+      WHERE lower(to_issue) = ${ref} AND kind = 'blocked_by'`
+  }
+  for (const item of waiting) {
+    for (const ref of item.waitsOn) {
+      const state = states.get(ref.toLowerCase())
+      if (!state) continue
+      const title = state.title?.slice(0, BLOCKER_TITLE_MAX) ?? null
+      await tx`
+        INSERT INTO issue_links (from_issue, to_issue, kind, open, title, at)
+        VALUES (${item.issue}, ${ref}, 'blocked_by', ${state.open}, ${title}, ${now})
+        ON CONFLICT (lower(from_issue), lower(to_issue), kind) DO UPDATE
+        SET open = EXCLUDED.open, title = COALESCE(EXCLUDED.title, issue_links.title), at = EXCLUDED.at`
+    }
+  }
 }

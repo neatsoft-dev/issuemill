@@ -92,7 +92,10 @@ Then, in this order, each section only when it has something:
 4. **Waiting**: the waiting issues with their PRs and what they wait on. A blocker the database
    knows is closed reads `spy4x/seed#4 (closed)`: it is done in either queue, or the newest state a
    link recorded of it (`issue_links`, the mirror's `engine_issue_links`) is closed. The report asks
-   GitHub nothing, so a blocker closed after its link was last recorded still reads as open.
+   GitHub nothing: each tick records the state of every issue a waiting item of the new queue
+   waits on ([engine-queue.md](engine-queue.md)), so such a blocker closed on GitHub reads as
+   closed from the next tick on. One of the old engine's waiting items still reads as open until
+   its link is recorded again.
 5. **Obstacles**: the open `p1-tooling` issues of every `spy4x/*` repository, or a line that says
    `gh` could not list them in 60 seconds, then one line when the memory checkout
    `~/sync/code/ai-memory` (`ENGINE_MEMORY_DIR`) has uncommitted changes or is behind

@@ -328,6 +328,34 @@ function refOf(issue: typeof RestIssue.infer): string | null {
   return repo ? `${repo}#${issue.number}` : null
 }
 
+/** A blocker's state as {@link GitHub.blockerStates} answers it. */
+export interface BlockerState {
+  open: boolean
+  title: string | null
+}
+
+/** What one alias of {@link blockerQuery} answers: `null` for a repository GitHub cannot find. */
+const BlockerNodes = type({
+  data: {
+    "[string]": type({
+      issueOrPullRequest: type({ "state?": `string`, "title?": `string` }).or(`null`),
+    }).or(`null`),
+  },
+})
+
+/**
+ * One GraphQL query for the state and title of every `[repo, n]` pair, the pair at index `i` under
+ * the alias `b<i>`. The names are safe to inline: {@link parts} lets through only letters, digits,
+ * `_`, `.` and `-`, and the number only digits.
+ */
+function blockerQuery(pairs: readonly [repo: string, n: string][]): string {
+  const fields = pairs.map(([repo, n], index) => {
+    const [owner, name] = repo.split(`/`)
+    return `b${index}: repository(owner: "${owner}", name: "${name}") { issueOrPullRequest(number: ${n}) { ... on Issue { state title } ... on PullRequest { state title } } }`
+  })
+  return `query { ${fields.join(` `)} }`
+}
+
 /** What {@link GitHub.issueState} answers. */
 export type IssueState = `open` | `closed` | `gone`
 
@@ -379,6 +407,13 @@ export interface GitHub {
    * away, or never there). Throws on any other failure, so a caller never takes it for an answer.
    */
   issueState(ref: string): Promise<IssueState>
+  /**
+   * The state and title of each issue or pull request in `refs`, in one GraphQL call, keyed by the
+   * lower-cased ref; none and no call for an empty list. A ref that is no `owner/repo#n`, or that
+   * GitHub cannot find, is left out, so a deleted blocker never reads as closed. Throws when `gh`
+   * prints no answer at all, so a caller never takes a failure for "all closed".
+   */
+  blockerStates(refs: readonly string[]): Promise<Map<string, BlockerState>>
   /** One pull request, `owner/repo#n`, as merge on green reads it. */
   mergeView(ref: string): Promise<MergeView>
   /** The newest 20 commits of `repo`'s default branch, newest first. */
@@ -628,6 +663,38 @@ export function ghCli(exec: Exec): GitHub {
       return (pr.closingIssuesReferences ?? []).map((closed) =>
         `${closed.repository.owner.login}/${closed.repository.name}#${closed.number}`
       )
+    },
+    async blockerStates(refs) {
+      const asked = refs.flatMap((ref) => {
+        try {
+          return [{ key: ref.toLowerCase(), pair: parts(ref) }]
+        } catch {
+          return []
+        }
+      })
+      const states = new Map<string, BlockerState>()
+      if (asked.length === 0) return states
+      const query = blockerQuery(asked.map(({ pair }) => pair))
+      const argv = [`gh`, `api`, `graphql`, `-f`, `query=${query}`]
+      const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
+      // A blocker GitHub cannot find makes `gh` exit non-zero, with the others still in `data`.
+      let answer: typeof BlockerNodes.infer | type.errors
+      try {
+        answer = BlockerNodes(JSON.parse(out.stdout))
+      } catch {
+        throw new Error(`gh api graphql failed: ${out.stderr.trim().slice(0, 300)}`)
+      }
+      if (answer instanceof type.errors) {
+        throw new Error(
+          `gh api graphql answered an unexpected shape: ${answer.summary.slice(0, 300)}`,
+        )
+      }
+      for (const [index, { key }] of asked.entries()) {
+        const node = answer.data[`b${index}`]?.issueOrPullRequest
+        if (!node?.state) continue
+        states.set(key, { open: node.state === `OPEN`, title: node.title ?? null })
+      }
+      return states
     },
     async issueState(ref) {
       const [repo, n] = parts(ref)
