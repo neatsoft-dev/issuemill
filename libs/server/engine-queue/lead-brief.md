@@ -157,6 +157,9 @@ $100 spent, without hurting quality. `agent-run` below is
   - For a change with decision logic (a port, a parity rule, code that acts unattended), a table
     of states: every state of each input and the expected result, one row each. The implementer
     writes one test per row, because each state a brief leaves out costs a review round to find.
+  - Done-when cases for the states the code meets in a live tick, not only the happy path: an
+    item claimed and unclaimed, a question answered and unanswered, a label present and absent,
+    because a brief that names only the happy path returns from review as a wrong brief.
 - Brief every implementer of a screen with the rules of the repository's `docs/design/ui-layout.md`
   that the screen must meet, quoted by number, because the design gate rejects a rule the
   implementer was never told about. Always include rule 7 (the page title comes from
@@ -214,6 +217,9 @@ $100 spent, without hurting quality. `agent-run` below is
     grep every file path and test name they name, so none points at something never written.
   - Grep the docs for the issue number and for lists the change makes untrue ("not here yet", a
     module list), and update them in the same PR.
+  - Before pushing, `git grep` the docs and the code comments for the names and phrases of the
+    behaviour the change replaced (such as "while the old engine is paused"), and reword each hit
+    in the same PR, because a reviewer rejects stale wording and that costs a full extra round.
   - After resolving a conflict, check that each comment still sits above the line it describes.
   - Run an end-to-end mutation at least twice before claiming it goes red, because a race may not
     reproduce on the first run.
