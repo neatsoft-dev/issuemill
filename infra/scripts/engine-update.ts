@@ -4,8 +4,10 @@
  * ahead of the commit the state file records as deployed, its checks are green and the main
  * checkout is clean, it fast-forwards the checkout, decrypts the env files and runs `deno task
  * deploy`, which reloads the units itself. Every decision is {@link decide}'s, from facts the pass
- * gathers; the rest only runs commands, each with a deadline. Prints one JSON line and exits with 1
- * when a command failed.
+ * gathers; the rest only runs commands, each with a deadline. A pass that deploys nothing, or
+ * fails, records why in the state file; when one reason holds for an hour while main is ahead,
+ * or a failing pass, which cannot tell, fails for an hour, the pass pushes once
+ * ({@link afterSkip}). Prints one JSON line and exits with 1 when a command failed.
  *
  * @module
  */
@@ -47,16 +49,48 @@ const DEADLINE_MS = {
   push: 2 * 60_000,
 } as const
 
-/** What the state file records. */
+/**
+ * Why a pass deployed nothing, or `Error` for a pass that failed before it could decide. A stable
+ * key: the `why` text names the commit and changes when main moves, the reason does not.
+ */
+export enum SkipReason {
+  Deployed = 1,
+  FailedTwice,
+  Origin,
+  Branch,
+  Dirty,
+  NoFastForward,
+  Checks,
+  Error,
+}
+
+/** How long one skip reason may hold while main is ahead before the pass pushes, once. */
+export const HOLD_MS = 60 * 60_000
+
+/**
+ * What the state file records. `held` is the skip reason that holds now and since when; it is
+ * optional, so a file written before it existed still reads as is.
+ */
 const UpdateState = type({
   deployed: type(COMMIT).or(`null`),
   tried: type(COMMIT).or(`null`),
   failures: `number.integer >= 0`,
+  "held?": type({
+    reason: type.valueOf(SkipReason),
+    why: `string`,
+    since: `number.integer >= 0`,
+    pushed: `boolean`,
+  }).or(`null`),
 })
 export type UpdateState = typeof UpdateState.infer
 
 /** The state of a host with no state file: nothing deployed yet. */
-export const NOTHING_DEPLOYED: UpdateState = { deployed: null, tried: null, failures: 0 }
+export const NOTHING_DEPLOYED: UpdateState = {
+  deployed: null,
+  tried: null,
+  failures: 0,
+  held: null,
+}
 
 /** What GitHub says about the checks of `origin/main`'s commit. */
 export type ChecksRead =
@@ -89,10 +123,14 @@ export enum UpdateAct {
 }
 
 export type UpdateAction =
-  | { act: UpdateAct.Skip; why: string }
+  | { act: UpdateAct.Skip; reason: SkipReason; why: string }
   | { act: UpdateAct.Deploy; commit: string }
 
-const skip = (why: string): UpdateAction => ({ act: UpdateAct.Skip, why })
+const skip = (reason: SkipReason, why: string): UpdateAction => ({
+  act: UpdateAct.Skip,
+  reason,
+  why,
+})
 
 /** Why the checks of `short` hold the deploy, or `null` when they are all finished and green. */
 function checksHold(short: string, checks: ChecksRead): string | null {
@@ -110,33 +148,74 @@ function checksHold(short: string, checks: ChecksRead): string | null {
 export function decide(facts: Facts): UpdateAction {
   const { origin, state } = facts
   const short = origin.slice(0, 7)
-  if (state.deployed === origin) return skip(`${short} is deployed already`)
+  if (state.deployed === origin) return skip(SkipReason.Deployed, `${short} is deployed already`)
   if (state.tried === origin && state.failures >= MAX_FAILURES) {
-    return skip(`${short} failed to deploy ${state.failures} times; waiting for a newer commit`)
+    return skip(
+      SkipReason.FailedTwice,
+      `${short} failed to deploy ${state.failures} times; waiting for a newer commit`,
+    )
   }
-  if (!ORIGIN_URL.test(facts.originUrl)) return skip(`the checkout's origin is not ${REPO}`)
+  if (!ORIGIN_URL.test(facts.originUrl)) {
+    return skip(SkipReason.Origin, `the checkout's origin is not ${REPO}`)
+  }
   if (facts.branch !== `main`) {
-    return skip(`the checkout is on ${facts.branch ?? `a detached head`}, not main`)
+    return skip(
+      SkipReason.Branch,
+      `the checkout is on ${facts.branch ?? `a detached head`}, not main`,
+    )
   }
-  if (facts.dirty) return skip(`the checkout has uncommitted or untracked changes`)
-  if (!facts.fastForward) return skip(`the checkout cannot fast-forward to ${short}`)
+  if (facts.dirty) {
+    return skip(SkipReason.Dirty, `the checkout has uncommitted or untracked changes`)
+  }
+  if (!facts.fastForward) {
+    return skip(SkipReason.NoFastForward, `the checkout cannot fast-forward to ${short}`)
+  }
   const why = checksHold(short, facts.checks)
-  return why ? skip(why) : { act: UpdateAct.Deploy, commit: origin }
+  return why ? skip(SkipReason.Checks, why) : { act: UpdateAct.Deploy, commit: origin }
+}
+
+/** Reasons that never alert: main is not ahead, or its commit already had the failure push. */
+const QUIET: readonly SkipReason[] = [SkipReason.Deployed, SkipReason.FailedTwice]
+
+/**
+ * The state after a pass skipped for `reason`, and whether to push. A new reason starts a hold
+ * at `now`; the same reason keeps its start, compared by key so a moving main stays one hold,
+ * and pushes once it has held {@link HOLD_MS}, unless it was pushed already. A quiet reason
+ * clears the hold. Answers `state` itself when nothing changed. Pure.
+ */
+export function afterSkip(
+  state: UpdateState,
+  reason: SkipReason,
+  why: string,
+  now: number,
+): { state: UpdateState; push: boolean } {
+  const held = state.held ?? null
+  if (QUIET.includes(reason)) {
+    return { state: held ? { ...state, held: null } : state, push: false }
+  }
+  if (!held || held.reason !== reason) {
+    return { state: { ...state, held: { reason, why, since: now, pushed: false } }, push: false }
+  }
+  const push = !held.pushed && now - held.since >= HOLD_MS
+  if (!push && held.why === why) return { state, push }
+  return { state: { ...state, held: { ...held, why } }, push }
 }
 
 /**
  * The state after a deploy of `commit`, and whether to push: once, when its failures reach
- * {@link MAX_FAILURES}. A success clears the failures. Pure.
+ * {@link MAX_FAILURES}. A success clears the failures and the hold; a failure keeps the hold. Pure.
  */
 export function afterDeploy(
   state: UpdateState,
   commit: string,
   ok: boolean,
 ): { state: UpdateState; push: boolean } {
-  if (ok) return { state: { deployed: commit, tried: commit, failures: 0 }, push: false }
+  if (ok) {
+    return { state: { deployed: commit, tried: commit, failures: 0, held: null }, push: false }
+  }
   const failures = state.tried === commit ? state.failures + 1 : 1
   return {
-    state: { deployed: state.deployed, tried: commit, failures },
+    state: { ...state, tried: commit, failures },
     push: failures === MAX_FAILURES,
   }
 }
@@ -152,6 +231,8 @@ export interface UpdateDeps {
   readState(): Promise<UpdateState>
   writeState(state: UpdateState): Promise<void>
   log(line: string): void
+  /** The time now, in epoch milliseconds. */
+  now(): number
 }
 
 /** The end of what a failed command said, on one line. */
@@ -230,42 +311,84 @@ async function deploy(deps: UpdateDeps, commit: string): Promise<string | null> 
   return null
 }
 
-/** Sends the one push for a commit that failed twice, through `engine:push`. Fail-open. */
-async function pushFailure(deps: UpdateDeps, commit: string): Promise<void> {
-  const body = `The engine update could not deploy ${commit.slice(0, 7)} of ${REPO} ` +
-    `${MAX_FAILURES} times and skips it until main moves. ` +
-    `Read why: journalctl --user -u ringmaster-next-engine-update.service`
+/** Where a push sends the reader to learn why. */
+const READ_WHY = `Read why: journalctl --user -u ringmaster-next-engine-update.service`
+
+/** Sends one push through `engine:push` and logs it; answers whether it went out. Fail-open. */
+async function push(deps: UpdateDeps, flags: string[], title: string, body: string) {
   const result = await deps.run(
-    [`deno`, `task`, `engine:push`, `--urgent`, `--title`, `ringmaster-next: deploy failed`, body],
+    [`deno`, `task`, `engine:push`, ...flags, `--title`, title, body],
     DEADLINE_MS.push,
   )
   deps.log(JSON.stringify({
     msg: `engine-update push`,
+    title,
     success: result.success,
     ...(result.success ? {} : { error: said(result) }),
   }))
+  return result.success
 }
+
+/**
+ * Records that the pass deployed nothing for `reason` ({@link afterSkip}), sends the one push of
+ * a hold that reached {@link HOLD_MS} and marks it pushed only when the push went out, so a
+ * failed push is retried next pass. Writes the state only when it changed.
+ */
+async function recordSkip(
+  deps: UpdateDeps,
+  state: UpdateState,
+  reason: SkipReason,
+  why: string,
+): Promise<void> {
+  const next = afterSkip(state, reason, why, deps.now())
+  let after = next.state
+  if (next.push && after.held) {
+    const since = new Date(after.held.since).toISOString()
+    const body = `The engine update has deployed nothing of ${REPO} since ${since}: ${why}. ` +
+      READ_WHY
+    if (await push(deps, [], `ringmaster-next: update stuck`, body)) {
+      after = { ...after, held: { ...after.held, pushed: true } }
+    }
+  }
+  if (after !== state) await deps.writeState(after)
+}
+
+/** The message of a thrown value. */
+const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
 /** One pass: gather, decide, act, record. Never throws. */
 export async function updatePass(deps: UpdateDeps): Promise<PassResult> {
+  let state: UpdateState | null = null
   try {
-    const state = await deps.readState()
+    state = await deps.readState()
     const action = decide(await gather(deps, state))
     if (action.act === UpdateAct.Skip) {
+      await recordSkip(deps, state, action.reason, action.why)
       return { success: true, output: `deployed nothing: ${action.why}` }
     }
     const short = action.commit.slice(0, 7)
     const failed = await deploy(deps, action.commit)
     const next = afterDeploy(state, action.commit, failed === null)
     await deps.writeState(next.state)
-    if (next.push) await pushFailure(deps, action.commit)
+    if (next.push) {
+      const body = `The engine update could not deploy ${short} of ${REPO} ` +
+        `${MAX_FAILURES} times and skips it until main moves. ${READ_WHY}`
+      await push(deps, [`--urgent`], `ringmaster-next: deploy failed`, body)
+    }
     if (failed === null) return { success: true, output: `deployed ${short}` }
     return {
       success: false,
       error: `deploy of ${short} failed (${next.state.failures} of ${MAX_FAILURES}): ${failed}`,
     }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : String(error) }
+    const failure = message(error)
+    // A failure to record it must not hide the failure itself.
+    if (state) {
+      await recordSkip(deps, state, SkipReason.Error, failure).catch((cause) =>
+        deps.log(JSON.stringify({ msg: `engine-update record failed`, error: message(cause) }))
+      )
+    }
+    return { success: false, error: failure }
   }
 }
 
@@ -304,6 +427,7 @@ export async function main(env: EnvReader = processEnv): Promise<number> {
         })
       },
       log: (line) => console.log(line),
+      now: Date.now,
     })
   } catch (error) {
     result = { success: false, error: error instanceof Error ? error.message : String(error) }

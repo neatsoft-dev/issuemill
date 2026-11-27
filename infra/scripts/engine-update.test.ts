@@ -7,11 +7,13 @@ import {
   afterDeploy,
   decide,
   type Facts,
+  HOLD_MS,
   MAX_FAILURES,
   NOTHING_DEPLOYED,
   PERMISSIONS,
   readUpdateState,
   REPO,
+  SkipReason,
   UpdateAct,
   type UpdateDeps,
   updatePass,
@@ -21,6 +23,8 @@ import {
 
 const NEW = `a`.repeat(40)
 const OLD = `b`.repeat(40)
+/** The fake clock's start: 2026-11-27 12:00 UTC. */
+const T0 = Date.UTC(2026, 10, 27, 12)
 
 const facts = (over: Partial<Facts> = {}): Facts => ({
   origin: NEW,
@@ -34,7 +38,8 @@ const facts = (over: Partial<Facts> = {}): Facts => ({
 })
 
 Deno.test(`decide deploys main only when it is ahead, green and the checkout is clean`, () => {
-  const cases: [string, Partial<Facts>, string | null][] = [
+  const { Deployed, FailedTwice, Origin, Branch, Dirty, NoFastForward, Checks } = SkipReason
+  const cases: [string, Partial<Facts>, [SkipReason, string] | null][] = [
     [`ahead and green`, {}, null],
     [`nothing deployed yet`, { state: NOTHING_DEPLOYED }, null],
     [`one earlier failure`, { state: { deployed: OLD, tried: NEW, failures: 1 } }, null],
@@ -42,42 +47,50 @@ Deno.test(`decide deploys main only when it is ahead, green and the checkout is 
     [
       `nothing new`,
       { state: { deployed: NEW, tried: NEW, failures: 0 } },
-      `aaaaaaa is deployed already`,
+      [Deployed, `aaaaaaa is deployed already`],
     ],
     [
       `two failures`,
       { state: { deployed: OLD, tried: NEW, failures: MAX_FAILURES } },
-      `aaaaaaa failed to deploy 2 times; waiting for a newer commit`,
+      [FailedTwice, `aaaaaaa failed to deploy 2 times; waiting for a newer commit`],
     ],
     [
       `another repository`,
       { originUrl: `git@github.com:someone/ringmaster-next.git` },
-      `the checkout's origin is not spy4x/ringmaster-next`,
+      [Origin, `the checkout's origin is not spy4x/ringmaster-next`],
     ],
-    [`another branch`, { branch: `feat/x` }, `the checkout is on feat/x, not main`],
-    [`a detached head`, { branch: null }, `the checkout is on a detached head, not main`],
-    [`dirty`, { dirty: true }, `the checkout has uncommitted or untracked changes`],
-    [`diverged`, { fastForward: false }, `the checkout cannot fast-forward to aaaaaaa`],
-    [`running`, { checks: { state: `PENDING` } }, `the checks of aaaaaaa still run`],
-    [`expected`, { checks: { state: `EXPECTED` } }, `the checks of aaaaaaa still run`],
-    [`red`, { checks: { state: `FAILURE` } }, `the checks of aaaaaaa are red`],
-    [`errored`, { checks: { state: `ERROR` } }, `the checks of aaaaaaa are red`],
-    [`no checks`, { checks: { state: null } }, `aaaaaaa has no checks`],
+    [`another branch`, { branch: `feat/x` }, [Branch, `the checkout is on feat/x, not main`]],
+    [
+      `a detached head`,
+      { branch: null },
+      [Branch, `the checkout is on a detached head, not main`],
+    ],
+    [`dirty`, { dirty: true }, [Dirty, `the checkout has uncommitted or untracked changes`]],
+    [
+      `diverged`,
+      { fastForward: false },
+      [NoFastForward, `the checkout cannot fast-forward to aaaaaaa`],
+    ],
+    [`running`, { checks: { state: `PENDING` } }, [Checks, `the checks of aaaaaaa still run`]],
+    [`expected`, { checks: { state: `EXPECTED` } }, [Checks, `the checks of aaaaaaa still run`]],
+    [`red`, { checks: { state: `FAILURE` } }, [Checks, `the checks of aaaaaaa are red`]],
+    [`errored`, { checks: { state: `ERROR` } }, [Checks, `the checks of aaaaaaa are red`]],
+    [`no checks`, { checks: { state: null } }, [Checks, `aaaaaaa has no checks`]],
     [
       `not on GitHub`,
       { checks: { missing: true } },
-      `aaaaaaa is not among the newest commits of spy4x/ringmaster-next on GitHub`,
+      [Checks, `aaaaaaa is not among the newest commits of spy4x/ringmaster-next on GitHub`],
     ],
     [
       `unreadable checks`,
       { checks: { error: `gh: timeout` } },
-      `the checks of aaaaaaa could not be read: gh: timeout`,
+      [Checks, `the checks of aaaaaaa could not be read: gh: timeout`],
     ],
   ]
-  for (const [name, over, why] of cases) {
-    const expected = why === null
+  for (const [name, over, skip] of cases) {
+    const expected = skip === null
       ? { act: UpdateAct.Deploy, commit: NEW }
-      : { act: UpdateAct.Skip, why }
+      : { act: UpdateAct.Skip, reason: skip[0], why: skip[1] }
     expect({ name, action: decide(facts(over)) }).toEqual({ name, action: expected })
   }
 })
@@ -91,7 +104,7 @@ Deno.test(`afterDeploy pushes once, on the second failure of one commit`, () => 
   expect(afterDeploy(second.state, NEW, false).push).toBe(false)
   expect(afterDeploy(second.state, OLD, false).state.failures).toBe(1)
   expect(afterDeploy(first.state, NEW, true)).toEqual({
-    state: { deployed: NEW, tried: NEW, failures: 0 },
+    state: { deployed: NEW, tried: NEW, failures: 0, held: null },
     push: false,
   })
 })
@@ -112,6 +125,7 @@ function host(
 ) {
   const ran: string[] = []
   const written: UpdateState[] = []
+  const clock = { now: T0 }
   const defaults: Record<string, RunCommandResult> = {
     "git rev-parse --verify --quiet origin/main^{commit}": ok(`${NEW}\n`),
     "git remote get-url origin": ok(`git@github.com:spy4x/ringmaster-next.git\n`),
@@ -122,7 +136,9 @@ function host(
     run(argv) {
       const key = argv.join(` `)
       ran.push(key)
-      return Promise.resolve(answers[key] ?? defaults[key] ?? ok())
+      // A push's argv ends in its body, so a push is answered by its first three words.
+      const command = argv.slice(0, 3).join(` `)
+      return Promise.resolve(answers[key] ?? answers[command] ?? defaults[key] ?? ok())
     },
     github: {
       mainCommits(repo) {
@@ -137,8 +153,9 @@ function host(
       return Promise.resolve()
     },
     log() {},
+    now: () => clock.now,
   }
-  return { deps, ran, written }
+  return { deps, ran, written, clock }
 }
 
 const DEPLOY_STEPS = [
@@ -151,7 +168,7 @@ Deno.test(`a pass with main ahead and green deploys it and records the commit`, 
   const { deps, ran, written } = host()
   expect(await updatePass(deps)).toEqual({ success: true, output: `deployed aaaaaaa` })
   expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
-  expect(written).toEqual([{ deployed: NEW, tried: NEW, failures: 0 }])
+  expect(written).toEqual([{ deployed: NEW, tried: NEW, failures: 0, held: null }])
 })
 
 Deno.test(`a pass with red checks or a dirty checkout deploys nothing and says why`, async () => {
@@ -167,9 +184,10 @@ Deno.test(`a pass with red checks or a dirty checkout deploys nothing and says w
   })
   const diverged = host({ [`git merge-base --is-ancestor HEAD ${NEW}`]: no(1) })
   expect((await updatePass(diverged.deps)).success).toBe(true)
-  for (const { ran, written } of [red, dirty, diverged]) {
+  const reasons = [SkipReason.Checks, SkipReason.Dirty, SkipReason.NoFastForward]
+  for (const [i, { ran, written }] of [red, dirty, diverged].entries()) {
     expect(ran.filter((key) => DEPLOY_STEPS.includes(key))).toEqual([])
-    expect(written).toEqual([])
+    expect(written.map(({ held }) => held?.reason)).toEqual([reasons[i]])
   }
 })
 
@@ -191,6 +209,204 @@ Deno.test(`a deploy that fails twice for one commit pushes once and is not tried
   expect(pushes[0]).toContain(`aaaaaaa`)
   expect(ran.filter((key) => key === `deno task deploy`)).toHaveLength(2)
   expect(written.map(({ failures }) => failures)).toEqual([1, 2])
+})
+
+const MIN = 60_000
+const NEWER = `c`.repeat(40)
+const DIRTY = { "git status --porcelain": ok(`?? stray.txt\n`) }
+const DIRTY_WHY = `the checkout has uncommitted or untracked changes`
+type Held = NonNullable<UpdateState[`held`]>
+const dirtySince = (since: number, pushed = false): Held => ({
+  reason: SkipReason.Dirty,
+  why: DIRTY_WHY,
+  since,
+  pushed,
+})
+const holding = (held: Held | null, over: Partial<UpdateState> = {}): UpdateState => ({
+  deployed: OLD,
+  tried: OLD,
+  failures: 0,
+  held,
+  ...over,
+})
+/** The stuck pushes a fake host ran: `engine:push` with that title and no `--urgent`. */
+const stuckPushes = (ran: string[]) =>
+  ran.filter((key) => key.startsWith(`deno task engine:push --title ringmaster-next: update stuck`))
+
+Deno.test(`a first skip starts a hold at now and pushes nothing`, async () => {
+  const { deps, ran, written } = host(DIRTY)
+  expect(await updatePass(deps)).toEqual({
+    success: true,
+    output: `deployed nothing: ${DIRTY_WHY}`,
+  })
+  expect(written).toEqual([holding(dirtySince(T0))])
+  expect(stuckPushes(ran)).toEqual([])
+})
+
+Deno.test(`a hold of 59 minutes pushes nothing and keeps its start`, async () => {
+  const { deps, ran, written, clock } = host(DIRTY, undefined, holding(dirtySince(T0)))
+  clock.now = T0 + 59 * MIN
+  await updatePass(deps)
+  expect(stuckPushes(ran)).toEqual([])
+  expect(await deps.readState()).toEqual(holding(dirtySince(T0)))
+  expect(written).toEqual([])
+})
+
+Deno.test(`a hold of 60 minutes pushes once, not urgent, and records the push`, async () => {
+  const { deps, ran, written, clock } = host(DIRTY, undefined, holding(dirtySince(T0)))
+  clock.now = T0 + HOLD_MS
+  expect((await updatePass(deps)).success).toBe(true)
+  const pushes = stuckPushes(ran)
+  expect(pushes).toHaveLength(1)
+  expect(pushes[0]).toContain(DIRTY_WHY)
+  expect(pushes[0]).toContain(`since 2026-11-27T12:00:00.000Z`)
+  expect(pushes[0]).toContain(`journalctl --user -u ringmaster-next-engine-update.service`)
+  expect(ran.some((key) => key.includes(`--urgent`))).toBe(false)
+  expect(written).toEqual([holding(dirtySince(T0, true))])
+})
+
+Deno.test(`a hold pushed already pushes nothing three hours on`, async () => {
+  const { deps, ran, clock } = host(DIRTY, undefined, holding(dirtySince(T0, true)))
+  clock.now = T0 + 180 * MIN
+  await updatePass(deps)
+  expect(stuckPushes(ran)).toEqual([])
+})
+
+Deno.test(`a new reason starts a new hold, which pushes an hour later`, async () => {
+  const branch = { "git symbolic-ref --quiet --short HEAD": ok(`feat/x\n`) }
+  const { deps, ran, written, clock } = host(branch, undefined, holding(dirtySince(T0, true)))
+  clock.now = T0 + 180 * MIN
+  await updatePass(deps)
+  expect(written.at(-1)?.held).toEqual({
+    reason: SkipReason.Branch,
+    why: `the checkout is on feat/x, not main`,
+    since: T0 + 180 * MIN,
+    pushed: false,
+  })
+  expect(stuckPushes(ran)).toEqual([])
+  clock.now += HOLD_MS
+  await updatePass(deps)
+  expect(stuckPushes(ran)).toHaveLength(1)
+  expect(stuckPushes(ran)[0]).toContain(`feat/x`)
+})
+
+Deno.test(`main deployed already or failed twice clears the hold without a push`, async () => {
+  const states = [
+    holding(dirtySince(T0), { deployed: NEW, tried: NEW }),
+    holding(dirtySince(T0), { tried: NEW, failures: MAX_FAILURES }),
+  ]
+  for (const state of states) {
+    const { deps, ran, written, clock } = host(DIRTY, undefined, state)
+    clock.now = T0 + HOLD_MS
+    await updatePass(deps)
+    expect(written).toEqual([{ ...state, held: null }])
+    expect(ran.filter((key) => key.startsWith(`deno task engine:push`))).toEqual([])
+  }
+})
+
+Deno.test(`a hold is one reason, however its text changes as main moves`, async () => {
+  const commits: MainCommit[] = [{ oid: NEW, state: `PENDING`, contexts: [] }]
+  const answers: Record<string, RunCommandResult> = {}
+  const { deps, ran, written, clock } = host(answers, commits)
+  await updatePass(deps)
+  answers[`git rev-parse --verify --quiet origin/main^{commit}`] = ok(`${NEWER}\n`)
+  commits.unshift({ oid: NEWER, state: `PENDING`, contexts: [] })
+  clock.now = T0 + HOLD_MS
+  await updatePass(deps)
+  expect(stuckPushes(ran)).toHaveLength(1)
+  expect(stuckPushes(ran)[0]).toContain(`the checks of ccccccc still run`)
+  expect(written.at(-1)?.held).toEqual({
+    reason: SkipReason.Checks,
+    why: `the checks of ccccccc still run`,
+    since: T0,
+    pushed: true,
+  })
+})
+
+Deno.test(`a stuck push that fails is not recorded and goes out next pass`, async () => {
+  const answers: Record<string, RunCommandResult> = {
+    ...DIRTY,
+    "deno task engine:push": no(1, `ntfy down`),
+  }
+  const { deps, ran, clock } = host(answers, undefined, holding(dirtySince(T0)))
+  clock.now = T0 + HOLD_MS
+  expect((await updatePass(deps)).success).toBe(true)
+  expect(stuckPushes(ran)).toHaveLength(1)
+  expect((await deps.readState()).held?.pushed).toBe(false)
+  delete answers[`deno task engine:push`]
+  clock.now += 5 * MIN
+  await updatePass(deps)
+  expect(stuckPushes(ran)).toHaveLength(2)
+  expect((await deps.readState()).held?.pushed).toBe(true)
+})
+
+Deno.test(`a pass that fails for an hour pushes once and still fails`, async () => {
+  const { deps, ran, written, clock } = host({
+    "git fetch --quiet origin main": no(128, `no network`),
+  })
+  const failed = { success: false, error: `git fetch failed: no network` }
+  expect(await updatePass(deps)).toEqual(failed)
+  clock.now = T0 + HOLD_MS
+  expect(await updatePass(deps)).toEqual(failed)
+  expect(stuckPushes(ran)).toHaveLength(1)
+  expect(stuckPushes(ran)[0]).toContain(`git fetch failed: no network`)
+  expect(written.at(-1)?.held).toEqual({
+    reason: SkipReason.Error,
+    why: `git fetch failed: no network`,
+    since: T0,
+    pushed: true,
+  })
+})
+
+Deno.test(`a failed pass whose state cannot be written still reports its own error`, async () => {
+  const { deps } = host({ "git fetch --quiet origin main": no(128, `no network`) })
+  deps.writeState = () => Promise.reject(new Error(`disk full`))
+  expect(await updatePass(deps)).toEqual({ success: false, error: `git fetch failed: no network` })
+})
+
+Deno.test(`a deploy clears the hold, so a later skip pushes again an hour on`, async () => {
+  const commits: MainCommit[] = [{ oid: NEW, state: `SUCCESS`, contexts: [] }]
+  const answers: Record<string, RunCommandResult> = {}
+  const { deps, ran, written, clock } = host(answers, commits, holding(dirtySince(T0, true)))
+  clock.now = T0 + 180 * MIN
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed aaaaaaa` })
+  expect(written.at(-1)).toEqual({ deployed: NEW, tried: NEW, failures: 0, held: null })
+  Object.assign(answers, DIRTY, {
+    "git rev-parse --verify --quiet origin/main^{commit}": ok(`${NEWER}\n`),
+  })
+  commits.unshift({ oid: NEWER, state: `SUCCESS`, contexts: [] })
+  await updatePass(deps)
+  expect(written.at(-1)?.held).toEqual(dirtySince(T0 + 180 * MIN))
+  clock.now += HOLD_MS
+  await updatePass(deps)
+  expect(stuckPushes(ran)).toHaveLength(1)
+})
+
+Deno.test(`a deploy that fails once leaves the hold as it was`, async () => {
+  const held = dirtySince(T0, true)
+  const { deps, written } = host({ "deno task deploy": no(1, `ssh: refused`) }, undefined, {
+    ...holding(held),
+  })
+  expect((await updatePass(deps)).success).toBe(false)
+  expect(written).toEqual([holding(held, { tried: NEW, failures: 1 })])
+})
+
+Deno.test(`a skip that changes nothing writes no state`, async () => {
+  const state = holding({
+    reason: SkipReason.Checks,
+    why: `the checks of aaaaaaa still run`,
+    since: T0,
+    pushed: false,
+  })
+  const { deps, ran, written, clock } = host(
+    {},
+    [{ oid: NEW, state: `PENDING`, contexts: [] }],
+    state,
+  )
+  clock.now = T0 + 5 * MIN
+  expect((await updatePass(deps)).success).toBe(true)
+  expect(written).toEqual([])
+  expect(stuckPushes(ran)).toEqual([])
 })
 
 Deno.test(`a commit id that is not 40 hex characters reaches no command`, async () => {
@@ -227,6 +443,23 @@ Deno.test(`a missing or unreadable state file means nothing deployed yet`, async
     tried: NEW,
     failures: 0,
   })
+})
+
+Deno.test(`a state file written before the hold existed reads as is`, async () => {
+  // The live file's shape on the day the hold was added: no `held` key.
+  const live = { deployed: NEW, tried: NEW, failures: 0 }
+  const held = holding(dirtySince(T0, true))
+  const files = new Map([[`/s/live.json`, JSON.stringify(live)], [
+    `/s/held.json`,
+    JSON.stringify(held),
+  ], [`/s/bad-held.json`, JSON.stringify({ ...live, held: { reason: 99 } })]])
+  // deno-lint-ignore no-explicit-any
+  const fs = { readText: (path: string) => Promise.resolve(files.get(path) ?? null) } as any
+  const read = await readUpdateState(fs, `/s/live.json`)
+  expect(read).toEqual(live)
+  expect(`held` in read).toBe(false)
+  expect(await readUpdateState(fs, `/s/held.json`)).toEqual(held)
+  expect(await readUpdateState(fs, `/s/bad-held.json`)).toEqual(NOTHING_DEPLOYED)
 })
 
 Deno.test(`the checkout and state file default under HOME unless named`, () => {

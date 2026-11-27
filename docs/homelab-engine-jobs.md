@@ -170,6 +170,17 @@ commit sends one urgent push, `ringmaster-next: deploy failed`, through `engine:
 ([engine-pushes.md](engine-pushes.md)), and that commit is skipped until `main` moves. To retry it
 sooner, delete the state file.
 
+The file also holds why the update is stuck: the skip reason of the last pass (a checkout off
+`main`, dirty or diverged, checks not green, or a pass that failed before it could decide) and when
+that reason first held. The reason is a key, not the text, so checks that still run while `main`
+moves count as one hold. When one reason has held for an hour while `origin/main` is ahead of the
+deployed commit, the pass sends one push (a pass that fails cannot tell whether `main` is ahead,
+so failing for an hour pushes either way), `ringmaster-next: update stuck`, naming the reason and
+since when; a push that fails is sent again the next pass. A new reason starts a new hold, and a
+successful deploy clears it, so a later skip pushes again. Main deployed already, or a commit
+skipped after two failures, clears the hold and never pushes. A pass that changes nothing in the
+hold does not write the file.
+
 The deploy needs the age key in place and SSH to `spy4x@localhost` with a key and no agent, as the
 unit has none.
 
