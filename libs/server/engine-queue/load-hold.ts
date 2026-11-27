@@ -6,7 +6,12 @@
  * @module
  */
 import { type } from "arktype"
-import type { LoadLimits } from "@domain/engine"
+import {
+  DEFAULT_CI_PENDING,
+  DEFAULT_FINISH_CAP,
+  DEFAULT_PRESSURE_PERCENT,
+  type LoadLimits,
+} from "@domain/engine"
 
 /** The `engine_meta` key of the CPU pressure limit in percent, 0 for off. */
 export const PRESSURE_KEY = `cpu_pressure_percent`
@@ -19,12 +24,7 @@ export const CI_OTHER_KEY = `ci_pending_other_limit`
 /** The `engine_meta` key of how many finishing runs may be active in a held pass. */
 export const FINISH_CAP_KEY = `load_finish_cap`
 
-/** The CPU pressure limit without a valid setting. */
-export const DEFAULT_PRESSURE_PERCENT = 40
-/** The CI backlog limit without a valid setting: the agents' CI slots. */
-export const DEFAULT_CI_PENDING = 4
-/** The finishing-run cap without a valid setting. */
-export const DEFAULT_FINISH_CAP = 2
+export { DEFAULT_CI_PENDING, DEFAULT_FINISH_CAP, DEFAULT_PRESSURE_PERCENT }
 
 /** The CPU pressure of the user's own processes, where the lead's runs live (cgroup v2). */
 export const PRESSURE_FILE = `/sys/fs/cgroup/user.slice/cpu.pressure`

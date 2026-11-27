@@ -3,19 +3,24 @@
  * (`createBudget` in `budget-actions.ts`) and each project's lead limit through the project
  * page's own write path ({@link createLeadLimit}), with what landed shown in the Limits page's
  * reads; and the engine's pause, lead ceiling and each project's live switch
- * (spy4x/ringmaster-next#274), through their own commands.
+ * (spy4x/ringmaster-next#274) and the load limits (spy4x/ringmaster-next#337), through their own
+ * commands.
  *
  * @module
  */
 import { type Signal, signal } from "@preact/signals"
+import { type } from "arktype"
 import {
   type CeilingChange,
+  type LoadLimits,
+  type LoadLimitsChange,
   type PauseChange,
   projectLabel,
   type ProjectLiveChange,
 } from "@domain/engine"
 import { RealtimeRequestError } from "@spy4x/realtime"
 import { usd } from "@ui/engine-overview-text.ts"
+import type { LoadLimitsRefusal } from "@ui/limits-screen.tsx"
 import { LIMITS_TEXT } from "@ui/limits-text.ts"
 import { leadLimitNote } from "@ui/project-text.ts"
 import { callCommand } from "../modules.ts"
@@ -74,7 +79,12 @@ export interface LimitsEngineDependencies {
   setCeiling: (body: { value: number; expected: number }) => Promise<CeilingChange>
   /** The command `engine.project.live`; a refusal rejects with `RealtimeRequestError`. */
   setLive: (body: { name: string; live: boolean }) => Promise<ProjectLiveChange>
-  /** A pause, ceiling or live switch the API confirmed or a 409 named, for the read to show. */
+  /** The command `engine.load_limits.set`; a refusal rejects with `RealtimeRequestError`. */
+  setLoadLimits: (body: { value: LoadLimits; expected: LoadLimits }) => Promise<LoadLimitsChange>
+  /**
+   * A pause, ceiling, load limits or live switch the API confirmed or a 409 named, for the read to
+   * show.
+   */
   applied: (change: Partial<EngineSettings> | { name: string; live: boolean }) => void
 }
 
@@ -99,6 +109,7 @@ export const limitsEngineHttp: LimitsEngineDependencies = {
   setPause: (body) => callCommand(`engine.pause.set`, body),
   setCeiling: (body) => callCommand(`engine.ceiling.set`, body),
   setLive: (body) => callCommand(`engine.project.live`, body),
+  setLoadLimits: (body) => callCommand(`engine.load_limits.set`, body),
   applied: applyEngine,
 }
 
@@ -119,6 +130,27 @@ function pauseNow(cause: unknown): string | null | undefined {
   return typeof current === `string` || current === null ? current : undefined
 }
 
+/** Load limits as a 409 names them. */
+const LoadLimitsNow = type({
+  pressure: `number.integer`,
+  ci: `number.integer`,
+  pressureOther: `number.integer`,
+  ciOther: `number.integer`,
+  finishCap: `number.integer`,
+})
+
+/** The load limits a `LOAD_LIMITS_CHANGED` refusal names (`details.current`), else `undefined`. */
+function loadLimitsNow(cause: unknown): LoadLimits | undefined {
+  if (!(cause instanceof RealtimeRequestError) || cause.code !== `conflict`) return undefined
+  const current = LoadLimitsNow((cause.details as { current?: unknown } | undefined)?.current)
+  return current instanceof type.errors ? undefined : current
+}
+
+const LOAD_KEYS = [`pressure`, `ci`, `pressureOther`, `ciOther`, `finishCap`] as const
+
+/** The keys whose limit differs between `a` and `b`, in the form's order. */
+const loadChanges = (a: LoadLimits, b: LoadLimits) => LOAD_KEYS.filter((key) => a[key] !== b[key])
+
 /** A toast the Limits page raises, as the app's toast store takes it. */
 export interface LimitsToast {
   id: string
@@ -134,6 +166,8 @@ export interface LimitsPagePorts {
   engine?: LimitsEngineDependencies
   /** Focuses the lead ceiling's stepper. */
   focusCeiling?: () => void
+  /** Focuses the load limits' Change button. */
+  focusLoadLimits?: () => void
   /** Raises a success toast; a toast with the same `id` replaces the one shown. */
   toast: (toast: LimitsToast) => void
   /** Focuses `name`'s lead limit stepper. */
@@ -149,7 +183,7 @@ export interface LimitsPagePorts {
  * the same way, with the two numbers swapped. A change that found the number set elsewhere already
  * gets no Undo: undoing would put back a number this page never confirmed. The budget has its own
  * saver (`createBudget` in `budget-actions.ts`). The lead ceiling saves the same way as a lead
- * limit; the pause and each live switch save once, after the screen's dialog confirmed them, with a
+ * limit; the load limits save once from their dialog, with Undo; the pause and each live switch save once, after the screen's dialog confirmed them, with a
  * toast and no Undo.
  */
 export function createLimitsPage(ports: LimitsPagePorts) {
@@ -292,6 +326,62 @@ export function createLimitsPage(ports: LimitsPagePorts) {
     }
   }
 
+  /** Why the last Undo of the load limits was not saved, or `null`; the dialog shows its own. */
+  const loadLimitsMessage = signal<string | null>(null)
+
+  /**
+   * Saves the load limits `next` over `known`, the limits the page last read. Limits equal to
+   * `known` send nothing. A save that landed is put into the read and toasted with what changed and
+   * Undo, which focuses the Change button and saves `known` back over `next`; one the API found
+   * set already gets no Undo. Resolves with `null`, or with the refusal's words and, after a 409,
+   * the limits now (also put into the read), for the dialog to show.
+   */
+  async function changeLoadLimits(
+    next: LoadLimits,
+    known: LoadLimits,
+  ): Promise<LoadLimitsRefusal | null> {
+    loadLimitsMessage.value = null
+    if (loadChanges(next, known).length === 0) return null
+    try {
+      const change = await engine.setLoadLimits({ value: next, expected: known })
+      engine.applied({ loadLimits: change.limits })
+      if (disposed) return null
+      const changed = loadChanges(change.previous, change.limits)
+      if (changed.length === 0) {
+        ports.toast({
+          id: LIMITS_ENGINE_TOAST,
+          title: LIMITS_TEXT.loadAlready,
+          body: LIMITS_TEXT.leadLimitAlready,
+          dataE2E: `limits-load-toast`,
+        })
+        return null
+      }
+      const { limits, previous } = change
+      ports.toast({
+        id: LIMITS_ENGINE_TOAST,
+        title: LIMITS_TEXT.loadSet,
+        body: changed.map((key) => LIMITS_TEXT.loadChanged[key](previous[key], limits[key]))
+          .join(` `),
+        dataE2E: `limits-load-toast`,
+        action: {
+          label: LIMITS_TEXT.undo,
+          dataE2E: `limits-load-undo`,
+          onAction: () => {
+            ports.focusLoadLimits?.()
+            void changeLoadLimits(previous, limits).then((refused) => {
+              if (refused && !disposed) loadLimitsMessage.value = refused.message
+            })
+          },
+        },
+      })
+      return null
+    } catch (cause) {
+      const current = loadLimitsNow(cause)
+      if (current) engine.applied({ loadLimits: current })
+      return { message: refusalWords(cause, LIMITS_TEXT.loadFailed), current }
+    }
+  }
+
   /** Closes the page: saves still on their way report nothing. */
   function dispose(): void {
     disposed = true
@@ -308,6 +398,8 @@ export function createLimitsPage(ports: LimitsPagePorts) {
     changePause,
     liveMessage,
     changeLive,
+    loadLimitsMessage,
+    changeLoadLimits,
     dispose,
   }
 }

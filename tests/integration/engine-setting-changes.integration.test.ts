@@ -11,6 +11,7 @@ import { readProjectList } from "@server/engine-overview/project-list.ts"
 import { setBudget } from "@server/engine-settings/budget.ts"
 import { setCeiling } from "@server/engine-settings/ceiling.ts"
 import { setLeadLimit } from "@server/engine-settings/lead-limit.ts"
+import { readLoadLimits, setLoadLimits } from "@server/engine-settings/load-limits.ts"
 import { setProjectLive } from "@server/engine-settings/live.ts"
 import { setPause } from "@server/engine-settings/pause.ts"
 import { applyMigrations } from "./migrations.ts"
@@ -84,6 +85,7 @@ Deno.test(`a setting never changed here has no change`, async () => {
       pause: null,
       ceiling: null,
       budget: null,
+      loadLimits: null,
       leadLimit: {},
       live: {},
     })
@@ -180,5 +182,18 @@ Deno.test(`a project's live switch and lead limit each keep their own change`, a
     const read = await changes(app)
     expect(read.leadLimit.alpha?.by).toBe(`Lead Setter`)
     expect(read.live.alpha?.by).toBe(`Live Setter`)
+  })
+})
+
+Deno.test(`a load-limits set names who set them and when, and no other setting`, async () => {
+  await withSchema(async (sql, app) => {
+    const owner = await account(sql, `Ada`, `Lovelace`)
+    const known = await readLoadLimits(sql)
+    const value = { ...known, pressure: 60, finishCap: 3 }
+    expect((await setLoadLimits(sql, value, known, by(owner))).outcome).toBe(`set`)
+    const [{ at }] = await sql<{ at: Date }[]>`SELECT created_at AS at FROM audit_events`
+    const read = await changes(app)
+    expect(read.loadLimits).toEqual({ at: at.toISOString(), by: `Ada Lovelace`, engine: false })
+    expect([read.pause, read.ceiling, read.budget]).toEqual([null, null, null])
   })
 })

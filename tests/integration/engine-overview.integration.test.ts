@@ -584,7 +584,7 @@ Deno.test(`the Runs page's list holds every run, newest first, with its queue ti
   })
 })
 
-Deno.test(`the Projects page lists every project with its running, lead limit, queued, needs-you, 7-day spend and live switch, and the own pause and the ceiling`, async () => {
+Deno.test(`the Projects page lists every project with its running, lead limit, queued, needs-you, 7-day spend and live switch, and the own pause, the ceiling and the load limits`, async () => {
   await withSchema(async (sql, app) => {
     const zondAsk = `0190f5c2-0000-7000-8000-0000000000e1`
     const zondAnswered = `0190f5c2-0000-7000-8000-0000000000e2`
@@ -640,7 +640,9 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
     await sql`INSERT INTO projects_added (name, repo) VALUES ('fresh', 'spy4x/fresh')`
     // The old engine's pause and ceiling, mirrored, and the new engine's own pause.
     await sql`INSERT INTO engine_meta (key, value)
-      VALUES ('paused', 'old engine pause'), ('max_leads', '3')
+      VALUES ('paused', 'old engine pause'), ('max_leads', '3'), ('cpu_pressure_percent', '30'),
+        ('ci_pending_limit', '6'), ('cpu_pressure_other_percent', '10'),
+        ('ci_pending_other_limit', '2'), ('load_finish_cap', '1')
       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`
     await sql`INSERT INTO engine_pause (reason) VALUES ('own pause')`
     // seed has a row but stays in shadow mode.
@@ -654,15 +656,33 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
       pause: `own pause`,
       ceiling: 3,
     })
+    // Without an own row, the load limits are the mirrored ones, as the tick reads them.
+    expect(shadow.loadLimits).toEqual({
+      pressure: 30,
+      ci: 6,
+      pressureOther: 10,
+      ciOther: 2,
+      finishCap: 1,
+    })
     expect(shadow.projects.some((row) => row.live)).toBe(false)
 
     await sql`INSERT INTO queue_projects (project, shadow, updated_at)
       VALUES ('zond', false, ${FIXTURE_NOW})`
     await sql`INSERT INTO engine_ceiling (max_leads, updated_by) VALUES (7, 1)`
+    await sql`INSERT INTO engine_load_limits (pressure, ci, pressure_other, ci_other, finish_cap, updated_by)
+      VALUES (55, 9, 25, 3, 0, 1)`
     const list = await readProjectList(app, new Date(FIXTURE_NOW))
     expect(await readProjectList(sql, new Date(FIXTURE_NOW))).toEqual(list)
     // The own ceiling wins over the mirrored one.
     expect({ pause: list.pause, ceiling: list.ceiling }).toEqual({ pause: `own pause`, ceiling: 7 })
+    // The own load limits win over the mirrored ones.
+    expect(list.loadLimits).toEqual({
+      pressure: 55,
+      ci: 9,
+      pressureOther: 25,
+      ciOther: 3,
+      finishCap: 0,
+    })
     const rows = list.projects
 
     // Exactly the projects with a page, in their order.

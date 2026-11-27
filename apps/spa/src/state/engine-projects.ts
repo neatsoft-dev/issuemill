@@ -10,8 +10,11 @@ import { apiFetch } from "./api.ts"
 /** The API path of every project's row, as the Projects page lists them. */
 export const ENGINE_PROJECTS_PATH = `/api/engine/projects`
 
-/** The engine-wide part of the read: its own pause and the lead ceiling, which Limits sets. */
-export type EngineSettings = Pick<EngineProjectList, `pause` | `ceiling`>
+/**
+ * The engine-wide part of the read: its own pause, the lead ceiling and the load limits (absent
+ * from an older server), which Limits sets.
+ */
+export type EngineSettings = Pick<EngineProjectList, `pause` | `ceiling` | `loadLimits`>
 
 /** One read's outcome: every project's row and the engine's settings, or why it failed. */
 export type EngineProjectsRead = ({ ok: true } & EngineProjectList) | {
@@ -62,7 +65,11 @@ export function createEngineProjectsStore(
       if (!current()) return
       if (result.ok) {
         projects.value = result.projects
-        engine.value = { pause: result.pause, ceiling: result.ceiling }
+        engine.value = {
+          pause: result.pause,
+          ceiling: result.ceiling,
+          loadLimits: result.loadLimits,
+        }
         changes.value = result.changes ?? null
         accounts.value = result.accounts ?? []
         error.value = null

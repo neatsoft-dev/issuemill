@@ -5,6 +5,7 @@ import { liveProjects } from "@server/engine-queue/store.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { readProjectAccounts } from "@server/engine-settings/account.ts"
 import { readCeiling } from "@server/engine-settings/ceiling.ts"
+import { readLoadLimits } from "@server/engine-settings/load-limits.ts"
 import { readAccountUsage } from "./accounts.ts"
 import { readProjectNames } from "./projects.ts"
 import { readSettingChanges } from "./setting-changes.ts"
@@ -39,9 +40,9 @@ export async function readRunningByProject(db: postgres.Sql): Promise<Map<string
  * queries, whatever the number of projects: each fact is read for every project at once and
  * counted in code, since a run's project comes from its issue and folder, and a session's from its
  * folder slug and the project names. Each row also says whether the project is live
- * ({@link liveProjects}), and the list carries the engine's own pause ({@link readOwnPause}) and
- * the lead ceiling ({@link readCeiling}): the values the Limits page's sets compare `expected`
- * with, who changed each Limits setting last ({@link readSettingChanges}), and every account
+ * ({@link liveProjects}), and the list carries the engine's own pause ({@link readOwnPause}), the
+ * lead ceiling ({@link readCeiling}) and the load limits in force ({@link readLoadLimits}): the
+ * values the Limits page's sets compare `expected` with, who changed each Limits setting last ({@link readSettingChanges}), and every account
  * with its usage ({@link readAccountUsage}).
  */
 export async function readProjectList(sql: postgres.Sql, now: Date): Promise<EngineProjectList> {
@@ -80,6 +81,7 @@ export async function readProjectList(sql: postgres.Sql, now: Date): Promise<Eng
       projects,
       pause: await readOwnPause(db),
       ceiling: await readCeiling(db),
+      loadLimits: await readLoadLimits(db),
       accounts: await readAccountUsage(db, names, now),
       changes: await readSettingChanges(db),
     }

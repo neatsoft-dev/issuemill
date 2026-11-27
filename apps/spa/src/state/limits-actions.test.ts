@@ -10,6 +10,8 @@ import type {
   CeilingChange,
   EngineOverview,
   LeadLimitChange,
+  LoadLimits,
+  LoadLimitsChange,
   PauseChange,
   ProjectListRow,
 } from "@domain/engine"
@@ -198,6 +200,10 @@ function fakeEngine(over: Partial<LimitsEngineDependencies> = {}) {
       seen.sent.push([`live`, body])
       return Promise.resolve({ ...body, previous: !body.live })
     },
+    setLoadLimits: (body) => {
+      seen.sent.push([`load`, body])
+      return Promise.resolve({ limits: body.value, previous: body.expected } as LoadLimitsChange)
+    },
     applied: (change) => seen.applied.push(change),
     ...over,
   }
@@ -206,6 +212,7 @@ function fakeEngine(over: Partial<LimitsEngineDependencies> = {}) {
     toast: (toast) => seen.toasts.push(toast),
     focusLeadLimit: (name) => seen.focused.push(`lead:${name}`),
     focusCeiling: () => seen.focused.push(`ceiling`),
+    focusLoadLimits: () => seen.focused.push(`load`),
     budgetUsd: () => 300,
   })
   return { seen, page }
@@ -315,6 +322,93 @@ describe(`A Limits page's lead ceiling`, () => {
   })
 })
 
+const LOAD: LoadLimits = { pressure: 40, ci: 4, pressureOther: 20, ciOther: 2, finishCap: 2 }
+
+describe(`A Limits page's load limits`, () => {
+  it(`sends the new limits over the ones read and toasts only what changed, with Undo that swaps them back`, async () => {
+    const { seen, page } = fakeEngine()
+    const next = { ...LOAD, pressure: 60, finishCap: 0 }
+    expect(await page.changeLoadLimits(next, LOAD)).toBeNull()
+    expect(seen.sent).toEqual([[`load`, { value: next, expected: LOAD }]])
+    expect(seen.applied).toEqual([{ loadLimits: next }])
+    const [toast] = seen.toasts
+    expect([toast.id, toast.title, toast.body]).toEqual([
+      LIMITS_ENGINE_TOAST,
+      `Load limits set.`,
+      `CPU: 40% → 60%. Finishing runs at once: 2 → none.`,
+    ])
+    toast.action!.onAction()
+    await settle()
+    expect(seen.focused).toEqual([`load`])
+    expect(seen.sent.at(-1)).toEqual([`load`, { value: LOAD, expected: next }])
+  })
+
+  it(`sends nothing and toasts nothing for the limits it has`, async () => {
+    const { seen, page } = fakeEngine()
+    expect(await page.changeLoadLimits({ ...LOAD }, LOAD)).toBeNull()
+    expect(seen.sent).toEqual([])
+    expect(seen.toasts).toEqual([])
+  })
+
+  it(`after a 409 gives the limits the answer names and the API's words, without a toast`, async () => {
+    const message = `The load limits changed since you opened this page. Nothing was saved.`
+    const now = { ...LOAD, ci: 9 }
+    const { seen, page } = fakeEngine({
+      setLoadLimits: () => Promise.reject(conflict(message, now)),
+    })
+    expect(await page.changeLoadLimits({ ...LOAD, pressure: 60 }, LOAD)).toEqual({
+      message,
+      current: now,
+    })
+    expect(seen.applied).toEqual([{ loadLimits: now }])
+    expect(seen.toasts).toEqual([])
+  })
+
+  it(`after any other refusal gives the API's words, or the connection's, and changes nothing shown`, async () => {
+    const { seen, page } = fakeEngine({
+      setLoadLimits: () =>
+        Promise.reject(new RealtimeRequestError(`forbidden`, `Only an admin changes the engine.`)),
+    })
+    expect(await page.changeLoadLimits({ ...LOAD, ci: 5 }, LOAD)).toEqual({
+      message: `Only an admin changes the engine.`,
+      current: undefined,
+    })
+    expect(seen.applied).toEqual([])
+    const lost = fakeEngine({ setLoadLimits: () => Promise.reject(new Error(`offline`)) })
+    expect((await lost.page.changeLoadLimits({ ...LOAD, ci: 5 }, LOAD))?.message).toBe(
+      `Couldn't change the load limits. Check your connection, then try again.`,
+    )
+  })
+
+  it(`offers no Undo for limits set elsewhere already`, async () => {
+    const next = { ...LOAD, ci: 5 }
+    const { seen, page } = fakeEngine({
+      setLoadLimits: () => Promise.resolve({ limits: next, previous: next }),
+    })
+    await page.changeLoadLimits(next, LOAD)
+    expect(seen.toasts.map(({ title, action }) => [title, action])).toEqual([
+      [`Load limits are already set.`, undefined],
+    ])
+  })
+
+  it(`shows why an Undo was refused under the row`, async () => {
+    let refuse = false
+    const { seen, page } = fakeEngine({
+      setLoadLimits: (body) =>
+        refuse
+          ? Promise.reject(
+            new RealtimeRequestError(`forbidden`, `Only an admin changes the engine.`),
+          )
+          : Promise.resolve({ limits: body.value, previous: body.expected }),
+    })
+    await page.changeLoadLimits({ ...LOAD, ci: 5 }, LOAD)
+    refuse = true
+    seen.toasts[0].action!.onAction()
+    await settle()
+    expect(page.loadLimitsMessage.value).toBe(`Only an admin changes the engine.`)
+  })
+})
+
 describe(`A Limits page's live switches`, () => {
   it(`send the project and its new mode, and toast it`, async () => {
     const { seen, page } = fakeEngine()
@@ -388,21 +482,23 @@ describe(`The Limits page's writes`, () => {
     ])
   })
 
-  it(`send the pause, the ceiling and a live switch to their own operations`, async () => {
+  it(`send the pause, the ceiling, a live switch and the load limits to their own operations`, async () => {
     const sent = await overHttp(() => Response.json({ result: {} }), async () => {
       await limitsEngineHttp.setPause({ value: `deploy freeze`, expected: null })
       await limitsEngineHttp.setCeiling({ value: 5, expected: 4 })
       await limitsEngineHttp.setLive({ name: `seed`, live: true })
+      await limitsEngineHttp.setLoadLimits({ value: LOAD, expected: LOAD })
     })
     expect(sent.map(({ path, body }) => [path, body])).toEqual([
       [`/api/call/engine.pause.set`, { value: `deploy freeze`, expected: null }],
       [`/api/call/engine.ceiling.set`, { value: 5, expected: 4 }],
       [`/api/call/engine.project.live`, { name: `seed`, live: true }],
+      [`/api/call/engine.load_limits.set`, { value: LOAD, expected: LOAD }],
     ])
     for (const { key } of sent) expect(key).toMatch(UUID_V7)
   })
 
-  it(`show a landed pause, ceiling and live switch in the projects read`, () => {
+  it(`show a landed pause, ceiling, load limits and live switch in the projects read`, () => {
     engineProjectsStore.projects.value = [
       {
         name: `financy`,
@@ -429,9 +525,14 @@ describe(`The Limits page's writes`, () => {
     try {
       limitsEngineHttp.applied({ pause: `deploy freeze` })
       limitsEngineHttp.applied({ ceiling: 6 })
+      limitsEngineHttp.applied({ loadLimits: LOAD })
       limitsEngineHttp.applied({ name: `seed`, live: true })
       limitsEngineHttp.applied({ name: `gone`, live: true })
-      expect(engineProjectsStore.engine.value).toEqual({ pause: `deploy freeze`, ceiling: 6 })
+      expect(engineProjectsStore.engine.value).toEqual({
+        pause: `deploy freeze`,
+        ceiling: 6,
+        loadLimits: LOAD,
+      })
       expect(engineProjectsStore.projects.value?.map((row) => row.live)).toEqual([false, true])
     } finally {
       engineProjectsStore.reset()

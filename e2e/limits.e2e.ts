@@ -11,7 +11,7 @@ import { signUpWithCode } from "./fixtures/sign-up.ts"
  * it, the budget's field saves a new budget with Undo, a limit changed elsewhere after the page
  * loaded survives the page's stale step,
  * the engine pauses with a reason and resumes through dialogs, the lead ceiling steps with Undo, a
- * live switch asks before it changes, and the page passes axe-core at 390 px without sideways
+ * live switch asks before it changes, the load limits change from their dialog with Undo, and the page passes axe-core at 390 px without sideways
  * scrolling, with every link at least 44 px tall.
  */
 
@@ -124,7 +124,7 @@ test.describe("the Limits page", () => {
       await expect(firstStepper).toHaveText("Off")
       await expect(secondStepper).toHaveText("Off")
 
-      // j starts at the pause button, then the lead ceiling, the budget and each row's stepper in
+      // j starts at the pause button, then the lead ceiling, the load hold's Change…, the budget and each row's stepper in
       // the list's order; k goes back. Other specs' projects may sort before these, so the steps
       // are counted by place in the list (the ceiling is the first spinbutton).
       const pauseButton = page.locator("[data-e2e=limits-pause]")
@@ -135,6 +135,8 @@ test.describe("the Limits page", () => {
       await expect(pauseButton).toBeFocused()
       await page.keyboard.press("j")
       await expect(steppers.nth(0)).toBeFocused()
+      await page.keyboard.press("j")
+      await expect(page.locator("[data-e2e=limits-load-change]")).toBeFocused()
       await page.keyboard.press("j")
       await expect(budgetButton).toBeFocused()
       await page.keyboard.press("j")
@@ -372,7 +374,86 @@ test.describe("the Limits page", () => {
       await cleanup(request, email)
     }
   })
+
+  test("the load limits change from their dialog by keyboard, Undo puts them back, and it passes axe-core at 390 px", async ({ page, request }) => {
+    test.setTimeout(120_000)
+    const email = `e2e-limits-load-${uuidV7().slice(-8)}@example.com`
+    let before: LoadLimits | null = null
+    try {
+      await signUpAdmin(request, email)
+      await signIn(page, email, password)
+      before = await loadNow(page)
+      await page.setViewportSize({ width: 390, height: 1200 })
+      const change = page.locator("[data-e2e=limits-load-change]")
+      await gotoApp(page, `/limits`, change)
+
+      // j walks to it after the pause button and the ceiling; Enter opens the dialog on its first
+      // field.
+      await press(page, "j")
+      await page.keyboard.press("j")
+      await page.keyboard.press("j")
+      await expect(change).toBeFocused()
+      await page.keyboard.press("Enter")
+      const dialog = page.locator("[data-e2e=limits-load-dialog]")
+      await expect(dialog.getByRole("heading")).toHaveText("Change load limits")
+      await expect(page.getByRole("textbox", { name: "CPU pressure above", exact: true }))
+        .toBeFocused()
+      expect(await violationsInMain(page), `Limits' load dialog at 390 px`).toEqual([])
+      await page.screenshot({ path: test.info().outputPath(`limits-load-dialog-390.png`) })
+
+      const from = before.ci
+      const to = from >= 99 ? from - 1 : from + 1
+      const ci = page.getByRole("textbox", { name: "CI workflows waiting above", exact: true })
+      await ci.fill(String(to))
+      await ci.press("Enter")
+      await expect(dialog).toBeHidden()
+      await expect(change).toBeFocused()
+      const toast = page.locator("[data-e2e=limits-load-toast]")
+      await expect(toast).toContainText("Load limits set.")
+      await expect(toast).toContainText(`CI: ${from || "off"} → ${to}.`)
+      expect(await loadNow(page)).toEqual({ ...before, ci: to })
+
+      await page.locator("[data-e2e=limits-load-undo]").click()
+      await expect(change).toBeFocused()
+      await expect.poll(() => loadNow(page)).toEqual(before)
+
+      expect(await violationsInMain(page), `Limits' load hold at 390 px`).toEqual([])
+      expect(await overflow(page), `Limits scrolls sideways at 390 px`).toBeLessThanOrEqual(0)
+      expect(await shortTargets(page), `targets under 44 px on Limits at 390 px`).toEqual([])
+      await page.screenshot({ path: test.info().outputPath(`limits-load-390.png`), fullPage: true })
+    } finally {
+      // The load limits are the whole stack's: put them back.
+      if (before !== null) {
+        const now = await loadNow(page)
+        if (JSON.stringify(now) !== JSON.stringify(before)) {
+          await callOperation(page, appBase, `engine.load_limits.set`, {
+            value: before,
+            expected: now,
+          })
+        }
+      }
+      await cleanup(request, email)
+    }
+  })
 })
+
+/** The load limits in force, as the projects read gives them. */
+interface LoadLimits {
+  pressure: number
+  ci: number
+  pressureOther: number
+  ciOther: number
+  finishCap: number
+}
+
+/** Reads {@link LoadLimits} with the page's own session. */
+async function loadNow(page: Page): Promise<LoadLimits> {
+  const response = await page.request.get(`${appBase}/api/engine/projects`)
+  expect(response.ok(), await response.text()).toBe(true)
+  const { loadLimits } = (await response.json()) as { loadLimits?: LoadLimits }
+  if (!loadLimits) throw new Error(`the projects read carries no load limits`)
+  return loadLimits
+}
 
 /** The engine's own pause and lead ceiling, and whether `name` is live, as the API reads them. */
 interface EngineNow {

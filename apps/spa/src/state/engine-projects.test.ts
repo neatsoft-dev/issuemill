@@ -44,6 +44,21 @@ describe(`engine projects store`, () => {
     expect(data.engine.value).toBeNull()
   })
 
+  it(`keeps the load limits from a read, none from an older server, and forgets them on reset`, async () => {
+    const { data, pending } = store()
+    data.open()
+    const loadLimits = { pressure: 40, ci: 4, pressureOther: 20, ciOther: 2, finishCap: 2 }
+    pending[0]({ ok: true, projects: [ROW], pause: null, ceiling: 0, loadLimits })
+    await Promise.resolve()
+    expect(data.engine.value?.loadLimits).toEqual(loadLimits)
+    void data.refresh()
+    pending[1]({ ok: true, projects: [ROW], pause: null, ceiling: 0 })
+    await Promise.resolve()
+    expect(data.engine.value?.loadLimits).toBeUndefined()
+    data.reset()
+    expect(data.engine.value).toBeNull()
+  })
+
   it(`keeps who changed each setting from a read, none from an older server, and forgets on reset`, async () => {
     const { data, pending } = store()
     data.open()
@@ -51,6 +66,7 @@ describe(`engine projects store`, () => {
       pause: { at: `2026-11-15T10:00:00.000Z`, by: null, engine: true },
       ceiling: null,
       budget: null,
+      loadLimits: null,
       leadLimit: {},
       live: {},
     }

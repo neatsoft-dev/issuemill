@@ -9,7 +9,7 @@ import { FakeTime } from "@std/testing/time"
 import { Window } from "happy-dom"
 import { render } from "preact"
 import { act } from "preact/test-utils"
-import type { ProjectListRow, SettingChanges } from "@domain/engine"
+import type { LoadLimits, ProjectListRow, SettingChanges } from "@domain/engine"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { createFormatters } from "@spy4x/time/format"
 import {
@@ -20,6 +20,9 @@ import {
   LimitsScreen,
   type LimitsScreenProps,
   liveId,
+  LOAD_BUTTON,
+  loadFieldId,
+  type LoadLimitsRefusal,
   PAUSE_BUTTON,
 } from "./limits-screen.tsx"
 import { BUDGET_TEXT } from "./budget-field.tsx"
@@ -79,6 +82,7 @@ interface Calls {
   pauses: (string | null)[]
   ceilings: number[]
   lives: [string, boolean][]
+  loads: LoadLimits[]
 }
 
 const newCalls = (): Calls => ({
@@ -88,6 +92,7 @@ const newCalls = (): Calls => ({
   pauses: [],
   ceilings: [],
   lives: [],
+  loads: [],
 })
 
 /** Renders the page with `props` over the defaults; a second call re-renders the same root. */
@@ -123,6 +128,10 @@ async function mount(
           }}
           ceilingState={{ value: null, message: null }}
           onCeiling={(next) => calls.ceilings.push(next)}
+          onLoadLimits={(next) => {
+            calls.loads.push(next)
+            return Promise.resolve(null)
+          }}
           liveMessageOf={() => null}
           onLive={(name, live) => {
             calls.lives.push([name, live])
@@ -751,17 +760,20 @@ describe(`The Limits page's other states`, () => {
     expect(text(`limits-budget`)).toContain(
       `Couldn't load the daily budget. Check your connection, then try again.`,
     )
-    // The engine group comes from the projects read, so it shows that read's error too.
-    for (const group of [`limits-engine`, `limits-leads`]) {
+    // The engine and load hold groups come from the projects read, so they show its error too.
+    for (const group of [`limits-engine`, `limits-load`, `limits-leads`]) {
       expect(text(group)).toContain(
         `Couldn't load projects. Check your connection, then try again.`,
       )
     }
-    const [engine, budget, projects] = all(`limits-error`).map((e) => e.querySelector(`button`)!)
+    const [engine, load, budget, projects] = all(`limits-error`).map((e) =>
+      e.querySelector(`button`)!
+    )
     await click(budget)
     await click(projects)
     await click(engine)
-    expect(calls.retried).toEqual({ budget: 1, projects: 2 })
+    await click(load)
+    expect(calls.retried).toEqual({ budget: 1, projects: 3 })
     // Each error spans the column, like the cards, rather than a narrower centred box.
     for (const error of all(`limits-error`)) {
       expect(error.querySelector(`[role=alert]`)?.className.split(` `)).toEqual(
@@ -781,8 +793,8 @@ describe(`The Limits page's other states`, () => {
       engine: null,
     })
     expect(editButton()).not.toBeNull()
-    // The engine group waits for the projects read, as the lead limits do.
-    expect(all(`limits-loading`).length).toBe(2)
+    // The engine and load hold groups wait for the projects read, as the lead limits do.
+    expect(all(`limits-loading`).length).toBe(3)
     expect(pauseButton()).toBeNull()
   })
 })
@@ -791,7 +803,14 @@ describe(`Who changed each setting last`, () => {
   const NOW = Date.parse(`2026-11-15T10:00:00.000Z`)
   const AT = `2026-11-12T10:00:00.000Z`
   const person = (by: string) => ({ at: AT, by, engine: false })
-  const NONE: SettingChanges = { pause: null, ceiling: null, budget: null, leadLimit: {}, live: {} }
+  const NONE: SettingChanges = {
+    pause: null,
+    ceiling: null,
+    budget: null,
+    loadLimits: null,
+    leadLimit: {},
+    live: {},
+  }
 
   it(`shows no line for a setting never changed here, nor from an older server`, async () => {
     await mount({ changes: NONE })
@@ -847,5 +866,262 @@ describe(`Who changed each setting last`, () => {
     // Counted, not compared with null: a failing match would print a whole happy-dom element.
     expect(seed.querySelectorAll(`[data-e2e="limits-lead-changed"]`).length).toBe(0)
     expect(seed.querySelectorAll(`[data-e2e="limits-live-changed"]`).length).toBe(0)
+  })
+})
+
+describe(`The load hold`, () => {
+  const LOAD: LoadLimits = { pressure: 40, ci: 4, pressureOther: 20, ciOther: 2, finishCap: 2 }
+  const ENGINE = { pause: null, ceiling: 4, loadLimits: LOAD }
+  const change = () => document.querySelector<HTMLButtonElement>(`[data-e2e="${LOAD_BUTTON}"]`)
+  const input = (key: keyof LoadLimits) =>
+    document.querySelector<HTMLInputElement>(`[data-e2e="${loadFieldId(key)}"]`)
+  const values = () =>
+    ([`pressure`, `ci`, `pressureOther`, `ciOther`, `finishCap`] as const).map((key) =>
+      input(key)?.value
+    )
+  /** Types `typed` into `key`'s field of the open dialog. */
+  async function typeLimit(key: keyof LoadLimits, typed: string) {
+    const field = input(key)
+    if (!field) throw new Error(`the load limits dialog is not open`)
+    await act(() => {
+      field.value = typed
+      field.dispatchEvent(new window.Event(`input`, { bubbles: true }) as unknown as Event)
+    })
+  }
+  const describedText = (element: Element | null) =>
+    (element?.getAttribute(`aria-describedby`) ?? ``).split(` `)
+      .map((id) => document.getElementById(id)?.textContent ?? ``).join(` `)
+
+  it(`comes second, after Engine, with the five limits as text and a quiet Change… button`, async () => {
+    await mount({ engine: ENGINE })
+    const groups = all(`limits-engine`).concat(all(`limits-load`), all(`limits-budget`))
+    expect(groups.map((group) => group.querySelector(`h2, h3`)?.textContent)).toEqual([
+      `Engine`,
+      `Load hold`,
+      `Daily budget`,
+    ])
+    expect(text(`limits-load`)).toContain(
+      `When the machine or CI is busy, the engine holds new runs. Runs already going finish.`,
+    )
+    expect(text(`limits-load-all`)).toBe(`Hold every new run: CPU above 40% · CI above 4`)
+    expect(text(`limits-load-focus`)).toBe(`Only the focus project: CPU above 20% · CI above 2`)
+    expect(text(`limits-load-finish`)).toBe(`Finishing runs during a hold: 2 at once`)
+    // Each line its own direction, so a right-to-left page reads it whole and in order.
+    for (const line of [`limits-load-all`, `limits-load-focus`, `limits-load-finish`]) {
+      expect(one(line)?.getAttribute(`dir`)).toBe(`auto`)
+    }
+    expect(change()?.textContent).toBe(`Change…`)
+    expect(change()?.getAttribute(`aria-label`)).toBe(`Change load limits`)
+    expect(change()?.className.split(` `)).toEqual(
+      expect.arrayContaining([`min-h-11`, `sm:min-h-9`]),
+    )
+    expect(change()?.className).not.toContain(`bg-primary`)
+    await mount({
+      engine: { ...ENGINE, loadLimits: { ...LOAD, ci: 0, pressureOther: 0, finishCap: 0 } },
+    })
+    expect(text(`limits-load-all`)).toBe(`Hold every new run: CPU above 40% · CI off`)
+    expect(text(`limits-load-focus`)).toBe(`Only the focus project: CPU off · CI above 2`)
+    expect(text(`limits-load-finish`)).toBe(`Finishing runs during a hold: none`)
+  })
+
+  it(`draws no load hold for an older server's read, which carries no load limits`, async () => {
+    await mount()
+    expect(one(`limits-load`)).toBeNull()
+  })
+
+  it(`opens on the first field, in three named fieldsets, and saves all five once on Enter`, async () => {
+    const calls = await mount({ engine: ENGINE })
+    change()!.focus()
+    await click(change())
+    expect(dialog(`limits-load-dialog`)?.open).toBe(true)
+    expect(text(`limits-load-dialog`)).toContain(`Change load limits`)
+    expect(focused()).toBe(nameOf(input(`pressure`)))
+    expect([...document.querySelectorAll(`legend`)].map((legend) => legend.textContent)).toEqual([
+      `Hold every new run`,
+      `Only the focus project starts`,
+      `Finishing runs during a hold`,
+    ])
+    expect(document.querySelector(`label[for="${input(`pressure`)?.id}"]`)?.textContent).toBe(
+      `CPU pressure above`,
+    )
+    expect(input(`pressureOther`)?.getAttribute(`aria-label`)).toBe(
+      `CPU pressure above, focus only`,
+    )
+    expect(input(`ciOther`)?.getAttribute(`aria-label`)).toBe(
+      `CI workflows waiting above, focus only`,
+    )
+    expect(describedText(input(`pressure`))).toBe(`0 to 100 %. 0: off. Default 40.`)
+    expect(describedText(input(`ci`))).toBe(`0 to 99. 0: off. Default 4.`)
+    expect(describedText(input(`ciOther`))).toBe(`0 to 99. 0: off. Set it below the first limit.`)
+    expect(describedText(input(`finishCap`))).toBe(`0 to 99. 0: none. Default 2.`)
+    expect(describedText(document.querySelectorAll(`fieldset`)[2])).toBe(
+      `A finishing run continues earlier work or finishes a merge. It may start during a hold.`,
+    )
+    expect(values()).toEqual([`40`, `4`, `20`, `2`, `2`])
+    await typeLimit(`pressure`, `100`)
+    await typeLimit(`finishCap`, `0`)
+    await press(`Enter`, input(`finishCap`))
+    await settle()
+    expect(calls.loads).toEqual([{ ...LOAD, pressure: 100, finishCap: 0 }])
+    expect(dialog(`limits-load-dialog`)).toBeNull()
+  })
+
+  for (const typed of [`40.5`, `1e2`, `-1`, ``, `101`]) {
+    it(`refuses "${typed}" before any request, with how to fix it and focus on that field`, async () => {
+      const calls = await mount({ engine: ENGINE })
+      await click(change())
+      await typeLimit(`pressure`, typed)
+      await click(confirm())
+      await settle()
+      expect(calls.loads).toEqual([])
+      expect(focused()).toBe(nameOf(input(`pressure`)))
+      expect(input(`pressure`)?.getAttribute(`aria-invalid`)).toBe(`true`)
+      expect(describedText(input(`pressure`))).toContain(`Enter a whole number from 0 to 100.`)
+      expect(dialog(`limits-load-dialog`)?.open).toBe(true)
+    })
+  }
+
+  it(`refuses 100 CI workflows and focuses the first bad field of several`, async () => {
+    const calls = await mount({ engine: ENGINE })
+    await click(change())
+    await typeLimit(`finishCap`, `x`)
+    await typeLimit(`ci`, `100`)
+    await click(confirm())
+    await settle()
+    expect(calls.loads).toEqual([])
+    expect(focused()).toBe(nameOf(input(`ci`)))
+    expect(describedText(input(`ci`))).toContain(`Enter a whole number from 0 to 99.`)
+    expect(describedText(input(`finishCap`))).toContain(`Enter a whole number from 0 to 99.`)
+  })
+
+  it(`hints that a focus-only limit at or above its first limit never acts, and still saves it`, async () => {
+    const calls = await mount({ engine: ENGINE })
+    await click(change())
+    expect(all(`limits-load-never`).length).toBe(0)
+    await typeLimit(`pressureOther`, `40`)
+    expect(describedText(input(`pressureOther`))).toContain(
+      `At or above the first limit, this never acts.`,
+    )
+    // Neither off: a focus-only limit above an off first limit gets no hint.
+    await typeLimit(`ci`, `0`)
+    await typeLimit(`ciOther`, `9`)
+    expect(all(`limits-load-never`).length).toBe(1)
+    await click(confirm())
+    await settle()
+    expect(calls.loads).toEqual([{ ...LOAD, pressureOther: 40, ci: 0, ciOther: 9 }])
+  })
+
+  it(`keeps the dialog open, busy and its fields disabled until the API answered`, async () => {
+    let answer = (_: LoadLimitsRefusal | null) => {}
+    await mount({ engine: ENGINE, onLoadLimits: () => new Promise((resolve) => answer = resolve) })
+    await click(change())
+    await typeLimit(`ci`, `6`)
+    await click(confirm())
+    expect(confirm()?.getAttribute(`aria-busy`)).toBe(`true`)
+    expect(confirm()?.textContent).toContain(`Saving…`)
+    expect([...document.querySelectorAll(`fieldset`)].every((set) => set.disabled)).toBe(true)
+    answer(null)
+    await settle()
+    expect(dialog(`limits-load-dialog`)).toBeNull()
+  })
+
+  it(`after a 409 stays open with the limits now, the API's words above the buttons, and focus on the first field`, async () => {
+    const message = `The load limits changed since you opened this page. Nothing was saved.`
+    const now = { ...LOAD, ci: 9, finishCap: 5 }
+    await mount({ engine: ENGINE, onLoadLimits: () => Promise.resolve({ message, current: now }) })
+    await click(change())
+    await typeLimit(`pressure`, `60`)
+    await click(confirm())
+    await settle()
+    expect(dialog(`limits-load-dialog`)?.open).toBe(true)
+    expect(values()).toEqual([`40`, `9`, `20`, `2`, `5`])
+    expect(text(`limits-load-dialog-message`)).toBe(message)
+    expect(one(`limits-load-dialog-message`)?.getAttribute(`role`)).toBe(`alert`)
+    expect(focused()).toBe(nameOf(input(`pressure`)))
+  })
+
+  it(`sends the limits it opened with as the base, not a newer read, and after a 409 the limits now`, async () => {
+    const bases: LoadLimits[] = []
+    const now = { ...LOAD, ci: 9 }
+    const answers: (LoadLimitsRefusal | null)[] = [{ message: `changed`, current: now }, null]
+    const onLoadLimits = (_: LoadLimits, base: LoadLimits) => {
+      bases.push(base)
+      return Promise.resolve(answers.shift() ?? null)
+    }
+    await mount({ engine: ENGINE, onLoadLimits })
+    await click(change())
+    // A change made elsewhere arrives while the dialog is open: its fields and base stay put.
+    await mount({ engine: { ...ENGINE, loadLimits: { ...LOAD, ci: 7 } }, onLoadLimits })
+    expect(values()).toEqual([`40`, `4`, `20`, `2`, `2`])
+    await typeLimit(`pressure`, `60`)
+    await click(confirm())
+    await settle()
+    await click(confirm())
+    await settle()
+    expect(bases).toEqual([LOAD, now])
+  })
+
+  it(`after any other refusal stays open with the typed limits and the API's words`, async () => {
+    const message = `Only an admin changes the engine.`
+    await mount({ engine: ENGINE, onLoadLimits: () => Promise.resolve({ message }) })
+    await click(change())
+    await typeLimit(`pressure`, `60`)
+    await click(confirm())
+    await settle()
+    expect(dialog(`limits-load-dialog`)?.open).toBe(true)
+    expect(values()).toEqual([`60`, `4`, `20`, `2`, `2`])
+    expect(text(`limits-load-dialog-message`)).toBe(message)
+  })
+
+  it(`sends nothing on Cancel and gives focus back to Change…`, async () => {
+    const calls = await mount({ engine: ENGINE })
+    change()!.focus()
+    await click(change())
+    await typeLimit(`pressure`, `60`)
+    await click(cancel())
+    expect(dialog(`limits-load-dialog`)).toBeNull()
+    expect(calls.loads).toEqual([])
+    expect(focused()).toBe(nameOf(change()))
+  })
+
+  it(`offline disables Change…, says why, and an open dialog saves nothing`, async () => {
+    const calls = await mount({ engine: ENGINE })
+    await click(change())
+    await mount({ engine: ENGINE, online: false }, calls)
+    expect(text(`limits-load-offline`)).toBe(`You're offline. Connect to save.`)
+    await click(confirm())
+    await settle()
+    expect(calls.loads).toEqual([])
+    await click(cancel())
+    expect(change()?.disabled).toBe(true)
+    expect(change()?.getAttribute(`aria-describedby`)).toBe(LIMITS_OFFLINE_ID)
+  })
+
+  it(`shows who changed the limits last, and why an Undo was refused, tied to Change…`, async () => {
+    using _time = new FakeTime(Date.parse(`2026-11-15T10:00:00.000Z`))
+    const changes: SettingChanges = {
+      pause: null,
+      ceiling: null,
+      budget: null,
+      loadLimits: { at: `2026-11-12T10:00:00.000Z`, by: `Ada Lovelace`, engine: false },
+      leadLimit: {},
+      live: {},
+    }
+    await mount({ engine: ENGINE, changes, loadLimitsMessage: `Only an admin changes the engine.` })
+    expect(text(`limits-load-changed`)).toBe(`Changed by Ada Lovelace, 3 days ago`)
+    expect(describedText(change())).toBe(`Only an admin changes the engine.`)
+  })
+
+  it(`is one j and k stop, after the ceiling and before the budget`, async () => {
+    await mount({ engine: ENGINE })
+    await press(`j`)
+    await press(`j`)
+    expect(focused()).toBe(nameOf(ceiling()))
+    await press(`j`)
+    expect(focused()).toBe(nameOf(change()))
+    await press(`j`)
+    expect(focused()).toBe(nameOf(editButton()))
+    await press(`k`)
+    expect(focused()).toBe(nameOf(change()))
   })
 })

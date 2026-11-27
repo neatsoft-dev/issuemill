@@ -1,7 +1,7 @@
 # Limits
 
 Limits is where the administrator sets what the lead may spend and run: the engine's pause and lead
-ceiling, the daily budget for every project, and each project's lead limit, the most lead runs the
+ceiling, the load hold's limits, the daily budget for every project, and each project's lead limit, the most lead runs the
 lead starts there at once, and whether the new engine runs it (live) or only compares (shadow).
 
 **You need:** an account with the operator role or higher, and its second factor, to open it; a
@@ -16,6 +16,7 @@ change needs the administrator role (an operator or supervisor gets 403 `ENGINE_
 | The command `engine.project.lead-limit`       | Sets one project's lead limit ([engine-projects.md](engine-projects.md#set-the-lead-limit)). |
 | The command `engine.pause.set`                | Pauses or resumes the engine ([engine-pause.md](engine-pause.md)).                       |
 | The command `engine.ceiling.set`              | Sets the lead ceiling ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)).    |
+| The command `engine.load_limits.set`          | Sets the five load-hold limits ([engine-queue.md](engine-queue.md#set-the-load-limits)). |
 | The command `engine.project.live`             | Sets one project live or back in shadow mode ([engine-projects.md](engine-projects.md#set-a-project-live)). |
 
 The admin app has no Limits page: its counterpart waits for the owner's word (`AGENTS.md`).
@@ -31,6 +32,23 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
     Undo: the dialog is the guard.
   - **Lead ceiling**: a stepper from Off (0) to 99, saved at each step like a lead limit, with a
     toast "Lead ceiling set to N." and Undo, which focuses the stepper again.
+- **Load hold**, second: one read-only row with the five limits at which the engine holds new
+  runs ([Set the load limits](engine-queue.md#set-the-load-limits)): "Hold every new run: CPU above
+  40% · CI above 4", "Only the focus project: CPU above 20% · CI above 2" and "Finishing runs
+  during a hold: 2 at once" (a limit of 0 reads "off", a cap of 0 "none"), and a quiet "Change…"
+  button (named "Change load limits"). It opens a dialog with five whole-number fields in three
+  fieldsets: CPU pressure from 0 to 100, CI workflows waiting and finishing runs from 0 to 99 (the
+  domain's `MAX_PRESSURE_PERCENT` and `MAX_LOAD_COUNT`). A field that is no whole number in its
+  range (`40.5`, `1e2`, `-1`, empty, `101`) is refused on Save before any request, with focus on
+  the first bad one. A focus-only limit at or above its first limit (neither off) gets a muted hint
+  that it never acts, and still saves. Enter saves, Escape cancels. Save sends one
+  `engine.load_limits.set` with the five limits as `value` and the limits the page read as
+  `expected`; limits equal to the read send nothing and close the dialog. A landed save toasts
+  "Load limits set." listing what changed ("CPU: 40% → 60%.") with Undo, which focuses "Change…"
+  and sends the two swapped. A refusal keeps the dialog open with the API's words above its
+  buttons: after a 409 its fields show the limits now (`details.current`), otherwise the typed ones
+  stay. Offline the dialog's Save sends nothing and says so. An older server's read carries no load
+  limits, and the page then shows no load hold.
 - **Daily budget**: the budget, today's spend, and an edit button that opens a field of whole
   dollars from 0 to 1000. It is Spend's field and saver, shared (`BudgetField` in
   `libs/ui/budget-field.tsx`, `createBudget` in `apps/spa/src/state/budget-actions.ts`), so it
@@ -52,7 +70,7 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   account says its usage is not read and its projects start without a usage check
   ([Accounts](engine-queue.md#accounts), [Set the account](engine-projects.md#set-the-account)).
   Hidden when there is none.
-- **Who changed it last**: under the pause, the ceiling and the budget, a small muted line
+- **Who changed it last**: under the pause, the ceiling, the load limits and the budget, a small muted line
   "Changed by <name>, <when>"; in a project's row "Lead limit changed by …" and, right under its
   switch, "Live changed by …". The name is the person's first and last name, else their sign-in
   address; "the engine" when nobody made it (the engine pauses itself after failed runs), and "a
@@ -62,14 +80,15 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   in the budget field, which stays open, or under the pause, the ceiling or that project's row.
   The value comes from the 409's own answer (`details.current`), with no second request. Any other
   refusal (403 `ENGINE_ADMIN_ONLY` for an operator, 400) shows the API's words under its row.
-- Offline the budget is plain text, the pause button, every stepper and every switch are disabled,
+- Offline the budget is plain text, the pause button, "Change…", every stepper and every switch are disabled,
   and the page says why once, under its title.
 - The page shows nothing for 300 ms, then skeletons; a failed read gives its group its own error
-  with "Try again", and the other groups still show. The Engine group comes from the projects read,
-  so it waits for and fails with that read, as the lead limits do. With no project, it offers Add
+  with "Try again", and the other groups still show. The Engine and Load hold groups come from the
+  projects read, so they wait for and fail with that read, as the lead limits do. With no project, it offers Add
   project.
 
-`j` and `k` move focus through the pause button, the ceiling's stepper, the budget's edit button
+`j` and `k` move focus through the pause button, the ceiling's stepper, the load hold's "Change…",
+the budget's edit button
 and each lead limit's stepper, and back, stopping at the ends; they do nothing while the budget
 field is open or single-key shortcuts are off. The live switches are reached by Tab.
 
@@ -77,11 +96,13 @@ field is open or single-key shortcuts are off. The live switches are reached by 
 
 It shares two reads: Now's overview of all projects (`GET /api/engine/overview`, for the budget
 and today's spend) and the Projects page's list (`GET /api/engine/projects`, for each lead limit,
-live switch and its runs going, and the engine's own pause and lead ceiling). Both are read while the page is open and again on every hint that the mirror
+live switch and its runs going, the engine's own pause and lead ceiling, and `loadLimits`, the
+load limits in force on a live pass: this instance's own, else the mirrored ones as the tick reads
+them, from `readLoadLimits` in `libs/server/engine-settings/load-limits.ts`). Both are read while the page is open and again on every hint that the mirror
 changed.
 
 The projects read also carries `changes`: the newest `audit_events` row of each setting, the one
-its setter writes in the same transaction, per project for the lead limits and live switches, in
+its setter writes in the same transaction (`changes.loadLimits` from `engine.load_limits_set`), per project for the lead limits and live switches, in
 one query (`readSettingChanges`, `libs/server/engine-overview/setting-changes.ts`). A row with
 neither actor nor request is the engine's own; one whose actor was deleted keeps its request and
 reads as a deleted account. Of two rows at the same instant the higher id wins.

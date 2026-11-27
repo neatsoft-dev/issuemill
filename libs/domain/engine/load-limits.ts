@@ -8,6 +8,13 @@ export const MAX_PRESSURE_PERCENT = 100
 /** The highest CI backlog limit and finishing-run cap, as the old engine's Limits page takes them. */
 export const MAX_LOAD_COUNT = 99
 
+/** The CPU pressure limit without a valid setting. */
+export const DEFAULT_PRESSURE_PERCENT = 40
+/** The CI backlog limit without a valid setting: the agents' CI slots. */
+export const DEFAULT_CI_PENDING = 4
+/** The finishing-run cap without a valid setting. */
+export const DEFAULT_FINISH_CAP = 2
+
 /** The limits of the load hold, as the old engine's Limits page sets them. */
 export interface LoadLimits {
   /** CPU pressure in percent, 0 for off. */

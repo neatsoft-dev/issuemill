@@ -1038,8 +1038,8 @@ answers 409, or 200 unchanged.
 
 Only a pass with a live project reads the row; with no project live, the tick keeps the mirrored
 limits, like every other setting. The set never writes the mirrored `engine_meta` nor the old
-engine's file. No page shows the limits yet, so the command is sent over the socket or
-`POST /api/call/engine.load_limits.set`.
+engine's file. The Limits page shows and sets them ([limits-page.md](limits-page.md)); the
+command also goes over the socket or `POST /api/call/engine.load_limits.set`.
 
 ## Tables
 

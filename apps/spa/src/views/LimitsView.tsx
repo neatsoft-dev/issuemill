@@ -2,7 +2,13 @@ import { useEffect, useMemo } from "preact/hooks"
 import { Redirect, useLocation } from "wouter-preact"
 import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { canOpenAdmin } from "@domain/identity"
-import { BUDGET_EDIT, CEILING_ID, leadLimitId, LimitsScreen } from "@ui/limits-screen.tsx"
+import {
+  BUDGET_EDIT,
+  CEILING_ID,
+  leadLimitId,
+  LimitsScreen,
+  LOAD_BUTTON,
+} from "@ui/limits-screen.tsx"
 import { projectPath, SCREEN_PATHS } from "@ui/progressive.tsx"
 import { singleKeys } from "@platform/shortcuts.ts"
 import { engineOverviewStore as overviewStore } from "../state/engine-overview.ts"
@@ -27,6 +33,8 @@ const openLimitsPage = () =>
     toast: (toast) => toasts.success(toast),
     focusLeadLimit: (name) => document.getElementById(leadLimitId(name))?.focus(),
     focusCeiling: () => document.getElementById(CEILING_ID)?.focus(),
+    focusLoadLimits: () =>
+      document.querySelector<HTMLElement>(`[data-e2e="${LOAD_BUTTON}"]`)?.focus(),
     budgetUsd: () => overviewStore.overview.peek()?.banner.budgetUsd ?? 0,
   })
 
@@ -40,7 +48,7 @@ const openBudget = () =>
 /**
  * Wires `/limits` to two reads: the overview of all projects (the budget and today's spend, the
  * store Now shares) and the projects list (each lead limit, live switch and its runs going, and the
- * engine's own pause and lead ceiling, and who changed each setting last), both read while the
+ * engine's own pause, lead ceiling and load limits, and who changed each setting last), both read while the
  * page is open and again on every hint that the mirror changed. The page's savers are its own,
  * made when it opens and disposed when it closes ({@link createLimitsPage}, and Spend's
  * {@link createBudget}). A person below
@@ -95,6 +103,8 @@ export function LimitsView() {
       onPause={(reason) => page.changePause(reason, engine?.pause ?? null)}
       ceilingState={{ value: page.ceiling.value.value, message: page.ceiling.message.value }}
       onCeiling={(next) => void page.changeCeiling(next, engine?.ceiling ?? 0)}
+      onLoadLimits={(next, base) => page.changeLoadLimits(next, base)}
+      loadLimitsMessage={page.loadLimitsMessage.value}
       liveMessageOf={(name) => page.liveMessage(name).value}
       onLive={(name, live) => page.changeLive(name, live)}
       online={network.online.value}

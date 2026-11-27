@@ -1,5 +1,6 @@
 import type { AccountUsage } from "./account.ts"
 import type { WaitingAnswer } from "./answer.ts"
+import type { LoadLimits } from "./load-limits.ts"
 import type { RunMode } from "./run-mode.ts"
 
 /**
@@ -253,6 +254,11 @@ export interface EngineProjectList {
   /** The lead ceiling in force, as `engine.ceiling.set` compares it: 0 is none. */
   ceiling: number
   /**
+   * The load-hold limits in force on a live pass, as `engine.load_limits.set` compares them.
+   * Absent from an older server: Limits shows no load hold.
+   */
+  loadLimits?: LoadLimits
+  /**
    * Every account a project runs on or the host has a sign-in for, by name, with its usage: what
    * Limits shows and Add project offers (those with `signedIn`). Absent from an older server:
    * Limits shows no accounts and Add project offers none.
@@ -277,6 +283,7 @@ export interface SettingChanges {
   pause: SettingChange | null
   ceiling: SettingChange | null
   budget: SettingChange | null
+  loadLimits: SettingChange | null
   /** By project name; a project absent has none. */
   leadLimit: Record<string, SettingChange>
   live: Record<string, SettingChange>
