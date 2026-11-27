@@ -1,7 +1,7 @@
 /**
  * The Priorities page, `PrioritiesScreen`, in a happy-dom page over the real draft functions: the
  * Move up and Move down buttons and where focus goes after them, "was N", the footer's count with
- * Discard and Save, the switches, a pending save, the notice after a 409, a refusal, and the
+ * Discard and Save, the switches, the weights, the share mode and the longest wait, a pending save, the notice after a 409, a refusal, and the
  * loading, error, empty and one-project states.
  */
 import { expect } from "@std/expect"
@@ -11,12 +11,14 @@ import { render } from "preact"
 import { useState } from "preact/hooks"
 import { act } from "preact/test-utils"
 import type { Priorities } from "@domain/engine"
-import { draftOf, focusDraft, moveDraft, unsavedChanges } from "./priorities-draft.ts"
+import { draftOf, focusDraft, moveDraft, unsavedChanges, weightDraft } from "./priorities-draft.ts"
 import {
   focusId,
   moveId,
   PrioritiesScreen,
   type PrioritiesScreenProps,
+  WAIT_ID,
+  weightId,
 } from "./priorities-screen.tsx"
 
 const SAVED: Priorities = {
@@ -77,6 +79,9 @@ function Harness(
       online
       onMove={(from, to) => setDraft((now) => moveDraft(now, from, to))}
       onFocus={(name, on) => setDraft((now) => focusDraft(now, name, on))}
+      onWeight={(name, weight) => setDraft((now) => weightDraft(now, name, weight))}
+      onMode={(mode) => setDraft((now) => ({ ...now, mode }))}
+      onWait={(waitHours) => setDraft((now) => ({ ...now, waitHours }))}
       onDiscard={() => setDraft(draftOf(saved))}
       onSave={() => {}}
       {...over}
@@ -107,6 +112,15 @@ async function submit() {
   await act(async () => {
     $(`form`)?.dispatchEvent(event as unknown as Event)
     await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+}
+
+/** Presses `key` on `element`, as the keyboard does on a focused stepper. */
+async function press(element: HTMLElement | null, key: string) {
+  if (!element) throw new Error(`nothing to press ${key} on`)
+  const event = new window.KeyboardEvent(`keydown`, { key, bubbles: true, cancelable: true })
+  await act(() => {
+    element.dispatchEvent(event as unknown as Event)
   })
 }
 
@@ -177,6 +191,75 @@ describe(`PrioritiesScreen`, () => {
     expect(footer()).toBe(false)
   })
 
+  it(`counts a weight raised from 1 to 3 by the keyboard as one change, and marks it "weight was 1"`, async () => {
+    await show()
+    const weight = byId(weightId(`seed`))
+    expect(weight?.getAttribute(`aria-label`)).toBe(`Weight: seed`)
+    await press(weight, `ArrowUp`)
+    await press(byId(weightId(`seed`)), `ArrowUp`)
+    expect(byId(weightId(`seed`))?.getAttribute(`aria-valuenow`)).toBe(`3`)
+    expect(unsaved()).toBe(`1 unsaved change`)
+    expect(was()).toEqual([`weight was 1`])
+  })
+
+  it(`is clean again when a weight goes back from 3 to 1`, async () => {
+    await show()
+    await press(byId(weightId(`seed`)), `3`)
+    expect(unsaved()).toBe(`1 unsaved change`)
+    await press(byId(weightId(`seed`)), `1`)
+    expect(footer()).toBe(false)
+    expect(was()).toEqual([])
+  })
+
+  it(`joins a moved row's "was" and its changed weight on one line`, async () => {
+    await show()
+    await click(byId(moveId(`financy`, true)))
+    await press(byId(weightId(`financy`)), `0`)
+    expect(was()).toContain(`was 3 · weight was 1`)
+  })
+
+  it(`counts the share mode switched to strict, and shows the strict hint tied to the control`, async () => {
+    await show()
+    const group = $(`[role="radiogroup"]`)
+    expect(group?.getAttribute(`aria-label`)).toBe(`Share mode`)
+    const hint = $(`[data-e2e="priorities-mode-hint"]`)
+    expect(group?.getAttribute(`aria-describedby`)).toBe(hint?.id ?? `no hint`)
+    expect(hint?.textContent).toContain(`split by weight`)
+    const strict = all(`[role="radio"]`).find((radio) => radio.textContent === `Strict`) ?? null
+    await click(strict)
+    expect(unsaved()).toBe(`1 unsaved change`)
+    expect($(`[data-e2e="priorities-mode-hint"]`)?.textContent).toContain(`go by the order`)
+  })
+
+  it(`counts the longest wait set from off to 6 hours, and says what 6 hours does`, async () => {
+    await show({ saved: { ...SAVED, waitHours: 0 } })
+    const wait = byId(WAIT_ID)
+    expect(wait?.getAttribute(`aria-valuetext`)).toBe(`Off`)
+    expect($(`[data-e2e="priorities-wait-hint"]`)?.textContent).toContain(`Off.`)
+    expect(wait?.getAttribute(`aria-describedby`)).toBe(`priorities-wait-hint`)
+    await press(wait, `PageUp`)
+    expect(byId(WAIT_ID)?.getAttribute(`aria-valuetext`)).toBe(`6`)
+    expect(unsaved()).toBe(`1 unsaved change`)
+    expect($(`[data-e2e="priorities-wait-hint"]`)?.textContent).toContain(`in 6 hours`)
+  })
+
+  it(`gives each row three Tab stops, handle, weight and switch, and the settings before the footer`, async () => {
+    await show()
+    await click(byId(moveId(`seed`, true)))
+    const stops = all(`[tabindex="0"], button:not([tabindex="-1"]), [role="switch"]`)
+    const row = stops.filter((stop) => stop.closest(`[data-sortable-item="seed"]`) !== null)
+    expect(row.map((stop) => stop.getAttribute(`aria-label`))).toEqual([
+      `Reorder seed`,
+      `Weight: seed`,
+      `Focus today: seed`,
+    ])
+    const at = (element: HTMLElement | null) => element ? stops.indexOf(element) : -1
+    const strict = at($(`[role="radio"][aria-checked="true"]`))
+    expect(strict > at(byId(focusId(`financy`)))).toBe(true)
+    expect(at(byId(WAIT_ID)) > strict).toBe(true)
+    expect(at($(`[data-e2e="priorities-discard"]`)) > at(byId(WAIT_ID))).toBe(true)
+  })
+
   it(`counts two changes in the plural, and Discard puts the saved priorities back`, async () => {
     await show()
     await click(byId(moveId(`financy`, true)))
@@ -203,6 +286,10 @@ describe(`PrioritiesScreen`, () => {
     expect($(`[data-e2e="priorities-save"]`)?.textContent).toBe(`Saving…`)
     await submit()
     expect(saves).toBe(0)
+    // The steppers are divs, out of the fieldset's reach: each is disabled on its own.
+    const steppers = all(`[role="spinbutton"]`)
+    expect(steppers).toHaveLength(4)
+    expect(steppers.every((stepper) => stepper.getAttribute(`aria-disabled`) === `true`)).toBe(true)
   })
 
   it(`shows the notice after a 409 while the draft differs, and not on a clean one`, async () => {
@@ -234,7 +321,7 @@ describe(`PrioritiesScreen`, () => {
   it(`with one project shows no move buttons`, async () => {
     await show({ saved: { ...SAVED, order: [`seed`], weights: { seed: 1 }, focus: [] } })
     expect(names()).toEqual([`seed`])
-    expect(all(`[data-e2e="priorities-row"] button`)).toHaveLength(1)
+    expect(all(`[data-e2e="priorities-row"] button[aria-label^="Move "]`)).toHaveLength(0)
     expect(all(`[data-e2e="priorities-row"] span.size-11`)).toHaveLength(0)
   })
 

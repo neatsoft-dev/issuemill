@@ -8,8 +8,9 @@ import { signUpWithCode } from "./fixtures/sign-up.ts"
 /**
  * Priorities (`/priorities`, spy4x/ringmaster-next#338): Limits' last row opens it, a project moves
  * by its handle's keyboard and by its Move buttons, the footer counts the draft, a focus switch
- * flips, Save lands with a toast, a reload shows the saved order and focus, and the page passes
- * axe-core at 390 px without sideways scrolling, with every control at least 44 px tall.
+ * flips, a weight, the share mode and the longest wait change by the keyboard (spy4x/ringmaster-next#407), Save lands
+ * with a toast, a reload shows all of it saved, and the page passes axe-core at 390 px without
+ * sideways scrolling, with every control at least 44 px tall.
  */
 
 // Double quotes: `e2e-local.sh` adds the port to this URL only when it ends in a double quote.
@@ -104,7 +105,7 @@ const directlyAbove = async (page: Page, a: string, b: string) => {
 }
 
 test.describe(`the Priorities page`, () => {
-  test(`opens from Limits, moves a project by keyboard and by button, flips focus, saves, keeps it after a reload, and passes axe-core at 390 px`, async ({ page, request }) => {
+  test(`opens from Limits, moves a project by keyboard and by button, flips focus, sets a weight, the mode and the wait, saves, keeps it after a reload, and passes axe-core at 390 px`, async ({ page, request }) => {
     test.setTimeout(120_000)
     const email = `e2e-priorities-${uuidV7().slice(-8)}@example.com`
     const one = `e2e-${uuidV7().slice(-8)}a`
@@ -162,6 +163,33 @@ test.describe(`the Priorities page`, () => {
       await expect(focus).toHaveAttribute(`aria-checked`, `true`)
       await expect(page.locator(`[data-e2e=priorities-footer]`)).toBeVisible()
 
+      // The lower's weight steps up by the keyboard, and the row says what it was.
+      const weight = page.getByRole(`spinbutton`, { name: `Weight: ${lower}` })
+      const weightBefore = Number(await weight.getAttribute(`aria-valuenow`))
+      const weightAfter = weightBefore < 10 ? weightBefore + 1 : weightBefore - 1
+      await weight.focus()
+      await page.keyboard.press(weightBefore < 10 ? `ArrowUp` : `ArrowDown`)
+      await expect(weight).toHaveAttribute(`aria-valuenow`, String(weightAfter))
+      await expect(page.locator(`[data-sortable-item="${lower}"] [data-e2e=priorities-was]`))
+        .toContainText(`weight was ${weightBefore}`)
+
+      // The share mode flips by the arrow keys on its chosen segment.
+      const modes = page.getByRole(`radiogroup`, { name: `Share mode` })
+      const modeBefore = await modes.getByRole(`radio`, { checked: true }).textContent()
+      const modeAfter = modeBefore === `Share` ? `Strict` : `Share`
+      await modes.getByRole(`radio`, { checked: true }).focus()
+      await page.keyboard.press(`ArrowRight`)
+      await expect(modes.getByRole(`radio`, { checked: true })).toHaveText(modeAfter)
+
+      // The longest wait goes to off by Home, then to 6 hours by PageUp.
+      const wait = page.getByRole(`spinbutton`, { name: `Longest wait` })
+      await wait.focus()
+      await page.keyboard.press(`Home`)
+      await expect(wait).toHaveAttribute(`aria-valuetext`, `Off`)
+      await page.keyboard.press(`PageUp`)
+      await expect(wait).toHaveAttribute(`aria-valuenow`, `6`)
+      await expect(page.locator(`[data-e2e=priorities-wait-hint]`)).toContainText(`6 hours`)
+
       expect(await violationsInMain(page)).toEqual([])
       expect(await overflow(page)).toBeLessThanOrEqual(0)
       expect(await shortTargets(page)).toEqual([])
@@ -176,11 +204,19 @@ test.describe(`the Priorities page`, () => {
       await expect.poll(() => directlyAbove(page, lower, upper)).toBe(true)
       await expect(page.getByRole(`switch`, { name: `Focus today: ${lower}` }))
         .toHaveAttribute(`aria-checked`, `true`)
+      await expect(page.getByRole(`spinbutton`, { name: `Weight: ${lower}` }))
+        .toHaveAttribute(`aria-valuenow`, String(weightAfter))
+      await expect(page.getByRole(`radio`, { checked: true })).toHaveText(modeAfter)
+      await expect(page.getByRole(`spinbutton`, { name: `Longest wait` }))
+        .toHaveAttribute(`aria-valuenow`, `6`)
       const after = await prioritiesNow(page)
       expect(after.focus).toContain(lower)
+      expect(after.weights[lower]).toBe(weightAfter)
+      expect(after.mode).toBe(modeAfter.toLowerCase())
+      expect(after.waitHours).toBe(6)
       expect(after.order.indexOf(lower)).toBe(after.order.indexOf(upper) - 1)
     } finally {
-      // The priorities are the whole stack's: put the order and focus back for the specs after.
+      // The priorities are the whole stack's: put them back for the specs after.
       if (before !== null) {
         const now = await prioritiesNow(page)
         const kept = (names: string[]) => names.filter((name) => now.order.includes(name))
@@ -191,6 +227,11 @@ test.describe(`the Priorities page`, () => {
             ...now.order.filter((name) => !before!.order.includes(name)),
           ],
           focus: kept(before.focus),
+          weights: Object.fromEntries(
+            now.order.map((name) => [name, before!.weights[name] ?? now.weights[name]]),
+          ),
+          mode: before.mode,
+          waitHours: before.waitHours,
         }
         const put = await callOperation(page, appBase, `engine.priorities.set`, {
           value,

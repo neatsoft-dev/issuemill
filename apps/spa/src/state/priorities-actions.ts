@@ -1,6 +1,7 @@
 /**
- * What the Priorities page changes (spy4x/ringmaster-next#338): the order of projects and each
- * one's "Focus today", edited as a draft and saved once through `engine.priorities.set`, with Undo.
+ * What the Priorities page changes (spy4x/ringmaster-next#338 and #407): the order of projects, each
+ * one's "Focus today" and weight, the share mode and the longest wait, edited as a draft and saved
+ * once through `engine.priorities.set`, with Undo.
  *
  * `expected` is always the priorities the page holds as saved: the ones it opened with, the ones a
  * 409 named (`details.current`), or the ones the last save answered. Never the live read at submit
@@ -11,7 +12,12 @@
  */
 import { computed, signal } from "@preact/signals"
 import { type } from "arktype"
-import { type Priorities, type PrioritiesChange, projectLabel } from "@domain/engine"
+import {
+  type Priorities,
+  type PrioritiesChange,
+  projectLabel,
+  type ShareMode,
+} from "@domain/engine"
 import { RealtimeRequestError } from "@spy4x/realtime"
 import {
   draftOf,
@@ -22,6 +28,7 @@ import {
   rebaseDraft,
   samePriorities,
   unsavedChanges,
+  weightDraft,
 } from "@ui/priorities-draft.ts"
 import { PRIORITIES_TEXT as T } from "@ui/priorities-text.ts"
 import { callCommand } from "../modules.ts"
@@ -78,8 +85,8 @@ export interface PrioritiesPagePorts {
 
 /**
  * One open Priorities page: the saved priorities, the draft over them, whether a save is on its way,
- * whether a 409 showed someone else's change, and why the last save failed. Moves and switches
- * change only the draft; {@link save} sends it once. Everything is refused while a save is on its
+ * whether a 409 showed someone else's change, and why the last save failed. Every edit
+ * changes only the draft; {@link save} sends it once. Everything is refused while a save is on its
  * way, and nothing reports after {@link dispose}.
  */
 export function createPrioritiesPage(ports: PrioritiesPagePorts) {
@@ -117,6 +124,24 @@ export function createPrioritiesPage(ports: PrioritiesPagePorts) {
     if (now && !pending.peek()) draft.value = focusDraft(now, name, on)
   }
 
+  /** Sets `name`'s weight in the draft. */
+  function setWeight(name: string, weight: number): void {
+    const now = draft.peek()
+    if (now && !pending.peek()) draft.value = weightDraft(now, name, weight)
+  }
+
+  /** Sets the share mode in the draft. */
+  function setMode(mode: ShareMode): void {
+    const now = draft.peek()
+    if (now && !pending.peek()) draft.value = { ...now, mode }
+  }
+
+  /** Sets the longest wait in the draft, in hours, 0 for off. */
+  function setWait(waitHours: number): void {
+    const now = draft.peek()
+    if (now && !pending.peek()) draft.value = { ...now, waitHours }
+  }
+
   /** Drops the draft and the notice: the page shows the saved priorities again. */
   function discard(): void {
     const known = saved.peek()
@@ -152,8 +177,9 @@ export function createPrioritiesPage(ports: PrioritiesPagePorts) {
       if (current) engine.applied(current)
       if (disposed) return null
       if (current) {
+        const old = saved.peek() ?? current
         saved.value = current
-        draft.value = rebaseDraft(draft.peek() ?? draftOf(current), current)
+        draft.value = rebaseDraft(draft.peek() ?? draftOf(current), old, current)
         conflict.value = true
       } else {
         message.value = cause instanceof RealtimeRequestError && cause.message
@@ -192,14 +218,14 @@ export function createPrioritiesPage(ports: PrioritiesPagePorts) {
   }
 
   /**
-   * Saves the draft once: its order and focus, with the saved weights, mode and wait, over the
-   * saved priorities as `expected`. A clean draft or a save on its way sends nothing.
+   * Saves the draft once: its order, focus, weights, mode and wait, over the saved priorities as
+   * `expected`. A clean draft or a save on its way sends nothing.
    */
   async function save(): Promise<void> {
     const known = saved.peek()
     const edited = draft.peek()
     if (!known || !edited || pending.peek() || unsaved.peek() === 0) return
-    const change = await send(draftValue(known, edited), known, true)
+    const change = await send(draftValue(edited), known, true)
     if (change) announce(change)
   }
 
@@ -226,6 +252,9 @@ export function createPrioritiesPage(ports: PrioritiesPagePorts) {
     read,
     move,
     setFocus,
+    setWeight,
+    setMode,
+    setWait,
     discard,
     save,
     undo,

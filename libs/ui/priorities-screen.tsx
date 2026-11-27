@@ -1,14 +1,15 @@
 /**
- * Priorities (spy4x/ringmaster-next#338): every registered project in order, the first getting the
- * next free run, each with a "Focus today" switch. The owner edits a draft (drags a row by its
- * handle, moves it with the keyboard on the handle or with its Move up and Move down buttons, flips
- * switches) and saves it once; while the draft differs from the saved priorities a footer counts the
- * changes and offers Discard and Save. Pure: the draft and every outcome come in as props, and every
- * change goes out through a callback.
+ * Priorities (spy4x/ringmaster-next#338 and #407): every registered project in order, the first
+ * getting the next free run, each with a weight and a "Focus today" switch, then the share mode and
+ * the longest wait. The owner edits a draft (drags a row by its handle, moves it with the keyboard
+ * on the handle or with its Move up and Move down buttons, steps weights, flips switches, picks the
+ * mode and the wait) and saves it once; while the draft differs from the saved priorities a footer
+ * counts the changes and offers Discard and Save. Pure: the draft and every outcome come in as
+ * props, and every change goes out through a callback.
  *
  * @module
  */
-import type { JSX } from "preact"
+import { Fragment, type JSX } from "preact"
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks"
 import { IconArrowDown, IconArrowUp } from "@spy4x/preact-icons"
 import { Button } from "@spy4x/preact-ui/button"
@@ -19,13 +20,22 @@ import { Stack } from "@spy4x/preact-ui/layout"
 import { Link } from "@spy4x/preact-ui/link"
 import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
 import { Notice } from "@spy4x/preact-ui/notice"
+import { NumberStepper } from "@spy4x/preact-ui/number-stepper"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
+import { SegmentedControl } from "@spy4x/preact-ui/segmented-control"
+import { SettingGroup, SettingList, SettingRow } from "@spy4x/preact-ui/setting-row"
 import { SortableList } from "@spy4x/preact-ui/sortable-list"
 import { ToggleSwitch } from "@spy4x/preact-ui/toggle-switch"
-import { type Priorities, projectLabel } from "@domain/engine"
+import {
+  MAX_WAIT_HOURS,
+  MAX_WEIGHT,
+  type Priorities,
+  projectLabel,
+  type ShareMode,
+} from "@domain/engine"
 import { LINK } from "./engine-parts.tsx"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
-import { type PrioritiesDraft, savedPosition } from "./priorities-draft.ts"
+import { type PrioritiesDraft, savedPosition, savedWeight, weightOf } from "./priorities-draft.ts"
 import { PRIORITIES_TEXT as T } from "./priorities-text.ts"
 import { type Navigate, PROJECT_NEW_PATH, ScreenForm } from "./progressive.tsx"
 
@@ -53,6 +63,42 @@ export const moveId = (name: string, up: boolean): string =>
 /** The id of a project's "Focus today" switch. */
 export const focusId = (name: string): string => `priorities-focus-${encodeURIComponent(name)}`
 
+/** The id of a project's weight stepper. */
+export const weightId = (name: string): string => `priorities-weight-${encodeURIComponent(name)}`
+
+/** The ids of the longest wait's stepper and of the two hints. */
+export const WAIT_ID = `priorities-wait`
+const MODE_HINT_ID = `priorities-mode-hint`
+const WAIT_HINT_ID = `priorities-wait-hint`
+
+/** The two share modes, in the control's order. */
+const MODES = [
+  { value: `share`, label: T.modeShare },
+  { value: `strict`, label: T.modeStrict },
+] as const
+
+/**
+ * A row's muted line: "was 3", "weight was 1", or both joined by " · ", each kept whole so a narrow
+ * row wraps only between them; `null` when neither changed.
+ */
+function wasLine(position: number | null, weight: number | null): JSX.Element | null {
+  const parts = [
+    position === null ? null : T.was(position),
+    weight === null ? null : T.weightWas(weight),
+  ].filter((part) => part !== null)
+  if (parts.length === 0) return null
+  return (
+    <span class="text-xs text-muted" data-e2e="priorities-was">
+      {parts.map((part, index) => (
+        <Fragment key={part}>
+          {index > 0 ? ` · ` : null}
+          <span class="whitespace-nowrap">{part}</span>
+        </Fragment>
+      ))}
+    </span>
+  )
+}
+
 export interface PrioritiesScreenProps {
   /** The priorities the page holds as saved, or `null` until the first read arrives. */
   saved: Priorities | null
@@ -75,6 +121,12 @@ export interface PrioritiesScreenProps {
   onMove: (from: number, to: number) => void
   /** Turns `name`'s "Focus today" on or off in the draft. */
   onFocus: (name: string, on: boolean) => void
+  /** Sets `name`'s weight in the draft. */
+  onWeight: (name: string, weight: number) => void
+  /** Sets the share mode in the draft. */
+  onMode: (mode: ShareMode) => void
+  /** Sets the longest wait in the draft, in hours, 0 for off. */
+  onWait: (hours: number) => void
   onDiscard: () => void
   onSave: () => void
   navigate?: Navigate
@@ -142,9 +194,15 @@ function PrioritiesForm(
               renderItem={(item) => {
                 const index = draft.order.indexOf(item.id)
                 const label = projectLabel(item.id)
-                const was = savedPosition(saved, draft, item.id)
+                const was = wasLine(
+                  savedPosition(saved, draft, item.id),
+                  savedWeight(saved, draft, item.id),
+                )
                 return (
-                  <div class="flex min-h-11 items-center gap-2 sm:gap-3" data-e2e="priorities-row">
+                  <div
+                    class="flex min-h-11 flex-wrap items-center gap-x-2 gap-y-1 sm:flex-nowrap sm:gap-x-3"
+                    data-e2e="priorities-row"
+                  >
                     <span class="w-5 shrink-0 text-end tabular-nums text-muted">{index + 1}</span>
                     <span class="flex min-w-0 flex-1 flex-col">
                       <span
@@ -153,24 +211,8 @@ function PrioritiesForm(
                       >
                         <bdi translate={false}>{label}</bdi>
                       </span>
-                      {was === null
-                        ? null
-                        : (
-                          <span class="text-xs text-muted" data-e2e="priorities-was">
-                            {T.was(was)}
-                          </span>
-                        )}
+                      {was}
                     </span>
-                    {/* The label makes the switch's tap target as tall as a finger. */}
-                    <label class={`${TAP} inline-flex shrink-0 cursor-pointer items-center`}>
-                      <ToggleSwitch
-                        id={focusId(item.id)}
-                        value={on.has(item.id)}
-                        ariaLabel={T.focus(label)}
-                        onChange={(value) =>
-                          props.onFocus(item.id, value)}
-                      />
-                    </label>
                     {last === 0 ? null : (
                       <>
                         <MoveButton
@@ -185,19 +227,42 @@ function PrioritiesForm(
                           shown={index < last}
                           id={moveId(item.id, false)}
                           label={T.moveDown(label)}
-                          onClick={() =>
-                            move(item.id, false)}
+                          onClick={() => move(item.id, false)}
                         >
                           <IconArrowDown class="size-5" aria-hidden="true" />
                         </MoveButton>
                       </>
                     )}
+                    {/* Line 2 on a phone, under the position; the row's end from `sm`. */}
+                    <div class="flex basis-full items-center gap-2 sm:ms-auto sm:basis-auto sm:gap-3">
+                      <span class="text-sm text-muted" aria-hidden="true">{T.weight}</span>
+                      <NumberStepper
+                        id={weightId(item.id)}
+                        value={weightOf(draft.weights, item.id)}
+                        onChange={(next) => props.onWeight(item.id, next)}
+                        max={MAX_WEIGHT}
+                        disabled={pending}
+                        label={T.weightLabel(label)}
+                      />
+                      {/* The label makes the switch's tap target as tall as a finger. */}
+                      <label
+                        class={`${TAP} ms-auto inline-flex shrink-0 cursor-pointer items-center sm:ms-0`}
+                      >
+                        <ToggleSwitch
+                          id={focusId(item.id)}
+                          value={on.has(item.id)}
+                          ariaLabel={T.focus(label)}
+                          onChange={(value) => props.onFocus(item.id, value)}
+                        />
+                      </label>
+                    </div>
                   </div>
                 )
               }}
             />
           </Card>
           <p class="text-sm text-muted">{T.help}</p>
+          <Sharing draft={draft} pending={pending} onMode={props.onMode} onWait={props.onWait} />
           {unsaved === 0 ? null : (
             <div
               class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-end"
@@ -246,8 +311,9 @@ function PrioritiesForm(
 }
 
 /**
- * A Move up or Move down icon button, out of the Tab order (the handle and the switch are a row's
- * two stops), or an empty slot of its size at an end of the list, so the columns line up.
+ * A Move up or Move down icon button, out of the Tab order (the handle, the weight and the switch
+ * are a row's three stops), or an empty slot of its size at an end of the list, so the columns line
+ * up.
  */
 function MoveButton(
   { shown, id, label, onClick, children }: {
@@ -272,6 +338,77 @@ function MoveButton(
     >
       {children}
     </Button>
+  )
+}
+
+/**
+ * The share mode and the longest wait, a group of its own after the projects' card, each with a
+ * hint that says what the value chosen does. A pending save disables the wait's stepper itself: it
+ * is a `div`, which the form's disabled fieldset does not reach; the mode's segments are buttons,
+ * which it does.
+ */
+function Sharing(
+  { draft, pending, onMode, onWait }: {
+    draft: PrioritiesDraft
+    pending: boolean
+    onMode: (mode: ShareMode) => void
+    onWait: (hours: number) => void
+  },
+): JSX.Element {
+  // SegmentedControl takes no `aria-describedby`, so its radiogroup gets the hint's id here.
+  const mode = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    mode.current?.querySelector(`[role="radiogroup"]`)?.setAttribute(
+      `aria-describedby`,
+      MODE_HINT_ID,
+    )
+  }, [])
+  return (
+    <SettingGroup title={T.sharing} dataE2E="priorities-sharing">
+      <SettingList>
+        <SettingRow
+          label={T.mode}
+          value={
+            <span id={MODE_HINT_ID} data-e2e="priorities-mode-hint">
+              {draft.mode === `share` ? T.shareHint : T.strictHint}
+            </span>
+          }
+          action={
+            <div ref={mode} data-e2e="priorities-mode">
+              <SegmentedControl
+                options={MODES}
+                value={draft.mode}
+                onChange={onMode}
+                ariaLabel={T.mode}
+              />
+            </div>
+          }
+          dataE2E="priorities-mode-row"
+        />
+        <SettingRow
+          label={T.wait}
+          value={
+            <span id={WAIT_HINT_ID} data-e2e="priorities-wait-hint">
+              {draft.waitHours === 0 ? T.waitOffHint : T.waitHint(draft.waitHours)}
+            </span>
+          }
+          action={
+            <NumberStepper
+              id={WAIT_ID}
+              value={draft.waitHours}
+              onChange={onWait}
+              max={MAX_WAIT_HOURS}
+              largeStep={6}
+              zeroLabel={T.waitOff}
+              disabled={pending}
+              label={T.wait}
+              aria-describedby={WAIT_HINT_ID}
+            />
+          }
+          dataE2E="priorities-wait-row"
+        />
+      </SettingList>
+    </SettingGroup>
   )
 }
 

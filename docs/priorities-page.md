@@ -1,8 +1,11 @@
 # Priorities
 
 Priorities is where the administrator orders the projects, the first getting the next free run,
-and turns "Focus today" on or off for each. The weights, the share mode and the longest wait are
-sent back unchanged; the API sets them ([Set the priorities](engine-queue.md#set-the-priorities)).
+turns "Focus today" on or off for each, sets each one's weight, and picks the share mode and the
+longest wait ([Set the priorities](engine-queue.md#set-the-priorities)). The engine stores all of
+them; it ranks free runs by the weights, the share mode and the longest wait once
+[#393](https://github.com/spy4x/ringmaster-next/issues/393) lands, and till then by the order and
+Focus today only.
 
 **You need:** an account with the operator role or higher, and its second factor, to open it; a
 save needs the administrator role (an operator or supervisor gets 403 `ENGINE_ADMIN_ONLY`).
@@ -20,12 +23,23 @@ The admin app has no Priorities page: its counterpart waits for the owner's word
 ## What it shows
 
 One card with a row per registered project, first first: a drag handle, the position, the name
-(two lines at most), a muted "was N" when the row stands somewhere other than where it was saved,
-the "Focus today" switch (named "Focus today: <project>"), and Move up and Move down buttons
-(named "Move <project> up" and "down"). The first row has no Move up and the last no Move down,
-each leaving an empty slot so the columns line up; with one project there are none. A line under
-the card says Focus today ends at midnight on the engine's clock and that weights, share mode and
-the longest wait stay as they are.
+(two lines at most) with a muted line under it, Move up and Move down buttons (named "Move
+<project> up" and "down"), the word "Weight" with a stepper from 0 to 10 (named "Weight:
+<project>"), and the "Focus today" switch (named "Focus today: <project>"). The muted line says
+"was N" when the row stands somewhere other than where it was saved, "weight was N" when its
+weight differs from the saved one, or both, as "was 3 · weight was 1". The first row has no Move
+up and the last no Move down, each leaving an empty slot so the columns line up; with one project
+there are none. On a phone the row takes two lines, the weight and the switch on the second; from
+640 px it is one line. A line under the card says Focus today ends at midnight on the engine's
+clock, that in share mode a higher weight gets more of the free runs, and that weight 0 runs only
+when no other project has work, unless Focus today is on for it.
+
+A group "Sharing" follows, a card of its own: "Share mode" (Share or Strict) and "Longest wait"
+(0 to 48 hours, 0 shown as "Off"), each with a hint, tied to its control, that says what the
+value chosen does. The hints follow the old engine's ranking, which #393 ports: share splits free
+runs by weight over the last 24 hours, ties by the order; strict goes by the order; with a longest
+wait on, a project with weight above 0, work waiting, nothing running and no run started in that
+many hours goes first.
 
 With no project the page offers "Add project". Before the first read it shows the loading
 skeleton, and a failed read (or a read from an older server, which carries no priorities) shows
@@ -33,24 +47,27 @@ skeleton, and a failed read (or a read from an older server, which carries no pr
 
 ## The draft
 
-Every move and switch changes a draft, not the engine. A row moves by dragging its handle, by the
+Every move, switch, weight, mode and wait changes a draft, not the engine. A row moves by dragging its handle, by the
 keyboard on the handle (Space or Enter picks it up, the arrows move it, Space or Enter drops it,
-Escape puts it back), or with its Move buttons, which stay out of the Tab order so the handle and
-the switch are a row's two stops. After a button move focus stays on that button of the moved row,
+Escape puts it back), or with its Move buttons, which stay out of the Tab order so the handle, the weight and
+the switch are a row's three stops; Share mode and Longest wait come after the list, before
+Discard and Save. After a button move focus stays on that button of the moved row,
 or on the row's other one when the move took the row to an end.
 
 While the draft differs from the saved priorities, a footer counts the changes: the fewest
 projects that must move to get from the saved order to the draft's (one project moved from 12th to
-1st is one change), plus each switch that differs. A draft moved back to the saved order is clean
+1st is one change), plus each switch and each weight that differs, plus one for the share mode and
+one for the longest wait when they differ. A draft changed back to the saved priorities is clean
 and the footer goes. The footer has Discard, which puts the saved priorities back, and Save. While
-a save is on its way the form is disabled and refuses a second submit. Offline, Save is hidden and
+a save is on its way the form is disabled, the steppers with it, and refuses a second submit. Offline, Save is hidden and
 a line says to connect. Leaving the page by a link with a draft asks first (`UnsavedGuard`).
 
 ## Saving
 
 Save sends one `engine.priorities.set` with:
 
-- `value`: the draft's order and focus, with the saved weights, share mode and longest wait;
+- `value`: the whole draft: its order, focus, share mode, longest wait and a weight for every
+  project in the order (1 for one it has none for);
 - `expected`: the priorities the page holds as saved. That is the read the page opened with, or the
   priorities a 409 named (`details.current`), or the answer of the last save. **Never the live read
   at the moment of the save:** a change made elsewhere while the owner edits must come back as a
@@ -61,10 +78,12 @@ priorities from before as `value` and the saved ones as `expected`, and focuses 
 API finds the priorities already set as sent, the toast says so, with no Undo.
 
 A 409 `PRIORITIES_CHANGED` shows a warning above the list: "Someone else changed the priorities
-while you were editing. Your order is kept: save again to replace theirs, or discard to take
+while you were editing. Your changes are kept: save again to replace theirs, or discard to take
 theirs." The page takes `details.current` as saved, so the next save sends it as `expected`. The
-draft keeps its order for the projects it knows, drops a project no longer registered, and adds a
-new one at the end with its focus now. Any other refusal shows the API's words under the form, or
+draft keeps its order for the projects it knows, drops a project no longer registered with its
+weight, and adds a new one at the end with its focus and weight now. A weight, the share mode and
+the longest wait keep the draft's value only where the owner changed it from the priorities the
+page held as saved before the 409; else they take `details.current`'s. Any other refusal shows the API's words under the form, or
 "Couldn't save the priorities. Check your connection, then try again." when it never answered; the
 draft stays.
 
@@ -80,7 +99,7 @@ hands.
 | File                                             | What                                                     |
 | ------------------------------------------------ | -------------------------------------------------------- |
 | `libs/ui/priorities-screen.tsx`                  | The screen: props in, callbacks out.                     |
-| `libs/ui/priorities-draft.ts`                    | The draft's pure functions: moves, the count, "was N", the carry onto a 409's priorities, the value a save sends. |
+| `libs/ui/priorities-draft.ts`                    | The draft's pure functions: moves, weights, the count, the "was" marks, the carry onto a 409's priorities, the value a save sends. Tested in `priorities-draft.test.ts`. |
 | `libs/ui/priorities-text.ts`                     | The page's words, English only, as Limits'.              |
-| `apps/spa/src/state/priorities-actions.ts`       | The page's state: the saved priorities, the draft, the save, Undo, the 409. |
+| `apps/spa/src/state/priorities-actions.ts`       | The page's state: the saved priorities, the draft and its edits, the save, Undo, the 409. |
 | `apps/spa/src/views/PrioritiesView.tsx`          | The wiring: the projects read, the operator guard, `UnsavedGuard`. |

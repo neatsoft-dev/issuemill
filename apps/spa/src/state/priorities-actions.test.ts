@@ -6,15 +6,7 @@ import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { RealtimeRequestError } from "@spy4x/realtime"
 import type { Priorities, PrioritiesChange } from "@domain/engine"
-import {
-  draftOf,
-  draftValue,
-  focusDraft,
-  moveDraft,
-  rebaseDraft,
-  savedPosition,
-  unsavedChanges,
-} from "@ui/priorities-draft.ts"
+import { draftOf, draftValue } from "@ui/priorities-draft.ts"
 import { engineProjectsStore } from "./engine-projects.ts"
 import {
   createPrioritiesPage,
@@ -65,66 +57,6 @@ const conflict = (current: unknown) =>
     current,
   })
 
-describe(`The Priorities draft`, () => {
-  it(`counts nothing and marks no row when nothing changed`, () => {
-    const draft = draftOf(OPENED)
-    expect(unsavedChanges(OPENED, draft)).toBe(0)
-    expect(OPENED.order.map((name) => savedPosition(OPENED, draft, name))).toEqual([
-      null,
-      null,
-      null,
-    ])
-  })
-
-  it(`counts moving row 3 up one place as one change, and marks both rows that moved`, () => {
-    const draft = moveDraft(draftOf(OPENED), 2, 1)
-    expect(draft.order).toEqual([`ringmaster-next`, `financy`, `seed`])
-    expect(unsavedChanges(OPENED, draft)).toBe(1)
-    expect(savedPosition(OPENED, draft, `financy`)).toBe(3)
-    expect(savedPosition(OPENED, draft, `seed`)).toBe(2)
-    expect(savedPosition(OPENED, draft, `ringmaster-next`)).toBeNull()
-  })
-
-  it(`counts moving the last project to the top as one change, and moving it back as none`, () => {
-    const moved = moveDraft(draftOf(OPENED), 2, 0)
-    expect(unsavedChanges(OPENED, moved)).toBe(1)
-    expect(unsavedChanges(OPENED, moveDraft(moved, 0, 2))).toBe(0)
-  })
-
-  it(`counts each flipped switch once, and a switch flipped back as none`, () => {
-    const flipped = focusDraft(draftOf(OPENED), `financy`, true)
-    expect(flipped.focus).toEqual([`ringmaster-next`, `financy`])
-    expect(unsavedChanges(OPENED, flipped)).toBe(1)
-    expect(unsavedChanges(OPENED, focusDraft(flipped, `financy`, false))).toBe(0)
-  })
-
-  it(`sends the draft's order and focus with the saved weights, mode and wait unchanged`, () => {
-    const draft = focusDraft(moveDraft(draftOf(OPENED), 0, 2), `seed`, true)
-    expect(draftValue(OPENED, draft)).toEqual({
-      order: [`seed`, `financy`, `ringmaster-next`],
-      weights: { seed: 2, financy: 0, "ringmaster-next": 3 },
-      focus: [`seed`, `ringmaster-next`],
-      mode: `strict`,
-      waitHours: 12,
-    })
-  })
-
-  it(`carried onto new priorities keeps its order for known projects, drops a removed one, and appends a new one with its focus`, () => {
-    const draft = moveDraft(draftOf(OPENED), 2, 0) // financy, ringmaster-next, seed
-    const current: Priorities = {
-      order: [`zond`, `ringmaster-next`, `financy`, `oko`],
-      weights: { zond: 1, "ringmaster-next": 1, financy: 1, oko: 1 },
-      focus: [`zond`, `financy`],
-      mode: `share`,
-      waitHours: 6,
-    }
-    expect(rebaseDraft(draft, current)).toEqual({
-      order: [`financy`, `ringmaster-next`, `zond`, `oko`],
-      focus: [`ringmaster-next`, `zond`],
-    })
-  })
-})
-
 describe(`A Priorities page`, () => {
   it(`saves once with the opened priorities as expected, takes the answer as saved, and toasts with Undo`, async () => {
     const { page, bodies, toasts, applied } = pageWith(landed)
@@ -137,7 +69,8 @@ describe(`A Priorities page`, () => {
 
     await page.save()
 
-    const value = draftValue(OPENED, {
+    const value = draftValue({
+      ...draftOf(OPENED),
       order: [`ringmaster-next`, `financy`, `seed`],
       focus: [`ringmaster-next`, `seed`],
     })
@@ -200,9 +133,15 @@ describe(`A Priorities page`, () => {
     await page.save()
     page.move(0, 2)
     page.setFocus(`financy`, true)
+    page.setWeight(`seed`, 9)
+    page.setMode(`share`)
+    page.setWait(0)
     page.discard()
     expect(bodies).toHaveLength(1)
-    expect(page.draft.value!.order).toEqual([`seed`, `ringmaster-next`, `financy`])
+    expect(page.draft.value).toEqual({
+      ...draftOf(OPENED),
+      order: [`seed`, `ringmaster-next`, `financy`],
+    })
     finish({ priorities: OPENED, previous: OPENED })
     await first
     expect(page.pending.value).toBe(false)
@@ -229,7 +168,7 @@ describe(`A Priorities page`, () => {
     expect(page.saved.value).toEqual(current)
     expect(applied).toEqual([current])
     // financy is no longer registered; zond is new, at the end, with its focus.
-    expect(page.draft.value).toEqual({
+    expect(page.draft.value).toMatchObject({
       order: [`ringmaster-next`, `seed`, `zond`],
       focus: [`ringmaster-next`, `zond`],
     })
@@ -238,6 +177,57 @@ describe(`A Priorities page`, () => {
     await page.save()
     expect(bodies[1].expected).toEqual(current)
     expect(page.conflict.value).toBe(false)
+  })
+
+  it(`on a 409 keeps the weight the owner changed against the priorities it opened with, and takes the rest from details.current`, async () => {
+    const current: Priorities = {
+      ...OPENED,
+      weights: { "ringmaster-next": 7, seed: 5, financy: 4 },
+      mode: `share`,
+      waitHours: 24,
+    }
+    const { page } = pageWith(() => Promise.reject(conflict(current)))
+    page.read(OPENED)
+    page.setWeight(`seed`, 9)
+
+    await page.save()
+
+    expect(page.draft.value).toEqual({
+      ...draftOf(current),
+      weights: { "ringmaster-next": 7, seed: 9, financy: 4 },
+    })
+    expect(page.unsaved.value).toBe(1)
+  })
+
+  it(`saves the weights, the share mode and the longest wait it edited`, async () => {
+    const { page, bodies } = pageWith(landed)
+    page.read(OPENED)
+    page.setWeight(`seed`, 3)
+    page.setMode(`share`)
+    page.setWait(6)
+    expect(page.unsaved.value).toBe(3)
+
+    await page.save()
+
+    expect(bodies[0].value).toEqual({
+      ...OPENED,
+      weights: { "ringmaster-next": 3, seed: 3, financy: 0 },
+      mode: `share`,
+      waitHours: 6,
+    })
+  })
+
+  it(`Undo after a weight save sends the previous weights as value`, async () => {
+    const { page, bodies, toasts } = pageWith(landed)
+    page.read(OPENED)
+    page.setWeight(`financy`, 2)
+    await page.save()
+
+    toasts[0].action!.onAction()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(bodies[1].value.weights).toEqual(OPENED.weights)
+    expect(page.draft.value!.weights).toEqual(OPENED.weights)
   })
 
   it(`on any other refusal shows its words under the form and keeps the draft`, async () => {

@@ -60,6 +60,9 @@ export function PrioritiesView() {
         online={network.online.value}
         onMove={page.move}
         onFocus={page.setFocus}
+        onWeight={page.setWeight}
+        onMode={page.setMode}
+        onWait={page.setWait}
         onDiscard={page.discard}
         onSave={() => void page.save()}
         navigate={navigate}
