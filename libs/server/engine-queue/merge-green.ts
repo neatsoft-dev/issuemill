@@ -389,7 +389,7 @@ export const NO_ROOM: LeadRoom = {
 }
 
 /** What merge on green needs from the machine. */
-export interface MergeDeps extends Pick<StarterDeps, `oldEngineState`> {
+export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployRefusal`> {
   github: GitHub
   /** Woodpecker, for the red pipelines. */
   ci: CiPipelines
@@ -673,8 +673,9 @@ async function issuesHold(
 
 /**
  * Acts on `candidates` one after another, after the tick has committed. A pass without one reads
- * nothing. With a live PR among them the old engine's state is read once: while it may be running
- * this pass writes nothing for a live PR, because two engines must never merge at once; the shadow
+ * nothing. With a live PR among them the start guard (`guard`, `starter.ts`) is read once: while
+ * the old engine may be running or a deploy runs, this pass writes nothing for a live PR, because
+ * two engines must never merge at once; the shadow
  * PRs, which write nothing, still go. Each PR logs one line, and a merged one also a line per
  * narrowed issue it closed or could not. Never throws.
  */

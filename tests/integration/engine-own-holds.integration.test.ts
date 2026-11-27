@@ -425,6 +425,7 @@ Deno.test(`the starter marks a finishing start's run, and leaves a first run unm
     }
     const deps: StarterDeps = {
       oldEngineState: () => Promise.resolve(`inactive\n`),
+      deployRefusal: () => Promise.resolve(null),
       leadBrief: () => Promise.resolve(`The brief.`),
       readItem: (ref) => readBriefItem(sql, ref),
       claim: (ref, runId, leaseUntil, now) => claimItem(sql, ref, runId, leaseUntil, now),

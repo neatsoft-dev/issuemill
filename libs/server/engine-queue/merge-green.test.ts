@@ -100,6 +100,8 @@ interface Fakes {
   room?: LeadRoom
   merges?: FakeMergeMain
   checkouts?: CheckoutPorts
+  /** The deploy marker's refusal; none by default. */
+  deploy?: () => Promise<string | null>
 }
 
 /** The fakes and the log of one {@link mergeGreen} over `candidates`. */
@@ -119,6 +121,7 @@ async function run(
   await mergeGreen(candidates, {
     github: ghCli(fake.exec),
     oldEngineState: oldEngine,
+    deployRefusal: fakes.deploy ?? (() => Promise.resolve(null)),
     ci: fakes.ci,
     redHeads: fakes.heads,
     room: fakes.room ?? roomOf(),
@@ -186,6 +189,22 @@ Deno.test(`an old engine whose state cannot be read refuses the pass's merges`, 
   expect(log).toEqual([
     `merge-green: refused 1 PR(s): the state of runs-dashboard.service could not be read: ` +
     `systemctl is missing`,
+  ])
+})
+
+Deno.test(`a deploy in progress refuses the pass's merges`, async () => {
+  const fakes: Fakes = {
+    gh: fakeGh(),
+    ci: fakeCi(),
+    heads: fakeRedHeads(),
+    leads: fakeLeads(),
+    deploy: () => Promise.resolve(`a deploy of aaaaaaa runs since 2026-11-28T11:50:00.000Z`),
+  }
+  const { fake, log, writes } = await run([candidate()], () => {}, undefined, fakes)
+  expect(writes).toEqual([])
+  expect(fake.calls).toEqual([])
+  expect(log).toEqual([
+    `merge-green: refused 1 PR(s): a deploy of aaaaaaa runs since 2026-11-28T11:50:00.000Z`,
   ])
 })
 
@@ -770,6 +789,7 @@ Deno.test(`a port that throws something odd is still one line`, async () => {
   await mergeGreen([candidate()], {
     github,
     oldEngineState: () => Promise.resolve(`inactive`),
+    deployRefusal: () => Promise.resolve(null),
     ci: fakeCi(),
     redHeads: fakeRedHeads(),
     room: roomOf(),

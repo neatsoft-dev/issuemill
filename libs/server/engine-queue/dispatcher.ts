@@ -257,6 +257,7 @@ export async function startingPass(
   await mergeGreen(toMerge, {
     github: deps.github,
     oldEngineState: () => starter.oldEngineState(),
+    deployRefusal: () => starter.deployRefusal(),
     ci,
     redHeads: redHeads(deps.sql, deps.now),
     room: room ? leadRoom(room) : NO_ROOM,

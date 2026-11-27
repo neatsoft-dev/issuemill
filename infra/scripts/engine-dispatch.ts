@@ -11,7 +11,8 @@
  * pins before a release wake (`pin-bump.ts`) and merge main into a conflicting gate-passed PR
  * (`merge-main.ts`), both in `~/.local/state/ringmaster-next/pins`, and `gitleaks`, which scans
  * the urgent push of a live project's red main (`live-red-main.ts`) before it goes to
- * `ntfy-cloud.antonshubin.com`, the host of `NTFY_URL` in the accounts file. Under its unit's
+ * `ntfy-cloud.antonshubin.com`, the host of `NTFY_URL` in the accounts file. It reads the deploy
+ * marker (`deploy-marker.ts`) and starts and merges nothing while a deploy runs. Under its unit's
  * watchdog it runs `systemd-notify` once a poll ({@link watchdogBeat}). Once a day, before a pass,
  * it sweeps the worktrees of ended PRs (`close-out.ts`, `sweepWorktrees`).
  *
@@ -22,6 +23,7 @@ import { fromFileUrl } from "@std/path"
 import { createSqlFromEnv } from "@spy4x/server/db"
 import { type EnvReader, exitProcess, processEnv } from "@spy4x/platform/server/process"
 import { runCommand } from "@spy4x/platform/server/run-command"
+import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { shutdownSignal } from "@spy4x/platform/server/shutdown-signal"
 import {
   atMostEvery,
@@ -30,6 +32,7 @@ import {
   sweepWorktrees,
   sweptRepos,
 } from "../../libs/server/engine-queue/close-out.ts"
+import { deployMarkerPath, deployRefusalAt } from "../../libs/server/engine-queue/deploy-marker.ts"
 import { dispatch, readSignals, startingPass } from "../../libs/server/engine-queue/dispatcher.ts"
 import { ghCli } from "../../libs/server/engine-queue/github.ts"
 import { mergeMainer } from "../../libs/server/engine-queue/merge-main.ts"
@@ -102,6 +105,8 @@ function hostStarter(sql: Parameters<typeof hostEngineDeps>[0], home: string): S
   return {
     oldEngineState: () =>
       oldEngineState((argv) => runCommand(argv, { signal: AbortSignal.timeout(GUARD_TIMEOUT_MS) })),
+    deployRefusal: () =>
+      deployRefusalAt(runtimeFileSystem, deployMarkerPath(home), Date.now(), console.error),
     leadBrief: async () =>
       new TextDecoder().decode(
         await hostFiles.readText(fromFileUrl(LEAD_BRIEF_FILE), BRIEF_MAX_BYTES),

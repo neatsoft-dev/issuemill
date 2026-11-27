@@ -494,6 +494,10 @@ JSON on one line prefixed `dispatcher:`. After the tick has committed, the start
   `systemctl --user is-active runs-dashboard.service` once. Only the output `inactive` or `failed`
   allows a start. Anything else, no output, or a command that cannot run refuses every start of the
   pass, with one `starter: refused` line in the log. A pass without a `start` row checks nothing.
+- **No deploy may run.** Then the pass reads the deploy marker the engine update writes while it
+  deploys ([homelab-engine-jobs.md](homelab-engine-jobs.md#the-engine-update)). A marker younger
+  than 45 minutes, or one that cannot be read, refuses every start the same way; a missing, older
+  or invalid one allows them, and an invalid one is logged.
 - **Each run** is named `lead <issue>`, in lead mode on `opus` at `medium` effort, in
   `~/sync/code`, with a deadline of 3 hours, a budget of $100 and at most 99999 turns. It records
   its issue in `runs.issue`, and a second lead on an issue a lead runs on is refused
@@ -531,7 +535,8 @@ what would happen (`would merge`, `would restart`, `would start a lead run`, `wo
 
 The old engine must be stopped, as for a start: one `systemctl --user is-active
 runs-dashboard.service` per pass with a live PR, and anything but `inactive` or `failed` refuses
-every live PR of the pass with one `merge-green: refused` line. Then each PR is read fresh, with its
+every live PR of the pass with one `merge-green: refused` line; so does a fresh deploy marker, as
+for a start. Then each PR is read fresh, with its
 repository's default branch, and the first row that applies decides:
 
 | Fresh read                                                                     | Result                                       |

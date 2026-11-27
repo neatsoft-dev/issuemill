@@ -33,6 +33,11 @@ SuccessExitStatus=3
 # Runs only after a pass that ran, so it ends a failing streak of the OnFailure= handler. The `-`
 # keeps a handler that failed from failing the pass.
 ExecStartPost=-/bin/sh %h/apps/ringmaster-next/infra/scripts/engine-update-failed.sh ok
-# The deploy may take 30 minutes with an image build; the rest of a pass takes a few.
+# The deploy may take 30 minutes with an image build; the rest of a pass takes a few. The deploy
+# marker expires after the same time (DEPLOY_MARKER_MAX_MS in deploy-marker.ts).
 TimeoutStartSec=45min
+# The pass removes the deploy marker itself; this removes it when the pass was killed at the
+# timeout above or by `systemctl stop`, so the dispatcher starts runs again at once. `-`: a failed
+# removal never fails the unit.
+ExecStopPost=-/usr/bin/rm -f %h/.local/state/ringmaster-next/deploying
 Nice=10

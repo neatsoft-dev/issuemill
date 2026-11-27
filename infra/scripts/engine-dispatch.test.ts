@@ -85,13 +85,13 @@ async function flagsOf(task: string): Promise<{ flags: string[]; script: string 
   }
 }
 
-Deno.test(`the engine:dispatch task may start runs, read usage and the account token files, push rescued work and pin bumps, send urgent pushes, ping its watchdog, and reach nothing else`, async () => {
+Deno.test(`the engine:dispatch task may start runs, read usage, the account token files and the deploy marker, push rescued work and pin bumps, send urgent pushes, ping its watchdog, and reach nothing else`, async () => {
   const { flags, script } = await flagsOf(`engine:dispatch`)
   expect(flags).toEqual([
     `--no-prompt`,
     `-E`,
     `-N=$DB_HOST:$DB_PORT,ci.antonshubin.com,jsr.io,ntfy-cloud.antonshubin.com`,
-    `-R=$HOME/sync/code/homelab/.env.accounts,$HOME/.config,./libs/server/engine-queue/lead-brief.md,./libs/server/engine-queue/plan-brief.md,$HOME/.local/state/ringmaster-next/runs,$HOME/.local/state/ringmaster-next/pins`,
+    `-R=$HOME/sync/code/homelab/.env.accounts,$HOME/.config,./libs/server/engine-queue/lead-brief.md,./libs/server/engine-queue/plan-brief.md,$HOME/.local/state/ringmaster-next/runs,$HOME/.local/state/ringmaster-next/pins,$HOME/.local/state/ringmaster-next/deploying`,
     `-W=$HOME/.local/state/ringmaster-next/runs,$HOME/.local/state/ringmaster-next/pins`,
     `--allow-run=gh,git,deno,timeout,/usr/bin/cat,systemctl,systemd-run,systemd-notify,claude,gitleaks`,
   ])

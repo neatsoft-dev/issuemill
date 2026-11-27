@@ -60,6 +60,11 @@ export type BriefItem = Pick<QueueItem, `issue` | `title` | `source` | `reason` 
 export interface StarterDeps {
   /** What `systemctl --user is-active` printed for {@link OLD_ENGINE_UNIT}; throws if it never ran. */
   oldEngineState(): Promise<string>
+  /**
+   * Why the deploy marker refuses starts (`deployRefusal`, `deploy-marker.ts`), or `null` when
+   * no deploy runs; throws when it cannot tell.
+   */
+  deployRefusal(): Promise<string | null>
   /** The text of {@link LEAD_BRIEF_FILE}. */
   leadBrief(): Promise<string>
   /** The item's queue row as it stands after the commit, or `null` when it is gone. */
@@ -447,12 +452,24 @@ async function briefOf(read: () => Promise<string>, name: string): Promise<strin
   }
 }
 
-/** Why this pass may not start or merge anything, or `null` when it may. A failed read refuses. */
-export async function guard(deps: Pick<StarterDeps, `oldEngineState`>): Promise<string | null> {
+/**
+ * Why this pass may not start or merge anything, or `null` when it may: the old engine may be
+ * running, or a deploy rewrites the live instance's code. A failed read refuses.
+ */
+export async function guard(
+  deps: Pick<StarterDeps, `oldEngineState` | `deployRefusal`>,
+): Promise<string | null> {
   try {
-    return refusal(await deps.oldEngineState())
+    const old = refusal(await deps.oldEngineState())
+    if (old) return old
   } catch (error) {
     return `the state of ${OLD_ENGINE_UNIT} could not be read: ${messageOf(error)}`
+  }
+  try {
+    const deploy = await deps.deployRefusal()
+    return deploy === null ? null : oneLine(deploy)
+  } catch (error) {
+    return `the deploy marker could not be read: ${messageOf(error)}`
   }
 }
 

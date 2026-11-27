@@ -2,6 +2,10 @@
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
+import {
+  DEPLOY_MARKER_MAX_MS,
+  type DeployMarker,
+} from "../../libs/server/engine-queue/deploy-marker.ts"
 import type { MainCommit } from "../../libs/server/engine-queue/github.ts"
 import {
   afterDeploy,
@@ -119,7 +123,10 @@ const no = (code = 1, stderr = ``): RunCommandResult => ({
   stderr,
 })
 
-/** A host whose git, gh, deploy and push are fakes; `answers` overrides a command by its argv. */
+/**
+ * A host whose git, gh, deploy and push are fakes; `answers` overrides a command by its argv. Each
+ * marker write or removal is recorded in `markers` with how many commands had run by then.
+ */
 function host(
   answers: Record<string, RunCommandResult> = {},
   commits: MainCommit[] = [{ oid: NEW, state: `SUCCESS`, contexts: [] }],
@@ -127,6 +134,8 @@ function host(
 ) {
   const ran: string[] = []
   const written: UpdateState[] = []
+  const markers: { op: `write` | `remove`; marker?: DeployMarker; after: number }[] = []
+  const lines: string[] = []
   const clock = { now: T0 }
   const defaults: Record<string, RunCommandResult> = {
     "git rev-parse --verify --quiet origin/main^{commit}": ok(`${NEW}\n`),
@@ -154,10 +163,18 @@ function host(
       current = next
       return Promise.resolve()
     },
-    log() {},
+    writeMarker(marker) {
+      markers.push({ op: `write`, marker, after: ran.length })
+      return Promise.resolve()
+    },
+    removeMarker() {
+      markers.push({ op: `remove`, after: ran.length })
+      return Promise.resolve()
+    },
+    log: (line) => lines.push(line),
     now: () => clock.now,
   }
-  return { deps, ran, written, clock }
+  return { deps, ran, written, clock, markers, lines }
 }
 
 const DEPLOY_STEPS = [
@@ -173,7 +190,50 @@ Deno.test(`a pass with main ahead and green deploys it and records the commit`, 
   expect(written).toEqual([{ deployed: NEW, tried: NEW, failures: 0, held: null }])
 })
 
-Deno.test(`a pass with red checks or a dirty checkout deploys nothing and says why`, async () => {
+Deno.test(`a deploy runs between writing the deploy marker and removing it`, async () => {
+  const { deps, ran, markers } = host()
+  expect((await updatePass(deps)).success).toBe(true)
+  const merge = ran.indexOf(DEPLOY_STEPS[0])
+  expect(markers).toEqual([
+    { op: `write`, marker: { commit: NEW, since: T0 }, after: merge },
+    { op: `remove`, after: ran.length },
+  ])
+  expect(ran.at(-1)).toBe(`deno task deploy`)
+})
+
+Deno.test(`a deploy that fails or throws still removes the deploy marker`, async () => {
+  const failing = host({ "deno task deploy": no(1, `ssh: refused`) })
+  expect((await updatePass(failing.deps)).success).toBe(false)
+  expect(failing.markers.map(({ op }) => op)).toEqual([`write`, `remove`])
+  const throwing = host()
+  const run = throwing.deps.run
+  throwing.deps.run = (argv, ms) =>
+    argv.join(` `) === `deno task deploy`
+      ? Promise.reject(new Error(`spawn failed`))
+      : run(argv, ms)
+  expect(await updatePass(throwing.deps)).toEqual({ success: false, error: `spawn failed` })
+  expect(throwing.markers.map(({ op }) => op)).toEqual([`write`, `remove`])
+})
+
+Deno.test(`a deploy marker that cannot be written deploys nothing and records the error`, async () => {
+  const { deps, ran, written } = host()
+  deps.writeMarker = () => Promise.reject(new Error(`disk full`))
+  expect(await updatePass(deps)).toEqual({ success: false, error: `disk full` })
+  expect(ran.filter((key) => DEPLOY_STEPS.includes(key))).toEqual([])
+  expect(written.map(({ held }) => held?.reason)).toEqual([SkipReason.Error])
+})
+
+Deno.test(`a deploy marker that cannot be removed is logged and fails nothing`, async () => {
+  const { deps, written, lines } = host()
+  deps.removeMarker = () => Promise.reject(new Error(`read-only`))
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed aaaaaaa` })
+  expect(written.at(-1)?.deployed).toBe(NEW)
+  expect(lines.filter((line) => line.includes(`marker`)).map((line) => JSON.parse(line))).toEqual(
+    [{ msg: `engine-update marker not removed`, error: `read-only` }],
+  )
+})
+
+Deno.test(`a pass with red checks or a dirty checkout deploys nothing, writes no deploy marker and says why`, async () => {
   const red = host({}, [{ oid: NEW, state: `FAILURE`, contexts: [] }])
   expect(await updatePass(red.deps)).toEqual({
     success: true,
@@ -187,8 +247,9 @@ Deno.test(`a pass with red checks or a dirty checkout deploys nothing and says w
   const diverged = host({ [`git merge-base --is-ancestor HEAD ${NEW}`]: no(1) })
   expect((await updatePass(diverged.deps)).success).toBe(true)
   const reasons = [SkipReason.Checks, SkipReason.Dirty, SkipReason.NoFastForward]
-  for (const [i, { ran, written }] of [red, dirty, diverged].entries()) {
+  for (const [i, { ran, written, markers }] of [red, dirty, diverged].entries()) {
     expect(ran.filter((key) => DEPLOY_STEPS.includes(key))).toEqual([])
+    expect(markers).toEqual([])
     expect(written.map(({ held }) => held?.reason)).toEqual([reasons[i]])
   }
 })
@@ -464,15 +525,21 @@ Deno.test(`a state file written before the hold existed reads as is`, async () =
   expect(await readUpdateState(fs, `/s/bad-held.json`)).toEqual(NOTHING_DEPLOYED)
 })
 
-Deno.test(`the checkout and state file default under HOME unless named`, () => {
+Deno.test(`the checkout, state file and deploy marker default under HOME unless named`, () => {
   const env = (values: Record<string, string>) => ({ get: (name: string) => values[name] })
   expect(updatePaths(env({ HOME: `/h` }))).toEqual({
     checkout: `/h/sync/code/ringmaster-next`,
     state: `/h/.local/state/ringmaster-next/engine-update.json`,
+    marker: `/h/.local/state/ringmaster-next/deploying`,
   })
   expect(
-    updatePaths(env({ HOME: `/h`, ENGINE_UPDATE_CHECKOUT: `/c`, ENGINE_UPDATE_STATE: `/s.json` })),
-  ).toEqual({ checkout: `/c`, state: `/s.json` })
+    updatePaths(env({
+      HOME: `/h`,
+      ENGINE_UPDATE_CHECKOUT: `/c`,
+      ENGINE_UPDATE_STATE: `/s.json`,
+      ENGINE_UPDATE_MARKER: `/m`,
+    })),
+  ).toEqual({ checkout: `/c`, state: `/s.json`, marker: `/m` })
   expect(() => updatePaths(env({}))).toThrow(`HOME`)
 })
 
@@ -516,4 +583,18 @@ Deno.test(`a reported failure succeeds the update unit, and only a pass that can
 Deno.test(`a pass that ran ends the failing streak of the update's failed handler`, async () => {
   const unit = await Deno.readTextFile(UNIT)
   expect(values(unit, `ExecStartPost`)).toEqual([`-${HANDLER} ok`])
+})
+
+Deno.test(`the deploy marker expires when the update unit kills its pass`, async () => {
+  const unit = await Deno.readTextFile(UNIT)
+  const [timeout] = values(unit, `TimeoutStartSec`)
+  expect(timeout).toMatch(/^\d+min$/)
+  expect(Number.parseInt(timeout) * 60_000).toBe(DEPLOY_MARKER_MAX_MS)
+})
+
+Deno.test(`the update unit removes the deploy marker however its pass ends`, async () => {
+  const unit = await Deno.readTextFile(UNIT)
+  expect(values(unit, `ExecStopPost`)).toEqual([
+    `-/usr/bin/rm -f %h/.local/state/ringmaster-next/deploying`,
+  ])
 })

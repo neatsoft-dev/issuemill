@@ -18,6 +18,12 @@ import type { FileSystemPort } from "@spy4x/platform/server/ports"
 import { type EnvReader, exitProcess, processEnv, processId } from "@spy4x/platform/server/process"
 import { runCommand, type RunCommandResult } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
+import {
+  type DeployMarker,
+  deployMarkerPath,
+  removeDeployMarker,
+  writeDeployMarker,
+} from "../../libs/server/engine-queue/deploy-marker.ts"
 import { ghCli, type GitHub } from "../../libs/server/engine-queue/github.ts"
 import { MAIN_GREEN, RED, UNFINISHED } from "../../libs/server/engine-queue/merge-green.ts"
 
@@ -231,6 +237,10 @@ export interface UpdateDeps {
   github: Pick<GitHub, `mainCommits`>
   readState(): Promise<UpdateState>
   writeState(state: UpdateState): Promise<void>
+  /** Writes the deploy marker (`deploy-marker.ts`), which holds the dispatcher's starts. */
+  writeMarker(marker: DeployMarker): Promise<void>
+  /** Removes the deploy marker; a missing one is not an error. */
+  removeMarker(): Promise<void>
   log(line: string): void
   /** The time now, in epoch milliseconds. */
   now(): number
@@ -368,7 +378,17 @@ export async function updatePass(deps: UpdateDeps): Promise<PassResult> {
       return { success: true, output: `deployed nothing: ${action.why}` }
     }
     const short = action.commit.slice(0, 7)
-    const failed = await deploy(deps, action.commit)
+    // No deploy without the marker: a write that fails throws into the catch below.
+    await deps.writeMarker({ commit: action.commit, since: deps.now() })
+    let failed: string | null
+    try {
+      failed = await deploy(deps, action.commit)
+    } finally {
+      // A marker left behind holds starts until it expires; it must not fail the pass.
+      await deps.removeMarker().catch((cause) =>
+        deps.log(JSON.stringify({ msg: `engine-update marker not removed`, error: message(cause) }))
+      )
+    }
     const next = afterDeploy(state, action.commit, failed === null)
     await deps.writeState(next.state)
     if (next.push) {
@@ -393,15 +413,20 @@ export async function updatePass(deps: UpdateDeps): Promise<PassResult> {
   }
 }
 
-/** Where the main checkout and the state file are, from the environment or under `HOME`. */
-export function updatePaths(env: EnvReader): { checkout: string; state: string } {
+/**
+ * Where the main checkout, the state file and the deploy marker are, from the environment or under
+ * `HOME`. The dispatcher reads the marker only at its `HOME` default (`deployMarkerPath`), so
+ * `ENGINE_UPDATE_MARKER` is for a pass run by hand that must not hold the live engine.
+ */
+export function updatePaths(env: EnvReader): { checkout: string; state: string; marker: string } {
   const home = env.get(`HOME`)
   const checkout = env.get(`ENGINE_UPDATE_CHECKOUT`) ||
     (home && `${home}/sync/code/ringmaster-next`)
   const state = env.get(`ENGINE_UPDATE_STATE`) ||
     (home && `${home}/.local/state/ringmaster-next/engine-update.json`)
-  if (!checkout || !state) throw new Error(`Missing environment variable: HOME`)
-  return { checkout, state }
+  const marker = env.get(`ENGINE_UPDATE_MARKER`) || (home && deployMarkerPath(home))
+  if (!checkout || !state || !marker) throw new Error(`Missing environment variable: HOME`)
+  return { checkout, state, marker }
 }
 
 /** The state file at `path`; a missing or unreadable one means nothing deployed yet. */
@@ -439,6 +464,9 @@ export async function main(env: EnvReader = processEnv): Promise<number> {
           sequence: 0,
         })
       },
+      writeMarker: (marker) =>
+        writeDeployMarker(runtimeFileSystem, paths.marker, marker, processId() ?? 0),
+      removeMarker: () => removeDeployMarker(runtimeFileSystem, paths.marker),
       log: (line) => console.log(line),
       now: Date.now,
     })

@@ -189,6 +189,17 @@ merges changes how it runs within minutes. Each pass, `deno task engine:update`:
 Lead runs live in their own units and survive the deploy, so a pass never waits for them. The unit
 is a oneshot, so a pass that is still deploying when the timer fires again is not started twice.
 
+A run unit loads its code from `~/apps/ringmaster-next`, the folder the deploy rewrites, so no run
+starts during a deploy. Right before step 4 the pass writes the deploy marker,
+`~/.local/state/ringmaster-next/deploying` (the commit and since when, `deploy-marker.ts`), and
+removes it however the deploy ends; a marker it cannot write deploys nothing that pass. The unit's
+`ExecStopPost=` removes it too, after a pass killed at `TimeoutStartSec=45min` or by `systemctl
+stop`. While the marker is fresh the dispatcher starts and merges nothing
+([engine-queue.md](engine-queue.md#when-a-pass-runs)). A marker 45 minutes old, the unit's own time
+limit, is ignored, so one left behind never stops the engine for good. A run that ends during a
+deploy can still fail its `finish`: retrying it is the second step,
+[#415](https://github.com/spy4x/ringmaster-next/issues/415).
+
 The state file is `~/.local/state/ringmaster-next/engine-update.json`: the deployed commit, the
 commit last tried and its failures. A missing or unreadable file means nothing is deployed yet, so
 the next green pass deploys. A deploy that fails counts one failure; the second failure of one

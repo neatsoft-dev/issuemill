@@ -223,6 +223,7 @@ function starter(sql: postgres.Sql, onStart: (input: StartInput) => Promise<void
       calls.state++
       return Promise.resolve(`inactive\n`)
     },
+    deployRefusal: () => Promise.resolve(null),
     leadBrief: () => Promise.resolve(`The brief.`),
     readItem: (ref) => readBriefItem(sql, ref),
     claim: (ref, runId, leaseUntil, now) => claimItem(sql, ref, runId, leaseUntil, now),

@@ -10,6 +10,7 @@ import type { LoadSignals } from "./load-hold.ts"
 import { NO_FACTS } from "./testing/inputs.ts"
 import {
   type BriefItem,
+  guard,
   LEAD_LEASE_MS,
   leadBriefText,
   LESSONS_UNREAD,
@@ -115,6 +116,7 @@ function fake(over: Partial<StarterDeps> = {}) {
       reads.state++
       return Promise.resolve(`inactive\n`)
     },
+    deployRefusal: () => Promise.resolve(null),
     leadBrief: () => {
       reads.brief++
       return Promise.resolve(`The brief.\n`)
@@ -255,6 +257,42 @@ Deno.test(`a state that cannot be read refuses every start and logs why on one l
   expect(inputs).toEqual([])
   expect(lines).toEqual([
     `starter: refused 1 start(s): the state of runs-dashboard.service could not be read: no bus at all`,
+  ])
+})
+
+Deno.test(`a deploy in progress refuses every start of the pass`, async () => {
+  const { deps, inputs, lines, reads } = fake({
+    deployRefusal: () => Promise.resolve(`a deploy of aaaaaaa runs since 2026-11-28T11:50:00.000Z`),
+  })
+  await startDecided([decision(ISSUE), decision(OTHER)], deps)
+  expect(inputs).toEqual([])
+  expect(reads.brief).toBe(0)
+  expect(lines).toEqual([
+    `starter: refused 2 start(s): a deploy of aaaaaaa runs since 2026-11-28T11:50:00.000Z`,
+  ])
+})
+
+Deno.test(`the old engine's refusal comes before the deploy's`, async () => {
+  let deployReads = 0
+  const refused = await guard({
+    oldEngineState: () => Promise.resolve(`active\n`),
+    deployRefusal: () => {
+      deployReads++
+      return Promise.resolve(`a deploy runs`)
+    },
+  })
+  expect(refused).toBe(`runs-dashboard.service is "active"`)
+  expect(deployReads).toBe(0)
+})
+
+Deno.test(`a deploy marker that cannot be read refuses every start on one line`, async () => {
+  const { deps, inputs, lines } = fake({
+    deployRefusal: () => Promise.reject(new Error(`disk\ngone`)),
+  })
+  await startDecided([decision(ISSUE)], deps)
+  expect(inputs).toEqual([])
+  expect(lines).toEqual([
+    `starter: refused 1 start(s): the deploy marker could not be read: disk gone`,
   ])
 })
 

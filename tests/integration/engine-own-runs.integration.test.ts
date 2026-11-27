@@ -256,6 +256,7 @@ Deno.test(`a start the index refuses gives its item back and the next decision g
     const log: string[] = []
     const deps: StarterDeps = {
       oldEngineState: () => Promise.resolve(`inactive\n`),
+      deployRefusal: () => Promise.resolve(null),
       leadBrief: () => Promise.resolve(`The brief.`),
       readItem: (ref) => readBriefItem(sql, ref),
       claim: (ref, runId, leaseUntil, now) => claimItem(sql, ref, runId, leaseUntil, now),
@@ -323,6 +324,7 @@ Deno.test(`a plan decision records a running planning run that takes a lead slot
       oldEngineState: () =>
         Promise.resolve(`inactive
 `),
+      deployRefusal: () => Promise.resolve(null),
       leadBrief: () => Promise.resolve(`The brief.`),
       readItem: (ref) => readBriefItem(sql, ref),
       claim: (ref, runId, leaseUntil, now) => claimItem(sql, ref, runId, leaseUntil, now),

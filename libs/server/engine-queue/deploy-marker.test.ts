@@ -1,0 +1,111 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import type { FileSystemPort } from "@spy4x/platform/server/ports"
+import {
+  DEPLOY_MARKER_MAX_MS,
+  deployMarkerPath,
+  deployRefusal,
+  deployRefusalAt,
+  type MarkerRead,
+  readDeployMarker,
+  removeDeployMarker,
+  writeDeployMarker,
+} from "./deploy-marker.ts"
+
+const COMMIT = `a`.repeat(40)
+/** 2026-11-28 12:00 UTC. */
+const NOW = Date.UTC(2026, 10, 28, 12)
+const PATH = deployMarkerPath(`/home/someone`)
+const MIN = 60_000
+
+const ok = (since: number): MarkerRead => ({ kind: `ok`, value: { commit: COMMIT, since } })
+
+/**
+ * A file system over a map, with the methods the marker uses. A path in `failing` throws on read,
+ * as a file the process may not read does.
+ */
+function memoryFs(files = new Map<string, string>(), failing = new Set<string>()): FileSystemPort {
+  const fs: Partial<FileSystemPort> = {
+    readText(path) {
+      if (failing.has(path)) return Promise.reject(new Error(`Permission denied: ${path}`))
+      return Promise.resolve(files.get(path) ?? null)
+    },
+    writeText(path, content) {
+      files.set(path, content)
+      return Promise.resolve()
+    },
+    rename(from, to) {
+      files.set(to, files.get(from)!)
+      files.delete(from)
+      return Promise.resolve()
+    },
+    mkdirp: () => Promise.resolve(),
+    remove(path) {
+      files.delete(path)
+      return Promise.resolve()
+    },
+  }
+  return fs as FileSystemPort
+}
+
+Deno.test(`the marker lives in the engine's state folder`, () => {
+  expect(PATH).toBe(`/home/someone/.local/state/ringmaster-next/deploying`)
+})
+
+Deno.test(`a missing marker allows starts`, async () => {
+  const read = await readDeployMarker(memoryFs(), PATH)
+  expect(read).toEqual({ kind: `missing` })
+  expect(deployRefusal(read, NOW)).toBeNull()
+})
+
+Deno.test(`a fresh marker refuses starts, naming the short commit and since when`, () => {
+  expect(deployRefusal(ok(NOW - 10 * MIN), NOW)).toBe(
+    `a deploy of aaaaaaa runs since 2026-11-28T11:50:00.000Z`,
+  )
+  expect(deployRefusal(ok(NOW - DEPLOY_MARKER_MAX_MS + 1), NOW)).not.toBeNull()
+})
+
+Deno.test(`a marker from the future still counts as fresh`, () => {
+  expect(deployRefusal(ok(NOW + 5 * MIN), NOW)).toBe(
+    `a deploy of aaaaaaa runs since 2026-11-28T12:05:00.000Z`,
+  )
+})
+
+Deno.test(`a marker 45 minutes old or older is ignored, so a left-behind one never stops the engine`, () => {
+  expect(DEPLOY_MARKER_MAX_MS).toBe(45 * MIN)
+  expect(deployRefusal(ok(NOW - DEPLOY_MARKER_MAX_MS), NOW)).toBeNull()
+  expect(deployRefusal(ok(NOW - 3 * 60 * MIN), NOW)).toBeNull()
+})
+
+Deno.test(`an invalid marker allows starts and is logged`, async () => {
+  const bodies = [`not json`, `{"commit":"abc","since":1}`, `{"commit":"${COMMIT}"}`, `[]`]
+  for (const body of bodies) {
+    const lines: string[] = []
+    const fs = memoryFs(new Map([[PATH, body]]))
+    expect({ body, refused: await deployRefusalAt(fs, PATH, NOW, (l) => lines.push(l)) })
+      .toEqual({ body, refused: null })
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain(`deploy marker ${PATH} ignored: `)
+  }
+})
+
+Deno.test(`a marker that cannot be read refuses starts, as the old-engine guard does`, async () => {
+  const lines: string[] = []
+  const fs = memoryFs(new Map(), new Set([PATH]))
+  expect(await deployRefusalAt(fs, PATH, NOW, (l) => lines.push(l))).toBe(
+    `the deploy marker could not be read: Permission denied: ${PATH}`,
+  )
+  expect(lines).toEqual([])
+})
+
+Deno.test(`a written marker reads back as fresh, and a removed one as missing`, async () => {
+  const files = new Map<string, string>()
+  const fs = memoryFs(files)
+  await writeDeployMarker(fs, PATH, { commit: COMMIT, since: NOW }, 42)
+  expect([...files.keys()]).toEqual([PATH])
+  expect(await readDeployMarker(fs, PATH)).toEqual(ok(NOW))
+  expect(await deployRefusalAt(fs, PATH, NOW + MIN, () => {})).toContain(`aaaaaaa`)
+  await removeDeployMarker(fs, PATH)
+  await removeDeployMarker(fs, PATH)
+  expect(await readDeployMarker(fs, PATH)).toEqual({ kind: `missing` })
+})
