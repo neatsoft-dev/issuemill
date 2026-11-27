@@ -35,6 +35,17 @@ have none. Its screen is `ProjectScreen` (`libs/ui/project-screen.tsx`), wired b
   says what it waits on. The whole row opens its issue on GitHub; the issues it waits on are links
   of their own. Empty, it says "The queue is empty. Open issues join it at the lead's
   next check."
+- **Relations**: which open issues block which queue items, hidden while no listed item has an
+  open blocker. It starts with "Finish #12 first: it holds up 3 issues.", the blocker that frees
+  the most queue items once closed, counted through chains and each item once (a tie goes to the
+  first in queue order, then to the lower issue); its box has a thicker outline. The graph draws
+  an arrow from each blocker to the item it blocks; each box links to its GitHub issue, says the
+  item's queue status or "Not in the queue", and names another repository's issue as `zond#5`. It
+  scrolls sideways inside its own frame, and "Show as a list" lists the same arrows for the
+  keyboard and small screens. The blockers are each item's open "blocked by" links of both
+  engines (`engine_issue_links`, where an unknown state counts as open, and `issue_links`),
+  compared without letter case; an item's `waits_on` is not read, since settling a waiting run
+  already writes its links.
 - **Recent runs**: the newest 10, and "View all ›" to the Runs page filtered to this project
   (`/runs?project=<name>`). A run with no issue is titled by its kind ("Lead run"); its start is in
   the line under the title only.

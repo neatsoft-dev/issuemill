@@ -10,6 +10,8 @@
  */
 import type { JSX } from "preact"
 import { useEffect, useRef, useState } from "preact/hooks"
+import { DependencyGraph } from "@spy4x/preact-charts/dependency-graph"
+import { IconChevronDown } from "@spy4x/preact-icons"
 import { Button } from "@spy4x/preact-ui/button"
 import { Card } from "@spy4x/preact-ui/card"
 import { ConfirmDialog } from "@spy4x/preact-ui/confirm-dialog"
@@ -43,7 +45,7 @@ import {
   queueStatus,
   runStatus,
 } from "./engine-overview-text.ts"
-import { EngineStatus, IssueLink, LINK } from "./engine-parts.tsx"
+import { EngineStatus, InlineLinks, IssueLink, LINK } from "./engine-parts.tsx"
 import {
   type CursorProps,
   type CursorRow,
@@ -57,6 +59,7 @@ import { NOW_TEXT, SKELETON_DELAY_MS } from "./now-text.ts"
 import { type Navigate, PROJECT_NEW_PATH, RINGMASTER_PATHS } from "./progressive.tsx"
 import { PROJECTS_TEXT } from "./projects-screen.tsx"
 import { LEAD_LIMIT_MAX, PROJECT_TEXT as T, queueOrder, RECENT_RUNS_SHOWN } from "./project-text.ts"
+import { type QueueRelations, queueRelations } from "./project-relations.ts"
 
 /** A link alone on its line: the house touch target (ui-layout rule 8). */
 const TAP = `min-h-11 sm:min-h-9`
@@ -292,6 +295,7 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
   const unanswered = overview.waiting.rows.length -
     overview.waiting.rows.filter((row) => row.answer !== null).length
   const queue = queueOrder(overview.queue.open)
+  const relations = queueRelations(queue, project)
   const recent = overview.runs.slice(0, RECENT_RUNS_SHOWN)
   // The project's page has no answer panel: a "Needs you" row opens its run or its GitHub item.
   const needsTargets = waiting.map((row): CursorRow => {
@@ -389,6 +393,7 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
           )
           : <p class="text-muted" data-e2e="project-queue-empty">{T.queueEmpty}</p>}
       </Section>
+      {relations ? <Relations relations={relations} /> : null}
       {recent.length > 0
         ? (
           <Section
@@ -544,6 +549,64 @@ const QUEUE_LINK =
 /** An issue it waits on, above the row's link, in a box a finger can hit. */
 const WAITS_ON_LINK =
   `relative inline-flex min-h-11 min-w-11 items-center justify-center sm:min-h-9 sm:min-w-0`
+
+/**
+ * Which open issues block which queue items: the blocker to finish first, the graph, which scrolls
+ * sideways inside its own region, and the same arrows as a list for the keyboard and small screens.
+ */
+function Relations(
+  { relations }: { relations: QueueRelations },
+): JSX.Element {
+  const [finish, holdsUp] = T.finishFirst
+  const home = relations.rows[0].issue
+  return (
+    <Section title={T.relationsTitle} data-e2e="project-relations">
+      <Card class="flex min-w-0 flex-col gap-3 p-4">
+        <p data-e2e="project-relations-first">
+          {finish}
+          {` `}
+          <IssueLink issue={relations.first.issue} from={home} />
+          {` `}
+          {holdsUp(relations.first.holdsUp)}
+        </p>
+        <DependencyGraph
+          nodes={relations.nodes}
+          edges={relations.edges}
+          label={T.relationsGraph}
+          dependsOnLabel={T.relationsWaitsOn}
+          neededByLabel={T.relationsHoldsUp}
+        />
+        <details class="group/relations" data-e2e="project-relations-list">
+          <summary
+            class={`${TAP} flex w-fit cursor-pointer items-center rounded-xs text-sm font-medium focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-focus`}
+          >
+            {T.showAsList}
+            <IconChevronDown
+              aria-hidden="true"
+              class="ms-2 size-4 shrink-0 transition-transform group-open/relations:rotate-180"
+            />
+          </summary>
+          <ul class="mt-2 flex flex-col gap-2 text-sm leading-6">
+            {relations.rows.map((row) => (
+              <li key={row.issue} class="min-w-0 wrap-anywhere" data-e2e="project-relations-row">
+                <IssueLink issue={row.issue} from={home} />
+                {` `}
+                <span dir="auto">{row.title}</span>
+                {` — `}
+                <InlineLinks
+                  label={T.listWaitsOn}
+                  links={row.blockers.map((issue) => (
+                    <IssueLink key={issue} issue={issue} from={home} />
+                  ))}
+                />
+              </li>
+            ))}
+          </ul>
+        </details>
+      </Card>
+    </Section>
+  )
+}
 
 /**
  * A queue item: its mark, issue and title, then what its status means; a waiting item adds what it

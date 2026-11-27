@@ -97,6 +97,8 @@ project; `queue` filters by the repository name of each item's issue.
 `queue` and `needs_me` read through Now's queries ([engine-overview.md](engine-overview.md)), so
 they answer by the same rules as the Now page. `queue` lists every open item, without the page's
 cap of 200, and an item's PRs and the issues it waits on keep at most 50 entries each, as on Now.
+Each item also carries `blockers`, its open "blocked by" issues with their titles, as the
+project page's Relations section reads them ([engine-project-page.md](engine-project-page.md)).
 In `needs_me`, only a decision carries options; any other ask, a GitHub question included, has
 none and asks for text, as on Now.
 

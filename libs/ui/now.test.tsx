@@ -290,6 +290,7 @@ describe(`Now's alarms`, () => {
       attempts: 2,
       prs: [],
       waitsOn: [],
+      blockers: [],
     }
     const body = async (issue: string | null, open: typeof blocked[]) => {
       await mount({

@@ -463,6 +463,44 @@ Deno.test("the unblock route marks only the given blocked queue items done", asy
       `UPDATE engine_queue SET status = 'done', updated_at = NOW() WHERE issue = ANY($1::text[]) AND status = 'blocked' RETURNING issue`,
     values: [["spy4x/seed#1000001", "spy4x/seed#1000002"]],
   })
+  expect(queries[1]).toEqual({
+    text: `DELETE FROM engine_issue_links WHERE from_issue = ANY($1::text[]) RETURNING from_issue`,
+    values: [["spy4x/seed#1000001", "spy4x/seed#1000002"]],
+  })
+})
+
+Deno.test("the engine run route records each blocker of its issue as an open blocked-by link", async () => {
+  const { status, queries } = await postEngineRun({
+    name: "e2e run",
+    issue: "spy4x/seed#97",
+    title: "Blocked one",
+    blocked: true,
+    blockedBy: [{ issue: "spy4x/seed#96", title: "Login" }, { issue: "spy4x/zond#5" }],
+  })
+  expect(status).toBe(200)
+  const links = queries.filter((query) => query.text.startsWith(`INSERT INTO engine_issue_links`))
+  expect(links.map((query) => query.values)).toEqual([
+    ["spy4x/seed#97", "spy4x/seed#96", "Login"],
+    ["spy4x/seed#97", "spy4x/zond#5", null],
+  ])
+  expect(links[0].text).toContain(`'blocked_by', TRUE`)
+})
+
+Deno.test("the engine run route refuses blockers without an issue, or a bad blocker, and writes nothing", async () => {
+  for (
+    const body of [
+      { name: "e2e run", blockedBy: [{ issue: "spy4x/seed#96" }] },
+      { name: "e2e run", issue: "spy4x/seed#97", blockedBy: [{ issue: "seed#96" }] },
+      {
+        name: "e2e run",
+        issue: "spy4x/seed#97",
+        blockedBy: Array.from({ length: 6 }, (_, i) => ({ issue: `spy4x/seed#${i + 1}` })),
+      },
+    ]
+  ) {
+    const { status, queries } = await postEngineRun(body)
+    expect([status, queries], JSON.stringify(body)).toEqual([400, []])
+  }
 })
 
 Deno.test("the unblock route refuses outside development, no issues or a bad one, and writes nothing", async () => {

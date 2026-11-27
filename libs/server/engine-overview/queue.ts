@@ -1,15 +1,19 @@
 import type postgres from "postgres"
-import { type EngineQueue, projectOf } from "@domain/engine"
+import { type EngineQueue, projectOf, type QueueBlocker } from "@domain/engine"
 import { stringList } from "./json.ts"
 
 /** How many open items the queue card lists at most. */
 export const QUEUE_SHOWN = 200
 
+/** How many "blocked by" links one queue read takes at most. */
+export const BLOCKERS_READ = 1000
+
 /**
  * The queue, of `project` when given: how many items have each status, and the blocked, waiting,
  * claimed and queued items, in that order and then by rank, at most `shown` ({@link QUEUE_SHOWN}
  * for the queue card; `null` lists every one, as the MCP `queue` tool does). An item's project is
- * its issue's repository; its PRs are the strings of its last run's `result.prs`.
+ * its issue's repository; its PRs are the strings of its last run's `result.prs`; its blockers
+ * are its open "blocked by" links ({@link readBlockers}).
  */
 export async function readQueue(
   sql: postgres.Sql,
@@ -41,9 +45,11 @@ export async function readQueue(
     ORDER BY CASE q.status WHEN 'blocked' THEN 0 WHEN 'waiting' THEN 1 WHEN 'claimed' THEN 2
       ELSE 3 END, q.rank, q.issue
     LIMIT ${project === null ? shown : null}`
+  const listed = open.filter((row) => mine(row.issue)).slice(0, shown ?? undefined)
+  const blockers = await readBlockers(sql, listed.map((row) => row.issue))
   return {
     counts: Object.fromEntries(counts),
-    open: open.filter((row) => mine(row.issue)).slice(0, shown ?? undefined).map((row) => ({
+    open: listed.map((row) => ({
       issue: row.issue,
       title: row.title,
       status: row.status,
@@ -51,6 +57,40 @@ export async function readQueue(
       attempts: row.attempts,
       prs: stringList(row.prs),
       waitsOn: stringList(row.waitsOn),
+      blockers: blockers.get(row.issue.toLowerCase()) ?? [],
     })),
   }
+}
+
+/**
+ * The open "blocked by" links of `issues`, keyed by the lower-cased issue, each list by issue: the
+ * mirror's `engine_issue_links` (an unknown `open` counts as open) and the new engine's
+ * `issue_links`, at most {@link BLOCKERS_READ} rows. Issues compare without letter case, so a pair
+ * in both tables or in two cases is one blocker, with a title when either row has one.
+ */
+async function readBlockers(
+  sql: postgres.Sql,
+  issues: string[],
+): Promise<Map<string, QueueBlocker[]>> {
+  const out = new Map<string, QueueBlocker[]>()
+  if (issues.length === 0) return out
+  const keys = sql.array([...new Set(issues.map((issue) => issue.toLowerCase()))])
+  const rows = await sql<{ from: string; to: string; title: string | null }[]>`
+    SELECT "from", "to", title FROM (
+      SELECT from_issue AS "from", to_issue AS "to", title FROM engine_issue_links
+       WHERE kind = 'blocked_by' AND open IS NOT FALSE AND lower(from_issue) = ANY(${keys}::text[])
+      UNION ALL
+      SELECT from_issue, to_issue, title FROM issue_links
+       WHERE kind = 'blocked_by' AND open AND lower(from_issue) = ANY(${keys}::text[])
+    ) u ORDER BY lower("from"), lower("to"), title IS NULL, "to" COLLATE "C"
+    LIMIT ${BLOCKERS_READ}`
+  const seen = new Set<string>()
+  for (const row of rows) {
+    const from = row.from.toLowerCase()
+    const pair = `${from} ${row.to.toLowerCase()}`
+    if (seen.has(pair)) continue
+    seen.add(pair)
+    out.set(from, [...out.get(from) ?? [], { issue: row.to, title: row.title }])
+  }
+  return out
 }

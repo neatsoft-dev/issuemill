@@ -71,6 +71,7 @@ const item = (over: Partial<EngineQueueItem> = {}): EngineQueueItem => ({
   attempts: 0,
   prs: [],
   waitsOn: [],
+  blockers: [],
   ...over,
 })
 
@@ -528,6 +529,69 @@ describe(`A project's sections`, () => {
       `/runs/${OLD_RUN}`,
     )
     expect(one(`project-view-all`)?.getAttribute(`href`)).toBe(`/runs?project=financy`)
+  })
+})
+
+describe(`The Relations section`, () => {
+  const blocked = () =>
+    overview({
+      queue: {
+        counts: {},
+        open: [
+          item({
+            issue: `spy4x/financy#110`,
+            blockers: [{ issue: `spy4x/financy#7`, title: null }],
+          }),
+          item({
+            issue: `spy4x/financy#111`,
+            title: `Reports`,
+            blockers: [{ issue: `spy4x/seed#5`, title: `Charts` }, {
+              issue: `spy4x/financy#7`,
+              title: `Login`,
+            }],
+          }),
+        ],
+      },
+    })
+
+  it(`is hidden while no queue item has an open blocker`, async () => {
+    await mount()
+    expect(all(`project-relations`).length).toBe(0)
+  })
+
+  it(`sits between the queue and Recent runs and says which blocker to finish first`, async () => {
+    await mount({ overview: blocked() })
+    const order = [...document.querySelectorAll(`[data-e2e^="project-"]`)]
+      .map((element) => element.getAttribute(`data-e2e`))
+      .filter((e2e) => [`project-queue`, `project-relations`, `project-recent`].includes(e2e!))
+    expect(order).toEqual([`project-queue`, `project-relations`, `project-recent`])
+    expect(text(`project-relations-first`)).toBe(`Finish #7 first: it holds up 2 issues.`)
+    expect(one(`project-relations-first`)?.querySelector(`a`)?.getAttribute(`href`)).toBe(
+      `https://github.com/spy4x/financy/issues/7`,
+    )
+  })
+
+  it(`draws each issue as a link to GitHub inside a named graph`, async () => {
+    await mount({ overview: blocked() })
+    const graph = one(`project-relations`)?.querySelector(`[role="group"]`)
+    expect(graph?.getAttribute(`aria-label`)).toBe(`Which issues block which`)
+    expect([...graph!.querySelectorAll(`a`)].map((a) => a.getAttribute(`href`)).sort()).toEqual([
+      `https://github.com/spy4x/financy/issues/110`,
+      `https://github.com/spy4x/financy/issues/111`,
+      `https://github.com/spy4x/financy/issues/7`,
+      `https://github.com/spy4x/seed/issues/5`,
+    ])
+  })
+
+  it(`lists the same arrows behind a finger-sized "Show as a list"`, async () => {
+    await mount({ overview: blocked() })
+    const summary = one(`project-relations-list`)?.querySelector(`summary`)
+    expect(summary?.textContent).toBe(`Show as a list`)
+    expect(summary?.className.split(` `)).toEqual(expect.arrayContaining([`min-h-11`]))
+    expect(all(`project-relations-row`).map((row) => row.textContent)).toEqual([
+      `#110 Budgets per category — waits on #7`,
+      `#111 Reports — waits on seed#5, #7`,
+    ])
   })
 })
 

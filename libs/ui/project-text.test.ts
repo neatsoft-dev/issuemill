@@ -12,6 +12,7 @@ const item = (issue: string, status: string): EngineQueueItem => ({
   attempts: 0,
   prs: [],
   waitsOn: [],
+  blockers: [],
 })
 
 describe(`queueOrder`, () => {

@@ -8,13 +8,17 @@ import { signUpWithCode } from "./fixtures/sign-up.ts"
 /**
  * A project's page (`/projects/:name`, docs/engine-project-page.md): `l` focuses the lead limit, an
  * arrow sets it at once with a toast that offers Undo, the page passes axe-core without sideways
- * scrolling at 390 px, and "Stop all runs" asks first, then says which runs it could not stop.
+ * scrolling at 390 px, Relations shows the blocker to finish first and opens its list from the
+ * keyboard, and "Stop all runs" asks first, then says which runs it could not stop.
  */
 
 const appBase = "http://app.localhost"
 const headers = { origin: appBase, "sec-fetch-site": "same-origin" }
 const password = "Passw0rd!"
 const ADMIN = 4
+
+/** A blocker's title long enough to be cut in its graph box. */
+const BLOCKER_TITLE = `An open issue that blocks the queue, with a title far longer than its box`
 
 /** The WCAG A and AA rules axe-core checks a page against. */
 const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
@@ -72,11 +76,12 @@ const lineCount = (element: Locator) =>
   )
 
 test.describe("a project's page", () => {
-  test("l focuses the lead limit, an arrow sets it with Undo, Stop all runs asks first, and it passes axe-core at 390 px", async ({ page, request }) => {
+  test("l focuses the lead limit, an arrow sets it with Undo, Relations names the blocker to finish first, Stop all runs asks first, and it passes axe-core at 390 px", async ({ page, request }) => {
     test.setTimeout(90_000)
     const email = `e2e-project-page-${uuidV7().slice(-8)}@example.com`
     const name = `e2e-${uuidV7().slice(-8)}`
     const blockedIssue = `spy4x/${name}#97`
+    const blockerIssue = `spy4x/${name}#96`
     try {
       await signUpAdmin(request, email)
       // A checkout and a sign-in for personal, so the project can be added on that account, and a
@@ -97,6 +102,7 @@ test.describe("a project's page", () => {
           issue: blockedIssue,
           title: `A queue item whose title is far too long to fit on one line of a phone screen`,
           blocked: true,
+          blockedBy: [{ issue: blockerIssue, title: BLOCKER_TITLE }],
         },
       })
       expect(blocked.ok(), await blocked.text()).toBe(true)
@@ -126,6 +132,24 @@ test.describe("a project's page", () => {
 
       await page.setViewportSize({ width: 390, height: 1200 })
       await expect(page.locator("[data-e2e=now-running-row]")).toHaveCount(1)
+      // Relations: the open blocker outside the queue is the one to finish first, a link to GitHub.
+      const relations = page.locator("[data-e2e=project-relations]")
+      await expect(relations).toBeVisible()
+      await expect(page.locator("[data-e2e=project-relations-first]")).toHaveText(
+        "Finish #96 first: it holds up 1 issue.",
+      )
+      const blockerUrl = `https://github.com/${blockerIssue.replace(`#`, `/issues/`)}`
+      const graph = relations.getByRole("group", { name: "Which issues block which" })
+      await expect(graph.locator(`a[href="${blockerUrl}"]`)).toHaveCount(1)
+      // The list says the same for the keyboard: Enter on its summary opens it.
+      const summary = relations.getByText("Show as a list")
+      await expect(summary).toBeVisible()
+      await summary.focus()
+      await page.keyboard.press("Enter")
+      const listRow = page.locator("[data-e2e=project-relations-row]")
+      await expect(listRow).toBeVisible()
+      await expect(listRow).toContainText("#97")
+      await expect(listRow).toContainText("waits on #96")
       expect(await violationsInMain(page), `the project's page at 390 px`).toEqual([])
       expect(await overflow(page), `the project's page scrolls sideways at 390 px`)
         .toBeLessThanOrEqual(0)

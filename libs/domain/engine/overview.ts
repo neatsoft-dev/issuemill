@@ -329,6 +329,14 @@ export interface EngineQueueItem {
   prs: string[]
   /** The issues (`owner/repo#n`) a waiting item waits on. */
   waitsOn: string[]
+  /** The item's open "blocked by" links, by issue; an unknown state counts as open. */
+  blockers: QueueBlocker[]
+}
+
+/** An issue a queue item is blocked by, with its title when the link recorded one. */
+export interface QueueBlocker {
+  issue: string
+  title: string | null
 }
 
 /** The "Needs you" card: rows oldest first, and how fresh the GitHub part is. */

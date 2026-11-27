@@ -89,7 +89,8 @@ export interface DevRouteDeps {
  * vary the rest: `project` (its folder under `sync/code`, `seed` by default), `issue` and its queue
  * `title`, `status`, `model`, `costMicros`, `startedMinutesAgo`, `minutes` (how long it ran), and
  * its report's `summary` and `prs`. With `blocked` (and an `issue` and `title`) its queue item is
- * blocked, a "Needs you" row on Now. `POST /engine-run/notes` with `{ id, notes }` adds those
+ * blocked, a "Needs you" row on Now; with `blockedBy` (`{ issue, title? }`, at most 5, and an
+ * `issue`) its issue is blocked by those open issues. `POST /engine-run/notes` with `{ id, notes }` adds those
  * progress notes to the run's timeline, oldest first, and announces the change, so a run's page
  * shows them arrive live. `POST /engine-new-run` with `{ name }` adds a run of the new engine
  * (the `runs` table) that is still going, so a run's page offers Stop; it answers `{ id }`.
@@ -98,8 +99,9 @@ export interface DevRouteDeps {
  * records one, and announces the change. A decision needs `options` (`{ label, detail }`); `context`,
  * `project` (`seed` by default), `issue`, `runId` and `minutesAgo` are optional. It answers `{ id }`.
  * `POST /engine-ask/close` with `{ id }` closes it again, so a spec leaves no row behind.
- * `POST /engine-queue/unblock` with `{ issues }` marks those blocked queue items done, so a spec's
- * blocked runs leave Now's "Needs you" and never push another spec's rows past its first ten.
+ * `POST /engine-queue/unblock` with `{ issues }` marks those blocked queue items done and drops
+ * their "blocked by" links, so a spec's blocked runs leave Now's "Needs you" and never push another
+ * spec's rows past its first ten.
  *
  * `POST /engine-checkout` with `{ name }` records a checkout of `spy4x/<name>` on the host, as a
  * mirror pass does, so the "Add project" e2e spec can add a project. With `account`, it also records
@@ -232,6 +234,15 @@ export function createDevRoute(deps: DevRouteDeps) {
             ON CONFLICT (issue) DO UPDATE SET title = EXCLUDED.title, status = EXCLUDED.status,
               run_id = EXCLUDED.run_id, updated_at = NOW()`
         }
+        // Each open "blocked by" link of its issue, as the mirror copies the old engine's.
+        for (const blocker of run.blockedBy ?? []) {
+          await tx`
+            INSERT INTO engine_issue_links (from_issue, to_issue, kind, open, seen_at, title)
+            VALUES (${run.issue!}, ${blocker.issue}, 'blocked_by', TRUE, NOW(),
+              ${blocker.title ?? null})
+            ON CONFLICT (from_issue, to_issue, kind) DO UPDATE SET open = TRUE,
+              title = EXCLUDED.title, seen_at = NOW()`
+        }
         await announceEngineChange(tx, 1)
       })
       return c.json({ id })
@@ -344,7 +355,10 @@ export function createDevRoute(deps: DevRouteDeps) {
           UPDATE engine_queue SET status = 'done', updated_at = NOW()
           WHERE issue = ANY(${validation.data.issues}::text[]) AND status = 'blocked'
           RETURNING issue`
-        await announceEngineChange(tx, rows.length)
+        const links = await tx`
+          DELETE FROM engine_issue_links WHERE from_issue = ANY(${validation.data.issues}::text[])
+          RETURNING from_issue`
+        await announceEngineChange(tx, rows.length + links.length)
       })
       return c.json({ success: true })
     })
@@ -460,7 +474,15 @@ const engineRunSchema = type({
   "prs?": type("0 < string <= 200").array().atMostLength(5),
   // Its queue item is blocked, so it shows under "Needs you" on Now.
   "blocked?": "boolean",
+  // Open issues its issue is blocked by, for the project page's Relations section.
+  "blockedBy?": type({
+    issue: /^[\w.-]{1,64}\/[\w.-]{1,64}#[1-9]\d{0,6}$/,
+    "title?": "0 < string <= 200",
+  }).array().atMostLength(5),
 }).narrow((run, ctx) => !run.title || !!run.issue || ctx.mustBe(`a run with an issue for a title`))
+  .narrow((run, ctx) =>
+    !run.blockedBy?.length || !!run.issue || ctx.mustBe(`a run with an issue for its blockers`)
+  )
 
 /** The body of `POST /engine-new-run`. */
 const engineNewRunSchema = type({ name: "0 < string <= 100" })

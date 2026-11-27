@@ -584,6 +584,8 @@ Deno.test("get_run answers one run with its timeline and parsed result", async (
 Deno.test("queue answers counts by status and the open items, blocked first by rank", async () => {
   await withSchema(async (sql) => {
     await seedEngine(sql)
+    await sql`INSERT INTO engine_issue_links (from_issue, to_issue, kind, open, seen_at, title)
+      VALUES ('spy4x/seed#2', 'spy4x/seed#1', 'blocked_by', TRUE, now(), 'Login')`
     const { tool } = buildApp(sql)
     const { secret } = await personWithToken(sql, UserRole.OPERATOR)
     const queue = await tool(secret, "queue")
@@ -594,6 +596,8 @@ Deno.test("queue answers counts by status and the open items, blocked first by r
       "spy4x/financy#3",
     ])
     expect(queue.open[0].waitsOn).toEqual(["spy4x/seed#1"])
+    expect(queue.open[0].blockers).toEqual([{ issue: "spy4x/seed#1", title: "Login" }])
+    expect(queue.open[1].blockers).toEqual([])
     expect(queue.open[1].prs).toEqual(["https://github.com/spy4x/financy/pull/9"])
     expect((await tool(secret, "queue", { project: "seed" })).counts).toEqual({ blocked: 1 })
   })

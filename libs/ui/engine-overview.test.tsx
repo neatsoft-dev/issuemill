@@ -102,6 +102,7 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
         attempts: 1,
         prs: [`https://github.com/spy4x/seed/pull/41`, `javascript:alert(1)`],
         waitsOn: [`spy4x/seed#39`],
+        blockers: [],
       }],
     },
     acrossProjects: null,

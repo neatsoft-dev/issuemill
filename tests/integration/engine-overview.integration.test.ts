@@ -17,6 +17,7 @@ import {
 } from "@server/engine-mirror/testing/old-engine.ts"
 import { readEngineOverview, readEngineProject } from "@server/engine-overview/read-overview.ts"
 import { readKpis } from "@server/engine-overview/kpis.ts"
+import { QUEUE_SHOWN, readQueue } from "@server/engine-overview/queue.ts"
 import { readRunList, readRunPage } from "@server/engine-overview/runs.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
 import { USAGE_MAX_AGE_MS } from "@server/engine-queue/mirror.ts"
@@ -189,6 +190,7 @@ Deno.test(`the overview of a mirrored fixture, read through the API's camelCase 
           attempts: 2,
           prs: [`https://github.com/spy4x/seed/pull/9`],
           waitsOn: [],
+          blockers: [],
         },
         {
           issue: `spy4x/ringmaster#62`,
@@ -198,6 +200,7 @@ Deno.test(`the overview of a mirrored fixture, read through the API's camelCase 
           attempts: 0,
           prs: [],
           waitsOn: [`spy4x/ringmaster#61`],
+          blockers: [],
         },
       ],
     })
@@ -807,5 +810,53 @@ Deno.test(`the key figures sum run costs as exact micros by engine day, the days
         ROUND(SUM(cost_usd * 1e6))::int8 AS cost30
       FROM v_goal WHERE day >= '2026-10-14'`
     expect([Number(goal.cost7), Number(goal.cost30)]).toEqual([300_000, 600_000])
+  })
+})
+
+Deno.test(`each listed queue item carries its open blockers from both engines' links, once per pair whatever the letter case`, async () => {
+  await withSchema(async (sql, app) => {
+    const at = new Date(FIXTURE_NOW)
+    const items: [string, string][] = [
+      [`spy4x/seed#10`, `blocked`],
+      [`spy4x/seed#11`, `queued`],
+      [`spy4x/seed#12`, `waiting`],
+    ]
+    for (const [i, [issue, status]] of items.entries()) {
+      await sql`INSERT INTO engine_queue (issue, title, source, rank, status, planned_at, updated_at)
+        VALUES (${issue}, ${issue}, 'github', ${i}, ${status}, ${at}, ${at})`
+    }
+    const mirror: [string, string, string, boolean | null, string | null][] = [
+      [`spy4x/seed#10`, `spy4x/seed#1`, `blocked_by`, true, null],
+      [`spy4x/seed#10`, `spy4x/seed#2`, `blocked_by`, false, `Closed one`],
+      [`spy4x/seed#10`, `spy4x/seed#3`, `blocked_by`, null, `Unknown state`],
+      [`spy4x/seed#10`, `spy4x/seed#4`, `step_of`, true, `An epic`],
+      [`spy4x/seed#11`, `spy4x/zond#5`, `blocked_by`, true, `Zond thing`],
+    ]
+    for (const [from, to, kind, open, title] of mirror) {
+      await sql`INSERT INTO engine_issue_links (from_issue, to_issue, kind, open, seen_at, title)
+        VALUES (${from}, ${to}, ${kind}, ${open}, ${at}, ${title})`
+    }
+    const own: [string, string, boolean, string | null][] = [
+      [`Spy4x/Seed#10`, `spy4x/seed#1`, true, `Login`],
+      [`spy4x/seed#11`, `SPY4X/ZOND#5`, true, null],
+      [`spy4x/seed#12`, `spy4x/seed#6`, false, `Closed here`],
+    ]
+    for (const [from, to, open, title] of own) {
+      await sql`INSERT INTO issue_links (from_issue, to_issue, kind, open, title, at)
+        VALUES (${from}, ${to}, 'blocked_by', ${open}, ${title}, ${at})`
+    }
+    const expected = [
+      [`spy4x/seed#10`, [{ issue: `spy4x/seed#1`, title: `Login` }, {
+        issue: `spy4x/seed#3`,
+        title: `Unknown state`,
+      }]],
+      [`spy4x/seed#12`, []],
+      [`spy4x/seed#11`, [{ issue: `spy4x/zond#5`, title: `Zond thing` }]],
+    ]
+    for (const shown of [QUEUE_SHOWN, null]) {
+      const queue = await readQueue(app, `seed`, shown)
+      expect(queue.open.map((item) => [item.issue, item.blockers]), String(shown))
+        .toEqual(expected)
+    }
   })
 })
