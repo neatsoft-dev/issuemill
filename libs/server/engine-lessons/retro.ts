@@ -79,6 +79,8 @@ export interface RetroDeps {
   expire(): Promise<number>
   /** What `systemctl --user is-active` printed for the old engine; throws if it never ran. */
   oldEngineState(): Promise<string>
+  /** Why a running deploy refuses starts (`deploy-marker.ts`), or null. */
+  deployRefusal(): Promise<string | null>
   /** Why the new engine is paused (`engine_pause`), or null. */
   ownPause(): Promise<string | null>
   /** What both engines spent on today's engine day, in millionths of a dollar. */
@@ -157,10 +159,10 @@ export function retroStop(paused: string | null): string | null {
 const dollars = (micros: number) => `$${(micros / 1e6).toFixed(2)}`
 
 /**
- * Why the retro starts nothing today, or null, checked in this order: the old engine may run; the
- * own pause; today's spend reached the budget; session or weekly usage is high; a retro started
- * within {@link RETRO_REPEAT_MS}. Unknown usage does not stop it: a once-a-day job is not lost to a
- * stale usage read.
+ * Why the retro starts nothing today, or null, checked in this order: the old engine may run or a
+ * deploy runs; the own pause; today's spend reached the budget; session or weekly usage is high; a
+ * retro started within {@link RETRO_REPEAT_MS}. Unknown usage does not stop it: a once-a-day job is
+ * not lost to a stale usage read.
  */
 export async function retroStops(deps: RetroDeps): Promise<string | null> {
   const old = await guard(deps)

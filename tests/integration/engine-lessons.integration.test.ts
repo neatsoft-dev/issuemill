@@ -363,6 +363,7 @@ function retro(sql: postgres.Sql, now = T0) {
         env: { get: (name) => name === `ENGINE_BRIEFS_DIR` ? `/old/src` : undefined },
         expire: () => expireLessons(sql, now),
         oldEngineState: () => Promise.resolve(`inactive\n`),
+        deployRefusal: () => Promise.resolve(null),
         ...retroReads(sql, () => now, `/home/owner/apps/ringmaster-next`),
         kinds: () => lessonKinds(sql, null),
         readText: (path) => Promise.resolve(path === `/old/src/retro-brief.md` ? TEMPLATE : null),

@@ -28,6 +28,7 @@ const STARTED: Outcome = { code: 0, body: { success: true, output: { id: `r1`, u
 /** What a test sets; every other read answers a day that lets the retro start. */
 interface Facts {
   oldState?: string | Error
+  deploy?: string | null
   pause?: string | null
   spentMicros?: number
   budgetUsd?: number
@@ -60,6 +61,7 @@ function deps(facts: Facts = {}): { deps: RetroDeps; calls: Calls } {
         return Promise.resolve(3)
       },
       oldEngineState: () => old instanceof Error ? Promise.reject(old) : Promise.resolve(old),
+      deployRefusal: () => Promise.resolve(facts.deploy ?? null),
       ownPause: () => Promise.resolve(facts.pause ?? null),
       spentMicros: () => Promise.resolve(facts.spentMicros ?? 0),
       budgetUsd: () => Promise.resolve(facts.budgetUsd ?? 300),
@@ -143,6 +145,10 @@ Deno.test(`the old engine's unit, active or unreadable, stops the retro`, async 
     `the state of ${OLD_ENGINE_UNIT} could not be read: no bus`,
   )
   await starts({ oldState: `failed\n` })
+})
+
+Deno.test(`a running deploy stops the retro`, async () => {
+  await stopsWith({ deploy: `a deploy runs since 01:00` }, `a deploy runs since 01:00`)
 })
 
 Deno.test(`the engine's own pause stops the retro`, async () => {

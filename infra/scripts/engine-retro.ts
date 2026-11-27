@@ -12,6 +12,7 @@ import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/pro
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { oldEngineState } from "../../libs/server/engine-queue/starter.ts"
+import { deployMarkerPath, deployRefusalAt } from "../../libs/server/engine-queue/deploy-marker.ts"
 import { expireLessons, lessonKinds } from "../../libs/server/engine-lessons/lessons.ts"
 import { main as retroCli, retroReads } from "../../libs/server/engine-lessons/retro.ts"
 import { start } from "../../libs/server/engine-runs/lifecycle.ts"
@@ -53,6 +54,8 @@ export async function main(args: string[]): Promise<number> {
         oldEngineState((argv) =>
           runCommand(argv, { signal: AbortSignal.timeout(GUARD_TIMEOUT_MS) })
         ),
+      deployRefusal: () =>
+        deployRefusalAt(runtimeFileSystem, deployMarkerPath(home), Date.now(), console.error),
       ...retroReads(sql, now, `${home}/apps/ringmaster-next`),
       kinds: () => lessonKinds(sql, null),
       readText: (path) => runtimeFileSystem.readText(path),
