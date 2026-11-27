@@ -761,6 +761,8 @@ still sends its two pushes for the projects in shadow mode; with no live project
   ended only for that (`no queued item`, or `<n> queued item(s) skipped, none started`; a pause,
   the ceiling or a load hold sends nothing). One push of kind ask names the three most frequent
   reasons with their counts. It is sent once; a pass that starts a run of a live project clears it.
+  An item skipped because its project is held (`its project is held …`) does not count as held:
+  the idle hold sent its own push, and a `stop --project` hold is the owner's.
 - **Usage unknown:** the reading of `personal` is missing, stale or dated ahead while live projects
   run on it, so those projects start nothing until it is fixed; the other accounts' go on. Unless
   a lead or planning run of one of them is running, one urgent push names them, once per outage: a

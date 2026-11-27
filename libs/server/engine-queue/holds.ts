@@ -109,8 +109,10 @@ export function projectHold(
   return held === undefined ? null : accountHeld(held)
 }
 
+/** How the reason an item of an idle-held project records starts. */
+export const PROJECT_HELD = `its project is held `
 /** The reason an item of an idle-held project records. */
-export const projectHeld = (until: string) => `its project is held ${holdEnd(until)}`
+export const projectHeld = (until: string) => `${PROJECT_HELD}${holdEnd(until)}`
 
 /** The reason an item held after empty parks records. */
 export const emptyParkHeld = (until: Date) =>

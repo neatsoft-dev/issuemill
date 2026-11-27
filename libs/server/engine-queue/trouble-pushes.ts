@@ -16,6 +16,7 @@ import { localDayBounds } from "@server/engine-overview/days.ts"
 import { PushKind } from "@server/engine-pushes/push.ts"
 import type { Pusher } from "@server/engine-pushes/send.ts"
 import { readProjectAccounts } from "@server/engine-settings/account.ts"
+import { PROJECT_HELD } from "./holds.ts"
 import { readRunningRows, runProject, SLOT_MODES } from "./mirror.ts"
 import { ownUsage, type UsageRow } from "./own-settings.ts"
 import { type Decision, DecisionKind } from "./queue.ts"
@@ -97,7 +98,8 @@ const heldEnd = (reason: string) =>
  * What `decisions` say about "nothing to start": `started` when a run of a live project starts or
  * continues, and `top`, the {@link TOP_REASONS} most frequent hold reasons with their counts, when
  * live items are held, none starts and the pass ended for that alone (no pause, ceiling or load
- * hold ended it); else `top` is `null`.
+ * hold ended it); else `top` is `null`. Items of an idle-held project ({@link PROJECT_HELD}) do not
+ * count as held: that hold sent its own push.
  */
 export function dryReasons(
   decisions: readonly Decision[],
@@ -106,7 +108,10 @@ export function dryReasons(
   const ours = decisions.filter((d) => d.project !== null && live.has(d.project))
   if (ours.some((d) => STARTS.has(d.kind))) return { started: true, top: null }
   const otherStop = decisions.some((d) => d.kind === DecisionKind.Stopped && !heldEnd(d.reason))
-  const held = ours.filter((d) => d.issue !== null && HOLDS.has(d.kind))
+  // An idle hold sent its own push, and a `stop --project` hold is the owner's: neither is news.
+  const held = ours.filter((d) =>
+    d.issue !== null && HOLDS.has(d.kind) && !d.reason.startsWith(PROJECT_HELD)
+  )
   if (otherStop || held.length === 0) return { started: false, top: null }
   const counts = new Map<string, number>()
   for (const { reason } of held) counts.set(reason, (counts.get(reason) ?? 0) + 1)

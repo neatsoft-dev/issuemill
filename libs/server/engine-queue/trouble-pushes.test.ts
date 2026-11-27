@@ -4,6 +4,7 @@ import { localDayBounds } from "@server/engine-overview/days.ts"
 import { type Push, PushKind, type PushOutcome } from "@server/engine-pushes/push.ts"
 import { type Decision, DecisionKind } from "./queue.ts"
 import { NO_QUEUED_ITEM, noneStarted } from "./stops.ts"
+import { projectHeld } from "./holds.ts"
 import { DRY_KEY, ghKey, type TroubleDeps, troublePushes, USAGE_KEY } from "./trouble-pushes.ts"
 
 const NOW = new Date(`2026-11-20T05:00:00.000Z`)
@@ -144,6 +145,26 @@ Deno.test(`dry-1: a pass of only waiting items counts as nothing to start`, asyn
   const waiting = decision(DecisionKind.Waiting, `waits on spy4x/seed#9`)
   await troublePushes([waiting, decision(DecisionKind.Stopped, NO_QUEUED_ITEM, null, null)], deps)
   expect(pushes).toHaveLength(1)
+})
+
+Deno.test(`dry: items held only by their project's idle hold send no nothing-to-start push`, async () => {
+  const { deps, pushes } = fake()
+  const idle = projectHeld(`2026-11-20T11:00:00.000Z`)
+  await troublePushes([
+    decision(DecisionKind.Skipped, idle),
+    decision(DecisionKind.Skipped, idle, `financy`, `spy4x/financy#2`),
+    decision(DecisionKind.Stopped, noneStarted(2), null, null),
+  ], deps)
+  expect(pushes).toEqual([])
+})
+
+Deno.test(`dry: an idle hold next to other held items pushes only the other reasons`, async () => {
+  const { deps, pushes } = fake()
+  const idle = decision(DecisionKind.Skipped, projectHeld(`2026-11-20T11:00:00.000Z`))
+  await troublePushes([idle, ...allHeld(`financy`)], deps)
+  expect(pushes).toHaveLength(1)
+  expect(pushes[0].body).toContain(`- 2× financy has 0 of 1 lead runs\n- 1× waits on spy4x/seed#9`)
+  expect(pushes[0].body).not.toContain(`its project is held`)
 })
 
 Deno.test(`dry-2: nothing to start already pushed sends nothing`, async () => {
