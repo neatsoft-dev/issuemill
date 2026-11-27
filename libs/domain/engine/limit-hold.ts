@@ -22,19 +22,45 @@ export function nextWeeklyReset(known: Date | null, now: Date): Date | null {
   return new Date(known.getTime() + (Math.floor(behind / WEEK_MS) + 1) * WEEK_MS)
 }
 
-/**
- * When a refusal at the usage limit at `now` stops holding its account: the reset the refusal
- * names, when it is ahead; else the account's next weekly reset, when it is known; else one hour.
- * Never later than one week after `now`, since no window lasts longer: a malformed reset cannot
- * hold an account for longer than that.
- */
-export function limitHoldUntil(named: Date | null, weeklyReset: Date | null, now: Date): Date {
-  const latest = now.getTime() + WEEK_MS
-  const until = named && named > now
-    ? named
-    : nextWeeklyReset(weeklyReset, now) ?? new Date(now.getTime() + LIMIT_HOLD_MS)
-  return until.getTime() > latest ? new Date(latest) : until
+/** Weekly usage, in percent, at which the weekly window is full and may be the one that refused. */
+export const WEEKLY_FULL = 100
+
+/** What a refusal and its account's last usage reading tell about when the refusal ends. */
+export interface LimitClues {
+  /** The reset the refusal names, `null` when it names none. */
+  named: Date | null
+  /** The reading's weekly usage in percent, `null` without a reading. */
+  weekly: number | null
+  /** The reading's session reset, `null` when unknown. */
+  sessionReset: Date | null
+  /** A weekly reset of the account: the reading's, else one an earlier event named. */
+  weeklyReset: Date | null
 }
+
+/**
+ * When a refusal at the usage limit settled at `now` stops holding its account, or `null` for no
+ * hold. A named reset holds until it, and holds nothing once past: that window has reset. With no
+ * named reset, the window that is not full tells which one refused: when the reading shows the
+ * weekly window under {@link WEEKLY_FULL} and a session reset ahead, the session refused, and the
+ * hold lasts until that reset, whatever the session's own percent; else the account's next weekly
+ * reset, when known; else one hour. Never later than one week after `now`, since no window lasts
+ * longer: a malformed reset cannot hold an account for longer than that.
+ */
+export function limitHoldUntil(clues: LimitClues, now: Date): Date | null {
+  const { named, weekly, sessionReset, weeklyReset } = clues
+  if (named) return named > now ? capped(named, now) : null
+  if (weekly !== null && weekly < WEEKLY_FULL && sessionReset && sessionReset > now) {
+    return capped(sessionReset, now)
+  }
+  return capped(
+    nextWeeklyReset(weeklyReset, now) ?? new Date(now.getTime() + LIMIT_HOLD_MS),
+    now,
+  )
+}
+
+/** `until`, or one week after `now` when that is earlier. */
+const capped = (until: Date, now: Date): Date =>
+  until.getTime() > now.getTime() + WEEK_MS ? new Date(now.getTime() + WEEK_MS) : until
 
 /** Why an account's projects wait while a limit refusal holds it, ISO `until`. */
 export const limitHold = (account: string, until: string): string =>

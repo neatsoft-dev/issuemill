@@ -49,9 +49,10 @@ export function failurePausePush(reason: string, runs: EndedLead[]) {
 
 /**
  * After `run` closed: when it is a lead run that failed and the ended lead run before it failed too
- * (stopped runs and runs refused at the usage limit, which cost no attempt, are skipped), pauses the engine with the engine itself as
- * the actor, and sends one urgent push when this call set the pause. An engine paused already, for
- * any reason, is left alone and sends nothing. Answers the push's outcome, or `null` for none.
+ * (stopped runs and runs refused at the usage limit, which cost no attempt, are skipped), pauses
+ * the engine with the engine itself as the actor, and sends one urgent push when this call set the
+ * pause. An engine paused already, for any reason, is left alone and sends nothing. Answers the
+ * push's outcome, or `null` for none.
  */
 export async function pauseOnTwoFailures(
   sql: postgres.Sql,

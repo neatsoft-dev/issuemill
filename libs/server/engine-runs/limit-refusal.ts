@@ -110,11 +110,12 @@ export async function readRunRefusal(
 
 /**
  * Holds `account` after Anthropic refused run `runId` at its usage limit at `now`, until the time
- * `limitHoldUntil` gives: the reset the refusal names, else the account's next weekly reset (this
- * refusal's, else the one its last usage reading carries, `engine_usage.weekly_resets_at`), else
- * one hour. One row per account, so a later refusal replaces the earlier one, but never shortens a
- * hold still running. Idempotent: the same refusal recorded twice leaves the same row. Answers the
- * hold's end.
+ * `limitHoldUntil` gives: the reset the refusal names; else the session reset of the account's
+ * last usage reading (`engine_usage`) when its weekly window is not full; else the next weekly
+ * reset (the reading's, else the one the run's earlier events named); else one hour. A named reset
+ * already past holds nothing and answers `null`. One row per account, so a later refusal replaces
+ * the earlier one, but never shortens a hold still running. Idempotent: the same refusal recorded
+ * twice leaves the same row. Answers the hold's end.
  */
 export async function holdAccount(
   sql: postgres.Sql,
@@ -122,11 +123,19 @@ export async function holdAccount(
   refusal: LimitRefusal,
   runId: string,
   now: Date,
-): Promise<Date> {
-  const [read] = await sql<{ weeklyReset: Date | null }[]>`
-    SELECT weekly_resets_at AS "weeklyReset" FROM engine_usage WHERE account = ${account}`
-  const weeklyReset = refusal.weeklyReset ?? read?.weeklyReset ?? null
-  const until = limitHoldUntil(refusal.resetsAt, weeklyReset, now)
+): Promise<Date | null> {
+  const [read] = await sql<
+    { weekly: number; sessionReset: Date | null; weeklyReset: Date | null }[]
+  >`
+    SELECT weekly, session_resets_at AS "sessionReset", weekly_resets_at AS "weeklyReset"
+    FROM engine_usage WHERE account = ${account}`
+  const until = limitHoldUntil({
+    named: refusal.resetsAt,
+    weekly: read?.weekly ?? null,
+    sessionReset: read?.sessionReset ?? null,
+    weeklyReset: read?.weeklyReset ?? refusal.weeklyReset,
+  }, now)
+  if (!until) return null
   const [row] = await sql<{ until: Date }[]>`
     INSERT INTO engine_account_holds (account, until, run_id)
     VALUES (${account}, ${until}, ${runId})

@@ -450,9 +450,13 @@ read`), as the old engine stopped on it.
 
 When Anthropic refuses a run at its account's usage limit, the run ends `limited`
 ([engine runs](engine-runs.md#a-refusal-at-the-usage-limit)). Only that account is held: no run
-of it starts before the reset the refusal named. With no reset readable, or one already past,
-the hold lasts until the next weekly reset (the refusal's, else the account's last reading's
-`engine_usage.weekly_resets_at`), else one hour, and never longer than a week
+of it starts before the reset the refusal named; a named reset already past when the run settles
+holds nothing. With no reset readable, the window that is not full tells which one refused: when
+the account's last reading shows the weekly window under 100% and a session reset ahead
+(`engine_usage.session_resets_at`), the hold lasts until that session reset, whatever the
+session's own percent. Otherwise, with the weekly window at 100%, no reading or no session reset
+ahead, it lasts until the next weekly reset (the reading's `engine_usage.weekly_resets_at`, else
+the one the run's earlier events named), else one hour. It never lasts longer than a week
 (`libs/domain/engine/limit-hold.ts`). The hold is one row per account in
 `engine_account_holds`, replaced by the next refusal, which never shortens a hold still running.
 The item the run claimed goes back to `queued` with no attempt counted, and the run counts toward

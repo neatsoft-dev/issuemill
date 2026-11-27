@@ -416,6 +416,7 @@ async function holdLimited(deps: EngineDeps, run: Run, refusal: LimitRefusal): P
   const account = run.account ?? DEFAULT_ACCOUNT
   try {
     const until = await holdAccount(deps.sql, account, refusal, run.id, deps.now())
+    if (!until) return `${account} not held: the reset it named has passed, `
     return `${account} held until ${until.toISOString()}, `
   } catch (error) {
     deps.log(`finish: the hold of ${account} was not recorded: ${(error as Error).message}`)

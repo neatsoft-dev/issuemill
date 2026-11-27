@@ -2,12 +2,13 @@
  * Limits (spy4x/ringmaster#288): what the lead may spend and run, set from one page. The engine
  * comes first (spy4x/ringmaster-next#274): its pause, which a dialog confirms with a reason, and
  * the lead ceiling, a stepper. Then the load hold's five limits, read only, with one button that
- * opens a form dialog for them (spy4x/ringmaster-next#337). Then each Claude account with its own usage and any hold
- * after a refusal at its limit, read only (spy4x/ringmaster-next#358, #365). Then the daily budget, an inline field that saves once on Enter or
- * blur; then one row per project with its lead limit, a stepper that applies each step at once, and
- * its live switch, which a dialog confirms. No control saves a value the owner did not change. `j`
- * and `k` move between the buttons and steppers; the live switches are reached by Tab. Under each
- * setting a line says who changed it last, and when (spy4x/ringmaster-next#336).
+ * opens a form dialog for them (spy4x/ringmaster-next#337). Then each Claude account with its own
+ * usage and any hold after a refusal at its limit, read only (spy4x/ringmaster-next#358, #365).
+ * Then the daily budget, an inline field that saves once on Enter or blur; then one row per
+ * project with its lead limit, a stepper that applies each step at once, and its live switch,
+ * which a dialog confirms. No control saves a value the owner did not change. `j` and `k` move
+ * between the buttons and steppers; the live switches are reached by Tab. Under each setting a
+ * line says who changed it last, and when (spy4x/ringmaster-next#336).
  *
  * @module
  */
