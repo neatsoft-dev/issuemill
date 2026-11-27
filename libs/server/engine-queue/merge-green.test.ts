@@ -1504,7 +1504,9 @@ Deno.test(`a PR with no issue merges, reads no issue, and the close-out cleans o
   const { fake, log, writes } = await run([candidate()], undefined, undefined, fakes)
   expect(writes).toEqual([mergeOf()])
   expect(
-    fake.calls.filter((argv) => argv[1] === `issue` || argv[1] === `api` && argv[2] !== `graphql`),
+    fake.calls.filter((argv) =>
+      argv[1] === `issue` || argv[1] === `api` && argv[2] !== `graphql` && argv[2] !== COMPARE
+    ),
   )
     .toEqual([])
   expect(log).toEqual([
@@ -1564,4 +1566,110 @@ Deno.test(`a shadow PR is judged by its issues but closes nothing out`, async ()
   expect(held.log).toEqual([
     `merge-green: ${PR} held: its issue ${REPO}#1 is closed as not planned`,
   ])
+})
+
+/** The compare call merge on green sends for {@link HEAD} against main's newest commit. */
+const COMPARE = `repos/${REPO}/compare/${GREEN_MAIN[0].oid}...${HEAD}`
+const compared = (fake: FakeGh) => fake.calls.filter((argv) => argv[2] === COMPARE)
+const behind = (by: number | string | null) => (fake: FakeGh) => void fake.behind.set(HEAD, by)
+
+Deno.test(`a green PR whose head is behind main gets main merged in, not merged`, async () => {
+  const { fake, leads, log, merges, writes } = await run([candidate()], behind(3))
+  expect(compared(fake)).toHaveLength(1)
+  expect(merges.calls).toHaveLength(1)
+  expect(writes.filter((argv) => argv[2] === `merge`)).toEqual([])
+  const comments = posted(writes)
+  expect(comments).toHaveLength(1)
+  expect(comments[0].body).toContain(
+    `because its head was 3 commit(s) behind main, so its checks had not run against main`,
+  )
+  expect(comments[0].body).not.toContain(`conflict`)
+  expect(gatePassedHead(comments)).toBe(OTHER)
+  expect(leads.started).toEqual([])
+  expect(log).toEqual([
+    `merge-green: ${PR} merged origin/main into its branch and pushed ${OTHER}, the gate marker ` +
+    `moved to it`,
+  ])
+})
+
+Deno.test(`the merge commit of a stale head keeps the gate and merges on a later green sweep`, async () => {
+  const first = await run([candidate()], behind(3))
+  const comments = [passed(), ...posted(first.writes)]
+  const { log, writes } = await run([candidate({ head: OTHER })], (fake) => {
+    fake.mergeViews.set(PR, view({ headRefOid: OTHER, comments }))
+  })
+  expect(writes).toEqual([mergeOf(`5`, REPO, OTHER)])
+  expect(log[0]).toBe(`merge-green: ${PR} merged at bbbbbbb`)
+})
+
+Deno.test(`a green PR whose head contains main's newest commit is merged`, async () => {
+  const { fake, log, merges, writes } = await run([candidate()], behind(0))
+  expect(compared(fake)).toHaveLength(1)
+  expect(merges.calls).toEqual([])
+  expect(writes).toEqual([mergeOf()])
+  expect(log[0]).toBe(`merge-green: ${PR} merged at aaaaaaa`)
+})
+
+Deno.test(`a failed compare holds the PR with a line, and nothing is merged or pushed`, async () => {
+  const { log, merges, writes } = await run([candidate()], behind(null))
+  expect(log).toEqual([
+    `merge-green: ${PR} held: its head could not be compared with main: gh api compare failed: ` +
+    `HTTP 502: Bad Gateway`,
+  ])
+  expect([writes, merges.calls]).toEqual([[], []])
+})
+
+Deno.test(`a compare that answers no count holds the PR`, async () => {
+  const { log, writes } = await run([candidate()], behind(`-1`))
+  expect(log).toEqual([
+    `merge-green: ${PR} held: its head could not be compared with main: gh api compare answered ` +
+    `behind_by "-1"`,
+  ])
+  expect(writes).toEqual([])
+})
+
+Deno.test(`a PR its issues hold is not compared with main`, async () => {
+  const { fake, log } = await closingRun(openRest(1, `not_planned`), behind(3))
+  expect(log).toEqual([`merge-green: ${PR} held: its issue ${REPO}#1 is closed as not planned`])
+  expect(compared(fake)).toEqual([])
+})
+
+Deno.test(`a shadow PR whose head is behind main only says it would merge main`, async () => {
+  const { log, merges, writes } = await run([candidate({ live: false })], behind(3))
+  expect(log).toEqual([
+    `merge-green: ${PR} would merge main (origin/main) into its branch at aaaaaaa: it is 3 ` +
+    `commit(s) behind main`,
+  ])
+  expect([writes, merges.calls]).toEqual([[], []])
+})
+
+Deno.test(`a stale head whose merge of main adds nothing is held, counted, and goes to a lead run at the cap`, async () => {
+  const fakes = mergingTo({ kind: MainMerged.Nothing })
+  const first = await run([candidate()], behind(3), undefined, fakes)
+  expect(first.log).toEqual([
+    `merge-green: ${PR} held: GitHub's compare says it is 3 commit(s) behind main, but ` +
+    `origin/main is in its branch at aaaaaaa already; the next sweep compares again ` +
+    `(1 of 12 tries)`,
+  ])
+  expect([first.writes, first.leads.started]).toEqual([[], []])
+  for (let i = 1; i < 11; i++) await fakes.heads.tally(PR, HEAD, RedAct.MergeFailed)
+  const last = await run([candidate()], behind(3), undefined, { ...fakes, gh: fakeGh() })
+  expect(last.writes).toEqual([])
+  expect(last.leads.started.map(({ source }) => source)).toEqual([`merge-green: stuck`])
+  expect(last.leads.started[0].reason).toContain(`GitHub's compare says it is 3 commit(s) behind`)
+})
+
+Deno.test(`a stale head whose merge of main stops goes to a lead run as a conflict does`, async () => {
+  const fakes = mergingTo(stopped(`these files conflict: "a.ts"`))
+  const { heads, leads, log, writes } = await run([candidate()], behind(3), undefined, fakes)
+  expect(leads.started.map(({ source, reason }) => [source, reason])).toEqual([[
+    `merge-green: conflict`,
+    `${PR} is 3 commit(s) behind main, and the engine could not merge it in: these files ` +
+    `conflict: "a.ts". Merge origin/main into the branch, resolve the conflict, and run the ` +
+    `reviewer gate again on the new head.`,
+  ]])
+  expect(leads.causes).toEqual([`conflict`])
+  expect(log).toEqual([`merge-green: ${PR} started a lead run`])
+  expect(writes).toEqual([])
+  expect([...heads.rows]).toEqual([`${PR}@${HEAD}:5`])
 })

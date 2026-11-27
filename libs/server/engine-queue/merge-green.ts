@@ -4,7 +4,8 @@
  * the owner's repositories unattended, so every doubt holds the PR until the next sweep. Each PR is
  * read fresh right before its merge, and {@link verdict} decides on that read alone. A PR whose
  * checks went red is restarted once per head or handed to a lead run (`ci-flake.ts`). A PR GitHub
- * calls `CONFLICTING` gets its base branch merged in, or a lead run (`merge-main.ts`). A PR of a
+ * calls `CONFLICTING`, or whose head lacks main's newest commit, gets its base branch merged in, or
+ * a lead run (`merge-main.ts`). A PR of a
  * project in shadow mode is read and judged the same way, and only its log line says what would
  * happen. Outcomes are log lines: nothing throws out of a pass, and one PR's failure never stops
  * the next.
@@ -507,19 +508,38 @@ async function settleRed(pr: MergeCandidate, urls: string[], deps: MergeDeps): P
 }
 
 /**
- * What to do about `pr`, which GitHub calls `CONFLICTING` in the fresh read `view`: merge its base
- * branch into it in code (`merge-main.ts`). A pushed merge keeps the gate, so its comment carries
- * the gate marker of the new head, for the next sweep to find; CI runs on it, and a later sweep
- * merges it on green. A merge that adds nothing holds it. A merge that stopped starts a lead run
- * on its item, as a red head does ({@link settleRed}): when the room allows it, once per head
- * ({@link RedAct.Conflict}). A head a lead run took is not merged again. A shadow PR only says what
- * would happen.
+ * Why merge on green merges a PR's base branch into it: GitHub calls it `CONFLICTING`, or its head
+ * lacks `behind` commits of main's newest one (a stale base), so its green checks say nothing
+ * about main as it is now.
  */
-async function settleConflict(pr: MergeCandidate, view: MergeView, deps: MergeDeps) {
+type MainCause = { conflict: true } | { behind: number }
+
+/**
+ * What to do about `pr`, read fresh as `view`, whose base branch must come in for `cause`: merge it
+ * into its branch in code (`merge-main.ts`). A pushed merge keeps the gate, so its comment carries
+ * the gate marker of the new head, for the next sweep to find; CI runs on it, and a later sweep
+ * merges it on green. A merge that adds nothing holds it; on a stale base that counts as a failed
+ * merge of the head ({@link RedAct.MergeFailed}), so after {@link MAX_MERGE_FAILURES} sweeps that
+ * compare and merge the same way a lead run takes it ({@link settleStuck}). A merge that stopped
+ * starts a lead run on its item, as a red head does ({@link settleRed}): when the room allows it,
+ * once per head ({@link RedAct.Conflict}). A head a lead run took is not merged again. A shadow PR
+ * only says what would happen.
+ */
+async function settleMergeMain(
+  pr: MergeCandidate,
+  view: MergeView,
+  deps: MergeDeps,
+  cause: MainCause,
+) {
   const head = pr.head.slice(0, 7)
   const base = `origin/${view.baseRefName}`
-  if (!pr.live) return `would merge main (${base}) into its branch at ${head}`
-  const took = `held: a lead run already took its conflicting head ${head}`
+  const behind = `behind` in cause ? `${cause.behind} commit(s) behind main` : null
+  if (!pr.live) {
+    return `would merge main (${base}) into its branch at ${head}${
+      behind ? `: it is ${behind}` : ``
+    }`
+  }
+  const took = `held: a lead run already took its ${behind ? `stale` : `conflicting`} head ${head}`
   if (await deps.redHeads.has(pr.pr, pr.head, RedAct.Conflict)) return took
   const merged = await deps.mergeMain({
     pr: pr.pr,
@@ -533,8 +553,11 @@ async function settleConflict(pr: MergeCandidate, view: MergeView, deps: MergeDe
       ? `only \`deno.lock\` conflicted: it took the base branch's \`deno.lock\`, ran ` +
         `\`deno install\` until the lock settled, and changed nothing else`
       : `the merge applied cleanly`
-    const body = `<!-- agent -->\nThe engine merged \`${base}\` into this branch because GitHub ` +
-      `reported a conflict; ${how}. The reviewer gate passed on ${pr.head}.\n\n` +
+    const why = behind
+      ? `its head was ${behind}, so its checks had not run against main as it is now`
+      : `GitHub reported a conflict`
+    const body = `<!-- agent -->\nThe engine merged \`${base}\` into this branch because ` +
+      `${why}; ${how}. The reviewer gate passed on ${pr.head}.\n\n` +
       `Reviewer gate passed on ${merged.head}.\n\n<!-- gate-passed ${merged.head} -->`
     const line = `merged ${base} into its branch and pushed ${merged.head}`
     // The push already moved the head: a failed comment only leaves the new head without a gate.
@@ -544,7 +567,13 @@ async function settleConflict(pr: MergeCandidate, view: MergeView, deps: MergeDe
     )
   }
   if (merged.kind === MainMerged.Nothing) {
-    return `held: GitHub says it is CONFLICTING, but ${base} is in its branch at ${head} already`
+    const already = `${base} is in its branch at ${head} already`
+    if (!behind) return `held: GitHub says it is CONFLICTING, but ${already}`
+    // GitHub's compare and the merge disagree; counted, so the next sweeps cannot loop forever.
+    const { count } = await deps.redHeads.tally(pr.pr, pr.head, RedAct.MergeFailed)
+    const why = `GitHub's compare says it is ${behind}, but ${already}`
+    if (count >= MAX_MERGE_FAILURES) return await settleStuck(pr, why, deps)
+    return `held: ${why}; the next sweep compares again (${count} of ${MAX_MERGE_FAILURES} tries)`
   }
   const full = await deps.room.why(pr.item)
   if (full) return `held: no room for a lead run: ${full}`
@@ -553,7 +582,8 @@ async function settleConflict(pr: MergeCandidate, view: MergeView, deps: MergeDe
     issue: pr.item,
     title: pr.title,
     source: CONFLICT_SOURCE,
-    reason: `${pr.pr} conflicts with ${base}, and the engine could not merge it in: ` +
+    reason: `${pr.pr} ${behind ? `is ${behind}` : `conflicts with ${base}`}, and the ` +
+      `engine could not merge it in: ` +
       `${merged.why}. Merge ${base} into the branch, resolve the conflict, and run the reviewer ` +
       `gate again on the new head.`,
     handoff: null,
@@ -592,7 +622,8 @@ async function settleStuck(pr: MergeCandidate, why: string, deps: MergeDeps): Pr
  * Reads `pr` fresh, decides and acts on it, and answers its log lines: the outcome, then after a
  * merge the close-out's lines (`close-out.ts`) and one per narrowed issue it closed or could not
  * (`narrowed.ts`). A PR {@link verdict} would merge is held first by its issues
- * ({@link issuesHold}). A live head its checks hold past {@link MAX_PENDING_MS}, counted from the
+ * ({@link issuesHold}), then compared with main's newest commit: a head behind it gets main merged
+ * in ({@link settleMergeMain}), and a failed compare holds it. A live head its checks hold past {@link MAX_PENDING_MS}, counted from the
  * first sweep that saw them hold it, or whose merge GitHub refused {@link MAX_MERGE_FAILURES} times
  * ({@link mergeRefused}), goes to {@link settleStuck}; any other failed merge only holds it. A shadow PR only says what it would do. A failure throws, for
  * {@link mergeGreen} to log.
@@ -617,7 +648,7 @@ async function settlePull(pr: MergeCandidate, deps: MergeDeps): Promise<string[]
   }
   if (decided.act === MergeAct.Red) return [`${pr.pr} ${await settleRed(pr, decided.urls, deps)}`]
   if (decided.act === MergeAct.MergeMain) {
-    return [`${pr.pr} ${await settleConflict(pr, view, deps)}`]
+    return [`${pr.pr} ${await settleMergeMain(pr, view, deps, { conflict: true })}`]
   }
   if (decided.act === MergeAct.DropWip) {
     if (!pr.live) return [`${pr.pr} would drop ${WIP}`]
@@ -628,6 +659,14 @@ async function settlePull(pr: MergeCandidate, deps: MergeDeps): Promise<string[]
   const issues = prIssues(pr.pr, view.closingIssuesReferences, pr.builtFor)
   const why = await issuesHold(deps.github, pr.pr, issues)
   if (why) return [`${pr.pr} held: ${why}`]
+  // Green on an old base says nothing about main now: two such PRs can break main between them.
+  const newest = `commits` in main ? main.commits[0]?.oid : undefined
+  if (!newest) return [`${pr.pr} held: main has no commit to compare its head with`]
+  const behind = await deps.github.behindBy(repoOf(pr.pr), newest, pr.head).catch(messageOf)
+  if (typeof behind === `string`) {
+    return [`${pr.pr} held: its head could not be compared with main: ${behind}`]
+  }
+  if (behind > 0) return [`${pr.pr} ${await settleMergeMain(pr, view, deps, { behind })}`]
   if (!pr.live) return [`${pr.pr} would merge at ${head}`]
   const error = await deps.github.mergePull(pr.pr, pr.head).then(() => null, messageOf)
   if (error !== null) {

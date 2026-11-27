@@ -424,6 +424,11 @@ export interface GitHub {
   mergeView(ref: string): Promise<MergeView>
   /** The newest 20 commits of `repo`'s default branch, newest first. */
   mainCommits(repo: string): Promise<MainCommit[]>
+  /**
+   * How many commits of `base` the commit `head` lacks in `repo`, both full commit ids: GitHub's
+   * compare `behind_by`. Throws when `gh` fails or answers anything but a non-negative integer.
+   */
+  behindBy(repo: string, base: string, head: string): Promise<number>
   /** Sets the title of the pull request `ref`, which drops its `[WIP]`. */
   dropWip(ref: string, title: string): Promise<void>
   /** Squash-merges the pull request `ref`; GitHub refuses when its head is no longer `head`. */
@@ -745,6 +750,20 @@ export function ghCli(exec: Exec): GitHub {
             : []
         ),
       }))
+    },
+    async behindBy(repo, base, head) {
+      const [checked] = parts(`${repo}#1`)
+      for (const sha of [base, head]) {
+        if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`${sha.slice(0, 50)} is no commit id`)
+      }
+      const argv = [`gh`, `api`, `repos/${checked}/compare/${base}...${head}`, `--jq`, `.behind_by`]
+      const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
+      if (!out.success) throw new Error(`gh api compare failed: ${out.stderr.trim().slice(0, 300)}`)
+      const behind = out.stdout.trim()
+      if (!/^\d+$/.test(behind)) {
+        throw new Error(`gh api compare answered behind_by "${behind.slice(0, 40)}"`)
+      }
+      return Number(behind)
     },
     dropWip(ref, title) {
       const [repo, n] = parts(ref)

@@ -562,6 +562,8 @@ repository's default branch, and the first row that applies decides:
 | One of its issues is closed as not planned or as a duplicate, or is gone      | Held, naming the issue                       |
 | Another open PR by `spy4x` closes one of its issues                            | Held, naming that PR                         |
 | One of its issues, or its repository's open PRs, cannot be read                | Held                                         |
+| Its head lacks main's newest commit (GitHub's compare, `behind_by` above 0)    | Main merged in, below                        |
+| The compare fails or answers no count                                          | Held                                         |
 | Anything else                                                                  | Squash-merged, branch deleted                |
 
 A green check concludes `SUCCESS`, `NEUTRAL` or `SKIPPED`. A newer commit of main that still runs
@@ -1028,6 +1030,14 @@ spy4x/ringmaster-next#262): the comment, starting `<!-- agent -->`, says the eng
 with `Reviewer gate passed on <new head>.` and its gate marker, so the next sweep finds the new
 head. CI runs on it, and a later sweep merges it on green. A comment GitHub refuses is a line, and
 the new head then has no gate.
+
+A PR with no conflict whose head lacks main's newest commit (a stale base) takes the same path,
+since two PRs that are each green on an old base can break main between them. Its comment says the
+head was behind main, not that it conflicted. The cost: each merge sends every other waiting PR
+through one more CI run, as GitHub's "require branches to be up to date" does. When GitHub's compare
+says the head is behind but the merge adds nothing, the PR is held and counted as a failed merge of
+that head: the next sweep compares again, and after 12 such sweeps a lead run takes it, as a stuck
+PR. A stale-base merge that stops goes to a lead run as a conflict does.
 
 The lead run starts as a red head's does, with the same room, and its own `ci_red_heads` row (act
 5) once per head: a head a lead run took is not merged again, and a lead run that did not start
