@@ -231,6 +231,7 @@ export default {
     "No pudimos comprobar de dónde venía esta solicitud. Recarga la página y vuelve a intentarlo.",
   "Reason.ROLE_INSUFFICIENT": "Tu rol en este grupo no te permite hacer esto.",
   "Reason.RUN_ENDED": "Esta ejecución ya había terminado. No se detuvo nada.",
+  "Reason.MESSAGE_INVALID": "Escribe un mensaje de 1 a 2000 caracteres. No se envió nada.",
   "Reason.SAME_GROUP": "Esto ya está en ese grupo.",
   "Reason.SEARCH_RATE_LIMITED": "Demasiadas búsquedas. Espera un minuto y vuelve a intentarlo.",
   "Reason.SEAT_PRICE_NOT_ACCEPTED": "Confirma que cada miembro nuevo aumenta la factura del grupo.",

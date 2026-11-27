@@ -12,6 +12,11 @@ export interface RunFilesPort {
   /** Writes `text` to a file only its owner may read (mode 600), replacing any content. */
   writePrivate(path: string, text: string): Promise<void>
   /**
+   * Writes `text` to `<path>.tmp` (mode 600), then renames it to `path`, so a reader sees the
+   * whole file or none. A second write to `path` replaces it the same way.
+   */
+  writePrivateAtomic(path: string, text: string): Promise<void>
+  /**
    * At most `length` bytes of `path` from byte `offset`: empty past the end, null when the file is
    * absent. Only the bytes asked for are read.
    */

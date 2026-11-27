@@ -23,18 +23,19 @@ import {
   type ProjectLiveErrorCode,
   type ProjectStopErrorCode,
 } from "./project.ts"
-import type { RunStopErrorCode } from "./run.ts"
+import type { RunMessageErrorCode, RunStopErrorCode } from "./run.ts"
 
 /**
  * Why an engine operation was refused: the person is below administrator, an answer or Undo was
- * refused, a stop was refused, the run does not exist, "Add project" refused a name, the project
- * has no page, or a lead limit, a live set, a project stop, the daily budget, the pause, the ceiling,
- * the load limits or the priorities were refused.
+ * refused, a stop or a message was refused, the run does not exist, "Add project" refused a name,
+ * the project has no page, or a lead limit, a live set, a project stop, the daily budget, the pause,
+ * the ceiling, the load limits or the priorities were refused.
  */
 export type EngineErrorCode =
   | `ENGINE_ADMIN_ONLY`
   | AskAnswerErrorCode
   | RunStopErrorCode
+  | RunMessageErrorCode
   | `RUN_NOT_FOUND`
   | ProjectAddErrorCode
   | `PROJECT_NOT_FOUND`
@@ -77,6 +78,7 @@ export const ENGINE_ERROR_MESSAGES: Record<EngineFixedCode, string> = {
   ANSWER_UNDONE: `This answer is undone already. Nothing changed.`,
   STOP_INVALID: `This stop can't be read. Choose to wrap up and stop, or to stop now.`,
   RUN_ENDED: `This run had already ended. Nothing was stopped.`,
+  MESSAGE_INVALID: `Write a message of 1 to 2,000 characters. Nothing was sent.`,
   RUN_NOT_FOUND: `No such run`,
   PROJECT_NAME_INVALID:
     `Use the repository name only: letters, digits, dots, dashes and underscores, up to 100 characters.`,

@@ -10,7 +10,7 @@ export const PAUSE_REASON_MAX = 300
 export const PAUSE_UNTIL_MAX_DAYS = 366
 
 /** Text Postgres stores as it was sent: no NUL, which it refuses, and no broken surrogate pair. */
-const storable = (text: string) => !text.includes(`\0`) && text.isWellFormed()
+export const storable = (text: string) => !text.includes(`\0`) && text.isWellFormed()
 
 /** An ISO 8601 date-time with `Z` or an explicit offset; seconds and their fraction are optional. */
 const ZONED =

@@ -26,6 +26,8 @@ import {
   EngineProjectLeadLimitCommand,
   EngineProjectLiveCommand,
   EngineProjectStopCommand,
+  EngineRunMessageCommand,
+  type EngineRunMessageResult,
   EngineRunStopCommand,
   type EngineRunStopResult,
 } from "../../cqrs/commands.ts"
@@ -35,6 +37,7 @@ export interface EngineOperationDependencies {
   answer(command: EngineAnswerCommand): Promise<WaitingAnswer>
   undoAnswer(command: EngineAnswerUndoCommand): Promise<{ id: string }>
   stopRun(command: EngineRunStopCommand): Promise<EngineRunStopResult>
+  messageRun(command: EngineRunMessageCommand): Promise<EngineRunMessageResult>
   addProject(command: EngineProjectAddCommand): Promise<EngineProjectAddResult>
   setLeadLimit(command: EngineProjectLeadLimitCommand): Promise<LeadLimitChange>
   setBudget(command: EngineBudgetSetCommand): Promise<BudgetChange>
@@ -52,9 +55,8 @@ export interface EngineOperationDependencies {
  * project's page, and `engine.project.add`, `engine.project.lead-limit` and `engine.budget.set`
  * from the Projects, project and Limits pages, `engine.pause.set`, `engine.project.live` and
  * `engine.ceiling.set` and `engine.load_limits.set` from the Limits page, `engine.priorities.set`
- * from the Priorities page, and `engine.project.stop`, which has no page yet.
- * Each
- * is a command, so a retry with its idempotency key runs once. The payload is passed on unread: the
+ * from the Priorities page, and `engine.project.stop` and `engine.run.message`, which have no page
+ * yet. Each is a command, so a retry with its idempotency key runs once. The payload is passed on unread: the
  * handler checks the role first, then the payload (`handlers.ts`).
  */
 export function createEngineOperations(
@@ -80,6 +82,13 @@ export function createEngineOperations(
       handle: async ({ actor, requestId, payload, idempotencyKey }) =>
         await dependencies.stopRun(
           new EngineRunStopCommand({ actor, payload, requestId, idempotencyKey }),
+        ),
+    },
+    "engine.run.message": {
+      kind: "command",
+      handle: async ({ actor, requestId, payload, idempotencyKey }) =>
+        await dependencies.messageRun(
+          new EngineRunMessageCommand({ actor, payload, requestId, idempotencyKey }),
         ),
     },
     "engine.project.add": {

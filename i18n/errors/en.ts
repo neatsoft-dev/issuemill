@@ -220,6 +220,7 @@ export default {
     "We couldn't verify where this request came from. Reload the page and try again.",
   "Reason.ROLE_INSUFFICIENT": "Your role in this group doesn't allow this.",
   "Reason.RUN_ENDED": "This run had already ended. Nothing was stopped.",
+  "Reason.MESSAGE_INVALID": "Write a message of 1 to 2,000 characters. Nothing was sent.",
   "Reason.SAME_GROUP": "This is already in that group.",
   "Reason.SEARCH_RATE_LIMITED": "Too many searches. Wait a minute and try again.",
   "Reason.SEAT_PRICE_NOT_ACCEPTED": "Confirm that each new member adds to the group's bill.",

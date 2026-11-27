@@ -62,6 +62,7 @@ export const GROUPS: TestGroup[] = [
       `libs/server/engine-queue/close-out.test.ts`,
       `libs/server/engine-queue/starter.test.ts`,
       `libs/server/engine-queue/pin-bump.test.ts`,
+      `libs/server/engine-runs/message-hook.test.ts`,
       `libs/server/engine-queue/merge-main.test.ts`,
     ],
   },
@@ -100,6 +101,11 @@ export const GROUPS: TestGroup[] = [
       `libs/server/engine-queue/pin-bump.test.ts`,
       `libs/server/engine-queue/merge-main.test.ts`,
     ],
+  },
+  // The message hook runs in a real `sh` against files in a temporary folder.
+  {
+    flags: [`--allow-read`, `--allow-write`, `--allow-run=sh`],
+    paths: [`libs/server/engine-runs/message-hook.test.ts`],
   },
   // Each test below reads files, so it runs with its own read grant.
   {

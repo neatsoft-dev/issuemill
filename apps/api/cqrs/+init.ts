@@ -50,6 +50,7 @@ import {
   EngineProjectLeadLimitCommand,
   EngineProjectLiveCommand,
   EngineProjectStopCommand,
+  EngineRunMessageCommand,
   EngineRunStopCommand,
   OnboardingMarkCommand,
   PreferencesDeviceCommand,
@@ -113,6 +114,7 @@ import { onboardingGetHandler } from "@api/cqrs/query-handlers/onboarding-get.ts
 import { onboardingMarkHandler } from "@api/cqrs/command-handlers/onboarding-mark.ts"
 import { engineAnswerHandler } from "@api/cqrs/command-handlers/engine-answer.ts"
 import { engineAnswerUndoHandler } from "@api/cqrs/command-handlers/engine-answer-undo.ts"
+import { engineRunMessageHandler } from "@api/cqrs/command-handlers/engine-run-message.ts"
 import { engineRunStopHandler } from "@api/cqrs/command-handlers/engine-run-stop.ts"
 import { engineProjectAddHandler } from "@api/cqrs/command-handlers/engine-project-add.ts"
 import { engineProjectLeadLimitHandler } from "@api/cqrs/command-handlers/engine-project-lead-limit.ts"
@@ -286,6 +288,7 @@ commandBus.register(OnboardingMarkCommand, onboardingMarkHandler)
 commandBus.register(EngineAnswerCommand, engineAnswerHandler)
 commandBus.register(EngineAnswerUndoCommand, engineAnswerUndoHandler)
 commandBus.register(EngineRunStopCommand, engineRunStopHandler)
+commandBus.register(EngineRunMessageCommand, engineRunMessageHandler)
 commandBus.register(EngineProjectAddCommand, engineProjectAddHandler)
 commandBus.register(EngineProjectLeadLimitCommand, engineProjectLeadLimitHandler)
 commandBus.register(EngineBudgetSetCommand, engineBudgetSetHandler)

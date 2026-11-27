@@ -47,6 +47,10 @@ export enum RunEventKind {
   Note = 10,
   /** The run's deadline is near: it was asked to wrap up (the flag file exists); no stop. */
   DeadlineWrap = 11,
+  /** The owner sent the run a message from the API; the detail is its text. */
+  MessageRequest = 12,
+  /** The supervisor wrote a message to the message file; the detail is its request's event id. */
+  MessageDelivered = 13,
 }
 
 /** The lowercase name of each status, as the CLI prints it. */
@@ -168,5 +172,10 @@ export function runFiles(runsDir: string, id: string) {
     stderr: `${dir}/stderr.log`,
     /** While it exists, a hook shows its text to the model after every tool call. */
     stopFlag: `${dir}/stop`,
+    /**
+     * The owner's messages not shown yet, one `<event id>.msg` file each; a hook shows each once
+     * and removes it.
+     */
+    messages: `${dir}/messages`,
   }
 }

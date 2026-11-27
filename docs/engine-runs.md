@@ -27,9 +27,10 @@ types `start`, or when the dispatcher starts a lead run for a project off shadow
    cut at its deadline. The supervisor writes the request to the `stop` flag, replacing the handoff
    advice, and records a `run_events` row of kind 11 (`2026_12_16_0043_run_events_deadline_wrap.sql`);
    after it no handoff advice comes. It is no stop either: a run still going at its deadline ends as
-   `timeout`, which counts as a failed attempt. A read or a stop check that fails writes one
-   JSON line to the unit's journal (standard error), naming the run id and the step (`ingest` or
-   `stop-check`), and is tried again on its next turn.
+   `timeout`, which counts as a failed attempt. Every 5 seconds it also hands the owner's
+   messages to the model ([Messages](#messages)). A read, a stop check or a message delivery that
+   fails writes one JSON line to the unit's journal (standard error), naming the run id and the
+   step (`ingest`, `stop-check` or `message`), and is tried again on its next turn.
 3. When the unit ends for any reason, systemd runs `engine:run finish <id>` (`ExecStopPost`). It
    reads the last events and records the status, the cost, the turns, the structured answer and
    the end time, then sends the pushes the answer asks for ([engine pushes](engine-pushes.md))
@@ -219,6 +220,34 @@ reaches it.
 The run's page shows a pending stop and whether Stop may be offered
 ([A run's page](engine-run-page.md)).
 
+### Messages
+
+The command `engine.run.message` (`POST /api/call/engine.run.message` or the socket) with
+`{ id, text }` sends a running run the owner's message. The same guards as `engine.run.stop`: an
+administrator only, with the second factor and the same-origin check; anyone else signed in gets
+403 `ENGINE_ADMIN_ONLY`. A retry with the same idempotency key records once; the same text with a
+new key is a second message. `text` is trimmed and holds 1 to 2,000 characters. It answers
+`{ id, messageId }`. An id that is no run of this engine answers 404, a run that is not running
+409 `RUN_ENDED`, and a body without an `id` or a valid `text` 400 `MESSAGE_INVALID`.
+
+The API records the message in one transaction: a `run_events` row of kind 12 whose detail is
+the whole text (its id is the `messageId`), a `run.message_sent` audit row (who, the message's
+id) and a change notice (`t_2026_11_27_203040_run_events_message.sql`). Every 5 seconds the run's
+supervisor writes each message no kind 13 row names yet, oldest first, to a file of its own,
+`messages/<message id>.msg` (the folder 700, the file 600), headed
+`A message from the owner, sent <time>:`, then records a row of kind 13 whose detail is the
+message's id. Each file is written under a `.tmp` name and renamed, so it appears whole or not at
+all. So a restarted supervisor never sends one twice; a failed record after the write sends it
+twice rather than never, and a retry before the hook ran replaces the same file. Nothing is delivered once the run
+has a stop event (kind 5).
+
+A second `PostToolUse` hook, beside the stop hook, prints every `*.msg` file of the folder to the
+model in name order, deleting each after it is printed, and exits with code 2 when it printed one.
+Message ids are UUID v7, so name order is the order they were sent. No writer ever touches a file
+the hook can see, so none is lost. So the model sees each message once, after its next tool call.
+A run inside one long tool call sees the message only when that call ends. The run's page does
+not show messages yet.
+
 ## Units and state
 
 Each unit has `RuntimeMaxSec` set to the deadline, `KillMode=control-group` (so every process the
@@ -226,8 +255,10 @@ run started dies with it), `TasksMax=4000`, `MemoryMax=8G`, `WorkingDirectory` s
 `--collect`, so it disappears once it ends.
 
 Each run's folder is `<ENGINE_RUNS_DIR>/<id>` (mode 700): `prompt.md`, `events.jsonl` and
-`stderr.log` (all 600), and `stop` once a graceful stop is pending or the handoff advice or the
-wrap-up request was written, and `compose/` once the docker shim labelled a Compose project.
+`stderr.log` (all 600), `stop` once a graceful stop is pending or the handoff advice or the
+wrap-up request was written, `messages/` (700) once a message was delivered, holding a
+`<message id>.msg` file (600) per message that waits for the next tool call, and `compose/` once
+the docker shim labelled a Compose project.
 
 In Postgres it owns the tables `runs` and `run_events` (`2026_12_16_0006_engine_runs.sql`), and
 never the `engine_*` tables, which the [mirror](engine-mirror.md) and the

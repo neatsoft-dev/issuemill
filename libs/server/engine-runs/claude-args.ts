@@ -1,6 +1,6 @@
 /**
  * How the supervisor runs Claude Code for a run: the `claude -p` arguments, the hook that carries
- * a graceful stop to the model, and the text that hook shows.
+ * a graceful stop and the owner's messages to the model, and the texts the stop hook shows.
  *
  * @module
  */
@@ -11,21 +11,41 @@ import { GRACEFUL_STOP_SEC, HANDOFF_AT_SEC, type Run } from "./run.ts"
 /** Tools a read-only run is refused, whatever `--allow` says. */
 export const WRITE_TOOLS = [`Edit`, `Write`, `NotebookEdit`] as const
 
+/** `path` quoted for `sh`, so no character in it is read as shell syntax. */
+const quoted = (path: string) => `'${path.replaceAll(`'`, `'\\''`)}'`
+
 /**
- * Claude Code settings with one `PostToolUse` hook: a plain `sh` test of the flag file, so a tool
- * call costs no extra process start. Exit code 2 hands the flag's text, on stderr, to the model.
+ * The hook of the owner's messages: prints each `*.msg` file of `messagesDir` on stderr in name
+ * order (event ids are UUID v7, so oldest first) and removes it. Exit code 2 hands the text to the
+ * model, once; with no file it exits 0. The supervisor writes each message to a `.tmp` name and
+ * renames it, so the hook sees only whole files and never shares one with a writer. The text is
+ * only ever read by `cat`.
  */
-export function stopHookSettings(stopFlag: string) {
-  const path = `'${stopFlag.replaceAll(`'`, `'\\''`)}'`
-  const command = `f=${path}; [ -e "$f" ] || exit 0; cat "$f" >&2; exit 2`
-  return { hooks: { PostToolUse: [{ matcher: `*`, hooks: [{ type: `command`, command }] }] } }
+export function messageHookCommand(messagesDir: string): string {
+  return `d=${quoted(messagesDir)}; n=0; for m in "$d"/*.msg; do [ -e "$m" ] || continue; ` +
+    `cat "$m" >&2; rm -f "$m"; n=1; done; [ "$n" = 1 ] && exit 2; exit 0`
+}
+
+/**
+ * Claude Code settings with two `PostToolUse` hooks, each plain `sh`, so a tool call costs no
+ * extra process start: the stop flag, shown after every tool call while it exists, and the owner's
+ * messages ({@link messageHookCommand}), each shown once. Exit code 2 hands the text, on stderr,
+ * to the model.
+ */
+export function hookSettings(stopFlag: string, messagesDir: string) {
+  const command = `f=${quoted(stopFlag)}; [ -e "$f" ] || exit 0; cat "$f" >&2; exit 2`
+  const hooks = [
+    { type: `command`, command },
+    { type: `command`, command: messageHookCommand(messagesDir) },
+  ]
+  return { hooks: { PostToolUse: [{ matcher: `*`, hooks }] } }
 }
 
 /**
  * The `claude` command line of a run; the brief comes on standard input. The run id is the
  * session id, so the transcript is found by the run's id.
  */
-export function claudeArgs(run: Run, stopFlag: string): string[] {
+export function claudeArgs(run: Run, stopFlag: string, messagesDir: string): string[] {
   const args = [
     `claude`,
     `-p`,
@@ -47,7 +67,7 @@ export function claudeArgs(run: Run, stopFlag: string): string[] {
     `--session-id`,
     run.id,
     `--settings`,
-    JSON.stringify(stopHookSettings(stopFlag)),
+    JSON.stringify(hookSettings(stopFlag, messagesDir)),
   ]
   if (run.mode === RunMode.Read) {
     args.push(`--permission-mode`, `dontAsk`, `--permission-prompts`, `none`)

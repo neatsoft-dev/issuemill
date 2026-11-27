@@ -43,6 +43,7 @@ import {
   unitName,
 } from "./run.ts"
 import type { Runner } from "./runner.ts"
+import { deliverMessages } from "./message-request.ts"
 import { recordStop } from "./stop-request.ts"
 import {
   addEvent,
@@ -254,7 +255,8 @@ const FEED = `umask 077; p=$1 e=$2 r=$3; shift 3; exec "$@" < "$p" >> "$e" 2>> "
  * machine's default login. While `claude` runs it, about
  * once a minute reads its new events into the database and turns an overdue graceful stop into an
  * immediate one, and every {@link STOP_POLL_MS} acts on a stop asked from the API
- * ({@link stopCheck}). Exits with `claude`'s code.
+ * ({@link stopCheck}) and hands the owner's messages to the model ({@link deliverMessages}).
+ * Exits with `claude`'s code.
  */
 export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> {
   const run = await getRun(deps.sql, id)
@@ -282,7 +284,7 @@ export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> 
     paths.prompt,
     paths.events,
     paths.stderr,
-    ...claudeArgs(run, paths.stopFlag),
+    ...claudeArgs(run, paths.stopFlag, paths.messages),
   ], env)
   const done = new AbortController()
   // A failed step is logged and tried again on the next tick: the run itself goes on.
@@ -297,6 +299,7 @@ export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> 
   const loops = Promise.all([
     every(INGEST_POLL_MS, `ingest`, () => watchOnce(deps, run)),
     every(STOP_POLL_MS, `stop-check`, () => stopCheck(deps, id, flag)),
+    every(STOP_POLL_MS, `message`, () => deliverMessages(deps, id)),
   ])
   const outcome = await child
   done.abort()
@@ -307,8 +310,8 @@ export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> 
     : fail(`claude exited with ${outcome.code}${outcome.error ? `: ${outcome.error}` : ``}`, code)
 }
 
-/** The supervisor's two repeating steps. */
-export type SuperviseStep = `ingest` | `stop-check`
+/** The supervisor's repeating steps. */
+export type SuperviseStep = `ingest` | `stop-check` | `message`
 
 /** The log line of a supervisor step that threw: one JSON object naming the run and the step. */
 export function stepFailure(runId: string, step: SuperviseStep, error: unknown): string {

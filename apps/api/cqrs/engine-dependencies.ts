@@ -1,5 +1,6 @@
 import { liveUserRole } from "@server/auth/admin-users.ts"
 import { answerRow, undoAnswer } from "@server/engine-asks/answers.ts"
+import { sendMessage } from "@server/engine-runs/message-request.ts"
 import { askStop } from "@server/engine-runs/stop-request.ts"
 import { setProjectAccount } from "@server/engine-settings/account.ts"
 import { addProject } from "@server/engine-settings/add-project.ts"
@@ -16,13 +17,15 @@ import { sql } from "../services/db.ts"
 
 /**
  * What the engine's write handlers run on: the person's role read live from `users` (never from a
- * cache, since it decides who may steer the engine), and the answers, stop and settings stores.
+ * cache, since it decides who may steer the engine), and the answers, stop, message and settings
+ * stores.
  */
 export const engineDependencies: EngineHandlerDependencies = {
   roleOf: (userId) => liveUserRole(sql, userId),
   answer: (input, actor) => answerRow(sql, input, actor),
   undoAnswer: (id, actor) => undoAnswer(sql, id, actor),
   stopRun: (id, now, actor, at) => askStop(sql, id, now, actor, at),
+  messageRun: (id, text, actor, at) => sendMessage(sql, id, text, actor, at),
   addProject: (name, account, actor) => addProject(sql, name, account, actor),
   setLeadLimit: (name, value, expected, actor) => setLeadLimit(sql, name, value, expected, actor),
   setBudget: (value, expected, actor, at) => setBudget(sql, value, expected, actor, at),

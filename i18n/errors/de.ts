@@ -239,6 +239,8 @@ export default {
     "Wir konnten nicht prüfen, woher diese Anfrage kommt. Lade die Seite neu und versuche es noch einmal.",
   "Reason.ROLE_INSUFFICIENT": "Mit deiner Rolle in dieser Gruppe geht das nicht.",
   "Reason.RUN_ENDED": "Dieser Lauf war schon beendet. Es wurde nichts gestoppt.",
+  "Reason.MESSAGE_INVALID":
+    "Schreib eine Nachricht mit 1 bis 2.000 Zeichen. Es wurde nichts gesendet.",
   "Reason.SAME_GROUP": "Das ist schon in dieser Gruppe.",
   "Reason.SEARCH_RATE_LIMITED":
     "Zu viele Suchen. Warte eine Minute und versuche es dann noch einmal.",

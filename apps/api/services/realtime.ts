@@ -151,6 +151,7 @@ const ENGINE_ERROR_CODES: Record<
   ANSWER_UNDONE: "conflict",
   STOP_INVALID: "bad_request",
   RUN_ENDED: "conflict",
+  MESSAGE_INVALID: "bad_request",
   RUN_NOT_FOUND: "not_found",
   PROJECT_NAME_INVALID: "bad_request",
   PROJECT_EXISTS: "conflict",

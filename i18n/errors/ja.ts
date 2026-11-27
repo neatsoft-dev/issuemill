@@ -222,6 +222,7 @@ export default {
     "このリクエストの送信元を確認できませんでした。ページを再読み込みして、もう一度お試しください。",
   "Reason.ROLE_INSUFFICIENT": "このグループでのロールでは、この操作はできません。",
   "Reason.RUN_ENDED": "この実行はすでに終了しています。何も停止されていません。",
+  "Reason.MESSAGE_INVALID": "メッセージを1〜2,000文字で入力してください。何も送信されていません。",
   "Reason.SAME_GROUP": "すでにそのグループにあります。",
   "Reason.SEARCH_RATE_LIMITED": "検索回数が多すぎます。1分ほど待ってから、もう一度お試しください。",
   "Reason.SEAT_PRICE_NOT_ACCEPTED":

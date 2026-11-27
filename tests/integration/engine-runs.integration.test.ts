@@ -40,6 +40,7 @@ import { deadlineWrapText, handoffText, wrapUpText } from "@server/engine-runs/c
 import { failurePauseReason } from "@server/engine-runs/failure-pause.ts"
 import { readOwnPause } from "@server/engine-queue/own-settings.ts"
 import { setPause } from "@server/engine-settings/pause.ts"
+import { deliverMessages, messageFile, messageText } from "@server/engine-runs/message-request.ts"
 import { readRunStop, recordStop } from "@server/engine-runs/stop-request.ts"
 import {
   addEvent,
@@ -1809,5 +1810,129 @@ Deno.test(`a failure pause that throws for a dead lead is recorded on it and the
     expect(errors.map((e) => e.detail)).toEqual([
       expect.stringMatching(/^the failure pause was not checked: /),
     ])
+  })
+})
+
+/** Records the owner's message to run `id` as the API does, without its audit row; answers its id. */
+async function messageRequest(sql: postgres.Sql, id: string, text: string, at: Date) {
+  const messageId = uuidV7()
+  await sql`INSERT INTO run_events (id, run_id, at, kind, detail)
+    VALUES (${messageId}, ${id}, ${at}, ${RunEventKind.MessageRequest}, ${text})`
+  return messageId
+}
+
+/** The request ids run `id`'s `MessageDelivered` events name, oldest first. */
+const delivered = async (sql: postgres.Sql, id: string) =>
+  (await runEvents(sql, id))
+    .filter((event) => event.kind === RunEventKind.MessageDelivered)
+    .map((event) => event.detail)
+
+/** The files in run `id`'s messages folder of `files`, by name: each path with its text. */
+const messageFiles = (files: FakeFiles, id: string) => {
+  const dir = `${runFiles(RUNS_DIR, id).messages}/`
+  return [...files.files.keys()].filter((path) => path.startsWith(dir)).sort()
+    .map((path) => [path, files.text(path)])
+}
+
+Deno.test(`run messages: one undelivered message is written framed to its own file and its delivery recorded`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const at = new Date(w.clock.at)
+    const text = `Skip the docs part.\nIt's "$(fine)" and \`ok\`.`
+    const messageId = await messageRequest(sql, id, text, at)
+    await deliverMessages(w.deps, id)
+    const dir = runFiles(RUNS_DIR, id).messages
+    const path = messageFile(dir, messageId)
+    expect(path).toBe(`${dir}/${messageId}.msg`)
+    expect(messageFiles(w.files, id)).toEqual([[path, messageText(at, text)]])
+    expect(w.files.text(path)).toContain(
+      `A message from the owner, sent ${at.toISOString()}:\n${text}`,
+    )
+    expect(w.files.modes.get(dir)).toBe(0o700)
+    expect(w.files.modes.get(path)).toBe(0o600)
+    expect(await delivered(sql, id)).toEqual([messageId])
+  })
+})
+
+Deno.test(`run messages: two go out one file each in id order, then a third later, each delivered once`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const at = new Date(w.clock.at)
+    const first = await messageRequest(sql, id, `first`, at)
+    const second = await messageRequest(sql, id, `second`, at)
+    await deliverMessages(w.deps, id)
+    const dir = runFiles(RUNS_DIR, id).messages
+    expect(messageFiles(w.files, id)).toEqual([
+      [messageFile(dir, first), messageText(at, `first`)],
+      [messageFile(dir, second), messageText(at, `second`)],
+    ])
+    const later = new Date(at.getTime() + 60_000)
+    const third = await messageRequest(sql, id, `third`, later)
+    await deliverMessages(w.deps, id)
+    expect(messageFiles(w.files, id)).toEqual([
+      [messageFile(dir, first), messageText(at, `first`)],
+      [messageFile(dir, second), messageText(at, `second`)],
+      [messageFile(dir, third), messageText(later, `third`)],
+    ])
+    expect(await delivered(sql, id)).toEqual([first, second, third])
+  })
+})
+
+Deno.test(`run messages: a message delivered already is never written again, after a restart`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const messageId = await messageRequest(sql, id, `once`, new Date(w.clock.at))
+    await deliverMessages(w.deps, id)
+    // The hook showed the file and removed it; then a new supervisor looks.
+    await w.files.remove(messageFile(runFiles(RUNS_DIR, id).messages, messageId))
+    const restarted = world(sql)
+    await deliverMessages(restarted.deps, id)
+    await deliverMessages(w.deps, id)
+    expect(messageFiles(restarted.files, id)).toEqual([])
+    expect(messageFiles(w.files, id)).toEqual([])
+    expect(await delivered(sql, id)).toEqual([messageId])
+  })
+})
+
+Deno.test(`run messages: nothing is delivered once the run has a Stop event`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    await messageRequest(sql, id, `too late`, new Date(w.clock.at))
+    await addEvent(sql, id, RunEventKind.Stop, `stop now`, w.deps.now())
+    await deliverMessages(w.deps, id)
+    expect(messageFiles(w.files, id)).toEqual([])
+    expect(await delivered(sql, id)).toEqual([])
+  })
+})
+
+Deno.test(`run messages: the supervisor delivers a message while claude runs`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const messageId = await messageRequest(sql, id, `steer`, new Date(w.clock.at))
+    const path = messageFile(runFiles(RUNS_DIR, id).messages, messageId)
+    // Every loop turns every few milliseconds; the fake claude ends once the message file exists.
+    w.deps.sleep = (_ms, signal) =>
+      new Promise((resolve) => {
+        const timer = setTimeout(resolve, 5)
+        signal?.addEventListener(`abort`, () => {
+          clearTimeout(timer)
+          resolve()
+        })
+      })
+    w.deps.exec = async () => {
+      const until = Date.now() + 10_000
+      while (w.files.text(path) === undefined && Date.now() < until) {
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      }
+      return { success: true, code: 0, stdout: ``, stderr: `` } as RunCommandResult
+    }
+    await supervise(w.deps, id)
+    expect(w.files.text(path)).toContain(`steer`)
+    expect(await delivered(sql, id)).toEqual([messageId])
   })
 })

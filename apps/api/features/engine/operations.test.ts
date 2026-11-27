@@ -39,6 +39,7 @@ import {
   EngineProjectLeadLimitCommand,
   EngineProjectLiveCommand,
   EngineProjectStopCommand,
+  EngineRunMessageCommand,
   EngineRunStopCommand,
 } from "../../cqrs/commands.ts"
 import { createSessionGate } from "../../cqrs/session-gate.ts"
@@ -57,6 +58,7 @@ import {
   createEngineProjectLeadLimitHandler,
   createEngineProjectLiveHandler,
   createEngineProjectStopHandler,
+  createEngineRunMessageHandler,
   createEngineRunStopHandler,
 } from "./handlers.ts"
 import { createEngineOperations } from "./operations.ts"
@@ -76,6 +78,7 @@ const GRACEFUL: RunStop = {
   deadline: `2026-11-12T10:10:00.000Z`,
   now: false,
 }
+const MESSAGE_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530d01`
 const STOP_NOW: RunStop = { askedAt: NOW.toISOString(), deadline: null, now: true }
 
 type Audit = { userId: number; requestId: string | null }
@@ -110,6 +113,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   const answers: [AnswerInput, Audit][] = []
   const undos: [string, Audit][] = []
   const stops: [string, boolean, Audit, Date][] = []
+  const messages: [string, string, Audit, Date][] = []
   const answered = new Set<string>()
   const undone = new Set<string>()
   const pending = new Map<string, RunStop>()
@@ -169,6 +173,12 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       const stop = pending.get(id) ?? (now ? STOP_NOW : GRACEFUL)
       pending.set(id, stop)
       return Promise.resolve({ outcome: `asked` as const, stop })
+    },
+    messageRun: (id: string, text: string, actor: Audit, at: Date) => {
+      messages.push([id, text, actor, at])
+      if (id === ENDED_RUN) return Promise.resolve({ outcome: `ended` as const })
+      if (id !== RUN_ID) return Promise.resolve({ outcome: `not_found` as const })
+      return Promise.resolve({ outcome: `sent` as const, messageId: MESSAGE_ID })
     },
     addProject: (name: string, account: string, actor: Audit) => {
       adds.push([name, account, actor])
@@ -287,6 +297,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   bus.register(EngineAnswerCommand, createEngineAnswerHandler(dependencies))
   bus.register(EngineAnswerUndoCommand, createEngineAnswerUndoHandler(dependencies))
   bus.register(EngineRunStopCommand, createEngineRunStopHandler(dependencies))
+  bus.register(EngineRunMessageCommand, createEngineRunMessageHandler(dependencies))
   bus.register(EngineProjectAddCommand, createEngineProjectAddHandler(dependencies))
   bus.register(EngineProjectLeadLimitCommand, createEngineProjectLeadLimitHandler(dependencies))
   bus.register(EngineBudgetSetCommand, createEngineBudgetSetHandler(dependencies))
@@ -303,6 +314,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       answer: (command) => bus.execute(command),
       undoAnswer: (command) => bus.execute(command),
       stopRun: (command) => bus.execute(command),
+      messageRun: (command) => bus.execute(command),
       addProject: (command) => bus.execute(command),
       setLeadLimit: (command) => bus.execute(command),
       setBudget: (command) => bus.execute(command),
@@ -339,6 +351,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
     answers,
     undos,
     stops,
+    messages,
     adds,
     sets,
     budgetSets,
@@ -354,6 +367,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       answers,
       undos,
       stops,
+      messages,
       adds,
       sets,
       budgetSets,
@@ -395,6 +409,7 @@ describe(`engine operations`, () => {
       answer: () => Promise.reject(new Error(`not sent`)),
       undoAnswer: () => Promise.reject(new Error(`not sent`)),
       stopRun: () => Promise.reject(new Error(`not sent`)),
+      messageRun: () => Promise.reject(new Error(`not sent`)),
       addProject: () => Promise.reject(new Error(`not sent`)),
       setLeadLimit: () => Promise.reject(new Error(`not sent`)),
       setBudget: () => Promise.reject(new Error(`not sent`)),
@@ -410,6 +425,7 @@ describe(`engine operations`, () => {
       [`engine.answer`, `command`],
       [`engine.answer.undo`, `command`],
       [`engine.run.stop`, `command`],
+      [`engine.run.message`, `command`],
       [`engine.project.add`, `command`],
       [`engine.project.lead-limit`, `command`],
       [`engine.budget.set`, `command`],
@@ -456,6 +472,21 @@ describe(`engine operations`, () => {
       expect(stops.map(([id, asked, , at]) => [id, asked, at])).toEqual([[RUN_ID, now, NOW]])
     }
   })
+
+  it(`sends a running run a message, trimmed, as of now, and answers its event id`, async () => {
+    const { call, messages } = harness()
+    const response = await call(
+      `engine.run.message`,
+      json({ id: RUN_ID, text: `  Skip the docs. ` }),
+    )
+    expect(await response.json()).toEqual({ result: { id: RUN_ID, messageId: MESSAGE_ID } })
+    expect(messages.map(([id, text, , at]) => [id, text, at])).toEqual([[
+      RUN_ID,
+      `Skip the docs.`,
+      NOW,
+    ]])
+    expect(messages[0][2].userId).toBe(USER)
+  })
 })
 
 describe(`a retried engine call`, () => {
@@ -495,6 +526,18 @@ describe(`a retried engine call`, () => {
     expect(stops).toHaveLength(1)
   })
 
+  it(`sends a message once per key: the same key replays it, a new key sends a second`, async () => {
+    const { call, messages } = harness()
+    const body = json({ id: RUN_ID, text: `Skip the docs.` })
+    const first = await (await call(`engine.run.message`, body, `retry-m`)).json()
+    const again = await (await call(`engine.run.message`, body, `retry-m`)).json()
+
+    expect(again).toEqual(first)
+    expect(messages).toHaveLength(1)
+    expect((await call(`engine.run.message`, body, `retry-n`)).status).toBe(200)
+    expect(messages).toHaveLength(2)
+  })
+
   it(`refuses the same key with another payload as IDEMPOTENCY_KEY_REUSED, writing nothing more`, async () => {
     const { call, answers } = harness()
     await call(`engine.answer`, json({ askId: ASK, option: 0 }), `retry-4`)
@@ -510,6 +553,7 @@ const WRITES = [
   [`engine.answer`, json({ askId: ASK, option: 0 })],
   [`engine.answer.undo`, json({ id: ANSWER_ID })],
   [`engine.run.stop`, json({ id: RUN_ID, now: false })],
+  [`engine.run.message`, json({ id: RUN_ID, text: `Skip the docs.` })],
   [`engine.project.add`, json({ name: `financy`, account: `neatsoft` })],
   [`engine.project.lead-limit`, json({ name: `seed`, value: 5, expected: 2 })],
   [`engine.budget.set`, json({ value: 150, expected: 300 })],
@@ -684,6 +728,41 @@ describe(`engine refusals over POST /api/call`, () => {
       )
     }
     expect(stops).toEqual([])
+  })
+
+  it(`answers a message to an unknown run or no UUID 404, and to an ended run 409 RUN_ENDED`, async () => {
+    const { call, messages } = harness()
+    for (const id of [UNKNOWN_RUN, `42`]) {
+      const response = await call(`engine.run.message`, json({ id, text: `hi` }))
+      expect(response.status, id).toBe(404)
+    }
+    const ended = await call(`engine.run.message`, json({ id: ENDED_RUN, text: `hi` }))
+    expect(await refusal(ended)).toMatchObject(refused(409, `RUN_ENDED`))
+    expect(messages.map(([id]) => id)).toEqual([UNKNOWN_RUN, ENDED_RUN])
+  })
+
+  it(`answers 400 MESSAGE_INVALID for any payload that is no message, sending nothing`, async () => {
+    const { call, messages } = harness()
+    const bodies = [
+      `null`,
+      `"text"`,
+      `{}`,
+      json({ text: `hi` }),
+      json({ id: RUN_ID }),
+      json({ id: RUN_ID, text: `` }),
+      json({ id: RUN_ID, text: ` \n\t ` }),
+      json({ id: RUN_ID, text: `x`.repeat(2001) }),
+      json({ id: RUN_ID, text: 42 }),
+      json({ id: RUN_ID, text: `a\u0000b` }),
+      json({ id: RUN_ID, text: `hi`, extra: 1 }),
+    ]
+    for (const body of bodies) {
+      expect(await refusal(await call(`engine.run.message`, body)), body.slice(0, 40))
+        .toMatchObject(refused(400, `MESSAGE_INVALID`))
+    }
+    expect(messages).toEqual([])
+    expect((await call(`engine.run.message`, json({ id: RUN_ID, text: `x`.repeat(2000) }))).status)
+      .toBe(200)
   })
 
   it(`answers 500 when the store fails, and hides why`, async () => {

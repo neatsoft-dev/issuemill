@@ -197,6 +197,7 @@ export default {
   "Reason.REQUEST_ORIGIN_INVALID": "我们无法验证此请求的来源，请刷新页面后重试。",
   "Reason.ROLE_INSUFFICIENT": "你在这个群组中的角色无权执行此操作。",
   "Reason.RUN_ENDED": "这次运行已经结束，没有停止任何内容。",
+  "Reason.MESSAGE_INVALID": "请填写 1 到 2000 个字符的消息。未发送任何内容。",
   "Reason.SAME_GROUP": "它已经在那个群组中了。",
   "Reason.SEARCH_RATE_LIMITED": "搜索次数过多，请一分钟后再试。",
   "Reason.SEAT_PRICE_NOT_ACCEPTED": "请确认每增加一位新成员，群组的费用都会相应增加。",

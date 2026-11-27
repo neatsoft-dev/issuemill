@@ -161,6 +161,19 @@ export class EngineRunStopCommand implements Command<EngineWritePayload, EngineR
   constructor(public data: EngineWritePayload) {}
 }
 
+/** What a message sent to a run comes to: the run and the message's event id. */
+export interface EngineRunMessageResult {
+  id: string
+  messageId: string
+}
+
+/** An administrator sends a running run a message (docs/engine-runs.md, "Messages"). */
+export class EngineRunMessageCommand
+  implements Command<EngineWritePayload, EngineRunMessageResult> {
+  __resultType?: EngineRunMessageResult
+  constructor(public data: EngineWritePayload) {}
+}
+
 /** A project "Add project" registered: its name, its repository `spy4x/<name>`, its account. */
 export interface EngineProjectAddResult {
   name: string

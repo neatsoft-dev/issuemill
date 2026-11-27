@@ -47,6 +47,11 @@ export function fakeFiles(): FakeFiles {
       modes.set(path, 0o600)
       return Promise.resolve()
     },
+    writePrivateAtomic(path, text) {
+      files.set(path, encode(text))
+      modes.set(path, 0o600)
+      return Promise.resolve()
+    },
     readFrom(path, offset, length) {
       reads.push({ path, offset, length })
       const bytes = files.get(path)

@@ -8,7 +8,7 @@
  *
  * @module
  */
-import { chmod, mkdir, open, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { fromFileUrl } from "@std/path"
 import { delay } from "@std/async"
 import { createSqlFromEnv } from "@spy4x/server/db"
@@ -90,6 +90,12 @@ export const hostFiles: RunFilesPort & { readText(path: string, max: number): Pr
     async writePrivate(path, text) {
       await writeFile(path, text, { mode: 0o600 })
       await chmod(path, 0o600)
+    },
+    async writePrivateAtomic(path, text) {
+      const temporary = `${path}.tmp`
+      await writeFile(temporary, text, { mode: 0o600 })
+      await chmod(temporary, 0o600)
+      await rename(temporary, path)
     },
     async readFrom(path, offset, length) {
       let file

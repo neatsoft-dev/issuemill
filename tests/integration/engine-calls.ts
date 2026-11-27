@@ -3,6 +3,7 @@ import { CommandBus } from "@spy4x/platform/cqrs"
 import { createIdempotencyMiddleware, PostgresIdempotencyStore } from "@spy4x/server/idempotency"
 import { liveUserRole } from "@server/auth/admin-users.ts"
 import { answerRow, undoAnswer } from "@server/engine-asks/answers.ts"
+import { sendMessage } from "@server/engine-runs/message-request.ts"
 import { askStop } from "@server/engine-runs/stop-request.ts"
 import { setProjectAccount } from "@server/engine-settings/account.ts"
 import { addProject } from "@server/engine-settings/add-project.ts"
@@ -35,6 +36,7 @@ import {
   EngineProjectLeadLimitCommand,
   EngineProjectLiveCommand,
   EngineProjectStopCommand,
+  EngineRunMessageCommand,
   EngineRunStopCommand,
 } from "../../apps/api/cqrs/commands.ts"
 import { createSessionGate } from "../../apps/api/cqrs/session-gate.ts"
@@ -51,6 +53,7 @@ import {
   createEngineProjectLeadLimitHandler,
   createEngineProjectLiveHandler,
   createEngineProjectStopHandler,
+  createEngineRunMessageHandler,
   createEngineRunStopHandler,
   type EngineHandlerDependencies,
 } from "../../apps/api/features/engine/handlers.ts"
@@ -93,6 +96,7 @@ export function engineCalls(
     answer: (input, actor) => answerRow(app, input, actor),
     undoAnswer: (id, actor) => undoAnswer(app, id, actor),
     stopRun: (id, stopNow, actor, at) => askStop(app, id, stopNow, actor, at),
+    messageRun: (id, text, actor, at) => sendMessage(app, id, text, actor, at),
     addProject: (name, account, actor) => addProject(app, name, account, actor),
     setLeadLimit: (name, value, expected, actor) => setLeadLimit(app, name, value, expected, actor),
     setBudget: (value, expected, actor, at) => setBudget(app, value, expected, actor, at),
@@ -111,6 +115,7 @@ export function engineCalls(
   bus.register(EngineAnswerCommand, createEngineAnswerHandler(dependencies))
   bus.register(EngineAnswerUndoCommand, createEngineAnswerUndoHandler(dependencies))
   bus.register(EngineRunStopCommand, createEngineRunStopHandler(dependencies))
+  bus.register(EngineRunMessageCommand, createEngineRunMessageHandler(dependencies))
   bus.register(EngineProjectAddCommand, createEngineProjectAddHandler(dependencies))
   bus.register(EngineProjectLeadLimitCommand, createEngineProjectLeadLimitHandler(dependencies))
   bus.register(EngineBudgetSetCommand, createEngineBudgetSetHandler(dependencies))
@@ -126,6 +131,7 @@ export function engineCalls(
       answer: (command) => bus.execute(command),
       undoAnswer: (command) => bus.execute(command),
       stopRun: (command) => bus.execute(command),
+      messageRun: (command) => bus.execute(command),
       addProject: (command) => bus.execute(command),
       setLeadLimit: (command) => bus.execute(command),
       setBudget: (command) => bus.execute(command),

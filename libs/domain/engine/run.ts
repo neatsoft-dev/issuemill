@@ -1,5 +1,6 @@
 import { type } from "arktype"
 import type { WaitingRow } from "./overview.ts"
+import { storable } from "./pause.ts"
 import type { RunMode } from "./run-mode.ts"
 
 /**
@@ -127,6 +128,25 @@ export type RunStopErrorCode = `STOP_INVALID` | `RUN_ENDED`
 
 /** The audit kind of a stop asked from the API; its details say whether it was a stop now. */
 export const RUN_STOP_ASKED_EVENT = `run.stop_asked`
+
+/** The longest message to a run, counted after the trim. */
+export const RUN_MESSAGE_MAX = 2000
+
+/**
+ * The payload of `engine.run.message` besides the run's `id`: the owner's text, trimmed to 1 to
+ * {@link RUN_MESSAGE_MAX} characters. Any other key is refused.
+ */
+export const RunMessageBody = type({
+  "+": `reject`,
+  text: type(`string.trim`)
+    .to(type(`string`).atLeastLength(1).atMostLength(RUN_MESSAGE_MAX).narrow(storable)),
+})
+
+/** Why a message was refused: a body that is no {@link RunMessageBody}, or a run not running. */
+export type RunMessageErrorCode = `MESSAGE_INVALID` | `RUN_ENDED`
+
+/** The audit kind of a message sent to a run from the API; its details hold the message's id. */
+export const RUN_MESSAGE_SENT_EVENT = `run.message_sent`
 
 /** The event kinds the timeline shows. `start` holds the prompt and `tool` every call. */
 export const TIMELINE_KINDS = [

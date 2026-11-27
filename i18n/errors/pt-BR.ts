@@ -225,6 +225,7 @@ export default {
     "Não conseguimos confirmar de onde veio esta solicitação. Recarregue a página e tente de novo.",
   "Reason.ROLE_INSUFFICIENT": "Sua função neste grupo não permite isto.",
   "Reason.RUN_ENDED": "Esta execução já tinha terminado. Nada foi interrompido.",
+  "Reason.MESSAGE_INVALID": "Escreva uma mensagem de 1 a 2.000 caracteres. Nada foi enviado.",
   "Reason.SAME_GROUP": "Isto já está nesse grupo.",
   "Reason.SEARCH_RATE_LIMITED": "Muitas buscas. Espere um minuto e tente de novo.",
   "Reason.SEAT_PRICE_NOT_ACCEPTED": "Confirme que cada novo membro aumenta a conta do grupo.",

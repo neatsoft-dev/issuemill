@@ -18,11 +18,13 @@ import {
   ProjectName,
   projectRepo,
   ProjectStopBody,
+  RunMessageBody,
   StopRunBody,
 } from "@domain/engine"
 import { canSteerEngine, type UserRole } from "@domain/identity"
 import type { CommandHandler } from "@spy4x/platform/cqrs"
 import type { AnswerActor, AnswerOutcome, UndoOutcome } from "@server/engine-asks/answers.ts"
+import type { SendMessageOutcome } from "@server/engine-runs/message-request.ts"
 import type { AskStopOutcome } from "@server/engine-runs/stop-request.ts"
 import type { SetAccountOutcome } from "@server/engine-settings/account.ts"
 import type { AddProjectOutcome } from "@server/engine-settings/add-project.ts"
@@ -47,6 +49,7 @@ import type {
   EngineProjectLeadLimitCommand,
   EngineProjectLiveCommand,
   EngineProjectStopCommand,
+  EngineRunMessageCommand,
   EngineRunStopCommand,
   EngineWritePayload,
 } from "../../cqrs/commands.ts"
@@ -61,6 +64,8 @@ export interface EngineHandlerDependencies {
   undoAnswer(id: string, actor: AnswerActor): Promise<UndoOutcome>
   /** Asks run `id` to stop at `at`, gracefully or now, with its audit row. */
   stopRun(id: string, now: boolean, actor: AnswerActor, at: Date): Promise<AskStopOutcome>
+  /** Records the trimmed message `text` to run `id` at `at`, with its audit row. */
+  messageRun(id: string, text: string, actor: AnswerActor, at: Date): Promise<SendMessageOutcome>
   /** Registers a valid repository name as `spy4x/<name>` on `account`, with its audit row. */
   addProject(name: string, account: string, actor: AnswerActor): Promise<AddProjectOutcome>
   /** Sets a project's account to `value` when it is `expected` now, with its audit row. */
@@ -127,6 +132,8 @@ const Uuid = type(`string.uuid`)
 const UndoPayload = type({ "+": `reject`, id: `unknown` })
 /** A stop's payload before its `now` is read: the run's id beside it. */
 const StopPayload = type({ "id?": `unknown`, "+": `ignore` })
+/** A message's payload before its `text` is read: the run's id beside it. */
+const MessagePayload = type({ id: `unknown`, "+": `ignore` })
 /** A project write's payload before its other keys are read: the project's name beside them. */
 const NamedPayload = type({ "name?": `unknown`, "+": `ignore` })
 
@@ -216,6 +223,37 @@ export function createEngineRunStopHandler(
     switch (result.outcome) {
       case `asked`:
         return { id, stop: result.stop }
+      case `not_found`:
+        throw new EngineError(`RUN_NOT_FOUND`)
+      case `ended`:
+        throw new EngineError(`RUN_ENDED`)
+    }
+  }
+}
+
+/**
+ * `engine.run.message`: sends running run `id` of the new engine the owner's message, with
+ * `{ id, text }`, and answers `{ id, messageId }`. A payload that is no object, has no `id`, or
+ * whose other keys are no {@link RunMessageBody} is `MESSAGE_INVALID`; an id that is no UUID or
+ * no run of the new engine is `RUN_NOT_FOUND`; a run that is not running is `RUN_ENDED`.
+ */
+export function createEngineRunMessageHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EngineRunMessageCommand> {
+  const now = dependencies.now ?? (() => new Date())
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const payload = MessagePayload(data.payload)
+    if (payload instanceof type.errors) throw new EngineError(`MESSAGE_INVALID`)
+    const { id: given, ...rest } = payload
+    const body = RunMessageBody(rest)
+    if (body instanceof type.errors) throw new EngineError(`MESSAGE_INVALID`)
+    const id = Uuid(given)
+    if (id instanceof type.errors) throw new EngineError(`RUN_NOT_FOUND`)
+    const result = await dependencies.messageRun(id, body.text, actor, now())
+    switch (result.outcome) {
+      case `sent`:
+        return { id, messageId: result.messageId }
       case `not_found`:
         throw new EngineError(`RUN_NOT_FOUND`)
       case `ended`:

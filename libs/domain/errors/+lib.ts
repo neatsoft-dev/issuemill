@@ -44,6 +44,7 @@ import type {
   ProjectAddErrorCode,
   ProjectLiveErrorCode,
   ProjectStopErrorCode,
+  RunMessageErrorCode,
   RunStopErrorCode,
   SpendErrorCode,
 } from "@domain/engine"
@@ -117,6 +118,7 @@ export type ErrorReason =
   | ProjectStopErrorCode
   | AccountErrorCode
   | RunStopErrorCode
+  | RunMessageErrorCode
   | AskAnswerErrorCode
   | SpendErrorCode
 

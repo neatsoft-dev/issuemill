@@ -107,6 +107,7 @@ const REASONS: Record<ErrorReason, true> = {
   PHOTO_TOO_LARGE: true,
   PHOTO_TYPE: true,
   PICTURE_NOT_FOUND: true,
+  MESSAGE_INVALID: true,
   PLAN_FEATURE_MISSING: true,
   PLAN_LIMIT_REACHED: true,
   POST_NOT_FOUND: true,
