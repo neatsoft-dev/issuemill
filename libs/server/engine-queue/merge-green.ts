@@ -45,6 +45,16 @@ export const MAIN_GREEN = `SUCCESS`
 /** The combined states of a commit whose checks have not finished. */
 export const UNFINISHED: readonly string[] = [`PENDING`, `EXPECTED`]
 
+/**
+ * Whether `commit`'s statuses say only that a pipeline did not run: at least one is `ERROR`, the
+ * rest `SUCCESS`. Woodpecker posts `error` for a pipeline canceled or skipped by a newer push and
+ * `failure` for one that failed, while GitHub rolls either up as `FAILURE`. Pure.
+ */
+export function canceled(commit: MainCommit): boolean {
+  const states = commit.contexts.map(({ state }) => state)
+  return states.includes(`ERROR`) && states.every((s) => s === `ERROR` || s === MAIN_GREEN)
+}
+
 /** The combined states of a commit whose checks failed. */
 export const RED: readonly string[] = [`FAILURE`, `ERROR`]
 
@@ -191,11 +201,13 @@ function mainHold(main: MainRead, pr: MergeCandidate): string | null {
 
 /**
  * The index of the commit of `commits` (newest first) whose checks decide what main is: the newest
- * one whose rollup finished. `null` when none has. The one rule merge on green and the live red
- * main (`live-red-main.ts`) read main by.
+ * one whose rollup finished. `null` when none has. A commit with a newer one whose pipeline was
+ * only canceled ({@link canceled}) is skipped, since that says nothing about main. The one rule merge on green and the live red main (`live-red-main.ts`) read main by.
  */
 export function deciding(commits: readonly MainCommit[]): number | null {
-  const at = commits.findIndex(({ state }) => state !== null && !UNFINISHED.includes(state))
+  const at = commits.findIndex((commit, i) =>
+    commit.state !== null && !UNFINISHED.includes(commit.state) && !(i > 0 && canceled(commit))
+  )
   return at === -1 ? null : at
 }
 

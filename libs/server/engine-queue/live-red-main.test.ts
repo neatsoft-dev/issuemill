@@ -9,6 +9,7 @@ import {
   readMain,
   type RedStore,
 } from "./live-red-main.ts"
+import { deciding } from "./merge-green.ts"
 import { redMainTitle } from "./red-main.ts"
 import { type FakeGh, fakeGh } from "./testing/fake-gh.ts"
 import { issue } from "./testing/sample.ts"
@@ -139,6 +140,65 @@ Deno.test(`a newer commit still running leaves the decision to the newest finish
     commit: GREEN_SHA,
     url: GREEN_PIPELINE,
   })
+})
+
+const CANCELED_SHA = `e`.repeat(40)
+const RUNNING: MainCommit = { oid: `d`.repeat(40), state: `PENDING`, contexts: [] }
+/**
+ * A commit whose push pipeline Woodpecker reported as `error` (canceled, or failed to start), in
+ * GitHub's real shape: the status `ERROR`, the rollup `FAILURE`, as afafd8b of this repository.
+ */
+const errorCommit = (oid = CANCELED_SHA): MainCommit => ({
+  oid,
+  state: `FAILURE`,
+  contexts: [{ context: `ci/woodpecker/push/ci`, state: `ERROR`, targetUrl: PIPELINE }],
+})
+
+Deno.test(`a commit with one canceled and one failed pipeline under a newer commit stays red`, () => {
+  const both: MainCommit = {
+    oid: CANCELED_SHA,
+    state: `FAILURE`,
+    contexts: [
+      { context: `ci/woodpecker/push/ci`, state: `ERROR`, targetUrl: PIPELINE },
+      { context: `ci/woodpecker/push/deploy`, state: `FAILURE`, targetUrl: PIPELINE },
+    ],
+  }
+  const call = readMain({ commits: [RUNNING, both, greenCommit()] })
+  expect(call.kind === `red` && call.red.commit).toBe(CANCELED_SHA)
+})
+
+Deno.test(`a pipeline canceled by a newer push leaves main green when it was green`, () => {
+  expect(readMain({ commits: [RUNNING, errorCommit(), greenCommit()] })).toEqual({
+    kind: `green`,
+    commit: GREEN_SHA,
+    url: GREEN_PIPELINE,
+  })
+})
+
+Deno.test(`a pipeline canceled by a newer push leaves main red when it was red`, () => {
+  const call = readMain({ commits: [RUNNING, errorCommit(), redCommit(), greenCommit()] })
+  expect(call.kind === `red` && call.red.commit).toBe(RED_SHA)
+})
+
+Deno.test(`merge on green reads main past a pipeline a newer push canceled`, () => {
+  expect(deciding([RUNNING, errorCommit(), greenCommit()])).toBe(2)
+})
+
+Deno.test(`an error on the newest commit of main, a pipeline that failed to start, is red`, () => {
+  const call = readMain({ commits: [errorCommit(), greenCommit()] })
+  expect(call.kind === `red` && call.red).toEqual({
+    commit: CANCELED_SHA,
+    firstRed: CANCELED_SHA,
+    pipeline: 1203,
+    url: PIPELINE,
+    failed: [`ci/woodpecker/push/ci`],
+  })
+})
+
+Deno.test(`a canceled pipeline inside a red streak neither ends it nor starts it`, () => {
+  const commits = [redCommit(), errorCommit(), redCommit(OLDER_RED), errorCommit(), greenCommit()]
+  const call = readMain({ commits })
+  expect(call.kind === `red` && call.red.firstRed).toBe(OLDER_RED)
 })
 
 Deno.test(`a red main with no new row claims one, adopts the open fix issue and pushes once`, async () => {

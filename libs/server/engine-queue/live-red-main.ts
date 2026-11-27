@@ -15,7 +15,7 @@ import { OWNER } from "@server/engine-waiting/classify.ts"
 import type { Pusher } from "@server/engine-pushes/send.ts"
 import { PushKind } from "@server/engine-pushes/push.ts"
 import type { GitHub, IssueState, MainCommit } from "./github.ts"
-import { deciding, MAIN_GREEN, type MainRead, RED, UNFINISHED } from "./merge-green.ts"
+import { canceled, deciding, MAIN_GREEN, type MainRead, RED, UNFINISHED } from "./merge-green.ts"
 import { readOwnPause, readOwnProjects } from "./own-settings.ts"
 import { type RedMain, redMainTitle } from "./red-main.ts"
 import { liveProjects } from "./store.ts"
@@ -72,8 +72,9 @@ function pushUrl(commit: MainCommit, pick: (state: string) => boolean): string |
 
 /**
  * What `main` says, by the rule merge on green holds by ({@link deciding}): the newest commit with
- * a finished rollup decides. Unreadable, no finished commit, or a state neither green nor red is
- * `unknown`. Pure.
+ * a finished rollup decides, and a canceled pipeline under a newer commit is passed over, in the
+ * red streak too. Unreadable, no finished commit, or a state neither green nor red is `unknown`.
+ * Pure.
  */
 export function readMain(main: MainRead): MainCall {
   if (`error` in main) return { kind: `unknown`, why: `main could not be read: ${main.error}` }
@@ -90,6 +91,7 @@ export function readMain(main: MainRead): MainCall {
   let firstRed = commit.oid
   for (const older of commits.slice(at + 1)) {
     if (older.state === null || UNFINISHED.includes(older.state)) continue
+    if (canceled(older)) continue
     if (!RED.includes(older.state)) break
     firstRed = older.oid
   }

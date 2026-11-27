@@ -625,7 +625,11 @@ Each pass of the dispatcher, before the tick and outside its transaction, reads 
 project's repository from GitHub (`live-red-main.ts`, ported from the old engine's
 `src/red-main.ts`), so the tick and the merges of that pass see a fresh row. Nothing runs while
 the own pause is set, not even a GitHub read. Main is read by the rule merge on green holds by:
-the newest of the 20 newest commits with finished checks decides. For a live project nothing reads
+the newest of the 20 newest commits with finished checks decides. Woodpecker posts the status `error`
+for a pipeline a newer push canceled or skipped and `failure` for one that failed, while GitHub
+rolls both up as `FAILURE`. So a commit with a newer one whose statuses are `error` and `success`
+only is passed over, by merge on green too: main stays what the next older finished commit says.
+On the newest commit the same statuses, a pipeline that failed to start, are red. For a live project nothing reads
 `engine_red_mains`.
 
 | Main                   | Row in `tick_red_mains`                 | Result                                                          |
