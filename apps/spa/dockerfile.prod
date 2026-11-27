@@ -11,7 +11,10 @@ USER 1000:1000
 
 ARG VITE_ENV=prod
 ENV VITE_ENV=${VITE_ENV}
-RUN deno task spa:build
+# A checkout made under umask 077 has files only their owner reads, and `COPY` keeps those modes,
+# so nginx's user could read neither its configuration nor the page. Everything the next stage
+# takes is made readable here, whatever the checkout's modes.
+RUN deno task spa:build && chmod -R a+rX apps/spa
 
 # Production stage with nginx
 # The registry is named: podman refuses a short name when it has no terminal to ask on.
