@@ -183,7 +183,12 @@ retro is untouched either way.
 A systemd user timer brings `main` to this instance every 5 minutes, so a pull request the engine
 merges changes how it runs within minutes. Each pass, `deno task engine:update`:
 
-1. fetches `origin/main` into the main checkout, `~/sync/code/ringmaster-next`;
+1. fetches `origin/main` into the main checkout, `~/sync/code/ringmaster-next`, and picks the
+   commit to deploy: `origin/main`'s, unless its checks are not green yet and an older commit
+   between it and the deployed one is green. Then it picks the newest such green commit with no
+   red commit between it and the deployed one; a red commit before any green one is the pick, so
+   the pass deploys nothing past it. A commit older than the deployed one is never picked. When
+   the deployed commit is not among main's newest 20 on GitHub, the pick is `origin/main`'s;
 2. deploys nothing when that commit is the one deployed already, or failed to deploy twice;
 3. deploys nothing when the checkout is not on `main`, has uncommitted or untracked changes, or
    cannot fast-forward, or when the commit's checks on GitHub are running, red or missing;

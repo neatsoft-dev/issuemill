@@ -3,7 +3,8 @@
  * engine update"). It brings `origin/main` of this repository to the live instance: when main is
  * ahead of the commit the state file records as deployed, its checks are green and the main
  * checkout is clean, it fast-forwards the checkout, decrypts the env files and runs `deno task
- * deploy`, which reloads the units itself. Every decision is {@link decide}'s, from facts the pass
+ * deploy`, which reloads the units itself. While main's newest checks are not green, it deploys
+ * the newest green commit between it and the deployed one instead ({@link pickTarget}). Every decision is {@link decide}'s, from facts the pass
  * gathers; the rest only runs commands, each with a deadline. A pass that deploys nothing, or
  * fails, records why in the state file; when one reason holds for an hour while main is ahead,
  * or a failing pass, which cannot tell, fails for an hour, the pass pushes once
@@ -24,8 +25,8 @@ import {
   removeDeployMarker,
   writeDeployMarker,
 } from "../../libs/server/engine-queue/deploy-marker.ts"
-import { ghCli, type GitHub } from "../../libs/server/engine-queue/github.ts"
-import { MAIN_GREEN, RED, UNFINISHED } from "../../libs/server/engine-queue/merge-green.ts"
+import { ghCli, type GitHub, type MainCommit } from "../../libs/server/engine-queue/github.ts"
+import { canceled, MAIN_GREEN, RED, UNFINISHED } from "../../libs/server/engine-queue/merge-green.ts"
 
 /**
  * The `engine:update` task's permissions; the test next to this file holds the task to them. The
@@ -99,7 +100,7 @@ export const NOTHING_DEPLOYED: UpdateState = {
   held: null,
 }
 
-/** What GitHub says about the checks of `origin/main`'s commit. */
+/** What GitHub says about the checks of the commit to deploy. */
 export type ChecksRead =
   /** The commit's combined state; `null` when it has no checks. */
   | { state: string | null }
@@ -107,17 +108,49 @@ export type ChecksRead =
   | { missing: true }
   | { error: string }
 
+/**
+ * Which commit of main the pass judges, and its checks. `origin/main`'s commit, unless its checks
+ * are not green and an older commit between it and `deployed` is: then the newest such green
+ * commit with no red one between it and `deployed`. Main's history on GitHub is linear (squash
+ * merges), so a commit listed newer than `deployed` descends from it, and one listed older is
+ * never chosen. When `origin` or `deployed` is not among `commits`, it is `origin` as before. Pure.
+ */
+export function pickTarget(
+  origin: string,
+  deployed: string | null,
+  read: MainCommit[] | { error: string },
+): { target: string; checks: ChecksRead } {
+  if (!Array.isArray(read)) return { target: origin, checks: read }
+  const head = read.findIndex(({ oid }) => oid === origin)
+  if (head === -1) return { target: origin, checks: { missing: true } }
+  const fallback = { target: origin, checks: { state: read[head].state } }
+  const base = read.findIndex(({ oid }) => oid === deployed)
+  if (read[head].state === MAIN_GREEN || base <= head) return fallback
+  // Oldest first, from the commit right after the deployed one up to origin/main's.
+  let green: MainCommit | null = null
+  for (const commit of read.slice(head, base).reverse()) {
+    if (commit.state === MAIN_GREEN) green = commit
+    // A pipeline a newer push canceled says nothing about its commit, as for merge on green.
+    else if (commit.state !== null && RED.includes(commit.state) && !canceled(commit)) {
+      return green
+        ? { target: green.oid, checks: { state: green.state } }
+        : { target: commit.oid, checks: { state: commit.state } }
+    }
+  }
+  return green ? { target: green.oid, checks: { state: green.state } } : fallback
+}
+
 /** Everything {@link decide} needs, gathered by one pass. */
 export interface Facts {
-  /** `origin/main`'s commit after the fetch, checked to be a full commit id. */
-  origin: string
+  /** The commit to deploy ({@link pickTarget}), checked to be a full commit id. */
+  target: string
   /** What `git remote get-url origin` prints. */
   originUrl: string
   /** The checkout's branch, `null` when its head is detached. */
   branch: string | null
   /** Whether `git status` lists any change, untracked files included. */
   dirty: boolean
-  /** Whether the checkout's head is an ancestor of `origin/main`. */
+  /** Whether the checkout's head is an ancestor of `target`. */
   fastForward: boolean
   checks: ChecksRead
   state: UpdateState
@@ -151,12 +184,12 @@ function checksHold(short: string, checks: ChecksRead): string | null {
   return `the checks of ${short} report ${state}`
 }
 
-/** Whether to deploy `origin/main`, and why not. The first rule that applies decides. Pure. */
+/** Whether to deploy the target commit, and why not. The first rule that applies decides. Pure. */
 export function decide(facts: Facts): UpdateAction {
-  const { origin, state } = facts
-  const short = origin.slice(0, 7)
-  if (state.deployed === origin) return skip(SkipReason.Deployed, `${short} is deployed already`)
-  if (state.tried === origin && state.failures >= MAX_FAILURES) {
+  const { target, state } = facts
+  const short = target.slice(0, 7)
+  if (state.deployed === target) return skip(SkipReason.Deployed, `${short} is deployed already`)
+  if (state.tried === target && state.failures >= MAX_FAILURES) {
     return skip(
       SkipReason.FailedTwice,
       `${short} failed to deploy ${state.failures} times; waiting for a newer commit`,
@@ -178,7 +211,7 @@ export function decide(facts: Facts): UpdateAction {
     return skip(SkipReason.NoFastForward, `the checkout cannot fast-forward to ${short}`)
   }
   const why = checksHold(short, facts.checks)
-  return why ? skip(SkipReason.Checks, why) : { act: UpdateAct.Deploy, commit: origin }
+  return why ? skip(SkipReason.Checks, why) : { act: UpdateAct.Deploy, commit: target }
 }
 
 /** Reasons that never alert: main is not ahead, or its commit already had the failure push. */
@@ -281,27 +314,23 @@ export async function gather(deps: UpdateDeps, state: UpdateState): Promise<Fact
     DEADLINE_MS.git,
   )
   const dirty = (await output(deps, [`git`, `status`, `--porcelain`])) !== ``
+  const commits = await deps.github.mainCommits(REPO).catch((error) => ({ error: message(error) }))
+  const picked = pickTarget(origin, state.deployed, commits)
+  const target = commitId(picked.target)
   const ancestor = await deps.run(
-    [`git`, `merge-base`, `--is-ancestor`, `HEAD`, origin],
+    [`git`, `merge-base`, `--is-ancestor`, `HEAD`, target],
     DEADLINE_MS.git,
   )
   if (!ancestor.success && ancestor.code !== 1) {
     throw new Error(`git merge-base failed: ${said(ancestor)}`)
   }
-  const checks: ChecksRead = await deps.github.mainCommits(REPO).then(
-    (commits) => {
-      const found = commits.find(({ oid }) => oid === origin)
-      return found ? { state: found.state } : { missing: true as const }
-    },
-    (error) => ({ error: error instanceof Error ? error.message : String(error) }),
-  )
   return {
-    origin,
+    target,
     originUrl,
     branch: branchRead.success ? branchRead.stdout.trim() : null,
     dirty,
     fastForward: ancestor.success,
-    checks,
+    checks: picked.checks,
     state,
   }
 }

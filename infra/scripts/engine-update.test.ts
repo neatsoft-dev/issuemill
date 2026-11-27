@@ -16,6 +16,7 @@ import {
   MAX_FAILURES,
   NOTHING_DEPLOYED,
   PERMISSIONS,
+  pickTarget,
   readUpdateState,
   REPO,
   REPORTED_FAILURE,
@@ -33,7 +34,7 @@ const OLD = `b`.repeat(40)
 const T0 = Date.UTC(2026, 10, 27, 12)
 
 const facts = (over: Partial<Facts> = {}): Facts => ({
-  origin: NEW,
+  target: NEW,
   originUrl: `git@github.com:spy4x/ringmaster-next.git`,
   branch: `main`,
   dirty: false,
@@ -252,6 +253,145 @@ Deno.test(`a pass with red checks or a dirty checkout deploys nothing, writes no
     expect(markers).toEqual([])
     expect(written.map(({ held }) => held?.reason)).toEqual([reasons[i]])
   }
+})
+
+/** Commits between the deployed `OLD` and the newest, `NEW`: `MID` is older than `LATE`. */
+const MID = `d`.repeat(40)
+const LATE = `e`.repeat(40)
+/** Main's newest commits, newest first, as `mainCommits` lists them. */
+const main = (...rows: [string, string | null][]): MainCommit[] =>
+  rows.map(([oid, state]) => ({ oid, state, contexts: [] }))
+
+Deno.test(`pickTarget chooses the newest green commit after the deployed one, stopping at a red one`, () => {
+  const cases: [string, string | null, MainCommit[], string, string | null][] = [
+    [`head green`, OLD, main([NEW, `SUCCESS`], [MID, `SUCCESS`], [OLD, `SUCCESS`]), NEW, `SUCCESS`],
+    [
+      `head green past a red commit`,
+      OLD,
+      main([NEW, `SUCCESS`], [MID, `ERROR`], [OLD, `SUCCESS`]),
+      NEW,
+      `SUCCESS`,
+    ],
+    [
+      `head pending, an older commit green`,
+      OLD,
+      main([NEW, `PENDING`], [LATE, `SUCCESS`], [MID, `SUCCESS`], [OLD, `SUCCESS`]),
+      LATE,
+      `SUCCESS`,
+    ],
+    [
+      `a red commit between the deployed one and a green one`,
+      OLD,
+      main([NEW, `PENDING`], [LATE, `SUCCESS`], [MID, `FAILURE`], [OLD, `SUCCESS`]),
+      MID,
+      `FAILURE`,
+    ],
+    [
+      `a green commit below a red one`,
+      OLD,
+      main([NEW, `PENDING`], [LATE, `ERROR`], [MID, `SUCCESS`], [OLD, `SUCCESS`]),
+      MID,
+      `SUCCESS`,
+    ],
+    [
+      `every newer commit pending`,
+      OLD,
+      main([NEW, `PENDING`], [MID, `PENDING`], [OLD, `SUCCESS`]),
+      NEW,
+      `PENDING`,
+    ],
+    [
+      `the deployed commit not listed`,
+      OLD,
+      main([NEW, `PENDING`], [LATE, `SUCCESS`], [MID, `SUCCESS`]),
+      NEW,
+      `PENDING`,
+    ],
+    [`nothing deployed yet`, null, main([NEW, `PENDING`], [LATE, `SUCCESS`], [MID, `SUCCESS`]), NEW, `PENDING`],
+    [
+      `a green commit older than the deployed one`,
+      MID,
+      main([NEW, `PENDING`], [MID, `SUCCESS`], [OLD, `SUCCESS`]),
+      NEW,
+      `PENDING`,
+    ],
+    [
+      `newer commits on GitHub than the fetch`,
+      OLD,
+      main([LATE, `SUCCESS`], [NEW, `PENDING`], [MID, `SUCCESS`], [OLD, `SUCCESS`]),
+      MID,
+      `SUCCESS`,
+    ],
+  ]
+  for (const [name, deployed, commits, target, state] of cases) {
+    expect({ name, picked: pickTarget(NEW, deployed, commits) }).toEqual({
+      name,
+      picked: { target, checks: { state } },
+    })
+  }
+  // GitHub rolls a pipeline a newer push canceled up as `FAILURE`; Woodpecker's status says `error`.
+  const status = (state: string) => [{ context: `ci/woodpecker/push/ci`, state, targetUrl: null }]
+  const pending = { oid: NEW, state: `PENDING`, contexts: status(`PENDING`) }
+  const green = { oid: MID, state: `SUCCESS`, contexts: status(`SUCCESS`) }
+  const deployed = { oid: OLD, state: `SUCCESS`, contexts: status(`SUCCESS`) }
+  const stopped = (oid: string) => ({ oid, state: `FAILURE`, contexts: status(`ERROR`) })
+  const after = [pending, stopped(LATE), green, stopped(`f`.repeat(40)), deployed]
+  expect(pickTarget(NEW, OLD, after)).toEqual({ target: MID, checks: { state: `SUCCESS` } })
+  const failed = { oid: `f`.repeat(40), state: `FAILURE`, contexts: status(`FAILURE`) }
+  expect(pickTarget(NEW, OLD, [pending, green, failed, deployed])).toEqual({
+    target: failed.oid,
+    checks: { state: `FAILURE` },
+  })
+  expect(pickTarget(NEW, OLD, main([MID, `SUCCESS`]))).toEqual({
+    target: NEW,
+    checks: { missing: true },
+  })
+  expect(pickTarget(NEW, OLD, { error: `gh: timeout` })).toEqual({
+    target: NEW,
+    checks: { error: `gh: timeout` },
+  })
+})
+
+Deno.test(`a pass with main's head pending deploys the newest green commit, and the head once it is green`, async () => {
+  const commits = main([NEW, `PENDING`], [MID, `SUCCESS`], [OLD, `SUCCESS`])
+  const { deps, ran, written } = host({}, commits)
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed ddddddd` })
+  expect(ran).toContain(`git merge-base --is-ancestor HEAD ${MID}`)
+  expect(ran.slice(-3)).toEqual([`git merge --ff-only --quiet ${MID}`, ...DEPLOY_STEPS.slice(1)])
+  expect(written.at(-1)).toEqual({ deployed: MID, tried: MID, failures: 0, held: null })
+  commits[0].state = `SUCCESS`
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed aaaaaaa` })
+  expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+  expect(written.at(-1)?.deployed).toBe(NEW)
+})
+
+Deno.test(`a pass whose every newer commit is pending deploys nothing and says the head's checks still run`, async () => {
+  const { deps, ran } = host({}, main([NEW, `PENDING`], [MID, `PENDING`], [OLD, `SUCCESS`]))
+  expect(await updatePass(deps)).toEqual({
+    success: true,
+    output: `deployed nothing: the checks of aaaaaaa still run`,
+  })
+  expect(ran.filter((key) => key.startsWith(`git merge --ff-only`))).toEqual([])
+})
+
+Deno.test(`a pass with a red commit before any green one deploys nothing past it`, async () => {
+  const commits = main([NEW, `PENDING`], [LATE, `SUCCESS`], [MID, `FAILURE`], [OLD, `SUCCESS`])
+  const { deps, ran } = host({}, commits)
+  expect(await updatePass(deps)).toEqual({
+    success: true,
+    output: `deployed nothing: the checks of ddddddd are red`,
+  })
+  expect(ran.filter((key) => key.startsWith(`git merge --ff-only`))).toEqual([])
+})
+
+Deno.test(`a pass whose chosen commit the checkout cannot fast-forward to deploys nothing`, async () => {
+  const commits = main([NEW, `PENDING`], [MID, `SUCCESS`], [OLD, `SUCCESS`])
+  const { deps, ran } = host({ [`git merge-base --is-ancestor HEAD ${MID}`]: no(1) }, commits)
+  expect(await updatePass(deps)).toEqual({
+    success: true,
+    output: `deployed nothing: the checkout cannot fast-forward to ddddddd`,
+  })
+  expect(ran.filter((key) => key.startsWith(`git merge --ff-only`))).toEqual([])
 })
 
 Deno.test(`a deploy that fails twice for one commit pushes once and is not tried again`, async () => {
