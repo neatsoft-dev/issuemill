@@ -7,7 +7,8 @@
  * gathers; the rest only runs commands, each with a deadline. A pass that deploys nothing, or
  * fails, records why in the state file; when one reason holds for an hour while main is ahead,
  * or a failing pass, which cannot tell, fails for an hour, the pass pushes once
- * ({@link afterSkip}). Prints one JSON line and exits with 1 when a command failed.
+ * ({@link afterSkip}). Prints one JSON line and exits with {@link REPORTED_FAILURE} when a command
+ * failed; a script that cannot load exits 1, and its unit's OnFailure= handler pushes for it.
  *
  * @module
  */
@@ -409,6 +410,18 @@ export async function readUpdateState(fs: FileSystemPort, path: string): Promise
   return read?.kind === `ok` ? read.value : NOTHING_DEPLOYED
 }
 
+/**
+ * The exit code of a pass that ran and failed: it printed its JSON line and handles its own push.
+ * Every load failure of deno (a syntax or import error, a bad flag) exits 1, so the update unit
+ * counts this one a success (SuccessExitStatus=) and starts its OnFailure= handler only on those.
+ */
+export const REPORTED_FAILURE = 3
+
+/** The exit code of a pass with this result. */
+export function exitCode(result: PassResult): number {
+  return result.success ? 0 : REPORTED_FAILURE
+}
+
 /** Runs one pass on this host and answers the exit code. */
 export async function main(env: EnvReader = processEnv): Promise<number> {
   let result: PassResult
@@ -433,7 +446,7 @@ export async function main(env: EnvReader = processEnv): Promise<number> {
     result = { success: false, error: error instanceof Error ? error.message : String(error) }
   }
   console.log(JSON.stringify(result))
-  return result.success ? 0 : 1
+  return exitCode(result)
 }
 
 if (import.meta.main) exitProcess(await main())

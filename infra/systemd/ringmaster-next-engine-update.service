@@ -6,6 +6,9 @@
 [Unit]
 Description=Ringmaster (next): deploy main to the live instance when it moved
 After=network-online.target
+# A pass that could not run at all (the script does not load) fails the unit; this pushes once an
+# hour into such a streak. A pass that ran pushes for itself and exits 3 (SuccessExitStatus=).
+OnFailure=ringmaster-next-engine-update-failed.service
 
 [Service]
 Type=oneshot
@@ -18,6 +21,12 @@ Environment=ENGINE_UPDATE_STATE=%h/.local/state/ringmaster-next/engine-update.js
 # checkout, whose DB_HOST and DB_PORT name the Compose network, not this host; these win.
 Environment=DB_HOST=127.0.0.1 DB_PORT=5442
 ExecStart=%h/.deno/bin/deno task engine:update
+# 3: the pass ran, failed, printed its JSON line and handles its own push (REPORTED_FAILURE in
+# engine-update.ts). Every load failure of deno exits 1 and fails the unit.
+SuccessExitStatus=3
+# Runs only after a pass that ran, so it ends a failing streak of the OnFailure= handler. The `-`
+# keeps a handler that failed from failing the pass.
+ExecStartPost=-/bin/sh %h/apps/ringmaster-next/infra/scripts/engine-update-failed.sh ok
 # The deploy may take 30 minutes with an image build; the rest of a pass takes a few.
 TimeoutStartSec=45min
 Nice=10

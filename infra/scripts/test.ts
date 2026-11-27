@@ -175,7 +175,16 @@ export const GROUPS: TestGroup[] = [
       `--allow-run=git`,
     ],
     paths: [`infra/scripts`],
-    ignore: [`infra/scripts/engine-mirror.test.ts`, `infra/scripts/engine-import.test.ts`],
+    ignore: [
+      `infra/scripts/engine-mirror.test.ts`,
+      `infra/scripts/engine-import.test.ts`,
+      `infra/scripts/engine-update-failed.test.ts`,
+    ],
+  },
+  // The update's failed handler runs under sh with a fake deno, in a temporary home.
+  {
+    flags: [`--allow-read`, `--allow-write`, `--allow-run=sh`],
+    paths: [`infra/scripts/engine-update-failed.test.ts`],
   },
   // Build SQLite files like the old engine's, transcripts, and checkouts, in a temporary directory.
   {

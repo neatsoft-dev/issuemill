@@ -6,6 +6,7 @@ import type { MainCommit } from "../../libs/server/engine-queue/github.ts"
 import {
   afterDeploy,
   decide,
+  exitCode,
   type Facts,
   HOLD_MS,
   MAX_FAILURES,
@@ -13,6 +14,7 @@ import {
   PERMISSIONS,
   readUpdateState,
   REPO,
+  REPORTED_FAILURE,
   SkipReason,
   UpdateAct,
   type UpdateDeps,
@@ -482,4 +484,36 @@ Deno.test(`the engine:update task may run git, gh and deno and no other program`
     word.startsWith(`-`)
   )
   expect(flags).toEqual([...PERMISSIONS])
+})
+
+const UNIT = `infra/systemd/ringmaster-next-engine-update.service`
+const HANDLER = `/bin/sh %h/apps/ringmaster-next/infra/scripts/engine-update-failed.sh`
+
+/** The values of `key` in a unit file, in order. */
+function values(unit: string, key: string): string[] {
+  return [...unit.matchAll(new RegExp(`^${key}=(.*)$`, `gm`))].map((match) => match[1])
+}
+
+Deno.test(`a pass that ran exits 0 or REPORTED_FAILURE, never the 1 of a script that cannot load`, () => {
+  expect(exitCode({ success: true, output: `deployed aaaaaaa` })).toBe(0)
+  expect(exitCode({ success: false, error: `git fetch failed: no network` })).toBe(REPORTED_FAILURE)
+  expect(REPORTED_FAILURE).not.toBe(1)
+})
+
+Deno.test(`a reported failure succeeds the update unit, and only a pass that cannot run starts its failed handler`, async () => {
+  const unit = await Deno.readTextFile(UNIT)
+  expect(values(unit, `SuccessExitStatus`)).toEqual([String(REPORTED_FAILURE)])
+  const [failed] = values(unit, `OnFailure`)
+  const handler = await Deno.readTextFile(`infra/systemd/${failed}`)
+  // `-`: a handler that fails never fails its own unit.
+  expect(values(handler, `ExecStart`)).toEqual([`-${HANDLER} failed`])
+  const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
+    tasks: Record<string, unknown>
+  }
+  expect(Object.keys(config.tasks)).toContain(`engine:push`)
+})
+
+Deno.test(`a pass that ran ends the failing streak of the update's failed handler`, async () => {
+  const unit = await Deno.readTextFile(UNIT)
+  expect(values(unit, `ExecStartPost`)).toEqual([`-${HANDLER} ok`])
 })

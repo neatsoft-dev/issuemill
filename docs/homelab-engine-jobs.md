@@ -181,6 +181,17 @@ successful deploy clears it, so a later skip pushes again. Main deployed already
 skipped after two failures, clears the hold and never pushes. A pass that changes nothing in the
 hold does not write the file.
 
+A pass that ran and failed exits 3, which the unit counts as a success, since the pass pushes for
+itself. A pass that cannot run at all (the script does not load: a syntax or import error, a wrong
+task flag) exits 1 and fails the unit, whose `OnFailure=` starts
+`ringmaster-next-engine-update-failed.service`. Its handler,
+`infra/scripts/engine-update-failed.sh`, is plain `sh` and loads nothing of the update. It
+records when the failing streak began in `~/.local/state/ringmaster-next/engine-update-broken`,
+and an hour in sends one urgent push, `ringmaster-next: update cannot run`, once per streak; a
+push that fails goes out on the next failure. Any pass that runs ends the streak and deletes the
+file; deleting it by hand starts a new streak, which pushes again an hour on. A reported failure
+therefore shows the unit as succeeded; its JSON line still says `"success":false`.
+
 The deploy needs the age key in place and SSH to `spy4x@localhost` with a key and no agent, as the
 unit has none.
 
@@ -190,6 +201,7 @@ Install or refresh it:
 cd /home/spy4x/apps/ringmaster-next
 systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-update.service"
 systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-update.timer"
+systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-update-failed.service"
 systemctl --user daemon-reload
 systemctl --user enable --now ringmaster-next-engine-update.timer
 ```
@@ -203,6 +215,7 @@ that deployed nothing says why, as in
 systemctl --user list-timers ringmaster-next-engine-update.timer
 journalctl --user -u ringmaster-next-engine-update.service -n 20 --no-pager
 cat ~/.local/state/ringmaster-next/engine-update.json
+systemctl --user show ringmaster-next-engine-update.service -p OnFailure -p SuccessExitStatus
 ```
 
 To stop it, `systemctl --user disable --now ringmaster-next-engine-update.timer`. A deploy in

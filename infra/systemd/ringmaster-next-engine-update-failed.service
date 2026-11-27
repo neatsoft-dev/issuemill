@@ -1,0 +1,19 @@
+# One urgent push when the engine update cannot run at all (docs/homelab-engine-jobs.md, "The engine
+# update"): its unit names this one in OnFailure=, which systemd starts only when a pass failed
+# without reporting, since a pass that ran and failed exits 3, a success there. That is a script
+# that cannot load: a syntax or import error, or a wrong task flag. The handler is plain sh and
+# loads nothing of the update; it pushes once, an hour into the failing streak, through
+# `deno task engine:push` (docs/engine-pushes.md), which never prints the topic or the token. The
+# leading `-` keeps a handler that failed from failing this unit; the journal says why.
+[Unit]
+Description=Ringmaster (next): push that the engine update cannot run
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/apps/ringmaster-next
+# sh and its tools, deno, and gitleaks for engine:push.
+Environment=PATH=%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
+# engine:push reads infra/envs/.env, whose DB_HOST and DB_PORT name the Compose network; these win.
+Environment=DB_HOST=127.0.0.1 DB_PORT=5442
+ExecStart=-/bin/sh %h/apps/ringmaster-next/infra/scripts/engine-update-failed.sh failed
+TimeoutStartSec=2min
