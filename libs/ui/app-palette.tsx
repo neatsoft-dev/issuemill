@@ -101,6 +101,11 @@ const PAGES = [
     aliases: [`limit`, `lead limit`, `budget`, `concurrency`, `slots`],
   },
   {
+    key: `Palette.priorities`,
+    href: RINGMASTER_PATHS.priorities,
+    aliases: [`order`, `rank`, `focus`, `focus today`, `queue`, `приоритеты`],
+  },
+  {
     key: `Palette.profile`,
     href: SCREEN_PATHS.profile,
     aliases: [`settings`, `account`],

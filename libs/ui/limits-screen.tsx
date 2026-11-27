@@ -49,8 +49,9 @@ import { usdMicros } from "./engine-overview-text.ts"
 import { LINK } from "./engine-parts.tsx"
 import { BudgetField } from "./budget-field.tsx"
 import { LIMITS_TEXT as T } from "./limits-text.ts"
+import { PRIORITIES_TEXT as P } from "./priorities-text.ts"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
-import { type Navigate, PROJECT_NEW_PATH } from "./progressive.tsx"
+import { type Navigate, PROJECT_NEW_PATH, RINGMASTER_PATHS } from "./progressive.tsx"
 import type { LeadLimitState } from "./project-screen.tsx"
 import { LEAD_LIMIT_MAX } from "./project-text.ts"
 
@@ -275,6 +276,22 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
             </SettingGroup>
           </>
         )}
+        <SettingList>
+          <SettingRow
+            label={P.limitsLabel}
+            value={P.limitsValue}
+            action={
+              <Link
+                class={`${ROW_LINK} ${TAP} inline-flex items-center`}
+                href={RINGMASTER_PATHS.priorities}
+                navigate={props.navigate}
+              >
+                {P.limitsLink}
+              </Link>
+            }
+            dataE2E="limits-priorities"
+          />
+        </SettingList>
       </Stack>
       {dialog === null
         ? null

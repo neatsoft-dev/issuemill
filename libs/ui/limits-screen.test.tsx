@@ -254,6 +254,15 @@ describe(`The Limits page`, () => {
       expect(link.className.split(` `)).not.toContain(`underline`)
     }
   })
+
+  it(`ends with a row that links to Priorities in a finger-sized target`, async () => {
+    await mount()
+    expect(text(`limits-priorities`)).toContain(`Which project gets the next free run`)
+    const link = one(`limits-priorities`)?.querySelector(`a`)
+    expect(link?.getAttribute(`href`)).toBe(`/priorities`)
+    expect(link?.textContent).toBe(`Edit priorities`)
+    expect(link?.className.split(` `)).toEqual(expect.arrayContaining([`min-h-11`, `sm:min-h-9`]))
+  })
 })
 
 describe(`The Claude accounts`, () => {

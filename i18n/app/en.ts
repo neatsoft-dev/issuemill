@@ -2034,6 +2034,7 @@ export default {
   "Palette.runs": "Go to runs",
   "Palette.spend": "Go to spend",
   "Palette.limits": "Go to limits",
+  "Palette.priorities": "Go to priorities",
   "Palette.profile": "Go to profile",
   "Palette.shortcuts": "Keyboard shortcuts",
   "Palette.signOut": "Sign out",

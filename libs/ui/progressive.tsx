@@ -161,13 +161,17 @@ export function afterSignIn(next: string | null): string {
   return next ?? SCREEN_PATHS.home
 }
 
-/** Ringmaster's pages, the four of the rail. Now, the operator's home, is the app's home. */
+/**
+ * Ringmaster's pages: those of the rail, and Priorities, which opens from Limits and the palette.
+ * Now, the operator's home, is the app's home.
+ */
 export const RINGMASTER_PATHS = {
   now: "/",
   projects: "/projects",
   runs: "/runs",
   spend: "/spend",
   limits: "/limits",
+  priorities: "/priorities",
 } as const
 
 /**

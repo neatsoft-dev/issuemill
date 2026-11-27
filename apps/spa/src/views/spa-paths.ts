@@ -52,6 +52,7 @@ export const SPA_ROUTES = {
   "/runs/:id": { open: false },
   "/spend": { open: false },
   "/limits": { open: false },
+  "/priorities": { open: false },
   // The old addresses of Now and of a project's page: each redirects to its new address.
   "/dashboard": { open: false },
   "/dashboard/*": { open: false },

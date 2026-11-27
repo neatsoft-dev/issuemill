@@ -2190,6 +2190,7 @@ export default {
   "Palette.runs": "Ir para execuções",
   "Palette.spend": "Ir para gastos",
   "Palette.limits": "Ir para limites",
+  "Palette.priorities": "Ir para prioridades",
   "Palette.profile": "Ir para o perfil",
   "Palette.shortcuts": "Atalhos de teclado",
   "Palette.signOut": "Sair",

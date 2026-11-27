@@ -15,6 +15,7 @@ import { checkProject } from "@server/engine-overview/check-project.ts"
 import { addProject } from "@server/engine-settings/add-project.ts"
 import { saveOfferedAccounts } from "@server/engine-settings/account.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
+import { readProjectList } from "@server/engine-overview/project-list.ts"
 import { createEngineRoute } from "../../apps/api/routes/engine.ts"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
 import {
@@ -359,5 +360,31 @@ Deno.test(`the checkouts replace the last list, and the same list twice changes 
       deleted: 0,
     })
     expect(await recordCheckouts(sql, [], later)).toEqual({ checkouts: 0, inserted: 0, deleted: 2 })
+  })
+})
+
+Deno.test(`the projects read carries the priorities a set saved`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    await recordCheckouts(sql, [`financy`, `seed`], NOW)
+    const client = api(app, { id: admin, role: UserRole.ADMIN })
+    for (const name of [`financy`, `seed`]) expect((await client.add(body(name))).status).toBe(200)
+    const before = (await readProjectList(app, NOW)).priorities
+    expect(before).toEqual({
+      order: [`financy`, `seed`],
+      weights: { financy: 1, seed: 1 },
+      focus: [],
+      mode: `share`,
+      waitHours: 6,
+    })
+    const value = { ...before!, order: [`seed`, `financy`], focus: [`financy`] }
+
+    const set = await engineCalls(app, admin, () => NOW)(`engine.priorities.set`, {
+      value,
+      expected: before,
+    })
+
+    expect(set.status, JSON.stringify(await set.json())).toBe(200)
+    expect((await readProjectList(app, NOW)).priorities).toEqual(value)
   })
 })

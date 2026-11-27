@@ -1113,7 +1113,8 @@ command also goes over the socket or `POST /api/call/engine.load_limits.set`.
 ## Set the priorities
 
 The command `engine.priorities.set` sets the engine's own project priorities, all at once, as the
-old engine's Priorities page does:
+old engine's Priorities page does. The SPA's [Priorities page](priorities-page.md) sends it with
+the order and focus changed and the rest as read:
 
 ```json
 {
@@ -1162,8 +1163,8 @@ end, one off is `NULL`. It also writes an `audit_events` row of kind `engine.pri
 Only a pass with a live project reads them, for the order of its focus and "Focus today"; with no
 project live, the tick keeps the mirrored ones. Weight, share mode and longest wait are stored and
 set, but no pass ranks by them yet: the new engine has not ported the old engine's `rankProjects`.
-No page shows the priorities yet, so the command is sent over the socket or
-`POST /api/call/engine.priorities.set`.
+The [Priorities page](priorities-page.md) sets the order and "Focus today"; the weights, mode
+and wait are sent over the socket or `POST /api/call/engine.priorities.set`.
 
 ## Tables
 

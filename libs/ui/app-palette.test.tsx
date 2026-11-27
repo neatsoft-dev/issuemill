@@ -45,7 +45,7 @@ afterEach(async () => {
 })
 
 describe("paletteOptions", () => {
-  it("lists the five pages, the profile, Add project, Keyboard shortcuts and Sign out, each with the spec's aliases", () => {
+  it("lists the six pages, the profile, Add project, Keyboard shortcuts and Sign out, each with the spec's aliases", () => {
     expect(paletteOptions(EN, {}).map((option) => [option.label, option.aliases, option.kbd]))
       .toEqual([
         [`Go to Now`, [`Go to Now`, `home`, `live`, `dashboard`], undefined],
@@ -55,6 +55,11 @@ describe("paletteOptions", () => {
         [
           `Go to limits`,
           [`Go to limits`, `limit`, `lead limit`, `budget`, `concurrency`, `slots`],
+          undefined,
+        ],
+        [
+          `Go to priorities`,
+          [`Go to priorities`, `order`, `rank`, `focus`, `focus today`, `queue`, `приоритеты`],
           undefined,
         ],
         [`Go to profile`, [`Go to profile`, `settings`, `account`], undefined],
@@ -71,6 +76,7 @@ describe("paletteOptions", () => {
       { kind: `page`, href: RINGMASTER_PATHS.runs },
       { kind: `page`, href: RINGMASTER_PATHS.spend },
       { kind: `page`, href: RINGMASTER_PATHS.limits },
+      { kind: `page`, href: RINGMASTER_PATHS.priorities },
       { kind: `page`, href: SCREEN_PATHS.profile },
       { kind: `page`, href: PROJECT_NEW_PATH },
       { kind: `shortcuts` },

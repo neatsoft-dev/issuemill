@@ -1,6 +1,7 @@
 import type { AccountUsage } from "./account.ts"
 import type { WaitingAnswer } from "./answer.ts"
 import type { LoadLimits } from "./load-limits.ts"
+import type { Priorities } from "./priorities.ts"
 import type { RunMode } from "./run-mode.ts"
 
 /**
@@ -258,6 +259,11 @@ export interface EngineProjectList {
    * Absent from an older server: Limits shows no load hold.
    */
   loadLimits?: LoadLimits
+  /**
+   * The project priorities in force, as `engine.priorities.set` compares them. Absent from an older
+   * server: the Priorities page shows its read error.
+   */
+  priorities?: Priorities
   /**
    * Every account a project runs on or the host has a sign-in for, by name, with its usage: what
    * Limits shows and Add project offers (those with `signedIn`). Absent from an older server:

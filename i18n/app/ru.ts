@@ -2283,6 +2283,7 @@ export default {
   "Palette.runs": "Перейти к запускам",
   "Palette.spend": "Перейти к расходам",
   "Palette.limits": "Перейти к лимитам",
+  "Palette.priorities": "Перейти к приоритетам",
   "Palette.profile": "Перейти в профиль",
   "Palette.shortcuts": "Горячие клавиши",
   "Palette.signOut": "Выйти",

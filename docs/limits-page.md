@@ -76,6 +76,8 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   address; "the engine" when nobody made it (the engine pauses itself after failed runs), and "a
   deleted account" when the account is gone. When is relative ("3 days ago"), the exact time on
   hover. A setting never changed in this instance has no line.
+- **Priorities**, last: a row "Which project gets the next free run" with the link "Edit
+  priorities" to [Priorities](priorities-page.md).
 - A change made elsewhere since the page read it (a 409) shows the value now and the API's words:
   in the budget field, which stays open, or under the pause, the ceiling or that project's row.
   The value comes from the 409's own answer (`details.current`), with no second request. Any other

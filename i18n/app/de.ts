@@ -2149,6 +2149,7 @@ export default {
   "Palette.runs": "Zu den Läufen",
   "Palette.spend": "Zu den Ausgaben",
   "Palette.limits": "Zu den Limits",
+  "Palette.priorities": "Zu den Prioritäten",
   "Palette.profile": "Zum Profil",
   "Palette.shortcuts": "Tastenkürzel",
   "Palette.signOut": "Abmelden",

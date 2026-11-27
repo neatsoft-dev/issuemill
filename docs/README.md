@@ -137,6 +137,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   budget changes in place, and what its read costs.
 - [Limits](limits-page.md): what `/limits` sets, the load hold, the daily budget and each project's lead limit,
   its keys, and what a conflict shows.
+- [Priorities](priorities-page.md): how `/priorities` orders the projects and sets Focus today as
+  one draft with one Save, and what a conflict keeps.
 - [Add a project](engine-projects.md): how `/projects/new` registers a repository at lead limit 0,
   and what it refuses; how the API sets a project's lead limit, sets it live and stops it.
 
