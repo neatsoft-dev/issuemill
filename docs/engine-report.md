@@ -97,7 +97,10 @@ Then, in this order, each section only when it has something:
    `gh` could not list them in 60 seconds, then one line when the memory checkout
    `~/sync/code/ai-memory` (`ENGINE_MEMORY_DIR`) has uncommitted changes or is behind
    `origin/main`, with the counts, or when `git` could not read it. A clean, current checkout adds
-   no line. The report fetches `origin/main` first and changes nothing else in the checkout.
+   no line. The report fetches `origin/main` first and changes nothing else in the checkout. Last,
+   one line per worktree with no PR whose last commit is 14 days old or more, which the
+   [worktree sweep](engine-queue.md#worktree-sweep) keeps, or a line when a repository's worktrees
+   could not be read.
 6. **Bottlenecks**: the load holds, the 5 lesson kinds with the most minutes, and the 5 slowest
    steps.
 7. Whether the loop is paused, and why: the [engine's own pause](engine-pause.md) while any project

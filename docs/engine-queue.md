@@ -650,6 +650,35 @@ which never holds work that finishes a merge. Test names and step names in that 
 JSON-quoted, cut, and have every `<!--` broken up, since they come from the build. The Woodpecker
 token from the accounts file goes only into the `Authorization` header to `ci.antonshubin.com`.
 
+### Worktree sweep
+
+The close-out above cleans only after the engine's own merge. A PR that a lead merges or that is
+closed, and a run that parks or is abandoned, leave their worktree behind, so once a day, before a
+pass, the dispatcher sweeps them (`sweepWorktrees` in `close-out.ts`); a restart sweeps again at
+once, which changes nothing. It covers every registered project's repository and the tooling ones.
+In each main checkout `~/sync/code/<repository>` it takes every linked worktree and removes it only
+when all of these hold:
+
+- it lies under `~/sync/code/worktrees/<repository>/`, where engine runs make worktrees;
+- no running run names it, by its working folder or its own tool calls; when any running run's
+  log cannot be read, or the runs cannot be read at all, nothing is removed that day;
+- its branch has a PR from this repository (a fork's PR of the same branch name counts for nothing)
+  that is merged or closed, and none that is open;
+- `git status --porcelain` is empty, so it has no uncommitted or untracked file;
+- every git-ignored path in it (`git status --porcelain --ignored=matching`) lies in a folder named
+  `node_modules`, `_fresh`, `dist`, `.venv`, `__pycache__`, `.deno` or `.cache` (`REBUILDABLE`),
+  which a build or an install makes again. Any other ignored file, such as a raw recording, an
+  `.env` or an `.age` copy, keeps the worktree, and the line names up to three of them;
+- its HEAD is that PR's last head or has no commit missing from `origin`.
+
+It removes the worktree with `git worktree remove`, never `--force`, so git itself refuses one with
+changes. That deletes the worktree's ignored files too, and the rule above leaves only those
+rebuildable folders among them. Then it deletes the local branch with `git update-ref -d` and the HEAD it checked as the
+old value, so a branch that moved meanwhile stays; then it runs `git worktree prune`. Everything
+else is kept, with one `sweep:` log line saying why. A worktree with no PR whose last commit is 14
+days old or more is kept too, and the daily report lists it under "Obstacles" (`idleWorktrees`,
+docs/engine-report.md).
+
 ### A red main of a live project
 
 Each pass of the dispatcher, before the tick and outside its transaction, reads main of every live

@@ -12,7 +12,8 @@
  * (`merge-main.ts`), both in `~/.local/state/ringmaster-next/pins`, and `gitleaks`, which scans
  * the urgent push of a live project's red main (`live-red-main.ts`) before it goes to
  * `ntfy-cloud.antonshubin.com`, the host of `NTFY_URL` in the accounts file. Under its unit's
- * watchdog it runs `systemd-notify` once a poll ({@link watchdogBeat}).
+ * watchdog it runs `systemd-notify` once a poll ({@link watchdogBeat}). Once a day, before a pass,
+ * it sweeps the worktrees of ended PRs (`close-out.ts`, `sweepWorktrees`).
  *
  * @module
  */
@@ -22,6 +23,13 @@ import { createSqlFromEnv } from "@spy4x/server/db"
 import { type EnvReader, exitProcess, processEnv } from "@spy4x/platform/server/process"
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { shutdownSignal } from "@spy4x/platform/server/shutdown-signal"
+import {
+  atMostEvery,
+  runningRuns,
+  SWEEP_EVERY_MS,
+  sweepWorktrees,
+  sweptRepos,
+} from "../../libs/server/engine-queue/close-out.ts"
 import { dispatch, readSignals, startingPass } from "../../libs/server/engine-queue/dispatcher.ts"
 import { ghCli } from "../../libs/server/engine-queue/github.ts"
 import { mergeMainer } from "../../libs/server/engine-queue/merge-main.ts"
@@ -59,6 +67,8 @@ import {
   hostFiles,
   hostPusher,
   hostScan,
+  readEvents,
+  runsDir,
 } from "./engine-run.ts"
 import { hostCiReads, hostConditionReads, hostSignals } from "./engine-tick.ts"
 
@@ -161,17 +171,32 @@ export async function main(signal: AbortSignal): Promise<number> {
       store: usageStore(sql),
       now: () => new Date(),
     })
+    const exec = (argv: string[], { signal }: { signal: AbortSignal }) => runCommand(argv, { signal })
+    const runs = runsDir(processEnv)
+    // Before the pass, so no run it starts is yet to name its worktree.
+    const sweep = atMostEvery(SWEEP_EVERY_MS, () => Date.now(), async () => {
+      const lines = await sweepWorktrees({
+        exec,
+        home,
+        now: () => new Date(),
+        repos: () => sweptRepos(sql),
+        active: () => runningRuns(sql, (id) => readEvents(hostFiles, runs, id)),
+      })
+      for (const line of lines) console.log(`sweep: ${line}`)
+    })
     await dispatch({
       refreshUsage: async () => {
         await recordAccounts()
         await refresh()
       },
       read: () => readSignals(sql),
-      pass: () =>
-        startingPass(tick, starter, console.log, hostCiReads(), push, mergeMainer(scratch), {
-          exec: (argv, { signal }) => runCommand(argv, { signal }),
+      pass: async () => {
+        await sweep()
+        await startingPass(tick, starter, console.log, hostCiReads(), push, mergeMainer(scratch), {
+          exec,
           home,
-        }),
+        })
+      },
       now: () => Date.now(),
       // An abort ends the wait early; the loop then sees the signal and stops.
       sleep: (ms) => delay(ms, { signal }).catch(() => {}),

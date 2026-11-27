@@ -11,6 +11,7 @@
 import { createSqlFromEnv } from "@spy4x/server/db"
 import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/process"
 import { runCommand } from "@spy4x/platform/server/run-command"
+import { idleWorktrees, sweptRepos } from "../../libs/server/engine-queue/close-out.ts"
 import type { Exec } from "../../libs/server/engine-queue/github.ts"
 import { main as reportCli } from "../../libs/server/engine-report/cli.ts"
 import { memoryDir, readMemory } from "../../libs/server/engine-report/memory.ts"
@@ -47,6 +48,11 @@ export async function main(args: string[]): Promise<number> {
       read: (since, now) => readDigest(sql, since, now),
       obstacles: () => readObstacles(exec),
       memory: () => readMemory(exec, memoryDir(processEnv)),
+      worktrees: async () => {
+        const home = processEnv.get(`HOME`)
+        if (!home) return [`the worktrees could not be read: HOME is not set`]
+        return idleWorktrees({ exec, home, now: () => new Date(), repos: () => sweptRepos(sql) })
+      },
       env: processEnv,
       push: hostPusher(sql, processEnv),
       store: (digest) => storeDigest(sql, digest),

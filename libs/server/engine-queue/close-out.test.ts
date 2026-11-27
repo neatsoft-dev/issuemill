@@ -2,7 +2,17 @@
 import { expect } from "@std/expect"
 import { join } from "@std/path"
 import { runCommand } from "@spy4x/platform/server/run-command"
-import { closeOut, IN_PROGRESS, mergedComment, prIssues } from "./close-out.ts"
+import {
+  atMostEvery,
+  closeOut,
+  idleWorktrees,
+  IN_PROGRESS,
+  mergedComment,
+  prIssues,
+  SWEEP_EVERY_MS,
+  sweepWorktrees,
+  unrebuildable,
+} from "./close-out.ts"
 import { type Exec, ghCli } from "./github.ts"
 import { type FakeGh, fakeGh } from "./testing/fake-gh.ts"
 import { issue } from "./testing/sample.ts"
@@ -280,4 +290,230 @@ Deno.test(`a missing main checkout is one line and nothing else`, async () => {
   } finally {
     await Deno.remove(home, { recursive: true })
   }
+})
+
+// The daily sweep.
+
+const REPO = `spy4x/rostok`
+
+/** A PR of {@link BRANCH} as `gh pr list --json` answers it. */
+const pull = (state: string, headRefOid: string, isCrossRepository = false) => ({
+  number: 5,
+  state,
+  headRefName: BRANCH,
+  headRefOid,
+  isCrossRepository,
+})
+
+/**
+ * The sweep's ports on `r`, whose main checkout gets an `origin`: `gh pr list` answers `pulls`
+ * (`null`: it fails), git is real, and `active` are the running runs. The clock stands `days`
+ * after now.
+ */
+async function sweepOn(
+  r: Rig,
+  pulls: ReturnType<typeof pull>[] | null,
+  active: { id: string; cwd: string; events: string | null }[] | null = [],
+  days = 0,
+) {
+  const origin = join(r.home, `origin.git`)
+  await git(r.home, `init`, `-q`, `--bare`, origin)
+  await git(r.main, `remote`, `add`, `origin`, origin)
+  await git(r.main, `push`, `-q`, `origin`, `main`)
+  const exec: Exec = (argv, options) => {
+    if (argv[0] !== `gh`) return r.ports.exec(argv, options)
+    r.calls.push(argv)
+    return Promise.resolve(
+      pulls
+        ? { success: true, code: 0, stdout: JSON.stringify(pulls), stderr: `` }
+        : { success: false, code: 1, stdout: ``, stderr: `gh: rate limited` },
+    )
+  }
+  return {
+    home: r.home,
+    exec,
+    now: () => new Date(Date.now() + days * 24 * 60 * 60_000),
+    repos: () => Promise.resolve([REPO]),
+    active: () => Promise.resolve(active),
+  }
+}
+
+rigTest(
+  `a clean worktree of a merged PR at its head goes with its branch, and a rerun does nothing`,
+  async (r) => {
+    const { path, head } = await r.worktree()
+    const deps = await sweepOn(r, [pull(`MERGED`, head)])
+    expect(await sweepWorktrees(deps)).toEqual([
+      `removed the worktree ${path}: its PR #5 is merged`,
+      `deleted the branch ${BRANCH}`,
+    ])
+    expect([await exists(path), await r.hasBranch()]).toEqual([false, false])
+    expect(await sweepWorktrees(deps)).toEqual([])
+  },
+)
+
+rigTest(`a worktree of a closed PR whose commits are all on origin goes`, async (r) => {
+  const { path } = await r.worktree()
+  const deps = await sweepOn(r, [pull(`CLOSED`, `b`.repeat(40))])
+  await git(path, `push`, `-q`, `origin`, BRANCH)
+  const lines = await sweepWorktrees(deps)
+  expect(lines[0]).toBe(`removed the worktree ${path}: its PR #5 is closed`)
+  expect(await exists(path)).toBe(false)
+})
+
+rigTest(`a worktree of a merged PR with a commit that is nowhere else is kept`, async (r) => {
+  const { path } = await r.worktree()
+  const lines = await sweepWorktrees(await sweepOn(r, [pull(`MERGED`, `b`.repeat(40))]))
+  expect(lines).toEqual([
+    `kept the worktree ${path}: it has commits that are neither on origin nor PR #5's head`,
+  ])
+  expect([await exists(path), await r.hasBranch()]).toEqual([true, true])
+})
+
+rigTest(`a worktree of a merged PR with an uncommitted change is kept`, async (r) => {
+  const { path, head } = await r.worktree()
+  await Deno.writeTextFile(join(path, `notes.txt`), `unsaved`)
+  const lines = await sweepWorktrees(await sweepOn(r, [pull(`MERGED`, head)]))
+  expect(lines).toEqual([`kept the worktree ${path}: it has uncommitted or untracked files`])
+  expect(await Deno.readTextFile(join(path, `notes.txt`))).toBe(`unsaved`)
+})
+
+/** Commits a `.gitignore` of `patterns` in `path`; its new head. */
+async function ignore(path: string, ...patterns: string[]) {
+  await Deno.writeTextFile(join(path, `.gitignore`), patterns.join(`\n`) + `\n`)
+  await git(path, `add`, `.gitignore`)
+  await git(path, `commit`, `-q`, `-m`, `ignore`)
+  return await git(path, `rev-parse`, `HEAD`)
+}
+
+rigTest(
+  `a merged worktree at its head holding an ignored recording is kept, and the line names it`,
+  async (r) => {
+    const { path } = await r.worktree()
+    const head = await ignore(path, `*.raw`, `.env.prod`)
+    await Deno.mkdir(join(path, `media`, `demo`), { recursive: true })
+    await Deno.writeTextFile(join(path, `media`, `demo`, `take.raw`), `only copy`)
+    await Deno.writeTextFile(join(path, `.env.prod`), `SECRET=x`)
+    const lines = await sweepWorktrees(await sweepOn(r, [pull(`MERGED`, head)]))
+    expect(lines).toEqual([
+      `kept the worktree ${path}: it has ignored files no build makes again: .env.prod, ` +
+      `media/demo/take.raw`,
+    ])
+    expect(await Deno.readTextFile(join(path, `media`, `demo`, `take.raw`))).toBe(`only copy`)
+  },
+)
+
+rigTest(
+  `a merged worktree at its head holding only rebuildable ignored folders goes`,
+  async (r) => {
+    const { path } = await r.worktree()
+    const head = await ignore(path, `node_modules/`, `dist/`, `.cache/`)
+    for (const dir of [`node_modules/pkg`, `apps/spa/dist`, `.cache`]) {
+      await Deno.mkdir(join(path, dir), { recursive: true })
+      await Deno.writeTextFile(join(path, dir, `file.js`), `built`)
+    }
+    const lines = await sweepWorktrees(await sweepOn(r, [pull(`MERGED`, head)]))
+    expect(lines[0]).toBe(`removed the worktree ${path}: its PR #5 is merged`)
+    expect(await exists(path)).toBe(false)
+  },
+)
+
+Deno.test(`ignored paths inside a rebuildable folder at any depth are not reported`, () => {
+  const status = [`!! apps/spa/node_modules/`, `!! .deno/`, `!! media/x.raw`, `?? new.ts`, ``]
+  expect(unrebuildable(status.join(`\0`))).toEqual([`media/x.raw`])
+})
+
+rigTest(`a branch that moves between the survey and the removal stays`, async (r) => {
+  const { path, head } = await r.worktree()
+  const deps = await sweepOn(r, [pull(`MERGED`, head)])
+  const other = await git(r.main, `rev-parse`, `main`)
+  const exec: Exec = async (argv, options) => {
+    const out = await deps.exec(argv, options)
+    if (argv.includes(`remove`)) await git(r.main, `update-ref`, `refs/heads/${BRANCH}`, other)
+    return out
+  }
+  const lines = await sweepWorktrees({ ...deps, exec })
+  expect(lines[0]).toBe(`removed the worktree ${path}: its PR #5 is merged`)
+  expect(lines[1]).toContain(`kept the branch ${BRANCH}:`)
+  expect(await git(r.main, `rev-parse`, `refs/heads/${BRANCH}`)).toBe(other)
+})
+
+rigTest(
+  `a worktree a running run uses is kept, and an unreadable run log keeps every one`,
+  async (r) => {
+    const { path, head } = await r.worktree()
+    const used = await sweepOn(r, [pull(`MERGED`, head)], [{ id: `a`, cwd: path, events: `` }])
+    expect(await sweepWorktrees(used)).toEqual([`kept the worktree ${path}: a running run uses it`])
+    const unread = {
+      ...used,
+      active: () => Promise.resolve([{ id: `b`, cwd: r.main, events: null }]),
+    }
+    expect(await sweepWorktrees(unread)).toEqual([
+      `kept the worktree ${path}: the log of a running run could not be read`,
+    ])
+    const unknown = { ...used, active: () => Promise.resolve(null) }
+    expect(await sweepWorktrees(unknown)).toEqual([
+      `no worktree swept: the running runs could not be read`,
+    ])
+    expect(await exists(path)).toBe(true)
+  },
+)
+
+rigTest(`a worktree whose branch has an open PR is kept`, async (r) => {
+  const { path, head } = await r.worktree()
+  const lines = await sweepWorktrees(
+    await sweepOn(r, [pull(`MERGED`, head), { ...pull(`OPEN`, head), number: 6 }]),
+  )
+  expect(lines).toEqual([`kept the worktree ${path}: its PR #6 is open`])
+})
+
+rigTest(`a worktree whose PRs cannot be read is kept`, async (r) => {
+  const { path } = await r.worktree()
+  const lines = await sweepWorktrees(await sweepOn(r, null))
+  expect(lines).toEqual([`kept the worktree ${path}: its PRs could not be read: gh: rate limited`])
+})
+
+rigTest(`a worktree outside the worktrees folder is kept and never read`, async (r) => {
+  const path = join(r.home, `elsewhere`)
+  await git(r.main, `worktree`, `add`, `-q`, `-b`, BRANCH, path)
+  const head = await git(path, `rev-parse`, `HEAD`)
+  const lines = await sweepWorktrees(await sweepOn(r, [pull(`MERGED`, head)]))
+  const root = join(r.home, `sync`, `code`, `worktrees`, `rostok`) + `/`
+  expect(lines).toEqual([`kept the worktree ${path}: it is not under ${root}`])
+  expect(r.calls.some((argv) => argv[0] === `gh`)).toBe(false)
+})
+
+rigTest(`a fork's merged PR on the same branch name counts as no PR`, async (r) => {
+  const { path, head } = await r.worktree()
+  const lines = await sweepWorktrees(await sweepOn(r, [pull(`MERGED`, head, true)]))
+  expect(lines).toEqual([`kept the worktree ${path}: it has no PR`])
+})
+
+rigTest(
+  `a worktree with no PR and no commit for 14 days is listed for the report, not removed`,
+  async (r) => {
+    const { path } = await r.worktree()
+    const fresh = await sweepOn(r, [], [], 13)
+    expect(await idleWorktrees(fresh)).toEqual([])
+    const old = { ...fresh, now: () => new Date(Date.now() + 15 * 24 * 60 * 60_000) }
+    expect(await idleWorktrees(old)).toEqual([
+      `the worktree ${path}: it has no PR and no commit for 15 days`,
+    ])
+    expect(await sweepWorktrees(old)).toEqual([
+      `kept the worktree ${path}: it has no PR and no commit for 15 days`,
+    ])
+    expect(await exists(path)).toBe(true)
+  },
+)
+
+Deno.test(`a job limited to once a day runs on the first call and again only after a day`, async () => {
+  let clock = 0
+  let runs = 0
+  const job = atMostEvery(SWEEP_EVERY_MS, () => clock, () => Promise.resolve(void runs++))
+  await job()
+  clock = SWEEP_EVERY_MS - 1
+  await job()
+  clock = SWEEP_EVERY_MS
+  await job()
+  expect(runs).toBe(2)
 })

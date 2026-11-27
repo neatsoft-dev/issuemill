@@ -19,11 +19,13 @@ import type { StoredDigest } from "./store.ts"
 export interface ReportCliDeps {
   now(): Date
   /** Every fact of the window but the obstacles: see `readDigest`. */
-  read(since: Date, now: Date): Promise<Omit<Digest, `obstacles` | `memory`>>
+  read(since: Date, now: Date): Promise<Omit<Digest, `obstacles` | `memory` | `worktrees`>>
   /** The open `p1-tooling` issues, or `null` when they could not be read. */
   obstacles(): Promise<Obstacle[] | null>
   /** The memory checkout's state, or `null` when git could not read it; left out, it is skipped. */
   memory?(): Promise<MemoryState | null>
+  /** The worktrees with no PR and no recent commit (`idleWorktrees`); left out, they are skipped. */
+  worktrees?(): Promise<string[]>
   env: EnvReader
   push: Pusher
   /** Stores the digest a `--ntfy` run made and answers its id: see `storeDigest`. */
@@ -93,12 +95,13 @@ export async function main(
   let facts: Digest
   let text
   try {
-    const [read, obstacles, memory] = await Promise.all([
+    const [read, obstacles, memory, worktrees] = await Promise.all([
       deps.read(since, now),
       deps.obstacles(),
       deps.memory?.(),
+      deps.worktrees?.(),
     ])
-    facts = { ...read, obstacles, memory }
+    facts = { ...read, obstacles, memory, worktrees }
     text = digestText(facts)
   } catch (error) {
     return { code: 1, text: `the report could not be read: ${(error as Error).message}` }

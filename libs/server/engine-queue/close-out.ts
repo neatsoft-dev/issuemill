@@ -7,12 +7,28 @@
  * It does not fast-forward the main checkout or run `after-merge`. Never throws; every outcome is a
  * line.
  *
+ * The daily sweep ({@link sweepWorktrees}, docs/engine-queue.md, "Worktree sweep") does the same
+ * for every PR that ended some other way: merged by a lead, closed, or left by a run that parked.
+ *
  * @module
  */
+import type postgres from "postgres"
+import { type } from "arktype"
 import { join } from "@std/path"
-import type { Exec, GitHub, MergeView } from "./github.ts"
+import { RunStatus } from "@server/engine-runs/run.ts"
+import { type Exec, GH_TIMEOUT_MS, type GitHub, type MergeView } from "./github.ts"
+import { readOwnProjects } from "./own-settings.ts"
+import { TOOLING_REPOS } from "./plan.ts"
 import { ISSUE_REF, repoOf } from "./refs.ts"
-import { git, outputTail, parseWorktrees } from "./rescue.ts"
+import {
+  type ActiveRun,
+  git,
+  namesPath,
+  outputTail,
+  ownToolInput,
+  parseWorktrees,
+  type Worktree,
+} from "./rescue.ts"
 
 /** The label a lead run's claim puts on its issue. */
 export const IN_PROGRESS = `in-progress`
@@ -185,4 +201,347 @@ export async function closeOut(
     (error) => [`no checkout cleaned: ${messageOf(error)}`],
   )
   return [...lines, ...cleaned]
+}
+
+/** How often the dispatcher sweeps the worktrees ({@link sweepWorktrees}). */
+export const SWEEP_EVERY_MS = 24 * 60 * 60_000
+
+/** How many days a worktree with no PR may go without a commit before the daily report lists it. */
+export const IDLE_DAYS = 14
+
+const DAY_MS = 24 * 60 * 60_000
+
+/**
+ * The git-ignored folders a sweep may delete with their worktree, since a build or an install makes
+ * them again. An ignored path with no folder of this name in it (a recording, an `.env`, a key)
+ * keeps the worktree: `git worktree remove` would delete it, and it may exist nowhere else.
+ */
+export const REBUILDABLE = [
+  `node_modules`,
+  `_fresh`,
+  `dist`,
+  `.venv`,
+  `__pycache__`,
+  `.deno`,
+  `.cache`,
+] as const
+
+/** How many kept ignored paths a line names. */
+const NAMED_PATHS = 3
+
+/**
+ * The ignored paths in `git status --porcelain -z --ignored=matching` output that no {@link REBUILDABLE}
+ * folder holds. Pure.
+ */
+export function unrebuildable(statusZ: string): string[] {
+  return statusZ.split(`\0`).filter((entry) => entry.startsWith(`!! `)).map((entry) =>
+    entry.slice(3)
+  ).filter((path) =>
+    !path.split(`/`).some((part) => (REBUILDABLE as readonly string[]).includes(part))
+  )
+}
+
+/** The fields the sweep reads of the PRs of a branch. */
+const BRANCH_PR_FIELDS = `number,state,headRefName,headRefOid,isCrossRepository`
+
+/** The PRs of a branch as `gh pr list --json <BRANCH_PR_FIELDS>` gives them. */
+const BranchPulls = type({
+  number: `number`,
+  state: `string`,
+  headRefName: `string`,
+  headRefOid: `string`,
+  isCrossRepository: `boolean`,
+}).array()
+
+/** What the sweep decided for one linked worktree. */
+export enum TreeVerdict {
+  /** Its PR ended and nothing in it is missing from GitHub: it may go. */
+  Remove = 1,
+  /** It stays. */
+  Keep,
+  /** It stays, and the daily report lists it: no PR and no commit for {@link IDLE_DAYS} days. */
+  Idle,
+}
+
+/** One linked worktree and what the sweep decided for it, with the reason in words. */
+export interface TreeSurvey {
+  path: string
+  /** The branch checked out there; `null` on a detached HEAD. */
+  branch: string | null
+  /** Its HEAD, which the branch must still point at for the branch to be deleted. */
+  head: string | null
+  verdict: TreeVerdict
+  why: string
+}
+
+/** What the sweep needs from the host: git and `gh`, the home, the clock and the repositories. */
+export interface SurveyPorts extends CheckoutPorts {
+  now(): Date
+  /** Each repository to sweep, `owner/name`; its main checkout is `<home>/sync/code/<name>`. */
+  repos(): Promise<string[]>
+}
+
+/**
+ * The text that names the folders the running runs use: each one's working folder and its own tool
+ * calls ({@link ownToolInput}); `null` when a run's log could not be read, since that run may be
+ * using any worktree.
+ */
+function takenText(active: readonly ActiveRun[]): string | null {
+  if (active.some(({ events }) => events === null)) return null
+  return active.map(({ cwd, events }) => `${cwd}\n${ownToolInput(events ?? ``)}`).join(`\n`)
+}
+
+/** The PRs of `branch` in `repo` that come from `repo` itself, not from a fork, by the same name. */
+async function branchPulls(exec: Exec, repo: string, branch: string) {
+  const argv = [
+    `gh`,
+    `pr`,
+    `list`,
+    `--repo`,
+    repo,
+    `--head`,
+    branch,
+    `--state`,
+    `all`,
+    `--limit`,
+    `20`,
+    `--json`,
+    BRANCH_PR_FIELDS,
+  ]
+  const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
+  if (!out.success) throw new Error(outputTail(out))
+  const pulls = BranchPulls.assert(JSON.parse(out.stdout))
+  return pulls.filter((pull) => !pull.isCrossRepository && pull.headRefName === branch)
+}
+
+/**
+ * Decides one linked worktree of `repo`. It may go only when it lies under `root` (where engine
+ * runs make worktrees), no running run names it, its branch's PR is merged or closed and none is
+ * open, it has no uncommitted or untracked file and no ignored one outside a {@link REBUILDABLE}
+ * folder, and its HEAD is that PR's last head or has no
+ * commit missing from `origin`. Anything else, or any read that fails, keeps it.
+ */
+async function surveyTree(
+  ports: SurveyPorts,
+  repo: string,
+  root: string,
+  tree: Worktree,
+  taken: string | null,
+): Promise<TreeSurvey> {
+  const path = tree.path ?? ``
+  const branch = tree.branch ?? null
+  const head = tree.head ?? null
+  const keep = (why: string, verdict = TreeVerdict.Keep) => ({ path, branch, head, verdict, why })
+  if (!path.startsWith(root) || path.includes(`/../`)) {
+    return keep(`it is not under ${root}`)
+  }
+  if (taken === null) return keep(`the log of a running run could not be read`)
+  if (namesPath(taken, path)) return keep(`a running run uses it`)
+  if (branch && ODD_BRANCH.test(branch)) return keep(`its branch name is odd`)
+  const pulls = branch
+    ? await branchPulls(ports.exec, repo, branch).catch((error) => messageOf(error))
+    : []
+  if (typeof pulls === `string`) return keep(`its PRs could not be read: ${pulls}`)
+  const open = pulls.find((pull) => pull.state === `OPEN`)
+  if (open) return keep(`its PR #${open.number} is open`)
+  if (!pulls.length) {
+    const tip = await git(ports.exec, path, [`log`, `-1`, `--format=%ct`])
+    const at = Number(tip.stdout.trim())
+    if (!tip.success || !at) return keep(`it has no PR, and its last commit could not be read`)
+    const days = Math.floor((ports.now().getTime() - at * 1000) / DAY_MS)
+    return days >= IDLE_DAYS
+      ? keep(`it has no PR and no commit for ${days} days`, TreeVerdict.Idle)
+      : keep(`it has no PR`)
+  }
+  const ended = pulls.find((pull) => pull.headRefOid === head) ?? pulls[0]
+  const status = await git(ports.exec, path, [`status`, `--porcelain`])
+  if (!status.success) return keep(`its status could not be read: ${outputTail(status)}`)
+  if (status.stdout.trim()) return keep(`it has uncommitted or untracked files`)
+  // Plain status skips ignored files, and `git worktree remove` deletes them without asking.
+  const ignored = await git(ports.exec, path, [`status`, `--porcelain`, `-z`, `--ignored=matching`])
+  if (!ignored.success) {
+    return keep(`its ignored files could not be read: ${outputTail(ignored)}`)
+  }
+  const kept = unrebuildable(ignored.stdout)
+  if (kept.length) {
+    const more = kept.length > NAMED_PATHS ? ` and ${kept.length - NAMED_PATHS} more` : ``
+    return keep(
+      `it has ignored files no build makes again: ${kept.slice(0, NAMED_PATHS).join(`, `)}${more}`,
+    )
+  }
+  if (head !== ended.headRefOid) {
+    const count = await git(ports.exec, path, [
+      `rev-list`,
+      `--count`,
+      `HEAD`,
+      `--not`,
+      `--remotes=origin`,
+    ])
+    if (!count.success) {
+      return keep(`its unpushed commits could not be counted: ${outputTail(count)}`)
+    }
+    if (count.stdout.trim() !== `0`) {
+      return keep(`it has commits that are neither on origin nor PR #${ended.number}'s head`)
+    }
+  }
+  return {
+    path,
+    branch,
+    head,
+    verdict: TreeVerdict.Remove,
+    why: `its PR #${ended.number} is ${ended.state.toLowerCase()}`,
+  }
+}
+
+/** The main checkout of `repo` and its linked worktrees, decided; or why they could not be read. */
+async function surveyRepo(
+  ports: SurveyPorts,
+  repo: string,
+  active: readonly ActiveRun[],
+): Promise<{ main: string; trees: TreeSurvey[] } | { error: string }> {
+  const name = repo.split(`/`)[1] ?? ``
+  if (!name || /^\.+$/.test(name)) return { error: `${repo} names no repository` }
+  const main = join(ports.home, `sync`, `code`, name)
+  const list = await git(ports.exec, main, [`worktree`, `list`, `--porcelain`])
+  if (!list.success) return { error: `no main checkout at ${main}: ${outputTail(list)}` }
+  const root = join(ports.home, `sync`, `code`, `worktrees`, name) + `/`
+  const taken = takenText(active)
+  const trees: TreeSurvey[] = []
+  for (const tree of parseWorktrees(list.stdout).slice(1)) {
+    trees.push(await surveyTree(ports, repo, root, tree, taken))
+  }
+  return { main, trees }
+}
+
+/** Removes the worktree `tree` decided to go, then its branch when it still points at its HEAD. */
+async function removeTree(ports: CheckoutPorts, main: string, tree: TreeSurvey): Promise<string[]> {
+  // No `--force`: git itself refuses a worktree with changes, or one that is locked.
+  const removed = await git(ports.exec, main, [`worktree`, `remove`, tree.path])
+  if (!removed.success) {
+    return [`kept the worktree ${tree.path}: git did not remove it: ${outputTail(removed)}`]
+  }
+  const lines = [`removed the worktree ${tree.path}: ${tree.why}`]
+  if (!tree.branch || !tree.head) return lines
+  // The old value makes the delete atomic: a branch moved since the survey stays.
+  const deleted = await git(ports.exec, main, [
+    `update-ref`,
+    `-d`,
+    `refs/heads/${tree.branch}`,
+    tree.head,
+  ])
+  lines.push(
+    deleted.success
+      ? `deleted the branch ${tree.branch}`
+      : `kept the branch ${tree.branch}: ${outputTail(deleted)}`,
+  )
+  return lines
+}
+
+/** What {@link sweepWorktrees} needs: {@link SurveyPorts}, and the runs still going. */
+export interface SweepDeps extends SurveyPorts {
+  /** The running runs, with their logs; `null` when they could not be read. */
+  active(): Promise<ActiveRun[] | null>
+}
+
+/**
+ * The daily sweep: in each repository's main checkout, removes every linked worktree whose PR is
+ * merged or closed and that holds nothing GitHub lacks but rebuildable ignored folders
+ * ({@link surveyTree}, {@link REBUILDABLE}), with its local branch,
+ * then runs `git worktree prune`. Each kept worktree is one line saying why. When the running runs
+ * cannot be read, nothing is removed. A second sweep finds nothing left to do. Never throws.
+ */
+export async function sweepWorktrees(deps: SweepDeps): Promise<string[]> {
+  try {
+    const active = await deps.active().catch(() => null)
+    if (!active) return [`no worktree swept: the running runs could not be read`]
+    const lines: string[] = []
+    for (const repo of await deps.repos()) {
+      const survey = await surveyRepo(deps, repo, active).catch((error) => ({
+        error: messageOf(error),
+      }))
+      if (`error` in survey) {
+        lines.push(`no worktree of ${repo} swept: ${survey.error}`)
+        continue
+      }
+      for (const tree of survey.trees) {
+        if (tree.verdict === TreeVerdict.Remove) {
+          lines.push(...await removeTree(deps, survey.main, tree))
+        } else lines.push(`kept the worktree ${tree.path}: ${tree.why}`)
+      }
+      const pruned = await git(deps.exec, survey.main, [`worktree`, `prune`])
+      if (!pruned.success) {
+        lines.push(`git worktree prune failed in ${survey.main}: ${outputTail(pruned)}`)
+      }
+    }
+    return lines
+  } catch (error) {
+    return [`the worktree sweep stopped: ${messageOf(error)}`]
+  }
+}
+
+/**
+ * For the daily report: each worktree with no PR and no commit for {@link IDLE_DAYS} days, as
+ * `<path> (<why>)`, and each repository whose worktrees could not be read. Reads only. Never
+ * throws.
+ */
+export async function idleWorktrees(ports: SurveyPorts): Promise<string[]> {
+  try {
+    const lines: string[] = []
+    for (const repo of await ports.repos()) {
+      const survey = await surveyRepo(ports, repo, []).catch((error) => ({
+        error: messageOf(error),
+      }))
+      if (`error` in survey) {
+        lines.push(`the worktrees of ${repo} could not be read: ${survey.error}`)
+        continue
+      }
+      for (const tree of survey.trees) {
+        if (tree.verdict === TreeVerdict.Idle) lines.push(`the worktree ${tree.path}: ${tree.why}`)
+      }
+    }
+    return lines
+  } catch (error) {
+    return [`the worktrees could not be read: ${messageOf(error)}`]
+  }
+}
+
+/** The repositories the sweep covers: every registered project's, then the tooling ones. */
+export async function sweptRepos(sql: postgres.Sql): Promise<string[]> {
+  const projects = await readOwnProjects(sql)
+  return [...new Set([...projects.map(({ repo }) => repo), ...TOOLING_REPOS])]
+}
+
+/**
+ * The running runs on this host, each with its log read through `readEvents` (`null` when it
+ * cannot be read), for the sweep; throws when the runs cannot be read.
+ */
+export async function runningRuns(
+  sql: postgres.Sql,
+  readEvents: (id: string) => Promise<string | null>,
+): Promise<ActiveRun[]> {
+  const rows = await sql<{ id: string; cwd: string }[]>`
+    SELECT id, cwd FROM runs WHERE status = ${RunStatus.Running}`
+  return Promise.all(rows.map(async ({ id, cwd }) => ({
+    id,
+    cwd,
+    events: await readEvents(id).catch(() => null),
+  })))
+}
+
+/**
+ * `job`, at most once every `everyMs` by `now`: the first call runs it, a call before `everyMs`
+ * has passed since the last run does nothing. A restart runs it again at once, so `job` must be
+ * idempotent.
+ */
+export function atMostEvery(
+  everyMs: number,
+  now: () => number,
+  job: () => Promise<void>,
+): () => Promise<void> {
+  let last = -Infinity
+  return async () => {
+    if (now() - last < everyMs) return
+    last = now()
+    await job()
+  }
 }

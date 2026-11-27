@@ -56,6 +56,17 @@ Deno.test(`a dirty, behind or unreadable memory checkout is an obstacle`, () => 
   expect(memoryLine({ dirty: 0, behind: 0 })).toBeNull()
 })
 
+Deno.test(`each worktree with no PR left idle is an obstacle, after the memory checkout`, () => {
+  const idle = `the worktree /w/rostok/feat/x: it has no PR and no commit for 15 days`
+  expect(digestText({ ...QUIET, obstacles: [], worktrees: [idle] })).toContain(
+    `\n\nObstacles\n- ${idle}\n`,
+  )
+  expect(digestText({ ...QUIET, obstacles: [], memory: null, worktrees: [idle] })).toContain(
+    `could not be read\n- ${idle}\n`,
+  )
+  expect(digestText({ ...QUIET, obstacles: [], worktrees: [] })).not.toContain(`Obstacles`)
+})
+
 Deno.test(`quoted text stays on one line and within the quote limit`, () => {
   const text = quoted(`r1`, `a\n- fake line "x"\t${`y`.repeat(QUOTE_MAX * 2)}`)
   expect(text).not.toContain(`\n`)

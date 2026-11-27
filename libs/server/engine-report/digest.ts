@@ -131,6 +131,8 @@ export interface Digest {
   parkedAtDeadline: string[]
   /** The memory checkout's state; `null` when git could not read it, missing when not read. */
   memory?: MemoryState | null
+  /** The worktrees with no PR and no commit for 14 days, one line each; missing when not read. */
+  worktrees?: string[]
 }
 
 /** The memory checkout's uncommitted changes and the commits it lacks from `origin/main`. */
@@ -333,8 +335,8 @@ function waiting(d: Digest): string[] {
 }
 
 /**
- * The open `p1-tooling` issues, or that they could not be read, then the memory checkout's line;
- * empty when there is neither.
+ * The open `p1-tooling` issues, or that they could not be read, then the memory checkout's line,
+ * then each worktree with no PR left idle; empty when there is none.
  */
 function obstacles(d: Digest): string[] {
   const memory = memoryLine(d.memory)
@@ -343,6 +345,7 @@ function obstacles(d: Digest): string[] {
       ? [`- the open p1-tooling issues could not be read`]
       : d.obstacles.map((o) => `- ${o.issue} ${quoted(null, o.title)}`),
     ...memory ? [`- ${memory}`] : [],
+    ...(d.worktrees ?? []).map((line) => `- ${line}`),
   ]
   return lines.length > 0 ? [``, `Obstacles`, ...lines] : []
 }
