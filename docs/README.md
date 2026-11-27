@@ -41,10 +41,10 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [Engine parity report](engine-parity.md): one UTC day, old engine against new: the dashboard
   views, the day's spend, and the queue's, the pushes', the red main's and the daily report's
   differences, each explained or not, with a verdict.
-- [Engine pushes](engine-pushes.md): the new engine's ntfy pushes, its test topic until the
-  handover, and `engine:push`.
-- [Engine report](engine-report.md): the daily report from the mirror's tables, printed in shadow
-  mode until the handover, and `engine:report`.
+- [Engine pushes](engine-pushes.md): the new engine's ntfy pushes, the guard that keeps every
+  instance but the live one off the owner's real topic, and `engine:push`.
+- [Engine report](engine-report.md): the daily report from the mirror's tables, printed, stored and
+  pushed each morning, and `engine:report`.
 - [Engine asks](engine-asks.md): what waits on the owner, from an ended run's answer and
   `engine:ask`, and the push a new decision sends.
 - [Engine lessons](engine-lessons.md): lessons from `engine:lesson` and a run's denied commands,

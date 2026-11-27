@@ -26,7 +26,7 @@ function deps(
   return { deps: d, scanned }
 }
 
-Deno.test(`no request reaches the owner's real topic before the handover`, async () => {
+Deno.test(`no request reaches the owner's real topic while pushes are not live`, async () => {
   const ntfy = fakeNtfy()
   const settings: [Record<string, string | undefined>, string | null][] = [
     [{ ENGINE_NTFY_TOPIC: `real-topic` }, ACCOUNTS],
@@ -66,7 +66,7 @@ Deno.test(`a push goes to the engine's test topic with the owner's token and its
   expect(ntfy.taken.map((taken) => taken.priority)).toEqual([`5`, `3`, `3`])
 })
 
-Deno.test(`after the handover's switch the real topic is used`, async () => {
+Deno.test(`with ENGINE_PUSHES_LIVE=true the real topic is used`, async () => {
   const ntfy = fakeNtfy()
   const w = deps({ ENGINE_NTFY_TOPIC: `real-topic`, ENGINE_PUSHES_LIVE: `true` }, ntfy)
   expect(await deliver(w.deps, PUSH)).toMatchObject({ sent: true, live: true })

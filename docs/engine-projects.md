@@ -94,11 +94,9 @@ limit and answers 409, or 200 unchanged when it asked for the same limit.
 Every page reads the limit through the view `v_lead_limits`: the row set here when there is one,
 else the old engine's (mirrored `engine_project_limits`), else 0. So Now, the Projects page and a
 project's page (`leadLimit` in its answer) show the limit set here. The set never writes the
-mirrored `engine_project_limits` or `engine_limit_changes`, nor the old engine's file, so the old
-engine keeps its own limit until the handover
-([spy4x/ringmaster#60](https://github.com/spy4x/ringmaster/issues/60)). While any project is live,
-the dispatcher and the tick read `v_lead_limits` too. With none live they read only the mirrored
-limits, so the shadow tick keeps comparing with the old engine honestly
+mirrored `engine_project_limits` or `engine_limit_changes`, nor the old engine's file. While any
+project is live, the dispatcher and the tick read `v_lead_limits` too. With none live they read only
+the mirrored limits, so the shadow tick keeps comparing with the old engine honestly
 ([engine-queue.md](engine-queue.md#what-it-reads)).
 
 ## Set the account

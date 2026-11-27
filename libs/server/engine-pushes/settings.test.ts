@@ -21,20 +21,19 @@ Deno.test(`the engine's test topic gets the owner's server and token, not live`,
   })
 })
 
-Deno.test(`before the handover the real topic is refused, in any case`, () => {
+Deno.test(`while pushes are not live the real topic is refused, in any case`, () => {
   for (const topic of [`real-topic`, `REAL-topic`]) {
     for (const live of [{}, { ENGINE_PUSHES_LIVE: `false` }]) {
       const result = pushTarget(envOf({ ENGINE_NTFY_TOPIC: topic, ...live }), ACCOUNTS)
       expect(result).toEqual({
         ok: false,
-        reason:
-          `ENGINE_NTFY_TOPIC is the owner's real topic, and pushes are not live before the handover`,
+        reason: `ENGINE_NTFY_TOPIC is the owner's real topic, and ENGINE_PUSHES_LIVE is not true`,
       })
     }
   }
 })
 
-Deno.test(`the handover's live switch lets the real topic through`, () => {
+Deno.test(`ENGINE_PUSHES_LIVE=true lets the real topic through`, () => {
   const result = pushTarget(
     envOf({ ENGINE_NTFY_TOPIC: `real-topic`, ENGINE_PUSHES_LIVE: `true` }),
     ACCOUNTS,

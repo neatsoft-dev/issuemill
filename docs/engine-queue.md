@@ -34,7 +34,7 @@ The tick writes only this instance's tables, never the mirror's or GitHub.
 A missing mirror row means the old engine's default. "Waiting on you" covers every registered
 repository ([engine-waiting.md](engine-waiting.md)).
 
-Until the handover, a pass with no live project (every `queue_projects` row in shadow mode) obeys
+A pass with no live project (every `queue_projects` row in shadow mode) obeys
 the old engine's settings, so its decisions stay comparable. A pass with at least one live project
 decides on the new engine's own settings for the whole pass, because the mirror's copies stop
 changing once the old engine is off (`own-settings.ts`):
@@ -414,9 +414,9 @@ Woodpecker for them. The old tick resolves a failed release by reading GitHub an
 tick reads the mirror, so a failed release holds its repository until the mirror shows `resolved`.
 An item with an unfinished release is skipped like one the old tick merges, and takes no lead slot.
 The mirrored idle hold is read, never set: the old engine sets it after an idle streak. A live
-project's hold is set here ([Idle holds](#idle-holds)). Not here yet: answers, leases, and the
-merges and releases themselves, which the old engine
-does until the handover (spy4x/ringmaster#60).
+project's hold is set here ([Idle holds](#idle-holds)). A shadow repository gets no claims, merges
+or releases from the new engine; a live project gets its claims and merges from [claims](#claims)
+and [merge on green](#merge-on-green).
 
 ## When a pass runs
 

@@ -189,8 +189,8 @@ Each command prints one JSON line and exits with its code.
 fails, the error starts with `link failed` and nothing is recorded; running it again is safe.
 Settling a waiting run writes the same links for its `waits_on`
 ([engine-queue.md](engine-queue.md), "Claims").
-`issue_links` is the new engine's own table: the mirror's `engine_issue_links` stops changing at the
-handover.
+`issue_links` is the new engine's own table: the mirror's `engine_issue_links` holds the old
+engine's links, which no longer change, since the old engine is off.
 
 The task may reach only Postgres and run only `gh`.
 

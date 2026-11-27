@@ -1,11 +1,10 @@
 /**
- * Where the engine's pushes go, and the handover guard (docs/engine-pushes.md, "Settings").
+ * Where the engine's pushes go, and the guard (docs/engine-pushes.md, "Settings").
  *
  * The ntfy server and its token are the owner's, in the account tokens file; only its `NTFY_URL`,
- * `NTFY_TOKEN` and `NTFY_TOPIC` lines are read. The engine's own topic is `ENGINE_NTFY_TOPIC`. Until
- * the handover sets `ENGINE_PUSHES_LIVE=true`, a push to the owner's real topic (`NTFY_TOPIC`) is
- * refused, because the old engine still sends there and the owner would get every push twice.
- * Anything that keeps the guard from proving the topic is not the real one refuses too.
+ * `NTFY_TOKEN` and `NTFY_TOPIC` lines are read. The engine's own topic is `ENGINE_NTFY_TOPIC`.
+ * Unless `ENGINE_PUSHES_LIVE=true`, which only the live instance sets, a push to the owner's real
+ * topic (`NTFY_TOPIC`) is refused, so a development or test instance never reaches him. Anything that keeps the guard from proving the topic is not the real one refuses too.
  *
  * @module
  */
@@ -80,7 +79,7 @@ export function pushTarget(env: EnvReader, accounts: string | null): TargetResul
   // Compared without case, so a topic that differs only in case is refused too.
   if (!live && topic.toLowerCase() === account.NTFY_TOPIC.toLowerCase()) {
     return refuse(
-      `ENGINE_NTFY_TOPIC is the owner's real topic, and pushes are not live before the handover`,
+      `ENGINE_NTFY_TOPIC is the owner's real topic, and ENGINE_PUSHES_LIVE is not true`,
     )
   }
   return {
@@ -95,8 +94,8 @@ export function pushTarget(env: EnvReader, accounts: string | null): TargetResul
 }
 
 /**
- * Whether the handover made pushes live (`ENGINE_PUSHES_LIVE=true`). Anything else, unset or
- * invalid, is the shadow mode before the handover.
+ * Whether pushes are live (`ENGINE_PUSHES_LIVE=true`). Anything else, unset or invalid, is not
+ * live.
  */
 export function pushesLive(env: EnvReader): boolean {
   return env.get(`ENGINE_PUSHES_LIVE`)?.trim() === `true`

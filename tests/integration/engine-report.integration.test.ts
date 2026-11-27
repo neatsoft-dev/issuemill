@@ -14,7 +14,7 @@ import {
   type FakeNtfy,
   fakeNtfy,
 } from "@server/engine-pushes/testing/fake-ntfy.ts"
-import { DIGEST_TITLE, main, SHADOW_SKIP } from "@server/engine-report/cli.ts"
+import { DIGEST_TITLE, main, NOT_LIVE_SKIP } from "@server/engine-report/cli.ts"
 import { digestText, type Obstacle, type ReportRun } from "@server/engine-report/digest.ts"
 import { CLOSED_MARK, readDigest } from "@server/engine-report/read.ts"
 import { factsJson, storeDigest } from "@server/engine-report/store.ts"
@@ -565,13 +565,13 @@ Deno.test(`empty mirror tables give the old engine's quiet report`, async () => 
   })
 })
 
-Deno.test(`--ntfy before the handover stores the digest, sends no request and records no push`, async () => {
+Deno.test(`--ntfy while pushes are not live stores the digest, sends no request and records no push`, async () => {
   await withSchema(async (sql) => {
     for (const env of [{}, { ENGINE_NTFY_TOPIC: `engine-test`, ENGINE_PUSHES_LIVE: `false` }]) {
       const w = world(sql, env)
       expect(await w.report([`--since`, `6h`, `--ntfy`])).toEqual({
         code: 0,
-        text: `${QUIET_TEXT}\n\n${SHADOW_SKIP}`,
+        text: `${QUIET_TEXT}\n\n${NOT_LIVE_SKIP}`,
       })
       expect(w.ntfy.taken).toEqual([])
     }

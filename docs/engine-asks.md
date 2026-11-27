@@ -6,8 +6,7 @@ An ended run's answer and `engine:ask` add them to the `asks` table, and the tic
 on the owner on GitHub into it ([engine-waiting.md](engine-waiting.md)). A new decision sends one
 push.
 
-Until the handover ([spy4x/ringmaster#60](https://github.com/spy4x/ringmaster/issues/60)), the
-"Needs you" card on Now reads the mirrored `engine_asks`, except their GitHub asks, and of the
+The "Needs you" card on Now reads the mirrored `engine_asks`, except their GitHub asks, and of the
 `asks` table every open GitHub ask (source `github:`), a run's own open action, which stands for
 the item blocked on that run, and a run's own decision while its item is blocked on that run. The
 old engine is switched off, so its GitHub asks are frozen and the new engine's stand for them. Its

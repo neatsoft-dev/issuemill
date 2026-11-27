@@ -178,7 +178,7 @@
     },
     "engine:push": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N -R -W --allow-run=gitleaks ./infra/scripts/engine-push.ts",
-      "description": "Sends one push of the new engine to its own ntfy topic, the test topic until the handover (docs/engine-pushes.md)"
+      "description": "Sends one push of the new engine to its ntfy topic, the owner's real topic only where ENGINE_PUSHES_LIVE=true (docs/engine-pushes.md)"
     },
     "engine:ask": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N -R -W --allow-run=gitleaks ./infra/scripts/engine-ask.ts",

@@ -1,8 +1,8 @@
 /**
  * `engine:report [--since <duration>] [--ntfy]`: the daily report of the window that ends now
  * (docs/engine-report.md). Prints the report's text. `--ntfy` stores it as a `digests` row, and
- * pushes it through the push module only when pushes are live (`ENGINE_PUSHES_LIVE=true`); before
- * the handover it sends and records no push, and the output says so.
+ * pushes it through the push module only when pushes are live (`ENGINE_PUSHES_LIVE=true`); otherwise
+ * it sends and records no push, and the output says so.
  *
  * @module
  */
@@ -46,8 +46,8 @@ export const USAGE =
 export const DIGEST_TITLE = `Background lead digest`
 
 /** The line the output ends with when `--ntfy` sent nothing because pushes are not live. */
-export const SHADOW_SKIP =
-  `Push skipped: shadow mode, ENGINE_PUSHES_LIVE is not true before the handover.`
+export const NOT_LIVE_SKIP =
+  `Push skipped: ENGINE_PUSHES_LIVE is not true, so this instance pushes no digest.`
 
 /** The checked arguments. */
 export interface ReportArgs {
@@ -114,7 +114,7 @@ export async function main(
     stored = `${notStored(error)}\n`
   }
   const code = stored ? 1 : 0
-  if (!pushesLive(deps.env)) return { code, text: `${text}\n\n${stored}${SHADOW_SKIP}` }
+  if (!pushesLive(deps.env)) return { code, text: `${text}\n\n${stored}${NOT_LIVE_SKIP}` }
   const body = fitPush(text, NTFY_MAX_BYTES, `deno task engine:report --since ${parsed.since}`)
   const outcome = await deps.push({ kind: PushKind.Digest, title: DIGEST_TITLE, body }, null)
   const said = outcome.sent ? `Push: ${outcome.detail}.` : `Push not sent: ${outcome.detail}.`

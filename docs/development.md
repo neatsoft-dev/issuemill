@@ -27,7 +27,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `engine:mirror`              | One pass of the engine mirror from the old SQLite file ([guide](engine-mirror.md))              |
 | `engine:import`              | One pass of the transcript import from `~/.claude/projects` ([guide](engine-import.md))         |
 | `engine:run`                 | Starts, waits for, stops and reports the engine's runs ([guide](engine-runs.md))                |
-| `engine:push`                | One push to the engine's own ntfy topic, the test topic until the handover ([guide](engine-pushes.md)) |
+| `engine:push`                | One push to the engine's ntfy topic, the owner's real topic only where `ENGINE_PUSHES_LIVE=true` ([guide](engine-pushes.md)) |
 | `engine:ask`                 | One ask of the new engine, what waits on the owner; a new decision pushes once ([guide](engine-asks.md)) |
 | `engine:lesson`              | Records or closes a lesson of the new engine ([guide](engine-lessons.md#enginelesson)) |
 | `engine:agent-run`           | What a lead calls `agent-run`: `note`, `link` and `lesson` ([guide](engine-runs.md#inside-a-run)) |

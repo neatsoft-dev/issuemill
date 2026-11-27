@@ -51,7 +51,7 @@ have none. Its screen is `ProjectScreen` (`libs/ui/project-screen.tsx`), wired b
   the line under the title only.
 - **Stop all runs** asks first, then asks each of this project's runs going now to wrap up and
   stop (the command `engine.run.stop` with `{ id, "now": false }`). Only the new engine's runs can
-  be stopped; until the handover the old engine's runs answer "No such run", and the toast says
+  be stopped; any other run answers "No such run", and the toast says
   how many could not be stopped, that those keep going, and how to try again.
 
 The page shows nothing for 300 ms, then skeletons; a failed read gives each section its own error

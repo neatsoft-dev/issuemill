@@ -29,9 +29,8 @@ from this instance as well:
   [transcript import](engine-import.md) writes (item 6 below), and, while a project is live, the
   engine's own pause (item 7 below).
 
-Until the handover ([spy4x/ringmaster#60](https://github.com/spy4x/ringmaster/issues/60)), the
-report runs in shadow mode: it is printed, and never pushed, because the old engine still pushes its
-own digest and the owner would get two.
+The live instance pushes the report each morning ([The push](#the-push)). An instance without
+`ENGINE_PUSHES_LIVE=true` prints and stores it, and pushes nothing.
 
 **You need:** this instance's Postgres with its migrations applied and the mirror running
 ([engine-mirror.md](engine-mirror.md)), `gh` signed in, and for a push the settings of
@@ -56,10 +55,10 @@ line.
 
 ## What is stored
 
-Each `--ntfy` run stores one `digests` row, in shadow mode too, so the history fills before the
-handover; a run without `--ntfy` stores nothing. The row holds when the report was made (`at`, the
-window's end), the window's start (`since`), the whole printed report (`text`, never the push's cut
-body nor the push line) and the facts it was made from (`facts`, the `Digest` object as JSON).
+Each `--ntfy` run stores one `digests` row, whether or not it pushes; a run without `--ntfy` stores
+nothing. The row holds when the report was made (`at`, the window's end), the window's start
+(`since`), the whole printed report (`text`, never the push's cut body nor the push line) and the
+facts it was made from (`facts`, the `Digest` object as JSON).
 
 The row is stored before the push. When it cannot be stored, the push still goes, the output gets
 `Digest not stored: <error>.` above its push line, and the command exits with 1.
@@ -123,8 +122,9 @@ every push. A digest is no good news, so the good-news cap never holds it back. 
 cut to 4096 bytes: whole items go from the end, and a last line names the command that prints all
 of them. A push ntfy took is a `pushes` row of kind 4.
 
-Before that, `--ntfy` sends no push and records none; it still stores the digest. The output then ends with
-`Push skipped: shadow mode, ENGINE_PUSHES_LIVE is not true before the handover.`
+Without `ENGINE_PUSHES_LIVE=true`, `--ntfy` sends no push and records none; it still stores the
+digest. The output then ends with
+`Push skipped: ENGINE_PUSHES_LIVE is not true, so this instance pushes no digest.`
 
 The daily unit runs `engine:report --since 24h --ntfy` at 09:00 local time
 (`infra/systemd/ringmaster-next-engine-report.timer`, missed runs caught up on boot):
@@ -132,5 +132,5 @@ The daily unit runs `engine:report --since 24h --ntfy` at 09:00 local time
 
 ## Next
 
-- [Engine pushes](engine-pushes.md): the guard, the scan and the handover setting.
+- [Engine pushes](engine-pushes.md): the guard, the scan and `ENGINE_PUSHES_LIVE`.
 - [Mirror the old engine's data](engine-mirror.md): the tables the report reads.

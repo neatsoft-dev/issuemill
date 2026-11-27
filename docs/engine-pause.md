@@ -78,8 +78,8 @@ show the same pause a pass obeys: this one while any project is live, else the m
 `libs/server/engine-queue/own-settings.ts`). The set itself is `setPause` in
 `libs/server/engine-settings/pause.ts`.
 
-The set never writes `engine_meta` nor the old engine's file, so the old engine keeps its own pause
-until the handover, and a pass with no live project keeps comparing with the old engine honestly.
+The set never writes `engine_meta` nor the old engine's file, so a pass with no live project keeps
+comparing with the old engine honestly.
 
 ## Next
 

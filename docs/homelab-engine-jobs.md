@@ -1,9 +1,8 @@
 # Run the engine's jobs on the homelab
 
-Install the new engine's four jobs on the owner's workstation: the dispatcher, the daily report,
-the daily retro and the engine update. The report runs in shadow mode until the
-handover; the retro starts one read-only run a day; the dispatcher starts runs only for a project
-off shadow mode.
+Install the new engine's four jobs on the owner's workstation: the dispatcher, the daily report, the
+daily retro and the engine update. The report pushes the daily digest; the retro starts one
+read-only run a day; the dispatcher starts runs only for a project off shadow mode.
 
 **You need:**
 
@@ -93,9 +92,9 @@ Two cases send one urgent push each through `deno task engine:push`
   ended in 30 minutes gets the dispatcher killed and restarted, and its `ExecStopPost=` sends
   `ringmaster-next: dispatcher hung`.
 
-A push that cannot go out, such as one the handover guard holds back, fails neither unit; its JSON
-line is in the journal. Check that the failure unit is linked and that the dispatcher runs under
-its watchdog and start limit:
+A push that cannot go out, such as one [the guard](engine-pushes.md#settings) holds back, fails
+neither unit; its JSON line is in the journal. Check that the failure unit is linked and that the
+dispatcher runs under its watchdog and start limit:
 
 ```sh
 systemctl --user cat ringmaster-next-engine-dispatcher-failed.service --no-pager
@@ -109,8 +108,9 @@ journalctl --user -u ringmaster-next-engine-dispatcher-failed.service -n 5 --no-
 ## The daily report
 
 A systemd user timer writes the new engine's daily report at 09:00 every day
-([engine-report.md](engine-report.md)). Each run stores the report as a `digests` row. Until the
-handover it pushes nothing: the report goes to the journal and that row only.
+([engine-report.md](engine-report.md)). Each run stores the report as a `digests` row. With
+`ENGINE_PUSHES_LIVE=true` it also pushes the report; without it, the report goes to the journal
+and that row only.
 
 Install or refresh it:
 

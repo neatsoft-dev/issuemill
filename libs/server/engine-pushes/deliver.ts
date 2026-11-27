@@ -1,5 +1,5 @@
 /**
- * One push through `NtfyClient` (`@spy4x/integrations`), after the handover guard and the secret
+ * One push through `NtfyClient` (`@spy4x/integrations`), after the guard and the secret
  * scan. Never throws: every way it can fail is in the outcome. Records nothing; `send.ts` does.
  *
  * @module

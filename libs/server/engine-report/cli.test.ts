@@ -2,7 +2,7 @@
 import { expect } from "@std/expect"
 import { NTFY_MAX_BYTES, type Push, PushKind } from "@server/engine-pushes/push.ts"
 import { envOf } from "@server/engine-pushes/testing/fake-ntfy.ts"
-import { DIGEST_TITLE, main, notStored, type ReportCliDeps, SHADOW_SKIP } from "./cli.ts"
+import { DIGEST_TITLE, main, NOT_LIVE_SKIP, notStored, type ReportCliDeps } from "./cli.ts"
 import type { StoredDigest } from "./store.ts"
 import { FULL, NOW, QUIET, RUNS } from "./testing/facts.ts"
 import { FULL_TEXT, QUIET_TEXT } from "./testing/golden.ts"
@@ -80,11 +80,11 @@ Deno.test(`--since sets the window`, async () => {
   expect(w.reads[0].since).toEqual(new Date(NOW.getTime() - 6 * 3_600_000))
 })
 
-Deno.test(`--ntfy before the handover stores the digest, pushes nothing and says it was skipped`, async () => {
+Deno.test(`--ntfy while pushes are not live stores the digest, pushes nothing and says it was skipped`, async () => {
   for (const env of [{}, { ENGINE_PUSHES_LIVE: `false` }, { ENGINE_PUSHES_LIVE: `yes` }]) {
     const w = world(env)
     const outcome = await main([`--since`, `6h`, `--ntfy`], w.deps)
-    expect(outcome).toEqual({ code: 0, text: `${FULL_TEXT}\n\n${SHADOW_SKIP}` })
+    expect(outcome).toEqual({ code: 0, text: `${FULL_TEXT}\n\n${NOT_LIVE_SKIP}` })
     expect(w.stored).toEqual([fullStored()])
     expect(w.pushes).toEqual([])
   }
@@ -125,13 +125,13 @@ Deno.test(`a push that was not sent leaves the report's exit code 0 and says why
 const failingStore = () =>
   Promise.reject(new Error(`relation "digests" does not exist ${`x`.repeat(300)}`))
 
-Deno.test(`a failed store before the handover exits with 1 and says so above the skip line`, async () => {
+Deno.test(`a failed store while pushes are not live exits with 1 and says so above the skip line`, async () => {
   const w = world()
   w.deps.store = failingStore
   const outcome = await main([`--since`, `6h`, `--ntfy`], w.deps)
   const line = notStored(new Error(`relation "digests" does not exist ${`x`.repeat(300)}`))
   expect(line.length).toBe(`Digest not stored: .`.length + 200)
-  expect(outcome).toEqual({ code: 1, text: `${FULL_TEXT}\n\n${line}\n${SHADOW_SKIP}` })
+  expect(outcome).toEqual({ code: 1, text: `${FULL_TEXT}\n\n${line}\n${NOT_LIVE_SKIP}` })
   expect(w.pushes).toEqual([])
 })
 
