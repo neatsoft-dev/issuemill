@@ -12,6 +12,8 @@ import {
   LoadLimitsBody,
   PAUSE_UNTIL_MAX_DAYS,
   PauseBody,
+  type Priorities,
+  PrioritiesBody,
   ProjectLiveBody,
   ProjectName,
   projectRepo,
@@ -31,6 +33,7 @@ import type { SetProjectLiveOutcome } from "@server/engine-settings/live.ts"
 import type { SetProjectStopOutcome } from "@server/engine-settings/stop.ts"
 import type { SetCeilingOutcome } from "@server/engine-settings/ceiling.ts"
 import type { SetLoadLimitsOutcome } from "@server/engine-settings/load-limits.ts"
+import type { SetPrioritiesOutcome } from "@server/engine-settings/priorities.ts"
 import type {
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
@@ -38,6 +41,7 @@ import type {
   EngineCeilingSetCommand,
   EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
+  EnginePrioritiesSetCommand,
   EngineProjectAccountCommand,
   EngineProjectAddCommand,
   EngineProjectLeadLimitCommand,
@@ -108,6 +112,13 @@ export interface EngineHandlerDependencies {
     expected: LoadLimits,
     actor: AnswerActor,
   ): Promise<SetLoadLimitsOutcome>
+  /** Sets the own project priorities to `value` when the ones in force at `at` are `expected`. */
+  setPriorities(
+    value: Priorities,
+    expected: Priorities,
+    actor: AnswerActor,
+    at: Date,
+  ): Promise<SetPrioritiesOutcome>
   now?: () => Date
 }
 
@@ -449,6 +460,28 @@ export function createEngineLoadLimitsSetHandler(
     if (body instanceof type.errors) throw new EngineError(`LOAD_LIMITS_INVALID`)
     const result = await dependencies.setLoadLimits(body.value, body.expected, actor)
     if (result.outcome === `changed`) throw new EngineError(`LOAD_LIMITS_CHANGED`, result.current)
+    return result.change
+  }
+}
+
+/**
+ * `engine.priorities.set`: sets the new engine's own project priorities with a `PrioritiesBody`
+ * `{ value, expected }` and answers the `PrioritiesChange`. A payload that is no `PrioritiesBody`,
+ * or whose `value` does not list exactly the registered projects, is `PRIORITIES_INVALID`;
+ * priorities that are neither `expected` nor `value` now are `PRIORITIES_CHANGED` with the
+ * priorities now. A `value` equal to the priorities now writes nothing whatever `expected` says.
+ */
+export function createEnginePrioritiesSetHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EnginePrioritiesSetCommand> {
+  const now = dependencies.now ?? (() => new Date())
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const body = PrioritiesBody(data.payload)
+    if (body instanceof type.errors) throw new EngineError(`PRIORITIES_INVALID`)
+    const result = await dependencies.setPriorities(body.value, body.expected, actor, now())
+    if (result.outcome === `invalid`) throw new EngineError(`PRIORITIES_INVALID`)
+    if (result.outcome === `changed`) throw new EngineError(`PRIORITIES_CHANGED`, result.current)
     return result.change
   }
 }

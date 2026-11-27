@@ -197,6 +197,10 @@ export default {
     "Los límites de carga cambiaron desde que abriste esta página. No se guardó nada.",
   "Reason.LOAD_LIMITS_INVALID":
     "Elige números enteros: presión de CPU del 0 al 100 y el resto del 0 al 99; 0 es apagado. No se guardó nada.",
+  "Reason.PRIORITIES_CHANGED":
+    "Las prioridades cambiaron desde que abriste esta página. No se guardó nada.",
+  "Reason.PRIORITIES_INVALID":
+    "Incluye cada proyecto una vez, cada uno con un peso entero del 0 al 10, activa el enfoque solo en proyectos de la lista, elige repartir o estricto y una espera máxima de 0 a 48 horas. No se guardó nada.",
   "Reason.PROJECT_LIVE_INVALID": "Elige en vivo o modo sombra. No se guardó nada.",
   "Reason.PROJECT_STOP_CHANGED":
     "La parada cambió desde que abriste esta página. No se guardó nada.",

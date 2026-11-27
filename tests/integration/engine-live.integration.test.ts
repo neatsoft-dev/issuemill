@@ -6,6 +6,8 @@ import {
   CEILING_SET_EVENT,
   LOAD_LIMITS_SET_EVENT,
   type LoadLimits,
+  type Priorities,
+  PRIORITIES_SET_EVENT,
   PROJECT_LIVE_SET_EVENT,
   PROJECT_STOP_SET_EVENT,
 } from "@domain/engine"
@@ -16,6 +18,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
 import { readCeiling } from "@server/engine-settings/ceiling.ts"
 import { readLoadLimits } from "@server/engine-settings/load-limits.ts"
+import { nextEngineMidnight, readPriorities } from "@server/engine-settings/priorities.ts"
 import { liveProjects } from "@server/engine-queue/store.ts"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
 import {
@@ -29,7 +32,8 @@ import { applyMigrations } from "./migrations.ts"
  * Setting a project live or back to shadow mode (`engine.project.live`), stopping a project or
  * clearing its stop (`engine.project.stop`), setting the engine's own
  * lead ceiling (`engine.ceiling.set`), docs/engine-projects.md, and its own load-hold limits
- * (`engine.load_limits.set`), docs/engine-queue.md, on a real Postgres with every
+ * (`engine.load_limits.set`) and project priorities (`engine.priorities.set`), docs/engine-queue.md,
+ * on a real Postgres with every
  * migration applied: what each set writes, what each refusal leaves untouched and who may set.
  * Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md); it fails when
  * they are missing rather than skipping.
@@ -107,6 +111,8 @@ async function written(sql: postgres.Sql) {
     projects: await sql`SELECT project, shadow FROM queue_projects ORDER BY project`,
     ceiling: await sql`SELECT max_leads, updated_by FROM engine_ceiling`,
     loadLimits: await sql`SELECT * FROM engine_load_limits`,
+    priorities: await sql`SELECT * FROM project_priorities ORDER BY project`,
+    policy: await sql`SELECT * FROM engine_priority_policy`,
     stops: await sql`SELECT * FROM project_stops ORDER BY project`,
     audit: await sql`SELECT event_kind, details FROM audit_events ORDER BY id`,
     meta: await sql`SELECT * FROM engine_meta ORDER BY key`,
@@ -310,8 +316,181 @@ Deno.test(`load limits out of range, not whole, missing a key or with an extra k
   })
 })
 
+/** The priorities a schema with `dotfiles` and `seed` registered and nothing set anywhere reads. */
+const PRIORITY_DEFAULTS: Priorities = {
+  order: [`dotfiles`, `seed`],
+  weights: { dotfiles: 1, seed: 1 },
+  focus: [],
+  mode: `share`,
+  waitHours: 6,
+}
+/** Seed first, dotfiles focused, both weights and the policy changed. */
+const SEED_FIRST: Priorities = {
+  order: [`seed`, `dotfiles`],
+  weights: { dotfiles: 3, seed: 10 },
+  focus: [`dotfiles`],
+  mode: `strict`,
+  waitHours: 0,
+}
+const priorities = (value: unknown, expected: unknown) => ({ value, expected })
+
+/** A world with `seed` registered beside `dotfiles`. */
+const withSeed = (body: (world: World) => Promise<void>) =>
+  withWorld(async (world) => {
+    await world.sql`INSERT INTO projects_added (name, repo) VALUES ('seed', 'spy4x/seed')`
+    await body(world)
+  })
+
+/** The own priority rows, first first, and the policy row. */
+const ownPriorities = async (sql: postgres.Sql) => ({
+  rows: await sql`
+    SELECT project, position, weight, focus_until, updated_by
+      FROM project_priorities ORDER BY position`,
+  policy: await sql`SELECT mode, wait_hours, updated_by FROM engine_priority_policy`,
+})
+
+Deno.test(`an administrator sets the priorities over the mirrored ones, with every row, who set them, one audit row and one notice`, async () => {
+  await withSeed(async (world) => {
+    const set = await world.call(`engine.priorities.set`, priorities(SEED_FIRST, PRIORITY_DEFAULTS))
+    expect(set.status).toBe(200)
+    expect(await set.json()).toEqual({ priorities: SEED_FIRST, previous: PRIORITY_DEFAULTS })
+    expect(await readPriorities(world.sql, NOW)).toEqual(SEED_FIRST)
+    // NOW is 17:00 engine-local; the focus ends at the engine-local midnight after it.
+    expect(await ownPriorities(world.sql)).toEqual({
+      rows: [
+        { project: `seed`, position: 0, weight: 10, focus_until: null, updated_by: world.admin },
+        {
+          project: `dotfiles`,
+          position: 1,
+          weight: 3,
+          focus_until: new Date(`2026-11-15T17:00:00.000Z`),
+          updated_by: world.admin,
+        },
+      ],
+      policy: [{ mode: `strict`, wait_hours: 0, updated_by: world.admin }],
+    })
+    expect(await audits(world.sql, PRIORITIES_SET_EVENT)).toEqual([{
+      actor_user_id: world.admin,
+      request_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      entity_type: `engine`,
+      details: { old: PRIORITY_DEFAULTS, new: SEED_FIRST },
+    }])
+    expect(await world.notices()).toHaveLength(1)
+  })
+})
+
+Deno.test(`priorities set to the ones in force write nothing and answer 200, whatever expected says`, async () => {
+  await withSeed(async (world) => {
+    const before = await written(world.sql)
+    const same = await world.call(
+      `engine.priorities.set`,
+      priorities(PRIORITY_DEFAULTS, SEED_FIRST),
+    )
+    expect(same.status).toBe(200)
+    expect(await same.json()).toEqual({
+      priorities: PRIORITY_DEFAULTS,
+      previous: PRIORITY_DEFAULTS,
+    })
+    expect(await written(world.sql)).toEqual(before)
+    expect(await world.notices()).toEqual([])
+  })
+})
+
+Deno.test(`a stale expected is 409 PRIORITIES_CHANGED with the priorities now, writing nothing`, async () => {
+  await withSeed(async (world) => {
+    await world.call(`engine.priorities.set`, priorities(SEED_FIRST, PRIORITY_DEFAULTS))
+    await world.notices()
+    const before = await written(world.sql)
+    const stale = await world.call(
+      `engine.priorities.set`,
+      priorities({ ...PRIORITY_DEFAULTS, waitHours: 12 }, PRIORITY_DEFAULTS),
+    )
+    expect(stale.status).toBe(409)
+    expect((await stale.json()).error).toMatchObject({
+      reason: `PRIORITIES_CHANGED`,
+      details: { code: `PRIORITIES_CHANGED`, current: SEED_FIRST },
+    })
+    expect(await written(world.sql)).toEqual(before)
+    expect(await world.notices()).toEqual([])
+  })
+})
+
+Deno.test(`a priorities set keeps the end of a focus already on, here the mirrored one`, async () => {
+  await withSeed(async (world) => {
+    await world.sql`INSERT INTO engine_project_priorities (project, weight, focus_until, updated_at)
+      VALUES ('dotfiles', 2, '2026-11-15T13:00:00.000Z', now())`
+    const current = { ...PRIORITY_DEFAULTS, weights: { dotfiles: 2, seed: 1 }, focus: [`dotfiles`] }
+    expect(await readPriorities(world.sql, NOW)).toEqual(current)
+    const set = await world.call(
+      `engine.priorities.set`,
+      priorities({ ...current, focus: [`dotfiles`, `seed`] }, current),
+    )
+    expect(set.status).toBe(200)
+    expect((await ownPriorities(world.sql)).rows.map((row) => [row.project, row.focus_until]))
+      .toEqual([
+        [`dotfiles`, new Date(`2026-11-15T13:00:00.000Z`)],
+        [`seed`, new Date(`2026-11-15T17:00:00.000Z`)],
+      ])
+  })
+})
+
+for (
+  const [local, at, until] of [
+    [`23:30`, `2026-11-15T16:30:00.000Z`, `2026-11-15T17:00:00.000Z`],
+    [`00:30`, `2026-11-15T17:30:00.000Z`, `2026-11-16T17:00:00.000Z`],
+  ]
+) {
+  Deno.test(`a priorities set turning a focus on at ${local} engine-local ends it at the next engine-local midnight`, async () => {
+    await withSeed(async (world) => {
+      const call = engineCalls(world.app, world.admin, () => new Date(at))
+      const value = { ...PRIORITY_DEFAULTS, focus: [`seed`] }
+      expect((await call(`engine.priorities.set`, priorities(value, PRIORITY_DEFAULTS))).status)
+        .toBe(200)
+      expect((await ownPriorities(world.sql)).rows.map((row) => [row.project, row.focus_until]))
+        .toEqual([[`dotfiles`, null], [`seed`, new Date(until)]])
+      expect(nextEngineMidnight(new Date(at))).toEqual(new Date(until))
+    })
+  })
+}
+
+Deno.test(`priorities that miss, repeat or add a project, or break a bound, are 400 PRIORITIES_INVALID, writing nothing`, async () => {
+  await withSeed(async (world) => {
+    const before = await written(world.sql)
+    const { waitHours: _, ...missing } = SEED_FIRST
+    const weighted = (weights: unknown) => priorities({ ...SEED_FIRST, weights }, PRIORITY_DEFAULTS)
+    const ordered = (order: unknown) => priorities({ ...SEED_FIRST, order }, PRIORITY_DEFAULTS)
+    const focused = (focus: unknown) => priorities({ ...SEED_FIRST, focus }, PRIORITY_DEFAULTS)
+    for (
+      const payload of [
+        ordered([`seed`]),
+        ordered([`seed`, `dotfiles`, `financy`]),
+        ordered([`seed`, `seed`]),
+        ordered([`seed`, `dotfiles`, `seed`]),
+        weighted({ dotfiles: 3, seed: 11 }),
+        weighted({ dotfiles: 3, seed: -1 }),
+        weighted({ dotfiles: 3, seed: 1.5 }),
+        weighted({ dotfiles: 3 }),
+        weighted({ dotfiles: 3, seed: 1, financy: 1 }),
+        focused([`financy`]),
+        focused([`dotfiles`, `dotfiles`]),
+        priorities({ ...SEED_FIRST, waitHours: 49 }, PRIORITY_DEFAULTS),
+        priorities({ ...SEED_FIRST, mode: `fair` }, PRIORITY_DEFAULTS),
+        priorities(missing, PRIORITY_DEFAULTS),
+        priorities({ ...SEED_FIRST, extra: 1 }, PRIORITY_DEFAULTS),
+        { value: SEED_FIRST, expected: PRIORITY_DEFAULTS, more: true },
+      ]
+    ) {
+      const response = await world.call(`engine.priorities.set`, payload)
+      expect(response.status, JSON.stringify(payload)).toBe(400)
+      expect((await response.json()).error.reason).toBe(`PRIORITIES_INVALID`)
+    }
+    expect(await written(world.sql)).toEqual(before)
+    expect(await world.notices()).toEqual([])
+  })
+})
+
 for (const role of [UserRole.VIEWER, UserRole.OPERATOR, UserRole.SUPERVISOR]) {
-  Deno.test(`role ${role} is 403 ENGINE_ADMIN_ONLY on every set, and writes nothing`, async () => {
+  Deno.test(`role ${role} is 403 ENGINE_ADMIN_ONLY on every set, the priorities' too, and writes nothing`, async () => {
     await withWorld(async (world) => {
       const call = engineCalls(world.app, await account(world.sql, role), () => NOW)
       const before = await written(world.sql)
@@ -320,6 +499,8 @@ for (const role of [UserRole.VIEWER, UserRole.OPERATOR, UserRole.SUPERVISOR]) {
           [`engine.project.live`, live(`dotfiles`, true)],
           [`engine.ceiling.set`, ceiling(2, 0)],
           [`engine.load_limits.set`, limits(BUSIER, DEFAULTS)],
+          [`engine.priorities.set`, priorities(SEED_FIRST, PRIORITY_DEFAULTS)],
+          [`engine.priorities.set`, priorities(SEED_FIRST, PRIORITY_DEFAULTS)],
         ] as const
       ) {
         const response = await call(name, payload)
@@ -439,7 +620,7 @@ Deno.test(`a stop of a project without a page is 404 and an invalid reason or bo
   })
 })
 
-Deno.test(`without the second factor (401), cross-site (403) or signed out (401), no set writes anything`, async () => {
+Deno.test(`without the second factor (401), cross-site (403) or signed out (401), no set writes anything, the priorities' neither`, async () => {
   await withWorld(async (world) => {
     const before = await written(world.sql)
     const pending = engineCalls(
@@ -459,6 +640,7 @@ Deno.test(`without the second factor (401), cross-site (403) or signed out (401)
         [`engine.project.stop`, stop(`broken CI`, null)],
         [`engine.ceiling.set`, ceiling(2, 0)],
         [`engine.load_limits.set`, limits(BUSIER, DEFAULTS)],
+        [`engine.priorities.set`, priorities(SEED_FIRST, PRIORITY_DEFAULTS)],
       ] as const
     ) {
       expect((await pending(name, payload)).status, name).toBe(401)

@@ -10,6 +10,7 @@ import { setProjectLive } from "@server/engine-settings/live.ts"
 import { setProjectStop } from "@server/engine-settings/stop.ts"
 import { setCeiling } from "@server/engine-settings/ceiling.ts"
 import { setLoadLimits } from "@server/engine-settings/load-limits.ts"
+import { setPriorities } from "@server/engine-settings/priorities.ts"
 import type { EngineHandlerDependencies } from "../features/engine/handlers.ts"
 import { sql } from "../services/db.ts"
 
@@ -33,4 +34,5 @@ export const engineDependencies: EngineHandlerDependencies = {
     setProjectAccount(sql, name, value, expected, actor),
   setCeiling: (value, expected, actor) => setCeiling(sql, value, expected, actor),
   setLoadLimits: (value, expected, actor) => setLoadLimits(sql, value, expected, actor),
+  setPriorities: (value, expected, actor, now) => setPriorities(sql, value, expected, actor, now),
 }

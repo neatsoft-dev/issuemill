@@ -168,6 +168,9 @@ export default {
   "Reason.LOAD_LIMITS_CHANGED": "你打开此页面后，负载上限已被更改。未保存任何内容。",
   "Reason.LOAD_LIMITS_INVALID":
     "请选择整数：CPU 压力为 0 到 100，其余为 0 到 99，0 表示关闭。未保存任何内容。",
+  "Reason.PRIORITIES_CHANGED": "自你打开此页面后，优先级已更改。未保存任何内容。",
+  "Reason.PRIORITIES_INVALID":
+    "每个项目列出一次，每个项目的权重为 0 到 10 的整数，只对列出的项目开启聚焦，选择分享或严格，最长等待为 0 到 48 小时。未保存任何内容。",
   "Reason.PROJECT_LIVE_INVALID": "请选择正式运行或影子模式。未保存任何内容。",
   "Reason.PROJECT_STOP_CHANGED": "你打开此页面后，停止状态已被更改。未保存任何内容。",
   "Reason.PROJECT_STOP_INVALID": "请填写 1 到 300 个字符的原因，或解除停止。未保存任何内容。",

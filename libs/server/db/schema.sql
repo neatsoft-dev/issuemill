@@ -2690,6 +2690,26 @@ CREATE TABLE engine_load_limits (
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
 );
 
+-- The new engine's own project priorities (docs/engine-queue.md, "Set the priorities"): each
+-- project's place, weight and "Focus today" end (NULL: off), and the share mode and longest wait.
+-- The policy row exists once they are set here; without it the mirrored priorities hold.
+CREATE TABLE project_priorities (
+    project TEXT PRIMARY KEY,
+    position INT4 NOT NULL CHECK (position >= 0),
+    weight INT4 NOT NULL CHECK (weight BETWEEN 0 AND 10),
+    focus_until TIMESTAMPTZ(3),
+    updated_by INT4 NOT NULL,
+    updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
+);
+
+CREATE TABLE engine_priority_policy (
+    id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
+    mode TEXT NOT NULL CHECK (mode IN ('share', 'strict')),
+    wait_hours INT4 NOT NULL CHECK (wait_hours BETWEEN 0 AND 48),
+    updated_by INT4 NOT NULL,
+    updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
+);
+
 -- The tick's gate sweep (docs/engine-queue.md): when the last sweep started, one row at most, and
 -- each PR head it adopted.
 CREATE TABLE gate_sweep (

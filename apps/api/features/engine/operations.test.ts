@@ -9,6 +9,7 @@ import {
   ENGINE_ERROR_MESSAGES,
   type EngineFixedCode,
   type LoadLimits,
+  type Priorities,
   type ProjectCheck,
   type RunStop,
   type WaitingAnswer,
@@ -32,6 +33,7 @@ import {
   EngineCeilingSetCommand,
   EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
+  EnginePrioritiesSetCommand,
   EngineProjectAccountCommand,
   EngineProjectAddCommand,
   EngineProjectLeadLimitCommand,
@@ -49,6 +51,7 @@ import {
   createEngineCeilingSetHandler,
   createEngineLoadLimitsSetHandler,
   createEnginePauseSetHandler,
+  createEnginePrioritiesSetHandler,
   createEngineProjectAccountHandler,
   createEngineProjectAddHandler,
   createEngineProjectLeadLimitHandler,
@@ -86,6 +89,14 @@ const STATES: Record<string, Exclude<ProjectCheck, `free`>> = {
 const TODAY_MICROS = 12_500_000
 /** The load limits the fake store starts with: the old engine's defaults. */
 const LIMITS: LoadLimits = { pressure: 40, ci: 4, pressureOther: 20, ciOther: 2, finishCap: 2 }
+/** The priorities the fake store starts with: two projects, the old engine's defaults. */
+const PRIORITIES: Priorities = {
+  order: [`seed`, `financy`],
+  weights: { seed: 1, financy: 1 },
+  focus: [],
+  mode: `share`,
+  waitHours: 6,
+}
 
 /**
  * The engine operations as the API serves them: `POST /api/call/<name>` over a command bus with
@@ -114,6 +125,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   const stopped = new Map<string, string>()
   const ceilingSets: [number, number, Audit][] = []
   const loadLimitSets: [LoadLimits, LoadLimits, Audit][] = []
+  const prioritySets: [Priorities, Priorities, Audit, Date][] = []
   const registered = new Set(Object.keys(STATES))
   const limits = new Map([[`seed`, 2]])
   const live = new Set<string>()
@@ -121,6 +133,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   let pause: string | null = null
   let ceiling = 0
   let loadLimits: LoadLimits = LIMITS
+  let priorities: Priorities = PRIORITIES
   const bus = new CommandBus()
   bus.use(createSessionGate([]))
   bus.use(createIdempotencyMiddleware({ store: new MemoryIdempotencyStore({}) }))
@@ -255,6 +268,21 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       loadLimits = value
       return Promise.resolve({ outcome: `set` as const, change })
     },
+    setPriorities: (value: Priorities, expected: Priorities, actor: Audit, at: Date) => {
+      prioritySets.push([value, expected, actor, at])
+      const current = priorities
+      const change = { priorities: value, previous: current }
+      const same = (a: Priorities, b: Priorities) => JSON.stringify(a) === JSON.stringify(b)
+      if (same(value, current)) return Promise.resolve({ outcome: `unchanged` as const, change })
+      if (value.order.length !== current.order.length) {
+        return Promise.resolve({ outcome: `invalid` as const })
+      }
+      if (!same(current, expected)) {
+        return Promise.resolve({ outcome: `changed` as const, current })
+      }
+      priorities = value
+      return Promise.resolve({ outcome: `set` as const, change })
+    },
   }
   bus.register(EngineAnswerCommand, createEngineAnswerHandler(dependencies))
   bus.register(EngineAnswerUndoCommand, createEngineAnswerUndoHandler(dependencies))
@@ -268,6 +296,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   bus.register(EngineProjectAccountCommand, createEngineProjectAccountHandler(dependencies))
   bus.register(EngineCeilingSetCommand, createEngineCeilingSetHandler(dependencies))
   bus.register(EngineLoadLimitsSetCommand, createEngineLoadLimitsSetHandler(dependencies))
+  bus.register(EnginePrioritiesSetCommand, createEnginePrioritiesSetHandler(dependencies))
   const logged: unknown[][] = []
   const route = createCallRoute({
     operations: createEngineOperations({
@@ -283,6 +312,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       setProjectAccount: (command) => bus.execute(command),
       setCeiling: (command) => bus.execute(command),
       setLoadLimits: (command) => bus.execute(command),
+      setPriorities: (command) => bus.execute(command),
     }),
     mapError: toRequestError,
     log: (...data) => logged.push(data),
@@ -318,6 +348,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
     accountSets,
     ceilingSets,
     loadLimitSets,
+    prioritySets,
     logged,
     writes: () => [
       answers,
@@ -332,6 +363,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       accountSets,
       ceilingSets,
       loadLimitSets,
+      prioritySets,
     ],
   }
 }
@@ -372,6 +404,7 @@ describe(`engine operations`, () => {
       setProjectAccount: () => Promise.reject(new Error(`not sent`)),
       setCeiling: () => Promise.reject(new Error(`not sent`)),
       setLoadLimits: () => Promise.reject(new Error(`not sent`)),
+      setPriorities: () => Promise.reject(new Error(`not sent`)),
     })
     expect(Object.entries(operations).map(([name, { kind }]) => [name, kind])).toEqual([
       [`engine.answer`, `command`],
@@ -386,6 +419,7 @@ describe(`engine operations`, () => {
       [`engine.project.account`, `command`],
       [`engine.ceiling.set`, `command`],
       [`engine.load_limits.set`, `command`],
+      [`engine.priorities.set`, `command`],
     ])
   })
 
@@ -485,6 +519,7 @@ const WRITES = [
   [`engine.project.account`, json({ name: `seed`, value: `neatsoft`, expected: `personal` })],
   [`engine.ceiling.set`, json({ value: 2, expected: 0 })],
   [`engine.load_limits.set`, json({ value: { ...LIMITS, pressure: 60 }, expected: LIMITS })],
+  [`engine.priorities.set`, json({ value: { ...PRIORITIES, waitHours: 0 }, expected: PRIORITIES })],
 ] as const
 
 describe(`engine operations need the administrator role`, () => {
@@ -1436,5 +1471,77 @@ describe(`engine.load_limits.set over POST /api/call`, () => {
     const off = { pressure: 0, ci: 0, pressureOther: 0, ciOther: 0, finishCap: 0 }
     expect((await call(`engine.load_limits.set`, limitsBody(top))).status).toBe(200)
     expect((await call(`engine.load_limits.set`, limitsBody(off, top))).status).toBe(200)
+  })
+})
+
+const prioritiesBody = (value: unknown, expected: unknown = PRIORITIES) => json({ value, expected })
+const FOCUSED: Priorities = {
+  order: [`financy`, `seed`],
+  weights: { seed: 0, financy: 10 },
+  focus: [`financy`],
+  mode: `strict`,
+  waitHours: 48,
+}
+
+describe(`engine.priorities.set over POST /api/call`, () => {
+  it(`sets the priorities at the clock's time and answers them with the ones before`, async () => {
+    const { call, prioritySets } = harness()
+    const response = await call(`engine.priorities.set`, prioritiesBody(FOCUSED))
+    expect(await response.json()).toEqual({ result: { priorities: FOCUSED, previous: PRIORITIES } })
+    expect(prioritySets.map(([value, expected, actor, at]) => [value, expected, actor.userId, at]))
+      .toEqual([[FOCUSED, PRIORITIES, USER, NOW]])
+  })
+
+  it(`answers 409 PRIORITIES_CHANGED with the priorities now in its details`, async () => {
+    const { call } = harness()
+    await call(`engine.priorities.set`, prioritiesBody(FOCUSED))
+
+    const stale = prioritiesBody({ ...PRIORITIES, waitHours: 0 })
+    expect(await refusal(await call(`engine.priorities.set`, stale))).toMatchObject({
+      status: 409,
+      reason: `PRIORITIES_CHANGED`,
+      message: `The priorities changed since you opened this page. Nothing was saved.`,
+      details: { code: `PRIORITIES_CHANGED`, current: FOCUSED },
+    })
+  })
+
+  it(`answers 400 PRIORITIES_INVALID for any payload that is no PrioritiesBody, setting nothing`, async () => {
+    const { call, prioritySets } = harness()
+    const { waitHours: _, ...missing } = PRIORITIES
+    const weights = (seed: unknown) => ({ ...PRIORITIES, weights: { seed, financy: 1 } })
+    const bodies = [
+      prioritiesBody(weights(11)),
+      prioritiesBody(weights(-1)),
+      prioritiesBody(weights(1.5)),
+      prioritiesBody(weights(`1`)),
+      prioritiesBody({ ...PRIORITIES, waitHours: 49 }),
+      prioritiesBody({ ...PRIORITIES, waitHours: -1 }),
+      prioritiesBody({ ...PRIORITIES, mode: `fair` }),
+      prioritiesBody({ ...PRIORITIES, order: [`seed`, `../etc`] }),
+      prioritiesBody({ ...PRIORITIES, focus: `seed` }),
+      prioritiesBody(missing),
+      prioritiesBody({ ...PRIORITIES, extra: 1 }),
+      prioritiesBody(FOCUSED, { ...PRIORITIES, waitHours: -1 }),
+      prioritiesBody(FOCUSED, missing),
+      prioritiesBody(FOCUSED, null),
+      json({ value: FOCUSED }),
+      json({ value: FOCUSED, expected: PRIORITIES, project: `seed` }),
+      `null`,
+    ]
+    for (const body of bodies) {
+      expect(await refusal(await call(`engine.priorities.set`, body)), body)
+        .toMatchObject(refused(400, `PRIORITIES_INVALID`))
+    }
+    expect(ENGINE_ERROR_MESSAGES.PRIORITIES_INVALID).toBe(
+      `List every project once, each with a whole weight from 0 to 10, turn focus on for listed projects only, choose share or strict, and a longest wait from 0 to 48 hours. Nothing was saved.`,
+    )
+    expect(prioritySets).toEqual([])
+  })
+
+  it(`answers 400 PRIORITIES_INVALID when the store finds the order does not fit the projects`, async () => {
+    const { call } = harness()
+    const short = prioritiesBody({ ...PRIORITIES, order: [`seed`] })
+    expect(await refusal(await call(`engine.priorities.set`, short)))
+      .toMatchObject(refused(400, `PRIORITIES_INVALID`))
   })
 })

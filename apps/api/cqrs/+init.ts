@@ -44,6 +44,7 @@ import {
   EngineCeilingSetCommand,
   EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
+  EnginePrioritiesSetCommand,
   EngineProjectAccountCommand,
   EngineProjectAddCommand,
   EngineProjectLeadLimitCommand,
@@ -122,6 +123,7 @@ import { engineProjectStopHandler } from "@api/cqrs/command-handlers/engine-proj
 import { engineProjectAccountHandler } from "@api/cqrs/command-handlers/engine-project-account.ts"
 import { engineCeilingSetHandler } from "@api/cqrs/command-handlers/engine-ceiling-set.ts"
 import { engineLoadLimitsSetHandler } from "@api/cqrs/command-handlers/engine-load-limits-set.ts"
+import { enginePrioritiesSetHandler } from "@api/cqrs/command-handlers/engine-priorities-set.ts"
 import { preferencesGetHandler } from "@api/cqrs/query-handlers/preferences-get.ts"
 import { preferencesSaveHandler } from "@api/cqrs/command-handlers/preferences-save.ts"
 import { preferencesDeviceHandler } from "@api/cqrs/command-handlers/preferences-device.ts"
@@ -293,6 +295,7 @@ commandBus.register(EngineProjectStopCommand, engineProjectStopHandler)
 commandBus.register(EngineProjectAccountCommand, engineProjectAccountHandler)
 commandBus.register(EngineCeilingSetCommand, engineCeilingSetHandler)
 commandBus.register(EngineLoadLimitsSetCommand, engineLoadLimitsSetHandler)
+commandBus.register(EnginePrioritiesSetCommand, enginePrioritiesSetHandler)
 commandBus.register(PreferencesSaveCommand, preferencesSaveHandler)
 commandBus.register(PreferencesDeviceCommand, preferencesDeviceHandler)
 commandBus.register(GroupCreateCommand, groupCreateHandler)

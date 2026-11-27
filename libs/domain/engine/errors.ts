@@ -11,6 +11,12 @@ import {
 import { MAX_DAILY_BUDGET_USD } from "./overview.ts"
 import { PAUSE_REASON_MAX, PAUSE_UNTIL_MAX_DAYS, type PauseErrorCode } from "./pause.ts"
 import {
+  MAX_WAIT_HOURS,
+  MAX_WEIGHT,
+  type Priorities,
+  type PrioritiesErrorCode,
+} from "./priorities.ts"
+import {
   type LeadLimitErrorCode,
   MAX_PROJECT_LEADS,
   type ProjectAddErrorCode,
@@ -22,8 +28,8 @@ import type { RunStopErrorCode } from "./run.ts"
 /**
  * Why an engine operation was refused: the person is below administrator, an answer or Undo was
  * refused, a stop was refused, the run does not exist, "Add project" refused a name, the project
- * has no page, or a lead limit, a live set, a project stop, the daily budget, the pause, the ceiling
- * or the load limits were refused.
+ * has no page, or a lead limit, a live set, a project stop, the daily budget, the pause, the ceiling,
+ * the load limits or the priorities were refused.
  */
 export type EngineErrorCode =
   | `ENGINE_ADMIN_ONLY`
@@ -40,6 +46,7 @@ export type EngineErrorCode =
   | PauseErrorCode
   | CeilingErrorCode
   | LoadLimitsErrorCode
+  | PrioritiesErrorCode
 
 /** A refusal that names the number now, because the page showed another one. */
 export type EngineNumberChangedCode = `LEAD_LIMIT_CHANGED` | `BUDGET_CHANGED` | `CEILING_CHANGED`
@@ -49,6 +56,7 @@ export type EngineChangedCode =
   | EngineNumberChangedCode
   | EngineReasonChangedCode
   | `LOAD_LIMITS_CHANGED`
+  | `PRIORITIES_CHANGED`
 
 /** A refusal that names the reason now, `null` for none, because the page showed another one. */
 export type EngineReasonChangedCode = `PAUSE_CHANGED` | `PROJECT_STOP_CHANGED` | `ACCOUNT_CHANGED`
@@ -92,6 +100,8 @@ export const ENGINE_ERROR_MESSAGES: Record<EngineFixedCode, string> = {
     `Choose a whole number from 0 to ${MAX_LEAD_CEILING}, where 0 is no ceiling. Nothing was saved.`,
   LOAD_LIMITS_INVALID:
     `Choose whole numbers: CPU pressure from 0 to ${MAX_PRESSURE_PERCENT}, the rest from 0 to ${MAX_LOAD_COUNT}, where 0 is off. Nothing was saved.`,
+  PRIORITIES_INVALID:
+    `List every project once, each with a whole weight from 0 to ${MAX_WEIGHT}, turn focus on for listed projects only, choose share or strict, and a longest wait from 0 to ${MAX_WAIT_HOURS} hours. Nothing was saved.`,
 }
 
 /**
@@ -105,6 +115,7 @@ export const ENGINE_CHANGED_MESSAGES:
     PROJECT_STOP_CHANGED: (current: string | null) => string
     ACCOUNT_CHANGED: (current: string | null) => string
     LOAD_LIMITS_CHANGED: (current: LoadLimits) => string
+    PRIORITIES_CHANGED: (current: Priorities) => string
   } = {
     LEAD_LIMIT_CHANGED: (current) =>
       `The lead limit changed since you opened this page. It's now ${current}. Nothing was saved.`,
@@ -125,6 +136,9 @@ export const ENGINE_CHANGED_MESSAGES:
     // Five numbers are too many for one sentence; the page shows them from `details.current`.
     LOAD_LIMITS_CHANGED: () =>
       `The load limits changed since you opened this page. Nothing was saved.`,
+    // A whole order is too long for one sentence; the page shows it from `details.current`.
+    PRIORITIES_CHANGED: () =>
+      `The priorities changed since you opened this page. Nothing was saved.`,
   }
 
 /**
@@ -133,20 +147,21 @@ export const ENGINE_CHANGED_MESSAGES:
  */
 export class EngineError extends Error {
   /** The value now, for a {@link EngineChangedCode}; else `undefined`. */
-  readonly current?: number | string | null | LoadLimits
+  readonly current?: number | string | null | LoadLimits | Priorities
   constructor(code: EngineFixedCode)
   constructor(code: EngineNumberChangedCode, current: number)
   constructor(code: EngineReasonChangedCode, current: string | null)
   constructor(code: `LOAD_LIMITS_CHANGED`, current: LoadLimits)
+  constructor(code: `PRIORITIES_CHANGED`, current: Priorities)
   constructor(
     public readonly code: EngineErrorCode,
-    current?: number | string | null | LoadLimits,
+    current?: number | string | null | LoadLimits | Priorities,
   ) {
     super(
       current === undefined
         ? ENGINE_ERROR_MESSAGES[code as EngineFixedCode]
         : (ENGINE_CHANGED_MESSAGES[code as EngineChangedCode] as (
-          value: number | string | null | LoadLimits,
+          value: number | string | null | LoadLimits | Priorities,
         ) => string)(current),
     )
     this.name = `EngineError`

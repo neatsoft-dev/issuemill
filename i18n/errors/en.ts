@@ -127,6 +127,10 @@ export default {
     "The load limits changed since you opened this page. Nothing was saved.",
   "Reason.LOAD_LIMITS_INVALID":
     "Choose whole numbers: CPU pressure from 0 to 100, the rest from 0 to 99, where 0 is off. Nothing was saved.",
+  "Reason.PRIORITIES_CHANGED":
+    "The priorities changed since you opened this page. Nothing was saved.",
+  "Reason.PRIORITIES_INVALID":
+    "List every project once, each with a whole weight from 0 to 10, turn focus on for listed projects only, choose share or strict, and a longest wait from 0 to 48 hours. Nothing was saved.",
   "Reason.CATEGORY_NOT_EMPTY": "This category still has items. Move or delete them first.",
   "Reason.CATEGORY_NOT_FOUND": "This category no longer exists. Pick another one.",
   "Reason.CATEGORY_REQUIRED":

@@ -17,6 +17,7 @@ import type {
   LeadLimitChange,
   LoadLimitsChange,
   PauseChange,
+  PrioritiesChange,
   ProjectAccountChange,
   ProjectLiveChange,
   ProjectStopChange,
@@ -220,5 +221,11 @@ export class EngineCeilingSetCommand implements Command<EngineWritePayload, Ceil
 /** An administrator sets the new engine's own load-hold limits (docs/engine-queue.md). */
 export class EngineLoadLimitsSetCommand implements Command<EngineWritePayload, LoadLimitsChange> {
   __resultType?: LoadLimitsChange
+  constructor(public data: EngineWritePayload) {}
+}
+
+/** An administrator sets the new engine's own project priorities (docs/engine-queue.md). */
+export class EnginePrioritiesSetCommand implements Command<EngineWritePayload, PrioritiesChange> {
+  __resultType?: PrioritiesChange
   constructor(public data: EngineWritePayload) {}
 }

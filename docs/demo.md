@@ -140,6 +140,9 @@ updates the demo in the same PR:
 - **The engine's own load limits** (`engine_load_limits`,
   [engine-queue.md](engine-queue.md#set-the-load-limits)) are wiped like the rest and seeded with
   nothing: a demo server runs no engine.
+- **The engine's own priorities** (`project_priorities` and `engine_priority_policy`,
+  [engine-queue.md](engine-queue.md#set-the-priorities)) are wiped like the rest and seeded with
+  nothing: a demo server runs no engine.
 - **The engine's own pause and usage** (`engine_pause` and `engine_usage`,
   [engine-queue.md](engine-queue.md#what-it-reads)) are wiped like the rest and seeded with nothing:
   a demo server runs no engine.

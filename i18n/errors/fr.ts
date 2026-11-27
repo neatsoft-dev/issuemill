@@ -205,6 +205,10 @@ export default {
     "Les limites de charge ont changé depuis que vous avez ouvert cette page. Rien n’a été enregistré.",
   "Reason.LOAD_LIMITS_INVALID":
     "Choisissez des nombres entiers : pression CPU de 0 à 100, le reste de 0 à 99 ; 0 signifie désactivé. Rien n’a été enregistré.",
+  "Reason.PRIORITIES_CHANGED":
+    "Les priorités ont changé depuis que vous avez ouvert cette page. Rien n’a été enregistré.",
+  "Reason.PRIORITIES_INVALID":
+    "Indiquez chaque projet une seule fois, chacun avec un poids entier de 0 à 10, activez le focus seulement sur des projets listés, choisissez partage ou strict, et une attente maximale de 0 à 48 heures. Rien n’a été enregistré.",
   "Reason.PROJECT_LIVE_INVALID": "Choisissez en direct ou mode fantôme. Rien n’a été enregistré.",
   "Reason.PROJECT_STOP_CHANGED":
     "L’arrêt a changé depuis l’ouverture de cette page. Rien n’a été enregistré.",

@@ -15,6 +15,7 @@ import {
   WEEKLY_STOP,
 } from "@domain/engine"
 import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
+import { readPriorities } from "@server/engine-settings/priorities.ts"
 import { EMPTY_PARK_RUNS, type EndedRun } from "./holds.ts"
 import { readOwnIdleHolds } from "./idle-hold.ts"
 import { type Inputs, planningOf, readPaused, type Usage, USAGE_MAX_AGE_MS } from "./mirror.ts"
@@ -168,8 +169,8 @@ export async function readOwnRuns(tx: postgres.Sql, live: ReadonlySet<string>): 
 }
 
 /**
- * `mirrored` with the pause, budget, lead limits, project stops, focus and usage replaced by the new
- * engine's own, the projects' accounts and each held account's reason added (`accountStop`), read
+ * `mirrored` with the pause, budget, lead limits, project stops, focus (in the priorities' order),
+ * "Focus today" and usage replaced by the new engine's own, the projects' accounts and each held account's reason added (`accountStop`), read
  * inside the tick's transaction, and the ceiling and the load-hold limits too once they are
  * set here. A focus repository
  * the mirror gives no lead limit keeps its mirrored planning order and input too, so it is not
@@ -210,7 +211,13 @@ export async function ownInputs(
     SELECT project, reason FROM project_stops`
   const projects = await readOwnProjects(tx)
   const repoAccounts = new Map(projects.map((p) => [p.repo, accountOf(accounts, p.name)]))
-  const focus = projects.filter((p) => p.leads > 0).map((p) => p.repo)
+  // The order and "Focus today" are the priorities in force: the own ones once set here, and then
+  // `engine_project_priorities` is not read (docs/engine-queue.md, "Set the priorities").
+  const priorities = await readPriorities(tx, now)
+  const byName = new Map(projects.map((p) => [p.name, p]))
+  const focus = priorities.order.filter((name) => byName.get(name)!.leads > 0)
+    .map((name) => byName.get(name)!.repo)
+  const focusToday = priorities.focus.map((name) => byName.get(name)!.repo)
   const planning = await tx<{ key: string; value: string }[]>`
     SELECT key, value FROM engine_meta
      WHERE key LIKE 'planner_order:%' OR key LIKE 'planner_input:%'`
@@ -237,6 +244,7 @@ export async function ownInputs(
       repoAccounts,
       accountHolds,
       focus,
+      focusToday,
       // Read for the record only: a live pass holds each account on its own reading instead.
       usage: ownUsage(usage.get(DEFAULT_ACCOUNT), now),
     },

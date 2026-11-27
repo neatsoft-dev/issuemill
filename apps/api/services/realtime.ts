@@ -172,6 +172,8 @@ const ENGINE_ERROR_CODES: Record<
   CEILING_CHANGED: "conflict",
   LOAD_LIMITS_INVALID: "bad_request",
   LOAD_LIMITS_CHANGED: "conflict",
+  PRIORITIES_INVALID: "bad_request",
+  PRIORITIES_CHANGED: "conflict",
 }
 
 /** The REST routes' names for the idempotency refusals, so both transports give one reason. */

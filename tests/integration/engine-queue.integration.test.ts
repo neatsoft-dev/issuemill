@@ -32,6 +32,7 @@ import type { LoadSignals } from "@server/engine-queue/load-hold.ts"
 import { PLAN_MAX_AGE_MS, PLAN_MIN_GAP_MS } from "@server/engine-queue/plan.ts"
 import { leadBriefText, NO_WHY } from "@server/engine-queue/starter.ts"
 import { ownInputs } from "@server/engine-queue/own-settings.ts"
+import { readPriorities } from "@server/engine-settings/priorities.ts"
 import { NO_FOCUS, USAGE_UNKNOWN } from "@server/engine-queue/stops.ts"
 import { claimParked, claimPlan, readBriefItem } from "@server/engine-queue/store.ts"
 import { STALE_NOTE, tick } from "@server/engine-queue/tick.ts"
@@ -2085,6 +2086,112 @@ Deno.test(`the own focus lists mirrored projects by position, then added ones, e
       await ownInputs(tx as unknown as postgres.Sql, await readInputs(tx, NOW), NOW, new Set())
     )
     expect(inputs.focus).toEqual([FINANCY, `spy4x/seed`, `spy4x/oko`])
+  })
+})
+
+/** The own priority row of project `name`, as `engine.priorities.set` writes it. */
+const ownPriority = (sql: postgres.Sql, name: string, position: number, until: Date | null) =>
+  sql`INSERT INTO project_priorities (project, position, weight, focus_until, updated_by)
+    VALUES (${name}, ${position}, 1, ${until}, 1)`
+
+/** The own priority policy row: the priorities are set here from then on. */
+const ownPolicy = (sql: postgres.Sql) =>
+  sql`INSERT INTO engine_priority_policy (mode, wait_hours, updated_by) VALUES ('share', 6, 1)`
+
+/** The inputs of a pass where financy is live, as the tick reads them. */
+const livePassInputs = (sql: postgres.Sql) =>
+  sql.begin(async (tx) =>
+    await ownInputs(
+      tx as unknown as postgres.Sql,
+      await readInputs(tx, NOW),
+      NOW,
+      new Set([`financy`]),
+    )
+  )
+
+const LATER = new Date(`2026-11-12T17:00:00.000Z`)
+
+Deno.test(`with no live project, own priorities are ignored and the mirrored focus today holds`, async () => {
+  await withSchema(async (sql) => {
+    await focusAndSeed(sql)
+    await project(sql, OKO, 5, 2)
+    await planned(sql, OKO)
+    await focusUntil(sql, `seed`, `2026-11-12T05:00:00.001Z`)
+    // Set here: oko focused and seed not, the other way round from the mirror.
+    await ownPolicy(sql)
+    await ownPriority(sql, `oko`, 0, LATER)
+    await ownPriority(sql, `seed`, 1, null)
+    await tick(deps(sql, open(open(github(), SEED, P1(2)), OKO, P1(3)), BETWEEN))
+    expect(await held(sql)).toEqual([
+      [DecisionKind.WouldStart, `${SEED}#2`, START],
+      [DecisionKind.Skipped, `${OKO}#3`, FOR_FOCUS],
+    ])
+  })
+})
+
+Deno.test(`with a live project and no priorities set here, the mirrored focus today holds`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await project(sql, SEED, 0, 1)
+    await focusUntil(sql, `seed`, `2026-11-20`)
+    expect((await livePassInputs(sql)).focusToday).toEqual([SEED])
+  })
+})
+
+Deno.test(`with a live project and priorities set here, engine_project_priorities is not read: an own focus off wins over the mirrored one`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await project(sql, SEED, 0, 1)
+    await focusUntil(sql, `seed`, `2026-11-20`)
+    await ownPolicy(sql)
+    await ownPriority(sql, `financy`, 0, null)
+    await ownPriority(sql, `seed`, 1, null)
+    expect((await livePassInputs(sql)).focusToday).toEqual([])
+  })
+})
+
+Deno.test(`with a live project, an own priorities focus whose end has passed is off`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await project(sql, SEED, 0, 1)
+    await ownPolicy(sql)
+    await ownPriority(sql, `seed`, 0, new Date(NOW.getTime() - 1))
+    expect((await livePassInputs(sql)).focusToday).toEqual([])
+    await sql`UPDATE project_priorities SET focus_until = ${LATER}`
+    expect((await livePassInputs(sql)).focusToday).toEqual([SEED])
+  })
+})
+
+Deno.test(`with a live project, the own priorities order puts seed first in the focus, over the mirrored order`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await project(sql, SEED, 1, 1)
+    await ownPolicy(sql)
+    await ownPriority(sql, `seed`, 0, null)
+    await ownPriority(sql, `financy`, 1, null)
+    expect((await livePassInputs(sql)).focus).toEqual([SEED, FINANCY])
+  })
+})
+
+Deno.test(`a project registered after the priorities were set comes after the own order, weight 1, no focus`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await project(sql, SEED, 1, 1)
+    await ownPolicy(sql)
+    await ownPriority(sql, `seed`, 0, LATER)
+    await ownPriority(sql, `financy`, 1, null)
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('oko', ${OKO})`
+    await sql`INSERT INTO project_lead_limits (project, max_leads, updated_by) VALUES ('oko', 1, 1)`
+    expect(await readPriorities(sql, NOW)).toEqual({
+      order: [`seed`, `financy`, `oko`],
+      weights: { seed: 1, financy: 1, oko: 1 },
+      focus: [`seed`],
+      mode: `share`,
+      waitHours: 6,
+    })
+    const inputs = await livePassInputs(sql)
+    expect(inputs.focus).toEqual([SEED, FINANCY, OKO])
+    expect(inputs.focusToday).toEqual([SEED])
   })
 })
 

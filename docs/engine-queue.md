@@ -27,7 +27,7 @@ The tick writes only this instance's tables, never the mirror's or GitHub.
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | The mirror           | The old engine's settings (paused, daily budget, overall ceiling, load limits, each repository's planner order and planning input), projects and lead limits, runs, events, the issues its queue claimed, its queue rows' handoffs, merges and merge flags, its red mains, and its releases (never their recipes). |
 | The usage cache      | Session and weekly usage, as the old engine cached it, on a pass with no live project. The tick never runs `claude -p /usage`; the dispatcher does, for `engine_usage`.                          |
-| Own settings         | On a pass with a live project: the pause, daily budget, lead limits, focus, usage, ceiling and load limits in the table below.                                                                    |
+| Own settings         | On a pass with a live project: the pause, daily budget, lead limits, focus, priorities, usage, ceiling and load limits in the table below.                                                        |
 | GitHub, through `gh` | Focus repositories' issues and milestones, tooling fixes from `spy4x/dotfiles` and `spy4x/ringmaster`, blockers, stale claims, the checks of pull requests a handoff names, and every 10 minutes "Waiting on you" and the owner's open PRs with their comments (the gate sweep). |
 | This instance's `runs` | The new engine's running runs, which take lead slots as the old engine's do, and today's spend: each run's cost or, without one, its estimate, added to the old engine's. For a live project also its ended runs and finishing marks (table below). |
 
@@ -44,7 +44,8 @@ changing once the old engine is off (`own-settings.ts`):
 | Pause           | `engine_pause` ([engine-pause.md](engine-pause.md)): a row means paused, unless its `until` is at or before the pass's clock. The mirrored pause is ignored, by the stops, the gate sweep and the dispatcher. |
 | Daily budget    | `daily_budget` ([engine-budget.md](engine-budget.md)), else $300. The mirrored budget is ignored.                                              |
 | Lead limits     | `v_lead_limits` ([engine-projects.md](engine-projects.md#set-the-lead-limit)), in the tick and the dispatcher.                                 |
-| Focus           | The registered projects, mirrored or added here, whose limit in `v_lead_limits` is above 0.                                                    |
+| Focus           | The registered projects, mirrored or added here, whose limit in `v_lead_limits` is above 0, in the priorities' order. |
+| Priorities      | The order and "Focus today" from `project_priorities` and `engine_priority_policy` once set here ([Set the priorities](#set-the-priorities)), and then `engine_project_priorities` is not read; before that, the registration order and the mirrored `focus_until`. |
 | Usage           | `engine_usage`, one row per Claude account, which each run of the account fills from its stream, and the dispatcher's weekly fallback for `personal` ([Accounts](#accounts)). No row, a reading 15 minutes old or more, or one dated in the future is unknown, unless a window at its stop has not reset yet: that window still holds. With a live project, an account with no sign-in (`engine_accounts`), session usage at 90% or weekly at 95% holds only the projects on that account, and so does `personal` with its usage unknown; the others go on. |
 | Overall ceiling | `engine_ceiling` ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)), 0 meaning none, in the tick and the dispatcher; with no row, the mirrored `max_leads`. |
 | Load limits     | `engine_load_limits` ([Set the load limits](#set-the-load-limits)), all five at once; with no row, the mirrored ones. |
@@ -171,7 +172,10 @@ The rest runs in one transaction; another tick running at the same time makes th
    step 4 ends it first. Each held pass adds a row to `tick_load_holds`.
 
    **The focus** is the first project with a lead limit above 0, by position, plus every registered
-   project whose `focus_until` is later than now, lead limit or not. An item belongs to it when its
+   project whose `focus_until` is later than now, lead limit or not. A pass with no live project
+   takes the position and `focus_until` from the mirror (`engine_projects.position`,
+   `engine_project_priorities.focus_until`); a pass with a live project takes both from the
+   priorities in force ([Set the priorities](#set-the-priorities)). An item belongs to it when its
    issue is in a focus repository, it is an unblock item whose root is, or a queued or waiting focus
    row reaches it through `waits_on`, however many rows lie between.
 
@@ -1040,6 +1044,61 @@ Only a pass with a live project reads the row; with no project live, the tick ke
 limits, like every other setting. The set never writes the mirrored `engine_meta` nor the old
 engine's file. The Limits page shows and sets them ([limits-page.md](limits-page.md)); the
 command also goes over the socket or `POST /api/call/engine.load_limits.set`.
+
+## Set the priorities
+
+The command `engine.priorities.set` sets the engine's own project priorities, all at once, as the
+old engine's Priorities page does:
+
+```json
+{
+  "value": {
+    "order": ["seed", "financy"],
+    "weights": { "seed": 3, "financy": 1 },
+    "focus": ["seed"],
+    "mode": "strict",
+    "waitHours": 6
+  },
+  "expected": {
+    "order": ["financy", "seed"],
+    "weights": { "seed": 1, "financy": 1 },
+    "focus": [],
+    "mode": "share",
+    "waitHours": 6
+  }
+}
+```
+
+`value.order` lists every registered project (mirrored or added here) once, first first;
+`weights` gives each of them a whole number from 0 to 10 and names no other; `focus` names the
+projects with "Focus today" on, each once; `mode` is `share` or `strict`; `waitHours`, the longest
+wait, is whole hours from 0 to 48, 0 for off. `expected` holds the priorities the page showed. Who
+may send it, the idempotency key and the same-origin check are as for the lead limit
+([engine-projects.md](engine-projects.md#set-the-lead-limit)). The answers, in order:
+
+| Answer | Code                 | When                                                                                          |
+| ------ | -------------------- | --------------------------------------------------------------------------------------------- |
+| 400    | `PRIORITIES_INVALID` | The payload is not exactly `{ value, expected }`, each with the five keys and no other, or `value` breaks a rule above. |
+| 409    | `PRIORITIES_CHANGED` | The priorities now are neither `expected` nor `value`; `details.current` holds them.         |
+| 200    |                      | `{ priorities, previous }`: the priorities now and the ones before.                           |
+
+The priorities now are the ones set here once the `engine_priority_policy` row exists: the order by
+`project_priorities.position`, a project registered since after them in registration order, each
+weight (1 without a row), the projects whose `focus_until` is later than now, and the policy's
+mode and wait. Before the first set they are the registration order, the mirrored weights (else
+1), the projects whose mirrored `focus_until` is later than now, `share` and 6 hours, since the
+mirror holds no mode or wait. So the first set sends those as `expected`. Focus order does not
+count when comparing. A `value` equal to the priorities now writes nothing, whatever `expected`
+says. A change writes the policy row and every project's row in one transaction: a focus turned on
+ends at the next engine-local midnight (UTC+7, as `engine_local_day`), one already on keeps its
+end, one off is `NULL`. It also writes an `audit_events` row of kind `engine.priorities_set` with
+`{ old, new }` in `details`, and an engine change notification. Two sets at once take one lock.
+
+Only a pass with a live project reads them, for the order of its focus and "Focus today"; with no
+project live, the tick keeps the mirrored ones. Weight, share mode and longest wait are stored and
+set, but no pass ranks by them yet: the new engine has not ported the old engine's `rankProjects`.
+No page shows the priorities yet, so the command is sent over the socket or
+`POST /api/call/engine.priorities.set`.
 
 ## Tables
 
