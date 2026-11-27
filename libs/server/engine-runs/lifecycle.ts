@@ -19,6 +19,7 @@ import { recordRunAsks } from "./asks.ts"
 import { claudeArgs, deadlineWrapText, handoffText, wrapUpText } from "./claude-args.ts"
 import { pauseOnTwoFailures } from "./failure-pause.ts"
 import { finalStatus } from "./final-status.ts"
+import { holdAccount, type LimitRefusal, readRunRefusal } from "./limit-refusal.ts"
 import type { RunFilesPort } from "./files.ts"
 import { ingest } from "./ingest.ts"
 import { answerPushes, warnOver } from "./pushes.ts"
@@ -407,6 +408,21 @@ export async function stopCheck(
   flag.written = true
 }
 
+/**
+ * Holds the account of `run`, which Anthropic refused at its usage limit, and answers the words
+ * the End event gets for it. A failed write is logged and holds nothing: the run stays limited.
+ */
+async function holdLimited(deps: EngineDeps, run: Run, refusal: LimitRefusal): Promise<string> {
+  const account = run.account ?? DEFAULT_ACCOUNT
+  try {
+    const until = await holdAccount(deps.sql, account, refusal, run.id, deps.now())
+    return `${account} held until ${until.toISOString()}, `
+  } catch (error) {
+    deps.log(`finish: the hold of ${account} was not recorded: ${(error as Error).message}`)
+    return `${account} not held, `
+  }
+}
+
 /** Why a run with no result ended stopped rather than failed, in its End event. */
 const SHUTDOWN = `the machine is shutting down`
 
@@ -448,8 +464,13 @@ export async function finish(deps: EngineDeps, id: string): Promise<Outcome> {
   // A run cut off by a reboot or shutdown ends stopped, so it costs its issue no attempt.
   const shutdown = !run.result && !stopped && systemd !== `timeout` &&
     await deps.shuttingDown().catch(() => false)
-  const status = finalStatus(systemd, run.result, stopped, shutdown)
-  const estimate = (await ingestState(deps.sql, id))?.estimate.micros ?? 0
+  const ingested = await ingestState(deps.sql, id)
+  // A refusal at the usage limit ends a run limited, not failed; a stopped or timed-out run is none.
+  const refusal = stopped || systemd === `timeout`
+    ? null
+    : await readRunRefusal(deps.files, paths.events, ingested?.offset ?? 0).catch(() => null)
+  const status = finalStatus(systemd, run.result, stopped, shutdown, refusal !== null)
+  const estimate = ingested?.estimate.micros ?? 0
   const cost = run.result ? run.costMicros : estimate || null
   const pushes: PushOutcome[] = []
   const asks: string[] = []
@@ -458,11 +479,14 @@ export async function finish(deps: EngineDeps, id: string): Promise<Outcome> {
   let settleError: string | null = null
   let pauseError: string | null = null
   if (await closeRun(deps.sql, id, status, deps.now(), cost)) {
+    const held = status === RunStatus.Limited && refusal
+      ? await holdLimited(deps, run, refusal)
+      : ``
     await addEvent(
       deps.sql,
       id,
       RunEventKind.End,
-      `${STATUS_NAMES[status]} (${shutdown ? `${SHUTDOWN}, ` : ``}${systemd ?? `?`})`,
+      `${STATUS_NAMES[status]} (${shutdown ? `${SHUTDOWN}, ` : ``}${held}${systemd ?? `?`})`,
       deps.now(),
     )
     const ended = (await getRun(deps.sql, id))!

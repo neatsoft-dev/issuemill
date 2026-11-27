@@ -61,6 +61,7 @@ import {
   WEEKLY_ONLY_LINE,
   WEEKLY_RESETS_AT,
 } from "@server/engine-runs/testing/sample.ts"
+import { LIMIT_REFUSAL_EVENTS } from "@server/engine-runs/testing/limit-refusal.ts"
 import { type Push, PushKind } from "@server/engine-pushes/push.ts"
 import { applyMigrations } from "./migrations.ts"
 
@@ -1470,6 +1471,80 @@ Deno.test(`a stopped lead between two failed ones does not break the streak`, as
     const last = await endedLead(w, `spy4x/seed#3`)
     expect(await readOwnPause(sql)).toBe(failurePauseReason(last))
     expect(pausePushes(w).length).toBe(1)
+  })
+})
+
+/** The reconstructed refusal (its module says from what), one event per line. */
+const REFUSAL = LIMIT_REFUSAL_EVENTS.join(`\n`)
+
+const holds = (sql: postgres.Sql) =>
+  sql<{ account: string; until: Date; runId: string }[]>`
+    SELECT account, until, run_id AS "runId"
+    FROM engine_account_holds ORDER BY account`
+
+Deno.test(`two leads refused at the usage limit end limited, hold their account, and pause nothing`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const first = await endedLead(w, `spy4x/seed#1`, `exit-code`, REFUSAL)
+    expect((await getRun(sql, first))!.status).toBe(RunStatus.Limited)
+    const second = await endedLead(w, `spy4x/seed#2`, `exit-code`, REFUSAL)
+    expect((await getRun(sql, second))!.status).toBe(RunStatus.Limited)
+    expect(await readOwnPause(sql)).toBeNull()
+    expect(pausePushes(w)).toEqual([])
+    // Both resets the fixture names are before T0: the hold runs to the next weekly reset.
+    expect(await holds(sql)).toEqual([{
+      account: `personal`,
+      until: new Date(`2026-11-17T19:00:00.000Z`),
+      runId: second,
+    }])
+    // A refused lead then a failed one is no streak of two failures either.
+    await endedLead(w, `spy4x/seed#3`)
+    expect(await readOwnPause(sql)).toBeNull()
+  })
+})
+
+Deno.test(`a lead refused at the usage limit between two failed ones does not break the streak`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await endedLead(w, `spy4x/seed#1`)
+    await endedLead(w, `spy4x/seed#2`, `exit-code`, REFUSAL)
+    expect(await readOwnPause(sql)).toBeNull()
+    const last = await endedLead(w, `spy4x/seed#3`)
+    expect(await readOwnPause(sql)).toBe(failurePauseReason(last))
+  })
+})
+
+Deno.test(`a refusal that names a reset ahead holds its account until that reset`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const reset = Math.floor(T0.getTime() / 1000) + 7200
+    const rejected = JSON.stringify({
+      type: `rate_limit_event`,
+      rate_limit_info: { status: `rejected`, resetsAt: reset, rateLimitType: `five_hour` },
+    })
+    const id = await endedLead(w, `spy4x/seed#1`, `exit-code`, rejected)
+    expect(await holds(sql)).toEqual([{
+      account: `personal`,
+      until: new Date(reset * 1000),
+      runId: id,
+    }])
+  })
+})
+
+Deno.test(`a refusal that names no reset holds its account until the weekly reset of its last reading`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const weekly = new Date(T0.getTime() + 2 * 86_400_000)
+    await sql`INSERT INTO engine_usage (account, session, weekly, read_at, weekly_resets_at)
+      VALUES ('personal', 100, 60, ${T0}, ${weekly})`
+    const words = JSON.stringify({
+      type: `result`,
+      subtype: `success`,
+      is_error: true,
+      result: `You've hit your limit`,
+    })
+    const id = await endedLead(w, `spy4x/seed#1`, `exit-code`, words)
+    expect(await holds(sql)).toEqual([{ account: `personal`, until: weekly, runId: id }])
   })
 })
 

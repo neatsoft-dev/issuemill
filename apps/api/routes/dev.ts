@@ -453,6 +453,7 @@ const RUN_STATUSES = [
   `budget`,
   `turns`,
   `stopped`,
+  `limited`,
 ] as const
 
 /** The body of `POST /engine-run`; every bound keeps a run the mirror could have written. */

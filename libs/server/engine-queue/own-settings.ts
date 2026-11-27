@@ -49,6 +49,16 @@ export function ownUsage(row: UsageRow | undefined, now: Date): Usage | null {
   return session >= SESSION_STOP || weekly >= WEEKLY_STOP ? { session, weekly } : null
 }
 
+/**
+ * The end of each account's last limit refusal hold (`engine_account_holds`, written by
+ * `holdAccount` in `engine-runs/limit-refusal.ts`); one that has passed has ended.
+ */
+export async function readLimitHolds(sql: postgres.Sql): Promise<Map<string, Date>> {
+  const rows = await sql<{ account: string; until: Date }[]>`
+    SELECT account, until FROM engine_account_holds`
+  return new Map(rows.map((row) => [row.account, row.until]))
+}
+
 /** The own pause in force: its reason and its end, `null` for none. */
 export interface ActivePause {
   reason: string
@@ -199,9 +209,11 @@ export async function ownInputs(
     ),
   )
   const accounts = new Map(accountRows.map((row) => [row.project, row.account]))
+  const refused = await readLimitHolds(tx)
   const accountHolds = new Map<string, string>()
   for (const account of new Set([DEFAULT_ACCOUNT, ...accounts.values()])) {
-    const hold = accountStop(account, offered.has(account), ownUsage(usage.get(account), now))
+    const usageNow = ownUsage(usage.get(account), now)
+    const hold = accountStop(account, offered.has(account), usageNow, refused.get(account), now)
     if (hold !== null) accountHolds.set(account, hold)
   }
   const ceiling = await readOwnCeiling(tx)

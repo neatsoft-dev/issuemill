@@ -116,11 +116,13 @@ const FAILED_ENDS: readonly RunStatus[] = [
 
 /**
  * Whether `run` ended with no answer, so its unpushed work is rescued (`rescue.ts`): it failed,
- * timed out or hit its budget or turns, and its answer holds no summary and no handoff.
+ * timed out, hit its budget or turns, or was refused at the usage limit, and its answer holds no
+ * summary and no handoff.
  */
 export function needsRescue(run: Pick<Run, `status` | `result`>): boolean {
   const answer = readRunResult(run.result) ?? {}
-  return FAILED_ENDS.includes(run.status) && !filled(answer.summary) && !filled(answer.handoff)
+  return (FAILED_ENDS.includes(run.status) || run.status === RunStatus.Limited) &&
+    !filled(answer.summary) && !filled(answer.handoff)
 }
 
 /**
@@ -186,6 +188,12 @@ export function settlement(
       return row({ status: QueueStatus.Waiting, waitsOn: waitRefs(answer.waits_on, item.issue) })
     case RunStatus.Stopped:
       return row({ reason: `stopped` })
+    case RunStatus.Limited:
+      // The limit refused it, not its work: no attempt, and its account waits for the reset.
+      return row({
+        reason: `refused at the usage limit`,
+        handoff: rescued.length ? handoffWith(kept, rescued.join(`\n`)) : kept,
+      })
     case RunStatus.Failed:
     case RunStatus.Timeout:
     case RunStatus.Budget:

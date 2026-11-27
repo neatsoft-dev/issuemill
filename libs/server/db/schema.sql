@@ -2239,7 +2239,7 @@ CREATE TABLE runs (
     account TEXT NOT NULL DEFAULT 'personal',
     CONSTRAINT runs_name_check CHECK (length(name) BETWEEN 1 AND 100),
     CONSTRAINT runs_mode_check CHECK (mode IN (1, 2, 3, 4)),
-    CONSTRAINT runs_status_check CHECK (status BETWEEN 1 AND 10),
+    CONSTRAINT runs_status_check CHECK (status BETWEEN 1 AND 11),
     CONSTRAINT runs_limits_check CHECK (deadline_sec > 0 AND budget_micros > 0 AND max_turns > 0),
     CONSTRAINT runs_ended_check CHECK ((status = 1) = (ended_at IS NULL)),
     CONSTRAINT runs_cause_check
@@ -2675,6 +2675,14 @@ CREATE TABLE project_accounts (
 CREATE TABLE engine_accounts (
     account TEXT PRIMARY KEY CHECK (account ~ '^[a-z0-9][a-z0-9-]{0,39}$'),
     seen_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
+);
+
+-- The last limit refusal of each account: no run of it starts before `until`.
+CREATE TABLE engine_account_holds (
+    account TEXT PRIMARY KEY CHECK (account ~ '^[a-z0-9][a-z0-9-]{0,39}$'),
+    until TIMESTAMPTZ(3) NOT NULL,
+    run_id UUID NOT NULL,
+    created_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
 );
 
 -- The new engine's own load-hold limits (docs/engine-queue.md, "Set the load limits"): 0 turns a

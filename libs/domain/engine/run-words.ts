@@ -48,6 +48,7 @@ export const RUN_STATUS_WORDS: Readonly<Record<string, string>> = {
   budget: `Out of budget`,
   turns: `Out of turns`,
   stopped: `Stopped`,
+  limited: `At usage limit`,
 }
 
 /** The run statuses in the order the spec lists them, for filters. */

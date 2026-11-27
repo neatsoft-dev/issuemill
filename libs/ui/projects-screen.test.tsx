@@ -160,8 +160,8 @@ describe(`Projects' rows`, () => {
     await mount({
       projects: [row(`financy`, { account: `neatsoft` }), row(`seed`)],
       accounts: [
-        { name: `neatsoft`, signedIn: false, projects: [`financy`], usage: null },
-        { name: `personal`, signedIn: true, projects: [`seed`], usage: null },
+        { name: `neatsoft`, signedIn: false, projects: [`financy`], usage: null, hold: null },
+        { name: `personal`, signedIn: true, projects: [`seed`], usage: null, hold: null },
       ],
     })
     expect(cells().map((cell) => cell[0])).toEqual([`neatsoft · no sign-in`, `personal`])

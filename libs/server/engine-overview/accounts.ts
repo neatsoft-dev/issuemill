@@ -1,6 +1,6 @@
 import type postgres from "postgres"
-import { accountOf, type AccountUsage, DEFAULT_ACCOUNT } from "@domain/engine"
-import { ownUsage } from "@server/engine-queue/own-settings.ts"
+import { accountOf, type AccountUsage, DEFAULT_ACCOUNT, limitHold } from "@domain/engine"
+import { ownUsage, readLimitHolds } from "@server/engine-queue/own-settings.ts"
 import { readOfferedAccounts, readProjectAccounts } from "@server/engine-settings/account.ts"
 
 /**
@@ -9,7 +9,8 @@ import { readOfferedAccounts, readProjectAccounts } from "@server/engine-setting
  * the queue would not trust (15 minutes old or more, or dated ahead: {@link ownUsage}) is none,
  * so the page never shows an old reading as current, unless a window of it still holds the
  * account; then the page shows that hold with the reading's time. `personal` is always listed,
- * since a run of no project signs in as it. Names only: no token is read here.
+ * since a run of no project signs in as it. Each comes with the limit refusal's hold in force at
+ * `now`, if any. Names only: no token is read here.
  */
 export async function readAccountUsage(
   db: postgres.Sql,
@@ -35,6 +36,7 @@ export async function readAccountUsage(
         FROM engine_usage`)
       .map((row) => [row.account, row]),
   )
+  const holds = await readLimitHolds(db)
   const used = names.map((project) => accountOf(accounts, project))
   const all = new Set([DEFAULT_ACCOUNT, ...offered, ...used])
   return [...all].sort().map((name) => {
@@ -46,11 +48,14 @@ export async function readAccountUsage(
       session_resets_at: row.sessionResetsAt,
       weekly_resets_at: row.weeklyResetsAt,
     }, now)
+    const held = holds.get(name)
+    const until = held && held > now ? held.toISOString() : null
     return {
       name,
       signedIn: offered.has(name),
       projects: names.filter((project) => accountOf(accounts, project) === name),
       usage: row && fresh ? { ...fresh, readAt: row.readAt.toISOString() } : null,
+      hold: until ? { until, reason: limitHold(name, until) } : null,
     }
   })
 }

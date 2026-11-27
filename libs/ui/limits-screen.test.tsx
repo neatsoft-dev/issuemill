@@ -266,13 +266,21 @@ describe(`The Claude accounts`, () => {
           signedIn: true,
           projects: [`ringmaster-next`],
           usage: { session: 92, weekly: 40, readAt: READ_AT },
+          hold: null,
         },
-        { name: `client`, signedIn: true, projects: [`financy`, `seed`], usage: null },
+        {
+          name: `client`,
+          signedIn: true,
+          projects: [`financy`, `seed`],
+          usage: null,
+          hold: null,
+        },
         {
           name: `other`,
           signedIn: false,
           projects: [],
           usage: { session: 1, weekly: 2, readAt: READ_AT },
+          hold: null,
         },
       ],
     })
@@ -290,9 +298,37 @@ describe(`The Claude accounts`, () => {
     expect(texts[2]).toContain(`No project runs on it.`)
   })
 
+  it(`shows a hold after a refusal at the usage limit with the time it ends, in place of the usage warning`, async () => {
+    const until = `2026-11-13T03:00:00.000Z`
+    await mount({
+      accounts: [{
+        name: `personal`,
+        signedIn: true,
+        projects: [`seed`],
+        usage: { session: 100, weekly: 60, readAt: READ_AT },
+        hold: { until, reason: `Anthropic refused a run of personal at its usage limit` },
+      }],
+    })
+    expect(text(`limits-account-hold`)).toBe(
+      `Anthropic refused it at its usage limit. Its projects wait until ${
+        formats.dateTime(until)
+      }.`,
+    )
+    expect(one(`limits-account-hold`)?.querySelector(`time`)?.getAttribute(`datetime`)).toBe(until)
+    // An expected wait, not a fault: the warning tone, never the danger red of a missing sign-in.
+    expect(one(`limits-account-hold`)?.className).toContain(`text-warning`)
+    expect(one(`limits-account-warning`)).toBeNull()
+  })
+
   it(`flags personal, the one account whose usage is read, when its usage is unknown`, async () => {
     await mount({
-      accounts: [{ name: `personal`, signedIn: true, projects: [`seed`], usage: null }],
+      accounts: [{
+        name: `personal`,
+        signedIn: true,
+        projects: [`seed`],
+        usage: null,
+        hold: null,
+      }],
     })
     const row = document.querySelector(`[data-e2e="limits-account-row"]`)
     const text = (row?.textContent ?? ``).replace(/\s+/g, ` `)

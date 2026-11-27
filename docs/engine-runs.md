@@ -51,8 +51,9 @@ from the events otherwise (a run killed at its deadline).
 
 **The status** is one of: `running`, then `done`, `parked`, `blocked` or `waiting` (the answer's
 own status), `failed` (no valid result), `timeout` (killed at the deadline), `budget` (spent
-`--budget-usd`), `turns` (used `--max-turns`) or `stopped` (`stop`, a shutdown, or a unit gone
-since before the machine's last boot).
+`--budget-usd`), `turns` (used `--max-turns`), `limited` (refused at its account's usage limit,
+[below](#a-refusal-at-the-usage-limit)) or `stopped` (`stop`, a shutdown, or a unit gone since
+before the machine's last boot).
 
 **Read mode** (`--mode read`) runs with `--permission-mode dontAsk` and refuses `Edit`, `Write`
 and `NotebookEdit`; `--allow` adds tools it may use without asking. **Write mode** runs with
@@ -133,6 +134,17 @@ file again when `claude` starts and passes it only as `CLAUDE_CODE_OAUTH_TOKEN` 
 environment, which holds nothing else but the kept variables: no command line, prompt, event, log,
 row or API answer holds it. A file removed in between fails the run with that error event. A run
 never falls back to the machine's default login or to another account.
+
+## A refusal at the usage limit
+
+`finish` reads the last 256 KiB of the run's `events.jsonl` (`limit-refusal.ts`). A run is
+refused when its last `rate_limit_event` has `rate_limit_info.status` `rejected`, or its error
+result reads "hit your … limit" or "usage limit reached". The reset is that event's
+`resetsAt` (Unix seconds), or the `|<seconds>` an older result ends with; the weekly reset is its
+`unifiedWindows.seven_day.resetsAt`. A refused run that would have ended `failed` ends `limited`
+instead and holds its account ([engine queue](engine-queue.md#a-refusal-at-the-usage-limit)). No
+refusal has been recorded on the engine's host yet: the test fixture
+(`testing/limit-refusal.ts`) is a reconstruction, and its module says from what.
 
 ## Inside a run
 

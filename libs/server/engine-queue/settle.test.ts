@@ -130,6 +130,19 @@ Deno.test(`a stopped run queues the item with no attempt counted`, () => {
   expect(settle(RunStatus.Stopped, null)?.handoff).toBe(`stored`)
 })
 
+Deno.test(`a run refused at the usage limit queues the item with no attempt counted, even its second`, () => {
+  expect(settle(RunStatus.Limited, null)).toMatchObject({
+    status: QueueStatus.Queued,
+    reason: `refused at the usage limit`,
+    handoff: `stored`,
+    attempts: 0,
+  })
+  expect(settle(RunStatus.Limited, null, claimed({ attempts: 1 }))).toMatchObject({
+    status: QueueStatus.Queued,
+    attempts: 1,
+  })
+})
+
 for (
   const [status, name] of [
     [RunStatus.Failed, `failed`],
@@ -161,8 +174,16 @@ const RESCUED = [
   `- \`/w/fix/a\` on branch \`fix/a\`: 2 commits pushed to origin.`,
 ]
 
-Deno.test(`only a failed, timeout, budget or turns end with no summary and no handoff is rescued`, () => {
-  for (const status of [RunStatus.Failed, RunStatus.Timeout, RunStatus.Budget, RunStatus.Turns]) {
+Deno.test(`only a failed, timeout, budget, turns or limited end with no summary and no handoff is rescued`, () => {
+  for (
+    const status of [
+      RunStatus.Failed,
+      RunStatus.Timeout,
+      RunStatus.Budget,
+      RunStatus.Turns,
+      RunStatus.Limited,
+    ]
+  ) {
     expect(needsRescue({ status, result: null }), STATUS_NAMES[status]).toBe(true)
     expect(needsRescue({ status, result: { summary: ` `, handoff: `\n` } })).toBe(true)
     expect(needsRescue({ status, result: { summary: `S` } })).toBe(false)
@@ -193,6 +214,12 @@ Deno.test(`a rescued failed run keeps the stored handoff, a blank line, then the
     RESCUED,
   )
   expect(fresh?.handoff).toBe(RESCUED.join(`\n`))
+})
+
+Deno.test(`a rescued run refused at the usage limit keeps the section and still costs no attempt`, () => {
+  const row = settlement({ status: RunStatus.Limited, result: null }, claimed(), true, RESCUED)
+  expect(row).toMatchObject({ reason: `refused at the usage limit`, attempts: 0 })
+  expect(row?.handoff).toBe(`stored\n\n${RESCUED.join(`\n`)}`)
 })
 
 Deno.test(`a rescue section is kept whole after a stored handoff at the text limit`, () => {

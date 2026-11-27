@@ -46,7 +46,7 @@ changing once the old engine is off (`own-settings.ts`):
 | Lead limits     | `v_lead_limits` ([engine-projects.md](engine-projects.md#set-the-lead-limit)), in the tick and the dispatcher.                                 |
 | Focus           | The registered projects, mirrored or added here, whose limit in `v_lead_limits` is above 0, in the priorities' order. |
 | Priorities      | The order and "Focus today" from `project_priorities` and `engine_priority_policy` once set here ([Set the priorities](#set-the-priorities)), and then `engine_project_priorities` is not read; before that, the registration order and the mirrored `focus_until`. |
-| Usage           | `engine_usage`, one row per Claude account, which each run of the account fills from its stream, and the dispatcher's weekly fallback for `personal` ([Accounts](#accounts)). No row, a reading 15 minutes old or more, or one dated in the future is unknown, unless a window at its stop has not reset yet: that window still holds. With a live project, an account with no sign-in (`engine_accounts`), session usage at 90% or weekly at 95% holds only the projects on that account, and so does `personal` with its usage unknown; the others go on. |
+| Usage           | `engine_usage`, one row per Claude account, which each run of the account fills from its stream, and the dispatcher's weekly fallback for `personal` ([Accounts](#accounts)). No row, a reading 15 minutes old or more, or one dated in the future is unknown, unless a window at its stop has not reset yet: that window still holds. With a live project, an account with no sign-in (`engine_accounts`), session usage at 90% or weekly at 95% holds only the projects on that account, and so do a limit refusal ([A refusal at the usage limit](#a-refusal-at-the-usage-limit)) and `personal` with its usage unknown; the others go on. |
 | Overall ceiling | `engine_ceiling` ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)), 0 meaning none, in the tick and the dispatcher; with no row, the mirrored `max_leads`. |
 | Load limits     | `engine_load_limits` ([Set the load limits](#set-the-load-limits)), all five at once; with no row, the mirrored ones. |
 | Project stops   | `project_stops` ([engine-projects.md](engine-projects.md#stop-a-project)): a stopped project starts, continues and plans nothing. The old engine has no such stop, so a pass with no live project reads none. |
@@ -441,9 +441,22 @@ is one `dispatcher: usage not refreshed` line, keeps the stored reading and neve
 
 Each live project's account is held on its own, and the other accounts' projects go on. No
 sign-in on the host holds any account's projects (`its account is held: No sign-in for account
-…`). So does an account's usage: session usage at 90% or weekly usage at 95%. An unknown reading
-holds only `personal` (`usage of personal is unknown, so its projects start nothing until it can
-be read`), as the old engine stopped on it.
+…`). So do a limit refusal whose hold has not ended ([below](#a-refusal-at-the-usage-limit)),
+and an account's usage: session usage at 90% or weekly usage at 95%. An unknown reading holds
+only `personal` (`usage of personal is unknown, so its projects start nothing until it can be
+read`), as the old engine stopped on it.
+
+#### A refusal at the usage limit
+
+When Anthropic refuses a run at its account's usage limit, the run ends `limited`
+([engine runs](engine-runs.md#a-refusal-at-the-usage-limit)). Only that account is held: no run
+of it starts before the reset the refusal named. With no reset readable, or one already past,
+the hold lasts until the next weekly reset (the refusal's, else the account's last reading's
+`engine_usage.weekly_resets_at`), else one hour, and never longer than a week
+(`libs/domain/engine/limit-hold.ts`). The hold is one row per account in
+`engine_account_holds`, replaced by the next refusal, which never shortens a hold still running.
+The item the run claimed goes back to `queued` with no attempt counted, and the run counts toward
+no failure pause. The Limits page shows the hold and its end under the account.
 
 Every account's usage comes from its runs. Claude Code writes a `rate_limit_event` line to each
 run's stream, with the five-hour (`five_hour`) and seven-day (`seven_day`) windows of the account
@@ -769,9 +782,10 @@ row; a blank text counts as none.
 | `blocked`                                        | blocked               | the decision's question, `needs_owner` or S    | H or stored       |
 | `waiting`                                        | waiting               | S                                              | H or stored       |
 | `stopped`                                        | queued                | `stopped`                                      | H or stored       |
+| `limited`                                        | queued, no attempt    | `refused at the usage limit`                   | H or stored; with no S and no H, stored plus the rescue's lines |
 | `failed`, `timeout`, `budget`, `turns`           | failed attempt        | `<status>: <S or no answer>`                   | H or stored; with no S and no H, stored plus the rescue's lines |
 
-A `failed`, `timeout`, `budget` or `turns` run whose answer holds no summary and no handoff first
+A `failed`, `timeout`, `budget`, `turns` or `limited` run whose answer holds no summary and no handoff first
 has its unpushed work rescued (`rescue.ts`, ported from the old engine), so the next run does not
 build it again. Settling first extends the claim's lease to at least the unit's stop limit
 (`TimeoutStopSec`, 780 seconds) ahead, so no tick hands the item to another run while the pushes

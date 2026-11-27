@@ -49,7 +49,7 @@ export function failurePausePush(reason: string, runs: EndedLead[]) {
 
 /**
  * After `run` closed: when it is a lead run that failed and the ended lead run before it failed too
- * (stopped runs, which cost no attempt, are skipped), pauses the engine with the engine itself as
+ * (stopped runs and runs refused at the usage limit, which cost no attempt, are skipped), pauses the engine with the engine itself as
  * the actor, and sends one urgent push when this call set the pause. An engine paused already, for
  * any reason, is left alone and sends nothing. Answers the push's outcome, or `null` for none.
  */
@@ -62,7 +62,7 @@ export async function pauseOnTwoFailures(
   const last = await sql<EndedLead[]>`
     SELECT id, issue, status FROM runs
     WHERE mode = ${RunMode.Lead} AND ended_at IS NOT NULL
-      AND status NOT IN (${RunStatus.Running}, ${RunStatus.Stopped})
+      AND status NOT IN (${RunStatus.Running}, ${RunStatus.Stopped}, ${RunStatus.Limited})
     ORDER BY ended_at DESC, id DESC
     LIMIT 2`
   if (last.length < 2 || !last.every((ended) => FAILED_ENDS.includes(ended.status))) return null

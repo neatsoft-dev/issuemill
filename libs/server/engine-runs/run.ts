@@ -22,6 +22,8 @@ export enum RunStatus {
   Turns = 9,
   /** Stopped by `stop --now`, or after a graceful stop's grace period. */
   Stopped = 10,
+  /** Anthropic refused it at its account's usage limit; its account waits for the reset. */
+  Limited = 11,
 }
 
 /** What a `run_events` row records. The numbers are stored in `run_events.kind`. */
@@ -59,6 +61,7 @@ export const STATUS_NAMES: Record<RunStatus, string> = {
   [RunStatus.Budget]: `budget`,
   [RunStatus.Turns]: `turns`,
   [RunStatus.Stopped]: `stopped`,
+  [RunStatus.Limited]: `limited`,
 }
 
 /** One run as the `runs` table stores it. */

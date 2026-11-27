@@ -70,4 +70,6 @@ export interface AccountUsage {
   projects: string[]
   /** Its last usage reading in percent and when, ISO 8601; `null` before the first one. */
   usage: { session: number; weekly: number; readAt: string } | null
+  /** The limit refusal that holds it now, with its end, ISO 8601; `null` for none. */
+  hold: { until: string; reason: string } | null
 }

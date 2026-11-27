@@ -76,6 +76,15 @@ Deno.test(`an account holds on no sign-in first, then 90% session or 95% weekly`
   )
 })
 
+Deno.test(`a refusal's hold stops the account until it ends, even with no usage read`, () => {
+  const until = new Date(NOW.getTime() + 3_600_000)
+  expect(accountStop(`neatsoft`, true, null, until, NOW)).toBe(
+    `Anthropic refused a run of neatsoft at its usage limit; it waits until ${until.toISOString()}`,
+  )
+  expect(accountStop(`neatsoft`, true, null, until, until)).toBe(null)
+  expect(accountStop(`neatsoft`, false, null, until, NOW)).toBe(`No sign-in for account neatsoft`)
+})
+
 Deno.test(`unknown usage holds personal, whose usage is read, and no other account`, () => {
   expect(accountStop(`personal`, true, null)).toBe(USAGE_UNKNOWN)
   expect(USAGE_UNKNOWN).toBe(

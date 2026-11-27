@@ -5,6 +5,7 @@ import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { main } from "@server/engine-queue/cli.ts"
+import { limitHold } from "@domain/engine"
 import { ghCli, type GitHub } from "@server/engine-queue/github.ts"
 import { hostLiveRedDeps, liveRedMains } from "@server/engine-queue/live-red-main.ts"
 import {
@@ -1994,6 +1995,17 @@ Deno.test(`with a live project, 90% of the session or 95% of the week holds its 
       expect(await tickRows(sql)).toEqual(heldOn(reason))
     })
   }
+})
+
+Deno.test(`a refusal's hold still ahead holds its account, whatever its usage`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await ownUsage(sql)
+    const until = new Date(NOW.getTime() + 3_600_000)
+    await sql`INSERT INTO engine_account_holds (account, until, run_id)
+      VALUES ('personal', ${until}, ${uuidV7()})`
+    expect(await tickRows(sql)).toEqual(heldOn(limitHold(`personal`, until.toISOString())))
+  })
 })
 
 Deno.test(`a live project whose account has no sign-in on the host starts nothing, with no fallback`, async () => {

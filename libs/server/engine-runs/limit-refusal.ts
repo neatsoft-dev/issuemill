@@ -1,0 +1,139 @@
+/**
+ * A run Anthropic refused at its account's usage limit (spy4x/ringmaster-next#365): read from the
+ * end of its `events.jsonl`, it ends `limited` instead of failed, costs its item no attempt, does
+ * not count toward the failure pause, and holds only its account until the reset
+ * (docs/engine-runs.md, "A refusal at the usage limit").
+ *
+ * Claude Code says so twice in its `stream-json` output: a `rate_limit_event` whose
+ * `rate_limit_info.status` is `rejected`, with the window's `resetsAt` in Unix seconds, and a
+ * `result` event with `is_error` whose text reads "You've hit your … limit". No real refusal was
+ * recorded on the engine's host yet; `testing/limit-refusal.ts` is a reconstruction
+ * (its module says from what).
+ *
+ * @module
+ */
+import type postgres from "postgres"
+import { type } from "arktype"
+import { limitHoldUntil } from "@domain/engine"
+import type { RunFilesPort } from "./files.ts"
+
+/** What a refusal at the usage limit names. */
+export interface LimitRefusal {
+  /** The reset of the refused window, or `null` when the output names none. */
+  resetsAt: Date | null
+  /** The seven-day window's reset, when the output names it. */
+  weeklyReset: Date | null
+}
+
+/** How many bytes from the end of `events.jsonl` are read for a refusal. */
+export const REFUSAL_TAIL_BYTES = 256 * 1024
+
+const seconds = `0 < number < 100000000000`
+
+const Window = type({ "resetsAt?": seconds })
+
+const RateLimitEvent = type({
+  type: `'rate_limit_event'`,
+  rate_limit_info: {
+    status: `string`,
+    "resetsAt?": seconds,
+    "unifiedWindows?": { "seven_day?": Window },
+  },
+})
+
+const ErrorResult = type({ type: `'result'`, is_error: `true`, result: `string` })
+
+/** The words Claude Code uses when the limit refused a request, in its current and older forms. */
+const LIMIT_TEXT = /hit your (?:[\w-]+ )?limit|usage limit reached/i
+
+/** The Unix time an older "Claude AI usage limit reached|<seconds>" result ends with. */
+const LEGACY_RESET = /limit reached\|(\d{9,11})\s*$/i
+
+const fromSeconds = (value: number | undefined): Date | null =>
+  value === undefined ? null : new Date(value * 1000)
+
+function parse(line: string): unknown {
+  try {
+    return JSON.parse(line)
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The refusal `lines` show, or `null`: the last `rejected` `rate_limit_event` or the last error
+ * result in the limit's words decides that there was one. Its reset is the rejected event's, else
+ * the one an older result's text ends with; the weekly reset is the newest any `rate_limit_event`
+ * of the lines named. A rejected event followed by a later allowed one is no refusal: the run went
+ * on.
+ */
+export function readRefusal(lines: readonly string[]): LimitRefusal | null {
+  let refused = false
+  let resetsAt: Date | null = null
+  let weeklyReset: Date | null = null
+  for (const line of lines) {
+    if (!line.trim()) continue
+    const value = parse(line)
+    const event = RateLimitEvent(value)
+    if (!(event instanceof type.errors)) {
+      const info = event.rate_limit_info
+      weeklyReset = fromSeconds(info.unifiedWindows?.seven_day?.resetsAt) ?? weeklyReset
+      refused = info.status === `rejected`
+      resetsAt = refused ? fromSeconds(info.resetsAt) : null
+      continue
+    }
+    const result = ErrorResult(value)
+    if (result instanceof type.errors || !LIMIT_TEXT.test(result.result)) continue
+    refused = true
+    const legacy = LEGACY_RESET.exec(result.result)
+    if (legacy) resetsAt = fromSeconds(Number(legacy[1]))
+  }
+  return refused ? { resetsAt, weeklyReset } : null
+}
+
+/**
+ * The refusal at the end of the events file `events` of `size` bytes, or `null`: its last
+ * {@link REFUSAL_TAIL_BYTES}, whose first line is dropped when the window cut it. A missing file
+ * shows none.
+ */
+export async function readRunRefusal(
+  files: RunFilesPort,
+  events: string,
+  size: number,
+): Promise<LimitRefusal | null> {
+  const from = Math.max(0, size - REFUSAL_TAIL_BYTES)
+  const bytes = await files.readFrom(events, from, REFUSAL_TAIL_BYTES)
+  if (!bytes) return null
+  const lines = new TextDecoder().decode(bytes).split(`\n`)
+  return readRefusal(from === 0 ? lines : lines.slice(1))
+}
+
+/**
+ * Holds `account` after Anthropic refused run `runId` at its usage limit at `now`, until the time
+ * `limitHoldUntil` gives: the reset the refusal names, else the account's next weekly reset (this
+ * refusal's, else the one its last usage reading carries, `engine_usage.weekly_resets_at`), else
+ * one hour. One row per account, so a later refusal replaces the earlier one, but never shortens a
+ * hold still running. Idempotent: the same refusal recorded twice leaves the same row. Answers the
+ * hold's end.
+ */
+export async function holdAccount(
+  sql: postgres.Sql,
+  account: string,
+  refusal: LimitRefusal,
+  runId: string,
+  now: Date,
+): Promise<Date> {
+  const [read] = await sql<{ weeklyReset: Date | null }[]>`
+    SELECT weekly_resets_at AS "weeklyReset" FROM engine_usage WHERE account = ${account}`
+  const weeklyReset = refusal.weeklyReset ?? read?.weeklyReset ?? null
+  const until = limitHoldUntil(refusal.resetsAt, weeklyReset, now)
+  const [row] = await sql<{ until: Date }[]>`
+    INSERT INTO engine_account_holds (account, until, run_id)
+    VALUES (${account}, ${until}, ${runId})
+    ON CONFLICT (account) DO UPDATE SET
+      until = GREATEST(engine_account_holds.until, EXCLUDED.until),
+      run_id = EXCLUDED.run_id,
+      created_at = now()
+    RETURNING until`
+  return row.until
+}

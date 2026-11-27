@@ -130,6 +130,11 @@ const RUN_STATUS: Record<string, Omit<StatusLabel, `text`>> = {
     status: `stopped`,
     title: `Stopped by hand. The issue went back to the queue.`,
   },
+  limited: {
+    status: `paused`,
+    title:
+      `Anthropic refused it at the account's usage limit. The account waits for the reset. Not a failed attempt.`,
+  },
 }
 
 /** A run status's mark; an unknown status shows its own word, marked failed when it is a failure. */

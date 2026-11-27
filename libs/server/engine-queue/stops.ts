@@ -5,7 +5,14 @@
  *
  * @module
  */
-import { noSignIn, overBudget, SESSION_STOP, USAGE_ACCOUNT, WEEKLY_STOP } from "@domain/engine"
+import {
+  limitHold,
+  noSignIn,
+  overBudget,
+  SESSION_STOP,
+  USAGE_ACCOUNT,
+  WEEKLY_STOP,
+} from "@domain/engine"
 import type { Inputs, Usage } from "./mirror.ts"
 
 export { SESSION_STOP, WEEKLY_STOP }
@@ -18,21 +25,26 @@ export const USAGE_UNKNOWN =
   `usage of ${USAGE_ACCOUNT} is unknown, so its projects start nothing until it can be read`
 
 /**
- * Why nothing of Claude account `account` starts in a pass with a live project, or `null`, in this
- * order: the host has no sign-in for it (`signedIn` false); its usage is unknown (`usage` null:
+ * Why nothing of Claude account `account` starts in a pass with a live project at `now`, or
+ * `null`, in this order: the host has no sign-in for it (`signedIn` false); a limit refusal holds
+ * it until `holdUntil`, still ahead (docs/engine-queue.md, "A refusal at the usage limit"); its
+ * usage is unknown (`usage` null:
  * missing, stale or ahead), which holds {@link USAGE_ACCOUNT} only, as the old engine stopped on
  * it; its session or weekly usage is high. A high window holds until its reset time, even once the
  * reading is 15 minutes old, since a held account starts no run to report again (`ownUsage` in
  * `own-settings.ts`). Another account's usage comes from its runs alone, so before its first run
  * reports, or 15 minutes after its last with no window held, it is unknown and holds nothing
- * (docs/engine-queue.md, "Accounts"). Pure.
+ * (docs/engine-queue.md, "Accounts"). Pure when `now` is passed; it defaults to the clock.
  */
 export function accountStop(
   account: string,
   signedIn: boolean,
   usage: Usage | null,
+  holdUntil: Date | null = null,
+  now: Date = new Date(),
 ): string | null {
   if (!signedIn) return noSignIn(account)
+  if (holdUntil && holdUntil > now) return limitHold(account, holdUntil.toISOString())
   if (!usage) return account === USAGE_ACCOUNT ? USAGE_UNKNOWN : null
   if (usage.session >= SESSION_STOP) return `session usage of ${account} at ${usage.session}%`
   if (usage.weekly >= WEEKLY_STOP) return `weekly usage of ${account} at ${usage.weekly}%`

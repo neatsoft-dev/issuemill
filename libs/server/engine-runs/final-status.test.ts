@@ -47,3 +47,12 @@ Deno.test(`a missing result, a missing answer or an error subtype is failed`, ()
     .toBe(RunStatus.Failed)
   expect(finalStatus(`success`, success(`merged`), false)).toBe(RunStatus.Failed)
 })
+
+Deno.test(`a run refused at the usage limit ends limited where it would end failed, and only there`, () => {
+  expect(finalStatus(`exit-code`, null, false, false, true)).toBe(RunStatus.Limited)
+  expect(finalStatus(`success`, { subtype: `success` }, false, false, true)).toBe(RunStatus.Limited)
+  expect(finalStatus(`success`, success(`done`), false, false, true)).toBe(RunStatus.Done)
+  expect(finalStatus(`signal`, null, false, true, true)).toBe(RunStatus.Stopped)
+  expect(finalStatus(`success`, null, true, false, true)).toBe(RunStatus.Stopped)
+  expect(finalStatus(`timeout`, null, false, false, true)).toBe(RunStatus.Timeout)
+})

@@ -2,8 +2,8 @@
  * Limits (spy4x/ringmaster#288): what the lead may spend and run, set from one page. The engine
  * comes first (spy4x/ringmaster-next#274): its pause, which a dialog confirms with a reason, and
  * the lead ceiling, a stepper. Then the load hold's five limits, read only, with one button that
- * opens a form dialog for them (spy4x/ringmaster-next#337). Then each Claude account with its own usage, read only
- * (spy4x/ringmaster-next#358). Then the daily budget, an inline field that saves once on Enter or
+ * opens a form dialog for them (spy4x/ringmaster-next#337). Then each Claude account with its own usage and any hold
+ * after a refusal at its limit, read only (spy4x/ringmaster-next#358, #365). Then the daily budget, an inline field that saves once on Enter or
  * blur; then one row per project with its lead limit, a stepper that applies each step at once, and
  * its live switch, which a dialog confirms. No control saves a value the owner did not change. `j`
  * and `k` move between the buttons and steppers; the live switches are reached by Tab. Under each
@@ -565,11 +565,13 @@ function BudgetList(
 
 /**
  * One row per Claude account, read only: its last session and weekly usage and when it was read,
- * its projects, and in the danger tone when it has no sign-in, is over its limit, or is
+ * any hold after a refusal at the usage limit with the time it ends (in place of the usage
+ * warning), its projects, and in the danger tone when it has no sign-in, is over its limit, or is
  * {@link USAGE_ACCOUNT} with its usage unknown, since then its projects start nothing. Another
  * account with no recent reading from its runs says its projects start unchecked.
  */
 function AccountList({ accounts }: { accounts: readonly AccountUsage[] }): JSX.Element {
+  const format = useFormat()
   return (
     <SettingList>
       {accounts.map((account) => {
@@ -579,6 +581,8 @@ function AccountList({ accounts }: { accounts: readonly AccountUsage[] }): JSX.E
           (usage.session >= SESSION_STOP || usage.weekly >= WEEKLY_STOP)
         const warning = !account.signedIn
           ? T.accountNoSignIn
+          : account.hold !== null
+          ? null
           : over
           ? T.accountOver
           : usage === null && read
@@ -599,6 +603,16 @@ function AccountList({ accounts }: { accounts: readonly AccountUsage[] }): JSX.E
                         {` · ${T.accountRead} `}
                         <When at={usage.readAt} />
                       </span>
+                    </span>
+                  )}
+                {account.hold === null
+                  ? null
+                  : (
+                    <span class="text-sm text-warning" data-e2e="limits-account-hold">
+                      {`${T.accountHeld} `}
+                      <time dateTime={account.hold.until}>
+                        {format.dateTime(account.hold.until)}
+                      </time>.
                     </span>
                   )}
                 {warning === null

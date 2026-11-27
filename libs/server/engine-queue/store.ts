@@ -319,14 +319,15 @@ export async function savePlan(
 export const redHeads = (sql: postgres.Sql, now: () => Date): RedHeads => ({
   claim: (pr, head, act, item) =>
     sql.begin(async (tx) => {
-      // A lead run that failed, as one at the usage limit does at once, gives its head back once.
+      // A lead run that failed or was refused at the usage limit gives its head back once.
       if (act === RedAct.Lead) {
         const back = await tx`DELETE FROM ci_red_heads h
           WHERE pr = ${pr} AND head = ${head} AND act = ${act}
           AND NOT EXISTS (SELECT 1 FROM ci_red_heads
             WHERE pr = ${pr} AND head = ${head} AND act = ${RedAct.Retaken})
           AND (SELECT status FROM runs WHERE issue = ${item} AND mode = ${RunMode.Lead}
-            AND started_at >= h.at ORDER BY started_at DESC LIMIT 1) = ${RunStatus.Failed}
+            AND started_at >= h.at ORDER BY started_at DESC LIMIT 1)
+            IN (${RunStatus.Failed}, ${RunStatus.Limited})
           RETURNING act`
         if (back.length === 1) {
           await tx`INSERT INTO ci_red_heads (pr, head, act, at)
