@@ -204,6 +204,10 @@
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT ./infra/scripts/engine-lesson.ts",
       "description": "Records or closes a lesson of the new engine: --kind <k> [--minutes n] [--tokens n] <detail>, --close <id> <reason>, close --kind <k> --reason <text> (docs/engine-lessons.md)"
     },
+    "engine:settings": {
+      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT ./infra/scripts/engine-settings.ts",
+      "description": "Prints the new engine's settings as JSON, or changes one as the owner: set <name> <value> [--project <name>] [--until <time>] (docs/homelab-engine-jobs.md)"
+    },
     "engine:agent-run": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT --allow-run=gh ./infra/scripts/engine-agent-run.ts",
       "description": "What a lead of the new engine calls agent-run: note <text>, link <owner/repo#n> --blocked-by <owner/repo#n>, lesson <args> (docs/engine-runs.md)"

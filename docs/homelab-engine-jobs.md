@@ -247,6 +247,52 @@ systemctl --user show ringmaster-next-engine-update.service -p OnFailure -p Succ
 To stop it, `systemctl --user disable --now ringmaster-next-engine-update.timer`. A deploy in
 progress finishes; stop it too with `systemctl --user stop ringmaster-next-engine-update.service`.
 
+## Read and change the settings
+
+`deno task engine:settings` reads and changes what the Limits and Priorities pages show, from a
+shell in the main checkout, with no session. It loads the database settings from the env file as
+`engine:dispatch` does, reaches only Postgres and prints one JSON line. With no arguments it prints
+the settings: the budget and today's spend, the pause, the ceiling, the load limits, the
+priorities, the accounts signed in, each account's last usage reading with its age in minutes and
+whether the queue trusts it, and each project's live switch, stop, lead limit and account. It
+prints no env value or token.
+
+```sh
+deno task engine:settings
+deno task engine:settings set budget 100
+deno task engine:settings set pause host busy --until 2026-11-28T08:00:00Z
+deno task engine:settings set lead-limit 2 --project spy4x/ringmaster-next
+```
+
+`set <name> <value>` reads the setting, then calls its setter with that value as `expected`, as
+the owner: the oldest administrator who is neither blocked nor deleted, the one
+`operator:create` made ([The operator](homelab.md#the-operator)). The row, the audit row and the
+change notice are the ones a set from the page writes, and the value is checked by the same rules
+with the same messages. A value that changed between the read and the set is refused, as on the
+page. A refusal, an unknown setting or project and a bad value print `"success":false` with the
+reason and exit 1, writing nothing.
+
+| Setting                                                                     | Value                                                   |
+| --------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `budget`                                                                    | whole dollars                                           |
+| `pause`                                                                     | a reason, optionally `--until <zoned ISO time>`; `off` resumes |
+| `ceiling`                                                                   | the most lead runs at once, 0 for none                  |
+| `load-pressure`, `load-ci`, `load-pressure-other`, `load-ci-other`, `finish-cap` | one load limit, a whole number                     |
+| `mode`                                                                      | `share` or `strict`                                     |
+| `wait-hours`                                                                | the longest wait in hours, 0 for off                    |
+| `order`                                                                     | every registered project, comma-separated, first first  |
+
+These take `--project <name or owner/repo>` too:
+
+| Setting      | Value                             |
+| ------------ | --------------------------------- |
+| `live`       | `on`, or `off` for shadow mode    |
+| `stop`       | a reason; `off` clears the stop   |
+| `lead-limit` | a whole number, 0 for off         |
+| `account`    | a signed-in account's name        |
+| `weight`     | the project's priority weight     |
+| `focus`      | `on` or `off`, for "Focus today"  |
+
 ## Next
 
 - [Engine queue](engine-queue.md): what each dispatcher pass decides.
