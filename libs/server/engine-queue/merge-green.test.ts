@@ -10,6 +10,7 @@ import {
   type MergeCandidate,
   mergeCandidates,
   mergeGreen,
+  RedAct,
   REQUIRED_CHECKS,
   verdict,
 } from "./merge-green.ts"
@@ -148,7 +149,10 @@ const mergeOf = (pr = `5`, repo = REPO, head = HEAD) => [
 
 /** Whether `over` on the fresh read holds {@link PR}, naming `why`. */
 function held(over: Record<string, unknown>, why: string, main = GREEN_MAIN) {
-  expect(verdict(candidate(), view(over), { commits: main })).toEqual({ act: MergeAct.Hold, why })
+  const { checks: _, ...decided } = verdict(candidate(), view(over), { commits: main }) as {
+    checks?: true
+  }
+  expect(decided).toEqual({ act: MergeAct.Hold, why })
 }
 
 const merges = (commits: MainCommit[], pr = candidate()) =>
@@ -496,12 +500,12 @@ const [CI, BROWSER] = REQUIRED_CHECKS.get(`spy4x/ringmaster-next`)!
 
 Deno.test(`ringmaster-next does not merge without its browser check`, () => {
   expect(verdict(nextPr, view({ statusCheckRollup: [status(CI)] }), { commits: GREEN_MAIN }))
-    .toEqual({ act: MergeAct.Hold, why: `${BROWSER} not green` })
+    .toEqual({ act: MergeAct.Hold, why: `${BROWSER} not green`, checks: true })
 })
 
 Deno.test(`ringmaster-next does not merge without its main check`, () => {
   expect(verdict(nextPr, view({ statusCheckRollup: [status(BROWSER)] }), { commits: GREEN_MAIN }))
-    .toEqual({ act: MergeAct.Hold, why: `${CI} not green` })
+    .toEqual({ act: MergeAct.Hold, why: `${CI} not green`, checks: true })
 })
 
 Deno.test(`ringmaster-next merges with both checks green by name`, () => {
@@ -778,6 +782,117 @@ Deno.test(`a port that throws something odd is still one line`, async () => {
   expect(log).toEqual([`merge-green: spy4x/rostok#5 failed: line one line two`])
 })
 
+// A stuck PR (docs/engine-queue.md, "A stuck PR").
+
+/** Fresh fakes for one more sweep that remember the red heads of `heads`. */
+const sweepWith = (heads: ReturnType<typeof fakeRedHeads>, leads = fakeLeads()): Fakes => ({
+  gh: fakeGh(),
+  ci: fakeCi(),
+  heads,
+  leads,
+})
+
+const refuseMerge = (fake: FakeGh) => void fake.refused.add(`merge ${PR}`)
+const pendingView = (fake: FakeGh) =>
+  void fake.mergeViews.set(PR, view({ statusCheckRollup: [check(`ci`, null)] }))
+
+/** Two hours before {@link ROOM_NOW}, and `ms` more. */
+const pendingSince = (ms: number) => () => new Date(ROOM_NOW.getTime() - 2 * 60 * 60 * 1000 - ms)
+
+Deno.test(`a head held by its checks is held with its pending clock, and a main hold is not`, () => {
+  const pending = view({ statusCheckRollup: [check(`ci`, null)] })
+  expect(verdict(candidate(), pending, { commits: GREEN_MAIN })).toEqual({
+    act: MergeAct.Hold,
+    why: `1 check(s) are not green`,
+    checks: true,
+  })
+  expect(verdict(candidate(), view(), { commits: [commit(`FAILURE`)] })).toEqual({
+    act: MergeAct.Hold,
+    why: `main is red at ddddddd`,
+  })
+})
+
+Deno.test(`a merge that fails 12 times starts one lead run on the issue with the reason`, async () => {
+  const heads = fakeRedHeads()
+  for (let i = 1; i < 12; i++) {
+    const { leads, log } = await run([candidate()], refuseMerge, undefined, sweepWith(heads))
+    expect(leads.started).toEqual([])
+    expect(log[0]).toContain(`(${i} of 12 tries at aaaaaaa)`)
+  }
+  const { leads, log } = await run([candidate()], refuseMerge, undefined, sweepWith(heads))
+  expect(leads.started.map(({ issue, source }) => [issue, source])).toEqual([
+    [`spy4x/rostok#1`, `merge-green: stuck`],
+  ])
+  expect(leads.started[0].reason).toMatch(
+    /^spy4x\/rostok#5 passed the reviewer gate but merge on green cannot merge it: its merge failed 12 times at aaaaaaa, last with "gh pr merge failed/,
+  )
+  expect(leads.causes).toEqual([`merge-stopped`])
+  expect(log).toEqual([`merge-green: ${PR} started a lead run`])
+})
+
+Deno.test(`a stuck head gets one lead run, and the next sweep holds it`, async () => {
+  const heads = fakeRedHeads()
+  for (let i = 0; i < 12; i++) await run([candidate()], refuseMerge, undefined, sweepWith(heads))
+  const { leads, log } = await run([candidate()], refuseMerge, undefined, sweepWith(heads))
+  expect(leads.started).toEqual([])
+  expect(log).toEqual([`merge-green: ${PR} held: a lead run already took its stuck head aaaaaaa`])
+})
+
+Deno.test(`checks pending on a head for over 2 hours start one lead run, and the next sweep holds it`, async () => {
+  const heads = fakeRedHeads(pendingSince(1))
+  const first = await run([candidate()], pendingView, undefined, sweepWith(heads))
+  expect(first.leads.started.map(({ reason }) => reason)).toEqual([
+    `${PR} passed the reviewer gate but merge on green cannot merge it: its checks held it for ` +
+    `over 2 hours at aaaaaaa: 1 check(s) are not green. Find what holds it and fix that; a new ` +
+    `head needs the reviewer gate again.`,
+  ])
+  expect(first.leads.causes).toEqual([`merge-stopped`])
+  const again = await run([candidate()], pendingView, undefined, sweepWith(heads))
+  expect(again.leads.started).toEqual([])
+  expect(again.log).toEqual([
+    `merge-green: ${PR} held: a lead run already took its stuck head aaaaaaa`,
+  ])
+})
+
+Deno.test(`a PR under both limits starts no lead run`, async () => {
+  // Checks pending for exactly 2 hours.
+  const pending = await run(
+    [candidate()],
+    pendingView,
+    undefined,
+    sweepWith(fakeRedHeads(pendingSince(0))),
+  )
+  expect(pending.leads.started).toEqual([])
+  expect(pending.log).toEqual([`merge-green: ${PR} held: 1 check(s) are not green`])
+  // 11 failed merges.
+  const heads = fakeRedHeads()
+  for (let i = 0; i < 11; i++) {
+    const { leads } = await run([candidate()], refuseMerge, undefined, sweepWith(heads))
+    expect(leads.started).toEqual([])
+  }
+})
+
+Deno.test(`a stuck PR waits, unrecorded, while there is no room for a lead run`, async () => {
+  const fakes = { ...sweepWith(fakeRedHeads(pendingSince(1))), room: roomOf(0) }
+  const { heads, leads, log } = await run([candidate()], pendingView, undefined, fakes)
+  expect(leads.started).toEqual([])
+  expect(heads.rows.size).toBe(0)
+  expect(log).toEqual([
+    `merge-green: ${PR} held: no room for a lead run: rostok has 0 of 0 lead runs`,
+  ])
+})
+
+Deno.test(`a shadow PR keeps no pending clock`, async () => {
+  const { heads, leads } = await run(
+    [candidate({ live: false })],
+    pendingView,
+    undefined,
+    sweepWith(fakeRedHeads(pendingSince(1))),
+  )
+  expect(leads.started).toEqual([])
+  expect(heads.tallies.size).toBe(0)
+})
+
 // A red pipeline (docs/engine-queue.md, "A red pipeline").
 
 const RED_URL = pipelineUrl(41)
@@ -856,6 +971,13 @@ Deno.test(`a lead run that did not start lets the next pass try again`, async ()
   const { heads, log } = await run([candidate()], redOn([`something new broke`]), undefined, fakes)
   expect(log).toEqual([`merge-green: ${PR} lead run failed: no unit`])
   expect(heads.rows.size).toBe(0)
+})
+
+Deno.test(`a restart starts the head's pending clock again`, async () => {
+  const heads = fakeRedHeads()
+  await heads.tally(PR, HEAD, RedAct.Pending)
+  await run([candidate()], redOn([`error: ECONNRESET`]), undefined, sweepWith(heads))
+  expect(heads.tallies.size).toBe(0)
 })
 
 Deno.test(`a restart Woodpecker refuses is not tried again`, async () => {

@@ -613,6 +613,14 @@ delivery, or could not read the hooks or their deliveries, gives the row back, s
 looks again. The PR stays held either way, and its line says what happened. A shadow PR only says
 it would redeliver.
 
+#### A stuck PR
+
+A live gate-passed head that its checks hold for over 2 hours, counted from the first sweep that saw
+them hold it (act 7, given back by a restart), or whose merge failed 12 times (act 8 counts them),
+gets one lead run on its item with the reason in its brief, as a red head's lead run starts: with
+the same room, once per head (act 9), and a lead run that did not start gives the row back. The
+merge error in that reason is JSON-quoted and cut, as a red head's test names are.
+
 #### A red pipeline
 
 A gate-passed PR whose checks all finished with one failed is judged by its Woodpecker pipelines

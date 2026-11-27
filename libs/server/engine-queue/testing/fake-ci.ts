@@ -13,6 +13,7 @@ import {
   type RedAct,
   type RedHeads,
   type RoomState,
+  type Tally,
 } from "../merge-green.ts"
 import type { BriefItem } from "../starter.ts"
 import { inputs } from "./inputs.ts"
@@ -72,12 +73,26 @@ export function fakeCi(): FakeCi {
   return fake
 }
 
-/** An in-memory {@link RedHeads}: `rows` holds `pr@head:act`. */
-export function fakeRedHeads(): RedHeads & { rows: Set<string> } {
+/**
+ * An in-memory {@link RedHeads}: `rows` holds `pr@head:act` of each claim, and `tallies` each
+ * tallied act under the same key, first recorded at `now()`.
+ */
+export function fakeRedHeads(
+  now: () => Date = () => ROOM_NOW,
+): RedHeads & { rows: Set<string>; tallies: Map<string, Tally> } {
   const rows = new Set<string>()
+  const tallies = new Map<string, Tally>()
   const of = (pr: string, head: string, act: RedAct) => `${pr}@${head}:${act}`
   return {
     rows,
+    tallies,
+    tally(pr, head, act) {
+      const key = of(pr, head, act)
+      const was = tallies.get(key)
+      const next = was ? { ...was, count: was.count + 1 } : { count: 1, since: now() }
+      tallies.set(key, next)
+      return Promise.resolve(next)
+    },
     claim(pr, head, act) {
       const row = of(pr, head, act)
       if (rows.has(row)) return Promise.resolve(false)
@@ -86,6 +101,7 @@ export function fakeRedHeads(): RedHeads & { rows: Set<string> } {
     },
     release(pr, head, act) {
       rows.delete(of(pr, head, act))
+      tallies.delete(of(pr, head, act))
       return Promise.resolve()
     },
     has: (pr, head, act) => Promise.resolve(rows.has(of(pr, head, act))),

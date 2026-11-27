@@ -1827,6 +1827,19 @@ Deno.test(`a conflicting head's lead run is claimed once and can be released`, a
   })
 })
 
+Deno.test(`a tallied act counts each record and keeps the time of the first`, async () => {
+  await withSchema(async (sql) => {
+    let at = NOW
+    const heads = redHeads(sql, () => at)
+    const tally = () => heads.tally(GATE_PR, GATE_HEAD, RedAct.MergeFailed)
+    expect(await tally()).toEqual({ count: 1, since: NOW })
+    at = new Date(NOW.getTime() + 60_000)
+    expect(await tally()).toEqual({ count: 2, since: NOW })
+    await heads.release(GATE_PR, GATE_HEAD, RedAct.MergeFailed)
+    expect(await tally()).toEqual({ count: 1, since: at })
+  })
+})
+
 Deno.test(`a red head's lead run that failed gives the head back, and one that ended keeps it`, async () => {
   await withSchema(async (sql) => {
     const heads = redHeads(sql, () => NOW)

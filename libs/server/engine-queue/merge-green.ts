@@ -13,7 +13,7 @@
  */
 import type { FollowUpCause } from "@domain/engine"
 import { OWNER } from "@server/engine-waiting/classify.ts"
-import { type CiPipelines, judgeRed, RedKind } from "./ci-flake.ts"
+import { type CiPipelines, judgeRed, quote, RedKind } from "./ci-flake.ts"
 import { type CheckoutPorts, closeOut, prIssues } from "./close-out.ts"
 import { type GatePassed, gatePassedHead } from "./gate-sweep.ts"
 import { type GitHub, type MainCommit, type MergeView, Redelivered } from "./github.ts"
@@ -66,6 +66,15 @@ const RED_SOURCE = `merge-green: red pipeline`
 
 /** The source a lead run started on a conflict names. */
 const CONFLICT_SOURCE = `merge-green: conflict`
+
+/** The source a lead run started on a stuck PR names. */
+const STUCK_SOURCE = `merge-green: stuck`
+
+/** Failed merges of one head before a lead run takes it: about an hour of sweeps, as the old engine. */
+export const MAX_MERGE_FAILURES = 12
+
+/** How long the checks of one head may hold it before a lead run takes it: 2 hours. */
+export const MAX_PENDING_MS = 2 * 60 * 60 * 1000
 
 /** What a lead run on a red pipeline is told first. */
 const READ_LOG = `. Read the failed step's log in Woodpecker before you change anything.`
@@ -143,7 +152,8 @@ export enum MergeAct {
 
 /** The decision on one PR. */
 export type Verdict =
-  | { act: MergeAct.Hold; why: string }
+  /** `checks` when the head's checks hold it, which starts its pending clock. */
+  | { act: MergeAct.Hold; why: string; checks?: true }
   | { act: MergeAct.DropWip; title: string }
   | { act: MergeAct.Merge }
   | { act: MergeAct.Red; urls: string[] }
@@ -242,7 +252,9 @@ export function verdict(pr: MergeCandidate, view: MergeView, main: MainRead): Ve
   const rollup = view.statusCheckRollup ?? []
   const urls = redChecks(rollup)
   if (urls) return { act: MergeAct.Red, urls }
-  const why = checksHold(repoOf(pr.pr), rollup) ?? mainHold(main, pr)
+  const checks = checksHold(repoOf(pr.pr), rollup)
+  if (checks) return { act: MergeAct.Hold, why: checks, checks: true }
+  const why = mainHold(main, pr)
   return why ? hold(why) : { act: MergeAct.Merge }
 }
 
@@ -260,6 +272,18 @@ export enum RedAct {
   Conflict = 5,
   /** GitHub was asked to redeliver the lost webhook of a head with no checks. */
   Redelivered = 6,
+  /** The head's checks held it; the row's time starts its pending clock. */
+  Pending = 7,
+  /** A merge of the head failed; the row counts the failures. */
+  MergeFailed = 8,
+  /** A lead run took a head stuck past {@link MAX_MERGE_FAILURES} or {@link MAX_PENDING_MS}. */
+  Stuck = 9,
+}
+
+/** How often an act on a head was recorded, and when first. */
+export interface Tally {
+  count: number
+  since: Date
 }
 
 /** The memory of what merge on green did about each red head. */
@@ -274,6 +298,8 @@ export interface RedHeads {
   has(pr: string, head: string, act: RedAct): Promise<boolean>
   /** Forgets `act` on `pr` at `head`, after a lead run that did not start. */
   release(pr: string, head: string, act: RedAct): Promise<void>
+  /** Records `act` on `pr` at `head` once more, and answers how often and since when. */
+  tally(pr: string, head: string, act: RedAct): Promise<Tally>
 }
 
 /**
@@ -436,7 +462,11 @@ async function settleRed(pr: MergeCandidate, urls: string[], deps: MergeDeps): P
       for (const ref of call.pipelines) {
         if (!await deps.ci.restart(ref)) refused.push(`${ref.id}/${ref.number}`)
       }
-      if (refused.length === 0) return `restarted ${what} at ${head}`
+      if (refused.length === 0) {
+        // The restarted pipelines get the full wait of their own.
+        await deps.redHeads.release(pr.pr, pr.head, RedAct.Pending)
+        return `restarted ${what} at ${head}`
+      }
       await deps.redHeads.claim(pr.pr, pr.head, RedAct.Refused, pr.item)
       return `Woodpecker refused the restart of ${refused.join(`, `)}`
     }
@@ -520,10 +550,37 @@ async function settleConflict(pr: MergeCandidate, view: MergeView, deps: MergeDe
 }
 
 /**
+ * What to do about `pr`, stuck for `why`: past {@link MAX_MERGE_FAILURES} failed merges or
+ * {@link MAX_PENDING_MS} of checks holding its head. A lead run on its item takes it, as a red
+ * head's does ({@link settleRed}): when the room allows it, once per head ({@link RedAct.Stuck}),
+ * and a lead run that did not start gives the head back. Only a live PR gets here.
+ */
+async function settleStuck(pr: MergeCandidate, why: string, deps: MergeDeps): Promise<string> {
+  const took = `held: a lead run already took its stuck head ${pr.head.slice(0, 7)}`
+  if (await deps.redHeads.has(pr.pr, pr.head, RedAct.Stuck)) return took
+  const full = await deps.room.why(pr.item)
+  if (full) return `held: no room for a lead run: ${full}`
+  if (!await deps.redHeads.claim(pr.pr, pr.head, RedAct.Stuck, pr.item)) return took
+  const started = await deps.startLead({
+    issue: pr.item,
+    title: pr.title,
+    source: STUCK_SOURCE,
+    reason: `${pr.pr} passed the reviewer gate but merge on green cannot merge it: ${why}. Find ` +
+      `what holds it and fix that; a new head needs the reviewer gate again.`,
+    handoff: null,
+  }, `merge-stopped`)
+  if (started.notStarted) await deps.redHeads.release(pr.pr, pr.head, RedAct.Stuck)
+  else deps.room.take(pr.item)
+  return started.line
+}
+
+/**
  * Reads `pr` fresh, decides and acts on it, and answers its log lines: the outcome, then after a
  * merge the close-out's lines (`close-out.ts`) and one per narrowed issue it closed or could not
  * (`narrowed.ts`). A PR {@link verdict} would merge is held first by its issues
- * ({@link issuesHold}). A shadow PR only says what it would do. A failure throws, for
+ * ({@link issuesHold}). A live head its checks hold past {@link MAX_PENDING_MS}, counted from the
+ * first sweep that saw them hold it, or whose merge failed {@link MAX_MERGE_FAILURES} times, goes
+ * to {@link settleStuck}. A shadow PR only says what it would do. A failure throws, for
  * {@link mergeGreen} to log.
  */
 async function settlePull(pr: MergeCandidate, deps: MergeDeps): Promise<string[]> {
@@ -533,9 +590,16 @@ async function settlePull(pr: MergeCandidate, deps: MergeDeps): Promise<string[]
     (error) => ({ error: messageOf(error) }),
   )
   const decided = verdict(pr, view, main)
+  const head = pr.head.slice(0, 7)
   if (decided.act === MergeAct.Hold) {
     const lost = decided.why === NO_CHECKS ? await redeliverLost(pr, view, deps) : null
-    return [`${pr.pr} held: ${decided.why}${lost ? `; ${lost}` : ``}`]
+    const line = `${pr.pr} held: ${decided.why}${lost ? `; ${lost}` : ``}`
+    if (!decided.checks || !pr.live) return [line]
+    const { since } = await deps.redHeads.tally(pr.pr, pr.head, RedAct.Pending)
+    if (deps.now().getTime() - since.getTime() <= MAX_PENDING_MS) return [line]
+    const hours = MAX_PENDING_MS / 3_600_000
+    const why = `its checks held it for over ${hours} hours at ${head}: ${decided.why}`
+    return [`${pr.pr} ${await settleStuck(pr, why, deps)}`]
   }
   if (decided.act === MergeAct.Red) return [`${pr.pr} ${await settleRed(pr, decided.urls, deps)}`]
   if (decided.act === MergeAct.MergeMain) {
@@ -550,9 +614,16 @@ async function settlePull(pr: MergeCandidate, deps: MergeDeps): Promise<string[]
   const issues = prIssues(pr.pr, view.closingIssuesReferences, pr.builtFor)
   const why = await issuesHold(deps.github, pr.pr, issues)
   if (why) return [`${pr.pr} held: ${why}`]
-  if (!pr.live) return [`${pr.pr} would merge at ${pr.head.slice(0, 7)}`]
-  await deps.github.mergePull(pr.pr, pr.head)
-  const merged = `${pr.pr} merged at ${pr.head.slice(0, 7)}`
+  if (!pr.live) return [`${pr.pr} would merge at ${head}`]
+  const error = await deps.github.mergePull(pr.pr, pr.head).then(() => null, messageOf)
+  if (error !== null) {
+    const { count } = await deps.redHeads.tally(pr.pr, pr.head, RedAct.MergeFailed)
+    const tries = `${count} of ${MAX_MERGE_FAILURES} tries at ${head}`
+    if (count < MAX_MERGE_FAILURES) return [`${pr.pr} failed: ${error} (${tries})`]
+    const why = `its merge failed ${count} times at ${head}, last with ${quote(error, 300)}`
+    return [`${pr.pr} ${await settleStuck(pr, why, deps)}`]
+  }
+  const merged = `${pr.pr} merged at ${head}`
   const closed = { pr: pr.pr, head: pr.head, branch: view.headRefName, issues }
   return [
     merged,

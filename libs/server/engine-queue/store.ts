@@ -346,6 +346,13 @@ export const redHeads = (sql: postgres.Sql, now: () => Date): RedHeads => ({
   async release(pr, head, act) {
     await sql`DELETE FROM ci_red_heads WHERE pr = ${pr} AND head = ${head} AND act = ${act}`
   },
+  async tally(pr, head, act) {
+    const [row] = await sql<{ count: number; at: Date }[]>`INSERT INTO ci_red_heads
+      (pr, head, act, at) VALUES (${pr}, ${head}, ${act}, ${now()})
+      ON CONFLICT (pr, head, act) DO UPDATE SET count = ci_red_heads.count + 1
+      RETURNING count, at`
+    return { count: row.count, since: row.at }
+  },
 })
 
 /** The projects set off shadow mode; every other project is in it. */

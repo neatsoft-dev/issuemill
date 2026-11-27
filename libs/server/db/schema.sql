@@ -2809,15 +2809,17 @@ CREATE TABLE tick_plan_inputs (
     order_refs TEXT[]
 );
 
--- What merge on green did about a gate-passed PR whose pipeline went red: 1 restarted, 2 lead run,
--- 3 restart refused, 4 lead run retaken. One row per act and head, so each happens once per head.
+-- What merge on green did about a gate-passed PR: 1 restarted, 2 lead run, 3 restart refused, 4 lead
+-- run retaken, 5 conflict lead run, 6 webhook redelivered, 7 checks held it since `at`, 8 merge
+-- failed, 9 stuck lead run. One row per act and head; `count` says how often its act was recorded.
 CREATE TABLE ci_red_heads (
     pr TEXT NOT NULL,
     head TEXT NOT NULL,
     act INT2 NOT NULL,
     at TIMESTAMPTZ(3) NOT NULL,
+    count INT4 NOT NULL DEFAULT 1,
     PRIMARY KEY (pr, head, act),
-    CONSTRAINT ci_red_heads_act_check CHECK (act BETWEEN 1 AND 6)
+    CONSTRAINT ci_red_heads_act_check CHECK (act BETWEEN 1 AND 9)
 );
 
 -- The new engine's idle hold on a project (libs/server/engine-queue/idle-hold.ts): no new lead
