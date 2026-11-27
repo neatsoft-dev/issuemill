@@ -102,15 +102,18 @@ cd /home/spy4x/apps/ringmaster-next &&
 A merge to `main` reaches this instance through the engine update's next pass, within about five
 minutes once its checks are green ([The engine update](homelab-engine-jobs.md#the-engine-update)).
 Until that deploy, or while the update skips a commit, the database stays behind `main`.
-Compare the newest migration the database has applied with the newest one in a checkout of `main`:
+Two pull requests can land their migrations in either order, so the newest name alone can match
+while an older one is still pending. From a checkout of `main`, list every migration file the
+database has no row for, named as the runner records it (without `.sql` and `.no_transaction`):
 
 ```sh
-docker exec ringmaster-db sh -c \
-  'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT name FROM migrations ORDER BY name DESC LIMIT 1"'
-basename "$(ls libs/server/db/migrations/*.sql | tail -n 1)" .sql
+comm -23 \
+  <(ls libs/server/db/migrations | sed -n 's/\(\.no_transaction\)\{0,1\}\.sql$//p' | LC_ALL=C sort) \
+  <(docker exec ringmaster-db sh -c \
+    'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT name FROM migrations"' | LC_ALL=C sort)
 ```
 
-When the two names differ, [deploy again](#deploy-again). Compose's `migrate` service applies the
+When it prints any name, [deploy again](#deploy-again). Compose's `migrate` service applies the
 pending migrations before the API and the worker start. Do not apply them alone: the engine mirror
 that fills the new columns ships with the deploy, so a migrated database with the old code leaves
 them empty and the [parity report](engine-parity.md) compares incomplete data.

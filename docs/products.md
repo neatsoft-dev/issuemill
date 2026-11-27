@@ -81,10 +81,11 @@ Each sync is one pull request in the product, on its own branch.
 
 ## When the patch does not apply
 
-| What you see                     | What to do                                                       |
-| -------------------------------- | ---------------------------------------------------------------- |
-| Conflicts                        | Resolve them (below), then record the commit yourself            |
-| "does not exist in index"        | The product deleted that file: add it to `.seed/skip` and rerun  |
+| What you see                  | What to do                                                            |
+| ----------------------------- | --------------------------------------------------------------------- |
+| Conflicts                     | Resolve them (below), then record the commit yourself                 |
+| "does not exist in index"     | The product deleted that file: add it to `.seed/skip` and rerun       |
+| "is named by the old counter" | A new Seed migration: rename it by the UTC time now, as the test says |
 
 On a conflict, keep the product's version of a file it changed on purpose: its aggregates, screens,
 brand and website copy. Keep Seed's version of anything else.

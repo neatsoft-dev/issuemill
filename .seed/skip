@@ -78,3 +78,4 @@ infra/envs/.env.age
 infra/envs/.env.backup.age
 infra/envs/.env.prod.stale-2026-01.age
 libs/ui/brand.ts
+tests/migration-names.test.ts

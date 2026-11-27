@@ -34,7 +34,7 @@ deno test --no-prompt --allow-read=. libs/domain/projects tests/dockerfile-base.
 ## 2. The table
 
 1. Copy the notes migration, `libs/server/db/migrations/2026_10_02_0001_notes.sql`. Name the copy
-   one step past the newest file in that folder
+   by the UTC time you write it
    ([Naming a migration](aggregates.md#2-database-libsserverdb)).
 2. Append the same table to `libs/server/db/schema.sql`.
 3. Restart the stack, which applies the migration:

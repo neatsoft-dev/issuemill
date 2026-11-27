@@ -57,24 +57,29 @@ start.
 
 **Naming a migration.**
 
-1. Take the newest file name in `libs/server/db/migrations/` on `main`.
-2. Go one step past it: the same date with the next number, or the next date with `0001`. The date
-   is a counter, not the calendar, so never use today's date.
-3. Name the file `YYYY_MM_DD_NNNN_words_in_snake_case.sql`. A statement that cannot run in a
-   transaction ends in `.no_transaction.sql`.
+Name the file by the UTC time you write it, `t_YYYY_MM_DD_HHMMSS_words_in_snake_case.sql`:
 
-The runner applies files in name order, so a file that sorts too early breaks an empty database.
-`tests/migration-names.test.ts` compares your files with `main` in git. When another pull request
-merges a migration first, that test fails on your branch once it sees the new `main`: rename yours
-past it. Branches need not be up to date to merge, so two pull requests can still land out of
-order; the same test then fails on the push to `main`. Never rename one on `main`: databases know
-it by its name.
+```sh
+echo "$(date -u +t_%Y_%m_%d_%H%M%S)_words_in_snake_case.sql"
+```
 
-When that push fails, read the two migrations. When they touch different tables, either order is
-safe, and nothing needs to change in them: the next push to `main` compares with that commit, which
-holds both files, so it passes. Merge the pull request for the red-main issue and `main` is green.
-When the later one depends on the earlier, add a new migration past both that makes an empty
-database and an upgraded one end the same.
+A statement that cannot run in a transaction ends in `.no_transaction.sql`. The older migrations
+carry a counter, `YYYY_MM_DD_NNNN_*`, and keep it: databases know a migration by its name, so a
+migration on `main` is never renamed. The `t_` prefix sorts after every one of them.
+
+The runner applies files in name order, so a file that sorts before one it depends on breaks an
+empty database. A migration can depend only on one your branch has, which was written earlier, so
+the time of writing puts yours after it. `tests/migration-names.test.ts` holds the rest: a new file
+must be time-named, no more than an hour ahead of the clock, and sort after the newest migration
+where your branch forked from `main`. Two pull requests that cannot see each other's migrations
+pass in either merge order, with no rename.
+
+When you merge `main` into your branch and it brings a newer migration, the test fails until your
+file sorts after it: rename yours by the time now. A pull request that still adds a counter name is
+told to rename it the same way; one that forked before this rule and lands a counter name anyway
+passes on `main`. A migration taken from Seed's patch carries Seed's counter, so the pull request
+taking the patch renames each new one by the time now
+([Take Seed's changes](products.md#take-seeds-changes)).
 
 ### 3. Repository: `libs/server/notes/`
 
