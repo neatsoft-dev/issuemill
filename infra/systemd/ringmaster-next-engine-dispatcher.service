@@ -36,6 +36,11 @@ WatchdogSignal=SIGKILL
 ExecStopPost=-/bin/sh -c 'test "$$SERVICE_RESULT" = watchdog || exit 0; exec deno task engine:push --urgent --title "ringmaster-next: dispatcher hung" "The engine dispatcher ran no poll for 30 minutes, so systemd killed and restarted it. Read why: journalctl --user -u ringmaster-next-engine-dispatcher -n 50 --no-pager"'
 # SIGTERM stops the loop after the current pass; a pass with slow `gh` calls takes a few minutes.
 TimeoutStopSec=5min
+# A stop sends SIGTERM to `deno task` alone, which hands it to the dispatcher once. The default
+# sends it to every process as well, and the dispatcher's listener takes only the first: a second
+# SIGTERM killed it mid-pass, `deno task` exited 143, and OnFailure= pushed on a plain restart.
+# Its `gh` calls are not signalled either, so the pass ends whole; SIGKILL reaches what is left.
+KillMode=mixed
 Nice=10
 
 [Install]

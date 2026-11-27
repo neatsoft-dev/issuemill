@@ -46,7 +46,9 @@ journalctl --user -u ringmaster-next-engine-dispatcher.service -n 20 --no-pager
 ```
 
 To stop it, `systemctl --user disable --now ringmaster-next-engine-dispatcher.service`. It ends
-after the pass it is in. The old engine is untouched either way.
+after the pass it is in. The old engine is untouched either way. A stop or a restart, such as the
+deploy's, exits 0 and sends no push: the unit's `KillMode=mixed` signals only `deno task`, which
+hands the dispatcher one SIGTERM.
 
 ### When the dispatcher stops
 

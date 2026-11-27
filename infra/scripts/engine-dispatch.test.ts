@@ -51,6 +51,15 @@ Deno.test(`a dispatcher whose poll stops pinging is killed by its watchdog and s
   expect(await taskNames()).toContain(urgentTask(post))
 })
 
+Deno.test(`a stop or restart sends SIGTERM to the task's main process alone, and a SIGTERM exit stays a failure`, async () => {
+  const unit = await Deno.readTextFile(UNIT)
+  // `deno task` forwards SIGTERM to the dispatcher, whose listener stops after the first signal:
+  // the default control-group mode also signals it directly, and the second one kills it (143).
+  expect(values(unit, `KillMode`)).toEqual([`mixed`])
+  // A SIGTERM exit stays a failure, so a dispatcher killed some other way still pushes.
+  expect(values(unit, `SuccessExitStatus`)).toEqual([])
+})
+
 Deno.test(`the watchdog ping runs only under a watchdog, and a failed ping throws`, async () => {
   const ran: string[][] = []
   const run = (success: boolean) => (argv: string[]) => {
