@@ -2809,7 +2809,7 @@ CREATE TABLE ci_red_heads (
     act INT2 NOT NULL,
     at TIMESTAMPTZ(3) NOT NULL,
     PRIMARY KEY (pr, head, act),
-    CONSTRAINT ci_red_heads_act_check CHECK (act BETWEEN 1 AND 5)
+    CONSTRAINT ci_red_heads_act_check CHECK (act BETWEEN 1 AND 6)
 );
 
 -- The new engine's idle hold on a project (libs/server/engine-queue/idle-hold.ts): no new lead

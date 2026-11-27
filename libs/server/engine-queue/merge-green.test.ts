@@ -1,7 +1,7 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import type { CheckoutPorts } from "./close-out.ts"
-import { ghCli, type MainCommit } from "./github.ts"
+import { DELIVERY_PULL_JQ, ghCli, type MainCommit, WOODPECKER_HOOKS_JQ } from "./github.ts"
 import { gatePassedHead } from "./gate-sweep.ts"
 import { HOLD_UNTIL_UNPAUSED } from "./holds.ts"
 import {
@@ -25,7 +25,13 @@ import {
   ROOM_NOW,
   roomOf,
 } from "./testing/fake-ci.ts"
-import { type FakeGh, fakeGh, type RestIssue } from "./testing/fake-gh.ts"
+import {
+  type FakeDelivery,
+  type FakeGh,
+  fakeGh,
+  type FakeHook,
+  type RestIssue,
+} from "./testing/fake-gh.ts"
 import { inputs, running } from "./testing/inputs.ts"
 import { issue } from "./testing/sample.ts"
 import { stopReason } from "./stops.ts"
@@ -118,6 +124,7 @@ async function run(
     startLead: fakes.leads.startLead,
     mergeMain: merges.mergeMain,
     checkouts: fakes.checkouts ?? null,
+    now: () => ROOM_NOW,
     log: (line) => log.push(line),
   })
   const writes = fake.calls.filter((argv) =>
@@ -520,6 +527,164 @@ Deno.test(`a huge rollup with one red check is judged on one short line`, async 
   expect(log).toEqual([`merge-green: spy4x/rostok#5 started a lead run`])
 })
 
+// A head with no checks (docs/engine-queue.md, "A head with no checks").
+
+const WOODPECKER_HOOK = `https://ci.antonshubin.com/api/hook?access_token=<REDACTED:TOKEN>`
+/** A delivery id past 2^53, which a JSON number would round. */
+const LOST = `12345678901234567891`
+
+const delivery = (over: Partial<FakeDelivery> = {}): FakeDelivery => ({
+  id: LOST,
+  event: `pull_request`,
+  action: `synchronize`,
+  status_code: 502,
+  number: 5,
+  sha: HEAD,
+  ...over,
+})
+
+/** A head with no checks whose gate comment is `minutes` old at {@link ROOM_NOW}. */
+const unchecked = (minutes = 11) =>
+  view({
+    statusCheckRollup: [],
+    comments: [{
+      ...passed(),
+      createdAt: new Date(ROOM_NOW.getTime() - minutes * 60_000).toISOString(),
+    }],
+  })
+
+/** The fakes of a pass over {@link PR} with no checks and `hooks` on its repository. */
+function lostSetup(hooks: FakeHook[], minutes = 11) {
+  return (fake: FakeGh) => {
+    fake.mergeViews.set(PR, unchecked(minutes))
+    fake.hooks.set(REPO, hooks)
+  }
+}
+
+const hookCalls = (fake: FakeGh) =>
+  fake.calls.filter((argv) => argv.some((a) => a.includes(`/hooks`)))
+const LOST_HELD = `merge-green: spy4x/rostok#5 held: its head has no checks`
+
+Deno.test(`a gate-passed head with no checks past the wait gets its lost webhook redelivered once`, async () => {
+  const hooks = [{
+    id: 9,
+    url: WOODPECKER_HOOK,
+    deliveries: [
+      delivery({ id: `12345678901234567899`, number: 6 }),
+      delivery({ id: `12345678901234567898`, status_code: 200 }),
+      delivery({ id: `12345678901234567897`, action: `labeled` }),
+      delivery(),
+    ],
+  }]
+  const first = await run([candidate()], lostSetup(hooks))
+  expect(first.fake.redelivered).toEqual([LOST])
+  expect(first.writes).toEqual([])
+  expect(first.log).toEqual([
+    `${LOST_HELD}; redelivered its lost webhook at aaaaaaa (delivery ${LOST})`,
+  ])
+  // The next sweep, the pipeline still missing, sends nothing more.
+  const fakes = { gh: fakeGh(), ci: fakeCi(), heads: first.heads, leads: fakeLeads() }
+  const second = await run([candidate()], lostSetup(hooks), undefined, fakes)
+  expect(second.fake.redelivered).toEqual([])
+  expect(hookCalls(second.fake)).toEqual([])
+  expect(second.log).toEqual([`${LOST_HELD}; its webhook was redelivered once at aaaaaaa already`])
+})
+
+Deno.test(`a head with checks never has its webhook redelivered`, async () => {
+  const { fake, log } = await run([candidate()], (fake) => {
+    lostSetup([{ id: 9, url: WOODPECKER_HOOK, deliveries: [delivery()] }])(fake)
+    fake.mergeViews.set(PR, { ...unchecked(), statusCheckRollup: [check(`ci`, null)] })
+  })
+  expect(hookCalls(fake)).toEqual([])
+  expect(log).toEqual([`merge-green: spy4x/rostok#5 held: 1 check(s) are not green`])
+})
+
+Deno.test(`a head with no checks inside the wait is only held`, async () => {
+  const { fake, log } = await run(
+    [candidate()],
+    lostSetup([{ id: 9, url: WOODPECKER_HOOK, deliveries: [delivery()] }], 9),
+  )
+  expect(hookCalls(fake)).toEqual([])
+  expect(log).toEqual([LOST_HELD])
+})
+
+Deno.test(`a hook with no failed delivery redelivers nothing, and a later sweep looks again`, async () => {
+  const { fake, log, heads } = await run(
+    [candidate()],
+    lostSetup([{ id: 9, url: WOODPECKER_HOOK, deliveries: [delivery({ status_code: 200 })] }]),
+  )
+  expect(fake.redelivered).toEqual([])
+  expect(heads.rows).toEqual(new Set())
+  expect(log).toEqual([
+    `${LOST_HELD}; no webhook to redeliver at aaaaaaa: ` +
+    `no failed delivery of a Woodpecker webhook names it`,
+  ])
+})
+
+Deno.test(`only a Woodpecker webhook of the PR's own repository is redelivered`, async () => {
+  const { fake } = await run([candidate()], (fake) => {
+    lostSetup([{ id: 8, url: `https://example.com/hook`, deliveries: [delivery()] }])(fake)
+    fake.hooks.set(`spy4x/seed`, [{ id: 9, url: WOODPECKER_HOOK, deliveries: [delivery()] }])
+  })
+  expect(fake.redelivered).toEqual([])
+  expect(hookCalls(fake)).toEqual([[
+    `gh`,
+    `api`,
+    `repos/${REPO}/hooks`,
+    `--jq`,
+    WOODPECKER_HOOKS_JQ,
+  ]])
+})
+
+Deno.test(`a redelivery reads at most ten failed deliveries`, async () => {
+  const others = Array.from({ length: 12 }, (_, n) => delivery({ id: `${n + 1}`, number: 6 }))
+  const { fake, log } = await run(
+    [candidate()],
+    lostSetup([{ id: 9, url: WOODPECKER_HOOK, deliveries: [...others, delivery()] }]),
+  )
+  expect(fake.redelivered).toEqual([])
+  expect(hookCalls(fake).filter((argv) => argv.includes(DELIVERY_PULL_JQ)).length).toBe(10)
+  expect(log).toEqual([
+    `${LOST_HELD}; no webhook to redeliver at aaaaaaa: ` +
+    `none of the 10 newest failed deliveries names it`,
+  ])
+})
+
+Deno.test(`a redelivery GitHub refuses is not tried again`, async () => {
+  const hooks = [{ id: 9, url: WOODPECKER_HOOK, deliveries: [delivery()] }]
+  const first = await run([candidate()], (fake) => {
+    lostSetup(hooks)(fake)
+    fake.refused.add(`redeliver ${LOST}`)
+  })
+  expect(first.log).toEqual([
+    `${LOST_HELD}; GitHub refused to redeliver ${LOST}, not tried again at aaaaaaa`,
+  ])
+  const fakes = { gh: fakeGh(), ci: fakeCi(), heads: first.heads, leads: fakeLeads() }
+  const second = await run([candidate()], lostSetup(hooks), undefined, fakes)
+  expect(hookCalls(second.fake)).toEqual([])
+})
+
+Deno.test(`a hook list that cannot be read is one line, and a later sweep looks again`, async () => {
+  const { log, heads } = await run([candidate()], (fake) => {
+    lostSetup([])(fake)
+    fake.failing.add(REPO)
+  })
+  expect(heads.rows).toEqual(new Set())
+  expect(log).toEqual([
+    `${LOST_HELD}; no webhook to redeliver at aaaaaaa: gh api repos/${REPO}/hooks failed`,
+  ])
+})
+
+Deno.test(`a shadow PR with no checks only says it would redeliver its webhook`, async () => {
+  const { fake, log, heads } = await run(
+    [candidate({ live: false })],
+    lostSetup([{ id: 9, url: WOODPECKER_HOOK, deliveries: [delivery()] }]),
+  )
+  expect(hookCalls(fake)).toEqual([])
+  expect(heads.rows).toEqual(new Set())
+  expect(log).toEqual([`${LOST_HELD}; would redeliver its lost webhook at aaaaaaa`])
+})
+
 // Rows 17 to 20: main.
 
 Deno.test(`a red main holds the merge`, () => {
@@ -607,6 +772,7 @@ Deno.test(`a port that throws something odd is still one line`, async () => {
     startLead: fakeLeads().startLead,
     mergeMain: fakeMergeMain().mergeMain,
     checkouts: null,
+    now: () => ROOM_NOW,
     log: (line) => log.push(line),
   })
   expect(log).toEqual([`merge-green: spy4x/rostok#5 failed: line one line two`])

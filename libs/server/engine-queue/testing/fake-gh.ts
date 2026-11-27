@@ -8,6 +8,7 @@ import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import {
   CLOSING_PR_FIELDS,
   CLOSURE_JQ,
+  DELIVERY_PULL_JQ,
   type Exec,
   GATE_PR_FIELDS,
   type Issue,
@@ -16,6 +17,7 @@ import {
   TITLED_FIELDS,
   WAITING_ISSUE_FIELDS,
   WAITING_PR_FIELDS,
+  WOODPECKER_HOOKS_JQ,
 } from "../github.ts"
 
 /** An issue as `gh issue view` answers it, with the URL `gh` adds. */
@@ -36,6 +38,24 @@ export interface RestIssue {
   title?: string | null
   /** Why a closed issue closed, such as `not_planned`; none when missing. */
   state_reason?: string | null
+}
+
+/** A webhook delivery as the fake keeps it, with the pull request its payload names. */
+export interface FakeDelivery {
+  /** Past 2^53, as GitHub's are: the list prints it as a bare number. */
+  id: string
+  event: string
+  action: string
+  status_code: number
+  number: number
+  sha: string
+}
+
+/** A repository's webhook; its URL decides whether it posts to Woodpecker. */
+export interface FakeHook {
+  id: number
+  url: string
+  deliveries: FakeDelivery[]
 }
 
 /** The fake, with its answers open to the test. */
@@ -116,6 +136,13 @@ export interface FakeGh {
    * makes that read fail.
    */
   closingPulls: Map<string, unknown[]>
+  /**
+   * Webhooks by repository, each with its deliveries newest first; none when missing. `refused`
+   * holds `redeliver <delivery id>` for a redelivery GitHub refuses.
+   */
+  hooks: Map<string, FakeHook[]>
+  /** The delivery ids a redelivery was sent for, in order. */
+  redelivered: string[]
   /** The view of `issue` in `repo`, open, with an empty body and no comments. */
   view(issue: Issue, repo?: string): View
 }
@@ -154,6 +181,8 @@ export function fakeGh(): FakeGh {
     failing: new Set(),
     raw: new Map(),
     closingPulls: new Map(),
+    hooks: new Map(),
+    redelivered: [],
     view: (issue, repo = `spy4x/seed`) => ({
       ...issue,
       state: `OPEN`,
@@ -170,6 +199,49 @@ export function fakeGh(): FakeGh {
     },
   }
   return fake
+}
+
+/**
+ * The answer to a webhook call `redeliverPull` sends, or `null` for any other call. The hook list
+ * applies {@link WOODPECKER_HOOKS_JQ} and a delivery read {@link DELIVERY_PULL_JQ}, as `gh` would;
+ * any other filter fails. A repository in `failing` fails every hook call.
+ */
+function hookAnswer(fake: FakeGh, args: string[]): RunCommandResult | null {
+  const post = args[1] === `--method` && args[2] === `POST`
+  const path = post ? args[3] : args[1]
+  const match = /^repos\/([^/]+\/[^/]+)\/hooks(?:\/(\d+)\/deliveries(?:\/(\d+)(\/attempts)?)?)?/
+    .exec(path ?? ``)
+  if (args[0] !== `api` || !match) return null
+  const [, repo, hookId, deliveryId, attempts] = match
+  if (fake.failing.has(repo)) return failed(`HTTP 502`)
+  const hooks = fake.hooks.get(repo) ?? []
+  if (!hookId) {
+    if (args[2] !== `--jq` || args[3] !== WOODPECKER_HOOKS_JQ) return failed(`unknown filter`)
+    const ids = hooks.filter((hook) => hook.url.startsWith(`https://ci.antonshubin.com/`))
+      .map((hook) => `${hook.id}\n`)
+    return done(ids.join(``))
+  }
+  const hook = hooks.find((hook) => String(hook.id) === hookId)
+  if (!hook) return failed(`HTTP 404: Not Found`)
+  if (!deliveryId) {
+    const list = hook.deliveries.map(({ id, event, action, status_code }) => ({
+      id,
+      event,
+      action,
+      status_code,
+    }))
+    // GitHub prints the ids as bare numbers past 2^53.
+    return done(JSON.stringify(list).replace(/"id":"(\d+)"/g, `"id":$1`))
+  }
+  const delivery = hook.deliveries.find((d) => d.id === deliveryId)
+  if (!delivery) return failed(`HTTP 404: Not Found`)
+  if (attempts) {
+    if (!post || fake.refused.has(`redeliver ${deliveryId}`)) return failed(`HTTP 422`)
+    fake.redelivered.push(deliveryId)
+    return done(`{}`)
+  }
+  if (args[2] !== `--jq` || args[3] !== DELIVERY_PULL_JQ) return failed(`unknown filter`)
+  return done(`${delivery.number} ${delivery.sha}\n`)
 }
 
 function answer(fake: FakeGh, args: string[]): RunCommandResult {
@@ -328,6 +400,8 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     const repo = args[3]
     return fake.failing.has(repo) ? failed(`HTTP 502`) : json(fake.pulls.get(repo) ?? [])
   }
+  const hookCall = hookAnswer(fake, args)
+  if (hookCall) return hookCall
   if (args[0] === `api` && args[1] === `--method` && args[2] === `POST`) {
     const link = /^repos\/([^/]+\/[^/]+)\/issues\/(\d+)\/dependencies\/blocked_by$/.exec(args[3])
     const id = Number(args[5]?.slice(`issue_id=`.length))

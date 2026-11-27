@@ -263,6 +263,7 @@ export async function startingPass(
     startLead: (item, cause) => startUnqueued(starter, item, cause),
     mergeMain,
     checkouts,
+    now: deps.now,
     log,
   })
   await troublePushes(decisions, hostTroubleDeps(deps.sql, push, deps.now, log))

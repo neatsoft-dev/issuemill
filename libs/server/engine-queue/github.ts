@@ -9,7 +9,8 @@
  * - {@link GitHub.createIssue}, which the fix issue of a live red main and an owner's note filed
  *   as an issue (`owner-notes.ts`) call;
  * - {@link GitHub.linkBlockedBy}, which a run calls through `engine:agent-run link`, and which
- *   settling a waiting run calls for its `waits_on` (`settle.ts`).
+ *   settling a waiting run calls for its `waits_on` (`settle.ts`);
+ * - {@link GitHub.redeliverPull}, which merge on green calls for a gate-passed head with no checks.
  *
  * @module
  */
@@ -166,7 +167,7 @@ export const MergeView = type({
   baseRefName: `string`,
   headRefName: `string`,
   isCrossRepository: `boolean`,
-  comments: type({ author: Login, body: `string` }).array().or(`null`),
+  comments: type({ author: Login, body: `string`, "createdAt?": `string` }).array().or(`null`),
   statusCheckRollup: type({
     "name?": `string | null`,
     "context?": `string | null`,
@@ -258,6 +259,45 @@ export interface MainCommit {
   state: string | null
   contexts: StatusContext[]
 }
+
+/**
+ * The `--jq` filter that prints the id of each webhook of a repository that posts to the owner's
+ * Woodpecker server. Only ids leave `gh`: a hook's URL holds the Woodpecker token.
+ */
+export const WOODPECKER_HOOKS_JQ =
+  `.[] | select((.config.url // "") | startswith("https://ci.antonshubin.com/")) | .id`
+
+/** The `--jq` filter that prints the pull request a delivery's payload names: number and head. */
+export const DELIVERY_PULL_JQ = `.request.payload.pull_request | "\\(.number) \\(.head.sha)"`
+
+/** The `pull_request` actions that start a Woodpecker pipeline. */
+const PIPELINE_ACTIONS = [`opened`, `synchronize`, `reopened`]
+
+/** Failed deliveries whose payload one {@link GitHub.redeliverPull} reads, at most. */
+export const MAX_DELIVERY_READS = 10
+
+/** A hook's deliveries, newest first; ids pass 2^53, so they are quoted before parsing. */
+const Deliveries = type({
+  id: /^\d+$/,
+  event: `string`,
+  "action?": `string | null`,
+  status_code: `number`,
+}).array()
+
+/** What {@link GitHub.redeliverPull} did. */
+export enum Redelivered {
+  /** GitHub accepted the redelivery of the delivery `delivery`. */
+  Sent = 1,
+  /** No failed delivery of a Woodpecker webhook names the pull request at its head. */
+  Nothing,
+  /** GitHub refused the redelivery: nothing reached Woodpecker. */
+  Refused,
+}
+
+/** The outcome of one {@link GitHub.redeliverPull}. */
+export type Redelivery =
+  | { kind: Redelivered.Sent; delivery: string }
+  | { kind: Redelivered.Nothing | Redelivered.Refused; why: string }
 
 /** The `--jq` filter that prints, per timeline page, when `in-progress` was added, as a list. */
 const LABELED_JQ =
@@ -396,6 +436,15 @@ export interface GitHub {
    * and when `gh` fails.
    */
   issueWithMarker(repo: string, marker: string): Promise<string | null>
+  /**
+   * Asks GitHub to send Woodpecker again the newest failed `pull_request` delivery that names the
+   * pull request `ref` at `head`, from a webhook of `ref`'s own repository that posts to the
+   * owner's Woodpecker server. Reads at most {@link MAX_DELIVERY_READS} payloads and sends at most
+   * one redelivery. A hook's URL, which holds the Woodpecker token, never leaves `gh`: the hook
+   * list prints only ids and a payload read only the PR number and head. Throws, without `gh`'s
+   * error text, when a read fails.
+   */
+  redeliverPull(ref: string, head: string): Promise<Redelivery>
 }
 
 /** A UUID, the only part of a marker that goes into a search. */
@@ -797,6 +846,55 @@ export function ghCli(exec: Exec): GitHub {
         issue.author?.login === OWNER && issue.body?.includes(marker)
       )
       return hit ? `${checked}#${hit.number}` : null
+    },
+    async redeliverPull(ref, head) {
+      const [repo, n] = parts(ref)
+      // Paths only: `gh`'s error text could quote a delivery, so none of it is kept.
+      const text = async (args: string[]) => {
+        const out = await exec([`gh`, `api`, ...args], {
+          signal: AbortSignal.timeout(GH_TIMEOUT_MS),
+        })
+        if (!out.success) throw new Error(`gh api ${args[0]} failed`)
+        return out.stdout
+      }
+      const hooks = (await text([`repos/${repo}/hooks`, `--jq`, WOODPECKER_HOOKS_JQ]))
+        .split(`\n`).filter((id) => /^\d+$/.test(id))
+      let reads = MAX_DELIVERY_READS
+      for (const hook of hooks) {
+        const path = `repos/${repo}/hooks/${hook}/deliveries`
+        const raw = (await text([`${path}?per_page=100`])).replace(/"id":\s*(\d+)/g, `"id":"$1"`)
+        let listed: unknown
+        try {
+          listed = JSON.parse(raw)
+        } catch {
+          throw new Error(`gh api ${path} printed no JSON`)
+        }
+        const deliveries = Deliveries(listed)
+        if (deliveries instanceof type.errors) throw new Error(`gh api ${path} answered no list`)
+        const failed = deliveries.filter((d) =>
+          d.event === `pull_request` && PIPELINE_ACTIONS.includes(d.action ?? ``) &&
+          (d.status_code < 200 || d.status_code > 299)
+        )
+        for (const { id } of failed) {
+          if (reads-- <= 0) {
+            const why = `none of the ${MAX_DELIVERY_READS} newest failed deliveries names it`
+            return { kind: Redelivered.Nothing, why }
+          }
+          const names = await text([`${path}/${id}`, `--jq`, DELIVERY_PULL_JQ]).catch(() => ``)
+          if (names.trim() !== `${n} ${head}`) continue
+          const sent = await exec(
+            [`gh`, `api`, `--method`, `POST`, `${path}/${id}/attempts`],
+            { signal: AbortSignal.timeout(GH_TIMEOUT_MS) },
+          )
+          return sent.success
+            ? { kind: Redelivered.Sent, delivery: id }
+            : { kind: Redelivered.Refused, why: `GitHub refused to redeliver ${id}` }
+        }
+      }
+      return {
+        kind: Redelivered.Nothing,
+        why: `no failed delivery of a Woodpecker webhook names it`,
+      }
     },
   }
 }

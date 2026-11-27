@@ -582,6 +582,24 @@ A failed read keeps the issue open, and a failed read or close is a line. A clos
 read again, so a second pass posts no second comment. A project in shadow mode merges nothing
 here, so nothing of it is closed.
 
+#### A head with no checks
+
+A gate-passed head with no checks at all most likely lost its `pull_request` webhook, so nothing
+would ever start its pipeline. Ten minutes after the owner's gate comment on that head, merge on
+green asks GitHub to redeliver it (`redeliverPull`, `github.ts`, ported from the old engine's
+`redeliver` in `src/merge-ready.ts`): among the webhooks of the PR's own repository that post to
+`ci.antonshubin.com`, it takes the newest failed delivery of an `opened`, `synchronize` or
+`reopened` event whose payload names the PR at that head, reading at most 10 payloads, and
+redelivers that one. A hook's URL, which holds the Woodpecker token, never leaves `gh`: the hook
+list prints only ids and a payload read only the PR number and head, and no error text of these
+calls is kept.
+
+Each head is redelivered once: its `ci_red_heads` row (act 6) is written before the call, so no
+later sweep sends a second one, even when GitHub refused it. Only a pass that found no matching
+delivery, or could not read the hooks or their deliveries, gives the row back, so a later sweep
+looks again. The PR stays held either way, and its line says what happened. A shadow PR only says
+it would redeliver.
+
 #### A red pipeline
 
 A gate-passed PR whose checks all finished with one failed is judged by its Woodpecker pipelines

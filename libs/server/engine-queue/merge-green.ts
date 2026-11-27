@@ -16,14 +16,14 @@ import { OWNER } from "@server/engine-waiting/classify.ts"
 import { type CiPipelines, judgeRed, RedKind } from "./ci-flake.ts"
 import { type CheckoutPorts, closeOut, prIssues } from "./close-out.ts"
 import { type GatePassed, gatePassedHead } from "./gate-sweep.ts"
-import type { GitHub, MainCommit, MergeView } from "./github.ts"
+import { type GitHub, type MainCommit, type MergeView, Redelivered } from "./github.ts"
 import { emptyParkHeld, emptyParkHold, idleHold, projectHeld, projectHold } from "./holds.ts"
 import { MainMerged, type MergeMain } from "./merge-main.ts"
 import type { Inputs } from "./mirror.ts"
 import { closeNarrowed } from "./narrowed.ts"
 import { type Decision, DecisionKind, type QueueItem } from "./queue.ts"
 import type { RedMain } from "./red-main.ts"
-import { projectOf, repoOf } from "./refs.ts"
+import { projectOf, repoOf, TEXT_MAX } from "./refs.ts"
 import { noLeadRoom, type Slot } from "./room.ts"
 import { type BriefItem, guard, oneLine, type StarterDeps } from "./starter.ts"
 
@@ -167,9 +167,18 @@ function redChecks(rollup: Rollup): string[] | null {
   return red.length > 0 ? red.map((check) => check.targetUrl ?? check.detailsUrl ?? ``) : null
 }
 
+/** Why a head with no checks at all is held: its webhook may be lost ({@link redeliverLost}). */
+const NO_CHECKS = `its head has no checks`
+
+/**
+ * How long a gate-passed head may have no checks, counted from its gate comment, before its
+ * `pull_request` webhook counts as lost: 10 minutes, as the old engine waited.
+ */
+export const REDELIVER_AFTER_MS = 10 * 60 * 1000
+
 /** Why the checks on the PR's head hold it, or `null` when they allow the merge. */
 function checksHold(repo: string, rollup: Rollup) {
-  if (rollup.length === 0) return `its head has no checks`
+  if (rollup.length === 0) return NO_CHECKS
   const checks = rollup.map((check) => ({
     name: check.name ?? check.context ?? ``,
     green: GREEN.includes(check.conclusion ?? check.state ?? ``),
@@ -249,6 +258,8 @@ export enum RedAct {
   Retaken = 4,
   /** A lead run took a conflicting head whose base branch the engine could not merge in. */
   Conflict = 5,
+  /** GitHub was asked to redeliver the lost webhook of a head with no checks. */
+  Redelivered = 6,
 }
 
 /** The memory of what merge on green did about each red head. */
@@ -365,7 +376,42 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState`> {
   mergeMain: MergeMain
   /** git and the home of the checkouts, for the close-out after a merge; `null` cleans none. */
   checkouts: CheckoutPorts | null
+  /** The time, for how long a head has waited on its first check. */
+  now(): Date
   log(line: string): void
+}
+
+/**
+ * What to add to the hold of `pr`, whose head has no checks in the fresh read `view`, or `null`.
+ * Once {@link REDELIVER_AFTER_MS} passed since the owner's gate comment on the head, its webhook
+ * counts as lost: GitHub is asked to redeliver it ({@link GitHub.redeliverPull}), once per head
+ * ({@link RedAct.Redelivered}), the row written first so no later sweep sends a second one. Only
+ * a pass that found no delivery to send, or could not read the deliveries, gives the row back, so
+ * a later sweep looks again. A shadow PR only says what would happen.
+ */
+async function redeliverLost(pr: MergeCandidate, view: MergeView, deps: MergeDeps) {
+  const marker = `<!-- gate-passed ${pr.head} -->`
+  const gate = (view.comments ?? []).findLast((comment) =>
+    comment.author?.login === OWNER && comment.body.slice(0, TEXT_MAX).includes(marker)
+  )
+  const waited = deps.now().getTime() - Date.parse(gate?.createdAt ?? ``)
+  // No gate time reads as NaN, which never reaches the wait.
+  if (!(waited >= REDELIVER_AFTER_MS)) return null
+  const head = pr.head.slice(0, 7)
+  if (!pr.live) return `would redeliver its lost webhook at ${head}`
+  if (!await deps.redHeads.claim(pr.pr, pr.head, RedAct.Redelivered, pr.item)) {
+    return `its webhook was redelivered once at ${head} already`
+  }
+  const sent = await deps.github.redeliverPull(pr.pr, pr.head).catch((error) => ({
+    kind: Redelivered.Nothing as const,
+    why: messageOf(error),
+  }))
+  if (sent.kind === Redelivered.Sent) {
+    return `redelivered its lost webhook at ${head} (delivery ${sent.delivery})`
+  }
+  if (sent.kind === Redelivered.Refused) return `${sent.why}, not tried again at ${head}`
+  await deps.redHeads.release(pr.pr, pr.head, RedAct.Redelivered)
+  return `no webhook to redeliver at ${head}: ${sent.why}`
 }
 
 /**
@@ -487,7 +533,10 @@ async function settlePull(pr: MergeCandidate, deps: MergeDeps): Promise<string[]
     (error) => ({ error: messageOf(error) }),
   )
   const decided = verdict(pr, view, main)
-  if (decided.act === MergeAct.Hold) return [`${pr.pr} held: ${decided.why}`]
+  if (decided.act === MergeAct.Hold) {
+    const lost = decided.why === NO_CHECKS ? await redeliverLost(pr, view, deps) : null
+    return [`${pr.pr} held: ${decided.why}${lost ? `; ${lost}` : ``}`]
+  }
   if (decided.act === MergeAct.Red) return [`${pr.pr} ${await settleRed(pr, decided.urls, deps)}`]
   if (decided.act === MergeAct.MergeMain) {
     return [`${pr.pr} ${await settleConflict(pr, view, deps)}`]
