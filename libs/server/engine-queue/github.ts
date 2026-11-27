@@ -343,15 +343,21 @@ const BlockerNodes = type({
   },
 })
 
+/** The largest number GraphQL's `Int` holds. */
+const GRAPHQL_INT_MAX = 2147483647
+
 /**
  * One GraphQL query for the state and title of every `[repo, n]` pair, the pair at index `i` under
  * the alias `b<i>`. The names are safe to inline: {@link parts} lets through only letters, digits,
- * `_`, `.` and `-`, and the number only digits.
+ * `_`, `.` and `-`, and the number only digits, with leading zeros dropped because GraphQL refuses
+ * an integer like `007`, which would fail the whole query.
  */
 function blockerQuery(pairs: readonly [repo: string, n: string][]): string {
   const fields = pairs.map(([repo, n], index) => {
     const [owner, name] = repo.split(`/`)
-    return `b${index}: repository(owner: "${owner}", name: "${name}") { issueOrPullRequest(number: ${n}) { ... on Issue { state title } ... on PullRequest { state title } } }`
+    return `b${index}: repository(owner: "${owner}", name: "${name}") { issueOrPullRequest(number: ${
+      n.replace(/^0+(?=\d)/, ``)
+    }) { ... on Issue { state title } ... on PullRequest { state title } } }`
   })
   return `query { ${fields.join(` `)} }`
 }
@@ -667,7 +673,10 @@ export function ghCli(exec: Exec): GitHub {
     async blockerStates(refs) {
       const asked = refs.flatMap((ref) => {
         try {
-          return [{ key: ref.toLowerCase(), pair: parts(ref) }]
+          const pair = parts(ref)
+          // GraphQL's `Int` is 32-bit: a larger number would fail the whole query.
+          if (Number(pair[1]) > GRAPHQL_INT_MAX) return []
+          return [{ key: ref.toLowerCase(), pair }]
         } catch {
           return []
         }

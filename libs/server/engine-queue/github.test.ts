@@ -146,6 +146,22 @@ Deno.test(`blocker states come in one query, keyed lower-case, leaving out what 
   expect(fake.calls.length).toBe(1)
 })
 
+Deno.test(`a blocker number with a leading zero goes to GraphQL as a valid integer`, async () => {
+  const { fake, github } = setup()
+  fake.views.set(`spy4x/seed#7`, fake.view(issue(7)))
+  const states = await github.blockerStates([`spy4x/seed#007`])
+  expect(fake.calls[0].join(` `)).toContain(`issueOrPullRequest(number: 7)`)
+  expect(states).toEqual(new Map([[`spy4x/seed#007`, { open: true, title: `Issue 7` }]]))
+})
+
+Deno.test(`an all-zero blocker number stays 0, and one past GraphQL's Int is not asked`, async () => {
+  const { fake, github } = setup()
+  await github.blockerStates([`spy4x/seed#000`, `spy4x/seed#2147483648`])
+  const query = fake.calls[0].join(` `)
+  expect(query).toContain(`issueOrPullRequest(number: 0)`)
+  expect(query).not.toContain(`2147483648`)
+})
+
 Deno.test(`blocker states throw when gh prints no answer`, async () => {
   const { fake, github } = setup()
   fake.failing.add(`spy4x/seed#1`)
