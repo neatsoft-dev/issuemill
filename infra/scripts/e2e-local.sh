@@ -542,9 +542,10 @@ copy_specs() { # <all|offline|other>
     kind=other
     [[ "$OFFLINE_SPECS" == *" $name "* ]] && kind=offline
     [ "$1" = all ] || [ "$1" = "$kind" ] || continue
-    sed -e "s#http://app.localhost\"#http://app.localhost:$FRONT_PORT\"#g" \
+    # A URL ends in a double quote or a backtick (a template literal, the house style).
+    sed -E -e "s#http://app.localhost([\"\`])#http://app.localhost:$FRONT_PORT\\1#g" \
       -e 's#from "\.\./#from "../../../#' \
-      -e "s#http://admin.localhost\"#http://admin.localhost:$ADMIN_FRONT_PORT\"#g" "$spec" \
+      -e "s#http://admin.localhost([\"\`])#http://admin.localhost:$ADMIN_FRONT_PORT\\1#g" "$spec" \
       >"$COPY_DIR/$name"
   done
 }

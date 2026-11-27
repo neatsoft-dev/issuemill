@@ -10,8 +10,8 @@ import { signUpWithCode } from "./fixtures/sign-up.ts"
  * records as the operator's own action.
  */
 
-const appBase = "http://app.localhost"
-const adminBase = "http://admin.localhost"
+const appBase = `http://app.localhost`
+const adminBase = `http://admin.localhost`
 const headers = { origin: appBase, "sec-fetch-site": "same-origin" }
 const password = "Passw0rd!"
 const OPERATOR = 2
