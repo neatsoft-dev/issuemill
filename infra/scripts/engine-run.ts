@@ -33,7 +33,7 @@ import {
 } from "../../libs/server/engine-runs/account-token.ts"
 import { readBounded, type RunFilesPort } from "../../libs/server/engine-runs/files.ts"
 import type { EngineDeps } from "../../libs/server/engine-runs/lifecycle.ts"
-import { runFiles } from "../../libs/server/engine-runs/run.ts"
+import { DOCKER_TIMEOUT_MS, runFiles } from "../../libs/server/engine-runs/run.ts"
 import { systemdRunner } from "../../libs/server/engine-runs/systemd-runner.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
 
@@ -258,6 +258,9 @@ export function hostEngineDeps(sql: postgres.Sql, env: EnvReader): EngineDeps {
     // `is-system-running` exits non-zero while stopping, so its output is read whatever the code.
     shuttingDown: () => systemdStopping((argv) => runCommand(argv)),
     bootedAt: () => readFile(`/proc/stat`, `utf8`).then(bootTime, () => null),
+    binDir: `${ROOT}/infra/bin`,
+    docker: (args) =>
+      runCommand([`docker`, ...args], { signal: AbortSignal.timeout(DOCKER_TIMEOUT_MS) }),
   }
 }
 

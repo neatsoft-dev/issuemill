@@ -40,9 +40,9 @@ types `start`, or when the dispatcher starts a lead run for a project off shadow
    ended while the machine shuts down (`systemctl is-system-running`, of the machine or the user,
    prints `stopping`) ends `stopped`, not `failed`, so its issue loses no attempt and starts again
    after the boot. A second `finish` changes and sends nothing. The unit's
-   `TimeoutStopSec` is 720 seconds: the rescue of a run with no answer may push for 10 minutes
+   `TimeoutStopSec` is 780 seconds: the rescue of a run with no answer may push for 10 minutes
    ([claims](engine-queue.md#claims)), and a `gh` read that hangs for its full 60 seconds must not
-   get `finish` killed; the same limit is how long systemd waits for the main process after a stop
+   get `finish` killed, nor may the removal of the run's containers (two docker calls of up to 30 seconds each); the same limit is how long systemd waits for the main process after a stop
    signal.
 
 The run id is a UUID version 7 and is also `claude`'s `--session-id`. Money is in micros (one
@@ -118,8 +118,10 @@ The push settings (`ENGINE_NTFY_TOPIC`, `ENGINE_PUSHES_LIVE`, `ENGINE_ACCOUNTS_F
 The unit gets `DB_HOST`, `DB_PORT`, `ENGINE_RUNS_DIR`, `ENGINE_ENV_FILE` and, when set,
 `ENGINE_ACCOUNTS_FILE` on its command line;
 the database login stays in the env file, so it never shows in `systemctl status`. `claude` gets
-none of them: only `PATH`, `HOME`, `USER`, `LANG`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`
-and the run's id, as both `ENGINE_RUN_ID` and `AGENT_RUN_ID`. A `claude` the unit cannot find means it is not on the `PATH` you start from.
+none of them: only `PATH`, `HOME`, `USER`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, CI's
+locale and the run's id, as both `ENGINE_RUN_ID` and `AGENT_RUN_ID`. A `claude` the unit cannot find means it is not on the `PATH` you start from.
+The unit's `PATH` is the one you start from with this checkout's `infra/bin` put first ("Inside a
+run").
 
 ## Accounts
 
@@ -133,6 +135,24 @@ row or API answer holds it. A file removed in between fails the run with that er
 never falls back to the machine's default login or to another account.
 
 ## Inside a run
+
+Every run, the unit and `claude` alike, gets:
+
+- **CI's locale.** `LANG` and `LC_ALL` are `en_US.UTF-8` whatever the host's are (`RUN_LOCALE` in
+  `libs/server/engine-runs/run.ts`), because CI's `denoland/deno` image sets none and resolves
+  `en-US`: a date or money test that passes in a run passes in CI.
+- **The docker shim first on `PATH`.** `infra/bin/docker` execs the real docker. Inside a run it
+  labels what may start containers with `agent-run=<id>`: `run`, `create` and `container
+  run|create` get `--label`, and `compose … up|create|run` gets an override file in
+  `<ENGINE_RUNS_DIR>/<id>/compose/`. It leaves alone a Compose project inside a main git checkout
+  or one with a container that lacks this run's label, so a live project is never labelled. Deno
+  starts only for those commands, reading anything but writing only the run's folder and running
+  only the real docker (`libs/server/engine-runs/docker-label.ts`); any failure keeps the original
+  arguments.
+- **Container removal at the end.** `finish`, however the run ended, removes every container
+  labelled with its id (`docker ps -aq --filter label=agent-run=<id>`, then `docker rm -f`). A
+  docker that is missing or fails records one error event, `removing containers failed: …`, and
+  `finish` goes on.
 
 `deno task engine:agent-run` is what a lead's brief calls `agent-run`. A lead works in another
 repository's checkout, so the brief spells out the whole command, with the live checkout's paths.
@@ -187,7 +207,7 @@ run started dies with it), `TasksMax=4000`, `MemoryMax=8G`, `WorkingDirectory` s
 
 Each run's folder is `<ENGINE_RUNS_DIR>/<id>` (mode 700): `prompt.md`, `events.jsonl` and
 `stderr.log` (all 600), and `stop` once a graceful stop is pending or the handoff advice or the
-wrap-up request was written.
+wrap-up request was written, and `compose/` once the docker shim labelled a Compose project.
 
 In Postgres it owns the tables `runs` and `run_events` (`2026_12_16_0006_engine_runs.sql`), and
 never the `engine_*` tables, which the [mirror](engine-mirror.md) and the

@@ -85,6 +85,8 @@ function world(sql: postgres.Sql): World {
     settle: () => Promise.resolve(),
     shuttingDown: () => Promise.resolve(false),
     bootedAt: () => Promise.resolve(null),
+    binDir: `/repo/infra/bin`,
+    docker: () => Promise.resolve({ success: true, code: 0, stdout: ``, stderr: `` }),
     push: pusher({
       sql,
       env: reader,

@@ -33,6 +33,7 @@ import {
   INGEST_POLL_MS,
   KEPT_ENV,
   type Run,
+  RUN_LOCALE,
   RunEventKind,
   runFiles,
   RunStatus,
@@ -90,6 +91,13 @@ export interface EngineDeps {
   shuttingDown(): Promise<boolean>
   /** When the machine booted, or `null` when it cannot say. */
   bootedAt(): Promise<Date | null>
+  /** The docker shim's folder (`infra/bin`), first on every run's `PATH`. */
+  binDir: string
+  /**
+   * Runs `docker` with these arguments and never throws (`runCommand`'s shape): `finish` removes
+   * the run's containers with it.
+   */
+  docker(args: string[]): Promise<RunCommandResult>
 }
 
 /** A command's outcome: its exit code and the one JSON value it prints. */
@@ -159,6 +167,11 @@ function keptEnv(env: EnvReader): Record<string, string> {
   return kept
 }
 
+/** `path` with `dir` first and nowhere else. */
+function pathWith(dir: string, path = ``): string {
+  return [dir, ...path.split(`:`).filter((d) => d && d !== dir)].join(`:`)
+}
+
 /**
  * Records a run, writes its brief and launches its unit. A unit that cannot start ends the run as
  * failed with an error event. A second lead on an issue a lead runs on is refused, and so is a run
@@ -208,7 +221,13 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
       id: run.id,
       deadlineSec: run.deadlineSec,
       cwd: run.cwd,
-      env: { ...keptEnv(deps.env), ...deps.engineEnv, ...runIdEnv(run.id) },
+      env: {
+        ...keptEnv(deps.env),
+        PATH: pathWith(deps.binDir, deps.env.get(`PATH`)),
+        ...RUN_LOCALE,
+        ...deps.engineEnv,
+        ...runIdEnv(run.id),
+      },
       main: [...deps.self, `supervise`, run.id],
       stopPost: [...deps.self, `finish`, run.id],
     })
@@ -248,7 +267,12 @@ export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> 
     await addEvent(deps.sql, id, RunEventKind.Error, reason, deps.now())
     return fail(reason)
   }
-  const env = { ...keptEnv(deps.env), ...runIdEnv(id), CLAUDE_CODE_OAUTH_TOKEN: token }
+  const env = {
+    ...keptEnv(deps.env),
+    ...RUN_LOCALE,
+    ...runIdEnv(id),
+    CLAUDE_CODE_OAUTH_TOKEN: token,
+  }
   const child = deps.exec([
     `/bin/sh`,
     `-c`,
@@ -413,6 +437,7 @@ export async function finish(deps: EngineDeps, id: string): Promise<Outcome> {
   const paths = runFiles(deps.runsDir, id)
   const before = await getRun(deps.sql, id)
   if (!before) return fail(`no run ${id}`)
+  await removeContainers(deps, id)
   if (before.status === RunStatus.Running) {
     await ingest(deps.sql, deps.files, id, paths.events, deps.now, true)
   }
@@ -496,6 +521,28 @@ export async function finish(deps: EngineDeps, id: string): Promise<Outcome> {
     ...(settleError ? { settleError } : {}),
     ...(pauseError ? { pauseError } : {}),
   })
+}
+
+/**
+ * Removes every container labelled `agent-run=<id>` (`infra/bin/docker` labels what a run starts),
+ * stopped ones too. Idempotent. A docker that is missing or fails records one error event, and
+ * `finish` goes on.
+ */
+export async function removeContainers(deps: EngineDeps, id: string): Promise<void> {
+  const failed = (result: RunCommandResult) =>
+    addEvent(
+      deps.sql,
+      id,
+      RunEventKind.Error,
+      `removing containers failed: ${
+        (result.stderr || result.error || `exit ${result.code}`).trim().split(`\n`)[0]
+      }`.slice(0, 300),
+      deps.now(),
+    )
+  const listed = await deps.docker([`ps`, `-aq`, `--filter`, `label=agent-run=${id}`])
+  const ids = listed.success ? listed.stdout.split(/\s+/).filter(Boolean) : []
+  const removed = ids.length ? await deps.docker([`rm`, `-f`, ...ids]) : listed
+  if (!removed.success) await failed(removed)
 }
 
 /** Stops run `id`'s unit at once and records why; the run's `finish` closes it. */

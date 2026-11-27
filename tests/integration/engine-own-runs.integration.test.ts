@@ -249,6 +249,8 @@ Deno.test(`a start the index refuses gives its item back and the next decision g
       settle: () => Promise.resolve(),
       shuttingDown: () => Promise.resolve(false),
       bootedAt: () => Promise.resolve(null),
+      binDir: `/repo/infra/bin`,
+      docker: () => Promise.resolve({ success: true, code: 0, stdout: ``, stderr: `` }),
       log: () => {},
     }
     const log: string[] = []
@@ -312,6 +314,8 @@ Deno.test(`a plan decision records a running planning run that takes a lead slot
       settle: () => Promise.resolve(),
       shuttingDown: () => Promise.resolve(false),
       bootedAt: () => Promise.resolve(null),
+      binDir: `/repo/infra/bin`,
+      docker: () => Promise.resolve({ success: true, code: 0, stdout: ``, stderr: `` }),
       log: () => {},
     }
     const log: string[] = []

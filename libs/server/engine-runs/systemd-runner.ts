@@ -8,7 +8,7 @@
  */
 import { type } from "arktype"
 import { type CommandSpawner, runCommand } from "@spy4x/platform/server/run-command"
-import { RESCUE_PUSH_MS, unitName } from "./run.ts"
+import { DOCKER_TIMEOUT_MS, RESCUE_PUSH_MS, unitName } from "./run.ts"
 import type { Runner, RunnerResult, UnitSpec, UnitState } from "./runner.ts"
 
 /** The most processes and memory one run's unit may use. */
@@ -18,11 +18,12 @@ export const MEMORY_MAX = `8G`
 /**
  * How long systemd lets the unit stop. `finish` runs as `ExecStopPost` under this limit: it may push
  * a run's unpushed work for up to {@link RESCUE_PUSH_MS} and wait 60 seconds for one `gh` read
- * (`GH_TIMEOUT_MS`), so the limit outlasts the pushes by two minutes, while systemd's default can be
- * shorter (45 seconds on the homelab). Killed there, `finish` leaves the item claimed, and it later
- * takes a failed attempt it did not earn.
+ * (`GH_TIMEOUT_MS`), so the limit outlasts the pushes by two minutes plus the two docker calls that
+ * remove the run's containers ({@link DOCKER_TIMEOUT_MS}), while systemd's default can be shorter
+ * (45 seconds on the homelab). Killed there, `finish` leaves the item claimed, and it later takes a
+ * failed attempt it did not earn.
  */
-export const STOP_TIMEOUT_SEC = RESCUE_PUSH_MS / 1000 + 120
+export const STOP_TIMEOUT_SEC = (RESCUE_PUSH_MS + 2 * DOCKER_TIMEOUT_MS) / 1000 + 120
 
 /** How long one `systemd-run` or `systemctl` call may take. */
 const COMMAND_TIMEOUT_MS = 60_000

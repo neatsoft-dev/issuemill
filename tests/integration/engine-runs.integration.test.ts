@@ -30,6 +30,7 @@ import {
   HANDOFF_MIN_DEADLINE_SEC,
   INGEST_POLL_MS,
   type Run,
+  RUN_LOCALE,
   RunEventKind,
   runFiles,
   RunStatus,
@@ -70,6 +71,7 @@ import { applyMigrations } from "./migrations.ts"
  */
 
 const RUNS_DIR = `/state/runs`
+const BIN_DIR = `/repo/infra/bin`
 /** Fake sign-in tokens, one per account; never a real one. */
 const TOKENS = { personal: `fake-token-personal-7f3a`, neatsoft: `fake-token-neatsoft-91c2` }
 const T0 = new Date(`2026-11-12T10:00:00.000Z`)
@@ -130,6 +132,8 @@ interface World {
   shutdown: { down: boolean | Error }
   /** What `bootedAt` answers. */
   boot: { at: Date | null }
+  /** Every docker call, and what the fake docker answers to one. */
+  docker: { calls: string[][]; answer: (args: string[]) => RunCommandResult }
   /** Every push sent, with its run id. */
   pushed: [Push, string | null][]
 }
@@ -149,6 +153,15 @@ function world(sql: postgres.Sql): World {
   const shutdown: { down: boolean | Error } = { down: false }
   const boot: { at: Date | null } = { at: null }
   const pushed: [Push, string | null][] = []
+  const docker = {
+    calls: [] as string[][],
+    answer: (_args: string[]): RunCommandResult => ({
+      success: true,
+      code: 0,
+      stdout: ``,
+      stderr: ``,
+    }),
+  }
   const deps: EngineDeps = {
     sql,
     runner,
@@ -189,6 +202,11 @@ function world(sql: postgres.Sql): World {
         ? Promise.reject(shutdown.down)
         : Promise.resolve(shutdown.down),
     bootedAt: () => Promise.resolve(boot.at),
+    binDir: BIN_DIR,
+    docker(args) {
+      docker.calls.push(args)
+      return Promise.resolve(docker.answer(args))
+    },
   }
   return {
     deps,
@@ -206,6 +224,7 @@ function world(sql: postgres.Sql): World {
     shutdown,
     boot,
     pushed,
+    docker,
   }
 }
 
@@ -397,6 +416,89 @@ Deno.test(`a planted token reaches only claude's environment: no row, file, log,
     })
     expect(seen).toContain(id)
     expect(seen).not.toContain(TOKENS.personal)
+  })
+})
+
+Deno.test(`the unit and claude get CI's locale, never the host's`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    w.env.set(`LANG`, `en_SG.UTF-8`)
+    w.env.set(`LC_ALL`, `en_SG.UTF-8`)
+    const id = await started(w)
+    expect(w.runner.started[0].env).toMatchObject(RUN_LOCALE)
+    await supervise(w.deps, id)
+    expect(w.childEnvs[0]).toMatchObject(RUN_LOCALE)
+    expect(Object.values(w.childEnvs[0]).filter((value) => value.includes(`en_SG`))).toEqual([])
+  })
+})
+
+Deno.test(`the unit's PATH starts with the docker shim's folder, once`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    w.env.set(`PATH`, `/usr/bin:${BIN_DIR}:/bin`)
+    await started(w)
+    expect(w.runner.started[0].env.PATH).toBe(`${BIN_DIR}:/usr/bin:/bin`)
+  })
+})
+
+const FAILED_DOCKER: RunCommandResult = {
+  success: false,
+  code: -1,
+  stdout: ``,
+  stderr: `spawn docker ENOENT\nmore detail`,
+  error: `spawn docker ENOENT`,
+}
+
+Deno.test(`finish removes every container the run labelled, whatever the run's status`, async () => {
+  await withSchema(async (sql) => {
+    for (const result of [`success`, `exit-code`, `timeout`]) {
+      const w = world(sql)
+      w.docker.answer = (args) => ({
+        success: true,
+        code: 0,
+        stdout: args[0] === `ps` ? `c1\nc2\n` : ``,
+        stderr: ``,
+      })
+      const id = await started(w)
+      w.env.set(`SERVICE_RESULT`, result)
+      expect((await finish(w.deps, id)).body.success).toBe(true)
+      expect(w.docker.calls, result).toEqual([
+        [`ps`, `-aq`, `--filter`, `label=agent-run=${id}`],
+        [`rm`, `-f`, `c1`, `c2`],
+      ])
+      expect(await kinds(sql, id)).toEqual([RunEventKind.Start, RunEventKind.End])
+    }
+  })
+})
+
+Deno.test(`finish removes nothing when the run labelled no container, also on a second finish`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    w.env.set(`SERVICE_RESULT`, `success`)
+    await finish(w.deps, id)
+    await finish(w.deps, id)
+    const ps = [`ps`, `-aq`, `--filter`, `label=agent-run=${id}`]
+    expect(w.docker.calls).toEqual([ps, ps])
+    expect(await kinds(sql, id)).toEqual([RunEventKind.Start, RunEventKind.End])
+  })
+})
+
+Deno.test(`a docker that is missing or fails in finish records one error and the run still closes`, async () => {
+  await withSchema(async (sql) => {
+    for (const failing of [`ps`, `rm`]) {
+      const w = world(sql)
+      w.docker.answer = (args) =>
+        args[0] === failing ? FAILED_DOCKER : { success: true, code: 0, stdout: `c1\n`, stderr: `` }
+      const id = await started(w)
+      w.env.set(`SERVICE_RESULT`, `success`)
+      expect((await finish(w.deps, id)).body.success).toBe(true)
+      const errors = (await runEvents(sql, id)).filter((e) => e.kind === RunEventKind.Error)
+      expect(errors.map((e) => e.detail), failing).toEqual([
+        `removing containers failed: spawn docker ENOENT`,
+      ])
+      expect((await getRun(sql, id))!.endedAt).not.toBeNull()
+    }
   })
 })
 

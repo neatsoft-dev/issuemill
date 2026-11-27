@@ -1,0 +1,47 @@
+#!/bin/sh
+# agent-run-docker-shim (this marker makes every copy skip the others, so two checkouts' shims on
+# one PATH never exec each other). The `docker` every engine run finds first on its PATH (`start`
+# in libs/server/engine-runs/lifecycle.ts puts this folder there): it execs the real docker, the
+# first `docker` on PATH that is no such shim. Inside a run (AGENT_RUN_ID set), a command that may
+# start containers takes the arguments infra/scripts/docker-label.ts prints, which label them; any
+# failure there keeps the original arguments. Design: docs/engine-runs.md, "Inside a run".
+self=$(readlink -f "$0")
+real=
+IFS=:
+for dir in $PATH; do
+  if [ -x "$dir/docker" ] && ! head -c 100 "$dir/docker" | grep -q agent-run-docker-shim; then
+    real=$dir/docker
+    break
+  fi
+done
+unset IFS
+if [ -z "$real" ]; then
+  echo "docker: no docker on PATH besides the agent-run wrapper $self" >&2
+  exit 127
+fi
+# Deno starts only for a command that may start containers; the module decides.
+label=
+if [ -n "$AGENT_RUN_ID" ]; then
+  for arg in "$@"; do
+    case $arg in run | create | compose)
+      label=1
+      break
+      ;;
+    esac
+  done
+fi
+runs=${ENGINE_RUNS_DIR:-$HOME/.local/state/ringmaster-next/runs}
+# The id and the paths go into Deno's permission lists, where a comma would add an entry: only a
+# UUID-shaped id, an absolute runs folder and paths without commas are labelled.
+case $AGENT_RUN_ID in *[!0-9a-fA-F-]*) label= ;; esac
+case $runs in /*) ;; *) label= ;; esac
+case $runs$real in *,*) label= ;; esac
+if [ -n "$label" ]; then
+  root=$(dirname "$(dirname "$(dirname "$self")")")
+  if words=$(AGENT_RUN_DOCKER=$real AGENT_RUN_DIR=$runs/$AGENT_RUN_ID deno run -q --no-prompt \
+    --frozen --config "$root/deno.jsonc" -E -R "-W=$runs/$AGENT_RUN_ID" "--allow-run=$real" \
+    "$root/infra/scripts/docker-label.ts" "$@") && [ -n "$words" ]; then
+    eval "set -- $words"
+  fi
+fi
+exec "$real" "$@"

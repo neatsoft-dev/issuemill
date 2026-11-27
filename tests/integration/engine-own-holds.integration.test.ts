@@ -413,6 +413,8 @@ Deno.test(`the starter marks a finishing start's run, and leaves a first run unm
       sleep: () => Promise.resolve(),
       env: { get: () => undefined },
       runsDir: `/state/runs`,
+      binDir: `/repo/infra/bin`,
+      docker: () => Promise.resolve({ success: true, code: 0, stdout: ``, stderr: `` }),
       self: [`/usr/bin/deno`],
       engineEnv: {},
       push: () => Promise.resolve({ sent: false, detail: `no pushes in these tests` }),

@@ -118,6 +118,9 @@ export const DEADLINE_WRAP_MIN_DEADLINE_SEC = 2 * DEADLINE_WRAP_SEC
  */
 export const RESCUE_PUSH_MS = 10 * 60_000
 
+/** How long each of the two docker calls that remove a run's containers in `finish` may take. */
+export const DOCKER_TIMEOUT_MS = 30_000
+
 /** How often the supervisor reads new events into the database. */
 export const INGEST_POLL_MS = 60_000
 
@@ -132,10 +135,15 @@ export const KEPT_ENV = [
   `PATH`,
   `HOME`,
   `USER`,
-  `LANG`,
   `XDG_RUNTIME_DIR`,
   `DBUS_SESSION_BUS_ADDRESS`,
 ] as const
+
+/**
+ * The locale every run gets in place of the host's, so a date or money test sees what CI sees: CI's
+ * `denoland/deno` image sets no `LANG` and resolves `en-US`, which these give on this host too.
+ */
+export const RUN_LOCALE = { LANG: `en_US.UTF-8`, LC_ALL: `en_US.UTF-8` } as const
 
 /** A run's systemd unit. Never `agent-run-<id>`: those are the old instance's. */
 export function unitName(id: string): string {

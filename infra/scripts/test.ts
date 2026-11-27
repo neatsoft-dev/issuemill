@@ -57,6 +57,7 @@ export const GROUPS: TestGroup[] = [
     ignore: [
       ...TIMING_SENSITIVE,
       `libs/server/engine-mirror/checkouts.test.ts`,
+      `libs/server/engine-runs/docker-label.test.ts`,
       `libs/server/engine-queue/rescue.test.ts`,
       `libs/server/engine-queue/close-out.test.ts`,
       `libs/server/engine-queue/starter.test.ts`,
@@ -194,6 +195,11 @@ export const GROUPS: TestGroup[] = [
       `infra/scripts/engine-import.test.ts`,
       `libs/server/engine-mirror/checkouts.test.ts`,
     ],
+  },
+  // The docker shim's tests run `sh`, the shim, fake binaries and Deno in a temporary directory.
+  {
+    flags: [`--allow-read`, `--allow-write`, `--allow-run`],
+    paths: [`libs/server/engine-runs/docker-label.test.ts`],
   },
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-env`, `--allow-run=deno`],

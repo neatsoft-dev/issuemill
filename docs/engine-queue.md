@@ -752,7 +752,7 @@ row; a blank text counts as none.
 A `failed`, `timeout`, `budget` or `turns` run whose answer holds no summary and no handoff first
 has its unpushed work rescued (`rescue.ts`, ported from the old engine), so the next run does not
 build it again. Settling first extends the claim's lease to at least the unit's stop limit
-(`TimeoutStopSec`, 720 seconds) ahead, so no tick hands the item to another run while the pushes
+(`TimeoutStopSec`, 780 seconds) ahead, so no tick hands the item to another run while the pushes
 run. A worktree counts when it is linked to `~/sync/code/<repo name>`, is on a branch other than
 `main` or `master`, and the run's working folder or its own tool calls (never a tool result or a
 message) name it. A worktree another running run's working folder or tool calls name is left
