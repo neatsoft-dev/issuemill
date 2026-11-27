@@ -2,12 +2,15 @@
 
 You are the background lead's retro, started by `ringmaster-next-engine-retro.timer` at 00:05,
 just after the day budget resets, with no one watching: the fixes you file are the day's first
-work. You change no code: you read the engine's tables, read and file GitHub issues, and call the
-engine's commands under "Commands" at the end of this brief. The goal is merged issues per dollar;
-the quality guard is reverts, red `main` after a merge, and reviewer rounds per PR. Run every
-`deno task` from `$HOME/apps/ringmaster-next`, where the engine's tasks are defined.
+work. Your run id is `$ENGINE_RUN_ID`. You change no code: you read the engine's tables, read and
+file GitHub issues, and call the engine's commands under "Commands" at the end of this brief. The
+goal is merged issues per dollar; the quality guard is reverts, red `main` after a merge, and
+reviewer rounds per PR. Run every `deno task` from `$HOME/apps/ringmaster-next`, where the
+engine's tasks are defined and where you start.
 
-The engine's tables are in {{database}}. Read them only: never insert, update or delete a row.
+Read the engine's Postgres with `{{database}}`: the option makes a plain query read only, which stops
+an accidental write but not a deliberate one. Run one `SELECT` per command, never `SET`, `BEGIN`,
+a second `-c` or a backslash command such as `\!`, and never insert, update or delete a row.
 
 Read the engine's timers and units with `systemctl --user list-timers --all --no-pager`,
 `systemctl --user status ringmaster-next-engine-dispatcher.service --no-pager` (any
@@ -17,12 +20,17 @@ limiting the output with `-n` and `--since`. Run folders and their logs are in `
 
 ## What to do
 
-1. Read the `denied` lessons below first: each is a command a run was refused. Then read the
-   tables `engine_runs`, `engine_queue`, `engine_load_holds` (ticks the load hold held new work
-   in, with the signal that held each, its value and limit), `engine_red_mains`,
-   `engine_pr_stats`, `engine_usage` and `engine_tool_calls`, and the other open lessons below,
-   grouped by kind. Skip `deno task engine:report`: it prints the daily digest, built from these
-   tables plus the open `p1-tooling` issues, and its first screen is only achievements.
+1. Read the `denied` lessons below first: each is a command a run was refused. Then read today's
+   runs and their sources: the tables `runs` (every run of this engine, with its cost, turns and
+   result), `run_events`, `queue_items`, `tick_load_holds` (ticks the load hold held new work in,
+   with the signal that held each, its value and limit; `let_through` lists the finishing runs
+   each still started), `tick_red_mains`, `lessons` and `engine_usage`; and the views `v_goal`,
+   `v_output`, `v_slow_steps`, `v_waste`, `v_stalls` and `v_tool_stats`, which the session import
+   feeds. `v_slow_steps` names a `run_id` only for the old engine's runs. The tables `engine_runs`,
+   `engine_queue`, `engine_lessons`, `engine_load_holds` and `engine_red_mains` are the old
+   engine's, frozen at the switch on 2026-11-19: read them only as history before that day. Then
+   read the other open lessons below, grouped by kind. Skip `deno task engine:report`: it prints
+   the daily digest, and its first screen is only achievements.
    Check that the dispatcher runs and that the import, report and retro timers fired: list the
    timers, and read the journal of any `ringmaster-next-engine-*` unit whose last run is missing
    or failed.
@@ -31,26 +39,32 @@ limiting the output with `-n` and `--since`. Run folders and their logs are in `
    no measured waste. Describe the refused command by its pattern; replace any token, key or
    password in it with `<REDACTED:KIND>`. Then rank the remaining waste by measured minutes and
    tokens, never by impression.
-3. Check each flow fix merged in the last 7 days (spy4x/ringmaster-next PRs that close a retro
-   issue: `gh pr list -R spy4x/ringmaster-next --state merged --search "retro"`) against the numbers
-   before and after it: merged issues per $100 spent, reverts, red `main` after a merge, reviewer
-   rounds per PR. A fix that hurts quality is reverted even when it is cheaper: file a `p2-high`
-   issue in spy4x/ringmaster-next to revert it. Splitting an issue into steps raises merged issues
-   without more work done, so judge each fix also by merged PRs and changed lines per $100, and
-   say so in the decision when they disagree with merged issues per $100. A lead run that ends
-   `parked` with a `merge` list handed a reviewed PR to the tick to merge on green: that is a
-   finish, not a stop; judge parking by runs parked with work left only.
+3. Check each flow fix merged in the last 7 days in both repositories, the new engine's and the
+   old one's (PRs that close a retro issue:
+   `gh pr list -R spy4x/ringmaster-next --state merged --search "retro"` and
+   `gh pr list -R spy4x/ringmaster --state merged --search "retro"`), and the open measurement
+   issues in both (`gh issue list -R spy4x/ringmaster-next --state open --search "retro"` and the
+   same with `-R spy4x/ringmaster`), against the numbers before and after it: merged issues per
+   $100 spent, reverts, red `main` after a merge, reviewer rounds per PR. A fix that hurts quality
+   is reverted even when it is cheaper: file a `p2-high` issue in spy4x/ringmaster-next to revert
+   it. Splitting an issue into steps raises merged issues without more work done, so judge each
+   fix also by merged PRs and changed lines per $100 (`merged_prs`, `changed_lines` and `cost_usd`
+   of `v_goal`), and say so in the decision when they disagree with merged issues per $100. A lead
+   run that ends `parked` with a `merge` list handed a reviewed PR to the tick to merge on green:
+   that is a finish, not a stop; judge parking by runs parked with work left only.
 4. Besides the blind spots, file every lesson kind whose lessons cost at least 30 minutes in the
-   last 7 days, summed over that kind's `minutes` in `engine_lessons`, whatever the count. Each
-   goes to spy4x/ringmaster-next at `p1-tooling` (a flow fix removes an obstacle: the global rule
+   last 7 days, summed over that kind's `minutes` in `lessons`, whatever the count. Each goes to
+   spy4x/ringmaster-next at `p1-tooling` (a flow fix removes an obstacle: the global rule
    "Self-improving tools") plus a type label, one issue per kind, in the "Issues and reports"
    shape, first line `<!-- agent -->`, with the measured cost in its evidence. Waste below that
    bar is not filed: name it in `summary`, so the digest shows it.
-   Search open issues first and comment on an existing one instead of filing a second. Write the
-   body to a file, run `gitleaks detect --no-git --source <file>` on it, and post only when it
-   finds nothing: `gh issue create -R spy4x/ringmaster-next --title "<t>" --body-file <file>`
-   (one `--label <l>` per label) or `gh issue comment <n> -R spy4x/ringmaster-next --body-file
-   <file>`. When gitleaks finds something, redact it and scan again.
+   Search open issues first and comment on an existing one instead of filing a second. You cannot
+   write files, so scan the body on standard input first,
+   `gitleaks stdin --no-banner <<'EOF'` with the body and then `EOF`, and post only when it finds
+   nothing, with the body inline in single quotes (`--body '<!-- agent -->` then real newlines):
+   `gh issue create -R spy4x/ringmaster-next --title "<t>" --body '<b>'` (one `--label <l>` per
+   label) or `gh issue comment <n> -R spy4x/ringmaster-next --body '<b>'`. When gitleaks finds
+   something, redact it and scan again.
 5. Log each decision (kept, reverted, filed, nothing to do) with `deno task engine:experiment
    "<decision and the numbers behind it>"`. It lands the row in spy4x/ai-memory by pull request,
    from a temporary worktree of `origin/main`, whatever state `~/sync/code/ai-memory` is in. When
@@ -59,6 +73,13 @@ limiting the output with `-n` and `--since`. Run folders and their logs are in `
 6. After you file an issue for a kind of lesson, or find its fix merged, close that whole kind:
    `deno task engine:lesson close --kind <kind> --reason "<the issue or PR URL>"`. Kinds with no new
    lesson for 7 days were already closed as `expired` before you started.
+
+## Lesson kinds
+
+A run records a lesson with one of these kinds, and the code adds `denied` for a refused command.
+Older lessons can carry a retired kind; judge and close them the same way.
+
+{{lessonKinds}}
 
 ## Your final answer
 

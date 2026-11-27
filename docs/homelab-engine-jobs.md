@@ -1,8 +1,9 @@
 # Run the engine's jobs on the homelab
 
 Install the new engine's four jobs on the owner's workstation: the dispatcher, the daily report,
-the daily retro and the engine update. The report and the retro run in shadow mode until the
-handover; the dispatcher starts runs only for a project off shadow mode.
+the daily retro and the engine update. The report runs in shadow mode until the
+handover; the retro starts one read-only run a day; the dispatcher starts runs only for a project
+off shadow mode.
 
 **You need:**
 
@@ -12,7 +13,8 @@ handover; the dispatcher starts runs only for a project off shadow mode.
 - `gh` signed in for this user, for the dispatcher and the daily report, and its token in a file
   for the time before login ([GitHub sign-in after a reboot](#github-sign-in-after-a-reboot));
 - `/usr/bin/cat`, which the dispatcher runs to read the CPU pressure;
-- `claude` in `~/.local/bin`, for the lead runs the dispatcher starts and its usage reading.
+- `claude` in `~/.local/bin`, for the lead runs the dispatcher starts, its usage reading and the
+  retro run.
 
 Each job's units sit next to the mirror's in `infra/systemd/`. `deno task deploy` reloads the
 linked units and restarts the dispatcher when it runs, so a changed unit or new engine code needs no
@@ -139,10 +141,11 @@ report is untouched either way.
 
 ## The daily retro
 
-A systemd user timer runs the new engine's retro in shadow mode at 00:05 every day
-([engine-lessons.md](engine-lessons.md#engineretro)). It expires the engine's lessons and writes the
-retro's brief to the journal. It starts no run, sends no push and writes nothing to GitHub. Its
-pause rule reads the mirror's tables.
+A systemd user timer runs the new engine's retro at 00:05 every day
+([engine-lessons.md](engine-lessons.md#engineretro)). It expires the engine's lessons and, unless a
+stop holds (the old engine may run, the engine's own pause, the budget or usage is spent, or a retro
+started in the last 20 hours), starts one read-only retro run in a unit of its own, with a one-hour
+deadline. The job itself only starts the run, so its unit allows 2 minutes.
 
 The brief's template is this repository's `libs/server/engine-lessons/retro-brief.md`
 (`ENGINE_BRIEFS_DIR=%h/apps/ringmaster-next/libs/server/engine-lessons` in the unit).
@@ -157,7 +160,8 @@ systemctl --user daemon-reload
 systemctl --user enable --now ringmaster-next-engine-retro.timer
 ```
 
-Run one retro now and read its brief:
+Run one retro now and read what it did (a stop's line, or the started run's id and unit; the run is
+on the runs page):
 
 ```sh
 systemctl --user start ringmaster-next-engine-retro.service

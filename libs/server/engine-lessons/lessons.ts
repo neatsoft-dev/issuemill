@@ -21,6 +21,36 @@ export const DENIED_TOOL_MAX = 200
 /** The most `denied` lessons one run's result adds. */
 export const DENIALS_MAX = 100
 
+/**
+ * The lesson kinds a run is told to use, each with its meaning, as the old engine's
+ * `LESSON_KINDS`. One cause has one kind, so its minutes add up to the retro's bar. `denied` is
+ * not here: only the code adds it, for a refused command.
+ */
+export const LESSON_KINDS: Readonly<Record<string, string>> = {
+  "ci-wait": `waited on CI, a pipeline killed by its timeout included`,
+  "ci-red": `CI failed on something the run could have caught locally, a missing secret included`,
+  "flaky-test": `a test went red in CI or locally and passed on rerun`,
+  "merge-conflict":
+    `main moved while the work or CI ran, and the merge conflicted in text or behaviour`,
+  "slow-implementer": `an implementer took much longer than the work needed`,
+  "slow-review": `a review took much longer than the diff needed`,
+  "slow-test": `a test, end-to-end or check run took too long`,
+  "rejected-review": `a reviewer's needs-fix verdict, a false claim in the PR included`,
+  "design-fix-round": `a design reviewer's needs-fix verdict`,
+  "false-finding": `a reviewer flagged something that was not a defect`,
+  "wrong-brief": `the issue or brief was wrong, too big or missing a fact`,
+  "rework": `work redone for a reason no other kind names`,
+  "stall": `a session or subagent stopped making progress`,
+  "stale-queue-item": `the queue offered an issue already done, claimed, blocked or moot`,
+  "duplicate-work": `two runs or PRs did the same work`,
+  "library-chain": `waited on a library change and its release`,
+  "tooling-bug": `a bug in ringmaster or other tooling cost time`,
+}
+
+/** {@link LESSON_KINDS} as brief lines, `` - `slug`: meaning ``. */
+export const lessonKindLines = (): string =>
+  Object.entries(LESSON_KINDS).map(([kind, meaning]) => `- \`${kind}\`: ${meaning}`).join(`\n`)
+
 /** One kind of open lesson: how many, their total cost, and the newest two details. */
 export interface LessonGroup {
   kind: string

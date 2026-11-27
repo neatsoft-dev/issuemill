@@ -5,7 +5,7 @@
  *
  * @module
  */
-import { type LessonGroup, lessonLines } from "./lessons.ts"
+import { type LessonGroup, lessonKindLines, lessonLines } from "./lessons.ts"
 
 /** What the retro brief's `{{database}}` and `{{state}}` name, and its closing commands line. */
 export interface RetroPlaces {
@@ -15,8 +15,9 @@ export interface RetroPlaces {
 }
 
 /**
- * The retro's brief: the retro template with its places filled, then `## Open lessons by kind`
- * with every kind of `lessons`, then `## Commands`.
+ * The retro's brief: the retro template with its places and `{{lessonKinds}}` (the kind list,
+ * {@link lessonKindLines}) filled, then `## Open lessons by kind` with every kind of `lessons`,
+ * then `## Commands`.
  */
 export function retroBrief(
   template: string,
@@ -26,7 +27,8 @@ export function retroBrief(
   return [
     template.trim()
       .replaceAll(`{{database}}`, places.database)
-      .replaceAll(`{{state}}`, places.state),
+      .replaceAll(`{{state}}`, places.state)
+      .replaceAll(`{{lessonKinds}}`, lessonKindLines()),
     `## Open lessons by kind`,
     lessonLines(lessons),
     `## Commands`,

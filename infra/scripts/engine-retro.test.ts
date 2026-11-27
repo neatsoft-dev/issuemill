@@ -2,16 +2,37 @@
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import { PERMISSIONS } from "./engine-retro.ts"
-import { RETRO_TEMPLATE, SHADOW_COMMANDS } from "../../libs/server/engine-lessons/retro.ts"
+import {
+  RETRO_COMMANDS,
+  RETRO_DATABASE,
+  RETRO_TEMPLATE,
+} from "../../libs/server/engine-lessons/retro.ts"
+import { retroBrief } from "../../libs/server/engine-lessons/brief.ts"
+import { LESSON_KINDS } from "../../libs/server/engine-lessons/lessons.ts"
+import { KINDS } from "../../libs/server/engine-lessons/testing/facts.ts"
 
-Deno.test(`the engine:retro task reaches only Postgres, runs no program and writes no file`, async () => {
+Deno.test(`the engine:retro task reaches only Postgres, writes only the runs folder and runs only systemctl and systemd-run`, async () => {
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>
   }
   const words = config.tasks[`engine:retro`].command.replace(/--env-file=\$\(.*?\) /, ``).split(` `)
   const flags = words.filter((word) => word.startsWith(`-`) && !word.startsWith(`--env-file=`))
   expect(flags).toEqual([...PERMISSIONS])
-  expect(flags).toEqual([`--no-prompt`, `-E`, `-N=$DB_HOST:$DB_PORT`, `-R`])
+  expect(flags).toEqual([
+    `--no-prompt`,
+    `-E`,
+    `-N=$DB_HOST:$DB_PORT`,
+    `-R`,
+    `-W=$HOME/.local/state/ringmaster-next/runs`,
+    `--allow-run=systemctl,systemd-run`,
+  ])
+})
+
+Deno.test(`the retro unit only starts the run, with claude on its PATH`, async () => {
+  const unit = await Deno.readTextFile(`infra/systemd/ringmaster-next-engine-retro.service`)
+  expect(unit).toMatch(/^TimeoutStartSec=2min$/m)
+  expect(unit).toMatch(/^Environment=PATH=%h\/\.local\/bin:/m)
+  expect(unit).not.toMatch(/shadow/i)
 })
 
 Deno.test(`the retro unit reads this repository's brief, which names only tasks defined here`, async () => {
@@ -20,11 +41,45 @@ Deno.test(`the retro unit reads this repository's brief, which names only tasks 
   expect(dir).toBe(`libs/server/engine-lessons`)
   const brief = await Deno.readTextFile(`${dir}/${RETRO_TEMPLATE}`)
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as { tasks: Record<string, unknown> }
-  const tasks = [...`${brief}\n${SHADOW_COMMANDS}`.matchAll(/deno task ([\w:-]+)/g)].map((m) => m[1])
+  const tasks = [...`${brief}\n${RETRO_COMMANDS}`.matchAll(/deno task ([\w:-]+)/g)].map((m) => m[1])
   expect(tasks.length).toBeGreaterThan(0)
   expect(tasks.filter((task) => !(task in config.tasks))).toEqual([])
   // The old engine's commands and database, which this engine does not have.
-  for (const old of [/(^|[^:])agent-run (gh-post|experiment|report|lesson)/m, /sqlite3/, /\bv_\w+/]) {
+  for (const old of [/(^|[^:])agent-run (gh-post|experiment|report|lesson)/m, /sqlite3/]) {
     expect(brief).not.toMatch(old)
   }
+})
+
+Deno.test(`the retro's brief names the new engine's tables as today's source, every lesson kind and both repositories`, async () => {
+  const template = await Deno.readTextFile(`libs/server/engine-lessons/${RETRO_TEMPLATE}`)
+  const brief = retroBrief(
+    template,
+    { database: RETRO_DATABASE, state: `/state/runs`, commands: RETRO_COMMANDS },
+    KINDS,
+  )
+  expect(brief).toContain(RETRO_DATABASE)
+  expect(brief).not.toContain(`{{`)
+  for (const table of [`runs`, `run_events`, `queue_items`, `tick_load_holds`, `tick_red_mains`]) {
+    expect(brief).toContain(`\`${table}\``)
+  }
+  for (
+    const view of [`v_goal`, `v_output`, `v_slow_steps`, `v_waste`, `v_stalls`, `v_tool_stats`]
+  ) {
+    expect(brief).toContain(`\`${view}\``)
+  }
+  // A frozen table is named only in the sentence that calls it history.
+  const frozen = /`engine_(runs|queue|lessons|load_holds|red_mains)`/
+  const lines = brief.split(/(?<=\.)\s+/).filter((sentence) => frozen.test(sentence))
+  expect(lines.length).toBe(1)
+  expect(lines[0]).toContain(`frozen at the switch`)
+  expect(brief).toContain(`summed over that kind's \`minutes\` in \`lessons\``)
+  for (const [kind, meaning] of Object.entries(LESSON_KINDS)) {
+    expect(brief).toContain(`- \`${kind}\`: ${meaning}`)
+  }
+  for (const repo of [`spy4x/ringmaster-next`, `spy4x/ringmaster`]) {
+    expect(brief).toContain(`gh pr list -R ${repo} --state merged`)
+  }
+  expect(brief).toContain(`gh issue list -R spy4x/ringmaster-next --state open`)
+  expect(brief).toContain(`\`-R spy4x/ringmaster\``)
+  expect(brief).not.toMatch(/shadow/i)
 })

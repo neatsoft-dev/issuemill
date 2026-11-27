@@ -6,14 +6,11 @@ reads those lessons, as the old engine's `agent-run lesson` and `agent-run retro
 engine's own `lessons` table; the mirrored `engine_lessons` stays the old engine's. The morning
 report ([engine-report.md](engine-report.md)) groups the open lessons of both tables.
 
-Until the handover ([spy4x/ringmaster#60](https://github.com/spy4x/ringmaster/issues/60)), the
-retro runs in shadow mode: it expires lessons and prints its brief, and it starts no run, sends no
-push and writes nothing to GitHub. The dispatcher's lead runs already carry the open lessons in
-their brief; the handover wires the retro's brief to its start.
+The retro starts one read-only run a day on its brief, through the run lifecycle
+([engine-runs.md](engine-runs.md)). The dispatcher's lead runs carry the open lessons in their
+brief.
 
-**You need:** this instance's Postgres with its migrations applied, and for the retro the mirror
-running ([engine-mirror.md](engine-mirror.md)), since its pause rule reads the mirror's
-`engine_meta`.
+**You need:** this instance's Postgres with its migrations applied.
 
 ## engine:lesson
 
@@ -85,23 +82,46 @@ The daily retro, in this order:
 
 1. It closes, with reason `expired`, every open lesson of a kind that has no lesson, open or
    closed, from the last 7 days.
-2. It stops when the old engine is paused (`engine_meta` key `paused`), unless the pause starts
-   with `two tick runs failed in a row`: the retro runs to fix that. The day's budget never stops
-   it.
-3. It builds the brief: `retro-brief.md` from `ENGINE_BRIEFS_DIR`, then
-   `## Open lessons by kind` and `## Commands`. Before the handover the brief's places name what is
-   true now: `{{database}}` is a placeholder that says a retro run cannot read the new engine's
-   database yet, `{{state}}` is the engine's runs folder (`ENGINE_RUNS_DIR`), and the commands line
-   names `deno task engine:agent-run` (`note`, `link` and `lesson`) and `deno task engine:lesson`.
+2. It checks its stops, in this order, and the first that holds prints `retro: <reason>` and exits
+   with 0, starting nothing:
+   - the old engine's `runs-dashboard.service` is anything but `inactive` or `failed`, or its state
+     cannot be read;
+   - the engine's own pause (`engine_pause`) while it is in force, unless it starts with `two tick
+     runs failed in a row`: the retro runs to fix that. A pause whose `until` has passed has ended,
+     and the mirror's pause is not read;
+   - today's spend, both engines' runs, reached the daily budget (`daily_budget`, else $300);
+   - the last usage read of the account the run signs in as (`engine_usage`, read as the queue
+     reads it, `ownUsage`) shows the session at 90% or more, or the week at 95% or more. Unknown
+     usage, or a stale read below both stops, does not stop it: a once-a-day job is not lost to a
+     stale usage read;
+   - a run named `retro` started in the last 20 hours, running or ended:
+     `retro: one already ran at <time>`, so the timer's catch-up after a boot (`Persistent=true`)
+     or a second start by hand does not run it twice.
+3. It builds the brief: `retro-brief.md` from `ENGINE_BRIEFS_DIR`, with `{{database}}` the
+   read-only query command
+   (`docker exec -e PGOPTIONS='-c default_transaction_read_only=on' ringmaster-db psql -U app -d app -Atc "<query>"`,
+   which makes a plain query read only: it stops an accidental write, not a deliberate one such as
+   `BEGIN READ WRITE`, so the brief forbids anything but one `SELECT`), `{{state}}` the engine's runs folder (`ENGINE_RUNS_DIR`) and
+   `{{lessonKinds}}` the kinds a run is told to use, then `## Open lessons by kind` and
+   `## Commands`, which names `deno task engine:agent-run` (`note`, `link` and `lesson`),
+   `deno task engine:lesson` and `deno task engine:experiment`.
+4. It starts the run `retro` through the run lifecycle: mode `read`, `opus` at effort `high`, in
+   `~/apps/ringmaster-next`, with a one-hour deadline, a $10 budget and 150 turns. A read run asks
+   for nothing, so its allow list (`RETRO_ALLOW` in `retro.ts`) names the commands the brief uses:
+   the read-only query, `systemctl --user` and `journalctl --user` reads, `gh` issue and pull
+   request reads, `gh issue create` and `comment`, `gitleaks stdin`, and the three engine tasks.
+   It cannot write a file, so the brief scans an issue body on standard input and posts it inline.
 
-It prints `Expired <n> lessons.`, then either `retro: paused: <reason>` or the shadow line and the
-whole brief, so the journal keeps it. `ENGINE_BRIEFS_DIR` is required, an absolute path; without
-it the retro exits with 1 before it expires anything, on a paused day too. Without the template,
-or when Postgres fails, it exits with 1 as well. It takes no arguments.
+It prints `Expired <n> lessons.`, then the stop's line or `retro: started {"id":…,"unit":…}`.
+`ENGINE_BRIEFS_DIR` is required, an absolute path; without it the retro exits with 1 before it
+expires anything, on a stopped day too. Without the template, when Postgres fails, or when the
+start answers a failure, it exits with 1 as well. It takes no arguments.
 
-The task may reach only Postgres and read files. It may not write files or run any program, and its
-code holds no pusher, so a shadow retro can send no push and write nothing to GitHub. A daily unit
-runs it at 00:05: [install it](homelab-engine-jobs.md#the-daily-retro).
+The task may reach only Postgres, read files, write only the runs folder
+(`~/.local/state/ringmaster-next/runs`) and run only `systemctl`, which reads the old engine's
+state, and `systemd-run`, which launches the run's unit. The run lives in that unit with its own
+deadline, so the task returns at once. A daily unit runs it at 00:05:
+[install it](homelab-engine-jobs.md#the-daily-retro).
 
 ## engine:experiment
 

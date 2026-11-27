@@ -1,38 +1,65 @@
 /**
- * `deno task engine:retro`: the new engine's daily retro in shadow mode (docs/engine-lessons.md).
- * Wires the command to Postgres from the `DB_*` variables and the brief templates in
- * `ENGINE_BRIEFS_DIR`. Prints the outcome and exits with its code. It runs no program and writes
- * no file: the retro starts nothing before the handover.
+ * `deno task engine:retro`: the new engine's daily retro (docs/engine-lessons.md). Wires the
+ * command to Postgres from the `DB_*` variables, the brief templates in `ENGINE_BRIEFS_DIR` and
+ * the run lifecycle `engine:run` uses, which launches the run's unit with `systemd-run` and writes
+ * its brief under `~/.local/state/ringmaster-next/runs`. It may run `systemctl`, which reads the old
+ * engine's state, and `systemd-run`, nothing else. Prints the outcome and exits with its code.
  *
  * @module
  */
 import { createSqlFromEnv } from "@spy4x/server/db"
 import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/process"
+import { runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
-import { readPaused } from "../../libs/server/engine-queue/mirror.ts"
+import { oldEngineState } from "../../libs/server/engine-queue/starter.ts"
 import { expireLessons, lessonKinds } from "../../libs/server/engine-lessons/lessons.ts"
-import { main as retroCli } from "../../libs/server/engine-lessons/retro.ts"
+import { main as retroCli, retroReads } from "../../libs/server/engine-lessons/retro.ts"
+import { start } from "../../libs/server/engine-runs/lifecycle.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
-import { runsDir } from "./engine-run.ts"
+import { hostEngineDeps, runsDir } from "./engine-run.ts"
 
 /** The `engine:retro` task's permissions; `tests` in this folder hold the task to them. */
-export const PERMISSIONS = [`--no-prompt`, `-E`, `-N=$DB_HOST:$DB_PORT`, `-R`] as const
+export const PERMISSIONS = [
+  `--no-prompt`,
+  `-E`,
+  `-N=$DB_HOST:$DB_PORT`,
+  `-R`,
+  `-W=$HOME/.local/state/ringmaster-next/runs`,
+  `--allow-run=systemctl,systemd-run`,
+] as const
 
-/** Runs the shadow retro and answers its exit code. */
+/** How long the read of the old engine's state may take. */
+const GUARD_TIMEOUT_MS = 10_000
+
+/** Runs the retro and answers its exit code. */
 export async function main(args: string[]): Promise<number> {
+  const home = processEnv.get(`HOME`)
+  if (!home) {
+    console.log(`Missing environment variable: HOME`)
+    return 1
+  }
   const sql = createSqlFromEnv(postgresEnv(processEnv))
   if (!sql) {
     console.log(`Missing environment variable: DB_HOST`)
     return 1
   }
   try {
+    const engine = hostEngineDeps(sql, processEnv)
+    const now = () => new Date()
     const outcome = await retroCli(args, {
       env: processEnv,
-      expire: () => expireLessons(sql, new Date()),
-      paused: () => readPaused(sql),
+      expire: () => expireLessons(sql, now()),
+      oldEngineState: () =>
+        oldEngineState((argv) =>
+          runCommand(argv, { signal: AbortSignal.timeout(GUARD_TIMEOUT_MS) })
+        ),
+      ...retroReads(sql, now, `${home}/apps/ringmaster-next`),
       kinds: () => lessonKinds(sql, null),
       readText: (path) => runtimeFileSystem.readText(path),
+      start: (input) => start(engine, input),
+      now,
       state: runsDir(processEnv),
+      cwd: `${home}/apps/ringmaster-next`,
     })
     console.log(outcome.text)
     return outcome.code

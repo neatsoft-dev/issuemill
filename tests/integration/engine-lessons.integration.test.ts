@@ -12,11 +12,15 @@ import {
   lessonLines,
   recordDenials,
 } from "@server/engine-lessons/lessons.ts"
-import { FAILURE_PAUSE, main as retroCli, SHADOW_LINE } from "@server/engine-lessons/retro.ts"
-import { readPaused } from "@server/engine-queue/mirror.ts"
+import {
+  FAILURE_PAUSE,
+  main as retroCli,
+  RETRO_DATABASE,
+  retroReads,
+} from "@server/engine-lessons/retro.ts"
 import { leadBriefText } from "@server/engine-queue/starter.ts"
 import { type EngineDeps, finish, start } from "@server/engine-runs/lifecycle.ts"
-import { RunMode } from "@domain/engine"
+import { DEFAULT_ACCOUNT, RunMode } from "@domain/engine"
 import { runFiles } from "@server/engine-runs/run.ts"
 import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
@@ -24,7 +28,7 @@ import { resultLine } from "@server/engine-runs/testing/sample.ts"
 import { applyMigrations } from "./migrations.ts"
 
 /**
- * The engine's lessons and its shadow retro (docs/engine-lessons.md) on a real Postgres with every
+ * The engine's lessons and its retro (docs/engine-lessons.md) on a real Postgres with every
  * migration applied. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in
  * docs/handoff.md); it fails when they are missing rather than skipping.
  */
@@ -344,33 +348,53 @@ function forbidOutside(): () => void {
   }
 }
 
-/** The shadow retro on `sql`, wired as `engine:retro` wires it, with the template in memory. */
-function retro(sql: postgres.Sql) {
-  return retroCli([], {
-    env: { get: (name) => name === `ENGINE_BRIEFS_DIR` ? `/old/src` : undefined },
-    expire: () => expireLessons(sql, T0),
-    paused: () => readPaused(sql),
-    kinds: () => lessonKinds(sql, null),
-    readText: (path) => Promise.resolve(path === `/old/src/retro-brief.md` ? TEMPLATE : null),
-    state: RUNS_DIR,
-  })
+/**
+ * The retro on `sql`, wired as `engine:retro` wires it, with the template in memory, the old engine
+ * stopped and the real lifecycle `start` over a fake runner and fake files, at `now`.
+ */
+function retro(sql: postgres.Sql, now = T0) {
+  const files = fakeFiles()
+  const deps = engine(sql, files)
+  return {
+    deps,
+    files,
+    run: () =>
+      retroCli([], {
+        env: { get: (name) => name === `ENGINE_BRIEFS_DIR` ? `/old/src` : undefined },
+        expire: () => expireLessons(sql, now),
+        oldEngineState: () => Promise.resolve(`inactive\n`),
+        ...retroReads(sql, () => now, `/home/owner/apps/ringmaster-next`),
+        kinds: () => lessonKinds(sql, null),
+        readText: (path) => Promise.resolve(path === `/old/src/retro-brief.md` ? TEMPLATE : null),
+        start: (input) => start(deps, input),
+        now: () => now,
+        state: RUNS_DIR,
+        cwd: `/home/owner/apps/ringmaster-next`,
+      }),
+  }
 }
 
-Deno.test(`the shadow retro writes its brief and sends no push and no GitHub write`, async () => {
+Deno.test(`the retro starts one read run on its brief and sends no push and no request`, async () => {
   await withSchema(async (sql) => {
     await added(sql, [`--kind`, `stale`, `gone`], new Date(T0.getTime() - 8 * DAY))
     for (const kind of [`a`, `b`, `c`, `d`, `e`, `f`]) await added(sql, [`--kind`, kind, kind])
+    const { deps, files, run } = retro(sql)
     const restore = forbidOutside()
     let outcome
     try {
-      outcome = await retro(sql)
+      outcome = await run()
     } finally {
       restore()
     }
     expect(outcome.code).toBe(0)
-    expect(outcome.text.startsWith(`Expired 1 lessons.\n${SHADOW_LINE}\n\n# Retro`)).toBe(true)
-    expect(outcome.text).toContain(`logs in ${RUNS_DIR}.`)
-    const lines = outcome.text.split(`## Open lessons by kind\n\n`)[1].split(`\n\n`)[0]
+    expect(outcome.text).toMatch(/^Expired 1 lessons\.\nretro: started \{"id":"/)
+    const [row] = await sql`SELECT id, name, mode, effort, deadline_sec, allow FROM runs`
+    expect(row).toMatchObject({ name: `retro`, mode: RunMode.Read, effort: `high` })
+    expect(row.deadline_sec).toBe(3_600)
+    expect((deps.runner as ReturnType<typeof fakeRunner>).started.length).toBe(1)
+    const brief = files.text(runFiles(RUNS_DIR, row.id).prompt) ?? ``
+    expect(brief.startsWith(`# Retro\n\nRead ${RETRO_DATABASE}; logs in ${RUNS_DIR}.`)).toBe(true)
+    const lines = brief.split(`## Open lessons by kind\n\n`)[1].split(`\n\n`)[0]
     expect(lines.split(`\n`).map((line) => line.split(`:`)[0])).toEqual([
       `- a`,
       `- b`,
@@ -383,17 +407,86 @@ Deno.test(`the shadow retro writes its brief and sends no push and no GitHub wri
   })
 })
 
-Deno.test(`a pause in the mirror stops the retro after the expiry, unless two ticks failed`, async () => {
+Deno.test(`the own pause stops the retro after the expiry, unless two ticks failed; the mirror's is not read`, async () => {
   await withSchema(async (sql) => {
     await added(sql, [`--kind`, `stale`, `gone`], new Date(T0.getTime() - 8 * DAY))
-    await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', 'paused by hand')`
-    expect(await retro(sql)).toEqual({
+    await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', 'switched')`
+    await sql`INSERT INTO engine_pause (reason) VALUES ('paused by hand')`
+    expect(await retro(sql).run()).toEqual({
       code: 0,
       text: `Expired 1 lessons.\nretro: paused: paused by hand`,
     })
-    await sql`UPDATE engine_meta SET value = ${`${FAILURE_PAUSE}: runs x, y`}`
-    expect((await retro(sql)).text).toContain(SHADOW_LINE)
-    await sql`UPDATE engine_meta SET value = ''`
-    expect((await retro(sql)).text).toContain(SHADOW_LINE)
+    await sql`UPDATE engine_pause SET reason = ${`${FAILURE_PAUSE}: runs x, y`}`
+    expect((await retro(sql).run()).text).toContain(`retro: started`)
+    expect((await sql`SELECT COUNT(*)::int AS n FROM runs`)[0].n).toBe(1)
+  })
+})
+
+Deno.test(`a pause whose until has passed does not stop the retro, one still in force does`, async () => {
+  await withSchema(async (sql) => {
+    const until = new Date(T0.getTime() + 3_600_000)
+    await sql`INSERT INTO engine_pause (reason, until) VALUES ('until later', ${until})`
+    expect((await retro(sql).run()).text).toBe(`Expired 0 lessons.\nretro: paused: until later`)
+    await sql`UPDATE engine_pause SET until = ${T0}`
+    expect((await retro(sql).run()).text).toContain(`retro: started`)
+  })
+})
+
+Deno.test(`only the usage of the account the retro signs in as stops it`, async () => {
+  await withSchema(async (sql) => {
+    await sql`INSERT INTO engine_usage (account, session, weekly, read_at)
+      VALUES ('neatsoft', 99, 99, ${T0}), (${DEFAULT_ACCOUNT}, 90, 10, ${T0})`
+    expect((await retro(sql).run()).text).toBe(`Expired 0 lessons.\nretro: session usage at 90%`)
+    await sql`UPDATE engine_usage SET session = 10 WHERE account = ${DEFAULT_ACCOUNT}`
+    expect((await retro(sql).run()).text).toContain(`retro: started`)
+  })
+})
+
+Deno.test(`a stale usage read at the stop holds until its window resets`, async () => {
+  await withSchema(async (sql) => {
+    const stale = new Date(T0.getTime() - 3_600_000)
+    const reset = new Date(T0.getTime() + 3_600_000)
+    await sql`INSERT INTO engine_usage (account, session, weekly, read_at, weekly_resets_at)
+      VALUES (${DEFAULT_ACCOUNT}, 10, 96, ${stale}, ${reset})`
+    expect((await retro(sql).run()).text).toBe(`Expired 0 lessons.\nretro: weekly usage at 96%`)
+    await sql`UPDATE engine_usage SET weekly_resets_at = ${stale}`
+    expect((await retro(sql).run()).text).toContain(`retro: started`)
+  })
+})
+
+Deno.test(`a retro started 19 hours ago stops the next one, 21 hours ago it does not`, async () => {
+  await withSchema(async (sql) => {
+    expect((await retro(sql).run()).text).toContain(`retro: started`)
+    const at = new Date(T0.getTime() + 19 * 3_600_000)
+    expect(await retro(sql, at).run()).toEqual({
+      code: 0,
+      text: `Expired 0 lessons.\nretro: one already ran at ${T0.toISOString()}`,
+    })
+    const later = new Date(T0.getTime() + 21 * 3_600_000)
+    expect((await retro(sql, later).run()).text).toContain(`retro: started`)
+    expect((await sql`SELECT COUNT(*)::int AS n FROM runs`)[0].n).toBe(2)
+  })
+})
+
+Deno.test(`today's spend at the default daily budget stops the retro`, async () => {
+  await withSchema(async (sql) => {
+    const spent = await start(engine(sql), {
+      name: `sample`,
+      mode: RunMode.Write,
+      model: `haiku`,
+      effort: `low`,
+      cwd: `/x`,
+      deadlineSec: 60,
+      budgetMicros: 1,
+      maxTurns: 1,
+      allow: [],
+      brief: `b`,
+    })
+    expect(spent.body.success).toBe(true)
+    await sql`UPDATE runs SET cost_micros = 300000000`
+    expect(await retro(sql).run()).toEqual({
+      code: 0,
+      text: `Expired 0 lessons.\nretro: today's $300.00 reached the $300 budget`,
+    })
   })
 })
