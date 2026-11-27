@@ -9,7 +9,8 @@ handover; the dispatcher starts runs only for a project off shadow mode.
 - a shell on the owner's workstation, where the instance runs ([Ringmaster on the homelab](homelab.md));
 - the engine mirror's timer installed first, since all three read the mirror's tables
   ([Fill the engine's data](homelab-engine-data.md#the-engine-mirror));
-- `gh` signed in for this user, for the dispatcher and the daily report;
+- `gh` signed in for this user, for the dispatcher and the daily report, and its token in a file
+  for the time before login ([GitHub sign-in after a reboot](#github-sign-in-after-a-reboot));
 - `/usr/bin/cat`, which the dispatcher runs to read the CPU pressure;
 - `claude` in `~/.local/bin`, for the lead runs the dispatcher starts and its usage reading.
 
@@ -17,6 +18,31 @@ Each job's units sit next to the mirror's in `infra/systemd/`. `deno task deploy
 linked units and restarts the dispatcher when it runs, so a changed unit or new engine code needs no
 step by hand. Install a job by hand once, or after a deploy that brings a new unit. Each command is
 safe to run again.
+
+## GitHub sign-in after a reboot
+
+`gh` keeps its token in the login keyring, which stays locked after a reboot until the owner logs
+in, so before that every `gh` call of a unit gets `HTTP 401`. The units that run `gh` (the
+dispatcher, the engine update, the transcript import and the daily report) read `GH_TOKEN` from
+`~/.config/ringmaster-next/github.env` instead. Without the file they fall back to the keyring,
+and each pass logs one line that starts with `github: GH_TOKEN is unset`.
+
+Write the file once, while logged in, and again after each `gh auth login` or `gh auth refresh`,
+which replace the token. `printf` is a shell builtin, so the token never shows in `ps`, and the
+`umask` keeps the file readable by this user alone:
+
+```sh
+mkdir -p ~/.config/ringmaster-next
+(umask 077 && printf 'GH_TOKEN=%s\n' "$(gh auth token)" > ~/.config/ringmaster-next/github.env)
+```
+
+Check that a unit signs in without the keyring; it prints `spy4x`:
+
+```sh
+systemd-run --user --wait --pipe -p EnvironmentFile="$HOME/.config/ringmaster-next/github.env" gh api user --jq .login
+```
+
+Lead runs start from an empty environment and still use the keyring.
 
 ## The engine dispatcher
 

@@ -21,6 +21,12 @@ WorkingDirectory=%h/apps/ringmaster-next
 # The usage read and a run's unit use this PATH, and `claude` is in %h/.local/bin.
 Environment=PATH=%h/.local/bin:%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
 Environment=DB_HOST=127.0.0.1 DB_PORT=5442
+# gh signs in with GH_TOKEN from this file, readable by this user alone, because gh's own login
+# keyring stays locked after a reboot until someone logs in (docs/homelab-engine-jobs.md, "GitHub
+# sign-in after a reboot"). `-`: without the file gh falls back to the keyring, and the check
+# below logs one line that says so. The token reaches no argument list and no log.
+EnvironmentFile=-%h/.config/ringmaster-next/github.env
+ExecStartPre=-/bin/sh -c 'test -n "$$GH_TOKEN" || echo "github: GH_TOKEN is unset, so gh needs the login keyring, which stays locked after a reboot until login. Write %h/.config/ringmaster-next/github.env as docs/homelab-engine-jobs.md, GitHub sign-in after a reboot, says." >&2'
 ExecStart=%h/.deno/bin/deno task engine:dispatch
 Restart=on-failure
 RestartSec=30s
