@@ -272,7 +272,9 @@ describe(`The Claude accounts`, () => {
     expect(texts[0]).toContain(`Session 92% · week 40%`)
     expect(texts[0]).toContain(`Over its limit: its projects start nothing new.`)
     expect(texts[0]).toContain(`Projects: ringmaster-next`)
-    expect(texts[1]).toContain(`Usage not read: its projects start without a usage check.`)
+    expect(texts[1]).toContain(
+      `No recent run reported its usage: its projects start without a usage check.`,
+    )
     expect(texts[1]).toContain(`Projects: financy, seed`)
     expect(texts[1]).not.toContain(`start nothing`)
     expect(texts[2]).toContain(`No sign-in on this machine: its projects start nothing.`)
@@ -288,7 +290,7 @@ describe(`The Claude accounts`, () => {
     expect(row?.querySelector(`[data-e2e="limits-account-warning"]`)?.textContent).toBe(
       `Usage unknown: its projects start nothing until it can be read.`,
     )
-    expect(text).not.toContain(`Usage not read`)
+    expect(text).not.toContain(`No recent run reported`)
   })
 
   it(`draws no accounts group before a read carries them`, async () => {

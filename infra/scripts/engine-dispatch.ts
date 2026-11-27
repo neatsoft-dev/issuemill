@@ -160,7 +160,6 @@ export async function main(signal: AbortSignal): Promise<number> {
       run: (argv, { signal }) => runCommand(argv, { signal }),
       store: usageStore(sql),
       now: () => new Date(),
-      log: console.error,
     })
     await dispatch({
       refreshUsage: async () => {

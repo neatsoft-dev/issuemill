@@ -64,7 +64,7 @@ export const LIMITS_TEXT = {
   accountsHelp: (session: number, weekly: number) =>
     `Each account has its own usage. At ${session}% of its session or ${weekly}% of its week, its projects start nothing new; the others go on.`,
   accountUsage: (session: number, weekly: number) => `Session ${session}% · week ${weekly}%`,
-  accountNotRead: `Usage not read: its projects start without a usage check.`,
+  accountNotRead: `No recent run reported its usage: its projects start without a usage check.`,
   accountUnknown: `Usage unknown: its projects start nothing until it can be read.`,
   accountRead: `Read`,
   accountNoSignIn: `No sign-in on this machine: its projects start nothing.`,

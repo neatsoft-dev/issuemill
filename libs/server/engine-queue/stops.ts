@@ -21,8 +21,11 @@ export const USAGE_UNKNOWN =
  * Why nothing of Claude account `account` starts in a pass with a live project, or `null`, in this
  * order: the host has no sign-in for it (`signedIn` false); its usage is unknown (`usage` null:
  * missing, stale or ahead), which holds {@link USAGE_ACCOUNT} only, as the old engine stopped on
- * it; its session or weekly usage is high. No other account's usage is ever read, so unknown usage
- * holds none of them (docs/engine-queue.md, "Accounts"). Pure.
+ * it; its session or weekly usage is high. A high window holds until its reset time, even once the
+ * reading is 15 minutes old, since a held account starts no run to report again (`ownUsage` in
+ * `own-settings.ts`). Another account's usage comes from its runs alone, so before its first run
+ * reports, or 15 minutes after its last with no window held, it is unknown and holds nothing
+ * (docs/engine-queue.md, "Accounts"). Pure.
  */
 export function accountStop(
   account: string,
@@ -49,9 +52,8 @@ const dollars = (micros: number) => `$${(micros / 1e6).toFixed(2)}`
  * Why no lead may start, or `null`, checked in this order: paused; today's spend reached the daily
  * budget; the overall ceiling is reached; session or weekly usage is high. A `live` pass, one with
  * a project off shadow mode, skips the usage checks: it holds each account's projects on that
- * account's sign-in, and only {@link USAGE_ACCOUNT}'s projects on usage, the one account whose
- * usage is read ({@link accountStop}, `Inputs.accountHolds`). So a usage hold on `personal` holds
- * only its own projects, and the other accounts' projects start with no usage check.
+ * account's sign-in and usage ({@link accountStop}, `Inputs.accountHolds`). So a usage hold on
+ * `personal` holds only its own projects, and the other accounts' projects go on.
  * {@link NO_FOCUS} is the tick's, after the parked runs, as in the old engine.
  */
 export function stopReason(inputs: Inputs, live = false): string | null {

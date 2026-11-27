@@ -6,7 +6,14 @@
  * @module
  */
 import type postgres from "postgres"
-import { accountOf, DAILY_BUDGET_USD, DEFAULT_ACCOUNT, type LoadLimits } from "@domain/engine"
+import {
+  accountOf,
+  DAILY_BUDGET_USD,
+  DEFAULT_ACCOUNT,
+  type LoadLimits,
+  SESSION_STOP,
+  WEEKLY_STOP,
+} from "@domain/engine"
 import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { EMPTY_PARK_RUNS, type EndedRun } from "./holds.ts"
 import { readOwnIdleHolds } from "./idle-hold.ts"
@@ -15,18 +22,30 @@ import { projectOf } from "./refs.ts"
 import { accountStop } from "./stops.ts"
 import { liveProjects, readPlanInputs } from "./store.ts"
 
-/** One `engine_usage` row: one account's reading. */
+/** One `engine_usage` row: one account's reading, with each window's reset when known. */
 export interface UsageRow {
   session: number
   weekly: number
   read_at: Date
+  session_resets_at?: Date | null
+  weekly_resets_at?: Date | null
 }
 
-/** The usage `row` holds at `now`, or `null` when there is none, it is stale or it is dated ahead. */
+/**
+ * The usage `row` holds at `now`, or `null` when there is none. A reading 15 minutes old or more,
+ * or dated ahead, is still the usage while a window at its stop ({@link SESSION_STOP},
+ * {@link WEEKLY_STOP}) has not reset by `now`, since a held account starts no run that would
+ * report again; a window whose reset has passed, or has no reset time, then reads 0. Otherwise
+ * such a reading is `null`.
+ */
 export function ownUsage(row: UsageRow | undefined, now: Date): Usage | null {
   if (!row) return null
   const age = now.getTime() - row.read_at.getTime()
-  return age >= 0 && age < USAGE_MAX_AGE_MS ? { session: row.session, weekly: row.weekly } : null
+  if (age >= 0 && age < USAGE_MAX_AGE_MS) return { session: row.session, weekly: row.weekly }
+  const open = (resetsAt: Date | null | undefined) => !!resetsAt && resetsAt > now
+  const session = open(row.session_resets_at) ? row.session : 0
+  const weekly = open(row.weekly_resets_at) ? row.weekly : 0
+  return session >= SESSION_STOP || weekly >= WEEKLY_STOP ? { session, weekly } : null
 }
 
 /** The own pause in force: its reason and its end, `null` for none. */
@@ -168,7 +187,8 @@ export async function ownInputs(
   const [budget] = await tx<{ usd: number }[]>`SELECT usd FROM daily_budget`
   const usage = new Map(
     (await tx<(UsageRow & { account: string })[]>`
-      SELECT account, session, weekly, read_at FROM engine_usage`).map((row) => [row.account, row]),
+      SELECT account, session, weekly, read_at, session_resets_at, weekly_resets_at
+        FROM engine_usage`).map((row) => [row.account, row]),
   )
   const accountRows = await tx<{ project: string; account: string }[]>`
     SELECT project, account FROM project_accounts`

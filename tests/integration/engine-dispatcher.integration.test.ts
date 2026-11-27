@@ -44,6 +44,13 @@ import { addLesson, BRIEF_LESSON_KINDS, lessonKinds } from "@server/engine-lesso
 import type { StartInput } from "@server/engine-runs/lifecycle.ts"
 import { RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { STOP_TIMEOUT_SEC } from "@server/engine-runs/systemd-runner.ts"
+import { readEvents } from "@server/engine-runs/stream.ts"
+import { saveUsage } from "@server/engine-runs/usage.ts"
+import {
+  rateLimitLine,
+  SESSION_RESETS_AT,
+  WEEKLY_RESETS_AT,
+} from "@server/engine-runs/testing/sample.ts"
 import { hostTroubleDeps, sqlMarks, USAGE_KEY } from "@server/engine-queue/trouble-pushes.ts"
 import {
   doneKey,
@@ -402,44 +409,124 @@ async function passAt(sql: postgres.Sql, at: Date, deps: StarterDeps): Promise<s
   return log
 }
 
-/** A refresher on `sql` at `NOW` whose read prints `session`% and 10% of the week. */
-const refresherAt = (sql: postgres.Sql, session: number, now = NOW) =>
+/**
+ * A refresher on `sql` at `now` whose read prints 50% of the session, which it must not take, and
+ * `weekly`% of the week.
+ */
+const refresherAt = (sql: postgres.Sql, weekly: number, now = NOW) =>
   usageRefresher({
     run: () =>
       Promise.resolve({
         success: true,
         code: 0,
         stderr: ``,
-        stdout: `Current session: ${session}% used\nCurrent week (all models): 10% used\n`,
+        stdout: `Current session: 50% used\nCurrent week (all models): ${weekly}% used\n`,
       }),
     store: usageStore(sql),
     now: () => now,
-    log: () => {},
   })
 
-Deno.test(`the refresher's reading lets a live tick start, and 90% of the session holds its account`, async () => {
+/** Saves the usage a run of `account` reported in a real event line at `session` (a fraction). */
+const runReported = (sql: postgres.Sql, account: string, session: number, at = NOW) =>
+  saveUsage(sql, account, readEvents([rateLimitLine(session)]).limits!, at)
+
+Deno.test(`a run's reading lets a live tick start, and 90% of the session holds its account`, async () => {
   const cases = [
-    [20, [[DecisionKind.Start, `next in the queue: p1`]]],
-    [90, [
+    [`personal`, 0.2, [[DecisionKind.Start, `next in the queue: p1`]]],
+    [`personal`, 0.9, [
       [DecisionKind.Skipped, accountHeld(`session usage of personal at 90%`)],
       [DecisionKind.Stopped, `1 queued item(s) skipped, none started`],
     ]],
+    [`neatsoft`, 0.9, [
+      [DecisionKind.Skipped, accountHeld(`session usage of neatsoft at 90%`)],
+      [DecisionKind.Stopped, `1 queued item(s) skipped, none started`],
+    ]],
   ] as const
-  for (const [session, expected] of cases) {
+  for (const [account, session, expected] of cases) {
     await withSchema(async (sql) => {
       await liveFinancy(sql)
-      await signedIn(sql)
-      await refresherAt(sql, session)()
+      await sql`INSERT INTO engine_accounts (account) VALUES (${account})`
+      if (account !== `personal`) {
+        await sql`INSERT INTO project_accounts (project, account, updated_by)
+          VALUES ('financy', ${account}, 1)`
+      }
+      await runReported(sql, account, session)
+      // A reading younger than 6 minutes: the fallback makes no call and writes nothing.
+      await refresherAt(sql, 80)()
       const { deps } = starter(sql, () => Promise.resolve())
       await startingPass(tickDeps(sql, NOW), { ...deps, now: () => NOW }, () => {})
-      expect(await sql`SELECT account, session, weekly, read_at FROM engine_usage`).toEqual([
-        { account: `personal`, session, weekly: 10, read_at: NOW },
-      ])
+      expect(
+        await sql`SELECT account, session, weekly, session_resets_at, weekly_resets_at,
+        read_at FROM engine_usage`,
+      ).toEqual([{
+        account,
+        session: Math.round(session * 100),
+        weekly: 27,
+        session_resets_at: SESSION_RESETS_AT,
+        weekly_resets_at: WEEKLY_RESETS_AT,
+        read_at: NOW,
+      }])
       const rows = await sql<{ kind: number; reason: string }[]>`
         SELECT kind, reason FROM tick_decisions ORDER BY kind`
       expect(rows.map((row) => [row.kind, row.reason])).toEqual(expected)
     })
   }
+})
+
+Deno.test(`an old reading at 95% of the session holds its account until that window resets`, async () => {
+  const old = new Date(NOW.getTime() - USAGE_MAX_AGE_MS - 60_000)
+  const reset = String(Math.floor(NOW.getTime() / 1000) - 60)
+  const cases = [
+    [`open`, rateLimitLine(0.95), [
+      [DecisionKind.Skipped, accountHeld(`session usage of neatsoft at 95%`)],
+      [DecisionKind.Stopped, `1 queued item(s) skipped, none started`],
+    ]],
+    [`reset`, rateLimitLine(0.95).replaceAll(String(SESSION_RESETS_AT.getTime() / 1000), reset), [
+      [DecisionKind.Start, `next in the queue: p1`],
+    ]],
+  ] as const
+  for (const [window, line, expected] of cases) {
+    await withSchema(async (sql) => {
+      await liveFinancy(sql)
+      await sql`INSERT INTO engine_accounts (account) VALUES ('neatsoft')`
+      await sql`INSERT INTO project_accounts (project, account, updated_by)
+        VALUES ('financy', 'neatsoft', 1)`
+      await saveUsage(sql, `neatsoft`, readEvents([line]).limits!, old)
+      const { deps } = starter(sql, () => Promise.resolve())
+      await startingPass(tickDeps(sql, NOW), { ...deps, now: () => NOW }, () => {})
+      const rows = await sql<{ kind: number; reason: string }[]>`
+        SELECT kind, reason FROM tick_decisions ORDER BY kind`
+      expect({ window, decisions: rows.map((row) => [row.kind, row.reason]) })
+        .toEqual({ window, decisions: expected })
+    })
+  }
+})
+
+Deno.test(`the weekly fallback keeps a run's session until its window resets`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await runReported(sql, `personal`, 0.92, new Date(NOW.getTime() - USAGE_READ_EVERY_MS))
+    await refresherAt(sql, 40)()
+    const usage = () =>
+      sql`SELECT session, weekly, session_resets_at, weekly_resets_at, read_at FROM engine_usage`
+    expect(await usage()).toEqual([{
+      session: 92,
+      weekly: 40,
+      session_resets_at: SESSION_RESETS_AT,
+      weekly_resets_at: WEEKLY_RESETS_AT,
+      read_at: NOW,
+    }])
+    // After both windows reset, the fallback knows no session and no reset time.
+    const after = new Date(WEEKLY_RESETS_AT.getTime() + 1)
+    await refresherAt(sql, 3, after)()
+    expect(await usage()).toEqual([{
+      session: 0,
+      weekly: 3,
+      session_resets_at: null,
+      weekly_resets_at: null,
+      read_at: after,
+    }])
+  })
 })
 
 Deno.test(`a later reading replaces the one row, also one dated in the future`, async () => {
@@ -451,7 +538,7 @@ Deno.test(`a later reading replaces the one row, also one dated in the future`, 
     const later = new Date(NOW.getTime() + USAGE_READ_EVERY_MS)
     await refresherAt(sql, 40, later)()
     expect(await sql`SELECT account, session, weekly, read_at FROM engine_usage`).toEqual([
-      { account: `personal`, session: 40, weekly: 10, read_at: later },
+      { account: `personal`, session: 0, weekly: 40, read_at: later },
     ])
   })
 })

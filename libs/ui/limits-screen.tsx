@@ -518,8 +518,8 @@ function BudgetList(
 /**
  * One row per Claude account, read only: its last session and weekly usage and when it was read,
  * its projects, and in the danger tone when it has no sign-in, is over its limit, or is
- * {@link USAGE_ACCOUNT} with its usage unknown, since then its projects start nothing. Only that
- * account's usage is read; the others say so.
+ * {@link USAGE_ACCOUNT} with its usage unknown, since then its projects start nothing. Another
+ * account with no recent reading from its runs says its projects start unchecked.
  */
 function AccountList({ accounts }: { accounts: readonly AccountUsage[] }): JSX.Element {
   return (

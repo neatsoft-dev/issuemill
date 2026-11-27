@@ -18,9 +18,10 @@ export const AccountName = type(/^[a-z0-9][a-z0-9-]{0,39}$/)
 export const DEFAULT_ACCOUNT = `personal`
 
 /**
- * The one account whose usage the engine reads: through the host's default `claude` login, with
- * no token, which is assumed to be `personal`. A setup token cannot read limits, so the other
- * accounts' usage is never read (docs/engine-queue.md, "Accounts").
+ * The one account whose usage is also read without a run: its weekly usage, through the host's
+ * default `claude` login with no token, which is assumed to be `personal`. A setup token cannot
+ * read limits, so the other accounts' usage comes only from their runs, and unknown usage holds
+ * only this account (docs/engine-queue.md, "Accounts").
  */
 export const USAGE_ACCOUNT = DEFAULT_ACCOUNT
 

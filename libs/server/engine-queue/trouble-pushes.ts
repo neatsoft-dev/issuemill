@@ -236,7 +236,8 @@ export function hostTroubleDeps(
       ),
     usageUnknown: async (live) => {
       const [row] = await sql<UsageRow[]>`
-        SELECT session, weekly, read_at FROM engine_usage WHERE account = ${USAGE_ACCOUNT}`
+        SELECT session, weekly, read_at, session_resets_at, weekly_resets_at
+          FROM engine_usage WHERE account = ${USAGE_ACCOUNT}`
       if (ownUsage(row, now())) return new Set()
       const accounts = await readProjectAccounts(sql)
       return new Set([...live].filter((project) => accountOf(accounts, project) === USAGE_ACCOUNT))

@@ -1,7 +1,15 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { ACTIVITY_MAX, CHUNK_BYTES, readEvents, splitChunk } from "./stream.ts"
-import { resultLine, spendLine } from "./testing/sample.ts"
+import {
+  RATE_LIMIT_LINE,
+  rateLimitLine,
+  resultLine,
+  SESSION_RESETS_AT,
+  spendLine,
+  WEEKLY_ONLY_LINE,
+  WEEKLY_RESETS_AT,
+} from "./testing/sample.ts"
 
 const assistant = (content: unknown[]) =>
   JSON.stringify({ type: `assistant`, message: { content } })
@@ -59,7 +67,37 @@ Deno.test(`readEvents skips lines of a shape it does not read`, () => {
     `null`,
     ``,
   ])
-  expect(facts).toEqual({ tools: [], activity: null, calls: [], outcome: null })
+  expect(facts).toEqual({ tools: [], activity: null, calls: [], outcome: null, limits: null })
+})
+
+Deno.test(`a real rate_limit_event reads as the session and weekly percent with their resets`, () => {
+  expect(readEvents([RATE_LIMIT_LINE]).limits).toEqual({
+    session: { percent: 5, resetsAt: SESSION_RESETS_AT },
+    weekly: { percent: 27, resetsAt: WEEKLY_RESETS_AT },
+  })
+})
+
+Deno.test(`a rate_limit_event without the five-hour window reads the week alone`, () => {
+  expect(readEvents([WEEKLY_ONLY_LINE]).limits).toEqual({
+    session: null,
+    weekly: { percent: 27, resetsAt: WEEKLY_RESETS_AT },
+  })
+})
+
+Deno.test(`the last rate_limit_event of a read wins, rounded to whole percent`, () => {
+  // 0.29 * 100 is 28.999…: rounded, not cut.
+  const facts = readEvents([RATE_LIMIT_LINE, spendLine(`a`, 1), rateLimitLine(0.29)])
+  expect(facts.limits?.session?.percent).toBe(29)
+  expect(facts.calls).toHaveLength(1)
+})
+
+Deno.test(`a rate_limit_event with no window or a bad one is no reading`, () => {
+  const facts = readEvents([
+    `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}`,
+    rateLimitLine(-0.1),
+    `{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.1}}}}`,
+  ])
+  expect(facts.limits).toBeNull()
 })
 
 const bytes = (text: string) => new TextEncoder().encode(text)

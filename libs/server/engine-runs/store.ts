@@ -12,6 +12,7 @@ import type { Estimate } from "./cost.ts"
 import { DEFAULT_ACCOUNT, type RunMode } from "@domain/engine"
 import { type Run, RunEventKind, RunStatus } from "./run.ts"
 import { ACTIVITY_MAX } from "./stream.ts"
+import { saveUsage, type UsageReading } from "./usage.ts"
 
 /** The longest event detail kept: a brief's start or an error, never a whole file. */
 export const DETAIL_MAX = 500
@@ -169,12 +170,14 @@ export interface IngestStep {
   tools: string[]
   activity: string | null
   outcome: RunOutcome | null
+  /** The run's account's usage in the read's last `rate_limit_event`, saved as of `at`. */
+  limits: UsageReading | null
   at: Date
 }
 
 /**
  * Saves one read in one transaction: its tool events, the activity, the result event, the new
- * offset and estimate. Answers false, and saves nothing, when the offset is no longer `step.from`.
+ * offset and estimate, and its usage reading as the run's account's (`saveUsage`). Answers false, and saves nothing, when the offset is no longer `step.from`.
  */
 export async function saveIngest(
   sql: postgres.Sql,
@@ -186,8 +189,10 @@ export async function saveIngest(
       UPDATE runs SET events_offset = ${step.to}, estimate_micros = ${step.estimate.micros},
         estimate_recent = ${tx.json(step.estimate.recent)},
         activity = COALESCE(${step.activity}, activity)
-      WHERE id = ${id} AND events_offset = ${step.from}`
+      WHERE id = ${id} AND events_offset = ${step.from}
+      RETURNING account`
     if (moved.count !== 1) return false
+    if (step.limits) await saveUsage(tx, moved[0].account, step.limits, step.at)
     if (step.outcome) {
       await tx`UPDATE runs SET cost_micros = ${step.outcome.costMicros},
         turns = ${step.outcome.turns}, result = ${

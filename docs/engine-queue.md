@@ -45,7 +45,7 @@ changing once the old engine is off (`own-settings.ts`):
 | Daily budget    | `daily_budget` ([engine-budget.md](engine-budget.md)), else $300. The mirrored budget is ignored.                                              |
 | Lead limits     | `v_lead_limits` ([engine-projects.md](engine-projects.md#set-the-lead-limit)), in the tick and the dispatcher.                                 |
 | Focus           | The registered projects, mirrored or added here, whose limit in `v_lead_limits` is above 0.                                                    |
-| Usage           | `engine_usage`, one row per Claude account, which the dispatcher fills for `personal` only ([When a pass runs](#when-a-pass-runs)). No row, a reading 15 minutes old or more, or one dated in the future is unknown. With a live project, an account with no sign-in (`engine_accounts`) holds only the projects on that account, and so does `personal` with session usage at 90%, weekly at 95% or its usage unknown; the others go on ([Accounts](#accounts)). |
+| Usage           | `engine_usage`, one row per Claude account, which each run of the account fills from its stream, and the dispatcher's weekly fallback for `personal` ([Accounts](#accounts)). No row, a reading 15 minutes old or more, or one dated in the future is unknown, unless a window at its stop has not reset yet: that window still holds. With a live project, an account with no sign-in (`engine_accounts`), session usage at 90% or weekly at 95% holds only the projects on that account, and so does `personal` with its usage unknown; the others go on. |
 | Overall ceiling | `engine_ceiling` ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)), 0 meaning none, in the tick and the dispatcher; with no row, the mirrored `max_leads`. |
 | Load limits     | `engine_load_limits` ([Set the load limits](#set-the-load-limits)), all five at once; with no row, the mirrored ones. |
 | Project stops   | `project_stops` ([engine-projects.md](engine-projects.md#stop-a-project)): a stopped project starts, continues and plans nothing. The old engine has no such stop, so a pass with no live project reads none. |
@@ -149,8 +149,8 @@ The rest runs in one transaction; another tick running at the same time makes th
    another row with that source in the same repository is `queued` or `claimed` with no release yet.
 2. **The stops**, in the old engine's order: paused, today's spend at the budget, the overall
    ceiling reached, session usage at 90% or weekly at 95%. The first that holds is one `stopped`
-   row, and the pass ends. With a live project the usage is no stop of the pass: the reading of
-   `personal`, the one account read, holds only its projects, whose items record
+   row, and the pass ends. With a live project the usage is no stop of the pass: each account's
+   reading holds only its projects, whose items record
    `its account is held: …` ([Accounts](#accounts)).
 
    **The load hold** comes next and does not end the pass. It holds when the user's CPU pressure
@@ -424,38 +424,45 @@ free slot, a pass still runs every 10 minutes, so what waits on the owner stays 
 copies the old engine every 5 minutes, so a pass can come that much after the old engine's.
 
 Before each read, the dispatcher records the accounts whose token file is non-empty in
-`engine_accounts`. Then, while a live project runs on `personal`, it refreshes that account's row
-of `engine_usage` with `claude -p /usage --no-session-persistence`, killed after 60 seconds, with
-no token: the read goes through the host's default `claude` login, which is assumed to be
-`personal` ([Accounts](#accounts)). It takes the weekly usage
-from the line starting `Current week (all models): N% used` and the session usage from the line
-starting `Current session: N% used`; other lines are ignored. Claude Code 2.1.331 prints no session
-line, even while sessions run. A missing one reads as session 0, which means "not known": the 90%
-session stop does not apply until the line comes back, only the weekly stop guards the engine,
-and each such reading logs one `dispatcher: claude -p /usage printed no session line` warning. No
-weekly line, or a line starting `Current session` it cannot read, is a failed read. It tries at most once every
-6 minutes, also after a failure, and a restart makes no call while the stored reading is younger
-than that. A failed read or write is one `dispatcher: usage not refreshed` line, keeps the stored
-reading and never skips the poll.
+`engine_accounts`. Then, while a live project runs on `personal` and no reading of it is younger
+than 6 minutes (a run's or its own), it reads that account's weekly usage with
+`claude -p /usage --no-session-persistence`, killed after 60 seconds, with no token: the read goes
+through the host's default `claude` login, which is assumed to be `personal`
+([Accounts](#accounts)). It takes the line starting `Current week (all models): N% used` and
+ignores the rest, the session line too (Claude Code 2.1.331 prints none). No weekly line is a
+failed read. It tries at most once every 6 minutes, also after a failure. A failed read or write
+is one `dispatcher: usage not refreshed` line, keeps the stored reading and never skips the poll.
 
 ### Accounts
 
 Each live project's account is held on its own, and the other accounts' projects go on. No
 sign-in on the host holds any account's projects (`its account is held: No sign-in for account
-…`). Usage holds only `personal`'s: session usage at 90%, weekly usage at 95%, or a reading that
-is unknown (`usage of personal is unknown, so its projects start nothing until it can be read`),
-as the old engine stopped on it.
+…`). So does an account's usage: session usage at 90% or weekly usage at 95%. An unknown reading
+holds only `personal` (`usage of personal is unknown, so its projects start nothing until it can
+be read`), as the old engine stopped on it.
 
-Only `personal`'s usage is read, through the host's default `claude` login with no token. That
-assumes the default login is the `personal` account; the dispatcher's environment sets no
-`CLAUDE_CODE_OAUTH_TOKEN`, which would replace it. The other accounts' tokens come from
+Every account's usage comes from its runs. Claude Code writes a `rate_limit_event` line to each
+run's stream, with the five-hour (`five_hour`) and seven-day (`seven_day`) windows of the account
+the run signs in as: each window's utilization (a fraction, 1 being the limit) and its reset time
+in unix seconds. Reading the stream (`stream.ts`), the run stores the last such line of each read
+as its account's row of `engine_usage`, in the same transaction as the rest of the read
+(`saveIngest`): `session` and `weekly` in whole percent, `session_resets_at` and `weekly_resets_at`,
+and `read_at`, the read's time. The event may leave a window out; then the stored window stays
+while its reset time is still ahead, and reads 0 with no reset time after.
+
+`personal` also has a weekly fallback ([When a pass runs](#when-a-pass-runs)): its
+`claude -p /usage` read through the host's default login, which is assumed to be the `personal`
+account, since the dispatcher's environment sets no `CLAUDE_CODE_OAUTH_TOKEN`. It writes the
+weekly usage and keeps the session the same way. The other accounts' tokens come from
 `claude-as <profile> --setup`, which stores a `claude setup-token` token. Such a token lacks the
 `user:profile` scope that reading limits needs: with it, `claude -p /usage` prints only the cost
-summary (`TOKEN_USAGE_OUTPUT` in `usage-reader.ts`). So no `/usage` read is spawned for them, their
-projects start without a usage check, and the dispatcher logs `dispatcher: usage of <account> is
-not read: …` once per process for each. Such an account over its limit keeps starting runs until
-Anthropic refuses them. Reading another account's usage needs a login of its own on the host
-(`/login` as that account in its own config folder), which no code reads yet.
+summary (`TOKEN_USAGE_OUTPUT` in `usage-reader.ts`), so no `/usage` read is ever started for
+them. Such an account has no reading before its first run reports one, or 15 minutes after its
+last; its projects then start without a usage check, and the Limits page says so. A hold lasts
+longer: a reading with the session at 90% or the weekly at 95% holds the account's projects until
+that window's reset time, which the event carries, however old the reading is, because a held
+account starts no run that could report a lower one. A reading with no reset time stored (the
+weekly fallback's) holds only while it is fresh.
 
 Each pass is one tick in the dispatcher's own process, on its Postgres pool, and logs the tick's
 JSON on one line prefixed `dispatcher:`. After the tick has committed, the starter

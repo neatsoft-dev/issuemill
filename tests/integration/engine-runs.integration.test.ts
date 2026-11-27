@@ -50,7 +50,16 @@ import {
 } from "@server/engine-runs/store.ts"
 import { type FakeFiles, fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { type FakeRunner, fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
-import { ANSWER, resultLine, spendLine } from "@server/engine-runs/testing/sample.ts"
+import {
+  ANSWER,
+  RATE_LIMIT_LINE,
+  resultLine,
+  SESSION_ONLY_LINE,
+  SESSION_RESETS_AT,
+  spendLine,
+  WEEKLY_ONLY_LINE,
+  WEEKLY_RESETS_AT,
+} from "@server/engine-runs/testing/sample.ts"
 import { type Push, PushKind } from "@server/engine-pushes/push.ts"
 import { applyMigrations } from "./migrations.ts"
 
@@ -291,6 +300,39 @@ Deno.test(`a run signs in as its project's account, and a run of no project as p
       TOKENS.neatsoft,
       TOKENS.personal,
     ])
+  })
+})
+
+Deno.test(`a run's rate_limit_event becomes its account's usage, and a later one without a window keeps that window`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await onAccount(sql, `client-app`, `neatsoft`)
+    w.env.set(`SERVICE_RESULT`, `success`)
+    /** Runs one run of client-app whose stream holds `line`, from start to finish. */
+    const runWith = async (line: string) => {
+      w.claude.run = (events) => {
+        w.files.append(events, `${line}\n${resultLine()}\n`)
+        return 0
+      }
+      const id = await started(w, NEATSOFT_INPUT)
+      await supervise(w.deps, id)
+      await finish(w.deps, id)
+    }
+    const usage = () =>
+      sql`SELECT account, session, weekly, session_resets_at, weekly_resets_at FROM engine_usage`
+    const row = {
+      account: `neatsoft`,
+      session: 5,
+      weekly: 27,
+      session_resets_at: SESSION_RESETS_AT,
+      weekly_resets_at: WEEKLY_RESETS_AT,
+    }
+    await runWith(RATE_LIMIT_LINE)
+    expect(await usage()).toEqual([row])
+    await runWith(WEEKLY_ONLY_LINE.replace(`0.27`, `0.31`))
+    expect(await usage()).toEqual([{ ...row, weekly: 31 }])
+    await runWith(SESSION_ONLY_LINE)
+    expect(await usage()).toEqual([{ ...row, session: 12, weekly: 31 }])
   })
 })
 
@@ -742,6 +784,7 @@ Deno.test(`ingest reads only new bytes and drops a read whose offset moved`, asy
       tools: [`Bash: again`],
       activity: null,
       outcome: null,
+      limits: null,
       at: w.deps.now(),
     })
     expect(stale).toBe(false)

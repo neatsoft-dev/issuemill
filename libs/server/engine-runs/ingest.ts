@@ -41,6 +41,7 @@ export async function ingest(
       tools: facts.tools,
       activity: facts.activity,
       outcome: facts.outcome,
+      limits: facts.limits,
       at: now(),
     })
     // Another read moved the offset first: it saved these lines.

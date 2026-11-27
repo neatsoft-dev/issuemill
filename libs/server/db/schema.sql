@@ -2633,12 +2633,15 @@ CREATE TABLE engine_pause (
     until TIMESTAMPTZ(3)
 );
 
--- The new engine's own usage readings, in percent (docs/engine-queue.md): one per Claude account.
+-- The new engine's own usage readings, in percent (docs/engine-queue.md): one per Claude account,
+-- with each window's reset time, NULL when not known.
 CREATE TABLE engine_usage (
     session INT4 NOT NULL,
     weekly INT4 NOT NULL,
     read_at TIMESTAMPTZ(3) NOT NULL,
-    account TEXT PRIMARY KEY
+    account TEXT PRIMARY KEY,
+    session_resets_at TIMESTAMPTZ(3),
+    weekly_resets_at TIMESTAMPTZ(3)
 );
 
 -- The new engine's own lead ceiling (docs/engine-projects.md): 0 is no ceiling. One row at most;

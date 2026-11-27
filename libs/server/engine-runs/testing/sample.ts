@@ -54,6 +54,33 @@ export function resultLine(fields: Record<string, unknown> = {}): string {
   })
 }
 
+/**
+ * A real `rate_limit_event` line, from `claude -p … --output-format stream-json --verbose` with a
+ * setup token on 2026-11-27: 5% of the five-hour window, 27% of the week. Its `uuid` and
+ * `session_id`, which the engine does not read, are left out.
+ */
+export const RATE_LIMIT_LINE =
+  `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1795781400,"rateLimitType":"five_hour","overageStatus":"rejected","overageDisabledReason":"org_level_disabled","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":0.05,"resetsAt":1795781400,"status":"allowed"},"seven_day":{"utilization":0.27,"resetsAt":1796209200,"status":"allowed"}}}}`
+
+/** The five-hour and seven-day resets of {@link RATE_LIMIT_LINE}. */
+export const SESSION_RESETS_AT = new Date(1795781400 * 1000)
+export const WEEKLY_RESETS_AT = new Date(1796209200 * 1000)
+
+/** {@link RATE_LIMIT_LINE} with the five-hour window at `session` (a fraction), as a later run's. */
+export const rateLimitLine = (session: number): string =>
+  RATE_LIMIT_LINE.replace(`"utilization":0.05`, `"utilization":${session}`)
+
+/**
+ * The same day's line of another account, whose event had the seven-day window only (shape as
+ * reported; its values are this sample's).
+ */
+export const WEEKLY_ONLY_LINE =
+  `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1796209200,"rateLimitType":"seven_day","unifiedWindows":{"seven_day":{"utilization":0.27,"resetsAt":1796209200,"status":"allowed"}}}}`
+
+/** The same line with the five-hour window only, at 12% (shape as reported; values this sample's). */
+export const SESSION_ONLY_LINE =
+  `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1795781400,"rateLimitType":"five_hour","unifiedWindows":{"five_hour":{"utilization":0.12,"resetsAt":1795781400,"status":"allowed"}}}}`
+
 /** One assistant line: an API call `id` of `output` tokens on Opus 5.5 ($20 per million). */
 export function spendLine(id: string, output: number, content: unknown[] = []): string {
   return JSON.stringify({

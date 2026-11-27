@@ -6,9 +6,10 @@ import { readOfferedAccounts, readProjectAccounts } from "@server/engine-setting
 /**
  * Every Claude account that a project of `names` runs on or that the host has a sign-in for, by
  * name, each with its projects in the order of `names` and its usage reading at `now`. A reading
- * the queue would not trust (15 minutes old or more, or dated ahead: {@link ownUsage}) is none, so
- * the page never shows an old reading as current. `personal` is always listed, since a run of no
- * project signs in as it. Names only: no token is read here.
+ * the queue would not trust (15 minutes old or more, or dated ahead: {@link ownUsage}) is none,
+ * so the page never shows an old reading as current, unless a window of it still holds the
+ * account; then the page shows that hold with the reading's time. `personal` is always listed,
+ * since a run of no project signs in as it. Names only: no token is read here.
  */
 export async function readAccountUsage(
   db: postgres.Sql,
@@ -19,15 +20,32 @@ export async function readAccountUsage(
   const offered = new Set(await readOfferedAccounts(db))
   // Aliased, so the row reads the same on a connection that turns names to camel case.
   const usage = new Map(
-    (await db<{ account: string; session: number; weekly: number; readAt: Date }[]>`
-      SELECT account, session, weekly, read_at AS "readAt" FROM engine_usage`)
+    (await db<
+      {
+        account: string
+        session: number
+        weekly: number
+        readAt: Date
+        sessionResetsAt: Date | null
+        weeklyResetsAt: Date | null
+      }[]
+    >`
+      SELECT account, session, weekly, read_at AS "readAt",
+        session_resets_at AS "sessionResetsAt", weekly_resets_at AS "weeklyResetsAt"
+        FROM engine_usage`)
       .map((row) => [row.account, row]),
   )
   const used = names.map((project) => accountOf(accounts, project))
   const all = new Set([DEFAULT_ACCOUNT, ...offered, ...used])
   return [...all].sort().map((name) => {
     const row = usage.get(name)
-    const fresh = row && ownUsage({ ...row, read_at: row.readAt }, now)
+    const fresh = row && ownUsage({
+      session: row.session,
+      weekly: row.weekly,
+      read_at: row.readAt,
+      session_resets_at: row.sessionResetsAt,
+      weekly_resets_at: row.weeklyResetsAt,
+    }, now)
     return {
       name,
       signedIn: offered.has(name),

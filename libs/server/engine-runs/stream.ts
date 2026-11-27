@@ -1,6 +1,7 @@
 /**
  * Reads what a run did from the `claude --output-format stream-json` lines in its `events.jsonl`:
- * its tool calls, its last words, its API calls and the CLI's result event. Every line is checked
+ * its tool calls, its last words, its API calls, its account's usage and the CLI's result event.
+ * Every line is checked
  * with arktype; a line that is not JSON, or not a shape the engine reads, is skipped.
  *
  * @module
@@ -8,6 +9,7 @@
 import { type } from "arktype"
 import { type RunOutcome, toOutcome } from "./answer.ts"
 import type { Call } from "./cost.ts"
+import type { UsageReading, UsageWindow } from "./usage.ts"
 
 /** The longest activity text kept, and the longest tool description. */
 export const ACTIVITY_MAX = 300
@@ -55,6 +57,28 @@ const ToolBlock = type({
   }),
 })
 
+const Window = type({
+  utilization: `0 <= number <= 100`,
+  // Unix seconds, before the year 5100: a Date can hold it.
+  resetsAt: `0 < number.integer < 100000000000`,
+})
+
+/**
+ * The `rate_limit_event` Claude Code writes to the stream: the account's windows, utilization a
+ * fraction (1 is the limit), `resetsAt` in unix seconds. Either window may be missing.
+ */
+const RateLimitEvent = type({
+  type: `'rate_limit_event'`,
+  rate_limit_info: {
+    "unifiedWindows?": { "five_hour?": Window, "seven_day?": Window },
+  },
+})
+
+const window = (value: typeof Window.infer | undefined): UsageWindow | null =>
+  value
+    ? { percent: Math.round(value.utilization * 100), resetsAt: new Date(value.resetsAt * 1000) }
+    : null
+
 /** What a batch of lines shows. */
 export interface StreamFacts {
   /** One line per tool call: the tool's name and its own description, never its command. */
@@ -65,6 +89,8 @@ export interface StreamFacts {
   calls: Call[]
   /** The last result event, or null. */
   outcome: RunOutcome | null
+  /** The account's usage in the last `rate_limit_event` with a window, or null. */
+  limits: UsageReading | null
 }
 
 function parse(line: string): unknown {
@@ -77,7 +103,7 @@ function parse(line: string): unknown {
 
 /** The facts of `lines`, in order. */
 export function readEvents(lines: readonly string[]): StreamFacts {
-  const facts: StreamFacts = { tools: [], activity: null, calls: [], outcome: null }
+  const facts: StreamFacts = { tools: [], activity: null, calls: [], outcome: null, limits: null }
   for (const line of lines) {
     if (!line.trim()) continue
     const value = parse(line)
@@ -85,6 +111,13 @@ export function readEvents(lines: readonly string[]): StreamFacts {
     const outcome = toOutcome(value)
     if (outcome) {
       facts.outcome = outcome
+      continue
+    }
+    const limits = RateLimitEvent(value)
+    if (!(limits instanceof type.errors)) {
+      const windows = limits.rate_limit_info.unifiedWindows ?? {}
+      const reading = { session: window(windows.five_hour), weekly: window(windows.seven_day) }
+      if (reading.session || reading.weekly) facts.limits = reading
       continue
     }
     const event = Assistant(value)
