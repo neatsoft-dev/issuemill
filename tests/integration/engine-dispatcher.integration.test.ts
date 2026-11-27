@@ -45,6 +45,12 @@ import type { StartInput } from "@server/engine-runs/lifecycle.ts"
 import { RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { STOP_TIMEOUT_SEC } from "@server/engine-runs/systemd-runner.ts"
 import { hostTroubleDeps, sqlMarks, USAGE_KEY } from "@server/engine-queue/trouble-pushes.ts"
+import {
+  doneKey,
+  hostMilestoneDeps,
+  milestonePushes,
+  stuckKey,
+} from "@server/engine-queue/milestone-pushes.ts"
 import { type Push, PushKind } from "@server/engine-pushes/push.ts"
 import type { Pusher } from "@server/engine-pushes/send.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
@@ -1838,6 +1844,43 @@ Deno.test(`the trouble pushes keep their marks in tick_push_marks`, async () => 
     expect(await marks.get(`dry_pushed`)).toBe(`b`)
     await marks.clear(`dry_pushed`)
     expect(await marks.get(`dry_pushed`)).toBe(null)
+  })
+})
+
+Deno.test(`the milestone pushes keep their marks in tick_push_marks`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    const pushes: Push[] = []
+    const push: Pusher = (sent) => {
+      pushes.push(sent)
+      return Promise.resolve({ sent: true, detail: `sent` })
+    }
+    const deps = hostMilestoneDeps(sql, push, () => NOW, () => {})
+    const blocker = `spy4x/seed#9`
+    const waits = { status: QueueStatus.Waiting, waitsOn: [blocker] }
+    const items = [{ issue: `spy4x/financy#1`, ...waits }] as QueueItem[]
+    const milestone = (open: number) => ({
+      number: 1,
+      title: `Now`,
+      due_on: null,
+      open_issues: open,
+      closed_issues: 2,
+    })
+    const focus = (open: number) => [{
+      repo: `spy4x/financy`,
+      issues: open > 0 ? [issue(1, [], `Now`)] : [],
+      milestones: [milestone(open)],
+    }]
+    await milestonePushes(focus(1), items, deps)
+    await milestonePushes(focus(1), items, deps)
+    const stuck = stuckKey(`spy4x/financy`, `Now`, blocker)
+    expect(await sqlMarks(sql).get(stuck)).toBe(NOW.toISOString())
+    await milestonePushes(focus(0), [], deps)
+    await milestonePushes(focus(0), [], deps)
+    expect(await sqlMarks(sql).get(doneKey(`spy4x/financy`, `Now`))).toBe(NOW.toISOString())
+    expect(pushes.map((sent) => sent.kind)).toEqual([PushKind.Urgent, PushKind.Good])
+    await milestonePushes(focus(1), [], deps)
+    expect(await sqlMarks(sql).get(doneKey(`spy4x/financy`, `Now`))).toBe(null)
   })
 })
 

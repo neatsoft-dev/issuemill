@@ -31,9 +31,21 @@ Deno.test(`low priorities count only inside a milestone, other authors and claim
 
 Deno.test(`milestones run due first, undated last`, () => {
   const order = byDue([
-    { number: 1, title: `undated`, due_on: null },
-    { number: 2, title: `december`, due_on: `2026-12-01T00:00:00Z` },
-    { number: 3, title: `november`, due_on: `2026-11-20T00:00:00Z` },
+    { number: 1, title: `undated`, due_on: null, open_issues: 1, closed_issues: 0 },
+    {
+      number: 2,
+      title: `december`,
+      due_on: `2026-12-01T00:00:00Z`,
+      open_issues: 1,
+      closed_issues: 0,
+    },
+    {
+      number: 3,
+      title: `november`,
+      due_on: `2026-11-20T00:00:00Z`,
+      open_issues: 1,
+      closed_issues: 0,
+    },
   ])
   expect(order.map((m) => m.title)).toEqual([`november`, `december`, `undated`])
 })
@@ -92,8 +104,8 @@ Deno.test(`the backlog waits until no milestone has work, and never holds a mile
       issue(4),
     ],
     milestones: [
-      { number: 1, title: `Now`, due_on: `2026-11-20T00:00:00Z` },
-      { number: 2, title: `Later`, due_on: null },
+      { number: 1, title: `Now`, due_on: `2026-11-20T00:00:00Z`, open_issues: 1, closed_issues: 0 },
+      { number: 2, title: `Later`, due_on: null, open_issues: 1, closed_issues: 0 },
     ],
   }
   expect(buildPlan(focus, [], none)).toEqual([
@@ -110,8 +122,8 @@ Deno.test(`a milestone whose only issue is waiting falls through to the next one
     repo: `spy4x/financy`,
     issues: [issue(1, [], `Now`), issue(2, [], `Later`)],
     milestones: [
-      { number: 1, title: `Now`, due_on: `2026-11-20T00:00:00Z` },
-      { number: 2, title: `Later`, due_on: null },
+      { number: 1, title: `Now`, due_on: `2026-11-20T00:00:00Z`, open_issues: 1, closed_issues: 0 },
+      { number: 2, title: `Later`, due_on: null, open_issues: 1, closed_issues: 0 },
     ],
   }
   const plan = buildPlan(focus, [], new Set([`spy4x/financy#1`]))
@@ -123,8 +135,8 @@ Deno.test(`a milestone item waiting, claimed, run, blocked or done is settled; a
     repo: `spy4x/financy`,
     issues: [issue(1, [], `Now`), issue(2, [], `Later`)],
     milestones: [
-      { number: 1, title: `Now`, due_on: `2026-11-20T00:00:00Z` },
-      { number: 2, title: `Later`, due_on: null },
+      { number: 1, title: `Now`, due_on: `2026-11-20T00:00:00Z`, open_issues: 1, closed_issues: 0 },
+      { number: 2, title: `Later`, due_on: null, open_issues: 1, closed_issues: 0 },
     ],
   }
   const ref = `spy4x/financy#1`
@@ -181,7 +193,7 @@ Deno.test(`p1-tooling obstacles come after p1-critical and before tooling fixes 
   const financy = {
     repo: `spy4x/financy`,
     issues: [issue(1, [], `Now`), issue(2, [`p1-tooling`]), issue(6, [`p1-critical`])],
-    milestones: [{ number: 1, title: `Now`, due_on: null }],
+    milestones: [{ number: 1, title: `Now`, due_on: null, open_issues: 1, closed_issues: 0 }],
   }
   const tooling = [
     ...fixes(issue(3, [`p2-high`]), issue(4, [`p1-tooling`]), issue(7, [`p1-tooling`, `manual`])),
@@ -202,8 +214,8 @@ Deno.test(`a p1-tooling issue of the planned milestone is milestone work and kee
     repo: `spy4x/financy`,
     issues: [issue(1, [`p1-tooling`], `Now`), issue(2, [`p1-tooling`], `Later`), issue(3)],
     milestones: [
-      { number: 1, title: `Now`, due_on: `2026-11-20T00:00:00Z` },
-      { number: 2, title: `Later`, due_on: null },
+      { number: 1, title: `Now`, due_on: `2026-11-20T00:00:00Z`, open_issues: 1, closed_issues: 0 },
+      { number: 2, title: `Later`, due_on: null, open_issues: 1, closed_issues: 0 },
     ],
   }
   const tooling = fixes(issue(4, [`p1-tooling`]))
@@ -233,8 +245,8 @@ Deno.test(`a stored order goes first, the rest keep code order, and it never add
       issue(7),
     ],
     milestones: [
-      { number: 1, title: `Now`, due_on: `2026-11-20T00:00:00Z` },
-      { number: 2, title: `Later`, due_on: null },
+      { number: 1, title: `Now`, due_on: `2026-11-20T00:00:00Z`, open_issues: 1, closed_issues: 0 },
+      { number: 2, title: `Later`, due_on: null, open_issues: 1, closed_issues: 0 },
     ],
   }
   const order = [`#4`, `#3`, `#6`, `#5`, `#7`, `#1`].map((n) => `spy4x/financy${n}`)
@@ -262,7 +274,7 @@ Deno.test(`a stored order never puts a new p1-critical or p1-tooling issue behin
       issue(4, [`p1-tooling`]),
       issue(5, [`p1-critical`]),
     ],
-    milestones: [{ number: 1, title: `Now`, due_on: null }],
+    milestones: [{ number: 1, title: `Now`, due_on: null, open_issues: 1, closed_issues: 0 }],
   }
   const order = [`#2`, `#1`, `#4`].map((n) => `spy4x/financy${n}`)
   const plan = buildPlans([focus], [], none, new Map([[focus.repo, order]]))
@@ -281,7 +293,7 @@ const later = (ms: number) => new Date(PLANNED.getTime() + ms)
 const financy = (...extra: Issue[]): FocusState => ({
   repo: `spy4x/financy`,
   issues: [issue(1, [], `m1`), issue(2, [`p3-medium`]), ...extra],
-  milestones: [{ number: 1, title: `m1`, due_on: null }],
+  milestones: [{ number: 1, title: `m1`, due_on: null, open_issues: 1, closed_issues: 0 }],
 })
 const tooling = (...issues: Issue[]) => [{ repo: `spy4x/ringmaster`, issues }]
 
@@ -333,6 +345,8 @@ Deno.test(`another current milestone or set of its issues plans again`, async ()
     number: 2,
     title: `m0`,
     due_on: `2026-11-20T00:00:00Z`,
+    open_issues: 1,
+    closed_issues: 0,
   }]
   expect(await replanAfter(before, [[sooner], tooling()])).toBe(`the milestone's issues changed`)
 })

@@ -44,6 +44,8 @@ export const Milestone = type({
   number: `number.integer`,
   title: `string`,
   due_on: `string | null`,
+  open_issues: `number.integer >= 0`,
+  closed_issues: `number.integer >= 0`,
 })
 export type Milestone = typeof Milestone.infer
 

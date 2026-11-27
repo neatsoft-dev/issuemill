@@ -12,6 +12,7 @@ import { WAITING_EVERY_MS } from "@server/engine-waiting/waiting.ts"
 import type { CiPipelines } from "./ci-flake.ts"
 import type { CheckoutPorts } from "./close-out.ts"
 import { runTick } from "./cli.ts"
+import { hostMilestoneDeps, milestonePushes } from "./milestone-pushes.ts"
 import { hostLiveRedDeps, liveRedMains } from "./live-red-main.ts"
 import { leadRoom, mergeGreen, NO_ROOM } from "./merge-green.ts"
 import { MainMerged, type MergeMain } from "./merge-main.ts"
@@ -232,7 +233,8 @@ export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promi
  * runs it decided to start and the gate-passed PRs it found ready to merge (`merge-green.ts`),
  * whose red pipelines go through `ci` and whose conflicts through `mergeMain`. Without `ci` no
  * pipeline can be read or restarted, so every red PR goes to a lead run; without `mergeMain` every
- * conflicting PR does. Last, the trouble pushes (`trouble-pushes.ts`) through `push`. Without
+ * conflicting PR does. Last, the trouble pushes (`trouble-pushes.ts`) and the milestone pushes
+ * (`milestone-pushes.ts`), from the focus the tick read and its queue rows, through `push`. Without
  * `push` no push goes out, and each pass tries it again. Without `checkouts` a merge's close-out
  * cleans no worktree or branch (`close-out.ts`).
  */
@@ -249,7 +251,7 @@ export async function startingPass(
     log(`dispatcher: dead runs not closed: ${error instanceof Error ? error.message : error}`)
   )
   await liveRedMains(hostLiveRedDeps(deps.sql, deps.github, push, log))
-  const { outcome, decisions, toMerge, room } = await runTick(deps)
+  const { outcome, decisions, toMerge, room, focus } = await runTick(deps)
   log(`dispatcher: ${JSON.stringify(outcome.body)}`)
   await startDecided(decisions, starter)
   await mergeGreen(toMerge, {
@@ -264,6 +266,7 @@ export async function startingPass(
     log,
   })
   await troublePushes(decisions, hostTroubleDeps(deps.sql, push, deps.now, log))
+  await milestonePushes(focus, room?.items ?? [], hostMilestoneDeps(deps.sql, push, deps.now, log))
 }
 
 /** A merge of main that never runs, so the conflict goes to a lead run. */

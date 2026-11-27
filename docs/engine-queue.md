@@ -667,6 +667,31 @@ holding when it went out) is written to `tick_push_marks` only once the push was
 next pass. Each push logs one `trouble-push:` line; an error of the pusher or the store is one line
 and the pass goes on.
 
+### Milestone pushes
+
+Right after the trouble pushes, the dispatcher reads the focus repositories the tick read this pass
+and its queue rows for two milestone pushes (`milestone-pushes.ts`), ported from the old engine's
+`pushStuckMilestones` and `milestoneNews`. Only the focus repositories of live projects count; a
+pass that read no focus (paused, the ceiling, no focus) sends neither.
+
+- **Stuck:** every open issue of an open milestone is `waiting`, and every end of their `waitsOn`
+  chains (walked through waiting rows, each ref once, so a cycle ends) is a row the queue cannot
+  take: dropped, or no row at all. A JSR version, a start date or a pipelines hold is no end, as
+  each wakes its waiter; a queued, claimed, blocked or done end keeps the milestone moving. One
+  urgent push per blocker names it, why the queue cannot take it (its status and reason, or `not in
+  the queue`) and the issues waiting on it. The old engine named a blocker's skip reason from
+  `queueBlockers`' lines first; the new `queueBlockers` writes no such line. Its mark,
+  `stuck_pushed:<repo>:<milestone>:<blocker>`, is never cleared, so each blocker is pushed once.
+- **Done:** an open milestone with no open issue and at least one closed one sends one good push,
+  `Milestone done: <title>`. Its mark, `milestone_done:<repo>:<title>`, is cleared by a pass that
+  sees an open issue in it again, so a reopened milestone that finishes again pushes again. An
+  empty new milestone sends nothing. GitHub lists open milestones only, so a milestone closed
+  before a pass saw it with no open issue sends nothing.
+
+Each mark holds when its push went out and is written to `tick_push_marks` only once the push was
+sent. Each push logs one `milestone-push:` line; an error of the pusher or the store is one line,
+and the other pushes and the pass go on.
+
 ### Claims
 
 One issue gets one lead run, also across a crash. The starter makes the run's id, then claims the
@@ -1025,7 +1050,7 @@ engine's file. No page shows the limits yet, so the command is sent over the soc
 | `tick_red_mains`  | One row per red streak the tick has decided, or the dispatcher found on a live project (`repo`, `pipeline`, `issue`, `pushed`), deleted when main is green |
 | `tick_release_steps` | One row per release and stage the tick has recorded (`release_id`, `stage`)         |
 | `project_idle_holds` | One row per live project ever held after an idle streak: `until`, ended or not   |
-| `tick_push_marks` | One row per trouble push sent (`key`, `value`): [trouble pushes](#trouble-pushes) |
+| `tick_push_marks` | One row per trouble or milestone push sent (`key`, `value`): [trouble pushes](#trouble-pushes) (`gh_failed:<site>`, `dry_pushed`, `usage_unknown`), [milestone pushes](#milestone-pushes) (`stuck_pushed:<repo>:<milestone>:<blocker>`, `milestone_done:<repo>:<title>`) |
 
 A queued item of a project set to `shadow = false` gets `start`, and its parked runs get
 `continue`, and its planning runs get `plan` ([below](#planning-runs-on-a-live-project)).

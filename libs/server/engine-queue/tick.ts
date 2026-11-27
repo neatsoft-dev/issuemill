@@ -151,6 +151,8 @@ export interface TickResult {
   toMerge: MergeCandidate[]
   /** What this pass left of the room for lead runs, for merge on green's red pipelines. */
   room: RoomState
+  /** The focus repositories this pass read; none when it read no focus (paused, ceiling, none). */
+  focus: FocusState[]
 }
 
 /** A decision before the tick stamps it: `rank` and `waitsOn` default to none. */
@@ -347,6 +349,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
       letThrough: [],
     }
     let headroom: string | null = null
+    let read: FocusState[] = []
     // One per pass, shared with merge on green's red lead runs, so each GitHub read happens once.
     const overlap = otherRunOverlap(deps.github, inputs.running)
     const focus = focusRepos(inputs.focus, inputs.focusToday)
@@ -375,6 +378,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
     } else {
       const wakes = await readWakes(tx, deps.conditions, now)
       const built = await buildQueue(tx, rows, deps.github, inputs, wakes.published, now)
+      read = built.focus
       lines.push(...wakes.lines, ...built.lines, ...await bumpWakes(wakes, live, deps.pins))
       lines.push(...applyWakes(rows, wakes))
       await landWatches(tx, rows, wakes, now)
@@ -431,7 +435,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
       now,
       overlap,
     }
-    return { tickId, decisions, lines, waiting, toMerge, room }
+    return { tickId, decisions, lines, waiting, toMerge, room, focus: read }
   }) as TickResult | null
 }
 

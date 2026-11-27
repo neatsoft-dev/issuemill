@@ -459,7 +459,13 @@ function withMilestone(): FakeGh {
     issue(2, [`p1-tooling`]),
     issue(3, [`p1-tooling`], `Now`),
   )
-  fake.milestones.set(FINANCY, [{ number: 1, title: `Now`, due_on: null }])
+  fake.milestones.set(FINANCY, [{
+    number: 1,
+    title: `Now`,
+    due_on: null,
+    open_issues: 1,
+    closed_issues: 0,
+  }])
   return fake
 }
 
@@ -481,7 +487,13 @@ Deno.test(`a milestone issue the old engine finished holds no tooling, one it cl
     await project(sql, FINANCY, 5)
     await planned(sql)
     const fake = github(issue(2, [`p1-tooling`]))
-    fake.milestones.set(FINANCY, [{ number: 1, title: `Now`, due_on: null }])
+    fake.milestones.set(FINANCY, [{
+      number: 1,
+      title: `Now`,
+      due_on: null,
+      open_issues: 1,
+      closed_issues: 0,
+    }])
     await sql`INSERT INTO engine_queue (issue, title, source, rank, status, run_id, planned_at,
         updated_at) VALUES (${`${FINANCY}#3`}, 't', 'milestone:Now', 1, 'done', ${uuidV7()},
         ${NOW}, ${NOW})`
@@ -921,7 +933,13 @@ Deno.test(`old items blocked, done or claimed settle their milestone, so the pla
     expect(inputs.blockedOrDone).toEqual([`${FINANCY}#1`, `${FINANCY}#2`])
     expect(inputs.taken).toEqual([`${FINANCY}#5`])
     const fake = github(issue(1, [], `Now`), issue(2, [], `Now`), issue(5, [], `Now`), issue(4))
-    fake.milestones.set(FINANCY, [{ number: 1, title: `Now`, due_on: null }])
+    fake.milestones.set(FINANCY, [{
+      number: 1,
+      title: `Now`,
+      due_on: null,
+      open_issues: 1,
+      closed_issues: 0,
+    }])
     const result = await tick(deps(sql, fake))
     expect(result?.lines[0]).toBe(`planned 1 item(s): no queued item`)
     expect((await items(sql)).map((row) => [row.issue, row.source])).toEqual([
