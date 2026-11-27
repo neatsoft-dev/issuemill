@@ -113,9 +113,12 @@ export interface FakeGh {
   /**
    * The writes GitHub refuses, as `edit`, `merge`, `comment`, `label`, `link` or `close`, then a
    * space and
-   * `owner/repo#n`. A close that goes through sets the issue's view to `CLOSED`.
+   * `owner/repo#n`. A close that goes through sets the issue's view to `CLOSED`. A refused merge
+   * prints what `gh` prints for a PR GitHub will not merge.
    */
   refused: Set<string>
+  /** What `gh pr merge` prints on failure, by `owner/repo#n`, such as a sign-in or network fault. */
+  mergeErrors: Map<string, string>
   /**
    * `gh pr checks` buckets by `owner/repo#n`. A missing one fails with no output, as a number that
    * is an issue does; a pending bucket exits non-zero and still prints the JSON, as `gh` does.
@@ -176,6 +179,7 @@ export function fakeGh(): FakeGh {
     mainCommits: new Map(),
     stepHits: new Map(),
     refused: new Set(),
+    mergeErrors: new Map(),
     checks: new Map(),
     missingLabels: new Set(),
     failing: new Set(),
@@ -317,8 +321,15 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     return json({ closingIssuesReferences: closing })
   }
   if (args[0] === `pr` && [`edit`, `merge`, `comment`].includes(args[1])) {
-    const refused = fake.refused.has(`${args[1]} ${args[4]}#${args[2]}`)
-    return refused ? failed(`GitHub refused the ${args[1]}`) : done(``)
+    const ref = `${args[4]}#${args[2]}`
+    const error = args[1] === `merge` ? fake.mergeErrors.get(ref) : undefined
+    if (error) return failed(error)
+    if (!fake.refused.has(`${args[1]} ${ref}`)) return done(``)
+    return failed(
+      args[1] === `merge`
+        ? `X Pull request ${ref} is not mergeable: the merge commit cannot be cleanly created.`
+        : `GitHub refused the ${args[1]}`,
+    )
   }
   if (args[0] === `issue` && args[1] === `list` && args.includes(TITLED_FIELDS)) {
     const repo = args[3]

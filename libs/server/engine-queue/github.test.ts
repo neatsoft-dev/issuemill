@@ -656,7 +656,9 @@ Deno.test(`a refused title edit, merge or comment throws with GitHub's error`, a
   const { fake, github } = setup()
   fake.refused.add(`edit ${REF}`).add(`merge ${REF}`).add(`comment ${REF}`)
   await expect(github.dropWip(REF, `x`)).rejects.toThrow(`gh pr edit failed: GitHub refused`)
-  await expect(github.mergePull(REF, `a`)).rejects.toThrow(`gh pr merge failed: GitHub refused`)
+  await expect(github.mergePull(REF, `a`)).rejects.toThrow(
+    `gh pr merge failed: X Pull request spy4x/financy#3 is not mergeable`,
+  )
   await expect(github.commentPull(REF, `x`)).rejects.toThrow(`gh pr comment failed: GitHub refused`)
 })
 
