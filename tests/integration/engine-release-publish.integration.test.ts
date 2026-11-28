@@ -1,0 +1,252 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import postgres from "postgres"
+import { buildPostgresOptions } from "@spy4x/server/db/postgres"
+import { requireDbConnection } from "@spy4x/server/db/testing"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { ghCli } from "@server/engine-queue/github.ts"
+import {
+  publishingAt,
+  type PublishReads,
+  releasePublisher,
+  sqlPublishSaves,
+} from "@server/engine-queue/release-publish.ts"
+import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
+import { applyMigrations, migrationNames } from "./migrations.ts"
+
+/**
+ * The build and publish of a release (`release-publish.ts`) on a real Postgres: which
+ * `queue_releases` rows move, the guarded saves, and passes through {@link releasePublisher} with
+ * a fake `gh` and scripted Woodpecker and JSR reads. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and
+ * `DB_NAME` (recipe in docs/handoff.md); it fails when they are missing rather than skipping.
+ */
+
+const NOW = new Date(`2026-11-29T05:00:00.000Z`)
+const LATER = new Date(`2026-11-29T05:10:00.000Z`)
+const UI = `spy4x/preact-components`
+const PR = `${UI}#7`
+const ISSUE = `spy4x/ringmaster-next#9`
+const PIPELINE = `https://ci.antonshubin.com/repos/15/pipeline/51`
+const JSR = `jsr:@spy4x/preact-ui@1.5.0`
+const RECIPE = {
+  bump: [`deno`, `task`, `release:bump`, `{version}`],
+  checks: [[`deno`, `task`, `check`]],
+  tag: `v{version}`,
+  jsr: [`@spy4x/preact-ui`],
+}
+const BODY = `<!-- agent -->\nReleased ${UI} 1.5.0 in code: https://github.com/${
+  PR.replace(`#`, `/pull/`)
+}, tag v1.5.0.`
+
+async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
+  const settings = buildPostgresOptions(requireDbConnection())
+  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
+  const schema = `engine_release_publish_test_${uuidV7().replaceAll(`-`, ``)}`
+  const sql = postgres({
+    ...settings,
+    max: 4,
+    connection: { options: `-c search_path=${schema}` },
+    onnotice: () => {},
+  })
+  try {
+    await admin`CREATE SCHEMA ${admin(schema)}`
+    await applyMigrations(sql, migrationNames())
+    for (const project of [`ringmaster-next`, `seed`]) {
+      await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+        VALUES (${project}, ${project === `seed`}, ${NOW})`
+    }
+    await body(sql)
+  } finally {
+    await sql.end({ timeout: 5 })
+    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
+    await admin.end({ timeout: 5 })
+  }
+}
+
+/** The columns a test may set on a recorded release. */
+interface Fields {
+  issue?: string
+  pipeline?: string | null
+  error?: string | null
+}
+
+/**
+ * Records the release 1.5.0 of {@link UI} in `stage`, tagged `v1.5.0` from its bump PR {@link PR},
+ * for {@link ISSUE} of the live project `ringmaster-next` unless `fields` says otherwise; answers
+ * its id.
+ */
+async function release(sql: postgres.Sql, stage: string, fields: Fields = {}): Promise<string> {
+  const id = uuidV7()
+  await sql`INSERT INTO queue_releases
+      (id, source, repo, issue, level, recipe, version, stage, pr, head, merge_commit, tag,
+       pipeline, since, error, created_at, updated_at)
+    VALUES (${id}, ${`${UI}#${id}`}, ${UI}, ${fields.issue ?? ISSUE}, 'minor',
+      ${sql.json(RECIPE)}, '1.5.0', ${stage}, ${PR}, ${`c`.repeat(40)}, ${`e`.repeat(40)},
+      'v1.5.0', ${fields.pipeline ?? null}, ${NOW}, ${fields.error ?? null}, ${NOW}, ${NOW})`
+  return id
+}
+
+/** {@link ISSUE} as `gh issue view` shows it, open, with no comments. */
+function issueOf(gh: FakeGh): void {
+  const issue = {
+    number: 9,
+    title: `Use the new button`,
+    labels: [],
+    author: { login: `spy4x` },
+    milestone: null,
+    createdAt: NOW.toISOString(),
+    updatedAt: NOW.toISOString(),
+  }
+  gh.views.set(ISSUE, gh.view(issue, `spy4x/ringmaster-next`))
+}
+
+/** Woodpecker and JSR as a test scripts them: the tag's pipeline, its status and JSR's versions. */
+function readsOf(state: { found: string | null; status: string | null; published: boolean }) {
+  const calls: string[] = []
+  const reads: PublishReads = {
+    tagPipeline: (repo, tag) => {
+      calls.push(`lookup ${repo} ${tag}`)
+      return Promise.resolve(state.found)
+    },
+    pipelineStatus: (url) => {
+      calls.push(`status ${url}`)
+      return Promise.resolve(state.status)
+    },
+    jsrPublished: (ref) => {
+      calls.push(ref)
+      return Promise.resolve(state.published && ref === JSR)
+    },
+  }
+  return { calls, reads }
+}
+
+const row = async (sql: postgres.Sql, id: string) =>
+  (await sql`SELECT stage, pipeline, since, error FROM queue_releases WHERE id = ${id}`)[0]
+
+const comments = (gh: FakeGh) =>
+  gh.calls.filter((argv) => argv[1] === `issue` && argv[2] === `comment`).length
+
+Deno.test(`a save to a release that left the stage it read changes nothing`, async () => {
+  await withSchema(async (sql) => {
+    const saves = sqlPublishSaves(sql, () => LATER)
+    const checks = await release(sql, `checks`)
+    expect(await saves.pipeline(checks, PIPELINE)).toBe(false)
+    expect(await saves.built(checks)).toBe(false)
+    expect(await saves.published(checks)).toBe(false)
+    expect(await saves.error(checks, `tag-build`, `x`)).toBe(false)
+    expect(await saves.error(checks, `publish`, `x`)).toBe(false)
+    expect(await row(sql, checks)).toEqual({
+      stage: `checks`,
+      pipeline: null,
+      since: NOW,
+      error: null,
+    })
+    const building = await release(sql, `tag-build`, { error: `old` })
+    expect(await saves.published(building)).toBe(false)
+    expect(await saves.error(building, `publish`, `x`)).toBe(false)
+    expect(await saves.pipeline(building, PIPELINE)).toBe(true)
+    expect(await saves.built(building)).toBe(true)
+    expect(await row(sql, building)).toEqual({
+      stage: `publish`,
+      pipeline: PIPELINE,
+      since: LATER,
+      error: null,
+    })
+    expect(await saves.built(building)).toBe(false)
+    expect(await saves.pipeline(building, `other`)).toBe(false)
+    expect(await saves.error(building, `publish`, `stopped`)).toBe(true)
+    expect(await saves.published(building)).toBe(true)
+    expect(await row(sql, building)).toEqual({
+      stage: `done`,
+      pipeline: PIPELINE,
+      since: LATER,
+      error: null,
+    })
+    expect(await saves.published(building)).toBe(false)
+  })
+})
+
+Deno.test(`a release of a project in shadow mode stays untouched, with no read or gh call`, async () => {
+  await withSchema(async (sql) => {
+    const building = await release(sql, `tag-build`, { issue: `spy4x/seed#4` })
+    const publishing = await release(sql, `publish`, { issue: `spy4x/seed#5` })
+    expect(await publishingAt(sql, `tag-build`)).toEqual([])
+    const gh = fakeGh()
+    const { calls, reads } = readsOf({ found: PIPELINE, status: `success`, published: true })
+    expect(await releasePublisher(sql, { reads, github: ghCli(gh.exec) }, () => LATER)())
+      .toEqual([])
+    expect([calls, gh.calls]).toEqual([[], []])
+    expect(await row(sql, building)).toMatchObject({ stage: `tag-build`, pipeline: null })
+    expect(await row(sql, publishing)).toMatchObject({ stage: `publish` })
+  })
+})
+
+Deno.test(`passes follow a tag build to publish and then to done, with one comment on the issue`, async () => {
+  await withSchema(async (sql) => {
+    const id = await release(sql, `tag-build`)
+    const gh = fakeGh()
+    issueOf(gh)
+    const state = { found: PIPELINE, status: `running` as string | null, published: false }
+    const { calls, reads } = readsOf(state)
+    const pass = releasePublisher(sql, { reads, github: ghCli(gh.exec) }, () => LATER)
+    expect(await pass()).toEqual([])
+    expect(await row(sql, id)).toEqual({
+      stage: `tag-build`,
+      pipeline: PIPELINE,
+      since: NOW,
+      error: null,
+    })
+    state.status = `success`
+    expect(await pass()).toEqual([
+      `release of ${UI} 1.5.0: the tag build ${PIPELINE} passed`,
+      `release of ${UI} 1.5.0: JSR does not show @spy4x/preact-ui at 1.5.0 yet`,
+    ])
+    expect(await row(sql, id)).toMatchObject({ stage: `publish`, since: LATER })
+    // The saved pipeline is read again, never looked up twice.
+    expect(calls.filter((call) => call.startsWith(`lookup`))).toHaveLength(1)
+    state.published = true
+    expect(await pass()).toEqual([
+      `released ${UI} 1.5.0 in code`,
+      `commented on ${ISSUE} that ${UI} 1.5.0 is out`,
+    ])
+    expect(await row(sql, id)).toMatchObject({ stage: `done` })
+    expect(gh.views.get(ISSUE)!.comments.map((comment) => comment.body)).toEqual([BODY])
+    expect(await pass()).toEqual([])
+    expect(comments(gh)).toBe(1)
+  })
+})
+
+Deno.test(`a rerun after a crash between the comment and the save posts no second comment`, async () => {
+  await withSchema(async (sql) => {
+    const id = await release(sql, `publish`, { pipeline: PIPELINE })
+    const gh = fakeGh()
+    issueOf(gh)
+    gh.views.set(ISSUE, {
+      ...gh.views.get(ISSUE)!,
+      comments: [{ author: { login: `spy4x` }, body: BODY }],
+    })
+    const { reads } = readsOf({ found: null, status: null, published: true })
+    expect(await releasePublisher(sql, { reads, github: ghCli(gh.exec) }, () => LATER)())
+      .toEqual([`released ${UI} 1.5.0 in code`])
+    expect(comments(gh)).toBe(0)
+    expect(await row(sql, id)).toMatchObject({ stage: `done` })
+  })
+})
+
+Deno.test(`a failed tag build saves its error once and keeps tag-build`, async () => {
+  await withSchema(async (sql) => {
+    const id = await release(sql, `tag-build`, { pipeline: PIPELINE })
+    const gh = fakeGh()
+    const { reads } = readsOf({ found: null, status: `failure`, published: true })
+    const pass = releasePublisher(sql, { reads, github: ghCli(gh.exec) }, () => LATER)
+    expect(await pass()).toEqual([
+      `release of ${UI} stopped at tag-build: ${PIPELINE} ended failure`,
+    ])
+    expect(await row(sql, id)).toMatchObject({
+      stage: `tag-build`,
+      error: `the tag-build step stopped: ${PIPELINE} ended failure`,
+    })
+    expect(await pass()).toEqual([])
+    expect(gh.calls).toEqual([])
+  })
+})

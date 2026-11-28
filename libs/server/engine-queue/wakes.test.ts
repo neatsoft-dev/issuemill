@@ -15,6 +15,7 @@ import {
   mergeRunOf,
   PIPELINE_PAGES,
   settleWatches,
+  tagPipeline,
   type Wake,
   WakeKind,
   type Wakes,
@@ -53,7 +54,7 @@ function hostOf(
     home: `/home/me`,
     ...over,
   }
-  return { calls, reads: hostConditions(host) }
+  return { calls, host, reads: hostConditions(host) }
 }
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
@@ -344,6 +345,56 @@ Deno.test(`a Woodpecker answer past the size limit leaves a pipelines hold unrea
   const reads = hostOf((url) => url === page(1) ? response : pages(url)).reads
   expect(await reads.pipelinesMet(HOLD)).toBe(null)
   expect(seen.cancelled).toBe(true)
+})
+
+const TAGS = `https://ci.antonshubin.com/api/repos/15/pipelines?perPage=50&event=tag`
+/** A Woodpecker that knows spy4x/seed as repository 15 and lists `tags` as its tag pipelines. */
+const tagsOf = (tags: unknown) => (url: string) =>
+  url === LOOKUP ? json({ id: 15 }) : url === TAGS ? json(tags) : json([], 404)
+
+Deno.test(`a tag's pipeline is the listed tag pipeline whose ref names that tag`, async () => {
+  const listed = [
+    { number: 52, ref: `refs/tags/v1.5.10` },
+    { number: 51, ref: `refs/tags/v1.5.1` },
+    { number: 50 },
+  ]
+  const { calls, host } = hostOf(tagsOf(listed))
+  expect(await tagPipeline(host, `spy4x/seed`, `v1.5.1`))
+    .toBe(`https://ci.antonshubin.com/repos/15/pipeline/51`)
+  expect(calls.map((call) => call.url)).toEqual([LOOKUP, TAGS])
+  for (const call of calls) {
+    expect(call.init?.headers).toEqual({ Authorization: `Bearer ${TOKEN}` })
+    expect(call.init?.redirect).toBe(`error`)
+  }
+})
+
+Deno.test(`a repository name is URL-encoded segment by segment in the tag pipeline lookup`, async () => {
+  const { calls, host } = hostOf(() => json([], 404))
+  expect(await tagPipeline(host, `spy4x/a b?`, `v1.0.0`)).toBe(null)
+  expect(calls[0].url).toBe(`https://ci.antonshubin.com/api/repos/lookup/spy4x/a%20b%3F`)
+})
+
+Deno.test(`a tag Woodpecker does not list, or an odd or failed answer, finds no pipeline`, async () => {
+  const answers = [
+    tagsOf([{ number: 51, ref: `refs/tags/v1.5.0` }]),
+    tagsOf([]),
+    tagsOf([{ number: `51`, ref: `refs/tags/v1.5.1` }]),
+    tagsOf({ number: 51 }),
+    (url: string) => url === LOOKUP ? json({ id: 15 }, 404) : tagsOf([])(url),
+    (url: string) => url === LOOKUP ? json({ id: 15 }) : json([], 500),
+    () => Promise.reject(new TypeError(`refused`)),
+  ]
+  for (const answer of answers) {
+    expect(await tagPipeline(hostOf(answer).host, `spy4x/seed`, `v1.5.1`)).toBe(null)
+  }
+})
+
+Deno.test(`without a token a tag's pipeline is not looked up`, async () => {
+  const { calls, host } = hostOf(tagsOf([{ number: 51, ref: `refs/tags/v1.5.1` }]), {
+    home: undefined,
+  })
+  expect(await tagPipeline(host, `spy4x/seed`, `v1.5.1`)).toBe(null)
+  expect(calls).toEqual([])
 })
 
 const settle = (

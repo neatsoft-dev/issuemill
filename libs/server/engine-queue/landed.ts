@@ -5,8 +5,9 @@
  * one was closed unmerged, the entry is cleared and the item is queued for a lead with the reason
  * or, with nothing left to do, ends `done`. When every step left after the merge is a release
  * whose repository has a valid recipe ({@link RECIPE_PATH}), no lead is needed: one
- * `queue_releases` row per release is recorded and the item stays queued for the tick to cut it.
- * Only a live project's rows change; a read that fails changes nothing, so the next pass tries
+ * `queue_releases` row per release is recorded and the item stays queued for the tick to cut it;
+ * once every one of them is `done`, {@link landReleases} settles the item. Only a live project's
+ * rows change; a read that fails changes nothing, so the next pass tries
  * again.
  *
  * @module
@@ -18,7 +19,7 @@ import type { GitHub, PrState } from "./github.ts"
 import type { Inputs } from "./mirror.ts"
 import { type QueueItem, QueueStatus, type RunMerge } from "./queue.ts"
 import { parseRecipe, type Recipe, RECIPE_PATH } from "./recipe.ts"
-import { ISSUE_REF, projectOf, repoOf, TEXT_MAX } from "./refs.ts"
+import { ISSUE_REF, projectOf, pullUrl, repoOf, TEXT_MAX } from "./refs.ts"
 import type { Rows } from "./build.ts"
 
 /** The reason of an item whose PRs merged with steps left after the merge. */
@@ -256,6 +257,107 @@ export async function landMerges(
         ON CONFLICT (source) DO NOTHING`
       lines.push(`landed: queued a ${release.level} release of ${repo} for ${item.issue}`)
     }
+  }
+  return lines
+}
+
+/** One of an item's releases, as {@link landReleases} reads it. */
+export interface CutRelease {
+  repo: string
+  version: string | null
+  pr: string | null
+  tag: string | null
+  stage: string
+  /** The merge entry's step after the release, or `null`. */
+  after: string | null
+}
+
+/** What an item whose releases are all `done` becomes; `issueOpen` is asked only without `after`. */
+export async function releasedLanding(
+  item: Pick<QueueItem, `issue`>,
+  releases: readonly CutRelease[],
+  issueOpen: () => Promise<boolean>,
+): Promise<Omit<Landing, `releases`>> {
+  const named = (r: CutRelease) => `${r.repo} ${r.version}`
+  const cut = (r: CutRelease) =>
+    `The tick released ${named(r)} in code (${pullUrl(r.pr ?? ``)}, tag ${r.tag})`
+  if (releases.some((r) => r.after)) {
+    const lines = releases.map((r) =>
+      `- ${cut(r)}; ${r.after ? `now: ${r.after}` : `nothing after it`}`
+    )
+    return {
+      status: QueueStatus.Queued,
+      reason: AFTER_MERGE,
+      handoff: [`## Release done`, ...lines].join(`\n\n`),
+    }
+  }
+  const all = releases.map(named).join(`, `)
+  if (!await issueOpen()) {
+    const reason = releases.length === 1
+      ? `its release ${all} is out`
+      : `its releases ${all} are out`
+    return { status: QueueStatus.Done, reason, handoff: null }
+  }
+  const section = [
+    `## Release done, issue open`,
+    `The tick released ${all} in code, but ${item.issue} is still open.`,
+  ].join(`\n\n`)
+  return { status: QueueStatus.Queued, reason: ISSUE_STILL_OPEN, handoff: section }
+}
+
+/**
+ * Settles each queued row of a live project (`live`) that waits on its recorded releases
+ * ({@link RELEASE_RECORDED}) once every one of its `queue_releases` rows is `done`, in `tx`, as the
+ * old engine's `announce` did ({@link releasedLanding}): a release with `after` steps queues it for
+ * a lead with them ({@link AFTER_MERGE}, rank 0, a `## Release done` section); with none, a closed
+ * issue ends it `done` and an open one queues it for a lead ({@link ISSUE_STILL_OPEN}). Any release
+ * still unfinished, `failed` or `resolved` leaves the item as it is (spy4x/ringmaster#335 handles
+ * those). The update holds only while the row is still queued on its releases, and the row is
+ * mirrored into `rows` so the same pass decides on it. A failed read of the issue's state is a line
+ * and leaves the item for the next pass.
+ */
+export async function landReleases(
+  tx: postgres.TransactionSql,
+  rows: Rows,
+  github: Pick<GitHub, `issueState`>,
+  live: ReadonlySet<string>,
+  now: Date,
+): Promise<string[]> {
+  const lines: string[] = []
+  for (const item of rows.items.values()) {
+    if (
+      !live.has(item.project) || item.status !== QueueStatus.Queued ||
+      item.reason !== RELEASE_RECORDED
+    ) continue
+    const releases = await tx<CutRelease[]>`
+      SELECT repo, version, pr, tag, stage, after FROM queue_releases
+       WHERE issue = ${item.issue} ORDER BY created_at, id`
+    if (releases.length === 0 || releases.some((r) => r.stage !== `done`)) continue
+    let landed: Omit<Landing, `releases`>
+    try {
+      landed = await releasedLanding(
+        item,
+        releases,
+        async () => await github.issueState(item.issue) === `open`,
+      )
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error)
+      lines.push(`landed: ${item.issue} stays releasing: ${why.slice(0, 300)}`)
+      continue
+    }
+    const reason = landed.reason.slice(0, TEXT_MAX)
+    const handoff = landed.handoff === null
+      ? item.handoff
+      : handoffWith(item.handoff, landed.handoff.slice(0, TEXT_MAX))
+    const rank = landed.status === QueueStatus.Queued ? 0 : item.rank
+    const { count } = await tx`
+      UPDATE queue_items SET status = ${landed.status}, reason = ${reason}, handoff = ${handoff},
+        rank = ${rank}, updated_at = ${now}
+      WHERE issue = ${item.issue} AND status = ${QueueStatus.Queued}
+        AND reason = ${RELEASE_RECORDED}`
+    if (count !== 1) continue
+    Object.assign(item, { status: landed.status, reason, handoff, rank })
+    lines.push(`landed: ${item.issue}: ${reason}`)
   }
   return lines
 }

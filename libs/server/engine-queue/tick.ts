@@ -34,7 +34,14 @@ import { focusBlockers, focusRepos, inFocus } from "./focus.ts"
 import { adoptGates, sweepGates } from "./gate-sweep.ts"
 import type { GitHub } from "./github.ts"
 import { emptyParkHeld, emptyParkHold, idleHold, projectHeld, projectHold } from "./holds.ts"
-import { AFTER_MERGE, afterMerge, landedReason, landMerges, unfinishedReleases } from "./landed.ts"
+import {
+  AFTER_MERGE,
+  afterMerge,
+  landedReason,
+  landMerges,
+  landReleases,
+  unfinishedReleases,
+} from "./landed.ts"
 import {
   finishCapped,
   headroomHold,
@@ -382,6 +389,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
       if (!await continueRuns(others)) stop(NO_FOCUS)
     } else {
       lines.push(...await landMerges(tx, rows, deps.github, inputs, live, now))
+      lines.push(...await landReleases(tx, rows, deps.github, live, now))
       inputs.mergeAfter.push(...afterMerge(rows))
       // After the landing, which records releases: an item whose release the tick cuts takes no
       // lead slot and stays in the plan, as the old `RELEASING` (the mirror's is dropped for live

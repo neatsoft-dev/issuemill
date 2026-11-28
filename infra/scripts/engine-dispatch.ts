@@ -11,7 +11,8 @@
  * pins before a release wake (`pin-bump.ts`) and merge main into a conflicting gate-passed PR
  * (`merge-main.ts`), both in `~/.local/state/ringmaster-next/pins`, where a recorded release's
  * bump (`release-bump.ts`) also runs its recipe under `timeout` after reading `jsr.io`, and its
- * checks before the tag (`release-tag.ts`), and
+ * checks before the tag (`release-tag.ts`), before it watches the tag's build and JSR and says on
+ * the issue that the release is out (`release-publish.ts`), and
  * `gitleaks`, which scans the urgent push of a live project's red main (`live-red-main.ts`) before it goes to
  * `ntfy-cloud.antonshubin.com`, the host of `NTFY_URL` in the accounts file. It reads the deploy
  * marker (`deploy-marker.ts`) and starts and merges nothing while a deploy runs. Under its unit's
@@ -40,6 +41,7 @@ import { ghCli } from "../../libs/server/engine-queue/github.ts"
 import { mergeMainer } from "../../libs/server/engine-queue/merge-main.ts"
 import { pinBumper } from "../../libs/server/engine-queue/pin-bump.ts"
 import { releaseBumper } from "../../libs/server/engine-queue/release-bump.ts"
+import { releasePublisher } from "../../libs/server/engine-queue/release-publish.ts"
 import { releaseTagger } from "../../libs/server/engine-queue/release-tag.ts"
 import { runtimeScratchFiles } from "../../libs/server/engine-queue/scratch-tree.ts"
 import {
@@ -77,7 +79,7 @@ import {
   readEvents,
   runsDir,
 } from "./engine-run.ts"
-import { hostCiReads, hostConditionReads, hostSignals } from "./engine-tick.ts"
+import { hostCiReads, hostConditionReads, hostSignals, hostTagPipeline } from "./engine-tick.ts"
 
 /** How long the read of the old engine's state may take. */
 const GUARD_TIMEOUT_MS = 10_000
@@ -169,8 +171,14 @@ export async function main(signal: AbortSignal): Promise<number> {
     }
     const bumper = releaseBumper(sql, { scratch, github: tick.github, fetch }, () => new Date())
     const tagger = releaseTagger(sql, { scratch, github: tick.github }, () => new Date())
-    // The merge and tag first, so one pass can merge a bump PR and tag it.
-    const bumps = async () => [...await tagger(), ...await bumper()]
+    const publisher = releasePublisher(
+      sql,
+      { reads: { ...tick.conditions, tagPipeline: hostTagPipeline() }, github: tick.github },
+      () => new Date(),
+    )
+    // The merge and tag first, so one pass can merge a bump PR and tag it; the tag's build and
+    // publish next, which watch the tags of earlier passes.
+    const bumps = async () => [...await tagger(), ...await publisher(), ...await bumper()]
     const starter = hostStarter(sql, home)
     const push = hostPusher(sql, processEnv)
     const recordAccounts = accountsRecorder({

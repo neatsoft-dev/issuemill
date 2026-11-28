@@ -5,9 +5,11 @@ import { ghCli } from "./github.ts"
 import {
   AFTER_MERGE,
   afterMerge,
+  type CutRelease,
   ISSUE_STILL_OPEN,
   landedReason,
   landMerges,
+  landReleases,
   RELEASE_RECORDED,
 } from "./landed.ts"
 import { type QueueItem, QueueStatus, type RunMerge } from "./queue.ts"
@@ -444,4 +446,142 @@ Deno.test(`landedReason names only this step's reasons on a queued row`, () => {
   expect(landedReason(item(ISSUE, { reason: `next in the queue: backlog` }))).toBeNull()
   expect(landedReason(item(ISSUE, { reason: AFTER_MERGE, status: QueueStatus.Claimed }))).toBeNull()
   expect(landedReason(item(ISSUE))).toBeNull()
+})
+
+const BUMP = `spy4x/preact-components#7`
+
+/** A release of the item, `done` with its bump PR {@link BUMP} and tag `v1.4.3`, unless `over`. */
+const cut = (over: Partial<CutRelease> = {}): CutRelease => ({
+  repo: `spy4x/preact-components`,
+  version: `1.4.3`,
+  pr: BUMP,
+  tag: `v1.4.3`,
+  stage: `done`,
+  after: null,
+  ...over,
+})
+
+interface ReleasedSetup {
+  releases: CutRelease[]
+  issue?: `open` | `closed`
+  failing?: boolean
+  over?: Partial<QueueItem>
+  live?: ReadonlySet<string>
+}
+
+/**
+ * One queued row of {@link ISSUE} waiting on its recorded releases, settled once by
+ * {@link landReleases} over a transaction whose select answers `releases`.
+ */
+async function settle(setup: ReleasedSetup) {
+  const fake = fakeGh()
+  if (setup.issue) {
+    fake.restIssues.set(ISSUE, { number: 261, state: setup.issue, repository_url: `x` })
+  }
+  if (setup.failing) fake.failing.add(ISSUE)
+  const row = item(ISSUE, {
+    rank: 4,
+    reason: RELEASE_RECORDED,
+    handoff: `## Handoff\n\nThe earlier run's notes.`,
+    ...setup.over,
+  })
+  const rows: Rows = { items: new Map([[ISSUE, row]]), changed: new Set(), handoffGone: new Set() }
+  const updates: unknown[][] = []
+  const tx = (strings: TemplateStringsArray, ...values: unknown[]) => {
+    if (strings[0].includes(`SELECT`)) return Promise.resolve(setup.releases)
+    updates.push(values)
+    return Promise.resolve({ count: 1 })
+  }
+  const lines = await landReleases(
+    tx as unknown as postgres.TransactionSql,
+    rows,
+    ghCli(fake.exec),
+    setup.live ?? LIVE,
+    NOW,
+  )
+  return { row, lines, updates, fake }
+}
+
+Deno.test(`an item whose releases are all done, one with after steps, goes to a lead with them`, async () => {
+  const other = cut({
+    repo: `spy4x/ts-libs`,
+    version: `2.0.0`,
+    pr: `spy4x/ts-libs#3`,
+    tag: `v2.0.0`,
+  })
+  const { row, lines, fake } = await settle({
+    releases: [cut({ after: `bump the pins of financy` }), other],
+  })
+  expect(row.status).toBe(QueueStatus.Queued)
+  expect(row.reason).toBe(AFTER_MERGE)
+  expect(row.rank).toBe(0)
+  expect(row.handoff).toContain(`## Handoff\n\nThe earlier run's notes.`)
+  expect(row.handoff).toContain(
+    `## Release done\n\n- The tick released spy4x/preact-components 1.4.3 in code ` +
+      `(https://github.com/spy4x/preact-components/pull/7, tag v1.4.3); now: bump the pins of ` +
+      `financy\n\n- The tick released spy4x/ts-libs 2.0.0 in code ` +
+      `(https://github.com/spy4x/ts-libs/pull/3, tag v2.0.0); nothing after it`,
+  )
+  expect(lines).toEqual([`landed: ${ISSUE}: ${AFTER_MERGE}`])
+  expect(fake.calls).toEqual([])
+  expect(afterMerge({ items: new Map([[ISSUE, row]]), changed: new Set(), handoffGone: new Set() }))
+    .toEqual([ISSUE])
+})
+
+Deno.test(`an item whose releases are done with no after steps ends done when its issue is closed`, async () => {
+  const { row, updates } = await settle({ releases: [cut()], issue: `closed` })
+  expect(row.status).toBe(QueueStatus.Done)
+  expect(row.reason).toBe(`its release spy4x/preact-components 1.4.3 is out`)
+  expect(row.rank).toBe(4)
+  expect(row.handoff).toBe(`## Handoff\n\nThe earlier run's notes.`)
+  expect(updates).toHaveLength(1)
+})
+
+Deno.test(`an item whose releases are done with no after steps and an open issue goes to a lead`, async () => {
+  const { row } = await settle({ releases: [cut()], issue: `open` })
+  expect(row.status).toBe(QueueStatus.Queued)
+  expect(row.reason).toBe(ISSUE_STILL_OPEN)
+  expect(row.rank).toBe(0)
+  expect(row.handoff).toContain(
+    `## Release done, issue open\n\nThe tick released spy4x/preact-components 1.4.3 in code, ` +
+      `but ${ISSUE} is still open.`,
+  )
+})
+
+Deno.test(`an item with a release still unfinished, failed or resolved stays waiting on it`, async () => {
+  for (
+    const stage of [`queued`, `bump-pr`, `checks`, `tag-build`, `publish`, `failed`, `resolved`]
+  ) {
+    const { row, lines, updates, fake } = await settle({
+      releases: [cut({ after: `bump the pins` }), cut({ stage })],
+      issue: `closed`,
+    })
+    expect(row.reason).toBe(RELEASE_RECORDED)
+    expect(row.rank).toBe(4)
+    expect([lines, updates, fake.calls]).toEqual([[], [], []])
+  }
+})
+
+Deno.test(`an item of a project in shadow mode, or not waiting on its releases, is not settled`, async () => {
+  const cases: Partial<ReleasedSetup>[] = [
+    { live: new Set([`seed`]) },
+    { over: { reason: AFTER_MERGE } },
+    { over: { status: QueueStatus.Waiting } },
+  ]
+  for (const each of cases) {
+    const { lines, updates } = await settle({ releases: [cut()], issue: `closed`, ...each })
+    expect([lines, updates]).toEqual([[], []])
+  }
+})
+
+Deno.test(`an item with no recorded release row is not settled`, async () => {
+  const { row, updates } = await settle({ releases: [], issue: `closed` })
+  expect([row.reason, updates]).toEqual([RELEASE_RECORDED, []])
+})
+
+Deno.test(`an unreadable issue state keeps the item on its releases with one line`, async () => {
+  const { row, lines, updates } = await settle({ releases: [cut()], failing: true })
+  expect([row.reason, updates]).toEqual([RELEASE_RECORDED, []])
+  expect(lines).toHaveLength(1)
+  expect(lines[0]).toMatch(/^landed: spy4x\/ringmaster-next#261 stays releasing: /)
 })

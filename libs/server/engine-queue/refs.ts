@@ -184,6 +184,12 @@ export function projectOf(ref: string): string {
 /** The repository of `owner/repo#n`. */
 export const repoOf = (ref: string): string => ref.slice(0, ref.indexOf(`#`))
 
+/** The GitHub address of the pull request `owner/repo#n`; any other text is answered as it is. */
+export function pullUrl(ref: string): string {
+  const [, repo, n] = ISSUE_REF.exec(ref) ?? []
+  return repo ? `https://github.com/${repo}/pull/${n}` : ref
+}
+
 /** An issue URL, or a `#n` whose `owner/repo` or `repo` prefix is read backwards from the `#`. */
 const SCAN = /github\.com\/([\w.-]+\/[\w.-]+)\/issues\/(\d+)|#(\d+)/g
 

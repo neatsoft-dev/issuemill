@@ -3,7 +3,8 @@
  * "The queue"): a JSR version it waits for is published, its start date arrived or Woodpecker lists
  * the green pipelines its pipelines hold asks for (`requeueMet` in `src/agent-queue.ts`), or the
  * Woodpecker pipelines it watches settled (`watchPipelines` in `src/merge-ready.ts`). The tick
- * reads them from the mirror's `engine_queue` and `engine_releases` and asks JSR and Woodpecker
+ * reads them from the mirror's `engine_queue` and `engine_releases` and the new engine's
+ * `queue_releases`, and asks JSR and Woodpecker
  * through {@link ConditionReads}. Both answers are untrusted: each is cut at
  * {@link ANSWER_MAX_BYTES} and has a deadline, and a read that fails counts as not published, not
  * met or unreadable.
@@ -52,9 +53,9 @@ export function pipelineAddress(url: string): string | null {
   return id ? `${WOODPECKER}/repos/${id}/pipeline/${number}` : null
 }
 /** Woodpecker pipeline states that are not final yet. */
-const RUNNING = [`pending`, `running`]
+export const RUNNING = [`pending`, `running`]
 /** Woodpecker pipeline states only the owner can move on: approve the pipeline, or not. */
-const OWNER_ACTION = [`blocked`, `declined`]
+export const OWNER_ACTION = [`blocked`, `declined`]
 
 /** The part of a JSR package's `meta.json` that says which versions exist. */
 const JsrMeta = type({ versions: { "[string]": { "yanked?": `boolean` } } })
@@ -65,8 +66,12 @@ export const PIPELINE_PAGES = 10
 /** The part of Woodpecker's repository lookup read. */
 const PipelineRepo = type({ id: `number.integer` })
 /** The part of a page of Woodpecker's pipeline list read. */
-const PipelinePage = type({ number: `number.integer`, "event?": `string`, "status?": `string` })
-  .array()
+const PipelinePage = type({
+  number: `number.integer`,
+  "event?": `string`,
+  "status?": `string`,
+  "ref?": `string`,
+}).array()
 /** The part of a release's recipe that names its JSR packages. */
 const Recipe = type({ jsr: `string[]` })
 /** One item's `engine_queue.watches`. */
@@ -249,6 +254,34 @@ async function pipelinesMet(host: ConditionHost, entry: string): Promise<boolean
   }
 }
 
+/**
+ * The address of the Woodpecker pipeline the tag `tag` of `repo` started, as the old
+ * `watchTagBuild` finds it: the repository looked up, then the newest 50 tag pipelines, the one
+ * whose ref is `refs/tags/<tag>`. `null` when none is listed, there is no token, or the lookup or
+ * the list cannot be read (see {@link woodpecker}) or has another shape.
+ */
+export async function tagPipeline(
+  host: ConditionHost,
+  repo: string,
+  tag: string,
+): Promise<string | null> {
+  try {
+    const token = await tokenOf(host)
+    if (!token) return null
+    const path = repo.split(`/`).map(encodeURIComponent).join(`/`)
+    const found = PipelineRepo(await woodpecker(host, token, `repos/lookup/${path}`))
+    if (found instanceof type.errors) return null
+    const list = PipelinePage(
+      await woodpecker(host, token, `repos/${found.id}/pipelines?perPage=50&event=tag`),
+    )
+    if (list instanceof type.errors) return null
+    const pipeline = list.find(({ ref }) => ref === `refs/tags/${tag}`)
+    return pipeline ? `${WOODPECKER}/repos/${found.id}/pipeline/${pipeline.number}` : null
+  } catch {
+    return null
+  }
+}
+
 /** What {@link hostConditions} reads through: the load signals' host. */
 export type ConditionHost = Pick<SignalHost, `readText` | `fetch` | `home`>
 
@@ -293,15 +326,20 @@ export function settleWatches(
 /**
  * Whether the package of the JSR version `ref` is in the recipe of a release of that version that
  * has not ended, as the old `releaseUnfinished`: a `joined` release counts through the version of
- * the release it joined. A recipe that cannot be read counts as naming it, as the old tick fails
- * on one and wakes nothing.
+ * the release it joined. Both the mirror's `engine_releases` and the new engine's own
+ * `queue_releases` count, so a version the tick cut wakes nothing until its row is `done`. A recipe
+ * that cannot be read counts as naming it, as the old tick fails on one and wakes nothing.
  */
 async function releaseUnfinished(tx: postgres.TransactionSql, ref: string): Promise<boolean> {
   const [, scope, name, version] = JSR_REF.exec(ref)!
   const rows = await tx<{ recipe: unknown }[]>`
     SELECT recipe FROM engine_releases WHERE stage NOT IN ('done', 'failed', 'resolved')
        AND (version = ${version}
-         OR joined_to IN (SELECT id FROM engine_releases WHERE version = ${version}))`
+         OR joined_to IN (SELECT id FROM engine_releases WHERE version = ${version}))
+    UNION ALL
+    SELECT recipe FROM queue_releases WHERE stage NOT IN ('done', 'failed', 'resolved')
+       AND (version = ${version}
+         OR joined_to IN (SELECT id FROM queue_releases WHERE version = ${version}))`
   return rows.some((row) => {
     const recipe = Recipe(row.recipe)
     return recipe instanceof type.errors || recipe.jsr.includes(`@${scope}/${name}`)

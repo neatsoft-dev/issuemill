@@ -20,7 +20,12 @@ import {
   PRESSURE_FILE,
 } from "../../libs/server/engine-queue/load-hold.ts"
 import { type CiPipelines, hostCiPipelines } from "../../libs/server/engine-queue/ci-flake.ts"
-import { type ConditionReads, hostConditions } from "../../libs/server/engine-queue/wakes.ts"
+import {
+  type ConditionHost,
+  type ConditionReads,
+  hostConditions,
+  tagPipeline,
+} from "../../libs/server/engine-queue/wakes.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
 import { hostScan } from "./engine-run.ts"
 
@@ -58,13 +63,21 @@ export const hostSignals = (): LoadSignals =>
     home: processEnv.get(`HOME`),
   })
 
+/** This host's files, `fetch` and home folder, for the reads of JSR and Woodpecker. */
+const conditionHost = (): ConditionHost => ({
+  readText: (path) => runtimeFileSystem.readText(path),
+  fetch: (input, init) => fetch(input, init),
+  home: processEnv.get(`HOME`),
+})
+
 /** This host's reads of JSR and Woodpecker, for the tick and the dispatcher. */
-export const hostConditionReads = (): ConditionReads =>
-  hostConditions({
-    readText: (path) => runtimeFileSystem.readText(path),
-    fetch: (input, init) => fetch(input, init),
-    home: processEnv.get(`HOME`),
-  })
+export const hostConditionReads = (): ConditionReads => hostConditions(conditionHost())
+
+/** This host's lookup of a release tag's Woodpecker pipeline, for the dispatcher. */
+export const hostTagPipeline = () => {
+  const host = conditionHost()
+  return (repo: string, tag: string) => tagPipeline(host, repo, tag)
+}
 
 /** This host's Woodpecker, for merge on green's red pipelines in the dispatcher. */
 export const hostCiReads = (): CiPipelines =>

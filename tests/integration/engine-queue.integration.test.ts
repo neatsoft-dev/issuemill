@@ -2560,6 +2560,60 @@ for (const stage of [`done`, `failed`, `resolved`]) {
   })
 }
 
+/** A `done` release of financy's issue 1, cut by the tick, with `after` as the step after it. */
+const doneRelease = (sql: postgres.Sql, after: string | null) =>
+  sql`INSERT INTO queue_releases (id, source, repo, issue, level, recipe, version, stage, pr, tag,
+      after, created_at, updated_at)
+    VALUES (${uuidV7()}, ${RELEASE_ENTRY.pr}, ${RELEASE_REPO}, ${FINANCY + `#1`}, 'minor',
+      ${sql.json(JSON.parse(VALID_RECIPE))}, '1.5.0', 'done', ${`${RELEASE_REPO}#40`}, 'v1.5.0',
+      ${after}, ${NOW}, ${NOW})`
+
+Deno.test(`a live item whose release is done with an after step starts a lead with it`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql, 1)
+    await ownUsage(sql)
+    await settledRow(sql, `${FINANCY}#1`, {})
+    await sql`UPDATE queue_items SET reason = ${RELEASE_RECORDED}, rank = 5`
+    await doneRelease(sql, `bump the pins of financy`)
+    const fake = github(P1(1))
+    fake.views.set(`${FINANCY}#1`, { ...fake.view(P1(1), FINANCY), state: `CLOSED` })
+    const result = await tick(deps(sql, fake))
+    expect(result?.lines).toContain(`landed: ${FINANCY}#1: ${AFTER_MERGE}`)
+    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
+      [DecisionKind.Start, `${FINANCY}#1`, AFTER_MERGE],
+    ])
+    const [row] = await sql`SELECT status, reason, rank, handoff FROM queue_items
+      WHERE issue = ${FINANCY + `#1`}`
+    expect([row.status, row.reason, row.rank]).toEqual([QueueStatus.Queued, AFTER_MERGE, 0])
+    expect(row.handoff).toContain(
+      `## Release done\n\n- The tick released ${RELEASE_REPO} 1.5.0 in code ` +
+        `(https://github.com/${RELEASE_REPO}/pull/40, tag v1.5.0); now: bump the pins of financy`,
+    )
+  })
+})
+
+Deno.test(`a live item whose release is done with nothing after it and a closed issue ends done`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql, 1)
+    await ownUsage(sql)
+    await settledRow(sql, `${FINANCY}#1`, {})
+    await sql`UPDATE queue_items SET reason = ${RELEASE_RECORDED}`
+    await doneRelease(sql, null)
+    const fake = github(P1(2))
+    fake.restIssues.set(`${FINANCY}#1`, { number: 1, state: `closed`, repository_url: `x` })
+    fake.views.set(`${FINANCY}#1`, { ...fake.view(P1(1), FINANCY), state: `CLOSED` })
+    await tick(deps(sql, fake))
+    const [row] = await sql`SELECT status, reason FROM queue_items WHERE issue = ${FINANCY + `#1`}`
+    expect([row.status, row.reason]).toEqual([
+      QueueStatus.Done,
+      `its release ${RELEASE_REPO} 1.5.0 is out`,
+    ])
+    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
+      [DecisionKind.Start, `${FINANCY}#2`, `next in the queue: p1`],
+    ])
+  })
+})
+
 Deno.test(`a shadow project's merged release reads no recipe and records nothing`, async () => {
   await withSchema(async (sql) => {
     await project(sql, FINANCY, 1)
@@ -3243,6 +3297,54 @@ Deno.test(`a finished release, another version's or another package's holds noth
     await release(sql, { id: 5, recipe: { jsr: [`@spy4x/other`] } })
     const { rows } = await wakeTick(sql, waitingOnJsr, published)
     expect(rows[0]).toEqual([DecisionKind.WouldStart, `${FINANCY}#1`, `woken: ${JSR} is published`])
+  })
+})
+
+/**
+ * Adds a release the tick cuts itself (`queue_releases`) at `stage`, of {@link JSR}'s package and
+ * version unless `version` is `null`, joined to `joinedTo`; answers its id.
+ */
+async function cutRelease(
+  sql: postgres.Sql,
+  stage: string,
+  version: string | null = `1.2.3`,
+  joinedTo: string | null = null,
+): Promise<string> {
+  const id = uuidV7()
+  await sql`INSERT INTO queue_releases (id, source, repo, issue, level, recipe, version, stage,
+      joined_to, created_at, updated_at)
+    VALUES (${id}, ${`spy4x/ts-libs#${id}`}, 'spy4x/ts-libs', 'spy4x/ringmaster-next#9', 'patch',
+      ${sql.json({ jsr: [`@spy4x/platform`] })}, ${version}, ${stage}, ${joinedTo}, ${NOW},
+      ${NOW})`
+  return id
+}
+
+Deno.test(`a waiting item on a version the tick's own release still publishes keeps waiting, and wakes once it is done`, async () => {
+  await withSchema(async (sql) => {
+    await cutRelease(sql, `publish`)
+    const { result, rows } = await wakeTick(sql, waitingOnJsr, published)
+    expect(rows).toEqual(stillWaiting)
+    expect(result?.lines).toContain(
+      `${FINANCY}#1 keeps waiting: the release of ${JSR} is unfinished`,
+    )
+    await sql`UPDATE queue_releases SET stage = 'done'`
+    await sql`DELETE FROM tick_decisions`
+    await tick(deps(sql, github(P1(1), P1(2)), signals(), published))
+    expect((await queueRows(sql))[0]).toEqual([
+      DecisionKind.WouldStart,
+      `${FINANCY}#1`,
+      `woken: ${JSR} is published`,
+    ])
+  })
+})
+
+Deno.test(`a release the tick cuts that joined an unfinished one of the version holds the package back`, async () => {
+  await withSchema(async (sql) => {
+    const leader = await cutRelease(sql, `done`)
+    await sql`UPDATE queue_releases SET recipe = ${sql.json({ jsr: [`@spy4x/other`] })}`
+    await cutRelease(sql, `queued`, null, leader)
+    const { rows } = await wakeTick(sql, waitingOnJsr, published)
+    expect(rows).toEqual(stillWaiting)
   })
 })
 

@@ -14,8 +14,8 @@
  * mid-checks (the dispatcher's watchdog) leaves an error too. A `checks` row with an error runs
  * no check again, since each check may take 10 minutes: it only adopts a tag origin has at its
  * squash commit, a crash after the push, and is otherwise held. Retrying a
- * stopped release or handing it to a lead is spy4x/ringmaster#335; watching the tag's build is
- * spy4x/ringmaster#334.
+ * stopped release or handing it to a lead is spy4x/ringmaster#335; the tag's build and publish
+ * follow in `release-publish.ts`.
  *
  * The recipe was checked by `recipe.ts` when the row was recorded: each check is an argv array,
  * run as a child of `timeout`, never through a shell. GitHub's answers are checked by arktype

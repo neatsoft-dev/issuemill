@@ -351,7 +351,7 @@ neither it counts as met, as the old tick does.
 | --------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | A JSR ref in `waits_on` is published and not yanked             | Queues the waiting item at its old rank                                               |
 | A `not before <date>` in `waits_on` is today or earlier in UTC  | Queues the waiting item at its old rank                                               |
-| The same, while the ref's release in `engine_releases` is open  | Nothing: the item waits until the release finishes                                    |
+| The same, while the ref's release in `engine_releases` or `queue_releases` is open | Nothing: the item waits until the release finishes, and wakes on the pass after `done` |
 | A pipelines hold in `waits_on` is met                           | Queues the waiting item at its old rank                                               |
 | A pipelines hold is unmet, or Woodpecker cannot read it         | Nothing: the item keeps waiting                                                       |
 | Every watched pipeline ended `success`, or the list is empty    | Queues the item at rank 0 as a merge run, outside its project's lead limit            |
@@ -739,9 +739,9 @@ is a `queue_releases` row with `stage = 'queued'`, the item as `issue`, the entr
 one row. While a live project's release is not `done`, `failed` or `resolved`, step 7 skips its
 item as `the tick finishes its release` and a new plan does not drop it, its issue closed or not.
 The dispatcher then opens the release's bump PR ("The release's bump PR" below), merges it and
-pushes its tag ("The release's merge and tag"); watching the tag's build and publishing are a later
-step ([spy4x/ringmaster#334](https://github.com/spy4x/ringmaster/issues/334)), so until it lands
-the row stops at `tag-build`.
+pushes its tag ("The release's merge and tag"), then follows the tag's build and JSR to `done`
+and comments on the issue ("The release's build and publish"). Once every release of the item is
+`done`, the tick settles the item, as that section's last table says.
 
 Each result clears the stored merges, and a queued one takes rank 0 and adds a section to the
 handoff (a recorded release adds none): which PRs closed, merged or stay open; `## After the
@@ -821,8 +821,59 @@ runs out of time, a refused push) saves `error` as `the bump-pr step stopped: <w
 step stopped: <why>`, at most 300 characters, and the row keeps its stage. A `bump-pr` row is
 judged again on every pass, so its error clears once the PR merges; a
 `checks` row with an error waits for
-[spy4x/ringmaster#335](https://github.com/spy4x/ringmaster/issues/335). Watching the tag's build is
-[spy4x/ringmaster#334](https://github.com/spy4x/ringmaster/issues/334).
+[spy4x/ringmaster#335](https://github.com/spy4x/ringmaster/issues/335). A `tag-build` row goes on
+in the next section.
+
+### The release's build and publish
+
+In the same pass, after the merge and tag and before the bumps, the dispatcher moves each release
+of a live project on from `tag-build` and then from `publish` (`release-publish.ts`, ported from
+the old engine's `watchTagBuild`, `confirmPublish` and `announce`), so the tags of earlier passes
+are watched while the next bump waits behind them. It waits out the old engine or a deploy as the
+bump does. Every save is guarded by the row still being in the stage it was read in. Woodpecker
+and JSR are read as the wakes read them (`wakes.ts`): the token goes only to
+`ci.antonshubin.com`, and each answer has a deadline and is cut at 4 MiB.
+
+| `tag-build`, the row                               | What the pass does                                                                     |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| No `pipeline`                                      | Looks the repository up (`repos/lookup/<owner>/<repo>`) and lists its 50 newest tag pipelines; the one whose `ref` is `refs/tags/<tag>` is saved as `pipeline = https://ci.antonshubin.com/repos/<id>/pipeline/<n>` and judged in the same pass |
+| Not listed, the lookup fails or no token           | `… Woodpecker lists no pipeline of <tag> yet`, row untouched                            |
+| The pipeline is `success`                          | `stage = 'publish'`, `since` now, `error` cleared                                      |
+| `pending` or `running`                             | No line, row untouched                                                                 |
+| Unreadable                                         | `… could not read <pipeline>`, row untouched                                           |
+| `blocked` or `declined`                            | Stops: `<pipeline> is <status>: approving the pipeline is the owner's action`          |
+| Ended any other way (`failure`, `killed`, `error`) | Stops: `<pipeline> ended <status>`. A tag pipeline is never restarted: a release build may have published part |
+
+| `publish`, JSR                                       | What the pass does                                                                   |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Some package of `recipe.jsr` not at `version`        | `… JSR does not show <names> at <version> yet`, row untouched, no comment            |
+| Every package at `version`, not yanked               | One comment on the issue, `<!-- agent -->` then `Released <repo> <version> in code: <bump PR URL>, tag <tag>.`, then `stage = 'done'`, `error` cleared |
+| The issue already has a comment with that exact text | No second comment: a crash between the comment and the save. Then `done`             |
+| The comment fails, or the issue cannot be read       | One line, no comment, and still `done`: the item is settled from the stage           |
+
+A stop saves `error` as `the tag-build step stopped: <why>` (or `the publish step stopped: …` for
+a malformed saved version), at most 300 characters, and the row keeps its stage. A row that
+already holds the same error gets no save and no line, so a failed build is said once. A row is
+read again on every pass, so a blocked pipeline the owner approves moves on once it passes.
+Timing out a build that never ends or a version JSR never shows, and handing a stopped release to
+a lead, are [spy4x/ringmaster#335](https://github.com/spy4x/ringmaster/issues/335).
+
+The tick then settles the item the releases were cut for (`landReleases` in `landed.ts`), in its
+transaction, right after the merges land and before the merge runs are counted, for live projects
+only: an item queued with `its PRs merged; the tick cuts its release` whose every `queue_releases`
+row is `done`. The update holds only while the item is still queued with that reason.
+
+| The item's releases                                   | The item                                                                                 |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| All `done`, one with `after`                          | Queued first: `its PRs merged; steps after the merge are left`, a merge run, with a `## Release done` section: `- The tick released <repo> <version> in code (<bump PR URL>, tag <tag>); now: <after>` per release (`nothing after it` for one without) |
+| All `done`, no `after`, the issue closed or gone      | `done`: `its release <repo> <version> is out`                                            |
+| All `done`, no `after`, the issue open                | Queued first: `its PRs merged, but the issue is still open`, with `## Release done, issue open` |
+| All `done`, the issue state cannot be read            | Untouched, one `landed: <issue> stays releasing: …` line                                 |
+| One not `done`, `failed` or `resolved` among them     | Untouched ([spy4x/ringmaster#335](https://github.com/spy4x/ringmaster/issues/335) handles the last two) |
+
+An item waiting on the version (`jsr:@scope/name@x.y.z` in `waits_on`) wakes on the pass after
+`done`, not before: until then its own `queue_releases` row holds the package back ([condition
+wakes](#condition-wakes)).
 
 ### A red main of a live project
 
@@ -1345,7 +1396,7 @@ come from the same rows (`libs/server/engine-queue/standings.ts`).
 | `tick_load_holds` | One row per held pass: signal, value, limit and what it let through; kept for 30 days |
 | `tick_red_mains`  | One row per red streak the tick has decided, or the dispatcher found on a live project (`repo`, `pipeline`, `issue`, `pushed`), deleted when main is green |
 | `tick_release_steps` | One row per release and stage the tick has recorded (`release_id`, `stage`)         |
-| `queue_releases` | One row per merged PR of a live project that asked for a release with a valid recipe ([merges that landed](#merges-that-landed)): `source`, `repo`, `issue`, `level`, `recipe`, `stage`, `after` |
+| `queue_releases` | One row per merged PR of a live project that asked for a release with a valid recipe ([merges that landed](#merges-that-landed)): `source`, `repo`, `issue`, `level`, `recipe`, `stage`, `after`; the release steps fill `version`, `pr`, `head`, `bump`, `merge_commit`, `tag`, `pipeline`, `since` and `error` ([the release's build and publish](#the-releases-build-and-publish)) |
 | `project_idle_holds` | One row per live project ever held after an idle streak: `until`, ended or not   |
 | `tick_push_marks` | One row per trouble or milestone push sent (`key`, `value`): [trouble pushes](#trouble-pushes) (`gh_failed:<site>`, `dry_pushed`), [milestone pushes](#milestone-pushes) (`stuck_pushed:<repo>:<milestone>:<blocker>`, `milestone_done:<repo>:<title>`) |
 
