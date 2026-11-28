@@ -7,7 +7,9 @@ Deno.test(`the engine:experiment task runs only git and gh and reaches no networ
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>
   }
-  const flags = config.tasks[`engine:experiment`].command.split(` `).filter((w) => w.startsWith(`-`))
+  const flags = config.tasks[`engine:experiment`].command.split(` `).filter((w) =>
+    w.startsWith(`-`)
+  )
   expect(flags).toEqual([...PERMISSIONS])
   expect(flags).toEqual([`--no-prompt`, `-E`, `-R`, `-W`, `--allow-run=git,gh`])
 })

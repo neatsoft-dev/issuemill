@@ -11,7 +11,10 @@ import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/pro
 import { runCommand } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { type ExperimentFiles, main as experimentCli } from "../../libs/server/engine-lessons/experiment.ts"
+import {
+  type ExperimentFiles,
+  main as experimentCli,
+} from "../../libs/server/engine-lessons/experiment.ts"
 import { memoryDir } from "../../libs/server/engine-report/memory.ts"
 
 /** The `engine:experiment` task's permissions; `tests` in this folder hold the task to them. */

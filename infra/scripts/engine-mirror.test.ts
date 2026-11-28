@@ -2,7 +2,10 @@
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { mirrorEngine } from "../../libs/server/engine-mirror/mirror.ts"
-import { createOldEngine, insertSample } from "../../libs/server/engine-mirror/testing/old-engine.ts"
+import {
+  createOldEngine,
+  insertSample,
+} from "../../libs/server/engine-mirror/testing/old-engine.ts"
 import { engineSqlitePath, main, mirrorCheckouts, openEngineSqlite } from "./engine-mirror.ts"
 
 /** A Postgres stand-in that accepts every statement and holds nothing. */

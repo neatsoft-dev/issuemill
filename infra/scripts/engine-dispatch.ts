@@ -176,7 +176,8 @@ export async function main(signal: AbortSignal): Promise<number> {
       store: usageStore(sql),
       now: () => new Date(),
     })
-    const exec = (argv: string[], { signal }: { signal: AbortSignal }) => runCommand(argv, { signal })
+    const exec = (argv: string[], { signal }: { signal: AbortSignal }) =>
+      runCommand(argv, { signal })
     const runs = runsDir(processEnv)
     // Before the pass, so no run it starts is yet to name its worktree.
     const sweep = atMostEvery(SWEEP_EVERY_MS, () => Date.now(), async () => {

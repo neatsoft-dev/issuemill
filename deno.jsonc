@@ -591,13 +591,12 @@
     "build",
     "docs",
     "infra",
+    "!infra/scripts",
     "media/demo",
     "*.lock"
   ],
-  // Everything under infra stays out of fmt, lint and type checks; only infra/scripts' tests run.
-  "test": {
-    "exclude": ["!infra/scripts"]
-  },
+  // infra stays out of fmt, lint, type checks and tests, except infra/scripts: the engine's host
+  // code is formatted, linted, type-checked (infra/scripts/type-check.ts) and tested like the rest.
   "lint": {
     "rules": {
       "tags": [

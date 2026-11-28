@@ -174,7 +174,7 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-read=docs`],
     paths: [`tests/docs-map.test.ts`],
   },
-  // infra/scripts is left out of the other tools (deno.jsonc "exclude"); its tests run here.
+  // infra/scripts' tests, with the reads its host scripts need.
   {
     flags: [
       `--allow-read=infra/envs,infra/compose/compose.shared.yml,deno.jsonc,tests,libs/server/engine-queue/lead-brief.md,libs/server/engine-lessons/retro-brief.md,infra/systemd`,
@@ -448,6 +448,7 @@ export interface Totals {
   steps: number
 }
 
+// deno-lint-ignore no-control-regex -- \x1b (ESC) starts the colour codes this strips
 const ANSI = /\x1b\[[0-9;]*m/g
 
 /** Adds up the counts of every `ok | … passed …` or `FAILED | …` line in `output`. */

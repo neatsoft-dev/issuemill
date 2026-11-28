@@ -1,4 +1,4 @@
-const sourceRoots = ["apps", "e2e", "libs", "tests"]
+const sourceRoots = ["apps", "e2e", "infra/scripts", "libs", "tests"]
 const sourceFiles: string[] = []
 
 async function collectSourceFiles(path: string): Promise<void> {

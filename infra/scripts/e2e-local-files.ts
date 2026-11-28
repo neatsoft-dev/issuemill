@@ -48,7 +48,9 @@ export function createFakeStore(bucket: string): (request: Request) => Promise<R
       const contents = [...objects].filter(([key]) => key.startsWith(wanted)).map(([key, object]) =>
         `<Contents><Key>${escape(key)}</Key><Size>${object.bytes.length}</Size></Contents>`
       )
-      return xml(`<ListBucketResult><IsTruncated>false</IsTruncated>${contents.join(``)}</ListBucketResult>`)
+      return xml(
+        `<ListBucketResult><IsTruncated>false</IsTruncated>${contents.join(``)}</ListBucketResult>`,
+      )
     }
     if (!url.pathname.startsWith(prefix)) return notFound()
     const key = decodeURIComponent(url.pathname.slice(prefix.length))

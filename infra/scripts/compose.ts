@@ -8,35 +8,35 @@ import {
   PRODUCT_SERVICES,
   servicesNotUp,
   startsWholeProject,
-} from "./compose-checks.ts";
-import { type ComposePlan, planCompose } from "./compose-plan.ts";
-import { readEnvFile } from "./env-file.ts";
+} from "./compose-checks.ts"
+import { type ComposePlan, planCompose } from "./compose-plan.ts"
+import { readEnvFile } from "./env-file.ts"
 import {
   type PostgresDataFacts,
   postgresUpgradeRefusal,
   readPostgresDataFacts,
-} from "./postgres-data.ts";
-import { ensureProxyNetwork, runContainerCli } from "./proxy-network.ts";
+} from "./postgres-data.ts"
+import { ensureProxyNetwork, runContainerCli } from "./proxy-network.ts"
 
-const envFilePath = `./infra/envs/.env`;
+const envFilePath = `./infra/envs/.env`
 
 /** What `deno task compose` touches outside itself, replaceable so the order is tested. */
 export interface ComposeHost {
-  readEnv(path: string): Promise<Record<string, string>>;
-  facts(): Promise<PostgresDataFacts>;
+  readEnv(path: string): Promise<Record<string, string>>
+  facts(): Promise<PostgresDataFacts>
   /** Creates the shared `proxy` network when it is missing; resolves true when it did. */
-  ensureProxyNetwork(plan: ComposePlan): Promise<boolean>;
+  ensureProxyNetwork(plan: ComposePlan): Promise<boolean>
   /** Runs the engine with its output on the terminal and resolves with its exit code. */
-  run(engine: string, args: string[]): Promise<number>;
+  run(engine: string, args: string[]): Promise<number>
   /** Runs the engine and returns what it printed; a command that changes nothing. */
-  ask(engine: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }>;
+  ask(engine: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }>
   /**
    * Whether something listens on that TCP port of this machine. `undefined` when it cannot be
    * told (no permission to bind the address, a port below 1024).
    */
-  portInUse(hostIp: string, port: number): Promise<boolean | undefined>;
-  log(message: string): void;
-  error(message: string): void;
+  portInUse(hostIp: string, port: number): Promise<boolean | undefined>
+  log(message: string): void
+  error(message: string): void
 }
 
 /**
@@ -58,24 +58,24 @@ export interface ComposeHost {
  */
 export async function runCompose(args: string[], host: ComposeHost): Promise<number> {
   // What to run, and on which engine, is decided in compose-plan.ts, where it is tested.
-  const env = await host.readEnv(envFilePath);
-  const plan = planCompose(env, args, envFilePath);
-  const compose = (...rest: string[]) => planCompose(env, rest, envFilePath).command;
+  const env = await host.readEnv(envFilePath)
+  const plan = planCompose(env, args, envFilePath)
+  const compose = (...rest: string[]) => planCompose(env, rest, envFilePath).command
   /** What a read-only command printed, or `undefined` when it failed or could not run. */
   const ask = async (...rest: string[]) => {
     try {
-      const result = await host.ask(plan.engine, compose(...rest));
-      return result.code === 0 ? result : undefined;
+      const result = await host.ask(plan.engine, compose(...rest))
+      return result.code === 0 ? result : undefined
     } catch {
-      return undefined;
+      return undefined
     }
-  };
+  }
 
   // Postgres 18 has a data directory of its own; never start it empty beside unmoved 16 data.
-  const refusal = postgresUpgradeRefusal(args, await host.facts());
+  const refusal = postgresUpgradeRefusal(args, await host.facts())
   if (refusal) {
-    host.error(refusal);
-    return 1;
+    host.error(refusal)
+    return 1
   }
 
   const described = startsWholeProject(args)
@@ -83,108 +83,108 @@ export async function runCompose(args: string[], host: ComposeHost): Promise<num
       (await ask("config", "--format", "json"))?.stdout,
       (await ask("config", "--no-interpolate", "--format", "json"))?.stdout,
     )
-    : undefined;
+    : undefined
   // A service kept off (`SPA=false`) is neither started first nor reported as not up.
   const project = described && {
     ...described,
     services: described.services.filter((service) => !plan.off.includes(service)),
-  };
+  }
 
   // A taken port fails the start after Compose has recreated the product's containers.
   const containers = project &&
-    parseContainers((await ask("--profile", "*", "ps", "-a", "--format", "json"))?.stdout);
+    parseContainers((await ask("--profile", "*", "ps", "-a", "--format", "json"))?.stdout)
   if (project && containers) {
-    const taken = [];
+    const taken = []
     for (const port of portsToProbe(project.ports, containers)) {
-      if (await host.portInUse(port.hostIp, port.port)) taken.push(port);
+      if (await host.portInUse(port.hostIp, port.port)) taken.push(port)
     }
     if (taken.length > 0) {
-      host.error(portRefusal(taken, envFilePath));
-      return 1;
+      host.error(portRefusal(taken, envFilePath))
+      return 1
     }
   }
 
   // Every compose file joins the external "proxy" network; create it on a fresh machine.
   if (plan.ensureProxyNetwork && await host.ensureProxyNetwork(plan)) {
-    host.log("Created the proxy network");
+    host.log("Created the proxy network")
   }
 
   // Build base image first if we're doing "up" or "build"
   if (plan.buildBase) {
-    host.log("Building base Deno image first...");
-    const buildCode = await host.run(plan.engine, plan.buildBase);
+    host.log("Building base Deno image first...")
+    const buildCode = await host.run(plan.engine, plan.buildBase)
     if (buildCode !== 0) {
-      host.error("Error building base image");
-      return buildCode;
+      host.error("Error building base image")
+      return buildCode
     }
-    host.log("Base image built successfully");
+    host.log("Base image built successfully")
   }
 
   const run = async (command: string[]) => {
-    host.log(`Compose command: ${command.join(" ")}`);
-    return await host.run(plan.engine, command);
-  };
+    host.log(`Compose command: ${command.join(" ")}`)
+    return await host.run(plan.engine, command)
+  }
 
   if (!project) {
-    const code = await run(plan.command);
+    const code = await run(plan.command)
     if (code === 0) {
-      host.log("Compose command executed successfully");
+      host.log("Compose command executed successfully")
     } else {
-      host.error("Error executing compose command");
+      host.error("Error executing compose command")
     }
-    return code;
+    return code
   }
 
   // Compose removes a network whose definition changed and starts the containers it does not
   // recreate without their service names. Nothing is left to restart once they are all removed.
   // A project with no container yet has no network to recreate, and on a fresh machine its dry
   // run never returns (seen with Compose 2.40: it waits on services that a dry run never starts).
-  const dryRun = containers?.length === 0 ? undefined : await ask("--dry-run", "up", "-d");
-  const networks = networksToRecreate(`${dryRun?.stdout ?? ""}\n${dryRun?.stderr ?? ""}`);
+  const dryRun = containers?.length === 0 ? undefined : await ask("--dry-run", "up", "-d")
+  const networks = networksToRecreate(`${dryRun?.stdout ?? ""}\n${dryRun?.stderr ?? ""}`)
   if (networks.length > 0) {
     host.log(
       `The network ${networks.join(", ")} was made from an older definition, and Compose would ` +
         `recreate it. Removing this project's containers so that each is created again on the ` +
         `new network: every service is down until it starts below.`,
-    );
+    )
     if (args.includes("--build")) {
       // Before anything stops, so the outage is not as long as the build.
-      const buildCode = await run(compose("build"));
+      const buildCode = await run(compose("build"))
       if (buildCode !== 0) {
-        host.error("Error building the images. No container was stopped: what ran still runs.");
-        return buildCode;
+        host.error("Error building the images. No container was stopped: what ran still runs.")
+        return buildCode
       }
     }
-    const downCode = await run(compose("--profile", "*", "down", "--remove-orphans"));
+    const downCode = await run(compose("--profile", "*", "down", "--remove-orphans"))
     if (downCode !== 0) {
       host.error(
         "Could not remove the project's containers and network, so some may be stopped. " +
           "Fix the cause above and run: deno task compose up -d --force-recreate",
-      );
-      return downCode;
+      )
+      return downCode
     }
   }
 
-  const product = PRODUCT_SERVICES.filter((service) => project.services.includes(service));
-  const optional = project.services.filter((service) => !product.includes(service));
+  const product = PRODUCT_SERVICES.filter((service) => project.services.includes(service))
+  const optional = project.services.filter((service) => !product.includes(service))
   if (product.length > 0 && optional.length > 0) {
-    host.log(`Starting the product first: ${product.join(", ")}`);
+    host.log(`Starting the product first: ${product.join(", ")}`)
     // A service kept off is named too: Compose refuses `--scale <service>=0` for a service the
     // command leaves out ("no such service"), and naming it at no container stops one that runs.
-    const productCode = await run([...plan.command, ...product, ...plan.off]);
+    const productCode = await run([...plan.command, ...product, ...plan.off])
     if (productCode !== 0) {
-      host.error("Error starting the product. The other services were not started.");
-      return productCode;
+      host.error("Error starting the product. The other services were not started.")
+      return productCode
     }
-    host.log("The product runs. Starting the other services...");
+    host.log("The product runs. Starting the other services...")
   }
-  const code = await run(plan.command);
+  const code = await run(plan.command)
   if (code === 0) {
-    host.log("Compose command executed successfully");
-    return 0;
+    host.log("Compose command executed successfully")
+    return 0
   }
-  const after = parseContainers((await ask("ps", "-a", "--format", "json"))?.stdout);
-  const down = after ? servicesNotUp(project.services, after) : [];
+  const after = parseContainers((await ask("ps", "-a", "--format", "json"))?.stdout)
+  const down = after ? servicesNotUp(project.services, after) : []
   host.error(
     [
       "Error executing compose command.",
@@ -196,8 +196,8 @@ export async function runCompose(args: string[], host: ComposeHost): Promise<num
           `stopped by its failure. Fix the cause above and start again.`
         : "",
     ].filter(Boolean).join(" "),
-  );
-  return code;
+  )
+  return code
 }
 
 if (import.meta.main) {
@@ -214,25 +214,25 @@ if (import.meta.main) {
         stderr: "inherit",
       }).output()).code,
     ask: async (engine, args) => {
-      const text = new TextDecoder();
-      const { code, stdout, stderr } = await new Deno.Command(engine, { args }).output();
-      return { code, stdout: text.decode(stdout), stderr: text.decode(stderr) };
+      const text = new TextDecoder()
+      const { code, stdout, stderr } = await new Deno.Command(engine, { args }).output()
+      return { code, stdout: text.decode(stdout), stderr: text.decode(stderr) }
     },
     portInUse: async (hostname, port) => {
       try {
         // Asked first, so a host address the task was not allowed never opens a prompt.
-        const host = hostname.includes(":") ? `[${hostname}]:${port}` : `${hostname}:${port}`;
+        const host = hostname.includes(":") ? `[${hostname}]:${port}` : `${hostname}:${port}`
         if ((await Deno.permissions.query({ name: "net", host })).state !== "granted") {
-          return undefined;
+          return undefined
         }
-        Deno.listen({ hostname, port }).close();
-        return false;
+        Deno.listen({ hostname, port }).close()
+        return false
       } catch (error) {
-        return error instanceof Deno.errors.AddrInUse ? true : undefined;
+        return error instanceof Deno.errors.AddrInUse ? true : undefined
       }
     },
     log: (message) => console.log(message),
     error: (message) => console.error(message),
-  });
-  if (code !== 0) Deno.exit(code);
+  })
+  if (code !== 0) Deno.exit(code)
 }

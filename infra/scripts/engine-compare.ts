@@ -42,7 +42,9 @@ export async function main(
   try {
     source = openEngineSqlite(engineSqlitePath(env))
     const result = tables ? await compareTables(source, sql) : await compareViews(source, sql)
-    for (const line of result.output) console.log(JSON.stringify({ msg: `engine-compare`, ...line }))
+    for (const line of result.output) {
+      console.log(JSON.stringify({ msg: `engine-compare`, ...line }))
+    }
     if (result.error) {
       writeStderr(`${JSON.stringify({ msg: `engine-compare failed`, error: result.error })}\n`)
     }

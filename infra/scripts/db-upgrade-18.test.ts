@@ -382,7 +382,9 @@ Deno.test("fetching the image builds the db service only, fetching its base, and
   await engineSteps(VALUES, DUMP, h).pull()
   expect(h.ran).toEqual(["build --pull db"])
   const offline = host({ show: () => 1 })
-  await expect(engineSteps(VALUES, DUMP, offline).pull()).rejects.toThrow("build --pull db failed (exit 1)")
+  await expect(engineSteps(VALUES, DUMP, offline).pull()).rejects.toThrow(
+    "build --pull db failed (exit 1)",
+  )
 })
 
 Deno.test("Postgres 16 is stopped with time to finish, then Postgres 18 starts alone and must answer as 18", async () => {
@@ -409,7 +411,9 @@ Deno.test("on a server whose network Compose would recreate, every container is 
       ? { stdout: "180006\n" }
       : {}
   const recreated = host({
-    capture: answers({ stderr: " Network shop_default Removing \n Network shop_default Removed \n" }),
+    capture: answers({
+      stderr: " Network shop_default Removing \n Network shop_default Removed \n",
+    }),
   })
   await engineSteps(VALUES, DUMP, recreated).startPostgres18()
   expect(recreated.ran.slice(0, 4)).toEqual([
@@ -420,7 +424,9 @@ Deno.test("on a server whose network Compose would recreate, every container is 
   ])
 
   // A dry run that fails proves nothing, whatever it printed: the upgrade goes on as before.
-  const unknown = host({ capture: answers({ code: 1, stderr: " Network shop_default Removing \n" }) })
+  const unknown = host({
+    capture: answers({ code: 1, stderr: " Network shop_default Removing \n" }),
+  })
   await engineSteps(VALUES, DUMP, unknown).startPostgres18()
   expect(unknown.ran.filter((line) => line.includes("down"))).toEqual([])
 })

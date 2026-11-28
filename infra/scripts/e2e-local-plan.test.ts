@@ -88,7 +88,9 @@ Deno.test("an existing file that is no spec is passed on as it is and starts no 
 Deno.test("website specs make one site pass that gets every argument as it is", () => {
   const exists = (path: string): boolean =>
     [`e2e/mpa/site.mpa.ts`, `e2e/mpa/docs.mpa.ts`].includes(path) || isSpecFile(path)
-  expect(planPasses([`e2e/mpa/site.mpa.ts:42`, `-g`, `home`, `e2e/mpa/docs.mpa.ts`], undefined, exists))
+  expect(
+    planPasses([`e2e/mpa/site.mpa.ts:42`, `-g`, `home`, `e2e/mpa/docs.mpa.ts`], undefined, exists),
+  )
     .toEqual([{
       server: `site`,
       specs: `all`,

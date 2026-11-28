@@ -81,49 +81,50 @@ export function engineEnv(env: EnvReader): Record<string, string> {
 }
 
 /** {@link RunFilesPort} over `node:fs`, which Deno, Node and Bun all have. */
-export const hostFiles: RunFilesPort & { readText(path: string, max: number): Promise<Uint8Array> } =
-  {
-    async makePrivateDir(path) {
-      await mkdir(path, { recursive: true })
-      await chmod(path, 0o700)
-    },
-    async writePrivate(path, text) {
-      await writeFile(path, text, { mode: 0o600 })
-      await chmod(path, 0o600)
-    },
-    async writePrivateAtomic(path, text) {
-      const temporary = `${path}.tmp`
-      await writeFile(temporary, text, { mode: 0o600 })
-      await chmod(temporary, 0o600)
-      await rename(temporary, path)
-    },
-    async readFrom(path, offset, length) {
-      let file
-      try {
-        file = await open(path, `r`)
-      } catch (error) {
-        if ((error as { code?: string }).code === `ENOENT`) return null
-        throw error
-      }
-      try {
-        const size = (await file.stat()).size
-        const buffer = new Uint8Array(Math.max(0, Math.min(length, size - offset)))
-        const { bytesRead } = await file.read(buffer, 0, buffer.length, offset)
-        return buffer.subarray(0, bytesRead)
-      } finally {
-        await file.close()
-      }
-    },
-    async remove(path) {
-      await rm(path, { force: true })
-    },
-    async readText(path, max) {
-      const bytes = await this.readFrom(path, 0, max + 1)
-      if (bytes === null) throw new Error(`no file ${path}`)
-      if (bytes.length > max) throw new Error(`${path} is over ${max} bytes`)
-      return bytes
-    },
-  }
+export const hostFiles: RunFilesPort & {
+  readText(path: string, max: number): Promise<Uint8Array>
+} = {
+  async makePrivateDir(path) {
+    await mkdir(path, { recursive: true })
+    await chmod(path, 0o700)
+  },
+  async writePrivate(path, text) {
+    await writeFile(path, text, { mode: 0o600 })
+    await chmod(path, 0o600)
+  },
+  async writePrivateAtomic(path, text) {
+    const temporary = `${path}.tmp`
+    await writeFile(temporary, text, { mode: 0o600 })
+    await chmod(temporary, 0o600)
+    await rename(temporary, path)
+  },
+  async readFrom(path, offset, length) {
+    let file
+    try {
+      file = await open(path, `r`)
+    } catch (error) {
+      if ((error as { code?: string }).code === `ENOENT`) return null
+      throw error
+    }
+    try {
+      const size = (await file.stat()).size
+      const buffer = new Uint8Array(Math.max(0, Math.min(length, size - offset)))
+      const { bytesRead } = await file.read(buffer, 0, buffer.length, offset)
+      return buffer.subarray(0, bytesRead)
+    } finally {
+      await file.close()
+    }
+  },
+  async remove(path) {
+    await rm(path, { force: true })
+  },
+  async readText(path, max) {
+    const bytes = await this.readFrom(path, 0, max + 1)
+    if (bytes === null) throw new Error(`no file ${path}`)
+    if (bytes.length > max) throw new Error(`${path} is over ${max} bytes`)
+    return bytes
+  },
+}
 
 /** {@link AccountFilesPort} over `node:fs`: the Claude accounts' token files. */
 export const hostAccountFiles: AccountFilesPort = {

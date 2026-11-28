@@ -26,7 +26,12 @@ import {
   writeDeployMarker,
 } from "../../libs/server/engine-queue/deploy-marker.ts"
 import { ghCli, type GitHub, type MainCommit } from "../../libs/server/engine-queue/github.ts"
-import { canceled, MAIN_GREEN, RED, UNFINISHED } from "../../libs/server/engine-queue/merge-green.ts"
+import {
+  canceled,
+  MAIN_GREEN,
+  RED,
+  UNFINISHED,
+} from "../../libs/server/engine-queue/merge-green.ts"
 
 /**
  * The `engine:update` task's permissions; the test next to this file holds the task to them. The

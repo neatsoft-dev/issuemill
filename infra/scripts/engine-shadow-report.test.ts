@@ -7,7 +7,8 @@ Deno.test(`the engine:shadow-report task reaches only Postgres and runs no progr
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>
   }
-  const words = config.tasks[`engine:shadow-report`].command.replace(/--env-file=\$\(.*?\) /, ``).split(` `)
+  const words = config.tasks[`engine:shadow-report`].command.replace(/--env-file=\$\(.*?\) /, ``)
+    .split(` `)
   const flags = words.filter((word) => word.startsWith(`-`) && !word.startsWith(`--env-file=`))
   expect(flags).toEqual([...PERMISSIONS])
 })

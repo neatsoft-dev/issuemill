@@ -307,7 +307,13 @@ Deno.test(`pickTarget chooses the newest green commit after the deployed one, st
       NEW,
       `PENDING`,
     ],
-    [`nothing deployed yet`, null, main([NEW, `PENDING`], [LATE, `SUCCESS`], [MID, `SUCCESS`]), NEW, `PENDING`],
+    [
+      `nothing deployed yet`,
+      null,
+      main([NEW, `PENDING`], [LATE, `SUCCESS`], [MID, `SUCCESS`]),
+      NEW,
+      `PENDING`,
+    ],
     [
       `a green commit older than the deployed one`,
       MID,
