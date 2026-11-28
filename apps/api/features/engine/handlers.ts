@@ -6,6 +6,7 @@ import {
   AnswerBody,
   type AnswerInput,
   CeilingBody,
+  ChatSendBody,
   EngineError,
   GroupLimitBody,
   type GroupScope,
@@ -28,6 +29,7 @@ import {
 import { canSteerEngine, type UserRole } from "@domain/identity"
 import type { CommandHandler } from "@spy4x/platform/cqrs"
 import type { AnswerActor, AnswerOutcome, UndoOutcome } from "@server/engine-asks/answers.ts"
+import type { ChatQuestion, SendChatOutcome } from "@server/engine-runs/chat-request.ts"
 import type { SendMessageOutcome } from "@server/engine-runs/message-request.ts"
 import type { AskStopOutcome } from "@server/engine-runs/stop-request.ts"
 import type { SetAccountOutcome } from "@server/engine-settings/account.ts"
@@ -49,6 +51,7 @@ import type {
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
   EngineCeilingSetCommand,
+  EngineChatSendCommand,
   EngineGroupLimitCommand,
   EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
@@ -76,6 +79,8 @@ export interface EngineHandlerDependencies {
   stopRun(id: string, now: boolean, actor: AnswerActor, at: Date): Promise<AskStopOutcome>
   /** Records the trimmed message `text` to run `id` at `at`, with its audit row. */
   messageRun(id: string, text: string, actor: AnswerActor, at: Date): Promise<SendMessageOutcome>
+  /** Records the chat question `question` at `at`, with its audit row. */
+  sendChat(question: ChatQuestion, actor: AnswerActor, at: Date): Promise<SendChatOutcome>
   /**
    * What person `userId` may see and change (docs/engine-projects.md, "Groups"): the live groups
    * they are a member of, and what belongs to no group when they are an administrator.
@@ -325,6 +330,52 @@ export function createEngineRunMessageHandler(
         throw new EngineError(`RUN_NOT_FOUND`)
       case `ended`:
         throw new EngineError(`RUN_ENDED`)
+    }
+  }
+}
+
+/**
+ * `engine.chat.send`: records the owner's question with `{ chatId?, runId?, text }` and answers
+ * `{ chatId, turnId }`: a new chat about run `runId` (or none) without `chatId`, a follow-up in
+ * chat `chatId` with it. A payload that is no {@link ChatSendBody}, or a `runId` beside a `chatId`
+ * that is not that chat's run, is `CHAT_INVALID`; a `chatId` that is no UUID or no chat is
+ * `CHAT_NOT_FOUND`; a new chat's `runId` that is no UUID or no run is `RUN_NOT_FOUND`; a chat whose
+ * last question is not answered yet is `CHAT_BUSY`. Each refusal writes nothing.
+ */
+export function createEngineChatSendHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EngineChatSendCommand> {
+  const now = dependencies.now ?? (() => new Date())
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const body = ChatSendBody(data.payload)
+    if (body instanceof type.errors) throw new EngineError(`CHAT_INVALID`)
+    let chatId: string | null = null
+    if (body.chatId !== undefined) {
+      const id = Uuid(body.chatId)
+      if (id instanceof type.errors) throw new EngineError(`CHAT_NOT_FOUND`)
+      chatId = id.toLowerCase()
+    }
+    let runId: string | null = null
+    if (body.runId !== undefined) {
+      const id = Uuid(body.runId)
+      if (id instanceof type.errors) {
+        throw new EngineError(chatId === null ? `RUN_NOT_FOUND` : `CHAT_INVALID`)
+      }
+      runId = id.toLowerCase()
+    }
+    const result = await dependencies.sendChat({ chatId, runId, text: body.text }, actor, now())
+    switch (result.outcome) {
+      case `sent`:
+        return { chatId: result.chatId, turnId: result.turnId }
+      case `run_not_found`:
+        throw new EngineError(`RUN_NOT_FOUND`)
+      case `chat_not_found`:
+        throw new EngineError(`CHAT_NOT_FOUND`)
+      case `run_mismatch`:
+        throw new EngineError(`CHAT_INVALID`)
+      case `busy`:
+        throw new EngineError(`CHAT_BUSY`)
     }
   }
 }

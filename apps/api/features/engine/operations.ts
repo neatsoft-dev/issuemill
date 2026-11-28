@@ -19,6 +19,8 @@ import {
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
   EngineCeilingSetCommand,
+  EngineChatSendCommand,
+  type EngineChatSendResult,
   EngineGroupLimitCommand,
   EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
@@ -42,6 +44,7 @@ export interface EngineOperationDependencies {
   undoAnswer(command: EngineAnswerUndoCommand): Promise<{ id: string }>
   stopRun(command: EngineRunStopCommand): Promise<EngineRunStopResult>
   messageRun(command: EngineRunMessageCommand): Promise<EngineRunMessageResult>
+  sendChat(command: EngineChatSendCommand): Promise<EngineChatSendResult>
   addProject(command: EngineProjectAddCommand): Promise<EngineProjectAddResult>
   setLeadLimit(command: EngineProjectLeadLimitCommand): Promise<LeadLimitChange>
   setPause(command: EnginePauseSetCommand): Promise<PauseChange>
@@ -61,10 +64,11 @@ export interface EngineOperationDependencies {
  * project's page, and `engine.project.add` and `engine.project.lead-limit`
  * from the Projects, project and Limits pages, `engine.pause.set`, `engine.project.live` and
  * `engine.ceiling.set` and `engine.load_limits.set` from the Limits page, `engine.priorities.set`
- * from the Priorities page, `engine.account.group` and `engine.group.limit` from the Limits page and `engine.project.group`
- * from a project's page, and `engine.project.stop` and `engine.run.message`, which have no page
- * yet. Each is a command, so a retry with its idempotency key runs once. The payload is passed on
- * unread: the handler checks the role first, then the payload (`handlers.ts`).
+ * from the Priorities page, `engine.account.group` and `engine.group.limit` from the Limits page
+ * and `engine.project.group` from a project's page, and `engine.project.stop`, `engine.run.message`
+ * and `engine.chat.send`, which have no page yet. Each is a command, so a retry with its
+ * idempotency key runs once. The payload is passed on unread: the handler checks the role first,
+ * then the payload (`handlers.ts`).
  */
 export function createEngineOperations(
   dependencies: EngineOperationDependencies,
@@ -96,6 +100,13 @@ export function createEngineOperations(
       handle: async ({ actor, requestId, payload, idempotencyKey }) =>
         await dependencies.messageRun(
           new EngineRunMessageCommand({ actor, payload, requestId, idempotencyKey }),
+        ),
+    },
+    "engine.chat.send": {
+      kind: "command",
+      handle: async ({ actor, requestId, payload, idempotencyKey }) =>
+        await dependencies.sendChat(
+          new EngineChatSendCommand({ actor, payload, requestId, idempotencyKey }),
         ),
     },
     "engine.project.add": {

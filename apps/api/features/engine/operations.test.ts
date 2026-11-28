@@ -18,6 +18,7 @@ import {
 } from "@domain/engine"
 import { canSteerEngine, UserMFAStatus, UserRole } from "@domain/identity"
 import { ApiTokenError } from "@domain/api-tokens"
+import type { ChatQuestion } from "@server/engine-runs/chat-request.ts"
 import { buildAuthData } from "../../_testing/fake-auth.ts"
 import { apiError } from "../../_testing/api-error.ts"
 import {
@@ -33,6 +34,7 @@ import {
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
   EngineCeilingSetCommand,
+  EngineChatSendCommand,
   EngineGroupLimitCommand,
   EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
@@ -54,6 +56,7 @@ import {
   createEngineAnswerHandler,
   createEngineAnswerUndoHandler,
   createEngineCeilingSetHandler,
+  createEngineChatSendHandler,
   createEngineGroupLimitHandler,
   createEngineLoadLimitsSetHandler,
   createEnginePauseSetHandler,
@@ -91,6 +94,10 @@ const GRACEFUL: RunStop = {
   now: false,
 }
 const MESSAGE_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530d01`
+const CHAT_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530e01`
+const BUSY_CHAT = `01a1cc62-8ac8-75b4-ba95-0229c4530e02`
+const UNKNOWN_CHAT = `01a1cc62-8ac8-75b4-ba95-0229c4530e03`
+const TURN_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530e11`
 const STOP_NOW: RunStop = { askedAt: NOW.toISOString(), deadline: null, now: true }
 
 type Audit = { userId: number; requestId: string | null }
@@ -126,6 +133,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   const undos: [string, Audit][] = []
   const stops: [string, boolean, Audit, Date][] = []
   const messages: [string, string, Audit, Date][] = []
+  const chats: [ChatQuestion, Audit, Date][] = []
   const answered = new Set<string>()
   const undone = new Set<string>()
   const pending = new Map<string, RunStop>()
@@ -255,6 +263,24 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       if (id === ENDED_RUN) return Promise.resolve({ outcome: `ended` as const })
       if (id !== RUN_ID) return Promise.resolve({ outcome: `not_found` as const })
       return Promise.resolve({ outcome: `sent` as const, messageId: MESSAGE_ID })
+    },
+    sendChat: (question: ChatQuestion, actor: Audit, at: Date) => {
+      chats.push([question, actor, at])
+      const sent = { outcome: `sent` as const, chatId: question.chatId ?? CHAT_ID, turnId: TURN_ID }
+      if (question.chatId === null) {
+        if (question.runId !== null && question.runId !== RUN_ID) {
+          return Promise.resolve({ outcome: `run_not_found` as const })
+        }
+        return Promise.resolve(sent)
+      }
+      if (question.chatId === BUSY_CHAT) return Promise.resolve({ outcome: `busy` as const })
+      if (question.chatId !== CHAT_ID) {
+        return Promise.resolve({ outcome: `chat_not_found` as const })
+      }
+      if (question.runId !== null && question.runId !== RUN_ID) {
+        return Promise.resolve({ outcome: `run_mismatch` as const })
+      }
+      return Promise.resolve(sent)
     },
     addProject: (name: string, account: string, actor: Audit) => {
       adds.push([name, account, actor])
@@ -388,6 +414,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   bus.register(EngineAnswerUndoCommand, createEngineAnswerUndoHandler(dependencies))
   bus.register(EngineRunStopCommand, createEngineRunStopHandler(dependencies))
   bus.register(EngineRunMessageCommand, createEngineRunMessageHandler(dependencies))
+  bus.register(EngineChatSendCommand, createEngineChatSendHandler(dependencies))
   bus.register(EngineProjectAddCommand, createEngineProjectAddHandler(dependencies))
   bus.register(EngineProjectLeadLimitCommand, createEngineProjectLeadLimitHandler(dependencies))
   bus.register(EngineGroupLimitCommand, createEngineGroupLimitHandler(dependencies))
@@ -407,6 +434,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       undoAnswer: (command) => bus.execute(command),
       stopRun: (command) => bus.execute(command),
       messageRun: (command) => bus.execute(command),
+      sendChat: (command) => bus.execute(command),
       addProject: (command) => bus.execute(command),
       setLeadLimit: (command) => bus.execute(command),
       setGroupLimit: (command) => bus.execute(command),
@@ -446,6 +474,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
     undos,
     stops,
     messages,
+    chats,
     adds,
     sets,
     groupLimitSets,
@@ -463,6 +492,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       undos,
       stops,
       messages,
+      chats,
       adds,
       sets,
       pauseSets,
@@ -506,6 +536,7 @@ describe(`engine operations`, () => {
       undoAnswer: () => Promise.reject(new Error(`not sent`)),
       stopRun: () => Promise.reject(new Error(`not sent`)),
       messageRun: () => Promise.reject(new Error(`not sent`)),
+      sendChat: () => Promise.reject(new Error(`not sent`)),
       addProject: () => Promise.reject(new Error(`not sent`)),
       setLeadLimit: () => Promise.reject(new Error(`not sent`)),
       setGroupLimit: () => Promise.reject(new Error(`not sent`)),
@@ -524,6 +555,7 @@ describe(`engine operations`, () => {
       [`engine.answer.undo`, `command`],
       [`engine.run.stop`, `command`],
       [`engine.run.message`, `command`],
+      [`engine.chat.send`, `command`],
       [`engine.project.add`, `command`],
       [`engine.project.lead-limit`, `command`],
       [`engine.pause.set`, `command`],
@@ -654,6 +686,7 @@ const WRITES = [
   [`engine.answer.undo`, json({ id: ANSWER_ID })],
   [`engine.run.stop`, json({ id: RUN_ID, now: false })],
   [`engine.run.message`, json({ id: RUN_ID, text: `Skip the docs.` })],
+  [`engine.chat.send`, json({ runId: RUN_ID, text: `Why did it stop?` })],
   [`engine.project.add`, json({ name: `financy`, account: `neatsoft` })],
   [`engine.project.lead-limit`, json({ name: `seed`, value: 5, expected: 2 })],
   [`engine.pause.set`, json({ value: `away`, expected: null })],
@@ -868,6 +901,84 @@ describe(`engine refusals over POST /api/call`, () => {
     expect(messages).toEqual([])
     expect((await call(`engine.run.message`, json({ id: RUN_ID, text: `x`.repeat(2000) }))).status)
       .toBe(200)
+  })
+
+  it(`asks a chat question, trimmed, as of now, and answers the chat's and the turn's ids`, async () => {
+    const { call, chats } = harness()
+    const response = await call(
+      `engine.chat.send`,
+      json({ runId: RUN_ID.toUpperCase(), text: `  Why did it stop?\n` }),
+    )
+    expect(await response.json()).toEqual({ result: { chatId: CHAT_ID, turnId: TURN_ID } })
+    expect(chats.map(([question, , at]) => [question, at])).toEqual([[
+      { chatId: null, runId: RUN_ID, text: `Why did it stop?` },
+      NOW,
+    ]])
+    expect(chats[0][1].userId).toBe(USER)
+    const general = await call(`engine.chat.send`, json({ text: `What failed today?` }))
+    expect(general.status).toBe(200)
+    expect(chats[1][0]).toEqual({ chatId: null, runId: null, text: `What failed today?` })
+    const followUp = await call(`engine.chat.send`, json({ chatId: CHAT_ID, text: `And then?` }))
+    expect(await followUp.json()).toEqual({ result: { chatId: CHAT_ID, turnId: TURN_ID } })
+    expect(chats[2][0]).toEqual({ chatId: CHAT_ID, runId: null, text: `And then?` })
+  })
+
+  it(`answers 400 CHAT_INVALID for any payload that is no chat question, recording nothing`, async () => {
+    const { call, chats } = harness()
+    const bodies = [
+      `null`,
+      `"text"`,
+      `[]`,
+      `{}`,
+      json({ runId: RUN_ID }),
+      json({ runId: RUN_ID, text: `` }),
+      json({ runId: RUN_ID, text: ` \n\t ` }),
+      json({ runId: RUN_ID, text: `x`.repeat(4001) }),
+      json({ runId: RUN_ID, text: ` ${`x`.repeat(4001)} ` }),
+      json({ runId: RUN_ID, text: 42 }),
+      json({ runId: RUN_ID, text: `a\u0000b` }),
+      json({ runId: RUN_ID, text: `hi`, extra: 1 }),
+      json({ chatId: CHAT_ID, runId: `42`, text: `hi` }),
+    ]
+    for (const body of bodies) {
+      expect(await refusal(await call(`engine.chat.send`, body)), body.slice(0, 40))
+        .toMatchObject(refused(400, `CHAT_INVALID`))
+    }
+    expect(chats).toEqual([])
+  })
+
+  it(`accepts a chat question of exactly 4000 characters after the trim`, async () => {
+    const { call, chats } = harness()
+    const text = `x`.repeat(4000)
+    const response = await call(`engine.chat.send`, json({ text: `  ${text}  ` }))
+    expect(response.status).toBe(200)
+    expect(chats.map(([question]) => question.text)).toEqual([text])
+  })
+
+  it(`answers each refusal of the chat store with its own status, reason and message`, async () => {
+    const { call } = harness()
+    const cases = [
+      [{ chatId: UNKNOWN_CHAT, text: `hi` }, 404, `CHAT_NOT_FOUND`],
+      [{ chatId: CHAT_ID, runId: ENDED_RUN, text: `hi` }, 400, `CHAT_INVALID`],
+      [{ chatId: BUSY_CHAT, text: `hi` }, 409, `CHAT_BUSY`],
+    ] as const
+    for (const [body, status, code] of cases) {
+      expect(await refusal(await call(`engine.chat.send`, json(body))), code)
+        .toMatchObject(refused(status, code))
+    }
+    const run = await refusal(
+      await call(`engine.chat.send`, json({ runId: UNKNOWN_RUN, text: `hi` })),
+    )
+    expect(run).toMatchObject({ status: 404, message: ENGINE_ERROR_MESSAGES.RUN_NOT_FOUND })
+  })
+
+  it(`answers a chat id or a new chat's run id that is no UUID 404, recording nothing`, async () => {
+    const { call, chats } = harness()
+    const chat = await refusal(await call(`engine.chat.send`, json({ chatId: `42`, text: `hi` })))
+    expect(chat).toMatchObject(refused(404, `CHAT_NOT_FOUND`))
+    const run = await call(`engine.chat.send`, json({ runId: `42`, text: `hi` }))
+    expect(run.status).toBe(404)
+    expect(chats).toEqual([])
   })
 
   it(`answers 500 when the store fails, and hides why`, async () => {

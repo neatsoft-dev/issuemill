@@ -36,6 +36,7 @@ import type {
   AccountErrorCode,
   AskAnswerErrorCode,
   CeilingErrorCode,
+  ChatErrorCode,
   GroupLimitErrorCode,
   LeadLimitErrorCode,
   LoadLimitsErrorCode,
@@ -119,6 +120,7 @@ export type ErrorReason =
   | AccountErrorCode
   | RunStopErrorCode
   | RunMessageErrorCode
+  | ChatErrorCode
   | AskAnswerErrorCode
   | SpendErrorCode
 

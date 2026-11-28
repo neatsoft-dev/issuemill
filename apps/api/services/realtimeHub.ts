@@ -68,6 +68,7 @@ export const operations: Operations<Actor> = operationRateLimits.limit({
     undoAnswer: (command) => commandBus.execute(command),
     stopRun: (command) => commandBus.execute(command),
     messageRun: (command) => commandBus.execute(command),
+    sendChat: (command) => commandBus.execute(command),
     addProject: (command) => commandBus.execute(command),
     setLeadLimit: (command) => commandBus.execute(command),
     setPause: (command) => commandBus.execute(command),

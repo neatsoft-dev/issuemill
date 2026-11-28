@@ -176,6 +176,18 @@ export class EngineRunMessageCommand
   constructor(public data: EngineWritePayload) {}
 }
 
+/** What a chat question comes to: the chat's id and the new turn's. */
+export interface EngineChatSendResult {
+  chatId: string
+  turnId: string
+}
+
+/** An administrator asks a question in a chat (docs/engine-runs.md, "Chat questions"). */
+export class EngineChatSendCommand implements Command<EngineWritePayload, EngineChatSendResult> {
+  __resultType?: EngineChatSendResult
+  constructor(public data: EngineWritePayload) {}
+}
+
 /** A project "Add project" registered: its name, its repository `spy4x/<name>`, its account. */
 export interface EngineProjectAddResult {
   name: string

@@ -1,5 +1,6 @@
 import { liveUserRole } from "@server/auth/admin-users.ts"
 import { answerRow, undoAnswer } from "@server/engine-asks/answers.ts"
+import { sendChat } from "@server/engine-runs/chat-request.ts"
 import { sendMessage } from "@server/engine-runs/message-request.ts"
 import { askStop } from "@server/engine-runs/stop-request.ts"
 import { setProjectAccount } from "@server/engine-settings/account.ts"
@@ -24,7 +25,7 @@ import { sql } from "../services/db.ts"
 /**
  * What the engine's write handlers run on: the person's role read live from `users` (never from a
  * cache, since it decides who may steer the engine), the person's groups read live the same way,
- * and the answers, stop, message and settings stores.
+ * and the answers, stop, message, chat and settings stores.
  */
 export const engineDependencies: EngineHandlerDependencies = {
   roleOf: (userId) => liveUserRole(sql, userId),
@@ -32,6 +33,7 @@ export const engineDependencies: EngineHandlerDependencies = {
   undoAnswer: (id, actor) => undoAnswer(sql, id, actor),
   stopRun: (id, now, actor, at) => askStop(sql, id, now, actor, at),
   messageRun: (id, text, actor, at) => sendMessage(sql, id, text, actor, at),
+  sendChat: (question, actor, at) => sendChat(sql, question, actor, at),
   scopeOf: async (userId) => readGroupScope(sql, userId, await liveUserRole(sql, userId)),
   projectGroupOf: async (name) => (await readProjectGroups(sql)).get(name)?.group.id ?? null,
   addProject: (name, account, actor, scope) => addProject(sql, name, account, actor, scope),

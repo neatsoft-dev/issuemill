@@ -250,6 +250,10 @@ export default {
     "Wir konnten nicht prüfen, woher diese Anfrage kommt. Lade die Seite neu und versuche es noch einmal.",
   "Reason.ROLE_INSUFFICIENT": "Mit deiner Rolle in dieser Gruppe geht das nicht.",
   "Reason.RUN_ENDED": "Dieser Lauf war schon beendet. Es wurde nichts gestoppt.",
+  "Reason.CHAT_INVALID": "Schreib eine Frage mit 1 bis 4.000 Zeichen. Es wurde nichts gesendet.",
+  "Reason.CHAT_NOT_FOUND": "Diesen Chat gibt es nicht.",
+  "Reason.CHAT_BUSY":
+    "Die letzte Frage in diesem Chat hat noch keine Antwort. Es wurde nichts gesendet.",
   "Reason.MESSAGE_INVALID":
     "Schreib eine Nachricht mit 1 bis 2.000 Zeichen. Es wurde nichts gesendet.",
   "Reason.SAME_GROUP": "Das ist schon in dieser Gruppe.",

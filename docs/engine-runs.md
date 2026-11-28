@@ -255,6 +255,28 @@ the hook can see, so none is lost. So the model sees each message once, after it
 A run inside one long tool call sees the message only when that call ends. The run's page does
 not show messages yet.
 
+### Chat questions
+
+The command `engine.chat.send` (`POST /api/call/engine.chat.send` or the socket) with
+`{ runId?, text }` opens a chat with the owner's question about run `runId` (any status, ended
+included) or, without `runId`, about the engine's data in general; with `{ chatId, text }` it asks
+a follow-up in that chat. The same guards as `engine.run.stop`: an administrator only, with the
+second factor and the same-origin check; anyone else signed in gets 403 `ENGINE_ADMIN_ONLY`. A
+retry with the same idempotency key records once. `text` is trimmed and holds 1 to 4,000
+characters. It answers `{ chatId, turnId }`. A new chat's `runId` that is no run of this engine
+answers 404 `RUN_NOT_FOUND`; a `chatId` that is no chat 404 `CHAT_NOT_FOUND`; a follow-up whose
+`runId` is not the chat's own, or a body with another key or no valid `text`, 400
+`CHAT_INVALID`; and a follow-up while the chat's last question has no answering run yet, or that
+run still runs, 409 `CHAT_BUSY`.
+
+The API records the question in one transaction: a `chats` row when the chat is new (its run, who
+asked, when), a `chat_turns` row with the text (who, when, and the read run that answers it,
+empty for now), a `chat.question_asked` audit row (who, the chat's and the turn's ids, never the
+text) and a change notice (`t_2026_11_28_182931_chats.sql`). A follow-up locks its chat's row
+before the busy check, so two follow-ups at once record one and refuse the other. Nothing answers
+a question yet: the host-side answer is
+[spy4x/ringmaster-next#438](https://github.com/spy4x/ringmaster-next/issues/438).
+
 ## Units and state
 
 Each unit has `RuntimeMaxSec` set to the deadline, `KillMode=control-group` (so every process the

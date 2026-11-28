@@ -251,6 +251,10 @@ export default {
     "Impossible de vérifier l’origine de cette requête. Rechargez la page et réessayez.",
   "Reason.ROLE_INSUFFICIENT": "Votre rôle dans ce groupe ne le permet pas.",
   "Reason.RUN_ENDED": "Cette exécution était déjà terminée. Rien n’a été arrêté.",
+  "Reason.CHAT_INVALID": "Écrivez une question de 1 à 4 000 caractères. Rien n’a été envoyé.",
+  "Reason.CHAT_NOT_FOUND": "Ce chat n’existe pas.",
+  "Reason.CHAT_BUSY":
+    "La dernière question de ce chat n’a pas encore de réponse. Rien n’a été envoyé.",
   "Reason.MESSAGE_INVALID": "Écrivez un message de 1 à 2 000 caractères. Rien n’a été envoyé.",
   "Reason.SAME_GROUP": "C’est déjà dans ce groupe.",
   "Reason.SEARCH_RATE_LIMITED": "Trop de recherches. Patientez une minute et réessayez.",

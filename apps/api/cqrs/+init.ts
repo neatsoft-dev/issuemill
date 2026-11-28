@@ -42,6 +42,7 @@ import {
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
   EngineCeilingSetCommand,
+  EngineChatSendCommand,
   EngineGroupLimitCommand,
   EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
@@ -116,6 +117,7 @@ import { onboardingGetHandler } from "@api/cqrs/query-handlers/onboarding-get.ts
 import { onboardingMarkHandler } from "@api/cqrs/command-handlers/onboarding-mark.ts"
 import { engineAnswerHandler } from "@api/cqrs/command-handlers/engine-answer.ts"
 import { engineAnswerUndoHandler } from "@api/cqrs/command-handlers/engine-answer-undo.ts"
+import { engineChatSendHandler } from "@api/cqrs/command-handlers/engine-chat-send.ts"
 import { engineRunMessageHandler } from "@api/cqrs/command-handlers/engine-run-message.ts"
 import { engineRunStopHandler } from "@api/cqrs/command-handlers/engine-run-stop.ts"
 import { engineProjectAddHandler } from "@api/cqrs/command-handlers/engine-project-add.ts"
@@ -293,6 +295,7 @@ commandBus.register(EngineAnswerCommand, engineAnswerHandler)
 commandBus.register(EngineAnswerUndoCommand, engineAnswerUndoHandler)
 commandBus.register(EngineRunStopCommand, engineRunStopHandler)
 commandBus.register(EngineRunMessageCommand, engineRunMessageHandler)
+commandBus.register(EngineChatSendCommand, engineChatSendHandler)
 commandBus.register(EngineProjectAddCommand, engineProjectAddHandler)
 commandBus.register(EngineProjectLeadLimitCommand, engineProjectLeadLimitHandler)
 commandBus.register(EngineGroupLimitCommand, engineGroupLimitHandler)
