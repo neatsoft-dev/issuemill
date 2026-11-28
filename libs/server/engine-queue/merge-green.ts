@@ -179,13 +179,14 @@ export type MainRead = { commits: readonly MainCommit[] } | { error: string }
 
 const hold = (why: string): Verdict => ({ act: MergeAct.Hold, why })
 
-type Rollup = NonNullable<MergeView[`statusCheckRollup`]>
+/** The checks on a pull request's head, as `statusCheckRollup` gives them. */
+export type Rollup = NonNullable<MergeView[`statusCheckRollup`]>
 
 /**
  * The addresses of the failed checks when every check on the head finished and one failed, else
  * `null`: a check still running holds the PR, and a restart waits for it.
  */
-function redChecks(rollup: Rollup): string[] | null {
+export function redChecks(rollup: Rollup): string[] | null {
   const states = rollup.map((check) => check.conclusion ?? check.state ?? ``)
   if (!states.every((state) => GREEN.includes(state) || RED_CHECK.includes(state))) return null
   const red = rollup.filter((_, i) => RED_CHECK.includes(states[i]))
@@ -202,7 +203,7 @@ const NO_CHECKS = `its head has no checks`
 export const REDELIVER_AFTER_MS = 10 * 60 * 1000
 
 /** Why the checks on the PR's head hold it, or `null` when they allow the merge. */
-function checksHold(repo: string, rollup: Rollup) {
+export function checksHold(repo: string, rollup: Rollup): string | null {
   if (rollup.length === 0) return NO_CHECKS
   const checks = rollup.map((check) => ({
     name: check.name ?? check.context ?? ``,

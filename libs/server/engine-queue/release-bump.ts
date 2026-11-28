@@ -47,9 +47,17 @@ const BUMP_GRACE_MS = 10_000
 /** The stages of a release in flight: while one holds its repository, no other bump opens. */
 export const IN_FLIGHT = [`bump-pr`, `checks`, `tag-build`, `publish`]
 /** A commit id as `git rev-parse` prints it. */
-const SHA = /^[0-9a-f]{40}$/
+export const SHA = /^[0-9a-f]{40}$/
 /** A version as the bump writes it. */
-const VERSION = /^\d{1,9}\.\d{1,9}\.\d{1,9}$/
+export const VERSION = /^\d{1,9}\.\d{1,9}\.\d{1,9}$/
+
+/** Throws a {@link StepStop} when `repo` is no `owner/repo` the main checkout's path can take. */
+export function checkRepo(repo: string): void {
+  const checked = ISSUE_REF.exec(`${repo}#1`)?.[1]
+  if (!checked || checked.split(`/`).some((part) => /^\.+$/.test(part))) {
+    throw new StepStop(`${repo.slice(0, 120)} is no owner/repo`)
+  }
+}
 
 /** JSR's `meta.json` of a package, with its latest stable version. */
 const JsrLatest = type({ latest: VERSION })
@@ -245,10 +253,7 @@ export async function openBump(ports: BumpPorts, r: QueuedRelease): Promise<stri
   const { saves, github } = ports
   const moved = [`release of ${r.repo} left queued meanwhile, so no bump opens`]
   try {
-    const repo = ISSUE_REF.exec(`${r.repo}#1`)?.[1]
-    if (!repo || repo.split(`/`).some((part) => /^\.+$/.test(part))) {
-      throw new StepStop(`${r.repo.slice(0, 120)} is no owner/repo`)
-    }
+    checkRepo(r.repo)
     let version = r.version
     if (version === null) {
       const name = r.recipe.jsr[0]

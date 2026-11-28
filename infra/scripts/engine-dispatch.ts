@@ -10,7 +10,8 @@
  * (`usage-reader.ts`), `git` and `deno`, which bump an app's
  * pins before a release wake (`pin-bump.ts`) and merge main into a conflicting gate-passed PR
  * (`merge-main.ts`), both in `~/.local/state/ringmaster-next/pins`, where a recorded release's
- * bump (`release-bump.ts`) also runs its recipe under `timeout` after reading `jsr.io`, and
+ * bump (`release-bump.ts`) also runs its recipe under `timeout` after reading `jsr.io`, and its
+ * checks before the tag (`release-tag.ts`), and
  * `gitleaks`, which scans the urgent push of a live project's red main (`live-red-main.ts`) before it goes to
  * `ntfy-cloud.antonshubin.com`, the host of `NTFY_URL` in the accounts file. It reads the deploy
  * marker (`deploy-marker.ts`) and starts and merges nothing while a deploy runs. Under its unit's
@@ -39,6 +40,7 @@ import { ghCli } from "../../libs/server/engine-queue/github.ts"
 import { mergeMainer } from "../../libs/server/engine-queue/merge-main.ts"
 import { pinBumper } from "../../libs/server/engine-queue/pin-bump.ts"
 import { releaseBumper } from "../../libs/server/engine-queue/release-bump.ts"
+import { releaseTagger } from "../../libs/server/engine-queue/release-tag.ts"
 import { runtimeScratchFiles } from "../../libs/server/engine-queue/scratch-tree.ts"
 import {
   LEAD_BRIEF_FILE,
@@ -165,7 +167,10 @@ export async function main(signal: AbortSignal): Promise<number> {
       pins: pinBumper(scratch),
       scan: hostScan(processEnv),
     }
-    const bumps = releaseBumper(sql, { scratch, github: tick.github, fetch }, () => new Date())
+    const bumper = releaseBumper(sql, { scratch, github: tick.github, fetch }, () => new Date())
+    const tagger = releaseTagger(sql, { scratch, github: tick.github }, () => new Date())
+    // The merge and tag first, so one pass can merge a bump PR and tag it.
+    const bumps = async () => [...await tagger(), ...await bumper()]
     const starter = hostStarter(sql, home)
     const push = hostPusher(sql, processEnv)
     const recordAccounts = accountsRecorder({

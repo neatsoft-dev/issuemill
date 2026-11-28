@@ -738,11 +738,10 @@ is a `queue_releases` row with `stage = 'queued'`, the item as `issue`, the entr
 `after` and the recipe as read; `source` is the merged PR and unique, so recording it twice keeps
 one row. While a live project's release is not `done`, `failed` or `resolved`, step 7 skips its
 item as `the tick finishes its release` and a new plan does not drop it, its issue closed or not.
-The dispatcher then opens the release's bump PR ("The release's bump PR" below); merging it,
-tagging and publishing are later steps
-([spy4x/ringmaster#333](https://github.com/spy4x/ringmaster/issues/333),
-[#334](https://github.com/spy4x/ringmaster/issues/334)), so until they land the row stops at
-`bump-pr`.
+The dispatcher then opens the release's bump PR ("The release's bump PR" below), merges it and
+pushes its tag ("The release's merge and tag"); watching the tag's build and publishing are a later
+step ([spy4x/ringmaster#334](https://github.com/spy4x/ringmaster/issues/334)), so until it lands
+the row stops at `tag-build`.
 
 Each result clears the stored merges, and a queued one takes rank 0 and adds a section to the
 handoff (a recorded release adds none): which PRs closed, merged or stay open; `## After the
@@ -757,7 +756,10 @@ not do, because each step there starts a run after the merge.
 
 Each pass of the dispatcher, after the merges and outside the tick's transaction, because the bump
 and its push take minutes, opens the bump PR of a recorded release (`release-bump.ts`, ported from
-the old engine's `openBump`). Of the `queued` rows whose issue's project is live, the oldest of each
+the old engine's `openBump`). With a live project, it and the merge and tag below first read the
+start guard ([when a pass runs](#when-a-pass-runs)): while the old engine may run or a fresh
+deploy marker is there, both wait, with one line `dispatcher: release steps wait: <why>`, and
+touch no row. Of the `queued` rows whose issue's project is live, the oldest of each
 repository opens, by `created_at` and then `id`, unless a release of that repository is in
 `bump-pr`, `checks`, `tag-build` or `publish`; repositories go one after another, in name order.
 A `failed` row holds nothing yet. Each part is saved as soon as it is done, every save only while
@@ -779,6 +781,48 @@ creation fails) saves `error` as `the queued step stopped: <why>`, at most 300 c
 row stays `queued`, to be tried again on the next pass. Retrying it a bounded number of times and
 handing it to a lead is
 [spy4x/ringmaster#335](https://github.com/spy4x/ringmaster/issues/335).
+
+### The release's merge and tag
+
+In the same pass, before the bumps, the dispatcher moves each release of a live project on from
+`bump-pr` and then from `checks` (`release-tag.ts`, ported from the old engine's `mergeBump` and
+`checkAndTag`), so one pass can merge a bump PR and tag it. It waits out the old engine or a deploy
+as the bump does. Every save is guarded by the row still
+being in the stage it was read in. The bump PR is read with
+`gh pr view --json state,headRefOid,author,title,isDraft,mergeable,statusCheckRollup,mergeCommit`
+and its checks as merge on green reads them (`REQUIRED_CHECKS` included); no gate comment is
+needed, since the tick made the PR, and main's state does not hold it, since the recipe's checks
+run on the merged commit.
+
+| `bump-pr`, the PR                                     | What the pass does                                                                |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Cannot be read                                        | `release of <repo> <version>: could not read <pr>`, row untouched                  |
+| `MERGED` at the saved head with a merge commit        | Adopts it: a crash after the merge. `merge_commit` saved, `stage = 'checks'`, no merge |
+| `MERGED` with no merge commit yet                     | One line, row untouched                                                           |
+| `CLOSED`, or its head is not the saved `head`         | Stops                                                                             |
+| By someone other than `spy4x`, a draft, or `[WIP]`    | Stops                                                                             |
+| Not `MERGEABLE`                                       | `… waits: GitHub says <pr> is <state>`                                            |
+| Every check finished and one failed                   | Stops, naming the red checks                                                      |
+| Checks running, none, or a required one not green     | `… waits: <why>`, no error                                                        |
+| Green                                                 | `gh pr merge --squash --delete-branch --match-head-commit <head>`, then a second read for the squash commit: `merge_commit` saved, `stage = 'checks'`, `error` cleared; unreadable → one line, and the next pass adopts it |
+
+| `checks`, the tag `recipe.tag` on origin              | What the pass does                                                                |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------- |
+| The row has an `error`, the tag at `merge_commit`     | Adopts it: a crash after the push, before its save. No check, no push             |
+| The row has an `error`, anything else                 | Held: no line, row untouched. A check can take 10 minutes, so it never reruns on its own |
+| `git ls-remote --tags origin` fails                   | `… could not read its tags on origin`, row untouched                              |
+| At `merge_commit`                                     | Adopts it: a crash after the push. No check, no push                              |
+| At another commit                                     | Stops                                                                             |
+| Absent                                                | In a scratch worktree at `merge_commit`, which must be on origin's main: `error` set to `the checks step stopped: started at <ISO time> and did not finish`, so a pass killed during the checks (the dispatcher's `WatchdogSec=30min`) holds the row instead of running them again, then each recipe check with `{version}` and `{privateNames}` (`~/sync/code/ai-memory/private-names.txt`) filled (argv, under `timeout 600s`), then `git tag -f <tag> <merge_commit>` and a push of `refs/tags/<tag>` that is never forced |
+| Pushed or adopted                                     | `tag`, `stage = 'tag-build'`, `since` now, `error` cleared                          |
+
+A stop (any row above that says so, a malformed saved commit, version or tag, a check that fails or
+runs out of time, a refused push) saves `error` as `the bump-pr step stopped: <why>` or `the checks
+step stopped: <why>`, at most 300 characters, and the row keeps its stage. A `bump-pr` row is
+judged again on every pass, so its error clears once the PR merges; a
+`checks` row with an error waits for
+[spy4x/ringmaster#335](https://github.com/spy4x/ringmaster/issues/335). Watching the tag's build is
+[spy4x/ringmaster#334](https://github.com/spy4x/ringmaster/issues/334).
 
 ### A red main of a live project
 

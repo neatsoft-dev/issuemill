@@ -1992,5 +1992,32 @@ Deno.test(`a pass opens the release bumps after the tick commits and logs their 
     expect(log[bumped]).toMatch(
       /^dispatcher: release of spy4x\/ts-libs 1\.0\.1: opened .* [1-9]\d* rows$/,
     )
+    expect(log.some((line) => line.includes(`release steps wait`))).toBe(false)
+  })
+})
+
+Deno.test(`a pass runs no release step while a deploy runs and logs why`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await freshUsage(sql, NOW)
+    const { deps } = starter(sql, () => Promise.resolve())
+    const log: string[] = []
+    let calls = 0
+    const bumps = () => {
+      calls++
+      return Promise.resolve([])
+    }
+    await startingPass(
+      tickDeps(sql, NOW),
+      { ...deps, deployRefusal: () => Promise.resolve(`a deploy is running`), now: () => NOW },
+      (text) => log.push(text),
+      undefined,
+      undefined,
+      undefined,
+      null,
+      bumps,
+    )
+    expect(calls).toBe(0)
+    expect(log).toContain(`dispatcher: release steps wait: a deploy is running`)
   })
 })

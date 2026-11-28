@@ -221,8 +221,21 @@ export async function pushHead(
   branch: string,
   name: string,
 ): Promise<void> {
+  await pushRef(ports, steps, tree, `HEAD:refs/heads/${branch}`, name)
+}
+
+/**
+ * Pushes the fully qualified `refspec` from the worktree to `origin`, a step named `name`, never
+ * forced, under the push's deadline, as {@link pushHead} does.
+ */
+export async function pushRef(
+  ports: ScratchPorts,
+  steps: Steps,
+  tree: Tree,
+  refspec: string,
+  name: string,
+): Promise<void> {
   const pushMs = ports.pushMs ?? PUSH_MS
   const bounded = [`timeout`, `--kill-after=${KILL_AFTER_S}s`, `${pushMs / 1000}s`]
-  const push = tree.git(`push`, `origin`, `HEAD:refs/heads/${branch}`)
-  await steps.step(name, [...bounded, ...push], pushMs + GRACE_MS)
+  await steps.step(name, [...bounded, ...tree.git(`push`, `origin`, refspec)], pushMs + GRACE_MS)
 }

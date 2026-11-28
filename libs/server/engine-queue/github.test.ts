@@ -518,6 +518,45 @@ Deno.test(`a fresh read of the wrong shape or a failed one throws`, async () => 
   await expect(github.mergeView(REF)).rejects.toThrow(`unexpected shape`)
 })
 
+const BUMP_VIEW = {
+  state: `MERGED`,
+  headRefOid: `a`.repeat(40),
+  author: { login: `spy4x` },
+  title: `chore: release 1.2.3`,
+  isDraft: false,
+  mergeable: `UNKNOWN`,
+  statusCheckRollup: [{ name: `ci/woodpecker/pr/ci`, conclusion: `SUCCESS` }],
+  mergeCommit: { oid: `b`.repeat(40) },
+}
+
+Deno.test(`a bump PR's read asks for its state, head, checks and merge commit`, async () => {
+  const { fake, github } = setup()
+  fake.bumpViews.set(REF, BUMP_VIEW)
+  expect(await github.bumpView(REF)).toEqual(BUMP_VIEW)
+  expect(fake.calls).toEqual([[
+    `gh`,
+    `pr`,
+    `view`,
+    `3`,
+    `-R`,
+    `spy4x/financy`,
+    `--json`,
+    `state,headRefOid,author,title,isDraft,mergeable,statusCheckRollup,mergeCommit`,
+  ]])
+  fake.bumpViews.set(REF, { ...BUMP_VIEW, state: `OPEN`, mergeCommit: null })
+  expect((await github.bumpView(REF)).mergeCommit).toBeNull()
+})
+
+Deno.test(`a bump PR's read of the wrong shape or a failed one throws`, async () => {
+  const { fake, github } = setup()
+  await expect(github.bumpView(REF)).rejects.toThrow(`gh pr view failed`)
+  fake.bumpViews.set(REF, { ...BUMP_VIEW, mergeCommit: { oid: 7 } })
+  await expect(github.bumpView(REF)).rejects.toThrow(`unexpected shape`)
+  const { mergeCommit: _, ...noMergeCommit } = BUMP_VIEW
+  fake.bumpViews.set(REF, noMergeCommit)
+  await expect(github.bumpView(REF)).rejects.toThrow(`unexpected shape`)
+})
+
 Deno.test(`main's commits are read newest first, a commit without checks as no state`, async () => {
   const { fake, github } = setup()
   const commits = [{ oid: `a`, state: `PENDING`, contexts: [] }, {

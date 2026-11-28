@@ -7,6 +7,7 @@
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import {
   BRANCH_PR_FIELDS,
+  BUMP_PR_FIELDS,
   CLOSING_PR_FIELDS,
   CLOSURE_JQ,
   DELIVERY_PULL_JQ,
@@ -166,6 +167,16 @@ export interface FakeGh {
     body: string
     number: number
   }[]
+  /**
+   * `gh pr view` answers for the merge of a release's bump PR by `owner/repo#n`; a missing one or
+   * one in `failing` fails.
+   */
+  bumpViews: Map<string, unknown>
+  /**
+   * The squash commit each bump PR merges into, by `owner/repo#n`: a merge that goes through sets
+   * its view in `bumpViews` to `MERGED` with this commit.
+   */
+  squashes: Map<string, string>
   /** Repositories where `gh pr create` succeeds but prints no pull request address. */
   noPullUrl: Set<string>
   /**
@@ -218,6 +229,8 @@ export function fakeGh(): FakeGh {
     closingPulls: new Map(),
     branchPulls: new Map(),
     createdPulls: [],
+    bumpViews: new Map(),
+    squashes: new Map(),
     noPullUrl: new Set(),
     hooks: new Map(),
     redelivered: [],
@@ -370,6 +383,11 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     const view = fake.mergeViews.get(ref)
     return view && !fake.failing.has(ref) ? json(view) : failed(`Could not resolve to a PR`)
   }
+  if (args[0] === `pr` && args[1] === `view` && args.includes(BUMP_PR_FIELDS)) {
+    const ref = `${args[4]}#${args[2]}`
+    const view = fake.bumpViews.get(ref)
+    return view && !fake.failing.has(ref) ? json(view) : failed(`Could not resolve to a PR`)
+  }
   if (args[0] === `pr` && args[1] === `view` && args.at(-1) === `state`) {
     const ref = `${args[4]}#${args[2]}`
     const view = fake.prStates.get(ref)
@@ -385,7 +403,14 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     const ref = `${args[4]}#${args[2]}`
     const error = args[1] === `merge` ? fake.mergeErrors.get(ref) : undefined
     if (error) return failed(error)
-    if (!fake.refused.has(`${args[1]} ${ref}`)) return done(``)
+    if (!fake.refused.has(`${args[1]} ${ref}`)) {
+      const squash = args[1] === `merge` ? fake.squashes.get(ref) : undefined
+      const view = fake.bumpViews.get(ref)
+      if (squash && view) {
+        fake.bumpViews.set(ref, { ...view, state: `MERGED`, mergeCommit: { oid: squash } })
+      }
+      return done(``)
+    }
     return failed(
       args[1] === `merge`
         ? `X Pull request ${ref} is not mergeable: the merge commit cannot be cleanly created.`

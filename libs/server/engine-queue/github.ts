@@ -2,8 +2,9 @@
  * What the queue reads from GitHub, through the `gh` CLI behind an injected {@link Exec} port.
  * Every answer is checked with arktype before it is used: a reply that is no JSON or has the wrong
  * shape throws, naming the command. These methods write to GitHub:
- * - {@link GitHub.dropWip}, {@link GitHub.mergePull} and {@link GitHub.commentPull}, which only the
- *   dispatcher's merge on green calls (`merge-green.ts`), and {@link GitHub.closeIssue}, which
+ * - {@link GitHub.dropWip}, {@link GitHub.mergePull} and {@link GitHub.commentPull}, which the
+ *   dispatcher's merge on green calls (`merge-green.ts`), {@link GitHub.mergePull} also the merge of
+ *   a release's bump PR (`release-tag.ts`), and {@link GitHub.closeIssue}, which
  *   only its close-out of a narrowed issue (`narrowed.ts`) and the end of a live red main
  *   (`live-red-main.ts`) call;
  * - {@link GitHub.createIssue}, which the fix issue of a live red main and an owner's note filed
@@ -183,6 +184,22 @@ export const MergeView = type({
   }).array().or(`null`),
 }).and(Closing)
 export type MergeView = typeof MergeView.infer
+
+/** The fields the merge of a release's bump PR reads of it (`BumpView`). */
+export const BUMP_PR_FIELDS =
+  `state,headRefOid,author,title,isDraft,mergeable,statusCheckRollup,mergeCommit`
+
+/** A release's bump PR as its merge reads it; `mergeCommit` is `null` until it merges. */
+export const BumpView = MergeView.pick(
+  `state`,
+  `headRefOid`,
+  `author`,
+  `title`,
+  `isDraft`,
+  `mergeable`,
+  `statusCheckRollup`,
+).and({ mergeCommit: type({ oid: `string` }).or(`null`) })
+export type BumpView = typeof BumpView.infer
 
 /** The fields {@link GitHub.closingPulls} reads of a repository's open pull requests. */
 export const CLOSING_PR_FIELDS = `number,author,closingIssuesReferences`
@@ -447,6 +464,8 @@ export interface GitHub {
   blockerStates(refs: readonly string[]): Promise<Map<string, BlockerState>>
   /** One pull request, `owner/repo#n`, as merge on green reads it. */
   mergeView(ref: string): Promise<MergeView>
+  /** One release's bump PR, `owner/repo#n`, as its merge reads it (`release-tag.ts`). */
+  bumpView(ref: string): Promise<BumpView>
   /** The newest 20 commits of `repo`'s default branch, newest first. */
   mainCommits(repo: string): Promise<MainCommit[]>
   /**
@@ -774,6 +793,10 @@ export function ghCli(exec: Exec): GitHub {
     mergeView(ref) {
       const [repo, n] = parts(ref)
       return gh([`pr`, `view`, n, `-R`, repo, `--json`, MERGE_PR_FIELDS], MergeView)
+    },
+    bumpView(ref) {
+      const [repo, n] = parts(ref)
+      return gh([`pr`, `view`, n, `-R`, repo, `--json`, BUMP_PR_FIELDS], BumpView)
     },
     async mainCommits(repo) {
       const [owner, name] = parts(`${repo}#1`)[0].split(`/`)

@@ -66,6 +66,7 @@ export const GROUPS: TestGroup[] = [
       `libs/server/engine-runs/message-hook.test.ts`,
       `libs/server/engine-queue/merge-main.test.ts`,
       `libs/server/engine-queue/release-bump.test.ts`,
+      `libs/server/engine-queue/release-tag.test.ts`,
     ],
   },
   { flags: APP_FLAGS, paths: TIMING_SENSITIVE, serial: true },
@@ -103,13 +104,15 @@ export const GROUPS: TestGroup[] = [
       `libs/server/engine-queue/close-out.test.ts`,
     ],
   },
-  // The pin bump, the merge of main and a release's bump push with real git in a temporary home.
+  // The pin bump, the merge of main, a release's bump and its tag push with real git in a
+  // temporary home.
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-run=git,timeout`],
     paths: [
       `libs/server/engine-queue/pin-bump.test.ts`,
       `libs/server/engine-queue/merge-main.test.ts`,
       `libs/server/engine-queue/release-bump.test.ts`,
+      `libs/server/engine-queue/release-tag.test.ts`,
     ],
   },
   // The message hook runs in a real `sh` against files in a temporary folder.

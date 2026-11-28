@@ -27,7 +27,7 @@ import {
 import type { ReleaseBumps } from "./release-bump.ts"
 import { readOwnCeiling, readOwnLimits, readOwnPause, readOwnProjects } from "./own-settings.ts"
 import { ceilingFull } from "./room.ts"
-import { startDecided, type StarterDeps, startUnqueued } from "./starter.ts"
+import { guard, startDecided, type StarterDeps, startUnqueued } from "./starter.ts"
 import { liveProjects, redHeads } from "./store.ts"
 import type { TickDeps } from "./tick.ts"
 import { hostTroubleDeps, troublePushes } from "./trouble-pushes.ts"
@@ -237,9 +237,12 @@ export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promi
  * conflicting PR does. Last, the trouble pushes (`trouble-pushes.ts`) and the milestone pushes
  * (`milestone-pushes.ts`), from the focus the tick read and its queue rows, through `push`. Without
  * `push` no push goes out, and each pass tries it again. Without `checkouts` a merge's close-out
- * cleans no worktree or branch (`close-out.ts`). After the merges, `bumps` opens the bump PR of
- * each recorded release that may open one (`release-bump.ts`), outside the tick's transaction,
- * since the bump and its push take minutes; without it no bump opens.
+ * cleans no worktree or branch (`close-out.ts`). After the merges, `bumps` merges and tags the
+ * releases in flight (`release-tag.ts`) and opens the bump PR of each recorded release that may
+ * open one (`release-bump.ts`), outside the tick's transaction, since the checks, the bump and
+ * their pushes take minutes; without it no release moves. Both release steps wait, with one logged
+ * line, while the start guard refuses ({@link releaseWait}): the old engine may run or a deploy
+ * rewrites the live code.
  */
 export async function startingPass(
   deps: TickDeps,
@@ -271,12 +274,33 @@ export async function startingPass(
     now: deps.now,
     log,
   })
-  const bumped = await bumps().catch((error) => [
-    `release bumps not run: ${error instanceof Error ? error.message : error}`,
-  ])
-  for (const line of bumped) log(`dispatcher: ${line}`)
+  const wait = await releaseWait(deps.sql, starter)
+  if (wait) log(`dispatcher: release steps wait: ${wait}`)
+  else {
+    const bumped = await bumps().catch((error) => [
+      `release bumps not run: ${error instanceof Error ? error.message : error}`,
+    ])
+    for (const line of bumped) log(`dispatcher: ${line}`)
+  }
   await troublePushes(decisions, hostTroubleDeps(deps.sql, push, deps.now, log))
   await milestonePushes(focus, room?.items ?? [], hostMilestoneDeps(deps.sql, push, deps.now, log))
+}
+
+/**
+ * Why the release steps wait this pass, or `null` when they may run: the start guard (`guard`,
+ * `starter.ts`), read only with a live project, since only a live project's releases move, and
+ * in shadow mode the old engine runs on purpose. An unreadable project list waits too.
+ */
+async function releaseWait(sql: postgres.Sql, starter: StarterDeps): Promise<string | null> {
+  try {
+    if ((await liveProjects(sql)).size === 0) return null
+  } catch (error) {
+    return `the live projects could not be read: ${error instanceof Error ? error.message : error}`
+  }
+  return await guard({
+    oldEngineState: () => starter.oldEngineState(),
+    deployRefusal: () => starter.deployRefusal(),
+  })
 }
 
 /** A merge of main that never runs, so the conflict goes to a lead run. */
