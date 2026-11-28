@@ -1,0 +1,58 @@
+import { expect } from "@std/expect"
+import { parseRecipe, RECIPE_MAX } from "./recipe.ts"
+
+const REPO = `spy4x/ts-libs`
+const VALID = {
+  bump: [`deno`, `task`, `bump`, `{version}`],
+  checks: [[`deno`, `task`, `check`]],
+  tag: `v{version}`,
+  jsr: [`@spy4x/platform`],
+}
+const parse = (value: unknown) => parseRecipe(JSON.stringify(value), REPO)
+
+Deno.test(`a valid recipe parses to itself`, () => {
+  expect(parse(VALID)).toEqual(VALID)
+  expect(parse({ ...VALID, checks: [], tag: `platform/{version}-x` })).toMatchObject({ checks: [] })
+})
+
+Deno.test(`a missing recipe names the repository`, () => {
+  expect(parseRecipe(null, REPO)).toBe(`no release recipe in ${REPO}`)
+})
+
+Deno.test(`a recipe that is not JSON says so`, () => {
+  for (const text of [``, `{`, `bump: x`]) {
+    expect(parseRecipe(text, REPO)).toBe(`the release recipe in ${REPO} is not JSON`)
+  }
+})
+
+Deno.test(`a recipe longer than the cap is refused before it is parsed`, () => {
+  const text = JSON.stringify({ ...VALID, tag: `v{version}${`x`.repeat(RECIPE_MAX)}` })
+  expect(parseRecipe(text, REPO)).toBe(
+    `the release recipe in ${REPO} is longer than ${RECIPE_MAX} characters`,
+  )
+})
+
+Deno.test(`a recipe the schema refuses is invalid with a summary`, () => {
+  const invalid = [
+    { ...VALID, extra: true },
+    { ...VALID, tag: `v1.0.0` },
+    { ...VALID, tag: `-{version}` },
+    { ...VALID, bump: [] },
+    { ...VALID, bump: `deno task bump` },
+    { ...VALID, bump: [``] },
+    { ...VALID, checks: [[]] },
+    { ...VALID, jsr: [] },
+    { ...VALID, jsr: [`platform`] },
+    { bump: VALID.bump, checks: VALID.checks, tag: VALID.tag },
+    [VALID],
+    null,
+  ]
+  for (const value of invalid) {
+    const reason = parse(value)
+    expect(typeof reason).toBe(`string`)
+    expect(reason).toMatch(new RegExp(`^the release recipe in ${REPO} is invalid: .+`))
+    expect((reason as string).length).toBeLessThanOrEqual(
+      `the release recipe in ${REPO} is invalid: `.length + 300,
+    )
+  }
+})

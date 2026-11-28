@@ -14,6 +14,7 @@ import {
   type Issue,
   type MainCommit,
   MERGE_PR_FIELDS,
+  RAW_FILE,
   TITLED_FIELDS,
   WAITING_ISSUE_FIELDS,
   WAITING_PR_FIELDS,
@@ -108,6 +109,11 @@ export interface FakeGh {
   /** The default branch's commits by repository, newest first; a missing one fails. */
   mainCommits: Map<string, MainCommit[]>
   /**
+   * The default branch's files by `owner/repo:path`, as `gh api .../contents/<path>` prints them
+   * with {@link RAW_FILE}; a missing one fails with a 404, a repository in `failing` with a 502.
+   */
+  mainFiles: Map<string, string>
+  /**
    * What `gh issue list --search` finds by repository, as `STEP_HIT_FIELDS` asks for it; a
    * repository not here makes the search fail.
    */
@@ -180,6 +186,7 @@ export function fakeGh(): FakeGh {
     prStates: new Map(),
     closing: new Map(),
     mainCommits: new Map(),
+    mainFiles: new Map(),
     stepHits: new Map(),
     refused: new Set(),
     mergeErrors: new Map(),
@@ -462,6 +469,12 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     return json(blocker)
   }
   const path = args[1] ?? ``
+  const contents = /^repos\/([^/]+\/[^/]+)\/contents\/(.+)$/.exec(path)
+  if (contents && args[2] === `-H` && args[3] === RAW_FILE) {
+    if (fake.failing.has(contents[1])) return failed(`HTTP 502: Bad Gateway`)
+    const file = fake.mainFiles.get(`${contents[1]}:${contents[2]}`)
+    return file === undefined ? failed(`gh: Not Found (HTTP 404)`) : done(file)
+  }
   const rest = /^repos\/([^/]+\/[^/]+)\/issues\/(\d+)$/.exec(path)
   if (rest) {
     const ref = `${rest[1]}#${rest[2]}`

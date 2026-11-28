@@ -240,6 +240,41 @@ Deno.test(`issueState reads open or closed, calls a 404 or 410 gone, and throws 
   expect(await moved.issueState(`spy4x/seed#1`)).toBe(`gone`)
 })
 
+Deno.test(`mainFile reads a file's raw text, answers null on a 404 or 410, and throws on another failure`, async () => {
+  const { fake, github } = setup()
+  fake.mainFiles.set(`spy4x/ts-libs:.ringmaster/release.json`, `{"tag":"v{version}"}\n`)
+  expect(await github.mainFile(`spy4x/ts-libs`, `.ringmaster/release.json`)).toBe(
+    `{"tag":"v{version}"}\n`,
+  )
+  expect(fake.calls.at(-1)).toEqual([
+    `gh`,
+    `api`,
+    `repos/spy4x/ts-libs/contents/.ringmaster/release.json`,
+    `-H`,
+    `Accept: application/vnd.github.raw+json`,
+  ])
+  expect(await github.mainFile(`spy4x/seed`, `.ringmaster/release.json`)).toBeNull()
+  fake.failing.add(`spy4x/ts-libs`)
+  await expect(github.mainFile(`spy4x/ts-libs`, `.ringmaster/release.json`)).rejects.toThrow(
+    `gh api failed: HTTP 502`,
+  )
+  const gone = ghCli(() =>
+    Promise.resolve({ success: false, code: 1, stdout: ``, stderr: `HTTP 410: Gone` })
+  )
+  expect(await gone.mainFile(`spy4x/seed`, `a.json`)).toBeNull()
+})
+
+Deno.test(`mainFile refuses a malformed repository or path before any gh call`, async () => {
+  const { fake, github } = setup()
+  for (const repo of [`spy4x`, `spy4x/..`, `spy4x/seed/x`, `spy4x/se ed`]) {
+    await expect(github.mainFile(repo, `a.json`)).rejects.toThrow(`is no owner/repo#n`)
+  }
+  for (const path of [``, `/a.json`, `a/../b`, `..`, `a//b`, `a.json?ref=x`, `a b`, `a/`]) {
+    await expect(github.mainFile(`spy4x/seed`, path)).rejects.toThrow(`is no file path`)
+  }
+  expect(fake.calls).toEqual([])
+})
+
 Deno.test(`prState reads open, merged or closed, and throws on a failure or another shape`, async () => {
   const { fake, github } = setup()
   fake.prStates.set(`spy4x/seed#1`, { state: `OPEN` })

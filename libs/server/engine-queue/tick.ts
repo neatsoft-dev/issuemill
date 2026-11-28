@@ -34,7 +34,7 @@ import { focusBlockers, focusRepos, inFocus } from "./focus.ts"
 import { adoptGates, sweepGates } from "./gate-sweep.ts"
 import type { GitHub } from "./github.ts"
 import { emptyParkHeld, emptyParkHold, idleHold, projectHeld, projectHold } from "./holds.ts"
-import { AFTER_MERGE, afterMerge, landedReason, landMerges } from "./landed.ts"
+import { AFTER_MERGE, afterMerge, landedReason, landMerges, unfinishedReleases } from "./landed.ts"
 import {
   finishCapped,
   headroomHold,
@@ -382,8 +382,14 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
     } else {
       lines.push(...await landMerges(tx, rows, deps.github, inputs, live, now))
       inputs.mergeAfter.push(...afterMerge(rows))
+      // After the landing, which records releases: an item whose release the tick cuts takes no
+      // lead slot and stays in the plan, as the old `RELEASING` (the mirror's is dropped for live
+      // projects).
+      const releasing = await unfinishedReleases(tx, live)
+      inputs.merging.push(...releasing)
+      inputs.releasing.push(...releasing)
       const wakes = await readWakes(tx, deps.conditions, now)
-      const built = await buildQueue(tx, rows, deps.github, inputs, wakes.published, now)
+      const built = await buildQueue(tx, rows, deps.github, inputs, wakes.published, now, releasing)
       read = built.focus
       lines.push(...wakes.lines, ...built.lines, ...await bumpWakes(wakes, live, deps.pins))
       lines.push(...applyWakes(rows, wakes))
@@ -478,8 +484,9 @@ async function releaseDecisions(
  * the queue: queues waiting items again ({@link requeueWaiting}); plans it again only when
  * {@link replanReason} gives a reason, and then puts each planned item GitHub shows blocked in
  * `waiting` ({@link waitOnBlockers}), else keeps its order; then queues what waiting work waits
- * on and copies the `exclusive` label, every tick. Answers what it read, the issues whose
- * `in-progress` label may be passed over (`ours`) and the stale claims.
+ * on and copies the `exclusive` label, every tick. The plan keeps the items of `releasing`
+ * ({@link unfinishedReleases}). Answers what it read, the issues whose `in-progress` label may be
+ * passed over (`ours`) and the stale claims.
  */
 async function buildQueue(
   tx: postgres.TransactionSql,
@@ -488,6 +495,7 @@ async function buildQueue(
   inputs: Inputs,
   published: ReadonlySet<string>,
   now: Date,
+  releasing: readonly string[],
 ) {
   const focus: FocusState[] = []
   for (const repo of inputs.focus) {
@@ -533,7 +541,7 @@ async function buildQueue(
       ours,
       inputs.repoAccounts,
     )
-    replan(rows, plan, inputs)
+    replan(rows, plan, inputs, releasing)
     await savePlan(tx, hashes, now)
     lines.push(`planned ${plan.length} item(s): ${why}`)
     lines.push(...await waitOnBlockers(rows, github, plan, inputs))

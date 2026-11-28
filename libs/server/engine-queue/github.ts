@@ -431,6 +431,12 @@ export interface GitHub {
   mergeView(ref: string): Promise<MergeView>
   /** The newest 20 commits of `repo`'s default branch, newest first. */
   mainCommits(repo: string): Promise<MainCommit[]>
+  /**
+   * The raw text of the file at `path` on `repo`'s default branch, or `null` when GitHub answers
+   * 404 or 410 (no such file or repository). Throws on a malformed `repo` or `path` before any
+   * `gh` call, and on any other failure, so a caller never takes a failure for a missing file.
+   */
+  mainFile(repo: string, path: string): Promise<string | null>
   /** Sets the title of the pull request `ref`, which drops its `[WIP]`. */
   dropWip(ref: string, title: string): Promise<void>
   /** Squash-merges the pull request `ref`; GitHub refuses when its head is no longer `head`. */
@@ -494,6 +500,12 @@ export interface GitHub {
    */
   redeliverPull(ref: string, head: string): Promise<Redelivery>
 }
+
+/** A file path {@link GitHub.mainFile} reads: names of word characters, dots and dashes. */
+const FILE_PATH = /^[\w.-]+(?:\/[\w.-]+)*$/
+
+/** The header that makes `gh api repos/<repo>/contents/<path>` print the file itself. */
+export const RAW_FILE = `Accept: application/vnd.github.raw+json`
 
 /** A UUID, the only part of a marker that goes into a search. */
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
@@ -757,6 +769,17 @@ export function ghCli(exec: Exec): GitHub {
             : []
         ),
       }))
+    },
+    async mainFile(repo, path) {
+      const [checked] = parts(`${repo}#1`)
+      if (!FILE_PATH.test(path) || path.split(`/`).some((name) => /^\.+$/.test(name))) {
+        throw new Error(`${path.slice(0, 120)} is no file path`)
+      }
+      const argv = [`gh`, `api`, `repos/${checked}/contents/${path}`, `-H`, RAW_FILE]
+      const out = await exec(argv, { signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
+      if (out.success) return out.stdout
+      if (/\bHTTP (404|410)\b/.test(out.stderr)) return null
+      throw new Error(`gh api failed: ${out.stderr.trim().slice(0, 300)}`)
     },
     dropWip(ref, title) {
       const [repo, n] = parts(ref)

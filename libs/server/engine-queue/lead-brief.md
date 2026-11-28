@@ -337,8 +337,10 @@ Fill the result schema:
   nothing is left: then no run starts again, because each run after a merge costs a lead start.
   The tick merges once the checks pass, and with `after` a short run does those steps. When a
   waiting issue needs a release of a library whose repository has `.ringmaster/release.json`, set
-  `"release": "major" | "minor" | "patch"` instead of writing the release into `after`: the short
-  run after the merge cuts that release from that recipe, then does `after`.
+  `"release": "major" | "minor" | "patch"` instead of writing the release into `after`: the tick
+  records that release, with its `after`, to cut it from that recipe without a run. When the
+  recipe is missing or invalid, or another entry has an `after` of its own, the short run after the
+  merge cuts it instead, then does `after`.
   Otherwise leave `merge` out.
 - `watch`: when `parked` only to wait for a Woodpecker pipeline that no PR in `merge` carries (a
   release tag's build), one entry per pipeline: `{ "pipeline": "https://ci.antonshubin.com/repos/<id>/pipeline/<n>", "after": "<steps>" }`.

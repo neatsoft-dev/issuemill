@@ -31,7 +31,7 @@ import {
   WATCHING,
 } from "@server/engine-queue/queue.ts"
 import type { LoadSignals } from "@server/engine-queue/load-hold.ts"
-import { AFTER_MERGE } from "@server/engine-queue/landed.ts"
+import { AFTER_MERGE, RELEASE_RECORDED } from "@server/engine-queue/landed.ts"
 import { PLAN_MAX_AGE_MS, PLAN_MIN_GAP_MS } from "@server/engine-queue/plan.ts"
 import { leadBriefText, NO_WHY } from "@server/engine-queue/starter.ts"
 import { ownInputs } from "@server/engine-queue/own-settings.ts"
@@ -2420,6 +2420,159 @@ Deno.test(`a live item whose PR closed unmerged is started with that reason`, as
     const [row] = await sql`SELECT status, reason, merges, handoff FROM queue_items`
     expect([row.status, row.reason, row.merges]).toEqual([QueueStatus.Queued, reason, null])
     expect(row.handoff).toContain(`- Closed unmerged: ${FINANCY}#11`)
+  })
+})
+
+const RELEASE_REPO = `spy4x/ts-libs`
+const RELEASE_ENTRY = { pr: `${RELEASE_REPO}#7`, head: `a`.repeat(40), release: `minor` }
+const VALID_RECIPE = JSON.stringify({
+  bump: [`deno`, `task`, `bump`, `{version}`],
+  checks: [[`deno`, `task`, `check`]],
+  tag: `v{version}`,
+  jsr: [`@spy4x/platform`],
+})
+
+/** Financy live with one lead, item 1 storing a minor release of ts-libs, merged; issue 2 open. */
+async function mergedRelease(sql: postgres.Sql, recipe?: string) {
+  await liveFinancy(sql, 1)
+  await ownUsage(sql)
+  await settledRow(sql, `${FINANCY}#1`, { merges: [RELEASE_ENTRY] })
+  const fake = github(P1(2))
+  fake.prStates.set(RELEASE_ENTRY.pr, { state: `MERGED` })
+  fake.restIssues.set(`${FINANCY}#1`, { number: 1, state: `closed`, repository_url: `x` })
+  fake.views.set(`${FINANCY}#1`, { ...fake.view(P1(1), FINANCY), state: `CLOSED` })
+  if (recipe !== undefined) fake.mainFiles.set(`${RELEASE_REPO}:.ringmaster/release.json`, recipe)
+  return fake
+}
+
+const releaseRows = (sql: postgres.Sql) =>
+  sql`SELECT source, repo, issue, level, recipe, stage, after FROM queue_releases ORDER BY source`
+
+Deno.test(`a live merged release with a valid recipe is recorded once and takes no lead slot`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await mergedRelease(sql, VALID_RECIPE)
+    const result = await tick(deps(sql, fake))
+    expect(result?.lines).toContain(
+      `landed: queued a minor release of ${RELEASE_REPO} for ${FINANCY}#1`,
+    )
+    const expected = [{
+      source: RELEASE_ENTRY.pr,
+      repo: RELEASE_REPO,
+      issue: `${FINANCY}#1`,
+      level: `minor`,
+      recipe: JSON.parse(VALID_RECIPE),
+      stage: `queued`,
+      after: null,
+    }]
+    expect([...await releaseRows(sql)]).toEqual(expected)
+    // Item 1 takes no slot: issue 2 starts in financy's one, on both passes (no run starts here).
+    const pass = [
+      [DecisionKind.Skipped, `${FINANCY}#1`, RELEASING],
+      [DecisionKind.Start, `${FINANCY}#2`, `next in the queue: p1`],
+    ]
+    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual(pass)
+    const [row] = await sql`SELECT status, reason, merges FROM queue_items
+      WHERE issue = ${FINANCY + `#1`}`
+    expect([row.status, row.reason, row.merges]).toEqual([
+      QueueStatus.Queued,
+      RELEASE_RECORDED,
+      null,
+    ])
+    // The next pass records nothing new and still holds the item, its issue closed.
+    await sql`DELETE FROM tick_decisions`
+    await tick(deps(sql, fake))
+    expect([...await releaseRows(sql)]).toEqual(expected)
+    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual(pass)
+  })
+})
+
+Deno.test(`a release stored again for a recorded PR keeps one row`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await mergedRelease(sql, VALID_RECIPE)
+    await tick(deps(sql, fake))
+    // A later run stores the same merged PR again: its release is recorded already.
+    await sql`UPDATE queue_items SET merges = ${sql.json([RELEASE_ENTRY] as never)}
+      WHERE issue = ${FINANCY + `#1`}`
+    await tick(deps(sql, fake))
+    expect((await releaseRows(sql)).map((row) => row.source)).toEqual([RELEASE_ENTRY.pr])
+    const [row] = await sql`SELECT reason, merges FROM queue_items WHERE issue = ${FINANCY + `#1`}`
+    expect([row.reason, row.merges]).toEqual([RELEASE_RECORDED, null])
+  })
+})
+
+Deno.test(`a live merged release with no recipe goes to a lead with the reason`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await mergedRelease(sql)
+    await tick(deps(sql, fake))
+    expect([...await releaseRows(sql)]).toEqual([])
+    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
+      [DecisionKind.Start, `${FINANCY}#1`, AFTER_MERGE],
+      [DecisionKind.Skipped, `${FINANCY}#2`, `financy has 1 of 1 lead runs`],
+    ])
+    const [row] = await sql`SELECT handoff FROM queue_items WHERE issue = ${FINANCY + `#1`}`
+    expect(row.handoff).toContain(
+      `- ${RELEASE_ENTRY.pr}: cut a minor release of ${RELEASE_REPO} by hand (the tick cannot: ` +
+        `no release recipe in ${RELEASE_REPO})`,
+    )
+  })
+})
+
+/** A `queue_releases` row of financy's issue 1 at `stage`. */
+const ownRelease = (sql: postgres.Sql, stage: string) =>
+  sql`INSERT INTO queue_releases (id, source, repo, issue, level, recipe, stage, created_at,
+      updated_at)
+    VALUES (${uuidV7()}, ${RELEASE_ENTRY.pr}, ${RELEASE_REPO}, ${FINANCY + `#1`}, 'minor',
+      ${sql.json(JSON.parse(VALID_RECIPE))}, ${stage}, ${NOW}, ${NOW})`
+
+Deno.test(`a live item with an unfinished own release and a closed issue stays queued and takes no slot`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql, 1)
+    await ownUsage(sql)
+    // A running lead fills financy's limit of 1.
+    await run(sql, { issue: `${FINANCY}#5` })
+    await settledRow(sql, `${FINANCY}#1`, {})
+    await sql`UPDATE queue_items SET reason = ${RELEASE_RECORDED}`
+    await ownRelease(sql, `bump-pr`)
+    // Issue 1 closed with its merge, so no plan holds it.
+    const fake = github(P1(2), P1(5))
+    fake.views.set(`${FINANCY}#1`, { ...fake.view(P1(1), FINANCY), state: `CLOSED` })
+    await tick(deps(sql, fake))
+    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])[0]).toEqual(
+      [DecisionKind.Skipped, `${FINANCY}#1`, RELEASING],
+    )
+    const [row] = await sql`SELECT status FROM queue_items WHERE issue = ${FINANCY + `#1`}`
+    expect(row.status).toBe(QueueStatus.Queued)
+  })
+})
+
+for (const stage of [`done`, `failed`, `resolved`]) {
+  Deno.test(`a live item whose own release is ${stage} is not held as releasing`, async () => {
+    await withSchema(async (sql) => {
+      await liveFinancy(sql, 1)
+      await ownUsage(sql)
+      await settledRow(sql, `${FINANCY}#1`, {})
+      await ownRelease(sql, stage)
+      await tick(deps(sql, github(P1(1))))
+      expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
+        [DecisionKind.Start, `${FINANCY}#1`, `next in the queue: p1`],
+      ])
+    })
+  })
+}
+
+Deno.test(`a shadow project's merged release reads no recipe and records nothing`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 1)
+    await planned(sql)
+    await settledRow(sql, `${FINANCY}#1`, { merges: [RELEASE_ENTRY] })
+    const fake = github(P1(1))
+    fake.prStates.set(RELEASE_ENTRY.pr, { state: `MERGED` })
+    fake.mainFiles.set(`${RELEASE_REPO}:.ringmaster/release.json`, VALID_RECIPE)
+    await tick(deps(sql, fake))
+    expect([...await releaseRows(sql)]).toEqual([])
+    expect(fake.calls.some((argv) => argv[2]?.includes(`/contents/`))).toBe(false)
+    const [row] = await sql`SELECT merges FROM queue_items WHERE issue = ${FINANCY + `#1`}`
+    expect(row.merges).toEqual([RELEASE_ENTRY])
   })
 })
 

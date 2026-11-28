@@ -2,8 +2,16 @@ import type postgres from "postgres"
 import { expect } from "@std/expect"
 import type { Rows } from "./build.ts"
 import { ghCli } from "./github.ts"
-import { AFTER_MERGE, afterMerge, ISSUE_STILL_OPEN, landedReason, landMerges } from "./landed.ts"
+import {
+  AFTER_MERGE,
+  afterMerge,
+  ISSUE_STILL_OPEN,
+  landedReason,
+  landMerges,
+  RELEASE_RECORDED,
+} from "./landed.ts"
 import { type QueueItem, QueueStatus, type RunMerge } from "./queue.ts"
+import { repoOf } from "./refs.ts"
 import { type FakeGh, fakeGh } from "./testing/fake-gh.ts"
 import { item, running } from "./testing/inputs.ts"
 
@@ -14,14 +22,19 @@ const PR_2 = `spy4x/ringmaster-next#294`
 const HEAD = `a`.repeat(40)
 const LIVE = new Set([`ringmaster-next`])
 
-/** A transaction that records each update's values and answers `count`. */
+/**
+ * A transaction that records each update's values and each release insert's, and answers
+ * `count`. `json` passes its value through, so an insert records the recipe itself.
+ */
 function fakeTx(count = 1) {
   const updates: unknown[][] = []
-  const tx = (_strings: TemplateStringsArray, ...values: unknown[]) => {
-    updates.push(values)
+  const inserts: unknown[][] = []
+  const tx = (strings: TemplateStringsArray, ...values: unknown[]) => {
+    ;(strings[0].includes(`INSERT INTO queue_releases`) ? inserts : updates).push(values)
     return Promise.resolve({ count })
   }
-  return { tx: tx as unknown as postgres.TransactionSql, updates }
+  tx.json = (value: unknown) => value
+  return { tx: tx as unknown as postgres.TransactionSql, updates, inserts }
 }
 
 interface Setup {
@@ -33,12 +46,15 @@ interface Setup {
   live?: ReadonlySet<string>
   runningIssue?: string
   failing?: string[]
+  /** Files of the repositories' default branches, as `FakeGh.mainFiles` keys them. */
+  files?: Record<string, string>
 }
 
 /** One queued row of {@link ISSUE} with `merges`, landed once against a fake `gh`. */
 async function land(setup: Setup = {}) {
   const fake: FakeGh = fakeGh()
   for (const ref of setup.failing ?? []) fake.failing.add(ref)
+  for (const [key, text] of Object.entries(setup.files ?? {})) fake.mainFiles.set(key, text)
   for (const [pr, state] of Object.entries(setup.states ?? {})) fake.prStates.set(pr, { state })
   if (setup.issue) {
     fake.restIssues.set(ISSUE, { number: 261, state: setup.issue, repository_url: `x` })
@@ -50,7 +66,7 @@ async function land(setup: Setup = {}) {
     ...setup.over,
   })
   const rows: Rows = { items: new Map([[ISSUE, row]]), changed: new Set(), handoffGone: new Set() }
-  const { tx, updates } = fakeTx(setup.count)
+  const { tx, updates, inserts } = fakeTx(setup.count)
   const runs = setup.runningIssue
     ? [running({ issue: setup.runningIssue, project: `ringmaster-next` })]
     : []
@@ -62,7 +78,7 @@ async function land(setup: Setup = {}) {
     setup.live ?? LIVE,
     NOW,
   )
-  return { row, rows, lines, updates, fake }
+  return { row, rows, lines, updates, inserts, fake }
 }
 
 const untouched = (row: QueueItem, merges: RunMerge[] = [{ pr: PR_1, head: HEAD }]) => {
@@ -195,14 +211,183 @@ Deno.test(`merged PRs with steps after them queue the item first with those step
       `## After the merge`,
       `The tick saw these PRs merged. Do what each one leaves:`,
       `- ${PR_1}: check the deploy`,
-      `- spy4x/ts-libs#7: cut a minor release of spy4x/ts-libs`,
+      `- spy4x/ts-libs#7: cut a minor release of spy4x/ts-libs by hand (the tick cannot: ` +
+      `no release recipe in spy4x/ts-libs)`,
       `- ${PR_2}: merged, nothing after it`,
     ].join(`\n\n`),
   )
   expect(lines).toEqual([`landed: ${ISSUE}: ${AFTER_MERGE}`])
   expect(afterMerge(rows)).toEqual([ISSUE])
   // The steps decide alone: a closed issue does not end the item.
-  expect(fake.calls.some((argv) => argv[1] === `api`)).toBe(false)
+  expect(fake.calls.some((argv) => argv[2]?.includes(`/issues/`))).toBe(false)
+})
+
+const RECIPE = {
+  bump: [`deno`, `task`, `bump`, `{version}`],
+  checks: [[`deno`, `task`, `check`]],
+  tag: `v{version}`,
+  jsr: [`@spy4x/platform`],
+}
+const TS_LIBS = `spy4x/ts-libs`
+const TS_LIBS_PR = `${TS_LIBS}#7`
+const recipeKey = (repo: string) => `${repo}:.ringmaster/release.json`
+/** The values {@link landMerges} inserts for the release `source` asks for, the id left out. */
+const insertOf = (source: string, level: string, after: string | null) => [
+  source,
+  repoOf(source),
+  ISSUE,
+  level,
+  RECIPE,
+  after,
+  NOW,
+  NOW,
+]
+/** `inserts` without the UUID v7 each starts with, after checking it is one. */
+const withoutIds = (inserts: unknown[][]) =>
+  inserts.map(([id, ...rest]) => {
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+    return rest
+  })
+
+Deno.test(`a merged release with a valid recipe records one queued release and needs no lead`, async () => {
+  const merges: RunMerge[] = [
+    { pr: TS_LIBS_PR, head: HEAD, release: `minor` },
+    { pr: PR_1, head: HEAD },
+  ]
+  const { row, rows, lines, updates, inserts, fake } = await land({
+    merges,
+    states: { [TS_LIBS_PR]: `MERGED`, [PR_1]: `MERGED` },
+    issue: `closed`,
+    files: { [recipeKey(TS_LIBS)]: JSON.stringify(RECIPE) },
+  })
+  expect(row).toMatchObject({ status: QueueStatus.Queued, merges: null, rank: 0 })
+  expect(row.reason).toBe(RELEASE_RECORDED)
+  expect(row.handoff).toBe(`## Handoff\n\nThe earlier run's notes.`)
+  expect(updates).toHaveLength(1)
+  expect(withoutIds(inserts)).toEqual([insertOf(TS_LIBS_PR, `minor`, null)])
+  expect(lines).toEqual([
+    `landed: ${ISSUE}: ${RELEASE_RECORDED}`,
+    `landed: queued a minor release of ${TS_LIBS} for ${ISSUE}`,
+  ])
+  // Not a lead's: no limit lets it through, and the walk does not take it for one.
+  expect(afterMerge(rows)).toEqual([])
+  expect(landedReason(row)).toBeNull()
+  expect(fake.calls.some((argv) => argv[2]?.includes(`/issues/`))).toBe(false)
+})
+
+Deno.test(`a release and a step after it on the same entry record one release with that step`, async () => {
+  const { row, inserts } = await land({
+    merges: [{ pr: TS_LIBS_PR, head: HEAD, release: `patch`, after: `tell the app` }],
+    states: { [TS_LIBS_PR]: `MERGED` },
+    files: { [recipeKey(TS_LIBS)]: JSON.stringify(RECIPE) },
+  })
+  expect(row.reason).toBe(RELEASE_RECORDED)
+  expect(withoutIds(inserts)).toEqual([insertOf(TS_LIBS_PR, `patch`, `tell the app`)])
+})
+
+Deno.test(`a valid release beside a step no recipe does goes to a lead and records nothing`, async () => {
+  const { row, rows, inserts } = await land({
+    merges: [
+      { pr: TS_LIBS_PR, head: HEAD, release: `minor` },
+      { pr: PR_1, head: HEAD, after: `check the deploy` },
+    ],
+    states: { [TS_LIBS_PR]: `MERGED`, [PR_1]: `MERGED` },
+    files: { [recipeKey(TS_LIBS)]: JSON.stringify(RECIPE) },
+  })
+  expect(row.reason).toBe(AFTER_MERGE)
+  expect(inserts).toEqual([])
+  expect(afterMerge(rows)).toEqual([ISSUE])
+  expect(row.handoff).toContain(
+    `- ${TS_LIBS_PR}: cut a minor release of ${TS_LIBS} by its recipe .ringmaster/release.json`,
+  )
+  expect(row.handoff).toContain(`- ${PR_1}: check the deploy`)
+})
+
+Deno.test(`a release whose recipe is missing, not JSON or invalid goes to a lead with the reason`, async () => {
+  const cases: [string | undefined, string][] = [
+    [undefined, `no release recipe in ${TS_LIBS}`],
+    [`{`, `the release recipe in ${TS_LIBS} is not JSON`],
+    [JSON.stringify({ ...RECIPE, extra: 1 }), `the release recipe in ${TS_LIBS} is invalid: `],
+    [JSON.stringify({ ...RECIPE, tag: `v1` }), `the release recipe in ${TS_LIBS} is invalid: `],
+    [JSON.stringify({ ...RECIPE, bump: [] }), `the release recipe in ${TS_LIBS} is invalid: `],
+  ]
+  for (const [text, reason] of cases) {
+    const { row, inserts } = await land({
+      merges: [{ pr: TS_LIBS_PR, head: HEAD, release: `minor` }],
+      states: { [TS_LIBS_PR]: `MERGED` },
+      files: text === undefined ? {} : { [recipeKey(TS_LIBS)]: text },
+    })
+    expect(row.reason).toBe(AFTER_MERGE)
+    expect(inserts).toEqual([])
+    expect(row.handoff).toContain(
+      `- ${TS_LIBS_PR}: cut a minor release of ${TS_LIBS} by hand (the tick cannot: ${reason}`,
+    )
+  }
+})
+
+Deno.test(`a recipe that cannot be read keeps the item merging with one line`, async () => {
+  const { row, lines, updates, inserts } = await land({
+    merges: [{ pr: TS_LIBS_PR, head: HEAD, release: `minor` }],
+    states: { [TS_LIBS_PR]: `MERGED` },
+    failing: [TS_LIBS],
+  })
+  untouched(row, [{ pr: TS_LIBS_PR, head: HEAD, release: `minor` }])
+  expect([updates, inserts]).toEqual([[], []])
+  expect(lines).toEqual([`landed: ${ISSUE} stays merging: gh api failed: HTTP 502: Bad Gateway`])
+})
+
+Deno.test(`releases of two repositories record two rows, reading each recipe once`, async () => {
+  const oko = `spy4x/oko`
+  const merges: RunMerge[] = [
+    { pr: TS_LIBS_PR, head: HEAD, release: `minor` },
+    { pr: `${TS_LIBS}#8`, head: HEAD, release: `patch` },
+    { pr: `${oko}#2`, head: HEAD, release: `major` },
+  ]
+  const { lines, inserts, fake } = await land({
+    merges,
+    states: { [TS_LIBS_PR]: `MERGED`, [`${TS_LIBS}#8`]: `MERGED`, [`${oko}#2`]: `MERGED` },
+    files: {
+      [recipeKey(TS_LIBS)]: JSON.stringify(RECIPE),
+      [recipeKey(oko)]: JSON.stringify(RECIPE),
+    },
+  })
+  expect(withoutIds(inserts)).toEqual([
+    insertOf(TS_LIBS_PR, `minor`, null),
+    insertOf(`${TS_LIBS}#8`, `patch`, null),
+    insertOf(`${oko}#2`, `major`, null),
+  ])
+  expect(lines.slice(1)).toEqual([
+    `landed: queued a minor release of ${TS_LIBS} for ${ISSUE}`,
+    `landed: queued a patch release of ${TS_LIBS} for ${ISSUE}`,
+    `landed: queued a major release of ${oko} for ${ISSUE}`,
+  ])
+  const reads = fake.calls.filter((argv) => argv[2]?.includes(`/contents/`))
+  expect(reads.map((argv) => argv[2])).toEqual([
+    `repos/${TS_LIBS}/contents/.ringmaster/release.json`,
+    `repos/${oko}/contents/.ringmaster/release.json`,
+  ])
+})
+
+Deno.test(`a row the update no longer finds records no release`, async () => {
+  const { row, lines, inserts } = await land({
+    merges: [{ pr: TS_LIBS_PR, head: HEAD, release: `minor` }],
+    states: { [TS_LIBS_PR]: `MERGED` },
+    files: { [recipeKey(TS_LIBS)]: JSON.stringify(RECIPE) },
+    count: 0,
+  })
+  untouched(row, [{ pr: TS_LIBS_PR, head: HEAD, release: `minor` }])
+  expect([lines, inserts]).toEqual([[], []])
+})
+
+Deno.test(`a project in shadow mode reads no recipe and records no release`, async () => {
+  const { row, lines, updates, inserts, fake } = await land({
+    merges: [{ pr: TS_LIBS_PR, head: HEAD, release: `minor` }],
+    states: { [TS_LIBS_PR]: `MERGED` },
+    files: { [recipeKey(TS_LIBS)]: JSON.stringify(RECIPE) },
+    live: new Set([`seed`]),
+  })
+  untouched(row, [{ pr: TS_LIBS_PR, head: HEAD, release: `minor` }])
+  expect([lines, updates, inserts, fake.calls]).toEqual([[], [], [], []])
 })
 
 Deno.test(`merged PRs with nothing after them and a closed or gone issue end the item done`, async () => {

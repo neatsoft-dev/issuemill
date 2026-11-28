@@ -68,7 +68,8 @@ From then on the pass reads nothing of a live project's old queue (`withoutLiveO
 hold, claim, `merges`, watch, `merge_after`, `merge_stopped`, release or `unblock:` chain of its
 issues, and no mirrored red main of its repositories, whose red main is the dispatcher's
 ([live-red-main.ts](../libs/server/engine-queue/live-red-main.ts)). Step 7 never skips its items as
-merging, watching or `the old queue holds it …`; the plan's settled issues and `milestoneFirst`
+merging, watching or `the old queue holds it …` (only as releasing, for its own `queue_releases`:
+[merges that landed](#merges-that-landed)); the plan's settled issues and `milestoneFirst`
 read the new queue only; and its condition wakes read only the new queue's `waits_on` and watches.
 The old rows' handoffs stay: they are text an old lead left for the next run, not a hold, and the
 carry does not copy them. A project in shadow mode reads the old queue as before.
@@ -416,7 +417,7 @@ An item with an unfinished release is skipped like one the old tick merges, and 
 The mirrored idle hold is read, never set: the old engine sets it after an idle streak. A live
 project's hold is set here ([Idle holds](#idle-holds)). A shadow repository gets no claims, merges
 or releases from the new engine; a live project gets its claims and merges from [claims](#claims)
-and [merge on green](#merge-on-green).
+and [merge on green](#merge-on-green), and its releases from [merges that landed](#merges-that-landed).
 
 ## When a pass runs
 
@@ -715,22 +716,36 @@ A run that parks with `merge` entries leaves them on its row (`queue_items.merge
 skips the item as merging while they are there. Each pass that reaches step 5 reads them first
 (`landed.ts`), inside the transaction, so the walk of the same pass decides on the result. Only a
 queued row of a live project with stored merges and no running run on its item is read: one
-`gh pr view --json state` per entry, whose answer must be `OPEN`, `MERGED` or `CLOSED`, and the
-issue's state only for the last two rows. The first row that applies decides:
+`gh pr view --json state` per entry, whose answer must be `OPEN`, `MERGED` or `CLOSED`, the
+recipe `.ringmaster/release.json` of each repository a `release` entry names (once per repository,
+from its default branch: `gh api repos/<repo>/contents/<path>` with the raw media type; a 404 is no
+recipe), and the issue's state only for the last two rows. The first row that applies decides:
 
-| What the tick reads                              | The item                                                          |
-| ------------------------------------------------ | ----------------------------------------------------------------- |
-| A PR or the issue cannot be read                 | Stays merging, one `landed:` line; the next pass reads again      |
-| A PR was closed unmerged                         | Queued first: `its PR <refs> was closed unmerged`                 |
-| A PR is still open                               | Stays merging                                                     |
-| All merged, an entry has `after` or `release`    | Queued first: `its PRs merged; steps after the merge are left`    |
-| All merged, nothing after, the issue closed/gone | `done`: `its PRs merged: <refs>`                                  |
-| All merged, nothing after, the issue open        | Queued first: `its PRs merged, but the issue is still open`       |
+| What the tick reads                                                         | The item                                                       |
+| --------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| A PR, a recipe or the issue cannot be read                                  | Stays merging, one `landed:` line; the next pass reads again   |
+| A PR was closed unmerged                                                    | Queued first: `its PR <refs> was closed unmerged`              |
+| A PR is still open                                                          | Stays merging                                                  |
+| All merged, an entry has `after` without `release`, or a `release` whose recipe is missing or invalid | Queued first: `its PRs merged; steps after the merge are left` |
+| All merged, every entry with `after` or `release` is a release with a valid recipe | Queued first: `its PRs merged; the tick cuts its release`, one `queue_releases` row per release |
+| All merged, nothing after, the issue closed/gone                            | `done`: `its PRs merged: <refs>`                               |
+| All merged, nothing after, the issue open                                   | Queued first: `its PRs merged, but the issue is still open`    |
+
+A recipe is valid when it is JSON of at most 65,536 characters that the old engine's schema
+accepts (`recipe.ts`: `bump`, `checks`, `tag` and `jsr`, unknown keys refused). A recorded release
+is a `queue_releases` row with `stage = 'queued'`, the item as `issue`, the entry's `level`, its
+`after` and the recipe as read; `source` is the merged PR and unique, so recording it twice keeps
+one row. While a live project's release is not `done`, `failed` or `resolved`, step 7 skips its
+item as `the tick finishes its release` and a new plan does not drop it, its issue closed or not.
+Cutting the release is
+[spy4x/ringmaster-next#464](https://github.com/spy4x/ringmaster-next/issues/464); until then the
+row stays `queued`.
 
 Each result clears the stored merges, and a queued one takes rank 0 and adds a section to the
-handoff: which PRs closed, merged or stay open; `## After the merge`, with each PR's `after` and
-`cut a <level> release of <repo>` for its `release`; or the PRs that merged while the issue stays
-open. The start carries the reason, which the row keeps until a run settles it. A run after the
+handoff (a recorded release adds none): which PRs closed, merged or stay open; `## After the
+merge`, with each PR's `after` and, for its `release`, `cut a <level> release of <repo> by its
+recipe .ringmaster/release.json` or `... by hand (the tick cannot: <why>)`; or the PRs that merged
+while the issue stays open. The start carries the reason, which the row keeps until a run settles it. A run after the
 merge counts as `merge_after`: no project limit holds it, and neither its closed issue nor a new
 plan drops it. The lead brief asks a run to put in `after` only what the close-out above does
 not do, because each step there starts a run after the merge.
@@ -1231,6 +1246,7 @@ weights, the mode and the wait; so do the socket and `POST /api/call/engine.prio
 | `tick_load_holds` | One row per held pass: signal, value, limit and what it let through; kept for 30 days |
 | `tick_red_mains`  | One row per red streak the tick has decided, or the dispatcher found on a live project (`repo`, `pipeline`, `issue`, `pushed`), deleted when main is green |
 | `tick_release_steps` | One row per release and stage the tick has recorded (`release_id`, `stage`)         |
+| `queue_releases` | One row per merged PR of a live project that asked for a release with a valid recipe ([merges that landed](#merges-that-landed)): `source`, `repo`, `issue`, `level`, `recipe`, `stage`, `after` |
 | `project_idle_holds` | One row per live project ever held after an idle streak: `until`, ended or not   |
 | `tick_push_marks` | One row per trouble or milestone push sent (`key`, `value`): [trouble pushes](#trouble-pushes) (`gh_failed:<site>`, `dry_pushed`), [milestone pushes](#milestone-pushes) (`stuck_pushed:<repo>:<milestone>:<blocker>`, `milestone_done:<repo>:<title>`) |
 

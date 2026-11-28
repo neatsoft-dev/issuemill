@@ -96,6 +96,20 @@ Deno.test(`a plan that no longer lists an item drops its handoff, a listed item 
   })
 })
 
+Deno.test(`a queued item whose release the tick cuts stays when the plan no longer holds it`, () => {
+  const reason = `its PRs merged; the tick cuts its release`
+  const rows = rowsOf(
+    item(`spy4x/seed#1`, { reason, handoff: `H` }),
+    item(`spy4x/seed#2`, { reason, handoff: `H` }),
+  )
+  replan(rows, plan(), NO_MERGES, [`spy4x/seed#1`])
+  expect(rows.items.get(`spy4x/seed#1`)).toMatchObject({ status: QueueStatus.Queued, reason })
+  expect(rows.items.get(`spy4x/seed#2`)).toMatchObject({
+    status: QueueStatus.Dropped,
+    reason: `no longer a candidate`,
+  })
+})
+
 Deno.test(`a dropped item that finishes a merge is queued again by a plan that lists it`, () => {
   const rows = rowsOf(item(`spy4x/seed#1`, { status: QueueStatus.Dropped, reason: `closed` }))
   replan(rows, plan(`spy4x/seed#1`), { mergeAfter: [`spy4x/seed#1`], mergeStopped: [] })
