@@ -80,6 +80,8 @@ function api(app: postgres.Sql, role: UserRole | null) {
   const route = createEngineRoute({
     auth: testSessionGuards(),
     limit: async (_c, next) => await next(),
+    chat: notHere,
+    chats: notHere,
     now: () => new Date(FIXTURE_NOW),
     overview: notHere,
     project: notHere,

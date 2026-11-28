@@ -2,7 +2,10 @@ import { Hono } from "hono"
 import type { Context, MiddlewareHandler } from "hono"
 import { type } from "arktype"
 import {
+  ChatsQuery,
   ENGINE_ERROR_MESSAGES,
+  type EngineChat,
+  type EngineChatList,
   type EngineOverview,
   type EngineProjectList,
   type EngineRunList,
@@ -51,6 +54,12 @@ export const PROJECT_NOT_FOUND = ENGINE_ERROR_MESSAGES.PROJECT_NOT_FOUND
 /** The answer to a run id that is no UUID, or that names no run. */
 export const RUN_NOT_FOUND = ENGINE_ERROR_MESSAGES.RUN_NOT_FOUND
 
+/** The answer to a chat id that is no UUID, or that names no chat. */
+export const CHAT_NOT_FOUND = ENGINE_ERROR_MESSAGES.CHAT_NOT_FOUND
+
+/** The answer to a chats query that is no {@link ChatsQuery}. */
+export const CHATS_QUERY_INVALID = `Ask for chats with a run's id as run, or with no query.`
+
 const RunId = type(`string.uuid`)
 
 /** The Projects and Limits pages' query: the selected group, a UUID of any version. */
@@ -65,7 +74,10 @@ export const PROJECTS_QUERY_INVALID = `Ask for a group by its id.`
  */
 export const GROUP_NOT_FOUND = `This group doesn't exist, or you're no longer in it.`
 
-/** A run's id from the address: a UUID of any version, as the old engine's are; else `null`. */
+/**
+ * A run's or a chat's id from the address: a UUID of any version, as the old engine's are; else
+ * `null`.
+ */
 export function runId(value: string): string | null {
   const id = RunId(value)
   return id instanceof type.errors ? null : id
@@ -82,6 +94,10 @@ export interface EngineRouteDependencies {
   auth: Pick<SignIn["auth"], "isAuthenticated2FA">
   /** The normal per-user budget the session routes spend too. */
   limit: MiddlewareHandler<APIContext>
+  /** Reads chat `id` as of `now`; `null` when there is no such chat. */
+  chat(id: string, now: Date): Promise<EngineChat | null>
+  /** Reads the chats list as of `now`: those about run `run` only, or every chat for `null`. */
+  chats(now: Date, run: string | null): Promise<EngineChatList>
   /** Reads the overview of all projects as of `now`. */
   overview(now: Date): Promise<EngineOverview>
   /**
@@ -114,8 +130,9 @@ export interface EngineRouteDependencies {
 /**
  * The old engine's state for the SPA's dashboard, mounted at `/api/engine`. Only a signed-in
  * operator with their second factor reaches it; below operator every path answers 404, as the
- * operator area does. Its reads take a project's name or a run's id in the path, and the Spend
- * page's range and the Runs page's filters in their query; any other query string is ignored. It
+ * operator area does. Its reads take a project's name or a run's or chat's id in the path, and the
+ * Spend page's range, the Runs page's filters and the chats list's run in their query; any other
+ * query string is ignored, except by the chats list, which refuses it. It
  * holds reads only: the engine's writes are operations (`features/engine/operations.ts`).
  *
  * - `GET /overview` answers the {@link EngineOverview} of all projects.
@@ -149,6 +166,12 @@ export interface EngineRouteDependencies {
  *   `SPEND_RANGE_INVALID` without a read. Other keys are ignored.
  * - `GET /runs/:id` answers the {@link EngineRunPage}. An id that is no UUID answers 404 without a
  *   read, and so does a run the mirror does not hold.
+ * - `GET /chats?run=<uuid>` answers the {@link EngineChatList}: the 50 chats asked in last, those
+ *   about run `run` only when it is given. A `run` that is no UUID, or any other key, is 400
+ *   `CHATS_QUERY_INVALID` without a read.
+ * - `GET /chats/:id` answers the {@link EngineChat}: its run, its turns and their answers. An id
+ *   that is no UUID answers 404 `CHAT_NOT_FOUND` without a read, and so does a chat that does not
+ *   exist.
  * - `GET /projects/:name/check` answers `{ name, state }`, the {@link ProjectCheck} of a
  *   {@link RepositoryName}, for the "Add project" page's check as you type; any other name is 400
  *   `PROJECT_NAME_INVALID` without a read.
@@ -221,6 +244,20 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
       const id = runId(c.req.param(`id`))
       const run = id === null ? null : await dependencies.run(id, now())
       return run ? c.json(run) : errorResponse(c, `not_found`, { message: RUN_NOT_FOUND })
+    })
+    .get(`/chats`, async (c) => {
+      const query = ChatsQuery(c.req.query())
+      if (query instanceof type.errors) {
+        return errorResponse(c, `bad_request`, { message: CHATS_QUERY_INVALID })
+      }
+      return c.json(await dependencies.chats(now(), query.run ?? null))
+    })
+    .get(`/chats/:id`, async (c) => {
+      const id = runId(c.req.param(`id`))
+      const chat = id === null ? null : await dependencies.chat(id, now())
+      return chat
+        ? c.json(chat)
+        : errorResponse(c, `not_found`, { message: CHAT_NOT_FOUND, reason: `CHAT_NOT_FOUND` })
     })
     .get(`/projects/:name/check`, async (c) => {
       const name = RepositoryName(c.req.param(`name`))

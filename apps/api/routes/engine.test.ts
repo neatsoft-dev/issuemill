@@ -2,6 +2,8 @@ import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import type { MiddlewareHandler } from "hono"
 import {
+  type EngineChat,
+  type EngineChatList,
   type EngineOverview,
   type EngineProjectList,
   type EngineRunList,
@@ -23,6 +25,8 @@ import {
   testSessionGuards,
 } from "../_testing/mutation-requests.ts"
 import {
+  CHAT_NOT_FOUND,
+  CHATS_QUERY_INVALID,
   createEngineRoute,
   ENGINE_NOT_FOUND,
   GROUP_NOT_FOUND,
@@ -45,6 +49,15 @@ const RUN_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530ff2`
 const run = { now: NOW.toISOString(), id: RUN_ID, status: `running` } as EngineRunPage
 const seedPage = { ...overview, project: `seed` } as EngineOverview
 const spendPage = { now: NOW.toISOString(), empty: true } as unknown as EngineSpend
+const CHAT_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530c01`
+const chat: EngineChat = {
+  now: NOW.toISOString(),
+  id: CHAT_ID,
+  createdAt: NOW.toISOString(),
+  about: null,
+  turns: [],
+}
+const chatList: EngineChatList = { now: NOW.toISOString(), chats: [] }
 
 /** A run row as long as the mirror's usually are: a queue title of 70 characters. */
 const listRow = (i: number): RunListRow => ({
@@ -100,6 +113,16 @@ function buildApp(
   const route = createEngineRoute({
     auth: testSessionGuards(),
     limit,
+    chat: (id, now) => {
+      calls.push([`chat`, id, now])
+      if (failing) return Promise.reject(new Error(`relation does not exist`))
+      return Promise.resolve(id === CHAT_ID ? chat : null)
+    },
+    chats: (now, run) => {
+      calls.push([`chats`, now, run])
+      if (failing) return Promise.reject(new Error(`relation does not exist`))
+      return Promise.resolve(chatList)
+    },
     now: () => NOW,
     checkProject: (name) => {
       checks.push(name)
@@ -686,5 +709,96 @@ describe(`engine reads`, () => {
         (await app.request(`${API_URL}/engine/spend`, { headers: sameOriginHeaders })).status,
       ).toBe(200)
     }
+  })
+})
+
+describe(`engine chat reads`, () => {
+  const getChat = (app: ReturnType<typeof buildApp>[`app`], id: string) =>
+    app.request(`${API_URL}/engine/chats/${id}`, { headers: sameOriginHeaders })
+  const getChats = (app: ReturnType<typeof buildApp>[`app`], query = ``) =>
+    app.request(`${API_URL}/engine/chats${query}`, { headers: sameOriginHeaders })
+
+  it(`answers a chat to an operator, read as of now`, async () => {
+    const { app, calls, limited } = buildApp(operator)
+    const response = await getChat(app, CHAT_ID)
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual(chat)
+    expect(calls).toEqual([[`chat`, CHAT_ID, NOW]])
+    expect(limited).toHaveLength(1)
+  })
+
+  it(`answers 404 CHAT_NOT_FOUND for a chat that does not exist`, async () => {
+    const { app, calls } = buildApp(operator)
+    const unknown = `01a1cc62-8ac8-75b4-ba95-0229c4530cff`
+    const response = await getChat(app, unknown)
+
+    expect(response.status).toBe(404)
+    const error = await apiError(response)
+    expect(error.message).toBe(CHAT_NOT_FOUND)
+    expect(error.reason).toBe(`CHAT_NOT_FOUND`)
+    expect(calls).toEqual([[`chat`, unknown, NOW]])
+  })
+
+  it(`answers 404 CHAT_NOT_FOUND for a chat id that is no UUID and reads nothing`, async () => {
+    const { app, calls } = buildApp(operator)
+    for (const id of [`42`, `${CHAT_ID}x`, `%27%3B%20DROP%20TABLE%20chats`, `a`.repeat(5000)]) {
+      const response = await getChat(app, id)
+      expect(response.status, id).toBe(404)
+      expect((await apiError(response)).message, id).toBe(CHAT_NOT_FOUND)
+    }
+    expect(calls).toEqual([])
+  })
+
+  it(`answers 404 to a viewer asking for a chat or the chats, and reads nothing`, async () => {
+    const viewer = buildAuthData({ user: { id: 7, role: UserRole.VIEWER } })
+    const { app, calls, limited } = buildApp(viewer)
+    for (const response of [await getChat(app, CHAT_ID), await getChats(app)]) {
+      expect(response.status).toBe(404)
+      expect((await apiError(response)).message).toBe(ENGINE_NOT_FOUND)
+    }
+    expect(calls).toEqual([])
+    expect(limited).toEqual([])
+  })
+
+  it(`answers every chat to an operator when no run is given`, async () => {
+    const { app, calls } = buildApp(operator)
+    const response = await getChats(app)
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual(chatList)
+    expect(calls).toEqual([[`chats`, NOW, null]])
+  })
+
+  it(`passes the run asked about to the chats' read`, async () => {
+    const { app, calls } = buildApp(operator)
+    const response = await getChats(app, `?run=${RUN_ID}`)
+
+    expect(response.status).toBe(200)
+    expect(calls).toEqual([[`chats`, NOW, RUN_ID]])
+  })
+
+  it(`answers 400 CHATS_QUERY_INVALID to a run that is no UUID or another key, and reads nothing`, async () => {
+    const { app, calls } = buildApp(operator)
+    for (
+      const query of [
+        `?run=42`,
+        `?run=`,
+        `?run=${RUN_ID}&limit=5`,
+        `?q=x`,
+        `?run=${`a`.repeat(5000)}`,
+      ]
+    ) {
+      const response = await getChats(app, query)
+      expect(response.status, query).toBe(400)
+      expect((await apiError(response)).message, query).toBe(CHATS_QUERY_INVALID)
+    }
+    expect(calls).toEqual([])
+  })
+
+  it(`answers 500 when a chat's or the chats' read fails`, async () => {
+    const { app } = buildApp(operator, true)
+    expect((await getChat(app, CHAT_ID)).status).toBe(500)
+    expect((await getChats(app)).status).toBe(500)
   })
 })

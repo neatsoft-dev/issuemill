@@ -25,3 +25,94 @@ export type ChatErrorCode = `CHAT_INVALID` | `CHAT_NOT_FOUND` | `CHAT_BUSY`
 
 /** The audit kind of a chat question; its details hold the chat's and the turn's ids. */
 export const CHAT_QUESTION_ASKED_EVENT = `chat.question_asked`
+
+/** A chat answers at most this many of its newest turns. */
+export const CHAT_TURNS_MAX = 200
+
+/** An answer lists at most this many of its run's newest tool calls. */
+export const CHAT_TOOLS_MAX = 50
+
+/** The chats list holds at most this many chats, those asked in last. */
+export const CHATS_MAX = 50
+
+/** A chat's first question is cut to this many characters in the list. */
+export const CHAT_FIRST_QUESTION_MAX = 200
+
+/** The run a chat asks about, as `GET /api/engine/chats/:id` names it. */
+export interface ChatAbout {
+  id: string
+  name: string
+  issue: string | null
+  /** The queue item's title of the run's issue. */
+  title: string | null
+  /** The status's lowercase name, as the CLI prints it. */
+  status: string
+}
+
+/** One tool call of an answering run: the tool's name and description. Times are ISO. */
+export interface ChatTool {
+  at: string
+  detail: string
+}
+
+/** The read run that answers a turn. Times are ISO. */
+export interface ChatAnswer {
+  runId: string
+  /** The status's lowercase name: `running` while it works. */
+  status: string
+  startedAt: string
+  endedAt: string | null
+  /** Micros, millionths of a dollar; `null` while the run has none. */
+  costMicros: number | null
+  /** The answer: the run's `summary`; `null` while it runs or when it gave none. */
+  text: string | null
+  /** The detail of the run's newest error event; `null` when it has none. */
+  error: string | null
+  /** The newest {@link CHAT_TOOLS_MAX} tool calls, oldest first. */
+  tools: ChatTool[]
+}
+
+/** One question of a chat and its answer, `null` until a run answers it. */
+export interface ChatTurn {
+  id: string
+  text: string
+  askedAt: string
+  answer: ChatAnswer | null
+}
+
+/** One chat, as `GET /api/engine/chats/:id` answers it. Times are ISO. */
+export interface EngineChat {
+  /** The moment the chat was read. */
+  now: string
+  id: string
+  createdAt: string
+  /** The run the chat asks about; `null` for a chat about the engine's data in general. */
+  about: ChatAbout | null
+  /** The newest {@link CHAT_TURNS_MAX} turns, oldest first. */
+  turns: ChatTurn[]
+}
+
+/** One row of the chats list. Times are ISO. */
+export interface ChatListRow {
+  id: string
+  /** The run the chat asks about; `null` for none. */
+  runId: string | null
+  createdAt: string
+  /** Cut to {@link CHAT_FIRST_QUESTION_MAX} characters. */
+  firstQuestion: string
+  lastAskedAt: string
+  /** How many questions the chat holds. */
+  turns: number
+  /** The sum of the answering runs' costs; `null` when none has a cost. */
+  costMicros: number | null
+}
+
+/** The chats list, as `GET /api/engine/chats` answers it: those asked in last first. */
+export interface EngineChatList {
+  /** The moment the list was read. */
+  now: string
+  chats: ChatListRow[]
+}
+
+/** The chats list's query: the run asked about, a UUID of any version. Any other key is refused. */
+export const ChatsQuery = type({ "+": `reject`, "run?": `string.uuid` })

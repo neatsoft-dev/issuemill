@@ -252,8 +252,11 @@ A second `PostToolUse` hook, beside the stop hook, prints every `*.msg` file of 
 model in name order, deleting each after it is printed, and exits with code 2 when it printed one.
 Message ids are UUID v7, so name order is the order they were sent. No writer ever touches a file
 the hook can see, so none is lost. So the model sees each message once, after its next tool call.
-A run inside one long tool call sees the message only when that call ends. The run's page does
-not show messages yet.
+A run inside one long tool call sees the message only when that call ends. The run page's data
+(`GET /api/engine/runs/:id`) lists them as `messages`, oldest first, each `{ id, text, sentAt,
+deliveredAt }`: `deliveredAt` is the earliest kind 13 row naming it, `null` until one exists; a
+run of the old engine has none. The page itself shows them from
+[spy4x/ringmaster#512](https://github.com/spy4x/ringmaster/issues/512).
 
 ### Chat questions
 
@@ -308,6 +311,23 @@ error event and links it, so the owner sees why and can ask again, and the turn 
 pass. No pause and no daily budget stops a chat run: the owner asked, and its own $2 cap bounds it.
 It counts in the spend as every run does. Settling a chat run does nothing: it holds no queue item
 (`settleRun`), and the failure pause counts only lead runs.
+
+Two reads give the chats back (`libs/server/engine-runs/chat-read.ts`), with the same guards as
+every engine read (`apps/api/routes/engine.ts`): a session with the second factor, and anyone
+below operator gets the engine's 404.
+
+- `GET /api/engine/chats/:id` answers the chat: `{ now, id, createdAt, about, turns }`. `about`
+  is the run asked about (`{ id, name, issue, title, status }`), `null` for a chat about the
+  engine's data. `turns` holds the newest 200, oldest first, each `{ id, text, askedAt, answer }`;
+  `answer` is `null` until a run answers, else `{ runId, status, startedAt, endedAt, costMicros,
+  text, error, tools }`: `text` the run's `summary` (`null` while it runs or when it gave none),
+  `error` its newest error event, `tools` its newest 50 tool calls, oldest first. An id that is no
+  UUID, or no chat, answers 404 `CHAT_NOT_FOUND`.
+- `GET /api/engine/chats` answers `{ now, chats }`: the 50 chats asked in last, each `{ id, runId,
+  createdAt, firstQuestion, lastAskedAt, turns, costMicros }`, the first question cut to 200
+  characters and the cost the sum of its answering runs' costs (`null` when none has one).
+  `?run=<id>` keeps the chats about that run. A `run` that is no UUID, or any other key, answers
+  400 `CHATS_QUERY_INVALID`'s message without a read.
 
 ## Units and state
 

@@ -114,6 +114,7 @@ Deno.test(`a running run, read through the API's camelCase client, gives the old
       // The planning run starts before it and the finished one after it.
       previousId: PLAN_RUN_ID,
       nextId: DONE_RUN_ID,
+      messages: [],
     })
   })
 })
@@ -305,6 +306,40 @@ Deno.test(`a run of the new engine shows its own note on the timeline`, async ()
     expect(page?.events).toEqual([
       { at: at.toISOString(), kind: `note`, detail: `merged the first step` },
     ])
+  })
+})
+
+Deno.test(`a run of the new engine lists the owner's messages oldest first, each delivered at its earliest delivery`, async () => {
+  await withMirror(async (sql, app) => {
+    await insertRun(sql, RUN)
+    const first = `0197a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a01`
+    const second = `0197a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a02`
+    const at = (minute: number) => new Date(`2026-11-11T21:${minute}:00.000Z`)
+    const message = (id: string, text: string, sent: Date) =>
+      sql`INSERT INTO run_events (id, run_id, at, kind, detail)
+        VALUES (${id}, ${RUN.id}, ${sent}, ${RunEventKind.MessageRequest}, ${text})`
+    await message(second, `and the second`, at(20))
+    await message(first, `look at the CI log first`, at(10))
+    // A failed record delivers a message twice: the newer delivery is recorded first here.
+    await addEvent(sql, RUN.id, RunEventKind.MessageDelivered, first, at(16))
+    await addEvent(sql, RUN.id, RunEventKind.MessageDelivered, first, at(15))
+    await addEvent(sql, RUN.id, RunEventKind.Note, first, at(17))
+    const page = await readEngineRun(app, RUN.id, NOW)
+    expect(page?.messages).toEqual([
+      {
+        id: first,
+        text: `look at the CI log first`,
+        sentAt: at(10).toISOString(),
+        deliveredAt: at(15).toISOString(),
+      },
+      { id: second, text: `and the second`, sentAt: at(20).toISOString(), deliveredAt: null },
+    ])
+  })
+})
+
+Deno.test(`a run of the old engine lists no messages`, async () => {
+  await withMirror(async (_sql, app) => {
+    expect((await readEngineRun(app, RUN_ID, NOW))?.messages).toEqual([])
   })
 })
 

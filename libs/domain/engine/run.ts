@@ -108,6 +108,17 @@ export interface EngineRunPage {
   previousId: string | null
   /** The run that started just after this one, in the Runs page's order; `null` at the end. */
   nextId: string | null
+  /** The owner's messages to a run of the new engine, oldest first; `[]` for the mirror's runs. */
+  messages: RunMessage[]
+}
+
+/** A message the owner sent a run (`engine.run.message`). Times are ISO. */
+export interface RunMessage {
+  id: string
+  text: string
+  sentAt: string
+  /** When the supervisor first wrote it to the run's messages folder; `null` until then. */
+  deliveredAt: string | null
 }
 
 /** The payload of `engine.run.stop` besides the run's `id`: wrap up and stop, or stop now. */

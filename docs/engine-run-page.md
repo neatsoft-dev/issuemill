@@ -17,6 +17,10 @@ changes rows, so the status, the activity line and the cost follow a running run
 | `GET /api/engine/runs/:id`         | The SPA's read. Anyone below operator gets 404, and no read.   |
 | `GET /api/admin/engine/runs/:id`   | The admin app's read.                                          |
 
+Both reads hold `messages` too: the owner's messages to a run of the new engine, each with when it
+was delivered ([engine-runs.md](engine-runs.md#messages)); the page shows them from
+[spy4x/ringmaster#512](https://github.com/spy4x/ringmaster/issues/512).
+
 An id that is no UUID, or a run neither the mirror nor the new engine holds, answers 404, and the page says "Run not
 found". The run a run picks up from links to its own page. The project shows as text, since there
 are no project pages.

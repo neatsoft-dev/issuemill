@@ -1,0 +1,179 @@
+/**
+ * The owner's chats read back (docs/engine-runs.md, "Chat questions"): one chat with its turns and
+ * each turn's answering run, and the list of chats. Only `chats`, `chat_turns`, `runs`,
+ * `run_events` and `queue_items` are read, each read in one read-only snapshot.
+ *
+ * @module
+ */
+import type postgres from "postgres"
+import {
+  CHAT_FIRST_QUESTION_MAX,
+  CHAT_TOOLS_MAX,
+  CHAT_TURNS_MAX,
+  type ChatAnswer,
+  type ChatListRow,
+  CHATS_MAX,
+  type ChatTool,
+  type EngineChat,
+  type EngineChatList,
+} from "@domain/engine"
+import { isoTime } from "@server/engine-overview/days.ts"
+import { MAX_TEXT, parseReport } from "@server/engine-run/report.ts"
+import { RunEventKind, RunStatus, STATUS_NAMES } from "./run.ts"
+
+const numberOrNull = (value: number | string | null) => value === null ? null : Number(value)
+
+/**
+ * Chat `id` as of `now`, or `null` when there is no such chat: the run it asks about, and its
+ * newest {@link CHAT_TURNS_MAX} turns oldest first, each with its answering run's status, times,
+ * cost, `summary` as the answer, newest error and newest {@link CHAT_TOOLS_MAX} tool calls. `id`
+ * must be a UUID: the route checks it first. Texts are cut to {@link MAX_TEXT} in the query.
+ */
+export async function readChat(
+  sql: postgres.Sql,
+  id: string,
+  now: Date,
+): Promise<EngineChat | null> {
+  return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
+    const db = tx as unknown as postgres.Sql
+    const [chat] = await db<
+      {
+        id: string
+        createdAt: Date
+        runId: string | null
+        name: string | null
+        issue: string | null
+        title: string | null
+        status: RunStatus | null
+      }[]
+    >`
+      SELECT c.id, c.created_at AS "createdAt", c.run_id AS "runId", r.name, r.issue, r.status,
+        left(q.title, ${MAX_TEXT}) AS title
+      FROM chats c LEFT JOIN runs r ON r.id = c.run_id LEFT JOIN queue_items q ON q.issue = r.issue
+      WHERE c.id = ${id}`
+    if (!chat) return null
+    const turns = await db<
+      {
+        id: string
+        text: string
+        askedAt: Date
+        runId: string | null
+        status: RunStatus | null
+        startedAt: Date | null
+        endedAt: Date | null
+        costMicros: string | number | null
+        resultJson: string | null
+      }[]
+    >`
+      SELECT * FROM (
+        SELECT t.id, t.text, t.asked_at AS "askedAt", t.run_id AS "runId", r.status,
+          r.started_at AS "startedAt", r.ended_at AS "endedAt", r.cost_micros AS "costMicros",
+          r.result::text AS "resultJson"
+        FROM chat_turns t LEFT JOIN runs r ON r.id = t.run_id
+        WHERE t.chat_id = ${id}
+        ORDER BY t.asked_at DESC, t.id DESC LIMIT ${CHAT_TURNS_MAX}
+      ) newest ORDER BY "askedAt", id`
+    const runIds = turns.flatMap((turn) => turn.runId === null ? [] : [turn.runId])
+    const events = runIds.length === 0 ? [] : await db<
+      { runId: string; kind: RunEventKind; at: Date; detail: string }[]
+    >`
+      SELECT "runId", kind, at, detail FROM (
+        SELECT run_id AS "runId", kind, at, id, left(detail, ${MAX_TEXT}) AS detail,
+          row_number() OVER (PARTITION BY run_id, kind ORDER BY id DESC) AS n
+        FROM run_events
+        WHERE run_id = ANY(${runIds}::uuid[])
+          AND kind IN (${RunEventKind.Error}, ${RunEventKind.Tool})
+      ) newest
+      WHERE (kind = ${RunEventKind.Tool} AND n <= ${CHAT_TOOLS_MAX})
+        OR (kind = ${RunEventKind.Error} AND n = 1)
+      ORDER BY id`
+    const errors = new Map<string, string>()
+    const tools = new Map<string, ChatTool[]>()
+    for (const event of events) {
+      if (event.kind === RunEventKind.Error) errors.set(event.runId, event.detail)
+      else {
+        const list = tools.get(event.runId) ?? []
+        list.push({ at: event.at.toISOString(), detail: event.detail })
+        tools.set(event.runId, list)
+      }
+    }
+    return {
+      now: now.toISOString(),
+      id: chat.id,
+      createdAt: chat.createdAt.toISOString(),
+      about: chat.runId === null || chat.status === null ? null : {
+        id: chat.runId,
+        name: chat.name!,
+        issue: chat.issue,
+        title: chat.title,
+        status: STATUS_NAMES[chat.status],
+      },
+      turns: turns.map((turn) => ({
+        id: turn.id,
+        text: turn.text,
+        askedAt: turn.askedAt.toISOString(),
+        answer: turn.runId === null || turn.status === null ? null : {
+          runId: turn.runId,
+          status: STATUS_NAMES[turn.status],
+          startedAt: turn.startedAt!.toISOString(),
+          endedAt: isoTime(turn.endedAt),
+          costMicros: numberOrNull(turn.costMicros),
+          text: parseReport(turn.resultJson)?.summary ?? null,
+          error: errors.get(turn.runId) ?? null,
+          tools: tools.get(turn.runId) ?? [],
+        } satisfies ChatAnswer,
+      })),
+    }
+  }) as EngineChat | null
+}
+
+/**
+ * The {@link CHATS_MAX} chats asked in last as of `now`, those about run `runId` only when it is
+ * not `null`: each with its first question cut to {@link CHAT_FIRST_QUESTION_MAX} characters, its
+ * last question's time, its number of turns and the sum of its answering runs' costs.
+ */
+export async function readChats(
+  sql: postgres.Sql,
+  runId: string | null,
+  now: Date,
+): Promise<EngineChatList> {
+  return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
+    const db = tx as unknown as postgres.Sql
+    const rows = await db<
+      {
+        id: string
+        runId: string | null
+        createdAt: Date
+        firstQuestion: string | null
+        lastAskedAt: Date | null
+        turns: number
+        costMicros: string | number | null
+      }[]
+    >`
+      SELECT c.id, c.run_id AS "runId", c.created_at AS "createdAt",
+        left(f.text, ${CHAT_FIRST_QUESTION_MAX}) AS "firstQuestion", s.last AS "lastAskedAt",
+        s.turns, s.cost AS "costMicros"
+      FROM chats c
+      CROSS JOIN LATERAL (
+        SELECT max(t.asked_at) AS last, count(*)::int4 AS turns, sum(r.cost_micros) AS cost
+        FROM chat_turns t LEFT JOIN runs r ON r.id = t.run_id WHERE t.chat_id = c.id
+      ) s
+      LEFT JOIN LATERAL (
+        SELECT text FROM chat_turns WHERE chat_id = c.id ORDER BY asked_at, id LIMIT 1
+      ) f ON true
+      ${runId === null ? db`` : db`WHERE c.run_id = ${runId}`}
+      ORDER BY coalesce(s.last, c.created_at) DESC, c.id DESC LIMIT ${CHATS_MAX}`
+    return {
+      now: now.toISOString(),
+      chats: rows.map((row): ChatListRow => ({
+        id: row.id,
+        runId: row.runId,
+        createdAt: row.createdAt.toISOString(),
+        firstQuestion: row.firstQuestion ?? ``,
+        lastAskedAt: (row.lastAskedAt ?? row.createdAt).toISOString(),
+        turns: row.turns,
+        costMicros: numberOrNull(row.costMicros),
+      })),
+    }
+  }) as EngineChatList
+}

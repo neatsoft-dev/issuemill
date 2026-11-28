@@ -60,6 +60,7 @@ function page(over: Partial<EngineRunPage> = {}): EngineRunPage {
     needsYou: [],
     previousId: null,
     nextId: null,
+    messages: [],
     ...over,
   }
 }

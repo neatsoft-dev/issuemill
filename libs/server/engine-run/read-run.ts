@@ -11,6 +11,7 @@ import {
   type RunEvent,
   type RunLesson,
   type RunLink,
+  type RunMessage,
   type RunMode,
   TIMELINE_KINDS,
 } from "@domain/engine"
@@ -103,6 +104,7 @@ export function toRunPage(
     needsYou: [],
     previousId: null,
     nextId: null,
+    messages: [],
   }
 }
 
@@ -243,5 +245,25 @@ export async function readNewRun(
     ...page,
     stop: await readRunStop(sql, id),
     stoppable: row.status === RunStatus.Running,
+    messages: await readMessages(sql, id),
   }
+}
+
+/**
+ * Every message the owner sent run `id`, oldest first, each delivered at its earliest
+ * `MessageDelivered` event naming it (a failed record can deliver one twice), else `null`.
+ */
+async function readMessages(sql: postgres.Sql, id: string): Promise<RunMessage[]> {
+  const rows = await sql<{ id: string; at: Date; detail: string; deliveredAt: Date | null }[]>`
+    SELECT m.id, m.at, left(m.detail, ${MAX_TEXT}) AS detail,
+      (SELECT min(d.at) FROM run_events d WHERE d.run_id = ${id}
+        AND d.kind = ${RunEventKind.MessageDelivered} AND d.detail = m.id::text) AS "deliveredAt"
+    FROM run_events m WHERE m.run_id = ${id} AND m.kind = ${RunEventKind.MessageRequest}
+    ORDER BY m.id`
+  return rows.map((row) => ({
+    id: row.id,
+    text: row.detail,
+    sentAt: row.at.toISOString(),
+    deliveredAt: isoTime(row.deliveredAt),
+  }))
 }

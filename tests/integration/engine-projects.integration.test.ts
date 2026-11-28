@@ -79,6 +79,8 @@ function api(app: postgres.Sql, who: { id: number; role: UserRole } | null) {
   const route = createEngineRoute({
     auth: testSessionGuards(),
     limit: async (_c, next) => await next(),
+    chat: () => Promise.reject(new Error(`not read here`)),
+    chats: () => Promise.reject(new Error(`not read here`)),
     now: () => NOW,
     overview: () => Promise.reject(new Error(`not read here`)),
     project: () => Promise.reject(new Error(`not read here`)),
