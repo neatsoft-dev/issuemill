@@ -14,6 +14,7 @@ import { EMPTY_PARK_RUNS, type EndedRun } from "./holds.ts"
 import { readOwnIdleHolds } from "./idle-hold.ts"
 import { type Inputs, planningOf, readPaused, type Usage, USAGE_MAX_AGE_MS } from "./mirror.ts"
 import { projectOf } from "./refs.ts"
+import { readRanking } from "./standings.ts"
 import { accountStop } from "./stops.ts"
 import { liveProjects, readPlanInputs } from "./store.ts"
 
@@ -174,7 +175,8 @@ export async function readOwnRuns(tx: postgres.Sql, live: ReadonlySet<string>): 
  * the mirror gives no lead limit keeps its mirrored planning order and input too, so it is not
  * planned again on every pass. A focus repository's planning input is the starter's own
  * (`tick_plan_inputs`) when that is newer than the mirrored one, and so is its order once a
- * planning run's answer gave one (`apply-plan.ts`). The `live` projects' idle holds, empty-park
+ * planning run's answer gave one (`apply-plan.ts`). The ranking (`standings.ts`) reads the same
+ * priorities. The `live` projects' idle holds, empty-park
  * rests and the finishing count read the own runs too ({@link withOwnRuns}).
  */
 export async function ownInputs(
@@ -248,6 +250,7 @@ export async function ownInputs(
       groupHolds: await readGroupHolds(tx, now),
       focus,
       focusToday,
+      ranking: await readRanking(tx, priorities, now),
     },
     live,
     await readOwnRuns(tx, live),

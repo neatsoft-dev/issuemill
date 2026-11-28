@@ -252,7 +252,8 @@ The rest runs in one transaction; another tick running at the same time makes th
 7. **Each item already `waiting`** in the shadow queue gets one `skipped` row, `it waits in the new
    queue`, before the walk below. It takes no slot and counts in no total, so the pass ends as it
    would without the row. The parity report reads it ([engine-parity.md](engine-parity.md)).
-   **Each queued item**, the focus's first and each group by rank, then gets one row:
+   **Each queued item**, the focus's first and each group by rank (on a pass with a live project,
+   in the order of [the ranking](#the-ranking)), then gets one row:
    - `skipped`, checked first, before the load hold, any slot or the ceiling: the old tick merges
      its PR in code when the checks pass (its old queue row has `merges` set and is `queued`, or
      `waiting` and queued again by the old `requeueWaiting` in the same pass, read for a project in
@@ -1254,11 +1255,36 @@ ends at the next engine-local midnight (UTC+7, as `engine_local_day`), one alrea
 end, one off is `NULL`. It also writes an `audit_events` row of kind `engine.priorities_set` with
 `{ old, new }` in `details`, and an engine change notification. Two sets at once take one lock.
 
-Only a pass with a live project reads them, for the order of its focus and "Focus today"; with no
-project live, the tick keeps the mirrored ones. Weight, share mode and longest wait are stored and
-set, but no pass ranks by them yet: the new engine has not ported the old engine's `rankProjects`.
+Only a pass with a live project reads them, for the order of its focus, "Focus today" and the
+ranking below; with no project live, the tick keeps the mirrored ones and the rank order.
 The [Priorities page](priorities-page.md) sets all of them: the order, "Focus today", the
 weights, the mode and the wait; so do the socket and `POST /api/call/engine.priorities.set`.
+
+### The ranking
+
+A pass with a live project orders its queued items across projects as the old engine's
+`scheduledItems` did (`libs/server/engine-queue/rank.ts`, ported from spy4x/ringmaster
+`src/priorities.ts`): items queued to unblock another one first, by rank, then the rest one at a
+time, each from the project ranked first among those with items left, in that project's rank
+order. After each pick the project counts one more run running and one more run hour, so the
+next pick sees it. The focus's items still go first after that (step 7 above). A project ranks,
+highest first:
+
+1. **Longest wait**: it has weight above 0, no lead or planning run running, and none started in
+   the last `waitHours` hours (or never); the oldest last start first. A wait of 0 turns it off.
+2. **Focus today** on, by the order.
+3. **Weight above 0**: in `share` mode by fewest run hours per weight, in `strict` mode by the
+   order.
+4. **Weight 0**, by the order: its items come after every other project's, so one starts only when
+   the walk skips every item before it. The exception, as in the old engine: a weight-0 project in
+   the focus (first in the order, or "Focus today" on) still goes first, because the focus's items
+   are moved ahead after the ranking.
+
+The order breaks every tie. A project with no priorities (not registered) competes with weight 1,
+after every registered one. Run hours are each lead or planning run's overlap with the last 24
+hours, a running run counting up to now, read in the tick's transaction from both engines' runs
+(`engine_runs` and `runs`, a run in both counting once); the last start and the runs running
+come from the same rows (`libs/server/engine-queue/standings.ts`).
 
 ## Tables
 

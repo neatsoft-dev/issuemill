@@ -82,6 +82,7 @@ import {
 import { heldMerges, liveMains, shadowMains, shadowStep } from "./red-main.ts"
 import { neededPipelines, repoOf, startDateHold, textBlockers } from "./refs.ts"
 import { heldReleases, releaseSteps } from "./releases.ts"
+import { scheduledItems } from "./rank.ts"
 import { ceilingFull, noLeadRoom, type Slot } from "./room.ts"
 import { resumable, staleClaims } from "./stale.ts"
 import { ownInputs } from "./own-settings.ts"
@@ -598,7 +599,8 @@ function passEnd(
 
 /**
  * Records each item already waiting as a `skipped` row that takes no slot and counts in no total,
- * then decides each queued item, the focus's first and each group by rank: see {@link tick}.
+ * then decides each queued item, the focus's first and each group in the `scheduledItems` order:
+ * see {@link tick}.
  * Answers `null` when a full ceiling ended the pass, with its `stopped` row written.
  */
 async function pass(
@@ -620,8 +622,9 @@ async function pass(
     const reason = watching.has(item.issue) ? WATCHING : WAITS_IN_QUEUE
     decide({ kind: DecisionKind.Skipped, reason, ...of(item) })
   }
-  const ranked = [...rows.items.values()].filter((item) => item.status === QueueStatus.Queued)
+  const byRank = [...rows.items.values()].filter((item) => item.status === QueueStatus.Queued)
     .sort((a, b) => a.rank - b.rank || a.issue.localeCompare(b.issue))
+  const ranked = scheduledItems(byRank, inputs.ranking, state.now)
   // Read before the walk, which moves items out of the queue.
   const blockers = focusBlockers([...rows.items.values()], state.focus)
   const focused = (item: QueueItem) => inFocus(item, state.focus, blockers)

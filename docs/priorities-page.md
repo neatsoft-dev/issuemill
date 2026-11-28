@@ -3,9 +3,7 @@
 Priorities is where the administrator orders the projects, the first getting the next free run,
 turns "Focus today" on or off for each, sets each one's weight, and picks the share mode and the
 longest wait ([Set the priorities](engine-queue.md#set-the-priorities)). The engine stores all of
-them; it ranks free runs by the weights, the share mode and the longest wait once
-[#393](https://github.com/spy4x/ringmaster/issues/393) lands, and till then by the order and
-Focus today only.
+them and ranks free runs by all of them ([The ranking](engine-queue.md#the-ranking)).
 
 **You need:** an account with the operator role or higher, and its second factor, to open it; a
 save needs the administrator role (an operator or supervisor gets 403 `ENGINE_ADMIN_ONLY`).
@@ -36,10 +34,10 @@ when no other project has work, unless Focus today is on for it.
 
 A group "Sharing" follows, a card of its own: "Share mode" (Share or Strict) and "Longest wait"
 (0 to 48 hours, 0 shown as "Off"), each with a hint, tied to its control, that says what the
-value chosen does. The hints follow the old engine's ranking, which #393 ports: share splits free
-runs by weight over the last 24 hours, ties by the order; strict goes by the order; with a longest
-wait on, a project with weight above 0, work waiting, nothing running and no run started in that
-many hours goes first.
+value chosen does. The hints follow the engine's ranking: share splits free runs by weight over
+the last 24 hours, ties by the order; strict goes by the order; with a longest wait on, a project
+with weight above 0, work waiting, nothing running and no run started in that many hours goes
+first.
 
 With no project the page offers "Add project". Before the first read it shows the loading
 skeleton, and a failed read (or a read from an older server, which carries no priorities) shows

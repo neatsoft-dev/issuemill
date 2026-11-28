@@ -1,0 +1,155 @@
+/**
+ * Which project gets the next free lead run when several want one, ported from the old engine's
+ * `rankProjects` and `scheduleItems` (spy4x/ringmaster `src/priorities.ts`). Precedence, highest
+ * first: the longest wait, "Focus today", then weight (share mode) or the order (strict mode),
+ * then the order breaks ties (docs/engine-queue.md, "Set the priorities"). `scheduledItems` is the old
+ * `scheduledItems` of `src/agent-run.ts`: the order a pass tries its queued items in. Pure.
+ *
+ * @module
+ */
+import { DEFAULT_WEIGHT, type Priorities } from "@domain/engine"
+import { isUnblock, type QueueItem } from "./queue.ts"
+
+/** The window run hours are counted over, in hours. */
+export const WINDOW_HOURS = 24
+/** The run hours one start is assumed to take while the rest of the queue is ordered. */
+export const START_HOURS = 1
+
+/** The global settings the ranking reads: the share mode and the longest wait (0: off). */
+export type Policy = Pick<Priorities, `mode` | `waitHours`>
+
+/** One project as the ranking sees it. */
+export interface Standing {
+  name: string
+  /** Its place in the order, 0 first. */
+  position: number
+  weight: number
+  /** Whether "Focus today" is on now. */
+  focused: boolean
+  /** Lead and planning run hours in the last {@link WINDOW_HOURS} hours. */
+  runHours: number
+  /** When its last lead or planning run started, in ms, or `null` for never. */
+  lastStart: number | null
+  /** Lead and planning runs running now. */
+  running: number
+}
+
+/** What the ranking needs on a pass: the policy and every registered project's standing. */
+export interface Ranking {
+  policy: Policy
+  standings: Standing[]
+}
+
+/** Why a project is placed where it is. */
+export type Reason = `wait` | `focus` | `share` | `order` | `spare`
+
+/**
+ * The project's tier (lower first) and reason. The longest wait covers a project with queued work,
+ * weight above 0, nothing running, and no start in `waitHours` hours.
+ */
+function tier(
+  p: Standing,
+  policy: Policy,
+  now: number,
+  queued: boolean,
+): { tier: number; reason: Reason } {
+  const waited = p.lastStart === null || now - p.lastStart >= policy.waitHours * 3600_000
+  if (queued && policy.waitHours > 0 && p.weight > 0 && p.running === 0 && waited) {
+    return { tier: 0, reason: `wait` }
+  }
+  if (p.focused) return { tier: 1, reason: `focus` }
+  if (p.weight === 0) return { tier: 3, reason: `spare` }
+  return { tier: 2, reason: policy.mode === `share` ? `share` : `order` }
+}
+
+/**
+ * `standings` in the order they get the next free run, each with its reason. Within a tier: the
+ * longest wait by oldest start (never first), share by run hours per weight, then the order.
+ * `queued` says whether a project has queued work; one without never takes the longest wait.
+ */
+export function rankProjects(
+  standings: readonly Standing[],
+  policy: Policy,
+  now: number,
+  queued: (name: string) => boolean = () => true,
+): { standing: Standing; reason: Reason }[] {
+  const keyed = standings.map((standing) => ({
+    standing,
+    ...tier(standing, policy, now, queued(standing.name)),
+  }))
+  const share = (p: Standing) => p.weight > 0 ? p.runHours / p.weight : Infinity
+  return keyed.sort((a, b) =>
+    a.tier - b.tier ||
+    (a.tier === 0 ? (a.standing.lastStart ?? -1) - (b.standing.lastStart ?? -1) : 0) ||
+    (a.reason === `share` ? share(a.standing) - share(b.standing) : 0) ||
+    a.standing.position - b.standing.position
+  ).map(({ standing, reason }) => ({ standing, reason }))
+}
+
+/**
+ * `items` (in queue order) reordered across projects: each next item comes from the project
+ * {@link rankProjects} puts first among those with items left, as if that project had just started
+ * a run of {@link START_HOURS}; an item keeps its place among its own project's items. A project
+ * without a standing competes with weight {@link DEFAULT_WEIGHT}, after every known project in the
+ * order, unfocused, never started.
+ */
+export function scheduleItems<T>(
+  items: readonly T[],
+  projectOf: (item: T) => string,
+  standings: readonly Standing[],
+  policy: Policy,
+  now: number,
+): T[] {
+  const queues = new Map<string, T[]>()
+  for (const item of items) {
+    const name = projectOf(item)
+    queues.set(name, [...queues.get(name) ?? [], item])
+  }
+  const known = new Map(standings.map((s) => [s.name, s]))
+  const live = [...queues.keys()].map((name, i) =>
+    structuredClone(
+      known.get(name) ?? {
+        name,
+        position: standings.length + i,
+        weight: DEFAULT_WEIGHT,
+        focused: false,
+        runHours: 0,
+        lastStart: null,
+        running: 0,
+      },
+    )
+  )
+  const out: T[] = []
+  while (out.length < items.length) {
+    const next = rankProjects(live.filter((s) => queues.get(s.name)!.length > 0), policy, now)[0]
+      .standing
+    out.push(queues.get(next.name)!.shift()!)
+    next.running++
+    next.runHours += START_HOURS
+  }
+  return out
+}
+
+/**
+ * `items` (queued, by rank) in the order a pass tries them across projects, as the old engine's
+ * `scheduledItems`: items queued to unblock another one first, by rank, then the rest by
+ * `ranking` ({@link scheduleItems}). Without a ranking (a pass with no live project) the rank
+ * order stays.
+ */
+export function scheduledItems(
+  items: readonly QueueItem[],
+  ranking: Ranking | undefined,
+  now: Date,
+): QueueItem[] {
+  if (!ranking) return [...items]
+  return [
+    ...items.filter((item) => isUnblock(item.source)),
+    ...scheduleItems(
+      items.filter((item) => !isUnblock(item.source)),
+      (item) => item.project,
+      ranking.standings,
+      ranking.policy,
+      now.getTime(),
+    ),
+  ]
+}

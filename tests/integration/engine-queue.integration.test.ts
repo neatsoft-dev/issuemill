@@ -5052,3 +5052,161 @@ for (const stage of [`done`, `failed`, `resolved`]) {
     })
   })
 }
+
+const HOURS = (n: number) => new Date(NOW.getTime() - n * 3600_000)
+
+/** Adds a run of the old engine on financy from `start` to `end` (`null`: running). */
+const oldRun = (
+  sql: postgres.Sql,
+  start: Date,
+  end: Date | null,
+  over: { id?: string; mode?: number; project?: string | null; cwd?: string } = {},
+) =>
+  sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, issue, deadline_sec,
+      budget_micros, max_turns, allow, started_at, ended_at, status, project)
+    VALUES (${over.id ?? uuidV7()}, 'lead', ${over.mode ?? 3}, 'opus', 'medium',
+      ${over.cwd ?? `/home/me/sync/code`}, NULL, 600, 1000000, 10, '[]', ${start}, ${end},
+      ${end === null ? `running` : `done`},
+      ${over.project === undefined ? `financy` : over.project})`
+
+/** Adds a run of the new engine from `start` to `end` (`null`: running). */
+const ownRun = (
+  sql: postgres.Sql,
+  start: Date,
+  end: Date | null,
+  over: { id?: string; mode?: number; issue?: string | null; cwd?: string } = {},
+) =>
+  sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+      max_turns, started_at, ended_at, status, issue)
+    VALUES (${over.id ?? uuidV7()}, 'lead', ${over.mode ?? 3}, 'opus', 'medium',
+      ${over.cwd ?? `/home/me/sync/code`}, 10800, 100000000, 99999, ${start}, ${end},
+      ${end === null ? 1 : 2}, ${over.issue === undefined ? `${FINANCY}#1` : over.issue})`
+
+/** The standing of `name` in a live pass's ranking, without its name, position and weight. */
+async function usageOf(sql: postgres.Sql, name: string) {
+  const ranking = (await livePassInputs(sql)).ranking!
+  const { runHours, lastStart, running } = ranking.standings.find((s) => s.name === name)!
+  return { runHours, lastStart: lastStart === null ? null : new Date(lastStart), running }
+}
+
+Deno.test(`the ranking counts both engines' lead and planning hours in the last 24 hours, a running run up to now`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    // 4 of its 10 hours fall in the window.
+    await oldRun(sql, HOURS(30), HOURS(20))
+    // A planning run of the new engine in financy's folder, running for 2 hours.
+    await ownRun(sql, HOURS(2), null, { mode: 4, issue: null, cwd: `/home/me/sync/code/financy` })
+    // Neither a read nor a write run takes a lead slot.
+    await ownRun(sql, HOURS(5), HOURS(1), { mode: 1 })
+    await oldRun(sql, HOURS(5), HOURS(1), { mode: 2 })
+    expect(await usageOf(sql, `financy`)).toEqual({
+      runHours: 6,
+      lastStart: HOURS(2),
+      running: 1,
+    })
+  })
+})
+
+Deno.test(`the ranking's last start is the newest of both engines, and a run in both counts once`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    const id = uuidV7()
+    await oldRun(sql, HOURS(3), HOURS(2), { id })
+    await ownRun(sql, HOURS(3), HOURS(2), { id })
+    await ownRun(sql, HOURS(10), HOURS(9))
+    // An old run with no project column counts for its working folder's project.
+    await oldRun(sql, HOURS(8), HOURS(7), {
+      project: null,
+      cwd: `/home/me/sync/code/worktrees/financy/feat/x`,
+    })
+    expect(await usageOf(sql, `financy`)).toEqual({
+      runHours: 3,
+      lastStart: HOURS(3),
+      running: 0,
+    })
+  })
+})
+
+/** The own priority row of `name` with `weight`, focus off. */
+const weighted = (sql: postgres.Sql, name: string, position: number, weight: number) =>
+  sql`INSERT INTO project_priorities (project, position, weight, focus_until, updated_by)
+    VALUES (${name}, ${position}, ${weight}, NULL, 1)`
+
+/**
+ * oko first in the order, so the focus has no queued item, then financy and seed, both live with
+ * one lead each and planned, under an own ceiling of 1, share mode and no longest wait; financy's
+ * issue 1 is first by rank, seed's issue 2 second.
+ */
+async function rankedPass(sql: postgres.Sql, financyWeight: number, seedWeight: number) {
+  await project(sql, OKO, 1, 0)
+  await project(sql, FINANCY, 1, 1)
+  await project(sql, SEED, 1, 2)
+  for (const repo of [OKO, FINANCY, SEED]) await planned(sql, repo)
+  await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+    VALUES ('financy', FALSE, ${NOW}), ('seed', FALSE, ${NOW})`
+  await ownUsage(sql)
+  await ownCeiling(sql, 1)
+  await sql`INSERT INTO engine_priority_policy (mode, wait_hours, updated_by)
+    VALUES ('share', 0, 1)`
+  await weighted(sql, `oko`, 0, 1)
+  await weighted(sql, `financy`, 1, financyWeight)
+  await weighted(sql, `seed`, 2, seedWeight)
+  return open(open(github(P1(1)), SEED, P1(2)), OKO)
+}
+
+Deno.test(`a live pass with one free slot starts the project with fewer run hours per weight over the rank-first one`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await rankedPass(sql, 1, 1)
+    await oldRun(sql, HOURS(4), HOURS(1))
+    expect(rowsOf((await tick(deps(sql, fake)))?.decisions)).toEqual([
+      [DecisionKind.Start, `${SEED}#2`, START],
+      [DecisionKind.Stopped, null, `1 of 1 lead runs are active overall`],
+    ])
+  })
+})
+
+Deno.test(`a weight-0 project's item starts only when no other project's queued item can`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await rankedPass(sql, 0, 1)
+    expect(rowsOf((await tick(deps(sql, fake)))?.decisions)).toEqual([
+      [DecisionKind.Start, `${SEED}#2`, START],
+      [DecisionKind.Stopped, null, `1 of 1 lead runs are active overall`],
+    ])
+  })
+  await withSchema(async (sql) => {
+    const fake = await rankedPass(sql, 0, 1)
+    await sql`INSERT INTO project_stops (project, reason, updated_by) VALUES ('seed', 'broken CI', 1)`
+    expect(rowsOf((await tick(deps(sql, fake)))?.decisions)).toEqual([
+      [DecisionKind.Skipped, `${SEED}#2`, projectStopped(`broken CI`)],
+      [DecisionKind.Start, `${FINANCY}#1`, START],
+    ])
+  })
+})
+
+Deno.test(`a weight-0 project with Focus today on still starts first, as in the old engine`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await rankedPass(sql, 0, 1)
+    await sql`UPDATE project_priorities SET focus_until = ${new Date(NOW.getTime() + 3600_000)}
+      WHERE project = 'financy'`
+    expect(rowsOf((await tick(deps(sql, fake)))?.decisions)).toEqual([
+      [DecisionKind.Start, `${FINANCY}#1`, START],
+      [DecisionKind.Stopped, null, `1 of 1 lead runs are active overall`],
+    ])
+  })
+})
+
+Deno.test(`with no live project, a pass keeps the rank order whatever the run hours`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, OKO, 1, 0)
+    await project(sql, FINANCY, 1, 1)
+    await project(sql, SEED, 1, 2)
+    for (const repo of [OKO, FINANCY, SEED]) await planned(sql, repo)
+    await meta(sql, `max_leads`, `1`)
+    await oldRun(sql, HOURS(4), HOURS(1))
+    const fake = open(open(github(P1(1)), SEED, P1(2)), OKO)
+    expect(rowsOf((await tick(deps(sql, fake)))?.decisions)).toEqual([
+      [DecisionKind.WouldStart, `${FINANCY}#1`, START],
+      [DecisionKind.Stopped, null, `1 of 1 lead runs are active overall`],
+    ])
+  })
+})

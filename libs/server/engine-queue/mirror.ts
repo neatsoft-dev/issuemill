@@ -31,6 +31,7 @@ import { RunStatus } from "@server/engine-runs/run.ts"
 import { ParkedEventKind, UNBLOCK } from "./queue.ts"
 import type { PendingMerge, RedMain } from "./red-main.ts"
 import { ISSUE_REF } from "./refs.ts"
+import type { Ranking } from "./rank.ts"
 import type { ChainItem, MirroredRelease } from "./releases.ts"
 
 /** The runs that take a lead slot. */
@@ -229,6 +230,12 @@ export interface Inputs {
   releases: MirroredRelease[]
   /** The old queue's rows with an `unblock:` source, which chain releases together. */
   releaseChain: ChainItem[]
+  /**
+   * The projects' standings and the priority policy, which order a pass's queued items across
+   * projects (`rank.ts`). Only a pass with a live project reads them (`ownInputs`); a pass
+   * without one keeps the queue's rank order.
+   */
+  ranking?: Ranking
 }
 
 /** An old queue row the old tick does not start as it stands: `done`, `blocked` or `waiting`. */
