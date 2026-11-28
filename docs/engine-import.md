@@ -128,10 +128,17 @@ as the old engine's `refreshMainCi` did (`libs/server/engine-import/main-ci.ts`)
 
 - It reads up to 50 MERGED rows with a merge commit, merged in the 3 days before the pass, whose
   `main_ci` is empty or `pending`: earliest merge first, then by URL compared byte for byte.
-- `success`, `failure`, `error` and `pending` are stored as GitHub gives them. A `failure` or
-  `error` whose every failed or errored status says `Pipeline was canceled` (any case, spaces
-  trimmed) is stored as `canceled`, so a pipeline a newer push superseded does not count as red.
-- A commit with no status at all stays `pending` for 2 hours after the merge, then is stored as
+- Only the statuses that decide the merge count: a status whose context starts with
+  `ci/woodpecker/` but not `ci/woodpecker/push/` (Woodpecker's cron, pr, tag, manual and
+  deployment pipelines, such as the nightly browser run) is dropped. Any other CI, and a status
+  without a context, counts.
+- With no status dropped, `success`, `failure`, `error` and `pending` are stored as GitHub gives
+  them. With one dropped, the state is the worst counted one: `failure`, then `error`, then
+  `pending`, else `success`; a counted state GitHub may add later leaves the row as it was.
+- A `failure` or `error` whose every failed or errored counted status says `Pipeline was canceled`
+  or `Pipeline was skipped` (any case, spaces trimmed) is stored as `canceled`, so a pipeline a
+  newer push dropped does not count as red.
+- A commit with no counted status stays `pending` for 2 hours after the merge, then is stored as
   `none`, a repository without CI.
 - Every state but `pending` is final and never read again; nor is a merge older than 3 days.
   Older merges, and a `pending` the import left, take the old file's state through the
@@ -145,8 +152,10 @@ as the old engine's `refreshMainCi` did (`libs/server/engine-import/main-ci.ts`)
 Like the PR stats, the step never fails the pass and runs even when the PR stats stopped early.
 When it stops early itself, the pass prints `{"msg":"engine-import main CI skipped","error":…}` on
 standard error and exits with 0. The old engine also ran `recheckRedMainCi` once, to turn red rows
-stored before its `canceled` rule into `canceled`; this import never stored such rows, so it has no
-such step.
+stored before its `canceled` rule into `canceled`; this import has no such step. The red rows it
+stored before it dropped Woodpecker's other pipelines and knew `Pipeline was skipped` are
+reclassified once by hand
+([spy4x/ringmaster-next#458](https://github.com/spy4x/ringmaster-next/issues/458)).
 
 ## Run it once
 

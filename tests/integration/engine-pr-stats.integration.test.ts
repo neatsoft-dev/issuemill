@@ -109,11 +109,11 @@ const NOW = at(60)
 const sha = (digit: string) => digit.repeat(40)
 const SHA = sha(`a`)
 
-/** A combined commit status with one status per `[state, description]`. */
-const status = (state: string, ...statuses: [string, string | null][]) => ({
+/** A combined commit status with one status per `[state, description, context?]`. */
+const status = (state: string, ...statuses: [string, string | null, string?][]) => ({
   state,
   total_count: statuses.length,
-  statuses: statuses.map(([state, description]) => ({ state, description })),
+  statuses: statuses.map(([state, description, context]) => ({ state, description, context })),
 })
 
 /** A MERGED row of `o/r#<number>` whose merge commit is `sha(<number>)`, unless `extra` says else. */
@@ -523,6 +523,27 @@ Deno.test("a canceled pipeline counts as canceled, not red", async () => {
     })
     expect(await ciRefresh(sql, fake)).toEqual({ stored: 2, changed: 2 })
     expect(await ciStates(sql)).toEqual([`canceled`, `error`])
+  })
+})
+
+Deno.test("a skipped push pipeline counts as canceled, and a failed cron run not at all", async () => {
+  await withSchema(async (sql) => {
+    await mergedRow(sql, 1, at(0))
+    await mergedRow(sql, 2, at(0))
+    const fake = gh({
+      [`o/r@${sha(`1`)}`]: status(`error`, [
+        `error`,
+        `Pipeline was skipped`,
+        `ci/woodpecker/push/ci`,
+      ]),
+      [`o/r@${sha(`2`)}`]: status(
+        `failure`,
+        [`success`, `Pipeline was successful`, `ci/woodpecker/push/ci`],
+        [`failure`, `Pipeline failed`, `ci/woodpecker/cron/ci-browser`],
+      ),
+    })
+    expect(await ciRefresh(sql, fake)).toEqual({ stored: 2, changed: 2 })
+    expect(await ciStates(sql)).toEqual([`canceled`, `success`])
   })
 })
 

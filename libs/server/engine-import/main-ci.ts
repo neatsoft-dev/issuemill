@@ -1,8 +1,8 @@
 /**
  * The main CI refresh: reads the combined commit status of each recent merge commit, where the
  * default branch's push pipeline reports, into `engine_pr_stats.main_ci`, as the old engine's
- * `refreshMainCi` did (docs/engine-import.md, "Main CI"). The transcript import runs it after the
- * PR stats refresh.
+ * `refreshMainCi` did, except that Woodpecker's other pipelines do not count (docs/engine-import.md,
+ * "Main CI"). The transcript import runs it after the PR stats refresh.
  *
  * @module
  */
@@ -14,14 +14,21 @@ import { type Gh, GH_TIMEOUT_MS, REPO } from "./pr-stats.ts"
 const CommitStatus = type({
   state: `string`,
   total_count: `number.integer >= 0`,
-  "statuses?": type({ state: `string`, "description?": `string | null` }).array(),
+  "statuses?": type({
+    "context?": `string`,
+    state: `string`,
+    "description?": `string | null`,
+  }).array(),
 })
 
 /** A commit's combined status as `gh` prints it. */
 export type CommitStatus = typeof CommitStatus.infer
 
-/** The description Woodpecker gives a pipeline it canceled, such as one a newer push superseded. */
-const CANCELED = `pipeline was canceled`
+/** The descriptions Woodpecker gives a pipeline it canceled, or one a newer push skipped. */
+const CANCELED = new Set([`pipeline was canceled`, `pipeline was skipped`])
+
+/** One status of a commit. */
+type Status = NonNullable<CommitStatus[`statuses`]>[number]
 
 /** A full commit sha, so no value from GitHub can pass as a flag or a path. */
 const SHA = /^[0-9a-f]{40}$/
@@ -59,25 +66,47 @@ export interface MainCiResult {
 }
 
 /**
- * The `main_ci` value for a merge's combined status, or undefined for a state this does not know:
- * `none` for a commit with no status 2 hours after `mergedAt`, `pending` before; `canceled` for a
- * failed or errored commit whose every failed or errored status says `Pipeline was canceled`, so a
- * superseded pipeline does not count as red; else GitHub's state.
+ * The `main_ci` value for a merge's combined status, or undefined for a state this does not know.
+ * Only the statuses that {@link counts} are read: a Woodpecker pipeline other than the push one,
+ * such as the nightly cron run, does not decide it. When none was dropped, the state is GitHub's
+ * combined one; else it is the worst counted state (`failure`, `error`, `pending`, `success`).
+ * Then: `none` for a commit with no counted status 2 hours after `mergedAt`, `pending` before;
+ * `canceled` for a failed or errored commit whose every failed or errored counted status says
+ * `Pipeline was canceled` or `Pipeline was skipped`, so a pipeline a newer push dropped does not
+ * count as red; else that state.
  */
 export function mainCiState(status: CommitStatus, mergedAt: Date, now: Date): string | undefined {
-  if (status.total_count === 0) {
+  const all = status.statuses ?? []
+  const counted = all.filter(counts)
+  const dropped = counted.length < all.length
+  const total = dropped ? counted.length : status.total_count
+  if (total === 0) {
     return now.getTime() - mergedAt.getTime() >= NO_CI_AFTER_MS ? `none` : `pending`
   }
-  if (!CI_STATES.has(status.state)) return undefined
-  return isCanceled(status) ? `canceled` : status.state
+  const state = dropped ? worstState(counted) : status.state
+  if (state === undefined || !CI_STATES.has(state)) return undefined
+  return isCanceled(state, counted) ? `canceled` : state
+}
+
+/** Whether a status decides `main_ci`: any but a Woodpecker pipeline other than the push one. */
+function counts(status: Status): boolean {
+  const context = status.context ?? ``
+  return !context.startsWith(`ci/woodpecker/`) || context.startsWith(`ci/woodpecker/push/`)
+}
+
+/** The combined state of some statuses, or undefined when one has a state this does not know. */
+function worstState(statuses: Status[]): string | undefined {
+  if (statuses.some((s) => !CI_STATES.has(s.state))) return undefined
+  return [`failure`, `error`, `pending`].find((state) => statuses.some((s) => s.state === state)) ??
+    `success`
 }
 
 /** Whether a failed or errored commit failed only because each failed pipeline was canceled. */
-function isCanceled(status: CommitStatus): boolean {
-  if (status.state !== `failure` && status.state !== `error`) return false
-  const failed = (status.statuses ?? []).filter((s) => s.state === `failure` || s.state === `error`)
+function isCanceled(state: string, statuses: Status[]): boolean {
+  if (state !== `failure` && state !== `error`) return false
+  const failed = statuses.filter((s) => s.state === `failure` || s.state === `error`)
   return failed.length > 0 &&
-    failed.every((s) => s.description?.trim().toLowerCase() === CANCELED)
+    failed.every((s) => CANCELED.has(s.description?.trim().toLowerCase() ?? ``))
 }
 
 /**
