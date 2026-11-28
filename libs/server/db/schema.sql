@@ -2238,6 +2238,9 @@ CREATE TABLE runs (
     finishing BOOLEAN NOT NULL DEFAULT false,
     -- The Claude account it signed in as (docs/engine-projects.md, "Set the account").
     account TEXT NOT NULL DEFAULT 'personal',
+    -- The run whose Claude session this one continues (`claude --resume <it> --fork-session`):
+    -- a chat follow-up's (docs/engine-runs.md, "Chat questions"); NULL for a fresh session.
+    resume_id UUID REFERENCES runs (id),
     CONSTRAINT runs_name_check CHECK (length(name) BETWEEN 1 AND 100),
     CONSTRAINT runs_mode_check CHECK (mode IN (1, 2, 3, 4)),
     CONSTRAINT runs_status_check CHECK (status BETWEEN 1 AND 11),

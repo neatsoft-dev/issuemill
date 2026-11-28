@@ -293,6 +293,21 @@ Deno.test(`start, supervise and finish record the status, cost, turns and result
   })
 })
 
+Deno.test(`a run started to resume another stores it and forks that session under its own id`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const earlier = await started(w)
+    const id = await started(w, { ...INPUT, resume: earlier })
+    expect((await getRun(sql, id))!.resumeId).toBe(earlier)
+    expect((await getRun(sql, earlier))!.resumeId).toBeNull()
+    await supervise(w.deps, id)
+    const argv = w.execs.at(-1)!
+    expect(argv[argv.indexOf(`--resume`) + 1]).toBe(earlier)
+    expect(argv).toContain(`--fork-session`)
+    expect(argv[argv.indexOf(`--session-id`) + 1]).toBe(id)
+  })
+})
+
 Deno.test(`the unit and claude get the run id as both ENGINE_RUN_ID and AGENT_RUN_ID`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)

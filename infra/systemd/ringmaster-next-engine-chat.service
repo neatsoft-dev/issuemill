@@ -1,0 +1,33 @@
+# The new engine's chat starter (docs/engine-runs.md, "Chat questions"): every 5 seconds it starts
+# a read run for each chat question the owner asked, at most two at once, so an answer starts
+# within seconds; the dispatcher's passes take minutes. It may run `systemctl` and `systemd-run`
+# and no other program. Install and check it as docs/homelab-engine-jobs.md, "The chat starter",
+# says.
+[Unit]
+Description=Ringmaster (next): the chat starter
+After=network-online.target
+# A crash loop ends: past 5 starts in 10 minutes systemd stops restarting it and the unit fails.
+StartLimitIntervalSec=10min
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=%h/apps/ringmaster-next
+# The database credentials come from infra/envs/.env, which `deno task engine:chat` loads; these
+# win over the file's DB_HOST and DB_PORT, which name the Compose network, not this host.
+# A run's unit gets this PATH, and `claude` is in %h/.local/bin.
+Environment=PATH=%h/.local/bin:%h/.deno/bin:/usr/local/bin:/usr/bin:/bin
+Environment=DB_HOST=127.0.0.1 DB_PORT=5442
+ExecStart=%h/.deno/bin/deno task engine:chat
+Restart=on-failure
+RestartSec=30s
+# SIGTERM ends the loop after the pass in hand, which starts at most two runs: seconds.
+TimeoutStopSec=1min
+# A stop sends SIGTERM to `deno task` alone, which hands it to the starter once; the default
+# sends it to every process too, and a second SIGTERM would kill the starter mid-pass. The runs
+# it started live in units of their own, so a stop never touches them.
+KillMode=mixed
+Nice=10
+
+[Install]
+WantedBy=default.target

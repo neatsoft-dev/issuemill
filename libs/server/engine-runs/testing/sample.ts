@@ -26,6 +26,7 @@ export const RUN: Run = {
   costMicros: null,
   turns: null,
   result: null,
+  resumeId: null,
 }
 
 /** A valid structured answer. */

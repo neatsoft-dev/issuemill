@@ -273,9 +273,41 @@ The API records the question in one transaction: a `chats` row when the chat is 
 asked, when), a `chat_turns` row with the text (who, when, and the read run that answers it,
 empty for now), a `chat.question_asked` audit row (who, the chat's and the turn's ids, never the
 text) and a change notice (`t_2026_11_28_182931_chats.sql`). A follow-up locks its chat's row
-before the busy check, so two follow-ups at once record one and refuse the other. Nothing answers
-a question yet: the host-side answer is
-[spy4x/ringmaster-next#438](https://github.com/spy4x/ringmaster-next/issues/438).
+before the busy check, so two follow-ups at once record one and refuse the other.
+
+The chat starter answers each question (`deno task engine:chat`, the systemd user service
+`ringmaster-next-engine-chat.service`, installed as
+[homelab-engine-jobs.md](homelab-engine-jobs.md#the-chat-starter) says;
+`libs/server/engine-runs/chat-starter.ts`). Every 5 seconds a pass:
+
+1. links every unanswered turn whose run already exists. A chat run's id is its turn's id, so a
+   starter that crashed between a start and its link starts no second run: the next pass finds
+   the run by the turn's id and links it. A second starter that races for the same turn fails to
+   record the same id, and its pass logs one line.
+2. counts the chat runs that are running: at two, it starts nothing, and the next turns wait for a
+   later pass.
+3. starts a read run for each of the oldest unanswered turns, up to two running in all: named
+   `chat`, on `opus` at `medium` effort, in `~/apps/ringmaster-next`, with a 900-second deadline, a
+   $2 budget, 40 turns and nothing allowed beyond the read tools (`allow` is empty, so no shell
+   and no database). The brief carries the data instead. A first turn's brief
+   (`chat-brief.md`) holds the question, then the asked-about run's row, its answer and its
+   events with its notes, newest kept within 60,000 characters (the biggest real run's 474 events
+   came to 42,774), or, for a chat about no run, the newest 30 runs, one line each. Each is in a
+   fence longer than any backtick run inside it and labelled as data, never instructions.
+4. A follow-up resumes the chat's newest earlier answer whose run ran `claude` (its `turns` is
+   set, from claude's result event): `claude --resume <that run> --fork-session --session-id <this
+   run>`, recorded in `runs.resume_id`. Each fork gets a new session id, so only the newest one
+   holds the whole chat. Its brief (`chat-follow-up.md`) is the question and the run's current
+   row. A follow-up whose earlier runs all failed before `claude` ran gets a first turn's brief.
+5. links the run to the turn and announces the change in one transaction.
+
+The run answers in its `summary`, with status `done`. Its end, as every run's end, announces a
+change (`closeRun`), so an open page shows the answer without a reload. A start that fails (no
+sign-in token, a project without an account) records a failed `chat` run with the reason as its
+error event and links it, so the owner sees why and can ask again, and the turn is not tried every
+pass. No pause and no daily budget stops a chat run: the owner asked, and its own $2 cap bounds it.
+It counts in the spend as every run does. Settling a chat run does nothing: it holds no queue item
+(`settleRun`), and the failure pause counts only lead runs.
 
 ## Units and state
 

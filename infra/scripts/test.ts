@@ -61,6 +61,7 @@ export const GROUPS: TestGroup[] = [
       `libs/server/engine-queue/rescue.test.ts`,
       `libs/server/engine-queue/close-out.test.ts`,
       `libs/server/engine-queue/starter.test.ts`,
+      `libs/server/engine-runs/chat-starter.test.ts`,
       `libs/server/engine-queue/pin-bump.test.ts`,
       `libs/server/engine-runs/message-hook.test.ts`,
       `libs/server/engine-queue/merge-main.test.ts`,
@@ -72,6 +73,13 @@ export const GROUPS: TestGroup[] = [
   {
     flags: [`--allow-read=libs/server/engine-queue/plan-brief.md`],
     paths: [`libs/server/engine-queue/starter.test.ts`],
+  },
+  // The chat starter's test renders both chat briefs from their files.
+  {
+    flags: [
+      `--allow-read=libs/server/engine-runs/chat-brief.md,libs/server/engine-runs/chat-follow-up.md`,
+    ],
+    paths: [`libs/server/engine-runs/chat-starter.test.ts`],
   },
   // Fresh reads its build id from DENO_DEPLOYMENT_ID, GITHUB_SHA or CI_COMMIT_SHA when it loads.
   {

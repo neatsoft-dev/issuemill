@@ -280,9 +280,13 @@ export interface DeployStep {
   args: string[]
 }
 
-/** Reloads the linked user units and restarts a running dispatcher; never fails the deploy. */
+/**
+ * Reloads the linked user units and restarts a running dispatcher and chat starter, so each runs
+ * the new code; never fails the deploy.
+ */
 export const UNITS_COMMAND = `(systemctl --user daemon-reload && ` +
-  `systemctl --user try-restart ringmaster-next-engine-dispatcher.service) || true`
+  `systemctl --user try-restart ringmaster-next-engine-dispatcher.service ` +
+  `ringmaster-next-engine-chat.service) || true`
 
 /**
  * Builds the deploy steps from the env file's values. Runs nothing.

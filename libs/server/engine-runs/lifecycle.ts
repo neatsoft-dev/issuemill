@@ -137,6 +137,8 @@ export interface StartInput {
   cause?: FollowUpCause
   /** It finishes work, so the load hold counts it while it runs (`runs.finishing`). */
   finishing?: boolean
+  /** The run whose Claude session it continues, forked under its own id (`runs.resume_id`). */
+  resume?: string
 }
 
 /** Each mode's name, as the CLI prints it. */
@@ -223,6 +225,7 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
     result: null,
     cause: input.cause ?? null,
     account,
+    resumeId: input.resume ?? null,
   }
   if (!await insertRun(deps.sql, run, input.finishing === true)) {
     return fail(`a lead already runs on ${run.issue}`)

@@ -1,8 +1,9 @@
 # Run the engine's jobs on the homelab
 
-Install the new engine's four jobs on the owner's workstation: the dispatcher, the daily report, the
-daily retro and the engine update. The report pushes the daily digest; the retro starts one
-read-only run a day; the dispatcher starts runs only for a project off shadow mode.
+Install the new engine's five jobs on the owner's workstation: the dispatcher, the daily report,
+the daily retro, the chat starter and the engine update. The report pushes the daily digest; the
+retro starts one read-only run a day; the chat starter starts a read-only run for each question
+the owner asks; the dispatcher starts runs only for a project off shadow mode.
 
 **You need:**
 
@@ -16,7 +17,7 @@ read-only run a day; the dispatcher starts runs only for a project off shadow mo
   retro run.
 
 Each job's units sit next to the mirror's in `infra/systemd/`. `deno task deploy` reloads the
-linked units and restarts the dispatcher when it runs, so a changed unit or new engine code needs no
+linked units and restarts the dispatcher and the chat starter when each runs, so a changed unit or new engine code needs no
 step by hand. Install a job by hand once, or after a deploy that brings a new unit. Each command is
 safe to run again.
 
@@ -178,6 +179,38 @@ systemctl --user status ringmaster-next-engine-retro.service --no-pager
 To stop it, `systemctl --user disable --now ringmaster-next-engine-retro.timer`. The old engine's
 retro is untouched either way.
 
+## The chat starter
+
+A systemd user service answers the owner's chat questions: every 5 seconds it starts a read run
+for each unanswered question, at most two at once, and links it to the question
+([engine-runs.md](engine-runs.md#chat-questions)). It runs in its own service, not in the
+dispatcher, whose passes take minutes. A deploy restarts it when it runs, so it runs the new code.
+
+Install or refresh it:
+
+```sh
+cd /home/spy4x/apps/ringmaster-next
+systemctl --user link "$PWD/infra/systemd/ringmaster-next-engine-chat.service"
+systemctl --user daemon-reload
+systemctl --user enable --now ringmaster-next-engine-chat.service
+```
+
+Check that it runs and read what it started (one line per run, and one per failed pass):
+
+```sh
+systemctl --user status ringmaster-next-engine-chat.service --no-pager
+journalctl --user -u ringmaster-next-engine-chat.service -n 50 --no-pager
+```
+
+Run one pass by hand, for example while the service is stopped; it exits 1 when the pass failed:
+
+```sh
+DB_HOST=127.0.0.1 DB_PORT=5442 deno task engine:chat --once
+```
+
+To stop it, `systemctl --user disable --now ringmaster-next-engine-chat.service`; the questions
+asked meanwhile wait, and the next start answers them.
+
 ## The engine update
 
 A systemd user timer brings `main` to this instance every 5 minutes, so a pull request the engine
@@ -193,7 +226,7 @@ merges changes how it runs within minutes. Each pass, `deno task engine:update`:
 3. deploys nothing when the checkout is not on `main`, has uncommitted or untracked changes, or
    cannot fast-forward, or when the commit's checks on GitHub are running, red or missing;
 4. else fast-forwards the checkout, runs `deno task env:decrypt` and `deno task deploy`, which
-   reloads the units and restarts the dispatcher, and records the commit.
+   reloads the units and restarts the dispatcher and the chat starter, and records the commit.
 
 Lead runs live in their own units and survive the deploy, so a pass never waits for them. The unit
 is a oneshot, so a pass that is still deploying when the timer fires again is not started twice.

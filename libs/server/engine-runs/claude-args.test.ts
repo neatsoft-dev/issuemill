@@ -48,6 +48,20 @@ Deno.test(`the run's limits, model and id reach claude`, () => {
   expect(JSON.parse(after(args, `--json-schema`))).toEqual(RESULT_JSON_SCHEMA)
 })
 
+Deno.test(`a run that resumes another forks that session under its own id`, () => {
+  const resumed = `0197a1b2-c3d4-7e5f-8a9b-000000000001`
+  const args = claudeArgs({ ...RUN, resumeId: resumed }, FLAG, MESSAGES)
+  expect(after(args, `--resume`)).toBe(resumed)
+  expect(args).toContain(`--fork-session`)
+  expect(after(args, `--session-id`)).toBe(RUN.id)
+})
+
+Deno.test(`a fresh run resumes no session`, () => {
+  const args = claudeArgs(RUN, FLAG, MESSAGES)
+  expect(args).not.toContain(`--resume`)
+  expect(args).not.toContain(`--fork-session`)
+})
+
 Deno.test(`every run gets a PostToolUse hook that reads its own stop flag, unchanged`, () => {
   const args = claudeArgs(RUN, `/state/it's/stop`, `/state/it's/messages`)
   const settings = JSON.parse(after(args, `--settings`))

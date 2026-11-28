@@ -7,6 +7,7 @@
  */
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import type { RunOutcome } from "./answer.ts"
 import type { Estimate } from "./cost.ts"
 import { DEFAULT_ACCOUNT, type RunMode } from "@domain/engine"
@@ -43,6 +44,7 @@ function toRun(row: postgres.Row): Run {
     turns: row.turns,
     result: row.result,
     account: row.account,
+    resumeId: row.resume_id ?? null,
   }
 }
 
@@ -54,11 +56,11 @@ function toRun(row: postgres.Row): Run {
 export async function insertRun(sql: postgres.Sql, run: Run, finishing = false): Promise<boolean> {
   const added = await sql`
     INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros, max_turns,
-      allow, issue, started_at, status, cause, account, finishing)
+      allow, issue, started_at, status, cause, account, finishing, resume_id)
     VALUES (${run.id}, ${run.name}, ${run.mode}, ${run.model}, ${run.effort}, ${run.cwd},
       ${run.deadlineSec}, ${run.budgetMicros}, ${run.maxTurns}, ${sql.array(run.allow)},
       ${run.issue}, ${run.startedAt}, ${RunStatus.Running}, ${run.cause ?? null},
-      ${run.account ?? DEFAULT_ACCOUNT}, ${finishing})
+      ${run.account ?? DEFAULT_ACCOUNT}, ${finishing}, ${run.resumeId})
     ON CONFLICT (issue) WHERE status = 1 AND mode = 3 AND issue IS NOT NULL DO NOTHING`
   return added.count === 1
 }
@@ -216,7 +218,9 @@ export async function saveIngest(
 
 /**
  * Ends run `id` with `status` and, when given, its cost. Only a running run changes, so a second
- * call leaves the first one's answer; answers whether this call ended it.
+ * call leaves the first one's answer; answers whether this call ended it. The call that ends it
+ * announces the change (`announceEngineChange`), so an open page shows the run's end and its
+ * answer, which the final ingest saved just before, without a reload.
  */
 export async function closeRun(
   sql: postgres.Sql,
@@ -226,9 +230,12 @@ export async function closeRun(
   costMicros?: number | null,
 ): Promise<boolean> {
   const cost = costMicros === undefined ? sql`cost_micros` : sql`${costMicros}`
-  const done = await sql`UPDATE runs SET status = ${status}, ended_at = ${at}, cost_micros = ${cost}
-    WHERE id = ${id} AND status = ${RunStatus.Running}`
-  return done.count === 1
+  return await sql.begin(async (tx) => {
+    const done = await tx`UPDATE runs SET status = ${status}, ended_at = ${at},
+      cost_micros = ${cost} WHERE id = ${id} AND status = ${RunStatus.Running}`
+    await announceEngineChange(tx, done.count)
+    return done.count === 1
+  })
 }
 
 /** The newest runs first, at most `limit`. */

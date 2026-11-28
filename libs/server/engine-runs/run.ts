@@ -92,6 +92,11 @@ export interface Run {
   /** The run's structured answer plus the CLI result event's `subtype`; null until it ends. */
   result: Record<string, unknown> | null
   /**
+   * The run whose Claude session this one continues (`runs.resume_id`), forked under this run's
+   * id: a chat follow-up's. `null` for a fresh session.
+   */
+  resumeId: string | null
+  /**
    * Why the starter started it, for a follow-up run (`runs.cause`). Written at the start and read
    * only by the report's SQL, so a run read back leaves it out.
    */

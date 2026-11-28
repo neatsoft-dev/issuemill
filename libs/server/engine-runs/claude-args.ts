@@ -43,7 +43,8 @@ export function hookSettings(stopFlag: string, messagesDir: string) {
 
 /**
  * The `claude` command line of a run; the brief comes on standard input. The run id is the
- * session id, so the transcript is found by the run's id.
+ * session id, so the transcript is found by the run's id. A run that resumes another
+ * (`resumeId`) continues that run's session forked under its own id, so the rule holds for it too.
  */
 export function claudeArgs(run: Run, stopFlag: string, messagesDir: string): string[] {
   const args = [
@@ -69,6 +70,7 @@ export function claudeArgs(run: Run, stopFlag: string, messagesDir: string): str
     `--settings`,
     JSON.stringify(hookSettings(stopFlag, messagesDir)),
   ]
+  if (run.resumeId) args.push(`--resume`, run.resumeId, `--fork-session`)
   if (run.mode === RunMode.Read) {
     args.push(`--permission-mode`, `dontAsk`, `--permission-prompts`, `none`)
     if (run.allow.length > 0) args.push(`--allowedTools`, ...run.allow)
