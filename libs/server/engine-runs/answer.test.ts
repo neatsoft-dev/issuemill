@@ -52,6 +52,17 @@ Deno.test(`an answer keeps its watch entries, even one the queue will drop`, () 
   expect(Object.keys(schema.properties)).toContain(`watch`)
 })
 
+Deno.test(`a planning answer's order and relations are typed lists the CLI enforces`, () => {
+  const schema = RESULT_JSON_SCHEMA as {
+    properties: Record<string, { type?: string; items?: { type?: string } }>
+  }
+  expect(schema.properties.order).toMatchObject({ type: `array`, items: { type: `string` } })
+  expect(schema.properties.relations?.type).toBe(`array`)
+  const order = [`spy4x/seed#1081`, `spy4x/seed#200`]
+  const outcome = toOutcome(event({ structured_output: { ...ANSWER, order } }))!
+  expect(outcome.result).toMatchObject({ summary: ANSWER.summary, order })
+})
+
 Deno.test(`a result event without an answer keeps only its subtype`, () => {
   const outcome = toOutcome(event({ subtype: `error_max_turns`, structured_output: undefined }))
   expect(outcome?.result).toEqual({ subtype: `error_max_turns` })

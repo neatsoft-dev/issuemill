@@ -11,7 +11,8 @@ import { deniedDetails } from "@server/engine-lessons/lessons.ts"
 
 /**
  * The run's final answer: the fields the old engine's result schema had, each with its shape from
- * the stored {@link RunResult}, all required but `waits_on`, `merge` and `watch`. Each `watch` entry is only
+ * the stored {@link RunResult}, all required but `waits_on`, `merge`, `watch` and a planning run's
+ * `order` and `relations`, which are here so the CLI makes them lists. Each `watch` entry is only
  * shaped here; the queue keeps the ones on the engine's own Woodpecker server (`settle.ts`), so one
  * bad entry never costs the rest of the answer.
  */
@@ -26,7 +27,9 @@ export const RunAnswer = RunResult.pick(
   `good_news`,
   `handoff`,
   `decision`,
-).required().merge(RunResult.pick(`waits_on`, `merge`, `watch`))
+).required().merge(
+  RunResult.pick(`waits_on`, `merge`, `watch`, `order`, `relations`),
+)
 
 /** A run's structured answer. */
 export type RunAnswer = typeof RunAnswer.infer
