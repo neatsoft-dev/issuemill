@@ -1,5 +1,6 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
+import { signal } from "@preact/signals"
 import type { ProjectListRow } from "@domain/engine"
 import { createEngineProjectsStore, type EngineProjectsRead } from "./engine-projects.ts"
 
@@ -15,13 +16,23 @@ const ROW = {
   group: null,
 } satisfies ProjectListRow
 
-/** A store whose reads wait until the test settles them, in any order. */
-function store() {
+const GROUP_A = `01a1cc62-8ac8-75b4-ba95-0229c4530fa1`
+const GROUP_B = `01a1cc62-8ac8-75b4-ba95-0229c4530fb2`
+
+/**
+ * A store whose reads wait until the test settles them, in any order, and record the group each
+ * asked for; `selected` is the rail's selected group.
+ */
+function store(selected = signal<string | null>(null)) {
   const pending: ((read: EngineProjectsRead) => void)[] = []
+  const asked: (string | null)[] = []
   const data = createEngineProjectsStore({
-    read: () => new Promise((settle) => pending.push(settle)),
-  })
-  return { data, pending }
+    read: (group) => {
+      asked.push(group)
+      return new Promise((settle) => pending.push(settle))
+    },
+  }, selected)
+  return { data, pending, asked, selected }
 }
 
 describe(`engine projects store`, () => {
@@ -144,5 +155,36 @@ describe(`engine projects store`, () => {
     pending[1]({ ok: true, projects: [ROW], pause: null, ceiling: 0 })
     await Promise.resolve()
     expect(data.projects.value).toBeNull()
+  })
+
+  it(`reads every group's rows while no group is selected`, () => {
+    const { data, asked } = store()
+    data.open()
+    expect(asked).toEqual([null])
+  })
+
+  it(`reads the selected group, and again when another one is chosen while open, dropping the first answer`, async () => {
+    const { data, pending, asked, selected } = store(signal<string | null>(GROUP_A))
+    data.open()
+    pending[0]({ ok: true, projects: [ROW], pause: null, ceiling: 0 })
+    await Promise.resolve()
+    void data.refresh()
+    selected.value = GROUP_B
+    expect(asked).toEqual([GROUP_A, GROUP_A, GROUP_B])
+    // A's rows no longer show under B, and A's late answer is dropped.
+    expect(data.projects.value).toBeNull()
+    pending[1]({ ok: true, projects: [ROW], pause: null, ceiling: 0 })
+    await Promise.resolve()
+    expect(data.projects.value).toBeNull()
+    pending[2]({ ok: true, projects: [], pause: null, ceiling: 0 })
+    await Promise.resolve()
+    expect(data.projects.value).toEqual([])
+  })
+
+  it(`reads nothing when the group changes while the page is closed`, () => {
+    const { data, asked, selected } = store()
+    data.open()()
+    selected.value = GROUP_A
+    expect(asked).toEqual([null])
   })
 })

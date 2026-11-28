@@ -18,6 +18,7 @@ import { Link } from "@spy4x/preact-ui/link"
 import { LanguageButton } from "@spy4x/preact-ui/language-picker"
 import type { AccountMenuLanguage } from "@spy4x/preact-system/account-menu"
 import { PRODUCT_NAME } from "./brand.ts"
+import { GroupPicker, type GroupPickerData, GroupSheet } from "./group-picker.tsx"
 import { type Navigate, RINGMASTER_PATHS, SCREEN_PATHS, ScreenForm } from "./progressive.tsx"
 import { ShortcutsList, type ShortcutsProps } from "./shortcuts.tsx"
 import type { Translator } from "@spy4x/platform/universal/i18n"
@@ -143,6 +144,8 @@ export function shortcutsMenuItems(
  * The signed-in frame: the library's `AppShell`, which draws every piece of chrome the same way in
  * every app, fed with Ringmaster's data. The rail is the only chrome.
  *
+ * - The top of the 72 px rail is the group switcher ({@link GroupPicker}) when `groupPicker` is
+ *   given: the group Limits and Projects show.
  * - The middle of the 72 px rail is Ringmaster's five pages ({@link navItems}), Now with the count
  *   of what needs the owner.
  * - The bottom is the connection while it is not live, then the account menu: the person's name and
@@ -150,7 +153,7 @@ export function shortcutsMenuItems(
  *   Sign out. The theme is chosen on the profile only.
  *
  * On a phone the tab bar holds the first four pages, and its last slot is "Account": the avatar,
- * opening a sheet with Limits and the account's choices.
+ * opening a sheet with Limits, the groups ({@link GroupSheet}) and the account's choices.
  *
  * Seed's notes, tags, groups, notifications and billing keep their pages, reached by address, but
  * the frame links to none of them.
@@ -174,6 +177,7 @@ export function AppFrame(
     currentPath,
     navigate,
     onSignOut,
+    groupPicker,
     banner,
     needsYou = 0,
     palette,
@@ -188,6 +192,8 @@ export function AppFrame(
     currentPath?: string
     navigate?: Navigate
     onSignOut: () => void
+    /** The person's groups and the selected one, for the switcher. Left out, the rail has none. */
+    groupPicker?: GroupPickerData
     banner?: ComponentChildren
     /** How many things only the owner can move: Now's badge. `0` draws none. */
     needsYou?: number
@@ -212,6 +218,11 @@ export function AppFrame(
       currentPath={currentPath}
       navigate={navigate}
       labels={{ counter: (count) => t.t("Frame.needsYouCount", { count }) }}
+      switcher={groupPicker &&
+        ((place) =>
+          place === "sheet"
+            ? <GroupSheet {...groupPicker} navigate={navigate} />
+            : <GroupPicker {...groupPicker} navigate={navigate} />)}
       account={{
         user: { name, email, avatarUrl: user.avatarUrl },
         headerHref: SCREEN_PATHS.profile,

@@ -28,6 +28,8 @@ export interface GroupPickerData {
   selectedId: string | null
   /** Called with the group the person picked. */
   onSelect: (groupId: string) => void
+  /** Whether the list ends with "All groups" and "New group"; on unless a product hides them. */
+  groupLinks?: boolean
 }
 
 /**
@@ -64,13 +66,15 @@ export function switcherTip(t: Translator<string>, selected: PickerGroup | null)
  * The current group in the rail's top zone: a 40 px tile with the group's mark or initial, never
  * filled with the accent, that opens a short menu of the person's groups. The current one is
  * checked (`menuitemradio`), each names the person's role there, and the menu ends with links to
- * all groups and to a new one. The tile is named `Group: Home`; its tooltip, the rail's own
- * (`RailCell`), says `Home · Owner`, and its focus ring is the rail's too. `Rail` places that
- * tooltip, so `AppFrame` returns this cell straight from its `switcher` render prop. On a phone
- * the sheet lists the groups instead ({@link GroupSheet}).
+ * all groups and to a new one, unless `groupLinks` is off. The tile is named `Group: Home`; its
+ * tooltip, the rail's own (`RailCell`), says `Home · Owner`, and its focus ring is the rail's too.
+ * `Rail` places that tooltip, so `AppFrame` returns this cell straight from its `switcher` render
+ * prop. On a phone the sheet lists the groups instead ({@link GroupSheet}).
  */
 export function GroupPicker(
-  { groups, selectedId, onSelect, navigate }: GroupPickerData & { navigate?: Navigate },
+  { groups, selectedId, onSelect, groupLinks = true, navigate }: GroupPickerData & {
+    navigate?: Navigate
+  },
 ): JSX.Element {
   const t = useAppText()
   const selected = groups.find((group) => group.id === selectedId) ?? null
@@ -111,13 +115,19 @@ export function GroupPicker(
             <span class="shrink-0 text-xs text-muted">{roleName(t, group.role)}</span>
           </DropdownItem>
         ))}
-        {groups.length > 0 && <div role="separator" class="my-1 border-t border-subtle" />}
-        <DropdownItem href={SCREEN_PATHS.groups} navigate={navigate} dataE2E="group-picker-all">
-          {t.t(`GroupPicker.all`)}
-        </DropdownItem>
-        <DropdownItem href={NEW_GROUP_PATH} navigate={navigate} dataE2E="group-picker-new">
-          {t.t(`GroupPicker.new`)}
-        </DropdownItem>
+        {groupLinks && groups.length > 0 && (
+          <div role="separator" class="my-1 border-t border-subtle" />
+        )}
+        {groupLinks && (
+          <DropdownItem href={SCREEN_PATHS.groups} navigate={navigate} dataE2E="group-picker-all">
+            {t.t(`GroupPicker.all`)}
+          </DropdownItem>
+        )}
+        {groupLinks && (
+          <DropdownItem href={NEW_GROUP_PATH} navigate={navigate} dataE2E="group-picker-new">
+            {t.t(`GroupPicker.new`)}
+          </DropdownItem>
+        )}
       </Dropdown>
     </RailCell>
   )
@@ -131,11 +141,13 @@ const sheetLink = `${sheetRow} ${railFocusRing} font-medium text-muted hover:tex
 
 /**
  * The groups in the phone's Account sheet: one row per group, the current one checked, then "All
- * groups" and "New group". Choosing a group selects it and closes the sheet, as a menu closes when
- * an item is chosen; the two links close it by leaving the page.
+ * groups" and "New group" unless `groupLinks` is off. Choosing a group selects it and closes the
+ * sheet, as a menu closes when an item is chosen; the two links close it by leaving the page.
  */
 export function GroupSheet(
-  { groups, selectedId, onSelect, navigate }: GroupPickerData & { navigate?: Navigate },
+  { groups, selectedId, onSelect, groupLinks = true, navigate }: GroupPickerData & {
+    navigate?: Navigate
+  },
 ): JSX.Element {
   const t = useAppText()
   return (
@@ -171,30 +183,32 @@ export function GroupSheet(
           )
         })}
       </ul>
-      <ul class="flex flex-col gap-1">
-        <li>
-          <Link
-            href={SCREEN_PATHS.groups}
-            navigate={navigate}
-            class={sheetLink}
-            data-e2e="group-sheet-all"
-          >
-            <IconList class="size-6 shrink-0" aria-hidden="true" />
-            {t.t(`GroupPicker.all`)}
-          </Link>
-        </li>
-        <li>
-          <Link
-            href={NEW_GROUP_PATH}
-            navigate={navigate}
-            class={sheetLink}
-            data-e2e="group-sheet-new"
-          >
-            <IconPlus class="size-6 shrink-0" aria-hidden="true" />
-            {t.t(`GroupPicker.new`)}
-          </Link>
-        </li>
-      </ul>
+      {groupLinks && (
+        <ul class="flex flex-col gap-1">
+          <li>
+            <Link
+              href={SCREEN_PATHS.groups}
+              navigate={navigate}
+              class={sheetLink}
+              data-e2e="group-sheet-all"
+            >
+              <IconList class="size-6 shrink-0" aria-hidden="true" />
+              {t.t(`GroupPicker.all`)}
+            </Link>
+          </li>
+          <li>
+            <Link
+              href={NEW_GROUP_PATH}
+              navigate={navigate}
+              class={sheetLink}
+              data-e2e="group-sheet-new"
+            >
+              <IconPlus class="size-6 shrink-0" aria-hidden="true" />
+              {t.t(`GroupPicker.new`)}
+            </Link>
+          </li>
+        </ul>
+      )}
     </div>
   )
 }

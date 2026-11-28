@@ -120,8 +120,7 @@ test.describe("tags", () => {
       await expect(page.locator("[data-e2e=tags-group]")).toHaveText("First team")
       await page.locator("[data-e2e=tag-name]").fill("Errands")
 
-      // Ringmaster's shell has no group switcher: the choice arrives over the socket, as from
-      // another device of the person.
+      // The choice arrives over the socket, as from another device of the person.
       const selected = await page.request.put(`${new URL(page.url()).origin}/api/groups/selected`, {
         headers: { origin: new URL(page.url()).origin, "sec-fetch-site": "same-origin" },
         data: { groupId: second },

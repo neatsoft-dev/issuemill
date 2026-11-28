@@ -51,13 +51,15 @@ export async function readRunningByProject(db: postgres.Sql): Promise<Map<string
  * priorities in force ({@link readPriorities}): the
  * values the Limits and Priorities pages' sets compare `expected` with, who changed each Limits setting last ({@link readSettingChanges}), and every account
  * with its usage ({@link readAccountUsage}). Only the projects and accounts whose group `scope`
- * sees are listed (`null`: the host, which sees all), with the groups it sees
- * ({@link readGroupChoices}); the pause, the limits and the priorities are the host's, for all.
+ * sees are listed (`null`: the host, which sees all), with the groups `choices` sees
+ * ({@link readGroupChoices}; `scope` when left out), so a page scoped to one group still offers
+ * every group to move to; the pause, the limits and the priorities are the host's, for all.
  */
 export async function readProjectList(
   sql: postgres.Sql,
   now: Date,
   scope: GroupScope | null = null,
+  choices: GroupScope | null = scope,
 ): Promise<EngineProjectList> {
   return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
     const db = tx as unknown as postgres.Sql
@@ -99,7 +101,7 @@ export async function readProjectList(
       loadLimits: await readLoadLimits(db),
       priorities: await readPriorities(db, now),
       accounts: await readAccountUsage(db, seen, now, scope),
-      groups: await readGroupChoices(db, scope),
+      groups: await readGroupChoices(db, choices),
       changes: await readSettingChanges(db),
     }
   })

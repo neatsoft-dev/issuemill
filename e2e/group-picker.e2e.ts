@@ -80,8 +80,8 @@ const open = (page: Page, path: string) =>
   gotoApp(page, path, page.locator("[data-e2e=shell-ws-status]"))
 
 /**
- * Selects the group `groupId` the way the group switcher did: through the API, which tells every
- * open device of the person over the socket. Ringmaster hides the switcher, and keeps its API.
+ * Selects the group `groupId` the way the group switcher does: through the API, which tells every
+ * open device of the person over the socket.
  */
 async function select(page: Page, groupId: string): Promise<void> {
   const selected = await page.request.put(`${apiBase}/api/groups/selected`, {

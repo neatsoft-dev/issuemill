@@ -75,7 +75,7 @@ export async function createGroup(
 
 /**
  * Makes the group named `name` the current one from its page, "Switch to this group" in its menu
- * unless it is already current: Ringmaster's shell has no group switcher.
+ * unless it is already current, as the notes pages' own tests do.
  */
 export async function switchGroup(page: Page, name: string): Promise<void> {
   await openGroups(page)

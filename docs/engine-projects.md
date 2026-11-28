@@ -154,7 +154,11 @@ delete takes its accounts and its projects' rows with it, so those projects then
 
 A person sees and changes only the accounts and projects of their own groups (`group_members`);
 an administrator also sees those of no group. To anyone else a project of another group does not
-exist: reads leave it out, and a write answers 404 as for a missing name.
+exist: reads leave it out, and a write answers 404 as for a missing name. Limits and Projects
+show one group at a time: the one chosen in the rail's group picker (`selectionStore`, which the
+SPA reads with `GET /api/engine/projects?group=<id>`), plus those of no group for an
+administrator. A group the person is not a member of answers 404 `GROUP_NOT_FOUND`. The groups a
+project or an account may move to stay every group the person is in.
 `libs/server/engine-settings/groups.ts` is the one place that reads a project's or an account's
 group and the groups a person sees.
 

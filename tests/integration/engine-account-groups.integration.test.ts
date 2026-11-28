@@ -5,13 +5,20 @@ import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { UserRole } from "@domain/identity"
-import { readGroupChoices, readGroupScope } from "@server/engine-settings/groups.ts"
+import { readProjectList } from "@server/engine-overview/project-list.ts"
+import {
+  readGroupChoices,
+  readGroupScope,
+  readSelectedScope,
+} from "@server/engine-settings/groups.ts"
 import { engineCalls } from "./engine-calls.ts"
 import {
   accountInGroup,
+  ENGINE_GROUP,
   engineGroup,
   joinEngineGroup,
   onAccount,
+  OTHER_GROUP,
   otherGroup,
 } from "./engine-groups.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
@@ -267,6 +274,55 @@ Deno.test(`a project moves to another group only with one of that group's accoun
       { event_kind: `project.group_set` },
       { event_kind: `account.group_set` },
     ])
+  })
+})
+
+Deno.test(`Limits and Projects list the selected group's projects and accounts, with every group as the choices`, async () => {
+  await withSchema(async (sql, app) => {
+    const { admin, mine, other } = await twoGroups(sql)
+    await joinEngineGroup(sql, admin, other)
+    // A project on no account belongs to no group, as `loose` does among the accounts.
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('stray', 'spy4x/stray')`
+    const operator = await person(sql, UserRole.OPERATOR)
+    await joinEngineGroup(sql, operator)
+    const list = async (userId: number, role: UserRole, group: string | null) => {
+      const scope = await readSelectedScope(app, userId, role, group)
+      if (scope === null) return null
+      const read = await readProjectList(app, NOW, scope.rows, scope.choices)
+      return {
+        projects: read.projects.map((row) => row.name).sort(),
+        accounts: (read.accounts ?? []).map((row) => row.name).sort(),
+        groups: (read.groups ?? []).map((row) => row.name),
+      }
+    }
+    const bothGroups = [OTHER_GROUP, ENGINE_GROUP]
+
+    expect(await list(admin, UserRole.ADMIN, null)).toEqual({
+      projects: [`clientapp`, `financy`, `stray`],
+      accounts: [`client`, `loose`, `neatsoft`, `personal`],
+      groups: bothGroups,
+    })
+    expect(await list(admin, UserRole.ADMIN, mine)).toEqual({
+      projects: [`financy`, `stray`],
+      accounts: [`loose`, `neatsoft`, `personal`],
+      groups: bothGroups,
+    })
+    expect(await list(admin, UserRole.ADMIN, other)).toEqual({
+      projects: [`clientapp`, `stray`],
+      accounts: [`client`, `loose`, `personal`],
+      groups: bothGroups,
+    })
+    // An operator below administrator sees nothing of no group, and no group they are not in.
+    expect(await list(operator, UserRole.OPERATOR, mine)).toEqual({
+      projects: [`financy`],
+      accounts: [`neatsoft`],
+      groups: [ENGINE_GROUP],
+    })
+    expect(await list(operator, UserRole.OPERATOR, other)).toBe(null)
+    expect(await list(operator, UserRole.OPERATOR, uuidV7())).toBe(null)
+    // A deleted group the person was in is refused like one they never were in.
+    await sql`UPDATE groups SET deleted_at = ${NOW} WHERE id = ${other}`
+    expect(await list(admin, UserRole.ADMIN, other)).toBe(null)
   })
 })
 

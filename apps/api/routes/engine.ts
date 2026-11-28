@@ -53,6 +53,18 @@ export const RUN_NOT_FOUND = ENGINE_ERROR_MESSAGES.RUN_NOT_FOUND
 
 const RunId = type(`string.uuid`)
 
+/** The Projects and Limits pages' query: the selected group, a UUID of any version. */
+const ProjectsQuery = type({ "group?": `string.uuid` })
+
+/** The answer to a `group` that is no UUID. */
+export const PROJECTS_QUERY_INVALID = `Ask for a group by its id.`
+
+/**
+ * The answer to a group the person is no member of, or that is deleted or unknown: the same words
+ * the groups' own reads give (`Reason.GROUP_NOT_FOUND`), since nothing was written.
+ */
+export const GROUP_NOT_FOUND = `This group doesn't exist, or you're no longer in it.`
+
 /** A run's id from the address: a UUID of any version, as the old engine's are; else `null`. */
 export function runId(value: string): string | null {
   const id = RunId(value)
@@ -77,8 +89,12 @@ export interface EngineRouteDependencies {
    * `viewer` is not a member of its group (docs/engine-projects.md, "Groups").
    */
   project(now: Date, name: string, viewer: EngineViewer): Promise<EngineOverview | null>
-  /** Reads the rows of the projects `viewer` sees as of `now`, for the Projects page. */
-  projects(now: Date, viewer: EngineViewer): Promise<EngineProjectList>
+  /**
+   * Reads the rows of the projects `viewer` sees as of `now`, for the Projects and Limits pages:
+   * those of `group` only (`null`: every group they see). `null` when `viewer` is no member of
+   * `group`, or it is deleted or unknown.
+   */
+  projects(now: Date, viewer: EngineViewer, group: string | null): Promise<EngineProjectList | null>
   /**
    * Reads one page of the Runs page's list: the runs `request` keeps, after its position, with the
    * menus' counts and choices. `format` writes the title line the search matches.
@@ -106,9 +122,12 @@ export interface EngineRouteDependencies {
  * - `GET /projects` answers the {@link EngineProjectList}: one row per project with a page, with its
  *   runs going now, lead limit, queued items, "Needs you" rows, 7-day spend and whether it is live,
  *   the engine's own pause and lead ceiling, which the Limits page sets, and who changed each
- *   of those settings last (`changes`). It takes no input;
- *   its read is a fixed number of queries whatever the number of projects, and a row with a
- *   100-character name is about 210 bytes of JSON.
+ *   of those settings last (`changes`). `?group=<uuid>` keeps the rows and accounts of that
+ *   group, plus those of no group for an administrator; the `groups` choices stay every group the
+ *   person sees. A `group` that is no UUID is 400 without a read, and one the person is no member
+ *   of (deleted or unknown too) is 404 `GROUP_NOT_FOUND`. Other keys are ignored. Its read is a
+ *   fixed number of queries whatever the number of projects, and a row with a 100-character name
+ *   is about 210 bytes of JSON.
  * - `GET /projects/:name` answers one project's {@link EngineOverview}. A name that is not a
  *   {@link ProjectName} answers 404 and reads nothing; a valid name that no project with a page has
  *   answers 404 too, as the old dashboard's missing project page did. The name reaches SQL only as
@@ -148,7 +167,16 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
     })
     .use(dependencies.limit)
     .get(`/overview`, async (c) => c.json(await dependencies.overview(now())))
-    .get(`/projects`, async (c) => c.json(await dependencies.projects(now(), viewerOf(c))))
+    .get(`/projects`, async (c) => {
+      const query = ProjectsQuery(c.req.query())
+      if (query instanceof type.errors) {
+        return errorResponse(c, `bad_request`, { message: PROJECTS_QUERY_INVALID })
+      }
+      const list = await dependencies.projects(now(), viewerOf(c), query.group ?? null)
+      return list
+        ? c.json(list)
+        : errorResponse(c, `not_found`, { message: GROUP_NOT_FOUND, reason: `GROUP_NOT_FOUND` })
+    })
     .get(`/projects/:name`, async (c) => {
       const name = ProjectName(c.req.param(`name`))
       const page = typeof name === `string`

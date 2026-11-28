@@ -1,6 +1,6 @@
 # Projects
 
-Projects lists every project for an operator, read from the [engine mirror](engine-mirror.md):
+Projects lists the projects of the group chosen in the rail for an operator, read from the [engine mirror](engine-mirror.md):
 how many runs go now against its lead limit, what waits in its queue, what needs the owner and
 what it cost over 7 days. A glance tells a busy project from an idle one, and each row opens
 [the project's page](engine-project-page.md).
@@ -12,7 +12,7 @@ what it cost over 7 days. A glance tells a busy project from an idle one, and ea
 | Where                      | What                                                                             |
 | -------------------------- | -------------------------------------------------------------------------------- |
 | SPA, `/projects`           | The page. The rail's "Projects", `g p`, and the palette's "Go to projects" open it. |
-| `GET /api/engine/projects` | The SPA's read: one row per project. Anyone below operator gets 404, and no read. |
+| `GET /api/engine/projects` | The SPA's read: one row per project, `?group=<id>` for the selected group. Anyone below operator gets 404, and no read. |
 
 The admin app has no Projects page: its counterpart waits for the owner's word (`AGENTS.md`).
 
@@ -20,7 +20,10 @@ The admin app has no Projects page: its counterpart waits for the owner's word (
 
 The projects are those with a page: every project with a run, a queue item, a lead limit (set here or mirrored) or
 a registration, whether the old engine's or [added here](engine-projects.md), so a project added a
-moment ago is listed with nothing yet. They come most runs first, then by name.
+moment ago is listed with nothing yet. Only those of the group chosen in the rail's group picker
+show, and for an administrator also those of no group, so they can be assigned; choosing another
+group reads the page again ([Groups](engine-projects.md#groups)). They come most runs first, then
+by name.
 
 | Column         | What                                                                                     |
 | -------------- | ---------------------------------------------------------------------------------------- |
@@ -49,7 +52,12 @@ The keys match the physical key, so they work on a Cyrillic layout too.
 
 ## How it reads
 
-`GET /api/engine/projects` takes no input. It reads in one repeatable-read, read-only snapshot with
+`GET /api/engine/projects` takes one optional input, `?group=<id>`, the selected group (a UUID of
+any version). With it, the rows and the accounts are that group's, plus those of no group for an
+administrator; `groups`, where a project or an account may move, stays every group the person is
+in. A `group` that is no UUID is 400 without a read; one the person is not a member of, a deleted
+one or an unknown one is 404 `GROUP_NOT_FOUND` ("This group doesn't exist, or you're no longer in
+it."). Without it the read lists every group the person sees. Any other key is ignored. It reads in one repeatable-read, read-only snapshot with
 a fixed number of queries, whatever the number of projects: the project names (3), the running
 runs, the `queued` items, the lead limits (`v_lead_limits`: [set here](engine-projects.md#set-the-lead-limit), else mirrored), the "Needs you" rows (up to 5, as Now reads them) and
 the 7-day sessions summed by folder (1), the live projects (`queue_projects` off shadow mode), and,

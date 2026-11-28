@@ -291,6 +291,14 @@ export function AppShell(
         onSingleKeys: singleKeys.set,
         inMenu: hasFinePointer(),
       }}
+      // Limits and Projects show the group chosen here. Seed's groups pages have no link from
+      // Ringmaster's screens (docs/design/ui-layout.md, rule 12), so the menu ends with no links.
+      groupPicker={{
+        groups: groupsStore.groups.value,
+        selectedId: selectionStore.groupId.value,
+        onSelect: (groupId) => void selectionStore.select(groupId),
+        groupLinks: false,
+      }}
       user={{
         // With no name and no address the menu would read "User"; a guest is named for what it is.
         firstName: guest && !user.firstName && !user.lastName ? "Guest" : user.firstName,

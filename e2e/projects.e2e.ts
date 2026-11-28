@@ -138,7 +138,7 @@ test.describe("Projects", () => {
         spend7Micros: 123_456_780_000,
       }
       await page.route(
-        "**/api/engine/projects",
+        (url) => url.pathname === `/api/engine/projects`,
         (route) =>
           route.fulfill({ json: { projects: [worst, { ...worst, name: "b", leadLimit: 10 }] } }),
       )

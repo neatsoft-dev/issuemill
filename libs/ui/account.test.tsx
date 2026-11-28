@@ -283,7 +283,7 @@ async function pickLanguage(name: string): Promise<void> {
 }
 
 describe("AppFrame", () => {
-  it("has no header bar, brand, group switcher or bell: the rail holds the pages and the account", async () => {
+  it("has no header bar, brand or bell, and no group switcher without groupPicker: the rail holds the pages and the account", async () => {
     await mount(
       <AppFrame user={ada} onSignOut={() => {}}>
         <p id="page">page</p>
@@ -296,6 +296,35 @@ describe("AppFrame", () => {
     expect(document.querySelector('a[href="/notifications"]')).toBe(null)
     expect(find(ACCOUNT)).not.toBe(null)
     expect(find("#page").closest("main")).not.toBe(null)
+  })
+
+  it("lists the person's groups in the rail and the phone's sheet, without All groups or New group, and selects the one chosen", async () => {
+    const select = spy<[string]>()
+    const groups = [
+      { id: "g-1", name: "Home", role: GroupRole.OWNER },
+      { id: "g-2", name: "Team", role: GroupRole.VIEWER },
+    ]
+    await mount(
+      <AppFrame
+        user={ada}
+        onSignOut={() => {}}
+        groupPicker={{ groups, selectedId: "g-1", onSelect: select.fn, groupLinks: false }}
+      >
+        <p id="page">page</p>
+      </AppFrame>,
+    )
+    await click("[data-e2e=group-picker]")
+    const items = [...menuOf("[data-e2e=group-picker]").querySelectorAll("[role^=menuitem]")]
+    expect(items.map((item) => item.textContent)).toEqual(["HHome Owner", "TTeam Viewer"])
+    expect(menuOf("[data-e2e=group-picker]").querySelector("[role=separator]")).toBe(null)
+    await click("[data-e2e=group-picker-g-2]")
+    expect(select.calls).toEqual([["g-2"]])
+
+    await click("[data-e2e=rail-shell-more]")
+    expect(find("[data-e2e=group-sheet-g-1]").getAttribute("aria-current")).toBe("true")
+    expect(document.querySelector("[data-e2e=group-sheet-all], [data-e2e=group-sheet-new]"))
+      .toBe(null)
+    expect(document.querySelector('a[href^="/groups"]')).toBe(null)
   })
 
   it("offers Language with the one in use, in the rail's menu and the phone's sheet, opening the language dialog", async () => {
@@ -535,8 +564,8 @@ describe("AppFrame", () => {
 
 /**
  * The library's shell with the group switcher in its top slot and the phone sheet, as Seed's frame
- * drew it, with a bell and the account. Ringmaster's `AppFrame` hides the groups, so the switcher's
- * own tests mount it here.
+ * drew it, with a bell and the account. Ringmaster's `AppFrame` draws the switcher without All
+ * groups and New group, so the switcher's own tests, with those links, mount it here.
  */
 function SwitcherShell(
   { groupPicker, children }: { groupPicker: GroupPickerData; children: string },

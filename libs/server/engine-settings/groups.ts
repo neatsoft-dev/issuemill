@@ -54,6 +54,29 @@ export async function readGroupScope(
   return { groups: new Set(rows.map((row) => row.id)), unassigned: canSteerEngine(role) }
 }
 
+/** What one read shows: the scope its rows and accounts come from, and the one its choices do. */
+export interface ReadScopes {
+  rows: GroupScope
+  choices: GroupScope
+}
+
+/**
+ * What person `userId` of role `role` reads with `group` selected: that group's rows, plus those of
+ * no group for an administrator, and every group of their scope as the choices. Without `group`,
+ * their whole scope for both. `null` when `group` is not one of their live groups.
+ */
+export async function readSelectedScope(
+  sql: postgres.Sql,
+  userId: number,
+  role: UserRole | null,
+  group: string | null,
+): Promise<ReadScopes | null> {
+  const choices = await readGroupScope(sql, userId, role)
+  if (group === null) return { rows: choices, choices }
+  if (!choices.groups.has(group)) return null
+  return { rows: { groups: new Set([group]), unassigned: choices.unassigned }, choices }
+}
+
 /** Every account that belongs to a group, account to group. */
 export async function readAccountGroups(sql: postgres.Sql): Promise<Map<string, GroupRef>> {
   const rows = await sql<{ account: string; id: string; name: string }[]>`

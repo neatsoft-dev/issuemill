@@ -4,6 +4,7 @@ import { expect, test } from "./fixtures/stack.ts"
 import { callOperation, gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { signUpWithCode } from "./fixtures/sign-up.ts"
+import { createGroup, openGroups } from "./fixtures/groups.ts"
 
 /**
  * Limits (`/limits`, spy4x/ringmaster#288 and spy4x/ringmaster-next#274): `g l` opens it, j and k
@@ -414,6 +415,51 @@ test.describe("the Limits page", () => {
       // The trigger is gone, so focus moves to the line that replaced it, not to the page.
       await expect(row.locator("[data-e2e=limits-account-group]")).toBeFocused()
       await expect(trigger).toHaveCount(0)
+    } finally {
+      await cleanup(request, email)
+    }
+  })
+
+  test("choosing a group in the rail lists that group's accounts only, and focus returns to the picker", async ({ page, request }) => {
+    test.setTimeout(120_000)
+    const email = `e2e-limits-picker-${uuidV7().slice(-8)}@example.com`
+    const mine = `e2e-${uuidV7().slice(-8)}m`
+    const theirs = `e2e-${uuidV7().slice(-8)}t`
+    try {
+      await signUpAdmin(request, email)
+      // `mine` goes to the admin's first group; `theirs` to a second one, made below.
+      for (const [account, login] of [[mine, email], [theirs, undefined]]) {
+        const checkout = await request.post(`${appBase}/api/test/engine-checkout`, {
+          data: { name: `e2e-${uuidV7().slice(-8)}`, account, login },
+        })
+        expect(checkout.ok(), await checkout.text()).toBe(true)
+      }
+      await signIn(page, email, password)
+      const selected = await page.request.get(`${appBase}/api/groups/selected`)
+      expect(selected.ok(), await selected.text()).toBe(true)
+      const first = (await selected.json()).groupId as string
+      await openGroups(page)
+      await createGroup(page, `Client ${uuidV7().slice(-8)}`)
+      const second = new URL(page.url()).pathname.replace(`/groups/`, ``)
+      const assigned = await callOperation(page, appBase, `engine.account.group`, {
+        account: theirs,
+        group: second,
+        expected: null,
+      })
+      expect(assigned.ok(), await assigned.text()).toBe(true)
+
+      await page.setViewportSize({ width: 1440, height: 1600 })
+      const row = (account: string) =>
+        page.locator("[data-e2e=limits-account-row]").filter({ hasText: account })
+      await gotoApp(page, `/limits`, page.locator("[data-e2e=page-title]"))
+      const picker = page.locator("[data-e2e=group-picker]")
+      for (const [group, shown, hidden] of [[first, mine, theirs], [second, theirs, mine]]) {
+        await picker.click()
+        await page.locator(`[data-e2e=group-picker-${group}]`).click()
+        await expect(picker).toBeFocused()
+        await expect(row(shown)).toHaveCount(1)
+        await expect(row(hidden)).toHaveCount(0)
+      }
     } finally {
       await cleanup(request, email)
     }

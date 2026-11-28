@@ -25,7 +25,9 @@ import {
 import {
   createEngineRoute,
   ENGINE_NOT_FOUND,
+  GROUP_NOT_FOUND,
   PROJECT_NOT_FOUND,
+  PROJECTS_QUERY_INVALID,
   RUN_NOT_FOUND,
   runId,
   RUNS_CURSOR_INVALID,
@@ -78,6 +80,9 @@ const PROJECT_LIST: EngineProjectList = {
   ceiling: 5,
 }
 
+/** A group the fake reads as one the person is no member of. */
+const OTHER_GROUP = `01a1cc62-8ac8-75b4-ba95-0229c4530f01`
+
 function buildApp(
   auth: APIContext["Variables"]["auth"] | null,
   failing = false,
@@ -111,10 +116,10 @@ function buildApp(
       if (failing) return Promise.reject(new Error(`relation does not exist`))
       return Promise.resolve(name === `seed` || name === `my_repo.js-2` ? seedPage : null)
     },
-    projects: (now) => {
-      calls.push([`projects`, now])
+    projects: (now, _viewer, group) => {
+      calls.push(group === null ? [`projects`, now] : [`projects`, now, group])
       if (failing) return Promise.reject(new Error(`relation does not exist`))
-      return Promise.resolve(projectList)
+      return Promise.resolve(group === OTHER_GROUP ? null : projectList)
     },
     runs: (request, format) => {
       calls.push([`runs`, request, format])
@@ -461,6 +466,37 @@ describe(`project list route`, () => {
     expect(await response.json()).toEqual(PROJECT_LIST)
     expect(calls).toEqual([[`projects`, NOW]])
     expect(limited).toHaveLength(1)
+  })
+
+  it(`reads the projects of the group asked for, of any UUID version`, async () => {
+    const { app, calls } = buildApp(operator)
+    const v4 = `3b241101-e2bb-4255-8caf-4136c566a962`
+    const response = await getProjects(app, `?group=${RUN_ID}`)
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual(PROJECT_LIST)
+    expect((await getProjects(app, `?group=${v4}`)).status).toBe(200)
+    expect(calls).toEqual([[`projects`, NOW, RUN_ID], [`projects`, NOW, v4]])
+  })
+
+  it(`answers 404 GROUP_NOT_FOUND to a group the person is no member of, without saying nothing was saved`, async () => {
+    const { app } = buildApp(operator)
+    const response = await getProjects(app, `?group=${OTHER_GROUP}`)
+
+    expect(response.status).toBe(404)
+    const error = await apiError(response)
+    expect([error.reason, error.message]).toEqual([`GROUP_NOT_FOUND`, GROUP_NOT_FOUND])
+    expect(error.message).not.toContain(`Nothing was saved`)
+  })
+
+  it(`answers 400 to a group that is no UUID and reads nothing`, async () => {
+    const { app, calls } = buildApp(operator)
+    for (const group of [`not-a-uuid`, ``, `${RUN_ID}x`, `x`.repeat(10_000)]) {
+      const response = await getProjects(app, `?group=${group}`)
+      expect(response.status).toBe(400)
+      expect((await apiError(response)).message).toBe(PROJECTS_QUERY_INVALID)
+    }
+    expect(calls).toEqual([])
   })
 
   it(`answers 404 to a viewer asking for the projects and reads nothing`, async () => {

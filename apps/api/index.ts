@@ -31,7 +31,7 @@ import {
   readEngineProject,
   scopedPage,
 } from "@server/engine-overview/read-overview.ts"
-import { readGroupScope } from "@server/engine-settings/groups.ts"
+import { readGroupScope, readSelectedScope } from "@server/engine-settings/groups.ts"
 import { createFreshCache } from "@server/engine-overview/fresh-cache.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
 import { readRunPage } from "@server/engine-overview/runs.ts"
@@ -295,8 +295,11 @@ app.route(
         await projectOverviews.get(name),
         await readGroupScope(sql, viewer.id, viewer.role),
       ),
-    projects: async (now, viewer) =>
-      readProjectList(sql, now, await readGroupScope(sql, viewer.id, viewer.role)),
+    // Limits and Projects show the selected group's rows, and every group as the choices.
+    projects: async (now, viewer, group) => {
+      const scope = await readSelectedScope(sql, viewer.id, viewer.role, group)
+      return scope && readProjectList(sql, now, scope.rows, scope.choices)
+    },
     runs: (request, format) => readRunPage(sql, request, format),
     runCursor: runListCursor,
     run: (id, now) => readEngineRun(sql, id, now),

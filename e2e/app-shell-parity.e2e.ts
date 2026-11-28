@@ -124,10 +124,16 @@ test.describe("one frame for the SPA and the admin", () => {
       await signIn(page, email, password)
       await expect(page).toHaveURL("/")
       await expect(page.locator("[data-e2e=rail-shell-column]")).toBeVisible()
-      // Ringmaster's five pages and the account; none of Seed's hidden features, and no switcher.
+      // Ringmaster's five pages, the group picker and the account; none of Seed's hidden features,
+      // so the picker's menu lists the groups without All groups or New group.
       await expect(page.locator(`[data-e2e="rail-shell-rail"] a[data-e2e="rail-shell-entry"]`))
         .toHaveText(["Now", "Projects", "Runs", "Spend", "Limits"])
-      await expect(page.locator("[data-e2e=group-picker]")).toHaveCount(0)
+      await page.locator("[data-e2e=group-picker]").click()
+      await expect(page.getByRole("menuitemradio")).not.toHaveCount(0)
+      await expect(page.locator("[data-e2e=group-picker-all], [data-e2e=group-picker-new]"))
+        .toHaveCount(0)
+      await page.keyboard.press("Escape")
+      await expect(page.locator("[data-e2e=group-picker]")).toBeFocused()
       for (const hidden of ["/notes", "/tags", "/groups", "/notifications", "/overview"]) {
         await expect(page.locator(`[data-e2e=rail-shell-column] a[href^="${hidden}"]`)).toHaveCount(
           0,

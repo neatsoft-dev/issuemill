@@ -4,6 +4,12 @@ Limits is where the administrator sets what the lead may spend and run: the engi
 ceiling, the load hold's limits, the daily budget for every project, and each project's lead limit, the most lead runs the
 lead starts there at once, and whether the new engine runs it (live) or only compares (shadow).
 
+The accounts and the projects' lead limits and live switches are those of the group chosen in the
+rail's group picker, and for an administrator also those of no group, so they can be assigned;
+choosing another group reads the page again. The engine's pause, the lead ceiling, the load hold's
+limits and the daily budget are the engine's, the same whatever group is chosen
+([Groups](engine-projects.md#groups)).
+
 **You need:** an account with the operator role or higher, and its second factor, to open it; a
 change needs the administrator role (an operator or supervisor gets 403 `ENGINE_ADMIN_ONLY`).
 
