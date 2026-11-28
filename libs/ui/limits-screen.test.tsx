@@ -223,7 +223,7 @@ describe(`The Limits page`, () => {
     await mount()
     expect(text(`page-title`)).toBe(`Limits`)
     expect(document.body.textContent).toContain(`What the lead may spend and run`)
-    expect(text(`limits-group-spent`)).toBe(`$42 spent today`)
+    expect(text(`limits-group-spent`)).toBe(`$42.00 spent today`)
     expect(editButton()?.getAttribute(`aria-label`)).toBe(`Change Personal's daily limit, now $300`)
     expect(editButton()?.textContent).toBe(`$300`)
     const rows = all(`limits-row`)
@@ -419,6 +419,25 @@ describe(`The Claude accounts`, () => {
     expect(text).toContain(`No recent run reported its usage.`)
   })
 
+  it(`shows only the no-sign-in line, not the not-read one, for an account with neither`, async () => {
+    await mount({
+      accounts: [{
+        name: `personal`,
+        signedIn: false,
+        group: null,
+        projects: [`seed`],
+        usage: null,
+        hold: null,
+      }],
+    })
+    const row = document.querySelector(`[data-e2e="limits-account-row"]`)
+    const text = (row?.textContent ?? ``).replace(/\s+/g, ` `)
+    expect(one(`limits-account-warning`)?.textContent).toBe(
+      `No sign-in on this machine: its projects start nothing.`,
+    )
+    expect(text).not.toContain(`No recent run reported its usage.`)
+  })
+
   it(`draws no accounts group before a read carries them`, async () => {
     await mount()
     expect(document.querySelector(`[data-e2e="limits-accounts"]`)).toBeNull()
@@ -572,8 +591,8 @@ describe(`The group limits`, () => {
     await mountGroups().mounted
     const rows = all(`limits-group-row`)
     expect(rows.map((row) => row.textContent?.replace(/\s+/g, ` `).trim())).toEqual([
-      `Clients$13 spent today$50`,
-      `Fresh$0 spent today${LIMITS_TEXT.groupLimitUnset}$0`,
+      `Clients$12.50 spent today$50`,
+      `Fresh$0.00 spent today${LIMITS_TEXT.groupLimitUnset}$0`,
     ])
     expect(groupButton(OWN)?.getAttribute(`aria-label`)).toBe(
       `Change Clients's daily limit, now $50`,
@@ -588,6 +607,15 @@ describe(`The group limits`, () => {
       onGroupLimit: () => Promise.resolve(null),
     })
     expect(text(`limits-group-warning`)).toBe(LIMITS_TEXT.groupLimitAt)
+  })
+
+  it(`writes a group's spend in cents, so $19.60 of a $20 limit never reads as $20`, async () => {
+    await mount({
+      groupLimits: [{ id: OWN, name: `Clients`, limitUsd: 20, todayMicros: 19_600_000 }],
+      onGroupLimit: () => Promise.resolve(null),
+    })
+    expect(text(`limits-group-spent`)).toBe(`$19.60 spent today`)
+    expect(one(`limits-group-warning`)).toBeNull()
   })
 
   it(`saves the typed limit for that group once on Enter and gives focus back`, async () => {

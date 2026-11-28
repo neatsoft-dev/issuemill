@@ -26,10 +26,14 @@ export interface ProjectActionsDependencies {
 /**
  * What a refused change of a number comes to on the page: the API's words, or `fallback` when it
  * gave none or never answered, and the number now when the refusal is a conflict that names it
- * (`details.current`).
+ * (`details.current`). A server fault (`internal`, `timeout`) carries only generic words, so it
+ * says the server failed instead ({@link PROJECT_TEXT}`.saveServerFailed`).
  */
 export function refusal(cause: unknown, fallback: string): { message: string; current?: number } {
   if (!(cause instanceof RealtimeRequestError)) return { message: fallback }
+  if (cause.code === `internal` || cause.code === `timeout`) {
+    return { message: PROJECT_TEXT.saveServerFailed }
+  }
   const current = (cause.details as { current?: unknown } | undefined)?.current
   return cause.code === `conflict` && typeof current === `number`
     ? { message: cause.message || fallback, current }
@@ -67,7 +71,8 @@ export interface LeadLimitOutcome {
  * Clicks that come while a save is on its way only move the number shown: when the save answers,
  * the next one sends the number shown with the limit the API just confirmed as `expected`, so
  * rapid clicks never send a stale `expected` and never race. A 409 shows the limit now and the
- * API's words; any other refusal puts the last confirmed limit back with the API's words. Once
+ * API's words; any other refusal puts the last confirmed limit back with the API's words, or with
+ * "The server couldn't save this change…" when the server failed (see {@link refusal}). Once
  * disposed, a save still on its way finishes, but `set` resolves with `null`, so the page that
  * follows hears nothing of it. `failed` is the words of a refusal that came with none.
  */

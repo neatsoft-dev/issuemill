@@ -75,7 +75,8 @@ on the same hints ([Live updates](engine-overview.md#live-updates)).
   the next page.
 - When the API answers that the limit was that number already (another tab set it), the toast says
   "Lead limit is N." with no Undo.
-- A 409 shows the limit now and the API's words under the stepper.
+- A 409 shows the limit now and the API's words under the stepper. A server fault or timeout shows
+  "The server couldn't save this change. Try again in a minute." instead of the API's words.
 - Offline the stepper is inert and says "Connect to change the lead limit."
 - `l` focuses it, as does the palette's "Change the lead limit".
 

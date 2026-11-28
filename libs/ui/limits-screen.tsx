@@ -47,7 +47,7 @@ import {
   type SettingChange,
   type SettingChanges,
 } from "@domain/engine"
-import { usdMicros } from "./engine-overview-text.ts"
+import { centsMicros } from "./engine-overview-text.ts"
 import { LINK } from "./engine-parts.tsx"
 import { BudgetField } from "./budget-field.tsx"
 import { LIMITS_TEXT as T } from "./limits-text.ts"
@@ -581,7 +581,7 @@ function GroupLimitList(
             value={
               <span class="flex flex-col gap-1">
                 <span dir="auto" data-e2e="limits-group-spent">
-                  {T.spentToday(usdMicros(group.todayMicros))}
+                  {T.spentToday(centsMicros(group.todayMicros))}
                 </span>
                 {warning === null
                   ? null
@@ -614,7 +614,9 @@ function GroupLimitList(
  * One row per Claude account, read only: its last session and weekly usage and when it was read,
  * as information, or that no recent run reported it; any hold after a refusal at the usage limit
  * with the time it ends; its projects; and in the danger tone when it has no sign-in, since then
- * its projects start nothing. Usage percentages never get a warning tone: they stop nothing.
+ * its projects start nothing. An account with no sign-in and no usage shows only the danger line,
+ * not the not-read one: two lines would explain the same gap twice and read as a contradiction.
+ * Usage percentages never get a warning tone: they stop nothing.
  */
 function AccountList(
   { accounts, groups = [], onAssignAccount, assignMessage = null, online }: LimitsScreenProps & {
@@ -646,7 +648,7 @@ function AccountList(
               value={
                 <span class="flex flex-col gap-1">
                   {usage === null
-                    ? <span class="text-muted">{T.accountNotRead}</span>
+                    ? (warning === null ? <span class="text-muted">{T.accountNotRead}</span> : null)
                     : (
                       <span class="tabular-nums" data-e2e="limits-account-usage">
                         {T.accountUsage(usage.session, usage.weekly)}

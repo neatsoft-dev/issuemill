@@ -296,7 +296,10 @@ export function createLimitsPage(ports: LimitsPagePorts) {
     return message
   }
 
-  /** Sets `name` live, or back in shadow mode; a refusal shows the API's words under its row. */
+  /**
+   * Sets `name` live, or back in shadow mode; a refusal shows the API's words under its row, or
+   * that the server failed (see `refusal`).
+   */
   async function changeLive(name: string, live: boolean): Promise<void> {
     const message = liveMessage(name)
     message.value = null

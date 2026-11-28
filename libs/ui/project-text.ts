@@ -39,6 +39,8 @@ export const PROJECT_TEXT = {
   leadLimitHelp: (name: string) => `Most runs the lead starts at once in ${name}. 0: none.`,
   leadLimitOffline: `Connect to change the lead limit.`,
   leadLimitFailed: `Couldn't change the lead limit. Check your connection, then try again.`,
+  /** A save the server failed on (`internal`, `timeout`): the connection is fine, so wait. */
+  saveServerFailed: `The server couldn't save this change. Try again in a minute.`,
   leadLimitSet: (n: number) => `Lead limit set to ${n}.`,
   leadLimitIs: (n: number) => `Lead limit is ${n}.`,
   leadLimitAlready: `It was set elsewhere already, so there is nothing to undo.`,

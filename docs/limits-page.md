@@ -74,7 +74,9 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   session and weekly usage and when it was read, its projects, and a danger line when it has no
   sign-in, which holds its projects. The usage is information: no percentage holds anything, and
   99% reads as calmly as 10%. An account with no current reading (none, 15 minutes old or more, or
-  dated ahead) says "No recent run reported its usage." with no warning
+  dated ahead) says "No recent run reported its usage." with no warning, unless it has no
+  sign-in: then only the danger line shows. An account Anthropic refused at its usage limit shows
+  a warning line "Anthropic refused it at its usage limit. Its projects wait until <time>."
   ([Accounts](engine-queue.md#accounts), [Set the account](engine-projects.md#set-the-account)).
   Each row says "Group: <name>"; an account of no group says "No group: it is offered to no project
   until you assign it.", and an administrator gets an "Assign to group" menu of their groups, which
@@ -90,7 +92,10 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
 - A change made elsewhere since the page read it (a 409) shows the value now and the API's words:
   in a group limit's field, which stays open, or under the pause, the ceiling or that project's row.
   The value comes from the 409's own answer (`details.current`), with no second request. Any other
-  refusal (403 `ENGINE_ADMIN_ONLY` for an operator, 400) shows the API's words under its row.
+  refusal (403 `ENGINE_ADMIN_ONLY` for an operator, 400) shows the API's words under its row. A
+  server fault or timeout on a project's lead limit, its live switch or a group limit's field shows
+  "The server couldn't save this change. Try again in a minute." instead; the pause, the ceiling,
+  the load limits and account assignment still show the API's words.
 - Offline each group's limit is plain text, the pause button, "Change…", every stepper and every switch are disabled,
   and the page says why once, under its title.
 - The page shows nothing for 300 ms, then skeletons; a failed read gives its group its own error

@@ -75,7 +75,7 @@ export const LEAD_LIMIT_ID = `project-lead-limit`
 export interface LeadLimitState {
   /** The number the stepper shows while a change is being saved; `null` shows the page's own. */
   value: number | null
-  /** Why the last change was not saved, in the API's words, or `null`. */
+  /** Why the last change was not saved (the API's words, or the server-fault message), or `null`. */
   message: string | null
 }
 

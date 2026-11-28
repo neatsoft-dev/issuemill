@@ -6,8 +6,39 @@ import type { LeadLimitChange, RunningRun } from "@domain/engine"
 import {
   createLeadLimit,
   type ProjectActionsDependencies,
+  refusal,
   stopProjectRuns,
 } from "./project-actions.ts"
+
+describe(`A refused change's message`, () => {
+  const SERVER_FAILED = `The server couldn't save this change. Try again in a minute.`
+
+  it(`says the server failed on an internal error, not the API's generic words`, () => {
+    expect(refusal(new RealtimeRequestError(`internal`, `internal error`), `fallback`)).toEqual({
+      message: SERVER_FAILED,
+    })
+  })
+
+  it(`says the server failed on a timeout`, () => {
+    expect(refusal(new RealtimeRequestError(`timeout`, `timed out`), `fallback`)).toEqual({
+      message: SERVER_FAILED,
+    })
+  })
+
+  it(`keeps the API's words and the number now on a conflict`, () => {
+    const cause = new RealtimeRequestError(`conflict`, `Changed elsewhere.`, { current: 5 })
+    expect(refusal(cause, `fallback`)).toEqual({ message: `Changed elsewhere.`, current: 5 })
+  })
+
+  it(`keeps the API's words on any other refusal`, () => {
+    const cause = new RealtimeRequestError(`forbidden`, `Only an administrator can change it.`)
+    expect(refusal(cause, `fallback`)).toEqual({ message: `Only an administrator can change it.` })
+  })
+
+  it(`gives the fallback when the request never reached the API`, () => {
+    expect(refusal(new TypeError(`Failed to fetch`), `fallback`)).toEqual({ message: `fallback` })
+  })
+})
 
 type Put = { value: number; expected: number }
 
@@ -111,6 +142,18 @@ describe(`The lead limit`, () => {
     expect(await limit.set(11, 3)).toBeNull()
     expect(applied).toEqual([])
     expect(limit.message.value).toBe(`The lead limit is a whole number from 0 to 10.`)
+    expect(limit.value.value).toBeNull()
+  })
+
+  it(`says the server failed, not the API's generic words, when the save hit a server fault`, async () => {
+    const { applied, limit } = fake(() =>
+      Promise.reject(new RealtimeRequestError(`internal`, `internal error`))
+    )
+    expect(await limit.set(4, 3)).toBeNull()
+    expect(applied).toEqual([])
+    expect(limit.message.value).toBe(
+      `The server couldn't save this change. Try again in a minute.`,
+    )
     expect(limit.value.value).toBeNull()
   })
 
