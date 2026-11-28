@@ -4,14 +4,14 @@ import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { RunMode } from "@domain/engine"
+import { limitHold, RunMode } from "@domain/engine"
 import { PLAN_RELATIONS_MAX } from "@server/engine-queue/apply-plan.ts"
 import { main as tickCli } from "@server/engine-queue/cli.ts"
 import { readSignals, startingPass } from "@server/engine-queue/dispatcher.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
 import { accountHeld } from "@server/engine-queue/holds.ts"
 import { RedAct } from "@server/engine-queue/merge-green.ts"
-import { readParked, readRelations, USAGE_MAX_AGE_MS } from "@server/engine-queue/mirror.ts"
+import { readParked, readRelations } from "@server/engine-queue/mirror.ts"
 import { DecisionKind, type QueueItem, QueueStatus } from "@server/engine-queue/queue.ts"
 import { PLAN_MIN_GAP_MS } from "@server/engine-queue/plan.ts"
 import { noLeadRoom } from "@server/engine-queue/room.ts"
@@ -51,7 +51,7 @@ import {
   SESSION_RESETS_AT,
   WEEKLY_RESETS_AT,
 } from "@server/engine-runs/testing/sample.ts"
-import { hostTroubleDeps, sqlMarks, USAGE_KEY } from "@server/engine-queue/trouble-pushes.ts"
+import { hostTroubleDeps, sqlMarks } from "@server/engine-queue/trouble-pushes.ts"
 import {
   doneKey,
   hostMilestoneDeps,
@@ -433,17 +433,12 @@ const refresherAt = (sql: postgres.Sql, weekly: number, now = NOW) =>
 const runReported = (sql: postgres.Sql, account: string, session: number, at = NOW) =>
   saveUsage(sql, account, readEvents([rateLimitLine(session)]).limits!, at)
 
-Deno.test(`a run's reading lets a live tick start, and 90% of the session holds its account`, async () => {
+Deno.test(`a run's reading is stored, and a live tick starts at 99% of the session`, async () => {
+  const start = [[DecisionKind.Start, `next in the queue: p1`]]
   const cases = [
-    [`personal`, 0.2, [[DecisionKind.Start, `next in the queue: p1`]]],
-    [`personal`, 0.9, [
-      [DecisionKind.Skipped, accountHeld(`session usage of personal at 90%`)],
-      [DecisionKind.Stopped, `1 queued item(s) skipped, none started`],
-    ]],
-    [`neatsoft`, 0.9, [
-      [DecisionKind.Skipped, accountHeld(`session usage of neatsoft at 90%`)],
-      [DecisionKind.Stopped, `1 queued item(s) skipped, none started`],
-    ]],
+    [`personal`, 0.2, start],
+    [`personal`, 0.99, start],
+    [`neatsoft`, 0.99, start],
   ] as const
   for (const [account, session, expected] of cases) {
     await withSchema(async (sql) => {
@@ -471,34 +466,6 @@ Deno.test(`a run's reading lets a live tick start, and 90% of the session holds 
       const rows = await sql<{ kind: number; reason: string }[]>`
         SELECT kind, reason FROM tick_decisions ORDER BY kind`
       expect(rows.map((row) => [row.kind, row.reason])).toEqual(expected)
-    })
-  }
-})
-
-Deno.test(`an old reading at 95% of the session holds its account until that window resets`, async () => {
-  const old = new Date(NOW.getTime() - USAGE_MAX_AGE_MS - 60_000)
-  const reset = String(Math.floor(NOW.getTime() / 1000) - 60)
-  const cases = [
-    [`open`, rateLimitLine(0.95), [
-      [DecisionKind.Skipped, accountHeld(`session usage of neatsoft at 95%`)],
-      [DecisionKind.Stopped, `1 queued item(s) skipped, none started`],
-    ]],
-    [`reset`, rateLimitLine(0.95).replaceAll(String(SESSION_RESETS_AT.getTime() / 1000), reset), [
-      [DecisionKind.Start, `next in the queue: p1`],
-    ]],
-  ] as const
-  for (const [window, line, expected] of cases) {
-    await withSchema(async (sql) => {
-      await liveFinancy(sql)
-      await sql`INSERT INTO engine_accounts (account) VALUES ('neatsoft')`
-      await onAccount(sql, `financy`, `neatsoft`)
-      await saveUsage(sql, `neatsoft`, readEvents([line]).limits!, old)
-      const { deps } = starter(sql, () => Promise.resolve())
-      await startingPass(tickDeps(sql, NOW), { ...deps, now: () => NOW }, () => {})
-      const rows = await sql<{ kind: number; reason: string }[]>`
-        SELECT kind, reason FROM tick_decisions ORDER BY kind`
-      expect({ window, decisions: rows.map((row) => [row.kind, row.reason]) })
-        .toEqual({ window, decisions: expected })
     })
   }
 })
@@ -1725,17 +1692,14 @@ Deno.test(`a red gate-passed PR of a live project gets one lead run per head, wh
     })
     const log: string[] = []
     await signedIn(sql)
-    // The first pass reads weekly usage at 95%, so nothing may start, and the second starts financy's
-    // queued issue, which takes its one lead slot: neither records the head. Each later pass sweeps
-    // again, 11 minutes on, and finds the same red head.
-    for (
-      const [i, at] of [0, 11, 22, 33].map((m) => new Date(NOW.getTime() + m * 60_000)).entries()
-    ) {
-      if (i > 0) await freshUsage(sql, at)
-      else {
-        await sql`INSERT INTO engine_usage (account, session, weekly, read_at)
-          VALUES ('personal', 10, 95, ${at})`
-      }
+    // The first pass finds personal held after a refusal at its limit, so nothing may start, and the
+    // second starts financy's queued issue, which takes its one lead slot: neither records the head.
+    // Each later pass sweeps again, 11 minutes on, and finds the same red head.
+    const refusedUntil = new Date(NOW.getTime() + 5 * 60_000)
+    await sql`INSERT INTO engine_account_holds (account, until, run_id)
+      VALUES ('personal', ${refusedUntil}, ${uuidV7()})`
+    for (const at of [0, 11, 22, 33].map((m) => new Date(NOW.getTime() + m * 60_000))) {
+      await freshUsage(sql, at)
       const tick = {
         sql,
         github: ghCli(fake.exec),
@@ -1752,7 +1716,7 @@ Deno.test(`a red gate-passed PR of a live project gets one lead run per head, wh
     )
     expect(log.filter((line) => line.startsWith(`merge-green:`))).toEqual([
       `merge-green: ${GATE_PR} held: no room for a lead run: ${
-        accountHeld(`weekly usage of personal at 95%`)
+        accountHeld(limitHold(`personal`, refusedUntil.toISOString()))
       }`,
       `merge-green: ${GATE_PR} held: no room for a lead run: financy has 1 of 1 lead runs`,
       `merge-green: ${GATE_PR} started a lead run: {"id":"run-1"}`,
@@ -1982,37 +1946,6 @@ Deno.test(`the milestone pushes keep their marks in tick_push_marks`, async () =
     expect(pushes.map((sent) => sent.kind)).toEqual([PushKind.Urgent, PushKind.Good])
     await milestonePushes(focus(1), [], deps)
     expect(await sqlMarks(sql).get(doneKey(`spy4x/financy`, `Now`))).toBe(null)
-  })
-})
-
-Deno.test(`a starting pass with personal's usage unknown sends the unknown-usage push`, async () => {
-  await withSchema(async (sql) => {
-    await liveFinancy(sql)
-    await signedIn(sql)
-    const pushes: Push[] = []
-    const push: Pusher = (sent) => {
-      pushes.push(sent)
-      return Promise.resolve({ sent: true, detail: `sent` })
-    }
-    const { deps } = starter(sql, () => Promise.resolve())
-    await startingPass(tickDeps(sql, NOW), deps, () => {}, undefined, push)
-    expect(pushes.filter((sent) => sent.kind === PushKind.Urgent).map((sent) => sent.body))
-      .toEqual([expect.stringContaining(`usage reading of personal failed or is stale`)])
-    expect(await sqlMarks(sql).get(USAGE_KEY)).toBe(NOW.toISOString())
-  })
-})
-
-Deno.test(`the trouble pushes read personal's live projects as held only while its reading is unknown`, async () => {
-  await withSchema(async (sql) => {
-    await liveFinancy(sql)
-    const deps = hostTroubleDeps(sql, () => Promise.reject(), () => NOW, () => {})
-    const live = new Set([`financy`, `seed`])
-    await onAccount(sql, `seed`, `neatsoft`)
-    expect([...await deps.usageUnknown(live)]).toEqual([`financy`])
-    await freshUsage(sql, new Date(NOW.getTime() - USAGE_MAX_AGE_MS))
-    expect([...await deps.usageUnknown(live)]).toEqual([`financy`])
-    await freshUsage(sql, new Date(NOW.getTime() - USAGE_MAX_AGE_MS + 1))
-    expect([...await deps.usageUnknown(live)]).toEqual([])
   })
 })
 

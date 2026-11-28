@@ -7,14 +7,12 @@
  * @module
  */
 import type postgres from "postgres"
-import { DAILY_BUDGET_USD, overBudget, projectOf, RunMode } from "@domain/engine"
+import { DAILY_BUDGET_USD, overBudget, RunMode } from "@domain/engine"
 import type { EnvReader } from "@spy4x/platform/server/process"
-import { spentToday, type Usage } from "@server/engine-queue/mirror.ts"
-import { ownUsage, readOwnPause, type UsageRow } from "@server/engine-queue/own-settings.ts"
+import { spentToday } from "@server/engine-queue/mirror.ts"
+import { readOwnPause } from "@server/engine-queue/own-settings.ts"
 import { guard } from "@server/engine-queue/starter.ts"
-import { SESSION_STOP, WEEKLY_STOP } from "@server/engine-queue/stops.ts"
 import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
-import { readRunAccount } from "@server/engine-settings/groups.ts"
 import { retroBrief } from "./brief.ts"
 import type { LessonGroup } from "./lessons.ts"
 
@@ -87,8 +85,6 @@ export interface RetroDeps {
   spentMicros(): Promise<number>
   /** The daily budget in dollars. */
   budgetUsd(): Promise<number>
-  /** The run's account's usage as the queue reads it (`ownUsage`), or null when it is unknown. */
-  usage(): Promise<Usage | null>
   /** When the newest run named {@link RETRO_NAME} started, or null. */
   lastRetro(): Promise<Date | null>
   /** Every open lesson kind, most minutes first. */
@@ -104,29 +100,17 @@ export interface RetroDeps {
   cwd: string
 }
 
-/**
- * The retro's database reads, on the new engine's own tables. The usage is that of the account the
- * run in `cwd` signs in as (`readRunAccount`, as the lifecycle picks it); none for a project with
- * no account, whose run would not start.
- */
+/** The retro's database reads, on the new engine's own tables. */
 export function retroReads(
   sql: postgres.Sql,
   now: () => Date,
-  cwd: string,
-): Pick<RetroDeps, `ownPause` | `spentMicros` | `budgetUsd` | `usage` | `lastRetro`> {
+): Pick<RetroDeps, `ownPause` | `spentMicros` | `budgetUsd` | `lastRetro`> {
   return {
     ownPause: () => readOwnPause(sql, now()),
     spentMicros: () => spentToday(sql, now()),
     budgetUsd: async () => {
       const [row] = await sql<{ usd: number }[]>`SELECT usd FROM daily_budget`
       return row?.usd ?? DAILY_BUDGET_USD
-    },
-    usage: async () => {
-      const { account } = await readRunAccount(sql, projectOf(null, cwd))
-      const [row] = await sql<UsageRow[]>`
-        SELECT session, weekly, read_at, session_resets_at, weekly_resets_at
-          FROM engine_usage WHERE account = ${account}`
-      return ownUsage(row, now())
     },
     lastRetro: async () => {
       const [row] = await sql<{ at: Date | null }[]>`
@@ -160,9 +144,8 @@ const dollars = (micros: number) => `$${(micros / 1e6).toFixed(2)}`
 
 /**
  * Why the retro starts nothing today, or null, checked in this order: the old engine may run or a
- * deploy runs; the own pause; today's spend reached the budget; session or weekly usage is high; a
- * retro started within {@link RETRO_REPEAT_MS}. Unknown usage does not stop it: a once-a-day job is
- * not lost to a stale usage read.
+ * deploy runs; the own pause; today's spend reached the budget; a retro started within
+ * {@link RETRO_REPEAT_MS}. Usage percentages do not stop it.
  */
 export async function retroStops(deps: RetroDeps): Promise<string | null> {
   const old = await guard(deps)
@@ -171,9 +154,6 @@ export async function retroStops(deps: RetroDeps): Promise<string | null> {
   if (paused) return paused
   const [spent, budget] = [await deps.spentMicros(), await deps.budgetUsd()]
   if (overBudget(spent, budget)) return `today's ${dollars(spent)} reached the $${budget} budget`
-  const usage = await deps.usage()
-  if (usage && usage.session >= SESSION_STOP) return `session usage at ${usage.session}%`
-  if (usage && usage.weekly >= WEEKLY_STOP) return `weekly usage at ${usage.weekly}%`
   const last = await deps.lastRetro()
   if (last && deps.now().getTime() - last.getTime() < RETRO_REPEAT_MS) {
     return `one already ran at ${last.toISOString()}`

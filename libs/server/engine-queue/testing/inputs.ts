@@ -20,7 +20,6 @@ export const inputs = (over: Partial<Inputs> = {}): Inputs => ({
   budgetUsd: 300,
   spentMicros: 0,
   ceiling: null,
-  usage: null,
   focus: [`spy4x/financy`],
   focusToday: [],
   limits: new Map([[`financy`, 1]]),

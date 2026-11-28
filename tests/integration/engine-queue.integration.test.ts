@@ -36,7 +36,7 @@ import { PLAN_MAX_AGE_MS, PLAN_MIN_GAP_MS } from "@server/engine-queue/plan.ts"
 import { leadBriefText, NO_WHY } from "@server/engine-queue/starter.ts"
 import { ownInputs } from "@server/engine-queue/own-settings.ts"
 import { readPriorities } from "@server/engine-settings/priorities.ts"
-import { NO_FOCUS, USAGE_UNKNOWN } from "@server/engine-queue/stops.ts"
+import { NO_FOCUS } from "@server/engine-queue/stops.ts"
 import { claimParked, claimPlan, readBriefItem } from "@server/engine-queue/store.ts"
 import { STALE_NOTE, tick } from "@server/engine-queue/tick.ts"
 import { type ConditionReads, MAX_WATCH_MS } from "@server/engine-queue/wakes.ts"
@@ -220,12 +220,6 @@ Deno.test(`each stop records one stopped row, asks GitHub nothing and builds no 
       await meta(sql, `max_leads`, `1`)
       await run(sql)
     }],
-    [`session usage at 92%`, (sql) =>
-      meta(
-        sql,
-        `usage_cache`,
-        JSON.stringify({ at: NOW.getTime() - 60_000, usage: { session: 92, weekly: 10 } }),
-      )],
     [
       `no registered project has a lead limit above 0; set one on the dashboard`,
       (sql) => sql`UPDATE engine_project_limits SET max_leads = 0`,
@@ -252,7 +246,7 @@ Deno.test(`each stop records one stopped row, asks GitHub nothing and builds no 
   }
 })
 
-Deno.test(`yesterday's spend and a stale usage reading stop nothing`, async () => {
+Deno.test(`yesterday's spend and the old engine's fresh usage at 99% stop nothing`, async () => {
   await withSchema(async (sql) => {
     await project(sql, FINANCY, 1)
     await meta(sql, `daily_budget_usd`, `5`)
@@ -260,7 +254,7 @@ Deno.test(`yesterday's spend and a stale usage reading stop nothing`, async () =
     await meta(
       sql,
       `usage_cache`,
-      JSON.stringify({ at: NOW.getTime() - 3_600_000, usage: { session: 99, weekly: 99 } }),
+      JSON.stringify({ at: NOW.getTime() - 60_000, usage: { session: 99, weekly: 99 } }),
     )
     const result = await tick(deps(sql, github(issue(1, [`p1-critical`]))))
     expect(result?.decisions.map((d) => d.kind)).toEqual([DecisionKind.WouldStart])
@@ -1971,14 +1965,14 @@ const heldOn = (reason: string) => [
   [DecisionKind.Stopped, null, `1 queued item(s) skipped, none started`],
 ]
 
-Deno.test(`with a live project on personal, a missing, 15-minute-old or future reading holds it`, async () => {
+Deno.test(`with a live project on personal, a missing, 15-minute-old or future reading holds nothing`, async () => {
   const readings = [null, NOW.getTime() - USAGE_MAX_AGE_MS, NOW.getTime() + 1]
   for (const readAt of readings) {
     await withSchema(async (sql) => {
       await liveFinancy(sql)
       if (readAt === null) await signedIn(sql, `personal`)
       else await ownUsage(sql, { readAt: new Date(readAt) })
-      expect(await tickRows(sql), String(readAt)).toEqual(heldOn(USAGE_UNKNOWN))
+      expect(await tickRows(sql), String(readAt)).toEqual(STARTS)
     })
   }
 })
@@ -1992,16 +1986,13 @@ Deno.test(`a live project on another account starts with no usage reading of its
   })
 })
 
-Deno.test(`with a live project, 90% of the session or 95% of the week holds its account`, async () => {
-  const cases = [
-    [{ session: 90 }, `session usage of personal at 90%`],
-    [{ weekly: 95 }, `weekly usage of personal at 95%`],
-  ] as const
-  for (const [usage, reason] of cases) {
+Deno.test(`a live project whose account reports 99% session and 99% weekly usage starts`, async () => {
+  for (const account of [`personal`, `neatsoft`]) {
     await withSchema(async (sql) => {
       await liveFinancy(sql)
-      await ownUsage(sql, usage)
-      expect(await tickRows(sql)).toEqual(heldOn(reason))
+      await ownUsage(sql, { session: 99, weekly: 99, account })
+      if (account !== `personal`) await onNeatsoft(sql)
+      expect(await tickRows(sql), account).toEqual(STARTS)
     })
   }
 })
@@ -2026,13 +2017,16 @@ Deno.test(`a live project whose account has no sign-in on the host starts nothin
   })
 })
 
-Deno.test(`personal over its usage limit holds only its own projects`, async () => {
+Deno.test(`personal refused at its usage limit holds only its own projects`, async () => {
   await withSchema(async (sql) => {
     await liveFinancy(sql)
     await project(sql, `spy4x/seed`, 1, 1)
     await sql`INSERT INTO queue_projects (project, shadow, updated_at)
       VALUES ('seed', FALSE, ${NOW})`
-    await ownUsage(sql, { weekly: 95 })
+    await ownUsage(sql)
+    const until = new Date(NOW.getTime() + 3_600_000)
+    await sql`INSERT INTO engine_account_holds (account, until, run_id)
+      VALUES ('personal', ${until}, ${uuidV7()})`
     await signedIn(sql, `neatsoft`)
     await onNeatsoft(sql)
     const fake = github(issue(1, [`p1-critical`]))
@@ -2040,7 +2034,11 @@ Deno.test(`personal over its usage limit holds only its own projects`, async () 
     fake.views.set(`spy4x/seed#2`, fake.view(issue(2, [`p1-critical`]), `spy4x/seed`))
     expect(rowsOf((await tick(deps(sql, fake)))?.decisions)).toEqual([
       [DecisionKind.Start, `${FINANCY}#1`, `next in the queue: p1`],
-      [DecisionKind.Skipped, `spy4x/seed#2`, accountHeld(`weekly usage of personal at 95%`)],
+      [
+        DecisionKind.Skipped,
+        `spy4x/seed#2`,
+        accountHeld(limitHold(`personal`, until.toISOString())),
+      ],
     ])
   })
 })
@@ -2249,7 +2247,7 @@ Deno.test(`a project registered after the priorities were set comes after the ow
 })
 
 Deno.test(`with a live project, an own table that cannot be read fails the tick and writes nothing`, async () => {
-  for (const table of [`engine_pause`, `engine_usage`]) {
+  for (const table of [`engine_pause`, `engine_account_holds`]) {
     await withSchema(async (sql) => {
       await liveFinancy(sql)
       await sql`DROP TABLE ${sql(table)}`

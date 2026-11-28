@@ -6,10 +6,10 @@ import { type GroupScope, inScope, readAccountGroups } from "@server/engine-sett
 
 /**
  * Every Claude account that a project of `names` runs on, that the host has a sign-in for or that
- * a group owns, by name, that `scope` sees (`null`: all), each with its group, its projects in the order of `names` and its usage reading at `now`. A reading
- * the queue would not trust (15 minutes old or more, or dated ahead: {@link ownUsage}) is none,
- * so the page never shows an old reading as current, unless a window of it still holds the
- * account; then the page shows that hold with the reading's time. `personal` is always listed,
+ * a group owns, by name, that `scope` sees (`null`: all), each with its group, its projects in the
+ * order of `names` and its usage reading at `now`, shown as information. A reading 15 minutes old
+ * or more, or dated ahead ({@link ownUsage}), is none, so the page never shows an old reading as
+ * current. `personal` is always listed,
  * since a run of no project signs in as it. Each comes with the limit refusal's hold in force at
  * `now`, if any. Names only: no token is read here.
  */

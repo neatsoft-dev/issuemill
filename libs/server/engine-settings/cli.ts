@@ -88,7 +88,7 @@ export interface UsageReading {
   weekly: number
   readAt: string
   ageMinutes: number
-  /** Whether the queue counts this reading now ({@link ownUsage}); an old one it ignores. */
+  /** Whether this reading is current ({@link ownUsage}); Limits shows no old one. */
   trusted: boolean
 }
 

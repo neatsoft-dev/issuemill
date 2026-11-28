@@ -29,35 +29,16 @@ Deno.test(`a reading dated a millisecond in the future is unknown usage`, () => 
   expect(ownUsage(row(-1), NOW)).toBe(null)
 })
 
-const LATER = new Date(NOW.getTime() + 60 * 60_000)
-const EARLIER = new Date(NOW.getTime() - 60_000)
-const stale = (resets: Partial<UsageRow>, session = 95, weekly = 50): UsageRow => ({
-  session,
-  weekly,
-  read_at: readAt(USAGE_MAX_AGE_MS + 60_000),
-  ...resets,
-})
-
-Deno.test(`an old reading at the session stop holds until the session resets`, () => {
-  expect(ownUsage(stale({ session_resets_at: LATER }), NOW)).toEqual({ session: 95, weekly: 0 })
-})
-
-Deno.test(`an old reading at the weekly stop holds until the week resets`, () => {
-  expect(ownUsage(stale({ weekly_resets_at: LATER }, 10, 96), NOW))
-    .toEqual({ session: 0, weekly: 96 })
-})
-
-Deno.test(`an old reading whose held window has reset is unknown usage`, () => {
-  expect(ownUsage(stale({ session_resets_at: EARLIER, weekly_resets_at: LATER }), NOW)).toBe(null)
-})
-
-Deno.test(`an old reading at the stop with no reset time is unknown usage`, () => {
-  expect(ownUsage(stale({}), NOW)).toBe(null)
-})
-
-Deno.test(`an old reading under the stops is unknown usage, though its windows are open`, () => {
-  expect(ownUsage(stale({ session_resets_at: LATER, weekly_resets_at: LATER }, 80), NOW))
-    .toBe(null)
+Deno.test(`an old reading at 99% is unknown usage, though its windows have not reset`, () => {
+  const later = new Date(NOW.getTime() + 60 * 60_000)
+  const old: UsageRow = {
+    session: 99,
+    weekly: 99,
+    read_at: readAt(USAGE_MAX_AGE_MS + 60_000),
+    session_resets_at: later,
+    weekly_resets_at: later,
+  }
+  expect(ownUsage(old, NOW)).toBe(null)
 })
 
 const ended = (summary: string): EndedRun => ({

@@ -32,7 +32,6 @@ interface Facts {
   pause?: string | null
   spentMicros?: number
   budgetUsd?: number
-  usage?: { session: number; weekly: number } | null
   lastRetro?: Date | null
   files?: Record<string, string>
   env?: Record<string, string>
@@ -65,8 +64,6 @@ function deps(facts: Facts = {}): { deps: RetroDeps; calls: Calls } {
       ownPause: () => Promise.resolve(facts.pause ?? null),
       spentMicros: () => Promise.resolve(facts.spentMicros ?? 0),
       budgetUsd: () => Promise.resolve(facts.budgetUsd ?? 300),
-      usage: () =>
-        Promise.resolve(facts.usage === undefined ? { session: 10, weekly: 20 } : facts.usage),
       lastRetro: () => Promise.resolve(facts.lastRetro ?? null),
       kinds: (): Promise<LessonGroup[]> => {
         calls.kinds++
@@ -172,16 +169,6 @@ Deno.test(`today's spend at the daily budget stops the retro`, async () => {
     `today's $300.00 reached the $300 budget`,
   )
   await starts({ spentMicros: 299_990_000, budgetUsd: 300 })
-})
-
-Deno.test(`session usage at 90% or weekly usage at 95% stops the retro`, async () => {
-  await stopsWith({ usage: { session: 90, weekly: 10 } }, `session usage at 90%`)
-  await stopsWith({ usage: { session: 10, weekly: 95 } }, `weekly usage at 95%`)
-  await starts({ usage: { session: 89, weekly: 94 } })
-})
-
-Deno.test(`unknown or stale usage does not stop the retro`, async () => {
-  await starts({ usage: null })
 })
 
 Deno.test(`a retro started in the last 20 hours stops a second one`, async () => {

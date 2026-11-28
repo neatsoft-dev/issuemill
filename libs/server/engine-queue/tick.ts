@@ -343,7 +343,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
     }
     lines.push(...await carryOldHolds(tx, rows, mirrored.held, now))
     const started: Slot[] = []
-    const reason = stopReason(inputs, live.size > 0)
+    const reason = stopReason(inputs)
     const signals = readOnce(deps.signals)
     const hold = reason ? null : await heldBy(inputs.loadLimits, signals)
     const held: HeldPass | null = hold && {

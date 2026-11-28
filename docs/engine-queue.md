@@ -26,8 +26,7 @@ The tick writes only this instance's tables, never the mirror's or GitHub.
 | Source               | What the tick takes from it                                                                                                                                                                      |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | The mirror           | The old engine's settings (paused, daily budget, overall ceiling, load limits, each repository's planner order and planning input), projects and lead limits, runs, events, the issues its queue claimed, its queue rows' handoffs, merges and merge flags, its red mains, and its releases (never their recipes). |
-| The usage cache      | Session and weekly usage, as the old engine cached it, on a pass with no live project. The tick never runs `claude -p /usage`; the dispatcher does, for `engine_usage`.                          |
-| Own settings         | On a pass with a live project: the pause, daily budget, lead limits, focus, priorities, usage, ceiling and load limits in the table below.                                                        |
+| Own settings         | On a pass with a live project: the pause, daily budget, lead limits, focus, priorities, account holds, ceiling and load limits in the table below.                                                |
 | GitHub, through `gh` | Focus repositories' issues and milestones, tooling fixes from `spy4x/dotfiles` and `spy4x/ringmaster`, blockers, stale claims, the checks of pull requests a handoff names, and every 10 minutes "Waiting on you" and the owner's open PRs with their comments (the gate sweep). |
 | This instance's `runs` | The new engine's running runs, which take lead slots as the old engine's do, and today's spend: each run's cost or, without one, its estimate, added to the old engine's. For a live project also its ended runs and finishing marks (table below). |
 
@@ -46,7 +45,7 @@ changing once the old engine is off (`own-settings.ts`):
 | Lead limits     | `v_lead_limits` ([engine-projects.md](engine-projects.md#set-the-lead-limit)), in the tick and the dispatcher.                                 |
 | Focus           | The registered projects, mirrored or added here, whose limit in `v_lead_limits` is above 0, in the priorities' order. |
 | Priorities      | The order and "Focus today" from `project_priorities` and `engine_priority_policy` once set here ([Set the priorities](#set-the-priorities)), and then `engine_project_priorities` is not read; before that, the registration order and the mirrored `focus_until`. |
-| Usage           | `engine_usage`, one row per Claude account, which each run of the account fills from its stream, and the dispatcher's weekly fallback for `personal` ([Accounts](#accounts)). No row, a reading 15 minutes old or more, or one dated in the future is unknown, unless a window at its stop has not reset yet: that window still holds. With a live project, an account with no sign-in (`engine_accounts`), session usage at 90% or weekly at 95% holds only the projects on that account, and so do a limit refusal ([A refusal at the usage limit](#a-refusal-at-the-usage-limit)) and `personal` with its usage unknown; the others go on. |
+| Account holds   | `engine_accounts` and `engine_account_holds`: an account with no sign-in, or one Anthropic refused whose hold has not ended ([A refusal at the usage limit](#a-refusal-at-the-usage-limit)), holds only the projects on that account; the others go on. The tick reads no usage percentage: `engine_usage` is shown on the Limits page only ([Accounts](#accounts)). |
 | Overall ceiling | `engine_ceiling` ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)), 0 meaning none, in the tick and the dispatcher; with no row, the mirrored `max_leads`. |
 | Load limits     | `engine_load_limits` ([Set the load limits](#set-the-load-limits)), all five at once; with no row, the mirrored ones. |
 | Project stops   | `project_stops` ([engine-projects.md](engine-projects.md#stop-a-project)): a stopped project starts, continues and plans nothing. The old engine has no such stop, so a pass with no live project reads none. |
@@ -79,9 +78,6 @@ What bad input does:
 - A planner order that is no list of `owner/repo#n` fails the tick.
 - A planning input that is no `{ at, refs }` with a readable time and a list of `owner/repo#n`
   counts as missing, so the repository is planned again.
-- With no live project, a usage cache that is missing, unreadable or older than 15 minutes stops
-  nothing, as in the old engine. With a live project it holds nothing either, and each failed
-  reading is logged ([Accounts](#accounts)).
 - Every GitHub answer is checked against its expected shape, and every call has a deadline.
 
 ## One pass
@@ -149,10 +145,10 @@ The rest runs in one transaction; another tick running at the same time makes th
    after it was recorded when it has no version, its old queue row has an `unblock:` source, and
    another row with that source in the same repository is `queued` or `claimed` with no release yet.
 2. **The stops**, in the old engine's order: paused, today's spend at the budget, the overall
-   ceiling reached, session usage at 90% or weekly at 95%. The first that holds is one `stopped`
-   row, and the pass ends. With a live project the usage is no stop of the pass: each account's
-   reading holds only its projects, whose items record
-   `its account is held: …` ([Accounts](#accounts)). A group whose projects spent its daily
+   ceiling reached. The first that holds is one `stopped` row, and the pass ends. No usage
+   percentage stops a pass or holds a project. An account with no sign-in or a refusal still
+   running holds only its projects, whose items record `its account is held: …`
+   ([Accounts](#accounts)). A group whose projects spent its daily
    limit today holds only its projects, which record `its group is held: …`
    ([A group's daily limit](engine-budget.md#a-groups-daily-limit)).
 
@@ -450,10 +446,10 @@ is one `dispatcher: usage not refreshed` line, keeps the stored reading and neve
 
 Each live project's account is held on its own, and the other accounts' projects go on. No
 sign-in on the host holds any account's projects (`its account is held: No sign-in for account
-…`). So do a limit refusal whose hold has not ended ([below](#a-refusal-at-the-usage-limit)),
-and an account's usage: session usage at 90% or weekly usage at 95%. An unknown reading holds
-only `personal` (`usage of personal is unknown, so its projects start nothing until it can be
-read`), as the old engine stopped on it.
+…`). So does a limit refusal whose hold has not ended ([below](#a-refusal-at-the-usage-limit)).
+Usage percentages hold nothing, whatever they read or however old the reading is: the daily
+budget and each group's daily limit decide what runs, and a refusal holds the account Anthropic
+refused.
 
 #### A refusal at the usage limit
 
@@ -488,11 +484,9 @@ weekly usage and keeps the session the same way. The other accounts' tokens come
 `user:profile` scope that reading limits needs: with it, `claude -p /usage` prints only the cost
 summary (`TOKEN_USAGE_OUTPUT` in `usage-reader.ts`), so no `/usage` read is ever started for
 them. Such an account has no reading before its first run reports one, or 15 minutes after its
-last; its projects then start without a usage check, and the Limits page says so. A hold lasts
-longer: a reading with the session at 90% or the weekly at 95% holds the account's projects until
-that window's reset time, which the event carries, however old the reading is, because a held
-account starts no run that could report a lower one. A reading with no reset time stored (the
-weekly fallback's) holds only while it is fresh.
+last, and the Limits page then says no recent run reported its usage. The readings are
+information for the Limits page, and they tell a refusal with no reset which window refused
+([above](#a-refusal-at-the-usage-limit)).
 
 Each pass is one tick in the dispatcher's own process, on its Postgres pool, and logs the tick's
 JSON on one line prefixed `dispatcher:`. After the tick has committed, the starter
@@ -674,7 +668,7 @@ back once, which its own row (act 4) records, so a head gets two lead runs at mo
 
 The lead run starts outside the queue (`startUnqueued`, `starter.ts`), with the reason in its
 brief, but only where a queue start could: the tick hands merge on green what its pass left of the
-room (`leadRoom`, `merge-green.ts`). A stop (paused, the budget, the ceiling, usage), the load hold
+room (`leadRoom`, `merge-green.ts`). A stop (paused, the budget, the ceiling), the load hold
 or no focus holds every one; the headroom hold holds one outside the focus; the project's stop
 ([engine-projects.md](engine-projects.md#stop-a-project)), its idle hold (`project_idle_holds`;
 the old `agent-run stop --project` holds only a project that is not live) and the item's empty-park
@@ -776,9 +770,8 @@ still goes. Every outcome is one `red-main:` line.
 
 ### Trouble pushes
 
-Last in each pass, the dispatcher reads the tick's decisions for three kinds of trouble
-(`trouble-pushes.ts`): the first two are ported from the old engine's `pushGhFailures` and
-`dryPush`, and the third is new. Only the decisions of live projects count, because the old engine
+Last in each pass, the dispatcher reads the tick's decisions for two kinds of trouble
+(`trouble-pushes.ts`), ported from the old engine's `pushGhFailures` and `dryPush`. Only the decisions of live projects count, because the old engine
 still sends its two pushes for the projects in shadow mode; with no live project nothing is read or sent.
 
 - **gh failed:** each decision whose reason starts with `gh could not read` names a read site, the
@@ -793,16 +786,8 @@ still sends its two pushes for the projects in shadow mode; with no live project
   reasons with their counts. It is sent once; a pass that starts a run of a live project clears it.
   An item skipped because its project is held (`its project is held …`) does not count as held:
   the idle hold sent its own push, and a `stop --project` hold is the owner's.
-- **Usage unknown:** the reading of `personal` is missing, stale or dated ahead while live projects
-  run on it, so those projects start nothing until it is fixed; the other accounts' go on. Unless
-  a lead or planning run of one of them is running, one urgent push names them, once per outage: a
-  pass with the reading known again clears its mark. A pass that starts, continues or plans a run
-  of one of them anyway (a gate-passed PR is adopted before the stops) sends nothing and leaves the
-  mark as it is. It reads the reading itself, not the pass's end, so a paused pass can send it too,
-  and it can go out next to "Nothing to start" when those projects were all that was queued.
-
-Each push's mark (`gh_failed:<site>` holding the day's start, `dry_pushed` and `usage_unknown`
-holding when it went out) is written to `tick_push_marks` only once the push was sent, so a failed push is tried again
+Each push's mark (`gh_failed:<site>` holding the day's start, `dry_pushed` holding when it went
+out) is written to `tick_push_marks` only once the push was sent, so a failed push is tried again
 next pass. Each push logs one `trouble-push:` line; an error of the pusher or the store is one line
 and the pass goes on.
 
@@ -1247,7 +1232,7 @@ weights, the mode and the wait; so do the socket and `POST /api/call/engine.prio
 | `tick_red_mains`  | One row per red streak the tick has decided, or the dispatcher found on a live project (`repo`, `pipeline`, `issue`, `pushed`), deleted when main is green |
 | `tick_release_steps` | One row per release and stage the tick has recorded (`release_id`, `stage`)         |
 | `project_idle_holds` | One row per live project ever held after an idle streak: `until`, ended or not   |
-| `tick_push_marks` | One row per trouble or milestone push sent (`key`, `value`): [trouble pushes](#trouble-pushes) (`gh_failed:<site>`, `dry_pushed`, `usage_unknown`), [milestone pushes](#milestone-pushes) (`stuck_pushed:<repo>:<milestone>:<blocker>`, `milestone_done:<repo>:<title>`) |
+| `tick_push_marks` | One row per trouble or milestone push sent (`key`, `value`): [trouble pushes](#trouble-pushes) (`gh_failed:<site>`, `dry_pushed`), [milestone pushes](#milestone-pushes) (`stuck_pushed:<repo>:<milestone>:<blocker>`, `milestone_done:<repo>:<title>`) |
 
 A queued item of a project set to `shadow = false` gets `start`, and its parked runs get
 `continue`, and its planning runs get `plan` ([below](#planning-runs-on-a-live-project)).

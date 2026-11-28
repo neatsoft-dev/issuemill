@@ -76,10 +76,9 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   "<project> is in shadow mode."
 - **Claude accounts**: one read-only row per account with a sign-in or a project, with its
   session and weekly usage and when it was read, its projects, and a danger line when it has no
-  sign-in or is at the stop (90% session, 95% weekly), which holds its projects. Only `personal`'s
-  usage is read: when its reading is unknown (none, 15 minutes old or more, or dated ahead, as the
-  queue reads it), a danger line says its projects start nothing until it can be read. Every other
-  account says its usage is not read and its projects start without a usage check
+  sign-in, which holds its projects. The usage is information: no percentage holds anything, and
+  99% reads as calmly as 10%. An account with no current reading (none, 15 minutes old or more, or
+  dated ahead) says "No recent run reported its usage." with no warning
   ([Accounts](engine-queue.md#accounts), [Set the account](engine-projects.md#set-the-account)).
   Each row says "Group: <name>"; an account of no group says "No group: it is offered to no project
   until you assign it.", and an administrator gets an "Assign to group" menu of their groups, which

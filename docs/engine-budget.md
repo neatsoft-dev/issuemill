@@ -77,7 +77,8 @@ A group's spend today is what the runs of its projects cost since the start of t
 new run until the next day: each of its projects records `its group is held: group <name> spent
 $X today, its $Y daily limit`, while other groups keep running. A run already going finishes. A
 limit of 0 starts nothing: `its group is held: group <name> has no daily limit set yet`. The
-engine-wide budget above still stops every group. The usage stops are unchanged.
+engine-wide budget above still stops every group. No usage percentage stops anything; only a
+refusal at the usage limit holds its account ([engine-queue.md](engine-queue.md#a-refusal-at-the-usage-limit)).
 
 The migration `t_2026_11_28_005316_group_daily_limits.sql` gives every existing group the
 engine-wide budget in force when it runs (the one set here, else $300 with a live project, else

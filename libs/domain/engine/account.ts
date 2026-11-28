@@ -23,8 +23,8 @@ export const DEFAULT_ACCOUNT = `personal`
 /**
  * The one account whose usage is also read without a run: its weekly usage, through the host's
  * default `claude` login with no token, which is assumed to be `personal`. A setup token cannot
- * read limits, so the other accounts' usage comes only from their runs, and unknown usage holds
- * only this account (docs/engine-queue.md, "Accounts").
+ * read limits, so the other accounts' usage comes only from their runs (docs/engine-queue.md,
+ * "Accounts").
  */
 export const USAGE_ACCOUNT = DEFAULT_ACCOUNT
 
@@ -167,11 +167,6 @@ export const accountOutsideGroup = (account: string): string =>
 
 /** Why nothing of a project starts while its account has no sign-in on the host. */
 export const noSignIn = (account: string): string => `No sign-in for account ${account}`
-
-/** Session usage at or above this percent stops every start of its account, in a live pass. */
-export const SESSION_STOP = 90
-/** Weekly usage at or above this percent stops every start of its account, in a live pass. */
-export const WEEKLY_STOP = 95
 
 /** One account's usage, as the Limits page shows it. */
 export interface AccountUsage {

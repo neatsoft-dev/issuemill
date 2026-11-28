@@ -90,10 +90,6 @@ The daily retro, in this order:
      runs failed in a row`: the retro runs to fix that. A pause whose `until` has passed has ended,
      and the mirror's pause is not read;
    - today's spend, both engines' runs, reached the daily budget (`daily_budget`, else $300);
-   - the last usage read of the account the run signs in as (`engine_usage`, read as the queue
-     reads it, `ownUsage`) shows the session at 90% or more, or the week at 95% or more. Unknown
-     usage, or a stale read below both stops, does not stop it: a once-a-day job is not lost to a
-     stale usage read;
    - a run named `retro` started in the last 20 hours, running or ended:
      `retro: one already ran at <time>`, so the timer's catch-up after a boot (`Persistent=true`)
      or a second start by hand does not run it twice.

@@ -108,7 +108,6 @@ const NOT_OLD_QUEUE = [
   `budgetUsd`,
   `spentMicros`,
   `ceiling`,
-  `usage`,
   `focus`,
   `focusToday`,
   `limits`,

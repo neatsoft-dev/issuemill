@@ -3,9 +3,9 @@
  * (docs/engine-mirror.md), so the shadow tick decides on the inputs the old tick decides on, plus
  * the new engine's own running runs and spend from `runs`. Read
  * only: nothing here writes, and nothing starts a process. A missing row means the old engine's
- * default; a row whose value it cannot read throws, naming the row, except the usage cache, which
- * is then unreadable and stops nothing, as in the old engine. A pass with a live project replaces
- * the pause, budget, lead limits, focus and usage with the new engine's own: `own-settings.ts`.
+ * default; a row whose value it cannot read throws, naming the row. The old engine's usage cache
+ * is not read: usage percentages stop nothing here. A pass with a live project replaces the
+ * pause, budget, lead limits and focus with the new engine's own: `own-settings.ts`.
  *
  * @module
  */
@@ -41,18 +41,14 @@ export const SLOT_MODES = [RunMode.Lead, RunMode.Plan]
 export const MAX_REFUSALS = 2
 /** A parked lead run is continued at most this often in a row; a chain's last park stays parked. */
 export const MAX_CONTINUATIONS = 2
-/**
- * A usage reading older than this is unreadable. The old engine reads usage at most every 6
- * minutes and the mirror copies every 5, so a fresh reading can be 11 minutes old here.
- */
+/** A usage reading this old or older is no longer shown (`ownUsage` in `own-settings.ts`). */
 export const USAGE_MAX_AGE_MS = 15 * 60_000
 
-/** Session and weekly usage in percent, as the old engine caches them. */
-export const Usage = type({ session: `number`, weekly: `number`, "weeklyReset?": `string` })
-export type Usage = typeof Usage.infer
-
-const UsageCache = type({ at: `number`, usage: Usage })
-const UsageJson = type(`string.json.parse`).pipe((data) => UsageCache(data))
+/** Session and weekly usage in percent. */
+export interface Usage {
+  session: number
+  weekly: number
+}
 const Ref = type(`string`).narrow((ref) => ISSUE_REF.test(ref))
 const Order = type(`string.json.parse`).to(Ref.array())
 
@@ -140,8 +136,6 @@ export interface Inputs {
   spentMicros: number
   /** The overall lead ceiling, or `null` for none. */
   ceiling: number | null
-  /** The cached usage, or `null` when it is missing, stale or unreadable. */
-  usage: Usage | null
   /** The focus repositories, `owner/repo`: registered projects with a lead limit above 0. */
   focus: string[]
   /** The registered projects' repositories with "Focus today" on now, lead limit or not. */
@@ -204,8 +198,8 @@ export interface Inputs {
   repoAccounts: Map<string, string>
   /**
    * Why each held Claude account starts nothing (docs/engine-queue.md, "Accounts"): no sign-in on
-   * the host, or its usage high; unknown usage holds nothing. Only a pass with a live project reads them; an account
-   * with no entry is free.
+   * the host, or a refusal at its usage limit not yet reset. Only a pass with a live project reads
+   * them; an account with no entry is free.
    */
   accountHolds: Map<string, string>
   /**
@@ -263,7 +257,6 @@ const KEYS = [
   `paused`,
   `max_leads`,
   `daily_budget_usd`,
-  `usage_cache`,
   PRESSURE_KEY,
   CI_KEY,
   PRESSURE_OTHER_KEY,
@@ -314,15 +307,6 @@ export function loadLimitsOf(meta: ReadonlyMap<string, string>): LoadLimits {
     ciOther: ciOtherLimitOf(meta.get(CI_OTHER_KEY), ci),
     finishCap: finishCapOf(meta.get(FINISH_CAP_KEY)),
   }
-}
-
-/** The usage the cached `value` holds at `now`, or `null` when it is missing, stale or bad. */
-export function usageOf(value: string | undefined, now: Date): Usage | null {
-  if (value === undefined) return null
-  const cache = UsageJson(value)
-  if (cache instanceof type.errors) return null
-  const age = now.getTime() - cache.at
-  return age >= 0 && age < USAGE_MAX_AGE_MS ? cache.usage : null
 }
 
 /** The planning-run order a `planner_order:<repo>` value holds; throws when it is no list of refs. */
@@ -520,7 +504,6 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     budgetUsd: budgetOf(meta.get(`daily_budget_usd`)),
     spentMicros: await spentToday(tx, now),
     ceiling: ceilingOf(meta.get(`max_leads`)),
-    usage: usageOf(meta.get(`usage_cache`), now),
     focus,
     // Compared here, not in SQL: the old engine compares the text byte by byte, a collation may not.
     focusToday: focusDates.filter((row) => row.until > now.toISOString())

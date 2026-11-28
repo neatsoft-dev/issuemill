@@ -44,11 +44,8 @@ import {
   PAUSE_REASON_MAX,
   projectLabel,
   type ProjectListRow,
-  SESSION_STOP,
   type SettingChange,
   type SettingChanges,
-  USAGE_ACCOUNT,
-  WEEKLY_STOP,
 } from "@domain/engine"
 import { usdMicros } from "./engine-overview-text.ts"
 import { LINK } from "./engine-parts.tsx"
@@ -264,7 +261,7 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
               ? (
                 <SettingGroup
                   title={T.accountsTitle}
-                  description={T.accountsHelp(SESSION_STOP, WEEKLY_STOP)}
+                  description={T.accountsHelp}
                   dataE2E="limits-accounts"
                 >
                   <AccountList {...props} accounts={props.accounts} />
@@ -674,10 +671,9 @@ function GroupLimitList(
 
 /**
  * One row per Claude account, read only: its last session and weekly usage and when it was read,
- * any hold after a refusal at the usage limit with the time it ends (in place of the usage
- * warning), its projects, and in the danger tone when it has no sign-in, is over its limit, or is
- * {@link USAGE_ACCOUNT} with its usage unknown, since then its projects start nothing. Another
- * account with no recent reading from its runs says its projects start unchecked.
+ * as information, or that no recent run reported it; any hold after a refusal at the usage limit
+ * with the time it ends; its projects; and in the danger tone when it has no sign-in, since then
+ * its projects start nothing. Usage percentages never get a warning tone: they stop nothing.
  */
 function AccountList(
   { accounts, groups = [], onAssignAccount, assignMessage = null, online }: LimitsScreenProps & {
@@ -701,18 +697,7 @@ function AccountList(
       <SettingList>
         {accounts.map((account) => {
           const usage = account.usage
-          const read = account.name === USAGE_ACCOUNT
-          const over = usage !== null &&
-            (usage.session >= SESSION_STOP || usage.weekly >= WEEKLY_STOP)
-          const warning = !account.signedIn
-            ? T.accountNoSignIn
-            : account.hold !== null
-            ? null
-            : over
-            ? T.accountOver
-            : usage === null && read
-            ? T.accountUnknown
-            : null
+          const warning = account.signedIn ? null : T.accountNoSignIn
           return (
             <SettingRow
               key={account.name}
@@ -720,7 +705,7 @@ function AccountList(
               value={
                 <span class="flex flex-col gap-1">
                   {usage === null
-                    ? read ? null : <span class="text-muted">{T.accountNotRead}</span>
+                    ? <span class="text-muted">{T.accountNotRead}</span>
                     : (
                       <span class="tabular-nums" data-e2e="limits-account-usage">
                         {T.accountUsage(usage.session, usage.weekly)}

@@ -143,7 +143,7 @@ report is untouched either way.
 
 A systemd user timer runs the new engine's retro at 00:05 every day
 ([engine-lessons.md](engine-lessons.md#engineretro)). It expires the engine's lessons and, unless a
-stop holds (the old engine may run, the engine's own pause, the budget or usage is spent, or a retro
+stop holds (the old engine may run, the engine's own pause, the budget is spent, or a retro
 started in the last 20 hours), starts one read-only retro run in a unit of its own, with a one-hour
 deadline. The job itself only starts the run, so its unit allows 2 minutes.
 

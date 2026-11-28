@@ -92,14 +92,12 @@ export const LIMITS_TEXT = {
   groupLimitFailed:
     `Couldn't change the group's daily limit. Check your connection, then try again.`,
   accountsTitle: `Claude accounts`,
-  accountsHelp: (session: number, weekly: number) =>
-    `Each account has its own usage. At ${session}% of its session or ${weekly}% of its week, or when Anthropic refuses it at its limit, its projects start nothing new; the others go on.`,
+  accountsHelp:
+    `Each account's session and weekly usage, for your information: the daily budget and each group's daily limit decide what runs. When Anthropic refuses an account at its limit, its projects start nothing new until the time its row shows; the others go on.`,
   accountUsage: (session: number, weekly: number) => `Session ${session}% · week ${weekly}%`,
-  accountNotRead: `No recent run reported its usage: its projects start without a usage check.`,
-  accountUnknown: `Usage unknown: its projects start nothing until it can be read.`,
+  accountNotRead: `No recent run reported its usage.`,
   accountRead: `Read`,
   accountNoSignIn: `No sign-in on this machine: its projects start nothing.`,
-  accountOver: `Over its limit: its projects start nothing new.`,
   accountHeld: `Anthropic refused it at its usage limit. Its projects wait until`,
   accountProjects: (names: string) => `Projects: ${names}`,
   accountNoProjects: `No project runs on it.`,

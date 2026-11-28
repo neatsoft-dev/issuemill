@@ -12,8 +12,6 @@ import {
   DEFAULT_ACCOUNT,
   type LoadLimits,
   noAccount,
-  SESSION_STOP,
-  WEEKLY_STOP,
 } from "@domain/engine"
 import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { readGroupHolds } from "@server/engine-settings/groups.ts"
@@ -35,20 +33,13 @@ export interface UsageRow {
 }
 
 /**
- * The usage `row` holds at `now`, or `null` when there is none. A reading 15 minutes old or more,
- * or dated ahead, is still the usage while a window at its stop ({@link SESSION_STOP},
- * {@link WEEKLY_STOP}) has not reset by `now`, since a held account starts no run that would
- * report again; a window whose reset has passed, or has no reset time, then reads 0. Otherwise
- * such a reading is `null`.
+ * The usage `row` holds at `now`, shown as information on Limits, or `null` when there is none or
+ * it is 15 minutes old or more, or dated ahead. It holds nothing.
  */
 export function ownUsage(row: UsageRow | undefined, now: Date): Usage | null {
   if (!row) return null
   const age = now.getTime() - row.read_at.getTime()
-  if (age >= 0 && age < USAGE_MAX_AGE_MS) return { session: row.session, weekly: row.weekly }
-  const open = (resetsAt: Date | null | undefined) => !!resetsAt && resetsAt > now
-  const session = open(row.session_resets_at) ? row.session : 0
-  const weekly = open(row.weekly_resets_at) ? row.weekly : 0
-  return session >= SESSION_STOP || weekly >= WEEKLY_STOP ? { session, weekly } : null
+  return age >= 0 && age < USAGE_MAX_AGE_MS ? { session: row.session, weekly: row.weekly } : null
 }
 
 /**
@@ -182,7 +173,7 @@ export async function readOwnRuns(tx: postgres.Sql, live: ReadonlySet<string>): 
 
 /**
  * `mirrored` with the pause, budget, lead limits, project stops, focus (in the priorities' order),
- * "Focus today" and usage replaced by the new engine's own, the projects' accounts, each held account's reason (`accountStop`) and each project held by its
+ * "Focus today" replaced by the new engine's own, the projects' accounts, each held account's reason (`accountStop`) and each project held by its
  * group's daily limit (`readGroupHolds`) added, read
  * inside the tick's transaction, and the ceiling and the load-hold limits too once they are
  * set here. A focus repository
@@ -199,11 +190,6 @@ export async function ownInputs(
   live: ReadonlySet<string>,
 ): Promise<Inputs> {
   const [budget] = await tx<{ usd: number }[]>`SELECT usd FROM daily_budget`
-  const usage = new Map(
-    (await tx<(UsageRow & { account: string })[]>`
-      SELECT account, session, weekly, read_at, session_resets_at, weekly_resets_at
-        FROM engine_usage`).map((row) => [row.account, row]),
-  )
   const accountRows = await tx<{ project: string; account: string }[]>`
     SELECT project, account FROM project_accounts`
   const offered = new Set(
@@ -215,8 +201,7 @@ export async function ownInputs(
   const refused = await readLimitHolds(tx)
   const accountHolds = new Map<string, string>()
   for (const account of new Set([DEFAULT_ACCOUNT, ...accounts.values()])) {
-    const usageNow = ownUsage(usage.get(account), now)
-    const hold = accountStop(account, offered.has(account), usageNow, refused.get(account), now)
+    const hold = accountStop(account, offered.has(account), refused.get(account), now)
     if (hold !== null) accountHolds.set(account, hold)
   }
   const ceiling = await readOwnCeiling(tx)
@@ -271,8 +256,6 @@ export async function ownInputs(
       groupHolds: await readGroupHolds(tx, now),
       focus,
       focusToday,
-      // Read for the record only: a live pass holds each account on its own reading instead.
-      usage: ownUsage(usage.get(DEFAULT_ACCOUNT), now),
     },
     live,
     await readOwnRuns(tx, live),

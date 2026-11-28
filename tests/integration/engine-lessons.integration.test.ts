@@ -364,7 +364,7 @@ function retro(sql: postgres.Sql, now = T0) {
         expire: () => expireLessons(sql, now),
         oldEngineState: () => Promise.resolve(`inactive\n`),
         deployRefusal: () => Promise.resolve(null),
-        ...retroReads(sql, () => now, `/home/owner/apps/ringmaster-next`),
+        ...retroReads(sql, () => now),
         kinds: () => lessonKinds(sql, null),
         readText: (path) => Promise.resolve(path === `/old/src/retro-brief.md` ? TEMPLATE : null),
         start: (input) => start(deps, input),
@@ -433,24 +433,10 @@ Deno.test(`a pause whose until has passed does not stop the retro, one still in 
   })
 })
 
-Deno.test(`only the usage of the account the retro signs in as stops it`, async () => {
+Deno.test(`the retro starts while its account reports 99% session and 99% weekly usage`, async () => {
   await withSchema(async (sql) => {
     await sql`INSERT INTO engine_usage (account, session, weekly, read_at)
-      VALUES ('neatsoft', 99, 99, ${T0}), (${DEFAULT_ACCOUNT}, 90, 10, ${T0})`
-    expect((await retro(sql).run()).text).toBe(`Expired 0 lessons.\nretro: session usage at 90%`)
-    await sql`UPDATE engine_usage SET session = 10 WHERE account = ${DEFAULT_ACCOUNT}`
-    expect((await retro(sql).run()).text).toContain(`retro: started`)
-  })
-})
-
-Deno.test(`a stale usage read at the stop holds until its window resets`, async () => {
-  await withSchema(async (sql) => {
-    const stale = new Date(T0.getTime() - 3_600_000)
-    const reset = new Date(T0.getTime() + 3_600_000)
-    await sql`INSERT INTO engine_usage (account, session, weekly, read_at, weekly_resets_at)
-      VALUES (${DEFAULT_ACCOUNT}, 10, 96, ${stale}, ${reset})`
-    expect((await retro(sql).run()).text).toBe(`Expired 0 lessons.\nretro: weekly usage at 96%`)
-    await sql`UPDATE engine_usage SET weekly_resets_at = ${stale}`
+      VALUES (${DEFAULT_ACCOUNT}, 99, 99, ${T0})`
     expect((await retro(sql).run()).text).toContain(`retro: started`)
   })
 })

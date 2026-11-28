@@ -56,7 +56,7 @@ export async function main(args: string[]): Promise<number> {
         ),
       deployRefusal: () =>
         deployRefusalAt(runtimeFileSystem, deployMarkerPath(home), Date.now(), console.error),
-      ...retroReads(sql, now, `${home}/apps/ringmaster-next`),
+      ...retroReads(sql, now),
       kinds: () => lessonKinds(sql, null),
       readText: (path) => runtimeFileSystem.readText(path),
       start: (input) => start(engine, input),

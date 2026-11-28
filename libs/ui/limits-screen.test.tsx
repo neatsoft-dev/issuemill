@@ -270,7 +270,7 @@ describe(`The Limits page`, () => {
 
 describe(`The Claude accounts`, () => {
   const READ_AT = `2026-11-12T09:58:00.000Z`
-  it(`shows each account's usage and projects, and flags one over its limit or without a sign-in`, async () => {
+  it(`shows each account's usage as information, with no warning at 99%, and flags one without a sign-in`, async () => {
     await mount({
       accounts: [
         {
@@ -278,7 +278,7 @@ describe(`The Claude accounts`, () => {
           signedIn: true,
           group: null,
           projects: [`ringmaster-next`],
-          usage: { session: 92, weekly: 40, readAt: READ_AT },
+          usage: { session: 99, weekly: 99, readAt: READ_AT },
           hold: null,
         },
         {
@@ -301,11 +301,13 @@ describe(`The Claude accounts`, () => {
     })
     const rows = [...document.querySelectorAll(`[data-e2e="limits-account-row"]`)]
     const texts = rows.map((row) => (row.textContent ?? ``).replace(/\s+/g, ` `))
-    expect(texts[0]).toContain(`Session 92% · week 40%`)
-    expect(texts[0]).toContain(`Over its limit: its projects start nothing new.`)
+    expect(texts[0]).toContain(`Session 99% · week 99%`)
+    expect(rows[0].querySelector(`[data-e2e="limits-account-warning"]`)?.textContent ?? null)
+      .toBeNull()
+    expect(texts[0]).not.toContain(`start nothing`)
     expect(texts[0]).toContain(`Projects: ringmaster-next`)
     expect(texts[1]).toContain(
-      `No recent run reported its usage: its projects start without a usage check.`,
+      `No recent run reported its usage.`,
     )
     expect(texts[1]).toContain(`Projects: financy, seed`)
     expect(texts[1]).not.toContain(`start nothing`)
@@ -374,7 +376,7 @@ describe(`The Claude accounts`, () => {
     expect(text(`limits-account-row`)).toContain(`You belong to no group to assign it to.`)
   })
 
-  it(`shows a hold after a refusal at the usage limit with the time it ends, in place of the usage warning`, async () => {
+  it(`shows a hold after a refusal at the usage limit with the time it ends, and no other warning`, async () => {
     const until = `2026-11-13T03:00:00.000Z`
     await mount({
       accounts: [{
@@ -394,10 +396,10 @@ describe(`The Claude accounts`, () => {
     expect(one(`limits-account-hold`)?.querySelector(`time`)?.getAttribute(`datetime`)).toBe(until)
     // An expected wait, not a fault: the warning tone, never the danger red of a missing sign-in.
     expect(one(`limits-account-hold`)?.className).toContain(`text-warning`)
-    expect(one(`limits-account-warning`)).toBeNull()
+    expect(one(`limits-account-warning`)?.textContent ?? null).toBeNull()
   })
 
-  it(`flags personal, the one account whose usage is read, when its usage is unknown`, async () => {
+  it(`gives personal no warning when its usage is unknown`, async () => {
     await mount({
       accounts: [{
         name: `personal`,
@@ -410,10 +412,9 @@ describe(`The Claude accounts`, () => {
     })
     const row = document.querySelector(`[data-e2e="limits-account-row"]`)
     const text = (row?.textContent ?? ``).replace(/\s+/g, ` `)
-    expect(row?.querySelector(`[data-e2e="limits-account-warning"]`)?.textContent).toBe(
-      `Usage unknown: its projects start nothing until it can be read.`,
-    )
-    expect(text).not.toContain(`No recent run reported`)
+    expect(row?.querySelector(`[data-e2e="limits-account-warning"]`)?.textContent ?? null)
+      .toBeNull()
+    expect(text).toContain(`No recent run reported its usage.`)
   })
 
   it(`draws no accounts group before a read carries them`, async () => {
