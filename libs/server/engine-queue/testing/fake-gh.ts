@@ -108,11 +108,6 @@ export interface FakeGh {
   /** The default branch's commits by repository, newest first; a missing one fails. */
   mainCommits: Map<string, MainCommit[]>
   /**
-   * What `gh api repos/<repo>/compare/<base>...<head> --jq .behind_by` prints by head commit id:
-   * a number, raw text, or `null` to fail; a head not here is up to date (0).
-   */
-  behind: Map<string, number | string | null>
-  /**
    * What `gh issue list --search` finds by repository, as `STEP_HIT_FIELDS` asks for it; a
    * repository not here makes the search fail.
    */
@@ -185,7 +180,6 @@ export function fakeGh(): FakeGh {
     prStates: new Map(),
     closing: new Map(),
     mainCommits: new Map(),
-    behind: new Map(),
     stepHits: new Map(),
     refused: new Set(),
     mergeErrors: new Map(),
@@ -426,13 +420,6 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     }))
     const target = { history: { nodes } }
     return json({ data: { repository: { defaultBranchRef: { target } } } })
-  }
-  const compare = /^repos\/[^/]+\/[^/]+\/compare\/[0-9a-f]{40}\.\.\.([0-9a-f]{40})$/.exec(
-    args[0] === `api` ? args[1] ?? `` : ``,
-  )
-  if (compare && args[2] === `--jq` && args[3] === `.behind_by`) {
-    const behind = fake.behind.has(compare[1]) ? fake.behind.get(compare[1]) : 0
-    return behind === null ? failed(`HTTP 502: Bad Gateway`) : done(`${behind}\n`)
   }
   if (args[0] === `pr` && args[1] === `checks`) {
     const ref = `${args[4]}#${args[2]}`
