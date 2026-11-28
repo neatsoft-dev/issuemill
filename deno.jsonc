@@ -206,7 +206,7 @@
     },
     "engine:settings": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT ./infra/scripts/engine-settings.ts",
-      "description": "Prints the new engine's settings as JSON, or changes one as the owner: set <name> <value> [--project <name>] [--until <time>] (docs/homelab-engine-jobs.md)"
+      "description": "Prints the new engine's settings as JSON, or changes one as the owner: set <name> <value> [--project <name>] [--group <name>] [--until <time>], group create <name>, group move-account <account> <group> (docs/homelab-engine-jobs.md)"
     },
     "engine:agent-run": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT --allow-run=gh ./infra/scripts/engine-agent-run.ts",

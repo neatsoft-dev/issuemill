@@ -2,8 +2,11 @@
  * `deno task engine:settings` (docs/homelab-engine-jobs.md, "Read and change the settings"):
  *
  * - no arguments reads every engine setting the Limits and Priorities pages show;
- * - `set <name> <value> [--project <name or repo>] [--until <time>]` changes one setting through
- *   its setter in this folder, as the owner, with the value it has just read as `expected`.
+ * - `set <name> <value> [--project <name or repo>] [--group <name>] [--until <time>]` changes one
+ *   setting through its setter in this folder, as the owner, with the value it has just read as
+ *   `expected`;
+ * - `group create <name>` makes a group the owner owns, and `group move-account <account> <group>`
+ *   moves an account with every project on it into a group.
  *
  * A set checks its value with the API's body and refuses with the API's messages, and the setter
  * writes the same row, audit row and change notice as a set from the page. Prints nothing itself;
@@ -21,6 +24,7 @@ import {
   CeilingBody,
   EngineError,
   type EngineFixedCode,
+  GroupLimitBody,
   LeadLimitBody,
   type LoadLimits,
   LoadLimitsBody,
@@ -32,6 +36,7 @@ import {
   ProjectLiveBody,
   ProjectStopBody,
 } from "@domain/engine"
+import { parseGroupName } from "@domain/groups"
 import { UserRole } from "@domain/identity"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { readTodayMicros } from "@server/engine-overview/kpis.ts"
@@ -46,6 +51,15 @@ import {
 } from "./account.ts"
 import type { ProjectActor } from "./add-project.ts"
 import { setBudget, type SetBudgetOutcome } from "./budget.ts"
+import {
+  createGroup,
+  type CreateGroupOutcome,
+  type MoveAccountOutcome,
+  moveAccountWithProjects,
+  readGroupSummaries,
+  setGroupLimit,
+  type SetGroupLimitOutcome,
+} from "./groups.ts"
 import { readCeiling, setCeiling, type SetCeilingOutcome } from "./ceiling.ts"
 import { readLeadLimit, setLeadLimit, type SetLeadLimitOutcome } from "./lead-limit.ts"
 import { readProjectLive, setProjectLive, type SetProjectLiveOutcome } from "./live.ts"
@@ -78,6 +92,17 @@ export interface UsageReading {
   trusted: boolean
 }
 
+/** One live group as the read prints it: its accounts, its projects and its daily limit. */
+export interface GroupSettings {
+  id: string
+  name: string
+  accounts: string[]
+  projects: string[]
+  /** Whole dollars; 0 starts nothing. */
+  limitUsd: number
+  todayUsd: number
+}
+
 /** Everything the read prints: the settings, today's spend and the usage readings. */
 export interface EngineSettings {
   budget: { usd: number; todayUsd: number }
@@ -89,6 +114,7 @@ export interface EngineSettings {
   signedIn: string[]
   usage: UsageReading[]
   projects: ProjectSettings[]
+  groups: GroupSettings[]
 }
 
 /** What the command reads and writes; {@link sqlSettingsStore} is the real one. */
@@ -144,6 +170,17 @@ export interface SettingsStore {
     expected: string,
     actor: ProjectActor,
   ): Promise<SetAccountOutcome>
+  setGroupLimit(
+    group: string,
+    value: number,
+    expected: number,
+    actor: ProjectActor,
+    now: Date,
+  ): Promise<SetGroupLimitOutcome>
+  /** Makes group `name` owned by `ownerId`, or answers the live one of that name. */
+  createGroup(name: string, ownerId: number, requestId: string): Promise<CreateGroupOutcome>
+  /** Moves `account` and every project on it into `group`, by id. */
+  moveAccount(account: string, group: string, actor: ProjectActor): Promise<MoveAccountOutcome>
 }
 
 /** What the command needs. */
@@ -163,20 +200,41 @@ export interface SettingsCliOutcome {
 /** What the arguments ask for, or why they are refused. */
 export type SettingsAction =
   | { read: true }
-  | { set: { name: string; value: string; project: string | null; until: string | null } }
+  | {
+    set: {
+      name: string
+      value: string
+      project: string | null
+      group: string | null
+      until: string | null
+    }
+  }
+  | { create: string }
+  | { move: { account: string; group: string } }
   | { refused: string }
 
-const USAGE = `usage: engine:settings [set <name> <value> [--project <name>] [--until <time>]]`
+const USAGE = `usage: engine:settings [set <name> <value> [--project <name>] [--group <name>] ` +
+  `[--until <time>] | group create <name> | group move-account <account> <group>]`
 
-/** Reads the arguments: none is a read, `set` a change. Flags take the word after them. */
+/**
+ * Reads the arguments: none is a read, `set` a change, `group` a group command. Flags take the
+ * word after them. A group name may have spaces: the words after `create` are the name.
+ */
 export function settingsAction(args: readonly string[]): SettingsAction {
   if (args.length === 0) return { read: true }
+  if (args[0] === `group`) {
+    if (args[1] === `create` && args.length > 2) return { create: args.slice(2).join(` `) }
+    if (args[1] === `move-account` && args.length > 3) {
+      return { move: { account: args[2], group: args.slice(3).join(` `) } }
+    }
+    return { refused: USAGE }
+  }
   if (args[0] !== `set`) return { refused: USAGE }
   const words: string[] = []
   const flags: Record<string, string> = {}
   for (let i = 1; i < args.length; i++) {
     const arg = args[i]
-    if (arg === `--project` || arg === `--until`) {
+    if (arg === `--project` || arg === `--group` || arg === `--until`) {
       const value = args[++i]
       if (value === undefined) return { refused: `${arg} takes a value` }
       flags[arg.slice(2)] = value
@@ -190,6 +248,7 @@ export function settingsAction(args: readonly string[]): SettingsAction {
       name,
       value: rest.join(` `),
       project: flags.project ?? null,
+      group: flags.group ?? null,
       until: flags.until ?? null,
     },
   }
@@ -202,6 +261,8 @@ interface SetInput {
   value: string
   /** The project's name, for a per-project setting. */
   project: string
+  /** The group, for a per-group setting. */
+  group: GroupSettings | null
   until: string | null
   actor: ProjectActor
   now: Date
@@ -210,6 +271,8 @@ interface SetInput {
 /** A setting: whether it is per project, and how it sets. Refusals throw {@link EngineError}. */
 interface Setting {
   perProject: boolean
+  /** Whether it takes `--group <name>`, which it then needs. */
+  perGroup?: boolean
   set(input: SetInput): Promise<unknown>
 }
 
@@ -411,7 +474,64 @@ export const SETTINGS: Record<string, Setting> = {
       }
     },
   },
+  "group-limit": {
+    perProject: false,
+    perGroup: true,
+    async set({ store, value, group, actor, now }) {
+      const { id, limitUsd } = group as GroupSettings
+      const payload = { group: id, value: whole(value), expected: limitUsd }
+      const body = checked(GroupLimitBody, payload, `GROUP_LIMIT_INVALID`)
+      const result = await store.setGroupLimit(body.group, body.value, body.expected, actor, now)
+      if (result.outcome === `not_found`) throw new EngineError(`GROUP_NOT_FOUND`)
+      if (result.outcome === `changed`) throw new EngineError(`GROUP_LIMIT_CHANGED`, result.current)
+      return result.change
+    },
+  },
 }
+
+/** The live group of `state` called `name` (or with that id), or why there is none to pick. */
+function findGroup(state: EngineSettings, name: string): GroupSettings | string {
+  const found = state.groups.filter((group) => group.name === name || group.id === name)
+  if (found.length === 1) return found[0]
+  if (found.length > 1) return `${found.length} groups are called "${name}"; give its id instead`
+  const known = state.groups.map((group) => group.name).join(`, `)
+  return `unknown group "${name}"; one of: ${known}`
+}
+
+/** `group create <name>`: the group made, or the live one of that name, unchanged. */
+async function create(deps: SettingsCliDeps, text: string): Promise<SettingsCliOutcome> {
+  let name: string
+  try {
+    name = parseGroupName(text)
+  } catch (error) {
+    return fail(`group create: ${(error as Error).message}`)
+  }
+  const userId = await deps.store.owner()
+  if (userId === null) return fail(NO_OWNER)
+  const result = await deps.store.createGroup(name, userId, uuidV7())
+  return { code: 0, body: { success: true, output: result } }
+}
+
+/** `group move-account <account> <group>`: the account and its projects in the group. */
+async function move(
+  deps: SettingsCliDeps,
+  account: string,
+  name: string,
+  now: Date,
+): Promise<SettingsCliOutcome> {
+  const userId = await deps.store.owner()
+  if (userId === null) return fail(NO_OWNER)
+  const group = findGroup(await deps.store.read(now), name)
+  if (typeof group === `string`) return fail(group)
+  const result = await deps.store.moveAccount(account, group.id, { userId, requestId: uuidV7() })
+  if (result.outcome === `not_found`) {
+    return fail(`unknown account "${account}": it is neither signed in nor in a group`)
+  }
+  if (result.outcome === `group_not_found`) return fail(new EngineError(`GROUP_NOT_FOUND`).message)
+  return { code: 0, body: { success: true, output: result } }
+}
+
+const NO_OWNER = `no live administrator to act as: make one with operator:create`
 
 const fail = (error: string, code?: string): SettingsCliOutcome => ({
   code: 1,
@@ -433,17 +553,23 @@ export async function main(
   if (`read` in action) {
     return { code: 0, body: { success: true, output: await deps.store.read(now) } }
   }
-  const { name, value, project, until } = action.set
+  if (`create` in action) return await create(deps, action.create)
+  if (`move` in action) return await move(deps, action.move.account, action.move.group, now)
+  const { name, value, project, group, until } = action.set
   const setting = Object.hasOwn(SETTINGS, name) ? SETTINGS[name] : undefined
   if (!setting) {
     return fail(`unknown setting "${name}"; one of: ${Object.keys(SETTINGS).join(`, `)}`)
   }
   if (setting.perProject && project === null) return fail(`${name} needs --project <name>`)
   if (!setting.perProject && project !== null) return fail(`${name} takes no --project`)
+  if (setting.perGroup && group === null) return fail(`${name} needs --group <name>`)
+  if (!setting.perGroup && group !== null) return fail(`${name} takes no --group`)
   if (until !== null && name !== `pause`) return fail(`only pause takes --until`)
   const userId = await deps.store.owner()
-  if (userId === null) return fail(`no live administrator to act as: make one with operator:create`)
+  if (userId === null) return fail(NO_OWNER)
   const state = await deps.store.read(now)
+  const chosen = group === null ? null : findGroup(state, group)
+  if (typeof chosen === `string`) return fail(chosen)
   const found = project === null
     ? undefined
     : state.projects.find((one) => one.name === project || one.repo === project)
@@ -457,6 +583,7 @@ export async function main(
       state,
       value,
       project: found?.name ?? ``,
+      group: chosen,
       until,
       actor: { userId, requestId: uuidV7() },
       now,
@@ -539,6 +666,10 @@ export function sqlSettingsStore(sql: postgres.Sql): SettingsStore {
         signedIn: await readOfferedAccounts(sql),
         usage: await readUsage(sql, now),
         projects: await readProjects(sql),
+        groups: (await readGroupSummaries(sql, now)).map(({ todayMicros, ...group }) => ({
+          ...group,
+          todayUsd: todayMicros / MICROS_PER_USD,
+        })),
       }
     },
     setBudget: (value, expected, actor, now) => setBudget(sql, value, expected, actor, now),
@@ -555,5 +686,9 @@ export function sqlSettingsStore(sql: postgres.Sql): SettingsStore {
     setProjectAccount: (project, value, expected, actor) =>
       // The command line runs on the host as the owner, who sees every group.
       setProjectAccount(sql, project, value, expected, actor, null),
+    setGroupLimit: (group, value, expected, actor, now) =>
+      setGroupLimit(sql, group, value, expected, actor, null, now),
+    createGroup: (name, ownerId, requestId) => createGroup(sql, name, ownerId, requestId),
+    moveAccount: (account, group, actor) => moveAccountWithProjects(sql, account, group, actor),
   }
 }

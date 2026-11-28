@@ -3,6 +3,10 @@ import { expect } from "@std/expect"
 import { type EngineSettings, main, type SettingsStore } from "./cli.ts"
 
 const NOW = new Date(`2026-11-27T20:00:00Z`)
+const PERSONAL = `019ac9a0-0000-7000-8000-000000000001`
+const WORK = `019ac9a0-0000-7000-8000-000000000002`
+const TWIN = `019ac9a0-0000-7000-8000-000000000003`
+const TWIN_TOO = `019ac9a0-0000-7000-8000-000000000004`
 
 const settings = (): EngineSettings => ({
   budget: { usd: 50, todayUsd: 12.5 },
@@ -36,6 +40,19 @@ const settings = (): EngineSettings => ({
     },
     { name: `seed`, repo: `spy4x/seed`, live: false, stop: null, leadLimit: 1, account: `work` },
   ],
+  groups: [
+    {
+      id: PERSONAL,
+      name: `Personal`,
+      accounts: [`personal`],
+      projects: [`ringmaster-next`],
+      limitUsd: 150,
+      todayUsd: 12.5,
+    },
+    { id: WORK, name: `Work`, accounts: [`work`], projects: [`seed`], limitUsd: 0, todayUsd: 0 },
+    { id: TWIN, name: `Twin`, accounts: [], projects: [], limitUsd: 0, todayUsd: 0 },
+    { id: TWIN_TOO, name: `Twin`, accounts: [], projects: [], limitUsd: 0, todayUsd: 0 },
+  ],
 })
 
 /** A store over {@link settings} that records every set; `budgetNow` is the budget a set finds. */
@@ -65,6 +82,13 @@ function fakeStore(options: { owner?: number | null; budgetNow?: number } = {}) 
     setProjectStop: record(`setProjectStop`),
     setLeadLimit: record(`setLeadLimit`),
     setProjectAccount: record(`setProjectAccount`),
+    setGroupLimit: record(`setGroupLimit`),
+    createGroup: record(`createGroup`),
+    moveAccount: (...args: unknown[]) => {
+      calls.push({ name: `moveAccount`, args })
+      const outcome = args[0] === `nobody` ? `not_found` : `set`
+      return Promise.resolve({ outcome, change: { set: `moveAccount` } })
+    },
   } as unknown as SettingsStore
   return { store, calls }
 }
@@ -186,4 +210,72 @@ Deno.test(`a pause takes its reason and an end ahead; off resumes, a past end is
   const past = await run(`set pause host busy --until 2026-11-27T08:00:00Z`, store)
   expect(past.body).toMatchObject({ success: false, code: `PAUSE_INVALID` })
   expect(calls.length).toBe(2)
+})
+
+Deno.test(`group-limit sets the named group's limit with its limit now as expected`, async () => {
+  const { store, calls } = fakeStore({ owner: 7 })
+  expect((await run(`set group-limit 200 --group Personal`, store)).code).toBe(0)
+  expect((await run(`set group-limit 0 --group ${WORK}`, store)).code).toBe(0)
+  expect(
+    calls.map(({ args }) => [args[0], args[1], args[2], (args[3] as { userId: number }).userId]),
+  )
+    .toEqual([[PERSONAL, 200, 150, 7], [WORK, 0, 0, 7]])
+})
+
+Deno.test(`group-limit without a group, of an unknown or ambiguous one, or a bad value exits 1 unwritten`, async () => {
+  const cases: [string, string][] = [
+    [`set group-limit 200`, `group-limit needs --group`],
+    [`set budget 100 --group Personal`, `budget takes no --group`],
+    [
+      `set group-limit 200 --group Nope`,
+      `unknown group "Nope"; one of: Personal, Work, Twin, Twin`,
+    ],
+    [`set group-limit 200 --group Twin`, `2 groups are called "Twin"`],
+    [`set group-limit off --group Personal`, `Choose a group and a whole number`],
+    [`set group-limit 99999999 --group Personal`, `Choose a group and a whole number`],
+  ]
+  for (const [line, error] of cases) {
+    const { store, calls } = fakeStore()
+    const outcome = await run(line, store)
+    expect(outcome.code).toBe(1)
+    expect((outcome.body as { error: string }).error).toContain(error)
+    expect(calls).toEqual([])
+  }
+})
+
+Deno.test(`group create makes the group the words name, owned by the owner`, async () => {
+  const { store, calls } = fakeStore({ owner: 7 })
+  expect((await run(`group create  Client work `, store)).code).toBe(0)
+  const [name, owner, requestId] = calls[0].args as [string, number, string]
+  expect([calls.length, name, owner]).toEqual([1, `Client work`, 7])
+  expect(requestId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7/)
+})
+
+Deno.test(`group move-account moves the account into the named group as the owner`, async () => {
+  const { store, calls } = fakeStore({ owner: 7 })
+  expect((await run(`group move-account work Personal`, store)).code).toBe(0)
+  const [account, group, actor] = calls[0].args as [string, string, { userId: number }]
+  expect([calls.length, account, group, actor.userId]).toEqual([1, `work`, PERSONAL, 7])
+})
+
+Deno.test(`a group command with a missing word, no owner, or an unknown account or group exits 1`, async () => {
+  const cases: [string, string, { owner?: null }][] = [
+    [`group create`, `usage: engine:settings`, {}],
+    [`group move-account work`, `usage: engine:settings`, {}],
+    [`group rename Personal Home`, `usage: engine:settings`, {}],
+    [`group create Home`, `no live administrator`, { owner: null }],
+    [`group move-account work Personal`, `no live administrator`, { owner: null }],
+    [`group move-account work Nope`, `unknown group "Nope"`, {}],
+  ]
+  for (const [line, error, options] of cases) {
+    const { store, calls } = fakeStore(options)
+    const outcome = await run(line, store)
+    expect(outcome.code).toBe(1)
+    expect((outcome.body as { error: string }).error).toContain(error)
+    expect(calls).toEqual([])
+  }
+  const { store } = fakeStore()
+  const unknown = await run(`group move-account nobody Personal`, store)
+  expect(unknown.code).toBe(1)
+  expect((unknown.body as { error: string }).error).toContain(`unknown account "nobody"`)
 })

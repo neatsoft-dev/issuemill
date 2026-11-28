@@ -168,7 +168,8 @@ the account's new "Group: X" line. The project page uses the second to put a pro
 on an account: the chips only pick, and "Put in <group>" applies the pick, so an arrow key moves
 nothing on its own; focus then goes to the checked chip. Once the project has a group, a chip
 applies at once, as before. Moving an assigned account or project to another group has no screen:
-send the command.
+send the command. On the host, `engine:settings group move-account` moves an account together with
+every project on it ([Groups](homelab-engine-jobs.md#groups)).
 
 `engine.account.group` with `{ "account": "client", "group": "<id>", "expected": null }` assigns
 an account to a group, or moves it. `expected` is its group now, `null` for none. It writes the

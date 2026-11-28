@@ -97,3 +97,123 @@ Deno.test(`engine:settings sets nothing when no live administrator exists`, asyn
     expect((await sql`SELECT count(*)::int AS n FROM audit_events`)[0].n).toBe(0)
   })
 })
+
+/** The output of a command that succeeded. */
+const output = <T>(outcome: Awaited<ReturnType<typeof run>>): T => {
+  expect(outcome).toMatchObject({ code: 0, body: { success: true } })
+  return (outcome.body as { output: T }).output
+}
+
+const count = async (sql: postgres.Sql, kind: string) =>
+  (await sql`SELECT count(*)::int AS n FROM audit_events WHERE event_kind = ${kind}`)[0].n
+
+Deno.test(`engine:settings group create makes a group the owner owns once, and the read lists it`, async () => {
+  await withSchema(async (sql) => {
+    const owner = await account(sql, UserRole.ADMIN)
+    const made = output<{ outcome: string; group: { id: string } }>(
+      await run(sql, `group create NeatSoft`),
+    )
+    expect(made.outcome).toBe(`created`)
+    const again = output<{ outcome: string; group: { id: string } }>(
+      await run(sql, `group create NeatSoft`),
+    )
+    expect(again).toEqual({ outcome: `exists`, group: { id: made.group.id, name: `NeatSoft` } })
+    expect(await sql`SELECT id, owner_user_id FROM groups WHERE deleted_at IS NULL`).toEqual([
+      { id: made.group.id, owner_user_id: owner },
+    ])
+    expect(await sql`SELECT user_id, role FROM group_members`).toEqual([{
+      user_id: owner,
+      role: 4,
+    }])
+    expect(await count(sql, `group.created`)).toBe(1)
+    const read = output<{ groups: unknown[] }>(await run(sql, ``))
+    expect(read.groups).toEqual([{
+      id: made.group.id,
+      name: `NeatSoft`,
+      accounts: [],
+      projects: [],
+      limitUsd: 0,
+      todayUsd: 0,
+    }])
+  })
+})
+
+Deno.test(`engine:settings group move-account moves the account with its projects and keeps every project in its account's group`, async () => {
+  await withSchema(async (sql) => {
+    const owner = await account(sql, UserRole.ADMIN)
+    const personal = output<{ group: { id: string } }>(await run(sql, `group create Personal`))
+      .group.id
+    const neatsoft = output<{ group: { id: string } }>(await run(sql, `group create NeatSoft`))
+      .group.id
+    await sql`INSERT INTO engine_accounts (account) VALUES ('neatsoft'), ('personal')`
+    await sql`
+      INSERT INTO account_groups (account, group_id, updated_by)
+      VALUES ('neatsoft', ${personal}, ${owner}), ('personal', ${personal}, ${owner})`
+    await sql`
+      INSERT INTO project_accounts (project, account, group_id, updated_by) VALUES
+        ('financy', 'neatsoft', ${personal}, ${owner}),
+        ('ringmaster', 'neatsoft', ${personal}, ${owner}),
+        ('seed', 'personal', ${personal}, ${owner})`
+
+    const moved = output<{ outcome: string; change: unknown }>(
+      await run(sql, `group move-account neatsoft NeatSoft`),
+    )
+    expect(moved).toEqual({
+      outcome: `set`,
+      change: {
+        account: `neatsoft`,
+        group: neatsoft,
+        previous: personal,
+        projects: [`financy`, `ringmaster`],
+      },
+    })
+    expect(await sql`SELECT project, account, group_id FROM project_accounts ORDER BY project`)
+      .toEqual([
+        { project: `financy`, account: `neatsoft`, group_id: neatsoft },
+        { project: `ringmaster`, account: `neatsoft`, group_id: neatsoft },
+        { project: `seed`, account: `personal`, group_id: personal },
+      ])
+    // No project is on an account of another group.
+    expect(
+      await sql`
+        SELECT p.project FROM project_accounts p JOIN account_groups a ON a.account = p.account
+         WHERE a.group_id <> p.group_id`,
+    ).toEqual([])
+    expect([await count(sql, `account.group_set`), await count(sql, `project.group_set`)])
+      .toEqual([1, 2])
+
+    const again = output<{ outcome: string }>(
+      await run(sql, `group move-account neatsoft NeatSoft`),
+    )
+    expect(again.outcome).toBe(`unchanged`)
+    expect([await count(sql, `account.group_set`), await count(sql, `project.group_set`)])
+      .toEqual([1, 2])
+
+    const read = output<{ groups: { name: string; accounts: string[]; projects: string[] }[] }>(
+      await run(sql, ``),
+    )
+    expect(read.groups.map(({ name, accounts, projects }) => [name, accounts, projects])).toEqual([
+      [`NeatSoft`, [`neatsoft`], [`financy`, `ringmaster`]],
+      [`Personal`, [`personal`], [`seed`]],
+    ])
+
+    const unknown = await run(sql, `group move-account nobody NeatSoft`)
+    expect(unknown.code).toBe(1)
+    expect(await count(sql, `account.group_set`)).toBe(1)
+  })
+})
+
+Deno.test(`engine:settings set group-limit sets a group's daily limit once and the read shows it`, async () => {
+  await withSchema(async (sql) => {
+    await account(sql, UserRole.ADMIN)
+    const id = output<{ group: { id: string } }>(await run(sql, `group create Client`)).group.id
+    output(await run(sql, `set group-limit 200 --group Client`))
+    output(await run(sql, `set group-limit 200 --group Client`))
+    expect(await sql`SELECT group_id, usd FROM group_daily_limits`).toEqual([
+      { group_id: id, usd: 200 },
+    ])
+    expect(await count(sql, `group.limit_set`)).toBe(1)
+    const read = output<{ groups: { limitUsd: number }[] }>(await run(sql, ``))
+    expect(read.groups.map((group) => group.limitUsd)).toEqual([200])
+  })
+})

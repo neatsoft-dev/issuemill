@@ -29,7 +29,9 @@ import {
   WORKSPACE,
 } from "@domain/engine"
 import { canSteerEngine, type UserRole } from "@domain/identity"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { PostgresGroupRepository } from "@server/groups/postgres-group-repository.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { PROJECT_ENTITY, type ProjectActor } from "./add-project.ts"
 
@@ -425,4 +427,129 @@ export async function setGroupLimit(
     await announceEngineChange(db, 1)
     return { outcome: `set`, change }
   }) as SetGroupLimitOutcome
+}
+
+/** One live group as `engine:settings` prints it: its accounts, projects and daily limit. */
+export interface EngineGroupSummary {
+  id: string
+  name: string
+  accounts: string[]
+  projects: string[]
+  /** The daily limit in whole dollars; 0 (a new group's) starts nothing. */
+  limitUsd: number
+  /** What the runs of its projects that started on `now`'s engine day cost, in micros. */
+  todayMicros: number
+}
+
+/** Every live group by name, each with its accounts, projects, limit and spend on `now`'s day. */
+export async function readGroupSummaries(
+  sql: postgres.Sql,
+  now: Date,
+): Promise<EngineGroupSummary[]> {
+  const groups = await sql<{ id: string; name: string }[]>`
+    SELECT id, name FROM groups WHERE deleted_at IS NULL ORDER BY name, id`
+  const accounts = [...await readAccountGroups(sql)].sort(([a], [b]) => a.localeCompare(b))
+  const projects = [...await readProjectGroups(sql)].sort(([a], [b]) => a.localeCompare(b))
+  const limits = await readLimitsByGroup(sql)
+  const spend = await readGroupSpendToday(sql, now)
+  return groups.map(({ id, name }) => ({
+    id,
+    name,
+    accounts: accounts.filter(([, group]) => group.id === id).map(([account]) => account),
+    projects: projects.filter(([, owner]) => owner.group.id === id).map(([project]) => project),
+    limitUsd: limits.get(id) ?? 0,
+    todayMicros: spend.get(id) ?? 0,
+  }))
+}
+
+/** What an account's move with its projects came to: the change, or why nothing was written. */
+export type MoveAccountOutcome =
+  | { outcome: `set` | `unchanged`; change: AccountGroupChange & { projects: string[] } }
+  | { outcome: `not_found` | `group_not_found` }
+
+/**
+ * Moves `account` and every project on it to `group`, in one transaction with an
+ * `account.group_set` audit row, a `project.group_set` row per project and one change notice. The
+ * projects keep their account. The pair (account, group) a project points at must exist at every
+ * statement, so the projects' rows are taken out, the account moved, and the rows put back with the
+ * new group; no other session sees the step between. `not_found`: the account is neither on the
+ * host nor in a group. `group_not_found`: the group is not live. `unchanged`: it is in `group`
+ * already. None of those writes anything. For the operator on the host, who sees every group.
+ */
+export async function moveAccountWithProjects(
+  sql: postgres.Sql,
+  account: string,
+  group: string,
+  actor: ProjectActor,
+): Promise<MoveAccountOutcome> {
+  return await sql.begin(async (tx) => {
+    const db = tx as unknown as postgres.Sql
+    await db`SELECT pg_advisory_xact_lock(${GROUP_LOCK})`
+    const [current] = await db<{ group: string }[]>`
+      SELECT group_id AS "group" FROM account_groups WHERE account = ${account}`
+    const previous = current?.group ?? null
+    const [known] = await db`SELECT 1 FROM engine_accounts WHERE account = ${account}`
+    if (!current && !known) return { outcome: `not_found` }
+    if (!(await liveGroup(db, group))) return { outcome: `group_not_found` }
+    const moved = await db<{ project: string }[]>`
+      SELECT project FROM project_accounts WHERE account = ${account} ORDER BY project`
+    const projects = moved.map((row) => row.project)
+    const change = { account, group, previous, projects }
+    if (previous === group) return { outcome: `unchanged`, change }
+    await db`DELETE FROM project_accounts WHERE account = ${account}`
+    await db`
+      INSERT INTO account_groups (account, group_id, updated_by)
+      VALUES (${account}, ${group}, ${actor.userId})
+      ON CONFLICT (account) DO UPDATE
+        SET group_id = EXCLUDED.group_id, updated_by = EXCLUDED.updated_by, updated_at = now()`
+    for (const project of projects) {
+      await db`
+        INSERT INTO project_accounts (project, account, group_id, updated_by)
+        VALUES (${project}, ${account}, ${group}, ${actor.userId})`
+    }
+    const audit = (kind: string, entity: string, details: Record<string, string | null>) =>
+      db`
+        INSERT INTO audit_events (event_kind, actor_user_id, request_id, entity_type, details)
+        VALUES (${kind}, ${actor.userId}, ${actor.requestId}, ${entity}, ${db.json(details)})`
+    await audit(ACCOUNT_GROUP_SET_EVENT, ACCOUNT_ENTITY, { account, old: previous, new: group })
+    for (const project of projects) {
+      await audit(PROJECT_GROUP_SET_EVENT, PROJECT_ENTITY, {
+        project,
+        old: previous,
+        new: group,
+        oldAccount: account,
+        newAccount: account,
+      })
+    }
+    await announceEngineChange(db, 1)
+    return { outcome: `set`, change }
+  }) as MoveAccountOutcome
+}
+
+/** What a group's creation came to: the group made, or the live group of that name already. */
+export interface CreateGroupOutcome {
+  outcome: `created` | `exists`
+  group: GroupRef
+}
+
+/**
+ * Makes a group called `name`, owned by `ownerId` with them as its owner member, through the
+ * groups repository, so its audit row and change log are the ones a group made on the page gets.
+ * A live group of that name already is answered as `exists`, and nothing is written. `name` must
+ * be a valid group name already (`parseGroupName`).
+ */
+export async function createGroup(
+  sql: postgres.Sql,
+  name: string,
+  ownerId: number,
+  requestId: string,
+): Promise<CreateGroupOutcome> {
+  const [found] = await sql<GroupRef[]>`
+    SELECT id, name FROM groups WHERE name = ${name} AND deleted_at IS NULL ORDER BY id LIMIT 1`
+  if (found) return { outcome: `exists`, group: found }
+  const made = await new PostgresGroupRepository(sql).create(
+    { id: uuidV7(), name, requestId },
+    ownerId,
+  )
+  return { outcome: `created`, group: { id: made.group.id, name: made.group.name } }
 }

@@ -274,14 +274,23 @@ shell in the main checkout, with no session. It loads the database settings from
 `engine:dispatch` does, reaches only Postgres and prints one JSON line. With no arguments it prints
 the settings: the budget and today's spend, the pause, the ceiling, the load limits, the
 priorities, the accounts signed in, each account's last usage reading with its age in minutes and
-whether the queue trusts it, and each project's live switch, stop, lead limit and account. It
-prints no env value or token.
+whether the queue trusts it, each project's live switch, stop, lead limit and account, and each
+live group with its accounts, its projects, its daily limit and today's spend. It prints no env
+value or token.
+
+From a shell on the host, set `DB_HOST=127.0.0.1 DB_PORT=5442` in front, as the other engine tasks
+do: the task's network permission is built from those two variables before the env file loads,
+so without them it fails with "invalid empty port".
 
 ```sh
+export DB_HOST=127.0.0.1 DB_PORT=5442
 deno task engine:settings
 deno task engine:settings set budget 100
 deno task engine:settings set pause host busy --until 2026-11-28T08:00:00Z
 deno task engine:settings set lead-limit 2 --project spy4x/ringmaster-next
+deno task engine:settings group create NeatSoft
+deno task engine:settings group move-account neatsoft NeatSoft
+deno task engine:settings set group-limit 100 --group NeatSoft
 ```
 
 `set <name> <value>` reads the setting, then calls its setter with that value as `expected`, as
@@ -312,6 +321,25 @@ These take `--project <name or owner/repo>` too:
 | `account`    | a signed-in account's name        |
 | `weight`     | the project's priority weight     |
 | `focus`      | `on` or `off`, for "Focus today"  |
+
+`group-limit` takes `--group <name or id>` instead: the group's daily limit in whole dollars, as on
+Limits. There is no `off`: a limit of 0 starts nothing of the group's projects
+([Engine budget](engine-budget.md)).
+
+### Groups
+
+Each Claude account belongs to one group, and each project runs on an account of its own group
+([Engine projects](engine-projects.md), "Groups"). Two commands shape them, as the owner, with no
+second factor: the command runs on the host with database access, like every setting here.
+
+- `group create <name>` makes a group the owner owns, with the owner as its owner member, through
+  the same code as a group made in the app, so it gets the same audit row. A live group of that
+  name already is printed with `"outcome":"exists"`, and nothing changes.
+- `group move-account <account> <group>` moves the account and every project on it into the group,
+  in one transaction: an `account.group_set` audit row, a `project.group_set` row per project and
+  one change notice. Each project keeps its account, so it never runs on an account of another
+  group. An account in that group already prints `"outcome":"unchanged"` and writes nothing. This is
+  the only way to move an account that projects run on: the Limits page refuses that move.
 
 ## Next
 
