@@ -169,6 +169,21 @@ function keptEnv(env: EnvReader): Record<string, string> {
   return kept
 }
 
+/**
+ * The database's address for a read run, whose engine tasks (`engine:lesson`) connect to it. A
+ * write run never gets it: it runs the repository's integration tests in worktrees, and an address
+ * pointing at the engine's own Postgres would aim those tests at it.
+ */
+function dbEnv(env: EnvReader, mode: RunMode): Record<string, string> {
+  const db: Record<string, string> = {}
+  if (mode !== RunMode.Read) return db
+  for (const name of [`DB_HOST`, `DB_PORT`]) {
+    const value = env.get(name)
+    if (value) db[name] = value
+  }
+  return db
+}
+
 /** `path` with `dir` first and nowhere else. */
 function pathWith(dir: string, path = ``): string {
   return [dir, ...path.split(`:`).filter((d) => d && d !== dir)].join(`:`)
@@ -252,12 +267,12 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
 const FEED = `umask 077; p=$1 e=$2 r=$3; shift 3; exec "$@" < "$p" >> "$e" 2>> "$r"`
 
 /**
- * The unit's main process: runs `claude` in an empty environment plus the kept variables and its
- * account's token as `CLAUDE_CODE_OAUTH_TOKEN`, read from the host's file now. With no token the
- * run fails with an error event and `claude` never starts, so it never falls back to the
- * machine's default login. While `claude` runs it, about
- * once a minute reads its new events into the database and turns an overdue graceful stop into an
- * immediate one, and every {@link STOP_POLL_MS} acts on a stop asked from the API
+ * The unit's main process: runs `claude` in an empty environment plus the kept variables, a read
+ * run's database address ({@link dbEnv}) and its account's token as `CLAUDE_CODE_OAUTH_TOKEN`,
+ * read from the host's file now. With no token the run fails with an error event and `claude`
+ * never starts, so it never falls back to the machine's default login. While `claude` runs it,
+ * about once a minute reads its new events into the database and turns an overdue graceful stop
+ * into an immediate one, and every {@link STOP_POLL_MS} acts on a stop asked from the API
  * ({@link stopCheck}) and hands the owner's messages to the model ({@link deliverMessages}).
  * Exits with `claude`'s code.
  */
@@ -275,6 +290,7 @@ export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> 
   }
   const env = {
     ...keptEnv(deps.env),
+    ...dbEnv(deps.env, run.mode),
     ...RUN_LOCALE,
     ...runIdEnv(id),
     CLAUDE_CODE_OAUTH_TOKEN: token,

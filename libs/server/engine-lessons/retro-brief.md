@@ -49,7 +49,9 @@ limiting the output with `-n` and `--since`. Run folders and their logs are in `
    is reverted even when it is cheaper: file a `p2-high` issue in spy4x/ringmaster-next to revert
    it. Splitting an issue into steps raises merged issues without more work done, so judge each
    fix also by merged PRs and changed lines per $100 (`merged_prs`, `changed_lines` and `cost_usd`
-   of `v_goal`), and say so in the decision when they disagree with merged issues per $100. A lead
+   of `v_goal`), and say so in the decision when they disagree with merged issues per $100. Close a
+   measurement issue whose target was met, with a one-line comment:
+   `gh issue close <n> -R <repo> --comment '<!-- agent --> <one line naming the evidence>'`. A lead
    run that ends `parked` with a `merge` list handed a reviewed PR to the tick to merge on green:
    that is a finish, not a stop; judge parking by runs parked with work left only.
 4. Besides the blind spots, file every lesson kind whose lessons cost at least 30 minutes in the
@@ -59,19 +61,21 @@ limiting the output with `-n` and `--since`. Run folders and their logs are in `
    shape, first line `<!-- agent -->`, with the measured cost in its evidence. Waste below that
    bar is not filed: name it in `summary`, so the digest shows it.
    Search open issues first and comment on an existing one instead of filing a second. You cannot
-   write files, so scan the body on standard input first,
-   `gitleaks stdin --no-banner <<'EOF'` with the body and then `EOF`, and post only when it finds
-   nothing, with the body inline in single quotes (`--body '<!-- agent -->` then real newlines):
-   `gh issue create -R spy4x/ringmaster-next --title "<t>" --body '<b>'` (one `--label <l>` per
-   label) or `gh issue comment <n> -R spy4x/ringmaster-next --body '<b>'`. When gitleaks finds
-   something, redact it and scan again.
+   write files, so every body goes on standard input. Scan it first,
+   `gitleaks stdin --no-banner <<'EOF'` with the body and then `EOF`; when gitleaks finds
+   something, redact it and scan again. Post only when it finds nothing, the same way:
+   `gh issue create -R spy4x/ringmaster-next --title "<t>" --body-file - <<'EOF'` (one
+   `--label <l>` per label) or `gh issue comment <n> -R spy4x/ringmaster-next --body-file - <<'EOF'`,
+   then the body, its first line `<!-- agent -->`, then `EOF` on its own line. Never pass a body
+   with newlines to `--body`: the run refuses that command.
 5. Log each decision (kept, reverted, filed, nothing to do) with `deno task engine:experiment
    "<decision and the numbers behind it>"`. It lands the row in spy4x/ai-memory by pull request,
    from a temporary worktree of `origin/main`, whatever state `~/sync/code/ai-memory` is in. When
    it exits non-zero and prints `not logged: <reason>`, the row did not land: finish the other
    steps, end with `status` `failed`, and quote the reason and the row's text in `summary`.
 6. After you file an issue for a kind of lesson, or find its fix merged, close that whole kind:
-   `deno task engine:lesson close --kind <kind> --reason "<the issue or PR URL>"`. Kinds with no new
+   `deno task engine:lesson close --kind <kind> --reason "<the issue or PR URL>"`. A measurement
+   issue whose target was met is closed with `gh issue close`, as step 3 says. Kinds with no new
    lesson for 7 days were already closed as `expired` before you started.
 
 ## Lesson kinds

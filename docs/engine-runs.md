@@ -14,8 +14,8 @@ types `start`, or when the dispatcher starts a lead run for a project off shadow
 1. `start` adds a row to `runs` (status `running`), writes the brief to the run's folder, and
    starts the unit `ringmaster-next-run-<id>.service` with `systemd-run --user`.
 2. The unit's main process is `engine:run supervise <id>`. It runs `claude -p` in an empty
-   environment plus the kept variables (below), with the brief on its input and its stream of
-   events appended to `events.jsonl`. About once a minute it reads the new events into Postgres:
+   environment plus the variables in "Variables" (below), with the brief on its input and its
+   stream of events appended to `events.jsonl`. Each minute it reads the new events into Postgres:
    the tools used (`run_events`), the latest text (`activity`) and a cost estimate. The first time
    the estimate passes $100 it sends one urgent push. A lead run whose deadline is longer than
    105 minutes is advised to hand off 90 minutes after its launch, once, unless a stop was asked:
@@ -128,8 +128,12 @@ The push settings (`ENGINE_NTFY_TOPIC`, `ENGINE_PUSHES_LIVE`, `ENGINE_ACCOUNTS_F
 The unit gets `DB_HOST`, `DB_PORT`, `ENGINE_RUNS_DIR`, `ENGINE_ENV_FILE` and, when set,
 `ENGINE_ACCOUNTS_FILE` on its command line;
 the database login stays in the env file, so it never shows in `systemctl status`. `claude` gets
-none of them: only `PATH`, `HOME`, `USER`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, CI's
-locale and the run's id, as both `ENGINE_RUN_ID` and `AGENT_RUN_ID`. A `claude` the unit cannot find means it is not on the `PATH` you start from.
+only `PATH`, `HOME`, `USER`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS` (the kept
+variables), CI's locale and the run's id, as both `ENGINE_RUN_ID` and `AGENT_RUN_ID`. A read run's
+`claude` also gets `DB_HOST` and `DB_PORT` when they are set, so its engine tasks, such as
+`deno task engine:lesson`, reach the database. A write run never gets them: it runs the
+repository's integration tests, and the engine's address would aim them at its Postgres. A
+`claude` the unit cannot find means it is not on the `PATH` you start from.
 The unit's `PATH` is the one you start from with this checkout's `infra/bin` put first ("Inside a
 run").
 
@@ -143,7 +147,7 @@ which only a lost database tie allows ([Groups](engine-projects.md#groups)). It 
 whose account has no non-empty token file `~/.config/claude-<name>/token` (at most 4 KiB): it
 answers `No sign-in for account <name>` and leaves no row, file or unit. The supervisor reads the
 file again when `claude` starts and passes it only as `CLAUDE_CODE_OAUTH_TOKEN` in the child's
-environment, which holds nothing else but the kept variables: no command line, prompt, event, log,
+environment, whose other variables "Variables" lists: no command line, prompt, event, log,
 row or API answer holds it. A file removed in between fails the run with that error event. A run
 never falls back to the machine's default login or to another account.
 

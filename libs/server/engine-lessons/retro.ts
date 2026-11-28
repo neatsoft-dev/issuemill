@@ -61,6 +61,7 @@ export const RETRO_ALLOW = [
   `Bash(gh issue view:*)`,
   `Bash(gh issue create:*)`,
   `Bash(gh issue comment:*)`,
+  `Bash(gh issue close:*)`,
   `Bash(gh pr list:*)`,
   `Bash(gh pr view:*)`,
   `Bash(gh search:*)`,

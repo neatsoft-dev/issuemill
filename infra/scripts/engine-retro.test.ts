@@ -83,3 +83,14 @@ Deno.test(`the retro's brief names the new engine's tables as today's source, ev
   expect(brief).toContain(`\`-R spy4x/ringmaster\``)
   expect(brief).not.toMatch(/shadow/i)
 })
+
+Deno.test(`the retro's brief posts every issue body on standard input, never inline`, async () => {
+  const template = await Deno.readTextFile(`libs/server/engine-lessons/${RETRO_TEMPLATE}`)
+  // Booleans, so a failure does not print the whole brief.
+  const has = (text: string) => template.includes(text)
+  expect(has(`gh issue create -R spy4x/ringmaster-next --title "<t>" --body-file - <<'EOF'`))
+    .toBe(true)
+  expect(has(`gh issue comment <n> -R spy4x/ringmaster-next --body-file - <<'EOF'`)).toBe(true)
+  expect(has(`inline in single quotes`)).toBe(false)
+  expect(has(`--body '`)).toBe(false)
+})

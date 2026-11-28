@@ -135,6 +135,10 @@ Deno.test(`the retro run may run its brief's database query, but no bare docker 
   expect(RETRO_ALLOW.filter((tool) => tool.startsWith(`Bash(docker exec`)).length).toBe(1)
 })
 
+Deno.test(`the retro run may close an issue whose target was met`, () => {
+  expect(RETRO_ALLOW).toContain(`Bash(gh issue close:*)`)
+})
+
 Deno.test(`the old engine's unit, active or unreadable, stops the retro`, async () => {
   await stopsWith({ oldState: `active\n` }, `${OLD_ENGINE_UNIT} is "active"`)
   await stopsWith(

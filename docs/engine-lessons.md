@@ -105,8 +105,9 @@ The daily retro, in this order:
    `~/apps/ringmaster-next`, with a one-hour deadline, a $10 budget and 150 turns. A read run asks
    for nothing, so its allow list (`RETRO_ALLOW` in `retro.ts`) names the commands the brief uses:
    the read-only query, `systemctl --user` and `journalctl --user` reads, `gh` issue and pull
-   request reads, `gh issue create` and `comment`, `gitleaks stdin`, and the three engine tasks.
-   It cannot write a file, so the brief scans an issue body on standard input and posts it inline.
+   request reads, `gh issue create`, `comment` and `close`, `gitleaks stdin`, and the three engine
+   tasks. It cannot write a file, so the brief scans an issue body on standard input and posts it
+   the same way (`--body-file -`): Claude Code refuses a `--body` with newlines.
 
 It prints `Expired <n> lessons.`, then the stop's line or `retro: started {"id":…,"unit":…}`.
 `ENGINE_BRIEFS_DIR` is required, an absolute path; without it the retro exits with 1 before it

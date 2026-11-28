@@ -303,6 +303,44 @@ Deno.test(`the unit and claude get the run id as both ENGINE_RUN_ID and AGENT_RU
   })
 })
 
+/** `claude`'s environment for a run of `input`, the supervisor holding `db` as its env. */
+async function childEnvWithDb(
+  sql: postgres.Sql,
+  input: StartInput,
+  db: Record<string, string>,
+): Promise<Record<string, string>> {
+  const w = world(sql)
+  for (const [name, value] of Object.entries(db)) w.env.set(name, value)
+  await supervise(w.deps, await started(w, input))
+  return w.childEnvs[0]
+}
+
+const DB_ADDRESS = { DB_HOST: `127.0.0.1`, DB_PORT: `5442` }
+
+Deno.test(`a read run's claude gets the supervisor's DB_HOST and DB_PORT`, async () => {
+  await withSchema(async (sql) => {
+    const env = await childEnvWithDb(sql, INPUT, DB_ADDRESS)
+    expect(env.DB_HOST).toBe(`127.0.0.1`)
+    expect(env.DB_PORT).toBe(`5442`)
+  })
+})
+
+Deno.test(`a read run's claude gets no DB_HOST or DB_PORT when the supervisor has none`, async () => {
+  await withSchema(async (sql) => {
+    const env = await childEnvWithDb(sql, INPUT, {})
+    expect(`DB_HOST` in env).toBe(false)
+    expect(`DB_PORT` in env).toBe(false)
+  })
+})
+
+Deno.test(`a write run's claude never gets DB_HOST or DB_PORT`, async () => {
+  await withSchema(async (sql) => {
+    const env = await childEnvWithDb(sql, { ...INPUT, mode: RunMode.Write }, DB_ADDRESS)
+    expect(`DB_HOST` in env).toBe(false)
+    expect(`DB_PORT` in env).toBe(false)
+  })
+})
+
 const NEATSOFT_INPUT: StartInput = { ...INPUT, cwd: `/home/owner/sync/code/client-app` }
 
 Deno.test(`a run signs in as its project's account, and a run of no project as personal`, async () => {
