@@ -24,6 +24,7 @@ const row = (name: string, over: Partial<ProjectListRow> = {}): ProjectListRow =
   spend7Micros: 0,
   live: false,
   account: `personal`,
+  group: null,
   ...over,
 })
 
@@ -160,12 +161,40 @@ describe(`Projects' rows`, () => {
     await mount({
       projects: [row(`financy`, { account: `neatsoft` }), row(`seed`)],
       accounts: [
-        { name: `neatsoft`, signedIn: false, projects: [`financy`], usage: null, hold: null },
-        { name: `personal`, signedIn: true, projects: [`seed`], usage: null, hold: null },
+        {
+          name: `neatsoft`,
+          signedIn: false,
+          group: null,
+          projects: [`financy`],
+          usage: null,
+          hold: null,
+        },
+        {
+          name: `personal`,
+          signedIn: true,
+          group: null,
+          projects: [`seed`],
+          usage: null,
+          hold: null,
+        },
       ],
     })
     expect(cells().map((cell) => cell[0])).toEqual([`neatsoft · no sign-in`, `personal`])
     expect(metas()[0][1]).toBe(`neatsoft · no sign-in`)
+  })
+
+  it(`names each project's group after its account, and flags a project with no account`, async () => {
+    const group = { id: `01900000-0000-7000-8000-0000000000a1`, name: `Personal` }
+    await mount({
+      projects: [
+        row(`financy`, { account: `neatsoft`, group }),
+        row(`orphan`, { account: null, group: null }),
+      ],
+    })
+    expect(cells().map((cell) => cell[0])).toEqual([`neatsoft · Personal`, `No account`])
+    expect(document.querySelector(`[data-e2e="projects-row-group"]`)?.textContent).toBe(
+      ` · Personal`,
+    )
   })
 
   it(`links each row to its project's page, the name encoded`, async () => {

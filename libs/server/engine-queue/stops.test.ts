@@ -94,7 +94,7 @@ Deno.test(`unknown usage holds personal, whose usage is read, and no other accou
   expect(accountStop(`personal`, false, null)).toBe(`No sign-in for account personal`)
 })
 
-Deno.test(`a project is held by its own account only, personal when none is set, and its stop comes first`, () => {
+Deno.test(`a project is held by its own account only, never personal's, and its stop comes first`, () => {
   const held = inputs({
     accounts: new Map([[`financy`, `neatsoft`]]),
     accountHolds: new Map([[`neatsoft`, `session usage of neatsoft at 91%`]]),
@@ -107,7 +107,11 @@ Deno.test(`a project is held by its own account only, personal when none is set,
     ...held,
     accountHolds: new Map([[`personal`, `No sign-in for account personal`]]),
   }
-  expect(projectHold(personal, `seed`)).toBe(`its account is held: No sign-in for account personal`)
+  // `seed` has no account: `personal`'s hold is not its (it is held as having none, in `stops`).
+  expect(projectHold(personal, `seed`)).toBe(null)
+  expect(projectHold({ ...personal, accounts: new Map([[`seed`, `personal`]]) }, `seed`)).toBe(
+    `its account is held: No sign-in for account personal`,
+  )
   expect(projectHold(personal, `financy`)).toBe(null)
   const stopped = { ...held, stops: new Map([[`financy`, `broken CI`]]) }
   expect(projectHold(stopped, `financy`)).toBe(`its project is stopped: broken CI`)

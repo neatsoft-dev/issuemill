@@ -68,6 +68,7 @@ const projectRow = (i: number): ProjectListRow => ({
   spend7Micros: 1_234_567_891,
   live: true,
   account: `personal`,
+  group: { id: `01a1cc62-8ac8-75b4-ba95-0229c4530d01`, name: `Personal` },
 })
 
 /** The list with one project, a pause as long as a reason may be and a ceiling. */
@@ -484,13 +485,13 @@ describe(`project list route`, () => {
     expect((await getProjects(app)).status).toBe(500)
   })
 
-  it(`answers 1,000 projects with 100-character names in under 240 KB of JSON`, async () => {
+  it(`answers 1,000 projects with 100-character names and their groups in under 300 KB of JSON`, async () => {
     const projects = Array.from({ length: 1_000 }, (_, i) => projectRow(i))
     const { app } = buildApp(operator, false, undefined, { ...PROJECT_LIST, projects })
     const body = await (await getProjects(app)).text()
 
     expect(JSON.parse(body).projects).toHaveLength(1_000)
-    expect(body.length).toBeLessThan(240_000)
+    expect(body.length).toBeLessThan(300_000)
   })
 })
 

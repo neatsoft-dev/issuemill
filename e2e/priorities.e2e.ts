@@ -52,11 +52,11 @@ async function signUpAdmin(request: APIRequestContext, email: string): Promise<v
   expect(promoted.ok(), await promoted.text()).toBe(true)
 }
 
-/** Adds the project `name` on the `personal` account through the form, as a person does. */
-async function addProject(page: Page, name: string): Promise<void> {
+/** Adds the project `name` on `account` through the form, as a person does. */
+async function addProject(page: Page, name: string, account: string): Promise<void> {
   await gotoApp(page, `/projects/new`, page.locator(`[data-e2e=project-add-name]`))
   await page.locator(`[data-e2e=project-add-name]`).fill(name)
-  await page.locator(`[data-e2e=project-add-account-personal]`).check()
+  await page.locator(`[data-e2e=project-add-account-${account}]`).check()
   await page.locator(`[data-e2e=project-add-submit]`).click()
   await expect(page).toHaveURL(`/projects/${name}`)
 }
@@ -113,15 +113,17 @@ test.describe(`the Priorities page`, () => {
     let before: Priorities | null = null
     try {
       await signUpAdmin(request, email)
+      // An account of this admin's group, so another spec's group never holds it.
+      const account = `e2e-${uuidV7().slice(-8)}`
       for (const name of [one, two]) {
         const checkout = await request.post(`${appBase}/api/test/engine-checkout`, {
-          data: { name, account: `personal` },
+          data: { name, account, login: email },
         })
         expect(checkout.ok(), await checkout.text()).toBe(true)
       }
       await page.setViewportSize({ width: 390, height: 844 })
       await signIn(page, email, password)
-      for (const name of [one, two]) await addProject(page, name)
+      for (const name of [one, two]) await addProject(page, name, account)
       before = await prioritiesNow(page)
 
       // Limits' last row opens the page.

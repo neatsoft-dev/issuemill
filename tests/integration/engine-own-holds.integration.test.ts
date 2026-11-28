@@ -24,6 +24,7 @@ import { getRun } from "@server/engine-runs/store.ts"
 import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import { applyMigrations } from "./migrations.ts"
+import { onAccount } from "./engine-groups.ts"
 
 /**
  * The holds and counts a pass with a live project reads from the new engine's own runs, never from
@@ -65,10 +66,14 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
   }
 }
 
-/** Sets financy off shadow mode with a lead limit of `leads`, planned, with a fresh usage reading. */
+/**
+ * Sets financy off shadow mode on `personal` with a lead limit of `leads`, planned, with a fresh
+ * usage reading.
+ */
 async function live(sql: postgres.Sql, leads = 1) {
   await sql`INSERT INTO engine_projects (name, repo, added_at, position)
     VALUES ('financy', ${FINANCY}, ${NOW}, 0)`
+  await onAccount(sql, `financy`, `personal`)
   await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
     VALUES ('financy', ${leads}, ${NOW})`
   const refs = Array.from({ length: 100 }, (_, i) => `${FINANCY}#${i + 1}`)
@@ -397,6 +402,7 @@ Deno.test(`a live item that continues a handoff is a finishing start; a first ru
 
 Deno.test(`the starter marks a finishing start's run, and leaves a first run unmarked`, async () => {
   await withSchema(async (sql) => {
+    await onAccount(sql, `financy`, `personal`)
     for (const n of [1, 2]) {
       await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status,
           planned_at, updated_at)
@@ -465,8 +471,7 @@ Deno.test(`each registered repository carries its project's account, personal wh
     await live(sql)
     await sql`INSERT INTO engine_projects (name, repo, added_at, position)
       VALUES ('ringmaster', 'spy4x/ringmaster', ${NOW}, 1)`
-    await sql`INSERT INTO project_accounts (project, account, updated_by)
-      VALUES ('ringmaster', 'neatsoft', 1)`
+    await onAccount(sql, `ringmaster`, `neatsoft`)
     expect([...(await liveInputs(sql)).repoAccounts]).toEqual([
       [FINANCY, `personal`],
       [`spy4x/ringmaster`, `neatsoft`],

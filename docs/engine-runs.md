@@ -136,7 +136,10 @@ run").
 ## Accounts
 
 A run signs in as its project's Claude account ([engine-projects.md](engine-projects.md#set-the-account)),
-`personal` for a run of no project, and records it in `runs.account`. `start` refuses a run
+`personal` for a run of no project, and records it in `runs.account`. `start` refuses a run of a
+project with no account (`Project <name> belongs to no group and has no account`), and one whose
+account is not in the project's group (`Account <name> does not belong to the project's group`),
+which only a lost database tie allows ([Groups](engine-projects.md#groups)). It also refuses a run
 whose account has no non-empty token file `~/.config/claude-<name>/token` (at most 4 KiB): it
 answers `No sign-in for account <name>` and leaves no row, file or unit. The supervisor reads the
 file again when `claude` starts and passes it only as `CLAUDE_CODE_OAUTH_TOKEN` in the child's

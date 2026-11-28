@@ -5,7 +5,7 @@
  * @module
  */
 import { signal } from "@preact/signals"
-import type { ProjectAccountChange } from "@domain/engine"
+import type { ProjectAccountChange, ProjectGroupChange } from "@domain/engine"
 import { RealtimeRequestError } from "@spy4x/realtime"
 import { PROJECT_TEXT } from "@ui/project-text.ts"
 import { callCommand } from "../modules.ts"
@@ -17,12 +17,18 @@ export interface ProjectAccountDependencies {
     project: string,
     body: { value: string; expected: string },
   ) => Promise<ProjectAccountChange>
+  /** The command `engine.project.group`; a refusal rejects with `RealtimeRequestError`. */
+  setGroup: (
+    project: string,
+    body: { group: string; account: string; expected: string | null },
+  ) => Promise<ProjectGroupChange>
   /** The account the API confirmed, for the page's own read to show. */
   applied: (project: string, account: string) => void
 }
 
 export const projectAccountHttp: ProjectAccountDependencies = {
   setAccount: (project, body) => callCommand(`engine.project.account`, { name: project, ...body }),
+  setGroup: (project, body) => callCommand(`engine.project.group`, { name: project, ...body }),
   applied: (project, name) => {
     const store = engineOverviewStore
     const overview = store.overview.peek()
@@ -30,7 +36,7 @@ export const projectAccountHttp: ProjectAccountDependencies = {
     const offered = overview.account.offered
     store.overview.value = {
       ...overview,
-      account: { name, offered, signedIn: offered.includes(name) },
+      account: { ...overview.account, name, signedIn: offered.includes(name), problem: null },
     }
   },
 }
@@ -82,12 +88,31 @@ export function createProjectAccount(
     }
   }
 
+  /**
+   * Puts a project of no group on `account` of `group`; the page's next read shows it there.
+   * Resolves with the change, or `null` when nothing landed, with the API's words or `failed`.
+   */
+  async function assign(group: string, account: string): Promise<ProjectGroupChange | null> {
+    if (value.peek() !== null) return null
+    message.value = null
+    value.value = `${group} ${account}`
+    try {
+      const change = await dependencies.setGroup(project, { group, account, expected: null })
+      return disposed ? null : change
+    } catch (cause) {
+      message.value = (cause instanceof RealtimeRequestError && cause.message) || failed
+      return null
+    } finally {
+      value.value = null
+    }
+  }
+
   /** Closes the page's account: a save still on its way reports nothing. */
   function dispose(): void {
     disposed = true
   }
 
-  return { value, message, set, dispose }
+  return { value, message, set, assign, dispose }
 }
 
 export type ProjectAccount = ReturnType<typeof createProjectAccount>

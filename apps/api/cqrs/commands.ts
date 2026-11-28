@@ -12,6 +12,7 @@ import {
 import type { PushSubscribeRequest } from "@spy4x/platform/model"
 import type { SettingsSaveResult } from "@spy4x/platform/universal/settings"
 import type {
+  AccountGroupChange,
   BudgetChange,
   CeilingChange,
   LeadLimitChange,
@@ -19,6 +20,7 @@ import type {
   PauseChange,
   PrioritiesChange,
   ProjectAccountChange,
+  ProjectGroupChange,
   ProjectLiveChange,
   ProjectStopChange,
   RunStop,
@@ -222,6 +224,18 @@ export class EngineProjectStopCommand implements Command<EngineWritePayload, Pro
 export class EngineProjectAccountCommand
   implements Command<EngineWritePayload, ProjectAccountChange> {
   __resultType?: ProjectAccountChange
+  constructor(public data: EngineWritePayload) {}
+}
+
+/** An administrator assigns a Claude account to a group or moves it (docs/engine-projects.md). */
+export class EngineAccountGroupCommand implements Command<EngineWritePayload, AccountGroupChange> {
+  __resultType?: AccountGroupChange
+  constructor(public data: EngineWritePayload) {}
+}
+
+/** An administrator moves a project to another group and account (docs/engine-projects.md). */
+export class EngineProjectGroupCommand implements Command<EngineWritePayload, ProjectGroupChange> {
+  __resultType?: ProjectGroupChange
   constructor(public data: EngineWritePayload) {}
 }
 

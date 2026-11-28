@@ -6,7 +6,14 @@
  */
 import type postgres from "postgres"
 import type { EngineAcrossProjects, EngineOverview, ProjectAccount } from "@domain/engine"
-import { readOfferedAccounts, readProjectAccount } from "@server/engine-settings/account.ts"
+import { readOfferedAccounts } from "@server/engine-settings/account.ts"
+import {
+  type GroupScope,
+  inScope,
+  readGroupChoices,
+  readProjectGroups,
+  readRunAccount,
+} from "@server/engine-settings/groups.ts"
 import { readBanner } from "./banner.ts"
 import { readDaily } from "./daily.ts"
 import { readKpis, readTodayMicros } from "./kpis.ts"
@@ -34,17 +41,22 @@ export async function readEngineOverview(sql: postgres.Sql, now: Date): Promise<
 
 /**
  * One project's page, read the same way as {@link readEngineOverview}: its cards scoped to
- * `project`, or `null` when no project of that name has a page.
+ * `project`, or `null` when no project of that name has a page or `scope` does not see its group
+ * (`null`: the host, which sees all).
  */
 export async function readEngineProject(
   sql: postgres.Sql,
   now: Date,
   project: string,
+  scope: GroupScope | null = null,
 ): Promise<EngineOverview | null> {
   return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
     const db = tx as unknown as postgres.Sql
     const projects = await readProjectNames(db)
-    return projects.includes(project) ? await readCards(db, now, project, projects) : null
+    if (!projects.includes(project)) return null
+    const group = (await readProjectGroups(db)).get(project)?.group ?? null
+    if (!inScope(scope, group?.id ?? null)) return null
+    return await readCards(db, now, project, projects, scope)
   })
 }
 
@@ -58,6 +70,7 @@ async function readCards(
   now: Date,
   project: string | null,
   projects: string[],
+  scope: GroupScope | null = null,
 ): Promise<EngineOverview> {
   const todayMicros = await readTodayMicros(db, now)
   const banner = await readBanner(db, now, todayMicros, project)
@@ -86,7 +99,7 @@ async function readCards(
     running: await readRunning(db, project),
     anyLeadLimit,
     leadLimit,
-    account: project === null ? null : await readAccount(db, project),
+    account: project === null ? null : await readAccount(db, project, scope),
     spend7Micros: project === null
       ? null
       : spendByProject(await readSlugSpend(db, now), projects).get(project)?.micros ?? 0,
@@ -96,11 +109,43 @@ async function readCards(
   }
 }
 
-/** `project`'s account on its page, with the accounts the host has a sign-in for. */
-async function readAccount(db: postgres.Sql, project: string): Promise<ProjectAccount> {
-  const name = await readProjectAccount(db, project)
-  const offered = await readOfferedAccounts(db)
-  return { name, signedIn: offered.includes(name), offered }
+/**
+ * `project`'s account and group on its page, its group's accounts the host has a sign-in for, why
+ * no run of it would start (as the supervisor says it), and the groups `scope` may move it to.
+ */
+async function readAccount(
+  db: postgres.Sql,
+  project: string,
+  scope: GroupScope | null,
+): Promise<ProjectAccount> {
+  const own = (await readProjectGroups(db)).get(project) ?? null
+  const signedIn = await readOfferedAccounts(db)
+  const groups = await readGroupChoices(db, scope)
+  const offered = groups.find((group) => group.id === own?.group.id)?.accounts ?? []
+  const { problem } = await readRunAccount(db, project)
+  return {
+    name: own?.account ?? null,
+    signedIn: own !== null && signedIn.includes(own.account),
+    group: own?.group ?? null,
+    offered,
+    problem,
+    groups,
+  }
+}
+
+/**
+ * `page`, a project's page read for the host (scope `null`), as `scope` may see it: `null` when it
+ * does not see the project's group, else with only the groups it sees to move to. So one cached
+ * read serves every viewer.
+ */
+export function scopedPage(
+  page: EngineOverview | null,
+  scope: GroupScope | null,
+): EngineOverview | null {
+  if (page === null || page.account === null) return page
+  if (!inScope(scope, page.account.group?.id ?? null)) return null
+  const groups = page.account.groups.filter((group) => inScope(scope, group.id))
+  return { ...page, account: { ...page.account, groups } }
 }
 
 /** The cards only the overview of all projects shows, as the old dashboard had them. */

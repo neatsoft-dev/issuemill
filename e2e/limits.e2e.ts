@@ -45,11 +45,11 @@ async function signUpAdmin(request: APIRequestContext, email: string): Promise<v
   expect(promoted.ok(), await promoted.text()).toBe(true)
 }
 
-/** Adds the project `name` on the `personal` account through the form, as a person does. */
-async function addProject(page: Page, name: string): Promise<void> {
+/** Adds the project `name` on `account` through the form, as a person does. */
+async function addProject(page: Page, name: string, account: string): Promise<void> {
   await gotoApp(page, `/projects/new`, page.locator("[data-e2e=project-add-name]"))
   await page.locator("[data-e2e=project-add-name]").fill(name)
-  await page.locator("[data-e2e=project-add-account-personal]").check()
+  await page.locator(`[data-e2e=project-add-account-${account}]`).check()
   await page.locator("[data-e2e=project-add-submit]").click()
   await expect(page).toHaveURL(`/projects/${name}`)
 }
@@ -104,14 +104,16 @@ test.describe("the Limits page", () => {
     let original: number | null = null
     try {
       await signUpAdmin(request, email)
+      // An account of this admin's group, so another spec's group never holds it.
+      const account = `e2e-${uuidV7().slice(-8)}`
       for (const name of [first, second]) {
         const checkout = await request.post(`${appBase}/api/test/engine-checkout`, {
-          data: { name, account: "personal" },
+          data: { name, account, login: email },
         })
         expect(checkout.ok(), await checkout.text()).toBe(true)
       }
       await signIn(page, email, password)
-      for (const name of [first, second]) await addProject(page, name)
+      for (const name of [first, second]) await addProject(page, name, account)
       original = await budgetNow(page)
 
       // g l from any page opens Limits.
@@ -222,7 +224,7 @@ test.describe("the Limits page", () => {
       expect(projects.find((row) => row.name === first)?.leadLimit).toBe(2)
 
       // Tall enough that nothing sits under the phone's fixed tab bar (axe-core's target-size), now
-      // that the Claude accounts group lists every project of the stack's `personal` account.
+      // that the Claude accounts group lists every account of the admin's group and its projects.
       await page.setViewportSize({ width: 390, height: 2400 })
       await page.reload()
       await expect(firstStepper).toHaveText("2")
@@ -252,12 +254,13 @@ test.describe("the Limits page", () => {
     let before: EngineNow | null = null
     try {
       await signUpAdmin(request, email)
+      const account = `e2e-${uuidV7().slice(-8)}`
       const checkout = await request.post(`${appBase}/api/test/engine-checkout`, {
-        data: { name, account: "personal" },
+        data: { name, account, login: email },
       })
       expect(checkout.ok(), await checkout.text()).toBe(true)
       await signIn(page, email, password)
-      await addProject(page, name)
+      await addProject(page, name, account)
       before = await engineNow(page, name)
       expect(before.pause, `the engine starts running`).toBeNull()
       await page.setViewportSize({ width: 390, height: 1200 })
@@ -371,6 +374,47 @@ test.describe("the Limits page", () => {
           await callOperation(page, appBase, `engine.project.live`, { name, live: false })
         }
       }
+      await cleanup(request, email)
+    }
+  })
+
+  test("an account in no group says so, and the admin assigns it to their group from its row", async ({ page, request }) => {
+    test.setTimeout(90_000)
+    const email = `e2e-limits-group-${uuidV7().slice(-8)}@example.com`
+    // A sign-in the dispatcher found, which no group owns yet.
+    const account = `e2e-${uuidV7().slice(-8)}`
+    try {
+      await signUpAdmin(request, email)
+      const checkout = await request.post(`${appBase}/api/test/engine-checkout`, {
+        data: { name: `e2e-${uuidV7().slice(-8)}`, account },
+      })
+      expect(checkout.ok(), await checkout.text()).toBe(true)
+      await signIn(page, email, password)
+      await page.setViewportSize({ width: 390, height: 2400 })
+      const row = page.locator("[data-e2e=limits-account-row]").filter({ hasText: account })
+      await gotoApp(page, `/limits`, row)
+      await expect(row.locator("[data-e2e=limits-account-no-group]")).toHaveText(
+        "No group: it is offered to no project until you assign it.",
+      )
+      expect(await violationsInMain(page), `Limits with an unassigned account`).toEqual([])
+
+      const trigger = page.locator(`[data-e2e=limits-account-assign-${account}]`)
+      await expect(trigger).toHaveAccessibleName(`Assign to group: ${account}`)
+      await trigger.click()
+      // Other specs' accounts of no group have menus too: count only the one that opened.
+      const choices = page.locator("[data-e2e=limits-account-assign-group]").filter({
+        visible: true,
+      })
+      await expect(choices).toHaveCount(1)
+      await choices.first().click()
+      await expect(page.locator("[data-e2e=limits-account-toast]")).toContainText(
+        `${account} assigned to`,
+      )
+      await expect(row.locator("[data-e2e=limits-account-group]")).toHaveText(/^Group: \S/)
+      // The trigger is gone, so focus moves to the line that replaced it, not to the page.
+      await expect(row.locator("[data-e2e=limits-account-group]")).toBeFocused()
+      await expect(trigger).toHaveCount(0)
+    } finally {
       await cleanup(request, email)
     }
   })

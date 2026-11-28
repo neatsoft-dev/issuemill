@@ -97,7 +97,8 @@ export const accountHeld = (reason: string) => `its account is held: ${reason}`
 
 /**
  * Why nothing of `project` starts now, or `null`: its own stop (`inputs.stops`) first, else the
- * hold of the Claude account it runs on (`inputs.accountHolds`), `personal` when none is set.
+ * hold of the Claude account it runs on (`inputs.accountHolds`). A project with no account is in
+ * `inputs.stops` already (`readOwnInputs`).
  */
 export function projectHold(
   inputs: Pick<Inputs, `stops` | `accounts` | `accountHolds`>,
@@ -105,7 +106,8 @@ export function projectHold(
 ): string | null {
   const stop = inputs.stops.get(project)
   if (stop !== undefined) return projectStopped(stop)
-  const held = inputs.accountHolds.get(accountOf(inputs.accounts, project))
+  const account = accountOf(inputs.accounts, project)
+  const held = account === null ? undefined : inputs.accountHolds.get(account)
   return held === undefined ? null : accountHeld(held)
 }
 

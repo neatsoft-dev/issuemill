@@ -60,7 +60,11 @@ export type EngineChangedCode =
   | `PRIORITIES_CHANGED`
 
 /** A refusal that names the reason now, `null` for none, because the page showed another one. */
-export type EngineReasonChangedCode = `PAUSE_CHANGED` | `PROJECT_STOP_CHANGED` | `ACCOUNT_CHANGED`
+export type EngineReasonChangedCode =
+  | `PAUSE_CHANGED`
+  | `PROJECT_STOP_CHANGED`
+  | `ACCOUNT_CHANGED`
+  | `GROUP_CHANGED`
 
 /** A refusal whose words are always the same. */
 export type EngineFixedCode = Exclude<EngineErrorCode, EngineChangedCode>
@@ -96,6 +100,16 @@ export const ENGINE_ERROR_MESSAGES: Record<EngineFixedCode, string> = {
     `Choose an account: lowercase letters, digits and dashes, up to 40 characters. Nothing was saved.`,
   ACCOUNT_NOT_SIGNED_IN:
     `This account has no sign-in on this machine. Run claude-as <account> --setup first. Nothing was saved.`,
+  GROUP_INVALID: `Choose a group and one of its accounts. Nothing was saved.`,
+  GROUP_NOT_FOUND: `You are not a member of that group, or it doesn't exist. Nothing was saved.`,
+  ACCOUNT_OTHER_GROUP:
+    `This account belongs to another group than the project. Choose one of its group's accounts. Nothing was saved.`,
+  ACCOUNT_NO_GROUP:
+    `This account belongs to no group yet. Assign it to a group on Limits first. Nothing was saved.`,
+  PROJECT_NO_GROUP:
+    `This project belongs to no group yet. Put it on an account of a group first. Nothing was saved.`,
+  ACCOUNT_IN_USE:
+    `A project still runs on this account. Move that project to another account first. Nothing was saved.`,
   PROJECT_STOP_INVALID:
     `Write a reason of 1 to ${PAUSE_REASON_MAX} characters, or clear the stop. Nothing was saved.`,
   CEILING_INVALID:
@@ -116,6 +130,7 @@ export const ENGINE_CHANGED_MESSAGES:
     PAUSE_CHANGED: (current: string | null) => string
     PROJECT_STOP_CHANGED: (current: string | null) => string
     ACCOUNT_CHANGED: (current: string | null) => string
+    GROUP_CHANGED: (current: string | null) => string
     LOAD_LIMITS_CHANGED: (current: LoadLimits) => string
     PRIORITIES_CHANGED: (current: Priorities) => string
   } = {
@@ -135,6 +150,8 @@ export const ENGINE_CHANGED_MESSAGES:
         : `The stop changed since you opened this page. It's now stopped for "${current}". Nothing was saved.`,
     ACCOUNT_CHANGED: (current) =>
       `The account changed since you opened this page. It's now ${current}. Nothing was saved.`,
+    // The group's id means nothing to a person; the page reads its name again.
+    GROUP_CHANGED: () => `The group changed since you opened this page. Nothing was saved.`,
     // Five numbers are too many for one sentence; the page shows them from `details.current`.
     LOAD_LIMITS_CHANGED: () =>
       `The load limits changed since you opened this page. Nothing was saved.`,

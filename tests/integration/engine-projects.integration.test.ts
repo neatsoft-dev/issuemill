@@ -28,6 +28,7 @@ import {
 } from "../../apps/api/_testing/mutation-requests.ts"
 import { type EngineCallOptions, engineCalls } from "./engine-calls.ts"
 import { applyMigrations } from "./migrations.ts"
+import { accountInGroup, engineGroup, joinEngineGroup } from "./engine-groups.ts"
 
 /**
  * "Add project" (docs/engine-projects.md) through `engine.project.add` and the check route on a real Postgres with every
@@ -53,6 +54,7 @@ async function withSchema(
     await applyMigrations(sql)
     // The host has a sign-in for these two, as the dispatcher records it.
     await saveOfferedAccounts(sql, [`personal`, `neatsoft`], NOW)
+    for (const name of [`personal`, `neatsoft`]) await accountInGroup(sql, name)
     await body(sql, app, schema)
   } finally {
     await app.end({ timeout: 5 })
@@ -68,6 +70,7 @@ async function account(sql: postgres.Sql, role: UserRole): Promise<number> {
     WITH auth_user AS (INSERT INTO auth_users DEFAULT VALUES RETURNING id)
     INSERT INTO users (id, first_name, last_name, role)
     SELECT id, 'Test', 'Operator', ${role} FROM auth_user RETURNING id`
+  await joinEngineGroup(sql, id)
   return id
 }
 
@@ -180,7 +183,12 @@ Deno.test(`an administrator adds a repository with a checkout, at lead limit 0, 
         actor_user_id: admin,
         request_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
         entity_type: `project`,
-        details: { name: `financy`, repo: `spy4x/financy`, account: `neatsoft` },
+        details: {
+          name: `financy`,
+          repo: `spy4x/financy`,
+          account: `neatsoft`,
+          group: await engineGroup(sql),
+        },
       }])
       // No lead limit row: the lead plans nothing there until one is set.
       expect(await sql`SELECT * FROM engine_project_limits`).toEqual([])
@@ -244,9 +252,9 @@ Deno.test(`two adds of one name at once add it once`, async () => {
     const actor = { userId: admin, requestId: null }
 
     const outcomes = await Promise.all([
-      addProject(app, `financy`, `personal`, actor),
-      addProject(app, `financy`, `personal`, actor),
-      addProject(app, `financy`, `personal`, actor),
+      addProject(app, `financy`, `personal`, actor, null),
+      addProject(app, `financy`, `personal`, actor, null),
+      addProject(app, `financy`, `personal`, actor, null),
     ])
     expect(outcomes.toSorted()).toEqual([`added`, `exists`, `exists`])
     expect((await written(sql)).audit).toHaveLength(1)

@@ -11,6 +11,7 @@ import {
   DAILY_BUDGET_USD,
   DEFAULT_ACCOUNT,
   type LoadLimits,
+  noAccount,
   SESSION_STOP,
   WEEKLY_STOP,
 } from "@domain/engine"
@@ -222,7 +223,12 @@ export async function ownInputs(
   const stops = await tx<{ project: string; reason: string }[]>`
     SELECT project, reason FROM project_stops`
   const projects = await readOwnProjects(tx)
-  const repoAccounts = new Map(projects.map((p) => [p.repo, accountOf(accounts, p.name)]))
+  const repoAccounts = new Map(
+    projects.flatMap((p) => {
+      const account = accountOf(accounts, p.name)
+      return account === null ? [] : [[p.repo, account] as const]
+    }),
+  )
   // The order and "Focus today" are the priorities in force: the own ones once set here, and then
   // `engine_project_priorities` is not read (docs/engine-queue.md, "Set the priorities").
   const priorities = await readPriorities(tx, now)
@@ -251,7 +257,12 @@ export async function ownInputs(
       ceiling: ceiling === undefined ? mirrored.ceiling : ceiling,
       loadLimits: loadLimits ?? mirrored.loadLimits,
       limits: new Map(limits.map((row) => [row.project, row.max_leads])),
-      stops: new Map(stops.map((row) => [row.project, row.reason])),
+      // A project with no account belongs to no group: nothing of it starts (docs/engine-projects.md,
+      // "Groups"), so it is held like a stopped one, with that reason.
+      stops: new Map([
+        ...projects.filter((p) => !accounts.has(p.name)).map((p) => [p.name, noAccount(p.name)]),
+        ...stops.map((row) => [row.project, row.reason]),
+      ] as [string, string][]),
       accounts,
       repoAccounts,
       accountHolds,

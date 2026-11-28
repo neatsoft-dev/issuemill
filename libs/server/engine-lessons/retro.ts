@@ -14,7 +14,7 @@ import { ownUsage, readOwnPause, type UsageRow } from "@server/engine-queue/own-
 import { guard } from "@server/engine-queue/starter.ts"
 import { SESSION_STOP, WEEKLY_STOP } from "@server/engine-queue/stops.ts"
 import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
-import { readProjectAccount } from "@server/engine-settings/account.ts"
+import { readRunAccount } from "@server/engine-settings/groups.ts"
 import { retroBrief } from "./brief.ts"
 import type { LessonGroup } from "./lessons.ts"
 
@@ -106,8 +106,8 @@ export interface RetroDeps {
 
 /**
  * The retro's database reads, on the new engine's own tables. The usage is that of the account the
- * run in `cwd` signs in as (its project's `project_accounts` row, else `personal`), as the
- * lifecycle picks it.
+ * run in `cwd` signs in as (`readRunAccount`, as the lifecycle picks it); none for a project with
+ * no account, whose run would not start.
  */
 export function retroReads(
   sql: postgres.Sql,
@@ -122,7 +122,7 @@ export function retroReads(
       return row?.usd ?? DAILY_BUDGET_USD
     },
     usage: async () => {
-      const account = await readProjectAccount(sql, projectOf(null, cwd))
+      const { account } = await readRunAccount(sql, projectOf(null, cwd))
       const [row] = await sql<UsageRow[]>`
         SELECT session, weekly, read_at, session_resets_at, weekly_resets_at
           FROM engine_usage WHERE account = ${account}`

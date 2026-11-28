@@ -1,4 +1,5 @@
 import type {
+  AccountGroupChange,
   BudgetChange,
   CeilingChange,
   LeadLimitChange,
@@ -6,6 +7,7 @@ import type {
   PauseChange,
   PrioritiesChange,
   ProjectAccountChange,
+  ProjectGroupChange,
   ProjectLiveChange,
   ProjectStopChange,
   WaitingAnswer,
@@ -13,6 +15,7 @@ import type {
 import type { Actor } from "@domain/identity"
 import type { Operations } from "@spy4x/realtime/operations"
 import {
+  EngineAccountGroupCommand,
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
   EngineBudgetSetCommand,
@@ -23,6 +26,7 @@ import {
   EngineProjectAccountCommand,
   EngineProjectAddCommand,
   type EngineProjectAddResult,
+  EngineProjectGroupCommand,
   EngineProjectLeadLimitCommand,
   EngineProjectLiveCommand,
   EngineProjectStopCommand,
@@ -45,6 +49,8 @@ export interface EngineOperationDependencies {
   setProjectLive(command: EngineProjectLiveCommand): Promise<ProjectLiveChange>
   setProjectStop(command: EngineProjectStopCommand): Promise<ProjectStopChange>
   setProjectAccount(command: EngineProjectAccountCommand): Promise<ProjectAccountChange>
+  setAccountGroup(command: EngineAccountGroupCommand): Promise<AccountGroupChange>
+  setProjectGroup(command: EngineProjectGroupCommand): Promise<ProjectGroupChange>
   setCeiling(command: EngineCeilingSetCommand): Promise<CeilingChange>
   setLoadLimits(command: EngineLoadLimitsSetCommand): Promise<LoadLimitsChange>
   setPriorities(command: EnginePrioritiesSetCommand): Promise<PrioritiesChange>
@@ -55,9 +61,10 @@ export interface EngineOperationDependencies {
  * project's page, and `engine.project.add`, `engine.project.lead-limit` and `engine.budget.set`
  * from the Projects, project and Limits pages, `engine.pause.set`, `engine.project.live` and
  * `engine.ceiling.set` and `engine.load_limits.set` from the Limits page, `engine.priorities.set`
- * from the Priorities page, and `engine.project.stop` and `engine.run.message`, which have no page
- * yet. Each is a command, so a retry with its idempotency key runs once. The payload is passed on unread: the
- * handler checks the role first, then the payload (`handlers.ts`).
+ * from the Priorities page, `engine.account.group` from the Limits page and `engine.project.group`
+ * from a project's page, and `engine.project.stop` and `engine.run.message`, which have no page
+ * yet. Each is a command, so a retry with its idempotency key runs once. The payload is passed on
+ * unread: the handler checks the role first, then the payload (`handlers.ts`).
  */
 export function createEngineOperations(
   dependencies: EngineOperationDependencies,
@@ -138,6 +145,20 @@ export function createEngineOperations(
       handle: async ({ actor, requestId, payload, idempotencyKey }) =>
         await dependencies.setProjectAccount(
           new EngineProjectAccountCommand({ actor, payload, requestId, idempotencyKey }),
+        ),
+    },
+    "engine.account.group": {
+      kind: "command",
+      handle: async ({ actor, requestId, payload, idempotencyKey }) =>
+        await dependencies.setAccountGroup(
+          new EngineAccountGroupCommand({ actor, payload, requestId, idempotencyKey }),
+        ),
+    },
+    "engine.project.group": {
+      kind: "command",
+      handle: async ({ actor, requestId, payload, idempotencyKey }) =>
+        await dependencies.setProjectGroup(
+          new EngineProjectGroupCommand({ actor, payload, requestId, idempotencyKey }),
         ),
     },
     "engine.ceiling.set": {

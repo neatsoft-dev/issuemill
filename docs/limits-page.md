@@ -69,7 +69,9 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   queue reads it), a danger line says its projects start nothing until it can be read. Every other
   account says its usage is not read and its projects start without a usage check
   ([Accounts](engine-queue.md#accounts), [Set the account](engine-projects.md#set-the-account)).
-  Hidden when there is none.
+  Each row says "Group: <name>"; an account of no group says "No group: it is offered to no project
+  until you assign it.", and an administrator gets an "Assign to group" menu of their groups, which
+  saves at once ([Groups](engine-projects.md#groups)). Hidden when there is none.
 - **Who changed it last**: under the pause, the ceiling, the load limits and the budget, a small muted line
   "Changed by <name>, <when>"; in a project's row "Lead limit changed by …" and, right under its
   switch, "Live changed by …". The name is the person's first and last name, else their sign-in

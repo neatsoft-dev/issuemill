@@ -47,13 +47,20 @@ async function signUpAdmin(request: APIRequestContext, email: string): Promise<v
 
 /**
  * Records a checkout of `spy4x/<name>` on the host, as the mirror's pass would, and a sign-in for
- * the `personal` Claude account, as the dispatcher records one when it finds its token file.
+ * a Claude account named after it, as the dispatcher records one when it finds its token file, in
+ * the group of the admin `email`. Each spec's own account keeps another spec's group out of it.
+ * Answers the account.
  */
-async function addCheckout(request: APIRequestContext, name: string): Promise<void> {
+async function addCheckout(
+  request: APIRequestContext,
+  name: string,
+  email: string,
+): Promise<string> {
   const added = await request.post(`${appBase}/api/test/engine-checkout`, {
-    data: { name, account: "personal" },
+    data: { name, account: name, login: email },
   })
   expect(added.ok(), await added.text()).toBe(true)
+  return name
 }
 
 /** Every axe-core violation inside the page's `<main>`, as `rule: target` lines. */
@@ -84,7 +91,7 @@ test.describe("Add project", () => {
     const field = "[data-e2e=project-add-name]"
     try {
       await signUpAdmin(request, email)
-      await addCheckout(request, name)
+      const account = await addCheckout(request, name, email)
       await signIn(page, email, password)
       await gotoApp(page, `/projects`, page.locator("[data-e2e=page-title]"))
 
@@ -106,7 +113,7 @@ test.describe("Add project", () => {
       await page.locator(field).fill(name)
       await expect(page.locator(field)).not.toHaveAttribute("aria-invalid", "true")
       // The account its runs sign in as: one with a sign-in on the host.
-      await page.locator("[data-e2e=project-add-account-personal]").check()
+      await page.locator(`[data-e2e=project-add-account-${account}]`).check()
       await page.locator("[data-e2e=project-add-submit]").click()
 
       await expect(page).toHaveURL(`/projects/${name}`)
@@ -135,7 +142,7 @@ test.describe("Add project", () => {
     let failRead = true
     try {
       await signUpAdmin(request, email)
-      await addCheckout(request, `e2e-${uuidV7().slice(-8)}`)
+      const account = await addCheckout(request, `e2e-${uuidV7().slice(-8)}`, email)
       await signIn(page, email, password)
       await page.route(
         (url) => url.pathname === `/api/engine/projects`,
@@ -150,7 +157,7 @@ test.describe("Add project", () => {
       await expect(page.getByText("Reading the accounts on this machine")).toHaveCount(0)
       failRead = false
       await page.locator("[data-e2e=project-add-accounts-retry]").click()
-      await expect(page.locator("[data-e2e=project-add-account-personal]")).toBeVisible()
+      await expect(page.locator(`[data-e2e=project-add-account-${account}]`)).toBeVisible()
       await expect(failed).toHaveCount(0)
     } finally {
       await cleanup(request, email)
@@ -164,7 +171,7 @@ test.describe("Add project", () => {
     try {
       await signUpAdmin(request, email)
       // A signed-in account, so its chips are checked too.
-      await addCheckout(request, `e2e-${uuidV7().slice(-8)}`)
+      await addCheckout(request, `e2e-${uuidV7().slice(-8)}`, email)
       await signIn(page, email, password)
       for (const scheme of [`light`, `dark`] as const) {
         await page.emulateMedia({ colorScheme: scheme })

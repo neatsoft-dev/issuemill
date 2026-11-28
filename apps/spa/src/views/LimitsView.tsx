@@ -99,6 +99,14 @@ export function LimitsView() {
       engine={engine}
       changes={projectsStore.changes.value}
       accounts={projectsStore.accounts.value}
+      groups={projectsStore.groups.value}
+      onAssignAccount={(account, group) =>
+        void page.assignAccount(
+          account,
+          group,
+          projectsStore.groups.value.find((item) => item.id === group)?.name ?? group,
+        )}
+      assignMessage={page.assignMessage.value}
       pauseMessage={page.pauseMessage.value}
       onPause={(reason) => page.changePause(reason, engine?.pause ?? null)}
       ceilingState={{ value: page.ceiling.value.value, message: page.ceiling.message.value }}

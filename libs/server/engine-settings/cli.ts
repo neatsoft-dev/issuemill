@@ -63,7 +63,8 @@ export interface ProjectSettings {
   /** Why the project is stopped; `null` when it is not. */
   stop: string | null
   leadLimit: number
-  account: string
+  /** Its Claude account; `null` when it has none, so it belongs to no group and runs nothing. */
+  account: string | null
 }
 
 /** One account's last usage reading and how old it is. */
@@ -387,7 +388,10 @@ export const SETTINGS: Record<string, Setting> = {
   account: {
     perProject: true,
     async set({ store, state, value, project, actor }) {
-      const payload = { value, expected: projectIn(state, project).account }
+      const expected = projectIn(state, project).account
+      // A project with no account belongs to no group; it gets one by a move, not here.
+      if (expected === null) throw new EngineError(`PROJECT_NO_GROUP`)
+      const payload = { value, expected }
       const body = checked(AccountBody, payload, `ACCOUNT_INVALID`)
       const result = await store.setProjectAccount(project, body.value, body.expected, actor)
       switch (result.outcome) {
@@ -396,8 +400,12 @@ export const SETTINGS: Record<string, Setting> = {
           return result.change
         case `not_found`:
           throw new EngineError(`PROJECT_NOT_FOUND`)
+        case `no_group`:
+          throw new EngineError(`PROJECT_NO_GROUP`)
         case `changed`:
           throw new EngineError(`ACCOUNT_CHANGED`, result.current)
+        case `other_group`:
+          throw new EngineError(`ACCOUNT_OTHER_GROUP`)
         case `not_offered`:
           throw new EngineError(`ACCOUNT_NOT_SIGNED_IN`)
       }
@@ -545,6 +553,7 @@ export function sqlSettingsStore(sql: postgres.Sql): SettingsStore {
     setLeadLimit: (project, value, expected, actor) =>
       setLeadLimit(sql, project, value, expected, actor),
     setProjectAccount: (project, value, expected, actor) =>
-      setProjectAccount(sql, project, value, expected, actor),
+      // The command line runs on the host as the owner, who sees every group.
+      setProjectAccount(sql, project, value, expected, actor, null),
   }
 }

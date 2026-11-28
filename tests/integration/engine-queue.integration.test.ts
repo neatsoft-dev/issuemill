@@ -43,6 +43,7 @@ import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, NO_FACTS, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
+import { onAccount } from "./engine-groups.ts"
 
 /**
  * The shadow tick (docs/engine-queue.md) on a real Postgres with the mirror's tables and its own,
@@ -83,11 +84,12 @@ async function withSchema(
   }
 }
 
-/** Registers `repo` with a lead limit of `leads`, as the mirror copies it. */
+/** Registers `repo` on `personal` with a lead limit of `leads`, as the mirror copies it. */
 async function project(sql: postgres.Sql, repo: string, leads: number, position = 0) {
   const name = repo.split(`/`)[1]
   await sql`INSERT INTO engine_projects (name, repo, added_at, position)
     VALUES (${name}, ${repo}, ${NOW}, ${position})`
+  await onAccount(sql, name, `personal`)
   await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
     VALUES (${name}, ${leads}, ${NOW})`
 }
@@ -1959,9 +1961,7 @@ Deno.test(`with no live project, the own load limits are ignored and the mirrore
 })
 
 /** Puts financy on the `neatsoft` account, as `engine.project.account` writes it. */
-const onNeatsoft = (sql: postgres.Sql) =>
-  sql`INSERT INTO project_accounts (project, account, updated_by)
-    VALUES ('financy', 'neatsoft', 1)`
+const onNeatsoft = (sql: postgres.Sql) => onAccount(sql, `financy`, `neatsoft`)
 
 /** What a live pass whose only project is held on its account answers: the issue skipped. */
 const heldOn = (reason: string) => [
@@ -2083,6 +2083,7 @@ Deno.test(`with a live project, an own lead limit of 0 over a mirrored 3 starts 
 Deno.test(`a live project added here is in the focus and keeps its planning input`, async () => {
   await withSchema(async (sql) => {
     await sql`INSERT INTO projects_added (name, repo) VALUES ('financy', ${FINANCY})`
+    await onAccount(sql, `financy`, `personal`)
     await sql`INSERT INTO project_lead_limits (project, max_leads, updated_by)
       VALUES ('financy', 1, 1)`
     await sql`INSERT INTO queue_projects (project, shadow, updated_at)

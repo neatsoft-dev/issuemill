@@ -16,6 +16,7 @@ function fake(answer: (put: Put) => Promise<ProjectAccountChange>) {
       puts.push(body)
       return answer(body)
     },
+    setGroup: () => Promise.reject(new Error(`not called here`)),
     applied: (_project, account) => applied.push(account),
   }
   return { puts, applied, account: createProjectAccount(`financy`, dependencies, `failed`) }

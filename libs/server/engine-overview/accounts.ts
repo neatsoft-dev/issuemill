@@ -2,10 +2,11 @@ import type postgres from "postgres"
 import { accountOf, type AccountUsage, DEFAULT_ACCOUNT, limitHold } from "@domain/engine"
 import { ownUsage, readLimitHolds } from "@server/engine-queue/own-settings.ts"
 import { readOfferedAccounts, readProjectAccounts } from "@server/engine-settings/account.ts"
+import { type GroupScope, inScope, readAccountGroups } from "@server/engine-settings/groups.ts"
 
 /**
- * Every Claude account that a project of `names` runs on or that the host has a sign-in for, by
- * name, each with its projects in the order of `names` and its usage reading at `now`. A reading
+ * Every Claude account that a project of `names` runs on, that the host has a sign-in for or that
+ * a group owns, by name, that `scope` sees (`null`: all), each with its group, its projects in the order of `names` and its usage reading at `now`. A reading
  * the queue would not trust (15 minutes old or more, or dated ahead: {@link ownUsage}) is none,
  * so the page never shows an old reading as current, unless a window of it still holds the
  * account; then the page shows that hold with the reading's time. `personal` is always listed,
@@ -16,8 +17,10 @@ export async function readAccountUsage(
   db: postgres.Sql,
   names: readonly string[],
   now: Date,
+  scope: GroupScope | null = null,
 ): Promise<AccountUsage[]> {
   const accounts = await readProjectAccounts(db)
+  const groups = await readAccountGroups(db)
   const offered = new Set(await readOfferedAccounts(db))
   // Aliased, so the row reads the same on a connection that turns names to camel case.
   const usage = new Map(
@@ -37,9 +40,10 @@ export async function readAccountUsage(
       .map((row) => [row.account, row]),
   )
   const holds = await readLimitHolds(db)
-  const used = names.map((project) => accountOf(accounts, project))
-  const all = new Set([DEFAULT_ACCOUNT, ...offered, ...used])
-  return [...all].sort().map((name) => {
+  const used = names.flatMap((project) => accountOf(accounts, project) ?? [])
+  const all = new Set([DEFAULT_ACCOUNT, ...offered, ...used, ...groups.keys()])
+  const seen = [...all].filter((name) => inScope(scope, groups.get(name)?.id ?? null))
+  return seen.sort().map((name) => {
     const row = usage.get(name)
     const fresh = row && ownUsage({
       session: row.session,
@@ -53,6 +57,7 @@ export async function readAccountUsage(
     return {
       name,
       signedIn: offered.has(name),
+      group: groups.get(name) ?? null,
       projects: names.filter((project) => accountOf(accounts, project) === name),
       usage: row && fresh ? { ...fresh, readAt: row.readAt.toISOString() } : null,
       hold: until ? { until, reason: limitHold(name, until) } : null,

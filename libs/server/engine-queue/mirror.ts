@@ -192,8 +192,8 @@ export interface Inputs {
    */
   stops: Map<string, string>
   /**
-   * The Claude account of each project that has one set (`project_accounts`); any other runs on
-   * `personal`. The new engine's own setting, so the mirror gives none.
+   * The Claude account of each project that has one set (`project_accounts`); any other belongs to
+   * no group and is in `stops`. The new engine's own setting, so the mirror gives none.
    */
   accounts: Map<string, string>
   /**

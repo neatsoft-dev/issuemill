@@ -26,7 +26,12 @@ import { createGroupFileRateLimits } from "./features/groups/file-rate-limits.ts
 import { createImportsRoute } from "./routes/imports.ts"
 import { createApiTokensRoute } from "./routes/api-tokens.ts"
 import { createEngineRoute } from "./routes/engine.ts"
-import { readEngineOverview, readEngineProject } from "@server/engine-overview/read-overview.ts"
+import {
+  readEngineOverview,
+  readEngineProject,
+  scopedPage,
+} from "@server/engine-overview/read-overview.ts"
+import { readGroupScope } from "@server/engine-settings/groups.ts"
 import { createFreshCache } from "@server/engine-overview/fresh-cache.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
 import { readRunPage } from "@server/engine-overview/runs.ts"
@@ -284,8 +289,14 @@ app.route(
     auth: signIn.auth,
     limit: rateLimits.normal,
     overview: () => allProjectsOverview.get(ALL_PROJECTS),
-    project: (_now, name) => projectOverviews.get(name),
-    projects: (now) => readProjectList(sql, now),
+    // A project's page is read once for all and cut to the viewer's groups (`scopedPage`).
+    project: async (_now, name, viewer) =>
+      scopedPage(
+        await projectOverviews.get(name),
+        await readGroupScope(sql, viewer.id, viewer.role),
+      ),
+    projects: async (now, viewer) =>
+      readProjectList(sql, now, await readGroupScope(sql, viewer.id, viewer.role)),
     runs: (request, format) => readRunPage(sql, request, format),
     runCursor: runListCursor,
     run: (id, now) => readEngineRun(sql, id, now),

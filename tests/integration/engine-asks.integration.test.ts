@@ -17,6 +17,7 @@ import { PushKind } from "@server/engine-pushes/push.ts"
 import { pusher } from "@server/engine-pushes/send.ts"
 import { ACCOUNTS, type FakeNtfy, fakeNtfy } from "@server/engine-pushes/testing/fake-ntfy.ts"
 import { applyMigrations } from "./migrations.ts"
+import { onAccount } from "./engine-groups.ts"
 
 /**
  * The engine's asks (docs/engine-asks.md) on a real Postgres with every migration applied, a fake
@@ -47,6 +48,8 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
   try {
     await admin`CREATE SCHEMA ${admin(schema)}`
     await applyMigrations(sql)
+    // A project runs only on an account of its group: these runs are in `seed`, on `personal`.
+    await onAccount(sql, `seed`, `personal`)
     await body(sql)
   } finally {
     await sql.end({ timeout: 5 })

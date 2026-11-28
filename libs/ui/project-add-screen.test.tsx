@@ -171,9 +171,30 @@ describe("ProjectAddScreen", () => {
     expect(calls).toEqual([["account", "neatsoft"]])
   })
 
+  it("names each account's group and says the project joins it", async () => {
+    await mount(
+      <ProjectAddScreen
+        {...pageProps([], {
+          accounts: ["client", "neatsoft"],
+          groupOf: { client: "Client", neatsoft: "Personal" },
+          account: "",
+          onAccountChange: () => {},
+        })}
+      />,
+    )
+    const labels = [...document.querySelectorAll("input[name=account]")]
+      .map((chip) => chip.closest("label")?.textContent?.trim())
+    expect(labels).toEqual(["client · Client", "neatsoft · Personal"])
+    expect(document.body.textContent).toContain(
+      "The project joins the account's group, and is offered only that group's accounts.",
+    )
+  })
+
   it("says how to sign in when the host has no account", async () => {
     await mount(<ProjectAddScreen {...pageProps([], { accounts: [] })} />)
-    expect(document.body.textContent).toContain("No account has a sign-in on this machine.")
+    expect(document.body.textContent).toContain(
+      "No account of your groups has a sign-in on this machine.",
+    )
     expect(document.querySelectorAll("input[name=account]").length).toBe(0)
   })
 

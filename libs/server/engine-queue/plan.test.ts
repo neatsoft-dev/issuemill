@@ -83,6 +83,7 @@ Deno.test(`a project's plan takes only the tooling issues of repositories on its
     [`spy4x/ringmaster-next`, `neatsoft`],
     [`spy4x/ringmaster`, `neatsoft`],
     [`spy4x/financy`, `personal`],
+    [`spy4x/dotfiles`, `personal`],
   ])
   const plans = projectPlans([next, financy], tooling, none, new Map(), new Set(), accounts)
   expect(plans.map((p) => [p.repo, p.plan.map((c) => c.issue)])).toEqual([

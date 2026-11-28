@@ -34,6 +34,7 @@ import { RunStatus } from "@server/engine-runs/run.ts"
 import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import { applyMigrations } from "./migrations.ts"
+import { onAccount } from "./engine-groups.ts"
 
 /**
  * The new engine's own runs in lead slots and spend (spy4x/ringmaster-next#202), on a real Postgres
@@ -68,10 +69,11 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
   }
 }
 
-/** Registers financy off shadow mode with a lead limit of `leads`. */
+/** Registers financy off shadow mode on `personal` with a lead limit of `leads`. */
 async function liveFinancy(sql: postgres.Sql, leads: number) {
   await sql`INSERT INTO engine_projects (name, repo, added_at, position)
     VALUES ('financy', 'spy4x/financy', ${NOW}, 0)`
+  await onAccount(sql, `financy`, `personal`)
   await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
     VALUES ('financy', ${leads}, ${NOW})`
   await sql`INSERT INTO queue_projects (project, shadow, updated_at)
@@ -229,6 +231,7 @@ async function queued(sql: postgres.Sql, ref: string) {
 
 Deno.test(`a start the index refuses gives its item back and the next decision goes on`, async () => {
   await withSchema(async (sql) => {
+    await onAccount(sql, `financy`, `personal`)
     await queued(sql, ISSUE)
     await queued(sql, OTHER_ISSUE)
     const first = await newRun(sql, { issue: ISSUE })

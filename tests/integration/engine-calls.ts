@@ -7,6 +7,12 @@ import { sendMessage } from "@server/engine-runs/message-request.ts"
 import { askStop } from "@server/engine-runs/stop-request.ts"
 import { setProjectAccount } from "@server/engine-settings/account.ts"
 import { addProject } from "@server/engine-settings/add-project.ts"
+import {
+  readGroupScope,
+  readProjectGroups,
+  setAccountGroup,
+  setProjectGroup,
+} from "@server/engine-settings/groups.ts"
 import { setBudget } from "@server/engine-settings/budget.ts"
 import { setLeadLimit } from "@server/engine-settings/lead-limit.ts"
 import { setPause } from "@server/engine-settings/pause.ts"
@@ -24,6 +30,7 @@ import {
   WEB_APP_URL,
 } from "../../apps/api/_testing/mutation-requests.ts"
 import {
+  EngineAccountGroupCommand,
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
   EngineBudgetSetCommand,
@@ -33,6 +40,7 @@ import {
   EnginePrioritiesSetCommand,
   EngineProjectAccountCommand,
   EngineProjectAddCommand,
+  EngineProjectGroupCommand,
   EngineProjectLeadLimitCommand,
   EngineProjectLiveCommand,
   EngineProjectStopCommand,
@@ -41,6 +49,7 @@ import {
 } from "../../apps/api/cqrs/commands.ts"
 import { createSessionGate } from "../../apps/api/cqrs/session-gate.ts"
 import {
+  createEngineAccountGroupHandler,
   createEngineAnswerHandler,
   createEngineAnswerUndoHandler,
   createEngineBudgetSetHandler,
@@ -50,6 +59,7 @@ import {
   createEnginePrioritiesSetHandler,
   createEngineProjectAccountHandler,
   createEngineProjectAddHandler,
+  createEngineProjectGroupHandler,
   createEngineProjectLeadLimitHandler,
   createEngineProjectLiveHandler,
   createEngineProjectStopHandler,
@@ -97,7 +107,9 @@ export function engineCalls(
     undoAnswer: (id, actor) => undoAnswer(app, id, actor),
     stopRun: (id, stopNow, actor, at) => askStop(app, id, stopNow, actor, at),
     messageRun: (id, text, actor, at) => sendMessage(app, id, text, actor, at),
-    addProject: (name, account, actor) => addProject(app, name, account, actor),
+    scopeOf: async (id) => readGroupScope(app, id, await liveUserRole(app, id)),
+    projectGroupOf: async (name) => (await readProjectGroups(app)).get(name)?.group.id ?? null,
+    addProject: (name, account, actor, scope) => addProject(app, name, account, actor, scope),
     setLeadLimit: (name, value, expected, actor) => setLeadLimit(app, name, value, expected, actor),
     setBudget: (value, expected, actor, at) => setBudget(app, value, expected, actor, at),
     setPause: (value, expected, actor, until, at) =>
@@ -105,8 +117,12 @@ export function engineCalls(
     setProjectLive: (name, live, actor) => setProjectLive(app, name, live, actor),
     setProjectStop: (name, value, expected, actor) =>
       setProjectStop(app, name, value, expected, actor),
-    setProjectAccount: (name, value, expected, actor) =>
-      setProjectAccount(app, name, value, expected, actor),
+    setProjectAccount: (name, value, expected, actor, scope) =>
+      setProjectAccount(app, name, value, expected, actor, scope),
+    setAccountGroup: (account, group, expected, actor, scope) =>
+      setAccountGroup(app, account, group, expected, actor, scope),
+    setProjectGroup: (name, group, account, expected, actor, scope) =>
+      setProjectGroup(app, name, group, account, expected, actor, scope),
     setCeiling: (value, expected, actor) => setCeiling(app, value, expected, actor),
     setLoadLimits: (value, expected, actor) => setLoadLimits(app, value, expected, actor),
     setPriorities: (value, expected, actor, at) => setPriorities(app, value, expected, actor, at),
@@ -123,6 +139,8 @@ export function engineCalls(
   bus.register(EngineProjectLiveCommand, createEngineProjectLiveHandler(dependencies))
   bus.register(EngineProjectStopCommand, createEngineProjectStopHandler(dependencies))
   bus.register(EngineProjectAccountCommand, createEngineProjectAccountHandler(dependencies))
+  bus.register(EngineAccountGroupCommand, createEngineAccountGroupHandler(dependencies))
+  bus.register(EngineProjectGroupCommand, createEngineProjectGroupHandler(dependencies))
   bus.register(EngineCeilingSetCommand, createEngineCeilingSetHandler(dependencies))
   bus.register(EngineLoadLimitsSetCommand, createEngineLoadLimitsSetHandler(dependencies))
   bus.register(EnginePrioritiesSetCommand, createEnginePrioritiesSetHandler(dependencies))
@@ -139,6 +157,8 @@ export function engineCalls(
       setProjectLive: (command) => bus.execute(command),
       setProjectStop: (command) => bus.execute(command),
       setProjectAccount: (command) => bus.execute(command),
+      setAccountGroup: (command) => bus.execute(command),
+      setProjectGroup: (command) => bus.execute(command),
       setCeiling: (command) => bus.execute(command),
       setLoadLimits: (command) => bus.execute(command),
       setPriorities: (command) => bus.execute(command),

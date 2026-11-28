@@ -68,7 +68,8 @@ export function usageStore(sql: postgres.Sql): UsageStore {
   return {
     accounts: async () => {
       const [live, accounts] = await Promise.all([liveProjects(sql), readProjectAccounts(sql)])
-      return [...new Set([...live].map((project) => accountOf(accounts, project)))].sort()
+      const used = [...live].map((project) => accountOf(accounts, project))
+      return [...new Set(used.filter((account) => account !== null))].sort()
     },
     readAt: async () => {
       const [row] = await sql<{ read_at: Date }[]>`

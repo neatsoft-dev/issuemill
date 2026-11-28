@@ -110,6 +110,8 @@ export interface ProjectScreenProps {
   account?: AccountState
   /** Sets the project's Claude account to `next`, at once. */
   onAccount?: (next: string) => void
+  /** Puts a project of no group on `account` of `group`, at once; it joins that group. */
+  onGroup?: (group: string, account: string) => void
   /** Whether the "Stop all runs" confirmation is open. */
   stopConfirm: boolean
   /** Opens or closes the "Stop all runs" confirmation. */
@@ -482,34 +484,122 @@ function LeadLimit(
 }
 
 /**
- * The Claude account the project's runs sign in as: one chip per account the host has a sign-in
- * for, plus the project's own when it has none, applied at once like the lead limit. An account
- * with no sign-in says in the danger tone that no run starts; offline the chips are inert and say
- * why; a refused change shows the API's words under them.
+ * The Claude account the project's runs sign in as: one chip per account of the project's group
+ * the host has a sign-in for, plus the project's own when it has none, applied at once like the
+ * lead limit, and the group under them. An account with no sign-in, or one outside the project's
+ * group, says in the danger tone that no run starts. A project of no group says so and offers
+ * every account of the person's groups, each with its group; a pick waits for "Put in <group>",
+ * then focus goes to the now-checked chip. Offline
+ * the chips are inert and say why; a refused change shows the API's words under them.
  */
 function Account(
-  { project, overview, online, account: state, onAccount }: ProjectScreenProps & {
+  { project, overview, online, account: state, onAccount, onGroup }: ProjectScreenProps & {
     overview: EngineOverview
   },
 ): JSX.Element | null {
   const account = overview.account
+  const box = useRef<HTMLDivElement>(null)
+  // The first account's pick waits for the button, so an arrow key moves nothing on its own.
+  const [picked, setPicked] = useState<string | null>(null)
+  // Set when the button applies the pick: once the project has its group, focus goes to its chip.
+  const applied = useRef(false)
+  const grouped = account !== null && account.name !== null && account.group !== null
+  useEffect(() => {
+    if (!grouped || !applied.current) return
+    applied.current = false
+    setPicked(null)
+    box.current?.querySelector<HTMLInputElement>(`input:checked`)?.focus()
+  }, [grouped])
   if (account === null) return null
-  const value = state?.value ?? account.name
-  const names = account.offered.includes(account.name)
-    ? account.offered
-    : [...account.offered, account.name].sort()
   const described = [
     `${ACCOUNT_ID}-help`,
     online ? null : `${ACCOUNT_ID}-offline`,
     state?.message ? `${ACCOUNT_ID}-message` : null,
   ].filter(Boolean).join(` `)
+  const footer = (
+    <>
+      {online
+        ? null
+        : (
+          <p id={`${ACCOUNT_ID}-offline`} class="text-sm text-muted" data-e2e="account-offline">
+            {T.accountOffline}
+          </p>
+        )}
+      <div id={`${ACCOUNT_ID}-message`}>
+        <ErrorState message={state?.message ?? null} dataE2E="account-message" />
+      </div>
+    </>
+  )
+  if (account.name === null || account.group === null) {
+    const choices = account.groups.flatMap((group) =>
+      group.accounts.map((name) => ({ group, name, value: `${group.id} ${name}` }))
+    )
+    const pending = state?.value ?? null
+    const choice = choices.find((item) => item.value === (pending ?? picked))
+    const inert = !online || onGroup === undefined
+    return (
+      <div class="flex flex-col gap-2" data-e2e="project-account" ref={box}>
+        <Notice tone="danger" title={T.noGroupTitle} data-e2e="project-no-group">
+          {T.noGroupBody}
+        </Notice>
+        <RadioChips
+          legend={T.account}
+          legendClass="mb-2 font-medium"
+          name={ACCOUNT_ID}
+          value={pending ?? picked ?? ``}
+          onChange={(next) => setPicked(next)}
+          options={choices.map((item) => ({
+            value: item.value,
+            label: <bdi translate={false}>{T.groupChoice(item.name, item.group.name)}</bdi>,
+            disabled: inert || pending !== null,
+            inputAttributes: {
+              "aria-describedby": described,
+              "data-e2e": `project-group-${item.name}`,
+            },
+          }))}
+        />
+        <p id={`${ACCOUNT_ID}-help`} class="text-sm text-muted" dir="auto">
+          {choices.length === 0 ? T.noGroupNone : T.accountHelp(projectLabel(project))}
+        </p>
+        {choices.length === 0 ? null : (
+          <div>
+            <Button
+              variant="primary"
+              class={TAP}
+              disabled={inert || pending !== null || choice === undefined}
+              onClick={() => {
+                if (choice === undefined) return
+                applied.current = true
+                onGroup?.(choice.group.id, choice.name)
+              }}
+              data-e2e="project-group-apply"
+            >
+              <bdi>{choice ? T.groupApply(choice.group.name) : T.groupApplyNone}</bdi>
+            </Button>
+          </div>
+        )}
+        {footer}
+      </div>
+    )
+  }
+  const value = state?.value ?? account.name
+  const names = account.offered.includes(account.name)
+    ? account.offered
+    : [...account.offered, account.name].sort()
   return (
-    <div class="flex flex-col gap-2" data-e2e="project-account">
+    <div class="flex flex-col gap-2" data-e2e="project-account" ref={box}>
       {account.signedIn
         ? null
         : (
           <Notice tone="danger" title={T.noSignInTitle(account.name)} data-e2e="project-no-sign-in">
             <span dir="auto">{T.noSignInBody(account.name)}</span>
+          </Notice>
+        )}
+      {account.problem === null || !account.signedIn
+        ? null
+        : (
+          <Notice tone="danger" title={T.notStartingTitle} data-e2e="project-account-problem">
+            <span dir="auto">{account.problem}</span>
           </Notice>
         )}
       <RadioChips
@@ -526,18 +616,11 @@ function Account(
         }))}
       />
       <p id={`${ACCOUNT_ID}-help`} class="text-sm text-muted" dir="auto">
-        {account.offered.length === 0 ? T.noAccounts : T.accountHelp(projectLabel(project))}
+        {account.offered.length === 0
+          ? T.groupNoAccounts(account.group.name)
+          : `${T.accountHelp(projectLabel(project))} ${T.groupAccounts(account.group.name)}`}
       </p>
-      {online
-        ? null
-        : (
-          <p id={`${ACCOUNT_ID}-offline`} class="text-sm text-muted" data-e2e="account-offline">
-            {T.accountOffline}
-          </p>
-        )}
-      <div id={`${ACCOUNT_ID}-message`}>
-        <ErrorState message={state?.message ?? null} dataE2E="account-message" />
-      </div>
+      {footer}
     </div>
   )
 }

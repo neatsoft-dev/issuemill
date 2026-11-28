@@ -1,0 +1,322 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import postgres from "postgres"
+import { buildPostgresOptions } from "@spy4x/server/db/postgres"
+import { requireDbConnection } from "@spy4x/server/db/testing"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { UserRole } from "@domain/identity"
+import { readGroupChoices, readGroupScope } from "@server/engine-settings/groups.ts"
+import { engineCalls } from "./engine-calls.ts"
+import {
+  accountInGroup,
+  engineGroup,
+  joinEngineGroup,
+  onAccount,
+  otherGroup,
+} from "./engine-groups.ts"
+import { applyMigrations, migrationNames } from "./migrations.ts"
+
+/**
+ * Groups own Claude accounts and projects (docs/engine-projects.md, "Groups"), on a real Postgres:
+ * the migration that gives every existing account and project the owner's group, the database's
+ * refusal of a project on another group's account, the commands' refusals, and that a person sees
+ * and changes only their own groups' projects. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME`
+ * (recipe in docs/handoff.md); it fails when they are missing rather than skipping.
+ */
+
+const NOW = new Date(`2026-11-28T10:00:00.000Z`)
+const MIGRATION = `t_2026_11_27_221054_group_accounts.sql`
+
+/**
+ * Runs `body` on a fresh schema with the migrations before {@link MIGRATION} applied, or every
+ * migration when `all`: `sql` as the scripts connect, `app` as the API does (camel).
+ */
+async function withSchema(
+  body: (sql: postgres.Sql, app: postgres.Sql) => Promise<void>,
+  all = true,
+): Promise<void> {
+  const settings = buildPostgresOptions(requireDbConnection())
+  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
+  const schema = `engine_account_groups_test_${uuidV7().replaceAll(`-`, ``)}`
+  const options = { connection: { options: `-c search_path=${schema}` }, onnotice: () => {} }
+  const sql = postgres({ ...settings, max: 4, ...options })
+  const app = postgres({ ...settings, max: 4, transform: postgres.camel, ...options })
+  try {
+    await admin`CREATE SCHEMA ${admin(schema)}`
+    const names = migrationNames()
+    await applyMigrations(sql, all ? names : names.slice(0, names.indexOf(MIGRATION)))
+    await body(sql, app)
+  } finally {
+    await app.end({ timeout: 5 })
+    await sql.end({ timeout: 5 })
+    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
+    await admin.end({ timeout: 5 })
+  }
+}
+
+/** A person of `role`, as the users table holds them. */
+async function person(sql: postgres.Sql, role: UserRole): Promise<number> {
+  const [{ id }] = await sql<{ id: number }[]>`
+    WITH auth_user AS (INSERT INTO auth_users DEFAULT VALUES RETURNING id)
+    INSERT INTO users (id, first_name, last_name, role)
+    SELECT id, 'Test', 'Person', ${role} FROM auth_user RETURNING id`
+  return id
+}
+
+/** The engine data the homelab held before the migration, in its shape. */
+async function liveShaped(sql: postgres.Sql): Promise<void> {
+  await sql`INSERT INTO engine_accounts (account) VALUES ('client'), ('neatsoft'), ('personal')`
+  await sql`INSERT INTO engine_projects (name, repo, added_at, position)
+    VALUES ('seed', 'spy4x/seed', ${NOW}, 0), ('ringmaster', 'spy4x/ringmaster', ${NOW}, 1)`
+  await sql`INSERT INTO projects_added (name, repo) VALUES ('financy', 'spy4x/financy')`
+  await sql`INSERT INTO project_lead_limits (project, max_leads, updated_by)
+    VALUES ('homelab', 1, 1)`
+  // Two projects had an account set; the rest ran on the old default, personal.
+  await sql`INSERT INTO project_accounts (project, account, updated_by)
+    VALUES ('financy', 'neatsoft', 1), ('ringmaster', 'neatsoft', 1)`
+}
+
+/** Every account's and project's group after the migration, by name. */
+async function groupsNow(sql: postgres.Sql) {
+  return {
+    accounts: await sql`
+      SELECT a.account, g.name FROM account_groups a JOIN groups g ON g.id = a.group_id
+       ORDER BY a.account`,
+    projects: await sql`
+      SELECT p.project, p.account, g.name FROM project_accounts p JOIN groups g ON g.id = p.group_id
+       ORDER BY p.project`,
+  }
+}
+
+const AFTER = {
+  accounts: [
+    { account: `client`, name: `Personal` },
+    { account: `neatsoft`, name: `Personal` },
+    { account: `personal`, name: `Personal` },
+  ],
+  projects: [
+    { project: `financy`, account: `neatsoft`, name: `Personal` },
+    { project: `homelab`, account: `personal`, name: `Personal` },
+    { project: `ringmaster`, account: `neatsoft`, name: `Personal` },
+    { project: `seed`, account: `personal`, name: `Personal` },
+  ],
+}
+
+Deno.test(`the migration puts every account and project in the owner's group, each project on the account it had`, async () => {
+  await withSchema(async (sql) => {
+    const owner = await person(sql, UserRole.ADMIN)
+    const member = await person(sql, UserRole.VIEWER)
+    // A group of someone else, older than the owner's, must not be picked.
+    await sql`INSERT INTO groups (id, name, owner_user_id, created_by_user_id, created_at)
+      VALUES (${uuidV7()}, 'Other', ${member}, ${member}, '2020-01-01')`
+    await sql`INSERT INTO groups (id, name, owner_user_id, created_by_user_id)
+      VALUES (${uuidV7()}, 'Personal', ${owner}, ${owner})`
+    await liveShaped(sql)
+    await applyMigrations(sql, [MIGRATION])
+    expect(await groupsNow(sql)).toEqual(AFTER)
+    expect(await sql`SELECT name FROM groups ORDER BY name`).toEqual([
+      { name: `Other` },
+      { name: `Personal` },
+    ])
+  }, false)
+})
+
+Deno.test(`the migration makes the owner a Personal group when they own none`, async () => {
+  await withSchema(async (sql) => {
+    const owner = await person(sql, UserRole.ADMIN)
+    await liveShaped(sql)
+    await applyMigrations(sql, [MIGRATION])
+    expect(await groupsNow(sql)).toEqual(AFTER)
+    expect(
+      await sql`
+      SELECT g.name, g.owner_user_id, m.user_id, m.role
+        FROM groups g JOIN group_members m ON m.group_id = g.id`,
+    ).toEqual([
+      { name: `Personal`, owner_user_id: owner, user_id: owner, role: 4 },
+    ])
+  }, false)
+})
+
+Deno.test(`the migration refuses engine data with no administrator to own it`, async () => {
+  await withSchema(async (sql) => {
+    await liveShaped(sql)
+    await expect(applyMigrations(sql, [MIGRATION])).rejects.toThrow(`no administrator`)
+  }, false)
+})
+
+Deno.test(`the database refuses a project on an account of another group`, async () => {
+  await withSchema(async (sql) => {
+    await sql`INSERT INTO engine_accounts (account) VALUES ('neatsoft'), ('client')`
+    await accountInGroup(sql, `neatsoft`)
+    await accountInGroup(sql, `client`, await otherGroup(sql))
+    await expect(sql`
+      INSERT INTO project_accounts (project, account, group_id, updated_by)
+      VALUES ('financy', 'client', ${await engineGroup(sql)}, 1)`).rejects.toThrow(
+      `project_accounts_account_group_fkey`,
+    )
+    // Moving the account a project runs on to another group fails the same way.
+    await onAccount(sql, `financy`, `neatsoft`)
+    await expect(sql`
+      UPDATE account_groups SET group_id = ${await otherGroup(sql)} WHERE account = 'neatsoft'`)
+      .rejects.toThrow(`project_accounts_account_group_fkey`)
+    expect(await sql`SELECT project, account FROM project_accounts`).toEqual([
+      { project: `financy`, account: `neatsoft` },
+    ])
+  })
+})
+
+/** Two groups with a signed-in account each, `financy` on the engine's, and an admin in it. */
+async function twoGroups(sql: postgres.Sql) {
+  await sql`INSERT INTO engine_accounts (account) VALUES ('neatsoft'), ('client'), ('loose')`
+  await sql`INSERT INTO projects_added (name, repo)
+    VALUES ('financy', 'spy4x/financy'), ('clientapp', 'spy4x/clientapp')`
+  await accountInGroup(sql, `neatsoft`)
+  const other = await otherGroup(sql)
+  await accountInGroup(sql, `client`, other)
+  await onAccount(sql, `financy`, `neatsoft`)
+  await sql`INSERT INTO project_accounts (project, account, group_id, updated_by)
+    VALUES ('clientapp', 'client', ${other}, 1)`
+  const admin = await person(sql, UserRole.ADMIN)
+  await joinEngineGroup(sql, admin)
+  return { admin, mine: await engineGroup(sql), other }
+}
+
+/** What a refused call answered: its status and its code, reasoned or not. */
+async function refusal(answer: { status: number; json(): Promise<unknown> }) {
+  const { error } = await answer.json() as {
+    error: { reason?: string; details?: { code?: string } }
+  }
+  return { status: answer.status, code: error.reason ?? error.details?.code }
+}
+
+Deno.test(`the commands refuse a project on another group's account and write nothing`, async () => {
+  await withSchema(async (sql, app) => {
+    const { admin, other } = await twoGroups(sql)
+    const call = engineCalls(app, admin, () => NOW)
+    const before = await sql`SELECT * FROM project_accounts ORDER BY project`
+    const audit = await sql`SELECT id FROM audit_events`
+
+    expect(
+      await refusal(
+        await call(`engine.project.account`, {
+          name: `financy`,
+          value: `client`,
+          expected: `neatsoft`,
+        }),
+      ),
+    ).toEqual({ status: 400, code: `ACCOUNT_OTHER_GROUP` })
+    // A move to a group the admin is no member of finds no such group.
+    expect(
+      await refusal(
+        await call(`engine.project.group`, {
+          name: `financy`,
+          group: other,
+          account: `client`,
+          expected: await engineGroup(sql),
+        }),
+      ),
+    ).toEqual({ status: 404, code: `GROUP_NOT_FOUND` })
+    // An account still in use cannot leave its group: the project would sit on another group's.
+    await joinEngineGroup(sql, admin, other)
+    expect(
+      await refusal(
+        await call(`engine.account.group`, {
+          account: `neatsoft`,
+          group: other,
+          expected: await engineGroup(sql),
+        }),
+      ),
+    ).toEqual({ status: 409, code: `ACCOUNT_IN_USE` })
+    expect(
+      await refusal(
+        await call(`engine.project.group`, {
+          name: `financy`,
+          group: other,
+          account: `loose`,
+          expected: await engineGroup(sql),
+        }),
+      ),
+    ).toEqual({ status: 400, code: `ACCOUNT_OTHER_GROUP` })
+    expect(await sql`SELECT * FROM project_accounts ORDER BY project`).toEqual(before)
+    expect(await sql`SELECT id FROM audit_events`).toEqual(audit)
+  })
+})
+
+Deno.test(`a project moves to another group only with one of that group's accounts`, async () => {
+  await withSchema(async (sql, app) => {
+    const { admin, mine, other } = await twoGroups(sql)
+    await joinEngineGroup(sql, admin, other)
+    const call = engineCalls(app, admin, () => NOW)
+    const moved = await call(`engine.project.group`, {
+      name: `financy`,
+      group: other,
+      account: `client`,
+      expected: mine,
+    })
+    expect(moved.status).toBe(200)
+    expect(await sql`SELECT account, group_id FROM project_accounts WHERE project = 'financy'`)
+      .toEqual([{ account: `client`, group_id: other }])
+    // With no project left on it, neatsoft may move too.
+    const account = await call(`engine.account.group`, {
+      account: `neatsoft`,
+      group: other,
+      expected: mine,
+    })
+    expect(account.status).toBe(200)
+    expect(await sql`SELECT event_kind FROM audit_events ORDER BY id`).toEqual([
+      { event_kind: `project.group_set` },
+      { event_kind: `account.group_set` },
+    ])
+  })
+})
+
+Deno.test(`a person sees and changes only their own groups' accounts and projects`, async () => {
+  await withSchema(async (sql, app) => {
+    const { admin, mine, other } = await twoGroups(sql)
+    const call = engineCalls(app, admin, () => NOW)
+    // Another group's project answers exactly as a missing one does.
+    expect(
+      await refusal(
+        await call(`engine.project.account`, {
+          name: `clientapp`,
+          value: `client`,
+          expected: `client`,
+        }),
+      ),
+    ).toEqual(
+      await refusal(
+        await call(`engine.project.account`, { name: `ghost`, value: `client`, expected: `x` }),
+      ),
+    )
+    expect(
+      await refusal(
+        await call(`engine.account.group`, { account: `client`, group: mine, expected: other }),
+      ),
+    ).toEqual({ status: 404, code: `GROUP_NOT_FOUND` })
+    const scope = await readGroupScope(app, admin, UserRole.ADMIN)
+    expect(await readGroupChoices(app, scope)).toEqual([
+      { id: mine, name: `Engine tests`, accounts: [`neatsoft`] },
+    ])
+    // A member who is no administrator sees no unassigned account and changes nothing.
+    const member = await person(sql, UserRole.VIEWER)
+    await joinEngineGroup(sql, member)
+    expect((await readGroupScope(app, member, UserRole.VIEWER)).unassigned).toBe(false)
+    expect(
+      (await call(`engine.project.account`, {
+        name: `financy`,
+        value: `neatsoft`,
+        expected: `neatsoft`,
+      })).status,
+    ).toBe(200)
+    expect(
+      (await engineCalls(app, member, () => NOW)(`engine.project.account`, {
+        name: `financy`,
+        value: `neatsoft`,
+        expected: `neatsoft`,
+      })).status,
+    ).toBe(403)
+    expect(await sql`SELECT account FROM project_accounts WHERE project = 'clientapp'`).toEqual([
+      { account: `client` },
+    ])
+  })
+})

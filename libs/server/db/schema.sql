@@ -2663,14 +2663,29 @@ CREATE TABLE project_stops (
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
 );
 
--- The Claude account each project runs on (docs/engine-projects.md, "Set the account"); a project
--- without a row runs on `personal`.
+-- The group each Claude account belongs to (docs/engine-projects.md, "Groups"); an account with no
+-- row belongs to no group and is offered to no project.
+CREATE TABLE account_groups (
+    account TEXT PRIMARY KEY CHECK (account ~ '^[a-z0-9][a-z0-9-]{0,39}$'),
+    group_id UUID NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    updated_by INT4 NOT NULL,
+    updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now(),
+    UNIQUE (account, group_id)
+);
+CREATE INDEX idx_account_groups_group ON account_groups (group_id);
+
+-- The Claude account and group of each project (docs/engine-projects.md, "Set the account"); a
+-- project without a row belongs to no group and runs nothing. Its account is one of its group's.
 CREATE TABLE project_accounts (
     project TEXT PRIMARY KEY,
     account TEXT NOT NULL CHECK (account ~ '^[a-z0-9][a-z0-9-]{0,39}$'),
     updated_by INT4 NOT NULL,
-    updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
+    updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now(),
+    group_id UUID NOT NULL,
+    CONSTRAINT project_accounts_account_group_fkey FOREIGN KEY (account, group_id)
+        REFERENCES account_groups (account, group_id) ON DELETE CASCADE
 );
+CREATE INDEX idx_project_accounts_group ON project_accounts (group_id);
 
 -- The accounts on offer: the profiles whose token file the dispatcher last found non-empty.
 CREATE TABLE engine_accounts (

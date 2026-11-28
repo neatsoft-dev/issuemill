@@ -84,10 +84,11 @@ test.describe("a project's page", () => {
     const blockerIssue = `spy4x/${name}#96`
     try {
       await signUpAdmin(request, email)
-      // A checkout and a sign-in for personal, so the project can be added on that account, and a
-      // run of it still going in the old engine.
+      // A checkout and a sign-in for an account of this admin's group, so the project can be added
+      // on that account, and a run of it still going in the old engine.
+      const account = `e2e-${uuidV7().slice(-8)}`
       const checkout = await request.post(`${appBase}/api/test/engine-checkout`, {
-        data: { name, account: `personal` },
+        data: { name, account, login: email },
       })
       expect(checkout.ok(), await checkout.text()).toBe(true)
       const run = await request.post(`${appBase}/api/test/engine-run`, {
@@ -110,10 +111,12 @@ test.describe("a project's page", () => {
       await gotoApp(page, `/projects/new`, page.locator("[data-e2e=project-add-name]"))
       await page.locator("[data-e2e=project-add-name]").fill(name)
       // Picked, as other specs may have signed in more accounts, which leaves none picked.
-      await page.locator("[data-e2e=project-add-account-personal]").check()
+      await page.locator(`[data-e2e=project-add-account-${account}]`).check()
       await page.locator("[data-e2e=project-add-submit]").click()
       await expect(page).toHaveURL(`/projects/${name}`)
       await expect(page.locator("[data-e2e=project-title]")).toHaveText(name)
+      // The project joined the account's group, and is offered only that group's accounts.
+      await expect(page.getByText(/In group .+\. Only its accounts are offered\./)).toBeVisible()
 
       // A new project starts at lead limit 0, which reads Off.
       const stepper = page.getByRole("spinbutton", { name: "Lead limit" })

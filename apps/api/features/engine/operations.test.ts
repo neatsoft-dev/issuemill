@@ -8,13 +8,15 @@ import {
   ENGINE_CHANGED_MESSAGES,
   ENGINE_ERROR_MESSAGES,
   type EngineFixedCode,
+  type GroupScope,
+  inScope,
   type LoadLimits,
   type Priorities,
   type ProjectCheck,
   type RunStop,
   type WaitingAnswer,
 } from "@domain/engine"
-import { UserMFAStatus, UserRole } from "@domain/identity"
+import { canSteerEngine, UserMFAStatus, UserRole } from "@domain/identity"
 import { ApiTokenError } from "@domain/api-tokens"
 import { buildAuthData } from "../../_testing/fake-auth.ts"
 import { apiError } from "../../_testing/api-error.ts"
@@ -27,6 +29,7 @@ import {
   WEB_APP_URL,
 } from "../../_testing/mutation-requests.ts"
 import {
+  EngineAccountGroupCommand,
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
   EngineBudgetSetCommand,
@@ -36,6 +39,7 @@ import {
   EnginePrioritiesSetCommand,
   EngineProjectAccountCommand,
   EngineProjectAddCommand,
+  EngineProjectGroupCommand,
   EngineProjectLeadLimitCommand,
   EngineProjectLiveCommand,
   EngineProjectStopCommand,
@@ -46,6 +50,7 @@ import { createSessionGate } from "../../cqrs/session-gate.ts"
 import { createCallRoute } from "../../routes/call.ts"
 import { toRequestError } from "../../services/realtime.ts"
 import {
+  createEngineAccountGroupHandler,
   createEngineAnswerHandler,
   createEngineAnswerUndoHandler,
   createEngineBudgetSetHandler,
@@ -55,6 +60,7 @@ import {
   createEnginePrioritiesSetHandler,
   createEngineProjectAccountHandler,
   createEngineProjectAddHandler,
+  createEngineProjectGroupHandler,
   createEngineProjectLeadLimitHandler,
   createEngineProjectLiveHandler,
   createEngineProjectStopHandler,
@@ -73,6 +79,12 @@ const ANSWER_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530b01`
 const RUN_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530ff2`
 const ENDED_RUN = `01a1cc62-8ac8-75b4-ba95-0229c4530c01`
 const UNKNOWN_RUN = `01a1cc62-8ac8-75b4-ba95-0229c4530c02`
+/** The group the caller is a member of, which owns `personal`, `neatsoft` and `seed`. */
+const OWN_GROUP = `01a1cc62-8ac8-75b4-ba95-0229c4530d01`
+/** A group the caller is not a member of, which owns `outsider` and the project `theirs`. */
+const OTHER_GROUP = `01a1cc62-8ac8-75b4-ba95-0229c4530d02`
+/** A second group of the caller's, which owns `spare` and no project. */
+const SPARE_GROUP = `01a1cc62-8ac8-75b4-ba95-0229c4530d03`
 const GRACEFUL: RunStop = {
   askedAt: NOW.toISOString(),
   deadline: `2026-11-12T10:10:00.000Z`,
@@ -119,8 +131,17 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   const pending = new Map<string, RunStop>()
   const adds: [string, string, Audit][] = []
   const accountSets: [string, string, string, Audit][] = []
-  const accounts = new Map([[`seed`, `personal`]])
-  const offered = new Set([`personal`, `neatsoft`])
+  const accounts = new Map([[`seed`, `personal`], [`theirs`, `outsider`]])
+  const offered = new Set([`personal`, `neatsoft`, `outsider`, `spare`, `loose`])
+  // `loose` is on the host and in no group yet.
+  const accountGroups = new Map([
+    [`personal`, OWN_GROUP],
+    [`neatsoft`, OWN_GROUP],
+    [`outsider`, OTHER_GROUP],
+    [`spare`, SPARE_GROUP],
+  ])
+  const projectGroups = new Map([[`seed`, OWN_GROUP], [`theirs`, OTHER_GROUP]])
+  const groupSets: unknown[][] = []
   const sets: [string, number, number, Audit][] = []
   const budgetSets: [number, number, Audit, Date][] = []
   const pauseSets: [string | null, string | null, Audit, Date | null, Date][] = []
@@ -131,7 +152,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   const loadLimitSets: [LoadLimits, LoadLimits, Audit][] = []
   const prioritySets: [Priorities, Priorities, Audit, Date][] = []
   const registered = new Set(Object.keys(STATES))
-  const limits = new Map([[`seed`, 2]])
+  const limits = new Map([[`seed`, 2], [`theirs`, 1]])
   const live = new Set<string>()
   let budget = 300
   let pause: string | null = null
@@ -144,6 +165,61 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   const dependencies = {
     roleOf: () => Promise.resolve(role),
     now: () => NOW,
+    scopeOf: () =>
+      Promise.resolve({
+        groups: new Set([OWN_GROUP, SPARE_GROUP]),
+        unassigned: canSteerEngine(role),
+      }),
+    projectGroupOf: (name: string) => Promise.resolve(projectGroups.get(name) ?? null),
+    setAccountGroup: (
+      account: string,
+      group: string,
+      expected: string | null,
+      actor: Audit,
+      scope: GroupScope,
+    ) => {
+      groupSets.push([`account`, account, group, expected, actor])
+      const previous = accountGroups.get(account) ?? null
+      if (!offered.has(account) && previous === null) {
+        return Promise.resolve({ outcome: `not_found` as const })
+      }
+      if (!inScope(scope, previous) || !inScope(scope, group)) {
+        return Promise.resolve({ outcome: `not_found` as const })
+      }
+      const change = { account, group, previous }
+      if (previous === group) return Promise.resolve({ outcome: `unchanged` as const, change })
+      if (previous !== expected) {
+        return Promise.resolve({ outcome: `changed` as const, current: previous })
+      }
+      if ([...accounts.values()].includes(account)) {
+        return Promise.resolve({ outcome: `in_use` as const })
+      }
+      accountGroups.set(account, group)
+      return Promise.resolve({ outcome: `set` as const, change })
+    },
+    setProjectGroup: (
+      name: string,
+      group: string,
+      account: string,
+      expected: string | null,
+      actor: Audit,
+      scope: GroupScope,
+    ) => {
+      groupSets.push([`project`, name, group, account, expected, actor])
+      if (!limits.has(name)) return Promise.resolve({ outcome: `not_found` as const })
+      if (!inScope(scope, group)) return Promise.resolve({ outcome: `group_not_found` as const })
+      const previous = projectGroups.get(name) ?? null
+      const change = { name, group, account, previous, previousAccount: accounts.get(name) ?? null }
+      if (previous !== expected) {
+        return Promise.resolve({ outcome: `changed` as const, current: previous })
+      }
+      if (accountGroups.get(account) !== group) {
+        return Promise.resolve({ outcome: `other_group` as const })
+      }
+      projectGroups.set(name, group)
+      accounts.set(name, account)
+      return Promise.resolve({ outcome: `set` as const, change })
+    },
     answer: (input: AnswerInput, actor: Audit) => {
       answers.push([input, actor])
       if (failing) return Promise.reject(new Error(`relation does not exist`))
@@ -184,6 +260,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       adds.push([name, account, actor])
       if (registered.has(name)) return Promise.resolve(STATES[name] ?? `exists`)
       if (!offered.has(account)) return Promise.resolve(`not_offered` as const)
+      if (!accountGroups.has(account)) return Promise.resolve(`no_group` as const)
       registered.add(name)
       return Promise.resolve(`added` as const)
     },
@@ -254,6 +331,9 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       if (value === current) return Promise.resolve({ outcome: `unchanged` as const, change })
       if (current !== expected) return Promise.resolve({ outcome: `changed` as const, current })
       if (!offered.has(value)) return Promise.resolve({ outcome: `not_offered` as const })
+      if (accountGroups.get(value) !== projectGroups.get(name)) {
+        return Promise.resolve({ outcome: `other_group` as const })
+      }
       accounts.set(name, value)
       return Promise.resolve({ outcome: `set` as const, change })
     },
@@ -305,6 +385,8 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   bus.register(EngineProjectLiveCommand, createEngineProjectLiveHandler(dependencies))
   bus.register(EngineProjectStopCommand, createEngineProjectStopHandler(dependencies))
   bus.register(EngineProjectAccountCommand, createEngineProjectAccountHandler(dependencies))
+  bus.register(EngineAccountGroupCommand, createEngineAccountGroupHandler(dependencies))
+  bus.register(EngineProjectGroupCommand, createEngineProjectGroupHandler(dependencies))
   bus.register(EngineCeilingSetCommand, createEngineCeilingSetHandler(dependencies))
   bus.register(EngineLoadLimitsSetCommand, createEngineLoadLimitsSetHandler(dependencies))
   bus.register(EnginePrioritiesSetCommand, createEnginePrioritiesSetHandler(dependencies))
@@ -322,6 +404,8 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       setProjectLive: (command) => bus.execute(command),
       setProjectStop: (command) => bus.execute(command),
       setProjectAccount: (command) => bus.execute(command),
+      setAccountGroup: (command) => bus.execute(command),
+      setProjectGroup: (command) => bus.execute(command),
       setCeiling: (command) => bus.execute(command),
       setLoadLimits: (command) => bus.execute(command),
       setPriorities: (command) => bus.execute(command),
@@ -359,6 +443,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
     liveSets,
     stopSets,
     accountSets,
+    groupSets,
     ceilingSets,
     loadLimitSets,
     prioritySets,
@@ -378,6 +463,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       ceilingSets,
       loadLimitSets,
       prioritySets,
+      groupSets,
     ],
   }
 }
@@ -417,6 +503,8 @@ describe(`engine operations`, () => {
       setProjectLive: () => Promise.reject(new Error(`not sent`)),
       setProjectStop: () => Promise.reject(new Error(`not sent`)),
       setProjectAccount: () => Promise.reject(new Error(`not sent`)),
+      setAccountGroup: () => Promise.reject(new Error(`not sent`)),
+      setProjectGroup: () => Promise.reject(new Error(`not sent`)),
       setCeiling: () => Promise.reject(new Error(`not sent`)),
       setLoadLimits: () => Promise.reject(new Error(`not sent`)),
       setPriorities: () => Promise.reject(new Error(`not sent`)),
@@ -433,6 +521,8 @@ describe(`engine operations`, () => {
       [`engine.project.live`, `command`],
       [`engine.project.stop`, `command`],
       [`engine.project.account`, `command`],
+      [`engine.account.group`, `command`],
+      [`engine.project.group`, `command`],
       [`engine.ceiling.set`, `command`],
       [`engine.load_limits.set`, `command`],
       [`engine.priorities.set`, `command`],
@@ -561,6 +651,11 @@ const WRITES = [
   [`engine.project.live`, json({ name: `seed`, live: true })],
   [`engine.project.stop`, json({ name: `seed`, value: `broken CI`, expected: null })],
   [`engine.project.account`, json({ name: `seed`, value: `neatsoft`, expected: `personal` })],
+  [`engine.account.group`, json({ account: `loose`, group: OWN_GROUP, expected: null })],
+  [
+    `engine.project.group`,
+    json({ name: `seed`, group: SPARE_GROUP, account: `spare`, expected: OWN_GROUP }),
+  ],
   [`engine.ceiling.set`, json({ value: 2, expected: 0 })],
   [`engine.load_limits.set`, json({ value: { ...LIMITS, pressure: 60 }, expected: LIMITS })],
   [`engine.priorities.set`, json({ value: { ...PRIORITIES, waitHours: 0 }, expected: PRIORITIES })],
@@ -1128,6 +1223,135 @@ describe(`engine.project.account over POST /api/call`, () => {
       expect(response.status, name).toBe(404)
     }
     expect(accountSets.map(([name]) => name)).toEqual([`ghost`])
+  })
+})
+
+describe(`groups own accounts and projects over POST /api/call`, () => {
+  const accountGroup = (account: unknown, group: unknown, expected: unknown) =>
+    json({ account, group, expected })
+  const projectGroup = (name: string, group: string, account: string, expected: string | null) =>
+    json({ name, group, account, expected })
+
+  it(`refuses with 400 ACCOUNT_OTHER_GROUP to put a project on another group's account`, async () => {
+    const { call } = harness()
+    const response = await call(
+      `engine.project.account`,
+      json({ name: `seed`, value: `spare`, expected: `personal` }),
+    )
+    expect(await refusal(response)).toMatchObject(refused(400, `ACCOUNT_OTHER_GROUP`))
+  })
+
+  it(`answers 404 PROJECT_NOT_FOUND to every project write on a group the caller is not in, writing nothing`, async () => {
+    const bodies = [
+      [`engine.project.lead-limit`, json({ name: `theirs`, value: 2, expected: 1 })],
+      [`engine.project.live`, json({ name: `theirs`, live: true })],
+      [`engine.project.stop`, json({ name: `theirs`, value: `x`, expected: null })],
+      [`engine.project.account`, json({ name: `theirs`, value: `outsider`, expected: `outsider` })],
+      [`engine.project.group`, projectGroup(`theirs`, OWN_GROUP, `personal`, OTHER_GROUP)],
+    ] as const
+    for (const [name, body] of bodies) {
+      const { call, writes } = harness()
+      // As for a project with no page: the same answer, so a guess learns nothing.
+      expect(await refusal(await call(name, body)), name).toEqual({
+        status: 404,
+        code: `not_found`,
+        details: { code: `PROJECT_NOT_FOUND` },
+        message: ENGINE_ERROR_MESSAGES.PROJECT_NOT_FOUND,
+      })
+      expect(writes().flat(), name).toEqual([])
+    }
+  })
+
+  it(`assigns an account no group owns to one of the caller's groups`, async () => {
+    const { call, groupSets } = harness()
+    const response = await call(`engine.account.group`, accountGroup(`loose`, OWN_GROUP, null))
+    expect(await response.json()).toEqual({
+      result: { account: `loose`, group: OWN_GROUP, previous: null },
+    })
+    expect(groupSets).toHaveLength(1)
+  })
+
+  it(`refuses with 409 ACCOUNT_IN_USE to move an account a project runs on`, async () => {
+    const { call } = harness()
+    const response = await call(
+      `engine.account.group`,
+      accountGroup(`personal`, SPARE_GROUP, OWN_GROUP),
+    )
+    expect(await refusal(response)).toMatchObject(refused(409, `ACCOUNT_IN_USE`))
+  })
+
+  it(`answers 409 GROUP_CHANGED with the group now when it is not the one expected`, async () => {
+    const { call } = harness()
+    const response = await call(
+      `engine.account.group`,
+      accountGroup(`loose`, OWN_GROUP, SPARE_GROUP),
+    )
+    expect(response.status).toBe(409)
+    expect(await apiError(response)).toMatchObject({
+      reason: `GROUP_CHANGED`,
+      message: ENGINE_CHANGED_MESSAGES.GROUP_CHANGED(null),
+      details: { current: null },
+    })
+  })
+
+  it(`answers 404 GROUP_NOT_FOUND to a move into or out of a group the caller is not in`, async () => {
+    const { call } = harness()
+    for (
+      const body of [
+        accountGroup(`outsider`, OWN_GROUP, OTHER_GROUP),
+        accountGroup(`loose`, OTHER_GROUP, null),
+      ]
+    ) {
+      expect(await refusal(await call(`engine.account.group`, body)), body)
+        .toMatchObject(refused(404, `GROUP_NOT_FOUND`))
+    }
+  })
+
+  it(`answers 400 GROUP_INVALID to a group body with no group id or another key, asking nothing`, async () => {
+    const { call, groupSets } = harness()
+    const bodies = [
+      `null`,
+      accountGroup(`loose`, `personal`, null),
+      accountGroup(`../x`, OWN_GROUP, null),
+      json({ account: `loose`, group: OWN_GROUP, expected: null, owner: 1 }),
+    ]
+    for (const body of bodies) {
+      expect(await refusal(await call(`engine.account.group`, body)), body)
+        .toMatchObject(refused(400, `GROUP_INVALID`))
+    }
+    expect(groupSets).toEqual([])
+  })
+
+  it(`moves a project to another of the caller's groups onto that group's account`, async () => {
+    const { call } = harness()
+    const response = await call(
+      `engine.project.group`,
+      projectGroup(`seed`, SPARE_GROUP, `spare`, OWN_GROUP),
+    )
+    expect(await response.json()).toEqual({
+      result: {
+        name: `seed`,
+        group: SPARE_GROUP,
+        account: `spare`,
+        previous: OWN_GROUP,
+        previousAccount: `personal`,
+      },
+    })
+  })
+
+  it(`refuses with 400 ACCOUNT_OTHER_GROUP to move a project onto an account outside the target group`, async () => {
+    const { call } = harness()
+    const response = await call(
+      `engine.project.group`,
+      projectGroup(`seed`, SPARE_GROUP, `neatsoft`, OWN_GROUP),
+    )
+    expect(await refusal(response)).toMatchObject(refused(400, `ACCOUNT_OTHER_GROUP`))
+  })
+
+  it(`answers 400 ACCOUNT_NO_GROUP to an add on an account no group owns`, async () => {
+    const { call } = harness()
+    const response = await call(`engine.project.add`, json({ name: `financy`, account: `loose` }))
+    expect(await refusal(response)).toMatchObject(refused(400, `ACCOUNT_NO_GROUP`))
   })
 })
 

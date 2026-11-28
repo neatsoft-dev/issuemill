@@ -14,7 +14,10 @@ import { type } from "arktype"
  */
 export const AccountName = type(/^[a-z0-9][a-z0-9-]{0,39}$/)
 
-/** The account of a project with none set, and of a run that belongs to no project. */
+/**
+ * The account of a run that belongs to no project, and the machine's default login. A project
+ * never falls back to it: one without an account runs nothing.
+ */
 export const DEFAULT_ACCOUNT = `personal`
 
 /**
@@ -25,9 +28,12 @@ export const DEFAULT_ACCOUNT = `personal`
  */
 export const USAGE_ACCOUNT = DEFAULT_ACCOUNT
 
-/** The account `project` runs on, given the set ones by project: its own, else `personal`. */
-export const accountOf = (accounts: ReadonlyMap<string, string>, project: string): string =>
-  accounts.get(project) ?? DEFAULT_ACCOUNT
+/**
+ * The account `project` runs on, given the set ones by project, or `null` when it has none: such a
+ * project belongs to no group and runs nothing (docs/engine-projects.md, "Groups").
+ */
+export const accountOf = (accounts: ReadonlyMap<string, string>, project: string): string | null =>
+  accounts.get(project) ?? null
 
 /** The audit kind of a project account set from the API; details are `{ project, old, new }`. */
 export const PROJECT_ACCOUNT_SET_EVENT = `project.account_set`
@@ -51,7 +57,113 @@ export interface ProjectAccountChange {
  * with no sign-in on the host, or an account that is not the `expected` one any more
  * (`details.current` holds it).
  */
-export type AccountErrorCode = `ACCOUNT_INVALID` | `ACCOUNT_NOT_SIGNED_IN` | `ACCOUNT_CHANGED`
+export type AccountErrorCode =
+  | `ACCOUNT_INVALID`
+  | `ACCOUNT_NOT_SIGNED_IN`
+  | `ACCOUNT_CHANGED`
+  | AccountGroupErrorCode
+
+/**
+ * Why a group write or an account set was refused: a payload that is no group body, a group the
+ * person is no member of (or that does not exist), a group that is not the `expected` one any
+ * more, an account of another group than the project's, an account or a project that belongs to
+ * no group yet, and an account a project is still on.
+ */
+export type AccountGroupErrorCode =
+  | `GROUP_INVALID`
+  | `GROUP_NOT_FOUND`
+  | `GROUP_CHANGED`
+  | `ACCOUNT_OTHER_GROUP`
+  | `ACCOUNT_NO_GROUP`
+  | `PROJECT_NO_GROUP`
+  | `ACCOUNT_IN_USE`
+
+/** A group as the pages name it. */
+export interface GroupRef {
+  id: string
+  name: string
+}
+
+/** A group the person is a member of, with its accounts the host has a sign-in for, by name. */
+export interface GroupChoice extends GroupRef {
+  accounts: string[]
+}
+
+/**
+ * What one person may see and change: the live groups they are a member of, and whether they also
+ * see what belongs to no group yet (an administrator, who assigns it). `null` where a scope is
+ * taken stands for the host itself (the engine and its command line), which sees everything.
+ */
+export interface GroupScope {
+  groups: ReadonlySet<string>
+  unassigned: boolean
+}
+
+/** Whether `scope` sees what belongs to `group` (`null`: no group). A `null` scope sees all. */
+export function inScope(scope: GroupScope | null, group: string | null): boolean {
+  if (scope === null) return true
+  return group === null ? scope.unassigned : scope.groups.has(group)
+}
+
+/** The audit kind of an account assigned or moved to a group; details `{ account, old, new }`. */
+export const ACCOUNT_GROUP_SET_EVENT = `account.group_set`
+
+/**
+ * The audit kind of a project moved to a group; details `{ project, old, new, oldAccount,
+ * newAccount }`, the groups by id.
+ */
+export const PROJECT_GROUP_SET_EVENT = `project.group_set`
+
+const GroupId = type(`string.uuid`)
+
+/**
+ * The payload of `engine.account.group`: the account, the group it moves to, and the group the
+ * page showed as `expected` (`null`: none). Any other key is refused.
+ */
+export const AccountGroupBody = type({
+  "+": `reject`,
+  account: AccountName,
+  group: GroupId,
+  expected: GroupId.or(`null`),
+})
+
+/**
+ * The payload of `engine.project.group` without its `name`: the group it moves to, the account of
+ * that group it runs on there, and the group the page showed as `expected` (`null`: none).
+ */
+export const ProjectGroupBody = type({
+  "+": `reject`,
+  group: GroupId,
+  account: AccountName,
+  expected: GroupId.or(`null`),
+})
+
+/** What `engine.account.group` answers: the account's group now and the one before. */
+export interface AccountGroupChange {
+  account: string
+  group: string
+  /** The group before this call, `null` for none; equal to `group` when nothing changed. */
+  previous: string | null
+}
+
+/** What `engine.project.group` answers: the project's group and account now and before. */
+export interface ProjectGroupChange {
+  name: string
+  group: string
+  account: string
+  /** The group before this call, `null` for none; equal to `group` when nothing changed. */
+  previous: string | null
+  /** The account before this call, `null` for none. */
+  previousAccount: string | null
+}
+
+/** Why nothing of a project starts while it has no account, so no group: it never falls back. */
+export const noAccount = (project: string): string =>
+  `Project ${project} belongs to no group and has no account`
+
+/** Why nothing of a project starts while its account belongs to another group than it does. */
+export const accountOutsideGroup = (account: string): string =>
+  `Account ${account} does not belong to the project's group`
 
 /** Why nothing of a project starts while its account has no sign-in on the host. */
 export const noSignIn = (account: string): string => `No sign-in for account ${account}`
@@ -66,6 +178,8 @@ export interface AccountUsage {
   name: string
   /** Whether the host has a non-empty token file for it now. */
   signedIn: boolean
+  /** The group it belongs to; `null` while none, when it is offered to no project. */
+  group: GroupRef | null
   /** The projects on it, in the projects' order. */
   projects: string[]
   /** Its last usage reading in percent and when, ISO 8601; `null` before the first one. */

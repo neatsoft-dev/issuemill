@@ -1,4 +1,4 @@
-import type { AccountUsage } from "./account.ts"
+import type { AccountUsage, GroupChoice, GroupRef } from "./account.ts"
 import type { WaitingAnswer } from "./answer.ts"
 import type { LoadLimits } from "./load-limits.ts"
 import type { Priorities } from "./priorities.ts"
@@ -51,14 +51,26 @@ export interface EngineOverview {
   acrossProjects: EngineAcrossProjects | null
 }
 
-/** A project's Claude account on its page, and the accounts it may move to. */
+/** A project's Claude account and group on its page, and the accounts it may move to. */
 export interface ProjectAccount {
-  /** The account it runs on: its own, else `personal`. */
-  name: string
+  /** The account it runs on; `null` when it has none, so it belongs to no group and runs nothing. */
+  name: string | null
   /** Whether the host has a sign-in for it; without one no run of the project starts. */
   signedIn: boolean
-  /** The accounts the host has a sign-in for, by name: what `engine.project.account` takes. */
+  /** The group it belongs to; `null` for none. */
+  group: GroupRef | null
+  /**
+   * The accounts of its group the host has a sign-in for, by name: what `engine.project.account`
+   * takes. Empty when it belongs to no group.
+   */
   offered: string[]
+  /**
+   * Why no run of it starts because of its account or group, as the supervisor refuses it; `null`
+   * when they agree. The sign-in is `signedIn`'s.
+   */
+  problem: string | null
+  /** The groups the person may move it to, each with its signed-in accounts. */
+  groups: GroupChoice[]
 }
 
 /** The overview's cards across projects, each over the last {@link ACROSS_DAYS} × 24 hours. */
@@ -239,8 +251,10 @@ export interface ProjectListRow {
   spend7Micros: number
   /** Whether the new engine starts its runs: a `queue_projects` row set off shadow mode. */
   live: boolean
-  /** The Claude account its runs sign in as: its own, else `personal`. */
-  account: string
+  /** The Claude account its runs sign in as; `null` when it has none and runs nothing. */
+  account: string | null
+  /** The group it belongs to; `null` for none. */
+  group: GroupRef | null
 }
 
 /** What `GET /api/engine/projects` answers. */
@@ -270,6 +284,11 @@ export interface EngineProjectList {
    * Limits shows no accounts and Add project offers none.
    */
   accounts?: AccountUsage[]
+  /**
+   * The groups the person is a member of, each with its signed-in accounts: where Limits may move
+   * an account and Add project offers them. Absent from an older server.
+   */
+  groups?: GroupChoice[]
   /** Who changed each Limits setting last; absent from an older server: the page shows no line. */
   changes?: SettingChanges
 }

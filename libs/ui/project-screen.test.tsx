@@ -124,7 +124,14 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
     anyLeadLimit: true,
     leadLimit: 3,
     spend7Micros: 146_000_000,
-    account: { name: `personal`, signedIn: true, offered: [`neatsoft`, `personal`] },
+    account: {
+      name: `personal`,
+      signedIn: true,
+      offered: [`neatsoft`, `personal`],
+      group: GROUP,
+      problem: null,
+      groups: [],
+    },
     waiting: { rows: [], checkedAt: ago(3), failures: [] },
     queue: { counts: { queued: 7 }, open: [item()] },
     acrossProjects: null,
@@ -238,6 +245,9 @@ async function press(key: string, target?: Element | null) {
 }
 
 const openMenu = () => click(document.querySelector(`button[aria-label="More actions"]`))
+
+/** The group of the project and its accounts. */
+const GROUP = { id: `01900000-0000-7000-8000-0000000000a1`, name: `Personal` }
 
 describe(`A project's header`, () => {
   it(`titles the page with the project and says how loaded it is and what its sessions cost, with a link back`, async () => {
@@ -377,10 +387,119 @@ describe(`The Claude account`, () => {
     expect(calls.accounts).toEqual([`neatsoft`])
   })
 
+  it(`names the project's group under the chips`, async () => {
+    await mount()
+    expect(text(`project-account`)).toContain(`In group Personal. Only its accounts are offered.`)
+  })
+
+  it(`says no run starts when the project's account is outside its group, in the API's words`, async () => {
+    const problem = `Account neatsoft does not belong to the project's group`
+    await mount({
+      overview: overview({
+        account: {
+          name: `neatsoft`,
+          signedIn: true,
+          offered: [`personal`],
+          group: GROUP,
+          problem,
+          groups: [],
+        },
+      }),
+    })
+    expect(text(`project-account-problem`)).toBe(`No run of this project starts${problem}`)
+  })
+
+  const OTHER = { id: `01900000-0000-7000-8000-0000000000a2`, name: `Client` }
+  /** A project of no group, offered `personal` of Personal and `client` of Client. */
+  const ungrouped = () =>
+    overview({
+      account: {
+        name: null,
+        signedIn: false,
+        offered: [],
+        group: null,
+        problem: `Project financy belongs to no group and has no account`,
+        groups: [{ ...GROUP, accounts: [`personal`] }, { ...OTHER, accounts: [`client`] }],
+      },
+    })
+  const chip = (name: string) =>
+    document.querySelector<HTMLInputElement>(`[data-e2e="project-group-${name}"]`)
+  const apply = () => document.querySelector<HTMLButtonElement>(`[data-e2e="project-group-apply"]`)
+
+  it(`offers a project of no group every account of the person's groups, and applies the pick only from its button`, async () => {
+    const groups: { group?: string; account?: string }[] = []
+    await mount({
+      overview: ungrouped(),
+      onGroup: (group, account) => groups.push({ group, account }),
+    })
+    expect(text(`project-no-group`)).toContain(`This project belongs to no group`)
+    expect(chip(`client`)?.closest(`label`)?.textContent).toContain(`client · Client`)
+    expect(apply()?.disabled).toBe(true)
+    expect(apply()?.textContent).toBe(`Pick an account first`)
+    await click(chip(`client`))
+    expect(groups).toEqual([])
+    expect(apply()?.textContent).toBe(`Put in Client`)
+    await click(apply())
+    expect(groups).toEqual([{ group: OTHER.id, account: `client` }])
+  })
+
+  it(`an arrow key in the no-group chips applies nothing until the button`, async () => {
+    const groups: { group?: string; account?: string }[] = []
+    await mount({
+      overview: ungrouped(),
+      onGroup: (group, account) => groups.push({ group, account }),
+    })
+    chip(`personal`)!.focus()
+    // A browser's ArrowRight checks the next radio and fires its change, as a click does here.
+    await press(`ArrowRight`, chip(`personal`))
+    await click(chip(`client`))
+    await press(`ArrowLeft`, chip(`client`))
+    await click(chip(`personal`))
+    expect(groups).toEqual([])
+    expect(chip(`personal`)?.checked).toBe(true)
+    expect(apply()?.textContent).toBe(`Put in Personal`)
+  })
+
+  it(`moves focus to the now-checked chip once the first account is applied`, async () => {
+    const onGroup = () => {}
+    await mount({ overview: ungrouped(), onGroup })
+    await click(chip(`client`))
+    await click(apply())
+    await mount({
+      overview: ungrouped(),
+      onGroup,
+      account: { value: `${OTHER.id} client`, message: null },
+    })
+    expect(apply()?.disabled).toBe(true)
+    await mount({
+      onGroup,
+      overview: overview({
+        account: {
+          name: `client`,
+          signedIn: true,
+          offered: [`client`],
+          group: OTHER,
+          problem: null,
+          groups: [],
+        },
+      }),
+    })
+    // Compared as strings: a failing diff of two DOM nodes runs out of memory.
+    expect(document.activeElement?.getAttribute(`data-e2e`)).toBe(`project-account-client`)
+    expect(radio(`client`)?.checked).toBe(true)
+  })
+
   it(`says no run starts when the project's account has no sign-in, and still lists it`, async () => {
     await mount({
       overview: overview({
-        account: { name: `client`, signedIn: false, offered: [`neatsoft`, `personal`] },
+        account: {
+          name: `client`,
+          signedIn: false,
+          offered: [`neatsoft`, `personal`],
+          group: GROUP,
+          problem: null,
+          groups: [],
+        },
       }),
     })
     expect(text(`project-no-sign-in`)).toContain(`No sign-in for account client`)
@@ -408,7 +527,14 @@ describe(`The Claude account`, () => {
     expect(document.activeElement).toBe(radio(`neatsoft`))
     expect([radio(`neatsoft`)?.disabled, radio(`personal`)?.disabled]).toEqual([false, false])
     const undone = overview({
-      account: { name: `neatsoft`, signedIn: true, offered: [`neatsoft`, `personal`] },
+      account: {
+        name: `neatsoft`,
+        signedIn: true,
+        offered: [`neatsoft`, `personal`],
+        group: GROUP,
+        problem: null,
+        groups: [],
+      },
     })
     await mount({ overview: undone, account: { value: `personal`, message: null } })
     expect(radio(`personal`)?.checked).toBe(true)

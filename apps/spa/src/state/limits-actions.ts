@@ -11,6 +11,7 @@
 import { type Signal, signal } from "@preact/signals"
 import { type } from "arktype"
 import {
+  type AccountGroupChange,
   type CeilingChange,
   type LoadLimits,
   type LoadLimitsChange,
@@ -174,6 +175,22 @@ export interface LimitsPagePorts {
   focusLeadLimit: (name: string) => void
   /** The daily budget the page shows now, which a raised lead limit's toast names. */
   budgetUsd: () => number
+  /**
+   * The command `engine.account.group` (by default over the API, then reading the projects
+   * again); a refusal rejects with `RealtimeRequestError`.
+   */
+  setAccountGroup?: (
+    body: { account: string; group: string; expected: string | null },
+  ) => Promise<AccountGroupChange>
+}
+
+/** Assigns an account to a group over the API, then reads the projects again to show it. */
+async function setAccountGroupHttp(
+  body: { account: string; group: string; expected: string | null },
+): Promise<AccountGroupChange> {
+  const change = await callCommand<AccountGroupChange>(`engine.account.group`, body)
+  await engineProjectsStore.refresh()
+  return change
 }
 
 /**
@@ -382,6 +399,26 @@ export function createLimitsPage(ports: LimitsPagePorts) {
     }
   }
 
+  /** Why the last assignment of an account to a group was refused, or `null`. */
+  const assignMessage = signal<string | null>(null)
+
+  /** Puts `account`, which belongs to no group, in `group` (named `label`), with a toast. */
+  async function assignAccount(account: string, group: string, label: string): Promise<void> {
+    assignMessage.value = null
+    try {
+      await (ports.setAccountGroup ?? setAccountGroupHttp)({ account, group, expected: null })
+      if (disposed) return
+      ports.toast({
+        id: LIMITS_ENGINE_TOAST,
+        title: LIMITS_TEXT.accountAssigned(account, label),
+        body: LIMITS_TEXT.accountAssignedBody,
+        dataE2E: `limits-account-toast`,
+      })
+    } catch (cause) {
+      if (!disposed) assignMessage.value = refusalWords(cause, LIMITS_TEXT.assignFailed)
+    }
+  }
+
   /** Closes the page: saves still on their way report nothing. */
   function dispose(): void {
     disposed = true
@@ -400,6 +437,8 @@ export function createLimitsPage(ports: LimitsPagePorts) {
     changeLive,
     loadLimitsMessage,
     changeLoadLimits,
+    assignMessage,
+    assignAccount,
     dispose,
   }
 }

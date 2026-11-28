@@ -1,9 +1,14 @@
 import type postgres from "postgres"
-import { accountOf, type EngineProjectList, projectOf } from "@domain/engine"
+import { type EngineProjectList, projectOf } from "@domain/engine"
 import { readOwnPause } from "@server/engine-queue/own-settings.ts"
 import { liveProjects } from "@server/engine-queue/store.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
-import { readProjectAccounts } from "@server/engine-settings/account.ts"
+import {
+  type GroupScope,
+  inScope,
+  readGroupChoices,
+  readProjectGroups,
+} from "@server/engine-settings/groups.ts"
 import { readCeiling } from "@server/engine-settings/ceiling.ts"
 import { readLoadLimits } from "@server/engine-settings/load-limits.ts"
 import { readPriorities } from "@server/engine-settings/priorities.ts"
@@ -35,7 +40,7 @@ export async function readRunningByProject(db: postgres.Sql): Promise<Map<string
 /**
  * Every project with a page ({@link readProjectNames}), in its order, with its runs going now, its
  * lead limit (`v_lead_limits`: this instance's, else the mirrored one, else 0), its Claude account
- * (`personal` without one), its `queued` queue items, its unanswered "Needs you" rows as
+ * and group (`null` for none), its `queued` queue items, its unanswered "Needs you" rows as
  * {@link readWaiting} gives them to Now, and its sessions' spend since 7 × 24 hours before `now`,
  * as "Spend by project, 7 days" reads it. Read in one read-only snapshot with a fixed number of
  * queries, whatever the number of projects: each fact is read for every project at once and
@@ -45,9 +50,15 @@ export async function readRunningByProject(db: postgres.Sql): Promise<Map<string
  * lead ceiling ({@link readCeiling}), the load limits in force ({@link readLoadLimits}) and the
  * priorities in force ({@link readPriorities}): the
  * values the Limits and Priorities pages' sets compare `expected` with, who changed each Limits setting last ({@link readSettingChanges}), and every account
- * with its usage ({@link readAccountUsage}).
+ * with its usage ({@link readAccountUsage}). Only the projects and accounts whose group `scope`
+ * sees are listed (`null`: the host, which sees all), with the groups it sees
+ * ({@link readGroupChoices}); the pause, the limits and the priorities are the host's, for all.
  */
-export async function readProjectList(sql: postgres.Sql, now: Date): Promise<EngineProjectList> {
+export async function readProjectList(
+  sql: postgres.Sql,
+  now: Date,
+  scope: GroupScope | null = null,
+): Promise<EngineProjectList> {
   return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
     const db = tx as unknown as postgres.Sql
     const names = await readProjectNames(db)
@@ -68,8 +79,9 @@ export async function readProjectList(sql: postgres.Sql, now: Date): Promise<Eng
     }
     const spend = spendByProject(await readSlugSpend(db, now), names)
     const live = await liveProjects(db)
-    const accounts = await readProjectAccounts(db)
-    const projects = names.map((name) => ({
+    const owners = await readProjectGroups(db)
+    const seen = names.filter((name) => inScope(scope, owners.get(name)?.group.id ?? null))
+    const projects = seen.map((name) => ({
       name,
       running: running.get(name) ?? 0,
       leadLimit: limits.get(name) ?? 0,
@@ -77,7 +89,8 @@ export async function readProjectList(sql: postgres.Sql, now: Date): Promise<Eng
       needsYou: needsYou.get(name) ?? 0,
       spend7Micros: spend.get(name)?.micros ?? 0,
       live: live.has(name),
-      account: accountOf(accounts, name),
+      account: owners.get(name)?.account ?? null,
+      group: owners.get(name)?.group ?? null,
     }))
     return {
       projects,
@@ -85,7 +98,8 @@ export async function readProjectList(sql: postgres.Sql, now: Date): Promise<Eng
       ceiling: await readCeiling(db),
       loadLimits: await readLoadLimits(db),
       priorities: await readPriorities(db, now),
-      accounts: await readAccountUsage(db, names, now),
+      accounts: await readAccountUsage(db, seen, now, scope),
+      groups: await readGroupChoices(db, scope),
       changes: await readSettingChanges(db),
     }
   })

@@ -699,7 +699,8 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
       needsYou: 0,
       spend7Micros: 0,
       live: false,
-      account: `personal`,
+      account: null,
+      group: null,
     })
     // Only `queued` counts as queued; the session at the cutoff counts, the $99 one a millisecond
     // older does not.
@@ -711,7 +712,8 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
       needsYou: 1,
       spend7Micros: 300_000,
       live: true,
-      account: `personal`,
+      account: null,
+      group: null,
     })
     // seed: its stored limit, its blocked item, its sessions in three folders.
     expect(byName.get(`seed`)).toEqual({
@@ -722,7 +724,8 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
       needsYou: 1,
       spend7Micros: 3_900_000,
       live: false,
-      account: `personal`,
+      account: null,
+      group: null,
     })
     expect(byName.get(`ringmaster`)).toMatchObject({ running: 1, leadLimit: 0, needsYou: 1 })
     expect(byName.get(`caldav-mcp`)).toMatchObject({ running: 0, spend7Micros: 700_000 })

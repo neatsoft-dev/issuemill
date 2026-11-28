@@ -104,13 +104,13 @@ the mirrored limits, so the shadow tick keeps comparing with the old engine hone
 Each project runs on one Claude account: a profile name such as `personal`, `neatsoft` or a
 client's, lowercase letters, digits and dashes, up to 40. Its sign-in is the token file
 `~/.config/claude-<name>/token` on the engine's host, which `claude-as <name> --setup` writes
-(dotfiles `docs/claude-accounts.md`). Only the name is stored, in `project_accounts`; a project
-without a row runs on `personal`, the machine's login before accounts existed. How a run uses the
-token: [engine-runs.md](engine-runs.md#accounts).
+(dotfiles `docs/claude-accounts.md`). Only the name is stored, in `project_accounts`, with the
+project's group ([Groups](#groups)); a project without a row belongs to no group and runs nothing,
+never on another account. How a run uses the token: [engine-runs.md](engine-runs.md#accounts).
 
-The accounts on offer are the ones whose token file the dispatcher last found non-empty, in
-`engine_accounts`; it looks on every poll and replaces the set when it changes. The project's page
-shows the account as chips, one per account on offer, and applies a pick at once with a toast and
+The accounts on offer are the ones of the project's group whose token file the dispatcher last
+found non-empty, in `engine_accounts`; it looks on every poll and replaces the set when it changes.
+The project's page names the group and shows the account as chips, one per account on offer, and applies a pick at once with a toast and
 Undo; the chips stay focusable while it saves, and a pick made then is ignored. Add project asks for
 one, picks it for you only when the host has one, and says so with Try again when the accounts could
 not be read. Projects shows each
@@ -125,16 +125,81 @@ like the lead limit. The answers, in order:
 | Answer | Code                    | When                                                                     |
 | ------ | ----------------------- | ------------------------------------------------------------------------ |
 | 400    | `ACCOUNT_INVALID`       | The payload is not an object.                                            |
-| 404    |                         | `name` is no project name, or no project with a page has it.             |
+| 404    |                         | `name` is no project name, no project with a page has it, or its group is not one of the writer's. |
 | 400    | `ACCOUNT_INVALID`       | Besides `name`, the payload is not exactly `{ value, expected }` with `value` an account name. |
+| 400    | `PROJECT_NO_GROUP`      | The project has no account, so no group: move it with `engine.project.group`. |
 | 200    |                         | `value` is the account now: `previous` equals `account`, nothing written. |
 | 409    | `ACCOUNT_CHANGED`       | The account now is not `expected`; `details.current` holds it.           |
 | 400    | `ACCOUNT_NOT_SIGNED_IN` | The host has no sign-in for `value`.                                     |
+| 400    | `ACCOUNT_OTHER_GROUP`   | `value` is not an account of the project's group.                        |
 | 200    |                         | `{ name, account, previous }`.                                           |
 
 A change writes the `project_accounts` row, an `audit_events` row of kind `project.account_set`
 with `{ project, old, new }`, and an engine change notification, in one transaction. Runs going
 now keep the account they started on (`runs.account`); the next one signs in as the new one.
+
+## Groups
+
+A group owns its Claude accounts and its projects, so a client's work runs only on that client's
+accounts (spy4x/ringmaster-next#375). An account belongs to at most one group, in
+`account_groups`; the dispatcher never writes there, so an account it finds with no row belongs to
+no group, is offered to no project, and shows "No group" on Limits with an "Assign to group" menu.
+There is no default group. A project belongs to the group of its account: its `project_accounts`
+row holds the account and the group, and the database ties that pair to `account_groups`, so no
+write can put a project on another group's account. The same tie refuses moving an account while a
+project runs on it. The supervisor checks the pair again before a run starts
+([engine-runs.md](engine-runs.md#accounts)). A project with no row, and one whose account sits in
+another group, runs nothing, and its page says why; the other projects keep running. A group's hard
+delete takes its accounts and its projects' rows with it, so those projects then run nothing.
+
+A person sees and changes only the accounts and projects of their own groups (`group_members`);
+an administrator also sees those of no group. To anyone else a project of another group does not
+exist: reads leave it out, and a write answers 404 as for a missing name.
+`libs/server/engine-settings/groups.ts` is the one place that reads a project's or an account's
+group and the groups a person sees.
+
+Two commands move them, each with an idempotency key, the administrator role and the second
+factor, like the lead limit. Limits uses the first to assign an account of no group, then focuses
+the account's new "Group: X" line. The project page uses the second to put a project of no group
+on an account: the chips only pick, and "Put in <group>" applies the pick, so an arrow key moves
+nothing on its own; focus then goes to the checked chip. Once the project has a group, a chip
+applies at once, as before. Moving an assigned account or project to another group has no screen:
+send the command.
+
+`engine.account.group` with `{ "account": "client", "group": "<id>", "expected": null }` assigns
+an account to a group, or moves it. `expected` is its group now, `null` for none. It writes the
+`account_groups` row, an `audit_events` row of kind `account.group_set` with `{ account, old, new }`
+and an engine change notification, in one transaction, and answers `{ account, group, previous }`.
+
+`engine.project.group` with `{ "name": "financy", "group": "<id>", "account": "client",
+"expected": "<id>" }` moves a project to a group, on one of that group's accounts. It writes the
+`project_accounts` row, an `audit_events` row of kind `project.group_set` with `{ project, old,
+new, oldAccount, newAccount }` and a change notification, and answers `{ name, group, account,
+previous, previousAccount }`.
+
+| Answer | Code                    | When                                                                       |
+| ------ | ----------------------- | -------------------------------------------------------------------------- |
+| 400    | `GROUP_INVALID`         | The payload is not exactly the shape above, or the group is no UUID.       |
+| 404    |                         | `engine.project.group` only: no project with a page has `name`, or its group is not one of the writer's. |
+| 404    | `GROUP_NOT_FOUND`       | The group is not live or not one of the writer's; for an account, also when the host does not know it or its group now is not the writer's. |
+| 200    |                         | It is there already: nothing written.                                      |
+| 409    | `GROUP_CHANGED`         | Its group now is not `expected`; `details.current` holds it.               |
+| 409    | `ACCOUNT_IN_USE`        | `engine.account.group` only: a project runs on the account. Move that project first. |
+| 400    | `ACCOUNT_OTHER_GROUP`   | `engine.project.group` only: `account` is not one of the group's.          |
+| 400    | `ACCOUNT_NOT_SIGNED_IN` | `engine.project.group` only: the host has no sign-in for `account`.        |
+
+Add project offers only the accounts of the writer's groups, and the new project joins its
+account's group; an account of no group answers `ACCOUNT_NO_GROUP` (400).
+
+### The migration
+
+`t_2026_11_27_221054_group_accounts.sql` gave every existing account and project the owner's group:
+the oldest live group of the oldest live administrator, made as "Personal" with them as its owner
+when they owned none. Every account in `engine_accounts` or `project_accounts` went to that group.
+Every project kept the account it had; a registered project with no row (in `engine_projects`,
+`projects_added` or `v_lead_limits`) got `personal`, the account it already ran on, so no running
+project changed account. A database with no engine data gets nothing; one with engine data and no
+administrator stops the migration with an error.
 
 ## Set a project live
 

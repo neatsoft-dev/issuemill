@@ -32,7 +32,7 @@ export const PROJECTS_TEXT = {
   subtitle: `Each project's account, lead limit, queue and spend`,
   caption: `Projects`,
   project: `Project`,
-  account: `Account`,
+  account: `Account · group`,
   running: `Running`,
   queued: `Queued`,
   needsYou: `Needs you`,
@@ -54,6 +54,8 @@ export const PROJECTS_TEXT = {
   needsYouCount: (n: number, text: string) => `${text} need${n === 1 ? `s` : ``} you`,
   /** An account the host has no sign-in for: none of its projects' runs start. */
   noSignIn: `no sign-in`,
+  /** A project of no group, so with no account: none of its runs start. */
+  noAccount: `No account`,
 } as const
 
 /** A link or button alone on its line: the house touch target (ui-layout rule 8). */
@@ -199,7 +201,12 @@ function ProjectsTable(
   const format = useFormat()
   const signedOut = new Set(accounts.filter((a) => !a.signedIn).map((a) => a.name))
   const account = (row: ProjectListRow, extra = ``) => (
-    <AccountName name={row.account} signedIn={!signedOut.has(row.account)} class={extra} />
+    <AccountName
+      name={row.account}
+      group={row.group?.name ?? null}
+      signedIn={row.account === null || !signedOut.has(row.account)}
+      class={extra}
+    />
   )
   const columns: DataTableColumn<ProjectListRow, `name`>[] = [
     {
@@ -286,14 +293,32 @@ function ProjectsTable(
   )
 }
 
-/** An account's name, with "no sign-in" in the danger tone when the host has none for it. */
+/**
+ * An account's name and its group, with "no sign-in" in the danger tone when the host has none for
+ * it, and "no account" in the danger tone for a project of no group, whose runs never start.
+ */
 function AccountName(
-  { name, signedIn, class: extra }: { name: string; signedIn: boolean; class: string },
+  { name, group, signedIn, class: extra }: {
+    name: string | null
+    group: string | null
+    signedIn: boolean
+    class: string
+  },
 ): JSX.Element {
+  if (name === null) {
+    return (
+      <span class={`whitespace-nowrap text-danger ${extra}`} data-e2e="projects-row-account">
+        {PROJECTS_TEXT.noAccount}
+      </span>
+    )
+  }
   return (
     <bdi class={`whitespace-nowrap ${extra}`} translate={false} data-e2e="projects-row-account">
       {name}
       {signedIn ? null : <span class="text-danger">{` · ${PROJECTS_TEXT.noSignIn}`}</span>}
+      {group === null
+        ? null
+        : <span class="text-muted" data-e2e="projects-row-group">{` · ${group}`}</span>}
     </bdi>
   )
 }

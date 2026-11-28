@@ -58,7 +58,19 @@ export const PROJECT_TEXT = {
   noSignInTitle: (name: string) => `No sign-in for account ${name}`,
   noSignInBody: (name: string) =>
     `No run of this project starts until you run claude-as ${name} --setup on this machine, or pick another account.`,
-  noAccounts: `No account has a sign-in on this machine. Run claude-as <name> --setup first.`,
+  groupAccounts: (group: string) => `In group ${group}. Only its accounts are offered.`,
+  groupNoAccounts: (group: string) =>
+    `In group ${group}, which has no account with a sign-in. Assign one to it on Limits.`,
+  notStartingTitle: `No run of this project starts`,
+  noGroupTitle: `This project belongs to no group`,
+  noGroupBody:
+    `No run of it starts until it has an account. Pick one, then confirm: the project joins that account's group.`,
+  groupApply: (group: string) => `Put in ${group}`,
+  groupApplyNone: `Pick an account first`,
+  noGroupNone: `No group you belong to has an account with a sign-in. Assign one on Limits first.`,
+  groupChoice: (account: string, group: string) => `${account} · ${group}`,
+  groupSet: (group: string) => `Project moved to ${group}.`,
+  groupFailed: `Couldn't move the project. Check your connection, then try again.`,
   queueTitle: (n: number) => `Queue · ${n}`,
   queueEmpty: `The queue is empty. Open issues join it at the lead's next check.`,
   waitsOn: `Waits on`,

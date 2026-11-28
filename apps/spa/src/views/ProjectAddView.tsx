@@ -26,6 +26,7 @@ const REFUSALS: Record<string, ProjectAddError[`kind`]> = {
   PROJECT_NO_CHECKOUT: `no_checkout`,
   ACCOUNT_INVALID: `no_account`,
   ACCOUNT_NOT_SIGNED_IN: `not_signed_in`,
+  ACCOUNT_NO_GROUP: `no_group`,
 }
 
 /**
@@ -33,8 +34,8 @@ const REFUSALS: Record<string, ProjectAddError[`kind`]> = {
  * name is refused at once as it is typed; a valid one is checked with the API once typing pauses,
  * which says when it is a project already. A missing checkout is said only on submit. After an add
  * the person lands on the project's page, whose heading the route announcer focuses, and a toast
- * says the lead starts nothing there yet. The accounts on offer are the Projects read's signed-in
- * ones; the owner picks one, unless there is only one. Open dashboards refresh through the engine change hint
+ * says the lead starts nothing there yet. The accounts on offer are the signed-in ones of the
+ * person's groups, from the Projects read; the owner picks one, unless there is only one. Open dashboards refresh through the engine change hint
  * the add sends.
  */
 export function ProjectAddView() {
@@ -62,9 +63,12 @@ export function ProjectAddView() {
   }
   const offline = !network.online.value
   const read = engineProjectsStore.projects.value !== null
-  const accounts = read
-    ? engineProjectsStore.accounts.value.filter((row) => row.signedIn).map((row) => row.name)
-    : null
+  // The signed-in accounts of the person's groups: a project runs only on its own group's.
+  const groups = engineProjectsStore.groups.value
+  const groupOf = Object.fromEntries(
+    groups.flatMap((group) => group.accounts.map((name) => [name, group.name])),
+  )
+  const accounts = read ? Object.keys(groupOf).sort() : null
   const account = picked || (accounts?.length === 1 ? accounts[0] : ``)
 
   const refuse = (refusal: ProjectAddError) => {
@@ -107,6 +111,7 @@ export function ProjectAddView() {
       value={value}
       onValueChange={change}
       accounts={accounts}
+      groupOf={groupOf}
       accountsError={read ? null : engineProjectsStore.error.value}
       onAccountsRetry={() => void engineProjectsStore.refresh()}
       account={account}

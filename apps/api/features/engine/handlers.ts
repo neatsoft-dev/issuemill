@@ -1,12 +1,15 @@
 import { type } from "arktype"
 import {
   AccountBody,
+  AccountGroupBody,
   AddProjectBody,
   AnswerBody,
   type AnswerInput,
   BudgetBody,
   CeilingBody,
   EngineError,
+  type GroupScope,
+  inScope,
   LeadLimitBody,
   type LoadLimits,
   LoadLimitsBody,
@@ -14,6 +17,7 @@ import {
   PauseBody,
   type Priorities,
   PrioritiesBody,
+  ProjectGroupBody,
   ProjectLiveBody,
   ProjectName,
   projectRepo,
@@ -28,6 +32,10 @@ import type { SendMessageOutcome } from "@server/engine-runs/message-request.ts"
 import type { AskStopOutcome } from "@server/engine-runs/stop-request.ts"
 import type { SetAccountOutcome } from "@server/engine-settings/account.ts"
 import type { AddProjectOutcome } from "@server/engine-settings/add-project.ts"
+import type {
+  SetAccountGroupOutcome,
+  SetProjectGroupOutcome,
+} from "@server/engine-settings/groups.ts"
 import type { SetBudgetOutcome } from "@server/engine-settings/budget.ts"
 import type { SetLeadLimitOutcome } from "@server/engine-settings/lead-limit.ts"
 import type { SetPauseOutcome } from "@server/engine-settings/pause.ts"
@@ -37,6 +45,7 @@ import type { SetCeilingOutcome } from "@server/engine-settings/ceiling.ts"
 import type { SetLoadLimitsOutcome } from "@server/engine-settings/load-limits.ts"
 import type { SetPrioritiesOutcome } from "@server/engine-settings/priorities.ts"
 import type {
+  EngineAccountGroupCommand,
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
   EngineBudgetSetCommand,
@@ -46,6 +55,7 @@ import type {
   EnginePrioritiesSetCommand,
   EngineProjectAccountCommand,
   EngineProjectAddCommand,
+  EngineProjectGroupCommand,
   EngineProjectLeadLimitCommand,
   EngineProjectLiveCommand,
   EngineProjectStopCommand,
@@ -66,15 +76,51 @@ export interface EngineHandlerDependencies {
   stopRun(id: string, now: boolean, actor: AnswerActor, at: Date): Promise<AskStopOutcome>
   /** Records the trimmed message `text` to run `id` at `at`, with its audit row. */
   messageRun(id: string, text: string, actor: AnswerActor, at: Date): Promise<SendMessageOutcome>
-  /** Registers a valid repository name as `spy4x/<name>` on `account`, with its audit row. */
-  addProject(name: string, account: string, actor: AnswerActor): Promise<AddProjectOutcome>
-  /** Sets a project's account to `value` when it is `expected` now, with its audit row. */
+  /**
+   * What person `userId` may see and change (docs/engine-projects.md, "Groups"): the live groups
+   * they are a member of, and what belongs to no group when they are an administrator.
+   */
+  scopeOf(userId: number): Promise<GroupScope>
+  /** The group of project `name` now; `null` when it has none, or no project has the name. */
+  projectGroupOf(name: string): Promise<string | null>
+  /**
+   * Registers a valid repository name as `spy4x/<name>` on `account`, in that account's group,
+   * with its audit row; an account of a group outside `scope` is not on offer.
+   */
+  addProject(
+    name: string,
+    account: string,
+    actor: AnswerActor,
+    scope: GroupScope,
+  ): Promise<AddProjectOutcome>
+  /**
+   * Sets a project's account to `value`, one of its group's, when it is `expected` now, with its
+   * audit row; a project outside `scope` is not found.
+   */
   setProjectAccount(
     name: string,
     value: string,
     expected: string,
     actor: AnswerActor,
+    scope: GroupScope,
   ): Promise<SetAccountOutcome>
+  /** Assigns or moves `account` to `group` when its group is `expected` now, with its audit row. */
+  setAccountGroup(
+    account: string,
+    group: string,
+    expected: string | null,
+    actor: AnswerActor,
+    scope: GroupScope,
+  ): Promise<SetAccountGroupOutcome>
+  /** Moves project `name` to `group` on `account` when its group is `expected` now. */
+  setProjectGroup(
+    name: string,
+    group: string,
+    account: string,
+    expected: string | null,
+    actor: AnswerActor,
+    scope: GroupScope,
+  ): Promise<SetProjectGroupOutcome>
   /** Sets a project's lead limit to `value` when it is `expected` now, with its audit row. */
   setLeadLimit(
     name: string,
@@ -150,6 +196,22 @@ async function administrator(
     throw new EngineError(`ENGINE_ADMIN_ONLY`)
   }
   return { userId: data.actor.userId, requestId: data.requestId }
+}
+
+/**
+ * The writer's scope, after refusing project `name` with `PROJECT_NOT_FOUND` when its group is not
+ * one they are a member of: to someone outside its group, a project does not exist.
+ */
+async function memberScope(
+  dependencies: EngineHandlerDependencies,
+  data: EngineWritePayload,
+  name: string,
+): Promise<GroupScope> {
+  const scope = await dependencies.scopeOf(data.actor.userId)
+  if (!inScope(scope, await dependencies.projectGroupOf(name))) {
+    throw new EngineError(`PROJECT_NOT_FOUND`)
+  }
+  return scope
 }
 
 /**
@@ -266,7 +328,9 @@ export function createEngineRunMessageHandler(
  * `engine.project.add`: registers `spy4x/<name>` at lead limit 0 with `{ name }` and answers
  * `{ name, repo }`. A payload that is not exactly a `RepositoryName` under `name` is
  * `PROJECT_NAME_INVALID`; a name registered already is `PROJECT_EXISTS`; a name with no checkout
- * on the host is `PROJECT_NO_CHECKOUT`. Each refusal writes nothing.
+ * on the host is `PROJECT_NO_CHECKOUT`; an account no group owns yet is `ACCOUNT_NO_GROUP`, and one
+ * with no sign-in or of a group the writer is not a member of is `ACCOUNT_NOT_SIGNED_IN`. The
+ * project joins its account's group. Each refusal writes nothing.
  */
 export function createEngineProjectAddHandler(
   dependencies: EngineHandlerDependencies,
@@ -280,10 +344,12 @@ export function createEngineProjectAddHandler(
       const accountBad = !(named instanceof type.errors)
       throw new EngineError(accountBad ? `ACCOUNT_INVALID` : `PROJECT_NAME_INVALID`)
     }
-    const outcome = await dependencies.addProject(body.name, body.account, actor)
+    const scope = await dependencies.scopeOf(data.actor.userId)
+    const outcome = await dependencies.addProject(body.name, body.account, actor, scope)
     if (outcome === `exists`) throw new EngineError(`PROJECT_EXISTS`)
     if (outcome === `no_checkout`) throw new EngineError(`PROJECT_NO_CHECKOUT`)
     if (outcome === `not_offered`) throw new EngineError(`ACCOUNT_NOT_SIGNED_IN`)
+    if (outcome === `no_group`) throw new EngineError(`ACCOUNT_NO_GROUP`)
     return { name: body.name, repo: projectRepo(body.name), account: body.account }
   }
 }
@@ -298,10 +364,12 @@ function omitAccount(payload: unknown): unknown {
 /**
  * `engine.project.account`: sets project `name`'s account with `{ name, value, expected }` (an
  * `AccountBody` beside the name) and answers the `ProjectAccountChange`. A name that is not a
- * `ProjectName`, or that no project with a page has, is `PROJECT_NOT_FOUND`; a payload that is no
- * object, or whose value is no `AccountName`, is `ACCOUNT_INVALID`; an account that is not
- * `expected` now is `ACCOUNT_CHANGED` with the account now; one with no token file on the host is
- * `ACCOUNT_NOT_SIGNED_IN`. A `value` equal to the account now writes nothing.
+ * `ProjectName`, that no project with a page has, or whose group the writer is not a member of, is
+ * `PROJECT_NOT_FOUND`; a project with no account (no group) is `PROJECT_NO_GROUP`; a payload that
+ * is no object, or whose value is no `AccountName`, is `ACCOUNT_INVALID`; an account that is not
+ * `expected` now is `ACCOUNT_CHANGED` with the account now; one of another group is
+ * `ACCOUNT_OTHER_GROUP`; one with no token file on the host is `ACCOUNT_NOT_SIGNED_IN`. A `value`
+ * equal to the account now writes nothing.
  */
 export function createEngineProjectAccountHandler(
   dependencies: EngineHandlerDependencies,
@@ -313,17 +381,115 @@ export function createEngineProjectAccountHandler(
     const { name: given, ...rest } = payload
     const name = ProjectName(given)
     if (name instanceof type.errors) throw new EngineError(`PROJECT_NOT_FOUND`)
+    const scope = await memberScope(dependencies, data, name)
     const body = AccountBody(rest)
     if (body instanceof type.errors) throw new EngineError(`ACCOUNT_INVALID`)
-    const result = await dependencies.setProjectAccount(name, body.value, body.expected, actor)
+    const result = await dependencies.setProjectAccount(
+      name,
+      body.value,
+      body.expected,
+      actor,
+      scope,
+    )
     switch (result.outcome) {
       case `set`:
       case `unchanged`:
         return result.change
       case `not_found`:
         throw new EngineError(`PROJECT_NOT_FOUND`)
+      case `no_group`:
+        throw new EngineError(`PROJECT_NO_GROUP`)
       case `changed`:
         throw new EngineError(`ACCOUNT_CHANGED`, result.current)
+      case `other_group`:
+        throw new EngineError(`ACCOUNT_OTHER_GROUP`)
+      case `not_offered`:
+        throw new EngineError(`ACCOUNT_NOT_SIGNED_IN`)
+    }
+  }
+}
+
+/**
+ * `engine.account.group`: assigns a Claude account to a group, or moves it to another, with an
+ * `AccountGroupBody` `{ account, group, expected }` and answers the `AccountGroupChange`. A payload
+ * that is no `AccountGroupBody` is `GROUP_INVALID`; an account neither on the host nor in a group,
+ * a group that is not live, or a group (target or current) the writer is not a member of, is
+ * `GROUP_NOT_FOUND`; a group now that is not `expected` is `GROUP_CHANGED`; an account a project
+ * still runs on is `ACCOUNT_IN_USE`, since that project would be left on another group's account.
+ * Each refusal writes nothing.
+ */
+export function createEngineAccountGroupHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EngineAccountGroupCommand> {
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const body = AccountGroupBody(data.payload)
+    if (body instanceof type.errors) throw new EngineError(`GROUP_INVALID`)
+    const scope = await dependencies.scopeOf(data.actor.userId)
+    const result = await dependencies.setAccountGroup(
+      body.account,
+      body.group,
+      body.expected,
+      actor,
+      scope,
+    )
+    switch (result.outcome) {
+      case `set`:
+      case `unchanged`:
+        return result.change
+      case `not_found`:
+        throw new EngineError(`GROUP_NOT_FOUND`)
+      case `changed`:
+        throw new EngineError(`GROUP_CHANGED`, result.current)
+      case `in_use`:
+        throw new EngineError(`ACCOUNT_IN_USE`)
+    }
+  }
+}
+
+/**
+ * `engine.project.group`: moves project `name` to another group, onto one of that group's
+ * accounts, with `{ name, group, account, expected }` (a `ProjectGroupBody` beside the name) and
+ * answers the `ProjectGroupChange`. A name that is not a `ProjectName`, that no project with a
+ * page has, or whose group the writer is not a member of, is `PROJECT_NOT_FOUND`; a payload that is
+ * no object or no `ProjectGroupBody` is `GROUP_INVALID`; a group that is not live or not one of the
+ * writer's is `GROUP_NOT_FOUND`; a group now that is not `expected` is `GROUP_CHANGED`; an account
+ * outside the target group is `ACCOUNT_OTHER_GROUP`; one with no sign-in is
+ * `ACCOUNT_NOT_SIGNED_IN`. Each refusal writes nothing.
+ */
+export function createEngineProjectGroupHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EngineProjectGroupCommand> {
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const payload = NamedPayload(data.payload)
+    if (payload instanceof type.errors) throw new EngineError(`GROUP_INVALID`)
+    const { name: given, ...rest } = payload
+    const name = ProjectName(given)
+    if (name instanceof type.errors) throw new EngineError(`PROJECT_NOT_FOUND`)
+    const scope = await memberScope(dependencies, data, name)
+    const body = ProjectGroupBody(rest)
+    if (body instanceof type.errors) throw new EngineError(`GROUP_INVALID`)
+    const result = await dependencies.setProjectGroup(
+      name,
+      body.group,
+      body.account,
+      body.expected,
+      actor,
+      scope,
+    )
+    switch (result.outcome) {
+      case `set`:
+      case `unchanged`:
+        return result.change
+      case `not_found`:
+        throw new EngineError(`PROJECT_NOT_FOUND`)
+      case `group_not_found`:
+        throw new EngineError(`GROUP_NOT_FOUND`)
+      case `changed`:
+        throw new EngineError(`GROUP_CHANGED`, result.current)
+      case `other_group`:
+        throw new EngineError(`ACCOUNT_OTHER_GROUP`)
       case `not_offered`:
         throw new EngineError(`ACCOUNT_NOT_SIGNED_IN`)
     }
@@ -348,6 +514,7 @@ export function createEngineProjectLeadLimitHandler(
     const { name: given, ...rest } = payload
     const name = ProjectName(given)
     if (name instanceof type.errors) throw new EngineError(`PROJECT_NOT_FOUND`)
+    await memberScope(dependencies, data, name)
     const body = LeadLimitBody(rest)
     if (body instanceof type.errors) throw new EngineError(`LEAD_LIMIT_INVALID`)
     const result = await dependencies.setLeadLimit(name, body.value, body.expected, actor)
@@ -426,6 +593,7 @@ export function createEngineProjectLiveHandler(
     const { name: given, ...rest } = payload
     const name = ProjectName(given)
     if (name instanceof type.errors) throw new EngineError(`PROJECT_NOT_FOUND`)
+    await memberScope(dependencies, data, name)
     const body = ProjectLiveBody(rest)
     if (body instanceof type.errors) throw new EngineError(`PROJECT_LIVE_INVALID`)
     const result = await dependencies.setProjectLive(name, body.live, actor)
@@ -452,6 +620,7 @@ export function createEngineProjectStopHandler(
     const { name: given, ...rest } = payload
     const name = ProjectName(given)
     if (name instanceof type.errors) throw new EngineError(`PROJECT_NOT_FOUND`)
+    await memberScope(dependencies, data, name)
     const body = ProjectStopBody(rest)
     if (body instanceof type.errors) throw new EngineError(`PROJECT_STOP_INVALID`)
     const result = await dependencies.setProjectStop(name, body.value, body.expected, actor)

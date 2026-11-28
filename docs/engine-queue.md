@@ -221,7 +221,8 @@ The rest runs in one transaction; another tick running at the same time makes th
    join only the plan of the first focus repository on the same Claude account, so they rank in
    that plan and a planning run, which signs in as its project's account, never reads or orders
    another account's issues. A repository's account is that of the project whose repository it
-   is, else `personal`; with no focus repository on that account its issues are planned nowhere.
+   is; repositories with none (the shadow plan, which reads no accounts) count as one account.
+   With no focus repository on its account, a repository's issues are planned nowhere.
    A lead run signs in as its issue's own repository's account whichever plan holds the issue
    (`libs/server/engine-runs/lifecycle.ts`). A `p1-tooling` issue of the planned
    milestone keeps its place but takes the source `milestone:<title>`. The plan moves past a

@@ -14,9 +14,10 @@
  */
 import type { JSX } from "preact"
 import { useEffect, useRef, useState } from "preact/hooks"
-import { Button } from "@spy4x/preact-ui/button"
+import { Button, buttonClasses } from "@spy4x/preact-ui/button"
 import { Card } from "@spy4x/preact-ui/card"
 import { ConfirmDialog } from "@spy4x/preact-ui/confirm-dialog"
+import { Dropdown, DropdownItem } from "@spy4x/preact-ui/dropdown"
 import { EmptyState } from "@spy4x/preact-ui/empty-state"
 import { ErrorState } from "@spy4x/preact-ui/error-state"
 import { Field } from "@spy4x/preact-ui/field"
@@ -33,6 +34,7 @@ import { ToggleSwitch } from "@spy4x/preact-ui/toggle-switch"
 import {
   type AccountUsage,
   type EngineProjectList,
+  type GroupRef,
   type LoadLimits,
   MAX_LEAD_CEILING,
   MAX_LOAD_COUNT,
@@ -174,6 +176,12 @@ export interface LimitsScreenProps {
   changes?: SettingChanges | null
   /** Every Claude account with its projects and last usage reading; none hides the group. */
   accounts?: readonly AccountUsage[]
+  /** The groups an account of no group may be assigned to; absent, none is offered. */
+  groups?: readonly GroupRef[]
+  /** Assigns `account`, of no group, to `group`; absent, no Assign menu shows. */
+  onAssignAccount?: (account: string, group: string) => void
+  /** Why the last assignment was refused, or `null`. */
+  assignMessage?: string | null
 }
 
 /**
@@ -250,7 +258,7 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
                   description={T.accountsHelp(SESSION_STOP, WEEKLY_STOP)}
                   dataE2E="limits-accounts"
                 >
-                  <AccountList accounts={props.accounts} />
+                  <AccountList {...props} accounts={props.accounts} />
                 </SettingGroup>
               )
               : null}
@@ -588,70 +596,132 @@ function BudgetList(
  * {@link USAGE_ACCOUNT} with its usage unknown, since then its projects start nothing. Another
  * account with no recent reading from its runs says its projects start unchecked.
  */
-function AccountList({ accounts }: { accounts: readonly AccountUsage[] }): JSX.Element {
+function AccountList(
+  { accounts, groups = [], onAssignAccount, assignMessage = null, online }: LimitsScreenProps & {
+    accounts: readonly AccountUsage[]
+  },
+): JSX.Element {
   const format = useFormat()
+  const list = useRef<HTMLDivElement>(null)
+  // The account just assigned: its trigger leaves, so focus goes to its new "Group: X" line.
+  const assigned = useRef<string | null>(null)
+  useEffect(() => {
+    const name = assigned.current
+    if (name === null) return
+    if (!accounts.some((account) => account.name === name && account.group !== null)) return
+    assigned.current = null
+    const lines = list.current?.querySelectorAll<HTMLElement>(`[data-account-group]`) ?? []
+    ;[...lines].find((line) => line.getAttribute(`data-account-group`) === name)?.focus()
+  }, [accounts])
   return (
-    <SettingList>
-      {accounts.map((account) => {
-        const usage = account.usage
-        const read = account.name === USAGE_ACCOUNT
-        const over = usage !== null &&
-          (usage.session >= SESSION_STOP || usage.weekly >= WEEKLY_STOP)
-        const warning = !account.signedIn
-          ? T.accountNoSignIn
-          : account.hold !== null
-          ? null
-          : over
-          ? T.accountOver
-          : usage === null && read
-          ? T.accountUnknown
-          : null
-        return (
-          <SettingRow
-            key={account.name}
-            label={account.name}
-            value={
-              <span class="flex flex-col gap-1">
-                {usage === null
-                  ? read ? null : <span class="text-muted">{T.accountNotRead}</span>
-                  : (
-                    <span class="tabular-nums" data-e2e="limits-account-usage">
-                      {T.accountUsage(usage.session, usage.weekly)}
-                      <span class="text-xs text-muted">
-                        {` · ${T.accountRead} `}
-                        <When at={usage.readAt} />
+    <div ref={list} class="contents">
+      <SettingList>
+        {accounts.map((account) => {
+          const usage = account.usage
+          const read = account.name === USAGE_ACCOUNT
+          const over = usage !== null &&
+            (usage.session >= SESSION_STOP || usage.weekly >= WEEKLY_STOP)
+          const warning = !account.signedIn
+            ? T.accountNoSignIn
+            : account.hold !== null
+            ? null
+            : over
+            ? T.accountOver
+            : usage === null && read
+            ? T.accountUnknown
+            : null
+          return (
+            <SettingRow
+              key={account.name}
+              label={account.name}
+              value={
+                <span class="flex flex-col gap-1">
+                  {usage === null
+                    ? read ? null : <span class="text-muted">{T.accountNotRead}</span>
+                    : (
+                      <span class="tabular-nums" data-e2e="limits-account-usage">
+                        {T.accountUsage(usage.session, usage.weekly)}
+                        <span class="text-xs text-muted">
+                          {` · ${T.accountRead} `}
+                          <When at={usage.readAt} />
+                        </span>
                       </span>
-                    </span>
-                  )}
-                {account.hold === null
-                  ? null
-                  : (
-                    <span class="text-sm text-warning" data-e2e="limits-account-hold">
-                      {`${T.accountHeld} `}
-                      <time dateTime={account.hold.until}>
-                        {format.dateTime(account.hold.until)}
-                      </time>.
-                    </span>
-                  )}
-                {warning === null
-                  ? null
-                  : (
-                    <span class="text-sm text-danger" data-e2e="limits-account-warning">
-                      {warning}
-                    </span>
-                  )}
-                <span class="text-xs text-muted wrap-anywhere" dir="auto">
-                  {account.projects.length === 0
-                    ? T.accountNoProjects
-                    : T.accountProjects(account.projects.join(`, `))}
+                    )}
+                  {account.hold === null
+                    ? null
+                    : (
+                      <span class="text-sm text-warning" data-e2e="limits-account-hold">
+                        {`${T.accountHeld} `}
+                        <time dateTime={account.hold.until}>
+                          {format.dateTime(account.hold.until)}
+                        </time>.
+                      </span>
+                    )}
+                  {warning === null
+                    ? null
+                    : (
+                      <span class="text-sm text-danger" data-e2e="limits-account-warning">
+                        {warning}
+                      </span>
+                    )}
+                  {account.group === null
+                    ? (
+                      <span class="text-sm text-danger" data-e2e="limits-account-no-group">
+                        {T.accountNoGroup}
+                      </span>
+                    )
+                    : (
+                      <span
+                        class="text-xs text-muted wrap-anywhere outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                        data-e2e="limits-account-group"
+                        data-account-group={account.name}
+                        tabIndex={-1}
+                      >
+                        <bdi>{T.accountGroup(account.group.name)}</bdi>
+                      </span>
+                    )}
+                  <span class="text-xs text-muted wrap-anywhere" dir="auto">
+                    {account.projects.length === 0
+                      ? T.accountNoProjects
+                      : T.accountProjects(account.projects.join(`, `))}
+                  </span>
                 </span>
-              </span>
-            }
-            dataE2E="limits-account-row"
-          />
-        )
-      })}
-    </SettingList>
+              }
+              action={account.group === null && onAssignAccount
+                ? (
+                  groups.length === 0
+                    ? <span class="text-sm text-muted">{T.assignNoGroups}</span>
+                    : (
+                      <Dropdown
+                        trigger={T.assignGroup}
+                        triggerLabel={T.assignGroupFor(account.name)}
+                        triggerClasses={`${buttonClasses(`secondary`, `sm`)} ${TAP}`}
+                        triggerDataE2E={`limits-account-assign-${account.name}`}
+                      >
+                        {groups.map((group) => (
+                          <DropdownItem
+                            key={group.id}
+                            dataE2E={`limits-account-assign-group`}
+                            disabled={!online}
+                            onClick={() => {
+                              assigned.current = account.name
+                              onAssignAccount(account.name, group.id)
+                            }}
+                          >
+                            <bdi>{group.name}</bdi>
+                          </DropdownItem>
+                        ))}
+                      </Dropdown>
+                    )
+                )
+                : undefined}
+              dataE2E="limits-account-row"
+            />
+          )
+        })}
+      </SettingList>
+      <ErrorState message={assignMessage} dataE2E="limits-account-message" />
+    </div>
   )
 }
 

@@ -106,7 +106,9 @@ export interface DevRouteDeps {
  * `POST /engine-checkout` with `{ name }` records a checkout of `spy4x/<name>` on the host, as a
  * mirror pass does, so the "Add project" e2e spec can add a project. With `account`, it also records
  * a sign-in for that Claude account in `engine_accounts`, as the dispatcher does when it finds the
- * account's token file, and announces the change. It answers `{ success }`.
+ * account's token file, and announces the change. With `login` too, an account in no group yet
+ * goes to that user's oldest group they own, as an administrator assigns it on Limits. It answers
+ * `{ success }`.
  *
  * `GET /free-plan` answers `{ allowsNothing }`: whether billing is on and the free plan allows
  * nothing. The e2e sign-up fixture then puts each new group on the paid plan, so the specs run on
@@ -376,12 +378,24 @@ export function createDevRoute(deps: DevRouteDeps) {
       await deps.sql`
         INSERT INTO engine_checkouts (name, seen_at) VALUES (${validation.data.name}, NOW())
         ON CONFLICT (name) DO UPDATE SET seen_at = EXCLUDED.seen_at`
-      const { account } = validation.data
+      const { account, login } = validation.data
+      const key = login === undefined ? null : await findPasswordKey(deps, login)
+      if (login !== undefined && !key) {
+        return errorResponse(c, `not_found`, { message: "No such user" })
+      }
       if (account) {
         await deps.sql.begin(async (tx) => {
           await tx`
             INSERT INTO engine_accounts (account, seen_at) VALUES (${account}, NOW())
             ON CONFLICT (account) DO NOTHING`
+          if (key) {
+            await tx`
+              INSERT INTO account_groups (account, group_id, updated_by)
+              SELECT ${account}, id, ${key.userId} FROM groups
+               WHERE owner_user_id = ${key.userId} AND deleted_at IS NULL
+               ORDER BY created_at, id LIMIT 1
+              ON CONFLICT (account) DO NOTHING`
+          }
           await announceEngineChange(tx, 1)
         })
       }
@@ -524,7 +538,11 @@ const engineUnblockSchema = type({
 })
 
 /** The body of `POST /engine-checkout`. */
-const engineCheckoutSchema = type({ name: RepositoryName, "account?": AccountName })
+const engineCheckoutSchema = type({
+  name: RepositoryName,
+  "account?": AccountName,
+  "login?": authLoginSchema.get(`login`),
+})
 
 /** The body of `POST /set-role`. */
 const setRoleSchema = authLoginSchema.and({

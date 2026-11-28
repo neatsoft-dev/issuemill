@@ -64,6 +64,7 @@ import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, NO_FACTS, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import { applyMigrations } from "./migrations.ts"
+import { onAccount } from "./engine-groups.ts"
 
 /**
  * The dispatcher (docs/engine-queue.md, "When a pass runs") on a real Postgres with the mirror's
@@ -96,11 +97,12 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
   }
 }
 
-/** Registers `repo`, with a lead limit row of `leads` unless it is `null`. */
+/** Registers `repo` on `personal`, with a lead limit row of `leads` unless it is `null`. */
 async function project(sql: postgres.Sql, repo: string, leads: number | null) {
   const name = repo.split(`/`)[1]
   await sql`INSERT INTO engine_projects (name, repo, added_at, position)
     VALUES (${name}, ${repo}, ${NOW}, 0)`
+  await onAccount(sql, name, `personal`)
   if (leads !== null) {
     await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
       VALUES (${name}, ${leads}, ${NOW})`
@@ -448,8 +450,7 @@ Deno.test(`a run's reading lets a live tick start, and 90% of the session holds 
       await liveFinancy(sql)
       await sql`INSERT INTO engine_accounts (account) VALUES (${account})`
       if (account !== `personal`) {
-        await sql`INSERT INTO project_accounts (project, account, updated_by)
-          VALUES ('financy', ${account}, 1)`
+        await onAccount(sql, `financy`, account)
       }
       await runReported(sql, account, session)
       // A reading younger than 6 minutes: the fallback makes no call and writes nothing.
@@ -490,8 +491,7 @@ Deno.test(`an old reading at 95% of the session holds its account until that win
     await withSchema(async (sql) => {
       await liveFinancy(sql)
       await sql`INSERT INTO engine_accounts (account) VALUES ('neatsoft')`
-      await sql`INSERT INTO project_accounts (project, account, updated_by)
-        VALUES ('financy', 'neatsoft', 1)`
+      await onAccount(sql, `financy`, `neatsoft`)
       await saveUsage(sql, `neatsoft`, readEvents([line]).limits!, old)
       const { deps } = starter(sql, () => Promise.resolve())
       await startingPass(tickDeps(sql, NOW), { ...deps, now: () => NOW }, () => {})
@@ -2007,8 +2007,7 @@ Deno.test(`the trouble pushes read personal's live projects as held only while i
     await liveFinancy(sql)
     const deps = hostTroubleDeps(sql, () => Promise.reject(), () => NOW, () => {})
     const live = new Set([`financy`, `seed`])
-    await sql`INSERT INTO project_accounts (project, account, updated_by)
-      VALUES ('seed', 'neatsoft', 1)`
+    await onAccount(sql, `seed`, `neatsoft`)
     expect([...await deps.usageUnknown(live)]).toEqual([`financy`])
     await freshUsage(sql, new Date(NOW.getTime() - USAGE_MAX_AGE_MS))
     expect([...await deps.usageUnknown(live)]).toEqual([`financy`])

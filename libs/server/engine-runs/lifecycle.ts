@@ -24,7 +24,7 @@ import type { RunFilesPort } from "./files.ts"
 import { ingest } from "./ingest.ts"
 import { answerPushes, warnOver } from "./pushes.ts"
 import { DEFAULT_ACCOUNT, type FollowUpCause, noSignIn, projectOf, RunMode } from "@domain/engine"
-import { readProjectAccount } from "@server/engine-settings/account.ts"
+import { readRunAccount } from "@server/engine-settings/groups.ts"
 import {
   DEADLINE_WRAP_MIN_DEADLINE_SEC,
   DEADLINE_WRAP_SEC,
@@ -177,12 +177,15 @@ function pathWith(dir: string, path = ``): string {
 /**
  * Records a run, writes its brief and launches its unit. A unit that cannot start ends the run as
  * failed with an error event. A second lead on an issue a lead runs on is refused, and so is a run
- * whose project's account has no sign-in on the host (never another account instead): each leaves
- * no row, no files and no unit. The run signs in as its project's account, `personal` for a run of
- * no project.
+ * whose project has no account, whose account is in another group than the project, or whose
+ * account has no sign-in on the host (never another account instead): each leaves no row, no files
+ * and no unit, and other projects' runs go on. The run signs in as its project's account,
+ * `personal` for a run of no project (`readRunAccount`); the project page shows the same refusal.
  */
 export async function start(deps: EngineDeps, input: StartInput): Promise<Outcome> {
-  const account = await readProjectAccount(deps.sql, projectOf(input.issue ?? null, input.cwd))
+  const signIn = await readRunAccount(deps.sql, projectOf(input.issue ?? null, input.cwd))
+  if (signIn.problem !== null) return fail(signIn.problem)
+  const account = signIn.account
   if (await deps.accountToken(account) === null) return fail(noSignIn(account))
   const run: Run = {
     id: input.id ?? uuidV7(),

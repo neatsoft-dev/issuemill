@@ -21,7 +21,7 @@ import {
 import { ingest } from "@server/engine-runs/ingest.ts"
 import { LEAD_DEADLINE_SEC, leadInput, NO_WHY } from "@server/engine-queue/starter.ts"
 import { NO_FACTS } from "@server/engine-queue/testing/inputs.ts"
-import { PAUSE_SET_EVENT, RunMode } from "@domain/engine"
+import { accountOutsideGroup, noAccount, PAUSE_SET_EVENT, RunMode } from "@domain/engine"
 import {
   DEADLINE_WRAP_MIN_DEADLINE_SEC,
   DEADLINE_WRAP_SEC,
@@ -65,6 +65,7 @@ import {
 import { LIMIT_REFUSAL_EVENTS } from "@server/engine-runs/testing/limit-refusal.ts"
 import { type Push, PushKind } from "@server/engine-pushes/push.ts"
 import { applyMigrations } from "./migrations.ts"
+import { onAccount, otherGroup } from "./engine-groups.ts"
 
 /**
  * The run lifecycle (docs/engine-runs.md) on a real Postgres with every migration applied, with
@@ -104,6 +105,8 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
   try {
     await admin`CREATE SCHEMA ${admin(schema)}`
     await applyMigrations(sql)
+    // A project runs only on an account of its group: these runs' projects are on `personal`.
+    for (const project of [`seed`, `financy`]) await onAccount(sql, project, `personal`)
     await body(sql)
   } finally {
     await sql.end({ timeout: 5 })
@@ -300,11 +303,6 @@ Deno.test(`the unit and claude get the run id as both ENGINE_RUN_ID and AGENT_RU
   })
 })
 
-/** `project` runs on `account`, as `engine.project.account` writes it. */
-const onAccount = (sql: postgres.Sql, project: string, account: string) =>
-  sql`INSERT INTO project_accounts (project, account, updated_by)
-    VALUES (${project}, ${account}, 1)`
-
 const NEATSOFT_INPUT: StartInput = { ...INPUT, cwd: `/home/owner/sync/code/client-app` }
 
 Deno.test(`a run signs in as its project's account, and a run of no project as personal`, async () => {
@@ -368,6 +366,35 @@ Deno.test(`a project whose account has no token file starts no run and leaves no
     expect(w.runner.started).toEqual([])
     expect(w.files.files.size).toBe(0)
     // Another project keeps starting on its own account.
+    await started(w)
+    expect(w.runner.started.length).toBe(1)
+  })
+})
+
+Deno.test(`a project with no account starts no run, never on personal, and another project still starts`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const outcome = await start(w.deps, NEATSOFT_INPUT)
+    expect(outcome.body).toEqual({ success: false, error: noAccount(`client-app`) })
+    expect(await sql`SELECT id FROM runs`).toEqual([])
+    expect(w.runner.started).toEqual([])
+    await started(w)
+    expect(w.runner.started.length).toBe(1)
+  })
+})
+
+Deno.test(`a project whose account is in another group starts no run, even with the database's tie gone`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    await onAccount(sql, `client-app`, `neatsoft`)
+    // Only a lost constraint lets the pair drift; the supervisor still refuses it.
+    await sql`ALTER TABLE project_accounts DROP CONSTRAINT project_accounts_account_group_fkey`
+    const other = await otherGroup(sql)
+    await sql`UPDATE account_groups SET group_id = ${other} WHERE account = 'neatsoft'`
+    const outcome = await start(w.deps, NEATSOFT_INPUT)
+    expect(outcome.body).toEqual({ success: false, error: accountOutsideGroup(`neatsoft`) })
+    expect(await sql`SELECT id FROM runs`).toEqual([])
+    expect(w.runner.started).toEqual([])
     await started(w)
     expect(w.runner.started.length).toBe(1)
   })

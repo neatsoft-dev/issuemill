@@ -1,0 +1,72 @@
+/// <reference lib="deno.ns" />
+import type postgres from "postgres"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
+
+/**
+ * What the engine integration tests share about groups (docs/engine-projects.md, "Groups"): one
+ * group that owns the engine's accounts and projects, made on first use, and a project put on one
+ * of its accounts the way `engine.project.account` leaves it.
+ */
+
+/** The name of the group {@link engineGroup} makes. */
+export const ENGINE_GROUP = `Engine tests`
+
+/** The name of the group {@link otherGroup} makes. */
+export const OTHER_GROUP = `Client`
+
+/** The id of the group named {@link ENGINE_GROUP}, made with an owner of its own when missing. */
+export const engineGroup = (sql: postgres.Sql): Promise<string> => namedGroup(sql, ENGINE_GROUP)
+
+/** A second group, {@link OTHER_GROUP}, made with an owner of its own when missing. */
+export const otherGroup = (sql: postgres.Sql): Promise<string> => namedGroup(sql, OTHER_GROUP)
+
+/** The id of the group called `name`, made with an owner of its own when missing. */
+async function namedGroup(sql: postgres.Sql, name: string): Promise<string> {
+  const [found] = await sql<{ id: string }[]>`SELECT id FROM groups WHERE name = ${name}`
+  if (found) return found.id
+  const id = uuidV7()
+  await sql`
+    WITH auth_user AS (INSERT INTO auth_users DEFAULT VALUES RETURNING id),
+      owner AS (INSERT INTO users (id) SELECT id FROM auth_user RETURNING id)
+    INSERT INTO groups (id, name, owner_user_id, created_by_user_id)
+    SELECT ${id}, ${name}, id, id FROM owner`
+  return id
+}
+
+/** Puts `account` in `group` (the engine's by default), unless it is in a group already. */
+export async function accountInGroup(
+  sql: postgres.Sql,
+  account: string,
+  group?: string,
+): Promise<void> {
+  const id = group ?? await engineGroup(sql)
+  await sql`
+    INSERT INTO account_groups (account, group_id, updated_by) VALUES (${account}, ${id}, 1)
+    ON CONFLICT (account) DO NOTHING`
+}
+
+/** Puts `project` on `account`, both in the account's group (the engine's when it has none). */
+export async function onAccount(
+  sql: postgres.Sql,
+  project: string,
+  account: string,
+): Promise<void> {
+  await accountInGroup(sql, account)
+  await sql`
+    INSERT INTO project_accounts (project, account, group_id, updated_by)
+    SELECT ${project}, account, group_id, 1 FROM account_groups WHERE account = ${account}
+    ON CONFLICT (project) DO UPDATE SET account = EXCLUDED.account, group_id = EXCLUDED.group_id`
+}
+
+/** Makes `userId` a member of `group` (the engine's by default), so its accounts and projects are in their scope. */
+export async function joinEngineGroup(
+  sql: postgres.Sql,
+  userId: number,
+  group?: string,
+): Promise<void> {
+  group ??= await engineGroup(sql)
+  await sql`
+    INSERT INTO group_members (group_id, user_id, role, added_by_user_id)
+    SELECT ${group}, ${userId}, 2, owner_user_id FROM groups WHERE id = ${group}
+    ON CONFLICT (group_id, user_id) DO NOTHING`
+}

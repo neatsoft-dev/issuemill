@@ -107,6 +107,12 @@ async function changeAccount(account: ProjectAccount, next: string, known: strin
   })
 }
 
+/** Puts a project of no group on `name` of `group` and, once it lands, says where in a toast. */
+async function assignGroup(account: ProjectAccount, group: string, name: string, label: string) {
+  if (!(await account.assign(group, name))) return
+  toasts.success({ id: ACCOUNT_TOAST, title: T.groupSet(label), body: T.accountNext })
+}
+
 /** Asks each of the project's runs going now to wrap up and stop, then says how that went. */
 async function stopAll(project: string): Promise<void> {
   stopping.value = true
@@ -169,6 +175,13 @@ export function ProjectView({ name }: { name: string }) {
       onLeadLimit={(next) => void changeLeadLimit(leadLimit, next, overview?.leadLimit ?? 0)}
       account={{ value: account.value.value, message: account.message.value }}
       onAccount={(next) => void changeAccount(account, next, overview?.account?.name ?? next)}
+      onGroup={(group, name) =>
+        void assignGroup(
+          account,
+          group,
+          name,
+          overview?.account?.groups.find((item) => item.id === group)?.name ?? group,
+        )}
       stopConfirm={stopConfirm.value}
       onStopConfirm={(open) => stopConfirm.value = open}
       stopping={stopping.value}

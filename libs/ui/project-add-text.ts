@@ -15,11 +15,13 @@ export const PROJECT_ADD_TEXT = {
     `A GitHub repository with a checkout on this machine. It starts with lead limit 0, so the lead does nothing there until you raise it.`,
   account: `Claude account`,
   accountHint: `Its runs sign in as this account, and count against its limits.`,
+  groupHint: `The project joins the account's group, and is offered only that group's accounts.`,
+  accountInGroup: (account: string, group: string) => `${account} · ${group}`,
   accountsLoading: `Reading the accounts on this machine…`,
   accountsFailed: (error: string) => `The accounts on this machine were not read: ${error}`,
   retry: `Try again`,
   noAccounts:
-    `No account has a sign-in on this machine. Run claude-as <name> --setup, then reload this page.`,
+    `No account of your groups has a sign-in on this machine. Run claude-as <name> --setup, assign it to a group on Limits, then reload this page.`,
   submit: `Add project`,
   submitting: `Adding…`,
   cancel: `Cancel`,
@@ -40,6 +42,7 @@ export type ProjectAddErrorKind =
   | `failed`
   | `no_account`
   | `not_signed_in`
+  | `no_group`
 
 /** A refusal and the name it is about, as typed when it was refused. */
 export interface ProjectAddError {
@@ -51,7 +54,11 @@ export interface ProjectAddError {
 export const FIELD_ERRORS: readonly ProjectAddErrorKind[] = [`invalid`, `exists`, `no_checkout`]
 
 /** The refusals that belong to the account chips, shown under them and tied to each one. */
-export const ACCOUNT_ERRORS: readonly ProjectAddErrorKind[] = [`no_account`, `not_signed_in`]
+export const ACCOUNT_ERRORS: readonly ProjectAddErrorKind[] = [
+  `no_account`,
+  `not_signed_in`,
+  `no_group`,
+]
 
 /** What a refusal says, with its name in it. */
 export function projectAddMessage({ kind, name }: ProjectAddError): string {
@@ -70,6 +77,8 @@ export function projectAddMessage({ kind, name }: ProjectAddError): string {
       return PROJECT_ADD_TEXT.pickAccount
     case `not_signed_in`:
       return `That account has no sign-in on this machine any more. Choose another one.`
+    case `no_group`:
+      return `That account belongs to no group yet. Assign it to one on Limits, or choose another.`
   }
 }
 

@@ -2,6 +2,7 @@ import { signal } from "@preact/signals"
 import type {
   AccountUsage,
   EngineProjectList,
+  GroupChoice,
   ProjectListRow,
   SettingChanges,
 } from "@domain/engine"
@@ -55,6 +56,8 @@ export function createEngineProjectsStore(
   const changes = signal<SettingChanges | null>(null)
   // Every account with its usage; empty until a read carries them (an older server never does).
   const accounts = signal<AccountUsage[]>([])
+  // The groups the person may put an account or a project in; empty until a read carries them.
+  const groups = signal<GroupChoice[]>([])
   const error = signal<string | null>(null)
   let opened = 0
   let reads = 0
@@ -76,6 +79,7 @@ export function createEngineProjectsStore(
         }
         changes.value = result.changes ?? null
         accounts.value = result.accounts ?? []
+        groups.value = result.groups ?? []
         error.value = null
       } else error.value = result.error
     } catch (cause) {
@@ -101,10 +105,11 @@ export function createEngineProjectsStore(
     engine.value = null
     changes.value = null
     accounts.value = []
+    groups.value = []
     error.value = null
   }
 
-  return { projects, engine, changes, accounts, error, refresh, open, reset }
+  return { projects, engine, changes, accounts, groups, error, refresh, open, reset }
 }
 
 export type EngineProjectsStore = ReturnType<typeof createEngineProjectsStore>

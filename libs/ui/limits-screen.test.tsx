@@ -36,6 +36,7 @@ const row = (over: Partial<ProjectListRow> = {}): ProjectListRow => ({
   spend7Micros: 0,
   live: false,
   account: `personal`,
+  group: null,
   ...over,
 })
 
@@ -273,6 +274,7 @@ describe(`The Claude accounts`, () => {
         {
           name: `neatsoft`,
           signedIn: true,
+          group: null,
           projects: [`ringmaster-next`],
           usage: { session: 92, weekly: 40, readAt: READ_AT },
           hold: null,
@@ -280,6 +282,7 @@ describe(`The Claude accounts`, () => {
         {
           name: `client`,
           signedIn: true,
+          group: null,
           projects: [`financy`, `seed`],
           usage: null,
           hold: null,
@@ -287,6 +290,7 @@ describe(`The Claude accounts`, () => {
         {
           name: `other`,
           signedIn: false,
+          group: null,
           projects: [],
           usage: { session: 1, weekly: 2, readAt: READ_AT },
           hold: null,
@@ -307,12 +311,74 @@ describe(`The Claude accounts`, () => {
     expect(texts[2]).toContain(`No project runs on it.`)
   })
 
+  it(`names each account's group, and offers an unassigned one the groups to assign it to`, async () => {
+    const assigned: [string, string][] = []
+    const groups = [
+      { id: `01900000-0000-7000-8000-0000000000a1`, name: `Personal` },
+      { id: `01900000-0000-7000-8000-0000000000a2`, name: `Client` },
+    ]
+    const base = { signedIn: true, projects: [], usage: null, hold: null }
+    await mount({
+      accounts: [
+        { ...base, name: `neatsoft`, group: groups[0] },
+        { ...base, name: `fresh`, group: null },
+      ],
+      groups,
+      onAssignAccount: (account, group) => assigned.push([account, group]),
+    })
+    expect(text(`limits-account-group`)).toBe(`Group: Personal`)
+    expect(text(`limits-account-no-group`)).toBe(
+      `No group: it is offered to no project until you assign it.`,
+    )
+    // Only the unassigned account gets the menu, named for it.
+    expect(one(`limits-account-assign-neatsoft`)).toBeNull()
+    const trigger = one(`limits-account-assign-fresh`)
+    expect(trigger?.getAttribute(`aria-label`)).toBe(`Assign to group: fresh`)
+    await click(trigger)
+    const items = all(`limits-account-assign-group`)
+    expect(items.map((item) => item.textContent)).toEqual([`Personal`, `Client`])
+    await click(items[1])
+    expect(assigned).toEqual([[`fresh`, groups[1].id]])
+  })
+
+  it(`moves focus to the account's new group line once its assign menu is gone`, async () => {
+    const group = { id: `01900000-0000-7000-8000-0000000000a1`, name: `Personal` }
+    const base = { name: `fresh`, signedIn: true, projects: [], usage: null, hold: null }
+    const onAssignAccount = () => {}
+    await mount({ accounts: [{ ...base, group: null }], groups: [group], onAssignAccount })
+    await click(one(`limits-account-assign-fresh`))
+    await click(all(`limits-account-assign-group`)[0])
+    await mount({ accounts: [{ ...base, group }], groups: [group], onAssignAccount })
+    expect(one(`limits-account-assign-fresh`)).toBeNull()
+    // Compared as strings: a failing diff of two DOM nodes runs out of memory.
+    expect(document.activeElement?.getAttribute(`data-e2e`)).toBe(`limits-account-group`)
+    expect(one(`limits-account-group`)?.getAttribute(`tabindex`)).toBe(`-1`)
+  })
+
+  it(`says so when an unassigned account has no group to go to`, async () => {
+    await mount({
+      accounts: [{
+        name: `fresh`,
+        signedIn: true,
+        group: null,
+        projects: [],
+        usage: null,
+        hold: null,
+      }],
+      groups: [],
+      onAssignAccount: () => {},
+    })
+    expect(one(`limits-account-assign-fresh`)).toBeNull()
+    expect(text(`limits-account-row`)).toContain(`You belong to no group to assign it to.`)
+  })
+
   it(`shows a hold after a refusal at the usage limit with the time it ends, in place of the usage warning`, async () => {
     const until = `2026-11-13T03:00:00.000Z`
     await mount({
       accounts: [{
         name: `personal`,
         signedIn: true,
+        group: null,
         projects: [`seed`],
         usage: { session: 100, weekly: 60, readAt: READ_AT },
         hold: { until, reason: `Anthropic refused a run of personal at its usage limit` },
@@ -334,6 +400,7 @@ describe(`The Claude accounts`, () => {
       accounts: [{
         name: `personal`,
         signedIn: true,
+        group: null,
         projects: [`seed`],
         usage: null,
         hold: null,

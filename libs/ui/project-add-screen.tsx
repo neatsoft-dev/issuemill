@@ -28,6 +28,8 @@ export interface ProjectAddScreenProps {
   accountsError?: string | null
   /** Reads the accounts again, after `accountsError`. */
   onAccountsRetry?: () => void
+  /** Each offered account's group by name; an account absent shows no group. */
+  groupOf?: Readonly<Record<string, string>>
   /** The account picked, or `` for none yet. */
   account?: string
   onAccountChange?: (account: string) => void
@@ -54,7 +56,8 @@ export interface ProjectAddScreenProps {
  */
 export function ProjectAddScreen(props: ProjectAddScreenProps): JSX.Element {
   const { value, onValueChange, error, refusals, pending, offline = false, onAdd, navigate } = props
-  const { accounts = null, accountsError = null, account = ``, onAccountChange } = props
+  const { accounts = null, accountsError = null, account = ``, onAccountChange, groupOf = {} } =
+    props
   const box = useRef<HTMLDivElement>(null)
   const chips = (accounts?.length ?? 0) > 0
   const fieldError = error && FIELD_ERRORS.includes(error.kind) ? projectAddMessage(error) : null
@@ -131,7 +134,11 @@ export function ProjectAddScreen(props: ProjectAddScreenProps): JSX.Element {
                     onChange={(next) => onAccountChange?.(next)}
                     options={accounts.map((name) => ({
                       value: name,
-                      label: <bdi translate={false}>{name}</bdi>,
+                      label: (
+                        <bdi translate={false}>
+                          {groupOf[name] ? TEXT.accountInGroup(name, groupOf[name]) : name}
+                        </bdi>
+                      ),
                       inputAttributes: {
                         "aria-describedby": accountError
                           ? "project-add-account-hint project-add-account-error"
@@ -141,7 +148,9 @@ export function ProjectAddScreen(props: ProjectAddScreenProps): JSX.Element {
                     }))}
                   />
                   <p id="project-add-account-hint" class="text-sm text-muted">
-                    {TEXT.accountHint}
+                    {Object.keys(groupOf).length > 0
+                      ? `${TEXT.accountHint} ${TEXT.groupHint}`
+                      : TEXT.accountHint}
                   </p>
                   <div id="project-add-account-error">
                     <ErrorState message={accountError} dataE2E="project-add-error" />

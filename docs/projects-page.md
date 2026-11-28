@@ -57,7 +57,8 @@ for the [Limits page](limits-page.md), the engine's own pause, the lead ceiling,
 row, else the mirrored ones; 1 or 2) and the newest audit row of each Limits setting (`changes`, 1). Each fact is
 read for every project at once and counted in code, because a run's project comes from its issue
 and folder and a session's from its folder and the project names. A row with a 100-character name
-and its account (`personal`) is about 222 bytes of JSON, so 1,000 projects are under 240 KB.
+its account (`personal`) and its group (`Personal`, by id and name) is about 294 bytes of JSON, so
+1,000 projects are under 300 KB.
 
 The page reads again on every mirror hint while it is open, as Now does
 ([live updates](engine-overview.md#live-updates)).

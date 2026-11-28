@@ -38,6 +38,7 @@ import { createIdempotencyMiddleware, PostgresIdempotencyStore } from "@spy4x/se
 import { entitlementGate } from "@api/cqrs/entitlements.ts"
 import { useCommandMiddleware } from "@api/cqrs/command-middleware.ts"
 import {
+  EngineAccountGroupCommand,
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
   EngineBudgetSetCommand,
@@ -47,6 +48,7 @@ import {
   EnginePrioritiesSetCommand,
   EngineProjectAccountCommand,
   EngineProjectAddCommand,
+  EngineProjectGroupCommand,
   EngineProjectLeadLimitCommand,
   EngineProjectLiveCommand,
   EngineProjectStopCommand,
@@ -123,6 +125,8 @@ import { enginePauseSetHandler } from "@api/cqrs/command-handlers/engine-pause-s
 import { engineProjectLiveHandler } from "@api/cqrs/command-handlers/engine-project-live.ts"
 import { engineProjectStopHandler } from "@api/cqrs/command-handlers/engine-project-stop.ts"
 import { engineProjectAccountHandler } from "@api/cqrs/command-handlers/engine-project-account.ts"
+import { engineAccountGroupHandler } from "@api/cqrs/command-handlers/engine-account-group.ts"
+import { engineProjectGroupHandler } from "@api/cqrs/command-handlers/engine-project-group.ts"
 import { engineCeilingSetHandler } from "@api/cqrs/command-handlers/engine-ceiling-set.ts"
 import { engineLoadLimitsSetHandler } from "@api/cqrs/command-handlers/engine-load-limits-set.ts"
 import { enginePrioritiesSetHandler } from "@api/cqrs/command-handlers/engine-priorities-set.ts"
@@ -296,6 +300,8 @@ commandBus.register(EnginePauseSetCommand, enginePauseSetHandler)
 commandBus.register(EngineProjectLiveCommand, engineProjectLiveHandler)
 commandBus.register(EngineProjectStopCommand, engineProjectStopHandler)
 commandBus.register(EngineProjectAccountCommand, engineProjectAccountHandler)
+commandBus.register(EngineAccountGroupCommand, engineAccountGroupHandler)
+commandBus.register(EngineProjectGroupCommand, engineProjectGroupHandler)
 commandBus.register(EngineCeilingSetCommand, engineCeilingSetHandler)
 commandBus.register(EngineLoadLimitsSetCommand, engineLoadLimitsSetHandler)
 commandBus.register(EnginePrioritiesSetCommand, enginePrioritiesSetHandler)

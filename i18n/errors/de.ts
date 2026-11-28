@@ -219,6 +219,17 @@ export default {
     "Dieses Konto ist auf diesem Rechner nicht angemeldet. Führe zuerst claude-as <account> --setup aus. Es wurde nichts gespeichert.",
   "Reason.ACCOUNT_CHANGED":
     "Das Konto hat sich geändert, seit du diese Seite geöffnet hast. Es wurde nichts gespeichert.",
+  "Reason.GROUP_INVALID": "Wähle eine Gruppe und eines ihrer Konten. Es wurde nichts gespeichert.",
+  "Reason.GROUP_CHANGED":
+    "Die Gruppe hat sich geändert, seit du diese Seite geöffnet hast. Es wurde nichts gespeichert.",
+  "Reason.ACCOUNT_OTHER_GROUP":
+    "Dieses Konto gehört zu einer anderen Gruppe als das Projekt. Wähle ein Konto seiner Gruppe. Es wurde nichts gespeichert.",
+  "Reason.ACCOUNT_NO_GROUP":
+    "Dieses Konto gehört noch zu keiner Gruppe. Weise es zuerst unter Limits einer Gruppe zu. Es wurde nichts gespeichert.",
+  "Reason.PROJECT_NO_GROUP":
+    "Dieses Projekt gehört noch zu keiner Gruppe. Stelle es zuerst auf ein Konto einer Gruppe. Es wurde nichts gespeichert.",
+  "Reason.ACCOUNT_IN_USE":
+    "Auf diesem Konto läuft noch ein Projekt. Stelle dieses Projekt zuerst auf ein anderes Konto um. Es wurde nichts gespeichert.",
   "Reason.PERIOD_NOT_OFFERED":
     "Diesen Tarif gibt es für diesen Abrechnungszeitraum nicht. Wähle den anderen.",
   "Reason.PHOTO_CONTENT": "Der Inhalt dieser Datei passt nicht zu ihrem Bildformat.",

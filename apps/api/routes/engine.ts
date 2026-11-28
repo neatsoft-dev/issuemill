@@ -20,7 +20,7 @@ import {
   SpendQuery,
   spendRange,
 } from "@domain/engine"
-import { canOpenAdmin } from "@domain/identity"
+import { canOpenAdmin, type UserRole } from "@domain/identity"
 import type { RunListCursor } from "@server/engine-overview/run-list-cursor.ts"
 import type { DateRange } from "@spy4x/time/date"
 import type { FormatSettings } from "@spy4x/time/format"
@@ -59,6 +59,12 @@ export function runId(value: string): string | null {
   return id instanceof type.errors ? null : id
 }
 
+/** Who reads: the signed-in person, whose groups decide which projects and accounts they see. */
+export interface EngineViewer {
+  id: number
+  role: UserRole | null
+}
+
 /** What the engine routes call. `index.ts` passes the app's singletons. */
 export interface EngineRouteDependencies {
   auth: Pick<SignIn["auth"], "isAuthenticated2FA">
@@ -66,10 +72,13 @@ export interface EngineRouteDependencies {
   limit: MiddlewareHandler<APIContext>
   /** Reads the overview of all projects as of `now`. */
   overview(now: Date): Promise<EngineOverview>
-  /** Reads one project's page as of `now`; `null` when no project of that name has a page. */
-  project(now: Date, name: string): Promise<EngineOverview | null>
-  /** Reads every project's row as of `now`, for the Projects page. */
-  projects(now: Date): Promise<EngineProjectList>
+  /**
+   * Reads one project's page as of `now`; `null` when no project of that name has a page, or when
+   * `viewer` is not a member of its group (docs/engine-projects.md, "Groups").
+   */
+  project(now: Date, name: string, viewer: EngineViewer): Promise<EngineOverview | null>
+  /** Reads the rows of the projects `viewer` sees as of `now`, for the Projects page. */
+  projects(now: Date, viewer: EngineViewer): Promise<EngineProjectList>
   /**
    * Reads one page of the Runs page's list: the runs `request` keeps, after its position, with the
    * menus' counts and choices. `format` writes the title line the search matches.
@@ -139,10 +148,12 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
     })
     .use(dependencies.limit)
     .get(`/overview`, async (c) => c.json(await dependencies.overview(now())))
-    .get(`/projects`, async (c) => c.json(await dependencies.projects(now())))
+    .get(`/projects`, async (c) => c.json(await dependencies.projects(now(), viewerOf(c))))
     .get(`/projects/:name`, async (c) => {
       const name = ProjectName(c.req.param(`name`))
-      const page = typeof name === `string` ? await dependencies.project(now(), name) : null
+      const page = typeof name === `string`
+        ? await dependencies.project(now(), name, viewerOf(c))
+        : null
       return page ? c.json(page) : projectNotFound(c)
     })
     .get(`/runs`, async (c) => {
@@ -195,3 +206,9 @@ const projectNotFound = (c: Context) =>
 
 const invalidName = (c: Context) =>
   errorResponse(c, `bad_request`, { message: PROJECT_NAME_INVALID, reason: `PROJECT_NAME_INVALID` })
+
+/** The signed-in person of `c`, as the reads scope by them. */
+function viewerOf(c: Context<APIContext>): EngineViewer {
+  const { user } = c.get(`auth`)!
+  return { id: user.id, role: user.role }
+}

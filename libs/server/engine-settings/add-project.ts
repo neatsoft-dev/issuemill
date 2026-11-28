@@ -3,7 +3,7 @@
  * `projects_added`, never in the mirrored `engine_projects`, and never in the old engine's file.
  * A project added here has no row in `engine_project_limits`, which is lead limit 0, so the lead
  * plans nothing there until its limit is raised. Its `project_accounts` row holds the account it
- * runs on, one the host has a sign-in for.
+ * runs on, one the host has a sign-in for, and that account's group, which the project joins.
  *
  * @module
  */
@@ -11,6 +11,7 @@ import type postgres from "postgres"
 import { PROJECT_ADDED_EVENT, type ProjectCheck, projectRepo } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
 import { checkProject } from "@server/engine-overview/check-project.ts"
+import { type GroupScope, inScope } from "./groups.ts"
 
 /**
  * Who writes, for the audit row: the signed-in operator and the request, or `null` for both when
@@ -22,7 +23,11 @@ export interface ProjectActor {
 }
 
 /** What an add came to: `added`, or why nothing changed. */
-export type AddProjectOutcome = `added` | Exclude<ProjectCheck, `free`> | `not_offered`
+export type AddProjectOutcome =
+  | `added`
+  | Exclude<ProjectCheck, `free`>
+  | `not_offered`
+  | `no_group`
 
 /** The audit row's `entity_type`. */
 export const PROJECT_ENTITY = `project`
@@ -31,17 +36,19 @@ export const PROJECT_ENTITY = `project`
 const ADD_LOCK = 4_900_198
 
 /**
- * Adds `name` as `spy4x/<name>` on `account` when {@link checkProject} says `free` and the host has
- * a sign-in for `account` (`not_offered` otherwise), in one transaction with its `project_accounts`
- * row, its `project.added` audit row and a change notice that refreshes open dashboards. Adding
- * it again answers `exists` and writes nothing, also when two adds race: they take one lock, and
- * the insert does nothing on a conflict.
+ * Adds `name` as `spy4x/<name>` on `account` in that account's group when {@link checkProject} says
+ * `free`, the host has a sign-in for `account` and `scope` sees its group (`not_offered`
+ * otherwise; `no_group` for an account no group owns yet), in one transaction with its
+ * `project_accounts` row, its `project.added` audit row and a change notice that refreshes open
+ * dashboards. Adding it again answers `exists` and writes nothing, also when two adds race: they
+ * take one lock, and the insert does nothing on a conflict.
  */
 export async function addProject(
   sql: postgres.Sql,
   name: string,
   account: string,
   actor: ProjectActor,
+  scope: GroupScope | null,
 ): Promise<AddProjectOutcome> {
   return await sql.begin(async (tx) => {
     const db = tx as unknown as postgres.Sql
@@ -50,6 +57,10 @@ export async function addProject(
     if (check !== `free`) return check
     const [offered] = await db`SELECT 1 FROM engine_accounts WHERE account = ${account}`
     if (!offered) return `not_offered`
+    const [owner] = await db<{ group: string }[]>`
+      SELECT group_id AS "group" FROM account_groups WHERE account = ${account}`
+    if (!owner) return `no_group`
+    if (!inScope(scope, owner.group)) return `not_offered`
     const repo = projectRepo(name)
     const inserted = await db`
       INSERT INTO projects_added (name, repo, added_by) VALUES (${name}, ${repo}, ${actor.userId})
@@ -57,15 +68,16 @@ export async function addProject(
       RETURNING name`
     if (inserted.length === 0) return `exists`
     await db`
-      INSERT INTO project_accounts (project, account, updated_by)
-      VALUES (${name}, ${account}, ${actor.userId})
+      INSERT INTO project_accounts (project, account, group_id, updated_by)
+      VALUES (${name}, ${account}, ${owner.group}, ${actor.userId})
       ON CONFLICT (project) DO UPDATE
-        SET account = EXCLUDED.account, updated_by = EXCLUDED.updated_by, updated_at = now()`
+        SET account = EXCLUDED.account, group_id = EXCLUDED.group_id,
+          updated_by = EXCLUDED.updated_by, updated_at = now()`
     await db`
       INSERT INTO audit_events (event_kind, actor_user_id, request_id, entity_type, details)
       VALUES (
         ${PROJECT_ADDED_EVENT}, ${actor.userId}, ${actor.requestId}, ${PROJECT_ENTITY},
-        ${db.json({ name, repo, account })}
+        ${db.json({ name, repo, account, group: owner.group })}
       )`
     await announceEngineChange(db, 1)
     return `added`
