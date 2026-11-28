@@ -16,6 +16,7 @@ import {
   WEEKLY_STOP,
 } from "@domain/engine"
 import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
+import { readGroupHolds } from "@server/engine-settings/groups.ts"
 import { readPriorities } from "@server/engine-settings/priorities.ts"
 import { EMPTY_PARK_RUNS, type EndedRun } from "./holds.ts"
 import { readOwnIdleHolds } from "./idle-hold.ts"
@@ -181,7 +182,8 @@ export async function readOwnRuns(tx: postgres.Sql, live: ReadonlySet<string>): 
 
 /**
  * `mirrored` with the pause, budget, lead limits, project stops, focus (in the priorities' order),
- * "Focus today" and usage replaced by the new engine's own, the projects' accounts and each held account's reason added (`accountStop`), read
+ * "Focus today" and usage replaced by the new engine's own, the projects' accounts, each held account's reason (`accountStop`) and each project held by its
+ * group's daily limit (`readGroupHolds`) added, read
  * inside the tick's transaction, and the ceiling and the load-hold limits too once they are
  * set here. A focus repository
  * the mirror gives no lead limit keeps its mirrored planning order and input too, so it is not
@@ -266,6 +268,7 @@ export async function ownInputs(
       accounts,
       repoAccounts,
       accountHolds,
+      groupHolds: await readGroupHolds(tx, now),
       focus,
       focusToday,
       // Read for the record only: a live pass holds each account on its own reading instead.

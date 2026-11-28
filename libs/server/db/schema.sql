@@ -2687,6 +2687,15 @@ CREATE TABLE project_accounts (
 );
 CREATE INDEX idx_project_accounts_group ON project_accounts (group_id);
 
+-- Each group's daily limit in whole dollars (docs/engine-budget.md, "A group's daily limit"): its
+-- projects start no new run once today's runs of them cost it. A group with no row has 0.
+CREATE TABLE group_daily_limits (
+    group_id UUID PRIMARY KEY REFERENCES groups(id) ON DELETE CASCADE,
+    usd INT4 NOT NULL CHECK (usd BETWEEN 0 AND 1000),
+    updated_by INT4 NOT NULL,
+    updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
+);
+
 -- The accounts on offer: the profiles whose token file the dispatcher last found non-empty.
 CREATE TABLE engine_accounts (
     account TEXT PRIMARY KEY CHECK (account ~ '^[a-z0-9][a-z0-9-]{0,39}$'),

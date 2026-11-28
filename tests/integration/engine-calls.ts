@@ -11,6 +11,7 @@ import {
   readGroupScope,
   readProjectGroups,
   setAccountGroup,
+  setGroupLimit,
   setProjectGroup,
 } from "@server/engine-settings/groups.ts"
 import { setBudget } from "@server/engine-settings/budget.ts"
@@ -35,6 +36,7 @@ import {
   EngineAnswerUndoCommand,
   EngineBudgetSetCommand,
   EngineCeilingSetCommand,
+  EngineGroupLimitCommand,
   EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
   EnginePrioritiesSetCommand,
@@ -54,6 +56,7 @@ import {
   createEngineAnswerUndoHandler,
   createEngineBudgetSetHandler,
   createEngineCeilingSetHandler,
+  createEngineGroupLimitHandler,
   createEngineLoadLimitsSetHandler,
   createEnginePauseSetHandler,
   createEnginePrioritiesSetHandler,
@@ -123,6 +126,8 @@ export function engineCalls(
       setAccountGroup(app, account, group, expected, actor, scope),
     setProjectGroup: (name, group, account, expected, actor, scope) =>
       setProjectGroup(app, name, group, account, expected, actor, scope),
+    setGroupLimit: (group, value, expected, actor, scope, at) =>
+      setGroupLimit(app, group, value, expected, actor, scope, at),
     setCeiling: (value, expected, actor) => setCeiling(app, value, expected, actor),
     setLoadLimits: (value, expected, actor) => setLoadLimits(app, value, expected, actor),
     setPriorities: (value, expected, actor, at) => setPriorities(app, value, expected, actor, at),
@@ -141,6 +146,7 @@ export function engineCalls(
   bus.register(EngineProjectAccountCommand, createEngineProjectAccountHandler(dependencies))
   bus.register(EngineAccountGroupCommand, createEngineAccountGroupHandler(dependencies))
   bus.register(EngineProjectGroupCommand, createEngineProjectGroupHandler(dependencies))
+  bus.register(EngineGroupLimitCommand, createEngineGroupLimitHandler(dependencies))
   bus.register(EngineCeilingSetCommand, createEngineCeilingSetHandler(dependencies))
   bus.register(EngineLoadLimitsSetCommand, createEngineLoadLimitsSetHandler(dependencies))
   bus.register(EnginePrioritiesSetCommand, createEnginePrioritiesSetHandler(dependencies))
@@ -159,6 +165,7 @@ export function engineCalls(
       setProjectAccount: (command) => bus.execute(command),
       setAccountGroup: (command) => bus.execute(command),
       setProjectGroup: (command) => bus.execute(command),
+      setGroupLimit: (command) => bus.execute(command),
       setCeiling: (command) => bus.execute(command),
       setLoadLimits: (command) => bus.execute(command),
       setPriorities: (command) => bus.execute(command),

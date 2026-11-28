@@ -3,6 +3,7 @@ import type {
   AccountUsage,
   EngineProjectList,
   GroupChoice,
+  GroupLimit,
   ProjectListRow,
   SettingChanges,
 } from "@domain/engine"
@@ -68,6 +69,8 @@ export function createEngineProjectsStore(
   const accounts = signal<AccountUsage[]>([])
   // The groups the person may put an account or a project in; empty until a read carries them.
   const groups = signal<GroupChoice[]>([])
+  // Each group's daily limit and spend today, for Limits; empty until a read carries them.
+  const groupLimits = signal<GroupLimit[]>([])
   const error = signal<string | null>(null)
   let opened = 0
   let reads = 0
@@ -95,6 +98,7 @@ export function createEngineProjectsStore(
         changes.value = result.changes ?? null
         accounts.value = result.accounts ?? []
         groups.value = result.groups ?? []
+        groupLimits.value = result.groupLimits ?? []
         error.value = null
       } else error.value = result.error
     } catch (cause) {
@@ -141,10 +145,11 @@ export function createEngineProjectsStore(
     changes.value = null
     accounts.value = []
     groups.value = []
+    groupLimits.value = []
     error.value = null
   }
 
-  return { projects, engine, changes, accounts, groups, error, refresh, open, reset }
+  return { projects, engine, changes, accounts, groups, groupLimits, error, refresh, open, reset }
 }
 
 export type EngineProjectsStore = ReturnType<typeof createEngineProjectsStore>

@@ -15,6 +15,7 @@ import type {
   AccountGroupChange,
   BudgetChange,
   CeilingChange,
+  GroupLimitChange,
   LeadLimitChange,
   LoadLimitsChange,
   PauseChange,
@@ -199,6 +200,12 @@ export class EngineProjectLeadLimitCommand implements Command<EngineWritePayload
 /** An administrator sets the daily budget (docs/engine-budget.md). */
 export class EngineBudgetSetCommand implements Command<EngineWritePayload, BudgetChange> {
   __resultType?: BudgetChange
+  constructor(public data: EngineWritePayload) {}
+}
+
+/** An administrator sets a group's daily limit (docs/engine-budget.md, "A group's daily limit"). */
+export class EngineGroupLimitCommand implements Command<EngineWritePayload, GroupLimitChange> {
+  __resultType?: GroupLimitChange
   constructor(public data: EngineWritePayload) {}
 }
 

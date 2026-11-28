@@ -222,6 +222,10 @@ export default {
   "Reason.GROUP_INVALID": "Wähle eine Gruppe und eines ihrer Konten. Es wurde nichts gespeichert.",
   "Reason.GROUP_CHANGED":
     "Die Gruppe hat sich geändert, seit du diese Seite geöffnet hast. Es wurde nichts gespeichert.",
+  "Reason.GROUP_LIMIT_INVALID":
+    "Wähle eine Gruppe und einen ganzen Dollarbetrag von 0 bis 1000. Es wurde nichts gespeichert.",
+  "Reason.GROUP_LIMIT_CHANGED":
+    "Das Tageslimit der Gruppe hat sich geändert, seit du diese Seite geöffnet hast. Es wurde nichts gespeichert.",
   "Reason.ACCOUNT_OTHER_GROUP":
     "Dieses Konto gehört zu einer anderen Gruppe als das Projekt. Wähle ein Konto seiner Gruppe. Es wurde nichts gespeichert.",
   "Reason.ACCOUNT_NO_GROUP":

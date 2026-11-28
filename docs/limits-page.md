@@ -4,9 +4,9 @@ Limits is where the administrator sets what the lead may spend and run: the engi
 ceiling, the load hold's limits, the daily budget for every project, and each project's lead limit, the most lead runs the
 lead starts there at once, and whether the new engine runs it (live) or only compares (shadow).
 
-The accounts and the projects' lead limits and live switches are those of the group chosen in the
-rail's group picker, and for an administrator also those of no group, so they can be assigned;
-choosing another group reads the page again. The engine's pause, the lead ceiling, the load hold's
+The accounts, the projects' lead limits and live switches, and the group's daily limit are those of
+the group chosen in the rail's group picker, and for an administrator also those of no group, so
+they can be assigned; choosing another group reads the page again. The engine's pause, the lead ceiling, the load hold's
 limits and the daily budget are the engine's, the same whatever group is chosen
 ([Groups](engine-projects.md#groups)).
 
@@ -62,6 +62,12 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   anything that is no budget (`150.5`, `1e3`, `1001`) is refused in the field before any request,
   and a saved budget toasts "Daily budget set to $X." with today's spend and Undo. On Limits, Undo
   also focuses the budget's edit button again.
+- **Group limits**: the chosen group's row, when it owns a Claude account (a group with none runs
+  nothing, so it is not listed), with today's spend against its limit and the same field to edit it
+  (`engine.group.limit`,
+  [A group's daily limit](engine-budget.md#a-groups-daily-limit)). A group at its limit, or with
+  none set (0), gets a danger line saying its projects start nothing until tomorrow, or until a
+  limit is set. A saved limit toasts with today's spend and Undo, which focuses its edit button.
 - **Lead limits**: one row per project, in the API's order, with its runs going, "View project" and
   a stepper from Off (0) to 10. A step saves at once and toasts "<project>: lead limit set to N."
   with Undo, which focuses the stepper again. Each row also has a "Live" switch (named

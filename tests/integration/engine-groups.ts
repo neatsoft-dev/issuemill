@@ -4,8 +4,8 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 
 /**
  * What the engine integration tests share about groups (docs/engine-projects.md, "Groups"): one
- * group that owns the engine's accounts and projects, made on first use, and a project put on one
- * of its accounts the way `engine.project.account` leaves it.
+ * group that owns the engine's accounts and projects, made on first use with the highest daily
+ * limit, and a project put on one of its accounts the way `engine.project.account` leaves it.
  */
 
 /** The name of the group {@link engineGroup} makes. */
@@ -30,6 +30,8 @@ async function namedGroup(sql: postgres.Sql, name: string): Promise<string> {
       owner AS (INSERT INTO users (id) SELECT id FROM auth_user RETURNING id)
     INSERT INTO groups (id, name, owner_user_id, created_by_user_id)
     SELECT ${id}, ${name}, id, id FROM owner`
+  // A limit as high as any, so the engine tests run as before the limit; a test of it sets its own.
+  await sql`INSERT INTO group_daily_limits (group_id, usd, updated_by) VALUES (${id}, 1000, 1)`
   return id
 }
 

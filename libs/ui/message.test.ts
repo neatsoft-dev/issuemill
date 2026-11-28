@@ -84,6 +84,8 @@ const REASONS: Record<ErrorReason, true> = {
   ACCOUNT_CHANGED: true,
   GROUP_INVALID: true,
   GROUP_CHANGED: true,
+  GROUP_LIMIT_INVALID: true,
+  GROUP_LIMIT_CHANGED: true,
   ACCOUNT_OTHER_GROUP: true,
   ACCOUNT_NO_GROUP: true,
   PROJECT_NO_GROUP: true,

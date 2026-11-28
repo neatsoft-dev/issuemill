@@ -13,7 +13,11 @@ import {
   type AccountGroupChange,
   accountOutsideGroup,
   DEFAULT_ACCOUNT,
+  GROUP_LIMIT_SET_EVENT,
   type GroupChoice,
+  type GroupLimit,
+  type GroupLimitChange,
+  groupLimitStop,
   type GroupRef,
   type GroupScope,
   inScope,
@@ -21,6 +25,7 @@ import {
   OTHER,
   PROJECT_GROUP_SET_EVENT,
   type ProjectGroupChange,
+  projectOf,
   WORKSPACE,
 } from "@domain/engine"
 import { canSteerEngine, type UserRole } from "@domain/identity"
@@ -38,6 +43,9 @@ export interface ProjectGroup {
 
 /** The audit row's `entity_type` of an account's group. */
 export const ACCOUNT_ENTITY = `claude_account`
+
+/** The audit row's `entity_type` of a group's daily limit. */
+export const GROUP_ENTITY = `engine_group`
 
 /** The first key of the lock every group write takes, so moves of accounts and projects queue. */
 const GROUP_LOCK = 4_900_375
@@ -288,4 +296,133 @@ export async function setProjectGroup(
 async function liveGroup(db: postgres.Sql, group: string): Promise<boolean> {
   const [row] = await db`SELECT 1 FROM groups WHERE id = ${group} AND deleted_at IS NULL`
   return row !== undefined
+}
+
+/** The first key of the lock every group limit set takes, so two sets queue. */
+const GROUP_LIMIT_LOCK = 4_900_399
+
+/**
+ * What the runs of each group's projects that started on `now`'s engine day cost, in micros, by
+ * group id: both engines' runs, each at its cost or, without one, at its estimate, as the
+ * engine-wide `spentToday` counts them. A run's project comes from its issue and folder
+ * (`projectOf`), and its group is that project's group now; a run of a project of no group counts
+ * for none.
+ */
+export async function readGroupSpendToday(
+  sql: postgres.Sql,
+  now: Date,
+): Promise<Map<string, number>> {
+  const runs = await sql<{ issue: string | null; cwd: string; micros: string | null }[]>`
+    SELECT issue, cwd, micros::int8 AS micros FROM (
+      SELECT issue, cwd, cost_micros AS micros, started_at FROM engine_runs
+      UNION ALL
+      SELECT issue, cwd, COALESCE(cost_micros, estimate_micros), started_at FROM runs
+    ) spend WHERE engine_local_day(started_at) = engine_local_day(${now})`
+  const owners = await readProjectGroups(sql)
+  const spend = new Map<string, number>()
+  for (const run of runs) {
+    const group = owners.get(projectOf(run.issue, run.cwd))?.group.id
+    if (group === undefined || run.micros === null) continue
+    spend.set(group, (spend.get(group) ?? 0) + Number(run.micros))
+  }
+  return spend
+}
+
+/** Each group's daily limit in whole dollars, by id; a group not here has 0. */
+async function readLimitsByGroup(sql: postgres.Sql): Promise<Map<string, number>> {
+  const rows = await sql<{ group: string; usd: number }[]>`
+    SELECT group_id AS "group", usd FROM group_daily_limits`
+  return new Map(rows.map((row) => [row.group, row.usd]))
+}
+
+/**
+ * Those of `groups` that own a Claude account, in their order, each with its daily limit and its
+ * projects' spend on `now`'s day. A group with no account runs nothing, so it has no limit to show.
+ */
+export async function readGroupLimits(
+  sql: postgres.Sql,
+  groups: readonly GroupRef[],
+  now: Date,
+): Promise<GroupLimit[]> {
+  const owning = new Set(
+    (await sql<{ group: string }[]>`SELECT DISTINCT group_id AS "group" FROM account_groups`)
+      .map((row) => row.group),
+  )
+  const limits = await readLimitsByGroup(sql)
+  const spend = await readGroupSpendToday(sql, now)
+  return groups.filter(({ id }) => owning.has(id)).map(({ id, name }) => ({
+    id,
+    name,
+    limitUsd: limits.get(id) ?? 0,
+    todayMicros: spend.get(id) ?? 0,
+  }))
+}
+
+/**
+ * Why nothing of each project starts at `now`, by project, for the projects whose group's spend
+ * today has reached its daily limit (`groupLimitStop`); a project of another group is not here.
+ * A group with no limit set has 0, so its projects start nothing.
+ */
+export async function readGroupHolds(sql: postgres.Sql, now: Date): Promise<Map<string, string>> {
+  const owners = await readProjectGroups(sql)
+  const limits = await readLimitsByGroup(sql)
+  const spend = await readGroupSpendToday(sql, now)
+  const holds = new Map<string, string>()
+  for (const [project, { group }] of owners) {
+    const stop = groupLimitStop(group.name, spend.get(group.id) ?? 0, limits.get(group.id) ?? 0)
+    if (stop !== null) holds.set(project, stop)
+  }
+  return holds
+}
+
+/** What a group limit set came to: the change, or why nothing was written. */
+export type SetGroupLimitOutcome =
+  | { outcome: `set` | `unchanged`; change: GroupLimitChange }
+  | { outcome: `changed`; current: number }
+  | { outcome: `not_found` }
+
+/**
+ * Sets the daily limit of `group` to `value` when it is `expected` now, in one transaction with
+ * its `group.limit_set` audit row (`{ group, old, new }`) and a change notice. `not_found`: the
+ * group is not live, or `scope` does not see it. `changed`: its limit now is not `expected`, with
+ * the limit now. `unchanged`: `value` is its limit now. None of those writes anything, so a
+ * retried set logs once. Two sets take one lock, so the second reads the first's value. `value`
+ * must be a valid limit already.
+ */
+export async function setGroupLimit(
+  sql: postgres.Sql,
+  group: string,
+  value: number,
+  expected: number,
+  actor: ProjectActor,
+  scope: GroupScope | null,
+  now: Date,
+): Promise<SetGroupLimitOutcome> {
+  return await sql.begin(async (tx) => {
+    const db = tx as unknown as postgres.Sql
+    await db`SELECT pg_advisory_xact_lock(${GROUP_LIMIT_LOCK})`
+    if (!inScope(scope, group) || !(await liveGroup(db, group))) return { outcome: `not_found` }
+    const current = (await readLimitsByGroup(db)).get(group) ?? 0
+    if (current !== expected) return { outcome: `changed`, current }
+    const change = {
+      group,
+      limitUsd: value,
+      previous: current,
+      todayMicros: (await readGroupSpendToday(db, now)).get(group) ?? 0,
+    }
+    if (value === current) return { outcome: `unchanged`, change }
+    await db`
+      INSERT INTO group_daily_limits (group_id, usd, updated_by)
+      VALUES (${group}, ${value}, ${actor.userId})
+      ON CONFLICT (group_id) DO UPDATE
+        SET usd = EXCLUDED.usd, updated_by = EXCLUDED.updated_by, updated_at = now()`
+    await db`
+      INSERT INTO audit_events (event_kind, actor_user_id, request_id, entity_type, details)
+      VALUES (
+        ${GROUP_LIMIT_SET_EVENT}, ${actor.userId}, ${actor.requestId}, ${GROUP_ENTITY},
+        ${db.json({ group, old: current, new: value })}
+      )`
+    await announceEngineChange(db, 1)
+    return { outcome: `set`, change }
+  }) as SetGroupLimitOutcome
 }

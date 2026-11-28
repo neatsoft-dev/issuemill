@@ -34,11 +34,13 @@ import { ToggleSwitch } from "@spy4x/preact-ui/toggle-switch"
 import {
   type AccountUsage,
   type EngineProjectList,
+  type GroupLimit,
   type GroupRef,
   type LoadLimits,
   MAX_LEAD_CEILING,
   MAX_LOAD_COUNT,
   MAX_PRESSURE_PERCENT,
+  overBudget,
   PAUSE_REASON_MAX,
   projectLabel,
   type ProjectListRow,
@@ -182,6 +184,13 @@ export interface LimitsScreenProps {
   onAssignAccount?: (account: string, group: string) => void
   /** Why the last assignment was refused, or `null`. */
   assignMessage?: string | null
+  /** Each group's daily limit and its projects' spend today; absent or none hides the group. */
+  groupLimits?: readonly GroupLimit[]
+  /**
+   * Saves `next` as `group`'s daily limit over the one shown. Resolves with the words of a refusal,
+   * which keep the field open, or `null` once it landed.
+   */
+  onGroupLimit?: (group: string, next: number) => Promise<string | null>
 }
 
 /**
@@ -269,6 +278,21 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
                 ? <ReadError message={T.budgetError} onRetry={props.onRetryBudget} />
                 : <Loading rows={1} />}
             </SettingGroup>
+            {props.groupLimits && props.groupLimits.length > 0 && props.onGroupLimit
+              ? (
+                <SettingGroup
+                  title={T.groupLimitsTitle}
+                  description={T.groupLimitsHelp}
+                  dataE2E="limits-groups"
+                >
+                  <GroupLimitList
+                    limits={props.groupLimits}
+                    online={online}
+                    onGroupLimit={props.onGroupLimit}
+                  />
+                </SettingGroup>
+              )
+              : null}
             <SettingGroup title={T.leadTitle} description={T.leadHelp} dataE2E="limits-leads">
               {projects !== null
                 ? (
@@ -585,6 +609,65 @@ function BudgetList(
         }
         dataE2E="limits-budget-row"
       />
+    </SettingList>
+  )
+}
+
+/** `data-e2e` of group `id`'s daily limit field, around its edit button and its text field. */
+export const groupLimitEdit = (id: string): string => `limits-group-limit-${id}`
+
+/**
+ * "Clients · $4.00 spent today · [$50]": one row per group with its daily limit's field
+ * ({@link BudgetField}), in the danger tone with why when its projects start nothing: a limit of
+ * 0 never set, or today's spend at or over it.
+ */
+function GroupLimitList(
+  { limits, online, onGroupLimit }: {
+    limits: readonly GroupLimit[]
+    online: boolean
+    onGroupLimit: (group: string, next: number) => Promise<string | null>
+  },
+): JSX.Element {
+  return (
+    <SettingList>
+      {limits.map((group) => {
+        const warning = group.limitUsd === 0
+          ? T.groupLimitUnset
+          : overBudget(group.todayMicros, group.limitUsd)
+          ? T.groupLimitAt
+          : null
+        return (
+          <SettingRow
+            key={group.id}
+            label={group.name}
+            value={
+              <span class="flex flex-col gap-1">
+                <span dir="auto" data-e2e="limits-group-spent">
+                  {T.spentToday(usdMicros(group.todayMicros))}
+                </span>
+                {warning === null
+                  ? null
+                  : (
+                    <span class="text-sm text-danger" data-e2e="limits-group-warning">
+                      {warning}
+                    </span>
+                  )}
+              </span>
+            }
+            action={
+              <BudgetField
+                budgetUsd={group.limitUsd}
+                online={online}
+                onBudget={(next) => onGroupLimit(group.id, next)}
+                dataE2E={groupLimitEdit(group.id)}
+                editLabel={T.groupLimitEdit(group.name)}
+                inputLabel={T.groupLimitInput(group.name)}
+              />
+            }
+            dataE2E="limits-group-row"
+          />
+        )
+      })}
     </SettingList>
   )
 }

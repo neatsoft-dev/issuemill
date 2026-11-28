@@ -79,6 +79,18 @@ export const LIMITS_TEXT = {
   budgetLabel: `Daily budget`,
   spentToday: (amount: string) => `${amount} spent today`,
   budgetError: `Couldn't load the daily budget. Check your connection, then try again.`,
+  groupLimitsTitle: `Group limits`,
+  groupLimitsHelp:
+    `The most each group's projects spend in a day. Once a group reaches its limit, its runs already going finish and its projects start nothing new until midnight; other groups go on. The daily budget above still caps them all.`,
+  groupLimitAt: `At its limit: its projects start nothing new today.`,
+  groupLimitUnset: `No limit set yet, so its projects start nothing. Set one to let them run.`,
+  groupLimitEdit: (group: string) => (amount: string) =>
+    `Change ${group}'s daily limit, now ${amount}`,
+  groupLimitInput: (group: string) => `${group}'s daily limit in dollars`,
+  groupLimitSet: (group: string, amount: string) => `${group}'s daily limit set to ${amount}.`,
+  groupLimitIs: (group: string, amount: string) => `${group}'s daily limit is ${amount}.`,
+  groupLimitFailed:
+    `Couldn't change the group's daily limit. Check your connection, then try again.`,
   accountsTitle: `Claude accounts`,
   accountsHelp: (session: number, weekly: number) =>
     `Each account has its own usage. At ${session}% of its session or ${weekly}% of its week, or when Anthropic refuses it at its limit, its projects start nothing new; the others go on.`,

@@ -209,6 +209,12 @@ export interface Inputs {
    */
   accountHolds: Map<string, string>
   /**
+   * Why nothing of each project whose group spent its daily limit today starts, by project
+   * (docs/engine-budget.md, "A group's daily limit"). Only a pass with a live project reads them;
+   * a project with no entry is free.
+   */
+  groupHolds: Map<string, string>
+  /**
    * Each issue's last {@link EMPTY_PARK_RUNS} runs that are not running, newest first, of any name
    * and mode: what the old `emptyParkHold` reads.
    */
@@ -543,6 +549,7 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
     accounts: new Map(),
     repoAccounts: new Map(),
     accountHolds: new Map(),
+    groupHolds: new Map(),
     endedRuns,
     loadLimits: loadLimitsOf(meta),
     finishing,

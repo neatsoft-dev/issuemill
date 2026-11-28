@@ -213,6 +213,10 @@ export default {
   "Reason.ACCOUNT_CHANGED": "La cuenta cambió desde que abriste esta página. No se guardó nada.",
   "Reason.GROUP_INVALID": "Elige un grupo y una de sus cuentas. No se guardó nada.",
   "Reason.GROUP_CHANGED": "El grupo cambió desde que abriste esta página. No se guardó nada.",
+  "Reason.GROUP_LIMIT_INVALID":
+    "Elige un grupo y una cantidad entera de dólares del 0 al 1000. No se guardó nada.",
+  "Reason.GROUP_LIMIT_CHANGED":
+    "El límite diario del grupo cambió desde que abriste esta página. No se guardó nada.",
   "Reason.ACCOUNT_OTHER_GROUP":
     "Esta cuenta pertenece a otro grupo distinto del proyecto. Elige una cuenta de su grupo. No se guardó nada.",
   "Reason.ACCOUNT_NO_GROUP":

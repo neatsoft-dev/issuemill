@@ -161,6 +161,8 @@ const ENGINE_ERROR_CODES: Record<
   LEAD_LIMIT_CHANGED: "conflict",
   BUDGET_INVALID: "bad_request",
   BUDGET_CHANGED: "conflict",
+  GROUP_LIMIT_INVALID: "bad_request",
+  GROUP_LIMIT_CHANGED: "conflict",
   PAUSE_INVALID: "bad_request",
   PAUSE_CHANGED: "conflict",
   PROJECT_LIVE_INVALID: "bad_request",

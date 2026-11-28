@@ -1,0 +1,257 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import postgres from "postgres"
+import { buildPostgresOptions } from "@spy4x/server/db/postgres"
+import { requireDbConnection } from "@spy4x/server/db/testing"
+import { SecondFactorStatus } from "@spy4x/server/sign-in"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { GROUP_LIMIT_SET_EVENT } from "@domain/engine"
+import { UserMFAStatus, UserRole } from "@domain/identity"
+import { readProjectList } from "@server/engine-overview/project-list.ts"
+import { readGroupHolds, readGroupScope } from "@server/engine-settings/groups.ts"
+import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
+import { engineCalls } from "./engine-calls.ts"
+import {
+  accountInGroup,
+  ENGINE_GROUP,
+  engineGroup,
+  joinEngineGroup,
+  onAccount,
+  otherGroup,
+} from "./engine-groups.ts"
+import { applyMigrations, migrationNames } from "./migrations.ts"
+
+/**
+ * Each group's daily limit (docs/engine-budget.md, "A group's daily limit"), on a real Postgres:
+ * the migration that gives every existing group the engine-wide budget in force, a new group's
+ * limit of 0, what Limits reads, and `engine.group.limit` with its role, scope, conflict, audit
+ * and Undo. The tick's refusal is in engine-queue.integration.test.ts. Needs `DB_HOST`, `DB_USER`,
+ * `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md); it fails when they are missing rather than
+ * skipping.
+ */
+
+const NOW = new Date(`2026-11-28T10:00:00.000Z`)
+const MIGRATION = `t_2026_11_28_005316_group_daily_limits.sql`
+
+/**
+ * Runs `body` on a fresh schema with the migrations before {@link MIGRATION} applied, or every
+ * migration when `all`: `sql` as the scripts connect, `app` as the API does (camel).
+ */
+async function withSchema(
+  body: (sql: postgres.Sql, app: postgres.Sql) => Promise<void>,
+  all = true,
+): Promise<void> {
+  const settings = buildPostgresOptions(requireDbConnection())
+  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
+  const schema = `engine_group_limits_test_${uuidV7().replaceAll(`-`, ``)}`
+  const options = { connection: { options: `-c search_path=${schema}` }, onnotice: () => {} }
+  const sql = postgres({ ...settings, max: 4, ...options })
+  const app = postgres({ ...settings, max: 4, transform: postgres.camel, ...options })
+  try {
+    await admin`CREATE SCHEMA ${admin(schema)}`
+    const names = migrationNames()
+    await applyMigrations(sql, all ? names : names.slice(0, names.indexOf(MIGRATION)))
+    await body(sql, app)
+  } finally {
+    await app.end({ timeout: 5 })
+    await sql.end({ timeout: 5 })
+    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
+    await admin.end({ timeout: 5 })
+  }
+}
+
+/** A person of `role`, as the users table holds them. */
+async function person(sql: postgres.Sql, role: UserRole): Promise<number> {
+  const [{ id }] = await sql<{ id: number }[]>`
+    WITH auth_user AS (INSERT INTO auth_users DEFAULT VALUES RETURNING id)
+    INSERT INTO users (id, first_name, last_name, role)
+    SELECT id, 'Test', 'Person', ${role} FROM auth_user RETURNING id`
+  return id
+}
+
+/** A group named `name` owned by `owner`, as the migration before this one leaves it. */
+async function group(sql: postgres.Sql, name: string, owner: number): Promise<string> {
+  const id = uuidV7()
+  await sql`INSERT INTO groups (id, name, owner_user_id, created_by_user_id)
+    VALUES (${id}, ${name}, ${owner}, ${owner})`
+  return id
+}
+
+/** Every group's limit and who set it, by group name. */
+const limits = (sql: postgres.Sql) =>
+  sql`SELECT g.name, l.usd, l.updated_by FROM group_daily_limits l
+    JOIN groups g ON g.id = l.group_id ORDER BY g.name`
+
+Deno.test(`the migration gives every existing group the engine-wide budget in force, so tonight runs as before`, async () => {
+  const cases: [string, (sql: postgres.Sql) => Promise<unknown>, number][] = [
+    [
+      `the budget set here`,
+      (sql) => sql`INSERT INTO daily_budget (usd, updated_by) VALUES (150, 1)`,
+      150,
+    ],
+    [
+      `$300 while a project is live`,
+      async (sql) => {
+        await sql`INSERT INTO engine_meta (key, value) VALUES ('daily_budget_usd', '120')`
+        await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+          VALUES ('financy', FALSE, ${NOW})`
+      },
+      300,
+    ],
+    [
+      `the mirrored budget with no project live`,
+      (sql) => sql`INSERT INTO engine_meta (key, value) VALUES ('daily_budget_usd', '120')`,
+      120,
+    ],
+    [
+      `$300 for a mirrored budget the pages would refuse`,
+      (sql) => sql`INSERT INTO engine_meta (key, value) VALUES ('daily_budget_usd', '1001')`,
+      300,
+    ],
+    [`$300 with nothing set`, () => Promise.resolve(), 300],
+  ]
+  for (const [name, before, usd] of cases) {
+    await withSchema(async (sql) => {
+      const owner = await person(sql, UserRole.ADMIN)
+      const member = await person(sql, UserRole.VIEWER)
+      await group(sql, `Personal`, owner)
+      await group(sql, `Client`, member)
+      await before(sql)
+      await applyMigrations(sql, [MIGRATION])
+      expect(await limits(sql), name).toEqual([
+        { name: `Client`, usd, updated_by: member },
+        { name: `Personal`, usd, updated_by: owner },
+      ])
+    }, false)
+  }
+})
+
+Deno.test(`a group made after the migration has a limit of 0: Limits shows it and its projects start nothing`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await person(sql, UserRole.ADMIN)
+    const fresh = await group(sql, `Fresh`, admin)
+    await joinEngineGroup(sql, admin, fresh)
+    // A group with no account runs nothing, so Limits leaves it out.
+    await joinEngineGroup(sql, admin, await group(sql, `Empty`, admin))
+    await sql`INSERT INTO engine_accounts (account) VALUES ('client')`
+    await accountInGroup(sql, `client`, fresh)
+    await onAccount(sql, `clientapp`, `client`)
+
+    const scope = await readGroupScope(app, admin, UserRole.ADMIN)
+    expect((await readProjectList(app, NOW, scope)).groupLimits).toEqual([
+      { id: fresh, name: `Fresh`, limitUsd: 0, todayMicros: 0 },
+    ])
+    expect([...await readGroupHolds(app, NOW)]).toEqual([
+      [`clientapp`, `group Fresh has no daily limit set yet`],
+    ])
+  })
+})
+
+/** Two groups with an account each, `financy` in the engine's and `clientapp` in the other. */
+async function twoGroups(sql: postgres.Sql) {
+  await sql`INSERT INTO engine_accounts (account) VALUES ('neatsoft'), ('client')`
+  await onAccount(sql, `financy`, `neatsoft`)
+  const other = await otherGroup(sql)
+  await accountInGroup(sql, `client`, other)
+  await onAccount(sql, `clientapp`, `client`)
+  const admin = await person(sql, UserRole.ADMIN)
+  await joinEngineGroup(sql, admin)
+  return { admin, mine: await engineGroup(sql), other }
+}
+
+/** A run of the new engine on `ref` that started at {@link NOW}, at its estimate of `usd`. */
+async function runToday(sql: postgres.Sql, ref: string, usd: number) {
+  await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+      max_turns, started_at, status, issue, estimate_micros)
+    VALUES (${uuidV7()}, ${`lead ${ref}`}, 3, 'opus', 'medium', '/home/me/sync/code', 10800,
+      100000000, 99999, ${NOW}, 1, ${ref}, ${usd * 1_000_000})`
+}
+
+/** Everything a set may write, to compare before and after a refusal. */
+async function written(sql: postgres.Sql) {
+  return {
+    limits: await sql`SELECT * FROM group_daily_limits ORDER BY group_id`,
+    audit: await sql`SELECT event_kind, details FROM audit_events ORDER BY id`,
+  }
+}
+
+const body = (group: string, value: unknown, expected: unknown) => ({ group, value, expected })
+
+Deno.test(`an administrator sets their group's limit with its audit row, Limits shows today's spend against it, and Undo restores it`, async () => {
+  await withSchema(async (sql, app) => {
+    const { admin, mine } = await twoGroups(sql)
+    await runToday(sql, `spy4x/financy#1`, 4)
+    await runToday(sql, `spy4x/clientapp#1`, 9)
+    const call = engineCalls(app, admin, () => NOW)
+
+    const set = await call(`engine.group.limit`, body(mine, 4, 1000))
+    expect(await set.json()).toEqual({
+      group: mine,
+      limitUsd: 4,
+      previous: 1000,
+      todayMicros: 4_000_000,
+    })
+    const scope = await readGroupScope(app, admin, UserRole.ADMIN)
+    expect((await readProjectList(app, NOW, scope)).groupLimits).toEqual([
+      { id: mine, name: ENGINE_GROUP, limitUsd: 4, todayMicros: 4_000_000 },
+    ])
+    expect([...await readGroupHolds(app, NOW)]).toEqual([
+      [`financy`, `group ${ENGINE_GROUP} spent $4.00 today, its $4 daily limit`],
+    ])
+
+    const undo = await call(`engine.group.limit`, body(mine, 1000, 4))
+    expect((await undo.json()).limitUsd).toBe(1000)
+    expect([...await readGroupHolds(app, NOW)]).toEqual([])
+    expect(
+      await sql`SELECT event_kind, actor_user_id, entity_type, details FROM audit_events ORDER BY id`,
+    ).toEqual([
+      {
+        event_kind: GROUP_LIMIT_SET_EVENT,
+        actor_user_id: admin,
+        entity_type: `engine_group`,
+        details: { group: mine, old: 1000, new: 4 },
+      },
+      {
+        event_kind: GROUP_LIMIT_SET_EVENT,
+        actor_user_id: admin,
+        entity_type: `engine_group`,
+        details: { group: mine, old: 4, new: 1000 },
+      },
+    ])
+  })
+})
+
+Deno.test(`a set of another group's limit, a stale expected limit, a viewer, or a pending second factor writes nothing`, async () => {
+  await withSchema(async (sql, app) => {
+    const { admin, mine, other } = await twoGroups(sql)
+    const viewer = await person(sql, UserRole.VIEWER)
+    await joinEngineGroup(sql, viewer)
+    const before = await written(sql)
+    const call = engineCalls(app, admin, () => NOW)
+
+    const theirs = await call(`engine.group.limit`, body(other, 5, 1000))
+    expect(theirs.status).toBe(404)
+    expect((await theirs.json()).error.reason).toBe(`GROUP_NOT_FOUND`)
+    const stale = await call(`engine.group.limit`, body(mine, 5, 300))
+    expect(stale.status).toBe(409)
+    expect((await stale.json()).error).toMatchObject({
+      reason: `GROUP_LIMIT_CHANGED`,
+      details: { current: 1000 },
+    })
+    expect(
+      (await engineCalls(app, viewer, () => NOW)(`engine.group.limit`, body(mine, 5, 1000)))
+        .status,
+    ).toBe(403)
+    const pending = buildAuthData({
+      user: { id: admin, role: UserRole.ADMIN, mfa: UserMFAStatus.CONFIGURED },
+      session: { secondFactor: SecondFactorStatus.Pending },
+    })
+    expect(
+      (await engineCalls(app, admin, () => NOW, pending)(
+        `engine.group.limit`,
+        body(mine, 5, 1000),
+      )).status,
+    ).toBe(401)
+    expect(await written(sql)).toEqual(before)
+  })
+})

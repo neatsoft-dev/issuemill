@@ -8,6 +8,7 @@ import {
   BudgetBody,
   CeilingBody,
   EngineError,
+  GroupLimitBody,
   type GroupScope,
   inScope,
   LeadLimitBody,
@@ -34,6 +35,7 @@ import type { SetAccountOutcome } from "@server/engine-settings/account.ts"
 import type { AddProjectOutcome } from "@server/engine-settings/add-project.ts"
 import type {
   SetAccountGroupOutcome,
+  SetGroupLimitOutcome,
   SetProjectGroupOutcome,
 } from "@server/engine-settings/groups.ts"
 import type { SetBudgetOutcome } from "@server/engine-settings/budget.ts"
@@ -50,6 +52,7 @@ import type {
   EngineAnswerUndoCommand,
   EngineBudgetSetCommand,
   EngineCeilingSetCommand,
+  EngineGroupLimitCommand,
   EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
   EnginePrioritiesSetCommand,
@@ -135,6 +138,18 @@ export interface EngineHandlerDependencies {
     actor: AnswerActor,
     at: Date,
   ): Promise<SetBudgetOutcome>
+  /**
+   * Sets the daily limit of `group` to `value` when it is `expected` now, with its audit row,
+   * the group's spend read at `at`; a group outside `scope` is not found.
+   */
+  setGroupLimit(
+    group: string,
+    value: number,
+    expected: number,
+    actor: AnswerActor,
+    scope: GroupScope,
+    at: Date,
+  ): Promise<SetGroupLimitOutcome>
   /**
    * Pauses for the reason `value` until `until` (`null`: no end), or resumes on `null`, when the
    * reason in force at `at` is `expected`.
@@ -547,6 +562,42 @@ export function createEngineBudgetSetHandler(
     const result = await dependencies.setBudget(body.value, body.expected, actor, now())
     if (result.outcome === `changed`) throw new EngineError(`BUDGET_CHANGED`, result.current)
     return result.change
+  }
+}
+
+/**
+ * `engine.group.limit`: sets a group's daily limit with a `GroupLimitBody` `{ group, value,
+ * expected }` and answers the `GroupLimitChange`. A payload that is no `GroupLimitBody` is
+ * `GROUP_LIMIT_INVALID`; a group that is not live or not one of the writer's is `GROUP_NOT_FOUND`;
+ * a limit that is not `expected` now is `GROUP_LIMIT_CHANGED` with the limit now. A `value` equal
+ * to `expected` and to the limit now writes nothing.
+ */
+export function createEngineGroupLimitHandler(
+  dependencies: EngineHandlerDependencies,
+): CommandHandler<EngineGroupLimitCommand> {
+  const now = dependencies.now ?? (() => new Date())
+  return async ({ data }) => {
+    const actor = await administrator(dependencies, data)
+    const body = GroupLimitBody(data.payload)
+    if (body instanceof type.errors) throw new EngineError(`GROUP_LIMIT_INVALID`)
+    const scope = await dependencies.scopeOf(data.actor.userId)
+    const result = await dependencies.setGroupLimit(
+      body.group,
+      body.value,
+      body.expected,
+      actor,
+      scope,
+      now(),
+    )
+    switch (result.outcome) {
+      case `set`:
+      case `unchanged`:
+        return result.change
+      case `not_found`:
+        throw new EngineError(`GROUP_NOT_FOUND`)
+      case `changed`:
+        throw new EngineError(`GROUP_LIMIT_CHANGED`, result.current)
+    }
   }
 }
 

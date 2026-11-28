@@ -5,6 +5,7 @@ import { canOpenAdmin } from "@domain/identity"
 import {
   BUDGET_EDIT,
   CEILING_ID,
+  groupLimitEdit,
   leadLimitId,
   LimitsScreen,
   LOAD_BUTTON,
@@ -14,6 +15,7 @@ import { singleKeys } from "@platform/shortcuts.ts"
 import { engineOverviewStore as overviewStore } from "../state/engine-overview.ts"
 import { engineProjectsStore as projectsStore } from "../state/engine-projects.ts"
 import { createBudget } from "../state/budget-actions.ts"
+import { createGroupLimits, groupLimitHttp } from "../state/group-limit-actions.ts"
 import {
   createLimitsPage,
   LIMITS_ENGINE_TOAST,
@@ -45,14 +47,22 @@ const openBudget = () =>
     focus: () => document.querySelector<HTMLElement>(`[data-e2e="${BUDGET_EDIT}"] button`)?.focus(),
   })
 
+/** A new Limits page's group limit saver, with Undo focusing that group's field. */
+const openGroupLimits = () =>
+  createGroupLimits({
+    ...groupLimitHttp,
+    focus: (group) =>
+      document.querySelector<HTMLElement>(`[data-e2e="${groupLimitEdit(group)}"] button`)?.focus(),
+  })
+
 /**
  * Wires `/limits` to two reads: the overview of all projects (the budget and today's spend, the
  * store Now shares) and the projects list (each lead limit, live switch and its runs going, and the
- * engine's own pause, lead ceiling and load limits, and who changed each setting last), both read while the
- * page is open and again on every hint that the mirror changed. The page's savers are its own,
- * made when it opens and disposed when it closes ({@link createLimitsPage}, and Spend's
- * {@link createBudget}). A person below
- * operator goes to the app's home.
+ * engine's own pause, lead ceiling and load limits, each group's daily limit, and who changed each
+ * setting last), both read while the page is open and again on every hint that the mirror changed.
+ * The page's savers are its own, made when it opens and disposed when it closes
+ * ({@link createLimitsPage}, Spend's {@link createBudget} and {@link createGroupLimits}). A person
+ * below operator goes to the app's home.
  */
 export function LimitsView() {
   const [, navigate] = useLocation()
@@ -62,12 +72,14 @@ export function LimitsView() {
   useEffect(() => network.watch(), [])
   const page = useMemo(openLimitsPage, [])
   const budgetSaver = useMemo(openBudget, [])
+  const groupLimitSaver = useMemo(openGroupLimits, [])
   useEffect(() => () => {
     page.dispose()
     toasts.remove(LIMITS_LEAD_TOAST)
     toasts.remove(LIMITS_ENGINE_TOAST)
   }, [page])
   useEffect(() => () => budgetSaver.dispose(), [budgetSaver])
+  useEffect(() => () => groupLimitSaver.dispose(), [groupLimitSaver])
   if (!operator) return <Redirect to={SCREEN_PATHS.home} replace />
   // Until the open above runs, the store may still hold a project's page.
   const all = overviewStore.scope.value === null
@@ -100,6 +112,11 @@ export function LimitsView() {
       changes={projectsStore.changes.value}
       accounts={projectsStore.accounts.value}
       groups={projectsStore.groups.value}
+      groupLimits={projectsStore.groupLimits.value}
+      onGroupLimit={(group, next) => {
+        const row = projectsStore.groupLimits.value.find((item) => item.id === group)
+        return groupLimitSaver.change(group, row?.name ?? group, next, row?.limitUsd ?? 0)
+      }}
       onAssignAccount={(account, group) =>
         void page.assignAccount(
           account,

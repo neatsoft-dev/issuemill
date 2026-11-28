@@ -8,6 +8,7 @@ import {
   USAGE_MAX_AGE_MS,
   usageOf,
 } from "./mirror.ts"
+import { groupLimitStop } from "@domain/engine"
 import { projectHold } from "./holds.ts"
 import { accountStop, stopReason, USAGE_UNKNOWN } from "./stops.ts"
 import { inputs, running } from "./testing/inputs.ts"
@@ -115,6 +116,30 @@ Deno.test(`a project is held by its own account only, never personal's, and its 
   expect(projectHold(personal, `financy`)).toBe(null)
   const stopped = { ...held, stops: new Map([[`financy`, `broken CI`]]) }
   expect(projectHold(stopped, `financy`)).toBe(`its project is stopped: broken CI`)
+})
+
+Deno.test(`a project whose group reached its daily limit is held, another group's is not, and its own stop or account hold comes first`, () => {
+  const reason = groupLimitStop(`Clients`, 50_000_000, 50)!
+  const held = inputs({
+    accounts: new Map([[`financy`, `neatsoft`], [`seed`, `personal`]]),
+    groupHolds: new Map([[`financy`, reason]]),
+  })
+  expect(projectHold(held, `financy`)).toBe(
+    `its group is held: group Clients spent $50.00 today, its $50 daily limit`,
+  )
+  expect(projectHold(held, `seed`)).toBe(null)
+  const account = { ...held, accountHolds: new Map([[`neatsoft`, `No sign-in`]]) }
+  expect(projectHold(account, `financy`)).toBe(`its account is held: No sign-in`)
+  const stopped = { ...held, stops: new Map([[`financy`, `broken CI`]]) }
+  expect(projectHold(stopped, `financy`)).toBe(`its project is stopped: broken CI`)
+})
+
+Deno.test(`a group's limit holds once today's spend reaches it, and a limit of 0 holds at once`, () => {
+  expect(groupLimitStop(`Own`, 49_999_999, 50)).toBe(null)
+  expect(groupLimitStop(`Own`, 50_000_000, 50)).toBe(
+    `group Own spent $50.00 today, its $50 daily limit`,
+  )
+  expect(groupLimitStop(`New`, 0, 0)).toBe(`group New has no daily limit set yet`)
 })
 
 Deno.test(`a run that is no lead or planning run never fills the ceiling`, () => {

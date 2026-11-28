@@ -11,6 +11,7 @@ import { hostLiveRedDeps, liveRedMains } from "@server/engine-queue/live-red-mai
 import {
   accountHeld,
   emptyParkHeld,
+  groupHeld,
   HOLD_UNTIL_UNPAUSED,
   projectHeld,
   projectStopped,
@@ -43,7 +44,8 @@ import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, NO_FACTS, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
-import { onAccount } from "./engine-groups.ts"
+import { RunStatus } from "@server/engine-runs/run.ts"
+import { accountInGroup, onAccount, OTHER_GROUP, otherGroup } from "./engine-groups.ts"
 
 /**
  * The shadow tick (docs/engine-queue.md) on a real Postgres with the mirror's tables and its own,
@@ -2039,6 +2041,37 @@ Deno.test(`personal over its usage limit holds only its own projects`, async () 
     expect(rowsOf((await tick(deps(sql, fake)))?.decisions)).toEqual([
       [DecisionKind.Start, `${FINANCY}#1`, `next in the queue: p1`],
       [DecisionKind.Skipped, `spy4x/seed#2`, accountHeld(`weekly usage of personal at 95%`)],
+    ])
+  })
+})
+
+Deno.test(`a group whose projects spent its daily limit today holds only its own projects`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await project(sql, `spy4x/seed`, 1, 1)
+    await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+      VALUES ('seed', FALSE, ${NOW})`
+    await ownUsage(sql)
+    await signedIn(sql, `neatsoft`)
+    const client = await otherGroup(sql)
+    await accountInGroup(sql, `neatsoft`, client)
+    await onAccount(sql, `seed`, `neatsoft`)
+    await sql`UPDATE group_daily_limits SET usd = 5 WHERE group_id = ${client}`
+    // A run of seed that ended today at its $5 estimate fills the limit.
+    await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+        max_turns, started_at, ended_at, status, issue, estimate_micros)
+      VALUES (${uuidV7()}, 'lead spy4x/seed#9', 3, 'opus', 'medium', '/home/me/sync/code', 10800,
+        100000000, 99999, ${NOW}, ${NOW}, ${RunStatus.Done}, 'spy4x/seed#9', 5000000)`
+    const fake = github(issue(1, [`p1-critical`]))
+    fake.issues.set(`spy4x/seed`, [issue(2, [`p1-critical`])])
+    fake.views.set(`spy4x/seed#2`, fake.view(issue(2, [`p1-critical`]), `spy4x/seed`))
+    expect(rowsOf((await tick(deps(sql, fake)))?.decisions)).toEqual([
+      [DecisionKind.Start, `${FINANCY}#1`, `next in the queue: p1`],
+      [
+        DecisionKind.Skipped,
+        `spy4x/seed#2`,
+        groupHeld(`group ${OTHER_GROUP} spent $5.00 today, its $5 daily limit`),
+      ],
     ])
   })
 })

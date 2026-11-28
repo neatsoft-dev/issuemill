@@ -1,5 +1,6 @@
 import type { AccountUsage, GroupChoice, GroupRef } from "./account.ts"
 import type { WaitingAnswer } from "./answer.ts"
+import type { GroupLimit } from "./budget.ts"
 import type { LoadLimits } from "./load-limits.ts"
 import type { Priorities } from "./priorities.ts"
 import type { RunMode } from "./run-mode.ts"
@@ -289,6 +290,11 @@ export interface EngineProjectList {
    * an account and Add project offers them. Absent from an older server.
    */
   groups?: GroupChoice[]
+  /**
+   * The same groups, each with its daily limit and its projects' spend today: what Limits shows and
+   * sets. Absent from an older server: Limits shows no group limits.
+   */
+  groupLimits?: GroupLimit[]
   /** Who changed each Limits setting last; absent from an older server: the page shows no line. */
   changes?: SettingChanges
 }

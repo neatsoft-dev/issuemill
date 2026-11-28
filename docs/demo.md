@@ -135,6 +135,10 @@ updates the demo in the same PR:
 - **The daily budget set here** (`daily_budget`,
   [engine-budget.md](engine-budget.md)) is wiped like the rest and seeded
   with nothing: a demo server mirrors no budget, so its pages show the default $300.
+- **Group daily limits** (`group_daily_limits`,
+  [engine-budget.md](engine-budget.md#a-groups-daily-limit)) are wiped like the rest and seeded
+  with nothing: a demo group owns no account, so Limits shows no group limit, and a demo server
+  runs no engine for a limit to hold.
 - **Project stops** (`project_stops`, [engine-projects.md](engine-projects.md#stop-a-project)) are
   wiped like the rest and seeded with nothing: a demo server has no projects with a page, so there
   is no project to stop.

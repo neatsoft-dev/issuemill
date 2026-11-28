@@ -121,6 +121,7 @@ const NOT_OLD_QUEUE = [
   `accounts`,
   `repoAccounts`,
   `accountHolds`,
+  `groupHolds`,
   `endedRuns`,
   `loadLimits`,
   `finishing`,

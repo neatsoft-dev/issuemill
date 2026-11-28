@@ -15,6 +15,7 @@ import { createFormatters } from "@spy4x/time/format"
 import {
   BUDGET_EDIT,
   CEILING_ID,
+  groupLimitEdit,
   leadLimitId,
   LIMITS_OFFLINE_ID,
   LimitsScreen,
@@ -26,6 +27,7 @@ import {
   PAUSE_BUTTON,
 } from "./limits-screen.tsx"
 import { BUDGET_TEXT } from "./budget-field.tsx"
+import { LIMITS_TEXT } from "./limits-text.ts"
 
 const row = (over: Partial<ProjectListRow> = {}): ProjectListRow => ({
   name: `financy`,
@@ -535,6 +537,92 @@ describe(`The daily budget`, () => {
     expect(field()?.value).toBe(`150`)
     expect(focused()).toBe(nameOf(field()))
     expect(text(BUDGET_EDIT)).toContain(BUDGET_TEXT.budgetFailed)
+  })
+})
+
+describe(`The group limits`, () => {
+  const OWN = `01a1cc62-8ac8-75b4-ba95-0229c4530d01`
+  const NEW = `01a1cc62-8ac8-75b4-ba95-0229c4530d02`
+  const LIMITS = [
+    { id: OWN, name: `Clients`, limitUsd: 50, todayMicros: 12_500_000 },
+    { id: NEW, name: `Fresh`, limitUsd: 0, todayMicros: 0 },
+  ]
+  const groupButton = (id: string) =>
+    document.querySelector<HTMLButtonElement>(`[data-e2e="${groupLimitEdit(id)}"] button`)
+  const groupField = (id: string) =>
+    document.querySelector<HTMLInputElement>(`[data-e2e="${groupLimitEdit(id)}"] input`)
+
+  /** Mounts the page with {@link LIMITS} and a saver that records and answers `answer`. */
+  function mountGroups(answer: string | null = null) {
+    const saved: [string, number][] = []
+    const mounted = mount({
+      groupLimits: LIMITS,
+      onGroupLimit: (group, next) => {
+        saved.push([group, next])
+        return Promise.resolve(answer)
+      },
+    })
+    return { saved, mounted }
+  }
+
+  it(`shows each group's spend today against its limit, and says a group with none set starts nothing`, async () => {
+    await mountGroups().mounted
+    const rows = all(`limits-group-row`)
+    expect(rows.map((row) => row.textContent?.replace(/\s+/g, ` `).trim())).toEqual([
+      `Clients$13 spent today$50`,
+      `Fresh$0 spent today${LIMITS_TEXT.groupLimitUnset}$0`,
+    ])
+    expect(groupButton(OWN)?.getAttribute(`aria-label`)).toBe(
+      `Change Clients's daily limit, now $50`,
+    )
+    // The field gives its button the 44 px phone target (`TAP`).
+    expect(one(groupLimitEdit(OWN))?.className).toContain(`[&>button]:min-h-11`)
+  })
+
+  it(`says a group whose spend reached its limit starts nothing new today`, async () => {
+    await mount({
+      groupLimits: [{ id: OWN, name: `Clients`, limitUsd: 10, todayMicros: 10_000_000 }],
+      onGroupLimit: () => Promise.resolve(null),
+    })
+    expect(text(`limits-group-warning`)).toBe(LIMITS_TEXT.groupLimitAt)
+  })
+
+  it(`saves the typed limit for that group once on Enter and gives focus back`, async () => {
+    const { saved, mounted } = mountGroups()
+    await mounted
+    await click(groupButton(NEW))
+    const input = groupField(NEW)!
+    expect(input.getAttribute(`aria-label`)).toBe(`Fresh's daily limit in dollars`)
+    await act(() => {
+      input.value = `40`
+      input.dispatchEvent(new window.Event(`input`, { bubbles: true }) as unknown as Event)
+    })
+    await press(`Enter`, input)
+    await settle()
+    expect(saved).toEqual([[NEW, 40]])
+    expect(groupField(NEW)).toBeNull()
+    expect(focused()).toBe(nameOf(groupButton(NEW)))
+  })
+
+  it(`keeps the field open with the API's words after a refusal`, async () => {
+    const { saved, mounted } = mountGroups(`Nothing was saved.`)
+    await mounted
+    await click(groupButton(OWN))
+    await act(() => {
+      groupField(OWN)!.value = `60`
+      groupField(OWN)!.dispatchEvent(
+        new window.Event(`input`, { bubbles: true }) as unknown as Event,
+      )
+    })
+    await press(`Enter`, groupField(OWN))
+    await settle()
+    expect(saved).toEqual([[OWN, 60]])
+    expect(text(groupLimitEdit(OWN))).toContain(`Nothing was saved.`)
+  })
+
+  it(`draws no group limits before a read carries them`, async () => {
+    await mount()
+    expect(one(`limits-groups`)).toBeNull()
   })
 })
 

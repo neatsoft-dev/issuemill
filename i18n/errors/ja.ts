@@ -205,6 +205,10 @@ export default {
   "Reason.GROUP_INVALID": "グループとそのアカウントを1つ選んでください。何も保存されていません。",
   "Reason.GROUP_CHANGED":
     "このページを開いた後にグループが変更されました。何も保存されていません。",
+  "Reason.GROUP_LIMIT_INVALID":
+    "グループと、0から1000までの整数のドル額を選んでください。何も保存されていません。",
+  "Reason.GROUP_LIMIT_CHANGED":
+    "このページを開いた後にグループの1日の上限が変更されました。何も保存されていません。",
   "Reason.ACCOUNT_OTHER_GROUP":
     "このアカウントはプロジェクトとは別のグループに属しています。そのグループのアカウントを選んでください。何も保存されていません。",
   "Reason.ACCOUNT_NO_GROUP":

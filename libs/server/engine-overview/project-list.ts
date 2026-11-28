@@ -7,6 +7,7 @@ import {
   type GroupScope,
   inScope,
   readGroupChoices,
+  readGroupLimits,
   readProjectGroups,
 } from "@server/engine-settings/groups.ts"
 import { readCeiling } from "@server/engine-settings/ceiling.ts"
@@ -53,7 +54,8 @@ export async function readRunningByProject(db: postgres.Sql): Promise<Map<string
  * with its usage ({@link readAccountUsage}). Only the projects and accounts whose group `scope`
  * sees are listed (`null`: the host, which sees all), with the groups `choices` sees
  * ({@link readGroupChoices}; `scope` when left out), so a page scoped to one group still offers
- * every group to move to; the pause, the limits and the priorities are the host's, for all.
+ * every group to move to, and the daily limit and spend today of each group `scope` sees
+ * ({@link readGroupLimits}); the pause, the limits and the priorities are the host's, for all.
  */
 export async function readProjectList(
   sql: postgres.Sql,
@@ -102,6 +104,7 @@ export async function readProjectList(
       priorities: await readPriorities(db, now),
       accounts: await readAccountUsage(db, seen, now, scope),
       groups: await readGroupChoices(db, choices),
+      groupLimits: await readGroupLimits(db, await readGroupChoices(db, scope), now),
       changes: await readSettingChanges(db),
     }
   })

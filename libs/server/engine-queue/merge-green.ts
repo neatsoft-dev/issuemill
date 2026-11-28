@@ -352,6 +352,7 @@ export interface RoomState {
     | `stops`
     | `accounts`
     | `accountHolds`
+    | `groupHolds`
     | `idleHolds`
     | `endedRuns`
   >

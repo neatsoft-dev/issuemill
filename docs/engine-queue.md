@@ -152,7 +152,9 @@ The rest runs in one transaction; another tick running at the same time makes th
    ceiling reached, session usage at 90% or weekly at 95%. The first that holds is one `stopped`
    row, and the pass ends. With a live project the usage is no stop of the pass: each account's
    reading holds only its projects, whose items record
-   `its account is held: …` ([Accounts](#accounts)).
+   `its account is held: …` ([Accounts](#accounts)). A group whose projects spent its daily
+   limit today holds only its projects, which record `its group is held: …`
+   ([A group's daily limit](engine-budget.md#a-groups-daily-limit)).
 
    **The load hold** comes next and does not end the pass. It holds when the user's CPU pressure
    (`some avg60` in `/sys/fs/cgroup/user.slice/cpu.pressure`) is above `cpu_pressure_percent`

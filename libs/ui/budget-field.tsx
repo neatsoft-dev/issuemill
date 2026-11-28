@@ -1,8 +1,8 @@
 /**
  * The daily budget's field (spy4x/ringmaster#273, #288): one control for every page that sets the
- * budget, Spend and Limits, with its words. Pressing the amount opens a field with it selected;
- * Enter or blur saves the typed number once, Escape cancels. Offline the amount is plain text: no
- * button that cannot act (ui-layout rule 3).
+ * budget, Spend and Limits, with its words, and for a group's daily limit on Limits with its own.
+ * Pressing the amount opens a field with it selected; Enter or blur saves the typed number once,
+ * Escape cancels. Offline the amount is plain text: no button that cannot act (ui-layout rule 3).
  *
  * @module
  */
@@ -55,6 +55,10 @@ export interface BudgetFieldProps {
   onBudget: (next: number) => Promise<string | null>
   /** `data-e2e` of the inline field, around its edit button and its text field. */
   dataE2E: string
+  /** The edit button's name for the amount shown; the daily budget's by default. */
+  editLabel?: (amount: string) => string
+  /** The open field's label; the daily budget's by default. */
+  inputLabel?: string
 }
 
 /**
@@ -64,7 +68,14 @@ export interface BudgetFieldProps {
  * Enter on it keeps that budget and nothing is overwritten unseen.
  */
 export function BudgetField(
-  { budgetUsd, online, onBudget, dataE2E }: BudgetFieldProps,
+  {
+    budgetUsd,
+    online,
+    onBudget,
+    dataE2E,
+    editLabel = BUDGET_TEXT.budgetEdit,
+    inputLabel = BUDGET_TEXT.budgetInput,
+  }: BudgetFieldProps,
 ): JSX.Element {
   const amount = usd(budgetUsd)
   const box = useRef<HTMLSpanElement>(null)
@@ -106,8 +117,8 @@ export function BudgetField(
       <InlineEdit
         value={amount}
         onSave={save}
-        editLabel={BUDGET_TEXT.budgetEdit}
-        inputLabel={BUDGET_TEXT.budgetInput}
+        editLabel={editLabel}
+        inputLabel={inputLabel}
         errorMessage={(error) => error instanceof Error ? error.message : BUDGET_TEXT.budgetFailed}
         dataE2E={dataE2E}
         // The button's own padding lines its amount up with the label; 44 px on a phone. The open

@@ -2,6 +2,7 @@ import type {
   AccountGroupChange,
   BudgetChange,
   CeilingChange,
+  GroupLimitChange,
   LeadLimitChange,
   LoadLimitsChange,
   PauseChange,
@@ -20,6 +21,7 @@ import {
   EngineAnswerUndoCommand,
   EngineBudgetSetCommand,
   EngineCeilingSetCommand,
+  EngineGroupLimitCommand,
   EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
   EnginePrioritiesSetCommand,
@@ -51,6 +53,7 @@ export interface EngineOperationDependencies {
   setProjectAccount(command: EngineProjectAccountCommand): Promise<ProjectAccountChange>
   setAccountGroup(command: EngineAccountGroupCommand): Promise<AccountGroupChange>
   setProjectGroup(command: EngineProjectGroupCommand): Promise<ProjectGroupChange>
+  setGroupLimit(command: EngineGroupLimitCommand): Promise<GroupLimitChange>
   setCeiling(command: EngineCeilingSetCommand): Promise<CeilingChange>
   setLoadLimits(command: EngineLoadLimitsSetCommand): Promise<LoadLimitsChange>
   setPriorities(command: EnginePrioritiesSetCommand): Promise<PrioritiesChange>
@@ -61,7 +64,7 @@ export interface EngineOperationDependencies {
  * project's page, and `engine.project.add`, `engine.project.lead-limit` and `engine.budget.set`
  * from the Projects, project and Limits pages, `engine.pause.set`, `engine.project.live` and
  * `engine.ceiling.set` and `engine.load_limits.set` from the Limits page, `engine.priorities.set`
- * from the Priorities page, `engine.account.group` from the Limits page and `engine.project.group`
+ * from the Priorities page, `engine.account.group` and `engine.group.limit` from the Limits page and `engine.project.group`
  * from a project's page, and `engine.project.stop` and `engine.run.message`, which have no page
  * yet. Each is a command, so a retry with its idempotency key runs once. The payload is passed on
  * unread: the handler checks the role first, then the payload (`handlers.ts`).
@@ -159,6 +162,13 @@ export function createEngineOperations(
       handle: async ({ actor, requestId, payload, idempotencyKey }) =>
         await dependencies.setProjectGroup(
           new EngineProjectGroupCommand({ actor, payload, requestId, idempotencyKey }),
+        ),
+    },
+    "engine.group.limit": {
+      kind: "command",
+      handle: async ({ actor, requestId, payload, idempotencyKey }) =>
+        await dependencies.setGroupLimit(
+          new EngineGroupLimitCommand({ actor, payload, requestId, idempotencyKey }),
         ),
     },
     "engine.ceiling.set": {

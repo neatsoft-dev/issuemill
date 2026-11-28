@@ -53,6 +53,38 @@ A tick with a live project stops at the budget the pages show. A tick with none 
 mirrored budget, so the shadow tick keeps comparing with the old engine honestly
 ([engine-queue.md](engine-queue.md#what-it-reads)).
 
+## A group's daily limit
+
+Each group ([Groups](engine-projects.md#groups)) has its own daily limit in whole dollars, set on
+[Limits](limits-page.md#what-it-shows) with the command `engine.group.limit` and
+`{ "group": "<id>", "value": 50, "expected": 150 }`. It takes the same route, idempotency key,
+administrator role and second factor as the budget. The group must be one the administrator is
+a member of (`group_members`), else 404 `GROUP_NOT_FOUND`, as for any group outside your scope.
+
+| Answer | Code                  | When                                                                                       |
+| ------ | --------------------- | ------------------------------------------------------------------------------------------ |
+| 400    | `GROUP_LIMIT_INVALID` | The payload is not exactly `{ group, value, expected }` with `value` a whole number 0–1000. |
+| 404    | `GROUP_NOT_FOUND`     | The group does not exist or is not one of yours.                                           |
+| 409    | `GROUP_LIMIT_CHANGED` | The limit now is not `expected`; `details.current` holds it.                               |
+| 200    |                       | `{ group, limitUsd, previous, todayMicros }`: the limit now, the one before, today's spend. |
+
+A change writes the group's `group_daily_limits` row, an `audit_events` row of kind
+`group.limit_set` with `{ group, old, new }`, and an engine change notification, in one
+transaction under one lock. Undo is the same command with the numbers swapped.
+
+A group's spend today is what the runs of its projects cost since the start of the owner's day
+(`engine_local_day`), counted as the daily budget counts it. A group at or over its limit starts no
+new run until the next day: each of its projects records `its group is held: group <name> spent
+$X today, its $Y daily limit`, while other groups keep running. A run already going finishes. A
+limit of 0 starts nothing: `its group is held: group <name> has no daily limit set yet`. The
+engine-wide budget above still stops every group. The usage stops are unchanged.
+
+The migration `t_2026_11_28_005316_group_daily_limits.sql` gives every existing group the
+engine-wide budget in force when it runs (the one set here, else $300 with a live project, else
+the mirrored budget, else $300), so nothing stops that ran before. A group made later starts at 0,
+and Limits says nothing runs in it until a limit is set. The code is `setGroupLimit` and
+`readGroupHolds` in `libs/server/engine-settings/groups.ts`.
+
 ## Next
 
 - [Limits](limits-page.md): the page that sets the budget beside each project's lead limit.

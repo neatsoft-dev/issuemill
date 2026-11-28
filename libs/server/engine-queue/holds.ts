@@ -95,20 +95,26 @@ export const projectStopped = (reason: string) => `its project is stopped: ${rea
 /** The reason an item, planning run or continuation of a project on a held account records. */
 export const accountHeld = (reason: string) => `its account is held: ${reason}`
 
+/** The reason an item, planning run or continuation of a project whose group is held records. */
+export const groupHeld = (reason: string) => `its group is held: ${reason}`
+
 /**
  * Why nothing of `project` starts now, or `null`: its own stop (`inputs.stops`) first, else the
- * hold of the Claude account it runs on (`inputs.accountHolds`). A project with no account is in
- * `inputs.stops` already (`readOwnInputs`).
+ * hold of the Claude account it runs on (`inputs.accountHolds`), else its group's daily limit
+ * (`inputs.groupHolds`). A project with no account is in `inputs.stops` already
+ * (`readOwnInputs`). A run already going is never stopped by any of them.
  */
 export function projectHold(
-  inputs: Pick<Inputs, `stops` | `accounts` | `accountHolds`>,
+  inputs: Pick<Inputs, `stops` | `accounts` | `accountHolds` | `groupHolds`>,
   project: string,
 ): string | null {
   const stop = inputs.stops.get(project)
   if (stop !== undefined) return projectStopped(stop)
   const account = accountOf(inputs.accounts, project)
   const held = account === null ? undefined : inputs.accountHolds.get(account)
-  return held === undefined ? null : accountHeld(held)
+  if (held !== undefined) return accountHeld(held)
+  const group = inputs.groupHolds.get(project)
+  return group === undefined ? null : groupHeld(group)
 }
 
 /** How the reason an item of an idle-held project records starts. */

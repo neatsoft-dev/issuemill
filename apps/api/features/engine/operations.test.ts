@@ -34,6 +34,7 @@ import {
   EngineAnswerUndoCommand,
   EngineBudgetSetCommand,
   EngineCeilingSetCommand,
+  EngineGroupLimitCommand,
   EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
   EnginePrioritiesSetCommand,
@@ -55,6 +56,7 @@ import {
   createEngineAnswerUndoHandler,
   createEngineBudgetSetHandler,
   createEngineCeilingSetHandler,
+  createEngineGroupLimitHandler,
   createEngineLoadLimitsSetHandler,
   createEnginePauseSetHandler,
   createEnginePrioritiesSetHandler,
@@ -144,6 +146,8 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   const groupSets: unknown[][] = []
   const sets: [string, number, number, Audit][] = []
   const budgetSets: [number, number, Audit, Date][] = []
+  const groupLimitSets: [string, number, number, Audit, Date][] = []
+  const groupLimits = new Map([[OWN_GROUP, 300], [SPARE_GROUP, 0], [OTHER_GROUP, 50]])
   const pauseSets: [string | null, string | null, Audit, Date | null, Date][] = []
   const liveSets: [string, boolean, Audit][] = []
   const stopSets: [string, string | null, string | null, Audit][] = []
@@ -283,6 +287,25 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       const outcome = value === current ? `unchanged` as const : `set` as const
       return Promise.resolve({ outcome, change })
     },
+    setGroupLimit: (
+      group: string,
+      value: number,
+      expected: number,
+      actor: Audit,
+      scope: GroupScope,
+      at: Date,
+    ) => {
+      if (!scope.groups.has(group) || !groupLimits.has(group)) {
+        return Promise.resolve({ outcome: `not_found` as const })
+      }
+      const current = groupLimits.get(group)!
+      if (current !== expected) return Promise.resolve({ outcome: `changed` as const, current })
+      const change = { group, limitUsd: value, previous: current, todayMicros: TODAY_MICROS }
+      if (value === current) return Promise.resolve({ outcome: `unchanged` as const, change })
+      groupLimitSets.push([group, value, expected, actor, at])
+      groupLimits.set(group, value)
+      return Promise.resolve({ outcome: `set` as const, change })
+    },
     setPause: (
       value: string | null,
       expected: string | null,
@@ -381,6 +404,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   bus.register(EngineProjectAddCommand, createEngineProjectAddHandler(dependencies))
   bus.register(EngineProjectLeadLimitCommand, createEngineProjectLeadLimitHandler(dependencies))
   bus.register(EngineBudgetSetCommand, createEngineBudgetSetHandler(dependencies))
+  bus.register(EngineGroupLimitCommand, createEngineGroupLimitHandler(dependencies))
   bus.register(EnginePauseSetCommand, createEnginePauseSetHandler(dependencies))
   bus.register(EngineProjectLiveCommand, createEngineProjectLiveHandler(dependencies))
   bus.register(EngineProjectStopCommand, createEngineProjectStopHandler(dependencies))
@@ -400,6 +424,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       addProject: (command) => bus.execute(command),
       setLeadLimit: (command) => bus.execute(command),
       setBudget: (command) => bus.execute(command),
+      setGroupLimit: (command) => bus.execute(command),
       setPause: (command) => bus.execute(command),
       setProjectLive: (command) => bus.execute(command),
       setProjectStop: (command) => bus.execute(command),
@@ -439,6 +464,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
     adds,
     sets,
     budgetSets,
+    groupLimitSets,
     pauseSets,
     liveSets,
     stopSets,
@@ -464,6 +490,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       loadLimitSets,
       prioritySets,
       groupSets,
+      groupLimitSets,
     ],
   }
 }
@@ -499,6 +526,7 @@ describe(`engine operations`, () => {
       addProject: () => Promise.reject(new Error(`not sent`)),
       setLeadLimit: () => Promise.reject(new Error(`not sent`)),
       setBudget: () => Promise.reject(new Error(`not sent`)),
+      setGroupLimit: () => Promise.reject(new Error(`not sent`)),
       setPause: () => Promise.reject(new Error(`not sent`)),
       setProjectLive: () => Promise.reject(new Error(`not sent`)),
       setProjectStop: () => Promise.reject(new Error(`not sent`)),
@@ -523,6 +551,7 @@ describe(`engine operations`, () => {
       [`engine.project.account`, `command`],
       [`engine.account.group`, `command`],
       [`engine.project.group`, `command`],
+      [`engine.group.limit`, `command`],
       [`engine.ceiling.set`, `command`],
       [`engine.load_limits.set`, `command`],
       [`engine.priorities.set`, `command`],
@@ -656,6 +685,7 @@ const WRITES = [
     `engine.project.group`,
     json({ name: `seed`, group: SPARE_GROUP, account: `spare`, expected: OWN_GROUP }),
   ],
+  [`engine.group.limit`, json({ group: OWN_GROUP, value: 120, expected: 300 })],
   [`engine.ceiling.set`, json({ value: 2, expected: 0 })],
   [`engine.load_limits.set`, json({ value: { ...LIMITS, pressure: 60 }, expected: LIMITS })],
   [`engine.priorities.set`, json({ value: { ...PRIORITIES, waitHours: 0 }, expected: PRIORITIES })],
@@ -1352,6 +1382,82 @@ describe(`groups own accounts and projects over POST /api/call`, () => {
     const { call } = harness()
     const response = await call(`engine.project.add`, json({ name: `financy`, account: `loose` }))
     expect(await refusal(response)).toMatchObject(refused(400, `ACCOUNT_NO_GROUP`))
+  })
+})
+
+describe(`engine.group.limit over POST /api/call`, () => {
+  const groupLimit = (group: unknown, value: unknown, expected: unknown) =>
+    json({ group, value, expected })
+
+  it(`sets one of the caller's groups' daily limit, read as of now, and answers the change`, async () => {
+    const { call, groupLimitSets } = harness()
+    const response = await call(`engine.group.limit`, groupLimit(OWN_GROUP, 120, 300))
+
+    expect(await response.json()).toEqual({
+      result: { group: OWN_GROUP, limitUsd: 120, previous: 300, todayMicros: TODAY_MICROS },
+    })
+    expect(groupLimitSets.map(([group, value, expected, , at]) => [group, value, expected, at]))
+      .toEqual([[OWN_GROUP, 120, 300, NOW]])
+  })
+
+  it(`undoes a group limit with the same call, the two numbers swapped`, async () => {
+    const { call } = harness()
+    await call(`engine.group.limit`, groupLimit(SPARE_GROUP, 40, 0))
+    expect(await (await call(`engine.group.limit`, groupLimit(SPARE_GROUP, 0, 40))).json())
+      .toEqual({
+        result: { group: SPARE_GROUP, limitUsd: 0, previous: 40, todayMicros: TODAY_MICROS },
+      })
+  })
+
+  it(`sets a group limit once: the same key replays the first change`, async () => {
+    const { call, groupLimitSets } = harness()
+    const body = groupLimit(OWN_GROUP, 120, 300)
+    const first = await (await call(`engine.group.limit`, body, `retry-group-limit`)).json()
+    const again = await (await call(`engine.group.limit`, body, `retry-group-limit`)).json()
+
+    expect(again).toEqual(first)
+    expect(groupLimitSets).toHaveLength(1)
+  })
+
+  it(`answers 404 GROUP_NOT_FOUND to a group the caller is not in, writing nothing`, async () => {
+    const { call, groupLimitSets } = harness()
+    const response = await call(`engine.group.limit`, groupLimit(OTHER_GROUP, 500, 50))
+    expect(await refusal(response)).toMatchObject(refused(404, `GROUP_NOT_FOUND`))
+    expect(groupLimitSets).toEqual([])
+  })
+
+  it(`answers 409 GROUP_LIMIT_CHANGED with the limit now in its words and details`, async () => {
+    const { call } = harness()
+    const response = await call(`engine.group.limit`, groupLimit(OWN_GROUP, 120, 200))
+
+    expect(await refusal(response)).toMatchObject({
+      status: 409,
+      reason: `GROUP_LIMIT_CHANGED`,
+      message:
+        `The group's daily limit changed since you opened this page. It's now $300. Nothing was saved.`,
+      details: { code: `GROUP_LIMIT_CHANGED`, current: 300 },
+    })
+  })
+
+  it(`answers 400 GROUP_LIMIT_INVALID to a body with no group id or no whole number of dollars from 0 to 1000, setting nothing`, async () => {
+    const { call, groupLimitSets } = harness()
+    const bodies = [
+      groupLimit(OWN_GROUP, -1, 300),
+      groupLimit(OWN_GROUP, 1001, 300),
+      groupLimit(OWN_GROUP, 1.5, 300),
+      groupLimit(OWN_GROUP, `150`, 300),
+      groupLimit(OWN_GROUP, 150, -1),
+      groupLimit(`seed`, 150, 300),
+      json({ value: 150, expected: 300 }),
+      json({ group: OWN_GROUP, value: 150, expected: 300, project: `seed` }),
+      `null`,
+      `[]`,
+    ]
+    for (const body of bodies) {
+      expect(await refusal(await call(`engine.group.limit`, body)), body)
+        .toMatchObject(refused(400, `GROUP_LIMIT_INVALID`))
+    }
+    expect(groupLimitSets).toEqual([])
   })
 })
 

@@ -202,6 +202,10 @@ export default {
   "Reason.ACCOUNT_CHANGED": "The account changed since you opened this page. Nothing was saved.",
   "Reason.GROUP_INVALID": "Choose a group and one of its accounts. Nothing was saved.",
   "Reason.GROUP_CHANGED": "The group changed since you opened this page. Nothing was saved.",
+  "Reason.GROUP_LIMIT_INVALID":
+    "Choose a group and a whole number of dollars from 0 to 1000. Nothing was saved.",
+  "Reason.GROUP_LIMIT_CHANGED":
+    "The group's daily limit changed since you opened this page. Nothing was saved.",
   "Reason.ACCOUNT_OTHER_GROUP":
     "This account belongs to another group than the project. Choose one of its group's accounts. Nothing was saved.",
   "Reason.ACCOUNT_NO_GROUP":
