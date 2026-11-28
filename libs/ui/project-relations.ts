@@ -1,5 +1,5 @@
 /**
- * The project page's Relations section (spy4x/ringmaster-next#342): which open issues block which
+ * The project page's Relations section (spy4x/ringmaster#342): which open issues block which
  * of the queue's items, as the boxes and arrows of preact-charts' `DependencyGraph`, the same edges
  * as a list, and the blocker to finish first.
  *

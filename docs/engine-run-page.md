@@ -23,7 +23,7 @@ are no project pages.
 
 ## What it shows
 
-The layout follows [the spec on spy4x/ringmaster#58](https://github.com/spy4x/ringmaster/issues/58#issuecomment-6826937674).
+The layout follows [the spec on spy4x/ringmaster-prototype#58](https://github.com/spy4x/ringmaster-prototype/issues/58#issuecomment-6826937674).
 A part with nothing to show is left out, and so is a fact with no value. The one exception: a
 running run says "The report appears when the run ends." under What happened.
 

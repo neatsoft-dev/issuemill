@@ -1,5 +1,5 @@
 /**
- * Priorities (spy4x/ringmaster-next#338 and #407): every registered project in order, the first
+ * Priorities (spy4x/ringmaster#338 and #407): every registered project in order, the first
  * getting the next free run, each with a weight and a "Focus today" switch, then the share mode and
  * the longest wait. The owner edits a draft (drags a row by its handle, moves it with the keyboard
  * on the handle or with its Move up and Move down buttons, steps weights, flips switches, picks the

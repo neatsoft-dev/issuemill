@@ -1,6 +1,6 @@
 /**
  * The hold on a Claude account after Anthropic refused one of its runs at the usage limit
- * (spy4x/ringmaster-next#365): only that account waits, until the reset the refusal names
+ * (spy4x/ringmaster#365): only that account waits, until the reset the refusal names
  * (docs/engine-queue.md, "A refusal at the usage limit"). Pure.
  *
  * @module

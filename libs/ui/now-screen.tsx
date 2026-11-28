@@ -1,5 +1,5 @@
 /**
- * Now (spy4x/ringmaster#195): the operator's home. Its first line says whether anything needs the
+ * Now (spy4x/ringmaster-prototype#195): the operator's home. Its first line says whether anything needs the
  * owner; under it come today's spend, the alarms he can act on, the runs going now and "Needs you".
  * **Answer next** (`a`), or Enter on a "Needs you" row, opens the answer panel
  * ({@link AnswerPanel}): one unanswered row at a time, moving on to the next after each answer.

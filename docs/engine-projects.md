@@ -141,7 +141,7 @@ now keep the account they started on (`runs.account`); the next one signs in as 
 ## Groups
 
 A group owns its Claude accounts and its projects, so a client's work runs only on that client's
-accounts (spy4x/ringmaster-next#375). An account belongs to at most one group, in
+accounts (spy4x/ringmaster#375). An account belongs to at most one group, in
 `account_groups`; the dispatcher never writes there, so an account it finds with no row belongs to
 no group, is offered to no project, and shows "No group" on Limits with an "Assign to group" menu.
 There is no default group. A project belongs to the group of its account: its `project_accounts`

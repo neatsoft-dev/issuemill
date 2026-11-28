@@ -76,11 +76,11 @@ Deno.test(`the retro's brief names the new engine's tables as today's source, ev
   for (const [kind, meaning] of Object.entries(LESSON_KINDS)) {
     expect(brief).toContain(`- \`${kind}\`: ${meaning}`)
   }
-  for (const repo of [`spy4x/ringmaster-next`, `spy4x/ringmaster`]) {
+  for (const repo of [`spy4x/ringmaster`, `spy4x/ringmaster-prototype`]) {
     expect(brief).toContain(`gh pr list -R ${repo} --state merged`)
   }
-  expect(brief).toContain(`gh issue list -R spy4x/ringmaster-next --state open`)
-  expect(brief).toContain(`\`-R spy4x/ringmaster\``)
+  expect(brief).toContain(`gh issue list -R spy4x/ringmaster --state open`)
+  expect(brief).toContain(`\`-R spy4x/ringmaster-prototype\``)
   expect(brief).not.toMatch(/shadow/i)
 })
 
@@ -88,9 +88,9 @@ Deno.test(`the retro's brief posts every issue body on standard input, never inl
   const template = await Deno.readTextFile(`libs/server/engine-lessons/${RETRO_TEMPLATE}`)
   // Booleans, so a failure does not print the whole brief.
   const has = (text: string) => template.includes(text)
-  expect(has(`gh issue create -R spy4x/ringmaster-next --title "<t>" --body-file - <<'EOF'`))
+  expect(has(`gh issue create -R spy4x/ringmaster --title "<t>" --body-file - <<'EOF'`))
     .toBe(true)
-  expect(has(`gh issue comment <n> -R spy4x/ringmaster-next --body-file - <<'EOF'`)).toBe(true)
+  expect(has(`gh issue comment <n> -R spy4x/ringmaster --body-file - <<'EOF'`)).toBe(true)
   expect(has(`inline in single quotes`)).toBe(false)
   expect(has(`--body '`)).toBe(false)
 })

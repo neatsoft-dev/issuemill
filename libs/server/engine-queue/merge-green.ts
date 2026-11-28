@@ -96,7 +96,7 @@ const READ_LOG = `. Read the failed step's log in Woodpecker before you change a
 
 /** The checks a repository needs green by name, because GitHub does not enforce them there. */
 export const REQUIRED_CHECKS: ReadonlyMap<string, readonly string[]> = new Map([
-  [`spy4x/ringmaster-next`, [`ci/woodpecker/pr/ci`, `ci/woodpecker/pr/ci-browser`]],
+  [`spy4x/ringmaster`, [`ci/woodpecker/pr/ci`, `ci/woodpecker/pr/ci-browser`]],
 ])
 
 /** A gate-passed PR the dispatcher may merge. */

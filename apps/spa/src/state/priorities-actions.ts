@@ -1,5 +1,5 @@
 /**
- * What the Priorities page changes (spy4x/ringmaster-next#338 and #407): the order of projects, each
+ * What the Priorities page changes (spy4x/ringmaster#338 and #407): the order of projects, each
  * one's "Focus today" and weight, the share mode and the longest wait, edited as a draft and saved
  * once through `engine.priorities.set`, with Undo.
  *

@@ -1,8 +1,8 @@
 /**
- * What the Limits page changes (spy4x/ringmaster#288): each project's lead limit through the project
+ * What the Limits page changes (spy4x/ringmaster-prototype#288): each project's lead limit through the project
  * page's own write path ({@link createLeadLimit}), with what landed shown in the Limits page's
  * reads; and the engine's pause, lead ceiling and each project's live switch
- * (spy4x/ringmaster-next#274) and the load limits (spy4x/ringmaster-next#337), through their own
+ * (spy4x/ringmaster#274) and the load limits (spy4x/ringmaster#337), through their own
  * commands.
  *
  * @module

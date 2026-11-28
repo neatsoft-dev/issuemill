@@ -1,7 +1,7 @@
 # Engine report
 
 How the new engine writes the daily report the owner reads each morning, as the old engine's
-digest does ([spy4x/ringmaster#182](https://github.com/spy4x/ringmaster/issues/182)). It reads the
+digest does ([spy4x/ringmaster-prototype#182](https://github.com/spy4x/ringmaster-prototype/issues/182)). It reads the
 mirror's tables, so the same facts give the same text as the old report; it writes only with
 `--ntfy`: the digest's row ([What is stored](#what-is-stored)) and a push it sends. Some facts come
 from this instance as well:

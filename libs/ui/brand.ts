@@ -6,4 +6,4 @@
 export const PRODUCT_NAME = `Ringmaster`
 
 /** Where the source lives: the website's source link points here. */
-export const REPOSITORY_URL = `https://github.com/spy4x/ringmaster-next`
+export const REPOSITORY_URL = `https://github.com/spy4x/ringmaster`

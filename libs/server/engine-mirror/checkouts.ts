@@ -2,7 +2,7 @@
  * The checkouts on the host, recorded by the mirror for "Add project" (docs/engine-mirror.md,
  * "Checkouts"): the API runs in a container that cannot see the host's code folder, so the host's
  * mirror pass lists it and the API reads the list. The rules are the old engine's `isCheckout`
- * and `hasRemote` (spy4x/ringmaster `src/projects.ts`), kept one by one.
+ * and `hasRemote` (spy4x/ringmaster-prototype `src/projects.ts`), kept one by one.
  *
  * @module
  */

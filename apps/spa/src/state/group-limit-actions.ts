@@ -1,5 +1,5 @@
 /**
- * How Limits changes a group's daily limit (spy4x/ringmaster-next#399): set in place with the limit
+ * How Limits changes a group's daily limit (spy4x/ringmaster#399): set in place with the limit
  * the page showed, then said in a toast with Undo.
  *
  * @module

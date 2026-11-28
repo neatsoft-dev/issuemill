@@ -1,5 +1,5 @@
 /**
- * A run Anthropic refused at its account's usage limit (spy4x/ringmaster-next#365): read from the
+ * A run Anthropic refused at its account's usage limit (spy4x/ringmaster#365): read from the
  * end of its `events.jsonl`, it ends `limited` instead of failed, costs its item no attempt, does
  * not count toward the failure pause, and holds only its account until the reset
  * (docs/engine-runs.md, "A refusal at the usage limit").

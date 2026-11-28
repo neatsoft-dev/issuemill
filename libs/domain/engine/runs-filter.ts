@@ -1,5 +1,5 @@
 /**
- * The Runs page's filters (spy4x/ringmaster#196), worked out on the server: `GET /api/engine/runs`
+ * The Runs page's filters (spy4x/ringmaster-prototype#196), worked out on the server: `GET /api/engine/runs`
  * reads the slim row of every run, and the search, the menus, their counts, the order and one page
  * are pure functions of them (docs/runs-page.md, "How it reads").
  *

@@ -155,7 +155,7 @@ standard error and exits with 0. The old engine also ran `recheckRedMainCi` once
 stored before its `canceled` rule into `canceled`; this import has no such step. The red rows it
 stored before it dropped Woodpecker's other pipelines and knew `Pipeline was skipped` are
 reclassified once by hand
-([spy4x/ringmaster-next#458](https://github.com/spy4x/ringmaster-next/issues/458)).
+([spy4x/ringmaster#458](https://github.com/spy4x/ringmaster/issues/458)).
 
 ## Run it once
 

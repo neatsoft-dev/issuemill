@@ -2,7 +2,7 @@
 
 How the new engine records what a run or the owner learned about the flow, and how its daily retro
 reads those lessons, as the old engine's `agent-run lesson` and `agent-run retro` do
-([spy4x/ringmaster#183](https://github.com/spy4x/ringmaster/issues/183)). Lessons go to the
+([spy4x/ringmaster-prototype#183](https://github.com/spy4x/ringmaster-prototype/issues/183)). Lessons go to the
 engine's own `lessons` table; the mirrored `engine_lessons` stays the old engine's. The morning
 report ([engine-report.md](engine-report.md)) groups the open lessons of both tables.
 

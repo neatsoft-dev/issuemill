@@ -1,7 +1,7 @@
 # Engine pushes
 
 How the new engine tells the owner that something needs him: ntfy pushes, as the old engine sends
-them ([spy4x/ringmaster#56](https://github.com/spy4x/ringmaster/issues/56)). The live instance
+them ([spy4x/ringmaster-prototype#56](https://github.com/spy4x/ringmaster-prototype/issues/56)). The live instance
 runs with `ENGINE_PUSHES_LIVE=true` and pushes to the owner's real topic. Every other instance,
 such as a development checkout or a test, cannot push there by accident: the guard below refuses
 it.

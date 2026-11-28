@@ -104,7 +104,7 @@ export const wrappingUp = (run: Stoppable): (RunStop & { deadline: string }) | n
 const runOn = (run: { issue: string | null }): string =>
   run.issue ? `the run on ${issueNumber(run.issue)}` : `this run`
 
-/** Every fixed string of stopping a run from its page, in the spec's words (spy4x/ringmaster#58). */
+/** Every fixed string of stopping a run from its page, in the spec's words (spy4x/ringmaster-prototype#58). */
 export const STOP_TEXT = {
   stop: `Stop run`,
   title: (run: { issue: string | null }) => `Stop ${runOn(run)}?`,

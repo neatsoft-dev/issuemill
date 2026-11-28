@@ -1,6 +1,6 @@
 /**
- * A daily dollar amount's field (spy4x/ringmaster#273, #288): a group's daily limit on Limits
- * (spy4x/ringmaster-next#452), with the words the page passes. Pressing the amount opens a field with it selected; Enter or blur saves the typed number once,
+ * A daily dollar amount's field (spy4x/ringmaster-prototype#273, #288): a group's daily limit on Limits
+ * (spy4x/ringmaster#452), with the words the page passes. Pressing the amount opens a field with it selected; Enter or blur saves the typed number once,
  * Escape cancels. Offline the amount is plain text: no button that cannot act (ui-layout rule 3).
  *
  * @module

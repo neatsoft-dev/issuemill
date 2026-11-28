@@ -1,5 +1,5 @@
 /**
- * The Priorities page's draft (spy4x/ringmaster-next#338 and #407): the order, "Focus today", the
+ * The Priorities page's draft (spy4x/ringmaster#338 and #407): the order, "Focus today", the
  * weights, the share mode and the longest wait the owner edits before one Save, compared with the
  * saved priorities it started from. Pure functions, so the screen and the page's state agree on
  * what counts as a change.

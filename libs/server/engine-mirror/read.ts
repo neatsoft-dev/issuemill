@@ -1,6 +1,6 @@
 /**
  * Read-only queries over the mirrored engine tables (docs/engine-mirror.md), for the MCP tools
- * (docs/mcp.md). Each ports what the old dashboard shows (spy4x/ringmaster
+ * (docs/mcp.md). Each ports what the old dashboard shows (spy4x/ringmaster-prototype
  * `src/dashboard/data.ts`), so both answer the same.
  *
  * Every function takes the API's `sql`, which maps column names to camelCase (`postgres.camel`).

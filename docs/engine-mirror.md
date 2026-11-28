@@ -50,7 +50,7 @@ Nor is `pr_stats` mirrored: the import reads it from GitHub
 mirror copied them before the old engine added `title`, `merge_commit` and `main_ci`, and the
 import reads GitHub only for the PRs it sees now, so each pass fills those three fields of older
 PRs from the old file, matched by `url`
-([spy4x/ringmaster#412](https://github.com/spy4x/ringmaster/issues/412)):
+([spy4x/ringmaster-prototype#412](https://github.com/spy4x/ringmaster-prototype/issues/412)):
 
 - an empty (NULL) field takes the old file's value;
 - a `pending` `main_ci` takes the old file's state when that is set and not `pending`, since
@@ -70,7 +70,7 @@ project" ([engine-projects.md](engine-projects.md)). The API runs in a container
 the host's code folder, so it reads this list instead.
 
 For each entry `<root>/<name>` of `ENGINE_CODE_ROOT` (`~/sync/code` on the homelab) it keeps the
-old engine's rules (`isCheckout` and `hasRemote` in spy4x/ringmaster `src/projects.ts`):
+old engine's rules (`isCheckout` and `hasRemote` in spy4x/ringmaster-prototype `src/projects.ts`):
 
 - the entry is a folder: a symbolic link or a file is skipped;
 - the name matches `^[A-Za-z0-9_][\w.-]{0,99}$`, so it is never `.`, `..` or starts with `-`;

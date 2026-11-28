@@ -208,7 +208,7 @@ async function socialPreview(browser: Browser, profile: Uint8Array): Promise<Uin
           <circle cx="16" cy="16" r="10" fill="none" stroke="#5eead4" stroke-width="3" />
           <circle cx="23.07" cy="8.93" r="3" fill="#5eead4" />
         </svg>Ringmaster</span>
-        <span class="domain">github.com/spy4x/ringmaster-next</span>
+        <span class="domain">github.com/spy4x/ringmaster</span>
       </footer></body></html>`)
     await page.locator("img").evaluate((img: HTMLImageElement) => img.decode())
     await page.evaluate(() => document.fonts.ready)

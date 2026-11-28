@@ -2,8 +2,8 @@
 
 Ringmaster rebuilt on [Seed](https://github.com/spy4x/seed): a realtime panel over the owner's
 agent runs on this machine. Only the owner will sign in (closing sign-up is
-[ringmaster#64](https://github.com/spy4x/ringmaster/issues/64)). It is private, and it runs next to the old
-instance in [spy4x/ringmaster](https://github.com/spy4x/ringmaster), which keeps running until the
+[ringmaster-prototype#64](https://github.com/spy4x/ringmaster-prototype/issues/64)). It is private, and it runs next to the old
+instance in [spy4x/ringmaster-prototype](https://github.com/spy4x/ringmaster-prototype), which keeps running until the
 handover.
 
 ## Status
@@ -21,7 +21,7 @@ The old instance still starts the lead runs. A group limit or lead limit changed
 panel only. Until the handover the new engine starts a run only by hand
 ([engine-runs.md](docs/engine-runs.md)), and its queue runs in shadow mode, starting nothing
 ([engine-queue.md](docs/engine-queue.md)).
-The plan and its steps: [spy4x/ringmaster#21](https://github.com/spy4x/ringmaster/issues/21).
+The plan and its steps: [spy4x/ringmaster-prototype#21](https://github.com/spy4x/ringmaster-prototype/issues/21).
 
 ## Commands
 

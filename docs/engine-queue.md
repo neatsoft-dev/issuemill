@@ -1,7 +1,7 @@
 # Engine queue
 
 The new engine's tick works out what the old engine's tick would start now and records it as
-decision rows ([spy4x/ringmaster#55](https://github.com/spy4x/ringmaster/issues/55)). The tick
+decision rows ([spy4x/ringmaster-prototype#55](https://github.com/spy4x/ringmaster-prototype/issues/55)). The tick
 itself starts nothing: no `claude`, no unit, no run. A project is in shadow mode unless its
 `queue_projects` row says otherwise, and there its items get `would_start`. An item of a project off
 shadow mode gets `start`, and the dispatcher starts its lead run after the tick commits
@@ -245,9 +245,9 @@ The rest runs in one transaction; another tick running at the same time makes th
 6. **Planning runs**: each focus repository with two candidates or more, whose last planning input
    is missing, 7 days old, or at least 12 hours old and lacking one of them, and with no planning
    run of its project running. Till then code ranks a new candidate, as the old tick does
-   ([spy4x/ringmaster#414](https://github.com/spy4x/ringmaster/issues/414)). A project its idle
+   ([spy4x/ringmaster-prototype#414](https://github.com/spy4x/ringmaster-prototype/issues/414)). A project its idle
    hold holds (see step 7) is passed over without a row, as the old tick does
-   ([spy4x/ringmaster#413](https://github.com/spy4x/ringmaster/issues/413)). No lead slot is
+   ([spy4x/ringmaster-prototype#413](https://github.com/spy4x/ringmaster-prototype/issues/413)). No lead slot is
    `skipped`; else `would_plan`, or `plan` on a live project, which takes a slot.
 7. **Each item already `waiting`** in the shadow queue gets one `skipped` row, `it waits in the new
    queue`, before the walk below. It takes no slot and counts in no total, so the pass ends as it
@@ -268,14 +268,14 @@ The rest runs in one transaction; another tick running at the same time makes th
      is published, a pipelines hold in it is met or a start date in it arrived, as step 5 does for
      the new queue; such an item is
      not skipped
-     ([spy4x/ringmaster#394](https://github.com/spy4x/ringmaster/issues/394));
+     ([spy4x/ringmaster-prototype#394](https://github.com/spy4x/ringmaster-prototype/issues/394));
    - `skipped`, checked next, while a signal is over its lower limit: the item is outside the focus
      and has no handoff or merge to finish (reason `held for the focus: <why>`);
    - `skipped`, checked next, on a pass with a live project: its project is stopped
      (`project_stops`, [engine-projects.md](engine-projects.md#stop-a-project); reason
      `its project is stopped: <reason>`);
    - `skipped`, checked next, before the lead slot (`holds.ts`,
-     [spy4x/ringmaster#405](https://github.com/spy4x/ringmaster/issues/405)): its project's idle
+     [spy4x/ringmaster-prototype#405](https://github.com/spy4x/ringmaster-prototype/issues/405)): its project's idle
      hold (`engine_meta` key `idle_hold:<project>`; for a live project `project_idle_holds`, see
      [Idle holds](#idle-holds)) has not ended (reason
      `its project is held until <ISO time>`, or `until unpaused`); else its last ended runs (up to
@@ -369,7 +369,7 @@ brief carries both.
 
 Before a JSR wake queues its item again, the pass bumps the app's pins on the issue's open pull
 request (`pin-bump.ts`, `bumpWakes` in `wakes.ts`), as the old tick does
-([spy4x/ringmaster#425](https://github.com/spy4x/ringmaster/issues/425)). It reads the one open
+([spy4x/ringmaster-prototype#425](https://github.com/spy4x/ringmaster-prototype/issues/425)). It reads the one open
 pull request by `spy4x`, from the repository itself, that closes the issue, and takes its head
 branch from that data; `main`, `master`, or a name with a character outside a short safe set or
 one `git` would read as an option or a range, stops the bump before any git command, and the name
@@ -403,7 +403,7 @@ its own `refused` and `continued` events. The old engine's `AGENT_RUN_PLAN=off` 
 since this repository has no environment setting for the tick.
 
 Merges in code are a decision only: an item the old tick merges is skipped
-([spy4x/ringmaster#377](https://github.com/spy4x/ringmaster/issues/377)), and the old engine still
+([spy4x/ringmaster-prototype#377](https://github.com/spy4x/ringmaster-prototype/issues/377)), and the old engine still
 merges. In the tick the gate sweep is a decision only too; the dispatcher does the merging
 ([merge on green](#merge-on-green)). A red main of a shadow repository is a decision only: the
 tick files no fix issue, sends no alert and calls neither GitHub nor Woodpecker for it. It reads
@@ -555,7 +555,7 @@ repository's default branch, and the first row that applies decides:
 | Its title starts with `[WIP]`                                                  | `[WIP]` dropped, merged by a later sweep     |
 | Every check finished and one failed                                            | A red pipeline, below                        |
 | No checks, only `*/wip` checks, or any check not green                         | Held                                         |
-| In `spy4x/ringmaster-next`, `ci` or `ci-browser` is not green by name          | Held                                         |
+| In `spy4x/ringmaster`, `ci` or `ci-browser` is not green by name          | Held                                         |
 | The newest commit of main with finished checks is red                          | Held, naming the fix issue, unless the item is that main's fix issue |
 | Main cannot be read, or none of its newest 20 commits has finished checks      | Held                                         |
 | One of its issues is closed as not planned or as a duplicate, or is gone      | Held, naming the issue                       |
@@ -739,8 +739,8 @@ one row. While a live project's release is not `done`, `failed` or `resolved`, s
 item as `the tick finishes its release` and a new plan does not drop it, its issue closed or not.
 The dispatcher then opens the release's bump PR ("The release's bump PR" below); merging it,
 tagging and publishing are later steps
-([spy4x/ringmaster-next#333](https://github.com/spy4x/ringmaster-next/issues/333),
-[#334](https://github.com/spy4x/ringmaster-next/issues/334)), so until they land the row stops at
+([spy4x/ringmaster#333](https://github.com/spy4x/ringmaster/issues/333),
+[#334](https://github.com/spy4x/ringmaster/issues/334)), so until they land the row stops at
 `bump-pr`.
 
 Each result clears the stored merges, and a queued one takes rank 0 and adds a section to the
@@ -777,7 +777,7 @@ A stop at any other step (the bump fails, runs out of time or changes no file, t
 creation fails) saves `error` as `the queued step stopped: <why>`, at most 300 characters, and the
 row stays `queued`, to be tried again on the next pass. Retrying it a bounded number of times and
 handing it to a lead is
-[spy4x/ringmaster-next#335](https://github.com/spy4x/ringmaster-next/issues/335).
+[spy4x/ringmaster#335](https://github.com/spy4x/ringmaster/issues/335).
 
 ### A red main of a live project
 
@@ -1089,7 +1089,7 @@ with the pin bump (`scratch-tree.ts`).
 
 The push is bounded, keeps the pre-push hook and is never forced; it goes onto the gate's head, so a
 branch that moved since refuses it. A clean merge of main keeps the gate (the owner's decision on
-spy4x/ringmaster-next#262): the comment, starting `<!-- agent -->`, says the engine merged
+spy4x/ringmaster#262): the comment, starting `<!-- agent -->`, says the engine merged
 `origin/<base>` because GitHub reported a conflict, that the gate passed on the old head, and ends
 with `Reviewer gate passed on <new head>.` and its gate marker, so the next sweep finds the new
 head. CI runs on it, and a later sweep merges it on green. A comment GitHub refuses is a line, and
@@ -1108,7 +1108,7 @@ Mark done on Now's "Needs you" moves the queue too. A live Mark done (not undone
 - **A blocked item.** `queue_items` holds that issue blocked and last changed at the moment the
   owner saw it blocked (the answer's `blocked_since`). An item blocked again later, no longer
   blocked, or not in `queue_items` (Now still reads blocked items from the old `engine_queue`,
-  [#304](https://github.com/spy4x/ringmaster-next/issues/304)) is left alone, and the answer stays
+  [#304](https://github.com/spy4x/ringmaster/issues/304)) is left alone, and the answer stays
   live.
 - **A run's action** (an ask of kind `action` sourced `run:<run id>`, still open), and the item
   blocked on that run, if there is one. An item blocked on another run stays blocked.
@@ -1320,7 +1320,7 @@ holds 2 continuations, the limit, and on a live project a kind-4 event keeps it 
 A stopped project, like an idle-held one, plans nothing and writes no row.
 A focus repository of a live project that step 6 would plan gets `plan`, under the same group limit,
 ceiling and per-project limits as a `start`. Its repository must be a plain `owner/name`, and every
-candidate an issue of it or of `spy4x/dotfiles` or `spy4x/ringmaster`, the tooling fixes the first
+candidate an issue of it or of `spy4x/dotfiles` or `spy4x/ringmaster-prototype`, the tooling fixes the first
 focus repository on the same account carries; the folder comes from the repository alone. The tick checks this
 before the lead slot, so a plan that fails it is `skipped` and takes no slot. After the commit, the
 starter checks the same again, then claims the start in

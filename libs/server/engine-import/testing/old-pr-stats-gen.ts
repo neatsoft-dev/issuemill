@@ -1,12 +1,12 @@
 /**
  * Writes `old-pr-stats.ts`: runs the old engine's `refreshPrStats`, then its `refreshMainCi`, with
- * the same time (spy4x/ringmaster `src/agent-import.ts`, a checkout at `~/sync/code/ringmaster`)
+ * the same time (spy4x/ringmaster-prototype `src/agent-import.ts`, a checkout at `~/sync/code/ringmaster-prototype`)
  * over each pass of `pr-fixture.ts` in a temporary folder, and prints the `pr_stats` rows. Run it
  * after changing the fixture, from this repository's root (docs/engine-import.md, "Parity"):
  *
  * ```sh
  * T=$(mktemp -d)
- * deno run -A --config ~/sync/code/ringmaster/deno.jsonc \
+ * deno run -A --config ~/sync/code/ringmaster-prototype/deno.jsonc \
  *   libs/server/engine-import/testing/old-pr-stats-gen.ts "$PWD" "$T" \
  *   > libs/server/engine-import/testing/old-pr-stats.ts
  * find "$T" -delete && deno fmt libs/server/engine-import/testing/old-pr-stats.ts
@@ -15,7 +15,9 @@
  * @module
  */
 const [worktree, tmp] = Deno.args
-const old = await import(`${Deno.env.get("HOME")}/sync/code/ringmaster/src/agent-import.ts`)
+const old = await import(
+  `${Deno.env.get("HOME")}/sync/code/ringmaster-prototype/src/agent-import.ts`
+)
 const fx = await import(`${worktree}/libs/server/engine-import/testing/pr-fixture.ts`)
 const db = await old.openImportDb(old.runtimeFiles, `${tmp}/state`)
 
@@ -48,7 +50,7 @@ const rows = await db.queryAll(`SELECT * FROM pr_stats ORDER BY url`)
 await db.close()
 console.error(JSON.stringify({ stored, mainCi, calls }))
 console.log(`/**
- * The \`pr_stats\` rows the old engine (spy4x/ringmaster \`src/agent-import.ts\`) stored for
+ * The \`pr_stats\` rows the old engine (spy4x/ringmaster-prototype \`src/agent-import.ts\`) stored for
  * \`pr-fixture.ts\`, each pass running \`refreshPrStats\` and then \`refreshMainCi\`, the \`gh\` calls
  * they made, and the PRs and merges each pass stored. Generated; docs/engine-import.md "Parity" says
  * how. Do not edit by hand.

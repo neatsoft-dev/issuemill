@@ -1,5 +1,5 @@
 /**
- * One lead per pull request and issue (spy4x/ringmaster-next#197): the tick starts no lead on a
+ * One lead per pull request and issue (spy4x/ringmaster#197): the tick starts no lead on a
  * queued item that a running run already works on under another reference. The old tick's
  * `sameWork` in `src/agent-run.ts` does the same, but fails open; this one skips on a failed read.
  *

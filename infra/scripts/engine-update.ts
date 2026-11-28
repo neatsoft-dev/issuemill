@@ -40,11 +40,11 @@ import {
 export const PERMISSIONS = [`--no-prompt`, `-E`, `-R`, `-W`, `--allow-run=git,gh,deno`] as const
 
 /** The one repository this job deploys. A constant: never read from GitHub text. */
-export const REPO = `spy4x/ringmaster-next`
+export const REPO = `spy4x/ringmaster`
 
 /** What `git remote get-url origin` may print for {@link REPO}, over SSH or HTTPS. */
 const ORIGIN_URL =
-  /^(?:git@github\.com:|ssh:\/\/git@github\.com\/|https:\/\/github\.com\/)spy4x\/ringmaster-next(?:\.git)?$/
+  /^(?:git@github\.com:|ssh:\/\/git@github\.com\/|https:\/\/github\.com\/)spy4x\/ringmaster(?:\.git)?$/
 
 /** A full commit id, the only shape of one that reaches a command line. */
 const COMMIT = /^[0-9a-f]{40}$/
@@ -455,7 +455,7 @@ export async function updatePass(deps: UpdateDeps): Promise<PassResult> {
 export function updatePaths(env: EnvReader): { checkout: string; state: string; marker: string } {
   const home = env.get(`HOME`)
   const checkout = env.get(`ENGINE_UPDATE_CHECKOUT`) ||
-    (home && `${home}/sync/code/ringmaster-next`)
+    (home && `${home}/sync/code/ringmaster`)
   const state = env.get(`ENGINE_UPDATE_STATE`) ||
     (home && `${home}/.local/state/ringmaster-next/engine-update.json`)
   const marker = env.get(`ENGINE_UPDATE_MARKER`) || (home && deployMarkerPath(home))

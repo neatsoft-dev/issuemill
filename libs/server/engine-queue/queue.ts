@@ -105,25 +105,25 @@ export const UNCOMPARED_KINDS = [...RED_MAIN_KINDS, ...RELEASE_KINDS]
 
 /**
  * Why an item the old tick merges in code is skipped: its queue row has a PR to merge once the
- * checks pass, so it takes no lead slot (spy4x/ringmaster#377).
+ * checks pass, so it takes no lead slot (spy4x/ringmaster-prototype#377).
  */
 export const MERGING = `the tick merges its PR when the checks pass`
 
 /**
  * Why an item with an unfinished release and no merge left is skipped: the old tick takes the
- * release to its end in code, so it takes no lead slot (spy4x/ringmaster#451).
+ * release to its end in code, so it takes no lead slot (spy4x/ringmaster-prototype#451).
  */
 export const RELEASING = `the tick finishes its release`
 
 /**
  * Why an item whose pipeline watch has not settled is skipped: the old tick handles the watch in
- * code, so it takes no lead slot (spy4x/ringmaster#449).
+ * code, so it takes no lead slot (spy4x/ringmaster-prototype#449).
  */
 export const WATCHING = `the tick watches its pipeline until it settles`
 
 /**
  * Why an item the shadow queue holds as waiting is recorded in a pass that never walks it: the
- * parity report reads this row to explain an old start of the item (spy4x/ringmaster#449).
+ * parity report reads this row to explain an old start of the item (spy4x/ringmaster-prototype#449).
  */
 export const WAITS_IN_QUEUE = `it waits in the new queue`
 
@@ -144,7 +144,7 @@ export const anotherRunWorks = (issue: string) => `another run works on ${issue}
 /**
  * Why an item the old engine's queue holds as `done`, `blocked` or `waiting` (and would not queue
  * again) is skipped: the old tick starts only `queued` items, so it takes no lead slot
- * (spy4x/ringmaster#394).
+ * (spy4x/ringmaster-prototype#394).
  */
 export const oldQueueHolds = (status: string) => `the old queue holds it ${status}`
 

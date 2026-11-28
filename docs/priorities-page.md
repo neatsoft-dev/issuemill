@@ -4,7 +4,7 @@ Priorities is where the administrator orders the projects, the first getting the
 turns "Focus today" on or off for each, sets each one's weight, and picks the share mode and the
 longest wait ([Set the priorities](engine-queue.md#set-the-priorities)). The engine stores all of
 them; it ranks free runs by the weights, the share mode and the longest wait once
-[#393](https://github.com/spy4x/ringmaster-next/issues/393) lands, and till then by the order and
+[#393](https://github.com/spy4x/ringmaster/issues/393) lands, and till then by the order and
 Focus today only.
 
 **You need:** an account with the operator role or higher, and its second factor, to open it; a

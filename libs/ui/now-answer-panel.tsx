@@ -1,5 +1,5 @@
 /**
- * The answer panel of Now (spy4x/ringmaster#250): one "Needs you" row at a time in a `Modal`, which
+ * The answer panel of Now (spy4x/ringmaster-prototype#250): one "Needs you" row at a time in a `Modal`, which
  * fills the screen on a phone. A decision is answered with one of its options or the owner's own
  * words, a question with an answer, and every other row with Mark done. A run's page answers its
  * own rows in place with the panel's body ({@link AnswerBody}).

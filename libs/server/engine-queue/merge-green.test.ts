@@ -42,7 +42,7 @@ const HEAD = `a`.repeat(40)
 const OTHER = `b`.repeat(40)
 const PR = `spy4x/rostok#5`
 const REPO = `spy4x/rostok`
-const NEXT = `spy4x/ringmaster-next#7`
+const NEXT = `spy4x/ringmaster#7`
 const GREEN_MAIN: MainCommit[] = [{ oid: `c`.repeat(40), state: `SUCCESS`, contexts: [] }]
 
 /** A merge of main that answers `answer` and records every PR it was asked to merge. */
@@ -516,19 +516,19 @@ for (const conclusion of [`SUCCESS`, `NEUTRAL`, `SKIPPED`]) {
 }
 
 const nextPr = candidate({ pr: NEXT, item: NEXT })
-const [CI, BROWSER] = REQUIRED_CHECKS.get(`spy4x/ringmaster-next`)!
+const [CI, BROWSER] = REQUIRED_CHECKS.get(`spy4x/ringmaster`)!
 
-Deno.test(`ringmaster-next does not merge without its browser check`, () => {
+Deno.test(`ringmaster does not merge without its browser check`, () => {
   expect(verdict(nextPr, view({ statusCheckRollup: [status(CI)] }), { commits: GREEN_MAIN }))
     .toEqual({ act: MergeAct.Hold, why: `${BROWSER} not green`, checks: true })
 })
 
-Deno.test(`ringmaster-next does not merge without its main check`, () => {
+Deno.test(`ringmaster does not merge without its main check`, () => {
   expect(verdict(nextPr, view({ statusCheckRollup: [status(BROWSER)] }), { commits: GREEN_MAIN }))
     .toEqual({ act: MergeAct.Hold, why: `${CI} not green`, checks: true })
 })
 
-Deno.test(`ringmaster-next merges with both checks green by name`, () => {
+Deno.test(`ringmaster merges with both checks green by name`, () => {
   const rollup = [status(CI), status(BROWSER)]
   expect(verdict(nextPr, view({ statusCheckRollup: rollup }), { commits: GREEN_MAIN }))
     .toEqual({ act: MergeAct.Merge })

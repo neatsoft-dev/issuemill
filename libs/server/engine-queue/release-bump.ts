@@ -12,7 +12,7 @@
  * bump commit, and a pull request on the branch at the saved head, so a crash never opens a second
  * one. Every save is guarded by the row still being `queued`. A stop at any step saves the error
  * and leaves the row `queued`; the step that retries it or hands it to a lead is
- * spy4x/ringmaster-next#335.
+ * spy4x/ringmaster#335.
  *
  * The recipe was checked by `recipe.ts` when the row was recorded: its `bump` is an argv array,
  * run as a child of `timeout`, never through a shell. The version comes only from JSR's `latest`

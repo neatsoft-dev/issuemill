@@ -2,7 +2,7 @@
 
 The parity report shows, for one UTC day, whether the new engine behaves like the old one: the
 dashboard's data and costs, what each engine's queue chose, the pushes each sent, the merges the
-new engine held on a red main, and the daily report each wrote. The old instance is switched off only after a clean report ([spy4x/ringmaster#59](https://github.com/spy4x/ringmaster/issues/59)).
+new engine held on a red main, and the daily report each wrote. The old instance is switched off only after a clean report ([spy4x/ringmaster-prototype#59](https://github.com/spy4x/ringmaster-prototype/issues/59)).
 
 **You need:** this instance's Postgres with its migrations applied and the mirror filling it
 ([engine-mirror.md](engine-mirror.md)), the shadow tick recording decisions
@@ -283,4 +283,4 @@ its size has not been measured since.
 - [Engine queue](engine-queue.md): the shadow tick whose decisions the queue section reads.
 - [Mirror the old engine's data](engine-mirror.md): the views the data section compares.
 - [Engine report](engine-report.md): the daily report the report section compares.
-- [The rebuild plan](https://github.com/spy4x/ringmaster/issues/21#issuecomment-6712891615).
+- [The rebuild plan](https://github.com/spy4x/ringmaster-prototype/issues/21#issuecomment-6712891615).

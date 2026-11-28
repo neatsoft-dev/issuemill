@@ -1,6 +1,6 @@
 /**
  * The cause of a queued item's lead run (`runs.cause`, docs/engine-report.md), the old engine's
- * `followUpCause` (spy4x/ringmaster `src/follow-ups.ts`) on the new engine's inputs. A live
+ * `followUpCause` (spy4x/ringmaster-prototype `src/follow-ups.ts`) on the new engine's inputs. A live
  * project's stopped merge is always a watch that stopped, so the old rule's `conflict` and `red-ci`
  * readings of a stop's reason never apply here: merge on green records those itself.
  *

@@ -42,7 +42,7 @@ const TOLERANT: Record<string, readonly string[]> = { v_session_rollup: [`tree_c
 /**
  * Columns Postgres counts differently by design, so they are not compared: `v_goal.red_main`
  * counts red periods, one per run of red merges in a repository, where the old engine counts
- * every red merge (spy4x/ringmaster-next#445).
+ * every red merge (spy4x/ringmaster#445).
  */
 const BY_DESIGN: Record<string, readonly string[]> = { v_goal: [`red_main`] }
 

@@ -1,5 +1,5 @@
 /**
- * What a project's page changes (spy4x/ringmaster#287): its lead limit, set one step at a time
+ * What a project's page changes (spy4x/ringmaster-prototype#287): its lead limit, set one step at a time
  * with the limit it replaces, and "Stop all runs", which asks each of its runs going now to stop.
  *
  * @module

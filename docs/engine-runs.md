@@ -2,7 +2,7 @@
 
 The new engine's runs: one headless `claude` per run, each in its own systemd user unit, recorded
 in this instance's Postgres. It is the first part of the rebuilt engine
-([spy4x/ringmaster#54](https://github.com/spy4x/ringmaster/issues/54)). A run starts when someone
+([spy4x/ringmaster-prototype#54](https://github.com/spy4x/ringmaster-prototype/issues/54)). A run starts when someone
 types `start`, or when the dispatcher starts a lead run for a project off shadow mode
 ([engine-queue.md](engine-queue.md#when-a-pass-runs)).
 
@@ -292,7 +292,7 @@ spent so far. The Runs page still reads only the mirror. The daily charts read t
 
 ## Apart from the old instance
 
-The old engine (`agent-run`, in [spy4x/ringmaster](https://github.com/spy4x/ringmaster)) keeps
+The old engine (`agent-run`, in [spy4x/ringmaster-prototype](https://github.com/spy4x/ringmaster-prototype)) keeps
 running on the same machine. The new one shares nothing with it: its units are
 `ringmaster-next-run-*`, never `agent-run-*`; its state is under `ringmaster-next`, and
 `ENGINE_RUNS_DIR` is refused inside `~/.local/state/agent-run`; it never opens the old SQLite file.

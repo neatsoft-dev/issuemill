@@ -1,7 +1,7 @@
 # Engine asks
 
 How the new engine records what waits on the owner: a decision, an action, a reported injection,
-as the old engine's asks do ([spy4x/ringmaster#181](https://github.com/spy4x/ringmaster/issues/181)).
+as the old engine's asks do ([spy4x/ringmaster-prototype#181](https://github.com/spy4x/ringmaster-prototype/issues/181)).
 An ended run's answer and `engine:ask` add them to the `asks` table, and the tick mirrors what waits
 on the owner on GitHub into it ([engine-waiting.md](engine-waiting.md)). A new decision sends one
 push.

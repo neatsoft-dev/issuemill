@@ -66,7 +66,7 @@ Now answers one question: what runs now, and what needs the owner. Top to bottom
    and reads "Answered" when nothing does.
 
 **Answer next** (`a`), the page's primary action while something waits, opens the oldest unanswered
-row in the answer panel (`libs/ui/now-answer-panel.tsx`, spy4x/ringmaster#250); a click or Enter on
+row in the answer panel (`libs/ui/now-answer-panel.tsx`, spy4x/ringmaster-prototype#250); a click or Enter on
 an unanswered row opens that row. The panel is a dialog from 640 px up and the whole page below.
 It shows one row as a `DecisionCard`, "2 of 5", its kind, project, run, age and GitHub link, its
 question focused, and under it the row's context: for a GitHub question or manual step, what the

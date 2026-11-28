@@ -1,5 +1,5 @@
 /**
- * The Priorities page's words (spy4x/ringmaster-next#338), in the spec's copy. English only, as the
+ * The Priorities page's words (spy4x/ringmaster#338), in the spec's copy. English only, as the
  * rest of Ringmaster's screens (`limits-text.ts`): the page joins the catalogs when Ringmaster is
  * translated.
  *

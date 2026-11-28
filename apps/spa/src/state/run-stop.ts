@@ -1,5 +1,5 @@
 /**
- * Stopping one run from its page (spy4x/ringmaster#347), through the project page's one `stopRun`
+ * Stopping one run from its page (spy4x/ringmaster-prototype#347), through the project page's one `stopRun`
  * call, so the stop has a single way to the API.
  *
  * @module

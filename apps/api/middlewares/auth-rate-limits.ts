@@ -315,7 +315,7 @@ export interface AuthRateLimitSettings {
  * `X-Real-IP` to a Cloudflare address, so users share budgets per Cloudflare edge instead of per
  * client. Behind Pangolin and its newt tunnel, as on the homelab, no hop carries the client's
  * address, so every visitor shares one budget; the device cookie keeps the owner's own browser out
- * of it (spy4x/ringmaster-next#77).
+ * of it (spy4x/ringmaster#77).
  */
 export function createAuthRateLimits(settings: AuthRateLimitSettings): AuthRateLimits {
   const { windowMs, clock, store } = settings

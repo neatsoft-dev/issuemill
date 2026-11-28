@@ -35,7 +35,7 @@ const T0 = Date.UTC(2026, 10, 27, 12)
 
 const facts = (over: Partial<Facts> = {}): Facts => ({
   target: NEW,
-  originUrl: `git@github.com:spy4x/ringmaster-next.git`,
+  originUrl: `git@github.com:spy4x/ringmaster.git`,
   branch: `main`,
   dirty: false,
   fastForward: true,
@@ -50,7 +50,7 @@ Deno.test(`decide deploys main only when it is ahead, green and the checkout is 
     [`ahead and green`, {}, null],
     [`nothing deployed yet`, { state: NOTHING_DEPLOYED }, null],
     [`one earlier failure`, { state: { deployed: OLD, tried: NEW, failures: 1 } }, null],
-    [`over HTTPS`, { originUrl: `https://github.com/spy4x/ringmaster-next` }, null],
+    [`over HTTPS`, { originUrl: `https://github.com/spy4x/ringmaster` }, null],
     [
       `nothing new`,
       { state: { deployed: NEW, tried: NEW, failures: 0 } },
@@ -63,8 +63,13 @@ Deno.test(`decide deploys main only when it is ahead, green and the checkout is 
     ],
     [
       `another repository`,
-      { originUrl: `git@github.com:someone/ringmaster-next.git` },
-      [Origin, `the checkout's origin is not spy4x/ringmaster-next`],
+      { originUrl: `git@github.com:someone/ringmaster.git` },
+      [Origin, `the checkout's origin is not spy4x/ringmaster`],
+    ],
+    [
+      `the prototype's repository`,
+      { originUrl: `git@github.com:spy4x/ringmaster-prototype.git` },
+      [Origin, `the checkout's origin is not spy4x/ringmaster`],
     ],
     [`another branch`, { branch: `feat/x` }, [Branch, `the checkout is on feat/x, not main`]],
     [
@@ -86,7 +91,7 @@ Deno.test(`decide deploys main only when it is ahead, green and the checkout is 
     [
       `not on GitHub`,
       { checks: { missing: true } },
-      [Checks, `aaaaaaa is not among the newest commits of spy4x/ringmaster-next on GitHub`],
+      [Checks, `aaaaaaa is not among the newest commits of spy4x/ringmaster on GitHub`],
     ],
     [
       `unreadable checks`,
@@ -140,7 +145,7 @@ function host(
   const clock = { now: T0 }
   const defaults: Record<string, RunCommandResult> = {
     "git rev-parse --verify --quiet origin/main^{commit}": ok(`${NEW}\n`),
-    "git remote get-url origin": ok(`git@github.com:spy4x/ringmaster-next.git\n`),
+    "git remote get-url origin": ok(`git@github.com:spy4x/ringmaster.git\n`),
     "git symbolic-ref --quiet --short HEAD": ok(`main\n`),
   }
   let current = state
@@ -674,7 +679,7 @@ Deno.test(`a state file written before the hold existed reads as is`, async () =
 Deno.test(`the checkout, state file and deploy marker default under HOME unless named`, () => {
   const env = (values: Record<string, string>) => ({ get: (name: string) => values[name] })
   expect(updatePaths(env({ HOME: `/h` }))).toEqual({
-    checkout: `/h/sync/code/ringmaster-next`,
+    checkout: `/h/sync/code/ringmaster`,
     state: `/h/.local/state/ringmaster-next/engine-update.json`,
     marker: `/h/.local/state/ringmaster-next/deploying`,
   })

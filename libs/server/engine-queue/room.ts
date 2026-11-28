@@ -88,7 +88,7 @@ export function noLeadRoom(
   const isStarted = (h: QueueItem) =>
     h.status === QueueStatus.Claimed || leftByRun(h) ||
     started.some((s) => s.issue === h.issue) || inputs.running.some((r) => r.issue === h.issue)
-  // spy4x/ringmaster#45: an exclusive item holds its project while queued, claimed or running, and
+  // spy4x/ringmaster-prototype#45: an exclusive item holds its project while queued, claimed or running, and
   // while waiting or blocked after a run (the old `HOLDS_SQL`). One that never started holds back
   // no other exclusive item, so two cannot wait on each other forever.
   const holders = [...items].filter((h) =>

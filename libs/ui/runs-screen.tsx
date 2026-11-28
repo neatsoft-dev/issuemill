@@ -1,5 +1,5 @@
 /**
- * Runs (spy4x/ringmaster#196): every run, newest first, with the ones still going pinned at the
+ * Runs (spy4x/ringmaster-prototype#196): every run, newest first, with the ones still going pinned at the
  * top, a page at a time: "Show more" below the table, or scrolling to it, reads the next page. A
  * search and filters by status, project, kind and period narrow it on the server; each choice
  * shows how many runs it would leave. `f` focuses the search, `x` clears every filter, and

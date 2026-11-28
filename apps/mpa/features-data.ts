@@ -1,6 +1,6 @@
 // The words of `/features` and `/features/<slug>`, as keys of the `site` catalog. Every key is
 // written out in full, so the catalog check sees each one used. What each feature claims is what
-// the running background lead does: spy4x/ringmaster's `docs/headless-runs.md` and `src/`.
+// the running background lead does: spy4x/ringmaster-prototype's `docs/headless-runs.md` and `src/`.
 import { localePath } from "./languages.ts"
 import type { Language } from "@domain/identity"
 

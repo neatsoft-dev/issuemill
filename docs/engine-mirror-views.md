@@ -60,7 +60,7 @@ counts under its status, and a status outside these five counts in none.
 
 Migration `2026_12_16_0048_goal_own_tables.sql` makes `v_session_kind` and `v_goal` read both
 engines, since the old one stopped on 2026-11-19
-([spy4x/ringmaster-next#265](https://github.com/spy4x/ringmaster-next/issues/265)):
+([spy4x/ringmaster#265](https://github.com/spy4x/ringmaster/issues/265)):
 
 - A session whose id is a new-engine run (`runs`) is `headless`, so `v_sessions` and `v_goal`'s
   review rounds count it. `v_output`'s spend still splits by the old engine's runs only.
@@ -73,7 +73,7 @@ engines, since the old one stopped on 2026-11-19
   the mirror's row.
 
 Migration `t_2026_11_28_012156_goal_new_engine_prs.sql` counts the new engine's pull requests
-([spy4x/ringmaster-next#445](https://github.com/spy4x/ringmaster-next/issues/445)):
+([spy4x/ringmaster#445](https://github.com/spy4x/ringmaster/issues/445)):
 
 - `v_own_prs` lists every PR the new engine names, as a lower-case URL with the issue it worked
   on: a run's `result.prs`, its `result.merge` and a queue item's `merges` (`owner/repo#n`).

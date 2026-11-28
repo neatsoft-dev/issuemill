@@ -1,5 +1,5 @@
 /**
- * A project's page (spy4x/ringmaster#287): how loaded the project is, and how many runs the lead may
+ * A project's page (spy4x/ringmaster-prototype#287): how loaded the project is, and how many runs the lead may
  * start there. Under the header come the lead limit, a stepper that applies at once, the runs going
  * now and "Needs you" (Now's rows), the queue with the blocked items first, and the newest runs.
  * Under it the Claude account the project's runs sign in as, picked from the host's sign-ins.

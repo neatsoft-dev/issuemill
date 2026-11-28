@@ -1,6 +1,6 @@
 // The facts of `/compare`, as keys of the `site` catalog. Every key is written out in full, so the
 // catalog check sees each one used. Ringmaster's column is what the running background lead does
-// (spy4x/ringmaster's `docs/headless-runs.md`, as `features-data.ts` says); every other value was
+// (spy4x/ringmaster-prototype's `docs/headless-runs.md`, as `features-data.ts` says); every other value was
 // read off the pages in that product's `sources` on CHECKED_ON.
 import type { ComparisonValue } from "@spy4x/preact-ui/comparison-table"
 import { SITE_NAME } from "./brand.ts"

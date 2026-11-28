@@ -1,5 +1,5 @@
 /**
- * A project's page's words (spy4x/ringmaster#287), in the spec's copy. English only, as the rest of
+ * A project's page's words (spy4x/ringmaster-prototype#287), in the spec's copy. English only, as the rest of
  * Ringmaster's screens (`engine-overview-text.ts`): the page joins the catalogs when Ringmaster is
  * translated.
  *

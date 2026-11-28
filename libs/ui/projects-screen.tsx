@@ -1,5 +1,5 @@
 /**
- * Projects (spy4x/ringmaster#237): every project with its runs going now against its lead limit,
+ * Projects (spy4x/ringmaster-prototype#237): every project with its runs going now against its lead limit,
  * the Claude account it runs on, its queued items, what needs the owner and its spend over 7 days,
  * so a glance tells a busy project from an idle one. An account the host has no sign-in for says
  * so, since none of its runs start. A row opens the project's page; `j`/`k`/Enter move through the rows

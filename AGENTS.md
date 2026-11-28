@@ -6,7 +6,7 @@ to this repo. Every doc is listed in [docs/README.md](docs/README.md).
 ## This repository
 
 Ringmaster rebuilt on Seed: a realtime panel over the owner's agent runs on this machine. Only the
-owner signs in: sign-up is closed by `SIGN_UP=invite` ([docs/homelab.md](docs/homelab.md#the-operator)). The old instance in [spy4x/ringmaster](https://github.com/spy4x/ringmaster) keeps
+owner signs in: sign-up is closed by `SIGN_UP=invite` ([docs/homelab.md](docs/homelab.md#the-operator)). The old instance in [spy4x/ringmaster-prototype](https://github.com/spy4x/ringmaster-prototype) keeps
 running until the handover.
 
 The SPA shows Ringmaster's pages only (Now, Projects, Runs, Spend, Limits and Priorities); Seed's notes, tags, groups,
@@ -21,9 +21,9 @@ It is a product built on Seed. `.seed/commit` records the last Seed commit it to
 [docs/products.md](docs/products.md) says.
 
 The rebuild plan, its steps and its safety rules:
-[the "Rebuild plan" comment on spy4x/ringmaster#21](https://github.com/spy4x/ringmaster/issues/21#issuecomment-6712891615).
-Each step has its own issue in spy4x/ringmaster, titled "Rebuild <n>: …":
-[the step issues](https://github.com/spy4x/ringmaster/issues?q=is%3Aissue%20in%3Atitle%20%22Rebuild%22).
+[the "Rebuild plan" comment on spy4x/ringmaster-prototype#21](https://github.com/spy4x/ringmaster-prototype/issues/21#issuecomment-6712891615).
+Each step has its own issue in spy4x/ringmaster-prototype, titled "Rebuild <n>: …":
+[the step issues](https://github.com/spy4x/ringmaster-prototype/issues?q=is%3Aissue%20in%3Atitle%20%22Rebuild%22).
 
 ## Commands
 
@@ -47,7 +47,7 @@ head commit, because this private repository has no branch protection: GitHub do
 merge, whatever the checks say. A `[WIP]` title runs only `check` (`ci/woodpecker/pr/wip`), so
 look for both statuses by name: right after the title loses `[WIP]`, `gh pr checks --watch` sees
 only the green `wip` status and exits at once. The tick's merge in code holds the same line
-([spy4x/ringmaster#320](https://github.com/spy4x/ringmaster/pull/320)).
+([spy4x/ringmaster-prototype#320](https://github.com/spy4x/ringmaster-prototype/pull/320)).
 
 ## Three layers of UI
 

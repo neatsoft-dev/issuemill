@@ -1,7 +1,7 @@
 /**
  * Fills the empty PR fields of `engine_pr_stats` from the old file's `pr_stats`. The import owns
  * that table and reads GitHub only for the PRs it sees now, so the title, merge commit and main CI
- * of older PRs come from the old file (spy4x/ringmaster#412, docs/engine-mirror.md).
+ * of older PRs come from the old file (spy4x/ringmaster-prototype#412, docs/engine-mirror.md).
  *
  * @module
  */

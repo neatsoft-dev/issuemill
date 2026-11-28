@@ -183,7 +183,7 @@ retro is untouched either way.
 A systemd user timer brings `main` to this instance every 5 minutes, so a pull request the engine
 merges changes how it runs within minutes. Each pass, `deno task engine:update`:
 
-1. fetches `origin/main` into the main checkout, `~/sync/code/ringmaster-next`, and picks the
+1. fetches `origin/main` into the main checkout, `~/sync/code/ringmaster`, and picks the
    commit to deploy: `origin/main`'s, unless its checks are not green yet and an older commit
    between it and the deployed one is green. Then it picks the newest such green commit with no
    red commit between it and the deployed one; a red commit before any green one is the pick, so
@@ -286,7 +286,7 @@ so without them it fails with "invalid empty port".
 export DB_HOST=127.0.0.1 DB_PORT=5442
 deno task engine:settings
 deno task engine:settings set pause host busy --until 2026-11-28T08:00:00Z
-deno task engine:settings set lead-limit 2 --project spy4x/ringmaster-next
+deno task engine:settings set lead-limit 2 --project spy4x/ringmaster
 deno task engine:settings group create NeatSoft
 deno task engine:settings group move-account neatsoft NeatSoft
 deno task engine:settings set group-limit 100 --group NeatSoft
@@ -339,6 +339,30 @@ second factor: the command runs on the host with database access, like every set
   one change notice. Each project keeps its account, so it never runs on an account of another
   group. An account in that group already prints `"outcome":"unchanged"` and writes nothing. This is
   the only way to move an account that projects run on: the Limits page refuses that move.
+
+## The repository rename
+
+On 2026-11-28 `spy4x/ringmaster` became `spy4x/ringmaster-prototype` (archived) and
+`spy4x/ringmaster-next` became `spy4x/ringmaster`. The cutover, in this order, with the engine
+paused (`deno task engine:settings set pause "<reason>"` in `~/apps/ringmaster-next`) and the update
+timer stopped, once no run is going:
+
+1. Rename both repositories on GitHub, the prototype first, and archive it. Run `repair` on both
+   Woodpecker repositories (`POST repos/<id>/repair`), since the engine finds them by name.
+2. Move `~/sync/code/ringmaster` to `ringmaster-prototype` and `~/sync/code/ringmaster-next` to
+   `ringmaster`, the same under `~/sync/code/worktrees/`. Then, in each moved main checkout, pass
+   every moved worktree to `git worktree repair`, as in
+   `git -C ~/sync/code/ringmaster worktree repair ~/sync/code/worktrees/ringmaster/*/*`.
+   A symlink `~/sync/code/ringmaster-next` → `ringmaster` keeps open sessions working.
+3. Rewrite the database: `infra/scripts/rename-ringmaster.sql`, as its header says. Its
+   `rename-ringmaster-undo.sql` reverses it.
+4. Merge the PR that renames the code, run the update once (the old code still checks the old
+   origin), then `git remote set-url origin git@github.com:spy4x/ringmaster.git` in the checkout,
+   unpause and start the timer. Without the new origin the update refuses with an Origin reason.
+
+The instance keeps its names: the `ringmaster-next-*` units, `~/apps/ringmaster-next`, its state and
+config folders and its image. The mirror's `engine_*` tables keep the old engine's names, so its
+history under `ringmaster` is the prototype's.
 
 ## Next
 

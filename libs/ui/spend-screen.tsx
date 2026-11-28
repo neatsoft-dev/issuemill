@@ -1,9 +1,9 @@
 /**
- * Spend (spy4x/ringmaster#199): is the lead worth what it costs? Today against the group limits and the
+ * Spend (spy4x/ringmaster-prototype#199): is the lead worth what it costs? Today against the group limits and the
  * key figures, anchored to now, then the chosen month's spend per day, spend by project, the
  * slowest steps and time lost. The period picker leads and changes only the month's sections;
  * `[`, `]` and `t` step it. Under "Spent today" stands the sum of the groups' daily limits, read
- * only (spy4x/ringmaster-next#452): each group stops at its own. "All limits" under it opens
+ * only (spy4x/ringmaster#452): each group stops at its own. "All limits" under it opens
  * Limits, which sets every limit of the lead.
  *
  * @module

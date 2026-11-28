@@ -1,5 +1,5 @@
 /**
- * The Claude account of a project's page (spy4x/ringmaster-next#358): picked from the accounts the
+ * The Claude account of a project's page (spy4x/ringmaster#358): picked from the accounts the
  * host has a sign-in for, saved at once with the account it replaces as `expected`.
  *
  * @module
