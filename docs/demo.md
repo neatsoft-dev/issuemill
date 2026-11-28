@@ -132,9 +132,8 @@ updates the demo in the same PR:
   [engine-projects.md](engine-projects.md#groups)) are wiped like the rest and seeded with nothing:
   with no Claude sign-in and no project, there is no account to put in a group. A seeded group
   needs no row either, since a group with no account offers nothing and shows nothing on Limits.
-- **The daily budget set here** (`daily_budget`,
-  [engine-budget.md](engine-budget.md)) is wiped like the rest and seeded
-  with nothing: a demo server mirrors no budget, so its pages show the default $300.
+- **The old daily budget** (`daily_budget`) is wiped like the rest and seeded with nothing. No
+  code reads it; the table stays so a revert needs no migration.
 - **Group daily limits** (`group_daily_limits`,
   [engine-budget.md](engine-budget.md#a-groups-daily-limit)) are wiped like the rest and seeded
   with nothing: a demo group owns no account, so Limits shows no group limit, and a demo server

@@ -25,7 +25,7 @@ from this instance as well:
 - **The tick's load holds** (`tick_load_holds`) join the mirrored ones while a project is live. A
   tick hold within 5 minutes of a mirrored one is the same load, seen by both engines, and counts
   once, as the mirror's.
-- Today's spend and the daily budget set here (item 2 below), the slowest steps, which the
+- Today's spend and the sum of the group limits (item 2 below), the slowest steps, which the
   [transcript import](engine-import.md) writes (item 6 below), and, while a project is live, the
   engine's own pause (item 7 below).
 
@@ -84,8 +84,8 @@ Then, in this order, each section only when it has something:
 1. **Achievements**: the queue issues done in the window, under one `<repo>:` header per
    repository (the one with the most first), each as `#<n> <title>` with the first sentence of its
    last run's summary under it, then the runs' good news. `- none` when there is neither.
-2. **Spend**: today's spend against the daily budget (the one
-   [set here](engine-budget.md), else the mirrored one), the window's, the merged issues per $100,
+2. **Spend**: today's spend against the sum of the group limits
+   ([Daily dollar limits](engine-budget.md)), the window's, the merged issues per $100,
    and how many done issues were features, split steps and dependencies.
 3. **Failures**: failed, timed-out, over-budget and out-of-turns runs, and the blocked issues.
 4. **Waiting**: the waiting issues with their PRs and what they wait on. A blocker the database

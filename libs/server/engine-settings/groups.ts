@@ -304,26 +304,32 @@ async function liveGroup(db: postgres.Sql, group: string): Promise<boolean> {
 const GROUP_LIMIT_LOCK = 4_900_399
 
 /**
- * What the runs of each group's projects that started on `now`'s engine day cost, in micros, by
- * group id: both engines' runs, each at its cost or, without one, at its estimate, as the
- * engine-wide `spentToday` counts them. A run's project comes from its issue and folder
- * (`projectOf`), and its group is that project's group now; a run of a project of no group counts
- * for none.
+ * What the runs of each group that started on `now`'s engine day cost, in micros, by group id:
+ * both engines' runs, each at its cost or, without one, at its estimate, as the engine-wide
+ * `spentToday` counts them. A run's project comes from its issue and folder (`projectOf`), and its
+ * group is that project's group now. A new engine's run of a project of no group, such as the
+ * daily retro or a run in `~/sync/code` itself, counts for the group of the account it ran on, so
+ * no run escapes every limit. An old engine's run of such a project counts for none: its table
+ * names no account.
  */
 export async function readGroupSpendToday(
   sql: postgres.Sql,
   now: Date,
 ): Promise<Map<string, number>> {
-  const runs = await sql<{ issue: string | null; cwd: string; micros: string | null }[]>`
-    SELECT issue, cwd, micros::int8 AS micros FROM (
-      SELECT issue, cwd, cost_micros AS micros, started_at FROM engine_runs
+  const runs = await sql<
+    { issue: string | null; cwd: string; account: string | null; micros: string | null }[]
+  >`
+    SELECT issue, cwd, account, micros::int8 AS micros FROM (
+      SELECT issue, cwd, NULL::text AS account, cost_micros AS micros, started_at FROM engine_runs
       UNION ALL
-      SELECT issue, cwd, COALESCE(cost_micros, estimate_micros), started_at FROM runs
+      SELECT issue, cwd, account, COALESCE(cost_micros, estimate_micros), started_at FROM runs
     ) spend WHERE engine_local_day(started_at) = engine_local_day(${now})`
   const owners = await readProjectGroups(sql)
+  const accounts = await readAccountGroups(sql)
   const spend = new Map<string, number>()
   for (const run of runs) {
-    const group = owners.get(projectOf(run.issue, run.cwd))?.group.id
+    const group = owners.get(projectOf(run.issue, run.cwd))?.group.id ??
+      (run.account === null ? undefined : accounts.get(run.account)?.id)
     if (group === undefined || run.micros === null) continue
     spend.set(group, (spend.get(group) ?? 0) + Number(run.micros))
   }
@@ -335,6 +341,18 @@ async function readLimitsByGroup(sql: postgres.Sql): Promise<Map<string, number>
   const rows = await sql<{ group: string; usd: number }[]>`
     SELECT group_id AS "group", usd FROM group_daily_limits`
   return new Map(rows.map((row) => [row.group, row.usd]))
+}
+
+/**
+ * The sum of the daily limits of the live groups that own a Claude account, in whole dollars: what
+ * Now and Spend show today's spend against. Nothing stops at it; each group stops at its own.
+ */
+export async function readLimitsSum(sql: postgres.Sql): Promise<number> {
+  const [{ usd }] = await sql<{ usd: number }[]>`
+    SELECT COALESCE(SUM(l.usd), 0)::int AS usd FROM group_daily_limits l
+      JOIN groups g ON g.id = l.group_id
+     WHERE g.deleted_at IS NULL AND l.group_id IN (SELECT group_id FROM account_groups)`
+  return usd
 }
 
 /**
@@ -375,6 +393,22 @@ export async function readGroupHolds(sql: postgres.Sql, now: Date): Promise<Map<
     if (stop !== null) holds.set(project, stop)
   }
   return holds
+}
+
+/**
+ * Why nothing that signs in as Claude account `account` starts at `now` (`groupLimitStop`), or
+ * `null`: its group's spend today has not reached that group's daily limit, or it is in no group.
+ * A run of no project, such as the retro, is held by it.
+ */
+export async function readAccountGroupHold(
+  sql: postgres.Sql,
+  account: string,
+  now: Date,
+): Promise<string | null> {
+  const group = (await readAccountGroups(sql)).get(account)
+  if (group === undefined) return null
+  const limit = (await readLimitsByGroup(sql)).get(group.id) ?? 0
+  return groupLimitStop(group.name, (await readGroupSpendToday(sql, now)).get(group.id) ?? 0, limit)
 }
 
 /** What a group limit set came to: the change, or why nothing was written. */

@@ -110,9 +110,6 @@ export default {
   "Reason.ATTACHMENT_NOT_FOUND": "このファイルはもう存在しません。",
   "Reason.AUTH_REQUIRED": "セッションが終了しました。もう一度ログインしてください。",
   "Reason.BILLING_DISABLED": "請求機能はオフになっています。",
-  "Reason.BUDGET_CHANGED":
-    "このページを開いた後に1日の予算が変更されました。何も保存されていません。",
-  "Reason.BUDGET_INVALID": "0から1000までの整数のドル額を選んでください。何も保存されていません。",
   "Reason.CATEGORY_NOT_EMPTY":
     "このカテゴリーにはまだアイテムがあります。先に移動または削除してください。",
   "Reason.CATEGORY_NOT_FOUND": "このカテゴリーはもう存在しません。別のものを選んでください。",

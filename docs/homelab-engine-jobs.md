@@ -143,7 +143,7 @@ report is untouched either way.
 
 A systemd user timer runs the new engine's retro at 00:05 every day
 ([engine-lessons.md](engine-lessons.md#engineretro)). It expires the engine's lessons and, unless a
-stop holds (the old engine may run, the engine's own pause, the budget is spent, or a retro
+stop holds (the old engine may run, the engine's own pause, the group of its Claude account reached its daily limit, or a retro
 started in the last 20 hours), starts one read-only retro run in a unit of its own, with a one-hour
 deadline. The job itself only starts the run, so its unit allows 2 minutes.
 
@@ -272,7 +272,7 @@ progress finishes; stop it too with `systemctl --user stop ringmaster-next-engin
 `deno task engine:settings` reads and changes what the Limits and Priorities pages show, from a
 shell in the main checkout, with no session. It loads the database settings from the env file as
 `engine:dispatch` does, reaches only Postgres and prints one JSON line. With no arguments it prints
-the settings: the budget and today's spend, the pause, the ceiling, the load limits, the
+the settings: the pause, the ceiling, the load limits, the
 priorities, the accounts signed in, each account's last usage reading with its age in minutes and
 whether the queue trusts it, each project's live switch, stop, lead limit and account, and each
 live group with its accounts, its projects, its daily limit and today's spend. It prints no env
@@ -285,7 +285,6 @@ so without them it fails with "invalid empty port".
 ```sh
 export DB_HOST=127.0.0.1 DB_PORT=5442
 deno task engine:settings
-deno task engine:settings set budget 100
 deno task engine:settings set pause host busy --until 2026-11-28T08:00:00Z
 deno task engine:settings set lead-limit 2 --project spy4x/ringmaster-next
 deno task engine:settings group create NeatSoft
@@ -299,11 +298,11 @@ the owner: the oldest administrator who is neither blocked nor deleted, the one
 change notice are the ones a set from the page writes, and the value is checked by the same rules
 with the same messages. A value that changed between the read and the set is refused, as on the
 page. A refusal, an unknown setting or project and a bad value print `"success":false` with the
-reason and exit 1, writing nothing.
+reason and exit 1, writing nothing. `set budget` is refused the same way: there is no engine-wide
+budget, and the message points to `set group-limit`.
 
 | Setting                                                                     | Value                                                   |
 | --------------------------------------------------------------------------- | ------------------------------------------------------- |
-| `budget`                                                                    | whole dollars                                           |
 | `pause`                                                                     | a reason, optionally `--until <zoned ISO time>`; `off` resumes |
 | `ceiling`                                                                   | the most lead runs at once, 0 for none                  |
 | `load-pressure`, `load-ci`, `load-pressure-other`, `load-ci-other`, `finish-cap` | one load limit, a whole number                     |
@@ -324,7 +323,7 @@ These take `--project <name or owner/repo>` too:
 
 `group-limit` takes `--group <name or id>` instead: the group's daily limit in whole dollars, as on
 Limits. There is no `off`: a limit of 0 starts nothing of the group's projects
-([Engine budget](engine-budget.md)).
+([Daily dollar limits](engine-budget.md)). It is the only dollar limit.
 
 ### Groups
 

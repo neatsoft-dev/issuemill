@@ -1,7 +1,7 @@
 import type { APIRequestContext, Page, Route } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
 import { expect, test } from "./fixtures/stack.ts"
-import { callOperation, gotoApp, signIn } from "./fixtures/app.ts"
+import { gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { signUpWithCode } from "./fixtures/sign-up.ts"
 
@@ -9,8 +9,8 @@ import { signUpWithCode } from "./fixtures/sign-up.ts"
  * Spend (`/spend`, spy4x/ringmaster#199): the operator's read answers, the figures and the month's
  * chart show with the chart named for its month and its numbers in a closed table, `[` and `t`
  * step the month in the address, and the page passes axe-core in light and dark and fits a phone
- * without scrolling sideways. The daily budget changes in place with a toast whose Undo puts it
- * back, against the real operation `engine.budget.set`.
+ * without scrolling sideways. Today's spend reads against the sum of the group limits, which the
+ * page only shows: each group's limit changes on Limits.
  */
 
 const appBase = "http://app.localhost"
@@ -60,9 +60,9 @@ async function press(page: Page, key: string): Promise<void> {
 
 /**
  * The read for the asked month, served here so the shared stack needs no engine data: three days
- * of every kind, long project and step names, and both time-lost rows, with `budgetUsd`.
+ * of every kind, long project and step names, and both time-lost rows, with `limitsUsd`.
  */
-async function serveSpend(route: Route, budgetUsd = 200): Promise<void> {
+async function serveSpend(route: Route, limitsUsd = 200): Promise<void> {
   const url = new URL(route.request().url())
   const from = url.searchParams.get("from")!
   const to = url.searchParams.get("to")!
@@ -74,7 +74,7 @@ async function serveSpend(route: Route, budgetUsd = 200): Promise<void> {
       range: { from, to },
       empty: false,
       todayMicros: 42_000_000,
-      budgetUsd,
+      limitsUsd,
       lastImport: now,
       kpis: {
         merged7: 8,
@@ -152,6 +152,7 @@ test.describe("Spend", () => {
       const figures = page.locator("[data-e2e=spend-figures]")
       await gotoApp(page, `/spend`, figures)
       await expect(figures).toContainText("$42 of $200")
+      await expect(page.locator("[data-e2e=spend-group-limits]")).toHaveText("Group limits $200")
       await expect(figures).toContainText("8 issues for $250")
       const chart = page.locator("[data-e2e=spend-daily] [aria-label^='Spend per day in']")
       await expect(chart).toHaveAttribute(
@@ -177,7 +178,7 @@ test.describe("Spend", () => {
       await press(page, "t")
       await expect(page).toHaveURL(/\/spend$/)
 
-      // All limits, under the budget editor, opens Limits.
+      // All limits, beside the group limits, opens Limits.
       await page.locator("[data-e2e=spend-limits-link]").click()
       await expect(page).toHaveURL(/\/limits$/)
 
@@ -202,73 +203,6 @@ test.describe("Spend", () => {
         }
       }
     } finally {
-      await cleanup(request, email)
-    }
-  })
-
-  test("changes the daily budget in place, and Undo puts it back", async ({ page, request }) => {
-    const email = `e2e-budget-${uuidV7().slice(-8)}@example.com`
-    let original: number | null = null
-    /** The budget the API holds now, read through the signed-in page. */
-    const budgetNow = async () => {
-      const response = await page.request.get(`${appBase}/api/engine/spend`)
-      expect(response.ok(), await response.text()).toBe(true)
-      return ((await response.json()) as { budgetUsd: number }).budgetUsd
-    }
-    try {
-      await signUpAdmin(request, email)
-      await signIn(page, email, password)
-      original = await budgetNow()
-      const next = original === 150 ? 151 : 150
-      // The figures come from the fake read; the budget is the real one, so the save's `expected`
-      // matches and a refresh after it shows what the API holds.
-      await page.route("**/api/engine/spend?*", async (route) => {
-        const real = await route.fetch()
-        await serveSpend(route, ((await real.json()) as { budgetUsd: number }).budgetUsd)
-      })
-      await page.setViewportSize({ width: 390, height: 1400 })
-      const figures = page.locator("[data-e2e=spend-figures]")
-      await gotoApp(page, `/spend`, figures)
-      const edit = page.locator("[data-e2e=spend-budget-edit]")
-      const button = edit.getByRole("button", { name: `Change daily budget, now $${original}` })
-      await expect(button).toBeVisible()
-      expect((await button.boundingBox())?.height).toBeGreaterThanOrEqual(44)
-      await page.screenshot({ path: test.info().outputPath("budget-closed-390.png") })
-
-      await button.click()
-      const field = edit.getByRole("textbox", { name: "Daily budget in dollars" })
-      await field.fill("12.5")
-      await field.press("Enter")
-      await expect(edit).toContainText("Choose a whole number of dollars from 0 to 1000.")
-      await page.screenshot({ path: test.info().outputPath("budget-open-390.png") })
-      const overflow = await page.evaluate(() =>
-        document.documentElement.scrollWidth - document.documentElement.clientWidth
-      )
-      expect(overflow, `/spend scrolls sideways with the budget field open`).toBeLessThanOrEqual(0)
-
-      await field.fill(String(next))
-      await field.press("Enter")
-      const toast = page.locator("[data-e2e=budget-toast]")
-      await expect(toast).toContainText(`Daily budget set to $${next}.`)
-      await expect(figures).toContainText(`$42 of $${next}`)
-      expect(await budgetNow()).toBe(next)
-
-      await page.locator("[data-e2e=budget-undo]").click()
-      await expect(toast).toContainText(`Daily budget set to $${original}.`)
-      await expect(figures).toContainText(`$42 of $${original}`)
-      expect(await budgetNow()).toBe(original)
-    } finally {
-      // A failure halfway leaves the stack's budget as it found it.
-      if (original !== null) {
-        const before = original
-        const current = await budgetNow().catch(() => before)
-        if (current !== before) {
-          await callOperation(page, appBase, `engine.budget.set`, {
-            value: before,
-            expected: current,
-          })
-        }
-      }
       await cleanup(request, email)
     }
   })

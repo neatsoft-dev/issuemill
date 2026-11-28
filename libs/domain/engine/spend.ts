@@ -13,7 +13,7 @@ export const ENGINE_TIME_ZONE = `Asia/Ho_Chi_Minh`
 export const SPEND_RANGE_DAYS_MAX = 62
 
 /**
- * The Spend page, as `GET /api/engine/spend` answers it. Today, the budget and the key figures are
+ * The Spend page, as `GET /api/engine/spend` answers it. Today, the group limits' sum and the key figures are
  * anchored to `now`; the daily chart, spend by project, the slowest steps and time lost cover
  * `days`. Times are ISO strings, costs dollars except `todayMicros`.
  */
@@ -26,8 +26,8 @@ export interface EngineSpend {
   empty: boolean
   /** What the lead's runs that started on today's engine day cost, in micros (millionths of a dollar). */
   todayMicros: number
-  /** The daily budget ({@link dailyBudget}). */
-  budgetUsd: number
+  /** The sum of the daily limits of the groups that own a Claude account, in whole dollars. */
+  limitsUsd: number
   /** The newest imported session time; `null` when nothing was ever imported. */
   lastImport: string | null
   /** Merged and cost over 7 and 30 days, and failed runs over 7 days, as Now reads them. */

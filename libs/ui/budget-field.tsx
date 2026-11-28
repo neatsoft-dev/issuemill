@@ -1,7 +1,6 @@
 /**
- * The daily budget's field (spy4x/ringmaster#273, #288): one control for every page that sets the
- * budget, Spend and Limits, with its words, and for a group's daily limit on Limits with its own.
- * Pressing the amount opens a field with it selected; Enter or blur saves the typed number once,
+ * A daily dollar amount's field (spy4x/ringmaster#273, #288): a group's daily limit on Limits
+ * (spy4x/ringmaster-next#452), with the words the page passes. Pressing the amount opens a field with it selected; Enter or blur saves the typed number once,
  * Escape cancels. Offline the amount is plain text: no button that cannot act (ui-layout rule 3).
  *
  * @module
@@ -9,63 +8,55 @@
 import type { JSX } from "preact"
 import { useEffect, useRef } from "preact/hooks"
 import { InlineEdit } from "@spy4x/preact-ui/inline-edit"
-import { MAX_DAILY_BUDGET_USD } from "@domain/engine"
+import { MAX_DAILY_LIMIT_USD } from "@domain/engine"
 import { usd } from "./engine-overview-text.ts"
 
-/** Every fixed string of the daily budget, its field and its toasts, in the spec's words. */
+/** Every fixed string of a daily limit's field and its toasts, in the spec's words. */
 export const BUDGET_TEXT = {
-  dailyBudget: `Daily budget`,
-  budgetEdit: (amount: string) => `Change daily budget, now ${amount}`,
-  budgetInput: `Daily budget in dollars`,
-  /** The API's own words for a budget it refuses (`BUDGET_INVALID`). */
+  /** The API's own words for a limit it refuses (`GROUP_LIMIT_INVALID`). */
   budgetInvalid:
-    `Choose a whole number of dollars from 0 to ${MAX_DAILY_BUDGET_USD}. Nothing was saved.`,
-  budgetFailed: `Couldn't change the daily budget. Check your connection, then try again.`,
-  budgetOffline: `Connect to change the daily budget.`,
-  budgetSet: (amount: string) => `Daily budget set to ${amount}.`,
-  budgetIs: (amount: string) => `Daily budget is ${amount}.`,
+    `Choose a whole number of dollars from 0 to ${MAX_DAILY_LIMIT_USD}. Nothing was saved.`,
+  budgetFailed: `Couldn't change the daily limit. Check your connection, then try again.`,
   budgetAlready: `It was set elsewhere already, so there is nothing to undo.`,
   budgetToday: (today: string) => `${today} spent today.`,
-  budgetOver: (today: string) =>
-    `Today's spend, ${today}, is at or over it: no new run starts today.`,
   undo: `Undo`,
 } as const
 
 /**
- * The whole dollars a typed budget means, from 0 to {@link MAX_DAILY_BUDGET_USD}: digits, with an
- * optional leading `$`, thousands commas and a zero fraction, as the page writes the budget
+ * The whole dollars a typed limit means, from 0 to {@link MAX_DAILY_LIMIT_USD}: digits, with an
+ * optional leading `$`, thousands commas and a zero fraction, as the page writes the limit
  * (`$1,000`). `null` for anything else.
  */
 export function parseBudget(text: string): number | null {
   const digits = text.trim().replace(/^\$\s*/, ``).replaceAll(`,`, ``)
   if (!/^\d+(\.0*)?$/.test(digits)) return null
   const value = Number(digits)
-  return value <= MAX_DAILY_BUDGET_USD ? value : null
+  return value <= MAX_DAILY_LIMIT_USD ? value : null
 }
 
 export interface BudgetFieldProps {
-  /** The budget the page shows, in whole dollars. */
+  /** The limit the page shows, in whole dollars. */
   budgetUsd: number
   /** Whether the browser has a network; offline the amount is plain text. */
   online: boolean
   /**
-   * Saves `next` as the daily budget over the one shown. Resolves with the words of a refusal, which
+   * Saves `next` as the daily limit over the one shown. Resolves with the words of a refusal, which
    * keep the field open, or `null` once it landed.
    */
   onBudget: (next: number) => Promise<string | null>
   /** `data-e2e` of the inline field, around its edit button and its text field. */
   dataE2E: string
-  /** The edit button's name for the amount shown; the daily budget's by default. */
-  editLabel?: (amount: string) => string
-  /** The open field's label; the daily budget's by default. */
-  inputLabel?: string
+  /** The edit button's name for the amount shown. */
+  editLabel: (amount: string) => string
+  /** The open field's label. */
+  inputLabel: string
 }
 
 /**
- * The amount, or the field that changes it. A text that is no budget is refused here and never
- * sent; the amount shown closes the field without a save. When a save is refused and the budget
- * changed meanwhile (another page set it first: a 409), the open field takes the budget now, so
- * Enter on it keeps that budget and nothing is overwritten unseen.
+ * The amount, or the field that changes it. A text that is no limit is refused here and never
+ * sent; the amount shown closes the field without a save. When a save is refused and the limit
+ * changed meanwhile (another page set it first: a 409), the open field takes the limit now, so
+ * Enter on it keeps that limit and nothing is overwritten unseen.
  */
 export function BudgetField(
   {
@@ -73,8 +64,8 @@ export function BudgetField(
     online,
     onBudget,
     dataE2E,
-    editLabel = BUDGET_TEXT.budgetEdit,
-    inputLabel = BUDGET_TEXT.budgetInput,
+    editLabel,
+    inputLabel,
   }: BudgetFieldProps,
 ): JSX.Element {
   const amount = usd(budgetUsd)

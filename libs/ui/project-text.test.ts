@@ -29,26 +29,26 @@ describe(`queueOrder`, () => {
 
 describe(`leadLimitNote`, () => {
   it(`says runs already going finish when the limit drops below them`, () => {
-    expect(leadLimitNote({ from: 3, to: 1, running: 2 }, `$200`)).toBe(
+    expect(leadLimitNote({ from: 3, to: 1, running: 2 })).toBe(
       `Runs already going finish. No new one starts until fewer than 1 run.`,
     )
-    expect(leadLimitNote({ from: 3, to: 0, running: 1 }, `$200`)).toBe(
+    expect(leadLimitNote({ from: 3, to: 0, running: 1 })).toBe(
       `Runs already going finish. No new one starts while the limit is 0.`,
     )
   })
 
   it(`says nothing more when the lowered limit still covers what runs`, () => {
-    expect(leadLimitNote({ from: 3, to: 2, running: 2 }, `$200`)).toBe(``)
+    expect(leadLimitNote({ from: 3, to: 2, running: 2 })).toBe(``)
   })
 
-  it(`reminds of the daily budget, in the API's figure, when the limit rises`, () => {
-    expect(leadLimitNote({ from: 2, to: 3, running: 0 }, `$150`)).toBe(
-      `The $150 daily budget still applies.`,
+  it(`reminds of the group's daily limit when the limit rises`, () => {
+    expect(leadLimitNote({ from: 2, to: 3, running: 0 })).toBe(
+      `Its group's daily limit still applies.`,
     )
   })
 
   it(`says nothing more when the limit did not move`, () => {
-    expect(leadLimitNote({ from: 2, to: 2, running: 5 }, `$200`)).toBe(``)
+    expect(leadLimitNote({ from: 2, to: 2, running: 5 })).toBe(``)
   })
 })
 

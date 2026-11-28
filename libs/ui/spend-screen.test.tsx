@@ -1,8 +1,7 @@
 /**
- * Spend, `SpendScreen`, in a happy-dom page: today against the budget and the key figures, the
- * month's chart with its table of numbers, the ranked sections and time lost, a section with no
- * rows left out, the month keys, the daily budget changed in place, and the loading, error, empty,
- * stale and offline states.
+ * Spend, `SpendScreen`, in a happy-dom page: today against the group limits' sum and the key
+ * figures, the month's chart with its table of numbers, the ranked sections and time lost, a section
+ * with no rows left out, the month keys, and the loading, error, empty, stale and offline states.
  */
 import { expect } from "@std/expect"
 import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
@@ -15,7 +14,7 @@ import { FormatContext } from "@spy4x/preact-ui/format"
 import { createFormatters, type Formatters } from "@spy4x/time/format"
 import { type Period, PeriodUnit } from "@spy4x/time/period"
 import { perHundredText, SPEND_TEXT, SpendScreen, type SpendScreenProps } from "./spend-screen.tsx"
-import { BUDGET_TEXT, parseBudget } from "./budget-field.tsx"
+import { parseBudget } from "./budget-field.tsx"
 
 const NOW = `2026-11-12T05:00:00.000Z`
 const NOVEMBER: Period = { from: `2026-11-01`, to: `2026-11-30`, unit: PeriodUnit.Month }
@@ -27,7 +26,7 @@ const SPEND: EngineSpend = {
   range: { from: NOVEMBER.from, to: NOVEMBER.to },
   empty: false,
   todayMicros: 42_000_000,
-  budgetUsd: 200,
+  limitsUsd: 200,
   lastImport: `2026-11-12T04:58:00.000Z`,
   kpis: {
     merged7: 8,
@@ -91,14 +90,13 @@ const arabic = createFormatters({ locale: `ar-EG`, timeZone: `UTC` })
 interface Calls {
   periods: Period[]
   retried: number
-  budgets: number[]
 }
 
 async function mount(
   props: Partial<SpendScreenProps> = {},
   format: Formatters = english,
 ): Promise<Calls> {
-  const calls: Calls = { periods: [], retried: 0, budgets: [] }
+  const calls: Calls = { periods: [], retried: 0 }
   root = document.createElement(`div`)
   document.body.append(root)
   await act(() =>
@@ -113,10 +111,6 @@ async function mount(
           now={new Date(NOW)}
           timeZone="Asia/Ho_Chi_Minh"
           onRetry={() => calls.retried++}
-          onBudget={(next) => {
-            calls.budgets.push(next)
-            return Promise.resolve(null)
-          }}
           {...props}
         />
       </FormatContext.Provider>,
@@ -144,7 +138,7 @@ async function press(key: string, code: string) {
 }
 
 describe(`Spend's figures`, () => {
-  it(`reads today against the budget as "$42 of $200", with no percentage`, async () => {
+  it(`reads today against the group limits' sum as "$42 of $200", with no percentage`, async () => {
     await mount()
     expect(document.querySelector(`h1`)?.textContent).toBe(SPEND_TEXT.title)
     expect(text(`spend-figures`)).toContain(`Spent today`)
@@ -152,14 +146,14 @@ describe(`Spend's figures`, () => {
     expect(text(`spend-figures`)).not.toContain(`%`)
   })
 
-  it(`links All limits under the budget editor to Limits, in a finger-sized target`, async () => {
+  it(`links All limits under the group limits' sum to Limits, in a finger-sized target`, async () => {
     const navigated: string[] = []
     await mount({ navigate: (href) => navigated.push(href) })
     const link = one(`spend-limits-link`) as HTMLAnchorElement | null
-    const budget = one(`spend-budget`)
+    const limits = one(`spend-group-limits`)
     expect(link?.closest(`[data-e2e="spend-figures"]`)).not.toBeNull()
-    // Under the editor: the budget comes first in the page's order.
-    expect(budget!.compareDocumentPosition(link!) & 4).toBe(4) // DOCUMENT_POSITION_FOLLOWING
+    // Under the sum: the sum comes first in the page's order.
+    expect(limits!.compareDocumentPosition(link!) & 4).toBe(4) // DOCUMENT_POSITION_FOLLOWING
     expect(link?.textContent).toBe(`All limits`)
     expect(link?.getAttribute(`href`)).toBe(`/limits`)
     expect(link?.className.split(` `)).toEqual(
@@ -236,7 +230,7 @@ describe(`Spend's month`, () => {
     expect(chart?.getAttribute(`aria-label`)).toMatch(
       /^Spend per day in November 2026, by kind of session\b/,
     )
-    expect(text(`spend-daily`)).toContain(`Budget $200`)
+    expect(text(`spend-daily`)).toContain(`Group limits $200`)
     const details = one(`spend-daily-numbers`) as unknown as HTMLDetailsElement
     expect(details.open).toBe(false)
     // A flex summary loses its marker, so a chevron shows that it opens.
@@ -254,9 +248,9 @@ describe(`Spend's month`, () => {
     ])
   })
 
-  it(`plots each day's micros as dollars on the budget's scale`, async () => {
+  it(`plots each day's micros as dollars on the group limits' scale`, async () => {
     await mount()
-    // Interactive's $1, $2 and $3, on the 0–$240 scale a $200 budget sets.
+    // Interactive's $1, $2 and $3, on the 0–$240 scale a $200 sum of limits sets.
     expect(one(`spend-daily`)!.querySelector(`svg path`)?.getAttribute(`d`))
       .toBe(`M0.0,995.8 L500.0,991.7 L1000.0,987.5`)
   })
@@ -397,74 +391,11 @@ describe(`Spend's states`, () => {
   })
 })
 
-/** Dispatches `event` on the element `selector` finds, then lets a save's promise settle. */
-async function fire(selector: string, event: Event): Promise<void> {
-  await act(async () => {
-    document.querySelector(selector)!.dispatchEvent(event)
-    await new Promise((resolve) => setTimeout(resolve, 0))
-  })
-}
-
-const BUDGET = `[data-e2e="spend-budget-edit"]`
-
-/** Opens the budget's field, types `value` and presses Enter. */
-async function editBudget(value: string): Promise<void> {
-  await fire(
-    `${BUDGET} button`,
-    new window.MouseEvent(`click`, { bubbles: true, button: 0 }) as unknown as Event,
-  )
-  const field = document.querySelector<HTMLInputElement>(`${BUDGET} input`)!
-  field.value = value
-  await fire(`${BUDGET} input`, new window.Event(`input`, { bubbles: true }) as unknown as Event)
-  await fire(
-    `${BUDGET} input`,
-    new window.KeyboardEvent(`keydown`, { key: `Enter`, bubbles: true }) as unknown as Event,
-  )
-}
-
-describe(`Spend's daily budget`, () => {
-  it(`shows the budget under the meter as a button named for what it changes`, async () => {
+describe(`Spend's group limits`, () => {
+  it(`shows the group limits' sum as text, with nothing to edit here`, async () => {
     await mount()
-    expect(text(`spend-budget`)).toContain(`Daily budget`)
-    const button = document.querySelector(`${BUDGET} button`)!
-    expect(button.getAttribute(`aria-label`)).toBe(`Change daily budget, now $200`)
-    expect(button.textContent).toBe(`$200`)
-  })
-
-  it(`saves a typed whole number through onBudget and closes the field`, async () => {
-    const calls = await mount()
-    await editBudget(`150`)
-    expect(calls.budgets).toEqual([150])
-    expect(document.querySelector(`${BUDGET} input`)).toBeNull()
-  })
-
-  it(`keeps the field open with the refusal's words when the save is refused`, async () => {
-    const refusal =
-      `The daily budget changed since you opened this page. It's now $250. Nothing was saved.`
-    await mount({ onBudget: () => Promise.resolve(refusal) })
-    await editBudget(`150`)
-    const field = document.querySelector(`${BUDGET} input`)!
-    expect(field.getAttribute(`aria-invalid`)).toBe(`true`)
-    expect(text(`spend-budget-edit`)).toContain(refusal)
-  })
-
-  for (const typed of [`abc`, `12.5`, `1001`, `-5`]) {
-    it(`refuses "${typed}" with the API's words and saves nothing`, async () => {
-      const calls = await mount()
-      await editBudget(typed)
-      expect(calls.budgets).toEqual([])
-      expect(document.querySelector(`${BUDGET} input`)?.getAttribute(`aria-invalid`)).toBe(`true`)
-      expect(text(`spend-budget-edit`)).toContain(
-        `Choose a whole number of dollars from 0 to 1000. Nothing was saved.`,
-      )
-    })
-  }
-
-  it(`closes without saving when the typed amount is the budget shown`, async () => {
-    const calls = await mount()
-    await editBudget(`200`)
-    expect(calls.budgets).toEqual([])
-    expect(document.querySelector(`${BUDGET} input`)).toBeNull()
+    expect(text(`spend-group-limits`)).toBe(`Group limits $200`)
+    expect(one(`spend-figures`)?.querySelector(`input, button`)).toBeNull()
   })
 
   it(`reads whole dollars as the page writes them, and nothing else`, () => {
@@ -478,12 +409,5 @@ describe(`Spend's daily budget`, () => {
     expect(parseBudget(`-5`)).toBeNull()
     expect(parseBudget(`1e3`)).toBeNull()
     expect(parseBudget(``)).toBeNull()
-  })
-
-  it(`shows the budget as text with the reason while offline, with no button`, async () => {
-    await mount({ online: false })
-    expect(document.querySelector(BUDGET)).toBeNull()
-    expect(text(`spend-budget`)).toContain(`$200`)
-    expect(text(`spend-budget-offline`)).toBe(BUDGET_TEXT.budgetOffline)
   })
 })

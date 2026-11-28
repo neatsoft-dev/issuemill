@@ -2,11 +2,11 @@
 import { expect } from "@std/expect"
 import postgres from "postgres"
 import { UserRole } from "@domain/identity"
-import { BUDGET_SET_EVENT } from "@domain/engine"
+import { CEILING_SET_EVENT } from "@domain/engine"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { main, sqlSettingsStore } from "@server/engine-settings/cli.ts"
+import { main, NO_BUDGET, sqlSettingsStore } from "@server/engine-settings/cli.ts"
 import { applyMigrations } from "./migrations.ts"
 
 /**
@@ -53,7 +53,7 @@ async function account(sql: postgres.Sql, role: UserRole): Promise<number> {
 const run = (sql: postgres.Sql, line: string) =>
   main(line ? line.split(` `) : [], { store: sqlSettingsStore(sql), now: () => NOW })
 
-Deno.test(`engine:settings reads every setting and sets the budget as the oldest live administrator`, async () => {
+Deno.test(`engine:settings reads every setting and sets the ceiling as the oldest live administrator`, async () => {
   await withSchema(async (sql) => {
     await account(sql, UserRole.OPERATOR)
     const blocked = await account(sql, UserRole.ADMIN)
@@ -63,28 +63,29 @@ Deno.test(`engine:settings reads every setting and sets the budget as the oldest
 
     const read = await run(sql, ``)
     expect(read.code).toBe(0)
-    const output = (read.body as { output: { budget: { usd: number; todayUsd: number } } }).output
-    expect(output.budget.todayUsd).toBe(0)
+    const output = (read.body as { output: { ceiling: number } }).output
     expect(read.body).toMatchObject({
       success: true,
       output: { pause: { reason: null, until: null }, usage: [], projects: [] },
     })
 
-    const set = await run(sql, `set budget ${output.budget.usd + 7}`)
+    const set = await run(sql, `set ceiling ${output.ceiling + 3}`)
     expect(set).toMatchObject({ code: 0, body: { success: true } })
     expect(
       await sql`
         SELECT event_kind, actor_user_id, request_id, entity_type, details FROM audit_events`,
     ).toEqual([{
-      event_kind: BUDGET_SET_EVENT,
+      event_kind: CEILING_SET_EVENT,
       actor_user_id: owner,
       request_id: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-7/),
       entity_type: `engine`,
-      details: { old: output.budget.usd, new: output.budget.usd + 7 },
+      details: { old: output.ceiling, new: output.ceiling + 3 },
     }])
 
-    const bad = await run(sql, `set budget lots`)
-    expect(bad).toMatchObject({ code: 1, body: { code: `BUDGET_INVALID` } })
+    const bad = await run(sql, `set ceiling lots`)
+    expect(bad).toMatchObject({ code: 1, body: { code: `CEILING_INVALID` } })
+    const budget = await run(sql, `set budget 10`)
+    expect(budget).toMatchObject({ code: 1, body: { success: false, error: NO_BUDGET } })
     expect((await sql`SELECT count(*)::int AS n FROM audit_events`)[0].n).toBe(1)
   })
 })
@@ -92,7 +93,7 @@ Deno.test(`engine:settings reads every setting and sets the budget as the oldest
 Deno.test(`engine:settings sets nothing when no live administrator exists`, async () => {
   await withSchema(async (sql) => {
     await account(sql, UserRole.OPERATOR)
-    const outcome = await run(sql, `set budget 10`)
+    const outcome = await run(sql, `set ceiling 2`)
     expect(outcome.code).toBe(1)
     expect((await sql`SELECT count(*)::int AS n FROM audit_events`)[0].n).toBe(0)
   })

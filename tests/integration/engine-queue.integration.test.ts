@@ -45,7 +45,7 @@ import { conditions, NO_FACTS, signals } from "@server/engine-queue/testing/inpu
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
-import { accountInGroup, onAccount, OTHER_GROUP, otherGroup } from "./engine-groups.ts"
+import { accountInGroup, engineGroup, onAccount, OTHER_GROUP, otherGroup } from "./engine-groups.ts"
 
 /**
  * The shadow tick (docs/engine-queue.md) on a real Postgres with the mirror's tables and its own,
@@ -212,10 +212,6 @@ async function items(sql: postgres.Sql) {
 Deno.test(`each stop records one stopped row, asks GitHub nothing and builds no queue`, async () => {
   const cases: [string, (sql: postgres.Sql) => Promise<unknown>][] = [
     [`paused: owner away`, (sql) => meta(sql, `paused`, `owner away`)],
-    [`today's $5.00 reached the $5 budget`, async (sql) => {
-      await meta(sql, `daily_budget_usd`, `5`)
-      await run(sql, { mode: 1, status: `done`, cost: 5_000_000 })
-    }],
     [`a lead run is active`, async (sql) => {
       await meta(sql, `max_leads`, `1`)
       await run(sql)
@@ -246,11 +242,11 @@ Deno.test(`each stop records one stopped row, asks GitHub nothing and builds no 
   }
 })
 
-Deno.test(`yesterday's spend and the old engine's fresh usage at 99% stop nothing`, async () => {
+Deno.test(`today's spend over the old engine's budget and its fresh usage at 99% stop nothing`, async () => {
   await withSchema(async (sql) => {
     await project(sql, FINANCY, 1)
     await meta(sql, `daily_budget_usd`, `5`)
-    await run(sql, { mode: 1, status: `done`, cost: 9_000_000, at: new Date(`2026-11-11T12:00Z`) })
+    await run(sql, { mode: 1, status: `done`, cost: 9_000_000 })
     await meta(
       sql,
       `usage_cache`,
@@ -1784,7 +1780,6 @@ Deno.test(`with no live project, the tick ignores the own settings and obeys the
     await project(sql, FINANCY, 1)
     await planned(sql)
     await ownPause(sql)
-    await sql`INSERT INTO daily_budget (usd, updated_by) VALUES (0, 1)`
     await sql`INSERT INTO project_lead_limits (project, max_leads, updated_by)
       VALUES ('financy', 0, 1)`
     expect(await tickRows(sql)).toEqual([
@@ -1833,27 +1828,28 @@ Deno.test(`with a live project, an own pause ending after the pass's clock stops
   })
 })
 
-Deno.test(`with a live project, spend at the own budget stops the pass`, async () => {
+Deno.test(`with a live project, a group under its daily limit starts while today's spend across all groups is above $300`, async () => {
   await withSchema(async (sql) => {
     await liveFinancy(sql)
     await ownUsage(sql)
     await sql`INSERT INTO daily_budget (usd, updated_by) VALUES (5, 1)`
-    await spent(sql, 5_000_000)
-    expect(await tickRows(sql)).toEqual([
-      [DecisionKind.Stopped, null, `today's $5.00 reached the $5 budget`],
-    ])
-  })
-})
-
-Deno.test(`with a live project and no own budget, $300 stops the pass under a mirrored $1000`, async () => {
-  await withSchema(async (sql) => {
-    await liveFinancy(sql)
-    await ownUsage(sql)
-    await meta(sql, `daily_budget_usd`, `1000`)
-    await spent(sql, 300_000_000)
-    expect(await tickRows(sql)).toEqual([
-      [DecisionKind.Stopped, null, `today's $300.00 reached the $300 budget`],
-    ])
+    await meta(sql, `daily_budget_usd`, `5`)
+    // Financy's group: $150 of its $300 limit, plus at most $100 of the old engine's run.
+    await sql`UPDATE group_daily_limits SET usd = 300 WHERE group_id = ${await engineGroup(sql)}`
+    await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+        max_turns, started_at, ended_at, status, issue, estimate_micros)
+      VALUES (${uuidV7()}, 'lead spy4x/financy#9', 3, 'opus', 'medium', '/home/me/sync/code',
+        10800, 100000000, 99999, ${NOW}, ${NOW}, ${RunStatus.Done}, 'spy4x/financy#9', 150000000)`
+    // $320 in the client's group too: $570 today across the groups, over any old budget.
+    const client = await otherGroup(sql)
+    await accountInGroup(sql, `neatsoft`, client)
+    await onAccount(sql, `seed`, `neatsoft`)
+    await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+        max_turns, started_at, ended_at, status, issue, estimate_micros)
+      VALUES (${uuidV7()}, 'lead spy4x/seed#9', 3, 'opus', 'medium', '/home/me/sync/code', 10800,
+        100000000, 99999, ${NOW}, ${NOW}, ${RunStatus.Done}, 'spy4x/seed#9', 320000000)`
+    await spent(sql, 100_000_000)
+    expect(await tickRows(sql)).toEqual(STARTS)
   })
 })
 
@@ -2281,22 +2277,6 @@ Deno.test(`with a live project, a frozen mirrored pause does not stop the gate s
     await sweepDue(sql)
     await tick(deps(sql, gatePassed(github())))
     expect((await sql`SELECT swept_at FROM gate_sweep`).length).toBe(1)
-  })
-})
-
-Deno.test(`at the budget stop, the gate sweep still adopts before the stopped row`, async () => {
-  await withSchema(async (sql) => {
-    await project(sql, FINANCY, 1)
-    await meta(sql, `daily_budget_usd`, `5`)
-    await run(sql, { mode: 1, status: `done`, cost: 5_000_000 })
-    await sweepDue(sql)
-    const result = await tick(deps(sql, gatePassed(github(issue(1, [`p1-critical`])))))
-    expect(await gateRows(sql)).toEqual([adopted()])
-    expect(rowsOf(result?.decisions).at(-1)).toEqual([
-      DecisionKind.Stopped,
-      null,
-      `today's $5.00 reached the $5 budget`,
-    ])
   })
 })
 
@@ -4063,15 +4043,11 @@ Deno.test(`a paused pass records no red-main row and leaves tick_red_mains untou
   })
 })
 
-Deno.test(`a pass stopped by the ceiling or the budget still records the hold`, async () => {
+Deno.test(`a pass stopped by the ceiling still records the hold`, async () => {
   const stops: [string, (sql: postgres.Sql) => Promise<unknown>][] = [
     [`a lead run is active`, async (sql) => {
       await meta(sql, `max_leads`, `1`)
       await run(sql)
-    }],
-    [`today's $5.00 reached the $5 budget`, async (sql) => {
-      await meta(sql, `daily_budget_usd`, `5`)
-      await run(sql, { mode: 1, status: `done`, cost: 5_000_000 })
     }],
   ]
   for (const [reason, arrange] of stops) {

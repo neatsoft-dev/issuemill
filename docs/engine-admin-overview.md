@@ -18,14 +18,13 @@ The admin app has no project pages: it shows the overview with project names as 
 
 ## The cards
 
-1. **Alarms**: the lead's pause ([the one Now shows](engine-overview.md)), today's budget when spent, a run that failed or cost over $100
+1. **Alarms**: the lead's pause ([the one Now shows](engine-overview.md)), a run that failed or cost over $100
    in the last 24 hours, stalls of the headless loop in that time, and a transcript import whose
    newest session is older than a day.
 2. **Needs you**: open asks and blocked queue items, grouped by project, read-only. Its caption
    counts only the rows with no answer.
-3. **Today's budget**: the cost of the runs that started today against the daily budget. The
-   budget is the one [set here](engine-budget.md), else the mirrored
-   `engine_meta.daily_budget_usd`, or $300 when that is unset or invalid.
+3. **Today's spend**: the cost of the runs that started today against the sum of the group
+   limits ([Daily dollar limits](engine-budget.md)). Nothing stops at the sum.
 4. **Key figures**: merged issues per $100 over 7 and 30 days, runs today and running now, and
    failed runs over 7 days.
 5. **Lead runs**: the last 20, newest first. Each opens [the run's page](engine-run-page.md).

@@ -1,6 +1,5 @@
 import type {
   AccountGroupChange,
-  BudgetChange,
   CeilingChange,
   GroupLimitChange,
   LeadLimitChange,
@@ -19,7 +18,6 @@ import {
   EngineAccountGroupCommand,
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
-  EngineBudgetSetCommand,
   EngineCeilingSetCommand,
   EngineGroupLimitCommand,
   EngineLoadLimitsSetCommand,
@@ -46,7 +44,6 @@ export interface EngineOperationDependencies {
   messageRun(command: EngineRunMessageCommand): Promise<EngineRunMessageResult>
   addProject(command: EngineProjectAddCommand): Promise<EngineProjectAddResult>
   setLeadLimit(command: EngineProjectLeadLimitCommand): Promise<LeadLimitChange>
-  setBudget(command: EngineBudgetSetCommand): Promise<BudgetChange>
   setPause(command: EnginePauseSetCommand): Promise<PauseChange>
   setProjectLive(command: EngineProjectLiveCommand): Promise<ProjectLiveChange>
   setProjectStop(command: EngineProjectStopCommand): Promise<ProjectStopChange>
@@ -61,7 +58,7 @@ export interface EngineOperationDependencies {
 
 /**
  * The engine's writes: `engine.answer`, `engine.answer.undo` and `engine.run.stop` from Now and a
- * project's page, and `engine.project.add`, `engine.project.lead-limit` and `engine.budget.set`
+ * project's page, and `engine.project.add` and `engine.project.lead-limit`
  * from the Projects, project and Limits pages, `engine.pause.set`, `engine.project.live` and
  * `engine.ceiling.set` and `engine.load_limits.set` from the Limits page, `engine.priorities.set`
  * from the Priorities page, `engine.account.group` and `engine.group.limit` from the Limits page and `engine.project.group`
@@ -113,13 +110,6 @@ export function createEngineOperations(
       handle: async ({ actor, requestId, payload, idempotencyKey }) =>
         await dependencies.setLeadLimit(
           new EngineProjectLeadLimitCommand({ actor, payload, requestId, idempotencyKey }),
-        ),
-    },
-    "engine.budget.set": {
-      kind: "command",
-      handle: async ({ actor, requestId, payload, idempotencyKey }) =>
-        await dependencies.setBudget(
-          new EngineBudgetSetCommand({ actor, payload, requestId, idempotencyKey }),
         ),
     },
     "engine.pause.set": {

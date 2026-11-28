@@ -122,10 +122,6 @@ export default {
   "Reason.ATTACHMENT_NOT_FOUND": "Diese Datei gibt es nicht mehr.",
   "Reason.AUTH_REQUIRED": "Deine Sitzung ist abgelaufen. Melde dich erneut an.",
   "Reason.BILLING_DISABLED": "Die Abrechnung ist ausgeschaltet.",
-  "Reason.BUDGET_CHANGED":
-    "Das Tagesbudget hat sich geändert, seit du diese Seite geöffnet hast. Es wurde nichts gespeichert.",
-  "Reason.BUDGET_INVALID":
-    "Wähle einen ganzen Dollarbetrag von 0 bis 1000. Es wurde nichts gespeichert.",
   "Reason.CATEGORY_NOT_EMPTY":
     "In dieser Kategorie sind noch Artikel. Verschiebe oder lösche sie zuerst.",
   "Reason.CATEGORY_NOT_FOUND": "Diese Kategorie gibt es nicht mehr. Wähle eine andere.",

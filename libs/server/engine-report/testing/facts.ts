@@ -238,7 +238,7 @@ export const FULL: Digest = {
     { issue: `spy4x/ringmaster#9`, title: `Slow CI` },
   ],
   todayMicros: EARLY_MICROS + 4_500_000 + 7_000_000 + 2_000_000 + 1_000_000 + 10_250_000,
-  budgetUsd: 200,
+  limitsUsd: 200,
   paused: `Paused by the owner: "travel"`,
   loadHolds: [
     { signal: `load`, value: 9.25, limit: null, letThrough: 0 },
@@ -248,7 +248,7 @@ export const FULL: Digest = {
   parkedAtDeadline: [IDS.parkedAtDeadline],
 }
 
-/** A day with nothing in it: the loop running, the default budget, and gh unreadable. */
+/** A day with nothing in it: the loop running, limits summing to $300, and gh unreadable. */
 export const QUIET: Digest = {
   since: SINCE,
   runs: [],
@@ -260,7 +260,7 @@ export const QUIET: Digest = {
   slow: [],
   obstacles: null,
   todayMicros: 0,
-  budgetUsd: 300,
+  limitsUsd: 300,
   paused: null,
   loadHolds: [],
   followUps: [],

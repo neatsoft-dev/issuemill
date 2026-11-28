@@ -68,7 +68,7 @@ on the same hints ([Live updates](engine-overview.md#live-updates)).
 ## The lead limit
 
 - A toast says "Lead limit set to N." with Undo. It adds that the runs already going finish when
-  the limit drops below them, or that the daily budget still applies when it rises.
+  the limit drops below them, or that its group's daily limit still applies when it rises.
 - Clicks that come while a change is saved are sent after it, each with the limit the last one set
   as `expected`.
 - Each open page saves its own changes, so a save still on its way when you leave never reports on

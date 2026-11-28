@@ -1,6 +1,5 @@
 /**
- * What the Limits page changes (spy4x/ringmaster#288): the daily budget through Spend's saver
- * (`createBudget` in `budget-actions.ts`) and each project's lead limit through the project
+ * What the Limits page changes (spy4x/ringmaster#288): each project's lead limit through the project
  * page's own write path ({@link createLeadLimit}), with what landed shown in the Limits page's
  * reads; and the engine's pause, lead ceiling and each project's live switch
  * (spy4x/ringmaster-next#274) and the load limits (spy4x/ringmaster-next#337), through their own
@@ -20,13 +19,10 @@ import {
   type ProjectLiveChange,
 } from "@domain/engine"
 import { RealtimeRequestError } from "@spy4x/realtime"
-import { usd } from "@ui/engine-overview-text.ts"
 import type { LoadLimitsRefusal } from "@ui/limits-screen.tsx"
 import { LIMITS_TEXT } from "@ui/limits-text.ts"
 import { leadLimitNote } from "@ui/project-text.ts"
 import { callCommand } from "../modules.ts"
-import { type BudgetDependencies, budgetHttp } from "./budget-actions.ts"
-import { engineOverviewStore, needsYouStore } from "./engine-overview.ts"
 import { engineProjectsStore, type EngineSettings } from "./engine-projects.ts"
 import {
   createLeadLimit,
@@ -35,27 +31,6 @@ import {
   projectActionsHttp,
   refusal,
 } from "./project-actions.ts"
-
-/** Sets `budgetUsd` in a store's read of all projects, if it holds one. */
-function applyBudget(store: typeof engineOverviewStore, budgetUsd: number): void {
-  const overview = store.overview.peek()
-  if (store.scope.peek() === null && overview) {
-    store.overview.value = { ...overview, banner: { ...overview.banner, budgetUsd } }
-  }
-}
-
-/**
- * The budget saver's ports on the Limits page: Spend's, with what landed (or the budget a 409
- * names) put into the Limits page's read.
- */
-export const limitsBudgetHttp: BudgetDependencies = {
-  ...budgetHttp,
-  applied: (budgetUsd) => {
-    // The page's read, and the rail's, whose badge counts a spent budget.
-    applyBudget(engineOverviewStore, budgetUsd)
-    applyBudget(needsYouStore, budgetUsd)
-  },
-}
 
 /**
  * The lead limit write path of the Limits page: the project page's, with what landed (or the limit
@@ -173,8 +148,6 @@ export interface LimitsPagePorts {
   toast: (toast: LimitsToast) => void
   /** Focuses `name`'s lead limit stepper. */
   focusLeadLimit: (name: string) => void
-  /** The daily budget the page shows now, which a raised lead limit's toast names. */
-  budgetUsd: () => number
   /**
    * The command `engine.account.group` (by default over the API, then reading the projects
    * again); a refusal rejects with `RealtimeRequestError`.
@@ -198,8 +171,8 @@ async function setAccountGroupHttp(
  * when the page closes, so a save started here never reports on another page. Each landed change
  * raises a toast with Undo, which focuses the stepper that changed and saves the old number back
  * the same way, with the two numbers swapped. A change that found the number set elsewhere already
- * gets no Undo: undoing would put back a number this page never confirmed. The budget has its own
- * saver (`createBudget` in `budget-actions.ts`). The lead ceiling saves the same way as a lead
+ * gets no Undo: undoing would put back a number this page never confirmed. Each group's daily limit
+ * has its own saver (`createGroupLimits` in `group-limit-actions.ts`). The lead ceiling saves the same way as a lead
  * limit; the load limits save once from their dialog, with Undo; the pause and each live switch save once, after the screen's dialog confirmed them, with a
  * toast and no Undo.
  */
@@ -230,7 +203,7 @@ export function createLimitsPage(ports: LimitsPagePorts) {
     ports.toast({
       id: LIMITS_LEAD_TOAST,
       title: LIMITS_TEXT.leadLimitSet(label, outcome.to),
-      body: leadLimitNote(outcome, usd(ports.budgetUsd())),
+      body: leadLimitNote(outcome),
       dataE2E: `limits-lead-toast`,
       action: {
         label: LIMITS_TEXT.undo,

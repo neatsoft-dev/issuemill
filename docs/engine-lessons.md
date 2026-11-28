@@ -89,7 +89,8 @@ The daily retro, in this order:
    - the engine's own pause (`engine_pause`) while it is in force, unless it starts with `two tick
      runs failed in a row`: the retro runs to fix that. A pause whose `until` has passed has ended,
      and the mirror's pause is not read;
-   - today's spend, both engines' runs, reached the daily budget (`daily_budget`, else $300);
+   - the group of the Claude account the retro runs on reached its daily limit today, with the
+     retro's own earlier runs counted for that group ([Daily dollar limits](engine-budget.md));
    - a run named `retro` started in the last 20 hours, running or ended:
      `retro: one already ran at <time>`, so the timer's catch-up after a boot (`Persistent=true`)
      or a second start by hand does not run it twice.

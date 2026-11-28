@@ -72,7 +72,7 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
       now: NOW,
       paused: null,
       todayMicros: 42_000_000,
-      budgetUsd: 200,
+      limitsUsd: 200,
       runs: [],
       stalls: [],
       lastImport: ago(5),
@@ -233,19 +233,13 @@ describe(`Now's first line`, () => {
 })
 
 describe(`Now's alarms`, () => {
-  it(`shows the spent budget with Change budget, which opens Limits`, async () => {
-    const calls = await mount({
+  it(`raises no alarm when today's spend reaches the group limits' sum`, async () => {
+    await mount({
       overview: overview({
-        banner: { ...overview().banner, todayMicros: 200_000_000, budgetUsd: 200 },
+        banner: { ...overview().banner, todayMicros: 200_000_000, limitsUsd: 200 },
       }),
     })
-    const [alarm] = all(`now-alarm`)
-    expect(alarm.textContent).toContain(`Today's budget is spent: $200 of $200.`)
-    expect(alarm.textContent).toContain(NOW_TEXT.budgetSpentBody)
-    const link = [...document.querySelectorAll(`a`)].find((a) => a.textContent === `Change budget`)
-    expect(link?.getAttribute(`href`)).toBe(`/limits`)
-    await act(() => (link as unknown as HTMLElement).click())
-    expect(calls.navigated).toEqual([`/limits`])
+    expect(all(`now-alarm`).length).toBe(0)
   })
 
   it(`shows a run that failed in the last 24 hours with Open run, and not an older one`, async () => {
@@ -421,10 +415,10 @@ describe(`Now's rows`, () => {
     )
   })
 
-  it(`keeps Spent today isolated and in English over the budget and at it`, async () => {
+  it(`keeps Spent today isolated and in English over the limits' sum and at it`, async () => {
     await mount({
       overview: overview({
-        banner: { ...overview().banner, todayMicros: 212_000_000, budgetUsd: 200 },
+        banner: { ...overview().banner, todayMicros: 212_000_000, limitsUsd: 200 },
       }),
     })
     const today = one(`now-today`)!
@@ -434,10 +428,10 @@ describe(`Now's rows`, () => {
     )
   })
 
-  it(`says the limit is reached when Spent today equals the budget`, async () => {
+  it(`says the limit is reached when Spent today equals the limits' sum`, async () => {
     await mount({
       overview: overview({
-        banner: { ...overview().banner, todayMicros: 200_000_000, budgetUsd: 200 },
+        banner: { ...overview().banner, todayMicros: 200_000_000, limitsUsd: 200 },
       }),
     })
     expect(one(`now-today`)!.querySelector(`[role="meter"]`)?.getAttribute(`aria-valuetext`))

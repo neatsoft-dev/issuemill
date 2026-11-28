@@ -1,13 +1,13 @@
 # Limits
 
 Limits is where the administrator sets what the lead may spend and run: the engine's pause and lead
-ceiling, the load hold's limits, the daily budget for every project, and each project's lead limit, the most lead runs the
+ceiling, the load hold's limits, each group's daily dollar limit, and each project's lead limit, the most lead runs the
 lead starts there at once, and whether the new engine runs it (live) or only compares (shadow).
 
 The accounts, the projects' lead limits and live switches, and the group's daily limit are those of
 the group chosen in the rail's group picker, and for an administrator also those of no group, so
-they can be assigned; choosing another group reads the page again. The engine's pause, the lead ceiling, the load hold's
-limits and the daily budget are the engine's, the same whatever group is chosen
+they can be assigned; choosing another group reads the page again. The engine's pause, the lead ceiling and the load hold's
+limits are the engine's, the same whatever group is chosen
 ([Groups](engine-projects.md#groups)).
 
 **You need:** an account with the operator role or higher, and its second factor, to open it; a
@@ -17,8 +17,8 @@ change needs the administrator role (an operator or supervisor gets 403 `ENGINE_
 
 | Where                                         | What                                                                                     |
 | --------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| SPA, `/limits`                                | The page. The rail's "Limits" (in the Account sheet on a phone), `g l`, the palette's "Go to limits" (or "limit", "lead limit", "budget", "concurrency", "slots"), Spend's "All limits" and Now's spent-budget alarm open it. Anyone below operator goes to the app's home. |
-| The command `engine.budget.set`               | Sets the daily budget ([engine-budget.md](engine-budget.md)).   |
+| SPA, `/limits`                                | The page. The rail's "Limits" (in the Account sheet on a phone), `g l`, the palette's "Go to limits" (or "limit", "lead limit", "budget", "concurrency", "slots") and Spend's "All limits" open it. Anyone below operator goes to the app's home. |
+| The command `engine.group.limit`              | Sets one group's daily limit ([engine-budget.md](engine-budget.md#a-groups-daily-limit)). |
 | The command `engine.project.lead-limit`       | Sets one project's lead limit ([engine-projects.md](engine-projects.md#set-the-lead-limit)). |
 | The command `engine.pause.set`                | Pauses or resumes the engine ([engine-pause.md](engine-pause.md)).                       |
 | The command `engine.ceiling.set`              | Sets the lead ceiling ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)).    |
@@ -55,19 +55,15 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   buttons: after a 409 its fields show the limits now (`details.current`), otherwise the typed ones
   stay. Offline the dialog's Save sends nothing and says so. An older server's read carries no load
   limits, and the page then shows no load hold.
-- **Daily budget**: the budget, today's spend, and an edit button that opens a field of whole
-  dollars from 0 to 1000. It is Spend's field and saver, shared (`BudgetField` in
-  `libs/ui/budget-field.tsx`, `createBudget` in `apps/spa/src/state/budget-actions.ts`), so it
-  behaves as [Spend's](spend-page.md#change-the-daily-budget) does: Enter saves, Escape cancels,
-  anything that is no budget (`150.5`, `1e3`, `1001`) is refused in the field before any request,
-  and a saved budget toasts "Daily budget set to $X." with today's spend and Undo. On Limits, Undo
-  also focuses the budget's edit button again.
 - **Group limits**: the chosen group's row, when it owns a Claude account (a group with none runs
-  nothing, so it is not listed), with today's spend against its limit and the same field to edit it
-  (`engine.group.limit`,
-  [A group's daily limit](engine-budget.md#a-groups-daily-limit)). A group at its limit, or with
-  none set (0), gets a danger line saying its projects start nothing until tomorrow, or until a
-  limit is set. A saved limit toasts with today's spend and Undo, which focuses its edit button.
+  nothing, so it is not listed), with today's spend against its limit and an edit button that
+  opens a field of whole dollars from 0 to 1000 (`engine.group.limit`,
+  [A group's daily limit](engine-budget.md#a-groups-daily-limit)). Enter saves, Escape cancels, and
+  anything that is no whole number of dollars (`150.5`, `1e3`, `1001`) is refused in the field
+  before any request (`BudgetField` in `libs/ui/budget-field.tsx`). This limit is the only dollar
+  limit: there is no engine-wide budget. A group at its limit, or with none set (0), gets a danger
+  line saying its projects start nothing until tomorrow, or until a limit is set; other groups go
+  on. A saved limit toasts with today's spend and Undo, which focuses its edit button.
 - **Lead limits**: one row per project, in the API's order, with its runs going, "View project" and
   a stepper from Off (0) to 10. A step saves at once and toasts "<project>: lead limit set to N."
   with Undo, which focuses the stepper again. Each row also has a "Live" switch (named
@@ -83,7 +79,7 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   Each row says "Group: <name>"; an account of no group says "No group: it is offered to no project
   until you assign it.", and an administrator gets an "Assign to group" menu of their groups, which
   saves at once ([Groups](engine-projects.md#groups)). Hidden when there is none.
-- **Who changed it last**: under the pause, the ceiling, the load limits and the budget, a small muted line
+- **Who changed it last**: under the pause, the ceiling and the load limits, a small muted line
   "Changed by <name>, <when>"; in a project's row "Lead limit changed by …" and, right under its
   switch, "Live changed by …". The name is the person's first and last name, else their sign-in
   address; "the engine" when nobody made it (the engine pauses itself after failed runs), and "a
@@ -92,10 +88,10 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
 - **Priorities**, last: a row "Which project gets the next free run" with the link "Edit
   priorities" to [Priorities](priorities-page.md).
 - A change made elsewhere since the page read it (a 409) shows the value now and the API's words:
-  in the budget field, which stays open, or under the pause, the ceiling or that project's row.
+  in a group limit's field, which stays open, or under the pause, the ceiling or that project's row.
   The value comes from the 409's own answer (`details.current`), with no second request. Any other
   refusal (403 `ENGINE_ADMIN_ONLY` for an operator, 400) shows the API's words under its row.
-- Offline the budget is plain text, the pause button, "Change…", every stepper and every switch are disabled,
+- Offline each group's limit is plain text, the pause button, "Change…", every stepper and every switch are disabled,
   and the page says why once, under its title.
 - The page shows nothing for 300 ms, then skeletons; a failed read gives its group its own error
   with "Try again", and the other groups still show. The Engine and Load hold groups come from the
@@ -103,17 +99,16 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   project.
 
 `j` and `k` move focus through the pause button, the ceiling's stepper, the load hold's "Change…",
-the budget's edit button
-and each lead limit's stepper, and back, stopping at the ends; they do nothing while the budget
+each group limit's edit button
+and each lead limit's stepper, and back, stopping at the ends; they do nothing while a limit's
 field is open or single-key shortcuts are off. The live switches are reached by Tab.
 
 ## How it reads
 
-It shares two reads: Now's overview of all projects (`GET /api/engine/overview`, for the budget
-and today's spend) and the Projects page's list (`GET /api/engine/projects`, for each lead limit,
+It shares the Projects page's list (`GET /api/engine/projects`, for each lead limit,
 live switch and its runs going, the engine's own pause and lead ceiling, and `loadLimits`, the
 load limits in force on a live pass: this instance's own, else the mirrored ones as the tick reads
-them, from `readLoadLimits` in `libs/server/engine-settings/load-limits.ts`). Both are read while the page is open and again on every hint that the mirror
+them, from `readLoadLimits` in `libs/server/engine-settings/load-limits.ts`), with each group's daily limit and its spend today. It is read while the page is open and again on every hint that the mirror
 changed.
 
 The projects read also carries `changes`: the newest `audit_events` row of each setting, the one
@@ -127,5 +122,5 @@ closes, so a save still on its way never reports on the next page.
 
 ## Next
 
-- [Spend](spend-page.md): today's spend against the daily budget, and a month's costs.
+- [Spend](spend-page.md): today's spend against the sum of the group limits, and a month's costs.
 - [Add a project](engine-projects.md): register a repository, which starts at lead limit 0.

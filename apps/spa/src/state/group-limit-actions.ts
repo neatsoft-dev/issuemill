@@ -1,10 +1,10 @@
 /**
  * How Limits changes a group's daily limit (spy4x/ringmaster-next#399): set in place with the limit
- * the page showed, then said in a toast with Undo, as the daily budget is (`createBudget`).
+ * the page showed, then said in a toast with Undo.
  *
  * @module
  */
-import { type GroupLimitChange, overBudget } from "@domain/engine"
+import { type GroupLimitChange, reachedLimit } from "@domain/engine"
 import { BUDGET_TEXT } from "@ui/budget-field.tsx"
 import { usd, usdMicros } from "@ui/engine-overview-text.ts"
 import { LIMITS_TEXT as T } from "@ui/limits-text.ts"
@@ -86,7 +86,7 @@ export function createGroupLimits(dependencies: GroupLimitDependencies = groupLi
       title: T.groupLimitSet(name, amount),
       body: limitUsd === 0
         ? T.groupLimitUnset
-        : overBudget(todayMicros, limitUsd)
+        : reachedLimit(todayMicros, limitUsd)
         ? T.groupLimitAt
         : BUDGET_TEXT.budgetToday(usdMicros(todayMicros)),
       dataE2E: `group-limit-toast`,
@@ -122,5 +122,5 @@ export function createGroupLimits(dependencies: GroupLimitDependencies = groupLi
   return { change, dispose }
 }
 
-/** What {@link createGroupLimits} makes, beside the budget's `createBudget`. */
+/** What {@link createGroupLimits} makes. */
 export type GroupLimits = ReturnType<typeof createGroupLimits>

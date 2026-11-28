@@ -25,6 +25,7 @@ import { runFiles } from "@server/engine-runs/run.ts"
 import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import { resultLine } from "@server/engine-runs/testing/sample.ts"
+import { accountInGroup, ENGINE_GROUP, engineGroup } from "./engine-groups.ts"
 import { applyMigrations } from "./migrations.ts"
 
 /**
@@ -455,8 +456,11 @@ Deno.test(`a retro started 19 hours ago stops the next one, 21 hours ago it does
   })
 })
 
-Deno.test(`today's spend at the default daily budget stops the retro`, async () => {
+Deno.test(`today's spend of a run with no project at its account's group limit stops the retro`, async () => {
   await withSchema(async (sql) => {
+    const group = await engineGroup(sql)
+    await accountInGroup(sql, DEFAULT_ACCOUNT, group)
+    await sql`UPDATE group_daily_limits SET usd = 5 WHERE group_id = ${group}`
     const spent = await start(engine(sql), {
       name: `sample`,
       mode: RunMode.Write,
@@ -470,10 +474,12 @@ Deno.test(`today's spend at the default daily budget stops the retro`, async () 
       brief: `b`,
     })
     expect(spent.body.success).toBe(true)
-    await sql`UPDATE runs SET cost_micros = 300000000`
+    // The run at /x has no project: it counts against the group of the account it ran on.
+    await sql`UPDATE runs SET cost_micros = 5000000`
     expect(await retro(sql).run()).toEqual({
       code: 0,
-      text: `Expired 0 lessons.\nretro: today's $300.00 reached the $300 budget`,
+      text:
+        `Expired 0 lessons.\nretro: group ${ENGINE_GROUP} spent $5.00 today, its $5 daily limit`,
     })
   })
 })

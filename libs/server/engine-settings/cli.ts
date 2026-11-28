@@ -20,7 +20,6 @@ import { type } from "arktype"
 import {
   AccountBody,
   accountOf,
-  BudgetBody,
   CeilingBody,
   EngineError,
   type EngineFixedCode,
@@ -39,9 +38,7 @@ import {
 import { parseGroupName } from "@domain/groups"
 import { UserRole } from "@domain/identity"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { readTodayMicros } from "@server/engine-overview/kpis.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
-import { readBudget } from "@server/engine-overview/read-budget.ts"
 import { ownUsage, readActivePause, readOwnProjects } from "@server/engine-queue/own-settings.ts"
 import {
   readOfferedAccounts,
@@ -50,7 +47,6 @@ import {
   setProjectAccount,
 } from "./account.ts"
 import type { ProjectActor } from "./add-project.ts"
-import { setBudget, type SetBudgetOutcome } from "./budget.ts"
 import {
   createGroup,
   type CreateGroupOutcome,
@@ -103,9 +99,8 @@ export interface GroupSettings {
   todayUsd: number
 }
 
-/** Everything the read prints: the settings, today's spend and the usage readings. */
+/** Everything the read prints: the settings, each group's limit and spend, and the usage readings. */
 export interface EngineSettings {
-  budget: { usd: number; todayUsd: number }
   pause: { reason: string | null; until: string | null }
   ceiling: number
   loadLimits: LoadLimits
@@ -122,12 +117,6 @@ export interface SettingsStore {
   /** The owner's user id: the oldest live administrator; `null` when there is none. */
   owner(): Promise<number | null>
   read(now: Date): Promise<EngineSettings>
-  setBudget(
-    value: number,
-    expected: number,
-    actor: ProjectActor,
-    now: Date,
-  ): Promise<SetBudgetOutcome>
   setPause(
     value: string | null,
     expected: string | null,
@@ -339,21 +328,15 @@ function priority(perProject: boolean, change: (input: SetInput) => Priorities):
 const projectIn = (state: EngineSettings, name: string) =>
   state.projects.find((project) => project.name === name) as ProjectSettings
 
+/**
+ * Why `set budget` is refused: the engine-wide daily budget is gone, and each group's daily limit
+ * is the only dollar limit (docs/engine-budget.md).
+ */
+export const NO_BUDGET = `there is no engine-wide budget any more: each group has its own daily ` +
+  `limit; set it with "set group-limit <dollars> --group <name>"`
+
 /** Every setting by its name. */
 export const SETTINGS: Record<string, Setting> = {
-  budget: {
-    perProject: false,
-    async set({ store, state, value, actor, now }) {
-      const body = checked(
-        BudgetBody,
-        { value: whole(value), expected: state.budget.usd },
-        `BUDGET_INVALID`,
-      )
-      const result = await store.setBudget(body.value, body.expected, actor, now)
-      if (result.outcome === `changed`) throw new EngineError(`BUDGET_CHANGED`, result.current)
-      return result.change
-    },
-  },
   pause: {
     perProject: false,
     async set({ store, state, value, until, actor, now }) {
@@ -556,6 +539,7 @@ export async function main(
   if (`create` in action) return await create(deps, action.create)
   if (`move` in action) return await move(deps, action.move.account, action.move.group, now)
   const { name, value, project, group, until } = action.set
+  if (name === `budget`) return fail(NO_BUDGET)
   const setting = Object.hasOwn(SETTINGS, name) ? SETTINGS[name] : undefined
   if (!setting) {
     return fail(`unknown setting "${name}"; one of: ${Object.keys(SETTINGS).join(`, `)}`)
@@ -655,10 +639,6 @@ export function sqlSettingsStore(sql: postgres.Sql): SettingsStore {
     read: async (now) => {
       const pause = await readActivePause(sql, now)
       return {
-        budget: {
-          usd: await readBudget(sql),
-          todayUsd: (await readTodayMicros(sql, now)) / MICROS_PER_USD,
-        },
         pause: { reason: pause?.reason ?? null, until: pause?.until?.toISOString() ?? null },
         ceiling: await readCeiling(sql),
         loadLimits: await readLoadLimits(sql),
@@ -672,7 +652,6 @@ export function sqlSettingsStore(sql: postgres.Sql): SettingsStore {
         })),
       }
     },
-    setBudget: (value, expected, actor, now) => setBudget(sql, value, expected, actor, now),
     setPause: (value, expected, actor, until, now) =>
       setPause(sql, value, expected, actor, until, now),
     setCeiling: (value, expected, actor) => setCeiling(sql, value, expected, actor),

@@ -14,7 +14,6 @@ import {
   setGroupLimit,
   setProjectGroup,
 } from "@server/engine-settings/groups.ts"
-import { setBudget } from "@server/engine-settings/budget.ts"
 import { setLeadLimit } from "@server/engine-settings/lead-limit.ts"
 import { setPause } from "@server/engine-settings/pause.ts"
 import { setProjectLive } from "@server/engine-settings/live.ts"
@@ -34,7 +33,6 @@ import {
   EngineAccountGroupCommand,
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
-  EngineBudgetSetCommand,
   EngineCeilingSetCommand,
   EngineGroupLimitCommand,
   EngineLoadLimitsSetCommand,
@@ -54,7 +52,6 @@ import {
   createEngineAccountGroupHandler,
   createEngineAnswerHandler,
   createEngineAnswerUndoHandler,
-  createEngineBudgetSetHandler,
   createEngineCeilingSetHandler,
   createEngineGroupLimitHandler,
   createEngineLoadLimitsSetHandler,
@@ -114,7 +111,6 @@ export function engineCalls(
     projectGroupOf: async (name) => (await readProjectGroups(app)).get(name)?.group.id ?? null,
     addProject: (name, account, actor, scope) => addProject(app, name, account, actor, scope),
     setLeadLimit: (name, value, expected, actor) => setLeadLimit(app, name, value, expected, actor),
-    setBudget: (value, expected, actor, at) => setBudget(app, value, expected, actor, at),
     setPause: (value, expected, actor, until, at) =>
       setPause(app, value, expected, actor, until, at),
     setProjectLive: (name, live, actor) => setProjectLive(app, name, live, actor),
@@ -139,7 +135,6 @@ export function engineCalls(
   bus.register(EngineRunMessageCommand, createEngineRunMessageHandler(dependencies))
   bus.register(EngineProjectAddCommand, createEngineProjectAddHandler(dependencies))
   bus.register(EngineProjectLeadLimitCommand, createEngineProjectLeadLimitHandler(dependencies))
-  bus.register(EngineBudgetSetCommand, createEngineBudgetSetHandler(dependencies))
   bus.register(EnginePauseSetCommand, createEnginePauseSetHandler(dependencies))
   bus.register(EngineProjectLiveCommand, createEngineProjectLiveHandler(dependencies))
   bus.register(EngineProjectStopCommand, createEngineProjectStopHandler(dependencies))
@@ -158,7 +153,6 @@ export function engineCalls(
       messageRun: (command) => bus.execute(command),
       addProject: (command) => bus.execute(command),
       setLeadLimit: (command) => bus.execute(command),
-      setBudget: (command) => bus.execute(command),
       setPause: (command) => bus.execute(command),
       setProjectLive: (command) => bus.execute(command),
       setProjectStop: (command) => bus.execute(command),

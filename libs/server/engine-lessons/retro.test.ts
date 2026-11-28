@@ -30,8 +30,7 @@ interface Facts {
   oldState?: string | Error
   deploy?: string | null
   pause?: string | null
-  spentMicros?: number
-  budgetUsd?: number
+  groupHold?: string | null
   lastRetro?: Date | null
   files?: Record<string, string>
   env?: Record<string, string>
@@ -62,8 +61,7 @@ function deps(facts: Facts = {}): { deps: RetroDeps; calls: Calls } {
       oldEngineState: () => old instanceof Error ? Promise.reject(old) : Promise.resolve(old),
       deployRefusal: () => Promise.resolve(facts.deploy ?? null),
       ownPause: () => Promise.resolve(facts.pause ?? null),
-      spentMicros: () => Promise.resolve(facts.spentMicros ?? 0),
-      budgetUsd: () => Promise.resolve(facts.budgetUsd ?? 300),
+      groupHold: () => Promise.resolve(facts.groupHold ?? null),
       lastRetro: () => Promise.resolve(facts.lastRetro ?? null),
       kinds: (): Promise<LessonGroup[]> => {
         calls.kinds++
@@ -167,12 +165,10 @@ Deno.test(`only a pause that starts with the failure text lets the retro run`, (
   expect(retroStop(`note: ${FAILURE_PAUSE}`)).toBe(`paused: note: ${FAILURE_PAUSE}`)
 })
 
-Deno.test(`today's spend at the daily budget stops the retro`, async () => {
-  await stopsWith(
-    { spentMicros: 300_000_000, budgetUsd: 300 },
-    `today's $300.00 reached the $300 budget`,
-  )
-  await starts({ spentMicros: 299_990_000, budgetUsd: 300 })
+Deno.test(`its account's group at its daily limit stops the retro`, async () => {
+  const held = `group Personal spent $200.00 today, its $200 daily limit`
+  await stopsWith({ groupHold: held }, held)
+  await starts({ groupHold: null })
 })
 
 Deno.test(`a retro started in the last 20 hours stops a second one`, async () => {

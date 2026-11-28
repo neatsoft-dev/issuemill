@@ -116,8 +116,8 @@ export interface Digest {
   /** Open `p1-tooling` issues in every `spy4x/*` repository; `null` when gh could not list them. */
   obstacles: Obstacle[] | null
   todayMicros: number
-  /** The daily budget in dollars. */
-  budgetUsd: number
+  /** The sum of the group limits in dollars (`readLimitsSum`). */
+  limitsUsd: number
   paused: string | null
   /**
    * The ticks of the window that the load hold held, oldest first: the signal over its limit
@@ -278,11 +278,11 @@ function achievements(d: Digest): string[] {
   return out
 }
 
-/** Spend against the budget, the goal metric, and how the done issues count. */
+/** Spend against the group limits' sum, the goal metric, and how the done issues count. */
 function spend(d: Digest): string[] {
   const windowMicros = d.runs.reduce((sum, run) => sum + (run.costMicros ?? 0), 0)
   const out = [
-    `Spend: ${dollars(d.todayMicros)} today of $${d.budgetUsd}, ${
+    `Spend: ${dollars(d.todayMicros)} today of $${d.limitsUsd}, ${
       dollars(windowMicros)
     } in the window, at API prices.`,
     goalText(`this window`, d.done.length, windowMicros),
@@ -414,7 +414,7 @@ function runs(d: Digest): string[] {
 }
 
 /**
- * The report: how the lead runs ended, then achievements, spend against the daily budget and the
+ * The report: how the lead runs ended, then achievements, spend against the group limits' sum and the
  * goal metric, failures, waiting items with what they wait on, open `p1-tooling` obstacles,
  * bottlenecks, whether the loop is paused, and each run of the window with its notes. What a run
  * wrote is quoted with its id (see {@link quoted}).

@@ -108,7 +108,7 @@ Deno.test(`the overview of a mirrored fixture, read through the API's camelCase 
       now: FIXTURE_NOW,
       paused: `two failed runs in a row`,
       todayMicros: 121_250_000,
-      budgetUsd: 200,
+      limitsUsd: 0,
       runs: [
         {
           id: RUN_ID,
@@ -253,7 +253,7 @@ Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numb
     expect(seed.banner).toMatchObject({
       paused: `two failed runs in a row`,
       todayMicros: 121_250_000,
-      budgetUsd: 200,
+      limitsUsd: 0,
       stalls: [`2026-11-11T20:15:02.250Z`],
       lastImport: `2026-11-11T21:10:00.500Z`,
     })

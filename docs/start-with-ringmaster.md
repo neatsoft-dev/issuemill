@@ -4,7 +4,7 @@ Ringmaster takes no new users yet and its source is not public, so today you can
 it, or have me set up the same workflow for your team.
 
 Ringmaster is a live panel over headless Claude Code runs. Each run takes one GitHub issue, a
-reviewer agent checks every change before it merges, and a daily budget caps the spend. It runs on
+reviewer agent checks every change before it merges, and a daily limit per Claude account caps the spend. It runs on
 my own machine, on my own Claude Code subscription, and only I sign in.
 
 **You need:** a browser. To follow the build by email, an email address.

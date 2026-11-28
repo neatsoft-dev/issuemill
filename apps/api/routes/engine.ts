@@ -142,8 +142,8 @@ export interface EngineRouteDependencies {
  *   a `limit` that is no whole number from 1) answers 400 with the message `RUNS_QUERY_INVALID`, and a cursor it refuses
  *   with `RUNS_CURSOR_INVALID`, both without a read. The read holds every run's slim row in
  *   memory (about 300 bytes each) and answers one page: about 16 KB at 50 rows.
- * - `GET /spend?from=YYYY-MM-DD&to=YYYY-MM-DD` answers the {@link EngineSpend}: today, the budget
- *   and the key figures as of now, and the range sections over those inclusive engine days, or
+ * - `GET /spend?from=YYYY-MM-DD&to=YYYY-MM-DD` answers the {@link EngineSpend}: today, the sum of
+ *   the group limits and the key figures as of now, and the range sections over those inclusive engine days, or
  *   over the current month without either. A query that is no {@link SpendQuery} (one end only, a
  *   day the calendar lacks, `from` after `to`, more than {@link SPEND_RANGE_DAYS_MAX} days) is 400
  *   `SPEND_RANGE_INVALID` without a read. Other keys are ignored.

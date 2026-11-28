@@ -14,7 +14,7 @@ import { readEngineRun } from "@server/engine-run/read-run.ts"
 import { runTick } from "@server/engine-queue/cli.ts"
 import { readSignals } from "@server/engine-queue/dispatcher.ts"
 import { ghCli } from "@server/engine-queue/github.ts"
-import { readInputs, readParked, readRelations, spentToday } from "@server/engine-queue/mirror.ts"
+import { readParked, readRelations, spentToday } from "@server/engine-queue/mirror.ts"
 import { anotherRunWorks, type Decision, DecisionKind } from "@server/engine-queue/queue.ts"
 import { projectFull } from "@server/engine-queue/room.ts"
 import { startDecided, type StarterDeps } from "@server/engine-queue/starter.ts"
@@ -403,13 +403,12 @@ for (const { name, run, micros } of SPEND_CASES) {
   })
 }
 
-Deno.test(`old and new runs on one day sum up in the tick, on Now, on Limits and on Spend`, async () => {
+Deno.test(`old and new runs on one day sum up in the spend sum, on Now, on Limits and on Spend`, async () => {
   await withSchema(async (sql) => {
     await oldRun(sql, { status: `done`, costMicros: 1_000 })
     await newRun(sql, { status: RunStatus.Done, costMicros: 200, estimateMicros: 999 })
     await newRun(sql, { issue: OTHER_ISSUE, estimateMicros: 30 })
-    const inputs = await sql.begin((tx) => readInputs(tx, NOW))
-    expect(inputs.spentMicros).toBe(1_230)
+    expect(await spentToday(sql, NOW)).toBe(1_230)
     const overview = await readEngineOverview(sql, NOW)
     expect(overview.todayMicros).toBe(1_230)
     // The Limits page shows the banner's figure (`LimitsView.tsx`).

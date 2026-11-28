@@ -25,8 +25,8 @@ The tick writes only this instance's tables, never the mirror's or GitHub.
 
 | Source               | What the tick takes from it                                                                                                                                                                      |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| The mirror           | The old engine's settings (paused, daily budget, overall ceiling, load limits, each repository's planner order and planning input), projects and lead limits, runs, events, the issues its queue claimed, its queue rows' handoffs, merges and merge flags, its red mains, and its releases (never their recipes). |
-| Own settings         | On a pass with a live project: the pause, daily budget, lead limits, focus, priorities, account holds, ceiling and load limits in the table below.                                                |
+| The mirror           | The old engine's settings (paused, overall ceiling, load limits, each repository's planner order and planning input), projects and lead limits, runs, events, the issues its queue claimed, its queue rows' handoffs, merges and merge flags, its red mains, and its releases (never their recipes). |
+| Own settings         | On a pass with a live project: the pause, group limits, lead limits, focus, priorities, account holds, ceiling and load limits in the table below.                                                |
 | GitHub, through `gh` | Focus repositories' issues and milestones, tooling fixes from `spy4x/dotfiles` and `spy4x/ringmaster`, blockers, stale claims, the checks of pull requests a handoff names, and every 10 minutes "Waiting on you" and the owner's open PRs with their comments (the gate sweep). |
 | This instance's `runs` | The new engine's running runs, which take lead slots as the old engine's do, and today's spend: each run's cost or, without one, its estimate, added to the old engine's. For a live project also its ended runs and finishing marks (table below). |
 
@@ -41,7 +41,7 @@ changing once the old engine is off (`own-settings.ts`):
 | Setting         | What a pass with a live project reads                                                                                                          |
 | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | Pause           | `engine_pause` ([engine-pause.md](engine-pause.md)): a row means paused, unless its `until` is at or before the pass's clock. The mirrored pause is ignored, by the stops, the gate sweep and the dispatcher. |
-| Daily budget    | `daily_budget` ([engine-budget.md](engine-budget.md)), else $300. The mirrored budget is ignored.                                              |
+| Group limits    | `group_daily_limits` ([engine-budget.md](engine-budget.md#a-groups-daily-limit)). The old engine's budget is never read: no engine-wide budget stops a pass. |
 | Lead limits     | `v_lead_limits` ([engine-projects.md](engine-projects.md#set-the-lead-limit)), in the tick and the dispatcher.                                 |
 | Focus           | The registered projects, mirrored or added here, whose limit in `v_lead_limits` is above 0, in the priorities' order. |
 | Priorities      | The order and "Focus today" from `project_priorities` and `engine_priority_policy` once set here ([Set the priorities](#set-the-priorities)), and then `engine_project_priorities` is not read; before that, the registration order and the mirrored `focus_until`. |
@@ -144,8 +144,8 @@ The rest runs in one transaction; another tick running at the same time makes th
    turn and the younger ones wait behind it. That oldest one is itself held for up to 30 minutes
    after it was recorded when it has no version, its old queue row has an `unblock:` source, and
    another row with that source in the same repository is `queued` or `claimed` with no release yet.
-2. **The stops**, in the old engine's order: paused, today's spend at the budget, the overall
-   ceiling reached. The first that holds is one `stopped` row, and the pass ends. No usage
+2. **The stops**, in the old engine's order: paused, the overall ceiling
+   reached. No dollar amount stops a whole pass. The first that holds is one `stopped` row, and the pass ends. No usage
    percentage stops a pass or holds a project. An account with no sign-in or a refusal still
    running holds only its projects, whose items record `its account is held: …`
    ([Accounts](#accounts)). A group whose projects spent its daily
@@ -447,8 +447,8 @@ is one `dispatcher: usage not refreshed` line, keeps the stored reading and neve
 Each live project's account is held on its own, and the other accounts' projects go on. No
 sign-in on the host holds any account's projects (`its account is held: No sign-in for account
 …`). So does a limit refusal whose hold has not ended ([below](#a-refusal-at-the-usage-limit)).
-Usage percentages hold nothing, whatever they read or however old the reading is: the daily
-budget and each group's daily limit decide what runs, and a refusal holds the account Anthropic
+Usage percentages hold nothing, whatever they read or however old the reading is: each group's
+daily limit decides what runs, and a refusal holds the account Anthropic
 refused.
 
 #### A refusal at the usage limit
@@ -668,7 +668,7 @@ back once, which its own row (act 4) records, so a head gets two lead runs at mo
 
 The lead run starts outside the queue (`startUnqueued`, `starter.ts`), with the reason in its
 brief, but only where a queue start could: the tick hands merge on green what its pass left of the
-room (`leadRoom`, `merge-green.ts`). A stop (paused, the budget, the ceiling), the load hold
+room (`leadRoom`, `merge-green.ts`). A stop (paused, the ceiling), the load hold
 or no focus holds every one; the headroom hold holds one outside the focus; the project's stop
 ([engine-projects.md](engine-projects.md#stop-a-project)), its idle hold (`project_idle_holds`;
 the old `agent-run stop --project` holds only a project that is not live) and the item's empty-park
@@ -1256,7 +1256,7 @@ Two of them, with the old engine's `refused` events, give the run up. A refusal 
 itself (another run in the folder or on the issue, an author `gh` could not read) is only a
 `skipped` row and counts for nothing.
 
-A run that may go gets `continue`, and takes a slot under the same budget, ceiling and per-project
+A run that may go gets `continue`, and takes a slot under the same group limit, ceiling and per-project
 limits as a `start`. After the commit, the starter reads the run again from its own `engine_runs`
 row, never from issue text, and claims it with a kind-1 event; a unique index lets only one run
 claim it. It checks the model, the issue reference and that the folder lies in
@@ -1273,7 +1273,7 @@ holds 2 continuations, the limit, and on a live project a kind-4 event keeps it 
 ### Planning runs on a live project
 
 A stopped project, like an idle-held one, plans nothing and writes no row.
-A focus repository of a live project that step 6 would plan gets `plan`, under the same budget,
+A focus repository of a live project that step 6 would plan gets `plan`, under the same group limit,
 ceiling and per-project limits as a `start`. Its repository must be a plain `owner/name`, and every
 candidate an issue of it or of `spy4x/dotfiles` or `spy4x/ringmaster`, the tooling fixes the first
 focus repository on the same account carries; the folder comes from the repository alone. The tick checks this

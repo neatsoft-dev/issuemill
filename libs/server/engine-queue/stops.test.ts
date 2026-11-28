@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
-import { budgetOf, ceilingOf, planInputOf, runProject } from "./mirror.ts"
+import { ceilingOf, planInputOf, runProject } from "./mirror.ts"
 import { groupLimitStop } from "@domain/engine"
 import { projectHold } from "./holds.ts"
 import { accountStop, stopReason } from "./stops.ts"
@@ -10,17 +10,10 @@ const NOW = new Date(`2026-11-12T05:00:00Z`)
 
 const lead = running()
 
-Deno.test(`the stops hold in the old engine's order: pause, budget, ceiling`, () => {
-  const all = inputs({
-    paused: `owner`,
-    spentMicros: 300_000_000,
-    ceiling: 1,
-    running: [lead],
-    focus: [],
-  })
+Deno.test(`the stops hold in the old engine's order: pause, then ceiling`, () => {
+  const all = inputs({ paused: `owner`, ceiling: 1, running: [lead], focus: [] })
   expect(stopReason(all)).toBe(`paused: owner`)
-  expect(stopReason({ ...all, paused: null })).toBe(`today's $300.00 reached the $300 budget`)
-  const spent = { ...all, paused: null, spentMicros: 299_999_999 }
+  const spent = { ...all, paused: null }
   expect(stopReason(spent)).toBe(`a lead run is active`)
   expect(stopReason({ ...spent, ceiling: 2, running: [lead, lead] })).toBe(
     `2 lead runs are active`,
@@ -95,11 +88,7 @@ Deno.test(`a run that is no lead or planning run never fills the ceiling`, () =>
   expect(stopReason(inputs({ ceiling: 1, running: [{ ...lead, lead: false }] }))).toBe(null)
 })
 
-Deno.test(`a budget or ceiling the dashboard would refuse falls back to the default`, () => {
-  expect(budgetOf(undefined)).toBe(300)
-  expect(budgetOf(`0`)).toBe(0)
-  expect(budgetOf(`1000`)).toBe(1000)
-  for (const bad of [`1001`, `-5`, `05`, `12.5`, ``, `1e3`]) expect(budgetOf(bad)).toBe(300)
+Deno.test(`a ceiling the dashboard would refuse is none`, () => {
   expect(ceilingOf(`2`)).toBe(2)
   for (const bad of [undefined, `0`, `-1`, `two`, `1.5`]) expect(ceilingOf(bad)).toBe(null)
 })

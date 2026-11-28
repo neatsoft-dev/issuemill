@@ -11,13 +11,13 @@ handover.
 The panel works today over a copy of the old instance's data, refreshed every 5 minutes
 ([engine-mirror.md](docs/engine-mirror.md)):
 
-- **Now**: today's spend against the daily budget, what waits on the owner, and every project.
+- **Now**: today's spend against the group limits, what waits on the owner, and every project.
 - **Projects**: the list, a page per project with its lead limit, and adding a project.
 - **Runs**: every run with search and filters, and a page per run followed live.
-- **Spend** and **Limits**: the cost by month, and changing the daily budget and lead limits.
+- **Spend** and **Limits**: the cost by month, and changing each group's daily limit and the lead limits.
 - **MCP server**: read-only tools over the same data ([mcp.md](docs/mcp.md)).
 
-The old instance still starts the lead runs. A budget or lead limit changed here applies to this
+The old instance still starts the lead runs. A group limit or lead limit changed here applies to this
 panel only. Until the handover the new engine starts a run only by hand
 ([engine-runs.md](docs/engine-runs.md)), and its queue runs in shadow mode, starting nothing
 ([engine-queue.md](docs/engine-queue.md)).

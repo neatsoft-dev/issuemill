@@ -5,7 +5,6 @@ import {
   AddProjectBody,
   AnswerBody,
   type AnswerInput,
-  BudgetBody,
   CeilingBody,
   EngineError,
   GroupLimitBody,
@@ -38,7 +37,6 @@ import type {
   SetGroupLimitOutcome,
   SetProjectGroupOutcome,
 } from "@server/engine-settings/groups.ts"
-import type { SetBudgetOutcome } from "@server/engine-settings/budget.ts"
 import type { SetLeadLimitOutcome } from "@server/engine-settings/lead-limit.ts"
 import type { SetPauseOutcome } from "@server/engine-settings/pause.ts"
 import type { SetProjectLiveOutcome } from "@server/engine-settings/live.ts"
@@ -50,7 +48,6 @@ import type {
   EngineAccountGroupCommand,
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
-  EngineBudgetSetCommand,
   EngineCeilingSetCommand,
   EngineGroupLimitCommand,
   EngineLoadLimitsSetCommand,
@@ -131,13 +128,6 @@ export interface EngineHandlerDependencies {
     expected: number,
     actor: AnswerActor,
   ): Promise<SetLeadLimitOutcome>
-  /** Sets the daily budget to `value` when it is `expected` now, today's spend read at `at`. */
-  setBudget(
-    value: number,
-    expected: number,
-    actor: AnswerActor,
-    at: Date,
-  ): Promise<SetBudgetOutcome>
   /**
    * Sets the daily limit of `group` to `value` when it is `expected` now, with its audit row,
    * the group's spend read at `at`; a group outside `scope` is not found.
@@ -542,26 +532,6 @@ export function createEngineProjectLeadLimitHandler(
       case `changed`:
         throw new EngineError(`LEAD_LIMIT_CHANGED`, result.current)
     }
-  }
-}
-
-/**
- * `engine.budget.set`: sets the daily budget with a `BudgetBody` `{ value, expected }` and answers
- * the `BudgetChange`. A payload that is no `BudgetBody` is `BUDGET_INVALID`; a budget that is not
- * `expected` now is `BUDGET_CHANGED` with the budget now. A `value` equal to `expected` and to the
- * budget now writes nothing.
- */
-export function createEngineBudgetSetHandler(
-  dependencies: EngineHandlerDependencies,
-): CommandHandler<EngineBudgetSetCommand> {
-  const now = dependencies.now ?? (() => new Date())
-  return async ({ data }) => {
-    const actor = await administrator(dependencies, data)
-    const body = BudgetBody(data.payload)
-    if (body instanceof type.errors) throw new EngineError(`BUDGET_INVALID`)
-    const result = await dependencies.setBudget(body.value, body.expected, actor, now())
-    if (result.outcome === `changed`) throw new EngineError(`BUDGET_CHANGED`, result.current)
-    return result.change
   }
 }
 

@@ -125,17 +125,16 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [A project's page](engine-project-page.md): what `/projects/:name` shows of one project, and its
   lead limit stepper.
 - [The admin overview](engine-admin-overview.md): the admin app's read-only cards at `/engine`.
-- [Set the daily budget](engine-budget.md): the API call that sets the budget, its answers, and
-  who reads it.
+- [Daily dollar limits](engine-budget.md): each group's daily limit, the only dollar limit, the
+  call that sets it, and what it stops.
 - [Pause the engine](engine-pause.md): the API call that pauses and resumes the new engine, its
   answers, and who reads it.
 - [A run's page](engine-run-page.md): what `/runs/:id` shows of one run, and how it updates live.
 - [Projects](projects-page.md): what `/projects` lists for each project, its keys, and what its
   read costs.
 - [Runs](runs-page.md): what `/runs` lists, its search, filters and keys, and what its read costs.
-- [Spend](spend-page.md): what `/spend` shows for today and for a month, its keys, how the daily
-  budget changes in place, and what its read costs.
-- [Limits](limits-page.md): what `/limits` sets, the load hold, the daily budget and each project's lead limit,
+- [Spend](spend-page.md): what `/spend` shows for today and for a month, its keys, and what its read costs.
+- [Limits](limits-page.md): what `/limits` sets, the load hold, each group's daily limit and each project's lead limit,
   its keys, and what a conflict shows.
 - [Priorities](priorities-page.md): how `/priorities` orders the projects and sets Focus today as
   one draft with one Save, and what a conflict keeps.

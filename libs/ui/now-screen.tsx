@@ -29,7 +29,7 @@ import {
   type WaitingRow,
 } from "@domain/engine"
 import type { ConnectionStatus } from "./frame.tsx"
-import { centsMicros, runName, usd, usdMicros } from "./engine-overview-text.ts"
+import { centsMicros, runName } from "./engine-overview-text.ts"
 import { perHundred } from "./engine-overview-screen.tsx"
 import { AnswerPanel, type AnswerStatus, type NowAnswer } from "./now-answer-panel.tsx"
 import {
@@ -581,7 +581,7 @@ function Today({ overview }: { overview: EngineOverview }): JSX.Element {
     : null
   return (
     <div class="grid gap-4 text-muted sm:grid-cols-2" data-e2e="now-today">
-      <SpentToday usedMicros={overview.banner.todayMicros} budgetUsd={overview.banner.budgetUsd} />
+      <SpentToday usedMicros={overview.banner.todayMicros} limitsUsd={overview.banner.limitsUsd} />
       {merged
         ? (
           <p class="flex flex-col gap-1 text-sm" data-e2e="now-merged">
@@ -608,18 +608,6 @@ function Alarm(
   const action = (href: string, label: string) => (
     <Button variant="secondary" href={href} navigate={navigate} class={TAP}>{label}</Button>
   )
-  if (alarm.kind === `budget`) {
-    return (
-      <Notice
-        tone="danger"
-        title={T.budgetSpent(usdMicros(alarm.todayMicros), usd(alarm.budgetUsd))}
-        action={action(RINGMASTER_PATHS.limits, T.changeBudget)}
-        data-e2e="now-alarm"
-      >
-        {T.budgetSpentBody}
-      </Notice>
-    )
-  }
   const name = runName(alarm, `${format.dayMonth(alarm.startedAt)} ${format.time(alarm.startedAt)}`)
   return (
     <Notice

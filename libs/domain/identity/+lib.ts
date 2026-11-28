@@ -989,7 +989,7 @@ export function canOpenAdmin(role: UserRole | undefined | null): boolean {
 
 /**
  * Whether a person with `role` may change the engine: add a project, answer or undo a "Needs you"
- * row, stop a run, set a lead limit or the daily budget. These steer agent runs that act with
+ * row, stop a run, set a lead limit or a group's daily limit. These steer agent runs that act with
  * full rights on the owner's machine, so only an administrator may; an operator reads only.
  */
 export function canSteerEngine(role: UserRole | undefined | null): boolean {

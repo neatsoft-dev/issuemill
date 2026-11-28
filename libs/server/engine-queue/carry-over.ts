@@ -105,8 +105,6 @@ export async function carryOldHolds(
  */
 const NOT_OLD_QUEUE = [
   `paused`,
-  `budgetUsd`,
-  `spentMicros`,
   `ceiling`,
   `focus`,
   `focusToday`,

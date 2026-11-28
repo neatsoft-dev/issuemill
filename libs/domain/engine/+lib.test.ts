@@ -10,7 +10,6 @@ import {
   type BannerRun,
   categoryName,
   clip,
-  dailyBudget,
   type EngineOverview,
   githubHref,
   issueUrl,
@@ -25,6 +24,7 @@ import {
   projectNames,
   projectOf,
   projectOfSlug,
+  reachedLimit,
   RepositoryName,
   stepRun,
   WORKSPACE,
@@ -38,7 +38,7 @@ const quiet: BannerFacts = {
   now: NOW,
   paused: null,
   todayMicros: 10_000_000,
-  budgetUsd: 300,
+  limitsUsd: 300,
   runs: [],
   stalls: [],
   lastImport: ago(1),
@@ -65,27 +65,12 @@ describe(`needsYou`, () => {
     })
   })
 
-  it(`flags over budget when today's spend reaches the budget exactly`, () => {
-    expect(needsYou({ ...quiet, todayMicros: 300_000_000 })?.items).toEqual([
-      { kind: `over-budget`, todayMicros: 300_000_000, budgetUsd: 300 },
-    ])
+  it(`raises nothing for today's spend over the group limits' sum: each group stops at its own`, () => {
+    expect(needsYou({ ...quiet, todayMicros: 400_000_000 })).toBeNull()
+    expect(needsYou({ ...quiet, todayMicros: 0, limitsUsd: 0 })).toBeNull()
   })
 
-  it(`does not flag over budget one micro below the budget`, () => {
-    expect(needsYou({ ...quiet, todayMicros: 299_999_999 })).toBeNull()
-  })
-
-  it(`flags over budget above the budget`, () => {
-    expect(needsYou({ ...quiet, todayMicros: 300_000_001 })?.items.map((item) => item.kind))
-      .toEqual([`over-budget`])
-  })
-
-  it(`flags a budget of 0 as spent before anything is spent, as the old engine stops on it`, () => {
-    expect(needsYou({ ...quiet, todayMicros: 0, budgetUsd: 0 })?.items.map((item) => item.kind))
-      .toEqual([`over-budget`])
-  })
-
-  it(`flags 3,000 calls of 10 cents against a $300 budget, which summed float dollars miss`, () => {
+  it(`reaches a $300 limit after 3,000 calls of 10 cents, which summed float dollars miss`, () => {
     let micros = 0
     let dollars = 0
     for (let call = 0; call < 3_000; call++) {
@@ -93,10 +78,10 @@ describe(`needsYou`, () => {
       dollars += 0.1
     }
     expect(micros).toBe(300_000_000)
-    expect(needsYou({ ...quiet, todayMicros: micros })?.items.map((item) => item.kind))
-      .toEqual([`over-budget`])
+    expect(reachedLimit(micros, 300)).toBe(true)
+    expect(reachedLimit(micros - 1, 300)).toBe(false)
     // Why today's spend travels as integer micros: the old comparison of float
-    // dollars with the budget saw 299.9999999999997 and raised no alarm.
+    // dollars with the limit saw 299.9999999999997 and stopped nothing.
     expect(dollars).toBeLessThan(300)
   })
 
@@ -133,37 +118,22 @@ describe(`needsYou`, () => {
     expect(needsYou({ ...quiet, lastImport: ago(25) })?.tone).toBe(`warning`)
   })
 
-  it(`orders items paused, budget, runs, stalls, import`, () => {
+  it(`orders items paused, runs, stalls, import`, () => {
     const banner = needsYou({
       now: NOW,
       paused: `x`,
       todayMicros: 400_000_000,
-      budgetUsd: 300,
+      limitsUsd: 300,
       runs: [run({ status: `failed` })],
       stalls: [ago(1)],
       lastImport: null,
     })
     expect(banner?.items.map((item) => item.kind)).toEqual([
       `paused`,
-      `over-budget`,
       `run`,
       `stalls`,
       `stale-import`,
     ])
-  })
-})
-
-describe(`dailyBudget`, () => {
-  it(`reads a whole number of dollars from 0 to 1000`, () => {
-    expect(dailyBudget(`0`)).toBe(0)
-    expect(dailyBudget(`150`)).toBe(150)
-    expect(dailyBudget(`1000`)).toBe(1000)
-  })
-
-  it(`falls back to 300 for none, signs, fractions, leading zeros and values over 1000`, () => {
-    for (const stored of [null, ``, `-5`, `+5`, `1.5`, `050`, `1001`, `9999`, `abc`, ` 5`]) {
-      expect(dailyBudget(stored)).toBe(300)
-    }
   })
 })
 

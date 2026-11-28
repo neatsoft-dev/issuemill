@@ -1,6 +1,6 @@
 import type { AccountErrorCode } from "./account.ts"
 import type { AskAnswerErrorCode } from "./answer.ts"
-import type { BudgetErrorCode } from "./budget.ts"
+import { type GroupLimitErrorCode, MAX_DAILY_LIMIT_USD } from "./budget.ts"
 import { type CeilingErrorCode, MAX_LEAD_CEILING } from "./ceiling.ts"
 import {
   type LoadLimits,
@@ -8,7 +8,6 @@ import {
   MAX_LOAD_COUNT,
   MAX_PRESSURE_PERCENT,
 } from "./load-limits.ts"
-import { MAX_DAILY_BUDGET_USD } from "./overview.ts"
 import { PAUSE_REASON_MAX, PAUSE_UNTIL_MAX_DAYS, type PauseErrorCode } from "./pause.ts"
 import {
   MAX_WAIT_HOURS,
@@ -28,7 +27,7 @@ import type { RunMessageErrorCode, RunStopErrorCode } from "./run.ts"
 /**
  * Why an engine operation was refused: the person is below administrator, an answer or Undo was
  * refused, a stop or a message was refused, the run does not exist, "Add project" refused a name,
- * the project has no page, or a lead limit, a live set, a project stop, the daily budget, the pause,
+ * the project has no page, or a lead limit, a live set, a project stop, a group's daily limit, the pause,
  * the ceiling, the load limits or the priorities were refused.
  */
 export type EngineErrorCode =
@@ -43,7 +42,7 @@ export type EngineErrorCode =
   | ProjectLiveErrorCode
   | ProjectStopErrorCode
   | AccountErrorCode
-  | BudgetErrorCode
+  | GroupLimitErrorCode
   | PauseErrorCode
   | CeilingErrorCode
   | LoadLimitsErrorCode
@@ -52,7 +51,6 @@ export type EngineErrorCode =
 /** A refusal that names the number now, because the page showed another one. */
 export type EngineNumberChangedCode =
   | `LEAD_LIMIT_CHANGED`
-  | `BUDGET_CHANGED`
   | `GROUP_LIMIT_CHANGED`
   | `CEILING_CHANGED`
 
@@ -94,10 +92,8 @@ export const ENGINE_ERROR_MESSAGES: Record<EngineFixedCode, string> = {
   PROJECT_NO_CHECKOUT: `There's no checkout of this repository on this machine.`,
   PROJECT_NOT_FOUND: `Project not found`,
   LEAD_LIMIT_INVALID: `Choose a whole number from 0 to ${MAX_PROJECT_LEADS}. Nothing was saved.`,
-  BUDGET_INVALID:
-    `Choose a whole number of dollars from 0 to ${MAX_DAILY_BUDGET_USD}. Nothing was saved.`,
   GROUP_LIMIT_INVALID:
-    `Choose a group and a whole number of dollars from 0 to ${MAX_DAILY_BUDGET_USD}. Nothing was saved.`,
+    `Choose a group and a whole number of dollars from 0 to ${MAX_DAILY_LIMIT_USD}. Nothing was saved.`,
   PAUSE_INVALID:
     `Write a reason of 1 to ${PAUSE_REASON_MAX} characters, and an end time within the next ` +
     `${PAUSE_UNTIL_MAX_DAYS} days or none, or resume. Nothing was saved.`,
@@ -142,8 +138,6 @@ export const ENGINE_CHANGED_MESSAGES:
   } = {
     LEAD_LIMIT_CHANGED: (current) =>
       `The lead limit changed since you opened this page. It's now ${current}. Nothing was saved.`,
-    BUDGET_CHANGED: (current) =>
-      `The daily budget changed since you opened this page. It's now $${current}. Nothing was saved.`,
     GROUP_LIMIT_CHANGED: (current) =>
       `The group's daily limit changed since you opened this page. It's now $${current}. Nothing was saved.`,
     CEILING_CHANGED: (current) =>

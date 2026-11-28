@@ -41,6 +41,7 @@ import { HOLD_LAG_MS, LOOKBACK_MS, redMainSection } from "@server/engine-parity/
 import { reportSection } from "@server/engine-parity/report.ts"
 import { GOOD_PER_DAY } from "@server/engine-pushes/push.ts"
 import { DIGEST_TITLE } from "@server/engine-report/cli.ts"
+import { accountInGroup, engineGroup } from "./engine-groups.ts"
 import { at, DAY, pick, tickAt, withEngineSchema } from "./engine-shadow-fixtures.ts"
 
 /**
@@ -682,6 +683,10 @@ Deno.test(`the report section reads the old daily report from SQLite and compare
     // Updated after the old report: it was waiting then, and is read as it is now.
     waiting(`spy4x/financy#8`, `Needs a decision`, at(`03:00`).toISOString())
     insertRow(db, `meta`, { key: `daily_budget_usd`, value: `200` })
+    // The new report sums the group limits: one group at $200 says what the old one did.
+    const group = await engineGroup(sql)
+    await accountInGroup(sql, `personal`, group)
+    await sql`UPDATE group_daily_limits SET usd = 200 WHERE group_id = ${group}`
     const old = [
       `Since 2026-11-11 02:00 UTC`,
       `Outcomes: 1 done, 0 handed to merge, 0 parked with work left, 0 waiting, 0 blocked`,

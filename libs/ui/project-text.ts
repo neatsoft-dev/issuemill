@@ -46,7 +46,7 @@ export const PROJECT_TEXT = {
     n === 0
       ? `Runs already going finish. No new one starts while the limit is 0.`
       : `Runs already going finish. No new one starts until fewer than ${n} run.`,
-  raised: (budget: string) => `The ${budget} daily budget still applies.`,
+  raised: `Its group's daily limit still applies.`,
   undo: `Undo`,
   account: `Claude account`,
   accountHelp: (name: string) =>
@@ -110,14 +110,13 @@ export function queueOrder(items: readonly EngineQueueItem[]): EngineQueueItem[]
 /**
  * What the toast under "Lead limit set to N." says, from the limit before, the limit now and the
  * runs going in the project: a limit dropped below what runs says those runs finish, a raised one
- * that the daily budget still applies; anything else says nothing more.
+ * that its group's daily limit still applies; anything else says nothing more.
  */
 export function leadLimitNote(
   { from, to, running }: { from: number; to: number; running: number },
-  budget: string,
 ): string {
   if (to < from && to < running) return PROJECT_TEXT.lowered(to)
-  if (to > from) return PROJECT_TEXT.raised(budget)
+  if (to > from) return PROJECT_TEXT.raised
   return ``
 }
 

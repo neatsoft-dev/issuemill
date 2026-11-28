@@ -28,6 +28,7 @@ import {
   SINCE,
 } from "@server/engine-report/testing/facts.ts"
 import { FULL_TEXT, QUIET_TEXT } from "@server/engine-report/testing/golden.ts"
+import { accountInGroup, engineGroup } from "./engine-groups.ts"
 import { applyMigrations } from "./migrations.ts"
 
 /**
@@ -279,8 +280,15 @@ async function insertFull(sql: postgres.Sql) {
   await hold(2, `11T22:00`, `load`, 9.25, null, null)
   await hold(3, `11T23:00`, `cpu-pressure`, 42.5, 30, [`merge spy4x/seed#9`, `continue run`])
 
-  await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', ${FULL.paused!}),
-    ('daily_budget_usd', '200')`
+  await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', ${FULL.paused!})`
+  await limitsOf(sql, 200)
+}
+
+/** One group that owns the personal account, at a daily limit of `usd`: the report's sum. */
+async function limitsOf(sql: postgres.Sql, usd: number) {
+  const group = await engineGroup(sql)
+  await accountInGroup(sql, `personal`, group)
+  await sql`UPDATE group_daily_limits SET usd = ${usd} WHERE group_id = ${group}`
 }
 
 interface World {
@@ -561,12 +569,14 @@ for (const [live, own, mirror, shown] of PAUSE_ROWS) {
 Deno.test(`empty mirror tables give the old engine's quiet report`, async () => {
   await withSchema(async (sql) => {
     await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', ''), ('daily_budget_usd', '01')`
+    await limitsOf(sql, 300)
     expect(await world(sql, {}).report([`--since`, `6h`])).toEqual({ code: 0, text: QUIET_TEXT })
   })
 })
 
 Deno.test(`--ntfy while pushes are not live stores the digest, sends no request and records no push`, async () => {
   await withSchema(async (sql) => {
+    await limitsOf(sql, 300)
     for (const env of [{}, { ENGINE_NTFY_TOPIC: `engine-test`, ENGINE_PUSHES_LIVE: `false` }]) {
       const w = world(sql, env)
       expect(await w.report([`--since`, `6h`, `--ntfy`])).toEqual({

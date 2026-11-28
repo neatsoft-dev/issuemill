@@ -35,10 +35,9 @@ Now answers one question: what runs now, and what needs the owner. Top to bottom
    (`libs/domain/engine/needs-you.ts`), the same function as the rail's badge and the "Needs you"
    title, so the three always agree. It counts only the rows with no answer
    ([engine-asks.md](engine-asks.md#answers-to-needs-you)).
-2. **Today**, muted: today's spend against the daily budget, "Spent today", "$42 of $200", as Spend
-   writes it, with a bar that warns from 90%, and merged issues per $100 over 7 days.
-3. **Alarms**, each with one action: the spent budget (**Change budget**, to
-   [Limits](limits-page.md)), a run that failed in the last 24 hours (**Open run**), whose second
+2. **Today**, muted: today's spend against the sum of the group limits, "Spent today", "$42 of
+   $300", as Spend writes it (nothing stops at the sum: each group stops at its own limit), with a bar that warns from 90%, and merged issues per $100 over 7 days.
+3. **Alarms**, each with one action: a run that failed in the last 24 hours (**Open run**), whose second
    line says what happened and what the system did: the failure counts as an attempt, and the
    issue is now blocked, or two failures block it, or a run with no issue counts nothing. A run that
    cost over $100, stalls of the headless loop and an old transcript import are not alarms on Now.
@@ -103,7 +102,7 @@ then skeletons shaped like Now: the first line, the "Today" meter and rows. A fa
 read keeps the last overview under one error. Offline, it keeps what was running at the last read,
 says so, and stops the clocks; with nothing read yet it says so in a card. Times read "1 h 27 min"
 and every run's cost has cents ("$12.00"), since a run often costs under a dollar; the day's spend
-and budget read as on Spend and Limits ("$42 of $200"). While the live socket reconnects it says "Live updates paused.
+and the group limits' sum read as on Spend ("$42 of $300"). While the live socket reconnects it says "Live updates paused.
 Reconnecting…", then "Live again." for a few seconds.
 
 ### The admin overview
@@ -132,7 +131,7 @@ queue shows at most 200 open items. A PR or a waiting row links only to `https:/
 
 ## Live updates
 
-1. A mirror or import pass that changed rows, "Add project", a lead limit or daily budget set, and
+1. A mirror or import pass that changed rows, "Add project", a lead limit or group limit set, and
    an answer or Undo on "Needs you" send `engine_change` ([engine-mirror.md](engine-mirror.md#change-notifications)).
 2. The API hears it and sends a hint with the group id `engine` to every operator's sockets. The
    hint carries no data.
@@ -153,12 +152,13 @@ Two copies keep these pages fast:
   draws it at once and replaces it when the server answers. A refused read takes it off the screen
   and deletes it, and so does sign-out.
 
-## Set the daily budget
+## Daily dollar limits
 
-The API call that sets the budget has a page of its own: [Set the daily budget](engine-budget.md).
+Each group's daily limit, the only dollar limit, has a page of its own:
+[Daily dollar limits](engine-budget.md).
 
 ## Next
 
 - [A project's page](engine-project-page.md): one project, live.
 - [A run's page](engine-run-page.md): one run, live.
-- [Set the daily budget](engine-budget.md): the API call behind Spend and Limits.
+- [Daily dollar limits](engine-budget.md): what each group may spend in a day.

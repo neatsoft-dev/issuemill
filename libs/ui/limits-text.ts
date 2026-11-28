@@ -73,15 +73,10 @@ export const LIMITS_TEXT = {
   isLive: (name: string) => `${name} is live.`,
   isShadow: (name: string) => `${name} is in shadow mode.`,
   liveFailed: `Couldn't change live mode. Check your connection, then try again.`,
-  budgetTitle: `Daily budget`,
-  budgetHelp:
-    `The most the lead spends in a day, across every project. Once today's spend reaches it, runs already going finish and no new one starts until midnight.`,
-  budgetLabel: `Daily budget`,
   spentToday: (amount: string) => `${amount} spent today`,
-  budgetError: `Couldn't load the daily budget. Check your connection, then try again.`,
   groupLimitsTitle: `Group limits`,
   groupLimitsHelp:
-    `The most each group's projects spend in a day. Once a group reaches its limit, its runs already going finish and its projects start nothing new until midnight; other groups go on. The daily budget above still caps them all.`,
+    `The most each group's projects spend in a day. Once a group reaches its limit, its runs already going finish and its projects start nothing new until midnight; other groups go on.`,
   groupLimitAt: `At its limit: its projects start nothing new today.`,
   groupLimitUnset: `No limit set yet, so its projects start nothing. Set one to let them run.`,
   groupLimitEdit: (group: string) => (amount: string) =>
@@ -93,7 +88,7 @@ export const LIMITS_TEXT = {
     `Couldn't change the group's daily limit. Check your connection, then try again.`,
   accountsTitle: `Claude accounts`,
   accountsHelp:
-    `Each account's session and weekly usage, for your information: the daily budget and each group's daily limit decide what runs. When Anthropic refuses an account at its limit, its projects start nothing new until the time its row shows; the others go on.`,
+    `Each account's session and weekly usage, for your information: each group's daily limit decides what runs. When Anthropic refuses an account at its limit, its projects start nothing new until the time its row shows; the others go on.`,
   accountUsage: (session: number, weekly: number) => `Session ${session}% · week ${weekly}%`,
   accountNotRead: `No recent run reported its usage.`,
   accountRead: `Read`,

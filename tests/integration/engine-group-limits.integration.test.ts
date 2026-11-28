@@ -8,7 +8,12 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { GROUP_LIMIT_SET_EVENT } from "@domain/engine"
 import { UserMFAStatus, UserRole } from "@domain/identity"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
-import { readGroupHolds, readGroupScope } from "@server/engine-settings/groups.ts"
+import {
+  readAccountGroupHold,
+  readGroupHolds,
+  readGroupScope,
+  readLimitsSum,
+} from "@server/engine-settings/groups.ts"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
 import { engineCalls } from "./engine-calls.ts"
 import {
@@ -166,6 +171,46 @@ async function runToday(sql: postgres.Sql, ref: string, usd: number) {
     VALUES (${uuidV7()}, ${`lead ${ref}`}, 3, 'opus', 'medium', '/home/me/sync/code', 10800,
       100000000, 99999, ${NOW}, 1, ${ref}, ${usd * 1_000_000})`
 }
+
+Deno.test(`a run with no project counts against the group of the account it ran on`, async () => {
+  await withSchema(async (sql, app) => {
+    const { other } = await twoGroups(sql)
+    await sql`UPDATE group_daily_limits SET usd = 5 WHERE group_id = ${other}`
+    // A workspace run: no issue, the code folder as its directory, signed in as the client.
+    await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+        max_turns, started_at, status, issue, estimate_micros, account)
+      VALUES (${uuidV7()}, 'retro', 2, 'opus', 'medium', '/home/me/sync/code', 10800,
+        100000000, 99999, ${NOW}, 1, NULL, 5000000, 'client')`
+    expect([...await readGroupHolds(app, NOW)]).toEqual([
+      [`clientapp`, `group Client spent $5.00 today, its $5 daily limit`],
+    ])
+    expect(await readAccountGroupHold(app, `client`, NOW)).toBe(
+      `group Client spent $5.00 today, its $5 daily limit`,
+    )
+    expect(await readAccountGroupHold(app, `neatsoft`, NOW)).toBeNull()
+    expect(await readAccountGroupHold(app, `nobody`, NOW)).toBeNull()
+  })
+})
+
+Deno.test(`the limits' sum adds the live groups that own an account, and nothing stops at it`, async () => {
+  await withSchema(async (sql, app) => {
+    const { admin, mine, other } = await twoGroups(sql)
+    await sql`UPDATE group_daily_limits SET usd = 200 WHERE group_id = ${mine}`
+    await sql`UPDATE group_daily_limits SET usd = 100 WHERE group_id = ${other}`
+    // A group with no account runs nothing; a deleted one counts for nothing either.
+    const empty = await group(sql, `Empty`, admin)
+    await sql`INSERT INTO group_daily_limits (group_id, usd, updated_by) VALUES (${empty}, 50, 1)`
+    const gone = await group(sql, `Gone`, admin)
+    await sql`INSERT INTO group_daily_limits (group_id, usd, updated_by) VALUES (${gone}, 70, 1)`
+    await accountInGroup(sql, `old`, gone)
+    await sql`UPDATE groups SET deleted_at = now() WHERE id = ${gone}`
+    expect(await readLimitsSum(app)).toBe(300)
+    // $250 across both groups, over the old $200 budget: each stays under its own limit.
+    await runToday(sql, `spy4x/financy#1`, 150)
+    await runToday(sql, `spy4x/clientapp#1`, 99)
+    expect([...await readGroupHolds(app, NOW)]).toEqual([])
+  })
+})
 
 /** Everything a set may write, to compare before and after a refusal. */
 async function written(sql: postgres.Sql) {

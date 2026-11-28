@@ -77,7 +77,6 @@ describe(`engine projects store`, () => {
     const changes = {
       pause: { at: `2026-11-15T10:00:00.000Z`, by: null, engine: true },
       ceiling: null,
-      budget: null,
       loadLimits: null,
       leadLimit: {},
       live: {},

@@ -4,7 +4,7 @@
  * the lead ceiling, a stepper. Then the load hold's five limits, read only, with one button that
  * opens a form dialog for them (spy4x/ringmaster-next#337). Then each Claude account with its own
  * usage and any hold after a refusal at its limit, read only (spy4x/ringmaster-next#358, #365).
- * Then the daily budget, an inline field that saves once on Enter or blur; then one row per
+ * Then each group's daily limit, an inline field that saves once on Enter or blur; then one row per
  * project with its lead limit, a stepper that applies each step at once, and its live switch,
  * which a dialog confirms. No control saves a value the owner did not change. `j` and `k` move
  * between the buttons and steppers; the live switches are reached by Tab. Under each setting a
@@ -40,10 +40,10 @@ import {
   MAX_LEAD_CEILING,
   MAX_LOAD_COUNT,
   MAX_PRESSURE_PERCENT,
-  overBudget,
   PAUSE_REASON_MAX,
   projectLabel,
   type ProjectListRow,
+  reachedLimit,
   type SettingChange,
   type SettingChanges,
 } from "@domain/engine"
@@ -67,8 +67,11 @@ const TAP = `min-h-11 sm:min-h-9`
 const ROW_LINK =
   `rounded-xs text-primary underline-offset-2 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-focus`
 
-/** `data-e2e` of the budget's inline field, around its edit button and its text field. */
-export const BUDGET_EDIT = `limits-budget-edit`
+/** The start of every group limit field's `data-e2e`, which `j` and `k` look for. */
+const GROUP_LIMIT_EDIT = `limits-group-limit-`
+
+/** `data-e2e` of group `id`'s daily limit field, around its edit button and its text field. */
+export const groupLimitEdit = (id: string): string => `${GROUP_LIMIT_EDIT}${id}`
 
 /** The id of the offline line every control points at while offline. */
 export const LIMITS_OFFLINE_ID = `limits-offline`
@@ -107,25 +110,7 @@ type LimitsDialog =
   | { kind: `load` }
   | { kind: `live`; name: string; live: boolean }
 
-/** The daily budget and today's spend. */
-export interface LimitsBudget {
-  /** The daily budget, in whole dollars. */
-  budgetUsd: number
-  /** Today's spend, in micros (millionths of a dollar). */
-  todayMicros: number
-}
-
 export interface LimitsScreenProps {
-  /** The daily budget and today's spend, or `null` while none has arrived. */
-  budget: LimitsBudget | null
-  /** Why the last read of the budget failed, or `null`. */
-  budgetError: string | null
-  onRetryBudget: () => void
-  /**
-   * Saves `next` as the daily budget over the one shown. Resolves with the words of a refusal, which
-   * keep the field open, or `null` once it landed.
-   */
-  onBudget: (next: number) => Promise<string | null>
   /** Every project's row, in the API's order, or `null` while none has arrived. */
   projects: ProjectListRow[] | null
   /** Why the last read of the projects failed, or `null`. */
@@ -217,15 +202,14 @@ function ChangedLine(
 
 /** The Limits page; see the module's comment. */
 export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
-  const { budget, budgetError, projects, projectsError, engine, online, singleKeys = true } = props
+  const { projects, projectsError, engine, online, singleKeys = true } = props
   const page = useRef<HTMLDivElement>(null)
   const [dialog, setDialog] = useState<LimitsDialog | null>(null)
   useHotkeys([
     { keys: `j`, handler: () => moveFocus(page.current, 1) },
     { keys: `k`, handler: () => moveFocus(page.current, -1) },
   ], { enabled: singleKeys })
-  const pending = budget === null && budgetError === null && projects === null &&
-    projectsError === null
+  const pending = projects === null && projectsError === null
   return (
     <div ref={page}>
       <Stack gap="lg">
@@ -268,13 +252,6 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
                 </SettingGroup>
               )
               : null}
-            <SettingGroup title={T.budgetTitle} description={T.budgetHelp} dataE2E="limits-budget">
-              {budget !== null
-                ? <BudgetList {...props} budget={budget} />
-                : budgetError !== null
-                ? <ReadError message={T.budgetError} onRetry={props.onRetryBudget} />
-                : <Loading rows={1} />}
-            </SettingGroup>
             {props.groupLimits && props.groupLimits.length > 0 && props.onGroupLimit
               ? (
                 <SettingGroup
@@ -527,14 +504,15 @@ function EngineList(
 
 /**
  * Focuses the next (`by` 1) or previous (-1) limit on the page, in page order: the pause button,
- * the ceiling's stepper, the load limits' Change button, the budget's edit button, then each project's stepper. The live switches
+ * the ceiling's stepper, the load limits' Change button, each group limit's edit button, then each
+ * project's stepper. The live switches
  * are left to Tab. With none focused, `j` takes the first and `k` the last; the ends do not wrap.
  */
 function moveFocus(page: HTMLElement | null, by: 1 | -1): void {
   if (!page) return
   const controls = [
     ...page.querySelectorAll<HTMLElement>(
-      `[data-e2e="${PAUSE_BUTTON}"]:not(:disabled), [data-e2e="${LOAD_BUTTON}"]:not(:disabled), [data-e2e="${BUDGET_EDIT}"] button:not(:disabled), [role="spinbutton"]`,
+      `[data-e2e="${PAUSE_BUTTON}"]:not(:disabled), [data-e2e="${LOAD_BUTTON}"]:not(:disabled), [data-e2e^="${GROUP_LIMIT_EDIT}"] button:not(:disabled), [role="spinbutton"]`,
     ),
   ]
   if (controls.length === 0) return
@@ -577,43 +555,6 @@ const describedBy = (online: boolean, message: string | null, messageId: string)
   undefined
 
 /**
- * "Daily budget · $42 spent today · [$300]": the budget's field, shared with Spend
- * ({@link BudgetField}).
- */
-function BudgetList(
-  { budget, changes, online, onBudget }: LimitsScreenProps & { budget: LimitsBudget },
-): JSX.Element {
-  return (
-    <SettingList>
-      <SettingRow
-        label={T.budgetLabel}
-        value={
-          <span class="flex flex-col gap-2">
-            {/* Its own direction, so an Arabic page reads "$42 spent today" whole and in order. */}
-            <span dir="auto" data-e2e="limits-spent">
-              {T.spentToday(usdMicros(budget.todayMicros))}
-            </span>
-            <ChangedLine change={changes?.budget} dataE2E="limits-budget-changed" />
-          </span>
-        }
-        action={
-          <BudgetField
-            budgetUsd={budget.budgetUsd}
-            online={online}
-            onBudget={onBudget}
-            dataE2E={BUDGET_EDIT}
-          />
-        }
-        dataE2E="limits-budget-row"
-      />
-    </SettingList>
-  )
-}
-
-/** `data-e2e` of group `id`'s daily limit field, around its edit button and its text field. */
-export const groupLimitEdit = (id: string): string => `limits-group-limit-${id}`
-
-/**
  * "Clients · $4.00 spent today · [$50]": one row per group with its daily limit's field
  * ({@link BudgetField}), in the danger tone with why when its projects start nothing: a limit of
  * 0 never set, or today's spend at or over it.
@@ -630,7 +571,7 @@ function GroupLimitList(
       {limits.map((group) => {
         const warning = group.limitUsd === 0
           ? T.groupLimitUnset
-          : overBudget(group.todayMicros, group.limitUsd)
+          : reachedLimit(group.todayMicros, group.limitUsd)
           ? T.groupLimitAt
           : null
         return (

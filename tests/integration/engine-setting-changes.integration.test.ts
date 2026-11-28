@@ -6,9 +6,7 @@ import { CEILING_SET_EVENT, type SettingChanges } from "@domain/engine"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { readBudget } from "@server/engine-overview/read-budget.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
-import { setBudget } from "@server/engine-settings/budget.ts"
 import { setCeiling } from "@server/engine-settings/ceiling.ts"
 import { setLeadLimit } from "@server/engine-settings/lead-limit.ts"
 import { readLoadLimits, setLoadLimits } from "@server/engine-settings/load-limits.ts"
@@ -84,7 +82,6 @@ Deno.test(`a setting never changed here has no change`, async () => {
     expect(await changes(app)).toEqual({
       pause: null,
       ceiling: null,
-      budget: null,
       loadLimits: null,
       leadLimit: {},
       live: {},
@@ -108,9 +105,8 @@ Deno.test(`a change by a person with a name reads their first and last name`, as
 Deno.test(`a change by a person with no name reads their sign-in address`, async () => {
   await withSchema(async (sql, app) => {
     const owner = await account(sql, null, ` `, `owner@example.com`)
-    const budget = await readBudget(sql)
-    expect((await setBudget(sql, budget + 1, budget, by(owner), NOW)).outcome).toBe(`set`)
-    expect((await changes(app)).budget).toMatchObject({ by: `owner@example.com`, engine: false })
+    expect((await setCeiling(sql, 3, 0, by(owner))).outcome).toBe(`set`)
+    expect((await changes(app)).ceiling).toMatchObject({ by: `owner@example.com`, engine: false })
   })
 })
 
@@ -194,6 +190,6 @@ Deno.test(`a load-limits set names who set them and when, and no other setting`,
     const [{ at }] = await sql<{ at: Date }[]>`SELECT created_at AS at FROM audit_events`
     const read = await changes(app)
     expect(read.loadLimits).toEqual({ at: at.toISOString(), by: `Ada Lovelace`, engine: false })
-    expect([read.pause, read.ceiling, read.budget]).toEqual([null, null, null])
+    expect([read.pause, read.ceiling]).toEqual([null, null])
   })
 })

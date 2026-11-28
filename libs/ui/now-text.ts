@@ -8,7 +8,6 @@ import {
   type EngineOverview,
   FAILED_STATUSES,
   needsYouCount,
-  overBudget,
   type WaitingAnswer,
 } from "@domain/engine"
 import { plural } from "./engine-overview-text.ts"
@@ -26,7 +25,10 @@ export const FAILED_ALARM_MS = DAY
 /** How many "Needs you" rows Now shows before "Show N more". */
 export const NEEDS_YOU_SHOWN = 10
 
-/** The share of the daily budget from which the "Today" bar turns from neutral to a warning. */
+/**
+ * The share of the group limits' sum from which the "Today" bar turns from neutral to a warning: a
+ * tone only, since nothing stops at the sum.
+ */
 export const BUDGET_WARN_PERCENT = 90
 
 /** How long Now shows nothing while it loads, before the skeletons appear. */
@@ -59,21 +61,19 @@ export function firstLine(overview: EngineOverview): string {
 }
 
 /** One alarm: something the owner can act on, and the one action for it. */
-export type NowAlarm =
-  | { kind: `budget`; todayMicros: number; budgetUsd: number }
-  | {
-    kind: `failed`
-    id: string
-    issue: string | null
-    status: string
-    startedAt: string
-    /** True when the run's issue is blocked in the queue now. */
-    blocked: boolean
-  }
+export type NowAlarm = {
+  kind: `failed`
+  id: string
+  issue: string | null
+  status: string
+  startedAt: string
+  /** True when the run's issue is blocked in the queue now. */
+  blocked: boolean
+}
 
 /**
- * Now's alarms, in this order: the spent budget, then each run that started in the last
- * {@link FAILED_ALARM_MS} and ended badly, newest first. A costly run, the headless stalls and a
+ * Now's alarms: each run that started in the last {@link FAILED_ALARM_MS} and ended badly, newest
+ * first. A costly run, the headless stalls and a
  * stale transcript import are information, not alarms, so Now leaves them out. The pause has no
  * action yet, so it is a banner ({@link nowBanners}). A failed run's issue counts as blocked when
  * the queue lists it as blocked.
@@ -81,9 +81,6 @@ export type NowAlarm =
 export function nowAlarms(overview: EngineOverview): NowAlarm[] {
   const { banner } = overview
   const alarms: NowAlarm[] = []
-  if (overBudget(banner.todayMicros, banner.budgetUsd)) {
-    alarms.push({ kind: `budget`, todayMicros: banner.todayMicros, budgetUsd: banner.budgetUsd })
-  }
   const since = Date.parse(banner.now) - FAILED_ALARM_MS
   for (const run of banner.runs) {
     if (!FAILED_STATUSES.includes(run.status) || Date.parse(run.startedAt) < since) continue
@@ -174,9 +171,6 @@ export const NOW_TEXT = {
   retry: `Try again`,
   error: (what: string) => `Couldn't load ${what}. Check your connection, then try again.`,
   merged7: `Merged per $100, 7 days`,
-  budgetSpent: (used: string, cap: string) => `Today's budget is spent: ${used} of ${cap}.`,
-  budgetSpentBody: `Runs already going finish. No new run starts until midnight.`,
-  changeBudget: `Change budget`,
   runFailed: (name: string) => `${name} failed`,
   failedCounted: `Counted as a failed attempt. Two failed attempts block the issue.`,
   failedBlocked: `Counted as a failed attempt, so the issue is now blocked. It waits in Needs you.`,

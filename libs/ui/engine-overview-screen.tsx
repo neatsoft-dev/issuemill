@@ -68,7 +68,7 @@ export interface EngineOverviewScreenProps {
 
 /**
  * The overview of all of the old engine's projects, or one project's page: what needs the owner,
- * today's spend against the budget (the overview only), the key figures, the lead runs, spend per
+ * today's spend against the group limits' sum (the overview only), the key figures, the lead runs, spend per
  * day, the queue and what waits on the owner; the overview adds spend by project, time lost, the
  * slowest steps and the runs' outcomes. On the overview each project name with a page links to it. Read-only: answering an ask happens in the old engine until the handover.
  */
@@ -210,7 +210,7 @@ function ProjectLinks({ pages }: { pages: ProjectPages }): JSX.Element {
   )
 }
 
-/** Today's spend against the daily budget, which is one for all projects. */
+/** Today's spend against the sum of the groups' daily limits; each group stops at its own. */
 function TodayCard({ overview }: { overview: EngineOverview }): JSX.Element {
   return (
     <WidgetCard
@@ -224,21 +224,21 @@ function TodayCard({ overview }: { overview: EngineOverview }): JSX.Element {
         id="engine-today-spent"
         label={TEXT.spent}
         value={overview.todayMicros}
-        max={usdToMicros(overview.banner.budgetUsd)}
+        max={usdToMicros(overview.banner.limitsUsd)}
         showValue={false}
-        tone={spendTone(overview.todayMicros, usdToMicros(overview.banner.budgetUsd))}
+        tone={spendTone(overview.todayMicros, usdToMicros(overview.banner.limitsUsd))}
       />
       <p class="mt-2 text-sm tabular-nums" data-e2e="engine-today-usd">
-        {TEXT.spentOf(usdMicros(overview.todayMicros), usd(overview.banner.budgetUsd))}
+        {TEXT.spentOf(usdMicros(overview.todayMicros), usd(overview.banner.limitsUsd))}
       </p>
     </WidgetCard>
   )
 }
 
-/** The meter's colour: warning from 75% of the budget, danger once it is spent; one unit for both. */
-export function spendTone(used: number, budget: number): `primary` | `warning` | `danger` {
-  if (used >= budget) return `danger`
-  return used >= budget * 0.75 ? `warning` : `primary`
+/** The meter's colour: warning from 75% of the limit, danger once it is spent; one unit for both. */
+export function spendTone(used: number, limit: number): `primary` | `warning` | `danger` {
+  if (used >= limit) return `danger`
+  return used >= limit * 0.75 ? `warning` : `primary`
 }
 
 function NeedsYou({ overview }: { overview: EngineOverview }): JSX.Element {
@@ -266,13 +266,6 @@ function BannerLine({ item, now }: { item: BannerItem; now: number }): JSX.Eleme
       return (
         <>
           <strong>{TEXT.pausedLead}</strong> {item.reason}. {TEXT.pausedTail}
-        </>
-      )
-    case `over-budget`:
-      return (
-        <>
-          <strong>{TEXT.budgetSpent}</strong>{" "}
-          {TEXT.spentOf(usdMicros(item.todayMicros), usd(item.budgetUsd))}. {TEXT.budgetTail}
         </>
       )
     case `run`: {
@@ -335,7 +328,7 @@ function DailyCard({ overview }: { overview: EngineOverview }): JSX.Element {
   // The days are the engine's calendar days, so each label is that day as it is written.
   const day = useFormat().utc()
   const { days, kinds } = overview.daily
-  const budget = overview.banner.budgetUsd
+  const limits = overview.banner.limitsUsd
   return (
     <WidgetCard
       title={TEXT.dailyTitle}
@@ -355,12 +348,12 @@ function DailyCard({ overview }: { overview: EngineOverview }): JSX.Element {
         yDomain={[
           0,
           Math.max(
-            budget * 1.2,
+            limits * 1.2,
             ...Object.values(kinds).flat().map((micros) => micros / MICROS_PER_USD),
           ),
         ]}
-        referenceValue={budget}
-        referenceLabel={TEXT.budgetLine(usd(budget))}
+        referenceValue={limits}
+        referenceLabel={TEXT.limitsLine(usd(limits))}
         ariaLabel={overview.project === null
           ? TEXT.dailyLabel
           : TEXT.dailyLabelOf(projectLabel(overview.project))}

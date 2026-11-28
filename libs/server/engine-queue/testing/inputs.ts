@@ -17,8 +17,6 @@ export const NO_FACTS: PassFacts = { load: null, lessons: `None yet.` }
 /** Inputs that stop nothing: one focus repository, spy4x/financy, with a lead limit of 1. */
 export const inputs = (over: Partial<Inputs> = {}): Inputs => ({
   paused: null,
-  budgetUsd: 300,
-  spentMicros: 0,
   ceiling: null,
   focus: [`spy4x/financy`],
   focusToday: [],

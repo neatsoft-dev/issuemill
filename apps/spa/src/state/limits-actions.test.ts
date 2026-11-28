@@ -1,6 +1,6 @@
 /**
- * The Limits page's lead limit savers, their toasts and Undo, and the ports of its budget saver,
- * the engine's pause, ceiling and live switches, against fake API answers.
+ * The Limits page's lead limit savers, their toasts and Undo, and the engine's pause, ceiling and
+ * live switches, against fake API answers.
  */
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
@@ -8,7 +8,6 @@ import { installLocalStorage } from "@spy4x/platform/browser/testing"
 import { RealtimeRequestError } from "@spy4x/realtime"
 import type {
   CeilingChange,
-  EngineOverview,
   LeadLimitChange,
   LoadLimits,
   LoadLimitsChange,
@@ -16,13 +15,11 @@ import type {
   ProjectListRow,
 } from "@domain/engine"
 import { configureModules, startModules, stopChanges } from "../modules.ts"
-import { engineOverviewStore, needsYouStore } from "./engine-overview.ts"
 import { engineProjectsStore } from "./engine-projects.ts"
 import {
   createLimitsPage,
   LIMITS_ENGINE_TOAST,
   LIMITS_LEAD_TOAST,
-  limitsBudgetHttp,
   type LimitsEngineDependencies,
   limitsEngineHttp,
   limitsLeadLimitHttp,
@@ -103,7 +100,6 @@ function fakePage(
     leadLimit,
     toast: (toast) => seen.toasts.push(toast),
     focusLeadLimit: (name) => seen.focused.push(`lead:${name}`),
-    budgetUsd: () => 300,
   })
   return { seen, page }
 }
@@ -124,7 +120,7 @@ describe(`A Limits page's lead limits`, () => {
     const [toast] = seen.toasts
     expect(toast.id).toBe(LIMITS_LEAD_TOAST)
     expect(toast.title).toBe(`financy: lead limit set to 4.`)
-    expect(toast.body).toBe(`The $300 daily budget still applies.`)
+    expect(toast.body).toBe(`Its group's daily limit still applies.`)
     toast.action!.onAction()
     await settle()
     expect(seen.focused).toEqual([`lead:financy`])
@@ -213,7 +209,6 @@ function fakeEngine(over: Partial<LimitsEngineDependencies> = {}) {
     focusLeadLimit: (name) => seen.focused.push(`lead:${name}`),
     focusCeiling: () => seen.focused.push(`ceiling`),
     focusLoadLimits: () => seen.focused.push(`load`),
-    budgetUsd: () => 300,
   })
   return { seen, page }
 }
@@ -443,11 +438,11 @@ describe(`A Limits page's live switches`, () => {
 describe(`The Limits page's writes`, () => {
   it(`go only to this instance's same-origin operations, each with its own key`, async () => {
     const sent = await overHttp(() => Response.json({ result: {} }), async () => {
-      await limitsBudgetHttp.setBudget({ value: 150, expected: 300 })
+      await limitsEngineHttp.setCeiling({ value: 5, expected: 4 })
       await limitsLeadLimitHttp.setLeadLimit(`financy`, { value: 4, expected: 3 })
     })
     expect(sent.map(({ path, body }) => [path, body])).toEqual([
-      [`/api/call/engine.budget.set`, { value: 150, expected: 300 }],
+      [`/api/call/engine.ceiling.set`, { value: 5, expected: 4 }],
       [`/api/call/engine.project.lead-limit`, { name: `financy`, value: 4, expected: 3 }],
     ])
     for (const { key } of sent) expect(key).toMatch(UUID_V7)
@@ -461,7 +456,7 @@ describe(`The Limits page's writes`, () => {
           code: `conflict`,
           message: `Changed.`,
           reason: `CHANGED`,
-          details: { code: `CHANGED`, current: path.includes(`budget`) ? 250 : 2 },
+          details: { code: `CHANGED`, current: path.includes(`ceiling`) ? 6 : 2 },
         },
       }, { status: 409 })
     const details: unknown[] = []
@@ -469,16 +464,16 @@ describe(`The Limits page's writes`, () => {
       for (
         const write of [
           () => limitsLeadLimitHttp.setLeadLimit(`financy`, { value: 1, expected: 0 }),
-          () => limitsBudgetHttp.setBudget({ value: 100, expected: 300 }),
+          () => limitsEngineHttp.setCeiling({ value: 3, expected: 4 }),
         ]
       ) {
         await write().catch((cause: RealtimeRequestError) => details.push(cause.details))
       }
     })
-    expect(details).toEqual([{ code: `CHANGED`, current: 2 }, { code: `CHANGED`, current: 250 }])
+    expect(details).toEqual([{ code: `CHANGED`, current: 2 }, { code: `CHANGED`, current: 6 }])
     expect(sent.map(({ path }) => path)).toEqual([
       `/api/call/engine.project.lead-limit`,
-      `/api/call/engine.budget.set`,
+      `/api/call/engine.ceiling.set`,
     ])
   })
 
@@ -574,21 +569,6 @@ describe(`The Limits page's writes`, () => {
       expect(engineProjectsStore.projects.value?.map((row) => row.leadLimit)).toEqual([5, 0])
     } finally {
       engineProjectsStore.reset()
-    }
-  })
-
-  it(`show a landed budget in the overview of all projects and in the rail's`, () => {
-    const overview = {
-      banner: { budgetUsd: 300, todayMicros: 42_000_000 },
-    } as unknown as EngineOverview
-    for (const store of [engineOverviewStore, needsYouStore]) store.overview.value = overview
-    try {
-      limitsBudgetHttp.applied(150)
-      expect(engineOverviewStore.overview.value?.banner.budgetUsd).toBe(150)
-      expect(needsYouStore.overview.value?.banner.budgetUsd).toBe(150)
-    } finally {
-      engineOverviewStore.reset()
-      needsYouStore.reset()
     }
   })
 })

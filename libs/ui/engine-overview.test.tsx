@@ -69,7 +69,7 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
       now: NOW,
       paused: null,
       todayMicros: 12_500_000,
-      budgetUsd: 200,
+      limitsUsd: 200,
       runs: [],
       stalls: [],
       lastImport: ago(5),
@@ -174,7 +174,7 @@ describe(`EngineOverviewScreen`, () => {
     expect(markup).not.toContain(`No alarms.`)
   })
 
-  it(`lists the pause, the spent budget and a failed expensive run in the banner`, () => {
+  it(`lists the pause and a failed expensive run in the banner, and no spent-money alarm`, () => {
     const markup = text(html(overview({
       banner: {
         ...overview().banner,
@@ -194,7 +194,7 @@ describe(`EngineOverviewScreen`, () => {
       `The lead is paused: two failures. No new lead starts until the pause is lifted.`,
     )
     expect(markup).not.toContain(`agent-run unpause`)
-    expect(markup).toContain(`Today's budget is spent: $250 of $200.`)
+    expect(markup).not.toContain(`is spent`)
     expect(markup).toContain(`failed and cost $140.`)
   })
 
@@ -204,12 +204,12 @@ describe(`EngineOverviewScreen`, () => {
     expect(markup).toContain(`href="/runs/${RUN_ID}"`)
   })
 
-  it(`shows today's spend against the budget`, () => {
+  it(`shows today's spend against the group limits' sum`, () => {
     expect(text(html(overview()))).toContain(`Spent $13 of $200`)
   })
 
-  it(`plots spend per day in dollars on the budget's scale`, () => {
-    // $10 and $12.50 in micros, on the 0–$240 scale a $200 budget sets.
+  it(`plots spend per day in dollars on the group limits' scale`, () => {
+    // $10 and $12.50 in micros, on the 0–$240 scale a $200 sum of limits sets.
     expect(card(html(overview()), `engine-daily`)).toContain(`d="M0.0,958.3 L1000.0,947.9"`)
   })
 
@@ -471,7 +471,7 @@ describe(`EngineOverviewScreen of one project`, () => {
     expect(markup).toMatch(/<header[^>]*>[\s\S]*data-e2e="lead-limit"[\s\S]*<\/header>/)
   })
 
-  it(`leaves out today's budget, the project list and each run's project`, () => {
+  it(`leaves out today's spend, the project list and each run's project`, () => {
     const markup = html(seedPage(), null, { project: `seed`, navigate })
     expect(markup).not.toContain(`data-e2e="engine-today"`)
     expect(markup).not.toContain(`data-e2e="engine-projects"`)
@@ -529,7 +529,7 @@ describe(`dashboard formats`, () => {
     expect(queueCounts({ odd: 2, done: 1, blocked: 3 })).toBe(`3 blocked · 1 done · 2 odd`)
   })
 
-  it(`colours the meter warning from 75% and danger once the budget is spent`, () => {
+  it(`colours the meter warning from 75% and danger once the limit is spent`, () => {
     expect([spendTone(10, 100), spendTone(75, 100), spendTone(100, 100)]).toEqual([
       `primary`,
       `warning`,

@@ -13,7 +13,6 @@ import type { PushSubscribeRequest } from "@spy4x/platform/model"
 import type { SettingsSaveResult } from "@spy4x/platform/universal/settings"
 import type {
   AccountGroupChange,
-  BudgetChange,
   CeilingChange,
   GroupLimitChange,
   LeadLimitChange,
@@ -194,12 +193,6 @@ export class EngineProjectAddCommand
 /** An administrator sets a project's lead limit (docs/engine-projects.md, "Set the lead limit"). */
 export class EngineProjectLeadLimitCommand implements Command<EngineWritePayload, LeadLimitChange> {
   __resultType?: LeadLimitChange
-  constructor(public data: EngineWritePayload) {}
-}
-
-/** An administrator sets the daily budget (docs/engine-budget.md). */
-export class EngineBudgetSetCommand implements Command<EngineWritePayload, BudgetChange> {
-  __resultType?: BudgetChange
   constructor(public data: EngineWritePayload) {}
 }
 

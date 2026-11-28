@@ -30,6 +30,7 @@ import {
   sameOriginHeaders,
   testSessionGuards,
 } from "../../apps/api/_testing/mutation-requests.ts"
+import { accountInGroup, engineGroup, otherGroup } from "./engine-groups.ts"
 import { applyMigrations } from "./migrations.ts"
 
 /**
@@ -210,8 +211,15 @@ Deno.test(`a range past today charts only up to today, and one after today chart
   })
 })
 
-Deno.test(`today, the budget and the key figures are as of now whatever the range`, async () => {
+Deno.test(`today, the group limits' sum and the key figures are as of now whatever the range`, async () => {
   await withSchema(async (sql, app) => {
+    // Personal's $200 and the client's $100: Spend shows today against their $300.
+    const personal = await engineGroup(sql)
+    const client = await otherGroup(sql)
+    await accountInGroup(sql, `personal`, personal)
+    await accountInGroup(sql, `client`, client)
+    await sql`UPDATE group_daily_limits SET usd = 200 WHERE group_id = ${personal}`
+    await sql`UPDATE group_daily_limits SET usd = 100 WHERE group_id = ${client}`
     const now = new Date(FIXTURE_NOW)
     const overview = await readEngineOverview(app, now)
     const [today] = await sql<{ micros: string }[]>`
@@ -222,7 +230,7 @@ Deno.test(`today, the budget and the key figures are as of now whatever the rang
       expect(spend.now).toBe(FIXTURE_NOW)
       expect(spend.todayMicros).toBe(Number(today.micros))
       expect(spend.kpis).toEqual(overview.kpis)
-      expect(spend.budgetUsd).toBe(200)
+      expect(spend.limitsUsd).toBe(300)
       expect(spend.lastImport).toBe(overview.banner.lastImport)
     }
   })

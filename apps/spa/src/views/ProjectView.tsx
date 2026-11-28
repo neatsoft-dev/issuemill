@@ -3,7 +3,6 @@ import { useEffect, useMemo } from "preact/hooks"
 import { Redirect, useLocation } from "wouter-preact"
 import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { canOpenAdmin } from "@domain/identity"
-import { usd } from "@ui/engine-overview-text.ts"
 import { runPath, SCREEN_PATHS } from "@ui/progressive.tsx"
 import { LEAD_LIMIT_ID, ProjectScreen } from "@ui/project-screen.tsx"
 import { leadLimitNote, PROJECT_TEXT as T, stopAllMessage } from "@ui/project-text.ts"
@@ -73,11 +72,10 @@ async function changeLeadLimit(limit: LeadLimit, next: number, known: number): P
     })
     return
   }
-  const budget = store.overview.peek()?.banner.budgetUsd ?? 0
   toasts.success({
     id: LEAD_LIMIT_TOAST,
     title: T.leadLimitSet(outcome.to),
-    body: leadLimitNote(outcome, usd(budget)),
+    body: leadLimitNote(outcome),
     dataE2E: `lead-limit-toast`,
     action: {
       label: T.undo,

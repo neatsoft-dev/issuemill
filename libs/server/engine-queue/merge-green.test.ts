@@ -1093,8 +1093,8 @@ Deno.test(`after a refused restart the lead run is told the restart was refused`
   ])
 })
 
-Deno.test(`a red PR waits, unrecorded, while the day's budget is reached`, async () => {
-  const stop = stopReason(inputs({ spentMicros: 300_000_000 }))
+Deno.test(`a red PR waits, unrecorded, while the engine is paused`, async () => {
+  const stop = stopReason(inputs({ paused: `owner` }))
   const fakes = {
     gh: fakeGh(),
     ci: fakeCi(),
@@ -1106,7 +1106,7 @@ Deno.test(`a red PR waits, unrecorded, while the day's budget is reached`, async
   expect(leads.started).toEqual([])
   expect(heads.rows.size).toBe(0)
   expect(log).toEqual([
-    `merge-green: ${PR} held: no room for a lead run: today's $300.00 reached the $300 budget`,
+    `merge-green: ${PR} held: no room for a lead run: paused: owner`,
   ])
 })
 

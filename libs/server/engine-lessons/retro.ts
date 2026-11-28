@@ -7,11 +7,11 @@
  * @module
  */
 import type postgres from "postgres"
-import { DAILY_BUDGET_USD, overBudget, RunMode } from "@domain/engine"
+import { projectOf, RunMode } from "@domain/engine"
 import type { EnvReader } from "@spy4x/platform/server/process"
-import { spentToday } from "@server/engine-queue/mirror.ts"
 import { readOwnPause } from "@server/engine-queue/own-settings.ts"
 import { guard } from "@server/engine-queue/starter.ts"
+import { readAccountGroupHold, readRunAccount } from "@server/engine-settings/groups.ts"
 import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
 import { retroBrief } from "./brief.ts"
 import type { LessonGroup } from "./lessons.ts"
@@ -82,10 +82,11 @@ export interface RetroDeps {
   deployRefusal(): Promise<string | null>
   /** Why the new engine is paused (`engine_pause`), or null. */
   ownPause(): Promise<string | null>
-  /** What both engines spent on today's engine day, in millionths of a dollar. */
-  spentMicros(): Promise<number>
-  /** The daily budget in dollars. */
-  budgetUsd(): Promise<number>
+  /**
+   * Why the group of the account a run in `cwd` signs in as has reached its daily limit
+   * (`readAccountGroupHold`), or null.
+   */
+  groupHold(cwd: string): Promise<string | null>
   /** When the newest run named {@link RETRO_NAME} started, or null. */
   lastRetro(): Promise<Date | null>
   /** Every open lesson kind, most minutes first. */
@@ -105,13 +106,13 @@ export interface RetroDeps {
 export function retroReads(
   sql: postgres.Sql,
   now: () => Date,
-): Pick<RetroDeps, `ownPause` | `spentMicros` | `budgetUsd` | `lastRetro`> {
+): Pick<RetroDeps, `ownPause` | `groupHold` | `lastRetro`> {
   return {
     ownPause: () => readOwnPause(sql, now()),
-    spentMicros: () => spentToday(sql, now()),
-    budgetUsd: async () => {
-      const [row] = await sql<{ usd: number }[]>`SELECT usd FROM daily_budget`
-      return row?.usd ?? DAILY_BUDGET_USD
+    groupHold: async (cwd) => {
+      // A run the start would refuse for its account is not held here: the start says why.
+      const { account } = await readRunAccount(sql, projectOf(null, cwd))
+      return account === null ? null : await readAccountGroupHold(sql, account, now())
     },
     lastRetro: async () => {
       const [row] = await sql<{ at: Date | null }[]>`
@@ -140,12 +141,9 @@ export function retroStop(paused: string | null): string | null {
   return paused && !paused.startsWith(FAILURE_PAUSE) ? `paused: ${paused}` : null
 }
 
-/** `$12.34` from millionths of a dollar. */
-const dollars = (micros: number) => `$${(micros / 1e6).toFixed(2)}`
-
 /**
  * Why the retro starts nothing today, or null, checked in this order: the old engine may run or a
- * deploy runs; the own pause; today's spend reached the budget; a retro started within
+ * deploy runs; the own pause; its account's group reached its daily limit; a retro started within
  * {@link RETRO_REPEAT_MS}. Usage percentages do not stop it.
  */
 export async function retroStops(deps: RetroDeps): Promise<string | null> {
@@ -153,8 +151,8 @@ export async function retroStops(deps: RetroDeps): Promise<string | null> {
   if (old) return old
   const paused = retroStop(await deps.ownPause())
   if (paused) return paused
-  const [spent, budget] = [await deps.spentMicros(), await deps.budgetUsd()]
-  if (overBudget(spent, budget)) return `today's ${dollars(spent)} reached the $${budget} budget`
+  const group = await deps.groupHold(deps.cwd)
+  if (group) return group
   const last = await deps.lastRetro()
   if (last && deps.now().getTime() - last.getTime() < RETRO_REPEAT_MS) {
     return `one already ran at ${last.toISOString()}`

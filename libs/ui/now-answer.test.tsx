@@ -58,7 +58,7 @@ function overview(rows: WaitingRow[]): EngineOverview {
       now: NOW,
       paused: null,
       todayMicros: 1_000_000,
-      budgetUsd: 200,
+      limitsUsd: 200,
       runs: [],
       stalls: [],
       lastImport: ago(5),

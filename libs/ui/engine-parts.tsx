@@ -59,15 +59,16 @@ export function WaitingKind({ kind }: { kind: string }): JSX.Element {
 }
 
 /**
- * "Spent today: $42 of $200" as Now and Spend draw it, in Limits' money format ({@link usdMicros}).
+ * "Spent today: $42 of $300" as Now and Spend draw it, against the sum of the groups' daily limits,
+ * in Limits' money format ({@link usdMicros}).
  * The bar shows the share, so the text gives no percentage; the spoken value says what is left.
  */
-export function SpentToday({ usedMicros, budgetUsd }: { usedMicros: number; budgetUsd: number }) {
+export function SpentToday({ usedMicros, limitsUsd }: { usedMicros: number; limitsUsd: number }) {
   return (
     <UsageMeter
       label={SPENT_TODAY.label}
       used={usedMicros}
-      limit={usdToMicros(budgetUsd)}
+      limit={usdToMicros(limitsUsd)}
       format={usdMicros}
       warnAt={BUDGET_WARN_PERCENT}
       labels={SPENT_TODAY.meter}

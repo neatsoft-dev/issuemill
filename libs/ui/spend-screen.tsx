@@ -1,9 +1,9 @@
 /**
- * Spend (spy4x/ringmaster#199): is the lead worth what it costs? Today against the budget and the
+ * Spend (spy4x/ringmaster#199): is the lead worth what it costs? Today against the group limits and the
  * key figures, anchored to now, then the chosen month's spend per day, spend by project, the
  * slowest steps and time lost. The period picker leads and changes only the month's sections;
- * `[`, `]` and `t` step it. The daily budget under "Spent today" changes in place
- * (spy4x/ringmaster#273); offline it shows as text with the reason. "All limits" under it opens
+ * `[`, `]` and `t` step it. Under "Spent today" stands the sum of the groups' daily limits, read
+ * only (spy4x/ringmaster-next#452): each group stops at its own. "All limits" under it opens
  * Limits, which sets every limit of the lead.
  *
  * @module
@@ -36,7 +36,6 @@ import {
   projectLabel,
   type TimeLost,
 } from "@domain/engine"
-import { BUDGET_TEXT, BudgetField } from "./budget-field.tsx"
 import { duration, KIND_NAMES, TEXT, usd, usdMicros } from "./engine-overview-text.ts"
 import { LINK, SpentToday } from "./engine-parts.tsx"
 import { type Navigate, RINGMASTER_PATHS } from "./progressive.tsx"
@@ -48,6 +47,7 @@ export const SPEND_TEXT = {
   subtitle: `What sessions cost, by day and by project`,
   keyFigures: `Today and recent weeks`,
   allLimits: `All limits`,
+  groupLimits: `Group limits`,
   merged7: `Merged per $100, last 7 days`,
   merged30: `Merged per $100, last 30 days`,
   failed7: `Failed runs, last 7 days`,
@@ -104,11 +104,6 @@ export interface SpendScreenProps {
   timeZone: string
   /** Reads the page again. */
   onRetry: () => void
-  /**
-   * Saves `next` as the daily budget over the one shown. Resolves with the words of a refusal, which
-   * keep the field open, or `null` once it landed.
-   */
-  onBudget: (next: number) => Promise<string | null>
   /** Whether single-key shortcuts (`[`, `]`, `t`) are on. */
   singleKeys?: boolean
   navigate?: Navigate
@@ -244,8 +239,6 @@ function SpendBody(
         : null}
       <KeyFigures
         spend={spend}
-        online={props.online}
-        onBudget={props.onBudget}
         navigate={props.navigate}
       />
       {sections}
@@ -253,10 +246,10 @@ function SpendBody(
   )
 }
 
-/** Today against the budget and the key figures over the last 7 and 30 days. */
+/** Today against the group limits' sum and the key figures over the last 7 and 30 days. */
 function KeyFigures(
-  { spend, online, onBudget, navigate }:
-    & Pick<SpendScreenProps, `online` | `onBudget` | `navigate`>
+  { spend, navigate }:
+    & Pick<SpendScreenProps, `navigate`>
     & { spend: EngineSpend },
 ): JSX.Element {
   const format = useFormat()
@@ -270,8 +263,12 @@ function KeyFigures(
       data-e2e="spend-figures"
     >
       <div class="flex flex-col gap-1">
-        <SpentToday usedMicros={spend.todayMicros} budgetUsd={spend.budgetUsd} />
-        <Budget budgetUsd={spend.budgetUsd} online={online} onBudget={onBudget} />
+        <SpentToday usedMicros={spend.todayMicros} limitsUsd={spend.limitsUsd} />
+        <p class="text-sm" data-e2e="spend-group-limits">
+          <span class="text-muted">{SPEND_TEXT.groupLimits}</span>
+          {` `}
+          <span class="font-medium">{usd(spend.limitsUsd)}</span>
+        </p>
         <Link
           class={`${LINK} ${TAP} inline-flex items-center self-start text-sm`}
           href={RINGMASTER_PATHS.limits}
@@ -293,37 +290,6 @@ function KeyFigures(
         />
       </div>
     </section>
-  )
-}
-
-/**
- * "Daily budget $200" under the meter: the amount is an inline edit that saves a whole number of
- * dollars and keeps the field open with the reason when the text is no budget or the API refuses
- * it. Offline the amount is plain text with the reason, never a disabled button (ui-layout rule 3).
- */
-function Budget(
-  { budgetUsd, online, onBudget }: Pick<SpendScreenProps, `online` | `onBudget`> & {
-    budgetUsd: number
-  },
-): JSX.Element {
-  return (
-    <div class="flex flex-col gap-1" data-e2e="spend-budget">
-      {/* Baseline: the label stays level with the amount when an error wraps under the field. */}
-      <div class="flex flex-wrap items-baseline gap-x-1 text-sm">
-        <span class="text-muted">{BUDGET_TEXT.dailyBudget}</span>
-        <BudgetField
-          budgetUsd={budgetUsd}
-          online={online}
-          onBudget={onBudget}
-          dataE2E="spend-budget-edit"
-        />
-      </div>
-      {online ? null : (
-        <p class="text-sm text-muted" data-e2e="spend-budget-offline">
-          {BUDGET_TEXT.budgetOffline}
-        </p>
-      )}
-    </div>
   )
 }
 
@@ -415,7 +381,7 @@ function MonthSections({ spend, month }: { spend: EngineSpend; month: string }):
 /** Cells of the tables: tighter on a phone, so nothing scrolls sideways at 375 px. */
 const CELLS = `min-h-0! max-sm:[&_td]:px-3 max-sm:[&_th]:px-3`
 
-/** Spend per day by kind, the budget as its reference line, and its numbers in a closed table. */
+/** Spend per day by kind, the group limits' sum as its reference line, and its numbers in a closed table. */
 function Daily(
   { spend, kinds, month }: { spend: EngineSpend; kinds: string[]; month: string },
 ): JSX.Element {
@@ -424,7 +390,7 @@ function Daily(
   const { days } = spend.daily
   const dayText = (x: string) => day.dayMonth(`${x}T12:00:00Z`)
   const name = (kind: string) => Object.hasOwn(KIND_NAMES, kind) ? KIND_NAMES[kind] : kind
-  const budget = spend.budgetUsd
+  const limits = spend.limitsUsd
   return (
     <Section title={SPEND_TEXT.dailyTitle} headingLevel={2} data-e2e="spend-daily">
       <LineChart
@@ -440,14 +406,14 @@ function Daily(
         yDomain={[
           0,
           Math.max(
-            budget * 1.2,
+            limits * 1.2,
             ...kinds.flatMap((kind) => spend.daily.kinds[kind]).map((micros) =>
               micros / MICROS_PER_USD
             ),
           ),
         ]}
-        referenceValue={budget}
-        referenceLabel={TEXT.budgetLine(usd(budget))}
+        referenceValue={limits}
+        referenceLabel={TEXT.limitsLine(usd(limits))}
         ariaLabel={SPEND_TEXT.dailyLabel(month)}
         dataTable={false}
         height={220}

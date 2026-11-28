@@ -6,13 +6,7 @@
  * @module
  */
 import type postgres from "postgres"
-import {
-  accountOf,
-  DAILY_BUDGET_USD,
-  DEFAULT_ACCOUNT,
-  type LoadLimits,
-  noAccount,
-} from "@domain/engine"
+import { accountOf, DEFAULT_ACCOUNT, type LoadLimits, noAccount } from "@domain/engine"
 import { RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { readGroupHolds } from "@server/engine-settings/groups.ts"
 import { readPriorities } from "@server/engine-settings/priorities.ts"
@@ -172,7 +166,7 @@ export async function readOwnRuns(tx: postgres.Sql, live: ReadonlySet<string>): 
 }
 
 /**
- * `mirrored` with the pause, budget, lead limits, project stops, focus (in the priorities' order),
+ * `mirrored` with the pause, lead limits, project stops, focus (in the priorities' order),
  * "Focus today" replaced by the new engine's own, the projects' accounts, each held account's reason (`accountStop`) and each project held by its
  * group's daily limit (`readGroupHolds`) added, read
  * inside the tick's transaction, and the ceiling and the load-hold limits too once they are
@@ -189,7 +183,6 @@ export async function ownInputs(
   now: Date,
   live: ReadonlySet<string>,
 ): Promise<Inputs> {
-  const [budget] = await tx<{ usd: number }[]>`SELECT usd FROM daily_budget`
   const accountRows = await tx<{ project: string; account: string }[]>`
     SELECT project, account FROM project_accounts`
   const offered = new Set(
@@ -240,7 +233,6 @@ export async function ownInputs(
       orders,
       planInputs,
       paused: await readOwnPause(tx, now),
-      budgetUsd: budget?.usd ?? DAILY_BUDGET_USD,
       ceiling: ceiling === undefined ? mirrored.ceiling : ceiling,
       loadLimits: loadLimits ?? mirrored.loadLimits,
       limits: new Map(limits.map((row) => [row.project, row.max_leads])),

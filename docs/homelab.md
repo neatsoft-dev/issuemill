@@ -154,7 +154,7 @@ cd /home/spy4x/apps/ringmaster-next &&
 
 The command makes the account an administrator. Reading the engine's pages needs the operator
 role or higher; changing the engine (add a project, answer or undo a "Needs you" row, stop a run,
-set a lead limit or the daily budget) needs the administrator role, since those steer agent runs
+set a lead limit or a group's daily limit) needs the administrator role, since those steer agent runs
 that act with full rights on this machine. An operator or supervisor who tries gets 403
 `ENGINE_ADMIN_ONLY` and nothing changes.
 

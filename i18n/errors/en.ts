@@ -116,9 +116,6 @@ export default {
   "Reason.ATTACHMENT_NOT_FOUND": "This file no longer exists.",
   "Reason.AUTH_REQUIRED": "Your session has ended. Sign in again.",
   "Reason.BILLING_DISABLED": "Billing is turned off.",
-  "Reason.BUDGET_CHANGED":
-    "The daily budget changed since you opened this page. Nothing was saved.",
-  "Reason.BUDGET_INVALID": "Choose a whole number of dollars from 0 to 1000. Nothing was saved.",
   "Reason.CEILING_CHANGED":
     "The lead ceiling changed since you opened this page. Nothing was saved.",
   "Reason.CEILING_INVALID":

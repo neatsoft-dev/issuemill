@@ -159,8 +159,6 @@ const ENGINE_ERROR_CODES: Record<
   PROJECT_NOT_FOUND: "not_found",
   LEAD_LIMIT_INVALID: "bad_request",
   LEAD_LIMIT_CHANGED: "conflict",
-  BUDGET_INVALID: "bad_request",
-  BUDGET_CHANGED: "conflict",
   GROUP_LIMIT_INVALID: "bad_request",
   GROUP_LIMIT_CHANGED: "conflict",
   PAUSE_INVALID: "bad_request",

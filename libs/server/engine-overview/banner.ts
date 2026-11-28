@@ -1,7 +1,7 @@
 import type postgres from "postgres"
 import type { BannerFacts } from "@domain/engine"
 import { readPassPause } from "@server/engine-queue/own-settings.ts"
-import { readBudget } from "./read-budget.ts"
+import { readLimitsSum } from "@server/engine-settings/groups.ts"
 import { isoTime } from "./days.ts"
 import { readRecentRuns } from "./runs.ts"
 
@@ -9,7 +9,7 @@ const DAY_MS = 24 * 60 * 60 * 1000
 
 /**
  * The facts the "Needs you" banner decides from: the pause a pass obeys ({@link readPassPause}), the
- * budget ({@link readBudget}), the runs and headless stalls of the last 24 hours, and the newest
+ * sum of the group limits ({@link readLimitsSum}), the runs and headless stalls of the last 24 hours, and the newest
  * imported session. On a project's page the runs are that project's; everything else is the
  * engine's, as on the old dashboard.
  */
@@ -31,7 +31,7 @@ export async function readBanner(
     now: now.toISOString(),
     paused: await readPassPause(sql),
     todayMicros,
-    budgetUsd: await readBudget(sql),
+    limitsUsd: await readLimitsSum(sql),
     runs: await readRecentRuns(sql, now, project),
     stalls: stalls.map((row) => row.toAt.toISOString()),
     lastImport: isoTime(last?.at ?? null),

@@ -1,4 +1,4 @@
-import { overBudget, usdToMicros } from "./budget.ts"
+import { usdToMicros } from "./budget.ts"
 import type { BannerFacts, BannerRun, EngineOverview } from "./overview.ts"
 
 /**
@@ -29,7 +29,6 @@ export const expensiveRun = (costMicros: number): boolean => costMicros > usdToM
 /** One line of the banner. */
 export type BannerItem =
   | { kind: `paused`; reason: string }
-  | { kind: `over-budget`; todayMicros: number; budgetUsd: number }
   /** A recent run that failed, cost over {@link RUN_ALERT_USD}, or both: one line per run. */
   | { kind: `run`; run: BannerRun; failed: boolean; expensive: boolean }
   | { kind: `stalls`; count: number }
@@ -41,7 +40,7 @@ export interface Banner {
   items: BannerItem[]
 }
 
-const URGENT = new Set<BannerItem[`kind`]>([`paused`, `over-budget`, `run`])
+const URGENT = new Set<BannerItem[`kind`]>([`paused`, `run`])
 
 /**
  * What needs the owner, most urgent first; `null` when nothing does. Runs count when they started
@@ -53,9 +52,6 @@ export function needsYou(facts: BannerFacts): Banner | null {
   const recent = (iso: string) => Date.parse(iso) >= since
   const items: BannerItem[] = []
   if (facts.paused !== null) items.push({ kind: `paused`, reason: facts.paused })
-  if (overBudget(facts.todayMicros, facts.budgetUsd)) {
-    items.push({ kind: `over-budget`, todayMicros: facts.todayMicros, budgetUsd: facts.budgetUsd })
-  }
   for (const run of facts.runs.filter((run) => recent(run.startedAt))) {
     const failed = FAILED_STATUSES.includes(run.status)
     const expensive = expensiveRun(run.costMicros)

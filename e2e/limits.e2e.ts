@@ -9,8 +9,7 @@ import { createGroup, openGroups } from "./fixtures/groups.ts"
 /**
  * Limits (`/limits`, spy4x/ringmaster#288 and spy4x/ringmaster-next#274): `g l` opens it, j and k
  * walk its controls, an arrow sets a project's lead limit with Undo and its row names who changed
- * it, the budget's field saves a new budget with Undo, a limit changed elsewhere after the page
- * loaded survives the page's stale step,
+ * it, a limit changed elsewhere after the page loaded survives the page's stale step,
  * the engine pauses with a reason and resumes through dialogs, the lead ceiling steps with Undo, a
  * live switch asks before it changes, the load limits change from their dialog with Undo, and the page passes axe-core at 390 px without sideways
  * scrolling, with every link at least 44 px tall.
@@ -55,13 +54,6 @@ async function addProject(page: Page, name: string, account: string): Promise<vo
   await expect(page).toHaveURL(`/projects/${name}`)
 }
 
-/** The daily budget now, read with the page's own session. */
-async function budgetNow(page: Page): Promise<number> {
-  const response = await page.request.get(`${appBase}/api/engine/overview`)
-  expect(response.ok(), await response.text()).toBe(true)
-  return (await response.json()).banner.budgetUsd
-}
-
 /** Every axe-core violation inside the page's `<main>`, as `rule: target` lines. */
 async function violationsInMain(page: Page): Promise<string[]> {
   const { violations } = await new AxeBuilder({ page }).include("main").withTags(WCAG_TAGS)
@@ -97,12 +89,11 @@ async function press(page: Page, key: string): Promise<void> {
 }
 
 test.describe("the Limits page", () => {
-  test("g l opens it, j and k walk it, a lead limit and the budget save with Undo, a change made elsewhere survives, and it passes axe-core at 390 px", async ({ page, request }) => {
+  test("g l opens it, j and k walk it, a lead limit saves with Undo, a change made elsewhere survives, and it passes axe-core at 390 px", async ({ page, request }) => {
     test.setTimeout(120_000)
     const email = `e2e-limits-${uuidV7().slice(-8)}@example.com`
     const first = `e2e-${uuidV7().slice(-8)}a`
     const second = `e2e-${uuidV7().slice(-8)}b`
-    let original: number | null = null
     try {
       await signUpAdmin(request, email)
       // An account of this admin's group, so another spec's group never holds it.
@@ -115,7 +106,6 @@ test.describe("the Limits page", () => {
       }
       await signIn(page, email, password)
       for (const name of [first, second]) await addProject(page, name, account)
-      original = await budgetNow(page)
 
       // g l from any page opens Limits.
       await press(page, "g")
@@ -127,13 +117,15 @@ test.describe("the Limits page", () => {
       await expect(firstStepper).toHaveText("Off")
       await expect(secondStepper).toHaveText("Off")
 
-      // j starts at the pause button, then the lead ceiling, the load hold's Change…, the budget and each row's stepper in
-      // the list's order; k goes back. Other specs' projects may sort before these, so the steps
-      // are counted by place in the list (the ceiling is the first spinbutton).
+      // j starts at the pause button, then the lead ceiling, the load hold's Change…, the group's
+      // daily limit and each row's stepper in the list's order; k goes back. Other specs' projects
+      // may sort before these, so the steps are counted by place in the list (the ceiling is the
+      // first spinbutton).
       const pauseButton = page.locator("[data-e2e=limits-pause]")
-      const budgetButton = page.locator("[data-e2e=limits-budget-edit] button")
+      // The admin's group owns the account the projects run on, so its limit is listed.
+      const groupLimitButton = page.locator("[data-e2e^=limits-group-limit-] button")
       const steppers = page.getByRole("spinbutton")
-      await expect(budgetButton).toHaveAccessibleName(/^Change daily budget, now \$/)
+      await expect(groupLimitButton).toHaveCount(1)
       await press(page, "j")
       await expect(pauseButton).toBeFocused()
       await page.keyboard.press("j")
@@ -141,7 +133,7 @@ test.describe("the Limits page", () => {
       await page.keyboard.press("j")
       await expect(page.locator("[data-e2e=limits-load-change]")).toBeFocused()
       await page.keyboard.press("j")
-      await expect(budgetButton).toBeFocused()
+      await expect(groupLimitButton).toBeFocused()
       await page.keyboard.press("j")
       await expect(steppers.nth(1)).toBeFocused()
       await page.keyboard.press("j")
@@ -149,7 +141,7 @@ test.describe("the Limits page", () => {
       await page.keyboard.press("k")
       await expect(steppers.nth(1)).toBeFocused()
       await page.keyboard.press("k")
-      await expect(budgetButton).toBeFocused()
+      await expect(groupLimitButton).toBeFocused()
       await firstStepper.focus()
 
       // An arrow sets the focused row's lead limit at once, with a toast that offers Undo.
@@ -172,22 +164,6 @@ test.describe("the Limits page", () => {
         page.locator("[data-e2e=limits-row]").filter({ hasText: second })
           .locator("[data-e2e=limits-lead-changed]"),
       ).toHaveCount(0)
-
-      // The budget's field saves a new budget on Enter; Undo puts the old one back.
-      const next = original >= 1000 ? original - 1 : original + 1
-      await budgetButton.click()
-      const field = page.locator("[data-e2e=limits-budget-edit] input")
-      await expect(field).toBeFocused()
-      await field.fill(String(next))
-      await field.press("Enter")
-      const budgetToast = page.locator("[data-e2e=budget-toast]")
-      await expect(budgetToast).toContainText(`Daily budget set to $${next}.`)
-      await expect(budgetButton).toBeFocused()
-      expect(await budgetNow(page)).toBe(next)
-      await page.locator("[data-e2e=budget-undo]").click()
-      await expect(budgetToast).toContainText(`Daily budget set to $${original}.`)
-      await expect(budgetButton).toBeFocused()
-      expect(await budgetNow(page)).toBe(original)
 
       // Another tab sets the first project's limit to 2, and this page does not hear of it: the
       // reads its hint asks for get the old list. The page's next step is refused, reads the
@@ -234,16 +210,6 @@ test.describe("the Limits page", () => {
       expect(await shortTargets(page), `targets under 44 px on Limits at 390 px`).toEqual([])
       await page.screenshot({ path: test.info().outputPath(`limits-390.png`), fullPage: true })
     } finally {
-      // The budget is the whole stack's: put it back for the specs after this one.
-      if (original !== null) {
-        const now = await budgetNow(page)
-        if (now !== original) {
-          await callOperation(page, appBase, `engine.budget.set`, {
-            value: original,
-            expected: now,
-          })
-        }
-      }
       await cleanup(request, email)
     }
   })

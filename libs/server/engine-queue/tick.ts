@@ -270,7 +270,7 @@ function startReason(item: QueueItem, stale: boolean, woken: string | null): str
  * and a `would_hold_release` row per held queued release. Then a project that just went live has its
  * old queue holds carried into the new queue (`carry-over.ts`); no live project's old hold is read.
  * Then the stops (paused,
- * budget, the overall ceiling, usage), each one `stopped` row that ends the pass. Then the load hold (`load-hold.ts`): a held pass plans
+ * the overall ceiling), each one `stopped` row that ends the pass. Then the load hold (`load-hold.ts`): a held pass plans
  * nothing, lets only finishing runs through up to its cap, skips every other item, ends with its own
  * `stopped` row unless a ceiling or {@link NO_FOCUS} ended it first, and is recorded in
  * `tick_load_holds`. The focus's parked lead runs it would continue (`parked.ts`, `focus.ts`):

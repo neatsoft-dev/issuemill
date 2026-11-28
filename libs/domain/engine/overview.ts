@@ -15,7 +15,7 @@ export interface EngineOverview {
   /**
    * The project the cards are scoped to; `null` for all projects. A project's page has its own key
    * figures, runs, spend, queue and waiting rows; the banner's runs are its own too, while the
-   * pause, the budget, today's spend, the stalls and the last import stay the engine's.
+   * pause, the group limits' sum, today's spend, the stalls and the last import stay the engine's.
    */
   project: string | null
   /** The projects that have a page, most runs first ({@link projectNames}). */
@@ -313,7 +313,6 @@ export interface SettingChange {
 export interface SettingChanges {
   pause: SettingChange | null
   ceiling: SettingChange | null
-  budget: SettingChange | null
   loadLimits: SettingChange | null
   /** By project name; a project absent has none. */
   leadLimit: Record<string, SettingChange>
@@ -435,31 +434,18 @@ export interface BannerFacts {
   paused: string | null
   /** Today's spend in micros, millionths of a dollar ({@link EngineOverview.todayMicros}). */
   todayMicros: number
-  /** The daily budget in dollars: the stored one, or {@link DAILY_BUDGET_USD}. */
-  budgetUsd: number
+  /**
+   * The sum of the daily limits of the groups that own a Claude account, in whole dollars: the most
+   * the engine may spend today across them all. Each group stops at its own limit; nothing stops at
+   * this sum.
+   */
+  limitsUsd: number
   /** The runs that started in the last 24 hours. */
   runs: BannerRun[]
   /** End times of the headless stalls of the last 24 hours. */
   stalls: string[]
   /** The newest imported session time; `null` when nothing was ever imported. */
   lastImport: string | null
-}
-
-/** The daily budget when none valid is stored, in whole dollars. */
-export const DAILY_BUDGET_USD = 300
-
-/** The highest daily budget the old engine accepts, in whole dollars. */
-export const MAX_DAILY_BUDGET_USD = 1000
-
-/**
- * The daily budget a stored `meta.daily_budget_usd` value means: a whole number of dollars from 0
- * to {@link MAX_DAILY_BUDGET_USD}, digits only, no sign, no leading zero; anything else, or none,
- * is {@link DAILY_BUDGET_USD}.
- */
-export function dailyBudget(stored: string | null): number {
-  if (stored === null || !/^(0|[1-9][0-9]{0,3})$/.test(stored)) return DAILY_BUDGET_USD
-  const usd = Number(stored)
-  return usd <= MAX_DAILY_BUDGET_USD ? usd : DAILY_BUDGET_USD
 }
 
 /**

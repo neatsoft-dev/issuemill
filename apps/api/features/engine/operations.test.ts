@@ -32,7 +32,6 @@ import {
   EngineAccountGroupCommand,
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
-  EngineBudgetSetCommand,
   EngineCeilingSetCommand,
   EngineGroupLimitCommand,
   EngineLoadLimitsSetCommand,
@@ -54,7 +53,6 @@ import {
   createEngineAccountGroupHandler,
   createEngineAnswerHandler,
   createEngineAnswerUndoHandler,
-  createEngineBudgetSetHandler,
   createEngineCeilingSetHandler,
   createEngineGroupLimitHandler,
   createEngineLoadLimitsSetHandler,
@@ -102,7 +100,7 @@ const STATES: Record<string, Exclude<ProjectCheck, `free`>> = {
   seed: `exists`,
   ghost: `no_checkout`,
 }
-/** Today's spend the fake budget store answers, in micro-dollars. */
+/** Today's spend of a group the fake store answers, in micro-dollars. */
 const TODAY_MICROS = 12_500_000
 /** The load limits the fake store starts with: the old engine's defaults. */
 const LIMITS: LoadLimits = { pressure: 40, ci: 4, pressureOther: 20, ciOther: 2, finishCap: 2 }
@@ -120,7 +118,7 @@ const PRIORITIES: Priorities = {
  * the session gate and the idempotency middleware, the real handlers, and stores in memory that
  * behave as Postgres's do: a row answered once is answered already, an answer undone once is
  * undone already, a run asked to stop answers the pending stop again, a name added once exists,
- * and a lead limit (`seed` at 2), the budget ($300) or the load limits ({@link LIMITS}) set to the
+ * and a lead limit (`seed` at 2) or the load limits ({@link LIMITS}) set to the
  * value now writes nothing.
  */
 function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signedIn = true) {
@@ -145,7 +143,6 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   const projectGroups = new Map([[`seed`, OWN_GROUP], [`theirs`, OTHER_GROUP]])
   const groupSets: unknown[][] = []
   const sets: [string, number, number, Audit][] = []
-  const budgetSets: [number, number, Audit, Date][] = []
   const groupLimitSets: [string, number, number, Audit, Date][] = []
   const groupLimits = new Map([[OWN_GROUP, 300], [SPARE_GROUP, 0], [OTHER_GROUP, 50]])
   const pauseSets: [string | null, string | null, Audit, Date | null, Date][] = []
@@ -158,7 +155,6 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   const registered = new Set(Object.keys(STATES))
   const limits = new Map([[`seed`, 2], [`theirs`, 1]])
   const live = new Set<string>()
-  let budget = 300
   let pause: string | null = null
   let ceiling = 0
   let loadLimits: LoadLimits = LIMITS
@@ -278,15 +274,6 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       limits.set(name, value)
       return Promise.resolve({ outcome: `set` as const, change })
     },
-    setBudget: (value: number, expected: number, actor: Audit, at: Date) => {
-      budgetSets.push([value, expected, actor, at])
-      const current = budget
-      if (current !== expected) return Promise.resolve({ outcome: `changed` as const, current })
-      budget = value
-      const change = { budgetUsd: value, previous: current, todayMicros: TODAY_MICROS }
-      const outcome = value === current ? `unchanged` as const : `set` as const
-      return Promise.resolve({ outcome, change })
-    },
     setGroupLimit: (
       group: string,
       value: number,
@@ -403,7 +390,6 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   bus.register(EngineRunMessageCommand, createEngineRunMessageHandler(dependencies))
   bus.register(EngineProjectAddCommand, createEngineProjectAddHandler(dependencies))
   bus.register(EngineProjectLeadLimitCommand, createEngineProjectLeadLimitHandler(dependencies))
-  bus.register(EngineBudgetSetCommand, createEngineBudgetSetHandler(dependencies))
   bus.register(EngineGroupLimitCommand, createEngineGroupLimitHandler(dependencies))
   bus.register(EnginePauseSetCommand, createEnginePauseSetHandler(dependencies))
   bus.register(EngineProjectLiveCommand, createEngineProjectLiveHandler(dependencies))
@@ -423,7 +409,6 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       messageRun: (command) => bus.execute(command),
       addProject: (command) => bus.execute(command),
       setLeadLimit: (command) => bus.execute(command),
-      setBudget: (command) => bus.execute(command),
       setGroupLimit: (command) => bus.execute(command),
       setPause: (command) => bus.execute(command),
       setProjectLive: (command) => bus.execute(command),
@@ -463,7 +448,6 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
     messages,
     adds,
     sets,
-    budgetSets,
     groupLimitSets,
     pauseSets,
     liveSets,
@@ -481,7 +465,6 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       messages,
       adds,
       sets,
-      budgetSets,
       pauseSets,
       liveSets,
       stopSets,
@@ -525,7 +508,6 @@ describe(`engine operations`, () => {
       messageRun: () => Promise.reject(new Error(`not sent`)),
       addProject: () => Promise.reject(new Error(`not sent`)),
       setLeadLimit: () => Promise.reject(new Error(`not sent`)),
-      setBudget: () => Promise.reject(new Error(`not sent`)),
       setGroupLimit: () => Promise.reject(new Error(`not sent`)),
       setPause: () => Promise.reject(new Error(`not sent`)),
       setProjectLive: () => Promise.reject(new Error(`not sent`)),
@@ -544,7 +526,6 @@ describe(`engine operations`, () => {
       [`engine.run.message`, `command`],
       [`engine.project.add`, `command`],
       [`engine.project.lead-limit`, `command`],
-      [`engine.budget.set`, `command`],
       [`engine.pause.set`, `command`],
       [`engine.project.live`, `command`],
       [`engine.project.stop`, `command`],
@@ -675,7 +656,6 @@ const WRITES = [
   [`engine.run.message`, json({ id: RUN_ID, text: `Skip the docs.` })],
   [`engine.project.add`, json({ name: `financy`, account: `neatsoft` })],
   [`engine.project.lead-limit`, json({ name: `seed`, value: 5, expected: 2 })],
-  [`engine.budget.set`, json({ value: 150, expected: 300 })],
   [`engine.pause.set`, json({ value: `away`, expected: null })],
   [`engine.project.live`, json({ name: `seed`, live: true })],
   [`engine.project.stop`, json({ name: `seed`, value: `broken CI`, expected: null })],
@@ -900,7 +880,6 @@ describe(`engine refusals over POST /api/call`, () => {
 })
 
 const limit = (name: unknown, value: unknown, expected: unknown) => json({ name, value, expected })
-const budgetBody = (value: unknown, expected: unknown) => json({ value, expected })
 
 describe(`engine settings operations`, () => {
   it(`adds a free name and answers its repository, with the call's id on the audit row`, async () => {
@@ -931,27 +910,11 @@ describe(`engine settings operations`, () => {
     ])
   })
 
-  it(`sets the budget, today's spend read as of now, and answers the change`, async () => {
-    const { call, budgetSets } = harness()
-    const response = await call(`engine.budget.set`, budgetBody(150, 300))
-
-    expect(await response.json()).toEqual({
-      result: { budgetUsd: 150, previous: 300, todayMicros: TODAY_MICROS },
-    })
-    expect(budgetSets.map(([value, expected, , at]) => [value, expected, at])).toEqual([
-      [150, 300, NOW],
-    ])
-  })
-
-  it(`undoes a lead limit or a budget with the same call, the two numbers swapped`, async () => {
+  it(`undoes a lead limit with the same call, the two numbers swapped`, async () => {
     const { call } = harness()
     await call(`engine.project.lead-limit`, limit(`seed`, 0, 2))
     expect(await (await call(`engine.project.lead-limit`, limit(`seed`, 2, 0))).json()).toEqual({
       result: { name: `seed`, leadLimit: 2, previous: 0, running: 3 },
-    })
-    await call(`engine.budget.set`, budgetBody(0, 300))
-    expect(await (await call(`engine.budget.set`, budgetBody(300, 0))).json()).toEqual({
-      result: { budgetUsd: 300, previous: 0, todayMicros: TODAY_MICROS },
     })
   })
 
@@ -988,17 +951,6 @@ describe(`a retried engine settings call`, () => {
     expect(again).toEqual(first)
     expect(first.result.previous).toBe(2)
     expect(sets).toHaveLength(1)
-  })
-
-  it(`sets the budget once: the same key replays the first change`, async () => {
-    const { call, budgetSets } = harness()
-    const body = budgetBody(150, 300)
-    const first = await (await call(`engine.budget.set`, body, `retry-7`)).json()
-    const again = await (await call(`engine.budget.set`, body, `retry-7`)).json()
-
-    expect(again).toEqual(first)
-    expect(first.result.previous).toBe(300)
-    expect(budgetSets).toHaveLength(1)
   })
 })
 
@@ -1129,55 +1081,6 @@ describe(`engine settings refusals over POST /api/call`, () => {
       expect(error.reason).toBeUndefined()
     }
     expect(sets.map(([name]) => name)).toEqual([`ghost`])
-  })
-
-  it(`answers 409 BUDGET_CHANGED with the budget now in its words and details`, async () => {
-    const { call } = harness()
-    const response = await call(`engine.budget.set`, budgetBody(150, 200))
-
-    expect(await refusal(response)).toMatchObject({
-      status: 409,
-      reason: `BUDGET_CHANGED`,
-      message:
-        `The daily budget changed since you opened this page. It's now $300. Nothing was saved.`,
-      details: { code: `BUDGET_CHANGED`, current: 300 },
-    })
-  })
-
-  it(`answers 400 BUDGET_INVALID for any payload that is no whole number of dollars from 0 to 1000, setting nothing`, async () => {
-    const { call, budgetSets } = harness()
-    const bodies = [
-      budgetBody(-1, 300),
-      budgetBody(1001, 300),
-      budgetBody(1.5, 300),
-      budgetBody(`150`, 300),
-      budgetBody(null, 300),
-      json({ expected: 300 }),
-      json({ value: 150 }),
-      budgetBody(150, -1),
-      budgetBody(150, 1.5),
-      budgetBody(150, `300`),
-      json({ value: 150, expected: 300, project: `seed` }),
-      `null`,
-      `"150"`,
-      `[]`,
-    ]
-    for (const body of bodies) {
-      expect(await refusal(await call(`engine.budget.set`, body)), body.slice(0, 40))
-        .toMatchObject(refused(400, `BUDGET_INVALID`))
-    }
-    expect(ENGINE_ERROR_MESSAGES.BUDGET_INVALID).toBe(
-      `Choose a whole number of dollars from 0 to 1000. Nothing was saved.`,
-    )
-    expect(budgetSets).toEqual([])
-  })
-
-  it(`accepts the budget bounds 0 and 1000, and an expected budget above 1000`, async () => {
-    const { call } = harness()
-    expect((await call(`engine.budget.set`, budgetBody(1000, 300))).status).toBe(200)
-    expect((await call(`engine.budget.set`, budgetBody(0, 1000))).status).toBe(200)
-    // An expected budget no page can show reaches the store, which answers that it is not that.
-    expect((await call(`engine.budget.set`, budgetBody(5, 5000))).status).toBe(409)
   })
 })
 

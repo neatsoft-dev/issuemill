@@ -5,13 +5,13 @@
  * only: nothing here writes, and nothing starts a process. A missing row means the old engine's
  * default; a row whose value it cannot read throws, naming the row. The old engine's usage cache
  * is not read: usage percentages stop nothing here. A pass with a live project replaces the
- * pause, budget, lead limits and focus with the new engine's own: `own-settings.ts`.
+ * pause, lead limits and focus with the new engine's own: `own-settings.ts`.
  *
  * @module
  */
 import type postgres from "postgres"
 import { type } from "arktype"
-import { DAILY_BUDGET_USD, RunMode } from "@domain/engine"
+import { RunMode } from "@domain/engine"
 import { stringList } from "@server/engine-overview/json.ts"
 import { EMPTY_PARK_RUNS, type EndedRun } from "./holds.ts"
 import {
@@ -33,8 +33,6 @@ import type { PendingMerge, RedMain } from "./red-main.ts"
 import { ISSUE_REF } from "./refs.ts"
 import type { ChainItem, MirroredRelease } from "./releases.ts"
 
-/** The highest daily budget the old dashboard accepts. */
-const MAX_DAILY_BUDGET_USD = 1000
 /** The runs that take a lead slot. */
 export const SLOT_MODES = [RunMode.Lead, RunMode.Plan]
 /** A parked run's continuation the old engine refused this often is no longer tried. */
@@ -130,10 +128,6 @@ export function readRelations(sql: postgres.Sql, refs: readonly string[]) {
 export interface Inputs {
   /** Why the pass is paused, or `null`: the old engine's pause, or the own one on a live pass. */
   paused: string | null
-  /** The daily budget in whole dollars. */
-  budgetUsd: number
-  /** What today's runs (the homelab's day) have spent, in millionths of a dollar. */
-  spentMicros: number
   /** The overall lead ceiling, or `null` for none. */
   ceiling: number | null
   /** The focus repositories, `owner/repo`: registered projects with a lead limit above 0. */
@@ -256,7 +250,6 @@ export interface HeldItem {
 const KEYS = [
   `paused`,
   `max_leads`,
-  `daily_budget_usd`,
   PRESSURE_KEY,
   CI_KEY,
   PRESSURE_OTHER_KEY,
@@ -278,14 +271,6 @@ export function runProject(project: string | null, issue: string | null, cwd: st
   if (at === -1) return `other`
   const rest = parts.slice(at + 2)
   return (rest[0] === `worktrees` ? rest[1] : rest[0]) ?? `workspace`
-}
-
-/** The daily budget `value` sets, or the default: a whole number from 0 to 1000, as typed. */
-export function budgetOf(value: string | undefined): number {
-  return value !== undefined && /^(0|[1-9][0-9]{0,3})$/.test(value) &&
-      Number(value) <= MAX_DAILY_BUDGET_USD
-    ? Number(value)
-    : DAILY_BUDGET_USD
 }
 
 /** The ceiling `value` sets: a whole number from 1, else none. */
@@ -501,8 +486,6 @@ export async function readInputs(tx: postgres.TransactionSql, now: Date): Promis
   const { orders, planInputs } = planningOf(meta, focus)
   return {
     paused: meta.get(`paused`) || null,
-    budgetUsd: budgetOf(meta.get(`daily_budget_usd`)),
-    spentMicros: await spentToday(tx, now),
     ceiling: ceilingOf(meta.get(`max_leads`)),
     focus,
     // Compared here, not in SQL: the old engine compares the text byte by byte, a collation may not.

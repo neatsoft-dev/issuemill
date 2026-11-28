@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
-import { type EngineSettings, main, type SettingsStore } from "./cli.ts"
+import { type EngineSettings, main, NO_BUDGET, type SettingsStore } from "./cli.ts"
 
 const NOW = new Date(`2026-11-27T20:00:00Z`)
 const PERSONAL = `019ac9a0-0000-7000-8000-000000000001`
@@ -9,7 +9,6 @@ const TWIN = `019ac9a0-0000-7000-8000-000000000003`
 const TWIN_TOO = `019ac9a0-0000-7000-8000-000000000004`
 
 const settings = (): EngineSettings => ({
-  budget: { usd: 50, todayUsd: 12.5 },
   pause: { reason: null, until: null },
   ceiling: 3,
   loadLimits: { pressure: 80, ci: 6, pressureOther: 60, ciOther: 4, finishCap: 2 },
@@ -55,8 +54,10 @@ const settings = (): EngineSettings => ({
   ],
 })
 
-/** A store over {@link settings} that records every set; `budgetNow` is the budget a set finds. */
-function fakeStore(options: { owner?: number | null; budgetNow?: number } = {}) {
+/**
+ * A store over {@link settings} that records every set; `limitNow` is the group limit a set finds.
+ */
+function fakeStore(options: { owner?: number | null; limitNow?: number } = {}) {
   const calls: { name: string; args: unknown[] }[] = []
   const record = (name: string) => (...args: unknown[]) => {
     calls.push({ name, args })
@@ -65,15 +66,6 @@ function fakeStore(options: { owner?: number | null; budgetNow?: number } = {}) 
   const store = {
     owner: () => Promise.resolve(options.owner === undefined ? 1 : options.owner),
     read: () => Promise.resolve(settings()),
-    setBudget: (value: number, expected: number, ...rest: unknown[]) => {
-      calls.push({ name: `setBudget`, args: [value, expected, ...rest] })
-      const current = options.budgetNow ?? 50
-      if (current !== expected) return Promise.resolve({ outcome: `changed` as const, current })
-      return Promise.resolve({
-        outcome: `set` as const,
-        change: { budget: value, previous: current, todayUsd: 12.5 },
-      })
-    },
     setPause: record(`setPause`),
     setCeiling: record(`setCeiling`),
     setLoadLimits: record(`setLoadLimits`),
@@ -82,7 +74,15 @@ function fakeStore(options: { owner?: number | null; budgetNow?: number } = {}) 
     setProjectStop: record(`setProjectStop`),
     setLeadLimit: record(`setLeadLimit`),
     setProjectAccount: record(`setProjectAccount`),
-    setGroupLimit: record(`setGroupLimit`),
+    setGroupLimit: (group: string, value: number, expected: number, ...rest: unknown[]) => {
+      calls.push({ name: `setGroupLimit`, args: [group, value, expected, ...rest] })
+      const current = options.limitNow ?? expected
+      if (current !== expected) return Promise.resolve({ outcome: `changed` as const, current })
+      return Promise.resolve({
+        outcome: `set` as const,
+        change: { group, limitUsd: value, previous: current, todayMicros: 0 },
+      })
+    },
     createGroup: record(`createGroup`),
     moveAccount: (...args: unknown[]) => {
       calls.push({ name: `moveAccount`, args })
@@ -102,41 +102,53 @@ Deno.test(`no arguments prints every setting the store reads and exits 0`, async
   expect(calls).toEqual([])
 })
 
-Deno.test(`set budget calls the setter as the owner with the budget just read as expected`, async () => {
-  const { store, calls } = fakeStore({ owner: 7 })
+Deno.test(`set budget is refused and points to group-limit, since only groups have dollar limits`, async () => {
+  const { store, calls } = fakeStore()
   const outcome = await run(`set budget 100`, store)
+  expect(outcome).toEqual({ code: 1, body: { success: false, error: NO_BUDGET } })
+  expect(NO_BUDGET).toContain(`set group-limit <dollars> --group <name>`)
+  expect(calls).toEqual([])
+})
+
+Deno.test(`a set calls the setter as the owner with the value just read as expected`, async () => {
+  const { store, calls } = fakeStore({ owner: 7 })
+  const outcome = await run(`set group-limit 100 --group Personal`, store)
   expect(outcome).toEqual({
     code: 0,
-    body: { success: true, output: { budget: 100, previous: 50, todayUsd: 12.5 } },
+    body: {
+      success: true,
+      output: { group: PERSONAL, limitUsd: 100, previous: 150, todayMicros: 0 },
+    },
   })
   expect(calls.length).toBe(1)
-  const [value, expected, actor, now] = calls[0].args as [
+  const [group, value, expected, actor, now] = calls[0].args as [
+    string,
     number,
     number,
     { userId: number; requestId: string },
     Date,
   ]
-  expect([value, expected, actor.userId, now]).toEqual([100, 50, 7, NOW])
+  expect([group, value, expected, actor.userId, now]).toEqual([PERSONAL, 100, 150, 7, NOW])
   // A version 7 UUID, as every id here.
   expect(actor.requestId).toMatch(
     /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
   )
 })
 
-Deno.test(`a budget that changed since the read is refused with the budget now and exit 1`, async () => {
-  const { store } = fakeStore({ budgetNow: 80 })
-  const outcome = await run(`set budget 100`, store)
+Deno.test(`a limit that changed since the read is refused with the limit now and exit 1`, async () => {
+  const { store } = fakeStore({ limitNow: 80 })
+  const outcome = await run(`set group-limit 100 --group Personal`, store)
   expect(outcome.code).toBe(1)
-  expect(outcome.body).toMatchObject({ success: false, code: `BUDGET_CHANGED` })
+  expect(outcome.body).toMatchObject({ success: false, code: `GROUP_LIMIT_CHANGED` })
   expect((outcome.body as { error: string }).error).toContain(`80`)
 })
 
 Deno.test(`a value the API's body refuses exits 1 without calling a setter`, async () => {
-  for (const line of [`set budget abc`, `set budget 1.5`, `set budget -1`, `set budget 99999999`]) {
+  for (const value of [`abc`, `1.5`, `-1`, `99999999`]) {
     const { store, calls } = fakeStore()
-    const outcome = await run(line, store)
+    const outcome = await run(`set group-limit ${value} --group Personal`, store)
     expect(outcome.code).toBe(1)
-    expect(outcome.body).toMatchObject({ success: false, code: `BUDGET_INVALID` })
+    expect(outcome.body).toMatchObject({ success: false, code: `GROUP_LIMIT_INVALID` })
     expect(calls).toEqual([])
   }
   const { store, calls } = fakeStore()
@@ -149,13 +161,13 @@ Deno.test(`a value the API's body refuses exits 1 without calling a setter`, asy
 Deno.test(`an unknown setting, a missing or unknown project and a stray flag exit 1 unwritten`, async () => {
   const cases: [string, string][] = [
     [`set budgets 100`, `unknown setting "budgets"`],
+    [`set ceiling 2 --project seed`, `ceiling takes no --project`],
     [`set lead-limit 2`, `lead-limit needs --project`],
-    [`set budget 100 --project seed`, `budget takes no --project`],
     [`set lead-limit 2 --project nope`, `unknown project "nope"; one of: ringmaster-next, seed`],
     [`set ceiling 2 --until 2026-11-28T08:00:00Z`, `only pause takes --until`],
-    [`set budget 100 --force`, `unknown flag --force`],
-    [`set budget`, `usage: engine:settings`],
-    [`budget 100`, `usage: engine:settings`],
+    [`set ceiling 2 --force`, `unknown flag --force`],
+    [`set ceiling`, `usage: engine:settings`],
+    [`ceiling 2`, `usage: engine:settings`],
   ]
   for (const [line, error] of cases) {
     const { store, calls } = fakeStore()
@@ -168,7 +180,7 @@ Deno.test(`an unknown setting, a missing or unknown project and a stray flag exi
 
 Deno.test(`a set with no live administrator to act as exits 1 unwritten`, async () => {
   const { store, calls } = fakeStore({ owner: null })
-  const outcome = await run(`set budget 100`, store)
+  const outcome = await run(`set ceiling 2`, store)
   expect(outcome.code).toBe(1)
   expect((outcome.body as { error: string }).error).toContain(`no live administrator`)
   expect(calls).toEqual([])
@@ -225,7 +237,7 @@ Deno.test(`group-limit sets the named group's limit with its limit now as expect
 Deno.test(`group-limit without a group, of an unknown or ambiguous one, or a bad value exits 1 unwritten`, async () => {
   const cases: [string, string][] = [
     [`set group-limit 200`, `group-limit needs --group`],
-    [`set budget 100 --group Personal`, `budget takes no --group`],
+    [`set ceiling 2 --group Personal`, `ceiling takes no --group`],
     [
       `set group-limit 200 --group Nope`,
       `unknown group "Nope"; one of: Personal, Work, Twin, Twin`,

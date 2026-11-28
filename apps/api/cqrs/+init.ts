@@ -41,7 +41,6 @@ import {
   EngineAccountGroupCommand,
   EngineAnswerCommand,
   EngineAnswerUndoCommand,
-  EngineBudgetSetCommand,
   EngineCeilingSetCommand,
   EngineGroupLimitCommand,
   EngineLoadLimitsSetCommand,
@@ -121,7 +120,6 @@ import { engineRunMessageHandler } from "@api/cqrs/command-handlers/engine-run-m
 import { engineRunStopHandler } from "@api/cqrs/command-handlers/engine-run-stop.ts"
 import { engineProjectAddHandler } from "@api/cqrs/command-handlers/engine-project-add.ts"
 import { engineProjectLeadLimitHandler } from "@api/cqrs/command-handlers/engine-project-lead-limit.ts"
-import { engineBudgetSetHandler } from "@api/cqrs/command-handlers/engine-budget-set.ts"
 import { engineGroupLimitHandler } from "@api/cqrs/command-handlers/engine-group-limit.ts"
 import { enginePauseSetHandler } from "@api/cqrs/command-handlers/engine-pause-set.ts"
 import { engineProjectLiveHandler } from "@api/cqrs/command-handlers/engine-project-live.ts"
@@ -297,7 +295,6 @@ commandBus.register(EngineRunStopCommand, engineRunStopHandler)
 commandBus.register(EngineRunMessageCommand, engineRunMessageHandler)
 commandBus.register(EngineProjectAddCommand, engineProjectAddHandler)
 commandBus.register(EngineProjectLeadLimitCommand, engineProjectLeadLimitHandler)
-commandBus.register(EngineBudgetSetCommand, engineBudgetSetHandler)
 commandBus.register(EngineGroupLimitCommand, engineGroupLimitHandler)
 commandBus.register(EnginePauseSetCommand, enginePauseSetHandler)
 commandBus.register(EngineProjectLiveCommand, engineProjectLiveHandler)

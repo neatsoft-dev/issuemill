@@ -1,6 +1,6 @@
 /**
  * The report's facts, read from the mirror's `engine_*` tables and `v_slow_steps`
- * (docs/engine-mirror.md), the daily budget set here when there is one (`daily_budget`), and the
+ * (docs/engine-mirror.md), the sum of the group limits (`readLimitsSum`), and the
  * pause a pass obeys (`readPassPause`), read only, in one snapshot: the old `report` command's
  * queries rewritten for Postgres. Text is ordered by bytes (`COLLATE "C"`), as SQLite orders it.
  *
@@ -19,12 +19,12 @@
 import type postgres from "postgres"
 import { type } from "arktype"
 import { readRunResult, RunMode } from "@domain/engine"
-import { readBudget } from "@server/engine-overview/read-budget.ts"
 import { HOLD_MOMENT_MS } from "@server/engine-parity/classify.ts"
 import { spentToday } from "@server/engine-queue/mirror.ts"
 import { readPassPause } from "@server/engine-queue/own-settings.ts"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
 import { RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
+import { readLimitsSum } from "@server/engine-settings/groups.ts"
 import type { Digest, LessonKind, ReportRun, RunAnswer, SlowStep } from "./digest.ts"
 import { isHanded } from "./outcomes.ts"
 
@@ -148,7 +148,7 @@ export function markClosed(refs: readonly string[], closed: ReadonlySet<string>)
  * The window's runs are those that started or ended in it, and every run still running that
  * started before `now`. A fact at or after `now` is left out, so a past `now` reads the window as
  * it was then (the parity report's "Report" section), but for open lessons, the paused flag, the
- * budget and run statuses, which are read as they are now.
+ * group limits and run statuses, which are read as they are now.
  */
 export async function readDigest(
   sql: postgres.Sql,
@@ -438,8 +438,7 @@ export async function readDigest(
         sec: Math.round(row.sec),
       })),
       todayMicros: await spentToday(tx, now),
-      // The budget set here wins over the mirrored one, as on every page.
-      budgetUsd: await readBudget(tx as unknown as postgres.Sql),
+      limitsUsd: await readLimitsSum(tx as unknown as postgres.Sql),
       // The pause a pass obeys: the own one with a live project, else the mirrored one.
       paused: await readPassPause(tx as unknown as postgres.Sql),
       loadHolds,

@@ -45,7 +45,7 @@ export function daysSpan(days: readonly string[], tz = ENGINE_TIME_ZONE): Span {
 
 /**
  * Everything the Spend page shows, in one read-only snapshot so its numbers agree with each other
- * even while a mirror pass commits: today, the budget and the key figures as of `now`, and the
+ * even while a mirror pass commits: today, the group limits' sum and the key figures as of `now`, and the
  * range sections over `asked`, or over the current engine month when it is `null`. The range has
  * at most 62 days (the route checks it), so every read is bounded.
  */
@@ -69,7 +69,7 @@ export async function readEngineSpend(
       range,
       empty: !anyRun && banner.lastImport === null,
       todayMicros,
-      budgetUsd: banner.budgetUsd,
+      limitsUsd: banner.limitsUsd,
       lastImport: banner.lastImport,
       kpis: await readKpis(db, now),
       daily: await readDailyIn(db, days),

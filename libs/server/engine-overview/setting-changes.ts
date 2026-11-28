@@ -1,6 +1,5 @@
 import type postgres from "postgres"
 import {
-  BUDGET_SET_EVENT,
   CEILING_SET_EVENT,
   LEAD_LIMIT_SET_EVENT,
   LOAD_LIMITS_SET_EVENT,
@@ -46,7 +45,7 @@ export async function readSettingChanges(db: postgres.Sql): Promise<SettingChang
     FROM audit_events
     LEFT JOIN users ON users.id = audit_events.actor_user_id
     WHERE audit_events.event_kind IN (
-      ${PAUSE_SET_EVENT}, ${CEILING_SET_EVENT}, ${BUDGET_SET_EVENT},
+      ${PAUSE_SET_EVENT}, ${CEILING_SET_EVENT},
       ${LEAD_LIMIT_SET_EVENT}, ${PROJECT_LIVE_SET_EVENT}, ${LOAD_LIMITS_SET_EVENT}
     )
     ORDER BY audit_events.event_kind, audit_events.details->>'project',
@@ -54,7 +53,6 @@ export async function readSettingChanges(db: postgres.Sql): Promise<SettingChang
   const changes: SettingChanges = {
     pause: null,
     ceiling: null,
-    budget: null,
     loadLimits: null,
     leadLimit: {},
     live: {},
@@ -67,7 +65,6 @@ export async function readSettingChanges(db: postgres.Sql): Promise<SettingChang
     }
     if (row.kind === PAUSE_SET_EVENT) changes.pause = change
     else if (row.kind === CEILING_SET_EVENT) changes.ceiling = change
-    else if (row.kind === BUDGET_SET_EVENT) changes.budget = change
     else if (row.kind === LOAD_LIMITS_SET_EVENT) changes.loadLimits = change
     else if (row.project !== null) {
       const byProject = row.kind === LEAD_LIMIT_SET_EVENT ? changes.leadLimit : changes.live

@@ -11,7 +11,6 @@ import {
   setGroupLimit,
   setProjectGroup,
 } from "@server/engine-settings/groups.ts"
-import { setBudget } from "@server/engine-settings/budget.ts"
 import { setLeadLimit } from "@server/engine-settings/lead-limit.ts"
 import { setPause } from "@server/engine-settings/pause.ts"
 import { setProjectLive } from "@server/engine-settings/live.ts"
@@ -37,7 +36,6 @@ export const engineDependencies: EngineHandlerDependencies = {
   projectGroupOf: async (name) => (await readProjectGroups(sql)).get(name)?.group.id ?? null,
   addProject: (name, account, actor, scope) => addProject(sql, name, account, actor, scope),
   setLeadLimit: (name, value, expected, actor) => setLeadLimit(sql, name, value, expected, actor),
-  setBudget: (value, expected, actor, at) => setBudget(sql, value, expected, actor, at),
   setGroupLimit: (group, value, expected, actor, scope, at) =>
     setGroupLimit(sql, group, value, expected, actor, scope, at),
   setPause: (value, expected, actor, until, at) => setPause(sql, value, expected, actor, until, at),

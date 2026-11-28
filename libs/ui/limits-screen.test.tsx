@@ -1,6 +1,6 @@
 /**
- * The Limits page, `LimitsScreen`, in a happy-dom page: the budget's field (typing, Enter, Escape,
- * a refused text, a conflict), each project's stepper, `j` and `k`, and the loading, error, empty
+ * The Limits page, `LimitsScreen`, in a happy-dom page: a group's daily limit field (typing, Enter,
+ * Escape, a refused text, a conflict), each project's stepper, `j` and `k`, and the loading, error, empty
  * and offline states, and the line under each setting that says who changed it last.
  */
 import { expect } from "@std/expect"
@@ -13,7 +13,6 @@ import type { LoadLimits, ProjectListRow, SettingChanges } from "@domain/engine"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { createFormatters } from "@spy4x/time/format"
 import {
-  BUDGET_EDIT,
   CEILING_ID,
   groupLimitEdit,
   leadLimitId,
@@ -43,6 +42,10 @@ const row = (over: Partial<ProjectListRow> = {}): ProjectListRow => ({
 })
 
 const PROJECTS = [row(), row({ name: `seed`, running: 0, leadLimit: 0 })]
+
+/** The one group the page shows by default, at $300 a day with $42 spent today. */
+const GROUP = `01a1cc62-8ac8-75b4-ba95-0229c4530d00`
+const PERSONAL = { id: GROUP, name: `Personal`, limitUsd: 300, todayMicros: 42_000_000 }
 
 const window = new Window({ url: `http://app.localhost/` })
 const own = {
@@ -79,9 +82,9 @@ afterEach(async () => {
 const formats = createFormatters({ locale: `en-GB`, timeZone: `UTC` })
 
 interface Calls {
-  budgets: number[]
+  saved: number[]
   limits: [string, number][]
-  retried: { budget: number; projects: number }
+  retried: { projects: number }
   pauses: (string | null)[]
   ceilings: number[]
   lives: [string, boolean][]
@@ -89,9 +92,9 @@ interface Calls {
 }
 
 const newCalls = (): Calls => ({
-  budgets: [],
+  saved: [],
   limits: [],
-  retried: { budget: 0, projects: 0 },
+  retried: { projects: 0 },
   pauses: [],
   ceilings: [],
   lives: [],
@@ -111,11 +114,9 @@ async function mount(
     render(
       <FormatContext.Provider value={formats}>
         <LimitsScreen
-          budget={{ budgetUsd: 300, todayMicros: 42_000_000 }}
-          budgetError={null}
-          onRetryBudget={() => calls.retried.budget++}
-          onBudget={(next) => {
-            calls.budgets.push(next)
+          groupLimits={[PERSONAL]}
+          onGroupLimit={(_group, next) => {
+            calls.saved.push(next)
             return Promise.resolve(null)
           }}
           projects={PROJECTS}
@@ -155,9 +156,10 @@ async function mount(
 const all = (e2e: string) => [...document.querySelectorAll(`[data-e2e="${e2e}"]`)]
 const one = (e2e: string) => document.querySelector(`[data-e2e="${e2e}"]`)
 const text = (e2e: string) => (one(e2e)?.textContent ?? ``).replace(/\s+/g, ` `).trim()
+const GROUP_EDIT = groupLimitEdit(GROUP)
 const editButton = () =>
-  document.querySelector<HTMLButtonElement>(`[data-e2e="${BUDGET_EDIT}"] button`)
-const field = () => document.querySelector<HTMLInputElement>(`[data-e2e="${BUDGET_EDIT}"] input`)
+  document.querySelector<HTMLButtonElement>(`[data-e2e="${GROUP_EDIT}"] button`)
+const field = () => document.querySelector<HTMLInputElement>(`[data-e2e="${GROUP_EDIT}"] input`)
 const stepper = (name: string) => document.getElementById(leadLimitId(name))
 const pauseButton = () => document.querySelector<HTMLButtonElement>(`[data-e2e="${PAUSE_BUTTON}"]`)
 const ceiling = () => document.getElementById(CEILING_ID)
@@ -197,11 +199,11 @@ async function press(key: string, target?: Element | null) {
   })
 }
 
-/** Opens the budget's field and types `typed` over the number in it. */
+/** Opens the default group's limit field and types `typed` over the number in it. */
 async function type(typed: string) {
   await click(editButton())
   const input = field()
-  if (!input) throw new Error(`the budget field did not open`)
+  if (!input) throw new Error(`the group limit field did not open`)
   await act(() => {
     input.value = typed
     input.dispatchEvent(new window.Event(`input`, { bubbles: true }) as unknown as Event)
@@ -214,15 +216,15 @@ const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)))
 describe(`The Limits page`, () => {
   it(`gives today's spend its own direction, so a right-to-left page reads it in order`, async () => {
     await mount()
-    expect(one(`limits-spent`)?.getAttribute(`dir`)).toBe(`auto`)
+    expect(one(`limits-group-spent`)?.getAttribute(`dir`)).toBe(`auto`)
   })
 
-  it(`titles the page and shows the budget, today's spend and each project in the API's order`, async () => {
+  it(`titles the page and shows a group's limit, its spend today and each project in the API's order`, async () => {
     await mount()
     expect(text(`page-title`)).toBe(`Limits`)
     expect(document.body.textContent).toContain(`What the lead may spend and run`)
-    expect(text(`limits-spent`)).toBe(`$42 spent today`)
-    expect(editButton()?.getAttribute(`aria-label`)).toBe(`Change daily budget, now $300`)
+    expect(text(`limits-group-spent`)).toBe(`$42 spent today`)
+    expect(editButton()?.getAttribute(`aria-label`)).toBe(`Change Personal's daily limit, now $300`)
     expect(editButton()?.textContent).toBe(`$300`)
     const rows = all(`limits-row`)
     expect(rows.map((row) => row.querySelector(`dt`)?.textContent)).toEqual([`financy`, `seed`])
@@ -423,18 +425,18 @@ describe(`The Claude accounts`, () => {
   })
 })
 
-describe(`The daily budget`, () => {
+describe(`A group's daily limit field`, () => {
   it(`opens with the number selected, saves the typed number once on Enter and gives focus back`, async () => {
     const calls = await mount()
     await click(editButton())
     expect(field()?.value).toBe(`$300`)
-    expect(field()?.getAttribute(`aria-label`)).toBe(`Daily budget in dollars`)
+    expect(field()?.getAttribute(`aria-label`)).toBe(`Personal's daily limit in dollars`)
     expect(focused()).toBe(nameOf(field()))
     await press(`Escape`, field())
     await type(`150`)
     await press(`Enter`, field())
     await settle()
-    expect(calls.budgets).toEqual([150])
+    expect(calls.saved).toEqual([150])
     expect(field()).toBeNull()
     expect(focused()).toBe(nameOf(editButton()))
   })
@@ -447,10 +449,10 @@ describe(`The daily budget`, () => {
     await type(`$300`)
     await press(`Enter`, field())
     await settle()
-    expect(calls.budgets).toEqual([])
+    expect(calls.saved).toEqual([])
   })
 
-  it(`sends nothing for the budget it has, however it is written`, async () => {
+  it(`sends nothing for the limit it has, however it is written`, async () => {
     const calls = await mount()
     for (const typed of [`300`, `300.00`, `$ 300`]) {
       await type(typed)
@@ -458,7 +460,7 @@ describe(`The daily budget`, () => {
       await settle()
       expect(field()).toBeNull()
     }
-    expect(calls.budgets).toEqual([])
+    expect(calls.saved).toEqual([])
   })
 
   for (const typed of [`abc`, `1001`, `150.5`, `-1`, `1e3`, `99999`]) {
@@ -467,7 +469,7 @@ describe(`The daily budget`, () => {
       await type(typed)
       await press(`Enter`, field())
       await settle()
-      expect(calls.budgets).toEqual([])
+      expect(calls.saved).toEqual([])
       expect(field()?.value).toBe(typed)
       const said = document.getElementById(field()!.getAttribute(`aria-describedby`)!)
       expect(said?.textContent).toBe(BUDGET_TEXT.budgetInvalid)
@@ -485,59 +487,59 @@ describe(`The daily budget`, () => {
     await type(`1000`)
     await press(`Enter`, field())
     await settle()
-    expect(calls.budgets).toEqual([0, 1000])
+    expect(calls.saved).toEqual([0, 1000])
   })
 
-  it(`after a conflict shows the budget now in the open field once the read has it, and Enter keeps it`, async () => {
+  it(`after a conflict shows the limit now in the open field once the read has it, and Enter keeps it`, async () => {
     const message =
-      `The daily budget changed since you opened this page. It's now $200. Nothing was saved.`
+      `Personal's daily limit changed since you opened this page. It's now $200. Nothing was saved.`
     const calls = await mount({
-      onBudget: (next) => {
-        calls.budgets.push(next)
+      onGroupLimit: (_group, next) => {
+        calls.saved.push(next)
         return Promise.resolve(message)
       },
     })
     await type(`150`)
     await press(`Enter`, field())
     await settle()
-    expect(calls.budgets).toEqual([150])
+    expect(calls.saved).toEqual([150])
     expect(field()?.value).toBe(`150`)
     // The page's read now holds 200: the field shows it, and Enter keeps it and sends nothing more.
-    await mount({ budget: { budgetUsd: 200, todayMicros: 42_000_000 } }, calls)
+    await mount({ groupLimits: [{ ...PERSONAL, limitUsd: 200 }] }, calls)
     expect(field()?.value).toBe(`$200`)
     expect(focused()).toBe(nameOf(field()))
     const said = document.getElementById(field()!.getAttribute(`aria-describedby`)!)
     expect(said?.textContent).toBe(message)
     await press(`Enter`, field())
     await settle()
-    expect(calls.budgets).toEqual([150])
+    expect(calls.saved).toEqual([150])
     expect(field()).toBeNull()
   })
 
-  it(`after a conflict whose read arrived before the answer shows the budget now at once`, async () => {
-    const message = `The daily budget changed since you opened this page.`
+  it(`after a conflict whose read arrived before the answer shows the limit now at once`, async () => {
+    const message = `Personal's daily limit changed since you opened this page.`
     const calls: Calls = newCalls()
-    const onBudget = async (next: number) => {
-      calls.budgets.push(next)
-      await mount({ budget: { budgetUsd: 200, todayMicros: 42_000_000 }, onBudget }, calls)
+    const onGroupLimit = async (_group: string, next: number) => {
+      calls.saved.push(next)
+      await mount({ groupLimits: [{ ...PERSONAL, limitUsd: 200 }], onGroupLimit }, calls)
       return message
     }
-    await mount({ onBudget }, calls)
+    await mount({ onGroupLimit }, calls)
     await type(`150`)
     await press(`Enter`, field())
     await settle()
     expect(field()?.value).toBe(`$200`)
-    expect(text(BUDGET_EDIT)).toContain(message)
+    expect(text(GROUP_EDIT)).toContain(message)
   })
 
-  it(`keeps the typed number after a refusal while the budget stays the same`, async () => {
-    await mount({ onBudget: () => Promise.resolve(BUDGET_TEXT.budgetFailed) })
+  it(`keeps the typed number after a refusal while the limit stays the same`, async () => {
+    await mount({ onGroupLimit: () => Promise.resolve(BUDGET_TEXT.budgetFailed) })
     await type(`150`)
     await press(`Enter`, field())
     await settle()
     expect(field()?.value).toBe(`150`)
     expect(focused()).toBe(nameOf(field()))
-    expect(text(BUDGET_EDIT)).toContain(BUDGET_TEXT.budgetFailed)
+    expect(text(GROUP_EDIT)).toContain(BUDGET_TEXT.budgetFailed)
   })
 })
 
@@ -622,7 +624,7 @@ describe(`The group limits`, () => {
   })
 
   it(`draws no group limits before a read carries them`, async () => {
-    await mount()
+    await mount({ groupLimits: undefined })
     expect(one(`limits-groups`)).toBeNull()
   })
 })
@@ -677,10 +679,10 @@ async function typeReason(typed: string) {
 describe(`The engine group`, () => {
   it(`comes first, with the pause running, a quiet Pause… button and the ceiling's stepper`, async () => {
     await mount()
-    const groups = all(`limits-engine`).concat(all(`limits-budget`), all(`limits-leads`))
+    const groups = all(`limits-engine`).concat(all(`limits-groups`), all(`limits-leads`))
     expect(groups.map((group) => group.querySelector(`h2, h3`)?.textContent)).toEqual([
       `Engine`,
-      `Daily budget`,
+      `Group limits`,
       `Lead limits`,
     ])
     expect(text(`limits-engine`)).toContain(
@@ -851,7 +853,7 @@ describe(`The live switches`, () => {
 })
 
 describe(`j and k`, () => {
-  it(`move focus from the pause button, the ceiling and the budget through each stepper and back, stopping at the ends, past the live switches`, async () => {
+  it(`move focus from the pause button, the ceiling and a group's limit through each stepper and back, stopping at the ends, past the live switches`, async () => {
     await mount()
     await press(`j`)
     expect(focused()).toBe(nameOf(pauseButton()))
@@ -875,7 +877,7 @@ describe(`j and k`, () => {
     expect(focused()).toBe(nameOf(pauseButton()))
   })
 
-  it(`start from the last limit on k, and do nothing while the budget field is open or single keys are off`, async () => {
+  it(`start from the last limit on k, and do nothing while a limit field is open or single keys are off`, async () => {
     await mount()
     await press(`k`)
     expect(focused()).toBe(nameOf(stepper(`seed`)))
@@ -891,11 +893,11 @@ describe(`j and k`, () => {
 })
 
 describe(`The Limits page's other states`, () => {
-  it(`shows the budget as text offline, disables each stepper, and says why once`, async () => {
+  it(`shows a group's limit as text offline, disables each stepper, and says why once`, async () => {
     const calls = await mount({ online: false })
     expect(text(`limits-offline`)).toBe(`You're offline. Connect to change limits.`)
     expect(editButton()).toBeNull()
-    expect(text(`${BUDGET_EDIT}-text`)).toBe(`$300`)
+    expect(text(`${GROUP_EDIT}-text`)).toBe(`$300`)
     for (const name of [`financy`, `seed`]) {
       expect(stepper(name)?.getAttribute(`aria-disabled`)).toBe(`true`)
       expect(stepper(name)?.getAttribute(`aria-describedby`)).toBe(LIMITS_OFFLINE_ID)
@@ -930,14 +932,14 @@ describe(`The Limits page's other states`, () => {
     expect(add?.textContent).toBe(`Add project`)
     expect(add?.getAttribute(`href`)).toBe(`/projects/new`)
     expect(all(`limits-row`).length).toBe(0)
-    // In a card like the budget's, not a dashed box of its own beside it.
+    // In a card like the other groups', not a dashed box of its own beside it.
     expect(one(`limits-empty`)?.classList.contains(`pc-card`)).toBe(true)
     expect(one(`limits-empty`)?.querySelector(`.border-dashed`)).toBeNull()
   })
 
   it(`shows nothing for 300 ms, then four skeleton rows in one status named Loading limits`, async () => {
     using time = new FakeTime()
-    await mount({ budget: null, projects: null, engine: null })
+    await mount({ groupLimits: undefined, projects: null, engine: null })
     const loading = all(`limits-loading`)
     expect(loading.length).toBe(1)
     expect(loading[0].getAttribute(`role`)).toBe(`status`)
@@ -947,56 +949,33 @@ describe(`The Limits page's other states`, () => {
     expect(loading[0].children.length).toBe(0)
     await act(() => time.tick(1))
     expect(loading[0].children.length).toBe(1)
-    expect(all(`limits-budget`).length).toBe(0)
+    expect(all(`limits-groups`).length).toBe(0)
   })
 
   it(`gives each group its own error and Try again when its read failed`, async () => {
     const calls = await mount({
-      budget: null,
-      budgetError: `HTTP 502`,
+      groupLimits: undefined,
       projects: null,
       engine: null,
       projectsError: `HTTP 502`,
     })
-    expect(text(`limits-budget`)).toContain(
-      `Couldn't load the daily budget. Check your connection, then try again.`,
-    )
     // The engine and load hold groups come from the projects read, so they show its error too.
     for (const group of [`limits-engine`, `limits-load`, `limits-leads`]) {
       expect(text(group)).toContain(
         `Couldn't load projects. Check your connection, then try again.`,
       )
     }
-    const [engine, load, budget, projects] = all(`limits-error`).map((e) =>
-      e.querySelector(`button`)!
-    )
-    await click(budget)
+    const [engine, load, projects] = all(`limits-error`).map((e) => e.querySelector(`button`)!)
     await click(projects)
     await click(engine)
     await click(load)
-    expect(calls.retried).toEqual({ budget: 1, projects: 3 })
+    expect(calls.retried).toEqual({ projects: 3 })
     // Each error spans the column, like the cards, rather than a narrower centred box.
     for (const error of all(`limits-error`)) {
       expect(error.querySelector(`[role=alert]`)?.className.split(` `)).toEqual(
         expect.arrayContaining([`mx-0`, `max-w-none`, `self-stretch`, `text-start`]),
       )
     }
-  })
-
-  it(`keeps the other group when one read failed`, async () => {
-    await mount({ budget: null, budgetError: `HTTP 502` })
-    expect(all(`limits-row`).length).toBe(2)
-    expect(all(`limits-error`).length).toBe(1)
-    await mount({
-      budget: { budgetUsd: 300, todayMicros: 42_000_000 },
-      budgetError: null,
-      projects: null,
-      engine: null,
-    })
-    expect(editButton()).not.toBeNull()
-    // The engine and load hold groups wait for the projects read, as the lead limits do.
-    expect(all(`limits-loading`).length).toBe(3)
-    expect(pauseButton()).toBeNull()
   })
 })
 
@@ -1007,7 +986,6 @@ describe(`Who changed each setting last`, () => {
   const NONE: SettingChanges = {
     pause: null,
     ceiling: null,
-    budget: null,
     loadLimits: null,
     leadLimit: {},
     live: {},
@@ -1021,19 +999,17 @@ describe(`Who changed each setting last`, () => {
     expect(document.body.textContent).not.toContain(`Changed by`)
   })
 
-  it(`names the person under each engine and budget setting, with when in a time`, async () => {
+  it(`names the person under each engine setting, with when in a time`, async () => {
     using _time = new FakeTime(NOW)
     await mount({
       changes: {
         ...NONE,
         pause: person(`Ada Lovelace`),
         ceiling: person(`owner@example.com`),
-        budget: person(`Grace Hopper`),
       },
     })
     expect(text(`limits-pause-changed`)).toBe(`Changed by Ada Lovelace, 3 days ago`)
     expect(text(`limits-ceiling-changed`)).toBe(`Changed by owner@example.com, 3 days ago`)
-    expect(text(`limits-budget-changed`)).toBe(`Changed by Grace Hopper, 3 days ago`)
     expect(one(`limits-pause-changed`)?.querySelector(`time`)?.getAttribute(`datetime`)).toBe(AT)
     // A long name wraps rather than scrolls. Its `translate="no"` is checked in Chromium
     // (e2e/limits.e2e.ts): happy-dom has no `translate` property, so Preact drops a `false` one.
@@ -1095,11 +1071,11 @@ describe(`The load hold`, () => {
 
   it(`comes second, after Engine, with the five limits as text and a quiet Change… button`, async () => {
     await mount({ engine: ENGINE })
-    const groups = all(`limits-engine`).concat(all(`limits-load`), all(`limits-budget`))
+    const groups = all(`limits-engine`).concat(all(`limits-load`), all(`limits-groups`))
     expect(groups.map((group) => group.querySelector(`h2, h3`)?.textContent)).toEqual([
       `Engine`,
       `Load hold`,
-      `Daily budget`,
+      `Group limits`,
     ])
     expect(text(`limits-load`)).toContain(
       `When the machine or CI is busy, the engine holds new runs. Runs already going finish.`,
@@ -1303,7 +1279,6 @@ describe(`The load hold`, () => {
     const changes: SettingChanges = {
       pause: null,
       ceiling: null,
-      budget: null,
       loadLimits: { at: `2026-11-12T10:00:00.000Z`, by: `Ada Lovelace`, engine: false },
       leadLimit: {},
       live: {},
@@ -1313,7 +1288,7 @@ describe(`The load hold`, () => {
     expect(describedText(change())).toBe(`Only an admin changes the engine.`)
   })
 
-  it(`is one j and k stop, after the ceiling and before the budget`, async () => {
+  it(`is one j and k stop, after the ceiling and before the group limits`, async () => {
     await mount({ engine: ENGINE })
     await press(`j`)
     await press(`j`)
