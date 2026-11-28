@@ -62,8 +62,8 @@ Migration `2026_12_16_0048_goal_own_tables.sql` makes `v_session_kind` and `v_go
 engines, since the old one stopped on 2026-11-19
 ([spy4x/ringmaster-next#265](https://github.com/spy4x/ringmaster-next/issues/265)):
 
-- A session whose id is a new-engine run (`runs`) is `headless`, so `v_sessions`, `v_output` and
-  `v_goal`'s review rounds count it.
+- A session whose id is a new-engine run (`runs`) is `headless`, so `v_sessions` and `v_goal`'s
+  review rounds count it. `v_output`'s spend still splits by the old engine's runs only.
 - `merged_issues` adds each issue a new-engine run finished in a live project: a `queue_items`
   row with a `last_run_status`, done, or dropped as closed while it still holds a parked run's
   merges (the tick merged them and GitHub closed the issue). A row carried over from the old
@@ -72,8 +72,28 @@ engines, since the old one stopped on 2026-11-19
   known, and the run outcomes add the new engine's lead runs. A run in both tables counts once, as
   the mirror's row.
 
-With rows of the new engine, these two views and the ones that read them no longer match the old
-file, so `engine:compare` reports them as different.
+Migration `t_2026_11_28_012156_goal_new_engine_prs.sql` counts the new engine's pull requests
+([spy4x/ringmaster-next#445](https://github.com/spy4x/ringmaster-next/issues/445)):
+
+- `v_own_prs` lists every PR the new engine names, as a lower-case URL with the issue it worked
+  on: a run's `result.prs`, its `result.merge` and a queue item's `merges` (`owner/repo#n`).
+- A merged PR in `v_output`, and so `v_goal`'s `merged_prs` and `changed_lines`, is `headless`
+  when the session that opened it is a run of either engine (a run in both tables once) or when
+  the new engine names it, and `interactive` when only an interactive session opened it. A PR
+  neither opened by a session nor named by the new engine is not counted.
+- A new-engine issue in `merged_issues` lands on the day the last merged PR its runs or queue
+  item name merged, and on the day its row was last updated when they name none. An issue of the
+  mirrored queue stays on its row's day.
+- `v_goal`'s `red_main` counts red periods, not red merges. Per repository, in merge order, only
+  a settled `main_ci` counts (`success`, `failure`, `error`); a red one after a `success`, or the
+  first settled merge, starts a period on its day. `canceled`, `none`, `pending` and an empty
+  result neither start nor end one. `v_red_main` still lists every red merge, as the old file
+  does.
+
+With rows of the new engine, these views and the ones that read them no longer match the old
+file, so `engine:compare` reports them as different. `v_goal`'s `red_main` differs on the old
+engine's rows too, by design, so `engine:compare` leaves that column out
+(`libs/server/engine-mirror/compare.ts`, `BY_DESIGN`).
 
 Three functions give SQLite's results:
 

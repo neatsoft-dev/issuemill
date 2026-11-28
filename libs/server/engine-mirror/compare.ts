@@ -39,6 +39,13 @@ export { ENGINE_TIME_ZONE } from "@domain/engine"
  */
 const TOLERANT: Record<string, readonly string[]> = { v_session_rollup: [`tree_cost_usd`] }
 
+/**
+ * Columns Postgres counts differently by design, so they are not compared: `v_goal.red_main`
+ * counts red periods, one per run of red merges in a repository, where the old engine counts
+ * every red merge (spy4x/ringmaster-next#445).
+ */
+const BY_DESIGN: Record<string, readonly string[]> = { v_goal: [`red_main`] }
+
 /** How far apart a tolerant number may be, relative to its size. */
 export const RELATIVE_TOLERANCE = 1e-9
 
@@ -100,7 +107,8 @@ function close(a: unknown, b: unknown): boolean {
 /**
  * The rows only one side has, compared as multisets: the views' `ORDER BY` leaves ties in any
  * order, so the order is not compared. Tolerant columns are matched within
- * {@link RELATIVE_TOLERANCE}; every other value must be equal.
+ * {@link RELATIVE_TOLERANCE}, columns counted differently by design are not compared, and every
+ * other value must be equal.
  */
 export function diffRows(
   view: string,
@@ -108,8 +116,9 @@ export function diffRows(
   postgres: ViewRow[],
 ): { onlySqlite: ViewRow[]; onlyPostgres: ViewRow[] } {
   const tolerant = TOLERANT[view] ?? []
+  const skipped = [...tolerant, ...BY_DESIGN[view] ?? []]
   const keyOf = (row: ViewRow) =>
-    JSON.stringify(Object.entries(row).map(([name, value]) => tolerant.includes(name) ? 0 : value))
+    JSON.stringify(Object.entries(row).map(([name, value]) => skipped.includes(name) ? 0 : value))
   const buckets = new Map<string, ViewRow[]>()
   for (const row of sqlite) buckets.set(keyOf(row), [...buckets.get(keyOf(row)) ?? [], row])
   const onlyPostgres: ViewRow[] = []

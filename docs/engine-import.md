@@ -123,7 +123,8 @@ and the row.
 Then the pass reads whether each recent merge broke the default branch: the combined status of
 its merge commit, where the push pipeline reports, with `gh api repos/<repo>/commits/<sha>/status`,
 as the old engine's `refreshMainCi` did (`libs/server/engine-import/main-ci.ts`). It fills
-`engine_pr_stats.main_ci`, which `v_red_main` and `v_goal`'s `red_main` count.
+`engine_pr_stats.main_ci`, whose red merges `v_red_main` lists and whose red periods `v_goal`'s
+`red_main` counts ([engine-mirror-views.md](engine-mirror-views.md#the-views)).
 
 - It reads up to 50 MERGED rows with a merge commit, merged in the 3 days before the pass, whose
   `main_ci` is empty or `pending`: earliest merge first, then by URL compared byte for byte.

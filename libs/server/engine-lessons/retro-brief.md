@@ -45,7 +45,7 @@ limiting the output with `-n` and `--since`. Run folders and their logs are in `
    `gh pr list -R spy4x/ringmaster --state merged --search "retro"`), and the open measurement
    issues in both (`gh issue list -R spy4x/ringmaster-next --state open --search "retro"` and the
    same with `-R spy4x/ringmaster`), against the numbers before and after it: merged issues per
-   $100 spent, reverts, red `main` after a merge, reviewer rounds per PR. A fix that hurts quality
+   $100 spent, reverts, red `main` periods, reviewer rounds per PR. A fix that hurts quality
    is reverted even when it is cheaper: file a `p2-high` issue in spy4x/ringmaster-next to revert
    it. Splitting an issue into steps raises merged issues without more work done, so judge each
    fix also by merged PRs and changed lines per $100 (`merged_prs`, `changed_lines` and `cost_usd`

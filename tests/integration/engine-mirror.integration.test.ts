@@ -623,7 +623,8 @@ Deno.test("every view gives the same rows in SQLite and in Postgres", async () =
     expect(goal).toEqual([
       { day: `2026-11-03`, reverts: 0, red_main: 1 },
       { day: `2026-11-11`, reverts: 1, red_main: 0 },
-      { day: `2026-11-12`, reverts: 0, red_main: 2 },
+      // PRs 102 and 101 merge red one after the other: one red period, not two red merges.
+      { day: `2026-11-12`, reverts: 0, red_main: 1 },
     ])
     db.close()
   })
@@ -823,7 +824,7 @@ async function timerPass(db: DatabaseSync, sql: postgres.Sql) {
   return { prs, changed: result.output.filter((l) => l.inserted || l.updated || l.deleted) }
 }
 
-/** The views that read the filled fields: `v_red_main`, and `v_goal`'s reverts and red merges. */
+/** The views that read the filled fields: `v_red_main`, and `v_goal`'s reverts. */
 const PR_VIEWS = [`v_red_main`, `v_goal`]
 
 Deno.test("the timer's pass fills the PR title, merge commit and main CI Postgres lacks, announces them, and red merges and reverts match", async () => {

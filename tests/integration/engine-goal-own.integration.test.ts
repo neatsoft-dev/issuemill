@@ -8,7 +8,9 @@ import { applyMigrations } from "./migrations.ts"
 
 /**
  * `v_session_kind` and `v_goal` count the new engine's own tables (`runs`, `queue_items`) beside
- * the mirror's `engine_*` ones, a run or an issue in both once (docs/engine-mirror.md). Needs
+ * the mirror's `engine_*` ones, a run or an issue in both once (docs/engine-mirror.md); `v_output`
+ * counts the PRs the new engine opened or names as headless, and `v_goal` puts an issue on the day
+ * its PR merged and counts red periods (docs/engine-mirror-views.md). Needs
  * `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME`; it fails when they are missing rather than
  * skipping.
  */
@@ -48,16 +50,17 @@ async function ownRun(
     costMicros?: number | null
     estimateMicros?: number
     result?: postgres.JSONValue
+    issue?: string
   } = {},
 ): Promise<string> {
   const id = over.id ?? uuidV7()
   const status = over.status ?? 2
   await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
-      max_turns, started_at, ended_at, status, cost_micros, estimate_micros, result)
+      max_turns, started_at, ended_at, status, cost_micros, estimate_micros, result, issue)
     VALUES (${id}, 'lead', ${over.mode ?? 3}, 'opus', 'medium', '/home/me/sync/code', 600,
       1000000, 10, ${NOON}, ${status === 1 ? null : NOON}, ${status},
       ${over.costMicros === undefined ? 1_000_000 : over.costMicros}, ${over.estimateMicros ?? 0},
-      ${over.result === undefined ? null : sql.json(over.result)})`
+      ${over.result === undefined ? null : sql.json(over.result)}, ${over.issue ?? null})`
   return id
 }
 
@@ -92,19 +95,76 @@ const project = (sql: postgres.Sql, name: string, shadow: boolean) =>
 async function ownItem(
   sql: postgres.Sql,
   issue: string,
-  over: { status?: number; lastRunStatus?: number | null; reason?: string; merges?: unknown } = {},
+  over: {
+    status?: number
+    lastRunStatus?: number | null
+    reason?: string
+    merges?: unknown
+    updatedAt?: Date
+  } = {},
 ) {
   await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, reason,
       merges, last_run_status, planned_at, updated_at)
     VALUES (${uuidV7()}, ${issue}, ${issue.split(`/`)[1].split(`#`)[0]}, 'Own item', 'backlog', 1,
       ${over.status ?? 6}, ${over.reason ?? null},
       ${over.merges === undefined ? null : sql.json(over.merges as postgres.JSONValue)},
-      ${over.lastRunStatus === undefined ? 2 : over.lastRunStatus}, ${NOON}, ${NOON})`
+      ${over.lastRunStatus === undefined ? 2 : over.lastRunStatus}, ${NOON},
+      ${over.updatedAt ?? NOON})`
 }
 
-async function mirroredDone(sql: postgres.Sql, issue: string) {
+async function mirroredDone(sql: postgres.Sql, issue: string, updatedAt = NOON) {
   await sql`INSERT INTO engine_queue (issue, title, source, rank, status, planned_at, updated_at)
-    VALUES (${issue}, 't', 'backlog', 1, 'done', ${NOON}, ${NOON})`
+    VALUES (${issue}, 't', 'backlog', 1, 'done', ${NOON}, ${updatedAt})`
+}
+
+/** Noon of an engine day, plus `minutes`: merges of one day keep the order of their minutes. */
+const noonOf = (day: string, minutes = 0) =>
+  new Date(new Date(`${day}T05:00:00.000Z`).getTime() + minutes * 60_000)
+
+const prUrl = (n: number, repo = `spy4x/ringmaster-next`) => `https://github.com/${repo}/pull/${n}`
+
+/** A PR's row in `engine_pr_stats`, merged at noon of `DAY` with 10 + 2 changed lines. */
+async function pr(
+  sql: postgres.Sql,
+  n: number,
+  over: { repo?: string; state?: string; mergedAt?: Date; mainCi?: string | null } = {},
+) {
+  const repo = over.repo ?? `spy4x/ringmaster-next`
+  await sql`INSERT INTO engine_pr_stats (url, repo, number, state, merged_at, additions, deletions,
+      checked_at, main_ci)
+    VALUES (${prUrl(n, repo)}, ${repo}, ${n}, ${over.state ?? `MERGED`},
+      ${over.mergedAt ?? NOON}, 10, 2, ${NOON}, ${over.mainCi ?? null})`
+}
+
+/** The session that opened a PR, as `engine_session_prs` records it. */
+const opened = (sql: postgres.Sql, sessionId: string, url: string) =>
+  sql`INSERT INTO engine_session_prs (session_id, url, at) VALUES (${sessionId}, ${url}, ${NOON})`
+
+/** `v_output`'s merged PRs and changed lines on `DAY`, by kind. */
+async function output(sql: postgres.Sql) {
+  const rows = await sql`SELECT kind, merged_prs::int, changed_lines::int FROM v_output
+    WHERE day = ${DAY} AND merged_prs > 0 ORDER BY kind`
+  return rows.map((row) => ({ ...row }))
+}
+
+/** `v_goal`'s days with merged issues. */
+async function issueDays(sql: postgres.Sql) {
+  const rows = await sql`SELECT day, merged_issues::int FROM v_goal WHERE merged_issues > 0
+    ORDER BY day`
+  return rows.map((row) => ({ ...row }))
+}
+
+/** `v_goal`'s days with red mains. */
+async function redDays(sql: postgres.Sql) {
+  const rows = await sql`SELECT day, red_main::int FROM v_goal WHERE red_main > 0 ORDER BY day`
+  return rows.map((row) => ({ ...row }))
+}
+
+/** Merges into one repository on `DAY`, one minute apart, with these main CI results. */
+async function merges(sql: postgres.Sql, results: (string | null)[], repo?: string, from = 1) {
+  for (const [i, mainCi] of results.entries()) {
+    await pr(sql, from + i, { repo, mainCi, mergedAt: noonOf(DAY, i) })
+  }
 }
 
 async function kindOf(sql: postgres.Sql, id: string) {
@@ -260,5 +320,226 @@ Deno.test(`a new-engine read or write run is no lead run outcome`, async () => {
     await ownRun(sql, { mode: 1 })
     await ownRun(sql, { mode: 2 })
     expect(await goal(sql)).toMatchObject({ runs_done: 0, runs_parked: 0 })
+  })
+})
+
+const HEADLESS_ONE = [{ kind: `headless`, merged_prs: 1, changed_lines: 12 }]
+
+Deno.test(`a merged PR a new-engine run opened is headless, counted once`, async () => {
+  await withSchema(async (sql) => {
+    await opened(sql, await ownRun(sql), prUrl(1))
+    await pr(sql, 1)
+    expect(await output(sql)).toEqual(HEADLESS_ONE)
+  })
+})
+
+Deno.test(`a merged PR a mirrored run opened stays headless`, async () => {
+  await withSchema(async (sql) => {
+    await opened(sql, await mirroredRun(sql), prUrl(1))
+    await pr(sql, 1)
+    expect(await output(sql)).toEqual(HEADLESS_ONE)
+  })
+})
+
+Deno.test(`a merged PR opened by a run in both engines' tables counts once`, async () => {
+  await withSchema(async (sql) => {
+    const both = await mirroredRun(sql)
+    await ownRun(sql, { id: both })
+    await opened(sql, both, prUrl(1))
+    await pr(sql, 1)
+    expect(await output(sql)).toEqual(HEADLESS_ONE)
+  })
+})
+
+Deno.test(`a merged PR no session opened is headless when a new-engine run names it`, async () => {
+  await withSchema(async (sql) => {
+    await ownRun(sql, { result: { prs: [prUrl(1)] } })
+    await pr(sql, 1)
+    expect(await output(sql)).toEqual(HEADLESS_ONE)
+  })
+})
+
+Deno.test(`a merged PR an interactive session opened is headless when a new-engine run names it`, async () => {
+  await withSchema(async (sql) => {
+    await opened(sql, uuidV7(), prUrl(1))
+    await ownRun(sql, { result: { prs: [prUrl(1)] } })
+    await pr(sql, 1)
+    expect(await output(sql)).toEqual(HEADLESS_ONE)
+  })
+})
+
+Deno.test(`a merged PR only an interactive session opened is interactive`, async () => {
+  await withSchema(async (sql) => {
+    await opened(sql, uuidV7(), prUrl(1))
+    await pr(sql, 1)
+    expect(await output(sql)).toEqual([{ kind: `interactive`, merged_prs: 1, changed_lines: 12 }])
+  })
+})
+
+Deno.test(`a merged PR no session opened and the new engine never names is not counted`, async () => {
+  await withSchema(async (sql) => {
+    await ownRun(sql, { result: { prs: [prUrl(2)] } })
+    await pr(sql, 1)
+    expect(await output(sql)).toEqual([])
+  })
+})
+
+Deno.test(`a PR a new-engine run names that is not merged is not counted`, async () => {
+  await withSchema(async (sql) => {
+    await ownRun(sql, { result: { prs: [prUrl(1)] } })
+    await pr(sql, 1, { state: `OPEN` })
+    expect(await output(sql)).toEqual([])
+  })
+})
+
+Deno.test(`a run's PR URL matches whatever its letter case and surrounding spaces`, async () => {
+  await withSchema(async (sql) => {
+    await ownRun(sql, { result: { prs: [` HTTPS://github.com/Spy4x/Ringmaster-next/pull/1 `] } })
+    await pr(sql, 1)
+    expect(await output(sql)).toEqual(HEADLESS_ONE)
+  })
+})
+
+Deno.test(`a PR a run's or a queue item's merge list names as owner/repo#n is headless`, async () => {
+  await withSchema(async (sql) => {
+    await ownRun(sql, { result: { merge: [{ pr: `spy4x/ringmaster-next#1`, head: `a` }] } })
+    await ownItem(sql, `spy4x/ringmaster-next#9`, {
+      status: 3,
+      merges: [{ pr: `Spy4x/Ringmaster-next#2`, head: `b` }],
+    })
+    await pr(sql, 1)
+    await pr(sql, 2)
+    expect(await output(sql)).toEqual([{ kind: `headless`, merged_prs: 2, changed_lines: 24 }])
+  })
+})
+
+Deno.test(`v_goal shows the day's headless merged PRs and changed lines, not interactive ones`, async () => {
+  await withSchema(async (sql) => {
+    await ownRun(sql, { result: { prs: [prUrl(1), prUrl(2)] } })
+    await opened(sql, uuidV7(), prUrl(3))
+    for (const n of [1, 2, 3]) await pr(sql, n)
+    const [row] = await sql`SELECT merged_prs::int, changed_lines::int FROM v_goal
+      WHERE day = ${DAY}`
+    expect({ ...row }).toEqual({ merged_prs: 2, changed_lines: 24 })
+  })
+})
+
+const ISSUE = `spy4x/ringmaster-next#1`
+
+Deno.test(`a new-engine issue lands on the day its PR merged, not the day its row changed`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, `ringmaster-next`, false)
+    await ownItem(sql, ISSUE, { updatedAt: noonOf(`2026-11-22`) })
+    await ownRun(sql, { issue: ISSUE, result: { prs: [prUrl(1)] } })
+    await pr(sql, 1, { mergedAt: noonOf(`2026-11-21`) })
+    expect(await issueDays(sql)).toEqual([{ day: `2026-11-21`, merged_issues: 1 }])
+  })
+})
+
+Deno.test(`an issue with two merged PRs lands on the later merge's day`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, `ringmaster-next`, false)
+    await ownItem(sql, ISSUE, { updatedAt: noonOf(`2026-11-24`) })
+    await ownRun(sql, { issue: ISSUE, result: { prs: [prUrl(2)] } })
+    await ownRun(sql, { issue: ISSUE, result: { prs: [prUrl(1)] } })
+    await pr(sql, 1, { mergedAt: noonOf(`2026-11-21`) })
+    await pr(sql, 2, { mergedAt: noonOf(`2026-11-23`) })
+    expect(await issueDays(sql)).toEqual([{ day: `2026-11-23`, merged_issues: 1 }])
+  })
+})
+
+Deno.test(`an issue whose runs name only an unmerged PR lands on its row's day`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, `ringmaster-next`, false)
+    await ownItem(sql, ISSUE, { updatedAt: noonOf(`2026-11-22`) })
+    await ownRun(sql, { issue: ISSUE, result: { prs: [prUrl(1)] } })
+    await pr(sql, 1, { state: `OPEN`, mergedAt: noonOf(`2026-11-21`) })
+    expect(await issueDays(sql)).toEqual([{ day: `2026-11-22`, merged_issues: 1 }])
+  })
+})
+
+Deno.test(`an issue with no PR at all lands on its row's day`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, `ringmaster-next`, false)
+    await ownItem(sql, ISSUE, { updatedAt: noonOf(`2026-11-22`) })
+    await ownRun(sql, { issue: ISSUE })
+    expect(await issueDays(sql)).toEqual([{ day: `2026-11-22`, merged_issues: 1 }])
+  })
+})
+
+Deno.test(`an issue finds its runs' PRs whatever the issue's letter case`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, `ringmaster-next`, false)
+    await ownItem(sql, ISSUE, { updatedAt: noonOf(`2026-11-22`) })
+    await ownRun(sql, { issue: `Spy4x/Ringmaster-next#1`, result: { prs: [prUrl(1)] } })
+    await pr(sql, 1, { mergedAt: noonOf(`2026-11-21`) })
+    expect(await issueDays(sql)).toEqual([{ day: `2026-11-21`, merged_issues: 1 }])
+  })
+})
+
+Deno.test(`a mirrored done item stays on its row's day, whatever PR a run names`, async () => {
+  await withSchema(async (sql) => {
+    await mirroredDone(sql, ISSUE, noonOf(`2026-11-22`))
+    await ownRun(sql, { issue: ISSUE, result: { prs: [prUrl(1)] } })
+    await pr(sql, 1, { mergedAt: noonOf(`2026-11-21`) })
+    expect(await issueDays(sql)).toEqual([{ day: `2026-11-22`, merged_issues: 1 }])
+  })
+})
+
+Deno.test(`one red merge is one red main on its day`, async () => {
+  await withSchema(async (sql) => {
+    await merges(sql, [`failure`])
+    expect(await redDays(sql)).toEqual([{ day: DAY, red_main: 1 }])
+  })
+})
+
+Deno.test(`red merges after a green one are one red period`, async () => {
+  await withSchema(async (sql) => {
+    await merges(sql, [`success`, `failure`, `error`])
+    expect(await redDays(sql)).toEqual([{ day: DAY, red_main: 1 }])
+  })
+})
+
+Deno.test(`a green merge between two red ones ends the period, so the second starts another`, async () => {
+  await withSchema(async (sql) => {
+    await merges(sql, [`failure`, `success`, `failure`])
+    expect(await redDays(sql)).toEqual([{ day: DAY, red_main: 2 }])
+  })
+})
+
+Deno.test(`a canceled main CI neither ends nor starts a red period`, async () => {
+  await withSchema(async (sql) => {
+    await merges(sql, [`failure`, `canceled`, `failure`])
+    expect(await redDays(sql)).toEqual([{ day: DAY, red_main: 1 }])
+  })
+})
+
+Deno.test(`an unsettled main CI (none, pending or empty) neither ends nor starts a red period`, async () => {
+  await withSchema(async (sql) => {
+    await merges(sql, [`failure`, `none`, `pending`, null, `failure`])
+    expect(await redDays(sql)).toEqual([{ day: DAY, red_main: 1 }])
+  })
+})
+
+Deno.test(`red merges in two repositories are two red periods`, async () => {
+  await withSchema(async (sql) => {
+    await merges(sql, [`failure`], `spy4x/seed`)
+    await merges(sql, [`failure`], `spy4x/ringmaster-next`, 2)
+    expect(await redDays(sql)).toEqual([{ day: DAY, red_main: 2 }])
+  })
+})
+
+Deno.test(`a red period spanning two days counts once, on the day it started`, async () => {
+  await withSchema(async (sql) => {
+    await pr(sql, 1, { mainCi: `failure`, mergedAt: noonOf(`2026-11-21`) })
+    await pr(sql, 2, { mainCi: `failure`, mergedAt: noonOf(`2026-11-22`) })
+    expect(await redDays(sql)).toEqual([{ day: `2026-11-21`, red_main: 1 }])
+  })
+})
+
+Deno.test(`green merges alone are no red main`, async () => {
+  await withSchema(async (sql) => {
+    await merges(sql, [`success`, `success`])
+    expect(await redDays(sql)).toEqual([])
   })
 })

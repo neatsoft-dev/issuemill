@@ -9,6 +9,15 @@ Deno.test("rows are compared as multisets: order does not count, a duplicate doe
   expect(diffRows(`v_daily_spend`, [a, a], [a, b])).toEqual({ onlySqlite: [a], onlyPostgres: [b] })
 })
 
+Deno.test("v_goal's red_main, red periods in Postgres, is not compared; its other columns are", () => {
+  const sqlite = { day: `2026-11-12`, reverts: 0, red_main: 2 }
+  const periods = { ...sqlite, red_main: 1 }
+  expect(diffRows(`v_goal`, [sqlite], [periods])).toEqual({ onlySqlite: [], onlyPostgres: [] })
+  const reverted = { ...periods, reverts: 1 }
+  expect(diffRows(`v_goal`, [sqlite], [reverted]).onlyPostgres).toEqual([reverted])
+  expect(diffRows(`v_red_main`, [sqlite], [periods]).onlyPostgres).toEqual([periods])
+})
+
 Deno.test("only a tolerant column may differ in its last digits, and only a little", () => {
   const sqlite = { id: `s`, tree_cost_usd: 0.30000000000000004, cost_usd: 0.1 }
   const close = { ...sqlite, tree_cost_usd: 0.3 }
