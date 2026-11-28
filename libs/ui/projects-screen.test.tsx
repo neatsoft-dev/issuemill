@@ -240,6 +240,18 @@ describe(`Projects' rows`, () => {
 })
 
 describe(`Projects' states`, () => {
+  it(`says offline that the projects shown are a copy, with the time the server sent them`, async () => {
+    await mount({ online: false, readAt: `2026-11-12T10:00:00.000Z`, error: `Failed to fetch` })
+    expect(one(`projects-offline`)?.textContent).toBe(
+      `You're offline. Showing projects as of 10:00. Live updates resume when you're back online.`,
+    )
+    expect(rows().length).toBe(PROJECTS.length)
+    expect(one(`projects-error`)).toBeNull()
+    await act(() => render(null, root!))
+    await mount({ readAt: `2026-11-12T10:00:00.000Z` })
+    expect(one(`projects-offline`)).toBeNull()
+  })
+
   it(`shows nothing for 300 ms while loading, then a skeleton`, async () => {
     using time = new FakeTime()
     await mount({ projects: null })

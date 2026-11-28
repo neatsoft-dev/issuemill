@@ -8,6 +8,8 @@ import {
   type RunsQuery,
   runsReadPath,
 } from "./engine-runs.ts"
+import { memoryDevice } from "./memory-reads.ts"
+import { READ_KEYS } from "./read-keys.ts"
 
 const row = (n: number) =>
   ({ id: `01a1cd00-0000-7000-8000-${String(n).padStart(12, `0`)}`, status: `done` }) as RunListRow
@@ -15,16 +17,19 @@ const RUN = row(10)
 const FORMAT = { locale: `en-GB`, timeZone: `Asia/Ho_Chi_Minh` }
 const QUERY: RunsQuery = { filters: NO_FILTERS, format: FORMAT }
 
+/** A list of `runs`, with `next` when more are left. */
+const list = (runs: RunListRow[], next: string | null = null): EngineRunList => ({
+  runs,
+  next,
+  total: runs.length,
+  counts: { status: {}, project: {}, kind: {} },
+  choices: { status: [], project: [], kind: [] },
+})
+
 /** An answer of `runs`, with `next` when more are left. */
 const page = (runs: RunListRow[], next: string | null = null): EngineRunsRead => ({
   ok: true,
-  list: {
-    runs,
-    next,
-    total: runs.length,
-    counts: { status: {}, project: {}, kind: {} },
-    choices: { status: [], project: [], kind: [] },
-  } satisfies EngineRunList,
+  list: list(runs, next),
 })
 
 /** A store whose reads wait until the test settles them, in any order. */
@@ -278,5 +283,86 @@ describe(`runsReadPath`, () => {
     const sent = params(runsReadPath(ask(today), NOW))
     expect(sent.since).toBe(new Date(new Date(NOW).setHours(0, 0, 0, 0)).toISOString())
     expect(sent.q).toHaveLength(200)
+  })
+})
+
+describe(`engine runs store on the device`, () => {
+  const BLOCKED: RunsQuery = { ...QUERY, filters: { ...NO_FILTERS, status: [`blocked`] } }
+  const keyOf = (query: RunsQuery) => READ_KEYS.engineRuns(JSON.stringify(query))
+
+  /** A store over a device in memory, whose reads wait until the test settles them. */
+  function onDevice() {
+    const device = memoryDevice()
+    const pending: ((read: EngineRunsRead) => void)[] = []
+    const data = createEngineRunsStore(
+      { read: () => new Promise((settle) => pending.push(settle)) },
+      device.device,
+    )
+    return { ...device, data, pending }
+  }
+
+  it(`shows the device's copy of the query before the server answers`, async () => {
+    const { data, save } = onDevice()
+    save(keyOf(QUERY), list([RUN]))
+    void data.setQuery(QUERY)
+    data.open()
+    await tick()
+    expect(data.runs.value).toEqual([RUN])
+    expect(data.answered.value).toEqual(NO_FILTERS)
+  })
+
+  it(`replaces the copy with the server's answer, and keeps that answer for the next visit`, async () => {
+    const { data, pending, save, copies } = onDevice()
+    save(keyOf(QUERY), list([row(1)]))
+    void data.setQuery(QUERY)
+    data.open()
+    await tick()
+    pending[0](page([RUN]))
+    await tick()
+    expect(data.runs.value).toEqual([RUN])
+    expect((copies.get(keyOf(QUERY))?.value as EngineRunList).runs).toEqual([RUN])
+  })
+
+  it(`drops an answer older than a later read, and a copy that arrives after an answer`, async () => {
+    const { data, pending, save } = onDevice()
+    save(keyOf(QUERY), list([row(1)]))
+    void data.setQuery(QUERY)
+    data.open()
+    void data.refresh()
+    pending[1](page([RUN]))
+    await tick()
+    pending[0](page([row(2)]))
+    await tick()
+    expect(data.runs.value).toEqual([RUN])
+  })
+
+  it(`shows each query's own copy`, async () => {
+    const { data, pending, save } = onDevice()
+    save(keyOf(QUERY), list([row(1)]))
+    save(keyOf(BLOCKED), list([row(2)]))
+    void data.setQuery(QUERY)
+    data.open()
+    await tick()
+    pending[0](page([row(1)]))
+    await tick()
+    void data.setQuery(BLOCKED)
+    await tick()
+    expect(data.runs.value).toEqual([row(2)])
+    expect(data.answered.value).toEqual(BLOCKED.filters)
+  })
+
+  it(`shows no copy after a sign-out`, async () => {
+    const { data, pending, signOut, copies } = onDevice()
+    void data.setQuery(QUERY)
+    data.open()
+    pending[0](page([RUN]))
+    await tick()
+    expect(copies.has(keyOf(QUERY))).toBe(true)
+    data.reset()
+    await signOut()
+    void data.refresh()
+    await tick()
+    expect(data.runs.value).toBeNull()
+    expect(copies.size).toBe(0)
   })
 })

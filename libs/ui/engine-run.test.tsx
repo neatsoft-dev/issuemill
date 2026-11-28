@@ -143,6 +143,21 @@ describe(`EngineRunScreen`, () => {
     expect(text(markup)).toContain(`$1.25 so far`)
   })
 
+  it(`says offline that a running run is a copy: no "Working now", no live timeline, a stopped clock`, () => {
+    const events = [{ at: NOW, kind: `note`, detail: `Read the issue.` }]
+    const offline = html({ run: page({ events }), online: false })
+    expect(text(offline)).toContain(
+      `You're offline. Showing this run as of 22:00. Live updates resume when you're back online.`,
+    )
+    expect(offline).not.toContain(`data-e2e="engine-run-meaning"`)
+    // The duration ends at the moment of the read (21:00 to 22:00), not at the browser's clock.
+    expect(text(offline)).toContain(`· 1 h ·`)
+    expect(offline).not.toContain(`data-timeline-state`)
+    const online = html({ run: page({ events }) })
+    expect(online).not.toContain(`engine-run-offline`)
+    expect(online).toContain(`data-e2e="engine-run-meaning"`)
+  })
+
   it(`shows the status's meaning as visible text under the badge, not only as a tooltip`, () => {
     const markup = html({ run: page({ status: `failed`, endedAt: NOW }) })
     const meaning = markup.match(/data-e2e="engine-run-meaning"[^>]*>([^<]*)</)?.[1]

@@ -22,6 +22,7 @@ import { IconPlus } from "@spy4x/preact-icons"
 import type { Formatters } from "@spy4x/time/format"
 import type { AccountUsage, ProjectListRow } from "@domain/engine"
 import { usdMicros } from "./engine-overview-text.ts"
+import { OfflineCopy } from "./engine-parts.tsx"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
 import { type Navigate, PROJECT_NEW_PATH } from "./progressive.tsx"
 import { PROJECT_ADD_TEXT } from "./project-add-text.ts"
@@ -37,6 +38,7 @@ export const PROJECTS_TEXT = {
   queued: `Queued`,
   needsYou: `Needs you`,
   spend: `Spend · 7 days`,
+  offlineWhat: `projects`,
   emptyTitle: `No projects yet`,
   emptyBody: `Add a project so the lead can work on its issues.`,
   loading: `Loading projects`,
@@ -84,6 +86,10 @@ export interface ProjectsScreenProps {
   /** A project's page. */
   projectHref: (name: string) => string
   navigate?: Navigate
+  /** Whether the device is online; offline, the page says its rows are a copy. Left out: online. */
+  online?: boolean
+  /** When the server sent the rows shown (ISO), or `null` while none are shown. */
+  readAt?: string | null
   /** Whether single-key shortcuts (`j`, `k`) are on. */
   singleKeys?: boolean
 }
@@ -145,6 +151,19 @@ function ReadError({ onRetry }: { onRetry: () => void }): JSX.Element {
   )
 }
 
+/** Offline, the notice that the rows are a copy; online, the last read's failure, if any. */
+function Problem(
+  { online = true, readAt = null, error, onRetry }: Pick<
+    ProjectsScreenProps,
+    `online` | `readAt` | `error` | `onRetry`
+  >,
+): JSX.Element | null {
+  if (!online && readAt !== null) {
+    return <OfflineCopy what={PROJECTS_TEXT.offlineWhat} at={readAt} dataE2E="projects-offline" />
+  }
+  return error !== null ? <ReadError onRetry={onRetry} /> : null
+}
+
 /** The Projects page; see the module's comment. */
 export function ProjectsScreen(props: ProjectsScreenProps): JSX.Element {
   const { projects, error, onRetry, navigate } = props
@@ -153,7 +172,7 @@ export function ProjectsScreen(props: ProjectsScreenProps): JSX.Element {
   else if (projects.length === 0) {
     body = (
       <>
-        {error !== null ? <ReadError onRetry={onRetry} /> : null}
+        <Problem {...props} />
         <div data-e2e="projects-empty">
           <EmptyState
             title={PROJECTS_TEXT.emptyTitle}
@@ -176,7 +195,7 @@ export function ProjectsScreen(props: ProjectsScreenProps): JSX.Element {
   } else {
     body = (
       <>
-        {error !== null ? <ReadError onRetry={onRetry} /> : null}
+        <Problem {...props} />
         <ProjectsTable {...props} projects={projects} />
       </>
     )

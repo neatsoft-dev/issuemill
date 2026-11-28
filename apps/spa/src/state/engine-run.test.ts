@@ -2,6 +2,11 @@ import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import type { EngineRunPage } from "@domain/engine"
 import { createEngineRunStore, type EngineRunRead } from "./engine-run.ts"
+import { memoryDevice } from "./memory-reads.ts"
+import { READ_KEYS } from "./read-keys.ts"
+
+/** Lets a settled read, and the device's copy, reach the store. */
+const tick = () => new Promise((settle) => setTimeout(settle, 0))
 
 const A = `01a1cd00-0000-7000-8000-00000000000a`
 const B = `01a1cd00-0000-7000-8000-00000000000b`
@@ -24,7 +29,7 @@ describe(`engine run store`, () => {
     data.open(A)
     expect(pending.map((p) => p.id)).toEqual([A])
     pending[0].settle({ ok: true, run: RUN })
-    await Promise.resolve()
+    await tick()
     expect(data.run.value).toBe(RUN)
   })
 
@@ -43,11 +48,11 @@ describe(`engine run store`, () => {
     const { data, pending } = store()
     data.open(A)
     pending[0].settle({ ok: true, run: RUN })
-    await Promise.resolve()
+    await tick()
     void data.refresh()
     const later = { ...RUN, activity: `Opening the PR.` }
     pending[1].settle({ ok: true, run: later })
-    await Promise.resolve()
+    await tick()
     expect(data.run.value?.activity).toBe(`Opening the PR.`)
   })
 
@@ -55,10 +60,10 @@ describe(`engine run store`, () => {
     const { data, pending } = store()
     data.open(A)
     pending[0].settle({ ok: true, run: RUN })
-    await Promise.resolve()
+    await tick()
     void data.refresh()
     pending[1].settle({ ok: false, error: `Server error` })
-    await Promise.resolve()
+    await tick()
     expect(data.run.value).toBe(RUN)
     expect(data.error.value).toBe(`Server error`)
   })
@@ -67,10 +72,10 @@ describe(`engine run store`, () => {
     const { data, pending } = store()
     data.open(A)
     pending[0].settle({ ok: true, run: RUN })
-    await Promise.resolve()
+    await tick()
     void data.refresh()
     pending[1].settle({ ok: false, missing: true })
-    await Promise.resolve()
+    await tick()
     expect(data.missing.value).toBe(A)
     expect(data.run.value).toBeNull()
   })
@@ -81,9 +86,9 @@ describe(`engine run store`, () => {
     void data.refresh()
     const newer = { ...RUN, now: `2026-11-12T10:05:00.000Z` }
     pending[1].settle({ ok: true, run: newer })
-    await Promise.resolve()
+    await tick()
     pending[0].settle({ ok: true, run: RUN })
-    await Promise.resolve()
+    await tick()
     expect(data.run.value).toBe(newer)
   })
 
@@ -91,14 +96,14 @@ describe(`engine run store`, () => {
     const { data, pending } = store()
     const close = data.open(A)
     pending[0].settle({ ok: true, run: RUN })
-    await Promise.resolve()
+    await tick()
     void data.refresh()
     close()
     data.open(B)
     expect(data.run.value).toBeNull()
     expect(pending.map((p) => p.id)).toEqual([A, A, B])
     pending[1].settle({ ok: true, run: RUN })
-    await Promise.resolve()
+    await tick()
     expect(data.run.value).toBeNull()
   })
 
@@ -107,7 +112,7 @@ describe(`engine run store`, () => {
     data.open(A)
     data.reset()
     pending[0].settle({ ok: true, run: RUN })
-    await Promise.resolve()
+    await tick()
     expect(data.run.value).toBeNull()
   })
 
@@ -122,13 +127,13 @@ describe(`engine run store`, () => {
     const { data, pending } = store()
     data.open(A)
     pending[0].settle({ ok: true, run: { ...RUN, stop: null } })
-    await Promise.resolve()
+    await tick()
     void data.refresh()
     const stop = { askedAt: RUN.now, deadline: `2026-11-12T10:10:00.000Z`, now: false }
     data.applyStop(A, stop)
     expect(data.run.value?.stop).toEqual(stop)
     pending[1].settle({ ok: true, run: { ...RUN, stop: null } })
-    await Promise.resolve()
+    await tick()
     expect(data.run.value?.stop).toEqual(stop)
   })
 
@@ -136,7 +141,7 @@ describe(`engine run store`, () => {
     const { data, pending } = store()
     data.open(A)
     pending[0].settle({ ok: true, run: { ...RUN, stop: null } })
-    await Promise.resolve()
+    await tick()
     data.applyStop(B, { askedAt: RUN.now, deadline: null, now: true })
     expect(data.run.value?.stop).toBeNull()
   })
@@ -147,13 +152,13 @@ describe(`engine run store`, () => {
     const { data, pending } = store()
     data.open(A)
     pending[0].settle({ ok: true, run: { ...RUN, needsYou } })
-    await Promise.resolve()
+    await tick()
     void data.refresh()
     const answer = { id: `a`, kind: `answer` as const, option: `Ship`, note: null, at: RUN.now }
     data.applyAnswer(`ask-1`, answer)
     expect(data.run.value?.needsYou[0].answer).toEqual(answer)
     pending[1].settle({ ok: true, run: { ...RUN, needsYou } })
-    await Promise.resolve()
+    await tick()
     expect(data.run.value?.needsYou[0].answer).toEqual(answer)
   })
 
@@ -162,12 +167,83 @@ describe(`engine run store`, () => {
     const { data, pending } = store()
     data.open(A)
     pending[0].settle({ ok: true, run: { ...RUN, needsYou } })
-    await Promise.resolve()
+    await tick()
     void data.refresh()
     data.applyAnswer(`ask-2`, { id: `a`, kind: `answer`, option: `Ship`, note: null, at: RUN.now })
     expect(data.run.value?.needsYou[0].answer).toBeNull()
     pending[1].settle({ ok: true, run: { ...RUN, activity: `Later.`, needsYou } })
-    await Promise.resolve()
+    await tick()
     expect(data.run.value?.activity).toBe(`Later.`)
+  })
+})
+
+describe(`engine run store on the device`, () => {
+  const LATER = { ...RUN, activity: `Later.` }
+
+  /** A store over a device in memory, whose reads wait until the test settles them. */
+  function onDevice() {
+    const device = memoryDevice()
+    const pending: ((read: EngineRunRead) => void)[] = []
+    const data = createEngineRunStore(
+      { read: () => new Promise((settle) => pending.push(settle)) },
+      device.device,
+    )
+    return { ...device, data, pending }
+  }
+
+  it(`shows the device's copy of the run before the server answers`, async () => {
+    const { data, save } = onDevice()
+    save(READ_KEYS.engineRun(A), RUN)
+    data.open(A)
+    await tick()
+    expect(data.run.value).toEqual(RUN)
+  })
+
+  it(`replaces the copy with the server's answer, and keeps that answer for the next visit`, async () => {
+    const { data, pending, save, copies } = onDevice()
+    save(READ_KEYS.engineRun(A), RUN)
+    data.open(A)
+    await tick()
+    pending[0]({ ok: true, run: LATER })
+    await tick()
+    expect(data.run.value).toEqual(LATER)
+    expect(copies.get(READ_KEYS.engineRun(A))?.value).toEqual(LATER)
+  })
+
+  it(`drops an answer older than a later read`, async () => {
+    const { data, pending } = onDevice()
+    data.open(A)
+    void data.refresh()
+    pending[1]({ ok: true, run: LATER })
+    await tick()
+    pending[0]({ ok: true, run: RUN })
+    await tick()
+    expect(data.run.value).toEqual(LATER)
+  })
+
+  it(`shows each run's own copy`, async () => {
+    const { data, pending, save } = onDevice()
+    save(READ_KEYS.engineRun(B), { ...RUN, id: B })
+    data.open(A)
+    pending[0]({ ok: true, run: RUN })
+    await tick()
+    data.open(B)
+    await tick()
+    expect(data.run.value?.id).toBe(B)
+  })
+
+  it(`shows no copy after a sign-out`, async () => {
+    const { data, pending, signOut, copies } = onDevice()
+    const close = data.open(A)
+    pending[0]({ ok: true, run: RUN })
+    await tick()
+    expect(copies.has(READ_KEYS.engineRun(A))).toBe(true)
+    close()
+    data.reset()
+    await signOut()
+    data.open(A)
+    await tick()
+    expect(data.run.value).toBeNull()
+    expect(copies.size).toBe(0)
   })
 })

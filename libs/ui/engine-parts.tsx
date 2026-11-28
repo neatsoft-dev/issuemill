@@ -7,18 +7,32 @@
  */
 import { Fragment, type JSX } from "preact"
 import { Badge } from "@spy4x/preact-ui/badge"
+import { useFormat } from "@spy4x/preact-ui/format"
+import { Notice } from "@spy4x/preact-ui/notice"
 import { isolate } from "@spy4x/preact-ui/bdi"
 import { StatusMark } from "@spy4x/preact-ui/status-mark"
 import { UsageMeter } from "@spy4x/preact-ui/usage-meter"
 import { issueUrl, prLink, usdToMicros } from "@domain/engine"
 import {
   issueNumber,
+  offlineAsOf,
   queueStatus,
   type StatusLabel,
   usdMicros,
   waitingBadge,
 } from "./engine-overview-text.ts"
 import { BUDGET_WARN_PERCENT } from "./now-text.ts"
+
+/**
+ * The warning an engine page shows offline over the copy it shows: what it shows, and the time
+ * `at` (ISO) the server sent it, so the page never passes for live.
+ */
+export function OfflineCopy(
+  { what, at, dataE2E }: { what: string; at: string; dataE2E: string },
+): JSX.Element {
+  const format = useFormat()
+  return <Notice tone="warning" data-e2e={dataE2E}>{offlineAsOf(what, format.time(at))}</Notice>
+}
 
 /** The house focus ring for inline links. */
 export const LINK =

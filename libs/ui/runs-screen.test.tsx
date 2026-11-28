@@ -387,6 +387,18 @@ describe(`Runs' keys`, () => {
 })
 
 describe(`Runs' states`, () => {
+  it(`says offline that the runs shown are a copy, with the time the server sent them`, async () => {
+    await mount({ online: false, readAt: NOW, error: `Failed to fetch` })
+    expect(one(`runs-offline`)?.textContent).toBe(
+      `You're offline. Showing runs as of 10:00. Live updates resume when you're back online.`,
+    )
+    expect(rows().length).toBe(RUNS.length)
+    expect(one(`runs-error`)).toBeNull()
+    await act(() => render(null, root!))
+    await mount({ readAt: NOW })
+    expect(one(`runs-offline`)).toBeNull()
+  })
+
   it(`shows nothing for 300 ms while loading, then a skeleton`, async () => {
     using time = new FakeTime()
     await mount({ runs: null })

@@ -30,6 +30,7 @@ export const OFFLINE_SPECS = [
   `search-offline.e2e.ts`,
   `tags-offline.e2e.ts`,
   `notes-restore-offline.e2e.ts`,
+  `engine-copies.e2e.ts`,
 ]
 
 /**

@@ -167,6 +167,7 @@ export const RUN_TEXT = {
   alert: `Alert`,
   goodNews: `Good news`,
   noticed: `Noticed outside the issue`,
+  offlineWhat: `this run`,
   lessons: `Lessons recorded`,
   issue: `Issue`,
   turns: `Turns`,

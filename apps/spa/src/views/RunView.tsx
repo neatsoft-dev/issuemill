@@ -1,5 +1,6 @@
 import { signal } from "@preact/signals"
 import { useEffect } from "preact/hooks"
+import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { Redirect, useLocation } from "wouter-preact"
 import { useFormat } from "@spy4x/preact-ui/format"
 import { useHotkeys } from "@spy4x/preact-ui/hotkeys"
@@ -43,6 +44,9 @@ export const runPageActions = signal<
  */
 export const stopFor = (role: UserRole | undefined, run: EngineRunPage): boolean =>
   canSteerEngine(role) && stopOffered(run)
+
+/** Whether the device is online: offline, the page says what it shows is the device's copy. */
+const network = createOnlineStatus()
 
 /** Whether the open run's live timeline follows new entries; the page and `.` both change it. */
 const following = signal(true)
@@ -102,6 +106,7 @@ export function RunView({ id }: { id: string }) {
   const [, navigate] = useLocation()
   const format = useFormat()
   useEffect(() => operator ? engineRunStore.open(id) : undefined, [operator, id])
+  useEffect(() => network.watch(), [])
   // Another run's page starts by following its timeline, with no Stop dialog open.
   useEffect(() => {
     following.value = true
@@ -151,6 +156,7 @@ export function RunView({ id }: { id: string }) {
       run={run}
       error={engineRunStore.error.value}
       missing={engineRunStore.missing.value}
+      online={network.online.value}
       onRetry={() => void engineRunStore.refresh()}
       overviewHref={RINGMASTER_PATHS.now}
       runHref={runPath}

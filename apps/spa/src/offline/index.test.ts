@@ -12,6 +12,13 @@ import {
   wipeDevice,
   wipeDeviceKeepingQueue,
 } from "../modules.ts"
+import { signal } from "@preact/signals"
+import type { EngineOverview, EngineRunList, EngineRunPage, EngineSpend } from "@domain/engine"
+import { createEngineOverviewStore } from "../state/engine-overview.ts"
+import { createEngineProjectsStore } from "../state/engine-projects.ts"
+import { createEngineRunStore } from "../state/engine-run.ts"
+import { createEngineRunsStore } from "../state/engine-runs.ts"
+import { createEngineSpendStore } from "../state/engine-spend.ts"
 import type { NoteItem } from "../state/notes.ts"
 import type { TagItem } from "../state/tags.ts"
 import { sessionState, type SessionUser } from "../state/session.ts"
@@ -383,6 +390,45 @@ describe("what the device keeps", () => {
     expect(await device.notes.readNotes("g-1")).toEqual([])
     expect(await device.queue.readOutbox()).toEqual([])
     expect(currentLayer()).toBeNull()
+  })
+
+  it("deletes the copy of every engine page on sign-out", async () => {
+    const { storage, device } = await deviceInUse()
+    startPage(7, storage)
+    const answer = <T>(value: T) => () => Promise.resolve(value)
+    const overview = createEngineOverviewStore(
+      { read: answer({ ok: true, overview: {} as EngineOverview }) },
+      localReads,
+    )
+    const projects = createEngineProjectsStore(
+      { read: answer({ ok: true, projects: [], pause: null, ceiling: 0 }) },
+      signal("g-1"),
+      localReads,
+    )
+    const runs = createEngineRunsStore(
+      { read: answer({ ok: true, list: {} as EngineRunList }) },
+      localReads,
+    )
+    const spend = createEngineSpendStore(
+      { read: answer({ ok: true, spend: {} as EngineSpend }) },
+      localReads,
+    )
+    const run = createEngineRunStore(
+      { read: answer({ ok: true, run: {} as EngineRunPage }) },
+      localReads,
+    )
+    overview.open()
+    projects.open()
+    runs.open()
+    spend.open({ from: "2026-11-01", to: "2026-11-30" })
+    run.open("01a1cd00-0000-7000-8000-00000000000a")
+    await settle()
+    const engine = () => [...device.reads.keys()].filter((key) => key.startsWith("engine-"))
+    expect(engine()).toHaveLength(5)
+
+    await signOut(storage)
+
+    expect([...device.reads.keys()]).toEqual([])
   })
 
   it("deletes the app's browser storage on sign-out, and keeps only what finishes it and what belongs to the device", async () => {

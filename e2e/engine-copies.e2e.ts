@@ -1,0 +1,153 @@
+import type { APIRequestContext, Page } from "@playwright/test"
+import { expect, test } from "./fixtures/stack.ts"
+import { gotoApp, signIn } from "./fixtures/app.ts"
+import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
+import { signUpWithCode } from "./fixtures/sign-up.ts"
+
+/**
+ * The engine's pages read from the device first (spy4x/ringmaster#449): after one visit online,
+ * Now, Projects, Runs, Spend and Limits show what they showed last at once after a reload, with no
+ * skeleton, while the server's answer is still on its way, and they show it again with no network.
+ */
+
+const appBase = "http://app.localhost"
+const headers = { origin: appBase, "sec-fetch-site": "same-origin" }
+const password = "Passw0rd!"
+const ADMIN = 4
+
+/** One page: what proves it shows data, its skeleton, and the line that says it is offline. */
+interface EnginePage {
+  path: string
+  ready: string
+  loading: string
+  offline: string
+}
+
+/** Each page with a fixed address; the run's page joins them once the run exists. */
+const PAGES: EnginePage[] = [
+  {
+    path: `/`,
+    ready: `[data-e2e=now-first-line]`,
+    loading: `[data-e2e=now-loading]`,
+    offline: `[data-e2e=now-offline]`,
+  },
+  {
+    path: `/projects`,
+    ready: `[data-e2e=projects-row-link], [data-e2e=projects-empty]`,
+    loading: `[data-e2e=projects-loading]`,
+    offline: `[data-e2e=projects-offline]`,
+  },
+  {
+    path: `/runs`,
+    ready: `[data-e2e=runs-row-link]`,
+    loading: `[data-e2e=runs-loading]`,
+    offline: `[data-e2e=runs-offline]`,
+  },
+  {
+    path: `/spend`,
+    ready: `[data-e2e=spend-figures], [data-e2e=spend-empty], [data-e2e=spend-nothing]`,
+    loading: `[data-e2e=spend-loading]`,
+    offline: `[data-e2e=spend-offline]`,
+  },
+  {
+    path: `/limits`,
+    ready: `[data-e2e=limits-pause-status]`,
+    loading: `[data-e2e=limits-loading]`,
+    offline: `[data-e2e=limits-offline]`,
+  },
+]
+
+/** The page of run `id`, which is still running. */
+const runPage = (id: string): EnginePage => ({
+  path: `/runs/${id}`,
+  ready: `[data-e2e=engine-run-status]`,
+  loading: `[data-e2e=engine-run-loading]`,
+  offline: `[data-e2e=engine-run-offline]`,
+})
+
+/** The run page's live line, "Working now. New notes appear as they come in." */
+const LIVE_LINE = `[data-e2e=engine-run-meaning]`
+
+async function cleanup(request: APIRequestContext, email: string): Promise<void> {
+  const response = await request.post(`${appBase}/api/test/cleanup-user`, {
+    data: { login: email },
+  })
+  expect.soft(response.status(), await response.text()).toBe(200)
+}
+
+/** Signs up `email`, then makes them an administrator, who may open every engine page. */
+async function signUpAdmin(request: APIRequestContext, email: string): Promise<void> {
+  const response = await signUpWithCode(request, `${appBase}/api/auth/password/sign-up`, {
+    headers,
+    data: { email, password },
+  })
+  expect(response.ok(), await response.text()).toBe(true)
+  const signedOut = await request.post(`${appBase}/api/auth/sign-out`, { headers })
+  expect(signedOut.ok(), await signedOut.text()).toBe(true)
+  const promoted = await request.post(`${appBase}/api/test/set-role`, {
+    data: { login: email, role: ADMIN },
+  })
+  expect(promoted.ok(), await promoted.text()).toBe(true)
+}
+
+const status = (page: Page) => page.locator(`[data-e2e=shell-ws-status]`)
+
+test.describe("the engine's pages on the device", () => {
+  test("after a reload Now, Projects, Runs, Spend, Limits and a run's page show their last data before the server answers, and offline say it is a copy", async ({ page, request }) => {
+    test.setTimeout(150_000)
+    const email = `e2e-engine-copies-${uuidV7().slice(-8)}@example.com`
+    try {
+      await signUpAdmin(request, email)
+      const added = await request.post(`${appBase}/api/test/engine-run`, {
+        data: { name: `e2e-${uuidV7().slice(-8)}`, activity: `e2e` },
+      })
+      expect(added.ok(), await added.text()).toBe(true)
+      const pages = [...PAGES, runPage((await added.json() as { id: string }).id)]
+      await signIn(page, email, password)
+      await expect(status(page)).toHaveText(`Online`)
+      // One visit online, under the service worker, so the device keeps each page's copy.
+      await page.evaluate(async () => {
+        await navigator.serviceWorker.ready
+      })
+      for (const { path, ready } of pages) await gotoApp(page, path, page.locator(ready).first())
+      await expect(page.locator(LIVE_LINE), `the run is live online`).toBeVisible()
+
+      // Every engine read waits, so whatever a reload shows came from the device.
+      let held = 0
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => release = resolve)
+      const hold = async (route: Parameters<Parameters<Page["route"]>[1]>[0]) => {
+        if (route.request().method() !== `GET`) return await route.fallback()
+        held++
+        await gate
+        await route.fallback()
+      }
+      await page.context().route(`**/api/engine/**`, hold)
+      try {
+        for (const { path, ready, loading } of pages) {
+          await gotoApp(page, path, page.locator(ready).first())
+          await expect(page.locator(loading), path).toHaveCount(0)
+        }
+        expect(held, `the reloads asked the server`).toBeGreaterThanOrEqual(pages.length)
+      } finally {
+        release()
+        await page.context().unroute(`**/api/engine/**`, hold)
+      }
+
+      // Offline, each page loads from the service worker: this spec runs against the built SPA
+      // (`OFFLINE_SPECS` in `infra/scripts/e2e-local-plan.ts`).
+      await page.context().setOffline(true)
+      for (const { path, ready, loading, offline } of pages) {
+        await gotoApp(page, path, page.locator(ready).first())
+        await expect(status(page), path).not.toHaveText(`Online`)
+        await expect(page.locator(loading), path).toHaveCount(0)
+        await expect(page.locator(offline), path).toBeVisible()
+      }
+      // The run's page is the last one open: offline it no longer says the run works now.
+      await expect(page.locator(LIVE_LINE)).toHaveCount(0)
+      await page.context().setOffline(false)
+    } finally {
+      await cleanup(request, email)
+    }
+  })
+})

@@ -1,6 +1,10 @@
 import { signal } from "@preact/signals"
 import { type EngineRunPage, type RunStop, type WaitingAnswer, waitingKey } from "@domain/engine"
+import { ReadRefused } from "@spy4x/realtime/read-cache"
+import { type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
+import { type EngineReadFailure, failedRead, readFailure, refusedRead } from "./engine-read.ts"
+import { READ_KEYS } from "./read-keys.ts"
 
 /** The API path of one run's page. */
 export const engineRunPath = (id: string): string => `/api/engine/runs/${encodeURIComponent(id)}`
@@ -8,8 +12,8 @@ export const engineRunPath = (id: string): string => `/api/engine/runs/${encodeU
 /** One read's outcome: the run, no such run, or why it could not be read. */
 export type EngineRunRead =
   | { ok: true; run: EngineRunPage }
-  | { ok: false; missing: true }
-  | { ok: false; missing?: false; error: string }
+  | { ok: false; missing: true; status?: number; code?: string }
+  | (EngineReadFailure & { missing?: false })
 
 /** What the store calls. Injected so tests need no network. */
 export interface EngineRunDependencies {
@@ -22,8 +26,8 @@ export const engineRunHttp: EngineRunDependencies = {
     const result = await apiFetch<EngineRunPage>(engineRunPath(id), {})
     if (result.ok) return { ok: true, run: result.data }
     return result.status === 404
-      ? { ok: false, missing: true }
-      : { ok: false, error: result.error.message }
+      ? { ok: false, missing: true, status: result.status, code: result.error.code }
+      : readFailure(result)
   },
 }
 
@@ -32,9 +36,14 @@ export const engineRunHttp: EngineRunDependencies = {
  * last read failed, and the id when the mirror holds no such run. It reads only while a run's page
  * is open (`open` returns the close), so a hint that the mirror changed costs nothing on any other
  * page. An answer older than a later read, for another run, or one that arrives after the page
- * closed or the person signed out, is dropped. A failed read keeps the run already shown.
+ * closed or the person signed out, is dropped. A failed read keeps the run already shown, unless the
+ * server refused this person. The device keeps each run's last answer; it shows at once while no
+ * run is shown, until the server's answer replaces it.
  */
-export function createEngineRunStore(dependencies: EngineRunDependencies = engineRunHttp) {
+export function createEngineRunStore(
+  dependencies: EngineRunDependencies = engineRunHttp,
+  device: LocalReads = noLocalReads,
+) {
   const run = signal<EngineRunPage | null>(null)
   const error = signal<string | null>(null)
   const missing = signal<string | null>(null)
@@ -48,21 +57,34 @@ export function createEngineRunStore(dependencies: EngineRunDependencies = engin
     const read = ++reads
     const current = () => read === reads && opened > 0 && openId === id
     try {
-      const result = await dependencies.read(id)
+      const answer = await device.through(
+        READ_KEYS.engineRun(id),
+        async () => {
+          const result = await dependencies.read(id)
+          if (result.ok) return result.run
+          if (result.missing) throw new ReadRefused(result, result.status ?? 404, result.code)
+          return refusedRead(result)
+        },
+        (copy) => {
+          if (!current() || (copy && run.value !== null)) return false
+          run.value = copy?.value ?? null
+        },
+      )
       if (!current()) return
-      if (result.ok) {
-        run.value = result.run
-        error.value = null
-        missing.value = null
-      } else if (result.missing) {
+      run.value = answer.value
+      error.value = null
+      missing.value = null
+    } catch (cause) {
+      if (!current()) return
+      if (cause instanceof ReadRefused && (cause.failure as { missing?: boolean }).missing) {
         run.value = null
         error.value = null
         missing.value = id
-      } else {
-        error.value = result.error
+        return
       }
-    } catch (cause) {
-      if (current()) error.value = cause instanceof Error ? cause.message : String(cause)
+      const failed = failedRead(cause)
+      if (failed.refused) run.value = null
+      error.value = failed.error
     }
   }
 
@@ -124,5 +146,5 @@ export function createEngineRunStore(dependencies: EngineRunDependencies = engin
 
 export type EngineRunStore = ReturnType<typeof createEngineRunStore>
 
-/** The app's one run page store. */
-export const engineRunStore = createEngineRunStore()
+/** The app's one run page store, over the device's copies. */
+export const engineRunStore = createEngineRunStore(engineRunHttp, localReads)

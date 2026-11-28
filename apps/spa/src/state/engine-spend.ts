@@ -1,13 +1,16 @@
 import { signal } from "@preact/signals"
 import type { EngineSpend } from "@domain/engine"
 import type { DateRange } from "@spy4x/time/date"
+import { type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
+import { type EngineReadFailure, failedRead, readFailure, refusedRead } from "./engine-read.ts"
+import { READ_KEYS } from "./read-keys.ts"
 
 /** The API path of the Spend page's read. */
 export const ENGINE_SPEND_PATH = `/api/engine/spend`
 
 /** One read's outcome: the Spend page, or why it could not be read. */
-export type EngineSpendRead = { ok: true; spend: EngineSpend } | { ok: false; error: string }
+export type EngineSpendRead = { ok: true; spend: EngineSpend } | EngineReadFailure
 
 /** What the store calls. Injected so tests need no network. */
 export interface EngineSpendDependencies {
@@ -19,7 +22,7 @@ export const engineSpendHttp: EngineSpendDependencies = {
   read: async ({ from, to }) => {
     const query = new URLSearchParams({ from, to })
     const result = await apiFetch<EngineSpend>(`${ENGINE_SPEND_PATH}?${query}`, {})
-    return result.ok ? { ok: true, spend: result.data } : { ok: false, error: result.error.message }
+    return result.ok ? { ok: true, spend: result.data } : readFailure(result)
   },
 }
 
@@ -28,9 +31,13 @@ export const engineSpendHttp: EngineSpendDependencies = {
  * days it covers) and why the last read failed. It reads only while the page is open (`open`
  * returns the close), for the range the page last asked for. An answer older than a later read,
  * or one that arrives after the page closed or the person signed out, is dropped. A failed read
- * keeps what is shown.
+ * keeps what is shown, unless the server refused this person. The device's last copy of the range
+ * shows at once while what is shown covers other days, until the server's answer replaces it.
  */
-export function createEngineSpendStore(dependencies: EngineSpendDependencies = engineSpendHttp) {
+export function createEngineSpendStore(
+  dependencies: EngineSpendDependencies = engineSpendHttp,
+  device: LocalReads = noLocalReads,
+) {
   const spend = signal<EngineSpend | null>(null)
   const error = signal<string | null>(null)
   let range: DateRange | null = null
@@ -41,15 +48,28 @@ export function createEngineSpendStore(dependencies: EngineSpendDependencies = e
     if (opened === 0 || range === null) return
     const read = ++reads
     const current = () => read === reads && opened > 0
+    const asked = range
+    const covers = () => spend.value?.range.from === asked.from && spend.value.range.to === asked.to
     try {
-      const result = await dependencies.read(range)
+      const answer = await device.through(
+        READ_KEYS.engineSpend(asked.from, asked.to),
+        async () => {
+          const result = await dependencies.read(asked)
+          return result.ok ? result.spend : refusedRead(result)
+        },
+        (copy) => {
+          if (!current() || (copy && covers())) return false
+          spend.value = copy?.value ?? null
+        },
+      )
       if (!current()) return
-      if (result.ok) {
-        spend.value = result.spend
-        error.value = null
-      } else error.value = result.error
+      spend.value = answer.value
+      error.value = null
     } catch (cause) {
-      if (current()) error.value = cause instanceof Error ? cause.message : String(cause)
+      if (!current()) return
+      const failed = failedRead(cause)
+      if (failed.refused) spend.value = null
+      error.value = failed.error
     }
   }
 
@@ -82,5 +102,5 @@ export function createEngineSpendStore(dependencies: EngineSpendDependencies = e
 
 export type EngineSpendStore = ReturnType<typeof createEngineSpendStore>
 
-/** The app's one Spend page store. */
-export const engineSpendStore = createEngineSpendStore()
+/** The app's one Spend page store, over the device's copies. */
+export const engineSpendStore = createEngineSpendStore(engineSpendHttp, localReads)

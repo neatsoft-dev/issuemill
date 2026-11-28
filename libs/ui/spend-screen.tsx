@@ -37,7 +37,7 @@ import {
   type TimeLost,
 } from "@domain/engine"
 import { duration, KIND_NAMES, TEXT, usd, usdMicros } from "./engine-overview-text.ts"
-import { LINK, SpentToday } from "./engine-parts.tsx"
+import { LINK, OfflineCopy, SpentToday } from "./engine-parts.tsx"
 import { type Navigate, RINGMASTER_PATHS } from "./progressive.tsx"
 import { SKELETON_DELAY_MS, STALE_CHECK_MS } from "./now-text.ts"
 
@@ -70,8 +70,7 @@ export const SPEND_TEXT = {
   notImported: (month: string) => `Spend for ${month} shows once its sessions are imported.`,
   empty: `No spend yet. Costs show here once the first run ends.`,
   stale: (when: string) => `Nothing imported since ${when}. Spend from later sessions is missing.`,
-  offline: (time: string) =>
-    `You're offline. Showing spend as of ${time}. Live updates resume when you're back online.`,
+  offlineWhat: `spend`,
   offlineEmpty: `You're offline. Spend shows here once you're back online.`,
   loading: `Loading spend`,
   error: `Couldn't load spend. Check your connection, then try again.`,
@@ -153,11 +152,7 @@ export function SpendScreen(props: SpendScreenProps): JSX.Element {
     body = (
       <>
         {!online
-          ? (
-            <Notice tone="warning" data-e2e="spend-offline">
-              {SPEND_TEXT.offline(format.time(spend.now))}
-            </Notice>
-          )
+          ? <OfflineCopy what={SPEND_TEXT.offlineWhat} at={spend.now} dataE2E="spend-offline" />
           : error !== null
           ? <ReadError onRetry={onRetry} />
           : null}

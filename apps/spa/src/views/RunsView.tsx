@@ -1,5 +1,6 @@
 import { batch, signal, useSignal } from "@preact/signals"
 import { useEffect, useRef } from "preact/hooks"
+import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { useUrlFilters } from "@spy4x/preact-signals/use-url-filters"
 import { Redirect, useLocation } from "wouter-preact"
 import { hasFilters, type RunFilters, type RunPeriod } from "@domain/engine"
@@ -24,6 +25,9 @@ function focusSearch(): void {
   document.querySelector<HTMLInputElement>(`[data-e2e="runs-filters"] input[type="search"]`)
     ?.focus()
 }
+
+/** Whether the device is online: offline, the page says what it shows is the device's copy. */
+const network = createOnlineStatus()
 
 /** How long the search waits after the last key before it reads. */
 const SEARCH_PAUSE_MS = 250
@@ -86,6 +90,7 @@ export function RunsView() {
     return () => clearTimeout(timer)
   }, [key])
   useEffect(() => operator ? store.open() : undefined, [operator])
+  useEffect(() => network.watch(), [])
   useEffect(() => {
     runsPageActions.value = { focusSearch, clear: clearFilters, filtered }
   }, [filtered])
@@ -98,6 +103,8 @@ export function RunsView() {
       answered={store.answered.value}
       meta={store.meta.value}
       error={store.error.value}
+      online={network.online.value}
+      readAt={store.readAt.value}
       onRetry={() => void store.refresh()}
       filters={filters}
       onFilters={(next) =>

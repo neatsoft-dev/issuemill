@@ -1,4 +1,5 @@
 import { useEffect } from "preact/hooks"
+import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { Redirect, useLocation } from "wouter-preact"
 import { canOpenAdmin } from "@domain/identity"
 import { singleKeys } from "@platform/shortcuts.ts"
@@ -6,6 +7,9 @@ import { ProjectsScreen } from "@ui/projects-screen.tsx"
 import { projectPath, SCREEN_PATHS } from "@ui/progressive.tsx"
 import { engineProjectsStore as store } from "../state/engine-projects.ts"
 import { sessionState } from "../state/session.ts"
+
+/** Whether the device is online: offline, the page says what it shows is the device's copy. */
+const network = createOnlineStatus()
 
 /**
  * Wires `/projects` to the projects store. The store reads every project while the page is open,
@@ -16,12 +20,15 @@ export function ProjectsView() {
   const operator = canOpenAdmin(sessionState.value.user?.role)
   const [, navigate] = useLocation()
   useEffect(() => operator ? store.open() : undefined, [operator])
+  useEffect(() => network.watch(), [])
   if (!operator) return <Redirect to={SCREEN_PATHS.home} replace />
   return (
     <ProjectsScreen
       projects={store.projects.value}
       accounts={store.accounts.value}
       error={store.error.value}
+      online={network.online.value}
+      readAt={store.readAt.value}
       onRetry={() => void store.refresh()}
       projectHref={projectPath}
       navigate={navigate}

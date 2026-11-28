@@ -7,7 +7,10 @@ import type {
   ProjectListRow,
   SettingChanges,
 } from "@domain/engine"
+import { type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
+import { type EngineReadFailure, failedRead, readFailure, refusedRead } from "./engine-read.ts"
+import { READ_KEYS } from "./read-keys.ts"
 import { selectionStore } from "./selection.ts"
 
 /** The API path of every project's row, as the Projects page lists them. */
@@ -23,10 +26,7 @@ export type EngineSettings = Pick<
 >
 
 /** One read's outcome: every project's row and the engine's settings, or why it failed. */
-export type EngineProjectsRead = ({ ok: true } & EngineProjectList) | {
-  ok: false
-  error: string
-}
+export type EngineProjectsRead = ({ ok: true } & EngineProjectList) | EngineReadFailure
 
 /** What the store calls. Injected so tests need no network. */
 export interface EngineProjectsDependencies {
@@ -41,7 +41,7 @@ export const engineProjectsHttp: EngineProjectsDependencies = {
       ? ENGINE_PROJECTS_PATH
       : `${ENGINE_PROJECTS_PATH}?${new URLSearchParams({ group })}`
     const result = await apiFetch<EngineProjectList>(path, {})
-    return result.ok ? { ok: true, ...result.data } : { ok: false, error: result.error.message }
+    return result.ok ? { ok: true, ...result.data } : readFailure(result)
   },
 }
 
@@ -51,15 +51,18 @@ export const engineProjectsHttp: EngineProjectsDependencies = {
  * page is open (`open` returns the close), so a hint that the mirror changed costs nothing on any
  * other page. An answer older than a later
  * read, or one that arrives after the page closed or the person signed out, is dropped. A failed
- * read keeps the projects already shown.
+ * read keeps the projects already shown, unless the server refused this person.
  *
  * The rows and accounts are those of the `selected` group (`null`: every group). While a page is
  * open, choosing another group reads again and clears the rows and accounts shown, so no group's
- * rows show under another's name; an answer for a group no longer selected is dropped.
+ * rows show under another's name; an answer for a group no longer selected is dropped. The device
+ * keeps each group's last answer; it shows at once while no rows of that group are shown, until the
+ * server's answer replaces it.
  */
 export function createEngineProjectsStore(
   dependencies: EngineProjectsDependencies = engineProjectsHttp,
   selected: ReadonlySignal<string | null> = signal(null),
+  device: LocalReads = noLocalReads,
 ) {
   const projects = signal<ProjectListRow[] | null>(null)
   const engine = signal<EngineSettings | null>(null)
@@ -72,11 +75,32 @@ export function createEngineProjectsStore(
   // Each group's daily limit and spend today, for Limits; empty until a read carries them.
   const groupLimits = signal<GroupLimit[]>([])
   const error = signal<string | null>(null)
+  // When the server sent the rows shown (ISO): now for an answer, earlier for the device's copy.
+  const readAt = signal<string | null>(null)
   let opened = 0
   let reads = 0
   // The group the rows shown were read for; `undefined` while none are shown.
   let shownFor: string | null | undefined
   let stopWatching: (() => void) | null = null
+
+  /** Shows `list`, read for `group` and kept at `savedAt`; `null` shows nothing. */
+  function show(list: EngineProjectList | null, group: string | null, savedAt?: number): void {
+    shownFor = list ? group : undefined
+    readAt.value = list && savedAt !== undefined ? new Date(savedAt).toISOString() : null
+    projects.value = list?.projects ?? null
+    engine.value = list
+      ? {
+        pause: list.pause,
+        ceiling: list.ceiling,
+        loadLimits: list.loadLimits,
+        priorities: list.priorities,
+      }
+      : null
+    changes.value = list?.changes ?? null
+    accounts.value = list?.accounts ?? []
+    groups.value = list?.groups ?? []
+    groupLimits.value = list?.groupLimits ?? []
+  }
 
   async function refresh(): Promise<void> {
     if (opened === 0) return
@@ -84,25 +108,27 @@ export function createEngineProjectsStore(
     const group = selected.peek()
     const current = () => read === reads && opened > 0
     try {
-      const result = await dependencies.read(group)
+      const answer = await device.through(
+        READ_KEYS.engineProjects(group),
+        async () => {
+          const result = await dependencies.read(group)
+          if (!result.ok) return refusedRead(result)
+          const { ok: _, ...list } = result
+          return list
+        },
+        (copy) => {
+          if (!current() || (copy && shownFor === group)) return false
+          show(copy?.value ?? null, group, copy?.savedAt)
+        },
+      )
       if (!current()) return
-      if (result.ok) {
-        shownFor = group
-        projects.value = result.projects
-        engine.value = {
-          pause: result.pause,
-          ceiling: result.ceiling,
-          loadLimits: result.loadLimits,
-          priorities: result.priorities,
-        }
-        changes.value = result.changes ?? null
-        accounts.value = result.accounts ?? []
-        groups.value = result.groups ?? []
-        groupLimits.value = result.groupLimits ?? []
-        error.value = null
-      } else error.value = result.error
+      show(answer.value, group, answer.savedAt)
+      error.value = null
     } catch (cause) {
-      if (current()) error.value = cause instanceof Error ? cause.message : String(cause)
+      if (!current()) return
+      const failed = failedRead(cause)
+      if (failed.refused) show(null, group)
+      error.value = failed.error
     }
   }
 
@@ -119,6 +145,7 @@ export function createEngineProjectsStore(
           if (shownFor !== undefined && shownFor !== group) {
             shownFor = undefined
             projects.value = null
+            readAt.value = null
             accounts.value = []
           }
           void refresh()
@@ -141,6 +168,7 @@ export function createEngineProjectsStore(
     reads++
     shownFor = undefined
     projects.value = null
+    readAt.value = null
     engine.value = null
     changes.value = null
     accounts.value = []
@@ -149,13 +177,26 @@ export function createEngineProjectsStore(
     error.value = null
   }
 
-  return { projects, engine, changes, accounts, groups, groupLimits, error, refresh, open, reset }
+  return {
+    projects,
+    readAt,
+    engine,
+    changes,
+    accounts,
+    groups,
+    groupLimits,
+    error,
+    refresh,
+    open,
+    reset,
+  }
 }
 
 export type EngineProjectsStore = ReturnType<typeof createEngineProjectsStore>
 
-/** The app's one Projects page store, scoped to the group chosen in the rail. */
+/** The app's one Projects page store, scoped to the group chosen in the rail, over the device. */
 export const engineProjectsStore = createEngineProjectsStore(
   engineProjectsHttp,
   selectionStore.groupId,
+  localReads,
 )

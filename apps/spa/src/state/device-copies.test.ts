@@ -1,3 +1,4 @@
+import { signal } from "@preact/signals"
 import { expect } from "@std/expect"
 import { RealtimeRequestError } from "@spy4x/realtime"
 import { afterEach, describe, it } from "@std/testing/bdd"
@@ -6,6 +7,11 @@ import { createActivityStore } from "./activity.ts"
 import { createApiTokensStore } from "./api-tokens.ts"
 import { createBillingStore } from "./billing.ts"
 import { createDevicesStore } from "./devices.ts"
+import { createEngineOverviewStore } from "./engine-overview.ts"
+import { createEngineProjectsStore } from "./engine-projects.ts"
+import { createEngineRunStore } from "./engine-run.ts"
+import { createEngineRunsStore } from "./engine-runs.ts"
+import { createEngineSpendStore } from "./engine-spend.ts"
 import { createInvitationsStore } from "./invitations.ts"
 import { createMembersStore } from "./members.ts"
 import { memoryReads } from "./memory-reads.ts"
@@ -240,6 +246,76 @@ const CASES: ListCase[] = [
       return { load: () => store.load(), shown: () => store.sessions.value }
     },
     expected: (answer) => (answer as { sessions: unknown }).sessions,
+    empty: null,
+  },
+  {
+    name: "Now's overview",
+    answers: [
+      { ok: true, overview: { projects: [{ name: "seed" }] } },
+      { ok: true, overview: { projects: [{ name: "seed" }, { name: "mig" }] } },
+    ],
+    open(read, device) {
+      const store = createEngineOverviewStore({ read: read as never }, device)
+      store.open()
+      return { load: () => store.refresh(), shown: () => store.overview.value }
+    },
+    expected: (answer) => (answer as { overview: unknown }).overview,
+    empty: null,
+  },
+  {
+    name: "the projects of a group",
+    answers: [
+      { ok: true, projects: [{ name: "seed" }], pause: null, ceiling: 0 },
+      { ok: true, projects: [{ name: "seed" }, { name: "mig" }], pause: null, ceiling: 0 },
+    ],
+    open(read, device) {
+      const store = createEngineProjectsStore({ read: read as never }, signal(groupId), device)
+      store.open()
+      return { load: () => store.refresh(), shown: () => store.projects.value }
+    },
+    expected: (answer) => (answer as { projects: unknown }).projects,
+    empty: null,
+  },
+  {
+    name: "the first page of runs",
+    answers: [
+      { ok: true, list: { runs: [{ id: "r-1" }], next: null } },
+      { ok: true, list: { runs: [{ id: "r-1" }, { id: "r-2" }], next: null } },
+    ],
+    open(read, device) {
+      const store = createEngineRunsStore({ read: read as never }, device)
+      store.open()
+      return { load: () => store.refresh(), shown: () => store.runs.value }
+    },
+    expected: (answer) => (answer as { list: { runs: unknown } }).list.runs,
+    empty: null,
+  },
+  {
+    name: "the spend of a month",
+    answers: [
+      { ok: true, spend: { range: { from: "2026-11-01", to: "2026-11-30" }, total: 1 } },
+      { ok: true, spend: { range: { from: "2026-11-01", to: "2026-11-30" }, total: 2 } },
+    ],
+    open(read, device) {
+      const store = createEngineSpendStore({ read: read as never }, device)
+      store.open({ from: "2026-11-01", to: "2026-11-30" })
+      return { load: () => store.refresh(), shown: () => store.spend.value }
+    },
+    expected: (answer) => (answer as { spend: unknown }).spend,
+    empty: null,
+  },
+  {
+    name: "a run's page",
+    answers: [
+      { ok: true, run: { id: "r-1", needsYou: [] } },
+      { ok: true, run: { id: "r-1", needsYou: [{ title: "a" }] } },
+    ],
+    open(read, device) {
+      const store = createEngineRunStore({ read: read as never }, device)
+      store.open("r-1")
+      return { load: () => store.refresh(), shown: () => store.run.value }
+    },
+    expected: (answer) => (answer as { run: unknown }).run,
     empty: null,
   },
 ]

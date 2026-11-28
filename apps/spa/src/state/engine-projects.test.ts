@@ -3,6 +3,11 @@ import { describe, it } from "@std/testing/bdd"
 import { signal } from "@preact/signals"
 import type { ProjectListRow } from "@domain/engine"
 import { createEngineProjectsStore, type EngineProjectsRead } from "./engine-projects.ts"
+import { memoryDevice } from "./memory-reads.ts"
+import { READ_KEYS } from "./read-keys.ts"
+
+/** Lets a settled read, and the device's copy, reach the store. */
+const tick = () => new Promise((settle) => setTimeout(settle, 0))
 
 const ROW = {
   name: `financy`,
@@ -42,7 +47,7 @@ describe(`engine projects store`, () => {
     expect(pending).toHaveLength(0)
     data.open()
     pending[0]({ ok: true, projects: [ROW], pause: null, ceiling: 0 })
-    await Promise.resolve()
+    await tick()
     expect(data.projects.value).toEqual([ROW])
   })
 
@@ -50,7 +55,7 @@ describe(`engine projects store`, () => {
     const { data, pending } = store()
     data.open()
     pending[0]({ ok: true, projects: [ROW], pause: `deploy freeze`, ceiling: 4 })
-    await Promise.resolve()
+    await tick()
     expect(data.engine.value).toEqual({ pause: `deploy freeze`, ceiling: 4 })
     data.reset()
     expect(data.engine.value).toBeNull()
@@ -61,11 +66,11 @@ describe(`engine projects store`, () => {
     data.open()
     const loadLimits = { pressure: 40, ci: 4, pressureOther: 20, ciOther: 2, finishCap: 2 }
     pending[0]({ ok: true, projects: [ROW], pause: null, ceiling: 0, loadLimits })
-    await Promise.resolve()
+    await tick()
     expect(data.engine.value?.loadLimits).toEqual(loadLimits)
     void data.refresh()
     pending[1]({ ok: true, projects: [ROW], pause: null, ceiling: 0 })
-    await Promise.resolve()
+    await tick()
     expect(data.engine.value?.loadLimits).toBeUndefined()
     data.reset()
     expect(data.engine.value).toBeNull()
@@ -82,15 +87,15 @@ describe(`engine projects store`, () => {
       live: {},
     }
     pending[0]({ ok: true, projects: [ROW], pause: `two runs failed`, ceiling: 0, changes })
-    await Promise.resolve()
+    await tick()
     expect(data.changes.value).toEqual(changes)
     void data.refresh()
     pending[1]({ ok: true, projects: [ROW], pause: null, ceiling: 0 })
-    await Promise.resolve()
+    await tick()
     expect(data.changes.value).toBeNull()
     void data.refresh()
     pending[2]({ ok: true, projects: [ROW], pause: null, ceiling: 0, changes })
-    await Promise.resolve()
+    await tick()
     expect(data.changes.value).toEqual(changes)
     data.reset()
     expect(data.changes.value).toBeNull()
@@ -111,23 +116,23 @@ describe(`engine projects store`, () => {
     const { data, pending } = store()
     data.open()
     pending[0]({ ok: true, projects: [ROW], pause: null, ceiling: 0 })
-    await Promise.resolve()
+    await tick()
     void data.refresh()
     pending[1]({ ok: false, error: `Server error` })
-    await Promise.resolve()
+    await tick()
     expect(data.projects.value).toEqual([ROW])
     expect(data.error.value).toBe(`Server error`)
     void data.refresh()
     pending[2]({ ok: true, projects: [], pause: null, ceiling: 0 })
-    await Promise.resolve()
+    await tick()
     expect(data.error.value).toBeNull()
   })
 
   it(`records a thrown read as the error`, async () => {
     const data = createEngineProjectsStore({ read: () => Promise.reject(new Error(`offline`)) })
     data.open()
-    await Promise.resolve()
-    await Promise.resolve()
+    await tick()
+    await tick()
     expect(data.error.value).toBe(`offline`)
   })
 
@@ -136,9 +141,9 @@ describe(`engine projects store`, () => {
     data.open()
     void data.refresh()
     pending[1]({ ok: true, projects: [ROW], pause: null, ceiling: 0 })
-    await Promise.resolve()
+    await tick()
     pending[0]({ ok: true, projects: [], pause: null, ceiling: 0 })
-    await Promise.resolve()
+    await tick()
     expect(data.projects.value).toEqual([ROW])
   })
 
@@ -147,12 +152,12 @@ describe(`engine projects store`, () => {
     const close = data.open()
     close()
     pending[0]({ ok: true, projects: [ROW], pause: null, ceiling: 0 })
-    await Promise.resolve()
+    await tick()
     expect(data.projects.value).toBeNull()
     data.open()
     data.reset()
     pending[1]({ ok: true, projects: [ROW], pause: null, ceiling: 0 })
-    await Promise.resolve()
+    await tick()
     expect(data.projects.value).toBeNull()
   })
 
@@ -166,17 +171,17 @@ describe(`engine projects store`, () => {
     const { data, pending, asked, selected } = store(signal<string | null>(GROUP_A))
     data.open()
     pending[0]({ ok: true, projects: [ROW], pause: null, ceiling: 0 })
-    await Promise.resolve()
+    await tick()
     void data.refresh()
     selected.value = GROUP_B
     expect(asked).toEqual([GROUP_A, GROUP_A, GROUP_B])
     // A's rows no longer show under B, and A's late answer is dropped.
     expect(data.projects.value).toBeNull()
     pending[1]({ ok: true, projects: [ROW], pause: null, ceiling: 0 })
-    await Promise.resolve()
+    await tick()
     expect(data.projects.value).toBeNull()
     pending[2]({ ok: true, projects: [], pause: null, ceiling: 0 })
-    await Promise.resolve()
+    await tick()
     expect(data.projects.value).toEqual([])
   })
 
@@ -185,5 +190,85 @@ describe(`engine projects store`, () => {
     data.open()()
     selected.value = GROUP_A
     expect(asked).toEqual([null])
+  })
+})
+
+describe(`engine projects store on the device`, () => {
+  const LIST = { projects: [ROW], pause: null, ceiling: 0 }
+  const OTHER = { ...ROW, name: `seed` }
+
+  /** A store over a device in memory, whose reads wait until the test settles them. */
+  function onDevice(selected = signal<string | null>(GROUP_A)) {
+    const device = memoryDevice()
+    const pending: ((read: EngineProjectsRead) => void)[] = []
+    const data = createEngineProjectsStore(
+      { read: () => new Promise((settle) => pending.push(settle)) },
+      selected,
+      device.device,
+    )
+    return { ...device, data, pending, selected }
+  }
+
+  it(`shows the device's copy of the selected group before the server answers`, async () => {
+    const { data, save } = onDevice()
+    save(READ_KEYS.engineProjects(GROUP_A), { ...LIST, pause: { reason: `copy` } })
+    data.open()
+    await tick()
+    expect(data.projects.value).toEqual([ROW])
+    expect(data.engine.value?.pause).toEqual({ reason: `copy` })
+  })
+
+  it(`replaces the copy with the server's answer, and keeps that answer for the next visit`, async () => {
+    const { data, pending, save, copies } = onDevice()
+    save(READ_KEYS.engineProjects(GROUP_A), LIST)
+    data.open()
+    await tick()
+    pending[0]({ ok: true, ...LIST, projects: [OTHER] })
+    await tick()
+    expect(data.projects.value).toEqual([OTHER])
+    expect(copies.get(READ_KEYS.engineProjects(GROUP_A))?.value).toEqual({
+      ...LIST,
+      projects: [OTHER],
+    })
+  })
+
+  it(`drops an answer older than a later read`, async () => {
+    const { data, pending } = onDevice()
+    data.open()
+    void data.refresh()
+    pending[1]({ ok: true, ...LIST })
+    await tick()
+    pending[0]({ ok: true, ...LIST, projects: [OTHER] })
+    await tick()
+    expect(data.projects.value).toEqual([ROW])
+  })
+
+  it(`shows each group's own copy, and none of another group's`, async () => {
+    const { data, pending, save, selected } = onDevice()
+    save(READ_KEYS.engineProjects(GROUP_B), { ...LIST, projects: [OTHER] })
+    data.open()
+    pending[0]({ ok: true, ...LIST })
+    await tick()
+    selected.value = GROUP_B
+    await tick()
+    expect(data.projects.value).toEqual([OTHER])
+    selected.value = null
+    await tick()
+    expect(data.projects.value).toBeNull()
+  })
+
+  it(`shows no copy after a sign-out`, async () => {
+    const { data, pending, signOut, copies } = onDevice()
+    const close = data.open()
+    pending[0]({ ok: true, ...LIST })
+    await tick()
+    expect(copies.has(READ_KEYS.engineProjects(GROUP_A))).toBe(true)
+    close()
+    data.reset()
+    await signOut()
+    data.open()
+    await tick()
+    expect(data.projects.value).toBeNull()
+    expect(copies.size).toBe(0)
   })
 })

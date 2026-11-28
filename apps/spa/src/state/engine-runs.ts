@@ -10,7 +10,10 @@ import {
   type RunListRow,
 } from "@domain/engine"
 import type { HourCycle } from "@spy4x/time/format"
+import { type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
+import { type EngineReadFailure, failedRead, readFailure, refusedRead } from "./engine-read.ts"
+import { READ_KEYS } from "./read-keys.ts"
 
 /** The API path of the Runs page's list. */
 export const ENGINE_RUNS_PATH = `/api/engine/runs`
@@ -29,7 +32,7 @@ export interface RunsAsk {
 }
 
 /** One read's outcome: a page of runs, or why it could not be read. */
-export type EngineRunsRead = { ok: true; list: EngineRunList } | { ok: false; error: string }
+export type EngineRunsRead = { ok: true; list: EngineRunList } | EngineReadFailure
 
 /** What the store calls. Injected so tests need no network. */
 export interface EngineRunsDependencies {
@@ -62,7 +65,7 @@ export function runsReadPath(ask: RunsAsk, now: number): string {
 export const engineRunsHttp: EngineRunsDependencies = {
   read: async (ask) => {
     const result = await apiFetch<EngineRunList>(runsReadPath(ask, Date.now()), {})
-    return result.ok ? { ok: true, list: result.data } : { ok: false, error: result.error.message }
+    return result.ok ? { ok: true, list: result.data } : readFailure(result)
   },
 }
 
@@ -82,13 +85,20 @@ export type RunsMore = `idle` | `loading` | `failed`
  * Try again) reads from the start again as many runs as are shown, up to the most a page holds, and
  * replaces them. An answer older than a later read, one that arrives after the page closed or the
  * person signed out, and a page of "Show more" that a later read overtook, are dropped. A failed
- * read keeps the runs already shown.
+ * read keeps the runs already shown, unless the server refused this person. The device keeps the
+ * last answer of each query read from the start; it shows at once while the runs shown are another
+ * query's or none, until the server's answer replaces it.
  */
-export function createEngineRunsStore(dependencies: EngineRunsDependencies = engineRunsHttp) {
+export function createEngineRunsStore(
+  dependencies: EngineRunsDependencies = engineRunsHttp,
+  device: LocalReads = noLocalReads,
+) {
   const runs = signal<RunListRow[] | null>(null)
   const meta = signal<RunsMeta | null>(null)
   const answered = signal<RunFilters>(NO_FILTERS)
   const error = signal<string | null>(null)
+  // When the server sent the runs shown (ISO): now for an answer, earlier for the device's copy.
+  const readAt = signal<string | null>(null)
   const more = signal<RunsMore>(`idle`)
   let query: RunsQuery = { filters: NO_FILTERS, format: { locale: `en-GB`, timeZone: `UTC` } }
   let opened = 0
@@ -103,18 +113,34 @@ export function createEngineRunsStore(dependencies: EngineRunsDependencies = eng
     reading = true
     more.value = `idle`
     const asked = query
+    const show = (list: EngineRunList | null, savedAt?: number) => {
+      const { runs: page = null, ...rest } = list ?? {}
+      readAt.value = list && savedAt !== undefined ? new Date(savedAt).toISOString() : null
+      runs.value = page
+      answered.value = list ? asked.filters : NO_FILTERS
+      meta.value = list ? rest as RunsMeta : null
+    }
+    const sameFilters = () => JSON.stringify(answered.value) === JSON.stringify(asked.filters)
     try {
-      const result = await dependencies.read({ query: asked, limit, cursor: null })
+      const answer = await device.through(
+        READ_KEYS.engineRuns(JSON.stringify(asked)),
+        async () => {
+          const result = await dependencies.read({ query: asked, limit, cursor: null })
+          return result.ok ? result.list : refusedRead(result)
+        },
+        (copy) => {
+          if (!current() || (copy && runs.value !== null && sameFilters())) return false
+          show(copy?.value ?? null, copy?.savedAt)
+        },
+      )
       if (!current()) return
-      if (result.ok) {
-        const { runs: page, ...rest } = result.list
-        runs.value = page
-        answered.value = asked.filters
-        meta.value = rest
-        error.value = null
-      } else error.value = result.error
+      show(answer.value, answer.savedAt)
+      error.value = null
     } catch (cause) {
-      if (current()) error.value = cause instanceof Error ? cause.message : String(cause)
+      if (!current()) return
+      const failed = failedRead(cause)
+      if (failed.refused) show(null)
+      error.value = failed.error
     } finally {
       if (read === reads) reading = false
     }
@@ -173,14 +199,15 @@ export function createEngineRunsStore(dependencies: EngineRunsDependencies = eng
     runs.value = null
     answered.value = NO_FILTERS
     meta.value = null
+    readAt.value = null
     error.value = null
     more.value = `idle`
   }
 
-  return { runs, answered, meta, error, more, refresh, setQuery, loadMore, open, reset }
+  return { runs, answered, meta, readAt, error, more, refresh, setQuery, loadMore, open, reset }
 }
 
 export type EngineRunsStore = ReturnType<typeof createEngineRunsStore>
 
-/** The app's one Runs page store. */
-export const engineRunsStore = createEngineRunsStore()
+/** The app's one Runs page store, over the device's copies. */
+export const engineRunsStore = createEngineRunsStore(engineRunsHttp, localReads)

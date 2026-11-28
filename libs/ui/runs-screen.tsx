@@ -31,7 +31,7 @@ import {
   type RunListRow,
   type RunPeriod,
 } from "@domain/engine"
-import { EngineStatus } from "./engine-parts.tsx"
+import { EngineStatus, OfflineCopy } from "./engine-parts.tsx"
 import { duration, runStatus, usdMicros } from "./engine-overview-text.ts"
 import { runHeading } from "./engine-run-text.ts"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
@@ -64,6 +64,7 @@ export const RUNS_TEXT = {
   cost: `Cost`,
   noMatch: `No runs match these filters.`,
   clear: `Clear filters`,
+  offlineWhat: `runs`,
   emptyTitle: `No runs yet`,
   emptyBody: `The lead starts a run at its next check, once a project's lead limit is above 0.`,
   loading: `Loading runs`,
@@ -118,6 +119,10 @@ export interface RunsScreenProps {
   /** A run's page. */
   runHref: (id: string) => string
   navigate?: Navigate
+  /** Whether the device is online; offline, the page says its rows are a copy. Left out: online. */
+  online?: boolean
+  /** When the server sent the rows shown (ISO), or `null` while none are shown. */
+  readAt?: string | null
   /** Whether single-key shortcuts (`f`, `x`, `j`, `k`) are on. */
   singleKeys?: boolean
 }
@@ -158,6 +163,19 @@ function ReadError({ onRetry }: { onRetry: () => void }): JSX.Element {
   )
 }
 
+/** Offline, the notice that the rows are a copy; online, the last read's failure, if any. */
+function Problem(
+  { online = true, readAt = null, error, onRetry }: Pick<
+    RunsScreenProps,
+    `online` | `readAt` | `error` | `onRetry`
+  >,
+): JSX.Element | null {
+  if (!online && readAt !== null) {
+    return <OfflineCopy what={RUNS_TEXT.offlineWhat} at={readAt} dataE2E="runs-offline" />
+  }
+  return error !== null ? <ReadError onRetry={onRetry} /> : null
+}
+
 /** The Runs page; see the module's comment. */
 export function RunsScreen(props: RunsScreenProps): JSX.Element {
   const { runs, error, onRetry, navigate } = props
@@ -169,7 +187,7 @@ export function RunsScreen(props: RunsScreenProps): JSX.Element {
   else if (runs.length === 0 && !hasFilters(props.answered)) {
     body = (
       <>
-        {error !== null ? <ReadError onRetry={onRetry} /> : null}
+        <Problem {...props} />
         <div data-e2e="runs-empty">
           <EmptyState
             title={RUNS_TEXT.emptyTitle}
@@ -341,7 +359,7 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
 
   return (
     <>
-      {props.error !== null ? <ReadError onRetry={props.onRetry} /> : null}
+      <Problem {...props} />
       <div ref={bar} data-e2e="runs-filters">
         <FilterBar
           search={{

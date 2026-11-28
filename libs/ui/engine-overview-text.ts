@@ -67,6 +67,10 @@ export const count = (value: number): string => countFormat.format(value)
 export const plural = (n: number, one: string, many = `${one}s`): string =>
   `${n} ${n === 1 ? one : many}`
 
+/** The warning an engine page shows offline over its last read of `what`, taken at `time`. */
+export const offlineAsOf = (what: string, time: string): string =>
+  `You're offline. Showing ${what} as of ${time}. Live updates resume when you're back online.`
+
 // A run's name and its status's words live in the domain: the server's search matches them too.
 export { issueNumber, MODE_NAMES, RUN_STATUSES, runName }
 

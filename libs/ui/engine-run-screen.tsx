@@ -33,7 +33,7 @@ import {
   waitingKey,
   type WaitingRow,
 } from "@domain/engine"
-import { AgentText, IssueLink, LINK, PrLink } from "./engine-parts.tsx"
+import { AgentText, IssueLink, LINK, OfflineCopy, PrLink } from "./engine-parts.tsx"
 import {
   duration,
   runNameAt,
@@ -76,6 +76,11 @@ export interface EngineRunScreenProps {
   runHref: (id: string) => string
   /** Follows a link without a page load: the app's router. Left out, links load the page. */
   navigate?: Navigate
+  /**
+   * Whether the device is online. Offline, the run shown is the device's copy: the page says so,
+   * and its duration and status stop passing for live. Left out: online.
+   */
+  online?: boolean
   /** Whether single-key shortcuts (`p`, `i`, `.`) are on. Off by default: the admin has none. */
   singleKeys?: boolean
   /** Whether a running run's timeline follows new entries. Left out, the screen keeps its own. */
@@ -435,9 +440,13 @@ function RunBody(props: EngineRunScreenProps & { run: EngineRunPage }): JSX.Elem
   const shownFacts = facts(run, when, runHref, navigate)
   const wrapping = props.onStop ? wrappingUp(run) : null
   const onAnswer = props.onAnswer
+  const live = props.online !== false
   return (
     <div ref={body} class="flex flex-col gap-8">
-      <Status run={run} />
+      {live
+        ? null
+        : <OfflineCopy what={RUN_TEXT.offlineWhat} at={run.now} dataE2E="engine-run-offline" />}
+      <Status run={run} live={live} />
       {wrapping
         ? (
           <WrappingUp
@@ -466,7 +475,7 @@ function RunBody(props: EngineRunScreenProps & { run: EngineRunPage }): JSX.Elem
             <Timeline
               label={RUN_TEXT.notesLabel}
               items={timelineItems(run.events, when)}
-              live={running}
+              live={running && live}
               following={running ? following : undefined}
               onFollowingChange={running ? setFollowing : undefined}
             />
@@ -579,11 +588,12 @@ function NeedsYou(
  * The status badge with its meaning as text, the "Now:" line while the run goes, and one muted
  * line of figures: project · model · started · duration · cost, each left out without a value.
  */
-function Status({ run }: { run: EngineRunPage }): JSX.Element {
+function Status({ run, live }: { run: EngineRunPage; live: boolean }): JSX.Element {
   const when = useWhen()
   const running = run.status === `running`
   const label = runStatus(run.status)
-  const meaning = statusLine(run)
+  // Offline, a running run's "Working now" would claim what the copy cannot know.
+  const meaning = running && !live ? null : statusLine(run)
   const showCost = run.costMicros !== null && !(running && run.costMicros === 0)
   const figures: ComponentChildren[] = [
     projectLabel(run.project),
@@ -596,7 +606,7 @@ function Status({ run }: { run: EngineRunPage }): JSX.Element {
     <Elapsed
       key="duration"
       start={run.startedAt}
-      end={run.endedAt ?? undefined}
+      end={run.endedAt ?? (live ? undefined : run.now)}
       labels={{ duration: (ms) => duration(ms / 1000) }}
     />,
     showCost
