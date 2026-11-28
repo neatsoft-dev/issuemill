@@ -98,6 +98,8 @@ export interface FakeGh {
   gateViews: Map<string, unknown>
   /** `gh pr view` answers for merge on green by `owner/repo#n`; a missing one fails. */
   mergeViews: Map<string, unknown>
+  /** `gh pr view --json state` answers by `owner/repo#n`, such as `{ state: "MERGED" }`. */
+  prStates: Map<string, unknown>
   /**
    * Pull requests by `owner/repo#n`, each with the `closingIssuesReferences` `gh pr view` answers;
    * `gh issue view --json url` answers one with its pull request URL, as `gh` does.
@@ -180,6 +182,7 @@ export function fakeGh(): FakeGh {
     search: [],
     gateViews: new Map(),
     mergeViews: new Map(),
+    prStates: new Map(),
     closing: new Map(),
     mainCommits: new Map(),
     behind: new Map(),
@@ -318,6 +321,11 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
   if (args[0] === `pr` && args[1] === `view` && args.includes(MERGE_PR_FIELDS)) {
     const ref = `${args[4]}#${args[2]}`
     const view = fake.mergeViews.get(ref)
+    return view && !fake.failing.has(ref) ? json(view) : failed(`Could not resolve to a PR`)
+  }
+  if (args[0] === `pr` && args[1] === `view` && args.at(-1) === `state`) {
+    const ref = `${args[4]}#${args[2]}`
+    const view = fake.prStates.get(ref)
     return view && !fake.failing.has(ref) ? json(view) : failed(`Could not resolve to a PR`)
   }
   if (args[0] === `pr` && args[1] === `view` && args.at(-1) === `closingIssuesReferences`) {

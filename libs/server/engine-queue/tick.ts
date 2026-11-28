@@ -34,6 +34,7 @@ import { focusBlockers, focusRepos, inFocus } from "./focus.ts"
 import { adoptGates, sweepGates } from "./gate-sweep.ts"
 import type { GitHub } from "./github.ts"
 import { emptyParkHeld, emptyParkHold, idleHold, projectHeld, projectHold } from "./holds.ts"
+import { AFTER_MERGE, afterMerge, landedReason, landMerges } from "./landed.ts"
 import {
   finishCapped,
   headroomHold,
@@ -379,6 +380,8 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
     } else if (inputs.focus.length === 0) {
       if (!await continueRuns(others)) stop(NO_FOCUS)
     } else {
+      lines.push(...await landMerges(tx, rows, deps.github, inputs, live, now))
+      inputs.mergeAfter.push(...afterMerge(rows))
       const wakes = await readWakes(tx, deps.conditions, now)
       const built = await buildQueue(tx, rows, deps.github, inputs, wakes.published, now)
       read = built.focus
@@ -715,7 +718,10 @@ async function pass(
       continue
     }
     const ours = state.ours.has(item.issue)
-    const found = await check(github, state.conditions, item, ours, state.now, direct)
+    // Its issue closed with the merge, and the run only does the steps after it.
+    const found = landedReason(item) === AFTER_MERGE
+      ? { stale: false }
+      : await check(github, state.conditions, item, ours, state.now, direct)
     if (
       `kind` in found &&
       (found.kind === DecisionKind.Dropped || found.kind === DecisionKind.Waiting)
@@ -751,7 +757,7 @@ async function pass(
       continue
     }
     const stale = state.stale.has(item.issue) || found.stale
-    const reason = startReason(item, stale, wokenReason(wake))
+    const reason = startReason(item, stale, wokenReason(wake) ?? landedReason(item))
     const kind = live.has(item.project) ? DecisionKind.Start : DecisionKind.WouldStart
     const cause = followUpCause(mergeRun, handoff)
     decide({

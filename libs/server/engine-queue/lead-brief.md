@@ -44,7 +44,10 @@ $100 spent, without hurting quality. `agent-run` below is
   short `handoff`, instead of waiting. The tick then merges the PR in code once its checks pass,
   restarts a failed Woodpecker pipeline once (or merges the base branch in code when the base's
   newer pipeline passed), and does the close-out (the `in-progress` label, a
-  comment on the issue, the run's worktree and branch; not the main checkout); a moved head, a
+  comment on the issue, the run's worktree and branch; not the main checkout). The next pass ends
+  the wait: with `after` or `release` left, a short run starts from your handoff with those steps;
+  with nothing left and the issue closed, the item is done; a PR closed unmerged, or an issue
+  still open, comes back to a lead run with the reason. A moved head, a
   conflict in more than the root `deno.lock` or a second red pipeline comes back to a lead run with the reason in its handoff. A run
   that resolves a conflict after the gate passed sends the merge to a re-review (above), comments
   the new head's gate marker, and writes that head into its `merge` entry before it ends, because
@@ -331,11 +334,11 @@ Fill the result schema:
   the live-data check above, or what the repository's `AGENTS.md` says to apply after a merge beyond
   `git merge --ff-only` in the main checkout (a service restart, a unit link), even when its
   `deno.json(c)` has an `after-merge` task: the close-out runs no `after-merge`. Leave `after` out when
-  nothing is left: then no run starts again.
-  With `after`, a short run merges and does those steps once the checks pass. When a
+  nothing is left: then no run starts again, because each run after a merge costs a lead start.
+  The tick merges once the checks pass, and with `after` a short run does those steps. When a
   waiting issue needs a release of a library whose repository has `.ringmaster/release.json`, set
-  `"release": "major" | "minor" | "patch"` instead of writing the release into `after`: the tick
-  merges, releases it from that recipe, and starts a run for `after` only once it is published.
+  `"release": "major" | "minor" | "patch"` instead of writing the release into `after`: the short
+  run after the merge cuts that release from that recipe, then does `after`.
   Otherwise leave `merge` out.
 - `watch`: when `parked` only to wait for a Woodpecker pipeline that no PR in `merge` carries (a
   release tag's build), one entry per pipeline: `{ "pipeline": "https://ci.antonshubin.com/repos/<id>/pipeline/<n>", "after": "<steps>" }`.

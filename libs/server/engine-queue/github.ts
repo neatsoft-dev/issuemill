@@ -148,6 +148,8 @@ export type GateView = typeof GateView.infer
 const IssueUrl = type({ url: `string` })
 /** What a pull request closes, as `gh pr view --json closingIssuesReferences` gives it. */
 const Closing = GateView.pick(`closingIssuesReferences`)
+/** `gh pr view --json state`: only the three states GitHub gives a pull request. */
+const PrStateView = type({ state: `"OPEN" | "MERGED" | "CLOSED"` })
 
 /** The fields merge on green reads of a pull request, right before it merges (`MergeView`). */
 export const MERGE_PR_FIELDS =
@@ -365,6 +367,9 @@ function blockerQuery(pairs: readonly [repo: string, n: string][]): string {
 /** What {@link GitHub.issueState} answers. */
 export type IssueState = `open` | `closed` | `gone`
 
+/** What {@link GitHub.prState} answers: `closed` is closed unmerged. */
+export type PrState = `open` | `merged` | `closed`
+
 /** What {@link GitHub.issueClosure} answers. */
 export interface IssueClosure {
   state: IssueState
@@ -413,6 +418,8 @@ export interface GitHub {
    * away, or never there). Throws on any other failure, so a caller never takes it for an answer.
    */
   issueState(ref: string): Promise<IssueState>
+  /** The state of the pull request `ref`; throws when `gh` fails or answers another shape. */
+  prState(ref: string): Promise<PrState>
   /**
    * The state and title of each issue or pull request in `refs`, in one GraphQL call, keyed by the
    * lower-cased ref; none and no call for an empty list. A ref that is no `owner/repo#n`, or that
@@ -721,6 +728,11 @@ export function ghCli(exec: Exec): GitHub {
       const state = out.stdout.trim()
       if (state === `open` || state === `closed`) return state
       throw new Error(`gh api answered the state "${state.slice(0, 40)}"`)
+    },
+    async prState(ref) {
+      const [repo, n] = parts(ref)
+      const { state } = await gh([`pr`, `view`, n, `-R`, repo, `--json`, `state`], PrStateView)
+      return state.toLowerCase() as PrState
     },
     mergeView(ref) {
       const [repo, n] = parts(ref)

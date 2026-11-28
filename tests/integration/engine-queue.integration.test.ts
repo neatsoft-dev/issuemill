@@ -30,6 +30,7 @@ import {
   WATCHING,
 } from "@server/engine-queue/queue.ts"
 import type { LoadSignals } from "@server/engine-queue/load-hold.ts"
+import { AFTER_MERGE } from "@server/engine-queue/landed.ts"
 import { PLAN_MAX_AGE_MS, PLAN_MIN_GAP_MS } from "@server/engine-queue/plan.ts"
 import { leadBriefText, NO_WHY } from "@server/engine-queue/starter.ts"
 import { ownInputs } from "@server/engine-queue/own-settings.ts"
@@ -2341,6 +2342,72 @@ Deno.test(`an item with stored merges is skipped as merging and takes no slot`, 
       [DecisionKind.Skipped, `${FINANCY}#1`, MERGING],
       [DecisionKind.WouldStart, `${FINANCY}#2`, `next in the queue: p1`],
     ])
+  })
+})
+
+Deno.test(`a live item whose PRs merged leaves merging in one pass`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql, 1)
+    await ownUsage(sql)
+    // A running lead fills financy's limit of 1: only a run after a merge passes it.
+    await run(sql, { issue: `${FINANCY}#5` })
+    const head = `a`.repeat(40)
+    await settledRow(sql, `${FINANCY}#1`, { merges: [{ pr: `${FINANCY}#11`, head }] })
+    await settledRow(sql, `${FINANCY}#2`, {
+      handoff: `Next: wait for the merge.`,
+      merges: [{ pr: `${FINANCY}#12`, head, after: `check the deploy` }],
+    })
+    const fake = github(P1(3), P1(5))
+    fake.prStates.set(`${FINANCY}#11`, { state: `MERGED` })
+    fake.prStates.set(`${FINANCY}#12`, { state: `MERGED` })
+    // Both PRs closed their issues.
+    for (const n of [1, 2]) {
+      fake.restIssues.set(`${FINANCY}#${n}`, { number: n, state: `closed`, repository_url: `x` })
+      fake.views.set(`${FINANCY}#${n}`, { ...fake.view(P1(n), FINANCY), state: `CLOSED` })
+    }
+    const result = await tick(deps(sql, fake))
+    expect(result?.lines).toContain(`landed: ${FINANCY}#1: its PRs merged: ${FINANCY}#11`)
+    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
+      [DecisionKind.Start, `${FINANCY}#2`, AFTER_MERGE],
+      [DecisionKind.Skipped, `${FINANCY}#3`, `financy has 2 of 1 lead runs`],
+      [DecisionKind.Skipped, `${FINANCY}#5`, `financy has 2 of 1 lead runs`],
+    ])
+    const rows = await sql`SELECT issue, status, reason, rank, merges, handoff FROM queue_items
+      WHERE issue IN (${FINANCY + `#1`}, ${FINANCY + `#2`}) ORDER BY issue`
+    expect(rows.map((row) => [row.issue, row.status, row.reason, row.merges])).toEqual([
+      [`${FINANCY}#1`, QueueStatus.Done, `its PRs merged: ${FINANCY}#11`, null],
+      [`${FINANCY}#2`, QueueStatus.Queued, AFTER_MERGE, null],
+    ])
+    expect(rows[1].handoff).toContain(`## After the merge`)
+    expect(rows[1].handoff).toContain(`- ${FINANCY}#12: check the deploy`)
+    // The next pass neither drops the closed issue's item nor brings the done one back.
+    await tick(deps(sql, fake))
+    expect(
+      (await items(sql)).filter((row) => Number(row.issue.split(`#`)[1]) < 3).map((row) => [
+        row.issue,
+        row.status,
+      ]),
+    ).toEqual([[`${FINANCY}#1`, QueueStatus.Done], [`${FINANCY}#2`, QueueStatus.Queued]])
+  })
+})
+
+Deno.test(`a live item whose PR closed unmerged is started with that reason`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql, 1)
+    await ownUsage(sql)
+    await settledRow(sql, `${FINANCY}#1`, {
+      merges: [{ pr: `${FINANCY}#11`, head: `a`.repeat(40) }],
+    })
+    const fake = github(P1(1))
+    fake.prStates.set(`${FINANCY}#11`, { state: `CLOSED` })
+    await tick(deps(sql, fake))
+    const reason = `its PR ${FINANCY}#11 was closed unmerged`
+    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
+      [DecisionKind.Start, `${FINANCY}#1`, reason],
+    ])
+    const [row] = await sql`SELECT status, reason, merges, handoff FROM queue_items`
+    expect([row.status, row.reason, row.merges]).toEqual([QueueStatus.Queued, reason, null])
+    expect(row.handoff).toContain(`- Closed unmerged: ${FINANCY}#11`)
   })
 })
 

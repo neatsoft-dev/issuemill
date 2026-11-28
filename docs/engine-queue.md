@@ -202,7 +202,8 @@ The rest runs in one transaction; another tick running at the same time makes th
    current milestone or its set of open issues changed, the set of `p1-critical`, `p1-tooling`
    and `p2-high` tooling candidates changed, or the plan is 7 days old. Otherwise the queue keeps
    its order: an issue raised from `p4-low` to `p3-medium` waits for the next plan. Before that,
-   the pass reads the state of every issue a waiting item waits on in one GraphQL call (at most
+   a live project's items whose stored merges landed leave merging ([Merges that
+   landed](#merges-that-landed)). Next, the pass reads the state of every issue a waiting item waits on in one GraphQL call (at most
    100, the lowest ranks first; the rest count as open until a later tick) and records it in
    `issue_links`, for each recorded link to that issue and for each waiting item's own, so the
    report reads it with no GitHub call of its own. Then each waiting item whose issue changed on
@@ -710,6 +711,32 @@ old value, so a branch that moved meanwhile stays; then it runs `git worktree pr
 else is kept, with one `sweep:` log line saying why. A worktree with no PR whose last commit is 14
 days old or more is kept too, and the daily report lists it under "Obstacles" (`idleWorktrees`,
 docs/engine-report.md).
+
+### Merges that landed
+
+A run that parks with `merge` entries leaves them on its row (`queue_items.merges`), and step 7
+skips the item as merging while they are there. Each pass that reaches step 5 reads them first
+(`landed.ts`), inside the transaction, so the walk of the same pass decides on the result. Only a
+queued row of a live project with stored merges and no running run on its item is read: one
+`gh pr view --json state` per entry, whose answer must be `OPEN`, `MERGED` or `CLOSED`, and the
+issue's state only for the last two rows. The first row that applies decides:
+
+| What the tick reads                              | The item                                                          |
+| ------------------------------------------------ | ----------------------------------------------------------------- |
+| A PR or the issue cannot be read                 | Stays merging, one `landed:` line; the next pass reads again      |
+| A PR was closed unmerged                         | Queued first: `its PR <refs> was closed unmerged`                 |
+| A PR is still open                               | Stays merging                                                     |
+| All merged, an entry has `after` or `release`    | Queued first: `its PRs merged; steps after the merge are left`    |
+| All merged, nothing after, the issue closed/gone | `done`: `its PRs merged: <refs>`                                  |
+| All merged, nothing after, the issue open        | Queued first: `its PRs merged, but the issue is still open`       |
+
+Each result clears the stored merges, and a queued one takes rank 0 and adds a section to the
+handoff: which PRs closed, merged or stay open; `## After the merge`, with each PR's `after` and
+`cut a <level> release of <repo>` for its `release`; or the PRs that merged while the issue stays
+open. The start carries the reason, which the row keeps until a run settles it. A run after the
+merge counts as `merge_after`: no project limit holds it, and neither its closed issue nor a new
+plan drops it. The lead brief asks a run to put in `after` only what the close-out above does
+not do, because each step there starts a run after the merge.
 
 ### A red main of a live project
 

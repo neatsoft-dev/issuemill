@@ -240,6 +240,44 @@ Deno.test(`issueState reads open or closed, calls a 404 or 410 gone, and throws 
   expect(await moved.issueState(`spy4x/seed#1`)).toBe(`gone`)
 })
 
+Deno.test(`prState reads open, merged or closed, and throws on a failure or another shape`, async () => {
+  const { fake, github } = setup()
+  fake.prStates.set(`spy4x/seed#1`, { state: `OPEN` })
+  fake.prStates.set(`spy4x/seed#2`, { state: `MERGED` })
+  fake.prStates.set(`spy4x/seed#3`, { state: `CLOSED` })
+  fake.prStates.set(`spy4x/seed#4`, { state: `merged` })
+  fake.prStates.set(`spy4x/seed#5`, { state: [`MERGED`] })
+  expect(await github.prState(`spy4x/seed#1`)).toBe(`open`)
+  expect(await github.prState(`spy4x/seed#2`)).toBe(`merged`)
+  expect(fake.calls.at(-1)).toEqual([
+    `gh`,
+    `pr`,
+    `view`,
+    `2`,
+    `-R`,
+    `spy4x/seed`,
+    `--json`,
+    `state`,
+  ])
+  expect(await github.prState(`spy4x/seed#3`)).toBe(`closed`)
+  await expect(github.prState(`spy4x/seed#4`)).rejects.toThrow(`unexpected shape`)
+  await expect(github.prState(`spy4x/seed#5`)).rejects.toThrow(`unexpected shape`)
+  await expect(github.prState(`spy4x/seed#6`)).rejects.toThrow(`gh pr view failed`)
+  fake.raw.set(`pr view 7 -R`, `not json`)
+  await expect(github.prState(`spy4x/seed#7`)).rejects.toThrow(`printed no JSON`)
+  await expect(github.prState(`spy4x/seed`)).rejects.toThrow(`is no owner/repo#n`)
+})
+
+Deno.test(`prState gives gh a deadline signal and fails when gh is killed`, async () => {
+  const signals: AbortSignal[] = []
+  const github = ghCli((_argv, { signal }) => {
+    signals.push(signal)
+    return Promise.resolve({ success: false, code: 143, stdout: ``, stderr: `killed` })
+  })
+  await expect(github.prState(`spy4x/seed#1`)).rejects.toThrow(`gh pr view failed: killed`)
+  expect(signals).toHaveLength(1)
+})
+
 const PULL_7 = `https://github.com/spy4x/seed/pull/7`
 const checkCalls = (fake: FakeGh) => fake.calls.filter((argv) => argv[2] === `checks`)
 
