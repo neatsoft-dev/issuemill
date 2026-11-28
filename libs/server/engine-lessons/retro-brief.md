@@ -39,19 +39,21 @@ limiting the output with `-n` and `--since`. Run folders and their logs are in `
    no measured waste. Describe the refused command by its pattern; replace any token, key or
    password in it with `<REDACTED:KIND>`. Then rank the remaining waste by measured minutes and
    tokens, never by impression.
-3. Check each flow fix merged in the last 7 days in both repositories, the new engine's and the
-   old one's (PRs that close a retro issue:
+3. Check each flow fix merged in the last 7 days in both repositories, the new engine's
+   spy4x/ringmaster and the old engine's spy4x/ringmaster-prototype (PRs that close a retro issue:
    `gh pr list -R spy4x/ringmaster --state merged --search "retro"` and
-   `gh pr list -R spy4x/ringmaster-prototype --state merged --search "retro"`), and the open measurement
-   issues in both (`gh issue list -R spy4x/ringmaster --state open --search "retro"` and the
-   same with `-R spy4x/ringmaster-prototype`), against the numbers before and after it: merged issues per
-   $100 spent, reverts, red `main` periods, reviewer rounds per PR. A fix that hurts quality
-   is reverted even when it is cheaper: file a `p2-high` issue in spy4x/ringmaster to revert
-   it. Splitting an issue into steps raises merged issues without more work done, so judge each
+   `gh pr list -R spy4x/ringmaster-prototype --state merged --search "retro"`), and the open
+   measurement issues in both (`gh issue list -R spy4x/ringmaster --state open --search "retro"`
+   and the same with `-R spy4x/ringmaster-prototype`), against the numbers before and after it:
+   merged issues per $100 spent, reverts, red `main` periods, reviewer rounds per PR. The old
+   repository is archived, so it is read only: an issue there whose target was met, or that still
+   matters, gets a comment on a matching issue in spy4x/ringmaster, or a new one there. A fix that
+   hurts quality is reverted even when it is cheaper: file a `p2-high` issue in spy4x/ringmaster to
+   revert it. Splitting an issue into steps raises merged issues without more work done, so judge each
    fix also by merged PRs and changed lines per $100 (`merged_prs`, `changed_lines` and `cost_usd`
    of `v_goal`), and say so in the decision when they disagree with merged issues per $100. Close a
    measurement issue whose target was met, with a one-line comment:
-   `gh issue close <n> -R <repo> --comment '<!-- agent --> <one line naming the evidence>'`. A lead
+   `gh issue close <n> -R spy4x/ringmaster --comment '<!-- agent --> <one line naming the evidence>'`. A lead
    run that ends `parked` with a `merge` list handed a reviewed PR to the tick to merge on green:
    that is a finish, not a stop; judge parking by runs parked with work left only.
 4. Besides the blind spots, file every lesson kind whose lessons cost at least 30 minutes in the

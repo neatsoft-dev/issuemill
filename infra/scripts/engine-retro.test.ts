@@ -81,7 +81,16 @@ Deno.test(`the retro's brief names the new engine's tables as today's source, ev
   }
   expect(brief).toContain(`gh issue list -R spy4x/ringmaster --state open`)
   expect(brief).toContain(`\`-R spy4x/ringmaster-prototype\``)
+  expect(brief).toContain(`spy4x/ringmaster at \`p1-tooling\``)
+  expect(brief).toContain(`gh issue close <n> -R spy4x/ringmaster --comment`)
   expect(brief).not.toMatch(/shadow/i)
+})
+
+Deno.test(`the retro's brief names the repositories by their names after the rename`, async () => {
+  const template = await Deno.readTextFile(`libs/server/engine-lessons/${RETRO_TEMPLATE}`)
+  // spy4x/ringmaster-next is now spy4x/ringmaster; the old engine's repository is the prototype.
+  expect(template.includes(`spy4x/ringmaster-next`)).toBe(false)
+  expect(template.includes(`archived, so it is read only`)).toBe(true)
 })
 
 Deno.test(`the retro's brief posts every issue body on standard input, never inline`, async () => {
