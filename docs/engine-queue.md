@@ -737,9 +737,11 @@ is a `queue_releases` row with `stage = 'queued'`, the item as `issue`, the entr
 `after` and the recipe as read; `source` is the merged PR and unique, so recording it twice keeps
 one row. While a live project's release is not `done`, `failed` or `resolved`, step 7 skips its
 item as `the tick finishes its release` and a new plan does not drop it, its issue closed or not.
-Cutting the release is
-[spy4x/ringmaster-next#464](https://github.com/spy4x/ringmaster-next/issues/464); until then the
-row stays `queued`.
+The dispatcher then opens the release's bump PR ("The release's bump PR" below); merging it,
+tagging and publishing are later steps
+([spy4x/ringmaster-next#333](https://github.com/spy4x/ringmaster-next/issues/333),
+[#334](https://github.com/spy4x/ringmaster-next/issues/334)), so until they land the row stops at
+`bump-pr`.
 
 Each result clears the stored merges, and a queued one takes rank 0 and adds a section to the
 handoff (a recorded release adds none): which PRs closed, merged or stay open; `## After the
@@ -749,6 +751,33 @@ while the issue stays open. The start carries the reason, which the row keeps un
 merge counts as `merge_after`: no project limit holds it, and neither its closed issue nor a new
 plan drops it. The lead brief asks a run to put in `after` only what the close-out above does
 not do, because each step there starts a run after the merge.
+
+### The release's bump PR
+
+Each pass of the dispatcher, after the merges and outside the tick's transaction, because the bump
+and its push take minutes, opens the bump PR of a recorded release (`release-bump.ts`, ported from
+the old engine's `openBump`). Of the `queued` rows whose issue's project is live, the oldest of each
+repository opens, by `created_at` and then `id`, unless a release of that repository is in
+`bump-pr`, `checks`, `tag-build` or `publish`; repositories go one after another, in name order.
+A `failed` row holds nothing yet. Each part is saved as soon as it is done, every save only while
+the row is still `queued`, so a rerun never repeats it:
+
+| The row                                              | What the pass does                                                                        |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| No `version`                                         | Reads `latest` of the recipe's first `jsr` package from `https://jsr.io/<name>/meta.json`, adds the level and saves it; unreadable → `release of <repo> waits: …`, row untouched |
+| No `head`, no `release/v<version>` on origin         | In a scratch worktree at `origin/main`: the recipe's `bump` with `{version}` filled (argv, under `timeout 600s`), `git add -A`, a commit `chore: release <version>`, a push that is never forced; saves the commit as `head` |
+| No `head`, the branch's tip is `chore: release <version>` | Adopts that tip as `head`: a crash after the push. No bump, no push                 |
+| No `head`, the branch holds another commit           | Stops: the tick never overwrites a branch it did not push                                 |
+| A `head`, a PR on the branch at that head, any state | Adopts it                                                                                 |
+| A `head`, no PR on the branch at that head           | Opens one into `main`, titled `chore: release <version>`                                  |
+| The PR list cannot be read                           | One line; the row keeps its `head` for the next pass                                      |
+| The PR adopted or opened                             | `stage = 'bump-pr'`, `pr`, `bump = {"pr", "head"}`, `error` cleared                       |
+
+A stop at any other step (the bump fails, runs out of time or changes no file, the push or the PR's
+creation fails) saves `error` as `the queued step stopped: <why>`, at most 300 characters, and the
+row stays `queued`, to be tried again on the next pass. Retrying it a bounded number of times and
+handing it to a lead is
+[spy4x/ringmaster-next#335](https://github.com/spy4x/ringmaster-next/issues/335).
 
 ### A red main of a live project
 

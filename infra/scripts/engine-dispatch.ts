@@ -9,8 +9,9 @@
  * `claude`, which reads the usage of `personal` through the host's default login, with no token
  * (`usage-reader.ts`), `git` and `deno`, which bump an app's
  * pins before a release wake (`pin-bump.ts`) and merge main into a conflicting gate-passed PR
- * (`merge-main.ts`), both in `~/.local/state/ringmaster-next/pins`, and `gitleaks`, which scans
- * the urgent push of a live project's red main (`live-red-main.ts`) before it goes to
+ * (`merge-main.ts`), both in `~/.local/state/ringmaster-next/pins`, where a recorded release's
+ * bump (`release-bump.ts`) also runs its recipe under `timeout` after reading `jsr.io`, and
+ * `gitleaks`, which scans the urgent push of a live project's red main (`live-red-main.ts`) before it goes to
  * `ntfy-cloud.antonshubin.com`, the host of `NTFY_URL` in the accounts file. It reads the deploy
  * marker (`deploy-marker.ts`) and starts and merges nothing while a deploy runs. Under its unit's
  * watchdog it runs `systemd-notify` once a poll ({@link watchdogBeat}). Once a day, before a pass,
@@ -37,6 +38,7 @@ import { dispatch, readSignals, startingPass } from "../../libs/server/engine-qu
 import { ghCli } from "../../libs/server/engine-queue/github.ts"
 import { mergeMainer } from "../../libs/server/engine-queue/merge-main.ts"
 import { pinBumper } from "../../libs/server/engine-queue/pin-bump.ts"
+import { releaseBumper } from "../../libs/server/engine-queue/release-bump.ts"
 import { runtimeScratchFiles } from "../../libs/server/engine-queue/scratch-tree.ts"
 import {
   LEAD_BRIEF_FILE,
@@ -163,6 +165,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       pins: pinBumper(scratch),
       scan: hostScan(processEnv),
     }
+    const bumps = releaseBumper(sql, { scratch, github: tick.github, fetch }, () => new Date())
     const starter = hostStarter(sql, home)
     const push = hostPusher(sql, processEnv)
     const recordAccounts = accountsRecorder({
@@ -198,10 +201,16 @@ export async function main(signal: AbortSignal): Promise<number> {
       read: () => readSignals(sql),
       pass: async () => {
         await sweep()
-        await startingPass(tick, starter, console.log, hostCiReads(), push, mergeMainer(scratch), {
-          exec,
-          home,
-        })
+        await startingPass(
+          tick,
+          starter,
+          console.log,
+          hostCiReads(),
+          push,
+          mergeMainer(scratch),
+          { exec, home },
+          bumps,
+        )
       },
       now: () => Date.now(),
       // An abort ends the wait early; the loop then sees the signal and stops.

@@ -1963,3 +1963,34 @@ Deno.test(`the trouble pushes see a lead run of a live project only`, async () =
     expect(await deps.leadActive(new Set([`oko`]))).toBe(false)
   })
 })
+
+Deno.test(`a pass opens the release bumps after the tick commits and logs their lines`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await freshUsage(sql, NOW)
+    const { deps } = starter(sql, () => Promise.resolve())
+    const log: string[] = []
+    const bumps = async () => {
+      // The tick's transaction is over: its decisions are visible outside it.
+      const rows = await sql`SELECT count(*)::int AS n FROM tick_decisions`
+      return [`release of spy4x/ts-libs 1.0.1: opened spy4x/ts-libs#5 after ${rows[0].n} rows`]
+    }
+    await startingPass(
+      tickDeps(sql, NOW),
+      { ...deps, now: () => NOW },
+      (text) => log.push(text),
+      undefined,
+      undefined,
+      undefined,
+      null,
+      bumps,
+    )
+    const tick = log.findIndex((line) => line.startsWith(`dispatcher: {"success":true,`))
+    const bumped = log.findIndex((line) => line.includes(`release of spy4x/ts-libs`))
+    expect(tick).toBeGreaterThanOrEqual(0)
+    expect(bumped).toBeGreaterThan(tick)
+    expect(log[bumped]).toMatch(
+      /^dispatcher: release of spy4x\/ts-libs 1\.0\.1: opened .* [1-9]\d* rows$/,
+    )
+  })
+})

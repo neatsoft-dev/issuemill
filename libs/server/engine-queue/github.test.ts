@@ -758,3 +758,90 @@ Deno.test(`a pull request comment goes to the named repository with its body as 
     [`gh`, `pr`, `comment`, `3`, `--repo`, `spy4x/financy`, `--body`, `<!-- agent -->\nline two`],
   ])
 })
+
+Deno.test(`pullsOnBranch lists the branch's pull requests in every state, leaving out a fork's`, async () => {
+  const { fake, github } = setup()
+  const own = { number: 4, headRefOid: `a`.repeat(40), isCrossRepository: false }
+  const fork = { number: 5, headRefOid: `a`.repeat(40), isCrossRepository: true }
+  fake.branchPulls.set(`spy4x/financy:release/v1.2.3`, [own, fork])
+  expect(await github.pullsOnBranch(`spy4x/financy`, `release/v1.2.3`)).toEqual([
+    { number: 4, headRefOid: `a`.repeat(40) },
+  ])
+  expect(fake.calls[0]).toEqual([
+    `gh`,
+    `pr`,
+    `list`,
+    `-R`,
+    `spy4x/financy`,
+    `--head`,
+    `release/v1.2.3`,
+    `--state`,
+    `all`,
+    `--limit`,
+    `100`,
+    `--json`,
+    `number,headRefOid,isCrossRepository`,
+  ])
+  expect(await github.pullsOnBranch(`spy4x/financy`, `release/v9.9.9`)).toEqual([])
+  fake.branchPulls.set(`spy4x/financy:release/v1.2.3`, [{ number: `4` }])
+  await expect(github.pullsOnBranch(`spy4x/financy`, `release/v1.2.3`)).rejects.toThrow(
+    `unexpected shape`,
+  )
+  fake.failing.add(`spy4x/financy`)
+  await expect(github.pullsOnBranch(`spy4x/financy`, `release/v1.2.3`)).rejects.toThrow(
+    `gh pr list failed`,
+  )
+})
+
+Deno.test(`pullsOnBranch refuses a malformed repository or branch before any gh call`, async () => {
+  const { fake, github } = setup()
+  await expect(github.pullsOnBranch(`..`, `release/v1.2.3`)).rejects.toThrow(`no owner/repo#n`)
+  await expect(github.pullsOnBranch(`spy4x/financy`, `--state=x`)).rejects.toThrow(
+    `no branch name`,
+  )
+  expect(fake.calls).toEqual([])
+})
+
+Deno.test(`createPull opens the branch's pull request and answers it as owner/repo#n`, async () => {
+  const { fake, github } = setup()
+  const body = `<!-- agent -->\nThe bump.`
+  const created = await github.createPull(
+    `spy4x/financy`,
+    `main`,
+    `release/v1.2.3`,
+    `chore: release 1.2.3`,
+    body,
+  )
+  expect(created).toBe(`spy4x/financy#1`)
+  expect(fake.calls).toEqual([
+    [
+      `gh`,
+      `pr`,
+      `create`,
+      `-R`,
+      `spy4x/financy`,
+      `--base`,
+      `main`,
+      `--head`,
+      `release/v1.2.3`,
+      `--title`,
+      `chore: release 1.2.3`,
+      `--body`,
+      body,
+    ],
+  ])
+})
+
+Deno.test(`createPull throws when gh fails, prints no address, or a name is malformed`, async () => {
+  const { fake, github } = setup()
+  const create = (repo: string, base = `main`, head = `release/v1.2.3`) =>
+    github.createPull(repo, base, head, `t`, `b`)
+  await expect(create(`..`)).rejects.toThrow(`no owner/repo#n`)
+  await expect(create(`spy4x/financy`, `-x`)).rejects.toThrow(`no branch name`)
+  await expect(create(`spy4x/financy`, `main`, `a..b`)).rejects.toThrow(`no branch name`)
+  expect(fake.calls).toEqual([])
+  fake.noPullUrl.add(`spy4x/financy`)
+  await expect(create(`spy4x/financy`)).rejects.toThrow(`printed no pull request address`)
+  fake.refused.add(`create-pull spy4x/financy`)
+  await expect(create(`spy4x/financy`)).rejects.toThrow(`gh pr create failed: GitHub refused`)
+})

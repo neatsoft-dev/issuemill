@@ -24,6 +24,7 @@ import {
   runProject,
   SLOT_MODES,
 } from "./mirror.ts"
+import type { ReleaseBumps } from "./release-bump.ts"
 import { readOwnCeiling, readOwnLimits, readOwnPause, readOwnProjects } from "./own-settings.ts"
 import { ceilingFull } from "./room.ts"
 import { startDecided, type StarterDeps, startUnqueued } from "./starter.ts"
@@ -236,7 +237,9 @@ export async function dispatch(deps: DispatcherDeps, signal: AbortSignal): Promi
  * conflicting PR does. Last, the trouble pushes (`trouble-pushes.ts`) and the milestone pushes
  * (`milestone-pushes.ts`), from the focus the tick read and its queue rows, through `push`. Without
  * `push` no push goes out, and each pass tries it again. Without `checkouts` a merge's close-out
- * cleans no worktree or branch (`close-out.ts`).
+ * cleans no worktree or branch (`close-out.ts`). After the merges, `bumps` opens the bump PR of
+ * each recorded release that may open one (`release-bump.ts`), outside the tick's transaction,
+ * since the bump and its push take minutes; without it no bump opens.
  */
 export async function startingPass(
   deps: TickDeps,
@@ -246,6 +249,7 @@ export async function startingPass(
   push: Pusher = NO_PUSH,
   mergeMain: MergeMain = NO_MERGE_MAIN,
   checkouts: CheckoutPorts | null = null,
+  bumps: ReleaseBumps = NO_BUMPS,
 ): Promise<void> {
   await starter.closeDeadRuns().catch((error) =>
     log(`dispatcher: dead runs not closed: ${error instanceof Error ? error.message : error}`)
@@ -267,6 +271,10 @@ export async function startingPass(
     now: deps.now,
     log,
   })
+  const bumped = await bumps().catch((error) => [
+    `release bumps not run: ${error instanceof Error ? error.message : error}`,
+  ])
+  for (const line of bumped) log(`dispatcher: ${line}`)
   await troublePushes(decisions, hostTroubleDeps(deps.sql, push, deps.now, log))
   await milestonePushes(focus, room?.items ?? [], hostMilestoneDeps(deps.sql, push, deps.now, log))
 }
@@ -274,6 +282,9 @@ export async function startingPass(
 /** A merge of main that never runs, so the conflict goes to a lead run. */
 const NO_MERGE_MAIN: MergeMain = () =>
   Promise.resolve({ kind: MainMerged.Stopped, why: `this host merges no main in code` })
+
+/** Release bumps that open nothing. */
+const NO_BUMPS: ReleaseBumps = () => Promise.resolve([])
 
 /** A pusher that sends nothing. */
 const NO_PUSH: Pusher = () => Promise.resolve({ sent: false, detail: `no pusher` })

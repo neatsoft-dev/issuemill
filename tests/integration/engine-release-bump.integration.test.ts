@@ -1,0 +1,251 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import postgres from "postgres"
+import { buildPostgresOptions } from "@spy4x/server/db/postgres"
+import { requireDbConnection } from "@spy4x/server/db/testing"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import type { RunCommandResult } from "@spy4x/platform/server/run-command"
+import { ghCli } from "@server/engine-queue/github.ts"
+import { queuedToOpen, releaseBumper, sqlBumpSaves } from "@server/engine-queue/release-bump.ts"
+import type { ScratchFiles, ScratchRun } from "@server/engine-queue/scratch-tree.ts"
+import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
+import { applyMigrations, migrationNames } from "./migrations.ts"
+
+/**
+ * The bump of a recorded release (`release-bump.ts`) on a real Postgres: which `queue_releases`
+ * rows open, and a pass through {@link releaseBumper} with a fake `gh`, a fake JSR and a scripted
+ * git. Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md); it fails
+ * when they are missing rather than skipping.
+ */
+
+const NOW = new Date(`2026-11-28T05:00:00.000Z`)
+const UI = `spy4x/preact-components`
+const LIBS = `spy4x/ts-libs`
+const HEAD = `c`.repeat(40)
+const RECIPE = {
+  bump: [`deno`, `task`, `release:bump`, `{version}`],
+  checks: [],
+  tag: `v{version}`,
+  jsr: [`@spy4x/preact-ui`],
+}
+
+async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
+  const settings = buildPostgresOptions(requireDbConnection())
+  const admin = postgres({ ...settings, max: 1, onnotice: () => {} })
+  const schema = `engine_release_bump_test_${uuidV7().replaceAll(`-`, ``)}`
+  const sql = postgres({
+    ...settings,
+    max: 4,
+    connection: { options: `-c search_path=${schema}` },
+    onnotice: () => {},
+  })
+  try {
+    await admin`CREATE SCHEMA ${admin(schema)}`
+    await applyMigrations(sql, migrationNames())
+    for (const project of [`ringmaster-next`, `seed`]) {
+      await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+        VALUES (${project}, ${project === `seed`}, ${NOW})`
+    }
+    await body(sql)
+  } finally {
+    await sql.end({ timeout: 5 })
+    await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
+    await admin.end({ timeout: 5 })
+  }
+}
+
+/**
+ * Records a release of `repo` in `stage`, made `minutes` after {@link NOW}, for an issue of the
+ * live project `ringmaster-next` unless `issue` says otherwise; answers its id.
+ */
+async function release(
+  sql: postgres.Sql,
+  repo: string,
+  stage: string,
+  minutes = 0,
+  issue = `spy4x/ringmaster-next#9`,
+): Promise<string> {
+  const id = uuidV7()
+  const at = new Date(NOW.getTime() + minutes * 60_000)
+  await sql`INSERT INTO queue_releases
+      (id, source, repo, issue, level, recipe, stage, created_at, updated_at)
+    VALUES (${id}, ${`${repo}#${id}`}, ${repo}, ${issue}, 'minor', ${sql.json(RECIPE)}, ${stage},
+      ${at}, ${at})`
+  return id
+}
+
+const ids = async (sql: postgres.Sql) => (await queuedToOpen(sql)).map((row) => row.id)
+
+const ok = (stdout = ``): RunCommandResult => ({ success: true, code: 0, stdout, stderr: `` })
+
+/** Files that touch no disk: the scratch tree lives only in the scripted git. */
+const FILES: ScratchFiles = {
+  readText: () => Promise.resolve(null),
+  writeText: () => Promise.resolve(),
+  mkdirp: () => Promise.resolve(),
+  makeTempDir: () => Promise.resolve(`/scratch/t`),
+  removeTree: () => Promise.resolve(),
+}
+
+/**
+ * A pass's bumper with a scripted git: no release branch on origin, the bump changes a file, the
+ * commit is {@link HEAD}. Records every command; JSR answers `1.4.2`.
+ */
+function bumper(sql: postgres.Sql, gh: FakeGh) {
+  const calls: string[][] = []
+  const run: ScratchRun = (argv) => {
+    calls.push(argv)
+    if (argv.includes(`status`)) return Promise.resolve(ok(` M deno.json\n`))
+    if (argv.includes(`rev-parse`)) return Promise.resolve(ok(`${HEAD}\n`))
+    return Promise.resolve(ok())
+  }
+  const fetches: string[] = []
+  const bumps = releaseBumper(sql, {
+    scratch: { run, files: FILES, home: `/home/x` },
+    github: ghCli(gh.exec),
+    fetch: (url) => {
+      fetches.push(url)
+      return Promise.resolve(new Response(`{"latest":"1.4.2"}`))
+    },
+  }, () => NOW)
+  return { bumps, calls, fetches }
+}
+
+const row = async (sql: postgres.Sql, id: string) =>
+  (await sql`SELECT stage, version, pr, head, bump, error FROM queue_releases WHERE id = ${id}`)[0]
+
+Deno.test(`a live queued release opens`, async () => {
+  await withSchema(async (sql) => {
+    const id = await release(sql, UI, `queued`)
+    expect(await ids(sql)).toEqual([id])
+  })
+})
+
+Deno.test(`of two queued releases of one repository only the older opens`, async () => {
+  await withSchema(async (sql) => {
+    const newer = await release(sql, UI, `queued`, 5)
+    const older = await release(sql, UI, `queued`, 1)
+    expect(await ids(sql)).toEqual([older])
+    expect(newer).not.toBe(older)
+  })
+})
+
+Deno.test(`a second queued release of a repository waits while the first is in flight`, async () => {
+  for (const stage of [`bump-pr`, `checks`, `tag-build`, `publish`]) {
+    await withSchema(async (sql) => {
+      await release(sql, UI, stage)
+      await release(sql, UI, `queued`, 1)
+      expect({ stage, open: await ids(sql) }).toEqual({ stage, open: [] })
+    })
+  }
+})
+
+Deno.test(`an ended, failed or joined release of the repository holds nothing`, async () => {
+  for (const stage of [`done`, `failed`, `resolved`, `joined`]) {
+    await withSchema(async (sql) => {
+      await release(sql, UI, stage)
+      const id = await release(sql, UI, `queued`, 1)
+      expect({ stage, open: await ids(sql) }).toEqual({ stage, open: [id] })
+    })
+  }
+})
+
+Deno.test(`a release of a project in shadow mode stays untouched, with no command or gh call`, async () => {
+  await withSchema(async (sql) => {
+    const id = await release(sql, UI, `queued`, 0, `spy4x/seed#4`)
+    const gh = fakeGh()
+    const { bumps, calls, fetches } = bumper(sql, gh)
+    expect(await bumps()).toEqual([])
+    expect([calls, gh.calls, fetches]).toEqual([[], [], []])
+    expect(await row(sql, id)).toMatchObject({ stage: `queued`, version: null, head: null })
+  })
+})
+
+Deno.test(`queued releases of two repositories both open, by repository`, async () => {
+  await withSchema(async (sql) => {
+    const ui = await release(sql, UI, `queued`)
+    const libs = await release(sql, LIBS, `queued`, 1)
+    expect(await ids(sql)).toEqual([ui, libs])
+  })
+})
+
+Deno.test(`one pass opens exactly one bump PR with the next version and moves the row to bump-pr`, async () => {
+  await withSchema(async (sql) => {
+    const id = await release(sql, UI, `queued`)
+    const waiting = await release(sql, UI, `queued`, 1)
+    const gh = fakeGh()
+    const { bumps, calls } = bumper(sql, gh)
+    expect(await bumps()).toEqual([`release of ${UI} 1.5.0: opened ${UI}#1`])
+    expect(await row(sql, id)).toEqual({
+      stage: `bump-pr`,
+      version: `1.5.0`,
+      pr: `${UI}#1`,
+      head: HEAD,
+      bump: { pr: `${UI}#1`, head: HEAD },
+      error: null,
+    })
+    expect(gh.createdPulls.map((pull) => [pull.head, pull.title])).toEqual([
+      [`release/v1.5.0`, `chore: release 1.5.0`],
+    ])
+    expect(calls.filter((argv) => argv.includes(`release:bump`))).toEqual([
+      [`timeout`, `--kill-after=5s`, `600s`, `deno`, `task`, `release:bump`, `1.5.0`],
+    ])
+    // The second release waits while the first is in flight: the next pass opens nothing.
+    expect(await bumps()).toEqual([])
+    expect(gh.createdPulls.length).toBe(1)
+    expect(await row(sql, waiting)).toMatchObject({ stage: `queued`, version: null })
+  })
+})
+
+Deno.test(`a rerun after a crash between the push and the PR opens one PR and bumps nothing again`, async () => {
+  await withSchema(async (sql) => {
+    const id = await release(sql, UI, `queued`)
+    const gh = fakeGh()
+    gh.failing.add(UI)
+    const { bumps, calls } = bumper(sql, gh)
+    expect(await bumps()).toEqual([`release of ${UI} 1.5.0: could not list its pull requests`])
+    expect(await row(sql, id)).toMatchObject({ stage: `queued`, version: `1.5.0`, head: HEAD })
+    const before = calls.length
+    gh.failing.delete(UI)
+    expect(await bumps()).toEqual([`release of ${UI} 1.5.0: opened ${UI}#1`])
+    expect(calls.length).toBe(before)
+    expect(gh.createdPulls.length).toBe(1)
+    expect(await row(sql, id)).toMatchObject({ stage: `bump-pr`, pr: `${UI}#1` })
+  })
+})
+
+Deno.test(`a stopped bump saves its error and stays queued`, async () => {
+  await withSchema(async (sql) => {
+    const id = await release(sql, UI, `queued`)
+    const gh = fakeGh()
+    gh.refused.add(`create-pull ${UI}`)
+    const { bumps } = bumper(sql, gh)
+    expect(await bumps()).toEqual([
+      `release of ${UI} stopped at queued: gh pr create failed: GitHub refused the pull request`,
+    ])
+    expect(await row(sql, id)).toMatchObject({
+      stage: `queued`,
+      head: HEAD,
+      error: `the queued step stopped: gh pr create failed: GitHub refused the pull request`,
+    })
+  })
+})
+
+Deno.test(`a save to a release that left queued changes nothing`, async () => {
+  await withSchema(async (sql) => {
+    const id = await release(sql, UI, `checks`)
+    const saves = sqlBumpSaves(sql, () => NOW)
+    expect(await saves.version(id, `9.9.9`)).toBe(false)
+    expect(await saves.head(id, HEAD)).toBe(false)
+    expect(await saves.opened(id, `${UI}#5`, HEAD)).toBe(false)
+    expect(await saves.error(id, `x`)).toBe(false)
+    expect(await row(sql, id)).toEqual({
+      stage: `checks`,
+      version: null,
+      pr: null,
+      head: null,
+      bump: null,
+      error: null,
+    })
+  })
+})

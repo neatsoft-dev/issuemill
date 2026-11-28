@@ -10,7 +10,8 @@
  *   as an issue (`owner-notes.ts`) call;
  * - {@link GitHub.linkBlockedBy}, which a run calls through `engine:agent-run link`, and which
  *   settling a waiting run calls for its `waits_on` (`settle.ts`);
- * - {@link GitHub.redeliverPull}, which merge on green calls for a gate-passed head with no checks.
+ * - {@link GitHub.redeliverPull}, which merge on green calls for a gate-passed head with no checks;
+ * - {@link GitHub.createPull}, which only the bump of a recorded release calls (`release-bump.ts`).
  *
  * @module
  */
@@ -18,6 +19,7 @@ import { type } from "arktype"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { OWNER } from "./plan.ts"
 import { ISSUE_REF } from "./refs.ts"
+import { safeBranch } from "./scratch-tree.ts"
 
 /** Runs one command; the tick's only way to start a process. */
 export type Exec = (argv: string[], options: { signal: AbortSignal }) => Promise<RunCommandResult>
@@ -188,6 +190,22 @@ export const CLOSING_PR_FIELDS = `number,author,closingIssuesReferences`
 /** An open pull request as {@link GitHub.closingPulls} reads it: who opened it, what it closes. */
 const ClosingPull = type({ number: `number.integer > 0`, author: Login }).and(Closing)
 export type ClosingPull = typeof ClosingPull.infer
+
+/** The fields {@link GitHub.pullsOnBranch} reads of the pull requests on one branch. */
+export const BRANCH_PR_FIELDS = `number,headRefOid,isCrossRepository`
+
+/** A pull request as `gh pr list --json <BRANCH_PR_FIELDS>` gives it. */
+const BranchPullRow = type({
+  number: `number.integer > 0`,
+  headRefOid: `string`,
+  isCrossRepository: `boolean`,
+})
+
+/** A pull request from the repository's own branch, as {@link GitHub.pullsOnBranch} gives it. */
+export interface BranchPull {
+  number: number
+  headRefOid: string
+}
 
 /** The fields the close-out of a narrowed issue reads of the issues that name it (`StepHit`). */
 export const STEP_HIT_FIELDS = `number,body,author`
@@ -490,6 +508,18 @@ export interface GitHub {
    * and when `gh` fails.
    */
   issueWithMarker(repo: string, marker: string): Promise<string | null>
+  /**
+   * The pull requests of `repo` whose head is its own branch `branch`, in every state, with their
+   * head commits, at most 100; one from a fork never counts. Throws on a malformed `repo` or
+   * `branch` before any `gh` call, and when `gh` fails or answers another shape.
+   */
+  pullsOnBranch(repo: string, branch: string): Promise<BranchPull[]>
+  /**
+   * Opens a pull request of `repo`'s branch `head` into `base` and answers it as `owner/repo#n`.
+   * Throws on a malformed `repo` or branch before any `gh` call, and when `gh` fails or prints no
+   * pull request address.
+   */
+  createPull(repo: string, base: string, head: string, title: string, body: string): Promise<string>
   /**
    * Asks GitHub to send Woodpecker again the newest failed `pull_request` delivery that names the
    * pull request `ref` at `head`, from a webhook of `ref`'s own repository that posts to the
@@ -957,6 +987,42 @@ export function ghCli(exec: Exec): GitHub {
         issue.author?.login === OWNER && issue.body?.includes(marker)
       )
       return hit ? `${checked}#${hit.number}` : null
+    },
+    async pullsOnBranch(repo, branch) {
+      const [checked] = parts(`${repo}#1`)
+      if (!safeBranch(branch)) throw new Error(`${branch.slice(0, 120)} is no branch name`)
+      const found = await gh(
+        [
+          `pr`,
+          `list`,
+          `-R`,
+          checked,
+          `--head`,
+          branch,
+          `--state`,
+          `all`,
+          `--limit`,
+          `100`,
+          `--json`,
+          BRANCH_PR_FIELDS,
+        ],
+        BranchPullRow.array(),
+      )
+      return found.filter((pull) => !pull.isCrossRepository)
+        .map(({ number, headRefOid }) => ({ number, headRefOid }))
+    },
+    async createPull(repo, base, head, title, body) {
+      const [checked] = parts(`${repo}#1`)
+      const bad = [base, head].find((branch) => !safeBranch(branch))
+      if (bad !== undefined) throw new Error(`${bad.slice(0, 120)} is no branch name`)
+      const argv = [`gh`, `pr`, `create`, `-R`, checked, `--base`, base, `--head`, head]
+      const out = await exec([...argv, `--title`, title, `--body`, body], {
+        signal: AbortSignal.timeout(GH_TIMEOUT_MS),
+      })
+      if (!out.success) throw new Error(`gh pr create failed: ${out.stderr.trim().slice(0, 300)}`)
+      const number = /\/pull\/(\d+)\s*$/.exec(out.stdout)?.[1]
+      if (!number) throw new Error(`gh pr create printed no pull request address`)
+      return `${checked}#${number}`
     },
     async redeliverPull(ref, head) {
       const [repo, n] = parts(ref)

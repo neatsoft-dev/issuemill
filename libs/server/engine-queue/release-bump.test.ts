@@ -1,0 +1,418 @@
+/// <reference lib="deno.ns" />
+import { expect } from "@std/expect"
+import { join } from "@std/path"
+import { runCommand, type RunCommandResult } from "@spy4x/platform/server/run-command"
+import { ghCli } from "./github.ts"
+import {
+  type BumpPorts,
+  jsrLatest,
+  type Level,
+  nextVersion,
+  openBump,
+  type QueuedRelease,
+} from "./release-bump.ts"
+import { runtimeScratchFiles, type ScratchRun } from "./scratch-tree.ts"
+import { fakeGh } from "./testing/fake-gh.ts"
+
+/**
+ * The bump of a recorded release (`release-bump.ts`), on real git in a temporary home with a bare
+ * `origin`. JSR, `gh`, the recipe's bump and the saves are faked. Needs `--allow-read
+ * --allow-write --allow-run=git,timeout` (`infra/scripts/test.ts`).
+ */
+
+const REPO = `spy4x/preact-components`
+const ISSUE = `spy4x/ringmaster-next#9`
+const SHA = `a`.repeat(40)
+
+/** The options `git` needs for a commit on any machine. */
+const IDENTITY = [
+  `-c`,
+  `user.name=Test`,
+  `-c`,
+  `user.email=test@example.com`,
+  `-c`,
+  `commit.gpgsign=false`,
+]
+
+/** Runs real git in `dir`; its trimmed stdout, or a throw with its stderr. */
+async function git(dir: string, ...args: string[]): Promise<string> {
+  const out = await runCommand([`git`, `-C`, dir, ...IDENTITY, ...args])
+  if (!out.success) throw new Error(`git ${args.join(` `)}: ${out.stderr}`)
+  return out.stdout.trim()
+}
+
+const ok = (stdout = ``): RunCommandResult => ({ success: true, code: 0, stdout, stderr: `` })
+
+/** A `queued` release of {@link REPO} with the real recipe's shape. */
+const release = (over: Partial<QueuedRelease> = {}): QueuedRelease => ({
+  id: `0193a1b2-0000-7000-8000-000000000001`,
+  repo: REPO,
+  issue: ISSUE,
+  level: `patch`,
+  recipe: {
+    bump: [`deno`, `task`, `release:bump`, `{version}`],
+    checks: [],
+    tag: `v{version}`,
+    jsr: [`@spy4x/preact-ui`],
+  },
+  version: null,
+  head: null,
+  ...over,
+})
+
+/** A JSR answer of `body` with `status`. */
+const answer = (body: string, status = 200) => () => Promise.resolve(new Response(body, { status }))
+
+/**
+ * A main checkout of {@link REPO} under a temporary home with a bare `origin` holding `main`. Git
+ * is real, with a test identity. The recipe's bump, run under `timeout`, runs `state.bump` in its
+ * folder, by default writing the version into `version.txt`; JSR answers `state.jsr`, by default
+ * `1.4.2`. Every command and save is recorded in `state.log`, in order; `state.queued` false makes
+ * every save find the row moved.
+ */
+async function rig() {
+  const home = await Deno.makeTempDir()
+  const main = join(home, `sync`, `code`, `preact-components`)
+  const bare = join(home, `origin.git`)
+  await Deno.mkdir(main, { recursive: true })
+  await git(home, `init`, `-q`, `--bare`, `-b`, `main`, bare)
+  await git(main, `init`, `-q`, `-b`, `main`)
+  await Deno.writeTextFile(join(main, `version.txt`), `1.4.2\n`)
+  await git(main, `add`, `.`)
+  await git(main, `commit`, `-q`, `-m`, `first`)
+  await git(main, `remote`, `add`, `origin`, bare)
+  await git(main, `push`, `-q`, `origin`, `main`)
+  const gh = fakeGh()
+  const state = {
+    log: [] as string[],
+    saved: {} as Record<string, string>,
+    queued: true,
+    jsr: answer(`{"latest":"1.4.2"}`) as (url: string) => Promise<Response>,
+    bump: (dir: string, version: string): Promise<RunCommandResult> =>
+      Deno.writeTextFile(join(dir, `version.txt`), `${version}\n`).then(() => ok()),
+  }
+  const run: ScratchRun = (argv, options) => {
+    state.log.push(argv.join(` `))
+    if (argv[0] === `timeout` && argv[3] === `deno`) return state.bump(options.cwd!, argv.at(-1)!)
+    if (argv[0] !== `git`) return runCommand(argv, options)
+    return runCommand([argv[0], ...IDENTITY, ...argv.slice(1)], options)
+  }
+  const save = (key: string) => (_id: string, ...values: string[]) => {
+    state.log.push(`save ${key} ${values.join(` `)}`)
+    if (state.queued) state.saved[key] = values.join(` `)
+    return Promise.resolve(state.queued)
+  }
+  const ports: BumpPorts = {
+    scratch: { run, files: runtimeScratchFiles, home },
+    github: ghCli(gh.exec),
+    fetch: (url) => {
+      state.log.push(`fetch ${url}`)
+      return state.jsr(url)
+    },
+    saves: {
+      version: save(`version`),
+      head: save(`head`),
+      opened: save(`opened`),
+      error: save(`error`),
+    },
+  }
+  return {
+    gh,
+    state,
+    bare,
+    main,
+    open: (over: Partial<QueuedRelease> = {}) => openBump(ports, release(over)),
+    /** The tip of `branch` on origin, or `null` when it does not exist. */
+    tip: (branch: string) =>
+      git(bare, `rev-parse`, `--verify`, `-q`, `refs/heads/${branch}`).catch(() => null),
+    /** The worktrees of the main checkout, what the pins folder holds and the engine's refs. */
+    async leftovers() {
+      const trees = (await git(main, `worktree`, `list`, `--porcelain`)).split(`\n`)
+        .filter((line) => line.startsWith(`worktree `))
+      const pins = join(home, `.local`, `state`, `ringmaster-next`, `pins`)
+      const kept = await Array.fromAsync(Deno.readDir(pins)).catch(() => [])
+      const refs = await git(main, `for-each-ref`, `refs/ringmaster-next`)
+      return { trees: trees.length, kept: kept.length, refs }
+    },
+    cleanup: () => Deno.remove(home, { recursive: true }),
+  }
+}
+
+/** Pushes a commit with `subject` on top of main to `branch` on origin; answers its id. */
+async function pushBranch(main: string, branch: string, subject: string): Promise<string> {
+  await git(main, `checkout`, `-q`, `-b`, branch)
+  await Deno.writeTextFile(join(main, `version.txt`), `1.4.3\n`)
+  await git(main, `commit`, `-q`, `-am`, subject)
+  await git(main, `push`, `-q`, `origin`, branch)
+  const head = await git(main, `rev-parse`, `HEAD`)
+  await git(main, `checkout`, `-q`, `main`)
+  return head
+}
+
+const NO_LEFTOVERS = { trees: 1, kept: 0, refs: `` }
+
+Deno.test(`the next version raises the patch, the minor or the major number`, () => {
+  const cases: [Level, string][] = [[`patch`, `1.4.3`], [`minor`, `1.5.0`], [`major`, `2.0.0`]]
+  for (const [level, next] of cases) expect(nextVersion(`1.4.2`, level)).toBe(next)
+})
+
+Deno.test(`JSR's latest is read from the package's meta.json, and an unreadable one is none`, async () => {
+  const urls: string[] = []
+  const read = (respond: () => Promise<Response>) =>
+    jsrLatest((url) => {
+      urls.push(url)
+      return respond()
+    }, `@spy4x/preact-ui`)
+  expect(await read(answer(`{"latest":"16.7.0","versions":{}}`))).toBe(`16.7.0`)
+  expect(urls).toEqual([`https://jsr.io/@spy4x/preact-ui/meta.json`])
+  expect(await read(answer(`Not Found`, 404))).toBeNull()
+  expect(await read(answer(`<html>`))).toBeNull()
+  expect(await read(answer(`{"versions":{}}`))).toBeNull()
+  expect(await read(answer(`{"latest":"16.7.0-rc.1"}`))).toBeNull()
+  expect(await read(() => Promise.reject(new DOMException(`timed out`, `TimeoutError`))))
+    .toBeNull()
+})
+
+Deno.test(`a queued release pushes its bump, saves the head before the PR, opens it and moves to bump-pr`, async () => {
+  const r = await rig()
+  try {
+    const lines = await r.open({ level: `minor` })
+    expect(lines).toEqual([`release of ${REPO} 1.5.0: opened ${REPO}#1`])
+    const head = await r.tip(`release/v1.5.0`)
+    expect(head).toMatch(/^[0-9a-f]{40}$/)
+    expect(await git(r.bare, `log`, `-1`, `--format=%s`, `release/v1.5.0`)).toBe(
+      `chore: release 1.5.0`,
+    )
+    expect(await git(r.bare, `show`, `release/v1.5.0:version.txt`)).toBe(`1.5.0`)
+    expect(r.state.saved).toEqual({
+      version: `1.5.0`,
+      head: head!,
+      opened: `${REPO}#1 ${head}`,
+    })
+    const order = r.state.log.map((line) => line.split(` `).slice(0, 2).join(` `))
+    expect(order.indexOf(`save version`)).toBeLessThan(order.indexOf(`git -C`))
+    expect(order.indexOf(`save head`)).toBeLessThan(order.indexOf(`save opened`))
+    expect(r.state.log).toContain(
+      `timeout --kill-after=5s 600s deno task release:bump 1.5.0`,
+    )
+    expect(r.gh.createdPulls).toEqual([{
+      repo: REPO,
+      base: `main`,
+      head: `release/v1.5.0`,
+      title: `chore: release 1.5.0`,
+      body: `<!-- agent -->\nThe tick's release in code for ${ISSUE}: the recipe's version bump.`,
+      number: 1,
+    }])
+    expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a JSR that gives no latest version leaves the release untouched and runs no git`, async () => {
+  const r = await rig()
+  try {
+    r.state.jsr = answer(`Not Found`, 404)
+    expect(await r.open()).toEqual([
+      `release of ${REPO} waits: JSR gives no latest version of @spy4x/preact-ui`,
+    ])
+    expect(r.state.log).toEqual([`fetch https://jsr.io/@spy4x/preact-ui/meta.json`])
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a saved version is used without asking JSR`, async () => {
+  const r = await rig()
+  try {
+    expect(await r.open({ version: `3.0.0` })).toEqual([
+      `release of ${REPO} 3.0.0: opened ${REPO}#1`,
+    ])
+    expect(r.state.log.some((line) => line.startsWith(`fetch`))).toBe(false)
+    expect(r.state.saved.version).toBeUndefined()
+    expect(await r.tip(`release/v3.0.0`)).toMatch(/^[0-9a-f]{40}$/)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a rerun after a crash between the push and the head's save adopts the branch tip and bumps nothing`, async () => {
+  const r = await rig()
+  try {
+    const head = await pushBranch(r.main, `release/v1.4.3`, `chore: release 1.4.3`)
+    expect(await r.open({ version: `1.4.3` })).toEqual([
+      `release of ${REPO} 1.4.3: opened ${REPO}#1`,
+    ])
+    expect(r.state.saved).toEqual({ head, opened: `${REPO}#1 ${head}` })
+    expect(r.state.log.some((line) => line.includes(`release:bump`) || line.includes(` push `)))
+      .toBe(false)
+    expect(await r.tip(`release/v1.4.3`)).toBe(head)
+    expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a release branch on origin with a commit the tick did not make stops the bump and stays`, async () => {
+  const r = await rig()
+  try {
+    const head = await pushBranch(r.main, `release/v1.4.3`, `feat: something else`)
+    const lines = await r.open({ version: `1.4.3` })
+    expect(lines[0]).toMatch(/^release of spy4x\/preact-components stopped at queued: /)
+    expect(r.state.saved).toEqual({
+      error:
+        `the queued step stopped: release/v1.4.3 exists on origin with a commit the tick did not make`,
+    })
+    expect(await r.tip(`release/v1.4.3`)).toBe(head)
+    expect(r.state.log.some((line) => line.includes(`release:bump`))).toBe(false)
+    expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a bump that fails or runs out of time stops with an error naming the bump, and nothing is pushed`, async () => {
+  const r = await rig()
+  try {
+    r.state.bump = () => Promise.resolve({ success: false, code: 1, stdout: ``, stderr: `bad tag` })
+    await r.open({ version: `1.4.3` })
+    expect(r.state.saved).toEqual({
+      error: `the queued step stopped: running the bump failed: bad tag`,
+    })
+    r.state.saved = {}
+    r.state.bump = () => Promise.resolve({ success: false, code: 124, stdout: ``, stderr: `` })
+    await r.open({ version: `1.4.3` })
+    expect(r.state.saved).toEqual({
+      error: `the queued step stopped: running the bump did not finish by its deadline`,
+    })
+    expect(await r.tip(`release/v1.4.3`)).toBeNull()
+    expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a bump that changes no file stops`, async () => {
+  const r = await rig()
+  try {
+    r.state.bump = () => Promise.resolve(ok())
+    await r.open({ version: `1.4.3` })
+    expect(r.state.saved).toEqual({ error: `the queued step stopped: the bump changed no file` })
+    expect(await r.tip(`release/v1.4.3`)).toBeNull()
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a push origin refuses stops the bump with no head saved`, async () => {
+  const r = await rig()
+  try {
+    const hook = join(r.bare, `hooks`, `pre-receive`)
+    await Deno.writeTextFile(hook, `#!/bin/sh\necho refused by policy >&2\nexit 1\n`)
+    await Deno.chmod(hook, 0o755)
+    await r.open({ version: `1.4.3` })
+    expect(Object.keys(r.state.saved)).toEqual([`error`])
+    expect(r.state.saved.error).toMatch(/^the queued step stopped: pushing the bump failed: /)
+    expect(r.state.log.some((line) => line.startsWith(`save head`))).toBe(false)
+    expect(await r.tip(`release/v1.4.3`)).toBeNull()
+    expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a rerun after the PR opened adopts the PR on the branch at the saved head, closed or open`, async () => {
+  const r = await rig()
+  try {
+    r.gh.branchPulls.set(`${REPO}:release/v1.4.3`, [
+      { number: 7, headRefOid: `b`.repeat(40), isCrossRepository: false },
+      { number: 8, headRefOid: SHA, isCrossRepository: false },
+    ])
+    expect(await r.open({ version: `1.4.3`, head: SHA })).toEqual([
+      `release of ${REPO} 1.4.3: opened ${REPO}#8`,
+    ])
+    expect(r.gh.createdPulls).toEqual([])
+    expect(r.state.saved).toEqual({ opened: `${REPO}#8 ${SHA}` })
+    expect(r.state.log.some((line) => line.startsWith(`git`))).toBe(false)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a saved head with no PR at it on the branch opens one`, async () => {
+  const r = await rig()
+  try {
+    r.gh.branchPulls.set(`${REPO}:release/v1.4.3`, [
+      { number: 7, headRefOid: `b`.repeat(40), isCrossRepository: false },
+      { number: 9, headRefOid: SHA, isCrossRepository: true },
+    ])
+    expect(await r.open({ version: `1.4.3`, head: SHA })).toEqual([
+      `release of ${REPO} 1.4.3: opened ${REPO}#10`,
+    ])
+    expect(r.gh.createdPulls.length).toBe(1)
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`an unreadable PR list keeps the release queued with its head and saves nothing`, async () => {
+  const r = await rig()
+  try {
+    r.gh.failing.add(REPO)
+    expect(await r.open({ version: `1.4.3`, head: SHA })).toEqual([
+      `release of ${REPO} 1.4.3: could not list its pull requests`,
+    ])
+    expect(r.state.saved).toEqual({})
+    expect(r.gh.createdPulls).toEqual([])
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a PR create that fails or prints no address stops with the error saved`, async () => {
+  const r = await rig()
+  try {
+    r.gh.noPullUrl.add(REPO)
+    await r.open({ version: `1.4.3`, head: SHA })
+    expect(r.state.saved).toEqual({
+      error: `the queued step stopped: gh pr create printed no pull request address`,
+    })
+    r.gh.refused.add(`create-pull ${REPO}`)
+    await r.open({ version: `1.4.3`, head: SHA })
+    expect(r.state.saved.error).toBe(
+      `the queued step stopped: gh pr create failed: GitHub refused the pull request`,
+    )
+    expect(r.state.saved.opened).toBeUndefined()
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a release that left queued meanwhile stops at the first save and pushes nothing`, async () => {
+  const r = await rig()
+  try {
+    r.state.queued = false
+    expect(await r.open()).toEqual([
+      `release of ${REPO} left queued meanwhile, so no bump opens`,
+    ])
+    expect(r.state.log.some((line) => line.startsWith(`git`))).toBe(false)
+    expect(await r.open({ version: `1.4.3`, head: SHA })).toEqual([
+      `release of ${REPO} left queued meanwhile, so no bump opens`,
+    ])
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a malformed repository or saved version stops before any command`, async () => {
+  const r = await rig()
+  try {
+    await r.open({ repo: `spy4x/..`, version: `1.4.3` })
+    expect(r.state.saved.error).toBe(`the queued step stopped: spy4x/.. is no owner/repo`)
+    await r.open({ version: `1.4.3; rm` })
+    expect(r.state.saved.error).toBe(`the queued step stopped: the saved version is no x.y.z`)
+    expect(r.state.log.some((line) => line.startsWith(`git`))).toBe(false)
+  } finally {
+    await r.cleanup()
+  }
+})

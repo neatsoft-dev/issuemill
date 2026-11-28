@@ -6,6 +6,7 @@
  */
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import {
+  BRANCH_PR_FIELDS,
   CLOSING_PR_FIELDS,
   CLOSURE_JQ,
   DELIVERY_PULL_JQ,
@@ -148,6 +149,26 @@ export interface FakeGh {
    */
   closingPulls: Map<string, unknown[]>
   /**
+   * The pull requests on a branch by `owner/repo:branch`, as `BRANCH_PR_FIELDS` asks for them;
+   * none when missing, and a repository in `failing` makes the read fail.
+   */
+  branchPulls: Map<string, unknown[]>
+  /**
+   * The pull requests `gh pr create` opened, in order, numbered after the highest number of the
+   * repository in `branchPulls` and here. `create-pull <repo>` in `refused` makes it fail there,
+   * and a repository in `noPullUrl` gets an answer with no pull request address.
+   */
+  createdPulls: {
+    repo: string
+    base: string
+    head: string
+    title: string
+    body: string
+    number: number
+  }[]
+  /** Repositories where `gh pr create` succeeds but prints no pull request address. */
+  noPullUrl: Set<string>
+  /**
    * Webhooks by repository, each with its deliveries newest first; none when missing. `refused`
    * holds `redeliver <delivery id>` for a redelivery GitHub refuses.
    */
@@ -195,6 +216,9 @@ export function fakeGh(): FakeGh {
     failing: new Set(),
     raw: new Map(),
     closingPulls: new Map(),
+    branchPulls: new Map(),
+    createdPulls: [],
+    noPullUrl: new Set(),
     hooks: new Map(),
     redelivered: [],
     view: (issue, repo = `spy4x/seed`) => ({
@@ -300,6 +324,28 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     const repo = args[3]
     const list = fake.closingPulls.get(repo)
     return list && !fake.failing.has(repo) ? json(list) : failed(`HTTP 502`)
+  }
+  if (args[0] === `pr` && args[1] === `list` && args.includes(BRANCH_PR_FIELDS)) {
+    const [repo, branch] = [args[3], args[5]]
+    return fake.failing.has(repo) ? failed(`HTTP 502`) : json(
+      fake.branchPulls.get(`${repo}:${branch}`) ?? [],
+    )
+  }
+  if (args[0] === `pr` && args[1] === `create`) {
+    const repo = args[3]
+    if (fake.refused.has(`create-pull ${repo}`) || fake.failing.has(repo)) {
+      return failed(`GitHub refused the pull request`)
+    }
+    const after = (flag: string) => args[args.indexOf(flag) + 1]
+    const numbers = [
+      ...[...fake.branchPulls].filter(([key]) => key.startsWith(`${repo}:`))
+        .flatMap(([, pulls]) => pulls.map((pull) => Number((pull as { number: number }).number))),
+      ...fake.createdPulls.filter((pull) => pull.repo === repo).map((pull) => pull.number),
+    ]
+    const number = Math.max(0, ...numbers) + 1
+    const [base, head, title, body] = [`--base`, `--head`, `--title`, `--body`].map(after)
+    fake.createdPulls.push({ repo, base, head, title, body, number })
+    return done(fake.noPullUrl.has(repo) ? `` : `https://github.com/${repo}/pull/${number}\n`)
   }
   if (args[0] === `issue` && args[1] === `comment`) {
     const ref = `${args[4]}#${args[2]}`
