@@ -60,6 +60,8 @@ nothing. The row holds when the report was made (`at`, the window's end), the wi
 (`since`), the whole printed report (`text`, never the push's cut body nor the push line) and the
 facts it was made from (`facts`, the `Digest` object as JSON).
 
+The SPA reads the rows back on `/digests`, for the operator only: [Daily digest pages](digest-pages.md).
+
 The row is stored before the push. When it cannot be stored, the push still goes, the output gets
 `Digest not stored: <error>.` above its push line, and the command exits with 1.
 

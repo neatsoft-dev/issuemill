@@ -192,13 +192,15 @@ describe("announcedPage", () => {
 })
 
 describe("Ringmaster's routes", () => {
-  it("lists Projects, Add project, Runs and Spend, a project's page and a run's page in the route table", () => {
+  it("lists Projects, Add project, Runs, Spend, the daily digests, a project's, a run's and a digest's page in the route table", () => {
     expect(routeFor("/projects")).toBe("/projects")
     expect(routeFor("/projects/new")).toBe("/projects/new")
     expect(routeFor("/projects/financy")).toBe("/projects/:name")
     expect(routeFor("/runs")).toBe("/runs")
     expect(routeFor("/runs/abc")).toBe("/runs/:id")
     expect(routeFor("/spend")).toBe("/spend")
+    expect(routeFor("/digests")).toBe("/digests")
+    expect(routeFor("/digests/abc")).toBe("/digests/:id")
   })
 
   it("keeps every Ringmaster page for signed-in people", () => {
@@ -210,6 +212,8 @@ describe("Ringmaster's routes", () => {
         "/runs",
         "/runs/abc",
         "/spend",
+        "/digests",
+        "/digests/abc",
       ]
     ) {
       expect(isMembersOnlyPath(path), path).toBe(true)

@@ -76,7 +76,8 @@ screens were redesigned against these rules in October 2026.
     Dashboard and has no switcher; a neutral "Admin" badge under the operator's avatar says where
     the operator is, and its tables use the wide column.
 12. **The rail's middle holds Ringmaster's five destinations:** Now (`/`, with a count of what
-    needs the owner), Projects, Runs, Spend and Limits. Seed's notes, tags,
+    needs the owner), Projects, Runs, Spend and Limits. The daily digests (`/digests`) have no
+    entry: Now's Today strip and the palette open them. Seed's notes, tags,
     groups, invitations, guest accounts, the newsletter, billing and the benchmark keep their code
     and addresses, but no rail entry, palette command, hotkey or link from Ringmaster's screens.
     The profile opens from the account menu's name and address, from the palette and on `g ,`.

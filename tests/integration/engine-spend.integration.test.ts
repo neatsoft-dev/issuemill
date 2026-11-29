@@ -91,6 +91,8 @@ function api(app: postgres.Sql, role: UserRole | null) {
     projects: notHere,
     spend: (now, range) => readEngineSpend(app, now, range),
     checkProject: notHere,
+    digests: notHere,
+    digest: notHere,
   })
   const auth = role === null ? null : buildAuthData({ user: { id: 1, role } })
   const mounted = mountRoute(`/engine`, route, auth)

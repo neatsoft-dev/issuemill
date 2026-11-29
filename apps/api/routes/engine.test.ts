@@ -2,6 +2,8 @@ import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import type { MiddlewareHandler } from "hono"
 import {
+  type DigestList,
+  type DigestPage,
   type EngineChat,
   type EngineChatList,
   type EngineOverview,
@@ -28,6 +30,8 @@ import {
   CHAT_NOT_FOUND,
   CHATS_QUERY_INVALID,
   createEngineRoute,
+  DIGEST_NOT_FOUND,
+  DIGESTS_QUERY_INVALID,
   ENGINE_NOT_FOUND,
   GROUP_NOT_FOUND,
   PROJECT_NOT_FOUND,
@@ -49,6 +53,20 @@ const RUN_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530ff2`
 const run = { now: NOW.toISOString(), id: RUN_ID, status: `running` } as EngineRunPage
 const seedPage = { ...overview, project: `seed` } as EngineOverview
 const spendPage = { now: NOW.toISOString(), empty: true } as unknown as EngineSpend
+const DIGEST_ID = `01a1cc62-8ac8-75b4-ba95-0000000d1937`
+const OLDER_ID = `01a1cc62-8ac8-75b4-ba95-0000000d1936`
+const digestList: DigestList = {
+  digests: [{ id: DIGEST_ID, at: NOW.toISOString(), since: NOW.toISOString(), done: 3 }],
+  next: null,
+}
+const digestPage: DigestPage = {
+  ...digestList.digests[0],
+  text: `Done: spy4x/seed#1`,
+  previousId: OLDER_ID,
+  previousAt: NOW.toISOString(),
+  nextId: null,
+  nextAt: null,
+}
 const CHAT_ID = `01a1cc62-8ac8-75b4-ba95-0229c4530c01`
 const chat: EngineChat = {
   now: NOW.toISOString(),
@@ -159,6 +177,16 @@ function buildApp(
       calls.push([id, now])
       if (failing) return Promise.reject(new Error(`relation does not exist`))
       return Promise.resolve(id === RUN_ID ? run : null)
+    },
+    digests: (before) => {
+      calls.push([`digests`, before])
+      if (failing) return Promise.reject(new Error(`relation does not exist`))
+      return Promise.resolve(before === null || before === DIGEST_ID ? digestList : null)
+    },
+    digest: (id) => {
+      calls.push([`digest`, id])
+      if (failing) return Promise.reject(new Error(`relation does not exist`))
+      return Promise.resolve(id === DIGEST_ID ? digestPage : null)
     },
   })
   return {
@@ -700,6 +728,8 @@ describe(`engine reads`, () => {
       expect((await get(app)).status).toBe(200)
       expect((await getRuns(app)).status).toBe(200)
       expect((await getRun(app, RUN_ID)).status).toBe(200)
+      expect((await getDigests(app)).status).toBe(200)
+      expect((await getDigest(app, DIGEST_ID)).status).toBe(200)
       expect((await getProject(app, `seed`)).status).toBe(200)
       expect((await checkName(app, `financy`)).status).toBe(200)
       expect(
@@ -709,6 +739,119 @@ describe(`engine reads`, () => {
         (await app.request(`${API_URL}/engine/spend`, { headers: sameOriginHeaders })).status,
       ).toBe(200)
     }
+  })
+})
+
+const getDigests = (
+  app: ReturnType<typeof buildApp>[`app`],
+  query = ``,
+  headers = sameOriginHeaders,
+) => app.request(`${API_URL}/engine/digests${query}`, { headers })
+
+const getDigest = (
+  app: ReturnType<typeof buildApp>[`app`],
+  id: string,
+  headers = sameOriginHeaders,
+) => app.request(`${API_URL}/engine/digests/${id}`, { headers })
+
+describe(`digest routes`, () => {
+  const viewer = buildAuthData({ user: { id: 7, role: UserRole.VIEWER } })
+
+  it(`answers the newest page of digests to an operator`, async () => {
+    const { app, calls, limited } = buildApp(operator)
+    const response = await getDigests(app)
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual(digestList)
+    expect(calls).toEqual([[`digests`, null]])
+    expect(limited).toHaveLength(1)
+  })
+
+  it(`passes before to the read for the next page, ignoring other keys`, async () => {
+    const { app, calls } = buildApp(operator)
+    const response = await getDigests(app, `?before=${DIGEST_ID}&limit=999`)
+
+    expect(response.status).toBe(200)
+    expect(calls).toEqual([[`digests`, DIGEST_ID]])
+  })
+
+  it(`answers 400 to a before that is no UUID, and reads nothing`, async () => {
+    const { app, calls } = buildApp(operator)
+    for (
+      const before of [``, `1`, `x`.repeat(100_000), encodeURIComponent(`' OR 1=1 --`), `%E0%A4%A`]
+    ) {
+      const response = await getDigests(app, `?before=${before}`)
+      expect(response.status, before.slice(0, 40)).toBe(400)
+      expect((await apiError(response)).message).toBe(DIGESTS_QUERY_INVALID)
+    }
+    expect(calls).toEqual([])
+  })
+
+  it(`answers 400 to a before that names no digest`, async () => {
+    const { app } = buildApp(operator)
+    const response = await getDigests(app, `?before=${OLDER_ID}`)
+
+    expect(response.status).toBe(400)
+    expect((await apiError(response)).message).toBe(DIGESTS_QUERY_INVALID)
+  })
+
+  it(`answers one digest's page to an operator`, async () => {
+    const { app, calls } = buildApp(operator)
+    const response = await getDigest(app, DIGEST_ID)
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual(digestPage)
+    expect(calls).toEqual([[`digest`, DIGEST_ID]])
+  })
+
+  it(`answers 404 Digest not found to an unknown digest`, async () => {
+    const { app } = buildApp(operator)
+    const response = await getDigest(app, OLDER_ID)
+
+    expect(response.status).toBe(404)
+    expect((await apiError(response)).message).toBe(DIGEST_NOT_FOUND)
+  })
+
+  it(`answers 404 Digest not found to an id that is no UUID, and reads nothing`, async () => {
+    const { app, calls } = buildApp(operator)
+    for (const id of [`abc`, `x`.repeat(100_000), encodeURIComponent(`../overview`)]) {
+      const response = await getDigest(app, id)
+      expect(response.status, id.slice(0, 40)).toBe(404)
+      expect((await apiError(response)).message).toBe(DIGEST_NOT_FOUND)
+    }
+    expect(calls).toEqual([])
+  })
+
+  it(`answers 404 to a viewer asking for the list or a digest, with no digest data`, async () => {
+    const { app, calls, limited } = buildApp(viewer)
+    for (const response of [await getDigests(app), await getDigest(app, DIGEST_ID)]) {
+      expect(response.status).toBe(404)
+      const body = await response.text()
+      expect(JSON.parse(body).error.message).toBe(ENGINE_NOT_FOUND)
+      expect(body).not.toContain(DIGEST_ID)
+    }
+    expect(calls).toEqual([])
+    expect(limited).toEqual([])
+  })
+
+  it(`answers 401 without a session, with no digest data`, async () => {
+    const { app, calls } = buildApp(null)
+    for (
+      const response of [
+        await getDigests(app, ``, sameOriginWithoutCookieHeaders),
+        await getDigest(app, DIGEST_ID, sameOriginWithoutCookieHeaders),
+      ]
+    ) {
+      expect(response.status).toBe(401)
+      expect(await response.text()).not.toContain(DIGEST_ID)
+    }
+    expect(calls).toEqual([])
+  })
+
+  it(`answers 500 when a digest read fails`, async () => {
+    const { app } = buildApp(operator, true)
+    expect((await getDigests(app)).status).toBe(500)
+    expect((await getDigest(app, DIGEST_ID)).status).toBe(500)
   })
 })
 

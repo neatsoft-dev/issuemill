@@ -2283,6 +2283,7 @@ export default {
   "Palette.runs": "Перейти к запускам",
   "Palette.spend": "Перейти к расходам",
   "Palette.limits": "Перейти к лимитам",
+  "Palette.digests": "Перейти к ежедневным сводкам",
   "Palette.priorities": "Перейти к приоритетам",
   "Palette.allGroups": "Перейти ко всем группам",
   "Palette.profile": "Перейти в профиль",

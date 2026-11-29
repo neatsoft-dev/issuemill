@@ -162,8 +162,9 @@ export function afterSignIn(next: string | null): string {
 }
 
 /**
- * Ringmaster's pages: those of the rail, and Priorities, which opens from Limits and the palette.
- * Now, the operator's home, is the app's home.
+ * Ringmaster's pages: those of the rail; Priorities, which opens from Limits and the palette; and
+ * the daily digests, which Now's Today strip and the palette open. Now, the operator's home, is the
+ * app's home.
  */
 export const RINGMASTER_PATHS = {
   now: "/",
@@ -173,7 +174,14 @@ export const RINGMASTER_PATHS = {
   limits: "/limits",
   allGroups: "/limits/groups",
   priorities: "/priorities",
+  digests: "/digests",
 } as const
+
+/** One daily digest's page. */
+export const DIGEST_PATH = "/digests/:id"
+
+/** The address of the digest `id`'s page. */
+export const digestPath = (id: string): string => `/digests/${encodeURIComponent(id)}`
 
 /**
  * The first parts of the addresses of Seed's features that Ringmaster hides: notes, tags, groups

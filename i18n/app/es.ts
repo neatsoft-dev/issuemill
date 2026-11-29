@@ -2210,6 +2210,7 @@ export default {
   "Palette.runs": "Ir a ejecuciones",
   "Palette.spend": "Ir a gasto",
   "Palette.limits": "Ir a límites",
+  "Palette.digests": "Ir a los resúmenes diarios",
   "Palette.priorities": "Ir a prioridades",
   "Palette.allGroups": "Ir a todos los grupos",
   "Palette.profile": "Ir al perfil",

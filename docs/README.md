@@ -133,6 +133,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [Projects](projects-page.md): what `/projects` lists for each project, its keys, and what its
   read costs.
 - [Runs](runs-page.md): what `/runs` lists, its search, filters and keys, and what its read costs.
+- [Daily digest pages](digest-pages.md): where `/digests` and a digest's page are, what they show,
+  and why only the operator may read them.
 - [Spend](spend-page.md): what `/spend` shows for today and for a month, its keys, and what its read costs.
 - [Limits](limits-page.md): what `/limits` sets, the load hold, each group's daily limit and each project's lead limit,
   its keys, and what a conflict shows.

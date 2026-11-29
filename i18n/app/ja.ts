@@ -1977,6 +1977,7 @@ export default {
   "Palette.runs": "実行へ移動",
   "Palette.spend": "支出へ移動",
   "Palette.limits": "上限へ移動",
+  "Palette.digests": "日次ダイジェストへ移動",
   "Palette.priorities": "優先順位へ移動",
   "Palette.allGroups": "すべてのグループへ移動",
   "Palette.profile": "プロフィールへ移動",

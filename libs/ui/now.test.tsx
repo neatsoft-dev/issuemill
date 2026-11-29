@@ -479,6 +479,15 @@ describe(`Now's rows`, () => {
     )
   })
 
+  it(`ends the Today strip with a link to the daily digests that opens through the router`, async () => {
+    const calls = await mount()
+    const link = one(`now-today`)!.querySelector<HTMLElement>(`[data-e2e="now-digests"]`)!
+    expect([link.textContent, link.getAttribute(`href`)]).toEqual([`Daily digests`, `/digests`])
+    expect(one(`now-today`)!.lastElementChild?.contains(link)).toBe(true)
+    await act(() => link.click())
+    expect(calls.navigated).toEqual([`/digests`])
+  })
+
   it(`names the figure under the bar: "Group limits $200"`, async () => {
     await mount()
     expect(one(`now-group-limits`)?.textContent).toBe(`Group limits $200`)

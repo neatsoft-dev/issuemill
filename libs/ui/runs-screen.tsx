@@ -31,7 +31,7 @@ import {
   type RunListRow,
   type RunPeriod,
 } from "@domain/engine"
-import { EngineStatus, OfflineCopy } from "./engine-parts.tsx"
+import { EngineStatus, OfflineCopy, ROW_LINK } from "./engine-parts.tsx"
 import { duration, runStatus, usdMicros } from "./engine-overview-text.ts"
 import { runHeading } from "./engine-run-text.ts"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
@@ -88,10 +88,6 @@ const TAP = `min-h-11 sm:min-h-9`
  */
 const TABLE =
   `[&_tbody_tr]:relative max-sm:[&_th:not(:first-child)]:hidden max-sm:[&_td:not(:first-child)]:hidden max-sm:[&_td]:px-4 max-sm:[&_th]:px-4`
-
-/** The title link: the whole row is its target, through a stretched `::after`. */
-const ROW_LINK =
-  `font-medium line-clamp-2 wrap-anywhere after:absolute after:inset-0 focus-visible:outline-hidden focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-focus`
 
 export interface RunsScreenProps {
   /** The runs read so far, in the list's order; `null` until the first page arrives. */

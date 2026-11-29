@@ -103,6 +103,10 @@ export interface DevRouteDeps {
  * their "blocked by" links, so a spec's blocked runs leave Now's "Needs you" and never push another
  * spec's rows past its first ten.
  *
+ * `POST /engine-digest` with `{ text }` stores a daily digest made now, its window the day before;
+ * `hoursAgo` moves it back and `done` gives its facts that many merged items. It answers `{ id }`.
+ * `POST /engine-digests/clear` deletes every digest, so the digest e2e spec can show the empty list.
+ *
  * `POST /engine-checkout` with `{ name }` records a checkout of `spy4x/<name>` on the host, as a
  * mirror pass does, so the "Add project" e2e spec can add a project. With `account`, it also records
  * a sign-in for that Claude account in `engine_accounts`, as the dispatcher does when it finds the
@@ -401,6 +405,30 @@ export function createDevRoute(deps: DevRouteDeps) {
       }
       return c.json({ success: true })
     })
+    .post("/engine-digest", async (c) => {
+      if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
+      let body: unknown = null
+      try {
+        body = await readApiJson(c)
+      } catch (_error) {
+        body = null
+      }
+      const validation = validate(engineDigestSchema, body)
+      if (validation.error) return validationResponse(c, validation.error.details)
+      const { text, hoursAgo = 0, done } = validation.data
+      const id = uuidV7()
+      const facts = done === undefined ? {} : { done: Array.from({ length: done }, () => ({})) }
+      await deps.sql`
+        INSERT INTO digests (id, at, since, text, facts)
+        VALUES (${id}, NOW() - make_interval(hours => ${hoursAgo}),
+          NOW() - make_interval(hours => ${hoursAgo + 24}), ${text}, ${deps.sql.json(facts)})`
+      return c.json({ id })
+    })
+    .post("/engine-digests/clear", async (c) => {
+      if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
+      const deleted = await deps.sql`DELETE FROM digests`
+      return c.json({ deleted: deleted.count })
+    })
     .post("/starter-data", async (c) => {
       const user = await readLogin(c, deps)
       if (user instanceof Response) return user
@@ -542,6 +570,13 @@ const engineCheckoutSchema = type({
   name: RepositoryName,
   "account?": AccountName,
   "login?": authLoginSchema.get(`login`),
+})
+
+/** The body of `POST /engine-digest`: the text, how long ago it was made, its merged count. */
+const engineDigestSchema = type({
+  text: "0 < string <= 20000",
+  "hoursAgo?": "0 <= number.integer <= 10000",
+  "done?": "0 <= number.integer <= 100",
 })
 
 /** The body of `POST /set-role`. */

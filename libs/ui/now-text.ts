@@ -175,6 +175,8 @@ export const NOW_TEXT = {
   retry: `Try again`,
   error: (what: string) => `Couldn't load ${what}. Check your connection, then try again.`,
   merged7: `Merged per $100, 7 days`,
+  /** The Today strip's last item: the link to the daily digests' history. */
+  digests: `Daily digests`,
   runFailed: (name: string) => `${name} failed`,
   failedCounted: `Counted as a failed attempt. Two failed attempts block the issue.`,
   failedBlocked: `Counted as a failed attempt, so the issue is now blocked. It waits in Needs you.`,

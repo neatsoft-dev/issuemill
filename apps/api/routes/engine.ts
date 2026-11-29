@@ -3,6 +3,9 @@ import type { Context, MiddlewareHandler } from "hono"
 import { type } from "arktype"
 import {
   ChatsQuery,
+  type DigestList,
+  DigestListQuery,
+  type DigestPage,
   ENGINE_ERROR_MESSAGES,
   type EngineChat,
   type EngineChatList,
@@ -53,6 +56,12 @@ export const PROJECT_NOT_FOUND = ENGINE_ERROR_MESSAGES.PROJECT_NOT_FOUND
 
 /** The answer to a run id that is no UUID, or that names no run. */
 export const RUN_NOT_FOUND = ENGINE_ERROR_MESSAGES.RUN_NOT_FOUND
+
+/** The answer to a digest id that is no UUID, or that names no digest. */
+export const DIGEST_NOT_FOUND = `Digest not found`
+
+/** The answer to a digest list query whose `before` is no UUID or names no digest. */
+export const DIGESTS_QUERY_INVALID = `Ask for digests before the id of a digest that exists.`
 
 /** The answer to a chat id that is no UUID, or that names no chat. */
 export const CHAT_NOT_FOUND = ENGINE_ERROR_MESSAGES.CHAT_NOT_FOUND
@@ -124,15 +133,22 @@ export interface EngineRouteDependencies {
   run(id: string, now: Date): Promise<EngineRunPage | null>
   /** What adding a valid repository name would come to now. */
   checkProject(name: string): Promise<ProjectCheck>
+  /**
+   * Reads one page of the stored digests, newest first, after the digest `before` (`null`: from
+   * the newest); `null` when `before` names no digest.
+   */
+  digests(before: string | null): Promise<DigestList | null>
+  /** Reads one stored digest with its neighbours; `null` when there is no such digest. */
+  digest(id: string): Promise<DigestPage | null>
   now?: () => Date
 }
 
 /**
  * The old engine's state for the SPA's dashboard, mounted at `/api/engine`. Only a signed-in
  * operator with their second factor reaches it; below operator every path answers 404, as the
- * operator area does. Its reads take a project's name or a run's or chat's id in the path, and the
- * Spend page's range, the Runs page's filters and the chats list's run in their query; any other
- * query string is ignored, except by the chats list, which refuses it. It
+ * operator area does. Its reads take a project's name or a run's, chat's or digest's id in the path,
+ * and the Spend page's range, the Runs page's filters, the digest list's `before` and the chats
+ * list's run in their query; any other query string is ignored, except by the chats list, which refuses it. It
  * holds reads only: the engine's writes are operations (`features/engine/operations.ts`).
  *
  * - `GET /overview` answers the {@link EngineOverview} of all projects.
@@ -175,6 +191,14 @@ export interface EngineRouteDependencies {
  * - `GET /projects/:name/check` answers `{ name, state }`, the {@link ProjectCheck} of a
  *   {@link RepositoryName}, for the "Add project" page's check as you type; any other name is 400
  *   `PROJECT_NAME_INVALID` without a read.
+ * - `GET /digests?before=<id>` answers a {@link DigestList}: 30 stored daily digests, newest first,
+ *   each without its text or facts, and `next`, the id to pass as `before` for the next page
+ *   (`null` on the last). A `before` that is no UUID answers 400 `DIGESTS_QUERY_INVALID` without a
+ *   read, and so does one that names no digest after one indexed lookup. A page is about 3 KB.
+ * - `GET /digests/:id` answers the {@link DigestPage}: the digest's whole text and the ids and times
+ *   of its older and newer neighbours. An id that is no UUID answers 404 `DIGEST_NOT_FOUND` without a
+ *   read, and so does a digest that does not exist. The text is agent text that never went
+ *   through the push's secret scan: these two paths are the only ones that answer it.
  *
  * A failed read is the API's 500.
  */
@@ -244,6 +268,20 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
       const id = runId(c.req.param(`id`))
       const run = id === null ? null : await dependencies.run(id, now())
       return run ? c.json(run) : errorResponse(c, `not_found`, { message: RUN_NOT_FOUND })
+    })
+    .get(`/digests`, async (c) => {
+      const query = DigestListQuery(c.req.query())
+      const list = query instanceof type.errors
+        ? null
+        : await dependencies.digests(query.before ?? null)
+      return list
+        ? c.json(list)
+        : errorResponse(c, `bad_request`, { message: DIGESTS_QUERY_INVALID })
+    })
+    .get(`/digests/:id`, async (c) => {
+      const id = runId(c.req.param(`id`))
+      const digest = id === null ? null : await dependencies.digest(id)
+      return digest ? c.json(digest) : errorResponse(c, `not_found`, { message: DIGEST_NOT_FOUND })
     })
     .get(`/chats`, async (c) => {
       const query = ChatsQuery(c.req.query())

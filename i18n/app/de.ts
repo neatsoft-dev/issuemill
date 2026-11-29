@@ -2149,6 +2149,7 @@ export default {
   "Palette.runs": "Zu den Läufen",
   "Palette.spend": "Zu den Ausgaben",
   "Palette.limits": "Zu den Limits",
+  "Palette.digests": "Zu den täglichen Berichten",
   "Palette.priorities": "Zu den Prioritäten",
   "Palette.allGroups": "Zu allen Gruppen",
   "Palette.profile": "Zum Profil",

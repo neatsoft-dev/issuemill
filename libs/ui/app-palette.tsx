@@ -111,6 +111,11 @@ const PAGES = [
     aliases: [`groups`, `overview`, `accounts`, `claude accounts`, `holds`, `held`, `группы`],
   },
   {
+    key: `Palette.digests`,
+    href: RINGMASTER_PATHS.digests,
+    aliases: [`digest`, `report`, `nightly`, `daily report`],
+  },
+  {
     key: `Palette.profile`,
     href: SCREEN_PATHS.profile,
     aliases: [`settings`, `account`],

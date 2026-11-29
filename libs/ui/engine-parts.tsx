@@ -40,6 +40,13 @@ export const LINK =
   `rounded-xs underline underline-offset-2 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-focus`
 
 /**
+ * A row's title link that makes the whole row its target, through a stretched `::after`: the row
+ * must be positioned (`relative`). Runs' table and the digest list draw their rows with it.
+ */
+export const ROW_LINK =
+  `font-medium line-clamp-2 wrap-anywhere after:absolute after:inset-0 focus-visible:outline-hidden focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-focus`
+
+/**
  * The issue as "#12", or "seed#12" when its repository is not `from`'s, linked to GitHub when it
  * is an `owner/repo#n`; anything else shows as it is.
  */

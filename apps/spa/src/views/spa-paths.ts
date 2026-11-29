@@ -50,6 +50,9 @@ export const SPA_ROUTES = {
   "/projects/:name": { open: false },
   "/runs": { open: false },
   "/runs/:id": { open: false },
+  // The daily digests' history: the list and one digest, opened from Now and the palette.
+  "/digests": { open: false },
+  "/digests/:id": { open: false },
   "/spend": { open: false },
   "/limits": { open: false },
   "/limits/groups": { open: false },

@@ -2265,6 +2265,7 @@ export default {
   "Palette.runs": "Aller aux exécutions",
   "Palette.spend": "Aller aux dépenses",
   "Palette.limits": "Aller aux limites",
+  "Palette.digests": "Aller aux résumés quotidiens",
   "Palette.priorities": "Aller aux priorités",
   "Palette.allGroups": "Aller à tous les groupes",
   "Palette.profile": "Aller au profil",

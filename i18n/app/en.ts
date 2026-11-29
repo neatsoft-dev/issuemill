@@ -2034,6 +2034,7 @@ export default {
   "Palette.runs": "Go to runs",
   "Palette.spend": "Go to spend",
   "Palette.limits": "Go to limits",
+  "Palette.digests": "Go to daily digests",
   "Palette.priorities": "Go to priorities",
   "Palette.allGroups": "Go to all groups",
   "Palette.profile": "Go to profile",

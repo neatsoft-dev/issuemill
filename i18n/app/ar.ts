@@ -2348,6 +2348,7 @@ export default {
   "Palette.runs": "انتقل إلى التشغيلات",
   "Palette.spend": "انتقل إلى الإنفاق",
   "Palette.limits": "انتقل إلى الحدود",
+  "Palette.digests": "انتقل إلى الملخصات اليومية",
   "Palette.priorities": "انتقل إلى الأولويات",
   "Palette.allGroups": "انتقل إلى كل المجموعات",
   "Palette.profile": "انتقل إلى الملف الشخصي",

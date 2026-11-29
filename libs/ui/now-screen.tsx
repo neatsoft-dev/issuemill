@@ -20,7 +20,8 @@ import { PageAction, PageHeader } from "@spy4x/preact-ui/page-header"
 import { IconChatBubble } from "@spy4x/preact-icons"
 import { useRowCursor } from "@spy4x/preact-ui/row-cursor"
 import { type CursorRow, RunRow, WaitingLine, waitingTarget } from "./engine-rows.tsx"
-import { SpentToday } from "./engine-parts.tsx"
+import { Link } from "@spy4x/preact-ui/link"
+import { LINK, SpentToday } from "./engine-parts.tsx"
 import {
   type EngineOverview,
   heldGroups,
@@ -450,7 +451,7 @@ function NowBody(
     <>
       <div class="flex flex-col gap-4">
         <FirstLine overview={overview} />
-        <Today overview={overview} />
+        <Today overview={overview} navigate={navigate} />
       </div>
       {error !== null && online
         ? (
@@ -575,10 +576,13 @@ function FirstLine({ overview }: { overview: EngineOverview }): JSX.Element {
 }
 
 /**
- * The muted "Today" strip: spent today of the group limits' sum, red while a group is held, and
- * merged issues per $100 over 7 days.
+ * The muted "Today" strip: spent today of the group limits' sum, red while a group is held,
+ * merged issues per $100 over 7 days, and last a quiet link to the daily digests, what the lead
+ * reported each night.
  */
-function Today({ overview }: { overview: EngineOverview }): JSX.Element {
+function Today(
+  { overview, navigate }: { overview: EngineOverview; navigate?: Navigate },
+): JSX.Element {
   const { merged7, cost7Micros } = overview.kpis
   // No merged issue or no spend has no ratio, so the fact hides rather than show a dash.
   const merged = merged7 > 0 && cost7Micros > 0
@@ -602,6 +606,16 @@ function Today({ overview }: { overview: EngineOverview }): JSX.Element {
           </p>
         )
         : null}
+      <p class="text-sm sm:col-span-2">
+        <Link
+          href={RINGMASTER_PATHS.digests}
+          navigate={navigate}
+          class={`${LINK} ${TAP} inline-flex items-center`}
+          data-e2e="now-digests"
+        >
+          {T.digests}
+        </Link>
+      </p>
     </div>
   )
 }

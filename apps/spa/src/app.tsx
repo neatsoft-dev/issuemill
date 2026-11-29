@@ -31,6 +31,7 @@ import { engineRunStore } from "./state/engine-run.ts"
 import { engineRunsStore } from "./state/engine-runs.ts"
 import { allGroupsStore, engineProjectsStore } from "./state/engine-projects.ts"
 import { engineSpendStore } from "./state/engine-spend.ts"
+import { digestsStore, digestStore } from "./state/engine-digests.ts"
 import { emailStore } from "./state/email.ts"
 import {
   connectionDisplay,
@@ -66,6 +67,8 @@ import { AllGroupsView } from "./views/AllGroupsView.tsx"
 import { PrioritiesView } from "./views/PrioritiesView.tsx"
 import { RunView } from "./views/RunView.tsx"
 import { RunsView } from "./views/RunsView.tsx"
+import { DigestsView } from "./views/DigestsView.tsx"
+import { DigestView } from "./views/DigestView.tsx"
 import { HomeView } from "./views/HomeView.tsx"
 import { InstallOffer } from "./views/InstallOffer.tsx"
 import { InvitationView } from "./views/InvitationView.tsx"
@@ -183,6 +186,8 @@ const PAGES: {
   "/projects/:name": (params) => <ProjectView key={params.name} name={params.name} />,
   "/runs": () => <RunsView />,
   "/runs/:id": (params) => <RunView key={params.id} id={params.id} />,
+  "/digests": () => <DigestsView />,
+  "/digests/:id": (params) => <DigestView key={params.id} id={params.id} />,
   "/spend": () => <SpendView />,
   "/limits": () => <LimitsView />,
   "/limits/groups": () => <AllGroupsView />,
@@ -371,6 +376,9 @@ export function App() {
       engineProjectsStore.reset()
       allGroupsStore.reset()
       engineSpendStore.reset()
+      // The digests hold agent text only the operator may read: dropped with the session.
+      digestsStore.reset()
+      digestStore.reset()
       return
     }
     // The REST read is the pull: it runs at start-up, after every reconnect and for every push

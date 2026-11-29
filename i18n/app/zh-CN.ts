@@ -1808,6 +1808,7 @@ export default {
   "Palette.runs": "前往运行",
   "Palette.spend": "前往支出",
   "Palette.limits": "前往限额",
+  "Palette.digests": "前往每日摘要",
   "Palette.priorities": "前往优先级",
   "Palette.allGroups": "前往所有群组",
   "Palette.profile": "前往个人资料",

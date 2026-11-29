@@ -34,6 +34,7 @@ import {
 import { readGroupScope, readSelectedScope } from "@server/engine-settings/groups.ts"
 import { createFreshCache } from "@server/engine-overview/fresh-cache.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
+import { readDigestList, readDigestPage } from "@server/engine-report/history.ts"
 import { readChat, readChats } from "@server/engine-runs/chat-read.ts"
 import { readRunPage } from "@server/engine-overview/runs.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
@@ -308,6 +309,9 @@ app.route(
     run: (id, now) => readEngineRun(sql, id, now),
     spend: (now, range) => readEngineSpend(sql, now, range),
     checkProject: (name) => checkProject(sql, name),
+    // The stored digests hold agent text no secret scan saw: read here only, never cached.
+    digests: (before) => readDigestList(sql, before),
+    digest: (id) => readDigestPage(sql, id),
   }),
 )
 // The read-only MCP server over the engine mirror, for an operator's token (docs/mcp.md).
