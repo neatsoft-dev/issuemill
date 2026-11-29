@@ -172,19 +172,28 @@ function keptEnv(env: EnvReader): Record<string, string> {
 }
 
 /**
- * The database's address for a read run, whose engine tasks (`engine:lesson`) connect to it. A
- * write run never gets it: it runs the repository's integration tests in worktrees, and an address
- * pointing at the engine's own Postgres would aim those tests at it.
+ * What only a read run gets. The database's address, since its engine tasks (`engine:lesson`)
+ * connect to it; a write run never gets it: it runs the repository's integration tests in
+ * worktrees, and an address pointing at the engine's own Postgres would aim those tests at it.
+ * And the owner's `harness-rules` gh shim ({@link GH_SHIM_DIR}) first on `PATH`: without it the
+ * mod rewrites every Bash command to put the shim there, no `--allowedTools` prefix rule matches
+ * the rewrite, and `dontAsk` refused every command a read run's brief names. With it the mod keeps
+ * the command as written, and a post still goes through the shim's scan.
  */
-function dbEnv(env: EnvReader, mode: RunMode): Record<string, string> {
-  const db: Record<string, string> = {}
-  if (mode !== RunMode.Read) return db
+export function readRunEnv(env: EnvReader, mode: RunMode): Record<string, string> {
+  const extra: Record<string, string> = {}
+  if (mode !== RunMode.Read) return extra
   for (const name of [`DB_HOST`, `DB_PORT`]) {
     const value = env.get(name)
-    if (value) db[name] = value
+    if (value) extra[name] = value
   }
-  return db
+  const home = env.get(`HOME`)
+  if (home) extra.PATH = pathWith(`${home}/${GH_SHIM_DIR}`, env.get(`PATH`))
+  return extra
 }
+
+/** The `harness-rules` mod's gh shim folder under `HOME`, as the mod names it (its `GH_SHIM_DIR`). */
+export const GH_SHIM_DIR = `.claude/mods/harness-rules/bin`
 
 /** `path` with `dir` first and nowhere else. */
 function pathWith(dir: string, path = ``): string {
@@ -271,7 +280,7 @@ const FEED = `umask 077; p=$1 e=$2 r=$3; shift 3; exec "$@" < "$p" >> "$e" 2>> "
 
 /**
  * The unit's main process: runs `claude` in an empty environment plus the kept variables, a read
- * run's database address ({@link dbEnv}) and its account's token as `CLAUDE_CODE_OAUTH_TOKEN`,
+ * run's database address ({@link readRunEnv}) and its account's token as `CLAUDE_CODE_OAUTH_TOKEN`,
  * read from the host's file now. With no token the run fails with an error event and `claude`
  * never starts, so it never falls back to the machine's default login. While `claude` runs it,
  * about once a minute reads its new events into the database and turns an overdue graceful stop
@@ -293,7 +302,7 @@ export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> 
   }
   const env = {
     ...keptEnv(deps.env),
-    ...dbEnv(deps.env, run.mode),
+    ...readRunEnv(deps.env, run.mode),
     ...RUN_LOCALE,
     ...runIdEnv(id),
     CLAUDE_CODE_OAUTH_TOKEN: token,
