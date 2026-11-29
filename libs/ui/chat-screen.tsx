@@ -7,16 +7,14 @@
  * @module
  */
 import type { JSX } from "preact"
-import { useEffect, useRef, useState } from "preact/hooks"
+import { useEffect, useRef } from "preact/hooks"
 import { IconChevronDown, IconPlus } from "@spy4x/preact-icons"
 import { Button } from "@spy4x/preact-ui/button"
 import { Card } from "@spy4x/preact-ui/card"
 import { EmptyState } from "@spy4x/preact-ui/empty-state"
 import { ErrorState } from "@spy4x/preact-ui/error-state"
-import { Field } from "@spy4x/preact-ui/field"
 import { useFormat } from "@spy4x/preact-ui/format"
 import { Rich } from "@spy4x/preact-ui/i18n"
-import { Textarea } from "@spy4x/preact-ui/input"
 import { Kbd } from "@spy4x/preact-ui/kbd"
 import { Section, Stack } from "@spy4x/preact-ui/layout"
 import { Link } from "@spy4x/preact-ui/link"
@@ -33,7 +31,8 @@ import {
 import { AgentText, LINK } from "./engine-parts.tsx"
 import { duration, runStatus, usdMicros } from "./engine-overview-text.ts"
 import { useAppText } from "./i18n.ts"
-import { type Navigate, ScreenForm } from "./progressive.tsx"
+import type { Navigate } from "./progressive.tsx"
+import { TextComposer } from "./text-composer.tsx"
 
 /** The ask form's state and callbacks, the same on both screens. */
 export interface ChatAskProps {
@@ -425,68 +424,28 @@ function Answer(
  */
 function AskForm(props: ChatAskProps & { label: string; autofocus?: boolean }): JSX.Element {
   const t = useAppText()
-  const field = useRef<HTMLTextAreaElement>(null)
-  const [empty, setEmpty] = useState(false)
-  const ask = (data: FormData) => {
-    const text = String(data.get(`text`) ?? ``).trim()
-    setEmpty(text === ``)
-    if (text === ``) {
-      field.current?.focus()
-      return
-    }
-    props.onAsk(text)
-  }
   return (
-    <ScreenForm pending={props.pending} onSubmit={ask}>
-      <div class="flex min-w-0 flex-col gap-3" data-e2e="chat-form">
-        <Field
-          id="chat-question"
-          label={props.label}
-          error={empty && props.draft.trim() === `` ? t.t(`Chat.empty`) : null}
-          hint={t.t(`Chat.hint`)}
-        >
-          <Textarea
-            ref={field}
-            name="text"
-            rows={3}
-            dir="auto"
-            autofocus={props.autofocus}
-            class="min-h-24 field-sizing-content"
-            maxLength={CHAT_TEXT_MAX}
-            value={props.draft}
-            data-e2e="chat-input"
-            onInput={(event) => props.onDraft(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key === `Enter` && (event.ctrlKey || event.metaKey)) {
-                event.preventDefault()
-                event.currentTarget.form?.requestSubmit()
-              }
-            }}
-          />
-        </Field>
-        <div class="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-end">
-          <p class="hidden text-xs leading-6 text-muted pointer-fine:block">
-            <Rich parts={t.parts(`Chat.keys`)} tags={{ send: () => <Kbd keys="mod+enter" /> }} />
-          </p>
-          <Button
-            type="submit"
-            class="w-full min-h-11 sm:w-auto sm:min-h-9"
-            data-e2e="chat-ask"
-          >
-            {props.pending ? t.t(`Chat.asking`) : t.t(`Chat.ask`)}
-          </Button>
-        </div>
-      </div>
-      {props.sendError
-        ? (
-          <ErrorState
-            class="mt-3"
-            focusOnAppear
-            message={props.sendError.message ?? t.t(`Chat.sendFailed`)}
-            dataE2E="chat-send-error"
-          />
-        )
-        : null}
-    </ScreenForm>
+    <TextComposer
+      id="chat-question"
+      label={props.label}
+      hint={t.t(`Chat.hint`)}
+      keys={<Rich parts={t.parts(`Chat.keys`)} tags={{ send: () => <Kbd keys="mod+enter" /> }} />}
+      submit={t.t(`Chat.ask`)}
+      submitting={t.t(`Chat.asking`)}
+      empty={t.t(`Chat.empty`)}
+      max={CHAT_TEXT_MAX}
+      draft={props.draft}
+      onDraft={props.onDraft}
+      onSend={props.onAsk}
+      pending={props.pending}
+      error={props.sendError ? props.sendError.message ?? t.t(`Chat.sendFailed`) : null}
+      autofocus={props.autofocus}
+      dataE2E={{
+        form: `chat-form`,
+        input: `chat-input`,
+        submit: `chat-ask`,
+        error: `chat-send-error`,
+      }}
+    />
   )
 }

@@ -18,8 +18,8 @@ changes rows, so the status, the activity line and the cost follow a running run
 | `GET /api/admin/engine/runs/:id`   | The admin app's read.                                          |
 
 Both reads hold `messages` too: the owner's messages to a run of the new engine, each with when it
-was delivered ([engine-runs.md](engine-runs.md#messages)); the page shows them from
-[spy4x/ringmaster#512](https://github.com/spy4x/ringmaster/issues/512).
+was delivered ([engine-runs.md](engine-runs.md#messages)). The page shows them in the timeline
+([Messaging a run](#messaging-a-run)).
 
 An id that is no UUID, or a run neither the mirror nor the new engine holds, answers 404, and the page says "Run not
 found". The run a run picks up from links to its own page. The project shows as text, since there
@@ -33,7 +33,8 @@ running run says "The report appears when the run ends." under What happened.
 
 1. **Header**: the run "#12 Its title", the status with its meaning as text, the activity line
    ("Now: …") while the run goes, and one line: project · model · started · duration · cost, each
-   left out when empty. The header has one primary action, in this order: **Stop run** while the
+   left out when empty. The header has one primary action, in this order: **Message the lead**
+   (or **Message the run**) while the run takes messages, **Stop run** while the
    run can be stopped, **Answer** while one of its decisions waits on you, else **Open pull
    request** for a run that ended with one of the owner's pull requests, which opens the first
    one. The others move to the "More actions" menu and keep their keys. In the SPA, an
@@ -55,12 +56,31 @@ The title is on one line on a phone and wraps from `sm` up, so Facts carries the
 phone cuts. It reads "Run" while the page loads and when the read fails; after a successful Try
 again, focus moves to it. The SPA's rail marks Runs, the admin's Engine.
 
-In the SPA, while single-key shortcuts are on, `p` opens the pull request, `i` the issue on
+In the SPA, while single-key shortcuts are on, `m` opens the message form, `p` opens the pull
+request, `i` the issue on
 GitHub, `.` pauses or resumes following the timeline, `s` opens the Stop dialog, `[` opens the
 previous run (the one that started before it) and `]` the next one, in the Runs page's order. At
 either end the key does nothing. The command palette has the same commands; "Previous run" and
 "Next run" are there only while that run exists ("Stop run" is also found as kill, cancel or
-halt). The admin app has no shortcuts here.
+halt; the message command as message, steer, tell, say, write or nudge). The admin app has no
+shortcuts here.
+
+## Messaging a run
+
+In the SPA, an administrator can message a run of the new engine while it is running, including
+one asked to wrap up ([spy4x/ringmaster#512](https://github.com/spy4x/ringmaster/issues/512)).
+The header's **Message the lead** (or **Message the run**), `m` or the palette opens a form at the
+end of "Progress notes", with focus in it. The run reads the message after its next tool call.
+
+- The text is 1 to 2,000 characters; the count shows from 1,800. Send, or Ctrl+Enter, sends it
+  through `engine.run.message`, which checks the text, the role and the run again.
+- Each message is an entry "You" in the timeline, by the time it was sent, with "Waiting for its
+  next tool call", "Delivered 14:03", or, once the run ended first, "Not delivered: the run ended
+  first". Its text is untrusted text, never markup.
+- A failed send, going offline or the run ending keeps the draft. Once the run ends, the form
+  goes and the draft stays in a notice with **Copy**.
+- An ended run, a mirror run and the admin app's page show the messages only: no action and no
+  form.
 
 ## Needs you
 
@@ -75,8 +95,8 @@ The admin app's page shows no "Needs you".
 
 ## Stopping a run
 
-In the SPA, a run of the new engine that is running and was not asked to stop has **Stop run** as
-the header's action (an icon button on a phone). It opens a dialog, "Stop the run on #312?" (or
+In the SPA, a run of the new engine that is running and was not asked to stop has **Stop run** in
+the header's "More actions" menu, behind the message action, still on `s`. It opens a dialog, "Stop the run on #312?" (or
 "Stop this run?" for a run with no issue), with three answers:
 
 - **Wrap up and stop** asks the run to push its work and park; it is stopped anyway after 10

@@ -183,6 +183,19 @@ describe(`new chat`, () => {
     expect(error).not.toBeNull()
   })
 
+  it(`shows the count only near the limit, tied to the field, and says when it is reached`, async () => {
+    await mount(newChat())
+    await type(`a`.repeat(3_599))
+    expect(document.getElementById(`chat-question-count`)).toBeNull()
+    await type(`a`.repeat(3_600))
+    const count = document.getElementById(`chat-question-count`)
+    expect(count?.textContent).toBe(`3,600 / 4,000`)
+    expect(input().getAttribute(`aria-describedby`)?.split(` `)).toContain(count?.id)
+    expect(document.querySelector(`[aria-live="polite"]`)?.textContent).toBe(``)
+    await type(`a`.repeat(4_000))
+    expect(document.querySelector(`[aria-live="polite"]`)?.textContent).toBe(`Limit reached.`)
+  })
+
   it(`asks with Ctrl+Enter from inside the field`, async () => {
     const asked = await mount(newChat())
     await type(`What ran today?`)

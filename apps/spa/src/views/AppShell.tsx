@@ -30,6 +30,7 @@ import {
   RUN_ASK_COMMAND,
   RUN_FOLLOW_COMMAND,
   RUN_ISSUE_COMMAND,
+  RUN_MESSAGE_COMMAND,
   RUN_NEXT_COMMAND,
   RUN_PR_COMMAND,
   RUN_PREVIOUS_COMMAND,
@@ -84,6 +85,7 @@ function runPageCommand(id: string): void {
   if (id === RUN_PR_COMMAND && run?.pr) globalThis.location.assign(run.pr)
   if (id === RUN_ISSUE_COMMAND && run?.issue) globalThis.location.assign(run.issue)
   if (id === RUN_FOLLOW_COMMAND) run?.toggleFollowing()
+  if (id === RUN_MESSAGE_COMMAND) run?.openMessage()
   if (id === RUN_STOP_COMMAND) run?.openStop()
   if (id === RUN_PREVIOUS_COMMAND) run?.openPrevious()
   if (id === RUN_NEXT_COMMAND) run?.openNext()

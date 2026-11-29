@@ -72,10 +72,12 @@ const PROJECT_ROWS = [
 ] as const
 
 /**
- * A run's page's keys, listed only: its screen binds `p` (on its Open pull request action), `i`,
- * `.`, `s` (on its Stop run action), and `[` and `]` for the previous and next run.
+ * A run's page's keys, listed only: its screen binds `m` (on its message action), `p` (on its Open
+ * pull request action), `i`, `.`, `s` (on its Stop run action), and `[` and `]` for the previous
+ * and next run.
  */
 const RUN_ROWS = [
+  { keys: "m", description: `RunMessage.actionLead` },
   { keys: "p", description: `Shortcuts.openPullRequest` },
   { keys: "i", description: `Shortcuts.openIssue` },
   { keys: ".", description: `Shortcuts.followTimeline` },
@@ -301,11 +303,18 @@ export const RUN_NEXT_COMMAND = `run-next`
 /** The palette command id that opens a new chat about the open run. */
 export const RUN_ASK_COMMAND = `run-ask`
 
+/** The palette command id that opens the message form of the open run (spy4x/ringmaster#512). */
+export const RUN_MESSAGE_COMMAND = `run-message`
+
 /** What a run's open page can do, for its palette commands. */
 export interface RunCommandState {
   pr: string | null
   issue: string | null
   live: boolean
+  /** Whether this person may message the run: an administrator, while the run goes. */
+  message?: boolean
+  /** Whether the run is a lead, so the command reads "Message the lead". */
+  lead?: boolean
   /** Whether this person may ask about the run: an administrator. */
   ask?: boolean
   stop?: boolean
@@ -314,7 +323,8 @@ export interface RunCommandState {
 }
 
 /**
- * A run's commands while its page is open, each only when it can act: its pull request once the
+ * A run's commands while its page is open, each only when it can act: a message to the run while
+ * it goes, for an administrator, its pull request once the
  * run ended with one, its issue, following the timeline while the run goes, Stop run while it
  * can be stopped, Ask about this run for an administrator, and the previous and next run while
  * there is one.
@@ -325,7 +335,18 @@ function runCommands(t: Translator<string>, run: RunCommandState): PageCommand[]
     label: t.t(key),
     aliases: [englishText(key), ...aliases],
   })
+  const message = run.lead ? `RunMessage.actionLead` : `RunMessage.actionRun`
   return [
+    ...(run.message
+      ? [command(RUN_MESSAGE_COMMAND, message, [
+        `message`,
+        `steer`,
+        `tell`,
+        `say`,
+        `write`,
+        `nudge`,
+      ])]
+      : []),
     ...(run.pr ? [command(RUN_PR_COMMAND, `Shortcuts.openPullRequest`, [`pr`, `merge`])] : []),
     ...(run.issue ? [command(RUN_ISSUE_COMMAND, `Shortcuts.openIssue`, [`github`, `ticket`])] : []),
     ...(run.live

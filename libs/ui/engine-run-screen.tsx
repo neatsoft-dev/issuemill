@@ -24,11 +24,16 @@ import { Notice } from "@spy4x/preact-ui/notice"
 import { PageAction, PageHeader } from "@spy4x/preact-ui/page-header"
 import { StatusMark } from "@spy4x/preact-ui/status-mark"
 import { Timeline, type TimelineItem } from "@spy4x/preact-ui/timeline"
+import { Rich } from "@spy4x/preact-ui/i18n"
+import { Kbd } from "@spy4x/preact-ui/kbd"
+import type { Translator } from "@spy4x/platform/universal/i18n"
 import {
   type EngineRunPage,
   projectLabel,
+  RUN_MESSAGE_MAX,
   type RunEvent,
   type RunLink,
+  type RunMessage,
   RunMode,
   waitingKey,
   type WaitingRow,
@@ -45,6 +50,7 @@ import {
 import {
   endedLine,
   eventTitle,
+  messageOffered,
   RELATION_KINDS,
   RUN_TEXT,
   runHeading,
@@ -59,6 +65,7 @@ import type { Navigate } from "./progressive.tsx"
 import { AnswerBody, type NowAnswer } from "./now-answer-panel.tsx"
 import type { AnswerState } from "./now-screen.tsx"
 import { answeredWith, NOW_TEXT } from "./now-text.ts"
+import { TextComposer } from "./text-composer.tsx"
 
 export interface EngineRunScreenProps {
   /** The run, or `null` while it loads, when it could not be read, or when there is none. */
@@ -115,7 +122,28 @@ export interface EngineRunScreenProps {
    * actions. Left out, the page offers no chat, as for a person who may not ask.
    */
   askHref?: string
+  /**
+   * Sends the running run the owner's trimmed message (spy4x/ringmaster#512). Left out, the page
+   * offers no message and draws no form, as in the admin panel; messages already sent still show.
+   */
+  onMessage?: (text: string) => void
+  /** Whether the message form under the timeline is open. */
+  messageOpen?: boolean
+  /** Opens or closes the message form. */
+  onMessageOpen?: (open: boolean) => void
+  /** The message written so far, kept by the view so a failure or a re-render never loses it. */
+  messageDraft?: string
+  onMessageDraft?: (text: string) => void
+  /** The message on its way: the form is disabled and refuses a second send. */
+  messaging?: boolean
+  /** Why the last send failed, shown under the form, or `null`. */
+  messageError?: string | null
+  /** Copies the draft a run that ended never got. Left out, the notice has no Copy button. */
+  onCopyDraft?: (text: string) => void
 }
+
+/** The message form's text area. */
+const MESSAGE_FIELD = `run-message`
 
 /** Which stop is on its way: wrap up and stop, or stop now. */
 export type StopKind = `wrap` | `now`
@@ -208,10 +236,21 @@ export function EngineRunScreen(props: EngineRunScreenProps): JSX.Element {
   useFocusAfterStop(root, run)
   const back = { href: overviewHref, label: RUN_TEXT.backTo(overviewTitle) }
   const pr = run ? runPrHref(run) : null
+  const offerMessage = run !== null && props.onMessage !== undefined && messageOffered(run)
+  useFocusAfterComposer(root, offerMessage && props.messageOpen === true)
   const offerStop = run !== null && props.onStop !== undefined && stopOffered(run)
   const offerAnswer = run !== null && props.onAnswer !== undefined && waitsOnDecision(run)
   // The first that applies is the primary action; the others go to "More actions", keys and all.
+  // Steering is the everyday action, so Message comes first and the red Stop run sits in the menu.
   const [primary, ...more] = [
+    offerMessage && {
+      label: t.t(run.mode === RunMode.Lead ? `RunMessage.actionLead` : `RunMessage.actionRun`),
+      Icon: IconChatBubble,
+      onClick: () =>
+        props.messageOpen ? focusMessageField(root.current) : props.onMessageOpen?.(true),
+      hotkey: `m`,
+      dataE2E: `engine-run-message`,
+    },
     offerStop && {
       label: STOP_TEXT.stop,
       Icon: IconStopCircle,
@@ -272,6 +311,7 @@ export function EngineRunScreen(props: EngineRunScreenProps): JSX.Element {
             href={action.href}
             onClick={action.onClick}
             hotkey={hotkey(action)}
+            danger={action.danger}
             dataE2E={action.dataE2E}
           >
             {action.label}
@@ -349,6 +389,34 @@ function useFocusAfterStop(
     if (target.tagName === `H1`) target.tabIndex = -1
     target.focus()
   }, [state])
+}
+
+/** Moves focus to the message form's field in `page` and scrolls it into view. */
+function focusMessageField(page: HTMLElement | null): void {
+  const field = page?.ownerDocument.getElementById(MESSAGE_FIELD)
+  field?.scrollIntoView?.({ block: `nearest` })
+  field?.focus()
+}
+
+/**
+ * Where focus goes once the run ends under an open message form: the form is gone, and focus with
+ * it. It goes to the notice that holds an unsent draft, else to the page's title. Focus a person
+ * put anywhere else stays.
+ */
+function useFocusAfterComposer(root: { current: HTMLDivElement | null }, shown: boolean): void {
+  const last = useRef(shown)
+  useEffect(() => {
+    if (last.current === shown) return
+    last.current = shown
+    const page = root.current
+    const active = page?.ownerDocument.activeElement
+    if (!page || shown || (active && active !== page.ownerDocument.body)) return
+    const target = page.querySelector<HTMLElement>(`[data-e2e="engine-run-message-ended"]`) ??
+      page.querySelector<HTMLElement>(`h1`)
+    if (!target) return
+    target.tabIndex = -1
+    target.focus()
+  }, [shown])
 }
 
 /**
@@ -454,6 +522,13 @@ function RunBody(props: EngineRunScreenProps & { run: EngineRunPage }): JSX.Elem
   const wrapping = props.onStop ? wrappingUp(run) : null
   const onAnswer = props.onAnswer
   const live = props.online !== false
+  const t = useAppText()
+  const format = useFormat()
+  const offerMessage = props.onMessage !== undefined && messageOffered(run)
+  const composer = offerMessage && props.messageOpen === true
+  const draft = props.messageDraft ?? ``
+  // A run that ended under a draft gives it back to copy, never drops it.
+  const endedDraft = props.onMessage !== undefined && !offerMessage && draft.trim() !== ``
   return (
     <div ref={body} class="flex flex-col gap-8">
       {live
@@ -482,16 +557,37 @@ function RunBody(props: EngineRunScreenProps & { run: EngineRunPage }): JSX.Elem
         )
         : null}
       <Report run={run} />
-      {run.events.length
+      {run.events.length || run.messages.length || composer || endedDraft
         ? (
           <Section title={RUN_TEXT.notes} data-e2e="engine-run-notes">
-            <Timeline
-              label={RUN_TEXT.notesLabel}
-              items={timelineItems(run.events, when)}
-              live={running && live}
-              following={running ? following : undefined}
-              onFollowingChange={running ? setFollowing : undefined}
-            />
+            <Stack gap="lg">
+              {run.events.length || run.messages.length
+                ? (
+                  <Timeline
+                    label={run.messages.length || offerMessage
+                      ? t.t(`RunMessage.timelineLabel`)
+                      : RUN_TEXT.notesLabel}
+                    items={timelineItems(run, when, format.time, t)}
+                    live={running && live}
+                    following={running ? following : undefined}
+                    onFollowingChange={running ? setFollowing : undefined}
+                  />
+                )
+                : null}
+              {composer && props.onMessage
+                ? (
+                  <MessageComposer
+                    run={run}
+                    draft={draft}
+                    onDraft={(text) => props.onMessageDraft?.(text)}
+                    onSend={props.onMessage}
+                    pending={props.messaging === true}
+                    error={props.messageError ?? null}
+                  />
+                )
+                : null}
+              {endedDraft ? <EndedDraft draft={draft} onCopy={props.onCopyDraft} /> : null}
+            </Stack>
           </Section>
         )
         : null}
@@ -924,18 +1020,168 @@ function facts(
 }
 
 /**
- * The timeline's entries, oldest first. An entry's id is its time and kind, with a count for
- * entries that share both, so it stays the same when the API drops the oldest of a long run's
- * events and a live timeline counts only the entries that are really new.
+ * The message form under the timeline (spy4x/ringmaster#512): it takes focus when it opens, and
+ * its live region says "Message sent." once a send lands and "Message delivered." once a message
+ * sent while this page was open reaches the run.
  */
-function timelineItems(events: RunEvent[], when: (at: string) => string): TimelineItem[] {
+function MessageComposer(
+  props: {
+    run: EngineRunPage
+    draft: string
+    onDraft: (text: string) => void
+    onSend: (text: string) => void
+    pending: boolean
+    error: string | null
+  },
+): JSX.Element {
+  const t = useAppText()
+  const field = useRef<HTMLTextAreaElement>(null)
+  const announce = useMessageAnnouncement(props.run.messages, props.pending, props.error)
+  useEffect(() => focusMessageField(field.current), [])
+  return (
+    <TextComposer
+      id={MESSAGE_FIELD}
+      label={t.t(`RunMessage.label`)}
+      hint={t.t(`RunMessage.hint`)}
+      keys={
+        <Rich parts={t.parts(`RunMessage.keys`)} tags={{ send: () => <Kbd keys="mod+enter" /> }} />
+      }
+      submit={t.t(`RunMessage.send`)}
+      submitting={t.t(`RunMessage.sending`)}
+      empty={t.t(`RunMessage.empty`)}
+      max={RUN_MESSAGE_MAX}
+      announce={announce}
+      draft={props.draft}
+      onDraft={props.onDraft}
+      onSend={props.onSend}
+      pending={props.pending}
+      error={props.error}
+      fieldRef={field}
+      dataE2E={{
+        form: `engine-run-message-form`,
+        input: `engine-run-message-input`,
+        submit: `engine-run-message-send`,
+        error: `engine-run-message-error`,
+      }}
+    />
+  )
+}
+
+/**
+ * What the message form's live region says: "Message sent." once a send on its way ends without
+ * an error, then "Message delivered." once a message that was not on the page when it opened gets
+ * its delivery time. A new send clears it, so the same words are said again.
+ */
+function useMessageAnnouncement(
+  messages: RunMessage[],
+  pending: boolean,
+  error: string | null,
+): string {
+  const t = useAppText()
+  const [said, setSaid] = useState(``)
+  const known = useRef<Set<string> | null>(null)
+  known.current ??= new Set(messages.map((message) => message.id))
+  const delivered = useRef(new Set<string>())
+  const wasPending = useRef(pending)
+  useEffect(() => {
+    if (pending && !wasPending.current) setSaid(``)
+    if (!pending && wasPending.current && error === null) setSaid(t.t(`RunMessage.sent`))
+    wasPending.current = pending
+  }, [pending, error])
+  useEffect(() => {
+    for (const message of messages) {
+      if (known.current?.has(message.id) || message.deliveredAt === null) continue
+      if (delivered.current.has(message.id)) continue
+      delivered.current.add(message.id)
+      setSaid(t.t(`RunMessage.delivered`))
+    }
+  }, [messages])
+  return said
+}
+
+/** A run that ended under an unsent draft: the draft, read-only, and Copy. */
+function EndedDraft(props: { draft: string; onCopy?: (text: string) => void }): JSX.Element {
+  const t = useAppText()
+  return (
+    <Notice
+      tone="info"
+      live={false}
+      title={t.t(`RunMessage.endedDraft`)}
+      action={props.onCopy
+        ? (
+          <Button
+            variant="secondary"
+            class="min-h-11 sm:min-h-9"
+            onClick={() => props.onCopy?.(props.draft.trim())}
+            data-e2e="engine-run-message-copy"
+          >
+            {t.t(`RunMessage.copy`)}
+          </Button>
+        )
+        : undefined}
+      data-e2e="engine-run-message-ended"
+    >
+      <AgentText text={props.draft.trim()} />
+    </Notice>
+  )
+}
+
+/**
+ * The timeline's entries, oldest first: the run's events and the owner's messages, merged by
+ * time, an event before a message of the same moment. An event's id is its time and kind, with a
+ * count for entries that share both, so it stays the same when the API drops the oldest of a long
+ * run's events and a live timeline counts only the entries that are really new; a message's is
+ * its own id.
+ */
+function timelineItems(
+  run: Pick<EngineRunPage, `events` | `messages` | `status`>,
+  when: (at: string) => string,
+  time: (at: string) => string,
+  t: Translator<string>,
+): TimelineItem[] {
   const seen = new Map<string, number>()
-  return events.map((event) => {
+  const events = run.events.map((event) => {
     const key = `${event.at} ${event.kind}`
     const n = seen.get(key) ?? 0
     seen.set(key, n + 1)
     return timelineItem(event, `${key} ${n}`, when)
   })
+  const messages = run.messages.map((message) =>
+    messageItem(message, run.status === `running`, when, time, t)
+  )
+  // `sort` is stable, so entries of one moment keep their order: the events, then the messages.
+  return [...events, ...messages].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+}
+
+/**
+ * A message's entry: "You", the text as untrusted text, and whether it reached the run. One not
+ * delivered while the run goes waits for its next tool call; once the run ended, it never will.
+ */
+function messageItem(
+  message: RunMessage,
+  running: boolean,
+  when: (at: string) => string,
+  time: (at: string) => string,
+  t: Translator<string>,
+): TimelineItem {
+  const lost = message.deliveredAt === null && !running
+  const status = message.deliveredAt !== null
+    ? t.t(`RunMessage.deliveredAt`, { time: time(message.deliveredAt) })
+    : t.t(lost ? `RunMessage.notDelivered` : `RunMessage.waiting`)
+  return {
+    id: `message ${message.id}`,
+    title: t.t(`RunMessage.you`),
+    at: message.sentAt,
+    when: when(message.sentAt),
+    description: (
+      <>
+        <AgentText as="span" class="block" text={message.text} />
+        <span class="block text-muted" data-e2e="engine-run-message-status">{status}</span>
+      </>
+    ),
+    tone: lost ? `warning` : `neutral`,
+    dataE2E: `engine-run-message-entry`,
+  }
 }
 
 /** A timeline entry: a note is the run's own text, the rest is the old engine's record. */

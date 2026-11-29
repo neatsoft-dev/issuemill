@@ -16,6 +16,7 @@ import {
   RUN_ASK_COMMAND,
   RUN_FOLLOW_COMMAND,
   RUN_ISSUE_COMMAND,
+  RUN_MESSAGE_COMMAND,
   RUN_NEXT_COMMAND,
   RUN_PR_COMMAND,
   RUN_PREVIOUS_COMMAND,
@@ -335,6 +336,7 @@ describe("a run's page's keys and commands", () => {
     const list = spaShortcutRows({ navigate: () => {}, openShortcuts: () => {}, runPage: true })
     const page = list.filter((row) => row.group === SHORTCUT_GROUPS.page)
     expect(page.map((row) => [row.keys, row.description])).toEqual([
+      ["m", `RunMessage.actionLead`],
       ["p", `Shortcuts.openPullRequest`],
       ["i", `Shortcuts.openIssue`],
       [".", `Shortcuts.followTimeline`],
@@ -344,7 +346,21 @@ describe("a run's page's keys and commands", () => {
     ])
     expect(page.filter((row) => row.run)).toEqual([])
     const elsewhere = rows().list.map((row) => row.keys)
-    for (const key of ["p", "i", ".", "s", "[", "]"]) expect(elsewhere).not.toContain(key)
+    for (const key of ["m", "p", "i", ".", "s", "[", "]"]) expect(elsewhere).not.toContain(key)
+  })
+
+  it("offers the message command only while the run can take one, named for a lead or a run", () => {
+    const run = { pr: null, issue: null, live: false }
+    const aliases = [`message`, `steer`, `tell`, `say`, `write`, `nudge`]
+    const lead = pageCommands(RU, { ...closed, run: { ...run, message: true, lead: true } })!
+    expect(lead.map((c) => [c.id, c.label, c.aliases])).toEqual([
+      [RUN_MESSAGE_COMMAND, RU.t(`RunMessage.actionLead`), [`Message the lead`, ...aliases]],
+    ])
+    const worker = pageCommands(RU, { ...closed, run: { ...run, message: true } })!
+    expect(worker.map((c) => [c.id, c.label, c.aliases])).toEqual([
+      [RUN_MESSAGE_COMMAND, RU.t(`RunMessage.actionRun`), [`Message the run`, ...aliases]],
+    ])
+    expect(pageCommands(RU, { ...closed, run: { ...run, message: false } })).toEqual([])
   })
 
   it("offers Stop run only while the run can be stopped, found by kill, cancel and halt", () => {

@@ -6,7 +6,8 @@ import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { signUpWithCode } from "./fixtures/sign-up.ts"
 
 /**
- * Stopping a run from its page (spy4x/ringmaster#347): `s` opens the Stop dialog, which passes
+ * Stopping a run from its page (spy4x/ringmaster#347): Stop run sits in More actions, and `s` opens
+ * the Stop dialog, which passes
  * axe-core at 390 px and keeps the run going on Escape; Wrap up and stop calls the API and the page
  * shows the countdown at once; Stop now from the countdown ends it, and a reload still shows it
  * stopped. The run is one of the new engine, the only kind the page can stop.
@@ -77,13 +78,18 @@ test.describe("stopping a run from its page", () => {
       await signIn(page, email, password)
       // Tall enough that nothing sits under the phone's fixed tab bar (axe-core's target-size).
       await page.setViewportSize({ width: 390, height: 2400 })
+      // Messaging is the page's primary action (spy4x/ringmaster#512); Stop run is in More actions.
       const stopRun = page.locator("[data-e2e=engine-run-stop]")
-      await gotoApp(page, `/runs/${id}`, stopRun)
+      const more = page.getByRole("button", { name: "More actions" })
+      await gotoApp(page, `/runs/${id}`, page.locator("[data-e2e=engine-run-message]"))
+      await more.click()
       await expect(stopRun).toHaveAccessibleName("Stop run")
+      await page.keyboard.press("Escape")
+      await expect(stopRun).toBeHidden()
 
-      // `s` asks first; Escape keeps the run going and gives focus back to Stop run.
+      // `s` asks first, with the menu closed; Escape keeps the run going and gives focus back.
       const dialog = page.locator("[data-e2e=engine-run-stop-dialog]")
-      await stopRun.focus()
+      await more.focus()
       await page.keyboard.press("s")
       await expect(dialog).toBeVisible()
       await expect(dialog).toContainText("Stop this run?")
@@ -96,9 +102,10 @@ test.describe("stopping a run from its page", () => {
       await page.screenshot({ path: shot("dialog-390") })
       await page.keyboard.press("Escape")
       await expect(dialog).toBeHidden()
-      await expect(stopRun).toBeFocused()
+      await expect(more).toBeFocused()
 
       // Wrap up and stop: the API takes it and the page shows the countdown without a reload.
+      await more.click()
       await stopRun.click()
       await page.locator("[data-e2e=engine-run-stop-dialog-wrap]").click()
       const toast = page.locator("[data-e2e=engine-run-stop-toast]")

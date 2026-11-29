@@ -94,6 +94,13 @@ type Stoppable = { stoppable: boolean; stop: RunStop | null }
 /** Whether the page offers Stop run: the run goes and nobody asked it to stop yet. */
 export const stopOffered = (run: Stoppable): boolean => run.stoppable && run.stop === null
 
+/**
+ * Whether the page may offer a message to the run (spy4x/ringmaster#512): a run of the new engine
+ * that is running, whatever stop it was asked. A mirror run is never `stoppable`.
+ */
+export const messageOffered = (run: { stoppable: boolean; status: string }): boolean =>
+  run.stoppable && run.status === `running`
+
 /** The stop the run is wrapping up under, while it goes, or `null`. */
 export const wrappingUp = (run: Stoppable): (RunStop & { deadline: string }) | null =>
   run.stoppable && run.stop && !run.stop.now && run.stop.deadline !== null

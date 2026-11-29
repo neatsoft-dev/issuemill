@@ -4,14 +4,24 @@ import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { Redirect, useLocation } from "wouter-preact"
 import { useFormat } from "@spy4x/preact-ui/format"
 import { useHotkeys } from "@spy4x/preact-ui/hotkeys"
-import type { EngineRunPage } from "@domain/engine"
+import { copyToClipboard } from "@spy4x/platform/browser/clipboard"
+import { type EngineRunPage, RunMode } from "@domain/engine"
 import { canOpenAdmin, canSteerEngine, type UserRole } from "@domain/identity"
 import { singleKeys } from "@platform/shortcuts.ts"
 import { EngineRunScreen, type StopKind } from "@ui/engine-run-screen.tsx"
-import { runIssueHref, runPrHref, STOP_TEXT, stopOffered, wrappingUp } from "@ui/engine-run-text.ts"
+import {
+  messageOffered,
+  runIssueHref,
+  runPrHref,
+  STOP_TEXT,
+  stopOffered,
+  wrappingUp,
+} from "@ui/engine-run-text.ts"
+import { useAppText } from "@ui/i18n.ts"
 import { chatAboutPath, RINGMASTER_PATHS, runPath, SCREEN_PATHS } from "@ui/progressive.tsx"
 import { engineAnswers } from "../state/engine-answers.ts"
 import { engineRunStore } from "../state/engine-run.ts"
+import { MessageFailure, requestMessage } from "../state/run-message.ts"
 import { requestStop } from "../state/run-stop.ts"
 import { sessionState } from "../state/session.ts"
 import { toasts } from "../state/toasts.ts"
@@ -20,11 +30,15 @@ import { UNDO_KEYS } from "./use-undo-toast.ts"
 
 /**
  * A run's page's palette commands while it is open: open its pull request or its issue, follow or
- * pause its timeline while it runs, open the Stop dialog while it can be stopped, and open the
- * previous or next run while there is one. `null` on every other page and until the run loads.
+ * pause its timeline while it runs, open the message form or the Stop dialog while it can take
+ * them, and open the previous or next run while there is one. `null` on every other page and until
+ * the run loads.
  */
 export const runPageActions = signal<
   {
+    message: boolean
+    lead: boolean
+    openMessage(): void
     pr: string | null
     issue: string | null
     live: boolean
@@ -47,6 +61,21 @@ export const runPageActions = signal<
 export const stopFor = (role: UserRole | undefined, run: EngineRunPage): boolean =>
   canSteerEngine(role) && stopOffered(run)
 
+/**
+ * Whether a person with `role` may message `run` (spy4x/ringmaster#512): an administrator, since
+ * the API refuses anyone else, on a run of the new engine that is running.
+ */
+export const messageFor = (role: UserRole | undefined, run: EngineRunPage): boolean =>
+  canSteerEngine(role) && messageOffered(run)
+
+/** The `i18n/app` key that says why a message did not go. */
+export const MESSAGE_FAILURE_TEXT: Record<MessageFailure | `offline`, string> = {
+  [MessageFailure.Ended]: `RunMessage.ended`,
+  [MessageFailure.Invalid]: `RunMessage.invalid`,
+  [MessageFailure.Failed]: `RunMessage.sendFailed`,
+  offline: `RunMessage.offline`,
+}
+
 /** Whether the device is online: offline, the page says what it shows is the device's copy. */
 const network = createOnlineStatus()
 
@@ -57,6 +86,56 @@ const following = signal(true)
 const stopDialog = signal(false)
 const stopping = signal<StopKind | null>(null)
 const stopError = signal<string | null>(null)
+
+/**
+ * The message form: whether it is open, the text written so far, whether it is on its way, and
+ * why the last send failed. The draft stays through a failure, going offline and the run ending.
+ */
+const messageOpen = signal(false)
+export const messageDraft = signal(``)
+const messaging = signal(false)
+export const messageError = signal<MessageFailure | `offline` | null>(null)
+
+/** What {@link sendMessage} calls: the API and the run's read, swapped in tests. */
+export interface SendMessageDependencies {
+  request: typeof requestMessage
+  refresh: () => unknown
+}
+
+const live: SendMessageDependencies = {
+  request: (id, text) => requestMessage(id, text),
+  refresh: () => engineRunStore.refresh(),
+}
+
+/**
+ * Sends the trimmed `text` to run `id`. Offline, it does not try and says so; sent, the draft
+ * clears and the run reads again so the message shows in the timeline; failed, the draft stays.
+ */
+export async function sendMessage(
+  id: string,
+  text: string,
+  online: boolean,
+  dependencies: SendMessageDependencies = live,
+) {
+  if (messaging.peek()) return
+  if (!online) {
+    messageError.value = `offline`
+    return
+  }
+  messaging.value = true
+  messageError.value = null
+  try {
+    const outcome = await dependencies.request(id, text)
+    if (outcome.kind === `failed`) {
+      messageError.value = outcome.failure
+      return
+    }
+    messageDraft.value = ``
+    void dependencies.refresh()
+  } finally {
+    messaging.value = false
+  }
+}
 
 /** The present for the countdown while the run wraps up; it moves once a second only then. */
 const clock = signal(Date.now())
@@ -107,13 +186,17 @@ export function RunView({ id }: { id: string }) {
   const operator = canOpenAdmin(sessionState.value.user?.role)
   const [, navigate] = useLocation()
   const format = useFormat()
+  const t = useAppText()
   useEffect(() => operator ? engineRunStore.open(id) : undefined, [operator, id])
   useEffect(() => network.watch(), [])
-  // Another run's page starts by following its timeline, with no Stop dialog open.
+  // Another run's page starts by following its timeline, with no Stop dialog or message open.
   useEffect(() => {
     following.value = true
     stopDialog.value = false
     stopError.value = null
+    messageOpen.value = false
+    messageDraft.value = ``
+    messageError.value = null
   }, [id])
   const run = engineRunStore.run.value
   const pr = run ? runPrHref(run) : null
@@ -122,12 +205,21 @@ export function RunView({ id }: { id: string }) {
   // Only an administrator may stop a run (the API refuses anyone else), so only one is offered it.
   const steer = canSteerEngine(sessionState.value.user?.role)
   const canStop = run !== null && stopFor(sessionState.value.user?.role, run)
+  const canMessage = run !== null && messageFor(sessionState.value.user?.role, run)
+  const lead = run?.mode === RunMode.Lead
   const wrapping = run !== null && wrappingUp(run) !== null
   const previousId = run?.previousId ?? null
   const nextId = run?.nextId ?? null
   useEffect(() => {
     runPageActions.value = run
       ? {
+        message: canMessage,
+        lead,
+        openMessage: () => {
+          if (!canMessage) return
+          if (!messageOpen.peek()) messageOpen.value = true
+          else requestAnimationFrame(() => document.getElementById(`run-message`)?.focus())
+        },
         pr,
         issue,
         live,
@@ -142,7 +234,7 @@ export function RunView({ id }: { id: string }) {
         openAsk: () => steer && navigate(chatAboutPath(id)),
       }
       : null
-  }, [run !== null, pr, issue, live, canStop, previousId, nextId, steer, id])
+  }, [run !== null, canMessage, lead, pr, issue, live, canStop, previousId, nextId, steer, id])
   useEffect(() => () => runPageActions.value = null, [])
   // Ctrl+Z (⌘Z on a Mac) takes back the answer given here, as on Now.
   useHotkeys([{ keys: UNDO_KEYS, inDialogs: true, handler: () => void undo() }], {
@@ -168,6 +260,22 @@ export function RunView({ id }: { id: string }) {
       singleKeys={singleKeys.on.value}
       following={following.value}
       onFollowingChange={(next) => following.value = next}
+      // Only an administrator may message a run (the API refuses anyone else).
+      onMessage={steer ? (text) => void sendMessage(id, text, network.online.peek()) : undefined}
+      messageOpen={messageOpen.value}
+      onMessageOpen={(open) => messageOpen.value = open}
+      messageDraft={messageDraft.value}
+      onMessageDraft={(text) => {
+        messageDraft.value = text
+        if (messageError.peek() === MessageFailure.Invalid) messageError.value = null
+      }}
+      messaging={messaging.value}
+      messageError={messageError.value === null
+        ? null
+        : t.t(MESSAGE_FAILURE_TEXT[messageError.value])}
+      onCopyDraft={async (text) => {
+        if (await copyToClipboard(text)) toasts.success({ body: t.t(`RunMessage.copied`) })
+      }}
       onStop={steer ? (now) => run && void stop(run, now, format.time) : undefined}
       stopDialog={stopDialog.value}
       onStopDialog={(open) => {

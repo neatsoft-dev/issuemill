@@ -1,0 +1,161 @@
+import type { APIRequestContext, Browser, Page } from "@playwright/test"
+import { AxeBuilder } from "@axe-core/playwright"
+import { expect, test } from "./fixtures/stack.ts"
+import { gotoApp, signIn } from "./fixtures/app.ts"
+import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
+import { signUpWithCode } from "./fixtures/sign-up.ts"
+
+/**
+ * Messaging a running run from its page (spy4x/ringmaster#512): `m` opens the form with focus in
+ * it, Ctrl+Enter sends, and the message shows in the timeline waiting for the run's next tool
+ * call, with the form empty again. The open form passes axe-core and does not scroll sideways at
+ * 390 and 360 px, in English and Arabic, light and dark. Delivery comes from the engine's hook,
+ * which this stack does not run; `libs/ui/engine-run.test.tsx` shows a delivered message.
+ */
+
+const appBase = "http://app.localhost"
+const headers = { origin: appBase, "sec-fetch-site": "same-origin" }
+const password = "Passw0rd!"
+// Only an administrator may message a run.
+const ADMIN = 4
+
+/** The WCAG A and AA rules axe-core checks a page against. */
+const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
+
+async function cleanup(request: APIRequestContext, email: string): Promise<void> {
+  const response = await request.post(`${appBase}/api/test/cleanup-user`, {
+    data: { login: email },
+  })
+  expect.soft(response.status(), await response.text()).toBe(200)
+}
+
+/** Every axe-core violation in the page's `<main>`, as `rule: target` lines. */
+async function violations(page: Page): Promise<string[]> {
+  const { violations } = await new AxeBuilder({ page }).include("main").withTags(WCAG_TAGS)
+    .analyze()
+  return violations.flatMap((violation) =>
+    violation.nodes.map((node) => `${violation.id}: ${node.target.join(" ")}`)
+  )
+}
+
+/** How far the page scrolls sideways; 0 or less when it does not. */
+const overflow = (page: Page) =>
+  page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+
+const shot = (name: string) => `e2e/report/engine-run-message-${name}.png`
+
+/** Signs up `email` and makes it an administrator, signed out again, so the page can sign it in. */
+async function signUpAdmin(request: APIRequestContext, email: string): Promise<void> {
+  const signedUp = await signUpWithCode(request, `${appBase}/api/auth/password/sign-up`, {
+    headers,
+    data: { email, password },
+  })
+  expect(signedUp.ok(), await signedUp.text()).toBe(true)
+  const signedOut = await request.post(`${appBase}/api/auth/sign-out`, { headers })
+  expect(signedOut.ok(), await signedOut.text()).toBe(true)
+  const promoted = await request.post(`${appBase}/api/test/set-role`, {
+    data: { login: email, role: ADMIN },
+  })
+  expect(promoted.ok(), await promoted.text()).toBe(true)
+}
+
+/** Adds a run of the new engine that is still going, through the development route. */
+async function addNewRun(request: APIRequestContext): Promise<string> {
+  const added = await request.post(`${appBase}/api/test/engine-new-run`, {
+    data: { name: `e2e-${uuidV7().slice(-8)}` },
+  })
+  expect(added.ok(), await added.text()).toBe(true)
+  return (await added.json() as { id: string }).id
+}
+
+/** A signed-in device in `language` and `scheme`, on the run's page. */
+async function device(
+  browser: Browser,
+  email: string,
+  id: string,
+  language: `en` | `ar`,
+  scheme: `light` | `dark`,
+) {
+  const context = await browser.newContext({
+    locale: language === `ar` ? `ar-EG` : `en-GB`,
+    colorScheme: scheme,
+  })
+  await context.addInitScript((lang) => localStorage.setItem("language", lang), language)
+  const page = await context.newPage()
+  await signIn(page, email, password)
+  await gotoApp(page, `/runs/${id}`, page.locator("[data-e2e=engine-run-message]"))
+  return { context, page }
+}
+
+test.describe("messaging a run from its page", () => {
+  test("m opens the form with focus, Ctrl+Enter sends, and the message waits in the timeline", async ({ browser, request }) => {
+    test.setTimeout(180_000)
+    const email = `e2e-run-message-${uuidV7().slice(-8)}@example.com`
+    // The account keeps the language its first device used, so Arabic gets an account of its own.
+    const arabic = `e2e-run-message-ar-${uuidV7().slice(-8)}@example.com`
+    try {
+      await signUpAdmin(request, email)
+      await signUpAdmin(request, arabic)
+      const id = await addNewRun(request)
+      const { context, page } = await device(browser, email, id, `en`, `light`)
+      try {
+        // Tall enough that nothing sits under the phone's fixed tab bar (axe-core's target-size).
+        await page.setViewportSize({ width: 390, height: 2400 })
+        const action = page.locator("[data-e2e=engine-run-message]")
+        // The run the development route adds writes code, so it is a run, not a lead.
+        await expect(action).toHaveAccessibleName("Message the run")
+
+        const input = page.locator("[data-e2e=engine-run-message-input]")
+        await page.keyboard.press("m")
+        await expect(input).toBeFocused()
+        await expect(page.locator("label[for=run-message]")).toHaveText("Your message")
+
+        await input.fill("Skip the docs step")
+        await page.keyboard.press("Control+Enter")
+        const entry = page.locator("[data-e2e=engine-run-message-entry]")
+        await expect(entry).toContainText("Skip the docs step")
+        await expect(entry.locator("[data-e2e=engine-run-message-status]"))
+          .toHaveText("Waiting for its next tool call")
+        await expect(input).toHaveValue("")
+        // The message is the API's, not only the page's: a fresh read still shows it.
+        await page.reload()
+        await expect(entry).toContainText("Skip the docs step")
+      } finally {
+        await context.close()
+      }
+
+      // The open form with a draft, in both languages and both themes, at both phone widths.
+      for (
+        const [language, scheme] of [[`en`, `light`], [`en`, `dark`], [`ar`, `light`], [
+          `ar`,
+          `dark`,
+        ]] as const
+      ) {
+        const who = language === `ar` ? arabic : email
+        const { context, page } = await device(browser, who, id, language, scheme)
+        try {
+          if (language === `ar`) await expect(page.locator("html")).toHaveAttribute("dir", "rtl")
+          await page.locator("[data-e2e=engine-run-message]").click()
+          await page.locator("[data-e2e=engine-run-message-input]").fill(
+            language === `ar` ? `تخطَّ خطوة التوثيق` : `Then open the PR as a draft`,
+          )
+          for (const width of [390, 360]) {
+            const name = `${language}-${scheme}-${width}`
+            await page.setViewportSize({ width, height: 2400 })
+            expect(await violations(page), `the message form, ${name}`).toEqual([])
+            expect(await overflow(page), `the message form scrolls sideways, ${name}`)
+              .toBeLessThanOrEqual(0)
+            await page.setViewportSize({ width, height: 844 })
+            await page.locator("[data-e2e=engine-run-message-form]").scrollIntoViewIfNeeded()
+            await page.screenshot({ path: shot(name) })
+          }
+        } finally {
+          await context.close()
+        }
+      }
+    } finally {
+      await cleanup(request, email)
+      await cleanup(request, arabic)
+    }
+  })
+})

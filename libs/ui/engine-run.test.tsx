@@ -10,7 +10,7 @@ import { renderToString } from "preact-render-to-string"
 import { Window } from "happy-dom"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { createFormatters } from "@spy4x/time/format"
-import type { EngineRunPage, RunReport, WaitingRow } from "@domain/engine"
+import type { EngineRunPage, RunMessage, RunReport, WaitingRow } from "@domain/engine"
 import { EngineRunScreen, type EngineRunScreenProps } from "./engine-run-screen.tsx"
 import { endedLine, eventTitle, runHeading, statusLine, STOP_TEXT } from "./engine-run-text.ts"
 import { queueStatus, runStatus } from "./engine-overview-text.ts"
@@ -417,6 +417,7 @@ describe(`EngineRunScreen in a browser`, () => {
   const window = new Window({ url: `http://app.localhost/` })
   const own = {
     document: globalThis.document,
+    FormData: globalThis.FormData,
     location: globalThis.location,
     IntersectionObserver: globalThis.IntersectionObserver,
     matchMedia: globalThis.matchMedia,
@@ -428,8 +429,10 @@ describe(`EngineRunScreen in a browser`, () => {
     // A running run's live timeline watches its end with an observer and reads reduced motion.
     // The Stop dialog locks the page's scroll, which reads the page's computed style.
     // A decision card measures its options to lay them out.
+    // The message form is read with `new FormData(form)`, which only the DOM's own FormData can do.
     Object.assign(globalThis, {
       document: window.document,
+      FormData: window.FormData,
       location: window.location,
       IntersectionObserver: window.IntersectionObserver,
       matchMedia: window.matchMedia.bind(window),
@@ -880,6 +883,216 @@ describe(`EngineRunScreen in a browser`, () => {
     // A row that is no decision, or a decision already answered, makes no Answer.
     expect((await primary({ ...ended, needsYou: [ACTION, { ...DECISION, answer: ANSWER }] })).found)
       .toEqual([`engine-run-open-pr`])
+  })
+
+  /** The message props, recording every call, with the form open or closed. */
+  function messageCalls(over: Partial<EngineRunScreenProps> = {}) {
+    const calls = { sent: [] as string[], open: [] as boolean[], drafts: [] as string[] }
+    const props: Partial<EngineRunScreenProps> = {
+      onMessage: (text) => calls.sent.push(text),
+      onMessageOpen: (open) => calls.open.push(open),
+      onMessageDraft: (text) => calls.drafts.push(text),
+      ...over,
+    }
+    return { calls, props }
+  }
+
+  const field = () => document.getElementById(`run-message`) as HTMLTextAreaElement | null
+
+  it(`makes the message the primary action and puts Stop run in More actions, still on s`, async () => {
+    const stops = stopCalls()
+    const { calls, props } = messageCalls()
+    const root = await mount({ run: STOPPABLE, ...stops.props, ...props, singleKeys: true })
+    const slot = root.querySelector(`[data-e2e="page-header"] > div:last-child`)!
+    expect(slot.querySelector(`[data-e2e="engine-run-message"]`)?.textContent).toContain(
+      `Message the lead`,
+    )
+    expect(slot.querySelector(`:scope > [data-e2e="engine-run-stop"]`)).toBeNull()
+    await press(`s`, `KeyS`)
+    expect(stops.calls.dialog).toEqual([true])
+    await press(`m`, `KeyM`)
+    expect(calls.open).toEqual([true])
+    await act(() => render(null, root))
+  })
+
+  it(`opens the message form with focus in it, and the button focuses it again once open`, async () => {
+    const { props } = messageCalls({ messageOpen: true })
+    const root = await mount({ run: STOPPABLE, ...props })
+    expect(document.activeElement === field()).toBe(true)
+    field()!.blur()
+    await act(() => void click(button(`engine-run-message`)))
+    expect(document.activeElement === field()).toBe(true)
+    await act(() => render(null, root))
+  })
+
+  it(`sends the trimmed text, and refuses an empty one with the field's error`, async () => {
+    const { calls, props } = messageCalls({ messageOpen: true })
+    const root = await mount({ run: STOPPABLE, ...props, messageDraft: `   ` })
+    const submit = () =>
+      act(async () => {
+        field()!.closest(`form`)!.dispatchEvent(
+          new window.SubmitEvent(`submit`, { bubbles: true, cancelable: true }) as unknown as Event,
+        )
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+    await submit()
+    expect(calls.sent).toEqual([])
+    expect(root.textContent).toContain(`Write a message first.`)
+    expect(document.activeElement === field()).toBe(true)
+    await rerender(root, { run: STOPPABLE, ...props, messageDraft: `  Skip the docs step  ` })
+    await submit()
+    expect(calls.sent).toEqual([`Skip the docs step`])
+    await act(() => render(null, root))
+  })
+
+  it(`keeps m, s and . to the text while focus is in the message`, async () => {
+    const stops = stopCalls()
+    const changes: boolean[] = []
+    const { calls, props } = messageCalls({ messageOpen: true })
+    const root = await mount({
+      run: page({ stoppable: true, events: [{ at: NOW, kind: `note`, detail: `Claimed #2.` }] }),
+      ...stops.props,
+      ...props,
+      singleKeys: true,
+      onFollowingChange: (following) => changes.push(following),
+    })
+    expect(document.activeElement === field()).toBe(true)
+    await press(`m`, `KeyM`)
+    await press(`s`, `KeyS`)
+    await press(`.`, `Period`)
+    expect([calls.open, stops.calls.dialog, changes]).toEqual([[], [], []])
+    await act(() => render(null, root))
+  })
+
+  it(`says Sending… and refuses a second send while the message is on its way`, async () => {
+    const { calls, props } = messageCalls({ messageOpen: true, messaging: true })
+    const root = await mount({ run: STOPPABLE, ...props, messageDraft: `Hold on` })
+    expect(button(`engine-run-message-send`).textContent).toBe(`Sending…`)
+    expect(button(`engine-run-message-send`).closest(`fieldset`)?.disabled).toBe(true)
+    await act(() => void field()!.closest(`form`)!.requestSubmit())
+    expect(calls.sent).toEqual([])
+    await act(() => render(null, root))
+  })
+
+  it(`gives focus back to the cleared field once a send lands`, async () => {
+    const { props } = messageCalls({ messageOpen: true, messaging: true })
+    const root = await mount({ run: STOPPABLE, ...props, messageDraft: `Hold on` })
+    // The disabled form lost focus while the text was on its way.
+    field()!.blur()
+    expect(document.activeElement === field()).toBe(false)
+    await rerender(root, { run: STOPPABLE, ...props, messaging: false, messageDraft: `` })
+    expect(field()!.value).toBe(``)
+    expect(document.activeElement === field()).toBe(true)
+    await act(() => render(null, root))
+  })
+
+  it(`shows why the send failed under the form, takes focus there, and keeps the draft`, async () => {
+    const { props } = messageCalls({ messageOpen: true, messageDraft: `Hold on` })
+    const root = await mount({ run: STOPPABLE, ...props })
+    await rerender(root, { run: STOPPABLE, ...props, messageError: `The run ended.` })
+    const error = button(`engine-run-message-error`)
+    expect(error.textContent).toContain(`The run ended.`)
+    expect(error.contains(document.activeElement)).toBe(true)
+    expect(field()!.value).toBe(`Hold on`)
+    await act(() => render(null, root))
+  })
+
+  it(`gives the draft back to copy once the run ends under the form, with focus on it`, async () => {
+    const copied: string[] = []
+    const { props } = messageCalls({ messageOpen: true, messageDraft: ` Hold on ` })
+    const root = await mount({ run: STOPPABLE, ...props, onCopyDraft: (t) => copied.push(t) })
+    field()!.blur()
+    await rerender(root, {
+      run: { ...STOPPABLE, status: `done`, stoppable: false, endedAt: NOW },
+      ...props,
+      onCopyDraft: (t) => copied.push(t),
+    })
+    expect(field() === null).toBe(true)
+    const notice = button(`engine-run-message-ended`)
+    expect(document.activeElement === notice).toBe(true)
+    expect(notice.textContent).toContain(`The run ended before you sent this.`)
+    await act(() => void click(button(`engine-run-message-copy`)))
+    expect(copied).toEqual([`Hold on`])
+    await act(() => render(null, root))
+  })
+
+  it(`says the message was sent, then delivered, in the form's live region`, async () => {
+    const { props } = messageCalls({ messageOpen: true })
+    const live = () => document.querySelector(`[data-e2e="engine-run-message-form"] [aria-live]`)
+    const root = await mount({ run: STOPPABLE, ...props, messaging: true })
+    await rerender(root, { run: STOPPABLE, ...props, messaging: false })
+    expect(live()?.textContent).toBe(`Message sent.`)
+    const sent: RunMessage = { ...MESSAGE, deliveredAt: null }
+    await rerender(root, { run: { ...STOPPABLE, messages: [sent] }, ...props })
+    expect(live()?.textContent).toBe(`Message sent.`)
+    await rerender(root, { run: { ...STOPPABLE, messages: [MESSAGE] }, ...props })
+    expect(live()?.textContent).toBe(`Message delivered.`)
+    await act(() => render(null, root))
+  })
+})
+
+/** A message the owner sent the run, delivered a minute later. */
+const MESSAGE: RunMessage = {
+  id: `01a1cd00-0000-7000-8000-0000000000f1`,
+  text: `Skip the docs step`,
+  sentAt: `2026-11-11T21:30:00.000Z`,
+  deliveredAt: `2026-11-11T21:31:00.000Z`,
+}
+
+describe(`messaging a run`, () => {
+  const message = { onMessage: () => {}, onMessageOpen: () => {} }
+
+  it(`offers the message action only on a running new-engine run, and never without onMessage`, () => {
+    expect(html({ run: STOPPABLE, ...message })).toContain(`data-e2e="engine-run-message"`)
+    // Asked to wrap up, the run still reads its messages until it parks.
+    expect(html({ run: WRAPPING, ...message })).toContain(`data-e2e="engine-run-message"`)
+    const ended = page({ stoppable: true, status: `done`, endedAt: NOW })
+    expect(html({ run: ended, ...message })).not.toContain(`engine-run-message`)
+    // A mirror run of the old engine is never stoppable, and takes no message either.
+    expect(html({ run: page(), ...message })).not.toContain(`engine-run-message`)
+    // The admin panel's page, and a person below administrator, take no onMessage.
+    expect(html({ run: STOPPABLE, messageOpen: true })).not.toContain(`engine-run-message`)
+  })
+
+  it(`names the action for a lead "Message the lead" and for any other run "Message the run"`, () => {
+    expect(text(html({ run: STOPPABLE, ...message }))).toContain(`Message the lead`)
+    const worker = page({ stoppable: true, mode: 2 })
+    expect(text(html({ run: worker, ...message }))).toContain(`Message the run`)
+  })
+
+  it(`draws the form only once it is opened, inside Progress notes`, () => {
+    expect(html({ run: STOPPABLE, ...message })).not.toContain(`engine-run-message-form`)
+    const markup = html({ run: STOPPABLE, ...message, messageOpen: true })
+    const notes = markup.match(/data-e2e="engine-run-notes"[^]*?data-e2e="engine-run-facts"/)?.[0]
+    expect(notes).toContain(`data-e2e="engine-run-message-form"`)
+    expect(text(markup)).toContain(`It reaches the run after its next tool call.`)
+  })
+
+  it(`merges the messages into the timeline by time, each saying whether it reached the run`, () => {
+    const waiting = { ...MESSAGE, id: `01a1cd00-0000-7000-8000-0000000000f2`, deliveredAt: null }
+    const events = [
+      { at: `2026-11-11T21:10:00.000Z`, kind: `note`, detail: `Claimed #2.` },
+      { at: `2026-11-11T21:40:00.000Z`, kind: `note`, detail: `Opened the PR.` },
+    ]
+    const run = page({ stoppable: true, events, messages: [MESSAGE, waiting] })
+    const markup = html({ run, ...message })
+    expect(markup).toContain(`aria-label="Progress notes and your messages, oldest first"`)
+    const notes = text(markup)
+    const order = [`Claimed #2.`, `Skip the docs step`, `Opened the PR.`].map((s) =>
+      notes.indexOf(s)
+    )
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+    expect(notes).toContain(`Delivered 21:31`)
+    expect(notes).toContain(`Waiting for its next tool call`)
+    const ended = page({ status: `done`, endedAt: NOW, messages: [waiting] })
+    expect(text(html({ run: ended }))).toContain(`Not delivered: the run ended first`)
+  })
+
+  it(`renders a message's text as text, never as markup`, () => {
+    const hostile = { ...MESSAGE, text: `<img src=x onerror=alert(1)> **bold**` }
+    const markup = html({ run: page({ messages: [hostile] }) })
+    expect(markup).not.toContain(`<img src=x`)
+    expect(markup).toContain(`&lt;img src=x onerror=alert(1)>`)
   })
 })
 
