@@ -27,6 +27,7 @@ import {
   pageCommands,
   PROJECT_LEAD_LIMIT_COMMAND,
   PROJECT_STOP_ALL_COMMAND,
+  RUN_ASK_COMMAND,
   RUN_FOLLOW_COMMAND,
   RUN_ISSUE_COMMAND,
   RUN_NEXT_COMMAND,
@@ -86,6 +87,7 @@ function runPageCommand(id: string): void {
   if (id === RUN_STOP_COMMAND) run?.openStop()
   if (id === RUN_PREVIOUS_COMMAND) run?.openPrevious()
   if (id === RUN_NEXT_COMMAND) run?.openNext()
+  if (id === RUN_ASK_COMMAND) run?.openAsk()
 }
 
 /**

@@ -5,7 +5,7 @@ import {
   type CommandPaletteOption,
 } from "@spy4x/preact-ui/command-palette"
 import type { Translator } from "@spy4x/platform/universal/i18n"
-import { PROJECT_NEW_PATH, RINGMASTER_PATHS, SCREEN_PATHS } from "./progressive.tsx"
+import { CHAT_PATH, PROJECT_NEW_PATH, RINGMASTER_PATHS, SCREEN_PATHS } from "./progressive.tsx"
 import type { PageCommand } from "./search-palette.tsx"
 import { useAppText } from "./i18n.ts"
 import { englishText } from "./message.ts"
@@ -114,6 +114,11 @@ const PAGES = [
     key: `Palette.digests`,
     href: RINGMASTER_PATHS.digests,
     aliases: [`digest`, `report`, `nightly`, `daily report`],
+  },
+  {
+    key: `Palette.chat`,
+    href: CHAT_PATH,
+    aliases: [`ask`, `question`, `chat`, `чат`, `вопрос`],
   },
   {
     key: `Palette.profile`,

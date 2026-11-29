@@ -29,4 +29,8 @@ export const READ_KEYS = {
   engineSpend: (from: string, to: string) => `engine-spend:${from}:${to}`,
   /** One run's page. */
   engineRun: (runId: string) => `engine-run:${runId}`,
+  /** One chat with its answers. */
+  engineChat: (chatId: string) => `engine-chat:${chatId}`,
+  /** The chats asked in last: about run `runId`, or every chat (`null`). */
+  engineChats: (runId: string | null) => `engine-chats:${runId ?? ""}`,
 } as const

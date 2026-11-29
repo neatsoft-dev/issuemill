@@ -13,6 +13,7 @@ import {
   pageCommands,
   PROJECT_LEAD_LIMIT_COMMAND,
   PROJECT_STOP_ALL_COMMAND,
+  RUN_ASK_COMMAND,
   RUN_FOLLOW_COMMAND,
   RUN_ISSUE_COMMAND,
   RUN_NEXT_COMMAND,
@@ -360,6 +361,15 @@ describe("a run's page's keys and commands", () => {
     ])
     const ids = pageCommands(RU, { ...closed, run: { ...run, stop: false } })!.map((c) => c.id)
     expect(ids).toEqual([RUN_FOLLOW_COMMAND])
+  })
+
+  it("offers Ask about this run only to a person who may ask, found by chat, question and why", () => {
+    const run = { pr: null, issue: null, live: false }
+    const commands = pageCommands(RU, { ...closed, run: { ...run, ask: true } })!
+    expect(commands.map((c) => [c.id, c.label, c.aliases])).toEqual([
+      [RUN_ASK_COMMAND, RU.t(`Chat.askRun`), [`Ask about this run`, `chat`, `question`, `why`]],
+    ])
+    expect(pageCommands(RU, { ...closed, run: { ...run, ask: false } })).toEqual([])
   })
 
   it("offer the pull request, the issue and following, each found by its English words", () => {

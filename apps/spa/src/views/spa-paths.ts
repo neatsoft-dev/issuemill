@@ -57,6 +57,10 @@ export const SPA_ROUTES = {
   "/limits": { open: false },
   "/limits/groups": { open: false },
   "/priorities": { open: false },
+  // Chat: a new question (`?run=<id>` asks about that run) and the chats asked in last, and one
+  // chat with its answers. The engine's chat reads hold the operator gate.
+  "/chat": { open: false },
+  "/chat/:id": { open: false },
   // The old addresses of Now and of a project's page: each redirects to its new address.
   "/dashboard": { open: false },
   "/dashboard/*": { open: false },

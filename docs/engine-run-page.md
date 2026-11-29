@@ -36,7 +36,9 @@ running run says "The report appears when the run ends." under What happened.
    left out when empty. The header has one primary action, in this order: **Stop run** while the
    run can be stopped, **Answer** while one of its decisions waits on you, else **Open pull
    request** for a run that ended with one of the owner's pull requests, which opens the first
-   one. The others move to the "More actions" menu and keep their keys.
+   one. The others move to the "More actions" menu and keep their keys. In the SPA, an
+   administrator's menu ends with **Ask about this run**, which opens a new chat about the run
+   ([engine-runs.md](engine-runs.md#chat-questions)); the palette has it too.
 2. **Needs you** (SPA only): the rows Now lists for this run, answered in place
    ([below](#needs-you)).
 3. **Report**: what happened, its pull requests, a handoff, then "What the run asked for" (the

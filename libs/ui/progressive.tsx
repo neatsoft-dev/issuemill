@@ -213,6 +213,15 @@ export const RUN_PATH = "/runs/:id"
 /** The address of the run `id`'s page. */
 export const runPath = (id: string): string => `/runs/${encodeURIComponent(id)}`
 
+/** Chat: a new question and the chats asked in last. It opens from the palette, not the rail. */
+export const CHAT_PATH = "/chat"
+
+/** The address of chat `id`. */
+export const chatPath = (id: string): string => `${CHAT_PATH}/${encodeURIComponent(id)}`
+
+/** The address of a new chat about run `id`: "Ask about this run" on the run's page. */
+export const chatAboutPath = (id: string): string => `${CHAT_PATH}?run=${encodeURIComponent(id)}`
+
 /** The "Add project" page. It comes before `/projects/:name`, so no project's page is `new`. */
 export const PROJECT_NEW_PATH = "/projects/new"
 

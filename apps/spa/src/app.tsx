@@ -28,6 +28,7 @@ import { membersStore } from "./state/members.ts"
 import { createChangeCheck, createPull } from "./state/pull.ts"
 import { engineOverviewStore, needsYouStore } from "./state/engine-overview.ts"
 import { engineRunStore } from "./state/engine-run.ts"
+import { engineChatStore } from "./state/engine-chat.ts"
 import { engineRunsStore } from "./state/engine-runs.ts"
 import { allGroupsStore, engineProjectsStore } from "./state/engine-projects.ts"
 import { engineSpendStore } from "./state/engine-spend.ts"
@@ -67,6 +68,7 @@ import { AllGroupsView } from "./views/AllGroupsView.tsx"
 import { PrioritiesView } from "./views/PrioritiesView.tsx"
 import { RunView } from "./views/RunView.tsx"
 import { RunsView } from "./views/RunsView.tsx"
+import { ChatView, NewChatView } from "./views/ChatView.tsx"
 import { DigestsView } from "./views/DigestsView.tsx"
 import { DigestView } from "./views/DigestView.tsx"
 import { HomeView } from "./views/HomeView.tsx"
@@ -192,6 +194,8 @@ const PAGES: {
   "/limits": () => <LimitsView />,
   "/limits/groups": () => <AllGroupsView />,
   "/priorities": () => <PrioritiesView />,
+  "/chat": () => <NewChatView />,
+  "/chat/:id": (params) => <ChatView key={params.id} id={params.id} />,
   "/dashboard": () => <DashboardRedirect />,
   "/dashboard/*": () => <DashboardRedirect />,
   "/overview": () => <OverviewRedirect />,
@@ -372,6 +376,7 @@ export function App() {
       engineOverviewStore.reset()
       needsYouStore.reset()
       engineRunStore.reset()
+      engineChatStore.reset()
       engineRunsStore.reset()
       engineProjectsStore.reset()
       allGroupsStore.reset()
@@ -404,6 +409,7 @@ export function App() {
             engineOverviewStore.refresh(),
             needsYouStore.refresh(),
             engineRunStore.refresh(),
+            engineChatStore.refresh(),
             engineRunsStore.refresh(),
             engineProjectsStore.refresh(),
             allGroupsStore.refresh(),

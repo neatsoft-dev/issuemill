@@ -83,6 +83,7 @@ screens were redesigned against these rules in October 2026.
     The profile opens from the account menu's name and address, from the palette and on `g ,`.
     Priorities and All groups have no rail entry or hotkey: each opens from its row on Limits and
     from the palette.
+    The chat has none either: it opens from a run's "Ask about this run" and from the palette.
     Below `md` the rail becomes a tab bar of the first four destinations and a last tab,
     "Account" ("Admin" in the admin): the avatar, opening a sheet with Limits and the account,
     every row at least 44 px tall.

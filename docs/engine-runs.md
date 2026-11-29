@@ -329,6 +329,19 @@ below operator gets the engine's 404.
   `?run=<id>` keeps the chats about that run. A `run` that is no UUID, or any other key, answers
   400 `CHATS_QUERY_INVALID`'s message without a read.
 
+The SPA shows them on two pages (`apps/spa/src/views/ChatView.tsx`, the screens in
+`libs/ui/chat-screen.tsx`), behind the same operator gate; they read only these two routes and
+ask only through `engine.chat.send`. `/chat` starts a new chat about all runs, `/chat?run=<id>`
+one about that run, and lists the recent chats (those about that run with `?run`). A run's page
+opens it with "Ask about this run" (the header's "More actions" and the palette), and the palette
+with "Go to chat"; it has no rail entry. `/chat/<id>` is one chat: each question, then its
+answer with its cost, an "Open run" link to the run that answered and its tool calls collapsed
+under "1 tool call". While the last question waits for its run or the run goes, the follow-up
+form steps aside, since the API would refuse it (`CHAT_BUSY`), and the page updates on the
+engine's change notice. An operator below administrator reads the chats but gets no form. The
+dev route `POST /api/test/engine-chat/answer` answers a question as a finished chat run would,
+for `e2e/chat.e2e.ts`.
+
 ## Units and state
 
 Each unit has `RuntimeMaxSec` set to the deadline, `KillMode=control-group` (so every process the

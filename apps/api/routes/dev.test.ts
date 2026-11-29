@@ -364,6 +364,61 @@ Deno.test("the new engine's run route adds a run that is still going", async () 
   expect(insert.values.slice(1)).toEqual(["e2e run", 2, 1])
 })
 
+Deno.test("the chat answer route refuses outside development", async () => {
+  const response = await devRoute(true, false).request("/engine-chat/answer", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      turnId: "01a1cd00-0000-7000-8000-000000000001",
+      summary: "It waited on CI.",
+      costMicros: 420000,
+    }),
+  })
+  expect(response.status).toBe(403)
+})
+
+Deno.test("the chat answer route refuses a body without a turn id, an answer or a cost", async () => {
+  const turnId = "01a1cd00-0000-7000-8000-000000000001"
+  for (
+    const body of [
+      { summary: "x", costMicros: 1 },
+      { turnId: "turn-1", summary: "x", costMicros: 1 },
+      { turnId, summary: "", costMicros: 1 },
+      { turnId, summary: "x", costMicros: -1 },
+      { turnId, summary: "x", costMicros: 1, tool: "" },
+    ]
+  ) {
+    const { status, queries } = await postEngineRun(body, `/engine-chat/answer`)
+    expect(status).toBe(400)
+    expect(queries).toEqual([])
+  }
+})
+
+Deno.test("the chat answer route answers the turn with a done read-only run of its id and hints", async () => {
+  const turnId = "01a1cd00-0000-7000-8000-000000000001"
+  const { status, queries } = await postEngineRun(
+    { turnId, summary: "It waited on CI.", costMicros: 420000, tool: "Read runs table" },
+    `/engine-chat/answer`,
+  )
+  expect(status).toBe(200)
+  const [run, tool, link] = queries
+  expect(run.text).toMatch(/^INSERT INTO runs \(/)
+  expect(run.text).toContain(`FROM chat_turns t WHERE t.id = $`)
+  // RunMode.Read, RunStatus.Done, the cost and the answer in the keys `parseReport` reads.
+  expect(run.values).toEqual([
+    `chat-00000001`,
+    1,
+    2,
+    420000,
+    { json: { summary: "It waited on CI." } },
+    turnId,
+  ])
+  expect(tool.text).toMatch(/^INSERT INTO run_events/)
+  expect(tool.values.slice(1)).toEqual([turnId, 3, "Read runs table"])
+  expect(link.text).toBe(`UPDATE chat_turns SET run_id = id WHERE id = $1`)
+  expect(queries.some((query) => query.text.includes(`pg_notify`))).toBe(true)
+})
+
 /** Posts `body` to `/engine-checkout`, recording each query's bound values instead of running it. */
 async function postCheckout(body: unknown, isDev = true) {
   const written: unknown[][] = []

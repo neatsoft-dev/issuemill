@@ -11,7 +11,13 @@ import { createTranslator } from "@spy4x/platform/universal/i18n"
 import app from "@i18n/app/en.ts"
 import appRu from "@i18n/app/ru.ts"
 import { AppPalette, type PaletteChoice, paletteHotkeys, paletteOptions } from "./app-palette.tsx"
-import { isHiddenPath, PROJECT_NEW_PATH, RINGMASTER_PATHS, SCREEN_PATHS } from "./progressive.tsx"
+import {
+  CHAT_PATH,
+  isHiddenPath,
+  PROJECT_NEW_PATH,
+  RINGMASTER_PATHS,
+  SCREEN_PATHS,
+} from "./progressive.tsx"
 
 const EN = createTranslator({ language: `en`, catalogs: [{ source: app }] })
 const RU = createTranslator({ language: `ru`, catalogs: [{ source: app, translation: appRu }] })
@@ -45,7 +51,7 @@ afterEach(async () => {
 })
 
 describe("paletteOptions", () => {
-  it("lists the seven pages, the daily digests, the profile, Add project, Keyboard shortcuts and Sign out, each with the spec's aliases", () => {
+  it("lists the seven pages, the daily digests, the chat, the profile, Add project, Keyboard shortcuts and Sign out, each with the spec's aliases", () => {
     expect(paletteOptions(EN, {}).map((option) => [option.label, option.aliases, option.kbd]))
       .toEqual([
         [`Go to Now`, [`Go to Now`, `home`, `live`, `dashboard`], undefined],
@@ -81,6 +87,7 @@ describe("paletteOptions", () => {
           [`Go to daily digests`, `digest`, `report`, `nightly`, `daily report`],
           undefined,
         ],
+        [`Go to chat`, [`Go to chat`, `ask`, `question`, `chat`, `чат`, `вопрос`], undefined],
         [`Go to profile`, [`Go to profile`, `settings`, `account`], undefined],
         [`Add project`, [`Add project`, `register`, `new project`, `repo`], undefined],
         [`Keyboard shortcuts`, [`Keyboard shortcuts`, `keys`, `hotkeys`, `help`], `?`],
@@ -88,7 +95,7 @@ describe("paletteOptions", () => {
       ])
   })
 
-  it("asks the app to go to each page, add a project, open the shortcuts or sign out", () => {
+  it("asks the app to go to each page and the chat, add a project, open the shortcuts or sign out", () => {
     expect(paletteOptions(EN, {}).map((option) => option.choice)).toEqual([
       { kind: `page`, href: RINGMASTER_PATHS.now },
       { kind: `page`, href: RINGMASTER_PATHS.projects },
@@ -98,6 +105,7 @@ describe("paletteOptions", () => {
       { kind: `page`, href: RINGMASTER_PATHS.priorities },
       { kind: `page`, href: RINGMASTER_PATHS.allGroups },
       { kind: `page`, href: RINGMASTER_PATHS.digests },
+      { kind: `page`, href: CHAT_PATH },
       { kind: `page`, href: SCREEN_PATHS.profile },
       { kind: `page`, href: PROJECT_NEW_PATH },
       { kind: `shortcuts` },

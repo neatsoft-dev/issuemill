@@ -298,11 +298,16 @@ export const RUN_PREVIOUS_COMMAND = `run-previous`
 /** The palette command id that opens the run that started just after the open one. */
 export const RUN_NEXT_COMMAND = `run-next`
 
+/** The palette command id that opens a new chat about the open run. */
+export const RUN_ASK_COMMAND = `run-ask`
+
 /** What a run's open page can do, for its palette commands. */
 export interface RunCommandState {
   pr: string | null
   issue: string | null
   live: boolean
+  /** Whether this person may ask about the run: an administrator. */
+  ask?: boolean
   stop?: boolean
   previous?: boolean
   next?: boolean
@@ -311,7 +316,8 @@ export interface RunCommandState {
 /**
  * A run's commands while its page is open, each only when it can act: its pull request once the
  * run ended with one, its issue, following the timeline while the run goes, Stop run while it
- * can be stopped, and the previous and next run while there is one.
+ * can be stopped, Ask about this run for an administrator, and the previous and next run while
+ * there is one.
  */
 function runCommands(t: Translator<string>, run: RunCommandState): PageCommand[] {
   const command = (id: string, key: string, aliases: string[]): PageCommand => ({
@@ -326,6 +332,7 @@ function runCommands(t: Translator<string>, run: RunCommandState): PageCommand[]
       ? [command(RUN_FOLLOW_COMMAND, `Shortcuts.followTimeline`, [`pause`, `live`, `tail`])]
       : []),
     ...(run.stop ? [command(RUN_STOP_COMMAND, `Palette.stopRun`, [`kill`, `cancel`, `halt`])] : []),
+    ...(run.ask ? [command(RUN_ASK_COMMAND, `Chat.askRun`, [`chat`, `question`, `why`])] : []),
     ...(run.previous
       ? [command(RUN_PREVIOUS_COMMAND, `Shortcuts.previousRun`, [`older run`, `earlier run`])]
       : []),

@@ -10,7 +10,7 @@ import { GroupRole } from "@domain/groups"
 import { AccountName, ProjectName, RepositoryName, RunMode } from "@domain/engine"
 import { recordAccessChange } from "@server/groups/group-change-log.ts"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
-import { RunStatus } from "@server/engine-runs/run.ts"
+import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { type } from "arktype"
 import type { Sql, Transaction } from "@spy4x/server/db"
@@ -99,6 +99,10 @@ export interface DevRouteDeps {
  * records one, and announces the change. A decision needs `options` (`{ label, detail }`); `context`,
  * `project` (`seed` by default), `issue`, `runId` and `minutesAgo` are optional. It answers `{ id }`.
  * `POST /engine-ask/close` with `{ id }` closes it again, so a spec leaves no row behind.
+ * `POST /engine-chat/answer` with `{ turnId, summary, costMicros }` answers a chat question that
+ * no run answers yet, as the chat starter and a finished read-only run would: a done run with the
+ * turn's id, that `summary` as its answer and one `tool` call when given, linked to the turn, and
+ * announces the change. It answers 404 when the turn does not exist or already has a run.
  * `POST /engine-queue/unblock` with `{ issues }` marks those blocked queue items done and drops
  * their "blocked by" links, so a spec's blocked runs leave Now's "Needs you" and never push another
  * spec's rows past its first ten.
@@ -352,6 +356,36 @@ export function createDevRoute(deps: DevRouteDeps) {
       })
       return c.json({ success: true })
     })
+    // What the chat starter and a finished read-only run leave behind (docs/engine-runs.md).
+    .post("/engine-chat/answer", async (c) => {
+      if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
+      const validation = validate(engineChatAnswerSchema, await readApiJson(c).catch(() => null))
+      if (validation.error) return validationResponse(c, validation.error.details)
+      const { turnId, summary, costMicros, tool } = validation.data
+      const linked = await deps.sql.begin(async (tx) => {
+        // The answering run takes the turn's id, as the chat starter gives it.
+        const added = await tx`
+          INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+            max_turns, allow, started_at, ended_at, status, cost_micros, result)
+          SELECT t.id, ${`chat-${turnId.slice(-8)}`}, ${RunMode.Read}, 'opus', 'medium',
+            '/home/e2e/sync/code', 600, 1000000, 20, ARRAY[]::text[],
+            NOW() - interval '2 minutes', NOW(), ${RunStatus.Done}, ${costMicros},
+            ${tx.json({ summary })}
+          FROM chat_turns t WHERE t.id = ${turnId} AND t.run_id IS NULL
+          ON CONFLICT (id) DO NOTHING`
+        if (added.count === 0) return 0
+        if (tool) {
+          await tx`INSERT INTO run_events (id, run_id, at, kind, detail)
+            VALUES (${uuidV7()}, ${turnId}, NOW() - interval '1 minute', ${RunEventKind.Tool},
+              ${tool})`
+        }
+        const rows = await tx`UPDATE chat_turns SET run_id = id WHERE id = ${turnId}`
+        await announceEngineChange(tx, rows.count)
+        return rows.count
+      })
+      if (linked === 0) return errorResponse(c, `not_found`, { message: "No such open turn" })
+      return c.json({ success: true })
+    })
     .post("/engine-queue/unblock", async (c) => {
       if (!deps.isDev) return errorResponse(c, `forbidden`, { message: "Not allowed" })
       const validation = validate(engineUnblockSchema, await readApiJson(c).catch(() => null))
@@ -558,6 +592,15 @@ const engineAskSchema = type({
 
 /** The body of `POST /engine-ask/close`. */
 const engineAskCloseSchema = type({ id: "string.uuid" })
+
+/** The body of `POST /engine-chat/answer`: the turn, its answer, its cost and one tool call. */
+const engineChatAnswerSchema = type({
+  turnId: "string.uuid",
+  summary: "0 < string <= 2000",
+  // At most $100, in millionths of a dollar as the column holds it.
+  costMicros: "0 <= number.integer <= 100000000",
+  "tool?": "0 < string <= 300",
+})
 
 /** The body of `POST /engine-queue/unblock`: the issues of the queue items to mark done. */
 const engineUnblockSchema = type({

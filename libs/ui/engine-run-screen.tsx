@@ -54,6 +54,7 @@ import {
   stopOffered,
   wrappingUp,
 } from "./engine-run-text.ts"
+import { useAppText } from "./i18n.ts"
 import type { Navigate } from "./progressive.tsx"
 import { AnswerBody, type NowAnswer } from "./now-answer-panel.tsx"
 import type { AnswerState } from "./now-screen.tsx"
@@ -109,6 +110,11 @@ export interface EngineRunScreenProps {
   onAnswer?: (row: WaitingRow, answer: NowAnswer) => void
   /** The answer being saved, or the last one that failed, or `null`. */
   answering?: AnswerState | null
+  /**
+   * The address of a new chat about this run: "Ask about this run", the last of the page's
+   * actions. Left out, the page offers no chat, as for a person who may not ask.
+   */
+  askHref?: string
 }
 
 /** Which stop is on its way: wrap up and stop, or stop now. */
@@ -187,6 +193,7 @@ function useWhen(): (at: string) => string {
 export function EngineRunScreen(props: EngineRunScreenProps): JSX.Element {
   const { run, error, missing, onRetry, overviewTitle = TEXT.title, overviewHref, navigate } = props
   const when = useWhen()
+  const t = useAppText()
   const root = useRef<HTMLDivElement>(null)
   const retried = useRef(false)
   // Once a retry brings the run, focus goes to its title: the Try again button is gone.
@@ -225,6 +232,12 @@ export function EngineRunScreen(props: EngineRunScreenProps): JSX.Element {
       href: pr,
       hotkey: `p`,
       dataE2E: `engine-run-open-pr`,
+    },
+    run !== null && props.askHref !== undefined && {
+      label: t.t(`Chat.askRun`),
+      Icon: IconChatBubble,
+      href: props.askHref,
+      dataE2E: `engine-run-chat`,
     },
   ].filter((action) => action !== false && action !== null) as HeaderAction[]
   const hotkey = (action: HeaderAction) => props.singleKeys ? action.hotkey : undefined

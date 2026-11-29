@@ -9,7 +9,7 @@ import { canOpenAdmin, canSteerEngine, type UserRole } from "@domain/identity"
 import { singleKeys } from "@platform/shortcuts.ts"
 import { EngineRunScreen, type StopKind } from "@ui/engine-run-screen.tsx"
 import { runIssueHref, runPrHref, STOP_TEXT, stopOffered, wrappingUp } from "@ui/engine-run-text.ts"
-import { RINGMASTER_PATHS, runPath, SCREEN_PATHS } from "@ui/progressive.tsx"
+import { chatAboutPath, RINGMASTER_PATHS, runPath, SCREEN_PATHS } from "@ui/progressive.tsx"
 import { engineAnswers } from "../state/engine-answers.ts"
 import { engineRunStore } from "../state/engine-run.ts"
 import { requestStop } from "../state/run-stop.ts"
@@ -35,6 +35,8 @@ export const runPageActions = signal<
     next: boolean
     openPrevious(): void
     openNext(): void
+    ask: boolean
+    openAsk(): void
   } | null
 >(null)
 
@@ -136,9 +138,11 @@ export function RunView({ id }: { id: string }) {
         next: nextId !== null,
         openPrevious: () => previousId && navigate(runPath(previousId)),
         openNext: () => nextId && navigate(runPath(nextId)),
+        ask: steer,
+        openAsk: () => steer && navigate(chatAboutPath(id)),
       }
       : null
-  }, [run !== null, pr, issue, live, canStop, previousId, nextId])
+  }, [run !== null, pr, issue, live, canStop, previousId, nextId, steer, id])
   useEffect(() => () => runPageActions.value = null, [])
   // Ctrl+Z (⌘Z on a Mac) takes back the answer given here, as on Now.
   useHotkeys([{ keys: UNDO_KEYS, inDialogs: true, handler: () => void undo() }], {
@@ -176,6 +180,8 @@ export function RunView({ id }: { id: string }) {
       now={wrapping ? Math.max(clock.value, Date.now()) : undefined}
       onAnswer={(row, input) => void answer(row, input)}
       answering={engineAnswers.answering.value}
+      // Only an administrator may ask (the API refuses anyone else), so only one is offered it.
+      askHref={steer ? chatAboutPath(id) : undefined}
     />
   )
 }
