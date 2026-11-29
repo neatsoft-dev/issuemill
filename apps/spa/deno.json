@@ -1,7 +1,8 @@
 {
   "tasks": {
     "build": "deno run -A --node-modules-dir=auto npm:vite@7.3.6 build .",
-    "check": "deno check src/main.tsx src/sw.ts vite.config.ts",
+    // vite-env.d.ts gives `import.meta.env` Vite's types; nothing imports it, so it is named here.
+    "check": "deno check src/vite-env.d.ts src/main.tsx src/sw.ts vite.config.ts",
     "dev": "deno run -A --node-modules-dir=auto npm:vite@7.3.6 ."
   },
   "imports": {
