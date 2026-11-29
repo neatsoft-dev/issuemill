@@ -14,7 +14,13 @@ brief.
 
 ## engine:lesson
 
+From a shell on the host, set `DB_HOST=127.0.0.1 DB_PORT=5442` first, as for every engine task
+that reaches Postgres: the task's network permission is built from those two variables before the
+env file loads, so without them it fails with "invalid empty port". A read run's `claude` already has
+them; a write run's does not ([engine-runs.md](engine-runs.md), "Variables"). The same holds for `engine:retro` below.
+
 ```sh
+export DB_HOST=127.0.0.1 DB_PORT=5442
 deno task engine:lesson --kind slow-ci --minutes 25 --tokens 4000 "CI took 25 minutes"
 deno task engine:lesson --close <lesson id> "Fixed in spy4x/seed#40"
 deno task engine:lesson close --kind slow-ci --reason "Filed spy4x/seed#41"

@@ -184,7 +184,16 @@ Every run, the unit and `claude` alike, gets:
 
 `deno task engine:agent-run` is what a lead's brief calls `agent-run`. A lead works in another
 repository's checkout, so the brief spells out the whole command, with the live checkout's paths.
-Each command prints one JSON line and exits with its code.
+Each command prints one JSON line and exits with its code. Inside a read run, `claude` has
+`DB_HOST` and `DB_PORT` already ("Variables"). From a shell on the host, set
+`DB_HOST=127.0.0.1 DB_PORT=5442` first, as for `engine:chat` and every engine task that reaches
+Postgres: the task's network permission is built from those two variables before the env file
+loads, so without them it fails with "invalid empty port".
+
+```sh
+export DB_HOST=127.0.0.1 DB_PORT=5442
+deno task engine:agent-run note "Waiting on CI"
+```
 
 | Command                                           | What it does                                                                                         |
 | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |

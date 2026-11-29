@@ -9,7 +9,12 @@ which the old engine started, side by side.
 
 ## Run it
 
+From a shell on the host, set `DB_HOST=127.0.0.1 DB_PORT=5442` first: the task's network
+permission is built from those two variables before the env file loads, so without them it fails
+with "invalid empty port".
+
 ```sh
+export DB_HOST=127.0.0.1 DB_PORT=5442
 deno task engine:shadow-report --day 2026-11-12             # one JSON line
 deno task engine:shadow-report --day 2026-11-12 --markdown  # a report to post on GitHub
 ```

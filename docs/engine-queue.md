@@ -12,7 +12,13 @@ decisions with what the old engine did.
 `engine_*` tables ([engine-mirror.md](engine-mirror.md)), `gh` signed in on the `PATH`, and
 `gitleaks` on the `PATH`, which scans each answer the pass posts on GitHub.
 
+From a shell on the host, set `DB_HOST=127.0.0.1 DB_PORT=5442` first, for `engine:tick` and
+`engine:dispatch` alike: the task's network permission is built from those two variables before
+the env file loads, so without them it fails with "invalid empty port". The dispatcher's unit sets
+both.
+
 ```sh
+export DB_HOST=127.0.0.1 DB_PORT=5442
 deno task engine:tick
 ```
 
