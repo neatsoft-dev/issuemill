@@ -41,15 +41,32 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
 const HOUR = 3_600_000
 
 /** Stores a digest made `hours` after `NOW` with `done` merged items, and answers its id. */
-function store(sql: postgres.Sql, hours: number, done = 0): Promise<string> {
+function store(
+  sql: postgres.Sql,
+  hours: number,
+  done = 0,
+  summary: string | null = null,
+): Promise<string> {
   const at = new Date(NOW.getTime() + hours * HOUR)
   return storeDigest(sql, {
     at,
     since: new Date(at.getTime() - 24 * HOUR),
     text: `Digest ${hours} <script>alert(1)</script>`,
     facts: { ...FULL, done: Array.from({ length: done }, () => FULL.done[0]) },
+    summary,
   })
 }
+
+Deno.test(`readDigestPage answers the stored summary, and null for a digest without one`, async () => {
+  await withSchema(async (sql) => {
+    const plain = await store(sql, 0)
+    const summed = await store(sql, 1, 0, `Merged 0 issues. Nothing waits on you.`)
+    expect((await readDigestPage(sql, summed))?.summary).toBe(
+      `Merged 0 issues. Nothing waits on you.`,
+    )
+    expect((await readDigestPage(sql, plain))?.summary).toBeNull()
+  })
+})
 
 Deno.test(`readDigestList answers no digests and no next page on an empty table`, async () => {
   await withSchema(async (sql) => {

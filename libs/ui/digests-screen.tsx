@@ -22,7 +22,7 @@ import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
 import { PageHeader, TOUCH_TARGET } from "@spy4x/preact-ui/page-header"
 import { useRowCursor } from "@spy4x/preact-ui/row-cursor"
 import { type DigestPage, type DigestRow, issueUrl, prLink } from "@domain/engine"
-import { LINK, ROW_LINK } from "./engine-parts.tsx"
+import { AgentText, LINK, ROW_LINK } from "./engine-parts.tsx"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
 import type { Navigate } from "./progressive.tsx"
 
@@ -396,7 +396,7 @@ export function DigestScreen(props: DigestScreenProps): JSX.Element {
   )
 }
 
-/** The digest's text, then the links to its older and newer neighbours. */
+/** The digest's summary, when it has one, then its text and the links to its neighbours. */
 function DigestBody(
   { digest, digestHref, navigate }: {
     digest: DigestPage
@@ -408,6 +408,13 @@ function DigestBody(
   const step = `${LINK} ${TAP} inline-flex items-center`
   return (
     <>
+      {digest.summary
+        ? (
+          <div data-e2e="digest-summary">
+            <AgentText text={digest.summary} class="border-s-2 border-strong ps-4 font-medium" />
+          </div>
+        )
+        : null}
       <DigestText text={digest.text} />
       {digest.previousId || digest.nextId
         ? (

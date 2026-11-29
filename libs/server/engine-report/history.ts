@@ -55,8 +55,8 @@ export async function readDigestList(
 
 /** One digest's page with the ids and times of the digests just older and just newer, or `null`. */
 export async function readDigestPage(sql: postgres.Sql, id: string): Promise<DigestPage | null> {
-  const [found] = await sql<(Row & { text: string })[]>`
-    SELECT ${ROW(sql)}, text FROM digests WHERE id = ${id}`
+  const [found] = await sql<(Row & { text: string; summary: string | null })[]>`
+    SELECT ${ROW(sql)}, text, summary FROM digests WHERE id = ${id}`
   if (!found) return null
   const [older] = await sql<{ id: string; at: Date }[]>`
     SELECT id, at FROM digests WHERE (at, id) < (${found.at}::timestamptz, ${id}::uuid)
@@ -67,6 +67,7 @@ export async function readDigestPage(sql: postgres.Sql, id: string): Promise<Dig
   return {
     ...row(found),
     text: found.text,
+    summary: found.summary,
     previousId: older?.id ?? null,
     previousAt: older?.at.toISOString() ?? null,
     nextId: newer?.id ?? null,

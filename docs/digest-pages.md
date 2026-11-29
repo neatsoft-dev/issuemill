@@ -6,8 +6,10 @@ stored digest (`digests`, [Engine report](engine-report.md#what-is-stored)) read
 - `/digests` lists them, newest first by `(at, id)`, 30 at a time with "Show more". Each row shows
   the date, the window and how many issues merged. `j`/`k` move through the rows and Enter opens
   one.
-- `/digests/:id` shows one digest's whole text, "Copy text", and links to the older and newer
-  digest; `[` opens the older and `]` the newer.
+- `/digests/:id` shows one digest's summary first, when it has one
+  ([engine-report.md](engine-report.md#the-summary)), as plain agent text with no label, then its
+  whole text, "Copy text", and links to the older and newer digest; `[` opens the older and `]`
+  the newer.
 
 Now's "Today" strip ends with a "Daily digests" link, and the palette has "Go to daily digests".
 The rail has no entry ([ui-layout rule 12](design/ui-layout.md)).
@@ -23,8 +25,8 @@ message or log carries them, and the SPA drops them on sign-out.
   `{ id, at, since, done }`, never the text or the facts. `done` is the length of the facts'
   `done` list, `null` when there is none. `next` is the id to pass as `before`, `null` on the last
   page. A `before` that is no UUID or names no digest is 400.
-- `GET /api/engine/digests/:id` answers `{ id, at, since, done, text, previousId, previousAt,
-  nextId, nextAt }`. An id that is no UUID or names no digest is 404 "Digest not found".
+- `GET /api/engine/digests/:id` answers `{ id, at, since, done, text, summary, previousId,
+  previousAt, nextId, nextAt }`; `summary` is `null` when the digest has none. An id that is no UUID or names no digest is 404 "Digest not found".
 
 ## The text
 

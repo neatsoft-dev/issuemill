@@ -53,7 +53,7 @@ async function clearDigests(request: APIRequestContext): Promise<void> {
 /** Stores one digest through the test route and answers its id. */
 async function addDigest(
   request: APIRequestContext,
-  data: { text: string; hoursAgo: number; done?: number },
+  data: { text: string; hoursAgo: number; done?: number; summary?: string },
 ): Promise<string> {
   const added = await request.post(`${appBase}/api/test/engine-digest`, { data })
   expect(added.ok(), await added.text()).toBe(true)
@@ -125,6 +125,7 @@ test.describe("Daily digests", () => {
           `Yesterday.\nMerged https://github.com/spy4x/seed/pull/12\n<script>alert(1)</script> ${longUrl}`,
         hoursAgo: 24,
         done: 1,
+        summary: "Merged 1 issue. Nothing waits on you.",
       })
       const newest = await addDigest(request, { text: "Last night.", hoursAgo: 0, done: 3 })
 
@@ -161,11 +162,15 @@ test.describe("Daily digests", () => {
       )
       await expect(text).toContainText("<script>alert(1)</script>")
       await expect(page.locator("[data-e2e=digest-title]")).toBeFocused()
+      await expect(page.locator("[data-e2e=digest-summary]")).toHaveText(
+        "Merged 1 issue. Nothing waits on you.",
+      )
 
       // The keys step to the newer digest and back past this one to the older.
       await press(page, "]")
       await expect(page).toHaveURL(`/digests/${newest}`)
       await expect(page.locator("[data-e2e=digest-text]")).toHaveText("Last night.")
+      await expect(page.locator("[data-e2e=digest-summary]")).toHaveCount(0)
       await expect(page.locator("[data-e2e=digest-newer]")).toHaveCount(0)
       await press(page, "[")
       await expect(page).toHaveURL(`/digests/${yesterday}`)

@@ -197,7 +197,7 @@
       "description": "Compares one UTC day of the new engine's shadow tick with the old engine's lead starts, per project, read only; --day <yyyy-mm-dd>, --markdown for a GitHub comment (docs/engine-shadow-report.md)"
     },
     "engine:report": {
-      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N -R -W --allow-run=gh,gitleaks,git ./infra/scripts/engine-report.ts",
+      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N -R -W --allow-run=gh,gitleaks,git,systemctl,systemd-run ./infra/scripts/engine-report.ts",
       "description": "Prints the new engine's daily report of the window from the mirror tables; --since <duration> (24h), --ntfy stores it as a digests row and pushes it only once pushes are live (docs/engine-report.md)"
     },
     "engine:lesson": {

@@ -71,8 +71,46 @@ function fullStored(): StoredDigest {
     since,
     text: FULL_TEXT,
     facts: { ...rest, since, obstacles, memory: undefined },
+    summary: null,
   }
 }
+
+const SUMMARY = `Merged 4 issues for $12.\nspy4x/financy#11 needs a chart library.`
+
+Deno.test(`--ntfy stores the summary with the digest and the push begins with it`, async () => {
+  const w = world({ ENGINE_PUSHES_LIVE: `true` })
+  const asked: unknown[] = []
+  w.deps.summarise = (facts) => {
+    asked.push(facts)
+    return Promise.resolve(SUMMARY)
+  }
+  const outcome = await main([`--ntfy`, `--since`, `6h`], w.deps)
+  expect(outcome).toEqual({ code: 0, text: `${FULL_TEXT}\n\nPush: sent to the live topic.` })
+  expect(asked).toEqual([fullStored().facts])
+  expect(w.stored).toEqual([{ ...fullStored(), summary: SUMMARY }])
+  expect(w.pushes).toEqual([{
+    kind: PushKind.Digest,
+    title: DIGEST_TITLE,
+    body: `${SUMMARY}\n\n${FULL_TEXT}`,
+  }])
+})
+
+Deno.test(`a summary call that fails leaves the digest stored and pushed without one`, async () => {
+  const w = world({ ENGINE_PUSHES_LIVE: `true` })
+  w.deps.summarise = () => Promise.reject(new Error(`claude is gone`))
+  const outcome = await main([`--ntfy`, `--since`, `6h`], w.deps)
+  expect(outcome).toEqual({ code: 0, text: `${FULL_TEXT}\n\nPush: sent to the live topic.` })
+  expect(w.stored).toEqual([fullStored()])
+  expect(w.pushes).toEqual([{ kind: PushKind.Digest, title: DIGEST_TITLE, body: FULL_TEXT }])
+})
+
+Deno.test(`without --ntfy no summary is asked for`, async () => {
+  const w = world()
+  let asked = 0
+  w.deps.summarise = () => Promise.resolve(`${asked++}`)
+  await main([`--since`, `6h`], w.deps)
+  expect(asked).toBe(0)
+})
 
 Deno.test(`--since sets the window`, async () => {
   const w = world()

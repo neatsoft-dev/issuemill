@@ -2628,7 +2628,9 @@ CREATE TABLE digests (
     -- The whole report as printed, never the push's cut body.
     text TEXT NOT NULL,
     -- The facts the text was made from: the `Digest` object of libs/server/engine-report/digest.ts.
-    facts JSONB NOT NULL
+    facts JSONB NOT NULL,
+    -- The model's few sentences on top (libs/server/engine-report/summary.ts); NULL for none.
+    summary TEXT
 );
 
 CREATE INDEX digests_by_at ON digests (at DESC);

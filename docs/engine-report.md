@@ -58,7 +58,8 @@ line.
 Each `--ntfy` run stores one `digests` row, whether or not it pushes; a run without `--ntfy` stores
 nothing. The row holds when the report was made (`at`, the window's end), the window's start
 (`since`), the whole printed report (`text`, never the push's cut body nor the push line) and the
-facts it was made from (`facts`, the `Digest` object as JSON).
+facts it was made from (`facts`, the `Digest` object as JSON), and its summary (`summary`, `NULL`
+when there is none: [The summary](#the-summary)).
 
 The SPA reads the rows back on `/digests`, for the operator only: [Daily digest pages](digest-pages.md).
 
@@ -116,9 +117,24 @@ Then, in this order, each section only when it has something:
 Text a run wrote is quoted with its id, on one line, at most 300 characters, so it cannot pass for
 the report's own line.
 
+## The summary
+
+Before it stores the digest, a `--ntfy` run asks a cheap model for three to five plain sentences:
+what was merged and spent, every item waiting on the owner by its issue (or exactly "Nothing waits
+on you."), the failures and blocked items, and the biggest bottleneck. The model reads the digest's
+facts without the run list, each list capped at 10 items (5 for lessons and slow steps) with a count
+of the rest, and each agent text cut to 300 characters (`libs/server/engine-report/summary.ts`).
+
+The call is a read run named `digest-summary` on Haiku, started through the run lifecycle as the
+retro is, so it shows on the Runs page with its cost. It has a 90-second deadline and $0.25 budget,
+and the report waits at most 2 minutes for it. A run that cannot start, ends other than done, still
+runs after the wait, names an issue the facts do not, or says nothing waits while something does
+gives no summary: the digest is stored and pushed without one, and standard error says
+`digest summary skipped: <why>`. A summary is cut at a sentence end to 1200 characters.
+
 ## The push
 
-With `--ntfy` and `ENGINE_PUSHES_LIVE=true`, the report goes through the push module as a digest
+With `--ntfy` and `ENGINE_PUSHES_LIVE=true`, the summary, when there is one, then the report go through the push module as a digest
 push: title `Background lead digest`, priority default, after the same guard and secret scan as
 every push. A digest is no good news, so the good-news cap never holds it back. A longer report is
 cut to 4096 bytes: whole items go from the end, and a last line names the command that prints all

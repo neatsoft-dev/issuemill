@@ -31,6 +31,8 @@ export interface DigestList {
 export interface DigestPage extends DigestRow {
   /** The whole report as printed. */
   text: string
+  /** The model's few sentences on top of it; `null` when it wrote none. */
+  summary: string | null
   /** The digest made just before it; `null` for the oldest. */
   previousId: string | null
   /** When {@link previousId} was made, for its link's name; `null` with it. */

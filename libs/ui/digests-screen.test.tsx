@@ -32,6 +32,7 @@ const row = (n: number, done: number | null = 2): DigestRow => ({
 const page = (n: number, over: Partial<DigestPage> = {}): DigestPage => ({
   ...row(n),
   text: `Done:\n- spy4x/seed#1`,
+  summary: null,
   previousId: id(n + 1),
   previousAt: day(n + 1),
   nextId: id(n - 1),
@@ -230,6 +231,26 @@ describe(`a digest's page`, () => {
       b.getAttribute(`aria-label`) === DIGESTS_TEXT.copy && b.className.includes(`sm:hidden`)
     )
     expect(phoneCopy?.className.split(/\s+/)).toContain(`min-w-11`)
+  })
+
+  it(`shows the summary first, as plain text, and nothing when there is none`, async () => {
+    const summary = `Merged 2 issues.\n<b>spy4x/seed#1</b> needs you.`
+    await draw(<DigestScreen {...pageProps({ digest: page(2, { summary }) })} />)
+    const shown = one(`digest-summary`)
+    expect(shown?.textContent).toBe(summary)
+    expect(shown?.querySelector(`b, a`)).toBeNull()
+    expect(shown?.querySelector(`p`)?.getAttribute(`dir`)).toBe(`auto`)
+    const first = [
+      ...document.querySelectorAll(`[data-e2e=digest-summary], [data-e2e=digest-text]`),
+    ]
+    expect(first.map((el) => el.getAttribute(`data-e2e`))).toEqual([
+      `digest-summary`,
+      `digest-text`,
+    ])
+
+    await draw(<DigestScreen {...pageProps()} />)
+    expect(one(`digest-summary`)).toBeNull()
+    expect(one(`digest-text`)).not.toBeNull()
   })
 
   it(`links the older and newer digests by name and opens them with [ and ]`, async () => {

@@ -108,7 +108,8 @@ export interface DevRouteDeps {
  * spec's rows past its first ten.
  *
  * `POST /engine-digest` with `{ text }` stores a daily digest made now, its window the day before;
- * `hoursAgo` moves it back and `done` gives its facts that many merged items. It answers `{ id }`.
+ * `hoursAgo` moves it back, `done` gives its facts that many merged items and `summary` stores its
+ * summary. It answers `{ id }`.
  * `POST /engine-digests/clear` deletes every digest, so the digest e2e spec can show the empty list.
  *
  * `POST /engine-checkout` with `{ name }` records a checkout of `spy4x/<name>` on the host, as a
@@ -449,13 +450,14 @@ export function createDevRoute(deps: DevRouteDeps) {
       }
       const validation = validate(engineDigestSchema, body)
       if (validation.error) return validationResponse(c, validation.error.details)
-      const { text, hoursAgo = 0, done } = validation.data
+      const { text, hoursAgo = 0, done, summary = null } = validation.data
       const id = uuidV7()
       const facts = done === undefined ? {} : { done: Array.from({ length: done }, () => ({})) }
       await deps.sql`
-        INSERT INTO digests (id, at, since, text, facts)
+        INSERT INTO digests (id, at, since, text, facts, summary)
         VALUES (${id}, NOW() - make_interval(hours => ${hoursAgo}),
-          NOW() - make_interval(hours => ${hoursAgo + 24}), ${text}, ${deps.sql.json(facts)})`
+          NOW() - make_interval(hours => ${hoursAgo + 24}), ${text}, ${deps.sql.json(facts)},
+          ${summary})`
       return c.json({ id })
     })
     .post("/engine-digests/clear", async (c) => {
@@ -620,6 +622,7 @@ const engineDigestSchema = type({
   text: "0 < string <= 20000",
   "hoursAgo?": "0 <= number.integer <= 10000",
   "done?": "0 <= number.integer <= 100",
+  "summary?": "0 < string <= 1200",
 })
 
 /** The body of `POST /set-role`. */

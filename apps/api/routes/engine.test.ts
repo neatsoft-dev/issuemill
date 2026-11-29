@@ -62,6 +62,7 @@ const digestList: DigestList = {
 const digestPage: DigestPage = {
   ...digestList.digests[0],
   text: `Done: spy4x/seed#1`,
+  summary: `Merged 1 issue. Nothing waits on you.`,
   previousId: OLDER_ID,
   previousAt: NOW.toISOString(),
   nextId: null,

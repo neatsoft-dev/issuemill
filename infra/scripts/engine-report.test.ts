@@ -3,7 +3,7 @@ import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import { PERMISSIONS } from "./engine-report.ts"
 
-Deno.test(`the engine:report task may run gh, gitleaks and git and no other program`, async () => {
+Deno.test(`the engine:report task may run gh, gitleaks, git and the run unit's programs and no other`, async () => {
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>
   }
@@ -13,6 +13,6 @@ Deno.test(`the engine:report task may run gh, gitleaks and git and no other prog
   const flags = words.filter((word) => word.startsWith(`-`) && !word.startsWith(`--env-file=`))
   expect(flags).toEqual([...PERMISSIONS])
   expect(flags.filter((flag) => flag.startsWith(`--allow-run`) || flag.startsWith(`-A`))).toEqual([
-    `--allow-run=gh,gitleaks,git`,
+    `--allow-run=gh,gitleaks,git,systemctl,systemd-run`,
   ])
 })

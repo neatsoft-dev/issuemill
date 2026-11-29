@@ -18,6 +18,8 @@ export interface StoredDigest {
   text: string
   /** The facts the text was made from. */
   facts: Digest
+  /** The model's few sentences on top (`digestSummary`); `null` when it wrote none. */
+  summary: string | null
 }
 
 /** The facts as JSON: dates as ISO strings and the notes map as an object keyed by run id. */
@@ -30,9 +32,9 @@ export function factsJson(facts: Digest): postgres.JSONValue {
 /** Stores one digest and answers its id. */
 export async function storeDigest(sql: postgres.Sql, digest: StoredDigest): Promise<string> {
   const id = uuidV7()
-  await sql`INSERT INTO digests (id, at, since, text, facts)
+  await sql`INSERT INTO digests (id, at, since, text, facts, summary)
     VALUES (${id}, ${digest.at}, ${digest.since}, ${digest.text}, ${
     sql.json(factsJson(digest.facts))
-  })`
+  }, ${digest.summary})`
   return id
 }

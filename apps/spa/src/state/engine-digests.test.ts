@@ -14,6 +14,7 @@ const row = (n: number): DigestRow => ({ id: id(n), at: ``, since: ``, done: nul
 const PAGE = {
   ...row(1),
   text: `x`,
+  summary: null,
   previousId: null,
   previousAt: null,
   nextId: null,

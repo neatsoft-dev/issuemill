@@ -30,6 +30,11 @@ export interface ReportCliDeps {
   push: Pusher
   /** Stores the digest a `--ntfy` run made and answers its id: see `storeDigest`. */
   store(digest: StoredDigest): Promise<string>
+  /**
+   * A `--ntfy` run's summary of the facts, or `null` for none: see `digestSummary`. Left out, the
+   * digest has none.
+   */
+  summarise?(facts: Digest): Promise<string | null>
 }
 
 /** The command's exit code and the text it prints. */
@@ -75,8 +80,8 @@ export function reportArgs(args: readonly string[]): ReportArgs {
 }
 
 /**
- * Makes the report and, with `--ntfy`, stores it whole and pushes it as kind digest, cut to a
- * push's size. A bad argument answers exit code 2 and reads nothing; a failed read answers 1. A
+ * Makes the report and, with `--ntfy`, asks for its summary, stores both and pushes the summary
+ * above the report as kind digest, cut to a push's size. A summary that fails is left out. A bad argument answers exit code 2 and reads nothing; a failed read answers 1. A
  * failed store answers 1 and says so, but never stops the push. A push never fails the command:
  * what came of it is the output's last line.
  */
@@ -107,15 +112,20 @@ export async function main(
     return { code: 1, text: `the report could not be read: ${(error as Error).message}` }
   }
   if (!parsed.ntfy) return { code: 0, text }
+  const summary = await (deps.summarise?.(facts) ?? Promise.resolve(null)).catch(() => null)
   let stored = ``
   try {
-    await deps.store({ at: now, since, text, facts })
+    await deps.store({ at: now, since, text, facts, summary })
   } catch (error) {
     stored = `${notStored(error)}\n`
   }
   const code = stored ? 1 : 0
   if (!pushesLive(deps.env)) return { code, text: `${text}\n\n${stored}${NOT_LIVE_SKIP}` }
-  const body = fitPush(text, NTFY_MAX_BYTES, `deno task engine:report --since ${parsed.since}`)
+  const body = fitPush(
+    summary ? `${summary}\n\n${text}` : text,
+    NTFY_MAX_BYTES,
+    `deno task engine:report --since ${parsed.since}`,
+  )
   const outcome = await deps.push({ kind: PushKind.Digest, title: DIGEST_TITLE, body }, null)
   const said = outcome.sent ? `Push: ${outcome.detail}.` : `Push not sent: ${outcome.detail}.`
   return { code, text: `${text}\n\n${stored}${said}` }

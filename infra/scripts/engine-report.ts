@@ -3,11 +3,13 @@
  * mirror tables (docs/engine-report.md). Without `--ntfy` it only reads; with it, it stores the
  * digest as a `digests` row and records a push it sends. Wires the command to this host: Postgres
  * from the `DB_*` variables, `gh` for the obstacles, `git` for the memory checkout, and the push
- * module as `engine:push` has it. Prints the report and exits with the command's code. It runs no program
- * but `gh`, `gitleaks` and `git`.
+ * module as `engine:push` has it. With `--ntfy` it starts the summary's read run through the run
+ * lifecycle, which launches the run's unit with `systemd-run`. Prints the report and exits with the
+ * command's code. It runs no program but `gh`, `gitleaks`, `git`, `systemctl` and `systemd-run`.
  *
  * @module
  */
+import { delay } from "@std/async/delay"
 import { createSqlFromEnv } from "@spy4x/server/db"
 import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/process"
 import { runCommand } from "@spy4x/platform/server/run-command"
@@ -18,8 +20,11 @@ import { memoryDir, readMemory } from "../../libs/server/engine-report/memory.ts
 import { readObstacles } from "../../libs/server/engine-report/obstacles.ts"
 import { readDigest } from "../../libs/server/engine-report/read.ts"
 import { storeDigest } from "../../libs/server/engine-report/store.ts"
+import { digestSummary } from "../../libs/server/engine-report/summary.ts"
+import { start } from "../../libs/server/engine-runs/lifecycle.ts"
+import { getRun } from "../../libs/server/engine-runs/store.ts"
 import { postgresEnv } from "../../apps/api/services/db-direct.ts"
-import { hostPusher } from "./engine-run.ts"
+import { hostEngineDeps, hostPusher } from "./engine-run.ts"
 
 /**
  * The `engine:report` task's permissions; `tests` in this folder hold the task to them. The network
@@ -31,7 +36,7 @@ export const PERMISSIONS = [
   `-N`,
   `-R`,
   `-W`,
-  `--allow-run=gh,gitleaks,git`,
+  `--allow-run=gh,gitleaks,git,systemctl,systemd-run`,
 ] as const
 
 /** Prints the report for `args` and answers its exit code. */
@@ -56,6 +61,19 @@ export async function main(args: string[]): Promise<number> {
       env: processEnv,
       push: hostPusher(sql, processEnv),
       store: (digest) => storeDigest(sql, digest),
+      summarise: (facts) => {
+        const home = processEnv.get(`HOME`)
+        if (!home) return Promise.resolve(null)
+        const engine = hostEngineDeps(sql, processEnv)
+        return digestSummary({
+          start: (input) => start(engine, input),
+          run: (id) => getRun(sql, id),
+          now: () => new Date(),
+          sleep: (ms) => delay(ms),
+          cwd: `${home}/apps/ringmaster-next`,
+          log: (line) => console.error(line),
+        }, facts)
+      },
     })
     console.log(outcome.text)
     return outcome.code

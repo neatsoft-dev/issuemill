@@ -15,7 +15,12 @@ import {
   fakeNtfy,
 } from "@server/engine-pushes/testing/fake-ntfy.ts"
 import { DIGEST_TITLE, main, NOT_LIVE_SKIP } from "@server/engine-report/cli.ts"
-import { digestText, type Obstacle, type ReportRun } from "@server/engine-report/digest.ts"
+import {
+  type Digest,
+  digestText,
+  type Obstacle,
+  type ReportRun,
+} from "@server/engine-report/digest.ts"
 import { CLOSED_MARK, readDigest } from "@server/engine-report/read.ts"
 import { factsJson, storeDigest } from "@server/engine-report/store.ts"
 import {
@@ -301,6 +306,7 @@ function world(
   sql: postgres.Sql,
   env: Record<string, string | undefined>,
   obstacles: Obstacle[] | null = null,
+  summarise?: (facts: Digest) => Promise<string | null>,
 ): World {
   const ntfy = fakeNtfy()
   const reader = envOf(env)
@@ -320,6 +326,7 @@ function world(
       scan: () => Promise.resolve(true),
     }),
     store: (digest: Parameters<typeof storeDigest>[1]) => storeDigest(sql, digest),
+    summarise,
   }
   return { ntfy, report: (args) => main(args, deps) }
 }
@@ -621,12 +628,34 @@ Deno.test(`storeDigest writes a row that reads back with its facts as JSON`, asy
   await withSchema(async (sql) => {
     const since = new Date(NOW.getTime() - 6 * 3_600_000)
     const facts = { ...FULL, since, notes: new Map([[IDS.merged, [`a note`]]]) }
-    const id = await storeDigest(sql, { at: NOW, since, text: FULL_TEXT, facts })
-    const [row] = await sql`SELECT id, at, since, text, facts FROM digests`
-    expect(row).toEqual({ id, at: NOW, since, text: FULL_TEXT, facts: factsJson(facts) })
+    const id = await storeDigest(sql, { at: NOW, since, text: FULL_TEXT, facts, summary: null })
+    const [row] = await sql`SELECT id, at, since, text, facts, summary FROM digests`
+    expect(row).toEqual({
+      id,
+      at: NOW,
+      since,
+      text: FULL_TEXT,
+      facts: factsJson(facts),
+      summary: null,
+    })
     expect(row.facts.notes).toEqual({ [IDS.merged]: [`a note`] })
     expect(row.facts.since).toBe(since.toISOString())
     expect(row.facts.runs).toEqual(JSON.parse(JSON.stringify(FULL.runs)))
+  })
+})
+
+Deno.test(`--ntfy stores the digest's summary in its row`, async () => {
+  await withSchema(async (sql) => {
+    await limitsOf(sql, 300)
+    const w = world(sql, {}, null, () => Promise.resolve(`Merged 0 issues. Nothing waits on you.`))
+    await w.report([`--since`, `6h`, `--ntfy`])
+    const failed = world(sql, {}, null, () => Promise.reject(new Error(`no claude`)))
+    await failed.report([`--since`, `6h`, `--ntfy`])
+    const rows = await sql`SELECT text, summary FROM digests ORDER BY summary NULLS LAST`
+    expect([...rows]).toEqual([
+      { text: QUIET_TEXT, summary: `Merged 0 issues. Nothing waits on you.` },
+      { text: QUIET_TEXT, summary: null },
+    ])
   })
 })
 
