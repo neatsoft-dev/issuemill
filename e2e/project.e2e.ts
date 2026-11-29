@@ -4,6 +4,7 @@ import { expect, test } from "./fixtures/stack.ts"
 import { gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { signUpWithCode } from "./fixtures/sign-up.ts"
+import { LEAD_LIMIT_RAISED } from "../libs/ui/lead-limit-text.ts"
 
 /**
  * A project's page (`/projects/:name`, docs/engine-project-page.md): `l` focuses the lead limit, an
@@ -128,7 +129,7 @@ test.describe("a project's page", () => {
       await expect(stepper).toHaveText("1")
       const toast = page.locator("[data-e2e=lead-limit-toast]")
       await expect(toast).toContainText("Lead limit set to 1.")
-      await expect(toast).toContainText(/The \$\d+ daily budget still applies\./)
+      await expect(toast).toContainText(LEAD_LIMIT_RAISED)
       await page.locator("[data-e2e=lead-limit-undo]").click()
       await expect(stepper).toHaveText("Off")
       await expect(toast).toContainText("Lead limit set to 0.")

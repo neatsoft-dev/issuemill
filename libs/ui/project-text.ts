@@ -7,6 +7,7 @@
  */
 import type { EngineQueueItem } from "@domain/engine"
 import { plural } from "./engine-overview-text.ts"
+import { LEAD_LIMIT_RAISED } from "./lead-limit-text.ts"
 
 /** The highest lead limit the stepper offers, the API's `MAX_PROJECT_LEADS`. */
 export const LEAD_LIMIT_MAX = 10
@@ -48,7 +49,7 @@ export const PROJECT_TEXT = {
     n === 0
       ? `Runs already going finish. No new one starts while the limit is 0.`
       : `Runs already going finish. No new one starts until fewer than ${n} run.`,
-  raised: `Its group's daily limit still applies.`,
+  raised: LEAD_LIMIT_RAISED,
   undo: `Undo`,
   account: `Claude account`,
   accountHelp: (name: string) =>
