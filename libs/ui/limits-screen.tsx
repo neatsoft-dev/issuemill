@@ -214,13 +214,16 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
     <div ref={page}>
       <Stack gap="lg">
         <PageHeader title={T.title} subtitle={T.subtitle} titleDataE2E="page-title" />
-        {online
-          ? null
-          : (
-            <p id={LIMITS_OFFLINE_ID} class="text-sm text-muted" data-e2e="limits-offline">
-              {T.offline}
-            </p>
-          )}
+        {online ? null : (
+          <p
+            id={LIMITS_OFFLINE_ID}
+            class="text-sm text-muted"
+            dir="auto"
+            data-e2e="limits-offline"
+          >
+            {T.offline}
+          </p>
+        )}
         {pending ? <Loading rows={4} /> : (
           <>
             <SettingGroup title={T.engineTitle} description={T.engineHelp} dataE2E="limits-engine">
@@ -413,7 +416,7 @@ function PauseDialog(
       cancelDataE2E="limits-dialog-cancel"
     >
       <Stack gap="md">
-        <p>{T.pauseBody}</p>
+        <p dir="auto" data-e2e="limits-pause-body">{T.pauseBody}</p>
         <Field id={REASON_ID} label={T.reasonLabel} error={tried ? problem : null} required>
           <Input
             ref={field}
@@ -473,7 +476,7 @@ function EngineList(
         label={T.ceilingLabel}
         value={
           <span class="flex flex-col gap-2">
-            <span>{T.ceilingHelp}</span>
+            <span dir="auto" data-e2e="limits-ceiling-help">{T.ceilingHelp}</span>
             <ChangedLine change={changes?.ceiling} dataE2E="limits-ceiling-changed" />
             {ceilingState.message
               ? (
@@ -586,7 +589,7 @@ function GroupLimitList(
                 {warning === null
                   ? null
                   : (
-                    <span class="text-sm text-danger" data-e2e="limits-group-warning">
+                    <span class="text-sm text-danger" dir="auto" data-e2e="limits-group-warning">
                       {warning}
                     </span>
                   )}
@@ -687,7 +690,13 @@ function AccountList(
               value={
                 <span class="flex flex-col gap-1">
                   {usage === null
-                    ? (warning === null ? <span class="text-muted">{T.accountNotRead}</span> : null)
+                    ? (warning === null
+                      ? (
+                        <span class="text-muted" dir="auto" data-e2e="limits-account-not-read">
+                          {T.accountNotRead}
+                        </span>
+                      )
+                      : null)
                     : (
                       <span class="tabular-nums" data-e2e="limits-account-usage">
                         {T.accountUsage(usage.session, usage.weekly)}
@@ -701,23 +710,29 @@ function AccountList(
                   {account.hold === null
                     ? null
                     : (
-                      <span class="text-sm text-warning" data-e2e="limits-account-hold">
+                      <span class="text-sm text-warning" dir="auto" data-e2e="limits-account-hold">
                         {`${T.accountHeld} `}
-                        <time dateTime={account.hold.until}>
+                        <time dir="auto" dateTime={account.hold.until}>
                           {format.dateTime(account.hold.until)}
                         </time>.
                       </span>
                     )}
-                  {warning === null
-                    ? null
-                    : (
-                      <span class="text-sm text-danger" data-e2e="limits-account-warning">
-                        {warning}
-                      </span>
-                    )}
+                  {warning === null ? null : (
+                    <span
+                      class="text-sm text-danger"
+                      dir="auto"
+                      data-e2e="limits-account-warning"
+                    >
+                      {warning}
+                    </span>
+                  )}
                   {account.group === null
                     ? (
-                      <span class="text-sm text-danger" data-e2e="limits-account-no-group">
+                      <span
+                        class="text-sm text-danger"
+                        dir="auto"
+                        data-e2e="limits-account-no-group"
+                      >
                         {T.accountNoGroup}
                       </span>
                     )
@@ -741,7 +756,15 @@ function AccountList(
               action={account.group === null && onAssignAccount
                 ? (
                   groups.length === 0
-                    ? <span class="text-sm text-muted">{T.assignNoGroups}</span>
+                    ? (
+                      <span
+                        class="text-sm text-muted"
+                        dir="auto"
+                        data-e2e="limits-assign-no-groups"
+                      >
+                        {T.assignNoGroups}
+                      </span>
+                    )
                     : (
                       <Dropdown
                         trigger={T.assignGroup}
@@ -1108,9 +1131,11 @@ function LoadDialog(
           <p id={FINISH_HELP_ID} dir="auto" class="text-sm text-muted">{T.loadFinishHelp}</p>
           {field(4)}
         </fieldset>
-        {online
-          ? null
-          : <p class="text-sm text-muted" data-e2e="limits-load-offline">{T.loadOffline}</p>}
+        {online ? null : (
+          <p class="text-sm text-muted" dir="auto" data-e2e="limits-load-offline">
+            {T.loadOffline}
+          </p>
+        )}
         <ErrorState
           message={message}
           class="mx-0 max-w-none text-start"

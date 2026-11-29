@@ -336,6 +336,7 @@ describe(`The Claude accounts`, () => {
     expect(text(`limits-account-no-group`)).toBe(
       `No group: it is offered to no project until you assign it.`,
     )
+    expect(one(`limits-account-no-group`)?.getAttribute(`dir`)).toBe(`auto`)
     // Only the unassigned account gets the menu, named for it.
     expect(one(`limits-account-assign-neatsoft`)).toBeNull()
     const trigger = one(`limits-account-assign-fresh`)
@@ -376,6 +377,7 @@ describe(`The Claude accounts`, () => {
     })
     expect(one(`limits-account-assign-fresh`)).toBeNull()
     expect(text(`limits-account-row`)).toContain(`You belong to no group to assign it to.`)
+    expect(one(`limits-assign-no-groups`)?.getAttribute(`dir`)).toBe(`auto`)
   })
 
   it(`shows a hold after a refusal at the usage limit with the time it ends, and no other warning`, async () => {
@@ -395,6 +397,9 @@ describe(`The Claude accounts`, () => {
         formats.dateTime(until)
       }.`,
     )
+    expect(one(`limits-account-hold`)?.getAttribute(`dir`)).toBe(`auto`)
+    // The date keeps its own direction, so an Arabic date format reads whole inside the English.
+    expect(one(`limits-account-hold`)?.querySelector(`time`)?.getAttribute(`dir`)).toBe(`auto`)
     expect(one(`limits-account-hold`)?.querySelector(`time`)?.getAttribute(`datetime`)).toBe(until)
     // An expected wait, not a fault: the warning tone, never the danger red of a missing sign-in.
     expect(one(`limits-account-hold`)?.className).toContain(`text-warning`)
@@ -417,6 +422,8 @@ describe(`The Claude accounts`, () => {
     expect(row?.querySelector(`[data-e2e="limits-account-warning"]`)?.textContent ?? null)
       .toBeNull()
     expect(text).toContain(`No recent run reported its usage.`)
+    // Its own direction, so a right-to-left page keeps the full stop at the end of the English.
+    expect(one(`limits-account-not-read`)?.getAttribute(`dir`)).toBe(`auto`)
   })
 
   it(`shows only the no-sign-in line, not the not-read one, for an account with neither`, async () => {
@@ -435,6 +442,7 @@ describe(`The Claude accounts`, () => {
     expect(one(`limits-account-warning`)?.textContent).toBe(
       `No sign-in on this machine: its projects start nothing.`,
     )
+    expect(one(`limits-account-warning`)?.getAttribute(`dir`)).toBe(`auto`)
     expect(text).not.toContain(`No recent run reported its usage.`)
   })
 
@@ -658,6 +666,7 @@ describe(`The group limits`, () => {
       onGroupLimit: () => Promise.resolve(null),
     })
     expect(text(`limits-group-warning`)).toBe(LIMITS_TEXT.groupLimitAt)
+    expect(one(`limits-group-warning`)?.getAttribute(`dir`)).toBe(`auto`)
   })
 
   it(`writes a group's spend in cents, so $19.60 of a $20 limit never reads as $20`, async () => {
@@ -779,6 +788,7 @@ describe(`The engine group`, () => {
     expect(text(`limits-ceiling-row`)).toContain(
       `The most lead runs at once across every project. Off: no ceiling.`,
     )
+    expect(one(`limits-ceiling-help`)?.getAttribute(`dir`)).toBe(`auto`)
     await mount({ engine: { pause: null, ceiling: 0 } })
     expect(ceiling()?.getAttribute(`aria-valuetext`)).toBe(`Off`)
   })
@@ -791,6 +801,7 @@ describe(`The engine group`, () => {
     expect(text(`limits-pause-dialog`)).toContain(
       `No new run starts until you resume. Runs already going finish.`,
     )
+    expect(one(`limits-pause-body`)?.getAttribute(`dir`)).toBe(`auto`)
     expect(document.querySelector(`label[for="${reason()?.id}"]`)?.textContent).toContain(`Reason`)
     expect(confirm()?.textContent).toBe(`Pause`)
     for (const typed of [``, `   `, `x`.repeat(301)]) {
@@ -975,6 +986,7 @@ describe(`The Limits page's other states`, () => {
   it(`shows a group's limit as text offline, disables each stepper, and says why once`, async () => {
     const calls = await mount({ online: false })
     expect(text(`limits-offline`)).toBe(`You're offline. Connect to change limits.`)
+    expect(one(`limits-offline`)?.getAttribute(`dir`)).toBe(`auto`)
     expect(editButton()).toBeNull()
     expect(text(`${GROUP_EDIT}-text`)).toBe(`$300`)
     for (const name of [`financy`, `seed`]) {
@@ -1345,6 +1357,7 @@ describe(`The load hold`, () => {
     await click(change())
     await mount({ engine: ENGINE, online: false }, calls)
     expect(text(`limits-load-offline`)).toBe(`You're offline. Connect to save.`)
+    expect(one(`limits-load-offline`)?.getAttribute(`dir`)).toBe(`auto`)
     await click(confirm())
     await settle()
     expect(calls.loads).toEqual([])

@@ -607,6 +607,7 @@ describe(`A project's sections`, () => {
     expect(text(`project-queue-empty`)).toBe(
       `The queue is empty. Open issues join it at the lead's next check.`,
     )
+    expect(one(`project-queue-empty`)?.getAttribute(`dir`)).toBe(`auto`)
     expect(all(`project-running`).length).toBe(0)
     expect(all(`project-needs-you`).length).toBe(0)
     expect(all(`project-recent`).length).toBe(0)

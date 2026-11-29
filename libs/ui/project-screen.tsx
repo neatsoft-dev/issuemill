@@ -393,7 +393,7 @@ function ProjectBody(props: ProjectScreenProps & { overview: EngineOverview }): 
               {queue.map((item) => <QueueRow key={item.issue} item={item} cursor={next()} />)}
             </Card>
           )
-          : <p class="text-muted" data-e2e="project-queue-empty">{T.queueEmpty}</p>}
+          : <p class="text-muted" dir="auto" data-e2e="project-queue-empty">{T.queueEmpty}</p>}
       </Section>
       {relations ? <Relations relations={relations} /> : null}
       {recent.length > 0
