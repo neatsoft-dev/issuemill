@@ -13,6 +13,7 @@ import { readOwnPause } from "@server/engine-queue/own-settings.ts"
 import { guard } from "@server/engine-queue/starter.ts"
 import { readAccountGroupHold, readRunAccount } from "@server/engine-settings/groups.ts"
 import type { Outcome, StartInput } from "@server/engine-runs/lifecycle.ts"
+import { RunStatus } from "@server/engine-runs/run.ts"
 import { retroBrief } from "./brief.ts"
 import type { LessonGroup } from "./lessons.ts"
 
@@ -28,7 +29,10 @@ export const RETRO_TEMPLATE = `retro-brief.md`
 /** The run's name, which {@link RetroDeps.lastRetro} looks for too. */
 export const RETRO_NAME = `retro`
 
-/** A retro started this recently, running or ended, keeps a second one from starting. */
+/**
+ * A retro started this recently, running or ended, keeps a second one from starting, unless it
+ * failed or hit the usage limit ({@link RetroDeps.lastRetro}).
+ */
 export const RETRO_REPEAT_MS = 20 * 3_600_000
 
 /** The retro run's limits, as the old engine's deadline; its last 8 retros cost $0.83–$2.99. */
@@ -87,7 +91,10 @@ export interface RetroDeps {
    * (`readAccountGroupHold`), or null.
    */
   groupHold(cwd: string): Promise<string | null>
-  /** When the newest run named {@link RETRO_NAME} started, or null. */
+  /**
+   * When the newest run named {@link RETRO_NAME} started, or null. A retro that failed or that
+   * Anthropic refused at the usage limit does not count: it did no work, so the next one may start.
+   */
   lastRetro(): Promise<Date | null>
   /** Every open lesson kind, most minutes first. */
   kinds(): Promise<LessonGroup[]>
@@ -116,7 +123,8 @@ export function retroReads(
     },
     lastRetro: async () => {
       const [row] = await sql<{ at: Date | null }[]>`
-        SELECT MAX(started_at) AS at FROM runs WHERE name = ${RETRO_NAME}`
+        SELECT MAX(started_at) AS at FROM runs
+        WHERE name = ${RETRO_NAME} AND status NOT IN (${RunStatus.Failed}, ${RunStatus.Limited})`
       return row?.at ?? null
     },
   }

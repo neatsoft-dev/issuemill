@@ -21,7 +21,7 @@ import {
 import { leadBriefText } from "@server/engine-queue/starter.ts"
 import { type EngineDeps, finish, start } from "@server/engine-runs/lifecycle.ts"
 import { DEFAULT_ACCOUNT, RunMode } from "@domain/engine"
-import { runFiles } from "@server/engine-runs/run.ts"
+import { runFiles, RunStatus } from "@server/engine-runs/run.ts"
 import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import { resultLine } from "@server/engine-runs/testing/sample.ts"
@@ -453,6 +453,19 @@ Deno.test(`a retro started 19 hours ago stops the next one, 21 hours ago it does
     const later = new Date(T0.getTime() + 21 * 3_600_000)
     expect((await retro(sql, later).run()).text).toContain(`retro: started`)
     expect((await sql`SELECT COUNT(*)::int AS n FROM runs`)[0].n).toBe(2)
+  })
+})
+
+Deno.test(`a retro that failed or hit the usage limit does not stop the next one`, async () => {
+  await withSchema(async (sql) => {
+    const hour = (n: number) => new Date(T0.getTime() + n * 3_600_000)
+    expect((await retro(sql).run()).text).toContain(`retro: started`)
+    await sql`UPDATE runs SET status = ${RunStatus.Failed}, ended_at = started_at`
+    expect((await retro(sql, hour(1)).run()).text).toContain(`retro: started`)
+    await sql`UPDATE runs SET status = ${RunStatus.Limited}, ended_at = started_at
+      WHERE status = ${RunStatus.Running}`
+    expect((await retro(sql, hour(2)).run()).text).toContain(`retro: started`)
+    expect((await retro(sql, hour(3)).run()).text).toContain(`retro: one already ran at`)
   })
 })
 
