@@ -261,6 +261,7 @@ const settle = async (sql: postgres.Sql, push: ReturnType<typeof pushes>[`push`]
     github: {
       isOpen: () => Promise.resolve(true),
       linkBlockedBy: () => Promise.reject(new Error(`no links in these tests`)),
+      blockerStates: () => Promise.reject(new Error(`no links in these tests`)),
     },
     now: () => NOW,
     push,

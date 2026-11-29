@@ -237,9 +237,9 @@ export interface SettleDeps {
   sql: postgres.Sql
   /**
    * Asks whether a done run's issue is still open, and links a waiting run's blockers with
-   * `linkBlockedBy`.
+   * `linkBlockedBy`; a planning run's `related` relations are read with `blockerStates`.
    */
-  github: Pick<GitHub, `isOpen` | `linkBlockedBy`>
+  github: Pick<GitHub, `isOpen` | `linkBlockedBy` | `blockerStates`>
   now(): Date
   /** Pushes the unpushed work of a run with no answer on `issue`; returns its handoff lines. */
   rescue?(run: Pick<Run, `id` | `cwd` | `startedAt`>, issue: string): Promise<string[]>

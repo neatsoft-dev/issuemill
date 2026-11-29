@@ -235,6 +235,11 @@ export interface Decision {
   finishing?: true
   /** What a `plan` decision's planning run plans; not stored, the starter briefs it. */
   plan?: PlanStart
+  /**
+   * A `skipped` row for a plan the starter would refuse; not stored, the tick writes it only once
+   * per project and reason (`unrecordedRefusals`).
+   */
+  refusal?: true
   /** Why a `start` decision's run is a follow-up run; not stored, the starter records it. */
   cause?: FollowUpCause
   /** A `start` on a stale claim; not stored, the starter's brief says so. */

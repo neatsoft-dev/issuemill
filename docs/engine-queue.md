@@ -1485,7 +1485,9 @@ A focus repository of a live project that step 6 would plan gets `plan`, under t
 ceiling and per-project limits as a `start`. Its repository must be a plain `owner/name`, and every
 candidate an issue of it or of `spy4x/dotfiles` or `spy4x/ringmaster-prototype`, the tooling fixes the first
 focus repository on the same account carries; the folder comes from the repository alone. The tick checks this
-before the lead slot, so a plan that fails it is `skipped` and takes no slot. After the commit, the
+before the lead slot, so a plan that fails it is `skipped` and takes no slot. That row is written
+once per project and reason: a pass whose refusal a `skipped` row already holds writes none, so a
+plan that fails on every pass does not bury the tick log. After the commit, the
 starter checks the same again, then claims the start in
 `tick_plan_inputs`: one row per repository with the candidates and the time, which a second claim
 within 12 hours cannot replace. The tick reads that row as the last planning input when it is newer
@@ -1495,9 +1497,11 @@ retried on every pass.
 
 The run is a `Plan` run in `<home>/sync/code/<name>`, on `opus` at medium effort, with 20 minutes,
 $5 and 40 turns. Its brief is `plan-brief.md`, then the repository, the candidates in the queue's
-order now, and the relations `engine_issue_links` already records from them, every GitHub-written
-value on one line. While it runs, it takes a lead slot of its project and no second planning run
-of that project starts.
+order now, and the relations already recorded from them, every GitHub-written
+value on one line. Those are this engine's own `issue_links` and the mirrored `engine_issue_links`,
+each pair and kind once whatever its letter case, the own row winning, so the run does not propose
+again what an earlier planning run recorded. While it runs, it takes a lead slot of its project and
+no second planning run of that project starts.
 
 When it ends, settling it applies its answer (`apply-plan.ts`), as data: the repository and the
 candidates come from its `tick_plan_inputs` row, never from the answer. A run that did not end
@@ -1506,7 +1510,11 @@ candidates come from its `tick_plan_inputs` row, never from the answer. A run th
 ranks the candidates' queued items now, tooling candidates included, as in the old engine: the
 ranks they hold are handed out again in that order, so items that are no candidate keep their
 places. Each `blocked_by` relation from a candidate to another `spy4x/` issue is linked on GitHub
-and recorded in `issue_links`, at most 50; a `related` one is not written yet. A closing note counts what was applied and what was left out.
+and recorded in `issue_links`, at most 50 relations of both kinds. A `related` one from a
+candidate to another `spy4x/` issue is recorded in `issue_links` only, with that issue's state and
+title from one GitHub read for all of them: GitHub has no link of that kind, and the next plan's
+brief is the only reader. One GitHub cannot find is left out, and a read that fails is one note. A
+closing note counts what was applied and what was left out.
 
 ## Code
 

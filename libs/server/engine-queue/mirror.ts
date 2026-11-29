@@ -105,7 +105,10 @@ export async function readParked(sql: postgres.Sql, id: string): Promise<ParkedS
   return row ?? null
 }
 
-/** A relation recorded on GitHub between a candidate and another issue (`engine_issue_links`). */
+/**
+ * A relation recorded between a candidate and another issue: by this engine (`issue_links`) or by
+ * the old one (`engine_issue_links`).
+ */
 export interface RecordedRelation {
   from: string
   to: string
@@ -117,12 +120,24 @@ export interface RecordedRelation {
 /** The most relations a planning run's brief lists. */
 export const RELATIONS_MAX = 200
 
-/** The relations recorded from each of `refs`, at most {@link RELATIONS_MAX}, for a planning brief. */
+/**
+ * The relations recorded from each of `refs`, at most {@link RELATIONS_MAX}, for a planning brief:
+ * this engine's own `issue_links` and the mirrored `engine_issue_links`, each pair and kind once
+ * whatever its letter case, the own row winning, so a relation an earlier planning run wrote is
+ * never proposed again.
+ */
 export function readRelations(sql: postgres.Sql, refs: readonly string[]) {
+  const keys = sql.array(refs.map((ref) => ref.toLowerCase()))
   return sql<RecordedRelation[]>`
-    SELECT from_issue AS "from", to_issue AS "to", kind, open FROM engine_issue_links
-     WHERE from_issue = ANY(${sql.array([...refs])}) ORDER BY from_issue, kind, to_issue
-     LIMIT ${RELATIONS_MAX}`
+    SELECT "from", "to", kind, open FROM (
+      SELECT DISTINCT ON (lower("from"), lower("to"), kind) "from", "to", kind, open FROM (
+        SELECT from_issue AS "from", to_issue AS "to", kind, open, 0 AS mirrored FROM issue_links
+         WHERE lower(from_issue) = ANY(${keys}::text[])
+        UNION ALL
+        SELECT from_issue, to_issue, kind, open, 1 FROM engine_issue_links
+         WHERE lower(from_issue) = ANY(${keys}::text[])
+      ) u ORDER BY lower("from"), lower("to"), kind, mirrored
+    ) r ORDER BY "from", kind, "to" LIMIT ${RELATIONS_MAX}`
 }
 
 /** Everything the tick reads from the mirror, from one snapshot. */

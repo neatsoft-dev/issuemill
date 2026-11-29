@@ -32,7 +32,7 @@ const Relation = type({ from: OwnedRef, to: OwnedRef, kind: `'blocked_by' | 'rel
 /** What {@link applyPlan} needs from the host. */
 export interface ApplyPlanDeps {
   sql: postgres.Sql
-  github: Pick<GitHub, `linkBlockedBy`>
+  github: Pick<GitHub, `linkBlockedBy` | `blockerStates`>
   now(): Date
 }
 
@@ -48,8 +48,9 @@ export type PlanRun = Pick<Run, `id` | `name` | `mode` | `status` | `result`>
  *   (`tick_plan_inputs.order_refs`) and ranks the repository's queued items now: the ranks they
  *   hold are handed out again in the new order, so items that are no candidate keep their places.
  * - Each `blocked_by` relation from a candidate to another of the owner's issues is linked on GitHub
- *   and recorded in `issue_links`; a link that fails is a note. A `related` relation is not
- *   written: this engine has no place for one yet.
+ *   and recorded in `issue_links`; a link that fails is a note. Each `related` one is recorded in
+ *   `issue_links` only, with its other issue's state from one GitHub read for all of them; an
+ *   issue GitHub cannot find is left out, and a read that fails is one note.
  *
  * Running it twice leaves the same queue: the order and ranks come out the same, and a link GitHub
  * already lists is not posted again.
@@ -80,13 +81,18 @@ export async function applyPlan(deps: ApplyPlanDeps, run: PlanRun): Promise<void
   const proposed = all.slice(0, PLAN_RELATIONS_MAX)
   let written = 0
   let skipped = all.length - proposed.length
+  const related: typeof Relation.infer[] = []
   for (const raw of proposed) {
     const relation = Relation(raw)
     if (
-      relation instanceof type.errors || relation.kind !== `blocked_by` ||
-      !candidates.has(relation.from) || relation.from.toLowerCase() === relation.to.toLowerCase()
+      relation instanceof type.errors || !candidates.has(relation.from) ||
+      relation.from.toLowerCase() === relation.to.toLowerCase()
     ) {
       skipped++
+      continue
+    }
+    if (relation.kind === `related`) {
+      related.push(relation)
       continue
     }
     try {
@@ -97,6 +103,22 @@ export async function applyPlan(deps: ApplyPlanDeps, run: PlanRun): Promise<void
       await note(
         `could not link ${relation.from} blocked by ${relation.to}: ${(error as Error).message}`,
       )
+    }
+  }
+  if (related.length) {
+    try {
+      const states = await deps.github.blockerStates(related.map((relation) => relation.to))
+      for (const relation of related) {
+        const state = states.get(relation.to.toLowerCase())
+        if (!state) {
+          skipped++
+          continue
+        }
+        await saveIssueLink(deps.sql, relation.from, relation.to, state, deps.now(), `related`)
+        written++
+      }
+    } catch (error) {
+      await note(`could not read the related issues: ${(error as Error).message}`)
     }
   }
   await note(

@@ -110,6 +110,7 @@ import {
   savePlan,
   saveRedStreaks,
   saveReleaseSteps,
+  unrecordedRefusals,
 } from "./store.ts"
 import type { PinBump } from "./pin-bump.ts"
 import {
@@ -414,9 +415,8 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
           built.ours,
           inputs.repoAccounts,
         ).filter(({ repo }) => !headroom || focus.has(repo))
-        for (const decision of planners(plans, inputs, rows.items.values(), started, live, now)) {
-          decide(decision)
-        }
+        const planned = planners(plans, inputs, rows.items.values(), started, live, now)
+        for (const decision of await unrecordedRefusals(tx, planned)) decide(decision)
       }
       const counts = await pass(rows, deps.github, inputs, live, {
         started,

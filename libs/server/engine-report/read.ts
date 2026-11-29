@@ -330,7 +330,8 @@ export async function readDigest(
                           WHERE lower(d.issue) = lower(ref) AND d.status = 'done')
               OR NOT (SELECT s.open FROM (
                     SELECT l.open, l.at FROM issue_links l
-                     WHERE lower(l.to_issue) = lower(ref) AND l.at < ${now}
+                     WHERE lower(l.to_issue) = lower(ref) AND l.kind = 'blocked_by'
+                       AND l.at < ${now}
                     UNION ALL
                     SELECT l.open, l.seen_at FROM engine_issue_links l
                      WHERE lower(l.to_issue) = lower(ref) AND l.kind = 'blocked_by'

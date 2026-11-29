@@ -2936,7 +2936,8 @@ CREATE TABLE tick_release_steps (
 );
 
 -- The links between issues the new engine made on GitHub, apart from the mirror's
--- engine_issue_links. GitHub ignores letter case in a repository's name, so the index does too.
+-- engine_issue_links, and the `related` relations a planning run recorded here only. GitHub
+-- ignores letter case in a repository's name, so the index does too.
 CREATE TABLE issue_links (
     from_issue TEXT NOT NULL,
     to_issue TEXT NOT NULL,
@@ -2944,7 +2945,7 @@ CREATE TABLE issue_links (
     open BOOLEAN NOT NULL,
     title TEXT,
     at TIMESTAMPTZ(3) NOT NULL,
-    CONSTRAINT issue_links_kind_check CHECK (kind IN ('blocked_by'))
+    CONSTRAINT issue_links_kind_check CHECK (kind IN ('blocked_by', 'related'))
 );
 
 CREATE UNIQUE INDEX issue_links_one_per_pair ON issue_links (lower(from_issue), lower(to_issue), kind);

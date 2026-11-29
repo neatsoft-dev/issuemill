@@ -167,7 +167,7 @@ updates the demo in the same PR:
   rest and seeded with nothing: only an ended run and `engine:lesson` on the homelab add them.
 - **The engine's issue links** (`issue_links`, [engine-runs.md](engine-runs.md#inside-a-run)) are
   wiped like the rest and seeded with nothing: only `engine:agent-run link`, the settle of a
-  waiting run and the tick's blocker states, all on the homelab, add them.
+  waiting or planning run and the tick's blocker states, all on the homelab, add them.
 - **The engine's waiting list** (`waiting`, `waiting_checks`, [engine-waiting.md](engine-waiting.md))
   is wiped like the rest and seeded with nothing: only the tick on the homelab reads GitHub into it.
 - **Data exports** need no change: the wipe empties `data_exports`, the seed writes none (a ready

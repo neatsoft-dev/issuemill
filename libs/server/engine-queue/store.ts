@@ -17,6 +17,7 @@ import type { PlanInput } from "./mirror.ts"
 import { PLAN_MIN_GAP_MS, type PlanHashes, type PlanState } from "./plan.ts"
 import {
   type Decision,
+  DecisionKind,
   MAX_ATTEMPTS,
   type ParkedEvent,
   ParkedEventKind,
@@ -213,6 +214,29 @@ export async function expireClaims(tx: postgres.TransactionSql, now: Date): Prom
       )
     RETURNING q.issue`
   return rows.map((row) => row.issue).sort()
+}
+
+/**
+ * `decisions` without each refusal ({@link Decision.refusal}) whose project and reason a `skipped`
+ * row already holds, so a plan the starter refuses on every pass is written once per reason. A
+ * refusal is rare, so its one lookup per pass costs little.
+ */
+export async function unrecordedRefusals<T extends Pick<Decision, `project` | `reason`>>(
+  tx: postgres.TransactionSql,
+  decisions: readonly (T & { refusal?: true })[],
+): Promise<T[]> {
+  const kept: T[] = []
+  for (const decision of decisions) {
+    if (decision.refusal) {
+      const [seen] = await tx`
+        SELECT 1 FROM tick_decisions WHERE kind = ${DecisionKind.Skipped} AND issue IS NULL
+          AND project IS NOT DISTINCT FROM ${decision.project} AND reason = ${decision.reason}
+         LIMIT 1`
+      if (seen) continue
+    }
+    kept.push(decision)
+  }
+  return kept
 }
 
 /** Adds one tick's decisions, in order, all at `now`. */

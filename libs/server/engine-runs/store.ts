@@ -90,8 +90,9 @@ export async function addEvent(
 }
 
 /**
- * Records in `issue_links` that `from` is blocked by `to`, with the blocker's state and title as
- * GitHub gave them at `at`. A link already recorded, in any letter case, takes the new state.
+ * Records in `issue_links` that `from` is blocked by `to` (or, with `kind` `related`, only related
+ * to it), with `to`'s state and title as GitHub gave them at `at`. A link already recorded, in any
+ * letter case, takes the new state.
  */
 export async function saveIssueLink(
   sql: postgres.Sql,
@@ -99,10 +100,11 @@ export async function saveIssueLink(
   to: string,
   blocker: { open: boolean; title: string | null },
   at: Date,
+  kind: `blocked_by` | `related` = `blocked_by`,
 ): Promise<void> {
   await sql`
     INSERT INTO issue_links (from_issue, to_issue, kind, open, title, at)
-    VALUES (${from}, ${to}, ${`blocked_by`}, ${blocker.open}, ${blocker.title}, ${at})
+    VALUES (${from}, ${to}, ${kind}, ${blocker.open}, ${blocker.title}, ${at})
     ON CONFLICT (lower(from_issue), lower(to_issue), kind) DO UPDATE
     SET open = EXCLUDED.open, title = EXCLUDED.title, at = EXCLUDED.at`
 }

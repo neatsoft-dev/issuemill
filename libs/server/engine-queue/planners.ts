@@ -22,7 +22,8 @@ import { planRefusal } from "./starter.ts"
  * running planning run of its project, or whose project is stopped or its account held
  * (`projectHold`) or held by an idle hold (`idleHold`), is passed over without a row, as the old
  * tick does an idle hold. Then: a live project's plan the starter would
- * refuse (`planRefusal`) is `skipped` and takes no slot; no lead slot is `skipped`; else a project
+ * refuse (`planRefusal`) is `skipped`, marked as a refusal, and takes no slot; no lead slot is
+ * `skipped`; else a project
  * in `live` (off shadow mode) gets `plan`, carrying the repository and its candidates, and any
  * other `would_plan`. Both take a slot in `started` for the rest of the pass.
  */
@@ -56,7 +57,8 @@ export function planners(
     // plan would come back on every pass and take a lead slot each time.
     const refused = live.has(project) ? planRefusal({ repo, candidates: plan }) : null
     if (refused) {
-      decisions.push({ kind: DecisionKind.Skipped, reason: `planning ${repo}: ${refused}`, ...at })
+      const reason = `planning ${repo}: ${refused}`
+      decisions.push({ kind: DecisionKind.Skipped, reason, ...at, refusal: true })
       continue
     }
     const room = noLeadRoom(slot, items, inputs, started)

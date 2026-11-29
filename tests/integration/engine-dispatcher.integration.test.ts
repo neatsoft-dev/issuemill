@@ -20,6 +20,7 @@ import {
   LEAD_LEASE_MS,
   leadBriefText,
   NO_WHY,
+  planBriefText,
   startDecided,
   type StarterDeps,
 } from "@server/engine-queue/starter.ts"
@@ -30,10 +31,12 @@ import {
   expireClaims,
   giveBackItem,
   giveBackParked,
+  insertDecisions,
   readBriefItem,
   readItems,
   redHeads,
   saveItem,
+  unrecordedRefusals,
 } from "@server/engine-queue/store.ts"
 import {
   USAGE_READ_EVERY_MS,
@@ -1342,6 +1345,72 @@ Deno.test(`a planning run orders and links its tooling candidates as its own`, a
     expect(await notesOf(sql, id)).toEqual([
       `plan: order of 2 applied to spy4x/financy, 0 entries left out; ` +
       `1 of 1 relations written, 0 left out`,
+    ])
+  })
+})
+
+Deno.test(`a relation an earlier planning run recorded is listed in the next plan brief, its own row winning`, async () => {
+  await withSchema(async (sql) => {
+    const gh = fakeGh()
+    gh.restIssues.set(`spy4x/seed#4`, SEED_4)
+    gh.views.set(`spy4x/seed#5`, { ...gh.view(issue(5), `spy4x/seed`), state: `CLOSED` })
+    const relations = [
+      { from: `spy4x/financy#1`, to: `spy4x/seed#4`, kind: `blocked_by` },
+      { from: `spy4x/financy#2`, to: `spy4x/seed#5`, kind: `related` },
+      { from: `spy4x/financy#3`, to: `spy4x/seed#6`, kind: `related` },
+    ]
+    const id = await settlePlan(sql, { order: [], relations }, RunStatus.Done, gh)
+    expect(await notesOf(sql, id)).toEqual([
+      `plan: order of 0 applied to spy4x/financy, 0 entries left out; ` +
+      `2 of 3 relations written, 1 left out`,
+    ])
+    // The mirror holds the same related pair in other letter case and state, and one of its own.
+    for (
+      const [from, to, kind, open] of [
+        [`spy4x/FINANCY#2`, `spy4x/seed#5`, `related`, true],
+        [`spy4x/financy#3`, `spy4x/seed#7`, `blocked_by`, null],
+      ] as const
+    ) {
+      await sql`INSERT INTO engine_issue_links (from_issue, to_issue, kind, open, seen_at)
+        VALUES (${from}, ${to}, ${kind}, ${open}, ${NOW})`
+    }
+    const plan = { repo: `spy4x/financy`, candidates: [] }
+    const brief = planBriefText(`Plan.`, plan, await readRelations(sql, FINANCY_REFS))
+    expect(brief.slice(brief.indexOf(`## Relations already recorded`)).split(`\n`)).toEqual([
+      `## Relations already recorded`,
+      ``,
+      `- spy4x/financy#1 blocked_by spy4x/seed#4 (open)`,
+      `- spy4x/financy#2 related spy4x/seed#5 (closed)`,
+      `- spy4x/financy#3 blocked_by spy4x/seed#7`,
+    ])
+  })
+})
+
+Deno.test(`a plan refused twice for the same reason writes one skipped row, a new reason one more`, async () => {
+  await withSchema(async (sql) => {
+    const refusal = (reason: string) => ({
+      kind: DecisionKind.Skipped,
+      reason: `planning spy4x/financy: ${reason}`,
+      project: `financy`,
+      issue: null,
+      rank: null,
+      waitsOn: [],
+      refusal: true as const,
+    })
+    const room = { ...refusal(`no room`), refusal: undefined }
+    for (const reason of [`its repository is odd`, `its repository is odd`, `a new reason`]) {
+      await sql.begin(async (tx) => {
+        const kept = await unrecordedRefusals(tx, [refusal(reason), room])
+        await insertDecisions(tx, uuidV7(), kept, NOW)
+      })
+    }
+    const rows = await sql`SELECT reason FROM tick_decisions ORDER BY id`
+    expect(rows.map((row) => row.reason)).toEqual([
+      `planning spy4x/financy: its repository is odd`,
+      `planning spy4x/financy: no room`,
+      `planning spy4x/financy: no room`,
+      `planning spy4x/financy: a new reason`,
+      `planning spy4x/financy: no room`,
     ])
   })
 })

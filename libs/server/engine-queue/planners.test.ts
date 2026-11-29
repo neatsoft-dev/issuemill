@@ -114,6 +114,7 @@ Deno.test(`a live plan the starter would refuse is skipped and takes no lead slo
       `or a tooling repository`,
     project: `financy`,
     issue: null,
+    refusal: true,
   }])
   expect(started).toEqual([])
 })
