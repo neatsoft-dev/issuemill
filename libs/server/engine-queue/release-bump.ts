@@ -10,9 +10,9 @@
  * Each part is saved as soon as it is done, so a rerun never repeats it: the version first, then
  * the pushed head, before any pull request call. A rerun adopts a pushed branch whose tip is the
  * bump commit, and a pull request on the branch at the saved head, so a crash never opens a second
- * one. Every save is guarded by the row still being `queued`. A stop at any step saves the error
- * and leaves the row `queued`; the step that retries it or hands it to a lead is
- * spy4x/ringmaster#335.
+ * one. Every save is guarded by the row still being `queued`. A stop at any step is retried on the
+ * next pass, up to `MAX_ATTEMPTS` times, and a JSR or pull request list it cannot read waits up to
+ * `PENDING_MS`; past either, or at a stop no retry fixes, the row is `failed` (`release-stop.ts`).
  *
  * The recipe was checked by `recipe.ts` when the row was recorded: its `bump` is an argv array,
  * run as a child of `timeout`, never through a shell. The version comes only from JSR's `latest`
@@ -34,9 +34,16 @@ import {
   type Steps,
   stepsOf,
   StepStop,
-  TAIL_CHARS,
   type Tree,
 } from "./scratch-tree.ts"
+import {
+  FinalStop,
+  sqlStopSaves,
+  type StoppableRelease,
+  stopRelease,
+  type StopSaves,
+  waitRelease,
+} from "./release-stop.ts"
 import { liveProjects } from "./store.ts"
 import { ANSWER_MAX_BYTES, JSR_TIMEOUT_MS } from "./wakes.ts"
 
@@ -51,11 +58,11 @@ export const SHA = /^[0-9a-f]{40}$/
 /** A version as the bump writes it. */
 export const VERSION = /^\d{1,9}\.\d{1,9}\.\d{1,9}$/
 
-/** Throws a {@link StepStop} when `repo` is no `owner/repo` the main checkout's path can take. */
+/** Throws a {@link FinalStop} when `repo` is no `owner/repo` the main checkout's path can take. */
 export function checkRepo(repo: string): void {
   const checked = ISSUE_REF.exec(`${repo}#1`)?.[1]
   if (!checked || checked.split(`/`).some((part) => /^\.+$/.test(part))) {
-    throw new StepStop(`${repo.slice(0, 120)} is no owner/repo`)
+    throw new FinalStop(`${repo.slice(0, 120)} is no owner/repo`)
   }
 }
 
@@ -66,9 +73,7 @@ const JsrLatest = type({ latest: VERSION })
 export type Level = `patch` | `minor` | `major`
 
 /** A `queued` release, as {@link queuedToOpen} reads it. */
-export interface QueuedRelease {
-  id: string
-  repo: string
+export interface QueuedRelease extends StoppableRelease {
   issue: string
   level: Level
   recipe: Recipe
@@ -76,13 +81,18 @@ export interface QueuedRelease {
   head: string | null
 }
 
-/** Saves one finished part of a bump; each answers whether the row was still `queued`. */
-export interface BumpSaves {
+/**
+ * Saves one finished part of a bump, or its stop; each answers whether the row was still `queued`.
+ * The version and the head clear the wait's clock, since the next wait is another one.
+ */
+export interface BumpSaves extends StopSaves {
   version(id: string, version: string): Promise<boolean>
   head(id: string, head: string): Promise<boolean>
-  /** The bump PR `pr` at `head`: the row moves to `bump-pr` and its error is cleared. */
+  /**
+   * The bump PR `pr` at `head`: the row moves to `bump-pr`, `since` now, `attempts` 0, its error
+   * cleared.
+   */
   opened(id: string, pr: string, head: string): Promise<boolean>
-  error(id: string, error: string): Promise<boolean>
 }
 
 /** What a bump needs from the host. */
@@ -91,6 +101,7 @@ export interface BumpPorts {
   github: Pick<GitHub, `pullsOnBranch` | `createPull`>
   fetch: (input: string, init: RequestInit) => Promise<Response>
   saves: BumpSaves
+  now: () => Date
 }
 
 /** Opens the bump PR of every release that may open one now; answers what happened, in lines. */
@@ -128,14 +139,16 @@ export async function jsrLatest(fetch: BumpPorts[`fetch`], name: string): Promis
 /**
  * The `queued` releases that may open their bump now, at most one per repository, by repository:
  * of the rows whose issue's project is live, the oldest (by `created_at`, then `id`) of each
- * repository with no release {@link IN_FLIGHT}. A `failed` row holds nothing yet.
+ * repository with no release {@link IN_FLIGHT} or `failed`: a failed one holds its repository
+ * until `resolveFailed` (`release-stop.ts`) resolves it.
  */
 export async function queuedToOpen(sql: postgres.Sql): Promise<QueuedRelease[]> {
   const live = await liveProjects(sql)
+  const holding = [...IN_FLIGHT, `failed`]
   const rows = await sql<QueuedRelease[]>`
-    SELECT id, repo, issue, level, recipe, version, head FROM queue_releases r
+    SELECT id, repo, issue, level, recipe, version, head, attempts, since FROM queue_releases r
      WHERE stage = 'queued' AND NOT EXISTS (
-       SELECT 1 FROM queue_releases o WHERE o.repo = r.repo AND o.stage IN ${sql(IN_FLIGHT)})
+       SELECT 1 FROM queue_releases o WHERE o.repo = r.repo AND o.stage IN ${sql(holding)})
      ORDER BY repo, created_at, id`
   const seen = new Set<string>()
   return rows.filter((row) => {
@@ -149,25 +162,23 @@ export async function queuedToOpen(sql: postgres.Sql): Promise<QueuedRelease[]> 
 export function sqlBumpSaves(sql: postgres.Sql, now: () => Date): BumpSaves {
   const changed = (result: { count: number }) => result.count > 0
   return {
+    ...sqlStopSaves(sql, now),
     version: async (id, version) =>
       changed(
-        await sql`UPDATE queue_releases SET version = ${version}, updated_at = ${now()}
+        await sql`UPDATE queue_releases SET version = ${version}, since = NULL,
+            updated_at = ${now()}
           WHERE id = ${id} AND stage = 'queued'`,
       ),
     head: async (id, head) =>
       changed(
-        await sql`UPDATE queue_releases SET head = ${head}, updated_at = ${now()}
+        await sql`UPDATE queue_releases SET head = ${head}, since = NULL, updated_at = ${now()}
           WHERE id = ${id} AND stage = 'queued'`,
       ),
     opened: async (id, pr, head) =>
       changed(
         await sql`UPDATE queue_releases SET stage = 'bump-pr', pr = ${pr}, head = ${head},
-            bump = ${sql.json({ pr, head })}, error = NULL, updated_at = ${now()}
-          WHERE id = ${id} AND stage = 'queued'`,
-      ),
-    error: async (id, error) =>
-      changed(
-        await sql`UPDATE queue_releases SET error = ${error}, updated_at = ${now()}
+            bump = ${sql.json({ pr, head })}, error = NULL, attempts = 0, since = ${now()},
+            updated_at = ${now()}
           WHERE id = ${id} AND stage = 'queued'`,
       ),
   }
@@ -218,7 +229,7 @@ async function pushedHead(ports: ScratchPorts, r: QueuedRelease, version: string
         tree.git(`log`, `-1`, `--format=%s`),
       )
       if (found.trim() !== subject) {
-        throw new StepStop(`${branch} exists on origin with a commit the tick did not make`)
+        throw new FinalStop(`${branch} exists on origin with a commit the tick did not make`)
       }
       return await commitOf(steps, tree)
     })
@@ -245,35 +256,46 @@ async function pushedHead(ports: ScratchPorts, r: QueuedRelease, version: string
 
 /**
  * Moves the `queued` release `r` to `bump-pr`, from wherever an earlier pass left it, and answers
- * what happened, in lines. Never throws: a JSR or pull request list it cannot read leaves the row
- * as it is, to be tried on the next pass; a stop at any other step saves the error, and the row
- * stays `queued`.
+ * what happened, in lines. Never throws: a JSR or pull request list it cannot read is a wait, which
+ * fails the row past `PENDING_MS`; a branch the tick did not push or a malformed saved version
+ * fails it at once, and a stop at any other step is retried, up to `MAX_ATTEMPTS` times
+ * (`release-stop.ts`).
  */
 export async function openBump(ports: BumpPorts, r: QueuedRelease): Promise<string[]> {
   const { saves, github } = ports
   const moved = [`release of ${r.repo} left queued meanwhile, so no bump opens`]
+  // A save that moves the row on clears its clock, so a later wait in this pass starts a new one.
+  let row = r
+  const wait = (why: string, line: string) =>
+    waitRelease(saves, row, `queued`, ports.now(), why, [line])
   try {
     checkRepo(r.repo)
     let version = r.version
     if (version === null) {
       const name = r.recipe.jsr[0]
       const latest = await jsrLatest(ports.fetch, name)
-      if (!latest) return [`release of ${r.repo} waits: JSR gives no latest version of ${name}`]
+      if (!latest) {
+        const why = `JSR gives no latest version of ${name}`
+        return await wait(why, `release of ${r.repo} waits: ${why}`)
+      }
       version = nextVersion(latest, r.level)
       if (!await saves.version(r.id, version)) return moved
+      row = { ...row, since: null }
     }
-    if (!VERSION.test(version)) throw new StepStop(`the saved version is no x.y.z`)
+    if (!VERSION.test(version)) throw new FinalStop(`the saved version is no x.y.z`)
     const branch = `release/v${version}`
     let head = r.head
     if (head === null) {
       head = await pushedHead(ports.scratch, r, version, branch)
       if (!await saves.head(r.id, head)) return moved
+      row = { ...row, since: null }
     }
     let pulls
     try {
       pulls = await github.pullsOnBranch(r.repo, branch)
     } catch {
-      return [`release of ${r.repo} ${version}: could not list its pull requests`]
+      const why = `could not list its pull requests`
+      return await wait(why, `release of ${r.repo} ${version}: ${why}`)
     }
     const found = pulls.find((pull) => pull.headRefOid === head)
     const pr = found
@@ -282,9 +304,7 @@ export async function openBump(ports: BumpPorts, r: QueuedRelease): Promise<stri
     if (!await saves.opened(r.id, pr, head)) return moved
     return [`release of ${r.repo} ${version}: opened ${pr}`]
   } catch (error) {
-    const why = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ` `)
-    await saves.error(r.id, `the queued step stopped: ${why}`.slice(0, TAIL_CHARS)).catch(() => {})
-    return [`release of ${r.repo} stopped at queued: ${why.slice(0, TAIL_CHARS)}`]
+    return await stopRelease(saves, row, `queued`, error)
   }
 }
 
@@ -295,7 +315,7 @@ export async function openBump(ports: BumpPorts, r: QueuedRelease): Promise<stri
  */
 export function releaseBumper(
   sql: postgres.Sql,
-  ports: Omit<BumpPorts, `saves`>,
+  ports: Omit<BumpPorts, `saves` | `now`>,
   now: () => Date,
 ): ReleaseBumps {
   const saves = sqlBumpSaves(sql, now)
@@ -307,7 +327,7 @@ export function releaseBumper(
       return [`releases not read: ${error instanceof Error ? error.message : String(error)}`]
     }
     const lines: string[] = []
-    for (const row of rows) lines.push(...await openBump({ ...ports, saves }, row))
+    for (const row of rows) lines.push(...await openBump({ ...ports, saves, now }, row))
     return lines
   }
 }

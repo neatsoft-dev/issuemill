@@ -68,6 +68,7 @@ interface Fields {
   issue?: string
   mergeCommit?: string | null
   error?: string | null
+  attempts?: number
 }
 
 /**
@@ -79,10 +80,10 @@ async function release(sql: postgres.Sql, stage: string, fields: Fields = {}): P
   const issue = fields.issue ?? `spy4x/ringmaster-next#9`
   await sql`INSERT INTO queue_releases
       (id, source, repo, issue, level, recipe, version, stage, pr, head, merge_commit, error,
-       created_at, updated_at)
+       attempts, created_at, updated_at)
     VALUES (${id}, ${`${UI}#${id}`}, ${UI}, ${issue}, 'minor', ${sql.json(RECIPE)}, '1.5.0',
-      ${stage}, ${PR}, ${HEAD}, ${fields.mergeCommit ?? null}, ${fields.error ?? null}, ${NOW},
-      ${NOW})`
+      ${stage}, ${PR}, ${HEAD}, ${fields.mergeCommit ?? null}, ${fields.error ?? null},
+      ${fields.attempts ?? 0}, ${NOW}, ${NOW})`
   return id
 }
 
@@ -135,6 +136,7 @@ function host(gh: FakeGh) {
   const ports = {
     scratch: { run, files: FILES, home: `/home/x` },
     github: ghCli(gh.exec),
+    now: () => NOW,
   }
   return {
     ports,
@@ -147,7 +149,8 @@ function host(gh: FakeGh) {
 }
 
 const row = async (sql: postgres.Sql, id: string) =>
-  (await sql`SELECT stage, merge_commit, tag, since, error FROM queue_releases WHERE id = ${id}`)[0]
+  (await sql`SELECT stage, merge_commit, tag, since, error, attempts
+    FROM queue_releases WHERE id = ${id}`)[0]
 
 Deno.test(`a save to a release that left the stage it read changes nothing`, async () => {
   await withSchema(async (sql) => {
@@ -155,31 +158,37 @@ Deno.test(`a save to a release that left the stage it read changes nothing`, asy
     const queued = await release(sql, `queued`)
     expect(await saves.merged(queued, SQUASH)).toBe(false)
     expect(await saves.tagged(queued, `v1.5.0`)).toBe(false)
-    expect(await saves.error(queued, `bump-pr`, `x`)).toBe(false)
-    expect(await saves.error(queued, `checks`, `x`)).toBe(false)
-    expect(await saves.checking(queued)).toBe(false)
+    expect(await saves.retry(queued, `bump-pr`, `x`, 1)).toBe(false)
+    expect(await saves.fail(queued, `checks`, `x`)).toBe(false)
+    expect(await saves.clock(queued, `bump-pr`)).toBe(false)
+    expect(await saves.checking(queued, 1)).toBe(false)
     expect(await row(sql, queued)).toEqual({
       stage: `queued`,
       merge_commit: null,
       tag: null,
       since: null,
       error: null,
+      attempts: 0,
     })
-    const merging = await release(sql, `bump-pr`, { error: `old` })
+    const merging = await release(sql, `bump-pr`, { error: `old`, attempts: 2 })
     expect(await saves.tagged(merging, `v1.5.0`)).toBe(false)
-    expect(await saves.error(merging, `checks`, `x`)).toBe(false)
+    expect(await saves.retry(merging, `checks`, `x`, 3)).toBe(false)
     expect(await saves.merged(merging, SQUASH)).toBe(true)
     expect(await row(sql, merging)).toMatchObject({
       stage: `checks`,
       merge_commit: SQUASH,
       error: null,
+      attempts: 0,
+      since: NOW,
     })
     expect(await saves.merged(merging, `f`.repeat(40))).toBe(false)
-    expect(await saves.checking(merging)).toBe(true)
+    expect(await saves.checking(merging, 1)).toBe(true)
     expect(await row(sql, merging)).toMatchObject({
       error: `the checks step stopped: started at ${NOW.toISOString()} and did not finish`,
+      attempts: 1,
     })
-    expect(await saves.error(merging, `checks`, `stopped`)).toBe(true)
+    expect(await saves.retry(merging, `checks`, `stopped`, 2)).toBe(true)
+    expect(await row(sql, merging)).toMatchObject({ error: `stopped`, attempts: 2 })
     expect(await saves.tagged(merging, `v1.5.0`)).toBe(true)
     expect(await row(sql, merging)).toEqual({
       stage: `tag-build`,
@@ -187,6 +196,12 @@ Deno.test(`a save to a release that left the stage it read changes nothing`, asy
       tag: `v1.5.0`,
       since: NOW,
       error: null,
+      attempts: 0,
+    })
+    expect(await saves.fail(merging, `tag-build`, `the tag-build step stopped: x`)).toBe(true)
+    expect(await row(sql, merging)).toMatchObject({
+      stage: `failed`,
+      error: `the tag-build step stopped: x`,
     })
   })
 })
@@ -205,21 +220,24 @@ Deno.test(`a release of a project in shadow mode stays untouched, with no comman
   })
 })
 
-Deno.test(`a checks release with an error only reads its tag and never runs its checks again`, async () => {
+Deno.test(`a checks release a retryable stop left with attempts runs its checks again and tags`, async () => {
   await withSchema(async (sql) => {
-    const id = await release(sql, `checks`, { mergeCommit: SQUASH, error: `the check failed` })
-    expect((await releasesAt(sql, `checks`)).map((r) => [r.id, r.error])).toEqual([
-      [id, `the check failed`],
+    const error = `the checks step stopped: fetching main failed`
+    const id = await release(sql, `checks`, { mergeCommit: SQUASH, error, attempts: 1 })
+    expect((await releasesAt(sql, `checks`)).map((r) => [r.id, r.error, r.attempts])).toEqual([
+      [id, error, 1],
     ])
     const gh = fakeGh()
     const h = host(gh)
-    expect(await releaseTagger(sql, h.ports, () => NOW)()).toEqual([])
-    expect(h.calls.map((argv) => argv.includes(`ls-remote`))).toEqual([true])
-    expect(await row(sql, id)).toMatchObject({ stage: `checks`, error: `the check failed` })
+    expect(await releaseTagger(sql, h.ports, () => NOW)()).toEqual([
+      `release of ${UI} 1.5.0: checked and pushed v1.5.0 at ${SQUASH}`,
+    ])
+    expect([h.checks(), h.pushes()]).toEqual([1, 1])
+    expect(await row(sql, id)).toMatchObject({ stage: `tag-build`, error: null, attempts: 0 })
   })
 })
 
-Deno.test(`a pass killed during the checks leaves the release held, and the next pass runs no check`, async () => {
+Deno.test(`a pass killed during the checks leaves a trace, the next runs them again, and the third start fails`, async () => {
   await withSchema(async (sql) => {
     const id = await release(sql, `checks`, { mergeCommit: SQUASH })
     const gh = fakeGh()
@@ -238,14 +256,24 @@ Deno.test(`a pass killed during the checks leaves the release held, and the next
     const killed = { ...h.ports, scratch: { ...h.ports.scratch, run: hung } }
     void releaseTagger(sql, killed, () => NOW)()
     await checking
-    expect(await row(sql, id)).toMatchObject({
-      stage: `checks`,
-      error: `the checks step stopped: started at ${NOW.toISOString()} and did not finish`,
+    const marker = `the checks step stopped: started at ${NOW.toISOString()} and did not finish`
+    expect(await row(sql, id)).toMatchObject({ stage: `checks`, error: marker, attempts: 1 })
+    expect(await releaseTagger(sql, h.ports, () => NOW)()).toEqual([
+      `release of ${UI} 1.5.0: checked and pushed v1.5.0 at ${SQUASH}`,
+    ])
+    expect(await row(sql, id)).toMatchObject({ stage: `tag-build`, tag: `v1.5.0` })
+    // A row whose checks started a third time and did not finish fails, with no check run.
+    const third = await release(sql, `checks`, { mergeCommit: SQUASH, error: marker, attempts: 3 })
+    h.tags.clear()
+    const before = h.checks()
+    expect(await releaseTagger(sql, h.ports, () => NOW)()).toEqual([
+      `release of ${UI} failed at checks: the checks did not finish 3 times`,
+    ])
+    expect(h.checks()).toBe(before)
+    expect(await row(sql, third)).toMatchObject({
+      stage: `failed`,
+      error: `the checks step stopped: the checks did not finish 3 times`,
     })
-    const before = h.calls.length
-    expect(await releaseTagger(sql, h.ports, () => NOW)()).toEqual([])
-    expect(h.calls.slice(before).map((argv) => argv.includes(`ls-remote`))).toEqual([true])
-    expect(await row(sql, id)).toMatchObject({ stage: `checks`, tag: null })
   })
 })
 
@@ -265,6 +293,7 @@ Deno.test(`one pass merges a green bump PR and ends at tag-build with the tag on
       tag: `v1.5.0`,
       since: NOW,
       error: null,
+      attempts: 0,
     })
     expect(h.tags).toEqual(new Map([[`v1.5.0`, SQUASH]]))
     expect([h.merges(), h.checks(), h.pushes()]).toEqual([1, 1, 1])
@@ -306,7 +335,7 @@ Deno.test(`a second pass after a crash after the merge or after the tag push mer
   })
 })
 
-Deno.test(`a red bump PR leaves the release at bump-pr with the reason saved`, async () => {
+Deno.test(`a red bump PR fails the release with the reason saved`, async () => {
   await withSchema(async (sql) => {
     const id = await release(sql, `bump-pr`)
     const gh = fakeGh()
@@ -318,10 +347,10 @@ Deno.test(`a red bump PR leaves the release at bump-pr with the reason saved`, a
     })
     const h = host(gh)
     expect(await releaseTagger(sql, h.ports, () => NOW)()).toEqual([
-      `release of ${UI} stopped at bump-pr: red checks on ${PR}: https://ci/1`,
+      `release of ${UI} failed at bump-pr: red checks on ${PR}: https://ci/1`,
     ])
     expect(await row(sql, id)).toMatchObject({
-      stage: `bump-pr`,
+      stage: `failed`,
       error: `the bump-pr step stopped: red checks on ${PR}: https://ci/1`,
     })
     expect(h.merges()).toBe(0)

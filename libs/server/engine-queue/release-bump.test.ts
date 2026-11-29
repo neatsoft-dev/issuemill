@@ -11,6 +11,7 @@ import {
   openBump,
   type QueuedRelease,
 } from "./release-bump.ts"
+import { MAX_ATTEMPTS, PENDING_MS } from "./release-stop.ts"
 import { runtimeScratchFiles, type ScratchRun } from "./scratch-tree.ts"
 import { fakeGh } from "./testing/fake-gh.ts"
 
@@ -57,8 +58,15 @@ const release = (over: Partial<QueuedRelease> = {}): QueuedRelease => ({
   },
   version: null,
   head: null,
+  attempts: 0,
+  since: null,
   ...over,
 })
+
+/** The time of every pass. */
+const NOW = new Date(`2026-11-29T10:00:00Z`)
+/** A time `ms` before {@link NOW}. */
+const before = (ms: number) => new Date(NOW.getTime() - ms)
 
 /** A JSR answer of `body` with `status`. */
 const answer = (body: string, status = 200) => () => Promise.resolve(new Response(body, { status }))
@@ -97,11 +105,12 @@ async function rig() {
     if (argv[0] !== `git`) return runCommand(argv, options)
     return runCommand([argv[0], ...IDENTITY, ...argv.slice(1)], options)
   }
-  const save = (key: string) => (_id: string, ...values: string[]) => {
+  const save = (key: string) => (_id: string, ...values: unknown[]) => {
     state.log.push(`save ${key} ${values.join(` `)}`)
     if (state.queued) state.saved[key] = values.join(` `)
     return Promise.resolve(state.queued)
   }
+  // A retry keeps its error and count apart; a failure saves its error as `failed`.
   const ports: BumpPorts = {
     scratch: { run, files: runtimeScratchFiles, home },
     github: ghCli(gh.exec),
@@ -113,8 +122,12 @@ async function rig() {
       version: save(`version`),
       head: save(`head`),
       opened: save(`opened`),
-      error: save(`error`),
+      retry: async (id, _stage, error, attempts) =>
+        await save(`error`)(id, error) && await save(`attempts`)(id, attempts),
+      fail: (id, _stage, error) => save(`failed`)(id, error),
+      clock: (id) => save(`clock`)(id),
     },
+    now: () => NOW,
   }
   return {
     gh,
@@ -209,14 +222,32 @@ Deno.test(`a queued release pushes its bump, saves the head before the PR, opens
   }
 })
 
-Deno.test(`a JSR that gives no latest version leaves the release untouched and runs no git`, async () => {
+Deno.test(`a JSR that gives no latest version waits, starts the release's clock and runs no git`, async () => {
   const r = await rig()
   try {
     r.state.jsr = answer(`Not Found`, 404)
     expect(await r.open()).toEqual([
       `release of ${REPO} waits: JSR gives no latest version of @spy4x/preact-ui`,
     ])
+    expect(r.state.log).toEqual([`fetch https://jsr.io/@spy4x/preact-ui/meta.json`, `save clock `])
+    r.state.log = []
+    // A clock already started is kept, within the limit.
+    await r.open({ since: before(PENDING_MS - 1) })
     expect(r.state.log).toEqual([`fetch https://jsr.io/@spy4x/preact-ui/meta.json`])
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a JSR that gives no latest version for 2 hours fails the release`, async () => {
+  const r = await rig()
+  try {
+    r.state.jsr = answer(`Not Found`, 404)
+    const why = `JSR gives no latest version of @spy4x/preact-ui after 2 hours`
+    expect(await r.open({ since: before(PENDING_MS) })).toEqual([
+      `release of ${REPO} failed at queued: ${why}`,
+    ])
+    expect(r.state.saved).toEqual({ failed: `the queued step stopped: ${why}` })
   } finally {
     await r.cleanup()
   }
@@ -253,14 +284,14 @@ Deno.test(`a rerun after a crash between the push and the head's save adopts the
   }
 })
 
-Deno.test(`a release branch on origin with a commit the tick did not make stops the bump and stays`, async () => {
+Deno.test(`a release branch on origin with a commit the tick did not make fails the release at once`, async () => {
   const r = await rig()
   try {
     const head = await pushBranch(r.main, `release/v1.4.3`, `feat: something else`)
     const lines = await r.open({ version: `1.4.3` })
-    expect(lines[0]).toMatch(/^release of spy4x\/preact-components stopped at queued: /)
+    expect(lines[0]).toMatch(/^release of spy4x\/preact-components failed at queued: /)
     expect(r.state.saved).toEqual({
-      error:
+      failed:
         `the queued step stopped: release/v1.4.3 exists on origin with a commit the tick did not make`,
     })
     expect(await r.tip(`release/v1.4.3`)).toBe(head)
@@ -271,19 +302,23 @@ Deno.test(`a release branch on origin with a commit the tick did not make stops 
   }
 })
 
-Deno.test(`a bump that fails or runs out of time stops with an error naming the bump, and nothing is pushed`, async () => {
+Deno.test(`a bump that fails or runs out of time saves its error as one attempt, and nothing is pushed`, async () => {
   const r = await rig()
   try {
     r.state.bump = () => Promise.resolve({ success: false, code: 1, stdout: ``, stderr: `bad tag` })
-    await r.open({ version: `1.4.3` })
+    expect(await r.open({ version: `1.4.3` })).toEqual([
+      `release of ${REPO} stopped at queued (attempt 1 of 3): running the bump failed: bad tag`,
+    ])
     expect(r.state.saved).toEqual({
       error: `the queued step stopped: running the bump failed: bad tag`,
+      attempts: `1`,
     })
     r.state.saved = {}
     r.state.bump = () => Promise.resolve({ success: false, code: 124, stdout: ``, stderr: `` })
-    await r.open({ version: `1.4.3` })
+    await r.open({ version: `1.4.3`, attempts: 1 })
     expect(r.state.saved).toEqual({
       error: `the queued step stopped: running the bump did not finish by its deadline`,
+      attempts: `2`,
     })
     expect(await r.tip(`release/v1.4.3`)).toBeNull()
     expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
@@ -292,13 +327,32 @@ Deno.test(`a bump that fails or runs out of time stops with an error naming the 
   }
 })
 
-Deno.test(`a bump that changes no file stops`, async () => {
+Deno.test(`a bump that changes no file stops as one attempt`, async () => {
   const r = await rig()
   try {
     r.state.bump = () => Promise.resolve(ok())
     await r.open({ version: `1.4.3` })
-    expect(r.state.saved).toEqual({ error: `the queued step stopped: the bump changed no file` })
+    expect(r.state.saved).toEqual({
+      error: `the queued step stopped: the bump changed no file`,
+      attempts: `1`,
+    })
     expect(await r.tip(`release/v1.4.3`)).toBeNull()
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`the third stop a retry could fix fails the release, and its bump tree is removed`, async () => {
+  const r = await rig()
+  try {
+    r.state.bump = () => Promise.resolve({ success: false, code: 1, stdout: ``, stderr: `bad tag` })
+    expect(await r.open({ version: `1.4.3`, attempts: MAX_ATTEMPTS - 1 })).toEqual([
+      `release of ${REPO} failed at queued: running the bump failed: bad tag`,
+    ])
+    expect(r.state.saved).toEqual({
+      failed: `the queued step stopped: running the bump failed: bad tag`,
+    })
+    expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
   } finally {
     await r.cleanup()
   }
@@ -311,7 +365,7 @@ Deno.test(`a push origin refuses stops the bump with no head saved`, async () =>
     await Deno.writeTextFile(hook, `#!/bin/sh\necho refused by policy >&2\nexit 1\n`)
     await Deno.chmod(hook, 0o755)
     await r.open({ version: `1.4.3` })
-    expect(Object.keys(r.state.saved)).toEqual([`error`])
+    expect(Object.keys(r.state.saved)).toEqual([`error`, `attempts`])
     expect(r.state.saved.error).toMatch(/^the queued step stopped: pushing the bump failed: /)
     expect(r.state.log.some((line) => line.startsWith(`save head`))).toBe(false)
     expect(await r.tip(`release/v1.4.3`)).toBeNull()
@@ -355,27 +409,47 @@ Deno.test(`a saved head with no PR at it on the branch opens one`, async () => {
   }
 })
 
-Deno.test(`an unreadable PR list keeps the release queued with its head and saves nothing`, async () => {
+Deno.test(`an unreadable PR list keeps the release queued with its head and waits on its clock`, async () => {
   const r = await rig()
   try {
     r.gh.failing.add(REPO)
     expect(await r.open({ version: `1.4.3`, head: SHA })).toEqual([
       `release of ${REPO} 1.4.3: could not list its pull requests`,
     ])
-    expect(r.state.saved).toEqual({})
+    expect(r.state.saved).toEqual({ clock: `` })
     expect(r.gh.createdPulls).toEqual([])
+    r.state.saved = {}
+    expect(await r.open({ version: `1.4.3`, head: SHA, since: before(PENDING_MS) })).toEqual([
+      `release of ${REPO} failed at queued: could not list its pull requests after 2 hours`,
+    ])
+    expect(r.state.saved).toEqual({
+      failed: `the queued step stopped: could not list its pull requests after 2 hours`,
+    })
   } finally {
     await r.cleanup()
   }
 })
 
-Deno.test(`a PR create that fails or prints no address stops with the error saved`, async () => {
+Deno.test(`a saved version clears the clock of the JSR wait, so a PR list wait in the same pass starts anew`, async () => {
+  const r = await rig()
+  try {
+    r.gh.failing.add(REPO)
+    const lines = await r.open({ since: before(PENDING_MS), head: SHA })
+    expect(lines).toEqual([`release of ${REPO} 1.4.3: could not list its pull requests`])
+    expect(r.state.saved).toEqual({ version: `1.4.3`, clock: `` })
+  } finally {
+    await r.cleanup()
+  }
+})
+
+Deno.test(`a PR create that fails or prints no address saves its error as one attempt`, async () => {
   const r = await rig()
   try {
     r.gh.noPullUrl.add(REPO)
     await r.open({ version: `1.4.3`, head: SHA })
     expect(r.state.saved).toEqual({
       error: `the queued step stopped: gh pr create printed no pull request address`,
+      attempts: `1`,
     })
     r.gh.refused.add(`create-pull ${REPO}`)
     await r.open({ version: `1.4.3`, head: SHA })
@@ -404,13 +478,13 @@ Deno.test(`a release that left queued meanwhile stops at the first save and push
   }
 })
 
-Deno.test(`a malformed repository or saved version stops before any command`, async () => {
+Deno.test(`a malformed repository or saved version fails the release before any command`, async () => {
   const r = await rig()
   try {
     await r.open({ repo: `spy4x/..`, version: `1.4.3` })
-    expect(r.state.saved.error).toBe(`the queued step stopped: spy4x/.. is no owner/repo`)
+    expect(r.state.saved.failed).toBe(`the queued step stopped: spy4x/.. is no owner/repo`)
     await r.open({ version: `1.4.3; rm` })
-    expect(r.state.saved.error).toBe(`the queued step stopped: the saved version is no x.y.z`)
+    expect(r.state.saved.failed).toBe(`the queued step stopped: the saved version is no x.y.z`)
     expect(r.state.log.some((line) => line.startsWith(`git`))).toBe(false)
   } finally {
     await r.cleanup()

@@ -7,6 +7,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { ghCli } from "@server/engine-queue/github.ts"
 import { queuedToOpen, releaseBumper, sqlBumpSaves } from "@server/engine-queue/release-bump.ts"
+import { releaseResolver } from "@server/engine-queue/release-stop.ts"
 import type { ScratchFiles, ScratchRun } from "@server/engine-queue/scratch-tree.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
@@ -112,7 +113,8 @@ function bumper(sql: postgres.Sql, gh: FakeGh) {
 }
 
 const row = async (sql: postgres.Sql, id: string) =>
-  (await sql`SELECT stage, version, pr, head, bump, error FROM queue_releases WHERE id = ${id}`)[0]
+  (await sql`SELECT stage, version, pr, head, bump, error, attempts
+    FROM queue_releases WHERE id = ${id}`)[0]
 
 Deno.test(`a live queued release opens`, async () => {
   await withSchema(async (sql) => {
@@ -140,8 +142,47 @@ Deno.test(`a second queued release of a repository waits while the first is in f
   }
 })
 
-Deno.test(`an ended, failed or joined release of the repository holds nothing`, async () => {
-  for (const stage of [`done`, `failed`, `resolved`, `joined`]) {
+Deno.test(`a failed release of a repository holds its queued release until it is resolved`, async () => {
+  await withSchema(async (sql) => {
+    const RESOLVE_NOW = new Date(NOW.getTime() + 60_000)
+    const failedAt = async (pr: string | null, minutes: number) => {
+      const id = await release(sql, UI, `failed`, minutes)
+      await sql`UPDATE queue_releases SET version = '1.5.0', pr = ${pr} WHERE id = ${id}`
+      return id
+    }
+    const closed = await failedAt(`${UI}#7`, 0)
+    const published = await failedAt(`${UI}#8`, 1)
+    const queued = await release(sql, UI, `queued`, 2)
+    expect(await ids(sql)).toEqual([])
+    const gh = fakeGh()
+    gh.prStates.set(`${UI}#7`, { state: `CLOSED` })
+    gh.prStates.set(`${UI}#8`, { state: `MERGED` })
+    let onJsr = false
+    const resolver = releaseResolver(sql, {
+      github: ghCli(gh.exec),
+      jsrPublished: (ref) => Promise.resolve(onJsr && ref === `jsr:@spy4x/preact-ui@1.5.0`),
+    }, () => RESOLVE_NOW)
+    // The closed PR is one way out; the merged one still holds the repository until JSR shows it.
+    expect(await resolver()).toEqual([
+      `the failed release of ${UI} no longer holds it: ${UI}#7 was closed unmerged`,
+    ])
+    expect(await ids(sql)).toEqual([])
+    onJsr = true
+    expect(await resolver()).toEqual([
+      `the failed release of ${UI} no longer holds it: 1.5.0 is on JSR`,
+    ])
+    expect(await ids(sql)).toEqual([queued])
+    const stages = await sql`SELECT id, stage, since FROM queue_releases
+      WHERE id IN (${closed}, ${published}) ORDER BY created_at`
+    expect(stages.map((r) => [r.id, r.stage, r.since])).toEqual([
+      [closed, `resolved`, RESOLVE_NOW],
+      [published, `resolved`, RESOLVE_NOW],
+    ])
+  })
+})
+
+Deno.test(`an ended or joined release of the repository holds nothing`, async () => {
+  for (const stage of [`done`, `resolved`, `joined`]) {
     await withSchema(async (sql) => {
       await release(sql, UI, stage)
       const id = await release(sql, UI, `queued`, 1)
@@ -183,6 +224,7 @@ Deno.test(`one pass opens exactly one bump PR with the next version and moves th
       head: HEAD,
       bump: { pr: `${UI}#1`, head: HEAD },
       error: null,
+      attempts: 0,
     })
     expect(gh.createdPulls.map((pull) => [pull.head, pull.title])).toEqual([
       [`release/v1.5.0`, `chore: release 1.5.0`],
@@ -214,19 +256,20 @@ Deno.test(`a rerun after a crash between the push and the PR opens one PR and bu
   })
 })
 
-Deno.test(`a stopped bump saves its error and stays queued`, async () => {
+Deno.test(`a stopped bump saves its error and one attempt and stays queued`, async () => {
   await withSchema(async (sql) => {
     const id = await release(sql, UI, `queued`)
     const gh = fakeGh()
     gh.refused.add(`create-pull ${UI}`)
     const { bumps } = bumper(sql, gh)
     expect(await bumps()).toEqual([
-      `release of ${UI} stopped at queued: gh pr create failed: GitHub refused the pull request`,
+      `release of ${UI} stopped at queued (attempt 1 of 3): gh pr create failed: GitHub refused the pull request`,
     ])
     expect(await row(sql, id)).toMatchObject({
       stage: `queued`,
       head: HEAD,
       error: `the queued step stopped: gh pr create failed: GitHub refused the pull request`,
+      attempts: 1,
     })
   })
 })
@@ -238,7 +281,9 @@ Deno.test(`a save to a release that left queued changes nothing`, async () => {
     expect(await saves.version(id, `9.9.9`)).toBe(false)
     expect(await saves.head(id, HEAD)).toBe(false)
     expect(await saves.opened(id, `${UI}#5`, HEAD)).toBe(false)
-    expect(await saves.error(id, `x`)).toBe(false)
+    expect(await saves.retry(id, `queued`, `x`, 1)).toBe(false)
+    expect(await saves.fail(id, `queued`, `x`)).toBe(false)
+    expect(await saves.clock(id, `queued`)).toBe(false)
     expect(await row(sql, id)).toEqual({
       stage: `checks`,
       version: null,
@@ -246,6 +291,19 @@ Deno.test(`a save to a release that left queued changes nothing`, async () => {
       head: null,
       bump: null,
       error: null,
+      attempts: 0,
     })
+    // A queued row's clock starts once, and its version and head saves clear it.
+    const queued = await release(sql, UI, `queued`)
+    expect(await saves.clock(queued, `queued`)).toBe(true)
+    const later = sqlBumpSaves(sql, () => new Date(NOW.getTime() + 60_000))
+    expect(await later.clock(queued, `queued`)).toBe(false)
+    expect((await sql`SELECT since FROM queue_releases WHERE id = ${queued}`)[0].since)
+      .toEqual(NOW)
+    expect(await saves.version(queued, `1.5.0`)).toBe(true)
+    expect((await sql`SELECT since FROM queue_releases WHERE id = ${queued}`)[0].since).toBe(null)
+    expect(await saves.retry(queued, `queued`, `x`, 2)).toBe(true)
+    expect(await saves.opened(queued, `${UI}#5`, HEAD)).toBe(true)
+    expect(await row(sql, queued)).toMatchObject({ stage: `bump-pr`, error: null, attempts: 0 })
   })
 })

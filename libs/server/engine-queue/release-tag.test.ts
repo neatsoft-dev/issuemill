@@ -3,8 +3,10 @@ import { expect } from "@std/expect"
 import { join } from "@std/path"
 import { runCommand, type RunCommandResult } from "@spy4x/platform/server/run-command"
 import { ghCli } from "./github.ts"
+import { MAX_ATTEMPTS, PENDING_MS } from "./release-stop.ts"
 import {
   checkAndTag,
+  checksStarted,
   fill,
   mergeBump,
   type MergingRelease,
@@ -74,11 +76,18 @@ const release = (over: Partial<MergingRelease> = {}): MergingRelease => ({
   head: HEAD,
   mergeCommit: null,
   error: null,
+  attempts: 0,
+  since: null,
   ...over,
 })
 
-/** The checks' start, as the fake saves keep it. */
-const STARTED = `started`
+/** The checks' start, as a row holds it. */
+const STARTED = checksStarted(new Date(`2026-11-29T09:00:00Z`))
+
+/** The time of every pass. */
+const NOW = new Date(`2026-11-29T10:00:00Z`)
+/** A time `ms` before {@link NOW}. */
+const before = (ms: number) => new Date(NOW.getTime() - ms)
 
 /** The bump PR as `gh pr view` shows it: open, mergeable and green at {@link HEAD}. */
 const view = (over: Record<string, unknown> = {}) => ({
@@ -126,10 +135,15 @@ async function rig() {
     saved: {} as Record<string, string>,
     inStage: true,
     lost: ``,
+    /** A git subcommand that fails, as a network or disk fault would. */
+    broken: ``,
     check: (_argv: string[]): Promise<RunCommandResult> => Promise.resolve(ok()),
   }
   const run: ScratchRun = (argv, options) => {
     state.log.push(argv.join(` `))
+    if (state.broken && argv[0] === `git` && argv[3] === state.broken) {
+      return Promise.resolve(failed(128, `fatal: ${state.broken} broke`))
+    }
     if (argv[0] === `timeout` && argv[3] !== `git`) {
       state.log.push(`in ${options.cwd}`)
       return state.check(argv.slice(3))
@@ -137,26 +151,35 @@ async function rig() {
     if (argv[0] !== `git`) return runCommand(argv, options)
     return runCommand([argv[0], ...IDENTITY, ...argv.slice(1)], options)
   }
-  const save = (key: string) => (_id: string, ...values: string[]) => {
+  const save = (key: string) => (_id: string, ...values: unknown[]) => {
     state.log.push(`save ${key} ${values.join(` `)}`)
     const kept = state.inStage && state.lost !== key
     if (kept) state.saved[key] = values.join(` `)
     return Promise.resolve(kept)
   }
+  // As on the table: the checks' start sets the error and counts an attempt, the tag's save clears
+  // both. A retry keeps its error and count apart; a failure saves its error as `failed`.
   const ports: TagPorts = {
     scratch: { run, files: runtimeScratchFiles, home },
     github: ghCli(gh.exec),
-    // As on the table: the checks' start sets the error, the tag's save clears it.
     saves: {
       merged: save(`merged`),
       tagged: async (id, tag) => {
         const kept = await save(`tagged`)(id, tag)
-        if (kept) delete state.saved.error
+        if (kept) {
+          delete state.saved.error
+          delete state.saved.attempts
+        }
         return kept
       },
-      checking: (id) => save(`error`)(id, `checks`, STARTED),
-      error: save(`error`),
+      checking: async (id, attempts) =>
+        await save(`error`)(id, STARTED) && await save(`attempts`)(id, attempts),
+      retry: async (id, _stage, error, attempts) =>
+        await save(`error`)(id, error) && await save(`attempts`)(id, attempts),
+      fail: (id, _stage, error) => save(`failed`)(id, error),
+      clock: (id) => save(`clock`)(id),
     },
+    now: () => NOW,
   }
   return {
     gh,
@@ -206,10 +229,39 @@ const NAME = `release of ${REPO} 1.4.3`
 
 // --- bump-pr → checks ---
 
-Deno.test(`an unreadable bump PR is a line and leaves the release untouched`, () =>
+Deno.test(`an unreadable bump PR is a line and a wait that starts the release's clock`, () =>
   withRig(async (r) => {
     expect(await r.merge()).toEqual([`${NAME}: could not read ${PR}`])
+    expect(r.state.saved).toEqual({ clock: `` })
+    expect(r.merges()).toEqual([])
+    r.state.saved = {}
+    expect(await r.merge({ since: before(PENDING_MS - 1) })).toEqual([
+      `${NAME}: could not read ${PR}`,
+    ])
     expect(r.state.saved).toEqual({})
+  }))
+
+Deno.test(`a bump PR that waits 2 hours since the release entered bump-pr fails it`, () =>
+  withRig(async (r) => {
+    const since = before(PENDING_MS)
+    expect(await r.merge({ since })).toEqual([
+      `release of ${REPO} failed at bump-pr: could not read ${PR} after 2 hours`,
+    ])
+    r.gh.bumpViews.set(PR, view({ mergeable: `UNKNOWN` }))
+    await r.merge({ since })
+    expect(r.state.saved).toEqual({
+      failed: `the bump-pr step stopped: GitHub says ${PR} is UNKNOWN after 2 hours`,
+    })
+    r.gh.bumpViews.set(PR, view({ statusCheckRollup: [] }))
+    await r.merge({ since })
+    expect(r.state.saved.failed).toBe(
+      `the bump-pr step stopped: its head has no checks after 2 hours`,
+    )
+    r.gh.bumpViews.set(PR, view({ state: `MERGED` }))
+    await r.merge({ since })
+    expect(r.state.saved.failed).toBe(
+      `the bump-pr step stopped: ${PR} is merged, but GitHub gives no merge commit yet after 2 hours`,
+    )
     expect(r.merges()).toEqual([])
   }))
 
@@ -229,34 +281,34 @@ Deno.test(`a merged bump PR with no merge commit id is a line and leaves the rel
         `${NAME}: ${PR} is merged, but GitHub gives no merge commit yet`,
       ])
     }
-    expect(r.state.saved).toEqual({})
+    expect(r.state.saved).toEqual({ clock: `` })
   }))
 
-Deno.test(`a bump PR closed unmerged saves the error and stays at bump-pr`, () =>
+Deno.test(`a bump PR closed unmerged fails the release at once`, () =>
   withRig(async (r) => {
     r.gh.bumpViews.set(PR, view({ state: `CLOSED` }))
     expect(await r.merge()).toEqual([
-      `release of ${REPO} stopped at bump-pr: ${PR} was closed unmerged`,
+      `release of ${REPO} failed at bump-pr: ${PR} was closed unmerged`,
     ])
     expect(r.state.saved).toEqual({
-      error: `bump-pr the bump-pr step stopped: ${PR} was closed unmerged`,
+      failed: `the bump-pr step stopped: ${PR} was closed unmerged`,
     })
     expect(r.merges()).toEqual([])
   }))
 
-Deno.test(`a bump PR whose head moved from the pushed one saves the error and is not merged, open or merged`, () =>
+Deno.test(`a bump PR whose head moved from the pushed one fails the release and is not merged, open or merged`, () =>
   withRig(async (r) => {
     const why = `the bump-pr step stopped: the head of ${PR} moved from ${HEAD} to ${OTHER}`
     for (const state of [`OPEN`, `MERGED`]) {
       r.gh.bumpViews.set(PR, view({ state, headRefOid: OTHER, mergeCommit: { oid: r.squash } }))
       await r.merge()
-      expect({ state, saved: r.state.saved }).toEqual({ state, saved: { error: `bump-pr ${why}` } })
+      expect({ state, saved: r.state.saved }).toEqual({ state, saved: { failed: why } })
       r.state.saved = {}
     }
     expect(r.merges()).toEqual([])
   }))
 
-Deno.test(`a bump PR by someone else, a draft or a [WIP] title saves the error and is not merged`, () =>
+Deno.test(`a bump PR by someone else, a draft or a [WIP] title fails the release and is not merged`, () =>
   withRig(async (r) => {
     const cases: [Record<string, unknown>, string][] = [
       [{ author: { login: `stranger` } }, `the author of ${PR} is not spy4x`],
@@ -267,7 +319,7 @@ Deno.test(`a bump PR by someone else, a draft or a [WIP] title saves the error a
     for (const [over, why] of cases) {
       r.gh.bumpViews.set(PR, view(over))
       await r.merge()
-      expect(r.state.saved).toEqual({ error: `bump-pr the bump-pr step stopped: ${why}` })
+      expect(r.state.saved).toEqual({ failed: `the bump-pr step stopped: ${why}` })
       r.state.saved = {}
     }
     expect(r.merges()).toEqual([])
@@ -279,11 +331,11 @@ Deno.test(`a bump PR GitHub does not call mergeable waits with its state and is 
       r.gh.bumpViews.set(PR, view({ mergeable }))
       expect(await r.merge()).toEqual([`${NAME} waits: GitHub says ${PR} is ${mergeable}`])
     }
-    expect(r.state.saved).toEqual({})
+    expect(r.state.saved).toEqual({ clock: `` })
     expect(r.merges()).toEqual([])
   }))
 
-Deno.test(`a bump PR with a red check saves the error naming it and is not merged`, () =>
+Deno.test(`a bump PR with a red check fails the release, naming it, and is not merged`, () =>
   withRig(async (r) => {
     const url = `https://ci.example.com/repos/1/pipeline/5`
     r.gh.bumpViews.set(
@@ -296,10 +348,10 @@ Deno.test(`a bump PR with a red check saves the error naming it and is not merge
       }),
     )
     expect(await r.merge()).toEqual([
-      `release of ${REPO} stopped at bump-pr: red checks on ${PR}: ${url}`,
+      `release of ${REPO} failed at bump-pr: red checks on ${PR}: ${url}`,
     ])
     expect(r.state.saved).toEqual({
-      error: `bump-pr the bump-pr step stopped: red checks on ${PR}: ${url}`,
+      failed: `the bump-pr step stopped: red checks on ${PR}: ${url}`,
     })
     expect(r.merges()).toEqual([])
   }))
@@ -321,7 +373,7 @@ Deno.test(`a bump PR whose checks are unfinished, missing or required and not gr
       r.gh.bumpViews.set(pr, view({ statusCheckRollup }))
       expect(await r.merge({ repo, pr })).toEqual([`release of ${repo} 1.4.3 waits: ${why}`])
     }
-    expect(r.state.saved).toEqual({})
+    expect(r.state.saved).toEqual({ clock: `` })
     expect(r.merges()).toEqual([])
   }))
 
@@ -371,24 +423,29 @@ Deno.test(`a rerun after a crash between the merge and its save adopts the merge
     expect(r.merges().length).toBe(1)
   }))
 
-Deno.test(`a merge GitHub refuses saves the error with gh's message and stays at bump-pr`, () =>
+Deno.test(`a merge GitHub refuses saves gh's message as one attempt and stays at bump-pr`, () =>
   withRig(async (r) => {
     r.gh.bumpViews.set(PR, view())
     r.gh.mergeErrors.set(PR, `GraphQL: Head branch was modified`)
-    await r.merge()
-    expect(r.state.saved).toEqual({
-      error:
-        `bump-pr the bump-pr step stopped: gh pr merge failed: GraphQL: Head branch was modified`,
-    })
+    const why = `gh pr merge failed: GraphQL: Head branch was modified`
+    expect(await r.merge()).toEqual([
+      `release of ${REPO} stopped at bump-pr (attempt 1 of 3): ${why}`,
+    ])
+    expect(r.state.saved).toEqual({ error: `the bump-pr step stopped: ${why}`, attempts: `1` })
+    r.state.saved = {}
+    expect(await r.merge({ attempts: MAX_ATTEMPTS - 1 })).toEqual([
+      `release of ${REPO} failed at bump-pr: ${why}`,
+    ])
+    expect(r.state.saved).toEqual({ failed: `the bump-pr step stopped: ${why}` })
   }))
 
-Deno.test(`a release with no saved PR or head stops before any gh call`, () =>
+Deno.test(`a release with no saved PR or head fails before any gh call`, () =>
   withRig(async (r) => {
     await r.merge({ pr: null })
     await r.merge({ head: `x` })
     expect(r.gh.calls).toEqual([])
-    expect(r.state.saved.error).toBe(
-      `bump-pr the bump-pr step stopped: the saved PR or head is unreadable`,
+    expect(r.state.saved.failed).toBe(
+      `the bump-pr step stopped: the saved PR or head is unreadable`,
     )
   }))
 
@@ -434,34 +491,47 @@ Deno.test(`passing checks tag the squash commit, push the tag and move the relea
     expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
   }))
 
-Deno.test(`the checks' start is saved as the error before the first check, and the tag's save clears it`, () =>
+Deno.test(`the checks' start is saved as the error and one attempt before the first check, and the tag's save clears both`, () =>
   withRig(async (r) => {
     const seen: (string | undefined)[] = []
     r.state.check = () => {
-      seen.push(r.state.saved.error)
+      seen.push(`${r.state.saved.error} ${r.state.saved.attempts}`)
       return Promise.resolve(ok())
     }
-    await r.tag()
-    expect(seen).toEqual([`checks ${STARTED}`, `checks ${STARTED}`])
+    await r.tag({ attempts: 1 })
+    expect(seen).toEqual([`${STARTED} 2`, `${STARTED} 2`])
     const first = r.state.log.indexOf(r.checks()[0])
-    expect(r.state.log[first - 1]).toBe(`save error checks ${STARTED}`)
+    expect(r.state.log.slice(first - 2, first)).toEqual([
+      `save error ${STARTED}`,
+      `save attempts 2`,
+    ])
     expect(r.state.saved).toEqual({ tagged: `v1.4.3` })
   }))
 
-Deno.test(`a release with an error runs no check, answers no line, and only adopts its pushed tag`, () =>
+Deno.test(`a release whose checks started and did not finish runs them again while it has attempts left`, () =>
   withRig(async (r) => {
-    expect(await r.tag({ error: STARTED })).toEqual([])
-    expect(await r.tag({ error: STARTED, version: null })).toEqual([])
+    expect(await r.tag({ error: STARTED, attempts: MAX_ATTEMPTS - 1 })).toEqual([
+      `${NAME}: checked and pushed v1.4.3 at ${r.squash}`,
+    ])
+    expect(r.checks().length).toBe(2)
+    expect(r.state.log).toContain(`save attempts ${MAX_ATTEMPTS}`)
+    expect(r.state.saved).toEqual({ tagged: `v1.4.3` })
+  }))
+
+Deno.test(`a release whose checks did not finish three times fails, unless origin has its tag at the squash commit`, () =>
+  withRig(async (r) => {
+    const why = `the checks did not finish ${MAX_ATTEMPTS} times`
+    expect(await r.tag({ error: STARTED, attempts: MAX_ATTEMPTS })).toEqual([
+      `release of ${REPO} failed at checks: ${why}`,
+    ])
+    expect(r.state.saved).toEqual({ failed: `the checks step stopped: ${why}` })
     expect(r.checks()).toEqual([])
-    expect(r.state.saved).toEqual({})
-    await git(r.main, `tag`, `v1.4.3`, r.branch)
-    await git(r.main, `push`, `-q`, `origin`, `refs/tags/v1.4.3`)
-    expect(await r.tag({ error: STARTED })).toEqual([])
-    expect(r.state.saved).toEqual({})
-    await git(r.main, `push`, `-q`, `origin`, `:refs/tags/v1.4.3`)
+    r.state.saved = {}
     await git(r.main, `tag`, `-f`, `v1.4.3`, r.squash)
     await git(r.main, `push`, `-q`, `origin`, `refs/tags/v1.4.3`)
-    expect(await r.tag({ error: STARTED })).toEqual([`${NAME}: adopted v1.4.3 at ${r.squash}`])
+    expect(await r.tag({ error: STARTED, attempts: MAX_ATTEMPTS })).toEqual([
+      `${NAME}: adopted v1.4.3 at ${r.squash}`,
+    ])
     expect(r.state.saved).toEqual({ tagged: `v1.4.3` })
     expect(r.checks()).toEqual([])
   }))
@@ -482,77 +552,105 @@ Deno.test(`a rerun after a crash between the tag push and its save adopts the ta
     expect(await r.tag()).toEqual([`${NAME} left checks meanwhile`])
     expect(await r.tagOnOrigin(`v1.4.3`)).toBe(r.squash)
     // The crash leaves the checks' start as the row's error.
-    expect(r.state.saved).toEqual({ error: `checks ${STARTED}` })
+    expect(r.state.saved).toEqual({ error: STARTED, attempts: `1` })
     r.state.lost = ``
     expect(await r.tag({ error: STARTED })).toEqual([`${NAME}: adopted v1.4.3 at ${r.squash}`])
     expect(r.state.saved).toEqual({ tagged: `v1.4.3` })
     expect(r.checks().length).toBe(2)
   }))
 
-Deno.test(`a tag on origin at another commit saves the error and runs no check`, () =>
+Deno.test(`a tag on origin at another commit fails the release and runs no check`, () =>
   withRig(async (r) => {
     await git(r.main, `tag`, `v1.4.3`, r.branch)
     await git(r.main, `push`, `-q`, `origin`, `refs/tags/v1.4.3`)
     await r.tag()
     expect(r.state.saved).toEqual({
-      error:
-        `checks the checks step stopped: v1.4.3 exists on origin at ${r.branch}, not at ${r.squash}`,
+      failed: `the checks step stopped: v1.4.3 exists on origin at ${r.branch}, not at ${r.squash}`,
     })
     expect(r.checks()).toEqual([])
+    // A pass that died during the checks fails on it as well.
+    r.state.saved = {}
+    await r.tag({ error: STARTED, attempts: 1 })
+    expect(Object.keys(r.state.saved)).toEqual([`failed`])
   }))
 
-Deno.test(`a merge commit that is not on origin's main saves the error and runs no check`, () =>
+Deno.test(`a merge commit that is not on origin's main fails the release and runs no check`, () =>
   withRig(async (r) => {
     await r.tag({ mergeCommit: r.branch })
     expect(r.state.saved).toEqual({
-      error: `checks the checks step stopped: ${r.branch} is not on origin's main`,
+      failed: `the checks step stopped: ${r.branch} is not on origin's main`,
     })
     expect(r.checks()).toEqual([])
     expect(await r.tagOnOrigin(`v1.4.3`)).toBeNull()
     expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
   }))
 
-Deno.test(`a check that fails or runs out of time saves the error naming it, and no tag is pushed`, () =>
+Deno.test(`a check that fails or runs out of time fails the release, naming it, and no tag is pushed`, () =>
   withRig(async (r) => {
     r.state.check = (argv) =>
       Promise.resolve(argv.includes(`private-names`) ? failed(1, `found a private name`) : ok())
     await r.tag()
-    expect(r.state.saved).toEqual({
-      error: `checks the checks step stopped: the check deno task private-names ${
+    expect(r.state.saved.failed).toBe(
+      `the checks step stopped: the check deno task private-names ${
         join(r.home, `sync`, `code`, `ai-memory`, `private-names.txt`)
       } failed: found a private name`,
-    })
+    )
     r.state.saved = {}
     r.state.check = () => Promise.resolve(failed(124))
     await r.tag()
-    expect(r.state.saved).toEqual({
-      error:
-        `checks the checks step stopped: the check deno task check did not finish by its deadline`,
-    })
+    expect(r.state.saved.failed).toBe(
+      `the checks step stopped: the check deno task check did not finish by its deadline`,
+    )
     expect(await r.tagOnOrigin(`v1.4.3`)).toBeNull()
     expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
   }))
 
-Deno.test(`a tag push origin refuses saves the error and stays at checks`, () =>
+Deno.test(`a tag push origin refuses counts the started checks as the one attempt and stays at checks`, () =>
   withRig(async (r) => {
     const hook = join(r.bare, `hooks`, `pre-receive`)
     await Deno.writeTextFile(hook, `#!/bin/sh\necho refused by policy >&2\nexit 1\n`)
     await Deno.chmod(hook, 0o755)
-    await r.tag()
-    expect(Object.keys(r.state.saved)).toEqual([`error`])
-    expect(r.state.saved.error).toMatch(/^checks the checks step stopped: pushing the tag failed: /)
+    const lines = await r.tag()
+    expect(lines[0]).toMatch(
+      /^release of \S+ stopped at checks \(attempt 1 of 3\): pushing the tag/,
+    )
+    expect(Object.keys(r.state.saved)).toEqual([`error`, `attempts`])
+    expect(r.state.saved.error).toMatch(/^the checks step stopped: pushing the tag failed: /)
+    expect(r.state.saved.attempts).toBe(`1`)
     expect(await r.tagOnOrigin(`v1.4.3`)).toBeNull()
+    // On the third start, the same refusal fails the release.
+    r.state.saved = {}
+    await r.tag({ attempts: MAX_ATTEMPTS - 1 })
+    expect(r.state.saved.failed).toMatch(/^the checks step stopped: pushing the tag failed: /)
+    expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
   }))
 
-Deno.test(`unreadable tags on origin are a line and leave the release untouched`, () =>
+Deno.test(`a fetch that fails before the checks start is retried, and the third one fails the release`, () =>
   withRig(async (r) => {
-    await git(r.main, `remote`, `set-url`, `origin`, join(r.home, `missing.git`))
-    expect(await r.tag()).toEqual([`${NAME}: could not read its tags on origin`])
-    expect(r.state.saved).toEqual({})
+    r.state.broken = `fetch`
+    const why = `fetching main failed: fatal: fetch broke`
+    expect(await r.tag()).toEqual([`release of ${REPO} stopped at checks (attempt 1 of 3): ${why}`])
+    expect(r.state.saved).toEqual({ error: `the checks step stopped: ${why}`, attempts: `1` })
+    r.state.saved = {}
+    expect(await r.tag({ attempts: MAX_ATTEMPTS - 1 })).toEqual([
+      `release of ${REPO} failed at checks: ${why}`,
+    ])
     expect(r.checks()).toEqual([])
   }))
 
-Deno.test(`a malformed merge commit, version, tag or repository stops before any command`, () =>
+Deno.test(`unreadable tags on origin are a line and a wait, which fails the release after 2 hours`, () =>
+  withRig(async (r) => {
+    await git(r.main, `remote`, `set-url`, `origin`, join(r.home, `missing.git`))
+    expect(await r.tag()).toEqual([`${NAME}: could not read its tags on origin`])
+    expect(r.state.saved).toEqual({ clock: `` })
+    expect(r.checks()).toEqual([])
+    r.state.saved = {}
+    expect(await r.tag({ since: before(PENDING_MS) })).toEqual([
+      `release of ${REPO} failed at checks: could not read its tags on origin after 2 hours`,
+    ])
+  }))
+
+Deno.test(`a malformed merge commit, version, tag or repository fails the release before any command`, () =>
   withRig(async (r) => {
     const cases: [Partial<MergingRelease>, string][] = [
       [{ mergeCommit: null }, `the saved merge commit is no commit id`],
@@ -563,7 +661,7 @@ Deno.test(`a malformed merge commit, version, tag or repository stops before any
     ]
     for (const [over, why] of cases) {
       await r.tag(over)
-      expect(r.state.saved).toEqual({ error: `checks the checks step stopped: ${why}` })
+      expect(r.state.saved).toEqual({ failed: `the checks step stopped: ${why}` })
       r.state.saved = {}
     }
     expect(r.state.log.filter((line) => !line.startsWith(`save`))).toEqual([])

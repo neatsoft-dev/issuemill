@@ -35,8 +35,8 @@ import { adoptGates, sweepGates } from "./gate-sweep.ts"
 import type { GitHub } from "./github.ts"
 import { emptyParkHeld, emptyParkHold, idleHold, projectHeld, projectHold } from "./holds.ts"
 import {
-  AFTER_MERGE,
   afterMerge,
+  finishesAfterMerge,
   landedReason,
   landMerges,
   landReleases,
@@ -738,7 +738,7 @@ async function pass(
     }
     const ours = state.ours.has(item.issue)
     // Its issue closed with the merge, and the run only does the steps after it.
-    const found = landedReason(item) === AFTER_MERGE
+    const found = finishesAfterMerge(item)
       ? { stale: false }
       : await check(github, state.conditions, item, ours, state.now, direct)
     if (

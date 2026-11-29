@@ -9,13 +9,14 @@
  *
  * A rerun never repeats a part: a bump PR GitHub shows merged is adopted with its squash commit,
  * and a tag origin already has at the squash commit is adopted with no check run. Every save is
- * guarded by the row still being in the stage the step read. A stop saves the error and keeps the
- * stage. Right before the first check the row's error says the checks started, so a pass killed
- * mid-checks (the dispatcher's watchdog) leaves an error too. A `checks` row with an error runs
- * no check again, since each check may take 10 minutes: it only adopts a tag origin has at its
- * squash commit, a crash after the push, and is otherwise held. Retrying a
- * stopped release or handing it to a lead is spy4x/ringmaster#335; the tag's build and publish
- * follow in `release-publish.ts`.
+ * guarded by the row still being in the stage the step read. A stop the PR or the checks decide
+ * fails the row at once; a refused merge, fetch, scratch tree or push is retried, up to
+ * `MAX_ATTEMPTS` times; a wait fails past `PENDING_MS` (`release-stop.ts`). Right before the first
+ * check the row's error says the checks started, and that counts one attempt, so a pass killed
+ * mid-checks (the dispatcher's watchdog) leaves an error too. A `checks` row with that error first
+ * adopts a tag origin has at its squash commit, a crash after the push; otherwise it runs the
+ * checks again, or, after `MAX_ATTEMPTS` starts, fails. The tag's build and publish follow in
+ * `release-publish.ts`.
  *
  * The recipe was checked by `recipe.ts` when the row was recorded: each check is an argv array,
  * run as a child of `timeout`, never through a shell. GitHub's answers are checked by arktype
@@ -32,14 +33,18 @@ import type { Recipe } from "./recipe.ts"
 import { projectOf } from "./refs.ts"
 import { checkRepo, SHA, VERSION } from "./release-bump.ts"
 import {
-  inScratchTree,
-  pushRef,
-  safeBranch,
-  type ScratchPorts,
-  stepsOf,
-  StepStop,
-  TAIL_CHARS,
-} from "./scratch-tree.ts"
+  failRelease,
+  FinalStop,
+  MAX_ATTEMPTS,
+  reason,
+  retryRelease,
+  sqlStopSaves,
+  type StoppableRelease,
+  stopRelease,
+  type StopSaves,
+  waitRelease,
+} from "./release-stop.ts"
+import { inScratchTree, pushRef, safeBranch, type ScratchPorts, stepsOf } from "./scratch-tree.ts"
 import { liveProjects } from "./store.ts"
 
 /** How long one recipe check may run before `timeout` stops it. */
@@ -48,9 +53,7 @@ export const CHECK_MS = 600_000
 const CHECK_GRACE_MS = 10_000
 
 /** A release in `bump-pr` or `checks`, as {@link releasesAt} reads it. */
-export interface MergingRelease {
-  id: string
-  repo: string
+export interface MergingRelease extends StoppableRelease {
   issue: string
   recipe: Recipe
   version: string | null
@@ -64,16 +67,20 @@ export interface MergingRelease {
 /** The stages this step moves a release out of. */
 export type TagStage = `bump-pr` | `checks`
 
-/** Saves one finished part; each answers whether the row was still in the stage it left. */
-export interface TagSaves {
-  /** The bump PR merged as `commit`: `bump-pr` → `checks`, its error cleared. */
+/**
+ * Saves one finished part, or a stop; each answers whether the row was still in the stage it
+ * left. A save that moves the row on sets `since` now and `attempts` 0, and clears its error.
+ */
+export interface TagSaves extends StopSaves {
+  /** The bump PR merged as `commit`: `bump-pr` → `checks`. */
   merged(id: string, commit: string): Promise<boolean>
-  /** The tag `tag` pushed: `checks` → `tag-build`, `since` now, its error cleared. */
+  /** The tag `tag` pushed: `checks` → `tag-build`. */
   tagged(id: string, tag: string): Promise<boolean>
-  /** Right before the first check: saves on a `checks` row that its checks started now. */
-  checking(id: string): Promise<boolean>
-  /** Saves `error` on a row still in `stage`. */
-  error(id: string, stage: TagStage, error: string): Promise<boolean>
+  /**
+   * Right before the first check: saves on a `checks` row that its checks started now, as its
+   * `attempts`th try.
+   */
+  checking(id: string, attempts: number): Promise<boolean>
 }
 
 /** What the merge and the tag need from the host. */
@@ -81,6 +88,7 @@ export interface TagPorts {
   scratch: ScratchPorts
   github: Pick<GitHub, `bumpView` | `mergePull`>
   saves: TagSaves
+  now: () => Date
 }
 
 /**
@@ -90,7 +98,8 @@ export interface TagPorts {
 export async function releasesAt(sql: postgres.Sql, stage: TagStage): Promise<MergingRelease[]> {
   const live = await liveProjects(sql)
   const rows = await sql<MergingRelease[]>`
-    SELECT id, repo, issue, recipe, version, pr, head, merge_commit AS "mergeCommit", error
+    SELECT id, repo, issue, recipe, version, pr, head, merge_commit AS "mergeCommit", error,
+           attempts, since
       FROM queue_releases
      WHERE stage = ${stage}
      ORDER BY repo, created_at, id`
@@ -101,47 +110,33 @@ export async function releasesAt(sql: postgres.Sql, stage: TagStage): Promise<Me
 export function sqlTagSaves(sql: postgres.Sql, now: () => Date): TagSaves {
   const changed = (result: { count: number }) => result.count > 0
   return {
+    ...sqlStopSaves(sql, now),
     merged: async (id, commit) =>
       changed(
         await sql`UPDATE queue_releases SET stage = 'checks', merge_commit = ${commit},
-            error = NULL, updated_at = ${now()}
+            error = NULL, attempts = 0, since = ${now()}, updated_at = ${now()}
           WHERE id = ${id} AND stage = 'bump-pr'`,
       ),
     tagged: async (id, tag) =>
       changed(
         await sql`UPDATE queue_releases SET stage = 'tag-build', tag = ${tag}, since = ${now()},
-            error = NULL, updated_at = ${now()}
+            error = NULL, attempts = 0, updated_at = ${now()}
           WHERE id = ${id} AND stage = 'checks'`,
       ),
-    checking: async (id) =>
+    checking: async (id, attempts) =>
       changed(
         await sql`UPDATE queue_releases
-            SET error = ${checksStarted(now())}, updated_at = ${now()}
+            SET error = ${checksStarted(now())}, attempts = ${attempts}, updated_at = ${now()}
           WHERE id = ${id} AND stage = 'checks'`,
-      ),
-    error: async (id, stage, error) =>
-      changed(
-        await sql`UPDATE queue_releases SET error = ${error}, updated_at = ${now()}
-          WHERE id = ${id} AND stage = ${stage}`,
       ),
   }
 }
 
-/** The error a `checks` row holds while its checks run, so a killed pass never reruns them. */
-export const checksStarted = (at: Date) =>
-  `the checks step stopped: started at ${at.toISOString()} and did not finish`
+/** The start of the error a `checks` row holds while its checks run. */
+const CHECKS_STARTED = `the checks step stopped: started at `
 
-/** The text of a stop, on one line. */
-const reason = (error: unknown) =>
-  (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ` `)
-
-/** Saves the stop `error` of `r` in `stage` and answers its line. */
-async function stopped(ports: TagPorts, r: MergingRelease, stage: TagStage, error: unknown) {
-  const why = reason(error)
-  await ports.saves.error(r.id, stage, `the ${stage} step stopped: ${why}`.slice(0, TAIL_CHARS))
-    .catch(() => {})
-  return [`release of ${r.repo} stopped at ${stage}: ${why.slice(0, TAIL_CHARS)}`]
-}
+/** The error a `checks` row holds while its checks run, so a killed pass leaves a trace. */
+export const checksStarted = (at: Date) => `${CHECKS_STARTED}${at.toISOString()} and did not finish`
 
 /** The squash commit of a merged bump PR, or `null` when GitHub gives no commit id. */
 const squashOf = (view: { state: string; mergeCommit: { oid: string } | null }) =>
@@ -151,49 +146,58 @@ const squashOf = (view: { state: string; mergeCommit: { oid: string } | null }) 
  * Moves the `bump-pr` release `r` to `checks` and answers what happened, in lines. A bump PR
  * GitHub shows merged at the saved head is adopted; an open one is squash-merged at that head when
  * its checks are green, then read again for its squash commit. Never throws: an unreadable PR, a
- * state GitHub has not settled and unfinished checks are a line and leave the row as it is; a
- * closed PR, a moved head, a PR the tick would not merge, a red check and a refused merge save the
- * error, and the row stays `bump-pr`, judged again on the next pass.
+ * state GitHub has not settled and unfinished checks are a wait, which fails the row past
+ * `PENDING_MS` since it entered `bump-pr`; a refused merge is retried, up to `MAX_ATTEMPTS` times;
+ * a closed PR, a moved head, a PR the tick would not merge and a red check fail it at once.
  */
 export async function mergeBump(ports: TagPorts, r: MergingRelease): Promise<string[]> {
   const { github, saves } = ports
   const name = `release of ${r.repo} ${r.version}`
   const moved = [`${name} left bump-pr meanwhile`]
+  const wait = (why: string, line = `${name} waits: ${why}`) =>
+    waitRelease(saves, r, `bump-pr`, ports.now(), why, [line])
   try {
-    if (!r.pr || !SHA.test(r.head ?? ``)) throw new StepStop(`the saved PR or head is unreadable`)
+    if (!r.pr || !SHA.test(r.head ?? ``)) throw new Error(`the saved PR or head is unreadable`)
     const [pr, head] = [r.pr, r.head!]
     let view
     try {
       view = await github.bumpView(pr)
     } catch {
-      return [`${name}: could not read ${pr}`]
+      return await wait(`could not read ${pr}`, `${name}: could not read ${pr}`)
     }
-    if (view.state === `CLOSED`) throw new StepStop(`${pr} was closed unmerged`)
+    if (view.state === `CLOSED`) throw new Error(`${pr} was closed unmerged`)
     if (view.headRefOid !== head) {
-      throw new StepStop(`the head of ${pr} moved from ${head} to ${view.headRefOid.slice(0, 40)}`)
+      throw new Error(`the head of ${pr} moved from ${head} to ${view.headRefOid.slice(0, 40)}`)
     }
     if (view.state === `MERGED`) {
       const commit = squashOf(view)
-      if (!commit) return [`${name}: ${pr} is merged, but GitHub gives no merge commit yet`]
+      if (!commit) {
+        const why = `${pr} is merged, but GitHub gives no merge commit yet`
+        return await wait(why, `${name}: ${why}`)
+      }
       if (!await saves.merged(r.id, commit)) return moved
       return [`${name}: adopted the merge of ${pr} as ${commit}`]
     }
-    if (view.state !== `OPEN`) throw new StepStop(`${pr} is ${view.state.slice(0, 40)}`)
-    if (view.author?.login !== OWNER) throw new StepStop(`the author of ${pr} is not ${OWNER}`)
-    if (view.isDraft) throw new StepStop(`${pr} is a draft`)
-    if (view.title.startsWith(`[WIP]`)) throw new StepStop(`the title of ${pr} starts with [WIP]`)
+    if (view.state !== `OPEN`) throw new Error(`${pr} is ${view.state.slice(0, 40)}`)
+    if (view.author?.login !== OWNER) throw new Error(`the author of ${pr} is not ${OWNER}`)
+    if (view.isDraft) throw new Error(`${pr} is a draft`)
+    if (view.title.startsWith(`[WIP]`)) throw new Error(`the title of ${pr} starts with [WIP]`)
     if (view.mergeable !== `MERGEABLE`) {
-      return [`${name} waits: GitHub says ${pr} is ${view.mergeable.slice(0, 40)}`]
+      return await wait(`GitHub says ${pr} is ${view.mergeable.slice(0, 40)}`)
     }
     const rollup = view.statusCheckRollup ?? []
     const red = rollup.length > 0 ? redChecks(rollup) : null
     if (red) {
       const named = red.filter(Boolean).join(` `) || `${red.length} check(s)`
-      throw new StepStop(`red checks on ${pr}: ${named}`)
+      throw new Error(`red checks on ${pr}: ${named}`)
     }
     const hold = checksHold(r.repo, rollup)
-    if (hold) return [`${name} waits: ${hold}`]
-    await github.mergePull(pr, head)
+    if (hold) return await wait(hold)
+    try {
+      await github.mergePull(pr, head)
+    } catch (error) {
+      return await retryRelease(saves, r, `bump-pr`, reason(error))
+    }
     const after = await github.bumpView(pr).catch(() => null)
     const commit = after ? squashOf(after) : null
     if (!commit) {
@@ -202,7 +206,8 @@ export async function mergeBump(ports: TagPorts, r: MergingRelease): Promise<str
     if (!await saves.merged(r.id, commit)) return moved
     return [`${name}: merged ${pr} as ${commit}`]
   } catch (error) {
-    return await stopped(ports, r, `bump-pr`, error)
+    // Every stop here but the refused merge is one no retry fixes.
+    return await failRelease(saves, r, `bump-pr`, reason(error))
   }
 }
 
@@ -229,23 +234,27 @@ export function remoteTag(listed: string, tag: string): string | null {
  * already has at the squash commit is adopted; with none, a scratch worktree is made at the squash
  * commit, which must be on origin's main, each recipe check runs there in order, and the tag is
  * made on that commit and pushed, never forced. Right before the first check the row's error is
- * set to {@link checksStarted}; the tag's save clears it. Never throws: unreadable tags on origin
- * are a line and leave the row as it is; any other stop saves the error, and the row stays
- * `checks`. A row with an error only adopts the tag at the squash commit; anything else answers no
- * line and changes nothing.
+ * set to {@link checksStarted}, which counts one attempt; the tag's save clears it. Never throws:
+ * unreadable tags on origin are a wait, which fails the row past `PENDING_MS` since it entered
+ * `checks`; a failed check, a tag at another commit, a merge commit off main and malformed saved
+ * data fail it at once; a failed fetch, scratch tree or push is retried, up to `MAX_ATTEMPTS`
+ * times. A row whose checks started and did not finish adopts the tag at the squash commit, and
+ * otherwise runs them again, or fails after `MAX_ATTEMPTS` starts.
  */
 export async function checkAndTag(ports: TagPorts, r: MergingRelease): Promise<string[]> {
-  const { scratch } = ports
+  const { scratch, saves } = ports
   const name = `release of ${r.repo} ${r.version}`
   const left = `${name} left checks meanwhile`
+  // Once the start is saved, a stop counts no second attempt.
+  let started = false
   try {
     checkRepo(r.repo)
     const version = r.version ?? ``
-    if (!VERSION.test(version)) throw new StepStop(`the saved version is no x.y.z`)
+    if (!VERSION.test(version)) throw new FinalStop(`the saved version is no x.y.z`)
     const commit = r.mergeCommit ?? ``
-    if (!SHA.test(commit)) throw new StepStop(`the saved merge commit is no commit id`)
+    if (!SHA.test(commit)) throw new FinalStop(`the saved merge commit is no commit id`)
     const tag = r.recipe.tag.replaceAll(`{version}`, version)
-    if (!safeBranch(tag)) throw new StepStop(`${tag.slice(0, 120)} is no tag name`)
+    if (!safeBranch(tag)) throw new FinalStop(`${tag.slice(0, 120)} is no tag name`)
     const steps = stepsOf(scratch.run)
     const main = join(scratch.home, `sync`, `code`, r.repo.split(`/`)[1])
     const listed = await steps
@@ -261,12 +270,17 @@ export async function checkAndTag(ports: TagPorts, r: MergingRelease): Promise<s
         `refs/tags/${tag}^{}`,
       ])
       .catch(() => null)
-    if (!listed?.success) return r.error ? [] : [`${name}: could not read its tags on origin`]
+    if (!listed?.success) {
+      const why = `could not read its tags on origin`
+      return await waitRelease(saves, r, `checks`, ports.now(), why, [`${name}: ${why}`])
+    }
     const at = remoteTag(listed.stdout, tag)
-    // A held row only adopts the tag it pushed before a crash; it never runs a check again.
-    if (r.error && at !== commit) return []
+    // A pass that died during the checks: the tag it pushed is adopted below, else they rerun.
+    if (r.error?.startsWith(CHECKS_STARTED) && at !== commit && r.attempts >= MAX_ATTEMPTS) {
+      return await failRelease(saves, r, `checks`, `the checks did not finish ${r.attempts} times`)
+    }
     if (at !== null && at !== commit) {
-      throw new StepStop(`${tag} exists on origin at ${at.slice(0, 40)}, not at ${commit}`)
+      throw new FinalStop(`${tag} exists on origin at ${at.slice(0, 40)}, not at ${commit}`)
     }
     if (at === null) {
       const ref = `refs/ringmaster-next/release/${r.id}`
@@ -282,9 +296,10 @@ export async function checkAndTag(ports: TagPorts, r: MergingRelease): Promise<s
           `checking the merge commit is on main`,
           tree.git(`merge-base`, `--is-ancestor`, commit, ref),
         )
-        if (onMain.code === 1) throw new StepStop(`${commit} is not on origin's main`)
-        if (!onMain.success) throw new StepStop(`checking the merge commit is on main failed`)
-        if (!await ports.saves.checking(r.id)) return false
+        if (onMain.code === 1) throw new FinalStop(`${commit} is not on origin's main`)
+        if (!onMain.success) throw new Error(`checking the merge commit is on main failed`)
+        if (!await saves.checking(r.id, r.attempts + 1)) return false
+        started = true
         for (const check of r.recipe.checks) {
           const argv = fill(scratch.home, check, version)
           const bounded = [`timeout`, `--kill-after=5s`, `${CHECK_MS / 1000}s`, ...argv]
@@ -293,7 +308,9 @@ export async function checkAndTag(ports: TagPorts, r: MergingRelease): Promise<s
             bounded,
             CHECK_MS + CHECK_GRACE_MS,
             tree.dir,
-          )
+          ).catch((error) => {
+            throw new FinalStop(reason(error))
+          })
         }
         await steps.step(`tagging the merge commit`, tree.git(`tag`, `-f`, tag, commit))
         await pushRef(scratch, steps, tree, `refs/tags/${tag}`, `pushing the tag`)
@@ -304,8 +321,10 @@ export async function checkAndTag(ports: TagPorts, r: MergingRelease): Promise<s
     if (!await ports.saves.tagged(r.id, tag)) return [left]
     return [`${name}: ${at ? `adopted` : `checked and pushed`} ${tag} at ${commit}`]
   } catch (error) {
-    if (r.error) return []
-    return await stopped(ports, r, `checks`, error)
+    if (started && !(error instanceof FinalStop)) {
+      return await retryRelease(saves, r, `checks`, reason(error), r.attempts + 1)
+    }
+    return await stopRelease(saves, r, `checks`, error)
   }
 }
 
@@ -319,10 +338,10 @@ export type ReleaseTags = () => Promise<string[]>
  */
 export function releaseTagger(
   sql: postgres.Sql,
-  ports: Omit<TagPorts, `saves`>,
+  ports: Omit<TagPorts, `saves` | `now`>,
   now: () => Date,
 ): ReleaseTags {
-  const all = { ...ports, saves: sqlTagSaves(sql, now) }
+  const all = { ...ports, saves: sqlTagSaves(sql, now), now }
   return async () => {
     const lines: string[] = []
     try {

@@ -11,6 +11,7 @@ import {
   landMerges,
   landReleases,
   RELEASE_RECORDED,
+  RELEASE_STOPPED,
 } from "./landed.ts"
 import { type QueueItem, QueueStatus, type RunMerge } from "./queue.ts"
 import { repoOf } from "./refs.ts"
@@ -458,6 +459,7 @@ const cut = (over: Partial<CutRelease> = {}): CutRelease => ({
   tag: `v1.4.3`,
   stage: `done`,
   after: null,
+  error: null,
   ...over,
 })
 
@@ -548,18 +550,78 @@ Deno.test(`an item whose releases are done with no after steps and an open issue
   )
 })
 
-Deno.test(`an item with a release still unfinished, failed or resolved stays waiting on it`, async () => {
-  for (
-    const stage of [`queued`, `bump-pr`, `checks`, `tag-build`, `publish`, `failed`, `resolved`]
-  ) {
+Deno.test(`an item with a release still unfinished stays waiting on it, a failed one among them too`, async () => {
+  for (const stage of [`queued`, `bump-pr`, `checks`, `tag-build`, `publish`]) {
     const { row, lines, updates, fake } = await settle({
-      releases: [cut({ after: `bump the pins` }), cut({ stage })],
+      releases: [cut({ stage: `failed` }), cut({ stage })],
       issue: `closed`,
     })
     expect(row.reason).toBe(RELEASE_RECORDED)
     expect(row.rank).toBe(4)
     expect([lines, updates, fake.calls]).toEqual([[], [], []])
   }
+})
+
+Deno.test(`an item whose releases all ended, one failed, goes to a lead with each one's state and the way out`, async () => {
+  const failed = cut({
+    repo: `spy4x/ts-libs`,
+    version: `2.0.0`,
+    pr: `spy4x/ts-libs#3`,
+    tag: null,
+    stage: `failed`,
+    after: `bump the pins of financy`,
+    error: `the checks step stopped: the check deno task check failed: lint`,
+  })
+  const early = cut({
+    repo: `spy4x/oko`,
+    version: null,
+    pr: null,
+    tag: null,
+    stage: `resolved`,
+    error: `the queued step stopped: the saved version is no x.y.z`,
+  })
+  const { row, lines, fake } = await settle({ releases: [cut(), failed, early], issue: `closed` })
+  expect(row.status).toBe(QueueStatus.Queued)
+  expect(row.reason).toBe(RELEASE_STOPPED)
+  expect(row.rank).toBe(0)
+  expect(row.handoff).toContain(`## Handoff\n\nThe earlier run's notes.`)
+  expect(row.handoff).toContain(
+    `## Release in code stopped\n\nThe tick stopped releasing in code. Finish each stopped ` +
+      `release by hand from the step its error names, so its version shows on JSR, then do what ` +
+      `is after it; or close its bump PR unmerged to abandon it. Until then the tick opens no ` +
+      `other release of that repository.\n\n` +
+      `- The tick released spy4x/preact-components 1.4.3 in code ` +
+      `(https://github.com/spy4x/preact-components/pull/7, tag v1.4.3); nothing after it\n\n` +
+      `- spy4x/ts-libs (failed): the checks step stopped: the check deno task check failed: ` +
+      `lint. State: version 2.0.0, branch release/v2.0.0, bump PR ` +
+      `https://github.com/spy4x/ts-libs/pull/3, tag not made, after it: bump the pins of ` +
+      `financy.\n\n` +
+      `- spy4x/oko (resolved): the queued step stopped: the saved version is no x.y.z. State: ` +
+      `version not chosen, branch none, bump PR none, tag not made, after it: nothing.`,
+  )
+  expect(lines).toEqual([`landed: ${ISSUE}: ${RELEASE_STOPPED}`])
+  // No issue read: the lead finishes the release whatever its issue's state.
+  expect(fake.calls).toEqual([])
+  const rows = {
+    items: new Map([[ISSUE, row]]),
+    changed: new Set<string>(),
+    handoffGone: new Set<string>(),
+  }
+  expect(afterMerge(rows)).toEqual([ISSUE])
+  expect(landedReason(row)).toBe(RELEASE_STOPPED)
+})
+
+Deno.test(`an item whose every release was resolved goes to a lead too`, async () => {
+  const { row } = await settle({ releases: [cut({ stage: `resolved` })], issue: `closed` })
+  expect(row.reason).toBe(RELEASE_STOPPED)
+  expect(row.handoff).not.toContain(`Until then`)
+})
+
+Deno.test(`a release that failed before its bump PR existed is not said to hold its repository`, async () => {
+  const releases = [cut({ stage: `failed`, pr: null, error: `the queued step stopped: x` })]
+  const { row } = await settle({ releases, issue: `closed` })
+  expect(row.reason).toBe(RELEASE_STOPPED)
+  expect(row.handoff).not.toContain(`Until then`)
 })
 
 Deno.test(`an item of a project in shadow mode, or not waiting on its releases, is not settled`, async () => {

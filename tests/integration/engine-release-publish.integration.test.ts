@@ -233,17 +233,18 @@ Deno.test(`a rerun after a crash between the comment and the save posts no secon
   })
 })
 
-Deno.test(`a failed tag build saves its error once and keeps tag-build`, async () => {
+Deno.test(`a failed tag build fails the release once`, async () => {
   await withSchema(async (sql) => {
     const id = await release(sql, `tag-build`, { pipeline: PIPELINE })
     const gh = fakeGh()
     const { reads } = readsOf({ found: null, status: `failure`, published: true })
     const pass = releasePublisher(sql, { reads, github: ghCli(gh.exec) }, () => LATER)
     expect(await pass()).toEqual([
-      `release of ${UI} stopped at tag-build: ${PIPELINE} ended failure`,
+      `release of ${UI} failed at tag-build: ${PIPELINE} ended failure`,
     ])
     expect(await row(sql, id)).toMatchObject({
-      stage: `tag-build`,
+      stage: `failed`,
+      since: LATER,
       error: `the tag-build step stopped: ${PIPELINE} ended failure`,
     })
     expect(await pass()).toEqual([])

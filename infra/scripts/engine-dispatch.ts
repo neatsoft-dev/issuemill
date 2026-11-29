@@ -12,7 +12,8 @@
  * (`merge-main.ts`), both in `~/.local/state/ringmaster-next/pins`, where a recorded release's
  * bump (`release-bump.ts`) also runs its recipe under `timeout` after reading `jsr.io`, and its
  * checks before the tag (`release-tag.ts`), before it watches the tag's build and JSR and says on
- * the issue that the release is out (`release-publish.ts`), and
+ * the issue that the release is out (`release-publish.ts`); a failed release is resolved once its
+ * bump PR is closed or its version is on JSR (`release-stop.ts`), and
  * `gitleaks`, which scans the urgent push of a live project's red main (`live-red-main.ts`) before it goes to
  * `ntfy-cloud.antonshubin.com`, the host of `NTFY_URL` in the accounts file. It reads the deploy
  * marker (`deploy-marker.ts`) and starts and merges nothing while a deploy runs. Under its unit's
@@ -42,6 +43,7 @@ import { mergeMainer } from "../../libs/server/engine-queue/merge-main.ts"
 import { pinBumper } from "../../libs/server/engine-queue/pin-bump.ts"
 import { releaseBumper } from "../../libs/server/engine-queue/release-bump.ts"
 import { releasePublisher } from "../../libs/server/engine-queue/release-publish.ts"
+import { releaseResolver } from "../../libs/server/engine-queue/release-stop.ts"
 import { releaseTagger } from "../../libs/server/engine-queue/release-tag.ts"
 import { runtimeScratchFiles } from "../../libs/server/engine-queue/scratch-tree.ts"
 import {
@@ -176,9 +178,20 @@ export async function main(signal: AbortSignal): Promise<number> {
       { reads: { ...tick.conditions, tagPipeline: hostTagPipeline() }, github: tick.github },
       () => new Date(),
     )
-    // The merge and tag first, so one pass can merge a bump PR and tag it; the tag's build and
-    // publish next, which watch the tags of earlier passes.
-    const bumps = async () => [...await tagger(), ...await publisher(), ...await bumper()]
+    const resolver = releaseResolver(
+      sql,
+      { github: tick.github, jsrPublished: tick.conditions.jsrPublished },
+      () => new Date(),
+    )
+    // The failed releases first, so one resolved this pass lets the next bump of its repository
+    // open; the merge and tag next, so one pass can merge a bump PR and tag it; the tag's build
+    // and publish next, which watch the tags of earlier passes.
+    const bumps = async () => [
+      ...await resolver(),
+      ...await tagger(),
+      ...await publisher(),
+      ...await bumper(),
+    ]
     const starter = hostStarter(sql, home)
     const push = hostPusher(sql, processEnv)
     const recordAccounts = accountsRecorder({

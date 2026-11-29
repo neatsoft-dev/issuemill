@@ -10,9 +10,9 @@
  *
  * A rerun never repeats a part: a saved pipeline is read again, never looked up twice, and a
  * comment already on the issue is not posted again. Every save is guarded by the row still being
- * in the stage the step read. A pipeline that ended any way but green saves the error and keeps the
- * stage; a tag pipeline is never restarted, since a release build may have published part. Time
- * limits, retries and handing a stopped release to a lead are spy4x/ringmaster#335.
+ * in the stage the step read. A pipeline that ended any way but green fails the row at once; a tag
+ * pipeline is never restarted, since a release build may have published part. Every other wait
+ * fails it past `WATCH_MS` in `tag-build` or `PUBLISH_MS` in `publish` (`release-stop.ts`).
  *
  * Woodpecker's and JSR's answers are untrusted and read through `wakes.ts`: each is cut at
  * `ANSWER_MAX_BYTES`, has a deadline and checked by arktype, and the token goes only to
@@ -25,14 +25,21 @@ import type { GitHub } from "./github.ts"
 import type { Recipe } from "./recipe.ts"
 import { projectOf, pullUrl } from "./refs.ts"
 import { VERSION } from "./release-bump.ts"
-import { safeBranch, StepStop, TAIL_CHARS } from "./scratch-tree.ts"
+import {
+  failRelease,
+  reason,
+  sqlStopSaves,
+  stopError,
+  type StoppableRelease,
+  type StopSaves,
+  waitRelease,
+} from "./release-stop.ts"
+import { safeBranch, TAIL_CHARS } from "./scratch-tree.ts"
 import { liveProjects } from "./store.ts"
 import { type ConditionReads, OWNER_ACTION, pipelineAddress, RUNNING } from "./wakes.ts"
 
 /** A release in `tag-build` or `publish`, as {@link publishingAt} reads it. */
-export interface PublishingRelease {
-  id: string
-  repo: string
+export interface PublishingRelease extends StoppableRelease {
   issue: string
   recipe: Recipe
   version: string | null
@@ -47,15 +54,15 @@ export interface PublishingRelease {
 /** The stages this step moves a release out of. */
 export type PublishStage = `tag-build` | `publish`
 
-/** Saves one finished part; each answers whether the row was still in the stage it left. */
-export interface PublishSaves {
+/** Saves one finished part, or a stop; each answers whether the row was still in its stage. */
+export interface PublishSaves extends StopSaves {
   /** The tag's pipeline found at `url`, saved on a `tag-build` row. */
   pipeline(id: string, url: string): Promise<boolean>
-  /** The tag build passed: `tag-build` → `publish`, `since` now, its error cleared. */
+  /** The tag build passed: `tag-build` → `publish`, `since` now, `attempts` 0, no error. */
   built(id: string): Promise<boolean>
   /** Every package is on JSR: `publish` → `done`, its error cleared. */
   published(id: string): Promise<boolean>
-  /** Saves `error` on a row still in `stage`. */
+  /** Saves `error` on a row still in `stage`: a pipeline that waits on the owner. */
   error(id: string, stage: PublishStage, error: string): Promise<boolean>
 }
 
@@ -70,6 +77,7 @@ export interface PublishPorts {
   reads: PublishReads
   github: Pick<GitHub, `viewIssue` | `commentIssue`>
   saves: PublishSaves
+  now: () => Date
 }
 
 /** The releases in `stage` whose issue's project is live, by repository. */
@@ -79,7 +87,7 @@ export async function publishingAt(
 ): Promise<PublishingRelease[]> {
   const live = await liveProjects(sql)
   const rows = await sql<PublishingRelease[]>`
-    SELECT id, repo, issue, recipe, version, pr, tag, pipeline, error
+    SELECT id, repo, issue, recipe, version, pr, tag, pipeline, error, attempts, since
       FROM queue_releases
      WHERE stage = ${stage}
      ORDER BY repo, created_at, id`
@@ -90,6 +98,7 @@ export async function publishingAt(
 export function sqlPublishSaves(sql: postgres.Sql, now: () => Date): PublishSaves {
   const changed = (result: { count: number }) => result.count > 0
   return {
+    ...sqlStopSaves(sql, now),
     pipeline: async (id, url) =>
       changed(
         await sql`UPDATE queue_releases SET pipeline = ${url}, updated_at = ${now()}
@@ -98,12 +107,13 @@ export function sqlPublishSaves(sql: postgres.Sql, now: () => Date): PublishSave
     built: async (id) =>
       changed(
         await sql`UPDATE queue_releases SET stage = 'publish', since = ${now()}, error = NULL,
-            updated_at = ${now()}
+            attempts = 0, updated_at = ${now()}
           WHERE id = ${id} AND stage = 'tag-build'`,
       ),
     published: async (id) =>
       changed(
-        await sql`UPDATE queue_releases SET stage = 'done', error = NULL, updated_at = ${now()}
+        await sql`UPDATE queue_releases SET stage = 'done', error = NULL, attempts = 0, since = ${now()},
+            updated_at = ${now()}
           WHERE id = ${id} AND stage = 'publish'`,
       ),
     error: async (id, stage, error) =>
@@ -114,33 +124,13 @@ export function sqlPublishSaves(sql: postgres.Sql, now: () => Date): PublishSave
   }
 }
 
-/** The text of a stop, on one line. */
-const reason = (error: unknown) =>
-  (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ` `)
-
-/**
- * Saves the stop `error` of `r` in `stage` and answers its line; a row that already holds that
- * error, a pipeline that ended the same way on an earlier pass, gets no save and no line.
- */
-async function stopped(
-  ports: PublishPorts,
-  r: PublishingRelease,
-  stage: PublishStage,
-  error: unknown,
-) {
-  const why = reason(error)
-  const saved = `the ${stage} step stopped: ${why}`.slice(0, TAIL_CHARS)
-  if (r.error === saved) return []
-  await ports.saves.error(r.id, stage, saved).catch(() => {})
-  return [`release of ${r.repo} stopped at ${stage}: ${why.slice(0, TAIL_CHARS)}`]
-}
-
 /**
  * Moves the `tag-build` release `r` to `publish` and answers what happened, in lines. With no saved
  * pipeline, the one Woodpecker lists for the tag is saved first. A pipeline that passed moves the
- * row on. Never throws: a pipeline not listed yet or unreadable is a line, and a running one no
- * line, both leaving the row as it is; a pipeline that ended any other way saves the error (the
- * owner's action for one waiting on approval), and the row stays `tag-build`.
+ * row on. Never throws: a pipeline not listed yet or unreadable is a line, a running one no line,
+ * and one waiting on the owner's approval saves that once; each is a wait, which fails the row
+ * past `WATCH_MS` since it entered `tag-build`. A pipeline that ended any other way and malformed
+ * saved data fail it at once.
  */
 export async function watchTagBuild(
   ports: PublishPorts,
@@ -149,30 +139,44 @@ export async function watchTagBuild(
   const { reads, saves } = ports
   const name = `release of ${r.repo} ${r.version}`
   const left = [`${name} left tag-build meanwhile`]
+  const wait = (why: string, line: string[]) =>
+    waitRelease(saves, r, `tag-build`, ports.now(), why, line)
   try {
     let pipeline = r.pipeline === null ? null : pipelineAddress(r.pipeline)
     if (r.pipeline !== null && pipeline === null) {
-      throw new StepStop(`the saved pipeline is no Woodpecker pipeline`)
+      throw new Error(`the saved pipeline is no Woodpecker pipeline`)
     }
     if (pipeline === null) {
-      if (!r.tag || !safeBranch(r.tag)) throw new StepStop(`the saved tag is no tag name`)
+      if (!r.tag || !safeBranch(r.tag)) throw new Error(`the saved tag is no tag name`)
       pipeline = await reads.tagPipeline(r.repo, r.tag).catch(() => null)
-      if (pipeline === null) return [`${name}: Woodpecker lists no pipeline of ${r.tag} yet`]
+      if (pipeline === null) {
+        const why = `Woodpecker lists no pipeline of ${r.tag} yet`
+        return await wait(why, [`${name}: ${why}`])
+      }
       if (!await saves.pipeline(r.id, pipeline)) return left
     }
     const status = await reads.pipelineStatus(pipeline).catch(() => null)
-    if (status === null) return [`${name}: could not read ${pipeline}`]
-    if (RUNNING.includes(status)) return []
+    if (status === null) {
+      return await wait(`could not read ${pipeline}`, [`${name}: could not read ${pipeline}`])
+    }
+    if (RUNNING.includes(status)) return await wait(`${pipeline} is ${status}`, [])
     if (status === `success`) {
       if (!await saves.built(r.id)) return left
       return [`${name}: the tag build ${pipeline} passed`]
     }
     if (OWNER_ACTION.includes(status)) {
-      throw new StepStop(`${pipeline} is ${status}: approving the pipeline is the owner's action`)
+      const why = `${pipeline} is ${status}: approving the pipeline is the owner's action`
+      const lines = await wait(why, [])
+      if (lines.length > 0) return lines
+      // Said once: a row that already holds this error gets no save and no line.
+      const error = stopError(`tag-build`, why)
+      if (r.error === error) return []
+      await saves.error(r.id, `tag-build`, error).catch(() => false)
+      return [`release of ${r.repo} waits at tag-build: ${why.slice(0, TAIL_CHARS)}`]
     }
-    throw new StepStop(`${pipeline} ended ${status}`)
+    throw new Error(`${pipeline} ended ${status}`)
   } catch (error) {
-    return await stopped(ports, r, `tag-build`, error)
+    return await failRelease(saves, r, `tag-build`, reason(error))
   }
 }
 
@@ -207,31 +211,35 @@ async function announce(
 /**
  * Moves the `publish` release `r` to `done` and answers what happened, in lines: once JSR shows
  * every package of its recipe at its version, one comment on its issue ({@link announce}) and the
- * save. Never throws: a package JSR does not show yet is a line naming it and leaves the row as it
- * is; a saved version that is no `x.y.z` saves the error, and the row stays `publish`.
+ * save. Never throws: a package JSR does not show yet is a line naming it, a wait which fails the
+ * row past `PUBLISH_MS` since it entered `publish`; a saved version that is no `x.y.z` fails it at
+ * once.
  */
 export async function confirmPublish(
   ports: PublishPorts,
   r: PublishingRelease,
 ): Promise<string[]> {
   const { reads, saves } = ports
+  const version = r.version ?? ``
+  if (!VERSION.test(version)) {
+    return await failRelease(saves, r, `publish`, `the saved version is no x.y.z`)
+  }
+  const missing: string[] = []
+  for (const name of r.recipe.jsr) {
+    const shown = await reads.jsrPublished(`jsr:${name}@${version}`).catch(() => false)
+    if (!shown) missing.push(name)
+  }
+  const name = `release of ${r.repo} ${version}`
+  if (missing.length > 0) {
+    const why = `JSR does not show ${missing.join(`, `)} at ${version} yet`
+    return await waitRelease(saves, r, `publish`, ports.now(), why, [`${name}: ${why}`])
+  }
   try {
-    const version = r.version ?? ``
-    if (!VERSION.test(version)) throw new StepStop(`the saved version is no x.y.z`)
-    const missing: string[] = []
-    for (const name of r.recipe.jsr) {
-      const shown = await reads.jsrPublished(`jsr:${name}@${version}`).catch(() => false)
-      if (!shown) missing.push(name)
-    }
-    const name = `release of ${r.repo} ${version}`
-    if (missing.length > 0) {
-      return [`${name}: JSR does not show ${missing.join(`, `)} at ${version} yet`]
-    }
     const lines = await announce(ports.github, r, version)
     if (!await saves.published(r.id)) return [...lines, `${name} left publish meanwhile`]
     return [`released ${r.repo} ${version} in code`, ...lines]
   } catch (error) {
-    return await stopped(ports, r, `publish`, error)
+    return [`${name} not saved as done: ${reason(error).slice(0, TAIL_CHARS)}`]
   }
 }
 
@@ -245,10 +253,10 @@ export type ReleasePublishes = () => Promise<string[]>
  */
 export function releasePublisher(
   sql: postgres.Sql,
-  ports: Omit<PublishPorts, `saves`>,
+  ports: Omit<PublishPorts, `saves` | `now`>,
   now: () => Date,
 ): ReleasePublishes {
-  const all = { ...ports, saves: sqlPublishSaves(sql, now) }
+  const all = { ...ports, saves: sqlPublishSaves(sql, now), now }
   return async () => {
     const lines: string[] = []
     try {

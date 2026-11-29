@@ -8,6 +8,7 @@ import {
   type PublishStage,
   watchTagBuild,
 } from "./release-publish.ts"
+import { PUBLISH_MS, WATCH_MS } from "./release-stop.ts"
 
 /**
  * The build and publish of a release (`release-publish.ts`) against faked Woodpecker, JSR and
@@ -20,6 +21,10 @@ const ISSUE = `spy4x/ringmaster-next#9`
 const PIPELINE = `https://ci.antonshubin.com/repos/15/pipeline/51`
 const BODY = `<!-- agent -->\nReleased ${REPO} 1.4.3 in code: ` +
   `https://github.com/${REPO}/pull/7, tag v1.4.3.`
+/** The time of every pass; a release entered its stage then, unless a test says otherwise. */
+const NOW = new Date(`2026-11-29T10:00:00Z`)
+/** A time `ms` before {@link NOW}. */
+const before = (ms: number) => new Date(NOW.getTime() - ms)
 
 /** A release of {@link REPO} 1.4.3, tagged `v1.4.3`, of two JSR packages. */
 const release = (over: Partial<PublishingRelease> = {}): PublishingRelease => ({
@@ -37,6 +42,8 @@ const release = (over: Partial<PublishingRelease> = {}): PublishingRelease => ({
   tag: `v1.4.3`,
   pipeline: null,
   error: null,
+  attempts: 0,
+  since: NOW,
   ...over,
 })
 
@@ -98,7 +105,11 @@ function portsOf(setup: Setup = {}) {
       built: (id) => save(`built`, id),
       published: (id) => save(`published`, id),
       error: (id, stage: PublishStage, error) => save(`error`, id, stage, error),
+      retry: (id, stage, error, attempts) => save(`retry`, id, stage, error, attempts),
+      fail: (id, stage, error) => save(`fail`, id, stage, error),
+      clock: (id, stage) => save(`clock`, id, stage),
     },
+    now: () => NOW,
   }
   return { ports, saves, comments, reads }
 }
@@ -144,37 +155,59 @@ Deno.test(`an unreadable pipeline is a line and leaves the release untouched`, a
   expect(saves).toEqual([])
 })
 
-Deno.test(`a tag build that failed, was killed or errored saves the error naming its status and keeps tag-build`, async () => {
+Deno.test(`a tag build that failed, was killed or errored fails the release at once, naming its status`, async () => {
   for (const status of [`failure`, `killed`, `error`]) {
     const { ports, saves } = portsOf({ status })
     const lines = await watchTagBuild(ports, release({ pipeline: PIPELINE }))
     const error = `the tag-build step stopped: ${PIPELINE} ended ${status}`
-    expect(saves).toEqual([[`error`, ID, `tag-build`, error]])
+    expect(saves).toEqual([[`fail`, ID, `tag-build`, error]])
     expect(lines).toEqual([
-      `release of ${REPO} stopped at tag-build: ${PIPELINE} ended ${status}`,
+      `release of ${REPO} failed at tag-build: ${PIPELINE} ended ${status}`,
     ])
   }
 })
 
-Deno.test(`a blocked or declined tag build saves that approving it is the owner's action`, async () => {
+Deno.test(`a blocked or declined tag build saves once that approving it is the owner's action, and waits`, async () => {
   for (const status of [`blocked`, `declined`]) {
     const { ports, saves } = portsOf({ status })
-    await watchTagBuild(ports, release({ pipeline: PIPELINE }))
-    expect(saves).toEqual([[
-      `error`,
-      ID,
-      `tag-build`,
-      `the tag-build step stopped: ${PIPELINE} is ${status}: approving the pipeline is the ` +
-      `owner's action`,
-    ]])
+    const error = `the tag-build step stopped: ${PIPELINE} is ${status}: approving the pipeline ` +
+      `is the owner's action`
+    expect(await watchTagBuild(ports, release({ pipeline: PIPELINE }))).toHaveLength(1)
+    expect(saves).toEqual([[`error`, ID, `tag-build`, error]])
+    expect(await watchTagBuild(ports, release({ pipeline: PIPELINE, error }))).toEqual([])
+    expect(saves).toHaveLength(1)
   }
 })
 
-Deno.test(`a failed tag build already saved is not saved or said again`, async () => {
-  const { ports, saves } = portsOf({ status: `failure` })
-  const error = `the tag-build step stopped: ${PIPELINE} ended failure`
-  expect(await watchTagBuild(ports, release({ pipeline: PIPELINE, error }))).toEqual([])
-  expect(saves).toEqual([])
+Deno.test(`every wait of a tag build fails the release 3 hours after it entered tag-build`, async () => {
+  const cases: [Setup, Partial<PublishingRelease>, string][] = [
+    [{ found: null }, {}, `Woodpecker lists no pipeline of v1.4.3 yet`],
+    [{ status: null }, { pipeline: PIPELINE }, `could not read ${PIPELINE}`],
+    [{ status: `pending` }, { pipeline: PIPELINE }, `${PIPELINE} is pending`],
+    [{ status: `running` }, { pipeline: PIPELINE }, `${PIPELINE} is running`],
+    [
+      { status: `blocked` },
+      { pipeline: PIPELINE },
+      `${PIPELINE} is blocked: approving the pipeline is the owner's action`,
+    ],
+  ]
+  for (const [setup, over, why] of cases) {
+    const early = portsOf(setup)
+    await watchTagBuild(early.ports, release({ ...over, since: before(WATCH_MS - 1) }))
+    expect(early.saves.filter((save) => save[0] === `fail`)).toEqual([])
+    const { ports, saves } = portsOf(setup)
+    const lines = await watchTagBuild(ports, release({ ...over, since: before(WATCH_MS) }))
+    expect(lines).toEqual([`release of ${REPO} failed at tag-build: ${why} after 3 hours`])
+    expect(saves).toEqual([
+      [`fail`, ID, `tag-build`, `the tag-build step stopped: ${why} after 3 hours`],
+    ])
+  }
+})
+
+Deno.test(`a tag-build release with no clock yet starts it on its first wait`, async () => {
+  const { ports, saves } = portsOf({ status: `running` })
+  expect(await watchTagBuild(ports, release({ pipeline: PIPELINE, since: null }))).toEqual([])
+  expect(saves).toEqual([[`clock`, ID, `tag-build`]])
 })
 
 Deno.test(`a release that left tag-build meanwhile says so`, async () => {
@@ -185,12 +218,12 @@ Deno.test(`a release that left tag-build meanwhile says so`, async () => {
     .toEqual([`release of ${REPO} 1.4.3 left tag-build meanwhile`])
 })
 
-Deno.test(`a saved pipeline on another host or a malformed tag saves the error and reads nothing`, async () => {
+Deno.test(`a saved pipeline on another host or a malformed tag fails the release and reads nothing`, async () => {
   for (const over of [{ pipeline: `https://ci.example.com/repos/1/pipeline/2` }, { tag: `-x y` }]) {
     const { ports, saves, reads } = portsOf()
     await watchTagBuild(ports, release(over))
     expect(reads).toEqual([])
-    expect(saves.map((save) => save[0])).toEqual([`error`])
+    expect(saves.map((save) => save[0])).toEqual([`fail`])
   }
 })
 
@@ -212,6 +245,21 @@ Deno.test(`a package JSR does not show yet is a line naming it, with no comment 
   expect([saves, comments]).toEqual([[], []])
   expect(lines).toEqual([
     `release of ${REPO} 1.4.3: JSR does not show @spy4x/preact-system at 1.4.3 yet`,
+  ])
+})
+
+Deno.test(`a package JSR does not show 30 minutes after the build passed fails the release`, async () => {
+  const early = portsOf({ published: [BOTH[0]] })
+  await confirmPublish(early.ports, release({ since: before(PUBLISH_MS - 1) }))
+  expect(early.saves).toEqual([])
+  const { ports, saves, comments } = portsOf({ published: [BOTH[0]] })
+  const why = `JSR does not show @spy4x/preact-system at 1.4.3 yet after 30 minutes`
+  expect(await confirmPublish(ports, release({ since: before(PUBLISH_MS) }))).toEqual([
+    `release of ${REPO} failed at publish: ${why}`,
+  ])
+  expect([saves, comments]).toEqual([
+    [[`fail`, ID, `publish`, `the publish step stopped: ${why}`]],
+    [],
   ])
 })
 
@@ -245,12 +293,12 @@ Deno.test(`a release that left publish meanwhile says so after its comment`, asy
     .toBe(`release of ${REPO} 1.4.3 left publish meanwhile`)
 })
 
-Deno.test(`a malformed saved version saves the error and asks JSR nothing`, async () => {
+Deno.test(`a malformed saved version fails the release and asks JSR nothing`, async () => {
   const { ports, saves, reads } = portsOf({ published: BOTH })
   await confirmPublish(ports, release({ version: `1.4` }))
   expect(reads).toEqual([])
   expect(saves).toEqual([[
-    `error`,
+    `fail`,
     ID,
     `publish`,
     `the publish step stopped: the saved version is no x.y.z`,

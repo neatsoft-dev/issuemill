@@ -2341,7 +2341,10 @@ CREATE TABLE queue_releases (
     error TEXT,
     joined_to UUID,
     created_at TIMESTAMPTZ(3) NOT NULL,
-    updated_at TIMESTAMPTZ(3) NOT NULL
+    updated_at TIMESTAMPTZ(3) NOT NULL,
+    -- The retryable stops of its current stage; at three it fails (docs/engine-queue.md, "A
+    -- stopped release").
+    attempts INTEGER NOT NULL DEFAULT 0
 );
 
 -- One row per decision of a tick: what it would start, skipped, found waiting or dropped, or why

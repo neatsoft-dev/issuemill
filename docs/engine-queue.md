@@ -740,16 +740,18 @@ one row. While a live project's release is not `done`, `failed` or `resolved`, s
 item as `the tick finishes its release` and a new plan does not drop it, its issue closed or not.
 The dispatcher then opens the release's bump PR ("The release's bump PR" below), merges it and
 pushes its tag ("The release's merge and tag"), then follows the tag's build and JSR to `done`
-and comments on the issue ("The release's build and publish"). Once every release of the item is
-`done`, the tick settles the item, as that section's last table says.
+and comments on the issue ("The release's build and publish"). Once every release of the item has
+ended (`done`, `failed` or `resolved`), the tick settles the item or hands it to a lead, as that
+section's last table says.
 
 Each result clears the stored merges, and a queued one takes rank 0 and adds a section to the
 handoff (a recorded release adds none): which PRs closed, merged or stay open; `## After the
 merge`, with each PR's `after` and, for its `release`, `cut a <level> release of <repo> by its
 recipe .ringmaster/release.json` or `... by hand (the tick cannot: <why>)`; or the PRs that merged
 while the issue stays open. The start carries the reason, which the row keeps until a run settles it. A run after the
-merge counts as `merge_after`: no project limit holds it, and neither its closed issue nor a new
-plan drops it. The lead brief asks a run to put in `after` only what the close-out above does
+merge, and the run a stopped release hands to a lead ([a stopped release](#a-stopped-release)),
+counts as `merge_after`: no project limit holds it, and neither its closed issue nor a new plan
+drops it. The lead brief asks a run to put in `after` only what the close-out above does
 not do, because each step there starts a run after the merge.
 
 ### The release's bump PR
@@ -762,25 +764,43 @@ deploy marker is there, both wait, with one line `dispatcher: release steps wait
 touch no row. Of the `queued` rows whose issue's project is live, the oldest of each
 repository opens, by `created_at` and then `id`, unless a release of that repository is in
 `bump-pr`, `checks`, `tag-build` or `publish`; repositories go one after another, in name order.
-A `failed` row holds nothing yet. Each part is saved as soon as it is done, every save only while
-the row is still `queued`, so a rerun never repeats it:
+A `failed` row of the repository holds it too, until it is resolved ([a stopped
+release](#a-stopped-release)). Each part is saved as soon as it is done, every save only while the
+row is still `queued`, so a rerun never repeats it:
 
 | The row                                              | What the pass does                                                                        |
 | ---------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| No `version`                                         | Reads `latest` of the recipe's first `jsr` package from `https://jsr.io/<name>/meta.json`, adds the level and saves it; unreadable → `release of <repo> waits: …`, row untouched |
+| No `version`                                         | Reads `latest` of the recipe's first `jsr` package from `https://jsr.io/<name>/meta.json`, adds the level and saves it; unreadable → `release of <repo> waits: …`, a wait |
 | No `head`, no `release/v<version>` on origin         | In a scratch worktree at `origin/main`: the recipe's `bump` with `{version}` filled (argv, under `timeout 600s`), `git add -A`, a commit `chore: release <version>`, a push that is never forced; saves the commit as `head` |
 | No `head`, the branch's tip is `chore: release <version>` | Adopts that tip as `head`: a crash after the push. No bump, no push                 |
-| No `head`, the branch holds another commit           | Stops: the tick never overwrites a branch it did not push                                 |
+| No `head`, the branch holds another commit           | Fails: the tick never overwrites a branch it did not push                                 |
 | A `head`, a PR on the branch at that head, any state | Adopts it                                                                                 |
 | A `head`, no PR on the branch at that head           | Opens one into `main`, titled `chore: release <version>`                                  |
-| The PR list cannot be read                           | One line; the row keeps its `head` for the next pass                                      |
-| The PR adopted or opened                             | `stage = 'bump-pr'`, `pr`, `bump = {"pr", "head"}`, `error` cleared                       |
+| The PR list cannot be read                           | One line; the row keeps its `head` for the next pass, a wait                              |
+| The PR adopted or opened                             | `stage = 'bump-pr'`, `pr`, `bump = {"pr", "head"}`, `error` cleared, `attempts = 0`, `since` now |
 
 A stop at any other step (the bump fails, runs out of time or changes no file, the push or the PR's
-creation fails) saves `error` as `the queued step stopped: <why>`, at most 300 characters, and the
-row stays `queued`, to be tried again on the next pass. Retrying it a bounded number of times and
-handing it to a lead is
-[spy4x/ringmaster#335](https://github.com/spy4x/ringmaster/issues/335).
+creation fails) is a retry, and a malformed saved version fails at once, as "How a release stops"
+below says. A queued row's wait clock (`since`) starts at its first wait; the `version` and `head`
+saves clear it, so each part gets its own 2 hours.
+
+### How a release stops
+
+Every step of a release (the bump above, the merge and tag, the build and publish below) ends a
+pass that does not move its row in one of three ways (`release-stop.ts`). Each failure logs
+`release of <repo> failed at <stage>: <why>`, and every error is saved as `the <stage> step stopped:
+<why>`, at most 300 characters. Every save that moves a row to a new stage, `failed` included, sets
+`attempts = 0` and `since` to now.
+
+| The stop                                                          | What the pass does                                                                                                          |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| A retry: a failed fetch, bump, push, PR creation or merge          | Saves `error` and `attempts + 1`, logs `release of <repo> stopped at <stage> (attempt <n> of 3): <why>`; the third fails the release |
+| Final: no retry fixes it (a red or failed check, a closed PR, a moved head, a tag at another commit, malformed saved data) | `stage = 'failed'` at once                                          |
+| A wait: GitHub, JSR or Woodpecker has not answered or settled yet | One line or none, row untouched; the first wait of a row with no `since` starts the clock                                   |
+| A wait past its stage's limit                                     | Fails, its error ending `after <limit>`: 2 hours at `queued`, `bump-pr` and `checks`, 3 hours at `tag-build`, 30 minutes at `publish` |
+
+The dispatcher's idle pass runs every 5 minutes and passes run on events too, so a retry runs
+within minutes and three retries take about a quarter of an hour.
 
 ### The release's merge and tag
 
@@ -796,33 +816,29 @@ run on the merged commit.
 
 | `bump-pr`, the PR                                     | What the pass does                                                                |
 | ----------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Cannot be read                                        | `release of <repo> <version>: could not read <pr>`, row untouched                  |
+| Cannot be read                                        | `release of <repo> <version>: could not read <pr>`, a wait                         |
 | `MERGED` at the saved head with a merge commit        | Adopts it: a crash after the merge. `merge_commit` saved, `stage = 'checks'`, no merge |
-| `MERGED` with no merge commit yet                     | One line, row untouched                                                           |
-| `CLOSED`, or its head is not the saved `head`         | Stops                                                                             |
-| By someone other than `spy4x`, a draft, or `[WIP]`    | Stops                                                                             |
-| Not `MERGEABLE`                                       | `… waits: GitHub says <pr> is <state>`                                            |
-| Every check finished and one failed                   | Stops, naming the red checks                                                      |
-| Checks running, none, or a required one not green     | `… waits: <why>`, no error                                                        |
-| Green                                                 | `gh pr merge --squash --delete-branch --match-head-commit <head>`, then a second read for the squash commit: `merge_commit` saved, `stage = 'checks'`, `error` cleared; unreadable → one line, and the next pass adopts it |
+| `MERGED` with no merge commit yet                     | One line, a wait                                                                  |
+| `CLOSED`, or its head is not the saved `head`         | Fails                                                                             |
+| By someone other than `spy4x`, a draft, or `[WIP]`    | Fails                                                                             |
+| Not `MERGEABLE`                                       | `… waits: GitHub says <pr> is <state>`, a wait                                    |
+| Every check finished and one failed                   | Fails, naming the red checks                                                      |
+| Checks running, none, or a required one not green     | `… waits: <why>`, a wait                                                          |
+| Green                                                 | `gh pr merge --squash --delete-branch --match-head-commit <head>` (refused → a retry), then a second read for the squash commit: `merge_commit` saved, `stage = 'checks'`, `error` cleared; unreadable → one line, and the next pass adopts it |
 
 | `checks`, the tag `recipe.tag` on origin              | What the pass does                                                                |
 | ----------------------------------------------------- | --------------------------------------------------------------------------------- |
-| The row has an `error`, the tag at `merge_commit`     | Adopts it: a crash after the push, before its save. No check, no push             |
-| The row has an `error`, anything else                 | Held: no line, row untouched. A check can take 10 minutes, so it never reruns on its own |
-| `git ls-remote --tags origin` fails                   | `… could not read its tags on origin`, row untouched                              |
+| `git ls-remote --tags origin` fails                   | `… could not read its tags on origin`, a wait                                     |
+| The checks started 3 times and did not finish, no tag at `merge_commit` | Fails: `the checks did not finish 3 times`, no check run            |
 | At `merge_commit`                                     | Adopts it: a crash after the push. No check, no push                              |
-| At another commit                                     | Stops                                                                             |
-| Absent                                                | In a scratch worktree at `merge_commit`, which must be on origin's main: `error` set to `the checks step stopped: started at <ISO time> and did not finish`, so a pass killed during the checks (the dispatcher's `WatchdogSec=30min`) holds the row instead of running them again, then each recipe check with `{version}` and `{privateNames}` (`~/sync/code/ai-memory/private-names.txt`) filled (argv, under `timeout 600s`), then `git tag -f <tag> <merge_commit>` and a push of `refs/tags/<tag>` that is never forced |
-| Pushed or adopted                                     | `tag`, `stage = 'tag-build'`, `since` now, `error` cleared                          |
+| At another commit                                     | Fails                                                                             |
+| Absent                                                | In a scratch worktree at `merge_commit`, which must be on origin's main (else it fails): `error` set to `the checks step stopped: started at <ISO time> and did not finish` and `attempts + 1`, so a pass killed during the checks (the dispatcher's `WatchdogSec=30min`) leaves a trace and counts one attempt, then each recipe check with `{version}` and `{privateNames}` (`~/sync/code/ai-memory/private-names.txt`) filled (argv, under `timeout 600s`), then `git tag -f <tag> <merge_commit>` and a push of `refs/tags/<tag>` that is never forced |
+| Pushed or adopted                                     | `tag`, `stage = 'tag-build'`, `since` now, `error` cleared, `attempts = 0`        |
 
-A stop (any row above that says so, a malformed saved commit, version or tag, a check that fails or
-runs out of time, a refused push) saves `error` as `the bump-pr step stopped: <why>` or `the checks
-step stopped: <why>`, at most 300 characters, and the row keeps its stage. A `bump-pr` row is
-judged again on every pass, so its error clears once the PR merges; a
-`checks` row with an error waits for
-[spy4x/ringmaster#335](https://github.com/spy4x/ringmaster/issues/335). A `tag-build` row goes on
-in the next section.
+A check that fails or runs out of time and a malformed saved commit, version or tag fail the
+release at once. A failed fetch, scratch tree, tag or push after the checks started is a retry that
+the start has already counted, so one run of the checks counts once. A `tag-build` row goes on in
+the next section.
 
 ### The release's build and publish
 
@@ -837,31 +853,47 @@ and JSR are read as the wakes read them (`wakes.ts`): the token goes only to
 | `tag-build`, the row                               | What the pass does                                                                     |
 | -------------------------------------------------- | -------------------------------------------------------------------------------------- |
 | No `pipeline`                                      | Looks the repository up (`repos/lookup/<owner>/<repo>`) and lists its 50 newest tag pipelines; the one whose `ref` is `refs/tags/<tag>` is saved as `pipeline = https://ci.antonshubin.com/repos/<id>/pipeline/<n>` and judged in the same pass |
-| Not listed, the lookup fails or no token           | `… Woodpecker lists no pipeline of <tag> yet`, row untouched                            |
-| The pipeline is `success`                          | `stage = 'publish'`, `since` now, `error` cleared                                      |
-| `pending` or `running`                             | No line, row untouched                                                                 |
-| Unreadable                                         | `… could not read <pipeline>`, row untouched                                           |
-| `blocked` or `declined`                            | Stops: `<pipeline> is <status>: approving the pipeline is the owner's action`          |
-| Ended any other way (`failure`, `killed`, `error`) | Stops: `<pipeline> ended <status>`. A tag pipeline is never restarted: a release build may have published part |
+| Not listed, the lookup fails or no token           | `… Woodpecker lists no pipeline of <tag> yet`, a wait                                   |
+| The pipeline is `success`                          | `stage = 'publish'`, `since` now, `error` cleared, `attempts = 0`                      |
+| `pending` or `running`                             | No line, a wait                                                                        |
+| Unreadable                                         | `… could not read <pipeline>`, a wait                                                  |
+| `blocked` or `declined`                            | A wait: `error` saved once as `<pipeline> is <status>: approving the pipeline is the owner's action`, said once |
+| Ended any other way (`failure`, `killed`, `error`) | Fails: `<pipeline> ended <status>`. A tag pipeline is never restarted: a release build may have published part |
 
 | `publish`, JSR                                       | What the pass does                                                                   |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Some package of `recipe.jsr` not at `version`        | `… JSR does not show <names> at <version> yet`, row untouched, no comment            |
+| Some package of `recipe.jsr` not at `version`        | `… JSR does not show <names> at <version> yet`, a wait, no comment                   |
 | Every package at `version`, not yanked               | One comment on the issue, `<!-- agent -->` then `Released <repo> <version> in code: <bump PR URL>, tag <tag>.`, then `stage = 'done'`, `error` cleared |
 | The issue already has a comment with that exact text | No second comment: a crash between the comment and the save. Then `done`             |
 | The comment fails, or the issue cannot be read       | One line, no comment, and still `done`: the item is settled from the stage           |
 
-A stop saves `error` as `the tag-build step stopped: <why>` (or `the publish step stopped: …` for
-a malformed saved version), at most 300 characters, and the row keeps its stage. A row that
-already holds the same error gets no save and no line, so a failed build is said once. A row is
-read again on every pass, so a blocked pipeline the owner approves moves on once it passes.
-Timing out a build that never ends or a version JSR never shows, and handing a stopped release to
-a lead, are [spy4x/ringmaster#335](https://github.com/spy4x/ringmaster/issues/335).
+A malformed saved version fails the release at `publish`. A row is read again on every pass, so a
+blocked pipeline the owner approves within 3 hours moves on once it passes; a build that never
+ends fails after 3 hours, and a version JSR never shows after 30 minutes.
+
+### A stopped release
+
+A `failed` row holds its repository's next release until it is resolved. Each pass of the
+dispatcher, first among the release steps and behind the same start guard, reads the `failed` rows
+of live projects, oldest first, and resolves one (`stage = 'resolved'`, guarded by `stage =
+'failed'`) with the line `the failed release of <repo> no longer holds it: <why>`:
+
+| The failed row                                              | What the pass does                                              |
+| ----------------------------------------------------------- | --------------------------------------------------------------- |
+| No `pr`: it failed before its bump PR existed               | Resolved, nothing read                                          |
+| Its bump PR is `CLOSED`, unmerged                           | Resolved                                                        |
+| Every package of `recipe.jsr` shows at `version` on JSR     | Resolved                                                        |
+| The PR cannot be read                                       | Stays `failed`, `the failed release of <repo> stays: <why>`      |
+| Otherwise, or JSR cannot be read                            | Stays `failed`, no line                                         |
+
+So the way out of a stopped release is to finish it by hand until its version is on JSR, or to
+close its bump PR unmerged to abandon it. The lead the tick hands the item to (below) is told so.
 
 The tick then settles the item the releases were cut for (`landReleases` in `landed.ts`), in its
 transaction, right after the merges land and before the merge runs are counted, for live projects
 only: an item queued with `its PRs merged; the tick cuts its release` whose every `queue_releases`
-row is `done`. The update holds only while the item is still queued with that reason.
+row has ended (`done`, `failed` or `resolved`). The update holds only while the item is still
+queued with that reason.
 
 | The item's releases                                   | The item                                                                                 |
 | ----------------------------------------------------- | ---------------------------------------------------------------------------------------- |
@@ -869,7 +901,11 @@ row is `done`. The update holds only while the item is still queued with that re
 | All `done`, no `after`, the issue closed or gone      | `done`: `its release <repo> <version> is out`                                            |
 | All `done`, no `after`, the issue open                | Queued first: `its PRs merged, but the issue is still open`, with `## Release done, issue open` |
 | All `done`, the issue state cannot be read            | Untouched, one `landed: <issue> stays releasing: …` line                                 |
-| One not `done`, `failed` or `resolved` among them     | Untouched ([spy4x/ringmaster#335](https://github.com/spy4x/ringmaster/issues/335) handles the last two) |
+| All ended, one `failed` or `resolved`                 | Queued first: `its release stopped; a lead finishes it`, a merge run, with a `## Release in code stopped` section: the way out, then `- <repo> (<stage>): <error>. State: version <v or not chosen>, branch <release/v… or none>, bump PR <URL or none>, tag <tag or not made>, after it: <after or nothing>.` per stopped release and the `done` line per done one |
+| One not ended among them                              | Untouched                                                                                |
+
+A merge run counts like the one after `its PRs merged; steps after the merge are left`: no project
+limit holds it, and neither its closed issue nor a new plan drops it.
 
 An item waiting on the version (`jsr:@scope/name@x.y.z` in `waits_on`) wakes on the pass after
 `done`, not before: until then its own `queue_releases` row holds the package back ([condition
@@ -1472,7 +1508,9 @@ The code is in `libs/server/engine-queue/`, one file per step of the pass. `tick
 pass, `dispatcher.ts` decides when, `starter.ts` starts the decided runs, and `merge-green.ts`
 merges the gate-passed PRs, merging main into a conflicting one through `merge-main.ts`, and
 `live-red-main.ts` reads main of each live project, and `trouble-pushes.ts` sends the trouble
-pushes. The tick takes no runner but the dispatcher's pin bump (`pin-bump.ts`); `engine:tick` may
+pushes. A release in code moves through `release-bump.ts`, `release-tag.ts` and
+`release-publish.ts`; `release-stop.ts` holds how each of them retries, waits and fails, and
+resolves a failed release, and `landed.ts` settles the item or hands it to a lead. The tick takes no runner but the dispatcher's pin bump (`pin-bump.ts`); `engine:tick` may
 run `gh`, `/usr/bin/cat` and `gitleaks` and nothing else (`--allow-run=gh,/usr/bin/cat,gitleaks`),
 and write only the runs folder, where `gitleaks` reads each answer it scans. Tests sit beside the
 code, and the

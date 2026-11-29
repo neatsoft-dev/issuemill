@@ -31,10 +31,16 @@ export const RELEASE_RECORDED = `its PRs merged; the tick cuts its release`
 /** The reason of an item whose PRs merged while its issue stays open. */
 export const ISSUE_STILL_OPEN = `its PRs merged, but the issue is still open`
 
+/** The reason of an item one of whose releases in code stopped (`release-stop.ts`). */
+export const RELEASE_STOPPED = `its release stopped; a lead finishes it`
+
 const CLOSED_UNMERGED = /^its PR \S+(, \S+)* was closed unmerged$/
 
 /** The reason of an item one of whose PRs, `refs`, was closed unmerged. */
 const closedUnmerged = (refs: readonly string[]) => `its PR ${refs.join(`, `)} was closed unmerged`
+
+/** The reasons whose run finishes steps after a merge. */
+const AFTER_REASONS = [AFTER_MERGE, RELEASE_STOPPED]
 
 /**
  * The reason this step left on `item`, while the item is still queued on it, or `null`. The row
@@ -44,19 +50,23 @@ const closedUnmerged = (refs: readonly string[]) => `its PR ${refs.join(`, `)} w
 export function landedReason(item: QueueItem): string | null {
   const reason = item.reason
   if (item.status !== QueueStatus.Queued || reason === null) return null
-  return reason === AFTER_MERGE || reason === ISSUE_STILL_OPEN || CLOSED_UNMERGED.test(reason)
+  return AFTER_REASONS.includes(reason) || reason === ISSUE_STILL_OPEN ||
+      CLOSED_UNMERGED.test(reason)
     ? reason
     : null
 }
 
 /**
- * The queued items whose next run finishes a merge's `after` or `release` steps ({@link
- * AFTER_MERGE}). Like the old engine's `merge_after`, no project limit holds such a run back, and
- * neither its closed issue nor its plan drops it.
+ * Whether `item`'s next run finishes a merge's `after` or `release` steps ({@link AFTER_MERGE}, or
+ * a release that stopped, {@link RELEASE_STOPPED}). Like the old engine's `merge_after`, no project
+ * limit holds such a run back, and neither its closed issue nor its plan drops it.
  */
+export const finishesAfterMerge = (item: QueueItem): boolean =>
+  AFTER_REASONS.includes(landedReason(item) ?? ``)
+
+/** The issues of the queued items that {@link finishesAfterMerge}. */
 export const afterMerge = (rows: Rows): string[] =>
-  [...rows.items.values()].filter((item) => landedReason(item) === AFTER_MERGE)
-    .map((item) => item.issue)
+  [...rows.items.values()].filter(finishesAfterMerge).map((item) => item.issue)
 
 /**
  * The issues of `live` projects with a release in `queue_releases` whose stage is not `done`,
@@ -270,6 +280,46 @@ export interface CutRelease {
   stage: string
   /** The merge entry's step after the release, or `null`. */
   after: string | null
+  /** Why it stopped, for a release that did. */
+  error: string | null
+}
+
+/** The stages that end a release. */
+const ENDED = [`done`, `failed`, `resolved`]
+
+/** The line of the `## Release done` section for the `done` release `r`. */
+const cutLine = (r: CutRelease) =>
+  `- The tick released ${r.repo} ${r.version} in code (${pullUrl(r.pr ?? ``)}, tag ${r.tag}); ` +
+  (r.after ? `now: ${r.after}` : `nothing after it`)
+
+/**
+ * What an item whose releases have all ended, at least one not `done`, becomes: queued for a lead
+ * ({@link RELEASE_STOPPED}) with a `## Release in code stopped` section, which names each stopped
+ * release's state and the way out, and each `done` one as `## Release done` does.
+ */
+export function stoppedLanding(releases: readonly CutRelease[]): Omit<Landing, `releases`> {
+  const lines = releases.map((r) => {
+    if (r.stage === `done`) return cutLine(r)
+    const facts = [
+      `version ${r.version ?? `not chosen`}`,
+      `branch ${r.version ? `release/v${r.version}` : `none`}`,
+      `bump PR ${r.pr ? pullUrl(r.pr) : `none`}`,
+      `tag ${r.tag ?? `not made`}`,
+      `after it: ${r.after ?? `nothing`}`,
+    ].join(`, `)
+    return `- ${r.repo} (${r.stage}): ${r.error ?? `no error saved`}. State: ${facts}.`
+  })
+  const section = [
+    `## Release in code stopped`,
+    `The tick stopped releasing in code. Finish each stopped release by hand from the step its ` +
+    `error names, so its version shows on JSR, then do what is after it; or close its bump PR ` +
+    `unmerged to abandon it.` +
+    (releases.some((r) => r.stage === `failed` && r.pr !== null)
+      ? ` Until then the tick opens no other release of that repository.`
+      : ``),
+    ...lines,
+  ].join(`\n\n`)
+  return { status: QueueStatus.Queued, reason: RELEASE_STOPPED, handoff: section }
 }
 
 /** What an item whose releases are all `done` becomes; `issueOpen` is asked only without `after`. */
@@ -279,16 +329,11 @@ export async function releasedLanding(
   issueOpen: () => Promise<boolean>,
 ): Promise<Omit<Landing, `releases`>> {
   const named = (r: CutRelease) => `${r.repo} ${r.version}`
-  const cut = (r: CutRelease) =>
-    `The tick released ${named(r)} in code (${pullUrl(r.pr ?? ``)}, tag ${r.tag})`
   if (releases.some((r) => r.after)) {
-    const lines = releases.map((r) =>
-      `- ${cut(r)}; ${r.after ? `now: ${r.after}` : `nothing after it`}`
-    )
     return {
       status: QueueStatus.Queued,
       reason: AFTER_MERGE,
-      handoff: [`## Release done`, ...lines].join(`\n\n`),
+      handoff: [`## Release done`, ...releases.map(cutLine)].join(`\n\n`),
     }
   }
   const all = releases.map(named).join(`, `)
@@ -310,11 +355,11 @@ export async function releasedLanding(
  * ({@link RELEASE_RECORDED}) once every one of its `queue_releases` rows is `done`, in `tx`, as the
  * old engine's `announce` did ({@link releasedLanding}): a release with `after` steps queues it for
  * a lead with them ({@link AFTER_MERGE}, rank 0, a `## Release done` section); with none, a closed
- * issue ends it `done` and an open one queues it for a lead ({@link ISSUE_STILL_OPEN}). Any release
- * still unfinished, `failed` or `resolved` leaves the item as it is (spy4x/ringmaster#335 handles
- * those). The update holds only while the row is still queued on its releases, and the row is
- * mirrored into `rows` so the same pass decides on it. A failed read of the issue's state is a line
- * and leaves the item for the next pass.
+ * issue ends it `done` and an open one queues it for a lead ({@link ISSUE_STILL_OPEN}). Once every
+ * release has ended and one is `failed` or `resolved`, it goes to a lead ({@link stoppedLanding}).
+ * Any release still unfinished leaves the item as it is. The update holds only while the row is
+ * still queued on its releases, and the row is mirrored into `rows` so the same pass decides on
+ * it. A failed read of the issue's state is a line and leaves the item for the next pass.
  */
 export async function landReleases(
   tx: postgres.TransactionSql,
@@ -330,16 +375,18 @@ export async function landReleases(
       item.reason !== RELEASE_RECORDED
     ) continue
     const releases = await tx<CutRelease[]>`
-      SELECT repo, version, pr, tag, stage, after FROM queue_releases
+      SELECT repo, version, pr, tag, stage, after, error FROM queue_releases
        WHERE issue = ${item.issue} ORDER BY created_at, id`
-    if (releases.length === 0 || releases.some((r) => r.stage !== `done`)) continue
+    if (releases.length === 0 || releases.some((r) => !ENDED.includes(r.stage))) continue
     let landed: Omit<Landing, `releases`>
     try {
-      landed = await releasedLanding(
-        item,
-        releases,
-        async () => await github.issueState(item.issue) === `open`,
-      )
+      landed = releases.every((r) => r.stage === `done`)
+        ? await releasedLanding(
+          item,
+          releases,
+          async () => await github.issueState(item.issue) === `open`,
+        )
+        : stoppedLanding(releases)
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error)
       lines.push(`landed: ${item.issue} stays releasing: ${why.slice(0, 300)}`)

@@ -31,7 +31,7 @@ import {
   WATCHING,
 } from "@server/engine-queue/queue.ts"
 import type { LoadSignals } from "@server/engine-queue/load-hold.ts"
-import { AFTER_MERGE, RELEASE_RECORDED } from "@server/engine-queue/landed.ts"
+import { AFTER_MERGE, RELEASE_RECORDED, RELEASE_STOPPED } from "@server/engine-queue/landed.ts"
 import { PLAN_MAX_AGE_MS, PLAN_MIN_GAP_MS } from "@server/engine-queue/plan.ts"
 import { leadBriefText, NO_WHY } from "@server/engine-queue/starter.ts"
 import { ownInputs } from "@server/engine-queue/own-settings.ts"
@@ -2588,6 +2588,33 @@ Deno.test(`a live item whose release is done with an after step starts a lead wi
     expect(row.handoff).toContain(
       `## Release done\n\n- The tick released ${RELEASE_REPO} 1.5.0 in code ` +
         `(https://github.com/${RELEASE_REPO}/pull/40, tag v1.5.0); now: bump the pins of financy`,
+    )
+  })
+})
+
+Deno.test(`a live item whose release failed and whose issue closed starts a lead with the release's state`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql, 1)
+    await ownUsage(sql)
+    await settledRow(sql, `${FINANCY}#1`, {})
+    await sql`UPDATE queue_items SET reason = ${RELEASE_RECORDED}, rank = 5`
+    await doneRelease(sql, null)
+    const error = `the tag-build step stopped: the tag build ended failure`
+    await sql`UPDATE queue_releases SET stage = 'failed', error = ${error}`
+    const fake = github(P1(1))
+    fake.views.set(`${FINANCY}#1`, { ...fake.view(P1(1), FINANCY), state: `CLOSED` })
+    const result = await tick(deps(sql, fake))
+    expect(result?.lines).toContain(`landed: ${FINANCY}#1: ${RELEASE_STOPPED}`)
+    expect((await decisions(sql)).map((d) => [d.kind, d.issue, d.reason])).toEqual([
+      [DecisionKind.Start, `${FINANCY}#1`, RELEASE_STOPPED],
+    ])
+    const [row] = await sql`SELECT status, reason, rank, handoff FROM queue_items
+      WHERE issue = ${FINANCY + `#1`}`
+    expect([row.status, row.reason, row.rank]).toEqual([QueueStatus.Queued, RELEASE_STOPPED, 0])
+    expect(row.handoff).toContain(`## Release in code stopped`)
+    expect(row.handoff).toContain(
+      `- ${RELEASE_REPO} (failed): ${error}. State: version 1.5.0, branch release/v1.5.0, ` +
+        `bump PR https://github.com/${RELEASE_REPO}/pull/40, tag v1.5.0, after it: nothing.`,
     )
   })
 })
