@@ -81,7 +81,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 
 `deno task test` prints the failures and one summary line. Give it files or folders to run only
 those, with their permissions and all their output: `deno task test apps/api/routes/auth.test.ts
---filter=429`. `--verbose`, or `CI=true` as in CI, prints the whole output of every run. The test
+--filter 429` (or `--filter=429`). `--verbose`, or `CI=true` as in CI, prints the whole output of every run. The test
 groups and their permissions are in `infra/scripts/test.ts`. A full run fails at once, naming the
 file, when a test file is in no group, so a new test never skips silently. On a Woodpecker pull
 request, `deno task test` and `deno task test:integration` run only the test files a change can
@@ -90,8 +90,10 @@ variables, runs them all.
 
 `deno task test:integration` runs `tests/integration`; give it files to run only those:
 `deno task test:integration tests/integration/engine-overview.integration.test.ts`. It needs a
-Postgres and a Valkey; [handoff.md](handoff.md#running-it) starts throwaway ones. Pass a flag's
-value with `=` (`--filter=429`): an argument that does not start with `-` counts as a file.
+Postgres and a Valkey; [handoff.md](handoff.md#running-it) starts throwaway ones. Both tasks pass
+`--filter`, `--reporter`, `--junit-path` and `--seed` to `deno test` with the value after them;
+any other flag takes its value with `=`, since an argument that does not start with `-` counts as
+a file.
 
 `deno task hooks:install` sets `core.hooksPath`, which git keeps in the config every worktree
 shares, so run it once. Before each push the hook runs `deno task check` in CI's locale

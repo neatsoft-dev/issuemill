@@ -7,11 +7,11 @@
  *   whose imports reach a change (`relatedFlags` in `test.ts`), and says how many it skipped.
  * - File or folder paths (`deno task test:integration tests/integration/notes.integration.test.ts`):
  *   runs only those.
- * - Arguments that start with `-` (`--parallel`, `--filter=…`) go to `deno test`.
+ * - Arguments that start with `-` (`--parallel`, `--filter=…`, `--filter …`) go to `deno test`.
  *
  * Exits with the exit code of `deno test`.
  */
-import { filesLine, filesRun, relatedFlags, testFiles } from "./test.ts"
+import { filesLine, filesRun, relatedFlags, splitArgs, testFiles } from "./test.ts"
 
 /** What the tests read from disk; each is in `RUN_ALL`, so a change to it runs every test. */
 export const READS = [
@@ -27,8 +27,7 @@ const FOLDER = `tests/integration`
  * limited by the `related` flags.
  */
 export function integrationArgs(args: string[], related: string[] = []): string[] {
-  const flags = args.filter((arg) => arg.startsWith(`-`))
-  const paths = args.filter((arg) => !arg.startsWith(`-`))
+  const { flags, paths } = splitArgs(args)
   return [
     `test`,
     `--no-prompt`,
@@ -41,7 +40,7 @@ export function integrationArgs(args: string[], related: string[] = []): string[
 }
 
 if (import.meta.main) {
-  const explicit = Deno.args.some((arg) => !arg.startsWith(`-`))
+  const explicit = splitArgs(Deno.args).paths.length > 0
   const { flags: related, note } = explicit ? { flags: [], note: `` } : await relatedFlags()
   if (note) console.log(`test:integration: ${note}`)
   const child = new Deno.Command(`deno`, {

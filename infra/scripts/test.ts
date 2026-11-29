@@ -551,6 +551,27 @@ async function pool<T>(tasks: (() => Promise<T>)[], limit: number): Promise<T[]>
   return results
 }
 
+/** The `deno test` flags that take their value as the next argument (`--filter held`). */
+const VALUE_FLAGS = [`--filter`, `--reporter`, `--junit-path`, `--seed`]
+
+/**
+ * Splits a task's arguments into the flags for `deno test` and the paths to run. An argument that
+ * starts with `-` is a flag, and so is the value after a flag in `VALUE_FLAGS`, so
+ * `--filter "held"` never counts as a path.
+ */
+export function splitArgs(args: string[]): { flags: string[]; paths: string[] } {
+  const flags: string[] = []
+  const paths: string[] = []
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]
+    if (!arg.startsWith(`-`)) paths.push(arg)
+    else if (VALUE_FLAGS.includes(arg) && index + 1 < args.length) {
+      flags.push(arg, args[++index])
+    } else flags.push(arg)
+  }
+  return { flags, paths }
+}
+
 /** Runs the given paths, each with its group's permissions, printing everything as it comes. */
 async function runPaths(paths: string[], extra: string[]): Promise<number> {
   const runs = new Map<TestGroup, string[]>()
@@ -618,8 +639,8 @@ async function runAll(extra: string[], verbose: boolean, related: string[]): Pro
 
 if (import.meta.main) {
   const verbose = Deno.args.includes(`--verbose`) || Deno.env.get(`CI`) === `true`
-  const extra = Deno.args.filter((arg) => arg.startsWith(`-`) && arg !== `--verbose`)
-  const paths = Deno.args.filter((arg) => !arg.startsWith(`-`))
+  const { flags: given, paths } = splitArgs(Deno.args)
+  const extra = given.filter((arg) => arg !== `--verbose`)
   if (paths.length) Deno.exit(await runPaths(paths, extra))
   const { flags, note } = await relatedFlags()
   if (note) console.log(`test: ${note}`)

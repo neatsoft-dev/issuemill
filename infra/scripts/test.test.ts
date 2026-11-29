@@ -11,6 +11,7 @@ import {
   relatedFlags,
   runAllReason,
   selectable,
+  splitArgs,
   testArgs,
   totalsOf,
   ungrouped,
@@ -160,6 +161,20 @@ Deno.test("runs a file with the permissions of the group that tests it", () => {
   // A folder that only starts like a group's folder is not in it.
   expect(groupOf(`apps/mpa-old/x.test.ts`)).toBeUndefined()
   expect(groupOf(`docs/x.test.ts`)).toBeUndefined()
+})
+
+Deno.test("passes a filter and its value to deno test, never as a path", () => {
+  const file = `libs/server/engine-queue/release-tag.test.ts`
+  expect(splitArgs([file, `--filter`, `held`])).toEqual({
+    flags: [`--filter`, `held`],
+    paths: [file],
+  })
+  expect(splitArgs([`--filter=held`, file])).toEqual({ flags: [`--filter=held`], paths: [file] })
+  expect(splitArgs([`--filter`, `held`])).toEqual({ flags: [`--filter`, `held`], paths: [] })
+  expect(splitArgs([file, `--parallel`, `apps`])).toEqual({
+    flags: [`--parallel`],
+    paths: [file, `apps`],
+  })
 })
 
 Deno.test("names the test files no group runs, but not those another task runs", () => {
