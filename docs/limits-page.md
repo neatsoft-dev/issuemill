@@ -90,6 +90,8 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   address; "the engine" when nobody made it (the engine pauses itself after failed runs), and "a
   deleted account" when the account is gone. When is relative ("3 days ago"), the exact time on
   hover. A setting never changed in this instance has no line.
+- **All groups**, before the last row: a row "Runs, spend and holds of every group" with the
+  link "View all groups" to [All groups](all-groups-page.md), every group at once.
 - **Priorities**, last: a row "Which project gets the next free run" with the link "Edit
   priorities" to [Priorities](priorities-page.md).
 - A change made elsewhere since the page read it (a 409) shows the value now and the API's words:

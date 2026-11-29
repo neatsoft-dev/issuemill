@@ -106,6 +106,11 @@ const PAGES = [
     aliases: [`order`, `rank`, `focus`, `focus today`, `queue`, `приоритеты`],
   },
   {
+    key: `Palette.allGroups`,
+    href: RINGMASTER_PATHS.allGroups,
+    aliases: [`groups`, `overview`, `accounts`, `claude accounts`, `holds`, `held`, `группы`],
+  },
+  {
     key: `Palette.profile`,
     href: SCREEN_PATHS.profile,
     aliases: [`settings`, `account`],

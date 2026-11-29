@@ -29,7 +29,7 @@ import { createChangeCheck, createPull } from "./state/pull.ts"
 import { engineOverviewStore, needsYouStore } from "./state/engine-overview.ts"
 import { engineRunStore } from "./state/engine-run.ts"
 import { engineRunsStore } from "./state/engine-runs.ts"
-import { engineProjectsStore } from "./state/engine-projects.ts"
+import { allGroupsStore, engineProjectsStore } from "./state/engine-projects.ts"
 import { engineSpendStore } from "./state/engine-spend.ts"
 import { emailStore } from "./state/email.ts"
 import {
@@ -62,6 +62,7 @@ import { ProjectAddView } from "./views/ProjectAddView.tsx"
 import { ProjectsView } from "./views/ProjectsView.tsx"
 import { SpendView } from "./views/SpendView.tsx"
 import { LimitsView } from "./views/LimitsView.tsx"
+import { AllGroupsView } from "./views/AllGroupsView.tsx"
 import { PrioritiesView } from "./views/PrioritiesView.tsx"
 import { RunView } from "./views/RunView.tsx"
 import { RunsView } from "./views/RunsView.tsx"
@@ -184,6 +185,7 @@ const PAGES: {
   "/runs/:id": (params) => <RunView key={params.id} id={params.id} />,
   "/spend": () => <SpendView />,
   "/limits": () => <LimitsView />,
+  "/limits/groups": () => <AllGroupsView />,
   "/priorities": () => <PrioritiesView />,
   "/dashboard": () => <DashboardRedirect />,
   "/dashboard/*": () => <DashboardRedirect />,
@@ -367,6 +369,7 @@ export function App() {
       engineRunStore.reset()
       engineRunsStore.reset()
       engineProjectsStore.reset()
+      allGroupsStore.reset()
       engineSpendStore.reset()
       return
     }
@@ -386,7 +389,7 @@ export function App() {
       onboarding: onboardingStore,
       preferences: preferencesState,
       // The mirror's hint refreshes whichever engine page is open (Now, Projects, a project's,
-      // Runs or a run's) and Now's badge in the rail.
+      // Runs or a run's, Limits, All groups) and Now's badge in the rail.
       engine: {
         refresh: () =>
           Promise.all([
@@ -395,6 +398,7 @@ export function App() {
             engineRunStore.refresh(),
             engineRunsStore.refresh(),
             engineProjectsStore.refresh(),
+            allGroupsStore.refresh(),
             engineSpendStore.refresh(),
           ]).then(() => {}),
       },

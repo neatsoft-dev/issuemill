@@ -268,6 +268,18 @@ describe(`The Limits page`, () => {
     expect(link?.textContent).toBe(`Edit priorities`)
     expect(link?.className.split(` `)).toEqual(expect.arrayContaining([`min-h-11`, `sm:min-h-9`]))
   })
+
+  it(`links to All groups in a finger-sized target, in the row before Priorities`, async () => {
+    await mount()
+    expect(text(`limits-all-groups`)).toContain(`Runs, spend and holds of every group`)
+    const link = one(`limits-all-groups`)?.querySelector(`a`)
+    expect(link?.getAttribute(`href`)).toBe(`/limits/groups`)
+    expect(link?.textContent).toBe(`View all groups`)
+    expect(link?.className.split(` `)).toEqual(expect.arrayContaining([`min-h-11`, `sm:min-h-9`]))
+    expect(one(`limits-all-groups`)?.nextElementSibling?.getAttribute(`data-e2e`)).toBe(
+      `limits-priorities`,
+    )
+  })
 })
 
 describe(`The Claude accounts`, () => {

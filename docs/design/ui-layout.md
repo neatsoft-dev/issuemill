@@ -80,7 +80,8 @@ screens were redesigned against these rules in October 2026.
     groups, invitations, guest accounts, the newsletter, billing and the benchmark keep their code
     and addresses, but no rail entry, palette command, hotkey or link from Ringmaster's screens.
     The profile opens from the account menu's name and address, from the palette and on `g ,`.
-    Priorities has no rail entry or hotkey: it opens from Limits' last row and from the palette.
+    Priorities and All groups have no rail entry or hotkey: each opens from its row on Limits and
+    from the palette.
     Below `md` the rail becomes a tab bar of the first four destinations and a last tab,
     "Account" ("Admin" in the admin): the avatar, opening a sheet with Limits and the account,
     every row at least 44 px tall.

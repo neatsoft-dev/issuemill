@@ -2266,6 +2266,7 @@ export default {
   "Palette.spend": "Aller aux dépenses",
   "Palette.limits": "Aller aux limites",
   "Palette.priorities": "Aller aux priorités",
+  "Palette.allGroups": "Aller à tous les groupes",
   "Palette.profile": "Aller au profil",
   "Palette.shortcuts": "Raccourcis clavier",
   "Palette.signOut": "Se déconnecter",

@@ -21,7 +21,7 @@ export const READ_KEYS = {
   devices: "devices",
   /** Now's overview of all projects (`null`), or one project's page. */
   engineOverview: (project: string | null) => `engine-overview:${project ?? ""}`,
-  /** Projects, Limits and Priorities for the selected group, or every group's (`null`). */
+  /** Projects, Limits and Priorities for the selected group; All groups for every group (`null`). */
   engineProjects: (groupId: string | null) => `engine-projects:${groupId ?? ""}`,
   /** The first page of Runs for one query: its filters and the reader's format, as JSON. */
   engineRuns: (query: string) => `engine-runs:${query}`,

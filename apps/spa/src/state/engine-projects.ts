@@ -200,3 +200,13 @@ export const engineProjectsStore = createEngineProjectsStore(
   selectionStore.groupId,
   localReads,
 )
+
+/**
+ * The All groups page's store: the same read with no group selected, so every group the person
+ * sees, whatever the rail's picker holds (spy4x/ringmaster#442).
+ */
+export const allGroupsStore = createEngineProjectsStore(
+  engineProjectsHttp,
+  signal(null),
+  localReads,
+)

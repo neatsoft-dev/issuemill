@@ -1809,6 +1809,7 @@ export default {
   "Palette.spend": "前往支出",
   "Palette.limits": "前往限额",
   "Palette.priorities": "前往优先级",
+  "Palette.allGroups": "前往所有群组",
   "Palette.profile": "前往个人资料",
   "Palette.shortcuts": "键盘快捷键",
   "Palette.signOut": "退出登录",

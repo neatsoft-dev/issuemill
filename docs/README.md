@@ -136,6 +136,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [Spend](spend-page.md): what `/spend` shows for today and for a month, its keys, and what its read costs.
 - [Limits](limits-page.md): what `/limits` sets, the load hold, each group's daily limit and each project's lead limit,
   its keys, and what a conflict shows.
+- [All groups](all-groups-page.md): what `/limits/groups` shows of every group at once, what
+  counts as held, and its keys.
 - [Priorities](priorities-page.md): how `/priorities` orders the projects and sets Focus today as
   one draft with one Save, and what a conflict keeps.
 - [Add a project](engine-projects.md): how `/projects/new` registers a repository at lead limit 0,

@@ -171,6 +171,7 @@ export const RINGMASTER_PATHS = {
   runs: "/runs",
   spend: "/spend",
   limits: "/limits",
+  allGroups: "/limits/groups",
   priorities: "/priorities",
 } as const
 

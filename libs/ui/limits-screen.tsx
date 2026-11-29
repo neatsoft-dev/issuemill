@@ -50,6 +50,7 @@ import {
 import { centsMicros, usd } from "./engine-overview-text.ts"
 import { LINK } from "./engine-parts.tsx"
 import { BudgetField } from "./budget-field.tsx"
+import { ALL_GROUPS_TEXT as G } from "./all-groups-text.ts"
 import { LIMITS_TEXT as T } from "./limits-text.ts"
 import { PRIORITIES_TEXT as P } from "./priorities-text.ts"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
@@ -64,7 +65,7 @@ const TAP = `min-h-11 sm:min-h-9`
  * A link inside a row: accent, underlined on hover (ui-layout "Links inside rows"). The accent text
  * utility is `text-primary`: the theme has no `text-accent`.
  */
-const ROW_LINK =
+export const ROW_LINK =
   `rounded-xs text-primary underline-offset-2 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-focus`
 
 /** The start of every group limit field's `data-e2e`, which `j` and `k` look for. */
@@ -287,6 +288,20 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
           </>
         )}
         <SettingList>
+          <SettingRow
+            label={G.limitsLabel}
+            value={G.limitsValue}
+            action={
+              <Link
+                class={`${ROW_LINK} ${TAP} inline-flex items-center`}
+                href={RINGMASTER_PATHS.allGroups}
+                navigate={props.navigate}
+              >
+                {G.limitsLink}
+              </Link>
+            }
+            dataE2E="limits-all-groups"
+          />
           <SettingRow
             label={P.limitsLabel}
             value={P.limitsValue}
@@ -526,21 +541,24 @@ function moveFocus(page: HTMLElement | null, by: 1 | -1): void {
   controls[next].focus()
 }
 
-/** Nothing for {@link SKELETON_DELAY_MS}, then `rows` skeleton rows. */
-function Loading({ rows }: { rows: number }): JSX.Element {
+/** Nothing for {@link SKELETON_DELAY_MS}, then `rows` skeleton rows, named `label`. */
+export function Loading(
+  { rows, label = T.loading }: { rows: number; label?: string },
+): JSX.Element {
   const [shown, setShown] = useState(false)
   useEffect(() => {
     const timer = setTimeout(() => setShown(true), SKELETON_DELAY_MS)
     return () => clearTimeout(timer)
   }, [])
   return (
-    <div role="status" aria-label={T.loading} data-e2e="limits-loading">
+    <div role="status" aria-label={label} data-e2e="limits-loading">
       {shown ? <LoadingSkeleton rows={rows} /> : null}
     </div>
   )
 }
 
-function ReadError(
+/** A read that failed: its words and Try again. */
+export function ReadError(
   { message, onRetry }: { message: string; onRetry: () => void },
 ): JSX.Element {
   return (
@@ -618,7 +636,7 @@ function GroupLimitList(
  * spend is set against its group's daily limit when `groupLimits` has its group. Nothing without
  * `stats`, as an older server's read has none.
  */
-function AccountStatsLines(
+export function AccountStatsLines(
   { account, groupLimits }: { account: AccountUsage; groupLimits: readonly GroupLimit[] },
 ): JSX.Element | null {
   const stats = account.stats

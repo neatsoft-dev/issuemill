@@ -45,7 +45,7 @@ afterEach(async () => {
 })
 
 describe("paletteOptions", () => {
-  it("lists the six pages, the profile, Add project, Keyboard shortcuts and Sign out, each with the spec's aliases", () => {
+  it("lists the seven pages, the profile, Add project, Keyboard shortcuts and Sign out, each with the spec's aliases", () => {
     expect(paletteOptions(EN, {}).map((option) => [option.label, option.aliases, option.kbd]))
       .toEqual([
         [`Go to Now`, [`Go to Now`, `home`, `live`, `dashboard`], undefined],
@@ -60,6 +60,20 @@ describe("paletteOptions", () => {
         [
           `Go to priorities`,
           [`Go to priorities`, `order`, `rank`, `focus`, `focus today`, `queue`, `приоритеты`],
+          undefined,
+        ],
+        [
+          `Go to all groups`,
+          [
+            `Go to all groups`,
+            `groups`,
+            `overview`,
+            `accounts`,
+            `claude accounts`,
+            `holds`,
+            `held`,
+            `группы`,
+          ],
           undefined,
         ],
         [`Go to profile`, [`Go to profile`, `settings`, `account`], undefined],
@@ -77,6 +91,7 @@ describe("paletteOptions", () => {
       { kind: `page`, href: RINGMASTER_PATHS.spend },
       { kind: `page`, href: RINGMASTER_PATHS.limits },
       { kind: `page`, href: RINGMASTER_PATHS.priorities },
+      { kind: `page`, href: RINGMASTER_PATHS.allGroups },
       { kind: `page`, href: SCREEN_PATHS.profile },
       { kind: `page`, href: PROJECT_NEW_PATH },
       { kind: `shortcuts` },
@@ -85,7 +100,11 @@ describe("paletteOptions", () => {
   })
 
   it("offers nothing that leads to one of Seed's hidden features", () => {
-    const words = paletteOptions(EN, {}).flatMap((option) => [option.label, ...option.aliases!])
+    // All groups is Ringmaster's own page under Limits: its words name groups, its address does not
+    // lead to Seed's.
+    const words = paletteOptions(EN, {})
+      .filter((option) => option.id !== `page-${RINGMASTER_PATHS.allGroups}`)
+      .flatMap((option) => [option.label, ...option.aliases!])
       .join(` `).toLowerCase()
     for (const hidden of [`note`, `tag`, `group`, `invit`, `billing`, `benchmark`, `newsletter`]) {
       expect(words).not.toContain(hidden)

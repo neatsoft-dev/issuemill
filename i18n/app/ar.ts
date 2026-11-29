@@ -2349,6 +2349,7 @@ export default {
   "Palette.spend": "انتقل إلى الإنفاق",
   "Palette.limits": "انتقل إلى الحدود",
   "Palette.priorities": "انتقل إلى الأولويات",
+  "Palette.allGroups": "انتقل إلى كل المجموعات",
   "Palette.profile": "انتقل إلى الملف الشخصي",
   "Palette.shortcuts": "اختصارات لوحة المفاتيح",
   "Palette.signOut": "تسجيل الخروج",

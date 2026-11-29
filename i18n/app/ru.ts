@@ -2284,6 +2284,7 @@ export default {
   "Palette.spend": "Перейти к расходам",
   "Palette.limits": "Перейти к лимитам",
   "Palette.priorities": "Перейти к приоритетам",
+  "Palette.allGroups": "Перейти ко всем группам",
   "Palette.profile": "Перейти в профиль",
   "Palette.shortcuts": "Горячие клавиши",
   "Palette.signOut": "Выйти",

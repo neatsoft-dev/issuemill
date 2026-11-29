@@ -89,8 +89,8 @@ export function SpentToday(
     limitsUsd: number
     /** How many groups are held by their daily limit now. */
     heldGroups: number
-    /** The hook of the "Group limits" line. */
-    dataE2E: string
+    /** The hook of the "Group limits" line; absent for one group's own limit, which has no sum line. */
+    dataE2E?: string
   },
 ): JSX.Element {
   const used = usdMicros(usedMicros)
@@ -109,7 +109,9 @@ export function SpentToday(
         showValue={false}
         tone={spendTone(heldGroups)}
       />
-      <p class="text-sm text-muted" data-e2e={dataE2E}>{TEXT.limitsLine(limits)}</p>
+      {dataE2E === undefined
+        ? null
+        : <p class="text-sm text-muted" data-e2e={dataE2E}>{TEXT.limitsLine(limits)}</p>}
     </div>
   )
 }

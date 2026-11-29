@@ -326,6 +326,47 @@ Deno.test(`Limits and Projects list the selected group's projects and accounts, 
   })
 })
 
+Deno.test(`All groups' read without a group gives a member nothing of a group they are not in`, async () => {
+  await withSchema(async (sql, app) => {
+    const { admin, mine, other } = await twoGroups(sql)
+    await joinEngineGroup(sql, admin, other)
+    // The other group spends today: a done run of its account at $9.
+    await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+        max_turns, started_at, ended_at, status, issue, estimate_micros, account, result)
+      VALUES (${uuidV7()}, 'lead spy4x/clientapp#1', 3, 'opus', 'medium', '/home/me/sync/code',
+        10800, 100000000, 99999, ${NOW}, ${NOW}, 2, 'spy4x/clientapp#1', 9000000, 'client',
+        ${sql.json({ prs: [`https://github.com/spy4x/clientapp/pull/1`] })})`
+    const member = await person(sql, UserRole.OPERATOR)
+    await joinEngineGroup(sql, member)
+    // As `GET /api/engine/projects` with no `?group=` reads it (apps/api/index.ts).
+    const unscoped = async (userId: number, role: UserRole) => {
+      const scope = await readSelectedScope(app, userId, role, null)
+      const read = await readProjectList(app, NOW, scope!.rows, scope!.choices)
+      return {
+        projects: read.projects.map((row) => row.name).sort(),
+        accounts: (read.accounts ?? []).map((row) => [row.name, row.group?.id ?? null]).sort(),
+        groups: (read.groups ?? []).map((row) => row.id),
+        groupLimits: (read.groupLimits ?? []).map((row) => [row.id, row.todayMicros]),
+      }
+    }
+
+    expect(await unscoped(member, UserRole.OPERATOR)).toEqual({
+      projects: [`financy`],
+      accounts: [[`neatsoft`, mine]],
+      groups: [mine],
+      groupLimits: [[mine, 0]],
+    })
+    // An administrator in both groups also gets the accounts of no group (`loose` and `personal`,
+    // as the test above lists them), and the other group's spend.
+    expect(await unscoped(admin, UserRole.ADMIN)).toEqual({
+      projects: [`clientapp`, `financy`],
+      accounts: [[`client`, other], [`loose`, null], [`neatsoft`, mine], [`personal`, null]],
+      groups: [other, mine],
+      groupLimits: [[other, 9_000_000], [mine, 0]],
+    })
+  })
+})
+
 Deno.test(`a run of another group's account never counts in this group's numbers`, async () => {
   await withSchema(async (sql, app) => {
     const { admin, mine, other } = await twoGroups(sql)

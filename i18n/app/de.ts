@@ -2150,6 +2150,7 @@ export default {
   "Palette.spend": "Zu den Ausgaben",
   "Palette.limits": "Zu den Limits",
   "Palette.priorities": "Zu den Prioritäten",
+  "Palette.allGroups": "Zu allen Gruppen",
   "Palette.profile": "Zum Profil",
   "Palette.shortcuts": "Tastenkürzel",
   "Palette.signOut": "Abmelden",

@@ -1978,6 +1978,7 @@ export default {
   "Palette.spend": "支出へ移動",
   "Palette.limits": "上限へ移動",
   "Palette.priorities": "優先順位へ移動",
+  "Palette.allGroups": "すべてのグループへ移動",
   "Palette.profile": "プロフィールへ移動",
   "Palette.shortcuts": "キーボードショートカット",
   "Palette.signOut": "ログアウト",

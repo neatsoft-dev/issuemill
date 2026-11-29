@@ -9,7 +9,7 @@ Ringmaster rebuilt on Seed: a realtime panel over the owner's agent runs on this
 owner signs in: sign-up is closed by `SIGN_UP=invite` ([docs/homelab.md](docs/homelab.md#the-operator)). The old instance in [spy4x/ringmaster-prototype](https://github.com/spy4x/ringmaster-prototype) keeps
 running until the handover.
 
-The SPA shows Ringmaster's pages only (Now, Projects, Runs, Spend, Limits and Priorities); Seed's notes, tags, groups,
+The SPA shows Ringmaster's pages only (Now, Projects, Runs, Spend, Limits, All groups and Priorities); Seed's notes, tags, groups,
 invitations, guest accounts, newsletter, billing and benchmark keep their code, routes, API and
 tests, without a rail entry, palette command or link ([docs/design/ui-layout.md](docs/design/ui-layout.md)).
 The admin panel (`apps/admin`) stays as Seed ships it: no change builds a Ringmaster counterpart

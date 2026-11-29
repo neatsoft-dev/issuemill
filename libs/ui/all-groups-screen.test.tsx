@@ -1,0 +1,393 @@
+/**
+ * The All groups page, `AllGroupsScreen`, in a happy-dom page: one section per group with its
+ * accounts, the verdict in the subtitle, each row of the spec's decision table, the empty, no-group,
+ * loading, error and offline states, `j`, `k` and Enter, and the rows' accessible names.
+ */
+import { expect } from "@std/expect"
+import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
+import { FakeTime } from "@std/testing/time"
+import { Window } from "happy-dom"
+import { render } from "preact"
+import { act } from "preact/test-utils"
+import type { AccountUsage, GroupLimit, GroupRef } from "@domain/engine"
+import { FormatContext } from "@spy4x/preact-ui/format"
+import { createFormatters } from "@spy4x/time/format"
+import {
+  type AllGroupsRead,
+  AllGroupsScreen,
+  type AllGroupsScreenProps,
+} from "./all-groups-screen.tsx"
+import { ALL_GROUPS_TEXT as T } from "./all-groups-text.ts"
+import { LIMITS_TEXT as L } from "./limits-text.ts"
+
+const CLIENT: GroupRef = { id: `01a1cc62-8ac8-75b4-ba95-0229c4530d01`, name: `Client A` }
+const PERSONAL: GroupRef = { id: `01a1cc62-8ac8-75b4-ba95-0229c4530d02`, name: `Personal` }
+const SPARE: GroupRef = { id: `01a1cc62-8ac8-75b4-ba95-0229c4530d03`, name: `Spare` }
+
+const limit = (group: GroupRef, limitUsd: number, todayUsd: number): GroupLimit => ({
+  ...group,
+  limitUsd,
+  todayMicros: todayUsd * 1_000_000,
+})
+
+const account = (name: string, group: GroupRef | null, over: Partial<AccountUsage> = {}) =>
+  ({
+    name,
+    signedIn: true,
+    group,
+    projects: [],
+    usage: null,
+    hold: null,
+    stats: {
+      runsToday: 3,
+      runs7: 12,
+      mergedToday: 1,
+      merged7: 5,
+      spendTodayMicros: 4_200_000,
+      spend7Micros: 31_000_000,
+    },
+    ...over,
+  }) satisfies AccountUsage
+
+/** Two groups under their limits, each with one account, and an empty third. */
+const READ: AllGroupsRead = {
+  groups: [CLIENT, PERSONAL, SPARE],
+  groupLimits: [limit(CLIENT, 50, 10), limit(PERSONAL, 300, 42)],
+  accounts: [account(`work`, CLIENT), account(`home`, PERSONAL)],
+}
+
+const window = new Window({ url: `http://app.localhost/all-groups` })
+const own = {
+  document: globalThis.document,
+  location: globalThis.location,
+  HTMLElement: globalThis.HTMLElement,
+  Event: globalThis.Event,
+  getComputedStyle: globalThis.getComputedStyle,
+}
+
+beforeAll(() => {
+  Object.assign(globalThis, {
+    document: window.document,
+    location: window.location,
+    HTMLElement: window.HTMLElement,
+    Event: window.Event,
+    getComputedStyle: window.getComputedStyle.bind(window),
+  })
+})
+
+afterAll(async () => {
+  Object.assign(globalThis, own)
+  await window.happyDOM.close()
+})
+
+let root: HTMLElement | null = null
+
+afterEach(async () => {
+  if (root) await act(() => render(null, root!))
+  document.body.innerHTML = ``
+  root = null
+})
+
+const formats = createFormatters({ locale: `en-GB`, timeZone: `UTC` })
+
+/** Renders the page with `props` over a fresh read of {@link READ}; returns what it opened. */
+async function mount(props: Partial<AllGroupsScreenProps> = {}) {
+  const calls = { opened: [] as (string | null)[], retried: 0 }
+  if (!root) {
+    root = document.createElement(`div`)
+    document.body.append(root)
+  }
+  await act(() =>
+    render(
+      <FormatContext.Provider value={formats}>
+        <AllGroupsScreen
+          read={READ}
+          error={null}
+          onRetry={() => calls.retried++}
+          online
+          readAt={`2026-11-29T07:00:00.000Z`}
+          onOpen={(group) => calls.opened.push(group)}
+          {...props}
+        />
+      </FormatContext.Provider>,
+      root!,
+    )
+  )
+  return calls
+}
+
+const all = (e2e: string) => [...document.querySelectorAll(`[data-e2e="${e2e}"]`)]
+const one = (e2e: string) => document.querySelector(`[data-e2e="${e2e}"]`)
+const clean = (element: Element | null | undefined) =>
+  (element?.textContent ?? ``).replace(/\s+/g, ` `).trim()
+const text = (e2e: string) => clean(one(e2e))
+/** The subtitle under the title, or `null` when the page has none. */
+const subtitle = () => one(`all-groups-verdict`)?.textContent ?? null
+const titles = () => all(`all-groups-group`).map((section) => clean(section.querySelector(`h2`)))
+const rowLinks = () => all(`all-groups-row`).map((row) => row.querySelector(`a`)!)
+const section = (name: string) =>
+  all(`all-groups-group`).find((item) => clean(item.querySelector(`h2`)) === name)
+
+async function press(key: string, target?: Element | null) {
+  await act(() => {
+    ;(target ?? document.body).dispatchEvent(
+      new window.KeyboardEvent(`keydown`, {
+        key,
+        bubbles: true,
+        cancelable: true,
+      }) as unknown as Event,
+    )
+  })
+}
+
+async function click(element: Element | null | undefined) {
+  if (!element) throw new Error(`nothing to click`)
+  await act(() => {
+    element.dispatchEvent(
+      new window.MouseEvent(`click`, { bubbles: true, cancelable: true }) as unknown as Event,
+    )
+  })
+}
+
+describe(`AllGroupsScreen`, () => {
+  it(`lists every group in the API's order, a group with no account too`, async () => {
+    await mount()
+    expect(titles()).toEqual([`Client A`, `Personal`, `Spare`])
+    expect(text(`page-title`)).toBe(T.title)
+    const spare = section(`Spare`)!
+    expect(clean(spare.querySelector(`[data-e2e="all-groups-empty"]`))).toBe(
+      `${T.emptyGroup}${T.emptyGroupLink}`,
+    )
+    expect(spare.querySelector(`[data-e2e="all-groups-row"]`)).toBeNull()
+    // Each group with a limit shows its spend against it; the empty one owns no limit row.
+    expect(section(`Client A`)!.querySelector(`[role="progressbar"]`)).not.toBeNull()
+    expect(section(`Client A`)!.textContent).toContain(`$10 of $50`)
+    expect(spare.querySelector(`[role="progressbar"]`)).toBeNull()
+  })
+
+  it(`opens Limits with the empty group chosen from its "Assign one on Limits" link`, async () => {
+    const calls = await mount()
+    const link = section(`Spare`)!.querySelector(`a`)!
+    expect(link.getAttribute(`href`)).toBe(`/limits`)
+    await click(link)
+    expect(calls.opened).toEqual([SPARE.id])
+  })
+
+  it(`orders accounts by name inside their group and puts "No group" last`, async () => {
+    await mount({
+      read: {
+        ...READ,
+        accounts: [
+          account(`zeta`, CLIENT),
+          account(`loose`, null),
+          account(`alpha`, CLIENT),
+          account(`home`, PERSONAL),
+        ],
+      },
+    })
+    expect(titles()).toEqual([`Client A`, `Personal`, `Spare`, T.noGroup])
+    expect(rowLinks().map((link) => clean(link.querySelector(`span`)))).toEqual([
+      `alpha`,
+      `zeta`,
+      `home`,
+      `loose`,
+    ])
+  })
+
+  describe(`the decision table`, () => {
+    it(`shows only the today and 7-day lines for a signed-in account under its group's limit`, async () => {
+      await mount()
+      const row = section(`Client A`)!.querySelector(`[data-e2e="all-groups-row"]`)!
+      expect([...row.querySelectorAll(`[data-e2e="limits-account-stats"]`)].map(clean)).toEqual([
+        `Today: 3 runs · 1 merged PR · $4.20 of the group's $50`,
+        `7 days: 12 runs · 5 merged PRs · $31.00`,
+      ])
+      expect(row.querySelector(`.text-danger, .text-warning`)).toBeNull()
+      expect(one(`all-groups-group-hold`)).toBeNull()
+      expect(subtitle()).toBe(`Nothing is held`)
+    })
+
+    it(`says once under a group at its limit that it starts nothing, and counts its accounts held`, async () => {
+      await mount({
+        read: {
+          ...READ,
+          groupLimits: [limit(CLIENT, 50, 50), limit(PERSONAL, 300, 42)],
+          accounts: [account(`spare`, CLIENT), account(`work`, CLIENT), account(`home`, PERSONAL)],
+        },
+      })
+      const holds = all(`all-groups-group-hold`)
+      expect(holds.map(clean)).toEqual([L.groupLimitAt])
+      expect(section(`Client A`)!.contains(holds[0])).toBe(true)
+      expect(subtitle()).toBe(`2 of 3 accounts held`)
+    })
+
+    it(`says under a group with no limit set that it starts nothing, and counts it held`, async () => {
+      await mount({
+        read: { ...READ, groupLimits: [limit(CLIENT, 0, 0), limit(PERSONAL, 300, 42)] },
+      })
+      expect(all(`all-groups-group-hold`).map(clean)).toEqual([L.groupLimitUnset])
+      expect(subtitle()).toBe(`1 of 2 accounts held`)
+    })
+
+    it(`says an account with no sign-in starts nothing and counts it held`, async () => {
+      await mount({
+        read: { ...READ, accounts: [account(`work`, CLIENT, { signedIn: false })] },
+      })
+      expect(text(`all-groups-sign-in`)).toBe(L.accountNoSignIn)
+      expect(all(`limits-account-stats`)).toHaveLength(2)
+      expect(subtitle()).toBe(`1 of 1 account held`)
+    })
+
+    it(`says until when a usage refusal holds an account and counts it held`, async () => {
+      const until = `2026-11-29T14:00:00.000Z`
+      await mount({
+        read: {
+          ...READ,
+          accounts: [
+            account(`work`, CLIENT, { hold: { until, reason: `usage limit` } }),
+            account(`home`, PERSONAL),
+          ],
+        },
+      })
+      expect(text(`all-groups-hold`)).toBe(`${L.accountHeld} ${formats.dateTime(until)}.`)
+      expect(one(`all-groups-hold`)?.querySelector(`time`)?.getAttribute(`dateTime`)).toBe(until)
+      expect(subtitle()).toBe(`1 of 2 accounts held`)
+    })
+
+    it(`lists accounts of no group last, without a group limit, held only by their own hold`, async () => {
+      await mount({
+        read: {
+          ...READ,
+          accounts: [account(`loose`, null), account(`gone`, null, { signedIn: false })],
+        },
+      })
+      const none = section(T.noGroup)!
+      expect(titles().at(-1)).toBe(T.noGroup)
+      expect(
+        [...none.querySelectorAll(`[data-e2e="all-groups-no-group-line"]`)].map(clean),
+      ).toEqual([T.noGroupLine, T.noGroupLine])
+      expect(clean(none.querySelector(`[data-e2e="limits-account-stats"]`))).toBe(
+        `Today: 3 runs · 1 merged PR · $4.20`,
+      )
+      expect(none.querySelector(`[role="meter"], [role="progressbar"]`)).toBeNull()
+      expect(subtitle()).toBe(`1 of 2 accounts held`)
+    })
+
+    it(`says "You belong to no group yet" to a person in no group`, async () => {
+      await mount({ read: { groups: [], groupLimits: [], accounts: [] } })
+      expect(text(`all-groups-no-group`)).toBe(`${T.inNoGroupTitle}${T.inNoGroupBody}`)
+      expect(all(`all-groups-group`)).toEqual([])
+      expect(subtitle()).toBeNull()
+    })
+  })
+
+  describe(`states`, () => {
+    it(`shows the loading skeleton and no verdict before the first read`, async () => {
+      using time = new FakeTime()
+      await mount({ read: null })
+      const status = one(`limits-loading`)
+      expect(status?.getAttribute(`role`)).toBe(`status`)
+      expect(status?.getAttribute(`aria-label`)).toBe(T.loading)
+      await act(() => time.tick(300))
+      expect(status?.children.length).toBeGreaterThan(0)
+      expect(subtitle()).toBeNull()
+    })
+
+    it(`says the read failed with Try again, and gives no verdict`, async () => {
+      const calls = await mount({ read: null, error: `Network error` })
+      expect(text(`limits-error`)).toContain(T.error)
+      await click(one(`limits-error`)?.querySelector(`button`))
+      expect(calls.retried).toBe(1)
+      expect(subtitle()).toBeNull()
+    })
+
+    it(`keeps the groups shown after a failed read, with Try again and no verdict`, async () => {
+      await mount({ error: `Network error` })
+      expect(text(`limits-error`)).toContain(T.error)
+      expect(titles()).toEqual([`Client A`, `Personal`, `Spare`])
+      expect(subtitle()).toBeNull()
+    })
+
+    it(`warns offline that the groups are a copy of a given time, and gives no verdict`, async () => {
+      await mount({ online: false })
+      expect(text(`all-groups-offline`)).toBe(
+        `You're offline. Showing groups as of ${
+          formats.time(`2026-11-29T07:00:00.000Z`)
+        }. Live updates resume when you're back online.`,
+      )
+      expect(titles()).toHaveLength(3)
+      expect(subtitle()).toBeNull()
+    })
+
+    it(`says offline with nothing read that groups show once back online`, async () => {
+      await mount({ read: null, online: false, readAt: null })
+      expect(text(`all-groups-offline-empty`)).toBe(T.offlineEmpty)
+      expect(one(`limits-loading`)).toBeNull()
+    })
+  })
+
+  describe(`keyboard and links`, () => {
+    const read: AllGroupsRead = {
+      ...READ,
+      accounts: [account(`work`, CLIENT), account(`home`, PERSONAL), account(`loose`, null)],
+    }
+
+    it(`moves through every account row with j and k and opens the highlighted one with Enter`, async () => {
+      const calls = await mount({ read })
+      const current = () =>
+        all(`all-groups-row`).findIndex((row) => row.getAttribute(`aria-current`))
+      await press(`j`)
+      expect(current()).toBe(0)
+      await press(`Enter`)
+      await press(`j`)
+      await press(`j`)
+      expect(current()).toBe(2)
+      await press(`Enter`)
+      await press(`k`)
+      expect(current()).toBe(1)
+      await press(`Enter`)
+      expect(calls.opened).toEqual([CLIENT.id, null, PERSONAL.id])
+    })
+
+    it(`ignores j and k while single-key shortcuts are off`, async () => {
+      await mount({ read, singleKeys: false })
+      await press(`j`)
+      expect(all(`all-groups-row`).some((row) => row.getAttribute(`aria-current`))).toBe(false)
+    })
+
+    it(`opens Limits with the row's group chosen on a click, and no group for a row of none`, async () => {
+      const calls = await mount({ read })
+      const links = rowLinks()
+      expect(links.map((link) => link.getAttribute(`href`))).toEqual([
+        `/limits`,
+        `/limits`,
+        `/limits`,
+      ])
+      await click(links[1])
+      await click(links[2])
+      expect(calls.opened).toEqual([PERSONAL.id, null])
+    })
+
+    it(`names each row by where it leads and ties its hold and lines to it`, async () => {
+      await mount({
+        read: {
+          ...read,
+          accounts: [
+            account(`work`, CLIENT, { hold: { until: `2026-11-29T14:00:00.000Z`, reason: `x` } }),
+            account(`loose`, null),
+          ],
+        },
+      })
+      const [work, loose] = rowLinks()
+      expect(work.getAttribute(`aria-label`)).toBe(`work, Client A: open Client A's limits`)
+      expect(loose.getAttribute(`aria-label`)).toBe(`loose, no group: open limits`)
+      const described = (link: Element) =>
+        (link.getAttribute(`aria-describedby`) ?? ``).split(` `).map((id) =>
+          clean(document.getElementById(id))
+        )
+      expect(described(work)[0]).toBe(clean(one(`all-groups-hold`)))
+      expect(described(work)[1]).toContain(`Today: 3 runs`)
+      expect(described(loose)[0]).toBe(T.noGroupLine)
+    })
+  })
+})
