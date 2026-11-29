@@ -209,6 +209,11 @@ test.describe("the Limits page", () => {
       expect(await overflow(page), `Limits scrolls sideways at 390 px`).toBeLessThanOrEqual(0)
       expect(await shortTargets(page), `targets under 44 px on Limits at 390 px`).toEqual([])
       await page.screenshot({ path: test.info().outputPath(`limits-390.png`), fullPage: true })
+      // Each account's numbers lines wrap at 360 px, never pushing the page sideways.
+      await expect(page.locator("[data-e2e=limits-account-stats]").first()).toHaveText(/^Today: /)
+      await page.setViewportSize({ width: 360, height: 2400 })
+      expect(await overflow(page), `Limits scrolls sideways at 360 px`).toBeLessThanOrEqual(0)
+      await page.screenshot({ path: test.info().outputPath(`limits-360.png`), fullPage: true })
     } finally {
       await cleanup(request, email)
     }
@@ -357,7 +362,9 @@ test.describe("the Limits page", () => {
       })
       expect(checkout.ok(), await checkout.text()).toBe(true)
       await signIn(page, email, password)
-      await page.setViewportSize({ width: 390, height: 2400 })
+      // Tall enough that no row sits under the phone's fixed tab bar (axe-core's target-size): an
+      // administrator sees every unassigned account, each with its two numbers lines.
+      await page.setViewportSize({ width: 390, height: 3600 })
       const row = page.locator("[data-e2e=limits-account-row]").filter({ hasText: account })
       await gotoApp(page, `/limits`, row)
       await expect(row.locator("[data-e2e=limits-account-no-group]")).toHaveText(

@@ -51,7 +51,7 @@ export async function readRunningByProject(db: postgres.Sql): Promise<Map<string
  * lead ceiling ({@link readCeiling}), the load limits in force ({@link readLoadLimits}) and the
  * priorities in force ({@link readPriorities}): the
  * values the Limits and Priorities pages' sets compare `expected` with, who changed each Limits setting last ({@link readSettingChanges}), and every account
- * with its usage ({@link readAccountUsage}). Only the projects and accounts whose group `scope`
+ * with its usage and its runs, merged PRs and spend ({@link readAccountUsage}). Only the projects and accounts whose group `scope`
  * sees are listed (`null`: the host, which sees all), with the groups `choices` sees
  * ({@link readGroupChoices}; `scope` when left out), so a page scoped to one group still offers
  * every group to move to, and the daily limit and spend today of each group `scope` sees

@@ -96,6 +96,16 @@ export const LIMITS_TEXT = {
   accountHeld: `Anthropic refused it at its usage limit. Its projects wait until`,
   accountProjects: (names: string) => `Projects: ${names}`,
   accountNoProjects: `No project runs on it.`,
+  /** "3 runs", "1 run". */
+  accountRuns: (count: number) => `${count} ${count === 1 ? `run` : `runs`}`,
+  /** "5 merged PRs", "1 merged PR". */
+  accountMerged: (count: number) => `${count} merged ${count === 1 ? `PR` : `PRs`}`,
+  /** "$4.20 of the group's $50": the account's spend today against its group's daily limit. */
+  accountOfGroupLimit: (spend: string, limit: string) => `${spend} of the group's ${limit}`,
+  /** "Today: 3 runs · 1 merged PR · $4.20 of the group's $50". */
+  accountToday: (parts: string) => `Today: ${parts}`,
+  /** "7 days: 12 runs · 5 merged PRs · $31". */
+  accountWeek: (parts: string) => `7 days: ${parts}`,
   accountGroup: (group: string) => `Group: ${group}`,
   accountNoGroup: `No group: it is offered to no project until you assign it.`,
   assignGroup: `Assign to group`,

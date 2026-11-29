@@ -47,7 +47,7 @@ import {
   type SettingChange,
   type SettingChanges,
 } from "@domain/engine"
-import { centsMicros } from "./engine-overview-text.ts"
+import { centsMicros, usd } from "./engine-overview-text.ts"
 import { LINK } from "./engine-parts.tsx"
 import { BudgetField } from "./budget-field.tsx"
 import { LIMITS_TEXT as T } from "./limits-text.ts"
@@ -611,6 +611,43 @@ function GroupLimitList(
 }
 
 /**
+ * An account's runs, merged PRs and spend, one muted line for today and one for 7 days; today's
+ * spend is set against its group's daily limit when `groupLimits` has its group. Nothing without
+ * `stats`, as an older server's read has none.
+ */
+function AccountStatsLines(
+  { account, groupLimits }: { account: AccountUsage; groupLimits: readonly GroupLimit[] },
+): JSX.Element | null {
+  const stats = account.stats
+  if (stats === undefined) return null
+  const limit = groupLimits.find((group) => group.id === account.group?.id)
+  const today = centsMicros(stats.spendTodayMicros)
+  const line = (text: string) => (
+    <span class="text-xs text-muted tabular-nums wrap-anywhere" data-e2e="limits-account-stats">
+      {text}
+    </span>
+  )
+  return (
+    <>
+      {line(T.accountToday(
+        [
+          T.accountRuns(stats.runsToday),
+          T.accountMerged(stats.mergedToday),
+          limit ? T.accountOfGroupLimit(today, usd(limit.limitUsd)) : today,
+        ].join(` · `),
+      ))}
+      {line(T.accountWeek(
+        [
+          T.accountRuns(stats.runs7),
+          T.accountMerged(stats.merged7),
+          centsMicros(stats.spend7Micros),
+        ].join(` · `),
+      ))}
+    </>
+  )
+}
+
+/**
  * One row per Claude account, read only: its last session and weekly usage and when it was read,
  * as information, or that no recent run reported it; any hold after a refusal at the usage limit
  * with the time it ends; its projects; and in the danger tone when it has no sign-in, since then
@@ -619,9 +656,11 @@ function GroupLimitList(
  * Usage percentages never get a warning tone: they stop nothing.
  */
 function AccountList(
-  { accounts, groups = [], onAssignAccount, assignMessage = null, online }: LimitsScreenProps & {
-    accounts: readonly AccountUsage[]
-  },
+  { accounts, groups = [], groupLimits = [], onAssignAccount, assignMessage = null, online }:
+    & LimitsScreenProps
+    & {
+      accounts: readonly AccountUsage[]
+    },
 ): JSX.Element {
   const format = useFormat()
   const list = useRef<HTMLDivElement>(null)
@@ -658,6 +697,7 @@ function AccountList(
                         </span>
                       </span>
                     )}
+                  <AccountStatsLines account={account} groupLimits={groupLimits} />
                   {account.hold === null
                     ? null
                     : (

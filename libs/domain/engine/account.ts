@@ -181,4 +181,20 @@ export interface AccountUsage {
   usage: { session: number; weekly: number; readAt: string } | null
   /** The limit refusal that holds it now, with its end, ISO 8601; `null` for none. */
   hold: { until: string; reason: string } | null
+  /** Its runs, merged PRs and spend today and in 7 days; absent from an older server: no line. */
+  stats?: AccountStats
+}
+
+/**
+ * One account's activity on the engine day of the read (`…Today`) and in the 7 × 24 hours before
+ * it (`…7`): both engines' runs started, the distinct PRs of its runs that ended done, by when they
+ * ended, and what its runs cost in micros, each at its cost or, without one, at its estimate.
+ */
+export interface AccountStats {
+  runsToday: number
+  runs7: number
+  mergedToday: number
+  merged7: number
+  spendTodayMicros: number
+  spend7Micros: number
 }

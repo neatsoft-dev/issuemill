@@ -115,8 +115,8 @@ Undo; the chips stay focusable while it saves, and a pick made then is ignored. 
 one, picks it for you only when the host has one, and says so with Try again when the accounts could
 not be read. Projects shows each
 project's account, and an account with no sign-in shows "no sign-in" there and a danger notice on
-the project's page, because none of its runs start. Limits shows each account's usage
-([limits-page.md](limits-page.md)).
+the project's page, because none of its runs start. Limits shows each account's usage, and its
+runs, merged PRs and spend today and in 7 days ([limits-page.md](limits-page.md)).
 
 The command `engine.project.account` with `{ "name": "financy", "value": "neatsoft", "expected":
 "personal" }` sets it, with an idempotency key, the administrator role and the second factor,

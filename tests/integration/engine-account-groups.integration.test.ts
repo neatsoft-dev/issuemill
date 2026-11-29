@@ -326,6 +326,67 @@ Deno.test(`Limits and Projects list the selected group's projects and accounts, 
   })
 })
 
+Deno.test(`a run of another group's account never counts in this group's numbers`, async () => {
+  await withSchema(async (sql, app) => {
+    const { admin, mine, other } = await twoGroups(sql)
+    await joinEngineGroup(sql, admin, other)
+    // One done run each, today: `neatsoft` in this group, `client` in the other, at $1 and $9.
+    for (
+      const [account, ref, micros, pr] of [
+        [`neatsoft`, `spy4x/financy#1`, 1_000_000, `https://github.com/spy4x/financy/pull/1`],
+        [`client`, `spy4x/clientapp#1`, 9_000_000, `https://github.com/spy4x/clientapp/pull/1`],
+      ] as const
+    ) {
+      await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+          max_turns, started_at, ended_at, status, issue, estimate_micros, account, result)
+        VALUES (${uuidV7()}, ${`lead ${ref}`}, 3, 'opus', 'medium', '/home/me/sync/code', 10800,
+          100000000, 99999, ${NOW}, ${NOW}, 2, ${ref}, ${micros}, ${account},
+          ${sql.json({ prs: [pr] })})`
+    }
+    // An old engine's run of the other group's project, whose table names no account.
+    await sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, issue, deadline_sec,
+        budget_micros, max_turns, allow, started_at, ended_at, status, cost_micros, result)
+      VALUES (${uuidV7()}, 'old lead', 3, 'opus', 'medium', '/home/me/sync/code', 'spy4x/clientapp#2',
+        10800, 100000000, 99999, '[]', ${NOW}, ${NOW}, 'done', 7000000,
+        ${sql.json({ prs: [`https://github.com/spy4x/clientapp/pull/2`] })})`
+    const stats = async (group: string) => {
+      const scope = await readSelectedScope(app, admin, UserRole.ADMIN, group)
+      const read = await readProjectList(app, NOW, scope!.rows, scope!.choices)
+      return Object.fromEntries((read.accounts ?? []).map((row) => [row.name, row.stats]))
+    }
+    const one = {
+      runsToday: 1,
+      runs7: 1,
+      mergedToday: 1,
+      merged7: 1,
+      spendTodayMicros: 1_000_000,
+      spend7Micros: 1_000_000,
+    }
+    const zero = {
+      runsToday: 0,
+      runs7: 0,
+      mergedToday: 0,
+      merged7: 0,
+      spendTodayMicros: 0,
+      spend7Micros: 0,
+    }
+    expect(await stats(mine)).toEqual({ loose: zero, neatsoft: one, personal: zero })
+    // The other group's account counts its new run and the old run of its project.
+    expect(await stats(other)).toEqual({
+      client: {
+        runsToday: 2,
+        runs7: 2,
+        mergedToday: 2,
+        merged7: 2,
+        spendTodayMicros: 16_000_000,
+        spend7Micros: 16_000_000,
+      },
+      loose: zero,
+      personal: zero,
+    })
+  })
+})
+
 Deno.test(`a person sees and changes only their own groups' accounts and projects`, async () => {
   await withSchema(async (sql, app) => {
     const { admin, mine, other } = await twoGroups(sql)

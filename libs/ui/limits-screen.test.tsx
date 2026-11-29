@@ -438,6 +438,57 @@ describe(`The Claude accounts`, () => {
     expect(text).not.toContain(`No recent run reported its usage.`)
   })
 
+  describe(`each account's numbers`, () => {
+    const GROUP = { id: `01900000-0000-7000-8000-0000000000a1`, name: `Personal` }
+    const account = {
+      name: `neatsoft`,
+      signedIn: true,
+      group: GROUP,
+      projects: [],
+      usage: null,
+      hold: null,
+      stats: {
+        runsToday: 3,
+        runs7: 12,
+        mergedToday: 1,
+        merged7: 5,
+        spendTodayMicros: 4_200_000,
+        spend7Micros: 31_000_000,
+      },
+    }
+    const lines = () =>
+      [...document.querySelectorAll(`[data-e2e="limits-account-stats"]`)].map((line) =>
+        line.textContent
+      )
+
+    it(`shows today's and 7 days' runs, merged PRs and spend, against the group's limit`, async () => {
+      await mount({
+        accounts: [account],
+        groupLimits: [{ ...GROUP, limitUsd: 50, todayMicros: 9_000_000 }],
+      })
+      expect(lines()).toEqual([
+        `Today: 3 runs · 1 merged PR · $4.20 of the group's $50`,
+        `7 days: 12 runs · 5 merged PRs · $31.00`,
+      ])
+    })
+
+    it(`says "1 run" and "1 merged PR", and no group's limit when its group has none`, async () => {
+      const stats = { ...account.stats, runsToday: 1, runs7: 1, mergedToday: 0, merged7: 1 }
+      await mount({ accounts: [{ ...account, stats }] })
+      expect(lines()).toEqual([
+        `Today: 1 run · 0 merged PRs · $4.20`,
+        `7 days: 1 run · 1 merged PR · $31.00`,
+      ])
+    })
+
+    it(`draws no numbers line from a read without them`, async () => {
+      const { stats: _, ...older } = account
+      await mount({ accounts: [older] })
+      expect(lines()).toEqual([])
+      expect(document.querySelector(`[data-e2e="limits-account-row"]`)).not.toBeNull()
+    })
+  })
+
   it(`draws no accounts group before a read carries them`, async () => {
     await mount()
     expect(document.querySelector(`[data-e2e="limits-accounts"]`)).toBeNull()

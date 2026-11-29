@@ -80,7 +80,10 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   ([Accounts](engine-queue.md#accounts), [Set the account](engine-projects.md#set-the-account)).
   Each row says "Group: <name>"; an account of no group says "No group: it is offered to no project
   until you assign it.", and an administrator gets an "Assign to group" menu of their groups, which
-  saves at once ([Groups](engine-projects.md#groups)). Hidden when there is none.
+  saves at once ([Groups](engine-projects.md#groups)). Under its usage, two muted lines give its
+  runs, merged PRs and spend: "Today: 3 runs · 1 merged PR · $4.20 of the group's $50" (the
+  group's daily limit only when the page has it) and "7 days: 12 runs · 5 merged PRs · $31.00", zeros
+  included. The group is hidden when there is no account.
 - **Who changed it last**: under the pause, the ceiling and the load limits, a small muted line
   "Changed by <name>, <when>"; in a project's row "Lead limit changed by …" and, right under its
   switch, "Live changed by …". The name is the person's first and last name, else their sign-in
@@ -124,6 +127,21 @@ reads as a deleted account. Of two rows at the same instant the higher id wins.
 `tests/integration/engine-setting-changes.integration.test.ts` covers it against a real Postgres.
 An older server sends no `changes`, and the page then shows no line. Each save is one request; the page's savers are made when it opens and dropped when it
 closes, so a save still on its way never reports on the next page.
+
+Each account carries `stats`, its numbers, from one query over both engines' runs for every account
+at once (`readAccountRuns` and `accountStats`, `libs/server/engine-overview/account-stats.ts`,
+called by `readAccountUsage`). A new engine's run counts for the account it signed in as. An old
+engine's run, whose table names no account, counts for its project's account now, and for none when
+that project has none. Runs and spend count by when the run started: "today" is the engine day
+(`engine_local_day`, as the group spend counts it), "7 days" the 7 × 24 hours before the read. Spend
+is a run's cost or, for a new engine's run without one, its estimate, as the group spend reads it.
+A run ends done once its PRs merged, so a merged PR is a distinct entry of `result -> 'prs'` of a
+run that ended done, counted by when that run ended, once per account and period even when two runs
+name it; the PR state the old engine imports (`engine_pr_stats`) is not read. Only the accounts the
+selected group sees are listed, so another group's runs never reach these numbers: the integration
+test "a run of another group's account never counts in this group's numbers"
+(`tests/integration/engine-account-groups.integration.test.ts`) covers it. An older server sends
+no `stats`, and the row then shows no numbers lines.
 
 ## Next
 
