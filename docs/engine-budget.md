@@ -57,7 +57,9 @@ Limits says nothing runs in it until a limit is set. The code is `setGroupLimit`
 
 Now, a project's page, Spend and the daily report show today's spend against the sum of the daily
 limits of the live groups that own a Claude account (`readLimitsSum`). The sum is a scale for the
-bar and the chart's line only: nothing stops at it.
+bar and the chart's line only: nothing stops at it. The bar on Now, Spend and the admin overview
+turns red only while a group is held by its own limit, and Now raises one alarm per held group,
+counted in the rail's badge ([engine-overview.md](engine-overview.md)).
 
 The old `daily_budget` table stays in the database, unread, so a revert needs no migration.
 

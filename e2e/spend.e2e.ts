@@ -75,6 +75,7 @@ async function serveSpend(route: Route, limitsUsd = 200): Promise<void> {
       empty: false,
       todayMicros: 42_000_000,
       limitsUsd,
+      held: [],
       lastImport: now,
       kpis: {
         merged7: 8,

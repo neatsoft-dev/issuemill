@@ -39,6 +39,7 @@ const quiet: BannerFacts = {
   paused: null,
   todayMicros: 10_000_000,
   limitsUsd: 300,
+  held: [],
   runs: [],
   stalls: [],
   lastImport: ago(1),
@@ -124,6 +125,7 @@ describe(`needsYou`, () => {
       paused: `x`,
       todayMicros: 400_000_000,
       limitsUsd: 300,
+      held: [],
       runs: [run({ status: `failed` })],
       stalls: [ago(1)],
       lastImport: null,
@@ -444,9 +446,18 @@ describe(`needsYouCount`, () => {
   it(`counts only the rows with no answer`, () => {
     const answer = { id: ASK_ID, kind: `done`, option: null, note: null, at: NOW } as const
     const overview = {
+      banner: { held: [] },
       waiting: { rows: [{ answer: null }, { answer }, { answer: null }] },
     } as unknown as EngineOverview
     expect(needsYouCount(overview)).toBe(2)
     expect(needsYouCount(null)).toBe(0)
+  })
+
+  it(`adds one for each held group, and none for a device's copy saved without them`, () => {
+    const group = { id: ASK_ID, name: `NeatSoft`, limitUsd: 200, todayMicros: 200_000_000 }
+    const overview = (banner: object) =>
+      ({ banner, waiting: { rows: [{ answer: null }] } }) as unknown as EngineOverview
+    expect(needsYouCount(overview({ held: [group, { ...group, name: `Personal` }] }))).toBe(3)
+    expect(needsYouCount(overview({}))).toBe(1)
   })
 })

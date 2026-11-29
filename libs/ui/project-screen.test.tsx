@@ -104,6 +104,7 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
       paused: null,
       todayMicros: 42_000_000,
       limitsUsd: 200,
+      held: [],
       runs: [],
       stalls: [],
       lastImport: ago(5),

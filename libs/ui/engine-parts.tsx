@@ -11,17 +11,18 @@ import { useFormat } from "@spy4x/preact-ui/format"
 import { Notice } from "@spy4x/preact-ui/notice"
 import { isolate } from "@spy4x/preact-ui/bdi"
 import { StatusMark } from "@spy4x/preact-ui/status-mark"
-import { UsageMeter } from "@spy4x/preact-ui/usage-meter"
+import { Progress } from "@spy4x/preact-ui/progress"
 import { issueUrl, prLink, usdToMicros } from "@domain/engine"
 import {
   issueNumber,
   offlineAsOf,
   queueStatus,
   type StatusLabel,
+  TEXT,
+  usd,
   usdMicros,
   waitingBadge,
 } from "./engine-overview-text.ts"
-import { BUDGET_WARN_PERCENT } from "./now-text.ts"
 
 /**
  * The warning an engine page shows offline over the copy it shows: what it shows, and the time
@@ -72,39 +73,54 @@ export function WaitingKind({ kind }: { kind: string }): JSX.Element {
   return <Badge text={badge.text} color={badge.color} type="outline" />
 }
 
+/** The bar's tone: danger while a group is held by its daily limit, else neutral, at any share. */
+export const spendTone = (heldGroups: number): `primary` | `danger` =>
+  heldGroups > 0 ? `danger` : `primary`
+
 /**
- * "Spent today: $42 of $300" as Now and Spend draw it, against the sum of the groups' daily limits,
- * in Limits' money format ({@link usdMicros}).
- * The bar shows the share, so the text gives no percentage; the spoken value says what is left.
+ * "Spent today, $42 of $300" as Now and Spend draw it, against the sum of the groups' daily
+ * limits, in Limits' money format ({@link usdMicros}), with "Group limits $300" under it to name
+ * that sum. Nothing stops at the sum, so the bar is neutral past it and red only while a group is
+ * held ({@link spendTone}); the text says neither "over" nor "left".
  */
-export function SpentToday({ usedMicros, limitsUsd }: { usedMicros: number; limitsUsd: number }) {
+export function SpentToday(
+  { usedMicros, limitsUsd, heldGroups, dataE2E }: {
+    usedMicros: number
+    limitsUsd: number
+    /** How many groups are held by their daily limit now. */
+    heldGroups: number
+    /** The hook of the "Group limits" line. */
+    dataE2E: string
+  },
+): JSX.Element {
+  const used = usdMicros(usedMicros)
+  const limits = usd(limitsUsd)
   return (
-    <UsageMeter
-      label={SPENT_TODAY.label}
-      used={usedMicros}
-      limit={usdToMicros(limitsUsd)}
-      format={usdMicros}
-      warnAt={BUDGET_WARN_PERCENT}
-      labels={SPENT_TODAY.meter}
-    />
+    <div class="flex min-w-0 flex-col gap-1">
+      <p class="flex flex-wrap items-baseline justify-between gap-x-2 text-sm">
+        <span class="font-medium">{SPENT_TODAY.label}</span>
+        <span class="tabular-nums">{SPENT_TODAY.value(used, limits)}</span>
+      </p>
+      {/* The bar's name carries the whole figure: its own value is in micros, read as a share. */}
+      <Progress
+        ariaLabel={SPENT_TODAY.barLabel(used, limits)}
+        value={Math.min(usedMicros, usdToMicros(limitsUsd))}
+        max={usdToMicros(limitsUsd)}
+        showValue={false}
+        tone={spendTone(heldGroups)}
+      />
+      <p class="text-sm text-muted" data-e2e={dataE2E}>{TEXT.limitsLine(limits)}</p>
+    </div>
   )
 }
 
 /** The words of {@link SpentToday}. */
 export const SPENT_TODAY = {
   label: `Spent today`,
-  meter: {
-    // Isolated, so an Arabic page still reads "$2.50 of $300" whole and in order.
-    value: (used: string, limit: string) => isolate(`${used} of ${limit}`),
-    valueOver: (used: string, limit: string) => isolate(`${used} of ${limit}`),
-    valueText: (used: string, limit: string, _percent: string, left: string) =>
-      `${used} of ${limit}, ${left} left`,
-    valueTextNear: (used: string, limit: string, _percent: string, left: string) =>
-      `${used} of ${limit}, close to the limit, ${left} left`,
-    valueTextReached: (used: string, limit: string) => `${used} of ${limit}, limit reached`,
-    valueTextOver: (used: string, limit: string, over: string) =>
-      `${used} of ${limit}, ${over} over`,
-  },
+  // Isolated, so an Arabic page still reads "$2.50 of $300" whole and in order.
+  value: (used: string, limit: string) => isolate(`${used} of ${limit}`),
+  barLabel: (used: string, limit: string) =>
+    `Spent today, ${isolate(`${used} of ${limit}`)} group limits`,
 }
 
 /** Links after a label, comma-separated: "PRs seed#160, seed#161". */

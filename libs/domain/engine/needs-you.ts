@@ -1,14 +1,21 @@
-import { usdToMicros } from "./budget.ts"
+import { type GroupLimit, usdToMicros } from "./budget.ts"
 import type { BannerFacts, BannerRun, EngineOverview } from "./overview.ts"
 
 /**
- * How many things only the owner can move: the rows of Now's "Needs you" that have no answer yet.
- * The rail's count, Now's first line and its "Needs you" title all read it, so they never
- * disagree. `0` before a read.
+ * How many things only the owner can move: the rows of Now's "Needs you" that have no answer yet,
+ * plus each group held by its daily limit (`BannerFacts.held`). The rail's count and Now's first
+ * line both read it, so they never disagree; Now's "Needs you" title counts only its own rows
+ * ({@link unansweredCount}), since a held group is none of them. `0` before a read.
  */
 export function needsYouCount(overview: EngineOverview | null): number {
-  return overview ? unansweredCount(overview.waiting.rows) : 0
+  return overview ? unansweredCount(overview.waiting.rows) + heldGroups(overview.banner).length : 0
 }
+
+/**
+ * The groups held by their daily limit in `facts` (`BannerFacts.held`, `EngineSpend.held`). A
+ * device's copy saved before the field existed has none, rather than breaking the page it shows.
+ */
+export const heldGroups = (facts: { held?: GroupLimit[] }): GroupLimit[] => facts.held ?? []
 
 /** How many of `rows` have no live answer: an answered row stays listed but needs nobody. */
 export function unansweredCount(rows: readonly { answer: unknown }[]): number {

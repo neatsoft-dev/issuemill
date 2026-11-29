@@ -32,12 +32,22 @@ Now answers one question: what runs now, and what needs the owner. Top to bottom
 
 1. **The first line**, always: "Nothing needs you. 2 runs working.", "Nothing needs you." (the
    "Running now" section says why nothing runs) or "3 things need you · 2 running". The count is `needsYouCount`
-   (`libs/domain/engine/needs-you.ts`), the same function as the rail's badge and the "Needs you"
-   title, so the three always agree. It counts only the rows with no answer
-   ([engine-asks.md](engine-asks.md#answers-to-needs-you)).
+   (`libs/domain/engine/needs-you.ts`), the same function as the rail's badge, so the two always
+   agree. It counts the rows with no answer
+   ([engine-asks.md](engine-asks.md#answers-to-needs-you)) and each group held by its daily limit
+   (the alarm below). The "Needs you" title counts only its own unanswered rows, since a held
+   group is none of them.
 2. **Today**, muted: today's spend against the sum of the group limits, "Spent today", "$42 of
-   $300", as Spend writes it (nothing stops at the sum: each group stops at its own limit), with a bar that warns from 90%, and merged issues per $100 over 7 days.
-3. **Alarms**, each with one action: a run that failed in the last 24 hours (**Open run**), whose second
+   $300", with "Group limits $300" under the bar to name that sum, as Spend draws it, and merged
+   issues per $100 over 7 days. Nothing stops at the sum: each group stops at its own limit. So the
+   bar stays neutral past the sum, with no "over", and turns red only while a group is held. A
+   screen reader hears the bar as "Spent today, $42 of $300 group limits".
+3. **Alarms**, each with one action. First each group held by its daily limit, by name: "NeatSoft
+   reached its $200 daily limit", "Its runs already going finish; its projects start nothing new
+   until midnight on the engine's clock.", with **Open Limits**. The held groups (`banner.held`,
+   `readHeldGroups`) are the live groups that own a Claude account, with a limit above 0 that
+   today's spend has reached; engine-wide, on a project's page too. A limit of 0 holds its group
+   as well, but Limits already says it is not set, so it raises no alarm. Then a run that failed in the last 24 hours (**Open run**), whose second
    line says what happened and what the system did: the failure counts as an attempt, and the
    issue is now blocked, or two failures block it, or a run with no issue counts nothing. A run that
    cost over $100, stalls of the headless loop and an old transcript import are not alarms on Now.

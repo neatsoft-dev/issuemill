@@ -440,6 +440,11 @@ export interface BannerFacts {
    * this sum.
    */
   limitsUsd: number
+  /**
+   * The groups held for the rest of the engine's day: each owns a Claude account and has spent its
+   * daily limit, above 0, by name. Engine-wide, even on a project's page.
+   */
+  held: GroupLimit[]
   /** The runs that started in the last 24 hours. */
   runs: BannerRun[]
   /** End times of the headless stalls of the last 24 hours. */

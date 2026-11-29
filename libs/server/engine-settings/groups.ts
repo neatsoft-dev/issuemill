@@ -26,6 +26,7 @@ import {
   PROJECT_GROUP_SET_EVENT,
   type ProjectGroupChange,
   projectOf,
+  reachedLimit,
   WORKSPACE,
 } from "@domain/engine"
 import { canSteerEngine, type UserRole } from "@domain/identity"
@@ -376,6 +377,29 @@ export async function readGroupLimits(
     limitUsd: limits.get(id) ?? 0,
     todayMicros: spend.get(id) ?? 0,
   }))
+}
+
+/**
+ * The live groups that own a Claude account and are held at `now`: a daily limit above 0 that
+ * their projects' spend today has reached ({@link reachedLimit}), by name. A limit of 0 holds too,
+ * but Limits already shows it as never set, so it is not here; nor is a group with no account,
+ * which runs nothing.
+ */
+export async function readHeldGroups(sql: postgres.Sql, now: Date): Promise<GroupLimit[]> {
+  const groups = await sql<{ id: string; name: string }[]>`
+    SELECT id, name FROM groups
+     WHERE deleted_at IS NULL AND id IN (SELECT group_id FROM account_groups)
+     ORDER BY name, id`
+  const limits = await readLimitsByGroup(sql)
+  const spend = await readGroupSpendToday(sql, now)
+  return groups
+    .map(({ id, name }) => ({
+      id,
+      name,
+      limitUsd: limits.get(id) ?? 0,
+      todayMicros: spend.get(id) ?? 0,
+    }))
+    .filter((group) => group.limitUsd > 0 && reachedLimit(group.todayMicros, group.limitUsd))
 }
 
 /**

@@ -126,7 +126,7 @@ was blocked) for a blocked item, so an item blocked again later is a new row tha
 `option` is the option's index, from 0; `note` is trimmed and may be up to 2,000 characters. Each
 row in Now's data carries `answer`: `null`, or its live answer as `engine.answer` returns it. An answered
 row stays listed, but the rail's count, Now's first line and the "Needs you" counts count only the
-unanswered ones. Now reads only the live answers of the rows it lists, never one of a closed ask or
+unanswered ones (the rail's count and the first line also add each group held by its daily limit). Now reads only the live answers of the rows it lists, never one of a closed ask or
 an earlier block. A decision's row also carries its `options` (`label` and `detail` each, nothing
 else the run wrote) and its `context`. A GitHub question's row carries its parsed options the same
 way, when they are valid; every other row has no options. Every row but a decision's has an empty

@@ -27,6 +27,7 @@ const SPEND: EngineSpend = {
   empty: false,
   todayMicros: 42_000_000,
   limitsUsd: 200,
+  held: [],
   lastImport: `2026-11-12T04:58:00.000Z`,
   kpis: {
     merged7: 8,
@@ -122,6 +123,8 @@ async function mount(
 
 const one = (e2e: string) => document.querySelector(`[data-e2e="${e2e}"]`)
 const text = (e2e: string) => one(e2e)?.textContent ?? null
+/** The class of the Spent today bar's fill, which carries its tone. */
+const fill = () => one(`spend-figures`)?.querySelector(`[role="progressbar"] > div`)?.className
 const headings = () => [...document.querySelectorAll(`h2`)].map((h) => h.textContent)
 
 async function press(key: string, code: string) {
@@ -144,6 +147,19 @@ describe(`Spend's figures`, () => {
     expect(text(`spend-figures`)).toContain(`Spent today`)
     expect(text(`spend-figures`)).toContain(`$42 of $200`)
     expect(text(`spend-figures`)).not.toContain(`%`)
+  })
+
+  it(`keeps the bar neutral past the group limits' sum while no group is held, with no "over"`, async () => {
+    await mount({ spend: { ...SPEND, todayMicros: 250_000_000 } })
+    expect(text(`spend-figures`)).toContain(`$250 of $200`)
+    expect(text(`spend-figures`)).not.toContain(`over`)
+    expect(fill()).toContain(`bg-primary`)
+  })
+
+  it(`turns the bar red while a group is held`, async () => {
+    const held = { id: `01900000-0000-7000-8000-0000000000b1`, name: `NeatSoft` }
+    await mount({ spend: { ...SPEND, held: [{ ...held, limitUsd: 100, todayMicros: 1e8 }] } })
+    expect(fill()).toContain(`bg-danger`)
   })
 
   it(`links All limits under the group limits' sum to Limits, in a finger-sized target`, async () => {

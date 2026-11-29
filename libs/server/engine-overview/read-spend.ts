@@ -70,6 +70,7 @@ export async function readEngineSpend(
       empty: !anyRun && banner.lastImport === null,
       todayMicros,
       limitsUsd: banner.limitsUsd,
+      held: banner.held,
       lastImport: banner.lastImport,
       kpis: await readKpis(db, now),
       daily: await readDailyIn(db, days),

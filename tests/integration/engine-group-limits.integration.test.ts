@@ -12,8 +12,10 @@ import {
   readAccountGroupHold,
   readGroupHolds,
   readGroupScope,
+  readHeldGroups,
   readLimitsSum,
 } from "@server/engine-settings/groups.ts"
+import { readBanner } from "@server/engine-overview/banner.ts"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
 import { engineCalls } from "./engine-calls.ts"
 import {
@@ -22,6 +24,7 @@ import {
   engineGroup,
   joinEngineGroup,
   onAccount,
+  OTHER_GROUP,
   otherGroup,
 } from "./engine-groups.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
@@ -209,6 +212,49 @@ Deno.test(`the limits' sum adds the live groups that own an account, and nothing
     await runToday(sql, `spy4x/financy#1`, 150)
     await runToday(sql, `spy4x/clientapp#1`, 99)
     expect([...await readGroupHolds(app, NOW)]).toEqual([])
+  })
+})
+
+Deno.test(`a group is held once its spend today reaches its limit above 0, by name, engine-wide; a deleted group or a limit of 0 is not`, async () => {
+  await withSchema(async (sql, app) => {
+    // No group owns an account yet.
+    expect(await readHeldGroups(app, NOW)).toEqual([])
+    const { admin, mine, other } = await twoGroups(sql)
+    await sql`UPDATE group_daily_limits SET usd = 200 WHERE group_id = ${mine}`
+    // A limit of 0 holds the group, but Limits already says it is never set: no alarm here.
+    await sql`UPDATE group_daily_limits SET usd = 0 WHERE group_id = ${other}`
+    await runToday(sql, `spy4x/clientapp#1`, 5)
+    // A group with no account runs nothing, so it has no spend to hold it.
+    const empty = await group(sql, `Empty`, admin)
+    await sql`INSERT INTO group_daily_limits (group_id, usd, updated_by) VALUES (${empty}, 50, 1)`
+    // A deleted group past its limit, through a run with no project on its account.
+    const gone = await group(sql, `Gone`, admin)
+    await sql`INSERT INTO group_daily_limits (group_id, usd, updated_by) VALUES (${gone}, 70, 1)`
+    await accountInGroup(sql, `old`, gone)
+    await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
+        max_turns, started_at, status, issue, estimate_micros, account)
+      VALUES (${uuidV7()}, 'retro', 2, 'opus', 'medium', '/home/me/sync/code', 10800,
+        100000000, 99999, ${NOW}, 1, NULL, 80000000, 'old')`
+    await sql`UPDATE groups SET deleted_at = now() WHERE id = ${gone}`
+    // $199.99 of $200: not yet.
+    await runToday(sql, `spy4x/financy#1`, 199)
+    await runToday(sql, `spy4x/financy#2`, 0.99)
+    expect(await readHeldGroups(app, NOW)).toEqual([])
+    // Exactly $200: held.
+    await runToday(sql, `spy4x/financy#3`, 0.01)
+    const engine = { id: mine, name: ENGINE_GROUP, limitUsd: 200, todayMicros: 200_000_000 }
+    expect(await readHeldGroups(app, NOW)).toEqual([engine])
+    // $250: still held.
+    await runToday(sql, `spy4x/financy#4`, 50)
+    const past = { ...engine, todayMicros: 250_000_000 }
+    expect(await readHeldGroups(app, NOW)).toEqual([past])
+    // Two groups held, by name.
+    await sql`UPDATE group_daily_limits SET usd = 5 WHERE group_id = ${other}`
+    const client = { id: other, name: OTHER_GROUP, limitUsd: 5, todayMicros: 5_000_000 }
+    expect(await readHeldGroups(app, NOW)).toEqual([client, past])
+    // The banner carries them, on a project's page as on Now.
+    expect((await readBanner(app, NOW, 0)).held).toEqual([client, past])
+    expect((await readBanner(app, NOW, 0, `financy`)).held).toEqual([client, past])
   })
 })
 

@@ -23,13 +23,14 @@ import { type CursorRow, RunRow, WaitingLine, waitingTarget } from "./engine-row
 import { SpentToday } from "./engine-parts.tsx"
 import {
   type EngineOverview,
+  heldGroups,
   issueUrl,
-  needsYouCount,
+  unansweredCount,
   waitingKey,
   type WaitingRow,
 } from "@domain/engine"
 import type { ConnectionStatus } from "./frame.tsx"
-import { centsMicros, runName } from "./engine-overview-text.ts"
+import { centsMicros, runName, usd } from "./engine-overview-text.ts"
 import { perHundred } from "./engine-overview-screen.tsx"
 import { AnswerPanel, type AnswerStatus, type NowAnswer } from "./now-answer-panel.tsx"
 import {
@@ -376,7 +377,8 @@ function NowBody(
     ...overview.waiting.rows.filter((row) => row.answer === null),
     ...overview.waiting.rows.filter((row) => row.answer !== null),
   ]
-  const unansweredCount = needsYouCount(overview)
+  // Its own rows only: a held group counts in the first line and the rail, but is no row here.
+  const openCount = unansweredCount(overview.waiting.rows)
   const shown = expanded ? waiting : waiting.slice(0, NEEDS_YOU_SHOWN)
   const rows: CursorRow[] = [
     ...overview.running.map((run) => ({
@@ -518,7 +520,7 @@ function NowBody(
       {waiting.length > 0
         ? (
           <Section
-            title={unansweredCount > 0 ? T.needsYouTitle(unansweredCount) : T.answeredTitle}
+            title={openCount > 0 ? T.needsYouTitle(openCount) : T.answeredTitle}
             data-e2e="now-needs-you"
           >
             <Card class="divide-y divide-subtle overflow-hidden">
@@ -564,7 +566,7 @@ function NowBody(
 }
 
 function alarmKey(alarm: NowAlarm): string {
-  return alarm.kind === `failed` ? alarm.id : alarm.kind
+  return `${alarm.kind}:${alarm.id}`
 }
 
 /** The first line, always: "Nothing needs you. 2 runs working." or "3 things need you · 2 running". */
@@ -572,7 +574,10 @@ function FirstLine({ overview }: { overview: EngineOverview }): JSX.Element {
   return <p class="text-lg font-semibold" data-e2e="now-first-line">{firstLine(overview)}</p>
 }
 
-/** The muted "Today" strip: spent today of the cap, and merged issues per $100 over 7 days. */
+/**
+ * The muted "Today" strip: spent today of the group limits' sum, red while a group is held, and
+ * merged issues per $100 over 7 days.
+ */
 function Today({ overview }: { overview: EngineOverview }): JSX.Element {
   const { merged7, cost7Micros } = overview.kpis
   // No merged issue or no spend has no ratio, so the fact hides rather than show a dash.
@@ -581,7 +586,12 @@ function Today({ overview }: { overview: EngineOverview }): JSX.Element {
     : null
   return (
     <div class="grid gap-4 text-muted sm:grid-cols-2" data-e2e="now-today">
-      <SpentToday usedMicros={overview.banner.todayMicros} limitsUsd={overview.banner.limitsUsd} />
+      <SpentToday
+        usedMicros={overview.banner.todayMicros}
+        limitsUsd={overview.banner.limitsUsd}
+        heldGroups={heldGroups(overview.banner).length}
+        dataE2E="now-group-limits"
+      />
       {merged
         ? (
           <p class="flex flex-col gap-1 text-sm" data-e2e="now-merged">
@@ -608,6 +618,18 @@ function Alarm(
   const action = (href: string, label: string) => (
     <Button variant="secondary" href={href} navigate={navigate} class={TAP}>{label}</Button>
   )
+  if (alarm.kind === `held`) {
+    return (
+      <Notice
+        tone="danger"
+        title={T.groupHeld(alarm.name, usd(alarm.limitUsd))}
+        action={action(RINGMASTER_PATHS.limits, T.openLimits)}
+        data-e2e="now-held"
+      >
+        {T.groupHeldBody}
+      </Notice>
+    )
+  }
   const name = runName(alarm, `${format.dayMonth(alarm.startedAt)} ${format.time(alarm.startedAt)}`)
   return (
     <Notice

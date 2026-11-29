@@ -1,6 +1,7 @@
 import { type } from "arktype"
 import { type DateRange, isValidDateRange, parseIsoDate } from "@spy4x/time/date"
 import { addDays } from "@spy4x/time/tz"
+import type { GroupLimit } from "./budget.ts"
 import type { EngineDaily, EngineKpis, ProjectSpend, SlowStep, TimeLost } from "./overview.ts"
 
 /**
@@ -28,6 +29,8 @@ export interface EngineSpend {
   todayMicros: number
   /** The sum of the daily limits of the groups that own a Claude account, in whole dollars. */
   limitsUsd: number
+  /** The groups held by their daily limit, as `BannerFacts.held`. */
+  held: GroupLimit[]
   /** The newest imported session time; `null` when nothing was ever imported. */
   lastImport: string | null
   /** Merged and cost over 7 and 30 days, and failed runs over 7 days, as Now reads them. */

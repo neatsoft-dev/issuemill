@@ -208,6 +208,7 @@ describe(`needsYouCount`, () => {
     const waiting = (rows: number) =>
       ({
         ...OVERVIEW,
+        banner: { held: [] } as unknown as EngineOverview[`banner`],
         waiting: {
           rows: [
             ...Array.from({ length: rows }, () => ({ answer: null })),

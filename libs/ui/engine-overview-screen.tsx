@@ -14,12 +14,14 @@ import { WidgetCard } from "@spy4x/preact-ui/widget-card"
 import {
   type BannerItem,
   type EngineOverview,
+  heldGroups,
   MICROS_PER_USD,
   needsYou,
   projectLabel,
   usdToMicros,
 } from "@domain/engine"
 import { EngineAcrossCards } from "./engine-overview-across.tsx"
+import { spendTone } from "./engine-parts.tsx"
 import {
   EngineQueueTable,
   EngineRunsTable,
@@ -226,19 +228,13 @@ function TodayCard({ overview }: { overview: EngineOverview }): JSX.Element {
         value={overview.todayMicros}
         max={usdToMicros(overview.banner.limitsUsd)}
         showValue={false}
-        tone={spendTone(overview.todayMicros, usdToMicros(overview.banner.limitsUsd))}
+        tone={spendTone(heldGroups(overview.banner).length)}
       />
       <p class="mt-2 text-sm tabular-nums" data-e2e="engine-today-usd">
         {TEXT.spentOf(usdMicros(overview.todayMicros), usd(overview.banner.limitsUsd))}
       </p>
     </WidgetCard>
   )
-}
-
-/** The meter's colour: warning from 75% of the limit, danger once it is spent; one unit for both. */
-export function spendTone(used: number, limit: number): `primary` | `warning` | `danger` {
-  if (used >= limit) return `danger`
-  return used >= limit * 0.75 ? `warning` : `primary`
 }
 
 function NeedsYou({ overview }: { overview: EngineOverview }): JSX.Element {

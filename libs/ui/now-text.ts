@@ -4,9 +4,11 @@
  *
  * @module
  */
+import { isolate } from "@spy4x/preact-ui/bdi"
 import {
   type EngineOverview,
   FAILED_STATUSES,
+  heldGroups,
   needsYouCount,
   type WaitingAnswer,
 } from "@domain/engine"
@@ -24,12 +26,6 @@ export const FAILED_ALARM_MS = DAY
 
 /** How many "Needs you" rows Now shows before "Show N more". */
 export const NEEDS_YOU_SHOWN = 10
-
-/**
- * The share of the group limits' sum from which the "Today" bar turns from neutral to a warning: a
- * tone only, since nothing stops at the sum.
- */
-export const BUDGET_WARN_PERCENT = 90
 
 /** How long Now shows nothing while it loads, before the skeletons appear. */
 export const SKELETON_DELAY_MS = 300
@@ -61,26 +57,34 @@ export function firstLine(overview: EngineOverview): string {
 }
 
 /** One alarm: something the owner can act on, and the one action for it. */
-export type NowAlarm = {
-  kind: `failed`
-  id: string
-  issue: string | null
-  status: string
-  startedAt: string
-  /** True when the run's issue is blocked in the queue now. */
-  blocked: boolean
-}
+export type NowAlarm =
+  | {
+    kind: `failed`
+    id: string
+    issue: string | null
+    status: string
+    startedAt: string
+    /** True when the run's issue is blocked in the queue now. */
+    blocked: boolean
+  }
+  /** A group held for the rest of the day by its daily limit (`BannerFacts.held`). */
+  | { kind: `held`; id: string; name: string; limitUsd: number }
 
 /**
- * Now's alarms: each run that started in the last {@link FAILED_ALARM_MS} and ended badly, newest
- * first. A costly run, the headless stalls and a
- * stale transcript import are information, not alarms, so Now leaves them out. The pause has no
+ * Now's alarms: each group held by its daily limit, by name, then each run that started in the
+ * last {@link FAILED_ALARM_MS} and ended badly, newest first. A costly run, the headless stalls and
+ * a stale transcript import are information, not alarms, so Now leaves them out. The pause has no
  * action yet, so it is a banner ({@link nowBanners}). A failed run's issue counts as blocked when
  * the queue lists it as blocked.
  */
 export function nowAlarms(overview: EngineOverview): NowAlarm[] {
   const { banner } = overview
-  const alarms: NowAlarm[] = []
+  const alarms: NowAlarm[] = heldGroups(banner).map(({ id, name, limitUsd }) => ({
+    kind: `held` as const,
+    id,
+    name,
+    limitUsd,
+  }))
   const since = Date.parse(banner.now) - FAILED_ALARM_MS
   for (const run of banner.runs) {
     if (!FAILED_STATUSES.includes(run.status) || Date.parse(run.startedAt) < since) continue
@@ -176,6 +180,13 @@ export const NOW_TEXT = {
   failedBlocked: `Counted as a failed attempt, so the issue is now blocked. It waits in Needs you.`,
   failedNoIssue: `It worked on no issue, so no attempt was counted.`,
   openRun: `Open run`,
+  // The sentence is isolated whole, so an Arabic page keeps it in English order, and the group's
+  // name inside it too, so a name in any script cannot turn it around.
+  groupHeld: (group: string, limit: string) =>
+    isolate(`${isolate(group)} reached its ${limit} daily limit`),
+  groupHeldBody:
+    `Its runs already going finish; its projects start nothing new until midnight on the engine's clock.`,
+  openLimits: `Open Limits`,
   paused: `The lead is paused`,
   pausedBody: `No new run starts while it is paused.`,
   stale: (time: string) =>

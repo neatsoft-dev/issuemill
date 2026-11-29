@@ -15,8 +15,8 @@ import {
   EngineOverviewScreen,
   type EngineOverviewScreenProps,
   perHundred,
-  spendTone,
 } from "./engine-overview-screen.tsx"
+import { spendTone } from "./engine-parts.tsx"
 import { duration, queueCounts, TEXT, usd } from "./engine-overview-text.ts"
 
 const NOW = `2026-11-12T10:00:00.000Z`
@@ -70,6 +70,7 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
       paused: null,
       todayMicros: 12_500_000,
       limitsUsd: 200,
+      held: [],
       runs: [],
       stalls: [],
       lastImport: ago(5),
@@ -529,12 +530,8 @@ describe(`dashboard formats`, () => {
     expect(queueCounts({ odd: 2, done: 1, blocked: 3 })).toBe(`3 blocked · 1 done · 2 odd`)
   })
 
-  it(`colours the meter warning from 75% and danger once the limit is spent`, () => {
-    expect([spendTone(10, 100), spendTone(75, 100), spendTone(100, 100)]).toEqual([
-      `primary`,
-      `warning`,
-      `danger`,
-    ])
+  it(`colours the spend bar danger only while a group is held, whatever the share`, () => {
+    expect([spendTone(0), spendTone(1), spendTone(2)]).toEqual([`primary`, `danger`, `danger`])
   })
 
   it(`gives merged per $100 to one decimal`, () => {

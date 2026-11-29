@@ -27,9 +27,10 @@ From the top:
 2. **The figures, as of now, whatever the month.** "Spent today", "$42 of $300": the lead's runs
    that started on today's engine day against the sum of the daily limits of the groups that own a
    Claude account, a run of the new engine at its cost or, without one, at its estimate. Under the
-   bar, "Group limits $300" names that sum, read only. The bar warns from 90% of the sum and turns
-   red past it; there is no percentage. Nothing stops at the sum: each group stops at its own
-   limit ([Daily dollar limits](engine-budget.md)). "Merged per $100, last 7 days" and "last
+   bar, "Group limits $300" names that sum, read only; Now draws the same three lines. Nothing
+   stops at the sum: each group stops at its own limit ([Daily dollar limits](engine-budget.md)).
+   So the bar stays neutral past the sum, with no "over", and turns red only while a group is
+   held by its limit; there is no percentage. "Merged per $100, last 7 days" and "last
    30 days", such as "3.2" with "8 issues for $250" under it, as Now reads them; a dash when
    nothing was merged or spent, so a $0 week never divides by zero. "Failed runs, last 7 days".
    The three cards sit three in a row from `sm`; on a phone the two "Merged" cards share a row and

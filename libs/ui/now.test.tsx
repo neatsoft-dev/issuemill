@@ -73,6 +73,7 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
       paused: null,
       todayMicros: 42_000_000,
       limitsUsd: 200,
+      held: [],
       runs: [],
       stalls: [],
       lastImport: ago(5),
@@ -169,6 +170,22 @@ async function mount(props: Partial<NowScreenProps> = {}): Promise<Calls> {
 const pageText = () => (document.body.textContent ?? ``).replace(/\s+/g, ` `)
 const all = (e2e: string) => [...document.querySelectorAll(`[data-e2e="${e2e}"]`)]
 const one = (e2e: string) => document.querySelector(`[data-e2e="${e2e}"]`)
+/** The class of the Today bar's fill, which carries its tone. */
+const barFill = () => one(`now-today`)?.querySelector(`[role="progressbar"] > div`)?.className
+
+/** Groups held by their daily limit, as the server lists them. */
+const NEATSOFT = {
+  id: `01900000-0000-7000-8000-0000000000b1`,
+  name: `NeatSoft`,
+  limitUsd: 200,
+  todayMicros: 200_000_000,
+}
+const PERSONAL = {
+  id: `01900000-0000-7000-8000-0000000000b2`,
+  name: `Personal`,
+  limitUsd: 400,
+  todayMicros: 410_000_000,
+}
 
 /** Presses a key on `target`, as a keyboard with `code` under it would. */
 async function press(
@@ -222,6 +239,19 @@ describe(`Now's first line`, () => {
       .toBe(`1 thing needs you`)
   })
 
+  it(`counts each held group in the first line and the rail, but not in Needs you's title`, async () => {
+    const data = overview({
+      banner: { ...overview().banner, held: [NEATSOFT, PERSONAL] },
+      waiting: { rows: [waitingRow()], checkedAt: ago(3), failures: [] },
+    })
+    await mount({ overview: data })
+    expect(needsYouCount(data)).toBe(3)
+    expect(one(`now-first-line`)?.textContent).toBe(`3 things need you · 1 running`)
+    expect(pageText()).toContain(`Needs you · 1`)
+    expect(firstLine(overview({ banner: { ...data.banner, held: [NEATSOFT] } })))
+      .toBe(`1 thing needs you · 1 running`)
+  })
+
   it(`keeps an answered row listed but counts only the unanswered ones`, async () => {
     const answer = { id: ASK_RUN, kind: `done`, option: null, note: null, at: ago(5) } as const
     const rows = [waitingRow(), waitingRow({ since: ago(60), answer })]
@@ -240,6 +270,40 @@ describe(`Now's alarms`, () => {
       }),
     })
     expect(all(`now-alarm`).length).toBe(0)
+    expect(all(`now-held`).length).toBe(0)
+  })
+
+  it(`raises one alarm for a held group, with what happens and Open Limits`, async () => {
+    const calls = await mount({
+      overview: overview({ banner: { ...overview().banner, held: [NEATSOFT] } }),
+    })
+    const [alarm] = all(`now-held`)
+    // Isolated whole, the name inside too, so an Arabic page keeps the English order.
+    expect(alarm.textContent).toContain(`⁨⁨NeatSoft⁩ reached its $200 daily limit⁩`)
+    expect(alarm.textContent).toContain(NOW_TEXT.groupHeldBody)
+    const action = alarm.querySelector(`a`)!
+    expect(action.textContent).toBe(`Open Limits`)
+    expect(action.getAttribute(`href`)).toBe(`/limits`)
+    expect(action.className.split(` `)).toContain(`min-h-11`)
+    await act(() => action.click())
+    expect(calls.navigated).toEqual([`/limits`])
+  })
+
+  it(`raises one alarm per held group, in the server's order by name, first`, async () => {
+    const failed = { id: RUN_ID, issue: `spy4x/ringmaster#95`, costMicros: 3_000_000 }
+    await mount({
+      overview: overview({
+        banner: {
+          ...overview().banner,
+          held: [NEATSOFT, PERSONAL],
+          runs: [{ ...failed, status: `failed`, startedAt: ago(60) }],
+        },
+      }),
+    })
+    const held = all(`now-held`)
+    expect(held.map((alarm) => alarm.textContent?.includes(`Personal`))).toEqual([false, true])
+    // Held groups come before the failed runs.
+    expect(held[1].compareDocumentPosition(one(`now-alarm`)!) & 4).toBe(4)
   })
 
   it(`shows a run that failed in the last 24 hours with Open run, and not an older one`, async () => {
@@ -403,19 +467,25 @@ describe(`Now's rows`, () => {
     expect(all(`now-running-row`)[0].textContent).toContain(`$0.42`)
   })
 
-  it(`writes Spent today as Spend does: "$42 of $200", isolated, no percentage, what is left aloud`, async () => {
+  it(`writes Spent today as Spend does: "$42 of $200", isolated, no percentage, named aloud`, async () => {
     await mount()
     const today = one(`now-today`)!
     expect(today.textContent).toContain(`Spent today`)
     // Isolated, so a right-to-left page reads the sum whole and in order.
     expect(today.textContent).toContain(`⁨$42 of $200⁩`)
     expect(today.textContent).not.toContain(`%`)
-    expect(today.querySelector(`[role="meter"]`)?.getAttribute(`aria-valuetext`)).toBe(
-      `$42 of $200, $158 left`,
+    expect(today.querySelector(`[role="progressbar"]`)?.getAttribute(`aria-label`)).toBe(
+      `Spent today, ⁨$42 of $200⁩ group limits`,
     )
   })
 
-  it(`keeps Spent today isolated and in English over the limits' sum and at it`, async () => {
+  it(`names the figure under the bar: "Group limits $200"`, async () => {
+    await mount()
+    expect(one(`now-group-limits`)?.textContent).toBe(`Group limits $200`)
+    expect(one(`now-group-limits`)?.closest(`[data-e2e="now-today"]`)).not.toBeNull()
+  })
+
+  it(`keeps the bar neutral past the limits' sum while no group is held, with no "over"`, async () => {
     await mount({
       overview: overview({
         banner: { ...overview().banner, todayMicros: 212_000_000, limitsUsd: 200 },
@@ -423,19 +493,28 @@ describe(`Now's rows`, () => {
     })
     const today = one(`now-today`)!
     expect(today.textContent).toContain(`⁨$212 of $200⁩`)
-    expect(today.querySelector(`[role="meter"]`)?.getAttribute(`aria-valuetext`)).toBe(
-      `$212 of $200, $12 over`,
+    expect(today.textContent).not.toContain(`over`)
+    expect(today.textContent).not.toContain(`left`)
+    expect(barFill()).toContain(`bg-primary`)
+    expect(barFill()).not.toContain(`bg-danger`)
+    // The fill stops at the end of the track.
+    expect(today.querySelector(`[role="progressbar"]`)?.getAttribute(`aria-valuenow`)).toBe(
+      `200000000`,
     )
   })
 
-  it(`says the limit is reached when Spent today equals the limits' sum`, async () => {
+  it(`keeps the bar neutral with no group owning an account: no sum, no alarm`, async () => {
     await mount({
-      overview: overview({
-        banner: { ...overview().banner, todayMicros: 200_000_000, limitsUsd: 200 },
-      }),
+      overview: overview({ banner: { ...overview().banner, todayMicros: 0, limitsUsd: 0 } }),
     })
-    expect(one(`now-today`)!.querySelector(`[role="meter"]`)?.getAttribute(`aria-valuetext`))
-      .toBe(`$200 of $200, limit reached`)
+    expect(barFill() ?? `bg-primary`).not.toContain(`bg-danger`)
+    expect(all(`now-held`).length).toBe(0)
+    expect(one(`now-first-line`)?.textContent).toBe(`Nothing needs you. 1 run working.`)
+  })
+
+  it(`turns the bar red while a group is held, below the limits' sum too`, async () => {
+    await mount({ overview: overview({ banner: { ...overview().banner, held: [NEATSOFT] } }) })
+    expect(barFill()).toContain(`bg-danger`)
   })
 
   it(`writes a run's time as "1 h 27 min"`, async () => {

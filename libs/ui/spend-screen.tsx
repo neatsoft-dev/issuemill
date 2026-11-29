@@ -32,6 +32,7 @@ import { isoDateInTz } from "@spy4x/time/tz"
 import {
   ENGINE_TIME_ZONE,
   type EngineSpend,
+  heldGroups,
   MICROS_PER_USD,
   projectLabel,
   type TimeLost,
@@ -47,7 +48,6 @@ export const SPEND_TEXT = {
   subtitle: `What sessions cost, by day and by project`,
   keyFigures: `Today and recent weeks`,
   allLimits: `All limits`,
-  groupLimits: `Group limits`,
   merged7: `Merged per $100, last 7 days`,
   merged30: `Merged per $100, last 30 days`,
   failed7: `Failed runs, last 7 days`,
@@ -258,12 +258,12 @@ function KeyFigures(
       data-e2e="spend-figures"
     >
       <div class="flex flex-col gap-1">
-        <SpentToday usedMicros={spend.todayMicros} limitsUsd={spend.limitsUsd} />
-        <p class="text-sm" data-e2e="spend-group-limits">
-          <span class="text-muted">{SPEND_TEXT.groupLimits}</span>
-          {` `}
-          <span class="font-medium">{usd(spend.limitsUsd)}</span>
-        </p>
+        <SpentToday
+          usedMicros={spend.todayMicros}
+          limitsUsd={spend.limitsUsd}
+          heldGroups={heldGroups(spend).length}
+          dataE2E="spend-group-limits"
+        />
         <Link
           class={`${LINK} ${TAP} inline-flex items-center self-start text-sm`}
           href={RINGMASTER_PATHS.limits}
