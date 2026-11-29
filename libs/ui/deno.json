@@ -2,8 +2,9 @@
   "imports": {
     // Server-renders the screens in tests: the version @preact/preset-vite already locks.
     "preact-render-to-string": "npm:preact-render-to-string@6.7.0",
-    // A browser DOM for the interaction tests: focus, form submission and FormData.
-    "happy-dom": "npm:happy-dom@20.14.5"
+    // A browser DOM for the interaction tests: focus, form submission and FormData. The local
+    // module re-exports it with nodes printed short, so a failed assertion fails at once.
+    "happy-dom": "./happy-dom.ts"
   },
   // `ui-text/no-literal` flags English text written in a component's markup: its text and
   // its DOM attributes. Every screen keeps to it; only a test file may opt out with

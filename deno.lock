@@ -3063,7 +3063,6 @@
       },
       "libs/ui": {
         "dependencies": [
-          "npm:happy-dom@20.14.5",
           "npm:preact-render-to-string@6.7.0"
         ]
       }
