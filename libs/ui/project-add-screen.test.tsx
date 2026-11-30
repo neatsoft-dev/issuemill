@@ -247,7 +247,7 @@ describe("ProjectAddScreen", () => {
     expect(focused()).toBe("project-add-name")
   })
 
-  it("says why the accounts were not read instead of reading forever, and retries", async () => {
+  it("says the accounts were not read instead of reading forever, and retries", async () => {
     const calls: unknown[][] = []
     await mount(
       <ProjectAddScreen
@@ -259,11 +259,83 @@ describe("ProjectAddScreen", () => {
       />,
     )
     expect(find("[data-e2e=project-add-accounts-error]").textContent).toContain(
-      "The accounts on this machine were not read: Network error",
+      "The accounts on this machine were not read.",
     )
     expect(document.body.textContent).not.toContain("Reading the accounts on this machine")
     await click("[data-e2e=project-add-accounts-retry]")
     expect(calls).toEqual([["retry"]])
+  })
+
+  it("says Try again once when the accounts were not read: on the button only", async () => {
+    // What the SPA passes for a server fault (`i18n/errors/en.ts`, `Code.internal`).
+    const SERVER_FAULT = "Something went wrong on our side. Try again."
+    await mount(
+      <ProjectAddScreen
+        {...pageProps([], {
+          accounts: null,
+          accountsError: SERVER_FAULT,
+          onAccountsRetry: () => {},
+        })}
+      />,
+    )
+    const box = find("[data-e2e=project-add-accounts-error]").textContent ?? ""
+    expect(box.split("Try again").length - 1).toBe(1)
+  })
+
+  it("moves focus to the checked chip once the accounts arrive after Try again", async () => {
+    const failed = { accounts: null, accountsError: "down", onAccountsRetry: () => {} }
+    await mount(<ProjectAddScreen {...pageProps([], failed)} />)
+    await click("[data-e2e=project-add-accounts-retry]")
+    await mount(
+      <ProjectAddScreen
+        {...pageProps([], { ...failed, accounts: ["neatsoft", "personal"], account: "personal" })}
+      />,
+    )
+    expect(focused()).toBe("project-add-account-personal")
+  })
+
+  it("moves focus to the first chip after Try again when none is checked", async () => {
+    const failed = { accounts: null, accountsError: "down", onAccountsRetry: () => {} }
+    await mount(<ProjectAddScreen {...pageProps([], failed)} />)
+    await click("[data-e2e=project-add-accounts-retry]")
+    await mount(
+      <ProjectAddScreen {...pageProps([], { ...failed, accounts: ["neatsoft", "personal"] })} />,
+    )
+    expect(focused()).toBe("project-add-account-neatsoft")
+  })
+
+  it("leaves focus alone when the accounts arrive on the first read, with no Try again", async () => {
+    await mount(<ProjectAddScreen {...pageProps([], { accounts: null })} />)
+    find<HTMLInputElement>(NAME).focus()
+    await mount(
+      <ProjectAddScreen
+        {...pageProps([], { accounts: ["neatsoft", "personal"], account: "personal" })}
+      />,
+    )
+    expect(focused()).toBe("project-add-name")
+  })
+
+  it("hides the account refusal once a chip is picked, and shows the next refusal with focus", async () => {
+    const calls: unknown[][] = []
+    const refused = (refusals: number) =>
+      pageProps(calls, {
+        accounts: ["neatsoft", "personal"],
+        account: "",
+        onAccountChange: (next) => void calls.push(["account", next]),
+        error: { kind: "no_account", name: "financy" },
+        refusals,
+      })
+    await mount(<ProjectAddScreen {...refused(1)} />)
+    expect(find("[data-e2e=project-add-error]").textContent).toContain("Choose the Claude account")
+    await click("[data-e2e=project-add-account-personal]")
+    expect(calls).toContainEqual(["account", "personal"])
+    expect(document.querySelector("[data-e2e=project-add-error]")?.textContent ?? "").toBe("")
+    expect(find("[data-e2e=project-add-account-neatsoft]").getAttribute("aria-describedby"))
+      .toBe("project-add-account-hint")
+    find<HTMLInputElement>(NAME).focus()
+    await mount(<ProjectAddScreen {...refused(2)} />)
+    expect(find("[data-e2e=project-add-error]").textContent).toContain("Choose the Claude account")
+    expect(focused()).toBe("project-add-account-neatsoft")
   })
 
   it("leaves through Cancel to Projects without adding anything", async () => {

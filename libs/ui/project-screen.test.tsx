@@ -382,6 +382,24 @@ describe(`The Claude account`, () => {
     expect(one(`project-no-sign-in`)).toBeNull()
   })
 
+  it(`lays the account control out like the lead limit, its group still named Claude account`, async () => {
+    const leadRow = () =>
+      one(`project-lead-limit`)?.querySelector(`#${LEAD_LIMIT_ID}-label`)?.parentElement
+    for (const overview of [undefined, ungrouped()]) {
+      await mount(overview ? { overview } : {})
+      const fieldset = one(`project-account`)?.querySelector(`fieldset`)
+      const row = fieldset?.parentElement
+      expect(row?.className).toBe(leadRow()?.className)
+      const label = row?.firstElementChild
+      expect(label?.textContent).toBe(`Claude account`)
+      expect(label?.className).toBe(`font-medium`)
+      expect(label?.getAttribute(`aria-hidden`)).toBe(`true`)
+      const legend = fieldset?.querySelector(`legend`)
+      expect(legend?.textContent).toBe(`Claude account`)
+      expect(legend?.className).toBe(`sr-only`)
+    }
+  })
+
   it(`reports a pick at once`, async () => {
     const calls = await mount()
     await click(radio(`neatsoft`))

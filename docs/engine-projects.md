@@ -113,7 +113,8 @@ found non-empty, in `engine_accounts`; it looks on every poll and replaces the s
 The project's page names the group and shows the account as chips, one per account on offer, and applies a pick at once with a toast and
 Undo; the chips stay focusable while it saves, and a pick made then is ignored. Add project asks for
 one, picks it for you only when the host has one, and says so with Try again when the accounts could
-not be read. Projects shows each
+not be read; once they arrive after Try again, focus goes to the checked chip or the first one. Its
+refusal for the account goes as soon as a chip is picked. Projects shows each
 project's account, and an account with no sign-in shows "no sign-in" there and a danger notice on
 the project's page, because none of its runs start. Limits shows each account's usage, and its
 runs, merged PRs and spend today and in 7 days ([limits-page.md](limits-page.md)).

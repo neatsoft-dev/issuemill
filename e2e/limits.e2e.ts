@@ -362,6 +362,50 @@ test.describe("the Limits page", () => {
     }
   })
 
+  test("an account's long project list wraps only between names at 390 px, never inside one", async ({ page, request }) => {
+    test.setTimeout(150_000)
+    const email = `e2e-limits-names-${uuidV7().slice(-8)}@example.com`
+    // An account of this admin's group, so another spec's group never holds it.
+    const account = `e2e-${uuidV7().slice(-8)}`
+    const names = [0, 1, 2, 3, 4].map((index) =>
+      `e2e-${uuidV7().slice(-8)}-a-long-project-name-${index}`
+    )
+    try {
+      await signUpAdmin(request, email)
+      for (const name of names) {
+        const checkout = await request.post(`${appBase}/api/test/engine-checkout`, {
+          data: { name, account, login: email },
+        })
+        expect(checkout.ok(), await checkout.text()).toBe(true)
+      }
+      await signIn(page, email, password)
+      // Added as the page's own Add project does: this test is about the Limits row, not the form.
+      for (const name of names) {
+        const added = await callOperation(page, appBase, `engine.project.add`, { name, account })
+        expect(added.status(), await added.text()).toBe(200)
+      }
+      await page.setViewportSize({ width: 390, height: 2400 })
+      const row = page.locator("[data-e2e=limits-account-row]").filter({ hasText: account })
+      await gotoApp(page, `/limits`, row)
+      const spans = row.locator("[data-e2e=limits-account-project]")
+      await expect(spans).toHaveCount(5)
+      // One line box per name: a name split over two lines would draw two.
+      const boxes = await spans.evaluateAll((spans) =>
+        spans.map((span) => span.querySelector("bdi")?.getClientRects().length)
+      )
+      expect(boxes).toEqual([1, 1, 1, 1, 1])
+      // The list itself does wrap: the five names take more than one line.
+      const tops = await spans.evaluateAll((spans) =>
+        new Set(spans.map((span) => Math.round(span.getBoundingClientRect().top))).size
+      )
+      expect(tops).toBeGreaterThan(1)
+      expect(await overflow(page), `Limits scrolls sideways at 390 px`).toBeLessThanOrEqual(0)
+      await row.screenshot({ path: test.info().outputPath(`limits-account-projects-390.png`) })
+    } finally {
+      await cleanup(request, email)
+    }
+  })
+
   test("an account in no group says so, and the admin assigns it to their group from its row", async ({ page, request }) => {
     test.setTimeout(90_000)
     const email = `e2e-limits-group-${uuidV7().slice(-8)}@example.com`

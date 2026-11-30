@@ -12,7 +12,7 @@
  *
  * @module
  */
-import type { JSX } from "preact"
+import { Fragment, type JSX } from "preact"
 import { useEffect, useRef, useState } from "preact/hooks"
 import { Button, buttonClasses } from "@spy4x/preact-ui/button"
 import { Card } from "@spy4x/preact-ui/card"
@@ -672,10 +672,10 @@ export function AccountStatsLines(
 /**
  * One row per Claude account, read only: its last session and weekly usage and when it was read,
  * as information, or that no recent run reported it; any hold after a refusal at the usage limit
- * with the time it ends; its projects; and in the danger tone when it has no sign-in, since then
- * its projects start nothing. An account with no sign-in and no usage shows only the danger line,
- * not the not-read one: two lines would explain the same gap twice and read as a contradiction.
- * Usage percentages never get a warning tone: they stop nothing.
+ * with the time it ends; its projects, each name whole; and in the danger tone when it has no
+ * sign-in, since then its projects start nothing. An account with no sign-in and no usage shows
+ * only the danger line, not the not-read one: two lines would explain the same gap twice and read
+ * as a contradiction. Usage percentages never get a warning tone: they stop nothing.
  */
 function AccountList(
   { accounts, groups = [], groupLimits = [], onAssignAccount, assignMessage = null, online }:
@@ -765,10 +765,10 @@ function AccountList(
                         <bdi>{T.accountGroup(account.group.name)}</bdi>
                       </span>
                     )}
-                  <span class="text-xs text-muted wrap-anywhere" dir="auto">
+                  <span class="text-xs text-muted" dir="auto" data-e2e="limits-account-projects">
                     {account.projects.length === 0
                       ? T.accountNoProjects
-                      : T.accountProjects(account.projects.join(`, `))}
+                      : <ProjectNames names={account.projects} />}
                   </span>
                 </span>
               }
@@ -815,6 +815,28 @@ function AccountList(
       </SettingList>
       <ErrorState message={assignMessage} dataE2E="limits-account-message" />
     </div>
+  )
+}
+
+/**
+ * "Projects: a, b, c", each name with its comma in a block of its own, so a long list wraps
+ * only between names. A single name wider than the row still breaks inside, rather than make the
+ * page scroll sideways.
+ */
+function ProjectNames({ names }: { names: readonly string[] }): JSX.Element {
+  return (
+    <>
+      {T.accountProjects}
+      {names.map((name, index) => (
+        <Fragment key={name}>
+          {` `}
+          <span class="inline-block max-w-full wrap-anywhere" data-e2e="limits-account-project">
+            <bdi translate={false}>{name}</bdi>
+            {index < names.length - 1 ? `,` : null}
+          </span>
+        </Fragment>
+      ))}
+    </>
   )
 }
 

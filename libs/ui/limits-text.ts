@@ -94,7 +94,8 @@ export const LIMITS_TEXT = {
   accountRead: `Read`,
   accountNoSignIn: `No sign-in on this machine: its projects start nothing.`,
   accountHeld: `Anthropic refused it at its usage limit. Its projects wait until`,
-  accountProjects: (names: string) => `Projects: ${names}`,
+  /** Leads the account's project names, each drawn whole after it. */
+  accountProjects: `Projects:`,
   accountNoProjects: `No project runs on it.`,
   /** "3 runs", "1 run". */
   accountRuns: (count: number) => `${count} ${count === 1 ? `run` : `runs`}`,

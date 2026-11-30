@@ -155,10 +155,20 @@ test.describe("Add project", () => {
       await gotoApp(page, `/projects/new`, failed)
       await expect(failed).toContainText("The accounts on this machine were not read")
       await expect(page.getByText("Reading the accounts on this machine")).toHaveCount(0)
+      // "Try again" once, on the button: the message above it does not say it too.
+      const said = (await failed.innerText()).split("Try again").length - 1
+      expect(said, await failed.innerText()).toBe(1)
       failRead = false
-      await page.locator("[data-e2e=project-add-accounts-retry]").click()
+      await page.locator("[data-e2e=project-add-accounts-retry]").press("Enter")
       await expect(page.locator(`[data-e2e=project-add-account-${account}]`)).toBeVisible()
       await expect(failed).toHaveCount(0)
+      // The button that was pressed is gone: focus lands on a chip, not on the page.
+      await expect.poll(() =>
+        page.evaluate(() => {
+          const active = document.activeElement as HTMLInputElement | null
+          return active?.name === "account" ? "chip" : active?.tagName
+        })
+      ).toBe("chip")
     } finally {
       await cleanup(request, email)
     }

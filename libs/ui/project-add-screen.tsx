@@ -1,5 +1,5 @@
 import type { JSX } from "preact"
-import { useEffect, useRef } from "preact/hooks"
+import { useEffect, useRef, useState } from "preact/hooks"
 import { Button } from "@spy4x/preact-ui/button"
 import { ErrorState } from "@spy4x/preact-ui/error-state"
 import { Field } from "@spy4x/preact-ui/field"
@@ -24,7 +24,10 @@ export interface ProjectAddScreenProps {
   onValueChange: (value: string) => void
   /** The accounts the host has a sign-in for, by name; `null` while they are read. */
   accounts?: readonly string[] | null
-  /** Why the accounts were not read, while `accounts` is `null`; `null` or absent for none. */
+  /**
+   * Why the accounts were not read, while `accounts` is `null`; `null` or absent for none. Only
+   * whether it is set shows: the API's words for a server fault end in "Try again", as the button.
+   */
   accountsError?: string | null
   /** Reads the accounts again, after `accountsError`. */
   onAccountsRetry?: () => void
@@ -52,7 +55,8 @@ export interface ProjectAddScreenProps {
  * `/projects/new`: registers a repository of the owner's as a project, at lead limit 0. One field,
  * the repository name, checked as it is typed; refusals are tied to the field and take focus there.
  * Then the Claude account its runs sign in as, one chip per account the host has a sign-in for;
- * none is picked for the owner unless the host has only one.
+ * none is picked for the owner unless the host has only one. A refusal for the account shows under
+ * the chips until a chip is picked; once the accounts arrive after Try again, focus goes to a chip.
  */
 export function ProjectAddScreen(props: ProjectAddScreenProps): JSX.Element {
   const { value, onValueChange, error, refusals, pending, offline = false, onAdd, navigate } = props
@@ -60,11 +64,13 @@ export function ProjectAddScreen(props: ProjectAddScreenProps): JSX.Element {
     props
   const box = useRef<HTMLDivElement>(null)
   const chips = (accounts?.length ?? 0) > 0
+  // The refusal a chip was picked after: its account error goes at once, and the next refusal,
+  // a new count, shows one again.
+  const [pickedAfter, setPickedAfter] = useState(-1)
   const fieldError = error && FIELD_ERRORS.includes(error.kind) ? projectAddMessage(error) : null
-  const accountError = error && chips && ACCOUNT_ERRORS.includes(error.kind)
-    ? projectAddMessage(error)
-    : null
-  const formError = error && !fieldError && !accountError ? projectAddMessage(error) : null
+  const forChips = error !== null && chips && ACCOUNT_ERRORS.includes(error.kind)
+  const accountError = forChips && pickedAfter !== refusals ? projectAddMessage(error) : null
+  const formError = error && !fieldError && !forChips ? projectAddMessage(error) : null
   // The last refusal whose focus went to the field or a chip. An account refused before the chips
   // are drawn shows under the form first; once they are drawn, it moves there and so does focus.
   const placed = useRef(0)
@@ -78,6 +84,19 @@ export function ProjectAddScreen(props: ProjectAddScreenProps): JSX.Element {
     } else return
     placed.current = refusals
   }, [refusals, accountError !== null])
+  // Set by Try again: once the accounts arrive, focus goes to the checked chip or the first one,
+  // where the button that just left was. The first read moves nothing, nor does a list with no
+  // account, whose notice has no control to take focus.
+  const retried = useRef(false)
+  const read = accounts !== null
+  useEffect(() => {
+    if (!read || !retried.current) return
+    retried.current = false
+    if (!chips) return
+    const picks = box.current?.querySelectorAll<HTMLInputElement>(`input[name=account]`)
+    const checked = [...(picks ?? [])].find((pick) => pick.checked)
+    ;(checked ?? picks?.[0])?.focus()
+  }, [read])
 
   return (
     <Stack gap="xl">
@@ -110,10 +129,13 @@ export function ProjectAddScreen(props: ProjectAddScreenProps): JSX.Element {
             {accounts === null && accountsError !== null
               ? (
                 <div class="flex flex-col items-start gap-3" data-e2e="project-add-accounts-error">
-                  <ErrorState message={TEXT.accountsFailed(accountsError)} />
+                  <ErrorState message={TEXT.accountsFailed} />
                   <Button
                     variant="secondary"
-                    onClick={props.onAccountsRetry}
+                    onClick={() => {
+                      retried.current = true
+                      props.onAccountsRetry?.()
+                    }}
                     class="min-h-11 sm:min-h-9"
                     data-e2e="project-add-accounts-retry"
                   >
@@ -131,7 +153,10 @@ export function ProjectAddScreen(props: ProjectAddScreenProps): JSX.Element {
                     legend={TEXT.account}
                     name="account"
                     value={account}
-                    onChange={(next) => onAccountChange?.(next)}
+                    onChange={(next) => {
+                      setPickedAfter(refusals)
+                      onAccountChange?.(next)
+                    }}
                     options={accounts.map((name) => ({
                       value: name,
                       label: (

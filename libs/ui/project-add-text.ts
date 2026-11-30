@@ -18,7 +18,8 @@ export const PROJECT_ADD_TEXT = {
   groupHint: `The project joins the account's group, and is offered only that group's accounts.`,
   accountInGroup: (account: string, group: string) => `${account} · ${group}`,
   accountsLoading: `Reading the accounts on this machine…`,
-  accountsFailed: (error: string) => `The accounts on this machine were not read: ${error}`,
+  // Without the API's words: for a server fault they end in "Try again", which the button says.
+  accountsFailed: `The accounts on this machine were not read.`,
   retry: `Try again`,
   noAccounts:
     `No account of your groups has a sign-in on this machine. Run claude-as <name> --setup, assign it to a group on Limits, then reload this page.`,

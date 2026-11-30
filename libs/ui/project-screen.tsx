@@ -8,7 +8,7 @@
  *
  * @module
  */
-import type { JSX } from "preact"
+import type { ComponentChildren, JSX } from "preact"
 import { useEffect, useRef, useState } from "preact/hooks"
 import { DependencyGraph } from "@spy4x/preact-charts/dependency-graph"
 import { IconChevronDown } from "@spy4x/preact-icons"
@@ -484,6 +484,20 @@ function LeadLimit(
 }
 
 /**
+ * The account control laid out like the lead limit's: "Claude account" on the left, the chips on
+ * the right, which wrap under it on a phone. The chips' fieldset keeps its own legend for screen
+ * readers, so the visible label is hidden from them rather than read twice.
+ */
+function AccountRow({ children }: { children: ComponentChildren }): JSX.Element {
+  return (
+    <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <span class="font-medium" aria-hidden="true">{T.account}</span>
+      {children}
+    </div>
+  )
+}
+
+/**
  * The Claude account the project's runs sign in as: one chip per account of the project's group
  * the host has a sign-in for, plus the project's own when it has none, applied at once like the
  * lead limit, and the group under them. An account with no sign-in, or one outside the project's
@@ -542,22 +556,25 @@ function Account(
         <Notice tone="danger" title={T.noGroupTitle} data-e2e="project-no-group">
           {T.noGroupBody}
         </Notice>
-        <RadioChips
-          legend={T.account}
-          legendClass="mb-2 font-medium"
-          name={ACCOUNT_ID}
-          value={pending ?? picked ?? ``}
-          onChange={(next) => setPicked(next)}
-          options={choices.map((item) => ({
-            value: item.value,
-            label: <bdi translate={false}>{T.groupChoice(item.name, item.group.name)}</bdi>,
-            disabled: inert || pending !== null,
-            inputAttributes: {
-              "aria-describedby": described,
-              "data-e2e": `project-group-${item.name}`,
-            },
-          }))}
-        />
+        <AccountRow>
+          <RadioChips
+            legend={T.account}
+            hideLegend
+            class="min-w-0"
+            name={ACCOUNT_ID}
+            value={pending ?? picked ?? ``}
+            onChange={(next) => setPicked(next)}
+            options={choices.map((item) => ({
+              value: item.value,
+              label: <bdi translate={false}>{T.groupChoice(item.name, item.group.name)}</bdi>,
+              disabled: inert || pending !== null,
+              inputAttributes: {
+                "aria-describedby": described,
+                "data-e2e": `project-group-${item.name}`,
+              },
+            }))}
+          />
+        </AccountRow>
         <p id={`${ACCOUNT_ID}-help`} class="text-sm text-muted" dir="auto">
           {choices.length === 0 ? T.noGroupNone : T.accountHelp(projectLabel(project))}
         </p>
@@ -602,19 +619,25 @@ function Account(
             <span dir="auto">{account.problem}</span>
           </Notice>
         )}
-      <RadioChips
-        legend={T.account}
-        legendClass="mb-2 font-medium"
-        name={ACCOUNT_ID}
-        value={value}
-        onChange={(next) => onAccount?.(next)}
-        options={names.map((name) => ({
-          value: name,
-          label: <bdi translate={false}>{name}</bdi>,
-          disabled: !online || onAccount === undefined,
-          inputAttributes: { "aria-describedby": described, "data-e2e": `project-account-${name}` },
-        }))}
-      />
+      <AccountRow>
+        <RadioChips
+          legend={T.account}
+          hideLegend
+          class="min-w-0"
+          name={ACCOUNT_ID}
+          value={value}
+          onChange={(next) => onAccount?.(next)}
+          options={names.map((name) => ({
+            value: name,
+            label: <bdi translate={false}>{name}</bdi>,
+            disabled: !online || onAccount === undefined,
+            inputAttributes: {
+              "aria-describedby": described,
+              "data-e2e": `project-account-${name}`,
+            },
+          }))}
+        />
+      </AccountRow>
       <p id={`${ACCOUNT_ID}-help`} class="text-sm text-muted" dir="auto">
         {account.offered.length === 0
           ? T.groupNoAccounts(account.group.name)

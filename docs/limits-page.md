@@ -77,7 +77,8 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   99% reads as calmly as 10%. An account with no current reading (none, 15 minutes old or more, or
   dated ahead) says "No recent run reported its usage." with no warning, unless it has no
   sign-in: then only the danger line shows. An account Anthropic refused at its usage limit shows
-  a warning line "Anthropic refused it at its usage limit. Its projects wait until <time>."
+  a warning line "Anthropic refused it at its usage limit. Its projects wait until <time>." Its
+  projects wrap between names, never inside one
   ([Accounts](engine-queue.md#accounts), [Set the account](engine-projects.md#set-the-account)).
   Each row says "Group: <name>"; an account of no group says "No group: it is offered to no project
   until you assign it.", and an administrator gets an "Assign to group" menu of their groups, which

@@ -326,7 +326,53 @@ describe(`The Claude accounts`, () => {
     expect(texts[1]).toContain(`Projects: financy, seed`)
     expect(texts[1]).not.toContain(`start nothing`)
     expect(texts[2]).toContain(`No sign-in on this machine: its projects start nothing.`)
+    // Usage a past run reported is still a fact, so it stays beside the missing sign-in.
+    expect(texts[2]).toContain(`Session 1% · week 2%`)
     expect(texts[2]).toContain(`No project runs on it.`)
+  })
+
+  it(`says only that an account with no sign-in and no usage read starts nothing`, async () => {
+    await mount({
+      accounts: [{
+        name: `other`,
+        signedIn: false,
+        group: null,
+        projects: [`seed`],
+        usage: null,
+        hold: null,
+      }],
+    })
+    expect(text(`limits-account-warning`)).toBe(
+      `No sign-in on this machine: its projects start nothing.`,
+    )
+    expect(one(`limits-account-not-read`)?.textContent ?? null).toBeNull()
+    expect(text(`limits-account-row`)).not.toContain(`No recent run reported its usage.`)
+  })
+
+  it(`draws each project name whole in its own block, so a long list wraps only between names`, async () => {
+    const projects = [`ringmaster-next`, `financy`, `a-very-long-project-name-for-the-row`]
+    await mount({
+      accounts: [{
+        name: `neatsoft`,
+        signedIn: true,
+        group: null,
+        projects,
+        usage: null,
+        hold: null,
+      }],
+    })
+    const names = all(`limits-account-project`)
+    expect(names.map((name) => name.textContent)).toEqual([
+      `ringmaster-next,`,
+      `financy,`,
+      `a-very-long-project-name-for-the-row`,
+    ])
+    for (const name of names) expect(name.className).toContain(`inline-block`)
+    // The list itself never breaks inside a word; only one name too wide for the row may.
+    expect(one(`limits-account-projects`)?.className).not.toContain(`wrap-anywhere`)
+    expect(text(`limits-account-projects`)).toBe(
+      `Projects: ringmaster-next, financy, a-very-long-project-name-for-the-row`,
+    )
   })
 
   it(`names each account's group, and offers an unassigned one the groups to assign it to`, async () => {
