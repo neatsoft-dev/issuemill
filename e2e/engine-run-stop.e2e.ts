@@ -42,7 +42,8 @@ async function violations(page: Page): Promise<string[]> {
 const overflow = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
 
-const shot = (name: string) => `e2e/report/engine-run-stop-${name}.png`
+/** Where the screenshots go: beside `engine-run.e2e.ts`'s, outside the HTML report's folder. */
+const shot = (name: string) => `e2e/results/shots/engine-run-stop-${name}.png`
 
 /** Signs up `email` and makes it an administrator, signed out again, so the page can sign it in. */
 async function signUpAdmin(request: APIRequestContext, email: string): Promise<void> {

@@ -8,9 +8,9 @@ import {
 import { gotoApp, signIn } from "./app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { signUpWithCode } from "./sign-up.ts"
+import { mayTryAgain, WARM_ATTEMPTS, WARM_BUDGET, WARM_TIMEOUT, warmUpFailure } from "./warm-up.ts"
 
 const WARM_PASSWORD = "Passw0rd!"
-const WARM_ATTEMPTS = 3
 
 /**
  * Signs in and loads every screen of the signed-in app once, in `context`. One note in the
@@ -49,10 +49,12 @@ async function browseApp(context: BrowserContext, email: string, headers: Record
  * A busy machine can fail the warm-up itself. A dependency Vite finds only while a page loads
  * makes it bundle its dependencies again, and it answers the modules of the old bundle with
  * `504 (Outdated Optimize Dep)`, so that page never boots; and a cold dev server can take longer
- * than the 30 s navigation timeout. Vite goes on with its work either way, so a failed attempt is
- * made again in a fresh context, up to three times, and the specs start on a warm server.
+ * than the specs' 30 s navigation timeout, so the warm-up allows `WARM_TIMEOUT`. Vite goes on with
+ * its work either way, so a failed attempt is made again in a fresh context, up to three times,
+ * and the specs start on a warm server. The last failure names the load as the likely cause.
  */
 async function warmUp(browser: Browser, api: APIRequestContext, baseURL: string, email: string) {
+  const started = Date.now()
   const headers = { origin: new URL(baseURL).origin, "sec-fetch-site": "same-origin" }
   const cleanup = async () => {
     const response = await api.post("/api/test/cleanup-user", { data: { login: email } })
@@ -69,14 +71,24 @@ async function warmUp(browser: Browser, api: APIRequestContext, baseURL: string,
   try {
     for (let attempt = 1;; attempt++) {
       const context = await browser.newContext({ baseURL })
+      // A navigation has its own default in the config, so both are set.
+      context.setDefaultTimeout(WARM_TIMEOUT)
+      context.setDefaultNavigationTimeout(WARM_TIMEOUT)
+      // At the deadline the context closes, so whatever the attempt waits on fails at once.
+      const deadline = setTimeout(
+        () => void context.close().catch(() => {}),
+        Math.max(0, WARM_BUDGET - (Date.now() - started)),
+      )
       try {
         await browseApp(context, email, headers)
         break
       } catch (error) {
-        if (attempt === WARM_ATTEMPTS) throw error
         const reason = error instanceof Error ? error.message.split("\n")[0] : String(error)
+        const elapsed = Date.now() - started
+        if (!mayTryAgain(attempt, elapsed)) throw warmUpFailure(attempt, elapsed, reason)
         console.warn(`warm-up attempt ${attempt} of ${WARM_ATTEMPTS} failed, again: ${reason}`)
       } finally {
+        clearTimeout(deadline)
         await context.close()
       }
     }
@@ -93,7 +105,8 @@ async function warmUp(browser: Browser, api: APIRequestContext, baseURL: string,
 /**
  * `test` with one automatic worker fixture that warms the dev server before the first spec. The
  * specs that need the full stack import it from here; `url-filters` serves its own page and keeps
- * the plain one. Its timeout leaves room for every attempt of the warm-up.
+ * the plain one. The warm-up stops itself at `WARM_BUDGET` with an error that names the cause;
+ * the fixture's timeout is one minute more, for the last cleanup.
  */
 export const test = base.extend<object, { warmDevServer: void }>({
   warmDevServer: [async ({ browser, playwright }, use, workerInfo) => {
@@ -107,7 +120,7 @@ export const test = base.extend<object, { warmDevServer: void }>({
       await api.dispose()
     }
     await use()
-  }, { scope: "worker", auto: true, timeout: 240_000 }],
+  }, { scope: "worker", auto: true, timeout: WARM_BUDGET + 60_000 }],
 })
 
 export { expect }

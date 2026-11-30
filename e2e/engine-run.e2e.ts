@@ -81,8 +81,11 @@ async function addNotes(request: APIRequestContext, id: string, notes: string[])
   expect(added.ok(), await added.text()).toBe(true)
 }
 
-/** Where the e2e run saves its screenshots: beside its report, which git ignores. */
-const shot = (name: string) => `e2e/report/engine-run-${name}.png`
+/**
+ * Where the e2e run saves its screenshots: a folder git ignores, outside the HTML report's folder,
+ * which the reporter empties when it writes the report.
+ */
+const shot = (name: string) => `e2e/results/shots/engine-run-${name}.png`
 
 /** Whether the page is still the document the test marked: no reload happened since. */
 const stayedOpen = (page: Page) =>
@@ -106,23 +109,13 @@ test.describe("a run's page", () => {
       await expect(page).toHaveURL(`/`)
       await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
 
-      // The row's link opens the page inside the app: the document stays the same.
-      await page.evaluate(() => Object.assign(window, { stayedOpen: true }))
-      await page.locator(`[data-e2e=now-running-row] a[href="/runs/${id}"]`).click()
-      await expect(page).toHaveURL(`/runs/${id}`)
-      const activity = page.locator("[data-e2e=engine-run-activity]")
-      await expect(activity).toHaveText("Now: Claiming the issue.")
-      const heading = page.locator("[data-e2e=engine-run-title]")
-      await expect(heading).toContainText(title)
-      expect(await stayedOpen(page)).toBe(true)
-
       // A failed read shows "Run" and Try again; once a retry brings the run, focus is on its title.
-      // Every read fails until the socket is up, so a read the page starts on its own fails too and
-      // only Try again can bring the run. The page loads again through `gotoApp`, which waits for
-      // the app's boot as long as an action may take and loads again when a network change broke
-      // it; the wait for the aborted read then proves the error state came from that read.
+      // The first read of this run is the one that fails: the device keeps each run's last answer
+      // and shows it in place of the error, so a page that has read the run once, then loads
+      // again, shows the kept run whenever the device stored it before the reload. Every
+      // read fails until the route goes, so only Try again can bring the run; the wait for the
+      // aborted read proves the error state came from that read.
       const read = `**/api/engine/runs/${id}`
-      await page.setViewportSize({ width: 390, height: 2400 })
       await page.route(read, (route) => route.abort())
       const aborted = page.waitForEvent(
         "requestfailed",
@@ -130,15 +123,23 @@ test.describe("a run's page", () => {
           new URL(failed.url()).pathname === `/api/engine/runs/${id}` &&
           failed.failure()?.errorText === "net::ERR_FAILED",
       )
-      await gotoApp(page, `/runs/${id}`, page.locator("[data-e2e=engine-run-error]"))
+      // The row's link opens the page inside the app: the document stays the same.
+      await page.evaluate(() => Object.assign(window, { stayedOpen: true }))
+      await page.locator(`[data-e2e=now-running-row] a[href="/runs/${id}"]`).click()
+      await expect(page).toHaveURL(`/runs/${id}`)
       await aborted
+      await expect(page.locator("[data-e2e=engine-run-error]")).toBeVisible()
+      const heading = page.locator("[data-e2e=engine-run-title]")
       await expect(heading).toHaveText("Run")
-      await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
+      await page.setViewportSize({ width: 390, height: 2400 })
       await page.unroute(read)
       await page.getByRole("button", { name: "Try again" }).focus()
       await page.keyboard.press("Enter")
       await expect(heading).toContainText(title)
       await expect(heading).toBeFocused()
+      const activity = page.locator("[data-e2e=engine-run-activity]")
+      await expect(activity).toHaveText("Now: Claiming the issue.")
+      expect(await stayedOpen(page)).toBe(true)
 
       // The mirror rewrites the row and hints: the line follows without a reload.
       await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
