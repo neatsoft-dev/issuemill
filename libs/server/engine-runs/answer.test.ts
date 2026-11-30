@@ -96,18 +96,20 @@ Deno.test(`the JSON schema names no draft the CLI's validator refuses`, () => {
   expect(RESULT_JSON_SCHEMA).toMatchObject({ type: `object` })
 })
 
-Deno.test(`a result event keeps only the denied lesson details of its refused commands`, () => {
+Deno.test(`a result event keeps only the ids and denied lesson details of its refused commands`, () => {
   const outcome = toOutcome(event({
     permission_denials: [
       {
         tool_name: `Bash`,
         tool_use_id: `t1`,
-        tool_input: { command: `git push\n--force`, env: `S` },
+        tool_input: { command: `GH_TOKEN=SECRET git push\n--force`, env: `ALSO` },
       },
     ],
   }))!
-  expect(outcome.result.denied).toEqual([`Bash: git push --force`])
-  expect(JSON.stringify(outcome)).not.toContain(`t1`)
+  expect(outcome.result.denied).toEqual([
+    { id: `t1`, detail: `Bash: GH_TOKEN=<REDACTED> git push --force` },
+  ])
+  expect(JSON.stringify(outcome)).not.toMatch(/SECRET git|ALSO/)
   expect(toOutcome(event({ permission_denials: [] }))!.result).not.toHaveProperty(`denied`)
 })
 

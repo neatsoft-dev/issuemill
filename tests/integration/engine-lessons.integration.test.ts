@@ -104,11 +104,15 @@ function engine(sql: postgres.Sql, files = fakeFiles()): EngineDeps {
   }
 }
 
-/** Starts a run whose result event refuses `denials`; `finish` has not run yet. */
+/**
+ * Starts a run whose stream holds `before` (such as a refused call's error result) and then a
+ * result event that refuses `denials`; `finish` has not run yet.
+ */
 async function runWithDenials(
   sql: postgres.Sql,
   denials: unknown[],
   files = fakeFiles(),
+  before: string[] = [],
 ): Promise<{ id: string; deps: EngineDeps }> {
   const deps = engine(sql, files)
   const outcome = await start(deps, {
@@ -127,7 +131,7 @@ async function runWithDenials(
   const id = (outcome.body.output as { id: string }).id
   files.append(
     runFiles(RUNS_DIR, id).events,
-    `${resultLine({ permission_denials: denials })}\n`,
+    [...before, resultLine({ permission_denials: denials })].map((line) => `${line}\n`).join(``),
   )
   return { id, deps }
 }
@@ -293,21 +297,46 @@ Deno.test(`a lesson status other than open or closed is refused by the table`, a
 Deno.test(`finish records one denied lesson per refused command, and a rerun adds none`, async () => {
   await withSchema(async (sql) => {
     const files = fakeFiles()
-    const { id, deps } = await runWithDenials(sql, [
-      { tool_name: `Bash`, tool_input: { command: `git push --force` } },
-      { tool_name: `Bash`, tool_input: { command: `git  push --force` } },
-      { tool_name: `Bash`, tool_input: { command: `cat ~/.ssh/id_ed25519`, extra: `SECRET` } },
-    ], files)
+    const refused = JSON.stringify({
+      type: `user`,
+      message: {
+        content: [{
+          type: `tool_result`,
+          tool_use_id: `toolu_1`,
+          is_error: true,
+          content: `Permission to use Bash has been denied. IMPORTANT: advice`,
+        }],
+      },
+    })
+    const { id, deps } = await runWithDenials(
+      sql,
+      [
+        { tool_name: `Bash`, tool_use_id: `toolu_1`, tool_input: { command: `git push --force` } },
+        { tool_name: `Bash`, tool_input: { command: `git  push --force` } },
+        {
+          tool_name: `Bash`,
+          tool_input: { command: `GH_TOKEN=s1cret cat ~/.ssh/id_ed25519`, extra: `SECRET` },
+        },
+      ],
+      files,
+      [refused],
+    )
     const outcome = await finish(deps, id)
     expect(outcome.body.success).toBe(true)
     const denied = await sql`SELECT run_id, kind, detail, status FROM lessons ORDER BY detail`
+    const pushed = `Bash: git push --force (refused: Permission to use Bash has been denied.)`
     expect(denied).toEqual([
-      { run_id: id, kind: `denied`, detail: `Bash: cat ~/.ssh/id_ed25519`, status: `open` },
-      { run_id: id, kind: `denied`, detail: `Bash: git push --force`, status: `open` },
+      {
+        run_id: id,
+        kind: `denied`,
+        detail: `Bash: GH_TOKEN=<REDACTED> cat ~/.ssh/id_ed25519`,
+        status: `open`,
+      },
+      { run_id: id, kind: `denied`, detail: pushed, status: `open` },
     ])
-    expect(JSON.stringify(denied)).not.toContain(`SECRET`)
+    expect(JSON.stringify(denied)).not.toMatch(/SECRET"|s1cret/)
     await finish(deps, id)
-    expect(await recordDenials(sql, id, [`Bash: git push --force`], T0)).toBe(0)
+    expect(await recordDenials(sql, id, [pushed], T0)).toBe(0)
     expect((await sql`SELECT COUNT(*)::int AS n FROM lessons`)[0].n).toBe(2)
   })
 })

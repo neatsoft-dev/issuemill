@@ -14,7 +14,8 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import type { PushOutcome } from "@server/engine-pushes/push.ts"
 import type { Pusher } from "@server/engine-pushes/send.ts"
 import { answerLink } from "@server/engine-asks/ask.ts"
-import { DENIALS_MAX, recordDenials } from "@server/engine-lessons/lessons.ts"
+import { DENIALS_MAX, deniedLesson, recordDenials } from "@server/engine-lessons/lessons.ts"
+import { readDenialReasons } from "./denial-reasons.ts"
 import { recordRunAsks } from "./asks.ts"
 import { claudeArgs, deadlineWrapText, handoffText, wrapUpText } from "./claude-args.ts"
 import { pauseOnTwoFailures } from "./failure-pause.ts"
@@ -474,12 +475,24 @@ function serviceResult(value: string | undefined): string | null {
   return value && /^[a-z-]{1,32}$/.test(value) ? value : null
 }
 
-const Denied = type(`string[]`)
+const Denied = type({ id: `string | null`, detail: `string` }).array()
 
-/** The `denied` lesson details the run's result event kept (`toOutcome`), or none. */
-function deniedOf(run: Run): string[] {
+/**
+ * The `denied` lesson details of the calls the run's result event kept (`toOutcome`), each with
+ * why it was refused when its error result in `events` (`size` bytes) says so, or none.
+ */
+async function deniedOf(
+  files: RunFilesPort,
+  run: Run,
+  events: string,
+  size: number,
+): Promise<string[]> {
   const denied = Denied(run.result?.denied)
-  return denied instanceof type.errors ? [] : denied.slice(0, DENIALS_MAX)
+  if (denied instanceof type.errors) return []
+  const calls = denied.slice(0, DENIALS_MAX)
+  const ids = new Set(calls.flatMap((call) => call.id ? [call.id] : []))
+  const reasons = ids.size > 0 ? await readDenialReasons(files, events, size, ids) : new Map()
+  return calls.map((call) => deniedLesson(call, call.id ? reasons.get(call.id) : null))
 }
 
 /**
@@ -557,7 +570,8 @@ export async function finish(deps: EngineDeps, id: string, gone?: string): Promi
       await addEvent(deps.sql, id, RunEventKind.Error, askError, deps.now())
     }
     try {
-      await recordDenials(deps.sql, id, deniedOf(ended), deps.now())
+      const denied = await deniedOf(deps.files, ended, paths.events, ingested?.offset ?? 0)
+      await recordDenials(deps.sql, id, denied, deps.now())
     } catch (error) {
       // As with the asks: the run stays closed, and the event says what failed.
       lessonError = `the run's denied lessons were not recorded: ${(error as Error).message}`

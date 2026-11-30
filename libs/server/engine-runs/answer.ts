@@ -7,7 +7,7 @@
  */
 import { type } from "arktype"
 import { RunResult } from "@domain/engine"
-import { deniedDetails } from "@server/engine-lessons/lessons.ts"
+import { deniedCalls } from "@server/engine-lessons/lessons.ts"
 
 /**
  * The run's final answer: the fields the old engine's result schema had, each with its shape from
@@ -53,7 +53,7 @@ export const ResultEvent = type({
   "total_cost_usd?": `0 <= number <= 100000`,
   "num_turns?": `0 <= number.integer <= 1000000`,
   "structured_output?": `unknown`,
-  /** Commands the run was refused; only their `denied` lesson details are kept. */
+  /** Commands the run was refused; only their ids and `denied` lesson details are kept. */
   "permission_denials?": `unknown`,
 })
 
@@ -66,7 +66,7 @@ export interface RunOutcome {
   turns: number | null
   /**
    * The answer's fields, when it is valid, plus `subtype`; `answer_error` when it is not; `denied`,
-   * the `denied` lesson details of the refused commands, when there are any.
+   * the refused calls (`deniedCalls`), when there are any.
    */
   result: Record<string, unknown>
 }
@@ -84,7 +84,7 @@ export function toOutcome(value: unknown): RunOutcome | null {
   }
   // Only the CLI's own list may name refused commands, never a key the model put in its answer.
   delete result.denied
-  const denied = deniedDetails(event.permission_denials)
+  const denied = deniedCalls(event.permission_denials)
   if (denied.length > 0) result.denied = denied
   return {
     costMicros: event.total_cost_usd === undefined

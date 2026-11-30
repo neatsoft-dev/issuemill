@@ -8,14 +8,20 @@
  */
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
+import { scrubCommand } from "@spy4x/platform/universal/error-reporter"
 import { quoted } from "@server/engine-report/digest.ts"
 
 /** Lesson kinds a lead brief carries, most minutes first; the retro gets them all. */
 export const BRIEF_LESSON_KINDS = 5
 /** Days without a new lesson of its kind after which the retro closes a kind's open lessons. */
 export const LESSON_EXPIRY_DAYS = 7
-/** How much of a refused command a `denied` lesson keeps: the rest can hold a secret. */
-export const DENIED_COMMAND_MAX = 120
+/**
+ * How much of a refused command a `denied` lesson keeps, its secrets masked first
+ * (`scrubCommand` from `@spy4x/platform`): a cap on size only, so a real command is kept whole.
+ */
+export const DENIED_COMMAND_MAX = 2000
+/** How much of the reason a command was refused a `denied` lesson keeps. */
+export const DENIED_REASON_MAX = 300
 /** How much of a refused tool's name a `denied` lesson keeps. */
 export const DENIED_TOOL_MAX = 200
 /** The most `denied` lessons one run's result adds. */
@@ -169,23 +175,60 @@ export function lessonLines(kinds: readonly LessonGroup[]): string {
 }
 
 /**
- * The `denied` lesson details of a result event's `permission_denials`: one per distinct command,
- * the tool's name and the first {@link DENIED_COMMAND_MAX} characters of its command on one line,
- * nothing else of the tool's input, which can hold a secret. At most {@link DENIALS_MAX}; anything
- * that is no list gives none.
+ * `text` with its secrets masked by `scrubCommand`, then on one line, at most `max` characters.
+ * Masking comes first: a header is masked to the end of its line, and the cut then falls only on
+ * text already masked, so no token is split by it.
  */
-export function deniedDetails(denials: unknown): string[] {
-  const details = new Set<string>()
+function oneLine(text: string, max: number): string {
+  return scrubCommand(text).replace(/\s+/g, ` `).trim().slice(0, max)
+}
+
+/** One refused tool call: its `tool_use_id`, to find why it was refused, and its lesson detail. */
+export interface DeniedCall {
+  id: string | null
+  detail: string
+}
+
+/**
+ * The refused calls of a result event's `permission_denials`, one per distinct detail: the tool's
+ * name and its command (or its file path), secrets masked (`scrubCommand`), on one line, at
+ * most {@link DENIED_COMMAND_MAX} characters; nothing else of the tool's input. At most
+ * {@link DENIALS_MAX}; anything that is no list gives none.
+ */
+export function deniedCalls(denials: unknown): DeniedCall[] {
+  const calls = new Map<string, DeniedCall>()
   for (const denial of Array.isArray(denials) ? denials : []) {
-    if (details.size >= DENIALS_MAX) break
-    const { tool_name: tool, tool_input: input } = (denial ?? {}) as Record<string, unknown>
-    const command = (input as Record<string, unknown> | null | undefined)?.command
-    const what = typeof command === `string`
-      ? `: ${command.replace(/\s+/g, ` `).trim().slice(0, DENIED_COMMAND_MAX)}`
-      : ``
-    details.add(`${String(tool ?? `?`).slice(0, DENIED_TOOL_MAX)}${what}`)
+    if (calls.size >= DENIALS_MAX) break
+    const { tool_name: tool, tool_use_id: id, tool_input: input } = (denial ?? {}) as Record<
+      string,
+      unknown
+    >
+    const fields = (input ?? {}) as Record<string, unknown>
+    const target = typeof fields.command === `string` ? fields.command : fields.file_path
+    const what = typeof target === `string` ? `: ${oneLine(target, DENIED_COMMAND_MAX)}` : ``
+    const detail = `${String(tool ?? `?`).slice(0, DENIED_TOOL_MAX)}${what}`
+    if (calls.has(detail)) continue
+    calls.set(detail, {
+      id: typeof id === `string` && /^[\w-]{1,100}$/.test(id) ? id : null,
+      detail,
+    })
   }
-  return [...details]
+  return [...calls.values()]
+}
+
+/**
+ * Why a call was refused, from its error result's text: the first line, before the CLI's advice
+ * that starts at `IMPORTANT:`, secrets masked, at most {@link DENIED_REASON_MAX} characters; null
+ * when nothing is left.
+ */
+export function refusalReason(text: string): string | null {
+  const first = text.split(/\n|\bIMPORTANT:/)[0]
+  return oneLine(first, DENIED_REASON_MAX) || null
+}
+
+/** A `denied` lesson's detail: the call's, and why it was refused when that is known. */
+export function deniedLesson(call: DeniedCall, reason: string | null | undefined): string {
+  return reason ? `${call.detail} (refused: ${reason})` : call.detail
 }
 
 /**

@@ -16,7 +16,7 @@ Read the engine's timers and units with `systemctl --user list-timers --all --no
 `systemctl --user status ringmaster-next-engine-dispatcher.service --no-pager` (any
 `ringmaster-next-engine-*` unit) and
 `journalctl --user -u ringmaster-next-engine-dispatcher.service --since "<time>" --no-pager -n 200`,
-limiting the output with `-n` and `--since`. Run folders and their logs are in `{{state}}`.
+limiting the output with `-n` and `--since`.
 
 ## What to do
 

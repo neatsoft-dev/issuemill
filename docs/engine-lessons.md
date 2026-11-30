@@ -52,11 +52,21 @@ nothing.
 ## Denied commands
 
 When `finish` closes a run ([engine-runs.md](engine-runs.md)), each distinct command in its result
-event's `permission_denials` becomes one open lesson of kind `denied`: the tool's name and the
-first 120 characters of the command, on one line. Nothing else of the tool's input is kept,
-because it can hold a secret; the engine drops it while it reads the result event, so it never
-reaches the database. A run adds at most 100 such lessons, and a second `finish` adds none. When
-they cannot be stored, the run still closes: `lessonError` and an error event say why.
+event's `permission_denials` becomes one open lesson of kind `denied`: the tool's name, its
+command (or its file path) on one line, and why it was refused, as
+`Bash: ls /runs/x (refused: Permission to use Bash has been denied because …)`. The reason is the
+first line of the call's error result in `events.jsonl`, joined by its `tool_use_id`, so the retro
+never needs the run folder; a call with no such result keeps no reason.
+
+Secrets in the command and the reason are masked as `<REDACTED>` before anything is stored, by
+`scrubCommand` from `@spy4x/platform/universal/error-reporter`: URL credentials and queries,
+`Authorization:` and cookie headers, `Bearer` values, JWTs, private keys, prefixed tokens (`ghp_`,
+`sk-`, `AKIA` and the like), `NAME=value` with a secret-looking name, secret flags
+(`--password …`) and `-u user:password`; its JSDoc lists the rest. The command keeps up to 2,000
+characters after masking, a cap on size only, and the reason up to 300. Nothing else of the tool's input is kept; the engine drops it
+while it reads the result event, so it never reaches the database. A run adds at most 100 such
+lessons, and a second `finish` adds none. When they cannot be stored, the run still closes:
+`lessonError` and an error event say why.
 
 ## What a brief shows
 
@@ -105,7 +115,9 @@ The daily retro, in this order:
    read-only query command
    (`docker exec -e PGOPTIONS='-c default_transaction_read_only=on' ringmaster-db psql -U app -d app -Atc "<query>"`,
    which makes a plain query read only: it stops an accidental write, not a deliberate one such as
-   `BEGIN READ WRITE`, so the brief forbids anything but one `SELECT`), `{{state}}` the engine's runs folder (`ENGINE_RUNS_DIR`) and
+   `BEGIN READ WRITE`, so the brief forbids anything but one `SELECT`), `{{state}}` the engine's
+   runs folder (`ENGINE_RUNS_DIR`; the shipped brief no longer names it, since the retro run may
+   not read run folders) and
    `{{lessonKinds}}` the kinds a run is told to use, then `## Open lessons by kind` and
    `## Commands`, which names `deno task engine:agent-run` (`note`, `link`, `push` and `lesson`),
    `deno task engine:lesson` and `deno task engine:experiment`.

@@ -35,3 +35,7 @@ bed73ab989a58e7935ec92501e68c9602d026633:infra/envs/.env.example:generic-api-key
 # Ciphertext: the production env, encrypted line by line with age64 (global rules, "Hard rule: no
 # secrets"). The rule matches the encrypted text, which reveals nothing without the age key.
 48748127f0f218268695d3993ffbca52d35b6d9d:infra/envs/.env.prod.age:generic-api-key:42
+
+# PR #564: a fake `curl -u admin:s1cret` command in the lesson-masking test, which checks it is masked.
+ca61387fffa6cdc55bc2d905243607feee8debdc:libs/server/engine-lessons/lessons.test.ts:curl-auth-user:84
+4295bab4d020fe238188f9243ec8d25b0e384d4c:libs/server/engine-lessons/lessons.test.ts:curl-auth-user:72
