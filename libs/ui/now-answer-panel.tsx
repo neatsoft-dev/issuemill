@@ -56,7 +56,10 @@ export interface AnswerBodyProps {
   pending: boolean
   /** Why the last answer to this row failed, or `null`. */
   error: string | null
-  /** What the panel says about the last answer, or `null`. */
+  /**
+   * What the panel says about the last answer, or `null`. Left out, the body draws no line: a run's
+   * page offers Undo in the toast, and the dock draws its own line, which outlives its last row.
+   */
   status?: AnswerStatus | null
   /** Takes the last answer back. */
   onUndo?: () => void
@@ -70,6 +73,11 @@ export interface AnswerBodyProps {
   autoFocus?: boolean
   /** The question's heading level; 2 by default. */
   headingLevel?: 2 | 3
+  /**
+   * Whether the meta line keeps only the age and "Open on GitHub", for a place that names the
+   * project and the run already, such as the decision dock's header.
+   */
+  briefMeta?: boolean
 }
 
 export interface AnswerPanelProps extends AnswerBodyProps {
@@ -154,7 +162,7 @@ export function AnswerPanel(props: AnswerPanelProps): JSX.Element {
  * Previous or Next: its arrow, then its first key as a `Kbd` hint where the pointer is fine (a
  * phone has no keyboard), every key in its tooltip and in `aria-keyshortcuts`.
  */
-function MoveButton(
+export function MoveButton(
   { buttonRef, label, keys, singleKeys, disabled, onClick, e2e, children }: {
     buttonRef: RefObject<HTMLButtonElement>
     label: string
@@ -201,7 +209,9 @@ export function AnswerBody(props: AnswerBodyProps): JSX.Element {
       {props.error !== null
         ? <Notice tone="danger" data-e2e="now-answer-error">{props.error}</Notice>
         : null}
-      <AnswerStatusLine status={props.status ?? null} onUndo={props.onUndo} />
+      {props.status !== undefined && (
+        <AnswerStatusLine status={props.status} onUndo={props.onUndo} />
+      )}
       <AnswerCard key={waitingKey(props.row)} {...props} />
     </>
   )
@@ -212,7 +222,7 @@ export function AnswerBody(props: AnswerBodyProps): JSX.Element {
  * stays mounted so each new line is read. After Undo, focus goes to the line, which then says the
  * row needs the owner again, since the button it was on is gone.
  */
-function AnswerStatusLine(
+export function AnswerStatusLine(
   { status, onUndo }: { status: AnswerStatus | null; onUndo?: () => void },
 ): JSX.Element {
   const line = useRef<HTMLParagraphElement>(null)
@@ -282,7 +292,15 @@ function AnswerCard(
       position={position !== undefined && total !== undefined
         ? T.position(position, total)
         : undefined}
-      meta={<AnswerMeta row={row} now={now} runHref={runHref} navigate={navigate} />}
+      meta={
+        <AnswerMeta
+          row={row}
+          now={now}
+          runHref={runHref}
+          navigate={navigate}
+          brief={rest.briefMeta ?? false}
+        />
+      }
       context={row.kind === `decision` ? row.context : row.reason}
       notice={row.kind === `outside` ? T.outsideNotice : undefined}
       pending={pending}
@@ -294,25 +312,29 @@ function AnswerCard(
   )
 }
 
-/** "ringmaster · run on #191 · 2 h ago · Open on GitHub", with the run and GitHub as links. */
+/**
+ * "ringmaster · run on #191 · 2 h ago · Open on GitHub", with the run and GitHub as links; `brief`
+ * keeps only "2 h ago · Open on GitHub".
+ */
 function AnswerMeta(
-  { row, now, runHref, navigate }: {
+  { row, now, runHref, navigate, brief }: {
     row: WaitingRow
     now: number
     runHref?: (id: string) => string
     navigate?: Navigate
+    brief: boolean
   },
 ): JSX.Element {
   const issue = row.issue ? issueNumber(row.issue) : null
   const github = githubHref(row.url) ?? (row.issue ? issueUrl(row.issue) : null)
-  const parts: (string | JSX.Element)[] = [row.project]
-  if (row.runId !== null && runHref) {
+  const parts: (string | JSX.Element)[] = brief ? [] : [row.project]
+  if (!brief && row.runId !== null && runHref) {
     parts.push(
       <Link href={runHref(row.runId)} navigate={navigate} class="pc-link">
         {T.runOn(issue)}
       </Link>,
     )
-  } else if (issue !== null) parts.push(issue)
+  } else if (!brief && issue !== null) parts.push(issue)
   parts.push(T.ago(age(now - Date.parse(row.since))))
   if (github !== null) {
     parts.push(

@@ -20,6 +20,12 @@ export interface SpaShortcutPorts {
   projectsPage?: { addProject(): void } | null
   /** Whether Now is open, whose answer keys its screen binds and this list only names. */
   nowPage?: boolean
+  /**
+   * What `a` (Answer next) does on a page with the decision dock: it expands the dock and focuses
+   * the question. `null` or left out while the dock holds nothing, and on Now, whose screen binds
+   * `a` itself.
+   */
+  answerNext?: (() => void) | null
   /** Whether Runs is open, whose keys its screen binds and this list only names. */
   runsPage?: boolean
   /** Whether Spend is open, whose month keys its period picker binds and this list only names. */
@@ -35,12 +41,11 @@ export interface SpaShortcutPorts {
 }
 
 /**
- * Now's answer keys, listed only: Answer next binds `a`, the answer panel `j`, `k`, Alt with an
- * arrow (`MOVE_KEYS`, which also work while typing a note) and its card's
- * `1` to `9`, `e` and `n` (`1` stands for all nine), and Now's view the undo keys.
+ * Now's answer keys, listed only: the answer panel binds `j`, `k`, Alt with an arrow (`MOVE_KEYS`,
+ * which also work while typing a note) and its card's `1` to `9`, `e` and `n` (`1` stands for all
+ * nine), and Now's view the undo keys. Answer next (`a`) is a General key, on Now and the dock.
  */
 const NOW_ROWS = [
-  { keys: "a", description: `Palette.answerNext` },
   { keys: "1", description: `Shortcuts.chooseOption` },
   { keys: "e", description: `Shortcuts.markDone` },
   { keys: "n", description: `Shortcuts.addNote` },
@@ -119,6 +124,12 @@ export function spaShortcutRows(ports: SpaShortcutPorts): ShortcutRow[] {
     show,
     { keys: "mod+k", description: `Shortcuts.palette`, group: general },
     { keys: "/", description: `Shortcuts.palette`, group: general },
+    // Now's Answer next binds `a` on Now; on any other page it opens the decision dock's question.
+    ...(ports.nowPage
+      ? [{ keys: "a", description: `Palette.answerNext`, group: general }]
+      : ports.answerNext
+      ? [{ keys: "a", description: `Palette.answerNext`, group: general, run: ports.answerNext }]
+      : []),
     close,
     go(GO_TO_KEYS.now, `Frame.now`, RINGMASTER_PATHS.now),
     go(GO_TO_KEYS.projects, `Frame.projects`, RINGMASTER_PATHS.projects),

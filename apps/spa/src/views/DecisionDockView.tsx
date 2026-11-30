@@ -1,0 +1,101 @@
+import { signal } from "@preact/signals"
+import { useEffect, useRef } from "preact/hooks"
+import { useLocation, useRoute } from "wouter-preact"
+import { createOnlineStatus } from "@spy4x/preact-signals/online"
+import { useHotkeys } from "@spy4x/preact-ui/hotkeys"
+import { singleKeys } from "@platform/shortcuts.ts"
+import { DecisionDock, dockRows, dockVisible } from "@ui/decision-dock.tsx"
+import { useAppText } from "@ui/i18n.ts"
+import { RUN_PATH, runPath } from "@ui/progressive.tsx"
+import { dockSetting } from "../state/decision-dock.ts"
+import { engineAnswers as answers } from "../state/engine-answers.ts"
+import { needsYouStore } from "../state/engine-overview.ts"
+import {
+  answer,
+  lineChanged,
+  lineSaving,
+  lineStatus,
+  noteOnLine,
+  offerInToast,
+  undo,
+} from "./answer-undo.ts"
+import { UNDO_KEYS } from "./use-undo-toast.ts"
+
+const network = createOnlineStatus()
+
+/** Raised by `a` (Answer next) on a page with the dock: it expands and focuses its question. */
+const focusRequest = signal(0)
+
+/** What `a` does while the dock holds a row; `null` while it holds none, and on Now. */
+export const dockActions = signal<{ answerNext(): void } | null>(null)
+
+/**
+ * Wires the decision dock to the rail's read of all projects (`needsYouStore`, which the socket's
+ * hints refresh), the shared answer and Undo controller and this device's dock setting. `AppShell`
+ * mounts it for the operator on every page but Now. On a run's page it leaves out that run's rows,
+ * which the page answers in place. While Undo is offered, Ctrl+Z (⌘Z on a Mac) takes the answer
+ * back on every page it is mounted on.
+ */
+export function DecisionDockView() {
+  const [location, navigate] = useLocation()
+  const [onRun, params] = useRoute(RUN_PATH)
+  const t = useAppText()
+  useEffect(() => network.watch(), [])
+  const overview = needsYouStore.overview.value
+  // The dock gets every run's rows and the run to skip, so a row this page hides is not news.
+  const rows = overview ? dockRows(overview.waiting.rows) : null
+  const skipRun = onRun ? params.id : null
+  const shown = rows && dockRows(rows, skipRun)
+  const open = dockSetting.open.value
+  const status = lineStatus()
+  const saving = lineSaving()
+  const lineOpen = open && dockVisible(shown, open, status, saving)
+
+  // The expanded dock's line holds the Undo offer; collapsing or leaving moves it to the toast.
+  const lineWas = useRef(false)
+  useEffect(() => {
+    if (lineWas.current === lineOpen) return
+    lineWas.current = lineOpen
+    lineChanged(lineOpen)
+  }, [lineOpen])
+  useEffect(() => () => {
+    if (lineWas.current) lineChanged(false)
+  }, [])
+  const page = useRef(location)
+  useEffect(() => {
+    if (page.current === location) return
+    page.current = location
+    offerInToast()
+  }, [location])
+
+  useHotkeys([{ keys: UNDO_KEYS, inDialogs: true, handler: () => void undo() }], {
+    enabled: answers.offer.value !== null,
+  })
+  const holds = (shown?.length ?? 0) > 0
+  useEffect(() => {
+    dockActions.value = holds ? { answerNext: () => focusRequest.value++ } : null
+  }, [holds])
+  useEffect(() => () => dockActions.value = null, [])
+
+  return (
+    <DecisionDock
+      rows={rows}
+      skipRun={skipRun}
+      open={open}
+      onOpenChange={dockSetting.set}
+      now={Date.now()}
+      online={network.online.value}
+      answering={answers.answering.value}
+      status={status}
+      saving={saving}
+      answeredKey={answers.offer.value?.key ?? null}
+      onAnswer={(row, input) => void answer(row, input)}
+      onUndo={() => void undo()}
+      onAnsweredElsewhere={() => noteOnLine(t.t(`DecisionDock.answeredElsewhere`))}
+      singleKeys={singleKeys.on.value}
+      focusRequest={focusRequest.value}
+      runHref={runPath}
+      navigate={navigate}
+    />
+  )
+}

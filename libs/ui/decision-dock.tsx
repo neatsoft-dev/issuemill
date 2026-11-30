@@ -1,0 +1,392 @@
+/**
+ * The decision dock (spy4x/ringmaster#473): the owner's unanswered decisions and questions, across
+ * all projects and oldest first, in preact-ui's `Dock` on every signed-in page but Now, answered
+ * one at a time with the answer panel's form ({@link AnswerBody}).
+ *
+ * A new item never expands a collapsed dock, never replaces the item being read and never takes
+ * focus: the count changes and a polite live region says what arrived. An answer moves focus to
+ * the next item; after the last one the line says "All answered." with Undo, and once the offer
+ * ends the dock goes and focus returns to where it was before the dock, else the page's `h1`.
+ *
+ * @module
+ */
+import { type JSX } from "preact"
+import { useEffect, useRef, useState } from "preact/hooks"
+import { Dock } from "@spy4x/preact-ui/dock"
+import { isolate } from "@spy4x/preact-ui/bdi"
+import { hotkeyClickBinding, useHotkeys } from "@spy4x/preact-ui/hotkeys"
+import { Button } from "@spy4x/preact-ui/button"
+import { Link } from "@spy4x/preact-ui/link"
+import { Notice } from "@spy4x/preact-ui/notice"
+import { IconArrowDown, IconArrowUp, IconChevronDown } from "@spy4x/preact-icons"
+import { waitingKey, type WaitingRow } from "@domain/engine"
+import { issueNumber } from "./engine-overview-text.ts"
+import { useAppText } from "./i18n.ts"
+import {
+  AnswerBody,
+  type AnswerStatus,
+  AnswerStatusLine,
+  MOVE_KEYS,
+  MoveButton,
+  type NowAnswer,
+} from "./now-answer-panel.tsx"
+import type { AnswerState } from "./now-screen.tsx"
+import { type Navigate, RINGMASTER_PATHS } from "./progressive.tsx"
+
+/** The kinds of row the dock answers: the rest (blocked, outside authors, to-dos) stay on Now. */
+const DOCK_KINDS: ReadonlySet<string> = new Set([`decision`, `question`])
+
+/**
+ * The rows the dock holds, oldest first: the unanswered decisions and questions among `rows`,
+ * without those of the run `skipRun`, whose page answers them in place.
+ */
+export function dockRows(rows: readonly WaitingRow[], skipRun: string | null = null): WaitingRow[] {
+  return rows
+    .filter((row) =>
+      row.ask && row.answer === null && DOCK_KINDS.has(row.kind) &&
+      (skipRun === null || row.runId !== skipRun)
+    )
+    .sort((a, b) => Date.parse(a.since) - Date.parse(b.since))
+}
+
+/** Whether the page at `path` has the dock: every signed-in page but Now, which lists the rows. */
+export const dockOnPage = (path: string): boolean => path !== RINGMASTER_PATHS.now
+
+/**
+ * Whether the dock shows: while a row waits, and, once the last one is answered, while the
+ * expanded dock's answer is `saving` and then while its line still offers Undo of that answer.
+ */
+export function dockVisible(
+  rows: readonly WaitingRow[] | null,
+  open: boolean,
+  status: AnswerStatus | null,
+  saving = false,
+): boolean {
+  if (rows === null) return false
+  return rows.length > 0 || (open && (saving || status?.undo === true))
+}
+
+export interface DecisionDockProps {
+  /**
+   * {@link dockRows} of the last read, with every run's rows; `null` before the first one, which
+   * is never announced.
+   */
+  rows: readonly WaitingRow[] | null
+  /**
+   * The run whose page is open, whose rows the dock leaves out. A row hidden or shown again only
+   * because this changed is neither answered elsewhere nor new.
+   */
+  skipRun?: string | null
+  /** Whether the dock is expanded. */
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  /** The present, for each row's age. */
+  now: number
+  /** Whether the device is online; offline, the rows stay readable and answering is disabled. */
+  online: boolean
+  /** The answer being saved, or the last one that failed. */
+  answering: AnswerState | null
+  /** The shared answer line: the last answer's confirmation and Undo, or a note. */
+  status: AnswerStatus | null
+  /**
+   * Whether an answer given in the expanded dock is still being saved: its row may have left
+   * already, and the dock stays until the line offers Undo.
+   */
+  saving?: boolean
+  /** The `waitingKey` of the row the standing Undo offer answered, or `null`. */
+  answeredKey: string | null
+  onAnswer: (row: WaitingRow, answer: NowAnswer) => void
+  onUndo: () => void
+  /** Called when the row being read left without an answer from here. */
+  onAnsweredElsewhere?: () => void
+  /** Whether single-key shortcuts are on; they act only while focus is inside the dock. */
+  singleKeys: boolean
+  /** Raised by `a` (Answer next): the dock expands and its question takes focus. */
+  focusRequest: number
+  runHref: (id: string) => string
+  navigate?: Navigate
+}
+
+/** The question's heading inside the dock's body: `DecisionCard`'s focusable heading. */
+const QUESTION = `[data-e2e=dock-body] h2[tabindex="-1"]`
+
+/** The answer line, which takes focus after the last answer. */
+const LINE = `[data-e2e=dock-body] [data-e2e=now-answer-status]`
+
+/** The decision dock. See the module's documentation. */
+export function DecisionDock(props: DecisionDockProps): JSX.Element {
+  const { rows, open, onOpenChange, status, singleKeys } = props
+  const t = useAppText()
+  const root = useRef<HTMLDivElement>(null)
+  const previous = useRef<HTMLButtonElement>(null)
+  const next = useRef<HTMLButtonElement>(null)
+  // The row being read, and its place, so a row that leaves gives way to the one after it.
+  const current = useRef<string | null>(null)
+  const place = useRef(0)
+  // Every key seen while mounted: only a key never seen is news, so an undone row is not.
+  const known = useRef<Set<string> | null>(null)
+  const announcement = useRef(``)
+  // Whether focus is inside the dock: its single keys act only then.
+  const [inside, setInside] = useState(false)
+  const [, rerender] = useState(0)
+  // Whether the dock holds focus, and what had it before, to give it back when the dock goes.
+  const holds = useRef(false)
+  const before = useRef<HTMLElement | null>(null)
+  const focusNext = useRef<`question` | `line` | null>(null)
+  const elsewhere = useRef(false)
+  const wasVisible = useRef(false)
+
+  const shown = rows === null ? null : dockRows(rows, props.skipRun ?? null)
+  const list = shown ?? []
+  const visible = dockVisible(shown, open, status, props.saving)
+
+  // What arrived since the last render, announced in every state. Every run's rows count, so a
+  // skipped run's row that shows again is not news.
+  if (rows !== null) {
+    if (known.current === null) known.current = new Set(rows.map(waitingKey))
+    else {
+      const fresh = rows.filter((row) => !known.current!.has(waitingKey(row)))
+      for (const row of fresh) known.current.add(waitingKey(row))
+      const newest = fresh.at(-1)
+      if (newest) {
+        announcement.current = t.t(
+          newest.kind === `question` ? `DecisionDock.newQuestion` : `DecisionDock.newDecision`,
+          { project: isolate(newest.project) },
+        )
+      }
+    }
+  }
+
+  // The row being read: the same one while it waits, else the one that took its place.
+  let index = list.findIndex((row) => waitingKey(row) === current.current)
+  if (index === -1) {
+    const left = current.current
+    // A row the page now skips still waits: the next one takes its place in silence.
+    const skipped = rows?.some((row) => waitingKey(row) === left) ?? false
+    if (left !== null && !skipped) {
+      if (left === props.answeredKey) focusNext.current = list.length > 0 ? `question` : `line`
+      else {
+        elsewhere.current = true
+        // Collapsed, the line is not drawn, so the dock's own live region says it.
+        if (!open) announcement.current = t.t(`DecisionDock.answeredElsewhere`)
+        if (holds.current) focusNext.current = list.length > 0 ? `question` : null
+      }
+    }
+    index = list.length === 0 ? -1 : Math.min(place.current, list.length - 1)
+  }
+  const row = index === -1 ? null : list[index]
+  current.current = row === null ? null : waitingKey(row)
+  if (index !== -1) place.current = index
+
+  useEffect(() => {
+    if (!elsewhere.current) return
+    elsewhere.current = false
+    props.onAnsweredElsewhere?.()
+  })
+
+  // `a`: expand, then put focus on the question.
+  const request = useRef(props.focusRequest)
+  useEffect(() => {
+    if (request.current === props.focusRequest) return
+    request.current = props.focusRequest
+    if (row === null) return
+    focusNext.current = `question`
+    if (!open) onOpenChange(true)
+  }, [props.focusRequest])
+
+  useEffect(() => {
+    const target = focusNext.current
+    if (target === null || !open) return
+    const element = root.current?.querySelector<HTMLElement>(target === `line` ? LINE : QUESTION)
+    if (!element) return
+    focusNext.current = null
+    element.focus()
+  })
+
+  // The dock went while it held focus: give focus back to what had it, else the page's title.
+  useEffect(() => {
+    const went = wasVisible.current && !visible
+    wasVisible.current = visible
+    if (!went || !holds.current) return
+    holds.current = false
+    const page = root.current?.ownerDocument
+    if (!page) return
+    const active = page.activeElement
+    if (active !== null && active !== page.body) return
+    const back = before.current?.isConnected ? before.current : page.querySelector(`h1`)
+    if (back instanceof HTMLElement) {
+      if (!back.hasAttribute(`tabindex`) && back.tagName === `H1`) back.tabIndex = -1
+      back.focus()
+    }
+    before.current = null
+  })
+
+  // `j`, `k` and Alt with an arrow, only while focus is inside the dock.
+  useHotkeys([
+    ...(singleKeys
+      ? [
+        hotkeyClickBinding(MOVE_KEYS.previous.single, () => previous.current),
+        hotkeyClickBinding(MOVE_KEYS.next.single, () => next.current),
+      ]
+      : []),
+    { ...hotkeyClickBinding(MOVE_KEYS.previous.chord, () => previous.current), inFields: true },
+    { ...hotkeyClickBinding(MOVE_KEYS.next.chord, () => next.current), inFields: true },
+  ], { enabled: inside && open && list.length > 1 })
+
+  const move = (step: 1 | -1) => {
+    const target = list[index + step]
+    if (!target) return
+    current.current = waitingKey(target)
+    place.current = index + step
+    focusNext.current = `question`
+    rerender((count) => count + 1)
+  }
+
+  const live = (
+    <p role="status" class="sr-only" data-e2e="decision-dock-announce">
+      {announcement.current}
+    </p>
+  )
+  if (!visible) return <div ref={root}>{live}</div>
+
+  const pending = row !== null && props.answering?.key === waitingKey(row) &&
+    props.answering.pending
+  const error = row !== null && props.answering?.key === waitingKey(row)
+    ? props.answering.error
+    : null
+  const line: AnswerStatus | null = row === null && status?.undo
+    ? { ...status, text: t.t(`DecisionDock.allAnswered`) }
+    : status
+
+  return (
+    <div
+      ref={root}
+      onFocusIn={(event) => {
+        holds.current = true
+        const from = event.relatedTarget
+        if (from instanceof HTMLElement && !root.current?.contains(from)) before.current = from
+      }}
+      onFocusOut={(event) => {
+        const to = event.relatedTarget
+        if (to instanceof Node && !root.current?.contains(to)) holds.current = false
+      }}
+    >
+      {live}
+      <Dock
+        open={open}
+        onOpenChange={onOpenChange}
+        label={t.t(`DecisionDock.title`)}
+        count={list.length}
+        labels={{ toggle: (_label, count) => t.t(`DecisionDock.toggle`, { count }) }}
+        onFocusWithinChange={setInside}
+        header={row === null ? undefined : (
+          <div class="flex flex-wrap items-center gap-1">
+            <RunLink row={row} runHref={props.runHref} navigate={props.navigate} />
+            <span class="ms-auto" />
+            {list.length > 1 && (
+              <>
+                <span
+                  class="px-1 text-sm text-muted tabular-nums"
+                  data-e2e="decision-dock-position"
+                >
+                  {t.t(`DecisionDock.position`, { index: index + 1, total: list.length })}
+                </span>
+                <MoveButton
+                  buttonRef={previous}
+                  label={t.t(`DecisionDock.previous`)}
+                  keys={MOVE_KEYS.previous}
+                  singleKeys={singleKeys}
+                  disabled={index <= 0}
+                  onClick={() => move(-1)}
+                  e2e="decision-dock-previous"
+                >
+                  <IconArrowUp class="size-4" aria-hidden="true" />
+                </MoveButton>
+                <MoveButton
+                  buttonRef={next}
+                  label={t.t(`DecisionDock.next`)}
+                  keys={MOVE_KEYS.next}
+                  singleKeys={singleKeys}
+                  disabled={index >= list.length - 1}
+                  onClick={() => move(1)}
+                  e2e="decision-dock-next"
+                >
+                  <IconArrowDown class="size-4" aria-hidden="true" />
+                </MoveButton>
+              </>
+            )}
+            <Button
+              variant="ghost"
+              aria-label={t.t(`DecisionDock.collapse`)}
+              title={t.t(`DecisionDock.collapse`)}
+              class="min-h-11 min-w-11 px-2 sm:min-h-9 sm:min-w-9"
+              onClick={() => {
+                onOpenChange(false)
+                root.current?.querySelector<HTMLElement>(`[data-e2e=dock-toggle]`)?.focus()
+              }}
+              data-e2e="decision-dock-collapse"
+            >
+              <IconChevronDown class="size-4" aria-hidden="true" />
+            </Button>
+          </div>
+        )}
+      >
+        <div class="flex flex-col gap-4" data-e2e="decision-dock">
+          <AnswerStatusLine status={line} onUndo={props.onUndo} />
+          {!props.online && row !== null
+            ? (
+              <Notice tone="info" data-e2e="decision-dock-offline">
+                {t.t(`DecisionDock.offline`)}
+              </Notice>
+            )
+            : null}
+          {row !== null && (
+            <AnswerBody
+              row={row}
+              now={props.now}
+              pending={pending || !props.online}
+              error={error}
+              singleKeys={singleKeys && inside}
+              onAnswer={(input) => props.onAnswer(row, input)}
+              briefMeta
+            />
+          )}
+        </div>
+      </Dock>
+    </div>
+  )
+}
+
+/**
+ * "{project} · #{issue}" (or "{project} · run") as a link to the row's run, titled "Open the
+ * run"; the project alone without a run.
+ */
+function RunLink(
+  { row, runHref, navigate }: {
+    row: WaitingRow
+    runHref: (id: string) => string
+    navigate?: Navigate
+  },
+): JSX.Element {
+  const t = useAppText()
+  const project = isolate(row.project)
+  const text = row.issue
+    ? t.t(`DecisionDock.issue`, { project, issue: issueNumber(row.issue).slice(1) })
+    : t.t(`DecisionDock.run`, { project })
+  if (row.runId === null) {
+    return (
+      <span class="min-w-0 text-sm font-medium wrap-anywhere">{row.issue ? text : project}</span>
+    )
+  }
+  return (
+    <Link
+      href={runHref(row.runId)}
+      navigate={navigate}
+      title={t.t(`DecisionDock.openRun`)}
+      class="pc-link inline-flex min-h-11 min-w-0 items-center text-sm font-medium wrap-anywhere sm:min-h-9"
+      data-e2e="decision-dock-run"
+    >
+      {text}
+    </Link>
+  )
+}

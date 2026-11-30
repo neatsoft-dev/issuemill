@@ -101,6 +101,25 @@ and in a toast once it is closed. Ctrl+Z (⌘Z on a Mac) does the same while Und
 in a field; its hint shows only with a fine pointer. Undo is the command `engine.answer.undo`. A row answered or closed elsewhere meanwhile says "This was
 already answered or closed. Nothing changed." and reads again; any other error shows in the panel.
 
+**The decision dock** (`libs/ui/decision-dock.tsx`, spy4x/ringmaster#473) answers on every other
+operator page. It is preact-components' `Dock` at the bottom, titled "Needs your answer", and holds
+only the unanswered decisions and questions of every project, oldest first; blocked rows, outside
+authors' items and manual steps stay on Now, whose rail badge still counts everything. On a run's
+page it leaves out that run's rows, which the page answers in place. It starts expanded on a
+desktop and collapsed on a phone, and keeps the owner's choice on this device
+(`apps/spa/src/state/decision-dock.ts`). A new row never expands it, never replaces the row being
+read and never takes focus: the count rises and a polite announcement says "New decision from
+seed." Its header names the project and issue (or "run"), linked to the run, then "2 of 5",
+**Previous** and **Next** (`k`, `j`) and **Collapse**; the card is Now's `AnswerBody`, with only the
+age and "Open on GitHub" on its meta line. `a` expands it and focuses the question; Escape
+collapses it, except in a note with text. `1`–`9`, `e`, `n`, `j` and `k` act only while focus is in
+it. A saved answer offers Undo on the dock's line and moves focus to the next row; after the last,
+"All answered." stays with Undo until the offer ends, and then the dock hides and focus returns to
+where it was, else the page's title. Collapsing it or leaving the page moves the offer to the Undo
+toast. A row answered elsewhere leaves with "Answered elsewhere." Offline the rows stay readable
+and answering is off. Now, the dock and a run's page share one answer and Undo controller
+(`apps/spa/src/views/answer-undo.ts`).
+
 `j` and `k` move one highlight over the running and "Needs you" rows. Enter opens the row: an
 unanswered one in the answer panel, else its run's page, else its GitHub address, in a new tab as a
 click opens it. `o` opens it on GitHub, only at `https://github.com/`. Focus landing in a row (Tab,

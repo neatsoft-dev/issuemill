@@ -13,7 +13,8 @@ old engine is switched off, so its GitHub asks are frozen and the new engine's s
 blocked queue items are a live project's `queue_items` (status blocked) and any other project's
 `engine_queue` rows, never both: a live project is one whose `queue_projects` row is out of shadow
 mode. What Now lists is answered in Now's answer panel
-([engine-overview.md](engine-overview.md#now)), or in place on its run's page
+([engine-overview.md](engine-overview.md#now)), its decisions and questions also in the decision
+dock on every other page, or in place on its run's page
 ([engine-run-page.md](engine-run-page.md#needs-you)), through the API of
 [Answers to "Needs you"](#answers-to-needs-you) below.
 

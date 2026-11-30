@@ -120,7 +120,6 @@ describe("SPA keyboard shortcuts", () => {
     const now = spaShortcutRows({ navigate: () => {}, openShortcuts: () => {}, nowPage: true })
     const page = now.filter((row) => row.group === SHORTCUT_GROUPS.page)
     expect(page.map((row) => [row.keys, row.description])).toEqual([
-      ["a", `Palette.answerNext`],
       ["1", `Shortcuts.chooseOption`],
       ["e", `Shortcuts.markDone`],
       ["n", `Shortcuts.addNote`],
@@ -133,6 +132,22 @@ describe("SPA keyboard shortcuts", () => {
     expect(page.filter((row) => row.run)).toEqual([])
     const elsewhere = rows().list.map((row) => row.keys)
     for (const key of ["a", "1", "e", "j", "k"]) expect(elsewhere).not.toContain(key)
+  })
+
+  it("lists a under General: named on Now, and bound to the dock's question while it holds rows", () => {
+    const general = (ports: Partial<Parameters<typeof spaShortcutRows>[0]>) =>
+      spaShortcutRows({ navigate: () => {}, openShortcuts: () => {}, ...ports })
+        .filter((row) => row.group === SHORTCUT_GROUPS.general && row.keys === "a")
+    const onNow = general({ nowPage: true })
+    expect(onNow.map((row) => [row.description, row.run])).toEqual([
+      [`Palette.answerNext`, undefined],
+    ])
+    let opened = 0
+    const withDock = general({ answerNext: () => opened++ })
+    expect(withDock).toHaveLength(1)
+    withDock[0].run?.()
+    expect(opened).toBe(1)
+    expect(general({})).toEqual([])
   })
 
   it("lists Runs' keys under This page while Runs is open, binding none of them", () => {

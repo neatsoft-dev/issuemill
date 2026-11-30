@@ -3,7 +3,6 @@ import { useEffect } from "preact/hooks"
 import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { Redirect, useLocation } from "wouter-preact"
 import { useFormat } from "@spy4x/preact-ui/format"
-import { useHotkeys } from "@spy4x/preact-ui/hotkeys"
 import { copyToClipboard } from "@spy4x/platform/browser/clipboard"
 import { type EngineRunPage, RunMode } from "@domain/engine"
 import { canOpenAdmin, canSteerEngine, type UserRole } from "@domain/identity"
@@ -26,8 +25,7 @@ import { MessageFailure, requestMessage } from "../state/run-message.ts"
 import { requestStop } from "../state/run-stop.ts"
 import { sessionState } from "../state/session.ts"
 import { toasts } from "../state/toasts.ts"
-import { answer, undo } from "./NowView.tsx"
-import { UNDO_KEYS } from "./use-undo-toast.ts"
+import { answer } from "./answer-undo.ts"
 
 /**
  * A run's page's palette commands while it is open: open its pull request or its issue, follow or
@@ -187,8 +185,9 @@ async function stop(
  * Wires `/runs/:id`, one run, to the run store. The store reads while this page is open, and again
  * on every hint that a run's tables changed, so the status, the activity line, the cost and the
  * timeline follow the run. A run of the new engine that goes can be stopped from here, and the
- * run's "Needs you" rows are answered here through Now's answer and Undo. A person below operator
- * goes to the app's home.
+ * run's "Needs you" rows are answered here through the shared answer and Undo, whose offer is a
+ * toast; Ctrl+Z is bound by the decision dock's view, mounted on every page but Now. A person
+ * below operator goes to the app's home.
  */
 export function RunView({ id }: { id: string }) {
   const operator = canOpenAdmin(sessionState.value.user?.role)
@@ -247,10 +246,6 @@ export function RunView({ id }: { id: string }) {
       : null
   }, [run !== null, canMessage, lead, pr, issue, live, canStop, previousId, nextId, steer, id])
   useEffect(() => () => runPageActions.value = null, [])
-  // Ctrl+Z (⌘Z on a Mac) takes back the answer given here, as on Now.
-  useHotkeys([{ keys: UNDO_KEYS, inDialogs: true, handler: () => void undo() }], {
-    enabled: engineAnswers.offer.value !== null,
-  })
   useEffect(() => {
     if (!wrapping) return
     clock.value = Date.now()
@@ -299,7 +294,7 @@ export function RunView({ id }: { id: string }) {
       stopError={stopError.value}
       // Read every tick; the first render after a stop lands runs before the timer starts.
       now={wrapping ? Math.max(clock.value, Date.now()) : undefined}
-      onAnswer={(row, input) => void answer(row, input)}
+      onAnswer={(row, input) => void answer(row, input, { toast: true })}
       answering={engineAnswers.answering.value}
       // Only an administrator may ask (the API refuses anyone else), so only one is offered it.
       askHref={steer ? chatAboutPath(id) : undefined}

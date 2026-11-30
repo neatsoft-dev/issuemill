@@ -452,9 +452,9 @@ export function App() {
           // The stack sits at the bottom, clear of the page header's title and "More actions" menu.
           // On a phone it sits 1rem above the tab bar: the bar's 64 px row, its 1 px top
           // rule and the device's bottom inset. From `md` up, where the rail replaces the bar, it
-          // sits in the bottom right corner.
+          // sits in the bottom right corner. Both stack above the decision dock (`--pc-dock-height`).
           corner="bottom-right"
-          class="max-md:bottom-[calc(5rem+1px+env(safe-area-inset-bottom,0px))]!"
+          class="max-md:bottom-[calc(5rem+1px+env(safe-area-inset-bottom,0px)+var(--pc-dock-height,0px))]!"
           dataE2E="toasts"
         />
         <SWUpdater />
