@@ -250,7 +250,7 @@ export async function ownInputs(
       groupHolds: await readGroupHolds(tx, now),
       focus,
       focusToday,
-      ranking: await readRanking(tx, priorities, now),
+      ranking: await readRanking(tx, priorities, now, accounts),
     },
     live,
     await readOwnRuns(tx, live),

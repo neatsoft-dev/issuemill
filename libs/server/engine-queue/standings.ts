@@ -5,7 +5,7 @@
  * @module
  */
 import type postgres from "postgres"
-import type { Priorities } from "@domain/engine"
+import { accountOf, type Priorities, weeklyPace } from "@domain/engine"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { runProject, SLOT_MODES } from "./mirror.ts"
 import { type Ranking, type Standing, WINDOW_HOURS } from "./rank.ts"
@@ -29,12 +29,15 @@ interface UsageRow {
  * focus, and from the lead and planning runs ({@link SLOT_MODES}) of both engines, the mirror's
  * `engine_runs` and the own `runs` (a run in both counts once, as the mirror's), its run hours
  * (each run's overlap with the last {@link WINDOW_HOURS} hours, a running run up to `now`), its
- * newest start and its runs running now. A run's project is the old engine's `runProject`.
+ * newest start and its runs running now. A run's project is the old engine's `runProject`. Its
+ * pace is the `weeklyPace` of its account in `accounts` (project to account) from that account's
+ * `engine_usage` row, 0 without an account or a row.
  */
 export async function readRanking(
   tx: postgres.Sql,
   priorities: Priorities,
   now: Date,
+  accounts: ReadonlyMap<string, string>,
 ): Promise<Ranking> {
   const since = new Date(now.getTime() - WINDOW_HOURS * 3600_000)
   const modes = `{${SLOT_MODES.join(`,`)}}`
@@ -54,7 +57,10 @@ export async function readRanking(
              FILTER (WHERE COALESCE(ended_at, ${now}) > ${since}), 0)::float8 / 3600 AS hours,
            MAX(started_at) AS "lastStart", (COUNT(*) FILTER (WHERE running))::int AS running
       FROM slot GROUP BY 1, 2`
-  const usage = new Map<string, Omit<Standing, `name` | `position` | `weight` | `focused`>>()
+  const usage = new Map<
+    string,
+    Omit<Standing, `name` | `position` | `weight` | `focused` | `pace`>
+  >()
   for (const row of rows) {
     const name = runProject(row.key, null, row.cwd ?? ``)
     const seen = usage.get(name) ?? { runHours: 0, lastStart: null, running: 0 }
@@ -67,6 +73,15 @@ export async function readRanking(
       running: seen.running + row.running,
     })
   }
+  const paces = new Map(
+    (await tx<{ account: string; weekly: number; weeklyResetsAt: Date | null }[]>`
+      SELECT account, weekly, weekly_resets_at AS "weeklyResetsAt" FROM engine_usage`)
+      .map((row) => [row.account, weeklyPace(row.weekly, row.weeklyResetsAt, now)]),
+  )
+  const paceOf = (name: string) => {
+    const account = accountOf(accounts, name)
+    return account === null ? 0 : paces.get(account) ?? 0
+  }
   const focus = new Set(priorities.focus)
   return {
     policy: { mode: priorities.mode, waitHours: priorities.waitHours },
@@ -75,6 +90,7 @@ export async function readRanking(
       position,
       weight: priorities.weights[name],
       focused: focus.has(name),
+      pace: paceOf(name),
       ...usage.get(name) ?? { runHours: 0, lastStart: null, running: 0 },
     })),
   }

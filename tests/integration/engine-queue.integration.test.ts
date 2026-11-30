@@ -45,6 +45,7 @@ import { conditions, NO_FACTS, signals } from "@server/engine-queue/testing/inpu
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import { applyMigrations, migrationNames } from "./migrations.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
+import { saveUsage } from "@server/engine-runs/usage.ts"
 import { accountInGroup, engineGroup, onAccount, OTHER_GROUP, otherGroup } from "./engine-groups.ts"
 
 /**
@@ -5267,6 +5268,28 @@ Deno.test(`the ranking's last start is the newest of both engines, and a run in 
       lastStart: HOURS(3),
       running: 0,
     })
+  })
+})
+
+Deno.test(`the ranking's pace is its account's weekly pace, and 0 after the account's weekly reset`, async () => {
+  await withSchema(async (sql) => {
+    await liveFinancy(sql)
+    await project(sql, SEED, 1, 1)
+    await onAccount(sql, `seed`, `neatsoft`)
+    // personal: 36% used 36 hours before its reset, so 64% is left for those hours.
+    await saveUsage(sql, `personal`, {
+      session: null,
+      weekly: { percent: 36, resetsAt: HOURS(-36) },
+    }, NOW)
+    // neatsoft: its weekly window reset an hour ago, so its reading is stale.
+    await saveUsage(sql, `neatsoft`, {
+      session: null,
+      weekly: { percent: 10, resetsAt: HOURS(1) },
+    }, HOURS(30))
+    const { standings } = (await livePassInputs(sql)).ranking!
+    const paceOf = (name: string) => standings.find((s) => s.name === name)!.pace
+    expect(paceOf(`financy`)).toBeCloseTo(64 / 36)
+    expect(paceOf(`seed`)).toBe(0)
   })
 })
 

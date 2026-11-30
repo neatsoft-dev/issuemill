@@ -51,7 +51,7 @@ changing once the old engine is off (`own-settings.ts`):
 | Lead limits     | `v_lead_limits` ([engine-projects.md](engine-projects.md#set-the-lead-limit)), in the tick and the dispatcher.                                 |
 | Focus           | The registered projects, mirrored or added here, whose limit in `v_lead_limits` is above 0, in the priorities' order. |
 | Priorities      | The order and "Focus today" from `project_priorities` and `engine_priority_policy` once set here ([Set the priorities](#set-the-priorities)), and then `engine_project_priorities` is not read; before that, the registration order and the mirrored `focus_until`. |
-| Account holds   | `engine_accounts` and `engine_account_holds`: an account with no sign-in, or one Anthropic refused whose hold has not ended ([A refusal at the usage limit](#a-refusal-at-the-usage-limit)), holds only the projects on that account; the others go on. The tick reads no usage percentage: `engine_usage` is shown on the Limits page only ([Accounts](#accounts)). |
+| Account holds   | `engine_accounts` and `engine_account_holds`: an account with no sign-in, or one Anthropic refused whose hold has not ended ([A refusal at the usage limit](#a-refusal-at-the-usage-limit)), holds only the projects on that account; the others go on. No usage percentage holds anything; the ranking reads each account's weekly percent and reset from `engine_usage` only to break near ties ([The ranking](#the-ranking), [Accounts](#accounts)). |
 | Overall ceiling | `engine_ceiling` ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)), 0 meaning none, in the tick and the dispatcher; with no row, the mirrored `max_leads`. |
 | Load limits     | `engine_load_limits` ([Set the load limits](#set-the-load-limits)), all five at once; with no row, the mirrored ones. |
 | Project stops   | `project_stops` ([engine-projects.md](engine-projects.md#stop-a-project)): a stopped project starts, continues and plans nothing. The old engine has no such stop, so a pass with no live project reads none. |
@@ -495,8 +495,9 @@ weekly usage and keeps the session the same way. The other accounts' tokens come
 summary (`TOKEN_USAGE_OUTPUT` in `usage-reader.ts`), so no `/usage` read is ever started for
 them. Such an account has no reading before its first run reports one, or 15 minutes after its
 last, and the Limits page then says no recent run reported its usage. The readings are
-information for the Limits page, and they tell a refusal with no reset which window refused
-([above](#a-refusal-at-the-usage-limit)).
+information for the Limits page, they tell a refusal with no reset which window refused
+([above](#a-refusal-at-the-usage-limit)), and their weekly percent and reset set an account's
+weekly pace in [the ranking](#the-ranking).
 
 Each pass is one tick in the dispatcher's own process, on its Postgres pool, and logs the tick's
 JSON on one line prefixed `dispatcher:`. After the tick has committed, the starter
@@ -1413,7 +1414,10 @@ highest first:
    the last `waitHours` hours (or never); the oldest last start first. A wait of 0 turns it off.
 2. **Focus today** on, by the order.
 3. **Weight above 0**: in `share` mode by fewest run hours per weight, in `strict` mode by the
-   order.
+   order. In `share` mode, projects whose run hours per weight fall in the same band of 0.5
+   (`SHARE_BAND`) go first by their account's weekly pace: the percent per hour the account must
+   use to spend its unused weekly quota before the reset, when it is behind an even pace through
+   the week, else 0 (`weeklyPace`, `libs/domain/engine/pace.ts`). The exact share comes next.
 4. **Weight 0**, by the order: its items come after every other project's, so one starts only when
    the walk skips every item before it. The exception, as in the old engine: a weight-0 project in
    the focus (first in the order, or "Focus today" on) still goes first, because the focus's items
@@ -1423,7 +1427,9 @@ The order breaks every tie. A project with no priorities (not registered) compet
 after every registered one. Run hours are each lead or planning run's overlap with the last 24
 hours, a running run counting up to now, read in the tick's transaction from both engines' runs
 (`engine_runs` and `runs`, a run in both counting once); the last start and the runs running
-come from the same rows (`libs/server/engine-queue/standings.ts`).
+come from the same rows (`libs/server/engine-queue/standings.ts`). The pace comes from the
+project's account's `engine_usage` row in the same transaction; a project with no account, an
+account with no row, or a weekly reset that has passed or is more than a week ahead reads 0.
 
 ## Tables
 

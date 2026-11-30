@@ -15,7 +15,7 @@ const HOUR = 3600_000
 const SHARE: Policy = { mode: `share`, waitHours: 6 }
 const NO_WAIT: Policy = { mode: `share`, waitHours: 0 }
 
-/** A project at `position` with weight 1, no focus, no hours, started an hour ago, idle. */
+/** A project at `position` with weight 1, no focus, no hours, started an hour ago, idle, no pace. */
 const standing = (name: string, position: number, over: Partial<Standing> = {}): Standing => ({
   name,
   position,
@@ -24,6 +24,7 @@ const standing = (name: string, position: number, over: Partial<Standing> = {}):
   runHours: 0,
   lastStart: NOW - HOUR,
   running: 0,
+  pace: 0,
   ...over,
 })
 
@@ -96,6 +97,47 @@ Deno.test(`a starved project with no queued work takes no longest wait`, () => {
     .toEqual([[`a`, `share`]])
 })
 
+Deno.test(`in share mode, of two equal shares the one whose account is behind its pace goes first`, () => {
+  expect(ranked([standing(`a`, 0), standing(`b`, 1, { pace: 1.5 })], NO_WAIT))
+    .toEqual([[`b`, `share`], [`a`, `share`]])
+})
+
+Deno.test(`in share mode, shares in one band with equal pace go by the exact share`, () => {
+  expect(
+    ranked([standing(`a`, 0, { runHours: 0.4 }), standing(`b`, 1, { runHours: 0.1 })], NO_WAIT),
+  )
+    .toEqual([[`b`, `share`], [`a`, `share`]])
+})
+
+Deno.test(`in share mode, a lower share in a lower band goes first, whatever the pace`, () => {
+  expect(ranked([
+    standing(`a`, 0, { runHours: 2, pace: 5 }),
+    standing(`b`, 1, { runHours: 0.2 }),
+  ], NO_WAIT)).toEqual([[`b`, `share`], [`a`, `share`]])
+})
+
+Deno.test(`in strict mode, the order goes first, whatever the pace`, () => {
+  expect(
+    ranked([standing(`a`, 0), standing(`b`, 1, { pace: 5 })], { mode: `strict`, waitHours: 0 }),
+  )
+    .toEqual([[`a`, `order`], [`b`, `order`]])
+})
+
+Deno.test(`a focused project goes ahead of an unfocused one behind its pace`, () => {
+  expect(ranked([standing(`b`, 0, { pace: 5 }), standing(`a`, 1, { focused: true })], NO_WAIT))
+    .toEqual([[`a`, `focus`], [`b`, `share`]])
+})
+
+Deno.test(`a project past the longest wait goes ahead of one behind its pace`, () => {
+  expect(ranked([standing(`b`, 0, { pace: 5 }), standing(`a`, 1, { lastStart: null })], SHARE))
+    .toEqual([[`a`, `wait`], [`b`, `share`]])
+})
+
+Deno.test(`a project of weight 0 goes after a weighted one, whatever its pace`, () => {
+  expect(ranked([standing(`c`, 0, { weight: 0, pace: 5 }), standing(`d`, 1)], NO_WAIT))
+    .toEqual([[`d`, `share`], [`c`, `spare`]])
+})
+
 const issues = (project: string, count: number) =>
   Array.from({ length: count }, (_, i) => `${project}#${i + 1}`)
 const projectOf = (item: string) => item.split(`#`)[0]
@@ -108,6 +150,13 @@ Deno.test(`scheduled items interleave by run hours per weight and keep each proj
   ]
   expect(scheduleItems(items, projectOf, standings, SHARE, NOW))
     .toEqual([`a#1`, `b#1`, `a#2`, `a#3`, `b#2`, `a#4`])
+})
+
+Deno.test(`a project behind its pace takes the first item, then shares by run hours again`, () => {
+  const items = [...issues(`a`, 2), ...issues(`b`, 2)]
+  const standings = [standing(`a`, 0), standing(`b`, 1, { pace: 2 })]
+  expect(scheduleItems(items, projectOf, standings, NO_WAIT, NOW))
+    .toEqual([`b#1`, `a#1`, `b#2`, `a#2`])
 })
 
 Deno.test(`an item of a project with no standing competes at weight 1 after the known ones`, () => {

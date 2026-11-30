@@ -2,7 +2,9 @@
  * Which project gets the next free lead run when several want one, ported from the old engine's
  * `rankProjects` and `scheduleItems` (spy4x/ringmaster `src/priorities.ts`). Precedence, highest
  * first: the longest wait, "Focus today", then weight (share mode) or the order (strict mode),
- * then the order breaks ties (docs/engine-queue.md, "Set the priorities"). `scheduledItems` is the old
+ * then the order breaks ties (docs/engine-queue.md, "Set the priorities"). In share mode, projects
+ * whose run hours per weight fall in one {@link SHARE_BAND} go by their account's weekly pace first
+ * (`weeklyPace`, spy4x/ringmaster#566); no other tier reads the pace. `scheduledItems` is the old
  * `scheduledItems` of `src/agent-run.ts`: the order a pass tries its queued items in. Pure.
  *
  * @module
@@ -14,6 +16,12 @@ import { isUnblock, type QueueItem } from "./queue.ts"
 export const WINDOW_HOURS = 24
 /** The run hours one start is assumed to take while the rest of the queue is ordered. */
 export const START_HOURS = 1
+/**
+ * The width, in run hours per weight, of the bands share mode compares the weekly pace within:
+ * shares in one band (`Math.floor(share / SHARE_BAND)`) go by higher pace first, then by the exact
+ * share. Bands, not a tolerance between two shares, keep the comparison transitive.
+ */
+export const SHARE_BAND = 0.5
 
 /** The global settings the ranking reads: the share mode and the longest wait (0: off). */
 export type Policy = Pick<Priorities, `mode` | `waitHours`>
@@ -32,6 +40,8 @@ export interface Standing {
   lastStart: number | null
   /** Lead and planning runs running now. */
   running: number
+  /** Its account's `weeklyPace` in percent per hour, 0 for no account or an unknown pace. */
+  pace: number
 }
 
 /** What the ranking needs on a pass: the policy and every registered project's standing. */
@@ -64,8 +74,9 @@ function tier(
 
 /**
  * `standings` in the order they get the next free run, each with its reason. Within a tier: the
- * longest wait by oldest start (never first), share by run hours per weight, then the order.
- * `queued` says whether a project has queued work; one without never takes the longest wait.
+ * longest wait by oldest start (never first), share by run hours per weight (within one
+ * {@link SHARE_BAND} by higher pace first), then the order. `queued` says whether a project has
+ * queued work; one without never takes the longest wait.
  */
 export function rankProjects(
   standings: readonly Standing[],
@@ -78,10 +89,14 @@ export function rankProjects(
     ...tier(standing, policy, now, queued(standing.name)),
   }))
   const share = (p: Standing) => p.weight > 0 ? p.runHours / p.weight : Infinity
+  const band = (p: Standing) => Math.floor(share(p) / SHARE_BAND)
   return keyed.sort((a, b) =>
     a.tier - b.tier ||
     (a.tier === 0 ? (a.standing.lastStart ?? -1) - (b.standing.lastStart ?? -1) : 0) ||
-    (a.reason === `share` ? share(a.standing) - share(b.standing) : 0) ||
+    (a.reason === `share`
+      ? band(a.standing) - band(b.standing) || b.standing.pace - a.standing.pace ||
+        share(a.standing) - share(b.standing)
+      : 0) ||
     a.standing.position - b.standing.position
   ).map(({ standing, reason }) => ({ standing, reason }))
 }
@@ -116,6 +131,7 @@ export function scheduleItems<T>(
         runHours: 0,
         lastStart: null,
         running: 0,
+        pace: 0,
       },
     )
   )
