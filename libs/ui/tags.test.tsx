@@ -6,6 +6,7 @@
  */
 import { expect } from "@std/expect"
 import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
+import { FakeTime } from "@std/testing/time"
 import { Window } from "happy-dom"
 import { render, type VNode } from "preact"
 import { act } from "preact/test-utils"
@@ -22,6 +23,9 @@ import app from "@i18n/app/en.ts"
 
 /** The `app` catalog's English, as a screen without a provider reads it. */
 const EN = createTranslator({ language: `en`, catalogs: [{ source: app }] })
+
+/** How long an editor waits before drawing its placeholder (`useWaited`, which exports no constant). */
+const PLACEHOLDER_DELAY_MS = 300
 
 const window = new Window({ url: "http://app.localhost/" })
 const own = {
@@ -563,13 +567,14 @@ describe("TagEditorScreen", () => {
   })
 
   it("draws a placeholder for the form only after 300 ms, so a quick read never flickers, and says it is loading", async () => {
+    using time = new FakeTime()
     await mount(<TagEditorScreen {...tagEditorDefaults} loading />)
     expect(find("h1").textContent).toBe("Tag")
     expect(count("[data-e2e=tag-loading]")).toBe(0)
     expect(count("form")).toBe(0)
-    await act(() => new Promise((resolve) => setTimeout(resolve, 200)))
+    await act(() => time.tick(PLACEHOLDER_DELAY_MS - 1))
     expect(count("[data-e2e=tag-loading]")).toBe(0)
-    await act(() => new Promise((resolve) => setTimeout(resolve, 150)))
+    await act(() => time.tick(1))
     expect(find("[data-e2e=tag-loading] [role=status]").textContent).toBe("Loading the tag…")
     // The placeholder is the library's skeleton, which a screen reader skips.
     expect(count("[data-e2e=tag-loading] [aria-hidden=true] .animate-pulse")).toBeGreaterThan(0)
