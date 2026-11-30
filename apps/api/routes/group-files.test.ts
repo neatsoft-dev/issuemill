@@ -346,15 +346,25 @@ describe("group import routes", () => {
     expect(response.status).toBe(403)
   })
 
-  it("answers a file of a million empty notes at once, without reading them", async () => {
+  it("refuses a file of a million empty notes without reading a single note", async () => {
     const empty = JSON.stringify(exportFile([]))
     const header = empty.slice(0, empty.indexOf(`"notes":[`) + `"notes":[`.length)
     const count = Math.floor((GROUP_IMPORT_MAX_BYTES - header.length - 4) / 3)
     const body = `${header}${Array(count).fill("{}").join(",")}]}}`
     expect(body.length).toBeLessThan(GROUP_IMPORT_MAX_BYTES)
-    const started = performance.now()
-    const response = await app().request(post("/import/check", body))
-    expect(performance.now() - started).toBeLessThan(1_000)
+    // Counts the reads rather than timing them: each note read is synchronous work on the API's
+    // thread, so the list must be refused by its length before the first one.
+    let reads = 0
+    const counted = new PostgresGroupPorter(noDatabase, [tagPortable, {
+      ...notePortable,
+      parse: (item: unknown) => {
+        reads++
+        return notePortable.parse(item)
+      },
+    }])
+    const response = await app({ porter: { check: (...args) => counted.check(...args) } })
+      .request(post("/import/check", body))
+    expect(reads).toBe(0)
     expect(response.status).toBe(422)
     expect(
       ((await apiError(response)).details as { problems: Record<string, unknown>[] }).problems[0],

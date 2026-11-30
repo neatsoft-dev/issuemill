@@ -309,21 +309,30 @@ Deno.test(`two follow-ups into one chat at once: exactly one is recorded, the ot
     let both: Promise<{ status: number }[]> = Promise.resolve([])
     // Holding the audit table makes both sends wait inside their transactions: without the chat
     // row's lock both would pass the busy check first; with it the second waits for the first.
+    // Neither can answer while the table is held, so the two certainly overlap; a send that
+    // settles before both wait fails the test at once.
     await sql.begin(async (tx) => {
       await tx`LOCK TABLE audit_events IN EXCLUSIVE MODE`
+      let settled = false
       both = Promise.all([
         ask({ chatId: first.chatId, text: `One?` }),
         ask({ chatId: first.chatId, text: `Two?` }),
       ])
-      const deadline = Date.now() + 10_000
+      both.then(() => settled = true, () => settled = true)
+      // Only a guard against a hang, far above any wait seen under load: the loop ends as soon as
+      // the server shows both sends waiting.
+      const deadline = Date.now() + 120_000
       let waiting = 0
-      while (waiting < 2 && Date.now() < deadline) {
+      while (waiting < 2 && !settled && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 20))
-        const [row] = await tx<{ count: number }[]>`
+        // Read on `sql`, never on `tx`: Postgres keeps one pg_stat_activity snapshot per
+        // transaction, so a read inside `tx` would see the first count it took forever.
+        const [row] = await sql<{ count: number }[]>`
           SELECT count(*)::int AS count FROM pg_stat_activity
           WHERE application_name = ${schema} AND wait_event_type = 'Lock'`
         waiting = row.count
       }
+      expect(settled, `no send answers while the audit table is held`).toBe(false)
       expect(waiting, `both sends wait on a lock`).toBe(2)
     })
     const statuses = (await both).map((response) => response.status).sort()

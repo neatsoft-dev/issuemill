@@ -3,7 +3,7 @@
  * and, in a happy-dom page, that its links go through the app's router and Try again reads again.
  */
 import { expect } from "@std/expect"
-import { afterAll, beforeAll, describe, it } from "@std/testing/bdd"
+import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
 import { FakeTime } from "@std/testing/time"
 import { render } from "preact"
 import { act } from "preact/test-utils"
@@ -530,9 +530,19 @@ describe(`EngineRunScreen in a browser`, () => {
       new window.MouseEvent(`click`, { bubbles: true, cancelable: true }) as unknown as Event,
     )
 
+  /** Every root a test mounted, unmounted after it whether it passed or not. */
+  const mounted: Element[] = []
+  afterEach(async () => {
+    for (const root of mounted.splice(0)) {
+      await act(() => render(null, root))
+      root.remove()
+    }
+  })
+
   async function mount(props: Partial<EngineRunScreenProps>) {
     const root = document.createElement(`div`)
     document.body.append(root)
+    mounted.push(root)
     await act(() =>
       render(
         <FormatContext.Provider value={formats}>
@@ -557,7 +567,6 @@ describe(`EngineRunScreen in a browser`, () => {
     expect(document.activeElement).toBe(button)
     await act(() => button.click())
     expect(retries).toBe(1)
-    await act(() => render(null, root))
   })
 
   it(`says the server refused the run, not the connection, when the read was refused`, async () => {
@@ -565,7 +574,6 @@ describe(`EngineRunScreen in a browser`, () => {
     expect(root.querySelector(`[data-e2e="engine-run-error"]`)?.textContent).toBe(
       `The server refused to show this run. Sign in again, or try again later.`,
     )
-    await act(() => render(null, root))
   })
 
   it(`stops a running run's duration at the copy's time, so it does not tick`, async () => {
@@ -577,7 +585,6 @@ describe(`EngineRunScreen in a browser`, () => {
     await act(() => time.tick(120_000))
     expect(figures()).toContain(`· 1 h ·`)
     expect(figures()).not.toContain(`2 h`)
-    await act(() => render(null, root))
   })
 
   /** Draws the screen again in `root` with new props, as the app does when its store changes. */
@@ -603,7 +610,6 @@ describe(`EngineRunScreen in a browser`, () => {
     expect(title?.tagName).toBe(`H1`)
     // Compared as a boolean: a failing diff of two happy-dom elements runs out of memory.
     expect(document.activeElement === title).toBe(true)
-    await act(() => render(null, root))
   })
 
   it(`leaves focus alone when the run arrives on first load`, async () => {
@@ -613,7 +619,6 @@ describe(`EngineRunScreen in a browser`, () => {
     expect(root.querySelector(`[data-e2e="engine-run-title"]`)?.hasAttribute(`tabindex`)).toBe(
       false,
     )
-    await act(() => render(null, root))
   })
 
   it(`follows the parent run's link and the way back through the app's router`, async () => {
@@ -629,7 +634,6 @@ describe(`EngineRunScreen in a browser`, () => {
     if (!back) throw new Error(`no link back`)
     await act(() => void click(back))
     expect(went).toEqual([`/runs/p-1`, `/`])
-    await act(() => render(null, root))
   })
 
   /** Presses a key as a keyboard with `code` under it would, on the focused element. */
@@ -672,7 +676,6 @@ describe(`EngineRunScreen in a browser`, () => {
       `https://github.com/spy4x/seed/pull/3`,
       `https://github.com/spy4x/seed/issues/2`,
     ])
-    await act(() => render(null, root))
   })
 
   it(`binds no key while single keys are off`, async () => {
@@ -686,7 +689,6 @@ describe(`EngineRunScreen in a browser`, () => {
     await press(`.`, `Period`)
     expect(root.querySelector(`[data-timeline-state]`)?.getAttribute(`data-timeline-state`))
       .toBe(`following`)
-    await act(() => render(null, root))
   })
 
   it(`pauses and resumes following a running run's timeline on .`, async () => {
@@ -704,7 +706,6 @@ describe(`EngineRunScreen in a browser`, () => {
     await press(`.`, `Period`)
     expect(state()).toBe(`following`)
     expect(changes).toEqual([false, true])
-    await act(() => render(null, root))
   })
 
   /** What the Stop props were called with. */
@@ -734,12 +735,11 @@ describe(`EngineRunScreen in a browser`, () => {
     await rerender(root, { run: STOPPABLE, ...props, singleKeys: true })
     await press(`ы`, `KeyS`)
     expect(calls.dialog).toEqual([true, true])
-    await act(() => render(null, root))
   })
 
   it(`asks to wrap up, to stop now, or keeps the run going, from the dialog`, async () => {
     const { calls, props } = stopCalls()
-    const root = await mount({ run: STOPPABLE, ...props, stopDialog: true })
+    await mount({ run: STOPPABLE, ...props, stopDialog: true })
     const dialog = button(`engine-run-stop-dialog`)
     expect(dialog.textContent).toContain(`Stop the run on #2?`)
     expect(dialog.textContent).toContain(EN.t(`RunStop.body`))
@@ -750,12 +750,11 @@ describe(`EngineRunScreen in a browser`, () => {
     expect(button(`engine-run-stop-dialog-now`).textContent).toBe(`Stop now`)
     expect(button(`engine-run-stop-dialog-keep`).textContent).toBe(`Keep running`)
     expect(calls).toEqual({ stops: [false, true], dialog: [false] })
-    await act(() => render(null, root))
   })
 
   it(`disables the dialog's other buttons while a stop is on its way`, async () => {
     const { calls, props } = stopCalls()
-    const root = await mount({ run: STOPPABLE, ...props, stopDialog: true, stopping: `now` })
+    await mount({ run: STOPPABLE, ...props, stopDialog: true, stopping: `now` })
     expect(button(`engine-run-stop-dialog-now`).getAttribute(`aria-busy`)).toBe(`true`)
     expect(button(`engine-run-stop-dialog-now`).textContent).toContain(`Stopping…`)
     expect(button(`engine-run-stop-dialog-wrap`).disabled).toBe(true)
@@ -763,16 +762,14 @@ describe(`EngineRunScreen in a browser`, () => {
     await act(() => void click(button(`engine-run-stop-dialog-wrap`)))
     await act(() => void click(button(`engine-run-stop-dialog-now`)))
     expect(calls.stops).toEqual([])
-    await act(() => render(null, root))
   })
 
   it(`shows why a stop failed under the dialog's text, and keeps the dialog open`, async () => {
     const { props } = stopCalls()
     const message = `This stop can't be read. Choose to wrap up and stop, or to stop now.`
-    const root = await mount({ run: STOPPABLE, ...props, stopDialog: true, stopError: message })
+    await mount({ run: STOPPABLE, ...props, stopDialog: true, stopError: message })
     expect(button(`engine-run-stop-dialog`).contains(button(`engine-run-stop-error`))).toBe(true)
     expect(button(`engine-run-stop-error`).textContent).toContain(message)
-    await act(() => render(null, root))
   })
 
   it(`stops now from the countdown while the run wraps up`, async () => {
@@ -782,7 +779,6 @@ describe(`EngineRunScreen in a browser`, () => {
     expect(calls.stops).toEqual([true])
     await rerender(root, { run: WRAPPING, ...props, now: Date.parse(NOW), stopping: `now` })
     expect(button(`engine-run-stop-now`).getAttribute(`aria-busy`)).toBe(`true`)
-    await act(() => render(null, root))
   })
 
   it(`moves focus to the countdown's Stop now once the asked stop lands, and to the title after`, async () => {
@@ -795,7 +791,6 @@ describe(`EngineRunScreen in a browser`, () => {
     ;(document.activeElement as HTMLElement | null)?.blur()
     await rerender(root, { run: page({ stoppable: true, stop: now }), ...props })
     expect(document.activeElement?.tagName).toBe(`H1`)
-    await act(() => render(null, root))
   })
 
   it(`answers a decision in place, through the answer callback, with no panel`, async () => {
@@ -811,7 +806,6 @@ describe(`EngineRunScreen in a browser`, () => {
       .find((button) => button.textContent?.includes(`Wait a week`))!
     await act(() => void click(option))
     expect(answers).toEqual([[`Ship v2?`, { option: 1 }]])
-    await act(() => render(null, root))
   })
 
   it(`shows the failed answer's reason in its row`, async () => {
@@ -834,7 +828,6 @@ describe(`EngineRunScreen in a browser`, () => {
         `[data-e2e="engine-run-ask"] [aria-busy="true"], [data-e2e="engine-run-ask"] button[disabled]`,
       ),
     ).not.toBeNull()
-    await act(() => render(null, root))
   })
 
   it(`takes a row's number keys only while focus is in that row`, async () => {
@@ -853,7 +846,6 @@ describe(`EngineRunScreen in a browser`, () => {
     await act(() => headings[0].focus())
     await press(`1`, `Digit1`)
     expect(answers).toEqual([[`Go left?`, { option: 1 }], [`Ship v2?`, { option: 0 }]])
-    await act(() => render(null, root))
   })
 
   /** The button in `root` whose text holds `text`. */
@@ -876,7 +868,6 @@ describe(`EngineRunScreen in a browser`, () => {
       expect(target.isConnected).toBe(true)
       expect(document.activeElement === target).toBe(true)
     }
-    await act(() => render(null, root))
   })
 
   it(`answers on a first click of an option, on a page just opened`, async () => {
@@ -892,7 +883,6 @@ describe(`EngineRunScreen in a browser`, () => {
     expect(option.isConnected).toBe(true)
     await act(() => void click(option))
     expect(answers).toEqual([{ option: 1 }])
-    await act(() => render(null, root))
   })
 
   it(`marks done on a first click of Mark done, on a page just opened`, async () => {
@@ -907,15 +897,13 @@ describe(`EngineRunScreen in a browser`, () => {
     expect(done.isConnected).toBe(true)
     await act(() => void click(done))
     expect(answers).toEqual([{}])
-    await act(() => render(null, root))
   })
 
   it(`moves focus to the first waiting question from Answer in the header`, async () => {
-    const root = await mount({ run: page({ needsYou: [DECISION] }), onAnswer: () => {} })
+    await mount({ run: page({ needsYou: [DECISION] }), onAnswer: () => {} })
     await act(() => void click(button(`engine-run-answer`)))
     expect(document.activeElement?.textContent).toBe(`Ship v2?`)
     expect(document.activeElement?.closest(`[data-e2e="engine-run-ask"]`)).not.toBeNull()
-    await act(() => render(null, root))
   })
 
   it(`moves focus to the section's heading once the focused row is answered`, async () => {
@@ -927,17 +915,15 @@ describe(`EngineRunScreen in a browser`, () => {
     })
     expect(document.activeElement?.tagName).toBe(`H2`)
     expect(document.activeElement?.textContent).toBe(`Needs you`)
-    await act(() => render(null, root))
   })
 
   it(`opens the previous run on [ and the next on ]`, async () => {
     const went: string[] = []
     const props = { singleKeys: true, navigate: (href: string) => went.push(href) }
-    const root = await mount({ run: page({ previousId: `older`, nextId: `newer` }), ...props })
+    await mount({ run: page({ previousId: `older`, nextId: `newer` }), ...props })
     await press(`[`, `BracketLeft`)
     await press(`]`, `BracketRight`)
     expect(went).toEqual([`/runs/older`, `/runs/newer`])
-    await act(() => render(null, root))
   })
 
   it(`does nothing on [ or ] at either end of the runs`, async () => {
@@ -954,7 +940,6 @@ describe(`EngineRunScreen in a browser`, () => {
     })
     await press(`[`, `BracketLeft`)
     expect(went).toEqual([])
-    await act(() => render(null, root))
   })
 
   it(`makes Stop run, then Answer, then Open pull request the primary action, the rest in More actions`, async () => {
@@ -1011,17 +996,15 @@ describe(`EngineRunScreen in a browser`, () => {
     expect(stops.calls.dialog).toEqual([true])
     await press(`m`, `KeyM`)
     expect(calls.open).toEqual([true])
-    await act(() => render(null, root))
   })
 
   it(`opens the message form with focus in it, and the button focuses it again once open`, async () => {
     const { props } = messageCalls({ messageOpen: true })
-    const root = await mount({ run: STOPPABLE, ...props })
+    await mount({ run: STOPPABLE, ...props })
     expect(document.activeElement === field()).toBe(true)
     field()!.blur()
     await act(() => void click(button(`engine-run-message`)))
     expect(document.activeElement === field()).toBe(true)
-    await act(() => render(null, root))
   })
 
   it(`sends the trimmed text, and refuses an empty one with the field's error`, async () => {
@@ -1041,14 +1024,13 @@ describe(`EngineRunScreen in a browser`, () => {
     await rerender(root, { run: STOPPABLE, ...props, messageDraft: `  Skip the docs step  ` })
     await submit()
     expect(calls.sent).toEqual([`Skip the docs step`])
-    await act(() => render(null, root))
   })
 
   it(`keeps m, s and . to the text while focus is in the message`, async () => {
     const stops = stopCalls()
     const changes: boolean[] = []
     const { calls, props } = messageCalls({ messageOpen: true })
-    const root = await mount({
+    await mount({
       run: page({ stoppable: true, events: [{ at: NOW, kind: `note`, detail: `Claimed #2.` }] }),
       ...stops.props,
       ...props,
@@ -1060,17 +1042,15 @@ describe(`EngineRunScreen in a browser`, () => {
     await press(`s`, `KeyS`)
     await press(`.`, `Period`)
     expect([calls.open, stops.calls.dialog, changes]).toEqual([[], [], []])
-    await act(() => render(null, root))
   })
 
   it(`says Sending… and refuses a second send while the message is on its way`, async () => {
     const { calls, props } = messageCalls({ messageOpen: true, messaging: true })
-    const root = await mount({ run: STOPPABLE, ...props, messageDraft: `Hold on` })
+    await mount({ run: STOPPABLE, ...props, messageDraft: `Hold on` })
     expect(button(`engine-run-message-send`).textContent).toBe(`Sending…`)
     expect(button(`engine-run-message-send`).closest(`fieldset`)?.disabled).toBe(true)
     await act(() => void field()!.closest(`form`)!.requestSubmit())
     expect(calls.sent).toEqual([])
-    await act(() => render(null, root))
   })
 
   it(`gives focus back to the cleared field once a send lands`, async () => {
@@ -1082,7 +1062,6 @@ describe(`EngineRunScreen in a browser`, () => {
     await rerender(root, { run: STOPPABLE, ...props, messaging: false, messageDraft: `` })
     expect(field()!.value).toBe(``)
     expect(document.activeElement === field()).toBe(true)
-    await act(() => render(null, root))
   })
 
   it(`shows why the send failed under the form, takes focus there, and keeps the draft`, async () => {
@@ -1093,7 +1072,6 @@ describe(`EngineRunScreen in a browser`, () => {
     expect(error.textContent).toContain(`The run ended.`)
     expect(error.contains(document.activeElement)).toBe(true)
     expect(field()!.value).toBe(`Hold on`)
-    await act(() => render(null, root))
   })
 
   it(`offers Copy next to the error of a send refused because the run ended, and only then`, async () => {
@@ -1115,7 +1093,6 @@ describe(`EngineRunScreen in a browser`, () => {
     expect(field()!.value).toBe(` Hold on `)
     await act(() => void click(copy))
     expect(copied).toEqual([`Hold on`])
-    await act(() => render(null, root))
   })
 
   it(`scrolls the whole message form, Send included, into view when it opens and on m`, async () => {
@@ -1129,11 +1106,10 @@ describe(`EngineRunScreen in a browser`, () => {
     }
     try {
       const { props } = messageCalls({ messageOpen: true })
-      const root = await mount({ run: STOPPABLE, ...props })
+      await mount({ run: STOPPABLE, ...props })
       await act(() => void click(button(`engine-run-message`)))
       expect(scrolled).toEqual([{ tag: `FORM`, block: `end` }, { tag: `FORM`, block: `end` }])
       expect(field()!.form?.contains(button(`engine-run-message-send`))).toBe(true)
-      await act(() => render(null, root))
     } finally {
       proto.scrollIntoView = original
     }
@@ -1155,7 +1131,6 @@ describe(`EngineRunScreen in a browser`, () => {
     expect(notice.textContent).toContain(`The run ended before you sent this.`)
     await act(() => void click(button(`engine-run-message-copy`)))
     expect(copied).toEqual([`Hold on`])
-    await act(() => render(null, root))
   })
 
   it(`says the message was sent, then delivered, in the form's live region`, async () => {
@@ -1169,7 +1144,6 @@ describe(`EngineRunScreen in a browser`, () => {
     expect(live()?.textContent).toBe(`Message sent.`)
     await rerender(root, { run: { ...STOPPABLE, messages: [MESSAGE] }, ...props })
     expect(live()?.textContent).toBe(`Message delivered.`)
-    await act(() => render(null, root))
   })
 })
 
