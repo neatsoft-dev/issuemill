@@ -166,12 +166,14 @@ pull requests do not test. It blocks nothing.
 Woodpecker keeps crons on the server, not in the workflow files, so create it once per repository:
 
 - In the web interface: the repository's settings, **Crons**, name `nightly`, branch `main`,
-  schedule `0 2 * * *` (02:00 UTC every day).
+  schedule `0 4 * * *` (04:00 UTC every day). It has an hour of its own because the nightly run
+  takes about an hour and other repositories run theirs on the same CI agent: two at once make the
+  browser suites time out.
 - Or with the API and a personal access token:
 
   ```sh
   curl -fsS -X POST -H "Authorization: Bearer $WOODPECKER_TOKEN" -H 'Content-Type: application/json' \
-    -d '{"name":"nightly","branch":"main","schedule":"0 2 * * *"}' \
+    -d '{"name":"nightly","branch":"main","schedule":"0 4 * * *"}' \
     "$WOODPECKER_SERVER/api/repos/<repo id>/cron"
   ```
 
