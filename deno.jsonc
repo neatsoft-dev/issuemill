@@ -510,6 +510,9 @@
     "@spy4x/platform": "jsr:@spy4x/platform@1.133.1",
     "@spy4x/server": "jsr:@spy4x/server@1.126.0",
     "@spy4x/realtime": "jsr:@spy4x/realtime@1.126.0",
+    // The codec an old page still runs, which apps/spa/src/realtime/index.test.ts checks against.
+    // Named here, not inline, so `deno install` keeps it in deno.lock.
+    "@spy4x/realtime-1.91": "jsr:@spy4x/realtime@1.91.0",
     "@spy4x/integrations": "jsr:@spy4x/integrations@1.126.0",
     "@spy4x/email": "jsr:@spy4x/email@1.126.0",
     "@spy4x/net": "jsr:@spy4x/net@1.126.0",

@@ -61,9 +61,7 @@ import { type ActivityRow, GroupActivityPanel } from "./group-activity-panel.tsx
 import { GroupImportScreen, type GroupImportState } from "./group-import-screen.tsx"
 import { GroupMoveAllForm } from "./group-move-all.tsx"
 import { GroupSheet } from "./group-picker.tsx"
-
-/** How long an editor waits before drawing its placeholder (`useWaited`, which exports no constant). */
-const PLACEHOLDER_DELAY_MS = 300
+import { LOADING_DELAY_MS } from "./tag-editor-screen.tsx"
 
 const window = new Window({ url: "http://app.localhost/" })
 const own = {
@@ -906,7 +904,7 @@ describe("GroupEditorScreen header", () => {
     await mount(<GroupEditorScreen {...defaults} group={null} loading />)
     expect(find("h1").textContent).toBe("Group")
     expect(has("[data-e2e=group-loading]")).toBe(false)
-    await act(() => time.tick(PLACEHOLDER_DELAY_MS - 1))
+    await act(() => time.tick(LOADING_DELAY_MS - 1))
     expect(has("[data-e2e=group-loading]")).toBe(false)
     await act(() => time.tick(1))
     expect(find("[data-e2e=group-loading] [role=status]").textContent).toBe("Loading the group…")
@@ -1356,10 +1354,13 @@ describe("InvitationNewScreen", () => {
   })
 
   it("draws a placeholder only after 300 ms while the group is read, and says it is loading", async () => {
+    using time = new FakeTime()
     await mount(<InvitationNewScreen {...page} group={null} loading />)
     expect(has("[data-e2e=invitation-loading]")).toBe(false)
     expect(has("form")).toBe(false)
-    await act(() => new Promise((resolve) => setTimeout(resolve, 350)))
+    await act(() => time.tick(LOADING_DELAY_MS - 1))
+    expect(has("[data-e2e=invitation-loading]")).toBe(false)
+    await act(() => time.tick(1))
     expect(find("[data-e2e=invitation-loading] [role=status]").textContent)
       .toBe("Loading the group…")
   })

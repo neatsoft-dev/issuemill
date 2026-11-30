@@ -8,6 +8,7 @@
  * - `CI=true` or `--verbose`: every group's whole output, as `deno test` prints it.
  * - File or folder paths (`deno task test apps/api/routes/auth.test.ts --filter=429`): runs them
  *   with their group's permissions and prints everything. Other `-` arguments go to `deno test`.
+ *   A `--filter` that selects no test fails the run (`FILTER_MISSED`).
  * - A full run first fails, naming each one, when a test file in the repository is in no group.
  * - On a Woodpecker pull request, a full run tests only the files whose imports reach a change
  *   (`relatedFlags` below), and fails when git cannot list the pull request's changes.
@@ -572,7 +573,37 @@ export function splitArgs(args: string[]): { flags: string[]; paths: string[] } 
   return { flags, paths }
 }
 
-/** Runs the given paths, each with its group's permissions, printing everything as it comes. */
+/**
+ * Why a `--filter` run that selected no test fails. `deno test` matches the filter against the
+ * top-level test names only: a `describe` is one top-level test and its `it` blocks are its steps,
+ * and a file with a top-level `beforeAll` or `afterAll` holds a single top-level test, `global`.
+ */
+export const FILTER_MISSED = `No test matched the filter, so none ran. deno test --filter ` +
+  `matches only top-level names, never an it() inside a describe(). To run one nested test, ` +
+  `mark it it.only for the run and remove the .only before you commit.`
+
+/** `true` when `deno test` output selected no test at all: every one was filtered out. */
+export function filterMissed(output: string): boolean {
+  const { passed, failed, ignored } = totalsOf(output)
+  return passed + failed + ignored === 0 && /\| \d+ filtered out/.test(output.replace(ANSI, ``))
+}
+
+/** Runs `deno <args>`, printing its output as it comes, and returns its stdout too. */
+async function tee(args: string[]): Promise<{ success: boolean; output: string }> {
+  const child = new Deno.Command(`deno`, { args, stdout: `piped` }).spawn()
+  const [shown, kept] = child.stdout.tee()
+  const [, output, { success }] = await Promise.all([
+    shown.pipeTo(Deno.stdout.writable, { preventClose: true }),
+    new Response(kept).text(),
+    child.status,
+  ])
+  return { success, output }
+}
+
+/**
+ * Runs the given paths, each with its group's permissions, printing everything as it comes. A
+ * `--filter` that selects no test in any of them fails the run with `FILTER_MISSED`.
+ */
 async function runPaths(paths: string[], extra: string[]): Promise<number> {
   const runs = new Map<TestGroup, string[]>()
   for (const path of paths) {
@@ -584,10 +615,15 @@ async function runPaths(paths: string[], extra: string[]): Promise<number> {
     runs.set(group, [...runs.get(group) ?? [], path])
   }
   let code = 0
+  let output = ``
   for (const [group, groupPaths] of runs) {
-    const { success } = await new Deno.Command(`deno`, { args: testArgs(group, groupPaths, extra) })
-      .spawn().status
-    if (!success) code = 1
+    const run = await tee(testArgs(group, groupPaths, extra))
+    if (!run.success) code = 1
+    output += run.output
+  }
+  if (code === 0 && filterMissed(output)) {
+    console.error(FILTER_MISSED)
+    return 1
   }
   return code
 }

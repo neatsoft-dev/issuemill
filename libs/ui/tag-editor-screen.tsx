@@ -69,7 +69,7 @@ export interface TagEditorScreenProps {
 }
 
 /** How long a read may take before the page says it is loading, so a fast one never flickers. */
-const LOADING_DELAY_MS = 300
+export const LOADING_DELAY_MS = 300
 
 /** The header's back link: to the list, which `navigate` follows without a page load. */
 function useBack(): { href: string; label: string } {

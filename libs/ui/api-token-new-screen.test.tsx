@@ -4,6 +4,7 @@
  */
 import { expect } from "@std/expect"
 import { afterAll, afterEach, beforeAll, describe, it } from "@std/testing/bdd"
+import { FakeTime } from "@std/testing/time"
 import { Window } from "happy-dom"
 import { render, type VNode } from "preact"
 import { act } from "preact/test-utils"
@@ -16,6 +17,7 @@ import {
   ApiTokenNewScreen,
   type ApiTokenNewScreenProps,
 } from "./api-token-new-screen.tsx"
+import { LOADING_DELAY_MS } from "./tag-editor-screen.tsx"
 
 const window = new Window({ url: "http://app.localhost/tokens/new" })
 const own = {
@@ -287,10 +289,13 @@ describe("ApiTokenNewScreen", () => {
   })
 
   it("draws a placeholder only after 300 ms while the groups are read, and says it is loading", async () => {
+    using time = new FakeTime()
     await mount(<ApiTokenNewScreen {...pageProps([], { groups: null })} />)
     expect(count("[data-e2e=api-token-loading]")).toBe(0)
     expect(count("form")).toBe(0)
-    await act(() => new Promise((resolve) => setTimeout(resolve, 350)))
+    await act(() => time.tick(LOADING_DELAY_MS - 1))
+    expect(count("[data-e2e=api-token-loading]")).toBe(0)
+    await act(() => time.tick(1))
     expect(find("[data-e2e=api-token-loading] [role=status]").textContent).toBe(
       "Loading your groups…",
     )

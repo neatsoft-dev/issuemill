@@ -6,6 +6,7 @@ import {
   failuresOf,
   filesLine,
   filesRun,
+  filterMissed,
   groupOf,
   GROUPS,
   relatedFlags,
@@ -175,6 +176,14 @@ Deno.test("passes a filter and its value to deno test, never as a path", () => {
     flags: [`--parallel`],
     paths: [file, `apps`],
   })
+})
+
+Deno.test("fails a filter that selects no test, as one naming only an it() in a describe() does", () => {
+  const missed = `\x1b[0m\x1b[32mok\x1b[0m | 0 passed | 0 failed | 1 filtered out \x1b[0m(15ms)`
+  expect(filterMissed(missed)).toBe(true)
+  expect(filterMissed(`ok | 1 passed (2 steps) | 0 failed | 1 filtered out (12ms)`)).toBe(false)
+  expect(filterMissed(`ok | 0 passed | 0 failed | 1 ignored | 2 filtered out (9ms)`)).toBe(false)
+  expect(filterMissed(`ok | 3 passed | 0 failed (1s)`)).toBe(false)
 })
 
 Deno.test("names the test files no group runs, but not those another task runs", () => {

@@ -16,16 +16,17 @@ import { type NoteDraft, NotesScreen, type NotesScreenProps } from "./notes-scre
 import { NO_NOTE_FILTERS, type NoteFilters } from "./notes-filter.ts"
 import { NOTE_PATHS, TAG_PATHS } from "./progressive.tsx"
 import { colorName, colorStyle, tagDeleteMessage } from "./tag-parts.tsx"
-import { TagEditorScreen, type TagEditorScreenProps } from "./tag-editor-screen.tsx"
+import {
+  LOADING_DELAY_MS,
+  TagEditorScreen,
+  type TagEditorScreenProps,
+} from "./tag-editor-screen.tsx"
 import { TagsScreen, type TagsScreenProps } from "./tags-screen.tsx"
 import { createTranslator } from "@spy4x/platform/universal/i18n"
 import app from "@i18n/app/en.ts"
 
 /** The `app` catalog's English, as a screen without a provider reads it. */
 const EN = createTranslator({ language: `en`, catalogs: [{ source: app }] })
-
-/** How long an editor waits before drawing its placeholder (`useWaited`, which exports no constant). */
-const PLACEHOLDER_DELAY_MS = 300
 
 const window = new Window({ url: "http://app.localhost/" })
 const own = {
@@ -572,7 +573,7 @@ describe("TagEditorScreen", () => {
     expect(find("h1").textContent).toBe("Tag")
     expect(count("[data-e2e=tag-loading]")).toBe(0)
     expect(count("form")).toBe(0)
-    await act(() => time.tick(PLACEHOLDER_DELAY_MS - 1))
+    await act(() => time.tick(LOADING_DELAY_MS - 1))
     expect(count("[data-e2e=tag-loading]")).toBe(0)
     await act(() => time.tick(1))
     expect(find("[data-e2e=tag-loading] [role=status]").textContent).toBe("Loading the tag…")

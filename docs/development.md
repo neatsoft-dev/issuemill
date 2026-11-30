@@ -81,12 +81,17 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 
 `deno task test` prints the failures and one summary line. Give it files or folders to run only
 those, with their permissions and all their output: `deno task test apps/api/routes/auth.test.ts
---filter 429` (or `--filter=429`). `--verbose`, or `CI=true` as in CI, prints the whole output of every run. The test
-groups and their permissions are in `infra/scripts/test.ts`. A full run fails at once, naming the
-file, when a test file is in no group, so a new test never skips silently. On a Woodpecker pull
-request, `deno task test` and `deno task test:integration` run only the test files a change can
-affect ([woodpecker-ci-setup.md](woodpecker-ci-setup.md)); a local run, without Woodpecker's
-variables, runs them all.
+--filter 429` (or `--filter=429`). `deno test` matches a filter against top-level test names only:
+an `it` inside a `describe` is a step and never matches, and a file with a top-level `beforeAll` or
+`afterAll` has one top-level test, `global`. To run one such test, mark it `it.only` for the run and
+remove the `.only` before you commit: in a file with a top-level hook the run still passes, so a
+forgotten one silently cuts the file to that test. A filter that selects no test fails the task, so
+a miss never looks like a pass. `--verbose`, or `CI=true` as in CI, prints the whole output of every
+run. The test groups and their permissions are in `infra/scripts/test.ts`. A full run fails at once,
+naming the file, when a test file is in no group, so a new test never skips silently. On a
+Woodpecker pull request, `deno task test` and `deno task test:integration` run only the test files a
+change can affect ([woodpecker-ci-setup.md](woodpecker-ci-setup.md)); a local run, without
+Woodpecker's variables, runs them all.
 
 `deno task test:integration` runs `tests/integration`; give it files to run only those:
 `deno task test:integration tests/integration/engine-overview.integration.test.ts`. It needs a
