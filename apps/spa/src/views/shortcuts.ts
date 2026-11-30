@@ -26,8 +26,12 @@ export interface SpaShortcutPorts {
   spendPage?: boolean
   /** Whether a project's page is open, whose `l` its screen binds and this list only names. */
   projectPage?: boolean
-  /** Whether a run's page is open, whose `p`, `i`, `.` and `s` its screen binds; listed here. */
-  runPage?: boolean
+  /**
+   * The open run's page, whose `m`, `p`, `i`, `.` and `s` its screen binds and this list only
+   * names; `lead` makes `m` "Message the lead", else "Message the run". `null` or left out on every
+   * other page.
+   */
+  runPage?: { lead?: boolean } | null
 }
 
 /**
@@ -72,12 +76,11 @@ const PROJECT_ROWS = [
 ] as const
 
 /**
- * A run's page's keys, listed only: its screen binds `m` (on its message action), `p` (on its Open
- * pull request action), `i`, `.`, `s` (on its Stop run action), and `[` and `]` for the previous
- * and next run.
+ * A run's page's keys after `m` (on its message action, named by the run's kind), listed only:
+ * its screen binds `p` (on its Open pull request action), `i`, `.`, `s` (on its Stop run action),
+ * and `[` and `]` for the previous and next run.
  */
 const RUN_ROWS = [
-  { keys: "m", description: `RunMessage.actionLead` },
   { keys: "p", description: `Shortcuts.openPullRequest` },
   { keys: "i", description: `Shortcuts.openIssue` },
   { keys: ".", description: `Shortcuts.followTimeline` },
@@ -167,7 +170,16 @@ export function spaShortcutRows(ports: SpaShortcutPorts): ShortcutRow[] {
     ...(ports.runsPage ? RUNS_ROWS.map((row) => ({ ...row, group: page })) : []),
     ...(ports.spendPage ? SPEND_ROWS.map((row) => ({ ...row, group: page })) : []),
     ...(ports.projectPage ? PROJECT_ROWS.map((row) => ({ ...row, group: page })) : []),
-    ...(ports.runPage ? RUN_ROWS.map((row) => ({ ...row, group: page })) : []),
+    ...(ports.runPage
+      ? [
+        {
+          keys: "m",
+          // The run's kind names it, as on the page's own button and in the palette.
+          description: ports.runPage.lead ? `RunMessage.actionLead` : `RunMessage.actionRun`,
+        },
+        ...RUN_ROWS,
+      ].map((row) => ({ ...row, group: page }))
+      : []),
   ]
 }
 

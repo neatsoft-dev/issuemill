@@ -12,8 +12,22 @@ import { FormatContext } from "@spy4x/preact-ui/format"
 import { createFormatters } from "@spy4x/time/format"
 import type { EngineRunPage, RunMessage, RunReport, WaitingRow } from "@domain/engine"
 import { EngineRunScreen, type EngineRunScreenProps } from "./engine-run-screen.tsx"
-import { endedLine, eventTitle, runHeading, statusLine, STOP_TEXT } from "./engine-run-text.ts"
+import { createTranslator } from "@spy4x/platform/universal/i18n"
+import { I18nContext } from "@spy4x/preact-ui/i18n"
+import app from "@i18n/app/en.ts"
+import appAr from "@i18n/app/ar.ts"
+import {
+  endedLine,
+  eventTitle,
+  runHeading,
+  statusLine,
+  stopAsked,
+  stopTitle,
+} from "./engine-run-text.ts"
 import { queueStatus, runStatus } from "./engine-overview-text.ts"
+
+/** The `app` catalog's English, which the screens fall back to without a provider. */
+const EN = createTranslator({ language: `en`, catalogs: [{ source: app }] })
 import type { NowAnswer } from "./now-answer-panel.tsx"
 
 const NOW = `2026-11-11T22:00:00.000Z`
@@ -347,6 +361,41 @@ describe(`EngineRunScreen`, () => {
     expect(markup).toContain(`Final status: Parked. Its service exited normally.`)
   })
 
+  it(`draws the page's own words in the person's language, none of them left in English`, () => {
+    const ar = createTranslator({ language: `ar`, catalogs: [{ source: app, translation: appAr }] })
+    const run = page({
+      stoppable: true,
+      turns: 12,
+      reviewRounds: 2,
+      ciWaitSec: 90,
+      events: [{ at: `2026-11-11T21:30:00.000Z`, kind: `over100`, detail: `$101.20` }],
+      report: { ...REPORT, summary: `Fixed.`, handoff: `Next.`, prs: [] },
+    })
+    const markup = text(renderToString(
+      <I18nContext.Provider value={ar}>
+        <FormatContext.Provider value={formats}>
+          <EngineRunScreen {...PROPS} run={run} onStop={() => {}} />
+        </FormatContext.Provider>
+      </I18nContext.Provider>,
+    ))
+    for (
+      const key of [
+        `RunPage.facts`,
+        `RunPage.notes`,
+        `RunPage.whatHappened`,
+        `RunPage.handoff`,
+        `RunPage.turns`,
+        `RunPage.reviewRounds`,
+        `RunPage.ciWait`,
+        `RunEvent.over100`,
+        `RunStop.stop`,
+      ]
+    ) {
+      expect(markup).not.toContain(EN.t(key))
+      expect(markup).toContain(ar.t(key))
+    }
+  })
+
   it(`draws a running run's timeline live, and an ended run's as a plain list`, () => {
     const events = [{ at: NOW, kind: `note`, detail: `Claimed #2.` }]
     expect(html({ run: page({ events }) })).toContain(`data-timeline-state="following"`)
@@ -358,21 +407,21 @@ describe(`EngineRunScreen`, () => {
 
 describe(`run page text`, () => {
   it(`reads an Ended detail in the page's words, and any other shape as it is`, () => {
-    expect(endedLine(`failed (exit-code)`)).toBe(
+    expect(endedLine(`failed (exit-code)`, EN)).toBe(
       `Final status: Failed. Its service exited with an error.`,
     )
-    expect(endedLine(`done (unit failed without finish)`)).toBe(
+    expect(endedLine(`done (unit failed without finish)`, EN)).toBe(
       `Final status: Done. Its service stopped before the run could record its result.`,
     )
-    expect(endedLine(`done (?)`)).toBe(`Final status: Done.`)
-    expect(endedLine(`done (odd)`)).toBe(`Final status: Done. Service result: odd.`)
-    expect(endedLine(`free text`)).toBe(`free text`)
+    expect(endedLine(`done (?)`, EN)).toBe(`Final status: Done.`)
+    expect(endedLine(`done (odd)`, EN)).toBe(`Final status: Done. Service result: odd.`)
+    expect(endedLine(`free text`, EN)).toBe(`free text`)
   })
 
   it(`names a known event and shows an unknown kind as it is`, () => {
-    expect(eventTitle(`stop-request`)).toBe(`Asked to wrap up and park`)
-    expect(eventTitle(`handoff-nudge`)).toBe(`Asked to hand off`)
-    expect(eventTitle(`toString`)).toBe(`toString`)
+    expect(eventTitle(`stop-request`, EN)).toBe(`Asked to wrap up and park`)
+    expect(eventTitle(`handoff-nudge`, EN)).toBe(`Asked to hand off`)
+    expect(eventTitle(`toString`, EN)).toBe(`toString`)
   })
 
   it(`says what a status means, and nothing for an unknown one`, () => {
@@ -643,7 +692,7 @@ describe(`EngineRunScreen in a browser`, () => {
     const root = await mount({ run: STOPPABLE, ...props, stopDialog: true })
     const dialog = button(`engine-run-stop-dialog`)
     expect(dialog.textContent).toContain(`Stop the run on #2?`)
-    expect(dialog.textContent).toContain(STOP_TEXT.body)
+    expect(dialog.textContent).toContain(EN.t(`RunStop.body`))
     await act(() => void click(button(`engine-run-stop-dialog-wrap`)))
     await act(() => void click(button(`engine-run-stop-dialog-now`)))
     await act(() => void click(button(`engine-run-stop-dialog-keep`)))
@@ -997,6 +1046,49 @@ describe(`EngineRunScreen in a browser`, () => {
     await act(() => render(null, root))
   })
 
+  it(`offers Copy next to the error of a send refused because the run ended, and only then`, async () => {
+    const copied: string[] = []
+    const { props } = messageCalls({ messageOpen: true, messageDraft: ` Hold on ` })
+    const ended = {
+      run: STOPPABLE,
+      ...props,
+      messageError: EN.t(`RunMessage.ended`),
+      onCopyDraft: (t: string) => copied.push(t),
+    }
+    const root = await mount({ ...ended, messageEnded: false })
+    expect(document.querySelector(`[data-e2e="engine-run-message-error-copy"]`)).toBe(null)
+    await rerender(root, { ...ended, messageEnded: true })
+    const copy = button(`engine-run-message-error-copy`)
+    // The error and its Copy sit together under the form, and the draft stays in the field.
+    expect(copy.parentElement?.contains(button(`engine-run-message-error`))).toBe(true)
+    expect(copy.textContent).toBe(`Copy`)
+    expect(field()!.value).toBe(` Hold on `)
+    await act(() => void click(copy))
+    expect(copied).toEqual([`Hold on`])
+    await act(() => render(null, root))
+  })
+
+  it(`scrolls the whole message form, Send included, into view when it opens and on m`, async () => {
+    const scrolled: { tag: string; block?: string }[] = []
+    const proto = window.HTMLElement.prototype as unknown as {
+      scrollIntoView: (options?: { block?: string }) => void
+    }
+    const original = proto.scrollIntoView
+    proto.scrollIntoView = function (this: Element, options?: { block?: string }) {
+      scrolled.push({ tag: this.tagName, block: options?.block })
+    }
+    try {
+      const { props } = messageCalls({ messageOpen: true })
+      const root = await mount({ run: STOPPABLE, ...props })
+      await act(() => void click(button(`engine-run-message`)))
+      expect(scrolled).toEqual([{ tag: `FORM`, block: `end` }, { tag: `FORM`, block: `end` }])
+      expect(field()!.form?.contains(button(`engine-run-message-send`))).toBe(true)
+      await act(() => render(null, root))
+    } finally {
+      proto.scrollIntoView = original
+    }
+  })
+
   it(`gives the draft back to copy once the run ends under the form, with focus on it`, async () => {
     const copied: string[] = []
     const { props } = messageCalls({ messageOpen: true, messageDraft: ` Hold on ` })
@@ -1232,12 +1324,12 @@ describe(`stopping a run`, () => {
   })
 
   it(`names the run by its issue, or "this run" when it has none`, () => {
-    expect(STOP_TEXT.title({ issue: `spy4x/seed#312` })).toBe(`Stop the run on #312?`)
-    expect(STOP_TEXT.title({ issue: null })).toBe(`Stop this run?`)
-    expect(STOP_TEXT.asked({ issue: `spy4x/seed#312` }, `14:42`)).toBe(
+    expect(stopTitle({ issue: `spy4x/seed#312` }, EN)).toBe(`Stop the run on #312?`)
+    expect(stopTitle({ issue: null }, EN)).toBe(`Stop this run?`)
+    expect(stopAsked({ issue: `spy4x/seed#312` }, `14:42`, EN)).toBe(
       `Asked to wrap up. The run on #312 pushes its work and parks by 14:42.`,
     )
-    expect(STOP_TEXT.asked({ issue: null }, `14:42`)).toBe(
+    expect(stopAsked({ issue: null }, `14:42`, EN)).toBe(
       `Asked to wrap up. This run pushes its work and parks by 14:42.`,
     )
   })

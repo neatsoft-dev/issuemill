@@ -332,8 +332,21 @@ describe("a run's page's keys and commands", () => {
   const PR = `https://github.com/spy4x/seed/pull/3`
   const ISSUE = `https://github.com/spy4x/seed/issues/2`
 
-  it("lists p, i, ., s, [ and ] under This page while a run's page is open, binding none of them", () => {
-    const list = spaShortcutRows({ navigate: () => {}, openShortcuts: () => {}, runPage: true })
+  it("names m by the run's kind in the shortcuts help: the lead on a lead run, the run on any other", () => {
+    const m = (lead: boolean) =>
+      spaShortcutRows({ navigate: () => {}, openShortcuts: () => {}, runPage: { lead } })
+        .find((row) => row.group === SHORTCUT_GROUPS.page && row.keys === "m")?.description
+    expect(m(true)).toBe(`RunMessage.actionLead`)
+    expect(m(false)).toBe(`RunMessage.actionRun`)
+    expect(RU.t(`RunMessage.actionRun`)).not.toBe(RU.t(`RunMessage.actionLead`))
+  })
+
+  it("lists m, p, i, ., s, [ and ] under This page while a run's page is open, binding none of them", () => {
+    const list = spaShortcutRows({
+      navigate: () => {},
+      openShortcuts: () => {},
+      runPage: { lead: true },
+    })
     const page = list.filter((row) => row.group === SHORTCUT_GROUPS.page)
     expect(page.map((row) => [row.keys, row.description])).toEqual([
       ["m", `RunMessage.actionLead`],

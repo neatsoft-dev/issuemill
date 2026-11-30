@@ -8,12 +8,13 @@ import { copyToClipboard } from "@spy4x/platform/browser/clipboard"
 import { type EngineRunPage, RunMode } from "@domain/engine"
 import { canOpenAdmin, canSteerEngine, type UserRole } from "@domain/identity"
 import { singleKeys } from "@platform/shortcuts.ts"
-import { EngineRunScreen, type StopKind } from "@ui/engine-run-screen.tsx"
+import type { Translator } from "@spy4x/platform/universal/i18n"
+import { EngineRunScreen, focusMessageField, type StopKind } from "@ui/engine-run-screen.tsx"
 import {
   messageOffered,
   runIssueHref,
   runPrHref,
-  STOP_TEXT,
+  stopAsked,
   stopOffered,
   wrappingUp,
 } from "@ui/engine-run-text.ts"
@@ -148,25 +149,32 @@ const STOP_TOAST = `run-stop`
  * page at once and in a toast, a run that had ended closes the dialog with the API's words, and a
  * failure stays under the dialog's text, or in a toast when it came from the countdown's Stop now.
  */
-async function stop(run: EngineRunPage, now: boolean, time: (at: string) => string) {
+async function stop(
+  run: EngineRunPage,
+  now: boolean,
+  time: (at: string) => string,
+  t: Translator<string>,
+) {
   if (stopping.peek() !== null) return
   stopping.value = now ? `now` : `wrap`
   stopError.value = null
   try {
     const outcome = await requestStop(run.id, now)
     if (outcome.kind === `failed`) {
-      if (stopDialog.peek()) stopError.value = outcome.message
-      else toasts.error({ id: STOP_TOAST, body: outcome.message, dataE2E: `engine-run-stop-toast` })
+      const body = outcome.message ?? t.t(`RunStop.failed`)
+      if (stopDialog.peek()) stopError.value = body
+      else toasts.error({ id: STOP_TOAST, body, dataE2E: `engine-run-stop-toast` })
       return
     }
     stopDialog.value = false
     if (outcome.kind === `ended`) {
-      toasts.info({ id: STOP_TOAST, body: outcome.message, dataE2E: `engine-run-stop-toast` })
+      const body = outcome.message ?? t.t(`RunStop.ended`)
+      toasts.info({ id: STOP_TOAST, body, dataE2E: `engine-run-stop-toast` })
     } else {
       engineRunStore.applyStop(run.id, outcome.stop)
       const body = outcome.stop.deadline === null
-        ? STOP_TEXT.stopped
-        : STOP_TEXT.asked(run, time(outcome.stop.deadline))
+        ? t.t(`RunStop.stopped`)
+        : stopAsked(run, time(outcome.stop.deadline), t)
       toasts.success({ id: STOP_TOAST, body, dataE2E: `engine-run-stop-toast` })
     }
     void engineRunStore.refresh()
@@ -218,7 +226,7 @@ export function RunView({ id }: { id: string }) {
         openMessage: () => {
           if (!canMessage) return
           if (!messageOpen.peek()) messageOpen.value = true
-          else requestAnimationFrame(() => document.getElementById(`run-message`)?.focus())
+          else requestAnimationFrame(() => focusMessageField(document))
         },
         pr,
         issue,
@@ -273,10 +281,11 @@ export function RunView({ id }: { id: string }) {
       messageError={messageError.value === null
         ? null
         : t.t(MESSAGE_FAILURE_TEXT[messageError.value])}
+      messageEnded={messageError.value === MessageFailure.Ended}
       onCopyDraft={async (text) => {
         if (await copyToClipboard(text)) toasts.success({ body: t.t(`RunMessage.copied`) })
       }}
-      onStop={steer ? (now) => run && void stop(run, now, format.time) : undefined}
+      onStop={steer ? (now) => run && void stop(run, now, format.time, t) : undefined}
       stopDialog={stopDialog.value}
       onStopDialog={(open) => {
         stopDialog.value = open

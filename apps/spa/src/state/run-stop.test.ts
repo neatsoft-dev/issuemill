@@ -47,10 +47,10 @@ describe(`requestStop`, () => {
     expect(await requestStop(ID, false, invalid)).toEqual({ kind: `failed`, message })
   })
 
-  it(`fails with the page's own words when the request gets no answer`, async () => {
+  it(`fails with no words of the server's when the request gets no answer`, async () => {
     expect(await requestStop(ID, true, api(new TypeError(`offline`)))).toEqual({
       kind: `failed`,
-      message: `Couldn't stop the run. Check your connection, then try again.`,
+      message: null,
     })
   })
 })

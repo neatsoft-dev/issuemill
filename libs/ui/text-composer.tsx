@@ -52,6 +52,8 @@ export interface TextComposerProps {
   pending: boolean
   /** Why the last send failed, shown under the form, or `null`. */
   error: string | null
+  /** What a person can do about the error, such as Copy, drawn right under it while it shows. */
+  errorAction?: ComponentChildren
   autofocus?: boolean
   /** The text area, for a screen that moves focus into it. */
   fieldRef?: { current: HTMLTextAreaElement | null }
@@ -128,12 +130,15 @@ export function TextComposer(props: TextComposerProps): JSX.Element {
       </div>
       {props.error
         ? (
-          <ErrorState
-            class="mt-3"
-            focusOnAppear
-            message={props.error}
-            dataE2E={props.dataE2E.error}
-          />
+          <div class="mt-3 flex flex-col items-center gap-3">
+            <ErrorState
+              class="w-full"
+              focusOnAppear
+              message={props.error}
+              dataE2E={props.dataE2E.error}
+            />
+            {props.errorAction}
+          </div>
         )
         : null}
     </ScreenForm>

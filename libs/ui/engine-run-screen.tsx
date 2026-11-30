@@ -52,12 +52,11 @@ import {
   eventTitle,
   messageOffered,
   RELATION_KINDS,
-  RUN_TEXT,
   runHeading,
   runPrHref,
   statusLine,
-  STOP_TEXT,
   stopOffered,
+  stopTitle,
   wrappingUp,
 } from "./engine-run-text.ts"
 import { useAppText } from "./i18n.ts"
@@ -138,7 +137,15 @@ export interface EngineRunScreenProps {
   messaging?: boolean
   /** Why the last send failed, shown under the form, or `null`. */
   messageError?: string | null
-  /** Copies the draft a run that ended never got. Left out, the notice has no Copy button. */
+  /**
+   * Whether the last send was refused because the run had ended: its error then offers Copy at
+   * once, before the page learns the run ended (spy4x/ringmaster#558).
+   */
+  messageEnded?: boolean
+  /**
+   * Copies the draft a run that ended never got. Left out, neither the notice nor the refused
+   * send's error has a Copy button.
+   */
   onCopyDraft?: (text: string) => void
 }
 
@@ -234,7 +241,7 @@ export function EngineRunScreen(props: EngineRunScreenProps): JSX.Element {
     title.focus()
   }, [run !== null])
   useFocusAfterStop(root, run)
-  const back = { href: overviewHref, label: RUN_TEXT.backTo(overviewTitle) }
+  const back = { href: overviewHref, label: t.t(`RunPage.backTo`, { title: overviewTitle }) }
   const pr = run ? runPrHref(run) : null
   const offerMessage = run !== null && props.onMessage !== undefined && messageOffered(run)
   useFocusAfterComposer(root, offerMessage && props.messageOpen === true)
@@ -252,7 +259,7 @@ export function EngineRunScreen(props: EngineRunScreenProps): JSX.Element {
       dataE2E: `engine-run-message`,
     },
     offerStop && {
-      label: STOP_TEXT.stop,
+      label: t.t(`RunStop.stop`),
       Icon: IconStopCircle,
       danger: true,
       onClick: () => props.onStopDialog?.(true),
@@ -260,13 +267,13 @@ export function EngineRunScreen(props: EngineRunScreenProps): JSX.Element {
       dataE2E: `engine-run-stop`,
     },
     offerAnswer && {
-      label: RUN_TEXT.answer,
+      label: t.t(`RunPage.answer`),
       Icon: IconChatBubble,
       onClick: () => focusFirstAsk(root.current),
       dataE2E: `engine-run-answer`,
     },
     pr && {
-      label: RUN_TEXT.openPr,
+      label: t.t(`RunPage.openPr`),
       Icon: IconExternalLink,
       href: pr,
       hotkey: `p`,
@@ -328,19 +335,19 @@ export function EngineRunScreen(props: EngineRunScreenProps): JSX.Element {
       <Stack gap="lg">
         {run
           ? header(runHeading(run, when(run.startedAt)))
-          : header(missing === null ? RUN_TEXT.heading : RUN_TEXT.missingTitle)}
+          : header(t.t(missing === null ? `RunPage.heading` : `RunPage.missingTitle`))}
         {run
           ? <RunBody {...props} run={run} />
           : missing !== null
           ? (
             <p class="wrap-anywhere text-muted" data-e2e="engine-run-missing">
-              {RUN_TEXT.missing(missing)}
+              {t.t(`RunPage.missing`, { id: missing })}
             </p>
           )
           : error
           ? (
             <div class="flex flex-col items-start gap-3">
-              <ErrorState message={`${RUN_TEXT.error} ${error}`} dataE2E="engine-run-error" />
+              <ErrorState message={t.t(`RunPage.error`, { error })} dataE2E="engine-run-error" />
               <Button
                 variant="secondary"
                 class="min-h-11 sm:min-h-9"
@@ -349,12 +356,12 @@ export function EngineRunScreen(props: EngineRunScreenProps): JSX.Element {
                   onRetry()
                 }}
               >
-                {RUN_TEXT.retry}
+                {t.t(`RunPage.retry`)}
               </Button>
             </div>
           )
           : (
-            <div role="status" aria-label={RUN_TEXT.loading} data-e2e="engine-run-loading">
+            <div role="status" aria-label={t.t(`RunPage.loading`)} data-e2e="engine-run-loading">
               <LoadingSkeleton rows={8} />
             </div>
           )}
@@ -391,11 +398,17 @@ function useFocusAfterStop(
   }, [state])
 }
 
-/** Moves focus to the message form's field in `page` and scrolls it into view. */
-function focusMessageField(page: HTMLElement | null): void {
-  const field = page?.ownerDocument.getElementById(MESSAGE_FIELD)
-  field?.scrollIntoView?.({ block: `nearest` })
-  field?.focus()
+/**
+ * Moves focus to the message form's field in the document of `page` and scrolls the whole form,
+ * hint and Send included, into view: its bottom edge lines up with the window's, above a phone's
+ * tab bar, which the app shell keeps out of the way with the root's `scroll-padding-bottom`.
+ */
+export function focusMessageField(page: Node | null): void {
+  const doc = page?.ownerDocument ?? (page as Document | null)
+  const field = doc?.getElementById(MESSAGE_FIELD) as HTMLTextAreaElement | null | undefined
+  if (!field) return
+  ;(field.form ?? field).scrollIntoView?.({ block: `end` })
+  field.focus({ preventScroll: true })
 }
 
 /**
@@ -428,16 +441,17 @@ function StopDialog(
   props: EngineRunScreenProps & { run: EngineRunPage; onStop: (now: boolean) => void },
 ): JSX.Element {
   const { run, stopping = null, onStop } = props
+  const t = useAppText()
   return (
     <ConfirmDialog
-      title={<span dir="auto">{STOP_TEXT.title(run)}</span>}
-      confirmLabel={STOP_TEXT.wrapUp}
-      cancelLabel={STOP_TEXT.keep}
+      title={<span dir="auto">{stopTitle(run, t)}</span>}
+      confirmLabel={t.t(`RunStop.wrapUp`)}
+      cancelLabel={t.t(`RunStop.keep`)}
       busy={stopping !== null}
       busyAction={stopping === `now` ? `secondary` : `confirm`}
-      busyLabel={stopping === `now` ? STOP_TEXT.stopping : STOP_TEXT.asking}
+      busyLabel={t.t(stopping === `now` ? `RunStop.stopping` : `RunStop.asking`)}
       secondaryAction={{
-        label: STOP_TEXT.now,
+        label: t.t(`RunStop.now`),
         variant: `danger`,
         onClick: () => onStop(true),
         dataE2E: `engine-run-stop-dialog-now`,
@@ -449,7 +463,7 @@ function StopDialog(
       cancelDataE2E="engine-run-stop-dialog-keep"
     >
       <Stack>
-        <p>{STOP_TEXT.body}</p>
+        <p>{t.t(`RunStop.body`)}</p>
         <ErrorState message={props.stopError} dataE2E="engine-run-stop-error" focusOnAppear />
       </Stack>
     </ConfirmDialog>
@@ -467,27 +481,31 @@ function WrappingUp(
   },
 ): JSX.Element {
   const format = useFormat()
+  const t = useAppText()
   const { stop } = props
   return (
     <Notice
       tone="warning"
       live={false}
-      title={STOP_TEXT.wrapping(format.time(stop.askedAt), format.time(stop.deadline))}
+      title={t.t(`RunStop.wrapping`, {
+        at: format.time(stop.askedAt),
+        by: format.time(stop.deadline),
+      })}
       action={
         <Button
           variant="danger"
           busy={props.pending}
-          busyLabel={STOP_TEXT.stopping}
+          busyLabel={t.t(`RunStop.stopping`)}
           onClick={props.onStopNow}
           class="min-h-11 sm:min-h-9"
           data-e2e="engine-run-stop-now"
         >
-          {STOP_TEXT.now}
+          {t.t(`RunStop.now`)}
         </Button>
       }
       data-e2e="engine-run-wrapping-up"
     >
-      {STOP_TEXT.timeLeft}
+      {t.t(`RunStop.timeLeft`)}
       {` `}
       <Elapsed start={props.now} end={stop.deadline} />
     </Notice>
@@ -518,11 +536,11 @@ function RunBody(props: EngineRunScreenProps & { run: EngineRunPage }): JSX.Elem
     { keys: `[`, handler: () => run.previousId && navigate?.(runHref(run.previousId)) },
     { keys: `]`, handler: () => run.nextId && navigate?.(runHref(run.nextId)) },
   ], { enabled: singleKeys })
-  const shownFacts = facts(run, when, runHref, navigate)
+  const t = useAppText()
+  const shownFacts = facts(run, when, runHref, t, navigate)
   const wrapping = props.onStop ? wrappingUp(run) : null
   const onAnswer = props.onAnswer
   const live = props.online !== false
-  const t = useAppText()
   const format = useFormat()
   const offerMessage = props.onMessage !== undefined && messageOffered(run)
   const composer = offerMessage && props.messageOpen === true
@@ -531,9 +549,14 @@ function RunBody(props: EngineRunScreenProps & { run: EngineRunPage }): JSX.Elem
   const endedDraft = props.onMessage !== undefined && !offerMessage && draft.trim() !== ``
   return (
     <div ref={body} class="flex flex-col gap-8">
-      {live
-        ? null
-        : <OfflineCopy what={RUN_TEXT.offlineWhat} at={run.now} dataE2E="engine-run-offline" />}
+      {live ? null : (
+        // `OfflineCopy`'s sentence is English on every screen (`offlineAsOf`), so its object is too.
+        <OfflineCopy
+          what={`this run`}
+          at={run.now}
+          dataE2E="engine-run-offline"
+        />
+      )}
       <Status run={run} live={live} />
       {wrapping
         ? (
@@ -559,14 +582,16 @@ function RunBody(props: EngineRunScreenProps & { run: EngineRunPage }): JSX.Elem
       <Report run={run} />
       {run.events.length || run.messages.length || composer || endedDraft
         ? (
-          <Section title={RUN_TEXT.notes} data-e2e="engine-run-notes">
+          <Section title={t.t(`RunPage.notes`)} data-e2e="engine-run-notes">
             <Stack gap="lg">
               {run.events.length || run.messages.length
                 ? (
                   <Timeline
-                    label={run.messages.length || offerMessage
-                      ? t.t(`RunMessage.timelineLabel`)
-                      : RUN_TEXT.notesLabel}
+                    label={t.t(
+                      run.messages.length || offerMessage
+                        ? `RunMessage.timelineLabel`
+                        : `RunPage.notesLabel`,
+                    )}
                     items={timelineItems(run, when, format.time, t)}
                     live={running && live}
                     following={running ? following : undefined}
@@ -583,6 +608,7 @@ function RunBody(props: EngineRunScreenProps & { run: EngineRunPage }): JSX.Elem
                     onSend={props.onMessage}
                     pending={props.messaging === true}
                     error={props.messageError ?? null}
+                    onCopy={props.messageEnded ? props.onCopyDraft : undefined}
                   />
                 )
                 : null}
@@ -593,7 +619,7 @@ function RunBody(props: EngineRunScreenProps & { run: EngineRunPage }): JSX.Elem
         : null}
       {shownFacts.length
         ? (
-          <Section title={RUN_TEXT.facts} data-e2e="engine-run-facts">
+          <Section title={t.t(`RunPage.facts`)} data-e2e="engine-run-facts">
             <FactList facts={shownFacts} />
           </Section>
         )
@@ -620,6 +646,7 @@ function NeedsYou(
   },
 ): JSX.Element {
   const format = useFormat()
+  const t = useAppText()
   const box = useRef<HTMLDivElement>(null)
   // The last row focus was in.
   const last = useRef<string | null>(null)
@@ -643,7 +670,7 @@ function NeedsYou(
   const now = Date.parse(run.now)
   return (
     <div ref={box}>
-      <Section title={RUN_TEXT.needsYou} data-e2e="engine-run-needs-you">
+      <Section title={t.t(`RunPage.needsYou`)} data-e2e="engine-run-needs-you">
         <div class="flex flex-col gap-6">
           {rows.map((row) => {
             const key = waitingKey(row)
@@ -699,6 +726,7 @@ function NeedsYou(
  */
 function Status({ run, live }: { run: EngineRunPage; live: boolean }): JSX.Element {
   const when = useWhen()
+  const t = useAppText()
   const running = run.status === `running`
   const label = runStatus(run.status)
   // Offline, a running run's "Working now" would claim what the copy cannot know.
@@ -708,9 +736,10 @@ function Status({ run, live }: { run: EngineRunPage; live: boolean }): JSX.Eleme
     projectLabel(run.project),
     run.model ? <AgentText key="model" as="span" text={run.model} /> : null,
     <span key="started">
-      {RUN_TEXT.started}
-      {` `}
-      <time dateTime={run.startedAt}>{when(run.startedAt)}</time>
+      <Rich
+        parts={t.parts(`RunPage.started`, { when: when(run.startedAt) })}
+        tags={{ at: (text) => <time dateTime={run.startedAt}>{text}</time> }}
+      />
     </span>,
     <Elapsed
       key="duration"
@@ -721,8 +750,9 @@ function Status({ run, live }: { run: EngineRunPage; live: boolean }): JSX.Eleme
     showCost
       ? (
         <span key="cost" class="tabular-nums">
-          {usdMicros(run.costMicros ?? 0)}
-          {running ? RUN_TEXT.soFar : ``}
+          {running
+            ? t.t(`RunPage.costSoFar`, { cost: usdMicros(run.costMicros ?? 0) })
+            : usdMicros(run.costMicros ?? 0)}
         </span>
       )
       : null,
@@ -736,7 +766,7 @@ function Status({ run, live }: { run: EngineRunPage; live: boolean }): JSX.Eleme
       {running && run.activity
         ? (
           <p data-e2e="engine-run-activity">
-            <span class="font-medium">{RUN_TEXT.now}</span>
+            <span class="font-medium">{t.t(`RunPage.now`)}</span>
             {` `}
             <AgentText as="span" text={run.activity} />
           </p>
@@ -781,32 +811,33 @@ function TextList({ items }: { items: string[] }): JSX.Element {
 function Report({ run }: { run: EngineRunPage }): JSX.Element {
   const r = run.report
   const running = run.status === `running`
+  const t = useAppText()
   return (
     <>
       {r?.injection
         ? (
-          <Notice tone="danger" title={RUN_TEXT.injectionTitle}>
-            <p class="mb-1 text-sm">{RUN_TEXT.injectionLead}</p>
+          <Notice tone="danger" title={t.t(`RunPage.injectionTitle`)}>
+            <p class="mb-1 text-sm">{t.t(`RunPage.injectionLead`)}</p>
             <AgentText text={r.injection} />
           </Notice>
         )
         : null}
       {r?.summary
         ? (
-          <Part title={RUN_TEXT.whatHappened}>
+          <Part title={t.t(`RunPage.whatHappened`)}>
             <AgentText text={r.summary} />
           </Part>
         )
         : running
         ? (
-          <Part title={RUN_TEXT.whatHappened}>
-            <p class="text-sm text-muted">{RUN_TEXT.reportLater}</p>
+          <Part title={t.t(`RunPage.whatHappened`)}>
+            <p class="text-sm text-muted">{t.t(`RunPage.reportLater`)}</p>
           </Part>
         )
         : null}
       {r?.prs.length
         ? (
-          <Part title={RUN_TEXT.prs}>
+          <Part title={t.t(`RunPage.prs`)}>
             <ul class="flex flex-col gap-1">
               {r.prs.map((url, i) => (
                 <li key={i}>
@@ -819,21 +850,21 @@ function Report({ run }: { run: EngineRunPage }): JSX.Element {
         : null}
       {r?.handoff
         ? (
-          <Part title={RUN_TEXT.handoff}>
+          <Part title={t.t(`RunPage.handoff`)}>
             <AgentText text={r.handoff} />
           </Part>
         )
         : null}
       {r?.needsOwner
         ? (
-          <Part title={RUN_TEXT.askedFor}>
+          <Part title={t.t(`RunPage.askedFor`)}>
             <AgentText text={r.needsOwner} />
           </Part>
         )
         : null}
       {r?.waitsOn.length
         ? (
-          <Part title={RUN_TEXT.waitsOn} lead={RUN_TEXT.waitsOnLead}>
+          <Part title={t.t(`RunPage.waitsOn`)} lead={t.t(`RunPage.waitsOnLead`)}>
             <ul class="flex flex-wrap gap-x-4 gap-y-1">
               {r.waitsOn.map((issue, i) => (
                 <li key={i}>
@@ -846,14 +877,14 @@ function Report({ run }: { run: EngineRunPage }): JSX.Element {
         : null}
       {r?.alert
         ? (
-          <Part title={RUN_TEXT.alert}>
+          <Part title={t.t(`RunPage.alert`)}>
             <AgentText text={r.alert} />
           </Part>
         )
         : null}
       {r?.goodNews
         ? (
-          <Part title={RUN_TEXT.goodNews}>
+          <Part title={t.t(`RunPage.goodNews`)}>
             <AgentText text={r.goodNews} />
           </Part>
         )
@@ -861,21 +892,21 @@ function Report({ run }: { run: EngineRunPage }): JSX.Element {
       {run.mode === RunMode.Plan ? <PlanParts run={run} /> : null}
       {run.issue && run.links.length
         ? (
-          <Part title={RUN_TEXT.relations}>
+          <Part title={t.t(`RunPage.relations`)}>
             <Relations links={run.links} issue={run.issue} />
           </Part>
         )
         : null}
       {r?.noticed.length
         ? (
-          <Part title={RUN_TEXT.noticed}>
+          <Part title={t.t(`RunPage.noticed`)}>
             <TextList items={r.noticed} />
           </Part>
         )
         : null}
       {run.lessons.length
         ? (
-          <Part title={RUN_TEXT.lessons}>
+          <Part title={t.t(`RunPage.lessons`)}>
             <ul class="flex flex-col gap-3">
               {run.lessons.map((lesson, i) => (
                 <li key={i} class="flex flex-col gap-1">
@@ -899,13 +930,14 @@ function Report({ run }: { run: EngineRunPage }): JSX.Element {
 /** A planning run's order and the relations it proposed, each with its reason, when it has them. */
 function PlanParts({ run }: { run: EngineRunPage }): JSX.Element {
   const r = run.report
+  const t = useAppText()
   // An issue of another repository than the planned one is named with its repository.
   const own = `spy4x/${run.project}#0`
   return (
     <>
       {r?.order.length
         ? (
-          <Part title={RUN_TEXT.queueOrder} lead={RUN_TEXT.queueOrderLead}>
+          <Part title={t.t(`RunPage.queueOrder`)} lead={t.t(`RunPage.queueOrderLead`)}>
             <ol class="flex list-decimal flex-col gap-1 ps-6">
               {r.order.map((issue, i) => (
                 <li key={i}>
@@ -918,13 +950,20 @@ function PlanParts({ run }: { run: EngineRunPage }): JSX.Element {
         : null}
       {r?.relations.length
         ? (
-          <Part title={RUN_TEXT.proposed}>
+          <Part title={t.t(`RunPage.proposed`)}>
             <ul class="flex flex-col gap-1">
               {r.relations.map((relation, i) => (
                 <li key={i} class="wrap-anywhere">
-                  <IssueLink issue={relation.from} from={own} />
-                  {relation.kind === `blocked_by` ? RUN_TEXT.blockedBy : RUN_TEXT.relatedTo}
-                  <IssueLink issue={relation.to} from={own} />
+                  <Rich
+                    parts={t.parts(
+                      relation.kind === `blocked_by` ? `RunPage.blockedBy` : `RunPage.relatedTo`,
+                      { from: relation.from, to: relation.to },
+                    )}
+                    tags={{
+                      from: () => <IssueLink issue={relation.from} from={own} />,
+                      to: () => <IssueLink issue={relation.to} from={own} />,
+                    }}
+                  />
                   {relation.reason ? `: ` : null}
                   {relation.reason ? <AgentText as="span" text={relation.reason} /> : null}
                 </li>
@@ -939,9 +978,11 @@ function PlanParts({ run }: { run: EngineRunPage }): JSX.Element {
 
 /** The issue's relations by kind, each a link to GitHub; a blocker also shows open or closed. */
 function Relations({ links, issue }: { links: RunLink[]; issue: string }): JSX.Element {
+  const t = useAppText()
   return (
     <dl class="flex flex-col gap-1">
-      {RELATION_KINDS.map(([kind, label]) => {
+      {RELATION_KINDS.map(([kind, key]) => {
+        const label = t.t(key)
         const mine = links.filter((link) => link.kind === kind)
         return mine.length
           ? (
@@ -955,7 +996,8 @@ function Relations({ links, issue }: { links: RunLink[]; issue: string }): JSX.E
                       {kind === `blocked_by` && link.open !== null
                         ? (
                           <span class="text-muted">
-                            {link.open ? RUN_TEXT.open : RUN_TEXT.closed}
+                            {` `}
+                            {t.t(link.open ? `RunPage.open` : `RunPage.closed`)}
                           </span>
                         )
                         : null}
@@ -979,12 +1021,13 @@ function facts(
   run: EngineRunPage,
   when: (at: string) => string,
   runHref: (id: string) => string,
+  t: Translator<string>,
   navigate?: Navigate,
 ): Fact[] {
   const all: (Fact | null)[] = [
     run.issue
       ? {
-        label: RUN_TEXT.issue,
+        label: t.t(`RunPage.issue`),
         value: (
           <span class="wrap-anywhere" data-e2e="engine-run-issue">
             <IssueLink issue={run.issue} />
@@ -994,12 +1037,16 @@ function facts(
         ),
       }
       : null,
-    run.turns === null ? null : { label: RUN_TEXT.turns, value: run.turns },
-    run.reviewRounds === null ? null : { label: RUN_TEXT.reviewRounds, value: run.reviewRounds },
-    run.ciWaitSec === null ? null : { label: RUN_TEXT.ciWait, value: duration(run.ciWaitSec) },
+    run.turns === null ? null : { label: t.t(`RunPage.turns`), value: run.turns },
+    run.reviewRounds === null
+      ? null
+      : { label: t.t(`RunPage.reviewRounds`), value: run.reviewRounds },
+    run.ciWaitSec === null
+      ? null
+      : { label: t.t(`RunPage.ciWait`), value: duration(run.ciWaitSec) },
     run.parent
       ? {
-        label: RUN_TEXT.picksUpFrom,
+        label: t.t(`RunPage.picksUpFrom`),
         value: (
           <Link
             class={LINK}
@@ -1032,10 +1079,13 @@ function MessageComposer(
     onSend: (text: string) => void
     pending: boolean
     error: string | null
+    /** Copies the draft from next to the error, for a send refused because the run had ended. */
+    onCopy?: (text: string) => void
   },
 ): JSX.Element {
   const t = useAppText()
   const field = useRef<HTMLTextAreaElement>(null)
+  const onCopy = props.onCopy
   const announce = useMessageAnnouncement(props.run.messages, props.pending, props.error)
   useEffect(() => focusMessageField(field.current), [])
   return (
@@ -1056,6 +1106,18 @@ function MessageComposer(
       onSend={props.onSend}
       pending={props.pending}
       error={props.error}
+      errorAction={onCopy && props.draft.trim() !== ``
+        ? (
+          <Button
+            variant="secondary"
+            class="min-h-11 sm:min-h-9"
+            onClick={() => onCopy(props.draft.trim())}
+            data-e2e="engine-run-message-error-copy"
+          >
+            {t.t(`RunMessage.copy`)}
+          </Button>
+        )
+        : undefined}
       fieldRef={field}
       dataE2E={{
         form: `engine-run-message-form`,
@@ -1144,7 +1206,7 @@ function timelineItems(
     const key = `${event.at} ${event.kind}`
     const n = seen.get(key) ?? 0
     seen.set(key, n + 1)
-    return timelineItem(event, `${key} ${n}`, when)
+    return timelineItem(event, `${key} ${n}`, when, t)
   })
   const messages = run.messages.map((message) =>
     messageItem(message, run.status === `running`, when, time, t)
@@ -1185,19 +1247,24 @@ function messageItem(
 }
 
 /** A timeline entry: a note is the run's own text, the rest is the old engine's record. */
-function timelineItem(event: RunEvent, id: string, when: (at: string) => string): TimelineItem {
+function timelineItem(
+  event: RunEvent,
+  id: string,
+  when: (at: string) => string,
+  t: Translator<string>,
+): TimelineItem {
   const note = event.kind === `note`
   return {
     id,
     title: note
       ? <AgentText as="span" class="font-normal" text={event.detail} />
-      : eventTitle(event.kind),
+      : eventTitle(event.kind, t),
     at: event.at,
     when: when(event.at),
     description: note || event.kind === `stop` ? null : (
       <AgentText
         as="span"
-        text={event.kind === `end` ? endedLine(event.detail) : event.detail}
+        text={event.kind === `end` ? endedLine(event.detail, t) : event.detail}
       />
     ),
     tone: event.kind === `over100` ? `warning` : `neutral`,
