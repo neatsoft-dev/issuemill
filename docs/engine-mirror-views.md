@@ -95,6 +95,31 @@ file, so `engine:compare` reports them as different. `v_goal`'s `red_main` diffe
 engine's rows too, by design, so `engine:compare` leaves that column out
 (`libs/server/engine-mirror/compare.ts`, `BY_DESIGN`).
 
+Migration `t_2026_11_30_105902_retro_views_rename.sql` follows the repository rename of 2026-11-28
+([homelab-engine-jobs.md](homelab-engine-jobs.md#the-repository-rename),
+[spy4x/ringmaster#533](https://github.com/spy4x/ringmaster/issues/533)). `engine_pr_stats` keeps
+each row under the name it was checked under, so a new view, `v_pr_stats`, gives it under today's
+names:
+
+- `spy4x/ringmaster-next` is `spy4x/ringmaster`.
+- `spy4x/ringmaster` checked before 2026-11-28 00:00 UTC is `spy4x/ringmaster-prototype`; checked
+  later, it stays `spy4x/ringmaster`. The prototype's last row was checked on 2026-11-19, the first
+  of the renamed repository on 2026-11-28 18:40 UTC.
+- Any other repository keeps its name.
+- One PR under both names is one row, as its latest check has it, and every URL is rebuilt as
+  `https://github.com/<repository>/pull/<number>`.
+
+`v_red_main` and `v_goal`'s `red_main` read `v_pr_stats`, so this repository has one row a day and
+one run of red merges across the rename. A new-engine issue in `merged_issues` finds its PRs in
+`v_pr_stats` by repository and number, a `spy4x/ringmaster-next` URL read as `spy4x/ringmaster`, so
+`spy4x/ringmaster#n` is this repository's PR, never the prototype's. `v_output` and `v_goal`'s
+`reverts` still read `engine_pr_stats`.
+
+The old file names these repositories as it checked them, so `engine:compare` leaves
+`v_red_main`'s rows of `spy4x/ringmaster`, `spy4x/ringmaster-next` and `spy4x/ringmaster-prototype`
+out on both sides (`ROWS_BY_DESIGN`) and compares every other repository's. `--tables` still
+compares `pr_stats` row by row.
+
 Three functions give SQLite's results:
 
 - `engine_julianday(at)`: SQLite's `julianday`, from whole milliseconds.

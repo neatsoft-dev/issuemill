@@ -18,6 +18,18 @@ Deno.test("v_goal's red_main, red periods in Postgres, is not compared; its othe
   expect(diffRows(`v_red_main`, [sqlite], [periods]).onlyPostgres).toEqual([periods])
 })
 
+Deno.test("v_red_main leaves out the renamed repository's rows on both sides, no other repository's", () => {
+  const red = { day: `2026-11-28`, repo: `spy4x/ringmaster`, red_merges: 1, prs: `a` }
+  const renamed = [
+    { ...red, repo: `spy4x/ringmaster-next` },
+    { ...red, repo: `spy4x/ringmaster-prototype`, prs: `b` },
+  ]
+  expect(diffRows(`v_red_main`, renamed, [red])).toEqual({ onlySqlite: [], onlyPostgres: [] })
+  const seed = { ...red, repo: `spy4x/seed` }
+  expect(diffRows(`v_red_main`, [seed], [{ ...seed, red_merges: 2 }]).onlySqlite).toEqual([seed])
+  expect(diffRows(`v_goal`, [red], []).onlySqlite).toEqual([red])
+})
+
 Deno.test("only a tolerant column may differ in its last digits, and only a little", () => {
   const sqlite = { id: `s`, tree_cost_usd: 0.30000000000000004, cost_usd: 0.1 }
   const close = { ...sqlite, tree_cost_usd: 0.3 }

@@ -1,7 +1,7 @@
 /**
  * The old engine's retro briefs for the facts in `facts.ts`, made once by running the
- * brief assembly, `lessonLines`, `lessonCost` and `quoted` copied verbatim from spy4x/ringmaster
- * `src/agent-run.ts` on them. Regenerate them only from the old code.
+ * brief assembly, `lessonLines`, `lessonCost` and `quoted` copied verbatim from
+ * spy4x/ringmaster-prototype `src/agent-run.ts` on them. Regenerate them only from the old code.
  *
  * @module
  */

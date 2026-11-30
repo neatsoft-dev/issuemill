@@ -394,8 +394,11 @@ timer stopped, once no run is going:
    unpause and start the timer. Without the new origin the update refuses with an Origin reason.
 
 The instance keeps its names: the `ringmaster-next-*` units, `~/apps/ringmaster-next`, its state and
-config folders and its image. The mirror's `engine_*` tables keep the old engine's names, so its
-history under `ringmaster` is the prototype's.
+config folders and its image. The mirror's `engine_*` tables keep the old engine's names, so in
+`engine_pr_stats` `ringmaster` names the prototype in rows checked before the rename and this
+repository in rows checked after it. The retro views read `engine_pr_stats` through
+`v_pr_stats`, which maps the names by the cutover date
+([engine-mirror-views.md](engine-mirror-views.md#the-views)).
 
 ## Next
 

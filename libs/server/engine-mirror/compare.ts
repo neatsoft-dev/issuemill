@@ -1,7 +1,8 @@
 /**
  * Runs every dashboard view on the old engine's SQLite file and on the mirror's Postgres, and
- * reports the rows that differ (docs/engine-mirror-views.md, "Compare the views"). Compares the
- * transcript tables row by row too (docs/engine-import.md, "Check parity").
+ * reports the rows that differ (docs/engine-mirror-views.md, "Compare the views"), leaving out
+ * the columns and rows Postgres gives differently by design. Compares the transcript tables row
+ * by row too (docs/engine-import.md, "Check parity").
  *
  * @module
  */
@@ -45,6 +46,18 @@ const TOLERANT: Record<string, readonly string[]> = { v_session_rollup: [`tree_c
  * every red merge (spy4x/ringmaster#445).
  */
 const BY_DESIGN: Record<string, readonly string[]> = { v_goal: [`red_main`] }
+
+/** The names of the repository renamed on 2026-11-28, before and after, and of the prototype. */
+const RENAMED_REPO = /^spy4x\/ringmaster(-next|-prototype)?$/
+
+/**
+ * Rows Postgres names differently by design, left out on both sides: `v_red_main` reads the
+ * repositories renamed on 2026-11-28 under today's names, one row per PR (`v_pr_stats`), where the
+ * old file keeps the names it checked them under (docs/engine-mirror-views.md).
+ */
+const ROWS_BY_DESIGN: Record<string, (row: ViewRow) => boolean> = {
+  v_red_main: (row) => RENAMED_REPO.test(String(row.repo)),
+}
 
 /** How far apart a tolerant number may be, relative to its size. */
 export const RELATIVE_TOLERANCE = 1e-9
@@ -108,13 +121,16 @@ function close(a: unknown, b: unknown): boolean {
  * The rows only one side has, compared as multisets: the views' `ORDER BY` leaves ties in any
  * order, so the order is not compared. Tolerant columns are matched within
  * {@link RELATIVE_TOLERANCE}, columns counted differently by design are not compared, and every
- * other value must be equal.
+ * other value must be equal. Rows named differently by design are left out on both sides.
  */
 export function diffRows(
   view: string,
-  sqlite: ViewRow[],
-  postgres: ViewRow[],
+  allSqlite: ViewRow[],
+  allPostgres: ViewRow[],
 ): { onlySqlite: ViewRow[]; onlyPostgres: ViewRow[] } {
+  const compared = (row: ViewRow) => !ROWS_BY_DESIGN[view]?.(row)
+  const sqlite = allSqlite.filter(compared)
+  const postgres = allPostgres.filter(compared)
   const tolerant = TOLERANT[view] ?? []
   const skipped = [...tolerant, ...BY_DESIGN[view] ?? []]
   const keyOf = (row: ViewRow) =>

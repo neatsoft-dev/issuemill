@@ -601,15 +601,16 @@ Deno.test("every view gives the same rows in SQLite and in Postgres", async () =
     expect(days.map((row) => row.day)).toEqual([`2026-11-12`])
     const [wait] = await sql`SELECT sec FROM v_slow_steps WHERE summary = 'Wait for CI'`
     expect(wait.sec).toBe(61.6)
-    // Red merges per day and repository in merge order, and a day with only a red merge.
+    // Red merges per day and repository in merge order, and a day with only a red merge. The
+    // renamed repository shows under today's name, which the compare above leaves out.
     const red = await sql`SELECT day, repo, red_merges::int AS n, prs FROM v_red_main`
     expect(red).toEqual([
       {
         day: `2026-11-12`,
-        repo: `spy4x/ringmaster-next`,
+        repo: `spy4x/ringmaster`,
         n: 2,
-        prs: `https://github.com/spy4x/ringmaster-next/pull/102,` +
-          `https://github.com/spy4x/ringmaster-next/pull/101`,
+        prs: `https://github.com/spy4x/ringmaster/pull/102,` +
+          `https://github.com/spy4x/ringmaster/pull/101`,
       },
       {
         day: `2026-11-03`,

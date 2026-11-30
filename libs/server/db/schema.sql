@@ -2130,10 +2130,28 @@ LEFT JOIN parts p ON p.day = k.day AND p.kind = k.kind
 WHERE k.day IS NOT NULL
 ORDER BY k.day DESC, k.kind;
 
+-- `engine_pr_stats` under today's repository names, one row per repository and PR number, its URL
+-- rebuilt from both, the latest check kept when one PR has rows under both names. A
+-- `spy4x/ringmaster` row checked before the cutover is the prototype's: the last one was checked on
+-- 2026-11-19 09:40 UTC and the first of the renamed repository on 2026-11-28 18:40 UTC. A
+-- `spy4x/ringmaster-next` row is always the renamed repository's, even checked after the cutover.
+CREATE VIEW v_pr_stats AS
+SELECT DISTINCT ON (repo, number) 'https://github.com/' || repo || '/pull/' || number AS url,
+  repo, number, state, merged_at, additions, deletions, checked_at, title, merge_commit, main_ci
+FROM (
+  SELECT CASE
+      WHEN repo = 'spy4x/ringmaster-next' THEN 'spy4x/ringmaster'
+      WHEN repo = 'spy4x/ringmaster' AND checked_at < '2026-11-28T00:00:00Z'
+        THEN 'spy4x/ringmaster-prototype'
+      ELSE repo END AS repo,
+    number, state, merged_at, additions, deletions, checked_at, title, merge_commit, main_ci
+  FROM engine_pr_stats) named
+ORDER BY repo, number, checked_at DESC, merged_at DESC NULLS LAST;
+
 CREATE VIEW v_red_main AS
 SELECT engine_local_day(merged_at) AS day, repo, COUNT(*) AS red_merges,
   string_agg(url, ',' ORDER BY merged_at, url COLLATE "C") AS prs
-FROM engine_pr_stats
+FROM v_pr_stats
 WHERE state = 'MERGED' AND main_ci IN ('failure', 'error') AND merged_at IS NOT NULL
 GROUP BY 1, 2
 ORDER BY day DESC, repo;
@@ -2489,15 +2507,20 @@ ORDER BY k.day DESC, k.kind;
 -- when a run of its own ended on it (`last_run_status`, NULL on a carried-over row) in a live
 -- project and it is done, or dropped as closed with a parked run's merges still on it: the tick
 -- merged them and GitHub closed the issue. It lands on the day the last merged PR the new engine
--- names for it merged, or on the day its row was last updated when it names none. A new-engine
--- run costs its `estimate_micros` until its `cost_micros` is known. `red_main` counts red periods
--- per repository: a settled merge (`success`, `failure` or `error` on main) that is red after a
--- green one, or the first settled merge, starts one on its day; any other `main_ci` is skipped.
+-- names for it merged, or on the day its row was last updated when it names none. A PR it names
+-- matches `v_pr_stats` by repository and number, `spy4x/ringmaster-next` read as
+-- `spy4x/ringmaster`. A new-engine run costs its `estimate_micros` until its `cost_micros` is
+-- known. `red_main` counts red periods per repository of `v_pr_stats`: a settled merge
+-- (`success`, `failure` or `error` on main) that is red after a green one, or the first settled
+-- merge, starts one on its day; any other `main_ci` is skipped.
 CREATE OR REPLACE VIEW v_goal AS
 WITH
 own_done AS (
   SELECT q.issue, COALESCE((
-      SELECT max(p.merged_at) FROM v_own_prs x JOIN engine_pr_stats p ON lower(p.url) = x.url
+      SELECT max(p.merged_at) FROM v_own_prs x JOIN v_pr_stats p
+        ON lower(p.url) = regexp_replace(x.url,
+          '^https://github\.com/spy4x/ringmaster-next/pull/([0-9]+)$',
+          'https://github.com/spy4x/ringmaster/pull/\1')
       WHERE x.issue = lower(q.issue) AND p.state = 'MERGED'), q.updated_at) AS at
   FROM queue_items q
   WHERE q.last_run_status IS NOT NULL
@@ -2528,7 +2551,7 @@ red AS (
   SELECT engine_local_day(merged_at) AS day, COUNT(*)::NUMERIC AS red_main FROM (
     SELECT merged_at, main_ci,
       LAG(main_ci) OVER (PARTITION BY repo ORDER BY merged_at, url COLLATE "C") AS before
-    FROM engine_pr_stats
+    FROM v_pr_stats
     WHERE state = 'MERGED' AND merged_at IS NOT NULL
       AND main_ci IN ('success', 'failure', 'error')) settled
   WHERE main_ci IN ('failure', 'error') AND (before IS NULL OR before = 'success')

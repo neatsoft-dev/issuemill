@@ -10,7 +10,8 @@ import { applyMigrations } from "./migrations.ts"
  * `v_session_kind` and `v_goal` count the new engine's own tables (`runs`, `queue_items`) beside
  * the mirror's `engine_*` ones, a run or an issue in both once (docs/engine-mirror.md); `v_output`
  * counts the PRs the new engine opened or names as headless, and `v_goal` puts an issue on the day
- * its PR merged and counts red periods (docs/engine-mirror-views.md). Needs
+ * its PR merged and counts red periods; `v_pr_stats` maps the repository renamed on 2026-11-28,
+ * which `v_red_main` and `v_goal` read (docs/engine-mirror-views.md). Needs
  * `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME`; it fails when they are missing rather than
  * skipping.
  */
@@ -127,13 +128,19 @@ const prUrl = (n: number, repo = `spy4x/ringmaster-next`) => `https://github.com
 async function pr(
   sql: postgres.Sql,
   n: number,
-  over: { repo?: string; state?: string; mergedAt?: Date; mainCi?: string | null } = {},
+  over: {
+    repo?: string
+    state?: string
+    mergedAt?: Date
+    mainCi?: string | null
+    checkedAt?: Date
+  } = {},
 ) {
   const repo = over.repo ?? `spy4x/ringmaster-next`
   await sql`INSERT INTO engine_pr_stats (url, repo, number, state, merged_at, additions, deletions,
       checked_at, main_ci)
     VALUES (${prUrl(n, repo)}, ${repo}, ${n}, ${over.state ?? `MERGED`},
-      ${over.mergedAt ?? NOON}, 10, 2, ${NOON}, ${over.mainCi ?? null})`
+      ${over.mergedAt ?? NOON}, 10, 2, ${over.checkedAt ?? NOON}, ${over.mainCi ?? null})`
 }
 
 /** The session that opened a PR, as `engine_session_prs` records it. */
@@ -541,5 +548,107 @@ Deno.test(`green merges alone are no red main`, async () => {
   await withSchema(async (sql) => {
     await merges(sql, [`success`, `success`])
     expect(await redDays(sql)).toEqual([])
+  })
+})
+
+const NEXT = `spy4x/ringmaster-next`
+const RINGMASTER = `spy4x/ringmaster`
+const PROTOTYPE = `spy4x/ringmaster-prototype`
+/** The last instant before the cutover, and the cutover itself (2026-11-28 00:00 UTC). */
+const BEFORE_CUTOVER = new Date(`2026-11-27T23:59:59.999Z`)
+const CUTOVER = new Date(`2026-11-28T00:00:00.000Z`)
+
+/** `v_pr_stats`'s rows of PR `n`, by repository. */
+async function renamed(sql: postgres.Sql, n: number) {
+  const rows = await sql`SELECT repo, url, state FROM v_pr_stats WHERE number = ${n}
+    ORDER BY repo`
+  return rows.map((row) => ({ ...row }))
+}
+
+const row = (repo: string, n: number, state = `MERGED`) => ({ repo, url: prUrl(n, repo), state })
+
+Deno.test(`a spy4x/ringmaster-next row is spy4x/ringmaster's`, async () => {
+  await withSchema(async (sql) => {
+    await pr(sql, 1, { repo: NEXT, checkedAt: CUTOVER })
+    expect(await renamed(sql, 1)).toEqual([row(RINGMASTER, 1)])
+  })
+})
+
+Deno.test(`a spy4x/ringmaster row checked before the cutover is the prototype's`, async () => {
+  await withSchema(async (sql) => {
+    await pr(sql, 1, { repo: RINGMASTER, checkedAt: BEFORE_CUTOVER })
+    expect(await renamed(sql, 1)).toEqual([row(PROTOTYPE, 1)])
+  })
+})
+
+Deno.test(`a spy4x/ringmaster row checked from the cutover on is spy4x/ringmaster's`, async () => {
+  await withSchema(async (sql) => {
+    await pr(sql, 1, { repo: RINGMASTER, checkedAt: CUTOVER })
+    expect(await renamed(sql, 1)).toEqual([row(RINGMASTER, 1)])
+  })
+})
+
+Deno.test(`one PR under both names is one row, as its latest check has it`, async () => {
+  await withSchema(async (sql) => {
+    await pr(sql, 1, { repo: NEXT, state: `OPEN`, checkedAt: NOON })
+    await pr(sql, 1, { repo: RINGMASTER, checkedAt: CUTOVER })
+    expect(await renamed(sql, 1)).toEqual([row(RINGMASTER, 1)])
+  })
+})
+
+Deno.test(`the prototype's PR and this repository's PR of one number stay two rows`, async () => {
+  await withSchema(async (sql) => {
+    await pr(sql, 1, { repo: RINGMASTER, checkedAt: BEFORE_CUTOVER })
+    await pr(sql, 1, { repo: NEXT, checkedAt: CUTOVER })
+    expect(await renamed(sql, 1)).toEqual([row(RINGMASTER, 1), row(PROTOTYPE, 1)])
+  })
+})
+
+Deno.test(`any other repository keeps its name and URL`, async () => {
+  await withSchema(async (sql) => {
+    await pr(sql, 1, { repo: `spy4x/seed`, checkedAt: BEFORE_CUTOVER })
+    expect(await renamed(sql, 1)).toEqual([row(`spy4x/seed`, 1)])
+  })
+})
+
+Deno.test(`v_red_main shows one row a day for this repository under both names`, async () => {
+  await withSchema(async (sql) => {
+    const day = `2026-11-28`
+    await pr(sql, 1, { repo: NEXT, mainCi: `failure`, mergedAt: noonOf(day), checkedAt: CUTOVER })
+    const after = { mainCi: `error`, mergedAt: noonOf(day, 1), checkedAt: noonOf(day, 2) }
+    await pr(sql, 2, { repo: RINGMASTER, ...after })
+    await pr(sql, 3, { repo: RINGMASTER, mainCi: `failure`, checkedAt: BEFORE_CUTOVER })
+    const rows = await sql`SELECT day, repo, red_merges::int, prs FROM v_red_main ORDER BY day`
+    expect(rows.map((one) => ({ ...one }))).toEqual([
+      { day: DAY, repo: PROTOTYPE, red_merges: 1, prs: prUrl(3, PROTOTYPE) },
+      {
+        day,
+        repo: RINGMASTER,
+        red_merges: 2,
+        prs: `${prUrl(1, RINGMASTER)},${prUrl(2, RINGMASTER)}`,
+      },
+    ])
+  })
+})
+
+Deno.test(`red main that continues across the rename is one red period`, async () => {
+  await withSchema(async (sql) => {
+    await pr(sql, 1, { repo: NEXT, mainCi: `failure`, mergedAt: noonOf(`2026-11-25`) })
+    const after = { mainCi: `failure`, mergedAt: noonOf(`2026-11-29`), checkedAt: CUTOVER }
+    await pr(sql, 2, { repo: RINGMASTER, ...after })
+    expect(await redDays(sql)).toEqual([{ day: `2026-11-25`, red_main: 1 }])
+  })
+})
+
+Deno.test(`an issue naming spy4x/ringmaster#n lands on this repository's #n, not the prototype's`, async () => {
+  await withSchema(async (sql) => {
+    const issue = `spy4x/ringmaster#1`
+    await project(sql, `ringmaster`, false)
+    await ownItem(sql, issue, { updatedAt: noonOf(`2026-11-29`) })
+    await ownRun(sql, { issue, result: { prs: [prUrl(7, RINGMASTER)] } })
+    await pr(sql, 7, { repo: NEXT, mergedAt: noonOf(`2026-11-25`) })
+    const prototype = { repo: RINGMASTER, mergedAt: noonOf(`2026-11-17`) }
+    await pr(sql, 7, { ...prototype, checkedAt: BEFORE_CUTOVER })
+    expect(await issueDays(sql)).toEqual([{ day: `2026-11-25`, merged_issues: 1 }])
   })
 })
