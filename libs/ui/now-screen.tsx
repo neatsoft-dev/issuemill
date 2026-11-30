@@ -33,6 +33,7 @@ import {
 import type { ConnectionStatus } from "./frame.tsx"
 import { centsMicros, runName, usd } from "./engine-overview-text.ts"
 import { perHundred } from "./engine-overview-screen.tsx"
+import { useAppText } from "./i18n.ts"
 import { AnswerPanel, type AnswerStatus, type NowAnswer } from "./now-answer-panel.tsx"
 import {
   failedBody,
@@ -629,6 +630,7 @@ function Alarm(
   },
 ): JSX.Element {
   const format = useFormat()
+  const t = useAppText()
   const action = (href: string, label: string) => (
     <Button variant="secondary" href={href} navigate={navigate} class={TAP}>{label}</Button>
   )
@@ -644,7 +646,8 @@ function Alarm(
       </Notice>
     )
   }
-  const name = runName(alarm, `${format.dayMonth(alarm.startedAt)} ${format.time(alarm.startedAt)}`)
+  const when = `${format.dayMonth(alarm.startedAt)} ${format.time(alarm.startedAt)}`
+  const name = runName(alarm, when, t)
   return (
     <Notice
       tone="danger"

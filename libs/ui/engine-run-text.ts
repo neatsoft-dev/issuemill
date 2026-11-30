@@ -6,16 +6,19 @@
  * @module
  */
 import type { Translator } from "@spy4x/platform/universal/i18n"
-import { issueUrl, prLink, type RunStop } from "@domain/engine"
-import { issueNumber, runStatus } from "./engine-overview-text.ts"
+import { issueUrl, prLink, type RunMode, type RunStop } from "@domain/engine"
+import { issueNumber, runName, runStatus } from "./engine-overview-text.ts"
 
-/** A done run with no issue merged no issue's pull request: its own line. */
-const DONE_WITHOUT_ISSUE = `Finished its work. It had no issue of its own.`
-
-/** What the status means, the spec's one line under the badge; an unknown status has none. */
-export function statusLine(run: { status: string; issue: string | null }): string {
-  if (run.status === `done` && !run.issue) return DONE_WITHOUT_ISSUE
-  return runStatus(run.status).title ?? ``
+/**
+ * What the status means, the spec's one line under the badge; an unknown status has none. A done
+ * run with no issue merged no issue's pull request: it has its own line.
+ */
+export function statusLine(
+  run: { status: string; issue: string | null },
+  t: Translator<string>,
+): string {
+  if (run.status === `done` && !run.issue) return t.t(`RunStatus.doneNoIssueLine`)
+  return runStatus(run.status, t).title ?? ``
 }
 
 /**
@@ -37,8 +40,21 @@ export function runPrHref(
 export const runIssueHref = (run: { issue: string | null }): string | null =>
   run.issue ? issueUrl(run.issue) : null
 
-// The page's `h1` is the run's title line, which the Runs page's search on the server matches too.
+// The Runs page lists the domain's English title line, which the server's search matches: in
+// English only until spy4x/ringmaster#600.
 export { runHeading } from "@domain/engine"
+
+/**
+ * The page's `h1`: "#132 Its title", or "Run on #132" without a title, or for a run with no issue
+ * "Lead run, <when>" in the person's language.
+ */
+export function runTitle(
+  run: { issue: string | null; title: string | null; mode: RunMode },
+  when: string,
+  t: Translator<string>,
+): string {
+  return run.issue && run.title ? `${issueNumber(run.issue)} ${run.title}` : runName(run, when, t)
+}
 
 /**
  * The `i18n/app` key of each of the old engine's own events; a note is the run's words and reads
@@ -78,7 +94,7 @@ export function endedLine(detail: string, t: Translator<string>): string {
   const match = /^(\w+) \((.*)\)$/.exec(detail)
   if (!match) return detail
   const [, word, result] = match
-  const status = runStatus(word).text
+  const status = runStatus(word, t).text
   const why = /^unit \S+ without finish$/.test(result)
     ? t.t(`RunEvent.noFinish`)
     : Object.hasOwn(SERVICE_RESULTS, result)

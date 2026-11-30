@@ -17,7 +17,9 @@ import type {
   WaitingRow,
 } from "@domain/engine"
 import { FormatContext } from "@spy4x/preact-ui/format"
+import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters } from "@spy4x/time/format"
+import { ARABIC, ENGLISH } from "./i18n-testing.ts"
 import { LEAD_LIMIT_ID, ProjectScreen, type ProjectScreenProps } from "./project-screen.tsx"
 import { PROJECT_TEXT } from "./project-text.ts"
 
@@ -181,8 +183,14 @@ interface Calls {
   retried: number
 }
 
-/** Renders the page with `props` over the defaults; a second call re-renders the same root. */
-async function mount(props: Partial<ProjectScreenProps> = {}): Promise<Calls> {
+/**
+ * Renders the page with `props` over the defaults, in English or the language of `translator`; a
+ * second call re-renders the same root.
+ */
+async function mount(
+  props: Partial<ProjectScreenProps> = {},
+  translator = ENGLISH,
+): Promise<Calls> {
   const calls: Calls = { limits: [], accounts: [], confirm: [], stops: 0, opened: [], retried: 0 }
   if (!root) {
     root = document.createElement(`div`)
@@ -190,28 +198,30 @@ async function mount(props: Partial<ProjectScreenProps> = {}): Promise<Calls> {
   }
   await act(() =>
     render(
-      <FormatContext.Provider value={formats}>
-        <ProjectScreen
-          project="financy"
-          overview={overview()}
-          error={null}
-          notFound={false}
-          onRetry={() => calls.retried++}
-          online
-          leadLimit={{ value: null, message: null }}
-          onLeadLimit={(next) => calls.limits.push(next)}
-          account={{ value: null, message: null }}
-          onAccount={(next) => calls.accounts.push(next)}
-          stopConfirm={false}
-          onStopConfirm={(open) => calls.confirm.push(open)}
-          stopping={false}
-          onStopAll={() => calls.stops++}
-          runHref={(id) => `/runs/${id}`}
-          onOpenUrl={(url) => calls.opened.push(url)}
-          navigate={() => {}}
-          {...props}
-        />
-      </FormatContext.Provider>,
+      <I18nContext.Provider value={translator}>
+        <FormatContext.Provider value={formats}>
+          <ProjectScreen
+            project="financy"
+            overview={overview()}
+            error={null}
+            notFound={false}
+            onRetry={() => calls.retried++}
+            online
+            leadLimit={{ value: null, message: null }}
+            onLeadLimit={(next) => calls.limits.push(next)}
+            account={{ value: null, message: null }}
+            onAccount={(next) => calls.accounts.push(next)}
+            stopConfirm={false}
+            onStopConfirm={(open) => calls.confirm.push(open)}
+            stopping={false}
+            onStopAll={() => calls.stops++}
+            runHref={(id) => `/runs/${id}`}
+            onOpenUrl={(url) => calls.opened.push(url)}
+            navigate={() => {}}
+            {...props}
+          />
+        </FormatContext.Provider>
+      </I18nContext.Provider>,
       root!,
     )
   )
@@ -667,6 +677,20 @@ describe(`A project's sections`, () => {
     const [row] = all(`project-recent-row`)
     expect(text(`project-recent-title`)).toBe(`Lead run`)
     expect(row.textContent).toContain(`12 Nov 07:00`)
+  })
+
+  it(`shows a Recent run's kind, status and meaning in Arabic`, async () => {
+    await mount(
+      { overview: overview({ runs: [ended({ issue: null, title: null, status: `parked` })] }) },
+      ARABIC,
+    )
+    const [row] = all(`project-recent-row`)
+    expect(text(`project-recent-title`)).toBe(ARABIC.t(`RunName.lead`))
+    expect(row.textContent).toContain(ARABIC.t(`RunStatus.parked`))
+    expect(row.textContent).not.toContain(`Parked`)
+    expect(row.querySelector(`[title]`)?.getAttribute(`title`)).toBe(
+      ARABIC.t(`RunStatus.parkedLine`),
+    )
   })
 
   it(`links Recent runs to each run and to the Runs page for this project`, async () => {

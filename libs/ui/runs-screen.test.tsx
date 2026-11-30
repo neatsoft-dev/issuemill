@@ -20,7 +20,9 @@ import {
   type RunListRow,
 } from "@domain/engine"
 import { FormatContext } from "@spy4x/preact-ui/format"
+import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters } from "@spy4x/time/format"
+import { ARABIC, ENGLISH } from "./i18n-testing.ts"
 import { RUNS_TEXT, RunsScreen, type RunsScreenProps } from "./runs-screen.tsx"
 
 const NOW = `2026-11-12T10:00:00.000Z`
@@ -142,15 +144,18 @@ function Harness(
   )
 }
 
-async function mount(props: Props = {}): Promise<Calls> {
+/** Mounts the page in English, or in the language of `translator`, as the SPA's provider gives. */
+async function mount(props: Props = {}, translator = ENGLISH): Promise<Calls> {
   const calls: Calls = { navigated: [], retried: 0, cleared: 0, more: 0 }
   root = document.createElement(`div`)
   document.body.append(root)
   await act(() =>
     render(
-      <FormatContext.Provider value={formats}>
-        <Harness calls={calls} {...props} />
-      </FormatContext.Provider>,
+      <I18nContext.Provider value={translator}>
+        <FormatContext.Provider value={formats}>
+          <Harness calls={calls} {...props} />
+        </FormatContext.Provider>
+      </I18nContext.Provider>,
       root!,
     )
   )
@@ -332,6 +337,27 @@ describe(`Runs' search and filters`, () => {
       )
     // Done is a seed-less status here: it stays offered, at 0, since another project has it.
     expect(items).toEqual([`Running 1`, `Done 0`, `Failed 1`, `Out of time 1`])
+  })
+
+  it(`shows the status column, its meaning and the status and kind filters in Arabic`, async () => {
+    await mount({}, ARABIC)
+    const timeout = rows()[3]
+    expect(timeout.textContent).toContain(ARABIC.t(`RunStatus.timeout`))
+    expect(timeout.textContent).not.toContain(`Out of time`)
+    expect(timeout.querySelector(`[title]`)?.getAttribute(`title`)).toBe(
+      ARABIC.t(`RunStatus.timeoutLine`),
+    )
+    const options = async (menu: string) => {
+      await act(() => (one(menu) as unknown as HTMLElement).click())
+      return [...document.querySelectorAll(`[role^="menuitem"]`)].map((item) => item.textContent)
+    }
+    const statuses = await options(`filter-status`)
+    expect(statuses.some((item) => item?.includes(ARABIC.t(`RunStatus.running`)))).toBe(true)
+    expect(statuses.some((item) => item?.includes(`Running`))).toBe(false)
+    await press(`Escape`, `Escape`)
+    const kinds = await options(`filter-kind`)
+    expect(kinds.some((item) => item?.includes(ARABIC.t(`RunName.lead`)))).toBe(true)
+    expect(kinds.some((item) => item?.includes(`Lead run`))).toBe(false)
   })
 
   it(`says no run matches and clears every filter with one button`, async () => {

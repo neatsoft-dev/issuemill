@@ -11,7 +11,8 @@ import { Link } from "@spy4x/preact-ui/link"
 import type { useRowCursor } from "@spy4x/preact-ui/row-cursor"
 import { githubHref, issueUrl, type RunningRun, type WaitingRow } from "@domain/engine"
 import { EngineStatus, WaitingKind } from "./engine-parts.tsx"
-import { centsMicros, duration, issueNumber, runName, runStatus } from "./engine-overview-text.ts"
+import { centsMicros, duration, issueNumber, modeName, runStatus } from "./engine-overview-text.ts"
+import { useAppText } from "./i18n.ts"
 import { age, answeredWith, NOW_TEXT as T } from "./now-text.ts"
 import type { Navigate } from "./progressive.tsx"
 
@@ -62,8 +63,9 @@ export function RunRow(
     cursor: CursorProps
   },
 ): JSX.Element {
+  const t = useAppText()
   const issue = run.issue ? issueNumber(run.issue) : null
-  const title = run.title ?? (issue ? null : runName(run, ``).replace(/, $/, ``))
+  const title = run.title ?? (issue ? null : modeName(run.mode, t))
   const elapsed = (
     <Elapsed
       start={run.startedAt}
@@ -81,7 +83,7 @@ export function RunRow(
     <CursorRowBox cursor={cursor} e2e="now-running-row">
       <Link href={href} navigate={navigate} class={ROW}>
         <span class="flex min-w-0 items-center gap-2">
-          <EngineStatus label={runStatus(`running`)} />
+          <EngineStatus label={runStatus(`running`, t)} />
           <span class="font-medium sm:hidden">
             {[run.project, issue].filter(Boolean).join(` `)}
           </span>

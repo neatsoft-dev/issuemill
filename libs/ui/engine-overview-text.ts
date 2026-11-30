@@ -1,23 +1,16 @@
 /**
  * The dashboard's words and number formats, kept as the old engine's dashboard wrote them, so the
- * two read the same during the handover. English only for now: Ringmaster has one operator, and
- * the dashboard joins the catalogs when it is translated. The one exception is {@link duration},
- * which the translated chat and run pages give their interface language.
+ * two read the same during the handover. A run's status words, their lines and the run mode names
+ * come from the `i18n/app` catalog (`RunStatus.*`, `RunName.*`), and {@link duration} takes the
+ * interface language from the translated chat and run pages; the rest is English until the
+ * dashboard joins the catalogs.
  *
  * @module
  */
+import type { Translator } from "@spy4x/platform/universal/i18n"
 import type { BadgeColor } from "@spy4x/preact-ui/badge"
 import type { StatusMarkStatus } from "@spy4x/preact-ui/status-mark"
-import {
-  FAILED_STATUSES,
-  issueNumber,
-  MICROS_PER_USD,
-  MODE_NAMES,
-  RUN_STATUSES,
-  RunMode,
-  runName,
-  runStatusWords,
-} from "@domain/engine"
+import { FAILED_STATUSES, issueNumber, MICROS_PER_USD, RunMode } from "@domain/engine"
 
 const wholeUsd = new Intl.NumberFormat(`en-US`, {
   style: `currency`,
@@ -93,15 +86,42 @@ export const plural = (n: number, one: string, many = `${one}s`): string =>
 export const offlineAsOf = (what: string, time: string): string =>
   `Not live: showing ${what} as of ${time}. Live updates resume once the server answers.`
 
-// A run's name and its status's words live in the domain: the server's search matches them too.
-export { issueNumber, MODE_NAMES, RUN_STATUSES, runName }
+// The domain keeps the English words too (`MODE_NAMES`, `RUN_STATUS_WORDS`): the server's search
+// matches them, in English only until spy4x/ringmaster#600.
+export { issueNumber }
+
+/** The `i18n/app` key of each run mode's name. */
+const MODE_KEYS: Record<RunMode, string> = {
+  [RunMode.Read]: `RunName.read`,
+  [RunMode.Write]: `RunName.write`,
+  [RunMode.Lead]: `RunName.lead`,
+  [RunMode.Plan]: `RunName.plan`,
+}
 
 /** "Lead run": a run mode's name, a lead's when it has none, "Agent run" for an unknown one. */
-export const modeName = (mode?: RunMode): string => MODE_NAMES[mode ?? RunMode.Lead] ?? `Agent run`
+export const modeName = (mode: RunMode | undefined, t: Translator<string>): string =>
+  t.t(MODE_KEYS[mode ?? RunMode.Lead] ?? `RunName.agent`)
+
+/** "Run on #132", or for a run with no issue "Lead run, <when>". */
+export function runName(
+  run: { issue: string | null; mode?: RunMode },
+  when: string,
+  t: Translator<string>,
+): string {
+  return run.issue
+    ? t.t(`RunName.onIssue`, { issue: issueNumber(run.issue) })
+    : t.t(`RunName.at`, { name: modeName(run.mode, t), when })
+}
 
 /** "Run on #12, <when>": the start time tells two runs of one issue apart. */
-export function runNameAt(run: { issue: string | null; mode?: RunMode }, when: string): string {
-  return run.issue ? `${runName(run, when)}, ${when}` : runName(run, when)
+export function runNameAt(
+  run: { issue: string | null; mode?: RunMode },
+  when: string,
+  t: Translator<string>,
+): string {
+  return run.issue
+    ? t.t(`RunName.at`, { name: runName(run, when, t), when })
+    : runName(run, when, t)
 }
 
 /**
@@ -120,54 +140,28 @@ export interface KindLabel {
   color: BadgeColor
 }
 
-/** Each known run status's mark; its words are {@link runStatusWords}. */
-const RUN_STATUS: Record<string, Omit<StatusLabel, `text`>> = {
-  running: {
-    status: `running`,
-    title: `Working now. New notes appear as they come in.`,
-  },
-  done: { status: `done`, title: `Finished. Its pull request merged.` },
-  parked: {
-    status: `parked`,
-    title: `Stopped early on purpose. The next run picks up from its handoff.`,
-  },
-  blocked: { status: `blocked`, title: `Can't go on without you. See Needs you.` },
-  waiting: {
-    status: `waiting`,
-    title: `Waits on other work to land first. Not a failure.`,
-  },
-  failed: {
-    status: `failed`,
-    title: `Couldn't finish the issue. 2 failed attempts block the issue.`,
-  },
-  timeout: {
-    status: `out-of-time`,
-    title: `Ran past its time limit and was stopped. Counts as a failed attempt.`,
-  },
-  budget: {
-    status: `out-of-budget`,
-    title: `Reached its spending cap and was stopped. Counts as a failed attempt.`,
-  },
-  turns: {
-    status: `out-of-turns`,
-    title: `Used all its turns and was stopped. Counts as a failed attempt.`,
-  },
-  stopped: {
-    status: `stopped`,
-    title: `Stopped by hand. The issue went back to the queue.`,
-  },
-  limited: {
-    status: `paused`,
-    title:
-      `Anthropic refused it at the account's usage limit. The account waits for the reset. Not a failed attempt.`,
-  },
+/** Each known run status's mark, with the `i18n/app` keys of its words and its line. */
+const RUN_STATUS: Record<string, { status: StatusMarkStatus; text: string; title: string }> = {
+  running: { status: `running`, text: `RunStatus.running`, title: `RunStatus.runningLine` },
+  done: { status: `done`, text: `RunStatus.done`, title: `RunStatus.doneLine` },
+  parked: { status: `parked`, text: `RunStatus.parked`, title: `RunStatus.parkedLine` },
+  blocked: { status: `blocked`, text: `RunStatus.blocked`, title: `RunStatus.blockedLine` },
+  waiting: { status: `waiting`, text: `RunStatus.waiting`, title: `RunStatus.waitingLine` },
+  failed: { status: `failed`, text: `RunStatus.failed`, title: `RunStatus.failedLine` },
+  timeout: { status: `out-of-time`, text: `RunStatus.timeout`, title: `RunStatus.timeoutLine` },
+  budget: { status: `out-of-budget`, text: `RunStatus.budget`, title: `RunStatus.budgetLine` },
+  turns: { status: `out-of-turns`, text: `RunStatus.turns`, title: `RunStatus.turnsLine` },
+  stopped: { status: `stopped`, text: `RunStatus.stopped`, title: `RunStatus.stoppedLine` },
+  limited: { status: `paused`, text: `RunStatus.limited`, title: `RunStatus.limitedLine` },
 }
 
 /** A run status's mark; an unknown status shows its own word, marked failed when it is a failure. */
-export function runStatus(status: string): StatusLabel {
-  return Object.hasOwn(RUN_STATUS, status)
-    ? { text: runStatusWords(status), ...RUN_STATUS[status] }
-    : { text: status, status: FAILED_STATUSES.includes(status) ? `failed` : `stopped` }
+export function runStatus(status: string, t: Translator<string>): StatusLabel {
+  if (!Object.hasOwn(RUN_STATUS, status)) {
+    return { text: status, status: FAILED_STATUSES.includes(status) ? `failed` : `stopped` }
+  }
+  const known = RUN_STATUS[status]
+  return { text: t.t(known.text), status: known.status, title: t.t(known.title) }
 }
 
 /** The order of the queue's counts; any other status follows. */

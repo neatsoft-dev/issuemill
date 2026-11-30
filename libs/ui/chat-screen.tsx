@@ -351,7 +351,7 @@ function Answer(
 ): JSX.Element {
   const t = useAppText()
   const running = answer.status === `running`
-  const status = runStatus(answer.status)
+  const status = runStatus(answer.status, t)
   const seconds = answer.endedAt === null
     ? null
     : (Date.parse(answer.endedAt) - Date.parse(answer.startedAt)) / 1000

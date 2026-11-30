@@ -2485,4 +2485,40 @@ export default {
   "RunEvent.serviceWatchdog": "Son service ne répondait plus.",
   "RunEvent.serviceOomKill": "Son service a manqué de mémoire.",
   "RunEvent.serviceResources": "Son service n’a pas obtenu les ressources nécessaires.",
+  "RunStatus.running": "En cours",
+  "RunStatus.done": "Terminée",
+  "RunStatus.parked": "En pause",
+  "RunStatus.blocked": "Bloquée",
+  "RunStatus.waiting": "En attente",
+  "RunStatus.failed": "Échouée",
+  "RunStatus.timeout": "Temps écoulé",
+  "RunStatus.budget": "Budget épuisé",
+  "RunStatus.turns": "Tours épuisés",
+  "RunStatus.stopped": "Arrêtée",
+  "RunStatus.limited": "Limite d’utilisation atteinte",
+  "RunStatus.runningLine": "Au travail. Les nouvelles notes s’affichent dès qu’elles arrivent.",
+  "RunStatus.doneLine": "Terminée. Sa pull request a été fusionnée.",
+  "RunStatus.doneNoIssueLine": "A terminé son travail. Elle n’avait pas d’issue à elle.",
+  "RunStatus.parkedLine":
+    "Arrêtée plus tôt exprès. La prochaine exécution reprend à partir de sa passation.",
+  "RunStatus.blockedLine": "Ne peut pas continuer sans vous. Voir « Vous attend ».",
+  "RunStatus.waitingLine":
+    "Attend que d’autres travaux aboutissent d’abord. Ce n’est pas un échec.",
+  "RunStatus.failedLine": "N’a pas pu terminer l’issue. 2 tentatives échouées bloquent l’issue.",
+  "RunStatus.timeoutLine":
+    "A dépassé son temps imparti et a été arrêtée. Compte comme une tentative échouée.",
+  "RunStatus.budgetLine":
+    "A atteint son plafond de dépenses et a été arrêtée. Compte comme une tentative échouée.",
+  "RunStatus.turnsLine":
+    "A utilisé tous ses tours et a été arrêtée. Compte comme une tentative échouée.",
+  "RunStatus.stoppedLine": "Arrêtée à la main. L’issue est retournée dans la file.",
+  "RunStatus.limitedLine":
+    "Anthropic l’a refusée à la limite d’utilisation du compte. Le compte attend la réinitialisation. Ne compte pas comme une tentative échouée.",
+  "RunName.read": "Exécution de lecture",
+  "RunName.write": "Exécution d’écriture",
+  "RunName.lead": "Exécution du lead",
+  "RunName.plan": "Exécution de planification",
+  "RunName.agent": "Exécution d’agent",
+  "RunName.onIssue": "Exécution sur {issue}",
+  "RunName.at": "{name}, {when}",
 } satisfies Catalog

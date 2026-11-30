@@ -31,6 +31,7 @@ import {
   type RunLinks,
 } from "./engine-overview-cards.tsx"
 import { KIND_NAMES, queueCounts, runNameAt, TEXT, usd, usdMicros } from "./engine-overview-text.ts"
+import { useAppText } from "./i18n.ts"
 import { type Navigate, RINGMASTER_PATHS } from "./progressive.tsx"
 
 /** The house focus ring for a link in running text. */
@@ -257,6 +258,7 @@ function NeedsYou({ overview }: { overview: EngineOverview }): JSX.Element {
 
 function BannerLine({ item, now }: { item: BannerItem; now: number }): JSX.Element {
   const format = useFormat()
+  const t = useAppText()
   switch (item.kind) {
     case `paused`:
       return (
@@ -268,7 +270,7 @@ function BannerLine({ item, now }: { item: BannerItem; now: number }): JSX.Eleme
       const when = `${format.dayMonth(item.run.startedAt)} ${format.time(item.run.startedAt)}`
       return (
         <>
-          {runNameAt(item.run, when)} {item.failed ? TEXT.failed : null}
+          {runNameAt(item.run, when, t)} {item.failed ? TEXT.failed : null}
           {item.failed && item.expensive ? TEXT.and : null}
           {item.expensive ? TEXT.cost(usdMicros(item.run.costMicros)) : null}.
         </>

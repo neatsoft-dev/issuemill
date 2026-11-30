@@ -11,7 +11,16 @@ import { renderToString } from "preact-render-to-string"
 import { Window } from "happy-dom"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { createFormatters } from "@spy4x/time/format"
-import type { EngineRunPage, RunMessage, RunReport, WaitingRow } from "@domain/engine"
+import {
+  type EngineRunPage,
+  MODE_NAMES,
+  RUN_STATUSES,
+  type RunMessage,
+  RunMode,
+  type RunReport,
+  runStatusWords,
+  type WaitingRow,
+} from "@domain/engine"
 import { EngineRunScreen, type EngineRunScreenProps } from "./engine-run-screen.tsx"
 import { createTranslator } from "@spy4x/platform/universal/i18n"
 import { I18nContext } from "@spy4x/preact-ui/i18n"
@@ -21,11 +30,13 @@ import {
   endedLine,
   eventTitle,
   runHeading,
+  runTitle,
   statusLine,
   stopAsked,
   stopTitle,
 } from "./engine-run-text.ts"
-import { queueStatus, runStatus } from "./engine-overview-text.ts"
+import { modeName, queueStatus, runNameAt, runStatus } from "./engine-overview-text.ts"
+import { ARABIC, ENGLISH } from "./i18n-testing.ts"
 
 /** The `app` catalog's English, which the screens fall back to without a provider. */
 const EN = createTranslator({ language: `en`, catalogs: [{ source: app }] })
@@ -455,19 +466,19 @@ describe(`run page text`, () => {
   })
 
   it(`says what a status means, and nothing for an unknown one`, () => {
-    expect(statusLine({ status: `done`, issue: `spy4x/seed#2` })).toBe(
+    expect(statusLine({ status: `done`, issue: `spy4x/seed#2` }, EN)).toBe(
       `Finished. Its pull request merged.`,
     )
-    expect(statusLine({ status: `done`, issue: null })).toBe(
+    expect(statusLine({ status: `done`, issue: null }, EN)).toBe(
       `Finished its work. It had no issue of its own.`,
     )
-    expect(statusLine({ status: `constructor`, issue: null })).toBe(``)
+    expect(statusLine({ status: `constructor`, issue: null }, EN)).toBe(``)
   })
 
   it(`marks each status with preact-ui's StatusMark, in the spec's words`, () => {
     expect(
       [`budget`, `turns`, `timeout`, `running`].map((status) => {
-        const { text, status: mark } = runStatus(status)
+        const { text, status: mark } = runStatus(status, EN)
         return { text, status: mark }
       }),
     )
@@ -477,7 +488,7 @@ describe(`run page text`, () => {
         { text: `Out of time`, status: `out-of-time` },
         { text: `Running`, status: `running` },
       ])
-    expect(runStatus(`crashed`)).toEqual({ text: `crashed`, status: `stopped` })
+    expect(runStatus(`crashed`, EN)).toEqual({ text: `crashed`, status: `stopped` })
     expect(queueStatus(`blocked`, null).status).toBe(`blocked`)
     expect(queueStatus(`queued`, `parked: slow CI`).status).toBe(`parked`)
     const markup = html({ run: page({ status: `budget`, endedAt: NOW }) })
@@ -1356,5 +1367,81 @@ describe(`stopping a run`, () => {
     expect(stopAsked({ issue: null }, `14:42`, EN)).toBe(
       `Asked to wrap up. This run pushes its work and parks by 14:42.`,
     )
+  })
+})
+
+describe(`run status and mode words in the person's language`, () => {
+  /** The run page in Arabic, with the catalogs the SPA loads: preact-ui's and the app's. */
+  const arabic = (run: EngineRunPage) =>
+    text(renderToString(
+      <I18nContext.Provider value={ARABIC}>
+        <FormatContext.Provider value={formats}>
+          <EngineRunScreen {...PROPS} run={run} />
+        </FormatContext.Provider>
+      </I18nContext.Provider>,
+    ))
+  const events = [{ at: NOW, kind: `note`, detail: `Claimed #2.` }]
+
+  it(`shows a running Write run's status, line, name and live timeline in Arabic`, () => {
+    const markup = arabic(page({ mode: RunMode.Write, issue: null, title: null, events }))
+    for (
+      const key of [
+        `RunStatus.running`,
+        `RunStatus.runningLine`,
+        `RunName.write`,
+        `Timeline.following`,
+        `Timeline.pause`,
+      ]
+    ) {
+      expect(markup).not.toContain(ENGLISH.t(key))
+      expect(markup).toContain(ARABIC.t(key))
+    }
+    expect(markup).toContain(`${ARABIC.t(`RunName.write`)}، 11 Nov 21:00`)
+  })
+
+  it(`keeps the English words on the English page`, () => {
+    const markup = text(
+      html({ run: page({ mode: RunMode.Write, issue: null, title: null, events }) }),
+    )
+    expect(markup).toContain(`Write run, 11 Nov 21:00`)
+    expect(markup).toContain(`Running Working now. New notes appear as they come in.`)
+    expect(markup).toContain(`Following`)
+    expect(markup).toContain(`Pause`)
+  })
+
+  it(`gives a done run with no issue its own line, in Arabic too`, () => {
+    expect(statusLine({ status: `done`, issue: null }, ARABIC)).toBe(
+      ARABIC.t(`RunStatus.doneNoIssueLine`),
+    )
+    expect(statusLine({ status: `done`, issue: `spy4x/seed#2` }, ARABIC)).toBe(
+      ARABIC.t(`RunStatus.doneLine`),
+    )
+  })
+
+  it(`shows an unknown status as its own word, with no line, in any language`, () => {
+    expect(runStatus(`crashed`, ARABIC)).toEqual({ text: `crashed`, status: `stopped` })
+    expect(runStatus(`constructor`, ARABIC).text).toBe(`constructor`)
+  })
+
+  it(`names a run by its issue or by its mode and start, and an unknown mode "Agent run"`, () => {
+    expect(runTitle({ issue: `spy4x/seed#2`, title: null, mode: 2 }, `x`, EN)).toBe(`Run on #2`)
+    expect(runTitle({ issue: `spy4x/seed#2`, title: `Fix`, mode: 2 }, `x`, EN)).toBe(`#2 Fix`)
+    expect(runTitle({ issue: null, title: null, mode: 4 }, `x`, EN)).toBe(`Planning run, x`)
+    expect(runNameAt({ issue: `spy4x/seed#2` }, `x`, EN)).toBe(`Run on #2, x`)
+    expect(runNameAt({ issue: null }, `x`, EN)).toBe(`Lead run, x`)
+    expect(modeName(99 as RunMode, EN)).toBe(`Agent run`)
+    expect(runNameAt({ issue: `spy4x/seed#2` }, `x`, ARABIC)).toBe(
+      `${ARABIC.t(`RunName.onIssue`, { issue: `#2` })}، x`,
+    )
+    expect(modeName(RunMode.Plan, ARABIC)).toBe(ARABIC.t(`RunName.plan`))
+  })
+
+  it(`shows in English the same words the server's search matches`, () => {
+    for (const status of RUN_STATUSES) {
+      expect(runStatus(status, ENGLISH).text).toBe(runStatusWords(status))
+    }
+    for (const mode of [RunMode.Read, RunMode.Write, RunMode.Lead, RunMode.Plan]) {
+      expect(modeName(mode, ENGLISH)).toBe(MODE_NAMES[mode])
+    }
   })
 })

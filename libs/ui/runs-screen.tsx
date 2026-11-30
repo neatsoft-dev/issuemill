@@ -24,7 +24,6 @@ import { PageHeader } from "@spy4x/preact-ui/page-header"
 import {
   type EngineRunList,
   hasFilters,
-  kindLabel,
   KINDS,
   projectLabel,
   type RunFilters,
@@ -32,8 +31,9 @@ import {
   type RunPeriod,
 } from "@domain/engine"
 import { EngineStatus, OfflineCopy, ROW_LINK } from "./engine-parts.tsx"
-import { duration, runStatus, usdMicros } from "./engine-overview-text.ts"
+import { duration, modeName, runStatus, usdMicros } from "./engine-overview-text.ts"
 import { runHeading } from "./engine-run-text.ts"
+import { useAppText } from "./i18n.ts"
 import { SKELETON_DELAY_MS } from "./now-text.ts"
 import type { Navigate } from "./progressive.tsx"
 
@@ -209,6 +209,7 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
   const { runs, meta, filters, onFilters, onClear, runHref, navigate, singleKeys = true } = props
   const copyAt = props.readAt ?? null
   const format = useFormat()
+  const t = useAppText()
   const bar = useRef<HTMLDivElement>(null)
   const when = (at: string) => `${format.dayMonth(at)} ${format.time(at)}`
   const total = meta?.total ?? runs.length
@@ -248,7 +249,7 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
       onChange: (status) => set({ status }),
       options: choices.status.map((status) => ({
         value: status,
-        label: runStatus(status).text,
+        label: runStatus(status, t).text,
         count: count(meta?.counts.status, status),
       })),
     },
@@ -272,7 +273,7 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
       onChange: (kind) => set({ kind }),
       options: KINDS.filter((kind) => choices.kind.includes(kind.value)).map((kind) => ({
         value: kind.value,
-        label: kindLabel(kind),
+        label: modeName(kind.mode, t),
         count: count(meta?.counts.kind, kind.value),
       })),
     },
@@ -310,7 +311,7 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
             data-e2e="runs-row-meta"
           >
             <span class="shrink-0">
-              <EngineStatus label={runStatus(run.status)} />
+              <EngineStatus label={runStatus(run.status, t)} />
             </span>
             <bdi class="w-0 min-w-0 flex-1 truncate">{projectLabel(run.project)}</bdi>
             <span class="shrink-0">
@@ -332,7 +333,7 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
       // Above the row's link, so the meaning's tooltip shows on hover.
       render: (run) => (
         <span class="relative whitespace-nowrap">
-          <EngineStatus label={runStatus(run.status)} />
+          <EngineStatus label={runStatus(run.status, t)} />
         </span>
       ),
     },

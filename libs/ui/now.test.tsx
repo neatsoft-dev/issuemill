@@ -16,7 +16,9 @@ import {
   type WaitingRow,
 } from "@domain/engine"
 import { FormatContext } from "@spy4x/preact-ui/format"
+import { I18nContext } from "@spy4x/preact-ui/i18n"
 import { createFormatters } from "@spy4x/time/format"
+import { ARABIC, ENGLISH } from "./i18n-testing.ts"
 import { NowScreen, type NowScreenProps } from "./now-screen.tsx"
 import { age, firstLine, NOW_TEXT } from "./now-text.ts"
 
@@ -139,7 +141,7 @@ interface Calls {
 }
 
 /** Renders Now with `props` over the defaults; a second call re-renders the same root. */
-async function mount(props: Partial<NowScreenProps> = {}): Promise<Calls> {
+async function mount(props: Partial<NowScreenProps> = {}, translator = ENGLISH): Promise<Calls> {
   const calls: Calls = { navigated: [], opened: [], retried: 0 }
   if (!root) {
     root = document.createElement(`div`)
@@ -147,20 +149,22 @@ async function mount(props: Partial<NowScreenProps> = {}): Promise<Calls> {
   }
   await act(() =>
     render(
-      <FormatContext.Provider value={formats}>
-        <NowScreen
-          overview={overview()}
-          error={null}
-          onRetry={() => calls.retried++}
-          online
-          connection="open"
-          runHref={(id) => `/runs/${id}`}
-          onOpenUrl={(url) => calls.opened.push(url)}
-          navigate={(href) => calls.navigated.push(href)}
-          onAnswer={() => {}}
-          {...props}
-        />
-      </FormatContext.Provider>,
+      <I18nContext.Provider value={translator}>
+        <FormatContext.Provider value={formats}>
+          <NowScreen
+            overview={overview()}
+            error={null}
+            onRetry={() => calls.retried++}
+            online
+            connection="open"
+            runHref={(id) => `/runs/${id}`}
+            onOpenUrl={(url) => calls.opened.push(url)}
+            navigate={(href) => calls.navigated.push(href)}
+            onAnswer={() => {}}
+            {...props}
+          />
+        </FormatContext.Provider>
+      </I18nContext.Provider>,
       root!,
     )
   )
@@ -458,6 +462,16 @@ describe(`Now's rows`, () => {
     expect(pageText()).toContain(`Running now · 1`)
     await act(() => time.tick(60_000))
     expect(row.textContent).toContain(`28 min`)
+  })
+
+  it(`marks a running row with the status word and meaning in Arabic`, async () => {
+    await mount({}, ARABIC)
+    const [row] = all(`now-running-row`)
+    expect(row.textContent).toContain(ARABIC.t(`RunStatus.running`))
+    expect(row.textContent).not.toContain(`Running`)
+    expect(row.querySelector(`[title]`)?.getAttribute(`title`)).toBe(
+      ARABIC.t(`RunStatus.runningLine`),
+    )
   })
 
   it(`writes every run's cost with cents, above $10 as below`, async () => {

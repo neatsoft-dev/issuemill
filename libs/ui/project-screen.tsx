@@ -55,6 +55,7 @@ import {
   WaitingLine,
   waitingTarget,
 } from "./engine-rows.tsx"
+import { useAppText } from "./i18n.ts"
 import { NOW_TEXT, SKELETON_DELAY_MS } from "./now-text.ts"
 import { type Navigate, PROJECT_NEW_PATH, RINGMASTER_PATHS } from "./progressive.tsx"
 import { PROJECTS_TEXT } from "./projects-screen.tsx"
@@ -773,11 +774,12 @@ function RecentRow(
   },
 ): JSX.Element {
   const format = useFormat()
-  const status = runStatus(run.status)
+  const t = useAppText()
+  const status = runStatus(run.status, t)
   const started = `${format.dayMonth(run.startedAt)} ${format.time(run.startedAt)}`
   const title = run.issue
     ? [issueNumber(run.issue), run.title].filter(Boolean).join(` `)
-    : modeName(run.mode)
+    : modeName(run.mode, t)
   return (
     <CursorRowBox cursor={cursor} e2e="project-recent-row">
       <Link href={href} navigate={navigate} class={`${ROW} sm:flex-row sm:items-center sm:gap-4`}>

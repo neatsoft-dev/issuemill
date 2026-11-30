@@ -27,6 +27,7 @@ import {
   usdMicros,
 } from "./engine-overview-text.ts"
 import { EngineStatus, InlineLinks, IssueLink, LINK, PrLink, WaitingKind } from "./engine-parts.tsx"
+import { useAppText } from "./i18n.ts"
 import { type Navigate, projectPath } from "./progressive.tsx"
 
 /** Where a run's page is, and how to go there without a page load. */
@@ -77,6 +78,7 @@ export function EngineRunsTable(
     pages?: ProjectPages | null
   },
 ): JSX.Element {
+  const t = useAppText()
   return (
     <DataTable<EngineRun, `id`>
       caption={TEXT.runsTitle}
@@ -100,7 +102,7 @@ export function EngineRunsTable(
           align: `right`,
           render: (run) => (
             <div class="flex flex-col items-end gap-1">
-              <EngineStatus label={runStatus(run.status)} />
+              <EngineStatus label={runStatus(run.status, t)} />
               {expensiveRun(run.costMicros)
                 ? <Badge text={TEXT.over(usd(RUN_ALERT_USD))} color="red" type="filled" />
                 : null}
@@ -129,10 +131,11 @@ function RunCell(
   },
 ): JSX.Element {
   const format = useFormat()
+  const t = useAppText()
   const when = `${format.dayMonth(run.startedAt)} ${format.time(run.startedAt)}`
   const end = run.endedAt ? Date.parse(run.endedAt) : now
   // A run without an issue has no title of its own: its mode and start time name it.
-  const title = run.title ?? (run.issue ? run.name : runName(run, when))
+  const title = run.title ?? (run.issue ? run.name : runName(run, when, t))
   const details = [
     run.issue ? when : null,
     duration((end - Date.parse(run.startedAt)) / 1000),

@@ -19,6 +19,11 @@ import charts from "@spy4x/preact-charts/i18n/en"
 import app from "@i18n/app/en.ts"
 import admin from "@i18n/admin/en.ts"
 import errors from "@i18n/errors/en.ts"
+import uiAr from "@spy4x/preact-ui/i18n/ar"
+import systemAr from "@spy4x/preact-system/i18n/ar"
+import chartsAr from "@spy4x/preact-charts/i18n/ar"
+import appAr from "@i18n/app/ar.ts"
+import errorsAr from "@i18n/errors/ar.ts"
 
 /**
  * The catalogs each app loads, in the order it lists them (`apps/spa/src/i18n.ts`,
@@ -44,6 +49,18 @@ export const ENGLISH: Translator<string> = english(PRODUCT)
 
 /** The product's words in `en-XA`, as the SPA would load them. */
 export const PSEUDO: Translator<string> = pseudo(PRODUCT)
+
+/**
+ * The product's words in Arabic, as the SPA loads them: a right-to-left language, so a test sees
+ * both a translation and the order of a sentence around its values.
+ */
+export const ARABIC: Translator<string> = createTranslator({
+  language: `ar`,
+  catalogs: [uiAr, systemAr, chartsAr, appAr, errorsAr].map((translation, i) => ({
+    source: PRODUCT[i],
+    translation,
+  })),
+})
 
 /** The operator area's words in English, the product's included: it draws parts of its screens. */
 export const ADMIN_ENGLISH: Translator<string> = english(OPERATOR)

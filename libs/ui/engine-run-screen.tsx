@@ -52,8 +52,8 @@ import {
   eventTitle,
   messageOffered,
   RELATION_KINDS,
-  runHeading,
   runPrHref,
+  runTitle,
   statusLine,
   stopOffered,
   stopTitle,
@@ -340,7 +340,7 @@ export function EngineRunScreen(props: EngineRunScreenProps): JSX.Element {
     <div ref={root}>
       <Stack gap="lg">
         {run
-          ? header(runHeading(run, when(run.startedAt)))
+          ? header(runTitle(run, when(run.startedAt), t))
           : header(t.t(missing === null ? `RunPage.heading` : `RunPage.missingTitle`))}
         {run
           ? <RunBody {...props} run={run} />
@@ -743,9 +743,9 @@ function Status(
   const when = useWhen()
   const t = useAppText()
   const running = run.status === `running`
-  const label = runStatus(run.status)
+  const label = runStatus(run.status, t)
   // On a copy, a running run's "Working now" would claim what the copy cannot know.
-  const meaning = running && !live ? null : statusLine(run)
+  const meaning = running && !live ? null : statusLine(run, t)
   const showCost = run.costMicros !== null && !(running && run.costMicros === 0)
   const figures: ComponentChildren[] = [
     projectLabel(run.project),
@@ -1077,6 +1077,7 @@ function facts(
             {runNameAt(
               { issue: run.parent.issue, mode: run.parent.mode ?? undefined },
               when(run.parent.startedAt),
+              t,
             )}
           </Link>
         ),

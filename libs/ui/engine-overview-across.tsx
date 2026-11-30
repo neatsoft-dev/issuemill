@@ -9,6 +9,7 @@ import { WidgetCard } from "@spy4x/preact-ui/widget-card"
 import { type EngineAcrossProjects, projectLabel } from "@domain/engine"
 import type { ProjectPages } from "./engine-overview-cards.tsx"
 import { count, duration, percent, runStatus, TEXT, usdMicros } from "./engine-overview-text.ts"
+import { useAppText } from "./i18n.ts"
 import { projectPath } from "./progressive.tsx"
 
 /**
@@ -26,6 +27,7 @@ const ONE_HUE = [DEFAULT_CHART_PALETTE[0]]
 export function EngineAcrossCards(
   { across, pages }: { across: EngineAcrossProjects; pages?: ProjectPages },
 ): JSX.Element {
+  const t = useAppText()
   const ended = across.outcomes.reduce((sum, outcome) => sum + outcome.runs, 0)
   return (
     <>
@@ -109,7 +111,7 @@ export function EngineAcrossCards(
             extra: [{ label: TEXT.shareColumn, format: percent }],
           },
           data: across.outcomes.map((outcome) => ({
-            label: runStatus(outcome.status).text,
+            label: runStatus(outcome.status, t).text,
             value: outcome.runs,
             values: [outcome.runs / ended],
           })),
