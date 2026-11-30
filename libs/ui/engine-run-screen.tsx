@@ -756,12 +756,14 @@ function Status(
         tags={{ at: (text) => <time dateTime={run.startedAt}>{text}</time> }}
       />
     </span>,
-    <Elapsed
-      key="duration"
-      start={run.startedAt}
-      end={run.endedAt ?? (live ? undefined : at)}
-      labels={{ duration: (ms) => duration(ms / 1000) }}
-    />,
+    // Its own direction keeps an Arabic "49 ث" whole beside the English time before it.
+    <span key="duration" dir="auto" data-e2e="engine-run-elapsed">
+      <Elapsed
+        start={run.startedAt}
+        end={run.endedAt ?? (live ? undefined : at)}
+        labels={{ duration: (ms) => duration(ms / 1000, t.language) }}
+      />
+    </span>,
     showCost
       ? (
         <span key="cost" class="tabular-nums">
@@ -928,7 +930,10 @@ function Report({ run }: { run: EngineRunPage }): JSX.Element {
                   <AgentText
                     as="span"
                     class="text-xs text-muted"
-                    text={[lesson.kind, lesson.minutes ? duration(lesson.minutes * 60) : null]
+                    text={[
+                      lesson.kind,
+                      lesson.minutes ? duration(lesson.minutes * 60, t.language) : null,
+                    ]
                       .filter(Boolean).join(` · `)}
                   />
                   <AgentText text={lesson.detail} />
@@ -1058,7 +1063,7 @@ function facts(
       : { label: t.t(`RunPage.reviewRounds`), value: run.reviewRounds },
     run.ciWaitSec === null
       ? null
-      : { label: t.t(`RunPage.ciWait`), value: duration(run.ciWaitSec) },
+      : { label: t.t(`RunPage.ciWait`), value: duration(run.ciWaitSec, t.language) },
     run.parent
       ? {
         label: t.t(`RunPage.picksUpFrom`),

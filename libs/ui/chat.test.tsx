@@ -11,7 +11,11 @@ import { useState } from "preact/hooks"
 import { act } from "preact/test-utils"
 import type { ChatAnswer, ChatListRow, EngineChat } from "@domain/engine"
 import { FormatContext } from "@spy4x/preact-ui/format"
+import { I18nContext } from "@spy4x/preact-ui/i18n"
+import { createTranslator } from "@spy4x/platform/universal/i18n"
 import { createFormatters } from "@spy4x/time/format"
+import app from "@i18n/app/en.ts"
+import appAr from "@i18n/app/ar.ts"
 import {
   type ChatAskProps,
   ChatScreen,
@@ -276,6 +280,14 @@ describe(`one chat`, () => {
     const tools = one(`chat-tools`) as unknown as HTMLDetailsElement
     expect(tools.open).toBe(false)
     expect(tools.querySelector(`summary`)?.textContent).toBe(`1 tool call`)
+  })
+
+  it(`writes how long an answer took in the interface language`, async () => {
+    await mount(oneChat())
+    expect(one(`chat-answer-duration`)?.textContent).toBe(`2 min`)
+    const ar = createTranslator({ language: `ar`, catalogs: [{ source: app, translation: appAr }] })
+    await mount((ask) => <I18nContext.Provider value={ar}>{oneChat()(ask)}</I18nContext.Provider>)
+    expect(one(`chat-answer-duration`)?.textContent).toBe(`2 د`)
   })
 
   it(`asks a follow-up through its callback once the last answer is in`, async () => {

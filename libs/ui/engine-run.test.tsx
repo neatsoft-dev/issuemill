@@ -407,6 +407,25 @@ describe(`EngineRunScreen`, () => {
     }
   })
 
+  it(`writes the CI wait in the interface language`, () => {
+    const ar = createTranslator({ language: `ar`, catalogs: [{ source: app, translation: appAr }] })
+    const run = page({ ciWaitSec: 90 })
+    expect(text(html({ run }))).toContain(`2 min`)
+    const markup = text(renderToString(
+      <I18nContext.Provider value={ar}>
+        <FormatContext.Provider value={formats}>
+          <EngineRunScreen {...PROPS} run={run} />
+        </FormatContext.Provider>
+      </I18nContext.Provider>,
+    ))
+    expect(markup).toContain(`2 د`)
+    expect(markup).not.toContain(`2 min`)
+  })
+
+  it(`isolates the elapsed time, so an Arabic one reads whole beside an English date`, () => {
+    expect(html({ run: page() })).toMatch(/<span dir="auto" data-e2e="engine-run-elapsed">/)
+  })
+
   it(`draws a running run's timeline live, and an ended run's as a plain list`, () => {
     const events = [{ at: NOW, kind: `note`, detail: `Claimed #2.` }]
     expect(html({ run: page({ events }) })).toContain(`data-timeline-state="following"`)

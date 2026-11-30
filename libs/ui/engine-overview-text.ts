@@ -1,7 +1,8 @@
 /**
  * The dashboard's words and number formats, kept as the old engine's dashboard wrote them, so the
  * two read the same during the handover. English only for now: Ringmaster has one operator, and
- * the dashboard joins the catalogs when it is translated.
+ * the dashboard joins the catalogs when it is translated. The one exception is {@link duration},
+ * which the translated chat and run pages give their interface language.
  *
  * @module
  */
@@ -41,16 +42,34 @@ export const usdMicros = (micros: number): string => usd(micros / MICROS_PER_USD
 /** {@link cents} for micros, millionths of a dollar: 420_000 is "$0.42". */
 export const centsMicros = (micros: number): string => cents(micros / MICROS_PER_USD)
 
-/** "1 h 12 min", "12 min", "45 sec": a run's length, in the same short units as Now's ages. */
-export function duration(seconds: number): string {
+const durationFormats = new Map<string, Intl.DurationFormat>()
+
+/**
+ * A run's length: seconds under a minute, else rounded minutes split into hours and minutes, with
+ * zero parts left out. Without a language, or in English, it reads "1 h 12 min", "12 min",
+ * "45 sec", the same short units as Now's ages. Any other interface language gets its own short
+ * units from `Intl.DurationFormat`, such as "1 س و12 د" in Arabic.
+ */
+export function duration(seconds: number, language = `en`): string {
   const total = Math.max(0, Math.round(seconds))
-  if (total < 60) return `${total} sec`
   const minutes = Math.round(total / 60)
-  const parts = [
-    Math.floor(minutes / 60) ? `${Math.floor(minutes / 60)} h` : null,
-    minutes % 60 ? `${minutes % 60} min` : null,
-  ]
-  return parts.filter(Boolean).join(` `)
+  const parts = total < 60
+    ? { seconds: total }
+    : { hours: Math.floor(minutes / 60), minutes: minutes % 60 }
+  if (language === `en` || language.startsWith(`en-`)) {
+    if (parts.seconds !== undefined) return `${parts.seconds} sec`
+    return [parts.hours ? `${parts.hours} h` : null, parts.minutes ? `${parts.minutes} min` : null]
+      .filter(Boolean).join(` `)
+  }
+  // Under a minute keeps its seconds even at zero: `Intl.DurationFormat` drops zero parts.
+  const secondsDisplay = parts.seconds === undefined ? `auto` : `always`
+  const key = `${language} ${secondsDisplay}`
+  let format = durationFormats.get(key)
+  if (!format) {
+    format = new Intl.DurationFormat(language, { style: `short`, secondsDisplay })
+    durationFormats.set(key, format)
+  }
+  return format.format(parts)
 }
 
 const shareFormat = new Intl.NumberFormat(`en-US`, { style: `percent`, maximumFractionDigits: 0 })

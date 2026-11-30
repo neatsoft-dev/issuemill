@@ -526,6 +526,32 @@ describe(`dashboard formats`, () => {
     ])
   })
 
+  it(`keeps the English units for an English interface language`, () => {
+    expect(duration(4320, `en`)).toBe(`1 h 12 min`)
+    expect(duration(45, `en-GB`)).toBe(`45 sec`)
+  })
+
+  it(`writes seconds under a minute in another interface language`, () => {
+    expect(duration(45, `ar`)).toBe(`45 ث`)
+  })
+
+  it(`writes rounded minutes alone in another interface language`, () => {
+    expect(duration(120, `ar`)).toBe(`2 د`)
+  })
+
+  it(`writes hours and minutes in another interface language`, () => {
+    expect(duration(4320, `ar`)).toBe(`1 س و12 د`)
+  })
+
+  it(`leaves out a zero minutes part in another interface language`, () => {
+    expect(duration(3600, `ar`)).toBe(`1 س`)
+  })
+
+  it(`writes a negative length as zero seconds in another interface language`, () => {
+    expect(duration(-5, `ar`)).toBe(duration(0, `ar`))
+    expect(duration(0, `ar`)).toBe(`0 ث`)
+  })
+
   it(`puts known queue statuses first, then the rest`, () => {
     expect(queueCounts({ odd: 2, done: 1, blocked: 3 })).toBe(`3 blocked · 1 done · 2 odd`)
   })

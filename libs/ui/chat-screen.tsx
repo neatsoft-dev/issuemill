@@ -403,7 +403,13 @@ function Answer(
               {usdMicros(answer.costMicros)}
             </span>
           )}
-        {seconds === null ? null : <span dir="auto" class="tabular-nums">{duration(seconds)}</span>}
+        {seconds === null
+          ? null
+          : (
+            <span dir="auto" class="tabular-nums" data-e2e="chat-answer-duration">
+              {duration(seconds, t.language)}
+            </span>
+          )}
         <Link
           href={runHref(answer.runId)}
           navigate={navigate}
