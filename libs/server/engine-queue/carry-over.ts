@@ -38,9 +38,12 @@ export const ownedByNewQueue = (item: QueueItem) =>
   item.merges !== null || item.attempts > 0 ||
   (item.status === QueueStatus.Queued && item.reason !== null)
 
+/** How a carried row's reason starts, so the daily report can tell it from the new queue's work. */
+export const CARRIED_PREFIX = `carried from the old queue, `
+
 /** The reason a carried row records: the old status and the old reason. */
 export const fromOldQueue = (held: Pick<HeldItem, `status` | `reason`>) =>
-  `carried from the old queue, ${held.status}${held.reason ? `: ${held.reason}` : ``}`
+  `${CARRIED_PREFIX}${held.status}${held.reason ? `: ${held.reason}` : ``}`
 
 /**
  * Puts each hold in `held` of a project in `projects` into `rows`, and answers the issues it

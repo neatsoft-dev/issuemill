@@ -759,12 +759,13 @@ async function ownItem(
   sql: postgres.Sql,
   issue: string,
   status: number,
-  over: { runId?: string; waitsOn?: string[] } = {},
+  over: { runId?: string; waitsOn?: string[]; reason?: string } = {},
 ) {
   await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, waits_on,
-      run_id, planned_at, updated_at)
+      run_id, reason, planned_at, updated_at)
     VALUES (${uuidV7()}, ${issue}, ${issue.split(`/`)[1].split(`#`)[0]}, 'Own item', 'backlog', 1,
-      ${status}, ${sql.array(over.waitsOn ?? [])}, ${over.runId ?? null}, ${at(`10T00:00`)},
+      ${status}, ${sql.array(over.waitsOn ?? [])}, ${over.runId ?? null}, ${over.reason ?? null},
+      ${at(`10T00:00`)},
       ${at(`12T01:00`)})`
 }
 
@@ -817,6 +818,28 @@ Deno.test(`an item the new engine finished shows as merged once, with its last r
       [`spy4x/seed#7`, [`https://github.com/spy4x/seed/pull/8`], `Shipped the form.`],
     ])
     expect(digestText({ ...facts, obstacles: [] })).toContain(`(1 merged for $2.50)`)
+  })
+})
+
+Deno.test(`a done row carried from the old queue is not merged in the window it was carried`, async () => {
+  await withSchema(async (sql) => {
+    await liveProject(sql, `seed`)
+    // The first live pass copies the old queue's done rows: merged long before this window.
+    await ownItem(sql, `spy4x/seed#30`, 6, { reason: `carried from the old queue, done: merged` })
+    const facts = await readDigest(sql, SINCE, NOW)
+    expect(facts.done).toEqual([])
+    expect(digestText({ ...facts, obstacles: [] })).toContain(`(0 merged for $0.00)`)
+  })
+})
+
+Deno.test(`an old-engine done row in the window counts once when its carried copy is there too`, async () => {
+  await withSchema(async (sql) => {
+    await liveProject(sql, `seed`)
+    await queue(sql, `spy4x/seed#31`, `done`, `12T00:30`)
+    await ownItem(sql, `spy4x/seed#31`, 6, { reason: `carried from the old queue, done` })
+    expect((await readDigest(sql, SINCE, NOW)).done.map((d) => d.issue)).toEqual([
+      `spy4x/seed#31`,
+    ])
   })
 })
 

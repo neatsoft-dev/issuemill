@@ -19,6 +19,7 @@
 import type postgres from "postgres"
 import { type } from "arktype"
 import { readRunResult, RunMode } from "@domain/engine"
+import { CARRIED_PREFIX } from "@server/engine-queue/carry-over.ts"
 import { HOLD_MOMENT_MS } from "@server/engine-parity/classify.ts"
 import { spentToday } from "@server/engine-queue/mirror.ts"
 import { readPassPause } from "@server/engine-queue/own-settings.ts"
@@ -262,6 +263,10 @@ export async function readDigest(
         AND o.status NOT IN (${QueueStatus.Queued}, ${QueueStatus.Dropped})
         AND o.updated_at >= ${since} AND o.updated_at < ${now}
         AND o.project IN (SELECT p.project FROM queue_projects p WHERE NOT p.shadow)`
+    // A done row the first live pass carried from the old queue (`carry-over.ts`) was merged by the
+    // old engine before then: no work of this window, so it neither counts nor hides the old row.
+    const notCarried = (alias: string) =>
+      tx`(${tx(alias)}.reason IS NULL OR ${tx(alias)}.reason NOT LIKE ${`${CARRIED_PREFIX}%`})`
     const done = checked(
       `engine_queue`,
       DoneRows,
@@ -280,7 +285,7 @@ export async function readDigest(
           q.updated_at
           FROM engine_queue q LEFT JOIN engine_runs r ON r.id = q.run_id
          WHERE q.status = 'done' AND q.updated_at >= ${since} AND q.updated_at < ${now}
-           AND NOT EXISTS (${heldHere()})
+           AND NOT EXISTS (${heldHere()} AND ${notCarried(`o`)})
         UNION ALL
         SELECT q.issue, q.title,
           -- A done item keeps no run: its last ended run on the issue wrote its answer.
@@ -299,7 +304,7 @@ export async function readDigest(
             ORDER BY l.from_issue COLLATE "C"),
           q.updated_at
           FROM queue_items q
-         WHERE q.status = ${QueueStatus.Done} AND ${ownLive()}
+         WHERE q.status = ${QueueStatus.Done} AND ${ownLive()} AND ${notCarried(`q`)}
         ) u ORDER BY updated_at, issue COLLATE "C"`,
     )
     const held = (status: string, own: QueueStatus) =>
