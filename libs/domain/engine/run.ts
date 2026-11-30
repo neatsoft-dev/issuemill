@@ -159,7 +159,10 @@ export type RunMessageErrorCode = `MESSAGE_INVALID` | `RUN_ENDED`
 /** The audit kind of a message sent to a run from the API; its details hold the message's id. */
 export const RUN_MESSAGE_SENT_EVENT = `run.message_sent`
 
-/** The event kinds the timeline shows. `start` holds the prompt and `tool` every call. */
+/**
+ * The old engine's event kinds the timeline shows. `start` holds the prompt and `tool` every call.
+ * A new-engine run adds its pushes (`push-request`, `push-sent`; `@server/engine-run/read-run.ts`).
+ */
 export const TIMELINE_KINDS = [
   `note`,
   `end`,

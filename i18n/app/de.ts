@@ -2273,7 +2273,7 @@ export default {
     "Die Nachricht konnte nicht gesendet werden. Prüf deine Verbindung und versuch es noch einmal.",
   "RunMessage.offline": "Du bist offline. Sende sie, sobald du wieder online bist.",
   "RunMessage.endedDraft": "Der Lauf endete, bevor du das gesendet hast.",
-  "RunMessage.copy": "Kopieren",
+  "RunMessage.copy": "Nachricht kopieren",
   "RunMessage.copied": "Kopiert",
   "RunMessage.timelineLabel": "Fortschrittsnotizen und deine Nachrichten, älteste zuerst",
   "RunPage.loading": "Lauf wird geladen",
@@ -2353,6 +2353,8 @@ export default {
   "RunEvent.handoffNudge": "Gebeten, zu übergeben",
   "RunEvent.over100": "Kosten über 100 $",
   "RunEvent.plan": "Plan der Warteschlange",
+  "RunEvent.pushRequest": "Push-Benachrichtigung angefordert",
+  "RunEvent.pushSent": "Ergebnis der Push-Benachrichtigung",
   "RunEvent.finalStatus": "Endstatus: {status}.",
   "RunEvent.finalStatusWhy": "Endstatus: {status}. {why}",
   "RunEvent.noFinish":

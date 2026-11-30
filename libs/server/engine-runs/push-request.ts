@@ -16,7 +16,7 @@ import { RunEventKind, RunStatus } from "./run.ts"
 import { addEvent } from "./store.ts"
 
 /** A `PushRequest` event's detail, as {@link askPush} writes it. */
-const StoredPush = type({
+export const StoredPush = type({
   kind: `${PushKind.Urgent} | ${PushKind.Good}`,
   title: `string`,
   body: `string`,
@@ -46,7 +46,7 @@ export async function askPush(
 }
 
 /** `text` parsed as JSON, or null when it is none. */
-function parseJson(text: string): unknown {
+export function parseJson(text: string): unknown {
   try {
     return JSON.parse(text)
   } catch {

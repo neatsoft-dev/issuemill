@@ -83,8 +83,9 @@ end of "Progress notes", with focus in it. The run reads the message after its n
 - Each message is an entry "You" in the timeline, by the time it was sent, with "Waiting for its
   next tool call", "Delivered 14:03", or, once the run ended first, "Not delivered: the run ended
   first". Its text is untrusted text, never markup.
-- A failed send, going offline or the run ending keeps the draft. Once the run ends, the form
-  goes and the draft stays in a notice with **Copy**.
+- A failed send, going offline or the run ending keeps the draft. A send refused because the run
+  ended reads the run again. Once the run ends, the form goes and the draft stays in a notice with
+  **Copy message**.
 - An ended run, a mirror run and the admin app's page show the messages only: no action and no
   form.
 
@@ -128,7 +129,10 @@ A run's relations are those recorded from its issue in both engines' tables (`is
 the mirror's `engine_issue_links`), each pair and kind once whatever its letter case, the new
 engine's row winning. A run of the new engine has no parent, review rounds, CI wait or lessons;
 its timeline holds its stop asks (its wrap-up request before the deadline among them), its handoff
-advice, its stop, its cost alert and its end.
+advice, its notes, its stop, its cost alert, its end, and each push it asked for ("Push
+requested": the push's title and body) with what came of it ("Push result": sent, held by the
+daily cap, or failed). A push request the page cannot read, such as one cut at 20,000 characters,
+shows its stored text.
 
 ## How it reads
 

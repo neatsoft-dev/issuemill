@@ -9,6 +9,8 @@ import { OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
 import { createOldEngine, OTHER_RUN_ID, RUN_ID } from "@server/engine-mirror/testing/old-engine.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
 import { getRun as getMirroredRun } from "@server/engine-mirror/read.ts"
+import { PushKind } from "@server/engine-pushes/push.ts"
+import { askPush } from "@server/engine-runs/push-request.ts"
 import { RunEventKind } from "@server/engine-runs/run.ts"
 import { addEvent, insertRun, saveIssueLink } from "@server/engine-runs/store.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
@@ -338,6 +340,25 @@ Deno.test(`a run of the new engine shows its own note on the timeline`, async ()
     const page = await readEngineRun(app, RUN.id, NOW)
     expect(page?.events).toEqual([
       { at: at.toISOString(), kind: `note`, detail: `merged the first step` },
+    ])
+  })
+})
+
+Deno.test(`a run of the new engine shows its push and what came of it, as readable lines`, async () => {
+  await withMirror(async (sql, app) => {
+    await insertRun(sql, RUN)
+    const asked = new Date(`2026-11-11T21:30:00.000Z`)
+    const push = { kind: PushKind.Good, title: `Merged #12`, body: `CI green` }
+    expect(await askPush(sql, RUN.id, push, asked)).toBe(true)
+    const [request] = await sql<{ id: string }[]>`
+      SELECT id FROM run_events WHERE run_id = ${RUN.id} AND kind = ${RunEventKind.PushRequest}`
+    const held = `held: 3 good-news pushes went out today`
+    const sent = new Date(`2026-11-11T21:31:00.000Z`)
+    await addEvent(sql, RUN.id, RunEventKind.PushSent, `${request.id} ${held}`, sent)
+    const page = await readEngineRun(app, RUN.id, NOW)
+    expect(page?.events).toEqual([
+      { at: asked.toISOString(), kind: `push-request`, detail: `Merged #12\nCI green` },
+      { at: sent.toISOString(), kind: `push-sent`, detail: held },
     ])
   })
 })

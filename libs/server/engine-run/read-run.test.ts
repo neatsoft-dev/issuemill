@@ -1,6 +1,8 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
-import { type RunPageRow, toRunPage } from "./read-run.ts"
+import { PushKind } from "@server/engine-pushes/push.ts"
+import { RunEventKind } from "@server/engine-runs/run.ts"
+import { type RunPageRow, timelineDetail, toRunPage } from "./read-run.ts"
 
 const NOW = new Date(`2026-11-12T10:00:00.000Z`)
 const RUN = `01900000-0000-7000-8000-000000000001`
@@ -92,5 +94,32 @@ describe(`toRunPage`, () => {
       `2026-11-12T09:30:00.000Z`,
     ])
     expect(page.report?.summary).toBe(`ok`)
+  })
+})
+
+describe(`timelineDetail`, () => {
+  const REQUEST = `01a22c19-3e60-7003-b4cf-d385a54d6aa7`
+
+  it(`shows a push request as its title and body`, () => {
+    const detail = JSON.stringify({ kind: PushKind.Good, title: `Merged #12`, body: `CI green` })
+    expect(timelineDetail(RunEventKind.PushRequest, detail)).toBe(`Merged #12\nCI green`)
+  })
+
+  it(`shows a push request it cannot read, such as one cut short, as its stored text`, () => {
+    const cut = `{"kind":2,"title":"Merged #12","body":"CI gr`
+    expect(timelineDetail(RunEventKind.PushRequest, cut)).toBe(cut)
+    expect(timelineDetail(RunEventKind.PushRequest, `{"kind":9}`)).toBe(`{"kind":9}`)
+  })
+
+  it(`shows a push result's outcome, sent, held or failed, without the request's id`, () => {
+    const outcomes = [`sent`, `held: 3 good-news pushes went out today`, `the push failed: x`]
+    for (const outcome of outcomes) {
+      expect(timelineDetail(RunEventKind.PushSent, `${REQUEST} ${outcome}`)).toBe(outcome)
+    }
+    expect(timelineDetail(RunEventKind.PushSent, REQUEST)).toBe(REQUEST)
+  })
+
+  it(`keeps any other event's detail as it is`, () => {
+    expect(timelineDetail(RunEventKind.Note, `${REQUEST} merged`)).toBe(`${REQUEST} merged`)
   })
 })

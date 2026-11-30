@@ -67,6 +67,8 @@ const EVENT_TITLES: Record<string, string> = {
   "handoff-nudge": `RunEvent.handoffNudge`,
   over100: `RunEvent.over100`,
   plan: `RunEvent.plan`,
+  "push-request": `RunEvent.pushRequest`,
+  "push-sent": `RunEvent.pushSent`,
 }
 
 /** A timeline entry's title for an event that is not a note; an unknown kind shows as it is. */

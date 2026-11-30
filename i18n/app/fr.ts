@@ -2392,7 +2392,7 @@ export default {
     "Impossible d’envoyer le message. Vérifiez votre connexion, puis réessayez.",
   "RunMessage.offline": "Vous êtes hors ligne. Envoyez-le une fois la connexion revenue.",
   "RunMessage.endedDraft": "L’exécution s’est terminée avant que vous l’envoyiez.",
-  "RunMessage.copy": "Copier",
+  "RunMessage.copy": "Copier le message",
   "RunMessage.copied": "Copié",
   "RunMessage.timelineLabel": "Notes d’avancement et vos messages, les plus anciens d’abord",
   "RunPage.loading": "Chargement de l’exécution",
@@ -2472,6 +2472,8 @@ export default {
   "RunEvent.handoffNudge": "Invitée à passer la main",
   "RunEvent.over100": "Coût au-delà de 100 $",
   "RunEvent.plan": "Plan de la file",
+  "RunEvent.pushRequest": "Notification push demandée",
+  "RunEvent.pushSent": "Résultat de la notification push",
   "RunEvent.finalStatus": "Statut final : {status}.",
   "RunEvent.finalStatusWhy": "Statut final : {status}. {why}",
   "RunEvent.noFinish":

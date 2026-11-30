@@ -101,20 +101,21 @@ export interface SendMessageDependencies {
   refresh: () => unknown
 }
 
-const live: SendMessageDependencies = {
+export const messageCalls: SendMessageDependencies = {
   request: (id, text) => requestMessage(id, text),
   refresh: () => engineRunStore.refresh(),
 }
 
 /**
  * Sends the trimmed `text` to run `id`. Offline, it does not try and says so; sent, the draft
- * clears and the run reads again so the message shows in the timeline; failed, the draft stays.
+ * clears and the run reads again so the message shows in the timeline; failed, the draft stays,
+ * and a refusal because the run ended reads the run again so the page shows it ended.
  */
 export async function sendMessage(
   id: string,
   text: string,
   online: boolean,
-  dependencies: SendMessageDependencies = live,
+  dependencies: SendMessageDependencies = messageCalls,
 ) {
   if (messaging.peek()) return
   if (!online) {
@@ -127,6 +128,8 @@ export async function sendMessage(
     const outcome = await dependencies.request(id, text)
     if (outcome.kind === `failed`) {
       messageError.value = outcome.failure
+      // The run ended: read it again, so the page shows it ended without a reload.
+      if (outcome.failure === MessageFailure.Ended) void dependencies.refresh()
       return
     }
     messageDraft.value = ``

@@ -462,6 +462,8 @@ describe(`run page text`, () => {
   it(`names a known event and shows an unknown kind as it is`, () => {
     expect(eventTitle(`stop-request`, EN)).toBe(`Asked to wrap up and park`)
     expect(eventTitle(`handoff-nudge`, EN)).toBe(`Asked to hand off`)
+    expect(eventTitle(`push-request`, EN)).toBe(`Push requested`)
+    expect(eventTitle(`push-sent`, EN)).toBe(`Push result`)
     expect(eventTitle(`toString`, EN)).toBe(`toString`)
   })
 
@@ -1100,7 +1102,7 @@ describe(`EngineRunScreen in a browser`, () => {
     const copy = button(`engine-run-message-error-copy`)
     // The error and its Copy sit together under the form, and the draft stays in the field.
     expect(copy.parentElement?.contains(button(`engine-run-message-error`))).toBe(true)
-    expect(copy.textContent).toBe(`Copy`)
+    expect(copy.textContent).toBe(`Copy message`)
     expect(field()!.value).toBe(` Hold on `)
     await act(() => void click(copy))
     expect(copied).toEqual([`Hold on`])

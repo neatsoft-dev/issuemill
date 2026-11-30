@@ -2337,7 +2337,7 @@ export default {
     "No se pudo enviar el mensaje. Revisa tu conexión y vuelve a intentarlo.",
   "RunMessage.offline": "No tienes conexión. Envíalo cuando vuelvas a estar en línea.",
   "RunMessage.endedDraft": "La ejecución terminó antes de que enviaras esto.",
-  "RunMessage.copy": "Copiar",
+  "RunMessage.copy": "Copiar mensaje",
   "RunMessage.copied": "Copiado",
   "RunMessage.timelineLabel": "Notas de progreso y tus mensajes, primero las más antiguas",
   "RunPage.loading": "Cargando la ejecución",
@@ -2416,6 +2416,8 @@ export default {
   "RunEvent.handoffNudge": "Se le pidió hacer el traspaso",
   "RunEvent.over100": "El coste superó los 100 $",
   "RunEvent.plan": "Plan de la cola",
+  "RunEvent.pushRequest": "Notificación push solicitada",
+  "RunEvent.pushSent": "Resultado de la notificación push",
   "RunEvent.finalStatus": "Estado final: {status}.",
   "RunEvent.finalStatusWhy": "Estado final: {status}. {why}",
   "RunEvent.noFinish":

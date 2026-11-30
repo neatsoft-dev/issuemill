@@ -54,17 +54,30 @@ describe(`sendMessage`, () => {
   it(`keeps the draft and says why when the send fails, and when the page is offline`, async () => {
     messageDraft.value = `Hold on`
     const reads: number[] = []
-    await sendMessage(ID, `Hold on`, true, {
-      request: () => Promise.resolve({ kind: `failed`, failure: MessageFailure.Ended }),
-      refresh: () => reads.push(1),
-    })
-    expect([messageDraft.value, messageError.value, reads.length])
-      .toEqual([`Hold on`, MessageFailure.Ended, 0])
+    for (const failure of [MessageFailure.Invalid, MessageFailure.Failed]) {
+      await sendMessage(ID, `Hold on`, true, {
+        request: () => Promise.resolve({ kind: `failed`, failure }),
+        refresh: () => reads.push(1),
+      })
+      expect([messageDraft.value, messageError.value, reads.length])
+        .toEqual([`Hold on`, failure, 0])
+    }
     await sendMessage(ID, `Hold on`, false, {
       request: () => Promise.reject(new Error(`must not send offline`)),
       refresh: () => reads.push(1),
     })
     expect([messageDraft.value, messageError.value, reads.length])
       .toEqual([`Hold on`, `offline`, 0])
+  })
+
+  it(`keeps the draft and reads the run again when the send is refused because it ended`, async () => {
+    messageDraft.value = `Hold on`
+    const reads: number[] = []
+    await sendMessage(ID, `Hold on`, true, {
+      request: () => Promise.resolve({ kind: `failed`, failure: MessageFailure.Ended }),
+      refresh: () => reads.push(1),
+    })
+    expect([messageDraft.value, messageError.value, reads.length])
+      .toEqual([`Hold on`, MessageFailure.Ended, 1])
   })
 })

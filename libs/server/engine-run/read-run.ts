@@ -5,6 +5,7 @@
  * @module
  */
 import type postgres from "postgres"
+import { type } from "arktype"
 import {
   type EngineRunPage,
   projectOf,
@@ -18,6 +19,7 @@ import {
 import { isoTime } from "@server/engine-overview/days.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
 import { readRelations } from "@server/engine-queue/mirror.ts"
+import { parseJson, StoredPush } from "@server/engine-runs/push-request.ts"
 import { RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { readRunStop } from "@server/engine-runs/stop-request.ts"
 import { MAX_TEXT, parseReport } from "./report.ts"
@@ -218,6 +220,22 @@ const TIMELINE: Partial<Record<RunEventKind, string>> = {
   [RunEventKind.OverAlert]: `over100`,
   [RunEventKind.HandoffNudge]: `handoff-nudge`,
   [RunEventKind.Note]: `note`,
+  [RunEventKind.PushRequest]: `push-request`,
+  [RunEventKind.PushSent]: `push-sent`,
+}
+
+/**
+ * The timeline's line for a new-engine event's stored `detail`: a push request's title and body,
+ * and a push result's outcome without the request's id in front. A push request that is no
+ * `StoredPush`, such as one the query cut at `MAX_TEXT`, shows its stored text as it is.
+ */
+export function timelineDetail(kind: RunEventKind, detail: string): string {
+  if (kind === RunEventKind.PushRequest) {
+    const push = StoredPush(parseJson(detail))
+    return push instanceof type.errors ? detail : `${push.title}\n${push.body}`
+  }
+  if (kind === RunEventKind.PushSent) return detail.slice(detail.indexOf(` `) + 1)
+  return detail
 }
 
 /**
@@ -248,7 +266,7 @@ export async function readNewRun(
     events: events.map((e) => ({
       at: e.at.toISOString(),
       kind: TIMELINE[e.kind]!,
-      detail: e.detail,
+      detail: timelineDetail(e.kind, e.detail),
     })),
     lessons: [],
     links: await readLinks(sql, row.issue),
