@@ -1914,7 +1914,8 @@ export default {
   "RunMessage.copied": "已复制",
   "RunMessage.timelineLabel": "进度记录和你的消息，从旧到新",
   "RunPage.loading": "正在加载运行",
-  "RunPage.error": "无法加载这次运行。请检查网络连接，然后重试。{error}",
+  "RunPage.error": "无法加载这次运行。请检查网络连接，然后重试。",
+  "RunPage.refused": "服务器拒绝显示这次运行。请重新登录，或稍后再试。",
   "RunPage.retry": "重试",
   "RunPage.missingTitle": "找不到运行",
   "RunPage.missing":

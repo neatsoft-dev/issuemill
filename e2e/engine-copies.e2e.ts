@@ -134,6 +134,24 @@ test.describe("the engine's pages on the device", () => {
         await page.context().unroute(`**/api/engine/**`, hold)
       }
 
+      // Online, a proxy's 502 (as during a deploy) is a server that did not answer: Runs and the
+      // run's page show their copy and say it is one (spy4x/ringmaster#530).
+      const badGateway = async (route: Parameters<Parameters<Page["route"]>[1]>[0]) => {
+        if (route.request().method() !== `GET`) return await route.fallback()
+        await route.fulfill({ status: 502, contentType: `text/html`, body: `Bad Gateway` })
+      }
+      await page.context().route(`**/api/engine/**`, badGateway)
+      try {
+        for (const { path, ready, offline } of pages.filter((p) => p.path.startsWith(`/runs`))) {
+          await gotoApp(page, path, page.locator(ready).first())
+          await expect(status(page), path).toHaveText(`Online`)
+          await expect(page.locator(offline), path).toBeVisible()
+        }
+        await expect(page.locator(LIVE_LINE), `a copy is not live`).toHaveCount(0)
+      } finally {
+        await page.context().unroute(`**/api/engine/**`, badGateway)
+      }
+
       // Offline, each page loads from the service worker: this spec runs against the built SPA
       // (`OFFLINE_SPECS` in `infra/scripts/e2e-local-plan.ts`).
       await page.context().setOffline(true)

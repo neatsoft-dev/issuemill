@@ -119,7 +119,7 @@ function Harness(
       runs={runs}
       answered={filters}
       meta={{ ...rest, next: nextKey === null ? null : `next` }}
-      error={null}
+      failure={null}
       onRetry={() => calls.retried++}
       filters={filters}
       onFilters={(next) => {
@@ -387,16 +387,28 @@ describe(`Runs' keys`, () => {
 })
 
 describe(`Runs' states`, () => {
-  it(`says offline that the runs shown are a copy, with the time the server sent them`, async () => {
-    await mount({ online: false, readAt: NOW, error: `Failed to fetch` })
+  it(`says the runs shown are a copy, with the time it was taken, even while online`, async () => {
+    await mount({ readAt: NOW, failure: `unreachable` })
     expect(one(`runs-offline`)?.textContent).toBe(
-      `You're offline. Showing runs as of 10:00. Live updates resume when you're back online.`,
+      `Not live: showing runs as of 10:00. Live updates resume once the server answers.`,
     )
     expect(rows().length).toBe(RUNS.length)
     expect(one(`runs-error`)).toBeNull()
     await act(() => render(null, root!))
-    await mount({ readAt: NOW })
+    await mount({ readAt: null })
     expect(one(`runs-offline`)).toBeNull()
+  })
+
+  it(`stops a running run's duration at the copy's time, so it does not tick`, async () => {
+    // Two hours after the copy was taken: live, the run that started at 06:00 would show 6 h.
+    using time = new FakeTime(Date.parse(NOW) + 2 * 3_600_000)
+    const going = () =>
+      rows().find((row) => row.textContent?.includes(`Still going`))?.textContent ?? ``
+    await mount({ readAt: NOW })
+    expect(going()).toContain(`4 h`)
+    await act(() => time.tick(120_000))
+    expect(going()).toContain(`4 h`)
+    expect(going()).not.toContain(`6 h`)
   })
 
   it(`shows nothing for 300 ms while loading, then a skeleton`, async () => {
@@ -409,11 +421,18 @@ describe(`Runs' states`, () => {
     expect(one(`runs-loading`)?.children.length).toBeGreaterThan(0)
   })
 
-  it(`says the read failed and tries again`, async () => {
-    const calls = await mount({ runs: null, error: `offline` })
+  it(`says the server could not be reached and tries again`, async () => {
+    const calls = await mount({ runs: null, failure: `unreachable` })
     expect(one(`runs-error`)?.textContent).toContain(RUNS_TEXT.error)
+    expect(one(`runs-error`)?.textContent).not.toContain(RUNS_TEXT.refused)
     await act(() => (one(`runs-error`)!.querySelector(`button`) as unknown as HTMLElement).click())
     expect(calls.retried).toBe(1)
+  })
+
+  it(`says the server refused, not the connection, when the read was refused`, async () => {
+    await mount({ runs: null, failure: `refused` })
+    expect(one(`runs-error`)?.textContent).toContain(RUNS_TEXT.refused)
+    expect(one(`runs-error`)?.textContent).not.toContain(`Check your connection`)
   })
 
   it(`says no run exists yet, with no filter bar`, async () => {

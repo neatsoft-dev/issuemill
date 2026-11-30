@@ -2382,7 +2382,9 @@ export default {
   "RunMessage.timelineLabel": "Notes d’avancement et vos messages, les plus anciens d’abord",
   "RunPage.loading": "Chargement de l’exécution",
   "RunPage.error":
-    "Impossible de charger cette exécution. Vérifiez votre connexion, puis réessayez. {error}",
+    "Impossible de charger cette exécution. Vérifiez votre connexion, puis réessayez.",
+  "RunPage.refused":
+    "Le serveur refuse d’afficher cette exécution. Reconnectez-vous ou réessayez plus tard.",
   "RunPage.retry": "Réessayer",
   "RunPage.missingTitle": "Exécution introuvable",
   "RunPage.missing":

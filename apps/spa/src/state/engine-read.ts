@@ -1,4 +1,17 @@
-import { isRefusal, ReadRefused } from "@spy4x/realtime/read-cache"
+import { isRefusal, ReadRefused, type ReadResult } from "@spy4x/realtime/read-cache"
+
+/** Why a page shows no fresh answer: the server refused this person, or it could not be reached. */
+export type ReadFailure = `refused` | `unreachable`
+
+/** What a read through the device that threw means for the page: {@link ReadFailure}. */
+export function failureOf(cause: unknown): ReadFailure {
+  return failedRead(cause).refused ? `refused` : `unreachable`
+}
+
+/** When the device's copy shown was taken (ISO), or `null` when the server answered just now. */
+export function copyTime(answer: Pick<ReadResult<unknown>, `fresh` | `savedAt`>): string | null {
+  return answer.fresh ? null : new Date(answer.savedAt).toISOString()
+}
 
 /**
  * Why an engine read failed, with the HTTP status and error code that tell the device what to do

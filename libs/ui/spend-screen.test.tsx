@@ -398,7 +398,7 @@ describe(`Spend's states`, () => {
 
   it(`shows the spend it has while offline, and says so when it has none`, async () => {
     await mount({ online: false })
-    expect(text(`spend-offline`)).toContain(`Showing spend as of 05:00`)
+    expect(text(`spend-offline`)).toContain(`showing spend as of 05:00`)
     expect(text(`spend-figures`)).toContain(`$42 of $200`)
     await act(() => render(null, root!))
     await mount({ online: false, spend: null, error: `offline` })

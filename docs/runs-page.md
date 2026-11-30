@@ -36,6 +36,11 @@ The search and the filters live in the address (`q`, `status` as a comma-separat
 `project`, `kind`, `period`), so a reload or a shared link shows the same rows. An old link with
 `page=` still opens, at the first page.
 
+When the server cannot be reached (no network, or a proxy's 502 during a deploy), the page shows
+the device's copy with a notice and the copy's time, online too, and a running run's duration
+stops at that time. A refusal (401, 403) clears the rows and says the server refused; a failure
+with no copy says to check the connection. "Show more" saves the longer list as the copy.
+
 | Key           | What it does                                  |
 | ------------- | --------------------------------------------- |
 | `f`           | Focuses the search                            |

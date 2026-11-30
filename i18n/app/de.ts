@@ -2264,7 +2264,9 @@ export default {
   "RunMessage.timelineLabel": "Fortschrittsnotizen und deine Nachrichten, älteste zuerst",
   "RunPage.loading": "Lauf wird geladen",
   "RunPage.error":
-    "Dieser Lauf konnte nicht geladen werden. Prüf deine Verbindung und versuch es noch einmal. {error}",
+    "Dieser Lauf konnte nicht geladen werden. Prüf deine Verbindung und versuch es noch einmal.",
+  "RunPage.refused":
+    "Der Server zeigt dir diesen Lauf nicht an. Melde dich wieder an oder versuch es später noch einmal.",
   "RunPage.retry": "Noch einmal versuchen",
   "RunPage.missingTitle": "Lauf nicht gefunden",
   "RunPage.missing":

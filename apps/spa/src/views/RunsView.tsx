@@ -26,7 +26,7 @@ function focusSearch(): void {
     ?.focus()
 }
 
-/** Whether the device is online: offline, the page says what it shows is the device's copy. */
+/** Whether the device is online: going offline reads again, so the device's copy shows. */
 const network = createOnlineStatus()
 
 /** How long the search waits after the last key before it reads. */
@@ -91,6 +91,9 @@ export function RunsView() {
   }, [key])
   useEffect(() => operator ? store.open() : undefined, [operator])
   useEffect(() => network.watch(), [])
+  // Gone offline: read again, so the device's copy answers and the page says what it shows is one.
+  const online = network.online.value
+  useEffect(() => void (online || store.refresh()), [online])
   useEffect(() => {
     runsPageActions.value = { focusSearch, clear: clearFilters, filtered }
   }, [filtered])
@@ -102,8 +105,7 @@ export function RunsView() {
       runs={store.runs.value}
       answered={store.answered.value}
       meta={store.meta.value}
-      error={store.error.value}
-      online={network.online.value}
+      failure={store.failure.value}
       readAt={store.readAt.value}
       onRetry={() => void store.refresh()}
       filters={filters}

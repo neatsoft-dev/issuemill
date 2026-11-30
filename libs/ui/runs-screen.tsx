@@ -69,6 +69,7 @@ export const RUNS_TEXT = {
   emptyBody: `The lead starts a run at its next check, once a project's lead limit is above 0.`,
   loading: `Loading runs`,
   error: `Couldn't load runs. Check your connection, then try again.`,
+  refused: `The server refused to show these runs. Sign in again, or try again later.`,
   retry: `Try again`,
   more: `Show more`,
   loadingMore: `Loading more runs…`,
@@ -99,8 +100,8 @@ export interface RunsScreenProps {
   answered: RunFilters
   /** The last answer's total, each menu's counts and choices, and its next cursor. */
   meta: Omit<EngineRunList, `runs`> | null
-  /** Why the last read failed, or `null`. */
-  error: string | null
+  /** Why the last read failed: the server refused, or it could not be reached; `null`: it did not. */
+  failure: `refused` | `unreachable` | null
   /** Reads the runs again. */
   onRetry: () => void
   filters: RunFilters
@@ -115,9 +116,10 @@ export interface RunsScreenProps {
   /** A run's page. */
   runHref: (id: string) => string
   navigate?: Navigate
-  /** Whether the device is online; offline, the page says its rows are a copy. Left out: online. */
-  online?: boolean
-  /** When the server sent the rows shown (ISO), or `null` while none are shown. */
+  /**
+   * When the device's copy shown was taken (ISO): the page says its rows are a copy, and a running
+   * run's duration stops there. `null` or left out: the rows are the server's answer, or none.
+   */
   readAt?: string | null
   /** Whether single-key shortcuts (`f`, `x`, `j`, `k`) are on. */
   singleKeys?: boolean
@@ -149,35 +151,35 @@ function Loading(): JSX.Element {
   )
 }
 
-/** The read failed: the spec's words and Try again. */
-function ReadError({ onRetry }: { onRetry: () => void }): JSX.Element {
+/** The read failed: a refusal's words or the connection's, and Try again. */
+function ReadError(
+  { failure, onRetry }: { failure: `refused` | `unreachable`; onRetry: () => void },
+): JSX.Element {
   return (
     <div class="flex flex-col items-start gap-3" data-e2e="runs-error">
-      <ErrorState message={RUNS_TEXT.error} />
+      <ErrorState message={failure === `refused` ? RUNS_TEXT.refused : RUNS_TEXT.error} />
       <Button variant="secondary" onClick={onRetry} class={TAP}>{RUNS_TEXT.retry}</Button>
     </div>
   )
 }
 
-/** Offline, the notice that the rows are a copy; online, the last read's failure, if any. */
+/** The notice that the rows are the device's copy, else the last read's failure, if any. */
 function Problem(
-  { online = true, readAt = null, error, onRetry }: Pick<
-    RunsScreenProps,
-    `online` | `readAt` | `error` | `onRetry`
-  >,
+  { readAt = null, failure, onRetry }: Pick<RunsScreenProps, `readAt` | `failure` | `onRetry`>,
 ): JSX.Element | null {
-  if (!online && readAt !== null) {
+  if (readAt !== null) {
     return <OfflineCopy what={RUNS_TEXT.offlineWhat} at={readAt} dataE2E="runs-offline" />
   }
-  return error !== null ? <ReadError onRetry={onRetry} /> : null
+  return failure !== null ? <ReadError failure={failure} onRetry={onRetry} /> : null
 }
 
 /** The Runs page; see the module's comment. */
 export function RunsScreen(props: RunsScreenProps): JSX.Element {
-  const { runs, error, onRetry, navigate } = props
+  const { runs, failure, onRetry, navigate } = props
   let body: JSX.Element
-  if (runs === null) body = error === null ? <Loading /> : <ReadError onRetry={onRetry} />
-  // The server answers only the runs the filters keep: none under filters is "no match", with the
+  if (runs === null) {
+    body = failure === null ? <Loading /> : <ReadError failure={failure} onRetry={onRetry} />
+  } // The server answers only the runs the filters keep: none under filters is "no match", with the
   // filters still there to change. The shown answer's filters decide, not the address's, so clearing
   // a no-match filter keeps the filter bar and the search's focus until the new answer arrives.
   else if (runs.length === 0 && !hasFilters(props.answered)) {
@@ -205,6 +207,7 @@ export function RunsScreen(props: RunsScreenProps): JSX.Element {
 /** The search, the filters and the table over runs that exist. */
 function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element {
   const { runs, meta, filters, onFilters, onClear, runHref, navigate, singleKeys = true } = props
+  const copyAt = props.readAt ?? null
   const format = useFormat()
   const bar = useRef<HTMLDivElement>(null)
   const when = (at: string) => `${format.dayMonth(at)} ${format.time(at)}`
@@ -311,7 +314,7 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
             </span>
             <bdi class="w-0 min-w-0 flex-1 truncate">{projectLabel(run.project)}</bdi>
             <span class="shrink-0">
-              <RunDuration run={run} />
+              <RunDuration run={run} copyAt={copyAt} />
             </span>
             <span class="shrink-0 tabular-nums">{usdMicros(run.costMicros)}</span>
           </span>
@@ -341,7 +344,7 @@ function RunsList(props: RunsScreenProps & { runs: RunListRow[] }): JSX.Element 
     {
       id: `duration`,
       header: RUNS_TEXT.duration,
-      render: (run) => <RunDuration run={run} />,
+      render: (run) => <RunDuration run={run} copyAt={copyAt} />,
     },
     {
       id: `cost`,
@@ -464,14 +467,17 @@ function ShowMore(
   )
 }
 
-/** How long a run took, or has run so far, ticking while it is going. */
-function RunDuration({ run }: { run: RunListRow }): JSX.Element {
+/**
+ * How long a run took, or has run so far, ticking while it is going; on the device's copy taken
+ * at `copyAt`, a running run's duration stops there.
+ */
+function RunDuration({ run, copyAt }: { run: RunListRow; copyAt: string | null }): JSX.Element {
   // Isolated, so an RTL page keeps "10 h 1 min" in its own order.
   return (
     <bdi>
       <Elapsed
         start={run.startedAt}
-        end={run.endedAt ?? undefined}
+        end={run.endedAt ?? copyAt ?? undefined}
         labels={{ duration: (ms) => duration(ms / 1000) }}
         class="whitespace-nowrap"
       />

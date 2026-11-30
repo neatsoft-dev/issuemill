@@ -2142,7 +2142,8 @@ export default {
   "RunMessage.copied": "Copied",
   "RunMessage.timelineLabel": "Progress notes and your messages, oldest first",
   "RunPage.loading": "Loading the run",
-  "RunPage.error": "Couldn't load this run. Check your connection, then try again. {error}",
+  "RunPage.error": "Couldn't load this run. Check your connection, then try again.",
+  "RunPage.refused": "The server refused to show this run. Sign in again, or try again later.",
   "RunPage.retry": "Try again",
   "RunPage.missingTitle": "Run not found",
   "RunPage.missing":

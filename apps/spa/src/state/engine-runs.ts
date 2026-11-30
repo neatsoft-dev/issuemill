@@ -12,7 +12,14 @@ import {
 import type { HourCycle } from "@spy4x/time/format"
 import { type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
-import { type EngineReadFailure, failedRead, readFailure, refusedRead } from "./engine-read.ts"
+import {
+  copyTime,
+  type EngineReadFailure,
+  failureOf,
+  type ReadFailure,
+  readFailure,
+  refusedRead,
+} from "./engine-read.ts"
 import { READ_KEYS } from "./read-keys.ts"
 
 /** The API path of the Runs page's list. */
@@ -78,8 +85,10 @@ export type RunsMore = `idle` | `loading` | `failed`
 /**
  * The Runs page's state: the runs read so far (`null` until the first page arrives), the filters
  * those runs were read for, the last answer's total, counts, choices and next cursor, why the last
- * read failed, and where "Show more" stands. It reads only while the page is open (`open` returns the close), so a hint that the
- * mirror changed costs nothing on any other page.
+ * read failed (`failure`: refused or unreachable), when the device's copy shown was taken
+ * (`readAt`, `null` while the runs shown are the server's answer), and where "Show more" stands.
+ * It reads only while the page is open (`open` returns the close), so a hint that the mirror
+ * changed costs nothing on any other page.
  *
  * A new query reads its first page; "Show more" appends the next one; a refresh (the mirror's hint,
  * Try again) reads from the start again as many runs as are shown, up to the most a page holds, and
@@ -96,8 +105,8 @@ export function createEngineRunsStore(
   const runs = signal<RunListRow[] | null>(null)
   const meta = signal<RunsMeta | null>(null)
   const answered = signal<RunFilters>(NO_FILTERS)
-  const error = signal<string | null>(null)
-  // When the server sent the runs shown (ISO): now for an answer, earlier for the device's copy.
+  const failure = signal<ReadFailure | null>(null)
+  // When the device's copy shown was taken (ISO); `null` while the runs shown are fresh, or none.
   const readAt = signal<string | null>(null)
   const more = signal<RunsMore>(`idle`)
   let query: RunsQuery = { filters: NO_FILTERS, format: { locale: `en-GB`, timeZone: `UTC` } }
@@ -113,9 +122,9 @@ export function createEngineRunsStore(
     reading = true
     more.value = `idle`
     const asked = query
-    const show = (list: EngineRunList | null, savedAt?: number) => {
+    const show = (list: EngineRunList | null, copiedAt: string | null = null) => {
       const { runs: page = null, ...rest } = list ?? {}
-      readAt.value = list && savedAt !== undefined ? new Date(savedAt).toISOString() : null
+      readAt.value = list ? copiedAt : null
       runs.value = page
       answered.value = list ? asked.filters : NO_FILTERS
       meta.value = list ? rest as RunsMeta : null
@@ -130,17 +139,16 @@ export function createEngineRunsStore(
         },
         (copy) => {
           if (!current() || (copy && runs.value !== null && sameFilters())) return false
-          show(copy?.value ?? null, copy?.savedAt)
+          show(copy?.value ?? null, copy ? copyTime(copy) : null)
         },
       )
       if (!current()) return
-      show(answer.value, answer.savedAt)
-      error.value = null
+      show(answer.value, copyTime(answer))
+      failure.value = null
     } catch (cause) {
       if (!current()) return
-      const failed = failedRead(cause)
-      if (failed.refused) show(null)
-      error.value = failed.error
+      failure.value = failureOf(cause)
+      if (failure.value === `refused`) show(null)
     } finally {
       if (read === reads) reading = false
     }
@@ -159,22 +167,32 @@ export function createEngineRunsStore(
     return changed ? load(RUN_PAGE_SIZE) : Promise.resolve()
   }
 
-  /** Appends the next page, once the first has arrived and while nothing else is reading. */
+  /**
+   * Appends the next page, once the first has arrived and while nothing else is reading. The
+   * server answered, so the runs shown count as fresh, and the longer list replaces the device's
+   * copy of the query, so the next visit shows as many.
+   */
   async function loadMore(): Promise<void> {
     const cursor = meta.value?.next
     if (opened === 0 || !cursor || reading || more.value === `loading`) return
     const read = reads
     const current = () => read === reads && opened > 0
+    const asked = query
     more.value = `loading`
     try {
-      const result = await dependencies.read({ query, limit: RUN_PAGE_SIZE, cursor })
+      const result = await dependencies.read({ query: asked, limit: RUN_PAGE_SIZE, cursor })
       if (!current()) return
       if (result.ok) {
         const { runs: page, ...rest } = result.list
         const shown = new Set(runs.value?.map((run) => run.id))
         runs.value = [...runs.value ?? [], ...page.filter((run) => !shown.has(run.id))]
         meta.value = rest
+        readAt.value = null
+        failure.value = null
         more.value = `idle`
+        // `LocalReads` writes a copy only through a read: this one answers with the list shown.
+        const longer: EngineRunList = { ...rest, runs: runs.value }
+        await device.through(READ_KEYS.engineRuns(JSON.stringify(asked)), async () => longer)
       } else more.value = `failed`
     } catch {
       if (current()) more.value = `failed`
@@ -200,11 +218,11 @@ export function createEngineRunsStore(
     answered.value = NO_FILTERS
     meta.value = null
     readAt.value = null
-    error.value = null
+    failure.value = null
     more.value = `idle`
   }
 
-  return { runs, answered, meta, readAt, error, more, refresh, setQuery, loadMore, open, reset }
+  return { runs, answered, meta, readAt, failure, more, refresh, setQuery, loadMore, open, reset }
 }
 
 export type EngineRunsStore = ReturnType<typeof createEngineRunsStore>

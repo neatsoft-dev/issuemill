@@ -311,9 +311,9 @@ describe(`AllGroupsScreen`, () => {
     it(`warns offline that the groups are a copy of a given time, and gives no verdict`, async () => {
       await mount({ online: false })
       expect(text(`all-groups-offline`)).toBe(
-        `You're offline. Showing groups as of ${
+        `Not live: showing groups as of ${
           formats.time(`2026-11-29T07:00:00.000Z`)
-        }. Live updates resume when you're back online.`,
+        }. Live updates resume once the server answers.`,
       )
       expect(titles()).toHaveLength(3)
       expect(subtitle()).toBeNull()

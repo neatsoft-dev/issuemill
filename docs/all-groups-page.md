@@ -52,7 +52,7 @@ do nothing while single-key shortcuts are off.
 
 The page shows nothing for 300 ms, then skeletons. A failed read says "Couldn't load groups. Check
 your connection, then try again." with "Try again", over the groups already shown if any. Offline
-the page warns that it shows the device's copy and its time ("You're offline. Showing groups as of
+the page warns that it shows the device's copy and its time ("Not live: showing groups as of
 14:00. …"); with no copy it says "You're offline. Groups show here once you're back online."
 
 ## How it reads

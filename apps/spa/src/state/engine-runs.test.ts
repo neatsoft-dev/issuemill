@@ -73,7 +73,7 @@ describe(`engine runs store`, () => {
     expect(pending).toHaveLength(2)
   })
 
-  it(`keeps the runs shown and records the reason when a read fails, then clears it`, async () => {
+  it(`keeps the runs shown and records an unreachable server when a read fails, then clears it`, async () => {
     const { data, pending } = store()
     data.open()
     pending[0](page([RUN]))
@@ -82,18 +82,24 @@ describe(`engine runs store`, () => {
     pending[1]({ ok: false, error: `Server error` })
     await tick()
     expect(data.runs.value).toEqual([RUN])
-    expect(data.error.value).toBe(`Server error`)
+    expect(data.failure.value).toBe(`unreachable`)
     void data.refresh()
     pending[2](page([]))
     await tick()
-    expect(data.error.value).toBeNull()
+    expect(data.failure.value).toBeNull()
   })
 
-  it(`records a thrown read as the error`, async () => {
-    const data = createEngineRunsStore({ read: () => Promise.reject(new Error(`offline`)) })
+  it(`keeps the runs shown and records an unreachable server when the read throws with no copy`, async () => {
+    let reads = 0
+    const data = createEngineRunsStore({
+      read: () => reads++ === 0 ? Promise.resolve(page([RUN])) : Promise.reject(new TypeError(`x`)),
+    })
     data.open()
     await tick()
-    expect(data.error.value).toBe(`offline`)
+    await data.refresh()
+    expect(data.runs.value).toEqual([RUN])
+    expect(data.failure.value).toBe(`unreachable`)
+    expect(data.readAt.value).toBeNull()
   })
 
   it(`drops an answer older than a later read`, async () => {
@@ -176,7 +182,7 @@ describe(`engine runs store`, () => {
     await tick()
     expect(data.runs.value).toEqual([row(1)])
     expect(data.more.value).toBe(`failed`)
-    expect(data.error.value).toBeNull()
+    expect(data.failure.value).toBeNull()
   })
 
   it(`refreshes as many runs as are shown, from the start, and replaces them`, async () => {
@@ -300,6 +306,94 @@ describe(`engine runs store on the device`, () => {
     )
     return { ...device, data, pending }
   }
+
+  const COPIED = Date.parse(`2026-11-12T09:00:00.000Z`)
+  const BAD_GATEWAY: EngineRunsRead = { ok: false, status: 502, error: `Bad gateway` }
+
+  it(`shows a fresh answer as no copy, with no failure`, async () => {
+    const { data, pending } = onDevice()
+    void data.setQuery(QUERY)
+    data.open()
+    pending[0](page([RUN]))
+    await tick()
+    expect(data.runs.value).toEqual([RUN])
+    expect(data.failure.value).toBeNull()
+    expect(data.readAt.value).toBeNull()
+  })
+
+  it(`shows the copy with the time it was taken when a proxy answers instead of the server`, async () => {
+    const { data, pending, save } = onDevice()
+    save(keyOf(QUERY), list([RUN]), COPIED)
+    void data.setQuery(QUERY)
+    data.open()
+    pending[0](BAD_GATEWAY)
+    await tick()
+    expect(data.runs.value).toEqual([RUN])
+    expect(data.readAt.value).toBe(`2026-11-12T09:00:00.000Z`)
+    expect(data.failure.value).toBeNull()
+  })
+
+  it(`clears the runs shown and records a refusal when the server refuses`, async () => {
+    const { data, pending, copies } = onDevice()
+    void data.setQuery(QUERY)
+    data.open()
+    pending[0](page([RUN]))
+    await tick()
+    void data.refresh()
+    pending[1]({ ok: false, status: 403, code: `forbidden`, error: `Forbidden` })
+    await tick()
+    expect(data.runs.value).toBeNull()
+    expect(data.failure.value).toBe(`refused`)
+    expect(data.readAt.value).toBeNull()
+    expect(copies.has(keyOf(QUERY))).toBe(false)
+  })
+
+  it(`shows the copy in place of the runs shown when the server cannot be reached`, async () => {
+    const { data, pending } = onDevice()
+    void data.setQuery(QUERY)
+    data.open()
+    pending[0](page([RUN]))
+    await tick()
+    void data.refresh()
+    pending[1](BAD_GATEWAY)
+    await tick()
+    expect(data.runs.value).toEqual([RUN])
+    expect(data.readAt.value).toBe(new Date(0).toISOString())
+    expect(data.failure.value).toBeNull()
+  })
+
+  it(`stops calling the runs a copy once the server answers again`, async () => {
+    const { data, pending, save } = onDevice()
+    save(keyOf(QUERY), list([RUN]), COPIED)
+    void data.setQuery(QUERY)
+    data.open()
+    pending[0](BAD_GATEWAY)
+    await tick()
+    expect(data.readAt.value).not.toBeNull()
+    void data.refresh()
+    pending[1](page([RUN]))
+    await tick()
+    expect(data.readAt.value).toBeNull()
+    expect(data.failure.value).toBeNull()
+  })
+
+  it(`appends "Show more"'s page, keeps the longer list as the copy and stops calling it one`, async () => {
+    const { data, pending, save, copies } = onDevice()
+    save(keyOf(QUERY), list([row(1)], `c1`), COPIED)
+    void data.setQuery(QUERY)
+    data.open()
+    pending[0](BAD_GATEWAY)
+    await tick()
+    expect(data.readAt.value).not.toBeNull()
+    void data.loadMore()
+    pending[1](page([row(2)]))
+    await tick()
+    expect(data.runs.value).toEqual([row(1), row(2)])
+    expect(data.readAt.value).toBeNull()
+    const kept = copies.get(keyOf(QUERY))?.value as EngineRunList
+    expect(kept.runs).toEqual([row(1), row(2)])
+    expect(kept.next).toBeNull()
+  })
 
   it(`shows the device's copy of the query before the server answers`, async () => {
     const { data, save } = onDevice()

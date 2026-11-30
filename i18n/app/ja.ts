@@ -2086,8 +2086,9 @@ export default {
   "RunMessage.copied": "コピーしました",
   "RunMessage.timelineLabel": "進捗メモとあなたのメッセージ (古い順)",
   "RunPage.loading": "実行を読み込んでいます",
-  "RunPage.error":
-    "この実行を読み込めませんでした。接続を確認して、もう一度お試しください。{error}",
+  "RunPage.error": "この実行を読み込めませんでした。接続を確認して、もう一度お試しください。",
+  "RunPage.refused":
+    "サーバーがこの実行の表示を拒否しました。もう一度ログインするか、しばらくしてからお試しください。",
   "RunPage.retry": "もう一度試す",
   "RunPage.missingTitle": "実行が見つかりません",
   "RunPage.missing":

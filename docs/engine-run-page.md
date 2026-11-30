@@ -56,6 +56,12 @@ The title is on one line on a phone and wraps from `sm` up, so Facts carries the
 phone cuts. It reads "Run" while the page loads and when the read fails; after a successful Try
 again, focus moves to it. The SPA's rail marks Runs, the admin's Engine.
 
+When the server cannot be reached (no network, or a proxy's 502), the SPA shows the device's copy
+of the run with a notice and the copy's time, online too: a running run then shows no "Now:" line
+and no "Working now", and its duration stops at the copy's time. A refusal clears the run and says
+the server refused; a failure with no copy says to check the connection, never the raw error. A
+run the mirror does not hold (404 `not_found`) says "Run not found" and deletes the copy.
+
 In the SPA, while single-key shortcuts are on, `m` opens the message form, `p` opens the pull
 request, `i` the issue on
 GitHub, `.` pauses or resumes following the timeline, `s` opens the Stop dialog, `[` opens the

@@ -56,7 +56,7 @@ describe(`engine run store`, () => {
     expect(data.run.value?.activity).toBe(`Opening the PR.`)
   })
 
-  it(`keeps the last run and records the reason when a read fails`, async () => {
+  it(`keeps the last run and records an unreachable server when a read fails`, async () => {
     const { data, pending } = store()
     data.open(A)
     pending[0].settle({ ok: true, run: RUN })
@@ -65,7 +65,20 @@ describe(`engine run store`, () => {
     pending[1].settle({ ok: false, error: `Server error` })
     await tick()
     expect(data.run.value).toBe(RUN)
-    expect(data.error.value).toBe(`Server error`)
+    expect(data.failure.value).toBe(`unreachable`)
+  })
+
+  it(`clears the run shown and records a refusal when the server refuses`, async () => {
+    const { data, pending } = store()
+    data.open(A)
+    pending[0].settle({ ok: true, run: RUN })
+    await tick()
+    void data.refresh()
+    pending[1].settle({ ok: false, status: 403, code: `forbidden`, error: `Forbidden` })
+    await tick()
+    expect(data.run.value).toBeNull()
+    expect(data.failure.value).toBe(`refused`)
+    expect(data.missing.value).toBeNull()
   })
 
   it(`records the id of a run the mirror does not hold and shows no run`, async () => {
@@ -116,11 +129,12 @@ describe(`engine run store`, () => {
     expect(data.run.value).toBeNull()
   })
 
-  it(`records a read that threw as an error`, async () => {
-    const data = createEngineRunStore({ read: () => Promise.reject(new Error(`offline`)) })
+  it(`records a read that threw with no copy as an unreachable server`, async () => {
+    const data = createEngineRunStore({ read: () => Promise.reject(new TypeError(`offline`)) })
     data.open(A)
     await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(data.error.value).toBe(`offline`)
+    expect(data.failure.value).toBe(`unreachable`)
+    expect(data.readAt.value).toBeNull()
   })
 
   it(`shows a confirmed stop at once and drops a read that started before it`, async () => {
@@ -190,6 +204,50 @@ describe(`engine run store on the device`, () => {
     )
     return { ...device, data, pending }
   }
+
+  const COPIED = Date.parse(`2026-11-12T09:00:00.000Z`)
+  const BAD_GATEWAY: EngineRunRead = { ok: false, status: 502, error: `Bad gateway` }
+
+  it(`deletes the copy of a run the mirror no longer holds and records it missing`, async () => {
+    const { data, pending, copies } = onDevice()
+    data.open(A)
+    pending[0]({ ok: true, run: RUN })
+    await tick()
+    expect(copies.has(READ_KEYS.engineRun(A))).toBe(true)
+    void data.refresh()
+    pending[1]({ ok: false, missing: true, status: 404, code: `not_found` })
+    await tick()
+    expect(data.missing.value).toBe(A)
+    expect(data.run.value).toBeNull()
+    expect(data.failure.value).toBeNull()
+    expect(copies.has(READ_KEYS.engineRun(A))).toBe(false)
+  })
+
+  it(`shows the copy with the time it was taken when a proxy answers instead of the server`, async () => {
+    const { data, pending, save } = onDevice()
+    save(READ_KEYS.engineRun(A), RUN, COPIED)
+    data.open(A)
+    pending[0](BAD_GATEWAY)
+    await tick()
+    expect(data.run.value).toEqual(RUN)
+    expect(data.readAt.value).toBe(`2026-11-12T09:00:00.000Z`)
+    expect(data.failure.value).toBeNull()
+  })
+
+  it(`stops calling the run a copy once the server answers again`, async () => {
+    const { data, pending, save } = onDevice()
+    save(READ_KEYS.engineRun(A), RUN, COPIED)
+    data.open(A)
+    pending[0](BAD_GATEWAY)
+    await tick()
+    expect(data.readAt.value).not.toBeNull()
+    void data.refresh()
+    pending[1]({ ok: true, run: LATER })
+    await tick()
+    expect(data.run.value).toEqual(LATER)
+    expect(data.readAt.value).toBeNull()
+    expect(data.failure.value).toBeNull()
+  })
 
   it(`shows the device's copy of the run before the server answers`, async () => {
     const { data, save } = onDevice()

@@ -63,7 +63,7 @@ measure the lead, so they read the lead's run costs, which the group limits stop
 | Nothing yet       | "No spend yet. Costs show here once the first run ends." while the mirror holds no run and no imported session. |
 | Not imported yet  | "Spend for November 2026 shows once its sessions are imported." in place of the sections, while this month has no session rows and "Spent today" is above $0. |
 | Import stale      | "Nothing imported since 11 Nov 22:00. Spend from later sessions is missing." once the newest imported session is over 15 minutes old. |
-| Offline           | The last read, with "You're offline. Showing spend as of 14:32…", or a line saying it shows once back online. |
+| Offline           | The last read, with "Not live: showing spend as of 14:32…", or a line saying it shows once back online. |
 
 ## Limits
 

@@ -197,6 +197,9 @@ export function RunView({ id }: { id: string }) {
   const t = useAppText()
   useEffect(() => operator ? engineRunStore.open(id) : undefined, [operator, id])
   useEffect(() => network.watch(), [])
+  // Gone offline: read again, so the device's copy answers and the page says what it shows is one.
+  const online = network.online.value
+  useEffect(() => void (online || engineRunStore.refresh()), [online])
   // Another run's page starts by following its timeline, with no Stop dialog or message open.
   useEffect(() => {
     following.value = true
@@ -258,9 +261,10 @@ export function RunView({ id }: { id: string }) {
   return (
     <EngineRunScreen
       run={run}
-      error={engineRunStore.error.value}
+      failure={engineRunStore.failure.value}
+      readAt={engineRunStore.readAt.value}
       missing={engineRunStore.missing.value}
-      online={network.online.value}
+      online={online}
       onRetry={() => void engineRunStore.refresh()}
       overviewHref={RINGMASTER_PATHS.now}
       runHref={runPath}

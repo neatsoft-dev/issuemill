@@ -64,7 +64,8 @@ function EngineRunView(
   return (
     <EngineRunScreen
       run={current ? read.run : null}
-      error={current ? read.error : null}
+      // The admin's read keeps no copy and tells no refusal apart: any failure is the connection's.
+      failure={current && read.error !== null ? `unreachable` : null}
       missing={current && read.missing ? id : null}
       onRetry={() => void state.load(id)}
       overviewTitle={TEXT.adminTitle}

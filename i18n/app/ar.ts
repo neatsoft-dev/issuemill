@@ -2464,7 +2464,8 @@ export default {
   "RunMessage.copied": "تم النسخ",
   "RunMessage.timelineLabel": "ملاحظات التقدّم ورسائلك، الأقدم أولًا",
   "RunPage.loading": "جارٍ تحميل التشغيل",
-  "RunPage.error": "تعذّر تحميل هذا التشغيل. تحقّق من اتصالك، ثم حاول مرة أخرى. {error}",
+  "RunPage.error": "تعذّر تحميل هذا التشغيل. تحقّق من اتصالك، ثم حاول مرة أخرى.",
+  "RunPage.refused": "رفض الخادم عرض هذا التشغيل. سجّل الدخول مجددًا، أو حاول لاحقًا.",
   "RunPage.retry": "حاول مرة أخرى",
   "RunPage.missingTitle": "التشغيل غير موجود",
   "RunPage.missing":

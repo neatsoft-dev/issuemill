@@ -2305,8 +2305,9 @@ export default {
   "RunMessage.copied": "Copiado",
   "RunMessage.timelineLabel": "Notas de progresso e suas mensagens, das mais antigas primeiro",
   "RunPage.loading": "Carregando a execução",
-  "RunPage.error":
-    "Não foi possível carregar esta execução. Confira sua conexão e tente de novo. {error}",
+  "RunPage.error": "Não foi possível carregar esta execução. Confira sua conexão e tente de novo.",
+  "RunPage.refused":
+    "O servidor não deixou você ver esta execução. Entre de novo ou tente mais tarde.",
   "RunPage.retry": "Tentar de novo",
   "RunPage.missingTitle": "Execução não encontrada",
   "RunPage.missing":

@@ -9,8 +9,9 @@ export function memoryReads(now: () => number = () => 0): LocalReads {
 
 /**
  * A signed-in device in memory for one store's tests: the copies it keeps by key, `save` to keep
- * one before the store opens, the port the store reads through, and `signOut`, which deletes every
- * copy and leaves no device to read from, as `modules.ts` does on a sign-out.
+ * one before the store opens (taken at `savedAt`, epoch ms, 0 by default), the port the store
+ * reads through, and `signOut`, which deletes every copy and leaves no device to read from, as
+ * `modules.ts` does on a sign-out.
  */
 export function memoryDevice() {
   const copies = new Map<string, { value: unknown; savedAt: number }>()
@@ -19,7 +20,7 @@ export function memoryDevice() {
   return {
     copies,
     device: createLocalReads(() => signedIn ? cache : undefined),
-    save: (key: string, value: unknown) => void copies.set(key, { value, savedAt: 0 }),
+    save: (key: string, value: unknown, savedAt = 0) => void copies.set(key, { value, savedAt }),
     signOut: async () => {
       signedIn = false
       await cache.clear()

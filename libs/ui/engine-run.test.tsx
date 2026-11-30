@@ -4,6 +4,7 @@
  */
 import { expect } from "@std/expect"
 import { afterAll, beforeAll, describe, it } from "@std/testing/bdd"
+import { FakeTime } from "@std/testing/time"
 import { render } from "preact"
 import { act } from "preact/test-utils"
 import { renderToString } from "preact-render-to-string"
@@ -83,7 +84,7 @@ const formats = createFormatters({ locale: `en-GB`, timeZone: `UTC` })
 
 const PROPS: EngineRunScreenProps = {
   run: null,
-  error: null,
+  failure: null,
   missing: null,
   onRetry: () => {},
   overviewHref: `/`,
@@ -130,7 +131,7 @@ describe(`EngineRunScreen`, () => {
     const heading = (props: Partial<EngineRunScreenProps>) =>
       text(html(props).match(/<h1[^]*?<\/h1>/)?.[0] ?? ``).trim()
     expect(heading({})).toBe(`Run`)
-    expect(heading({ error: `HTTP 500` })).toBe(`Run`)
+    expect(heading({ failure: `unreachable` })).toBe(`Run`)
     expect(heading({ missing: `x` })).toBe(`Run not found`)
     expect(heading({ run: page() })).toBe(`#2 Fix the sync`)
   })
@@ -162,7 +163,7 @@ describe(`EngineRunScreen`, () => {
     const events = [{ at: NOW, kind: `note`, detail: `Read the issue.` }]
     const offline = html({ run: page({ events }), online: false })
     expect(text(offline)).toContain(
-      `You're offline. Showing this run as of 22:00. Live updates resume when you're back online.`,
+      `Not live: showing this run as of 22:00. Live updates resume once the server answers.`,
     )
     expect(offline).not.toContain(`data-e2e="engine-run-meaning"`)
     // The duration ends at the moment of the read (21:00 to 22:00), not at the browser's clock.
@@ -171,6 +172,16 @@ describe(`EngineRunScreen`, () => {
     const online = html({ run: page({ events }) })
     expect(online).not.toContain(`engine-run-offline`)
     expect(online).toContain(`data-e2e="engine-run-meaning"`)
+  })
+
+  it(`says online too that the run is a copy when it shows one: no "Now:" line, no live meaning`, () => {
+    const copy = html({ run: page(), readAt: `2026-11-11T21:30:00.000Z` })
+    expect(text(copy)).toContain(`showing this run as of 21:30.`)
+    expect(copy).toContain(`data-e2e="engine-run-offline"`)
+    expect(copy).not.toContain(`data-e2e="engine-run-activity"`)
+    expect(copy).not.toContain(`data-e2e="engine-run-meaning"`)
+    // The duration ends at the copy's time (21:00 to 21:30), not at the browser's clock.
+    expect(text(copy)).toContain(`· 30 min ·`)
   })
 
   it(`shows the status's meaning as visible text under the badge, not only as a tooltip`, () => {
@@ -514,10 +525,10 @@ describe(`EngineRunScreen in a browser`, () => {
     return root
   }
 
-  it(`shows the error and reads again when the person presses Try again`, async () => {
+  it(`shows the connection's error, with no raw error text, and reads again on Try again`, async () => {
     let retries = 0
-    const root = await mount({ error: `HTTP 500`, onRetry: () => retries++ })
-    expect(root.querySelector(`[data-e2e="engine-run-error"]`)?.textContent).toContain(
+    const root = await mount({ failure: `unreachable`, onRetry: () => retries++ })
+    expect(root.querySelector(`[data-e2e="engine-run-error"]`)?.textContent).toBe(
       `Couldn't load this run. Check your connection, then try again.`,
     )
     const button = [...root.querySelectorAll(`button`)].find((b) => b.textContent === `Try again`)
@@ -527,6 +538,26 @@ describe(`EngineRunScreen in a browser`, () => {
     expect(document.activeElement).toBe(button)
     await act(() => button.click())
     expect(retries).toBe(1)
+    await act(() => render(null, root))
+  })
+
+  it(`says the server refused the run, not the connection, when the read was refused`, async () => {
+    const root = await mount({ failure: `refused` })
+    expect(root.querySelector(`[data-e2e="engine-run-error"]`)?.textContent).toBe(
+      `The server refused to show this run. Sign in again, or try again later.`,
+    )
+    await act(() => render(null, root))
+  })
+
+  it(`stops a running run's duration at the copy's time, so it does not tick`, async () => {
+    // An hour after the copy was taken: live, the run that started at 21:00 would show 2 h.
+    using time = new FakeTime(Date.parse(NOW) + 3_600_000)
+    const root = await mount({ run: page(), readAt: NOW })
+    const figures = () => root.querySelector(`[data-e2e="engine-run-figures"]`)?.textContent ?? ``
+    expect(figures()).toContain(`· 1 h ·`)
+    await act(() => time.tick(120_000))
+    expect(figures()).toContain(`· 1 h ·`)
+    expect(figures()).not.toContain(`2 h`)
     await act(() => render(null, root))
   })
 
@@ -542,7 +573,7 @@ describe(`EngineRunScreen in a browser`, () => {
     )
 
   it(`moves focus to the run's title once Try again brings the run`, async () => {
-    const root = await mount({ error: `HTTP 500` })
+    const root = await mount({ failure: `unreachable` })
     const button = [...root.querySelectorAll(`button`)].find((b) => b.textContent === `Try again`)
     if (!button) throw new Error(`no Try again button`)
     button.focus()

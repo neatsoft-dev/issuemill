@@ -69,8 +69,8 @@ import { TextComposer } from "./text-composer.tsx"
 export interface EngineRunScreenProps {
   /** The run, or `null` while it loads, when it could not be read, or when there is none. */
   run: EngineRunPage | null
-  /** Why the run could not be read, or `null`. */
-  error: string | null
+  /** Why the run could not be read: the server refused, or it could not be reached; else `null`. */
+  failure: `refused` | `unreachable` | null
   /** The id asked for when the mirror holds no such run, else `null`. */
   missing: string | null
   /** Reads the run again. */
@@ -88,6 +88,11 @@ export interface EngineRunScreenProps {
    * and its duration and status stop passing for live. Left out: online.
    */
   online?: boolean
+  /**
+   * When the device's copy shown was taken (ISO), online too, as when the server did not answer:
+   * the page says so and stops passing for live, as offline. `null` or left out: a fresh answer.
+   */
+  readAt?: string | null
   /** Whether single-key shortcuts (`p`, `i`, `.`) are on. Off by default: the admin has none. */
   singleKeys?: boolean
   /** Whether a running run's timeline follows new entries. Left out, the screen keeps its own. */
@@ -226,7 +231,8 @@ function useWhen(): (at: string) => string {
 
 /** A run's page, with its loading, error and not-found states. Read-only. */
 export function EngineRunScreen(props: EngineRunScreenProps): JSX.Element {
-  const { run, error, missing, onRetry, overviewTitle = TEXT.title, overviewHref, navigate } = props
+  const { run, failure, missing, onRetry, overviewTitle = TEXT.title, overviewHref, navigate } =
+    props
   const when = useWhen()
   const t = useAppText()
   const root = useRef<HTMLDivElement>(null)
@@ -344,10 +350,13 @@ export function EngineRunScreen(props: EngineRunScreenProps): JSX.Element {
               {t.t(`RunPage.missing`, { id: missing })}
             </p>
           )
-          : error
+          : failure
           ? (
             <div class="flex flex-col items-start gap-3">
-              <ErrorState message={t.t(`RunPage.error`, { error })} dataE2E="engine-run-error" />
+              <ErrorState
+                message={t.t(failure === `refused` ? `RunPage.refused` : `RunPage.error`)}
+                dataE2E="engine-run-error"
+              />
               <Button
                 variant="secondary"
                 class="min-h-11 sm:min-h-9"
@@ -540,7 +549,10 @@ function RunBody(props: EngineRunScreenProps & { run: EngineRunPage }): JSX.Elem
   const shownFacts = facts(run, when, runHref, t, navigate)
   const wrapping = props.onStop ? wrappingUp(run) : null
   const onAnswer = props.onAnswer
-  const live = props.online !== false
+  // Live only online and on the server's answer: the device's copy never passes for live.
+  const copyAt = props.readAt ?? null
+  const live = props.online !== false && copyAt === null
+  const shownAt = copyAt ?? run.now
   const format = useFormat()
   const offerMessage = props.onMessage !== undefined && messageOffered(run)
   const composer = offerMessage && props.messageOpen === true
@@ -553,11 +565,11 @@ function RunBody(props: EngineRunScreenProps & { run: EngineRunPage }): JSX.Elem
         // `OfflineCopy`'s sentence is English on every screen (`offlineAsOf`), so its object is too.
         <OfflineCopy
           what={`this run`}
-          at={run.now}
+          at={shownAt}
           dataE2E="engine-run-offline"
         />
       )}
-      <Status run={run} live={live} />
+      <Status run={run} live={live} at={shownAt} />
       {wrapping
         ? (
           <WrappingUp
@@ -722,14 +734,17 @@ function NeedsYou(
 
 /**
  * The status badge with its meaning as text, the "Now:" line while the run goes, and one muted
- * line of figures: project · model · started · duration · cost, each left out without a value.
+ * line of figures: project · model · started · duration · cost, each left out without a value. Not
+ * `live`, a running run shows no meaning or "Now:" line, and its duration stops `at` (ISO).
  */
-function Status({ run, live }: { run: EngineRunPage; live: boolean }): JSX.Element {
+function Status(
+  { run, live, at }: { run: EngineRunPage; live: boolean; at: string },
+): JSX.Element {
   const when = useWhen()
   const t = useAppText()
   const running = run.status === `running`
   const label = runStatus(run.status)
-  // Offline, a running run's "Working now" would claim what the copy cannot know.
+  // On a copy, a running run's "Working now" would claim what the copy cannot know.
   const meaning = running && !live ? null : statusLine(run)
   const showCost = run.costMicros !== null && !(running && run.costMicros === 0)
   const figures: ComponentChildren[] = [
@@ -744,7 +759,7 @@ function Status({ run, live }: { run: EngineRunPage; live: boolean }): JSX.Eleme
     <Elapsed
       key="duration"
       start={run.startedAt}
-      end={run.endedAt ?? (live ? undefined : run.now)}
+      end={run.endedAt ?? (live ? undefined : at)}
       labels={{ duration: (ms) => duration(ms / 1000) }}
     />,
     showCost
@@ -763,7 +778,7 @@ function Status({ run, live }: { run: EngineRunPage; live: boolean }): JSX.Eleme
         <StatusMark status={label.status} label={label.text} />
         {meaning ? <span data-e2e="engine-run-meaning">{meaning}</span> : null}
       </p>
-      {running && run.activity
+      {running && live && run.activity
         ? (
           <p data-e2e="engine-run-activity">
             <span class="font-medium">{t.t(`RunPage.now`)}</span>

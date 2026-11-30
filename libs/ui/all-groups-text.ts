@@ -16,7 +16,7 @@ export const ALL_GROUPS_TEXT = {
       : `${held} of ${total} ${total === 1 ? `account` : `accounts`} held`,
   loading: `Loading groups`,
   error: `Couldn't load groups. Check your connection, then try again.`,
-  /** The words `OfflineCopy` puts in its sentence: "Showing groups as of 14:00". */
+  /** The words `OfflineCopy` puts in its sentence: "showing groups as of 14:00". */
   offlineWhat: `groups`,
   offlineEmpty: `You're offline. Groups show here once you're back online.`,
   noGroup: `No group`,

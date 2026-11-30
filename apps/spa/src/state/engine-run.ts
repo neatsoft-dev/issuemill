@@ -3,7 +3,14 @@ import { type EngineRunPage, type RunStop, type WaitingAnswer, waitingKey } from
 import { ReadRefused } from "@spy4x/realtime/read-cache"
 import { type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
-import { type EngineReadFailure, failedRead, readFailure, refusedRead } from "./engine-read.ts"
+import {
+  copyTime,
+  type EngineReadFailure,
+  failureOf,
+  type ReadFailure,
+  readFailure,
+  refusedRead,
+} from "./engine-read.ts"
 import { READ_KEYS } from "./read-keys.ts"
 
 /** The API path of one run's page. */
@@ -33,7 +40,9 @@ export const engineRunHttp: EngineRunDependencies = {
 
 /**
  * A run page's state: the last read of the open run (`null` until the first one arrives), why the
- * last read failed, and the id when the mirror holds no such run. It reads only while a run's page
+ * last read failed (`failure`: refused or unreachable), when the device's copy shown was taken
+ * (`readAt`, `null` while the run shown is the server's answer), and the id when the mirror holds
+ * no such run. It reads only while a run's page
  * is open (`open` returns the close), so a hint that the mirror changed costs nothing on any other
  * page. An answer older than a later read, for another run, or one that arrives after the page
  * closed or the person signed out, is dropped. A failed read keeps the run already shown, unless the
@@ -45,7 +54,9 @@ export function createEngineRunStore(
   device: LocalReads = noLocalReads,
 ) {
   const run = signal<EngineRunPage | null>(null)
-  const error = signal<string | null>(null)
+  const failure = signal<ReadFailure | null>(null)
+  // When the device's copy shown was taken (ISO); `null` while the run shown is fresh, or none.
+  const readAt = signal<string | null>(null)
   const missing = signal<string | null>(null)
   let openId: string | null = null
   let opened = 0
@@ -68,23 +79,28 @@ export function createEngineRunStore(
         (copy) => {
           if (!current() || (copy && run.value !== null)) return false
           run.value = copy?.value ?? null
+          readAt.value = copy ? copyTime(copy) : null
         },
       )
       if (!current()) return
       run.value = answer.value
-      error.value = null
+      readAt.value = copyTime(answer)
+      failure.value = null
       missing.value = null
     } catch (cause) {
       if (!current()) return
       if (cause instanceof ReadRefused && (cause.failure as { missing?: boolean }).missing) {
         run.value = null
-        error.value = null
+        readAt.value = null
+        failure.value = null
         missing.value = id
         return
       }
-      const failed = failedRead(cause)
-      if (failed.refused) run.value = null
-      error.value = failed.error
+      failure.value = failureOf(cause)
+      if (failure.value === `refused`) {
+        run.value = null
+        readAt.value = null
+      }
     }
   }
 
@@ -94,7 +110,8 @@ export function createEngineRunStore(
       // Another run's page: drop what the last one showed, so it never stands in for this one.
       reads++
       run.value = null
-      error.value = null
+      readAt.value = null
+      failure.value = null
       missing.value = null
     }
     openId = id
@@ -137,11 +154,12 @@ export function createEngineRunStore(
     reads++
     openId = null
     run.value = null
-    error.value = null
+    readAt.value = null
+    failure.value = null
     missing.value = null
   }
 
-  return { run, error, missing, refresh, open, applyStop, applyAnswer, reset }
+  return { run, readAt, failure, missing, refresh, open, applyStop, applyAnswer, reset }
 }
 
 export type EngineRunStore = ReturnType<typeof createEngineRunStore>
