@@ -17,6 +17,7 @@ import {
 } from "@domain/engine"
 import { isoTime } from "@server/engine-overview/days.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
+import { readRelations } from "@server/engine-queue/mirror.ts"
 import { RunEventKind, RunStatus, STATUS_NAMES } from "@server/engine-runs/run.ts"
 import { readRunStop } from "@server/engine-runs/stop-request.ts"
 import { MAX_TEXT, parseReport } from "./report.ts"
@@ -180,9 +181,6 @@ async function readMirrorRun(
   const lessons = await db<{ at: Date; kind: string; detail: string; minutes: number | null }[]>`
       SELECT at, left(kind, ${MAX_TEXT}) AS kind, left(detail, ${MAX_TEXT}) AS detail, minutes
       FROM engine_lessons WHERE run_id = ${id} ORDER BY at, id LIMIT ${MAX_LESSONS}`
-  const links = row.issue === null ? [] : await db<RunLink[]>`
-      SELECT kind, to_issue AS issue, open FROM engine_issue_links WHERE from_issue = ${row.issue}
-      ORDER BY kind COLLATE "C", to_issue COLLATE "C" LIMIT ${MAX_LINKS}`
   return toRunPage(row, stats, {
     events: events.map((e) => ({ at: e.at.toISOString(), kind: e.kind, detail: e.detail })),
     lessons: lessons.map((l) => ({
@@ -191,8 +189,22 @@ async function readMirrorRun(
       detail: l.detail,
       minutes: l.minutes,
     })),
-    links: links.map((l) => ({ kind: l.kind, issue: l.issue, open: l.open })),
+    links: await readLinks(db, row.issue),
   }, now)
+}
+
+/**
+ * The relations recorded from `issue`, at most {@link MAX_LINKS}: both engines' tables through
+ * {@link readRelations}, so a relation only the new engine recorded shows too. They are ordered by
+ * kind, then issue, by code unit: `issue` in another letter case must not move a relation.
+ */
+async function readLinks(sql: postgres.Sql, issue: string | null): Promise<RunLink[]> {
+  if (issue === null) return []
+  const byCodeUnit = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
+  const links = (await readRelations(sql, [issue]))
+    .map((relation) => ({ kind: relation.kind, issue: relation.to, open: relation.open }))
+  links.sort((a, b) => byCodeUnit(a.kind, b.kind) || byCodeUnit(a.issue, b.issue))
+  return links.slice(0, MAX_LINKS)
 }
 
 /** The new engine's event kinds the timeline shows, under the old engine's names. */
@@ -239,7 +251,7 @@ export async function readNewRun(
       detail: e.detail,
     })),
     lessons: [],
-    links: [],
+    links: await readLinks(sql, row.issue),
   }, now)
   return {
     ...page,

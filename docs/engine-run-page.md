@@ -117,7 +117,9 @@ new engine that is running. A run of the old instance has `stop: null` and `stop
 the page never offers to stop it. The admin app's page offers no stop. Times use the person's own
 format and time zone.
 
-A run of the new engine has no issue, title, parent, review rounds, CI wait, lessons or relations;
+A run's relations are those recorded from its issue in both engines' tables (`issue_links` and
+the mirror's `engine_issue_links`), each pair and kind once whatever its letter case, the new
+engine's row winning. A run of the new engine has no parent, review rounds, CI wait or lessons;
 its timeline holds its stop asks (its wrap-up request before the deadline among them), its handoff
 advice, its stop, its cost alert and its end.
 

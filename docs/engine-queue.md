@@ -208,10 +208,12 @@ The rest runs in one transaction; another tick running at the same time makes th
    and `p2-high` tooling candidates changed, or the plan is 7 days old. Otherwise the queue keeps
    its order: an issue raised from `p4-low` to `p3-medium` waits for the next plan. Before that,
    a live project's items whose stored merges landed leave merging ([Merges that
-   landed](#merges-that-landed)). Next, the pass reads the state of every issue a waiting item waits on in one GraphQL call (at most
-   100, the lowest ranks first; the rest count as open until a later tick) and records it in
-   `issue_links`, for each recorded link to that issue and for each waiting item's own, so the
-   report reads it with no GitHub call of its own. Then each waiting item whose issue changed on
+   landed](#merges-that-landed)). Next, the pass reads the state of every issue a waiting item waits on, then of the other
+   issue of each open `related` link in `issue_links` (the one recorded longest ago first), in one
+   GraphQL call (at most 100, the blockers first by the lowest ranks; the rest count as open until
+   a later tick) and records it in `issue_links`, for each recorded link to that issue of either
+   kind and for each waiting item's own, so the report and the run page read it with no GitHub
+   call of their own. Then each waiting item whose issue changed on
    GitHub after its row, every one of whose blockers that call found closed, one of whose JSR
    refs is published, or whose start date arrived (see [Condition wakes](#condition-wakes)) is
    queued again. A blocker GitHub cannot find counts as open. When the call fails, the pass logs

@@ -1559,6 +1559,20 @@ Deno.test(`a waiting item is queued again when what it waits on closes or its is
   })
 })
 
+Deno.test(`a recorded related link takes the other issue's closed state on the next tick`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, FINANCY, 1)
+    const fake = github(issue(1, [`p1-critical`]))
+    fake.views.set(`spy4x/seed#5`, { ...fake.view(issue(5), `spy4x/seed`), state: `CLOSED` })
+    await sql`INSERT INTO issue_links (from_issue, to_issue, kind, open, title, at)
+      VALUES (${`${FINANCY}#1`}, ${`spy4x/seed#5`}, 'related', true, 'Issue 5', ${NOW})`
+    await tick(deps(sql, fake))
+    expect(await sql`SELECT kind, open FROM issue_links`).toEqual([
+      { kind: `related`, open: false },
+    ])
+  })
+})
+
 const HEAD = `c`.repeat(40)
 const GATE_PR = `spy4x/rostok#5`
 

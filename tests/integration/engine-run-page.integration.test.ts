@@ -10,7 +10,7 @@ import { createOldEngine, OTHER_RUN_ID, RUN_ID } from "@server/engine-mirror/tes
 import { readWaiting } from "@server/engine-overview/waiting.ts"
 import { getRun as getMirroredRun } from "@server/engine-mirror/read.ts"
 import { RunEventKind } from "@server/engine-runs/run.ts"
-import { addEvent, insertRun } from "@server/engine-runs/store.ts"
+import { addEvent, insertRun, saveIssueLink } from "@server/engine-runs/store.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
 import {
@@ -167,6 +167,39 @@ Deno.test(`a finished run shows its report, its parent, its lessons and its issu
       order: [],
       relations: [],
     })
+  })
+})
+
+Deno.test(`a run's page shows the relations only the new engine recorded, its row winning over the mirror's`, async () => {
+  await withMirror(async (sql, app) => {
+    const at = new Date(`2026-11-11T21:50:00.000Z`)
+    await saveIssueLink(
+      sql,
+      `spy4x/seed#2`,
+      `spy4x/seed#9`,
+      { open: true, title: null },
+      at,
+      `related`,
+    )
+    // The mirror holds this pair as `related` with an unknown state; the own row knows it closed.
+    await saveIssueLink(
+      sql,
+      `spy4x/SEED#2`,
+      `spy4x/seed#1`,
+      { open: false, title: null },
+      at,
+      `related`,
+    )
+    expect((await readEngineRun(app, DONE_RUN_ID, NOW))?.links).toEqual([
+      { kind: `blocked_by`, issue: `spy4x/seed#3`, open: true },
+      { kind: `related`, issue: `spy4x/seed#1`, open: false },
+      { kind: `related`, issue: `spy4x/seed#9`, open: true },
+      { kind: `step_of`, issue: `spy4x/ringmaster#21`, open: false },
+    ])
+    await insertRun(sql, { ...RUN, issue: `spy4x/seed#2` })
+    expect((await readEngineRun(app, RUN.id, NOW))?.links).toContainEqual(
+      { kind: `related`, issue: `spy4x/seed#9`, open: true },
+    )
   })
 })
 

@@ -18,6 +18,7 @@ import { postAnswers, sqlCommentStore } from "./answer-comments.ts"
 import { applyAnswers, applyDone, readyAnswers } from "./answered.ts"
 import {
   anyIssueClosed,
+  BLOCKER_STATES_MAX,
   queueBlockers,
   refreshBlockers,
   replan,
@@ -102,6 +103,7 @@ import {
   readItems,
   readPlan,
   readRedStreaks,
+  readRelatedTargets,
   readReleaseSteps,
   recordLoadHold,
   recordParked,
@@ -528,7 +530,8 @@ async function buildQueue(
   const held = [...rows.items.values()].filter((item) => item.runId !== null)
     .map((item) => item.issue)
   const ours = resumable([...inputs.claimed, ...held], [...stale], inputs.running)
-  const refreshed = await refreshBlockers(rows, github)
+  const related = await readRelatedTargets(tx, BLOCKER_STATES_MAX)
+  const refreshed = await refreshBlockers(rows, github, related)
   if (refreshed.states) {
     const waiting = [...rows.items.values()].filter((item) => item.status === QueueStatus.Waiting)
     await saveBlockerStates(tx, waiting, refreshed.states, now)

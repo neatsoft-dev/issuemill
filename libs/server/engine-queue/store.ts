@@ -420,10 +420,25 @@ export async function lockTick(tx: postgres.TransactionSql): Promise<boolean> {
 export const BLOCKER_TITLE_MAX = 300
 
 /**
+ * The other issue of every open `related` link in `issue_links`, at most `limit`, the one recorded
+ * longest ago first, so {@link refreshBlockers} in `build.ts` reads their states too.
+ */
+export async function readRelatedTargets(
+  tx: postgres.TransactionSql,
+  limit: number,
+): Promise<string[]> {
+  const rows = await tx<{ ref: string }[]>`
+    SELECT min(to_issue) AS ref FROM issue_links WHERE kind = 'related' AND open
+     GROUP BY lower(to_issue) ORDER BY min(at), lower(to_issue) LIMIT ${limit}`
+  return rows.map((row) => row.ref)
+}
+
+/**
  * Records this tick's blocker `states` (lower-cased ref → state, {@link refreshBlockers} in
- * `build.ts`) in `issue_links` at `now`: every recorded "blocked by" link to a refreshed blocker
- * takes its state, and each of `waiting`'s links to one is recorded, so the report reads it with no
- * GitHub call of its own. A ref `states` lacks keeps what was recorded.
+ * `build.ts`) in `issue_links` at `now`: every recorded link to a refreshed issue, "blocked by" or
+ * "related", takes its state, and each of `waiting`'s links to one is recorded, so the report and
+ * the run page read it with no GitHub call of their own. A ref `states` lacks keeps what was
+ * recorded.
  */
 export async function saveBlockerStates(
   tx: postgres.TransactionSql,
@@ -433,7 +448,7 @@ export async function saveBlockerStates(
 ): Promise<void> {
   for (const [ref, state] of states) {
     await tx`UPDATE issue_links SET open = ${state.open}, at = ${now}
-      WHERE lower(to_issue) = ${ref} AND kind = 'blocked_by'`
+      WHERE lower(to_issue) = ${ref}`
   }
   for (const item of waiting) {
     for (const ref of item.waitsOn) {

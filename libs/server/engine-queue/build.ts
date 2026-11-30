@@ -151,18 +151,22 @@ export const BLOCKER_STATES_MAX = 100
 export type BlockerStates = ReadonlyMap<string, BlockerState>
 
 /**
- * The state of every issue a waiting item of `rows` waits on, read from GitHub in one call, at most
- * {@link BLOCKER_STATES_MAX} of them by the items' rank (the rest count as open until a later
- * tick). `null` and one line when the read fails, so nothing is recorded or queued again on it.
+ * The state of every issue a waiting item of `rows` waits on, then of each of `related` (the other
+ * issues of recorded `related` links), read from GitHub in one call, at most
+ * {@link BLOCKER_STATES_MAX} of them, the blockers first by the items' rank (the rest count as open
+ * until a later tick). `null` and one line when the read fails, so nothing is recorded or queued
+ * again on it.
  */
 export async function refreshBlockers(
   rows: Rows,
   github: Pick<GitHub, `blockerStates`>,
+  related: readonly string[] = [],
 ): Promise<{ states: BlockerStates | null; lines: string[] }> {
   const refs = new Map<string, string>()
   for (const item of waitingByRank(rows)) {
     for (const ref of issueRefs(item.waitsOn)) refs.set(ref.toLowerCase(), ref)
   }
+  for (const ref of related) if (!refs.has(ref.toLowerCase())) refs.set(ref.toLowerCase(), ref)
   try {
     const asked = [...refs.values()].slice(0, BLOCKER_STATES_MAX)
     return { states: await github.blockerStates(asked), lines: [] }
