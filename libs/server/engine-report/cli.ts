@@ -12,7 +12,14 @@ import { fitPush } from "@server/engine-pushes/fit.ts"
 import { NTFY_MAX_BYTES, PushKind } from "@server/engine-pushes/push.ts"
 import type { Pusher } from "@server/engine-pushes/send.ts"
 import { pushesLive } from "@server/engine-pushes/settings.ts"
-import { type Digest, digestText, type MemoryState, type Obstacle } from "./digest.ts"
+import {
+  type Digest,
+  digestText,
+  type DoneItem,
+  type GroupSection,
+  type MemoryState,
+  type Obstacle,
+} from "./digest.ts"
 import type { StoredDigest } from "./store.ts"
 
 /** What the command needs. */
@@ -26,6 +33,11 @@ export interface ReportCliDeps {
   memory?(): Promise<MemoryState | null>
   /** The worktrees with no PR and no recent commit (`idleWorktrees`); left out, they are skipped. */
   worktrees?(): Promise<string[]>
+  /**
+   * The group sections of the window, given its merged issues (`readGroupSections`); left out,
+   * or when it fails, the report has none.
+   */
+  groups?(since: Date, now: Date, done: readonly DoneItem[]): Promise<GroupSection[]>
   env: EnvReader
   push: Pusher
   /** Stores the digest a `--ntfy` run made and answers its id: see `storeDigest`. */
@@ -106,7 +118,10 @@ export async function main(
       deps.memory?.(),
       deps.worktrees?.(),
     ])
-    facts = { ...read, obstacles, memory, worktrees }
+    // The group sections are extra to the old engine's report: one that fails leaves them out.
+    const groups = await Promise.resolve().then(() => deps.groups?.(since, now, read.done))
+      .catch(() => undefined)
+    facts = { ...read, obstacles, memory, worktrees, ...groups ? { groups } : {} }
     text = digestText(facts)
   } catch (error) {
     return { code: 1, text: `the report could not be read: ${(error as Error).message}` }

@@ -27,7 +27,7 @@ from this instance as well:
   once, as the mirror's.
 - Today's spend and the sum of the group limits (item 2 below), the slowest steps, which the
   [transcript import](engine-import.md) writes (item 6 below), and, while a project is live, the
-  engine's own pause (item 7 below).
+  engine's own pause (item 7 below), and the groups with their limits and holds (item 8 below).
 
 The live instance pushes the report each morning ([The push](#the-push)). An instance without
 `ENGINE_PUSHES_LIVE=true` prints and stores it, and pushes nothing.
@@ -110,7 +110,15 @@ Then, in this order, each section only when it has something:
    steps.
 7. Whether the loop is paused, and why: the [engine's own pause](engine-pause.md) while any project
    is live, else the mirrored one.
-8. **Runs**: each run that started or ended in the window, or still runs, with its status (a handed
+8. **Groups**: one section per live group, by name, headed `Group <name>`: its runs of the window,
+   its merged issues and what those runs cost (`- 12 runs, 3 merged, $14.20 spent in the window`),
+   then its spend today against its own daily limit, with `, held` once the spend has reached it
+   (`- Today: $9.10 of $40, held`). A run counts for its project's group, else for the group of
+   the account it signed in as, as the [daily limits](engine-budget.md) count it; a new-engine
+   run's cost is its estimate until its cost is known. Last, a `No group` section counts the runs
+   and merged issues of no group, when there are any. The parity report compares the text without
+   these sections, which the old engine never wrote.
+9. **Runs**: each run that started or ended in the window, or still runs, with its status (a handed
    run reads `(handed to merge)`), cost, summary, PRs (as `PR owner/repo#n`), notes, what it needs
    from the owner, a reported injection, and what a running one does now.
 

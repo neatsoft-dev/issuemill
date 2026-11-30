@@ -133,6 +133,29 @@ export interface Digest {
   memory?: MemoryState | null
   /** The worktrees with no PR and no commit for 14 days, one line each; missing when not read. */
   worktrees?: string[]
+  /**
+   * One section per live group by name, then one for no group when it had a run or a merged
+   * issue (`readGroupSections`); missing when not read, as the parity report's facts are.
+   */
+  groups?: GroupSection[]
+}
+
+/** One group's share of the window, for its section of the report. */
+export interface GroupSection {
+  /** The group's name; `null` for the projects and runs of no group. */
+  name: string | null
+  /** The window's runs of its projects. */
+  runs: number
+  /** The window's done queue issues of its projects. */
+  merged: number
+  /** What those runs cost, in millionths of a dollar; a run of unknown cost counts 0. */
+  windowMicros: number
+  /** Its spend today as its daily limit counts it, in millionths of a dollar; 0 for no group. */
+  todayMicros: number
+  /** Its daily limit in whole dollars; 0 for no group. */
+  limitUsd: number
+  /** Whether its spend today has reached its daily limit; false for no group. */
+  held: boolean
 }
 
 /** The memory checkout's uncommitted changes and the commits it lacks from `origin/main`. */
@@ -384,6 +407,25 @@ function bottlenecks(d: Digest): string[] {
   return out
 }
 
+/**
+ * One section per group: its header, then its runs, merged issues and spend of the window, then,
+ * for a named group, its spend today against its daily limit and whether it is held. A group name
+ * is the owner's, but whitespace in it reads as one space, so it cannot start a line of its own.
+ * Empty when the groups were not read.
+ */
+export function groupSections(groups: readonly GroupSection[] | undefined): string[] {
+  return (groups ?? []).flatMap((group) => [
+    ``,
+    group.name === null ? `No group` : `Group ${group.name.replace(/\s+/g, ` `).trim()}`,
+    `- ${group.runs} run${group.runs === 1 ? `` : `s`}, ${group.merged} merged, ${
+      dollars(group.windowMicros)
+    } spent in the window`,
+    ...group.name === null ? [] : [
+      `- Today: ${dollars(group.todayMicros)} of $${group.limitUsd}${group.held ? `, held` : ``}`,
+    ],
+  ])
+}
+
 /** Each run of the window with its cost, answer, PRs, notes, asks and current activity. */
 function runs(d: Digest): string[] {
   if (d.runs.length === 0) return []
@@ -416,8 +458,8 @@ function runs(d: Digest): string[] {
 /**
  * The report: how the lead runs ended, then achievements, spend against the group limits' sum and the
  * goal metric, failures, waiting items with what they wait on, open `p1-tooling` obstacles,
- * bottlenecks, whether the loop is paused, and each run of the window with its notes. What a run
- * wrote is quoted with its id (see {@link quoted}).
+ * bottlenecks, whether the loop is paused, one section per group when they were read, and each run
+ * of the window with its notes. What a run wrote is quoted with its id (see {@link quoted}).
  */
 export function digestText(d: Digest): string {
   return [
@@ -433,6 +475,7 @@ export function digestText(d: Digest): string {
     ...bottlenecks(d),
     ``,
     d.paused ? `The loop is paused: ${quoted(null, d.paused)}` : `The loop is running.`,
+    ...groupSections(d.groups),
     ...runs(d),
   ].join(`\n`)
 }

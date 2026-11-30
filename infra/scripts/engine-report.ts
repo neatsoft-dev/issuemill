@@ -16,6 +16,7 @@ import { runCommand } from "@spy4x/platform/server/run-command"
 import { idleWorktrees, sweptRepos } from "../../libs/server/engine-queue/close-out.ts"
 import type { Exec } from "../../libs/server/engine-queue/github.ts"
 import { main as reportCli } from "../../libs/server/engine-report/cli.ts"
+import { readGroupSections } from "../../libs/server/engine-report/groups.ts"
 import { memoryDir, readMemory } from "../../libs/server/engine-report/memory.ts"
 import { readObstacles } from "../../libs/server/engine-report/obstacles.ts"
 import { readDigest } from "../../libs/server/engine-report/read.ts"
@@ -58,6 +59,7 @@ export async function main(args: string[]): Promise<number> {
         if (!home) return [`the worktrees could not be read: HOME is not set`]
         return idleWorktrees({ exec, home, now: () => new Date(), repos: () => sweptRepos(sql) })
       },
+      groups: (since, now, done) => readGroupSections(sql, since, now, done),
       env: processEnv,
       push: hostPusher(sql, processEnv),
       store: (digest) => storeDigest(sql, digest),

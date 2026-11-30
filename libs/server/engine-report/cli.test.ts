@@ -218,6 +218,40 @@ Deno.test(`a failed read exits with 1 and stores and pushes nothing`, async () =
   expect(w.pushes).toEqual([])
 })
 
+Deno.test(`the group sections reach the report and its stored facts, read with the merged issues`, async () => {
+  const w = world()
+  const asked: unknown[] = []
+  const groups = [{
+    name: `Main`,
+    runs: 1,
+    merged: 0,
+    windowMicros: 0,
+    todayMicros: 0,
+    limitUsd: 40,
+    held: false,
+  }]
+  w.deps.groups = (since, now, done) => {
+    asked.push({ since, now, done })
+    return Promise.resolve(groups)
+  }
+  const outcome = await main([`--since`, `6h`, `--ntfy`], w.deps)
+  expect(asked).toEqual([{ since: w.reads[0].since, now: NOW, done: FULL.done }])
+  expect(outcome.text).toContain(`\n\nGroup Main\n- 1 run, 0 merged, $0.00 spent in the window\n`)
+  expect(w.stored[0].facts.groups).toEqual(groups)
+})
+
+Deno.test(`a group reader that fails leaves the report whole, without group sections`, async () => {
+  for (
+    const fail of [() => Promise.reject(new Error(`no groups`)), () => {
+      throw new Error(`no`)
+    }]
+  ) {
+    const w = world()
+    w.deps.groups = fail
+    expect(await main([`--since`, `6h`], w.deps)).toEqual({ code: 0, text: FULL_TEXT })
+  }
+})
+
 Deno.test(`the memory checkout's state reaches the report's obstacles`, async () => {
   const w = world({}, QUIET)
   w.deps.memory = () => Promise.resolve({ dirty: 2, behind: 0 })

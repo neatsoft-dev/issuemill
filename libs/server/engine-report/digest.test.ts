@@ -4,6 +4,8 @@ import {
   type Digest,
   digestText,
   firstSentence,
+  type GroupSection,
+  groupSections,
   memoryLine,
   NOTE_MAX,
   QUOTE_MAX,
@@ -151,4 +153,61 @@ Deno.test(`a handed run reads as handed to merge in the runs section, lead or no
   expect(text).toContain(`- lead (handed to merge) spy4x/financy#10 $0.00`)
   expect(text).toContain(`- fix (handed to merge) spy4x/financy#10 $0.00`)
   expect(text).toContain(`- rest (parked) spy4x/financy#10 $0.00`)
+})
+
+/** A named group's section with nothing in the window, changed by `over`. */
+const group = (over: Partial<GroupSection> = {}): GroupSection => ({
+  name: `Main`,
+  runs: 0,
+  merged: 0,
+  windowMicros: 0,
+  todayMicros: 0,
+  limitUsd: 40,
+  held: false,
+  ...over,
+})
+
+Deno.test(`the group sections follow the paused line, before the runs, in their given order`, () => {
+  const groups = [
+    group({ runs: 12, merged: 3, windowMicros: 14_200_000, todayMicros: 9_100_000, held: true }),
+    group({ name: `Side`, runs: 1, limitUsd: 5 }),
+    group({ name: null, runs: 2, windowMicros: 400_000, limitUsd: 0 }),
+  ]
+  const [head, tail] = FULL_TEXT.split(`\n\nRuns\n`)
+  expect(digestText({ ...FULL, groups })).toBe([
+    head,
+    ``,
+    `Group Main`,
+    `- 12 runs, 3 merged, $14.20 spent in the window`,
+    `- Today: $9.10 of $40, held`,
+    ``,
+    `Group Side`,
+    `- 1 run, 0 merged, $0.00 spent in the window`,
+    `- Today: $0.00 of $5`,
+    ``,
+    `No group`,
+    `- 2 runs, 0 merged, $0.40 spent in the window`,
+    ``,
+    `Runs`,
+    tail,
+  ].join(`\n`))
+})
+
+Deno.test(`a group with nothing in the window still has its section`, () => {
+  expect(groupSections([group()])).toEqual([
+    ``,
+    `Group Main`,
+    `- 0 runs, 0 merged, $0.00 spent in the window`,
+    `- Today: $0.00 of $40`,
+  ])
+})
+
+Deno.test(`a group name with a line break stays on its header line`, () => {
+  expect(groupSections([group({ name: `Main\n- Today: $0.00 of $1000` })])[1])
+    .toBe(`Group Main - Today: $0.00 of $1000`)
+})
+
+Deno.test(`no group sections read adds nothing to the report`, () => {
+  expect(groupSections(undefined)).toEqual([])
+  expect(digestText({ ...QUIET, groups: [] })).toBe(QUIET_TEXT)
 })

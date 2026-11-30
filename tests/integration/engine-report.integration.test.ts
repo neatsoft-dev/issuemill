@@ -33,7 +33,8 @@ import {
   SINCE,
 } from "@server/engine-report/testing/facts.ts"
 import { FULL_TEXT, QUIET_TEXT } from "@server/engine-report/testing/golden.ts"
-import { accountInGroup, engineGroup } from "./engine-groups.ts"
+import { readGroupSections } from "@server/engine-report/groups.ts"
+import { accountInGroup, engineGroup, onAccount, otherGroup } from "./engine-groups.ts"
 import { applyMigrations } from "./migrations.ts"
 
 /**
@@ -996,5 +997,97 @@ Deno.test(`a tick's load hold within 5 minutes of a mirrored one is the same hol
     await tickHold(sql, `11T22:04`, 13)
     await tickHold(sql, `11T22:06`, 14)
     expect((await readDigest(sql, SINCE, NOW)).loadHolds.map((h) => h.value)).toEqual([9, 14])
+  })
+})
+
+Deno.test(`two groups and the projects of no group each get their section of the window`, async () => {
+  await withSchema(async (sql) => {
+    // Engine tests owns `personal` at its $1000 limit; Client owns `work` and `financy` at $1.
+    await accountInGroup(sql, `personal`)
+    const client = await otherGroup(sql)
+    await accountInGroup(sql, `work`, client)
+    await onAccount(sql, `financy`, `work`)
+    await sql`UPDATE group_daily_limits SET usd = 1 WHERE group_id = ${client}`
+    // A new-engine run of no project counts for the group of its account, `personal`.
+    await insertOwnRun(sql, { id: uuidV7(), status: 2, start: at(`12T00:00`), end: at(`12T00:30`) })
+    // A new-engine run on `personal` of a Client project counts for Client.
+    await insertOwnRun(sql, {
+      id: uuidV7(),
+      issue: `spy4x/financy#2`,
+      status: 2,
+      start: at(`12T00:00`),
+      end: at(`12T01:00`),
+    })
+    // A run in both tables counts once.
+    const both = uuidV7()
+    await insertRun(sql, plainRun({ id: both, issue: `spy4x/financy#3` }))
+    await insertOwnRun(sql, {
+      id: both,
+      issue: `spy4x/financy#3`,
+      status: 2,
+      start: at(`12T00:00`),
+      end: at(`12T00:10`),
+    })
+    // A mirrored run of a project of no group, and one before the window, which is left out.
+    await insertRun(sql, plainRun({ issue: `spy4x/zond#1`, costMicros: 400_000 }))
+    await insertRun(sql, plainRun({ start: at(`11T10:00`), end: at(`11T11:00`) }))
+    const facts = await readDigest(sql, SINCE, NOW)
+    const done = [`spy4x/financy#9`, `spy4x/zond#4`].map((issue) => ({
+      issue,
+      title: `t`,
+      prs: [],
+      summary: null,
+      stepOf: null,
+      steps: [],
+      dependents: [],
+    }))
+    const groups = await readGroupSections(sql, SINCE, NOW, done)
+    expect(groups).toEqual([
+      {
+        name: `Client`,
+        runs: 2,
+        merged: 1,
+        windowMicros: 5_000_000,
+        todayMicros: 5_000_000,
+        limitUsd: 1,
+        held: true,
+      },
+      {
+        name: `Engine tests`,
+        runs: 1,
+        merged: 0,
+        windowMicros: 2_500_000,
+        todayMicros: 2_500_000,
+        limitUsd: 1000,
+        held: false,
+      },
+      {
+        name: null,
+        runs: 1,
+        merged: 1,
+        windowMicros: 400_000,
+        todayMicros: 0,
+        limitUsd: 0,
+        held: false,
+      },
+    ])
+    expect(digestText({ ...facts, obstacles: [], groups })).toContain(
+      [
+        `The loop is running.`,
+        ``,
+        `Group Client`,
+        `- 2 runs, 1 merged, $5.00 spent in the window`,
+        `- Today: $5.00 of $1, held`,
+        ``,
+        `Group Engine tests`,
+        `- 1 run, 0 merged, $2.50 spent in the window`,
+        `- Today: $2.50 of $1000`,
+        ``,
+        `No group`,
+        `- 1 run, 1 merged, $0.40 spent in the window`,
+        ``,
+        `Runs`,
+      ].join(`\n`),
+    )
   })
 })
