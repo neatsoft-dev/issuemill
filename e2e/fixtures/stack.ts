@@ -8,9 +8,18 @@ import {
 import { gotoApp, signIn } from "./app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { signUpWithCode } from "./sign-up.ts"
-import { mayTryAgain, WARM_ATTEMPTS, WARM_BUDGET, WARM_TIMEOUT, warmUpFailure } from "./warm-up.ts"
+import {
+  errorText,
+  mayTryAgain,
+  WARM_ATTEMPTS,
+  WARM_BUDGET,
+  WARM_TIMEOUT,
+  warmUpFailure,
+} from "./warm-up.ts"
 
 const WARM_PASSWORD = "Passw0rd!"
+/** The administrator's role number that `/api/test/set-role` takes. */
+const ADMIN = 4
 
 /**
  * Signs in and loads every screen of the signed-in app once, in `context`. One note in the
@@ -37,6 +46,18 @@ async function browseApp(context: BrowserContext, email: string, headers: Record
   await gotoApp(page, "/notes", page.locator("[data-e2e=note-new]"))
   await gotoApp(page, `/notes/${noteId}`, page.locator("[data-e2e=note-title]"))
   await gotoApp(page, "/profile/account", page.locator("[data-e2e=email-current]"))
+  // Ringmaster's pages, which only an operator sees; sign-in has landed on Now already. Each waits
+  // for its first read of the engine, the part the Ringmaster specs hit first.
+  await gotoApp(
+    page,
+    "/runs",
+    page.locator("[data-e2e=runs-empty], [data-e2e=runs-filters]").first(),
+  )
+  await gotoApp(
+    page,
+    "/chat",
+    page.locator("[data-e2e=chat-list], [data-e2e=chat-list-empty]").first(),
+  )
   await page.waitForLoadState("networkidle")
 }
 
@@ -68,6 +89,12 @@ async function warmUp(browser: Browser, api: APIRequestContext, baseURL: string,
     data: { email, password: WARM_PASSWORD },
   })
   if (!signUp.ok()) throw new Error(`warm-up sign-up failed: ${signUp.status()}`)
+  // An administrator, as the Ringmaster specs sign up: below operator, `/chat` and the other
+  // Ringmaster pages send the person home and warm nothing.
+  const promoted = await api.post("/api/test/set-role", { data: { login: email, role: ADMIN } })
+  if (!promoted.ok()) {
+    throw new Error(`warm-up set-role failed: ${promoted.status()} ${await promoted.text()}`)
+  }
   try {
     for (let attempt = 1;; attempt++) {
       const context = await browser.newContext({ baseURL })
@@ -83,9 +110,9 @@ async function warmUp(browser: Browser, api: APIRequestContext, baseURL: string,
         await browseApp(context, email, headers)
         break
       } catch (error) {
-        const reason = error instanceof Error ? error.message.split("\n")[0] : String(error)
         const elapsed = Date.now() - started
-        if (!mayTryAgain(attempt, elapsed)) throw warmUpFailure(attempt, elapsed, reason)
+        if (!mayTryAgain(attempt, elapsed)) throw warmUpFailure(attempt, elapsed, error)
+        const reason = errorText(error).split("\n")[0]
         console.warn(`warm-up attempt ${attempt} of ${WARM_ATTEMPTS} failed, again: ${reason}`)
       } finally {
         clearTimeout(deadline)

@@ -9,7 +9,7 @@ export const WARM_ATTEMPTS = 3
 export const WARM_TIMEOUT = 90_000
 
 /**
- * How long the whole warm-up may take, from its first request. An attempt loads seven pages, and
+ * How long the whole warm-up may take, from its first request. An attempt loads nine pages, and
  * each may wait `WARM_TIMEOUT` twice, so attempts alone could take far longer than any fixture
  * timeout. The warm-up stops itself at this deadline and says why; the fixture's own timeout sits
  * a little above it.
@@ -24,13 +24,21 @@ export function mayTryAgain(attempt: number, elapsed: number): boolean {
   return attempt < WARM_ATTEMPTS && WARM_BUDGET - elapsed >= WARM_TIMEOUT
 }
 
-/** The warm-up's last error, which names a busy machine as the likely cause and the way out. */
-export function warmUpFailure(attempts: number, elapsed: number, last: string): Error {
+/** The whole message of `error`, every line of it, or the thrown value itself as text. */
+export function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * The warm-up's last error, which names a busy machine as the likely cause and the way out. It
+ * keeps the whole of `last`: the page errors, requests and console that `gotoApp` added to it.
+ */
+export function warmUpFailure(attempts: number, elapsed: number, last: unknown): Error {
   return new Error(
     `The dev server's warm-up failed after ${attempts} of ${WARM_ATTEMPTS} attempts in ` +
       `${Math.round(elapsed / 1000)} s (its limit is ${WARM_BUDGET / 1000} s, ` +
       `${WARM_TIMEOUT / 1000} s per page). A busy machine makes Vite's first compile of a page ` +
       `this slow: run again when the load falls, or with E2E_SPA=built, which compiles nothing.` +
-      `\nThe last attempt: ${last}`,
+      `\nThe last attempt: ${errorText(last)}`,
   )
 }

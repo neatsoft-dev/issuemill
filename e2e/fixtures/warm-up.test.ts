@@ -1,6 +1,16 @@
 import { expect } from "@std/expect"
 import { mayTryAgain, WARM_ATTEMPTS, WARM_BUDGET, WARM_TIMEOUT, warmUpFailure } from "./warm-up.ts"
 
+Deno.test(`the warm-up's failure keeps every line of the last error, not only its first`, () => {
+  const last = new Error(
+    `locator.waitFor: Timeout 90000ms exceeded.\nAttempt 1 of /chat.` +
+      `\nFailed requests (1):\nhttp://app.localhost/api/engine/chats net::ERR_ABORTED` +
+      `\nConsole (1):\nerror: chat list failed`,
+  )
+  const { message } = warmUpFailure(3, 300_000, last)
+  expect(message).toContain(`The last attempt: ${last.message}`)
+})
+
 Deno.test(`the warm-up tries again while attempts and time for one more page are left`, () => {
   expect(mayTryAgain(1, 0)).toBe(true)
   expect(mayTryAgain(WARM_ATTEMPTS - 1, WARM_BUDGET - WARM_TIMEOUT)).toBe(true)
