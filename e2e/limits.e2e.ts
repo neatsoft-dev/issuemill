@@ -278,6 +278,18 @@ test.describe("the Limits page", () => {
 
       // The lead ceiling saves at each step, with a toast whose Undo puts the old value back.
       const ceiling = page.getByRole("spinbutton", { name: "Lead ceiling" })
+      // On a phone the stepper sits under the ceiling's help text; from `sm` up, beside it.
+      const help = page.locator("[data-e2e=limits-ceiling-help]")
+      const ceilingBelowHelp = async () => {
+        const [text, stepper] = [await help.boundingBox(), await ceiling.boundingBox()]
+        return stepper!.y >= text!.y + text!.height
+      }
+      expect(await ceilingBelowHelp(), `the ceiling stepper is under its text at 390 px`).toBe(true)
+      await page.setViewportSize({ width: 1024, height: 1200 })
+      expect(await ceilingBelowHelp(), `the ceiling stepper is beside its text at 1024 px`).toBe(
+        false,
+      )
+      await page.setViewportSize({ width: 390, height: 1200 })
       const from = before.ceiling
       const to = from >= 99 ? from - 1 : from + 1
       await ceiling.focus()

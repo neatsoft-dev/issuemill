@@ -514,6 +514,7 @@ function EngineList(
             aria-describedby={describedBy(online, ceilingState.message, `${CEILING_ID}-message`)}
           />
         }
+        stack
         dataE2E="limits-ceiling-row"
       />
     </SettingList>

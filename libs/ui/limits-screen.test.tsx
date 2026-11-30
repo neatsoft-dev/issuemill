@@ -801,6 +801,12 @@ describe(`The engine group`, () => {
       `The most lead runs at once across every project. Off: no ceiling.`,
     )
     expect(one(`limits-ceiling-help`)?.getAttribute(`dir`)).toBe(`auto`)
+    // On a phone the stepper goes under the help text; from `sm` it sits beside it. The pause
+    // button is narrow, so its row keeps it beside the status.
+    expect(one(`limits-ceiling-row`)?.className.split(` `)).toEqual(
+      expect.arrayContaining([`grid-cols-1`, `sm:grid-cols-[minmax(0,1fr)_auto]`]),
+    )
+    expect(one(`limits-pause-row`)?.className.split(` `)).not.toContain(`grid-cols-1`)
     await mount({ engine: { pause: null, ceiling: 0 } })
     expect(ceiling()?.getAttribute(`aria-valuetext`)).toBe(`Off`)
   })

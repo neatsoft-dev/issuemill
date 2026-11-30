@@ -37,7 +37,8 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
     one the banner may show. A landed change toasts "Engine paused." or "Engine resumed.", with no
     Undo: the dialog is the guard.
   - **Lead ceiling**: a stepper from Off (0) to 99, saved at each step like a lead limit, with a
-    toast "Lead ceiling set to N." and Undo, which focuses the stepper again.
+    toast "Lead ceiling set to N." and Undo, which focuses the stepper again. On a phone the
+    stepper sits under its help text, so the text uses the row's full width.
 - **Load hold**, second: one read-only row with the five limits at which the engine holds new
   runs ([Set the load limits](engine-queue.md#set-the-load-limits)): "Hold every new run: CPU above
   40% · CI above 4", "Only the focus project: CPU above 20% · CI above 2" and "Finishing runs
