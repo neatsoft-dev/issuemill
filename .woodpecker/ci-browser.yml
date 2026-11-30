@@ -150,10 +150,15 @@ steps:
     # page scored 0.74 to 0.97 on code that scores 0.99 on an idle machine. ci.yml's steps run in
     # another workflow and may still share the host with it. It builds the MPA itself, so it
     # measures no leftover of an earlier step.
-    # A pull request measures only the pages in apps/mpa/lighthouse/quick.ts, one run each
-    # (`LIGHTHOUSE_PAGES=quick`, #876), against the same scores: 1.3 minutes in its first run
-    # (#877). The nightly run and a tag measure every page three times, which took a median of
-    # 13.4 minutes: the full run is nightly, so a speed regression shows on `main` within a day.
+    # A pull request measures only the pages in apps/mpa/lighthouse/quick.ts
+    # (`LIGHTHOUSE_PAGES=quick`, #876), also three times each against the median: one run each
+    # failed pages no change touched on a loaded host (spy4x/ringmaster#554). The median still
+    # failed at load 110, so when none of the files in `CI_PIPELINE_FILES` feeds a page
+    # (`feedsPages` in quick.ts: apps/mpa, libs/ui, the manifests, the lockfile and this file),
+    # performance only warns; accessibility, best practices and SEO always fail the step, and an
+    # unknown file list keeps performance failing too. The nightly run and
+    # a tag measure every page three times, which took a median of 13.4 minutes: the full run is
+    # nightly, so a speed regression shows on `main` within a day.
     # A pull request runs it only when it changes a file the built website comes from (#821): the
     # MPA, what its module graph imports (libs/ui, libs/domain, four libs/server members, the
     # catalogs, the guides docs-list.ts publishes), the two API files of its stand-in blog API, and

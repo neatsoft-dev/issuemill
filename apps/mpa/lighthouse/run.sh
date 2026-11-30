@@ -3,7 +3,8 @@
 # lighthouserc.json must score, in Lighthouse mobile, at least 95 for performance and 100 for
 # accessibility, best practices and SEO, the median of three runs ("Design gate" in the global
 # agent rules). `LIGHTHOUSE_PAGES=quick`, which pull requests set (.woodpecker/ci-browser.yml), measures
-# only the pages in quick.ts, one run each, against the same scores; `all`, the default, measures
+# only the pages in quick.ts, with the same three runs and scores, except that performance only
+# warns when none of the pull request's changed files feeds a page (quick.ts, `feedsPages`); `all`, the default, measures
 # every page. Starts the blog API stand-in (blog-api.ts) on 48412, the built MPA (`deno task
 # mpa:build` first) on port 48410, nginx with gzip in front of it on 48411 (nginx.conf), and
 # Lighthouse CI. Reports land in .lighthouseci/.
@@ -76,7 +77,9 @@ wait_for nginx "${PIDS[-1]}" http://127.0.0.1:48411/health
 CONFIG="$HERE/lighthouserc.json"
 if [ "$PAGES" = quick ]; then
   CONFIG="$SCRATCH/lighthouserc.json"
-  deno run --allow-read="$HERE" --allow-write="$CONFIG" "$HERE/quick.ts" "$HERE/lighthouserc.json" "$CONFIG"
+  # Woodpecker's list of the pull request's changed files decides whether performance fails the
+  # run or only warns (quick.ts, `quickConfig`); without it, performance fails.
+  deno run --allow-read="$HERE" --allow-write="$CONFIG" "$HERE/quick.ts" "$HERE/lighthouserc.json" "$CONFIG" "${CI_PIPELINE_FILES:-}"
 fi
 
 # Outside deno.lock: Lighthouse CI's own dependencies include the npm `uuid` package, which
