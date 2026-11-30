@@ -107,7 +107,7 @@ The daily retro, in this order:
    which makes a plain query read only: it stops an accidental write, not a deliberate one such as
    `BEGIN READ WRITE`, so the brief forbids anything but one `SELECT`), `{{state}}` the engine's runs folder (`ENGINE_RUNS_DIR`) and
    `{{lessonKinds}}` the kinds a run is told to use, then `## Open lessons by kind` and
-   `## Commands`, which names `deno task engine:agent-run` (`note`, `link` and `lesson`),
+   `## Commands`, which names `deno task engine:agent-run` (`note`, `link`, `push` and `lesson`),
    `deno task engine:lesson` and `deno task engine:experiment`.
 4. It starts the run `retro` through the run lifecycle: mode `read`, `opus` at effort `high`, in
    `~/apps/ringmaster-next`, with a one-hour deadline, a $10 budget and 150 turns. A read run asks

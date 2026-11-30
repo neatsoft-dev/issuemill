@@ -9,7 +9,10 @@ import { ghCli } from "@server/engine-queue/github.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { main as agentRun, USAGE } from "@server/engine-runs/agent-run.ts"
 import { type EngineDeps, start } from "@server/engine-runs/lifecycle.ts"
-import { RunEventKind } from "@server/engine-runs/run.ts"
+import { type Push, PushKind, type PushOutcome } from "@server/engine-pushes/push.ts"
+import type { Pusher } from "@server/engine-pushes/send.ts"
+import { sendRunPushes } from "@server/engine-runs/push-request.ts"
+import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
 import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import { applyMigrations } from "./migrations.ts"
@@ -367,10 +370,97 @@ Deno.test(`lesson answers the lesson command's own exit code for a refusal`, asy
 
 Deno.test(`an unknown or missing subcommand gets the usage refusal`, async () => {
   await withSchema(async (sql) => {
-    for (const args of [[`push`, `hello`], [], [`NOTE`, `hello`]]) {
+    for (const args of [[`pull`, `hello`], [], [`NOTE`, `hello`]]) {
       const outcome = await run(sql, args)
       expect(outcome.code).toBe(1)
       expect(outcome.body).toEqual({ success: false, error: `unknown command\n${USAGE}` })
     }
+  })
+})
+
+/** A pusher that records each push it is given and answers `outcome`. */
+function recordingPusher(outcome: PushOutcome = { sent: true, detail: `sent to the test topic` }) {
+  const calls: { push: Push; runId: string | null }[] = []
+  const push: Pusher = (push, runId) => {
+    calls.push({ push, runId })
+    return Promise.resolve(outcome)
+  }
+  return { calls, push }
+}
+
+const pushEvents = (sql: postgres.Sql) =>
+  sql`SELECT kind, detail FROM run_events
+    WHERE kind IN (${RunEventKind.PushRequest}, ${RunEventKind.PushSent}) ORDER BY id`
+
+Deno.test(`push records a request the run's supervisor sends once, about that run`, async () => {
+  await withSchema(async (sql) => {
+    const id = await aRun(sql)
+    const outcome = await run(sql, [`push`, `Deploy done`, `seed is on v2`], id)
+    expect(outcome).toEqual({
+      code: 0,
+      body: { success: true, output: `asked: the run's supervisor sends it` },
+    })
+    const pusher = recordingPusher()
+    await sendRunPushes({ sql, push: pusher.push, now: () => T0 }, id)
+    await sendRunPushes({ sql, push: pusher.push, now: () => T0 }, id)
+    expect(pusher.calls).toEqual([
+      { push: { kind: PushKind.Good, title: `Deploy done`, body: `seed is on v2` }, runId: id },
+    ])
+    const [request] = await sql`SELECT id FROM run_events WHERE kind = ${RunEventKind.PushRequest}`
+    expect((await pushEvents(sql)).map((event) => event.kind)).toEqual([
+      RunEventKind.PushRequest,
+      RunEventKind.PushSent,
+    ])
+    expect((await pushEvents(sql))[1].detail).toBe(`${request.id} sent to the test topic`)
+  })
+})
+
+Deno.test(`push --urgent asks for an urgent push`, async () => {
+  await withSchema(async (sql) => {
+    const id = await aRun(sql)
+    expect((await run(sql, [`push`, `--urgent`, `seed: alert`, `CI is red`], id)).code).toBe(0)
+    const pusher = recordingPusher()
+    await sendRunPushes({ sql, push: pusher.push, now: () => T0 }, id)
+    expect(pusher.calls.map((call) => call.push.kind)).toEqual([PushKind.Urgent])
+  })
+})
+
+Deno.test(`a push the engine did not send is recorded as handled and not tried again`, async () => {
+  await withSchema(async (sql) => {
+    const id = await aRun(sql)
+    expect((await run(sql, [`push`, `Title`, `body`], id)).code).toBe(0)
+    const held = recordingPusher({ sent: false, detail: `held: 3 good-news pushes went out today` })
+    await sendRunPushes({ sql, push: held.push, now: () => T0 }, id)
+    await sendRunPushes({ sql, push: held.push, now: () => T0 }, id)
+    expect(held.calls.length).toBe(1)
+    const [, sent] = await pushEvents(sql)
+    expect(sent.detail).toMatch(/ held: 3 good-news pushes went out today$/)
+  })
+})
+
+Deno.test(`push for a run that ended or names no run is refused and writes nothing`, async () => {
+  await withSchema(async (sql) => {
+    const id = await aRun(sql)
+    await sql`UPDATE runs SET status = ${RunStatus.Done}, ended_at = ${T0} WHERE id = ${id}`
+    const missing = uuidV7()
+    for (const runId of [id, missing]) {
+      const outcome = await run(sql, [`push`, `Title`, `body`], runId)
+      expect(outcome).toEqual({
+        code: 1,
+        body: { success: false, error: `no running run ${runId}` },
+      })
+    }
+    expect(await pushEvents(sql)).toEqual([])
+  })
+})
+
+Deno.test(`a run's supervisor sends only its own run's pushes`, async () => {
+  await withSchema(async (sql) => {
+    const mine = await aRun(sql)
+    const other = await aRun(sql)
+    expect((await run(sql, [`push`, `Other`, `body`], other)).code).toBe(0)
+    const pusher = recordingPusher()
+    await sendRunPushes({ sql, push: pusher.push, now: () => T0 }, mine)
+    expect(pusher.calls).toEqual([])
   })
 })

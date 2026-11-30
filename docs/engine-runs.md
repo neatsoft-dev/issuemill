@@ -199,9 +199,15 @@ deno task engine:agent-run note "Waiting on CI"
 | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `note <text...>`                                  | Adds a `note` to the run's timeline, cut to 500 characters, and sets its activity, cut to 300        |
 | `link <owner/repo#n> --blocked-by <owner/repo#n>` | Makes the second issue block the first on GitHub, unless it already does, and records it in `issue_links` |
+| `push [--urgent] <title> <body>`                  | Asks for one push about the run, urgent with `--urgent`, else good news; the run's supervisor sends it |
 | `lesson ...`                                      | The same as [`engine:lesson`](engine-lessons.md#enginelesson)                                        |
 
 `note` is refused outside a run: without a valid `ENGINE_RUN_ID`, or with an id that names no run.
+`push` checks its title and body as [`engine:push`](engine-pushes.md#enginepush) does and is
+refused outside a running run. It records a `PushRequest` run event and sends nothing itself, so
+the task never reads the account tokens file. The run's supervisor sends it within 5 seconds, or
+right after `claude` exits, through the engine's push path (daily cap, guard, secret scan), then
+records a `PushSent` event with what came of it: a push the cap held is not tried again.
 `link` checks both references before it calls `gh`, and refuses an issue linked to itself. When `gh`
 fails, the error starts with `link failed` and nothing is recorded; running it again is safe.
 Settling a waiting run writes the same links for its `waits_on`

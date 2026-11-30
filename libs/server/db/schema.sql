@@ -2264,7 +2264,7 @@ CREATE TABLE run_events (
     -- 13 message delivered.
     kind INT2 NOT NULL,
     detail TEXT NOT NULL,
-    CONSTRAINT run_events_kind_check CHECK (kind BETWEEN 1 AND 13)
+    CONSTRAINT run_events_kind_check CHECK (kind BETWEEN 1 AND 15)
 );
 
 CREATE INDEX run_events_by_run ON run_events (run_id, kind, id);

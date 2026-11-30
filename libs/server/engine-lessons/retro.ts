@@ -48,7 +48,7 @@ export const RETRO_DATABASE =
 
 /** The brief's `## Commands` line. */
 export const RETRO_COMMANDS =
-  `agent-run is \`deno task engine:agent-run\`, with the commands note, link and lesson; ` +
+  `agent-run is \`deno task engine:agent-run\`, with the commands note, link, push and lesson; ` +
   `lessons are also \`deno task engine:lesson\`; ` +
   `a decision row is \`deno task engine:experiment "<row>"\``
 

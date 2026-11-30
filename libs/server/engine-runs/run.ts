@@ -51,6 +51,10 @@ export enum RunEventKind {
   MessageRequest = 12,
   /** The supervisor wrote a message to the message file; the detail is its request's event id. */
   MessageDelivered = 13,
+  /** The run asked for a push with `engine:agent-run push`; the detail is the push as JSON. */
+  PushRequest = 14,
+  /** The supervisor handled a push request; the detail is its event id and what came of it. */
+  PushSent = 15,
 }
 
 /** The lowercase name of each status, as the CLI prints it. */

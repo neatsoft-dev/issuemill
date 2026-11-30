@@ -41,6 +41,7 @@ import { failurePauseReason } from "@server/engine-runs/failure-pause.ts"
 import { readOwnPause } from "@server/engine-queue/own-settings.ts"
 import { setPause } from "@server/engine-settings/pause.ts"
 import { deliverMessages, messageFile, messageText } from "@server/engine-runs/message-request.ts"
+import { askPush } from "@server/engine-runs/push-request.ts"
 import { readRunStop, recordStop } from "@server/engine-runs/stop-request.ts"
 import {
   addEvent,
@@ -2014,5 +2015,17 @@ Deno.test(`run messages: the supervisor delivers a message while claude runs`, a
     await supervise(w.deps, id)
     expect(w.files.text(path)).toContain(`steer`)
     expect(await delivered(sql, id)).toEqual([messageId])
+  })
+})
+
+Deno.test(`run pushes: a push asked just before claude exits is still sent, about the run`, async () => {
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await started(w)
+    const push = { kind: PushKind.Good, title: `Deploy done`, body: `seed is on v2` }
+    expect(await askPush(sql, id, push, new Date(w.clock.at))).toBe(true)
+    // The fake claude exits at once, so no supervisor loop turns before it ends.
+    await supervise(w.deps, id)
+    expect(w.pushed).toEqual([[push, id]])
   })
 })

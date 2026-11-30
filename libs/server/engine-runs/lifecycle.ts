@@ -44,6 +44,7 @@ import {
 } from "./run.ts"
 import type { Runner } from "./runner.ts"
 import { deliverMessages } from "./message-request.ts"
+import { sendRunPushes } from "./push-request.ts"
 import { recordStop } from "./stop-request.ts"
 import {
   addEvent,
@@ -285,7 +286,8 @@ const FEED = `umask 077; p=$1 e=$2 r=$3; shift 3; exec "$@" < "$p" >> "$e" 2>> "
  * never starts, so it never falls back to the machine's default login. While `claude` runs it,
  * about once a minute reads its new events into the database and turns an overdue graceful stop
  * into an immediate one, and every {@link STOP_POLL_MS} acts on a stop asked from the API
- * ({@link stopCheck}) and hands the owner's messages to the model ({@link deliverMessages}).
+ * ({@link stopCheck}), hands the owner's messages to the model ({@link deliverMessages}) and sends
+ * the run's own pushes ({@link sendRunPushes}), once more after `claude` exits.
  * Exits with `claude`'s code.
  */
 export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> {
@@ -331,10 +333,13 @@ export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> 
     every(INGEST_POLL_MS, `ingest`, () => watchOnce(deps, run)),
     every(STOP_POLL_MS, `stop-check`, () => stopCheck(deps, id, flag)),
     every(STOP_POLL_MS, `message`, () => deliverMessages(deps, id)),
+    every(STOP_POLL_MS, `push`, () => sendRunPushes(deps, id)),
   ])
   const outcome = await child
   done.abort()
   await loops
+  // A push asked just before `claude` exited still goes out.
+  await sendRunPushes(deps, id).catch((error) => deps.log(stepFailure(id, `push`, error)))
   const code = outcome.code < 0 ? 1 : outcome.code
   return outcome.success
     ? ok({ id, code })
@@ -342,7 +347,7 @@ export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> 
 }
 
 /** The supervisor's repeating steps. */
-export type SuperviseStep = `ingest` | `stop-check` | `message`
+export type SuperviseStep = `ingest` | `stop-check` | `message` | `push`
 
 /** The log line of a supervisor step that threw: one JSON object naming the run and the step. */
 export function stepFailure(runId: string, step: SuperviseStep, error: unknown): string {

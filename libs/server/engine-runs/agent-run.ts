@@ -3,6 +3,7 @@
  *
  * - `note <text...>` records the run's progress;
  * - `link <owner/repo#n> --blocked-by <owner/repo#n>` makes one issue wait for another on GitHub;
+ * - `push [--urgent] <title> <body>` asks for one push about the run, which its supervisor sends;
  * - `lesson ...` is `engine:lesson` (docs/engine-lessons.md).
  *
  * Prints nothing itself; the entry script prints the outcome as one JSON line.
@@ -14,6 +15,9 @@ import { type } from "arktype"
 import type { EnvReader } from "@spy4x/platform/server/process"
 import { type LessonCliOutcome, main as lessonCli } from "@server/engine-lessons/cli.ts"
 import type { GitHub } from "@server/engine-queue/github.ts"
+import { pushArgs } from "@server/engine-pushes/cli.ts"
+import { NTFY_MAX_BYTES, PushKind } from "@server/engine-pushes/push.ts"
+import { askPush } from "./push-request.ts"
 import { saveIssueLink, saveNote } from "./store.ts"
 
 /** What the commands need. */
@@ -28,6 +32,7 @@ export interface AgentRunDeps {
 export const USAGE = [
   `note <text...>`,
   `link <owner/repo#n> --blocked-by <owner/repo#n>`,
+  `push [--urgent] <title> <body>`,
   `lesson --kind <kind> [--minutes <n>] [--tokens <n>] <detail...>`,
 ].join(`\n`)
 
@@ -69,6 +74,33 @@ async function link(args: readonly string[], deps: AgentRunDeps): Promise<Lesson
   return { code: 0, body: { success: true, output: `${from} is blocked by ${to}` } }
 }
 
+/**
+ * Asks for one push about the run in `ENGINE_RUN_ID`: urgent with `--urgent`, good news otherwise.
+ * The title and body are checked as `engine:push` checks them; the run's supervisor sends it.
+ */
+async function push(args: readonly string[], deps: AgentRunDeps): Promise<LessonCliOutcome> {
+  const urgent = args.includes(`--urgent`)
+  const words = args.filter((arg) => arg !== `--urgent`)
+  if (words.length !== 2) return usage(`push needs a title and a body`)
+  const [title, body] = words
+  if (!body.trim() || body === `-`) return usage(`the body is empty`)
+  if (new TextEncoder().encode(body).length > NTFY_MAX_BYTES) {
+    return refuse(`the body is over ${NTFY_MAX_BYTES} bytes`)
+  }
+  try {
+    pushArgs([`--title`, title, ...(urgent ? [`--urgent`] : []), body])
+  } catch (error) {
+    return usage((error as Error).message)
+  }
+  const id = RunId(deps.env.get(`ENGINE_RUN_ID`) ?? ``)
+  if (id instanceof type.errors) return refuse(`push works only inside a run (no ENGINE_RUN_ID)`)
+  const kind = urgent ? PushKind.Urgent : PushKind.Good
+  if (!await askPush(deps.sql, id.toLowerCase(), { kind, title, body }, deps.now())) {
+    return refuse(`no running run ${id}`)
+  }
+  return { code: 0, body: { success: true, output: `asked: the run's supervisor sends it` } }
+}
+
 /** Runs the command `args` names and answers its outcome. */
 export async function main(
   args: readonly string[],
@@ -77,6 +109,7 @@ export async function main(
   const [command, ...rest] = args
   if (command === `note`) return await note(rest, deps)
   if (command === `link`) return await link(rest, deps)
+  if (command === `push`) return await push(rest, deps)
   if (command === `lesson`) return await lessonCli(rest, deps)
   return usage(`unknown command`)
 }
