@@ -142,6 +142,26 @@ test.describe("the Limits page", () => {
       await expect(steppers.nth(1)).toBeFocused()
       await page.keyboard.press("k")
       await expect(groupLimitButton).toBeFocused()
+
+      // Enter opens the group's limit field; Escape cancels it and puts focus back on its edit
+      // button, with a visible focus ring (spy4x/ringmaster#525).
+      await page.keyboard.press("Enter")
+      const groupLimitField = page.locator("[data-e2e^=limits-group-limit-] input")
+      await expect(groupLimitField).toBeFocused()
+      await page.keyboard.press("Escape")
+      await expect(groupLimitField).toHaveCount(0)
+      await expect(groupLimitButton).toBeFocused()
+      const ring = await groupLimitButton.evaluate((button) => {
+        const style = getComputedStyle(button)
+        return {
+          focusVisible: button.matches(":focus-visible"),
+          outline: style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0,
+          shadow: style.boxShadow !== "none",
+        }
+      })
+      expect(ring.focusVisible, "the edit button matches :focus-visible after Escape").toBe(true)
+      expect(ring.outline || ring.shadow, "the edit button draws a focus ring after Escape")
+        .toBe(true)
       await firstStepper.focus()
 
       // An arrow sets the focused row's lead limit at once, with a toast that offers Undo.

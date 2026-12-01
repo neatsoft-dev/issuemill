@@ -661,11 +661,12 @@ describe(`A group's daily limit field`, () => {
     expect(focused()).toBe(nameOf(editButton()))
   })
 
-  it(`saves nothing on Escape, nor for the number it has`, async () => {
+  it(`saves nothing on Escape and gives focus back to its edit button, nor saves the number it has`, async () => {
     const calls = await mount()
     await type(`150`)
     await press(`Escape`, field())
     expect(field()).toBeNull()
+    expect(focused()).toBe(nameOf(editButton()))
     await type(`$300`)
     await press(`Enter`, field())
     await settle()
