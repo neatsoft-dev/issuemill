@@ -1398,7 +1398,10 @@ describe(`run status and mode words in the person's language`, () => {
       expect(markup).not.toContain(ENGLISH.t(key))
       expect(markup).toContain(ARABIC.t(key))
     }
-    expect(markup).toContain(`${ARABIC.t(`RunName.write`)}، 11 Nov 21:00`)
+    // The translator isolates each value in a right-to-left sentence, so build the line with it.
+    expect(markup).toContain(
+      ARABIC.t(`RunName.at`, { name: ARABIC.t(`RunName.write`), when: `11 Nov 21:00` }),
+    )
   })
 
   it(`keeps the English words on the English page`, () => {
@@ -1433,7 +1436,7 @@ describe(`run status and mode words in the person's language`, () => {
     expect(runNameAt({ issue: null }, `x`, EN)).toBe(`Lead run, x`)
     expect(modeName(99 as RunMode, EN)).toBe(`Agent run`)
     expect(runNameAt({ issue: `spy4x/seed#2` }, `x`, ARABIC)).toBe(
-      `${ARABIC.t(`RunName.onIssue`, { issue: `#2` })}، x`,
+      ARABIC.t(`RunName.at`, { name: ARABIC.t(`RunName.onIssue`, { issue: `#2` }), when: `x` }),
     )
     expect(modeName(RunMode.Plan, ARABIC)).toBe(ARABIC.t(`RunName.plan`))
   })
