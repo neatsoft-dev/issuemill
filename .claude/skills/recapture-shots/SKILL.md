@@ -26,6 +26,9 @@ shell significantly.
 
 `AGENTS.seed.md`, "Product screenshots", says when to run this. This skill says how.
 
+The website's other videos, the screens each shows and when it is made again:
+[docs/website-videos.md](../../../docs/website-videos.md).
+
 ## 1. Decide whether to run
 
 `AGENTS.seed.md`, "Product screenshots", says when. The website's photographed screens are

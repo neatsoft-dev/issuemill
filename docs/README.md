@@ -181,6 +181,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [The website's pictures](../apps/mpa/screenshots/README.md): the panel's screenshots on the home
   page, taken by `deno task --cwd apps/mpa screenshots`, and the Open Graph card each page shares,
   drawn by `deno task --cwd apps/mpa og`.
+- [The website's videos](website-videos.md): one video per page and per post, who makes each,
+  the screens it shows and when it is made again.
 
 ## Archive
 
