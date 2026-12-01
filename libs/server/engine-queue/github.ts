@@ -253,6 +253,41 @@ const MAIN_QUERY = `query($owner: String!, $name: String!) {
   }
 }`
 
+/**
+ * The newest 100 cross-references of an issue: each pull request that mentions it, with whether
+ * it merged. An issue that mentions it answers an empty `source`.
+ */
+const REFERENCES_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      timelineItems(itemTypes: [CROSS_REFERENCED_EVENT], last: 100) {
+        nodes { ... on CrossReferencedEvent { source {
+          ... on PullRequest { merged number repository { nameWithOwner } }
+        } } }
+      }
+    }
+  }
+}`
+
+/** What {@link REFERENCES_QUERY} answers. */
+const References = type({
+  data: {
+    repository: {
+      issue: {
+        timelineItems: {
+          nodes: type({
+            "source?": type({
+              "merged?": `boolean`,
+              "number?": `number.integer > 0`,
+              "repository?": { nameWithOwner: `string` },
+            }).or(`null`),
+          }).array(),
+        },
+      },
+    },
+  },
+})
+
 /** What {@link MAIN_QUERY} answers. */
 const MainHistory = type({
   data: {
@@ -462,6 +497,12 @@ export interface GitHub {
    * prints no answer at all, so a caller never takes a failure for "all closed".
    */
   blockerStates(refs: readonly string[]): Promise<Map<string, BlockerState>>
+  /**
+   * The merged pull requests that reference the issue `ref` (GitHub's cross-reference events, the
+   * newest 100), as `owner/repo#n`, sorted and once each. Throws when `gh` fails or answers another
+   * shape, so a caller never takes a failure for "none".
+   */
+  mergedReferences(ref: string): Promise<string[]>
   /** One pull request, `owner/repo#n`, as merge on green reads it. */
   mergeView(ref: string): Promise<MergeView>
   /** One release's bump PR, `owner/repo#n`, as its merge reads it (`release-tag.ts`). */
@@ -789,6 +830,31 @@ export function ghCli(exec: Exec): GitHub {
       const [repo, n] = parts(ref)
       const { state } = await gh([`pr`, `view`, n, `-R`, repo, `--json`, `state`], PrStateView)
       return state.toLowerCase() as PrState
+    },
+    async mergedReferences(ref) {
+      const [repo, n] = parts(ref)
+      const [owner, name] = repo.split(`/`)
+      const { data } = await gh(
+        [
+          `api`,
+          `graphql`,
+          `-f`,
+          `query=${REFERENCES_QUERY}`,
+          `-f`,
+          `owner=${owner}`,
+          `-f`,
+          `name=${name}`,
+          `-F`,
+          `number=${n}`,
+        ],
+        References,
+      )
+      const merged = data.repository.issue.timelineItems.nodes.flatMap(({ source }) =>
+        source?.merged && source.number && source.repository
+          ? [`${source.repository.nameWithOwner}#${source.number}`]
+          : []
+      )
+      return [...new Set(merged)].sort()
     },
     mergeView(ref) {
       const [repo, n] = parts(ref)

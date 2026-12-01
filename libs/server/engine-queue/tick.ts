@@ -56,6 +56,7 @@ import { type MergeCandidate, mergeCandidates, type RoomState } from "./merge-gr
 import { type Inputs, type ParkedRun, readInputs, runProject } from "./mirror.ts"
 import { milestoneFirst, toolingWaits } from "./milestone-first.ts"
 import { otherRunOverlap } from "./overlap.ts"
+import { mergedReferenceNote } from "./referenced.ts"
 import { fileNotes, sqlNoteStore } from "./owner-notes.ts"
 import { continueParked } from "./parked.ts"
 import {
@@ -432,6 +433,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
         focus,
         headroom,
         overlap,
+        lines,
       }, decide)
       // A full ceiling ended the pass with its own row, in the queue or among these continuations.
       if (counts && !await continueRuns(others)) {
@@ -584,6 +586,8 @@ interface PassState {
   headroom: string | null
   /** Why a running run already works on an item, or `null` ({@link otherRunOverlap}). */
   overlap: (issue: string) => Promise<string | null>
+  /** The pass's output lines, for a read that failed open. */
+  lines: string[]
 }
 
 /** How {@link pass} went through the queue, for the row that ends the pass. */
@@ -779,7 +783,12 @@ async function pass(
       continue
     }
     const stale = state.stale.has(item.issue) || found.stale
-    const reason = startReason(item, stale, wokenReason(wake) ?? landedReason(item))
+    const why = startReason(item, stale, wokenReason(wake) ?? landedReason(item))
+    // New work on a live project only: a run that continues a handoff or a merge is past this.
+    const fresh = live.has(item.project) && handoff === undefined && !direct
+    const referenced = fresh ? await mergedReferenceNote(github, item.issue) : null
+    if (referenced?.line) state.lines.push(referenced.line)
+    const reason = referenced?.note ? `${why}; ${referenced.note}` : why
     const kind = live.has(item.project) ? DecisionKind.Start : DecisionKind.WouldStart
     const cause = followUpCause(mergeRun, handoff)
     decide({

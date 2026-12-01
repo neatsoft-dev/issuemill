@@ -92,6 +92,10 @@ $100 spent, without hurting quality. `agent-run` below is
 - An issue marked `Claim: stale` below carries `in-progress` from a session with no commit and no
   new claim for 24 hours. Re-claim it with a comment naming your run id, and resume it on its open PR's
   branch when it has one, instead of opening a new PR.
+- An issue whose `Why now` below says a merged PR references it may be done already, because a
+  fix PR without a `Closes #n` line leaves its issue open. Read those PRs and the issue's
+  `Done when` before any implementer starts. Everything done → comment on the issue naming the PR
+  that did each item, close it and end `done`. Some items left → build only those.
 - On a flaky-test issue, put these limits in the implementer's brief, because repeat runs of whole
   suites under load hold a lead slot for over an hour. When the code and the issue's log show the
   cause, reproduce it at most once, on the failing spec only. Verify with `--repeat-each` on the

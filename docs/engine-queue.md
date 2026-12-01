@@ -33,7 +33,7 @@ The tick writes only this instance's tables, never the mirror's or GitHub.
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | The mirror           | The old engine's settings (paused, overall ceiling, load limits, each repository's planner order and planning input), projects and lead limits, runs, events, the issues its queue claimed, its queue rows' handoffs, merges and merge flags, its red mains, and its releases (never their recipes). |
 | Own settings         | On a pass with a live project: the pause, group limits, lead limits, focus, priorities, account holds, ceiling and load limits in the table below.                                                |
-| GitHub, through `gh` | Focus repositories' issues and milestones, tooling fixes from `spy4x/dotfiles` and `spy4x/ringmaster`, blockers, stale claims, the checks of pull requests a handoff names, and every 10 minutes "Waiting on you" and the owner's open PRs with their comments (the gate sweep). |
+| GitHub, through `gh` | Focus repositories' issues and milestones, tooling fixes from `spy4x/dotfiles` and `spy4x/ringmaster`, blockers, stale claims, the checks of pull requests a handoff names, the merged pull requests that reference an issue about to start, and every 10 minutes "Waiting on you" and the owner's open PRs with their comments (the gate sweep). |
 | This instance's `runs` | The new engine's running runs, which take lead slots as the old engine's do, and today's spend: each run's cost or, without one, its estimate, added to the old engine's. For a live project also its ended runs and finishing marks (table below). |
 
 A missing mirror row means the old engine's default. "Waiting on you" covers every registered
@@ -330,7 +330,14 @@ The rest runs in one transaction; another tick running at the same time makes th
    - `start` when its project is off shadow mode, else `would_start`: either takes a slot in its
      project and under the ceiling, as a started run would. An item whose `in-progress` claim is stale says so in its reason; an unblock item outside the
      focus checks its own claim. The reason of an item a condition woke starts with `woken: ` and
-     names the condition.
+     names the condition. A `start` of new work (no handoff, no merge to finish) reads the issue's
+     newest 100 cross-references first, in one GraphQL call (`referenced.ts`): when a merged pull
+     request references it, the reason ends `; a merged PR references it: <owner/repo#n, …>`
+     (at most 5 named), and the lead brief tells the run to verify the issue and close it before
+     any implementation, because a fix PR without a `Closes #n` line leaves its issue open
+     ([spy4x/ringmaster#606](https://github.com/spy4x/ringmaster/issues/606)). Open and
+     closed-unmerged pull requests do not count. A failed read adds no note, so the item starts
+     as before, and is a line of the output's `queue`. A `would_start` reads nothing.
 
    A full ceiling ends the pass with a `stopped` row. Otherwise the parked runs outside the focus
    continue, as step 3 decides them. A pass that would start no queued item then ends with a

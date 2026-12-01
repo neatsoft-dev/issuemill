@@ -104,6 +104,12 @@ export interface FakeGh {
   /** `gh pr view --json state` answers by `owner/repo#n`, such as `{ state: "MERGED" }`. */
   prStates: Map<string, unknown>
   /**
+   * The cross-reference events' sources by issue `owner/repo#n`, as the references query reads
+   * them, such as `{ merged: true, number: 4, repository: { nameWithOwner: "spy4x/seed" } }`;
+   * none when missing, and a ref in `failing` makes the read fail.
+   */
+  references: Map<string, unknown[]>
+  /**
    * Pull requests by `owner/repo#n`, each with the `closingIssuesReferences` `gh pr view` answers;
    * `gh issue view --json url` answers one with its pull request URL, as `gh` does.
    */
@@ -216,6 +222,7 @@ export function fakeGh(): FakeGh {
     gateViews: new Map(),
     mergeViews: new Map(),
     prStates: new Map(),
+    references: new Map(),
     closing: new Map(),
     mainCommits: new Map(),
     mainFiles: new Map(),
@@ -490,6 +497,13 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
   if (args[0] === `api` && args[1] === `graphql`) {
     const owner = args.find((arg) => arg.startsWith(`owner=`))?.slice(`owner=`.length)
     const name = args.find((arg) => arg.startsWith(`name=`))?.slice(`name=`.length)
+    if (args[3]?.includes(`timelineItems`)) {
+      const number = args.find((arg) => arg.startsWith(`number=`))?.slice(`number=`.length)
+      const ref = `${owner}/${name}#${number}`
+      if (fake.failing.has(ref)) return failed(`HTTP 502`)
+      const nodes = (fake.references.get(ref) ?? []).map((source) => ({ source }))
+      return json({ data: { repository: { issue: { timelineItems: { nodes } } } } })
+    }
     const commits = fake.mainCommits.get(`${owner}/${name}`)
     if (!commits) return failed(`HTTP 502`)
     const nodes = commits.map(({ oid, state, contexts }) => ({
