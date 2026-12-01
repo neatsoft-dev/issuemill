@@ -153,6 +153,10 @@ export const GROUPS: TestGroup[] = [
     paths: [`tests/dockerignore.test.ts`, `tests/gitignore.test.ts`],
   },
   {
+    flags: [`--allow-read=LICENSE,LICENSES,README.md`],
+    paths: [`tests/licence.test.ts`],
+  },
+  {
     flags: [`--allow-read=infra/compose,apps/worker/+main.ts`],
     paths: [
       `tests/compose-migrate.test.ts`,

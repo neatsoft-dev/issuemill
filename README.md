@@ -45,3 +45,7 @@ for working here, and [docs/products.md](docs/products.md) how Seed's later chan
 
 Ringmaster is licensed under the [GNU AGPL-3.0](LICENSE). It is built on Seed, whose code keeps its
 MIT notice in [LICENSES/MIT-seed.txt](LICENSES/MIT-seed.txt).
+
+## Security
+
+Found a hole? Report it privately, as [SECURITY.md](SECURITY.md) says, never in a public issue.
