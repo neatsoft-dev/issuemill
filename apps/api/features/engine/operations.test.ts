@@ -114,8 +114,8 @@ const TODAY_MICROS = 12_500_000
 const LIMITS: LoadLimits = { pressure: 40, ci: 4, pressureOther: 20, ciOther: 2, finishCap: 2 }
 /** The priorities the fake store starts with: two projects, the old engine's defaults. */
 const PRIORITIES: Priorities = {
-  order: [`seed`, `financy`],
-  weights: { seed: 1, financy: 1 },
+  order: [`seed`, `pursekin`],
+  weights: { seed: 1, pursekin: 1 },
   focus: [],
   mode: `share`,
   waitHours: 6,
@@ -688,7 +688,7 @@ const WRITES = [
   [`engine.run.stop`, json({ id: RUN_ID, now: false })],
   [`engine.run.message`, json({ id: RUN_ID, text: `Skip the docs.` })],
   [`engine.chat.send`, json({ runId: RUN_ID, text: `Why did it stop?` })],
-  [`engine.project.add`, json({ name: `financy`, account: `neatsoft` })],
+  [`engine.project.add`, json({ name: `pursekin`, account: `neatsoft` })],
   [`engine.project.lead-limit`, json({ name: `seed`, value: 5, expected: 2 })],
   [`engine.pause.set`, json({ value: `away`, expected: null })],
   [`engine.project.live`, json({ name: `seed`, live: true })],
@@ -998,14 +998,14 @@ describe(`engine settings operations`, () => {
     const { call, adds } = harness()
     const response = await call(
       `engine.project.add`,
-      json({ name: `financy`, account: `neatsoft` }),
+      json({ name: `pursekin`, account: `neatsoft` }),
     )
 
     expect(await response.json()).toEqual({
-      result: { name: `financy`, repo: `spy4x/financy`, account: `neatsoft` },
+      result: { name: `pursekin`, repo: `spy4x/pursekin`, account: `neatsoft` },
     })
     expect(adds.map(([name, account, actor]) => [name, account, actor.userId])).toEqual([
-      [`financy`, `neatsoft`, USER],
+      [`pursekin`, `neatsoft`, USER],
     ])
     expect(adds[0][2].requestId).toMatch(/^[0-9a-f-]{36}$/)
   })
@@ -1043,7 +1043,7 @@ describe(`engine settings operations`, () => {
 describe(`a retried engine settings call`, () => {
   it(`adds a project once: the same key replays the first answer, a new key is PROJECT_EXISTS`, async () => {
     const { call, adds } = harness()
-    const body = json({ name: `financy`, account: `personal` })
+    const body = json({ name: `pursekin`, account: `personal` })
     const first = await (await call(`engine.project.add`, body, `retry-5`)).json()
     const again = await (await call(`engine.project.add`, body, `retry-5`)).json()
 
@@ -1085,13 +1085,13 @@ describe(`engine settings refusals over POST /api/call`, () => {
     const { call, adds } = harness()
     const bodies = [
       `null`,
-      `"financy"`,
+      `"pursekin"`,
       `{}`,
       json({ name: `..`, account: `personal` }),
-      json({ name: `spy4x/financy`, account: `personal` }),
+      json({ name: `spy4x/pursekin`, account: `personal` }),
       json({ name: `-rf`, account: `personal` }),
       json({ name: `a`.repeat(101), account: `personal` }),
-      json({ name: `financy`, account: `personal`, owner: `someone` }),
+      json({ name: `pursekin`, account: `personal`, owner: `someone` }),
       json({ name: `..`, account: `../x` }),
     ]
     for (const body of bodies) {
@@ -1107,12 +1107,12 @@ describe(`engine settings refusals over POST /api/call`, () => {
   it(`answers 400 ACCOUNT_INVALID to an add whose name is fine but whose account is missing or no profile name, adding nothing`, async () => {
     const { call, adds } = harness()
     const bodies = [
-      json({ name: `financy` }),
-      json({ name: `financy`, account: `` }),
-      json({ name: `financy`, account: `../personal` }),
-      json({ name: `financy`, account: `-rf` }),
-      json({ name: `financy`, account: `NeatSoft` }),
-      json({ name: `financy`, account: 7 }),
+      json({ name: `pursekin` }),
+      json({ name: `pursekin`, account: `` }),
+      json({ name: `pursekin`, account: `../personal` }),
+      json({ name: `pursekin`, account: `-rf` }),
+      json({ name: `pursekin`, account: `NeatSoft` }),
+      json({ name: `pursekin`, account: 7 }),
     ]
     for (const body of bodies) {
       expect(await refusal(await call(`engine.project.add`, body)), body)
@@ -1123,7 +1123,7 @@ describe(`engine settings refusals over POST /api/call`, () => {
 
   it(`answers 400 ACCOUNT_NOT_SIGNED_IN to an add on an account with no sign-in on the host`, async () => {
     const { call } = harness()
-    const body = json({ name: `financy`, account: `client` })
+    const body = json({ name: `pursekin`, account: `client` })
     expect(await refusal(await call(`engine.project.add`, body))).toMatchObject(
       refused(400, `ACCOUNT_NOT_SIGNED_IN`),
     )
@@ -1395,7 +1395,7 @@ describe(`groups own accounts and projects over POST /api/call`, () => {
 
   it(`answers 400 ACCOUNT_NO_GROUP to an add on an account no group owns`, async () => {
     const { call } = harness()
-    const response = await call(`engine.project.add`, json({ name: `financy`, account: `loose` }))
+    const response = await call(`engine.project.add`, json({ name: `pursekin`, account: `loose` }))
     expect(await refusal(response)).toMatchObject(refused(400, `ACCOUNT_NO_GROUP`))
   })
 })
@@ -1900,9 +1900,9 @@ describe(`engine.load_limits.set over POST /api/call`, () => {
 
 const prioritiesBody = (value: unknown, expected: unknown = PRIORITIES) => json({ value, expected })
 const FOCUSED: Priorities = {
-  order: [`financy`, `seed`],
-  weights: { seed: 0, financy: 10 },
-  focus: [`financy`],
+  order: [`pursekin`, `seed`],
+  weights: { seed: 0, pursekin: 10 },
+  focus: [`pursekin`],
   mode: `strict`,
   waitHours: 48,
 }
@@ -1932,7 +1932,7 @@ describe(`engine.priorities.set over POST /api/call`, () => {
   it(`answers 400 PRIORITIES_INVALID for any payload that is no PrioritiesBody, setting nothing`, async () => {
     const { call, prioritySets } = harness()
     const { waitHours: _, ...missing } = PRIORITIES
-    const weights = (seed: unknown) => ({ ...PRIORITIES, weights: { seed, financy: 1 } })
+    const weights = (seed: unknown) => ({ ...PRIORITIES, weights: { seed, pursekin: 1 } })
     const bodies = [
       prioritiesBody(weights(11)),
       prioritiesBody(weights(-1)),

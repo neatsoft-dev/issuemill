@@ -21,7 +21,7 @@ import {
  * faked. Needs `--allow-read --allow-write --allow-run=git` (`infra/scripts/test.ts`).
  */
 
-const ISSUE = `spy4x/financy#1`
+const ISSUE = `spy4x/pursekin#1`
 
 /** A run start older than every commit a test makes at the current time. */
 const LONG_AGO = new Date(`2020-01-01T00:00:00.000Z`)
@@ -53,12 +53,12 @@ async function git(dir: string, ...args: string[]): Promise<string> {
 const ok = (stdout: string): RunCommandResult => ({ success: true, code: 0, stdout, stderr: `` })
 
 /**
- * A main checkout of `financy` under a temporary home, with a bare `origin`. Git is real; `gh` is
+ * A main checkout of `pursekin` under a temporary home, with a bare `origin`. Git is real; `gh` is
  * faked through `gh.answer`, by default an empty list of merged pull requests.
  */
 async function rig() {
   const home = await Deno.makeTempDir()
-  const main = join(home, `sync`, `code`, `financy`)
+  const main = join(home, `sync`, `code`, `pursekin`)
   const bare = join(home, `origin.git`)
   await Deno.mkdir(main, { recursive: true })
   await git(home, `init`, `-q`, `--bare`, `-b`, `main`, bare)
@@ -322,7 +322,7 @@ rigTest(`a merged pull request keeps the deleted remote branch deleted`, async (
     `pr`,
     `list`,
     `--repo`,
-    `spy4x/financy`,
+    `spy4x/pursekin`,
     `--head=fix/a`,
     `--state`,
     `merged`,
@@ -489,7 +489,7 @@ Deno.test(`reports a missing main checkout instead of throwing`, async () => {
     const lines = await rescueUnpushed({ home, exec: runCommand }, ISSUE, run, [])
     expect(lines[0]).toBe(`## Unpushed work`)
     expect(lines[1]).toContain(
-      `Could not list the worktrees of ${join(home, `sync`, `code`, `financy`)}`,
+      `Could not list the worktrees of ${join(home, `sync`, `code`, `pursekin`)}`,
     )
   } finally {
     await Deno.remove(home, { recursive: true })

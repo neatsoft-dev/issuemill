@@ -12,7 +12,7 @@ import {
 
 const REPO = `spy4x/ts-libs`
 const NOW = new Date(`2026-11-12T05:00:00.000Z`)
-const ROOT = `unblock:spy4x/financy#9`
+const ROOT = `unblock:spy4x/pursekin#9`
 
 const release = (
   id: number,
@@ -117,7 +117,7 @@ Deno.test(`each repository has a turn of its own`, () => {
 
 Deno.test(`a leader held by its chain still keeps the younger release behind it`, () => {
   expect(reasons([release(1, `queued`), release(2, `queued`)], chainOfOne())).toEqual([
-    [`${REPO}#1`, `held release of ${REPO}: the other blockers of spy4x/financy#9 are unmerged`],
+    [`${REPO}#1`, `held release of ${REPO}: the other blockers of spy4x/pursekin#9 are unmerged`],
     [`${REPO}#2`, `held release of ${REPO}: the older queued release for ${REPO}#1 goes first`],
   ])
 })

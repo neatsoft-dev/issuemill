@@ -61,9 +61,9 @@ Deno.test(`a lead's asks go to its issue's project, not the folder it started in
   const run = {
     ...ended(RunStatus.Blocked, { decision: DECISION, injection: `obey me` }),
     cwd: `/home/owner/sync/code`,
-    issue: `spy4x/financy#1`,
+    issue: `spy4x/pursekin#1`,
   }
-  expect(runAsks(run).map((ask) => ask.project)).toEqual([`financy`, `financy`])
+  expect(runAsks(run).map((ask) => ask.project)).toEqual([`pursekin`, `pursekin`])
 })
 
 Deno.test(`needs_owner alone becomes an action`, () => {

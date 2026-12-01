@@ -80,13 +80,14 @@ Deno.test(`the repository with the most done issues comes first, each in done or
   const [a, b, c] = FULL.done
   const done = [{ ...FULL.done[3] }, a, b, c]
   const text = digestText({ ...FULL, done })
-  expect(text).toContain(`Achievements\n\nfinancy:\n#10 Budget screen\n`)
-  expect(text.indexOf(`financy:`)).toBeLessThan(text.indexOf(`seed:`))
+  expect(text).toContain(`Achievements\n\npursekin:\n#10 Budget screen\n`)
+  expect(text.indexOf(`pursekin:`)).toBeLessThan(text.indexOf(`seed:`))
 })
 
 Deno.test(`a done note is the summary's first sentence, without links or the owner's name`, () => {
-  const text = `Merged spy4x/financy#3 in https://github.com/spy4x/financy/pull/4 today! Then more.`
-  expect(firstSentence(text)).toBe(`Merged financy#3 in today!`)
+  const text =
+    `Merged spy4x/pursekin#3 in https://github.com/spy4x/pursekin/pull/4 today! Then more.`
+  expect(firstSentence(text)).toBe(`Merged pursekin#3 in today!`)
   expect(firstSentence(null)).toBe(``)
 })
 
@@ -150,9 +151,9 @@ Deno.test(`a handed run reads as handed to merge in the runs section, lead or no
     reportRun({ id: `c`, name: `rest`, status: `parked`, costMicros: 0 }),
   ]
   const text = digestText({ ...QUIET, runs })
-  expect(text).toContain(`- lead (handed to merge) spy4x/financy#10 $0.00`)
-  expect(text).toContain(`- fix (handed to merge) spy4x/financy#10 $0.00`)
-  expect(text).toContain(`- rest (parked) spy4x/financy#10 $0.00`)
+  expect(text).toContain(`- lead (handed to merge) spy4x/pursekin#10 $0.00`)
+  expect(text).toContain(`- fix (handed to merge) spy4x/pursekin#10 $0.00`)
+  expect(text).toContain(`- rest (parked) spy4x/pursekin#10 $0.00`)
 })
 
 /** A named group's section with nothing in the window, changed by `over`. */

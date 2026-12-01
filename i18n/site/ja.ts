@@ -43,7 +43,7 @@ export default {
     "Ringmaster のダッシュボード。1 日の予算に対する今日の支出、直近 7 日と 30 日の主要な数値、最新の実行の一覧（それぞれ Issue、プロジェクト、ステータス、費用付き）が表示されています。",
   "HomeShots.project": "プロジェクト",
   "HomeShots.projectAlt":
-    "Ringmaster の financy プロジェクトのページ。主要な数値と、完了・保留・ブロック・失敗を含む直近 5 件の実行が費用とともに表示されています。",
+    "Ringmaster の pursekin プロジェクトのページ。主要な数値と、完了・保留・ブロック・失敗を含む直近 5 件の実行が費用とともに表示されています。",
   "HomeShots.run": "1 件の実行",
   "HomeShots.runAlt":
     "Ringmaster で完了した実行のページ。取り組んだ Issue、「完了」のステータス、変更内容の要約、作成したプルリクエストが表示されています。",

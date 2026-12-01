@@ -43,7 +43,7 @@ export default {
     "Das Ringmaster-Dashboard: die heutigen Ausgaben gegenüber dem Tagesbudget, die wichtigsten Zahlen der letzten 7 und 30 Tage und die neuesten Läufe, jeweils mit Issue, Projekt, Status und Kosten.",
   "HomeShots.project": "Ein Projekt",
   "HomeShots.projectAlt":
-    "Die Seite des Projekts financy in Ringmaster: seine wichtigsten Zahlen und seine fünf neuesten Läufe – fertig, geparkt, blockiert und fehlgeschlagen – mit ihren Kosten.",
+    "Die Seite des Projekts pursekin in Ringmaster: seine wichtigsten Zahlen und seine fünf neuesten Läufe – fertig, geparkt, blockiert und fehlgeschlagen – mit ihren Kosten.",
   "HomeShots.run": "Ein Lauf",
   "HomeShots.runAlt":
     "Die Seite eines abgeschlossenen Laufs in Ringmaster: das bearbeitete Issue, der Status „Fertig“, eine Zusammenfassung der Änderungen und der Pull Request, den er geöffnet hat.",

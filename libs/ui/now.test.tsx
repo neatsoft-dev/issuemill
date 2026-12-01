@@ -30,12 +30,12 @@ const ASK_RUN = `01900000-0000-7000-8000-0000000000a1`
 const running = (over: Partial<RunningRun> = {}): RunningRun => ({
   id: RUN_ID,
   name: `lead`,
-  project: `financy`,
+  project: `pursekin`,
   mode: 3,
   title: `Crypto accounts valued at today's coin price`,
   parent: null,
   parentIssue: null,
-  issue: `spy4x/financy#104`,
+  issue: `spy4x/pursekin#104`,
   status: `running`,
   startedAt: ago(27),
   endedAt: null,
@@ -68,7 +68,7 @@ function overview(over: Partial<EngineOverview> = {}): EngineOverview {
   return {
     now: NOW,
     project: null,
-    projects: [`financy`, `ringmaster`],
+    projects: [`pursekin`, `ringmaster`],
     empty: false,
     banner: {
       now: NOW,
@@ -437,14 +437,14 @@ describe(`Now's banners`, () => {
   })
 
   it(`names each repository the last check could not read`, async () => {
-    const failures = [`spy4x/financy`, `spy4x/seed`].map((repo) => ({
+    const failures = [`spy4x/pursekin`, `spy4x/seed`].map((repo) => ({
       repo,
       at: ago(3),
       error: `502`,
     }))
     await mount({ overview: overview({ waiting: { rows: [], checkedAt: ago(3), failures } }) })
     expect(all(`now-banner`).map((n) => n.textContent)).toEqual([
-      `Couldn't read GitHub for spy4x/financy. Its items may be missing.`,
+      `Couldn't read GitHub for spy4x/pursekin. Its items may be missing.`,
       `Couldn't read GitHub for spy4x/seed. Its items may be missing.`,
     ])
   })
@@ -809,7 +809,7 @@ describe(`Now's keys`, () => {
       await press(`o`, `KeyO`)
     }
     expect(calls.opened).toEqual([
-      `https://github.com/spy4x/financy/issues/104`,
+      `https://github.com/spy4x/pursekin/issues/104`,
       `https://github.com/spy4x/ringmaster/issues/191#issuecomment-1`,
       `https://github.com/spy4x/seed/issues/7`,
     ])

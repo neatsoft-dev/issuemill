@@ -1354,15 +1354,15 @@ every part the owner can edit there:
 ```json
 {
   "value": {
-    "order": ["seed", "financy"],
-    "weights": { "seed": 3, "financy": 1 },
+    "order": ["seed", "pursekin"],
+    "weights": { "seed": 3, "pursekin": 1 },
     "focus": ["seed"],
     "mode": "strict",
     "waitHours": 6
   },
   "expected": {
-    "order": ["financy", "seed"],
-    "weights": { "seed": 1, "financy": 1 },
+    "order": ["pursekin", "seed"],
+    "weights": { "seed": 1, "pursekin": 1 },
     "focus": [],
     "mode": "share",
     "waitHours": 6

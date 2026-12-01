@@ -42,7 +42,7 @@ export default {
     "El panel principal de Ringmaster: el gasto de hoy frente al presupuesto diario, las cifras clave de los últimos 7 y 30 días y las últimas ejecuciones, cada una con su issue, proyecto, estado y coste.",
   "HomeShots.project": "Un proyecto",
   "HomeShots.projectAlt":
-    "La página del proyecto financy en Ringmaster: sus cifras clave y sus cinco últimas ejecuciones, terminadas, aparcadas, bloqueadas y fallidas, con su coste.",
+    "La página del proyecto pursekin en Ringmaster: sus cifras clave y sus cinco últimas ejecuciones, terminadas, aparcadas, bloqueadas y fallidas, con su coste.",
   "HomeShots.run": "Una ejecución",
   "HomeShots.runAlt":
     "La página de una ejecución terminada en Ringmaster: el issue que trabajó, su estado Hecho, un resumen de lo que cambió y el pull request que abrió.",

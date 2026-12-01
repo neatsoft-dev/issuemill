@@ -152,14 +152,14 @@ Deno.test(`a failed create leaves the note unmarked with one line, and the next 
   const gh = gitHub()
   gh.refused.add(`create ${REPO}`)
   const other = `019a0000-0000-7000-8000-000000000002`
-  gh.stepHits.set(`spy4x/financy`, [])
+  gh.stepHits.set(`spy4x/pursekin`, [])
   const { store, filed } = memoryStore([
     pendingNote(),
-    pendingNote({ id: other, project: `financy` }),
+    pendingNote({ id: other, project: `pursekin` }),
   ])
   expect(await fileNotes(store, ghCli(gh.exec), clean)).toEqual([
     `could not file the owner's note ${ID}: gh issue create failed: GitHub refused the create`,
-    `filed the owner's note ${other} as spy4x/financy#1`,
+    `filed the owner's note ${other} as spy4x/pursekin#1`,
   ])
   expect([...filed]).toEqual([other])
 })

@@ -312,7 +312,7 @@ Deno.test(`finishing runs pass under the cap, counting those this pass would sta
   const why =
     `held: user CPU pressure 50% over 40%; 2 finishing run(s) active, the cap while held is 2`
   expect(finishCapped(held({ finishing: 2 }))).toBe(why)
-  expect(finishCapped(held({ finishing: 1, letThrough: [`spy4x/financy#1`] }))).toBe(why)
+  expect(finishCapped(held({ finishing: 1, letThrough: [`spy4x/pursekin#1`] }))).toBe(why)
 })
 
 Deno.test(`a cap of 0 lets no finishing run through`, () => {
@@ -323,7 +323,7 @@ Deno.test(`a cap of 0 lets no finishing run through`, () => {
 
 Deno.test(`a held pass's last row counts what it let through only when it let some through`, () => {
   expect(heldStop(held())).toBe(`user CPU pressure 50% over 40%`)
-  expect(heldStop(held({ letThrough: [`continue a`, `spy4x/financy#1`] }))).toBe(
+  expect(heldStop(held({ letThrough: [`continue a`, `spy4x/pursekin#1`] }))).toBe(
     `user CPU pressure 50% over 40%; new work held, 2 finishing run(s) let through`,
   )
 })

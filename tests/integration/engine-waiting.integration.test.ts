@@ -23,7 +23,7 @@ import { applyMigrations } from "./migrations.ts"
 
 const NOW = new Date(`2026-11-12T05:00:00.000Z`)
 const later = (ms: number) => new Date(NOW.getTime() + ms)
-const FINANCY = `spy4x/financy`
+const PURSEKIN = `spy4x/pursekin`
 const DOTFILES = `spy4x/dotfiles`
 const RINGMASTER = `spy4x/ringmaster`
 
@@ -92,18 +92,18 @@ const DECISION_BODY =
 const MANUAL_BODY =
   `<!-- agent -->\n## In short\n\nRotate the **Stripe** key.\n\n## Why it matters\n\nIt leaked.\n`
 
-/** The fake's answers: one of every kind in financy, a manual step in dotfiles, none in ringmaster. */
+/** The fake's answers: one of every kind in pursekin, a manual step in dotfiles, none in ringmaster. */
 function github(): FakeGh {
   const fake = fakeGh()
-  fake.waitingIssues.set(FINANCY, [
-    ghIssue(FINANCY, 1, [`manual`], { body: MANUAL_BODY }),
-    ghIssue(FINANCY, 2, [`needs-decision`], { body: DECISION_BODY }),
-    ghIssue(FINANCY, 3, [`needs-decision`], { body: null }),
-    ghIssue(FINANCY, 4, [], { author: { login: `stranger` } }),
-    ghIssue(FINANCY, 5, [`p1-critical`]),
+  fake.waitingIssues.set(PURSEKIN, [
+    ghIssue(PURSEKIN, 1, [`manual`], { body: MANUAL_BODY }),
+    ghIssue(PURSEKIN, 2, [`needs-decision`], { body: DECISION_BODY }),
+    ghIssue(PURSEKIN, 3, [`needs-decision`], { body: null }),
+    ghIssue(PURSEKIN, 4, [], { author: { login: `stranger` } }),
+    ghIssue(PURSEKIN, 5, [`p1-critical`]),
   ])
-  fake.waitingPulls.set(FINANCY, [
-    ghPull(FINANCY, 10, {
+  fake.waitingPulls.set(PURSEKIN, [
+    ghPull(PURSEKIN, 10, {
       comments: [{
         author: { login: `spy4x` },
         body: `<!-- agent -->\nReviewer gate failed twice.`,
@@ -111,9 +111,13 @@ function github(): FakeGh {
       }],
       statusCheckRollup: [{ __typename: `StatusContext`, state: `SUCCESS` }],
     }),
-    ghPull(FINANCY, 11, { statusCheckRollup: [{ __typename: `CheckRun`, conclusion: `FAILURE` }] }),
-    ghPull(FINANCY, 12, { statusCheckRollup: [{ __typename: `CheckRun`, conclusion: `SUCCESS` }] }),
-    ghPull(FINANCY, 13, { author: { login: `dependabot[bot]` } }),
+    ghPull(PURSEKIN, 11, {
+      statusCheckRollup: [{ __typename: `CheckRun`, conclusion: `FAILURE` }],
+    }),
+    ghPull(PURSEKIN, 12, {
+      statusCheckRollup: [{ __typename: `CheckRun`, conclusion: `SUCCESS` }],
+    }),
+    ghPull(PURSEKIN, 13, { author: { login: `dependabot[bot]` } }),
   ])
   fake.waitingIssues.set(DOTFILES, [ghIssue(DOTFILES, 7, [`manual`])])
   fake.waitingIssues.set(RINGMASTER, [])
@@ -125,41 +129,49 @@ const outside = (login: string) => `Opened by ${login}. Agents leave it alone un
 /** The `waiting` rows the old engine writes for {@link github}'s answers, by project and URL. */
 const EXPECTED_ROWS = [
   [`dotfiles`, `manual`, `Issue 7`, url(DOTFILES, `issues`, 7), REASONS.manual, `spy4x`, UPDATED],
-  [`financy`, `manual`, `Issue 1`, url(FINANCY, `issues`, 1), REASONS.manual, `spy4x`, UPDATED],
-  [`financy`, `question`, `Issue 2`, url(FINANCY, `issues`, 2), REASONS.pick, `spy4x`, UPDATED],
-  [`financy`, `question`, `Issue 3`, url(FINANCY, `issues`, 3), REASONS.question, `spy4x`, UPDATED],
+  [`pursekin`, `manual`, `Issue 1`, url(PURSEKIN, `issues`, 1), REASONS.manual, `spy4x`, UPDATED],
+  [`pursekin`, `question`, `Issue 2`, url(PURSEKIN, `issues`, 2), REASONS.pick, `spy4x`, UPDATED],
   [
-    `financy`,
+    `pursekin`,
+    `question`,
+    `Issue 3`,
+    url(PURSEKIN, `issues`, 3),
+    REASONS.question,
+    `spy4x`,
+    UPDATED,
+  ],
+  [
+    `pursekin`,
     `outside`,
     `Issue 4`,
-    url(FINANCY, `issues`, 4),
+    url(PURSEKIN, `issues`, 4),
     outside(`stranger`),
     `stranger`,
     OPENED,
   ],
   [
-    `financy`,
+    `pursekin`,
     `gate-failed`,
     `PR 10`,
-    url(FINANCY, `pull`, 10),
+    url(PURSEKIN, `pull`, 10),
     REASONS[`gate-failed`],
     `spy4x`,
     GATE_AT,
   ],
   [
-    `financy`,
+    `pursekin`,
     `no-green-check`,
     `PR 11`,
-    url(FINANCY, `pull`, 11),
+    url(PURSEKIN, `pull`, 11),
     REASONS[`no-green-check`],
     `spy4x`,
     PR_UPDATED,
   ],
   [
-    `financy`,
+    `pursekin`,
     `outside`,
     `PR 13`,
-    url(FINANCY, `pull`, 13),
+    url(PURSEKIN, `pull`, 13),
     outside(`dependabot[bot]`),
     `dependabot[bot]`,
     OPENED,
@@ -174,10 +186,10 @@ const EXPECTED_ASKS = EXPECTED_ROWS.map(([project, kind, title, link, reason, , 
   source: `github:${kind}:${link}`,
   kind,
   question: title,
-  options: link === url(FINANCY, `issues`, 2)
+  options: link === url(PURSEKIN, `issues`, 2)
     ? [{ label: `B. Drop it`, detail: `One PR.` }, { label: `A. Keep it`, detail: `No work.` }]
     : [],
-  context: link === url(FINANCY, `issues`, 1) ? `Rotate the Stripe key.\n\n${reason}` : reason,
+  context: link === url(PURSEKIN, `issues`, 1) ? `Rotate the Stripe key.\n\n${reason}` : reason,
   url: link,
   created_at: since,
   closed_at: null,
@@ -232,7 +244,7 @@ const deps = (sql: postgres.Sql, fake: FakeGh) => ({ sql, github: ghCli(fake.exe
 
 Deno.test(`a read lists what waits on the owner and opens one ask each, as the old engine does`, async () => {
   await withSchema(async (sql) => {
-    await project(sql, FINANCY)
+    await project(sql, PURSEKIN)
     const fake = github()
     const outcome = await checkWaiting(deps(sql, fake), NOW)
     expect(outcome).toEqual({
@@ -247,12 +259,12 @@ Deno.test(`a read lists what waits on the owner and opens one ask each, as the o
     expect(await waitingRows(sql)).toEqual(EXPECTED_ROWS)
     expect(await asks(sql)).toEqual(EXPECTED_ASKS)
     expect(await checks(sql)).toEqual(
-      [DOTFILES, FINANCY, RINGMASTER].map((repo) => ({ repo, checked_at: NOW, error: null })),
+      [DOTFILES, PURSEKIN, RINGMASTER].map((repo) => ({ repo, checked_at: NOW, error: null })),
     )
     // Each repository once: its issues, then its pull requests, and only reads.
     expect(fake.calls.map((argv) => `${argv.slice(1, 3).join(` `)} ${argv[4]}`)).toEqual([
-      `issue list ${FINANCY}`,
-      `pr list ${FINANCY}`,
+      `issue list ${PURSEKIN}`,
+      `pr list ${PURSEKIN}`,
       `issue list ${DOTFILES}`,
       `pr list ${DOTFILES}`,
       `issue list ${RINGMASTER}`,
@@ -267,28 +279,28 @@ const listed = (fake: FakeGh) =>
 
 Deno.test(`a project added in this instance only is read too`, async () => {
   await withSchema(async (sql) => {
-    await sql`INSERT INTO projects_added (name, repo) VALUES ('financy', ${FINANCY})`
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('pursekin', ${PURSEKIN})`
     const fake = github()
     const outcome = await checkWaiting(deps(sql, fake), NOW)
     expect([outcome.repos, outcome.errors]).toEqual([3, []])
-    expect(listed(fake)).toEqual([FINANCY, DOTFILES, RINGMASTER])
+    expect(listed(fake)).toEqual([PURSEKIN, DOTFILES, RINGMASTER])
     expect(await waitingRows(sql)).toEqual(EXPECTED_ROWS)
   })
 })
 
 Deno.test(`a project both mirrored and added here is read once`, async () => {
   await withSchema(async (sql) => {
-    await project(sql, FINANCY)
-    await sql`INSERT INTO projects_added (name, repo) VALUES ('financy', ${FINANCY})`
+    await project(sql, PURSEKIN)
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('pursekin', ${PURSEKIN})`
     const fake = github()
     expect((await checkWaiting(deps(sql, fake), NOW)).repos).toBe(3)
-    expect(listed(fake)).toEqual([FINANCY, DOTFILES, RINGMASTER])
+    expect(listed(fake)).toEqual([PURSEKIN, DOTFILES, RINGMASTER])
   })
 })
 
 Deno.test(`GitHub is read at most every 10 minutes`, async () => {
   await withSchema(async (sql) => {
-    await project(sql, FINANCY)
+    await project(sql, PURSEKIN)
     const fake = github()
     await checkWaiting(deps(sql, fake), NOW)
     const calls = fake.calls.length
@@ -303,7 +315,7 @@ Deno.test(`GitHub is read at most every 10 minutes`, async () => {
 
 Deno.test(`a read another tick holds reads nothing and fails nothing`, async () => {
   await withSchema(async (sql) => {
-    await project(sql, FINANCY)
+    await project(sql, PURSEKIN)
     const fake = github()
     const other = await sql.reserve()
     try {
@@ -321,12 +333,12 @@ Deno.test(`a read another tick holds reads nothing and fails nothing`, async () 
 
 Deno.test(`a failed repository read is recorded, keeps its rows and the others are still read`, async () => {
   await withSchema(async (sql) => {
-    await project(sql, FINANCY)
+    await project(sql, PURSEKIN)
     const fake = github()
     await checkWaiting(deps(sql, fake), NOW)
     fake.failing.add(DOTFILES)
-    fake.waitingIssues.set(FINANCY, [])
-    fake.waitingPulls.set(FINANCY, [])
+    fake.waitingIssues.set(PURSEKIN, [])
+    fake.waitingPulls.set(PURSEKIN, [])
     const at = later(WAITING_EVERY_MS)
     const outcome = await checkWaiting(deps(sql, fake), at)
     expect(outcome.errors).toEqual([
@@ -339,7 +351,7 @@ Deno.test(`a failed repository read is recorded, keeps its rows and the others a
     ])
     expect(await checks(sql)).toEqual([
       { repo: DOTFILES, checked_at: at, error: `gh issue list failed: could not list ${DOTFILES}` },
-      { repo: FINANCY, checked_at: at, error: null },
+      { repo: PURSEKIN, checked_at: at, error: null },
       { repo: RINGMASTER, checked_at: at, error: null },
     ])
   })
@@ -347,13 +359,13 @@ Deno.test(`a failed repository read is recorded, keeps its rows and the others a
 
 Deno.test(`an answer of the wrong shape fails only its repository's read`, async () => {
   await withSchema(async (sql) => {
-    await project(sql, FINANCY)
+    await project(sql, PURSEKIN)
     const fake = github()
-    fake.waitingPulls.set(FINANCY, [ghPull(FINANCY, 10, { updatedAt: `soon` })])
+    fake.waitingPulls.set(PURSEKIN, [ghPull(PURSEKIN, 10, { updatedAt: `soon` })])
     const outcome = await checkWaiting(deps(sql, fake), NOW)
     expect(outcome.errors.length).toBe(1)
     expect(outcome.errors[0]).toMatch(
-      /^waiting: could not read spy4x\/financy: gh pr list answered/,
+      /^waiting: could not read spy4x\/pursekin: gh pr list answered/,
     )
     expect(await waitingRows(sql)).toEqual([EXPECTED_ROWS[0]])
   })
@@ -361,7 +373,7 @@ Deno.test(`an answer of the wrong shape fails only its repository's read`, async
 
 Deno.test(`a second read of the same GitHub state changes nothing`, async () => {
   await withSchema(async (sql) => {
-    await project(sql, FINANCY)
+    await project(sql, PURSEKIN)
     const fake = github()
     await checkWaiting(deps(sql, fake), NOW)
     const snapshot = async () => ({
@@ -378,21 +390,21 @@ Deno.test(`a second read of the same GitHub state changes nothing`, async () => 
 
 Deno.test(`an item that left closes its ask, and one that comes back unanswered opens it again`, async () => {
   await withSchema(async (sql) => {
-    await project(sql, FINANCY)
+    await project(sql, PURSEKIN)
     const fake = github()
     await checkWaiting(deps(sql, fake), NOW)
-    const [manual] = await sql`SELECT id FROM asks WHERE url = ${url(FINANCY, `issues`, 1)}`
-    const issues = fake.waitingIssues.get(FINANCY)!
-    fake.waitingIssues.set(FINANCY, issues.slice(1))
+    const [manual] = await sql`SELECT id FROM asks WHERE url = ${url(PURSEKIN, `issues`, 1)}`
+    const issues = fake.waitingIssues.get(PURSEKIN)!
+    fake.waitingIssues.set(PURSEKIN, issues.slice(1))
     const left = later(WAITING_EVERY_MS)
     expect((await checkWaiting(deps(sql, fake), left)).closed).toBe(1)
     const [closed] = await sql`SELECT closed_at FROM asks WHERE id = ${manual.id}`
     expect(closed.closed_at).toEqual(left)
-    expect((await waitingRows(sql)).map((row) => row[3])).not.toContain(url(FINANCY, `issues`, 1))
+    expect((await waitingRows(sql)).map((row) => row[3])).not.toContain(url(PURSEKIN, `issues`, 1))
 
-    fake.waitingIssues.set(FINANCY, issues)
+    fake.waitingIssues.set(PURSEKIN, issues)
     expect((await checkWaiting(deps(sql, fake), later(2 * WAITING_EVERY_MS))).opened).toBe(1)
-    const back = await sql`SELECT id, closed_at FROM asks WHERE url = ${url(FINANCY, `issues`, 1)}`
+    const back = await sql`SELECT id, closed_at FROM asks WHERE url = ${url(PURSEKIN, `issues`, 1)}`
     expect(back).toEqual([{ id: manual.id, closed_at: null }])
 
     // Answered, it stays closed though the item is still there.
@@ -410,21 +422,21 @@ const doneOnNow = (sql: postgres.Sql, id: string, undoneAt: Date | null = null) 
     VALUES (${uuidV7()}, ${id}, 'done', 1, ${undoneAt})`
 
 /**
- * Reads FINANCY's first waiting issue, answers its ask on Now with `undoneAt` as {@link doneOnNow}
+ * Reads PURSEKIN's first waiting issue, answers its ask on Now with `undoneAt` as {@link doneOnNow}
  * does, lets the issue leave and come back; answers the ask's id, when it left and what the read
  * that saw it back opened.
  */
 async function answeredThenBack(sql: postgres.Sql, undoneAt: Date | null) {
-  await project(sql, FINANCY)
+  await project(sql, PURSEKIN)
   const fake = github()
   await checkWaiting(deps(sql, fake), NOW)
-  const [manual] = await sql`SELECT id FROM asks WHERE url = ${url(FINANCY, `issues`, 1)}`
+  const [manual] = await sql`SELECT id FROM asks WHERE url = ${url(PURSEKIN, `issues`, 1)}`
   await doneOnNow(sql, manual.id, undoneAt)
-  const issues = fake.waitingIssues.get(FINANCY)!
-  fake.waitingIssues.set(FINANCY, issues.slice(1))
+  const issues = fake.waitingIssues.get(PURSEKIN)!
+  fake.waitingIssues.set(PURSEKIN, issues.slice(1))
   const left = later(WAITING_EVERY_MS)
   expect((await checkWaiting(deps(sql, fake), left)).closed).toBe(1)
-  fake.waitingIssues.set(FINANCY, issues)
+  fake.waitingIssues.set(PURSEKIN, issues)
   const back = await checkWaiting(deps(sql, fake), later(2 * WAITING_EVERY_MS))
   return { id: manual.id as string, left, opened: back.opened }
 }
@@ -447,15 +459,15 @@ Deno.test(`an ask whose Now answer was undone opens again when its item comes ba
 
 Deno.test(`an open ask answered on Now keeps its options when its issue's options change`, async () => {
   await withSchema(async (sql) => {
-    await project(sql, FINANCY)
+    await project(sql, PURSEKIN)
     const fake = github()
     await checkWaiting(deps(sql, fake), NOW)
     const [ask] = await sql`SELECT id, options, context FROM asks
-      WHERE url = ${url(FINANCY, `issues`, 2)}`
+      WHERE url = ${url(PURSEKIN, `issues`, 2)}`
     await doneOnNow(sql, ask.id)
-    const issues = fake.waitingIssues.get(FINANCY)!
-    fake.waitingIssues.set(FINANCY, [
-      ghIssue(FINANCY, 2, [`needs-decision`], { body: `- A. Yes.\n- B. No.\n\nMy pick: A.` }),
+    const issues = fake.waitingIssues.get(PURSEKIN)!
+    fake.waitingIssues.set(PURSEKIN, [
+      ghIssue(PURSEKIN, 2, [`needs-decision`], { body: `- A. Yes.\n- B. No.\n\nMy pick: A.` }),
       ...issues.filter((issue) => (issue as { number: number }).number !== 2),
     ])
     expect((await checkWaiting(deps(sql, fake), later(WAITING_EVERY_MS))).opened).toBe(0)
@@ -466,39 +478,39 @@ Deno.test(`an open ask answered on Now keeps its options when its issue's option
 
 Deno.test(`a question whose options changed takes them`, async () => {
   await withSchema(async (sql) => {
-    await project(sql, FINANCY)
+    await project(sql, PURSEKIN)
     const fake = github()
     await checkWaiting(deps(sql, fake), NOW)
-    const issues = fake.waitingIssues.get(FINANCY)!
-    fake.waitingIssues.set(FINANCY, [
-      ghIssue(FINANCY, 2, [`needs-decision`], { body: `- A. Yes.\n- B. No.\n\nMy pick: A.` }),
+    const issues = fake.waitingIssues.get(PURSEKIN)!
+    fake.waitingIssues.set(PURSEKIN, [
+      ghIssue(PURSEKIN, 2, [`needs-decision`], { body: `- A. Yes.\n- B. No.\n\nMy pick: A.` }),
       ...issues.filter((issue) => (issue as { number: number }).number !== 2),
     ])
     expect((await checkWaiting(deps(sql, fake), later(WAITING_EVERY_MS))).opened).toBe(1)
-    const [ask] = await sql`SELECT options FROM asks WHERE url = ${url(FINANCY, `issues`, 2)}`
+    const [ask] = await sql`SELECT options FROM asks WHERE url = ${url(PURSEKIN, `issues`, 2)}`
     expect(ask.options).toEqual([{ label: `A. Yes`, detail: `` }, { label: `B. No`, detail: `` }])
   })
 })
 
 Deno.test(`an open ask takes its issue's new question on the next read`, async () => {
   await withSchema(async (sql) => {
-    await project(sql, FINANCY)
+    await project(sql, PURSEKIN)
     const fake = github()
     await checkWaiting(deps(sql, fake), NOW)
-    const issues = fake.waitingIssues.get(FINANCY)!
-    fake.waitingIssues.set(FINANCY, [
-      ghIssue(FINANCY, 3, [`needs-decision`], { body: `## In short\n\nPostgres or SQLite?\n` }),
+    const issues = fake.waitingIssues.get(PURSEKIN)!
+    fake.waitingIssues.set(PURSEKIN, [
+      ghIssue(PURSEKIN, 3, [`needs-decision`], { body: `## In short\n\nPostgres or SQLite?\n` }),
       ...issues.filter((issue) => (issue as { number: number }).number !== 3),
     ])
     expect((await checkWaiting(deps(sql, fake), later(WAITING_EVERY_MS))).opened).toBe(1)
-    const [ask] = await sql`SELECT context FROM asks WHERE url = ${url(FINANCY, `issues`, 3)}`
+    const [ask] = await sql`SELECT context FROM asks WHERE url = ${url(PURSEKIN, `issues`, 3)}`
     expect(ask.context).toBe(`Postgres or SQLite?\n\n${REASONS.question}`)
   })
 })
 
 Deno.test(`a project no longer read loses its rows and check, and its asks close`, async () => {
   await withSchema(async (sql) => {
-    await project(sql, FINANCY)
+    await project(sql, PURSEKIN)
     const fake = github()
     await checkWaiting(deps(sql, fake), NOW)
     await sql`DELETE FROM engine_projects`
@@ -507,7 +519,7 @@ Deno.test(`a project no longer read loses its rows and check, and its asks close
     expect([outcome.repos, outcome.closed]).toEqual([2, 7])
     expect(await waitingRows(sql)).toEqual([EXPECTED_ROWS[0]])
     expect((await checks(sql)).map((row) => row.repo)).toEqual([DOTFILES, RINGMASTER])
-    const closed = await sql`SELECT DISTINCT closed_at FROM asks WHERE project = 'financy'`
+    const closed = await sql`SELECT DISTINCT closed_at FROM asks WHERE project = 'pursekin'`
     expect(closed).toEqual([{ closed_at: at }])
   })
 })
@@ -516,7 +528,7 @@ Deno.test(`a project no longer read loses its rows and check, and its asks close
 async function decision(sql: postgres.Sql, source: string, issue: string | null) {
   const id = uuidV7()
   await sql`INSERT INTO asks (id, project, issue, source, kind, question, options, created_at)
-    VALUES (${id}, 'financy', ${issue}, ${source}, 'decision', ${`Which? ${id}`},
+    VALUES (${id}, 'pursekin', ${issue}, ${source}, 'decision', ${`Which? ${id}`},
       ${sql.json([{ label: `A`, detail: `` }])}, ${NOW})`
   return id
 }
@@ -525,15 +537,15 @@ async function decision(sql: postgres.Sql, source: string, issue: string | null)
 const queued = (sql: postgres.Sql, issue: string, status: QueueStatus) =>
   sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, planned_at,
       updated_at)
-    VALUES (${uuidV7()}, ${issue}, 'financy', 'x', 'p1', 1, ${status}, ${NOW}, ${NOW})`
+    VALUES (${uuidV7()}, ${issue}, 'pursekin', 'x', 'p1', 1, ${status}, ${NOW}, ${NOW})`
 
 Deno.test(`a run's decision closes once its item is done and stays open while it is blocked`, async () => {
   await withSchema(async (sql) => {
     const run = `run:${uuidV7()}`
-    await queued(sql, `${FINANCY}#2`, QueueStatus.Done)
-    await queued(sql, `${FINANCY}#3`, QueueStatus.Blocked)
-    const done = await decision(sql, run, `${FINANCY}#2`)
-    const blocked = await decision(sql, run, `${FINANCY}#3`)
+    await queued(sql, `${PURSEKIN}#2`, QueueStatus.Done)
+    await queued(sql, `${PURSEKIN}#3`, QueueStatus.Blocked)
+    const done = await decision(sql, run, `${PURSEKIN}#2`)
+    const blocked = await decision(sql, run, `${PURSEKIN}#3`)
     expect((await checkWaiting(deps(sql, github()), NOW)).stale).toBe(1)
     const open = await sql`SELECT id FROM asks WHERE closed_at IS NULL AND kind = 'decision'`
     expect(open.map((row) => row.id)).toEqual([blocked])
@@ -545,16 +557,16 @@ Deno.test(`a run's decision closes once its item is done and stays open while it
 Deno.test(`a run's decision closes once its issue has no queue item or a dropped one`, async () => {
   await withSchema(async (sql) => {
     const run = `run:${uuidV7()}`
-    await queued(sql, `${FINANCY}#2`, QueueStatus.Dropped)
-    await queued(sql, `${FINANCY}#3`, QueueStatus.Queued)
-    await queued(sql, `${FINANCY}#4`, QueueStatus.Waiting)
-    const gone = await decision(sql, run, `${FINANCY}#1`)
-    const dropped = await decision(sql, run, `${FINANCY}#2`)
+    await queued(sql, `${PURSEKIN}#2`, QueueStatus.Dropped)
+    await queued(sql, `${PURSEKIN}#3`, QueueStatus.Queued)
+    await queued(sql, `${PURSEKIN}#4`, QueueStatus.Waiting)
+    const gone = await decision(sql, run, `${PURSEKIN}#1`)
+    const dropped = await decision(sql, run, `${PURSEKIN}#2`)
     const keep = [
-      await decision(sql, run, `${FINANCY}#3`),
-      await decision(sql, run, `${FINANCY}#4`),
+      await decision(sql, run, `${PURSEKIN}#3`),
+      await decision(sql, run, `${PURSEKIN}#4`),
       await decision(sql, run, null),
-      await decision(sql, `ask:session`, `${FINANCY}#1`),
+      await decision(sql, `ask:session`, `${PURSEKIN}#1`),
     ]
     const outcome = await checkWaiting(deps(sql, github()), NOW)
     expect(outcome.stale).toBe(2)
@@ -582,7 +594,7 @@ Deno.test(`a database failure becomes an error line and never throws`, async () 
 
 Deno.test(`a paused tick still reads GitHub for the list and prints what it did`, async () => {
   await withSchema(async (sql) => {
-    await project(sql, FINANCY)
+    await project(sql, PURSEKIN)
     await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', 'owner away')`
     const fake = github()
     const tickDeps = {

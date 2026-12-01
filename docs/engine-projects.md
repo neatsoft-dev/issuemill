@@ -17,7 +17,7 @@ has seen.
 | [Projects](projects-page.md)           | "Add project", its primary action; `c` opens it too.                       |
 | Command palette                        | "Add project", also found by `register`, `new project` and `repo`.         |
 | `GET /api/engine/projects/:name/check` | The page's check as you type: `{ name, state }`.                           |
-| The command `engine.project.add`       | The add, with `{ "name": "financy", "account": "personal" }`: `{ name, repo, account }`. |
+| The command `engine.project.add`       | The add, with `{ "name": "pursekin", "account": "personal" }`: `{ name, repo, account }`. |
 
 The command goes over the socket or `POST /api/call/engine.project.add`, with an idempotency key:
 a retry with the same key adds once and answers the first answer again. Anyone below operator gets
@@ -62,7 +62,7 @@ A demo server has no checkouts, so it refuses every name there ([demo.md](demo.m
 
 ## Set the lead limit
 
-The command `engine.project.lead-limit` with `{ "name": "financy", "value": 3, "expected": 1 }`
+The command `engine.project.lead-limit` with `{ "name": "pursekin", "value": 3, "expected": 1 }`
 sets a project's lead limit: `value` is the new limit, `expected` the limit the page showed. It
 goes like the add, with an idempotency key, and only an administrator with the second factor may
 send it (anyone else signed in: 403 `ENGINE_ADMIN_ONLY`), behind the same-origin check. The answers,
@@ -119,7 +119,7 @@ project's account, and an account with no sign-in shows "no sign-in" there and a
 the project's page, because none of its runs start. Limits shows each account's usage, and its
 runs, merged PRs and spend today and in 7 days ([limits-page.md](limits-page.md)).
 
-The command `engine.project.account` with `{ "name": "financy", "value": "neatsoft", "expected":
+The command `engine.project.account` with `{ "name": "pursekin", "value": "neatsoft", "expected":
 "personal" }` sets it, with an idempotency key, the administrator role and the second factor,
 like the lead limit. The answers, in order:
 
@@ -177,7 +177,7 @@ an account to a group, or moves it. `expected` is its group now, `null` for none
 `account_groups` row, an `audit_events` row of kind `account.group_set` with `{ account, old, new }`
 and an engine change notification, in one transaction, and answers `{ account, group, previous }`.
 
-`engine.project.group` with `{ "name": "financy", "group": "<id>", "account": "client",
+`engine.project.group` with `{ "name": "pursekin", "group": "<id>", "account": "client",
 "expected": "<id>" }` moves a project to a group, on one of that group's accounts. It writes the
 `project_accounts` row, an `audit_events` row of kind `project.group_set` with `{ project, old,
 new, oldAccount, newAccount }` and a change notification, and answers `{ name, group, account,
@@ -236,7 +236,7 @@ returns every pass to the old engine's settings at the next tick; runs already g
 
 A stop keeps one project from starting anything while the rest of the engine runs on, for example
 while its CI is broken. The command `engine.project.stop` with
-`{ "name": "financy", "value": "broken CI", "expected": null }` stops a project: `value` is the
+`{ "name": "pursekin", "value": "broken CI", "expected": null }` stops a project: `value` is the
 reason, `expected` the reason the page showed, `null` when it showed none. `"value": null` clears
 the stop. It goes like the lead limit: an idempotency key, the administrator role with the second
 factor (anyone else signed in: 403 `ENGINE_ADMIN_ONLY` before the payload is read; an administrator

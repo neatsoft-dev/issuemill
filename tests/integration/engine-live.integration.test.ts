@@ -463,15 +463,15 @@ Deno.test(`priorities that miss, repeat or add a project, or break a bound, are 
     for (
       const payload of [
         ordered([`seed`]),
-        ordered([`seed`, `dotfiles`, `financy`]),
+        ordered([`seed`, `dotfiles`, `pursekin`]),
         ordered([`seed`, `seed`]),
         ordered([`seed`, `dotfiles`, `seed`]),
         weighted({ dotfiles: 3, seed: 11 }),
         weighted({ dotfiles: 3, seed: -1 }),
         weighted({ dotfiles: 3, seed: 1.5 }),
         weighted({ dotfiles: 3 }),
-        weighted({ dotfiles: 3, seed: 1, financy: 1 }),
-        focused([`financy`]),
+        weighted({ dotfiles: 3, seed: 1, pursekin: 1 }),
+        focused([`pursekin`]),
         focused([`dotfiles`, `dotfiles`]),
         priorities({ ...SEED_FIRST, waitHours: 49 }, PRIORITY_DEFAULTS),
         priorities({ ...SEED_FIRST, mode: `fair` }, PRIORITY_DEFAULTS),

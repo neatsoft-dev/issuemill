@@ -32,7 +32,7 @@ const SCREENS = [
   { name: `dashboard`, path: () => `/`, ready: `[data-e2e=now-running-row]` },
   {
     name: `project`,
-    path: () => `/projects/financy`,
+    path: () => `/projects/pursekin`,
     ready: `[data-e2e=engine-run]`,
     top: `[data-e2e=engine-kpis]`,
   },

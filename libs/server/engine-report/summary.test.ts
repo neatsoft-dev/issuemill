@@ -75,7 +75,7 @@ Deno.test(`the model's input names what waits on the owner and the spend`, () =>
   const input = summaryInput(FULL)
   expect(input.waitingOnYou).toContainEqual({
     kind: `needs_owner`,
-    issue: `spy4x/financy#11`,
+    issue: `spy4x/pursekin#11`,
     text: `Pick a chart library`,
   })
   expect(input.merged).toBe(FULL.done.length)
@@ -103,10 +103,10 @@ Deno.test(`a long summary is cut at a sentence end to the cap`, () => {
 
 Deno.test(`a summary that names an issue the data lacks, or denies a wait, is refused`, () => {
   const input = summaryInput(FULL)
-  expect(cleanSummary(`spy4x/financy#11 needs a chart library.`, input)).toBe(
-    `spy4x/financy#11 needs a chart library.`,
+  expect(cleanSummary(`spy4x/pursekin#11 needs a chart library.`, input)).toBe(
+    `spy4x/pursekin#11 needs a chart library.`,
   )
-  expect(cleanSummary(`spy4x/financy#999 needs you.`, input)).toBeNull()
+  expect(cleanSummary(`spy4x/pursekin#999 needs you.`, input)).toBeNull()
   expect(cleanSummary(`Merged 4. ${NOTHING_WAITS}`, input)).toBeNull()
 })
 

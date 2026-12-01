@@ -11,7 +11,7 @@ const answering = (rows: unknown[]) =>
   }) as unknown as postgres.Sql
 
 const row = (after: string | null) => ({
-  issue: `spy4x/financy#70`,
+  issue: `spy4x/pursekin#70`,
   stage: `done`,
   created_at: new Date(`2026-11-12T04:00:00.000Z`),
   updated_at: new Date(`2026-11-12T05:02:00.000Z`),

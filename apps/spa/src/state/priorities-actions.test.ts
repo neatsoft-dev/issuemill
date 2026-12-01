@@ -17,8 +17,8 @@ import {
 import type { LimitsToast } from "./limits-actions.ts"
 
 const OPENED: Priorities = {
-  order: [`ringmaster-next`, `seed`, `financy`],
-  weights: { "ringmaster-next": 3, seed: 2, financy: 0 },
+  order: [`ringmaster-next`, `seed`, `pursekin`],
+  weights: { "ringmaster-next": 3, seed: 2, pursekin: 0 },
   focus: [`ringmaster-next`],
   mode: `strict`,
   waitHours: 12,
@@ -71,7 +71,7 @@ describe(`A Priorities page`, () => {
 
     const value = draftValue({
       ...draftOf(OPENED),
-      order: [`ringmaster-next`, `financy`, `seed`],
+      order: [`ringmaster-next`, `pursekin`, `seed`],
       focus: [`ringmaster-next`, `seed`],
     })
     expect(bodies).toEqual([{ value, expected: OPENED }])
@@ -132,7 +132,7 @@ describe(`A Priorities page`, () => {
     expect(page.pending.value).toBe(true)
     await page.save()
     page.move(0, 2)
-    page.setFocus(`financy`, true)
+    page.setFocus(`pursekin`, true)
     page.setWeight(`seed`, 9)
     page.setMode(`share`)
     page.setWait(0)
@@ -140,7 +140,7 @@ describe(`A Priorities page`, () => {
     expect(bodies).toHaveLength(1)
     expect(page.draft.value).toEqual({
       ...draftOf(OPENED),
-      order: [`seed`, `ringmaster-next`, `financy`],
+      order: [`seed`, `ringmaster-next`, `pursekin`],
     })
     finish({ priorities: OPENED, previous: OPENED })
     await first
@@ -160,14 +160,14 @@ describe(`A Priorities page`, () => {
       calls++ === 0 ? Promise.reject(conflict(current)) : landed(body)
     )
     page.read(OPENED)
-    page.move(2, 0) // financy, ringmaster-next, seed
+    page.move(2, 0) // pursekin, ringmaster-next, seed
 
     await page.save()
 
     expect(page.conflict.value).toBe(true)
     expect(page.saved.value).toEqual(current)
     expect(applied).toEqual([current])
-    // financy is no longer registered; zond is new, at the end, with its focus.
+    // pursekin is no longer registered; zond is new, at the end, with its focus.
     expect(page.draft.value).toMatchObject({
       order: [`ringmaster-next`, `seed`, `zond`],
       focus: [`ringmaster-next`, `zond`],
@@ -182,7 +182,7 @@ describe(`A Priorities page`, () => {
   it(`on a 409 keeps the weight the owner changed against the priorities it opened with, and takes the rest from details.current`, async () => {
     const current: Priorities = {
       ...OPENED,
-      weights: { "ringmaster-next": 7, seed: 5, financy: 4 },
+      weights: { "ringmaster-next": 7, seed: 5, pursekin: 4 },
       mode: `share`,
       waitHours: 24,
     }
@@ -194,7 +194,7 @@ describe(`A Priorities page`, () => {
 
     expect(page.draft.value).toEqual({
       ...draftOf(current),
-      weights: { "ringmaster-next": 7, seed: 9, financy: 4 },
+      weights: { "ringmaster-next": 7, seed: 9, pursekin: 4 },
     })
     expect(page.unsaved.value).toBe(1)
   })
@@ -211,7 +211,7 @@ describe(`A Priorities page`, () => {
 
     expect(bodies[0].value).toEqual({
       ...OPENED,
-      weights: { "ringmaster-next": 3, seed: 3, financy: 0 },
+      weights: { "ringmaster-next": 3, seed: 3, pursekin: 0 },
       mode: `share`,
       waitHours: 6,
     })
@@ -220,7 +220,7 @@ describe(`A Priorities page`, () => {
   it(`Undo after a weight save sends the previous weights as value`, async () => {
     const { page, bodies, toasts } = pageWith(landed)
     page.read(OPENED)
-    page.setWeight(`financy`, 2)
+    page.setWeight(`pursekin`, 2)
     await page.save()
 
     toasts[0].action!.onAction()

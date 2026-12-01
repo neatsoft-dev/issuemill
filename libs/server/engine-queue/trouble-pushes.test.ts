@@ -16,14 +16,14 @@ const NAMED = `gh could not read an issue`
 const decision = (
   kind: DecisionKind,
   reason: string,
-  project: string | null = `financy`,
+  project: string | null = `pursekin`,
   issue: string | null = `spy4x/${project}#1`,
 ): Decision => ({ kind, reason, project, issue, rank: null, waitsOn: [] })
 
-const ghFailed = (project = `financy`) => [decision(DecisionKind.Dropped, SITE, project)]
-const allHeld = (project = `financy`) => [
-  decision(DecisionKind.Skipped, `financy has 0 of 1 lead runs`, project),
-  decision(DecisionKind.Skipped, `financy has 0 of 1 lead runs`, project, `spy4x/${project}#2`),
+const ghFailed = (project = `pursekin`) => [decision(DecisionKind.Dropped, SITE, project)]
+const allHeld = (project = `pursekin`) => [
+  decision(DecisionKind.Skipped, `pursekin has 0 of 1 lead runs`, project),
+  decision(DecisionKind.Skipped, `pursekin has 0 of 1 lead runs`, project, `spy4x/${project}#2`),
   decision(DecisionKind.Waiting, `waits on spy4x/seed#9`, project, `spy4x/${project}#3`),
   decision(DecisionKind.Stopped, noneStarted(2), null, null),
 ]
@@ -41,7 +41,7 @@ function fake(
       set: (key, value) => Promise.resolve(void marks.set(key, value)),
       clear: (key) => Promise.resolve(void marks.delete(key)),
     },
-    live: () => Promise.resolve(new Set(options.live ?? [`financy`])),
+    live: () => Promise.resolve(new Set(options.live ?? [`pursekin`])),
     leadActive: () => Promise.resolve(options.lead ?? false),
     push: (push): Promise<PushOutcome> => {
       pushes.push(push)
@@ -60,7 +60,7 @@ Deno.test(`gh-1: a failed gh read of a live project sends one urgent push and ma
   expect(pushes).toHaveLength(1)
   expect(pushes[0].kind).toBe(PushKind.Urgent)
   expect(pushes[0].title).toBe(`Engine: ${NAMED}`)
-  expect(pushes[0].body).toContain(`spy4x/financy#1`)
+  expect(pushes[0].body).toContain(`spy4x/pursekin#1`)
   expect(pushes[0].body).toContain(`next push about this read is tomorrow`)
   expect(marks.get(ghKey(NAMED))).toBe(TODAY)
 })
@@ -102,14 +102,14 @@ Deno.test(`gh-6: a pass without failed gh reads sends no gh push`, async () => {
 
 Deno.test(`gh: two items failing the same read send one push naming both`, async () => {
   const { deps, pushes } = fake()
-  const other = decision(DecisionKind.Dropped, SITE, `financy`, `spy4x/financy#2`)
+  const other = decision(DecisionKind.Dropped, SITE, `pursekin`, `spy4x/pursekin#2`)
   await troublePushes([...ghFailed(), other], deps)
   expect(pushes).toHaveLength(1)
-  expect(pushes[0].body).toContain(`spy4x/financy#1, spy4x/financy#2`)
+  expect(pushes[0].body).toContain(`spy4x/pursekin#1, spy4x/pursekin#2`)
 })
 
 Deno.test(`gh: each failed read site gets its own push and mark, refs left out`, async () => {
-  const { deps, marks, pushes } = fake({ live: [`financy`, `seed`] })
+  const { deps, marks, pushes } = fake({ live: [`pursekin`, `seed`] })
   const closes = decision(DecisionKind.Skipped, `gh could not read what spy4x/seed#4 closes`)
   const other = decision(DecisionKind.Skipped, `gh could not read what spy4x/seed#5 closes`)
   await troublePushes([...ghFailed(), closes, other, decision(DecisionKind.Start, `start`)], deps)
@@ -129,7 +129,7 @@ Deno.test(`dry-1: live items all held with no lead run send one push with the to
   expect(pushes).toHaveLength(1)
   expect(pushes[0].kind).toBe(PushKind.Ask)
   expect(pushes[0].title).toBe(`Engine: nothing to start`)
-  expect(pushes[0].body).toContain(`- 2× financy has 0 of 1 lead runs\n- 1× waits on spy4x/seed#9`)
+  expect(pushes[0].body).toContain(`- 2× pursekin has 0 of 1 lead runs\n- 1× waits on spy4x/seed#9`)
   expect(marks.get(DRY_KEY)).toBe(NOW.toISOString())
 })
 
@@ -145,7 +145,7 @@ Deno.test(`dry: items held only by their project's idle hold send no nothing-to-
   const idle = projectHeld(`2026-11-20T11:00:00.000Z`)
   await troublePushes([
     decision(DecisionKind.Skipped, idle),
-    decision(DecisionKind.Skipped, idle, `financy`, `spy4x/financy#2`),
+    decision(DecisionKind.Skipped, idle, `pursekin`, `spy4x/pursekin#2`),
     decision(DecisionKind.Stopped, noneStarted(2), null, null),
   ], deps)
   expect(pushes).toEqual([])
@@ -154,9 +154,9 @@ Deno.test(`dry: items held only by their project's idle hold send no nothing-to-
 Deno.test(`dry: an idle hold next to other held items pushes only the other reasons`, async () => {
   const { deps, pushes } = fake()
   const idle = decision(DecisionKind.Skipped, projectHeld(`2026-11-20T11:00:00.000Z`))
-  await troublePushes([idle, ...allHeld(`financy`)], deps)
+  await troublePushes([idle, ...allHeld(`pursekin`)], deps)
   expect(pushes).toHaveLength(1)
-  expect(pushes[0].body).toContain(`- 2× financy has 0 of 1 lead runs\n- 1× waits on spy4x/seed#9`)
+  expect(pushes[0].body).toContain(`- 2× pursekin has 0 of 1 lead runs\n- 1× waits on spy4x/seed#9`)
   expect(pushes[0].body).not.toContain(`its project is held`)
 })
 
@@ -241,7 +241,7 @@ Deno.test(`err: a pusher that throws logs a line and the other push still runs`,
 Deno.test(`err: a store that throws logs a line and throws nothing`, async () => {
   const { deps, log, pushes } = fake()
   deps.marks.get = () => Promise.reject(new Error(`db away`))
-  deps.live = () => Promise.resolve(new Set([`financy`]))
+  deps.live = () => Promise.resolve(new Set([`pursekin`]))
   await troublePushes([...ghFailed(), ...allHeld()], deps)
   expect(pushes).toEqual([])
   expect(log).toEqual([

@@ -17,7 +17,7 @@ import {
  * (`infra/scripts/test.ts`).
  */
 
-const ISSUE = `spy4x/financy#7`
+const ISSUE = `spy4x/pursekin#7`
 const BRANCH = `feat/use-x`
 const X = `jsr:@spy4x/x@1.2.3`
 const Y = `jsr:@spy4x/y@1.2.3`
@@ -67,19 +67,19 @@ const pull = (branch = BRANCH, login = `spy4x`) => ({
   isCrossRepository: false,
   closingIssuesReferences: [{
     number: 7,
-    repository: { name: `financy`, owner: { login: `spy4x` } },
+    repository: { name: `pursekin`, owner: { login: `spy4x` } },
   }],
 })
 
 /**
- * A main checkout of `financy` under a temporary home with a bare `origin`, whose branch
+ * A main checkout of `pursekin` under a temporary home with a bare `origin`, whose branch
  * {@link BRANCH} holds {@link ROOT}, {@link MEMBER} and a lock. Git is real, with a test identity;
  * `gh pr list` answers `pulls`, and `deno install` runs `install`, by default a lock that settles
  * at once. Every command is recorded; `pushMs` shortens the push's deadline.
  */
 async function rig(pushMs?: number) {
   const home = await Deno.makeTempDir()
-  const main = join(home, `sync`, `code`, `financy`)
+  const main = join(home, `sync`, `code`, `pursekin`)
   const bare = join(home, `origin.git`)
   await Deno.mkdir(join(main, `libs`, `a`), { recursive: true })
   await git(home, `init`, `-q`, `--bare`, `-b`, `main`, bare)

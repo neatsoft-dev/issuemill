@@ -27,29 +27,29 @@ describe(`hasRemote`, () => {
   it(`finds spy4x/<name> over SSH or HTTPS, with or without .git`, () => {
     for (
       const url of [
-        `git@github.com:spy4x/financy.git`,
-        `git@github.com:spy4x/financy`,
-        `https://github.com/spy4x/financy.git`,
-        `https://github.com/spy4x/financy`,
+        `git@github.com:spy4x/pursekin.git`,
+        `git@github.com:spy4x/pursekin`,
+        `https://github.com/spy4x/pursekin.git`,
+        `https://github.com/spy4x/pursekin`,
       ]
     ) {
-      expect(hasRemote(config(url), `financy`), url).toBe(true)
+      expect(hasRemote(config(url), `pursekin`), url).toBe(true)
     }
   })
 
   it(`refuses another owner, another name, another case and a host that is not GitHub`, () => {
-    expect(hasRemote(config(`git@github.com:someone/financy.git`), `financy`)).toBe(false)
-    expect(hasRemote(config(`git@github.com:spy4x/financy-old.git`), `financy`)).toBe(false)
-    expect(hasRemote(config(`git@github.com:spy4x/Financy.git`), `financy`)).toBe(false)
-    expect(hasRemote(config(`https://gitlab.com/spy4x/financy.git`), `financy`)).toBe(false)
-    expect(hasRemote(config(`https://example.com/https://github.com/spy4x/financy`), `financy`))
+    expect(hasRemote(config(`git@github.com:someone/pursekin.git`), `pursekin`)).toBe(false)
+    expect(hasRemote(config(`git@github.com:spy4x/pursekin-old.git`), `pursekin`)).toBe(false)
+    expect(hasRemote(config(`git@github.com:spy4x/Pursekin.git`), `pursekin`)).toBe(false)
+    expect(hasRemote(config(`https://gitlab.com/spy4x/pursekin.git`), `pursekin`)).toBe(false)
+    expect(hasRemote(config(`https://example.com/https://github.com/spy4x/pursekin`), `pursekin`))
       .toBe(false)
   })
 
   it(`reads a url only inside a [remote "…"] section`, () => {
-    expect(hasRemote(config(`git@github.com:spy4x/financy.git`, `submodule "x"`), `financy`))
+    expect(hasRemote(config(`git@github.com:spy4x/pursekin.git`, `submodule "x"`), `pursekin`))
       .toBe(false)
-    expect(hasRemote(config(`git@github.com:spy4x/financy.git`, `remote "upstream"`), `financy`))
+    expect(hasRemote(config(`git@github.com:spy4x/pursekin.git`, `remote "upstream"`), `pursekin`))
       .toBe(true)
   })
 })
@@ -64,12 +64,12 @@ describe(`scanCheckouts`, () => {
     }
     await withRoot(async (root) => {
       await checkout(root, `seed`, config(`https://github.com/spy4x/seed.git`))
-      await checkout(root, `financy`, config(`git@github.com:spy4x/financy.git`))
+      await checkout(root, `pursekin`, config(`git@github.com:spy4x/pursekin.git`))
       await checkout(root, `antonshubin.com`, config(`git@github.com:spy4x/antonshubin.com.git`))
       for (const files of [runtimeFileSystem, reversed]) {
         expect(await scanCheckouts(files, `${root}/`)).toEqual([
           `antonshubin.com`,
-          `financy`,
+          `pursekin`,
           `seed`,
         ])
       }

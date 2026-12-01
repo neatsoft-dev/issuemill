@@ -7,7 +7,7 @@ const A = { id: `a`, name: `Alpha` }
 const B = { id: `b`, name: `Beta` }
 const CWD = `/home/me/sync/code`
 
-/** Alpha owns account `work` and project `seed`, Beta project `financy`; Beta is held. */
+/** Alpha owns account `work` and project `seed`, Beta project `pursekin`; Beta is held. */
 function facts(runs: WindowRun[], done: string[] = []): GroupFacts {
   return {
     groups: [
@@ -17,7 +17,7 @@ function facts(runs: WindowRun[], done: string[] = []): GroupFacts {
     held: new Set([B.id]),
     projects: new Map([
       [`seed`, { account: `work`, group: A }],
-      [`financy`, { account: `personal`, group: B }],
+      [`pursekin`, { account: `personal`, group: B }],
     ]),
     accounts: new Map([[`work`, A]]),
     runs,
@@ -52,7 +52,7 @@ Deno.test(`a run of no project counts for the group of its account`, () => {
 })
 
 Deno.test(`a run of a project counts for the project's group, whatever its account`, () => {
-  const sections = sectionsOf(facts([run({ issue: `spy4x/financy#3`, account: `work` })]))
+  const sections = sectionsOf(facts([run({ issue: `spy4x/pursekin#3`, account: `work` })]))
   expect(counts(sections)).toEqual([[`Alpha`, 0, 0, 0], [`Beta`, 1, 0, 1_000_000]])
 })
 

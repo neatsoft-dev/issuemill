@@ -2,14 +2,14 @@ import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { type AccountRun, accountStats } from "./account-stats.ts"
 
-// `financy` runs on account A, `stray` on none.
-const ACCOUNTS = new Map([[`financy`, `A`]])
+// `pursekin` runs on account A, `stray` on none.
+const ACCOUNTS = new Map([[`pursekin`, `A`]])
 
 /** A new engine's run of A that started and ended done today, naming PR u1, at $2. */
 const run = (over: Partial<AccountRun> = {}): AccountRun => ({
   account: `A`,
-  issue: `spy4x/financy#1`,
-  cwd: `/home/me/sync/code/financy`,
+  issue: `spy4x/pursekin#1`,
+  cwd: `/home/me/sync/code/pursekin`,
   micros: `2000000`,
   startedToday: true,
   started7: true,

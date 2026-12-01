@@ -24,13 +24,13 @@ import { applyMigrations } from "./migrations.ts"
 
 const T0 = new Date(`2026-11-19T03:00:00.000Z`)
 const FROM = `spy4x/seed#10`
-const TO = `spy4x/financy#20`
+const TO = `spy4x/pursekin#20`
 const BLOCKER = {
   id: 7001,
   number: 20,
   state: `open`,
   title: `Build the base first`,
-  repository_url: `https://api.github.com/repos/spy4x/financy`,
+  repository_url: `https://api.github.com/repos/spy4x/pursekin`,
 }
 
 async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
@@ -292,8 +292,8 @@ Deno.test(`link in another letter case updates the same row`, async () => {
   await withSchema(async (sql) => {
     const fake = github()
     await run(sql, [`link`, FROM, `--blocked-by`, TO], undefined, fake)
-    fake.restIssues.set(`Spy4x/Financy#20`, BLOCKER)
-    const again = [`link`, `Spy4x/Seed#10`, `--blocked-by`, `Spy4x/Financy#20`]
+    fake.restIssues.set(`Spy4x/Pursekin#20`, BLOCKER)
+    const again = [`link`, `Spy4x/Seed#10`, `--blocked-by`, `Spy4x/Pursekin#20`]
     expect((await run(sql, again, undefined, fake)).code).toBe(0)
     expect((await links(sql)).length).toBe(1)
   })

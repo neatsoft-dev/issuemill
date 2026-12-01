@@ -11,7 +11,7 @@ import { runtimeScratchFiles, type ScratchRun } from "./scratch-tree.ts"
  * (`infra/scripts/test.ts`).
  */
 
-const PR = `spy4x/financy#12`
+const PR = `spy4x/pursekin#12`
 const BRANCH = `feat/thing`
 
 /** The options `git` needs for a commit on any machine. */
@@ -34,14 +34,14 @@ async function git(dir: string, ...args: string[]): Promise<string> {
 const ok = (stdout = ``): RunCommandResult => ({ success: true, code: 0, stdout, stderr: `` })
 
 /**
- * A main checkout of `financy` under a temporary home with a bare `origin`. `main` starts with
+ * A main checkout of `pursekin` under a temporary home with a bare `origin`. `main` starts with
  * `a.txt`, `b.txt` and a lock; {@link BRANCH} forks from it. `branch` and `main` commit `files` on
  * their branch and push it; `deno install` runs `install`, by default a lock that settles at once.
  * Every command is recorded.
  */
 async function rig() {
   const home = await Deno.makeTempDir()
-  const main = join(home, `sync`, `code`, `financy`)
+  const main = join(home, `sync`, `code`, `pursekin`)
   const bare = join(home, `origin.git`)
   await Deno.mkdir(main, { recursive: true })
   await git(home, `init`, `-q`, `--bare`, `-b`, `main`, bare)

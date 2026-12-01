@@ -19,7 +19,7 @@ export const OTHER = `other`
 
 /**
  * The short project name of a run, as the old engine names it: the repository of its issue
- * (`spy4x/financy#12` → `financy`), else the folder under `sync/code/` in `cwd`, where a worktree
+ * (`spy4x/pursekin#12` → `pursekin`), else the folder under `sync/code/` in `cwd`, where a worktree
  * under `worktrees/<repo>/` counts as `<repo>`.
  */
 export function projectOf(issue: string | null, cwd: string): string {

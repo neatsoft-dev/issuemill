@@ -102,7 +102,7 @@
 }
 
 /* Ringmaster's one hue, teal at 200° (#156165), in every app: clear of the status hues and at
-   least 30° from the owner's other apps (Seed 305°, Financy 262°). Its chroma is the most sRGB holds
+   least 30° from the owner's other apps (Seed 305°, Pursekin 262°). Its chroma is the most sRGB holds
    at that lightness, and a white label reads at 7:1 on it. `--color-accent` is set too, so the dark
    palette, ink included, draws its buttons, rings and selected states from the same teal.
    `--color-primary-muted` (accent text such as `text-primary`, and field focus rings) is a lighter

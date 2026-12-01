@@ -38,7 +38,7 @@ MP4's size the encoder prints, the upload date, and the transcript when the flow
 3. The panel is recorded at 960×600 CSS pixels, a third larger than the clip, so its text stays
    readable where the clip plays about 700 px wide, in the dark theme. `pointer.js`, `keys.js` and
    `human-mouse.ts` draw a pointer and key caps and move like a person.
-4. On camera: the dashboard's budget and figures, its list of lead runs, the financy project, the
+4. On camera: the dashboard's budget and figures, its list of lead runs, the pursekin project, the
    report of a finished run, then the run still going. While its page is open, the development
    route `/api/test/engine-run/activity` changes its activity line twice, the way a mirror pass
    does, and the page shows each new line without a reload.

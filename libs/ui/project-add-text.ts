@@ -10,7 +10,7 @@ export const PROJECT_ADD_TEXT = {
   title: `Add project`,
   back: `Projects`,
   label: `Repository name`,
-  placeholder: `financy`,
+  placeholder: `pursekin`,
   hint:
     `A GitHub repository with a checkout on this machine. It starts with lead limit 0, so the lead does nothing there until you raise it.`,
   account: `Claude account`,

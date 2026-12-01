@@ -71,7 +71,7 @@ describe(`projectDailySeries`, () => {
       [
         session({ project: `-home-u-sync-code-seed-next`, kind: `subagent` }),
         session({ project: null, kind: `subagent` }),
-        session({ project: `-home-u-sync-code-financy` }),
+        session({ project: `-home-u-sync-code-pursekin` }),
       ],
       `seed`,
       [`seed`, `seed-next`],

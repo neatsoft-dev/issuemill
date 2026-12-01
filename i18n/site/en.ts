@@ -40,7 +40,7 @@ export default {
     "The Ringmaster dashboard: today's spend against the daily budget, key figures for the last 7 and 30 days, and the latest lead runs, each with its issue, project, status and cost.",
   "HomeShots.project": "One project",
   "HomeShots.projectAlt":
-    "The page of the financy project in Ringmaster: its key figures and its five latest runs, done, parked, blocked and failed, with their cost.",
+    "The page of the pursekin project in Ringmaster: its key figures and its five latest runs, done, parked, blocked and failed, with their cost.",
   "HomeShots.run": "One run",
   "HomeShots.runAlt":
     "The page of one finished run in Ringmaster: the issue it worked on, its Done status, a summary of what it changed, and the pull request it opened.",

@@ -19,11 +19,11 @@ function fake(answer: (put: Put) => Promise<ProjectAccountChange>) {
     setGroup: () => Promise.reject(new Error(`not called here`)),
     applied: (_project, account) => applied.push(account),
   }
-  return { puts, applied, account: createProjectAccount(`financy`, dependencies, `failed`) }
+  return { puts, applied, account: createProjectAccount(`pursekin`, dependencies, `failed`) }
 }
 
 const landed = (put: Put): ProjectAccountChange => ({
-  name: `financy`,
+  name: `pursekin`,
   account: put.value,
   previous: put.expected,
 })
@@ -57,7 +57,7 @@ describe(`The project's account`, () => {
 
   it(`says it was set elsewhere already when the API changed nothing`, async () => {
     const { account } = fake(() =>
-      Promise.resolve({ name: `financy`, account: `neatsoft`, previous: `neatsoft` })
+      Promise.resolve({ name: `pursekin`, account: `neatsoft`, previous: `neatsoft` })
     )
     expect(await account.set(`neatsoft`, `personal`)).toEqual({
       from: `personal`,

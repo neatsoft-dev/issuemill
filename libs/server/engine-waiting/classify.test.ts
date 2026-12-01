@@ -19,7 +19,7 @@ const minutesAgo = (m: number) => new Date(NOW - m * 60_000).toISOString()
 const issue = (number: number, labels: string[], author = `spy4x`): WaitingIssue => ({
   number,
   title: `Issue ${number}`,
-  url: `https://github.com/spy4x/financy/issues/${number}`,
+  url: `https://github.com/spy4x/pursekin/issues/${number}`,
   author: { login: author },
   labels: labels.map((name) => ({ name })),
   createdAt: minutesAgo(600),
@@ -29,7 +29,7 @@ const issue = (number: number, labels: string[], author = `spy4x`): WaitingIssue
 const pr = (number: number, over: Partial<WaitingPull> = {}): WaitingPull => ({
   number,
   title: `PR ${number}`,
-  url: `https://github.com/spy4x/financy/pull/${number}`,
+  url: `https://github.com/spy4x/pursekin/pull/${number}`,
   author: { login: `spy4x` },
   createdAt: minutesAgo(600),
   updatedAt: minutesAgo(120),
@@ -39,7 +39,7 @@ const pr = (number: number, over: Partial<WaitingPull> = {}): WaitingPull => ({
 })
 
 const kinds = (issues: WaitingIssue[], prs: WaitingPull[]) =>
-  classify(`financy`, issues, prs, NOW).map((row) => [row.url.split(`/`).at(-1), row.kind])
+  classify(`pursekin`, issues, prs, NOW).map((row) => [row.url.split(`/`).at(-1), row.kind])
 
 Deno.test(`a manual issue is a manual step, a needs-decision issue a question, others nothing`, () => {
   expect(
@@ -49,7 +49,7 @@ Deno.test(`a manual issue is a manual step, a needs-decision issue a question, o
 
 Deno.test(`an outsider's issue or PR is listed as outside whatever its labels, with their login`, () => {
   const rows = classify(
-    `financy`,
+    `pursekin`,
     [issue(4, [`manual`], `stranger`), { ...issue(5, []), author: null }],
     [pr(5, { author: { login: `dependabot[bot]` } })],
     NOW,
@@ -115,11 +115,11 @@ Deno.test(`a needs-decision issue's A and B options come with the pick first, in
     `## In short\n\n- A note that is no option.\n\n## What I suggest\n\n${options}\n\n${pick}\n\n## Done when\n\n- [ ] A. Not an option either.\n`
   // A bold label, with a detail that wraps onto the next line.
   expect(parseOptions(body(
-    `- **A. Keep "Financy".** No work now.\n- **B. Check, then decide.** Run a search,\n  then decide.`,
+    `- **A. Keep "Pursekin".** No work now.\n- **B. Check, then decide.** Run a search,\n  then decide.`,
     `My pick: B, because the check takes minutes.`,
   ))).toEqual([
     { label: `B. Check, then decide`, detail: `Run a search, then decide.` },
-    { label: `A. Keep "Financy"`, detail: `No work now.` },
+    { label: `A. Keep "Pursekin"`, detail: `No work now.` },
   ])
   // A bold letter only, and a plain letter: the first sentence is the label when it is short.
   expect(parseOptions(body(
@@ -180,7 +180,7 @@ Deno.test(`a pick line built to make the pattern backtrack is read at once`, () 
 
 Deno.test(`a needs-decision issue with options carries them and asks for a pick`, () => {
   const [plain, picks] = classify(
-    `financy`,
+    `pursekin`,
     [
       { ...issue(2, [`needs-decision`]), body: `Which one?` },
       { ...issue(3, [`needs-decision`]), body: `- A. Yes.\n- B. No.\n\nMy pick: B.` },
@@ -197,7 +197,7 @@ Deno.test(`a needs-decision issue's question and a manual issue's step come from
   const body = (text: string) =>
     `<!-- agent -->\nAsked for by the owner.\n\n## In short\n\n${text}\n\n## Why it matters\n\nCost.`
   const [step, question, pull] = classify(
-    `financy`,
+    `pursekin`,
     [
       { ...issue(1, [`manual`]), body: body(`Rotate the **Stripe** key.\nThen restart.`) },
       { ...issue(2, [`needs-decision`]), body: body(`Postgres or SQLite?`) },

@@ -162,8 +162,8 @@ Deno.test("the engine run route keeps a run with an activity line running, with 
 Deno.test("the engine run route writes the project, issue, status, model, cost and times it is given", async () => {
   const { status, queries } = await postEngineRun({
     name: "lead",
-    project: "financy",
-    issue: "spy4x/financy#12",
+    project: "pursekin",
+    issue: "spy4x/pursekin#12",
     status: "failed",
     model: "sonnet",
     costMicros: 3_400_000,
@@ -173,8 +173,8 @@ Deno.test("the engine run route writes the project, issue, status, model, cost a
   expect(status).toBe(200)
   expect(insertedRun(queries)).toMatchObject({
     model: `"sonnet"`,
-    cwd: `"/home/e2e/sync/code/financy"`,
-    issue: `"spy4x/financy#12"`,
+    cwd: `"/home/e2e/sync/code/pursekin"`,
+    issue: `"spy4x/pursekin#12"`,
     started_at: `NOW() - make_interval(mins => 90)`,
     ended_at: `NOW() - make_interval(mins => 65)`,
     status: `"failed"`,
@@ -183,7 +183,7 @@ Deno.test("the engine run route writes the project, issue, status, model, cost a
 })
 
 Deno.test("the engine run route stores the summary and pull requests as the run's report", async () => {
-  const prs = [`https://github.com/spy4x/financy/pull/90`]
+  const prs = [`https://github.com/spy4x/pursekin/pull/90`]
   const { queries } = await postEngineRun({ name: "lead", summary: "Imported the CSV.", prs })
   // Through `tx.json`, so Postgres stores an object, not a JSON string that reads as no report.
   expect(JSON.parse(insertedRun(queries).result)).toEqual({
@@ -443,22 +443,22 @@ async function postCheckout(body: unknown, isDev = true) {
 }
 
 Deno.test("the engine checkout route records a repository name's checkout in development", async () => {
-  expect(await postCheckout({ name: "financy" })).toEqual({ status: 200, written: [["financy"]] })
+  expect(await postCheckout({ name: "pursekin" })).toEqual({ status: 200, written: [["pursekin"]] })
 })
 
 Deno.test("the engine checkout route with an account also records that account's sign-in", async () => {
-  const { status, written } = await postCheckout({ name: "financy", account: "neatsoft" })
+  const { status, written } = await postCheckout({ name: "pursekin", account: "neatsoft" })
   expect(status).toBe(200)
-  expect(written.slice(0, 2)).toEqual([["financy"], ["neatsoft"]])
+  expect(written.slice(0, 2)).toEqual([["pursekin"], ["neatsoft"]])
 })
 
 Deno.test("the engine checkout route refuses outside development or a bad name, and writes nothing", async () => {
-  expect(await postCheckout({ name: "financy" }, false)).toEqual({ status: 403, written: [] })
+  expect(await postCheckout({ name: "pursekin" }, false)).toEqual({ status: 403, written: [] })
   for (const name of ["", "..", "-rf", "a/b", "x".repeat(101), 7]) {
     expect(await postCheckout({ name }), String(name)).toEqual({ status: 400, written: [] })
   }
   for (const account of ["", "Neatsoft", "-x", 7]) {
-    expect(await postCheckout({ name: "financy", account }), String(account))
+    expect(await postCheckout({ name: "pursekin", account }), String(account))
       .toEqual({ status: 400, written: [] })
   }
 })

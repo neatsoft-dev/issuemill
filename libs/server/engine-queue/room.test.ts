@@ -14,7 +14,7 @@ Deno.test(`the ceiling stops the pass, the project limit skips, an unblock item 
     why: `seed has 2 of 2 lead runs`,
     total: false,
   })
-  const unblock = item(`spy4x/seed#2`, { source: `unblock:spy4x/financy#1` })
+  const unblock = item(`spy4x/seed#2`, { source: `unblock:spy4x/pursekin#1` })
   expect(noLeadRoom(unblock, [unblock], inputs, [])).toBe(null)
   expect(noLeadRoom(a, [a], inputs, [item(`spy4x/oko#9`)])).toEqual({
     why: `3 of 3 lead runs are active overall`,

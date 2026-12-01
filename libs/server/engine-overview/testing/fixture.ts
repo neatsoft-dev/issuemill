@@ -122,7 +122,7 @@ const SPEND = [
   // Another project's, on the same day: it must not reach seed's page.
   spend(
     `01a1cc70-0000-7000-8000-0000000000b3`,
-    `-home-u-sync-code-financy`,
+    `-home-u-sync-code-pursekin`,
     `2026-11-11T19:30:00.000Z`,
     9_000_000,
   ),

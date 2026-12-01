@@ -56,7 +56,7 @@ const oldRun = (issue: string, startedAt: Date) => ({
   ...SAMPLE_ROWS.runs[0],
   id: uuidV7(),
   issue,
-  project: `financy`,
+  project: `pursekin`,
   started_at: startedAt.toISOString(),
 })
 
@@ -66,18 +66,18 @@ Deno.test(`the report compares the views, the day's spend and the queue, each wi
     const db = createOldEngine()
     insertSample(db)
     insertSample(db, VIEW_ROWS)
-    insertRow(db, `runs`, oldRun(`spy4x/financy#1`, at(`05:03`)))
-    insertRow(db, `runs`, oldRun(`spy4x/financy#2`, new Date(`2026-11-11T22:00:00.000Z`)))
-    insertRow(db, `runs`, oldRun(`spy4x/financy#3`, at(`06:00`)))
+    insertRow(db, `runs`, oldRun(`spy4x/pursekin#1`, at(`05:03`)))
+    insertRow(db, `runs`, oldRun(`spy4x/pursekin#2`, new Date(`2026-11-11T22:00:00.000Z`)))
+    insertRow(db, `runs`, oldRun(`spy4x/pursekin#3`, at(`06:00`)))
     const mirrored = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
     expect(mirrored.error).toBeUndefined()
     await tickAt(sql, `05:00`, [
-      pick(`spy4x/financy#1`, {
+      pick(`spy4x/pursekin#1`, {
         kind: DecisionKind.Skipped,
-        reason: projectFull(`financy`, 1, 1),
+        reason: projectFull(`pursekin`, 1, 1),
         rank: 1,
       }),
-      pick(`spy4x/financy#2`),
+      pick(`spy4x/pursekin#2`),
     ])
     await tickAt(sql, `08:00`, [
       pick(``, { kind: DecisionKind.Stopped, project: null, issue: null, reason: `paused` }),
@@ -114,9 +114,9 @@ Deno.test(`the report compares the views, the day's spend and the queue, each wi
       },
     ])
     expect(report.queue.lines.map((line) => [line.issue, line.cause, line.explained])).toEqual([
-      [`spy4x/financy#1`, Cause.SlotTakenFirst, true],
-      [`spy4x/financy#3`, Cause.NoDecisionRow, false],
-      [`spy4x/financy#2`, Cause.AlreadyRunning, true],
+      [`spy4x/pursekin#1`, Cause.SlotTakenFirst, true],
+      [`spy4x/pursekin#3`, Cause.NoDecisionRow, false],
+      [`spy4x/pursekin#2`, Cause.AlreadyRunning, true],
     ])
 
     // A row the mirror got wrong shows in the data, and the command still writes the report.
@@ -133,16 +133,16 @@ Deno.test(`an old start the new engine skipped as watching is explained; another
   await withEngineSchema(async (sql) => {
     Deno.env.set(`TZ`, ENGINE_TIME_ZONE)
     const db = createOldEngine()
-    insertRow(db, `runs`, oldRun(`spy4x/financy#1`, at(`05:03`)))
-    insertRow(db, `runs`, oldRun(`spy4x/financy#2`, at(`05:03`)))
-    insertRow(db, `runs`, oldRun(`spy4x/financy#3`, at(`05:03`)))
+    insertRow(db, `runs`, oldRun(`spy4x/pursekin#1`, at(`05:03`)))
+    insertRow(db, `runs`, oldRun(`spy4x/pursekin#2`, at(`05:03`)))
+    insertRow(db, `runs`, oldRun(`spy4x/pursekin#3`, at(`05:03`)))
     const mirrored = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
     expect(mirrored.error).toBeUndefined()
     const skip = (reason: string) => ({ kind: DecisionKind.Skipped, reason, rank: 1 })
     await tickAt(sql, `05:00`, [
-      pick(`spy4x/financy#1`, skip(WATCHING)),
-      pick(`spy4x/financy#2`, skip(oldQueueHolds(`waiting`))),
-      pick(`spy4x/financy#3`, skip(oldQueueHolds(`blocked`))),
+      pick(`spy4x/pursekin#1`, skip(WATCHING)),
+      pick(`spy4x/pursekin#2`, skip(oldQueueHolds(`waiting`))),
+      pick(`spy4x/pursekin#3`, skip(oldQueueHolds(`blocked`))),
     ])
     await tickAt(sql, `08:00`, [
       pick(``, { kind: DecisionKind.Stopped, project: null, issue: null, reason: `paused` }),
@@ -159,15 +159,15 @@ Deno.test(`an old start the new engine skipped as watching is explained; another
     })
     const { queue } = (out.body as { output: ParityReport }).output
     expect(queue.lines.map((line) => [line.issue, line.cause, line.explained])).toEqual([
-      [`spy4x/financy#1`, Cause.WokenFirst, true],
-      [`spy4x/financy#2`, Cause.WokenFirst, true],
-      [`spy4x/financy#3`, Cause.OtherDecision, false],
+      [`spy4x/pursekin#1`, Cause.WokenFirst, true],
+      [`spy4x/pursekin#2`, Cause.WokenFirst, true],
+      [`spy4x/pursekin#3`, Cause.OtherDecision, false],
     ])
     db.close()
   })
 })
 
-const PARKED_ISSUE = `spy4x/financy#1`
+const PARKED_ISSUE = `spy4x/pursekin#1`
 const PIPELINE = `https://ci.antonshubin.com/repos/7/pipeline/41`
 
 /** What the fake GitHub and the mirror show the shadow tick at one pass. */
@@ -190,20 +190,20 @@ async function parkedLine(
   oldRow?: (time: string) => unknown,
 ) {
   await sql`INSERT INTO engine_projects (name, repo, added_at, position)
-    VALUES ('financy', 'spy4x/financy', ${at(`04:00`)}, 0)`
+    VALUES ('pursekin', 'spy4x/pursekin', ${at(`04:00`)}, 0)`
   await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
-    VALUES ('financy', 2, ${at(`04:00`)})`
+    VALUES ('pursekin', 2, ${at(`04:00`)})`
   await sql`INSERT INTO gate_sweep (swept_at) VALUES (${at(`12:00`)})`
-  await sql`INSERT INTO engine_meta (key, value) VALUES (${`planner_input:spy4x/financy`},
+  await sql`INSERT INTO engine_meta (key, value) VALUES (${`planner_input:spy4x/pursekin`},
     ${JSON.stringify({ at: at(`05:00`).toISOString(), refs: [PARKED_ISSUE] })})`
   const fake = fakeGh()
   const listed = issue(1, [`p1-critical`])
-  fake.issues.set(`spy4x/financy`, [listed])
+  fake.issues.set(`spy4x/pursekin`, [listed])
   for (const repo of [`spy4x/dotfiles`, `spy4x/ringmaster`]) fake.issues.set(repo, [])
-  fake.views.set(PARKED_ISSUE, fake.view(listed, `spy4x/financy`))
+  fake.views.set(PARKED_ISSUE, fake.view(listed, `spy4x/pursekin`))
   for (const pass of passes) {
     if (pass.changed) {
-      fake.issues.set(`spy4x/financy`, [{ ...listed, updatedAt: at(pass.time).toISOString() }])
+      fake.issues.set(`spy4x/pursekin`, [{ ...listed, updatedAt: at(pass.time).toISOString() }])
     }
     fake.blockedBy.set(
       PARKED_ISSUE,
@@ -239,7 +239,7 @@ const oldLeadRun = (sql: postgres.Sql, time: string) =>
   sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, issue, deadline_sec,
       budget_micros, max_turns, allow, started_at, status, project)
     SELECT ${uuidV7()}, 'tick', 3, 'opus', 'medium', '/home/me/sync/code', ${PARKED_ISSUE}, 600,
-      1000000, 10, '[]', ${at(time)}, 'running', 'financy'
+      1000000, 10, '[]', ${at(time)}, 'running', 'pursekin'
     WHERE NOT EXISTS (SELECT 1 FROM engine_runs WHERE issue = ${PARKED_ISSUE})`
 
 /** The old queue's row on {@link PARKED_ISSUE}: waiting, with a pipeline watch. */
@@ -336,7 +336,7 @@ Deno.test(`a slot skip says nothing about blockers: the waiting row after it dec
       oneSlotUntil(sql, `05:30`),
     )
     expect(await reasonsAfterStart(sql)).toEqual([
-      projectFull(`financy`, 1, 1),
+      projectFull(`pursekin`, 1, 1),
       `blocked by spy4x/seed#4`,
     ])
     expect(lines).toEqual([[PARKED_ISSUE, Cause.OtherDecision, false]])
@@ -360,7 +360,7 @@ Deno.test(`a load hold says nothing about blockers: the waiting row after it dec
 Deno.test(`a slot skip with no later row leaves the old start unexplained`, async () => {
   await withEngineSchema(async (sql) => {
     const lines = await parkedLine(sql, `05:12`, requeuedAt0520(), oneSlotUntil(sql, `05:30`))
-    expect(await reasonsAfterStart(sql)).toEqual([projectFull(`financy`, 1, 1)])
+    expect(await reasonsAfterStart(sql)).toEqual([projectFull(`pursekin`, 1, 1)])
     expect(lines).toEqual([[PARKED_ISSUE, Cause.OtherDecision, false]])
   })
 })
@@ -374,7 +374,7 @@ Deno.test(`a closed blocker with a free slot after a slot skip stays explained`,
       oneSlotUntil(sql, `05:30`),
     )
     expect(await reasonsAfterStart(sql)).toEqual([
-      projectFull(`financy`, 1, 1),
+      projectFull(`pursekin`, 1, 1),
       anotherRunWorks(PARKED_ISSUE),
     ])
     expect(lines).toEqual([[PARKED_ISSUE, Cause.WokenFirst, true]])
@@ -386,7 +386,7 @@ Deno.test(`the pushes section reads the mirrored pushes, runs, over-$100 events 
     const db = createOldEngine()
     const runId = uuidV7()
     insertRow(db, `runs`, {
-      ...oldRun(`spy4x/financy#9`, at(`09:00`)),
+      ...oldRun(`spy4x/pursekin#9`, at(`09:00`)),
       id: runId,
       name: `retro`,
       ended_at: at(`10:00`).toISOString(),
@@ -433,17 +433,17 @@ Deno.test(`the pushes section reads the mirrored pushes, runs, over-$100 events 
   })
 })
 
-const FINANCY = `spy4x/financy`
-const RED_WHY = `main of ${FINANCY} is red (pipeline 7)`
+const PURSEKIN = `spy4x/pursekin`
+const RED_WHY = `main of ${PURSEKIN} is red (pipeline 7)`
 const holdRow = (pr: string) =>
-  pick(`${FINANCY}#1`, {
+  pick(`${PURSEKIN}#1`, {
     kind: DecisionKind.WouldHoldMerge,
     reason: `held merge of ${pr}: ${RED_WHY}`,
     rank: null,
   })
 const releaseRow = pick(``, {
   kind: DecisionKind.WouldRelease,
-  reason: `would release merges: main of ${FINANCY} is green`,
+  reason: `would release merges: main of ${PURSEKIN} is green`,
   issue: null,
   rank: null,
 })
@@ -451,13 +451,13 @@ const releaseRow = pick(``, {
 /** Records `decisions` as one tick at `when`, which may lie outside the fixtures' day. */
 const decidedAt = (sql: postgres.Sql, when: Date, ...decisions: Parameters<typeof pick>[1][]) =>
   sql.begin((tx) =>
-    insertDecisions(tx, uuidV7(), decisions.map((row) => pick(`${FINANCY}#1`, row)), when)
+    insertDecisions(tx, uuidV7(), decisions.map((row) => pick(`${PURSEKIN}#1`, row)), when)
   )
 
-/** Mirrors the PR `n` of financy, merged at `mergedAt` when it is given. */
+/** Mirrors the PR `n` of pursekin, merged at `mergedAt` when it is given. */
 const prStat = (sql: postgres.Sql, n: number, mergedAt: Date | null) =>
   sql`INSERT INTO engine_pr_stats (url, repo, number, state, merged_at, checked_at)
-    VALUES (${`https://github.com/${FINANCY}/pull/${n}`}, ${FINANCY}, ${n},
+    VALUES (${`https://github.com/${PURSEKIN}/pull/${n}`}, ${PURSEKIN}, ${n},
       ${mergedAt ? `MERGED` : `OPEN`}, ${mergedAt}, ${at(`23:00`)})`
 
 Deno.test(`a day with no holds reads as empty and its red-main section is clean`, async () => {
@@ -478,12 +478,12 @@ Deno.test(`the red-main read keeps holds and releases from a day before to the l
       new Date(end.getTime() - 1),
       end,
     ]
-    for (const when of edges) await decidedAt(sql, when, holdRow(`${FINANCY}#5`), releaseRow)
+    for (const when of edges) await decidedAt(sql, when, holdRow(`${PURSEKIN}#5`), releaseRow)
     const inputs = await readRedMain(sql, DAY)
-    expect(inputs.held).toEqual([{ pr: `${FINANCY}#5`, holds: [edges[1], edges[2]] }])
+    expect(inputs.held).toEqual([{ pr: `${PURSEKIN}#5`, holds: [edges[1], edges[2]] }])
     expect(inputs.releases).toEqual([
-      { at: edges[1], repo: FINANCY },
-      { at: edges[2], repo: FINANCY },
+      { at: edges[1], repo: PURSEKIN },
+      { at: edges[2], repo: PURSEKIN },
     ])
   })
 })
@@ -491,20 +491,20 @@ Deno.test(`the red-main read keeps holds and releases from a day before to the l
 Deno.test(`a malformed PR in a hold reason is skipped and the report still reads`, async () => {
   await withEngineSchema(async (sql) => {
     await tickAt(sql, `05:00`, [
-      holdRow(`${FINANCY}#oops`),
-      holdRow(`${FINANCY}#5' OR 1=1 --`),
-      holdRow(`${FINANCY}#5`),
+      holdRow(`${PURSEKIN}#oops`),
+      holdRow(`${PURSEKIN}#5' OR 1=1 --`),
+      holdRow(`${PURSEKIN}#5`),
     ])
     await prStat(sql, 5, at(`05:03`))
     const inputs = await readRedMain(sql, DAY)
-    expect(inputs.held.map((row) => row.pr)).toEqual([`${FINANCY}#5`])
+    expect(inputs.held.map((row) => row.pr)).toEqual([`${PURSEKIN}#5`])
     expect(redMainSection(inputs).held).toBe(1)
   })
 })
 
 Deno.test(`a held PR with no merge time, or no row in the mirror, counts as not merged`, async () => {
   await withEngineSchema(async (sql) => {
-    await tickAt(sql, `05:00`, [holdRow(`${FINANCY}#5`), holdRow(`${FINANCY}#6`)])
+    await tickAt(sql, `05:00`, [holdRow(`${PURSEKIN}#5`), holdRow(`${PURSEKIN}#6`)])
     await prStat(sql, 5, null)
     const inputs = await readRedMain(sql, DAY)
     expect(inputs.merges).toEqual([])
@@ -515,17 +515,17 @@ Deno.test(`a held PR with no merge time, or no row in the mirror, counts as not 
 Deno.test(`real rows: a merge on the red main is unexplained, one after the release agrees`, async () => {
   await withEngineSchema(async (sql) => {
     // PR 5 merges on a red main: its hold rows stop right before the merge, as they do live.
-    await tickAt(sql, `05:00`, [holdRow(`${FINANCY}#5`), holdRow(`${FINANCY}#6`)])
-    await tickAt(sql, `05:10`, [holdRow(`${FINANCY}#5`), holdRow(`${FINANCY}#6`)])
+    await tickAt(sql, `05:00`, [holdRow(`${PURSEKIN}#5`), holdRow(`${PURSEKIN}#6`)])
+    await tickAt(sql, `05:10`, [holdRow(`${PURSEKIN}#5`), holdRow(`${PURSEKIN}#6`)])
     await prStat(sql, 5, at(`05:12`))
-    await tickAt(sql, `05:20`, [holdRow(`${FINANCY}#6`)])
+    await tickAt(sql, `05:20`, [holdRow(`${PURSEKIN}#6`)])
     await tickAt(sql, `06:00`, [releaseRow])
     await prStat(sql, 6, at(`06:30`))
     const section = redMainSection(await readRedMain(sql, DAY))
     expect([section.clean, section.held, section.agreed, section.unexplained])
       .toEqual([false, 2, 1, 1])
     expect(section.lines).toEqual([{
-      pr: `${FINANCY}#5`,
+      pr: `${PURSEKIN}#5`,
       mergedAt: at(`05:12`).toISOString(),
       firstHold: at(`05:00`).toISOString(),
       lastHold: at(`05:10`).toISOString(),
@@ -541,7 +541,7 @@ Deno.test(`the pushes read the tick's alert rows and skip one that names no repo
       pick(``, { kind: DecisionKind.WouldAlert, reason, issue: null })
     await tickAt(sql, `05:00`, [alert(`would alert: ${RED_WHY}`), alert(`would alert: garbled`)])
     const inputs = await readPushes(sql, DAY)
-    expect(inputs.alerts).toEqual([{ at: at(`05:00`), repo: FINANCY }])
+    expect(inputs.alerts).toEqual([{ at: at(`05:00`), repo: PURSEKIN }])
   })
 })
 
@@ -584,35 +584,35 @@ Deno.test(`the load holds are both tables' rows of the day, the old ones 5 minut
 
 Deno.test(`real ticks around a hold leave an old-queue waiting issue unexplained and a slot skip explained`, async () => {
   await withEngineSchema(async (sql) => {
-    const FINANCY = `spy4x/financy`
-    const [waiting, slotOnly] = [`${FINANCY}#1`, `${FINANCY}#2`]
+    const PURSEKIN = `spy4x/pursekin`
+    const [waiting, slotOnly] = [`${PURSEKIN}#1`, `${PURSEKIN}#2`]
     const WHY = `user CPU pressure 50% over 40%`
     const oldLead = (ref: string, startedAt: Date) =>
       sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, issue, deadline_sec,
           budget_micros, max_turns, allow, started_at, status, project)
         VALUES (${uuidV7()}, 'tick', 3, 'opus', 'medium', '/home/me/sync/code', ${ref}, 600,
-          1000000, 10, '[]', ${startedAt}, 'running', 'financy')`
+          1000000, 10, '[]', ${startedAt}, 'running', 'pursekin')`
     await sql`INSERT INTO engine_projects (name, repo, added_at, position)
-      VALUES ('financy', ${FINANCY}, ${at(`04:00`)}, 0)`
+      VALUES ('pursekin', ${PURSEKIN}, ${at(`04:00`)}, 0)`
     await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
-      VALUES ('financy', 1, ${at(`04:00`)})`
+      VALUES ('pursekin', 1, ${at(`04:00`)})`
     // Planned and swept just now, so these passes decide neither a planning run nor a gate sweep.
     const plan = { at: at(`05:00`).toISOString(), refs: [waiting, slotOnly] }
     await sql`INSERT INTO engine_meta (key, value)
-      VALUES (${`planner_input:${FINANCY}`}, ${JSON.stringify(plan)})`
+      VALUES (${`planner_input:${PURSEKIN}`}, ${JSON.stringify(plan)})`
     await sql`INSERT INTO gate_sweep (swept_at) VALUES (${at(`05:00`)})`
     await sql`INSERT INTO engine_queue (issue, title, source, rank, status, planned_at, updated_at,
         waits_on, merge_after, merge_stopped)
       VALUES (${waiting}, 't', 'p1', 1, 'waiting', ${at(`04:00`)}, ${at(`04:00`)},
         ${sql.json([`spy4x/seed#4`])}, false, false)`
     // The project's one lead slot is taken, so the unheld passes skip the second issue for it.
-    await oldLead(`${FINANCY}#3`, at(`04:55`))
+    await oldLead(`${PURSEKIN}#3`, at(`04:55`))
 
     const open = [issue(1, [`p1-critical`]), issue(2, [`p1-critical`])]
     const fake = fakeGh()
-    fake.issues.set(FINANCY, open)
+    fake.issues.set(PURSEKIN, open)
     for (const repo of [`spy4x/dotfiles`, `spy4x/ringmaster`]) fake.issues.set(repo, [])
-    for (const each of open) fake.views.set(`${FINANCY}#${each.number}`, fake.view(each, FINANCY))
+    for (const each of open) fake.views.set(`${PURSEKIN}#${each.number}`, fake.view(each, PURSEKIN))
     fake.views.set(`spy4x/seed#4`, fake.view(issue(4)))
     const pass = (time: string, pressure: number) =>
       tick({
@@ -638,7 +638,7 @@ Deno.test(`real ticks around a hold leave an old-queue waiting issue unexplained
       `held: ${WHY}`,
       oldQueueHolds(`waiting`),
     ])
-    expect(reasons(slotOnly).slice(0, 2)).toEqual([projectFull(`financy`, 1, 1), `held: ${WHY}`])
+    expect(reasons(slotOnly).slice(0, 2)).toEqual([projectFull(`pursekin`, 1, 1), `held: ${WHY}`])
 
     const lines = classifyQueue(
       compareDay(inputs),
@@ -663,7 +663,7 @@ Deno.test(`the report section reads the old daily report from SQLite and compare
     expect(await readReport(db, sql, DAY)).toEqual({ day: DAY, table: false, digests: [] })
     db.exec(DIGESTS_DDL)
     insertRow(db, `runs`, {
-      ...oldRun(`spy4x/financy#5`, new Date(`2026-11-11T10:00:00.000Z`)),
+      ...oldRun(`spy4x/pursekin#5`, new Date(`2026-11-11T10:00:00.000Z`)),
       name: `lead`,
       status: `done`,
       ended_at: `2026-11-11T11:00:00.000Z`,
@@ -679,9 +679,9 @@ Deno.test(`the report section reads the old daily report from SQLite and compare
         waits_on: `[]`,
         updated_at: updatedAt,
       })
-    waiting(`spy4x/financy#7`, `Waits for review`, at(`01:00`).toISOString())
+    waiting(`spy4x/pursekin#7`, `Waits for review`, at(`01:00`).toISOString())
     // Updated after the old report: it was waiting then, and is read as it is now.
-    waiting(`spy4x/financy#8`, `Needs a decision`, at(`03:00`).toISOString())
+    waiting(`spy4x/pursekin#8`, `Needs a decision`, at(`03:00`).toISOString())
     insertRow(db, `meta`, { key: `daily_budget_usd`, value: `200` })
     // The new report sums the group limits: one group at $200 says what the old one did.
     const group = await engineGroup(sql)
@@ -699,8 +699,8 @@ Deno.test(`the report section reads the old daily report from SQLite and compare
       `Merged issues per $100, this window: – (0 merged for $1.00)`,
       ``,
       `Waiting`,
-      `- spy4x/financy#7: "Waits for review"`,
-      `- spy4x/financy#8: "Needs a decision"`,
+      `- spy4x/pursekin#7: "Waits for review"`,
+      `- spy4x/pursekin#8: "Needs a decision"`,
       ``,
       `Obstacles`,
       `- spy4x/seed#1 "slow CI"`,
@@ -708,7 +708,7 @@ Deno.test(`the report section reads the old daily report from SQLite and compare
       `The loop is running.`,
       ``,
       `Runs`,
-      `- lead (done) spy4x/financy#5 $1.00`,
+      `- lead (done) spy4x/pursekin#5 $1.00`,
     ].join(`\n`)
     const digest = (id: string, time: string) =>
       insertRow(db, `digests`, {
@@ -727,7 +727,7 @@ Deno.test(`the report section reads the old daily report from SQLite and compare
 
     const inputs = await readReport(db, sql, DAY)
     expect(inputs.digests.map((d) => [d.at, d.since, d.changed])).toEqual([
-      [at(`02:00`), new Date(`2026-11-11T02:00:00.000Z`), [`spy4x/financy#8`]],
+      [at(`02:00`), new Date(`2026-11-11T02:00:00.000Z`), [`spy4x/pursekin#8`]],
     ])
     const section = reportSection(inputs)
     expect([section.clean, section.explained, section.unexplained]).toEqual([true, 4, 0])
@@ -735,7 +735,7 @@ Deno.test(`the report section reads the old daily report from SQLite and compare
       .toEqual([
         [`new`, `Spend: $0.00 today of $200, $1.00 in the window, at API prices.`, true],
         [`old`, `Spend: $0.50 today of $200, $1.00 in the window, at API prices.`, true],
-        [`old`, `- spy4x/financy#8: "Needs a decision"`, true],
+        [`old`, `- spy4x/pursekin#8: "Needs a decision"`, true],
         [`old`, `- spy4x/seed#1 "slow CI"`, true],
       ])
 
@@ -754,7 +754,7 @@ Deno.test(`good news is capped from the engine day's start, before the report's 
     const run = (name: string, endedAt: Date) => {
       const id = uuidV7()
       insertRow(db, `runs`, {
-        ...oldRun(`spy4x/financy#9`, new Date(endedAt.getTime() - 3_600_000)),
+        ...oldRun(`spy4x/pursekin#9`, new Date(endedAt.getTime() - 3_600_000)),
         id,
         name,
         ended_at: endedAt.toISOString(),
@@ -799,14 +799,14 @@ Deno.test(`good news is capped from the engine day's start, before the report's 
   })
 })
 
-const RELEASED = `spy4x/financy#70`
+const RELEASED = `spy4x/pursekin#70`
 
 /** One of the old engine's releases of {@link RELEASED}, as its SQLite file holds it. */
 const oldRelease = (id: number, stage: string, updatedAt: Date, createdAt = at(`04:00`)) => ({
   ...SAMPLE_ROWS.releases[0],
   id,
   source: `source-${id}`,
-  repo: `spy4x/financy`,
+  repo: `spy4x/pursekin`,
   issue: RELEASED,
   stage,
   created_at: createdAt.toISOString(),
@@ -861,7 +861,7 @@ Deno.test(`an old start while its release is unfinished stays unexplained from t
 const mirroredRelease = (sql: postgres.Sql, id: number, stage: string) =>
   sql`INSERT INTO engine_releases (id, source, repo, issue, level, recipe, stage, created_at,
       updated_at)
-    VALUES (${id}, ${`source-${id}`}, 'spy4x/financy', ${RELEASED}, 'patch', ${sql.json({})},
+    VALUES (${id}, ${`source-${id}`}, 'spy4x/pursekin', ${RELEASED}, 'patch', ${sql.json({})},
       ${stage}, ${at(`04:00`)}, ${at(`04:00`)})`
 
 /**
@@ -876,27 +876,27 @@ async function closedIssueStart(
   busy = false,
 ) {
   await sql`INSERT INTO engine_projects (name, repo, added_at, position)
-    VALUES ('financy', 'spy4x/financy', ${at(`04:00`)}, 0)`
+    VALUES ('pursekin', 'spy4x/pursekin', ${at(`04:00`)}, 0)`
   await sql`INSERT INTO engine_project_limits (project, max_leads, updated_at)
-    VALUES ('financy', 1, ${at(`04:00`)})`
+    VALUES ('pursekin', 1, ${at(`04:00`)})`
   await sql`INSERT INTO gate_sweep (swept_at) VALUES (${at(`12:00`)})`
   await sql`INSERT INTO engine_queue (issue, title, source, rank, status, planned_at, updated_at)
     VALUES (${RELEASED}, 't', 'p1', 1, 'done', ${at(`04:00`)}, ${at(`04:00`)})`
   for (const { id, seen } of ends) await mirroredRelease(sql, id, seen ?? `publish`)
   const waiting = issue(2, [`p1-critical`])
-  const plan = { at: at(`05:00`).toISOString(), refs: busy ? [`spy4x/financy#2`] : [] }
+  const plan = { at: at(`05:00`).toISOString(), refs: busy ? [`spy4x/pursekin#2`] : [] }
   await sql`INSERT INTO engine_meta (key, value)
-    VALUES (${`planner_input:spy4x/financy`}, ${JSON.stringify(plan)})`
+    VALUES (${`planner_input:spy4x/pursekin`}, ${JSON.stringify(plan)})`
   const fake = fakeGh()
-  fake.issues.set(`spy4x/financy`, busy ? [waiting] : [])
+  fake.issues.set(`spy4x/pursekin`, busy ? [waiting] : [])
   for (const repo of [`spy4x/dotfiles`, `spy4x/ringmaster`]) fake.issues.set(repo, [])
-  fake.views.set(`spy4x/financy#2`, fake.view(waiting, `spy4x/financy`))
+  fake.views.set(`spy4x/pursekin#2`, fake.view(waiting, `spy4x/pursekin`))
   const lead = (ref: string, time: string) =>
     sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, issue, deadline_sec,
         budget_micros, max_turns, allow, started_at, status, project)
       VALUES (${uuidV7()}, 'tick', 3, 'opus', 'medium', '/home/me/sync/code', ${ref}, 600,
-        1000000, 10, '[]', ${at(time)}, 'running', 'financy')`
-  if (busy) await lead(`spy4x/financy#3`, `04:40`)
+        1000000, 10, '[]', ${at(time)}, 'running', 'pursekin')`
+  if (busy) await lead(`spy4x/pursekin#3`, `04:40`)
   for (const time of [`04:50`, `05:00`]) {
     await tick({
       sql,
@@ -1024,31 +1024,31 @@ Deno.test(`the releases read carry the first pass that saw each one failed or do
     insertRow(db, `releases`, oldRelease(1, `resolved`, at(`06:00`)))
     insertRow(db, `releases`, {
       ...oldRelease(2, `done`, at(`05:02`)),
-      issue: `spy4x/financy#71`,
+      issue: `spy4x/pursekin#71`,
       after: `announce it`,
     })
     insertRow(db, `releases`, {
       ...oldRelease(3, `failed`, at(`05:02`), at(`05:00`)),
-      issue: `spy4x/financy#72`,
+      issue: `spy4x/pursekin#72`,
     })
     const mirrored = await mirrorEngine(db, sql, OLD_ENGINE_TABLES)
     expect(mirrored.error).toBeUndefined()
     db.close()
     const step = (issue: string, reason: string) =>
       pick(issue, { kind: DecisionKind.WouldReleaseStep, reason, rank: null })
-    const failed = `release of spy4x/financy reached failed`
+    const failed = `release of spy4x/pursekin reached failed`
     await tickAt(sql, `05:10`, [
       // Another repository's release of the issue, and another stage of this one.
       step(RELEASED, `release of spy4x/seed reached failed`),
-      step(RELEASED, `release of spy4x/financy reached checks`),
+      step(RELEASED, `release of spy4x/pursekin reached checks`),
     ])
     await tickAt(sql, `05:20`, [step(RELEASED, failed)])
     await tickAt(sql, `05:30`, [step(RELEASED, failed)])
-    const done = `release of spy4x/financy reached done`
-    await tickAt(sql, `05:25`, [step(`spy4x/financy#71`, done)])
-    await tickAt(sql, `05:35`, [step(`spy4x/financy#71`, done)])
+    const done = `release of spy4x/pursekin reached done`
+    await tickAt(sql, `05:25`, [step(`spy4x/pursekin#71`, done)])
+    await tickAt(sql, `05:35`, [step(`spy4x/pursekin#71`, done)])
     // Before release 3 existed: this row is about an older release of its issue.
-    await tickAt(sql, `04:30`, [step(`spy4x/financy#72`, failed)])
+    await tickAt(sql, `04:30`, [step(`spy4x/pursekin#72`, failed)])
 
     expect(await readReleases(sql)).toEqual([
       {
@@ -1061,7 +1061,7 @@ Deno.test(`the releases read carry the first pass that saw each one failed or do
         hasAfterSteps: false,
       },
       {
-        issue: `spy4x/financy#71`,
+        issue: `spy4x/pursekin#71`,
         stage: `done`,
         createdAt: at(`04:00`),
         updatedAt: at(`05:02`),
@@ -1070,7 +1070,7 @@ Deno.test(`the releases read carry the first pass that saw each one failed or do
         hasAfterSteps: true,
       },
       {
-        issue: `spy4x/financy#72`,
+        issue: `spy4x/pursekin#72`,
         stage: `failed`,
         createdAt: at(`05:00`),
         updatedAt: at(`05:02`),

@@ -43,13 +43,13 @@ Deno.test(`the same line in another section does not match`, () => {
 })
 
 Deno.test(`the old first line and achievements in the old format stay unexplained`, () => {
-  const old = [`Since 2026-11-16 02:00 UTC`, `Achievements`, `financy:`, `#841 title`, `  Note.`]
-  const now = [`Since 2026-11-16T02:00:24.000Z:`, `Achievements`, `- spy4x/financy#841 title`]
+  const old = [`Since 2026-11-16 02:00 UTC`, `Achievements`, `pursekin:`, `#841 title`, `  Note.`]
+  const now = [`Since 2026-11-16T02:00:24.000Z:`, `Achievements`, `- spy4x/pursekin#841 title`]
   expect(lines(old, now, [])).toEqual([
     [`new`, `since`, `Since 2026-11-16T02:00:24.000Z:`, false],
-    [`new`, `achievements`, `- spy4x/financy#841 title`, false],
+    [`new`, `achievements`, `- spy4x/pursekin#841 title`, false],
     [`old`, `since`, `Since 2026-11-16 02:00 UTC`, false],
-    [`old`, `achievements`, `financy:`, false],
+    [`old`, `achievements`, `pursekin:`, false],
     [`old`, `achievements`, `#841 title`, false],
     [`old`, `achievements`, `  Note.`, false],
   ])

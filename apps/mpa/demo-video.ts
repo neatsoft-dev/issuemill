@@ -24,7 +24,7 @@ export const DEMO_VIDEO = {
     `A title card: "Ringmaster. Every headless Claude Code run, live in one panel."`,
     `The dashboard opens on today's budget, how many issues merged per hundred dollars over 7 and 30 days, the runs today and the failed runs.`,
     `It scrolls to the last 20 lead runs, newest first, each with its issue, project, start time, length, status and cost. One is running.`,
-    `The operator opens the financy project: its key figures and its own runs.`,
+    `The operator opens the pursekin project: its key figures and its own runs.`,
     `They open a finished run, "Import bank statements from CSV". Its report says what the run did and links its pull request.`,
     `Back on the dashboard, they open the run still going, "Product screenshots for the site". Its page shows what the lead is doing now.`,
     `The line changes twice with no reload: the lead opens the pull request, then waits for the reviewer's verdict.`,

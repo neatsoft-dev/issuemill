@@ -35,8 +35,8 @@ const lists = { events: [], lessons: [], links: [] }
 describe(`toRunPage`, () => {
   it(`names the project from the issue, else from the worktree folder`, () => {
     expect(toRunPage(row(), undefined, lists, NOW).project).toBe(`seed`)
-    expect(toRunPage(row({ issue: `spy4x/financy#3` }), undefined, lists, NOW).project)
-      .toBe(`financy`)
+    expect(toRunPage(row({ issue: `spy4x/pursekin#3` }), undefined, lists, NOW).project)
+      .toBe(`pursekin`)
   })
 
   it(`parses the cost as integer micros and keeps a missing cost and missing turns as missing`, () => {

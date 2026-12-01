@@ -512,7 +512,7 @@ Deno.test(`an item whose releases are all done, one with after steps, goes to a 
     tag: `v2.0.0`,
   })
   const { row, lines, fake } = await settle({
-    releases: [cut({ after: `bump the pins of financy` }), other],
+    releases: [cut({ after: `bump the pins of pursekin` }), other],
   })
   expect(row.status).toBe(QueueStatus.Queued)
   expect(row.reason).toBe(AFTER_MERGE)
@@ -521,7 +521,7 @@ Deno.test(`an item whose releases are all done, one with after steps, goes to a 
   expect(row.handoff).toContain(
     `## Release done\n\n- The tick released spy4x/preact-components 1.4.3 in code ` +
       `(https://github.com/spy4x/preact-components/pull/7, tag v1.4.3); now: bump the pins of ` +
-      `financy\n\n- The tick released spy4x/ts-libs 2.0.0 in code ` +
+      `pursekin\n\n- The tick released spy4x/ts-libs 2.0.0 in code ` +
       `(https://github.com/spy4x/ts-libs/pull/3, tag v2.0.0); nothing after it`,
   )
   expect(lines).toEqual([`landed: ${ISSUE}: ${AFTER_MERGE}`])
@@ -569,7 +569,7 @@ Deno.test(`an item whose releases all ended, one failed, goes to a lead with eac
     pr: `spy4x/ts-libs#3`,
     tag: null,
     stage: `failed`,
-    after: `bump the pins of financy`,
+    after: `bump the pins of pursekin`,
     error: `the checks step stopped: the check deno task check failed: lint`,
   })
   const early = cut({
@@ -595,7 +595,7 @@ Deno.test(`an item whose releases all ended, one failed, goes to a lead with eac
       `- spy4x/ts-libs (failed): the checks step stopped: the check deno task check failed: ` +
       `lint. State: version 2.0.0, branch release/v2.0.0, bump PR ` +
       `https://github.com/spy4x/ts-libs/pull/3, tag not made, after it: bump the pins of ` +
-      `financy.\n\n` +
+      `pursekin.\n\n` +
       `- spy4x/oko (resolved): the queued step stopped: the saved version is no x.y.z. State: ` +
       `version not chosen, branch none, bump PR none, tag not made, after it: nothing.`,
   )

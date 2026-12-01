@@ -75,7 +75,7 @@ function fullStored(): StoredDigest {
   }
 }
 
-const SUMMARY = `Merged 4 issues for $12.\nspy4x/financy#11 needs a chart library.`
+const SUMMARY = `Merged 4 issues for $12.\nspy4x/pursekin#11 needs a chart library.`
 
 Deno.test(`--ntfy stores the summary with the digest and the push begins with it`, async () => {
   const w = world({ ENGINE_PUSHES_LIVE: `true` })

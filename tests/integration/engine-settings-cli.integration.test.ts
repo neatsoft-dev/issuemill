@@ -152,7 +152,7 @@ Deno.test(`engine:settings group move-account moves the account with its project
       VALUES ('neatsoft', ${personal}, ${owner}), ('personal', ${personal}, ${owner})`
     await sql`
       INSERT INTO project_accounts (project, account, group_id, updated_by) VALUES
-        ('financy', 'neatsoft', ${personal}, ${owner}),
+        ('pursekin', 'neatsoft', ${personal}, ${owner}),
         ('ringmaster', 'neatsoft', ${personal}, ${owner}),
         ('seed', 'personal', ${personal}, ${owner})`
 
@@ -165,12 +165,12 @@ Deno.test(`engine:settings group move-account moves the account with its project
         account: `neatsoft`,
         group: neatsoft,
         previous: personal,
-        projects: [`financy`, `ringmaster`],
+        projects: [`pursekin`, `ringmaster`],
       },
     })
     expect(await sql`SELECT project, account, group_id FROM project_accounts ORDER BY project`)
       .toEqual([
-        { project: `financy`, account: `neatsoft`, group_id: neatsoft },
+        { project: `pursekin`, account: `neatsoft`, group_id: neatsoft },
         { project: `ringmaster`, account: `neatsoft`, group_id: neatsoft },
         { project: `seed`, account: `personal`, group_id: personal },
       ])
@@ -194,7 +194,7 @@ Deno.test(`engine:settings group move-account moves the account with its project
       await run(sql, ``),
     )
     expect(read.groups.map(({ name, accounts, projects }) => [name, accounts, projects])).toEqual([
-      [`NeatSoft`, [`neatsoft`], [`financy`, `ringmaster`]],
+      [`NeatSoft`, [`neatsoft`], [`pursekin`, `ringmaster`]],
       [`Personal`, [`personal`], [`seed`]],
     ])
 

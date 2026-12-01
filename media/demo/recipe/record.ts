@@ -46,7 +46,7 @@ const CLAIM = "Every headless Claude Code run, live in one panel"
 const END = `antonshubin.com`
 
 /** The project whose page the video opens: the one with the most runs in the staged data. */
-const PROJECT = "financy"
+const PROJECT = "pursekin"
 /** The running run's next words, sent one after the other while its page is on camera. */
 const LIVE_ACTIVITY = [
   "Opening the pull request with the three new screenshots.",

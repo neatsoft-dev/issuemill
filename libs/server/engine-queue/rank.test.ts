@@ -172,30 +172,30 @@ Deno.test(`every item of a weight-0 project is scheduled after all others`, () =
     .toEqual([`a#1`, `a#2`, `z#1`, `z#2`])
 })
 
-/** financy behind seed by run hours, both weight 1, no longest wait. */
+/** pursekin behind seed by run hours, both weight 1, no longest wait. */
 const RANKING: Ranking = {
   policy: NO_WAIT,
-  standings: [standing(`financy`, 0, { runHours: 3 }), standing(`seed`, 1)],
+  standings: [standing(`pursekin`, 0, { runHours: 3 }), standing(`seed`, 1)],
 }
 const refs = (items: { issue: string }[]) => items.map((each) => each.issue)
 
 Deno.test(`a pass's items go unblock items first in rank order, then the rest by the ranking`, () => {
   const items = [
-    item(`spy4x/financy#1`),
-    item(`spy4x/financy#2`, { source: `unblock:spy4x/seed#9` }),
+    item(`spy4x/pursekin#1`),
+    item(`spy4x/pursekin#2`, { source: `unblock:spy4x/seed#9` }),
     item(`spy4x/seed#3`),
-    item(`spy4x/financy#4`, { source: `unblock:spy4x/oko#9` }),
+    item(`spy4x/pursekin#4`, { source: `unblock:spy4x/oko#9` }),
   ]
   expect(refs(scheduledItems(items, RANKING, new Date(NOW)))).toEqual([
-    `spy4x/financy#2`,
-    `spy4x/financy#4`,
+    `spy4x/pursekin#2`,
+    `spy4x/pursekin#4`,
     `spy4x/seed#3`,
-    `spy4x/financy#1`,
+    `spy4x/pursekin#1`,
   ])
 })
 
 Deno.test(`without a ranking a pass's items keep their rank order`, () => {
-  const items = [item(`spy4x/financy#1`), item(`spy4x/seed#3`)]
+  const items = [item(`spy4x/pursekin#1`), item(`spy4x/seed#3`)]
   expect(refs(scheduledItems(items, undefined, new Date(NOW))))
-    .toEqual([`spy4x/financy#1`, `spy4x/seed#3`])
+    .toEqual([`spy4x/pursekin#1`, `spy4x/seed#3`])
 })

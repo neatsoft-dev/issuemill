@@ -151,7 +151,7 @@ async function mirroredSeed(sql: postgres.Sql): Promise<DatabaseSync> {
 Deno.test(`an administrator adds a repository with a checkout, at lead limit 0, with its audit row`, async () => {
   await withSchema(async (sql, app, schema) => {
     const admin = await account(sql, UserRole.ADMIN)
-    await recordCheckouts(sql, [`financy`, `seed`], NOW)
+    await recordCheckouts(sql, [`pursekin`, `seed`], NOW)
     const listener = postgres({
       ...buildPostgresOptions(requireDbConnection()),
       max: 1,
@@ -164,20 +164,20 @@ Deno.test(`an administrator adds a repository with a checkout, at lead limit 0, 
         if (JSON.parse(payload).schema === schema) notices.push(payload)
       })
       const response = await api(app, { id: admin, role: UserRole.ADMIN }).add(
-        body(`financy`),
+        body(`pursekin`),
       )
 
       expect(response.status).toBe(200)
       expect(await response.json()).toEqual({
-        name: `financy`,
-        repo: `spy4x/financy`,
+        name: `pursekin`,
+        repo: `spy4x/pursekin`,
         account: `neatsoft`,
       })
       expect(await sql`SELECT name, repo, added_by FROM projects_added`).toEqual([
-        { name: `financy`, repo: `spy4x/financy`, added_by: admin },
+        { name: `pursekin`, repo: `spy4x/pursekin`, added_by: admin },
       ])
       expect(await sql`SELECT project, account, updated_by FROM project_accounts`).toEqual([
-        { project: `financy`, account: `neatsoft`, updated_by: admin },
+        { project: `pursekin`, account: `neatsoft`, updated_by: admin },
       ])
       expect(
         await sql`
@@ -188,15 +188,15 @@ Deno.test(`an administrator adds a repository with a checkout, at lead limit 0, 
         request_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
         entity_type: `project`,
         details: {
-          name: `financy`,
-          repo: `spy4x/financy`,
+          name: `pursekin`,
+          repo: `spy4x/pursekin`,
           account: `neatsoft`,
           group: await engineGroup(sql),
         },
       }])
       // No lead limit row: the lead plans nothing there until one is set.
       expect(await sql`SELECT * FROM engine_project_limits`).toEqual([])
-      expect(await readProjectNames(app)).toContain(`financy`)
+      expect(await readProjectNames(app)).toContain(`pursekin`)
       const deadline = Date.now() + 5000
       while (notices.length === 0 && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 20))
@@ -227,21 +227,21 @@ Deno.test(`a name the old engine registered answers 409 and writes nothing`, asy
 Deno.test(`a name added here checks as a project, the same key replays its add, and a new add answers 409, keeping one row`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
-    await recordCheckouts(sql, [`financy`], NOW)
+    await recordCheckouts(sql, [`pursekin`], NOW)
     const client = api(app, { id: admin, role: UserRole.ADMIN })
 
-    const first = await client.add(body(`financy`), { key: `add-retry` })
+    const first = await client.add(body(`pursekin`), { key: `add-retry` })
     expect(first.status).toBe(200)
     // The same key again replays the first answer and adds nothing.
-    const replayed = await client.add(body(`financy`), { key: `add-retry` })
+    const replayed = await client.add(body(`pursekin`), { key: `add-retry` })
     expect(replayed.status).toBe(200)
     expect(await replayed.json()).toEqual(await first.json())
-    expect(await (await client.check(`financy`)).json()).toEqual({
-      name: `financy`,
+    expect(await (await client.check(`pursekin`)).json()).toEqual({
+      name: `pursekin`,
       state: `exists`,
     })
     const before = await written(sql)
-    const again = await client.add(body(`financy`))
+    const again = await client.add(body(`pursekin`))
     expect(again.status).toBe(409)
     expect((await again.json()).error.reason).toBe(`PROJECT_EXISTS`)
     expect(await written(sql)).toEqual(before)
@@ -252,13 +252,13 @@ Deno.test(`a name added here checks as a project, the same key replays its add, 
 Deno.test(`two adds of one name at once add it once`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
-    await recordCheckouts(sql, [`financy`], NOW)
+    await recordCheckouts(sql, [`pursekin`], NOW)
     const actor = { userId: admin, requestId: null }
 
     const outcomes = await Promise.all([
-      addProject(app, `financy`, `personal`, actor, null),
-      addProject(app, `financy`, `personal`, actor, null),
-      addProject(app, `financy`, `personal`, actor, null),
+      addProject(app, `pursekin`, `personal`, actor, null),
+      addProject(app, `pursekin`, `personal`, actor, null),
+      addProject(app, `pursekin`, `personal`, actor, null),
     ])
     expect(outcomes.toSorted()).toEqual([`added`, `exists`, `exists`])
     expect((await written(sql)).audit).toHaveLength(1)
@@ -268,21 +268,21 @@ Deno.test(`two adds of one name at once add it once`, async () => {
 Deno.test(`a bad name, a name with no checkout, or an account with no sign-in answers 400 and writes nothing`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
-    await recordCheckouts(sql, [`financy`], NOW)
+    await recordCheckouts(sql, [`pursekin`], NOW)
     const before = await written(sql)
     const client = api(app, { id: admin, role: UserRole.ADMIN })
 
     for (
-      const bad of [body(`..`), body(`-rf`), body(`spy4x/financy`), { name: `financy`, x: 1 }]
+      const bad of [body(`..`), body(`-rf`), body(`spy4x/pursekin`), { name: `pursekin`, x: 1 }]
     ) {
       const response = await client.add(bad)
       expect(response.status, JSON.stringify(bad)).toBe(400)
       expect((await response.json()).error.reason, JSON.stringify(bad)).toBe(`PROJECT_NAME_INVALID`)
     }
-    const unsigned = await client.add(body(`financy`, `client`))
+    const unsigned = await client.add(body(`pursekin`, `client`))
     expect(unsigned.status).toBe(400)
     expect((await unsigned.json()).error.reason).toBe(`ACCOUNT_NOT_SIGNED_IN`)
-    const noAccount = await client.add({ name: `financy` })
+    const noAccount = await client.add({ name: `pursekin` })
     expect(noAccount.status).toBe(400)
     expect((await noAccount.json()).error.reason).toBe(`ACCOUNT_INVALID`)
     const missing = await client.add(body(`ghost`))
@@ -301,25 +301,25 @@ Deno.test(`below administrator, cross-site or signed out, an add is refused and 
     const viewer = await account(sql, UserRole.VIEWER)
     const operator = await account(sql, UserRole.OPERATOR)
     const admin = await account(sql, UserRole.ADMIN)
-    await recordCheckouts(sql, [`financy`], NOW)
+    await recordCheckouts(sql, [`pursekin`], NOW)
     const before = await written(sql)
 
-    const asViewer = await api(app, { id: viewer, role: UserRole.VIEWER }).add(body(`financy`))
+    const asViewer = await api(app, { id: viewer, role: UserRole.VIEWER }).add(body(`pursekin`))
     expect(asViewer.status).toBe(403)
     const asOperator = await api(app, { id: operator, role: UserRole.OPERATOR }).add(
-      body(`financy`),
+      body(`pursekin`),
     )
     expect(asOperator.status).toBe(403)
     const crossSite = await api(app, { id: admin, role: UserRole.ADMIN })
-      .add(body(`financy`), { headers: crossSiteHeaders })
+      .add(body(`pursekin`), { headers: crossSiteHeaders })
     expect(crossSite.status).toBe(403)
     const noOrigin = await api(app, { id: admin, role: UserRole.ADMIN })
-      .add(body(`financy`), {
+      .add(body(`pursekin`), {
         headers: { "content-type": `application/json`, cookie: `sessionIdToken=1:t` },
       })
     expect(noOrigin.status).toBe(403)
     const signedOut = await api(app, null)
-      .add(body(`financy`), { headers: sameOriginWithoutCookieHeaders })
+      .add(body(`pursekin`), { headers: sameOriginWithoutCookieHeaders })
     expect(signedOut.status).toBe(401)
     expect(await written(sql)).toEqual(before)
   })
@@ -329,12 +329,12 @@ Deno.test(`an add leaves the old engine's file and its mirrored registry as they
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
     const db = await mirroredSeed(sql)
-    await recordCheckouts(sql, [`financy`, `seed`], NOW)
+    await recordCheckouts(sql, [`pursekin`, `seed`], NOW)
     const file = snapshot(db)
     const registry = await sql`SELECT * FROM engine_projects ORDER BY name`
     const limits = await sql`SELECT * FROM engine_project_limits ORDER BY project`
 
-    const response = await api(app, { id: admin, role: UserRole.ADMIN }).add(body(`financy`))
+    const response = await api(app, { id: admin, role: UserRole.ADMIN }).add(body(`pursekin`))
     expect(response.status).toBe(200)
     expect(snapshot(db)).toEqual(file)
     expect(await sql`SELECT * FROM engine_projects ORDER BY name`).toEqual(registry)
@@ -343,15 +343,15 @@ Deno.test(`an add leaves the old engine's file and its mirrored registry as they
     // The next mirror pass keeps the added project: it writes only the engine_ tables.
     const pass = await mirrorEngine(db, sql)
     expect(pass.success).toBe(true)
-    expect(await sql`SELECT name FROM projects_added`).toEqual([{ name: `financy` }])
-    expect(await readProjectNames(app)).toEqual([`financy`, `seed`])
+    expect(await sql`SELECT name FROM projects_added`).toEqual([{ name: `pursekin` }])
+    expect(await readProjectNames(app)).toEqual([`pursekin`, `seed`])
     db.close()
   })
 })
 
 Deno.test(`the checkouts replace the last list, and the same list twice changes nothing`, async () => {
   await withSchema(async (sql) => {
-    expect(await recordCheckouts(sql, [`financy`, `seed`], NOW)).toEqual({
+    expect(await recordCheckouts(sql, [`pursekin`, `seed`], NOW)).toEqual({
       checkouts: 2,
       inserted: 2,
       deleted: 0,
@@ -378,18 +378,18 @@ Deno.test(`the checkouts replace the last list, and the same list twice changes 
 Deno.test(`the projects read carries the priorities a set saved`, async () => {
   await withSchema(async (sql, app) => {
     const admin = await account(sql, UserRole.ADMIN)
-    await recordCheckouts(sql, [`financy`, `seed`], NOW)
+    await recordCheckouts(sql, [`pursekin`, `seed`], NOW)
     const client = api(app, { id: admin, role: UserRole.ADMIN })
-    for (const name of [`financy`, `seed`]) expect((await client.add(body(name))).status).toBe(200)
+    for (const name of [`pursekin`, `seed`]) expect((await client.add(body(name))).status).toBe(200)
     const before = (await readProjectList(app, NOW)).priorities
     expect(before).toEqual({
-      order: [`financy`, `seed`],
-      weights: { financy: 1, seed: 1 },
+      order: [`pursekin`, `seed`],
+      weights: { pursekin: 1, seed: 1 },
       focus: [],
       mode: `share`,
       waitHours: 6,
     })
-    const value = { ...before!, order: [`seed`, `financy`], focus: [`financy`] }
+    const value = { ...before!, order: [`seed`, `pursekin`], focus: [`pursekin`] }
 
     const set = await engineCalls(app, admin, () => NOW)(`engine.priorities.set`, {
       value,

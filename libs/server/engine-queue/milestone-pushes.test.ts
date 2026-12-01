@@ -16,8 +16,8 @@ import { item } from "./testing/inputs.ts"
 import { issue } from "./testing/sample.ts"
 
 const NOW = new Date(`2026-11-20T05:00:00.000Z`)
-const REPO = `spy4x/financy`
-const LIVE = new Set([`financy`])
+const REPO = `spy4x/pursekin`
+const LIVE = new Set([`pursekin`])
 const ref = (n: number) => `${REPO}#${n}`
 const BLOCKER = `spy4x/seed#9`
 
@@ -29,7 +29,7 @@ const milestone = (open = 1, closed = 0, title = `Now`): Milestone => ({
   closed_issues: closed,
 })
 
-/** spy4x/financy with open issues 1 and 2 in milestone `Now`, as the tick read it. */
+/** spy4x/pursekin with open issues 1 and 2 in milestone `Now`, as the tick read it. */
 const focus = (milestones = [milestone()], issues = [issue(1, [], `Now`), issue(2, [], `Now`)]) =>
   [{ repo: REPO, issues, milestones }] satisfies FocusState[]
 
@@ -58,7 +58,7 @@ function fake(options: { live?: string[]; sent?: boolean; throws?: `push` | `mar
       set: (key, value) => Promise.resolve(void marks.set(key, value)),
       clear: (key) => Promise.resolve(void marks.delete(key)),
     },
-    live: () => Promise.resolve(new Set(options.live ?? [`financy`])),
+    live: () => Promise.resolve(new Set(options.live ?? [`pursekin`])),
     push: (push): Promise<PushOutcome> => {
       if (options.throws === `push` && push.kind === PushKind.Urgent) {
         return Promise.reject(new Error(`ntfy down`))
@@ -78,7 +78,7 @@ Deno.test(`a milestone whose every issue waits on a dropped row sends one urgent
   await milestonePushes(focus(), chain(dropped), deps)
   expect(pushes).toEqual([{
     kind: PushKind.Urgent,
-    title: `financy: milestone "Now" stuck on ${BLOCKER}`,
+    title: `pursekin: milestone "Now" stuck on ${BLOCKER}`,
     body: [
       `Every open issue of the milestone waits, and the chain ends at ${BLOCKER}.`,
       `The queue cannot take it: dropped: labelled needs-decision`,
@@ -124,8 +124,8 @@ Deno.test(`two blockers send one push each, with their own waiters`, async () =>
   const items = [waiting(ref(1), [BLOCKER]), waiting(ref(2), [`spy4x/seed#10`]), dropped]
   await milestonePushes(focus(), items, deps)
   expect(pushes.map((push) => push.title)).toEqual([
-    `financy: milestone "Now" stuck on ${BLOCKER}`,
-    `financy: milestone "Now" stuck on spy4x/seed#10`,
+    `pursekin: milestone "Now" stuck on ${BLOCKER}`,
+    `pursekin: milestone "Now" stuck on spy4x/seed#10`,
   ])
   expect(pushes[0].body).toContain(`Waiting on it: ${ref(1)}`)
   expect(pushes[1].body).toContain(`Waiting on it: ${ref(2)}`)

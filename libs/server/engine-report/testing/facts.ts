@@ -66,25 +66,25 @@ export const RUNS: ReportRun[] = [
   run({
     id: IDS.running,
     status: `running`,
-    issue: `spy4x/financy#30`,
+    issue: `spy4x/pursekin#30`,
     costMicros: 12_340_000,
     activity: `Running deno task check`,
   }),
   run({
     id: IDS.merged,
     status: `done`,
-    issue: `spy4x/financy#10`,
+    issue: `spy4x/pursekin#10`,
     costMicros: 4_500_000,
     answer: answer({
       summary: `Merged the budget screen.\nAll green.`,
-      prs: [`https://github.com/spy4x/financy/pull/41`],
+      prs: [`https://github.com/spy4x/pursekin/pull/41`],
       goodNews: `Budgets ship today`,
     }),
   }),
   run({
     id: IDS.failed,
     status: `failed`,
-    issue: `spy4x/financy#11`,
+    issue: `spy4x/pursekin#11`,
     costMicros: 7_000_000,
     answer: answer({
       summary: `CI stayed red: "fmt"`,
@@ -155,29 +155,29 @@ export const FULL: Digest = {
   ]),
   done: [
     {
-      issue: `spy4x/financy#10`,
+      issue: `spy4x/pursekin#10`,
       title: `Budget screen`,
-      prs: [`https://github.com/spy4x/financy/pull/41`],
+      prs: [`https://github.com/spy4x/pursekin/pull/41`],
       summary: `Merged the budget screen.\nAll green.`,
       stepOf: null,
       steps: [],
-      dependents: [`spy4x/financy#12`],
+      dependents: [`spy4x/pursekin#12`],
     },
     {
-      issue: `spy4x/financy#20`,
+      issue: `spy4x/pursekin#20`,
       title: `Split: import CSV`,
       prs: [],
       summary: null,
       stepOf: null,
-      steps: [`spy4x/financy#21`, `spy4x/financy#22`],
+      steps: [`spy4x/pursekin#21`, `spy4x/pursekin#22`],
       dependents: [],
     },
     {
-      issue: `spy4x/financy#21`,
+      issue: `spy4x/pursekin#21`,
       title: `Import CSV: parse`,
       prs: [],
       summary: null,
-      stepOf: `spy4x/financy#20`,
+      stepOf: `spy4x/pursekin#20`,
       steps: [],
       dependents: [],
     },
@@ -192,8 +192,12 @@ export const FULL: Digest = {
     },
   ],
   blocked: [
-    { issue: `spy4x/financy#11`, reason: `Needs a decision:\nwhich chart lib?`, runId: IDS.failed },
-    { issue: `spy4x/financy#14`, reason: null, runId: null },
+    {
+      issue: `spy4x/pursekin#11`,
+      reason: `Needs a decision:\nwhich chart lib?`,
+      runId: IDS.failed,
+    },
+    { issue: `spy4x/pursekin#14`, reason: null, runId: null },
   ],
   waiting: [
     {
@@ -204,13 +208,13 @@ export const FULL: Digest = {
       prs: [`https://github.com/spy4x/seed/pull/50`, `https://github.com/spy4x/seed/pull/51`],
     },
     {
-      issue: `spy4x/financy#15`,
+      issue: `spy4x/pursekin#15`,
       reason: `Needs #16 first`,
       runId: IDS.old,
-      waitsOn: [`spy4x/financy#16`, `spy4x/seed#2`],
+      waitsOn: [`spy4x/pursekin#16`, `spy4x/seed#2`],
       prs: OLD_PRS,
     },
-    { issue: `spy4x/financy#17`, reason: null, runId: null, waitsOn: [], prs: [] },
+    { issue: `spy4x/pursekin#17`, reason: null, runId: null, waitsOn: [], prs: [] },
   ],
   lessons: [
     {

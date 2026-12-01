@@ -240,7 +240,7 @@ const found = { pr: PR, head: HEAD, item: `spy4x/rostok#1`, title: `feat: thing`
 const LIVE = new Set([`rostok`])
 
 Deno.test(`a PR of a project in shadow mode is handed over only to be judged`, () => {
-  expect(mergeCandidates([found], inputs(), new Set([`financy`]), [])).toEqual([
+  expect(mergeCandidates([found], inputs(), new Set([`pursekin`]), [])).toEqual([
     { ...found, fixesRedMain: false, redFix: null, live: false, builtFor: null },
   ])
 })
@@ -285,7 +285,7 @@ Deno.test(`a paused pass hands over no PR`, () => {
 })
 
 Deno.test(`a shadow PR says whether its item is the fix issue of the mirrored red main`, () => {
-  const shadow = new Set([`financy`])
+  const shadow = new Set([`pursekin`])
   const redMains = [{ repo: REPO, pipeline: 3, issue: found.item }]
   expect(mergeCandidates([found], inputs({ redMains }), shadow, [])[0].fixesRedMain).toBe(true)
   const other = [{ repo: REPO, pipeline: 3, issue: `spy4x/rostok#2` }]
@@ -1166,7 +1166,7 @@ Deno.test(`a red PR's lead run waits while its project is stopped, and another p
   })
   expect(await stopped.why(`spy4x/rostok#1`)).toBe(`its project is stopped: broken CI`)
   const other = roomOf(9, {
-    inputs: inputs({ limits, stops: new Map([[`financy`, `broken CI`]]) }),
+    inputs: inputs({ limits, stops: new Map([[`pursekin`, `broken CI`]]) }),
   })
   expect(await other.why(`spy4x/rostok#1`)).toBe(null)
 })

@@ -34,7 +34,7 @@ export interface ShowcaseRun {
 /** The run still going, whose activity line the demo video changes. */
 export const RUNNING_ISSUE = `spy4x/ringmaster#164`
 /** The finished run with a report and a pull request, whose page both show. */
-export const REPORTED_ISSUE = `spy4x/financy#88`
+export const REPORTED_ISSUE = `spy4x/pursekin#88`
 
 /** The runs the screens show, newest first: the five public projects of the last week. */
 export const SHOWCASE_RUNS: ShowcaseRun[] = [
@@ -49,12 +49,12 @@ export const SHOWCASE_RUNS: ShowcaseRun[] = [
     activity: `Encoding the dark dashboard shot at three widths.`,
   },
   {
-    ...finished(`financy`, 88, `Import bank statements from CSV`, `done`, 4.85, 140, 52),
+    ...finished(`pursekin`, 88, `Import bank statements from CSV`, `done`, 4.85, 140, 52),
     summary:
       `Added a CSV import on the Transactions page. It reads the date, amount and description ` +
       `columns of the five banks in the issue, shows a preview, and skips rows already imported. ` +
       `Tests cover each bank's sample file. The PR merged after one review round.`,
-    prs: [`https://github.com/spy4x/financy/pull/89`],
+    prs: [`https://github.com/spy4x/pursekin/pull/89`],
   },
   finished(`seed`, 412, `Offline search across notes`, `done`, 3.2, 300, 41),
   {
@@ -70,15 +70,15 @@ export const SHOWCASE_RUNS: ShowcaseRun[] = [
     610,
     90,
   ),
-  finished(`financy`, 91, `Budgets per category`, `parked`, 2.75, 900, 35),
+  finished(`pursekin`, 91, `Budgets per category`, `parked`, 2.75, 900, 35),
   finished(`seed`, 415, `Sign in with a passkey`, `done`, 5.1, 1500, 64),
-  finished(`financy`, 93, `Recurring transactions`, `blocked`, 1.8, 2000, 22),
+  finished(`pursekin`, 93, `Recurring transactions`, `blocked`, 1.8, 2000, 22),
   finished(`ringmaster`, 160, `Lessons on the run page`, `done`, 3.95, 2900, 47),
   finished(`ts-libs`, 99, `Typed environment loader`, `done`, 1.1, 4300, 15),
-  finished(`financy`, 95, `Split a transaction`, `done`, 3.6, 5200, 44),
+  finished(`pursekin`, 95, `Split a transaction`, `done`, 3.6, 5200, 44),
   finished(`seed`, 418, `Export users as CSV in the admin panel`, `done`, 2.4, 5800, 33),
   finished(`preact-components`, 214, `Tooltips on the icon rail`, `done`, 0.8, 7000, 12),
-  finished(`financy`, 97, `Currency rates at the transaction date`, `failed`, 2.9, 8600, 38),
+  finished(`pursekin`, 97, `Currency rates at the transaction date`, `failed`, 2.9, 8600, 38),
 ]
 
 /** A finished run of `spy4x/<project>#<number>`, costing `usd`. */

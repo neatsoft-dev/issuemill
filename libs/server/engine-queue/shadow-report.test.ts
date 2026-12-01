@@ -188,9 +188,9 @@ Deno.test(`an only-old issue without a row takes a stopped row of the tick befor
   expect(all.onlyOld[0].newReason).toBe(`stopped: paused (row at ${DAY}T05:00:00.000Z)`)
   expect(all.onlyOld[0].newDecision?.kind).toBe(DecisionKind.Stopped)
   expect(all.onlyOld[0].newDecision?.noSlot).toBe(null)
-  const own = seed(report([stopped(`05:00`, `seed`), stopped(`05:00`, `financy`)], [run(`05:00`)]))
+  const own = seed(report([stopped(`05:00`, `seed`), stopped(`05:00`, `pursekin`)], [run(`05:00`)]))
   expect(own.onlyOld[0].newReason).toBe(`stopped: paused (row at ${DAY}T05:00:00.000Z)`)
-  const other = seed(report([stopped(`05:00`, `financy`), stopped(`06:00`)], [run(`05:00`)]))
+  const other = seed(report([stopped(`05:00`, `pursekin`), stopped(`06:00`)], [run(`05:00`)]))
   expect(other.onlyOld[0].newReason).toBe(`no decision row`)
   expect(other.onlyOld[0].newDecision).toBe(null)
 })
@@ -291,11 +291,11 @@ Deno.test(`a day without tick decisions is an empty report that says so`, () => 
 Deno.test(`decisions and starts are grouped per project`, () => {
   const out = report([
     decision(`05:00`),
-    decision(`05:00`, { project: `financy`, issue: `spy4x/financy#3` }),
+    decision(`05:00`, { project: `pursekin`, issue: `spy4x/pursekin#3` }),
     LAST,
-  ], [run(`05:30`, { issue: `spy4x/financy#7`, project: `financy` })])
+  ], [run(`05:30`, { issue: `spy4x/pursekin#7`, project: `pursekin` })])
   expect(out.projects.map((p) => [p.project, p.onlyNew.length, p.onlyOld.length])).toEqual([
-    [`financy`, 1, 1],
+    [`pursekin`, 1, 1],
     [`seed`, 1, 0],
   ])
 })

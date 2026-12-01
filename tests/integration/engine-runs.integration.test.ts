@@ -108,7 +108,7 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
     await admin`CREATE SCHEMA ${admin(schema)}`
     await applyMigrations(sql)
     // A project runs only on an account of its group: these runs' projects are on `personal`.
-    for (const project of [`seed`, `financy`]) await onAccount(sql, project, `personal`)
+    for (const project of [`seed`, `pursekin`]) await onAccount(sql, project, `personal`)
     await body(sql)
   } finally {
     await sql.end({ timeout: 5 })
@@ -1041,7 +1041,7 @@ Deno.test(`the dispatcher's lead run is stored as a lead and nudged once at 90 m
     expect(HANDOFF_AT_SEC).toBe(5400)
     const w = world(sql)
     const item = {
-      issue: `spy4x/financy#7`,
+      issue: `spy4x/pursekin#7`,
       title: `Fix the thing`,
       source: `p1`,
       reason: null,
@@ -1160,7 +1160,7 @@ Deno.test(`a graceful stop from the command line replaces the nudge's text`, asy
   })
 })
 
-const LEAD_ISSUE = `spy4x/financy#7`
+const LEAD_ISSUE = `spy4x/pursekin#7`
 const LEAD: StartInput = { ...INPUT, mode: RunMode.Lead, issue: LEAD_ISSUE }
 
 const rowsOn = async (sql: postgres.Sql, issue: string) =>

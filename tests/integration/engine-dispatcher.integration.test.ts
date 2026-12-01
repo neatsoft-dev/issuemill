@@ -77,7 +77,7 @@ import { onAccount } from "./engine-groups.ts"
 
 const NOW = new Date(`2026-11-12T05:00:00.000Z`)
 const AFTER_LEASE = new Date(NOW.getTime() + LEAD_LEASE_MS)
-const ISSUE = `spy4x/financy#1`
+const ISSUE = `spy4x/pursekin#1`
 
 async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
   const settings = buildPostgresOptions(requireDbConnection())
@@ -128,12 +128,12 @@ async function freshUsage(sql: postgres.Sql, at: Date) {
       SET session = excluded.session, weekly = excluded.weekly, read_at = excluded.read_at`
 }
 
-/** Adds a run of the old engine on financy. */
+/** Adds a run of the old engine on pursekin. */
 async function run(sql: postgres.Sql, id: string, mode: number, status = `running`) {
   await sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, deadline_sec,
       budget_micros, max_turns, allow, started_at, status, project)
     VALUES (${id}, 'lead', ${mode}, 'opus', 'medium', '/home/me/sync/code', 600, 1000000, 10,
-      '[]', ${NOW}, ${status}, 'financy')`
+      '[]', ${NOW}, ${status}, 'pursekin')`
 }
 
 Deno.test(`the signals count running lead and planning runs against the mirror's limits`, async () => {
@@ -142,7 +142,7 @@ Deno.test(`the signals count running lead and planning runs against the mirror's
     // A registered project with no limit row has 0 leads, as the tick reads it.
     await project(sql, `spy4x/oko`, null)
     expect((await readSignals(sql)).free).toBe(false)
-    await project(sql, `spy4x/financy`, 2)
+    await project(sql, `spy4x/pursekin`, 2)
     expect((await readSignals(sql)).free).toBe(true)
     const [lead, plan] = [uuidV7(), uuidV7()]
     await run(sql, lead, 3)
@@ -161,9 +161,9 @@ Deno.test(`the signals count running lead and planning runs against the mirror's
 
 Deno.test(`with a live project, the signals read the own pause and lead limits`, async () => {
   await withSchema(async (sql) => {
-    await project(sql, `spy4x/financy`, 1)
+    await project(sql, `spy4x/pursekin`, 1)
     await sql`INSERT INTO queue_projects (project, shadow, updated_at)
-      VALUES ('financy', FALSE, ${NOW})`
+      VALUES ('pursekin', FALSE, ${NOW})`
     expect((await readSignals(sql)).free).toBe(true)
     // The mirror's copy freezes when the old engine stops, so it must not slow the passes.
     await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', 'old engine stopped')`
@@ -172,7 +172,7 @@ Deno.test(`with a live project, the signals read the own pause and lead limits`,
     expect((await readSignals(sql)).free).toBe(false)
     await sql`DELETE FROM engine_pause`
     await sql`INSERT INTO project_lead_limits (project, max_leads, updated_by)
-      VALUES ('financy', 0, 1)`
+      VALUES ('pursekin', 0, 1)`
     expect((await readSignals(sql)).free).toBe(false)
     // A project added here has a slot through the limit set here.
     await sql`INSERT INTO projects_added (name, repo) VALUES ('oko', 'spy4x/oko')`
@@ -184,19 +184,19 @@ Deno.test(`with a live project, the signals read the own pause and lead limits`,
 
 Deno.test(`with no live project, the signals ignore the own pause and lead limits`, async () => {
   await withSchema(async (sql) => {
-    await project(sql, `spy4x/financy`, 1)
+    await project(sql, `spy4x/pursekin`, 1)
     await sql`INSERT INTO engine_pause (reason) VALUES ('owner away')`
     await sql`INSERT INTO project_lead_limits (project, max_leads, updated_by)
-      VALUES ('financy', 0, 1)`
+      VALUES ('pursekin', 0, 1)`
     expect((await readSignals(sql)).free).toBe(true)
   })
 })
 
 Deno.test(`with a live project, a read without the own pause table throws`, async () => {
   await withSchema(async (sql) => {
-    await project(sql, `spy4x/financy`, 1)
+    await project(sql, `spy4x/pursekin`, 1)
     await sql`INSERT INTO queue_projects (project, shadow, updated_at)
-      VALUES ('financy', FALSE, ${NOW})`
+      VALUES ('pursekin', FALSE, ${NOW})`
     await sql`DROP TABLE engine_pause`
     await expect(readSignals(sql)).rejects.toThrow(`engine_pause`)
   })
@@ -209,14 +209,14 @@ Deno.test(`a read of a mirror without its tables throws`, async () => {
   })
 })
 
-/** A fake `gh` with one open p1 issue on financy. */
-function financyGh() {
+/** A fake `gh` with one open p1 issue on pursekin. */
+function pursekinGh() {
   const fake = fakeGh()
-  fake.issues.set(`spy4x/financy`, [issue(1, [`p1-critical`])])
+  fake.issues.set(`spy4x/pursekin`, [issue(1, [`p1-critical`])])
   for (const repo of [`spy4x/dotfiles`, `spy4x/ringmaster`]) fake.issues.set(repo, [])
-  fake.views.set(`spy4x/financy#1`, fake.view(issue(1, [`p1-critical`]), `spy4x/financy`))
+  fake.views.set(`spy4x/pursekin#1`, fake.view(issue(1, [`p1-critical`]), `spy4x/pursekin`))
   // A green main, so a live pass's red-main step (`live-red-main.ts`) logs nothing.
-  fake.mainCommits.set(`spy4x/financy`, [{ oid: `c`.repeat(40), state: `SUCCESS`, contexts: [] }])
+  fake.mainCommits.set(`spy4x/pursekin`, [{ oid: `c`.repeat(40), state: `SUCCESS`, contexts: [] }])
   return fake
 }
 
@@ -255,8 +255,8 @@ function starter(sql: postgres.Sql, onStart: (input: StartInput) => Promise<void
 
 Deno.test(`a pass in shadow mode records would_start, runs only gh and starts nothing`, async () => {
   await withSchema(async (sql) => {
-    await project(sql, `spy4x/financy`, 1)
-    const fake = financyGh()
+    await project(sql, `spy4x/pursekin`, 1)
+    const fake = pursekinGh()
     const log: string[] = []
     const started: StartInput[] = []
     const { deps, calls } = starter(sql, (input) => {
@@ -289,22 +289,22 @@ Deno.test(`a pass in shadow mode records would_start, runs only gh and starts no
 
 Deno.test(`a live project's run starts only after the tick's transaction has committed`, async () => {
   await withSchema(async (sql) => {
-    await project(sql, `spy4x/financy`, 1)
+    await project(sql, `spy4x/pursekin`, 1)
     await sql`INSERT INTO queue_projects (project, shadow, updated_at)
-      VALUES ('financy', FALSE, ${NOW})`
+      VALUES ('pursekin', FALSE, ${NOW})`
     await freshUsage(sql, NOW)
     const seen: { kinds: number[]; brief: string }[] = []
     const { deps } = starter(sql, async (input) => {
       // Another connection of the pool sees only what the tick has committed.
       const rows = await sql<{ kind: number }[]>`
-        SELECT kind FROM tick_decisions WHERE issue = 'spy4x/financy#1'`
+        SELECT kind FROM tick_decisions WHERE issue = 'spy4x/pursekin#1'`
       seen.push({ kinds: rows.map((row) => row.kind), brief: input.brief })
     })
     const log: string[] = []
     await startingPass(
       {
         sql,
-        github: ghCli(financyGh().exec),
+        github: ghCli(pursekinGh().exec),
         now: () => NOW,
         signals: signals(),
         conditions: conditions(),
@@ -315,7 +315,7 @@ Deno.test(`a live project's run starts only after the tick's transaction has com
     )
     expect(seen.length).toBe(1)
     expect(seen[0].kinds).toEqual([DecisionKind.Start])
-    expect(seen[0].brief).toContain(`## Your issue\n\n- Issue: spy4x/financy#1\n- Title: `)
+    expect(seen[0].brief).toContain(`## Your issue\n\n- Issue: spy4x/pursekin#1\n- Title: `)
     expect(log.length).toBe(1)
     expect(log[0]).toContain(`"kind":"start"`)
   })
@@ -323,9 +323,9 @@ Deno.test(`a live project's run starts only after the tick's transaction has com
 
 Deno.test(`a started lead run's brief says why now and carries the open lessons from Postgres`, async () => {
   await withSchema(async (sql) => {
-    await project(sql, `spy4x/financy`, 1)
+    await project(sql, `spy4x/pursekin`, 1)
     await sql`INSERT INTO queue_projects (project, shadow, updated_at)
-      VALUES ('financy', FALSE, ${NOW})`
+      VALUES ('pursekin', FALSE, ${NOW})`
     await freshUsage(sql, NOW)
     await addLesson(sql, NOW, {
       kind: `slow-ci`,
@@ -342,7 +342,7 @@ Deno.test(`a started lead run's brief says why now and carries the open lessons 
     await startingPass(
       {
         sql,
-        github: ghCli(financyGh().exec),
+        github: ghCli(pursekinGh().exec),
         now: () => NOW,
         signals: signals(),
         conditions: conditions(),
@@ -389,17 +389,17 @@ Deno.test(`a failed pass logs the tick's error, starts nothing and throws nothin
   })
 })
 
-/** Sets financy off shadow mode, with room for one lead. */
-async function liveFinancy(sql: postgres.Sql) {
-  await project(sql, `spy4x/financy`, 1)
+/** Sets pursekin off shadow mode, with room for one lead. */
+async function livePursekin(sql: postgres.Sql) {
+  await project(sql, `spy4x/pursekin`, 1)
   await sql`INSERT INTO queue_projects (project, shadow, updated_at)
-    VALUES ('financy', FALSE, ${NOW})`
+    VALUES ('pursekin', FALSE, ${NOW})`
 }
 
-/** A tick on `sql` at `at`, reading the one open issue of {@link financyGh}. */
+/** A tick on `sql` at `at`, reading the one open issue of {@link pursekinGh}. */
 const tickDeps = (sql: postgres.Sql, at: Date) => ({
   sql,
-  github: ghCli(financyGh().exec),
+  github: ghCli(pursekinGh().exec),
   now: () => at,
   signals: signals(),
   conditions: conditions(),
@@ -445,10 +445,10 @@ Deno.test(`a run's reading is stored, and a live tick starts at 99% of the sessi
   ] as const
   for (const [account, session, expected] of cases) {
     await withSchema(async (sql) => {
-      await liveFinancy(sql)
+      await livePursekin(sql)
       await sql`INSERT INTO engine_accounts (account) VALUES (${account})`
       if (account !== `personal`) {
-        await onAccount(sql, `financy`, account)
+        await onAccount(sql, `pursekin`, account)
       }
       await runReported(sql, account, session)
       // A reading younger than 6 minutes: the fallback makes no call and writes nothing.
@@ -475,7 +475,7 @@ Deno.test(`a run's reading is stored, and a live tick starts at 99% of the sessi
 
 Deno.test(`the weekly fallback keeps a run's session until its window resets`, async () => {
   await withSchema(async (sql) => {
-    await liveFinancy(sql)
+    await livePursekin(sql)
     await runReported(sql, `personal`, 0.92, new Date(NOW.getTime() - USAGE_READ_EVERY_MS))
     await refresherAt(sql, 40)()
     const usage = () =>
@@ -502,7 +502,7 @@ Deno.test(`the weekly fallback keeps a run's session until its window resets`, a
 
 Deno.test(`a later reading replaces the one row, also one dated in the future`, async () => {
   await withSchema(async (sql) => {
-    await liveFinancy(sql)
+    await livePursekin(sql)
     await sql`INSERT INTO engine_usage (account, session, weekly, read_at)
       VALUES ('personal', 1, 2, ${new Date(NOW.getTime() + 60_000)})`
     await refresherAt(sql, 30)()
@@ -516,7 +516,7 @@ Deno.test(`a later reading replaces the one row, also one dated in the future`, 
 
 Deno.test(`with no live project the refresher writes no reading`, async () => {
   await withSchema(async (sql) => {
-    await project(sql, `spy4x/financy`, 1)
+    await project(sql, `spy4x/pursekin`, 1)
     await refresherAt(sql, 30)()
     expect(await sql`SELECT session FROM engine_usage`).toEqual([])
   })
@@ -539,7 +539,7 @@ async function queueRow(
 ) {
   await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, run_id,
       lease_until, planned_at, updated_at)
-    VALUES (${uuidV7()}, ${ISSUE}, 'financy', 'Fix it', 'p1', 1, ${status}, ${runId}, ${leaseUntil},
+    VALUES (${uuidV7()}, ${ISSUE}, 'pursekin', 'Fix it', 'p1', 1, ${status}, ${runId}, ${leaseUntil},
       ${NOW}, ${NOW})`
 }
 
@@ -651,7 +651,7 @@ Deno.test(`a parked run's end is stored on its item and the claim is gone`, asyn
   await withSchema(async (sql) => {
     const id = uuidV7()
     await queueRow(sql, QueueStatus.Claimed, id, FUTURE)
-    const merge = [{ pr: `spy4x/financy#9`, head: `a`.repeat(40), release: `patch` }]
+    const merge = [{ pr: `spy4x/pursekin#9`, head: `a`.repeat(40), release: `patch` }]
     await settleOf(sql, id, RunStatus.Parked, {
       summary: `Parked`,
       handoff: `H`,
@@ -664,7 +664,7 @@ Deno.test(`a parked run's end is stored on its item and the claim is gone`, asyn
       handoff: `H`,
       attempts: 0,
       rank: 0,
-      waits_on: [`spy4x/financy#2`],
+      waits_on: [`spy4x/pursekin#2`],
       merges: merge,
       last_run_status: RunStatus.Parked,
       run_id: null,
@@ -740,12 +740,12 @@ Deno.test(`a waiting run links a bare #n as an issue of its own repository`, asy
       ...SEED_4,
       id: 2,
       number: 2,
-      repository_url: `https://api.github.com/repos/spy4x/financy`,
+      repository_url: `https://api.github.com/repos/spy4x/pursekin`,
     }
-    gh.restIssues.set(`spy4x/financy#2`, two)
+    gh.restIssues.set(`spy4x/pursekin#2`, two)
     await settleWaiting(sql, id, [`#2`], gh)
     expect(gh.blockedBy.get(ISSUE)).toEqual([two])
-    expect((await issueLinks(sql)).map((link) => link.to_issue)).toEqual([`spy4x/financy#2`])
+    expect((await issueLinks(sql)).map((link) => link.to_issue)).toEqual([`spy4x/pursekin#2`])
   })
 })
 
@@ -754,7 +754,7 @@ for (
     [`a JSR version`, `jsr:@spy4x/ui@1.2.3`, `jsr:@spy4x/ui@1.2.3`],
     [`another owner's issue`, `denoland/deno#1`, `denoland/deno#1`],
     [`its own issue as #1`, `#1`, ISSUE],
-    [`its own issue in another letter case`, `spy4x/FINANCY#1`, `spy4x/FINANCY#1`],
+    [`its own issue in another letter case`, `spy4x/PURSEKIN#1`, `spy4x/PURSEKIN#1`],
   ]
 ) {
   Deno.test(`a waiting run stores ${what} but never links it`, async () => {
@@ -842,10 +842,10 @@ Deno.test(`an exclusive blocked item keeps its run after a settle and holds its 
     await settleOf(sql, id, RunStatus.Blocked, { summary: `Which one?` })
     expect(await settledOf(sql)).toMatchObject({ status: QueueStatus.Blocked, run_id: id })
     const items = await sql.begin((tx) => readItems(tx))
-    const other = { project: `financy`, issue: `spy4x/financy#2`, exclusive: false, source: `p1` }
-    const inputs = { ceiling: null, limits: new Map([[`financy`, 2]]), running: [] }
+    const other = { project: `pursekin`, issue: `spy4x/pursekin#2`, exclusive: false, source: `p1` }
+    const inputs = { ceiling: null, limits: new Map([[`pursekin`, 2]]), running: [] }
     expect(noLeadRoom(other, items, inputs, [])).toEqual({
-      why: `financy runs alone: ${ISSUE}`,
+      why: `pursekin runs alone: ${ISSUE}`,
       total: false,
     })
   })
@@ -1026,7 +1026,7 @@ for (const status of [QueueStatus.Queued, QueueStatus.Claimed]) {
     await withSchema(async (sql) => {
       const claim = status === QueueStatus.Claimed
       await queueRow(sql, status, claim ? uuidV7() : null, claim ? FUTURE : null)
-      const merges = [{ pr: `spy4x/financy#9`, head: `a`.repeat(40) }]
+      const merges = [{ pr: `spy4x/pursekin#9`, head: `a`.repeat(40) }]
       await sql`UPDATE queue_items SET handoff = 'H', attempts = 1, merges = ${sql.json(merges)},
         last_run_status = ${RunStatus.Parked}`
       const before = await settledOf(sql)
@@ -1128,7 +1128,7 @@ Deno.test(`a hostile issue reference claims nothing and changes no row`, async (
 
 Deno.test(`two passes in a row start a live project's item once`, async () => {
   await withSchema(async (sql) => {
-    await liveFinancy(sql)
+    await livePursekin(sql)
     const started: StartInput[] = []
     const { deps } = starter(sql, (input) => {
       started.push(input)
@@ -1147,14 +1147,14 @@ Deno.test(`two passes in a row start a live project's item once`, async () => {
   })
 })
 
-/** A pass at `at` on financy's open issues 1 and 2, two candidates for a planning run. */
+/** A pass at `at` on pursekin's open issues 1 and 2, two candidates for a planning run. */
 async function planPass(sql: postgres.Sql, at: Date, deps: StarterDeps): Promise<void> {
   const fake = fakeGh()
   const issues = [issue(1, [`p1-critical`]), issue(2, [`p1-critical`])]
-  fake.issues.set(`spy4x/financy`, issues)
+  fake.issues.set(`spy4x/pursekin`, issues)
   for (const repo of [`spy4x/dotfiles`, `spy4x/ringmaster`]) fake.issues.set(repo, [])
   for (const each of issues) {
-    fake.views.set(`spy4x/financy#${each.number}`, fake.view(each, `spy4x/financy`))
+    fake.views.set(`spy4x/pursekin#${each.number}`, fake.view(each, `spy4x/pursekin`))
   }
   const log: string[] = []
   await freshUsage(sql, at)
@@ -1168,7 +1168,7 @@ const planRows = (sql: postgres.Sql) =>
 
 Deno.test(`a live project with new candidates starts one planning run over two passes`, async () => {
   await withSchema(async (sql) => {
-    await liveFinancy(sql)
+    await livePursekin(sql)
     const started: StartInput[] = []
     const { deps } = starter(sql, (input) => {
       started.push(input)
@@ -1180,26 +1180,26 @@ Deno.test(`a live project with new candidates starts one planning run over two p
     await planPass(sql, NOW, deps)
     const plans = started.filter((input) => input.mode === RunMode.Plan)
     expect(plans.map(({ name, mode, cwd }) => ({ name, mode, cwd }))).toEqual([
-      { name: `plan spy4x/financy`, mode: RunMode.Plan, cwd: `/home/me/sync/code/financy` },
+      { name: `plan spy4x/pursekin`, mode: RunMode.Plan, cwd: `/home/me/sync/code/pursekin` },
     ])
     expect(plans[0].brief).toContain(
-      `## Candidates, in the queue's order now\n\n- spy4x/financy#`,
+      `## Candidates, in the queue's order now\n\n- spy4x/pursekin#`,
     )
     expect(await planRows(sql)).toEqual([
-      { project: `financy`, issue: null, reason: `plan spy4x/financy: 2 candidates` },
+      { project: `pursekin`, issue: null, reason: `plan spy4x/pursekin: 2 candidates` },
     ])
     expect(await sql`SELECT repo, refs, at FROM tick_plan_inputs`).toEqual([
-      { repo: `spy4x/financy`, refs: [`spy4x/financy#1`, `spy4x/financy#2`], at: NOW },
+      { repo: `spy4x/pursekin`, refs: [`spy4x/pursekin#1`, `spy4x/pursekin#2`], at: NOW },
     ])
   })
 })
 
 Deno.test(`a running planning run of a live project keeps a second one from starting`, async () => {
   await withSchema(async (sql) => {
-    await liveFinancy(sql)
+    await livePursekin(sql)
     await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
         max_turns, started_at, status)
-      VALUES (${uuidV7()}, 'plan', ${RunMode.Plan}, 'opus', 'medium', '/home/me/sync/code/financy',
+      VALUES (${uuidV7()}, 'plan', ${RunMode.Plan}, 'opus', 'medium', '/home/me/sync/code/pursekin',
         1200, 5000000, 40, ${NOW}, ${RunStatus.Running})`
     const started: StartInput[] = []
     const { deps } = starter(sql, (input) => {
@@ -1214,21 +1214,21 @@ Deno.test(`a running planning run of a live project keeps a second one from star
 
 Deno.test(`a planning start is claimed once per gap: a second claim fails until 12 hours pass`, async () => {
   await withSchema(async (sql) => {
-    const refs = [`spy4x/financy#1`]
+    const refs = [`spy4x/pursekin#1`]
     const later = (ms: number) => new Date(NOW.getTime() + ms)
-    expect(await claimPlan(sql, `spy4x/financy`, refs, NOW)).toBe(true)
-    expect(await claimPlan(sql, `spy4x/financy`, refs, later(PLAN_MIN_GAP_MS - 1))).toBe(false)
+    expect(await claimPlan(sql, `spy4x/pursekin`, refs, NOW)).toBe(true)
+    expect(await claimPlan(sql, `spy4x/pursekin`, refs, later(PLAN_MIN_GAP_MS - 1))).toBe(false)
     expect(await claimPlan(sql, `spy4x/seed`, refs, NOW)).toBe(true)
-    expect(await claimPlan(sql, `spy4x/financy`, [], later(PLAN_MIN_GAP_MS))).toBe(true)
-    expect(await sql`SELECT refs, at FROM tick_plan_inputs WHERE repo = 'spy4x/financy'`)
+    expect(await claimPlan(sql, `spy4x/pursekin`, [], later(PLAN_MIN_GAP_MS))).toBe(true)
+    expect(await sql`SELECT refs, at FROM tick_plan_inputs WHERE repo = 'spy4x/pursekin'`)
       .toEqual([{ refs: [], at: later(PLAN_MIN_GAP_MS) }])
   })
 })
 
-const FINANCY_REFS = [1, 2, 3].map((n) => `spy4x/financy#${n}`)
+const PURSEKIN_REFS = [1, 2, 3].map((n) => `spy4x/pursekin#${n}`)
 
 /**
- * A planning run on financy whose input named issues 1 to 3, queued at ranks 1, 3 and 4 around a
+ * A planning run on pursekin whose input named issues 1 to 3, queued at ranks 1, 3 and 4 around a
  * seed item at rank 2, plus the `tooling` candidates queued from rank 5 on, settled with `status`
  * and `result`; GitHub answers the links. Answers its id.
  */
@@ -1239,9 +1239,9 @@ async function settlePlan(
   gh: FakeGh = fakeGh(),
   tooling: readonly string[] = [],
 ) {
-  await claimPlan(sql, `spy4x/financy`, [...FINANCY_REFS, ...tooling], NOW)
+  await claimPlan(sql, `spy4x/pursekin`, [...PURSEKIN_REFS, ...tooling], NOW)
   const ranks = [1, 3, 4, 2, ...tooling.map((_, index) => 5 + index)]
-  for (const [index, ref] of [...FINANCY_REFS, `spy4x/seed#9`, ...tooling].entries()) {
+  for (const [index, ref] of [...PURSEKIN_REFS, `spy4x/seed#9`, ...tooling].entries()) {
     await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status, planned_at,
         updated_at)
       VALUES (${uuidV7()}, ${ref}, ${ref.split(`/`)[1].split(`#`)[0]}, 't', 'backlog',
@@ -1250,8 +1250,8 @@ async function settlePlan(
   const id = uuidV7()
   await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, deadline_sec, budget_micros,
       max_turns, started_at, ended_at, status)
-    VALUES (${id}, 'plan spy4x/financy', ${RunMode.Plan}, 'opus', 'medium',
-      '/home/me/sync/code/financy', 1200, 5000000, 40, ${NOW}, ${NOW}, ${status})`
+    VALUES (${id}, 'plan spy4x/pursekin', ${RunMode.Plan}, 'opus', 'medium',
+      '/home/me/sync/code/pursekin', 1200, 5000000, 40, ${NOW}, ${NOW}, ${status})`
   await settleRun({
     sql,
     github: { ...ghCli(gh.exec), isOpen: () => Promise.reject(new Error(`asked GitHub`)) },
@@ -1259,41 +1259,41 @@ async function settlePlan(
     push: noPush,
   }, {
     id,
-    name: `plan spy4x/financy`,
+    name: `plan spy4x/pursekin`,
     mode: RunMode.Plan,
     status,
     result,
-    cwd: `/home/me/sync/code/financy`,
+    cwd: `/home/me/sync/code/pursekin`,
     startedAt: NOW,
     costMicros: null,
   })
   return id
 }
 
-/** Every queue item by rank, and the order stored for financy's next plan. */
+/** Every queue item by rank, and the order stored for pursekin's next plan. */
 const planOutcome = async (sql: postgres.Sql) => ({
   ranks: (await sql`SELECT issue, rank FROM queue_items ORDER BY rank, issue`)
     .map((row) => `${row.issue}@${row.rank}`),
-  order: (await sql`SELECT order_refs FROM tick_plan_inputs WHERE repo = 'spy4x/financy'`)[0]
+  order: (await sql`SELECT order_refs FROM tick_plan_inputs WHERE repo = 'spy4x/pursekin'`)[0]
     ?.order_refs,
 })
 
 const UNTOUCHED = {
-  ranks: [`spy4x/financy#1@1`, `spy4x/seed#9@2`, `spy4x/financy#2@3`, `spy4x/financy#3@4`],
+  ranks: [`spy4x/pursekin#1@1`, `spy4x/seed#9@2`, `spy4x/pursekin#2@3`, `spy4x/pursekin#3@4`],
   order: null,
 }
 
 Deno.test(`a done planning run's order ranks its candidates now and is kept for the next plan`, async () => {
   await withSchema(async (sql) => {
-    const order = [`spy4x/financy#3`, `spy4x/seed#9`, `spy4x/financy#1`, `spy4x/financy#3`, 42]
+    const order = [`spy4x/pursekin#3`, `spy4x/seed#9`, `spy4x/pursekin#1`, `spy4x/pursekin#3`, 42]
     const id = await settlePlan(sql, { status: `done`, order })
     expect(await planOutcome(sql)).toEqual({
-      // The seed item keeps its place: only financy's own ranks are handed out again.
-      ranks: [`spy4x/financy#3@1`, `spy4x/seed#9@2`, `spy4x/financy#1@3`, `spy4x/financy#2@4`],
-      order: [`spy4x/financy#3`, `spy4x/financy#1`],
+      // The seed item keeps its place: only pursekin's own ranks are handed out again.
+      ranks: [`spy4x/pursekin#3@1`, `spy4x/seed#9@2`, `spy4x/pursekin#1@3`, `spy4x/pursekin#2@4`],
+      order: [`spy4x/pursekin#3`, `spy4x/pursekin#1`],
     })
     expect(await notesOf(sql, id)).toEqual([
-      `plan: order of 2 applied to spy4x/financy, 3 entries left out; ` +
+      `plan: order of 2 applied to spy4x/pursekin, 3 entries left out; ` +
       `0 of 0 relations written, 0 left out`,
     ])
   })
@@ -1304,21 +1304,21 @@ Deno.test(`a planning run links only a candidate's blocked_by relation to the ow
     const gh = fakeGh()
     gh.restIssues.set(`spy4x/seed#4`, SEED_4)
     const relations = [
-      { from: `spy4x/financy#1`, to: `spy4x/seed#4`, kind: `blocked_by`, reason: `r` },
+      { from: `spy4x/pursekin#1`, to: `spy4x/seed#4`, kind: `blocked_by`, reason: `r` },
       { from: `spy4x/seed#9`, to: `spy4x/seed#4`, kind: `blocked_by` },
-      { from: `spy4x/financy#2`, to: `denoland/deno#1`, kind: `blocked_by` },
-      { from: `spy4x/financy#2`, to: `spy4x/seed#4`, kind: `related` },
-      { from: `spy4x/financy#2`, to: `spy4x/FINANCY#2`, kind: `blocked_by` },
-      { from: `spy4x/financy#2`, to: `spy4x/seed#4`, kind: `duplicate` },
-      `spy4x/financy#3 blocked_by spy4x/seed#4`,
+      { from: `spy4x/pursekin#2`, to: `denoland/deno#1`, kind: `blocked_by` },
+      { from: `spy4x/pursekin#2`, to: `spy4x/seed#4`, kind: `related` },
+      { from: `spy4x/pursekin#2`, to: `spy4x/PURSEKIN#2`, kind: `blocked_by` },
+      { from: `spy4x/pursekin#2`, to: `spy4x/seed#4`, kind: `duplicate` },
+      `spy4x/pursekin#3 blocked_by spy4x/seed#4`,
     ]
     const id = await settlePlan(sql, { order: [], relations }, RunStatus.Done, gh)
-    expect(gh.blockedBy.get(`spy4x/financy#1`)).toEqual([SEED_4])
+    expect(gh.blockedBy.get(`spy4x/pursekin#1`)).toEqual([SEED_4])
     expect(linkPosts(gh)).toHaveLength(1)
     expect((await issueLinks(sql)).map((link) => `${link.from_issue} ${link.to_issue}`))
-      .toEqual([`spy4x/financy#1 spy4x/seed#4`])
+      .toEqual([`spy4x/pursekin#1 spy4x/seed#4`])
     expect(await notesOf(sql, id)).toEqual([
-      `plan: order of 0 applied to spy4x/financy, 0 entries left out; ` +
+      `plan: order of 0 applied to spy4x/pursekin, 0 entries left out; ` +
       `1 of 7 relations written, 6 left out`,
     ])
   })
@@ -1328,22 +1328,22 @@ Deno.test(`a planning run orders and links its tooling candidates as its own`, a
   await withSchema(async (sql) => {
     const gh = fakeGh()
     gh.restIssues.set(`spy4x/seed#4`, SEED_4)
-    const order = [`spy4x/dotfiles#7`, `spy4x/financy#2`]
+    const order = [`spy4x/dotfiles#7`, `spy4x/pursekin#2`]
     const relations = [{ from: `spy4x/dotfiles#7`, to: `spy4x/seed#4`, kind: `blocked_by` }]
     const id = await settlePlan(sql, { order, relations }, RunStatus.Done, gh, [`spy4x/dotfiles#7`])
     expect(await planOutcome(sql)).toEqual({
       ranks: [
         `spy4x/dotfiles#7@1`,
         `spy4x/seed#9@2`,
-        `spy4x/financy#2@3`,
-        `spy4x/financy#1@4`,
-        `spy4x/financy#3@5`,
+        `spy4x/pursekin#2@3`,
+        `spy4x/pursekin#1@4`,
+        `spy4x/pursekin#3@5`,
       ],
       order,
     })
     expect(gh.blockedBy.get(`spy4x/dotfiles#7`)).toEqual([SEED_4])
     expect(await notesOf(sql, id)).toEqual([
-      `plan: order of 2 applied to spy4x/financy, 0 entries left out; ` +
+      `plan: order of 2 applied to spy4x/pursekin, 0 entries left out; ` +
       `1 of 1 relations written, 0 left out`,
     ])
   })
@@ -1355,33 +1355,33 @@ Deno.test(`a relation an earlier planning run recorded is listed in the next pla
     gh.restIssues.set(`spy4x/seed#4`, SEED_4)
     gh.views.set(`spy4x/seed#5`, { ...gh.view(issue(5), `spy4x/seed`), state: `CLOSED` })
     const relations = [
-      { from: `spy4x/financy#1`, to: `spy4x/seed#4`, kind: `blocked_by` },
-      { from: `spy4x/financy#2`, to: `spy4x/seed#5`, kind: `related` },
-      { from: `spy4x/financy#3`, to: `spy4x/seed#6`, kind: `related` },
+      { from: `spy4x/pursekin#1`, to: `spy4x/seed#4`, kind: `blocked_by` },
+      { from: `spy4x/pursekin#2`, to: `spy4x/seed#5`, kind: `related` },
+      { from: `spy4x/pursekin#3`, to: `spy4x/seed#6`, kind: `related` },
     ]
     const id = await settlePlan(sql, { order: [], relations }, RunStatus.Done, gh)
     expect(await notesOf(sql, id)).toEqual([
-      `plan: order of 0 applied to spy4x/financy, 0 entries left out; ` +
+      `plan: order of 0 applied to spy4x/pursekin, 0 entries left out; ` +
       `2 of 3 relations written, 1 left out`,
     ])
     // The mirror holds the same related pair in other letter case and state, and one of its own.
     for (
       const [from, to, kind, open] of [
-        [`spy4x/FINANCY#2`, `spy4x/seed#5`, `related`, true],
-        [`spy4x/financy#3`, `spy4x/seed#7`, `blocked_by`, null],
+        [`spy4x/PURSEKIN#2`, `spy4x/seed#5`, `related`, true],
+        [`spy4x/pursekin#3`, `spy4x/seed#7`, `blocked_by`, null],
       ] as const
     ) {
       await sql`INSERT INTO engine_issue_links (from_issue, to_issue, kind, open, seen_at)
         VALUES (${from}, ${to}, ${kind}, ${open}, ${NOW})`
     }
-    const plan = { repo: `spy4x/financy`, candidates: [] }
-    const brief = planBriefText(`Plan.`, plan, await readRelations(sql, FINANCY_REFS))
+    const plan = { repo: `spy4x/pursekin`, candidates: [] }
+    const brief = planBriefText(`Plan.`, plan, await readRelations(sql, PURSEKIN_REFS))
     expect(brief.slice(brief.indexOf(`## Relations already recorded`)).split(`\n`)).toEqual([
       `## Relations already recorded`,
       ``,
-      `- spy4x/financy#1 blocked_by spy4x/seed#4 (open)`,
-      `- spy4x/financy#2 related spy4x/seed#5 (closed)`,
-      `- spy4x/financy#3 blocked_by spy4x/seed#7`,
+      `- spy4x/pursekin#1 blocked_by spy4x/seed#4 (open)`,
+      `- spy4x/pursekin#2 related spy4x/seed#5 (closed)`,
+      `- spy4x/pursekin#3 blocked_by spy4x/seed#7`,
     ])
   })
 })
@@ -1390,8 +1390,8 @@ Deno.test(`a plan refused twice for the same reason writes one skipped row, a ne
   await withSchema(async (sql) => {
     const refusal = (reason: string) => ({
       kind: DecisionKind.Skipped,
-      reason: `planning spy4x/financy: ${reason}`,
-      project: `financy`,
+      reason: `planning spy4x/pursekin: ${reason}`,
+      project: `pursekin`,
       issue: null,
       rank: null,
       waitsOn: [],
@@ -1406,11 +1406,11 @@ Deno.test(`a plan refused twice for the same reason writes one skipped row, a ne
     }
     const rows = await sql`SELECT reason FROM tick_decisions ORDER BY id`
     expect(rows.map((row) => row.reason)).toEqual([
-      `planning spy4x/financy: its repository is odd`,
-      `planning spy4x/financy: no room`,
-      `planning spy4x/financy: no room`,
-      `planning spy4x/financy: a new reason`,
-      `planning spy4x/financy: no room`,
+      `planning spy4x/pursekin: its repository is odd`,
+      `planning spy4x/pursekin: no room`,
+      `planning spy4x/pursekin: no room`,
+      `planning spy4x/pursekin: a new reason`,
+      `planning spy4x/pursekin: no room`,
     ])
   })
 })
@@ -1419,7 +1419,7 @@ Deno.test(`a planning run's relations past the 50th are left out unread`, async 
   await withSchema(async (sql) => {
     const gh = fakeGh()
     gh.restIssues.set(`spy4x/seed#4`, SEED_4)
-    const related = { from: `spy4x/financy#1`, to: `spy4x/seed#4`, kind: `related` }
+    const related = { from: `spy4x/pursekin#1`, to: `spy4x/seed#4`, kind: `related` }
     const relations = [
       ...Array(PLAN_RELATIONS_MAX).fill(related),
       { ...related, kind: `blocked_by` },
@@ -1427,7 +1427,7 @@ Deno.test(`a planning run's relations past the 50th are left out unread`, async 
     const id = await settlePlan(sql, { order: [], relations }, RunStatus.Done, gh)
     expect(linkPosts(gh)).toEqual([])
     expect(await notesOf(sql, id)).toEqual([
-      `plan: order of 0 applied to spy4x/financy, 0 entries left out; ` +
+      `plan: order of 0 applied to spy4x/pursekin, 0 entries left out; ` +
       `0 of 51 relations written, 51 left out`,
     ])
   })
@@ -1435,10 +1435,10 @@ Deno.test(`a planning run's relations past the 50th are left out unread`, async 
 
 for (
   const [what, result, status, note] of [
-    [`a failed planning run`, { order: [`spy4x/financy#3`] }, RunStatus.Failed, `ended failed`],
+    [`a failed planning run`, { order: [`spy4x/pursekin#3`] }, RunStatus.Failed, `ended failed`],
     [
       `an answer whose order is no list`,
-      { order: `spy4x/financy#3` },
+      { order: `spy4x/pursekin#3` },
       RunStatus.Done,
       `the answer has no order`,
     ],
@@ -1456,14 +1456,14 @@ for (
 
 Deno.test(`settling a planning run twice leaves the same queue`, async () => {
   await withSchema(async (sql) => {
-    const result = { order: [`spy4x/financy#2`] }
+    const result = { order: [`spy4x/pursekin#2`] }
     await settlePlan(sql, result)
     const once = await planOutcome(sql)
     const id = uuidV7()
     await runRow(sql, id, RunStatus.Done)
     await settleRun({ sql, github: ghCli(fakeGh().exec), now: () => NOW, push: noPush }, {
       id,
-      name: `plan spy4x/financy`,
+      name: `plan spy4x/pursekin`,
       mode: RunMode.Plan,
       status: RunStatus.Done,
       result,
@@ -1472,7 +1472,7 @@ Deno.test(`settling a planning run twice leaves the same queue`, async () => {
       costMicros: null,
     })
     expect(await planOutcome(sql)).toEqual(once)
-    expect(once.ranks[0]).toBe(`spy4x/financy#2@1`)
+    expect(once.ranks[0]).toBe(`spy4x/pursekin#2@1`)
   })
 })
 
@@ -1487,7 +1487,7 @@ Deno.test(`of two starters racing for one decision, exactly one claims and start
     const decision = {
       kind: DecisionKind.Start,
       reason: `next`,
-      project: `financy`,
+      project: `pursekin`,
       issue: ISSUE,
       rank: 1,
       waitsOn: [],
@@ -1500,7 +1500,7 @@ Deno.test(`of two starters racing for one decision, exactly one claims and start
 
 Deno.test(`a dispatcher killed before the unit holds the item until the lease passes, then it starts once`, async () => {
   await withSchema(async (sql) => {
-    await liveFinancy(sql)
+    await livePursekin(sql)
     const killed = starter(sql, () => Promise.reject(new Error(`killed`)))
     await passAt(sql, NOW, killed.deps)
     expect((await claimOf(sql)).status).toBe(QueueStatus.Claimed)
@@ -1524,7 +1524,7 @@ Deno.test(`a dispatcher killed before the unit holds the item until the lease pa
 
 Deno.test(`a run still running past the lease keeps its item claimed and nothing starts`, async () => {
   await withSchema(async (sql) => {
-    await liveFinancy(sql)
+    await livePursekin(sql)
     const killed = starter(sql, async (input) => {
       await runRow(sql, input.id!, RunStatus.Running)
       throw new Error(`killed`)
@@ -1545,7 +1545,7 @@ Deno.test(`a run still running past the lease keeps its item claimed and nothing
 
 Deno.test(`a failed start gives the item back and the next pass starts it again`, async () => {
   await withSchema(async (sql) => {
-    await liveFinancy(sql)
+    await livePursekin(sql)
     const { deps } = starter(sql, () => Promise.resolve())
     const failing: StarterDeps = {
       ...deps,
@@ -1603,7 +1603,7 @@ Deno.test(`saving a claimed row keeps its claim and writes its other fields`, as
 
 Deno.test(`a shadow-mode pass claims nothing`, async () => {
   await withSchema(async (sql) => {
-    await project(sql, `spy4x/financy`, 1)
+    await project(sql, `spy4x/pursekin`, 1)
     const { deps } = starter(sql, () => Promise.resolve())
     await passAt(sql, NOW, deps)
     expect(await claimOf(sql)).toMatchObject({
@@ -1616,7 +1616,7 @@ Deno.test(`a shadow-mode pass claims nothing`, async () => {
 
 Deno.test(`a paused pass still expires a claim`, async () => {
   await withSchema(async (sql) => {
-    await liveFinancy(sql)
+    await livePursekin(sql)
     await sql`INSERT INTO engine_pause (reason) VALUES ('owner away')`
     const id = uuidV7()
     await queueRow(sql, QueueStatus.Claimed, id, PAST)
@@ -1629,7 +1629,7 @@ Deno.test(`a paused pass still expires a claim`, async () => {
 
 Deno.test(`a pass closes dead runs before its tick, so their claims expire in that pass`, async () => {
   await withSchema(async (sql) => {
-    await liveFinancy(sql)
+    await livePursekin(sql)
     const id = uuidV7()
     await runRow(sql, id, RunStatus.Running)
     await queueRow(sql, QueueStatus.Claimed, id, PAST)
@@ -1645,18 +1645,18 @@ Deno.test(`a pass closes dead runs before its tick, so their claims expire in th
   })
 })
 
-const GATE_PR = `spy4x/financy#9`
+const GATE_PR = `spy4x/pursekin#9`
 const GATE_HEAD = `a`.repeat(40)
 
 /** A fake `gh` on which {@link GATE_PR} passed its gate, its checks and main green. */
 function gatePassedGh() {
-  const fake = financyGh()
+  const fake = pursekinGh()
   const comments = [{
     author: { login: `spy4x` },
     body: `<!-- agent -->\nGate passed.\n<!-- gate-passed ${GATE_HEAD} -->`,
   }]
   const pull = { title: `feat: thing`, author: { login: `spy4x` }, headRefOid: GATE_HEAD, comments }
-  fake.search = [{ number: 9, repository: { nameWithOwner: `spy4x/financy` }, url: `x` }]
+  fake.search = [{ number: 9, repository: { nameWithOwner: `spy4x/pursekin` }, url: `x` }]
   fake.gateViews.set(GATE_PR, { ...pull, url: `x`, closingIssuesReferences: [] })
   fake.mergeViews.set(GATE_PR, {
     ...pull,
@@ -1669,7 +1669,7 @@ function gatePassedGh() {
     closingIssuesReferences: [],
     statusCheckRollup: [{ context: `ci/woodpecker/pr/ci`, state: `SUCCESS` }],
   })
-  fake.mainCommits.set(`spy4x/financy`, [{ oid: `c`.repeat(40), state: `SUCCESS`, contexts: [] }])
+  fake.mainCommits.set(`spy4x/pursekin`, [{ oid: `c`.repeat(40), state: `SUCCESS`, contexts: [] }])
   return fake
 }
 
@@ -1677,7 +1677,7 @@ const isMerge = (argv: string[]) => argv[1] === `pr` && argv[2] === `merge`
 
 Deno.test(`a gate-passed PR of a live project merges after the tick commits, with no lead run`, async () => {
   await withSchema(async (sql) => {
-    await liveFinancy(sql)
+    await livePursekin(sql)
     const fake = gatePassedGh()
     const seen: number[] = []
     const exec: typeof fake.exec = async (argv, options) => {
@@ -1710,7 +1710,7 @@ Deno.test(`a gate-passed PR of a live project merges after the tick commits, wit
       [
         `9`,
         `--repo`,
-        `spy4x/financy`,
+        `spy4x/pursekin`,
         `--squash`,
         `--delete-branch`,
         `--match-head-commit`,
@@ -1725,7 +1725,7 @@ Deno.test(`a gate-passed PR of a live project merges after the tick commits, wit
 
 Deno.test(`a gate-passed PR of a project in shadow mode does not merge`, async () => {
   await withSchema(async (sql) => {
-    await project(sql, `spy4x/financy`, 1)
+    await project(sql, `spy4x/pursekin`, 1)
     const fake = gatePassedGh()
     const { deps, calls } = starter(sql, () => Promise.resolve())
     await startingPass(
@@ -1747,7 +1747,7 @@ Deno.test(`a gate-passed PR of a project in shadow mode does not merge`, async (
 
 Deno.test(`a red gate-passed PR of a live project gets one lead run per head, when a start may go`, async () => {
   await withSchema(async (sql) => {
-    await liveFinancy(sql)
+    await livePursekin(sql)
     const fake = gatePassedGh()
     const red = { context: `ci/woodpecker/pr/ci`, state: `FAILURE`, targetUrl: `x` }
     fake.mergeViews.set(GATE_PR, {
@@ -1762,7 +1762,7 @@ Deno.test(`a red gate-passed PR of a live project gets one lead run per head, wh
     const log: string[] = []
     await signedIn(sql)
     // The first pass finds personal held after a refusal at its limit, so nothing may start, and the
-    // second starts financy's queued issue, which takes its one lead slot: neither records the head.
+    // second starts pursekin's queued issue, which takes its one lead slot: neither records the head.
     // Each later pass sweeps again, 11 minutes on, and finds the same red head.
     const refusedUntil = new Date(NOW.getTime() + 5 * 60_000)
     await sql`INSERT INTO engine_account_holds (account, until, run_id)
@@ -1787,7 +1787,7 @@ Deno.test(`a red gate-passed PR of a live project gets one lead run per head, wh
       `merge-green: ${GATE_PR} held: no room for a lead run: ${
         accountHeld(limitHold(`personal`, refusedUntil.toISOString()))
       }`,
-      `merge-green: ${GATE_PR} held: no room for a lead run: financy has 1 of 1 lead runs`,
+      `merge-green: ${GATE_PR} held: no room for a lead run: pursekin has 1 of 1 lead runs`,
       `merge-green: ${GATE_PR} started a lead run: {"id":"run-1"}`,
       `merge-green: ${GATE_PR} held: a lead run already took its red head aaaaaaa`,
     ])
@@ -1800,11 +1800,11 @@ Deno.test(`a red gate-passed PR of a live project gets one lead run per head, wh
 
 Deno.test(`a red gate-passed PR starts no lead run while the owner holds its project`, async () => {
   await withSchema(async (sql) => {
-    await liveFinancy(sql)
+    await livePursekin(sql)
     // What `engine.project.stop` writes. A live project never reads the old engine's
-    // `idle_hold:financy` (docs/engine-queue.md, "What it reads").
+    // `idle_hold:pursekin` (docs/engine-queue.md, "What it reads").
     await sql`INSERT INTO project_stops (project, reason, updated_by)
-      VALUES ('financy', 'broken CI', 1)`
+      VALUES ('pursekin', 'broken CI', 1)`
     const fake = gatePassedGh()
     const red = { context: `ci/woodpecker/pr/ci`, state: `FAILURE`, targetUrl: `x` }
     fake.mergeViews.set(GATE_PR, {
@@ -1912,7 +1912,7 @@ Deno.test(`a red head whose lead runs all fail gets two lead runs, never more`, 
 
 Deno.test(`a gate-passed PR whose item a running run holds does not merge`, async () => {
   await withSchema(async (sql) => {
-    await liveFinancy(sql)
+    await livePursekin(sql)
     await run(sql, uuidV7(), 3)
     await sql`UPDATE engine_runs SET issue = ${GATE_PR}`
     const fake = gatePassedGh()
@@ -1935,7 +1935,7 @@ Deno.test(`a gate-passed PR whose item a running run holds does not merge`, asyn
 
 Deno.test(`engine:tick merges nothing, even for a live project`, async () => {
   await withSchema(async (sql) => {
-    await liveFinancy(sql)
+    await livePursekin(sql)
     const fake = gatePassedGh()
     const { code } = await tickCli([], {
       sql,
@@ -1953,7 +1953,7 @@ Deno.test(`engine:tick merges nothing, even for a live project`, async () => {
 
 Deno.test(`a failure to close dead runs is logged and the pass goes on`, async () => {
   await withSchema(async (sql) => {
-    await liveFinancy(sql)
+    await livePursekin(sql)
     const started: StartInput[] = []
     const { deps } = starter(sql, (input) => {
       started.push(input)
@@ -1983,7 +1983,7 @@ Deno.test(`the trouble pushes keep their marks in tick_push_marks`, async () => 
 
 Deno.test(`the milestone pushes keep their marks in tick_push_marks`, async () => {
   await withSchema(async (sql) => {
-    await liveFinancy(sql)
+    await livePursekin(sql)
     const pushes: Push[] = []
     const push: Pusher = (sent) => {
       pushes.push(sent)
@@ -1992,7 +1992,7 @@ Deno.test(`the milestone pushes keep their marks in tick_push_marks`, async () =
     const deps = hostMilestoneDeps(sql, push, () => NOW, () => {})
     const blocker = `spy4x/seed#9`
     const waits = { status: QueueStatus.Waiting, waitsOn: [blocker] }
-    const items = [{ issue: `spy4x/financy#1`, ...waits }] as QueueItem[]
+    const items = [{ issue: `spy4x/pursekin#1`, ...waits }] as QueueItem[]
     const milestone = (open: number) => ({
       number: 1,
       title: `Now`,
@@ -2001,29 +2001,29 @@ Deno.test(`the milestone pushes keep their marks in tick_push_marks`, async () =
       closed_issues: 2,
     })
     const focus = (open: number) => [{
-      repo: `spy4x/financy`,
+      repo: `spy4x/pursekin`,
       issues: open > 0 ? [issue(1, [], `Now`)] : [],
       milestones: [milestone(open)],
     }]
     await milestonePushes(focus(1), items, deps)
     await milestonePushes(focus(1), items, deps)
-    const stuck = stuckKey(`spy4x/financy`, `Now`, blocker)
+    const stuck = stuckKey(`spy4x/pursekin`, `Now`, blocker)
     expect(await sqlMarks(sql).get(stuck)).toBe(NOW.toISOString())
     await milestonePushes(focus(0), [], deps)
     await milestonePushes(focus(0), [], deps)
-    expect(await sqlMarks(sql).get(doneKey(`spy4x/financy`, `Now`))).toBe(NOW.toISOString())
+    expect(await sqlMarks(sql).get(doneKey(`spy4x/pursekin`, `Now`))).toBe(NOW.toISOString())
     expect(pushes.map((sent) => sent.kind)).toEqual([PushKind.Urgent, PushKind.Good])
     await milestonePushes(focus(1), [], deps)
-    expect(await sqlMarks(sql).get(doneKey(`spy4x/financy`, `Now`))).toBe(null)
+    expect(await sqlMarks(sql).get(doneKey(`spy4x/pursekin`, `Now`))).toBe(null)
   })
 })
 
 Deno.test(`the trouble pushes see a lead run of a live project only`, async () => {
   await withSchema(async (sql) => {
-    await liveFinancy(sql)
+    await livePursekin(sql)
     const deps = hostTroubleDeps(sql, () => Promise.reject(), () => NOW, () => {})
     const live = await deps.live()
-    expect([...live]).toEqual([`financy`])
+    expect([...live]).toEqual([`pursekin`])
     await run(sql, uuidV7(), 1)
     expect(await deps.leadActive(live)).toBe(false)
     expect(await deps.leadActive(new Set([`oko`]))).toBe(false)
@@ -2035,7 +2035,7 @@ Deno.test(`the trouble pushes see a lead run of a live project only`, async () =
 
 Deno.test(`a pass opens the release bumps after the tick commits and logs their lines`, async () => {
   await withSchema(async (sql) => {
-    await liveFinancy(sql)
+    await livePursekin(sql)
     await freshUsage(sql, NOW)
     const { deps } = starter(sql, () => Promise.resolve())
     const log: string[] = []
@@ -2067,7 +2067,7 @@ Deno.test(`a pass opens the release bumps after the tick commits and logs their 
 
 Deno.test(`a pass runs no release step while a deploy runs and logs why`, async () => {
   await withSchema(async (sql) => {
-    await liveFinancy(sql)
+    await livePursekin(sql)
     await freshUsage(sql, NOW)
     const { deps } = starter(sql, () => Promise.resolve())
     const log: string[] = []

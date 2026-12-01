@@ -34,7 +34,7 @@ const run = (id: string, over: Partial<RunListRow> = {}): RunListRow => ({
   mode: 3,
   issue: null,
   title: null,
-  project: `financy`,
+  project: `pursekin`,
   status: `done`,
   startedAt: ago(60_000),
   endedAt: ago(0),
@@ -49,15 +49,15 @@ const ids = (runs: RunListRow[]) => runs.map((one) => one.id)
 describe(`runEntry`, () => {
   it(`finds a run by its issue in every written form, its status words and its kind`, () => {
     const entry = runEntry(
-      run(`a`, { issue: `spy4x/financy#104`, status: `timeout`, mode: 4 }),
+      run(`a`, { issue: `spy4x/pursekin#104`, status: `timeout`, mode: 4 }),
       `#104 Crypto`,
     )
-    expect(entry.label).toBe(`#104 Crypto financy`)
+    expect(entry.label).toBe(`#104 Crypto pursekin`)
     expect(entry.aliases).toEqual([
       `#104`,
       `104`,
-      `financy#104`,
-      `spy4x/financy#104`,
+      `pursekin#104`,
+      `spy4x/pursekin#104`,
       `timeout`,
       `Out of time`,
       `plan`,
@@ -74,7 +74,7 @@ describe(`runEntry`, () => {
 
 describe(`searchHits`, () => {
   const runs = [
-    run(`fin`, { project: `financy`, issue: `spy4x/financy#104` }),
+    run(`fin`, { project: `pursekin`, issue: `spy4x/pursekin#104` }),
     run(`seed`, { project: `seed`, issue: `spy4x/seed#7` }),
   ]
   const entries = runs.map((one) => runEntry(one, one.issue!))
@@ -84,8 +84,8 @@ describe(`searchHits`, () => {
   })
 
   it(`finds a project through a typo and through the wrong keyboard layout`, () => {
-    expect([...searchHits(`finacy`, entries)!].map((one) => one.id)).toEqual([`fin`])
-    expect([...searchHits(`аштфтсн`, entries)!].map((one) => one.id)).toEqual([`fin`])
+    expect([...searchHits(`pursekn`, entries)!].map((one) => one.id)).toEqual([`fin`])
+    expect([...searchHits(`згкыулшт`, entries)!].map((one) => one.id)).toEqual([`fin`])
   })
 
   it(`finds a run with no issue by its project`, () => {
@@ -154,7 +154,7 @@ describe(`menuCounts`, () => {
   it(`counts each status among the runs the other filters keep, whatever statuses are ticked`, () => {
     const counts = menuCounts(
       runs,
-      filters({ status: [`done`], project: `financy` }),
+      filters({ status: [`done`], project: `pursekin` }),
       ALL,
       `status`,
     )
@@ -164,7 +164,7 @@ describe(`menuCounts`, () => {
   it(`counts projects and kinds the same way`, () => {
     const narrowed = filters({ status: [`failed`] })
     expect(Object.fromEntries(menuCounts(runs, narrowed, ALL, `project`)))
-      .toEqual({ financy: 1, seed: 1 })
+      .toEqual({ pursekin: 1, seed: 1 })
     expect(Object.fromEntries(menuCounts(runs, NO_FILTERS, ALL, `kind`)))
       .toEqual({ lead: 3, read: 1 })
   })
@@ -182,7 +182,7 @@ describe(`the menus' choices`, () => {
   })
 
   it(`offers the projects and kinds present, plus the chosen one`, () => {
-    expect(projectChoices(runs, `zond`)).toEqual([`financy`, `zond`])
+    expect(projectChoices(runs, `zond`)).toEqual([`pursekin`, `zond`])
     expect(kindChoices(runs, `write`).map((kind) => kind.value)).toEqual([`lead`, `write`])
   })
 })
@@ -276,7 +276,7 @@ describe(`runListPage`, () => {
     })
     expect(page.choices).toEqual({
       status: statusChoices(runs, [`failed`]),
-      project: [`financy`, `seed`, `zond`],
+      project: [`pursekin`, `seed`, `zond`],
       kind: [`lead`, `read`],
     })
     expect(page.total).toBe(0)

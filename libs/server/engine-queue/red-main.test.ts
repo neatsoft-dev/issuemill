@@ -16,7 +16,7 @@ import {
   streakStep,
 } from "./red-main.ts"
 
-const REPO = `spy4x/financy`
+const REPO = `spy4x/pursekin`
 const FIX = `${REPO}#90`
 const red = (over: Partial<RedMain> = {}): RedMain => ({
   repo: REPO,
@@ -44,7 +44,7 @@ Deno.test(`a PR in a red repository holds the item, naming the pipeline and the 
   expect(heldMerge(`${REPO}#1`, [`${REPO}#5`], mains(red()))).toEqual({
     kind: DecisionKind.WouldHoldMerge,
     reason: `held merge of ${REPO}#5: main of ${REPO} is red (pipeline 7); fix issue ${FIX}`,
-    project: `financy`,
+    project: `pursekin`,
     issue: `${REPO}#1`,
     rank: null,
     waitsOn: [],
@@ -72,7 +72,7 @@ Deno.test(`the fix issue of one repository is still held by another red reposito
 
 Deno.test(`the project of a hold is the item's repository, not the PR's`, () => {
   const seed = red({ repo: `spy4x/seed`, issue: null })
-  expect(heldMerge(`${REPO}#1`, [`spy4x/seed#6`], mains(seed))?.project).toBe(`financy`)
+  expect(heldMerge(`${REPO}#1`, [`spy4x/seed#6`], mains(seed))?.project).toBe(`pursekin`)
 })
 
 Deno.test(`one item with two held PRs records one hold`, () => {
@@ -89,7 +89,7 @@ Deno.test(`an item with unreadable merges records no hold`, () => {
 Deno.test(`a repository with no recorded row opens a streak with one fix and one alert row`, () => {
   const main = red()
   const why = `main of ${REPO} is red (pipeline 7); fix issue ${FIX}`
-  const row = { project: `financy`, issue: FIX, rank: null, waitsOn: [] }
+  const row = { project: `pursekin`, issue: FIX, rank: null, waitsOn: [] }
   expect(streakStep([main], [])).toEqual({
     decisions: [
       { kind: DecisionKind.WouldFileFix, reason: `would file a fix issue: ${why}`, ...row },
@@ -142,7 +142,7 @@ Deno.test(`a recorded repository the mirror no longer shows is deleted with one 
     decisions: [{
       kind: DecisionKind.WouldRelease,
       reason: `would release merges: main of ${REPO} is green`,
-      project: `financy`,
+      project: `pursekin`,
       issue: null,
       rank: null,
       waitsOn: [],
@@ -166,7 +166,7 @@ Deno.test(`each repository that went green records its own release row`, () => {
 })
 
 Deno.test(`the alert title is the one the old engine sends`, () => {
-  expect(redMainTitle(REPO)).toBe(`Red main: spy4x/financy`)
+  expect(redMainTitle(REPO)).toBe(`Red main: spy4x/pursekin`)
 })
 
 Deno.test(`the parsers read back what the builders write`, () => {

@@ -45,12 +45,12 @@ const SPEND: EngineSpend = {
       interactive: [1_000_000, 2_000_000, 3_000_000],
     },
   },
-  byProject: [{ project: `financy`, micros: 90_000_000, sessions: 4 }, {
+  byProject: [{ project: `pursekin`, micros: 90_000_000, sessions: 4 }, {
     project: `seed`,
     micros: 12_000_000,
     sessions: 2,
   }],
-  slowSteps: [{ tool: `Bash`, project: `financy`, run: `run #49`, sec: 120, failed: false }],
+  slowSteps: [{ tool: `Bash`, project: `pursekin`, run: `run #49`, sec: 120, failed: false }],
   timeLost: [
     { label: `CI wait`, note: `Waited on CI.`, minutes: 3, tokens: 5100, micros: 330_000 },
     { label: `Docs`, note: `docs detail`, minutes: 1.5, tokens: null, micros: null },
@@ -274,10 +274,10 @@ describe(`Spend's month`, () => {
   it(`ranks spend by project and the slowest steps, keeps time lost closed, its phone line only for tokens or cost`, async () => {
     await mount()
     expect(headings()).toEqual([`Spend per day`, `Spend by project`, `Slowest steps`, `Time lost`])
-    expect(text(`spend-by-project`)).toContain(`financy`)
+    expect(text(`spend-by-project`)).toContain(`pursekin`)
     // Each cost whole: $90 then 4 sessions, $12 then 2.
-    expect(text(`spend-by-project`)).toMatch(/financySessions 4\$904seedSessions 2\$122$/)
-    expect(text(`spend-slow-steps`)).toContain(`financy · run #49`)
+    expect(text(`spend-by-project`)).toMatch(/pursekinSessions 4\$904seedSessions 2\$122$/)
+    expect(text(`spend-slow-steps`)).toContain(`pursekin · run #49`)
     const lost = one(`spend-time-lost`) as unknown as HTMLDetailsElement
     expect(lost.open).toBe(false)
     expect(lost.querySelector(`summary svg[aria-hidden="true"]`)).not.toBeNull()

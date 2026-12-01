@@ -45,7 +45,7 @@ const run = (n: number, over: Partial<RunListRow> = {}): RunListRow => ({
 
 /** Newest first, as the API answers; the running one is the oldest, so pinning moves it. */
 const RUNS: RunListRow[] = [
-  run(1, { issue: `spy4x/financy#104`, title: `Crypto accounts`, project: `financy` }),
+  run(1, { issue: `spy4x/pursekin#104`, title: `Crypto accounts`, project: `pursekin` }),
   run(2, { status: `failed`, issue: `spy4x/seed#7`, title: `Fix sign-in` }),
   run(3, { status: `timeout` }),
   run(4, { status: `running`, endedAt: null, title: `Still going`, issue: `spy4x/seed#9` }),
@@ -220,7 +220,7 @@ describe(`Runs' rows`, () => {
     const bdis = [...rows()[1].querySelectorAll(`bdi`)]
     const texts = bdis.map((bdi) => bdi.textContent)
     expect(texts).toContain(`#104 Crypto accounts`)
-    expect(texts).toContain(`financy`)
+    expect(texts).toContain(`pursekin`)
     expect(bdis.some((bdi) => bdi.querySelector(`time`) !== null)).toBe(true)
   })
 
@@ -316,14 +316,14 @@ describe(`Runs' Show more`, () => {
 describe(`Runs' search and filters`, () => {
   it(`finds a project through a typo`, async () => {
     await mount()
-    await type(`finacy`)
+    await type(`pursekn`)
     expect(titles()).toEqual([`#104 Crypto accounts`])
     expect(one(`runs-count`)?.textContent).toBe(`1 run`)
   })
 
   it(`finds a project typed on the Russian layout`, async () => {
     await mount()
-    await type(`аштфтсн`)
+    await type(`згкыулшт`)
     expect(titles()).toEqual([`#104 Crypto accounts`])
   })
 

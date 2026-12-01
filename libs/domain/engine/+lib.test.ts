@@ -47,7 +47,7 @@ const quiet: BannerFacts = {
 
 const run = (over: Partial<BannerRun> = {}): BannerRun => ({
   id: `01900000-0000-7000-8000-000000000001`,
-  issue: `spy4x/financy#12`,
+  issue: `spy4x/pursekin#12`,
   status: `done`,
   startedAt: ago(2),
   costMicros: 5_000_000,
@@ -141,7 +141,7 @@ describe(`needsYou`, () => {
 
 describe(`projectOf`, () => {
   it(`takes the repository of the issue first`, () => {
-    expect(projectOf(`spy4x/financy#12`, `/home/u/sync/code/seed`)).toBe(`financy`)
+    expect(projectOf(`spy4x/pursekin#12`, `/home/u/sync/code/seed`)).toBe(`pursekin`)
   })
 
   it(`takes the folder under sync/code, and the repo of a worktree`, () => {
@@ -190,13 +190,13 @@ describe(`projectNames`, () => {
   it(`lists projects with runs by run count, then the rest by name, without workspace or other`, () => {
     const runs = [
       { issue: `spy4x/seed#1`, cwd: `/x` },
-      { issue: null, cwd: `/home/u/sync/code/financy` },
-      { issue: null, cwd: `/home/u/sync/code/financy` },
+      { issue: null, cwd: `/home/u/sync/code/pursekin` },
+      { issue: null, cwd: `/home/u/sync/code/pursekin` },
       { issue: null, cwd: `/home/u/sync/code` },
       { issue: null, cwd: `/tmp` },
     ]
     expect(projectNames(runs, [`spy4x/mig#2`, `spy4x/seed#3`], [`zond`, `caldav`]))
-      .toEqual([`financy`, `seed`, `caldav`, `mig`, `zond`])
+      .toEqual([`pursekin`, `seed`, `caldav`, `mig`, `zond`])
   })
 })
 
@@ -216,7 +216,7 @@ describe(`ProjectName`, () => {
 
 describe(`RepositoryName`, () => {
   it(`accepts a repository name of 1 to 100 characters that starts with a letter, digit or _`, () => {
-    for (const name of [`financy`, `antonshubin.com`, `ts-libs`, `_x`, `9`, `a`.repeat(100)]) {
+    for (const name of [`pursekin`, `antonshubin.com`, `ts-libs`, `_x`, `9`, `a`.repeat(100)]) {
       expect(RepositoryName(name), name).toBe(name)
     }
   })
@@ -230,7 +230,7 @@ describe(`RepositoryName`, () => {
       `-rf`,
       `--help`,
       `a/b`,
-      `../financy`,
+      `../pursekin`,
       `fin ancy`,
       `fin\nancy`,
       `a`.repeat(101),
@@ -242,7 +242,7 @@ describe(`RepositoryName`, () => {
   })
 
   it(`every name it accepts is a ProjectName, so the project's page opens`, () => {
-    for (const name of [`financy`, `_x`, `a`.repeat(100), `a.b-c_d`]) {
+    for (const name of [`pursekin`, `_x`, `a`.repeat(100), `a.b-c_d`]) {
       expect(ProjectName(RepositoryName(name) as string)).toBe(name)
     }
   })

@@ -9,8 +9,8 @@ export const WORKSPACE = `workspace`
 export const OTHER = `other`
 
 /**
- * The short project name of a run: the repository name of its issue (`spy4x/financy#12` is
- * `financy`), else the folder under `sync/code/` in `cwd`, where a worktree under
+ * The short project name of a run: the repository name of its issue (`spy4x/pursekin#12` is
+ * `pursekin`), else the folder under `sync/code/` in `cwd`, where a worktree under
  * `worktrees/<repo>/` counts as `<repo>`. `~/sync/code` itself is {@link WORKSPACE}; a `cwd`
  * outside it is {@link OTHER}.
  */
@@ -27,7 +27,7 @@ export function projectOf(issue: string | null, cwd: string): string {
 
 /**
  * The short project name of a Claude Code project folder slug, the session's `cwd` with `/` and
- * `.` turned into `-` (`-home-u-sync-code-financy`). A slug cannot tell a dash in a name from a
+ * `.` turned into `-` (`-home-u-sync-code-pursekin`). A slug cannot tell a dash in a name from a
  * folder break, so the longest name in `known` that the rest equals or starts with, followed by a
  * dash, wins; with none, the rest up to its first dash. No slug is {@link OTHER}.
  */

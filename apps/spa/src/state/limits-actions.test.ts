@@ -110,40 +110,40 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 describe(`A Limits page's lead limits`, () => {
   it(`send only the row the owner changed, with the limit that row showed as expected`, async () => {
     const { seen, page } = fakePage()
-    await page.changeLeadLimit(`financy`, 4, 3)
-    expect(seen.limitPuts).toEqual([[`financy`, { value: 4, expected: 3 }]])
+    await page.changeLeadLimit(`pursekin`, 4, 3)
+    expect(seen.limitPuts).toEqual([[`pursekin`, { value: 4, expected: 3 }]])
   })
 
   it(`toast what landed with Undo, which focuses the row and sets the old limit back`, async () => {
     const { seen, page } = fakePage()
-    await page.changeLeadLimit(`financy`, 4, 3)
+    await page.changeLeadLimit(`pursekin`, 4, 3)
     const [toast] = seen.toasts
     expect(toast.id).toBe(LIMITS_LEAD_TOAST)
-    expect(toast.title).toBe(`financy: lead limit set to 4.`)
+    expect(toast.title).toBe(`pursekin: lead limit set to 4.`)
     expect(toast.body).toBe(`Its group's daily limit still applies.`)
     toast.action!.onAction()
     await settle()
-    expect(seen.focused).toEqual([`lead:financy`])
-    expect(seen.limitPuts.at(-1)).toEqual([`financy`, { value: 3, expected: 4 }])
-    expect(seen.toasts.at(-1)?.title).toBe(`financy: lead limit set to 3.`)
+    expect(seen.focused).toEqual([`lead:pursekin`])
+    expect(seen.limitPuts.at(-1)).toEqual([`pursekin`, { value: 3, expected: 4 }])
+    expect(seen.toasts.at(-1)?.title).toBe(`pursekin: lead limit set to 3.`)
   })
 
   it(`name a limit of 0 Off, as the stepper does, set or already set`, async () => {
     const { seen, page } = fakePage()
-    await page.changeLeadLimit(`financy`, 0, 3)
-    expect(seen.toasts[0].title).toBe(`financy: lead limit set to Off.`)
+    await page.changeLeadLimit(`pursekin`, 0, 3)
+    expect(seen.toasts[0].title).toBe(`pursekin: lead limit set to Off.`)
     const already = fakePage({
       limit: (project) => Promise.resolve({ name: project, leadLimit: 0, previous: 0, running: 0 }),
     })
-    await already.page.changeLeadLimit(`financy`, 0, 3)
-    expect(already.seen.toasts[0].title).toBe(`financy: lead limit is Off.`)
+    await already.page.changeLeadLimit(`pursekin`, 0, 3)
+    expect(already.seen.toasts[0].title).toBe(`pursekin: lead limit is Off.`)
   })
 
   it(`say runs going finish when the limit drops below them`, async () => {
     const { seen, page } = fakePage({
       limit: (project, put) => Promise.resolve(limitLanded(project, put, 2)),
     })
-    await page.changeLeadLimit(`financy`, 1, 3)
+    await page.changeLeadLimit(`pursekin`, 1, 3)
     expect(seen.toasts[0].body).toBe(
       `Runs already going finish. No new one starts until fewer than 1 run.`,
     )
@@ -153,10 +153,10 @@ describe(`A Limits page's lead limits`, () => {
     const { seen, page } = fakePage({
       limit: (project) => Promise.resolve({ name: project, leadLimit: 4, previous: 4, running: 0 }),
     })
-    await page.changeLeadLimit(`financy`, 4, 3)
+    await page.changeLeadLimit(`pursekin`, 4, 3)
     expect(seen.toasts).toEqual([{
       id: LIMITS_LEAD_TOAST,
-      title: `financy: lead limit is 4.`,
+      title: `pursekin: lead limit is 4.`,
       body: `It was set elsewhere already, so there is nothing to undo.`,
       dataE2E: `limits-lead-toast`,
     }])
@@ -165,11 +165,11 @@ describe(`A Limits page's lead limits`, () => {
   it(`keep one saver per project for the page's life, and report nothing once it closed`, async () => {
     let answer!: (value: LeadLimitChange) => void
     const { seen, page } = fakePage({ limit: () => new Promise((resolve) => answer = resolve) })
-    expect(page.leadLimit(`financy`)).toBe(page.leadLimit(`financy`))
-    expect(page.leadLimit(`financy`)).not.toBe(page.leadLimit(`seed`))
-    const done = page.changeLeadLimit(`financy`, 4, 3)
+    expect(page.leadLimit(`pursekin`)).toBe(page.leadLimit(`pursekin`))
+    expect(page.leadLimit(`pursekin`)).not.toBe(page.leadLimit(`seed`))
+    const done = page.changeLeadLimit(`pursekin`, 4, 3)
     page.dispose()
-    answer(limitLanded(`financy`, { value: 4, expected: 3 }))
+    answer(limitLanded(`pursekin`, { value: 4, expected: 3 }))
     await done
     expect(seen.toasts).toEqual([])
   })
@@ -407,18 +407,18 @@ describe(`A Limits page's load limits`, () => {
 describe(`A Limits page's live switches`, () => {
   it(`send the project and its new mode, and toast it`, async () => {
     const { seen, page } = fakeEngine()
-    await page.changeLive(`financy`, true)
+    await page.changeLive(`pursekin`, true)
     await page.changeLive(`seed`, false)
     expect(seen.sent).toEqual([
-      [`live`, { name: `financy`, live: true }],
+      [`live`, { name: `pursekin`, live: true }],
       [`live`, { name: `seed`, live: false }],
     ])
     expect(seen.applied).toEqual([
-      { name: `financy`, live: true },
+      { name: `pursekin`, live: true },
       { name: `seed`, live: false },
     ])
     expect(seen.toasts.map(({ title }) => title)).toEqual([
-      `financy is live.`,
+      `pursekin is live.`,
       `seed is in shadow mode.`,
     ])
   })
@@ -430,7 +430,7 @@ describe(`A Limits page's live switches`, () => {
     })
     await page.changeLive(`seed`, true)
     expect(page.liveMessage(`seed`).value).toBe(`Only an admin changes the engine.`)
-    expect(page.liveMessage(`financy`).value).toBeNull()
+    expect(page.liveMessage(`pursekin`).value).toBeNull()
     expect(seen.applied).toEqual([])
   })
 })
@@ -439,11 +439,11 @@ describe(`The Limits page's writes`, () => {
   it(`go only to this instance's same-origin operations, each with its own key`, async () => {
     const sent = await overHttp(() => Response.json({ result: {} }), async () => {
       await limitsEngineHttp.setCeiling({ value: 5, expected: 4 })
-      await limitsLeadLimitHttp.setLeadLimit(`financy`, { value: 4, expected: 3 })
+      await limitsLeadLimitHttp.setLeadLimit(`pursekin`, { value: 4, expected: 3 })
     })
     expect(sent.map(({ path, body }) => [path, body])).toEqual([
       [`/api/call/engine.ceiling.set`, { value: 5, expected: 4 }],
-      [`/api/call/engine.project.lead-limit`, { name: `financy`, value: 4, expected: 3 }],
+      [`/api/call/engine.project.lead-limit`, { name: `pursekin`, value: 4, expected: 3 }],
     ])
     for (const { key } of sent) expect(key).toMatch(UUID_V7)
     expect(sent[0].key).not.toBe(sent[1].key)
@@ -463,7 +463,7 @@ describe(`The Limits page's writes`, () => {
     const sent = await overHttp(conflict, async () => {
       for (
         const write of [
-          () => limitsLeadLimitHttp.setLeadLimit(`financy`, { value: 1, expected: 0 }),
+          () => limitsLeadLimitHttp.setLeadLimit(`pursekin`, { value: 1, expected: 0 }),
           () => limitsEngineHttp.setCeiling({ value: 3, expected: 4 }),
         ]
       ) {
@@ -496,7 +496,7 @@ describe(`The Limits page's writes`, () => {
   it(`show a landed pause, ceiling, load limits and live switch in the projects read`, () => {
     engineProjectsStore.projects.value = [
       {
-        name: `financy`,
+        name: `pursekin`,
         running: 0,
         leadLimit: 0,
         queued: 0,
@@ -539,7 +539,7 @@ describe(`The Limits page's writes`, () => {
   it(`show a landed lead limit in its own row of the projects read only`, () => {
     const rows: ProjectListRow[] = [
       {
-        name: `financy`,
+        name: `pursekin`,
         running: 2,
         leadLimit: 3,
         queued: 0,
@@ -563,7 +563,7 @@ describe(`The Limits page's writes`, () => {
     ]
     engineProjectsStore.projects.value = rows
     try {
-      limitsLeadLimitHttp.applied(`financy`, 5)
+      limitsLeadLimitHttp.applied(`pursekin`, 5)
       expect(engineProjectsStore.projects.value?.map((row) => row.leadLimit)).toEqual([5, 0])
       limitsLeadLimitHttp.applied(`gone`, 7)
       expect(engineProjectsStore.projects.value?.map((row) => row.leadLimit)).toEqual([5, 0])

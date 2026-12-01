@@ -232,24 +232,24 @@ Deno.test(`what a focus item waits on in another repository is queued first, thr
   fake.views.set(`spy4x/seed#7`, fake.view(issue(7), `spy4x/seed`))
   fake.views.set(`spy4x/seed#8`, { ...fake.view(issue(8), `spy4x/seed`), state: `CLOSED` })
   const rows = rowsOf(
-    item(`spy4x/financy#1`, {
+    item(`spy4x/pursekin#1`, {
       status: QueueStatus.Waiting,
-      waitsOn: [`spy4x/oko#4`, `spy4x/financy#2`, `stranger/x#1`],
+      waitsOn: [`spy4x/oko#4`, `spy4x/pursekin#2`, `stranger/x#1`],
     }),
     item(`spy4x/oko#4`, { status: QueueStatus.Waiting, waitsOn: [`spy4x/oko#5`] }),
-    item(`spy4x/financy#2`, {
+    item(`spy4x/pursekin#2`, {
       status: QueueStatus.Waiting,
       waitsOn: [`spy4x/seed#7`, `spy4x/seed#8`],
     }),
   )
-  const lines = await queueBlockers(rows, ghCli(fake.exec), [`spy4x/financy`], NOW)
+  const lines = await queueBlockers(rows, ghCli(fake.exec), [`spy4x/pursekin`], NOW)
   expect(lines).toEqual([
-    `queued spy4x/seed#7 first: spy4x/financy#2 waits on it`,
-    `queued spy4x/oko#5 first: spy4x/financy#1 waits on it`,
+    `queued spy4x/seed#7 first: spy4x/pursekin#2 waits on it`,
+    `queued spy4x/oko#5 first: spy4x/pursekin#1 waits on it`,
   ])
   expect(rows.items.get(`spy4x/seed#7`)).toMatchObject({
     rank: 0,
-    source: `unblock:spy4x/financy#2`,
+    source: `unblock:spy4x/pursekin#2`,
     status: QueueStatus.Queued,
   })
   expect(rows.items.has(`spy4x/seed#8`)).toBe(false)
@@ -280,10 +280,10 @@ Deno.test(`a claimed blocker is not turned into a queued unblock item`, async ()
   fake.views.set(`spy4x/seed#7`, fake.view(issue(7), `spy4x/seed`))
   const claimed = item(`spy4x/seed#7`, { status: QueueStatus.Claimed, rank: 4, source: `p2` })
   const rows = rowsOf(
-    item(`spy4x/financy#1`, { status: QueueStatus.Waiting, waitsOn: [`spy4x/seed#7`] }),
+    item(`spy4x/pursekin#1`, { status: QueueStatus.Waiting, waitsOn: [`spy4x/seed#7`] }),
     claimed,
   )
-  expect(await queueBlockers(rows, ghCli(fake.exec), [`spy4x/financy`], NOW)).toEqual([])
+  expect(await queueBlockers(rows, ghCli(fake.exec), [`spy4x/pursekin`], NOW)).toEqual([])
   expect(rows.items.get(`spy4x/seed#7`)).toMatchObject({
     status: QueueStatus.Claimed,
     rank: 4,
@@ -293,33 +293,33 @@ Deno.test(`a claimed blocker is not turned into a queued unblock item`, async ()
 })
 
 Deno.test(`a claimed unblock item no walk reaches is not released`, async () => {
-  const source = `unblock:spy4x/financy#1`
+  const source = `unblock:spy4x/pursekin#1`
   const rows = rowsOf(item(`spy4x/seed#7`, { status: QueueStatus.Claimed, rank: 0, source }))
-  expect(await queueBlockers(rows, ghCli(fakeGh().exec), [`spy4x/financy`], NOW)).toEqual([])
+  expect(await queueBlockers(rows, ghCli(fakeGh().exec), [`spy4x/pursekin`], NOW)).toEqual([])
   expect(rows.items.get(`spy4x/seed#7`)).toMatchObject({ rank: 0, source })
   expect([...rows.changed]).toEqual([])
 })
 
 Deno.test(`a blocker in the root's own repository is left to its plan, an unreadable one to the next tick`, async () => {
   const fake = fakeGh()
-  fake.views.set(`spy4x/financy#3`, fake.view(issue(3), `spy4x/financy`))
+  fake.views.set(`spy4x/pursekin#3`, fake.view(issue(3), `spy4x/pursekin`))
   const rows = rowsOf(
-    item(`spy4x/financy#1`, {
+    item(`spy4x/pursekin#1`, {
       status: QueueStatus.Waiting,
-      waitsOn: [`spy4x/financy#3`, `spy4x/seed#4`],
+      waitsOn: [`spy4x/pursekin#3`, `spy4x/seed#4`],
     }),
   )
-  expect(await queueBlockers(rows, ghCli(fake.exec), [`spy4x/financy`], NOW)).toEqual([])
-  expect([...rows.items.keys()]).toEqual([`spy4x/financy#1`])
+  expect(await queueBlockers(rows, ghCli(fake.exec), [`spy4x/pursekin`], NOW)).toEqual([])
+  expect([...rows.items.keys()]).toEqual([`spy4x/pursekin#1`])
 })
 
 Deno.test(`an unblock item no waiting item reaches is released behind the queue`, async () => {
   const rows = rowsOf(
     item(`spy4x/seed#1`, { rank: 7 }),
-    item(`spy4x/oko#2`, { source: `unblock:spy4x/financy#1`, rank: 0 }),
+    item(`spy4x/oko#2`, { source: `unblock:spy4x/pursekin#1`, rank: 0 }),
   )
-  const lines = await queueBlockers(rows, ghCli(fakeGh().exec), [`spy4x/financy`], NOW)
-  expect(lines).toEqual([`released spy4x/oko#2: spy4x/financy#1 no longer waits on it`])
+  const lines = await queueBlockers(rows, ghCli(fakeGh().exec), [`spy4x/pursekin`], NOW)
+  expect(lines).toEqual([`released spy4x/oko#2: spy4x/pursekin#1 no longer waits on it`])
   expect(rows.items.get(`spy4x/oko#2`)).toMatchObject({ source: `backlog`, rank: 8 })
 })
 
@@ -337,10 +337,10 @@ for (const status of [QueueStatus.Blocked, QueueStatus.Done]) {
     const fake = fakeGh()
     fake.views.set(`spy4x/oko#4`, fake.view(issue(4), `spy4x/oko`))
     const rows = rowsOf(
-      item(`spy4x/financy#1`, { status: QueueStatus.Waiting, waitsOn: [`spy4x/oko#4`] }),
+      item(`spy4x/pursekin#1`, { status: QueueStatus.Waiting, waitsOn: [`spy4x/oko#4`] }),
       item(`spy4x/oko#4`, { status, reason: `kept` }),
     )
-    expect(await queueBlockers(rows, ghCli(fake.exec), [`spy4x/financy`], NOW)).toEqual([])
+    expect(await queueBlockers(rows, ghCli(fake.exec), [`spy4x/pursekin`], NOW)).toEqual([])
     expect(rows.items.get(`spy4x/oko#4`)).toMatchObject({
       status,
       reason: `kept`,
@@ -364,16 +364,16 @@ Deno.test(`a planned queued item behind rank 0 loses its waits`, () => {
 Deno.test(`what a parked run waits on in another repository is queued first`, async () => {
   const fake = fakeGh()
   fake.views.set(`spy4x/oko#4`, fake.view(issue(4), `spy4x/oko`))
-  const rows = rowsOf(item(`spy4x/financy#1`, { rank: 0, waitsOn: [`spy4x/oko#4`] }))
-  expect(await queueBlockers(rows, ghCli(fake.exec), [`spy4x/financy`], NOW)).toEqual([
-    `queued spy4x/oko#4 first: spy4x/financy#1 waits on it`,
+  const rows = rowsOf(item(`spy4x/pursekin#1`, { rank: 0, waitsOn: [`spy4x/oko#4`] }))
+  expect(await queueBlockers(rows, ghCli(fake.exec), [`spy4x/pursekin`], NOW)).toEqual([
+    `queued spy4x/oko#4 first: spy4x/pursekin#1 waits on it`,
   ])
 })
 
 Deno.test(`a done unblock item no walk reaches is not released to the backlog`, async () => {
-  const done = { source: `unblock:spy4x/financy#1`, status: QueueStatus.Done, rank: 0 }
+  const done = { source: `unblock:spy4x/pursekin#1`, status: QueueStatus.Done, rank: 0 }
   const rows = rowsOf(item(`spy4x/oko#2`, done))
-  expect(await queueBlockers(rows, ghCli(fakeGh().exec), [`spy4x/financy`], NOW)).toEqual([])
+  expect(await queueBlockers(rows, ghCli(fakeGh().exec), [`spy4x/pursekin`], NOW)).toEqual([])
   expect(rows.items.get(`spy4x/oko#2`)).toMatchObject(done)
 })
 
@@ -484,13 +484,13 @@ Deno.test(`a blocker with a stale in-progress claim is queued first, a live clai
   fake.labeled.set(`spy4x/oko#4`, [[`2026-11-10T00:00:00Z`]])
   fake.labeled.set(`spy4x/oko#5`, [[`2026-11-12T04:00:00Z`]])
   const rows = rowsOf(
-    item(`spy4x/financy#1`, {
+    item(`spy4x/pursekin#1`, {
       status: QueueStatus.Waiting,
       waitsOn: [`spy4x/oko#4`, `spy4x/oko#5`],
     }),
   )
-  expect(await queueBlockers(rows, ghCli(fake.exec), [`spy4x/financy`], NOW)).toEqual([
-    `queued spy4x/oko#4 first: spy4x/financy#1 waits on it`,
+  expect(await queueBlockers(rows, ghCli(fake.exec), [`spy4x/pursekin`], NOW)).toEqual([
+    `queued spy4x/oko#4 first: spy4x/pursekin#1 waits on it`,
   ])
 })
 
@@ -503,49 +503,49 @@ const blocker = (repo: string, n: number, state = `open`) => ({
 
 Deno.test(`a planned item with an open blocker waits on it at replan; an unreadable list keeps it queued`, async () => {
   const fake = fakeGh()
-  fake.blockedBy.set(`spy4x/financy#1`, [
+  fake.blockedBy.set(`spy4x/pursekin#1`, [
     blocker(`spy4x/seed`, 4),
-    blocker(`spy4x/financy`, 3),
+    blocker(`spy4x/pursekin`, 3),
     blocker(`spy4x/oko`, 9, `closed`),
   ])
-  fake.blockedBy.set(`spy4x/financy#5`, [blocker(`spy4x/seed`, 4)])
-  fake.failing.add(`spy4x/financy#2`)
+  fake.blockedBy.set(`spy4x/pursekin#5`, [blocker(`spy4x/seed`, 4)])
+  fake.failing.add(`spy4x/pursekin#2`)
   const rows = rowsOf(
-    item(`spy4x/financy#2`, { status: QueueStatus.Dropped, reason: `closed` }),
-    item(`spy4x/financy#5`, { status: QueueStatus.Waiting, waitsOn: [`spy4x/financy#3`] }),
+    item(`spy4x/pursekin#2`, { status: QueueStatus.Dropped, reason: `closed` }),
+    item(`spy4x/pursekin#5`, { status: QueueStatus.Waiting, waitsOn: [`spy4x/pursekin#3`] }),
   )
-  const refs = [`spy4x/financy#1`, `spy4x/financy#2`, `spy4x/financy#5`, `spy4x/financy#6`]
+  const refs = [`spy4x/pursekin#1`, `spy4x/pursekin#2`, `spy4x/pursekin#5`, `spy4x/pursekin#6`]
   replan(rows, plan(...refs), NO_MERGES)
   rows.changed.clear()
   const lines = await waitOnBlockers(rows, ghCli(fake.exec), plan(...refs), NO_MERGES)
-  expect(lines).toEqual([`spy4x/financy#1 waits: blocked by spy4x/financy#3, spy4x/seed#4`])
+  expect(lines).toEqual([`spy4x/pursekin#1 waits: blocked by spy4x/pursekin#3, spy4x/seed#4`])
   const get = (ref: string) => rows.items.get(ref)!
-  expect(get(`spy4x/financy#1`)).toMatchObject({
+  expect(get(`spy4x/pursekin#1`)).toMatchObject({
     status: QueueStatus.Waiting,
-    waitsOn: [`spy4x/financy#3`, `spy4x/seed#4`],
-    reason: `blocked by spy4x/financy#3, spy4x/seed#4`,
+    waitsOn: [`spy4x/pursekin#3`, `spy4x/seed#4`],
+    reason: `blocked by spy4x/pursekin#3, spy4x/seed#4`,
   })
-  expect(get(`spy4x/financy#2`)).toMatchObject({ status: QueueStatus.Queued, waitsOn: [] })
-  expect(get(`spy4x/financy#5`).waitsOn).toEqual([`spy4x/financy#3`])
-  expect(get(`spy4x/financy#6`).status).toBe(QueueStatus.Queued)
-  expect([...rows.changed]).toEqual([`spy4x/financy#1`])
+  expect(get(`spy4x/pursekin#2`)).toMatchObject({ status: QueueStatus.Queued, waitsOn: [] })
+  expect(get(`spy4x/pursekin#5`).waitsOn).toEqual([`spy4x/pursekin#3`])
+  expect(get(`spy4x/pursekin#6`).status).toBe(QueueStatus.Queued)
+  expect([...rows.changed]).toEqual([`spy4x/pursekin#1`])
   const read = fake.calls.filter((call) => call.some((arg) => arg.includes(`blocked_by`)))
   expect(read.length).toBe(3)
 })
 
 Deno.test(`a focus item replan puts in waiting gets its blocker in another repository queued first`, async () => {
   const fake = fakeGh()
-  fake.blockedBy.set(`spy4x/financy#1`, [blocker(`spy4x/seed`, 4)])
+  fake.blockedBy.set(`spy4x/pursekin#1`, [blocker(`spy4x/seed`, 4)])
   fake.views.set(`spy4x/seed#4`, fake.view(issue(4), `spy4x/seed`))
   const rows = rowsOf()
   const github = ghCli(fake.exec)
-  replan(rows, plan(`spy4x/financy#1`), NO_MERGES)
-  await waitOnBlockers(rows, github, plan(`spy4x/financy#1`), NO_MERGES)
-  expect(await queueBlockers(rows, github, [`spy4x/financy`], NOW)).toEqual([
-    `queued spy4x/seed#4 first: spy4x/financy#1 waits on it`,
+  replan(rows, plan(`spy4x/pursekin#1`), NO_MERGES)
+  await waitOnBlockers(rows, github, plan(`spy4x/pursekin#1`), NO_MERGES)
+  expect(await queueBlockers(rows, github, [`spy4x/pursekin`], NOW)).toEqual([
+    `queued spy4x/seed#4 first: spy4x/pursekin#1 waits on it`,
   ])
   expect(rows.items.get(`spy4x/seed#4`)).toMatchObject({
-    source: `unblock:spy4x/financy#1`,
+    source: `unblock:spy4x/pursekin#1`,
     rank: 0,
     status: QueueStatus.Queued,
   })

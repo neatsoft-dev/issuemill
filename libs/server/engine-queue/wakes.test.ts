@@ -667,7 +667,7 @@ Deno.test(`a stopped pin bump still wakes the item, its reason saying what stopp
 Deno.test(`a shadow project's JSR wake only records the bump it would make`, async () => {
   const { asked, bump } = bumpOf(`unused`)
   const wakes = wakesOf(wake({ bump: [REF] }))
-  await bumpWakes(wakes, new Set([`financy`]), bump)
+  await bumpWakes(wakes, new Set([`pursekin`]), bump)
   expect(asked).toEqual([])
   expect(wakes.woken.get(ISSUE)?.note).toBe(
     `${REF} is published. Shadow mode: the tick would bump the pins of ${REF} on its open pull ` +

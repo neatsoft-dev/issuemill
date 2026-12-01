@@ -11,7 +11,7 @@ import {
 } from "./red-main.ts"
 
 const DAY = `2026-11-16`
-const REPO = `spy4x/financy`
+const REPO = `spy4x/pursekin`
 const PR = `${REPO}#5`
 const MERGED = new Date(`${DAY}T12:00:00.000Z`)
 const MINUTE = 60_000
@@ -221,5 +221,5 @@ Deno.test(`a release reason that does not read as the tick wrote it is skipped`,
 })
 
 Deno.test(`a PR's url is the one the mirror stores`, () => {
-  expect(prUrl(PR)).toBe(`https://github.com/spy4x/financy/pull/5`)
+  expect(prUrl(PR)).toBe(`https://github.com/spy4x/pursekin/pull/5`)
 })

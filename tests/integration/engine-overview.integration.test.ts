@@ -271,7 +271,7 @@ Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numb
       runningNow: 0,
       failed7: 1,
     })
-    // financy's $9 session of the same day is left out.
+    // pursekin's $9 session of the same day is left out.
     const { days, kinds } = seed.daily
     expect([days[0], days[29]]).toEqual([`2026-10-14`, `2026-11-12`])
     const nonZero = (series: number[]) =>
@@ -325,7 +325,7 @@ Deno.test(`a project's page of a mirrored fixture gives the old dashboard's numb
     expect(
       Object.entries(caldav?.daily.kinds ?? {}).map(([kind, v]) => [kind, nonZero(v)]),
     ).toEqual([[`interactive`, [[29, 700_000]]]])
-    for (const name of [`financy`, `workspace`, `other`]) {
+    for (const name of [`pursekin`, `workspace`, `other`]) {
       expect(await readEngineProject(app, now, name), name).toBeNull()
     }
     for (const page of [seed, caldav]) expect(page?.acrossProjects).toBeNull()
@@ -381,7 +381,7 @@ Deno.test(`the cards across projects count from exactly 7 × 24 hours back, as t
     if (!across) throw new Error(`the overview has no cards across projects`)
     // The old dashboard's rows for this fixture; zond's $99 session a millisecond too old is out.
     expect(across.spend).toEqual([
-      { project: `financy`, micros: 9_000_000, sessions: 1 },
+      { project: `pursekin`, micros: 9_000_000, sessions: 1 },
       { project: `seed`, micros: 3_900_000, sessions: 3 },
       { project: `caldav-mcp`, micros: 700_000, sessions: 1 },
       { project: `zond`, micros: 300_000, sessions: 1 },
@@ -522,14 +522,14 @@ Deno.test(`the Runs page's list holds every run, newest first, with its queue ti
     const folder = `01a1b000-0000-7000-8000-0000000000f2`
     await mirrored(sql, (db) => {
       insertOverviewFixture(db)
-      // A run on the queue's blocked seed#7, and one with no issue in a financy worktree.
+      // A run on the queue's blocked seed#7, and one with no issue in a pursekin worktree.
       for (
         const row of [
           { id: queued, issue: `spy4x/seed#7`, started_at: `2026-11-11T21:00:00.000Z` },
           {
             id: folder,
             issue: null,
-            cwd: `/home/u/sync/code/worktrees/financy/feat/x`,
+            cwd: `/home/u/sync/code/worktrees/pursekin/feat/x`,
             started_at: `2026-11-11T21:00:00.000Z`,
             mode: 1,
             ended_at: `2026-11-11T21:10:00.000Z`,
@@ -554,7 +554,7 @@ Deno.test(`the Runs page's list holds every run, newest first, with its queue ti
       mode: 1,
       issue: null,
       title: null,
-      project: `financy`,
+      project: `pursekin`,
       status: `timeout`,
       startedAt: `2026-11-11T21:00:00.000Z`,
       endedAt: `2026-11-11T21:10:00.000Z`,
@@ -731,8 +731,8 @@ Deno.test(`the Projects page lists every project with its running, lead limit, q
     })
     expect(byName.get(`ringmaster`)).toMatchObject({ running: 1, leadLimit: 0, needsYou: 1 })
     expect(byName.get(`caldav-mcp`)).toMatchObject({ running: 0, spend7Micros: 700_000 })
-    // A session-only project (financy) has no page, so no row.
-    expect(byName.has(`financy`)).toBe(false)
+    // A session-only project (pursekin) has no page, so no row.
+    expect(byName.has(`pursekin`)).toBe(false)
   })
 })
 

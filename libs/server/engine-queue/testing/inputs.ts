@@ -14,13 +14,13 @@ import type { ConditionReads } from "../wakes.ts"
 /** A pass with no load line and no open lessons, for a lead brief. */
 export const NO_FACTS: PassFacts = { load: null, lessons: `None yet.` }
 
-/** Inputs that stop nothing: one focus repository, spy4x/financy, with a lead limit of 1. */
+/** Inputs that stop nothing: one focus repository, spy4x/pursekin, with a lead limit of 1. */
 export const inputs = (over: Partial<Inputs> = {}): Inputs => ({
   paused: null,
   ceiling: null,
-  focus: [`spy4x/financy`],
+  focus: [`spy4x/pursekin`],
   focusToday: [],
-  limits: new Map([[`financy`, 1]]),
+  limits: new Map([[`pursekin`, 1]]),
   orders: new Map(),
   planInputs: new Map(),
   running: [],
@@ -72,10 +72,10 @@ export const conditions = (over: Partial<ConditionReads> = {}): ConditionReads =
   ...over,
 })
 
-/** A running lead run of spy4x/financy on no issue, in the workspace folder. */
+/** A running lead run of spy4x/pursekin on no issue, in the workspace folder. */
 export const running = (over: Partial<RunningRun> = {}): RunningRun => ({
   issue: null,
-  project: `financy`,
+  project: `pursekin`,
   lead: true,
   mode: RunMode.Lead,
   cwd: `/home/me/sync/code`,

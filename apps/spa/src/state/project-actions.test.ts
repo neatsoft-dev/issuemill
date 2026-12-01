@@ -50,7 +50,7 @@ function deferred<T>() {
 }
 
 const landed = (put: Put, running = 0): LeadLimitChange => ({
-  name: `financy`,
+  name: `pursekin`,
   leadLimit: put.value,
   previous: put.expected,
   running,
@@ -68,7 +68,7 @@ function fake(answer: (put: Put) => Promise<LeadLimitChange>) {
     stopRun: () => Promise.reject(new Error(`not used`)),
     applied: (_project, value) => applied.push(value),
   }
-  return { puts, applied, limit: createLeadLimit(`financy`, dependencies) }
+  return { puts, applied, limit: createLeadLimit(`pursekin`, dependencies) }
 }
 
 describe(`The lead limit`, () => {
@@ -193,7 +193,7 @@ describe(`The lead limit`, () => {
 
   it(`says the limit was that number already when another tab had set it`, async () => {
     const { limit } = fake((put) =>
-      Promise.resolve({ name: `financy`, leadLimit: put.value, previous: put.value, running: 0 })
+      Promise.resolve({ name: `pursekin`, leadLimit: put.value, previous: put.value, running: 0 })
     )
     expect(await limit.set(5, 3)).toEqual({ from: 3, to: 5, running: 0, already: true })
   })
@@ -269,8 +269,8 @@ describe(`Stop all runs`, () => {
   it(`asks only this project's runs to wrap up and stop`, async () => {
     const api = stops({ a: accepted, b: accepted, c: accepted })
     const result = await stopProjectRuns(
-      `financy`,
-      [run(`a`, `financy`), run(`b`, `ringmaster`), run(`c`, `financy`)],
+      `pursekin`,
+      [run(`a`, `pursekin`), run(`b`, `ringmaster`), run(`c`, `pursekin`)],
       api,
     )
     expect(api.sent).toEqual([{ id: `a`, now: false }, { id: `c`, now: false }])
@@ -279,7 +279,7 @@ describe(`Stop all runs`, () => {
 
   it(`sends nothing when no run of this project is going`, async () => {
     const api = stops({})
-    expect(await stopProjectRuns(`financy`, [run(`b`, `ringmaster`)], api)).toEqual({
+    expect(await stopProjectRuns(`pursekin`, [run(`b`, `ringmaster`)], api)).toEqual({
       asked: 0,
       ended: 0,
       failed: [],
@@ -289,7 +289,7 @@ describe(`Stop all runs`, () => {
 
   it(`stops a single run`, async () => {
     const api = stops({ a: accepted })
-    expect(await stopProjectRuns(`financy`, [run(`a`, `financy`)], api)).toEqual({
+    expect(await stopProjectRuns(`pursekin`, [run(`a`, `pursekin`)], api)).toEqual({
       asked: 1,
       ended: 0,
       failed: [],
@@ -305,8 +305,8 @@ describe(`Stop all runs`, () => {
       d: new TypeError(`Failed to fetch`),
     })
     const result = await stopProjectRuns(
-      `financy`,
-      [run(`a`, `financy`), run(`b`, `financy`), run(`c`, `financy`), run(`d`, `financy`)],
+      `pursekin`,
+      [run(`a`, `pursekin`), run(`b`, `pursekin`), run(`c`, `pursekin`), run(`d`, `pursekin`)],
       api,
     )
     expect(api.sent.map((s) => s.id)).toEqual([`a`, `b`, `c`, `d`])

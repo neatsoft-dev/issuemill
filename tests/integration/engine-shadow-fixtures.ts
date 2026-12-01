@@ -40,11 +40,11 @@ export async function withEngineSchema(body: (sql: postgres.Sql) => Promise<void
   }
 }
 
-/** A decision on `issue` of financy, a `would_start` at rank 2 unless `over` says otherwise. */
+/** A decision on `issue` of pursekin, a `would_start` at rank 2 unless `over` says otherwise. */
 export const pick = (issue: string, over: Partial<Decision> = {}): Decision => ({
   kind: DecisionKind.WouldStart,
   reason: `next in the queue: backlog`,
-  project: `financy`,
+  project: `pursekin`,
   issue,
   rank: 2,
   waitsOn: [],

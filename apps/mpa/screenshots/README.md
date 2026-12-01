@@ -39,7 +39,7 @@ The operator and the runs come from `e2e/fixtures/showcase.ts`, which the demo v
 - Signs up one operator, `operator@example.com`, with a sign-up code and a password made per run,
   and makes them the operator (role 2). It deletes the account first and again at the end, even when
   the run fails, through the development route `/api/test/cleanup-user`.
-- Adds 14 sample runs on five public projects (seed, ts-libs, preact-components, financy and
+- Adds 14 sample runs on five public projects (seed, ts-libs, preact-components, pursekin and
   ringmaster) through the development route `/api/test/engine-run`: one running, the others done,
   parked, blocked, failed or out of time, one with a report and a pull request. Cleanup does not
   remove runs, so on a stack that outlives the command they pile up; `e2e:local` throws its
@@ -47,11 +47,11 @@ The operator and the runs come from `e2e/fixtures/showcase.ts`, which the demo v
 - Photographs each screen in light and dark, in a 1280×800 viewport at device scale 2, with reduced
   motion, a hidden caret, no transitions and a fixed clock.
 
-| Screen      | Page                          | Framed at                 |
-| ----------- | ----------------------------- | ------------------------- |
-| `dashboard` | `/dashboard`                  | the "Today's budget" card |
-| `project`   | `/dashboard/projects/financy` | the project's key figures |
-| `run`       | `/runs/<id>` of financy#88    | the top of the page       |
+| Screen      | Page                           | Framed at                 |
+| ----------- | ------------------------------ | ------------------------- |
+| `dashboard` | `/dashboard`                   | the "Today's budget" card |
+| `project`   | `/dashboard/projects/pursekin` | the project's key figures |
+| `run`       | `/runs/<id>` of pursekin#88    | the top of the page       |
 
 The first two scroll their card to 20 px below the top, past empty cards a new account shows.
 

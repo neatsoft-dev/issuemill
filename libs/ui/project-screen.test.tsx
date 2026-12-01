@@ -31,12 +31,12 @@ const OLD_RUN = `01900000-0000-7000-8000-000000000002`
 const running = (over: Partial<RunningRun> = {}): RunningRun => ({
   id: RUN_ID,
   name: `lead`,
-  project: `financy`,
+  project: `pursekin`,
   mode: 3,
   title: `Crypto accounts valued at today's coin price`,
   parent: null,
   parentIssue: null,
-  issue: `spy4x/financy#104`,
+  issue: `spy4x/pursekin#104`,
   status: `running`,
   startedAt: ago(27),
   endedAt: null,
@@ -50,12 +50,12 @@ const running = (over: Partial<RunningRun> = {}): RunningRun => ({
 const ended = (over: Partial<EngineRun> = {}): EngineRun => ({
   id: OLD_RUN,
   name: `lead`,
-  project: `financy`,
+  project: `pursekin`,
   mode: 3,
   title: `Import bank statements`,
   parent: null,
   parentIssue: null,
-  issue: `spy4x/financy#90`,
+  issue: `spy4x/pursekin#90`,
   status: `merged`,
   startedAt: ago(180),
   endedAt: ago(120),
@@ -66,7 +66,7 @@ const ended = (over: Partial<EngineRun> = {}): EngineRun => ({
 })
 
 const item = (over: Partial<EngineQueueItem> = {}): EngineQueueItem => ({
-  issue: `spy4x/financy#110`,
+  issue: `spy4x/pursekin#110`,
   title: `Budgets per category`,
   status: `queued`,
   reason: null,
@@ -78,11 +78,11 @@ const item = (over: Partial<EngineQueueItem> = {}): EngineQueueItem => ({
 })
 
 const waitingRow = (over: Partial<WaitingRow> = {}): WaitingRow => ({
-  project: `financy`,
+  project: `pursekin`,
   kind: `decision`,
   title: `Ship v2?`,
   url: null,
-  issue: `spy4x/financy#120`,
+  issue: `spy4x/pursekin#120`,
   runId: OLD_RUN,
   reason: ``,
   options: [],
@@ -98,8 +98,8 @@ const waitingRow = (over: Partial<WaitingRow> = {}): WaitingRow => ({
 function overview(over: Partial<EngineOverview> = {}): EngineOverview {
   return {
     now: NOW,
-    project: `financy`,
-    projects: [`financy`, `ringmaster`],
+    project: `pursekin`,
+    projects: [`pursekin`, `ringmaster`],
     empty: false,
     banner: {
       now: NOW,
@@ -201,7 +201,7 @@ async function mount(
       <I18nContext.Provider value={translator}>
         <FormatContext.Provider value={formats}>
           <ProjectScreen
-            project="financy"
+            project="pursekin"
             overview={overview()}
             error={null}
             notFound={false}
@@ -263,7 +263,7 @@ const GROUP = { id: `01900000-0000-7000-8000-0000000000a1`, name: `Personal` }
 describe(`A project's header`, () => {
   it(`titles the page with the project and says how loaded it is and what its sessions cost, with a link back`, async () => {
     await mount()
-    expect(text(`project-title`)).toBe(`financy`)
+    expect(text(`project-title`)).toBe(`pursekin`)
     expect(document.querySelectorAll(`h1`).length).toBe(1)
     expect(text(`project-load`)).toBe(`2 of 3 running · 7 queued · $146.00 7d`)
     const back = document.querySelector(`a[href="/projects"]`)
@@ -286,7 +286,7 @@ describe(`A project's header`, () => {
     const calls = await mount()
     await openMenu()
     await click(one(`project-github`))
-    expect(calls.opened).toEqual([`https://github.com/spy4x/financy`])
+    expect(calls.opened).toEqual([`https://github.com/spy4x/pursekin`])
     await openMenu()
     await click(one(`project-stop-all`))
     expect(calls.confirm).toEqual([true])
@@ -306,7 +306,7 @@ describe(`A project's header`, () => {
 describe(`Stop all runs`, () => {
   it(`asks first, names how many runs stop, and stops only once confirmed`, async () => {
     const calls = await mount({ stopConfirm: true })
-    expect(text(`project-stop-dialog`)).toContain(`Stop all runs in financy?`)
+    expect(text(`project-stop-dialog`)).toContain(`Stop all runs in pursekin?`)
     expect(text(`project-stop-dialog`)).toContain(`The 2 runs going now push their work`)
     expect(calls.stops).toBe(0)
     await click(document.querySelector(`[data-e2e="project-stop-confirm"]`))
@@ -331,7 +331,7 @@ describe(`The lead limit`, () => {
     await mount()
     expect(spinbutton()?.textContent).toBe(`3`)
     expect(text(`project-lead-limit`)).toContain(
-      `Most runs the lead starts at once in financy. 0: none.`,
+      `Most runs the lead starts at once in pursekin. 0: none.`,
     )
     await mount({ overview: overview({ leadLimit: 0 }) })
     expect(spinbutton()?.getAttribute(`aria-valuetext`)).toBe(`Off`)
@@ -387,7 +387,7 @@ describe(`The Claude account`, () => {
     expect(radio(`personal`)?.checked).toBe(true)
     expect(radio(`neatsoft`)?.checked).toBe(false)
     expect(text(`project-account`)).toContain(
-      `Runs in financy sign in as this account, and count against its session and weekly limits.`,
+      `Runs in pursekin sign in as this account, and count against its session and weekly limits.`,
     )
     expect(one(`project-no-sign-in`)).toBeNull()
   })
@@ -447,7 +447,7 @@ describe(`The Claude account`, () => {
         signedIn: false,
         offered: [],
         group: null,
-        problem: `Project financy belongs to no group and has no account`,
+        problem: `Project pursekin belongs to no group and has no account`,
         groups: [{ ...GROUP, accounts: [`personal`] }, { ...OTHER, accounts: [`client`] }],
       },
     })
@@ -586,8 +586,12 @@ describe(`A project's sections`, () => {
           counts: {},
           open: [
             item(),
-            item({ issue: `spy4x/financy#111`, status: `waiting`, waitsOn: [`spy4x/financy#99`] }),
-            item({ issue: `spy4x/financy#112`, status: `blocked`, reason: `CI failed twice` }),
+            item({
+              issue: `spy4x/pursekin#111`,
+              status: `waiting`,
+              waitsOn: [`spy4x/pursekin#99`],
+            }),
+            item({ issue: `spy4x/pursekin#112`, status: `blocked`, reason: `CI failed twice` }),
           ],
         },
       }),
@@ -610,20 +614,20 @@ describe(`A project's sections`, () => {
       overview: overview({
         queue: {
           counts: {},
-          open: [item({ status: `waiting`, waitsOn: [`spy4x/financy#99`] })],
+          open: [item({ status: `waiting`, waitsOn: [`spy4x/pursekin#99`] })],
         },
       }),
     })
     const [row] = all(`project-queue-row`)
     const [own, waits] = [...row.querySelectorAll(`a`)]
     // The issue's link stretches over the row, which it is positioned in.
-    expect(own.getAttribute(`href`)).toBe(`https://github.com/spy4x/financy/issues/110`)
+    expect(own.getAttribute(`href`)).toBe(`https://github.com/spy4x/pursekin/issues/110`)
     expect(own.className.split(` `)).toEqual(
       expect.arrayContaining([`after:absolute`, `after:inset-0`]),
     )
     expect(own.closest(`.relative`)?.contains(own)).toBe(true)
     // The issue it waits on sits above that link, at least 44 px each way on a phone.
-    expect(waits.getAttribute(`href`)).toBe(`https://github.com/spy4x/financy/issues/99`)
+    expect(waits.getAttribute(`href`)).toBe(`https://github.com/spy4x/pursekin/issues/99`)
     expect(waits.className.split(` `)).toEqual(
       expect.arrayContaining([`relative`, `min-h-11`, `min-w-11`]),
     )
@@ -698,7 +702,7 @@ describe(`A project's sections`, () => {
     expect(all(`project-recent-row`)[0].querySelector(`a`)?.getAttribute(`href`)).toBe(
       `/runs/${OLD_RUN}`,
     )
-    expect(one(`project-view-all`)?.getAttribute(`href`)).toBe(`/runs?project=financy`)
+    expect(one(`project-view-all`)?.getAttribute(`href`)).toBe(`/runs?project=pursekin`)
   })
 })
 
@@ -709,14 +713,14 @@ describe(`The Relations section`, () => {
         counts: {},
         open: [
           item({
-            issue: `spy4x/financy#110`,
-            blockers: [{ issue: `spy4x/financy#7`, title: null }],
+            issue: `spy4x/pursekin#110`,
+            blockers: [{ issue: `spy4x/pursekin#7`, title: null }],
           }),
           item({
-            issue: `spy4x/financy#111`,
+            issue: `spy4x/pursekin#111`,
             title: `Reports`,
             blockers: [{ issue: `spy4x/seed#5`, title: `Charts` }, {
-              issue: `spy4x/financy#7`,
+              issue: `spy4x/pursekin#7`,
               title: `Login`,
             }],
           }),
@@ -737,7 +741,7 @@ describe(`The Relations section`, () => {
     expect(order).toEqual([`project-queue`, `project-relations`, `project-recent`])
     expect(text(`project-relations-first`)).toBe(`Finish #7 first: it holds up 2 issues.`)
     expect(one(`project-relations-first`)?.querySelector(`a`)?.getAttribute(`href`)).toBe(
-      `https://github.com/spy4x/financy/issues/7`,
+      `https://github.com/spy4x/pursekin/issues/7`,
     )
   })
 
@@ -746,9 +750,9 @@ describe(`The Relations section`, () => {
     const graph = one(`project-relations`)?.querySelector(`[role="group"]`)
     expect(graph?.getAttribute(`aria-label`)).toBe(`Which issues block which`)
     expect([...graph!.querySelectorAll(`a`)].map((a) => a.getAttribute(`href`)).sort()).toEqual([
-      `https://github.com/spy4x/financy/issues/110`,
-      `https://github.com/spy4x/financy/issues/111`,
-      `https://github.com/spy4x/financy/issues/7`,
+      `https://github.com/spy4x/pursekin/issues/110`,
+      `https://github.com/spy4x/pursekin/issues/111`,
+      `https://github.com/spy4x/pursekin/issues/7`,
       `https://github.com/spy4x/seed/issues/5`,
     ])
   })

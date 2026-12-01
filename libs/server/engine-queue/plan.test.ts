@@ -51,30 +51,30 @@ Deno.test(`milestones run due first, undated last`, () => {
 })
 
 Deno.test(`several focus repositories plan each in its own order, as listed, no issue twice`, () => {
-  const financy = {
-    repo: `spy4x/financy`,
+  const pursekin = {
+    repo: `spy4x/pursekin`,
     issues: [issue(2), issue(1, [`p1-critical`])],
     milestones: [],
   }
   const seed = { repo: `spy4x/seed`, issues: [issue(3), issue(4, [`p1-critical`])], milestones: [] }
   const tooling = fixes(issue(5, [`p2-high`]))
-  expect(buildPlans([financy], tooling, none)).toEqual(buildPlan(financy, tooling, none))
-  expect(buildPlans([financy, seed], tooling, none).map((c) => c.issue)).toEqual([
-    `spy4x/financy#1`,
+  expect(buildPlans([pursekin], tooling, none)).toEqual(buildPlan(pursekin, tooling, none))
+  expect(buildPlans([pursekin, seed], tooling, none).map((c) => c.issue)).toEqual([
+    `spy4x/pursekin#1`,
     `spy4x/dotfiles#5`,
-    `spy4x/financy#2`,
+    `spy4x/pursekin#2`,
     `spy4x/seed#4`,
     `spy4x/seed#3`,
   ])
   // spy4x/dotfiles as a later focus repository: its p2-high fix is already planned as tooling.
   const dotfiles = { ...tooling[0], milestones: [] }
-  const twice = buildPlans([financy, dotfiles], tooling, none)
+  const twice = buildPlans([pursekin, dotfiles], tooling, none)
   expect(twice.filter((c) => c.issue === `spy4x/dotfiles#5`).length).toBe(1)
 })
 
 Deno.test(`a project's plan takes only the tooling issues of repositories on its own account`, () => {
   const next = { repo: `spy4x/ringmaster-next`, issues: [issue(1)], milestones: [] }
-  const financy = { repo: `spy4x/financy`, issues: [issue(2)], milestones: [] }
+  const pursekin = { repo: `spy4x/pursekin`, issues: [issue(2)], milestones: [] }
   const tooling = [
     ...fixes(issue(3, [`p2-high`])),
     { repo: `spy4x/ringmaster`, issues: [issue(4, [`p2-high`])] },
@@ -82,13 +82,13 @@ Deno.test(`a project's plan takes only the tooling issues of repositories on its
   const accounts = new Map([
     [`spy4x/ringmaster-next`, `neatsoft`],
     [`spy4x/ringmaster`, `neatsoft`],
-    [`spy4x/financy`, `personal`],
+    [`spy4x/pursekin`, `personal`],
     [`spy4x/dotfiles`, `personal`],
   ])
-  const plans = projectPlans([next, financy], tooling, none, new Map(), new Set(), accounts)
+  const plans = projectPlans([next, pursekin], tooling, none, new Map(), new Set(), accounts)
   expect(plans.map((p) => [p.repo, p.plan.map((c) => c.issue)])).toEqual([
     [`spy4x/ringmaster-next`, [`spy4x/ringmaster#4`, `spy4x/ringmaster-next#1`]],
-    [`spy4x/financy`, [`spy4x/dotfiles#3`, `spy4x/financy#2`]],
+    [`spy4x/pursekin`, [`spy4x/dotfiles#3`, `spy4x/pursekin#2`]],
   ])
   // With no personal project in focus, the dotfiles issue is planned nowhere.
   const alone = buildPlans([next], tooling, none, new Map(), new Set(), accounts)
@@ -97,7 +97,7 @@ Deno.test(`a project's plan takes only the tooling issues of repositories on its
 
 Deno.test(`the backlog waits until no milestone has work, and never holds a milestone issue`, () => {
   const focus = {
-    repo: `spy4x/financy`,
+    repo: `spy4x/pursekin`,
     issues: [
       issue(1, [], `Now`),
       issue(2, [], `Later`),
@@ -110,37 +110,37 @@ Deno.test(`the backlog waits until no milestone has work, and never holds a mile
     ],
   }
   expect(buildPlan(focus, [], none)).toEqual([
-    { issue: `spy4x/financy#1`, title: `Issue 1`, source: `milestone:Now` },
+    { issue: `spy4x/pursekin#1`, title: `Issue 1`, source: `milestone:Now` },
   ])
-  const waiting = new Set([`spy4x/financy#1`, `spy4x/financy#2`, `spy4x/financy#3`])
+  const waiting = new Set([`spy4x/pursekin#1`, `spy4x/pursekin#2`, `spy4x/pursekin#3`])
   expect(buildPlan(focus, [], waiting)).toEqual([
-    { issue: `spy4x/financy#4`, title: `Issue 4`, source: `backlog` },
+    { issue: `spy4x/pursekin#4`, title: `Issue 4`, source: `backlog` },
   ])
 })
 
 Deno.test(`a milestone whose only issue is waiting falls through to the next one`, () => {
   const focus = {
-    repo: `spy4x/financy`,
+    repo: `spy4x/pursekin`,
     issues: [issue(1, [], `Now`), issue(2, [], `Later`)],
     milestones: [
       { number: 1, title: `Now`, due_on: `2026-11-20T00:00:00Z`, open_issues: 1, closed_issues: 0 },
       { number: 2, title: `Later`, due_on: null, open_issues: 1, closed_issues: 0 },
     ],
   }
-  const plan = buildPlan(focus, [], new Set([`spy4x/financy#1`]))
+  const plan = buildPlan(focus, [], new Set([`spy4x/pursekin#1`]))
   expect(plan.map((c) => c.source)).toEqual([`milestone:Later`])
 })
 
 Deno.test(`a milestone item waiting, claimed, run, blocked or done is settled; a finished run's claim is not`, () => {
   const focus = {
-    repo: `spy4x/financy`,
+    repo: `spy4x/pursekin`,
     issues: [issue(1, [], `Now`), issue(2, [], `Later`)],
     milestones: [
       { number: 1, title: `Now`, due_on: `2026-11-20T00:00:00Z`, open_issues: 1, closed_issues: 0 },
       { number: 2, title: `Later`, due_on: null, open_issues: 1, closed_issues: 0 },
     ],
   }
-  const ref = `spy4x/financy#1`
+  const ref = `spy4x/pursekin#1`
   const queued = [item(ref)]
   const cases = [
     { name: `waiting`, items: [item(ref, { status: QueueStatus.Waiting })], over: {} },
@@ -178,21 +178,21 @@ Deno.test(`a claimed queue row is settled, a queued or dropped one is not`, () =
 })
 
 Deno.test(`p2-high issues of every tooling repository given are planned as tooling`, () => {
-  const financy = { repo: `spy4x/financy`, issues: [issue(1)], milestones: [] }
+  const pursekin = { repo: `spy4x/pursekin`, issues: [issue(1)], milestones: [] }
   const tooling = [
     ...fixes(issue(3, [`p2-high`])),
     { repo: `spy4x/ringmaster`, issues: [issue(2, [`p2-high`]), issue(4, [`p3-medium`])] },
   ]
-  expect(buildPlan(financy, tooling, none)).toEqual([
+  expect(buildPlan(pursekin, tooling, none)).toEqual([
     { issue: `spy4x/ringmaster#2`, title: `Issue 2`, source: `tooling` },
     { issue: `spy4x/dotfiles#3`, title: `Issue 3`, source: `tooling` },
-    { issue: `spy4x/financy#1`, title: `Issue 1`, source: `backlog` },
+    { issue: `spy4x/pursekin#1`, title: `Issue 1`, source: `backlog` },
   ])
 })
 
 Deno.test(`p1-tooling obstacles come after p1-critical and before tooling fixes and milestones`, () => {
-  const financy = {
-    repo: `spy4x/financy`,
+  const pursekin = {
+    repo: `spy4x/pursekin`,
     issues: [issue(1, [], `Now`), issue(2, [`p1-tooling`]), issue(6, [`p1-critical`])],
     milestones: [{ number: 1, title: `Now`, due_on: null, open_issues: 1, closed_issues: 0 }],
   }
@@ -200,19 +200,19 @@ Deno.test(`p1-tooling obstacles come after p1-critical and before tooling fixes 
     ...fixes(issue(3, [`p2-high`]), issue(4, [`p1-tooling`]), issue(7, [`p1-tooling`, `manual`])),
     { repo: `spy4x/ringmaster`, issues: [issue(5, [`p1-critical`])] },
   ]
-  expect(buildPlan(financy, tooling, none)).toEqual([
+  expect(buildPlan(pursekin, tooling, none)).toEqual([
     { issue: `spy4x/ringmaster#5`, title: `Issue 5`, source: `p1` },
-    { issue: `spy4x/financy#6`, title: `Issue 6`, source: `p1` },
-    { issue: `spy4x/financy#2`, title: `Issue 2`, source: `p1-tooling` },
+    { issue: `spy4x/pursekin#6`, title: `Issue 6`, source: `p1` },
+    { issue: `spy4x/pursekin#2`, title: `Issue 2`, source: `p1-tooling` },
     { issue: `spy4x/dotfiles#4`, title: `Issue 4`, source: `p1-tooling` },
     { issue: `spy4x/dotfiles#3`, title: `Issue 3`, source: `tooling` },
-    { issue: `spy4x/financy#1`, title: `Issue 1`, source: `milestone:Now` },
+    { issue: `spy4x/pursekin#1`, title: `Issue 1`, source: `milestone:Now` },
   ])
 })
 
 Deno.test(`a p1-tooling issue of the planned milestone is milestone work and keeps its place`, () => {
-  const financy = {
-    repo: `spy4x/financy`,
+  const pursekin = {
+    repo: `spy4x/pursekin`,
     issues: [issue(1, [`p1-tooling`], `Now`), issue(2, [`p1-tooling`], `Later`), issue(3)],
     milestones: [
       { number: 1, title: `Now`, due_on: `2026-11-20T00:00:00Z`, open_issues: 1, closed_issues: 0 },
@@ -220,22 +220,22 @@ Deno.test(`a p1-tooling issue of the planned milestone is milestone work and kee
     ],
   }
   const tooling = fixes(issue(4, [`p1-tooling`]))
-  expect(buildPlan(financy, tooling, none)).toEqual([
-    { issue: `spy4x/financy#1`, title: `Issue 1`, source: `milestone:Now` },
-    { issue: `spy4x/financy#2`, title: `Issue 2`, source: `p1-tooling` },
+  expect(buildPlan(pursekin, tooling, none)).toEqual([
+    { issue: `spy4x/pursekin#1`, title: `Issue 1`, source: `milestone:Now` },
+    { issue: `spy4x/pursekin#2`, title: `Issue 2`, source: `p1-tooling` },
     { issue: `spy4x/dotfiles#4`, title: `Issue 4`, source: `p1-tooling` },
   ])
   // A waiting obstacle leaves its milestone without open work; a queued one is the next
   // milestone's open work, so the backlog issue waits.
-  expect(buildPlan(financy, [], new Set([`spy4x/financy#1`]))).toEqual([
-    { issue: `spy4x/financy#1`, title: `Issue 1`, source: `p1-tooling` },
-    { issue: `spy4x/financy#2`, title: `Issue 2`, source: `milestone:Later` },
+  expect(buildPlan(pursekin, [], new Set([`spy4x/pursekin#1`]))).toEqual([
+    { issue: `spy4x/pursekin#1`, title: `Issue 1`, source: `p1-tooling` },
+    { issue: `spy4x/pursekin#2`, title: `Issue 2`, source: `milestone:Later` },
   ])
 })
 
 Deno.test(`a stored order goes first, the rest keep code order, and it never adds an issue`, () => {
   const focus = {
-    repo: `spy4x/financy`,
+    repo: `spy4x/pursekin`,
     issues: [
       issue(1, [], `Now`),
       issue(2, [], `Now`),
@@ -250,7 +250,7 @@ Deno.test(`a stored order goes first, the rest keep code order, and it never add
       { number: 2, title: `Later`, due_on: null, open_issues: 1, closed_issues: 0 },
     ],
   }
-  const order = [`#4`, `#3`, `#6`, `#5`, `#7`, `#1`].map((n) => `spy4x/financy${n}`)
+  const order = [`#4`, `#3`, `#6`, `#5`, `#7`, `#1`].map((n) => `spy4x/pursekin${n}`)
   const plan = buildPlans(
     [focus],
     fixes(issue(8, [`p2-high`])),
@@ -258,16 +258,16 @@ Deno.test(`a stored order goes first, the rest keep code order, and it never add
     new Map([[focus.repo, order]]),
   )
   expect(plan.map((c) => c.issue)).toEqual([
-    `spy4x/financy#3`,
-    `spy4x/financy#1`,
+    `spy4x/pursekin#3`,
+    `spy4x/pursekin#1`,
     `spy4x/dotfiles#8`,
-    `spy4x/financy#2`,
+    `spy4x/pursekin#2`,
   ])
 })
 
 Deno.test(`a stored order never puts a new p1-critical or p1-tooling issue behind other work`, () => {
   const focus = {
-    repo: `spy4x/financy`,
+    repo: `spy4x/pursekin`,
     issues: [
       issue(1, [], `Now`),
       issue(2, [], `Now`),
@@ -277,22 +277,22 @@ Deno.test(`a stored order never puts a new p1-critical or p1-tooling issue behin
     ],
     milestones: [{ number: 1, title: `Now`, due_on: null, open_issues: 1, closed_issues: 0 }],
   }
-  const order = [`#2`, `#1`, `#4`].map((n) => `spy4x/financy${n}`)
+  const order = [`#2`, `#1`, `#4`].map((n) => `spy4x/pursekin${n}`)
   const plan = buildPlans([focus], [], none, new Map([[focus.repo, order]]))
   expect(plan.map((c) => c.issue)).toEqual([
-    `spy4x/financy#5`,
-    `spy4x/financy#4`,
-    `spy4x/financy#3`,
-    `spy4x/financy#2`,
-    `spy4x/financy#1`,
+    `spy4x/pursekin#5`,
+    `spy4x/pursekin#4`,
+    `spy4x/pursekin#3`,
+    `spy4x/pursekin#2`,
+    `spy4x/pursekin#1`,
   ])
 })
 
 const PLANNED = new Date(`2026-11-12T05:00:00Z`)
 const later = (ms: number) => new Date(PLANNED.getTime() + ms)
-/** spy4x/financy with a current milestone `m1` holding #1, and #2 outside it at `p3-medium`. */
-const financy = (...extra: Issue[]): FocusState => ({
-  repo: `spy4x/financy`,
+/** spy4x/pursekin with a current milestone `m1` holding #1, and #2 outside it at `p3-medium`. */
+const pursekin = (...extra: Issue[]): FocusState => ({
+  repo: `spy4x/pursekin`,
   issues: [issue(1, [], `m1`), issue(2, [`p3-medium`]), ...extra],
   milestones: [{ number: 1, title: `m1`, due_on: null, open_issues: 1, closed_issues: 0 }],
 })
@@ -310,10 +310,10 @@ async function replanAfter(
 }
 
 Deno.test(`the queue keeps its order while nothing the old engine hashes changed`, async () => {
-  const same: [FocusState[], ReturnType<typeof tooling>] = [[financy()], tooling()]
+  const same: [FocusState[], ReturnType<typeof tooling>] = [[pursekin()], tooling()]
   expect(await replanAfter(same, same)).toBe(null)
   // Raising an issue outside the milestone, or a title or label change, never plans again.
-  const raised = { ...financy(issue(3, [`p4-low`])) }
+  const raised = { ...pursekin(issue(3, [`p4-low`])) }
   const after = {
     ...raised,
     issues: raised.issues.map((i) => i.number === 3 ? issue(3, [`p3-medium`]) : i),
@@ -323,25 +323,25 @@ Deno.test(`the queue keeps its order while nothing the old engine hashes changed
 })
 
 Deno.test(`no queued item plans again`, async () => {
-  const same: [FocusState[], ReturnType<typeof tooling>] = [[financy()], tooling()]
+  const same: [FocusState[], ReturnType<typeof tooling>] = [[pursekin()], tooling()]
   expect(await replanAfter(same, same, later(60_000), 0)).toBe(`no queued item`)
 })
 
 Deno.test(`no plan yet, or another list of focus repositories, plans again`, async () => {
-  const now = await planHashes([financy()], tooling())
+  const now = await planHashes([pursekin()], tooling())
   expect(replanReason(1, null, now, PLANNED)).toBe(`the project list changed`)
-  const seed = { ...financy(), repo: `spy4x/seed` }
-  expect(await replanAfter([[financy()], tooling()], [[financy(), seed], tooling()]))
+  const seed = { ...pursekin(), repo: `spy4x/seed` }
+  expect(await replanAfter([[pursekin()], tooling()], [[pursekin(), seed], tooling()]))
     .toBe(`the project list changed`)
-  expect(await replanAfter([[financy(), seed], tooling()], [[seed, financy()], tooling()]))
+  expect(await replanAfter([[pursekin(), seed], tooling()], [[seed, pursekin()], tooling()]))
     .toBe(`the project list changed`)
 })
 
 Deno.test(`another current milestone or set of its issues plans again`, async () => {
-  const before: [FocusState[], ReturnType<typeof tooling>] = [[financy()], tooling()]
-  expect(await replanAfter(before, [[financy(issue(4, [], `m1`))], tooling()]))
+  const before: [FocusState[], ReturnType<typeof tooling>] = [[pursekin()], tooling()]
+  expect(await replanAfter(before, [[pursekin(issue(4, [], `m1`))], tooling()]))
     .toBe(`the milestone's issues changed`)
-  const sooner = financy()
+  const sooner = pursekin()
   sooner.milestones = [...sooner.milestones, {
     number: 2,
     title: `m0`,
@@ -353,17 +353,17 @@ Deno.test(`another current milestone or set of its issues plans again`, async ()
 })
 
 Deno.test(`a new p1-critical, p1-tooling or p2-high tooling candidate plans again`, async () => {
-  const before: [FocusState[], ReturnType<typeof tooling>] = [[financy()], tooling()]
+  const before: [FocusState[], ReturnType<typeof tooling>] = [[pursekin()], tooling()]
   const reason = `the p1-critical or tooling issues changed`
-  expect(await replanAfter(before, [[financy(issue(5, [`p1-critical`]))], tooling()])).toBe(reason)
-  expect(await replanAfter(before, [[financy(issue(5, [`p1-tooling`]))], tooling()])).toBe(reason)
-  expect(await replanAfter(before, [[financy()], tooling(issue(5, [`p2-high`]))])).toBe(reason)
+  expect(await replanAfter(before, [[pursekin(issue(5, [`p1-critical`]))], tooling()])).toBe(reason)
+  expect(await replanAfter(before, [[pursekin(issue(5, [`p1-tooling`]))], tooling()])).toBe(reason)
+  expect(await replanAfter(before, [[pursekin()], tooling(issue(5, [`p2-high`]))])).toBe(reason)
   // A p2-high issue in a focus repository that is no tooling repository is no urgent candidate.
-  expect(await replanAfter(before, [[financy(issue(5, [`p2-high`]))], tooling()])).toBe(null)
+  expect(await replanAfter(before, [[pursekin(issue(5, [`p2-high`]))], tooling()])).toBe(null)
 })
 
 Deno.test(`a plan 7 days old plans again, one a millisecond younger does not`, async () => {
-  const same: [FocusState[], ReturnType<typeof tooling>] = [[financy()], tooling()]
+  const same: [FocusState[], ReturnType<typeof tooling>] = [[pursekin()], tooling()]
   expect(await replanAfter(same, same, later(PLAN_MAX_AGE_MS - 1))).toBe(null)
   expect(await replanAfter(same, same, later(PLAN_MAX_AGE_MS))).toBe(`the plan is 7 days old`)
 })
@@ -373,26 +373,26 @@ Deno.test(`an in-progress issue is planned only when the claim is passed over, o
   expect(isCandidate(issue(1, [`in-progress`, `manual`]), false, true)).toBe(false)
   expect(isCandidate(issue(1, [`p4-low`]), false, true)).toBe(false)
   const focus = {
-    repo: `spy4x/financy`,
+    repo: `spy4x/pursekin`,
     issues: [issue(1, [`in-progress`, `p1-critical`]), issue(2, [`in-progress`]), issue(3)],
     milestones: [],
   }
-  const ours = new Set([`spy4x/financy#1`, `spy4x/financy#2`])
-  expect(buildPlan(focus, [], none).map((c) => c.issue)).toEqual([`spy4x/financy#3`])
+  const ours = new Set([`spy4x/pursekin#1`, `spy4x/pursekin#2`])
+  expect(buildPlan(focus, [], none).map((c) => c.issue)).toEqual([`spy4x/pursekin#3`])
   expect(buildPlan(focus, [], none, ours).map((c) => [c.issue, c.source])).toEqual([
-    [`spy4x/financy#1`, `p1`],
-    [`spy4x/financy#2`, `backlog`],
-    [`spy4x/financy#3`, `backlog`],
+    [`spy4x/pursekin#1`, `p1`],
+    [`spy4x/pursekin#2`, `backlog`],
+    [`spy4x/pursekin#3`, `backlog`],
   ])
   expect(buildPlans([focus], [], none, new Map(), ours).length).toBe(3)
 })
 
 Deno.test(`each focus repository's plan is kept apart, the tooling fixes with the first`, () => {
-  const financy = { repo: `spy4x/financy`, issues: [issue(1)], milestones: [] }
+  const pursekin = { repo: `spy4x/pursekin`, issues: [issue(1)], milestones: [] }
   const seed = { repo: `spy4x/seed`, issues: [issue(2), issue(3)], milestones: [] }
-  const plans = projectPlans([financy, seed], fixes(issue(4, [`p2-high`])), none)
+  const plans = projectPlans([pursekin, seed], fixes(issue(4, [`p2-high`])), none)
   expect(plans.map(({ repo, plan }) => [repo, plan.map((c) => c.issue)])).toEqual([
-    [`spy4x/financy`, [`spy4x/dotfiles#4`, `spy4x/financy#1`]],
+    [`spy4x/pursekin`, [`spy4x/dotfiles#4`, `spy4x/pursekin#1`]],
     [`spy4x/seed`, [`spy4x/seed#2`, `spy4x/seed#3`]],
   ])
 })

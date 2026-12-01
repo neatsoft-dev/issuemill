@@ -35,7 +35,7 @@ const ask = (id: string, over: Partial<AskRecord>): AskRecord => ({
 })
 
 const BLOCKED: BlockedRecord = {
-  issue: `spy4x/financy#7`,
+  issue: `spy4x/pursekin#7`,
   title: `Fix sync`,
   reason: `CI red`,
   runId: null,
@@ -81,11 +81,11 @@ describe(`needsMe`, () => {
 
   it(`answers a blocked item with its reason and no ask`, () => {
     expect(answer([], [BLOCKED])).toEqual([{
-      project: `financy`,
+      project: `pursekin`,
       kind: `blocked`,
       title: `Fix sync`,
       url: null,
-      issue: `spy4x/financy#7`,
+      issue: `spy4x/pursekin#7`,
       runId: null,
       reason: `CI red`,
       since: at(0).toISOString(),
@@ -108,11 +108,11 @@ describe(`needsMe`, () => {
     })
     const rows = answer(
       [done, ask(`a2`, {})],
-      [BLOCKED, { ...BLOCKED, issue: `spy4x/financy#8` }],
+      [BLOCKED, { ...BLOCKED, issue: `spy4x/pursekin#8` }],
       [live({ askId: done.id }), live({ issue: BLOCKED.issue, blockedSince: BLOCKED.updatedAt })],
     )
     expect(rows.map((row) => row.ask?.id ?? row.issue)).toEqual([
-      `spy4x/financy#8`,
+      `spy4x/pursekin#8`,
       ask(`a2`, {}).id,
     ])
   })

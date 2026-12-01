@@ -75,12 +75,12 @@ async function liveShaped(sql: postgres.Sql): Promise<void> {
   await sql`INSERT INTO engine_accounts (account) VALUES ('client'), ('neatsoft'), ('personal')`
   await sql`INSERT INTO engine_projects (name, repo, added_at, position)
     VALUES ('seed', 'spy4x/seed', ${NOW}, 0), ('ringmaster', 'spy4x/ringmaster', ${NOW}, 1)`
-  await sql`INSERT INTO projects_added (name, repo) VALUES ('financy', 'spy4x/financy')`
+  await sql`INSERT INTO projects_added (name, repo) VALUES ('pursekin', 'spy4x/pursekin')`
   await sql`INSERT INTO project_lead_limits (project, max_leads, updated_by)
     VALUES ('homelab', 1, 1)`
   // Two projects had an account set; the rest ran on the old default, personal.
   await sql`INSERT INTO project_accounts (project, account, updated_by)
-    VALUES ('financy', 'neatsoft', 1), ('ringmaster', 'neatsoft', 1)`
+    VALUES ('pursekin', 'neatsoft', 1), ('ringmaster', 'neatsoft', 1)`
 }
 
 /** Every account's and project's group after the migration, by name. */
@@ -102,8 +102,8 @@ const AFTER = {
     { account: `personal`, name: `Personal` },
   ],
   projects: [
-    { project: `financy`, account: `neatsoft`, name: `Personal` },
     { project: `homelab`, account: `personal`, name: `Personal` },
+    { project: `pursekin`, account: `neatsoft`, name: `Personal` },
     { project: `ringmaster`, account: `neatsoft`, name: `Personal` },
     { project: `seed`, account: `personal`, name: `Personal` },
   ],
@@ -158,29 +158,29 @@ Deno.test(`the database refuses a project on an account of another group`, async
     await accountInGroup(sql, `client`, await otherGroup(sql))
     await expect(sql`
       INSERT INTO project_accounts (project, account, group_id, updated_by)
-      VALUES ('financy', 'client', ${await engineGroup(sql)}, 1)`).rejects.toThrow(
+      VALUES ('pursekin', 'client', ${await engineGroup(sql)}, 1)`).rejects.toThrow(
       `project_accounts_account_group_fkey`,
     )
     // Moving the account a project runs on to another group fails the same way.
-    await onAccount(sql, `financy`, `neatsoft`)
+    await onAccount(sql, `pursekin`, `neatsoft`)
     await expect(sql`
       UPDATE account_groups SET group_id = ${await otherGroup(sql)} WHERE account = 'neatsoft'`)
       .rejects.toThrow(`project_accounts_account_group_fkey`)
     expect(await sql`SELECT project, account FROM project_accounts`).toEqual([
-      { project: `financy`, account: `neatsoft` },
+      { project: `pursekin`, account: `neatsoft` },
     ])
   })
 })
 
-/** Two groups with a signed-in account each, `financy` on the engine's, and an admin in it. */
+/** Two groups with a signed-in account each, `pursekin` on the engine's, and an admin in it. */
 async function twoGroups(sql: postgres.Sql) {
   await sql`INSERT INTO engine_accounts (account) VALUES ('neatsoft'), ('client'), ('loose')`
   await sql`INSERT INTO projects_added (name, repo)
-    VALUES ('financy', 'spy4x/financy'), ('clientapp', 'spy4x/clientapp')`
+    VALUES ('pursekin', 'spy4x/pursekin'), ('clientapp', 'spy4x/clientapp')`
   await accountInGroup(sql, `neatsoft`)
   const other = await otherGroup(sql)
   await accountInGroup(sql, `client`, other)
-  await onAccount(sql, `financy`, `neatsoft`)
+  await onAccount(sql, `pursekin`, `neatsoft`)
   await sql`INSERT INTO project_accounts (project, account, group_id, updated_by)
     VALUES ('clientapp', 'client', ${other}, 1)`
   const admin = await person(sql, UserRole.ADMIN)
@@ -206,7 +206,7 @@ Deno.test(`the commands refuse a project on another group's account and write no
     expect(
       await refusal(
         await call(`engine.project.account`, {
-          name: `financy`,
+          name: `pursekin`,
           value: `client`,
           expected: `neatsoft`,
         }),
@@ -216,7 +216,7 @@ Deno.test(`the commands refuse a project on another group's account and write no
     expect(
       await refusal(
         await call(`engine.project.group`, {
-          name: `financy`,
+          name: `pursekin`,
           group: other,
           account: `client`,
           expected: await engineGroup(sql),
@@ -237,7 +237,7 @@ Deno.test(`the commands refuse a project on another group's account and write no
     expect(
       await refusal(
         await call(`engine.project.group`, {
-          name: `financy`,
+          name: `pursekin`,
           group: other,
           account: `loose`,
           expected: await engineGroup(sql),
@@ -255,13 +255,13 @@ Deno.test(`a project moves to another group only with one of that group's accoun
     await joinEngineGroup(sql, admin, other)
     const call = engineCalls(app, admin, () => NOW)
     const moved = await call(`engine.project.group`, {
-      name: `financy`,
+      name: `pursekin`,
       group: other,
       account: `client`,
       expected: mine,
     })
     expect(moved.status).toBe(200)
-    expect(await sql`SELECT account, group_id FROM project_accounts WHERE project = 'financy'`)
+    expect(await sql`SELECT account, group_id FROM project_accounts WHERE project = 'pursekin'`)
       .toEqual([{ account: `client`, group_id: other }])
     // With no project left on it, neatsoft may move too.
     const account = await call(`engine.account.group`, {
@@ -298,12 +298,12 @@ Deno.test(`Limits and Projects list the selected group's projects and accounts, 
     const bothGroups = [OTHER_GROUP, ENGINE_GROUP]
 
     expect(await list(admin, UserRole.ADMIN, null)).toEqual({
-      projects: [`clientapp`, `financy`, `stray`],
+      projects: [`clientapp`, `pursekin`, `stray`],
       accounts: [`client`, `loose`, `neatsoft`, `personal`],
       groups: bothGroups,
     })
     expect(await list(admin, UserRole.ADMIN, mine)).toEqual({
-      projects: [`financy`, `stray`],
+      projects: [`pursekin`, `stray`],
       accounts: [`loose`, `neatsoft`, `personal`],
       groups: bothGroups,
     })
@@ -314,7 +314,7 @@ Deno.test(`Limits and Projects list the selected group's projects and accounts, 
     })
     // An operator below administrator sees nothing of no group, and no group they are not in.
     expect(await list(operator, UserRole.OPERATOR, mine)).toEqual({
-      projects: [`financy`],
+      projects: [`pursekin`],
       accounts: [`neatsoft`],
       groups: [ENGINE_GROUP],
     })
@@ -351,7 +351,7 @@ Deno.test(`All groups' read without a group gives a member nothing of a group th
     }
 
     expect(await unscoped(member, UserRole.OPERATOR)).toEqual({
-      projects: [`financy`],
+      projects: [`pursekin`],
       accounts: [[`neatsoft`, mine]],
       groups: [mine],
       groupLimits: [[mine, 0]],
@@ -359,7 +359,7 @@ Deno.test(`All groups' read without a group gives a member nothing of a group th
     // An administrator in both groups also gets the accounts of no group (`loose` and `personal`,
     // as the test above lists them), and the other group's spend.
     expect(await unscoped(admin, UserRole.ADMIN)).toEqual({
-      projects: [`clientapp`, `financy`],
+      projects: [`clientapp`, `pursekin`],
       accounts: [[`client`, other], [`loose`, null], [`neatsoft`, mine], [`personal`, null]],
       groups: [other, mine],
       groupLimits: [[other, 9_000_000], [mine, 0]],
@@ -374,7 +374,7 @@ Deno.test(`a run of another group's account never counts in this group's numbers
     // One done run each, today: `neatsoft` in this group, `client` in the other, at $1 and $9.
     for (
       const [account, ref, micros, pr] of [
-        [`neatsoft`, `spy4x/financy#1`, 1_000_000, `https://github.com/spy4x/financy/pull/1`],
+        [`neatsoft`, `spy4x/pursekin#1`, 1_000_000, `https://github.com/spy4x/pursekin/pull/1`],
         [`client`, `spy4x/clientapp#1`, 9_000_000, `https://github.com/spy4x/clientapp/pull/1`],
       ] as const
     ) {
@@ -461,14 +461,14 @@ Deno.test(`a person sees and changes only their own groups' accounts and project
     expect((await readGroupScope(app, member, UserRole.VIEWER)).unassigned).toBe(false)
     expect(
       (await call(`engine.project.account`, {
-        name: `financy`,
+        name: `pursekin`,
         value: `neatsoft`,
         expected: `neatsoft`,
       })).status,
     ).toBe(200)
     expect(
       (await engineCalls(app, member, () => NOW)(`engine.project.account`, {
-        name: `financy`,
+        name: `pursekin`,
         value: `neatsoft`,
         expected: `neatsoft`,
       })).status,

@@ -18,7 +18,7 @@ import {
   textBlockers,
 } from "./refs.ts"
 
-const OWN = `spy4x/financy#3`
+const OWN = `spy4x/pursekin#3`
 const owner = (body: string) => ({ author: { login: `spy4x` }, body })
 
 Deno.test(`a start date arrives at 00:00 UTC on its own day`, () => {
@@ -73,14 +73,14 @@ Deno.test(`refsIn reads URLs, owner/repo#n, repo#n and bare #n`, () => {
       `spy4x/seed#6`,
       `a/b#1`,
       `spy4x/seed#2`,
-      `spy4x/financy#4`,
+      `spy4x/pursekin#4`,
       `y/z#5`,
       `spy4x/q#6`,
     ])
 })
 
 Deno.test(`refsIn never reads the previous reference as a prefix`, () => {
-  expect(refsIn(`#1#2`, OWN)).toEqual([`spy4x/financy#1`, `spy4x/financy#2`])
+  expect(refsIn(`#1#2`, OWN)).toEqual([`spy4x/pursekin#1`, `spy4x/pursekin#2`])
 })
 
 Deno.test(`needsFirst reads the refs of the "Needs first" paragraph only`, () => {
@@ -97,8 +97,8 @@ Deno.test(`needsFirst reads the refs of the "Needs first" paragraph only`, () =>
   expect(needsFirst(body, OWN)).toEqual([
     `spy4x/seed#696`,
     `spy4x/ts-libs#819`,
-    `spy4x/financy#97`,
-    `spy4x/financy#5`,
+    `spy4x/pursekin#97`,
+    `spy4x/pursekin#5`,
   ])
   expect(needsFirst(`No prerequisites.`, OWN)).toEqual([])
   expect(needsFirst(`It needs first a design pass, see #40.`, OWN)).toEqual([])
@@ -115,12 +115,12 @@ Deno.test(`textBlockers reads each blocker wording, in any case, bold, listed or
   ].join(`\n`)
   expect(textBlockers(body, [], OWN)).toEqual([
     `spy4x/preact-components#878`,
-    `spy4x/financy#96`,
-    `spy4x/financy#102`,
+    `spy4x/pursekin#96`,
+    `spy4x/pursekin#102`,
     `spy4x/seed#7`,
     `spy4x/ts-libs#5`,
-    `spy4x/financy#11`,
-    `spy4x/financy#12`,
+    `spy4x/pursekin#11`,
+    `spy4x/pursekin#12`,
   ])
 })
 
@@ -131,21 +131,21 @@ Deno.test(`textBlockers ignores the wordings inside a sentence and the issue its
 
 Deno.test(`textBlockers takes the refs the object starts with, not those after its sentence`, () => {
   const body = `Depends on #12. Also see #13 for context and PR #14.\nBlocked by #15; see #16`
-  expect(textBlockers(body, [], OWN)).toEqual([`spy4x/financy#12`, `spy4x/financy#15`])
+  expect(textBlockers(body, [], OWN)).toEqual([`spy4x/pursekin#12`, `spy4x/pursekin#15`])
 })
 
 Deno.test(`textBlockers ignores a ref in parentheses`, () => {
   expect(textBlockers(`Blocked by: nothing now (was #12)`, [], OWN)).toEqual([])
-  expect(textBlockers(`Blocked by #11 (and #12)`, [], OWN)).toEqual([`spy4x/financy#11`])
+  expect(textBlockers(`Blocked by #11 (and #12)`, [], OWN)).toEqual([`spy4x/pursekin#11`])
 })
 
 Deno.test(`textBlockers reads "Blocked on", "Waiting on" and "Needs" before a ref`, () => {
   const body =
     `Blocked on #12\nWaiting on #13\nNeeds: #14\nNeeds a design, see #15\nNeeds first a design #16`
   expect(textBlockers(body, [], OWN)).toEqual([
-    `spy4x/financy#12`,
-    `spy4x/financy#13`,
-    `spy4x/financy#14`,
+    `spy4x/pursekin#12`,
+    `spy4x/pursekin#13`,
+    `spy4x/pursekin#14`,
   ])
 })
 
@@ -156,7 +156,7 @@ Deno.test(`textBlockers resolves a bare repo#n to the issue's owner`, () => {
 Deno.test(`textBlockers reads an unchecked task box and skips a checked one`, () => {
   const body =
     `- [ ] Blocked by #12\n* [ ] Depends on #13\n- [x] Blocked by #14\n- [X] Waits on #15`
-  expect(textBlockers(body, [], OWN)).toEqual([`spy4x/financy#12`, `spy4x/financy#13`])
+  expect(textBlockers(body, [], OWN)).toEqual([`spy4x/pursekin#12`, `spy4x/pursekin#13`])
 })
 
 Deno.test(`textBlockers skips fenced code in the body and the comments`, () => {
@@ -172,9 +172,9 @@ Deno.test(`textBlockers skips fenced code in the body and the comments`, () => {
   ].join(`\n`)
   const comments = [owner(`~~~~\nWaits on #16\n~~~\nBuilds on #17\n~~~~\nWaits on #18`)]
   expect(textBlockers(body, comments, OWN)).toEqual([
-    `spy4x/financy#13`,
-    `spy4x/financy#15`,
-    `spy4x/financy#18`,
+    `spy4x/pursekin#13`,
+    `spy4x/pursekin#15`,
+    `spy4x/pursekin#18`,
   ])
 })
 
@@ -186,9 +186,9 @@ Deno.test(`textBlockers reads the owner's comments, marker or not, and nobody el
     { author: null, body: `Blocked by #23` },
   ]
   expect(textBlockers(`**Needs first:** #19`, comments, OWN)).toEqual([
-    `spy4x/financy#19`,
-    `spy4x/financy#20`,
-    `spy4x/financy#21`,
+    `spy4x/pursekin#19`,
+    `spy4x/pursekin#20`,
+    `spy4x/pursekin#21`,
   ])
 })
 
@@ -204,7 +204,7 @@ Deno.test(`textBlockers reads names with _, "and" or "or" in them after any sepa
     `spy4x/my_repo#4`,
     `or_x/a_b#5`,
     `spy4x/and_more#6`,
-    `spy4x/financy#7`,
+    `spy4x/pursekin#7`,
     `spy4x/_lead#8`,
   ])
 })
@@ -328,7 +328,7 @@ Deno.test(`"Needs first:" counts at a line or sentence start, not inside a sente
       `Ready? needs first: #40`,
     ]
   ) {
-    expect(needsFirst(body, OWN)).toEqual([`spy4x/financy#40`])
+    expect(needsFirst(body, OWN)).toEqual([`spy4x/pursekin#40`])
   }
   for (
     const body of [
@@ -422,8 +422,8 @@ Deno.test(`the worst "Not before" body is read in under 100 ms`, () => {
 
 Deno.test(`a later step names its first step in a "Step of" or "Step 2 of" line`, () => {
   const body =
-    `Step of #5 (step 2 of 3).\nStep 3 of spy4x/seed#9\nStep of https://github.com/spy4x/financy/issues/7`
-  expect(stepOf(body, OWN)).toEqual([`spy4x/financy#5`, `spy4x/seed#9`, `spy4x/financy#7`])
+    `Step of #5 (step 2 of 3).\nStep 3 of spy4x/seed#9\nStep of https://github.com/spy4x/pursekin/issues/7`
+  expect(stepOf(body, OWN)).toEqual([`spy4x/pursekin#5`, `spy4x/seed#9`, `spy4x/pursekin#7`])
 })
 
 Deno.test(`a "Step of" line inside fenced code, mid-sentence or naming itself counts for nothing`, () => {

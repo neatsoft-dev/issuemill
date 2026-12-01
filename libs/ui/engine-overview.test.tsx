@@ -135,7 +135,7 @@ function html(
 
 /** A project page of `seed`, as the API answers it. */
 const seedPage = (over: Partial<EngineOverview> = {}) =>
-  overview({ project: `seed`, projects: [`seed`, `financy`], ...over })
+  overview({ project: `seed`, projects: [`seed`, `pursekin`], ...over })
 
 /** The text of the HTML, tags dropped and spaces collapsed. */
 const text = (markup: string) => markup.replace(/<[^>]+>/g, ` `).replace(/\s+/g, ` `)
@@ -274,13 +274,13 @@ describe(`EngineOverviewScreen`, () => {
 
   it(`groups waiting rows by project, oldest group first, five rows each and a count of the rest`, () => {
     const rows = [
-      row({ project: `financy`, since: ago(500), kind: `blocked`, ask: false }),
+      row({ project: `pursekin`, since: ago(500), kind: `blocked`, ask: false }),
       ...Array.from({ length: 7 }, (_, i) => row({ title: `Ask ${i}`, since: ago(400 - i) })),
     ]
     const markup = html(overview({ waiting: { rows, checkedAt: ago(3), failures: [] } }))
     const plain = text(markup)
     expect(plain).toContain(`8 items in 2 projects.`)
-    expect(plain.indexOf(`financy`)).toBeLessThan(plain.indexOf(`Ask 0`))
+    expect(plain.indexOf(`pursekin`)).toBeLessThan(plain.indexOf(`Ask 0`))
     expect(markup.match(/data-e2e="engine-waiting-row"/g)).toHaveLength(6)
     expect(plain).toContain(`2 more`)
   })
@@ -288,7 +288,7 @@ describe(`EngineOverviewScreen`, () => {
   it(`counts only unanswered waiting rows in the caption, still listing the answered ones`, () => {
     const answer = { id: RUN_ID, kind: `done`, option: null, note: null, at: ago(5) } as const
     const rows = [
-      row({ project: `financy`, since: ago(500), kind: `blocked`, ask: false, answer }),
+      row({ project: `pursekin`, since: ago(500), kind: `blocked`, ask: false, answer }),
       row({ title: `Ask 0`, since: ago(400) }),
       row({ title: `Ask 1`, since: ago(300) }),
     ]
@@ -325,10 +325,10 @@ describe(`EngineOverviewScreen`, () => {
   })
 })
 
-/** A week of the cards across projects: seed has a page, financy none. */
+/** A week of the cards across projects: seed has a page, pursekin none. */
 const ACROSS: EngineAcrossProjects = {
   spend: [
-    { project: `financy`, micros: 9_000_000, sessions: 1 },
+    { project: `pursekin`, micros: 9_000_000, sessions: 1 },
     { project: `seed`, micros: 142_500_000, sessions: 1200 },
     { project: `workspace`, micros: 200_000, sessions: 4 },
   ],
