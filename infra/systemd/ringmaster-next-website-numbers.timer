@@ -1,0 +1,11 @@
+# Opens the weekly issue to refresh the website's numbers on Mondays at 09:00 local time.
+# Persistent=true opens a week's issue missed while the machine was off as soon as it is back.
+[Unit]
+Description=Ringmaster (next): the weekly issue to refresh the website's numbers, Mondays at 09:00
+
+[Timer]
+OnCalendar=Mon *-*-* 09:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

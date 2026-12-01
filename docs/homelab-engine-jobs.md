@@ -1,17 +1,18 @@
 # Run the engine's jobs on the homelab
 
-Install the new engine's five jobs on the owner's workstation: the dispatcher, the daily report,
-the daily retro, the chat starter and the engine update. The report pushes the daily digest; the
-retro starts one read-only run a day; the chat starter starts a read-only run for each question
-the owner asks; the dispatcher starts runs only for a project off shadow mode.
+Install the new engine's six jobs on the owner's workstation: the dispatcher, the daily report,
+the daily retro, the weekly numbers issue, the chat starter and the engine update. The report
+pushes the daily digest; the retro starts one read-only run a day; the numbers issue asks each
+week for the website's numbers to be refreshed; the chat starter starts a read-only run for each
+question the owner asks; the dispatcher starts runs only for a project off shadow mode.
 
 **You need:**
 
 - a shell on the owner's workstation, where the instance runs ([Ringmaster on the homelab](homelab.md));
 - the engine mirror's timer installed first, since all three read the mirror's tables
   ([Fill the engine's data](homelab-engine-data.md#the-engine-mirror));
-- `gh` signed in for this user, for the dispatcher and the daily report, and its token in a file
-  for the time before login ([GitHub sign-in after a reboot](#github-sign-in-after-a-reboot));
+- `gh` signed in for this user, for the dispatcher, the daily report and the numbers issue, and
+  its token in a file for the time before login ([GitHub sign-in after a reboot](#github-sign-in-after-a-reboot));
 - `/usr/bin/cat`, which the dispatcher runs to read the CPU pressure;
 - `claude` in `~/.local/bin`, for the lead runs the dispatcher starts, its usage reading and the
   retro run.
@@ -25,9 +26,9 @@ safe to run again.
 
 `gh` keeps its token in the login keyring, which stays locked after a reboot until the owner logs
 in, so before that every `gh` call of a unit gets `HTTP 401`. The units that run `gh` (the
-dispatcher, the engine update, the transcript import and the daily report) read `GH_TOKEN` from
-`~/.config/ringmaster-next/github.env` instead. Without the file they fall back to the keyring,
-and each pass logs one line that starts with `github: GH_TOKEN is unset`.
+dispatcher, the engine update, the transcript import, the daily report and the numbers issue) read
+`GH_TOKEN` from `~/.config/ringmaster-next/github.env` instead. Without the file they fall back to
+the keyring, and each pass logs one line that starts with `github: GH_TOKEN is unset`.
 
 Write the file once, while logged in, and again after each `gh auth login` or `gh auth refresh`,
 which replace the token. `printf` is a shell builtin, so the token never shows in `ps`, and the
@@ -178,6 +179,43 @@ systemctl --user status ringmaster-next-engine-retro.service --no-pager
 
 To stop it, `systemctl --user disable --now ringmaster-next-engine-retro.timer`. The old engine's
 retro is untouched either way.
+
+## The weekly numbers issue
+
+A systemd user timer opens an issue in spy4x/ringmaster every Monday at 09:00
+([website-numbers.md](website-numbers.md#the-weekly-issue)). The issue asks a lead to rerun
+`deno task website:numbers` and open a pull request with the new `apps/mpa/numbers.json`. When the
+last week's issue is still open, the job updates it instead of opening a second. The job runs only
+`gh`, signed in from the token file ([GitHub sign-in after a reboot](#github-sign-in-after-a-reboot)),
+and reads no database.
+
+Install or refresh it:
+
+```sh
+cd /home/spy4x/apps/ringmaster-next
+systemctl --user link "$PWD/infra/systemd/ringmaster-next-website-numbers.service"
+systemctl --user link "$PWD/infra/systemd/ringmaster-next-website-numbers.timer"
+systemctl --user daemon-reload
+systemctl --user enable --now ringmaster-next-website-numbers.timer
+```
+
+Open or update this week's issue now and read the result line (`created` or `edited`, the issue,
+and a warning when more than one is open):
+
+```sh
+systemctl --user start ringmaster-next-website-numbers.service
+journalctl --user -u ringmaster-next-website-numbers.service -n 40 --no-pager
+```
+
+Check that the timer is scheduled and the last run succeeded:
+
+```sh
+systemctl --user list-timers ringmaster-next-website-numbers.timer
+systemctl --user status ringmaster-next-website-numbers.service --no-pager
+```
+
+To stop it, `systemctl --user disable --now ringmaster-next-website-numbers.timer`. An issue it
+opened stays open until a pull request closes it.
 
 ## The chat starter
 

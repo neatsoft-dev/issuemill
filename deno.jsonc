@@ -240,6 +240,14 @@
       "command": "deno run --no-prompt -E -R -W --allow-run=git,gh,deno ./infra/scripts/engine-update.ts",
       "description": "Deploys origin/main to the live instance once, when it is ahead of the deployed commit, green and the main checkout is clean (docs/homelab-engine-jobs.md)"
     },
+    "website:numbers": {
+      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -R=apps/mpa/numbers.json -W=apps/mpa/numbers.json ./infra/scripts/website-numbers.ts",
+      "description": "Rewrites apps/mpa/numbers.json, the website's counts of runs, merged PRs and their cost, from Postgres over a read-only connection (docs/website-numbers.md)"
+    },
+    "website:numbers-issue": {
+      "command": "deno run --no-prompt -E -W --allow-run=gh ./infra/scripts/website-numbers-issue.ts",
+      "description": "Opens this week's issue to refresh the website's numbers in spy4x/ringmaster, or updates the open one (docs/website-numbers.md)"
+    },
     "db:reset": {
       "command": "deno run -N -E -R=./infra/envs --allow-run=deno ./infra/scripts/db-reset.ts",
       "description": "Drops, migrates and seeds a development database (ENV=dev only)"

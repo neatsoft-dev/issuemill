@@ -41,6 +41,7 @@ Deno.test(`every engine unit that runs gh signs in from the token file, which ne
     `ringmaster-next-engine-import.service`,
     `ringmaster-next-engine-report.service`,
     `ringmaster-next-engine-update.service`,
+    `ringmaster-next-website-numbers.service`,
   ])
   for (const unit of units) {
     // `-`: a missing file falls back to the keyring instead of failing the unit.

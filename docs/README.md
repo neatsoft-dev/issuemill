@@ -25,7 +25,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [Fill the engine's data on the homelab](homelab-engine-data.md): install and check the engine
   mirror and transcript import timers.
 - [Run the engine's jobs on the homelab](homelab-engine-jobs.md): install and check the
-  dispatcher, the daily report, the daily retro, the chat starter and the engine update.
+  dispatcher, the daily report, the daily retro, the weekly numbers issue, the chat starter and the
+  engine update.
 - [Mirror the old engine's data](engine-mirror.md): what the mirror copies from the old SQLite
   file, running it once and checking parity.
 - [Compare the mirror's views with the old engine](engine-mirror-views.md): how types map, the
@@ -43,6 +44,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   differences, each explained or not, with a verdict.
 - [Engine pushes](engine-pushes.md): the new engine's ntfy pushes, the guard that keeps every
   instance but the live one off the owner's real topic, and `engine:push`.
+- [The website's numbers](website-numbers.md): the real counts the public website shows, where
+  each comes from, the weekly issue that refreshes them and how a page shows one.
 - [Engine report](engine-report.md): the daily report from the mirror's tables, printed, stored and
   pushed each morning, and `engine:report`.
 - [Engine asks](engine-asks.md): what waits on the owner, from an ended run's answer and

@@ -65,6 +65,8 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `mpa:dev`, `mpa:build`       | Starts or builds the public website                                                             |
 | `mpa:start`, `mpa:check`     | Serves the built website, or checks it                                                          |
 | `changelog`                  | Reads the git history into `apps/mpa/changelog.json` for `/changelog`                           |
+| `website:numbers`            | Rewrites `apps/mpa/numbers.json`, the website's counts of runs, merged PRs and their cost, read only ([guide](website-numbers.md)) |
+| `website:numbers-issue`      | Opens this week's issue to refresh those numbers, or updates the open one ([guide](website-numbers.md#the-weekly-issue)) |
 | `lighthouse`                 | Measures the built website against its Lighthouse budget                                        |
 | **Operate**                  |                                                                                                 |
 | `deploy`                     | Copies the production files to the server and starts them ([deploy](deploy.md))                 |
