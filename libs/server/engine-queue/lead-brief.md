@@ -203,7 +203,10 @@ $100 spent, without hurting quality. `agent-run` below is
   validation and no layout, so its tests pass on these bugs.
 - Brief every implementer of a change a person sees to walk each changed screen in Chromium before
   review, at 390 and 360 px, in English and in Arabic (or the app's other right-to-left
-  language), because the design gate keeps rejecting what this walk shows. On the walk it checks:
+  language), because the design gate keeps rejecting what this walk shows. To look at a screen,
+  it runs `deno task screens <route>` (`--admin` for the admin app) where the repository has that
+  task, and never writes a temporary walk spec, because writing one for each screen costs a run
+  about 40 minutes. On the walk it checks:
   - every interpolated name, number, sum or duration reads whole and in order in Arabic, and a
     zero or plural form is chosen from the number, never from its formatted digits;
   - every label and hint state, every empty and offline state, and each state the screen had
@@ -212,6 +215,9 @@ $100 spent, without hurting quality. `agent-run` below is
 - Brief every implementer of a change a person sees to list in its report each line of the spec
   with the `file:line` that meets it, or the departure and why, because a spec line claimed as
   done without one costs a design fix round.
+- Brief every implementer of a demo video to run its recipe's browser steps once against the dev
+  stack before the full recording, because a recording that dies on a stale step loses its whole
+  length.
 - Before a design spec or a brief names a control style (a button variant, a size), grep the
   library for that variant. When it is missing, the spec says so and the library change is the
   issue's first step (a library child, below), because an app PR cannot merge on a variant no
