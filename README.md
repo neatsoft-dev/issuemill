@@ -36,6 +36,11 @@ deno task test libs/ui/notes.test.tsx # one test file, with its group's grants
 [docs/development.md](docs/development.md) lists every task. [AGENTS.md](AGENTS.md) holds the rules
 for working here, and [docs/products.md](docs/products.md) how Seed's later changes arrive.
 
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) says how. Your first pull request asks you to sign the
+[contributor licence agreement](CLA.md) once, by a comment.
+
 ## Licence
 
 Ringmaster is licensed under the [GNU AGPL-3.0](LICENSE). It is built on Seed, whose code keeps its
