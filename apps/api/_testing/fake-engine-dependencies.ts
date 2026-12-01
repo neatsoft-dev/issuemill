@@ -1,0 +1,39 @@
+/**
+ * The one {@link EngineHandlerDependencies} the tests build from: a new required member gets its
+ * default here, so no test that does not use it changes.
+ *
+ * @module
+ */
+import type { EngineHandlerDependencies } from "../features/engine/handlers.ts"
+
+/** A port the test did not give: it fails the call, naming the port. */
+const missing = (name: string) => () => Promise.reject(new Error(`no ${name} in this test`))
+
+/** The engine's write handlers' dependencies with `over` in place of ports that fail every call. */
+export function fakeEngineDependencies(
+  over: Partial<EngineHandlerDependencies> = {},
+): EngineHandlerDependencies {
+  return {
+    addProject: missing(`addProject`),
+    answer: missing(`answer`),
+    messageRun: missing(`messageRun`),
+    projectGroupOf: missing(`projectGroupOf`),
+    roleOf: missing(`roleOf`),
+    scopeOf: missing(`scopeOf`),
+    sendChat: missing(`sendChat`),
+    setAccountGroup: missing(`setAccountGroup`),
+    setCeiling: missing(`setCeiling`),
+    setGroupLimit: missing(`setGroupLimit`),
+    setLeadLimit: missing(`setLeadLimit`),
+    setLoadLimits: missing(`setLoadLimits`),
+    setPause: missing(`setPause`),
+    setPriorities: missing(`setPriorities`),
+    setProjectAccount: missing(`setProjectAccount`),
+    setProjectGroup: missing(`setProjectGroup`),
+    setProjectLive: missing(`setProjectLive`),
+    setProjectStop: missing(`setProjectStop`),
+    stopRun: missing(`stopRun`),
+    undoAnswer: missing(`undoAnswer`),
+    ...over,
+  }
+}

@@ -23,6 +23,7 @@ import { type EngineDeps, finish, start } from "@server/engine-runs/lifecycle.ts
 import { DEFAULT_ACCOUNT, RunMode } from "@domain/engine"
 import { runFiles, RunStatus } from "@server/engine-runs/run.ts"
 import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
+import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import { resultLine } from "@server/engine-runs/testing/sample.ts"
 import { accountInGroup, ENGINE_GROUP, engineGroup } from "./engine-groups.ts"
@@ -82,26 +83,12 @@ const rows = (sql: postgres.Sql) =>
 
 /** The engine over fakes; it never runs claude and its pusher fails the test. */
 function engine(sql: postgres.Sql, files = fakeFiles()): EngineDeps {
-  return {
-    sql,
-    runner: fakeRunner(),
+  return fakeEngineDeps(sql, {
     files,
-    exec: () => Promise.reject(new Error(`no claude in these tests`)),
-    accountToken: () => Promise.resolve(`fake-token`),
     now: () => T0,
-    sleep: () => Promise.resolve(),
     env: { get: (name) => name === `SERVICE_RESULT` ? `success` : undefined },
     runsDir: RUNS_DIR,
-    self: [`/usr/bin/deno`, `run`, `engine-run.ts`],
-    engineEnv: {},
-    log: () => {},
-    settle: () => Promise.resolve(),
-    shuttingDown: () => Promise.resolve(false),
-    bootedAt: () => Promise.resolve(null),
-    binDir: `/repo/infra/bin`,
-    docker: () => Promise.resolve({ success: true, code: 0, stdout: ``, stderr: `` }),
-    push: () => Promise.reject(new Error(`no push in these tests`)),
-  }
+  })
 }
 
 /**

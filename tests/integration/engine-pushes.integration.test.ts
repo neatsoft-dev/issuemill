@@ -9,7 +9,7 @@ import { RunMode } from "@domain/engine"
 import { RunEventKind, runFiles } from "@server/engine-runs/run.ts"
 import { getRun, runEvents } from "@server/engine-runs/store.ts"
 import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
-import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
+import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { ANSWER, resultLine, spendLine } from "@server/engine-runs/testing/sample.ts"
 import { GOOD_PER_DAY, type Push, PushKind } from "@server/engine-pushes/push.ts"
 import { pusher, sendPush } from "@server/engine-pushes/send.ts"
@@ -69,24 +69,11 @@ function world(sql: postgres.Sql, settings: Record<string, string> = TEST_TOPIC)
   const env = new Map(Object.entries({ HOME: `/home/owner`, ...settings }))
   const now = () => new Date(clock.at)
   const reader = { get: (name: string) => env.get(name) }
-  const deps: EngineDeps = {
-    sql,
-    runner: fakeRunner(),
+  const deps = fakeEngineDeps(sql, {
     files,
-    exec: () => Promise.reject(new Error(`no claude in these tests`)),
-    accountToken: () => Promise.resolve(`fake-token`),
     now,
-    sleep: () => Promise.resolve(),
     env: reader,
     runsDir: RUNS_DIR,
-    self: [`/usr/bin/deno`, `run`, `engine-run.ts`],
-    engineEnv: {},
-    log: () => {},
-    settle: () => Promise.resolve(),
-    shuttingDown: () => Promise.resolve(false),
-    bootedAt: () => Promise.resolve(null),
-    binDir: `/repo/infra/bin`,
-    docker: () => Promise.resolve({ success: true, code: 0, stdout: ``, stderr: `` }),
     push: pusher({
       sql,
       env: reader,
@@ -96,7 +83,7 @@ function world(sql: postgres.Sql, settings: Record<string, string> = TEST_TOPIC)
       readAccounts: () => Promise.resolve(ACCOUNTS),
       scan: () => Promise.resolve(true),
     }),
-  }
+  })
   return { deps, ntfy, files, clock, env }
 }
 

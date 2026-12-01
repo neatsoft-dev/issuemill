@@ -29,9 +29,9 @@ import {
 import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
-import { type EngineDeps, start } from "@server/engine-runs/lifecycle.ts"
+import { start } from "@server/engine-runs/lifecycle.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
-import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
+import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import { applyMigrations } from "./migrations.ts"
 import { onAccount } from "./engine-groups.ts"
@@ -236,26 +236,12 @@ Deno.test(`a start the index refuses gives its item back and the next decision g
     await queued(sql, OTHER_ISSUE)
     const first = await newRun(sql, { issue: ISSUE })
     const runner = fakeRunner()
-    const engine: EngineDeps = {
-      sql,
+    const engine = fakeEngineDeps(sql, {
       runner,
-      files: fakeFiles(),
-      exec: () => Promise.reject(new Error(`no process runs here`)),
-      accountToken: () => Promise.resolve(`fake-token`),
       now: () => NOW,
-      sleep: () => Promise.resolve(),
-      env: { get: () => undefined },
-      runsDir: `/state/runs`,
       self: [`/usr/bin/deno`],
-      engineEnv: {},
       push: () => Promise.resolve({ sent: false, detail: `no pushes in these tests` }),
-      settle: () => Promise.resolve(),
-      shuttingDown: () => Promise.resolve(false),
-      bootedAt: () => Promise.resolve(null),
-      binDir: `/repo/infra/bin`,
-      docker: () => Promise.resolve({ success: true, code: 0, stdout: ``, stderr: `` }),
-      log: () => {},
-    }
+    })
     const log: string[] = []
     const deps: StarterDeps = {
       oldEngineState: () => Promise.resolve(`inactive\n`),
@@ -302,26 +288,12 @@ Deno.test(`a plan decision records a running planning run that takes a lead slot
   await withSchema(async (sql) => {
     await liveFinancy(sql, 1)
     const runner = fakeRunner()
-    const engine: EngineDeps = {
-      sql,
+    const engine = fakeEngineDeps(sql, {
       runner,
-      files: fakeFiles(),
-      exec: () => Promise.reject(new Error(`no process runs here`)),
-      accountToken: () => Promise.resolve(`fake-token`),
       now: () => NOW,
-      sleep: () => Promise.resolve(),
-      env: { get: () => undefined },
-      runsDir: `/state/runs`,
       self: [`/usr/bin/deno`],
-      engineEnv: {},
       push: () => Promise.resolve({ sent: false, detail: `no pushes in these tests` }),
-      settle: () => Promise.resolve(),
-      shuttingDown: () => Promise.resolve(false),
-      bootedAt: () => Promise.resolve(null),
-      binDir: `/repo/infra/bin`,
-      docker: () => Promise.resolve({ success: true, code: 0, stdout: ``, stderr: `` }),
-      log: () => {},
-    }
+    })
     const log: string[] = []
     const deps: StarterDeps = {
       oldEngineState: () =>

@@ -8,13 +8,12 @@ import { RunMode } from "@domain/engine"
 import { ghCli } from "@server/engine-queue/github.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { main as agentRun, USAGE } from "@server/engine-runs/agent-run.ts"
-import { type EngineDeps, start } from "@server/engine-runs/lifecycle.ts"
+import { start } from "@server/engine-runs/lifecycle.ts"
 import { type Push, PushKind, type PushOutcome } from "@server/engine-pushes/push.ts"
 import type { Pusher } from "@server/engine-pushes/send.ts"
 import { sendRunPushes } from "@server/engine-runs/push-request.ts"
 import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
-import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
-import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
+import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { applyMigrations } from "./migrations.ts"
 
 /**
@@ -57,26 +56,7 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
 
 /** Starts a run over fakes and answers its id. */
 async function aRun(sql: postgres.Sql): Promise<string> {
-  const deps: EngineDeps = {
-    sql,
-    runner: fakeRunner(),
-    files: fakeFiles(),
-    exec: () => Promise.reject(new Error(`no claude in these tests`)),
-    accountToken: () => Promise.resolve(`fake-token`),
-    now: () => T0,
-    sleep: () => Promise.resolve(),
-    env: { get: () => undefined },
-    runsDir: `/state/runs`,
-    self: [`/usr/bin/deno`, `run`, `engine-run.ts`],
-    engineEnv: {},
-    log: () => {},
-    settle: () => Promise.resolve(),
-    shuttingDown: () => Promise.resolve(false),
-    bootedAt: () => Promise.resolve(null),
-    binDir: `/repo/infra/bin`,
-    docker: () => Promise.resolve({ success: true, code: 0, stdout: ``, stderr: `` }),
-    push: () => Promise.reject(new Error(`no push in these tests`)),
-  }
+  const deps = fakeEngineDeps(sql, { now: () => T0 })
   const outcome = await start(deps, {
     name: `sample`,
     mode: RunMode.Read,

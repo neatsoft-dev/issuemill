@@ -24,6 +24,7 @@ import { setLoadLimits } from "@server/engine-settings/load-limits.ts"
 import { setPriorities } from "@server/engine-settings/priorities.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { buildAuthData } from "../../apps/api/_testing/fake-auth.ts"
+import { fakeEngineDependencies } from "../../apps/api/_testing/fake-engine-dependencies.ts"
 import {
   API_URL,
   mountRoute,
@@ -68,7 +69,6 @@ import {
   createEngineProjectStopHandler,
   createEngineRunMessageHandler,
   createEngineRunStopHandler,
-  type EngineHandlerDependencies,
 } from "../../apps/api/features/engine/handlers.ts"
 import { createEngineOperations } from "../../apps/api/features/engine/operations.ts"
 import { createCallRoute } from "../../apps/api/routes/call.ts"
@@ -104,7 +104,7 @@ export function engineCalls(
   const bus = new CommandBus()
   bus.use(createSessionGate([]))
   bus.use(createIdempotencyMiddleware({ store: new PostgresIdempotencyStore(app) }))
-  const dependencies: EngineHandlerDependencies = {
+  const dependencies = fakeEngineDependencies({
     roleOf: (id) => liveUserRole(app, id),
     answer: (input, actor) => answerRow(app, input, actor),
     undoAnswer: (id, actor) => undoAnswer(app, id, actor),
@@ -132,7 +132,7 @@ export function engineCalls(
     setLoadLimits: (value, expected, actor) => setLoadLimits(app, value, expected, actor),
     setPriorities: (value, expected, actor, at) => setPriorities(app, value, expected, actor, at),
     now,
-  }
+  })
   bus.register(EngineAnswerCommand, createEngineAnswerHandler(dependencies))
   bus.register(EngineAnswerUndoCommand, createEngineAnswerUndoHandler(dependencies))
   bus.register(EngineRunStopCommand, createEngineRunStopHandler(dependencies))

@@ -69,25 +69,6 @@ import type {
 
 /** What the engine's write handlers need from the app: the live role and the engine's writes. */
 export interface EngineHandlerDependencies {
-  /** The role of the live, unblocked person `userId`; `null` when there is none. */
-  roleOf(userId: number): Promise<UserRole | null>
-  /** Stores an answer to one "Needs you" row, with its audit row. */
-  answer(input: AnswerInput, actor: AnswerActor): Promise<AnswerOutcome>
-  /** Undoes the live answer `id`, with its audit row. */
-  undoAnswer(id: string, actor: AnswerActor): Promise<UndoOutcome>
-  /** Asks run `id` to stop at `at`, gracefully or now, with its audit row. */
-  stopRun(id: string, now: boolean, actor: AnswerActor, at: Date): Promise<AskStopOutcome>
-  /** Records the trimmed message `text` to run `id` at `at`, with its audit row. */
-  messageRun(id: string, text: string, actor: AnswerActor, at: Date): Promise<SendMessageOutcome>
-  /** Records the chat question `question` at `at`, with its audit row. */
-  sendChat(question: ChatQuestion, actor: AnswerActor, at: Date): Promise<SendChatOutcome>
-  /**
-   * What person `userId` may see and change (docs/engine-projects.md, "Groups"): the live groups
-   * they are a member of, and what belongs to no group when they are an administrator.
-   */
-  scopeOf(userId: number): Promise<GroupScope>
-  /** The group of project `name` now; `null` when it has none, or no project has the name. */
-  projectGroupOf(name: string): Promise<string | null>
   /**
    * Registers a valid repository name as `spy4x/<name>` on `account`, in that account's group,
    * with its audit row; an account of a group outside `scope` is not on offer.
@@ -98,17 +79,22 @@ export interface EngineHandlerDependencies {
     actor: AnswerActor,
     scope: GroupScope,
   ): Promise<AddProjectOutcome>
+  /** Stores an answer to one "Needs you" row, with its audit row. */
+  answer(input: AnswerInput, actor: AnswerActor): Promise<AnswerOutcome>
+  /** Records the trimmed message `text` to run `id` at `at`, with its audit row. */
+  messageRun(id: string, text: string, actor: AnswerActor, at: Date): Promise<SendMessageOutcome>
+  now?: () => Date
+  /** The group of project `name` now; `null` when it has none, or no project has the name. */
+  projectGroupOf(name: string): Promise<string | null>
+  /** The role of the live, unblocked person `userId`; `null` when there is none. */
+  roleOf(userId: number): Promise<UserRole | null>
   /**
-   * Sets a project's account to `value`, one of its group's, when it is `expected` now, with its
-   * audit row; a project outside `scope` is not found.
+   * What person `userId` may see and change (docs/engine-projects.md, "Groups"): the live groups
+   * they are a member of, and what belongs to no group when they are an administrator.
    */
-  setProjectAccount(
-    name: string,
-    value: string,
-    expected: string,
-    actor: AnswerActor,
-    scope: GroupScope,
-  ): Promise<SetAccountOutcome>
+  scopeOf(userId: number): Promise<GroupScope>
+  /** Records the chat question `question` at `at`, with its audit row. */
+  sendChat(question: ChatQuestion, actor: AnswerActor, at: Date): Promise<SendChatOutcome>
   /** Assigns or moves `account` to `group` when its group is `expected` now, with its audit row. */
   setAccountGroup(
     account: string,
@@ -117,22 +103,8 @@ export interface EngineHandlerDependencies {
     actor: AnswerActor,
     scope: GroupScope,
   ): Promise<SetAccountGroupOutcome>
-  /** Moves project `name` to `group` on `account` when its group is `expected` now. */
-  setProjectGroup(
-    name: string,
-    group: string,
-    account: string,
-    expected: string | null,
-    actor: AnswerActor,
-    scope: GroupScope,
-  ): Promise<SetProjectGroupOutcome>
-  /** Sets a project's lead limit to `value` when it is `expected` now, with its audit row. */
-  setLeadLimit(
-    name: string,
-    value: number,
-    expected: number,
-    actor: AnswerActor,
-  ): Promise<SetLeadLimitOutcome>
+  /** Sets the own lead ceiling to `value` (0 for none) when it is `expected` now. */
+  setCeiling(value: number, expected: number, actor: AnswerActor): Promise<SetCeilingOutcome>
   /**
    * Sets the daily limit of `group` to `value` when it is `expected` now, with its audit row,
    * the group's spend read at `at`; a group outside `scope` is not found.
@@ -145,6 +117,19 @@ export interface EngineHandlerDependencies {
     scope: GroupScope,
     at: Date,
   ): Promise<SetGroupLimitOutcome>
+  /** Sets a project's lead limit to `value` when it is `expected` now, with its audit row. */
+  setLeadLimit(
+    name: string,
+    value: number,
+    expected: number,
+    actor: AnswerActor,
+  ): Promise<SetLeadLimitOutcome>
+  /** Sets the own load-hold limits to `value` when they are `expected` now. */
+  setLoadLimits(
+    value: LoadLimits,
+    expected: LoadLimits,
+    actor: AnswerActor,
+  ): Promise<SetLoadLimitsOutcome>
   /**
    * Pauses for the reason `value` until `until` (`null`: no end), or resumes on `null`, when the
    * reason in force at `at` is `expected`.
@@ -156,6 +141,33 @@ export interface EngineHandlerDependencies {
     until: Date | null,
     at: Date,
   ): Promise<SetPauseOutcome>
+  /** Sets the own project priorities to `value` when the ones in force at `at` are `expected`. */
+  setPriorities(
+    value: Priorities,
+    expected: Priorities,
+    actor: AnswerActor,
+    at: Date,
+  ): Promise<SetPrioritiesOutcome>
+  /**
+   * Sets a project's account to `value`, one of its group's, when it is `expected` now, with its
+   * audit row; a project outside `scope` is not found.
+   */
+  setProjectAccount(
+    name: string,
+    value: string,
+    expected: string,
+    actor: AnswerActor,
+    scope: GroupScope,
+  ): Promise<SetAccountOutcome>
+  /** Moves project `name` to `group` on `account` when its group is `expected` now. */
+  setProjectGroup(
+    name: string,
+    group: string,
+    account: string,
+    expected: string | null,
+    actor: AnswerActor,
+    scope: GroupScope,
+  ): Promise<SetProjectGroupOutcome>
   /** Sets a project live, or back to shadow on `false`, with its audit row. */
   setProjectLive(name: string, live: boolean, actor: AnswerActor): Promise<SetProjectLiveOutcome>
   /** Stops a project for the reason `value`, or clears its stop on `null`, when it is `expected`. */
@@ -165,22 +177,10 @@ export interface EngineHandlerDependencies {
     expected: string | null,
     actor: AnswerActor,
   ): Promise<SetProjectStopOutcome>
-  /** Sets the own lead ceiling to `value` (0 for none) when it is `expected` now. */
-  setCeiling(value: number, expected: number, actor: AnswerActor): Promise<SetCeilingOutcome>
-  /** Sets the own load-hold limits to `value` when they are `expected` now. */
-  setLoadLimits(
-    value: LoadLimits,
-    expected: LoadLimits,
-    actor: AnswerActor,
-  ): Promise<SetLoadLimitsOutcome>
-  /** Sets the own project priorities to `value` when the ones in force at `at` are `expected`. */
-  setPriorities(
-    value: Priorities,
-    expected: Priorities,
-    actor: AnswerActor,
-    at: Date,
-  ): Promise<SetPrioritiesOutcome>
-  now?: () => Date
+  /** Asks run `id` to stop at `at`, gracefully or now, with its audit row. */
+  stopRun(id: string, now: boolean, actor: AnswerActor, at: Date): Promise<AskStopOutcome>
+  /** Undoes the live answer `id`, with its audit row. */
+  undoAnswer(id: string, actor: AnswerActor): Promise<UndoOutcome>
 }
 
 const Uuid = type(`string.uuid`)

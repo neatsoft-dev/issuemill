@@ -60,13 +60,8 @@ export interface EngineOperationDependencies {
 }
 
 /**
- * The engine's writes: `engine.answer`, `engine.answer.undo` and `engine.run.stop` from Now and a
- * project's page, and `engine.project.add` and `engine.project.lead-limit`
- * from the Projects, project and Limits pages, `engine.pause.set`, `engine.project.live` and
- * `engine.ceiling.set` and `engine.load_limits.set` from the Limits page, `engine.priorities.set`
- * from the Priorities page, `engine.account.group` and `engine.group.limit` from the Limits page
- * and `engine.project.group` from a project's page, and `engine.project.stop`, `engine.run.message`
- * and `engine.chat.send`, which have no page yet. Each is a command, so a retry with its
+ * The engine's writes, one per {@link EngineOperationDependencies} port, each sent by the page that
+ * shows what it changes, if any. Each is a command, so a retry with its
  * idempotency key runs once. The payload is passed on unread: the handler checks the role first,
  * then the payload (`handlers.ts`).
  */

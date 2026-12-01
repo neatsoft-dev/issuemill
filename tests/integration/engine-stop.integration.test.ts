@@ -10,9 +10,10 @@ import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
 import { createOldEngine, insertSample, RUN_ID } from "@server/engine-mirror/testing/old-engine.ts"
 import { readEngineRun } from "@server/engine-run/read-run.ts"
-import { type EngineDeps, stopCheck } from "@server/engine-runs/lifecycle.ts"
+import { stopCheck } from "@server/engine-runs/lifecycle.ts"
 import { GRACEFUL_STOP_SEC, RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
 import { closeRun, insertRun } from "@server/engine-runs/store.ts"
+import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
@@ -281,13 +282,7 @@ Deno.test(`no stop reaches the old instance: a running run of the mirror answers
     // A supervisor's stop check on that id finds no request, so the runner is never called.
     const runner = fakeRunner()
     const files = fakeFiles()
-    const deps = {
-      sql,
-      runner,
-      files,
-      runsDir: `/state/runs`,
-      now: () => NOW,
-    } as unknown as EngineDeps
+    const deps = fakeEngineDeps(sql, { runner, files, now: () => NOW })
     await stopCheck(deps, RUN_ID, { written: false })
     expect(runner.stopped).toEqual([])
     expect(files.files.size).toBe(0)

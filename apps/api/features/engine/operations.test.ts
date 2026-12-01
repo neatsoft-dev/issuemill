@@ -21,6 +21,7 @@ import { ApiTokenError } from "@domain/api-tokens"
 import type { ChatQuestion } from "@server/engine-runs/chat-request.ts"
 import { buildAuthData } from "../../_testing/fake-auth.ts"
 import { apiError } from "../../_testing/api-error.ts"
+import { fakeEngineDependencies } from "../../_testing/fake-engine-dependencies.ts"
 import {
   API_URL,
   crossSiteHeaders,
@@ -170,7 +171,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
   const bus = new CommandBus()
   bus.use(createSessionGate([]))
   bus.use(createIdempotencyMiddleware({ store: new MemoryIdempotencyStore({}) }))
-  const dependencies = {
+  const dependencies = fakeEngineDependencies({
     roleOf: () => Promise.resolve(role),
     now: () => NOW,
     scopeOf: () =>
@@ -409,7 +410,7 @@ function harness(role: UserRole | null = UserRole.ADMIN, failing = false, signed
       priorities = value
       return Promise.resolve({ outcome: `set` as const, change })
     },
-  }
+  })
   bus.register(EngineAnswerCommand, createEngineAnswerHandler(dependencies))
   bus.register(EngineAnswerUndoCommand, createEngineAnswerUndoHandler(dependencies))
   bus.register(EngineRunStopCommand, createEngineRunStopHandler(dependencies))

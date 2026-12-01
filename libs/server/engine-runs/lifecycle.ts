@@ -59,33 +59,39 @@ import {
 
 /** Everything that touches the machine, injected so the tests run none of it. */
 export interface EngineDeps {
-  sql: postgres.Sql
-  runner: Runner
-  files: RunFilesPort
-  /**
-   * Runs a command to its end in exactly the environment `env`, nothing inherited: the
-   * supervisor's `claude`. The environment never shows on a command line.
-   */
-  exec(argv: string[], env: Record<string, string>): Promise<RunCommandResult>
   /**
    * The sign-in token of Claude account `account` (an `AccountName`), read from its file on the
    * host when asked; `null` when the file is missing or empty. Never logged, stored or printed.
    */
   accountToken(account: string): Promise<string | null>
-  now(): Date
-  /** Waits `ms`, or less when `signal` aborts. */
-  sleep(ms: number, signal?: AbortSignal): Promise<void>
+  /** The docker shim's folder (`infra/bin`), first on every run's `PATH`. */
+  binDir: string
+  /** When the machine booted, or `null` when it cannot say. */
+  bootedAt(): Promise<Date | null>
+  /**
+   * Runs `docker` with these arguments and never throws (`runCommand`'s shape): `finish` removes
+   * the run's containers with it.
+   */
+  docker(args: string[]): Promise<RunCommandResult>
+  /** Variables the engine's own commands in a unit need: where Postgres is, the runs folder. */
+  engineEnv: Record<string, string>
   env: EnvReader
+  /**
+   * Runs a command to its end in exactly the environment `env`, nothing inherited: the
+   * supervisor's `claude`. The environment never shows on a command line.
+   */
+  exec(argv: string[], env: Record<string, string>): Promise<RunCommandResult>
+  files: RunFilesPort
+  /** Writes one line to the engine's log (the unit's journal); never throws. */
+  log(line: string): void
+  now(): Date
+  /** Sends one push to the engine's topic; never throws (`@server/engine-pushes/send.ts`). */
+  push: Pusher
+  runner: Runner
   /** The folder of every run's files. */
   runsDir: string
   /** The engine's own command line before its subcommand; its first word is an absolute path. */
   self: string[]
-  /** Variables the engine's own commands in a unit need: where Postgres is, the runs folder. */
-  engineEnv: Record<string, string>
-  /** Sends one push to the engine's topic; never throws (`@server/engine-pushes/send.ts`). */
-  push: Pusher
-  /** Writes one line to the engine's log (the unit's journal); never throws. */
-  log(line: string): void
   /**
    * Applies an ended run's answer to the queue item it claimed, or a planning run's to its
    * repository's queue (`@server/engine-queue/settle.ts`).
@@ -93,15 +99,9 @@ export interface EngineDeps {
   settle(run: Run): Promise<void>
   /** Whether systemd, of the machine or of this user, is stopping: a reboot, shutdown or logout. */
   shuttingDown(): Promise<boolean>
-  /** When the machine booted, or `null` when it cannot say. */
-  bootedAt(): Promise<Date | null>
-  /** The docker shim's folder (`infra/bin`), first on every run's `PATH`. */
-  binDir: string
-  /**
-   * Runs `docker` with these arguments and never throws (`runCommand`'s shape): `finish` removes
-   * the run's containers with it.
-   */
-  docker(args: string[]): Promise<RunCommandResult>
+  /** Waits `ms`, or less when `signal` aborts. */
+  sleep(ms: number, signal?: AbortSignal): Promise<void>
+  sql: postgres.Sql
 }
 
 /** A command's outcome: its exit code and the one JSON value it prints. */

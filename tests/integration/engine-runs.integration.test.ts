@@ -53,6 +53,7 @@ import {
 } from "@server/engine-runs/store.ts"
 import { type FakeFiles, fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { type FakeRunner, fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
+import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import {
   ANSWER,
   RATE_LIMIT_LINE,
@@ -168,8 +169,7 @@ function world(sql: postgres.Sql): World {
       stderr: ``,
     }),
   }
-  const deps: EngineDeps = {
-    sql,
+  const deps = fakeEngineDeps(sql, {
     runner,
     files,
     exec(argv, childEnv) {
@@ -192,7 +192,6 @@ function world(sql: postgres.Sql): World {
     },
     env: { get: (name) => env.get(name) },
     runsDir: RUNS_DIR,
-    self: [`/usr/bin/deno`, `run`, `engine-run.ts`],
     engineEnv: { DB_HOST: `127.0.0.1` },
     push(push, runId) {
       pushed.push([push, runId])
@@ -213,7 +212,7 @@ function world(sql: postgres.Sql): World {
       docker.calls.push(args)
       return Promise.resolve(docker.answer(args))
     },
-  }
+  })
   return {
     deps,
     runner,

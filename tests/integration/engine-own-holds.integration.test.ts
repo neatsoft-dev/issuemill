@@ -18,11 +18,10 @@ import { tick } from "@server/engine-queue/tick.ts"
 import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { conditions, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
-import { type EngineDeps, start } from "@server/engine-runs/lifecycle.ts"
+import { start } from "@server/engine-runs/lifecycle.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { getRun } from "@server/engine-runs/store.ts"
-import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
-import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
+import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { applyMigrations } from "./migrations.ts"
 import { onAccount } from "./engine-groups.ts"
 
@@ -410,26 +409,11 @@ Deno.test(`the starter marks a finishing start's run, and leaves a first run unm
         VALUES (${uuidV7()}, ${`${FINANCY}#${n}`}, 'financy', 'Fix it', 'p1', ${n}, 1, ${NOW},
           ${NOW})`
     }
-    const engine: EngineDeps = {
-      sql,
-      runner: fakeRunner(),
-      files: fakeFiles(),
-      exec: () => Promise.reject(new Error(`no process runs here`)),
-      accountToken: () => Promise.resolve(`fake-token`),
+    const engine = fakeEngineDeps(sql, {
       now: () => NOW,
-      sleep: () => Promise.resolve(),
-      env: { get: () => undefined },
-      runsDir: `/state/runs`,
-      binDir: `/repo/infra/bin`,
-      docker: () => Promise.resolve({ success: true, code: 0, stdout: ``, stderr: `` }),
       self: [`/usr/bin/deno`],
-      engineEnv: {},
       push: () => Promise.resolve({ sent: false, detail: `no pushes in these tests` }),
-      settle: () => Promise.resolve(),
-      shuttingDown: () => Promise.resolve(false),
-      bootedAt: () => Promise.resolve(null),
-      log: () => {},
-    }
+    })
     const deps: StarterDeps = {
       oldEngineState: () => Promise.resolve(`inactive\n`),
       deployRefusal: () => Promise.resolve(null),
