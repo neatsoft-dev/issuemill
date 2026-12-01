@@ -597,26 +597,32 @@ function Today(
         heldGroups={heldGroups(overview.banner).length}
         dataE2E="now-group-limits"
       />
-      {merged
-        ? (
-          <p class="flex flex-col gap-1 text-sm" data-e2e="now-merged">
-            <span class="font-medium">{T.merged7}</span>
-            <span>
-              <span class="font-semibold">{merged.value}</span> · {merged.sub}
-            </span>
-          </p>
-        )
-        : null}
-      <p class="text-sm sm:col-span-2">
-        <Link
-          href={RINGMASTER_PATHS.digests}
-          navigate={navigate}
-          class={`${LINK} ${TAP} inline-flex items-center`}
-          data-e2e="now-digests"
-        >
-          {T.digests}
-        </Link>
-      </p>
+      {
+        /* The digests link sits under the ratio, not on a row of its own, so 36 things that need
+          the owner still fit one 1440 × 900 screen (e2e/dashboard.e2e.ts). */
+      }
+      <div class="flex flex-col gap-4">
+        {merged
+          ? (
+            <p class="flex flex-col gap-1 text-sm" data-e2e="now-merged">
+              <span class="font-medium">{T.merged7}</span>
+              <span>
+                <span class="font-semibold">{merged.value}</span> · {merged.sub}
+              </span>
+            </p>
+          )
+          : null}
+        <p class="text-sm">
+          <Link
+            href={RINGMASTER_PATHS.digests}
+            navigate={navigate}
+            class={`${LINK} ${TAP} inline-flex items-center`}
+            data-e2e="now-digests"
+          >
+            {T.digests}
+          </Link>
+        </p>
+      </div>
     </div>
   )
 }

@@ -17,7 +17,8 @@ import { signUpWithCode } from "./fixtures/sign-up.ts"
 const appBase = "http://app.localhost"
 const headers = { origin: appBase, "sec-fetch-site": "same-origin" }
 const password = "Passw0rd!"
-const OPERATOR = 2
+/** Admin: an operator sees only its groups' projects, and the e2e runs belong to none. */
+const ADMIN = 4
 
 /** The WCAG A and AA rules axe-core checks a page against. */
 const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
@@ -42,8 +43,8 @@ async function violationsInMain(page: Page): Promise<string[]> {
 const overflow = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
 
-/** Signs up `email` as a person, then makes them an operator; they are signed out after. */
-async function signUpOperator(request: APIRequestContext, email: string): Promise<void> {
+/** Signs up `email` as a person, then makes them an admin; they are signed out after. */
+async function signUpAdmin(request: APIRequestContext, email: string): Promise<void> {
   const signedUp = await signUpWithCode(request, `${appBase}/api/auth/password/sign-up`, {
     headers,
     data: { email, password },
@@ -52,7 +53,7 @@ async function signUpOperator(request: APIRequestContext, email: string): Promis
   const signedOut = await request.post(`${appBase}/api/auth/sign-out`, { headers })
   expect(signedOut.ok(), await signedOut.text()).toBe(true)
   const promoted = await request.post(`${appBase}/api/test/set-role`, {
-    data: { login: email, role: OPERATOR },
+    data: { login: email, role: ADMIN },
   })
   expect(promoted.ok(), await promoted.text()).toBe(true)
 }
@@ -96,7 +97,7 @@ test.describe("the operator's Now", () => {
     const email = `e2e-dashboard-${uuidV7().slice(-8)}@example.com`
     const tag = uuidV7().slice(-8)
     try {
-      await signUpOperator(request, email)
+      await signUpAdmin(request, email)
       // A run going and an issue waiting, so both lists have rows when axe-core reads the page.
       await addSeedRun(request, { activity: `e2e`, issue: nextIssue(), title: `Going ${tag}` })
       await addSeedRun(request, { issue: nextIssue(), title: `Waiting ${tag}`, blocked: true })
@@ -151,7 +152,7 @@ test.describe("the operator's Now", () => {
     const email = `e2e-now-keys-${uuidV7().slice(-8)}@example.com`
     const tag = uuidV7().slice(-8)
     try {
-      await signUpOperator(request, email)
+      await signUpAdmin(request, email)
       await addSeedRun(request, { activity: `e2e`, issue: nextIssue(), title: `Going ${tag}` })
       for (let i = 0; i < 36; i++) {
         await addSeedRun(request, {
@@ -175,14 +176,17 @@ test.describe("the operator's Now", () => {
       const extra = await page.evaluate(() => {
         const alarms = document.querySelector(`[data-e2e=now-alarms]`)
         const gap = alarms ? parseFloat(getComputedStyle(alarms.parentElement!).rowGap) || 0 : 0
-        return [
-          ...[...document.querySelectorAll(`[data-e2e=now-running-row]`)].slice(1),
-          ...(alarms ? [alarms] : []),
-        ].reduce((sum, element) => sum + element.getBoundingClientRect().height, gap)
+        // From the first running row's bottom to the last one's, so the lines between rows count.
+        const running = [...document.querySelectorAll(`[data-e2e=now-running-row]`)]
+        const rows = running.length < 2 ? 0 : running.at(-1)!.getBoundingClientRect().bottom -
+          running[0].getBoundingClientRect().bottom
+        return rows + (alarms ? alarms.getBoundingClientRect().height + gap : 0)
       })
+      const scroll = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)
       expect(
-        await page.evaluate(() => document.documentElement.scrollHeight - innerHeight) - extra,
-        `Now with 36 things that need the owner and one run going scrolls at 1440 × 900`,
+        scroll - extra,
+        `Now with 36 things that need the owner and one run going scrolls at 1440 × 900 ` +
+          `(${scroll} px, of which ${extra} px are other tests' rows)`,
       ).toBeLessThanOrEqual(0)
 
       const more = page.locator("[data-e2e=now-show-more]")
@@ -196,7 +200,8 @@ test.describe("the operator's Now", () => {
       // Focus landing on the 11th row moved the highlight there, so j and k go on from it over
       // both lists, up to the first running row; Enter opens the run's page.
       const rows = page.locator("[data-e2e=now-running-row], [data-e2e=now-needs-row]")
-      const current = page.locator(`[aria-current="true"]`)
+      // Only the rows: the group picker's sheet marks its current group with `aria-current` too.
+      const current = rows.and(page.locator(`[aria-current="true"]`))
       await expect(needs.nth(10)).toHaveAttribute(`aria-current`, `true`)
       await page.locator("body").click({ position: { x: 1, y: 1 } })
       await page.keyboard.press(`j`)
@@ -222,7 +227,7 @@ test.describe("the operator's Now", () => {
     test.setTimeout(90_000)
     const email = `e2e-project-${uuidV7().slice(-8)}@example.com`
     try {
-      await signUpOperator(request, email)
+      await signUpAdmin(request, email)
       // A run of `seed`, so the project has a page.
       await addSeedRun(request)
       await signIn(page, email, password)
@@ -263,7 +268,7 @@ test.describe("the operator's Now", () => {
     test.setTimeout(60_000)
     const email = `e2e-rail-${uuidV7().slice(-8)}@example.com`
     try {
-      await signUpOperator(request, email)
+      await signUpAdmin(request, email)
       await addSeedRun(request)
       await signIn(page, email, password)
       await gotoApp(page, `/dashboard`, page.locator("[data-e2e=now-title]"))
