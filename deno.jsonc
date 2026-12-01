@@ -216,6 +216,10 @@
       "command": "deno run --no-prompt -E -R -W --allow-run=git,gh ./infra/scripts/engine-experiment.ts",
       "description": "Lands one row in the background lead's experiment log in spy4x/ai-memory by pull request, from a temporary worktree of origin/main; exits 1 with not logged: <reason> (docs/engine-lessons.md)"
     },
+    "engine:facts": {
+      "command": "deno run --no-prompt -E -R -W --allow-run ./infra/scripts/engine-facts.ts",
+      "description": "Runs a PR's Facts commands from the lead's local facts file in its worktree at its head and rewrites the Facts block of its body: <pr-number> <facts-file> [--worktree <dir>] (docs/engine-runs.md)"
+    },
     "engine:retro": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -R -W=$HOME/.local/state/ringmaster-next/runs --allow-run=systemctl,systemd-run ./infra/scripts/engine-retro.ts",
       "description": "Runs the new engine's daily retro: expires lessons, then starts one read-only retro run on its brief unless the old engine may run, the engine is paused, the budget or usage is spent, or a retro started in the last 20 hours (docs/engine-lessons.md)"

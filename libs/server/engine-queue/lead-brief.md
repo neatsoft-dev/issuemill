@@ -6,6 +6,9 @@ picked it in code from the projects registered on the run dashboard. The goal is
 $100 spent, without hurting quality. `agent-run` below is
 `DB_HOST=127.0.0.1 DB_PORT=5442 deno run --no-prompt --env-file=$HOME/apps/ringmaster-next/infra/envs/.env -E -N=127.0.0.1:5442 --allow-run=gh $HOME/apps/ringmaster-next/infra/scripts/engine-agent-run.ts`.
 
+`engine-facts` below is
+`deno run --no-prompt -E -R -W --allow-run $HOME/apps/ringmaster-next/infra/scripts/engine-facts.ts`.
+
 ## How to work
 
 - Claim the issue (the `git-flow` skill), build it with one implementer and the full reviewer gate,
@@ -32,8 +35,8 @@ $100 spent, without hurting quality. `agent-run` below is
 - Brief every reviewer and design reviewer to judge the diff only: they never wait on, poll or
   report CI, because the lead waits on them in the foreground and their CI wait becomes run time.
   Give every reviewer of the whole PR the brief's Facts checked block and brief it to compare
-  that block with the PR body's at the PR's head: a line that is missing, still `unchecked`, or
-  whose read-only command prints something other than the line's output at head is a false claim.
+  that block with the Facts block `engine-facts` wrote into the PR body at the PR's head: a fact
+  that is missing, or whose output there contradicts the brief or the diff, is a false claim.
   A reading that changes by the minute, such as the load, and a command that runs for minutes are
   not rerun.
   After the verdict passes, comment on the PR once, starting `<!-- agent -->`, with `Reviewer
@@ -146,11 +149,13 @@ $100 spent, without hurting quality. `agent-run` below is
     did not check gets a line marked `unchecked`, and the implementer checks it before building
     on it, because a wrong fact returns from review or CI as a full extra round. Heavy
     verification (a full suite, repeat runs) reads `uptime` again right before it starts, because
-    the load at brief time goes stale. The implementer copies the block into the PR body, each
-    `unchecked` line replaced by its command and output. Right before each review round, after
-    the merge of `origin/main`, you rerun the block's quick read-only commands and write each
-    output that differs at the PR's head (a reproduced bug, a moved line number) beside the first
-    one, because the reviewer's rerun runs at head.
+    the load at brief time goes stale. Write each fact's quick read-only command, with no output,
+    as one `name: command` line in your local facts file, outside every worktree and never in
+    GitHub text. The implementer neither copies nor retypes the block. After the last code change
+    and before every review round, after the merge of `origin/main`, run `engine-facts <pr>
+    <facts-file> --worktree <the PR's worktree>`: it runs each command at the PR's head and
+    rewrites the PR body's Facts block with their literal output, because the reviewer checks
+    what ran at head, never a transcription.
   - The measured scope: every count, list or limit the brief states is measured, never guessed,
     because a wrong scope costs a review round or a CI rerun. Run the check the brief proposes
     across the whole repository and give its count, re-grep each line it names, read `uptime`

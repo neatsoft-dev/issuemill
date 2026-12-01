@@ -217,6 +217,50 @@ engine's links, which no longer change, since the old engine is off.
 
 The task may reach only Postgres and run only `gh`.
 
+### Facts
+
+A lead's PR body carries a Facts block: each fact the brief states, the command that checks it and
+what that command printed at the PR's head. `deno task engine:facts` writes it, so no one retypes
+an output (`libs/server/engine-queue/facts.ts`). The lead brief calls the script by its path on the
+live checkout, as `engine-facts`.
+
+```sh
+deno task engine:facts 603 ~/notes/facts-603.txt --worktree ~/sync/code/worktrees/ringmaster/feat/x
+```
+
+The facts file is the lead's own, outside every worktree: one `name: command` per line, the name
+before the first colon; blank lines and lines starting with `#` are skipped.
+
+```text
+# facts for ringmaster#543
+task exists: grep -n engine:facts deno.jsonc
+head: git log -1 --format=%H
+first lines: bash -c 'grep -n BEGIN libs/server/engine-queue/facts.ts | head -3'
+```
+
+The command runs each fact in the worktree (`--worktree`, else the folder it was called from), one
+at a time, each killed after 60 seconds, and writes its name, command, exit code and output, cut to
+40 lines or 3,000 characters and stripped of terminal colours, between `<!-- facts -->` and
+`<!-- /facts -->` in the PR body with `gh pr edit --body-file`. A marker counts only on a line of
+its own, so a sentence that names it is left alone. The first run appends the block; later runs
+replace only what lies between the markers, so the rest of the body stays byte for byte. It prints one line and exits 0 when it
+wrote, 1 with `facts not written: <reason>` when it refused:
+
+- **The facts file is tracked in the worktree.** The PR's own branch would then supply the commands.
+  The commands come only from the lead's local file, never from the PR body or any GitHub text,
+  because running text from GitHub runs someone else's code.
+- **The PR's author is not `spy4x`.** An outside author's PR is never worked on.
+- **The worktree's HEAD is not the PR's head commit, or it has uncommitted changes**, since the
+  output would not be the head's.
+- **A line is not `name: command`, or a command holds an unquoted `|`, `;`, `&`, `<`, `>`, `$` or
+  backtick.** No shell runs a command: it is split into words, `'…'` and `"…"` quoting as a shell
+  would. A fact that needs a pipe is written `bash -c '…'` by the lead, in the local file only.
+- **The secret scan flags a fact**, named in the reason. Every command and output is masked with
+  `scrubCommand` from `@spy4x/platform` first, then each fact passes `gitleaks`, as a push does.
+- **The PR body has broken markers**, or the PR's head or body changed while the facts ran.
+
+A fact whose command fails is written with its exit code: that is a fact too.
+
 ## From the API
 
 The command `engine.run.stop` (`POST /api/call/engine.run.stop` or the socket) with

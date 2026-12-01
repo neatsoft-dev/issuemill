@@ -31,6 +31,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `engine:ask`                 | One ask of the new engine, what waits on the owner; a new decision pushes once ([guide](engine-asks.md)) |
 | `engine:lesson`              | Records or closes a lesson of the new engine ([guide](engine-lessons.md#enginelesson)) |
 | `engine:agent-run`           | What a lead calls `agent-run`: `note`, `link` and `lesson` ([guide](engine-runs.md#inside-a-run)) |
+| `engine:facts`               | Runs a PR's Facts commands from the lead's local file at its head and rewrites its body's Facts block ([guide](engine-runs.md#facts)) |
 | `engine:retro`               | The daily retro: expires lessons, then starts one read-only retro run unless a stop holds ([guide](engine-lessons.md#engineretro)) |
 | `engine:tick`                | One tick: builds the queue, records its decisions, starts nothing ([guide](engine-queue.md)) |
 | `engine:dispatch`            | Runs until stopped: a tick as soon as a lead slot frees, then a lead run for each project off shadow mode while the old engine is stopped ([guide](engine-queue.md#when-a-pass-runs)) |

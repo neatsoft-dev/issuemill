@@ -1,0 +1,353 @@
+/**
+ * `engine:facts <pr> <facts-file>`: runs a pull request's Facts commands in its worktree at its head
+ * commit and rewrites the Facts block of its body with each command's literal output
+ * (docs/engine-runs.md, "Facts"), so no one retypes a Facts line by hand.
+ *
+ * The commands come only from the lead's local facts file, never from the PR body or any GitHub
+ * text: running text from GitHub is running someone else's code. So the file must not be tracked in
+ * the worktree (the PR's own branch would then supply it), and a PR whose author is not the owner
+ * is refused. Each command runs from an argument list, never a shell: a command with an unquoted
+ * `|`, `;`, `&`, `<`, `>`, `$` or backtick is refused, and a lead that needs a pipe writes
+ * `bash -c '…'` itself. Every output is masked by `scrubCommand` and each fact's section passes the
+ * engine's secret scan before anything reaches GitHub; a section the scan flags stops the write and
+ * is named.
+ *
+ * Only the text between {@link BEGIN} and {@link END} changes; the rest of the body stays byte for
+ * byte. A body without the markers gets the block appended.
+ *
+ * @module
+ */
+import { resolve } from "@std/path"
+import { type } from "arktype"
+import type { RunCommandResult } from "@spy4x/platform/server/run-command"
+import { scrubCommand } from "@spy4x/platform/universal/error-reporter"
+import type { SecretScan } from "@server/engine-pushes/scan.ts"
+import { OWNER } from "./plan.ts"
+
+/** The marker that opens the Facts block this command owns. */
+export const BEGIN = `<!-- facts -->`
+
+/** The marker that closes it. */
+export const END = `<!-- /facts -->`
+
+/** How long one fact's command may run before it is killed. */
+export const FACT_TIMEOUT_MS = 60_000
+
+/** How long one `git` or `gh` call may take. */
+export const STEP_TIMEOUT_MS = 60_000
+
+/** The most lines and characters of one fact's output the block keeps. */
+export const MAX_LINES = 40
+export const MAX_CHARS = 3_000
+
+/** How the command is called. */
+export const USAGE = `usage: engine:facts <pr-number> <facts-file> [--worktree <dir>]`
+
+/** Runs a program from an argument list, in `cwd` when given, killed when `signal` aborts. */
+export type FactExec = (
+  argv: string[],
+  options: { signal: AbortSignal; cwd?: string },
+) => Promise<RunCommandResult>
+
+/** What the command needs from the machine. */
+export interface FactsDeps {
+  exec: FactExec
+  readText(path: string): Promise<string>
+  /** Writes `text` to a new private file and answers its path. */
+  writeTemp(text: string): Promise<string>
+  remove(path: string): Promise<void>
+  scan: SecretScan
+  /** The caller's folder: the worktree when `--worktree` is not given, and where paths start. */
+  cwd: string
+  factTimeoutMs?: number
+}
+
+/** One line of the facts file: a short name and the command that checks it. */
+export interface Fact {
+  name: string
+  command: string
+  argv: string[]
+}
+
+/** A fact after its command ran. */
+export interface FactResult extends Fact {
+  /** `exit <n>`, `timed out after <s> s` or `did not start: <why>`. */
+  status: string
+  output: string
+}
+
+/** The fields `gh pr view` reads. */
+const Pull = type({ author: { login: `string` }, headRefOid: `string`, body: `string` })
+
+/** Characters a shell would treat as syntax; unquoted, they mean the lead wanted a shell. */
+const SHELL_SYNTAX = /[|;&<>$`]/
+
+/**
+ * Splits one command into its argument list as a shell would for plain words: whitespace
+ * separates, `'…'` is literal, `"…"` keeps `\"` and `\\` escapes, a backslash outside quotes
+ * escapes the next character. Throws on an unclosed quote and on unquoted shell syntax.
+ */
+export function splitCommand(command: string): string[] {
+  const argv: string[] = []
+  let word = ``
+  let started = false
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]
+    if (c === `'`) {
+      const end = command.indexOf(`'`, i + 1)
+      if (end < 0) throw new Error(`unclosed ' quote`)
+      word += command.slice(i + 1, end)
+      started = true
+      i = end
+    } else if (c === `"`) {
+      started = true
+      for (i++; i < command.length && command[i] !== `"`; i++) {
+        if (command[i] === `\\` && (command[i + 1] === `"` || command[i + 1] === `\\`)) i++
+        word += command[i]
+      }
+      if (i >= command.length) throw new Error(`unclosed " quote`)
+    } else if (c === `\\` && i + 1 < command.length) {
+      word += command[++i]
+      started = true
+    } else if (/\s/.test(c)) {
+      if (started) argv.push(word)
+      word = ``
+      started = false
+    } else if (SHELL_SYNTAX.test(c)) {
+      throw new Error(`unquoted ${c}: no shell runs it; write bash -c '…' for a pipe`)
+    } else {
+      word += c
+      started = true
+    }
+  }
+  if (started) argv.push(word)
+  return argv
+}
+
+/**
+ * The facts of a facts file: one `name: command` per line, the name before the first colon. Blank
+ * lines and lines starting with `#` are skipped. Throws naming the line of the first bad one.
+ */
+export function parseFacts(text: string): Fact[] {
+  const facts: Fact[] = []
+  for (const [index, raw] of text.split(`\n`).entries()) {
+    const line = raw.trim()
+    if (!line || line.startsWith(`#`)) continue
+    const colon = line.indexOf(`:`)
+    const name = line.slice(0, colon).trim()
+    const command = line.slice(colon + 1).trim()
+    if (colon < 0 || !name || !command) {
+      throw new Error(`line ${index + 1}: expected "name: command"`)
+    }
+    try {
+      const argv = splitCommand(command)
+      facts.push({ name, command, argv })
+    } catch (error) {
+      throw new Error(`line ${index + 1}: ${(error as Error).message}`)
+    }
+  }
+  if (!facts.length) throw new Error(`the facts file holds no facts`)
+  return facts
+}
+
+/** A zero-width space: it breaks `<!--` without changing what a reader sees. */
+const ZERO_WIDTH = String.fromCodePoint(0x200b)
+
+/** Terminal escape sequences (colours, cursor moves, titles), which a PR body shows as noise. */
+// deno-lint-ignore no-control-regex -- matching the escape character is the point
+const TERMINAL_ESCAPES = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g
+
+/** `text` without terminal escape sequences. */
+export function stripEscapes(text: string): string {
+  return text.replace(TERMINAL_ESCAPES, ``)
+}
+
+/** `text` that can no longer open or close a Facts block. */
+function defuse(text: string): string {
+  return text.replaceAll(`<!--`, `<!-${ZERO_WIDTH}-`)
+}
+
+/** `text` cut to {@link MAX_LINES} lines and {@link MAX_CHARS} characters, saying so when cut. */
+export function trimOutput(text: string): string {
+  const whole = text.replace(/\s+$/, ``)
+  const out = whole.split(`\n`).slice(0, MAX_LINES).join(`\n`).slice(0, MAX_CHARS)
+  return out.length < whole.length
+    ? `${out}\n… cut at ${MAX_LINES} lines or ${MAX_CHARS} characters`
+    : out
+}
+
+/** The longest run of backticks in `text`. */
+function longestTicks(text: string): number {
+  return Math.max(0, ...[...text.matchAll(/`+/g)].map((m) => m[0].length))
+}
+
+/** `text` as inline code whatever backticks it holds. */
+function inline(text: string): string {
+  const ticks = `\``.repeat(longestTicks(text) + 1)
+  return `${ticks} ${text} ${ticks}`
+}
+
+/** One fact's section of the block: name, command, status and its output in a fence. */
+export function renderFact(fact: FactResult): string {
+  const output = defuse(fact.output) || `(no output)`
+  const fence = `\``.repeat(Math.max(3, longestTicks(output) + 1))
+  const command = defuse(scrubCommand(fact.command))
+  return `**${defuse(fact.name)}** · ${inline(command)} · ${fact.status}\n\n` +
+    `${fence}text\n${output}\n${fence}`
+}
+
+/** The whole block, markers included, for the facts run at `head`. */
+export function renderBlock(sections: string[], head: string): string {
+  return `${BEGIN}\n## Facts\n\nEach command ran in the PR's worktree at \`${head}\` ` +
+    `(\`deno task engine:facts\`); the output is literal.\n\n${sections.join(`\n\n`)}\n${END}`
+}
+
+/** Where `marker` stands as a whole line of `body`, so a sentence that names it does not count. */
+function markerLines(body: string, marker: string): number[] {
+  return [...body.matchAll(new RegExp(`^${marker}\r?$`, `gm`))].map((m) => m.index)
+}
+
+/**
+ * `body` with its Facts block replaced by `block`, or `block` appended when it has none. A marker
+ * counts only as a whole line. Throws when the markers are not exactly one {@link BEGIN} line
+ * followed by one {@link END} line.
+ */
+export function replaceBlock(body: string, block: string): string {
+  const begins = markerLines(body, BEGIN)
+  const ends = markerLines(body, END)
+  if (begins.length === 0 && ends.length === 0) {
+    if (!body) return `${block}\n`
+    return `${body}${body.endsWith(`\n`) ? `\n` : `\n\n`}${block}\n`
+  }
+  if (begins.length !== 1 || ends.length !== 1 || ends[0] < begins[0]) {
+    throw new Error(`the body's Facts markers are broken: want one ${BEGIN} line before one ${END}`)
+  }
+  return body.slice(0, begins[0]) + block + body.slice(ends[0] + END.length)
+}
+
+/** Runs `fact` in `cwd` and records its status and combined output. */
+async function runFact(fact: Fact, cwd: string, deps: FactsDeps): Promise<FactResult> {
+  const ms = deps.factTimeoutMs ?? FACT_TIMEOUT_MS
+  const out = await deps.exec(fact.argv, { cwd, signal: AbortSignal.timeout(ms) })
+  const status = out.signal
+    ? `timed out after ${ms / 1000} s`
+    : out.error
+    ? `did not start: ${out.error}`
+    : `exit ${out.code}`
+  const stderr = out.error ? `` : out.stderr.trimEnd()
+  const output = [out.stdout.trimEnd(), stderr && `stderr:\n${stderr}`].filter(Boolean).join(`\n`)
+  // Masked before the cut, so a cut never leaves half a secret that no pattern matches.
+  return { ...fact, status, output: trimOutput(scrubCommand(stripEscapes(output))) }
+}
+
+/** The command's outcome: what it prints and its exit code. */
+export interface FactsOutcome {
+  code: number
+  text: string
+}
+
+/** Runs `argv` as a step that must succeed, answering its stdout trimmed; throws naming it. */
+async function step(deps: FactsDeps, argv: string[], cwd?: string): Promise<string> {
+  const out = await deps.exec(argv, { cwd, signal: AbortSignal.timeout(STEP_TIMEOUT_MS) })
+  if (!out.success) {
+    throw new Error(
+      `${argv.slice(0, 3).join(` `)} failed: ${(out.stderr || out.error || ``).trim()}`,
+    )
+  }
+  return out.stdout.trim()
+}
+
+/** The PR's author, head and body, read with `gh pr view`. */
+async function viewPull(deps: FactsDeps, pr: number, repo: string) {
+  const json = await step(deps, [
+    `gh`,
+    `pr`,
+    `view`,
+    String(pr),
+    `--repo`,
+    repo,
+    `--json`,
+    `author,headRefOid,body`,
+  ])
+  const pull = Pull(JSON.parse(json))
+  if (pull instanceof type.errors) throw new Error(`gh pr view: ${pull.summary}`)
+  return pull
+}
+
+/** Parses the arguments; answers null when they are not {@link USAGE}. */
+function parseArgs(args: string[]): { pr: number; file: string; worktree?: string } | null {
+  const rest = [...args]
+  let worktree: string | undefined
+  const at = rest.indexOf(`--worktree`)
+  if (at >= 0) {
+    worktree = rest[at + 1]
+    if (!worktree) return null
+    rest.splice(at, 2)
+  }
+  const [pr, file, ...extra] = rest
+  if (!pr || !/^[1-9]\d*$/.test(pr) || !file || extra.length) return null
+  return { pr: Number(pr), file, worktree }
+}
+
+/**
+ * Runs the facts of `<facts-file>` for PR `<pr>` and writes them into its body. Refuses, writing
+ * nothing, when the file is tracked in the worktree, the PR's author is not {@link OWNER}, the
+ * worktree's HEAD is not the PR's head or has uncommitted changes, the markers are broken, the
+ * secret scan flags a fact, or the PR changed while the facts ran.
+ */
+export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcome> {
+  const parsed = parseArgs(args)
+  if (!parsed) return { code: 1, text: USAGE }
+  const { pr } = parsed
+  const file = resolve(deps.cwd, parsed.file)
+  const tree = resolve(deps.cwd, parsed.worktree ?? `.`)
+  const refuse = (reason: string) => ({ code: 1, text: `facts not written: ${reason}` })
+  let bodyFile: string | null = null
+  try {
+    const facts = parseFacts(await deps.readText(file))
+    const tracked = await deps.exec(
+      [`git`, `-C`, tree, `ls-files`, `--error-unmatch`, `--`, file],
+      {
+        signal: AbortSignal.timeout(STEP_TIMEOUT_MS),
+      },
+    )
+    if (tracked.success) return refuse(`${file} is tracked in the worktree; keep it local`)
+    const repo = await step(
+      deps,
+      [`gh`, `repo`, `view`, `--json`, `nameWithOwner`, `--jq`, `.nameWithOwner`],
+      tree,
+    )
+    const pull = await viewPull(deps, pr, repo)
+    if (pull.author.login !== OWNER) {
+      return refuse(`${repo}#${pr} is by ${pull.author.login}, not ${OWNER}`)
+    }
+    const head = await step(deps, [`git`, `-C`, tree, `rev-parse`, `HEAD`])
+    if (head !== pull.headRefOid) {
+      return refuse(`the worktree is at ${head}, the PR's head is ${pull.headRefOid}`)
+    }
+    const dirty = await step(deps, [`git`, `-C`, tree, `status`, `--porcelain`, `-uno`])
+    if (dirty) return refuse(`the worktree has uncommitted changes`)
+    replaceBlock(pull.body, ``)
+
+    const sections: string[] = []
+    const flagged: string[] = []
+    for (const fact of facts) {
+      const section = renderFact(await runFact(fact, tree, deps))
+      if (!await deps.scan(section)) flagged.push(fact.name)
+      sections.push(section)
+    }
+    if (flagged.length) return refuse(`the secret scan flagged: ${flagged.join(`, `)}`)
+
+    const now = await viewPull(deps, pr, repo)
+    if (now.headRefOid !== pull.headRefOid || now.body !== pull.body) {
+      return refuse(`${repo}#${pr} changed while the facts ran; run it again`)
+    }
+    bodyFile = await deps.writeTemp(replaceBlock(pull.body, renderBlock(sections, head)))
+    await step(deps, [`gh`, `pr`, `edit`, String(pr), `--repo`, repo, `--body-file`, bodyFile])
+    return { code: 0, text: `facts written: ${facts.length} at ${head} to ${repo}#${pr}` }
+  } catch (error) {
+    return refuse((error as Error).message)
+  } finally {
+    if (bodyFile) await deps.remove(bodyFile).catch(() => {})
+  }
+}
