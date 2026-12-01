@@ -1,5 +1,11 @@
 import type postgres from "postgres"
-import { accountOf, type AccountUsage, DEFAULT_ACCOUNT, limitHold } from "@domain/engine"
+import {
+  accountOf,
+  type AccountUsage,
+  accountWeek,
+  DEFAULT_ACCOUNT,
+  limitHold,
+} from "@domain/engine"
 import { ownUsage, readLimitHolds } from "@server/engine-queue/own-settings.ts"
 import { readOfferedAccounts, readProjectAccounts } from "@server/engine-settings/account.ts"
 import { type GroupScope, inScope, readAccountGroups } from "@server/engine-settings/groups.ts"
@@ -13,7 +19,8 @@ import { accountStats, readAccountRuns } from "./account-stats.ts"
  * current. `personal` is always listed,
  * since a run of no project signs in as it. Each comes with the limit refusal's hold in force at
  * `now`, if any, and its runs, merged PRs and spend today and in 7 days ({@link accountStats}),
- * read for every account at once in one query. Names only: no token is read here.
+ * read for every account at once in one query, and its weekly window from the stored reading of
+ * any age ({@link accountWeek}), as the ranking reads it. Names only: no token is read here.
  */
 export async function readAccountUsage(
   db: postgres.Sql,
@@ -65,6 +72,7 @@ export async function readAccountUsage(
       usage: row && fresh ? { ...fresh, readAt: row.readAt.toISOString() } : null,
       hold: until ? { until, reason: limitHold(name, until) } : null,
       stats: stats.get(name)!,
+      week: row ? accountWeek(row.weekly, row.weeklyResetsAt, now) : null,
     }
   })
 }

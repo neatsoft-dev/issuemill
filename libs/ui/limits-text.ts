@@ -91,6 +91,18 @@ export const LIMITS_TEXT = {
     `Each account's session and weekly usage, for your information: each group's daily limit decides what runs. When Anthropic refuses an account at its limit, its projects start nothing new until the time its row shows; the others go on.`,
   accountUsage: (session: number, weekly: number) => `Session ${session}% · week ${weekly}%`,
   accountNotRead: `No recent run reported its usage.`,
+  /** "Behind pace: 62% of the week left", before " · resets in 30 hours". */
+  accountBehindPace: (left: number) => `Behind pace: ${left}% of the week left`,
+  /** Before the relative reset, "in 30 hours", after "Behind pace: …". */
+  accountResets: `resets`,
+  /** "On pace", before " · week resets in 3 days". */
+  accountOnPace: `On pace`,
+  /** Before the relative reset, "in 3 days", after "On pace". */
+  accountWeekResets: `week resets`,
+  /** Before the relative past reset, "3 hours ago". */
+  accountWeekReset: `Week reset`,
+  /** After "Week reset 3 hours ago". */
+  accountWeekNotRead: `no run has read it since`,
   accountRead: `Read`,
   accountNoSignIn: `No sign-in on this machine: its projects start nothing.`,
   accountHeld: `Anthropic refused it at its usage limit. Its projects wait until`,

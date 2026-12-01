@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
-import { weeklyPace } from "./pace.ts"
+import { accountWeek, weeklyPace } from "./pace.ts"
 
 const NOW = new Date(`2026-11-30T06:43:00.000Z`)
 const HOUR = 3600_000
@@ -44,4 +44,27 @@ Deno.test(`a weekly percent that is no number gives no pace`, () => {
 
 Deno.test(`a negative weekly percent counts as nothing used`, () => {
   expect(weeklyPace(-5, ahead(36), NOW)).toBeCloseTo(100 / 36)
+})
+
+Deno.test(`the Limits week gives the reset, the percent left and the ranking's pace`, () => {
+  expect(accountWeek(38, ahead(30), NOW)).toEqual({
+    resetsAt: ahead(30).toISOString(),
+    left: 62,
+    pace: weeklyPace(38, ahead(30), NOW),
+  })
+  expect(accountWeek(38, ahead(30), NOW)?.pace).toBeGreaterThan(0)
+})
+
+Deno.test(`the Limits week keeps a reset already passed, with no pace`, () => {
+  expect(accountWeek(38, ahead(-3), NOW)).toEqual({
+    resetsAt: ahead(-3).toISOString(),
+    left: 62,
+    pace: 0,
+  })
+})
+
+Deno.test(`the Limits week is none while the reset is unknown or more than a week ahead`, () => {
+  expect(accountWeek(38, null, NOW)).toBe(null)
+  expect(accountWeek(38, ahead(168.5), NOW)).toBe(null)
+  expect(accountWeek(38, ahead(168), NOW)).not.toBe(null)
 })

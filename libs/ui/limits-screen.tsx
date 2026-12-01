@@ -33,6 +33,7 @@ import { SettingGroup, SettingList, SettingRow } from "@spy4x/preact-ui/setting-
 import { ToggleSwitch } from "@spy4x/preact-ui/toggle-switch"
 import {
   type AccountUsage,
+  type AccountWeek,
   type EngineProjectList,
   type GroupLimit,
   type GroupRef,
@@ -70,6 +71,7 @@ export const ROW_LINK =
 
 /** The start of every group limit field's `data-e2e`, which `j` and `k` look for. */
 const GROUP_LIMIT_EDIT = `limits-group-limit-`
+const HOUR_MS = 3600_000
 
 /** `data-e2e` of group `id`'s daily limit field, around its edit button and its text field. */
 export const groupLimitEdit = (id: string): string => `${GROUP_LIMIT_EDIT}${id}`
@@ -633,6 +635,57 @@ function GroupLimitList(
 }
 
 /**
+ * An account's weekly pace, one muted line from `week` as the overview carries it, worked out at
+ * render with no timer, in hours up to two days and days after them, through
+ * `Intl.RelativeTimeFormat` ("in 30 hours": the house `When` reads "a moment ago" for a future
+ * time): "Behind pace: 62% of the week left · resets in 30 hours" while the ranking
+ * prefers it, "On pace · week resets in 3 days" on or ahead of pace, and "Week reset 3 hours ago ·
+ * no run has read it since" once the reset has passed. Nothing without `week`. Only "Behind pace"
+ * stands out, in the text colour: no warning tone, since pace stops nothing. The time keeps on one
+ * line and shows the exact reset on hover.
+ */
+export function AccountPaceLine(
+  { week }: { week: AccountWeek | null | undefined },
+): JSX.Element | null {
+  const format = useFormat()
+  if (!week) return null
+  const hours = (Date.parse(week.resetsAt) - Date.now()) / HOUR_MS
+  const state = hours <= 0 ? `reset` : week.pace > 0 ? `behind` : `on`
+  // Hours up to two days, as "tomorrow" could mean 25 or 47 hours to the reset; days after.
+  const relative = new Intl.RelativeTimeFormat(format.locale, { numeric: `auto` })
+  const time = (lead: string) => (
+    <span class="whitespace-nowrap">
+      {`${lead} `}
+      <time dir="auto" dateTime={week.resetsAt} title={format.exact(week.resetsAt)}>
+        {Math.abs(hours) < 48
+          ? relative.format(Math.round(hours), `hour`)
+          : relative.format(Math.round(hours / 24), `day`)}
+      </time>
+    </span>
+  )
+  return (
+    <span
+      class="text-xs text-muted tabular-nums text-start"
+      dir="auto"
+      data-e2e="limits-account-pace"
+      data-state={state}
+    >
+      {state === `reset`
+        ? <>{time(T.accountWeekReset)}{` · ${T.accountWeekNotRead}`}</>
+        : state === `behind`
+        ? (
+          <>
+            <span class="font-medium text-foreground">{T.accountBehindPace(week.left)}</span>
+            {` · `}
+            {time(T.accountResets)}
+          </>
+        )
+        : <>{`${T.accountOnPace} · `}{time(T.accountWeekResets)}</>}
+    </span>
+  )
+}
+
+/**
  * An account's runs, merged PRs and spend, one muted line for today and one for 7 days; today's
  * spend is set against its group's daily limit when `groupLimits` has its group. Nothing without
  * `stats`, as an older server's read has none.
@@ -671,11 +724,13 @@ export function AccountStatsLines(
 
 /**
  * One row per Claude account, read only: its last session and weekly usage and when it was read,
- * as information, or that no recent run reported it; any hold after a refusal at the usage limit
- * with the time it ends; its projects, each name whole; and in the danger tone when it has no
- * sign-in, since then its projects start nothing. An account with no sign-in and no usage shows
- * only the danger line, not the not-read one: two lines would explain the same gap twice and read
- * as a contradiction. Usage percentages never get a warning tone: they stop nothing.
+ * as information, or that no recent run reported it; under it, its weekly pace and reset
+ * ({@link AccountPaceLine}), which stays when the reading is too old for the usage line; any hold
+ * after a refusal at the usage limit with the time it ends; its projects, each name whole; and in
+ * the danger tone when it has no sign-in, since then its projects start nothing. An account with
+ * no sign-in and no usage shows only the danger line, not the not-read one: two lines would
+ * explain the same gap twice and read as a contradiction. Usage percentages never get a warning
+ * tone: they stop nothing.
  */
 function AccountList(
   { accounts, groups = [], groupLimits = [], onAssignAccount, assignMessage = null, online }:
@@ -725,6 +780,7 @@ function AccountList(
                         </span>
                       </span>
                     )}
+                  <AccountPaceLine week={account.week} />
                   <AccountStatsLines account={account} groupLimits={groupLimits} />
                   {account.hold === null
                     ? null

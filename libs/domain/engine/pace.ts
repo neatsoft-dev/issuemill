@@ -5,6 +5,7 @@
  *
  * @module
  */
+import type { AccountWeek } from "./account.ts"
 import { WEEK_MS } from "./limit-hold.ts"
 
 const HOUR_MS = 3600_000
@@ -27,4 +28,20 @@ export function weeklyPace(weekly: number, resetsAt: Date | null, now: Date): nu
   const used = Math.min(100, Math.max(0, weekly))
   const expected = (1 - left / WEEK_MS) * 100
   return used < expected ? (100 - used) / (left / HOUR_MS) : 0
+}
+
+/**
+ * The weekly window the Limits page shows for a stored reading `weekly` (percent) of any age, at
+ * `now`: its reset, the percent left and {@link weeklyPace}. A reset already passed still shows, so
+ * the page can say no run has read the new week; an unknown one, or one more than a week ahead,
+ * gives `null`, as the ranking ignores them.
+ */
+export function accountWeek(weekly: number, resetsAt: Date | null, now: Date): AccountWeek | null {
+  if (resetsAt === null || !(resetsAt.getTime() - now.getTime() <= WEEK_MS)) return null
+  const used = Number.isFinite(weekly) ? Math.min(100, Math.max(0, weekly)) : 0
+  return {
+    resetsAt: resetsAt.toISOString(),
+    left: Math.round(100 - used),
+    pace: weeklyPace(weekly, resetsAt, now),
+  }
 }

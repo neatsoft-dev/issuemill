@@ -4,7 +4,7 @@ import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { NO_FILTERS } from "@domain/engine"
+import { NO_FILTERS, weeklyPace } from "@domain/engine"
 import { mirrorEngine } from "@server/engine-mirror/mirror.ts"
 import { OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
 import { ENGINE_CHANGE_CHANNEL } from "@server/engine-mirror/change-notify.ts"
@@ -756,6 +756,25 @@ Deno.test(`Limits shows a usage reading 15 minutes old or dated ahead as unknown
     expect(await personal()).toBe(null)
     await saveAt(1)
     expect(await personal()).toBe(null)
+  })
+})
+
+Deno.test(`Limits shows an account's weekly window from a stored reading of any age, as the ranking reads it`, async () => {
+  await withSchema(async (sql, app) => {
+    const now = new Date(FIXTURE_NOW)
+    const at = (hours: number) => new Date(now.getTime() + hours * 3600_000)
+    const personal = async () =>
+      (await readProjectList(app, now)).accounts?.find((row) => row.name === `personal`)
+    expect((await personal())?.week).toBe(null)
+    await sql`INSERT INTO engine_usage (account, session, weekly, read_at, weekly_resets_at)
+      VALUES ('personal', 40, 38, ${at(-24)}, ${at(30)})`
+    const row = await personal()
+    expect(row?.usage).toBe(null)
+    expect(row?.week).toEqual({
+      resetsAt: at(30).toISOString(),
+      left: 62,
+      pace: weeklyPace(38, at(30), now),
+    })
   })
 })
 

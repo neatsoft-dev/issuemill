@@ -183,6 +183,21 @@ export interface AccountUsage {
   hold: { until: string; reason: string } | null
   /** Its runs, merged PRs and spend today and in 7 days; absent from an older server: no line. */
   stats?: AccountStats
+  /**
+   * Its weekly window from the stored reading of any age ({@link accountWeek}); `null` while the
+   * reset is unknown or more than a week ahead, absent from an older server: no line.
+   */
+  week?: AccountWeek | null
+}
+
+/**
+ * One account's weekly window: when it resets, ISO 8601, the percent of the week's quota left
+ * (rounded) and the pace the ranking reads ({@link weeklyPace}): above 0 while it lags behind.
+ */
+export interface AccountWeek {
+  resetsAt: string
+  left: number
+  pace: number
 }
 
 /**

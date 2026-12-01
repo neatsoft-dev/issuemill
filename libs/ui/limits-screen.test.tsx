@@ -555,6 +555,90 @@ describe(`The Claude accounts`, () => {
     })
   })
 
+  describe(`each account's weekly pace`, () => {
+    const NOW = Date.parse(`2026-11-30T06:00:00.000Z`)
+    const HOUR = 3600_000
+    const at = (hours: number) => new Date(NOW + hours * HOUR).toISOString()
+    const account = {
+      name: `neatsoft`,
+      signedIn: true,
+      group: null,
+      projects: [],
+      usage: { session: 40, weekly: 38, readAt: at(-0.05) },
+      hold: null,
+    }
+    const pace = () => document.querySelector<HTMLElement>(`[data-e2e="limits-account-pace"]`)
+    const text = () => (pace()?.textContent ?? ``).replace(/\s+/g, ` `)
+
+    it(`says how much of the week is left and when it resets while the account is behind pace`, async () => {
+      using _time = new FakeTime(NOW)
+      await mount({ accounts: [{ ...account, week: { resetsAt: at(30), left: 62, pace: 2 } }] })
+      expect(pace()?.getAttribute(`data-state`)).toBe(`behind`)
+      expect(text()).toBe(`Behind pace: 62% of the week left · resets in 30 hours`)
+      expect(pace()?.querySelector(`.font-medium`)?.textContent).toBe(
+        `Behind pace: 62% of the week left`,
+      )
+      const time = pace()?.querySelector(`time`)
+      expect(time?.getAttribute(`dateTime`)).toBe(at(30))
+      expect(time?.getAttribute(`title`)).toBe(formats.exact(at(30)))
+    })
+
+    it(`says the account is on pace and when its week resets, with nothing standing out`, async () => {
+      using _time = new FakeTime(NOW)
+      await mount({ accounts: [{ ...account, week: { resetsAt: at(72), left: 62, pace: 0 } }] })
+      expect(pace()?.getAttribute(`data-state`)).toBe(`on`)
+      expect(text()).toBe(`On pace · week resets in 3 days`)
+      expect(pace()?.querySelector(`.font-medium`)).toBeNull()
+      expect(pace()?.className).not.toMatch(/warning|danger/)
+    })
+
+    it(`says the week reset with no run reading it since once the reset has passed`, async () => {
+      using _time = new FakeTime(NOW)
+      await mount({ accounts: [{ ...account, week: { resetsAt: at(-3), left: 62, pace: 0 } }] })
+      expect(pace()?.getAttribute(`data-state`)).toBe(`reset`)
+      expect(text()).toBe(`Week reset 3 hours ago · no run has read it since`)
+    })
+
+    it(`draws no pace line while the reset is unknown, or from an older server's read`, async () => {
+      using _time = new FakeTime(NOW)
+      await mount({ accounts: [{ ...account, week: null }] })
+      expect(pace()).toBeNull()
+      await mount({ accounts: [account] })
+      expect(pace()).toBeNull()
+    })
+
+    it(`keeps the pace line under "No recent run reported its usage." when the reading is old`, async () => {
+      using _time = new FakeTime(NOW)
+      await mount({
+        accounts: [{ ...account, usage: null, week: { resetsAt: at(72), left: 62, pace: 0 } }],
+      })
+      const row = document.querySelector(`[data-e2e="limits-account-row"]`)!
+      const lines = [...row.querySelectorAll(`[data-e2e]`)].map((el) => el.getAttribute(`data-e2e`))
+      expect(lines.indexOf(`limits-account-not-read`)).toBeGreaterThan(-1)
+      expect(lines.indexOf(`limits-account-pace`)).toBe(
+        lines.indexOf(`limits-account-not-read`) + 1,
+      )
+      expect(text()).toBe(`On pace · week resets in 3 days`)
+    })
+
+    it(`marks the reset time to stay on one line and lets the browser set the direction on a right-to-left page`, async () => {
+      using _time = new FakeTime(NOW)
+      document.documentElement.dir = `rtl`
+      try {
+        await mount({ accounts: [{ ...account, week: { resetsAt: at(30), left: 62, pace: 2 } }] })
+        expect(pace()?.getAttribute(`dir`)).toBe(`auto`)
+        expect(pace()?.className).toContain(`text-start`)
+        expect(pace()?.className).not.toMatch(/wrap-anywhere|text-left|text-right/)
+        const time = pace()?.querySelector(`time`)
+        expect(time?.getAttribute(`dir`)).toBe(`auto`)
+        expect(time?.parentElement?.className).toContain(`whitespace-nowrap`)
+        expect(time?.parentElement?.textContent).toBe(`resets in 30 hours`)
+      } finally {
+        document.documentElement.dir = ``
+      }
+    })
+  })
+
   it(`draws no accounts group before a read carries them`, async () => {
     await mount()
     expect(document.querySelector(`[data-e2e="limits-accounts"]`)).toBeNull()

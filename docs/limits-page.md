@@ -76,7 +76,12 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
   sign-in, which holds its projects. The usage is information: no percentage holds anything, and
   99% reads as calmly as 10%. An account with no current reading (none, 15 minutes old or more, or
   dated ahead) says "No recent run reported its usage." with no warning, unless it has no
-  sign-in: then only the danger line shows. An account Anthropic refused at its usage limit shows
+  sign-in: then only the danger line shows. Under the usage, a muted line gives its weekly pace
+  from the stored reading of any age, as the ranking reads it ([The ranking](engine-queue.md#the-ranking)):
+  "Behind pace: 62% of the week left · resets in 30 hours" (hours up to two days, then days),
+  "On pace · week resets in 3 days", or,
+  once the reset has passed, "Week reset 3 hours ago · no run has read it since"; no line while the
+  reset is unknown or more than a week ahead. An account Anthropic refused at its usage limit shows
   a warning line "Anthropic refused it at its usage limit. Its projects wait until <time>." Its
   projects wrap between names, never inside one
   ([Accounts](engine-queue.md#accounts), [Set the account](engine-projects.md#set-the-account)).
