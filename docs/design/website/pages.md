@@ -33,8 +33,8 @@ Email                                    label above the field
 · One short email when something
   ships. You confirm first.
 (See how it works →)
-· 313 runs on 11 projects,               proof line, links to #numbers
-  19–30 Nov 2026 · How I counted
+· 1,461 runs on 12 projects,             proof line, links to #numbers;
+  6 Nov–1 Dec 2026 · How I counted       values from numbers.json
 ────────────── fold ≈ 844 ────────────
 ▒ Runs list, captured at 390 px   ▒      real screen, plain frame
 ▒ ● running  #164 …         $2.14 ▒
@@ -59,11 +59,14 @@ FROM ISSUE TO MERGED CHANGE
 ④ A reviewer passes it, or it asks you
 (Read how it works →)
 ──────────────────────────────────────
-MY OWN USE, 19 TO 30 NOVEMBER 2026       id=numbers; 2 × 2 tiles
-  313 runs            199 ended done
-  89 parked           $1,299 at API prices
-· 20 blocked and waited for me, 1 failed.
-  Not a benchmark. How I count these →
+MY OWN USE, 6 NOV TO 1 DEC 2026          id=numbers; 2 × 2 tiles
+  1,461 runs        910 pull requests
+  on 12 projects    merged
+  417 of 907 passed $5.01 median cost
+  review first time of a merged PR
+· 108 stopped to ask me, 21 blocked,
+  7 failed. Not a benchmark.
+  How I count these →
 ──────────────────────────────────────
 Does this break Anthropic's terms?       two short answers, each with
 Why not Claude Code's own Projects?      a link: their page, /compare/claude-code
@@ -101,7 +104,7 @@ footer: groups stacked, email form, languages, theme, Owner sign in
  [ you@example.com    ] [Email me when it opens]
  · One short email when something ships. You confirm first.
  (See how it works →)
- · 313 runs on 11 projects, 19–30 Nov 2026 · How I counted
+ · 1,461 runs on 12 projects, 6 Nov–1 Dec 2026 · How I counted
 ────────────────────────────────────────────────────────────────────────────────────────────────────────
  BUILT FOR RUNNING WITHOUT YOU                                                    grid, 4 columns
  ▒ reviewer verdict ▒     ▒ limit reached ▒      ▒ weekly pace ▒        ▒ Needs you ▒
@@ -115,10 +118,10 @@ footer: groups stacked, email form, languages, theme, Owner sign in
   the issue          the next one       builds it          or it asks you
   ▒ the selected step's real screen; the steps are tabs; without JavaScript all four are stacked ▒
 ────────────────────────────────────────────────────────────────────────────────────────────────────────
- MY OWN USE, 19 TO 30 NOVEMBER 2026                                               4 tiles across
-  313 runs across        199 ended done       89 parked to          $1,299 at API prices; I paid
-  11 of my projects                           continue later        two subscriptions instead
- · 20 runs were blocked and waited for me, and 1 failed. Not a benchmark. How I count these →
+ MY OWN USE, 6 NOVEMBER TO 1 DECEMBER 2026                                        4 tiles across
+  1,461 runs across      910 pull requests    417 of 907 passed     $5.01 median cost of a merged
+  12 of my projects      merged               review first time     pull request, at API prices
+ · 108 runs stopped to ask me, 21 were blocked and 7 failed. Not a benchmark. How I count these →
 ────────────────────────────────────────────────────────────────────────────────────────────────────────
  Does this break Anthropic's terms?   │   Why not Claude Code's own Projects?     two columns
 ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -172,16 +175,24 @@ footer: groups stacked, email form, languages, theme, Owner sign in
 3. **A lead run builds it.** Each issue gets its own Claude Code session in its own worktree, with a 3-hour deadline. It opens a pull request.
 4. **A reviewer passes it, or it asks you.** A separate reviewer agent checks the change. It merges once CI is green; anything it cannot decide goes to "Needs you".
 
-**My own use, 19 to 30 November 2026.** These are my runs on my own projects, not a benchmark.
+**My own use, 6 November to 1 December 2026.** These are my runs on my own projects, not a benchmark.
+The block reads every value and both dates from `apps/mpa/numbers.json`, which a weekly task
+refreshes ([docs/website-numbers.md](../../website-numbers.md)); the values below are that file's on
+2026-12-02. Never type a number into the page.
 
-| Number | Label |
-| --- | --- |
-| 313 | runs, across 11 of my projects |
-| 199 | ended done |
-| 89 | parked to continue later |
-| $1,299 | what the lead runs would cost at API prices; I paid two subscriptions instead |
+| Number | Label | Field |
+| --- | --- | --- |
+| 1,461 | runs, across 12 of my projects | `runs.total`, `projects` |
+| 910 | pull requests merged | `mergedPrs.total` |
+| 417 of 907 | passed review the first time | `mergedPrs.firstRoundPasses`, `mergedPrs.reviewed` |
+| $5.01 | median cost of a merged pull request at API prices; I paid subscriptions instead | `costPerMergedPr.medianCents` |
 
-Caption: 20 runs were blocked and waited for me, and 1 failed. Link: See how I count these.
+Caption: 108 runs stopped to ask me, 21 were blocked by something outside the run, and 7 failed
+(`runs.waiting`, `runs.blocked`, `runs.failed`). Link: See how I count these.
+
+The block does not show `runs.done` (279) and `runs.parked` (1,046) as "finished" and "unfinished":
+`runs.parked` mixes runs that handed their merge on with runs that handed off to a follow-up run,
+and the file does not split them. Merged pull requests are the outcome a reader can check.
 
 **Who it is for.** You already pay for Claude Code, you have more GitHub issues than time, and you have tried `claude -p` in a loop or in GitHub Actions. You want the work done without watching it, and without the weekly quota gone by Tuesday.
 
