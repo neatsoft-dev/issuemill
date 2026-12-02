@@ -258,7 +258,7 @@ export async function startingPass(
     log(`dispatcher: dead runs not closed: ${error instanceof Error ? error.message : error}`)
   )
   await liveRedMains(hostLiveRedDeps(deps.sql, deps.github, push, log))
-  const { outcome, decisions, toMerge, room, focus } = await runTick(deps)
+  const { outcome, decisions, toMerge, room, focus, hold } = await runTick(deps)
   log(`dispatcher: ${JSON.stringify(outcome.body)}`)
   await startDecided(decisions, starter)
   await mergeGreen(toMerge, {
@@ -282,7 +282,7 @@ export async function startingPass(
     ])
     for (const line of bumped) log(`dispatcher: ${line}`)
   }
-  await troublePushes(decisions, hostTroubleDeps(deps.sql, push, deps.now, log))
+  await troublePushes(decisions, hostTroubleDeps(deps.sql, push, deps.now, log), hold)
   await milestonePushes(focus, room?.items ?? [], hostMilestoneDeps(deps.sql, push, deps.now, log))
 }
 

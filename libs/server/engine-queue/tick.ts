@@ -49,6 +49,7 @@ import {
   heldBy,
   type HeldPass,
   heldStop,
+  type LoadHold,
   type LoadSignals,
   readOnce,
 } from "./load-hold.ts"
@@ -169,6 +170,8 @@ export interface TickResult {
   room: RoomState
   /** The focus repositories this pass read; none when it read no focus (paused, ceiling, none). */
   focus: FocusState[]
+  /** The load hold on this pass, or `null`: none, or a pause or the ceiling ended it first. */
+  hold: LoadHold | null
 }
 
 /** A decision before the tick stamps it: `rank` and `waitsOn` default to none. */
@@ -460,7 +463,7 @@ export async function tick(deps: TickDeps): Promise<TickResult | null> {
       now,
       overlap,
     }
-    return { tickId, decisions, lines, waiting, toMerge, room, focus: read }
+    return { tickId, decisions, lines, waiting, toMerge, room, focus: read, hold }
   }) as TickResult | null
 }
 

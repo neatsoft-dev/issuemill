@@ -2,7 +2,8 @@
  * The dispatcher's trouble pushes (docs/engine-queue.md, "Trouble pushes"), ported from the old
  * engine's `pushGhFailures` and `dryPush` in `src/agent-run.ts`: after each pass, one urgent push
  * per `gh` read that failed, at most once a local engine day, and one push when the queue holds
- * work but nothing can start, sent once until a run starts again. Only live projects count: the
+ * work but nothing can start, sent once until a run starts again. A third, new one: one push when
+ * the CI backlog has held for an hour without falling, once per hold. Only live projects count: the
  * old engine still sends both for the projects in shadow mode. A mark in `tick_push_marks` is
  * written only once its push was sent, so a failed push is tried again next pass. Fails open: an
  * error is one line and never stops the pass.
@@ -10,10 +11,12 @@
  * @module
  */
 import type postgres from "postgres"
+import { type } from "arktype"
 import { localDayBounds } from "@server/engine-overview/days.ts"
 import { PushKind } from "@server/engine-pushes/push.ts"
 import type { Pusher } from "@server/engine-pushes/send.ts"
 import { PROJECT_HELD } from "./holds.ts"
+import type { LoadHold } from "./load-hold.ts"
 import { readRunningRows, runProject, SLOT_MODES } from "./mirror.ts"
 import { type Decision, DecisionKind } from "./queue.ts"
 import { NO_QUEUED_ITEM, noneStarted } from "./stops.ts"
@@ -25,6 +28,10 @@ const LOG = `trouble-push:`
 export const DRY_KEY = `dry_pushed`
 /** The mark of a failed `gh` read's push: the start of the local day it last went out. */
 export const ghKey = (site: string) => `gh_failed:${site}`
+/** The mark of a `ci-pending` hold's episode: a JSON {@link CiEpisode}; a pass not held clears it. */
+export const CI_STUCK_KEY = `ci_stuck`
+/** How long the CI backlog may hold without falling before its push: an hour. */
+export const CI_STUCK_MS = 60 * 60 * 1000
 /** How many of the most frequent hold reasons the "nothing to start" push names. */
 export const TOP_REASONS = 3
 
@@ -150,13 +157,57 @@ async function pushDry(
   if (outcome.sent) await deps.marks.set(DRY_KEY, deps.now().toISOString())
 }
 
+/** The episode a `ci-pending` hold is in, as {@link CI_STUCK_KEY} keeps it. */
+const CiEpisode = type({ since: `string.date.iso`, low: `number >= 0`, pushed: `boolean` })
+
 /**
- * The two trouble pushes for one pass's `decisions`. With no live project nothing is read or
- * sent. Each push fails open: its error is one line and the others still run.
+ * The "CI backlog stuck" push, once per episode: a run of passes the CI backlog holds. The
+ * episode's mark keeps its lowest count and when the count got there; a lower count restarts the
+ * clock. Once the count has not fallen for {@link CI_STUCK_MS}, one urgent push goes out and the
+ * mark says so. A pass that does not hold ends the episode; a pass the CPU pressure holds reads no
+ * backlog, so it leaves the episode as it is.
+ */
+async function pushCiStuck(deps: TroubleDeps, hold: LoadHold | null): Promise<void> {
+  if (hold?.signal === `cpu-pressure`) return
+  if (!hold) return await deps.marks.clear(CI_STUCK_KEY)
+  const now = deps.now()
+  let stored: unknown = null
+  try {
+    stored = JSON.parse(await deps.marks.get(CI_STUCK_KEY) ?? `null`)
+  } catch {
+    // An unreadable mark starts a new episode.
+  }
+  const was = CiEpisode(stored)
+  const save = (episode: typeof CiEpisode.infer) =>
+    deps.marks.set(CI_STUCK_KEY, JSON.stringify(episode))
+  if (was instanceof type.errors || hold.value < was.low) {
+    const pushed = was instanceof type.errors ? false : was.pushed
+    return await save({ since: now.toISOString(), low: hold.value, pushed })
+  }
+  if (was.pushed || now.getTime() - Date.parse(was.since) < CI_STUCK_MS) return
+  const outcome = await deps.push({
+    kind: PushKind.Urgent,
+    title: `Engine: CI backlog stuck`,
+    body: [
+      `The CI backlog has held every new start for over an hour without falling: ` +
+      `${hold.value} pending over the limit of ${hold.limit}, its lowest ${was.low} since ` +
+      `${was.since}.`,
+      `Check the Woodpecker queue and its agents; the next push is after the hold ends.`,
+    ].join(`\n`),
+  }, null)
+  deps.log(`${LOG} CI backlog stuck: ${outcome.detail}`)
+  if (outcome.sent) await save({ ...was, pushed: true })
+}
+
+/**
+ * The trouble pushes for one pass's `decisions` and its load `hold`; without `hold` the "CI
+ * backlog stuck" push is not looked at. With no live project nothing is read or sent. Each push
+ * fails open: its error is one line and the others still run.
  */
 export async function troublePushes(
   decisions: readonly Decision[],
   deps: TroubleDeps,
+  hold?: LoadHold | null,
 ): Promise<void> {
   const failed = (what: string) => (error: unknown) =>
     deps.log(`${LOG} ${what} failed: ${error instanceof Error ? error.message : error}`)
@@ -169,6 +220,7 @@ export async function troublePushes(
   if (live.size === 0) return
   await pushGhFailures(deps, ghFailures(decisions, live)).catch(failed(`the gh push`))
   await pushDry(deps, decisions, live).catch(failed(`the nothing-to-start push`))
+  if (hold !== undefined) await pushCiStuck(deps, hold).catch(failed(`the CI backlog push`))
 }
 
 /** {@link PushMarks} in `tick_push_marks`. */

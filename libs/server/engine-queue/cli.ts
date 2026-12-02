@@ -4,6 +4,7 @@
  *
  * @module
  */
+import type { LoadHold } from "./load-hold.ts"
 import type { MergeCandidate, RoomState } from "./merge-green.ts"
 import { type Decision, DecisionKind } from "./queue.ts"
 import type { FocusState } from "./plan.ts"
@@ -48,12 +49,14 @@ export async function runTick(
   toMerge: readonly MergeCandidate[]
   room: RoomState | null
   focus: readonly FocusState[]
+  hold: LoadHold | null
 }> {
+  const none = { decisions: [], toMerge: [], room: null, focus: [], hold: null }
   try {
     const result = await tick(deps)
     if (!result) {
       const body = { success: true as const, output: { skipped: `another tick runs` } }
-      return { outcome: { code: 0, body }, decisions: [], toMerge: [], room: null, focus: [] }
+      return { outcome: { code: 0, body }, ...none }
     }
     const output = {
       tickId: result.tickId,
@@ -67,10 +70,11 @@ export async function runTick(
       toMerge: result.toMerge,
       room: result.room,
       focus: result.focus,
+      hold: result.hold,
     }
   } catch (error) {
     const body = { success: false as const, error: (error as Error).message }
-    return { outcome: { code: 1, body }, decisions: [], toMerge: [], room: null, focus: [] }
+    return { outcome: { code: 1, body }, ...none }
   }
 }
 

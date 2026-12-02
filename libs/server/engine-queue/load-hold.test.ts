@@ -202,6 +202,7 @@ function host(
       return answer()
     },
     home,
+    gh: null,
   }
   return { fake, requests }
 }
@@ -297,6 +298,133 @@ Deno.test(`a file the tick may not read makes its signal unreadable`, async () =
   expect(await machineSignals(denied).pressure()).toBe(null)
   expect(await machineSignals(denied).ciPending()).toBe(null)
   expect(requests).toEqual([])
+})
+
+const OLD = `a`.repeat(40)
+const HEAD = `b`.repeat(40)
+const MAIN = `c`.repeat(40)
+
+/** A queued workflow of pipeline `number` in repository 3, `spy4x/seed`. */
+const task = (number: number) => ({
+  id: `${number}`,
+  repo_id: 3,
+  pipeline_number: number,
+  labels: { repo: `spy4x/seed` },
+})
+
+/** GitHub's answer for `spy4x/seed`: main at {@link MAIN}, pull request 7 open at {@link HEAD}. */
+const SEED_HEADS = {
+  data: {
+    r0: {
+      defaultBranchRef: { name: `main`, target: { oid: MAIN } },
+      pullRequests: { totalCount: 1, nodes: [{ number: 7, headRefOid: HEAD }] },
+    },
+  },
+}
+
+/**
+ * A host whose queue holds `tasks` and whose repository 3 lists `pipelines`, with GitHub answering
+ * `heads`; `list` answers the pipeline list instead when given. Records each URL and `gh` call.
+ */
+function backlog(
+  tasks: unknown[],
+  pipelines: unknown[],
+  heads: () => Promise<string> = () => Promise.resolve(JSON.stringify(SEED_HEADS)),
+  list?: () => Promise<Response>,
+) {
+  const urls: string[] = []
+  const queries: string[][] = []
+  const fake: SignalHost = {
+    ...host(json({})).fake,
+    fetch: (url) => {
+      urls.push(String(url))
+      if (String(url) === CI_QUEUE_URL) {
+        const stats = { pending_count: tasks.length, running_count: 0 }
+        return json({ stats, pending: tasks })()
+      }
+      return list ? list() : json(pipelines)()
+    },
+    gh: (args) => (queries.push(args), heads()),
+  }
+  return { fake, urls, queries }
+}
+
+const pipelines = [
+  { number: 10, ref: `refs/pull/7/head`, commit: OLD },
+  { number: 11, ref: `refs/pull/7/merge`, commit: HEAD },
+  { number: 12, ref: `refs/pull/6/merge`, commit: OLD },
+  { number: 13, ref: `refs/heads/main`, commit: OLD },
+  { number: 14, ref: `refs/heads/main`, commit: MAIN },
+  { number: 15, ref: `refs/tags/v1.0.0`, commit: OLD },
+]
+
+Deno.test(`a pipeline whose pull request head moved on does not count toward the backlog`, async () => {
+  const { fake } = backlog([task(10), task(11)], pipelines)
+  expect(await machineSignals(fake).ciPending()).toBe(1)
+})
+
+Deno.test(`a pipeline of a closed pull request does not count toward the backlog`, async () => {
+  const { fake } = backlog([task(12), task(11)], pipelines)
+  expect(await machineSignals(fake).ciPending()).toBe(1)
+})
+
+Deno.test(`a default branch pipeline counts only on the branch's head`, async () => {
+  const { fake } = backlog([task(13), task(14)], pipelines)
+  expect(await machineSignals(fake).ciPending()).toBe(1)
+})
+
+Deno.test(`head pipelines, tags and pipelines not in the list all count`, async () => {
+  const { fake } = backlog([task(11), task(11), task(14), task(15), task(99)], pipelines)
+  expect(await machineSignals(fake).ciPending()).toBe(5)
+})
+
+Deno.test(`the backlog asks Woodpecker once per repository and GitHub once in all`, async () => {
+  const { fake, urls, queries } = backlog([task(10), task(11), task(13)], pipelines)
+  expect(await machineSignals(fake).ciPending()).toBe(1)
+  expect(urls).toEqual([
+    CI_QUEUE_URL,
+    `https://ci.antonshubin.com/api/repos/3/pipelines?per_page=50`,
+  ])
+  expect(queries).toHaveLength(1)
+  expect(queries[0].slice(0, 3)).toEqual([`api`, `graphql`, `-f`])
+  expect(queries[0][3]).toContain(`repository(owner: "spy4x", name: "seed")`)
+})
+
+Deno.test(`a failed heads or pipelines read counts the whole backlog, as before`, async () => {
+  const reads = [
+    backlog([task(10), task(12)], pipelines, () => Promise.reject(new Error(`rate limited`))),
+    backlog([task(10), task(12)], pipelines, () => Promise.resolve(``)),
+    backlog([task(10), task(12)], pipelines, () => Promise.resolve(`{"data":{"r0":null}}`)),
+    backlog([task(10), task(12)], pipelines, undefined, json({}, 500)),
+    backlog(
+      [task(10), task(12)],
+      pipelines,
+      undefined,
+      () => Promise.reject(new TypeError(`down`)),
+    ),
+  ]
+  for (const { fake } of reads) expect(await machineSignals(fake).ciPending()).toBe(2)
+  const noGh = backlog([task(10), task(12)], pipelines)
+  expect(await machineSignals({ ...noGh.fake, gh: null }).ciPending()).toBe(2)
+  expect(noGh.urls).toEqual([CI_QUEUE_URL])
+})
+
+Deno.test(`a pull request list GitHub cut short counts every pull request pipeline`, async () => {
+  const cut = structuredClone(SEED_HEADS)
+  cut.data.r0.pullRequests.totalCount = 101
+  const { fake } = backlog(
+    [task(10), task(12), task(13)],
+    pipelines,
+    () => Promise.resolve(JSON.stringify(cut)),
+  )
+  expect(await machineSignals(fake).ciPending()).toBe(2)
+})
+
+Deno.test(`a queued workflow with an odd repository name is never put in the query`, async () => {
+  const odd = { ...task(10), labels: { repo: `spy4x/seed") { x } #` } }
+  const { fake, queries } = backlog([odd], pipelines)
+  expect(await machineSignals(fake).ciPending()).toBe(1)
+  expect(queries).toEqual([])
 })
 
 const held = (over: Partial<HeldPass> = {}): HeldPass => ({

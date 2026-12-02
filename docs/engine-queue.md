@@ -161,8 +161,14 @@ The rest runs in one transaction; another tick running at the same time makes th
 
    **The load hold** comes next and does not end the pass. It holds when the user's CPU pressure
    (`some avg60` in `/sys/fs/cgroup/user.slice/cpu.pressure`) is above `cpu_pressure_percent`
-   (default 40), or when Woodpecker's pending workflows are above `ci_pending_limit` (default 4).
-   A limit of 0 turns its signal off, and an unset or invalid limit reads as its default. A pass
+   (default 40), or when Woodpecker's live pending workflows are above `ci_pending_limit`
+   (default 4). Live leaves out the workflows of superseded pipelines: a pull request whose head
+   moved on or that is no longer open, or a default branch that moved on. The tick reads
+   Woodpecker's queue (`/api/queue/info`), one page of the 50 newest pipelines of each repository
+   with a pending workflow, and the default branch and open pull requests of those repositories in
+   one GitHub GraphQL call. A workflow whose pipeline is not on that page, a tag or another branch,
+   and every workflow of a repository whose read failed still count, so a failed read gives the
+   whole backlog, as before. A limit of 0 turns its signal off, and an unset or invalid limit reads as its default. A pass
    with a live project reads every load limit, the lower ones and the cap too, from
    `engine_load_limits` once a row is there ([Set the load limits](#set-the-load-limits)). Pressure
    is read first; Woodpecker is asked only when pressure did not hold. A signal that cannot be read
@@ -962,9 +968,10 @@ still goes. Every outcome is one `red-main:` line.
 
 ### Trouble pushes
 
-Last in each pass, the dispatcher reads the tick's decisions for two kinds of trouble
-(`trouble-pushes.ts`), ported from the old engine's `pushGhFailures` and `dryPush`. Only the decisions of live projects count, because the old engine
-still sends its two pushes for the projects in shadow mode; with no live project nothing is read or sent.
+Last in each pass, the dispatcher reads the tick's decisions and its load hold for three kinds of
+trouble (`trouble-pushes.ts`); the first two are ported from the old engine's `pushGhFailures` and
+`dryPush`. Only live projects count, because the old engine still sends its two pushes for the
+projects in shadow mode; with no live project nothing is read or sent.
 
 - **gh failed:** each decision whose reason starts with `gh could not read` names a read site, the
   reason with its refs written as "an issue" (`gh could not read an issue`, `gh could not read what
@@ -978,8 +985,14 @@ still sends its two pushes for the projects in shadow mode; with no live project
   reasons with their counts. It is sent once; a pass that starts a run of a live project clears it.
   An item skipped because its project is held (`its project is held …`) does not count as held:
   the idle hold sent its own push, and a `stop --project` hold is the owner's.
+- **CI backlog stuck:** the CI backlog (`ci-pending`) has held the pass for an hour and its count
+  has not fallen below the lowest it reached in that hour. One urgent push names the count, the
+  limit and since when it stopped falling. A lower count restarts the hour; a pass the load hold
+  does not hold ends the episode, and a pass the CPU pressure holds leaves it as it is. One push
+  per episode: `ci_stuck` keeps the episode (its lowest count, when it got there, and whether the
+  push went out), so a restart sends no second one. This push is new: the old engine has none.
 Each push's mark (`gh_failed:<site>` holding the day's start, `dry_pushed` holding when it went
-out) is written to `tick_push_marks` only once the push was sent, so a failed push is tried again
+out, `ci_stuck` marked pushed) is written to `tick_push_marks` only once the push was sent, so a failed push is tried again
 next pass. Each push logs one `trouble-push:` line; an error of the pusher or the store is one line
 and the pass goes on.
 
@@ -1325,9 +1338,9 @@ The command `engine.load_limits.set` sets the engine's own load-hold limits, all
 ```
 
 `value` holds the new limits, in the ranges of the old engine's Limits page: `pressure` and
-`pressureOther` (CPU pressure in percent) whole numbers from 0 to 100, `ci`, `ciOther` (pending CI
-workflows) and `finishCap` (finishing runs in a held pass) whole numbers from 0 to 99. 0 turns a
-limit off. `expected` holds the limits the page showed. Who may send it, the idempotency key and
+`pressureOther` (CPU pressure in percent) whole numbers from 0 to 100, `ci`, `ciOther` (live
+pending CI workflows, as [One pass](#one-pass) counts them) and `finishCap` (finishing runs in a
+held pass) whole numbers from 0 to 99. 0 turns a limit off. `expected` holds the limits the page showed. Who may send it, the idempotency key and
 the same-origin check are as for the lead limit
 ([engine-projects.md](engine-projects.md#set-the-lead-limit)). The answers, in order:
 

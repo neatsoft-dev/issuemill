@@ -2,9 +2,12 @@
  * The old engine's load hold (`loadStop` and `finishCapped` in `src/agent-run.ts`, its limits in
  * `src/limits.ts`): a pass is held while the user's processes wait for the CPU or CI has a backlog.
  * A held pass lets only finishing runs through, up to a cap. An unreadable signal never holds.
+ * The CI backlog leaves out the workflows of superseded pipelines: a pull request whose head moved
+ * on or that closed, or a default branch that moved on (docs/engine-queue.md, "One pass").
  *
  * @module
  */
+import { readBoundedJson } from "@spy4x/net/bounded-body"
 import { type } from "arktype"
 import {
   DEFAULT_CI_PENDING,
@@ -112,7 +115,54 @@ export const ciTokenOf = (env: string | null): string | null =>
 
 const QueueInfo = type({
   stats: { pending_count: `number.integer >= 0`, running_count: `number.integer >= 0` },
+  "pending?": `unknown[] | null`,
 })
+
+/** The only Woodpecker server the token is ever sent to. */
+const WOODPECKER = `https://ci.antonshubin.com`
+/** The longest Woodpecker answer read, in bytes; a longer one counts as a failed read. */
+export const CI_ANSWER_MAX_BYTES = 4 * 1024 * 1024
+/** How many of a repository's newest pipelines are read to find its pending ones' commits. */
+export const PIPELINES_READ = 50
+/** How long the read of the open pull requests' heads may take: it runs inside the transaction. */
+export const HEADS_TIMEOUT_MS = 10_000
+/** A repository's full name as GitHub writes it, safe to put in a GraphQL string. */
+const REPO_NAME = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/
+/** A pull request's ref in Woodpecker: group 1 is its number. */
+const PULL_REF = /^refs\/pull\/(\d{1,9})\/(?:head|merge)$/
+
+/** A pending workflow in Woodpecker's queue: the pipeline it belongs to. */
+const QueueTask = type({
+  repo_id: `0 < number.integer < 1000000000`,
+  pipeline_number: `0 < number.integer < 1000000000`,
+  labels: { repo: `string` },
+})
+/** The part of a pipeline in Woodpecker's list read. */
+const ListedPipeline = type({ number: `number.integer`, ref: `string`, commit: `string` })
+/** The part of GitHub's answer about one repository read. */
+const RepoHeads = type({
+  defaultBranchRef: type({ name: `string`, target: { oid: `string` } }).or(`null`),
+  pullRequests: {
+    totalCount: `number.integer`,
+    nodes: type({ number: `number.integer`, headRefOid: `string` }).array(),
+  },
+}).or(`null`)
+/** GitHub's GraphQL answer: one {@link RepoHeads} per alias `r<index>`. */
+const HeadsAnswer = type({ data: { "[string]": `unknown` } })
+
+/** The heads a repository's pipelines are compared with. */
+export interface Heads {
+  /** The default branch's name and head commit, or `null` when GitHub names none. */
+  branch: { name: string; oid: string } | null
+  /** Each open pull request's head commit, by number; `null` when GitHub listed only some. */
+  pulls: Map<number, string> | null
+}
+
+/** A pipeline with a pending workflow: what it runs on. */
+export interface PendingPipeline {
+  ref: string
+  commit: string
+}
 
 /** What {@link machineSignals} reads through. */
 export interface SignalHost {
@@ -123,27 +173,148 @@ export interface SignalHost {
   fetch: typeof fetch
   /** The home folder, or `undefined` when the environment names none. */
   home: string | undefined
+  /**
+   * Runs `gh` with `args` and answers what it printed; `null` without one, so the open pull
+   * requests are never read and every pending workflow counts.
+   */
+  gh: ((args: string[], signal: AbortSignal) => Promise<string>) | null
 }
 
 /**
- * Woodpecker's backlog, or `null` on a missing token, a network error, a timeout, a non-2xx or a
- * malformed answer. The token goes nowhere but the `Authorization` header.
+ * Whether the pipeline `pipeline` of `repo` runs on a commit that is no longer what it tests: a
+ * pull request whose head moved on or that is no longer open, or a default branch that moved on.
+ * Any other ref (a tag, another branch) and a repository GitHub did not describe are never
+ * superseded, so they count as they did before.
+ */
+export function superseded(pipeline: PendingPipeline, heads: Heads | undefined): boolean {
+  if (!heads) return false
+  const pull = PULL_REF.exec(pipeline.ref)
+  if (pull) {
+    if (!heads.pulls) return false
+    return heads.pulls.get(Number(pull[1])) !== pipeline.commit
+  }
+  if (heads.branch && pipeline.ref === `refs/heads/${heads.branch.name}`) {
+    return heads.branch.oid !== pipeline.commit
+  }
+  return false
+}
+
+/** The GraphQL query for the default branch and open pull requests of each of `repos`. */
+export function headsQuery(repos: readonly string[]): string {
+  const parts = repos.map((repo, index) => {
+    const [owner, name] = repo.split(`/`)
+    return `r${index}: repository(owner: "${owner}", name: "${name}") { ` +
+      `defaultBranchRef { name target { oid } } ` +
+      `pullRequests(states: OPEN, first: 100) { totalCount nodes { number headRefOid } } }`
+  })
+  return `query { ${parts.join(` `)} }`
+}
+
+/**
+ * The heads of each of `repos` GitHub describes, by name, in one GraphQL call. A repository GitHub
+ * cannot find or answers in another shape is left out. Throws when `gh` prints no JSON.
+ */
+async function readHeads(
+  gh: NonNullable<SignalHost[`gh`]>,
+  repos: readonly string[],
+): Promise<Map<string, Heads>> {
+  const heads = new Map<string, Heads>()
+  if (repos.length === 0) return heads
+  const args = [`api`, `graphql`, `-f`, `query=${headsQuery(repos)}`]
+  const answer = HeadsAnswer(JSON.parse(await gh(args, AbortSignal.timeout(HEADS_TIMEOUT_MS))))
+  if (answer instanceof type.errors) return heads
+  for (const [index, repo] of repos.entries()) {
+    const node = RepoHeads(answer.data[`r${index}`])
+    if (node instanceof type.errors || node === null) continue
+    const { nodes, totalCount } = node.pullRequests
+    heads.set(repo, {
+      branch: node.defaultBranchRef &&
+        { name: node.defaultBranchRef.name, oid: node.defaultBranchRef.target.oid },
+      pulls: totalCount > nodes.length
+        ? null
+        : new Map(nodes.map((pull) => [pull.number, pull.headRefOid])),
+    })
+  }
+  return heads
+}
+
+/** Woodpecker's answer to `url` with `token`, or `null` on a non-2xx answer. */
+async function woodpecker(host: SignalHost, token: string, url: string): Promise<unknown> {
+  const response = await host.fetch(url, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(CI_TIMEOUT_MS),
+  })
+  if (!response.ok) {
+    await response.body?.cancel()
+    return null
+  }
+  return await readBoundedJson(response, { maxBytes: CI_ANSWER_MAX_BYTES })
+}
+
+/**
+ * The pipelines of repository `id` among its {@link PIPELINES_READ} newest, by number; none when
+ * the read fails, so its pending workflows all count.
+ */
+async function readPipelines(
+  host: SignalHost,
+  token: string,
+  id: number,
+): Promise<Map<number, PendingPipeline>> {
+  const found = new Map<number, PendingPipeline>()
+  try {
+    const url = `${WOODPECKER}/api/repos/${id}/pipelines?per_page=${PIPELINES_READ}`
+    const page = await woodpecker(host, token, url)
+    for (const entry of Array.isArray(page) ? page : []) {
+      const pipeline = ListedPipeline(entry)
+      if (pipeline instanceof type.errors) continue
+      found.set(pipeline.number, { ref: pipeline.ref, commit: pipeline.commit })
+    }
+  } catch {
+    // A failed read leaves this repository's workflows counted.
+  }
+  return found
+}
+
+/**
+ * How many of the pending workflows `tasks` belong to a superseded pipeline ({@link superseded}):
+ * one list of pipelines per repository with a pending workflow, and one GraphQL call for all of
+ * their heads, run side by side. A workflow whose pipeline, repository or heads cannot be read
+ * counts, so a failed read gives the whole backlog, as before.
+ */
+async function supersededCount(host: SignalHost, token: string, tasks: unknown[]): Promise<number> {
+  const pending = tasks.flatMap((task) => {
+    const checked = QueueTask(task)
+    return checked instanceof type.errors || !REPO_NAME.test(checked.labels.repo) ? [] : [checked]
+  })
+  if (pending.length === 0 || !host.gh) return 0
+  const ids = [...new Set(pending.map((task) => task.repo_id))]
+  const repos = [...new Set(pending.map((task) => task.labels.repo))]
+  const gh = host.gh
+  const [lists, heads] = await Promise.all([
+    Promise.all(ids.map(async (id) => [id, await readPipelines(host, token, id)] as const)),
+    readHeads(gh, repos).catch(() => new Map<string, Heads>()),
+  ])
+  const pipelines = new Map(lists)
+  return pending.filter((task) => {
+    const pipeline = pipelines.get(task.repo_id)?.get(task.pipeline_number)
+    return pipeline !== undefined && superseded(pipeline, heads.get(task.labels.repo))
+  }).length
+}
+
+/**
+ * Woodpecker's live backlog: its pending workflows less those of superseded pipelines
+ * ({@link supersededCount}). `null` on a missing token, a network error, a timeout, a non-2xx or a
+ * malformed queue answer. The token goes nowhere but the `Authorization` header.
  */
 async function ciPending(host: SignalHost): Promise<number | null> {
   if (!host.home) return null
   try {
     const token = ciTokenOf(await host.readText(`${host.home}/${ACCOUNTS_FILE}`))
     if (!token) return null
-    const response = await host.fetch(CI_QUEUE_URL, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(CI_TIMEOUT_MS),
-    })
-    if (!response.ok) {
-      await response.body?.cancel()
-      return null
-    }
-    const info = QueueInfo(await response.json())
-    return info instanceof type.errors ? null : info.stats.pending_count
+    const info = QueueInfo(await woodpecker(host, token, CI_QUEUE_URL))
+    if (info instanceof type.errors) return null
+    const stale = await supersededCount(host, token, info.pending ?? []).catch(() => 0)
+    return Math.max(0, info.stats.pending_count - stale)
   } catch {
     return null
   }
