@@ -199,7 +199,7 @@ Deno.test("sends exactly the published guides of docs/, and deploys each one", a
   const include = (await Deno.readTextFile(`${ROOT}infra/deploy/include.txt`)).split("\n")
   const sent = [...rules.matchAll(/^!(docs\/.+)$/gm)].map((match) => match[1]).sort()
   const files = PUBLISHED_GUIDES.map(({ file }) => file)
-  expect(sent).toEqual([...files, "docs/token-api.md"].sort())
+  expect(sent).toEqual([...files].sort())
   for (const path of files) {
     expect({ path, ignored: isIgnored(rules, path) }).toEqual({ path, ignored: false })
     // rsync copies a file only when the include list names each folder above it too.

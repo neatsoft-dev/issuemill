@@ -1,4 +1,3 @@
-import { API_DOCS_HEAD, API_DOCS_PATH } from "./api-docs.ts"
 import { HOME_HEAD, HOME_UPDATED } from "./routes/index.tsx"
 import { PRICING_HEAD, PRICING_UPDATED } from "./routes/[[lang]]/pricing.tsx"
 import { FEATURES_HEAD } from "./routes/[[lang]]/features.tsx"
@@ -80,7 +79,6 @@ export const SITE_PAGES: readonly SitePage[] = [
   ),
   sitePage(COMPARE_PATH, COMPARE_HEAD, CHECKED_ON),
   sitePage(`/pricing`, PRICING_HEAD, PRICING_UPDATED),
-  sitePage(API_DOCS_PATH, API_DOCS_HEAD, API_DOCS_HEAD.updated, true),
   sitePage(DOCS_PATH, DOCS_HEAD, day(DOC_PAGES.map(({ updated }) => updated).sort().at(-1)), true),
   ...DOC_PAGES,
   sitePage(CHANGELOG_PATH, CHANGELOG_HEAD, day(CHANGELOG.entries[0]?.date), true),

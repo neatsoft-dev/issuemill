@@ -2,9 +2,7 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { fromFileUrl } from "@std/path"
-import { renderApiDocs } from "./api-docs.ts"
 import { REPOSITORY_URL } from "./brand.ts"
-import { HIRE_PAGE_URL } from "./hire.ts"
 import { localePath } from "./languages.ts"
 import {
   DOC_SLUGS,
@@ -32,10 +30,6 @@ describe(`rewriteDocLinks`, () => {
     expect(rewrite(`./deploy.md#releases`, german)).toBe(
       `<p><a href="/de/docs/deploy#releases">x</a></p>`,
     )
-  })
-
-  it(`points the API reference's file at its page`, () => {
-    expect(rewrite(`token-api.md#quick-start`)).toBe(`<p><a href="/docs/api#quick-start">x</a></p>`)
   })
 
   it(`points a root-absolute address at that page of the website, in the page's language`, () => {
@@ -95,7 +89,7 @@ describe(`rewriteDocLinks`, () => {
       `/de/docs/backups`,
       `/de/docs/deploy`,
       `${REPOSITORY_URL}/blob/main/docs/handoff.md`,
-      `/de/docs/api`,
+      `${REPOSITORY_URL}/blob/main/docs/token-api.md`,
     ])
   })
 
@@ -155,20 +149,19 @@ describe(`the published guides`, () => {
     expect(pointerLine(`start-with-ringmaster`)).toBeUndefined()
   })
 
-  it(`leads from the start guide only to the video, the blog, the newsletter and Anton's contact, naming no sign-up, live demo or Seed`, async () => {
+  it(`leads from the start guide only to the video, the blog, the newsletter and pricing, naming no sign-up, live demo or Seed`, async () => {
     const doc = readDoc(`start-with-ringmaster`, siteGerman)!
     const source = await Deno.readTextFile(`${ROOT}docs/start-with-ringmaster.md`)
     const hrefs = [...doc.html.matchAll(/<a href="([^"]*)"/g)].map(([, href]) => href)
 
     expect(DOC_SLUGS[0]).toBe(`start-with-ringmaster`)
     expect(hrefs.sort()).toEqual(
-      [`/de#demo`, `/de/blog`, `/de/subscribe`, HIRE_PAGE_URL.replaceAll(`&`, `&amp;`)].sort(),
+      [`/de#demo`, `/de/blog`, `/de/subscribe`, `/de/pricing`].sort(),
     )
     expect(source).not.toMatch(/sign[- ]?up|live demo|try it|\bSeed\b/i)
   })
 
   it(`resolves every link of every published guide: a guide and its section, a section here, a file on GitHub`, async () => {
-    const api = new Set(renderApiDocs(`https://app.example.com`).headings.map(({ id }) => id))
     const broken: string[] = []
     for (const slug of DOC_SLUGS) {
       const doc = readDoc(slug, english)!
@@ -179,7 +172,6 @@ describe(`the published guides`, () => {
         if (/^(?:https?:|mailto:)/.test(path) && file === undefined) continue
         let ok: boolean
         if (path === ``) ok = hash !== undefined && own.has(hash)
-        else if (path === `/docs/api`) ok = hash === undefined || api.has(hash)
         else if (!path.startsWith(`/docs/`) && path.startsWith(`/`)) ok = await isSitePage(path)
         else if (path.startsWith(`/docs/`)) {
           const target = readDoc(path.slice(`/docs/`.length), english)

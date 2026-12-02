@@ -1,17 +1,16 @@
 import type { JSX } from "preact"
 import { Button } from "@spy4x/preact-ui/button"
-import { IconExternalLink } from "@spy4x/preact-icons"
-import { HIRE_PAGE_URL } from "../hire.ts"
+import { contactPath } from "../contact-path.ts"
 import { useSite } from "../use-site.tsx"
 import { Band } from "./band.tsx"
 
 /**
- * The band for team leads who want Ringmaster's way of working on their own repositories, set up
- * by Anton: it sends them to his contact page on antonshubin.com. `from` names the page in the
+ * The band for team leads who want this way of working on their own repositories, set up by Anton:
+ * it sends them to the contact page with the team offer chosen. `from` names the page in the
  * click's Umami event.
  */
 export function TeamHandoff({ from = `home` }: { from?: string }): JSX.Element {
-  const { t } = useSite()
+  const { t, href } = useSite()
   return (
     <Band tone="accent" labelledBy="team-title">
       <div class="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
@@ -22,16 +21,15 @@ export function TeamHandoff({ from = `home` }: { from?: string }): JSX.Element {
           <p class="text-muted text-pretty">{t.t(`TeamHandoff.text`)}</p>
         </div>
         <Button
-          href={HIRE_PAGE_URL}
+          href={href(contactPath(`team-workflow`))}
           variant="secondary"
           size="lg"
           class="shrink-0"
           data-e2e="home-team"
-          data-umami-event="hire-me"
+          data-umami-event="contact"
           data-umami-event-from={from}
         >
-          {t.t(`TeamHandoff.cta`)} <IconExternalLink class="size-5" aria-hidden="true" />
-          <span class="sr-only">{t.t(`SiteNav.hireHint`)}</span>
+          {t.t(`TeamHandoff.cta`)}
         </Button>
       </div>
     </Band>

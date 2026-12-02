@@ -5,7 +5,7 @@ export default {
   "SiteNav.label": "メインナビゲーション",
   "SiteFrame.skip": "本文へスキップ",
   "SiteFooter.pitch":
-    "GitHub の Issue に取り組むヘッドレス Claude Code の実行をライブで見るパネル。",
+    "シニアエンジニアが決めたルールのもとで、AIエージェントが御社のソフトウェアを作り、チェックします。",
   "SiteFooter.contact": "お問い合わせ",
   "SiteFooter.product": "プロダクト",
   "ErrorPage.notFoundTitle": "ページが見つかりません",
@@ -17,7 +17,7 @@ export default {
     "リンクが古いか、ページが移動した可能性があります。よく見られているページはこちらです：",
   "ErrorPage.home": "ホームに戻る",
   "ErrorPage.report":
-    "このサイト内のリンクからここに来た場合は、<issues>GitHubで教えてください</issues>。",
+    "このサイト内のリンクからここに来た場合は、<contact>お知らせください</contact>。",
   "ErrorPage.retry": "もう一度試す",
   "Home.title": "Ringmaster：ヘッドレス Claude Code 実行のライブパネル",
   "Home.description":
@@ -25,8 +25,6 @@ export default {
   "HomeHero.title": "ヘッドレス Claude Code のすべての実行を、ひとつのパネルでライブに",
   "HomeHero.lead":
     "Ringmaster は、GitHub の Issue に自動で取り組む Claude Code の実行を見守り、それぞれを進行中のまま表示します。所有者だけがサインインする専用パネルです。",
-  "SiteFrame.signIn": "サインイン",
-  "HomeHero.source": "ソースコードを見る",
   "HomeDemo.title": "デモ動画",
   "HomeDemo.label":
     "Ringmaster のパネルを紹介する {seconds} 秒の動画（音楽あり、ナレーションなし）",
@@ -47,9 +45,6 @@ export default {
   "HomeShots.run": "1 件の実行",
   "HomeShots.runAlt":
     "Ringmaster で完了した実行のページ。取り組んだ Issue、「完了」のステータス、変更内容の要約、作成したプルリクエストが表示されています。",
-  "SiteNav.hireHint": "（antonshubin.comが開きます）",
-  "SiteFooter.help": "チーム向け",
-  "SiteFooter.hire": "Antonに依頼する",
   "TeamHandoff.title": "チームでもこの働き方を取り入れませんか？",
   "TeamHandoff.text":
     "Antonです。私は毎日この方法で仕事をしています。AIエージェントは明文化されたルールに従い、レビュアーがマージ前にすべての変更を確認し、費用はあなたが決めた予算内に収まります。同じワークフローを、あなたのチームのリポジトリに導入します。",
@@ -195,9 +190,7 @@ export default {
   "Unsubscribe.submit": "購読を解除する",
   "Unsubscribe.title": "購読解除",
   "Unsubscribe.unsubscribing": "購読を解除しています…",
-  "SiteNav.docs": "ドキュメント",
   "SiteNav.pricing": "料金",
-  "SiteFooter.apiDocs": "APIドキュメント",
   "SiteFooter.docs": "ドキュメント",
   "SiteFooter.changelog": "変更履歴",
   "SiteFooter.privacy": "プライバシー",
@@ -490,4 +483,15 @@ export default {
   "CompareFaq.addsQuestion": "{site} にできて、ほかにできないことは？",
   "CompareFaq.addsAnswer":
     "エージェントの周りのループを担うことです。ラベル、マイルストーン、「blocked by」リンクをもとにコードが次の Issue を選び、別のレビュー担当エージェントがマージ前にすべての変更を承認し、1日の上限に達したグループでは新しい実行が始まりません。ほかのツールはアサイン、ラベル、メンションで動き出し、多くはレビューとマージをあなたに任せます。",
+  // Site spine: header, footer and the stage's actions
+  "SiteNav.howItWorks": "仕組み",
+  "SiteNav.developers": "開発者向け",
+  "SiteNav.contact": "ご連絡ください",
+  "SiteFooter.learn": "リソース",
+  "SiteFooter.author": "お仕事のご依頼",
+  "SiteFooter.security": "セキュリティ",
+  "SiteFooter.compare": "比較",
+  "SiteFooter.about": "自己紹介",
+  "SiteFooter.install": "インストール",
+  "NewsletterForm.submitClosed": "公開されたらメールを受け取る",
 } satisfies Catalog

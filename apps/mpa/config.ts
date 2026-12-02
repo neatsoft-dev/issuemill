@@ -1,5 +1,42 @@
 import { FORM_ACTIONS } from "@ui/progressive.tsx"
 import { readIndexNowKey } from "@domain/blog"
+import { REPOSITORY_URL } from "@ui/brand.ts"
+
+/**
+ * How far the product is open, which decides every call to action on the website
+ * (`docs/design/website/report.md`, "Stages"). `closed`: only the author runs it, and its source
+ * is private. `source`: anyone can install it from the public source. Sign-ups stay closed at
+ * every stage, so no page links to the app's sign-in.
+ */
+export type SiteStage = `closed` | `source`
+
+/** The stage the website speaks for. Moving to the next stage is this one line. */
+export const SITE_STAGE: SiteStage = `closed`
+
+/** What every page offers at one stage. No page names an action of its own outside this table. */
+export interface StageActions {
+  /** The public source, shown as the GitHub link; `undefined` while it is private. */
+  source?: string
+  /** The install guide; `undefined` while it does not exist. */
+  install?: string
+  /** The newsletter button's message key: it promises the opening while there is none. */
+  subscribe: `NewsletterForm.submitClosed` | `NewsletterForm.submit`
+}
+
+/** Every stage's actions. */
+export const STAGE_ACTIONS: Readonly<Record<SiteStage, StageActions>> = {
+  closed: { subscribe: `NewsletterForm.submitClosed` },
+  source: {
+    source: REPOSITORY_URL,
+    install: `/install`,
+    subscribe: `NewsletterForm.submit`,
+  },
+}
+
+/** The actions of the stage the website speaks for. */
+export function stageActions(stage: SiteStage = SITE_STAGE): StageActions {
+  return STAGE_ACTIONS[stage]
+}
 
 /** What the MPA needs to know about its surroundings. */
 export interface MpaConfig {

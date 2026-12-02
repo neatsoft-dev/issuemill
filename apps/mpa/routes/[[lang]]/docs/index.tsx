@@ -4,7 +4,6 @@
 import type { JSX } from "preact"
 import { Breadcrumbs } from "@spy4x/preact-ui/breadcrumbs"
 import { Button } from "@spy4x/preact-ui/button"
-import { API_DOCS_PATH } from "../../../api-docs.ts"
 import { DOCS_PATH, PUBLISHED_DOCS, readDoc } from "../../../docs-site.ts"
 import { DEFAULT_LANGUAGE } from "../../../languages.ts"
 import { SITE_NAME, siteBreadcrumbsJsonLd, SiteFrame } from "../../../site.tsx"
@@ -18,7 +17,7 @@ export const DOCS_HEAD = {
     `How to start with ${SITE_NAME} today, and how to deploy, back up and run your own copy once its source opens. Kept in step with main.`,
 }
 
-/** One card of the index: a guide or the API reference. */
+/** One card of the index: a guide. */
 interface DocCard {
   href: string
   title: string
@@ -30,29 +29,22 @@ export const FIRST_DOC = `start-with-ringmaster`
 
 /**
  * `/docs`: the start guide first, as a band with one link, then every other published guide
- * as a card under its group, with the API reference last under Reference. A group left with no
+ * as a card under its group. A group left with no
  * card, such as the start guide's own, is not drawn.
  */
 export default define.page(function DocsIndex({ state }) {
   const { t, language, href } = useSite()
   const origin = state.webAppOrigin
   const url = `${origin}${DOCS_PATH}`
-  const groups = PUBLISHED_DOCS.map((group, index) => ({
+  const groups = PUBLISHED_DOCS.map((group) => ({
     title: group.title,
-    cards: [
-      ...group.docs.filter(({ slug }) => slug !== FIRST_DOC).map(({ slug, summary }): DocCard => ({
-        href: href(`${DOCS_PATH}/${slug}`),
-        title: readDoc(slug, href)!.title,
-        summary,
-      })),
-      ...(index === PUBLISHED_DOCS.length - 1
-        ? [{
-          href: href(API_DOCS_PATH),
-          title: `API reference`,
-          summary: `Personal API tokens and the notes endpoints, with examples.`,
-        }]
-        : []),
-    ],
+    cards: group.docs.filter(({ slug }) => slug !== FIRST_DOC).map((
+      { slug, summary },
+    ): DocCard => ({
+      href: href(`${DOCS_PATH}/${slug}`),
+      title: readDoc(slug, href)!.title,
+      summary,
+    })),
   })).filter(({ cards }) => cards.length > 0)
   const first = readDoc(FIRST_DOC, href)!
   return (

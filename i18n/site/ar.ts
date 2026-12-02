@@ -4,7 +4,7 @@ export default {
   "SiteNav.github": "GitHub",
   "SiteNav.label": "التنقل الرئيسي",
   "SiteFrame.skip": "انتقل إلى المحتوى",
-  "SiteFooter.pitch": "لوحة مباشرة لتشغيلات Claude Code الخلفية على مهام GitHub.",
+  "SiteFooter.pitch": "وكلاء الذكاء الاصطناعي يبنون برمجياتك ويفحصونها وفق قواعد مهندس متمرّس.",
   "SiteFooter.contact": "تواصل",
   "SiteFooter.product": "المنتج",
   "ErrorPage.notFoundTitle": "الصفحة غير موجودة",
@@ -14,7 +14,7 @@ export default {
   "ErrorPage.notFoundLead":
     "ربما الرابط قديم، أو نُقلت الصفحة إلى مكان آخر. هذه هي الوجهات التي يقصدها معظم الزوار:",
   "ErrorPage.home": "العودة إلى الصفحة الرئيسية",
-  "ErrorPage.report": "إذا أوصلك إلى هنا رابطٌ في هذا الموقع، <issues>فأخبرني على GitHub</issues>.",
+  "ErrorPage.report": "إذا أوصلك إلى هنا رابطٌ في هذا الموقع، <contact>فأخبرني</contact>.",
   "ErrorPage.retry": "إعادة المحاولة",
   "Home.title": "Ringmaster: لوحة مباشرة لتشغيلات Claude Code الخلفية",
   "Home.description":
@@ -22,8 +22,6 @@ export default {
   "HomeHero.title": "كل تشغيل خلفي لـ Claude Code، مباشرةً في لوحة واحدة",
   "HomeHero.lead":
     "يراقب Ringmaster تشغيلات Claude Code التي تعالج مهام GitHub وحدها، ويعرض كل تشغيل أثناء حدوثه. إنها لوحة خاصة: لا يدخلها إلا مالكها.",
-  "SiteFrame.signIn": "تسجيل الدخول",
-  "HomeHero.source": "عرض الشيفرة المصدرية",
   "HomeDemo.title": "فيديو توضيحي",
   "HomeDemo.label": "لوحة Ringmaster، فيديو مدته {seconds} ثانية مع موسيقى ومن دون تعليق صوتي",
   "HomeDemo.download": "تنزيل الفيديو (MP4، {size})",
@@ -43,9 +41,6 @@ export default {
   "HomeShots.run": "تشغيل واحد",
   "HomeShots.runAlt":
     "صفحة تشغيل مكتمل في Ringmaster: المهمة التي عمل عليها، وحالته «تم»، وملخص لما غيّره، وطلب الدمج الذي فتحه.",
-  "SiteNav.hireHint": "(يفتح antonshubin.com)",
-  "SiteFooter.help": "للفرق",
-  "SiteFooter.hire": "اعمل مع أنطون",
   "TeamHandoff.title": "هل تريد أن يعمل فريقك بهذه الطريقة؟",
   "TeamHandoff.text":
     "أنا أنطون، وهكذا أعمل كل يوم: وكلاء الذكاء الاصطناعي يتّبعون قواعد مكتوبة، ومراجِع يفحص كل تغيير قبل دمجه، والإنفاق يبقى ضمن الميزانية التي تحدّدها أنت. أُعِدّ سير العمل نفسه في مستودعات فريقك.",
@@ -187,9 +182,7 @@ export default {
   "Unsubscribe.submit": "إلغاء الاشتراك",
   "Unsubscribe.title": "إلغاء الاشتراك",
   "Unsubscribe.unsubscribing": "جارٍ إلغاء الاشتراك…",
-  "SiteNav.docs": "التوثيق",
   "SiteNav.pricing": "الأسعار",
-  "SiteFooter.apiDocs": "توثيق API",
   "SiteFooter.docs": "التوثيق",
   "SiteFooter.changelog": "سجل التغييرات",
   "SiteFooter.privacy": "الخصوصية",
@@ -468,4 +461,15 @@ export default {
   "CompareFaq.addsQuestion": "ما الذي يفعله {site} ولا تفعله هي؟",
   "CompareFaq.addsAnswer":
     "يتولى الحلقة المحيطة بالوكيل. يختار الكود المسألة التالية بحسب تسمياتك ومراحلك وروابط «blocked by»، ويوافق وكيل مراجعة منفصل على كل تغيير قبل دمجه، ولا تبدأ تشغيلات جديدة في مجموعة بلغت حدها اليومي. أما البقية فتبدأ حين تُسندها أو تضع تسمية أو تذكرها، ومعظمها يترك لك المراجعة والدمج.",
+  // Site spine: header, footer and the stage's actions
+  "SiteNav.howItWorks": "كيف يعمل",
+  "SiteNav.developers": "للمطوّرين",
+  "SiteNav.contact": "راسلني",
+  "SiteFooter.learn": "تعلّم",
+  "SiteFooter.author": "اعمل معي",
+  "SiteFooter.security": "الأمان",
+  "SiteFooter.compare": "مقارنة",
+  "SiteFooter.about": "من أنا",
+  "SiteFooter.install": "التثبيت",
+  "NewsletterForm.submitClosed": "أبلغني بالبريد حين تُفتح الشيفرة",
 } satisfies Catalog

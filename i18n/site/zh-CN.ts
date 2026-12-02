@@ -4,7 +4,7 @@ export default {
   "SiteNav.github": "GitHub",
   "SiteNav.label": "主导航",
   "SiteFrame.skip": "跳到正文",
-  "SiteFooter.pitch": "实时查看处理 GitHub issue 的无头 Claude Code 运行的面板。",
+  "SiteFooter.pitch": "AI 代理按资深工程师定下的规则，为你开发并检查软件。",
   "SiteFooter.contact": "联系",
   "SiteFooter.product": "产品",
   "ErrorPage.notFoundTitle": "页面不存在",
@@ -13,7 +13,7 @@ export default {
   "ErrorPage.errorDescription": "无法加载此页面，请过一分钟再试。",
   "ErrorPage.notFoundLead": "链接可能已过时，或者页面已移至别处。大多数人会去这些地方：",
   "ErrorPage.home": "返回首页",
-  "ErrorPage.report": "如果是本站的某个链接把你带到这里的，请<issues>在 GitHub 上告诉我</issues>。",
+  "ErrorPage.report": "如果是本站的某个链接把你带到这里的，请<contact>告诉我</contact>。",
   "ErrorPage.retry": "重试",
   "Home.title": "Ringmaster：无头 Claude Code 运行的实时面板",
   "Home.description":
@@ -21,8 +21,6 @@ export default {
   "HomeHero.title": "每一次无头 Claude Code 运行，都在一个面板里实时呈现",
   "HomeHero.lead":
     "Ringmaster 跟踪自动处理 GitHub issue 的 Claude Code 运行，并在每次运行进行时显示它。这是一个私人面板：只有它的主人可以登录。",
-  "SiteFrame.signIn": "登录",
-  "HomeHero.source": "查看源代码",
   "HomeDemo.title": "演示视频",
   "HomeDemo.label": "Ringmaster 面板演示视频，时长 {seconds} 秒，有背景音乐，无解说",
   "HomeDemo.download": "下载视频（MP4，{size}）",
@@ -41,9 +39,6 @@ export default {
   "HomeShots.run": "单次运行",
   "HomeShots.runAlt":
     "Ringmaster 中一次已完成运行的页面：它处理的 issue、“完成”状态、改动摘要，以及它打开的拉取请求。",
-  "SiteNav.hireHint": "（打开 antonshubin.com）",
-  "SiteFooter.help": "团队服务",
-  "SiteFooter.hire": "与 Anton 合作",
   "TeamHandoff.title": "想让你的团队也这样工作吗？",
   "TeamHandoff.text":
     "我是 Anton，我每天都是这样工作的：AI 智能体遵循成文的规则，评审在合并前检查每一处改动，花费始终控制在你设定的预算之内。我可以在你团队的代码仓库里搭建同样的工作流。",
@@ -174,9 +169,7 @@ export default {
   "Unsubscribe.submit": "退订",
   "Unsubscribe.title": "退订",
   "Unsubscribe.unsubscribing": "正在退订…",
-  "SiteNav.docs": "文档",
   "SiteNav.pricing": "价格",
-  "SiteFooter.apiDocs": "API 文档",
   "SiteFooter.docs": "文档",
   "SiteFooter.changelog": "更新日志",
   "SiteFooter.privacy": "隐私政策",
@@ -448,4 +441,15 @@ export default {
   "CompareFaq.addsQuestion": "{site} 能做什么是它们做不到的？",
   "CompareFaq.addsAnswer":
     "它负责代理外面的那一圈循环。代码根据你的标签、里程碑和“blocked by”关联挑选下一个 Issue，另一个独立的评审代理在合并前批准每个改动，到达每日限额的群组不再启动新的运行。其他工具要等你分配、加标签或提及才开始，而且大多数把评审和合并留给你。",
+  // Site spine: header, footer and the stage's actions
+  "SiteNav.howItWorks": "工作原理",
+  "SiteNav.developers": "开发者",
+  "SiteNav.contact": "给我留言",
+  "SiteFooter.learn": "资源",
+  "SiteFooter.author": "与我合作",
+  "SiteFooter.security": "安全",
+  "SiteFooter.compare": "对比",
+  "SiteFooter.about": "关于我",
+  "SiteFooter.install": "安装",
+  "NewsletterForm.submitClosed": "开放时发邮件通知我",
 } satisfies Catalog

@@ -42,11 +42,9 @@ for (const path of PAGES) {
 test.describe("with JavaScript off", () => {
   test.use({ javaScriptEnabled: false })
 
-  test("a visitor opens Features from the header, then a feature's page, then goes back to every feature", async ({ page }) => {
+  test("a visitor opens Features, then a feature's page, then goes back to every feature", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
-    await page.goto("/")
-    const nav = page.getByRole("navigation", { name: "Main navigation" }).filter({ visible: true })
-    await nav.getByRole("link", { name: "Features", exact: true }).click()
+    await page.goto("/features")
 
     await expect(page).toHaveURL(/\/features$/)
     await expect(page.getByRole("heading", { level: 1 })).toContainText(

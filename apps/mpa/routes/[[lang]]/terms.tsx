@@ -1,7 +1,8 @@
 // deno-lint-ignore-file ui-text/no-literal
 // This page is English at every language's address: a translated contract could say something the
 // English does not, so it is not translated. The frame around it is.
-import { AUTHOR_URL, LegalPage, REPOSITORY_URL, SITE_NAME } from "../../site.tsx"
+import { AUTHOR_URL, LegalPage, SITE_NAME } from "../../site.tsx"
+import { stageActions } from "../../config.ts"
 import { define } from "../../utils.ts"
 
 const TERMS_SECTIONS = [
@@ -19,6 +20,7 @@ export const TERMS_HEAD = {
 
 /** The few terms of this website and the licence of the code. */
 export default define.page(function Terms({ state }) {
+  const { source } = stageActions()
   return (
     <LegalPage
       state={state}
@@ -38,10 +40,14 @@ export default define.page(function Terms({ state }) {
       <h2 id="code">The code</h2>
       <p>
         {SITE_NAME}{" "}
-        is free software under the GNU Affero General Public License, version 3 (AGPL-3.0). The
-        source is on{" "}
-        <a href={REPOSITORY_URL}>GitHub</a>, and that licence, not this page, governs what you may
-        do with the code. It comes with no warranty.
+        is free software under the GNU Affero General Public License, version 3 (AGPL-3.0). {source
+          ? (
+            <>
+              The source is on <a href={source}>GitHub</a>, and that
+            </>
+          )
+          : <>The source is not public yet. Once it is, that</>}{" "}
+        licence, not this page, governs what you may do with the code. It comes with no warranty.
       </p>
       <h2 id="changes">Changes</h2>
       <p>

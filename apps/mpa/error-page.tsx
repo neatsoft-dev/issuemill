@@ -3,7 +3,8 @@ import { type Context, HttpError } from "@spy4x/preact-server"
 import { Button } from "@spy4x/preact-ui/button"
 import { pathLanguage } from "./languages.ts"
 import { SiteLanguage, useSite } from "./use-site.tsx"
-import { REPOSITORY_URL, SiteFrame, spaLinks } from "./site.tsx"
+import { SiteFrame } from "./site.tsx"
+import { CONTACT_PATH } from "./contact-path.ts"
 import type { State } from "./utils.ts"
 
 /**
@@ -35,7 +36,6 @@ function ErrorPage(
   const { t, href, rich } = useSite()
   const title = t.t(notFound ? `ErrorPage.notFoundTitle` : `ErrorPage.errorTitle`)
   const description = t.t(notFound ? `ErrorPage.notFoundDescription` : `ErrorPage.errorDescription`)
-  const spa = spaLinks(state.spaOrigin)
   return (
     <SiteFrame state={state} path={path} head={{ title, description, noindex: true }}>
       <section
@@ -57,13 +57,13 @@ function ErrorPage(
               <>
                 <div class="flex w-full flex-col gap-4 sm:flex-row">
                   <Button href={href(`/`)}>{t.t(`ErrorPage.home`)}</Button>
-                  <Button href={spa.signIn} variant="outline">{t.t(`SiteFrame.signIn`)}</Button>
+                  <Button href={href(CONTACT_PATH)} variant="outline">
+                    {t.t(`SiteNav.contact`)}
+                  </Button>
                 </div>
                 <p class="text-sm text-muted">
                   {rich(`ErrorPage.report`, {
-                    issues: (text) => (
-                      <a href={`${REPOSITORY_URL}/issues`} class="underline">{text}</a>
-                    ),
+                    contact: (text) => <a href={href(CONTACT_PATH)} class="underline">{text}</a>,
                   })}
                 </p>
               </>

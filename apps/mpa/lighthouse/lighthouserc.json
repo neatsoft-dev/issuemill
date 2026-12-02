@@ -10,7 +10,6 @@
         "http://127.0.0.1:48411/features/issue-queue",
         "http://127.0.0.1:48411/compare",
         "http://127.0.0.1:48411/privacy",
-        "http://127.0.0.1:48411/docs/api",
         "http://127.0.0.1:48411/docs",
         "http://127.0.0.1:48411/docs/deploy",
         "http://127.0.0.1:48411/docs/settings",

@@ -1,7 +1,7 @@
 /**
  * Stands in for the SPA in the MPA's browser tests (`e2e/mpa/run.sh`): answers every address on
  * the app's host with one page that is plainly not the website. The tests need the app's host to
- * exist, so the website's Sign in link lands somewhere. Reads `SPA_PORT`.
+ * exist, so a link to the app lands somewhere. Reads `SPA_PORT`.
  *
  * It also stands in for Umami (`MPA_UMAMI_ORIGIN` in `run.sh`): its `/script.js` defines
  * `umami.track` and keeps every call in `__umamiEvents`, where `analytics.mpa.ts` reads them, so no

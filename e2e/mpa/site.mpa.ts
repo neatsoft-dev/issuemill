@@ -3,13 +3,11 @@ import { expect, test } from "@playwright/test"
 // The public website is plain links: a visitor needs no script to get through it.
 test.use({ javaScriptEnabled: false })
 
-test("a visitor without JavaScript reads what Ringmaster is and follows Sign in to the app", async ({ page }) => {
+test("a visitor without JavaScript finds no sign-in and follows the header's Write to me to the contact page", async ({ page }) => {
   await page.goto("/")
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-    "Every headless Claude Code run, live in one panel",
-  )
-  await page.locator("[data-e2e=home-sign-in]").click()
-  await expect(page).toHaveURL(/\/sign-in$/)
+  await expect(page.locator("a[href*='sign-in']")).toHaveCount(0)
+  await page.locator("[data-e2e=site-contact]").click()
+  await expect(page).toHaveURL(/\/contact$/)
 })
 
 test("a visitor without JavaScript goes from the home page to pricing and reads that nothing is open yet", async ({ page }) => {
@@ -90,7 +88,7 @@ test("on a 390 px phone the header has no menu and every control in it is at lea
 
   const header = page.getByRole("banner")
   await expect(header.locator("[data-e2e=site-header-menu-button]")).toHaveCount(0)
-  await expect(header.getByRole("link", { name: "GitHub" })).toBeVisible()
+  await expect(header.locator("[data-e2e=site-contact]")).toBeVisible()
   const targets = await header.locator("a, button, summary").filter({ visible: true }).evaluateAll(
     (elements) =>
       elements.map((element) => {
@@ -104,7 +102,7 @@ test("on a 390 px phone the header has no menu and every control in it is at lea
         }
       }),
   )
-  expect(targets.length).toBeGreaterThanOrEqual(4)
+  expect(targets.length).toBeGreaterThanOrEqual(2)
   for (const target of targets) {
     expect(target.width, JSON.stringify(target)).toBeGreaterThanOrEqual(44)
     expect(target.height, JSON.stringify(target)).toBeGreaterThanOrEqual(44)

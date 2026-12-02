@@ -5,7 +5,7 @@ export default {
   "SiteNav.label": "Navegação principal",
   "SiteFrame.skip": "Pular para o conteúdo",
   "SiteFooter.pitch":
-    "Um painel ao vivo das execuções headless do Claude Code em issues do GitHub.",
+    "Agentes de IA constroem e revisam o seu software, seguindo as regras de um engenheiro sênior.",
   "SiteFooter.contact": "Contato",
   "SiteFooter.product": "Produto",
   "ErrorPage.notFoundTitle": "Página não encontrada",
@@ -16,8 +16,7 @@ export default {
   "ErrorPage.notFoundLead":
     "O link pode estar desatualizado, ou a página mudou de lugar. É para cá que a maioria das pessoas vai:",
   "ErrorPage.home": "Voltar para o início",
-  "ErrorPage.report":
-    "Se um link deste site trouxe você até aqui, <issues>me avise no GitHub</issues>.",
+  "ErrorPage.report": "Se um link deste site trouxe você até aqui, <contact>me avise</contact>.",
   "ErrorPage.retry": "Tentar de novo",
   "Home.title": "Ringmaster: painel ao vivo do Claude Code headless",
   "Home.description":
@@ -25,8 +24,6 @@ export default {
   "HomeHero.title": "Cada execução headless do Claude Code, ao vivo em um painel",
   "HomeHero.lead":
     "O Ringmaster acompanha as execuções do Claude Code que resolvem issues do GitHub sozinhas e mostra cada uma enquanto acontece. É um painel privado: só o dono entra.",
-  "SiteFrame.signIn": "Entrar",
-  "HomeHero.source": "Ver o código-fonte",
   "HomeDemo.title": "Vídeo de demonstração",
   "HomeDemo.label":
     "O painel do Ringmaster, um vídeo de {seconds} segundos com música e sem narração",
@@ -48,9 +45,6 @@ export default {
   "HomeShots.run": "Uma execução",
   "HomeShots.runAlt":
     "A página de uma execução concluída no Ringmaster: a issue em que trabalhou, o status Concluída, um resumo do que mudou e o pull request que abriu.",
-  "SiteNav.hireHint": "(abre antonshubin.com)",
-  "SiteFooter.help": "Para times",
-  "SiteFooter.hire": "Trabalhe com o Anton",
   "TeamHandoff.title": "Quer que o seu time trabalhe assim?",
   "TeamHandoff.text":
     "Sou o Anton e trabalho assim todos os dias: agentes de IA seguem regras escritas, um revisor confere cada mudança antes do merge e o gasto fica dentro do orçamento que você define. Eu configuro o mesmo fluxo de trabalho nos repositórios do seu time.",
@@ -195,9 +189,7 @@ export default {
   "Unsubscribe.submit": "Cancelar inscrição",
   "Unsubscribe.title": "Cancelar inscrição",
   "Unsubscribe.unsubscribing": "Cancelando…",
-  "SiteNav.docs": "Docs",
   "SiteNav.pricing": "Preços",
-  "SiteFooter.apiDocs": "Documentação da API",
   "SiteFooter.docs": "Documentação",
   "SiteFooter.changelog": "Registro de mudanças",
   "SiteFooter.privacy": "Privacidade",
@@ -489,4 +481,15 @@ export default {
   "CompareFaq.addsQuestion": "O que o {site} faz que eles não fazem?",
   "CompareFaq.addsAnswer":
     'Ele cuida do ciclo em volta do agente. O código escolhe a próxima issue pelas suas labels, milestones e vínculos "blocked by", um agente revisor separado aprova cada mudança antes do merge, e nenhuma execução nova começa em um grupo que atingiu o limite diário. Os outros começam quando você atribui, coloca uma label ou os menciona, e a maioria deixa a revisão e o merge com você.',
+  // Site spine: header, footer and the stage's actions
+  "SiteNav.howItWorks": "Como funciona",
+  "SiteNav.developers": "Desenvolvedores",
+  "SiteNav.contact": "Fale comigo",
+  "SiteFooter.learn": "Aprenda",
+  "SiteFooter.author": "Trabalhe comigo",
+  "SiteFooter.security": "Segurança",
+  "SiteFooter.compare": "Comparativo",
+  "SiteFooter.about": "Sobre mim",
+  "SiteFooter.install": "Instalação",
+  "NewsletterForm.submitClosed": "Me avise quando abrir",
 } satisfies Catalog

@@ -93,20 +93,6 @@ describe("the features page", () => {
     })
   }
 
-  it("is linked from the header and the footer in the page's language", async () => {
-    const { html } = await get("/de/features")
-    const label = siteTranslator(`de`).t(`SiteNav.features`)
-    const linked = (part: string) =>
-      [...(html.match(new RegExp(`<${part}\\b[\\s\\S]*?</${part}>`))?.[0] ?? ``)
-        .matchAll(/<a\b[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g)]
-        .filter((match) => match[2].replace(/<[^>]+>/g, "").trim() === label)
-        .map((match) => match[1])
-
-    // The header draws its links twice: in its bar and in its menu for narrow screens.
-    expect(new Set(linked("header"))).toEqual(new Set(["/de/features"]))
-    expect(linked("footer")).toEqual(["/de/features"])
-  })
-
   it("says what is not built yet and offers no sign-up, demo, trial or source link", async () => {
     const { html } = await get("/features")
     const content = main(html)

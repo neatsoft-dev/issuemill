@@ -7,6 +7,8 @@ import Home from "./routes/index.tsx"
 import { handler as subscribe } from "./routes/[[lang]]/subscribe/index.ts"
 import { pageMiddleware } from "./middleware.ts"
 import { SITE_NAME } from "./brand.ts"
+import { h } from "preact"
+import { SiteFrame } from "./site.tsx"
 import { localePath, SITE_LANGUAGES, siteTranslator } from "./languages.ts"
 import type { State } from "./utils.ts"
 import siteEn from "@i18n/site/en.ts"
@@ -59,6 +61,18 @@ function siteWith(newsletter: () => boolean) {
     .use(pageMiddleware(config, neverCalled, newsletter))
     .appWrapper(view(AppWrapper))
     .route("/", { component: view(Home) })
+    // A page that shows the footer's newsletter form, as the blog's index does once it has posts.
+    .route("/framed", {
+      component: view(({ state }: { state: State }) =>
+        h(SiteFrame, {
+          state,
+          path: "/framed",
+          head: { title: "Framed", description: "A page with the footer form" },
+          footerNewsletter: true,
+          children: h("p", null, "Content"),
+        })
+      ),
+    })
     .get("{/:lang}?/subscribe", subscribe.GET!)
     .handler()
 }
@@ -109,8 +123,8 @@ describe("the newsletter under another product's name", () => {
     expect(page).toMatch(new RegExp(`<h1\\b[^>]*>The ${SITE_NAME} newsletter</h1>`))
   })
 
-  it("fills the product's name into the home page's footer newsletter form", async () => {
-    const page = await html("/")
+  it("fills the product's name into the footer newsletter form", async () => {
+    const page = await html("/framed")
 
     const form = page.match(/<section aria-labelledby="footer-news"[^>]*>([\s\S]*?)<\/section>/)
       ?.[1]

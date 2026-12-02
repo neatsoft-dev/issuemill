@@ -16,14 +16,15 @@ import { isCurrentLink, SiteHeader } from "@spy4x/preact-system/site-header"
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import { breadcrumbListJsonLd } from "@spy4x/platform/universal/seo"
 import { createFormatters, type Formatters } from "@spy4x/time/format"
-import { API_DOCS_PATH, FORM_ACTIONS, SCREEN_PATHS } from "@ui/progressive.tsx"
+import { FORM_ACTIONS } from "@ui/progressive.tsx"
 import { siteEnglishText } from "@ui/site-text.ts"
 import { BLOG_PATH, RSS_PATH } from "./blog.ts"
 import { AUTHOR_URL, REPOSITORY_URL, SITE_ICON, SITE_NAME } from "./brand.ts"
 import { CHANGELOG_PATH } from "./changelog.ts"
 import { DOCS_PATH } from "./docs-site.ts"
 import { contactFooterLinks } from "./contact-links.ts"
-import { HIRE_PAGE_URL } from "./hire.ts"
+import { stageActions } from "./config.ts"
+import { CONTACT_PATH } from "./contact-path.ts"
 import { OG_IMAGE_SIZE, ogImageAlt, type OgImageKey, ogImageUrl } from "./og-images.ts"
 import {
   DEFAULT_LANGUAGE,
@@ -39,28 +40,26 @@ import type { State } from "./utils.ts"
 export { AUTHOR_URL, REPOSITORY_URL, SITE_ICON, SITE_NAME }
 export type { OgImageKey }
 
-/** The SPA's sign-in page: the website has no session, the product signs its owner in. */
-export function spaLinks(spaOrigin: string): { signIn: string } {
-  return { signIn: `${spaOrigin}${SCREEN_PATHS.signIn}` }
-}
-
 /** The id of the product's one entity, which the home page's structured data points at. */
 export function softwareId(origin: string): string {
   return `${origin}/#software`
 }
 
-/** Ringmaster as one JSON-LD entity: the software and its source code under one id. */
+/**
+ * The product as one JSON-LD entity. It claims its source code, and links the repository, only
+ * once the stage opens the source: before that the link would answer a search engine with a 404.
+ */
 export function softwareJsonLd(origin: string, description: string): unknown {
+  const { source } = stageActions()
   return {
-    "@type": [`SoftwareApplication`, `SoftwareSourceCode`],
+    "@type": source ? [`SoftwareApplication`, `SoftwareSourceCode`] : `SoftwareApplication`,
     "@id": softwareId(origin),
     name: SITE_NAME,
     url: `${origin}/`,
     description,
     applicationCategory: `DeveloperApplication`,
     operatingSystem: `Linux (Docker)`,
-    codeRepository: REPOSITORY_URL,
-    programmingLanguage: `TypeScript`,
+    ...(source ? { codeRepository: source, programmingLanguage: `TypeScript` } : {}),
   }
 }
 
@@ -177,7 +176,7 @@ export function languageAlternates(
 /** What every page hands {@link SiteFrame}. */
 export interface SiteFrameProps {
   /**
-   * The request's state: the website's own origin for canonical links, the SPA's for sign-in, and
+   * The request's state: the website's own origin for canonical links, the SPA's origin, and
    * whether the header shows the blog and the footer the newsletter.
    */
   state: Pick<
@@ -197,8 +196,8 @@ export interface SiteFrameProps {
   path: string
   head: SitePageHead
   /**
-   * Leaves the newsletter out of the footer, for a page that already shows the form in its
-   * content, so the page does not offer the same form twice.
+   * Shows the newsletter in the footer. Off by default: the email list belongs to the developers'
+   * pages and the blog, and a page that already shows the form in its content leaves it off.
    */
   footerNewsletter?: boolean
   children: ComponentChildren
@@ -206,17 +205,18 @@ export interface SiteFrameProps {
 
 /**
  * The frame of every page of the public website: its head tags, a link that skips to the content,
- * the header with features, the docs, the blog (once a post is live), pricing, the language
- * menu, the source and the way to sign in, the content as full-width bands, and the footer with the
- * docs, the language links and, while the API takes subscriptions, the newsletter form. Every
- * link and form works with JavaScript turned off, and every link to another page of the site keeps
- * the page's language.
+ * the header with how it works, pricing, the developers' page, the blog (once a post is live), the
+ * language menu, the source (at a stage that opens it) and the button to the contact page, the
+ * content as full-width bands, and the footer with its link columns and the language links. No
+ * page links to the app's sign-in: only the owner signs in, by the app's own address. Every link
+ * and form works with JavaScript turned off, and every link to another page of the site keeps the
+ * page's language.
  */
 export function SiteFrame(
-  { state, path, head, footerNewsletter = true, children }: SiteFrameProps,
+  { state, path, head, footerNewsletter = false, children }: SiteFrameProps,
 ): JSX.Element {
   const { t, language, href } = useSite()
-  const spa = spaLinks(state.spaOrigin)
+  const stage = stageActions()
   const og = head.og ?? `home`
   const blog = state.blog === true
   const origin = state.webAppOrigin
@@ -277,20 +277,28 @@ export function SiteFrame(
         }
         // No `links`: with them the header draws a phone menu whose button is below 44 px. The
         // header's controls fit a 390 px phone instead, each at least 44 px tall there; the text
-        // links wait for `md`, since the footer links them all too.
+        // links wait for `lg`, since the footer links them all too.
         actions={
           <div class="flex items-center gap-1 sm:gap-3">
             <nav
               aria-label={t.t(`SiteNav.label`)}
-              class="flex items-center gap-1 max-md:hidden sm:gap-3"
+              class="flex items-center gap-1 max-lg:hidden sm:gap-3"
             >
               {[
-                { label: t.t(`SiteNav.features`), href: href(`/features`), e2e: `site-features` },
-                { label: t.t(`SiteNav.docs`), href: href(DOCS_PATH), e2e: `site-docs` },
+                {
+                  label: t.t(`SiteNav.howItWorks`),
+                  href: href(`/how-it-works`),
+                  e2e: `site-how-it-works`,
+                },
+                { label: t.t(`SiteNav.pricing`), href: href(`/pricing`), e2e: `site-pricing` },
+                {
+                  label: t.t(`SiteNav.developers`),
+                  href: href(`/developers`),
+                  e2e: `site-developers`,
+                },
                 ...(blog
                   ? [{ label: t.t(`SiteNav.blog`), href: href(BLOG_PATH), e2e: `site-blog` }]
                   : []),
-                { label: t.t(`SiteNav.pricing`), href: href(`/pricing`), e2e: `site-pricing` },
               ].map((link) => (
                 <Button
                   key={link.href}
@@ -312,19 +320,26 @@ export function SiteFrame(
                 label={t.t(`LanguagePicker.label`)}
               />
             </div>
+            {stage.source && (
+              <Button
+                href={stage.source}
+                variant="icon"
+                size="none"
+                aria-label={t.t(`SiteNav.github`)}
+                title={t.t(`SiteNav.github`)}
+                class="size-11 sm:size-9"
+                data-e2e="site-github"
+              >
+                <IconGitHub class="size-5" aria-hidden="true" />
+              </Button>
+            )}
             <Button
-              href={REPOSITORY_URL}
-              variant="icon"
-              size="none"
-              aria-label={t.t(`SiteNav.github`)}
-              title={t.t(`SiteNav.github`)}
-              class="size-11 sm:size-9"
-              data-e2e="site-github"
+              href={href(CONTACT_PATH)}
+              aria-current={isCurrentLink(href(CONTACT_PATH), href(path)) ? `page` : undefined}
+              class="max-sm:min-h-11"
+              data-e2e="site-contact"
             >
-              <IconGitHub class="size-5" aria-hidden="true" />
-            </Button>
-            <Button href={spa.signIn} class="max-sm:min-h-11" data-e2e="site-sign-in">
-              {t.t(`SiteFrame.signIn`)}
+              {t.t(`SiteNav.contact`)}
             </Button>
           </div>
         }
@@ -339,7 +354,7 @@ export function SiteFrame(
             <p class="text-sm text-muted">{t.t(`SiteFooter.pitch`)}</p>
           </div>
         }
-        groups={footerGroups(t, href, spa, blog, state.contactLinks ?? [])}
+        groups={footerGroups(t, href, blog, state.contactLinks ?? [])}
         aside={state.newsletter && footerNewsletter ? <FooterNewsletter /> : undefined}
         bottom={
           <div data-e2e="site-languages">
@@ -372,16 +387,17 @@ function siteFormat(language: Language): Formatters {
 const SITE_FORMATS = new Map<Language, Formatters>()
 
 /**
- * The footer's link columns: the blog once a post is live, the docs, the way in, Anton's offer to
- * set the workflow up for a team, and, once the operator has added any, the contact links.
+ * The footer's link columns: what the product is, the developers' reading, the ways to work with
+ * Anton, the legal pages and, once the operator has added any, the contact links. The source and
+ * the install guide join the developers' column only at a stage that has them.
  */
 function footerGroups(
   t: Translator<string>,
   href: (path: string) => string,
-  spa: { signIn: string },
   blog: boolean,
   contactLinks: readonly PublicContactLink[],
 ): SiteFooterGroup[] {
+  const stage = stageActions()
   const contact: SiteFooterGroup[] = contactLinks.length > 0
     ? [{ title: t.t(`SiteFooter.contact`), links: contactFooterLinks(contactLinks) }]
     : []
@@ -389,23 +405,31 @@ function footerGroups(
     {
       title: t.t(`SiteFooter.product`),
       links: [
-        { label: t.t(`SiteNav.features`), href: href(`/features`) },
-        ...(blog ? [{ label: t.t(`SiteNav.blog`), href: href(BLOG_PATH) }] : []),
+        { label: t.t(`SiteNav.howItWorks`), href: href(`/how-it-works`) },
+        { label: t.t(`SiteFooter.security`), href: href(`/security`) },
         { label: t.t(`SiteNav.pricing`), href: href(`/pricing`) },
-        { label: t.t(`SiteFooter.changelog`), href: href(CHANGELOG_PATH) },
-        { label: t.t(`SiteFooter.docs`), href: href(DOCS_PATH) },
-        { label: t.t(`SiteFooter.apiDocs`), href: href(API_DOCS_PATH) },
-        { label: t.t(`SiteFrame.signIn`), href: spa.signIn },
+        { label: t.t(`SiteFooter.compare`), href: href(`/compare`) },
       ],
     },
     {
-      title: t.t(`SiteFooter.help`),
-      links: [{
-        label: t.t(`SiteFooter.hire`),
-        href: HIRE_PAGE_URL,
-        external: true,
-        externalHint: t.t(`SiteNav.hireHint`),
-      }],
+      title: t.t(`SiteFooter.learn`),
+      links: [
+        { label: t.t(`SiteNav.developers`), href: href(`/developers`) },
+        { label: t.t(`SiteFooter.docs`), href: href(DOCS_PATH) },
+        ...(stage.install ? [{ label: t.t(`SiteFooter.install`), href: href(stage.install) }] : []),
+        ...(stage.source
+          ? [{ label: t.t(`SiteNav.github`), href: stage.source, external: true }]
+          : []),
+        ...(blog ? [{ label: t.t(`SiteNav.blog`), href: href(BLOG_PATH) }] : []),
+        { label: t.t(`SiteFooter.changelog`), href: href(CHANGELOG_PATH) },
+      ],
+    },
+    {
+      title: t.t(`SiteFooter.author`),
+      links: [
+        { label: t.t(`SiteNav.contact`), href: href(CONTACT_PATH) },
+        { label: t.t(`SiteFooter.about`), href: href(`/about`) },
+      ],
     },
     {
       title: t.t(`SiteFooter.legal`),
@@ -568,7 +592,7 @@ export function NewsletterForm({ id }: { id: string }): JSX.Element {
         data-e2e={`${id}-subscribe-email`}
       />
       <Button type="submit" variant="secondary" data-e2e={`${id}-subscribe-submit`}>
-        {t.t(`NewsletterForm.submit`)}
+        {t.t(stageActions().subscribe)}
       </Button>
     </form>
   )

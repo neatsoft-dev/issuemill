@@ -5,7 +5,7 @@ export default {
   "SiteNav.label": "Navigation principale",
   "SiteFrame.skip": "Aller au contenu",
   "SiteFooter.pitch":
-    "Un tableau de bord en direct des exécutions headless de Claude Code sur les issues GitHub.",
+    "Des agents IA développent et vérifient votre logiciel, selon les règles d’un ingénieur senior.",
   "SiteFooter.contact": "Contact",
   "SiteFooter.product": "Produit",
   "ErrorPage.notFoundTitle": "Page introuvable",
@@ -15,8 +15,7 @@ export default {
   "ErrorPage.notFoundLead":
     "Le lien est peut-être ancien, ou la page a été déplacée. Voici où la plupart des visiteurs se rendent :",
   "ErrorPage.home": "Retour à l’accueil",
-  "ErrorPage.report":
-    "Si un lien de ce site vous a mené ici, <issues>signalez-le-moi sur GitHub</issues>.",
+  "ErrorPage.report": "Si un lien de ce site vous a mené ici, <contact>dites-le-moi</contact>.",
   "ErrorPage.retry": "Réessayer",
   "Home.title": "Ringmaster : suivi en direct de Claude Code headless",
   "Home.description":
@@ -24,8 +23,6 @@ export default {
   "HomeHero.title": "Chaque exécution headless de Claude Code, en direct sur un seul écran",
   "HomeHero.lead":
     "Ringmaster suit les exécutions de Claude Code qui traitent seules des issues GitHub et montre chacune pendant qu'elle a lieu. C'est un tableau privé : seul son propriétaire se connecte.",
-  "SiteFrame.signIn": "Se connecter",
-  "HomeHero.source": "Voir le code source",
   "HomeDemo.title": "Vidéo de démonstration",
   "HomeDemo.label":
     "Le tableau de bord de Ringmaster, une vidéo de {seconds} secondes avec musique et sans voix",
@@ -47,9 +44,6 @@ export default {
   "HomeShots.run": "Une exécution",
   "HomeShots.runAlt":
     "La page d'une exécution terminée dans Ringmaster : l'issue traitée, son statut Terminé, un résumé de ce qu'elle a changé et la pull request qu'elle a ouverte.",
-  "SiteNav.hireHint": "(ouvre antonshubin.com)",
-  "SiteFooter.help": "Pour les équipes",
-  "SiteFooter.hire": "Travailler avec Anton",
   "TeamHandoff.title": "Envie que votre équipe travaille ainsi ?",
   "TeamHandoff.text":
     "Je suis Anton, et c’est ainsi que je travaille chaque jour : des agents IA suivent des règles écrites, un relecteur vérifie chaque modification avant sa fusion, et les dépenses restent dans le budget que vous fixez. Je mets en place le même workflow sur les dépôts de votre équipe.",
@@ -199,9 +193,7 @@ export default {
   "Unsubscribe.submit": "Se désabonner",
   "Unsubscribe.title": "Se désabonner",
   "Unsubscribe.unsubscribing": "Désabonnement…",
-  "SiteNav.docs": "Docs",
   "SiteNav.pricing": "Tarifs",
-  "SiteFooter.apiDocs": "Documentation de l’API",
   "SiteFooter.docs": "Documentation",
   "SiteFooter.changelog": "Journal des modifications",
   "SiteFooter.privacy": "Confidentialité",
@@ -496,4 +488,15 @@ export default {
   "CompareFaq.addsQuestion": "Que fait {site} que les autres ne font pas ?",
   "CompareFaq.addsAnswer":
     "Il gère la boucle autour de l'agent. Du code choisit l'issue suivante d'après vos labels, vos jalons et vos liens « blocked by », un agent relecteur distinct valide chaque changement avant le merge, et aucune nouvelle exécution ne démarre dans un groupe une fois sa limite quotidienne atteinte. Les autres démarrent quand vous les assignez, ajoutez un label ou les mentionnez, et la plupart vous laissent la relecture et le merge.",
+  // Site spine: header, footer and the stage's actions
+  "SiteNav.howItWorks": "Comment ça marche",
+  "SiteNav.developers": "Développeurs",
+  "SiteNav.contact": "Écrivez-moi",
+  "SiteFooter.learn": "Ressources",
+  "SiteFooter.author": "Travailler avec moi",
+  "SiteFooter.security": "Sécurité",
+  "SiteFooter.compare": "Comparatif",
+  "SiteFooter.about": "À propos de moi",
+  "SiteFooter.install": "Installation",
+  "NewsletterForm.submitClosed": "Me prévenir à l’ouverture",
 } satisfies Catalog

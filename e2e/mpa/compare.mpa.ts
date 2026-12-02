@@ -58,11 +58,9 @@ test("on a 390 px phone only the table scrolls sideways, inside a region named b
 test.describe("with JavaScript off", () => {
   test.use({ javaScriptEnabled: false })
 
-  test("a visitor opens Features from the header, then the comparison, and reads its table", async ({ page }) => {
+  test("a visitor opens Features, then the comparison, and reads its table", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
-    await page.goto("/")
-    const nav = page.getByRole("navigation", { name: "Main navigation" }).filter({ visible: true })
-    await nav.getByRole("link", { name: "Features", exact: true }).click()
+    await page.goto("/features")
     await expect(page).toHaveURL(/\/features$/)
     await page.locator("[data-e2e=features-compare]")
       .getByRole("link", { name: "See how Ringmaster compares" }).click()

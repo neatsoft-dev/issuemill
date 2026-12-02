@@ -4,8 +4,7 @@ export default {
   "SiteNav.github": "GitHub",
   "SiteNav.label": "Основная навигация",
   "SiteFrame.skip": "Перейти к содержимому",
-  "SiteFooter.pitch":
-    "Панель в реальном времени для фоновых запусков Claude Code по задачам GitHub.",
+  "SiteFooter.pitch": "ИИ-агенты разрабатывают и проверяют ваше ПО по правилам опытного инженера.",
   "SiteFooter.contact": "Связаться",
   "SiteFooter.product": "Продукт",
   "ErrorPage.notFoundTitle": "Страница не найдена",
@@ -16,7 +15,7 @@ export default {
     "Возможно, ссылка устарела или страница переехала. Вот куда обычно идут дальше:",
   "ErrorPage.home": "На главную",
   "ErrorPage.report":
-    "Если сюда вас привела ссылка с этого сайта, <issues>напишите мне на GitHub</issues>.",
+    "Если сюда вас привела ссылка с этого сайта, <contact>напишите мне</contact>.",
   "ErrorPage.retry": "Попробовать ещё раз",
   "Home.title": "Ringmaster: панель фоновых запусков Claude Code",
   "Home.description":
@@ -24,8 +23,6 @@ export default {
   "HomeHero.title": "Все фоновые запуски Claude Code — вживую, в одной панели",
   "HomeHero.lead":
     "Ringmaster следит за запусками Claude Code, которые сами разбирают задачи GitHub, и показывает каждый в момент работы. Это личная панель: входит только её владелец.",
-  "SiteFrame.signIn": "Войти",
-  "HomeHero.source": "Посмотреть исходный код",
   "HomeDemo.title": "Демо-видео",
   "HomeDemo.label": "Панель Ringmaster: видео на {seconds} секунд, с музыкой и без голоса",
   "HomeDemo.download": "Скачать видео (MP4, {size})",
@@ -46,9 +43,6 @@ export default {
   "HomeShots.run": "Один запуск",
   "HomeShots.runAlt":
     "Страница завершённого запуска в Ringmaster: задача, над которой он работал, статус «Готово», краткий отчёт о том, что он изменил, и открытый им пул-реквест.",
-  "SiteNav.hireHint": "(откроется antonshubin.com)",
-  "SiteFooter.help": "Командам",
-  "SiteFooter.hire": "Работать с Антоном",
   "TeamHandoff.title": "Хотите, чтобы ваша команда работала так же?",
   "TeamHandoff.text":
     "Я Антон, и сам каждый день работаю именно так: ИИ-агенты следуют письменным правилам, ревьюер проверяет каждое изменение до слияния, а расходы не выходят за бюджет, который задаёте вы. Я настрою такой же процесс в репозиториях вашей команды.",
@@ -192,9 +186,7 @@ export default {
   "Unsubscribe.submit": "Отписаться",
   "Unsubscribe.title": "Отписка",
   "Unsubscribe.unsubscribing": "Отписываем…",
-  "SiteNav.docs": "Документация",
   "SiteNav.pricing": "Цены",
-  "SiteFooter.apiDocs": "Документация API",
   "SiteFooter.docs": "Документация",
   "SiteFooter.changelog": "Список изменений",
   "SiteFooter.privacy": "Конфиденциальность",
@@ -483,4 +475,15 @@ export default {
   "CompareFaq.addsQuestion": "Что умеет {site}, чего не умеют они?",
   "CompareFaq.addsAnswer":
     "Он берёт на себя цикл вокруг агента. Код выбирает следующую issue по вашим меткам, майлстоунам и связям «blocked by», отдельный агент-ревьюер одобряет каждое изменение до мержа, а новые прогоны не стартуют в группе, у которой исчерпан дневной лимит. Остальные начинают работу, когда вы их назначаете, ставите метку или упоминаете, и большинство оставляет ревью и мерж вам.",
+  // Site spine: header, footer and the stage's actions
+  "SiteNav.howItWorks": "Как это работает",
+  "SiteNav.developers": "Разработчикам",
+  "SiteNav.contact": "Написать мне",
+  "SiteFooter.learn": "Материалы",
+  "SiteFooter.author": "Сотрудничество",
+  "SiteFooter.security": "Безопасность",
+  "SiteFooter.compare": "Сравнение",
+  "SiteFooter.about": "Обо мне",
+  "SiteFooter.install": "Установка",
+  "NewsletterForm.submitClosed": "Сообщить, когда код откроется",
 } satisfies Catalog

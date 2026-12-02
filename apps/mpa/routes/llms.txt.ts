@@ -1,8 +1,8 @@
 import { FORM_ACTIONS } from "@ui/progressive.tsx"
 import { llmsTxt } from "@spy4x/platform/universal/seo"
-import { REPOSITORY_URL, SITE_NAME } from "../brand.ts"
+import { SITE_NAME } from "../brand.ts"
+import { stageActions } from "../config.ts"
 import { blogPages } from "../blog.ts"
-import { API_DOCS_PATH } from "../api-docs.ts"
 import { DOCS_PATH } from "../docs-site.ts"
 import { SITE_PAGES, type SitePage } from "../pages.ts"
 import { define } from "../utils.ts"
@@ -22,6 +22,7 @@ export const handler = define.handlers({
       url: `${ctx.state.webAppOrigin}${path}`,
       description,
     })
+    const { source } = stageActions()
     const body = llmsTxt({
       title: SITE_NAME,
       summary: HOME_HEAD.description,
@@ -30,13 +31,13 @@ export const handler = define.handlers({
           title: `Pages`,
           links: SITE_PAGES
             .filter(({ path }) => ctx.state.newsletter || path !== FORM_ACTIONS.subscribe)
-            .filter(({ path }) => !path.startsWith(`${DOCS_PATH}/`) || path === API_DOCS_PATH)
+            .filter(({ path }) => !path.startsWith(`${DOCS_PATH}/`))
             .map(link),
         },
         {
           title: `Docs`,
           links: SITE_PAGES
-            .filter(({ path }) => path.startsWith(`${DOCS_PATH}/`) && path !== API_DOCS_PATH)
+            .filter(({ path }) => path.startsWith(`${DOCS_PATH}/`))
             .map(link),
         },
         ...(blog.length === 0 ? [] : [{
@@ -47,14 +48,14 @@ export const handler = define.handlers({
             description,
           })),
         }]),
-        {
+        ...(source === undefined ? [] : [{
           title: `Source code`,
           links: [{
             title: `${SITE_NAME} on GitHub`,
-            url: REPOSITORY_URL,
+            url: source,
             description: `The code, the README and the docs, under the AGPL-3.0 licence.`,
           }],
-        },
+        }]),
       ],
     })
     return new Response(body, { headers: { "content-type": "text/plain; charset=utf-8" } })

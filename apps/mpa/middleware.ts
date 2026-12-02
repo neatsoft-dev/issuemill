@@ -4,6 +4,7 @@ import { renderErrorPage } from "./error-page.tsx"
 import { DEFAULT_LANGUAGE, pathLanguage, segmentLanguage } from "./languages.ts"
 import { createNewsletterStatus } from "./newsletter.ts"
 import { BLOG_PATH } from "./blog.ts"
+import { redirectTarget } from "./redirects.ts"
 import { define, type State } from "./utils.ts"
 import { HttpError, type ServeInfo, staticFiles } from "@spy4x/preact-server"
 import { FORM_ACTIONS } from "@ui/progressive.tsx"
@@ -90,7 +91,9 @@ export async function securityHeadersMiddleware(config: MpaConfig) {
  *    (`no-store`), since the newsletter pages carry a token in their address.
  *
  * Between steps 1 and 2, a `GET` or `HEAD` of an address that ends in a slash answers 301 to the
- * same address without it, query kept (`/de/blog/` → `/de/blog`).
+ * same address without it, query kept (`/de/blog/` → `/de/blog`), and one of a page that moved
+ * (`REDIRECTS` in `redirects.ts`) answers 301 to its new address in the same language. A post is
+ * never redirected.
  *
  * Framing is forbidden by {@link securityHeadersMiddleware}, which runs before this one.
  */
@@ -117,6 +120,10 @@ export function pageMiddleware(
         ctx.redirect(`${pathname.replace(/\/+$/, ``) || `/`}${search}`, 301),
         pathname,
       )
+    }
+    const moved = READS.includes(ctx.req.method) ? redirectTarget(pathname) : undefined
+    if (moved !== undefined) {
+      return withPageHeaders(ctx.redirect(`${moved}${search}`, 301), pathname)
     }
     ctx.state.language = pathLanguage(pathname).language
     ctx.state.webAppOrigin = config.webAppOrigin

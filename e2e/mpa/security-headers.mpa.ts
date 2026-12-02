@@ -39,7 +39,7 @@ test("the website sends the security headers with a page, its stylesheet and an 
   expectSecurityHeaders(unknown)
   // The error page keeps the site's frame, so the visitor can go on from it.
   expect(await unknown.text()).toContain("Page not found")
-  expect(await unknown.text()).toContain(`data-e2e="site-sign-in"`)
+  expect(await unknown.text()).toContain(`data-e2e="site-contact"`)
 })
 
 test("a visitor opens the website without a refusal under the content security policy", async ({ context, page }) => {

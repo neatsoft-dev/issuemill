@@ -75,24 +75,7 @@ for (
   }
 }
 
-test("a visitor at 1440 px opens Docs from the header and starts with the start guide", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto("/")
-  const nav = page.getByRole("navigation", { name: "Main navigation" })
-  await nav.getByRole("link", { name: "Docs", exact: true }).click()
-
-  await expect(page).toHaveURL(/\/docs$/)
-  await expect(nav.getByRole("link", { name: "Docs", exact: true })).toHaveAttribute(
-    "aria-current",
-    "page",
-  )
-  await page.locator("[data-e2e=docs-first]").getByRole("link", { name: "Start with Ringmaster" })
-    .click()
-  await expect(page).toHaveURL(/\/docs\/start-with-ringmaster$/)
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Start with Ringmaster")
-})
-
-// A 390 px phone's header has no text links (site.mpa.ts), so Docs is in the footer there.
+// Docs is a footer link at every width: the header links the developers' page instead.
 test("a visitor at 390 px opens Docs from the footer and starts with the start guide", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto("/")
@@ -151,8 +134,8 @@ test.describe("with JavaScript off", () => {
     await expect(buttons.filter({ visible: true })).toHaveCount(0)
   })
 
-  test("the API reference names its copy buttons in English at every language's address", async ({ page }) => {
-    await page.goto("/de/docs/api")
+  test("a guide names its copy buttons in English at every language's address", async ({ page }) => {
+    await page.goto("/de/docs/deploy")
 
     await expect(page.locator("main button[data-prose-copy]").first()).toHaveAttribute(
       "aria-label",

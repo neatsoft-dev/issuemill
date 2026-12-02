@@ -1,6 +1,5 @@
 import type { JSX } from "preact"
 import type { PublicContactLink } from "@domain/contact-links"
-import { IconGitHub } from "@spy4x/preact-icons"
 import { Button } from "@spy4x/preact-ui/button"
 import { WindowFrame } from "@spy4x/preact-ui/window-frame"
 import type { Translator } from "@spy4x/platform/universal/i18n"
@@ -10,18 +9,11 @@ import { Band } from "../components/band.tsx"
 import { Shot } from "../components/shot.tsx"
 import { ShotViewer } from "../components/shot-viewer.tsx"
 import { TeamHandoff } from "../components/team-handoff.tsx"
+import { CONTACT_PATH } from "../contact-path.ts"
 import { organizationId, organizationJsonLd } from "../contact-links.ts"
 import { DEMO_VIDEO, DEMO_VIDEO_DURATION } from "../demo-video.ts"
 import { DEFAULT_LANGUAGE, SITE_LANGUAGES } from "../languages.ts"
-import {
-  REPOSITORY_URL,
-  SITE_NAME,
-  SiteFrame,
-  type SitePageHead,
-  softwareId,
-  softwareJsonLd,
-  spaLinks,
-} from "../site.tsx"
+import { SITE_NAME, SiteFrame, type SitePageHead, softwareId, softwareJsonLd } from "../site.tsx"
 import { useSite } from "../use-site.tsx"
 import { define } from "../utils.ts"
 
@@ -86,8 +78,8 @@ export function demoVideoJsonLd(
   }
 }
 
-function Hero({ signIn }: { signIn: string }): JSX.Element {
-  const { t } = useSite()
+function Hero(): JSX.Element {
+  const { t, href } = useSite()
   return (
     <section id="hero" aria-labelledby="hero-title" class="relative overflow-hidden">
       <div aria-hidden="true" class="site-grid pointer-events-none absolute inset-0" />
@@ -101,11 +93,8 @@ function Hero({ signIn }: { signIn: string }): JSX.Element {
           </h1>
           <p class="text-lg text-muted text-pretty">{t.t(`HomeHero.lead`)}</p>
           <div class="flex w-full flex-col gap-4 sm:w-auto sm:flex-row">
-            <Button href={signIn} size="lg" data-e2e="home-sign-in">
-              {t.t(`SiteFrame.signIn`)}
-            </Button>
-            <Button href={REPOSITORY_URL} variant="outline" size="lg">
-              <IconGitHub class="size-5" /> {t.t(`HomeHero.source`)}
+            <Button href={href(CONTACT_PATH)} size="lg" data-e2e="home-contact">
+              {t.t(`SiteNav.contact`)}
             </Button>
           </div>
         </div>
@@ -206,7 +195,7 @@ function ShotsBand(): JSX.Element {
 }
 
 /**
- * The home page, the website's one page: what Ringmaster is, the way to sign in, the place of
+ * The home page: what the product is, the way to the contact page, the place of
  * the demo video, screenshots of the panel, and the way to have Anton set the same workflow up
  * for a team. `/` in the default language and `/<language>` in every other (`routes/[lang]/index.tsx`).
  */
@@ -218,7 +207,7 @@ export default define.page(function Home({ state }) {
   }
   return (
     <SiteFrame state={state} path="/" head={head}>
-      <Hero signIn={spaLinks(state.spaOrigin).signIn} />
+      <Hero />
       <DemoSlot />
       <ShotsBand />
       <TeamHandoff />

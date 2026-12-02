@@ -4,7 +4,7 @@ export default {
   "SiteNav.github": "GitHub",
   "SiteNav.label": "Main navigation",
   "SiteFrame.skip": "Skip to content",
-  "SiteFooter.pitch": "A live panel over headless Claude Code runs on GitHub issues.",
+  "SiteFooter.pitch": "AI agents build and check your software, under a senior engineer's rules.",
   "SiteFooter.contact": "Contact",
   "SiteFooter.product": "Product",
   "ErrorPage.notFoundTitle": "Page not found",
@@ -14,7 +14,7 @@ export default {
   "ErrorPage.notFoundLead":
     "The link may be old, or the page has moved. Here's where most people head:",
   "ErrorPage.home": "Back to the home page",
-  "ErrorPage.report": "If a link on this site sent you here, <issues>tell me on GitHub</issues>.",
+  "ErrorPage.report": "If a link on this site sent you here, <contact>tell me</contact>.",
   "ErrorPage.retry": "Try again",
   "Home.title": "Ringmaster: live panel for headless Claude Code runs",
   "Home.description":
@@ -22,8 +22,6 @@ export default {
   "HomeHero.title": "Every headless Claude Code run, live in one panel",
   "HomeHero.lead":
     "Ringmaster watches the Claude Code runs that work through GitHub issues on their own, and shows each one as it happens. It is a private panel: only its owner signs in.",
-  "SiteFrame.signIn": "Sign in",
-  "HomeHero.source": "View the source",
   "HomeDemo.title": "Demo video",
   "HomeDemo.label": "Ringmaster's panel, a video of {seconds} seconds with music and no speech",
   "HomeDemo.download": "Download the video (MP4, {size})",
@@ -44,9 +42,6 @@ export default {
   "HomeShots.run": "One run",
   "HomeShots.runAlt":
     "The page of one finished run in Ringmaster: the issue it worked on, its Done status, a summary of what it changed, and the pull request it opened.",
-  "SiteNav.hireHint": "(opens antonshubin.com)",
-  "SiteFooter.help": "For teams",
-  "SiteFooter.hire": "Work with Anton",
   "TeamHandoff.title": "Want your team to work this way?",
   "TeamHandoff.text":
     "I'm Anton, and this is how I work every day: AI agents follow written rules, a reviewer checks every change before it merges, and spending stays within a budget you set. I set up the same workflow on your team's repositories.",
@@ -183,9 +178,7 @@ export default {
   "Unsubscribe.submit": "Unsubscribe",
   "Unsubscribe.title": "Unsubscribe",
   "Unsubscribe.unsubscribing": "Unsubscribing…",
-  "SiteNav.docs": "Docs",
   "SiteNav.pricing": "Pricing",
-  "SiteFooter.apiDocs": "API docs",
   "SiteFooter.docs": "Docs",
   "SiteFooter.changelog": "Changelog",
   "SiteFooter.privacy": "Privacy",
@@ -471,4 +464,15 @@ export default {
   "CompareFaq.addsQuestion": "What does {site} do that they do not?",
   "CompareFaq.addsAnswer":
     "It runs the loop around the agent. Code picks the next issue from your labels, milestones and blocked-by links, a separate reviewer agent passes every change before it merges, and new runs stop at each group's daily limit. The others start when you assign, label or mention them, and most leave the review and the merge to you.",
+  // Site spine: header, footer and the stage's actions
+  "SiteNav.howItWorks": "How it works",
+  "SiteNav.developers": "Developers",
+  "SiteNav.contact": "Write to me",
+  "SiteFooter.learn": "Learn",
+  "SiteFooter.author": "Work with me",
+  "SiteFooter.security": "Security",
+  "SiteFooter.compare": "Compare",
+  "SiteFooter.about": "About me",
+  "SiteFooter.install": "Install",
+  "NewsletterForm.submitClosed": "Email me when it opens",
 } satisfies Catalog

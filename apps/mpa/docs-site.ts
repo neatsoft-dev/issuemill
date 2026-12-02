@@ -1,7 +1,6 @@
 import type { DocsNavGroup } from "@spy4x/preact-ui/docs-nav"
 import { type MarkdownHeading, renderMarkdown } from "@spy4x/platform/universal/markdown"
 import { readingMinutes } from "@spy4x/platform/universal/text"
-import { API_DOCS_PATH } from "./api-docs.ts"
 import { REPOSITORY_URL, SITE_NAME } from "./brand.ts"
 import { CHANGELOG } from "./changelog.ts"
 import { DOCS_SITE_ORIGIN, PUBLISHED_DOCS } from "./docs-list.ts"
@@ -88,10 +87,10 @@ const EXTERNAL_MARK =
 /**
  * `html` with each link of the published guide `self` pointed at its place on the website. A
  * relative link resolves against the folder of `self`'s file (`docs/` without `self`); a link to
- * a file of `groups` goes to `localize("/docs/<slug>")`, the API reference to its page, an anchor
- * in the page stays, a root-absolute address such as `/blog` goes to that page of the website in the
- * page's language, and any other file of the repository goes to that file on GitHub at `main`,
- * marked as leaving the site. Links to other sites are left alone.
+ * a file of `groups` goes to `localize("/docs/<slug>")`, an anchor in the page stays, a
+ * root-absolute address such as `/blog` goes to that page of the website in the page's language,
+ * and any other file of the repository goes to that file on GitHub at `main`, marked as leaving
+ * the site. Links to other sites are left alone.
  */
 export function rewriteDocLinks(
   html: string,
@@ -115,9 +114,6 @@ export function rewriteDocLinks(
       if (doc !== undefined) {
         const hash = siteAnchor(doc, target.hash)
         return `<a href="${localize(`${DOCS_PATH}/${doc.slug}`)}${hash}"${rest}>${text}</a>`
-      }
-      if (path === `docs/token-api.md`) {
-        return `<a href="${localize(API_DOCS_PATH)}${target.hash}"${rest}>${text}</a>`
       }
       if (href.startsWith(`/`)) {
         return `<a href="${
