@@ -8,6 +8,7 @@ const PRIVACY_SECTIONS = [
   { label: `This website`, href: `#website` },
   { label: `Visitor statistics`, href: `#statistics` },
   { label: `The newsletter`, href: `#newsletter` },
+  { label: `The contact form`, href: `#contact` },
   { label: `The app`, href: `#app` },
   { label: `What it does not do`, href: `#does-not` },
   { label: `Questions`, href: `#questions` },
@@ -17,8 +18,8 @@ const PRIVACY_SECTIONS = [
 export const PRIVACY_HEAD = {
   title: `Privacy: what the ${SITE_NAME} website keeps`,
   description: `What the ${SITE_NAME} website keeps about visitors and subscribers, and why. ` +
-    `No cookies on the website, no ads, no data sold.`,
-  updated: `2026-11-10`,
+    `No tracking cookies, no ads, no data sold.`,
+  updated: `2026-12-02`,
 } as const
 
 /** What this website and the app keep about a visitor, and why, in plain words. */
@@ -30,7 +31,7 @@ export default define.page(function Privacy({ state }) {
       title="Privacy"
       headTitle={PRIVACY_HEAD.title}
       description={PRIVACY_HEAD.description}
-      updated="10 November 2026"
+      updated="2 December 2026"
       sections={PRIVACY_SECTIONS}
     >
       <p>
@@ -40,9 +41,10 @@ export default define.page(function Privacy({ state }) {
       <h2 id="website">This website</h2>
       <p>
         {new URL(state.webAppOrigin).host}{" "}
-        sets no cookies. The server keeps request logs, with your IP address, to run and fix the
-        site. The blog and its RSS feeds work the same way and keep nothing more. A post's pictures
-        may load from another site, which then sees your IP address, as any site you visit does.
+        sets no cookies, except one for ten minutes after you send the contact form (see below). The
+        server keeps request logs, with your IP address, to run and fix the site. The blog and its
+        RSS feeds work the same way and keep nothing more. A post's pictures may load from another
+        site, which then sees your IP address, as any site you visit does.
       </p>
       <h2 id="statistics">Visitor statistics</h2>
       {state.analytics
@@ -72,6 +74,15 @@ export default define.page(function Privacy({ state }) {
         If you subscribe, the website keeps your email address and when you confirmed it, and sends
         the newsletter through an email provider. Every newsletter has a link that unsubscribes you
         at once.
+      </p>
+      <h2 id="contact">The contact form</h2>
+      <p>
+        If you write to me through the contact form, the website keeps your name, email address, the
+        service you picked, your message and its language for 12 months, then deletes them. It
+        emails the message to me through the email provider and sends me a short notice of it. To
+        stop floods, it counts the messages sent from each IP address for one hour. After you send,
+        a cookie carries your name and address to the thank-you page for ten minutes, and that page
+        deletes it.
       </p>
       <h2 id="app">The app</h2>
       <p>

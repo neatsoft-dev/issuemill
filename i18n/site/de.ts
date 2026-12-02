@@ -494,4 +494,39 @@ export default {
   "SiteFooter.about": "Über mich",
   "SiteFooter.install": "Installation",
   "NewsletterForm.submitClosed": "Benachrichtige mich, wenn es öffnet",
+  // Contact page
+  "ContactPage.title": "Sag mir, was du brauchst",
+  "ContactPage.description":
+    "Schreib mir, was deine Firma bauen oder automatisieren möchte. Ich lese jede Nachricht selbst und antworte per E-Mail.",
+  "ContactPage.lead":
+    "Schreib ein paar Zeilen über deine Firma und was du bauen oder automatisieren möchtest. Ich lese jede Nachricht selbst und antworte per E-Mail. Wenn es nicht passt, sage ich dir, warum.",
+  "ContactPage.crumb": "Kontakt",
+  "ContactPage.name": "Name",
+  "ContactPage.email": "E-Mail-Adresse",
+  "ContactPage.emailHint": "An diese Adresse antworte ich.",
+  "ContactPage.service": "Wofür interessierst du dich?",
+  "ContactPage.serviceQuestion": "Noch unsicher oder eine Frage",
+  "ContactPage.serviceSetup": "Einrichtung auf deinen Servern",
+  "ContactPage.serviceManaged": "Betrieb durch mich",
+  "ContactPage.serviceTeamWorkflow": "KI-Workflow für dein Team",
+  "ContactPage.message": "Was möchtest du bauen oder automatisieren?",
+  "ContactPage.messageHint":
+    "Deine Firma, was dich ausbremst, und eine Frist, falls es eine gibt. Fachbegriffe brauchst du nicht.",
+  "ContactPage.submit": "Nachricht senden",
+  "ContactPage.honeypot": "Dieses Feld leer lassen",
+  "ContactPage.privacy":
+    "Ich bewahre deine Nachricht 12 Monate auf, um sie zu beantworten, und lösche sie dann. Nur ich lese sie.",
+  "ContactPage.privacyLink": "Datenschutzerklärung",
+  "ContactPage.company": "NeatSoft PTE LTD, Singapur",
+  "ContactPage.errorName": "Gib deinen Namen ein.",
+  "ContactPage.errorEmail": "Gib eine E-Mail-Adresse ein, zum Beispiel name@example.com.",
+  "ContactPage.errorMessageShort": "Schreib ein paar Worte dazu, was du brauchst.",
+  "ContactPage.errorMessageLong": "Die Nachricht darf höchstens 5.000 Zeichen lang sein.",
+  "ContactPage.failed":
+    "Deine Nachricht wurde nicht gesendet. Dein Text ist noch da: Versuche es in einer Minute noch einmal.",
+  "ContactPage.rateLimited":
+    "Du hast in kurzer Zeit mehrere Nachrichten gesendet. Versuche es in einer Stunde noch einmal; dein Text ist noch da.",
+  "ContactSent.title": "Nachricht gesendet",
+  "ContactSent.text": "Danke, {name}. Ich antworte dir selbst an {email}.",
+  "ContactSent.home": "Zurück zur Startseite",
 } satisfies Catalog

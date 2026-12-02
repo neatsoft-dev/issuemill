@@ -494,4 +494,39 @@ export default {
   "SiteFooter.about": "自己紹介",
   "SiteFooter.install": "インストール",
   "NewsletterForm.submitClosed": "公開されたらメールを受け取る",
+  // Contact page
+  "ContactPage.title": "ご相談内容をお聞かせください",
+  "ContactPage.description":
+    "御社で作りたいもの、自動化したいことをお聞かせください。メッセージはすべて私自身が読み、メールでお返事します。",
+  "ContactPage.lead":
+    "御社のこと、作りたいものや自動化したいことを数行でお書きください。メッセージはすべて私自身が読み、メールでお返事します。お役に立てそうにない場合も、その理由をお伝えします。",
+  "ContactPage.crumb": "お問い合わせ",
+  "ContactPage.name": "お名前",
+  "ContactPage.email": "メールアドレス",
+  "ContactPage.emailHint": "このアドレスにお返事します。",
+  "ContactPage.service": "ご興味のある内容",
+  "ContactPage.serviceQuestion": "未定・質問がある",
+  "ContactPage.serviceSetup": "御社サーバーへの導入",
+  "ContactPage.serviceManaged": "運用をおまかせ",
+  "ContactPage.serviceTeamWorkflow": "チーム向けAIワークフロー",
+  "ContactPage.message": "作りたいもの、自動化したいことは何ですか？",
+  "ContactPage.messageHint":
+    "御社のこと、何に時間を取られているか、期限があればお書きください。専門用語は不要です。",
+  "ContactPage.submit": "送信する",
+  "ContactPage.honeypot": "この欄は空欄のままにしてください",
+  "ContactPage.privacy":
+    "メッセージはお返事のために12か月間保管し、その後削除します。読むのは私だけです。",
+  "ContactPage.privacyLink": "プライバシーポリシー",
+  "ContactPage.company": "NeatSoft PTE LTD（シンガポール）",
+  "ContactPage.errorName": "お名前を入力してください。",
+  "ContactPage.errorEmail": "name@example.com のような形式でメールアドレスを入力してください。",
+  "ContactPage.errorMessageShort": "ご相談内容をひと言でもお書きください。",
+  "ContactPage.errorMessageLong": "メッセージは5,000文字以内にしてください。",
+  "ContactPage.failed":
+    "メッセージを送信できませんでした。入力した内容は残っています。少し時間をおいてもう一度お試しください。",
+  "ContactPage.rateLimited":
+    "短時間に何度も送信されています。1時間ほどしてからもう一度お試しください。入力した内容は残っています。",
+  "ContactSent.title": "送信しました",
+  "ContactSent.text": "{name}様、ありがとうございます。{email}宛てに私から直接お返事します。",
+  "ContactSent.home": "ホームに戻る",
 } satisfies Catalog

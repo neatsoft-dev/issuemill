@@ -9,6 +9,8 @@ import { CHECKED_ON, COMPARE_PATH } from "./compare-data.ts"
 import { PRIVACY_HEAD } from "./routes/[[lang]]/privacy.tsx"
 import { TERMS_HEAD } from "./routes/[[lang]]/terms.tsx"
 import { SUBSCRIBE_HEAD, SUBSCRIBE_UPDATED } from "./subscribers.tsx"
+import { CONTACT_HEAD, CONTACT_UPDATED } from "./contact-page.tsx"
+import { CONTACT_PATH } from "./contact-path.ts"
 import { CHANGELOG, CHANGELOG_PATH } from "./changelog.ts"
 import { DOC_SLUGS, DOCS_PATH, readDoc } from "./docs-site.ts"
 import { CHANGELOG_HEAD } from "./routes/[[lang]]/changelog.tsx"
@@ -83,6 +85,7 @@ export const SITE_PAGES: readonly SitePage[] = [
   ...DOC_PAGES,
   sitePage(CHANGELOG_PATH, CHANGELOG_HEAD, day(CHANGELOG.entries[0]?.date), true),
   sitePage(`/subscribe`, SUBSCRIBE_HEAD, SUBSCRIBE_UPDATED),
+  sitePage(CONTACT_PATH, CONTACT_HEAD, CONTACT_UPDATED),
   sitePage(`/privacy`, PRIVACY_HEAD, PRIVACY_HEAD.updated, true),
   sitePage(`/terms`, TERMS_HEAD, TERMS_HEAD.updated, true),
 ]

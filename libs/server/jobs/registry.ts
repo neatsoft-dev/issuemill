@@ -57,6 +57,13 @@ import {
 } from "./data-export.ts"
 import { billingNoticeMailJob } from "./billing-notice-mail.ts"
 import { cleanupSteps } from "./cleanup.ts"
+import {
+  CONTACT_MAIL_JOB,
+  CONTACT_PUSH_JOB,
+  contactMailJob,
+  contactPushJob,
+  type ContactSetup,
+} from "./contact-message.ts"
 import { EMAIL_CODE_MAIL_JOB, emailCodeMailJob } from "./email-code-mail.ts"
 import { type JobHandler, OUTBOX_CLEANUP_JOB } from "./jobs.ts"
 import {
@@ -118,6 +125,8 @@ export interface JobDeps {
   plans?: readonly Plan[]
   /** Whether the notes are on (`readNotesSetup`), which decides the import kinds; left out, on. */
   notes?: NotesSetup
+  /** Where the owner hears about a contact page message (`readContactSetup`); left out, nowhere. */
+  contact?: ContactSetup
 }
 
 /**
@@ -433,6 +442,21 @@ export const JOBS: readonly JobDefinition[] = [
     repeat: { cron: `17 * * * *` },
     handler: ({ sql, mail, shareResults }) =>
       blogShareResultsJob({ sql, setup: shareResults, log: mail.log }),
+  }),
+  // A message from the website's contact page (docs/contact.md). Running the mail again mails the
+  // owner once more; the push never throws, so it runs once unless an operator reruns it.
+  defineJob({
+    kind: CONTACT_MAIL_JOB,
+    label: `Contact message email to the owner`,
+    sendsMail: true,
+    handler: ({ sql, mail, contact, fetch }) =>
+      contactMailJob({ sql, ...mail, setup: contact ?? null, fetch }),
+  }),
+  defineJob({
+    kind: CONTACT_PUSH_JOB,
+    label: `Contact message push to the owner`,
+    handler: ({ sql, mail, contact, fetch }) =>
+      contactPushJob({ sql, ...mail, setup: contact ?? null, fetch }),
   }),
   // Both run only on an import in the step they finish, so a rerun changes nothing.
   defineJob({

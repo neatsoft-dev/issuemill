@@ -63,7 +63,7 @@ export const OG_IMAGES: Record<OgImageKey, OgImage> = {
   legal: {
     eyebrow: `Privacy and terms`,
     headline: `The ${SITE_NAME} website's privacy and terms`,
-    line: `No cookies on the website, no ads, no data sold`,
+    line: `No tracking cookies, no ads, no data sold`,
   },
   blog: {
     eyebrow: `Blog`,

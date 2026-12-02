@@ -472,4 +472,37 @@ export default {
   "SiteFooter.about": "من أنا",
   "SiteFooter.install": "التثبيت",
   "NewsletterForm.submitClosed": "أبلغني بالبريد حين تُفتح الشيفرة",
+  // Contact page
+  "ContactPage.title": "أخبرني بما تحتاج إليه",
+  "ContactPage.description":
+    "أخبرني بما تريد شركتك بناءه أو أتمتته. أقرأ كل رسالة بنفسي وأرد عليها بالبريد الإلكتروني.",
+  "ContactPage.lead":
+    "اكتب بضعة أسطر عن شركتك وعمّا تريد بناءه أو أتمتته. أقرأ كل رسالة بنفسي وأرد عليها بالبريد الإلكتروني. وإن لم يكن طلبك مناسبًا لي، فسأخبرك بالسبب.",
+  "ContactPage.crumb": "تواصل",
+  "ContactPage.name": "الاسم",
+  "ContactPage.email": "البريد الإلكتروني",
+  "ContactPage.emailHint": "سأرد عليك على هذا العنوان.",
+  "ContactPage.service": "ما الذي يهمك؟",
+  "ContactPage.serviceQuestion": "لم أقرر بعد، أو لدي سؤال",
+  "ContactPage.serviceSetup": "إعداده على خوادمك",
+  "ContactPage.serviceManaged": "أتولى تشغيله نيابةً عنك",
+  "ContactPage.serviceTeamWorkflow": "سير عمل بالذكاء الاصطناعي لفريقك",
+  "ContactPage.message": "ما الذي تريد بناءه أو أتمتته؟",
+  "ContactPage.messageHint":
+    "عن شركتك، وما يبطئ عملكم، وأي موعد نهائي لديكم. لا حاجة إلى مصطلحات تقنية.",
+  "ContactPage.submit": "إرسال الرسالة",
+  "ContactPage.honeypot": "اترك هذا الحقل فارغًا",
+  "ContactPage.privacy": "أحتفظ برسالتك 12 شهرًا لأرد عليها، ثم أحذفها. لا يقرؤها أحد غيري.",
+  "ContactPage.privacyLink": "سياسة الخصوصية",
+  "ContactPage.company": "NeatSoft PTE LTD، سنغافورة",
+  "ContactPage.errorName": "أدخل اسمك.",
+  "ContactPage.errorEmail": "أدخل عنوان بريد إلكتروني مثل name@example.com.",
+  "ContactPage.errorMessageShort": "اكتب بضع كلمات عمّا تحتاج إليه.",
+  "ContactPage.errorMessageLong": "اجعل الرسالة أقل من 5000 حرف.",
+  "ContactPage.failed": "لم تُرسل رسالتك. نصك لا يزال هنا: حاول مرة أخرى بعد دقيقة.",
+  "ContactPage.rateLimited":
+    "أرسلت عدة رسائل في وقت قصير. حاول مرة أخرى بعد ساعة، فنصك لا يزال هنا.",
+  "ContactSent.title": "أُرسلت الرسالة",
+  "ContactSent.text": "شكرًا لك يا {name}. سأرد بنفسي على {email}.",
+  "ContactSent.home": "العودة إلى الصفحة الرئيسية",
 } satisfies Catalog

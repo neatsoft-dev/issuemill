@@ -496,4 +496,39 @@ export default {
   "SiteFooter.about": "Sobre mí",
   "SiteFooter.install": "Instalación",
   "NewsletterForm.submitClosed": "Avísame cuando se abra",
+  // Contact page
+  "ContactPage.title": "Cuéntame qué necesitas",
+  "ContactPage.description":
+    "Cuéntame qué quiere crear o automatizar tu empresa. Leo cada mensaje yo mismo y respondo por correo electrónico.",
+  "ContactPage.lead":
+    "Escribe unas líneas sobre tu empresa y lo que quieres crear o automatizar. Leo cada mensaje yo mismo y respondo por correo electrónico. Si no encaja, te diré por qué.",
+  "ContactPage.crumb": "Contacto",
+  "ContactPage.name": "Nombre",
+  "ContactPage.email": "Correo electrónico",
+  "ContactPage.emailHint": "Te responderé a esta dirección.",
+  "ContactPage.service": "¿Qué te interesa?",
+  "ContactPage.serviceQuestion": "Aún no lo sé, o una pregunta",
+  "ContactPage.serviceSetup": "Instalación en tus servidores",
+  "ContactPage.serviceManaged": "Yo me encargo por ti",
+  "ContactPage.serviceTeamWorkflow": "Flujo de trabajo con IA para tu equipo",
+  "ContactPage.message": "¿Qué quieres crear o automatizar?",
+  "ContactPage.messageHint":
+    "Tu empresa, qué te frena y si hay alguna fecha límite. No hace falta usar términos técnicos.",
+  "ContactPage.submit": "Enviar mensaje",
+  "ContactPage.honeypot": "Deja este campo vacío",
+  "ContactPage.privacy":
+    "Guardo tu mensaje 12 meses para responderte y luego lo borro. Solo lo leo yo.",
+  "ContactPage.privacyLink": "Política de privacidad",
+  "ContactPage.company": "NeatSoft PTE LTD, Singapur",
+  "ContactPage.errorName": "Escribe tu nombre.",
+  "ContactPage.errorEmail": "Escribe un correo electrónico como nombre@example.com.",
+  "ContactPage.errorMessageShort": "Escribe unas palabras sobre lo que necesitas.",
+  "ContactPage.errorMessageLong": "El mensaje debe tener menos de 5000 caracteres.",
+  "ContactPage.failed":
+    "Tu mensaje no se ha enviado. Tu texto sigue aquí: vuelve a intentarlo en un minuto.",
+  "ContactPage.rateLimited":
+    "Has enviado varios mensajes en poco tiempo. Vuelve a intentarlo dentro de una hora; tu texto sigue aquí.",
+  "ContactSent.title": "Mensaje enviado",
+  "ContactSent.text": "Gracias, {name}. Te responderé yo mismo a {email}.",
+  "ContactSent.home": "Volver a la página de inicio",
 } satisfies Catalog

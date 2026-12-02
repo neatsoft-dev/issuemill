@@ -149,14 +149,14 @@ describe(`the published guides`, () => {
     expect(pointerLine(`start-with-ringmaster`)).toBeUndefined()
   })
 
-  it(`leads from the start guide only to the video, the blog, the newsletter and pricing, naming no sign-up, live demo or Seed`, async () => {
+  it(`leads from the start guide only to the video, the blog, the newsletter, pricing and the contact page, naming no sign-up, live demo or Seed`, async () => {
     const doc = readDoc(`start-with-ringmaster`, siteGerman)!
     const source = await Deno.readTextFile(`${ROOT}docs/start-with-ringmaster.md`)
     const hrefs = [...doc.html.matchAll(/<a href="([^"]*)"/g)].map(([, href]) => href)
 
     expect(DOC_SLUGS[0]).toBe(`start-with-ringmaster`)
     expect(hrefs.sort()).toEqual(
-      [`/de#demo`, `/de/blog`, `/de/subscribe`, `/de/pricing`].sort(),
+      [`/de#demo`, `/de/blog`, `/de/subscribe`, `/de/pricing`, `/de/contact`].sort(),
     )
     expect(source).not.toMatch(/sign[- ]?up|live demo|try it|\bSeed\b/i)
   })

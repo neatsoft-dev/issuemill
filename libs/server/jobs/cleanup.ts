@@ -19,6 +19,7 @@ import { removeExpiredSignUps } from "./sign-up-code-mail.ts"
 import { removeStaleSignInCodeRequests } from "./sign-in-code-mail.ts"
 import { removeStalePasswordResetRequests } from "./password-reset-mail.ts"
 import { removeStaleSubscriptionRequests } from "./subscriber-mail.ts"
+import { purgeContactMessages } from "./contact-message.ts"
 import { removeStaleTelegramMessages } from "./telegram-notification.ts"
 import { OUTBOX_RETENTION_DAYS } from "./jobs.ts"
 import type { ServerFiles } from "../files/files.ts"
@@ -123,6 +124,10 @@ export function cleanupSteps(
     ["purge old notifications", async () => {
       const inbox = await purgeNotifications(sql)
       if (inbox > 0) console.log(`Removed ${inbox} notification(s) past their retention`)
+    }],
+    ["purge old contact messages", async () => {
+      const messages = await purgeContactMessages(sql)
+      if (messages > 0) console.log(`Removed ${messages} contact message(s) past their retention`)
     }],
     ["delete accounts whose wait is over", async () => {
       const accounts = await hardDeleteDueAccounts(sql, log)

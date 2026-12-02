@@ -37,11 +37,14 @@ import {
   SUBSCRIBER_SEND_ISSUE_JOB,
   SUBSCRIBER_WELCOME_MAIL_JOB,
 } from "./subscriber-mail.ts"
+import { CONTACT_MAIL_JOB, CONTACT_PUSH_JOB } from "./contact-message.ts"
 import { defineJob, describeRepeat, jobLabel, JOBS } from "./registry.ts"
 import { createOutboxProcessor, repeatSchedules } from "./wiring.ts"
 
 /** Every kind the product queues today; a new job adds its kind here and an entry to `JOBS`. */
 const QUEUED_KINDS = [
+  CONTACT_MAIL_JOB,
+  CONTACT_PUSH_JOB,
   OUTBOX_CLEANUP_JOB,
   SEAT_SYNC_JOB,
   PASSWORD_RESET_MAIL_JOB,

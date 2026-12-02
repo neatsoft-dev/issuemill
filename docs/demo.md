@@ -92,6 +92,9 @@ updates the demo in the same PR:
 - **The contact links survive the wipe** for the same reason: `contact_links` holds the
   website's real contact channels, and the demo seeds none. `deno task db:seed` in development
   adds three sample links (`libs/server/contact-links/sample-links.ts`).
+- **The contact messages are wiped and never seeded.** `contact_messages` holds what visitors sent
+  through the website's contact page ([contact.md](contact.md)): real people's addresses, which
+  fake data must not imitate. The wipe empties the table like any other.
 - **The catalog is demo data**: the wipe empties its tables (its photos' files are queued with
   every other image's), and the seed writes the sample catalog again
   (`libs/server/catalog/sample-catalog.ts`): three categories and six items with colours, sizes and

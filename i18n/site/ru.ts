@@ -486,4 +486,39 @@ export default {
   "SiteFooter.about": "Обо мне",
   "SiteFooter.install": "Установка",
   "NewsletterForm.submitClosed": "Сообщить, когда код откроется",
+  // Contact page
+  "ContactPage.title": "Расскажите, что вам нужно",
+  "ContactPage.description":
+    "Расскажите, что ваша компания хочет создать или автоматизировать. Я сам читаю каждое сообщение и отвечаю по почте.",
+  "ContactPage.lead":
+    "Напишите пару строк о компании и о том, что хотите создать или автоматизировать. Я сам читаю каждое сообщение и отвечаю по почте. Если я не возьмусь за задачу, объясню почему.",
+  "ContactPage.crumb": "Контакты",
+  "ContactPage.name": "Имя",
+  "ContactPage.email": "Почта",
+  "ContactPage.emailHint": "Отвечу на этот адрес.",
+  "ContactPage.service": "Что вас интересует?",
+  "ContactPage.serviceQuestion": "Пока не знаю или есть вопрос",
+  "ContactPage.serviceSetup": "Установка на ваших серверах",
+  "ContactPage.serviceManaged": "Я веду всё за вас",
+  "ContactPage.serviceTeamWorkflow": "Работа с ИИ для вашей команды",
+  "ContactPage.message": "Что вы хотите создать или автоматизировать?",
+  "ContactPage.messageHint":
+    "О компании, что вас тормозит и есть ли срок. Технические слова не нужны.",
+  "ContactPage.submit": "Отправить",
+  "ContactPage.honeypot": "Оставьте это поле пустым",
+  "ContactPage.privacy":
+    "Я храню ваше сообщение 12 месяцев, чтобы ответить, а потом удаляю. Читаю его только я.",
+  "ContactPage.privacyLink": "Политика конфиденциальности",
+  "ContactPage.company": "NeatSoft PTE LTD, Сингапур",
+  "ContactPage.errorName": "Укажите имя.",
+  "ContactPage.errorEmail": "Укажите адрес почты, например name@example.com.",
+  "ContactPage.errorMessageShort": "Напишите хотя бы пару слов о том, что вам нужно.",
+  "ContactPage.errorMessageLong": "Сообщение должно быть короче 5000 символов.",
+  "ContactPage.failed":
+    "Сообщение не отправилось. Ваш текст на месте — попробуйте ещё раз через минуту.",
+  "ContactPage.rateLimited":
+    "Вы отправили несколько сообщений за короткое время. Попробуйте ещё раз через час — ваш текст на месте.",
+  "ContactSent.title": "Сообщение отправлено",
+  "ContactSent.text": "Спасибо, {name}! Я сам отвечу вам на {email}.",
+  "ContactSent.home": "На главную",
 } satisfies Catalog

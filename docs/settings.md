@@ -113,7 +113,7 @@ rules.
 | `VLOGS_URL`                | Where logs go, as a VictoriaLogs base address. Empty: this project's VictoriaLogs.       | empty    | [The stack](stack.md#monitoring) |
 | `VLOGS_USERNAME`           | HTTP basic auth user for it.                                                             | empty    | [The stack](stack.md#monitoring) |
 | `VLOGS_PASSWORD`           | Its password.                                                                            | empty    | [The stack](stack.md#monitoring) |
-| `ALERT_NTFY_URL`           | With `monitoring`: the ntfy server alerts go to. Empty sends alerts nowhere.             | empty    | [The stack](stack.md#alerts)     |
+| `ALERT_NTFY_URL`           | The ntfy server alerts go to, and contact page pushes by default. Empty sends them nowhere. | empty    | [The stack](stack.md#alerts)     |
 | `ALERT_NTFY_TOPIC`         | The ntfy topic.                                                                          | `alerts` | [The stack](stack.md#alerts)     |
 | `ALERT_NTFY_TOKEN`         | An ntfy access token. Empty for a topic anyone may post to.                              | empty    | [The stack](stack.md#alerts)     |
 
@@ -190,6 +190,18 @@ one warning naming the missing ones.
 | `SMTP_FROM` | The sender, with a name. | `"App <hi@example.com>"` |
 
 The worker sends the mail, such as sign-in and password reset codes.
+
+## Contact page
+
+Where each message from the website's [contact page](contact.md) goes. The mail uses the settings
+above.
+
+| Variable        | What it does                                                                                                                   | Example | Guide                     |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------- | ------------------------- |
+| `CONTACT_EMAIL` | The owner's address each contact page message is mailed to, with the sender as `Reply-To`. Empty: stored and pushed, not mailed. | empty   | [Contact page](contact.md) |
+| `CONTACT_NTFY_URL` | The ntfy server each contact page message is pushed to. Empty takes `ALERT_NTFY_URL`; both empty send no push. | empty | [Contact page](contact.md) |
+| `CONTACT_NTFY_TOPIC` | Its topic. Empty takes `ALERT_NTFY_TOPIC`. | empty | [Contact page](contact.md) |
+| `CONTACT_NTFY_TOKEN` | Its access token. Empty takes `ALERT_NTFY_TOKEN`. | empty | [Contact page](contact.md) |
 
 ## Billing
 

@@ -475,4 +475,39 @@ export default {
   "SiteFooter.about": "About me",
   "SiteFooter.install": "Install",
   "NewsletterForm.submitClosed": "Email me when it opens",
+  // Contact page
+  "ContactPage.title": "Tell me what you need",
+  "ContactPage.description":
+    "Tell me what your company wants built or automated. I read every message myself and reply by email.",
+  "ContactPage.lead":
+    "Write a few lines about your company and what you want built or automated. I read every message myself and reply by email. If it isn't a fit, I'll tell you why.",
+  "ContactPage.crumb": "Contact",
+  "ContactPage.name": "Name",
+  "ContactPage.email": "Email",
+  "ContactPage.emailHint": "I reply to this address.",
+  "ContactPage.service": "What are you interested in?",
+  "ContactPage.serviceQuestion": "Not sure yet, or a question",
+  "ContactPage.serviceSetup": "Setup on your servers",
+  "ContactPage.serviceManaged": "I run it for you",
+  "ContactPage.serviceTeamWorkflow": "AI workflow for your team",
+  "ContactPage.message": "What do you want built or automated?",
+  "ContactPage.messageHint":
+    "Your company, what slows you down, and any deadline. No technical words needed.",
+  "ContactPage.submit": "Send message",
+  "ContactPage.honeypot": "Leave this field empty",
+  "ContactPage.privacy":
+    "I keep your message for 12 months to answer it, then delete it. Only I read it.",
+  "ContactPage.privacyLink": "Privacy policy",
+  "ContactPage.company": "NeatSoft PTE LTD, Singapore",
+  "ContactPage.errorName": "Enter your name.",
+  "ContactPage.errorEmail": "Enter an email address such as name@example.com.",
+  "ContactPage.errorMessageShort": "Write a few words about what you need.",
+  "ContactPage.errorMessageLong": "Keep the message under 5,000 characters.",
+  "ContactPage.failed":
+    "Your message didn't go through. Your text is still here: try again in a minute.",
+  "ContactPage.rateLimited":
+    "You've sent several messages in a short time. Try again in an hour; your text is still here.",
+  "ContactSent.title": "Message sent",
+  "ContactSent.text": "Thank you, {name}. I'll reply to {email} myself.",
+  "ContactSent.home": "Back to the home page",
 } satisfies Catalog

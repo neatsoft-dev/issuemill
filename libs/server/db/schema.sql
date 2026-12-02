@@ -3045,3 +3045,22 @@ CREATE TABLE chat_turns (
 
 CREATE INDEX chat_turns_by_chat ON chat_turns (chat_id, asked_at);
 CREATE INDEX chat_turns_unanswered ON chat_turns (asked_at) WHERE run_id IS NULL;
+
+-- The messages visitors send through the website's contact page (docs/contact.md); deleted after
+-- 12 months.
+CREATE TABLE contact_messages (
+    id UUID PRIMARY KEY,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL,
+    service TEXT NOT NULL,
+    message TEXT NOT NULL,
+    language TEXT,
+    created_at TIMESTAMPTZ(3) NOT NULL DEFAULT now(),
+    CONSTRAINT contact_messages_name_check CHECK (char_length(name) BETWEEN 1 AND 100),
+    CONSTRAINT contact_messages_email_check CHECK (char_length(email) BETWEEN 3 AND 320),
+    CONSTRAINT contact_messages_service_check
+        CHECK (service IN ('question', 'setup', 'managed', 'team-workflow')),
+    CONSTRAINT contact_messages_message_check CHECK (char_length(message) BETWEEN 10 AND 5000)
+);
+
+CREATE INDEX contact_messages_by_age ON contact_messages (created_at);

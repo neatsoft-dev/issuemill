@@ -19,6 +19,7 @@ import { createConsoleSender, type EmailSender } from "@spy4x/email/sender"
 import { createSmtpSender, type SmtpOptions } from "@spy4x/email/smtp"
 import { DEFAULT_HTML_SHELL_THEME, emailButton, escapeHtml, htmlWrap } from "@spy4x/email/html"
 import type { EmailMessage } from "@spy4x/email/message"
+import { parseBareAddress } from "@spy4x/email/address"
 import type { Sql } from "@spy4x/server/db"
 import { type Catalog, createTranslator, type Translator } from "@spy4x/platform/universal/i18n"
 import { createFormatters, type Formatters, type HourCycle } from "@spy4x/time/format"
@@ -701,4 +702,60 @@ export function billingNoticeMail(
     { key: next, values: { ...values, date: kept || values.date } },
     { link, label: w.t.t(`Mail.openGroup`) },
   ])
+}
+
+/** What the owner's mail about a contact message shows. */
+export interface ContactMessageMailInput {
+  /** The owner's address (`CONTACT_EMAIL`). */
+  to: string
+  name: string
+  /** The sender's address: the mail's `Reply-To`, so a reply goes straight to them. */
+  email: string
+  /** The service as the owner reads it, such as "Setup on your servers". */
+  service: string
+  message: string
+  /** The page's language, or `null` when the form posted none. */
+  language: string | null
+  receivedAt: Date
+}
+
+/**
+ * The mail to the owner about one message from the website's contact page (docs/contact.md). It
+ * is for him only, so it is English and takes no catalog. The subject is
+ * `Website: <service> from <name>`, and `Reply-To` is the sender, so a reply in the mail client goes
+ * to them. An address the mail transport would refuse is left out of `Reply-To` rather than
+ * costing the whole mail; the body still names it.
+ */
+export function contactMessageMail(
+  brand: MailBrand,
+  input: ContactMessageMailInput,
+): EmailMessage {
+  const replyTo = parseBareAddress(input.email)
+  const facts: [string, string][] = [
+    [`From`, `${oneLine(input.name)} <${input.email}>`],
+    [`Interested in`, input.service],
+    [`Page language`, input.language ?? `not given`],
+    [`Received`, input.receivedAt.toISOString()],
+  ]
+  const text = [
+    ...facts.map(([label, value]) => `${label}: ${value}`),
+    ``,
+    input.message,
+    ``,
+    `Reply to this mail to answer ${oneLine(input.name)}.`,
+  ].join(`\n`)
+  const html = [
+    ...facts.map(([label, value]) =>
+      `<p><strong>${escapeHtml(label)}:</strong> ${escapeHtml(value)}</p>`
+    ),
+    `<p style="white-space:pre-wrap">${escapeHtml(input.message)}</p>`,
+    `<p>Reply to this mail to answer ${escapeHtml(oneLine(input.name))}.</p>`,
+  ].join(`\n`)
+  return {
+    to: input.to,
+    ...(replyTo ? { replyTo } : {}),
+    subject: oneLine(`Website: ${input.service} from ${input.name}`).replace(ISOLATE_MARKS, ``),
+    text: `${text}\n`,
+    html: mailHtml(brand, html),
+  }
 }

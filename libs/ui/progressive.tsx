@@ -20,6 +20,11 @@ export const FORM_ACTIONS = {
   subscribeConfirm: "/subscribe/confirm",
   /** Leaves a mailing list with its link's token: `{ list, token }`. */
   unsubscribe: "/unsubscribe",
+  /**
+   * Sends the owner a message from the website's contact page (`apps/mpa/routes/[[lang]]/contact.tsx`):
+   * `{ id, name, email, service, message, language, website }`.
+   */
+  contact: "/contact",
 } as const
 
 /** The API reference, a page of the product's website (`apps/mpa/routes/[[lang]]/docs/api.tsx`). */

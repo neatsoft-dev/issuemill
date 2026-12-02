@@ -4,6 +4,7 @@ import { renderErrorPage } from "./error-page.tsx"
 import { DEFAULT_LANGUAGE, pathLanguage, segmentLanguage } from "./languages.ts"
 import { createNewsletterStatus } from "./newsletter.ts"
 import { BLOG_PATH } from "./blog.ts"
+import { CONTACT_SENT_PATH } from "./contact-page.tsx"
 import { redirectTarget } from "./redirects.ts"
 import { define, type State } from "./utils.ts"
 import { HttpError, type ServeInfo, staticFiles } from "@spy4x/preact-server"
@@ -87,8 +88,9 @@ export async function securityHeadersMiddleware(config: MpaConfig) {
  * 5. answers any other error, the 404 of an unknown address included, with the error page inside
  *    the site's frame (`error-page.tsx`);
  * 6. lets a browser keep a page but ask again before showing it (`no-cache`, which leaves the
- *    back/forward cache working), and keeps every newsletter answer out of all caches
- *    (`no-store`), since the newsletter pages carry a token in their address.
+ *    back/forward cache working), and keeps every form page's answer and the contact sent page
+ *    out of all caches (`no-store`): the newsletter pages carry a token in their address, and
+ *    the contact pages what a visitor typed.
  *
  * Between steps 1 and 2, a `GET` or `HEAD` of an address that ends in a slash answers 301 to the
  * same address without it, query kept (`/de/blog/` → `/de/blog`), and one of a page that moved
@@ -175,11 +177,15 @@ function remoteAddress(info: ServeInfo): string {
 /** The methods a trailing slash is redirected for: a 301 would turn a `POST` into a `GET`. */
 const READS = [`GET`, `HEAD`]
 
-const NEWSLETTER_PATHS: string[] = Object.values(FORM_ACTIONS)
+/**
+ * The pages no cache keeps: every form's (a newsletter link carries a token, a contact form a
+ * one-time id and what the visitor typed) and the contact sent page, which names the sender.
+ */
+const NO_STORE_PATHS: string[] = [...Object.values(FORM_ACTIONS), CONTACT_SENT_PATH]
 
 function withPageHeaders(response: Response, pathname: string): Response {
   const headers = new Headers(response.headers)
-  if (NEWSLETTER_PATHS.includes(pathLanguage(pathname).path)) {
+  if (NO_STORE_PATHS.includes(pathLanguage(pathname).path)) {
     headers.set("cache-control", "no-store")
   } else if (headers.get("content-type")?.startsWith("text/html")) {
     headers.set("cache-control", "no-cache")

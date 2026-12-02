@@ -107,6 +107,9 @@ import { createRedisRateLimitStore } from "@spy4x/server/kv"
 import { enqueueEmailCodeMail } from "@server/jobs/email-code-mail.ts"
 import { mailOffWarning, readMailSetup } from "@server/mail/mail.ts"
 import { createSubscribersRoute } from "./routes/subscribers.ts"
+import { createContactMessagesRoute } from "./routes/contact-messages.ts"
+import { createContactRateLimit } from "./middlewares/contact-rate-limit.ts"
+import { storeContactMessage } from "@server/jobs/contact-message.ts"
 import { createPublicBlogReads, createPublicBlogRoute } from "./routes/blog.ts"
 import {
   createPublicContactLinksRead,
@@ -627,6 +630,21 @@ app.route(
     rememberLanguage: (list, email, language) =>
       rememberSubscriberLanguage(sql, list, email, language),
     log: console,
+  }),
+)
+// Visitors write to the owner from the website's contact page (docs/contact.md). The worker mails
+// and pushes each stored message.
+app.route(
+  "/contact-messages",
+  createContactMessagesRoute({
+    webAppUrl: config.webAppUrl,
+    rateLimit: createContactRateLimit({
+      store: (keyPrefix) => createRedisRateLimitStore(kv, { keyPrefix }),
+      onStoreError: (error) =>
+        log(`contact rate limit store failed, letting the message through: ${error}`),
+    }),
+    store: (message) => storeContactMessage(sql, message),
+    log,
   }),
 )
 if (config.isDev) {

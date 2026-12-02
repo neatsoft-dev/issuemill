@@ -33,4 +33,4 @@ when.
 
 ## Next
 
-- [See the offers and their prices](/pricing), then tell me what you need.
+- [See the offers and their prices](/pricing), then [tell me what you need](/contact).

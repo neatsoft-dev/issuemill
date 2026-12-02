@@ -18,6 +18,7 @@ import { handler as changelog } from "./routes/[[lang]]/changelog.tsx"
 import { handler as changelogFeed } from "./routes/changelog.xml.ts"
 import { handler as llms } from "./routes/llms.txt.ts"
 import { handler as subscribe } from "./routes/[[lang]]/subscribe/index.ts"
+import { handler as contact } from "./routes/[[lang]]/contact.tsx"
 import { handler as robots } from "./routes/robots.txt.ts"
 import { handler as theme } from "./routes/theme.js.ts"
 import { handler as sitemap } from "./routes/sitemap.xml.ts"
@@ -84,6 +85,8 @@ function siteWith(siteConfig: MpaConfig = config, newsletter = false, blog = fal
     .get("/changelog.xml", changelogFeed.GET!)
     .get("/llms.txt", llms.GET!)
     .get("/subscribe", subscribe.GET!)
+    .get("/contact", contact.GET!)
+    .get("/:lang/contact", contact.GET!)
     // Last: a language's home page would answer every one-segment address above it.
     .route("/:lang", { component: view(Home) })
     .handler()
@@ -510,12 +513,14 @@ describe("the public website", () => {
 
     expect(await locsOf(handler)).toEqual([
       ...addresses(translated),
-      ...english([...docs, "/privacy", "/terms"]),
+      ...english(docs),
+      ...addresses(["/contact"]),
+      ...english(["/privacy", "/terms"]),
     ])
     expect(await locsOf(withNewsletter)).toEqual([
       ...addresses(translated),
       ...english(docs),
-      ...addresses(["/subscribe"]),
+      ...addresses(["/subscribe", "/contact"]),
       ...english(["/privacy", "/terms"]),
     ])
   })

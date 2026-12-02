@@ -75,6 +75,7 @@ export function createOutboxProcessor(
   shareResults: JobDeps["shareResults"] = null,
   autoPost: JobDeps["autoPost"] = undefined,
   notes: JobDeps["notes"] = undefined,
+  contact: JobDeps["contact"] = undefined,
 ): OutboxProcessor {
   const notifier = new GroupChangeNotifier(sql)
   const deps: JobDeps = {
@@ -93,6 +94,7 @@ export function createOutboxProcessor(
     shareResults,
     autoPost,
     notes,
+    contact,
     fetch: fetcher,
   }
   const kinds = jobs.map((job) => job.kind)

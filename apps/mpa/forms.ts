@@ -37,4 +37,14 @@ export const API_BODIES = {
     token: field(form, "token"),
     ...language(form),
   }),
+  /** A contact page message, its hidden id and honeypot included (docs/contact.md). */
+  contact: (form: FormData) => ({
+    id: field(form, "id"),
+    name: field(form, "name"),
+    email: field(form, "email"),
+    service: field(form, "service"),
+    message: field(form, "message"),
+    website: field(form, "website"),
+    ...language(form),
+  }),
 } as const

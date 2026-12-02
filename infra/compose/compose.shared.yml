@@ -941,6 +941,14 @@ services:
       - SMTP_USER=${SMTP_USER:-}
       - SMTP_PASS=${SMTP_PASS:-}
       - SMTP_FROM=${SMTP_FROM:-}
+      # The website's contact page (docs/contact.md): the owner's address each message is mailed
+      # to, and the ntfy topic each one is pushed to: the alerts' unless CONTACT_NTFY_* names
+      # another. Empty sends that one nowhere. The worker is never given the ALERT_* names
+      # themselves (tests/compose-monitoring.test.ts).
+      - CONTACT_EMAIL=${CONTACT_EMAIL:-}
+      - CONTACT_NTFY_URL=${CONTACT_NTFY_URL:-${ALERT_NTFY_URL:-}}
+      - CONTACT_NTFY_TOPIC=${CONTACT_NTFY_TOPIC:-${ALERT_NTFY_TOPIC:-alerts}}
+      - CONTACT_NTFY_TOKEN=${CONTACT_NTFY_TOKEN:-${ALERT_NTFY_TOKEN:-}}
       # Billing: the worker changes a per-member subscription's quantity. The same setup as the
       # API's, without the webhook secret: only the API verifies webhooks. See docs/billing.md.
       - BILLING_PROVIDER=${BILLING_PROVIDER:-}
