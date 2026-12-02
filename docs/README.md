@@ -178,6 +178,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   product shape and prices it sells, and what the product needs first. With it,
   [the wireframes and final text](design/website/pages.md) and
   [the first ten posts](design/website/posts.md).
+- The product's name and domain, `design/website/name-and-domain.md` (not in the public copy): why Ringmaster cannot be
+  kept, the new name, its domain and what a trademark costs in the US and Singapore.
 - [Financy extraction inventory](financy-extraction-inventory.md)
 - [Screenshots](screenshots/): `record.ts` re-records the README's pictures, and `admin-video.ts`
   (`deno task video:admin`) the website's admin panel video, under [its music](screenshots/MUSIC.md).
