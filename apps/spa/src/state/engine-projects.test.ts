@@ -1,9 +1,11 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
+import { FakeTime } from "@std/testing/time"
 import { signal } from "@preact/signals"
 import type { ProjectListRow } from "@domain/engine"
 import { createEngineProjectsStore, type EngineProjectsRead } from "./engine-projects.ts"
 import { memoryDevice } from "./memory-reads.ts"
+import { PAUSE_END_SLACK_MS } from "./pause-end.ts"
 import { READ_KEYS } from "./read-keys.ts"
 
 /** Lets a settled read, and the device's copy, reach the store. */
@@ -270,5 +272,39 @@ describe(`engine projects store on the device`, () => {
     await tick()
     expect(data.projects.value).toBeNull()
     expect(copies.size).toBe(0)
+  })
+})
+
+describe(`engine projects store, a timed pause`, () => {
+  const NOW = Date.parse(`2026-11-30T10:00:00.000Z`)
+  const END = `2026-11-30T10:30:00.000Z`
+
+  it(`shows the pause ended and reads once more when its end passes while the page is open`, async () => {
+    using time = new FakeTime(NOW)
+    const { data, pending } = store()
+    data.open()
+    pending[0]({ ok: true, projects: [ROW], pause: `until night`, pauseUntil: END, ceiling: 0 })
+    await time.tickAsync(0)
+    expect(data.engine.value?.pauseUntil).toBe(END)
+    await time.tickAsync(Date.parse(END) - NOW)
+    expect(pending).toHaveLength(1)
+    await time.tickAsync(PAUSE_END_SLACK_MS)
+    expect(data.engine.value).toMatchObject({ pause: null, pauseUntil: null })
+    expect(pending).toHaveLength(2)
+  })
+
+  it(`moves its wait to a new end, and clears it when the page closes`, async () => {
+    using time = new FakeTime(NOW)
+    const { data, pending } = store()
+    const close = data.open()
+    pending[0]({ ok: true, projects: [ROW], pause: `x`, pauseUntil: END, ceiling: 0 })
+    await time.tickAsync(0)
+    const later = new Date(NOW + 2 * 60 * 60_000).toISOString()
+    data.engine.value = { ...data.engine.value!, pauseUntil: later }
+    await time.tickAsync(60 * 60_000)
+    expect(pending).toHaveLength(1)
+    close()
+    await time.tickAsync(2 * 60 * 60_000)
+    expect(pending).toHaveLength(1)
   })
 })

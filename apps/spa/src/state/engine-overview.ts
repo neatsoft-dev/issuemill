@@ -1,8 +1,9 @@
-import { signal } from "@preact/signals"
+import { computed, signal } from "@preact/signals"
 import { isRefusal, ReadRefused } from "@spy4x/realtime/read-cache"
 import type { EngineOverview } from "@domain/engine"
 import { type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
+import { watchPauseEnd } from "./pause-end.ts"
 import { READ_KEYS } from "./read-keys.ts"
 
 /** The API path of the overview of the old engine's projects. */
@@ -108,9 +109,22 @@ export function createEngineOverviewStore(
     }
   }
 
+  // A device copy from an older build may hold no banner.
+  const pausedUntil = computed(() => overview.value?.banner?.pausedUntil)
+  let stopPauseEnd: (() => void) | null = null
+
+  /** A timed pause's end passed while a page is open: show it ended, then read what holds now. */
+  function pauseEnded(): void {
+    const shown = overview.peek()
+    if (shown?.banner?.pausedUntil) {
+      overview.value = { ...shown, banner: { ...shown.banner, paused: null, pausedUntil: null } }
+    }
+    void refresh()
+  }
+
   /**
-   * A page of `project` (all projects when `null`) opened: read now, and on every refresh until
-   * the returned close runs.
+   * A page of `project` (all projects when `null`) opened: read now, on every refresh and when a
+   * timed pause ends ({@link watchPauseEnd}), until the returned close runs.
    */
   function open(project: string | null = null): () => void {
     if (project !== scope.value) {
@@ -118,12 +132,17 @@ export function createEngineOverviewStore(
       scope.value = project
     }
     opened++
+    stopPauseEnd ??= watchPauseEnd(pausedUntil, pauseEnded)
     void refresh()
     let closed = false
     return () => {
       if (closed) return
       closed = true
       opened--
+      if (opened === 0) {
+        stopPauseEnd?.()
+        stopPauseEnd = null
+      }
     }
   }
 

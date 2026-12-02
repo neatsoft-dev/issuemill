@@ -186,7 +186,9 @@ function fakeEngine(over: Partial<LimitsEngineDependencies> = {}) {
   const engine: LimitsEngineDependencies = {
     setPause: (body) => {
       seen.sent.push([`pause`, body])
-      return Promise.resolve({ reason: body.value, previous: body.expected } as PauseChange)
+      return Promise.resolve(
+        { reason: body.value, previous: body.expected, until: body.until ?? null } as PauseChange,
+      )
     },
     setCeiling: (body) => {
       seen.sent.push([`ceiling`, body])
@@ -223,13 +225,41 @@ describe(`A Limits page's pause`, () => {
     await page.changePause(`deploy freeze`, null)
     await page.changePause(null, `deploy freeze`)
     expect(seen.sent).toEqual([
-      [`pause`, { value: `deploy freeze`, expected: null }],
-      [`pause`, { value: null, expected: `deploy freeze` }],
+      [`pause`, { value: `deploy freeze`, expected: null, until: null }],
+      [`pause`, { value: null, expected: `deploy freeze`, until: null }],
     ])
-    expect(seen.applied).toEqual([{ pause: `deploy freeze` }, { pause: null }])
+    expect(seen.applied).toEqual([
+      { pause: `deploy freeze`, pauseUntil: null },
+      { pause: null, pauseUntil: null },
+    ])
     expect(seen.toasts.map(({ id, title, body, action }) => [id, title, body, action])).toEqual([
       [LIMITS_ENGINE_TOAST, `Engine paused.`, `deploy freeze`, undefined],
       [LIMITS_ENGINE_TOAST, `Engine resumed.`, `New runs start again.`, undefined],
+    ])
+  })
+
+  it(`sends a timed pause's end and puts the answer's end into the read; a resume sends none`, async () => {
+    const until = `2026-11-30T18:30:00.000Z`
+    const answered = `2026-11-30T18:30:00.000+00:00`
+    const { seen, page } = fakeEngine({
+      setPause: (body) => {
+        seen.sent.push([`pause`, body])
+        return Promise.resolve({
+          reason: body.value,
+          previous: body.expected,
+          until: body.value === null ? null : answered,
+        })
+      },
+    })
+    await page.changePause(`until night`, null, until)
+    await page.changePause(null, `until night`, until)
+    expect(seen.sent).toEqual([
+      [`pause`, { value: `until night`, expected: null, until }],
+      [`pause`, { value: null, expected: `until night`, until: null }],
+    ])
+    expect(seen.applied).toEqual([
+      { pause: `until night`, pauseUntil: answered },
+      { pause: null, pauseUntil: null },
     ])
   })
 
@@ -478,14 +508,15 @@ describe(`The Limits page's writes`, () => {
   })
 
   it(`send the pause, the ceiling, a live switch and the load limits to their own operations`, async () => {
+    const END = `2026-11-30T18:30:00.000Z`
     const sent = await overHttp(() => Response.json({ result: {} }), async () => {
-      await limitsEngineHttp.setPause({ value: `deploy freeze`, expected: null })
+      await limitsEngineHttp.setPause({ value: `deploy freeze`, expected: null, until: END })
       await limitsEngineHttp.setCeiling({ value: 5, expected: 4 })
       await limitsEngineHttp.setLive({ name: `seed`, live: true })
       await limitsEngineHttp.setLoadLimits({ value: LOAD, expected: LOAD })
     })
     expect(sent.map(({ path, body }) => [path, body])).toEqual([
-      [`/api/call/engine.pause.set`, { value: `deploy freeze`, expected: null }],
+      [`/api/call/engine.pause.set`, { value: `deploy freeze`, expected: null, until: END }],
       [`/api/call/engine.ceiling.set`, { value: 5, expected: 4 }],
       [`/api/call/engine.project.live`, { name: `seed`, live: true }],
       [`/api/call/engine.load_limits.set`, { value: LOAD, expected: LOAD }],

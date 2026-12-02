@@ -24,6 +24,7 @@ import {
   loadFieldId,
   type LoadLimitsRefusal,
   PAUSE_BUTTON,
+  pauseEndAt,
 } from "./limits-screen.tsx"
 import { BUDGET_TEXT } from "./budget-field.tsx"
 import { LIMITS_TEXT } from "./limits-text.ts"
@@ -86,6 +87,8 @@ interface Calls {
   limits: [string, number][]
   retried: { projects: number }
   pauses: (string | null)[]
+  /** The end each pause call carried, in the same order as `pauses`. */
+  ends: (string | null | undefined)[]
   ceilings: number[]
   lives: [string, boolean][]
   loads: LoadLimits[]
@@ -96,6 +99,7 @@ const newCalls = (): Calls => ({
   limits: [],
   retried: { projects: 0 },
   pauses: [],
+  ends: [],
   ceilings: [],
   lives: [],
   loads: [],
@@ -126,8 +130,9 @@ async function mount(
           onLeadLimit={(name, next) => calls.limits.push([name, next])}
           engine={{ pause: null, ceiling: 4 }}
           pauseMessage={null}
-          onPause={(reason) => {
+          onPause={(reason, until) => {
             calls.pauses.push(reason)
+            calls.ends.push(until)
             return Promise.resolve()
           }}
           ceilingState={{ value: null, message: null }}
@@ -948,7 +953,7 @@ describe(`The engine group`, () => {
     expect(dialog(`limits-pause-dialog`)?.open).toBe(true)
     expect(text(`limits-pause-dialog`)).toContain(`Pause the engine?`)
     expect(text(`limits-pause-dialog`)).toContain(
-      `No new run starts until you resume. Runs already going finish.`,
+      `No new run starts while the engine is paused. Runs already going finish.`,
     )
     expect(one(`limits-pause-body`)?.getAttribute(`dir`)).toBe(`auto`)
     expect(document.querySelector(`label[for="${reason()?.id}"]`)?.textContent).toContain(`Reason`)
@@ -1018,6 +1023,107 @@ describe(`The engine group`, () => {
     await mount({ pauseMessage: message })
     expect(text(`limits-pause-message`)).toBe(message)
     expect(pauseButton()?.getAttribute(`aria-describedby`)).toBe(`${PAUSE_BUTTON}-message`)
+  })
+
+  /** The pause dialog's end chip `value` (its radio). */
+  const endChip = (value: string) =>
+    document.querySelector<HTMLInputElement>(`[data-e2e="limits-pause-end-${value}"]`)
+  const CLOCK = new Date(`2026-11-30T10:00:00.000Z`)
+
+  /** Opens the pause dialog at `CLOCK`, types a reason, picks `choice` (none: the default), confirms. */
+  async function pauseWith(choice: string | null, now: Date = CLOCK): Promise<Calls> {
+    const calls = await mount({ now: () => now })
+    await click(pauseButton())
+    await typeReason(`until night`)
+    if (choice !== null) await click(endChip(choice))
+    await click(confirm())
+    await settle()
+    return calls
+  }
+
+  for (
+    const [choice, minutes] of [[`30`, 30], [`60`, 60], [`120`, 120], [`240`, 240], [
+      `480`,
+      480,
+    ]] as const
+  ) {
+    it(`pauses until ${minutes} minutes after the clock at confirm with preset ${choice}`, async () => {
+      const calls = await pauseWith(choice)
+      expect(calls.pauses).toEqual([`until night`])
+      expect(calls.ends).toEqual([new Date(CLOCK.getTime() + minutes * 60_000).toISOString()])
+    })
+  }
+
+  it(`offers the seven end choices as one radio group named Resume, In 1 hour checked`, async () => {
+    await mount()
+    await click(pauseButton())
+    const radios = [
+      ...document.querySelectorAll<HTMLInputElement>(`input[name="limits-pause-end"]`),
+    ]
+    expect(radios.map((radio) => radio.closest(`label`)?.textContent)).toEqual([
+      `In 30 min`,
+      `In 1 hour`,
+      `In 2 hours`,
+      `In 4 hours`,
+      `In 8 hours`,
+      `Tomorrow 09:00`,
+      `Until I resume`,
+    ])
+    expect(radios.every((radio) => radio.type === `radio`)).toBe(true)
+    expect(radios.filter((radio) => radio.checked).map((radio) => radio.value)).toEqual([`60`])
+    expect(radios[0].closest(`fieldset`)?.querySelector(`legend`)?.textContent).toBe(`Resume`)
+  })
+
+  it(`pauses for 1 hour when no end was chosen`, async () => {
+    const calls = await pauseWith(null)
+    expect(calls.ends).toEqual([new Date(CLOCK.getTime() + 60 * 60_000).toISOString()])
+  })
+
+  it(`pauses until 09:00 local the next day when Tomorrow 09:00 is chosen late in the evening`, async () => {
+    const calls = await pauseWith(`tomorrow`, new Date(2026, 10, 30, 22, 0))
+    expect(calls.ends).toEqual([new Date(2026, 11, 1, 9, 0).toISOString()])
+  })
+
+  it(`pauses until 09:00 of the next calendar day, never today, when Tomorrow 09:00 is chosen after midnight`, () => {
+    expect(pauseEndAt(`tomorrow`, new Date(2026, 10, 30, 1, 0)))
+      .toBe(new Date(2026, 11, 1, 9, 0).toISOString())
+  })
+
+  it(`pauses with no end when Until I resume is chosen`, async () => {
+    const calls = await pauseWith(`never`)
+    expect(calls.pauses).toEqual([`until night`])
+    expect(calls.ends).toEqual([null])
+  })
+
+  it(`sends nothing for an empty reason with a preset chosen, and focuses the reason`, async () => {
+    const calls = await mount({ now: () => CLOCK })
+    await click(pauseButton())
+    await click(endChip(`30`))
+    await click(confirm())
+    await settle()
+    expect(calls.pauses).toEqual([])
+    expect(focused()).toBe(nameOf(reason()))
+    expect(endChip(`30`)?.checked).toBe(true)
+  })
+
+  it(`shows the end's time alone when the pause ends today`, async () => {
+    await mount({
+      engine: { pause: `until night`, pauseUntil: `2026-11-30T18:30:00.000Z`, ceiling: 4 },
+      now: () => CLOCK,
+    })
+    expect(text(`limits-pause-status`)).toBe(`Paused until 18:30: until night`)
+    expect(one(`limits-pause-status`)?.querySelector(`time`)?.getAttribute(`datetime`))
+      .toBe(`2026-11-30T18:30:00.000Z`)
+  })
+
+  it(`shows the end's date and time when the pause ends on another day`, async () => {
+    await mount({
+      engine: { pause: `until night`, pauseUntil: `2026-12-01T09:00:00.000Z`, ceiling: 4 },
+      now: () => CLOCK,
+    })
+    expect(text(`limits-pause-status`)).toBe(
+      `Paused until ${formats.dateTime(`2026-12-01T09:00:00.000Z`)}: until night`,
+    )
   })
 
   it(`reports each ceiling step at once and shows the value being saved and a refusal`, async () => {

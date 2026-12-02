@@ -20,7 +20,8 @@ The admin app has no Priorities page: its counterpart waits for the owner's word
 
 ## What it shows
 
-One card with a row per registered project, first first: a drag handle, the position, the name
+One card with a row per project the Projects page lists (registered, or known only from runs, the
+queue or a lead limit), first first: a drag handle, the position, the name
 (two lines at most) with a muted line under it, Move up and Move down buttons (named "Move
 <project> up" and "down"), the word "Weight" with a stepper from 0 to 10 (named "Weight:
 <project>"), and the "Focus today" switch (named "Focus today: <project>"). The muted line says
@@ -78,7 +79,7 @@ API finds the priorities already set as sent, the toast says so, with no Undo.
 A 409 `PRIORITIES_CHANGED` shows a warning above the list: "Someone else changed the priorities
 while you were editing. Your changes are kept: save again to replace theirs, or discard to take
 theirs." The page takes `details.current` as saved, so the next save sends it as `expected`. The
-draft keeps its order for the projects it knows, drops a project no longer registered with its
+draft keeps its order for the projects it knows, drops a project no longer listed with its
 weight, and adds a new one at the end with its focus and weight now. A weight, the share mode and
 the longest wait keep the draft's value only where the owner changed it from the priorities the
 page held as saved before the 409; else they take `details.current`'s. Any other refusal shows the API's words under the form, or

@@ -1,4 +1,4 @@
-import { effect, type ReadonlySignal, signal, untracked } from "@preact/signals"
+import { computed, effect, type ReadonlySignal, signal, untracked } from "@preact/signals"
 import type {
   AccountUsage,
   EngineProjectList,
@@ -10,6 +10,7 @@ import type {
 import { type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
 import { type EngineReadFailure, failedRead, readFailure, refusedRead } from "./engine-read.ts"
+import { watchPauseEnd } from "./pause-end.ts"
 import { READ_KEYS } from "./read-keys.ts"
 import { selectionStore } from "./selection.ts"
 
@@ -22,7 +23,7 @@ export const ENGINE_PROJECTS_PATH = `/api/engine/projects`
  */
 export type EngineSettings = Pick<
   EngineProjectList,
-  `pause` | `ceiling` | `loadLimits` | `priorities`
+  `pause` | `pauseUntil` | `ceiling` | `loadLimits` | `priorities`
 >
 
 /** One read's outcome: every project's row and the engine's settings, or why it failed. */
@@ -91,6 +92,7 @@ export function createEngineProjectsStore(
     engine.value = list
       ? {
         pause: list.pause,
+        pauseUntil: list.pauseUntil,
         ceiling: list.ceiling,
         loadLimits: list.loadLimits,
         priorities: list.priorities,
@@ -132,14 +134,24 @@ export function createEngineProjectsStore(
     }
   }
 
+  const pauseUntil = computed(() => engine.value?.pauseUntil)
+
+  /** A timed pause's end passed while a page is open: show it ended, then read what holds now. */
+  function pauseEnded(): void {
+    const settings = engine.peek()
+    if (settings?.pauseUntil) engine.value = { ...settings, pause: null, pauseUntil: null }
+    void refresh()
+  }
+
   /**
-   * The page opened: read now, on every refresh and whenever the selected group changes, until the
-   * returned close runs.
+   * The page opened: read now, on every refresh, whenever the selected group changes and when a
+   * timed pause ends ({@link watchPauseEnd}), until the returned close runs.
    */
   function open(): () => void {
     opened++
     if (stopWatching === null) {
-      stopWatching = effect(() => {
+      const stopPauseEnd = watchPauseEnd(pauseUntil, pauseEnded)
+      const stopGroup = effect(() => {
         const group = selected.value
         untracked(() => {
           if (shownFor !== undefined && shownFor !== group) {
@@ -151,6 +163,10 @@ export function createEngineProjectsStore(
           void refresh()
         })
       })
+      stopWatching = () => {
+        stopGroup()
+        stopPauseEnd()
+      }
     } else void refresh()
     let closed = false
     return () => {

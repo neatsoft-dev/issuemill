@@ -19,6 +19,7 @@ import {
   type ShareMode,
 } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-mirror/change-notify.ts"
+import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { readOwnProjects } from "@server/engine-queue/own-settings.ts"
 import type { ProjectActor } from "./add-project.ts"
 
@@ -52,15 +53,23 @@ interface Standing {
 }
 
 /**
- * The priorities in force at `now` and when each focus ends. Set here (the policy row exists): the
- * own order, projects without an own row after it in registration order, own weights (else
- * {@link DEFAULT_WEIGHT}), own focus ends after `now`, and the policy. Not set here: registration
- * order, the mirrored weights (else the default), the mirrored `focus_until` later than `now`
+ * The priorities in force at `now` and when each focus ends. The projects are the ones Projects
+ * lists ({@link readProjectNames}): the registered ones in registration order, then every other
+ * one (known only from runs, the queue or a lead limit) in that list's order; call this the known
+ * order. Set here (the policy row exists): the own order, projects without an own row after it in
+ * the known order, own weights (else {@link DEFAULT_WEIGHT}), own focus ends after `now`, and the
+ * policy. Not set here: the known order, the mirrored weights (else the default), the mirrored
+ * `focus_until` later than `now`
  * compared as text, as the mirror and the old engine compare it, and the default mode and wait,
  * which the mirror does not hold.
  */
 async function readStanding(sql: postgres.Sql, now: Date): Promise<Standing> {
-  const projects = (await readOwnProjects(sql)).map((p) => p.name)
+  const registered = (await readOwnProjects(sql)).map((p) => p.name)
+  const known = new Set(registered)
+  const projects = [
+    ...registered,
+    ...(await readProjectNames(sql)).filter((name) => !known.has(name)),
+  ]
   const [policy] = await sql<{ mode: ShareMode; waitHours: number }[]>`
     SELECT mode, wait_hours AS "waitHours" FROM engine_priority_policy`
   const weights: Record<string, number> = {}
@@ -72,7 +81,7 @@ async function readStanding(sql: postgres.Sql, now: Date): Promise<Standing> {
         .map((row) => [row.project, row]),
     )
     const place = (name: string) => own.get(name)?.position ?? Number.MAX_SAFE_INTEGER
-    // A stable sort: ties and projects without a row keep their registration order.
+    // A stable sort: ties and projects without a row keep the known order.
     const order = [...projects].sort((a, b) => place(a) - place(b))
     for (const name of order) {
       const row = own.get(name)
@@ -133,11 +142,11 @@ function same(a: Priorities, b: Priorities): boolean {
 }
 
 /**
- * Whether `value` fits the `registered` projects: its order lists each of them once and nothing
- * else, its weights have exactly those keys, and its focus names each of them at most once.
+ * Whether `value` fits the `known` projects: its order lists each of them once and nothing else,
+ * its weights have exactly those keys, and its focus names each of them at most once.
  */
-function fits(value: Priorities, registered: readonly string[]): boolean {
-  const names = new Set(registered)
+function fits(value: Priorities, known: readonly string[]): boolean {
+  const names = new Set(known)
   const order = new Set(value.order)
   const keys = Object.keys(value.weights)
   const focus = new Set(value.focus)
@@ -150,7 +159,7 @@ function fits(value: Priorities, registered: readonly string[]): boolean {
 /**
  * Sets the priorities to `value` when the priorities in force at `now` are `expected`, in one
  * transaction with their `engine.priorities_set` audit row (`{ old, new }`) and a change notice that
- * refreshes open dashboards. A `value` that does not fit the projects registered now is `invalid`.
+ * refreshes open dashboards. A `value` that does not fit the projects known now is `invalid`.
  * A `value` equal to the priorities now is `unchanged`, whatever `expected` says, so a retried set
  * that landed already answers as it did; any other priorities that are not `expected` are `changed`
  * with the priorities now. None of the three writes anything. A set writes the policy row and every

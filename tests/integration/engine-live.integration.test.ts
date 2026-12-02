@@ -379,6 +379,35 @@ Deno.test(`an administrator sets the priorities over the mirrored ones, with eve
   })
 })
 
+Deno.test(`a set gives a project known only from a lead limit its weight and focus, saved in its own row`, async () => {
+  await withSeed(async (world) => {
+    await world.sql`
+      INSERT INTO project_lead_limits (project, max_leads, updated_by) VALUES ('homelab', 1, 1)`
+    const current: Priorities = {
+      ...PRIORITY_DEFAULTS,
+      order: [`dotfiles`, `seed`, `homelab`],
+      weights: { dotfiles: 1, seed: 1, homelab: 1 },
+    }
+    expect(await readPriorities(world.sql, NOW)).toEqual(current)
+    const value: Priorities = {
+      ...current,
+      order: [`homelab`, `dotfiles`, `seed`],
+      weights: { dotfiles: 1, seed: 1, homelab: 3 },
+      focus: [`homelab`],
+    }
+    const set = await world.call(`engine.priorities.set`, priorities(value, current))
+    expect(set.status).toBe(200)
+    expect(await readPriorities(world.sql, NOW)).toEqual(value)
+    expect((await ownPriorities(world.sql)).rows[0]).toEqual({
+      project: `homelab`,
+      position: 0,
+      weight: 3,
+      focus_until: new Date(`2026-11-15T17:00:00.000Z`),
+      updated_by: world.admin,
+    })
+  })
+})
+
 Deno.test(`priorities set to the ones in force write nothing and answer 200, whatever expected says`, async () => {
   await withSeed(async (world) => {
     const before = await written(world.sql)

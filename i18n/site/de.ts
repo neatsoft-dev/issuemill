@@ -40,7 +40,7 @@ export default {
     "Das sieht der Besitzer nach der Anmeldung – hier mit Beispielläufen aus fünf öffentlichen Projekten.",
   "HomeShots.dashboard": "Das Dashboard",
   "HomeShots.dashboardAlt":
-    "Das Ringmaster-Dashboard: die heutigen Ausgaben gegenüber dem Tagesbudget, die wichtigsten Zahlen der letzten 7 und 30 Tage und die neuesten Läufe, jeweils mit Issue, Projekt, Status und Kosten.",
+    "Das Ringmaster-Dashboard: die heutigen Ausgaben gegenüber dem Tageslimit, die wichtigsten Zahlen der letzten 7 und 30 Tage und die neuesten Läufe, jeweils mit Issue, Projekt, Status und Kosten.",
   "HomeShots.project": "Ein Projekt",
   "HomeShots.projectAlt":
     "Die Seite des Projekts pursekin in Ringmaster: seine wichtigsten Zahlen und seine fünf neuesten Läufe – fertig, geparkt, blockiert und fehlgeschlagen – mit ihren Kosten.",
@@ -229,10 +229,10 @@ export default {
   "SiteNav.features": "Funktionen",
   "Features.title": "{site}-Funktionen: Claude Code an deinen GitHub-Issues",
   "Features.description":
-    "{site} wählt GitHub-Issues per Code aus, startet pro Issue einen headless Claude-Code-Lead mit Review vor dem Merge und startet nichts mehr, sobald das Tagesbudget verbraucht ist.",
+    "{site} wählt GitHub-Issues per Code aus, startet pro Issue einen headless Claude-Code-Lead mit Review vor dem Merge und startet in einer Gruppe nichts mehr, sobald ihr Tageslimit erreicht ist.",
   "FeaturesHero.title": "Was {site} tut, während du nicht hinsiehst",
   "FeaturesHero.lead":
-    "{site} arbeitet deine GitHub-Issues mit headless Claude Code ab, ein Issue pro Lauf. Code wählt das nächste Issue, ein Reviewer-Agent prüft jede Änderung vor dem Merge, und ein Tagesbudget deckelt die Kosten. Du hörst nur von ihm, wenn eine Entscheidung bei dir liegt.",
+    "{site} arbeitet deine GitHub-Issues mit headless Claude Code ab, ein Issue pro Lauf. Code wählt das nächste Issue, ein Reviewer-Agent prüft jede Änderung vor dem Merge, und das Tageslimit jeder Gruppe deckelt ihre Kosten. Du hörst nur von ihm, wenn eine Entscheidung bei dir liegt.",
   "FeaturesHero.note":
     "So läuft es heute auf meinem eigenen Rechner, mit meinem eigenen Claude-Code-Abo. Der Quellcode ist noch nicht öffentlich, und die Registrierung ist geschlossen.",
   "FeaturesFlow.title": "Wie ein Issue hindurchläuft",
@@ -267,10 +267,10 @@ export default {
     "Ein gesenktes Limit stoppt keinen laufenden Lead: Nur neue Starts warten.",
   "Feature.limits.fact2": "Eine optionale Obergrenze begrenzt die Leads über alle Projekte hinweg.",
   "Feature.limits.fact3": "Ein Issue mit dem Label exclusive läuft allein in seinem Projekt.",
-  "Feature.budget.title": "Ein Tagesbudget und die Kosten jeder Sitzung",
+  "Feature.budget.title": "Ein Tageslimit pro Gruppe und die Kosten jeder Sitzung",
   "Feature.budget.lead":
-    "Sobald die heutigen Läufe dein Tagesbudget verbraucht haben, startet kein neuer Lauf. Jede Claude-Code-Sitzung auf dem Rechner landet in einer SQLite-Datenbank, mit den Kosten jedes API-Aufrufs.",
-  "Feature.budget.fact1": "Das Budget ist weich: Ein gestarteter Lauf läuft immer zu Ende.",
+    "Jede Gruppe von Projekten hat ein Tageslimit in Dollar, das du festlegst. Erreicht eine Gruppe es, startet sie bis zum nächsten Tag keinen neuen Lauf, während die anderen Gruppen weiterlaufen. Jede Claude-Code-Sitzung auf dem Rechner landet in einer SQLite-Datenbank, mit den Kosten jedes API-Aufrufs.",
+  "Feature.budget.fact1": "Das Limit ist weich: Ein gestarteter Lauf läuft immer zu Ende.",
   "Feature.budget.fact2": "Ein Lauf über 100 $ sendet einen dringenden Push und läuft weiter.",
   "Feature.budget.fact3": "Die Statuszeile zeigt gemergte Issues pro 100 $ der letzten 7 Tage.",
   "Feature.handoffs.title": "Geparkte Läufe, die dort weitermachen, wo sie aufgehört haben",
@@ -364,21 +364,21 @@ export default {
   "FeaturePage.leads.q2": "Was stoppt einen Lauf, der schiefgeht?",
   "FeaturePage.leads.a2":
     "Seine Frist und die Grenzen für Speicher und Prozesse, die systemd von außen setzt. Zwei gescheiterte Läufe hintereinander pausieren außerdem die ganze Schleife und senden einen dringenden Push.",
-  "FeaturePage.budget.title": "Tagesbudget und Kostenerfassung für headless Claude Code",
+  "FeaturePage.budget.title": "Tageslimits pro Gruppe und Kostenerfassung für headless Claude Code",
   "FeaturePage.budget.description":
-    "Leg im {site}-Dashboard ein Tagesbudget für Claude-Code-Läufe fest. Die Kosten jeder Sitzung werden pro API-Aufruf in einer SQLite-Datenbank erfasst.",
-  "FeaturePage.budget.h1": "Ein Tagesbudget und die Kosten jeder Sitzung",
+    "Leg in {site} für jede Gruppe von Projekten ein Tageslimit in Dollar fest. Die Kosten jeder Sitzung werden pro API-Aufruf in einer SQLite-Datenbank erfasst.",
+  "FeaturePage.budget.h1": "Ein Tageslimit pro Gruppe und die Kosten jeder Sitzung",
   "FeaturePage.budget.answer":
-    "Im {site}-Dashboard legst du ein Tagesbudget in ganzen Dollar fest. Haben die heutigen Läufe es verbraucht, startet kein neuer Lauf. Jede Claude-Code-Sitzung auf dem Rechner, ob headless oder nicht, landet mit den Kosten jedes API-Aufrufs in einer SQLite-Datenbank – deine Ausgaben sind eine Abfrage entfernt.",
+    "Jede Gruppe von Projekten hat ihr eigenes Tageslimit in ganzen Dollar, festgelegt auf der Seite „Limits“ in {site}. Hat eine Gruppe ihr Limit heute ausgeschöpft, startet sie bis zum nächsten Tag keinen neuen Lauf, während die anderen Gruppen weiterlaufen. Jede Claude-Code-Sitzung auf dem Rechner, ob headless oder nicht, landet mit den Kosten jedes API-Aufrufs in einer SQLite-Datenbank – deine Ausgaben sind eine Abfrage entfernt.",
   "FeaturePage.budget.how1":
-    "Vor jedem Start addiert der Dispatcher, was die heutigen Läufe gekostet haben, und vergleicht es mit dem Budget, das er jedes Mal neu liest – eine Änderung gilt also sofort. Außerdem startet er nichts mehr bei 90 % des Nutzungslimits der Sitzung oder 95 % des Wochenlimits.",
+    "Vor jedem Start addiert {site}, was die Läufe der Gruppe heute gekostet haben, und vergleicht es mit dem Limit der Gruppe, das es jedes Mal neu liest – eine Änderung gilt also sofort. Ein Limit von 0 startet nichts. Was eine Gruppe ausgibt, stoppt nie eine andere, und kein Nutzungsprozentsatz stoppt einen Lauf.",
   "FeaturePage.budget.how2":
     "Ein Importer liest jedes Claude-Code-Transkript, Subagenten eingeschlossen, und speichert jeden API-Aufruf mit seinen Kosten. Pro Sitzung zählt er außerdem Review-Runden, Nacharbeit und die Zeit, die auf die CI gewartet wurde – so siehst du, wohin das Geld gegangen ist.",
   "FeaturePage.budget.how3":
     "Ein Lauf über 100 $ sendet einen dringenden Push. Jeden Morgen zeigt ein Digest die Ausgaben des Tages und die gemergten Issues pro 100 $.",
   "FeaturePage.budget.limits":
-    "Das Budget ist weich: Ein gestarteter Lauf läuft immer zu Ende, ein Tag kann also darüber landen. Ein Aufruf an ein Modell ohne bekannten Preis fließt nicht in die Summe ein und wird als ohne Preis gezählt.",
-  "FeaturePage.budget.q1": "Stoppt das Budget einen Lauf mittendrin?",
+    "Das Limit ist weich: Ein gestarteter Lauf läuft immer zu Ende, der Tag einer Gruppe kann also darüber landen. Ein Aufruf an ein Modell ohne bekannten Preis fließt nicht in die Summe ein und wird als ohne Preis gezählt.",
+  "FeaturePage.budget.q1": "Stoppt das Limit einen Lauf mittendrin?",
   "FeaturePage.budget.a1":
     "Nein. Es verhindert nur, dass neue Läufe starten. Ein laufender Lauf läuft zu Ende, und ein Push meldet dir, wenn einer über 100 $ geht.",
   "FeaturePage.budget.q2": "Wo liegen die Daten?",
@@ -392,7 +392,7 @@ export default {
     "{site} neben Copilot cloud agent, Claude Code GitHub Actions, Codex, Jules und OpenHands: wer die Arbeit wählt, wer prüft und mergt, was es kostet.",
   "Compare.heroTitle": "{site} und fünf andere Wege, Coding-Agents auf GitHub-Issues anzusetzen",
   "Compare.heroLead":
-    "Copilot cloud agent, Claude Code GitHub Actions, Codex cloud, Jules und OpenHands machen jeweils aus einer Aufgabe einen Pull-Request, und mit jedem davon kannst du heute starten. {site} legt die Schleife um den Agent: Es wählt das nächste Issue selbst, ein separater Reviewer-Agent gibt jede Änderung frei, es mergt, und bei einem Tagesbudget startet kein neuer Lauf mehr. Offen ist es noch für niemanden.",
+    "Copilot cloud agent, Claude Code GitHub Actions, Codex cloud, Jules und OpenHands machen jeweils aus einer Aufgabe einen Pull-Request, und mit jedem davon kannst du heute starten. {site} legt die Schleife um den Agent: Es wählt das nächste Issue selbst, ein separater Reviewer-Agent gibt jede Änderung frei, es mergt, und am Tageslimit einer Gruppe startet dort kein neuer Lauf mehr. Offen ist es noch für niemanden.",
   "Compare.heroNote":
     "Ich baue {site}, also bin ich nicht neutral. Jede Angabe zu einem anderen Produkt stammt von dessen eigenen Seiten, verlinkt unter seiner Karte.",
   "Compare.checked": "Geprüft",
@@ -488,5 +488,5 @@ export default {
     "Noch nicht. Es läuft auf einem einzigen Rechner, meinem, mit meinem eigenen Claude-Code-Abo. Die Registrierung ist geschlossen und der Quellcode nicht öffentlich – womit du heute starten kannst, ist also eines der fünf Tools oben.",
   "CompareFaq.addsQuestion": "Was kann {site}, was die anderen nicht können?",
   "CompareFaq.addsAnswer":
-    "Es übernimmt die Schleife um den Agent. Code wählt das nächste Issue anhand deiner Labels, Meilensteine und „blocked by“-Verknüpfungen, ein separater Reviewer-Agent gibt jede Änderung vor dem Merge frei, und bei einem Tagesbudget starten keine neuen Läufe mehr. Die anderen starten, wenn du zuweist, ein Label setzt oder sie erwähnst, und die meisten überlassen Review und Merge dir.",
+    "Es übernimmt die Schleife um den Agent. Code wählt das nächste Issue anhand deiner Labels, Meilensteine und „blocked by“-Verknüpfungen, ein separater Reviewer-Agent gibt jede Änderung vor dem Merge frei, und am Tageslimit einer Gruppe starten dort keine neuen Läufe mehr. Die anderen starten, wenn du zuweist, ein Label setzt oder sie erwähnst, und die meisten überlassen Review und Merge dir.",
 } satisfies Catalog

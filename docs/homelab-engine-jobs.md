@@ -379,7 +379,7 @@ budget, and the message points to `set group-limit`.
 | `load-pressure`, `load-ci`, `load-pressure-other`, `load-ci-other`, `finish-cap` | one load limit, a whole number                     |
 | `mode`                                                                      | `share` or `strict`                                     |
 | `wait-hours`                                                                | the longest wait in hours, 0 for off                    |
-| `order`                                                                     | every registered project, comma-separated, first first  |
+| `order`                                                                     | every project Projects lists, comma-separated, first first |
 
 These take `--project <name or owner/repo>` too:
 

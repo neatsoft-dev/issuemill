@@ -28,29 +28,29 @@ import { sql } from "../services/db.ts"
  * and the answers, stop, message, chat and settings stores.
  */
 export const engineDependencies: EngineHandlerDependencies = {
-  roleOf: (userId) => liveUserRole(sql, userId),
-  answer: (input, actor) => answerRow(sql, input, actor),
-  undoAnswer: (id, actor) => undoAnswer(sql, id, actor),
-  stopRun: (id, now, actor, at) => askStop(sql, id, now, actor, at),
-  messageRun: (id, text, actor, at) => sendMessage(sql, id, text, actor, at),
-  sendChat: (question, actor, at) => sendChat(sql, question, actor, at),
-  scopeOf: async (userId) => readGroupScope(sql, userId, await liveUserRole(sql, userId)),
-  projectGroupOf: async (name) => (await readProjectGroups(sql)).get(name)?.group.id ?? null,
   addProject: (name, account, actor, scope) => addProject(sql, name, account, actor, scope),
-  setLeadLimit: (name, value, expected, actor) => setLeadLimit(sql, name, value, expected, actor),
+  answer: (input, actor) => answerRow(sql, input, actor),
+  messageRun: (id, text, actor, at) => sendMessage(sql, id, text, actor, at),
+  projectGroupOf: async (name) => (await readProjectGroups(sql)).get(name)?.group.id ?? null,
+  roleOf: (userId) => liveUserRole(sql, userId),
+  scopeOf: async (userId) => readGroupScope(sql, userId, await liveUserRole(sql, userId)),
+  sendChat: (question, actor, at) => sendChat(sql, question, actor, at),
+  setAccountGroup: (account, group, expected, actor, scope) =>
+    setAccountGroup(sql, account, group, expected, actor, scope),
+  setCeiling: (value, expected, actor) => setCeiling(sql, value, expected, actor),
   setGroupLimit: (group, value, expected, actor, scope, at) =>
     setGroupLimit(sql, group, value, expected, actor, scope, at),
+  setLeadLimit: (name, value, expected, actor) => setLeadLimit(sql, name, value, expected, actor),
+  setLoadLimits: (value, expected, actor) => setLoadLimits(sql, value, expected, actor),
   setPause: (value, expected, actor, until, at) => setPause(sql, value, expected, actor, until, at),
+  setPriorities: (value, expected, actor, now) => setPriorities(sql, value, expected, actor, now),
+  setProjectAccount: (name, value, expected, actor, scope) =>
+    setProjectAccount(sql, name, value, expected, actor, scope),
+  setProjectGroup: (name, group, account, expected, actor, scope) =>
+    setProjectGroup(sql, name, group, account, expected, actor, scope),
   setProjectLive: (name, live, actor) => setProjectLive(sql, name, live, actor),
   setProjectStop: (name, value, expected, actor) =>
     setProjectStop(sql, name, value, expected, actor),
-  setProjectAccount: (name, value, expected, actor, scope) =>
-    setProjectAccount(sql, name, value, expected, actor, scope),
-  setAccountGroup: (account, group, expected, actor, scope) =>
-    setAccountGroup(sql, account, group, expected, actor, scope),
-  setProjectGroup: (name, group, account, expected, actor, scope) =>
-    setProjectGroup(sql, name, group, account, expected, actor, scope),
-  setCeiling: (value, expected, actor) => setCeiling(sql, value, expected, actor),
-  setLoadLimits: (value, expected, actor) => setLoadLimits(sql, value, expected, actor),
-  setPriorities: (value, expected, actor, now) => setPriorities(sql, value, expected, actor, now),
+  stopRun: (id, now, actor, at) => askStop(sql, id, now, actor, at),
+  undoAnswer: (id, actor) => undoAnswer(sql, id, actor),
 }

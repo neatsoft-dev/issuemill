@@ -40,12 +40,13 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `engine:compare`             | Compares every dashboard view, or with `--tables` every transcript table, between the old SQLite file and Postgres ([guide](engine-mirror-views.md#compare-the-views)) |
 | `engine:parity`              | The parity report for one UTC day: every dashboard view, the day's spend and the queue's, the pushes' and the daily report's differences, each explained or not, with a verdict, read only ([guide](engine-parity.md)) |
 | **Checks and tests**         |                                                                                                 |
-| `check`                      | Lint, format check, type check and unit tests                                                   |
+| `check`                      | Lint, format check, type check, the focused-test check and unit tests                           |
 | `fix`                        | Fixes lint findings and formats every file                                                      |
 | `fix-n-check`                | `fix`, then `check`                                                                             |
 | `lint:check`, `lint:fix`     | Lint, or lint and fix                                                                           |
 | `fmt:check`, `fmt:fix`       | Check the format, or format                                                                     |
 | `ts:check`                   | Type check                                                                                      |
+| `only:check`                 | Fails on a focused test (`.only`) in a tracked test file, naming its file and line              |
 | `test`                       | Unit tests, in parallel; one file or folder too (below the table)                               |
 | `test:integration`           | Integration tests against your Postgres and Valkey; one file too (below the table)              |
 | `test:engine-systemd`        | Host only: proves engine runs on the real systemd user manager ([guide](engine-runs.md))        |
@@ -89,7 +90,8 @@ those, with their permissions and all their output: `deno task test apps/api/rou
 an `it` inside a `describe` is a step and never matches, and a file with a top-level `beforeAll` or
 `afterAll` has one top-level test, `global`. To run one such test, mark it `it.only` for the run and
 remove the `.only` before you commit: in a file with a top-level hook the run still passes, so a
-forgotten one silently cuts the file to that test. A filter that selects no test fails the task, so
+forgotten one would silently cut the file to that test. `deno task check` enforces it: its
+`only:check` step fails on any `.only` or `only: true` in a tracked test file. A filter that selects no test fails the task, so
 a miss never looks like a pass. `--verbose`, or `CI=true` as in CI, prints the whole output of every
 run. The test groups and their permissions are in `infra/scripts/test.ts`. A full run fails at once,
 naming the file, when a test file is in no group, so a new test never skips silently. On a

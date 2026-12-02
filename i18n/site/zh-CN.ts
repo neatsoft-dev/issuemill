@@ -34,7 +34,7 @@ export default {
   "HomeShots.lead": "这是主人登录后看到的界面，这里展示的是五个公开项目的示例运行。",
   "HomeShots.dashboard": "仪表盘",
   "HomeShots.dashboardAlt":
-    "Ringmaster 仪表盘：今天的花费与每日预算的对比，最近 7 天和 30 天的关键数据，以及最新的运行列表，每条都有对应的 issue、项目、状态和费用。",
+    "Ringmaster 仪表盘：今天的花费与当日限额的对比，最近 7 天和 30 天的关键数据，以及最新的运行列表，每条都有对应的 issue、项目、状态和费用。",
   "HomeShots.project": "单个项目",
   "HomeShots.projectAlt":
     "Ringmaster 中 pursekin 项目的页面：它的关键数据，以及最近五次运行（已完成、已搁置、已阻塞和失败）及各自的费用。",
@@ -205,10 +205,10 @@ export default {
   "SiteNav.features": "功能",
   "Features.title": "{site} 的功能：让 Claude Code 处理你的 GitHub Issue",
   "Features.description":
-    "{site} 用代码挑选 GitHub Issue，每个 Issue 运行一个无头模式的 Claude Code 主管，合并前经过评审，达到每日预算后不再启动新的运行。",
+    "{site} 用代码挑选 GitHub Issue，每个 Issue 运行一个无头模式的 Claude Code 主管，合并前经过评审，某个群组达到每日限额后不再为它启动新的运行。",
   "FeaturesHero.title": "你没在看的时候，{site} 在做什么",
   "FeaturesHero.lead":
-    "{site} 用无头模式的 Claude Code 处理你的 GitHub Issue，每次运行一个 Issue。下一个 Issue 由代码挑选，评审代理在合并前检查每一处改动，每日预算给开销封顶。只有需要你做决定时，它才会找你。",
+    "{site} 用无头模式的 Claude Code 处理你的 GitHub Issue，每次运行一个 Issue。下一个 Issue 由代码挑选，评审代理在合并前检查每一处改动，每个群组的每日限额给它的开销封顶。只有需要你做决定时，它才会找你。",
   "FeaturesHero.note":
     "它今天就是这样运行的：在我自己的机器上，用我自己的 Claude Code 订阅。源代码尚未公开，注册也未开放。",
   "FeaturesFlow.title": "一个 Issue 的流程",
@@ -237,10 +237,10 @@ export default {
   "Feature.limits.fact1": "调低上限不会停掉正在运行的主管，只有新的启动需要等待。",
   "Feature.limits.fact2": "可选的总上限限制所有项目合计的主管数量。",
   "Feature.limits.fact3": "带有 exclusive 标签的 Issue 在其项目中单独运行。",
-  "Feature.budget.title": "每日预算，以及每个会话的花费",
+  "Feature.budget.title": "每个群组的每日限额，以及每个会话的花费",
   "Feature.budget.lead":
-    "当今天的运行用完每日预算后，不会再启动新的运行。这台机器上的每个 Claude Code 会话都记录在一个 SQLite 数据库里，附带每次 API 调用的花费。",
-  "Feature.budget.fact1": "预算是软上限：已开始的运行总会跑完。",
+    "每个项目群组都有一个由你设定的每日美元限额。达到限额的群组在第二天之前不会再启动新的运行，其他群组照常运行。这台机器上的每个 Claude Code 会话都记录在一个 SQLite 数据库里，附带每次 API 调用的花费。",
+  "Feature.budget.fact1": "限额是软上限：已开始的运行总会跑完。",
   "Feature.budget.fact2": "花费超过 100 美元的运行会发送紧急推送，并继续运行。",
   "Feature.budget.fact3": "状态行显示过去 7 天每 100 美元合并的 Issue 数。",
   "Feature.handoffs.title": "暂停的运行从中断处继续",
@@ -326,21 +326,21 @@ export default {
   "FeaturePage.leads.q2": "运行出问题时，什么能让它停下？",
   "FeaturePage.leads.a2":
     "它的期限，以及 systemd 从外部设定的内存和进程上限。另外，连续两次运行失败会暂停整个循环，并发送紧急推送。",
-  "FeaturePage.budget.title": "无头 Claude Code 的每日预算与花费追踪",
+  "FeaturePage.budget.title": "无头 Claude Code 的群组每日限额与花费追踪",
   "FeaturePage.budget.description":
-    "在 {site} 的面板中为 Claude Code 运行设置每日预算。每个会话的花费按 API 调用记录在 SQLite 数据库中。",
-  "FeaturePage.budget.h1": "每日预算，以及每个会话的花费",
+    "在 {site} 中为每个项目群组设置每日美元限额。每个会话的花费按 API 调用记录在 SQLite 数据库中。",
+  "FeaturePage.budget.h1": "每个群组的每日限额，以及每个会话的花费",
   "FeaturePage.budget.answer":
-    "在 {site} 的面板中，你以整数美元设置每日预算。今天的运行用完它之后，不会再启动新的运行。这台机器上的每个 Claude Code 会话，无论是否无头，都会连同每次 API 调用的花费记录在 SQLite 数据库中，你的开销一条查询就能看到。",
+    "每个项目群组都有自己的每日限额，以整数美元计，在 {site} 的“限额”页面设置。某个群组今天花完限额后，在第二天之前不会再启动新的运行，其他群组照常运行。这台机器上的每个 Claude Code 会话，无论是否无头，都会连同每次 API 调用的花费记录在 SQLite 数据库中，你的开销一条查询就能看到。",
   "FeaturePage.budget.how1":
-    "每次启动前，调度器会把今天各次运行的花费加起来，与预算比较；预算每次都会重新读取，所以修改立刻生效。当达到会话用量上限的 90% 或每周上限的 95% 时，它也会停止启动运行。",
+    "每次启动前，{site} 会把该群组今天各次运行的花费加起来，与该群组的限额比较；限额每次都会重新读取，所以修改立刻生效。限额为 0 时什么都不会启动。一个群组的花费绝不会叫停另一个群组，任何用量百分比也不会叫停运行。",
   "FeaturePage.budget.how2":
     "导入器读取每份 Claude Code 记录（包括子代理），把每次 API 调用连同花费一起保存。它还会按会话统计评审轮数、返工和等待 CI 的时间，让你看清钱花在了哪里。",
   "FeaturePage.budget.how3":
     "花费超过 100 美元的运行会发送紧急推送。每天早上，摘要会列出当天的开销和每 100 美元合并的 Issue 数。",
   "FeaturePage.budget.limits":
-    "预算是软上限：已开始的运行总会跑完，所以某一天可能会超出。调用价格未知的模型不计入总额，而是计为未定价。",
-  "FeaturePage.budget.q1": "预算会在运行中途叫停吗？",
+    "限额是软上限：已开始的运行总会跑完，所以一个群组某一天的花费可能会超出。调用价格未知的模型不计入总额，而是计为未定价。",
+  "FeaturePage.budget.q1": "限额会在运行中途叫停吗？",
   "FeaturePage.budget.a1":
     "不会。它只阻止新的运行启动。正在进行的运行会跑完，如果有运行超过 100 美元，会推送通知你。",
   "FeaturePage.budget.q2": "数据存放在哪里？",
@@ -354,7 +354,7 @@ export default {
     "把 {site} 和 Copilot cloud agent、Claude Code GitHub Actions、Codex、Jules、OpenHands 放在一起：谁挑选任务，谁评审和合并，花费多少。",
   "Compare.heroTitle": "{site} 与另外五种在 GitHub Issue 上运行编程代理的方式",
   "Compare.heroLead":
-    "Copilot cloud agent、Claude Code GitHub Actions、Codex cloud、Jules 和 OpenHands 都能把任务变成 Pull Request，今天就能用其中任何一个开始。{site} 补上的是代理外面的那一圈循环：它自己挑选下一个 Issue，由另一个独立的评审代理批准每个改动，然后合并，到达每日预算后不再启动新的运行。它目前还没有向任何人开放。",
+    "Copilot cloud agent、Claude Code GitHub Actions、Codex cloud、Jules 和 OpenHands 都能把任务变成 Pull Request，今天就能用其中任何一个开始。{site} 补上的是代理外面的那一圈循环：它自己挑选下一个 Issue，由另一个独立的评审代理批准每个改动，然后合并，某个群组到达每日限额后不再为它启动新的运行。它目前还没有向任何人开放。",
   "Compare.heroNote":
     "{site} 是我做的，所以我并不中立。关于其他产品的每条信息都来自该产品自己的页面，链接放在它的卡片下方。",
   "Compare.checked": "核对于",
@@ -447,5 +447,5 @@ export default {
     "还不能。它只在一台机器上运行，就是我的机器，用的是我自己的 Claude Code 订阅。注册尚未开放，源代码也没有公开，所以今天能上手的是上面五个之一。",
   "CompareFaq.addsQuestion": "{site} 能做什么是它们做不到的？",
   "CompareFaq.addsAnswer":
-    "它负责代理外面的那一圈循环。代码根据你的标签、里程碑和“blocked by”关联挑选下一个 Issue，另一个独立的评审代理在合并前批准每个改动，到达每日预算后不再启动新的运行。其他工具要等你分配、加标签或提及才开始，而且大多数把评审和合并留给你。",
+    "它负责代理外面的那一圈循环。代码根据你的标签、里程碑和“blocked by”关联挑选下一个 Issue，另一个独立的评审代理在合并前批准每个改动，到达每日限额的群组不再启动新的运行。其他工具要等你分配、加标签或提及才开始，而且大多数把评审和合并留给你。",
 } satisfies Catalog

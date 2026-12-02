@@ -2240,6 +2240,76 @@ Deno.test(`with a live project, the own priorities order puts seed first in the 
   })
 })
 
+/** A lead limit set here for `name`, which registers nothing. */
+const leadLimitOnly = (sql: postgres.Sql, name: string) =>
+  sql`INSERT INTO project_lead_limits (project, max_leads, updated_by) VALUES (${name}, 1, 1)`
+
+Deno.test(`with no priorities set anywhere, the registered projects are in registration order, weight 1`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SEED, 1, 1)
+    await project(sql, PURSEKIN, 1, 0)
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('oko', ${OKO})`
+    expect(await readPriorities(sql, NOW)).toEqual({
+      order: [`pursekin`, `seed`, `oko`],
+      weights: { pursekin: 1, seed: 1, oko: 1 },
+      focus: [],
+      mode: `share`,
+      waitHours: 6,
+    })
+  })
+})
+
+Deno.test(`with no priorities set, a project known only from a lead limit comes after the registered ones, weight 1`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SEED, 1, 1)
+    await project(sql, PURSEKIN, 1, 0)
+    await leadLimitOnly(sql, `homelab`)
+    expect(await readPriorities(sql, NOW)).toEqual({
+      order: [`pursekin`, `seed`, `homelab`],
+      weights: { pursekin: 1, seed: 1, homelab: 1 },
+      focus: [],
+      mode: `share`,
+      waitHours: 6,
+    })
+  })
+})
+
+Deno.test(`with priorities set, a project known only from a run comes after the own order and the registered ones, weight 1, no focus`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SEED, 1, 1)
+    await project(sql, PURSEKIN, 1, 0)
+    await sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, issue, deadline_sec,
+        budget_micros, max_turns, allow, started_at, ended_at, status, cost_micros, result)
+      VALUES (${uuidV7()}, 'old lead', 3, 'opus', 'medium', '/home/me/sync/code/zond', NULL,
+        10800, 100000000, 99999, '[]', ${NOW}, ${NOW}, 'done', 7000000, ${sql.json({})})`
+    await ownPolicy(sql)
+    await ownPriority(sql, `seed`, 0, LATER)
+    expect(await readPriorities(sql, NOW)).toEqual({
+      order: [`seed`, `pursekin`, `zond`],
+      weights: { seed: 1, pursekin: 1, zond: 1 },
+      focus: [`seed`],
+      mode: `share`,
+      waitHours: 6,
+    })
+  })
+})
+
+Deno.test(`a focused own priority of a project with only a lead limit, no registration, is left out of the pass's focus`, async () => {
+  await withSchema(async (sql) => {
+    await livePursekin(sql)
+    await project(sql, SEED, 1, 1)
+    await leadLimitOnly(sql, `homelab`)
+    await ownPolicy(sql)
+    await ownPriority(sql, `homelab`, 0, LATER)
+    await ownPriority(sql, `seed`, 1, null)
+    await ownPriority(sql, `pursekin`, 2, null)
+    expect((await readPriorities(sql, NOW)).focus).toEqual([`homelab`])
+    const inputs = await livePassInputs(sql)
+    expect(inputs.focus).toEqual([SEED, PURSEKIN])
+    expect(inputs.focusToday).toEqual([])
+  })
+})
+
 Deno.test(`a project registered after the priorities were set comes after the own order, weight 1, no focus`, async () => {
   await withSchema(async (sql) => {
     await livePursekin(sql)

@@ -382,6 +382,29 @@ describe(`Now's alarms`, () => {
     expect(alarm.querySelectorAll(`a, button`).length).toBe(0)
     expect(alarm.className).toContain(`warning`)
     expect(alarm.className).not.toContain(`danger`)
+    expect(alarm.textContent).toContain(NOW_TEXT.pausedBody)
+  })
+
+  it(`shows no pause banner while the lead runs`, async () => {
+    await mount()
+    expect(all(`now-paused`)).toEqual([])
+  })
+
+  it(`says when a timed pause resumes: the time alone today, the date and time on another day`, async () => {
+    const paused = (pausedUntil: string) =>
+      mount({
+        overview: overview({ banner: { ...overview().banner, paused: `night`, pausedUntil } }),
+      })
+    const text = (e2e: string) => (one(e2e)?.textContent ?? ``).replace(/\s+/g, ` `).trim()
+    await paused(`2026-11-12T18:30:00.000Z`)
+    expect(text(`now-paused-until`)).toBe(`Resumes at 18:30.`)
+    expect(one(`now-paused-until`)?.querySelector(`time`)?.getAttribute(`datetime`))
+      .toBe(`2026-11-12T18:30:00.000Z`)
+    expect(one(`now-paused`)?.textContent).not.toContain(NOW_TEXT.pausedBody)
+    await paused(`2026-11-13T09:00:00.000Z`)
+    expect(text(`now-paused-until`)).toBe(
+      `Resumes at ${formats.dateTime(`2026-11-13T09:00:00.000Z`)}.`,
+    )
   })
 
   it(`puts the pause after the red alarms and before the other warnings`, async () => {

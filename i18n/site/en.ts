@@ -37,7 +37,7 @@ export default {
     "What its owner sees after signing in, here with sample runs on five public projects.",
   "HomeShots.dashboard": "The dashboard",
   "HomeShots.dashboardAlt":
-    "The Ringmaster dashboard: today's spend against the daily budget, key figures for the last 7 and 30 days, and the latest lead runs, each with its issue, project, status and cost.",
+    "The Ringmaster dashboard: today's spend against the day's limit, key figures for the last 7 and 30 days, and the latest lead runs, each with its issue, project, status and cost.",
   "HomeShots.project": "One project",
   "HomeShots.projectAlt":
     "The page of the pursekin project in Ringmaster: its key figures and its five latest runs, done, parked, blocked and failed, with their cost.",
@@ -215,10 +215,10 @@ export default {
   "SiteNav.features": "Features",
   "Features.title": "{site} features: Claude Code on your GitHub issues",
   "Features.description":
-    "{site} picks GitHub issues in code, runs one headless Claude Code lead per issue with a reviewer before merge, and stops new runs at a daily budget.",
+    "{site} picks GitHub issues in code, runs one headless Claude Code lead per issue with a reviewer before merge, and stops new runs at each group's daily limit.",
   "FeaturesHero.title": "What {site} does while you are not watching",
   "FeaturesHero.lead":
-    "{site} works through your GitHub issues with headless Claude Code, one issue per run. Code picks the next issue, a reviewer agent checks every change before it merges, and a daily budget caps the spend. You hear from it when a decision is yours.",
+    "{site} works through your GitHub issues with headless Claude Code, one issue per run. Code picks the next issue, a reviewer agent checks every change before it merges, and each group's daily limit caps its spend. You hear from it when a decision is yours.",
   "FeaturesHero.note":
     "This is what runs on my own machine today, on my own Claude Code subscription. The source is not public yet, and sign-up is closed.",
   "FeaturesFlow.title": "How one issue moves through it",
@@ -252,10 +252,10 @@ export default {
   "Feature.limits.fact1": "Lowering a limit stops no running lead: only new starts wait.",
   "Feature.limits.fact2": "An optional ceiling caps the leads across all projects.",
   "Feature.limits.fact3": "An issue labelled exclusive runs alone in its project.",
-  "Feature.budget.title": "A daily budget, and the cost of every session",
+  "Feature.budget.title": "A daily limit per group, and the cost of every session",
   "Feature.budget.lead":
-    "Once today's runs have spent the daily budget you set, no new run starts. Every Claude Code session on the machine is copied into one SQLite database, with the cost of each API call.",
-  "Feature.budget.fact1": "The budget is soft: a run that has started always finishes.",
+    "Each group of projects has a daily dollar limit you set. A group that reaches it starts no new run until the next day, while other groups keep running. Every Claude Code session on the machine is copied into one SQLite database, with the cost of each API call.",
+  "Feature.budget.fact1": "The limit is soft: a run that has started always finishes.",
   "Feature.budget.fact2": "A run that passes $100 sends one urgent push, and keeps going.",
   "Feature.budget.fact3": "The status line shows merged issues per $100 over the last 7 days.",
   "Feature.handoffs.title": "Parked runs that pick up where they stopped",
@@ -347,21 +347,21 @@ export default {
   "FeaturePage.leads.q2": "What stops a run that goes wrong?",
   "FeaturePage.leads.a2":
     "Its deadline, and the memory and process caps that systemd sets from outside. Two failed runs in a row also pause the whole loop and send an urgent push.",
-  "FeaturePage.budget.title": "Daily budget and cost tracking for headless Claude Code",
+  "FeaturePage.budget.title": "Daily limits per group and cost tracking for headless Claude Code",
   "FeaturePage.budget.description":
-    "Set a daily budget for Claude Code runs on the {site} dashboard. Every session's cost is measured per API call in one SQLite database.",
-  "FeaturePage.budget.h1": "A daily budget, and the cost of every session",
+    "Set a daily dollar limit for each group of projects in {site}. Every session's cost is measured per API call in one SQLite database.",
+  "FeaturePage.budget.h1": "A daily limit per group, and the cost of every session",
   "FeaturePage.budget.answer":
-    "You set a daily budget in whole dollars on the {site} dashboard. Once today's runs have spent it, no new run starts. Every Claude Code session on the machine, headless or not, is copied into one SQLite database with the cost of each API call, so spend is one query away.",
+    "Each group of projects has its own daily limit in whole dollars, set on the Limits page of {site}. A group that has spent its limit today starts no new run until the next day, while other groups keep running. Every Claude Code session on the machine, headless or not, is copied into one SQLite database with the cost of each API call, so spend is one query away.",
   "FeaturePage.budget.how1":
-    "Before each start, the dispatcher adds up what today's runs cost and compares it with the budget, which it reads fresh every time, so a change applies at once. It also stops starting runs at 90% of the session's usage limit or 95% of the week's.",
+    "Before each start, {site} adds up what the group's runs cost today and compares it with the group's limit, which it reads fresh every time, so a change applies at once. A limit of 0 starts nothing. One group's spend never stops another group, and no usage percentage stops a run.",
   "FeaturePage.budget.how2":
     "An importer reads every Claude Code transcript, subagents included, and stores each API call with its cost. For each session it also counts review rounds, rework and the time spent waiting on CI, so you can see where the money went.",
   "FeaturePage.budget.how3":
     "A run that passes $100 sends one urgent push. Every morning a digest shows the day's spend and the merged issues per $100.",
   "FeaturePage.budget.limits":
-    "The budget is soft: a run that started always finishes, so a day can end above it. A call to a model with no known price stays out of the sum and is counted as unpriced.",
-  "FeaturePage.budget.q1": "Does the budget stop a run halfway?",
+    "The limit is soft: a run that started always finishes, so a group's day can end above it. A call to a model with no known price stays out of the sum and is counted as unpriced.",
+  "FeaturePage.budget.q1": "Does the limit stop a run halfway?",
   "FeaturePage.budget.a1":
     "No. It only keeps new runs from starting. A running run finishes, and a push tells you if one passes $100.",
   "FeaturePage.budget.q2": "Where is the data kept?",
@@ -375,7 +375,7 @@ export default {
     "{site} next to Copilot cloud agent, Claude Code GitHub Actions, Codex, Jules and OpenHands: who picks the work, who reviews and merges, what it costs.",
   "Compare.heroTitle": "{site} and five other ways to run coding agents on GitHub issues",
   "Compare.heroLead":
-    "Copilot cloud agent, Claude Code GitHub Actions, Codex cloud, Jules and OpenHands each turn a task into a pull request, and you can start with any of them today. {site} adds the loop around the agent: it picks the next issue itself, a separate reviewer agent passes every change, it merges, and it stops new runs at a daily budget. It is not open to anyone yet.",
+    "Copilot cloud agent, Claude Code GitHub Actions, Codex cloud, Jules and OpenHands each turn a task into a pull request, and you can start with any of them today. {site} adds the loop around the agent: it picks the next issue itself, a separate reviewer agent passes every change, it merges, and it stops new runs at each group's daily limit. It is not open to anyone yet.",
   "Compare.heroNote":
     "I build {site}, so I am not neutral. Every fact about another product comes from its own pages, linked under its card.",
   "Compare.checked": "Checked",
@@ -470,5 +470,5 @@ export default {
     "Not yet. It runs on one machine, mine, on my own Claude Code subscription. Sign-up is closed and the source is not public, so one of the five above is what you can start with today.",
   "CompareFaq.addsQuestion": "What does {site} do that they do not?",
   "CompareFaq.addsAnswer":
-    "It runs the loop around the agent. Code picks the next issue from your labels, milestones and blocked-by links, a separate reviewer agent passes every change before it merges, and new runs stop at a daily budget. The others start when you assign, label or mention them, and most leave the review and the merge to you.",
+    "It runs the loop around the agent. Code picks the next issue from your labels, milestones and blocked-by links, a separate reviewer agent passes every change before it merges, and new runs stop at each group's daily limit. The others start when you assign, label or mention them, and most leave the review and the merge to you.",
 } satisfies Catalog

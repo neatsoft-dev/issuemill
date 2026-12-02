@@ -369,8 +369,13 @@
         "lint:check",
         "fmt:check",
         "ts:check",
+        "only:check",
         "test"
       ]
+    },
+    "only:check": {
+      "command": "deno run --allow-run=git --allow-read infra/scripts/only-check.ts",
+      "description": "Fails on a focused test (.only) in a tracked test file"
     },
     "fmt:fix": {
       "command": "deno fmt",

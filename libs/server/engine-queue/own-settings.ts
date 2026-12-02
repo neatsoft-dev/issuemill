@@ -71,9 +71,22 @@ export async function readOwnPause(sql: postgres.Sql, now = new Date()): Promise
   return (await readActivePause(sql, now))?.reason ?? null
 }
 
+/**
+ * The pause a pass obeys: the own pause, with its end, while a project is live, else the mirrored
+ * one, which has no end.
+ */
+export async function readPassActivePause(
+  sql: postgres.Sql,
+  now = new Date(),
+): Promise<ActivePause | null> {
+  if ((await liveProjects(sql)).size > 0) return await readActivePause(sql, now)
+  const reason = await readPaused(sql)
+  return reason === null ? null : { reason, until: null }
+}
+
 /** Why a pass is paused: the own pause while a project is live, else the mirrored one. */
 export async function readPassPause(sql: postgres.Sql): Promise<string | null> {
-  return (await liveProjects(sql)).size > 0 ? await readOwnPause(sql) : await readPaused(sql)
+  return (await readPassActivePause(sql))?.reason ?? null
 }
 
 /**
@@ -215,9 +228,12 @@ export async function ownInputs(
   // `engine_project_priorities` is not read (docs/engine-queue.md, "Set the priorities").
   const priorities = await readPriorities(tx, now)
   const byName = new Map(projects.map((p) => [p.name, p]))
-  const focus = priorities.order.filter((name) => byName.get(name)!.leads > 0)
+  // The priorities list projects known only from runs, the queue or a lead limit too; without a
+  // registration they have no repository, so they cannot be queued.
+  const queued = (names: readonly string[]) => names.filter((name) => byName.has(name))
+  const focus = queued(priorities.order).filter((name) => byName.get(name)!.leads > 0)
     .map((name) => byName.get(name)!.repo)
-  const focusToday = priorities.focus.map((name) => byName.get(name)!.repo)
+  const focusToday = queued(priorities.focus).map((name) => byName.get(name)!.repo)
   const planning = await tx<{ key: string; value: string }[]>`
     SELECT key, value FROM engine_meta
      WHERE key LIKE 'planner_order:%' OR key LIKE 'planner_input:%'`

@@ -40,23 +40,23 @@ import {
 
 /** What the engine operations need from the app: the command bus, one port per command. */
 export interface EngineOperationDependencies {
+  addProject(command: EngineProjectAddCommand): Promise<EngineProjectAddResult>
   answer(command: EngineAnswerCommand): Promise<WaitingAnswer>
-  undoAnswer(command: EngineAnswerUndoCommand): Promise<{ id: string }>
-  stopRun(command: EngineRunStopCommand): Promise<EngineRunStopResult>
   messageRun(command: EngineRunMessageCommand): Promise<EngineRunMessageResult>
   sendChat(command: EngineChatSendCommand): Promise<EngineChatSendResult>
-  addProject(command: EngineProjectAddCommand): Promise<EngineProjectAddResult>
+  setAccountGroup(command: EngineAccountGroupCommand): Promise<AccountGroupChange>
+  setCeiling(command: EngineCeilingSetCommand): Promise<CeilingChange>
+  setGroupLimit(command: EngineGroupLimitCommand): Promise<GroupLimitChange>
   setLeadLimit(command: EngineProjectLeadLimitCommand): Promise<LeadLimitChange>
+  setLoadLimits(command: EngineLoadLimitsSetCommand): Promise<LoadLimitsChange>
   setPause(command: EnginePauseSetCommand): Promise<PauseChange>
+  setPriorities(command: EnginePrioritiesSetCommand): Promise<PrioritiesChange>
+  setProjectAccount(command: EngineProjectAccountCommand): Promise<ProjectAccountChange>
+  setProjectGroup(command: EngineProjectGroupCommand): Promise<ProjectGroupChange>
   setProjectLive(command: EngineProjectLiveCommand): Promise<ProjectLiveChange>
   setProjectStop(command: EngineProjectStopCommand): Promise<ProjectStopChange>
-  setProjectAccount(command: EngineProjectAccountCommand): Promise<ProjectAccountChange>
-  setAccountGroup(command: EngineAccountGroupCommand): Promise<AccountGroupChange>
-  setProjectGroup(command: EngineProjectGroupCommand): Promise<ProjectGroupChange>
-  setGroupLimit(command: EngineGroupLimitCommand): Promise<GroupLimitChange>
-  setCeiling(command: EngineCeilingSetCommand): Promise<CeilingChange>
-  setLoadLimits(command: EngineLoadLimitsSetCommand): Promise<LoadLimitsChange>
-  setPriorities(command: EnginePrioritiesSetCommand): Promise<PrioritiesChange>
+  stopRun(command: EngineRunStopCommand): Promise<EngineRunStopResult>
+  undoAnswer(command: EngineAnswerUndoCommand): Promise<{ id: string }>
 }
 
 /**

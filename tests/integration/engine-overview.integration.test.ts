@@ -107,6 +107,7 @@ Deno.test(`the overview of a mirrored fixture, read through the API's camelCase 
     expect(overview.banner).toEqual({
       now: FIXTURE_NOW,
       paused: `two failed runs in a row`,
+      pausedUntil: null,
       todayMicros: 121_250_000,
       limitsUsd: 0,
       held: [],
@@ -351,7 +352,43 @@ for (const [live, own, mirror, shown] of PAUSE_ROWS) {
       if (mirror !== null) {
         await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', ${mirror})`
       }
-      expect((await readEngineOverview(app, new Date(FIXTURE_NOW))).banner.paused).toBe(shown)
+      const { banner } = await readEngineOverview(app, new Date(FIXTURE_NOW))
+      expect({ paused: banner.paused, pausedUntil: banner.pausedUntil }).toEqual({
+        paused: shown,
+        pausedUntil: null,
+      })
+    })
+  })
+}
+
+/** Each row: a project live or not, the own pause's end from now in minutes, what both reads show. */
+const PAUSE_END_ROWS: [boolean, number, string | null, boolean][] = [
+  [true, 60, `own`, true],
+  [true, -1, null, false],
+  [false, 60, `mirror`, false],
+]
+
+for (const [live, minutes, shown, ended] of PAUSE_END_ROWS) {
+  Deno.test(`with ${live ? `a live project` : `no live project`} and an own pause ending ${minutes} minutes from now, the banner shows ${shown} ${ended ? `with` : `without`} its end`, async () => {
+    await withSchema(async (sql, app) => {
+      const now = new Date(FIXTURE_NOW)
+      const until = new Date(now.getTime() + minutes * 60_000)
+      await sql`INSERT INTO queue_projects (project, shadow, updated_at)
+        VALUES ('seed', ${!live}, ${now})`
+      await sql`INSERT INTO engine_pause (reason, until) VALUES ('own', ${until})`
+      await sql`INSERT INTO engine_meta (key, value) VALUES ('paused', 'mirror')`
+      const { banner } = await readEngineOverview(app, now)
+      expect({ paused: banner.paused, pausedUntil: banner.pausedUntil }).toEqual({
+        paused: shown,
+        pausedUntil: ended ? until.toISOString() : null,
+      })
+      // The projects read carries the own pause whatever is live, so only a passed end hides it.
+      const list = await readProjectList(app, now)
+      expect({ pause: list.pause, pauseUntil: list.pauseUntil }).toEqual(
+        minutes > 0
+          ? { pause: `own`, pauseUntil: until.toISOString() }
+          : { pause: null, pauseUntil: null },
+      )
     })
   })
 }

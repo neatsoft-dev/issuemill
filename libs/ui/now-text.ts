@@ -5,6 +5,7 @@
  * @module
  */
 import { isolate } from "@spy4x/preact-ui/bdi"
+import type { Formatters } from "@spy4x/time/format"
 import {
   type EngineOverview,
   FAILED_STATUSES,
@@ -97,9 +98,21 @@ export function nowAlarms(overview: EngineOverview): NowAlarm[] {
 
 /** One warning banner: the lead's pause, or how far the "Needs you" list can be trusted. */
 export type NowBanner =
-  | { kind: `paused`; reason: string }
+  | { kind: `paused`; reason: string; until: string | null }
   | { kind: `stale`; checkedAt: string }
   | { kind: `unread`; repo: string }
+
+/**
+ * A pause's end as a screen shows it: the time alone when it falls on the same calendar day as
+ * `now` in the person's time zone, else the date and time.
+ */
+export function pauseEndLabel(
+  format: Pick<Formatters, `date` | `time` | `dateTime`>,
+  until: string,
+  now: Date | string,
+): string {
+  return format.date(until) === format.date(now) ? format.time(until) : format.dateTime(until)
+}
 
 /**
  * The warnings under the alarms: the lead's pause with its reason (no button: this page cannot
@@ -108,11 +121,13 @@ export type NowBanner =
  */
 export function nowBanners(overview: EngineOverview): NowBanner[] {
   const { checkedAt, failures } = overview.waiting
-  const { paused } = overview.banner
+  const { paused, pausedUntil } = overview.banner
   const stale = checkedAt !== null &&
     Date.parse(overview.now) - Date.parse(checkedAt) > STALE_CHECK_MS
   return [
-    ...(paused !== null ? [{ kind: `paused` as const, reason: paused }] : []),
+    ...(paused !== null
+      ? [{ kind: `paused` as const, reason: paused, until: pausedUntil ?? null }]
+      : []),
     ...(stale ? [{ kind: `stale` as const, checkedAt: checkedAt! }] : []),
     ...failures.map((failure) => ({ kind: `unread` as const, repo: failure.repo })),
   ]
@@ -191,6 +206,7 @@ export const NOW_TEXT = {
   openLimits: `Open Limits`,
   paused: `The lead is paused`,
   pausedBody: `No new run starts while it is paused.`,
+  resumesAt: `Resumes at`,
   stale: (time: string) =>
     `Last checked GitHub at ${time}. The lead may have stopped, so this list may be out of date.`,
   unread: (repo: string) => `Couldn't read GitHub for ${repo}. Its items may be missing.`,

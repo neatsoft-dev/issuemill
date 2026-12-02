@@ -50,7 +50,9 @@ export const limitsLeadLimitHttp: ProjectActionsDependencies = {
 /** The engine-wide writes of the Limits page, and where what landed goes. */
 export interface LimitsEngineDependencies {
   /** The command `engine.pause.set`; a refusal rejects with `RealtimeRequestError`. */
-  setPause: (body: { value: string | null; expected: string | null }) => Promise<PauseChange>
+  setPause: (
+    body: { value: string | null; expected: string | null; until?: string | null },
+  ) => Promise<PauseChange>
   /** The command `engine.ceiling.set`; a refusal rejects with `RealtimeRequestError`. */
   setCeiling: (body: { value: number; expected: number }) => Promise<CeilingChange>
   /** The command `engine.project.live`; a refusal rejects with `RealtimeRequestError`. */
@@ -265,14 +267,23 @@ export function createLimitsPage(ports: LimitsPagePorts) {
   const pauseMessage = signal<string | null>(null)
 
   /**
-   * Pauses the engine for `value`, or resumes it on `null`, over `expected`, the pause the page
-   * last read. A 409 shows the pause now and the API's words; any other refusal only the words.
+   * Pauses the engine for `value` until `until` (an ISO time, `null` for no end), or resumes it on
+   * `null`, over `expected`, the pause the page last read. A 409 shows the pause now and the API's
+   * words; any other refusal only the words.
    */
-  async function changePause(value: string | null, expected: string | null): Promise<void> {
+  async function changePause(
+    value: string | null,
+    expected: string | null,
+    until: string | null = null,
+  ): Promise<void> {
     pauseMessage.value = null
     try {
-      const change = await engine.setPause({ value, expected })
-      engine.applied({ pause: change.reason })
+      const change = await engine.setPause({
+        value,
+        expected,
+        until: value === null ? null : until,
+      })
+      engine.applied({ pause: change.reason, pauseUntil: change.until })
       if (disposed) return
       ports.toast({
         id: LIMITS_ENGINE_TOAST,

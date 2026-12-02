@@ -1,8 +1,10 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
+import { FakeTime } from "@std/testing/time"
 import { createLocalReads, type ReadCache } from "@spy4x/realtime/read-cache"
 import { type EngineOverview, needsYouCount } from "@domain/engine"
 import { createEngineOverviewStore, type EngineOverviewRead } from "./engine-overview.ts"
+import { PAUSE_END_SLACK_MS } from "./pause-end.ts"
 
 const OVERVIEW = { now: `2026-11-12T10:00:00.000Z`, empty: true } as EngineOverview
 
@@ -219,5 +221,47 @@ describe(`needsYouCount`, () => {
     expect(needsYouCount(waiting(3))).toBe(3)
     expect(needsYouCount(waiting(0))).toBe(0)
     expect(needsYouCount(null)).toBe(0)
+  })
+})
+
+describe(`engine overview store, a timed pause`, () => {
+  const NOW = Date.parse(`2026-11-30T10:00:00.000Z`)
+  const END = `2026-11-30T11:00:00.000Z`
+  const paused = (pausedUntil: string | null) =>
+    ({
+      ...OVERVIEW,
+      banner: { now: OVERVIEW.now, paused: `until night`, pausedUntil },
+    }) as EngineOverview
+
+  it(`shows the pause ended and reads once more when its end passes while the page is open`, async () => {
+    using time = new FakeTime(NOW)
+    const { data, pending } = store()
+    data.open()
+    pending[0]({ ok: true, overview: paused(END) })
+    await time.tickAsync(0)
+    await time.tickAsync(Date.parse(END) - NOW)
+    expect(pending).toHaveLength(1)
+    await time.tickAsync(PAUSE_END_SLACK_MS)
+    expect(data.overview.value?.banner).toMatchObject({ paused: null, pausedUntil: null })
+    expect(pending).toHaveLength(2)
+    // A read that still shows the same end, from a clock behind this one, starts no loop.
+    pending[1]({ ok: true, overview: paused(END) })
+    await time.tickAsync(60 * 60_000)
+    expect(pending).toHaveLength(2)
+  })
+
+  it(`reads nothing at the end of a pause without one, or after the page closed`, async () => {
+    using time = new FakeTime(NOW)
+    const { data, pending } = store()
+    const close = data.open()
+    pending[0]({ ok: true, overview: paused(null) })
+    await time.tickAsync(0)
+    await time.tickAsync(24 * 60 * 60_000)
+    expect(pending).toHaveLength(1)
+    close()
+    data.open()()
+    pending[1]({ ok: true, overview: paused(END) })
+    await time.tickAsync(24 * 60 * 60_000)
+    expect(pending).toHaveLength(2)
   })
 })

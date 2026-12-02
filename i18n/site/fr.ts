@@ -40,7 +40,7 @@ export default {
     "Ce que voit son propriétaire une fois connecté, ici avec des exécutions d'exemple sur cinq projets publics.",
   "HomeShots.dashboard": "La vue d'ensemble",
   "HomeShots.dashboardAlt":
-    "La vue d'ensemble de Ringmaster : les dépenses du jour face au budget quotidien, les chiffres clés des 7 et 30 derniers jours et les dernières exécutions, chacune avec son issue, son projet, son statut et son coût.",
+    "La vue d'ensemble de Ringmaster : les dépenses du jour face à la limite du jour, les chiffres clés des 7 et 30 derniers jours et les dernières exécutions, chacune avec son issue, son projet, son statut et son coût.",
   "HomeShots.project": "Un projet",
   "HomeShots.projectAlt":
     "La page du projet pursekin dans Ringmaster : ses chiffres clés et ses cinq dernières exécutions, terminées, mises en pause, bloquées et en échec, avec leur coût.",
@@ -231,10 +231,10 @@ export default {
   "SiteNav.features": "Fonctionnalités",
   "Features.title": "Fonctionnalités de {site} : Claude Code sur vos issues GitHub",
   "Features.description":
-    "{site} choisit les issues GitHub par du code, lance un lead Claude Code headless par issue avec une revue avant le merge, et ne lance plus rien une fois le budget du jour atteint.",
+    "{site} choisit les issues GitHub par du code, lance un lead Claude Code headless par issue avec une revue avant le merge, et ne lance plus rien dans un groupe une fois sa limite quotidienne atteinte.",
   "FeaturesHero.title": "Ce que fait {site} quand vous ne regardez pas",
   "FeaturesHero.lead":
-    "{site} traite vos issues GitHub avec Claude Code en mode headless, une issue par exécution. Du code choisit l'issue suivante, un agent relecteur vérifie chaque changement avant le merge, et un budget quotidien plafonne la dépense. Il ne vous sollicite que lorsqu'une décision vous revient.",
+    "{site} traite vos issues GitHub avec Claude Code en mode headless, une issue par exécution. Du code choisit l'issue suivante, un agent relecteur vérifie chaque changement avant le merge, et la limite quotidienne de chaque groupe plafonne sa dépense. Il ne vous sollicite que lorsqu'une décision vous revient.",
   "FeaturesHero.note":
     "C'est ainsi qu'il tourne aujourd'hui, sur ma propre machine, avec mon propre abonnement Claude Code. Le code source n'est pas encore public et les inscriptions sont fermées.",
   "FeaturesFlow.title": "Le parcours d'une issue",
@@ -269,10 +269,10 @@ export default {
     "Baisser une limite n'arrête aucun lead en cours : seuls les nouveaux démarrages attendent.",
   "Feature.limits.fact2": "Un plafond facultatif limite le nombre de leads tous projets confondus.",
   "Feature.limits.fact3": "Une issue portant le label exclusive tourne seule dans son projet.",
-  "Feature.budget.title": "Un budget quotidien et le coût de chaque session",
+  "Feature.budget.title": "Une limite quotidienne par groupe et le coût de chaque session",
   "Feature.budget.lead":
-    "Une fois que les exécutions du jour ont consommé votre budget quotidien, aucune nouvelle ne démarre. Chaque session Claude Code de la machine est enregistrée dans une base SQLite, avec le coût de chaque appel d'API.",
-  "Feature.budget.fact1": "Le budget est souple : une exécution lancée va toujours jusqu'au bout.",
+    "Chaque groupe de projets a une limite quotidienne en dollars que vous fixez. Un groupe qui l'atteint ne lance plus aucune exécution jusqu'au lendemain, pendant que les autres groupes continuent. Chaque session Claude Code de la machine est enregistrée dans une base SQLite, avec le coût de chaque appel d'API.",
+  "Feature.budget.fact1": "La limite est souple : une exécution lancée va toujours jusqu'au bout.",
   "Feature.budget.fact2":
     "Une exécution qui dépasse 100 $ envoie une notification urgente et continue.",
   "Feature.budget.fact3":
@@ -369,21 +369,22 @@ export default {
   "FeaturePage.leads.q2": "Qu'est-ce qui arrête une exécution qui dérape ?",
   "FeaturePage.leads.a2":
     "Son délai et les plafonds de mémoire et de processus que systemd impose de l'extérieur. Deux exécutions échouées d'affilée mettent aussi toute la boucle en pause et envoient une notification urgente.",
-  "FeaturePage.budget.title": "Budget quotidien et suivi des coûts pour Claude Code headless",
+  "FeaturePage.budget.title":
+    "Limites quotidiennes par groupe et suivi des coûts pour Claude Code headless",
   "FeaturePage.budget.description":
-    "Fixez un budget quotidien pour les exécutions Claude Code dans le tableau de bord de {site}. Le coût de chaque session est enregistré par appel d'API dans une base SQLite.",
-  "FeaturePage.budget.h1": "Un budget quotidien et le coût de chaque session",
+    "Fixez dans {site} une limite quotidienne en dollars pour chaque groupe de projets. Le coût de chaque session est enregistré par appel d'API dans une base SQLite.",
+  "FeaturePage.budget.h1": "Une limite quotidienne par groupe et le coût de chaque session",
   "FeaturePage.budget.answer":
-    "Dans le tableau de bord de {site}, vous fixez un budget quotidien en dollars entiers. Une fois qu'il est consommé par les exécutions du jour, aucune nouvelle ne démarre. Chaque session Claude Code de la machine, headless ou non, est enregistrée dans une base SQLite avec le coût de chaque appel d'API : vos dépenses sont à une requête près.",
+    "Chaque groupe de projets a sa propre limite quotidienne en dollars entiers, fixée sur la page Limites de {site}. Un groupe qui a dépensé sa limite du jour ne lance plus aucune exécution jusqu'au lendemain, pendant que les autres groupes continuent. Chaque session Claude Code de la machine, headless ou non, est enregistrée dans une base SQLite avec le coût de chaque appel d'API : vos dépenses sont à une requête près.",
   "FeaturePage.budget.how1":
-    "Avant chaque démarrage, le répartiteur additionne ce qu'ont coûté les exécutions du jour et le compare au budget, qu'il relit à chaque fois : une modification s'applique donc immédiatement. Il cesse aussi de démarrer des exécutions à 90 % de la limite d'usage de la session ou à 95 % de la limite hebdomadaire.",
+    "Avant chaque démarrage, {site} additionne ce qu'ont coûté aujourd'hui les exécutions du groupe et le compare à la limite du groupe, qu'il relit à chaque fois : une modification s'applique donc immédiatement. Une limite de 0 ne lance rien. Les dépenses d'un groupe n'arrêtent jamais un autre groupe, et aucun pourcentage d'usage n'arrête une exécution.",
   "FeaturePage.budget.how2":
     "Un importateur lit chaque transcription Claude Code, sous-agents compris, et enregistre chaque appel d'API avec son coût. Par session, il compte aussi les tours de revue, les reprises et le temps passé à attendre la CI, pour que vous voyiez où l'argent est parti.",
   "FeaturePage.budget.how3":
     "Une exécution qui dépasse 100 $ envoie une notification urgente. Chaque matin, un résumé montre la dépense du jour et les issues mergées pour 100 $.",
   "FeaturePage.budget.limits":
-    "Le budget est souple : une exécution lancée va toujours jusqu'au bout, donc une journée peut le dépasser. Un appel à un modèle dont le prix est inconnu n'entre pas dans le total et est compté comme non tarifé.",
-  "FeaturePage.budget.q1": "Le budget arrête-t-il une exécution en cours ?",
+    "La limite est souple : une exécution lancée va toujours jusqu'au bout, donc la journée d'un groupe peut la dépasser. Un appel à un modèle dont le prix est inconnu n'entre pas dans le total et est compté comme non tarifé.",
+  "FeaturePage.budget.q1": "La limite arrête-t-elle une exécution en cours ?",
   "FeaturePage.budget.a1":
     "Non. Il empêche seulement de nouvelles exécutions de démarrer. Une exécution en cours va jusqu'au bout, et une notification vous prévient si l'une dépasse 100 $.",
   "FeaturePage.budget.q2": "Où sont stockées les données ?",
@@ -398,7 +399,7 @@ export default {
   "Compare.heroTitle":
     "{site} et cinq autres façons de lancer des agents de code sur des issues GitHub",
   "Compare.heroLead":
-    "Copilot cloud agent, Claude Code GitHub Actions, Codex cloud, Jules et OpenHands transforment chacun une tâche en pull request, et vous pouvez démarrer avec n'importe lequel dès aujourd'hui. {site} ajoute la boucle autour de l'agent : il choisit lui-même l'issue suivante, un agent relecteur distinct valide chaque changement, il merge, et il cesse de lancer des exécutions une fois un budget quotidien atteint. Il n'est encore ouvert à personne.",
+    "Copilot cloud agent, Claude Code GitHub Actions, Codex cloud, Jules et OpenHands transforment chacun une tâche en pull request, et vous pouvez démarrer avec n'importe lequel dès aujourd'hui. {site} ajoute la boucle autour de l'agent : il choisit lui-même l'issue suivante, un agent relecteur distinct valide chaque changement, il merge, et il cesse de lancer des exécutions dans un groupe une fois sa limite quotidienne atteinte. Il n'est encore ouvert à personne.",
   "Compare.heroNote":
     "Je construis {site}, je ne suis donc pas neutre. Chaque information sur un autre produit vient de ses propres pages, liées sous sa carte.",
   "Compare.checked": "Vérifié",
@@ -494,5 +495,5 @@ export default {
     "Pas encore. Il tourne sur une seule machine, la mienne, avec mon propre abonnement Claude Code. Les inscriptions sont fermées et le code n'est pas public : pour démarrer aujourd'hui, prenez l'un des cinq ci-dessus.",
   "CompareFaq.addsQuestion": "Que fait {site} que les autres ne font pas ?",
   "CompareFaq.addsAnswer":
-    "Il gère la boucle autour de l'agent. Du code choisit l'issue suivante d'après vos labels, vos jalons et vos liens « blocked by », un agent relecteur distinct valide chaque changement avant le merge, et aucune nouvelle exécution ne démarre une fois le budget quotidien atteint. Les autres démarrent quand vous les assignez, ajoutez un label ou les mentionnez, et la plupart vous laissent la relecture et le merge.",
+    "Il gère la boucle autour de l'agent. Du code choisit l'issue suivante d'après vos labels, vos jalons et vos liens « blocked by », un agent relecteur distinct valide chaque changement avant le merge, et aucune nouvelle exécution ne démarre dans un groupe une fois sa limite quotidienne atteinte. Les autres démarrent quand vous les assignez, ajoutez un label ou les mentionnez, et la plupart vous laissent la relecture et le merge.",
 } satisfies Catalog

@@ -18,6 +18,12 @@ Read the engine's timers and units with `systemctl --user list-timers --all --no
 `journalctl --user -u ringmaster-next-engine-dispatcher.service --since "<time>" --no-pager -n 200`,
 limiting the output with `-n` and `--since`.
 
+Every command you run is a single command, started from `$HOME/apps/ringmaster-next`: a command
+this brief names, a `gh issue` or `gh pr` read, `gh search`, or one under "Commands" below. No
+`cd`, no `;`, `&&` or `$(…)`, and no pipe into `grep`, `awk`, `cut` or `head`: those are refused.
+Narrow the output with the command's own options (`WHERE` and `LIMIT`, `-n`, `--since`,
+`--limit`) instead.
+
 ## What to do
 
 1. Read the `denied` lessons below first: each is a command a run was refused. Then read today's

@@ -1,6 +1,6 @@
 import type postgres from "postgres"
 import type { BannerFacts } from "@domain/engine"
-import { readPassPause } from "@server/engine-queue/own-settings.ts"
+import { readPassActivePause } from "@server/engine-queue/own-settings.ts"
 import { readHeldGroups, readLimitsSum } from "@server/engine-settings/groups.ts"
 import { isoTime } from "./days.ts"
 import { readRecentRuns } from "./runs.ts"
@@ -8,7 +8,7 @@ import { readRecentRuns } from "./runs.ts"
 const DAY_MS = 24 * 60 * 60 * 1000
 
 /**
- * The facts the "Needs you" banner decides from: the pause a pass obeys ({@link readPassPause}), the
+ * The facts the "Needs you" banner decides from: the pause a pass obeys and its end ({@link readPassActivePause}), the
  * sum of the group limits ({@link readLimitsSum}), the groups held by theirs ({@link readHeldGroups}), the runs and headless stalls of the last 24 hours, and the newest
  * imported session. On a project's page the runs are that project's; everything else is the
  * engine's, as on the old dashboard.
@@ -27,9 +27,11 @@ export async function readBanner(
   // The sessions table, not v_sessions: the view sums every API call to answer.
   const [last] = await sql<{ at: Date | null }[]>`
     SELECT MAX(COALESCE(ended_at, started_at)) AS at FROM engine_sessions`
+  const pause = await readPassActivePause(sql, now)
   return {
     now: now.toISOString(),
-    paused: await readPassPause(sql),
+    paused: pause?.reason ?? null,
+    pausedUntil: pause?.until?.toISOString() ?? null,
     todayMicros,
     limitsUsd: await readLimitsSum(sql),
     held: await readHeldGroups(sql, now),

@@ -41,7 +41,7 @@ export default {
     "O que o dono vê depois de entrar, aqui com execuções de exemplo em cinco projetos públicos.",
   "HomeShots.dashboard": "O dashboard",
   "HomeShots.dashboardAlt":
-    "O dashboard do Ringmaster: o gasto de hoje diante do orçamento diário, os números principais dos últimos 7 e 30 dias e as execuções mais recentes, cada uma com issue, projeto, status e custo.",
+    "O dashboard do Ringmaster: o gasto de hoje diante do limite do dia, os números principais dos últimos 7 e 30 dias e as execuções mais recentes, cada uma com issue, projeto, status e custo.",
   "HomeShots.project": "Um projeto",
   "HomeShots.projectAlt":
     "A página do projeto pursekin no Ringmaster: seus números principais e suas cinco execuções mais recentes, concluídas, pausadas, bloqueadas e com falha, com o custo de cada uma.",
@@ -227,10 +227,10 @@ export default {
   "SiteNav.features": "Recursos",
   "Features.title": "Recursos do {site}: Claude Code nas suas issues do GitHub",
   "Features.description":
-    "O {site} escolhe issues do GitHub por código, roda um lead do Claude Code headless por issue com revisão antes do merge e para de iniciar execuções ao atingir o orçamento diário.",
+    "O {site} escolhe issues do GitHub por código, roda um lead do Claude Code headless por issue com revisão antes do merge e para de iniciar execuções em um grupo quando ele atinge o limite diário.",
   "FeaturesHero.title": "O que o {site} faz enquanto você não está olhando",
   "FeaturesHero.lead":
-    "O {site} trabalha nas suas issues do GitHub com o Claude Code em modo headless, uma issue por execução. O código escolhe a próxima issue, um agente revisor confere cada mudança antes do merge e um orçamento diário limita o gasto. Ele só chama você quando uma decisão é sua.",
+    "O {site} trabalha nas suas issues do GitHub com o Claude Code em modo headless, uma issue por execução. O código escolhe a próxima issue, um agente revisor confere cada mudança antes do merge e o limite diário de cada grupo põe um teto no gasto dele. Ele só chama você quando uma decisão é sua.",
   "FeaturesHero.note":
     "É assim que ele roda hoje, na minha própria máquina, com a minha própria assinatura do Claude Code. O código-fonte ainda não é público e o cadastro está fechado.",
   "FeaturesFlow.title": "Como uma issue passa por ele",
@@ -265,10 +265,10 @@ export default {
     "Baixar um limite não interrompe nenhum lead em andamento: só os novos inícios esperam.",
   "Feature.limits.fact2": "Um teto opcional limita os leads de todos os projetos somados.",
   "Feature.limits.fact3": "Uma issue com o label exclusive roda sozinha no seu projeto.",
-  "Feature.budget.title": "Um orçamento diário e o custo de cada sessão",
+  "Feature.budget.title": "Um limite diário por grupo e o custo de cada sessão",
   "Feature.budget.lead":
-    "Quando as execuções de hoje gastam o seu orçamento diário, nenhuma nova começa. Cada sessão do Claude Code na máquina vai para um banco SQLite, com o custo de cada chamada de API.",
-  "Feature.budget.fact1": "O orçamento é flexível: uma execução iniciada sempre vai até o fim.",
+    "Cada grupo de projetos tem um limite diário em dólares que você define. Um grupo que chega a ele não inicia nenhuma execução nova até o dia seguinte, enquanto os outros grupos continuam rodando. Cada sessão do Claude Code na máquina vai para um banco SQLite, com o custo de cada chamada de API.",
+  "Feature.budget.fact1": "O limite é flexível: uma execução iniciada sempre vai até o fim.",
   "Feature.budget.fact2": "Uma execução acima de US$ 100 envia um alerta urgente e continua.",
   "Feature.budget.fact3":
     "A linha de status mostra as issues com merge a cada US$ 100 nos últimos 7 dias.",
@@ -363,21 +363,22 @@ export default {
   "FeaturePage.leads.q2": "O que para uma execução que dá errado?",
   "FeaturePage.leads.a2":
     "O prazo dela e os limites de memória e de processos que o systemd impõe por fora. Duas execuções seguidas que falham também pausam o ciclo inteiro e enviam um alerta urgente.",
-  "FeaturePage.budget.title": "Orçamento diário e controle de custos para o Claude Code headless",
+  "FeaturePage.budget.title":
+    "Limites diários por grupo e controle de custos para o Claude Code headless",
   "FeaturePage.budget.description":
-    "Defina no painel do {site} um orçamento diário para as execuções do Claude Code. O custo de cada sessão é registrado por chamada de API em um banco SQLite.",
-  "FeaturePage.budget.h1": "Um orçamento diário e o custo de cada sessão",
+    "Defina no {site} um limite diário em dólares para cada grupo de projetos. O custo de cada sessão é registrado por chamada de API em um banco SQLite.",
+  "FeaturePage.budget.h1": "Um limite diário por grupo e o custo de cada sessão",
   "FeaturePage.budget.answer":
-    "No painel do {site}, você define um orçamento diário em dólares inteiros. Quando as execuções de hoje o gastam, nenhuma nova começa. Cada sessão do Claude Code na máquina, headless ou não, vai para um banco SQLite com o custo de cada chamada de API, então o seu gasto está a uma consulta de distância.",
+    "Cada grupo de projetos tem o seu próprio limite diário em dólares inteiros, definido na página Limites do {site}. Um grupo que já gastou o seu limite hoje não inicia nenhuma execução nova até o dia seguinte, enquanto os outros grupos continuam rodando. Cada sessão do Claude Code na máquina, headless ou não, vai para um banco SQLite com o custo de cada chamada de API, então o seu gasto está a uma consulta de distância.",
   "FeaturePage.budget.how1":
-    "Antes de cada início, o despachante soma o que as execuções de hoje custaram e compara com o orçamento, que ele relê toda vez, então uma mudança vale na hora. Ele também para de iniciar execuções em 90% do limite de uso da sessão ou em 95% do limite semanal.",
+    "Antes de cada início, o {site} soma o que as execuções do grupo custaram hoje e compara com o limite do grupo, que ele relê toda vez, então uma mudança vale na hora. Um limite de 0 não inicia nada. O gasto de um grupo nunca para outro grupo, e nenhuma porcentagem de uso para uma execução.",
   "FeaturePage.budget.how2":
     "Um importador lê cada transcrição do Claude Code, subagentes incluídos, e guarda cada chamada de API com o seu custo. Por sessão, ele também conta as rodadas de revisão, o retrabalho e o tempo de espera pela CI, para você ver para onde o dinheiro foi.",
   "FeaturePage.budget.how3":
     "Uma execução acima de US$ 100 envia um alerta urgente. Toda manhã, um resumo mostra o gasto do dia e as issues com merge a cada US$ 100.",
   "FeaturePage.budget.limits":
-    "O orçamento é flexível: uma execução iniciada sempre vai até o fim, então um dia pode passar dele. Uma chamada a um modelo sem preço conhecido fica fora do total e é contada como sem preço.",
-  "FeaturePage.budget.q1": "O orçamento para uma execução no meio?",
+    "O limite é flexível: uma execução iniciada sempre vai até o fim, então o dia de um grupo pode passar dele. Uma chamada a um modelo sem preço conhecido fica fora do total e é contada como sem preço.",
+  "FeaturePage.budget.q1": "O limite para uma execução no meio?",
   "FeaturePage.budget.a1":
     "Não. Ele só impede que novas execuções comecem. Uma execução em andamento vai até o fim, e um alerta avisa você se alguma passar de US$ 100.",
   "FeaturePage.budget.q2": "Onde ficam os dados?",
@@ -392,7 +393,7 @@ export default {
   "Compare.heroTitle":
     "{site} e outras cinco formas de colocar agentes de código nas issues do GitHub",
   "Compare.heroLead":
-    "Copilot cloud agent, Claude Code GitHub Actions, Codex cloud, Jules e OpenHands transformam uma tarefa em pull request, e você pode começar com qualquer um deles hoje. O {site} adiciona o ciclo em volta do agente: ele mesmo escolhe a próxima issue, um agente revisor separado aprova cada mudança, ele faz o merge e para de iniciar execuções ao atingir um orçamento diário. Ainda não está aberto para ninguém.",
+    "Copilot cloud agent, Claude Code GitHub Actions, Codex cloud, Jules e OpenHands transformam uma tarefa em pull request, e você pode começar com qualquer um deles hoje. O {site} adiciona o ciclo em volta do agente: ele mesmo escolhe a próxima issue, um agente revisor separado aprova cada mudança, ele faz o merge e para de iniciar execuções em um grupo quando ele atinge o limite diário. Ainda não está aberto para ninguém.",
   "Compare.heroNote":
     "Eu construo o {site}, então não sou neutro. Cada informação sobre outro produto vem das páginas dele, com link embaixo do cartão.",
   "Compare.checked": "Verificado",
@@ -487,5 +488,5 @@ export default {
     "Ainda não. Ele roda em uma única máquina, a minha, com a minha própria assinatura do Claude Code. O cadastro está fechado e o código não é público, então hoje você pode começar com um dos cinco acima.",
   "CompareFaq.addsQuestion": "O que o {site} faz que eles não fazem?",
   "CompareFaq.addsAnswer":
-    'Ele cuida do ciclo em volta do agente. O código escolhe a próxima issue pelas suas labels, milestones e vínculos "blocked by", um agente revisor separado aprova cada mudança antes do merge, e nenhuma execução nova começa ao atingir um orçamento diário. Os outros começam quando você atribui, coloca uma label ou os menciona, e a maioria deixa a revisão e o merge com você.',
+    'Ele cuida do ciclo em volta do agente. O código escolhe a próxima issue pelas suas labels, milestones e vínculos "blocked by", um agente revisor separado aprova cada mudança antes do merge, e nenhuma execução nova começa em um grupo que atingiu o limite diário. Os outros começam quando você atribui, coloca uma label ou os menciona, e a maioria deixa a revisão e o merge com você.',
 } satisfies Catalog

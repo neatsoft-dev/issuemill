@@ -267,6 +267,11 @@ export interface EngineProjectList {
    * `expected` with, never the old engine's mirrored pause.
    */
   pause: string | null
+  /**
+   * When that pause ends on its own, as an ISO time; `null` with no end or no pause. Absent from
+   * an older server or the device's older copy: the page shows no end.
+   */
+  pauseUntil?: string | null
   /** The lead ceiling in force, as `engine.ceiling.set` compares it: 0 is none. */
   ceiling: number
   /**
@@ -432,6 +437,12 @@ export interface BannerFacts {
   now: string
   /** Why a pass is paused (`readPassPause`); `null` while the lead runs. */
   paused: string | null
+  /**
+   * When that pause ends on its own, as an ISO time: the own pause's end while a project is live;
+   * `null` with no end, no pause or the mirrored pause. Absent from an older server or the device's
+   * older copy: Now shows no end.
+   */
+  pausedUntil?: string | null
   /** Today's spend in micros, millionths of a dollar ({@link EngineOverview.todayMicros}). */
   todayMicros: number
   /**

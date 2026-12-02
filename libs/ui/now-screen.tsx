@@ -44,6 +44,7 @@ import {
   type NowAlarm,
   nowAlarms,
   nowBanners,
+  pauseEndLabel,
   SKELETON_DELAY_MS,
 } from "./now-text.ts"
 import { type Navigate, RINGMASTER_PATHS } from "./progressive.tsx"
@@ -476,7 +477,16 @@ function NowBody(
                       <span class="whitespace-pre-wrap wrap-anywhere" dir="auto">
                         {banner.reason}
                       </span>
-                      <span>{T.pausedBody}</span>
+                      {banner.until === null
+                        ? <span>{T.pausedBody}</span>
+                        : (
+                          <span dir="auto" data-e2e="now-paused-until">
+                            {`${T.resumesAt} `}
+                            <time dateTime={banner.until}>
+                              {pauseEndLabel(format, banner.until, overview.now)}
+                            </time>.
+                          </span>
+                        )}
                     </AlarmBody>
                   </Notice>
                 )

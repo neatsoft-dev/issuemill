@@ -28,12 +28,12 @@ export const OG_IMAGES: Record<OgImageKey, OgImage> = {
   home: {
     eyebrow: `Live panel for Claude Code`,
     headline: `Every headless Claude Code run, live in one panel`,
-    line: `GitHub issues · a reviewer before every merge · a daily budget`,
+    line: `GitHub issues · a reviewer before every merge · a daily limit per group`,
   },
   features: {
     eyebrow: `Features`,
     headline: `What ${SITE_NAME} does while you are not watching`,
-    line: `An issue queue · one lead per issue · a reviewer · a daily budget`,
+    line: `An issue queue · one lead per issue · a reviewer · a daily limit per group`,
   },
   compare: {
     eyebrow: `Compare`,

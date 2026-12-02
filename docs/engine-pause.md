@@ -54,6 +54,15 @@ the time passes; the row stays until the next set. That set treats it as no paus
 must be `null`, a resume answers 200 and writes nothing, and a new pause overwrites the old reason
 and end. Now, the admin overview and the daily report show the pause only while it is in force.
 
+Limits sets an end by default: its pause dialog offers 30 minutes, 1, 2, 4 or 8 hours (1 hour
+checked), tomorrow 09:00 in the browser's time zone, or "Until I resume", which sends no end
+([limits-page.md](limits-page.md#what-it-shows)). Both reads carry the end, as an ISO time in UTC:
+the projects read's `pauseUntil` (`readProjectList`) for the own pause, and the overview's
+`banner.pausedUntil` for the pause a pass obeys, `null` for the mirrored one, which has no end
+(`readPassActivePause` in `libs/server/engine-queue/own-settings.ts`). The server sends no hint
+when an end passes, so the SPA's stores for Limits and Now read again one second after it
+(`watchPauseEnd` in `apps/spa/src/state/pause-end.ts`), showing the pause ended at once.
+
 ## The engine pauses itself
 
 When a lead run ends `failed`, `timeout`, `budget` or `turns`, and the lead run that ended before
@@ -83,5 +92,5 @@ comparing with the old engine honestly.
 
 ## Next
 
-- [Now](engine-overview.md): the banner that shows the pause and its reason.
+- [Now](engine-overview.md): the banner that shows the pause, its reason and when it resumes.
 - [The daily report](engine-report.md): the line that says whether the loop is paused.

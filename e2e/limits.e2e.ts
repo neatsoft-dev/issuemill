@@ -272,13 +272,36 @@ test.describe("the Limits page", () => {
       await expect(page.locator("[data-e2e=limits-pause-reason]")).toBeFocused()
       expect(await violationsInMain(page), `Limits' pause dialog at 390 px`).toEqual([])
       await page.locator("[data-e2e=limits-pause-reason]").fill("  e2e: checking the pause  ")
+      // The end: In 1 hour is checked; Tab reaches it and the arrow keys move between the chips.
+      const chip = (value: string) => page.locator(`[data-e2e=limits-pause-end-${value}]`)
+      await expect(chip("60")).toBeChecked()
+      await page.keyboard.press("Tab")
+      await expect(chip("60")).toBeFocused()
+      await page.keyboard.press("ArrowRight")
+      await expect(chip("120")).toBeChecked()
+      await expect(chip("120")).toBeFocused()
+      for (const value of ["30", "never"]) {
+        const box = await chip(value).locator("xpath=..").boundingBox()
+        expect(box?.height, `the ${value} chip is finger-sized`).toBeGreaterThanOrEqual(44)
+      }
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+        `the dialog's chips wrap without sideways scroll`,
+      ).toBe(true)
+      const sent = Date.now()
       await page.locator("[data-e2e=limits-dialog-confirm]").click()
       await expect(pauseDialog).toBeHidden()
       await expect(page.locator("[data-e2e=limits-pause-toast]")).toContainText("Engine paused.")
-      await expect(status).toHaveText("Paused: e2e: checking the pause")
+      await expect(status).toHaveText(/^Paused until .+: e2e: checking the pause$/)
+      await expect(status.locator("time")).toHaveAttribute("datetime", /Z$/)
       await expect(pauseButton).toHaveText("Resume")
       await expect(pauseButton).toBeFocused()
-      expect((await engineNow(page, name)).pause).toBe("e2e: checking the pause")
+      const paused = await engineNow(page, name)
+      expect(paused.pause).toBe("e2e: checking the pause")
+      // Two hours from the confirm, give or take the round trip.
+      const end = Date.parse(paused.pauseUntil ?? ``) - sent
+      expect(end).toBeGreaterThan(2 * 60 * 60_000 - 60_000)
+      expect(end).toBeLessThan(2 * 60 * 60_000 + 60_000)
 
       // Resume: Escape closes the dialog and changes nothing; confirming resumes.
       await pauseButton.click()
@@ -288,7 +311,7 @@ test.describe("the Limits page", () => {
       await page.keyboard.press("Escape")
       await expect(resumeDialog).toBeHidden()
       await expect(pauseButton).toBeFocused()
-      await expect(status).toHaveText("Paused: e2e: checking the pause")
+      await expect(status).toHaveText(/^Paused until .+: e2e: checking the pause$/)
       await pauseButton.click()
       await page.locator("[data-e2e=limits-dialog-confirm]").click()
       await expect(page.locator("[data-e2e=limits-pause-toast]")).toContainText("Engine resumed.")
@@ -597,6 +620,7 @@ async function loadNow(page: Page): Promise<LoadLimits> {
 /** The engine's own pause and lead ceiling, and whether `name` is live, as the API reads them. */
 interface EngineNow {
   pause: string | null
+  pauseUntil: string | null
   ceiling: number
   live: boolean
 }
@@ -607,11 +631,13 @@ async function engineNow(page: Page, name: string): Promise<EngineNow> {
   expect(response.ok(), await response.text()).toBe(true)
   const read = (await response.json()) as {
     pause: string | null
+    pauseUntil?: string | null
     ceiling: number
     projects: { name: string; live: boolean }[]
   }
   return {
     pause: read.pause,
+    pauseUntil: read.pauseUntil ?? null,
     ceiling: read.ceiling,
     live: read.projects.find((row) => row.name === name)?.live ?? false,
   }

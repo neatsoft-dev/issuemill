@@ -26,6 +26,7 @@ import { useHotkeys } from "@spy4x/preact-ui/hotkeys"
 import { Input } from "@spy4x/preact-ui/input"
 import { Stack } from "@spy4x/preact-ui/layout"
 import { Link } from "@spy4x/preact-ui/link"
+import { RadioChips } from "@spy4x/preact-ui/radio-chips"
 import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
 import { NumberStepper } from "@spy4x/preact-ui/number-stepper"
 import { PageHeader } from "@spy4x/preact-ui/page-header"
@@ -54,7 +55,7 @@ import { BudgetField } from "./budget-field.tsx"
 import { ALL_GROUPS_TEXT as G } from "./all-groups-text.ts"
 import { LIMITS_TEXT as T } from "./limits-text.ts"
 import { PRIORITIES_TEXT as P } from "./priorities-text.ts"
-import { SKELETON_DELAY_MS } from "./now-text.ts"
+import { pauseEndLabel, SKELETON_DELAY_MS } from "./now-text.ts"
 import { type Navigate, PROJECT_NEW_PATH, RINGMASTER_PATHS } from "./progressive.tsx"
 import type { LeadLimitState } from "./project-screen.tsx"
 import { LEAD_LIMIT_MAX } from "./project-text.ts"
@@ -104,7 +105,10 @@ export interface LoadLimitsRefusal {
  * The engine's own pause, the lead ceiling and the load limits, as the projects read gives them;
  * an older server sends no load limits, and the page then shows no load hold.
  */
-export type LimitsEngine = Pick<EngineProjectList, `pause` | `ceiling` | `loadLimits`>
+export type LimitsEngine = Pick<
+  EngineProjectList,
+  `pause` | `pauseUntil` | `ceiling` | `loadLimits`
+>
 
 /** The confirm dialog open on the page, if any. */
 type LimitsDialog =
@@ -128,10 +132,13 @@ export interface LimitsScreenProps {
   /** Why the last pause or resume was not saved, or `null`. */
   pauseMessage: string | null
   /**
-   * Pauses the engine for `reason`, already trimmed and valid, or resumes it on `null`, after its
-   * dialog confirmed. Resolves once the API answered either way; the dialog closes then.
+   * Pauses the engine for `reason`, already trimmed and valid, until `until` (an ISO time, `null`
+   * for no end), or resumes it on `null`, after its dialog confirmed. Resolves once the API
+   * answered either way; the dialog closes then.
    */
-  onPause: (reason: string | null) => Promise<void>
+  onPause: (reason: string | null, until?: string | null) => Promise<void>
+  /** The clock the pause dialog's end and the status's "today" read. Default: the device's. */
+  now?: () => Date
   /** Where the lead ceiling stands while the page changes it. */
   ceilingState: LeadLimitState
   /** Sets the lead ceiling to `next`, at once. */
@@ -320,10 +327,14 @@ export function LimitsScreen(props: LimitsScreenProps): JSX.Element {
           />
         </SettingList>
       </Stack>
-      {dialog === null
-        ? null
-        : dialog.kind === `pause`
-        ? <PauseDialog onPause={props.onPause} onClose={() => setDialog(null)} />
+      {dialog === null ? null : dialog.kind === `pause`
+        ? (
+          <PauseDialog
+            onPause={props.onPause}
+            now={props.now ?? deviceNow}
+            onClose={() => setDialog(null)}
+          />
+        )
         : dialog.kind === `load`
         ? (engine?.loadLimits
           ? (
@@ -399,14 +410,39 @@ function ConfirmChange(
 /** The id of the pause dialog's reason field. */
 const REASON_ID = `limits-pause-reason`
 
+/** The device's clock, the default of {@link LimitsScreenProps.now}. */
+const deviceNow = () => new Date()
+
+/** The end choice the pause dialog opens with: in 1 hour. */
+export const PAUSE_END_DEFAULT = `60`
+
+/**
+ * When a pause chosen at `now` ends, as an ISO time: `choice` minutes later, the next calendar
+ * day at 09:00 in the device's time zone for `tomorrow`, or `null` (no end) for `never`.
+ */
+export function pauseEndAt(choice: string, now: Date): string | null {
+  if (choice === `never`) return null
+  if (choice !== `tomorrow`) return new Date(now.getTime() + Number(choice) * 60_000).toISOString()
+  const end = new Date(now)
+  end.setDate(end.getDate() + 1)
+  end.setHours(9, 0, 0, 0)
+  return end.toISOString()
+}
+
 /**
  * "Pause the engine?" with its required reason: 1 to {@link PAUSE_REASON_MAX} characters once
- * trimmed, checked here, so a bad reason sends nothing and focus goes to the field.
+ * trimmed, checked here, so a bad reason sends nothing and focus goes to the field. Under it, when
+ * the engine resumes on its own ({@link LIMITS_TEXT.pauseEnds}), counted from `now` at confirm.
  */
 function PauseDialog(
-  { onPause, onClose }: { onPause: (reason: string) => Promise<void>; onClose: () => void },
+  { onPause, now, onClose }: {
+    onPause: (reason: string, until: string | null) => Promise<void>
+    now: () => Date
+    onClose: () => void
+  },
 ): JSX.Element {
   const [reason, setReason] = useState(``)
+  const [end, setEnd] = useState(PAUSE_END_DEFAULT)
   const [tried, setTried] = useState(false)
   const field = useRef<HTMLInputElement>(null)
   const trimmed = reason.trim()
@@ -415,7 +451,7 @@ function PauseDialog(
     : trimmed.length > PAUSE_REASON_MAX
     ? T.reasonLong(PAUSE_REASON_MAX)
     : null
-  const { busy, run } = useConfirm(() => onPause(trimmed), onClose)
+  const { busy, run } = useConfirm(() => onPause(trimmed, pauseEndAt(end, now())), onClose)
   return (
     <ConfirmDialog
       title={T.pauseTitle}
@@ -443,6 +479,19 @@ function PauseDialog(
             onInput={(event) => setReason(event.currentTarget.value)}
           />
         </Field>
+        <RadioChips
+          legend={T.pauseEndLegend}
+          legendClass="pc-label mb-2"
+          name="limits-pause-end"
+          value={end}
+          onChange={setEnd}
+          options={T.pauseEnds.map((option) => ({
+            value: option.value,
+            label: option.label,
+            disabled: busy,
+            inputAttributes: { "data-e2e": `limits-pause-end-${option.value}` },
+          }))}
+        />
       </Stack>
     </ConfirmDialog>
   )
@@ -450,11 +499,11 @@ function PauseDialog(
 
 /** "Pause · Running · [Pause…]" and "Lead ceiling · help · − Off +", each with its refusal. */
 function EngineList(
-  { engine, changes, online, pauseMessage, ceilingState, onCeiling, onOpen }: LimitsScreenProps & {
-    engine: LimitsEngine
-    onOpen: (dialog: LimitsDialog) => void
-  },
+  { engine, changes, online, pauseMessage, ceilingState, onCeiling, onOpen, now }:
+    & LimitsScreenProps
+    & { engine: LimitsEngine; onOpen: (dialog: LimitsDialog) => void },
 ): JSX.Element {
+  const format = useFormat()
   const paused = engine.pause !== null
   return (
     <SettingList>
@@ -463,7 +512,17 @@ function EngineList(
         value={
           <span class="flex flex-col gap-2">
             <span dir="auto" class="wrap-anywhere" data-e2e="limits-pause-status">
-              {paused ? T.pausedFor(engine.pause!) : T.engineRunning}
+              {!paused ? T.engineRunning : engine.pauseUntil
+                ? (
+                  <>
+                    {`${T.pausedUntil} `}
+                    <time dateTime={engine.pauseUntil}>
+                      {pauseEndLabel(format, engine.pauseUntil, (now ?? deviceNow)())}
+                    </time>
+                    {`: ${engine.pause}`}
+                  </>
+                )
+                : T.pausedFor(engine.pause!)}
             </span>
             <ChangedLine change={changes?.pause} dataE2E="limits-pause-changed" />
             {pauseMessage

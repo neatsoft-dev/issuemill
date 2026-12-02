@@ -50,7 +50,7 @@ changing once the old engine is off (`own-settings.ts`):
 | Group limits    | `group_daily_limits` ([engine-budget.md](engine-budget.md#a-groups-daily-limit)). The old engine's budget is never read: no engine-wide budget stops a pass. |
 | Lead limits     | `v_lead_limits` ([engine-projects.md](engine-projects.md#set-the-lead-limit)), in the tick and the dispatcher.                                 |
 | Focus           | The registered projects, mirrored or added here, whose limit in `v_lead_limits` is above 0, in the priorities' order. |
-| Priorities      | The order and "Focus today" from `project_priorities` and `engine_priority_policy` once set here ([Set the priorities](#set-the-priorities)), and then `engine_project_priorities` is not read; before that, the registration order and the mirrored `focus_until`. |
+| Priorities      | The order and "Focus today" from `project_priorities` and `engine_priority_policy` once set here ([Set the priorities](#set-the-priorities)), and then `engine_project_priorities` is not read; before that, the registration order and the mirrored `focus_until`. A project with no registration has no repository and is left out of both. |
 | Account holds   | `engine_accounts` and `engine_account_holds`: an account with no sign-in, or one Anthropic refused whose hold has not ended ([A refusal at the usage limit](#a-refusal-at-the-usage-limit)), holds only the projects on that account; the others go on. No usage percentage holds anything; the ranking reads each account's weekly percent and reset from `engine_usage` only to break near ties ([The ranking](#the-ranking), [Accounts](#accounts)). |
 | Overall ceiling | `engine_ceiling` ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)), 0 meaning none, in the tick and the dispatcher; with no row, the mirrored `max_leads`. |
 | Load limits     | `engine_load_limits` ([Set the load limits](#set-the-load-limits)), all five at once; with no row, the mirrored ones. |
@@ -1377,7 +1377,8 @@ every part the owner can edit there:
 }
 ```
 
-`value.order` lists every registered project (mirrored or added here) once, first first;
+`value.order` lists every project the Projects page lists once, first first: the registered ones
+(mirrored or added here) and those known only from runs, the queue or a lead limit;
 `weights` gives each of them a whole number from 0 to 10 and names no other; `focus` names the
 projects with "Focus today" on, each once; `mode` is `share` or `strict`; `waitHours`, the longest
 wait, is whole hours from 0 to 48, 0 for off. `expected` holds the priorities the page showed. Who
@@ -1391,9 +1392,13 @@ may send it, the idempotency key and the same-origin check are as for the lead l
 | 200    |                      | `{ priorities, previous }`: the priorities now and the ones before.                           |
 
 The priorities now are the ones set here once the `engine_priority_policy` row exists: the order by
-`project_priorities.position`, a project registered since after them in registration order, each
+`project_priorities.position`, a project without a row after them in the known order, each
 weight (1 without a row), the projects whose `focus_until` is later than now, and the policy's
-mode and wait. Before the first set they are the registration order, the mirrored weights (else
+mode and wait. The known order is the registered projects in registration order, then every other
+project Projects lists, in that page's order (most runs first, then by name). Saving gives such a
+project its `project_priorities` row like any other. Since it has no repository, the queue leaves
+it out of the focus and "Focus today" until it is registered. Before the first set the priorities
+are the known order, the mirrored weights (else
 1), the projects whose mirrored `focus_until` is later than now, `share` and 6 hours, since the
 mirror holds no mode or wait. So the first set sends those as `expected`. Focus order does not
 count when comparing. A `value` equal to the priorities now writes nothing, whatever `expected`
@@ -1430,8 +1435,8 @@ highest first:
    the focus (first in the order, or "Focus today" on) still goes first, because the focus's items
    are moved ahead after the ranking.
 
-The order breaks every tie. A project with no priorities (not registered) competes with weight 1,
-after every registered one. Run hours are each lead or planning run's overlap with the last 24
+The order breaks every tie. A project with no priorities (one the Projects page does not list) competes
+with weight 1, after every listed one. Run hours are each lead or planning run's overlap with the last 24
 hours, a running run counting up to now, read in the tick's transaction from both engines' runs
 (`engine_runs` and `runs`, a run in both counting once); the last start and the runs running
 come from the same rows (`libs/server/engine-queue/standings.ts`). The pace comes from the

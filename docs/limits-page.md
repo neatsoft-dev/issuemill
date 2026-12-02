@@ -30,9 +30,14 @@ The admin app has no Limits page: its counterpart waits for the owner's word (`A
 ## What it shows
 
 - **Engine**, first:
-  - **Pause**: "Running" or "Paused: <reason>", and a quiet button. "Pause…" opens a dialog that
-    asks for a reason (1 to 300 characters once trimmed, checked in the dialog before any request);
-    "Resume" opens one that only asks to confirm. The page sends the pause it last read as
+  - **Pause**: "Running", "Paused: <reason>" or, for a timed pause, "Paused until 18:30: <reason>"
+    (the time alone when the end is today, else the date and time), and a quiet button. "Pause…"
+    opens a dialog that asks for a reason (1 to 300 characters once trimmed, checked in the dialog
+    before any request) and when to resume: In 30 min, In 1 hour (checked), In 2, 4 or 8 hours,
+    Tomorrow 09:00 (the next calendar day, in the browser's time zone) or Until I resume (no end).
+    The end is counted from the clock when the dialog is confirmed and sent as `until`
+    ([engine-pause.md](engine-pause.md#a-pause-until-a-time)); when it passes, the page reads again
+    and shows the engine running. "Resume" opens one that only asks to confirm. The page sends the pause it last read as
     `expected`: the engine's own pause, the one `engine.pause.set` compares with, not the mirrored
     one the banner may show. A landed change toasts "Engine paused." or "Engine resumed.", with no
     Undo: the dialog is the guard.
@@ -123,7 +128,7 @@ field is open or single-key shortcuts are off. The live switches are reached by 
 ## How it reads
 
 It shares the Projects page's list (`GET /api/engine/projects`, for each lead limit,
-live switch and its runs going, the engine's own pause and lead ceiling, and `loadLimits`, the
+live switch and its runs going, the engine's own pause, its end (`pauseUntil`) and lead ceiling, and `loadLimits`, the
 load limits in force on a live pass: this instance's own, else the mirrored ones as the tick reads
 them, from `readLoadLimits` in `libs/server/engine-settings/load-limits.ts`), with each group's daily limit and its spend today. It is read while the page is open and again on every hint that the mirror
 changed.
