@@ -13,7 +13,7 @@ export const PROJECT_ADD_TEXT = {
   placeholder: `pursekin`,
   hint:
     `A GitHub repository with a checkout on this machine. It starts with lead limit 0, so the lead does nothing there until you raise it.`,
-  account: `Claude account`,
+  account: `Account`,
   accountHint: `Its runs sign in as this account, and count against its limits.`,
   groupHint: `The project joins the account's group, and is offered only that group's accounts.`,
   accountInGroup: (account: string, group: string) => `${account} · ${group}`,
@@ -31,7 +31,7 @@ export const PROJECT_ADD_TEXT = {
   invalid:
     `Use the repository name only: letters, digits, dots, dashes and underscores, up to 100 characters.`,
   failed: `The project was not added. Try again.`,
-  pickAccount: `Choose the Claude account its runs sign in as.`,
+  pickAccount: `Choose the account its runs sign in as.`,
 } as const
 
 /** Why a name was refused, or why the add did not go through. */

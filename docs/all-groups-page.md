@@ -1,7 +1,7 @@
 # All groups
 
 All groups is the morning glance across every group the person is a member of: what each group
-spent today against its daily limit, each Claude account's runs, merged PRs and spend today and in
+spent today against its daily limit, each account's runs, merged PRs and spend today and in
 7 days, and whatever holds an account or a group. It changes nothing; a row opens
 [Limits](limits-page.md) with that row's group chosen in the rail's group picker.
 
@@ -19,7 +19,7 @@ The admin app has no All groups page: its counterpart waits for the owner's word
 ## What it shows
 
 - **The title "All groups" and the verdict under it:** "Nothing is held", or "2 of 5 accounts
-  held". An account counts as held when it has no sign-in on this machine, Anthropic refused it at
+  held". An account counts as held when it has no sign-in on this machine, its agent refused it at
   its usage limit and the hold is still in force, or its group is at its daily limit or has none
   set. The verdict shows only over a fresh read: never while the page loads, after a failed read,
   offline, or when the read lists no account.
@@ -32,10 +32,10 @@ The admin app has no All groups page: its counterpart waits for the owner's word
     nothing new today." or "No limit set yet, so its projects start nothing. Set one to let them
     run." The account rows below do not repeat it.
   - One row per account, by name: its name; "No sign-in on this machine: its projects start
-    nothing." in the danger tone; "Anthropic refused it at its usage limit. Its projects wait until
-    <time>." in the warning tone; and Limits' two muted lines, "Today: 3 runs · 1 merged PR · $31
-    of the group's $50" and "7 days: 12 runs · 5 merged PRs · $140.00".
-  - A group with no account says "No Claude account in this group yet." with the link "Assign one
+    nothing." in the danger tone; "Refused at its usage limit. Its projects wait until <time>."
+    in the warning tone; and Limits' two muted lines, "Today: 3 runs · 1 merged PR · $31 of the
+    group's $50" and "7 days: 12 runs · 5 merged PRs · $140.00".
+  - A group with no account says "No account in this group yet." with the link "Assign one
     on Limits", which opens Limits with that group chosen.
 - **"No group"**, last, for an administrator only: the accounts of no group, each saying "Offered
   to no project until you assign it to a group." Their today line has no group limit. They count

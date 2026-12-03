@@ -385,7 +385,7 @@ describe(`The lead limit`, () => {
 const radio = (name: string) =>
   document.querySelector<HTMLInputElement>(`[data-e2e="project-account-${name}"]`)
 
-describe(`The Claude account`, () => {
+describe(`The account`, () => {
   it(`shows the project's account checked among the host's sign-ins, with its help`, async () => {
     await mount()
     expect(radio(`personal`)?.checked).toBe(true)
@@ -396,7 +396,7 @@ describe(`The Claude account`, () => {
     expect(one(`project-no-sign-in`)).toBeNull()
   })
 
-  it(`lays the account control out like the lead limit, its group still named Claude account`, async () => {
+  it(`lays the account control out like the lead limit, its group named Account`, async () => {
     const leadRow = () =>
       one(`project-lead-limit`)?.querySelector(`#${LEAD_LIMIT_ID}-label`)?.parentElement
     for (const overview of [undefined, ungrouped()]) {
@@ -405,11 +405,11 @@ describe(`The Claude account`, () => {
       const row = fieldset?.parentElement
       expect(row?.className).toBe(leadRow()?.className)
       const label = row?.firstElementChild
-      expect(label?.textContent).toBe(`Claude account`)
+      expect(label?.textContent).toBe(`Account`)
       expect(label?.className).toBe(`font-medium`)
       expect(label?.getAttribute(`aria-hidden`)).toBe(`true`)
       const legend = fieldset?.querySelector(`legend`)
-      expect(legend?.textContent).toBe(`Claude account`)
+      expect(legend?.textContent).toBe(`Account`)
       expect(legend?.className).toBe(`sr-only`)
     }
   })

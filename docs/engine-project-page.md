@@ -26,7 +26,7 @@ have none. Its screen is `ProjectScreen` (`libs/ui/project-screen.tsx`), wired b
   while a run goes and the browser is online, and "Open on GitHub".
 - **Lead limit**: a stepper from 0 ("Off") to 10 that applies each change at once
   ([Set the lead limit](engine-projects.md#set-the-lead-limit)). See [The lead limit](#the-lead-limit).
-- **Claude account**: chips, one per account with a sign-in on the host, that apply a pick at once
+- **Account**: chips, one per account with a sign-in on the host, that apply a pick at once
   with a toast and Undo ([Set the account](engine-projects.md#set-the-account)), laid out like the
   lead limit: the label on the left, the chips on the right or under it on a phone. An account
   with no sign-in shows a danger notice above them, since none of the project's runs start.

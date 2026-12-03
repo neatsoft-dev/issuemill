@@ -51,7 +51,7 @@ export const PROJECT_TEXT = {
       : `Runs already going finish. No new one starts until fewer than ${n} run.`,
   raised: LEAD_LIMIT_RAISED,
   undo: `Undo`,
-  account: `Claude account`,
+  account: `Account`,
   accountHelp: (name: string) =>
     `Runs in ${name} sign in as this account, and count against its session and weekly limits.`,
   accountOffline: `Connect to change the account.`,

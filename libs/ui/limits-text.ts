@@ -11,6 +11,7 @@ import {
   DEFAULT_PRESSURE_PERCENT,
   MAX_LOAD_COUNT,
   MAX_PRESSURE_PERCENT,
+  Provider,
 } from "@domain/engine"
 import { PROJECT_TEXT } from "./project-text.ts"
 
@@ -98,9 +99,15 @@ export const LIMITS_TEXT = {
   groupLimitIs: (group: string, amount: string) => `${group}'s daily limit is ${amount}.`,
   groupLimitFailed:
     `Couldn't change the group's daily limit. Check your connection, then try again.`,
-  accountsTitle: `Claude accounts`,
+  accountsTitle: `Accounts`,
   accountsHelp:
-    `Each account's session and weekly usage, for your information: each group's daily limit decides what runs. When Anthropic refuses an account at its limit, its projects start nothing new until the time its row shows; the others go on.`,
+    `Each account's session and weekly usage, for your information: each group's daily limit decides what runs. When an agent refuses an account at its limit, its projects start nothing new until the time its row shows; the others go on.`,
+  /** The coding agent an account is signed in to, as the row names it. */
+  accountAgent: {
+    [Provider.Claude]: `Claude Code`,
+    [Provider.Codex]: `Codex`,
+    [Provider.Antigravity]: `Antigravity`,
+  } as Record<Provider, string>,
   accountUsage: (session: number, weekly: number) => `Session ${session}% · week ${weekly}%`,
   accountNotRead: `No recent run reported its usage.`,
   /** "Behind pace: 62% of the week left", before " · resets in 30 hours". */
@@ -117,7 +124,7 @@ export const LIMITS_TEXT = {
   accountWeekNotRead: `no run has read it since`,
   accountRead: `Read`,
   accountNoSignIn: `No sign-in on this machine: its projects start nothing.`,
-  accountHeld: `Anthropic refused it at its usage limit. Its projects wait until`,
+  accountHeld: `Refused at its usage limit. Its projects wait until`,
   /** Leads the account's project names, each drawn whole after it. */
   accountProjects: `Projects:`,
   accountNoProjects: `No project runs on it.`,

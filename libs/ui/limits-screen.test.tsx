@@ -9,7 +9,7 @@ import { FakeTime } from "@std/testing/time"
 import { Window } from "happy-dom"
 import { render } from "preact"
 import { act } from "preact/test-utils"
-import type { LoadLimits, ProjectListRow, SettingChanges } from "@domain/engine"
+import { type LoadLimits, type ProjectListRow, Provider, type SettingChanges } from "@domain/engine"
 import { FormatContext } from "@spy4x/preact-ui/format"
 import { createFormatters } from "@spy4x/time/format"
 import {
@@ -287,7 +287,7 @@ describe(`The Limits page`, () => {
   })
 })
 
-describe(`The Claude accounts`, () => {
+describe(`The accounts`, () => {
   const READ_AT = `2026-11-12T09:58:00.000Z`
   it(`shows each account's usage as information, with no warning at 99%, and flags one without a sign-in`, async () => {
     await mount({
@@ -334,6 +334,30 @@ describe(`The Claude accounts`, () => {
     // Usage a past run reported is still a fact, so it stays beside the missing sign-in.
     expect(texts[2]).toContain(`Session 1% · week 2%`)
     expect(texts[2]).toContain(`No project runs on it.`)
+  })
+
+  it(`names each signed-in account's agent, and none for an account with no sign-in`, async () => {
+    const account = {
+      signedIn: true,
+      group: null,
+      projects: [],
+      usage: null,
+      hold: null,
+    }
+    await mount({
+      accounts: [
+        { ...account, name: `personal`, provider: Provider.Claude },
+        { ...account, name: `chatgpt`, provider: Provider.Codex },
+        { ...account, name: `google`, provider: Provider.Antigravity },
+        { ...account, name: `gone`, signedIn: false },
+      ],
+    })
+    const agents = [...document.querySelectorAll(`[data-e2e="limits-account-row"]`)].map((row) =>
+      row.querySelector(`[data-e2e="limits-account-agent"]`)?.textContent ?? null
+    )
+    expect(agents).toEqual([`Claude Code`, `Codex`, `Antigravity`, null])
+    expect(document.body.textContent).toContain(`Accounts`)
+    expect(document.body.textContent).not.toContain(`Claude accounts`)
   })
 
   it(`says only that an account with no sign-in and no usage read starts nothing`, async () => {
@@ -456,9 +480,7 @@ describe(`The Claude accounts`, () => {
       }],
     })
     expect(text(`limits-account-hold`)).toBe(
-      `Anthropic refused it at its usage limit. Its projects wait until ${
-        formats.dateTime(until)
-      }.`,
+      `Refused at its usage limit. Its projects wait until ${formats.dateTime(until)}.`,
     )
     expect(one(`limits-account-hold`)?.getAttribute(`dir`)).toBe(`auto`)
     // The date keeps its own direction, so an Arabic date format reads whole inside the English.

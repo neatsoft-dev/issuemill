@@ -209,7 +209,7 @@ describe("ProjectAddScreen", () => {
       />,
     )
     expect(find("[data-e2e=project-add-error]").textContent).toContain(
-      "Choose the Claude account its runs sign in as.",
+      "Choose the account its runs sign in as.",
     )
   })
 
@@ -225,7 +225,7 @@ describe("ProjectAddScreen", () => {
     )
     for (const name of ["neatsoft", "personal"]) {
       expect(descriptionOf(`[data-e2e=project-add-account-${name}]`)).toContain(
-        "Choose the Claude account its runs sign in as.",
+        "Choose the account its runs sign in as.",
       )
     }
     expect(focused()).toBe("project-add-account-neatsoft")
@@ -326,7 +326,7 @@ describe("ProjectAddScreen", () => {
         refusals,
       })
     await mount(<ProjectAddScreen {...refused(1)} />)
-    expect(find("[data-e2e=project-add-error]").textContent).toContain("Choose the Claude account")
+    expect(find("[data-e2e=project-add-error]").textContent).toContain("Choose the account")
     await click("[data-e2e=project-add-account-personal]")
     expect(calls).toContainEqual(["account", "personal"])
     expect(document.querySelector("[data-e2e=project-add-error]")?.textContent ?? "").toBe("")
@@ -334,7 +334,7 @@ describe("ProjectAddScreen", () => {
       .toBe("project-add-account-hint")
     find<HTMLInputElement>(NAME).focus()
     await mount(<ProjectAddScreen {...refused(2)} />)
-    expect(find("[data-e2e=project-add-error]").textContent).toContain("Choose the Claude account")
+    expect(find("[data-e2e=project-add-error]").textContent).toContain("Choose the account")
     expect(focused()).toBe("project-add-account-neatsoft")
   })
 

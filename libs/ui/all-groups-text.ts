@@ -21,7 +21,7 @@ export const ALL_GROUPS_TEXT = {
   offlineEmpty: `You're offline. Groups show here once you're back online.`,
   noGroup: `No group`,
   noGroupLine: `Offered to no project until you assign it to a group.`,
-  emptyGroup: `No Claude account in this group yet.`,
+  emptyGroup: `No account in this group yet.`,
   emptyGroupLink: `Assign one on Limits`,
   /** A row's name: what it is and where it leads. */
   rowLabel: (account: string, group: string) => `${account}, ${group}: open ${group}'s limits`,

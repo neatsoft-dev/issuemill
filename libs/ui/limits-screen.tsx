@@ -2,7 +2,7 @@
  * Limits (spy4x/ringmaster-prototype#288): what the lead may spend and run, set from one page. The engine
  * comes first (spy4x/ringmaster#274): its pause, which a dialog confirms with a reason, and
  * the lead ceiling, a stepper. Then the load hold's five limits, read only, with one button that
- * opens a form dialog for them (spy4x/ringmaster#337). Then each Claude account with its own
+ * opens a form dialog for them (spy4x/ringmaster#337). Then each account with its agent, its own
  * usage and any hold after a refusal at its limit, read only (spy4x/ringmaster#358, #365).
  * Then each group's daily limit, an inline field that saves once on Enter or blur; then one row per
  * project with its lead limit, a stepper that applies each step at once, and its live switch,
@@ -782,8 +782,9 @@ export function AccountStatsLines(
 }
 
 /**
- * One row per Claude account, read only: its last session and weekly usage and when it was read,
- * as information, or that no recent run reported it; under it, its weekly pace and reset
+ * One row per account, read only: its agent (Claude Code, Codex or Antigravity) while signed
+ * in; its last session and weekly usage and when it was read, as information, or that no recent
+ * run reported it; under it, its weekly pace and reset
  * ({@link AccountPaceLine}), which stays when the reading is too old for the usage line; any hold
  * after a refusal at the usage limit with the time it ends; its projects, each name whole; and in
  * the danger tone when it has no sign-in, since then its projects start nothing. An account with
@@ -822,6 +823,13 @@ function AccountList(
               label={account.name}
               value={
                 <span class="flex flex-col gap-1">
+                  {account.provider === undefined
+                    ? null
+                    : (
+                      <span class="text-xs text-muted" data-e2e="limits-account-agent">
+                        {T.accountAgent[account.provider]}
+                      </span>
+                    )}
                   {usage === null
                     ? (warning === null
                       ? (
