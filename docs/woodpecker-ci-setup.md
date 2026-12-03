@@ -75,6 +75,7 @@ the host with it.
   `schema.sql`, fixtures, the test scripts: `RUN_ALL` in `infra/scripts/test.ts`) runs them all,
   and so does a title edit (`pull_request_metadata`), whose clone fetches no target branch. Test groups that read the source tree from disk or run a program
   always run whole. A push to `main`, a tag and the nightly run test everything.
+  CI has no `heavy.sh` limiter, so `check` runs at once ([development.md](development.md)).
 - `secrets` scans commits for secrets with gitleaks, beside `check`, on every event `check` runs
   on. Every event scans the whole history of the commit, so a key added and then removed still
   fails it. The workflow clones the whole history for it (`clone:` in ci.yml), because only the

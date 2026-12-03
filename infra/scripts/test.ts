@@ -209,7 +209,13 @@ export const GROUPS: TestGroup[] = [
       `infra/scripts/engine-import.test.ts`,
       `infra/scripts/engine-update-failed.test.ts`,
       `infra/scripts/process-group.test.ts`,
+      `infra/scripts/heavy.test.ts`,
     ],
+  },
+  // Runs infra/scripts/heavy.sh against fake limiters in a temp dir, and reads deno.jsonc's tasks.
+  {
+    flags: [`--allow-read`, `--allow-write`, `--allow-run=bash`],
+    paths: [`infra/scripts/heavy.test.ts`],
   },
   // The process-group spawner starts real detached children and signals their groups, which Deno
   // allows only with the whole `--allow-run`.
