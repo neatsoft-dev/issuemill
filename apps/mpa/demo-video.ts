@@ -18,7 +18,7 @@ export const DEMO_VIDEO = {
   /** The MP4's size, as the download link names it. */
   mp4Size: `1.5 MB`,
   /** When the recording was published, with its timezone, for the JSON-LD and the sitemap. */
-  uploadDate: `2026-12-03T00:35:00+07:00`,
+  uploadDate: `2026-12-04T02:49:00+07:00`,
   /** What the video shows, one sentence per shot, for a reader who cannot watch it. */
   transcript: [
     `A title card: "Ringmaster. Work done, checked and merged while you're away."`,

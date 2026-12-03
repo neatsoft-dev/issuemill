@@ -50,9 +50,11 @@ MP4's size the encoder prints, the upload date, and the transcript when the flow
    ends the showcase's two running runs so Now shows one, and moves its failed run back a day in
    the stack's throwaway database, so Now opens without a red "failed" alarm. It adds the run the
    video follows (`STORY` in `record.ts`, a pursekin issue). Once that run merges, it swaps in a
-   digest that lists the merge, so the digest's window ends after it. It opens every screen once so
-   the dev server compiles nothing on camera, hides the collapsed "Needs your answer" dock that
-   would sit under the captions, and deletes the operator again at the end, failed or not.
+   digest that lists the merge, dated the first 07:00 London time after it, so the caption's
+   "Next morning" matches the dates on screen. Its window is the 24 hours before that, so it
+   always holds the merge. It opens every screen once so the dev
+   server compiles nothing on camera, hides the collapsed "Needs your answer" dock that would sit
+   under the captions, and deletes the operator again at the end, failed or not.
 3. The panel is recorded at 960×600 CSS pixels, a third larger than the clip, so its text stays
    readable where the clip plays about 700 px wide, in the dark theme. `pointer.js`, `keys.js` and
    `human-mouse.ts` draw a pointer and key caps and move like a person.

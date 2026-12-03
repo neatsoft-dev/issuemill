@@ -663,3 +663,50 @@ Deno.test("the unblock route refuses outside development, no issues or a bad one
     expect([status, queries], JSON.stringify(issues)).toEqual([400, []])
   }
 })
+
+/** Posts `body` to `/engine-digest` and answers the `at` and `since` values its insert binds. */
+async function postDigest(body: unknown) {
+  const written: unknown[][] = []
+  const sql = (_strings: TemplateStringsArray, ...values: unknown[]) => {
+    written.push(values)
+    return Promise.resolve([])
+  }
+  sql.json = (value: unknown) => value
+  const response = await createDevRoute({
+    isDev: true,
+    db: {} as DevRouteDeps["db"],
+    sql: sql as unknown as DevRouteDeps["sql"],
+    closeSockets: () => 0,
+    forgetCodeBudget: () => Promise.resolve(),
+    freePlanAllowsNothing: false,
+  }).request("/engine-digest", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  })
+  // The insert binds the id, then `at` and `hoursAgo`, then `since` and `hoursAgo + 24`.
+  const [values] = written
+  return { status: response.status, at: values?.[1], since: values?.[3] }
+}
+
+Deno.test("the engine digest route with an at ends the digest's window at that instant", async () => {
+  const { status, at, since } = await postDigest({
+    text: "Next morning.",
+    at: "2026-12-05T07:00:00.000Z",
+    hoursAgo: 5,
+  })
+  expect(status).toBe(200)
+  expect((at as Date).toISOString()).toBe("2026-12-05T07:00:00.000Z")
+  expect((since as Date).toISOString()).toBe("2026-12-04T07:00:00.000Z")
+})
+
+Deno.test("the engine digest route without an at leaves the window to now and hoursAgo", async () => {
+  expect(await postDigest({ text: "Last night.", hoursAgo: 2 }))
+    .toEqual({ status: 200, at: null, since: null })
+})
+
+Deno.test("the engine digest route refuses an at that is no ISO date", async () => {
+  for (const at of ["tomorrow", "2026-13-40T00:00:00Z", 7]) {
+    expect((await postDigest({ text: "x", at })).status, String(at)).toBe(400)
+  }
+})

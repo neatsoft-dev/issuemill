@@ -113,8 +113,9 @@ export interface DevRouteDeps {
  * spec's rows past its first ten.
  *
  * `POST /engine-digest` with `{ text }` stores a daily digest made now, its window the day before;
- * `hoursAgo` moves it back, `done` gives its facts that many merged items and `summary` stores its
- * summary. It answers `{ id }`.
+ * `hoursAgo` moves it back, `at` (an ISO 8601 date-time, which wins over `hoursAgo`) sets it to
+ * that instant with its window the 24 hours before, `done` gives its facts that many merged items
+ * and `summary` stores its summary. It answers `{ id }`.
  * `POST /engine-digests/clear` deletes every digest, so the digest e2e spec can show the empty list.
  *
  * `POST /engine-checkout` with `{ name }` records a checkout of `spy4x/<name>` on the host, as a
@@ -505,11 +506,14 @@ export function createDevRoute(deps: DevRouteDeps) {
       const { text, hoursAgo = 0, done, summary = null } = validation.data
       const id = uuidV7()
       const facts = done === undefined ? {} : { done: Array.from({ length: done }, () => ({})) }
+      // A given `at` wins over `hoursAgo`; the window is the day before it either way.
+      const at = validation.data.at === undefined ? null : new Date(validation.data.at)
+      const since = at && new Date(at.getTime() - 24 * 60 * 60 * 1000)
       await deps.sql`
         INSERT INTO digests (id, at, since, text, facts, summary)
-        VALUES (${id}, NOW() - make_interval(hours => ${hoursAgo}),
-          NOW() - make_interval(hours => ${hoursAgo + 24}), ${text}, ${deps.sql.json(facts)},
-          ${summary})`
+        VALUES (${id}, COALESCE(${at}::timestamptz, NOW() - make_interval(hours => ${hoursAgo})),
+          COALESCE(${since}::timestamptz, NOW() - make_interval(hours => ${hoursAgo + 24})),
+          ${text}, ${deps.sql.json(facts)}, ${summary})`
       return c.json({ id })
     })
     .post("/engine-digests/clear", async (c) => {
@@ -685,10 +689,14 @@ const engineCheckoutSchema = type({
   "login?": authLoginSchema.get(`login`),
 })
 
-/** The body of `POST /engine-digest`: the text, how long ago it was made, its merged count. */
+/**
+ * The body of `POST /engine-digest`: the text, when it was made (an ISO 8601 `at`, or `hoursAgo`),
+ * its merged count.
+ */
 const engineDigestSchema = type({
   text: "0 < string <= 20000",
   "hoursAgo?": "0 <= number.integer <= 10000",
+  "at?": "string.date.iso",
   "done?": "0 <= number.integer <= 100",
   "summary?": "0 < string <= 1200",
 })

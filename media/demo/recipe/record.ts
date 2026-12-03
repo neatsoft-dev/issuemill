@@ -29,9 +29,13 @@ import {
   signInOperator,
   stageShowcase,
 } from "../../../e2e/fixtures/showcase.ts"
+import { nextMorning } from "../../../e2e/fixtures/next-morning.ts"
 import { CARD_SECONDS, encodeDemo } from "./encode.ts"
 import { moveLike, parkLike, type Point } from "./human-mouse.ts"
 import { sleep, Take } from "./take.ts"
+
+/** The browser's time zone, in which the digest is dated the morning after the merge. */
+const TIME_ZONE = `Europe/London`
 
 const OUT = new URL(`../`, import.meta.url).pathname.replace(/\/$/, ``)
 const TAKE = `${OUT}/.take`
@@ -193,7 +197,7 @@ async function recordingPage(
     colorScheme: `dark`,
     reducedMotion: `reduce`,
     locale: `en-GB`,
-    timezoneId: `Europe/London`,
+    timezoneId: TIME_ZONE,
     userAgent,
     storageState,
   })
@@ -279,7 +283,9 @@ async function stageStory(
   })
   const digest = async () => {
     await post(`engine-digests/clear`, {})
-    const made = await api.post(`${app}/api/test/engine-digest`, { data: DIGEST })
+    // Dated 07:00 the next morning, so the caption's "Next morning" matches the dates on screen.
+    const at = nextMorning(new Date(), TIME_ZONE).toISOString()
+    const made = await api.post(`${app}/api/test/engine-digest`, { data: { ...DIGEST, at } })
     await expectOk(`engine-digest`, made)
     return (await made.json() as { id: string }).id
   }
