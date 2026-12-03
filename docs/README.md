@@ -37,8 +37,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   own systemd units, recorded in Postgres.
 - [Engine providers](engine-providers.md): the coding agents a run starts, Claude Code and Codex,
   their sign-ins, command lines, streams and limits, and what is unconfirmed for Codex.
-- [Engine queue](engine-queue.md): the new engine's queue and tick in shadow mode, recording
-  what the old engine would start without starting anything.
+- [Engine queue](engine-queue.md): how the engine picks the next issue for each live project
+  and starts its lead run, and what a project in shadow mode records instead.
 - [Compare the shadow tick with the old engine](engine-shadow-report.md): one UTC day of the
   tick's choices against the old engine's lead starts, with a reason for each.
 - [Engine parity report](engine-parity.md): one UTC day, old engine against new: the dashboard
@@ -177,7 +177,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [Decisions](decisions/): [ADR 001](decisions/001-deno-platform-template.md),
   [ADR 002](decisions/002-realtime-transport-and-sync.md),
   [ADR 003](decisions/003-swappable-transport-and-local-data.md)
-- [Design brief](design/brief.md): what every screen of Seed is for and how it should feel.
+- [Design brief](design/brief.md): who Ringmaster is for, its job, its voice and brand, and the
+  products it measures itself against.
 - [Laying out a screen](design/ui-layout.md): how the SPA's screens place preact-components'
   primitives.
 - The website: requirements, `design/website/report.md` (not in the public copy): what the public website should become, the

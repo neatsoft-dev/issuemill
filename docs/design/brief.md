@@ -2,35 +2,58 @@
 
 What every screen of Ringmaster is for and how it should feel. The house style (type, spacing,
 shell, components) is preact-components' `docs/design-language.md`; this page says only what is
-Ringmaster's own.
+Ringmaster's own. The website's positioning, offers and stages come from
+[website/report.md](website/report.md); where the two differ, the report's "Decided by the owner"
+list wins.
 
 ## Who it is for
 
-- **The owner today**: one developer whose Claude Code agents run headless on his own machine,
-  each working through a GitHub issue. He is the only person who signs in; sign-up is closed. He
-  opens the panel to see what runs now and what each run did.
-- **Developers later**: people who run Claude Code agents headless and want the same panel
-  without hosting it, through a paid cloud. Until sign-ups open, they meet Ringmaster on its
-  public website, which shows a demo video, never a live demo, and links to the source.
+- **The owner today**: one developer whose coding agents work through his GitHub issues on his own
+  machine, headless. He is the only person who signs in; sign-up is closed. He opens the app to see
+  what runs now, answer what waits on him, and set the limits.
+- **Developers who self-host it later**: a developer or small-team lead who already pays for
+  Claude Code, has more written GitHub issues than time, and has CI that tells a good change from a
+  bad one. Ringmaster is free and AGPL-3.0, with every feature; they install it once the source
+  opens.
+- **Business people on the website**: a founder or an operations lead with little or no technical
+  background, who wants software built or a company automated and wants the owner to run it for
+  them. The home page speaks to them; the `/developers` page is the deep dive for the developers
+  above.
 - **The operator**: the owner again, in the admin panel, answering "what happened, and what can I
   do about it".
 
 ## Its job
 
-Ringmaster is a realtime panel over headless Claude Code runs: every run, live, in one place, so
-the owner never has to read a terminal to know what his agents are doing. The public website has
-one job: say in five seconds what Ringmaster is, show it (the demo video and the screenshots),
-and offer the way to sign in and the source. It is free software under the AGPL-3.0.
+Ringmaster works through your GitHub issues with Claude Code, on your own machine and the
+subscription you already pay for. Code picks the next issue, a separate reviewer agent passes every
+change before it merges, and no new run starts once the day's limit is spent. The product runs the
+work; the app is the window onto it, so the owner never reads a terminal to know what his agents
+do and is asked only for the decisions that are his.
+
+The public website has one job: say in five seconds what Ringmaster does, show it working (a video
+on every main page, real screens and the owner's own dated numbers), and give a way to reach the
+owner and order a setup or a managed service. It shows no sign-in link and no cloud price: there is
+no cloud. It says only what is true at its current stage (closed, source open), as the report's
+"Stages" section sets out.
 
 ## Voice
 
 - Plain, calm and exact. Say what happened and what to do next; no "Oops", no exclamation marks, no
   jokes in errors.
-- Honest about limits. What is not built yet, or not open to sign-up, the screen says so in one
-  line; no invented numbers, features or quotes.
+- Lead with what stops it, then what it does: the reviewer, the limits and "Needs you" come before
+  the count of finished issues.
+- Honest about limits. What is not built yet, or not open, the screen says in one line; no invented
+  numbers, features or quotes. A daily limit stops new runs, not a run already going, so no copy
+  promises a day never ends above its limit. Runs that stopped to ask are shown, not hidden.
+- Inside Anthropic's terms: nothing reads as a way around a plan's limits, and wherever logins come
+  up, one line says runs use the person's own Claude login, which the owner never sees or stores.
 - Sentence case, digits for numbers, one wording per action across the app.
-- On the website, Ringmaster speaks as one developer to another about agents and their runs. Inside
-  the app it stays out of the way and speaks about the runs, not about itself.
+- On the home page, no developer word goes unexplained. On `/developers` and the blog, Ringmaster
+  speaks as one developer to another. Inside the app it stays out of the way and speaks about the
+  runs, not about itself.
+- Pair the name with what it is in titles ("Ringmaster: Claude Code works through your GitHub
+  issues"), since other tools share the name. The name may change, so the website writes it only
+  through its one config value.
 
 ## Brand
 
@@ -47,8 +70,8 @@ and offer the way to sign in and the source. It is free software under the AGPL-
 
 ## Reference products
 
-- **Linear**: restraint, one accent, near-black dark mode, keyboard first.
+- **Linear**: restraint, one accent, near-black dark mode, keyboard first. The bar for the app.
 - **GitHub Actions run view**: a live log and a status per step that a reader trusts at a glance.
   The bar for a run's page.
-- **Plausible**: an open-source product with honest copy and a page a reader can skim in a
-  minute. The bar for the public website's tone.
+- **Plausible**: an open-source product with honest copy, its own numbers in public and a page a
+  reader can skim in a minute. The bar for the public website's tone.

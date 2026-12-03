@@ -1,12 +1,14 @@
 # Engine queue
 
-The new engine's tick works out what the old engine's tick would start now and records it as
-decision rows ([spy4x/ringmaster-prototype#55](https://github.com/spy4x/ringmaster-prototype/issues/55)). The tick
-itself starts nothing: no `claude`, no unit, no run. A project is in shadow mode unless its
-`queue_projects` row says otherwise, and there its items get `would_start`. An item of a project off
-shadow mode gets `start`, and the dispatcher starts its lead run after the tick commits
-([When a pass runs](#when-a-pass-runs)). The [shadow report](engine-shadow-report.md) compares the
-decisions with what the old engine did.
+The engine's queue picks the next issue for each live project and starts its lead run. Each pass, the
+tick reads the limits, the stops and the backlog, and records what to start as decision rows
+([spy4x/ringmaster-prototype#55](https://github.com/spy4x/ringmaster-prototype/issues/55)). For a
+live project an item gets `start`, and the dispatcher starts its lead run after the tick commits
+([When a pass runs](#when-a-pass-runs)). The tick itself starts nothing: no `claude`, no unit, no
+run. A project is in shadow mode unless its `queue_projects` row says otherwise
+([engine-projects.md](engine-projects.md#set-a-project-live)), and there its items get
+`would_start` and nothing starts. The old engine is off; the rules the tick follows are ported from
+it, and the [shadow report](engine-shadow-report.md) compares the decisions with what it did.
 
 **You need:** this instance's Postgres with its migrations applied, the mirror filling the
 `engine_*` tables ([engine-mirror.md](engine-mirror.md)), `gh` signed in on the `PATH`, and

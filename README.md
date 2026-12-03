@@ -8,19 +8,22 @@ handover.
 
 ## Status
 
-The panel works today over a copy of the old instance's data, refreshed every 5 minutes
-([engine-mirror.md](docs/engine-mirror.md)):
+This instance's engine starts the runs; the old instance's engine is off. Each project is live or
+in shadow mode, set by its "Live" switch on Limits
+([engine-projects.md](docs/engine-projects.md#set-a-project-live)). For a live project, the
+engine's queue picks the next issue and starts its lead run, under the group limits and lead limits
+set here ([engine-queue.md](docs/engine-queue.md)). For a project in shadow mode, it only records
+what it would start. The old instance's data stays as a copy that no longer changes
+([engine-mirror.md](docs/engine-mirror.md)), so its earlier runs still show.
 
 - **Now**: today's spend against the group limits, what waits on the owner, and every project.
 - **Projects**: the list, a page per project with its lead limit, and adding a project.
-- **Runs**: every run with search and filters, and a page per run followed live.
-- **Spend** and **Limits**: the cost by month, and changing each group's daily limit and the lead limits.
+- **Runs**: the old engine's runs with search and filters, and a page per run followed live. The
+  new engine's runs show on Now while they run.
+- **Spend** and **Limits**: the cost by month, and changing each group's daily limit, the lead
+  limits and each project's live switch.
 - **MCP server**: read-only tools over the same data ([mcp.md](docs/mcp.md)).
 
-The old instance still starts the lead runs. A group limit or lead limit changed here applies to this
-panel only. Until the handover the new engine starts a run only by hand
-([engine-runs.md](docs/engine-runs.md)), and its queue runs in shadow mode, starting nothing
-([engine-queue.md](docs/engine-queue.md)).
 The plan and its steps: [spy4x/ringmaster-prototype#21](https://github.com/spy4x/ringmaster-prototype/issues/21).
 
 ## Commands
