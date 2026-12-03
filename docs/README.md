@@ -35,8 +35,8 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   `~/.claude/projects`, what bad input is skipped, and checking parity with the old importer.
 - [Engine runs](engine-runs.md): starting, stopping and watching the new engine's runs in their
   own systemd units, recorded in Postgres.
-- [Engine providers](engine-providers.md): the coding agents a run starts, Claude Code and Codex,
-  their sign-ins, command lines, streams and limits, and what is unconfirmed for Codex.
+- [Engine providers](engine-providers.md): the coding agents a run starts (Claude Code, Codex and
+  Antigravity), their sign-ins, command lines, streams and limits, and what is still unconfirmed.
 - [Engine queue](engine-queue.md): how the engine picks the next issue for each live project
   and starts its lead run, and what a project in shadow mode records instead.
 - [Compare the shadow tick with the old engine](engine-shadow-report.md): one UTC day of the

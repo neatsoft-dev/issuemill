@@ -7,9 +7,9 @@ import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import {
   activeRuns,
-  CODEX_NO_RESUME,
   type EngineDeps,
   finish,
+  NO_RESUME,
   start,
   type StartInput,
   stepFailure,
@@ -66,6 +66,12 @@ import {
   WEEKLY_RESETS_AT,
 } from "@server/engine-runs/testing/sample.ts"
 import { LIMIT_REFUSAL_EVENTS } from "@server/engine-runs/testing/limit-refusal.ts"
+import {
+  AGY_QUOTA_ERROR,
+  AGY_TOOL_STEP,
+  AGY_TRANSCRIPT,
+  agyResultLine,
+} from "@server/engine-runs/testing/agy-stream.ts"
 import { type Push, PushKind } from "@server/engine-pushes/push.ts"
 import { applyMigrations } from "./migrations.ts"
 import { onAccount, otherGroup } from "./engine-groups.ts"
@@ -2113,7 +2119,7 @@ Deno.test(`a Codex run asked to resume another run's session is refused and leav
   await withSchema(async (sql) => {
     const w = await codexWorld(sql)
     const outcome = await start(w.deps, { ...CODEX_INPUT, resume: uuidV7() })
-    expect(outcome.body).toEqual({ success: false, error: CODEX_NO_RESUME })
+    expect(outcome.body).toEqual({ success: false, error: NO_RESUME })
     expect(await sql`SELECT 1 FROM runs`).toHaveLength(0)
   })
 })
@@ -2160,5 +2166,76 @@ Deno.test(`a Codex run refused at the plan's limit ends limited and holds its ac
     const [hold] =
       await sql`SELECT until FROM engine_account_holds WHERE account = ${CODEX_ACCOUNT}`
     expect(hold.until).toEqual(new Date(T0.getTime() + 3_600_000))
+  })
+})
+
+/** The Antigravity account the Antigravity tests' project runs on, and its folder. */
+const AGY_ACCOUNT = `google`
+const AGY_INPUT: StartInput = { ...CODEX_INPUT, cwd: `/home/owner/sync/code/agy-app` }
+
+/** A world whose `agy-app` project runs on the Antigravity account signed in on the fake host. */
+async function agyWorld(sql: postgres.Sql): Promise<World> {
+  const w = world(sql)
+  await onAccount(sql, `agy-app`, AGY_ACCOUNT)
+  await sql`
+    INSERT INTO engine_accounts (account, provider) VALUES (${AGY_ACCOUNT}, ${Provider.Antigravity})`
+  w.tokens.set(AGY_ACCOUNT, `/home/owner/.config/agy-google`)
+  return w
+}
+
+Deno.test(`a write run on the Antigravity account runs agy with its hook and ends on its answer`, async () => {
+  await withSchema(async (sql) => {
+    const w = await agyWorld(sql)
+    w.env.set(`GEMINI_API_KEY`, `fake-gemini-key`)
+    w.claude.run = (events) => {
+      // One step of 2,189 new, 8,113 cached and 582 output tokens on gemini-3.1-pro: $0.012985.
+      const lines = [
+        AGY_TRANSCRIPT[0],
+        AGY_TRANSCRIPT[2],
+        AGY_TOOL_STEP,
+        agyResultLine(`SUCCESS`, ANSWER),
+      ]
+      w.files.append(events, `${lines.join(`\n`)}\n`)
+      return 0
+    }
+    const id = await started(w, { ...AGY_INPUT, model: `opus` })
+    expect((await getRun(sql, id))!.provider).toBe(Provider.Antigravity)
+    expect((await supervise(w.deps, id)).code).toBe(0)
+    const argv = w.execs[0]
+    expect(argv.slice(7, 9)).toEqual([`agy`, `-p`])
+    expect(argv).toContain(`--dangerously-skip-permissions`)
+    expect(argv).toContain(`gemini-3.1-pro-high`)
+    const hook = `${runFiles(RUNS_DIR, id).dir}/agy-hook.sh`
+    expect(w.files.text(hook)).toContain(runFiles(RUNS_DIR, id).stopFlag)
+    expect(w.childEnvs[0].ENGINE_AGY_HOOK).toBe(hook)
+    expect(w.childEnvs[0].GEMINI_API_KEY).toBeUndefined()
+    expect(w.childEnvs[0].CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined()
+    w.env.set(`SERVICE_RESULT`, `success`)
+    expect((await finish(w.deps, id)).body).toEqual({
+      success: true,
+      output: { id, status: `done` },
+    })
+    const run = (await getRun(sql, id))!
+    expect(run.costMicros).toBe(12_985)
+    expect(run.result).toEqual({ ...ANSWER, subtype: `success` })
+    const tools = (await runEvents(sql, id)).filter((event) => event.kind === RunEventKind.Tool)
+    expect(tools.map((event) => event.detail)).toEqual([`run_command`])
+  })
+})
+
+Deno.test(`an Antigravity run refused at the quota on stderr ends limited and holds its account`, async () => {
+  await withSchema(async (sql) => {
+    const w = await agyWorld(sql)
+    const id = await started(w, AGY_INPUT)
+    const paths = runFiles(RUNS_DIR, id)
+    w.files.append(paths.events, `${AGY_TRANSCRIPT[0]}\n`)
+    w.files.append(paths.stderr, `[agy] starting\n${AGY_QUOTA_ERROR}\n`)
+    w.env.set(`SERVICE_RESULT`, `exit-code`)
+    expect((await finish(w.deps, id)).body).toEqual({
+      success: true,
+      output: { id, status: `limited` },
+    })
+    const holds = await sql`SELECT account FROM engine_account_holds`
+    expect(holds.map((hold) => hold.account)).toEqual([AGY_ACCOUNT])
   })
 })

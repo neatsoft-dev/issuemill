@@ -1,7 +1,6 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { Provider, RunMode } from "@domain/engine"
-import type { AccountFilesPort } from "./account-token.ts"
 import { codexAgent } from "./agent.ts"
 import { RESULT_JSON_SCHEMA } from "./answer.ts"
 import {
@@ -18,6 +17,7 @@ import {
 } from "./codex.ts"
 import { callCost } from "./cost.ts"
 import { childEnv, GH_SHIM_DIR } from "./lifecycle.ts"
+import { accountHost as host } from "./testing/account-host.ts"
 import { fakeFiles } from "./testing/fake-files.ts"
 import { ANSWER, RUN } from "./testing/sample.ts"
 
@@ -175,29 +175,6 @@ Deno.test(`a TOML value quotes its strings as JSON does, which TOML reads`, () =
   )
 })
 
-/** A host of the given files; `reads` records every read. */
-function host(files: Record<string, string>) {
-  const reads: string[] = []
-  const encode = (text: string) => new TextEncoder().encode(text)
-  const port: AccountFilesPort = {
-    readFrom(path, offset, length) {
-      reads.push(path)
-      const text = files[path]
-      return Promise.resolve(
-        text === undefined ? null : encode(text).slice(offset, offset + length),
-      )
-    },
-    list(path) {
-      const prefix = `${path}/`
-      const names = Object.keys(files).filter((file) => file.startsWith(prefix))
-        .map((file) => file.slice(prefix.length).split(`/`)[0])
-      return Promise.resolve([...new Set(names)])
-    },
-    size: (path) => Promise.resolve(files[path] === undefined ? null : encode(files[path]).length),
-  }
-  return { port, reads }
-}
-
 Deno.test(`a Codex account is signed in by its folder's auth.json, which is never read`, async () => {
   const { port, reads } = host({
     [`${HOME}/.config/codex-work/auth.json`]: `{"fake":"secret"}`,
@@ -225,6 +202,7 @@ Deno.test(`a run's environment holds its CODEX_HOME and the gh shim, and none of
     CODEX_RUN,
     codexAgent,
     `${HOME}/.config/codex-work`,
+    { dir: `/runs/x`, stopFlag: `/runs/x/stop`, messages: `/runs/x/messages` },
   )
   expect(env.CODEX_HOME).toBe(`${HOME}/.config/codex-work`)
   // Codex loads no harness-rules mod, so the engine puts the gh shim first on PATH itself.

@@ -11,12 +11,14 @@ import { RunMode } from "./run-mode.ts"
 export enum Provider {
   Claude = 1,
   Codex = 2,
+  Antigravity = 3,
 }
 
 /** Each provider's name, as the API and the docs spell it. */
 export const PROVIDER_NAMES: Record<Provider, string> = {
   [Provider.Claude]: `claude`,
   [Provider.Codex]: `codex`,
+  [Provider.Antigravity]: `antigravity`,
 }
 
 /** An account the host has a sign-in for, with the agent that sign-in is for. */

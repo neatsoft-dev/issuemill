@@ -18,7 +18,7 @@ import { DENIALS_MAX, deniedLesson, recordDenials } from "@server/engine-lessons
 import { readDenialReasons } from "./denial-reasons.ts"
 import { recordRunAsks } from "./asks.ts"
 import type { AccountFilesPort } from "./account-token.ts"
-import { type Agent, agentOf } from "./agent.ts"
+import { type Agent, agentOf, type AgentPaths } from "./agent.ts"
 import { saveUsage } from "./usage.ts"
 import { deadlineWrapText, handoffText, wrapUpText } from "./claude-args.ts"
 import { pauseOnTwoFailures } from "./failure-pause.ts"
@@ -235,7 +235,8 @@ function pathWith(dir: string, path = ``): string {
  * and no unit, and other projects' runs go on. The run signs in as its project's account,
  * `personal` for a run of no project (`readRunAccount`); the project page shows the same refusal.
  * It starts that account's agent, except that a read or planning run always runs Claude Code
- * (`runPlacement`). A Codex run cannot continue another run's session, so one asked to is refused.
+ * (`runPlacement`). A Codex or Antigravity run cannot continue another run's session, so one asked
+ * to is refused.
  */
 export async function start(deps: EngineDeps, input: StartInput): Promise<Outcome> {
   const signIn = await readRunAccount(deps.sql, projectOf(input.issue ?? null, input.cwd))
@@ -245,7 +246,7 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
     signIn.account,
     await readAccountProvider(deps.sql, signIn.account),
   )
-  if (provider === Provider.Codex && input.resume) return fail(CODEX_NO_RESUME)
+  if (provider !== Provider.Claude && input.resume) return fail(NO_RESUME)
   const run: Run = {
     id: input.id ?? uuidV7(),
     name: input.name,
@@ -307,8 +308,8 @@ export async function start(deps: EngineDeps, input: StartInput): Promise<Outcom
   return ok({ id: run.id, unit: unitName(run.id) })
 }
 
-/** Why a Codex run that continues another run's session is refused at its start. */
-export const CODEX_NO_RESUME = `a Codex run cannot continue another run's session`
+/** Why a Codex or Antigravity run that continues another run's session is refused at its start. */
+export const NO_RESUME = `only a Claude Code run can continue another run's session`
 
 /**
  * The shell line that feeds the brief to the agent's CLI and appends its output to the run's files, which
@@ -340,7 +341,7 @@ export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> 
     await addEvent(deps.sql, id, RunEventKind.Error, reason, deps.now())
     return fail(reason)
   }
-  const env = childEnv(deps.env, run, agent, signIn)
+  const env = childEnv(deps.env, run, agent, signIn, paths)
   for (const file of agent.runFiles(paths)) await deps.files.writePrivate(file.path, file.text)
   const child = deps.exec([
     `/bin/sh`,
@@ -384,7 +385,8 @@ export async function supervise(deps: EngineDeps, id: string): Promise<Outcome> 
 
 /**
  * The whole environment of a run's agent: the kept variables of the engine's own, a read run's
- * extras ({@link readRunEnv}), the locale, the run's id and the agent's sign-in. Nothing else of
+ * extras ({@link readRunEnv}), the locale, the run's id, the agent's sign-in and its own variables
+ * for the run's `paths` (`Agent.runEnv`). Nothing else of
  * the engine's environment reaches the child, so neither an API key nor another account's sign-in
  * the host may hold (`OPENAI_API_KEY`, `CODEX_API_KEY`, `ANTHROPIC_API_KEY`) ever does. An agent
  * other than Claude Code also gets the gh shim first on `PATH` ({@link ghShimEnv}): Claude Code
@@ -395,6 +397,7 @@ export function childEnv(
   run: Run,
   agent: Agent,
   signIn: string,
+  paths: AgentPaths,
 ): Record<string, string> {
   return {
     ...keptEnv(env),
@@ -403,6 +406,7 @@ export function childEnv(
     ...RUN_LOCALE,
     ...runIdEnv(run.id),
     ...agent.signInEnv(signIn),
+    ...agent.runEnv?.(paths),
   }
 }
 
@@ -637,6 +641,7 @@ export async function finish(deps: EngineDeps, id: string, gone?: string): Promi
     paths.events,
     ingested?.offset ?? 0,
     agent.readRefusal,
+    paths.stderr,
   )
     .catch(() => null)
   const status = finalStatus(systemd, result, stopped, shutdown, refusal !== null)

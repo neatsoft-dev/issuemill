@@ -31,7 +31,8 @@ export const SECRET_READS = [
 export const READ_RUN_REFUSED = [...WRITE_TOOLS, ...SECRET_READS] as const
 
 /** `path` quoted for `sh`, so no character in it is read as shell syntax. */
-const quoted = (path: string) => `'${path.replaceAll(`'`, `'\\''`)}'`
+/** `path` quoted for `sh`. */
+export const quoted = (path: string) => `'${path.replaceAll(`'`, `'\\''`)}'`
 
 /**
  * The hook of the owner's messages: prints each `*.msg` file of `messagesDir` on stderr in name

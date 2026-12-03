@@ -2,13 +2,22 @@
  * The coding agents a run can start (docs/engine-providers.md). One {@link Agent} per provider
  * holds everything the engine knows only of that agent's CLI: its command line, its sign-in on the
  * host, and what its event stream says. The supervisor, the ingest and `finish` reach the CLI only
- * through it. Claude Code is the first, Codex the second.
+ * through it. Claude Code is the first, Codex the second, Antigravity the third.
  *
  * @module
  */
 import { type OfferedAccount, Provider } from "@domain/engine"
 import { type AccountFilesPort, readAccountToken, signedInAccounts } from "./account-token.ts"
 import { accountsUnder } from "./account-token.ts"
+import {
+  agyArgs,
+  agyModel,
+  agyRunEnv,
+  agyRunFiles,
+  readAgyEvents,
+  readAgyRefusal,
+  readAgySignIn,
+} from "./agy.ts"
 import { claudeArgs } from "./claude-args.ts"
 import {
   codexArgs,
@@ -53,10 +62,15 @@ export interface Agent {
   signedInAccounts(files: AccountFilesPort, home: string): Promise<string[]>
   /** The variables that hand the child the sign-in {@link readSignIn} gave. */
   signInEnv(signIn: string): Record<string, string>
+  /** Any other variables the run's CLI needs, such as where its hook script is. */
+  runEnv?(paths: AgentPaths): Record<string, string>
   /** What a batch of `run`'s stream lines shows. */
   readEvents(lines: readonly string[], run: Run): StreamFacts
-  /** The refusal at the account's usage limit the stream's last lines show, or `null`. */
-  readRefusal(lines: readonly string[]): LimitRefusal | null
+  /**
+   * The refusal at the account's usage limit the stream's last lines show, or `null`. `stderr` is
+   * the run's last stderr lines, for an agent that writes its refusal there.
+   */
+  readRefusal(lines: readonly string[], stderr?: readonly string[]): LimitRefusal | null
   /**
    * Whether the CLI reports the run's cost itself. When it does not, the run's cost is the
    * engine's estimate from its calls.
@@ -106,10 +120,29 @@ export const codexAgent: Agent = {
   readLimits: readCodexLimits,
 }
 
+/**
+ * Antigravity: `agy -p` on a Google AI Pro or Ultra plan, signed in through the OS keyring, which
+ * the engine never reads. At most one account per host ({@link readAgySignIn}).
+ */
+export const agyAgent: Agent = {
+  provider: Provider.Antigravity,
+  args: agyArgs,
+  runFiles: agyRunFiles,
+  readSignIn: readAgySignIn,
+  signedInAccounts: (files, home) => accountsUnder(files, home, `agy`, readAgySignIn),
+  signInEnv: () => ({}),
+  runEnv: agyRunEnv,
+  readEvents: (lines, run) => readAgyEvents(lines, agyModel(run.model)),
+  readRefusal: readAgyRefusal,
+  reportsCost: false,
+  enforcesBudget: false,
+}
+
 /** Every agent, by provider. */
 export const AGENTS: Record<Provider, Agent> = {
   [Provider.Claude]: claudeAgent,
   [Provider.Codex]: codexAgent,
+  [Provider.Antigravity]: agyAgent,
 }
 
 /** The agent of `provider`. */

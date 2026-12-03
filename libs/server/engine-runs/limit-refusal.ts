@@ -95,19 +95,32 @@ export function readRefusal(lines: readonly string[]): LimitRefusal | null {
  * The refusal at the end of the events file `events` of `size` bytes, or `null`: its last
  * {@link REFUSAL_TAIL_BYTES}, whose first line is dropped when the window cut it. A missing file
  * shows none. `read` is the run's agent's reader (`Agent.readRefusal`), Claude Code's by default.
+ * With `stderr`, the run's stderr file, `read` also gets that file's last
+ * {@link STDERR_TAIL_LINES} lines out of its first {@link STDERR_MAX_BYTES}.
  */
 export async function readRunRefusal(
   files: RunFilesPort,
   events: string,
   size: number,
-  read: (lines: readonly string[]) => LimitRefusal | null = readRefusal,
+  read: (lines: readonly string[], stderr?: readonly string[]) => LimitRefusal | null = readRefusal,
+  stderr?: string,
 ): Promise<LimitRefusal | null> {
   const from = Math.max(0, size - REFUSAL_TAIL_BYTES)
   const bytes = await files.readFrom(events, from, REFUSAL_TAIL_BYTES)
   if (!bytes) return null
-  const lines = new TextDecoder().decode(bytes).split(`\n`)
-  return read(from === 0 ? lines : lines.slice(1))
+  const all = new TextDecoder().decode(bytes).split(`\n`)
+  const lines = from === 0 ? all : all.slice(1)
+  if (stderr === undefined) return read(lines)
+  const errors = await files.readFrom(stderr, 0, STDERR_MAX_BYTES)
+  const tail = errors ? new TextDecoder().decode(errors).split(`\n`).slice(-STDERR_TAIL_LINES) : []
+  return read(lines, tail)
 }
+
+/** How much of a run's stderr file a refusal reader may get; an agent writes little there. */
+export const STDERR_MAX_BYTES = 1024 * 1024
+
+/** How many of the stderr file's last lines a refusal reader gets. */
+export const STDERR_TAIL_LINES = 200
 
 /**
  * Holds `account` after Anthropic refused run `runId` at its usage limit at `now`, until the time

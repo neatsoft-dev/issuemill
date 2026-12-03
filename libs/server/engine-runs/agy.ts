@@ -1,0 +1,319 @@
+/**
+ * The Antigravity CLI (`agy`) adapter (spy4x/ringmaster#698): its command line, its sign-in on the
+ * host, its hook, its `stream-json` reader and its refusal reader. Its prices are in `cost.ts`. Each `stream-json` line has the
+ * shape `{"event":"<type>","<type>":{...}}` (https://antigravity.google/docs/cli/headless/); every
+ * line is checked with arktype, and a line that is not JSON, or not a shape read here, is skipped.
+ *
+ * @module
+ */
+import { type } from "arktype"
+import { AccountName, RunMode } from "@domain/engine"
+import type { AccountFilesPort } from "./account-token.ts"
+import type { AgentPaths } from "./agent.ts"
+import { RESULT_JSON_SCHEMA, type RunOutcome, toOutcome } from "./answer.ts"
+import { quoted } from "./claude-args.ts"
+import { type Call, callCost, type Usage } from "./cost.ts"
+import type { LimitRefusal } from "./limit-refusal.ts"
+import type { Run } from "./run.ts"
+import { ACTIVITY_MAX, type StreamFacts } from "./stream.ts"
+
+/**
+ * The Antigravity model a Claude tier runs on. A default, chosen by the engine, not the owner:
+ * the strongest Pro slug for the two big tiers, the Flash slug for the small one. A `gemini-` name
+ * passes through unchanged.
+ */
+export const AGY_MODELS: Record<string, string> = {
+  opus: `gemini-3.1-pro-high`,
+  sonnet: `gemini-3.1-pro-high`,
+  haiku: `gemini-3.8-flash-medium`,
+}
+
+/**
+ * The `agy` model of `model`: a `gemini-` name as it is, else the slug of the Claude tier it names
+ * (`opus`, `claude-sonnet-5-5`), else `model` unchanged, which `agy` refuses at startup with exit 1
+ * rather than fall back to another model.
+ */
+export function agyModel(model: string): string {
+  if (model.startsWith(`gemini-`)) return model
+  const tier = Object.keys(AGY_MODELS).find((name) => model.includes(name))
+  return tier ? AGY_MODELS[tier] : model
+}
+
+/**
+ * The `agy` command line of `run`; the brief comes on standard input. `--json-schema` takes the
+ * schema inline, and its root is an object, as `agy` requires. Budget and turns have no flag: the
+ * supervisor stops the run on its estimate. The owner's messages and the stop flag reach the model
+ * through the `PreInvocation` hook ({@link AGY_HOOKS}), not through a flag, so `paths` is unused
+ * here.
+ *
+ * Throws for a read run, which keeps running on Claude Code because `agy` has no per-command allow
+ * list, and for a resumed run, which Antigravity cannot fork under a new id.
+ */
+export function agyArgs(run: Run, _paths: AgentPaths): string[] {
+  if (run.mode === RunMode.Read) throw new Error(`a read run never starts agy`)
+  if (run.resumeId) throw new Error(`an agy run cannot resume another run`)
+  return [
+    `agy`,
+    `-p`,
+    `--output-format`,
+    `stream-json`,
+    `--json-schema`,
+    JSON.stringify(RESULT_JSON_SCHEMA),
+    `--model`,
+    agyModel(run.model),
+    `--effort`,
+    run.effort,
+    `--dangerously-skip-permissions`,
+  ]
+}
+
+const tokens = `0 <= number.integer <= 1000000000000`
+
+/** The token counts `agy` writes on each step and, as a running total, on its result. */
+const AgyUsage = type({
+  "input_tokens?": tokens,
+  "output_tokens?": tokens,
+  "thinking_tokens?": tokens,
+  "cache_read_tokens?": tokens,
+})
+
+/**
+ * `agy`'s usage in the shape the engine prices. In the recorded stream `total_tokens` is
+ * `input_tokens` plus `output_tokens`, so `input_tokens` counts the cache reads and
+ * `output_tokens` the thinking: the cache reads are taken out of the input, and thinking is not
+ * added again.
+ */
+export function agyUsage(usage: typeof AgyUsage.infer): Usage {
+  const read = usage.cache_read_tokens ?? 0
+  return {
+    input_tokens: Math.max(0, (usage.input_tokens ?? 0) - read),
+    output_tokens: usage.output_tokens ?? 0,
+    cache_read_input_tokens: read,
+  }
+}
+
+const Init = type({ event: `'init'`, init: { "model?": `0 < string <= 200` } })
+
+/** Only the tool's name is declared: its parameters and output can carry a secret. */
+const StepUpdate = type({
+  event: `'step_update'`,
+  step_update: {
+    "conversation_id?": `string <= 200`,
+    step_index: `0 <= number.integer <= 100000000`,
+    "state?": `string <= 32`,
+    "step_type?": `string <= 64`,
+    "tool_name?": `0 < string <= 200`,
+    "text_delta?": `string`,
+    "usage?": AgyUsage,
+    "tool_info?": { "name?": `0 < string <= 200` },
+  },
+})
+
+const Result = type({
+  event: `'result'`,
+  result: {
+    status: `0 < string <= 32`,
+    "finished_reason?": `0 < string <= 32`,
+    "num_turns?": `0 <= number.integer <= 1000000`,
+    "structured_output?": `unknown`,
+    "usage?": AgyUsage,
+  },
+})
+
+function parse(line: string): unknown {
+  try {
+    return JSON.parse(line)
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The outcome of a `result` event: the answer checked by `toOutcome`, the subtype `success` for
+ * status `SUCCESS` and `error_<reason>` otherwise (so `finalStatus` ends it failed), and the cost
+ * of the result's running total at `model`'s price, since `agy` reports no dollars.
+ */
+function outcomeOf(result: (typeof Result.infer)[`result`], model: string): RunOutcome | null {
+  const reason = (result.finished_reason ?? result.status).toLowerCase()
+  const outcome = toOutcome({
+    type: `result`,
+    subtype: result.status === `SUCCESS` ? `success` : `error_${reason}`,
+    num_turns: result.num_turns,
+    structured_output: result.structured_output,
+  })
+  if (!outcome) return null
+  const costMicros = result.usage ? callCost(model, agyUsage(result.usage)) : null
+  return { ...outcome, costMicros }
+}
+
+/**
+ * The facts of `lines`, in order. `model` is the run's `agy` model, used to price the calls when
+ * no `init` line of the batch names one (`init` comes once, in the first batch).
+ *
+ * - An `agent_response` step's text is the activity, at most {@link ACTIVITY_MAX} characters.
+ * - A finished `tool` step is a tool line with the tool's name only, never its parameters or
+ *   output, which can carry a secret.
+ * - Each step's `usage` is a call whose id is `<conversation_id>:<step_index>`. The `result`'s
+ *   usage is the running total of those steps, so it is never a call: counting it too would count
+ *   every token twice. A step written again (`ACTIVE`, then `DONE`) keeps its id, so the estimate
+ *   replaces it instead of adding it.
+ * - The `result` is the outcome; `limits` stays null, because Antigravity reports none.
+ */
+export function readAgyEvents(lines: readonly string[], model = ``): StreamFacts {
+  const facts: StreamFacts = { tools: [], activity: null, calls: [], outcome: null, limits: null }
+  let callModel = model
+  for (const line of lines) {
+    if (!line.trim()) continue
+    const value = parse(line)
+    if (value === undefined) continue
+    const init = Init(value)
+    if (!(init instanceof type.errors)) {
+      callModel = init.init.model ?? callModel
+      continue
+    }
+    const result = Result(value)
+    if (!(result instanceof type.errors)) {
+      facts.outcome = outcomeOf(result.result, callModel) ?? facts.outcome
+      continue
+    }
+    const step = StepUpdate(value)
+    if (step instanceof type.errors) continue
+    const s = step.step_update
+    if (s.usage) {
+      const id = `${s.conversation_id ?? ``}:${s.step_index}`
+      facts.calls.push({ id, model: callModel, usage: agyUsage(s.usage) } satisfies Call)
+    }
+    if (s.step_type === `agent_response` && s.text_delta?.trim()) {
+      facts.activity = s.text_delta.trim().slice(0, ACTIVITY_MAX)
+    }
+    if (s.step_type === `tool` && (s.state ?? `DONE`) === `DONE`) {
+      facts.tools.push(s.tool_info?.name ?? s.tool_name ?? `tool`)
+    }
+  }
+  return facts
+}
+
+/**
+ * Words that name a quota or usage limit. Loose on purpose: the text of a refusal at the limit is
+ * unconfirmed (no refused `agy` run was recorded), so any of Google's usual words counts.
+ */
+const QUOTA_TEXT = /quota|usage limit|rate limit|RESOURCE_EXHAUSTED/i
+
+const ErrorResult = type({ event: `'result'`, result: { status: `string`, error: `string` } })
+
+/**
+ * The refusal at the account's quota that a run's last stream `lines` and `stderr` lines show,
+ * or `null`. The exact text is unconfirmed: the changelog says only that an agent or model API
+ * failure exits 3 with an `AGY_ERROR: {...}` line on stderr carrying a canonical status, a code,
+ * retryability and an error id. So the match is loose: an `AGY_ERROR` line, or a failed `result`'s
+ * `error`, whose text names a quota, a usage or rate limit, or `RESOURCE_EXHAUSTED`. Antigravity
+ * names no reset in any documented shape, so both resets are null and the hold falls back to the
+ * engine's default (`limitHoldUntil`).
+ */
+export function readAgyRefusal(
+  lines: readonly string[],
+  stderr: readonly string[] = [],
+): LimitRefusal | null {
+  const refused = [...lines, ...stderr].some((line) => {
+    if (line.includes(`AGY_ERROR`)) return QUOTA_TEXT.test(line)
+    const result = ErrorResult(parse(line))
+    return !(result instanceof type.errors) && result.result.status !== `SUCCESS` &&
+      QUOTA_TEXT.test(result.result.error)
+  })
+  return refused ? { resetsAt: null, weeklyReset: null } : null
+}
+
+/** The folder whose presence offers Antigravity account `account`; the owner creates it. */
+export const agyFolder = (home: string, account: string): string => `${home}/.config/agy-${account}`
+
+/** Antigravity's own settings file, read only to check that it names no API provider. */
+export const agySettingsFile = (home: string): string =>
+  `${home}/.gemini/antigravity-cli/settings.json`
+
+/** The longest settings file read; a real one is a few hundred bytes. */
+const SETTINGS_MAX_BYTES = 64 * 1024
+
+/**
+ * Whether the settings file's `bytes` may move billing off the subscription: it names a
+ * `modelProvider` (`"gemini"` bills an API key), or it cannot be read as a JSON object, so nothing
+ * can be told.
+ */
+function namesProvider(bytes: Uint8Array): boolean {
+  try {
+    const settings = JSON.parse(new TextDecoder().decode(bytes))
+    return typeof settings !== `object` || settings === null || Array.isArray(settings) ||
+      `modelProvider` in settings
+  } catch {
+    return true
+  }
+}
+
+/**
+ * The sign-in folder of Antigravity account `account`, or `null`. Antigravity keeps its sign-in in
+ * the OS keyring, one per OS user, and the engine never reads it: its terms forbid using the token
+ * outside Antigravity. So the host offers at most one Antigravity account, named by the one
+ * `~/.config/agy-<name>` folder the owner creates after signing in; with two such folders it
+ * offers none. The account is refused while Antigravity's settings name a `modelProvider`.
+ */
+export async function readAgySignIn(
+  files: AccountFilesPort,
+  home: string,
+  account: string,
+): Promise<string | null> {
+  if (AccountName(account) instanceof type.errors) return null
+  const folders = (await files.list(`${home}/.config`)).filter((name) => name.startsWith(`agy-`))
+  if (folders.length !== 1 || folders[0] !== `agy-${account}`) return null
+  const settings = await files.readFrom(agySettingsFile(home), 0, SETTINGS_MAX_BYTES + 1)
+  if (settings && (settings.length > SETTINGS_MAX_BYTES || namesProvider(settings))) return null
+  return agyFolder(home, account)
+}
+
+/** The run's hook script, which {@link agyRunFiles} writes into its folder. */
+export const agyHookFile = (runDir: string): string => `${runDir}/agy-hook.sh`
+
+/**
+ * The run's `PreInvocation` hook, plain `sh`. Before each model call it hands the model the owner's
+ * messages, each once, then the stop flag's text while the flag exists, as one system message.
+ * Its output is JSON, so each text is put on one line with `\` and `"` escaped and other control
+ * characters dropped. With nothing to say it prints `{}`.
+ */
+export function agyHookScript(paths: AgentPaths): string {
+  return [
+    `f=${quoted(paths.stopFlag)}; d=${quoted(paths.messages)}; t=""`,
+    String.raw`esc() { tr '\n\t\r' '   ' | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g'; }`,
+    `for m in "$d"/*.msg; do [ -e "$m" ] || continue; t="$t$(esc < "$m") "; rm -f "$m"; done`,
+    `[ -e "$f" ] && t="$t$(esc < "$f")"`,
+    `[ -n "$t" ] || { echo '{}'; exit 0; }`,
+    String.raw`printf '{"injectSteps":[{"systemMessage":{"systemMessage":"%s"}}]}\n' "$t"`,
+    ``,
+  ].join(`\n`)
+}
+
+/** The files an Antigravity run needs in its folder before `agy` starts: its hook script. */
+export const agyRunFiles = (paths: AgentPaths) => [
+  { path: agyHookFile(paths.dir), text: agyHookScript(paths) },
+]
+
+/**
+ * The variables an Antigravity run gets besides the sign-in: its hook script's path, which the
+ * owner's one hook entry ({@link AGY_HOOKS}) runs, and no self-update while it runs.
+ */
+export const agyRunEnv = (paths: AgentPaths): Record<string, string> => ({
+  ENGINE_AGY_HOOK: agyHookFile(paths.dir),
+  AGY_CLI_DISABLE_AUTO_UPDATE: `true`,
+})
+
+/**
+ * The one entry the owner adds to Antigravity's `~/.gemini/config/hooks.json`, once
+ * (docs/engine-providers.md). It runs the hook script of the run whose `agy` starts it, and prints
+ * `{}` for any other `agy`, such as the owner's own.
+ */
+export const AGY_HOOKS = {
+  ringmaster: {
+    PreInvocation: [{
+      type: `command`,
+      command: `if [ -n "$ENGINE_AGY_HOOK" ]; then sh "$ENGINE_AGY_HOOK"; else echo '{}'; fi`,
+      timeout: 10,
+    }],
+  },
+}

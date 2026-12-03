@@ -47,6 +47,15 @@ export const PRICES: Record<string, Price> = {
   "gpt-5.6-sol": { input: 5, output: 30, cacheRead: 0.50 },
   "gpt-5.5": { input: 5, output: 30, cacheRead: 0.50 },
   "gpt-5.4": { input: 2.50, output: 15, cacheRead: 0.25 },
+  // Gemini API list prices as of 2026-12-01, for an Antigravity run's estimate: a Google AI plan
+  // bills none of it. Flash's price doubles on 2026-12-31 (to $1.50, $0.15 and $7.50).
+  "gemini-3.1-pro": {
+    input: 2,
+    output: 12,
+    cacheRead: 0.20,
+    longPrompt: { over: 200_000, input: 4, output: 18, cacheRead: 0.40 },
+  },
+  "gemini-3.8-flash": { input: 0.75, output: 3.75, cacheRead: 0.075 },
 }
 
 /** A 5-minute cache write costs 1.25 times the input price; a 1-hour write costs twice. */

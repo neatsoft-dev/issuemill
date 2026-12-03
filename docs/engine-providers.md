@@ -1,7 +1,7 @@
 # Engine providers
 
-A run starts one coding agent: Claude Code or OpenAI's Codex CLI. Each account on the host is
-signed in to one of them, and a run starts its account's agent. Everything the engine knows of
+A run starts one coding agent: Claude Code, OpenAI's Codex CLI or Google's Antigravity CLI. Each
+account on the host is signed in to one of them, and a run starts its account's agent. Everything the engine knows of
 one agent's CLI lives in one `Agent` (`libs/server/engine-runs/agent.ts`): its command line, its
 sign-in, what its stream says, and its limits. The supervisor, the ingest and `finish` reach the
 CLI only through it. [engine-runs.md](engine-runs.md) describes a run itself.
@@ -10,9 +10,10 @@ CLI only through it. [engine-runs.md](engine-runs.md) describes a run itself.
 | ----------- | ---------- | ----------------------------------------- | ------------------------- |
 | Claude Code | 1          | `~/.config/claude-<name>/token`           | `CLAUDE_CODE_OAUTH_TOKEN` |
 | Codex       | 2          | `~/.config/codex-<name>/auth.json` exists | `CODEX_HOME=<that folder>` |
+| Antigravity | 3          | the one `~/.config/agy-<name>/` folder    | nothing: the OS keyring    |
 
 `engine_accounts.provider` records each account's agent, and `runs.provider` each run's; both
-default to Claude Code. The number 3 is kept for a third agent.
+default to Claude Code.
 
 ## Which accounts are offered
 
@@ -27,7 +28,8 @@ the set changes. Remove one of the two folders to offer it again.
 - A read or planning run (a chat, a planning pass, the retro) always starts Claude Code: on the
   project's account when that account is Claude's, else on `personal`. Its brief and its tool
   limits (`--allowedTools`, `dontAsk`) are Claude Code's.
-- A Codex run cannot continue another run's session: `start` refuses one with `--resume`.
+- Only a Claude Code run can continue another run's session: `start` refuses a Codex or
+  Antigravity run with `--resume`.
 
 ## Codex
 
@@ -109,3 +111,76 @@ shows.
 - The exact words of the usage-limit error.
 - Whether `token_count`'s `primary` and `secondary` keep their order; the engine places each by its
   `window_minutes`.
+
+## Antigravity
+
+Google's Antigravity CLI (`agy`) runs on a Google AI Pro or Ultra plan. Gemini CLI no longer takes
+those plans, so it is not an option. Like Codex, this is built from the documentation, not from a
+real run.
+
+**Sign-in.** Antigravity keeps its sign-in in the OS keyring, one per OS user, and no variable
+moves it. So a host has at most one Antigravity account. The owner signs in once with `agy`, then
+creates the folder `~/.config/agy-<name>/`, which names the account. With two `agy-` folders, no
+Antigravity account is offered. The engine never reads the keyring: Google's terms forbid using the
+token outside Antigravity. It reads only `~/.gemini/antigravity-cli/settings.json`, and refuses the
+account while that file sets `modelProvider` (which would bill an API key) or is not a JSON object.
+
+**Command line.**
+
+```sh
+agy -p --output-format stream-json --json-schema '<answer schema>' \
+  --model <model> --effort <effort> --dangerously-skip-permissions
+```
+
+The brief comes on standard input. `opus` and `sonnet` run on `gemini-3.1-pro-high`, `haiku` on
+`gemini-3.8-flash-medium`, and a name starting `gemini-` runs as it is. The run's environment adds
+`ENGINE_AGY_HOOK` (its hook script) and `AGY_CLI_DISABLE_AUTO_UPDATE=true`.
+
+**Guards.** The same as for Codex: the gh shim comes first on the run's `PATH`, and the two guards
+that Codex lacks are missing here too, until
+[spy4x/ringmaster#700](https://github.com/spy4x/ringmaster/issues/700) is done. So an Antigravity
+account suits a trial write run, not regular work.
+
+**The hook.** Antigravity reads hooks only from its own files, not from a flag. So the owner adds
+this entry to `~/.gemini/config/hooks.json` once:
+
+```json
+{
+  "ringmaster": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "if [ -n \"$ENGINE_AGY_HOOK\" ]; then sh \"$ENGINE_AGY_HOOK\"; else echo '{}'; fi",
+        "timeout": 10
+      }
+    ]
+  }
+}
+```
+
+Before each model call it runs the run's own `agy-hook.sh`, which the supervisor writes into the run's
+folder. That script hands the model the owner's messages, each once, and the stop flag's text while
+the flag exists. For an `agy` the engine did not start, such as the owner's own, it does nothing.
+
+**Stream.** An `agent_response` step's text is the activity. A finished `tool` step is a tool line
+with the tool's name only. Each step's token use is one call, priced at Google's Gemini API list
+prices (`PRICES` in `cost.ts`). The `result` line holds the answer (`structured_output`). The
+plan bills none of the estimate.
+
+**Budget, turns and limits.** As for Codex, the supervisor stops a run whose estimate passes its
+budget, and turns are not enforced. Antigravity never reports its limits. A run refused at the
+quota (an `AGY_ERROR` line on stderr, or a failed `result`, that names a quota, a usage or rate
+limit, or `RESOURCE_EXHAUSTED`) ends `limited` and holds its account for the engine's default hold.
+
+### Unconfirmed for Antigravity
+
+- Whether `agy` passes its environment to a hook, so the hook finds `ENGINE_AGY_HOOK`. Without it,
+  the run never sees the stop flag or the owner's messages.
+- The exact shape of `hooks.json` and of `injectSteps`.
+- The exact words of a refusal at the quota.
+- Whether a headless run in a folder Antigravity has not trusted skips the hooks.
+- Whether `agy` also takes an API key or a provider from another file, such as `~/.gemini/.env`, a
+  project's `.env` or a workspace settings file, as Gemini CLI does. The engine checks only
+  `~/.gemini/antigravity-cli/settings.json`.
+- Whether a `text_delta` event holds the whole reply or only one piece of it. The run's activity
+  line is set from it.

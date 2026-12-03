@@ -1,6 +1,7 @@
 /// <reference lib="deno.ns" />
 import { expect } from "@std/expect"
 import { join } from "@std/path"
+import { AGY_HOOKS, agyHookScript } from "./agy.ts"
 import { messageHookCommand } from "./claude-args.ts"
 import { messageFile, messageText } from "./message-request.ts"
 
@@ -82,4 +83,47 @@ Deno.test(`the message hook prints quotes, $(...), backticks and newlines verbat
     expect(await runHook(dir)).toEqual({ code: 2, stdout: ``, stderr: hostile })
     expect(names(dir)).toEqual([])
   })
+})
+
+/** Runs the owner's `hooks.json` entry for Antigravity in `sh`, with `env` as agy would pass it. */
+async function runAgyHook(env: Record<string, string>) {
+  const out = await new Deno.Command(`sh`, {
+    args: [`-c`, AGY_HOOKS.ringmaster.PreInvocation[0].command],
+    env,
+    clearEnv: true,
+    stdout: `piped`,
+  }).output()
+  return { code: out.code, stdout: new TextDecoder().decode(out.stdout).trim() }
+}
+
+Deno.test(`the Antigravity hook hands over each message once, then the stop flag`, async () => {
+  await inFolder(async (dir) => {
+    const paths = { dir: join(dir, `..`), stopFlag: join(dir, `..`, `stop`), messages: dir }
+    const script = join(dir, `..`, `agy-hook.sh`)
+    await Deno.writeTextFile(script, agyHookScript(paths))
+    const env = { PATH: `/usr/bin:/bin`, ENGINE_AGY_HOOK: script }
+    expect(await runAgyHook(env)).toEqual({ code: 0, stdout: `{}` })
+    await Deno.writeTextFile(join(dir, `1.msg`), `Use "main", not\tdev.\nThanks \\o/`)
+    const shown = await runAgyHook(env)
+    expect(JSON.parse(shown.stdout)).toEqual({
+      injectSteps: [{ systemMessage: { systemMessage: `Use "main", not dev. Thanks \\o/ ` } }],
+    })
+    expect(names(dir)).toEqual([])
+    expect(await runAgyHook(env)).toEqual({ code: 0, stdout: `{}` })
+    await Deno.writeTextFile(paths.stopFlag, `Stop: the owner asked.`)
+    for (let i = 0; i < 2; i++) {
+      expect(JSON.parse((await runAgyHook(env)).stdout).injectSteps[0].systemMessage)
+        .toEqual({ systemMessage: `Stop: the owner asked.` })
+    }
+  })
+})
+
+Deno.test(`the Antigravity hook prints {} for an agy the engine did not start`, async () => {
+  expect(await runAgyHook({ PATH: `/usr/bin:/bin` }))
+    .toEqual({ code: 0, stdout: `{}` })
+})
+
+Deno.test(`the owner's hooks.json entry in the docs is the one the engine expects`, async () => {
+  const docs = await Deno.readTextFile(`docs/engine-providers.md`)
+  expect(docs).toContain(JSON.stringify(AGY_HOOKS, null, 2))
 })
